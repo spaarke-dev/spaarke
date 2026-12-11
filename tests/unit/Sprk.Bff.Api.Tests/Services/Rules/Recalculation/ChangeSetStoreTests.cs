@@ -128,7 +128,7 @@ public class ChangeSetStoreTests
     {
         var rig = new ChangeSetStoreRig();
 
-        var saved = await rig.SaveAsync(new RecalculationChangeSet(ChangeSets.RunId, [ChangeSets.Changed(1), ChangeSets.Changed(1)]));
+        var saved = await rig.SaveAsync(ChangeSets.Of([ChangeSets.Changed(1), ChangeSets.Changed(1)]));
 
         saved.Code.Should().Be(ChangeSetStoreCodes.Invalid);
         rig.NothingStored.Should().BeTrue();
@@ -264,6 +264,8 @@ public class ChangeSetStoreTests
     [InlineData("a report lookup to another file")]
     [InlineData("a report of another run")]
     [InlineData("a report with an unknown member")]
+    [InlineData("a report of the earlier schema (/1)")]
+    [InlineData("a changed line without its earlier stamp")]
     public async Task Load_FailsClosed_WhenTheRowOrTheReportIsNotThisRunsChangeSet(string tamper)
     {
         var rig = new ChangeSetStoreRig();
@@ -283,9 +285,13 @@ public class ChangeSetStoreTests
                 break;
             default:
                 var text = Encoding.UTF8.GetString(rig.Files.Gateway.Get(blob.Container, blob.Name)!.Content);
-                text = tamper == "a report of another run"
-                    ? text.Replace(ChangeSets.RunId.ToString("D"), Guid.NewGuid().ToString("D"), StringComparison.Ordinal)
-                    : text.Replace("{\"kind\"", "{\"secure\":true,\"kind\"", StringComparison.Ordinal);
+                text = tamper switch
+                {
+                    "a report of another run" => text.Replace(ChangeSets.RunId.ToString("D"), Guid.NewGuid().ToString("D"), StringComparison.Ordinal),
+                    "a report of the earlier schema (/1)" => text.Replace("recalculation-report/2", "recalculation-report/1", StringComparison.Ordinal),
+                    "a changed line without its earlier stamp" => System.Text.RegularExpressions.Regex.Replace(text, ",\"beforeStamp\":\\{[^}]*\\}", "", System.Text.RegularExpressions.RegexOptions.None, TimeSpan.FromSeconds(1)),
+                    _ => text.Replace("{\"kind\"", "{\"secure\":true,\"kind\"", StringComparison.Ordinal),
+                };
                 ReplaceReport(rig, Encoding.UTF8.GetBytes(text));
                 break;
         }

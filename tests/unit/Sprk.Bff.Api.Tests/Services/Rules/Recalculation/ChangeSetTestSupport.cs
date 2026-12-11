@@ -25,22 +25,37 @@ internal static class ChangeSets
 
     public static Guid TaskId(int i) => new($"7a5c0000-0000-4000-8000-{i:D12}");
 
+    /// <summary>D8: the set's release, the new rule version and hash apply stamps, and the Task's earlier stamp rollback writes back.</summary>
+    public const string Release = "docketing/us/2027.Q1.2";
+    public const string NewVersion = "2";
+    public static readonly string NewHash = "sha256:" + new string('b', 64);
+    public static readonly ChangeSetStamp EarlierStamp =
+        new("1", "docketing/us/2027.Q1.1", "sha256:" + new string('a', 64)) { EngineVersion = "engine-1", CalendarVersion = "USPTO 2027.1" };
+
+    /// <summary>A changed item with this file's valid D8 stamps.</summary>
+    public static ChangeSetItem ChangedItem(Guid taskId, string column, DateOnly? before, DateOnly after, ChangeSetMatchKey key, string intent) =>
+        ChangeSetItem.Changed(taskId, column, before, after, key, intent, NewVersion, NewHash, EarlierStamp);
+
     public static ChangeSetItem Changed(int i, string column = "sprk_duedate") =>
-        ChangeSetItem.Changed(TaskId(i), column, new DateOnly(2027, 1, 4), new DateOnly(2027, 2, 4), Key(i), IntentFor(i));
+        ChangedItem(TaskId(i), column, new DateOnly(2027, 1, 4), new DateOnly(2027, 2, 4), Key(i), IntentFor(i));
+
+    /// <summary>A change set of <paramref name="items"/> under <see cref="Release"/>.</summary>
+    public static RecalculationChangeSet Of(IReadOnlyList<ChangeSetItem> items, Guid? runId = null) =>
+        new(runId ?? RunId, items) { ReleaseId = Release };
 
     /// <summary><paramref name="count"/> changed items, one Task each.</summary>
     public static RecalculationChangeSet OfChanged(int count, Guid? runId = null) =>
-        new(runId ?? RunId, Enumerable.Range(1, count).Select(i => Changed(i)).ToList());
+        Of(Enumerable.Range(1, count).Select(i => Changed(i)).ToList(), runId);
 
     /// <summary>A mixed change set: two date changes on one Task, one on another, one created and one superseded Task.</summary>
-    public static RecalculationChangeSet Mixed(Guid? runId = null) => new(runId ?? RunId,
+    public static RecalculationChangeSet Mixed(Guid? runId = null) => Of(
     [
         Changed(1, EventStateColumns.DueDate),
-        ChangeSetItem.Changed(TaskId(1), EngineEventColumns.FinalDueDate, null, new DateOnly(2027, 3, 1), Key(1), IntentFor(1)),
+        ChangedItem(TaskId(1), EngineEventColumns.FinalDueDate, null, new DateOnly(2027, 3, 1), Key(1), IntentFor(1)),
         Changed(2, EngineEventColumns.BaseDate),
         ChangeSetItem.Created(Key(3), IntentFor(3), new DateOnly(2027, 5, 6)),
         ChangeSetItem.Superseded(TaskId(4), Key(4)),
-    ])
+    ], runId) with
     {
         UnchangedCount = 11,
         HeldCount = 2,

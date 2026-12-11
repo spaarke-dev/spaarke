@@ -43,15 +43,20 @@ public class ChangeSetModelTests
 
     private static readonly Dictionary<string, ChangeSetItem> InvalidItemCases = new()
     {
-        ["no Task"] = ChangeSetItem.Changed(Guid.Empty, EventStateColumns.DueDate, null, new DateOnly(2027, 1, 1), ChangeSets.Key(1), ChangeSets.IntentFor(1)),
-        ["a column the writer cannot write"] = ChangeSetItem.Changed(ChangeSets.TaskId(1), "sprk_name", null, new DateOnly(2027, 1, 1), ChangeSets.Key(1), ChangeSets.IntentFor(1)),
-        ["no change"] = ChangeSetItem.Changed(ChangeSets.TaskId(1), EventStateColumns.DueDate, new DateOnly(2027, 1, 1), new DateOnly(2027, 1, 1), ChangeSets.Key(1), ChangeSets.IntentFor(1)),
-        ["a malformed intent id"] = ChangeSetItem.Changed(ChangeSets.TaskId(1), EventStateColumns.DueDate, null, new DateOnly(2027, 1, 1), ChangeSets.Key(1), "intent-1"),
-        ["no source Action"] = ChangeSetItem.Changed(ChangeSets.TaskId(1), EventStateColumns.DueDate, null, new DateOnly(2027, 1, 1), new ChangeSetMatchKey(Guid.Empty, "K", "m"), ChangeSets.IntentFor(1)),
+        ["no Task"] = ChangeSets.ChangedItem(Guid.Empty, EventStateColumns.DueDate, null, new DateOnly(2027, 1, 1), ChangeSets.Key(1), ChangeSets.IntentFor(1)),
+        ["a column the writer cannot write"] = ChangeSets.ChangedItem(ChangeSets.TaskId(1), "sprk_name", null, new DateOnly(2027, 1, 1), ChangeSets.Key(1), ChangeSets.IntentFor(1)),
+        ["no change"] = ChangeSets.ChangedItem(ChangeSets.TaskId(1), EventStateColumns.DueDate, new DateOnly(2027, 1, 1), new DateOnly(2027, 1, 1), ChangeSets.Key(1), ChangeSets.IntentFor(1)),
+        ["a malformed intent id"] = ChangeSets.ChangedItem(ChangeSets.TaskId(1), EventStateColumns.DueDate, null, new DateOnly(2027, 1, 1), ChangeSets.Key(1), "intent-1"),
+        ["no source Action"] = ChangeSets.ChangedItem(ChangeSets.TaskId(1), EventStateColumns.DueDate, null, new DateOnly(2027, 1, 1), new ChangeSetMatchKey(Guid.Empty, "K", "m"), ChangeSets.IntentFor(1)),
         ["a blank member key"] = ChangeSetItem.Superseded(ChangeSets.TaskId(1), new ChangeSetMatchKey(ChangeSets.SourceAction, "K", " ")),
         ["an over-long rule key"] = ChangeSetItem.Superseded(ChangeSets.TaskId(1), new ChangeSetMatchKey(ChangeSets.SourceAction, new string('K', 201), "m")),
         ["a created item with no intent id"] = ChangeSetItem.Created(ChangeSets.Key(1), "", null),
         ["a superseded item with no Task"] = ChangeSetItem.Superseded(Guid.Empty, ChangeSets.Key(1)),
+        // D8 (task 413a-3): a changed item carries the new rule version and hash and the Task's earlier stamp; no other kind carries a stamp.
+        ["no earlier stamp"] = ChangeSetItem.Changed(ChangeSets.TaskId(1), EventStateColumns.DueDate, null, new DateOnly(2027, 1, 1), ChangeSets.Key(1), ChangeSets.IntentFor(1), ChangeSets.NewVersion, ChangeSets.NewHash, null!),
+        ["an earlier stamp with no release"] = ChangeSetItem.Changed(ChangeSets.TaskId(1), EventStateColumns.DueDate, null, new DateOnly(2027, 1, 1), ChangeSets.Key(1), ChangeSets.IntentFor(1), ChangeSets.NewVersion, ChangeSets.NewHash, ChangeSets.EarlierStamp with { ReleaseId = " " }),
+        ["a malformed new content hash"] = ChangeSetItem.Changed(ChangeSets.TaskId(1), EventStateColumns.DueDate, null, new DateOnly(2027, 1, 1), ChangeSets.Key(1), ChangeSets.IntentFor(1), ChangeSets.NewVersion, "hash", ChangeSets.EarlierStamp),
+        ["a blank new rule version"] = ChangeSetItem.Changed(ChangeSets.TaskId(1), EventStateColumns.DueDate, null, new DateOnly(2027, 1, 1), ChangeSets.Key(1), ChangeSets.IntentFor(1), "", ChangeSets.NewHash, ChangeSets.EarlierStamp),
     };
 
     public static TheoryData<string> InvalidItems => new(InvalidItemCases.Keys);
@@ -64,7 +69,7 @@ public class ChangeSetModelTests
     {
         var item = InvalidItemCases[why];
         item.Problem().Should().NotBeNull(why);
-        new RecalculationChangeSet(ChangeSets.RunId, [item]).Problem().Should().StartWith("item 0:", why);
+        ChangeSets.Of([item]).Problem().Should().StartWith("item 0:", why);
     }
 
     [Fact]
@@ -85,12 +90,15 @@ public class ChangeSetModelTests
     {
         ["no run"] = ChangeSets.OfChanged(1, Guid.Empty),
         ["a negative count"] = ChangeSets.OfChanged(1) with { HeldCount = -1 },
-        ["a column changed twice"] = new RecalculationChangeSet(ChangeSets.RunId, [ChangeSets.Changed(1), ChangeSets.Changed(1)]),
-        ["a Task superseded twice"] = new RecalculationChangeSet(ChangeSets.RunId, [ChangeSetItem.Superseded(ChangeSets.TaskId(1), ChangeSets.Key(1)), ChangeSetItem.Superseded(ChangeSets.TaskId(1), ChangeSets.Key(2))]),
-        ["an intent created twice"] = new RecalculationChangeSet(ChangeSets.RunId, [ChangeSetItem.Created(ChangeSets.Key(1), ChangeSets.IntentFor(1), null), ChangeSetItem.Created(ChangeSets.Key(2), ChangeSets.IntentFor(1), null)]),
-        ["a Task both changed and superseded"] = new RecalculationChangeSet(ChangeSets.RunId, [ChangeSets.Changed(1), ChangeSetItem.Superseded(ChangeSets.TaskId(1), ChangeSets.Key(1))]),
+        ["a column changed twice"] = ChangeSets.Of([ChangeSets.Changed(1), ChangeSets.Changed(1)]),
+        ["a Task superseded twice"] = ChangeSets.Of([ChangeSetItem.Superseded(ChangeSets.TaskId(1), ChangeSets.Key(1)), ChangeSetItem.Superseded(ChangeSets.TaskId(1), ChangeSets.Key(2))]),
+        ["an intent created twice"] = ChangeSets.Of([ChangeSetItem.Created(ChangeSets.Key(1), ChangeSets.IntentFor(1), null), ChangeSetItem.Created(ChangeSets.Key(2), ChangeSets.IntentFor(1), null)]),
+        ["a Task both changed and superseded"] = ChangeSets.Of([ChangeSets.Changed(1), ChangeSetItem.Superseded(ChangeSets.TaskId(1), ChangeSets.Key(1))]),
         ["a secure partition with no items"] = ChangeSets.OfChanged(1) with { SecureWaiting = new SecureWaiting(1, 0) },
         ["secure items in no partition"] = ChangeSets.OfChanged(1) with { SecureWaiting = new SecureWaiting(0, 3) },
+        ["no release"] = ChangeSets.OfChanged(1) with { ReleaseId = "" },
+        ["an over-long release"] = ChangeSets.OfChanged(1) with { ReleaseId = new string('r', 101) },
+        ["one Task's items disagree on its stamps"] = ChangeSets.Of([ChangeSets.Changed(1), ChangeSetItem.Changed(ChangeSets.TaskId(1), EngineEventColumns.FinalDueDate, null, new DateOnly(2027, 3, 1), ChangeSets.Key(1), ChangeSets.IntentFor(1), "3", ChangeSets.NewHash, ChangeSets.EarlierStamp)]),
     };
 
     [Theory]
@@ -121,7 +129,10 @@ public class ChangeSetModelTests
         // And no item can say it is secure: an item has no partition, family or access member, so a secure Task cannot be listed.
         typeof(ChangeSetItem).GetProperties(BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic)
             .Select(p => p.Name).Where(n => n != "EqualityContract")
-            .Should().BeEquivalentTo("Kind", "Key", "TaskId", "Column", "Before", "After", "NewIntentId");
+            .Should().BeEquivalentTo("Kind", "Key", "TaskId", "Column", "Before", "After", "NewIntentId", "NewRuleVersion", "NewContentHash", "BeforeStamp");
+        typeof(ChangeSetStamp).GetProperties(BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic)
+            .Select(p => p.Name).Where(n => n != "EqualityContract")
+            .Should().BeEquivalentTo(["RuleVersion", "ReleaseId", "ContentHash", "EngineVersion", "CalendarVersion"], "D8: the earlier stamp is ids and hashes only");
         typeof(RecalculationChangeSet).GetProperty(nameof(RecalculationChangeSet.SecureWaiting))!.PropertyType.Should().Be(typeof(SecureWaiting));
     }
 
