@@ -72,10 +72,15 @@ Host counts come from the `SPRK_TEST_HOST_LEDGER` ledger. Test-seconds and wall 
 | 021 | 4 | 75 | 79 → 5 | — (wall only) | 329 s → 57 s |
 | 022 | 3 | 45 | 50 → 3 | 408.4 → 77.4 | 229 s → 71 s |
 | 023 | 6 | 66 | 50 → 7 | 463.7 → 104.3 | 159 s → 55 s |
-| 023 follow-up | 1 (`OfficeEndpointsContractTests`) | (in 023) | 3 → 1 | 34.1 → 21.7 | — |
+| 023 follow-up | 1 (`OfficeEndpointsContractTests`, one of 023's six) | (in 023) | 3 → 1 | 34.1 → 21.7 | 70 s → 72 s |
 | 024 | 3 | 35 | 37 → 3 | 184.3 → 17.7 | 94 s → 18 s |
 | 025 | 4 | 29 | 14 → 6 | 63.4 → 33.6 | 41 s → 20 s |
-| **Phase 2** | **23** | **348** | **267 → 25** | — | — |
+| **Phase 2** | **23** | **348** | **268 → 25** (every host started) | — | — |
+
+Counting rule for the total: every host started, class-fixture hosts included. The per-task rows count fixture hosts
+inconsistently (023 leaves out `OfficeEndpointsContractTests`' fixture host, 025 includes `CommunicationsEndpointsContractTests`'), so
+the rows do not add up to the total. Counted the way `Compare-TestHostBudget.ps1` charges hosts (fixture hosts charged to no class),
+the phase is 266 → 23.
 
 Hosts kept on purpose: `OfficeInvoiceTargetRefusalContractTests` 2 (one per harness; not FR-05), `OfficeGenerateProfileContractTests` 2
 and `OfficeTestHostHermeticityTests` 2 (FR-05, reasons in `host-budget.json`).

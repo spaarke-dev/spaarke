@@ -25,3 +25,11 @@ Branch `claude/ths-029` from master 6d4215e498 (contains every Phase 2 merge; th
   021 and the 023 follow-up, which reduce hosts further; it was the fastest (6.4 min), so the cap is conservative.
 - The task POML has no row for the 023 follow-up (#4158); its host-budget proposal (`notes/host-budget/023b.md`) was applied with
   023's.
+
+## Review (opus adversarial reviewer, one pass)
+
+- F4: the phase host total mixed two counting rules (267 → 25). Fixed: 268 → 25 counting every host started, with the rule
+  stated and the script's charged count (266 → 23) given beside it.
+- F4: the 023 follow-up row left out its recorded wall time (70 s → 72 s). Fixed.
+- K3: the nightly caps were not re-checked (no nightly since the first Phase 2 merge); deferred to 039, as recorded above.
+- Budget rows, the workflow `timeout` key and its consumer, the cited run ids and the per-task numbers were all checked and found to agree.
