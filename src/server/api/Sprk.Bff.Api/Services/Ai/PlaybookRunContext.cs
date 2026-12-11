@@ -120,6 +120,9 @@ public class PlaybookRunContext
     /// </summary>
     public Guid? UserId { get; init; }
 
+    /// <summary>Task 061: the run's validated arguments (<see cref="PlaybookRunRequest.Arguments"/>), for the run record only.</summary>
+    public PublicContracts.RunArguments? Arguments { get; init; }
+
     /// <summary>
     /// The Entra object id (<c>oid</c>) of the HTTP caller who started this run, recorded by
     /// <see cref="PlaybookOrchestrationService.ExecuteAsync"/>; <c>null</c> for an app-only (scheduler) run.
@@ -138,6 +141,12 @@ public class PlaybookRunContext
     /// run with no user refuses to write instead of writing app-only by accident.
     /// </summary>
     public PlaybookRunStartedBy StartedBy { get; init; } = PlaybookRunStartedBy.Person;
+
+    /// <summary>
+    /// FR-14 (spaarke-ai-platform-consolidation-r1 task 030): why the run started, written on its run row. <see cref="PlaybookRuns.PlaybookRunTriggerSource.Person"/>
+    /// for a person's run; the background entry's own source (schedule, app-only, system) for a <see cref="PlaybookRunStartedBy.System"/> run.
+    /// </summary>
+    public PlaybookRuns.PlaybookRunTriggerSource TriggerSource { get; init; } = PlaybookRuns.PlaybookRunTriggerSource.Person;
 
     /// <summary>
     /// User-specific preferences for notification delivery (e.g., quiet hours, channel opt-outs).

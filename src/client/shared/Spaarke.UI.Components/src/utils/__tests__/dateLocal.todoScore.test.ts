@@ -37,17 +37,25 @@ describe('todoUrgencyRaw', () => {
 
 describe('computeTodoScoreBreakdown', () => {
   it('weights priority 0.50, inverted effort 0.20, urgency 0.30; clamps and rounds', () => {
-    const r = computeTodoScoreBreakdown({ sprk_priorityscore: 75, sprk_effortscore: 25, sprk_duedate: '2026-10-08' }, NOW);
+    const r = computeTodoScoreBreakdown(
+      { sprk_priorityscore: 75, sprk_effortscore: 25, sprk_duedate: '2026-10-08' },
+      NOW
+    );
     expect(r.priorityComponent).toBeCloseTo(37.5);
     expect(r.effortComponent).toBeCloseTo(15);
     expect(r.urgencyComponent).toBeCloseTo(30);
     expect(r.todoScore).toBe(83); // 82.5 rounds up
-    expect(computeTodoScoreBreakdown({ sprk_priorityscore: 100, sprk_effortscore: 0, sprk_duedate: '2026-10-01' }, NOW).todoScore).toBe(100);
+    expect(
+      computeTodoScoreBreakdown({ sprk_priorityscore: 100, sprk_effortscore: 0, sprk_duedate: '2026-10-01' }, NOW)
+        .todoScore
+    ).toBe(100);
   });
 
   it('defaults priority and effort to 50 and tolerates null', () => {
     expect(computeTodoScoreBreakdown({}, NOW).todoScore).toBe(35); // 25 + 10, no due date
-    expect(computeTodoScoreBreakdown({ sprk_priorityscore: null, sprk_effortscore: null, sprk_duedate: null }, NOW).todoScore).toBe(35);
+    expect(
+      computeTodoScoreBreakdown({ sprk_priorityscore: null, sprk_effortscore: null, sprk_duedate: null }, NOW).todoScore
+    ).toBe(35);
   });
 });
 

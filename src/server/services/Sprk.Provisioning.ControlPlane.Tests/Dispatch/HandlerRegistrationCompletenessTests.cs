@@ -83,7 +83,7 @@ public sealed class HandlerRegistrationCompletenessTests : IClassFixture<WorkerT
     }
 
     [Fact]
-    public void Dispatchable_ContainsExactlyTwentyTwoIds()
+    public void Dispatchable_ContainsExactlyTwentyThreeIds()
     {
         // Task 200 bumped 19 → 20 (added H4Shared for F19 automation —
         // shared-tier KV secrets population via source-service SDK extraction).
@@ -93,7 +93,8 @@ public sealed class HandlerRegistrationCompletenessTests : IClassFixture<WorkerT
         // secret now comes from the customer's own resources).
         // T256 (2026-10-08) bumped 20 → 21 (added H7b — the per-environment Secure Record setup, INCOMING-145).
         // #2429 (2026-10-29) bumped 21 → 22 (added H7c — the customer owner teams).
-        HandlerIds.Dispatchable.Should().HaveCount(22);
+        // P2 B (2026-12-08) bumped 22 → 23 (added H11b — the Model 1 guest external flag).
+        HandlerIds.Dispatchable.Should().HaveCount(23);
     }
 
     [Theory]

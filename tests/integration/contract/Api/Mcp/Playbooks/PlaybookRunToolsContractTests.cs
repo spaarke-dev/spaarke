@@ -464,18 +464,21 @@ public sealed class PlaybookRunToolsContractTests
     private sealed class LinkThrows(IPlaybookRunAi inner) : IPlaybookRunAi
     {
         public Task<PlaybookRunStartResult> StartAsCallerAsync(
-            HttpContext http, Guid playbookId, Guid[] documentIds, IReadOnlyDictionary<string, string>? parameters, string? userContext, CancellationToken cancellationToken) =>
-            inner.StartAsCallerAsync(http, playbookId, documentIds, parameters, userContext, cancellationToken);
+            HttpContext http, Guid playbookId, Guid[] documentIds, RunArguments? arguments, string? userContext, CancellationToken cancellationToken) =>
+            inner.StartAsCallerAsync(http, playbookId, documentIds, arguments, userContext, cancellationToken);
 
         public Task<PlaybookRunStartResult> StartBindingRunAsCallerAsync(
-            HttpContext http, string bindingConsumerType, string bindingConsumerCode, string hostEntity, Guid recordId, CancellationToken cancellationToken) =>
-            inner.StartBindingRunAsCallerAsync(http, bindingConsumerType, bindingConsumerCode, hostEntity, recordId, cancellationToken);
+            HttpContext http, string bindingConsumerType, string bindingConsumerCode, string hostEntity, Guid recordId, RunArguments? arguments, CancellationToken cancellationToken) =>
+            inner.StartBindingRunAsCallerAsync(http, bindingConsumerType, bindingConsumerCode, hostEntity, recordId, arguments, cancellationToken);
 
         public Task<PlaybookRunView?> ReadAsCallerAsync(HttpContext http, Guid runId, CancellationToken cancellationToken) =>
             inner.ReadAsCallerAsync(http, runId, cancellationToken);
 
         public Task<PlaybookRunResults?> ReadResultsAsCallerAsync(HttpContext http, Guid runId, CancellationToken cancellationToken) =>
             inner.ReadResultsAsCallerAsync(http, runId, cancellationToken);
+
+        public Task<PlaybookRunCancelResult?> CancelAsCallerAsync(HttpContext http, Guid runId, CancellationToken cancellationToken) =>
+            inner.CancelAsCallerAsync(http, runId, cancellationToken);
 
         public string? RunConsoleLink(HttpContext http, Guid? documentId) => throw new InvalidOperationException("link builder fault");
     }

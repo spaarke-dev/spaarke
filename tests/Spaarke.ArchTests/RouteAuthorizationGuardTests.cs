@@ -552,7 +552,7 @@ public partial class RouteAuthorizationGuardTests
     private static string? ReadRepoFile(string repoRelative)
     {
         var path = Path.Combine(SourceScan.RepoRoot, repoRelative.Replace('/', Path.DirectorySeparatorChar));
-        return File.Exists(path) ? File.ReadAllText(path) : null;
+        return File.Exists(path) ? SourceScan.ReadText(path) : null;
     }
 
     private static IEnumerable<string> ProofTestViolations(SweepFinding entry, Func<string, string?> readTestFile)
@@ -1455,7 +1455,7 @@ public partial class RouteAuthorizationGuardTests
         var others = SourceScan.ServerSourceFiles()
             .Where(f => !Path.GetFullPath(f).StartsWith(Path.GetFullPath(BffRoot) + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase))
             .OrderBy(f => f, StringComparer.Ordinal)
-            .Select(f => new SourceUnit(SourceScan.Relative(f).Replace(Path.DirectorySeparatorChar, '/'), File.ReadAllText(f)));
+            .Select(f => new SourceUnit(SourceScan.Relative(f).Replace(Path.DirectorySeparatorChar, '/'), SourceScan.ReadText(f)));
         return bff.Concat(others).ToList();
     }, LazyThreadSafetyMode.ExecutionAndPublication);
 
@@ -2273,7 +2273,7 @@ public partial class RouteAuthorizationGuardTests
     public void NonDecidingAttachmentStillPassesThrough(string form)
     {
         var entry = NonDecidingAttachments.Single(n => n.Form == form);
-        var raw = File.ReadAllText(Path.Combine(BffRoot, entry.FilterFile.Replace('/', Path.DirectorySeparatorChar)));
+        var raw = SourceScan.ReadText(Path.Combine(BffRoot, entry.FilterFile.Replace('/', Path.DirectorySeparatorChar)));
 
         Assert.True(
             PassThroughStillPresent(form, raw),
@@ -2308,7 +2308,7 @@ public partial class RouteAuthorizationGuardTests
                 continue;
             }
 
-            if (ConsultsDecisionService(CodeOf(File.ReadAllText(file))))
+            if (ConsultsDecisionService(CodeOf(SourceScan.ReadText(file))))
             {
                 continue;
             }
@@ -4449,7 +4449,7 @@ public partial class RouteAuthorizationGuardTests
     {
         var units = SourceScan.TestSourceFiles()
             .OrderBy(f => f, StringComparer.Ordinal)
-            .Select(f => new SourceUnit(SourceScan.Relative(f).Replace(Path.DirectorySeparatorChar, '/'), File.ReadAllText(f)))
+            .Select(f => new SourceUnit(SourceScan.Relative(f).Replace(Path.DirectorySeparatorChar, '/'), SourceScan.ReadText(f)))
             .ToList();
         var violations = AnonymousPresenceProofViolations(units);
         Assert.True(
@@ -5716,7 +5716,7 @@ public partial class RouteAuthorizationGuardTests
         Assert.True(ContainsToken(CodeOf("var x = Spaarke.Dataverse.AccessRights.Read;"), "AccessRights"));
 
         // Positive: AnalysisAuthorizationFilter.cs (its DocumentAccess path) satisfies "IAiAuthorizationService".
-        var analysis = CodeOf(File.ReadAllText(Path.Combine(BffRoot, "Api", "Filters", "AnalysisAuthorizationFilter.cs")));
+        var analysis = CodeOf(SourceScan.ReadText(Path.Combine(BffRoot, "Api", "Filters", "AnalysisAuthorizationFilter.cs")));
         Assert.True(ContainsToken(analysis, "IAiAuthorizationService"));
         Assert.Contains("IAiAuthorizationService", DecisionServices);
         Assert.Empty(KnownDecorativeFilters);
@@ -5837,7 +5837,7 @@ public partial class RouteAuthorizationGuardTests
     {
         // A copy of the REAL FileAccessEndpoints.cs with one .AddDocumentAuthorizationFilter("read") removed,
         // bound to a root the way Program.cs binds the real one.
-        var real = File.ReadAllText(Path.Combine(BffRoot, "Api", "FileAccessEndpoints.cs"));
+        var real = SourceScan.ReadText(Path.Combine(BffRoot, "Api", "FileAccessEndpoints.cs"));
         var marker = ".AddDocumentAuthorizationFilter(\"read\")";
         // Searched in the comment-blanked text (same offsets as the raw file): the file's prose names this very
         // call above a route, and removing a comment would prove nothing.
@@ -6845,7 +6845,7 @@ public partial class RouteAuthorizationGuardTests
     {
         foreach (var entry in NonDecidingAttachments)
         {
-            var raw = File.ReadAllText(Path.Combine(BffRoot, entry.FilterFile.Replace('/', Path.DirectorySeparatorChar)));
+            var raw = SourceScan.ReadText(Path.Combine(BffRoot, entry.FilterFile.Replace('/', Path.DirectorySeparatorChar)));
             Assert.True(PassThroughStillPresent(entry.Form, raw), $"{entry.Form}: the real source must still pass through");
 
             var fixed_ = WithDecision(entry.Form, raw);
@@ -6959,10 +6959,18 @@ public partial class RouteAuthorizationGuardTests
         // GET /api/reporting/reports: task 166 r1 runs its query AS THE CALLER — a verified HandlerDecision, no waiver.
         Assert.Equal(Credit.HandlerDecision, byKey["GET /api/reporting/reports"].Credit);
         Assert.Null(WaiverOf("GET /api/reporting/reports"));
+        // Consolidation task 031 (FR-15), uac-r2 review F4: an administrator or a document/record reader reads a run by a runId they
+        // choose, so the three run READ routes are a verified HandlerDecision (PlaybookRunRecordStore.DecideReadAsync through its read,
+        // GetOwnedRunAsync), not CallerScopedOnly, and carry no waiver. Cancel is the starter's only and stays CallerScopedOnly.
         foreach (var run in new[] { "", "/stream", "/detail" })
         {
-            Assert.Equal(PermanentBasis.CallerScopedOnly, WaiverOf($"GET /api/ai/playbooks/runs/{{runId:guid}}{run}")!.Basis);
+            var key = $"GET /api/ai/playbooks/runs/{{runId:guid}}{run}";
+            Assert.Equal(Credit.HandlerDecision, byKey[key].Credit);
+            Assert.Null(WaiverOf(key));
+            Assert.Equal("GetOwnedRunAsync", HandlerDecisions.Single(d => d.Route == key).Seam);
         }
+
+        Assert.Equal(PermanentBasis.CallerScopedOnly, WaiverOf("POST /api/ai/playbooks/runs/{runId:guid}/cancel")!.Basis);
 
         // The anonymous document read the sweep did not cover — task 166 (amendment a) DELETED it. At the task-167
         // integration (2026-10-05) its waiver and its ExplicitlyAnonymousRoutes line went with it; the route stays gone.

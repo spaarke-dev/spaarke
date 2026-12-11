@@ -42,7 +42,9 @@
  *   3. sprk_/scripts/secure_child_ribbon.js      - this file
  * (the leading two as FunctionName="isNaN" - the established ribbon idiom, see AccessRibbons/README.md).
  *
- * ADR-006: a thin ribbon-command script. No plugin (ADR-002). Never throws; a missing helper shows a message.
+ * ADR-006: a thin ribbon-command script. No plugin (ADR-002). Never throws; a missing helper shows a message. Revision 2.4
+ * (spaarke-mda-darkmode-theme-r3 task 061): a wizard launch is offered to the form-level wizard host first and falls
+ * back to navigateTo (launchInAppOr).
  */
 
 /* eslint-disable no-undef */
@@ -53,7 +55,7 @@ Spaarke.SecureChild = Spaarke.SecureChild || {};
 Spaarke.SecureChild.Ribbon = Spaarke.SecureChild.Ribbon || {};
 
 (function (ns) {
-    ns.VERSION = "1.1.0";
+    ns.VERSION = "1.2.0";
 
     var LOG = "[SecureChild.Ribbon v" + ns.VERSION + "]";
 
@@ -229,12 +231,74 @@ Spaarke.SecureChild.Ribbon = Spaarke.SecureChild.Ribbon || {};
         }
     }
 
+    /**
+     * spaarke-mda-darkmode-theme-r3 task 061 (FR-20; ADR-006 revision 2.4): the wizards offered first to the form-level
+     * wizard host (the FormWizardHost PCF, task 060), which publishes window.top.__sprkInAppWizardOpener =
+     * { version: 1, open(name, data), isAlive() } (IN_APP_WIZARD_OPENER_GLOBAL in wizardLaunchers.ts). They open in
+     * SprkModal instead of the platform dialog frame. The same list and helper are in sprk_wizard_commands.js. The email
+     * page is not offered: it always uses navigateTo.
+     */
+    ns.IN_APP_WIZARDS = {
+        sprk_creatematterwizard: true,
+        sprk_createprojectwizard: true,
+        sprk_createeventwizard: true,
+        sprk_createtodowizard: true,
+        sprk_createreportcardwizard: true,
+        sprk_createinvoicewizard: true,
+        sprk_createworkassignmentwizard: true,
+        sprk_documentuploadwizard: true,
+        sprk_summarizefileswizard: true
+    };
+
+    var IN_APP_OPENER_GLOBAL = "__sprkInAppWizardOpener";
+
+    /** The form-level host's opener (version 1), or null: none published, another version, or window.top not readable. */
+    function inAppOpener() {
+        try {
+            var opener = window.top && window.top[IN_APP_OPENER_GLOBAL];
+            return opener && opener.version === 1 && typeof opener.open === "function" ? opener : null;
+        } catch (error) {
+            return null; // a cross-origin top window throws on access
+        }
+    }
+
+    /**
+     * Offers the launch to the form-level host, with the same page name and data string navigateTo gets. "closed" (the
+     * wizard ran) runs onClosed; "busy" (another in-app wizard is open) opens nothing; "not-handled", no opener, another
+     * version, or an opener that throws or rejects runs fallback (today's navigateTo call). Never throws.
+     */
+    function launchInAppOr(page, data, onClosed, fallback) {
+        var opener = ns.IN_APP_WIZARDS[page] === true ? inAppOpener() : null;
+        if (!opener) {
+            return fallback();
+        }
+        var pending;
+        try {
+            pending = Promise.resolve(opener.open(page, data));
+        } catch (error) {
+            console.warn(LOG, "The in-app wizard host failed; opening the dialog instead.", error);
+            return fallback();
+        }
+        return pending.then(function (status) {
+            if (status === "closed") return onClosed();
+            if (status === "busy") return undefined;
+            return fallback();
+        }, function (error) {
+            console.warn(LOG, "The in-app wizard host failed; opening the dialog instead.", error);
+            return fallback();
+        }).catch(function (error) {
+            console.error(LOG, "The wizard launch failed:", error);
+        });
+    }
+
     function openPage(page, data, title, options, selectedControl, primaryControl) {
-        return Xrm.Navigation.navigateTo(
-            { pageType: "webresource", webresourceName: page, data: data },
-            Object.assign({}, options, { title: title })
-        ).then(function () { refresh(selectedControl, primaryControl); },
-            function () { refresh(selectedControl, primaryControl); });
+        return launchInAppOr(page, data, function () { refresh(selectedControl, primaryControl); }, function () {
+            return Xrm.Navigation.navigateTo(
+                { pageType: "webresource", webresourceName: page, data: data },
+                Object.assign({}, options, { title: title })
+            ).then(function () { refresh(selectedControl, primaryControl); },
+                function () { refresh(selectedControl, primaryControl); });
+        });
     }
 
     /** The host's display name, for the upload wizard's label ('' when none). */

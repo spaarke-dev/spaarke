@@ -51,6 +51,9 @@ public class OfficeJobQueue
     /// an email-derived save whose document was created Restricted — the worker then creates its children Restricted.</param>
     /// <param name="attachmentsOnly">Task 138: a re-save that adds the not-yet-saved attachments of the email already saved
     /// as <paramref name="documentId"/> (<see cref="UploadFinalizationPayload.AttachmentsOnly"/>).</param>
+    /// <param name="emailFilingDecision">Task 155c: what the Outlook email save decided for its <c>.eml</c> under the communication
+    /// (<see cref="UploadFinalizationPayload.EmailFilingDecision"/>), so the worker's documents for the save take it. Null for every
+    /// other save (omitted from the payload).</param>
     public async Task QueueUploadFinalizationAsync(
         Guid jobId,
         string idempotencyKey,
@@ -67,7 +70,8 @@ public class OfficeJobQueue
         CancellationToken cancellationToken,
         Guid? createdByPersonId = null,
         Guid? relatedCommunicationId = null,
-        bool attachmentsOnly = false)
+        bool attachmentsOnly = false,
+        EmailFilingDecisionPayload? emailFilingDecision = null)
     {
         _logger.LogDebug(
             "Queueing upload finalization job {JobId} for {ContentType}",
@@ -148,6 +152,7 @@ public class OfficeJobQueue
             CreatedByPersonId = createdByPersonId, // task 146 c1-r1 — carried with the team
             RelatedCommunicationId = relatedCommunicationId, // task 130 — the children's communication link
             AttachmentsOnly = attachmentsOnly, // task 138 — add missing attachments under the existing .eml only
+            EmailFilingDecision = emailFilingDecision, // task 155c — the .eml's filing, for the documents the worker creates
         };
 
         // Create the job message

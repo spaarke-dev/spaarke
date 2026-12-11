@@ -356,8 +356,9 @@ public static class EndpointMappingExtensions
 
         // POST /api/ai/document-intelligence/match-records and /associate-record (RecordMatchEndpoints) were
         // REMOVED by unified-access-control-r2 task 164 (owner round 10 item 1): no caller in the repo and not
-        // in any published API description (sweep findings #31 and #32). RecordMatchService stays — the
-        // background AttachmentClassificationJobHandler uses it with fixed arguments.
+        // in any published API description (sweep findings #31 and #32). RecordMatchService stayed for the background
+        // attachment-classification job, which spaarke-ai-platform-consolidation-r1 task 032 (#3653) then deleted; the
+        // service now has no caller, and its removal is a follow-up.
         if (app.Configuration.GetValue<bool>("DocumentIntelligence:RecordMatchingEnabled"))
         {
             app.MapRecordMatchingAdminEndpoints();

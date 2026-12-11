@@ -1021,6 +1021,7 @@
   <EntityRelationship Name="sprk_storedfile_procedureversion_procedureversion" />
   <EntityRelationship Name="sprk_storedfile_sourcecommunication_communication" />
   <EntityRelationship Name="sprk_storedfile_sourcedocument_document" />
+  <EntityRelationship Name="sprk_systemuser_playbookrun_onbehalfofuser" />
   <EntityRelationship Name="sprk_systemuser_PrimaryContact_contact" />
   <EntityRelationship Name="sprk_systemuser_PrimaryWorkOffice_sprk_workoffice" />
   <EntityRelationship Name="sprk_systemuser_rr_reviewedby" />

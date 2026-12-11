@@ -9,6 +9,7 @@ using Sprk.Bff.Api.Models.Office;
 using Sprk.Bff.Api.Services.Office;
 using Sprk.Bff.Api.Tests.Api.Office;
 using Sprk.Bff.Api.Tests.Shared.Office;
+using Sprk.Bff.Api.Tests.TestInfrastructure.SharedHost;
 using Xunit;
 
 namespace Sprk.Bff.Api.Tests.Integration.DataMutation.OfficeVersionSave;
@@ -26,7 +27,15 @@ namespace Sprk.Bff.Api.Tests.Integration.DataMutation.OfficeVersionSave;
 /// </remarks>
 [Trait("status", "task-145-word-add-in-r1")]
 public class OfficeSavePointerCheckTests
+    : SharedHostTest<OfficeVersionSaveSharedHost>, IClassFixture<OfficeVersionSaveSharedHost>
 {
+    // bff-test-host-sharing-r1 task 014: one host for the class; each test takes a fresh world (Fixture.UseNewWorld()), and the
+    // fixture empties the caches and the ownership double between tests, so a test reads nothing an earlier one wrote.
+    public OfficeSavePointerCheckTests(OfficeVersionSaveSharedHost fixture)
+        : base(fixture)
+    {
+    }
+
     private const string RfcId = "<CAF0-145-pointer@mail.example.com>";
     private const string SameName = "report.pdf";
     private const string DocumentDrive = "b!doc-drive";
@@ -46,9 +55,8 @@ public class OfficeSavePointerCheckTests
     [Fact]
     public async Task Add_WhenTheSavedChildsPointerIsNotVerified_IsARetryableRefusal_AndReadsNoChildFile()
     {
-        var world = new OfficeVersionSaveWorld();
-        using var factory = new OfficeVersionSaveTestWebAppFactory(world);
-        var client = factory.CreateClient();
+        var world = Fixture.UseNewWorld();
+        var client = Fixture.CreateClient();
         var emlId = await FirstSave(client, world);
         var childItem = SeedChildHolding(world, emlId, First);
         world.UnverifiedPointerItems.Add(childItem);
@@ -67,9 +75,8 @@ public class OfficeSavePointerCheckTests
     public async Task Add_WhenTheSavedChildsPointerIsVerified_QueuesTheOtherFile()
     {
         // Must-not-fire control: a verified pointer is read and compared, as before.
-        var world = new OfficeVersionSaveWorld();
-        using var factory = new OfficeVersionSaveTestWebAppFactory(world);
-        var client = factory.CreateClient();
+        var world = Fixture.UseNewWorld();
+        var client = Fixture.CreateClient();
         var emlId = await FirstSave(client, world);
         var childItem = SeedChildHolding(world, emlId, First);
 
@@ -84,9 +91,8 @@ public class OfficeSavePointerCheckTests
     [Fact]
     public async Task Add_WhenTheSavedEmlsPointerIsNotVerified_IsRefusedAsNotASavedEmail_AndReadsNoEml()
     {
-        var world = new OfficeVersionSaveWorld();
-        using var factory = new OfficeVersionSaveTestWebAppFactory(world);
-        var client = factory.CreateClient();
+        var world = Fixture.UseNewWorld();
+        var client = Fixture.CreateClient();
         var emlId = await FirstSave(client, world);
         var emlItem = world.Documents[emlId].ItemId!;
         world.UnverifiedPointerItems.Add(emlItem);
@@ -105,10 +111,9 @@ public class OfficeSavePointerCheckTests
     [Fact]
     public async Task VersionSaveRetry_WhenTheTargetsPointerIsNotVerified_IsNotAnsweredAsADuplicate_AndReadsNoFile()
     {
-        var world = new OfficeVersionSaveWorld();
+        var world = Fixture.UseNewWorld();
         var (documentId, itemId) = world.SeedDocument(DocumentDrive, "Brief.docx", MinimalDocx.Create("initial"));
-        using var factory = new OfficeVersionSaveTestWebAppFactory(world);
-        var client = factory.CreateClient();
+        var client = Fixture.CreateClient();
         var save = OfficeVersionSaveWorld.VersionSave(documentId, MinimalDocx.Create("draft B")) with { TargetEntity = Matter };
         (await client.SendAsync(Post(save, headerKey: null))).StatusCode.Should().Be(HttpStatusCode.Accepted);
         world.UnverifiedPointerItems.Add(itemId);
@@ -128,14 +133,13 @@ public class OfficeSavePointerCheckTests
     [Fact]
     public async Task ImmutableNameCollision_WhenTheOwningDocumentsPointerIsNotVerified_IsRefused_AndReadsNoFile()
     {
-        var world = new OfficeVersionSaveWorld();
+        var world = Fixture.UseNewWorld();
         var request = TypedNameEmailSave("<same-capture-145@test.com>", "The same reply.");
         var emlBytes = EmlBytesOf(request);
         var (_, ownerItem) = world.SeedDocument(SaveContainer, TypedName, emlBytes);
         world.UnverifiedPointerItems.Add(ownerItem);
-        using var factory = new OfficeVersionSaveTestWebAppFactory(world);
 
-        var response = await factory.CreateClient().PostAsJsonAsync("/api/office/save", request);
+        var response = await Fixture.CreateClient().PostAsJsonAsync("/api/office/save", request);
 
         response.StatusCode.Should().Be(HttpStatusCode.Conflict, "an unknown content is never 'identical'");
         (await Body(response)).GetProperty("errorCode").GetString().Should().Be(OfficeErrorCodes.NameCollision);

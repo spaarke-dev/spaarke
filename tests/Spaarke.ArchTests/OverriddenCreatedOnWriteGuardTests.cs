@@ -58,7 +58,7 @@ public sealed class OverriddenCreatedOnWriteGuardTests
         Assert.True(files.Count > 100, $"Only {files.Count} server source files were found; the guard would be vacuous.");
 
         var found = files
-            .Select(f => (Key: Key(f), Mentions: Mentions(File.ReadAllLines(f))))
+            .Select(f => (Key: Key(f), Mentions: Mentions(SourceScan.ReadLines(f))))
             .Where(x => x.Mentions.Count > 0)
             .ToDictionary(x => x.Key, x => x.Mentions, StringComparer.Ordinal);
 
@@ -90,7 +90,7 @@ public sealed class OverriddenCreatedOnWriteGuardTests
         var file = Path.Combine(SourceScan.RepoRoot, RefusalListFile.Replace('/', Path.DirectorySeparatorChar));
         Assert.True(File.Exists(file), $"{file} was not found; the guard would be vacuous.");
 
-        var statement = SourceScan.Statements(File.ReadAllLines(file)).Single(s => ColumnName.IsMatch(s.Statement));
+        var statement = SourceScan.Statements(SourceScan.ReadLines(file)).Single(s => ColumnName.IsMatch(s.Statement));
 
         Assert.Contains("CommonServerOwnedColumns", statement.Statement, StringComparison.Ordinal);
     }
@@ -103,7 +103,7 @@ public sealed class OverriddenCreatedOnWriteGuardTests
     public void TheGuard_FiresOnAPlantedWrite(int writer, string planted)
     {
         Assert.True(File.Exists(WriterFiles[writer]), $"{WriterFiles[writer]} was not found; the control would be vacuous.");
-        var lines = File.ReadAllLines(WriterFiles[writer]).Append(planted);
+        var lines = SourceScan.ReadLines(WriterFiles[writer]).Append(planted);
 
         Assert.NotEmpty(Mentions(lines));
     }
@@ -115,7 +115,7 @@ public sealed class OverriddenCreatedOnWriteGuardTests
         foreach (var writer in WriterFiles)
         {
             Assert.True(File.Exists(writer), $"{writer} was not found; the control would be vacuous.");
-            Assert.Empty(Mentions(File.ReadAllLines(writer)));
+            Assert.Empty(Mentions(SourceScan.ReadLines(writer)));
         }
     }
 }

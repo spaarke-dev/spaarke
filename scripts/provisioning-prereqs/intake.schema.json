@@ -57,6 +57,19 @@
       },
       "description": "T255 (INCOMING-141, unified-access-control-r2 task 141) — REQUIRED for every model. The Entra tenant id(s) of the CUSTOMER whose employees use this stamp (the `tid` in their workforce tokens), 1-10. Model 1: the customer's HOME tenant (its staff are B2B guests from there) — NEVER Spaarke's tenant and never this run's tenantId; Model 2: the customer's tenant (normally the same as tenantId — listed anyway, nothing is inferred). Never the CIAM tenant (spaarkeextid). H4b writes them as WorkforceIdentity__CustomerTenantIds__N on both BFF slots and removes any stale index; the BFF admits a first-sign-in email bind or contact creation only for a member (acct = 0) of a listed tenant, and an empty list denies every customer employee. H13 T7 checks both slots. Sent to POST /api/runs as nonSecretParameters.customerWorkforceTenantIds = the JSON array as a string; refused there (CustomerWorkforceTenantsRule: workforce-tenants-required / -invalid / -ciam-tenant / -spaarke-tenant) before anything is created. Lowercase GUIDs (so uniqueItems catches a repeat). Not expressible here, so checked only by POST /api/runs (and skill Step 1e-bis): a Model 1 value equal to tenantId, Spaarke's tenant, the CIAM tenant. Ask the customer's IT for it, or look it up from one of their domains (prereqs.yaml PRQ-C-13)."
     },
+    "customerStaffSystemUserIds": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 500,
+      "uniqueItems": true,
+      "items": {
+        "type": "string",
+        "format": "uuid",
+        "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+        "not": { "const": "00000000-0000-0000-0000-000000000000" }
+      },
+      "description": "P2 B (H11b) — OPTIONAL, Model 1. The Dataverse systemuser ids of B2B guests a person has confirmed are CUSTOMER STAFF (the -InternalUserIds of scripts/Set-ExternalFlagForB2BGuests.ps1), 1-500. H11b never sets sprk_isexternal on a listed user and never reviews one at h11b-guest-home-directory-unresolved; it records them by id in evidence, and reports (does not refuse) a listed id that is not a guest of the environment. Use it for a staffer whose address does not resolve to a customerWorkforceTenantIds directory. Omit when there are none. Sent to POST /api/runs as nonSecretParameters.customerStaffSystemUserIds = the JSON array as a string; refused there (CustomerStaffSystemUsersRule: customer-staff-ids-invalid) before anything is created; H11b re-checks it (external-flag-customer-staff-ids-invalid). Lowercase GUIDs (so uniqueItems catches a repeat). Ids only, never names or addresses."
+    },
     "subscriptionId": {
       "type": "string",
       "format": "uuid",

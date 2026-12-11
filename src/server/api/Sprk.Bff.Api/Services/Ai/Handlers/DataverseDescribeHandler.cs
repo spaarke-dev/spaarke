@@ -305,7 +305,8 @@ public sealed partial class DataverseDescribeHandler : IToolHandler
             return Error(tool, $"'{logicalName}' is not a valid table logical name.", ToolErrorCodes.ValidationFailed, startedAt);
         }
 
-        var response = await _dataverse.GetAsync(
+        // Task 011: asked once per request, still as the caller (ChatToolMetadataReads).
+        var response = await ChatToolMetadataReads.For(_dataverse, _httpContextAccessor).GetAsync(
             $"EntityDefinitions(LogicalName='{logicalName}')?$select=LogicalName,EntitySetName,DisplayName,Description,PrimaryIdAttribute,PrimaryNameAttribute" +
             "&$expand=Attributes($select=LogicalName,AttributeType,DisplayName,Description,IsPrimaryId,IsPrimaryName,RequiredLevel)",
             ct).ConfigureAwait(false);
@@ -448,8 +449,9 @@ public sealed partial class DataverseDescribeHandler : IToolHandler
             }
         }
 
-        // Resolve the entity-set name from metadata (logical name ≠ OData collection name).
-        var metaResponse = await _dataverse.GetAsync(
+        // Resolve the entity-set name from metadata (logical name ≠ OData collection name). Task 011: asked once per request,
+        // still as the caller (ChatToolMetadataReads); the record read below stays on the caller's own client.
+        var metaResponse = await ChatToolMetadataReads.For(_dataverse, _httpContextAccessor).GetAsync(
             $"EntityDefinitions(LogicalName='{logicalName}')?$select=EntitySetName,PrimaryIdAttribute",
             ct).ConfigureAwait(false);
         if (!metaResponse.IsSuccess)

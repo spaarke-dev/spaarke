@@ -129,8 +129,76 @@ Spaarke.Commands.Wizards = (function () {
     }).catch(function () { return ""; });
   }
 
+  // ---------------------------------------------------------------------------
+  // In-app hand-off (spaarke-mda-darkmode-theme-r3 task 061; FR-20; ADR-006 revision 2.4)
+  // ---------------------------------------------------------------------------
+  //
+  // A main form that carries the form-level wizard host (the FormWizardHost PCF, task 060) publishes an opener on the
+  // top window: window.top.__sprkInAppWizardOpener = { version: 1, open(name, data), isAlive() }. These wizards are
+  // offered to it first, with the same name and data string navigateTo gets, so they open in SprkModal instead of the
+  // platform dialog frame. The opener answers "closed" (the wizard ran: refresh as after the dialog), "busy" (another
+  // in-app wizard is open: open nothing) or "not-handled" (open the dialog with navigateTo exactly as before). No
+  // opener, another version, a top window that cannot be read, or an opener that throws or rejects also opens the
+  // dialog. Find Similar, Playbook Library and the email page are not offered: they always use navigateTo.
+  // The same list and helper are in sprk_secure_child_ribbon.js (a plain web resource cannot share code).
+
+  /** The window property the form-level host publishes its opener on (IN_APP_WIZARD_OPENER_GLOBAL in wizardLaunchers.ts). */
+  var IN_APP_OPENER_GLOBAL = "__sprkInAppWizardOpener";
+
+  /** The wizards offered to the form-level host first (FR-20). */
+  var IN_APP_WIZARDS = {
+    sprk_creatematterwizard: true,
+    sprk_createprojectwizard: true,
+    sprk_createeventwizard: true,
+    sprk_createtodowizard: true,
+    sprk_createreportcardwizard: true,
+    sprk_createinvoicewizard: true,
+    sprk_createworkassignmentwizard: true,
+    sprk_documentuploadwizard: true,
+    sprk_summarizefileswizard: true
+  };
+
+  /** The form-level host's opener (version 1), or null: none published, another version, or window.top not readable. */
+  function inAppOpener() {
+    try {
+      var opener = window.top && window.top[IN_APP_OPENER_GLOBAL];
+      return opener && opener.version === 1 && typeof opener.open === "function" ? opener : null;
+    } catch (e) {
+      return null; // a cross-origin top window throws on access
+    }
+  }
+
   /**
-   * Helper: open a webresource dialog and refresh form on close (and the launching subgrid, when given)
+   * Offers the launch to the form-level host; runs onClosed after an in-app wizard closes, nothing when the host is busy,
+   * and fallback (the navigateTo call) in every other case. Never throws.
+   */
+  function launchInAppOr(webresourceName, data, onClosed, fallback) {
+    var opener = IN_APP_WIZARDS[webresourceName] === true ? inAppOpener() : null;
+    if (!opener) {
+      return fallback();
+    }
+    var pending;
+    try {
+      pending = Promise.resolve(opener.open(webresourceName, data));
+    } catch (e) {
+      console.warn("[WizardCommands] The in-app wizard host failed; opening the dialog instead:", e);
+      return fallback();
+    }
+    return pending.then(function (status) {
+      if (status === "closed") return onClosed();
+      if (status === "busy") return undefined;
+      return fallback();
+    }, function (e) {
+      console.warn("[WizardCommands] The in-app wizard host failed; opening the dialog instead:", e);
+      return fallback();
+    }).catch(function (e) {
+      console.error("[WizardCommands] Wizard launch failed:", e);
+    });
+  }
+
+  /**
+   * Helper: open a webresource dialog and refresh form on close (and the launching subgrid, when given).
+   * An in-scope wizard is offered to the form-level host first (launchInAppOr).
    */
   function openWizardDialog(primaryControl, webresourceName, data, title, options, gridControl) {
     var dialogOptions = Object.assign({}, options || DIALOG_OPTIONS, { title: title });
@@ -144,15 +212,17 @@ Spaarke.Commands.Wizards = (function () {
       }
     }
 
-    Xrm.Navigation.navigateTo(
-      { pageType: "webresource", webresourceName: webresourceName, data: data },
-      dialogOptions
-    ).then(function () {
-      // Refresh form data after dialog closes
-      refreshAfterClose();
-    }).catch(function () {
-      // User cancelled or error — still try to refresh
-      refreshAfterClose();
+    launchInAppOr(webresourceName, data, refreshAfterClose, function () {
+      return Xrm.Navigation.navigateTo(
+        { pageType: "webresource", webresourceName: webresourceName, data: data },
+        dialogOptions
+      ).then(function () {
+        // Refresh form data after dialog closes
+        refreshAfterClose();
+      }).catch(function () {
+        // User cancelled or error — still try to refresh
+        refreshAfterClose();
+      });
     });
   }
 

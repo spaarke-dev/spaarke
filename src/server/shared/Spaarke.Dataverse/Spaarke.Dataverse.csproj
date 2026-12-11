@@ -20,7 +20,7 @@
          Spaarke.Core.Tests pins (a higher pin here is an NU1605 downgrade there). Not a new package in the BFF or the job:
          both run on the ASP.NET Core shared framework, which supplies this assembly, so the publish size is unchanged. -->
     <PackageReference Include="Microsoft.Extensions.Options" Version="8.0.2" />
-    <PackageReference Include="Microsoft.Identity.Client" Version="4.87.0" />
+    <PackageReference Include="Microsoft.Identity.Client" Version="4.90.1" />
     <PackageReference Include="Microsoft.PowerPlatform.Dataverse.Client" Version="1.2.26" />
 
     <!-- net10 retarget (task 003): System.Formats.Asn1 / System.Text.Json / System.Text.RegularExpressions

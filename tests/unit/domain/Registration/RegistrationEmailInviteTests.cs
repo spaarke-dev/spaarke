@@ -139,10 +139,8 @@ public class RegistrationEmailInviteTests
         storedBody.Should().NotContain(invite.Code).And.NotContain("invite=");
         storedBody.Should().Be(sent.Body.Replace(encodedLink, RegistrationEmailService.RemovedInviteLinkText),
             "the stored body is the sent email with only the link replaced");
-        _enrichment.Verify(
-            e => e.EnrichAsync(It.IsAny<Guid>(), It.IsAny<CommunicationDirection>(), It.IsAny<NormalizedMessage>(),
-                It.IsAny<Guid?>(), It.IsAny<CancellationToken>()),
-            Times.Never);
+        // Either EnrichAsync overload (bff-performance-r1 task 010: the send calls the one that carries the owner lookups).
+        _enrichment.Invocations.Should().NotContain(i => i.Method.Name == nameof(ICommunicationEnrichmentService.EnrichAsync));
 
         // No log line carries the code or its hash.
         _log.Lines.Should().NotBeEmpty();

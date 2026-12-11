@@ -200,6 +200,18 @@ public sealed class InMemoryTenantCache : ITenantCache
         }
     }
 
+    /// <summary>
+    /// Removes every entry. A shared test host registers it with its fixture (<c>SharedHostFixture.Register(cache.Clear)</c>)
+    /// so marks one test writes are gone before the next test starts (bff-test-host-sharing-r1 FR-01, design §4.5).
+    /// </summary>
+    public void Clear()
+    {
+        lock (_gate)
+        {
+            _store.Clear();
+        }
+    }
+
     private static bool IsExpired((byte[] Bytes, DateTimeOffset? AbsoluteExpiry, TimeSpan? Sliding, DateTimeOffset LastAccess) entry)
     {
         if (entry.AbsoluteExpiry.HasValue && entry.AbsoluteExpiry.Value < DateTimeOffset.UtcNow)

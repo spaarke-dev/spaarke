@@ -16,8 +16,10 @@
  */
 import {
   validateState,
+  validateLocalAttachmentFile,
   initialState,
   ATTACHMENT_MAX_COUNT,
+  ATTACHMENT_MAX_FILE_BYTES,
   ATTACHMENT_MAX_TOTAL_BYTES,
 } from '../EmailComposer.reducer';
 import type {
@@ -128,6 +130,36 @@ describe('validateState — structural attachment caps (apply regardless of forS
       attachments: [att('kept', half), { ...att('dropped', half), selected: false }],
     });
     expect(codes(state)).not.toContain('ATTACHMENT_TOO_LARGE');
+  });
+});
+
+describe('validateLocalAttachmentFile — Communication attachments allow-list (FR-12)', () => {
+  const XLSX = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
+  const PPTX = 'application/vnd.openxmlformats-officedocument.presentationml.presentation';
+
+  it.each([
+    ['photo.png', 'image/png'],
+    ['photo.jpg', 'image/jpeg'],
+    ['anim.gif', 'image/gif'],
+    ['book.xlsx', XLSX],
+    ['deck.pptx', PPTX],
+  ])('accepts %s (%s) within the cap', (name, type) => {
+    expect(validateLocalAttachmentFile({ size: 1024, type, name })).toBeNull();
+  });
+
+  it('still refuses a .zip with a visible ATTACHMENT_BLOCKED_TYPE message naming the allowed types', () => {
+    const rejection = validateLocalAttachmentFile({ size: 1024, type: 'application/zip', name: 'bundle.zip' });
+    expect(rejection?.code).toBe('ATTACHMENT_BLOCKED_TYPE');
+    expect(rejection?.message).toMatch(/PNG, JPEG, GIF, XLSX, PPTX/);
+  });
+
+  it('refuses a newly allowed type over the 25 MB per-file cap (a 26 MB png)', () => {
+    const rejection = validateLocalAttachmentFile({
+      size: ATTACHMENT_MAX_FILE_BYTES + 1024 * 1024,
+      type: 'image/png',
+      name: 'big.png',
+    });
+    expect(rejection?.code).toBe('ATTACHMENT_TOO_LARGE');
   });
 });
 

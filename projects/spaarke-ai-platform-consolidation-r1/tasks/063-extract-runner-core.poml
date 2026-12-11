@@ -1,0 +1,135 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task id="063" project="spaarke-ai-platform-consolidation-r1">
+  <metadata>
+    <title>Extract intake's runner core behind the contract</title>
+    <phase>6 Durable</phase>
+    <gate>blocked: intake-r1 Phase 1 closed, PR #3857 merged, intake-r1 agrees</gate>
+    <status>not-started</status>
+    <rigor>FULL</rigor>
+    <rigor-reason>Tags include bff-api; refactors live runner code and depends on 4 tasks.</rigor-reason>
+    <model-tier>opus</model-tier>
+    <model-tier-reason>Whole-subsystem extraction from another project's live code (~11.5k lines, 26 files) under a parity suite; plan Risk Register R4.</model-tier-reason>
+    <effort>xhigh</effort>
+    <parallel-group>none</parallel-group>
+    <parallel-safe>false</parallel-safe>
+    <parallel-reason>Changes Services/Intake/** with intake-r1; shares PlaybookRunRecordStore.cs with 062</parallel-reason>
+    <deps>001,060,061,062</deps>
+    <tags>bff-api, worker, job, refactoring</tags>
+  </metadata>
+
+  <prompt>Extract intake's runner core (run row and claim, stored step results, waits, re-enqueue, timeout, redrive) behind the 061 contract so any BFF-hosted workflow can run on it. Add only arguments, cancel and the run record; intake runs on the core with no behaviour change.</prompt>
+  <role>SPAARKE platform developer. Follow ADRs strictly. Expert in ADR-004 job handlers, row-version claims and behaviour-preserving refactors.</role>
+  <goal>The core runs NDA intake and a non-intake test workflow; generic runs use job type 7 with sprk_harnesskey and need no sprk_servicerequest; intake's tests pass unchanged; each run writes a sprk_playbookrun row.</goal>
+
+  <context>
+    <background>FR-25, FR-26, FR-24a (runner half); design §5.6. The run is tied to the request today: the run id comes from RunIdFor(requestId, passKey) (IntakeRunStore.cs:171, used ~:227), sprk_servicerequest is set ~:244, and IntakeRunJobHandler poisons a payload without requestId (:126) or with another request (:143). Job type 7 = IntakeRun (Models/ProcessingJob.cs:139); sprk_harnesskey exists (IntakeRunStore.cs:64). Re-enqueue also runs from Services/Intake/Engine/. Intake's front door maps its request into arguments and sets "on behalf of" to the requester. 022's NoThirdDurableHostGuardTests allow-lists intake's runner types; move them to the core.</background>
+    <relevant-files>
+      <file role="modify">src/server/api/Sprk.Bff.Api/Services/Intake/IntakeRunJobHandler.cs</file>
+      <file role="modify">src/server/api/Sprk.Bff.Api/Services/Intake/IntakeRunStore.cs</file>
+      <file role="modify">src/server/api/Sprk.Bff.Api/Services/Intake/IntakeRunContracts.cs</file>
+      <file role="modify">src/server/api/Sprk.Bff.Api/Services/Intake/FrontDoorIntake.cs</file>
+      <file role="canonical-reference">src/server/api/Sprk.Bff.Api/Services/Ai/DurableWorkflows/DurableWorkflowContract.cs (from 061)</file>
+      <file role="new">src/server/api/Sprk.Bff.Api/Services/Ai/DurableWorkflows/Runner/DurableRunStore.cs</file>
+      <file role="new">src/server/api/Sprk.Bff.Api/Services/Ai/DurableWorkflows/Runner/DurableRunJobHandler.cs</file>
+      <file role="modify">tests/Spaarke.ArchTests/NoThirdDurableHostGuardTests.cs (from 022)</file>
+      <file role="new">tests/integration/seam/Ai/DurableRunnerGenericWorkflowSeamTests.cs</file>
+    </relevant-files>
+    <dependencies>
+      <dependency task="060" status="pending">ADR-052 amendment, merged before or with this PR (001 carries ADR-039's text)</dependency>
+      <dependency task="061" status="pending">Contract and typed arguments</dependency>
+      <dependency task="062" status="pending">"On behalf of" column</dependency>
+    </dependencies>
+  </context>
+
+  <constraints>
+    <constraint source="project">Scope: Services/Intake/**. intake-r1 agrees the design before code and the PR before merge (CLAUDE.md §4); record both in the PR.</constraint>
+    <constraint source="project">Scope: parity. Intake tests in tests/integration/{data-mutation,seam,auth}/Intake, tests/integration/contract/Api/Intake, tests/unit/domain/Intake and tests/Spaarke.ArchTests/Intake*Tests.cs pass with no test edited.</constraint>
+    <constraint source="ADR-036">Scope: job types. Generic runs reuse job type 7 with sprk_harnesskey; no new ProcessingJobType value.</constraint>
+    <constraint source="ADR-052">Scope: features. Arguments, cancel and the run record only: no fan-out, durable timer, new wait kind or Durable Task package.</constraint>
+    <constraint source="ADR-004">Scope: every handler touched stays idempotent under at-least-once delivery; payloads carry identifiers only (ADR-015).</constraint>
+    <constraint source="project">Scope: run record. Rows go through PlaybookRunRecordStore; a failed write never fails the run (FR-14).</constraint>
+    <constraint source="project">The implementer states the Placement Justification in the PR (`.claude/constraints/bff-extensions.md`) and verifies BFF publish size ≤ 60 MB with the per-task delta (`.claude/constraints/azure-deployment.md`).</constraint>
+    <constraint source="project">Scope: gate (intake-r1, 2026-12-08). intake-r1 Phase 1 is not closed (its tasks 018 and 029 wait on the owner's hand tests A1–A8); intake-r1 says when it closes. Sequence 063 after intake's #3340 fix (a second approval cycle on one request), or agree the order with intake-r1.</constraint>
+    <constraint source="project">Scope: compile parity. IntakeRunJobHandler, IntakeRunStore and their constructor signatures stay as intake's types over the core: three suites construct the handler directly (IntakeRunTestBed.cs:176, IntakeEngineDispatchSeamTests.cs:1686, NdaIntakeHarnessSeamTests.cs:2124). State this in notes/runner-extraction.md.</constraint>
+    <constraint source="project">Scope: behaviour the core keeps exactly: deterministic RunIdFor(request, passKey); the If-Match claim with the #3688 single re-read and retry (IsClaimedByAnother), also in HoldUnsentRunAsync; a resumed run never re-runs an AI step; the terminal state written last; the per-door and per-harness kill switches (ADR-032); engine completions untrusted and bound to their run; the external run-status read (#3519 outputsMayBeIncomplete); the admin redrive of held runs (#3353).</constraint>
+    <constraint source="project">Scope: access. A generic run with no sprk_servicerequest needs its own ownership rule (today #3310: a run is never more exposed than its request), reviewed by uac-r2, before any generic run is created on any environment.</constraint>
+    <constraint source="project">Scope: review. Send notes/runner-extraction.md to intake-r1 before any code, and the PR again before merge.</constraint>
+    <constraint source="uac-r2, 2026-12-10">Binding for the "on behalf of" value (sprk_onbehalfofuser, PlaybookRunRecord.OnBehalfOf; task-062-notes.md, "Binding for 063 and 064"). Source: only a server-recorded principal, the request's server-stamped requester (063) or the schedule owner read app-only at the tick (064); never request JSON, run arguments, input context, or a RunIdentity built from a request. Who: an enabled, interactive person; no application user, not disabled; if the owner is a team, write nothing. Scope: Full only if that person can read the run's subject and documents, checked at start; otherwise status only. For 064, report who can reassign a schedule row. Set TriggerSource explicitly to a non-Person value. Move the producer guard to ArchTests, matching \bOnBehalfOf\s*=(?!=) anywhere plus positional RunIdentity construction, and pin the exact producer list. Tests: spoofed input, an application user, a disabled user, a team owner. Also bound and catch the on-behalf-of user lookup in PlaybookRunRecordStore.DecideReadAsync (062 known limit K-b): a fault counts as None. Review: this task goes to uac-r2 before merge.</constraint>
+  </constraints>
+
+  <knowledge>
+    <files>
+      <file>.claude/constraints/api.md</file>
+      <file>.claude/constraints/jobs.md</file>
+      <file>.claude/patterns/api/endpoint-definition.md</file>
+      <file>.claude/patterns/api/endpoint-filters.md</file>
+      <file>.claude/patterns/api/background-workers.md</file>
+      <file>.claude/patterns/api/scheduled-jobs.md</file>
+      <file>src/server/api/Sprk.Bff.Api/CLAUDE.md</file>
+      <file>.claude/adr/ADR-052-workload-placement.md</file>
+      <file>.claude/adr/ADR-004-job-contract.md</file>
+      <file>.claude/adr/ADR-036-background-job-infrastructure.md</file>
+      <file>docs/architecture/background-workers-architecture.md</file>
+    </files>
+    <patterns>
+      <pattern name="Row-version claim, stored step results" location="src/server/api/Sprk.Bff.Api/Services/Intake/IntakeRunStore.cs">The behaviour the core keeps</pattern>
+    </patterns>
+  </knowledge>
+
+  <steps mode="prescriptive">
+    <step order="1">Confirm the gate (intake-r1 Phase 1 closed, #3857 merged, 060 merged or in this PR); else stop.</step>
+    <step order="2">Write the extraction design (what moves, what stays intake's, run-id source for generic runs) in notes/runner-extraction.md; get intake-r1's agreement.</step>
+    <step order="3">Run intake's tests on the base SHA; record the result.</step>
+    <step order="4">Move the core into Services/Ai/DurableWorkflows/Runner in small commits, intake tests green after each.</step>
+    <step order="5">Make sprk_servicerequest optional; generic runs key on harness key plus an idempotency key.</step>
+    <step order="6">Wire arguments, cancel and the run-row write; map intake's request into arguments and "on behalf of".</step>
+    <step order="7">Update NoThirdDurableHostGuardTests; write DurableRunnerGenericWorkflowSeamTests.</step>
+    <step order="8">Run tests: all intake suites, tests/Spaarke.ArchTests, the BFF test project.</step>
+    <step order="9">Update tasks/TASK-INDEX.md: change this task's status cell to `✅ [done]`.</step>
+    <step order="10">Record deviations in projects/spaarke-ai-platform-consolidation-r1/notes/.</step>
+  </steps>
+
+  <escalation>
+    <trigger>If any intake test needs an edit to pass, STOP and escalate to the owner and intake-r1.</trigger>
+    <trigger>If the core needs fan-out, a durable timer, a new wait kind or a new JobType, STOP: that is Durable Task work.</trigger>
+    <trigger>If intake-r1 does not agree the design, or #3857 is still open, STOP and wait.</trigger>
+  </escalation>
+
+  <justification>
+    <existing>notes/reuse-scan.md row 1 (extend intake's harness, store and handler). CAPABILITY-INDEX rows 34, 36. IntakeRunStore.cs and IntakeRunJobHandler.cs are the code extracted.</existing>
+    <extension>Extracted, not rebuilt: same table, job type and claim. New files hold the generic core because Services/Intake is intake-r1's and requires sprk_servicerequest.</extension>
+    <cost-of-doing-nothing>Scheduled runs (064) and the specialist agents' automated door have no durable runner: no waits, lost on restart, no run record.</cost-of-doing-nothing>
+  </justification>
+
+  <tools><tool name="dotnet">Build and test</tool></tools>
+
+  <outputs>
+    <output type="code">src/server/api/Sprk.Bff.Api/Services/Ai/DurableWorkflows/Runner/DurableRunStore.cs</output>
+    <output type="code">src/server/api/Sprk.Bff.Api/Services/Ai/DurableWorkflows/Runner/DurableRunJobHandler.cs</output>
+    <output type="test">tests/integration/seam/Ai/DurableRunnerGenericWorkflowSeamTests.cs</output>
+    <output type="docs">projects/spaarke-ai-platform-consolidation-r1/notes/runner-extraction.md</output>
+  </outputs>
+
+  <acceptance-criteria>
+    <criterion testable="true">Every intake suite named in the constraints passes with no test file changed.</criterion>
+    <criterion testable="true">A non-intake workflow starts with typed arguments, waits for an external job, resumes, completes and writes one sprk_playbookrun row; 061's argument document starts it.</criterion>
+    <criterion testable="true">A generic run is created and claimed with no sprk_servicerequest; a duplicate delivery runs no step twice.</criterion>
+<criterion testable="true">Owner decision 2026-12-09: contracts-r2's two fixed two-step runs (general contract review: review-segment, then plan; redline summary, task 021, owner decision 2026-12-09: markup, then summary), each one engine dispatch then one ContractReviewJobSender follow-up job to ContractReviewJobHandler, run as run kinds of the runner core, and the "known unseen shape" paragraph in NoThirdDurableHostGuardTests is removed; any second-job dedupe gap (key not deduped on sdap-jobs) is closed by the core's claim. Keep or replace contracts-r2's ContractReviewJobNeverSendsGuardTests (tests/Spaarke.ArchTests) and ContractReviewJobTests.Job_NeverSendsSubmitsOrSchedulesAnything_OnAnyPath.</criterion>
+    <criterion testable="true">Owner decision 2026-12-10 (deferred to the core): contracts-r2 task 022, key-term compare across agreements (FR-19: one extraction call per agreement through the facade, quote check, cell rows, table read by the starter), is NOT added to ContractReviewJobHandler as a third kind. It runs as a workflow on this runner core once the core ships, with the run row through PlaybookRunRecordStore and the caller's OBO text read at start. The owner chose to wait rather than widen the 2026-12-09 exception ("we don't need this feature urgently"; one shared runner is the direction). When 063 is done, tell specialist-legal-agents-r1 (which runs contracts-r2) that 022 can start on the core. Portable parts already built on contracts-r2 (owner rule 2026-12-10: only superseded, non-portable work waits): IAgreementAi.ExtractKeyTermsAsync (865236b573), AgreementKeyTermsLimits, AgreementQuoteCheck and the #4042 fixture, and the store members RecordKeyTermCellsAsync / IsKeyTermCellsCommittedAsync with the starter-only read (c3de25421f, reviewed 2026-12-10). The workflow on the core must issue the run through ReviewIdentityService (review type, side, review id, route code; a compare's side is the caller's), write the whole agreements x columns table in ONE RecordKeyTermCellsAsync call (at most 5 x 20), and batch each facade call by AgreementKeyTermsLimits.MaxColumnsPerRunFor(text). Consider a generic step-result-rows API on the core for the domain row families (position outcomes, redline, key-term cells), with the parsing staying in the contracts area.</criterion>
+<criterion testable="true">Owner decision 2026-12-10 (in contracts-r2's session): contracts-r2 task 025 (four-column Word playbook export) waits for the core "so this is part of the automated process". 063 covers: (1) the export-playbook start (planned IContractReviewAi.StartPlaybookExportAsCallerAsync(http, practice, side, ct) through ContractReviewService.StartAsync; operation IntakeEngineContract.ExportPlaybook); (2) its completion: store the docx and complete the run (today the export-playbook completion only closes the dispatch row, so a successful export would leave the run Running); (3) run output files: a workflow's generated file reaches the caller (none exists today: MCP results are text plus JSON, and the download endpoints serve only sprk_document and Finance files). Design the run-output-file read on the core (owner-scoped like the run read), not per project. The portable profile-to-playbook mapper is built on contracts-r2 now. Contracts-r2 task 023 (obligations into events) also waits for the core (owner 2026-12-10); its Action and facade method are built now.</criterion>
+<criterion testable="true">Cancel between steps stops the run and records it as cancelled.</criterion>
+    <criterion testable="true">ProcessingJobType has no new value; NoThirdDurableHostGuardTests passes with the core allow-listed and still fires on its planted runner.</criterion>
+    <criterion testable="true">Negative: a payload naming an unknown harness key is poisoned, not retried.</criterion>
+    <criterion testable="true">Cover the stated contract plus the edge cases named above; anything beyond needs a one-line justification in task notes.</criterion>
+    <criterion testable="true">Every intake test suite compiles and passes with no edit, including the three that construct IntakeRunJobHandler directly.</criterion>
+    <criterion testable="true">A resumed run does not re-run a completed AI step, and the terminal state is the last write, for both an intake run and a generic run.</criterion>
+    <criterion testable="true">Negative: no generic run can be created until the uac-r2-reviewed ownership rule is in place.</criterion>
+  </acceptance-criteria>
+
+  <notes>spec.md FR-25, FR-26, Success Criterion 7; plan.md R4. Intake tests also live in tests/integration/contract/Api/Intake. CAPABILITY-INDEX rows 34/36 need the core's path: hand the row text to the main session (sub-agents cannot write .claude/).</notes>
+
+  <execution>
+    <skill>.claude/skills/task-execute/SKILL.md</skill>
+    <protocol>Before starting, load all files listed in &lt;knowledge&gt;&lt;files&gt;. Follow task-execute for the pre-execution checklist.</protocol>
+  </execution>
+</task>

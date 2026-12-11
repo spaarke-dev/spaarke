@@ -48,7 +48,7 @@ public class FinanceBaseValuesSingleDefinitionGuardTests
     private static string CodeOf(string relativePath)
     {
         var path = Path.Combine(SourceScan.RepoRoot, "src", "server", "api", "Sprk.Bff.Api", relativePath.Replace('/', Path.DirectorySeparatorChar));
-        return string.Join('\n', File.ReadAllLines(path)
+        return string.Join('\n', SourceScan.ReadLines(path)
             .Where(l => !l.TrimStart().StartsWith("//", StringComparison.Ordinal) && !l.TrimStart().StartsWith("*", StringComparison.Ordinal)));
     }
 
@@ -158,7 +158,7 @@ public class FinanceBaseValuesSingleDefinitionGuardTests
         var roots = new[] { Path.Combine(bff, "Services", "Finance"), Path.Combine(bff, "Api", "Finance") };
         return SourceScan.ServerSourceFiles()
             .Where(f => roots.Any(r => f.StartsWith(r + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase)))
-            .Select(f => (RelativeToBff(f), File.ReadAllText(f)));
+            .Select(f => (RelativeToBff(f), SourceScan.ReadText(f)));
     }
 
     [Fact(DisplayName = "ebilling-r1 198 (ADR-015): no finance log template names money (spend, amount, budget, total, billed, variance, utilization, velocity)")]
@@ -224,7 +224,7 @@ public class FinanceBaseValuesSingleDefinitionGuardTests
     [Fact(DisplayName = "ebilling-r1 D-130: no source under src/server/** outside FinanceBaseValues and the baselined non-spend files names an invoice amount column")]
     public void NoServerSource_OutsideTheBaseline_NamesAnInvoiceAmountColumn()
     {
-        var named = FilesNamingAnAmountColumn(SourceScan.ServerSourceFiles().Select(f => (RelativeToBff(f), File.ReadAllText(f))))
+        var named = FilesNamingAnAmountColumn(SourceScan.ServerSourceFiles().Select(f => (RelativeToBff(f), SourceScan.ReadText(f))))
             .Where(p => p != "Services/Finance/FinanceBaseValues.cs").ToList();
 
         Assert.True(named.Except(AmountColumnBaseline.Keys).Count() == 0,

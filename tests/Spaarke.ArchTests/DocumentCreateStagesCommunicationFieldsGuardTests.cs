@@ -103,7 +103,7 @@ public class DocumentCreateStagesCommunicationFieldsGuardTests
             var path = Path.Combine(SourceScan.RepoRoot, file.Replace('/', Path.DirectorySeparatorChar));
             Assert.True(System.IO.File.Exists(path), $"{file} not found; update this guard if the file moved.");
 
-            var sites = OfficeCreateSites(System.IO.File.ReadAllText(path));
+            var sites = OfficeCreateSites(SourceScan.ReadText(path));
             total += sites.Count;
             foreach (var (request, applies) in sites)
             {
@@ -128,7 +128,7 @@ public class DocumentCreateStagesCommunicationFieldsGuardTests
         Assert.True(System.IO.File.Exists(path), $"{File_} not found; update this guard if the file moved.");
 
         Assert.True(
-            StagesCommunicationFields(System.IO.File.ReadAllText(path)),
+            StagesCommunicationFields(SourceScan.ReadText(path)),
             $"{File_}: {Method} no longer calls StageDocumentCommunicationFields(document, request). Without it an "
             + "email-derived sprk_document is created with neither sprk_relatedcommunication nor Restricted "
             + "sprk_accesspermission (task 130, #2126), and no Office test notices because they all mock the create.");
@@ -186,7 +186,7 @@ public class DocumentCreateStagesCommunicationFieldsGuardTests
         {
             var relative = SourceScan.Relative(file).Replace('\\', '/');
             var allowed = Setters.FirstOrDefault(s => s.File == relative).Method;
-            var outside = RecordAssignmentsOutside(System.IO.File.ReadAllText(file), allowed);
+            var outside = RecordAssignmentsOutside(SourceScan.ReadText(file), allowed);
             if (outside > 0)
                 problems.Add($"{relative}: {outside} assignment(s) of AccessInheritanceRecord outside {allowed ?? "a listed setter"}");
         }
@@ -195,7 +195,7 @@ public class DocumentCreateStagesCommunicationFieldsGuardTests
         {
             var path = Path.Combine(SourceScan.RepoRoot, file.Replace('/', Path.DirectorySeparatorChar));
             Assert.True(
-                System.IO.File.Exists(path) && MethodBody(System.IO.File.ReadAllText(path), method) is { } body
+                System.IO.File.Exists(path) && MethodBody(SourceScan.ReadText(path), method) is { } body
                     && RecordAssignment.Matches(body).Count >= min,
                 $"{file} {method} should set AccessInheritanceRecord ({min}+ assignment(s)): the scan lost its signal.");
         }

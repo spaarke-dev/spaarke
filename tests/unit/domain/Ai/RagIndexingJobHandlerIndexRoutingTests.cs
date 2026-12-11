@@ -71,7 +71,7 @@ public sealed class RagIndexingJobHandlerIndexRoutingTests
 
     private RagIndexingJobHandler Handler() => new(
         _files.Object, _idempotency.Object, _documents.Object, _names.Object,
-        TestDocumentIndexParentResolver.Over(), new RagTelemetry(), NullLogger<RagIndexingJobHandler>.Instance);
+        TestDocumentIndexParentResolver.Over(), new RagTelemetry(), new Sprk.Bff.Api.Services.NotificationService(Moq.Mock.Of<Spaarke.Dataverse.IGenericEntityService>(), Microsoft.Extensions.Logging.Abstractions.NullLogger<Sprk.Bff.Api.Services.NotificationService>.Instance), NullLogger<RagIndexingJobHandler>.Instance);
 
     [Theory]
     [InlineData("spaarke-invoices-index")]

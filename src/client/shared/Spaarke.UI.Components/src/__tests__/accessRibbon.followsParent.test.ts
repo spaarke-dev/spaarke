@@ -116,7 +116,15 @@ function load(gate: Record<string, unknown>) {
 
   const ribbon = win.Spaarke?.Access?.Ribbon;
   expect(ribbon?.VERSION).toBe('1.8.0'); // the real script ran
-  return { ribbon, retrieveRecord, openConfirmDialog, openAlertDialog, addGlobalNotification, authenticatedFetch, gateFetch };
+  return {
+    ribbon,
+    retrieveRecord,
+    openConfirmDialog,
+    openAlertDialog,
+    addGlobalNotification,
+    authenticatedFetch,
+    gateFetch,
+  };
 }
 
 function form(entityName: string) {
@@ -156,22 +164,25 @@ describe('task 175 (round 87) — Make Secure on a filed record follows its norm
     ['sprk_workassignment', OPEN_FLOOR],
     ['sprk_project', OPEN_FLOOR],
     ['sprk_workassignment', { followsParents: FILED_UNDER_MATTER, parentUnverifiable: false }],
-  ])('a NOT secure %s filed under a parent whose floor is not secure: Make Secure shown (%o)', async (entityName, gate) => {
-    const { ribbon, retrieveRecord, gateFetch } = load(gate);
-    retrieveRecord.mockResolvedValue(NOT_SECURE);
+  ])(
+    'a NOT secure %s filed under a parent whose floor is not secure: Make Secure shown (%o)',
+    async (entityName, gate) => {
+      const { ribbon, retrieveRecord, gateFetch } = load(gate);
+      retrieveRecord.mockResolvedValue(NOT_SECURE);
 
-    const [make, remove] = await Promise.all([
-      ribbon.canMakeSecure(form(entityName)),
-      ribbon.canRemoveSecure(form(entityName)),
-    ]);
+      const [make, remove] = await Promise.all([
+        ribbon.canMakeSecure(form(entityName)),
+        ribbon.canRemoveSecure(form(entityName)),
+      ]);
 
-    expect(make).toBe(true);
-    expect(remove).toBe(false); // not secure
-    expect(gateFetch).toHaveBeenCalledTimes(1); // ONE can-manage-access answer for every rule
-    expect(gateFetch.mock.calls[0][0]).toBe(
-      `${BFF}/api/v1/external-access/can-manage-access?recordType=${RECORD_TYPES[entityName]}&recordId=${RECORD_ID}`
-    );
-  });
+      expect(make).toBe(true);
+      expect(remove).toBe(false); // not secure
+      expect(gateFetch).toHaveBeenCalledTimes(1); // ONE can-manage-access answer for every rule
+      expect(gateFetch.mock.calls[0][0]).toBe(
+        `${BFF}/api/v1/external-access/can-manage-access?recordType=${RECORD_TYPES[entityName]}&recordId=${RECORD_ID}`
+      );
+    }
+  );
 
   it('an unfinished secure child under a secure floor: Make Secure ("finish") shown, Remove Secure hidden', async () => {
     const { ribbon, retrieveRecord } = load(SECURE_FLOOR);
@@ -312,7 +323,8 @@ describe('task 175 — the 409 sdap.access.access_follows_parent refusal (Remove
   const REFUSAL = 'sdap.access.access_follows_parent';
 
   it("the server's message, no retry; the cached answer is forgotten and asked again", async () => {
-    const { ribbon, retrieveRecord, gateFetch, openConfirmDialog, authenticatedFetch, openAlertDialog } = load(OPEN_FLOOR);
+    const { ribbon, retrieveRecord, gateFetch, openConfirmDialog, authenticatedFetch, openAlertDialog } =
+      load(OPEN_FLOOR);
     retrieveRecord.mockResolvedValue(SECURE_USER_OWNED);
     const page = form('sprk_workassignment');
     expect(await ribbon.canRemoveSecure(page)).toBe(true);

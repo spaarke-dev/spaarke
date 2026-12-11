@@ -144,7 +144,7 @@ public class ExternalLookupAbsentReadGuardTests
         [Bff + "Services/Communication/CommunicationOpenThreadGate.cs::CommunicationOpenThreadGate.ReadVisibleCommunicationIdsAsync"] = new(1, Category.FailsClosed, "a communication row whose thread lookup was not returned (or is null) is left out of the visible set, so it is withheld; the select lists MessageThreadLookupValue (the communication $select built in ReadVisibleCommunicationIdsAsync)"),
         [Bff + "Services/Communication/CommunicationThreadReadService.cs::CommunicationThreadReadService.BuildParticipantClauseAsync"] = new(1, Category.PositiveOnly, "participant message ids build a positive filter; positive-only: an absent id adds nothing to it"),
         [Bff + "Services/Communication/CommunicationThreadReadService.cs::CommunicationThreadReadService.IsAboutForCaller"] = new(1, Category.FailsClosed, "fm task 056: the about re-check; an absent reference, sender or recipient column never equals the caller or the record, and an absent typed regarding column fails CarriesNoTypedRegarding, so the row is not shown"),
-        [Bff + "Services/Communication/CommunicationThreadReadService.cs::CommunicationThreadReadService.LoadAttachmentsAsync"] = new(2, Category.PositiveOnly, "attachment rows of already-authorised messages; positive-only: an absent message or document id adds no attachment"),
+        [Bff + "Services/Communication/CommunicationThreadReadService.cs::CommunicationThreadReadService.LoadAttachmentsAsync"] = new(2, Category.PositiveOnly, "attachment rows of already-authorised messages; positive-only: an absent message or document id adds no attachment, and for an external caller (uac-r2 gate F1) an absent document id omits the ref"),
         [Bff + "Services/Communication/CommunicationThreadReadService.cs::CommunicationThreadReadService.ParseMessageRow"] = new(3, Category.PositiveOnly, "thread id absent reads as empty (not in the open-thread set, so hidden); an absent author never matches own; positive-only"),
         [Bff + "Services/Communication/CommunicationThreadReadService.cs::CommunicationThreadReadService.ReadVisibleCommunicationAsync"] = new(1, Category.FailsClosed, "an absent thread id is empty, which is not in the open-thread set, so the message is hidden"),
         [Bff + "Services/Communication/CommunicationThreadReadService.cs::CommunicationThreadReadService.ResolveRegardingFromRow"] = new(1, Category.FailsClosed, "fix round 3e: a thread row that does not carry every typed regarding column has an unknown anchor (withheld on the list, null for the single read, which the send route refuses); both selects are built from ThreadRegardingFields and pinned"),
@@ -508,7 +508,7 @@ public class ExternalLookupAbsentReadGuardTests
     public void EveryLookupColumnRead_IsAReviewedSite()
     {
         var files = ScopeFilePaths().ToList();
-        var codes = files.ToDictionary(f => f, f => SourceScan.CodeText(File.ReadAllLines(f)));
+        var codes = files.ToDictionary(f => f, f => SourceScan.CodeText(SourceScan.ReadLines(f)));
         var names = LookupNames(codes.Values);
 
         var violations = new List<string>();

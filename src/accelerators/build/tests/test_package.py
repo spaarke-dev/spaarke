@@ -110,6 +110,21 @@ class ReadMeTests(unittest.TestCase):
         for needle in ("legal advice", "attorney review", "attorney-approved", "test positions", "MVP", "POC"):
             self.assertNotIn(needle, text)
 
+    def test_steps_match_how_word_and_cowork_behave_in_the_tests(self):
+        """Word round 2 and Cowork D-1/L-1: a Word review starts with / and a saved playbook (typing a request gives a
+        general review); Cowork cards need Submit; extracting deletes no old playbook file."""
+        with tempfile.TemporaryDirectory() as tmp:
+            text = "\n".join(doc_text(pd.render_readme(os.path.join(tmp, "r.docx"), "1.0.0-rc.1")))
+        for needle in ("Review contract with a playbook", "Save playbook", "Word for Windows",
+                       "check that spaarke-nda-review", "Documents/Cowork/Skills", "then click Submit", "No email",
+                       "/spaarke-nda-library-review", "deletes nothing", "older than the one this zip installs",
+                       f"older than {pd.NDA_STANDARD}"):
+            self.assertIn(needle, text)
+        # must-not-fire: the old Word 1 led with attaching the playbook and typing a request
+        self.assertNotIn("Review this NDA against the attached playbook", text)
+        word1 = next(items for h, _, items in pd.WORD_STEPS if h == "Word 1: review a contract")
+        self.assertTrue(word1[0].startswith("Open the contract. Type / and choose Review contract with a playbook"))
+
     def test_update_step_names_every_renamed_old_skill_folder(self):
         """0.1 installed the skills under their old names; an updating user must move them out (R3 rename)."""
         with tempfile.TemporaryDirectory() as tmp:
@@ -260,6 +275,51 @@ class LegalHoldPlaybookTests(unittest.TestCase):
         self.assertEqual(pb["silent_topics"], [])
         with self.assertRaises(playbook_parse.FormatError):  # a contract playbook needs a Side
             playbook_parse.parse(read(path), {i: set() for i in ids})
+
+    def test_every_topic_has_model_language(self):
+        """RC1 build: lh.subject-scope and lh.contact had none, so the build warned (and a release would fail)."""
+        import gates
+        with open(os.path.join(LH_DIR, "topics.yaml"), encoding="utf-8") as f:
+            ids = [t["id"] for t in yaml.safe_load(f)["topics"]]
+        path = os.path.join(LH_DIR, "positions", "Spaarke Legal Hold Notice – Employee Custodians v1.0.md")
+        pb = playbook_parse.parse(read(path), {i: set() for i in ids}, require_side=False)
+        self.assertEqual(gates.model_language_gaps(pb), [])
+        self.assertEqual(gates.model_language_gate(pb, "release", "lh")[0], "ok")
+        # must-fire: the same playbook without one topic's model language is a gap again
+        cut = re.sub(r"(## topic: lh\.contact\n(?:(?!Model language:).*\n)*)Model language: .*\n", r"\1", read(path))
+        self.assertEqual(gates.model_language_gaps(
+            playbook_parse.parse(cut, {i: set() for i in ids}, require_side=False)), ["lh.contact"])
+
+
+class TestKitFolderTests(unittest.TestCase):
+    """RC1 build: the test zip carried only b01 of the 16-NDA batch (P5) and no one-way NDA (P4)."""
+
+    def setUp(self):
+        import build_package as bp
+        self.bp = bp
+        self.tmp = tempfile.mkdtemp()
+        self.src = os.path.join(self.tmp, "src")
+        os.makedirs(self.src)
+        for name in ("b01 - A.docx", "b02 - B.pdf", "notes.txt"):
+            open(os.path.join(self.src, name), "wb").close()
+
+    def tearDown(self):
+        import shutil
+        shutil.rmtree(self.tmp)
+
+    def test_the_folders_and_counts_the_test_zip_needs(self):
+        self.assertEqual(self.bp.TEST_FOLDERS, {"NDA batch": 16, "One-way NDAs": 2})
+
+    def test_copies_every_agreement_and_nothing_else(self):
+        dest = os.path.join(self.tmp, "out", "NDA batch")
+        self.assertEqual(self.bp.copy_kit_folder(self.src, dest, 2), ["b01 - A.docx", "b02 - B.pdf"])
+        self.assertEqual(sorted(os.listdir(dest)), ["b01 - A.docx", "b02 - B.pdf"])
+
+    def test_fails_on_a_wrong_count_or_a_missing_folder(self):
+        for src, count in ((self.src, 16), (os.path.join(self.tmp, "absent"), 2)):
+            with self.assertRaises(self.bp.GateFailure) as cm:
+                self.bp.copy_kit_folder(src, os.path.join(self.tmp, "out", str(count)), count)
+            self.assertIn(f"expected {count}", str(cm.exception))
 
 
 class MethodInsidePlaybookTests(unittest.TestCase):

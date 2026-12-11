@@ -107,6 +107,7 @@
 - [Assistant push channel](assistant-push-channel-2026-07-15.md) — REC Azure SignalR + outbox
 - [SignalR vs SSE](signalr-vs-sse-notification-fabric-2026-07-16.md) — defer SignalR to r2
 - [ACS Chat integration](acs-chat-integration-2026-07-16.md) — BYOI tokens; React-19 gap
+- [ACS Chat attachments + RETIREMENT](acs-chat-attachments-metadata-retirement-2026-12-07.md) — no native ACS-only attachments; metadata ptr; Chat retires 2028-09-30
 - [BFF Dataverse HTTP unification](bff-dataverse-http-unification-2026-06.md) — REC IDataverseHttpClient
 - [Customer-stamp pricing](spaarke-customer-stamp-pricing-2026-08-12.md) — ~$3.5-4.5K/mo per customer
 - [EXO sidecar identity](exo-sidecar-identity-2026-10-03.md) — MI-FIC -AccessToken recommendation

@@ -94,12 +94,8 @@ internal static class EventDueAssigneeWrite
 
         if (request.DueDate is { } due)
         {
-            body["sprk_duedate"] = due.ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture);
-            body["sprk_rescheduleddate"] = now.UtcDateTime.ToString("yyyy-MM-ddTHH:mm:ssZ", System.Globalization.CultureInfo.InvariantCulture);
-            if (callerContactId is { } rescheduler && rescheduler != Guid.Empty)
-            {
-                body["sprk_RescheduledBy@odata.bind"] = $"/contacts({rescheduler:D})";
-            }
+            // #3933: the due date and its reschedule stamps come from their one owner (shared with the External SPA PATCH).
+            EventStateColumns.AddDueDate(body, due, callerContactId, now);
         }
 
         if (request.AssigneeContactId is { } assignee)
@@ -120,7 +116,7 @@ internal static class EventDueAssigneeWrite
         IDictionary<string, object?> body, Guid assignee, Guid? callerContactId, DateTimeOffset now)
     {
         body["sprk_AssignedTo@odata.bind"] = $"/contacts({assignee:D})";
-        body["statuscode"] = EventStatusCode.Reassigned;
+        EventStateColumns.AddReassignedStatus(body); // #3933: the status triple's one owner (statecode not named: stays Active)
         body["sprk_reassigneddate"] = now.UtcDateTime.ToString("yyyy-MM-ddTHH:mm:ssZ", System.Globalization.CultureInfo.InvariantCulture);
         if (callerContactId is { } reassigner && reassigner != Guid.Empty)
         {
