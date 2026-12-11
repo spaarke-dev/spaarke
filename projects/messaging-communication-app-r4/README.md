@@ -4,7 +4,7 @@
 
 **Quick links**: [plan.md](plan.md) · [tasks/TASK-INDEX.md](tasks/TASK-INDEX.md) · [spec.md](spec.md) · [design.md](design.md) · [CLAUDE.md](CLAUDE.md)
 
-**Status**: in progress. 11 of 18 tasks done; tasks 001–005, 010–013, 020, 021 merged in PR #4010 (2026-12-10). Next: 022 (native Message sender), then 023/024/025, 030/031, 090. Epic #431 (EMAIL & MESSAGING).
+**Status**: in progress. 12 of 18 tasks done; tasks 001–005, 010–013, 020, 021 merged in PR #4010 (2026-12-10); 022 (native Message sender) in PR #4100. Next: 023/024/025, 030/031, 090. Epic #431 (EMAIL & MESSAGING).
 
 ## Overview
 
