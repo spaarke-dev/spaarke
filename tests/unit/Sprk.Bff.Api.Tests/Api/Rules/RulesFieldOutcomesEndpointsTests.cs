@@ -1,0 +1,188 @@
+using System.Security.Claims;
+using System.Text.Json.Nodes;
+using FluentAssertions;
+using Microsoft.AspNetCore.Http;
+using Microsoft.Extensions.DependencyInjection;
+using Moq;
+using Spaarke.Core.Auth;
+using Sprk.Bff.Api.Api.Rules;
+using Sprk.Bff.Api.Services.Ai.Context;
+using Sprk.Bff.Api.Services.Identity;
+using Sprk.Bff.Api.Services.Rules.Execution.Outcomes.Fields;
+using Xunit;
+
+namespace Sprk.Bff.Api.Tests.Api.Rules;
+
+/// <summary>
+/// spaarke-rules-engine-r1 task 422 (uac-r2 K1): the accept route's internal-caller filter (<see cref="RulesEndpoints.RequireInternalCallerAsync"/>) over
+/// the one externality definition, and the answer an acceptance's result maps to (<see cref="RulesEndpoints.HeldChangeAcceptResult"/>). The record
+/// filters and the real service are exercised end to end in <c>tests/integration/auth/Rules/HeldChangeAcceptAuthTests.cs</c>.
+/// </summary>
+public sealed class RulesFieldOutcomesEndpointsTests
+{
+    private static readonly Guid Person = Guid.Parse("42200000-0000-4000-8000-000000000001");
+    private static readonly Guid HeldChange = Guid.Parse("42200000-0000-4000-8000-0000000000c1");
+    private static readonly Guid Target = Guid.Parse("42200000-0000-4000-8000-0000000000e1");
+
+    private readonly Mock<ICallerSystemUserResolver> _callers = new(MockBehavior.Strict);
+    private readonly Mock<ISystemUserIdentityResolver> _identities = new(MockBehavior.Strict);
+
+    // ── Filter 1: internal callers only ──
+
+    [Fact(DisplayName = "422 K1: an internal user passes the filter, and their systemuserid is published for the handler")]
+    public async Task InternalUser_Passes_AndIsPublished()
+    {
+        Resolves(Person);
+        _identities.Setup(i => i.IsExternalAsync(Person, It.IsAny<CancellationToken>())).ReturnsAsync(false);
+
+        var (result, nextCalled, http) = await RunFilterAsync();
+
+        nextCalled.Should().BeTrue();
+        result.Should().Be("next");
+        http.Items[RulesEndpoints.HeldChangeAcceptorItemKey].Should().Be(Person);
+    }
+
+    [Fact(DisplayName = "422 K1: an external (sprk_isexternal) systemuser is refused with 403 internal_callers_only, before any record check")]
+    public async Task FlaggedExternalUser_Is403()
+    {
+        Resolves(Person);
+        _identities.Setup(i => i.IsExternalAsync(Person, It.IsAny<CancellationToken>())).ReturnsAsync(true);
+
+        var (result, nextCalled, http) = await RunFilterAsync();
+
+        nextCalled.Should().BeFalse();
+        (await ReasonCodeOf(result, StatusCodes.Status403Forbidden)).Should().Be(RulesEndpoints.InternalCallersOnlyReasonCode);
+        http.Items.ContainsKey(RulesEndpoints.HeldChangeAcceptorItemKey).Should().BeFalse();
+    }
+
+    [Fact(DisplayName = "422 K1: a contact (no active systemuser for the token's oid) is refused with 403 internal_callers_only")]
+    public async Task Contact_Is403()
+    {
+        _callers.Setup(c => c.ResolveAsync(It.IsAny<ClaimsPrincipal?>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(CallerSystemUserResolution.Unresolved("no-matching-systemuser"));
+
+        var (result, nextCalled, _) = await RunFilterAsync();
+
+        nextCalled.Should().BeFalse();
+        (await ReasonCodeOf(result, StatusCodes.Status403Forbidden)).Should().Be(RulesEndpoints.InternalCallersOnlyReasonCode);
+    }
+
+    public static TheoryData<string> Faults() => new() { "lookup-failed", "resolver-timeout", "flag-read-fault" };
+
+    [Theory(DisplayName = "422 K1 (fail closed): a fault or timeout deciding who the caller is refuses with 403, never passes")]
+    [MemberData(nameof(Faults))]
+    public async Task ExternalityFault_FailsClosed(string fault)
+    {
+        switch (fault)
+        {
+            case "lookup-failed":
+                _callers.Setup(c => c.ResolveAsync(It.IsAny<ClaimsPrincipal?>(), It.IsAny<CancellationToken>()))
+                    .ReturnsAsync(CallerSystemUserResolution.Unresolved(CallerExternality.LookupFailedReason));
+                break;
+            case "resolver-timeout":
+                _callers.Setup(c => c.ResolveAsync(It.IsAny<ClaimsPrincipal?>(), It.IsAny<CancellationToken>()))
+                    .ThrowsAsync(new TaskCanceledException("the lookup timed out"));
+                break;
+            default:
+                Resolves(Person);
+                _identities.Setup(i => i.IsExternalAsync(Person, It.IsAny<CancellationToken>())).ThrowsAsync(new TimeoutException("flag read"));
+                break;
+        }
+
+        var (result, nextCalled, http) = await RunFilterAsync();
+
+        nextCalled.Should().BeFalse();
+        (await ReasonCodeOf(result, StatusCodes.Status403Forbidden)).Should().Be(AuthorizationResult.SystemFailureReasonCode);
+        http.Items.ContainsKey(RulesEndpoints.HeldChangeAcceptorItemKey).Should().BeFalse();
+    }
+
+    // ── The answer for an acceptance's result ──
+
+    [Fact(DisplayName = "422 K1: no such held change (absent, not a held change) and a held change for another row are the same uniform 404, byte for byte")]
+    public async Task NoSuchHeldChange_AndAnotherRow_AreTheSameAnswer()
+    {
+        var absent = await BodyOf(new FieldWriteResult(FieldWriteOutcome.NotFound, null, string.Empty));
+        var notHeld = await BodyOf(new FieldWriteResult(FieldWriteOutcome.Refused, AcceptHeldChangeService.NotAHeldChangeCode, string.Empty));
+        var anotherRow = await BodyOf(new FieldWriteResult(FieldWriteOutcome.Refused, AcceptHeldChangeService.HeldChangeTargetMismatchCode, "sprk_finalduedate"));
+
+        absent.Status.Should().Be(StatusCodes.Status404NotFound);
+        anotherRow.Should().Be(absent);
+        notHeld.Should().Be(absent);
+        anotherRow.Body.Should().NotContain(Target.ToString()).And.NotContain(HeldChange.ToString()).And.NotContain("sprk_finalduedate");
+    }
+
+    [Theory(DisplayName = "422: a closed or stale held change is a 409 carrying its code")]
+    [InlineData(AcceptHeldChangeService.HeldChangeClosedCode)]
+    [InlineData(AcceptHeldChangeService.HeldChangeStaleCode)]
+    public async Task ClosedOrStale_Is409(string code)
+    {
+        var answer = await BodyOf(new FieldWriteResult(FieldWriteOutcome.Refused, code, "sprk_finalduedate"));
+
+        answer.Status.Should().Be(StatusCodes.Status409Conflict);
+        JsonNode.Parse(answer.Body)!["errorCode"]!.GetValue<string>().Should().Be(code);
+    }
+
+    [Fact(DisplayName = "422: a written acceptance is 200 with the held change, the row and the field (no value)")]
+    public async Task Written_Is200()
+    {
+        var answer = await BodyOf(new FieldWriteResult(FieldWriteOutcome.Written, null, "sprk_finalduedate"));
+
+        answer.Status.Should().Be(StatusCodes.Status200OK);
+        var body = JsonNode.Parse(answer.Body)!;
+        body["heldChangeId"]!.GetValue<Guid>().Should().Be(HeldChange);
+        body["targetId"]!.GetValue<Guid>().Should().Be(Target);
+        body["field"]!.GetValue<string>().Should().Be("sprk_finalduedate");
+    }
+
+    private void Resolves(Guid systemUserId) =>
+        _callers.Setup(c => c.ResolveAsync(It.IsAny<ClaimsPrincipal?>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(CallerSystemUserResolution.Resolved(systemUserId.ToString("D")));
+
+    private async Task<(object? Result, bool NextCalled, HttpContext Http)> RunFilterAsync()
+    {
+        var services = new ServiceCollection().AddLogging()
+            .AddSingleton(_callers.Object)
+            .AddSingleton(_identities.Object)
+            .BuildServiceProvider();
+        var http = new DefaultHttpContext
+        {
+            RequestServices = services,
+            User = new ClaimsPrincipal(new ClaimsIdentity([new Claim("oid", Guid.NewGuid().ToString())], "Test")),
+        };
+        var nextCalled = false;
+        var result = await RulesEndpoints.RequireInternalCallerAsync(new DefaultEndpointFilterInvocationContext(http), _ =>
+        {
+            nextCalled = true;
+            return ValueTask.FromResult<object?>("next");
+        });
+        return (result, nextCalled, http);
+    }
+
+    private static async Task<string> ReasonCodeOf(object? result, int status)
+    {
+        var (actual, body) = await ExecuteAsync(result.Should().BeAssignableTo<IResult>().Subject, "trace-1");
+        actual.Should().Be(status);
+        return JsonNode.Parse(body)!["reasonCode"]!.GetValue<string>();
+    }
+
+    private static async Task<(int Status, string Body)> BodyOf(FieldWriteResult result)
+    {
+        var http = Context("trace-1");
+        return await ExecuteAsync(RulesEndpoints.HeldChangeAcceptResult(result, HeldChange, Target, http), "trace-1");
+    }
+
+    private static DefaultHttpContext Context(string traceId) => new()
+    {
+        RequestServices = new ServiceCollection().AddLogging().BuildServiceProvider(),
+        TraceIdentifier = traceId,
+    };
+
+    private static async Task<(int Status, string Body)> ExecuteAsync(IResult result, string traceId)
+    {
+        var http = Context(traceId);
+        http.Response.Body = new MemoryStream();
+        await result.ExecuteAsync(http);
+        http.Response.Body.Position = 0;
+        return (http.Response.StatusCode, await new StreamReader(http.Response.Body).ReadToEndAsync());
+    }
+}

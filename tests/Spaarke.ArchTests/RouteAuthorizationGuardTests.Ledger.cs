@@ -197,6 +197,13 @@ public partial class RouteAuthorizationGuardTests
             + "evaluated; the right's facts are then read as the caller (an unreadable right: the same uniform 404). The commit executes only the plan that hashes to "
             + "the previewed hash (409 otherwise) through the one executor (spaarke-rules-engine-r1 task 408, FR-16). 401/403/404 proven by "
             + "tests/integration/auth/Rules/InteractiveAuthTests.cs."),
+        new GovernedFile("Api/Rules/RulesFieldOutcomesEndpoints.cs", Scope.GroupGated,
+            "/api/rules/events/{targetId}/held-changes/{heldChangeId}/accept — three endpoint filters before the handler, all as the caller and failing closed "
+            + "(uac-r2 K1): internal users only (CallerExternality.ClassifyCallerAsync; a contact, a flagged or unresolvable caller or a lookup fault is 403), "
+            + "RecordRouteAccessAuthorizationFilter(\"read\", sprk_events, heldChangeId) and RecordRouteAccessAuthorizationFilter(\"write\", sprk_events, targetId) "
+            + "(no Read, an absent row or a probe fault: the uniform 404; Read without Write on the target: 403). An unknown held change and one naming another row "
+            + "are the same uniform 404. AcceptHeldChangeService.AcceptAsync's only caller (AcceptHeldChangeCallerGuardTests) (spaarke-rules-engine-r1 task 422). "
+            + "401/403/404 proven by tests/integration/auth/Rules/HeldChangeAcceptAuthTests.cs."),
         new GovernedFile("Api/Admin/RecordMatchingAdminEndpoints.cs", Scope.RouteLevelGate,
             "/api/admin/record-matching/* — record-index sync behind sign-in only (sweep S-47, S-48, S-77; task 165)."),
         new GovernedFile("Api/Insights/InsightEndpoints.cs", Scope.RouteLevelGate,
@@ -1408,7 +1415,10 @@ public partial class RouteAuthorizationGuardTests
     // 164 -> 165 (2026-12-11, spaarke-rules-engine-r1 task 408, FR-16). Net +1: Api/Rules/RulesInteractiveEndpoints.cs ADDED --
     // POST /api/rules/actions/{actionId}/preview and /commit under the /api/rules group (RouteLevelGate: the credited
     // AddRecordRouteAccessAuthorizationFilter("write", sprk_events, actionId) on each route). Classified by GovernedFiles.
-    private const int ExpectedEndpointFileCount = 165;
+    // 165 -> 166 (2026-12-11, spaarke-rules-engine-r1 task 422, uac-r2 K1). Net +1: Api/Rules/RulesFieldOutcomesEndpoints.cs ADDED --
+    // POST /api/rules/events/{targetId}/held-changes/{heldChangeId}/accept under the /api/rules group (the internal-caller filter, then the credited
+    // AddRecordRouteAccessAuthorizationFilter("read", sprk_events, heldChangeId) and ("write", sprk_events, targetId)). Classified by GovernedFiles.
+    private const int ExpectedEndpointFileCount = 166;
 
     // =============================================================================================
     // THE CREDITED ALLOW-LIST — the only attachment forms Rule A credits as a per-resource decision
@@ -1744,6 +1754,12 @@ public partial class RouteAuthorizationGuardTests
             + "changes it is decided by the Share table privilege; the route's per-record decision is its owner filter.",
             "changesPublicFlag ? await AuthorizeCallerTablePrivilegeAsync(context, next, SharePlaybookPrivilege) : await "
             + "next(context) (PlaybookAuthorizationFilter.cs, AuthorizePublicFlagChangeAsync)"),
+        // spaarke-rules-engine-r1 task 422 (uac-r2 K1): the held-change accept route admits internal users only. An identity precondition by
+        // design (never a record); the route's per-record decisions are its two credited AddRecordRouteAccessAuthorizationFilter calls.
+        new NonDecidingAttachment("AddEndpointFilter(RequireInternalCallerAsync)", "Api/Rules/RulesFieldOutcomesEndpoints.cs", "-",
+            "An identity precondition by design: CallerExternality.ClassifyCallerAsync refuses a contact, a flagged sprk_isexternal or an "
+            + "unresolvable caller (and a lookup fault) with 403, and passes an internal user to next; it names no record.",
+            "verdict = await CallerExternality.ClassifyCallerAsync(...); ... return await next(context) (RulesFieldOutcomesEndpoints.cs, RequireInternalCallerAsync)"),
         new NonDecidingAttachment("AddSpeAdminTenantScopeFilter", "Api/Filters/SpeAdminTenantScopeFilter.cs", "165",
             "Since task 165 it decides per config (uniform 404; 503 when unverifiable — fail CLOSED), per container (its "
             + "business-unit binding; an unbound container reaches nobody) and per container type, and confines the "
