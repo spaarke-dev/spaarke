@@ -26,7 +26,7 @@ public partial class RouteAuthorizationGuardTests
             + "007's RunUserId. The tool adds no check (input caps only); its idempotencyKey is per caller. Bare [Authorize]."),
         new McpTool("GetPlaybookRunTool", "", "IPlaybookRunAi",
             "FR-05/FR-14/FR-15, read-only: IPlaybookRunAi.ReadAsCallerAsync with exactly IHttpContextAccessor.HttpContext returns a run's "
-            + "status to the starter, or the sprk_onbehalfofuser person (status always; full only when the stored onBehalfOfScope is \"full\", "
+            + "status to the starter, or the sprk_onbehalfofuser person (status unless that user is disabled or the lookup faults, then nothing; full only when the stored onBehalfOfScope is \"full\", "
             + "a missing or garbled key reading as status; on a Person run that person is the starter; never cancel), admins (SystemAdmin), "
             + "and document, "
             + "matter, project, work assignment and invoice readers of "

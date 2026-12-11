@@ -688,6 +688,9 @@ public sealed class PlaybookRunRecordStore
                 continue;
             }
 
+            // Task 063f (uac-r2, second pass): the person's lookup and the read-time No Access step share ONE ReadAccessCheckBudget, so the
+            // person's step never runs past it (the engine bounds the whole store call at 5 s).
+            var personStepStarted = System.Diagnostics.Stopwatch.GetTimestamp();
             if (!await IsOnBehalfOfCallerAsync(runId, reader, callerOid, cancellationToken).ConfigureAwait(false))
             {
                 continue;
@@ -699,7 +702,9 @@ public sealed class PlaybookRunRecordStore
             // answer, a fault or the budget passing leaves the person at status scope.
             if (OnBehalfOfScopeOf(row) == RunOnBehalfOfScope.Full
                 && (ReadTriggerSource(row) == PlaybookRunTriggerSource.Person
-                    || await IsNotWalledOffSubjectAsync(runId, row, reader.Id, cancellationToken).ConfigureAwait(false)))
+                    || await IsNotWalledOffSubjectAsync(
+                        runId, row, reader.Id, ReadAccessCheckBudget - System.Diagnostics.Stopwatch.GetElapsedTime(personStepStarted),
+                        cancellationToken).ConfigureAwait(false)))
             {
                 return (PlaybookRunReadGrant.OnBehalfOf, startedByOid);
             }
@@ -958,20 +963,15 @@ public sealed class PlaybookRunRecordStore
     /// the record it is regarding and every document in <c>sprk_inputcontextjson</c>, each asked through the evaluator's shared No Access
     /// step (<see cref="Sprk.Bff.Api.Services.Ai.Nodes.NotificationRecipientAccess.CheckNoAccessAsync"/>: every governing root, a document's
     /// core ancestors included, and every secure record they are filed under), as the start decision asked it. All of them, one after
-    /// another, inside one <see cref="ReadAccessCheckBudget"/> (a linked token and <c>WaitAsync</c>). Anything but Allowed on every one
+    /// another, inside what is left of the person's one <see cref="ReadAccessCheckBudget"/> after the lookup (<paramref name="remaining"/>;
+    /// a linked token and <c>WaitAsync</c>). Anything but Allowed on every one
     /// (a wall, an unverifiable answer, no subject, no request or evaluator to ask with, a fault, the budget passing) is <c>false</c>; a
     /// fault or timeout is logged with the outcome code, run id, check and error type only. A lost Read with no wall is NOT checked here
     /// (accepted as K1: the results body is still read as the caller). Only the caller's own cancellation propagates.
     /// </summary>
-    private async Task<bool> IsNotWalledOffSubjectAsync(Guid runId, Entity row, Guid personId, CancellationToken cancellationToken)
+    private async Task<bool> IsNotWalledOffSubjectAsync(
+        Guid runId, Entity row, Guid personId, TimeSpan remaining, CancellationToken cancellationToken)
     {
-        var access = _httpContextAccessor?.HttpContext?.RequestServices?
-            .GetService<Sprk.Bff.Api.Services.Ai.Nodes.NotificationRecipientAccess>();
-        if (access is null)
-        {
-            return false;
-        }
-
         var targets = new List<(string Table, Guid Id)>();
         if (ReadRegarding(row) is { } regarding)
         {
@@ -992,11 +992,24 @@ public sealed class PlaybookRunRecordStore
         }
 
         using var bound = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-        bound.CancelAfter(ReadAccessCheckBudget);
         try
         {
+            if (remaining <= TimeSpan.Zero)
+            {
+                // The lookup used the whole shared budget: nothing is left to ask with.
+                throw new TimeoutException();
+            }
+
+            bound.CancelAfter(remaining);
+            var access = _httpContextAccessor?.HttpContext?.RequestServices?
+                .GetService<Sprk.Bff.Api.Services.Ai.Nodes.NotificationRecipientAccess>();
+            if (access is null)
+            {
+                return false;
+            }
+
             return await AllNotWalledAsync(access, personId, targets, bound.Token)
-                .WaitAsync(ReadAccessCheckBudget, cancellationToken).ConfigureAwait(false);
+                .WaitAsync(remaining, cancellationToken).ConfigureAwait(false);
         }
         catch (Exception ex) when (!cancellationToken.IsCancellationRequested)
         {

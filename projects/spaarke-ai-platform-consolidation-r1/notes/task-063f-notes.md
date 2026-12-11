@@ -1,6 +1,6 @@
 # Task 063f notes: the on-behalf-of resolver and the stored read scope
 
-Design: `notes/task-063-design.md` §3.2, as overridden by §8 items 2 and 4 (uac-r2) and §10 item 1 (mcp-r2). The evaluator follows uac-r2's ruling of 2026-12-11, relayed by the coordinator (§3 below). Nothing under `src/server/api/Sprk.Bff.Api/Services/Intake/**` changes, and there is no intake code. The `spaarke_run_playbook` arguments, `RunPlaybookTool`, its tests and the MCP ledger are unchanged. 063g wires intake to the resolver.
+Design: `notes/task-063-design.md` §3.2, as overridden by §8 items 2 and 4 (uac-r2) and §10 item 1 (mcp-r2). The evaluator follows uac-r2's ruling of 2026-12-11, relayed by the coordinator (§3 below). Nothing under `src/server/api/Sprk.Bff.Api/Services/Intake/**` changes, and there is no intake code. The `spaarke_run_playbook` arguments, `RunPlaybookTool` and its tests are unchanged; the MCP ledger's reason texts were changed only under mcp-r2's go (§6 item 5). 063g wires intake to the resolver.
 
 ## 1. What changed
 
@@ -149,14 +149,35 @@ Each break was applied to the source by a script, the 063f, 062, 031 and 061 cla
 | F2g | The shared No Access step in `NotificationRecipientAccess` ignores walls (temporary) | 7: resolver condition 2 Walled (2), and five of `NotificationRecipientAccessTests`' wall tests. The piece is shared, not copied. |
 | S16 | Re-run: StarterOrAdmin accepts `OnBehalfOfStatus` | 0, as explained above |
 
+**Second-pass seeds (uac-r2 F3 and K).** Same method, 226 tests.
+
+| # | Break | Red tests |
+|---|---|---|
+| F3a | `CheckNoAccessAsync` answers Allowed at its top | 12: Walled/Unverifiable on the request or the matter (4), Unverified for unresolvable ancestors, an unclassified table, a throwing guard, an empty id, a blank or null table, an empty user (7), and the Allowed test (the guard is never asked) |
+| F3b | `CheckNoAccessAsync`'s catch answers Allowed | 1: the throwing-guard case |
+| F3c | The read-time `targets.Count == 0` branch returns true | 1: `FullScope_NoSubject_IsStatusOnly` |
+| K | No shared budget (the No Access step gets its own full 3 s) | 1: `LookupAndNoAccess_ShareOneBudget` |
+
+Tests added in the second pass:
+- `RunOnBehalfOfResolverCompositionTests` calls the REAL `CheckNoAccessAsync` (the Rig's `Access()`, with the `WallAsync` seam):
+  - Walled → Refused and Unverifiable → Unverified, on the request and on a document's matter (4);
+  - Unverified for unresolvable ancestors, an unclassified table, a throwing guard, an empty id, a blank or null table and an empty user (7);
+  - Allowed with no wall, and Allowed for a document filed under nothing (no roots).
+  - Every case asserts the rights probe, the `sprk_isexternal` read and the external predicate are never asked.
+- `PlaybookRunOnBehalfOfScopeTests`:
+  - `FullScope_NoSubject_IsStatusOnly`;
+  - `LookupAndNoAccess_ShareOneBudget`.
+
 ## 5a. Accepted limits and the binding for 063g and 064 (uac-r2, first pass on #4124)
 
 - **K1 (accepted).** At read time only the No Access veto is re-checked (F2). A person who has lost Read since the start, with no wall, keeps the Full grant. This is accepted because the results body is still read as the caller, so a lost Read hides the result content itself.
-- **K2 (accepted).** The start decision asks the record and each document one at a time inside one 3 s budget, so a run with many documents can run out of time and get Status. The read-time veto has the same budget and the same effect. Fail closed is the intent.
+- **K2 (accepted).** The start decision asks the record and each document one at a time inside one 3 s budget, so a run with many documents can run out of time and get Status. The read-time veto has the same effect. Fail closed is the intent.
+- **K (uac-r2 second pass): done, not just recorded.** The engine bounds a whole store call at 5 s (`PlaybookOrchestrationService.RunRecordCallTimeout`). The on-behalf-of person's lookup (3 s) followed by the read-time No Access step (3 s) could have overrun it, giving a 500 instead of Status (still closed). The two now share ONE `ReadAccessCheckBudget`: `DecideReadAsync` takes a timestamp before the lookup, and the No Access step gets only what is left (`IsNotWalledOffSubjectAsync(..., remaining, ...)`; nothing left is a logged timeout and Status). The person's step therefore ends within 3 s. Pinned by `LookupAndNoAccess_ShareOneBudget` (a 2 s lookup and a hanging No Access step end at status in under 4.5 s), with a seeding proof.
 - **Binding for 063g and 064:**
   - (a) The producer re-asks the resolver whenever the stored document list changes, or forces Status when it grows. An intake producer always passes the REQUEST as `RunOnBehalfOfSubject.Record`, never documents alone, so there is no Full on documents only. `SubjectOf` for intake is the request, not the first document.
   - (b) The resolver is registered **scoped**, with one scope per start, and an ArchTest pins that lifetime. `NotificationRecipientAccess` keeps settled answers for its instance's lifetime, so it must not outlive one decision.
   - (c) Checking the documents in parallel inside the budget is optional.
+  - (a, extended in the second pass) **One subject source.** The start-time subject and the read-time subject are the same: the stored regarding equals `RunOnBehalfOfSubject.Record`, and the stored `documentIds` equal `RunOnBehalfOfSubject.DocumentIds`. The resolver's subject is derived from the `PlaybookRunRecord` itself. `OnBehalfOf` and `OnBehalfOfScope` are carried through `PlaybookRunContext`, so the engine's record builder never rewrites them on a terminal write. A test goes through the engine's REAL record builder, not a `start with {}` copy. The intake `SubjectOf` is the request. This is added as a constraint to `tasks/063-extract-runner-core.poml` and `tasks/064-scheduled-runs-on-runner.poml` in the main worktree (uncommitted; the coordinator commits them).
 - **Not changed here:** `NotificationRecipientAccess`'s logging. The coordinator is filing it as a separate issue.
 
 ## 6. What in the design was wrong or changed
@@ -169,7 +190,7 @@ Each break was applied to the source by a script, the 063f, 062, 031 and 061 cla
    - the one non-Person Full-read test now stores `"full"`;
    - the "no request type carries an on-behalf-of member" census now lists `StoredRunInput`. That is the read of the stored row, never filled from a request.
    - 062's Person-run tests are untouched and green.
-5. **The ledgers' "full scope" text** was stale. The REST ledger is updated (§1). The MCP ledger (`RouteAuthorizationGuardTests.Mcp.Playbooks.cs`) has the same text and was NOT changed, per the brief. That is an mcp-r2 notice.
+5. **The ledgers' "full scope" text** was stale. The REST ledger is updated (§1 and the fix commits). The MCP ledger (`RouteAuthorizationGuardTests.Mcp.Playbooks.cs`) WAS changed too, in 67bcf4bd59 under mcp-r2's go. The second fix commit, under the same go, edits only GetPlaybookRunTool's reason text: the person reads the status unless that user is disabled or the lookup faults, in which case nothing (it said "status always").
 6. **A run with no subject** (no record, no documents) is Status. The design did not say.
 7. **The resolver is not in DI.** 063g registers it when intake calls it.
 8. **A status-scope person's Full read** falls through to the admin and subject steps rather than being refused outright, so an administrator or subject reader keeps their own reach.
@@ -201,3 +222,12 @@ Each break was applied to the source by a script, the 063f, 062, 031 and 061 cla
 - The intake, issue-regression, binding and notification suites: 2410 passed, 5 skipped.
 - `dotnet test tests/Spaarke.ArchTests`: 3409 passed, 0 failed (13 m 16 s).
 - `dotnet format whitespace --verify-no-changes` on every changed `.cs` file: clean, with CRLF kept on every edited line.
+
+**Second fix commit (uac-r2 F3, the nit, K, stale texts):**
+- The test build succeeded.
+- The 063f, 062, 031, 061 and `NotificationRecipientAccess` classes: 226 passed.
+- The run-record, read-access, RunArguments, MCP playbooks, durable-run, `NotificationRecipientAccess`, action seam and notification suites: 1089 passed, 1 skipped.
+- The intake, issue-regression, binding and notification suites: 2410 passed, 5 skipped.
+- `dotnet test tests/Spaarke.ArchTests`: 3409 passed, 0 failed (9 m 40 s).
+- `dotnet format whitespace --verify-no-changes`: clean, with CRLF kept.
+- The nit: `GetService<NotificationRecipientAccess>()` now runs inside the read-time veto's try.

@@ -176,6 +176,76 @@ public sealed class RunOnBehalfOfResolverCompositionTests
         rig.ReasonLogged.Should().Contain("subject_unverified");
     }
 
+    // ── The shared No Access step alone (uac-r2 F3): the REAL NotificationRecipientAccess.CheckNoAccessAsync ──────────────────────
+
+    [Theory(DisplayName = "063f F3 (must fire): the real CheckNoAccessAsync answers Refused for a Walled root and Unverified for an Unverifiable one, on the request itself or on a document's governing matter")]
+    [InlineData(RequestTable, SecureShareWallOutcome.Walled, NotificationRecipientDecision.Refused)]
+    [InlineData(MatterTable, SecureShareWallOutcome.Walled, NotificationRecipientDecision.Refused)]
+    [InlineData(RequestTable, SecureShareWallOutcome.Unverifiable, NotificationRecipientDecision.Unverified)]
+    [InlineData(MatterTable, SecureShareWallOutcome.Unverifiable, NotificationRecipientDecision.Unverified)]
+    public async Task CheckNoAccess_WalledOrUnverifiable(string rootTable, SecureShareWallOutcome outcome, NotificationRecipientDecision expected)
+    {
+        var rig = new Rig();
+        rig.Walls[(rootTable, rootTable == MatterTable ? Matter : Request)] = outcome;
+        var (table, id) = rootTable == MatterTable ? (DocumentTable, DocumentA) : (RequestTable, Request);
+
+        (await rig.Access().CheckNoAccessAsync(UserId, table, id, CancellationToken.None)).Should().Be(expected);
+        rig.WallAsked.Should().Contain((rootTable, rootTable == MatterTable ? Matter : Request, UserId));
+        NeverAskedTheOtherSteps(rig);
+    }
+
+    [Theory(DisplayName = "063f F3 (must fire): the real CheckNoAccessAsync answers Unverified when the governing records cannot be resolved, the table is unclassified, the guard throws, or the id or table is empty")]
+    [InlineData("ancestors-unresolvable")]
+    [InlineData("unclassified-table")]
+    [InlineData("guard-throws")]
+    [InlineData("empty-id")]
+    [InlineData("empty-table")]
+    [InlineData("null-table")]
+    [InlineData("empty-user")]
+    public async Task CheckNoAccess_Unverified(string fault)
+    {
+        var rig = new Rig { AncestorsFail = fault == "ancestors-unresolvable", WallFault = fault == "guard-throws" ? "guard-throws" : null };
+        var (user, table, id) = fault switch
+        {
+            "unclassified-table" => (UserId, "sprk_nosuchtable", DocumentA),
+            "empty-id" => (UserId, DocumentTable, Guid.Empty),
+            "empty-table" => (UserId, " ", DocumentA),
+            "null-table" => (UserId, (string?)null, DocumentA),
+            "empty-user" => (Guid.Empty, DocumentTable, DocumentA),
+            _ => (UserId, DocumentTable, DocumentA),
+        };
+
+        (await rig.Access().CheckNoAccessAsync(user, table, id, CancellationToken.None))
+            .Should().Be(NotificationRecipientDecision.Unverified);
+        NeverAskedTheOtherSteps(rig);
+    }
+
+    [Fact(DisplayName = "063f F3 (must fire): the real CheckNoAccessAsync answers Allowed when no list walls the user (the request; a document under its matter) and when a record is filed under nothing; it never asks the rights probe or the external rule")]
+    public async Task CheckNoAccess_Allowed_AndAsksNothingElse()
+    {
+        var rig = new Rig { External = true };
+        var access = rig.Access();
+
+        (await access.CheckNoAccessAsync(UserId, RequestTable, Request, CancellationToken.None)).Should().Be(NotificationRecipientDecision.Allowed);
+        (await access.CheckNoAccessAsync(UserId, DocumentTable, DocumentB, CancellationToken.None)).Should().Be(NotificationRecipientDecision.Allowed);
+        rig.WallAsked.Should().Contain((RequestTable, Request, UserId)).And.Contain((MatterTable, Matter, UserId));
+
+        var unfiled = new Rig { External = true, NoAncestors = true };
+        (await unfiled.Access().CheckNoAccessAsync(UserId, DocumentTable, DocumentA, CancellationToken.None))
+            .Should().Be(NotificationRecipientDecision.Allowed);
+        unfiled.WallAsked.Should().BeEmpty("a document filed under nothing has no governing root to ask");
+
+        NeverAskedTheOtherSteps(rig);
+        NeverAskedTheOtherSteps(unfiled);
+    }
+
+    private static void NeverAskedTheOtherSteps(Rig rig)
+    {
+        rig.ProbeAsked.Should().BeEmpty("CheckNoAccessAsync is step 2 alone: Dataverse's rights are not asked");
+        rig.ExternalAsked.Should().Be(0, "nor is the sprk_isexternal read");
+        rig.Visibility.Calls.Should().BeEmpty("nor the external visibility predicate");
+    }
+
     // ── helpers ─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
 
     private static Guid Pick(string where) => where switch
@@ -198,6 +268,13 @@ public sealed class RunOnBehalfOfResolverCompositionTests
         public string? WallFault { get; init; }
 
         public bool AncestorsFail { get; init; }
+
+        public bool NoAncestors { get; init; }
+
+        private int _externalAsked;
+
+        /// <summary>How many times the sprk_isexternal read (the external rule's first step) was asked.</summary>
+        public int ExternalAsked => Volatile.Read(ref _externalAsked);
 
         public bool External { get; init; }
 
@@ -225,6 +302,13 @@ public sealed class RunOnBehalfOfResolverCompositionTests
             dataverse.Setup(d => d.RetrieveMultipleAsync(It.IsAny<QueryExpression>(), It.IsAny<CancellationToken>()))
                 .ReturnsAsync(new EntityCollection([user]));
 
+            var resolver = new RunOnBehalfOfResolver(dataverse.Object, Access(), new ListLogger(Log));
+            return resolver.ResolveAsync(RunId, new EntityReference("systemuser", UserId), Subject, CancellationToken.None);
+        }
+
+        /// <summary>The REAL evaluator over this rig's boundaries (probe, guard seam, ancestors, identity, external predicate).</summary>
+        public NotificationRecipientAccess Access()
+        {
             var entities = new Mock<IGenericEntityService>(MockBehavior.Loose);
             entities.Setup(e => e.GetEntitySetNameAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()))
                 .ReturnsAsync((string table, CancellationToken _) => table + "s");
@@ -248,10 +332,13 @@ public sealed class RunOnBehalfOfResolverCompositionTests
             // The real resolver: the request is a core record (its own root); each document is filed under the matter.
             var ancestors = AncestorsFail
                 ? CoreAncestorResolverFixtures.Failing()
-                : CoreAncestorResolverFixtures.WithAncestors(("sprk_regardingmatter", Matter));
+                : NoAncestors
+                    ? CoreAncestorResolverFixtures.Inert()
+                    : CoreAncestorResolverFixtures.WithAncestors(("sprk_regardingmatter", Matter));
 
             var identities = new Mock<ISystemUserIdentityResolver>(MockBehavior.Strict);
             identities.Setup(i => i.IsExternalAsync(It.IsAny<Guid>(), It.IsAny<CancellationToken>()))
+                .Callback(() => Interlocked.Increment(ref _externalAsked))
                 .Returns(() => ExternalReadThrows
                     ? Task.FromException<bool>(new InvalidOperationException("SECRET-063f isexternal"))
                     : Task.FromResult(External));
@@ -277,8 +364,7 @@ public sealed class RunOnBehalfOfResolverCompositionTests
                     };
                 });
 
-            var resolver = new RunOnBehalfOfResolver(dataverse.Object, access.Object, new ListLogger(Log));
-            return resolver.ResolveAsync(RunId, new EntityReference("systemuser", UserId), Subject, CancellationToken.None);
+            return access.Object;
         }
     }
 

@@ -11,6 +11,7 @@
 using System.Security.Claims;
 using System.Text.Json;
 using FluentAssertions;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Microsoft.Xrm.Sdk;
 using Microsoft.Xrm.Sdk.Query;
@@ -236,6 +237,60 @@ public sealed class PlaybookRunOnBehalfOfScopeTests
         status!.ErrorMessage.Should().BeNull();
         status.ReadGrant.Should().Be(PlaybookRunReadGrant.OnBehalfOfStatus);
         world.Logs.Entries.Should().Contain(e => e.Contains(PlaybookRunRecordStore.OnBehalfOfNoAccessCheck) && e.Contains("TimeoutException"));
+    }
+
+    [Fact(DisplayName = "063f F3 (must fire): with \"full\" stored but no subject at all (no regarding record, no document), there is nothing to prove the person is not walled off: status only; the No Access step is not asked")]
+    public async Task FullScope_NoSubject_IsStatusOnly()
+    {
+        await using var world = World();
+        var runId = world.SeedSystemRun(PlaybookRunState.Failed, documents: []);
+        var row = world.Rows.Row(PlaybookRunRecordStore.RunEntity, runId);
+        row[PlaybookRunRecordStore.InputContextColumn] = RunInputContext.Serialize([], null, onBehalfOfScope: RunOnBehalfOfScope.Full);
+        row[PlaybookRunRecordStore.OnBehalfOfColumn] = new EntityReference(PlaybookRunRecordStore.SystemUserEntity, OnBehalfSystemUserId);
+
+        world.Request(OnBehalfOid);
+        var status = await world.Engine().GetRunStatusAsync(runId, CancellationToken.None);
+        status!.ReadGrant.Should().Be(PlaybookRunReadGrant.OnBehalfOfStatus);
+        status.ErrorMessage.Should().BeNull();
+        (await world.Engine().GetRunDetailAsync(runId, CancellationToken.None)).Should().BeNull("a Full read is refused");
+        world.NoAccessCalls.Should().BeEmpty();
+    }
+
+    [Fact(DisplayName = "063f K (must fire): the person's lookup and the read-time No Access step share ONE 3 s budget: after a 2 s lookup a hanging No Access step gets only the rest, so the read ends at status well inside the engine's 5 s store limit")]
+    public async Task LookupAndNoAccess_ShareOneBudget()
+    {
+        var rows = new InMemoryDataverse();
+        rows.Seed(OnBehalfUser(disabled: false));
+        var dataverse = Recording(rows, [], systemUserRead: async query =>
+        {
+            await Task.Delay(TimeSpan.FromSeconds(2));
+            return await rows.RetrieveMultipleAsync(query, CancellationToken.None);
+        });
+        var noAccess = new Mock<NotificationRecipientAccess>(MockBehavior.Loose, null!, null!, null!, null!, null!, null!, null!, null!);
+        noAccess.Setup(a => a.CheckNoAccessAsync(It.IsAny<Guid>(), It.IsAny<string?>(), It.IsAny<Guid>(), It.IsAny<CancellationToken>()))
+            .Returns(new TaskCompletionSource<NotificationRecipientDecision>().Task);
+        var accessor = new Microsoft.AspNetCore.Http.HttpContextAccessor
+        {
+            HttpContext = new Microsoft.AspNetCore.Http.DefaultHttpContext
+            {
+                RequestServices = new Microsoft.Extensions.DependencyInjection.ServiceCollection()
+                    .AddSingleton(noAccess.Object).BuildServiceProvider(),
+                User = Caller(OnBehalfOid),
+            },
+        };
+        var logger = new ListLogger();
+        var store = new PlaybookRunRecordStore(dataverse.Object, httpContextAccessor: accessor, logger: logger);
+        var runId = Guid.NewGuid();
+        rows.Seed(RunRow(runId, PlaybookRunTriggerSource.Intake, StoredScope("full"), onBehalfOf: OnBehalfSystemUserId));
+
+        var clock = System.Diagnostics.Stopwatch.StartNew();
+        var read = await store.GetOwnedRunAsync(runId, Caller(OnBehalfOid), PlaybookRunReadScope.Status, CancellationToken.None)
+            .WaitAsync(TimeSpan.FromSeconds(15));
+        clock.Stop();
+
+        read!.ReadGrant.Should().Be(PlaybookRunReadGrant.OnBehalfOfStatus);
+        clock.Elapsed.Should().BeLessThan(TimeSpan.FromSeconds(4.5), "2 s lookup + the ~1 s left of one shared 3 s budget, not 2 s + 3 s");
+        logger.Entries.Should().Contain(e => e.Contains(PlaybookRunRecordStore.OnBehalfOfNoAccessCheck) && e.Contains("TimeoutException"));
     }
 
     [Fact(DisplayName = "063f F2: an administrator walled off as the on-behalf-of person still reads as an administrator (the veto narrows the on-behalf-of grant only)")]
