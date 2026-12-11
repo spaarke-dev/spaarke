@@ -69,3 +69,16 @@ read (~:4364, after the send, not a refusal ordering).
   (no writes to GitHub allowed); reported to the operator to file or schedule.
 
 rework: none task 023
+
+## Coordinator review round (2026-12-11)
+
+- The executor recorded a sibling: user mode (`SendAsUserAsync`) downloaded every attachment before the email-claim check
+  (`USER_EMAIL_NOT_FOUND`) and the enabled-sender check (`sdap.communication.sender_disabled`, 403; a failed read 503). Same defect,
+  same method family, owner asked for the fix; fixed here instead of filed: the attachment download and the in-memory server
+  attachments (151c-1a merge) now run after Step 2b. Checks, codes and their order among themselves are unchanged.
+- Test: `SendAsync_UserModeCallerNotEnabledWithAttachments_RefusesBeforeReadingAnyAttachment` (same probe helper). Fail-before:
+  on the old order it failed with "attachment download reached"; passes after.
+- Runs after: BFF build 0 warnings; `FullyQualifiedName~Communication` 4263 passed, 2 skipped (existing), 0 failed;
+  ArchTests 3309 passed; `dotnet format whitespace --verify-no-changes` clean on both files.
+- Publish size: a statement reorder; the executor's measurement (−14 B, 185 files both sides) stands.
+- Not done by the executor: `/code-review` and `/adr-check` (run by the coordinator before the PR).

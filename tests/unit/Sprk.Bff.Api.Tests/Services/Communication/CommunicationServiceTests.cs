@@ -381,6 +381,28 @@ public class CommunicationServiceTests
         documents.Verify(d => d.GetDocumentAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()), Times.Never);
     }
 
+    [Fact]
+    public async Task SendAsync_UserModeCallerNotEnabledWithAttachments_RefusesBeforeReadingAnyAttachment()
+    {
+        // Arrange — a send-as-user email with attachments whose caller has no enabled Dataverse user (the sender read answers null)
+        var (sut, scopes, documents) = CreateServiceWithAttachmentProbes(CreateAccountService(new Mock<IDataverseService>()));
+        var request = CreateValidRequest() with
+        {
+            SendMode = SendMode.User,
+            AttachmentDocumentIds = new[] { Guid.NewGuid().ToString() }
+        };
+
+        // Act
+        var act = () => sut.SendAsync(request, CreateMockHttpContext(oid: SenderOid));
+
+        // Assert — refused as a disabled sender; nothing was downloaded
+        var ex = await act.Should().ThrowAsync<SdapProblemException>();
+        ex.Which.Code.Should().Be("sdap.communication.sender_disabled");
+        ex.Which.StatusCode.Should().Be(403);
+        scopes.Verify(f => f.CreateScope(), Times.Never, "the attachment download opens a scope first");
+        documents.Verify(d => d.GetDocumentAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()), Times.Never);
+    }
+
     #endregion
 
     #region Graph Client Errors
