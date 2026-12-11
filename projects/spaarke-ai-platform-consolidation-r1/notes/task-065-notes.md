@@ -116,3 +116,15 @@ Seeding proof: with the `WorkspacePrefillAi` entry deleted, the guard failed wit
 - `IWorkspacePrefillAi` remarks still name matter and project pre-fill as users of `ExecutePlaybookAsync`, and `infra/dataverse/outputschemas/matter-prefill.schema.json` cites `ExtractFieldsViaPlaybookAsync` line numbers. I left both alone: the POML keeps `IWorkspacePrefillAi.ExecutePlaybookAsync` unchanged, and the schema is a seed artifact. Both are stale wording only.
 - POML line references are accurate on `ce25bdb14e` (`MatterPreFillService.cs:196-205`, `:216`, `:341`; `ProjectPreFillService.cs:306`; `WorkspaceAiService.cs:405`; `WorkspacePrefillAi.cs:40`, `:69`), except that the project branch starts at `:176`, not `:182`.
 - POML step 2 asks for "the completion JSON each path returned". No dev recording was possible, so the inputs are synthetic (see step 2 and "What the parity test does not cover").
+
+## Follow-up: Tier 2 failures on #4146 and merge with 066 (2026-12-11)
+
+- Tier 2 failed `Phase1StableIdMigrationSuite.Consumer02` / `Consumer03` (`tests/integration/Sprk.Bff.Api.IntegrationTests`). They asserted that the pre-fill services depend on `IPlaybookLookupService`, which this task removed. My step 3 search had covered only the unit tests and the seam folder.
+- Merged `origin/master` @ `9d06740afc` (066, #4145) with no rebase. The FR-07 baseline auto-merged: 066 removed the `AppOnlyAnalysisService` entry and 065's rewritten `WorkspacePrefillAi` reason was kept. The guard's class summary no longer says 065 deletes its entry.
+- Consumers 02/03 were rewritten on 066's model for consumers 6/7. Each service is now checked to:
+  - resolve its Action through the Binding table (`IConsumerRoutingService` constructor parameter and private field, plus the `ConsumerTypes.MatterPreFill` / `ProjectPreFill` stable key);
+  - run it through `IWorkspacePrefillAi`;
+  - take neither `IPlaybookLookupService` nor `IPlaybookOrchestrationService`;
+  - hold no constant equal to the retired playbook GUID.
+- I swept `tests/` for any other test that still expects pre-fill to use the playbook lookup or `ExecutePlaybookAsync`. There are none; the remaining mentions are comments, the `WorkspaceAiService` (AI summary) tests, and the ArchTest allow-lists, all still valid.
+- Verified after the merge: `Phase1StableIdMigrationSuite` 9/9; `PreFill` filter 112/112; FR-07 ratchet 12/12; full `Spaarke.ArchTests` 3413/3413 (18 m 57 s); `dotnet format whitespace --verify-no-changes` clean on the two edited .cs files (CRLF).

@@ -27,8 +27,9 @@ namespace Spaarke.ArchTests;
 /// <para><b>Known limit (K1).</b> A call chosen at run time by reflection or by a late binder is not a method reference
 /// and is not seen; only deliberately adversarial code reaches it.</para>
 ///
-/// <para><b>Enforced by:</b> this guard (ArchTest ratchet, blocking tier). Tasks 065 and 066 delete their entries; 064 and r2
-/// delete the rest.</para>
+/// <para><b>Enforced by:</b> this guard (ArchTest ratchet, blocking tier). Task 066 deleted its entry. Task 065 moved pre-fill
+/// off the engine, but <c>WorkspacePrefillAi</c> stays for the AI summary (r2), so pre-fill's own tests keep it off; 064 and
+/// r2 delete the rest.</para>
 /// </summary>
 public sealed class NodeEngineCallerRatchetTests
 {
