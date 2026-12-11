@@ -1,6 +1,6 @@
 ---
 source: https://fluent2.microsoft.design/get-started/develop
-fetched: 2026-05-26
+fetched: 2026-12-11
 summary: Cross-platform install guides — React (Fluent v9 + Griffel), Web Components (FAST), iOS (Swift), Android (Kotlin), WinUI. React section duplicates quickstart.md.
 loadWhen: bringing Fluent 2 to a non-React surface (iOS/Android/WinUI). Not needed for routine Spaarke React work.
 ---

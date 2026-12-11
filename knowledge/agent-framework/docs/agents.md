@@ -1,249 +1,106 @@
 ---
-source: https://learn.microsoft.com/en-us/agent-framework/agents/
-fetched: 2026-05-14
-note: The directive URL `/concepts/agents` returned 404; the canonical concept page is `/agents/`.
+source: https://learn.microsoft.com/en-us/agent-framework/concepts/agents/
+fetched: 2026-12-11
+note: As of 2026-12-11 the concept page lives at `/concepts/agents/` (the `/agents/` page is now a capabilities index).
 ---
 
-# Microsoft Agent Framework Agent Types | Microsoft Learn
+# Agent concepts | Microsoft Learn
 
-The Microsoft Agent Framework provides support for several types of agents to accommodate different use cases and requirements.
+An Agent Framework agent combines an agent abstraction, a model or remote-agent connection, instructions, tools, middleware, context providers, and session state behind a consistent run interface.
 
-### C#
+## Runtime and execution
 
-All agents are derived from a common base class, `AIAgent`, which provides a consistent interface for all agent types. This allows for building common, agent agnostic, higher level functionality such as multi-agent orchestrations.
+- [Running agents](https://learn.microsoft.com/en-us/agent-framework/concepts/agents/running-agents) explains regular and streaming runs, run options, responses, messages, and content.
+- [Agent pipeline](https://learn.microsoft.com/en-us/agent-framework/concepts/agents/agent-pipeline) explains how middleware, context providers, model invocation, and tools participate in a run.
+- [Runtime model routing](https://learn.microsoft.com/en-us/agent-framework/concepts/agents/runtime-model-routing) explains when a conversation can switch models or inference providers without losing context.
 
-### Python
+## Agent types
 
-All agents are derived from a common base class, `Agent`, which provides a consistent interface for all agent types. This allows for building common, agent agnostic, higher level functionality such as multi-agent orchestrations.
+- [Custom agents](https://learn.microsoft.com/en-us/agent-framework/concepts/agents/custom-agents) explains the common agent interface and when to implement an agent directly.
+- [Model providers](https://learn.microsoft.com/en-us/agent-framework/integrations/by-component/model-providers/) connect application-owned agents to inference services.
+- [Agent services](https://learn.microsoft.com/en-us/agent-framework/integrations/by-component/agent-services/) connect to managed or protocol-backed remote agents.
 
-## Default Agent Runtime Execution Model
+## Chat-client agents
 
-All agents in the Microsoft Agent Framework execute using a structured runtime model. This model coordinates user interaction, model inference, and tool execution in a deterministic loop.
+Chat-client agents are application-owned agents backed by a model inference client. They support function tools, multi-turn conversations, provider-hosted tools where available, structured outputs, streaming, middleware, and local or service-managed conversation history.
 
----
+Any inference client that implements [`Microsoft.Extensions.AI.IChatClient`](https://learn.microsoft.com/en-us/dotnet/ai/microsoft-extensions-ai#the-ichatclient-interface) can back a `ChatClientAgent`:
 
-## C# — Simple agents based on inference services
-
-Agent Framework makes it easy to create simple agents based on many different inference services. Any inference service that provides a `Microsoft.Extensions.AI.IChatClient` implementation can be used to build these agents. The `Microsoft.Agents.AI.ChatClientAgent` is the agent class used to provide an agent for any `IChatClient` implementation.
-
-These agents support a wide range of functionality out of the box:
-
-1. Function calling.
-2. Multi-turn conversations with local chat history management or service provided chat history management.
-3. Custom service provided tools (for example, MCP, Code Execution).
-4. Structured outputs.
-
-To create one of these agents, simply construct a `ChatClientAgent` using the `IChatClient` implementation of your choice.
-
-```csharp
+```
 using Microsoft.Agents.AI;
 
-var agent = new ChatClientAgent(chatClient, instructions: "You are a helpful assistant");
+AIAgent agent = new ChatClientAgent(
+    chatClient,
+    instructions: "You are a helpful assistant.");
+
 ```
 
-To make creating these agents even easier, Agent Framework provides helpers for many popular services.
+All agent implementations share the `AIAgent` abstraction, so application code and orchestrations can work with chat-client agents, custom agents, and remote-agent proxies through one interface.
 
-| Underlying inference service | Description | Service chat history storage supported | InMemory/Custom chat history storage supported |
-| --- | --- | --- | --- |
-| Microsoft Foundry Agent | An agent that uses the Foundry Agent Service as its backend. | Yes | No |
-| Foundry Models ChatCompletion | An agent that uses any of the models deployed in the Foundry Service as its backend via ChatCompletion. | No | Yes |
-| Foundry Models Responses | An agent that uses any of the models deployed in the Foundry Service as its backend via Responses. | Yes | Yes |
-| Foundry Anthropic | An agent that uses a Claude model via the Foundry Anthropic Service as its backend. | No | Yes |
-| Azure OpenAI ChatCompletion | An agent that uses the Azure OpenAI ChatCompletion service. | No | Yes |
-| Azure OpenAI Responses | An agent that uses the Azure OpenAI Responses service. | Yes | Yes |
-| Anthropic | An agent that uses a Claude model via the Anthropic Service as its backend. | No | Yes |
-| OpenAI ChatCompletion | An agent that uses the OpenAI ChatCompletion service. | No | Yes |
-| OpenAI Responses | An agent that uses the OpenAI Responses service. | Yes | Yes |
-| Any other `IChatClient` | You can also use any other `Microsoft.Extensions.AI.IChatClient` implementation to create an agent. | Varies | Varies |
+For provider capabilities, conversation-history support, and SDK endpoint selection, see [Model providers](https://learn.microsoft.com/en-us/agent-framework/integrations/by-component/model-providers/).
 
-## C# — Complex custom agents
+Create a standard `Agent` from any client that implements `SupportsChatGetResponse`:
 
-It's also possible to create fully custom agents that aren't just wrappers around an `IChatClient`. The agent framework provides the `AIAgent` base type. This base type is the core abstraction for all agents, which, when subclassed, allows for complete control over the agent's behavior and capabilities.
+```
+from agent_framework import Agent
 
-## C# — Proxies for remote agents
+agent = Agent(
+    client=client,
+    instructions="You are a helpful assistant.",
+)
 
-Agent Framework provides out of the box `AIAgent` implementations for common service hosted agent protocols, such as A2A. This way you can easily connect to and use remote agents from your application.
-
-| Protocol | Description |
-| --- | --- |
-| A2A | An agent that serves as a proxy to a remote agent via the A2A protocol. |
-
-## C# — Azure and OpenAI SDK Options Reference
-
-When using Foundry, Azure OpenAI, OpenAI services, or Anthropic services, you have various SDK options to connect to these services.
-
-| AI service | SDK | Nuget | Url |
-| --- | --- | --- | --- |
-| Foundry Models | Azure OpenAI SDK | Azure.AI.OpenAI | `https://ai-foundry-<resource>.services.ai.azure.com/` |
-| Foundry Models | OpenAI SDK | OpenAI | `https://ai-foundry-<resource>.services.ai.azure.com/openai/v1/` |
-| Foundry Models | Azure AI Inference SDK | Azure.AI.Inference | `https://ai-foundry-<resource>.services.ai.azure.com/models` |
-| Foundry Agents | Azure AI Projects SDK + Microsoft.Agents.AI.Foundry | Azure.AI.Projects / Microsoft.Agents.AI.Foundry | `https://ai-foundry-<resource>.services.ai.azure.com/api/projects/ai-project-<project>` |
-| Azure OpenAI | Azure OpenAI SDK | Azure.AI.OpenAI | `https://<resource>.openai.azure.com/` |
-| Azure OpenAI | OpenAI SDK | OpenAI | `https://<resource>.openai.azure.com/openai/v1/` |
-| OpenAI | OpenAI SDK | OpenAI | No url required |
-| Microsoft Foundry Anthropic | Anthropic Foundry SDK | Anthropic.Foundry | Resource name required |
-| Anthropic | Anthropic SDK | Anthropic | No url or resource name required |
-
-### Using the OpenAI SDK
-
-If a custom URL is required, you can set it via the `OpenAIClientOptions`.
-
-```csharp
-var clientOptions = new OpenAIClientOptions() { Endpoint = new Uri(serviceUrl) };
 ```
 
-It's possible to use an API key when creating the client.
+The same `Agent` interface works across supported model providers. Direct agent types such as `FoundryAgent`, `A2AAgent`, `GitHubCopilotAgent`, and `ClaudeAgent` connect to managed or remote agent runtimes instead.
 
-```csharp
-OpenAIClient client = new OpenAIClient(new ApiKeyCredential(apiKey), clientOptions);
+Use `async with agent` when the client or MCP tools manage async resources. The context manager opens and closes them automatically. For explicit application lifecycle control, call `open()` once and close the agent in a `finally` block:
+
+```
+await agent.open()
+try:
+    response = await agent.run("Hello")
+finally:
+    await agent.close()
+
 ```
 
-When using an Azure Service, it's also possible to use Azure credentials instead of an API key.
+`close()` also releases MCP tools that connect lazily during a run. If `open()` fails partway through startup, the agent closes resources that were already opened.
 
-```csharp
-OpenAIClient client = new OpenAIClient(new BearerTokenPolicy(new DefaultAzureCredential(), "https://ai.azure.com/.default"), clientOptions)
-```
+Python chat clients also support `async with client` and `await client.close()`. A client closes resources that it created and leaves caller-supplied clients or credentials open.
 
-> **Warning**: `DefaultAzureCredential` is convenient for development but requires careful consideration in production. In production, consider using a specific credential (e.g., `ManagedIdentityCredential`) to avoid latency issues, unintended credential probing, and potential security risks from fallback mechanisms.
+For available inference clients, see [Model providers](https://learn.microsoft.com/en-us/agent-framework/integrations/by-component/model-providers/).
 
-Once you have created the OpenAIClient, you can get a sub client for the specific service you want to use and then create an `AIAgent` from that.
+Go model-provider packages construct the standard `*agent.Agent` type through provider-specific constructors. This gives application code a consistent run, session, tool, middleware, and streaming interface while each provider owns client initialization.
 
-```csharp
-AIAgent agent = client
-    .AsAIAgent(model: model, instructions: "You are good at telling jokes.", name: "Joker");
-```
+For constructors and import paths, see [Model providers](https://learn.microsoft.com/en-us/agent-framework/integrations/by-component/model-providers/).
 
-### Using the Azure AI Projects SDK
+## Conversations and memory
 
-```csharp
-AIAgent agent = new AIProjectClient(
-    new Uri(serviceUrl),
-    new DefaultAzureCredential())
-     .AsAIAgent(
-         model: deploymentName,
-         instructions: "You are good at telling jokes.",
-         name: "Joker");
-```
+[Conversation concepts](https://learn.microsoft.com/en-us/agent-framework/concepts/agents/conversations/) cover sessions, context providers, storage, compaction, and the built-in chat-history memory provider.
 
-### Using the Azure AI Projects SDK with Foundry Agents
+## Middleware
 
-```csharp
-var aiProjectClient = new AIProjectClient(new Uri(serviceUrl), new DefaultAzureCredential());
-AIAgent agent = aiProjectClient.AsAIAgent(
-    model: deploymentName,
-    instructions: "You are good at telling jokes.",
-    name: "Joker");
-```
+[Middleware concepts](https://learn.microsoft.com/en-us/agent-framework/concepts/agents/middleware/) cover definition, scope, ordering, shared state, run-time context, termination, errors, and result overrides.
 
-### Using the Foundry Anthropic SDK
+## Safety
 
-```csharp
-var client = new AnthropicFoundryClient(new AnthropicFoundryApiKeyCredentials(apiKey, resource));
-AIAgent agent = client.AsAIAgent(
-    model: deploymentName,
-    instructions: "Joker",
-    name: "You are good at telling jokes.");
-```
+[Agent safety](https://learn.microsoft.com/en-us/agent-framework/concepts/agents/safety) describes design patterns for constraining agent behavior and reducing operational risk. Security enforcement with FIDES remains an [Agent Capability](https://learn.microsoft.com/en-us/agent-framework/agents/security).
 
-### Using the Anthropic SDK
+## Next steps
 
-```csharp
-var client = new AnthropicClient() { ApiKey = apiKey };
-AIAgent agent = client.AsAIAgent(
-    model: deploymentName,
-    instructions: "Joker",
-    name: "You are good at telling jokes.");
-```
+[Learn how to run agents](https://learn.microsoft.com/en-us/agent-framework/concepts/agents/running-agents)
 
 ---
 
-## Python — Simple agents based on inference services
+## Feedback
 
-Agent Framework makes it easy to create simple agents based on many different inference services. Any inference service that provides a chat client implementation can be used to build these agents. This can be done using the `SupportsChatGetResponse` protocol, which defines a standard for the methods that a client needs to support to be used with the standard `Agent` class.
+ Was this page helpful?
+         No
 
-These agents support a wide range of functionality out of the box:
+ Need help with this topic?
 
-1. Function calling
-2. Multi-turn conversations with local chat history management or service provided chat history management
-3. Custom service provided tools (for example, MCP, Code Execution)
-4. Structured outputs
-5. Streaming responses
+ Want to try using Ask Learn to clarify or guide you through this topic?
 
-```python
-import os
-from agent_framework import Agent
-from agent_framework.foundry import FoundryChatClient
-from azure.identity.aio import DefaultAzureCredential
+---
 
-agent = Agent(
-    client=FoundryChatClient(
-        credential=DefaultAzureCredential(),
-        project_endpoint=os.getenv("FOUNDRY_PROJECT_ENDPOINT"),
-        model=os.getenv("FOUNDRY_MODEL"),
-    ),
-    instructions="You are a helpful assistant",
-)
-response = await agent.run("Hello!")
-```
-
-Alternatively, use the convenience method on the chat client:
-
-```python
-from agent_framework.foundry import FoundryChatClient
-from azure.identity.aio import DefaultAzureCredential
-
-agent = FoundryChatClient(
-    credential=DefaultAzureCredential(),
-    project_endpoint=os.getenv("FOUNDRY_PROJECT_ENDPOINT"),
-    model=os.getenv("FOUNDRY_MODEL"),
-).as_agent(
-    instructions="You are a helpful assistant"
-)
-```
-
-### Streaming Responses
-
-```python
-# Regular response (wait for complete result)
-response = await agent.run("What's the weather like in Seattle?")
-print(response.text)
-
-# Streaming response (get results as they are generated)
-async for chunk in agent.run("What's the weather like in Portland?", stream=True):
-    if chunk.text:
-        print(chunk.text, end="", flush=True)
-```
-
-### Function Tools
-
-```python
-import os
-from typing import Annotated
-from azure.identity.aio import DefaultAzureCredential
-from agent_framework.foundry import FoundryChatClient
-
-def get_weather(location: Annotated[str, "The location to get the weather for."]) -> str:
-    """Get the weather for a given location."""
-    return f"The weather in {location} is sunny with a high of 25°C."
-
-async with DefaultAzureCredential() as credential:
-    agent = FoundryChatClient(
-        credential=credential,
-        project_endpoint=os.getenv("FOUNDRY_PROJECT_ENDPOINT"),
-        model=os.getenv("FOUNDRY_MODEL"),
-    ).as_agent(
-        instructions="You are a helpful weather assistant.",
-        tools=get_weather,
-    )
-    response = await agent.run("What's the weather in Seattle?")
-```
-
-### Custom agents
-
-For fully custom implementations (for example deterministic agents or API-backed agents), see Custom Agents. That page covers implementing `SupportsAgentRun` or extending `BaseAgent`, including streaming updates with `AgentResponseUpdate`.
-
-### Other agent types
-
-| Agent Type | Description |
-| --- | --- |
-| A2A | A proxy agent that connects to and invokes remote A2A-compliant agents. |
+-   Last updated on  2026-11-01

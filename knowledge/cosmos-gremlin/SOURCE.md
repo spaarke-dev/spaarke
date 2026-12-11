@@ -29,3 +29,9 @@ This topic is a **reference-only** topic — no curated samples (yet). The READM
 ## Samples not curated (deliberate)
 
 We deliberately did not copy any sample code into this folder. The README.md is the substantive Spaarke-specific commentary; for canonical sample code we point at `https://learn.microsoft.com/en-us/azure/cosmos-db/gremlin/how-to-write-queries` and the quickstart pages. If a future project requires more depth, copy a sample with proper provenance per the knowledge base conventions.
+
+---
+
+## Refresh 2026-12-11
+
+Re-checked 2026-12-11 (reference-only topic). All 6 listed pages return 200; the Gremlin overview (updated 2026-12-01) still carries the same two banners (consider Cosmos DB for NoSQL for high scale; consider Graph in Microsoft Fabric for OLAP graph / migration); partitioning page content date still 2019-06-24. Vector search remains NoSQL-only. Outcome: **no change**.
