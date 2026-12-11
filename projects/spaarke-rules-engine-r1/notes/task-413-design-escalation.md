@@ -106,3 +106,7 @@ Every change set (person-started or job/release-started) and its report Stored F
 - **413a-2b built** (`68762758b9`; with uac-r2 for two passes). **Master precondition added:** `config/restricted-content-owner-role.json` now grants Basic Read on `sprk_rulesimulation`. `Set-CustomerOwnerTeams.ps1` reads each table's privilege from metadata, so it throws in any environment without the table.
   - So `sprk_rulesimulation` must be in SpaarkeMaster and applied on DEV (task 700) BEFORE any 413a code reaches master. Otherwise every provisioning run breaks.
   - provisioning-r1 is told when 413a is near master.
+- **D12 (2026-12-11): a version bump claims for closed and Pending Tasks too.**
+  - A `ClaimOnly` item is listed for every matched Task whose new-version intent id is not yet held, whatever its state (Open with no date move, Completed, Closed, Pending). Apply writes only the claim. Dates and status are never touched.
+  - Why: a rule version change must not bring back an obligation that is already completed, closed or awaiting confirmation. A new version that really adds an obligation has a different member key, so it is a different intent and is still created.
+  - A secure Task is counted only. Tests: must-fire for a Completed and a Pending Task (bump, apply, evaluate creates nothing), plus the duplicate control.
