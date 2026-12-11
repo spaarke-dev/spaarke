@@ -1664,3 +1664,10 @@ Owner decision (ip-module-r1, 2026-12-08): an in-process seam with no public end
   - enabled, plus the stricter NotificationRecipientAccess external rule.
 
   Prefer calling NotificationRecipientAccess.CheckAsync where it fits. A fault means status only or a refusal.
+- **2026-12-11: IP 051 assignment probe PASSED on DEV** (owner go in IP's session; secure-team ownership on all four tables; rows deleted). **IP 037 job conditions (binding):**
+  - a server-written run row before the member creates (audit anchor; the message carries only the key);
+  - a closed write set: links among the run's rights plus the basis, the one Decision Record naming the caller, and run status;
+  - the server re-derives; rights not on the run row are refused;
+  - idempotent retries, Failed is visible to family readers, an admin re-drive;
+  - must-fire tests; two passes on 037b.
+- **2026-12-11: specialist asked for the next candidate to be plain master (the spike removed; 031 step 6).** Live-only commits are the specialist spike plus mcp-r2 849ad73a4c spike_return_file. Asked mcp-r2 whether theirs is still needed; put plain master vs live+master to the owner.
