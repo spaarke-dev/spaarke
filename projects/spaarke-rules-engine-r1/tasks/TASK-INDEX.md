@@ -104,7 +104,7 @@ The Phase column follows spec scope. The date library and calendars (100, 103, 1
 | 502 | USPTO ODP poller | 1 | 🔲 [open] | 209, 500 | W10c | true | sonnet / high | FULL | bff-api, job | FR-30 | poll schedule waits for U-12 |
 | 503 | TSDR poller | 1 | 🔲 [open] | 502 | W11c | true | sonnet / high | FULL | bff-api, job | FR-30 | poll schedule waits for U-12 |
 | 504 | Reconciliation sweep against office status | 1 | 🔲 [open] | 411, 503 | W12a | true | sonnet / high | FULL | bff-api, job | FR-30 | startable after deps |
-| 505 | Office-notice detector and asset match | 2 | 🔲 [open] | 209, 500 | gated | true | sonnet / xhigh | FULL | bff-api | FR-31 | **blocked**: IP 033 merged; PR #3907 settled |
+| 505 | Office-notice detector and asset match | 2 | ✅ [done] | 209, 500 | gated | true | sonnet / xhigh | FULL | bff-api | FR-31 | **blocked**: IP 033 merged; PR #3907 settled |
 | 506 | Field extraction service | 2 | ✅ [done] | 013, 210 | W08c | true | opus / high | FULL | bff-api, ai, document-intelligence | FR-32 | D-DK-17 recorded (U-02) |
 | 507 | `DOCKET-INTERPRET` JPS Action and Binding definitions | 2 | ✅ [done] | 013, 209 | W08c | true | sonnet / high | STANDARD | ai, azure-openai | FR-33 | rows deployed in 710 |
 | 508 | AI signal interpreter facade and deterministic checks | 2 | 🔲 [open] | 114, 500, 506, 507 | W10d | true | opus / high | FULL | bff-api, ai | FR-33 | startable after deps |

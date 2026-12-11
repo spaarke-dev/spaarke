@@ -120,3 +120,13 @@ ADR-010 1:1 interface ceiling raised 179 to 181 in `tests/Spaarke.ArchTests/ADR0
 7. **Pre-existing failures outside this task**: 16 tests named "408 ..." (`FullyQualifiedName~Rules`) fail with `Body was inferred but the method does not allow inferred body parameters` (the Provenance endpoint, parameter `provenance`); they belong to the parallel 408 review-fix session, not to this task.
 
 rework: none task 505
+
+## Main session decisions (2026-12-11, on merge e5dab23596..)
+
+- **Asset match:** IP's number matcher is the only right lookup. Rungs 2 to 4 (identifier reverse lookup, thread continuity, participant correlation) are dropped from the office-notice match before the flag is turned on; `sprk_externalidentifier` does not carry rights. This goes in the follow-up that adds the IP adapter.
+- **Follow-ups, owned by this project:**
+  - the IP adapter, plus replacing `OfficeNoticeReader.Numbers` with IP's `IpOfficeNumberExtractor`, once the IP branch is on master;
+  - the inbound-pipeline call site, coordinated with intake-pipeline-r1 and #3907;
+  - the unresolved-notice home (500b).
+  The flag stays off until all three land.
+- **Map content gap** (Notice of Abandonment, Final Office Action, Notice of Publication): task 512.
