@@ -262,6 +262,13 @@ internal static class IpKeyFieldChange
             return childRefusal;
         }
 
+        // ── Task 051 (FR-12): a change to the right's office or IP type is checked against the class rows and design items on it ──
+        if (entity == IpFamilyInvariant.RightTable && ClassFacingChange(change, stored.Values) && await CheckClassRowsAsync(
+                id, row, user, read, traceId, ct).ConfigureAwait(false) is { } classRefusal)
+        {
+            logger.LogWarning("[IP-KEY-CHANGE] {Table} {Id} refused by the class and design rules (traceId={TraceId})", entity, id, traceId);
+            return classRefusal;
+        }
         // ── One write, as the caller, conditional on the version read ────────────────────────────────────────────────
         var patch = new JsonObject();
         foreach (var (column, value) in change)
@@ -449,6 +456,68 @@ internal static class IpKeyFieldChange
         return (new StoredRow(storedRow.Clone(), version, values, linkCodes), null);
     }
 
+    /// <summary>
+    /// Task 051 (FR-12): whether <paramref name="change"/> alters the office or IP type the class and design rules read: one of the two
+    /// is named with a value other than the stored one.
+    /// </summary>
+    private static bool ClassFacingChange(IReadOnlyDictionary<string, object?> change, IReadOnlyDictionary<string, object?> stored) =>
+        new[] { IpIdentity.OfficeColumn, IpIdentity.IpTypeColumn }
+            .Any(c => change.TryGetValue(c, out var next) && !Equals(next, stored.TryGetValue(c, out var was) ? was : null));
+
+    /// <summary>
+    /// Task 051 (FR-12): the class rows and design items already on the right <paramref name="rightId"/>, read as the caller, checked
+    /// against the right's office and IP type AS THEY WILL BE (<paramref name="row"/>): the shared core's
+    /// <see cref="Spaarke.Dataverse.Ip.IpClassDesign.CheckRightChange"/>, so a stored row never ends up on the wrong kind of right, with a
+    /// US filing basis at another office, or beside a second row at a one-class or one-design office. A right with no rows is not
+    /// checked further. A list that did not answer, is malformed or is paged, and an office that cannot be read, fail closed
+    /// (<see cref="IpErrorCodes.CheckFailed"/>). Rows the caller cannot see are not counted: the known limit of every caller-side IP
+    /// list (class rows follow their right's access).
+    /// </summary>
+    internal static async Task<IResult?> CheckClassRowsAsync(
+        Guid rightId, IpRuleRow row, IDataverseUserClient user, InvoiceFamilyCoreRecordGuard.RecordLookup read, string traceId, CancellationToken ct)
+    {
+        async Task<JsonElement[]?> ListAsync(string entitySet, string select)
+        {
+            var answer = await user.GetAsync($"{entitySet}?$select={select}&$filter=_sprk_rightid_value eq {rightId:D}", ct).ConfigureAwait(false);
+            return answer is { IsSuccess: true, Body: { ValueKind: JsonValueKind.Object } body }
+                   && body.TryGetProperty("value", out var rows) && rows.ValueKind == JsonValueKind.Array
+                   && !body.TryGetProperty("@odata.nextLink", out _)
+                ? [.. rows.EnumerateArray().Select(r => r.Clone())]
+                : null;
+        }
+
+        var classes = await ListAsync("sprk_iptrademarkclasses", "sprk_iptrademarkclassid,sprk_filingbasis").ConfigureAwait(false);
+        var designs = await ListAsync("sprk_ipdesignitems", "sprk_ipdesignitemid").ConfigureAwait(false);
+        if (classes is null || designs is null)
+        {
+            return Problem(StatusCodes.Status500InternalServerError, IpErrorCodes.CheckFailed,
+                "The classes and designs on this right could not all be read, so nothing was changed.", traceId);
+        }
+
+        if (classes.Length == 0 && designs.Length == 0)
+            return null;
+
+        Spaarke.Dataverse.Ip.IpOffice? office = null;
+        if (row.Lookup(IpIdentity.OfficeColumn) is { } officeId)
+        {
+            var officeRead = await IpFilingTypeReader.ReadOfficeWithLimitsAsync(read, officeId, ct).ConfigureAwait(false);
+            if (officeRead.State != IpRuleRow.ReadState.Read || officeRead.Value is null)
+            {
+                return Problem(StatusCodes.Status500InternalServerError, IpErrorCodes.CheckFailed,
+                    "The right's office could not be read, so nothing was changed.", traceId);
+            }
+
+            office = officeRead.Value;
+        }
+
+        var bases = classes
+            .Select(c => c.TryGetProperty("sprk_filingbasis", out var basis) && basis.ValueKind == JsonValueKind.Number && basis.TryGetInt64(out var value)
+                ? (long?)value
+                : null)
+            .ToList();
+        var finding = Spaarke.Dataverse.Ip.IpClassDesign.CheckRightChange(row.Number(IpIdentity.IpTypeColumn), office, bases, designs.Length);
+        return IpRuleFactLoaders.ToRefusal(finding) is { } refusal ? RefusalResult(refusal, traceId) : null;
+    }
     /// <summary>
     /// Whether <paramref name="change"/> alters the filing type or office a CHILD's parent rule reads: one of the two is named with a
     /// value other than the stored one.

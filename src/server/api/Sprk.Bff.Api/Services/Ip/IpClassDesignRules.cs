@@ -29,8 +29,9 @@ namespace Sprk.Bff.Api.Services.Ip;
 /// caller's Read does not reach is not counted; class rows follow their right's access, so a caller who may add a row normally reads
 /// its siblings. Both are as for the inventor order rule (<c>IpPartyChange</c>).</para>
 /// <para><b>Updates.</b> The columns these rules decide on (the right, the class or item number and the filing basis) are fixed after
-/// create (<c>RecordTableRules.Ip.cs</c>), so a stored row is never moved to another right or given a basis the office does not allow
-/// without the rules. A typed change of the basis is not built (task 051 notes).</para>
+/// create (<c>RecordTableRules.Ip.cs</c>), so a stored row is never moved to another right or given another basis. The RIGHT's own key-field
+/// change (office or IP type) is the other way a stored row can fall out of the rules: <c>IpKeyFieldChange</c> lists the right's rows as the
+/// caller and runs <see cref="IpClassDesign.CheckRightChange"/> over them. A typed change of the basis is not built (task 051 notes).</para>
 /// <para>ADR-010: a static class; no DI registration. ADR-015: nothing here logs; a refusal names codes, never a number or a title.</para>
 /// </remarks>
 internal static class IpClassDesignRules

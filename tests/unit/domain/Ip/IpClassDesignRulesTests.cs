@@ -276,15 +276,16 @@ public class IpClassDesignRulesTests
     }
 
     [Fact]
-    public async Task WhenTheRightNamesNoOffice_TheWriteIsRefused_Undecided()
+    public async Task WhenTheRightNamesNoOffice_ItIsKnown_NotUndecided_AFilingBasisHasNoUSOfficeToStandOn()
     {
         var noOffice = Guid.NewGuid();
         var rows = new Dictionary<Guid, Entity> { [noOffice] = new Entity("sprk_ipright", noOffice) { ["sprk_iptype"] = IpClassDesign.TrademarkIpType } };
         InvoiceFamilyCoreRecordGuard.RecordLookup read = (_, id, _, _) => Task.FromResult<Entity?>(rows.GetValueOrDefault(id));
 
-        (await Check(Class(noOffice, siblings: Siblings()), read)).Refusal!.IsUndecided.Should().BeTrue();
+        (await Check(Class(noOffice, siblings: Siblings()), read)).Refusal.Should().BeNull("no office means no one-class flag, and no basis was named");
+        (await Check(Class(noOffice, basis: 100000000, siblings: Siblings()), read)).Refusal!.Code
+            .Should().Be(IpRefusalCodes.FilingBasisInvalidAtOffice);
     }
-
     [Fact]
     public async Task AtAFlaggedOffice_WithNoSiblingReader_OrAListThatCouldNotBeRead_TheWriteIsRefused_Undecided()
     {
@@ -368,6 +369,58 @@ public class IpClassDesignRulesTests
         result.Refusal!.Code.Should().Be(IpErrorCodes.SingleClassExceeded);
     }
 
+    // =====================================================================================
+    // The negative-cases fixture runs through the same rule
+    // =====================================================================================
+
+    public static IEnumerable<object[]> ClassDesignFixtureCases()
+    {
+        using var doc = JsonDocument.Parse(File.ReadAllText(Path.Combine(FindFixtureDirectory(), "negative-cases.json")));
+        foreach (var c in doc.RootElement.GetProperty("cases").EnumerateArray())
+        {
+            if (c.GetProperty("rule").GetString() is "singleClassOffice" or "singleDesignOffice")
+                yield return [c.GetProperty("key").GetString()!];
+        }
+    }
+
+    /// <summary>
+    /// The fixture's two cases (a second class row at a one-class office; a second design item at a one-design office) in the
+    /// fixture's own words: the right sits at the fixture's test office XT (one class) or XU (one design), its first row is stored and
+    /// the case's second row is the write.
+    /// </summary>
+    [Theory]
+    [MemberData(nameof(ClassDesignFixtureCases))]
+    public async Task FixtureCase_GivesItsExpectedRefusalCode(string key)
+    {
+        using var doc = JsonDocument.Parse(File.ReadAllText(Path.Combine(FindFixtureDirectory(), "negative-cases.json")));
+        var c = doc.RootElement.GetProperty("cases").EnumerateArray().Single(x => x.GetProperty("key").GetString() == key);
+        var input = c.GetProperty("input");
+        var isClass = input.TryGetProperty("classes", out var classes);
+        var rows = (isClass ? classes : input.GetProperty("designItems")).EnumerateArray().ToList();
+        rows.Should().HaveCountGreaterThan(1, "the case is a second row at a single-row office");
+
+        var office = input.GetProperty("rights")[0].GetProperty("office").GetString();
+        var (right, expectedOffice) = office == "XT" ? (TrademarkRight, OneClassOffice) : (DesignRight, OneDesignOffice);
+        World[right].Row["_sprk_officeid_value"].Should().Be(expectedOffice.ToString(), "the test offices are the fixture's XT and XU");
+
+        var second = isClass ? Class(right, siblings: Siblings(StoredRow)) : Design(right, siblings: Siblings(StoredRow));
+        var result = await Check(second);
+
+        c.GetProperty("expect").GetString().Should().Be("refused");
+        result.Refusal!.Code.Should().Be(c.GetProperty("expectedErrorCode").GetString());
+    }
+
+    private static string FindFixtureDirectory()
+    {
+        for (var dir = new DirectoryInfo(AppContext.BaseDirectory); dir is not null; dir = dir.Parent)
+        {
+            var candidate = Path.Combine(dir.FullName, "tests", "fixtures", "ip-module");
+            if (Directory.Exists(candidate))
+                return candidate;
+        }
+
+        throw new DirectoryNotFoundException("tests/fixtures/ip-module not found above " + AppContext.BaseDirectory);
+    }
     // =====================================================================================
     // Registration of the create rule
     // =====================================================================================

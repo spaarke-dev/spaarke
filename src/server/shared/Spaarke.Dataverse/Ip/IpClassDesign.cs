@@ -140,18 +140,22 @@ public static class IpClassDesign
                 : "a design item sits on a design right, and this right is of another IP type"));
         }
 
+        // A right that names no office is a known fact (the office is optional until a filing type needs it), not an unreadable one:
+        // a filing basis then has no US office to stand on, and no office means no one-class or one-design flag.
         if (right.Office is not { } officeRead)
-            return Undecided("the row's right names no office");
+        {
+            return isClass && row.FilingBasis is not null
+                ? new IpRuleStep.Decided(IpFinding.Refused(IpRefusalCodes.FilingBasisInvalidAtOffice, FilingBasisDetail("a right with no office")))
+                : IpRuleStep.Admit;
+        }
+
         if (IpRuleStep.StateStep(officeRead.State, "the right's office", Subject) is { } officeStop)
             return officeStop;
         if (officeRead.Value is not { } office)
             return Undecided("the right's office could not be read");
 
         if (isClass && row.FilingBasis is not null && !string.Equals(office.Code, UsOfficeCode, StringComparison.OrdinalIgnoreCase))
-        {
-            return new IpRuleStep.Decided(IpFinding.Refused(IpRefusalCodes.FilingBasisInvalidAtOffice,
-                $"a filing basis (1(a), 1(b), 44(d), 44(e), 66(a)) exists only at the {UsOfficeCode} office, and this right is at another office"));
-        }
+            return new IpRuleStep.Decided(IpFinding.Refused(IpRefusalCodes.FilingBasisInvalidAtOffice, FilingBasisDetail("a right at another office")));
 
         var single = isClass ? office.OneClassPerApplication : office.OneDesignPerApplication;
         if (!single)
@@ -190,6 +194,52 @@ public static class IpClassDesign
         static IpRuleStep Undecided(string detail) =>
             new IpRuleStep.Decided(IpFinding.Undecided(IpRefusalCodes.CheckFailed, $"{detail}, so the row could not be decided"));
     }
+
+    /// <summary>
+    /// The rules a RIGHT's change of IP type or office must still keep for the rows already on it (the typed key-field change,
+    /// <c>IpKeyFieldChange</c>): the same findings as <see cref="Plan"/>, over the whole set instead of one new row. <c>null</c> admits.
+    /// Class rows need a trademark right and design items a design right; a stored filing basis needs the US office; and at an office
+    /// flagged one class (one design) per application the right keeps at most one row. A right with no rows is admitted unread.
+    /// </summary>
+    /// <param name="ipType">The right's IP type as it will be; <c>null</c> = none (refused when rows exist).</param>
+    /// <param name="office">The right's office as it will be, flags included; <c>null</c> = the right names none.</param>
+    /// <param name="classFilingBases">One entry per class row on the right: its filing basis, or <c>null</c> for none.</param>
+    /// <param name="designItems">How many design items are on the right.</param>
+    public static IpFinding? CheckRightChange(long? ipType, IpOffice? office, IReadOnlyList<long?> classFilingBases, int designItems)
+    {
+        ArgumentNullException.ThrowIfNull(classFilingBases);
+        if (classFilingBases.Count > 0 && ipType != TrademarkIpType)
+        {
+            return IpFinding.Refused(IpRefusalCodes.IpTypeMismatch,
+                "the right has trademark class rows, so it stays a trademark right; remove them first");
+        }
+
+        if (designItems > 0 && ipType != DesignIpType)
+        {
+            return IpFinding.Refused(IpRefusalCodes.IpTypeMismatch,
+                "the right has design items, so it stays a design right; remove them first");
+        }
+
+        if (classFilingBases.Any(b => b is not null) && !string.Equals(office?.Code, UsOfficeCode, StringComparison.OrdinalIgnoreCase))
+            return IpFinding.Refused(IpRefusalCodes.FilingBasisInvalidAtOffice, FilingBasisDetail("a right moved to another office"));
+
+        if (office is { OneClassPerApplication: true } && classFilingBases.Count > 1)
+        {
+            return IpFinding.Refused(IpRefusalCodes.SingleClassExceeded,
+                $"office {office.Code} accepts one class per application, and this right has {classFilingBases.Count} class rows");
+        }
+
+        if (office is { OneDesignPerApplication: true } && designItems > 1)
+        {
+            return IpFinding.Refused(IpRefusalCodes.SingleDesignExceeded,
+                $"office {office.Code} accepts one design per application, and this right has {designItems} design items");
+        }
+
+        return null;
+    }
+
+    private static string FilingBasisDetail(string where) =>
+        $"a filing basis (1(a), 1(b), 44(d), 44(e), 66(a)) exists only at the {UsOfficeCode} office, and this is {where}";
 
     private static bool IsClass(string? table) => string.Equals(table, ClassTable, StringComparison.OrdinalIgnoreCase);
 
