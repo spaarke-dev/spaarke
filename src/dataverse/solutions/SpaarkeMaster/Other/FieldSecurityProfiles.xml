@@ -1,4 +1,4 @@
-﻿<?xml version="1.0" encoding="utf-8"?>
+<?xml version="1.0" encoding="utf-8"?>
 <FieldSecurityProfiles xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
   <FieldSecurityProfile name="Spaarke BFF-Managed Field Readers" description="Read on columns ONLY the BFF writes (sprk_createdbyperson on sprk_project / sprk_matter / sprk_workassignment; task 150 adds sprk_issecure). Associated with EVERY business unit default team, so every user keeps reading them — a secured column is HIDDEN from anyone without Read. unified-access-control-r2 task 133. Also reads sprk_ruleset.sprk_visibletofirms (ebilling-r1 ISS-040)." fieldsecurityprofileid="{42e542c8-47bf-f111-aaaf-0022482913fc}">
     <FieldPermissions>
@@ -1165,6 +1165,22 @@
       <FieldPermission>
         <EntityName>sprk_processingjob</EntityName>
         <AttributeName>sprk_createdbyperson</AttributeName>
+        <CanRead>4</CanRead>
+        <CanUpdate>0</CanUpdate>
+        <CanCreate>0</CanCreate>
+        <CanReadUnmasked>0</CanReadUnmasked>
+      </FieldPermission>
+      <FieldPermission>
+        <EntityName>sprk_storedfile</EntityName>
+        <AttributeName>sprk_ruleset</AttributeName>
+        <CanRead>4</CanRead>
+        <CanUpdate>0</CanUpdate>
+        <CanCreate>0</CanCreate>
+        <CanReadUnmasked>0</CanReadUnmasked>
+      </FieldPermission>
+      <FieldPermission>
+        <EntityName>sprk_storedfile</EntityName>
+        <AttributeName>sprk_rulesimulation</AttributeName>
         <CanRead>4</CanRead>
         <CanUpdate>0</CanUpdate>
         <CanCreate>0</CanCreate>
@@ -2406,6 +2422,22 @@
         <CanCreate>4</CanCreate>
         <CanReadUnmasked>0</CanReadUnmasked>
       </FieldPermission>
+      <FieldPermission>
+        <EntityName>sprk_storedfile</EntityName>
+        <AttributeName>sprk_ruleset</AttributeName>
+        <CanRead>4</CanRead>
+        <CanUpdate>4</CanUpdate>
+        <CanCreate>4</CanCreate>
+        <CanReadUnmasked>0</CanReadUnmasked>
+      </FieldPermission>
+      <FieldPermission>
+        <EntityName>sprk_storedfile</EntityName>
+        <AttributeName>sprk_rulesimulation</AttributeName>
+        <CanRead>4</CanRead>
+        <CanUpdate>4</CanUpdate>
+        <CanCreate>4</CanCreate>
+        <CanReadUnmasked>0</CanReadUnmasked>
+      </FieldPermission>
     </FieldPermissions>
   </FieldSecurityProfile>
   <FieldSecurityProfile name="Spaarke Identity Link Readers" description="Read on contact.sprk_externalobjectid, the identity plane and identity collision columns, and systemuser.sprk_primarycontact for every user (associated with every business unit default team). Without Read a secured column is HIDDEN. Task 141." fieldsecurityprofileid="{5d02ed7f-89be-f111-aaaf-0022482913fc}">
@@ -2645,6 +2677,110 @@
       <FieldPermission>
         <EntityName>contact</EntityName>
         <AttributeName>sprk_accesspermissiongrant</AttributeName>
+        <CanRead>4</CanRead>
+        <CanUpdate>4</CanUpdate>
+        <CanCreate>4</CanCreate>
+        <CanReadUnmasked>0</CanReadUnmasked>
+      </FieldPermission>
+    </FieldPermissions>
+  </FieldSecurityProfile>
+  <FieldSecurityProfile name="Spaarke Rules Engine Field Readers" description="Read on the rules release columns of sprk_ruleset (spaarke-rules-engine-r1 task 302). On every business unit default team except the reserved units'." fieldsecurityprofileid="{2cbcc84c-10f4-f111-a5ee-00224820fd20}">
+    <FieldPermissions>
+      <FieldPermission>
+        <EntityName>sprk_ruleset</EntityName>
+        <AttributeName>sprk_appliedon</AttributeName>
+        <CanRead>4</CanRead>
+        <CanUpdate>0</CanUpdate>
+        <CanCreate>0</CanCreate>
+        <CanReadUnmasked>0</CanReadUnmasked>
+      </FieldPermission>
+      <FieldPermission>
+        <EntityName>sprk_ruleset</EntityName>
+        <AttributeName>sprk_contenthash</AttributeName>
+        <CanRead>4</CanRead>
+        <CanUpdate>0</CanUpdate>
+        <CanCreate>0</CanCreate>
+        <CanReadUnmasked>0</CanReadUnmasked>
+      </FieldPermission>
+      <FieldPermission>
+        <EntityName>sprk_ruleset</EntityName>
+        <AttributeName>sprk_releaseid</AttributeName>
+        <CanRead>4</CanRead>
+        <CanUpdate>0</CanUpdate>
+        <CanCreate>0</CanCreate>
+        <CanReadUnmasked>0</CanReadUnmasked>
+      </FieldPermission>
+      <FieldPermission>
+        <EntityName>sprk_ruleset</EntityName>
+        <AttributeName>sprk_versionlabel</AttributeName>
+        <CanRead>4</CanRead>
+        <CanUpdate>0</CanUpdate>
+        <CanCreate>0</CanCreate>
+        <CanReadUnmasked>0</CanReadUnmasked>
+      </FieldPermission>
+      <FieldPermission>
+        <EntityName>sprk_ruleset</EntityName>
+        <AttributeName>sprk_schemaversion</AttributeName>
+        <CanRead>4</CanRead>
+        <CanUpdate>0</CanUpdate>
+        <CanCreate>0</CanCreate>
+        <CanReadUnmasked>0</CanReadUnmasked>
+      </FieldPermission>
+      <FieldPermission>
+        <EntityName>sprk_ruleset</EntityName>
+        <AttributeName>sprk_appliedby</AttributeName>
+        <CanRead>4</CanRead>
+        <CanUpdate>0</CanUpdate>
+        <CanCreate>0</CanCreate>
+        <CanReadUnmasked>0</CanReadUnmasked>
+      </FieldPermission>
+    </FieldPermissions>
+  </FieldSecurityProfile>
+  <FieldSecurityProfile name="Spaarke Rules Engine Field Writers" description="Read/Create/Update on the rules release columns of sprk_ruleset (spaarke-rules-engine-r1 task 302). Members: the BFF application user(s) ONLY; its Read grant is the rules engine's." fieldsecurityprofileid="{3cfbae46-10f4-f111-a5ee-00224820fd20}">
+    <FieldPermissions>
+      <FieldPermission>
+        <EntityName>sprk_ruleset</EntityName>
+        <AttributeName>sprk_appliedby</AttributeName>
+        <CanRead>4</CanRead>
+        <CanUpdate>4</CanUpdate>
+        <CanCreate>4</CanCreate>
+        <CanReadUnmasked>0</CanReadUnmasked>
+      </FieldPermission>
+      <FieldPermission>
+        <EntityName>sprk_ruleset</EntityName>
+        <AttributeName>sprk_schemaversion</AttributeName>
+        <CanRead>4</CanRead>
+        <CanUpdate>4</CanUpdate>
+        <CanCreate>4</CanCreate>
+        <CanReadUnmasked>0</CanReadUnmasked>
+      </FieldPermission>
+      <FieldPermission>
+        <EntityName>sprk_ruleset</EntityName>
+        <AttributeName>sprk_appliedon</AttributeName>
+        <CanRead>4</CanRead>
+        <CanUpdate>4</CanUpdate>
+        <CanCreate>4</CanCreate>
+        <CanReadUnmasked>0</CanReadUnmasked>
+      </FieldPermission>
+      <FieldPermission>
+        <EntityName>sprk_ruleset</EntityName>
+        <AttributeName>sprk_contenthash</AttributeName>
+        <CanRead>4</CanRead>
+        <CanUpdate>4</CanUpdate>
+        <CanCreate>4</CanCreate>
+        <CanReadUnmasked>0</CanReadUnmasked>
+      </FieldPermission>
+      <FieldPermission>
+        <EntityName>sprk_ruleset</EntityName>
+        <AttributeName>sprk_releaseid</AttributeName>
+        <CanRead>4</CanRead>
+        <CanUpdate>4</CanUpdate>
+        <CanCreate>4</CanCreate>
+        <CanReadUnmasked>0</CanReadUnmasked>
+      </FieldPermission>
+      <FieldPermission>
+        <EntityName>sprk_ruleset</EntityName>
+        <AttributeName>sprk_versionlabel</AttributeName>
         <CanRead>4</CanRead>
         <CanUpdate>4</CanUpdate>
         <CanCreate>4</CanCreate>

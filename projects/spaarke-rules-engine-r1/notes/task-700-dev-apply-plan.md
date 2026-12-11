@@ -172,3 +172,20 @@ Run as the operator's az identity against `https://spaarkedev1.crm.dynamics.com`
   - TM office action 2026-05-04: response 2026-08-04, extended / final 2026-11-04.
 - **Known limit, by design (403):** the Tasks carry only sprk_finalduedate. The working sprk_duedate is not written until the #3933 single owner exists. #3933 merged 2026-12-09 (000e503f4f, PR #4009), so task 404 (constraints on lines 40-41) is unblocked for that write. Until 404, a patent Task with no statutory bar shows no date in the UI.
 - Cleanup done: every smoke Action, Task and run row deleted. The two app settings stay set (DEV only; the allowlist gate holds); remove them when IP 061 ships a real fact source.
+
+## Step 10 result (2026-12-10, owner yes): SpaarkeMaster source synced, rules-engine components only
+
+- **Drift report** (Test-SolutionCompleteness, read-only): every rules-engine component is already in SpaarkeMaster on DEV, so no Assemble was needed. It reported 3 missing components and 6 stale exclusions, all owned by other projects: RecordSection, FormWizardHost and sprk_createiprightwizard. Not touched.
+- **Export:** `Export-SpaarkeMasterSource.ps1` failed its F12 guard on 14 Active missing dependencies. All 14 are other projects' DEV form drift: 12 main forms use FormWizardHost and 2 use RecordSection. None is a rules-engine component, so the wholesale export was rejected as designed.
+- **Selective copy (ontology-r1's request):** the rejected export was kept in scratch and the repo folder restored to HEAD. Only the rules-engine elements were copied, by a script. Each copied element is byte-identical to the export (XPath compare).
+  - `sprk_policyversion.sprk_ruletype` option set, replaced with DEV's. It adds DocketingSettings 100000022 in DEV's order and replaces the hand-written block.
+  - `sprk_ruleset`: the scope option set (Official 100000004) and six columns (sprk_appliedby, sprk_appliedon, sprk_contenthash, sprk_releaseid, sprk_schemaversion, sprk_versionlabel).
+  - `sprk_storedfile`: the sprk_ruleset and sprk_rulesimulation lookups.
+  - `sprk_storedfilepurpose`: Rules release bundle (100000005) and Rules simulation report (100000006).
+  - `sprk_RuleSimulation`: the whole table folder, plus Other/Relationships/sprk_RuleSimulation.xml and sprk_StoredFile.xml (rules relationships only).
+  - 15 relationships in BusinessUnit, Owner, SystemUser, Team, sprk_ProcessingJob, sprk_ruleset and sprk_PolicyVersion, plus the Relationships.xml index.
+  - Field security: the "Spaarke Rules Engine Field Readers/Writers" profiles, and sprk_storedfile.sprk_ruleset / sprk_rulesimulation on the BFF-Managed Field Readers/Writers profiles.
+  - Solution.xml root components: sprk_rulesimulation (type 1) and the two profiles (type 70).
+- **Left out (other projects' DEV drift):** export-format noise (ImeMode, AppDefaultValue, ExternalValue); the Import report purpose; sprk_storedfile.sprk_importbatch; the IP-module and agent-profile tables and relationships; the 1-line ruleset RibbonDiff change; the sprk_rulereviewpage bundle (comes from master releases).
+- **Checks:** 31 files parse as XML; `pac solution pack --packagetype Both` packs (19.8 MB each); Find-MissingWebResourceReferences = 0; Active missing dependencies = 0.
+- **Version** stays 1.3.8.0. The release owner bumps it at publish (publish-dataverse-solutions-manifest.yml: a version publishes once).
