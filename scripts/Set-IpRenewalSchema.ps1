@@ -24,7 +24,7 @@
     grace-period end, instruction deadline, original due date, manually pinned, due with the grant fee, periods covered),
     decision (decision, who and when, reason; the decision actor can be the standing instruction), outcome (Paid, Paid by
     another channel, Not payable, Abandoned, Cancelled, On hold), agent confirmation (value, by, on), payer (kind, reference,
-    paid on), money (official fee, service fee, surcharge, estimate or actual, quote / order / invoice links; the currency is
+    paid on), money (official fee, service fee, surcharge, estimate or actual, quote and order links, the invoice lookup; the currency is
     the platform's transactioncurrencyid, created with the first money column), pipeline, basis facts (entity size applied,
     claims counted, classes or designs counted), engine output reference, the family stamp sprk_regardingipfamily and the
     landing columns (source system, id, etag, as-of, import batch lookup).
@@ -70,7 +70,7 @@
 
 .NOTES
     OPERATOR-RUN. Auth: the operator's own `az login` (System Administrator in the environment). No secrets.
-    Needs sprk_ipfamily, sprk_ipright (task 012) and sprk_ipdesignitem (task 050).
+    Needs sprk_ipfamily, sprk_ipright (task 012), sprk_ipdesignitem (task 050) and sprk_invoice (the invoice lookup, task 060b).
     Exit codes: 0 = done / nothing to do / dry run / VERIFY PASS / PROBE PASS; 1 = VERIFY FAIL, PROBE FAIL or an error;
     2 = escalation (a conflicting existing item, or Dataverse refused a key; nothing further changed).
 #>
@@ -94,6 +94,7 @@ $Renewal = 'sprk_iprenewal'
 $Right = 'sprk_ipright'
 $Family = 'sprk_ipfamily'
 $DesignItem = 'sprk_ipdesignitem'
+$Invoice = 'sprk_invoice'
 $Office = 'sprk_countryregion_ref'
 $ImportBatchTable = 'sprk_importbatch'
 
@@ -192,7 +193,7 @@ $RenewalColumns = @(
     C 'sprk_amountbasis' 'sprk_AmountBasis' 'Amount Basis' $AmountBasisLabels 'Whether the amounts are an estimate or the actual amounts.'
     S 'sprk_quoteurl' 'sprk_QuoteUrl' 'Quote Link' 500 'Link to the payer''s quote for the period.' 'Url'
     S 'sprk_orderurl' 'sprk_OrderUrl' 'Order Link' 500 'Link to the order placed with the payer.' 'Url'
-    S 'sprk_invoiceurl' 'sprk_InvoiceUrl' 'Invoice Link' 500 'Link to the payer''s invoice for the period.' 'Url'
+    L 'sprk_invoiceid' 'sprk_InvoiceId' 'Invoice' $Invoice 'The payer''s invoice for the period (owner decision 2026-12-11). Many renewals may share one invoice (a provider''s bulk annuity invoice). A citation, not a parent: the right is the parent; the invoice never files, stamps or owns the renewal. Deleting the invoice clears the link and never deletes or blocks a renewal.' -Delete 'RemoveLink' -Rel 'sprk_invoice_iprenewal_invoice'
     # Pipeline
     C 'sprk_pipeline' 'sprk_Pipeline' 'Pipeline' $PipelineLabels 'Where the period is in the payment pipeline: unprocessed, reminder sent, instructed to pay or abandon, paid awaiting receipt, receipt received, closed, abandoned, lapsed.'
     # Basis facts (as applied when the period was written)
@@ -331,7 +332,7 @@ function Read-Checks {
             if (-not $r) { continue }
             if ($c.Delete -and $r.CascadeConfiguration.Delete -ne $c.Delete) { Report 'FAIL' "$Renewal.$($c.N) delete behaviour is $($r.CascadeConfiguration.Delete), expected $($c.Delete)" }
         }
-        Report 'INFO' 'relationship delete behaviours match the specification (Restrict on the right, design item and family lookups, RemoveLink on the deciding user)'
+        Report 'INFO' 'relationship delete behaviours match the specification (Restrict on the right, design item and family lookups, RemoveLink on the deciding user and the invoice)'
 
         Write-Host '  -- currency' -ForegroundColor White
         if (Get-Attr $Renewal 'transactioncurrencyid') { Report 'OK' "$Renewal.transactioncurrencyid (the row's currency; the three money columns share it)" }
@@ -522,7 +523,7 @@ try {
     if (-not $Verify) {
         Write-Host ''
         Write-Host '1. Prerequisites' -ForegroundColor Cyan
-        foreach ($need in @($Right, $Family, $DesignItem, 'systemuser')) {
+        foreach ($need in @($Right, $Family, $DesignItem, $Invoice, 'systemuser')) {
             if (-not (Test-TableKnown $need)) { throw "Table $need does not exist in $EnvironmentUrl (task 012 creates the right and the family, task 050 the design item)." }
             Write-Host "  found    table $need" -ForegroundColor Yellow
         }

@@ -360,7 +360,7 @@ internal static class SecureChildLineage
         // spaarke-ip-module-r1 task 060 (uac-r2 conditions §3a): a renewal period row is the right's child (sprk_rightid, and the
         // family stamp sprk_regardingipfamily; docs/data-model/sprk_iprenewal.md). Never externally visible, like the right. Its
         // sprk_designitemid CITES the design item the renewal is for and files nothing (the right is the parent), and
-        // sprk_decidedbyid is a user, so both are left out.
+        // sprk_decidedbyid is a user, so both are left out. sprk_invoiceid (task 060b) CITES the payer's invoice, an ownership-parent table that many renewals share; it is a RecordOwnershipResolver.CitationLookups entry and left out here.
         T("sprk_iprenewal", "sprk_iprenewals", ExternalMarker.Never,
             ("sprk_rightid", IpRight), ("sprk_regardingipfamily", IpFamily)),
         T("sprk_memo", "sprk_memos", ExternalMarker.None,

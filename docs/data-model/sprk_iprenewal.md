@@ -99,7 +99,8 @@ Display names are the form labels. "Written by" is who sets the column in normal
 | Service Fee | `sprk_servicefee` | Money | The agent or provider service fee |
 | Surcharge | `sprk_surcharge` | Money | Late-payment surcharge |
 | Amount Basis | `sprk_amountbasis` | Choice (2, local) | Estimate, Actual |
-| Quote Link / Order Link / Invoice Link | `sprk_quoteurl`, `sprk_orderurl`, `sprk_invoiceurl` | Text (500, URL format) | Links to the payer's documents. Plain links, not lookups: no quote or order table exists, and the payer's invoice is not necessarily an `sprk_invoice` |
+| Quote Link / Order Link | `sprk_quoteurl`, `sprk_orderurl` | Text (500, URL format) | Links to the payer's quote and order. Plain links, not lookups: no quote or order table exists |
+| Invoice | `sprk_invoiceid` | Lookup to `sprk_invoice` | Optional. Owner decision 2026-12-11: the payer's invoice is a real lookup, N:1 (many renewals may share one invoice, such as a provider's bulk annuity invoice). A **citation**, not a parent: the right is the parent; the invoice never files, stamps or owns the renewal (`RecordOwnershipResolver.CitationLookups`). RemoveLink: deleting an invoice clears the link and never deletes or blocks a renewal. Replaces a URL text column that was never created |
 
 ### Pipeline, basis facts, engine reference
 
@@ -132,6 +133,7 @@ The four landing columns are optional; the BFF write path never requires them, a
 | `sprk_ipright_iprenewal_right` | `sprk_iprenewal.sprk_rightid` | `sprk_ipright` | Restrict | Shown (collection name) |
 | `sprk_ipdesignitem_iprenewal_designitem` | `sprk_iprenewal.sprk_designitemid` | `sprk_ipdesignitem` | Restrict | Hidden |
 | `sprk_ipfamily_iprenewal_regardingipfamily` | `sprk_iprenewal.sprk_regardingipfamily` | `sprk_ipfamily` | Restrict | Hidden |
+| `sprk_invoice_iprenewal_invoice` | `sprk_iprenewal.sprk_invoiceid` | `sprk_invoice` | RemoveLink | Hidden |
 | `sprk_systemuser_iprenewal_decidedby` | `sprk_iprenewal.sprk_decidedbyid` | `systemuser` | RemoveLink | Hidden |
 | `sprk_importbatch_sprk_iprenewal_importbatchid` | `sprk_iprenewal.sprk_importbatchid` | `sprk_importbatch` | RemoveLink | Hidden |
 
@@ -139,7 +141,7 @@ None is hierarchical. A right or design item with renewal rows cannot be deleted
 
 ## Access
 
-The renewal row is a child of the right and reaches the family through the stamp `sprk_regardingipfamily`, like the class and design item rows (design 10.2, ADR-034). It is registered in the secure lists in the same change set as the table (uac-r2 condition 3a): `SecureChildLineage.Children` (lookups `sprk_rightid` and `sprk_regardingipfamily`, never externally visible), `config/secure-record-owner-role.json`, the owner-assignment census and the edge registry. See `projects/spaarke-ip-module-r1/notes/task-060-notes.md`. The IP User and IP Administrator roles hold their privileges on the table through `scripts/Set-IpPartySchema.ps1 -ApplyRoles` (task 014).
+The renewal row is a child of the right and reaches the family through the stamp `sprk_regardingipfamily`, like the class and design item rows (design 10.2, ADR-034). It is registered in the secure lists in the same change set as the table (uac-r2 condition 3a): `SecureChildLineage.Children` (lookups `sprk_rightid` and `sprk_regardingipfamily`, never externally visible; `sprk_designitemid`, `sprk_decidedbyid` and `sprk_invoiceid` are citations or a user and are left out), `RecordOwnershipResolver.CitationLookups` (`sprk_iprenewal.sprk_invoiceid`, task 060b), `config/secure-record-owner-role.json`, the owner-assignment census and the edge registry. See `projects/spaarke-ip-module-r1/notes/task-060-notes.md`. The IP User and IP Administrator roles hold their privileges on the table through `scripts/Set-IpPartySchema.ps1 -ApplyRoles` (task 014).
 
 ## Behaviour owned elsewhere
 

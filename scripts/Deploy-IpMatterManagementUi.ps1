@@ -269,7 +269,7 @@ $RenewalSections = @(
     @{ Name = 'ren_dates'; Title = 'Dates'; Fields = @('sprk_duedate', 'sprk_graceperiodend', 'sprk_instructiondeadline', 'sprk_originalduedate', 'sprk_manuallypinned', 'sprk_duewithgrantfee') }
     @{ Name = 'ren_decision'; Title = 'Decision and status'; Fields = @('sprk_decision', 'sprk_decisionactor', 'sprk_decidedbyid', 'sprk_decidedon', 'sprk_decisionreason', 'sprk_pipeline', 'sprk_outcome', 'sprk_paidon') }
     @{ Name = 'ren_payer'; Title = 'Payer and agent confirmation'; Fields = @('sprk_payerkind', 'sprk_payerreference', 'sprk_agentconfirmation', 'sprk_agentconfirmedby', 'sprk_agentconfirmedon') }
-    @{ Name = 'ren_money'; Title = 'Money'; Fields = @('sprk_officialfee', 'sprk_servicefee', 'sprk_surcharge', 'transactioncurrencyid', 'sprk_amountbasis', 'sprk_quoteurl', 'sprk_orderurl', 'sprk_invoiceurl') }
+    @{ Name = 'ren_money'; Title = 'Money'; Fields = @('sprk_officialfee', 'sprk_servicefee', 'sprk_surcharge', 'transactioncurrencyid', 'sprk_amountbasis', 'sprk_quoteurl', 'sprk_orderurl', 'sprk_invoiceid') }
     @{ Name = 'ren_basis'; Title = 'Basis the engine applied'; Fields = @('sprk_entitysizeapplied', 'sprk_claimscount', 'sprk_classordesigncount', 'sprk_engineruleref', 'sprk_engineruleversion', 'sprk_regardingipfamily', 'ownerid') }
 )
 $RenewalHeader = @('sprk_rightid', 'sprk_duedate', 'sprk_decision', 'sprk_pipeline')
@@ -292,7 +292,7 @@ $Areas = @(
 
 # App components: the IP tables and the reference tables the forms look up (lookups and subgrids open them).
 $AppTables = @('sprk_ipfamily', 'sprk_ipright', 'sprk_iprightlink', 'sprk_ipinventorlink', 'sprk_ipinventor', 'sprk_ipownership',
-    'sprk_iptrademarkclass', 'sprk_ipdesignitem', 'sprk_iprenewal',
+    'sprk_iptrademarkclass', 'sprk_ipdesignitem', 'sprk_iprenewal', 'sprk_invoice',
     'sprk_ipfilingtype_ref', 'sprk_ipstage_ref', 'sprk_ipclosedreason_ref', 'sprk_iplinktype_ref', 'sprk_countryregion_ref')
 
 # ================================================================================================================

@@ -2555,7 +2555,12 @@ public sealed class RecordOwnershipResolver : IRecordOwnershipResolver
          // spaarke-ip-module-r1 task 051 (uac-r2 K2, 2026-12-10, task 050 review): a design item's representation document (the drawing
          // or photograph) is a citation, never filing: the item is owned like its right even when the document it cites is secure.
          // SecureChildLineage leaves the lookup out too.
-         ("sprk_ipdesignitem", "sprk_representationdocumentid")], CitationComparer.Instance);
+         ("sprk_ipdesignitem", "sprk_representationdocumentid"),
+         // spaarke-ip-module-r1 task 060b (owner decision 2026-12-11): a renewal's invoice is a cross-reference, never filing. The invoice
+         // is an ownership-parent table and many renewals share one (a provider's bulk annuity invoice); read as a parent it would file a
+         // renewal under the invoice's matter or business unit, and a secure matter's invoice would pull an ordinary right's renewal
+         // into its isolation. The right is the renewal's only parent (SecureChildLineage leaves the lookup out too; the family is its stamp).
+         ("sprk_iprenewal", "sprk_invoiceid")], CitationComparer.Instance);
 
     /// <summary>True when <paramref name="column"/> of <paramref name="table"/> cites a record rather than files the row under it.</summary>
     public static bool IsCitation(string? table, string? column) =>

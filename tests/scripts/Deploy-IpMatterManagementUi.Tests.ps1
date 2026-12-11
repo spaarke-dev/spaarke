@@ -251,7 +251,7 @@ Describe 'Section vocabulary check' {
 # no renewal section is named sec_, no rule, schedule or future-period column is on a form or a view.
 Describe 'Renewals: subgrid, views, form and sub areas (task 060)' {
     BeforeAll {
-        $script:RenewalColTypes = @{ sprk_officialfee = 'Money'; sprk_servicefee = 'Money'; sprk_surcharge = 'Money'; sprk_rightid = 'Lookup'; sprk_designitemid = 'Lookup'
+        $script:RenewalColTypes = @{ sprk_officialfee = 'Money'; sprk_servicefee = 'Money'; sprk_surcharge = 'Money'; sprk_rightid = 'Lookup'; sprk_designitemid = 'Lookup'; sprk_invoiceid = 'Lookup'
             sprk_decidedbyid = 'Lookup'; sprk_regardingipfamily = 'Lookup'; transactioncurrencyid = 'Lookup'; ownerid = 'Owner'; sprk_duedate = 'DateTime'; sprk_decision = 'Picklist'
             sprk_periodnumber = 'Integer'; sprk_manuallypinned = 'Boolean'; sprk_decisionreason = 'Memo' }
         $names = @($script:RenewalSections | ForEach-Object { $_.Fields }) + $script:RenewalHeader + 'sprk_name'
@@ -317,7 +317,7 @@ Describe 'Renewals: subgrid, views, form and sub areas (task 060)' {
             $want = if ($script:RenewalReadOnly -contains $col) { 'true' } else { '' }
             [string]$c.GetAttribute('disabled') | Should -Be $want -Because $col
         }
-        foreach ($col in 'sprk_payerkind', 'sprk_officialfee', 'sprk_servicefee', 'sprk_agentconfirmation', 'sprk_quoteurl') {
+        foreach ($col in 'sprk_payerkind', 'sprk_officialfee', 'sprk_servicefee', 'sprk_agentconfirmation', 'sprk_quoteurl', 'sprk_invoiceid') {
             $script:RenewalForm.SelectSingleNode("//section//control[@datafieldname='$col']").GetAttribute('disabled') | Should -Be ''
         }
         foreach ($col in 'sprk_decision', 'sprk_decisionactor', 'sprk_decidedbyid', 'sprk_pipeline', 'sprk_outcome', 'sprk_duedate', 'sprk_periodnumber') {
@@ -354,6 +354,15 @@ Describe 'Renewals: subgrid, views, form and sub areas (task 060)' {
         $merged = New-Object System.Xml.XmlDocument; $merged.LoadXml((Get-MergedSiteMap -CurrentXml $doc.OuterXml -ViewIds $script:ViewIds -Specs $script:Areas))
         @(Test-IpAreas -Doc $merged -Specs $script:Areas -ViewIds $script:ViewIds).Count | Should -Be 0
         $merged.SelectSingleNode("//SubArea[@Id='area_ip_all_1']").OuterXml | Should -Be $doc.SelectSingleNode("//SubArea[@Id='area_ip_all_1']").OuterXml
+    }
+
+    It 'puts the invoice on the form as a person-edited lookup (owner decision 2026-12-11), never as a link column' {
+        $script:RenewalSections | ForEach-Object { $_.Fields } | Should -Contain 'sprk_invoiceid'
+        $script:RenewalSections | ForEach-Object { $_.Fields } | Should -Not -Contain 'sprk_invoiceurl'
+        $script:RenewalReadOnly | Should -Not -Contain 'sprk_invoiceid'
+        $script:RenewalForm.SelectSingleNode("//section//control[@datafieldname='sprk_invoiceid']") | Should -Not -BeNullOrEmpty
+        $script:RenewalForm.SelectSingleNode("//control[@datafieldname='sprk_invoiceurl']") | Should -BeNullOrEmpty
+        $script:AppTables | Should -Contain 'sprk_invoice'
     }
 
     It 'publishes the renewal table with the rest and adds it to the app' {

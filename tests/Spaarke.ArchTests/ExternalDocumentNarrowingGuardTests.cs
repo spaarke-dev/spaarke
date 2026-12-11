@@ -1909,7 +1909,7 @@ public class ExternalDocumentNarrowingGuardTests
                 ["sprk_attachmentartifact", "sprk_emailartifact", "sprk_emailreviewlog", "sprk_ipdesignitem", "sprk_ipinventorlink", "sprk_ipownership", "sprk_iprenewal", "sprk_iprightlink", "sprk_iptrademarkclass"],
                 "The display-name column of each family table (display data only); not an external-visibility map."),
             ["Sprk.Bff.Api.Services.Dataverse.RecordOwnershipResolver::CitationLookups"] = new(
-                ["sprk_ipdesignitem", "sprk_ipright"],
+                ["sprk_ipdesignitem", "sprk_iprenewal", "sprk_ipright"],
                 "Task 030: the ownership parents, citation lookups and secure-only lookups name the IP right; ownership, not an external-visibility map."),
             ["Sprk.Bff.Api.Services.Dataverse.RecordOwnershipResolver::OwnershipParentEntities"] = new(
                 ["sprk_ipright"],
