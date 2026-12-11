@@ -670,3 +670,12 @@ ip-module-r1 agreed, with no conflict and no system-principal path. It records t
 - **2026-12-11:** the owner approved the task 015 step 2 classification as proposed, NEW-4 and NEW-5 included. Step 2 is done; step 3 is next.
 - **2026-12-11, owner directives:** (1) no owner, access or trigger blocker may stop the import; staging is fine if it is documented and automated. (2) The biggest past failure was misaligned access on lookup tables and when setting families. (3) Creates setting off automation that slows, blocks or times out the import. Recorded in project CLAUDE.md §3; the map is in `notes/import-staging-plan.md`; constraints added to tasks 021, 034, 066 and 080.
 - **2026-12-11, ip-module task 029 done** (branch `ip-r1/task-029`, merging into `work/spaarke-ip-module-r1` after uac-r2's review): the IP cores are in `Spaarke.Dataverse.Ip`. The handover (entries, loaders, three host facts, same-batch merge, writer-only landing columns, #3938) is recorded as a task 070 constraint. The registry host built in task 015 must accept externally supplied entries and loaders and host-supplied facts.
+
+## 2026-12-11: rules-engine-r1 batch-signal proposal for 063 (their beb60539df)
+- They asked for each blocked dependency's status (002, 003/004, 014, 015, 016, 056, 063). Answered: the contract types are on master (#4078). The registry is on the branch (dd4fba9d5c), and the writer too (328c1c2bd9). The 002 push and the 003 DEV runs need the owner's OK; rules-engine will raise both with the owner.
+- Their proposal: a main-queue `rules.docketbuild.batch` job, per chunk, carrying `rightIds` ≤ 500, `triggerPolicyHash` and an optional `releaseId`. We replied with three changes, PENDING their reply:
+  - (1) Transport stays 063's `onboarding-batch-signals` envelope plus the `ImportBatchSignalClaim` claim.
+  - (2) No `rightIds` and no chunk fields (the 4 KB body cap; signals are per batch). The engine pages rights by `sprk_importbatchid`.
+  - (3) They choose the trigger signal (Loaded, Released or both); RolledBack discards their build.
+- Proposed v1 fields: 063's five fields plus `triggerPolicyHash` and an optional `releaseId`. Both fields fit 056's extension rule.
+- 417 parity corpus shape agreed: `(table, row, principal) -> accept | (code, column)`.
