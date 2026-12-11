@@ -195,8 +195,8 @@ public class OfficeEndpointAuthorizationContractTests
 /// limiting) from <see cref="OfficeTestWebAppFactory"/>.
 /// </summary>
 /// <remarks>
-/// Two modes. <c>new OfficeJobOwnershipTestWebAppFactory()</c> is one host per test with the mock always registered (a consumer
-/// outside this class, <c>OfficeEndpointsContractTests</c>, builds it that way). <see cref="OfficeJobOwnershipSharedHost"/> is the
+/// Two modes. <c>new OfficeJobOwnershipTestWebAppFactory()</c> is one host per test with the mock always registered (no test class
+/// builds it that way any more; both of its consumers take <see cref="OfficeJobOwnershipSharedHost"/>). <see cref="OfficeJobOwnershipSharedHost"/> is the
 /// shared-host mode (bff-test-host-sharing-r1 task 025): one host for a test class that derives from
 /// <c>SharedHostTest&lt;TFixture&gt;</c>, where the mock is an override: <see cref="UseOfficeServiceMock"/> makes it the
 /// <see cref="IOfficeService"/> for the rest of the test, and until then the host serves the registered one, as the plain
@@ -243,30 +243,11 @@ public class OfficeJobOwnershipTestWebAppFactory : OfficeTestWebAppFactory
         builder.ConfigureTestServices(services =>
         {
             // What IOfficeService resolved to without the swap, read from the registration in place when this runs.
-            var registered = Registered<IOfficeService>(services);
+            var registered = RegisteredDefault.Of<IOfficeService>(services);
 
             services.RemoveAll<IOfficeService>();
             services.AddScoped<IOfficeService>(sp => _officeService.IsSet ? _officeService.Current : registered(sp));
         });
-    }
-
-    /// <summary>Builds <typeparamref name="T"/> as the last registration of it in <paramref name="services"/> would.</summary>
-    private static Func<IServiceProvider, T> Registered<T>(IServiceCollection services)
-        where T : class
-    {
-        var descriptor = services.Last(d => d.ServiceType == typeof(T));
-        if (descriptor.ImplementationFactory is { } factory)
-        {
-            return sp => (T)factory(sp);
-        }
-
-        if (descriptor.ImplementationInstance is { } instance)
-        {
-            return _ => (T)instance;
-        }
-
-        var implementation = descriptor.ImplementationType ?? typeof(T);
-        return sp => (T)ActivatorUtilities.CreateInstance(sp, implementation);
     }
 }
 

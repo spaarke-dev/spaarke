@@ -44,12 +44,14 @@ namespace Sprk.Bff.Api.Tests.Api.Office;
 /// Tests the full HTTP request/response cycle including routing, filters, and serialization.
 /// </summary>
 [Trait("status", "repaired")]
-public class OfficeEndpointsContractTests : IClassFixture<OfficeTestWebAppFactory>
+public class OfficeEndpointsContractTests
+    : SharedHostTest<OfficeJobOwnershipSharedHost>, IClassFixture<OfficeJobOwnershipSharedHost>
 {
-    private readonly OfficeTestWebAppFactory _factory;
+    private readonly OfficeJobOwnershipSharedHost _factory;
     private readonly HttpClient _client;
 
-    public OfficeEndpointsContractTests(OfficeTestWebAppFactory factory)
+    public OfficeEndpointsContractTests(OfficeJobOwnershipSharedHost factory)
+        : base(factory)
     {
         _factory = factory;
         _client = factory.CreateClient();
@@ -156,8 +158,7 @@ public class OfficeEndpointsContractTests : IClassFixture<OfficeTestWebAppFactor
         // the caller returns 200 with its real status. The owner is the point — without it this asserts
         // nothing about authorization.
         var jobId = Guid.NewGuid();
-        // Own host until task 025 gives OfficeJobOwnershipTestWebAppFactory a shared mode; a task 023 follow-up then moves it (not FR-05, see #4133).
-        using var factory = new OfficeJobOwnershipTestWebAppFactory();
+        var officeService = _factory.UseOfficeServiceMock();
 
         var ownedJob = new JobStatusResponse
         {
@@ -169,14 +170,14 @@ public class OfficeEndpointsContractTests : IClassFixture<OfficeTestWebAppFactor
         };
 
         // The filter reads the job through the no-caller overload; the handler through the caller one.
-        factory.OfficeServiceMock
+        officeService
             .Setup(s => s.GetJobStatusAsync(jobId, It.IsAny<CancellationToken>()))
             .ReturnsAsync(ownedJob);
-        factory.OfficeServiceMock
+        officeService
             .Setup(s => s.GetJobStatusAsync(jobId, It.IsAny<string>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(ownedJob);
 
-        var client = factory.CreateClient();
+        var client = _factory.CreateClient();
 
         // Act
         var response = await client.GetAsync($"/api/office/jobs/{jobId}");
@@ -424,8 +425,7 @@ public class OfficeEndpointsContractTests : IClassFixture<OfficeTestWebAppFactor
         // route had broken for every real job. It now streams a job that exists and is OWNED by the
         // caller, which is the shipped save-progress surface the pane actually consumes.
         var jobId = Guid.NewGuid();
-        // Own host until task 025 gives OfficeJobOwnershipTestWebAppFactory a shared mode; a task 023 follow-up then moves it (not FR-05, see #4133).
-        using var factory = new OfficeJobOwnershipTestWebAppFactory();
+        var officeService = _factory.UseOfficeServiceMock();
 
         var ownedJob = new JobStatusResponse
         {
@@ -436,10 +436,10 @@ public class OfficeEndpointsContractTests : IClassFixture<OfficeTestWebAppFactor
             CreatedBy = "test-user-oid"
         };
 
-        factory.OfficeServiceMock
+        officeService
             .Setup(s => s.GetJobStatusAsync(jobId, It.IsAny<CancellationToken>()))
             .ReturnsAsync(ownedJob);
-        factory.OfficeServiceMock
+        officeService
             .Setup(s => s.GetJobStatusAsync(jobId, It.IsAny<string>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(ownedJob);
 
@@ -447,11 +447,11 @@ public class OfficeEndpointsContractTests : IClassFixture<OfficeTestWebAppFactor
         // an IAsyncEnumerable, and `await foreach` over null throws — which surfaced as a 500 and would
         // have been easy to misread as an authorization failure. An empty stream closes cleanly, which is
         // all this test needs: it asserts the response SHAPE (200 + text/event-stream), not the frames.
-        factory.OfficeServiceMock
+        officeService
             .Setup(s => s.StreamJobStatusAsync(jobId, It.IsAny<string?>(), It.IsAny<Func<JobStatusResponse, CancellationToken, Task<JobStatusResponse>>>(), It.IsAny<CancellationToken>()))
             .Returns(EmptyEventStream());
 
-        var client = factory.CreateClient();
+        var client = _factory.CreateClient();
         using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(5));
 
         // Act
@@ -513,6 +513,9 @@ public class OfficeTestWebAppFactory : WebApplicationFactory<Program>
     /// <c>IdempotencyFilter</c>'s replayable responses (tests reuse header keys such as <c>same-key</c>) and, under
     /// <c>ITenantCache</c>, the finalization worker's "processed" marks (<c>MarkFinalizationProcessedAsync</c>).</item>
     /// <item><c>IMemoryCache</c> — cleared: in-process caches (endpoint responses, access snapshots) keyed by ids a test chose.</item>
+    /// <item><see cref="EmailFiling"/> — a fresh set of facts: a test seeds what the email save's create-time filing decision reads (a communication's
+    /// status, parent access, the caller's rights) and a later test must see the defaults. A derived factory that overrides the property (the
+    /// version-save factory answers from the test's world, which is replaced per test) is not affected: the reset is of this factory's own facts.</item>
     /// </list>
     /// <para>Per-test identity needs no reset: <see cref="TestAuthHandler"/> reads it from each request (<c>X-Test-Oid</c>,
     /// <c>X-Test-Unauthenticated</c>), so a test sets it on its own client.</para>
@@ -523,6 +526,7 @@ public class OfficeTestWebAppFactory : WebApplicationFactory<Program>
         _sharedHost = sharedHost;
         _ownershipForwarder.Set(Ownership);
         sharedHost.Register(() => UseOwnership(new RecordOwnershipResolverDouble()));
+        sharedHost.Register(() => _emailFiling = new OfficeEmailFilingFacts());
         sharedHost.Register(() => _distributedCache?.Reset());
         sharedHost.Register(() => (_hostServices?.GetService<IMemoryCache>()
             as MemoryCache)?.Clear());
@@ -550,7 +554,11 @@ public class OfficeTestWebAppFactory : WebApplicationFactory<Program>
     /// first request. A host built over an <see cref="OfficeVersionSaveWorld"/> holds that world's instance
     /// (<see cref="OfficeVersionSaveWorld.EmailFiling"/>), so one seed reaches every read.
     /// </summary>
-    public virtual OfficeEmailFilingFacts EmailFiling { get; protected set; } = new();
+    public virtual OfficeEmailFilingFacts EmailFiling { get => _emailFiling; protected set => _emailFiling = value; }
+
+    // The base host's own facts. A shared host resets this field, not the property: a derived factory that overrides EmailFiling
+    // (OfficeVersionSaveTestWebAppFactory answers from its world) keeps its override, and the override keeps its own state.
+    private OfficeEmailFilingFacts _emailFiling = new();
 
     /// <summary>
     /// Task 151: the registry double's answer to "is this a real entity?" — true for the LOGICAL name of an
