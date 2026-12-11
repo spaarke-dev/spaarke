@@ -2,7 +2,7 @@
 <task id="205" project="ebilling-r1">
   <metadata>
     <title>Finance roll-up writes the number of pending invoices</title>
-    <status>not-started</status>
+    <status>completed</status>
     <phase>follow-up</phase>
     <tags>bff-api, testing</tags>
     <rigor>FULL</rigor>
