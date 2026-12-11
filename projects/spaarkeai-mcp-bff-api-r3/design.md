@@ -195,7 +195,7 @@ spaarke_commit_record_create (app)                                         spaar
 
 1. **The user asks.** The model calls `spaarke_update_record` with:
    - `recordType` and `record`, resolved as in §3.2;
-   - `changes`: a list of `{field, value}` from the user's words ("title" → "…", "assigned attorney" → "Jane Smith"), where field names match the field set's labels and synonyms;
+   - `changes`: a list of `{field, value}` from the user's words ("title" → "…", "assigned to" → "Jane Smith"), where field names match the field set's labels and synonyms;
    - `files`: optional, base64, the same limits;
    - `idempotencyKey`.
 2. **The server builds a proposal and writes nothing.**
