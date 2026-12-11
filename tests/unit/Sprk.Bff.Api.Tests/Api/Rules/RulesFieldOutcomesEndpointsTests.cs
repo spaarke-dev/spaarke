@@ -98,19 +98,28 @@ public sealed class RulesFieldOutcomesEndpointsTests
 
     // ── The answer for an acceptance's result ──
 
-    [Fact(DisplayName = "422 K1: no such held change (absent, not a held change) and a held change for another row are the same uniform 404, byte for byte")]
-    public async Task NoSuchHeldChange_AndAnotherRow_AreTheSameAnswer()
+    [Fact(DisplayName = "422 D-422-10: a readable row that is not a held change, not the engine's alone, or for another row is one 409 not_acceptable, byte for byte")]
+    public async Task NotAcceptable_IsOne409_ThatNeverSaysWhich()
     {
-        var absent = await BodyOf(new FieldWriteResult(FieldWriteOutcome.NotFound, null, string.Empty));
         var notHeld = await BodyOf(new FieldWriteResult(FieldWriteOutcome.Refused, AcceptHeldChangeService.NotAHeldChangeCode, string.Empty));
         var anotherRow = await BodyOf(new FieldWriteResult(FieldWriteOutcome.Refused, AcceptHeldChangeService.HeldChangeTargetMismatchCode, "sprk_finalduedate"));
         var notIntact = await BodyOf(new FieldWriteResult(FieldWriteOutcome.Refused, AcceptHeldChangeService.HeldChangeNotIntactCode, string.Empty));
 
+        notHeld.Status.Should().Be(StatusCodes.Status409Conflict);
+        JsonNode.Parse(notHeld.Body)!["errorCode"]!.GetValue<string>().Should().Be(RulesEndpoints.HeldChangeNotAcceptableCode);
+        anotherRow.Should().Be(notHeld);
+        notIntact.Should().Be(notHeld);
+        anotherRow.Body.Should().NotContain(Target.ToString()).And.NotContain(HeldChange.ToString()).And.NotContain("sprk_finalduedate")
+            .And.NotContain("mismatch").And.NotContain("intact");
+    }
+
+    [Fact(DisplayName = "422: a held change that vanished after the filters is the filters' uniform 404")]
+    public async Task VanishedAfterTheFilters_IsTheUniform404()
+    {
+        var absent = await BodyOf(new FieldWriteResult(FieldWriteOutcome.NotFound, null, string.Empty));
+
         absent.Status.Should().Be(StatusCodes.Status404NotFound);
-        anotherRow.Should().Be(absent);
-        notHeld.Should().Be(absent);
-        notIntact.Should().Be(absent, "a held change a person created or edited answers as one that does not exist (uac-r2 second pass)");
-        anotherRow.Body.Should().NotContain(Target.ToString()).And.NotContain(HeldChange.ToString()).And.NotContain("sprk_finalduedate");
+        absent.Body.Should().Contain("sdap.access.deny.record_unavailable");
     }
 
     [Theory(DisplayName = "422: a closed or stale held change is a 409 carrying its code")]

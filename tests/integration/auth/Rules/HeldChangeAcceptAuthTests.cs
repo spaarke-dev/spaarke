@@ -281,46 +281,48 @@ public sealed class HeldChangeAcceptAuthTests : IAsyncLifetime
         NothingTouched();
     }
 
-    // ── AC6: one answer for no such held change and a held change for another row ──
+    // ── AC6 (as decided by uac-r2, D-422-10): the filters' refusals are the uniform 404; after them, one 409 that never says which ──
 
-    [Fact(DisplayName = "422 AC6: an unknown held change id, an event that is not a held change, and a held change naming another row are the same status and body")]
-    public async Task NoSuchHeldChange_AndAnotherRow_AreOneAnswer()
+    [Fact(DisplayName = "422 AC6 / D-422-10: an unknown id and an unreadable held change are one 404; a readable non-held-change and a held change for another row are one 409 not_acceptable")]
+    public async Task NoSuchHeldChange_IsOne404_AndNotAcceptable_IsOne409()
     {
-        Probe.Grant(HeldId, AccessRights.Read);
         Probe.Grant(PlainEventId, AccessRights.Read);
         Probe.Grant(OtherTargetId, AccessRights.Read | AccessRights.Write);
 
         var unknown = await AcceptAsync(OtherTargetId, Guid.Parse("42200000-0000-4000-8000-0000000000ff"));
+        var unreadable = await AcceptAsync(OtherTargetId, HeldId);
+        Probe.Grant(HeldId, AccessRights.Read);
         var notHeld = await AcceptAsync(OtherTargetId, PlainEventId);
         var anotherRow = await AcceptAsync(OtherTargetId, HeldId);
 
         unknown.StatusCode.Should().Be(HttpStatusCode.NotFound);
-        notHeld.StatusCode.Should().Be(HttpStatusCode.NotFound);
-        anotherRow.StatusCode.Should().Be(HttpStatusCode.NotFound);
-        var expected = await Normalised(unknown);
-        (await Normalised(anotherRow)).Should().Be(expected, "no byte tells a held change for another row from one that does not exist");
-        (await Normalised(notHeld)).Should().Be(expected);
+        (await Normalised(unreadable)).Should().Be(await Normalised(unknown), "no byte tells a held change the caller cannot read from one that does not exist");
+        unreadable.StatusCode.Should().Be(HttpStatusCode.NotFound);
+        notHeld.StatusCode.Should().Be(HttpStatusCode.Conflict);
+        anotherRow.StatusCode.Should().Be(HttpStatusCode.Conflict);
+        (await ErrorCode(notHeld)).Should().Be(RulesEndpoints.HeldChangeNotAcceptableCode);
+        (await Normalised(anotherRow)).Should().Be(await Normalised(notHeld), "after filter 2 one answer covers every unacceptable row and never says which");
         Updates.Should().BeEmpty();
         Value(OtherTargetId).Should().Be(Stored);
         Value(TargetId).Should().Be(Stored);
     }
 
-    // ── uac-r2 second pass: a forged or person-edited held change is not one ──
+    // ── uac-r2: a held change a person created or last wrote is not acceptable ──
 
-    [Theory(DisplayName = "422 (uac-r2): a held change a person created or modified is the uniform 404 and nothing is written; the app's own is accepted")]
+    [Theory(DisplayName = "422 (uac-r2): a held change a person created or last modified is the 409 not_acceptable and nothing is written; the app's own is accepted")]
     [InlineData("created by a person")]
     [InlineData("modified by a person")]
-    public async Task AHeldChangeNotWrittenByTheAppAlone_IsTheUniform404_AndWritesNothing(string kind)
+    public async Task AHeldChangeNotWrittenByTheAppAlone_IsNotAcceptable_AndWritesNothing(string kind)
     {
         Allow();
-        Probe.Grant(OtherTargetId, AccessRights.Read | AccessRights.Write);
-        var unknown = await AcceptAsync(OtherTargetId, Guid.Parse("42200000-0000-4000-8000-0000000000ff"));
+        Probe.Grant(PlainEventId, AccessRights.Read);
+        var notHeld = await AcceptAsync(TargetId, PlainEventId);
         Rows[HeldId][kind == "created by a person" ? RunRecorder.CreatedByColumn : RunRecorder.ModifiedByColumn] = new EntityReference("systemuser", Person);
 
         var forged = await AcceptAsync(TargetId, HeldId);
 
-        forged.StatusCode.Should().Be(HttpStatusCode.NotFound);
-        (await Normalised(forged)).Should().Be(await Normalised(unknown), "a forged held change answers exactly as one that does not exist");
+        forged.StatusCode.Should().Be(HttpStatusCode.Conflict);
+        (await Normalised(forged)).Should().Be(await Normalised(notHeld), "a forged held change answers exactly as any other unacceptable row");
         Updates.Should().BeEmpty();
         Value(TargetId).Should().Be(Stored);
 
@@ -390,6 +392,9 @@ public sealed class HeldChangeAcceptAuthTests : IAsyncLifetime
 
     private static async Task<string> ReasonCode(HttpResponseMessage response) =>
         JsonNode.Parse(await response.Content.ReadAsStringAsync())!["reasonCode"]!.GetValue<string>();
+
+    private static async Task<string> ErrorCode(HttpResponseMessage response) =>
+        JsonNode.Parse(await response.Content.ReadAsStringAsync())!["errorCode"]!.GetValue<string>();
 
     /// <summary>The body with its per-request correlation id removed: everything else must be byte-identical.</summary>
     private static async Task<string> Normalised(HttpResponseMessage response)
