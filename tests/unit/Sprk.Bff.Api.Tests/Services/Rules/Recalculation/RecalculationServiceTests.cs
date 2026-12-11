@@ -339,6 +339,77 @@ public class RecalculationServiceTests
         world.Updates.Should().BeEmpty();
     }
 
+    // ── D12: a version bump claims for completed, closed and Pending Tasks too, never touching their dates or status ──
+
+    /// <summary>m1 Completed, m2 Closed, m3 Pending confirmation; the v2 plan moves every date.</summary>
+    private static async Task<W> NotMovableDocketAsync()
+    {
+        var world = await DocketAsync("m1", "m2", "m3");
+        world.Rows[world.TaskOf("m1").Id][EventStateColumns.StateCode] = new OptionSetValue(EventStatusCode.GetStateCode(EventStatusCode.Completed));
+        world.Rows[world.TaskOf("m1").Id][EventStateColumns.StatusCode] = new OptionSetValue(EventStatusCode.Completed);
+        world.Rows[world.TaskOf("m2").Id][EventStateColumns.StateCode] = new OptionSetValue(EventStatusCode.GetStateCode(EventStatusCode.Closed));
+        world.Rows[world.TaskOf("m2").Id][EventStateColumns.StatusCode] = new OptionSetValue(EventStatusCode.Closed);
+        world.Rows[world.TaskOf("m3").Id][EngineEventColumns.ConfirmationState] = new OptionSetValue((int)EngineConfirmationState.Pending);
+        return world;
+    }
+
+    [Fact]
+    public async Task D12_MustFire_ACompletedAClosedAndAPendingTask_ThenABump_ApplyAndEvaluate_CreateNothing()
+    {
+        var world = await NotMovableDocketAsync();
+        var before = world.EngineRows.Select(r => (r.Id, Due: W.DateOf(r, EventStateColumns.DueDate), State: r.GetAttributeValue<OptionSetValue>(EventStateColumns.StateCode)?.Value)).ToList();
+
+        var set = await world.ComputeAsync(RecalcRun, V2("m1", "m2", "m3"), W.Release2);
+        var applied = await world.Service().ApplyAsync(set, null, CancellationToken.None);
+        var rows = world.EngineRows.Count;
+        var evaluated = await world.EvaluateAsync(V2("m1", "m2", "m3"), EvaluationV2, W.Release2);
+
+        set.Items.Should().HaveCount(3).And.OnlyContain(i => i.Kind == ChangeSetItemKind.ClaimOnly, "D12: never moved, always claimed");
+        set.Items.Select(i => i.TaskId).Should().BeEquivalentTo([world.TaskOf("m1").Id, world.TaskOf("m2").Id, world.TaskOf("m3").Id]);
+        applied.Claims.Should().HaveCount(3).And.OnlyContain(c => c.Outcome == EngineEventCreateOutcome.Created);
+        world.Updates.Should().BeEmpty("D12: dates and status are never touched");
+        before.Select(b => (b.Id, b.Due, b.State)).Should().Equal(before.Select(b =>
+            (b.Id, W.DateOf(world.Rows[b.Id], EventStateColumns.DueDate), world.Rows[b.Id].GetAttributeValue<OptionSetValue>(EventStateColumns.StateCode)?.Value)));
+        evaluated.Intents.Should().HaveCount(3).And.OnlyContain(i => i.State == nameof(IntentState.AlreadyApplied));
+        world.EngineRows.Should().HaveCount(rows, "no completed, closed or pending obligation comes back");
+    }
+
+    [Fact]
+    public async Task D12_Control_WithoutTheClaim_ACompletedAndAPendingTask_AreDuplicatedByTheBump()
+    {
+        var world = await NotMovableDocketAsync();
+        await world.ComputeAsync(RecalcRun, V2("m1", "m2", "m3"), W.Release2);
+
+        var evaluated = await world.EvaluateAsync(V2("m1", "m2", "m3"), EvaluationV2, W.Release2);
+
+        evaluated.Intents.Should().HaveCount(3).And.OnlyContain(i => i.State == nameof(IntentState.Applied));
+        world.EngineRows.Count(r => r.GetAttributeValue<string>("sprk_eventtypecode") == "PAT.RESP.OA").Should().Be(6);
+    }
+
+    [Fact]
+    public async Task D12_ANewMemberUnderTheBump_IsStillCreated_AndASecureCompletedTaskIsCountedOnly()
+    {
+        var world = await NotMovableDocketAsync();
+        world.Rows[world.TaskOf("m2").Id]["owningteam"] = new EntityReference("team", W.SecureTeam);
+
+        var set = await world.ComputeAsync(RecalcRun, V2("m1", "m2", "m3", "m4"), W.Release2);
+
+        set.Items.Single(i => i.Kind == ChangeSetItemKind.Created).Key.MemberKey.Should().Be("m4", "a genuinely new obligation has its own member key");
+        set.Items.Where(i => i.Kind == ChangeSetItemKind.ClaimOnly).Select(i => i.TaskId).Should().BeEquivalentTo([world.TaskOf("m1").Id, world.TaskOf("m3").Id]);
+        set.SecureWaiting.Should().Be(new SecureWaiting(1, 1), "the secure Closed Task is counted only");
+    }
+
+    [Fact]
+    public async Task D12_ATaskWhoseStatusWasNotRead_IsNeverMoved_OnlyClaimed_FailClosed()
+    {
+        var world = await DocketAsync();
+        world.Rows[world.TaskOf("m1").Id].Attributes.Remove(EventStateColumns.StatusCode);
+
+        var set = await world.ComputeAsync(RecalcRun, V2(), W.Release2);
+
+        set.Items.Should().ContainSingle().Which.Kind.Should().Be(ChangeSetItemKind.ClaimOnly);
+    }
+
     [Fact]
     public async Task D10_ASecureTaskWithAVersionBumpAndNoDateChange_IsCountedWaiting_AndNotClaimed()
     {

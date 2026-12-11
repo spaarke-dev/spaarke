@@ -296,6 +296,8 @@ internal sealed class RecalculationWorld
             Creates.Add((route, create));
             var row = new Entity(EngineEventColumns.Table, world.NextId())
             {
+                // Dataverse fills the default status on a create that names none (the engine never names one: issue #3933): Draft.
+                [EventStateColumns.StatusCode] = new OptionSetValue(EventStatusCode.Draft),
                 [EventStateColumns.StateCode] = new OptionSetValue(0),
                 ["createdby"] = new EntityReference("systemuser", App),
                 ["modifiedby"] = new EntityReference("systemuser", App),

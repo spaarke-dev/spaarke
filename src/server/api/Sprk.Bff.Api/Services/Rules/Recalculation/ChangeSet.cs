@@ -17,7 +17,8 @@ internal enum ChangeSetItemKind
     Superseded = 3,
 
     /// <summary>
-    /// D10: a matched Task whose dates do not move under a new rule version. Apply writes only the D7 claim for the new-version intent id, so a
+    /// D10 / D12: a matched Task whose new-version intent id is not yet held and whose dates do not move under the new rule version: an open
+    /// Task with no date move, or a completed, closed or Pending one (never moved). Apply writes only the D7 claim for the new-version intent id, so a
     /// later <c>rules.evaluate</c> is AlreadyApplied instead of a duplicate; rollback leaves it alone (the claim is kept, D7).
     /// </summary>
     ClaimOnly = 4,

@@ -85,7 +85,7 @@ internal sealed record RecalculationWriteResult(
 /// current at compute: D11) and the Task's earlier stamp (D8); one whose dates do not move but whose new-version intent id is not yet claimed
 /// under the Action gives a ClaimOnly item (D10); an intent
 /// with no Task is listed Created, and an open Task the plan no longer has is listed Superseded (neither is applied). A Task that is closed or
-/// still awaiting confirmation is matched but never moved. <b>Secure:</b> the Action, then each matched Task, is asked the uac-r2 K3 check
+/// still awaiting confirmation is matched but never moved; under a new version its intent id is still claimed (D12: a ClaimOnly item). <b>Secure:</b> the Action, then each matched Task, is asked the uac-r2 K3 check
 /// (<see cref="UpdateFieldHandler.HeldSecureAsync"/>, reused, not copied); anything secure, Restricted or undecidable is left out of the
 /// items and the counts and only counted in <see cref="SecureWaiting"/> (one partition per distinct secure root, or per source Action when
 /// there is no root). <b>Deterministic:</b> the items are sorted, so the same input under the same run id gives the same report bytes.</para>
@@ -363,13 +363,9 @@ internal sealed class RecalculationService
                 continue;
             }
 
-            if (!IsMovable(row))
-            {
-                diff.Unchanged.Add(row.Id);
-                continue;
-            }
-
-            var changes = Changes(row, intent, matchKey, engineVersion, calendarVersion);
+            // D12: a closed, completed or Pending Task is never moved, but its new-version intent id is still claimed, so a rule version change
+            // never brings back an obligation already completed, closed or awaiting confirmation.
+            var changes = IsMovable(row) ? Changes(row, intent, matchKey, engineVersion, calendarVersion) : [];
             if (changes is null)
             {
                 errors++;
@@ -380,7 +376,8 @@ internal sealed class RecalculationService
             }
             else if (!claimed.Contains(intent.IntentId))
             {
-                // D10: a new version that moves no date still claims its intent id, or the next evaluate creates a duplicate Task.
+                // D10 / D12: a new version that moves no date (or may not move one) still claims its intent id, or the next evaluate
+                // creates a duplicate. Dates and status are never touched.
                 var claim = ChangeSetItem.ClaimOnly(row.Id, matchKey, intent.IntentId, Version(intent), intent.Rule.ContentHash, engineVersion, calendarVersion);
                 if (claim.Problem() is null)
                     diff.Items.Add(claim);
@@ -487,9 +484,14 @@ internal sealed class RecalculationService
     /// <summary>The highest stamped rule version the matching walks back from (a bound on the per-row hashing, never reached by real content).</summary>
     internal const int MaxRuleVersion = 1000;
 
-    /// <summary>An open Task that is not awaiting a person's confirmation: the only kind a recalculation moves or supersedes.</summary>
+    /// <summary>
+    /// A Task that is open work and not awaiting a person's confirmation: the only kind a recalculation moves or supersedes. Open work is
+    /// <see cref="EventStatusCode.IsOpenWork"/> (THE definition: Draft, Open, On Hold, Reassigned); Completed and Closed are Active but
+    /// finished, so they are never moved (D12: they are only claimed). A status that was not read is not open work (fail closed).
+    /// </summary>
     private static bool IsMovable(Entity row) =>
-        row.GetAttributeValue<OptionSetValue>(EventStateColumns.StateCode)?.Value == 0
+        row.GetAttributeValue<OptionSetValue>(EventStateColumns.StateCode)?.Value == EventStatusCode.StateActive
+        && row.GetAttributeValue<OptionSetValue>(EventStateColumns.StatusCode) is { } status && EventStatusCode.IsOpenWork(status.Value)
         && row.GetAttributeValue<OptionSetValue>(EngineEventColumns.ConfirmationState)?.Value != (int)EngineConfirmationState.Pending;
 
     private static DateOnly? DateOf(Entity row, string column) =>
@@ -505,7 +507,8 @@ internal sealed class RecalculationService
             ColumnSet = new ColumnSet(
                 EngineEventColumns.Source, EngineEventColumns.RuleKey, EngineEventColumns.MemberKey, EngineEventColumns.IntentKey,
                 EngineEventColumns.RuleVersion, EngineEventColumns.ReleaseId, EngineEventColumns.ContentHash, EngineEventColumns.EngineVersion,
-                EngineEventColumns.CalendarVersion, EngineEventColumns.ConfirmationState, EventStateColumns.StateCode, EventStateColumns.DueDate,
+                EngineEventColumns.CalendarVersion, EngineEventColumns.ConfirmationState, EventStateColumns.StateCode, EventStateColumns.StatusCode,
+                EventStateColumns.DueDate,
                 EngineEventColumns.FinalDueDate, EngineEventColumns.BaseDate),
             TopCount = RecalculationChangeSet.MaxItems + 1,
         };
