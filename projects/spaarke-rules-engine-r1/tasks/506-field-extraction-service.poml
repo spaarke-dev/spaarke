@@ -4,7 +4,7 @@
     <title>Field extraction service</title>
     <phase>2 Auto docketing from email and documents</phase>
     <gate>D-DK-17 recorded (U-02)</gate>
-    <status>not-started</status>
+    <status>completed</status>
     <rigor>FULL</rigor>
     <rigor-reason>New BFF AI facade and service that handles document content (ADR-015 data governance); production code, so FULL per the brief.</rigor-reason>
     <model-tier>opus</model-tier>
