@@ -1,0 +1,155 @@
+using System.Globalization;
+using System.Text.Json.Serialization;
+using System.Text.RegularExpressions;
+
+namespace Sprk.Bff.Api.Services.Rules.Intake.Gate;
+
+/// <summary>Where in a source a fact was read: the source's id (a communication, document or feed event) and the character span. Ids and numbers only (ADR-015).</summary>
+/// <param name="SourceRef">The id of the source the span is in (at most 200 characters).</param>
+/// <param name="Start">The first character of the quoted span.</param>
+/// <param name="Length">The length of the span.</param>
+internal sealed record GroundingSpan(string SourceRef, int Start, int Length);
+
+/// <summary>An extracted fact with its grounding. The value is client data: it is stored in the payload and never logged (ADR-015).</summary>
+/// <param name="Name">The fact's name (an Action type's declared fact: <c>responsePeriodDays</c>, <c>affectedClaims</c>).</param>
+/// <param name="Value">The extracted value as text.</param>
+/// <param name="Span">Where it was read, or null for a fact a feed supplied as a field.</param>
+internal sealed record ExtractedFact(string Name, string Value, GroundingSpan? Span = null);
+
+/// <summary>One signal that produced (or corroborated) a candidate. A candidate cites every source that reported it.</summary>
+/// <param name="Channel">The channel.</param>
+/// <param name="SignalRef">The raw signal's id: a feed event id, a communication id, a request id. Never content.</param>
+/// <param name="ReceivedOn">The date the signal arrived.</param>
+internal sealed record CandidateSource(CandidateChannel Channel, string SignalRef, DateOnly ReceivedOn);
+
+/// <summary>How the Action code was resolved.</summary>
+/// <param name="ActionTypeCode">The Action type code (<c>US.PAT.OA.NONFINAL.MAILED</c>).</param>
+/// <param name="Method">How it was resolved.</param>
+/// <param name="Confidence">The interpreter's confidence in [0, 1] when <paramref name="Method"/> is <see cref="ResolutionMethod.Ai"/>; null otherwise.</param>
+internal sealed record CandidateResolution(string ActionTypeCode, ResolutionMethod Method, double? Confidence = null);
+
+/// <summary>The plan the engine would apply, from a dry-run evaluation (never an execution). Shown on the review card; the confirm evaluates afresh.</summary>
+/// <param name="PlanJson">The plan, as <c>PlanJson</c> writes it.</param>
+/// <param name="PlanHash">The plan's content hash.</param>
+/// <param name="ReleaseId">The release the dry run evaluated under.</param>
+internal sealed record ProposedPlan(string PlanJson, string PlanHash, string ReleaseId);
+
+/// <summary>
+/// The dedupe key of a candidate across channels (design 9.0 step 4): right + Action type code + office date. It is also the claim key the
+/// store holds, so two channels reporting one event cannot create two candidates.
+/// </summary>
+/// <param name="RightId">The matched right.</param>
+/// <param name="ActionTypeCode">The Action type code.</param>
+/// <param name="OfficeDate">The office date of the Action (the date the office gives it, not the arrival date).</param>
+internal sealed record CandidateKey(Guid RightId, string ActionTypeCode, DateOnly OfficeDate)
+{
+    /// <summary>The key as one string (<c>cand:{right:N}:{code}:{yyyyMMdd}</c>), at most 200 characters: the width of the claim column.</summary>
+    public string ToClaimKey() => string.Create(CultureInfo.InvariantCulture,
+        $"cand:{RightId:N}:{ActionTypeCode}:{OfficeDate.Year:D4}{OfficeDate.Month:D2}{OfficeDate.Day:D2}");
+}
+
+/// <summary>A person's correction, stored beside the original (the labelled example task 501 exports and task 509 learns from).</summary>
+/// <param name="CorrectedBy">The system user who corrected it.</param>
+/// <param name="At">When.</param>
+/// <param name="ActionTypeCode">The corrected Action type code, or null when unchanged.</param>
+/// <param name="OfficeDate">The corrected office date, or null when unchanged.</param>
+/// <param name="Facts">The corrected facts (the whole list), or null when unchanged.</param>
+internal sealed record CandidateCorrection(Guid CorrectedBy, DateTimeOffset At, string? ActionTypeCode, DateOnly? OfficeDate, IReadOnlyList<ExtractedFact>? Facts);
+
+/// <summary>
+/// THE candidate Action (spaarke-rules-engine-r1 task 500; FR-28, FR-29; design 9, 9.0, 9.0a): the one contract every channel produces and
+/// every disposition works on. Stored as one <c>sprk_event</c> row of catalog type <see cref="TypeCode"/> (the 300 intake columns
+/// <c>sprk_intakechannel</c>, <c>sprk_confidenceband</c>, <c>sprk_candidateid</c>, <c>sprk_confirmationstate</c>, <c>sprk_sourcedocument</c>, and
+/// this record as the JSON payload, <see cref="CandidatePayload"/>); no new table.
+/// </summary>
+/// <remarks>
+/// <para><b>Never green.</b> <see cref="Band"/> is a <see cref="ConfidenceBand"/>, which has no Green member.</para>
+/// <para><b>Owner.</b> <see cref="OwnerId"/> is the reviewer (the row's owner once the store writes it); null until someone is assigned.
+/// A candidate is read only by a caller who can read <see cref="RightId"/> (<see cref="CandidateDispositions.GetAsync"/>).</para>
+/// </remarks>
+internal sealed record DocketCandidate
+{
+    /// <summary>The catalog event type of a candidate row. Hard-wired (the catalog entry is created with the adapter, see the task notes).</summary>
+    internal const string TypeCode = "SYS.DOCKET_CANDIDATE";
+
+    /// <summary>The longest Action type code (fits the claim key's 200 characters with the key's other parts).</summary>
+    internal const int ActionCodeMaxLength = 100;
+
+    /// <summary>The longest source id and grounding source reference.</summary>
+    internal const int RefMaxLength = 200;
+
+    private static readonly Regex CodePattern = new("^[A-Za-z0-9][A-Za-z0-9._-]*$", RegexOptions.CultureInvariant, TimeSpan.FromMilliseconds(100));
+
+    /// <summary>The candidate's id (also <c>sprk_candidateid</c>; the recorder's claim key).</summary>
+    public required Guid Id { get; init; }
+
+    /// <summary>The matched right. A candidate always names one: an item with no right is the intake harness's, not a candidate.</summary>
+    public required Guid RightId { get; init; }
+
+    /// <summary>How well the right matched.</summary>
+    public RightMatch RightMatch { get; init; } = RightMatch.Exact;
+
+    /// <summary>The resolved Action code and how it was resolved.</summary>
+    public required CandidateResolution Resolution { get; init; }
+
+    /// <summary>The office date of the Action.</summary>
+    public required DateOnly OfficeDate { get; init; }
+
+    /// <summary>The gate colour. Never green.</summary>
+    public required ConfidenceBand Band { get; init; }
+
+    /// <summary>Why the gate chose red (stable codes, <see cref="GateCodes"/>); empty for yellow.</summary>
+    public IReadOnlyList<string> BandReasons { get; init; } = [];
+
+    /// <summary>Every signal that reported it, in arrival order (at least one).</summary>
+    public required IReadOnlyList<CandidateSource> Sources { get; init; }
+
+    /// <summary>The extracted facts with grounding.</summary>
+    public IReadOnlyList<ExtractedFact> Facts { get; init; } = [];
+
+    /// <summary>The document the candidate was read from, when there is one (<c>sprk_sourcedocument</c>).</summary>
+    public Guid? SourceDocumentId { get; init; }
+
+    /// <summary>The dry-run plan, when the channel supplied one.</summary>
+    public ProposedPlan? Plan { get; init; }
+
+    /// <summary>Where it stands.</summary>
+    public CandidateState State { get; init; } = CandidateState.Pending;
+
+    /// <summary>The reviewer, when assigned.</summary>
+    public Guid? OwnerId { get; init; }
+
+    /// <summary>The Action <c>sprk_event</c> the confirmation recorded (set once it is confirmed).</summary>
+    public Guid? ActionEventId { get; init; }
+
+    /// <summary>Who confirmed, corrected or dismissed it.</summary>
+    public Guid? DispositionedBy { get; init; }
+
+    /// <summary>When it was confirmed, corrected or dismissed.</summary>
+    public DateTimeOffset? DispositionedAt { get; init; }
+
+    /// <summary>The candidate as the channels produced it, before a person's correction (without its plan; it never has an original of its own).</summary>
+    public DocketCandidate? Original { get; init; }
+
+    /// <summary>The person's correction, stored with <see cref="Original"/>.</summary>
+    public CandidateCorrection? Correction { get; init; }
+
+    /// <summary>The row version the store last wrote (optimistic concurrency); 0 before the first save.</summary>
+    [JsonIgnore]
+    public int Version { get; init; }
+
+    /// <summary>The dedupe key of this candidate as it stands.</summary>
+    [JsonIgnore]
+    public CandidateKey Key => new(RightId, Resolution.ActionTypeCode, OfficeDate);
+
+    /// <summary>Whether the candidate is over: confirmed, corrected or dismissed. A terminal candidate only gains sources.</summary>
+    [JsonIgnore]
+    public bool IsTerminal => State != CandidateState.Pending;
+
+    /// <summary>Whether <paramref name="code"/> is a well-formed Action type code.</summary>
+    internal static bool IsWellFormedCode(string? code) =>
+        !string.IsNullOrEmpty(code) && code.Length <= ActionCodeMaxLength && CodePattern.IsMatch(code);
+
+    /// <summary>Whether a source or grounding reference is usable (non-blank, within the column).</summary>
+    internal static bool IsWellFormedRef(string? value) => !string.IsNullOrWhiteSpace(value) && value.Length <= RefMaxLength;
+}
