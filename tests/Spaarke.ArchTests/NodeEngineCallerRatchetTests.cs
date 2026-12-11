@@ -58,7 +58,7 @@ public sealed class NodeEngineCallerRatchetTests
         ["Sprk.Bff.Api.Services.Ai.AnalysisOrchestrationService"] =
             "legacy orchestrator and the engine call each other (design §4); moves with the node-engine retirement (r2, #3663)",
         ["Sprk.Bff.Api.Services.Ai.PublicContracts.WorkspacePrefillAi"] =
-            "matter and project pre-fill facade; task 065 moves pre-fill off the node engine",
+            "ExecutePlaybookAsync for the AI summary (WorkspaceAiService); moves with the node-engine retirement (r2, #3663)",
         ["Sprk.Bff.Api.Services.Ai.Insights.InsightsOrchestrator"] =
             "the Insights pipelines OQ-2 left on the engine (person and system runs); moves with the node-engine retirement (r2, #3663)",
         ["Sprk.Bff.Api.Services.Ai.PlaybookSchedulerJob"] =

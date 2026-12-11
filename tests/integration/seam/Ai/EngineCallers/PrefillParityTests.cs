@@ -1,9 +1,7 @@
 using System.Security.Claims;
 using System.Text;
-using System.Text.Json;
 using FluentAssertions;
 using Microsoft.AspNetCore.Http;
-using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Moq;
 using Sprk.Bff.Api.Api.Workspace.Models;
@@ -17,31 +15,30 @@ using Xunit;
 namespace Sprk.Bff.Api.Tests.Seam.Ai.EngineCallers;
 
 /// <summary>
-/// spaarke-ai-platform-consolidation-r1 task 065 (FR-28, NFR-06): parity of the two matter and project pre-fill paths on
-/// recorded inputs, proven BEFORE the node-engine path is deleted.
+/// spaarke-ai-platform-consolidation-r1 task 065 (FR-28, NFR-06): parity of matter and project pre-fill on recorded
+/// inputs. The parity run came first: on commit 1824d843b2 every case below ran through both the node-engine path and
+/// the Action path and both gave the response recorded here as <c>Expected</c>. The engine path is now deleted, so the
+/// cases pin the Action path to those responses, and a Binding with no Action never reaches the engine.
 /// </summary>
 /// <remarks>
 /// <para><b>Seam.</b> Each case drives the real <see cref="MatterPreFillService"/> / <see cref="ProjectPreFillService"/>
-/// through the real <see cref="WorkspacePrefillAi"/> facade. The Action path runs the real <see cref="ActionRunner"/> and
+/// through the real <see cref="WorkspacePrefillAi"/> facade, the real <see cref="ActionRunner"/> and the real
 /// <see cref="PromptSchemaRenderer"/>; only the completion client (<see cref="IOpenAiClient"/>), the Action catalog read
 /// (<see cref="IActionResolver"/>), the Binding read (<see cref="IConsumerRoutingService"/>) and text extraction are
-/// doubled. The engine path doubles the node engine (<see cref="IPlaybookOrchestrationService"/>) with the
-/// <c>NodeCompleted</c> event the recorded run produced.</para>
+/// doubled. The node engine (<see cref="IPlaybookOrchestrationService"/>) is a mock that must never be called.</para>
 ///
 /// <para><b>Recorded inputs (ADR-015).</b> Synthetic documents and synthetic completion JSON, one per shape the pre-fill
 /// parser accepts: the direct schema (with and without a confidence), the entity-extraction shape, and partial JSON
-/// (a truncated completion inside the <c>rawResponse</c> envelope). The engine reports the completion's own confidence,
-/// as the Action path reads it from the completion.</para>
+/// (a truncated completion inside the <c>rawResponse</c> envelope). In the parity run the engine reported the
+/// completion's own confidence, as the Action path reads it from the completion.</para>
 ///
-/// <para><b>Anti-stub.</b> Each case asserts the synthetic document reached the completion prompt (Action path) and the
-/// engine request (engine path), and that each path called only its own AI surface.</para>
+/// <para><b>Anti-stub.</b> Each case asserts the synthetic document reached the completion prompt and that the node
+/// engine was not called.</para>
 /// </remarks>
 public sealed class PrefillParityTests
 {
     private static readonly Guid MatterActionId = Guid.Parse("00000000-0000-0000-0000-000000000023");
     private static readonly Guid ProjectActionId = Guid.Parse("00000000-0000-0000-0000-000000000024");
-    private static readonly Guid MatterPlaybookId = Guid.Parse("00000000-0000-0000-0000-0000000000a8");
-    private static readonly Guid ProjectPlaybookId = Guid.Parse("00000000-0000-0000-0000-0000000000a9");
 
     // ─── Synthetic documents ────────────────────────────────────────────────────────────────
 
@@ -76,7 +73,6 @@ public sealed class PrefillParityTests
         ["direct-schema"] = new(
             SupplyDisputeLetter,
             """{"matterTypeName":"Litigation","practiceAreaName":"Commercial Litigation","matterName":"Northwind Traders v. Contoso Supply","matterDescription":"Claim for late deliveries under the 2026 supply agreement.","assignedAttorneyName":"Avery Example","assignedParalegalName":null,"assignedOutsideCounselName":null,"confidence":0.86}""",
-            EngineConfidence: 0.86,
             Expected: new PreFillResponse(
                 MatterTypeName: "Litigation",
                 PracticeAreaName: "Commercial Litigation",
@@ -91,7 +87,6 @@ public sealed class PrefillParityTests
         ["direct-schema-null-confidence"] = new(
             LoanReviewNote,
             """{"matterName":"Woodgrove Bank Loan Review","matterDescription":"Review of a syndicated loan agreement.","confidence":null}""",
-            EngineConfidence: null,
             Expected: new PreFillResponse(
                 MatterTypeName: null,
                 PracticeAreaName: null,
@@ -106,7 +101,6 @@ public sealed class PrefillParityTests
         ["entity-extraction"] = new(
             PatentDisclosure,
             """{"documentType":"Invention Disclosure","entities":[{"name":"Matter Name","type":"title","value":"Self-Cleaning Filter Housing"},{"name":"Practice Area","type":"category","value":"Patent Prosecution"},{"name":"Attorney","type":"person","value":"Jordan Sample"}],"keyValuePairs":[{"key":"Summary","value":"Utility application for a self-cleaning filter housing."}],"confidence":0.72}""",
-            EngineConfidence: 0.72,
             Expected: new PreFillResponse(
                 MatterTypeName: null,
                 PracticeAreaName: "Patent Prosecution",
@@ -121,7 +115,6 @@ public sealed class PrefillParityTests
         ["partial-json"] = new(
             LeaseRenewalMemo,
             """{"rawResponse":"{\"documentType\":\"Lease Memo\",\"entities\":[{\"name\":\"Matter Name\",\"type\":\"title\",\"value\":\"Fabrikam Lease Renewal\"},{\"name\":\"Practice Area\",\"category\":\"area\",\"value\":\"Real Estate\"},{\"name\":\"Descri","confidence":0.5}""",
-            EngineConfidence: 0.5,
             Expected: new PreFillResponse(
                 MatterTypeName: "Lease Memo",
                 PracticeAreaName: "Real Estate",
@@ -139,7 +132,6 @@ public sealed class PrefillParityTests
         ["direct-schema"] = new(
             GovernanceBrief,
             """{"projectTypeName":"Advisory","practiceAreaName":"Corporate","projectName":"Contoso Board Governance Review","projectDescription":"Review of board committee charters before the 2027 annual meeting.","assignedAttorneyName":"Riley Placeholder","assignedParalegalName":"Sam Placeholder","assignedOutsideCounselName":null,"confidence":0.91}""",
-            EngineConfidence: 0.91,
             Expected: new ProjectPreFillResponse(
                 ProjectTypeName: "Advisory",
                 PracticeAreaName: "Corporate",
@@ -154,7 +146,6 @@ public sealed class PrefillParityTests
         ["direct-schema-description-alias-null-confidence"] = new(
             VendorAuditBrief,
             """{"projectName":"Fabrikam Vendor Audit","description":"Audit of vendor contracts.","confidence":null}""",
-            EngineConfidence: null,
             Expected: new ProjectPreFillResponse(
                 ProjectTypeName: null,
                 PracticeAreaName: null,
@@ -169,7 +160,6 @@ public sealed class PrefillParityTests
         ["entity-extraction"] = new(
             GovernanceBrief,
             """{"entities":[{"name":"Project Name","type":"title","value":"Contoso Board Governance Review"}],"confidence":0.6}""",
-            EngineConfidence: 0.6,
             Expected: new ProjectPreFillResponse(
                 ProjectTypeName: null,
                 PracticeAreaName: null,
@@ -184,7 +174,6 @@ public sealed class PrefillParityTests
         ["partial-json"] = new(
             VendorAuditBrief,
             """{"rawResponse":"{\"projectName\":\"Fabrikam Vendor Au","confidence":0.4}""",
-            EngineConfidence: 0.4,
             Expected: new ProjectPreFillResponse(
                 ProjectTypeName: null,
                 PracticeAreaName: null,
@@ -201,52 +190,63 @@ public sealed class PrefillParityTests
 
     [Theory]
     [MemberData(nameof(MatterCaseNames))]
-    public async Task MatterPreFill_EnginePathAndActionPath_GiveTheSameResponse(string caseName)
+    public async Task MatterPreFill_ActionPath_GivesTheResponseBothPathsGave(string caseName)
     {
         var c = MatterCases[caseName];
 
-        var engine = new Harness(c.DocumentText, c.CompletionJson, c.EngineConfidence, actionId: null, MatterPlaybookId);
-        var viaEngine = await engine.Matter().AnalyzeFilesAsync(Upload("matter.pdf"), "user-1", engine.HttpContext, CancellationToken.None);
-
-        var action = new Harness(c.DocumentText, c.CompletionJson, c.EngineConfidence, MatterActionId, MatterPlaybookId);
+        var action = new Harness(c.DocumentText, c.CompletionJson, MatterActionId);
         var viaAction = await action.Matter().AnalyzeFilesAsync(Upload("matter.pdf"), "user-1", action.HttpContext, CancellationToken.None);
 
-        engine.AssertRanEngineOnly();
         action.AssertRanActionOnly(ConsumerTypes.MatterPreFill);
-
-        viaAction.Should().BeEquivalentTo(viaEngine, o => o.WithStrictOrdering(),
-            $"case '{caseName}': the Action path must return the engine path's pre-fill response");
         viaAction.Should().BeEquivalentTo(c.Expected, o => o.WithStrictOrdering().Excluding(r => r.DebugRawAiResponse),
-            $"case '{caseName}': the recorded expected response");
+            $"case '{caseName}': the response both paths gave in the parity run");
         viaAction.DebugRawAiResponse.Should().StartWith("OK: ", "a parsed response carries the OK debug prefix");
     }
 
     [Theory]
     [MemberData(nameof(ProjectCaseNames))]
-    public async Task ProjectPreFill_EnginePathAndActionPath_GiveTheSameResponse(string caseName)
+    public async Task ProjectPreFill_ActionPath_GivesTheResponseBothPathsGave(string caseName)
     {
         var c = ProjectCases[caseName];
 
-        var engine = new Harness(c.DocumentText, c.CompletionJson, c.EngineConfidence, actionId: null, ProjectPlaybookId);
-        var viaEngine = await engine.Project().AnalyzeFilesAsync(Upload("project.docx"), "user-1", engine.HttpContext, CancellationToken.None);
-
-        var action = new Harness(c.DocumentText, c.CompletionJson, c.EngineConfidence, ProjectActionId, ProjectPlaybookId);
+        var action = new Harness(c.DocumentText, c.CompletionJson, ProjectActionId);
         var viaAction = await action.Project().AnalyzeFilesAsync(Upload("project.docx"), "user-1", action.HttpContext, CancellationToken.None);
 
-        engine.AssertRanEngineOnly();
         action.AssertRanActionOnly(ConsumerTypes.ProjectPreFill);
-
-        viaAction.Should().BeEquivalentTo(viaEngine, o => o.WithStrictOrdering(),
-            $"case '{caseName}': the Action path must return the engine path's pre-fill response");
         viaAction.Should().BeEquivalentTo(c.Expected, o => o.WithStrictOrdering(),
-            $"case '{caseName}': the recorded expected response");
+            $"case '{caseName}': the response both paths gave in the parity run");
+    }
+
+    // ─── No Action bound: not configured, no engine ─────────────────────────────────────────
+
+    [Fact]
+    public async Task MatterPreFill_NoActionBound_ReturnsNotConfigured_AndNeverReachesTheEngine()
+    {
+        var h = new Harness(SupplyDisputeLetter, "{}", actionId: null);
+
+        var result = await h.Matter().AnalyzeFilesAsync(Upload("matter.pdf"), "user-1", h.HttpContext, CancellationToken.None);
+
+        result.Should().BeEquivalentTo(PreFillResponse.Empty(
+            "ACTION_NOT_CONFIGURED: no Action bound to an enabled sprk_playbookconsumer row for consumerType 'matter-pre-fill'"));
+        h.AssertNoAi();
+    }
+
+    [Fact]
+    public async Task ProjectPreFill_NoActionBound_ReturnsEmpty_AndNeverReachesTheEngine()
+    {
+        var h = new Harness(GovernanceBrief, "{}", actionId: null);
+
+        var result = await h.Project().AnalyzeFilesAsync(Upload("project.docx"), "user-1", h.HttpContext, CancellationToken.None);
+
+        result.Should().BeEquivalentTo(ProjectPreFillResponse.Empty());
+        h.AssertNoAi();
     }
 
     // ─── Harness ────────────────────────────────────────────────────────────────────────────
 
-    private sealed record MatterCase(string DocumentText, string CompletionJson, double? EngineConfidence, PreFillResponse Expected);
+    private sealed record MatterCase(string DocumentText, string CompletionJson, PreFillResponse Expected);
 
-    private sealed record ProjectCase(string DocumentText, string CompletionJson, double? EngineConfidence, ProjectPreFillResponse Expected);
+    private sealed record ProjectCase(string DocumentText, string CompletionJson, ProjectPreFillResponse Expected);
 
     private static IFormFileCollection Upload(string fileName)
     {
@@ -259,22 +259,18 @@ public sealed class PrefillParityTests
     {
         private readonly string _documentText;
         private readonly Guid? _actionId;
-        private readonly Guid _playbookId;
         private readonly Mock<ITextExtractor> _textExtractor = new();
         private readonly Mock<IConsumerRoutingService> _routing = new();
-        private readonly Mock<IPlaybookLookupService> _playbookLookup = new();
         private readonly Mock<IPlaybookOrchestrationService> _orchestrator = new();
         private readonly Mock<IActionResolver> _actionResolver = new();
         private readonly Mock<IOpenAiClient> _openAi = new();
         private readonly WorkspacePrefillAi _facade;
-        private PlaybookRunRequest? _engineRequest;
         private string? _completionPrompt;
 
-        public Harness(string documentText, string completionJson, double? engineConfidence, Guid? actionId, Guid playbookId)
+        public Harness(string documentText, string completionJson, Guid? actionId)
         {
             _documentText = documentText;
             _actionId = actionId;
-            _playbookId = playbookId;
 
             HttpContext = new DefaultHttpContext
             {
@@ -290,20 +286,8 @@ public sealed class PrefillParityTests
             _routing
                 .Setup(r => r.ResolveActionAsync(It.IsAny<string>(), It.IsAny<string?>(), It.IsAny<IRoutingContext?>(), It.IsAny<string?>(), It.IsAny<CancellationToken>()))
                 .ReturnsAsync(actionId);
-            _routing
-                .Setup(r => r.ResolveAsync(It.IsAny<string>(), It.IsAny<string?>(), It.IsAny<IRoutingContext?>(), It.IsAny<string?>(), It.IsAny<CancellationToken>()))
-                .ReturnsAsync(playbookId);
-            _playbookLookup
-                .Setup(p => p.GetByIdAsync(playbookId.ToString(), It.IsAny<CancellationToken>()))
-                .ReturnsAsync(new PlaybookResponse { Id = playbookId });
 
-            // Engine path: the recorded run's extraction node completes with the completion as structured output.
-            _orchestrator
-                .Setup(o => o.ExecuteAsync(It.IsAny<PlaybookRunRequest>(), It.IsAny<HttpContext>(), It.IsAny<CancellationToken>()))
-                .Callback((PlaybookRunRequest request, HttpContext _, CancellationToken _) => _engineRequest = request)
-                .Returns(EngineRun(completionJson, engineConfidence, playbookId));
-
-            // Action path: the real ActionRunner over the recorded completion.
+            // The real ActionRunner over the recorded completion.
             _actionResolver
                 .Setup(r => r.ResolveAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()))
                 .ReturnsAsync((string consumerType, CancellationToken _) => new AnalysisAction
@@ -331,21 +315,22 @@ public sealed class PrefillParityTests
         public DefaultHttpContext HttpContext { get; }
 
         public MatterPreFillService Matter() => new(
-            _textExtractor.Object, _playbookLookup.Object, _routing.Object, NullLogger<MatterPreFillService>.Instance, _facade);
+            _textExtractor.Object, _routing.Object, NullLogger<MatterPreFillService>.Instance, _facade);
 
         public ProjectPreFillService Project() => new(
-            _textExtractor.Object, _playbookLookup.Object, _routing.Object, NullLogger<ProjectPreFillService>.Instance, _facade);
+            _textExtractor.Object, _routing.Object, NullLogger<ProjectPreFillService>.Instance, _facade);
 
-        public void AssertRanEngineOnly()
+        public void AssertNoAi()
         {
-            _engineRequest.Should().NotBeNull("the engine path must run the routed playbook");
-            _engineRequest!.PlaybookId.Should().Be(_playbookId);
-            _engineRequest.Document!.ExtractedText.Should().Contain(_documentText, "the document must reach the engine request");
+            _actionResolver.Verify(r => r.ResolveAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()), Times.Never);
             _openAi.Verify(
                 o => o.GetStructuredCompletionRawAsync(
                     It.IsAny<string>(), It.IsAny<BinaryData>(), It.IsAny<string>(),
                     It.IsAny<string?>(), It.IsAny<int?>(), It.IsAny<float?>(), It.IsAny<CancellationToken>()),
-                Times.Never, "the engine path must not run the Action");
+                Times.Never, "no Action is run");
+            _orchestrator.Verify(
+                o => o.ExecuteAsync(It.IsAny<PlaybookRunRequest>(), It.IsAny<HttpContext>(), It.IsAny<CancellationToken>()),
+                Times.Never, "a Binding with no Action never reaches the node engine (task 065)");
         }
 
         public void AssertRanActionOnly(string consumerType)
@@ -357,26 +342,6 @@ public sealed class PrefillParityTests
             _orchestrator.Verify(
                 o => o.ExecuteAsync(It.IsAny<PlaybookRunRequest>(), It.IsAny<HttpContext>(), It.IsAny<CancellationToken>()),
                 Times.Never, "the Action path must not call the node engine");
-        }
-
-        private static async IAsyncEnumerable<PlaybookStreamEvent> EngineRun(string completionJson, double? confidence, Guid playbookId)
-        {
-            await Task.Yield();
-            var runId = Guid.NewGuid();
-            var nodeId = Guid.NewGuid();
-            using var doc = JsonDocument.Parse(completionJson);
-            var output = new NodeOutput
-            {
-                NodeId = nodeId,
-                OutputVariable = "prefill",
-                Success = true,
-                StructuredData = doc.RootElement.Clone(),
-                Confidence = confidence,
-                Metrics = new NodeExecutionMetrics(),
-            };
-
-            yield return PlaybookStreamEvent.RunStarted(runId, playbookId, 1);
-            yield return PlaybookStreamEvent.NodeCompleted(runId, playbookId, nodeId, "Extract fields", output);
         }
     }
 }
