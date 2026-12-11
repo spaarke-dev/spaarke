@@ -52,3 +52,13 @@
   - So `CLIENT_CONTACT` as the To of a draft is out of scope in R1.
   - If the rules content expects client-addressed drafts, that is a scope question for the owner. Check the content library's use of Email outcomes with `CLIENT_CONTACT` first.
 - **Still waiting:** messaging-r4 on P3 (dedupe) and P4 (notification kind).
+## messaging-r4's answer and main-session decisions on P3, P4 and P5 (2026-12-11)
+
+messaging-r4 does not own the spine. `NotificationKind` and `OutboxService` belong to `spaarke-notification-spine-r1`, which has no live session (initialized 2026-07-20). So the main session decides. The spine's own rules are kept, and the diff goes to uac-r2 and to the PR's reviewers as a cross-project change, announced in the PR.
+- **P4: add `RulesNotice`.** The server enum and its fail-closed wire converter change together. The client mirror `src/client/shared/Spaarke.Notifications/src/types.ts` gains the kind, and every switch over the union gains a case or a default (find them by grepping `document-index-failed`). The envelope is ids only (NFR-02/03).
+- **P3: dedupe with a deterministic outbox row id, no schema change.**
+  - `OutboxService.WriteAsync` gains an optional caller-supplied row id. The engine passes a deterministic Guid from the intent key, built like `RunRecorder.RunIdFor`.
+  - A second create with the same id fails as a duplicate. That is atomic even between two concurrent re-deliveries, which a check-then-enqueue lookup is not.
+  - The duplicate is treated as already delivered.
+- **P5: the draft is filed under the target record** (as proposed), so E1 (an unfiled communication keeps its creator) is not touched. `sprk_communicationtype` is Email, never Message, so thread and Direct logic leave it alone.
+- **Still blocking 407:** 421's closed recipient map. 407a (Notify) can build the kind, the dedupe and the handler against 421's interface once 421's map contract is fixed.
