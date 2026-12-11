@@ -168,8 +168,8 @@ public class RecordOwnerAssignmentCensusTests
             "CreateDocumentAsync — throws when CreateDocumentRequest.OwningTeamId is absent; every caller resolves the "
             + "team (Office save, upload finalization, email attachments, POST /api/v1/documents)."),
         new CensusEntry("DataverseServiceClientImpl.cs", "sprk_analysis", 1, Disposition.Seam,
-            "CreateAnalysisAsync — throws without an owning team; AnalysisEndpoints, AnalysisResultPersistence, NdaIntakeHarness and "
-            + "AppOnlyAnalysisService resolve it from the document / regarding record."),
+            "CreateAnalysisAsync — throws without an owning team; AnalysisEndpoints, AnalysisResultPersistence and NdaIntakeHarness "
+            + "resolve it from the document / regarding record (AppOnlyAnalysisService no longer creates one: consolidation-r1 task 066)."),
         new CensusEntry("DataverseServiceClientImpl.cs", "sprk_analysisoutput", 1, Disposition.Seam,
             "CreateAnalysisOutputAsync — throws without AnalysisOutputEntity.OwningTeamId; the output is content of its "
             + "analysis (AI output about a possibly secure document) and is owned like it."),
@@ -434,8 +434,6 @@ public class RecordOwnerAssignmentCensusTests
             + "task 031). A refusal is a 409 (the fork route was deleted by task 162)."),
         new UnscannedWriter("AnalysisResultPersistence.cs", "seam caller (CreateAnalysisAsync, CreateAnalysisOutputAsync)",
             "Outputs are owned like their analysis; a refusal skips the analysis and its outputs."),
-        new UnscannedWriter("AppOnlyAnalysisService.cs", "seam caller (CreateAnalysisAsync, CreateAnalysisOutputAsync)",
-            "App-only profile analyses owned from the document; a refusal skips (best-effort shape)."),
         new UnscannedWriter("NdaIntakeHarness.cs", "seam caller (CreateAnalysisAsync, CreateAnalysisOutputAsync, CreateDocumentAsync)",
             "spaarke-intake-pipeline-r1 task 015: the NDA review regarding its service request and of the submitted draft, its clause "
             + "table, and the output documents, each owned from ForChild over its own lookups (secure-if-any) before the create; a "
@@ -4461,7 +4459,6 @@ public class RecordOwnerAssignmentCensusTests
         ["CommunicationEnrichmentService.cs"] = "background enrichment and its review logs: system work",
         ["TodoGenerationService.cs"] = "scheduled to-do generation: system work",
         ["DataverseObservationMirror.cs"] = "insight observation mirror: system work",
-        ["AppOnlyAnalysisService.cs"] = "background document profile: system work",
         ["DirectThreadAccessService.cs"] = "Direct thread (E2): owned by the caller themselves, never filed under a record",
         ["SignalReevaluationJob.cs"] = "job-raised Signals (the nightly pass and the event triggers, through the same evaluate-plan-write path): "
             + "nobody asked, so SignalWriteRequest.RequestedBy is null (ontology task 143)",

@@ -1,8 +1,7 @@
 ---
 source: https://learn.microsoft.com/en-us/power-apps/maker/data-platform/data-platform-mcp-preview-tools
-fetched: 2026-05-14
-ms_date_on_page: 2026-01-06
-gitcommit: https://github.com/MicrosoftDocs/powerapps-docs-pr/blob/99742472c86e2b46f6c7021db3c42bf3851b1dd6/powerapps-docs/maker/data-platform/data-platform-mcp-preview-tools.md
+fetched: 2026-12-11
+ms_date_on_page: 2026-06-05
 ---
 
 # Enable preview tools and features in Dataverse MCP server - Power Apps | Microsoft Learn
@@ -10,6 +9,9 @@ gitcommit: https://github.com/MicrosoftDocs/powerapps-docs-pr/blob/99742472c86e2
 To help customers experiment with new capabilities and provide early feedback, the Microsoft Dataverse model context protocol (MCP) server includes preview tools that enable upcoming features before they're generally available (GA).
 
 This article explains what preview tools are, what to expect when you use them, and how administrators can turn on the preview features for Dataverse MCP server setting from the Power Platform admin center to access the latest Dataverse MCP server enhancements.
+
+> **Note**
+Preview tools are *in addition to* the generally available tools on `/api/mcp`. You don't need to enable preview to use the standard Dataverse MCP server tool surface. For the list of generally available tools, go to [Connect to Dataverse with Model Context Protocol](https://learn.microsoft.com/en-us/power-apps/maker/data-platform/data-platform-mcp#list-of-tools).
 
 ## What are preview tools?
 
@@ -24,21 +26,25 @@ Preview tools might not yet support full functionality, scale, or GA features.
 
 ## Prerequisites
 
-The environment must be enabled and configured for Dataverse MCP server. More information: [Configure the Dataverse MCP server for an environment](data-platform-mcp-disable.md)
+The environment must be enabled and configured for Dataverse MCP server. More information: [Configure the Dataverse MCP server for an environment](https://learn.microsoft.com/en-us/power-apps/maker/data-platform/data-platform-mcp-disable)
 
 ## Enable preview features for Dataverse MCP server
 
 Administrators can enable preview features using feature settings available in the Power Platform admin center. Once enabled, all users and copilots in the environment gain access to the new tools.
 
-1. Sign in to the [Power Platform admin center](https://admin.powerplatform.microsoft.com/).
+Follow these steps to enable preview capabilities:
+
+1. Sign in to the [Power Platform admin center](https://admin.powerplatform.microsoft.com/)
 2. Select **Manage** > **Environments**.
 3. Open the **Environment** where you want to turn on the Dataverse MCP server, and then select **Settings** on the command bar.
 4. Expand **Product**, and then select **Features**.
-5. Scroll down to locate **Dataverse Model Context Protocol** and enable **Allow MCP clients to interact with Dataverse MCP server (Preview version)**.
+5. Scroll down to locate **Dataverse Model Context Protocol** and enable **Allow MCP clients to interact with Dataverse MCP server (Preview version)**.  *(image not included in this snapshot: Environment settings to enable preview features for Dataverse MCP server)*
 
 The environment might take a few minutes to apply the changes.
 
 ## Connect to Dataverse MCP server (preview)
+
+Once the environment setting for preview features are enabled, you can connect to the Dataverse MCP server preview endpoint.
 
 ### Connect from Microsoft Copilot Studio
 
@@ -75,3 +81,22 @@ If you encounter any issues, you can disable the **Allow MCP clients to interact
 | Support | Preview tools aren't covered by Microsoft support agreements. |
 | Breaking changes | Preview APIs might change without notice. |
 | Performance | Features might not meet production-grade reliability. |
+
+## Related articles
+
+[Configure the Dataverse MCP server for an environment](https://learn.microsoft.com/en-us/power-apps/maker/data-platform/data-platform-mcp-disable)
+
+---
+
+## Feedback
+
+ Was this page helpful?
+         No
+
+ Need help with this topic?
+
+ Want to try using Ask Learn to clarify or guide you through this topic?
+
+---
+
+-   Last updated on  2026-06-05

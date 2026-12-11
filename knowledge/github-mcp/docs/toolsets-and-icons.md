@@ -1,7 +1,7 @@
 ---
 source: https://github.com/github/github-mcp-server/blob/main/docs/toolsets-and-icons.md
-commit: 39d86b80af711a3277ffab08fa7d3068b3652913
-fetched: 2026-05-14
+commit: 4a307cb0dcac677c66d1df04b346a3745bcceefb
+fetched: 2026-12-11
 ---
 
 # Toolsets and Icons

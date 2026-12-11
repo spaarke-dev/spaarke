@@ -1,7 +1,7 @@
 ---
 source: https://github.com/microsoft/fluentui/blob/master/apps/public-docsite-v9/src/Concepts/QuickStart.mdx
-upstream_commit: 0aa62de59fe5845eeba40c9028d527fd93d88f27
-fetched: 2026-05-26
+upstream_commit: 986bf2cb33b915b776f95de1cc3f1db5158dd35a
+fetched: 2026-12-11
 summary: Install `@fluentui/react-components`, mount `FluentProvider` at root for React 17 / 18; Next.js strict-mode caveat.
 loadWhen: building a new React surface from scratch (rare in Spaarke — covered by patterns/ui/fluent-v9-component-authoring.md).
 notes: Storybook URL (JS-rendered) — https://react.fluentui.dev/?path=/docs/concepts-developer-quick-start--docs
