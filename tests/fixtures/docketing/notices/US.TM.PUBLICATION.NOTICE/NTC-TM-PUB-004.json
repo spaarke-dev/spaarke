@@ -1,0 +1,89 @@
+{
+  "schemaVersion": "1.0",
+  "id": "NTC-TM-PUB-004",
+  "synthetic": true,
+  "channel": "pdfText",
+  "document": {
+    "fileName": "notice-tm-pub-004.pdf",
+    "text": "United States Patent and Trademark Offlce\nNotice of Publication\nSerial Number: 97 / 474,421\nMark: TORQUILLA\nNotice Date: 09/16/2026\nApp1icant: Lindenmoor Aerospace Components Ltd\nAttorney Docl<et No.: QDA-5349\n\nPublication is scheduled for 10/06/2026. The opposition period runs thirty (30) days from publication, and may be extended on request.\n\nGoods and services: Class 35: online retail store services featuring kitchenware.\n\nTrademark examining attorneys communicate by electronic mail; replies are filed through the electronic system."
+  },
+  "label": {
+    "kind": "positive",
+    "actionTypeCode": "US.TM.PUBLICATION.NOTICE",
+    "ipType": "TRADEMARK",
+    "office": "US",
+    "recognition": {
+      "expected": "titlePhrase",
+      "signals": [
+        {
+          "kind": "titlePhrase",
+          "value": "Notice of Publication",
+          "span": {
+            "part": "document",
+            "start": 42,
+            "end": 63,
+            "text": "Notice of Publication"
+          }
+        }
+      ]
+    },
+    "baseDate": {
+      "kind": "notificationDate",
+      "value": "2026-09-16",
+      "span": {
+        "part": "document",
+        "start": 121,
+        "end": 131,
+        "text": "09/16/2026"
+      }
+    },
+    "fields": [
+      {
+        "name": "publicationDate",
+        "value": "2026-10-06",
+        "span": {
+          "part": "document",
+          "start": 240,
+          "end": 250,
+          "text": "10/06/2026"
+        }
+      },
+      {
+        "name": "oppositionPeriod",
+        "value": "P30D",
+        "span": {
+          "part": "document",
+          "start": 279,
+          "end": 295,
+          "text": "thirty (30) days"
+        }
+      },
+      {
+        "name": "markText",
+        "value": "TORQUILLA",
+        "span": {
+          "part": "document",
+          "start": 98,
+          "end": 107,
+          "text": "TORQUILLA"
+        }
+      }
+    ],
+    "assetMatch": {
+      "numberKind": "serialNumber",
+      "normalised": "97474421",
+      "span": {
+        "part": "document",
+        "start": 79,
+        "end": 91,
+        "text": "97 / 474,421"
+      }
+    },
+    "variant": [
+      "pdf-ocr-noise",
+      "numeric-date",
+      "number-spaced-slash",
+      "title-only"
+    ]
+  }
+}

@@ -1,0 +1,85 @@
+{
+  "schemaVersion": "1.0",
+  "domain": "Docketing",
+  "ruleKey": "EM-TM-L1573",
+  "version": 1,
+  "title": "File Notice of Appeal (migrated legacy rule 1573)",
+  "description": "Draft - not counsel-verified. Migrated by task 203 from the legacy rules listed in migratedFrom; codes are proposals and every roll is new content.",
+  "ruleType": "DeadlineFamily",
+  "assurance": "migrated-draft",
+  "migratedFrom": [
+    1573
+  ],
+  "migrationConfidence": "low",
+  "gaps": [
+    "MG-01",
+    "MG-03",
+    "MG-08",
+    "MS-15"
+  ],
+  "effective": {
+    "from": "1900-01-01"
+  },
+  "governingDate": {
+    "kind": "actionBaseDate"
+  },
+  "scope": {
+    "offices": [
+      "EM"
+    ],
+    "ipTypes": [
+      "TRADEMARK"
+    ]
+  },
+  "match": {
+    "trigger": "ACTION.DECISION_OF_OPPOSITION",
+    "tests": [
+      {
+        "attr": "asset.filingType.code",
+        "test": "in",
+        "values": [
+          "EM-TM-EUTM"
+        ]
+      }
+    ]
+  },
+  "hitPolicy": "Unique",
+  "slot": "EM-TM-L1573",
+  "members": [
+    {
+      "key": "due",
+      "taskType": "TASK.FILE_NOTICE_OF_APPEAL",
+      "class": "Mandatory",
+      "closureGroup": "MAIN",
+      "closeMode": "confirm",
+      "activation": {
+        "on": "trigger"
+      },
+      "gate": "Auto",
+      "formula": [
+        {
+          "op": "anchor",
+          "kind": "actionBaseDate"
+        },
+        {
+          "op": "plus",
+          "period": "P2M"
+        },
+        {
+          "op": "roll",
+          "mode": "none"
+        }
+      ],
+      "terminal": true
+    }
+  ],
+  "closureGroups": [
+    {
+      "code": "MAIN",
+      "policy": "each",
+      "closeGate": "Confirm",
+      "inferred": true
+    }
+  ],
+  "sources": []
+}

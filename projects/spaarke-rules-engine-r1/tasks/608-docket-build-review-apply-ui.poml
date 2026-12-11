@@ -1,0 +1,115 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task id="608" project="spaarke-rules-engine-r1">
+  <metadata>
+    <title>Docket build review and apply UI</title>
+    <phase>1 Official-rule spine</phase>
+    <gate>startable after deps</gate>
+    <status>not-started</status>
+    <rigor>FULL</rigor>
+    <rigor-reason>New UI section that applies bulk changes to records; production code, so FULL.</rigor-reason>
+    <model-tier>sonnet</model-tier>
+    <model-tier-reason>Extends the 607 page against the 416 endpoints; well specified.</model-tier-reason>
+    <effort>high</effort>
+    <parallel-group>W14</parallel-group>
+    <parallel-safe>true</parallel-safe>
+    <deps>416, 607</deps>
+    <tags>frontend, react, fluent-ui</tags>
+  </metadata>
+
+  <prompt>Add a docket-build section to the administration page. It lists the builds, shows the reconciliation diff by class (match, missing, extra, wrong date, closed-but-open) with drill-down, lets the reviewer approve all or part, and applies through 416.</prompt>
+  <role>SPAARKE platform developer. Follow ADRs strictly. Expert in React, Fluent UI v9 and the Spaarke code-page and data-grid patterns.</role>
+  <goal>A DocketBuild/ section exists in src/solutions/DocketingAdmin/ showing diff classes with counts, subset approval that applies only that subset, and an apply confirmation that shows the item count, with tests.</goal>
+
+  <context>
+    <background>FR-25, FR-39, NFR-13. Without it the FR-25 review has no UI. This task is sequential after 607 and modifies the same code page. Data comes from the 416 reconciliation diff and apply endpoints. Visual direction: reuse the 607 page layout; the diff list uses the Spaarke data grid framework (docs/architecture/SPAARKE-DATAGRID-FRAMEWORK-ARCHITECTURE.md) with Fluent Badges per class.</background>
+    <relevant-files>
+      <file role="modify">src/solutions/DocketingAdmin/ (add a new DocketBuild/ section)</file>
+      <file role="new">Tests for the DocketBuild section</file>
+      <file role="canonical-reference">docs/architecture/SPAARKE-DATAGRID-FRAMEWORK-ARCHITECTURE.md</file>
+      <file role="canonical-reference">The task 416 reconciliation diff and apply endpoints (paths in the 416 outputs)</file>
+    </relevant-files>
+    <dependencies>
+      <dependency task="416" status="pending">Task 416: Docket build II: reconciliation diff and bulk apply.</dependency>
+      <dependency task="607" status="pending">Task 607: Docketing administration code page.</dependency>
+    </dependencies>
+  </context>
+
+  <constraints>
+    <constraint source="onboarding trigger policy">Scope: imported rows and the docket build (data-onboarding D-ON-21 / D-ON-23, owner-confirmed 2026-12-08; our position: notes/import-signal-switch.md). Each import batch carries a trigger policy: sprk_importbatch.sprk_triggerpolicy (JSON) and sprk_triggerpolicyhash (fixed at approval). Evaluate it only through the shared pure function Spaarke.Dataverse.Onboarding.ImportTriggerPolicy.IsLive(table, RowFacts) in src/server/shared/Spaarke.Dataverse/Onboarding/ImportTriggerPolicy.cs (onboarding task 040; do not reimplement it, and do not reference Spaarke.Dataverse from Spaarke.Rules). A row the policy does not make live, or flagged Don&apos;t Monitor, is not live: live evaluation produces nothing for it and the docket build creates no Tasks for it; it is baselined at release (Baselining then Released, the baseline pass waits for a person). The docket build&apos;s own options (nothing / open future deadlines / auto-accept per IP type) only narrow the policy&apos;s live set; widening means changing the policy. The policy&apos;s record-date cutoff filters rights; the build&apos;s cutover instant (open from cutover, past due to the verify list) is separate and defaults to the batch release time. Record the policy hash on the run; idempotency key (asset, release, cutover, sprk_triggerpolicyhash). Explanations name the deciding rule from LiveDecision. Post-cutover activity on an imported right evaluates normally. Escalate if task 040 has not landed when this task starts.</constraint>
+    <constraint source="uac-r2 change-set partitions">Scope: approval of any engine change set (recalculation, docket build). uac-r2 ruling 2026-12-08, recorded in its decisions log. Split each change set into access partitions: one partition for all items whose right is not secure (its approval Decision Record owned by the approver team through the no-core rule, same shape as data-onboarding&apos;s import-batch Decision Record), and one partition per secure family (its Decision Record owned through RecordOwnershipResolver, giving that family&apos;s Secure Record team). One change set and one approval Decision Record per partition; each references only its own partition and names and counts no rights. Never one Decision Record over a mixed or trimmed set. At apply: check each right AS the approver (Write on that right, at apply time, not preview time); a right the approver no longer has is refused and reported, never applied app-only on the approval&apos;s authority; apply app-only only after that per-right check passes (G5 pattern). Four-eyes and creator person as data-onboarding D-ON-18 / D-ON-20: the person is recorded server-side; the approver differs from the requester when four-eyes is on. A partition with no approver holding Write on all its items waits, and the run reports it as needing an approver; it never falls back to the general team. Tests: a mixed run yields separate partitions; an outsider approver cannot see or approve the walled partition; a right whose access was revoked between preview and apply is refused.</constraint>
+    <constraint source="uac-r2 absent-record rules">Scope: every engine output and every stored engine row about a right (uac-r2 rules added to §3c, 2026-12-08; binding text: IP notes/engine-identity-uac-r2-conditions-2026-12.md, commit 93c8509542; uac-r2 reviews at its gate). (1) A record the reader cannot access is absent everywhere: no total, page count, rank gap, &quot;N more&quot; or summary text counts it; notifications and digests are built per recipient after trimming. Required test: an outsider&apos;s result equals an insider&apos;s result minus the walled items, with nothing that counts them. (2) Stored outputs inherit the source record&apos;s access: anything stored about a walled record (deadline, alert, fact row) is a child of that record, owned through RecordOwnershipResolver (Secure Record team when the source is secure); sprk_createdbyperson only when a person started the chain. An output combining several records is trimmed per reader at read time and never stored as one combined row. Here: Docket build review UI shows totals computed per reader; no &quot;N hidden&quot; indicator.</constraint>
+    <constraint source="project">Apply needs an explicit confirmation that shows the number of items about to be applied; approving a subset applies only that subset. Scope: the apply flow.</constraint>
+  </constraints>
+
+  <knowledge>
+    <files>
+      <file>docs/architecture/SPAARKE-DATAGRID-FRAMEWORK-ARCHITECTURE.md</file>
+    </files>
+  </knowledge>
+
+  <steps mode="directional">
+    <step order="1">Read the 607 page structure and the 416 endpoints; create the DocketBuild/ section.</step>
+    <step order="2">Build the list of builds and the diff view by class (match, missing, extra, wrong date, closed-but-open) with counts and drill-down.</step>
+    <step order="3">Build approve all or part and the apply confirmation showing the item count; call 416 apply with the approved subset only.</step>
+    <step order="4">Write tests for each acceptance case (mock the apply call to verify the subset).</step>
+    <step order="5">Run npm install --legacy-peer-deps --no-audit --no-fund, then npm run build and the tests; fix until green.</step>
+    <step order="6">Update TASK-INDEX.md: change this task's status cell to `✅ [done]` - the bracketed ASCII token is mandatory, the emoji alone is not greppable; then run pwsh scripts/check-task-status-drift.ps1.</step>
+    <step order="7">If anything deviated from the plan, document it in projects/spaarke-rules-engine-r1/notes/ (task notes file).</step>
+  </steps>
+
+  <escalation>
+    <trigger>If the diff sizes need server paging that the 416 endpoints lack, STOP and escalate per CLAUDE.md section 6.</trigger>
+  </escalation>
+
+  <justification>
+    <existing>The 607 DocketingAdmin page.</existing>
+    <extension>Extended with a new section in the same page; no new code page.</extension>
+    <cost-of-doing-nothing>The FR-25 docket-build review has no UI.</cost-of-doing-nothing>
+  </justification>
+
+  <ui-tests>
+    <test name="Approve and apply missing items">
+      <url>https://{org}.crm.dynamics.com/main.aspx?appid={app-id}&amp;pagetype=webresource&amp;webresourceName={docketing-admin-web-resource}</url>
+      <steps>
+        <step>Open a fixture build</step>
+        <step>Review the diff classes</step>
+        <step>Approve the missing items</step>
+        <step>Check the confirmation count</step>
+        <step>Apply</step>
+      </steps>
+      <expected>Only the approved subset is applied and the confirmation shows the count</expected>
+    </test>
+    <test name="Console and dark-mode compliance (ADR-021)">
+      <steps>
+        <step>Open the surface and check the browser console for errors</step>
+        <step>Switch the host theme to dark mode</step>
+        <step>Verify background and text colours adapt (no white panels, no black text on dark) and icons use currentColor</step>
+        <step>Resize to 1280x720 and 1440x900 and confirm no clipped controls or horizontal scroll</step>
+      </steps>
+      <expected>No console errors; every colour comes from Fluent UI v9 semantic tokens (ADR-021); layout holds at the floor and baseline resolutions</expected>
+    </test>
+  </ui-tests>
+
+  <tools>
+  </tools>
+
+  <outputs>
+    <output type="code">src/solutions/DocketingAdmin/DocketBuild/</output>
+    <output type="test">Tests for the DocketBuild section</output>
+  </outputs>
+
+  <acceptance-criteria>
+    <criterion testable="true">The diff classes (match, missing, extra, wrong date, closed-but-open) are shown with counts.</criterion>
+    <criterion testable="true">Approving a subset applies only that subset (verified by a mocked call).</criterion>
+    <criterion testable="true">The apply confirmation shows the item count.</criterion>
+    <criterion testable="true">Negative: apply is not callable without the confirmation step.</criterion>
+    <criterion testable="true">The build and tests pass.</criterion>
+  </acceptance-criteria>
+
+  <notes>Brief section 608. Sequential after 607 (same code page).</notes>
+
+  <execution>
+    <skill>.claude/skills/task-execute/SKILL.md</skill>
+    <protocol>Before starting, load all files listed in &lt;knowledge&gt;&lt;files&gt;. Follow task-execute for the pre-execution checklist.</protocol>
+  </execution>
+</task>

@@ -1,0 +1,97 @@
+{
+  "schemaVersion": "1.0",
+  "domain": "Docketing",
+  "ruleKey": "US-DES-TERM",
+  "version": 1,
+  "title": "US design patent granted: the 15-year term ends (no maintenance fees)",
+  "description": "Draft - not counsel-verified. Authored by task 208 from the cited authorities (no legacy rule). A design patent issued from an application filed on or after 2015-05-13 has a term of 15 years from the date of grant (35 U.S.C. 173, as amended by Pub. L. 112-211 section 102(7)); no maintenance fee is due during it (37 CFR 1.362(b); the US-PAT-MAINT rules exclude designs and trigger on US.PAT.GRANTED, which a design never records). Fires when the design grant date is recorded (milestone US.DES.GRANTED) and creates one informational Task on the day the term ends, grant date plus 15 years, not rolled (it is not a day to act; G208-05). The regime is chosen on the application's own filing date (governing date asset.dates.filing): a continuation or divisional filed on or after 2015-05-13 gets 15 years even when its parent was filed earlier (G208-03). A Hague international design application designating the US has the international registration date as its US filing date (35 U.S.C. 384) and is always in this regime. Applications filed earlier are planned by US-DES-TERM-14Y. A terminal disclaimer that ends the term earlier is not modelled: the IP fact contract has no such fact (G208-04).",
+  "ruleType": "DeadlineFamily",
+  "assurance": "authored-draft",
+  "gaps": ["G208-03", "G208-04", "G208-05", "G208-12"],
+  "effective": {
+    "from": "2015-05-13"
+  },
+  "governingDate": {
+    "kind": "assetDate",
+    "fact": "asset.dates.filing"
+  },
+  "scope": {
+    "offices": ["US"],
+    "ipTypes": ["DESIGN"]
+  },
+  "match": {
+    "trigger": "US.DES.GRANTED",
+    "tests": [
+      {
+        "attr": "asset.filingType.code",
+        "test": "in",
+        "values": ["US-DES-APP", "US-DES-CON", "US-DES-DIV", "XX-DES-HD"]
+      }
+    ]
+  },
+  "hitPolicy": "Unique",
+  "slot": "US-DES-TERM",
+  "members": [
+    {
+      "key": "termEnd",
+      "taskType": "DES.TERM.END",
+      "class": "Optional",
+      "closureGroup": "TERM",
+      "closeMode": "quick",
+      "activation": {
+        "on": "trigger"
+      },
+      "gate": "Auto",
+      "formula": [
+        {
+          "op": "anchor",
+          "kind": "assetDate",
+          "fact": "asset.dates.grant"
+        },
+        {
+          "op": "plus",
+          "period": "P15Y"
+        },
+        {
+          "op": "roll",
+          "mode": "none"
+        }
+      ]
+    }
+  ],
+  "closureGroups": [
+    {
+      "code": "TERM",
+      "policy": "each",
+      "closeGate": "Auto"
+    }
+  ],
+  "sources": [
+    {
+      "authorityCode": "35USC173",
+      "part": "offset",
+      "member": "termEnd",
+      "locator": "35 U.S.C. 173"
+    },
+    {
+      "authorityCode": "PL112-211",
+      "part": "general",
+      "locator": "Patent Law Treaties Implementation Act of 2012, Pub. L. 112-211, sections 102(7) and 103"
+    },
+    {
+      "authorityCode": "35USC384",
+      "part": "general",
+      "locator": "35 U.S.C. 384(a)"
+    },
+    {
+      "authorityCode": "37CFR1.362",
+      "part": "exception",
+      "locator": "37 CFR 1.362(b)"
+    },
+    {
+      "authorityCode": "MPEP-1505",
+      "part": "general",
+      "locator": "MPEP 1505"
+    }
+  ]
+}

@@ -468,7 +468,29 @@ public class ADR010_DITests
         // ───────── Ceiling 177 → 176, 2026-12-05 (spaarke-intake-pipeline-r1 task 022) ─────────
         // IIntakeDoorReturn now has two implementations (FrontDoorReturn and the Console door's ConsoleReturn, both over
         // IntakeDoorReturnBase), so it is no longer a 1:1 mapping: 177 - 1 = 176. This is the second door the task 021b entry above planned for.
-        const int knownOneToOneCeiling = 176;
+        // ───────── Ceiling 176 → 177, 2026-12-09 (spaarke-rules-engine-r1 task 301) ─────────
+        // IReleaseImportedHandler (task 210's post-import seam, declared for several handlers: the event type catalog sync is the first;
+        // later tasks may add more) has one implementation for now: EventTypeCatalogSync.
+        // Accepted. Falsifiable: when a second handler is registered the interface is no longer a 1:1 mapping and the ceiling drops by 1.
+        // ───────── Ceiling 177 → 178, 2026-12-09 (spaarke-rules-engine-r1 task 403) ─────────
+        // IOutcomeHandler -> CreateTaskHandler. IOutcomeHandler is task 402's closed outcome-handler registry seam: OutcomeHandlerRegistry
+        // takes IEnumerable<IOutcomeHandler> keyed by IntentKind, and tasks 404-409 each add a handler (CloseTask, reschedule, and so on).
+        // 403's CreateTaskHandler is the first, so it is 1:1 for now. Doubled in tests (PlanExecutorTests handler fakes). Accepted.
+        // Falsifiable: when the second handler is registered the mapping is no longer 1:1 and the ceiling drops by 1.
+        // ───────── Ceiling 178 → 176, 2026-12-10 (spaarke-rules-engine-r1 task 404) ─────────
+        // IOutcomeHandler now has two implementations (CreateTaskHandler, UpdateFieldHandler) and IEngineManualValueGuard two
+        // (FailClosedManualValueGuard, TrustOrderManualValueGuard): neither is 1:1 any more, so the ratchet tightens by 2. This test counts
+        // IMPLEMENTING TYPES, not registrations: UpdateFieldHandler implements IOutcomeHandler but is not registered in the registry until
+        // task 405 / 413 gives it a writable target (task 404 D-404-1; it is registered concretely for the acceptance). Measured with the
+        // ceiling at 0, 2026-12-10 after the task 404 review fixes: 176, neither interface listed.
+        // ───────── Ceiling 176 → 177, 2026-12-11 (spaarke-ip-module-r1 merge of master 75b7978ab2) ─────────
+        // Master is at 176 with no headroom. The IP branch's task 036 added IIpEngineTasksPreview -> NoEngineTasksPreview inside its
+        // own headroom, without an entry. Listed by diffing master 75b7978ab2's list (176, ceiling set to 0) against the merged
+        // tree's (177): it is the only addition, nothing dropped. It is the IP family wizard's in-process seam to the rules
+        // engine (Services/Ip/IpEngineTasksPreview.cs remarks): R1 runs on the no-engine default, and the contract tests double
+        // it (IpFamilyWizardEndpointsContractTests StubEngine). Accepted. Falsifiable: when IP task 062's IIpRulesEngineGateway
+        // absorbs it, or an engine-backed implementation is registered beside the default, the ceiling drops by 1.
+        const int knownOneToOneCeiling = 177;
 
         Assert.True(
             oneToOneInterfaces.Count <= knownOneToOneCeiling,

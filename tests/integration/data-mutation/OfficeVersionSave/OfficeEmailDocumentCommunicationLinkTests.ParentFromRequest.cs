@@ -40,7 +40,7 @@ public partial class OfficeEmailDocumentCommunicationLinkTests
         store.Inserts.Should().Be(1, "the parent email is captured from the request, as an email save would capture it");
         var created = world.CreatedDocumentRequests.Should().ContainSingle().Subject;
         created.RelatedCommunicationId.Should().Be(store.ByMessageId[RfcId]);
-        created.AccessPermission.Should().BeNull("the parent was identified, so the document is not Restricted");
+        created.AccessPermission.Should().Be(100000000, "task 155g: a linked standalone attachment carries the Access Permission its parents give it, as the .eml does");
         graph.RequestedPaths.Should().BeEmpty("no Graph read: the bytes and the parent both came from the pane");
     }
 
@@ -61,7 +61,7 @@ public partial class OfficeEmailDocumentCommunicationLinkTests
         store.Inserts.Should().Be(1);
         var created = world.CreatedDocumentRequests.Should().ContainSingle().Subject;
         created.RelatedCommunicationId.Should().Be(store.ByMessageId[RfcId]);
-        created.AccessPermission.Should().BeNull();
+        created.AccessPermission.Should().Be(100000000, "task 155g: a linked standalone attachment carries the Access Permission its parents give it, as the .eml does");
     }
 
     [Fact]

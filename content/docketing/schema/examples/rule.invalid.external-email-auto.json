@@ -1,0 +1,53 @@
+{
+  "schemaVersion": "1.0",
+  "domain": "Docketing",
+  "ruleKey": "US-PAT-GRANT-NOTICE",
+  "version": 1,
+  "title": "US patent granted: tell the team and draft the client report",
+  "description": "Schema example only - INVALID on purpose: an external Email is a Draft for human release in R1.",
+  "ruleType": "Notice",
+  "assurance": "authored-draft",
+  "effective": {
+    "from": "2020-01-01"
+  },
+  "governingDate": {
+    "kind": "actionBaseDate"
+  },
+  "scope": {
+    "offices": [
+      "US"
+    ],
+    "ipTypes": [
+      "PATENT"
+    ]
+  },
+  "match": {
+    "trigger": "US.PAT.GRANTED",
+    "tests": []
+  },
+  "hitPolicy": "Collect",
+  "slot": "US-PAT-GRANT-NOTICE",
+  "outcomes": [
+    {
+      "type": "Notify",
+      "gate": "Auto",
+      "template": "PAT-GRANT-INTERNAL",
+      "recipientRole": "RESPONSIBLE_ATTORNEY",
+      "channel": "inApp"
+    },
+    {
+      "type": "Email",
+      "gate": "Auto",
+      "template": "PAT-GRANT-CLIENT",
+      "recipientRole": "CLIENT_CONTACT",
+      "external": true
+    }
+  ],
+  "sources": [
+    {
+      "authorityCode": "35USC153",
+      "part": "trigger",
+      "locator": "35 U.S.C. 153"
+    }
+  ]
+}

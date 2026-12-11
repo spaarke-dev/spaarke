@@ -43,7 +43,6 @@ public class ContextResolverIntegrationTests
     private static readonly Guid AnalysisIdA = Guid.Parse("11111111-1111-1111-1111-111111111111");
     private static readonly Guid PlaybookIdContractReview = Guid.Parse("AAAA1111-AAAA-AAAA-AAAA-AAAAAAAAAAAA");
     private static readonly Guid PlaybookIdPatentClaims = Guid.Parse("BBBB2222-BBBB-BBBB-BBBB-BBBBBBBBBBBB");
-    private static readonly Guid ScopeIdDefault = Guid.Parse("CCCC3333-CCCC-CCCC-CCCC-CCCCCCCCCCCC");
     private static readonly Guid SourceFileId = Guid.Parse("DDDD4444-DDDD-DDDD-DDDD-DDDDDDDDDDDD");
 
     /// <summary>
@@ -126,7 +125,6 @@ public class ContextResolverIntegrationTests
             analysisIdPatent, PlaybookIdPatentClaims,
             "Patent Claims", PatentClaimsCapabilities);
 
-        SetupScopeQuery(); // Common scope query for both
 
         // Act — resolve context for each analysis (different playbooks)
         var contractResult = await _sut.ResolveAsync(
@@ -166,7 +164,6 @@ public class ContextResolverIntegrationTests
         SetupDataverseForPlaybook(
             AnalysisIdA, PlaybookIdContractReview,
             "Contract Review", ContractReviewCapabilities);
-        SetupScopeQuery();
 
         // Act — first call populates cache; second call should hit cache
         var firstResult = await _sut.ResolveAsync(
@@ -204,7 +201,6 @@ public class ContextResolverIntegrationTests
         SetupDataverseForPlaybook(
             AnalysisIdA, PlaybookIdContractReview,
             "Contract Review", ContractReviewCapabilities);
-        SetupScopeQuery();
 
         // Act — first call populates cache
         var firstResult = await _sut.ResolveAsync(
@@ -220,7 +216,6 @@ public class ContextResolverIntegrationTests
         SetupDataverseForPlaybook(
             AnalysisIdA, PlaybookIdPatentClaims,
             "Patent Claims", PatentClaimsCapabilities);
-        SetupScopeQuery();
 
         // Act — second call after invalidation should query Dataverse again
         var secondResult = await _sut.ResolveAsync(
@@ -253,7 +248,6 @@ public class ContextResolverIntegrationTests
         SetupDataverseForPlaybook(
             AnalysisIdA, PlaybookIdContractReview,
             "Contract Review", ContractReviewCapabilities);
-        SetupScopeQuery();
 
         // Act — resolve for tenant A and tenant B using the same analysis ID
         var resultA = await _sut.ResolveAsync(
@@ -328,7 +322,6 @@ public class ContextResolverIntegrationTests
         SetupDataverseForPlaybook(
             AnalysisIdA, PlaybookIdContractReview,
             "Contract Review", ContractReviewCapabilities);
-        SetupScopeQuery();
 
         var resolver = new AnalysisChatContextResolver(
             _entityServiceMock.Object,
@@ -384,7 +377,6 @@ public class ContextResolverIntegrationTests
 
         // Set up Dataverse mocks for first call
         SetupPlaybookQueryForEntityType("sprk_matter");
-        SetupScopeCapabilityQuery();
 
         // Act — first call builds the catalog
         var firstResult = await commandResolver.ResolveCommandsAsync(TenantA, hostContext);
@@ -407,17 +399,16 @@ public class ContextResolverIntegrationTests
     }
 
     // =========================================================================
-    // Full pipeline: context response includes commands, search guidance, scope metadata
+    // Full pipeline: context response is fully assembled (scope members stay null)
     // =========================================================================
 
     [Fact]
     public async Task FullPipeline_AssemblesCompleteResponse()
     {
-        // Arrange — full Dataverse setup with playbook, scopes, and entity context
+        // Arrange — full Dataverse setup with playbook and entity context
         SetupDataverseForPlaybook(
             AnalysisIdA, PlaybookIdContractReview,
             "Contract Review", ContractReviewCapabilities);
-        SetupScopeQuery(searchGuidance: "Focus on contractual obligations and liability clauses");
 
         var hostContext = new ChatHostContext("sprk_matter", Guid.NewGuid().ToString());
 
@@ -433,9 +424,8 @@ public class ContextResolverIntegrationTests
         result.InlineActions.Should().HaveCount(ContractReviewCapabilities.Length);
         result.AnalysisContext.Should().NotBeNull();
         result.AnalysisContext.AnalysisId.Should().Be(AnalysisIdA.ToString());
-        result.SearchGuidance.Should().Be("Focus on contractual obligations and liability clauses");
-        result.ScopeMetadata.Should().NotBeNull();
-        result.ScopeMetadata!.ScopeName.Should().Be("Default Scope");
+        result.SearchGuidance.Should().BeNull("no scope source exists; the member is retained for contract shape only");
+        result.ScopeMetadata.Should().BeNull("no scope source exists; the member is retained for contract shape only");
     }
 
     // =========================================================================
@@ -487,27 +477,6 @@ public class ContextResolverIntegrationTests
     }
 
     /// <summary>
-    /// Sets up the sprk_scope query for <see cref="AnalysisChatContextResolver.QueryActiveScopesAsync"/>.
-    /// </summary>
-    private void SetupScopeQuery(string? searchGuidance = null)
-    {
-        var scopeEntity = new Entity("sprk_scope", ScopeIdDefault);
-        scopeEntity["sprk_name"] = "Default Scope";
-        scopeEntity["sprk_description"] = "Default analysis scope";
-        scopeEntity["sprk_searchguidance"] = searchGuidance ?? "Search relevant documents";
-        scopeEntity["sprk_focusarea"] = "legal";
-        scopeEntity["sprk_capabilities"] = "100000000,100000001";
-
-        var scopeCollection = new EntityCollection(new List<Entity> { scopeEntity });
-
-        _entityServiceMock
-            .Setup(e => e.RetrieveMultipleAsync(
-                It.Is<QueryExpression>(q => q.EntityName == "sprk_scope"),
-                It.IsAny<CancellationToken>()))
-            .ReturnsAsync(scopeCollection);
-    }
-
-    /// <summary>
     /// Sets up playbook query for <see cref="DynamicCommandResolver.GetPlaybookCommandsAsync"/>.
     /// </summary>
     private void SetupPlaybookQueryForEntityType(string entityType)
@@ -524,29 +493,6 @@ public class ContextResolverIntegrationTests
             .Setup(e => e.RetrieveMultipleAsync(
                 It.Is<QueryExpression>(q =>
                     q.EntityName == "sprk_analysisplaybook"),
-                It.IsAny<CancellationToken>()))
-            .ReturnsAsync(collection);
-    }
-
-    /// <summary>
-    /// Sets up scope capability query for <see cref="DynamicCommandResolver.GetScopeCapabilityCommandsAsync"/>.
-    /// </summary>
-    private void SetupScopeCapabilityQuery()
-    {
-        var scopeEntity = new Entity("sprk_scope", ScopeIdDefault);
-        scopeEntity["sprk_name"] = "Default Scope";
-        scopeEntity["sprk_capabilities"] = new OptionSetValueCollection(
-            new List<OptionSetValue>
-            {
-                new(100000000), // search
-                new(100000004), // summarize
-            });
-
-        var collection = new EntityCollection(new List<Entity> { scopeEntity });
-
-        _entityServiceMock
-            .Setup(e => e.RetrieveMultipleAsync(
-                It.Is<QueryExpression>(q => q.EntityName == "sprk_scope"),
                 It.IsAny<CancellationToken>()))
             .ReturnsAsync(collection);
     }
@@ -577,13 +523,7 @@ public class ContextResolverIntegrationTests
                 PracticeArea: null,
                 SourceFileId: SourceFileId.ToString(),
                 SourceContainerId: "container-001"),
-            Commands: DynamicCommandResolver.SystemCommands.ToList(),
-            SearchGuidance: "Search relevant documents",
-            ScopeMetadata: new AnalysisScopeMetadata(
-                ScopeId: ScopeIdDefault.ToString(),
-                ScopeName: "Default Scope",
-                Description: "Default analysis scope",
-                FocusArea: "legal"));
+            Commands: DynamicCommandResolver.SystemCommands.ToList());
     }
 
     /// <summary>

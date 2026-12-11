@@ -1,0 +1,48 @@
+Rule US-PAT-ALLOWANCE version 1
+Title: US notice of allowance: issue fee block
+Release: 2027.Q1
+Assurance: draft - not counsel-verified (authored-draft: newly written)
+Sources: 1 authority cited
+  1. 35 U.S.C. 151 (35USC151), supports the offset of member issueFee
+
+Rule type: DeadlineFamily (a block of related Tasks created from one trigger)
+Domain: Docketing
+Applies to: offices US; IP types PATENT
+Effective: from 1 Jan 2020, with no end date
+This version is chosen by the base date of the triggering Action
+
+When this rule applies:
+  It applies when the Action US.PAT.ALLOWANCE.MAILED is recorded and all of these hold:
+    - derived.hasPendingContinuationInterest is true
+
+Hit policy: Priority in the slot US-PAT-ALLOWANCE: when several rules of the slot match, the one with the highest priority number wins (this rule: 20)
+
+Tasks created together as one block (3 members):
+  1. Member issueFee: Task type PAT.ISSUE_FEE.PAY, Mandatory, closure group ISSUE.
+    Created: together with the block, when the trigger fires; gate Auto (applied without a person)
+    Close mode: confirm (close with a confirmation)
+    This member is the statutory bar of its group.
+    How the date is worked out:
+      1. Start from the base date of the triggering Action
+      2. Add 3 months to the anchor date
+      3. Roll the date forward to the next open day of the USPTO calendar
+  2. Member continuationDecision: Task type PAT.CONTINUATION.DECIDE, Optional, closure group REVIEW.
+    Created: together with the block, when the trigger fires; gate Auto (applied without a person)
+    Close mode: decision (a guided decision, flow CONTINUATION_FILING)
+    How the date is worked out:
+      1. Start from the base date of the triggering Action
+      2. Add 2 months to the anchor date
+      3. Cap the date so far at the asset date asset.dates.grant (when it has no date, it is ignored)
+      4. Do not roll the date: it stays as computed
+  3. Member revivalReview: Task type PAT.REVIVAL.REVIEW, Recommended, closure group REVIEW.
+    Created: when member issueFee is missed; gate Auto (applied without a person)
+    Close mode: quick (one-click close)
+    How the date is worked out:
+      1. Start from the rolled due date of member issueFee
+      2. Add 2 months to the anchor date
+      3. Roll the date forward to the next open day of the USPTO calendar
+
+How the Tasks close:
+  - Group ISSUE: a later Action closes the group; automatic closes use the gate Auto (applied without a person)
+    The Action US.PAT.ISSUE_FEE.PAID closes all open members as Completed, with the Action's base date as the completion date.
+  - Group REVIEW: each member closes on its own; automatic closes use the gate Auto (applied without a person)

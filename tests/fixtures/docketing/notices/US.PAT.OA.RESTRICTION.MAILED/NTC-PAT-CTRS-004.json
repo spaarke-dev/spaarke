@@ -1,0 +1,82 @@
+{
+  "schemaVersion": "1.0",
+  "id": "NTC-PAT-CTRS-004",
+  "synthetic": true,
+  "channel": "pdfText",
+  "document": {
+    "fileName": "notice-pat-ctrs-004.pdf",
+    "text": "United States Patent and Trademark Offlce\nRequirement for Restriction/Election\nMail Date: 03/16/2026\nApplication No.: 16 / 752,426\nExaminer: Philippa Strand-Keogh    Art Unit: 2053\nApp1icant: Brindlecombe Instruments Ltd\nAttorney Docl<et No.: TSM-0666\n\nThe application contains claims directed to distinct inventions, namely Group I (claims 1-12) and Group II (claims 13-22). Election of a single group, with or without traverse, is required.\n\nThe period for reply is two (2) months from tl1e date shown above; later replies need paid extensions.\n\nPlease reply to: Commissioner for Patents, Office of Correspondence."
+  },
+  "label": {
+    "kind": "positive",
+    "actionTypeCode": "US.PAT.OA.RESTRICTION.MAILED",
+    "ipType": "PATENT",
+    "office": "US",
+    "recognition": {
+      "expected": "titlePhrase",
+      "signals": [
+        {
+          "kind": "titlePhrase",
+          "value": "Requirement for Restriction/Election",
+          "span": {
+            "part": "document",
+            "start": 42,
+            "end": 78,
+            "text": "Requirement for Restriction/Election"
+          }
+        }
+      ]
+    },
+    "baseDate": {
+      "kind": "mailDate",
+      "value": "2026-03-16",
+      "span": {
+        "part": "document",
+        "start": 90,
+        "end": 100,
+        "text": "03/16/2026"
+      }
+    },
+    "fields": [
+      {
+        "name": "responsePeriod",
+        "value": "P2M",
+        "span": {
+          "part": "document",
+          "start": 468,
+          "end": 482,
+          "text": "two (2) months"
+        }
+      },
+      {
+        "name": "restrictionGroups",
+        "value": [
+          "I:1-12",
+          "II:13-22"
+        ],
+        "span": {
+          "part": "document",
+          "start": 325,
+          "end": 374,
+          "text": "Group I (claims 1-12) and Group II (claims 13-22)"
+        }
+      }
+    ],
+    "assetMatch": {
+      "numberKind": "applicationNumber",
+      "normalised": "16752426",
+      "span": {
+        "part": "document",
+        "start": 118,
+        "end": 130,
+        "text": "16 / 752,426"
+      }
+    },
+    "variant": [
+      "pdf-ocr-noise",
+      "numeric-date",
+      "number-spaced-slash",
+      "title-only"
+    ]
+  }
+}

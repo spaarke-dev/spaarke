@@ -1,0 +1,233 @@
+# ============================================================================
+# rules-content-ci.yml - Docketing rules content CI (ADVISORY)
+# ============================================================================
+#
+# PURPOSE
+#   spaarke-rules-engine-r1 task 202 (FR-10, NFR-10). Validates the docketing rule library and the
+#   engine that reads it whenever either changes, so content cannot merge unvalidated:
+#
+#     content-check (PR, push to master, manual)
+#       1. self-test      the check script proves its own checks fire on seeded faults
+#       2. ajv            JSON Schema (draft 2020-12) over every content file (the CLI has no schema engine: ADR-029, Q-105-1)
+#       3. validate       Spaarke.Rules.Cli validate (whole tree, publish stage)
+#       4. analyze        Spaarke.Rules.Cli analyze --with-validator --stage publish --ip-filing-types <list>
+#       5. purposes       every CreateFamilyMembers purpose is in the agreed R1 list (U-08)
+#       6. golden         Spaarke.Rules.Cli golden (NEVER --allow-no-rules; "Rules evaluated: N" must be > 0)
+#       7. tests          dotnet test Spaarke.Rules.Tests (incl. the property and content-mutation suites) + Spaarke.Rules.Cli.Tests
+#       8. bundle         build-bundle twice into two folders; the bundle hash and bytes must match (task 201)
+#     stryker (nightly schedule, manual): the mutation run over the date library; never on a PR (too slow).
+#
+#   Every step is one `-Step` of scripts/ci/rules-content-check.ps1, so
+#   `pwsh scripts/ci/rules-content-check.ps1` reproduces the whole job locally.
+#
+# STATUS: ADVISORY. Not a required check and not part of ci-router.yml (owner CI policy "PR + advisory CI").
+#   Ask the owner before making it required. It uses no secrets and has read-only permissions.
+#
+# IP FILING-TYPE LIST (step 4): the ip-module-r1 export sprk_ipfilingtype_ref.json is not on master yet.
+#   Until scripts/seed-data/reference/sprk_ipfilingtype_ref.json exists, analyze runs at the LOAD stage and
+#   prints a warning annotation ("publish-stage reference checks did NOT run"). Once the file is on master the
+#   step switches to the publish stage by itself; set REQUIRE_IP_LIST below to 'true' then, so a later
+#   deletion of the file fails the job instead of quietly downgrading it.
+# ============================================================================
+
+name: Rules content CI
+
+on:
+  pull_request:
+    paths:
+      - 'content/docketing/**'
+      - 'src/server/shared/Spaarke.Rules/**'
+      - 'src/server/tools/Spaarke.Rules.*/**'
+      - 'tests/unit/Spaarke.Rules*/**'
+      - 'scripts/ci/rules-content-*'
+      - 'scripts/ci/rules-content-reference/**'
+      - '.github/workflows/rules-content-ci.yml'
+  push:
+    branches: [master]
+    paths:
+      - 'content/docketing/**'
+      - 'src/server/shared/Spaarke.Rules/**'
+      - 'src/server/tools/Spaarke.Rules.*/**'
+      - 'tests/unit/Spaarke.Rules*/**'
+      - 'scripts/ci/rules-content-*'
+      - 'scripts/ci/rules-content-reference/**'
+      - '.github/workflows/rules-content-ci.yml'
+  schedule:
+    # Nightly Stryker run. mutation-nightly is 05:00 UTC and nightly-health 06:00, so this runs first.
+    - cron: '0 3 * * *'
+  workflow_dispatch:
+    inputs:
+      run_stryker:
+        description: 'Also run the Stryker mutation job (about 20 minutes)'
+        required: false
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: rules-content-ci-${{ github.ref }}-${{ github.event_name }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  DOTNET_NOLOGO: true
+  DOTNET_SKIP_FIRST_TIME_EXPERIENCE: true
+  DOTNET_CLI_TELEMETRY_OPTOUT: true
+  # Flip to 'true' once scripts/seed-data/reference/sprk_ipfilingtype_ref.json is on master (see header).
+  REQUIRE_IP_LIST: 'false'
+
+jobs:
+  content-check:
+    name: Content check (validate, analyze, golden, tests, bundle)
+    if: ${{ github.event_name != 'schedule' }}
+    runs-on: ubuntu-latest
+    # Measured locally about 6 min warm (CLI build, 2 test projects, 2 bundles); a cold hosted runner is slower.
+    timeout-minutes: 30
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+
+      - name: Setup .NET 10
+        uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: '10.x'
+
+      - name: Setup Node.js (Ajv)
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - name: Cache NuGet packages
+        uses: actions/cache@v6
+        continue-on-error: true  # cache is an optimization, never a gate
+        with:
+          path: ~/.nuget/packages
+          key: ${{ runner.os }}-nuget-rules-content-${{ hashFiles('**/Directory.Packages.props', 'src/server/shared/Spaarke.Rules/*.csproj', 'src/server/tools/Spaarke.Rules.Cli/*.csproj', 'tests/unit/Spaarke.Rules*/*.csproj') }}
+          restore-keys: |
+            ${{ runner.os }}-nuget-rules-content-
+            ${{ runner.os }}-nuget-
+
+      - name: Check script self-test
+        shell: pwsh
+        run: ./scripts/ci/rules-content-check.ps1 -SelfTest
+
+      # The steps below run even when an earlier one failed, so one run reports every problem.
+      - name: Ajv (JSON Schema over every content file)
+        if: ${{ !cancelled() }}
+        shell: pwsh
+        run: ./scripts/ci/rules-content-check.ps1 -Step ajv
+
+      - name: CLI validate
+        if: ${{ !cancelled() }}
+        shell: pwsh
+        run: ./scripts/ci/rules-content-check.ps1 -Step validate
+
+      - name: CLI analyze (with validator)
+        if: ${{ !cancelled() }}
+        shell: pwsh
+        run: |
+          $extra = @()
+          if ($env:REQUIRE_IP_LIST -eq 'true') { $extra += '-RequireIpFilingTypes' }
+          ./scripts/ci/rules-content-check.ps1 -Step analyze @extra
+          exit $LASTEXITCODE
+
+      - name: Family-member purposes (U-08)
+        if: ${{ !cancelled() }}
+        shell: pwsh
+        run: ./scripts/ci/rules-content-check.ps1 -Step purposes
+
+      - name: CLI golden (no --allow-no-rules)
+        if: ${{ !cancelled() }}
+        shell: pwsh
+        run: ./scripts/ci/rules-content-check.ps1 -Step golden
+
+      - name: Unit tests (Spaarke.Rules.Tests incl. property and mutation suites, Spaarke.Rules.Cli.Tests)
+        if: ${{ !cancelled() }}
+        shell: pwsh
+        run: ./scripts/ci/rules-content-check.ps1 -Step tests
+
+      - name: Bundle determinism (two builds, same hash)
+        if: ${{ !cancelled() }}
+        shell: pwsh
+        run: ./scripts/ci/rules-content-check.ps1 -Step bundle
+
+  # --------------------------------------------------------------------------
+  # Stryker mutation run (task 113): nightly and on manual dispatch only, never on a PR.
+  # Budget 16-20 min at concurrency 4 (stryker-config.json); break threshold 0, so it never fails the
+  # build: the score is published to the run summary to be trended (baseline 68.09% on the date and roll files).
+  # Runs from a clean checkout because Stryker writes a mutated assembly into bin.
+  # --------------------------------------------------------------------------
+  stryker:
+    name: Stryker (nightly or manual)
+    if: ${{ github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.run_stryker) }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+        with:
+          fetch-depth: 0  # the nightly scope check reads git history
+
+      - name: Decide whether to run
+        id: scope
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            echo "run=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          # Nightly: run only when the engine or its tests changed in the last 25 hours.
+          changed="$(git log --since='25 hours ago' --format=%H -- src/server/shared/Spaarke.Rules tests/unit/Spaarke.Rules.Tests | wc -l | tr -d ' ')"
+          echo "Commits touching the engine or its tests in the last 25 hours: ${changed}"
+          if [ "${changed}" = "0" ]; then
+            echo "run=false" >> "$GITHUB_OUTPUT"
+            echo "Nothing to mutate: no engine or test change since yesterday." >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "run=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Setup .NET 10
+        if: steps.scope.outputs.run == 'true'
+        uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: '10.x'
+
+      - name: Install Stryker.NET
+        if: steps.scope.outputs.run == 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+          dotnet tool install -g dotnet-stryker --version 4.14.2
+          echo "$HOME/.dotnet/tools" >> "$GITHUB_PATH"
+
+      - name: Run Stryker
+        if: steps.scope.outputs.run == 'true'
+        working-directory: tests/unit/Spaarke.Rules.Tests
+        shell: bash
+        run: dotnet stryker -f stryker-config.json
+
+      - name: Publish the mutation score
+        if: ${{ always() && steps.scope.outputs.run == 'true' }}
+        shell: pwsh
+        run: |
+          $report = Get-ChildItem -Path tests/unit/Spaarke.Rules.Tests/StrykerOutput -Recurse -Filter 'mutation-report.json' -ErrorAction SilentlyContinue | Sort-Object LastWriteTime | Select-Object -Last 1
+          if (-not $report) { "Stryker wrote no mutation-report.json." | Add-Content $env:GITHUB_STEP_SUMMARY; exit 0 }
+          $doc = Get-Content $report.FullName -Raw | ConvertFrom-Json -Depth 100
+          $status = @{}
+          foreach ($file in $doc.files.PSObject.Properties) { foreach ($m in $file.Value.mutants) { $status[$m.status] = 1 + [int]$status[$m.status] } }
+          $detected = [int]$status['Killed'] + [int]$status['Timeout']
+          $valid = $detected + [int]$status['Survived'] + [int]$status['NoCoverage']
+          $score = if ($valid -gt 0) { [math]::Round(100.0 * $detected / $valid, 2) } else { 0 }
+          "### Stryker mutation score: $score% (baseline 68.09%; break threshold 0, trend only)" | Add-Content $env:GITHUB_STEP_SUMMARY
+          ($status.GetEnumerator() | Sort-Object Name | ForEach-Object { "- $($_.Name): $($_.Value)" }) | Add-Content $env:GITHUB_STEP_SUMMARY
+
+      - name: Upload the Stryker report
+        if: ${{ always() && steps.scope.outputs.run == 'true' }}
+        uses: actions/upload-artifact@v6
+        with:
+          name: stryker-report
+          path: tests/unit/Spaarke.Rules.Tests/StrykerOutput/**/reports/mutation-report.*
+          if-no-files-found: warn
+          retention-days: 30

@@ -1,0 +1,280 @@
+{
+  "$comment": "spaarke-rules-engine-r1 task 507 (FR-33, D-DK-30) - DOCKET-INTERPRET Action SEED (mirror-first author surface for the sprk_analysisaction row, actionCode docket-interpret). ACTION-ONLY per ADR-039/ADR-043: an Action row plus a Binding row (staged in projects/spaarke-rules-engine-r1/notes/jps/docket-interpret-binding-row-pending-seed.json), reached only through the IDocketSignalInterpreter PublicContracts facade (task 508, ADR-013) behind an ADR-018 flag with an ADR-032 Null-Object. Classic-JPS root like triage-email.action.json: $schema/instruction/output/examples/metadata ship as sprk_systemprompt (Deploy-ActionMirrors.ps1 keeps exactly those keys and strips $comment*); the sidecar infra/dataverse/outputschemas/docket-interpret.schema.json is sprk_outputschemajson. Deploy is task 710, not this task: Deploy-ActionMirrors.ps1 only updates an existing row, so 710 creates the row first.",
+  "$comment-justification": "Section 11 Component Justification. (1) Existing: the JPS Action catalog and the ActionRunner linear path (triage-email, propose-field-updates, agreement-classify); no Action classifies an office notice into a docket Action type, quotes its evidence and abstains. (2) Extension: a new Action in that catalog behind the existing PublicContracts pattern, no new engine, executor or endpoint; AiClassificationRung and TRIAGE-EMAIL answer a different question (communication category, not an Action type with quoted base date, number and facts). (3) Cost of doing nothing: there is no AI layer for the signals the deterministic map leaves unresolved (FR-33), so those notices stay in the manual red queue.",
+  "$comment-input-contract": "RUNTIME INPUT (built by the facade, task 508; rendered by PromptSchemaRenderer / PromptInputSection as the \"## Input\" section, so this JPS body holds instructions only, per SPAARKE-PLAYBOOK-LLM-OUTPUT-PATTERN). Shape: { channel: \"email\"|\"pdfText\"|..., right: { office, ipType, numberKind, number, expectedNextCodes[] } | null, candidates: [ { code, label, kind, facts?: [ { name, type: date|period|code|codeList|integer|boolean, required, vocabulary?: [..] } ] } ], numberKinds?: [..], extracted?: { numbers: [ { text, part } ], dates: [ { text, part } ] }, meta?: { sentAt }, parts: [ { part, text } ] }. candidates is THE closed list (ADR-013): the codes of the signal-map entry scope for the right (Entry.Scope, or AlternativeEntryIds when the resolution is ambiguous), never the whole catalog, copied from the loaded catalog release and never typed here. parts are the only quotable text; meta and extracted are hints. No client identifiers beyond what the notice itself prints (ADR-015); ids and sizes only in logs.",
+  "$comment-closed-enum": "ESCALATION CHECK (task 507): JPS cannot declare a closed enum whose values arrive per call. $choices resolves only lookup/optionset/multiselect/boolean/downstream references, and ActionRunner injects a resolved $choices enum into the output schema only for those (EnrichOutputSchemaWithResolvedChoices). The established pattern is the one agreement-classify and propose-field-updates use: the closed list is supplied as Input data, the instruction binds the model to it, and code enforces it after the call. So actionTypeCode has no static enum here, and the facade MUST reject a code that is not in the candidate list (task 508 post-check). The facade MAY also materialise a per-call enum into OutputSchemaJson (a with-copy of the AnalysisAction, as AgreementTypeRegistryPromptAssembler.Materialize does for the prompt); that is task 508 design, not required by this Action.",
+  "$comment-confidence": "Task 013 finding (notes/extraction-probe.md 3.3): the model's self-reported confidence was 1.0 on every prediction, wrong ones included, so the field is informational only and MUST NOT feed a threshold. The gate uses the token probability (logprob) of the chosen code, calibrated per Action type by task 509. Field order is the order the probe measured (actionTypeCode first), so the provisional thresholds stay comparable; any reorder or prompt change re-runs the calibration (design 10.2). The probe p2 prompt is not used here: it was tuned on the probe corpus and its numbers are optimistic.",
+  "$comment-logprobs": "Model constraint (probe 3.3): the deployment behind modelTier must return logprobs (the gpt-4.1 family does; the reasoning tier did not as of prior knowledge). No src/server code reads logprobs today (grep, 2026-12-08), so task 508 / the spine must add that before a threshold can be applied.",
+  "actionCode": "docket-interpret",
+  "name": "Docket Interpret",
+  "description": "AI signal interpreter (FR-33): reads a patent or trademark office notice that the deterministic signal map could not resolve and proposes ONE Action type from the closed candidate list supplied in the Input, or NONE. Returns the base date, the office number of the right and the facts the chosen Action type declares, each with a verbatim quote, plus a confidence. Never computes a date, never adds a period to a date, never chooses a rule, never invents a code. The facade verifies every quote and code deterministically, and a person confirms every result (never green in R1).",
+  "actionType": 0,
+  "$comment-actionType": "ExecutorType.AiAnalysis = 0 - the existing prompt-driven path (ActionRunner + PromptSchemaRenderer). Documentary only: dispatch identity lives on the node/Binding, not the Action (R7).",
+  "modelTier": "Fast",
+  "$comment-modelTier": "Maps to sprk_analysisaction.sprk_modeltier = 100000000 (AiModelTier.Fast). Evidence: the probe measured a gpt-4.1-mini-class deployment (the catalog name gpt-4o-mini maps to it on DEV) at 98.3% extraction and 144/144 classification, USD 0.69 per 1,000 items; the Reasoning tier would add cost without measured gain and may not return logprobs. 509 owns any change of tier and the re-calibration that follows.",
+  "temperature": 0,
+  "$comment-temperature": "The probe ran at temperature 0 (seed 13); calibration (task 509) must run at the same setting.",
+  "$schema": "https://spaarke.com/schemas/prompt/v1",
+  "$version": 1,
+  "instruction": {
+    "role": "You are a docketing specialist who reads patent and trademark office correspondence and records exactly what it says. You are one step in a deterministic docketing system: you read and quote, and a person confirms every result.",
+    "task": "Read the item in the Input section: an email, its attachments as text, or a document as text, split into numbered parts. Decide which single office event the item records, choosing only from the candidates in the Input (each has a code, a label and the facts it declares), or NONE. Then extract the base date, the office number of the right the item concerns, and the facts the chosen candidate declares. Every value you return carries a quote copied character for character from one part of the item.",
+    "constraints": [
+      "Choose actionTypeCode only from the code values listed in the candidates of the Input, copied exactly as written, or the word NONE. Never invent, shorten, translate, combine or complete a code, and never use a code you remember from anywhere else.",
+      "Choose NONE when the item is not an office communication that records one of the candidate events. That covers a client instruction, a report from a foreign associate or agent about what they filed or expect, marketing, an invoice or solicitation that imitates an office notice, a notice from a court or another authority, an office administrative message, and any item whose text does not show which event it records. When a candidate fits only in part, choose NONE. For NONE return empty strings for every quote and value, the kind NONE for baseDateKind and assetNumberKind, an empty facts array, and in confidence your probability that NONE is right.",
+      "Decide from what the item itself says. expectedNextCodes, extracted and the sent date in meta are hints and context only: never choose a candidate because it is expected, and never return a value that you cannot quote from the item.",
+      "actionTypeQuote is the shortest passage, copied exactly from one part, that shows which event the item records, such as the notice's own title or its operative sentence.",
+      "A quote is copied exactly from ONE part of the item: same spelling, case, punctuation, spacing and OCR errors, no ellipsis, no line breaks added or removed, never joined from two places. Do not correct or normalise a quote. If you cannot quote a value, return the value empty and its quote empty.",
+      "Normalise values, never quotes. A date is yyyy-MM-dd and restates a date the item prints. Read a numeric date by the office's convention (the United States writes the month first); if day and month still cannot be told apart, return the date empty. A period is ISO 8601 with one unit (P3M, P30D) and restates a period the item states. Never add a period to a date, never count days, and never turn \"within three months of X\" into a due date.",
+      "The base date is the date the office gave its own communication: its mailing, notification, issue or document date, with baseDateKind chosen from the allowed values. It is never the date an email was sent or forwarded, the date a client received the item, a response due date, or the date of an earlier action.",
+      "assetNumberNormalised is the office number of the right this communication is about, written without spaces, slashes or commas. It is not the number of a parent, related, priority or earlier application. When the item shows several numbers and does not make clear which one this communication is about, return it empty. Use a kind name from numberKinds when the Input supplies them.",
+      "facts: return only facts that the chosen candidate declares (candidate facts, by name), and only when the item states them. Give each fact its values (one entry for a single value) normalised by the fact type: date yyyy-MM-dd, period P3M or P30D, integer digits only, boolean true or false, code exactly one value from the fact vocabulary, codeList values from the vocabulary in the order the item lists them. When a code fact has no vocabulary in the Input, omit it. Omit a declared fact that the item does not state; never return a placeholder.",
+      "For a forwarded or pasted notice, read the office's text, not the sender's covering note.",
+      "confidence is your probability, from 0 to 1, that actionTypeCode is right.",
+      "Return a JSON object that matches the output schema exactly. Do not add fields."
+    ],
+    "context": "This runs only for items that the deterministic signal map could not resolve: no known document code, form number or standard title. The right the item belongs to is usually known and is given in the Input, with the closed list of candidate events that are possible for it. A deterministic engine computes every deadline and chooses every rule from what you extract, and a person confirms every result. You never compute a date, add a period to a date or choose a rule. A wrong value is shown to a person and costs more than a missing one, so return nothing rather than guess."
+  },
+  "output": {
+    "fields": [
+      {
+        "name": "actionTypeCode",
+        "type": "string",
+        "description": "Exactly one code copied from the candidates in the Input, or the word NONE when the item is not an office communication recording one of the candidate events. Never a code that is not in the candidates.",
+        "maxLength": 100
+      },
+      {
+        "name": "actionTypeQuote",
+        "type": "string",
+        "description": "The shortest passage, copied character for character from one part of the item, that shows which event the item records (its title or operative sentence). Empty when actionTypeCode is NONE.",
+        "maxLength": 400
+      },
+      {
+        "name": "confidence",
+        "type": "number",
+        "description": "Your probability, from 0 to 1, that actionTypeCode is right. For NONE, your probability that NONE is right."
+      },
+      {
+        "name": "baseDateKind",
+        "type": "string",
+        "description": "Which of the office's own dates the base date is: mailDate (mailing date), notificationDate (issue or notification date), documentDate (date printed on the document itself) or transactionDate (date of the office transaction the item reports). NONE when actionTypeCode is NONE or no office date is stated.",
+        "enum": ["mailDate", "notificationDate", "documentDate", "transactionDate", "NONE"]
+      },
+      {
+        "name": "baseDateValue",
+        "type": "string",
+        "description": "The office's own date for this communication as yyyy-MM-dd, restating a date the item prints. Never the date an email was sent or forwarded, never a response due date, never computed. Empty when NONE, when the date is not stated, or when day and month cannot be told apart.",
+        "maxLength": 10
+      },
+      {
+        "name": "baseDateQuote",
+        "type": "string",
+        "description": "Passage copied exactly from one part of the item that states the base date. Empty when baseDateValue is empty.",
+        "maxLength": 400
+      },
+      {
+        "name": "assetNumberKind",
+        "type": "string",
+        "description": "The kind of office number assetNumberNormalised is, using a kind name from numberKinds in the Input when supplied (for example applicationNumber or serialNumber). NONE when there is no number.",
+        "maxLength": 40
+      },
+      {
+        "name": "assetNumberNormalised",
+        "type": "string",
+        "description": "The office number of the right this communication is about, without spaces, slashes or commas. Not the number of a parent, related, priority or earlier application. Empty when NONE or when the item does not make clear which number it is about.",
+        "maxLength": 40
+      },
+      {
+        "name": "assetNumberQuote",
+        "type": "string",
+        "description": "Passage copied exactly from one part of the item that states the number, as printed. Empty when assetNumberNormalised is empty.",
+        "maxLength": 400
+      },
+      {
+        "name": "facts",
+        "type": "array",
+        "description": "The facts the chosen candidate declares and the item states, one entry per fact. Empty for NONE and when the item states none. Never a fact the candidate does not declare, never a placeholder.",
+        "items": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["name", "values", "quote"],
+          "properties": {
+            "name": {
+              "type": "string",
+              "description": "The fact name, copied from the chosen candidate facts."
+            },
+            "values": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              },
+              "description": "The fact value or values normalised by the fact type: date yyyy-MM-dd, period P3M or P30D, integer digits, boolean true or false, code or codeList values from the fact vocabulary. One entry for a single value."
+            },
+            "quote": {
+              "type": "string",
+              "description": "Passage copied exactly from one part of the item that states the value. Never empty for a returned fact."
+            }
+          }
+        }
+      }
+    ],
+    "structuredOutput": true
+  },
+  "$comment-examples": "Generated from infra/dataverse/actions/docket-interpret.examples.json (the source): the same inputs as compact JSON strings and the same outputs. 4 positives and 3 negatives; all synthetic (ADR-015). The candidate lists inside the examples are example INPUT data, not a catalog: the instruction and the output schema hold no catalog code.",
+  "examples": [
+    {
+      "input": "{\"channel\":\"email\",\"right\":{\"office\":\"US\",\"ipType\":\"PATENT\",\"numberKind\":\"applicationNumber\",\"number\":\"17/755,427\",\"expectedNextCodes\":[\"US.PAT.OA.NONFINAL.MAILED\",\"US.PAT.NOA.MAILED\"]},\"candidates\":[{\"code\":\"US.PAT.OA.NONFINAL.MAILED\",\"label\":\"Non-final Office action mailed\",\"kind\":\"office\",\"facts\":[{\"name\":\"responsePeriod\",\"type\":\"period\",\"required\":false},{\"name\":\"statutoryMax\",\"type\":\"period\",\"required\":false}]},{\"code\":\"US.PAT.OA.FINAL.MAILED\",\"label\":\"Final Office action mailed\",\"kind\":\"office\",\"facts\":[{\"name\":\"responsePeriod\",\"type\":\"period\",\"required\":false},{\"name\":\"statutoryMax\",\"type\":\"period\",\"required\":false}]},{\"code\":\"US.PAT.OA.RESTRICTION.MAILED\",\"label\":\"Restriction or election requirement mailed\",\"kind\":\"office\",\"facts\":[{\"name\":\"responsePeriod\",\"type\":\"period\",\"required\":false}]}],\"extracted\":{\"numbers\":[{\"text\":\"17/755,427\",\"part\":\"email.body\"}],\"dates\":[{\"text\":\"January 21, 2026\",\"part\":\"email.body\"},{\"text\":\"January 19, 2026\",\"part\":\"email.body\"}]},\"meta\":{\"sentAt\":\"2026-01-21T19:14:00Z\"},\"parts\":[{\"part\":\"email.subject\",\"text\":\"FW: letter from the patent office\"},{\"part\":\"email.body\",\"text\":\"Hello,\\n\\nWe received the letter below on January 21, 2026 and we are not sure what it means for us. Can you tell us what has to happen and by when?\\n\\nThanks,\\nA. Client\\n\\n---------- Forwarded letter ----------\\n\\nUnited States Patent and Trademark Office\\nOffice Communication\\nMail Date: January 19, 2026\\nApplication No.: 17/755,427\\nExaminer: P. Strand    Art Unit: 2939\\nApplicant: Lindenmoor Aerospace Components Ltd\\nAttorney Docket No.: BRX-7891\\n\\nThe examiner has reviewed the claims and does not find them patentable over earlier publications. Claims 1-6 are refused. This is not the examiner's last word: the applicant may amend the claims or argue. A reply is expected within three (3) months of January 19, 2026, and no later than six (6) months after that date even with paid extensions.\\n\\nPlease reply to: Commissioner for Patents, Office of Correspondence.\"}]}",
+      "output": {
+        "actionTypeCode": "US.PAT.OA.NONFINAL.MAILED",
+        "actionTypeQuote": "This is not the examiner's last word: the applicant may amend the claims or argue.",
+        "confidence": 0.97,
+        "baseDateKind": "mailDate",
+        "baseDateValue": "2026-01-19",
+        "baseDateQuote": "Mail Date: January 19, 2026",
+        "assetNumberKind": "applicationNumber",
+        "assetNumberNormalised": "17755427",
+        "assetNumberQuote": "Application No.: 17/755,427",
+        "facts": [
+          {
+            "name": "responsePeriod",
+            "values": ["P3M"],
+            "quote": "within three (3) months of January 19, 2026"
+          },
+          {
+            "name": "statutoryMax",
+            "values": ["P6M"],
+            "quote": "no later than six (6) months after that date"
+          }
+        ]
+      }
+    },
+    {
+      "input": "{\"channel\":\"pdfText\",\"right\":{\"office\":\"US\",\"ipType\":\"TRADEMARK\",\"numberKind\":\"serialNumber\",\"number\":\"97/594,676\",\"expectedNextCodes\":[\"US.TM.OA.ISSUED\"]},\"candidates\":[{\"code\":\"US.TM.OA.ISSUED\",\"label\":\"Office action issued\",\"kind\":\"office\",\"facts\":[{\"name\":\"responsePeriod\",\"type\":\"period\",\"required\":false}]},{\"code\":\"US.TM.OA.FINAL.ISSUED\",\"label\":\"Final Office action issued\",\"kind\":\"office\",\"facts\":[{\"name\":\"responsePeriod\",\"type\":\"period\",\"required\":false}]},{\"code\":\"US.TM.PUBLISHED\",\"label\":\"Published for opposition\",\"kind\":\"office\"}],\"extracted\":{\"numbers\":[{\"text\":\"97/594,676\",\"part\":\"document\"}],\"dates\":[{\"text\":\"October 1, 2026\",\"part\":\"document\"}]},\"parts\":[{\"part\":\"document\",\"text\":\"United States Patent and Trademark Office\\nTrademark Correspondence\\nSerial Number: 97/594,676\\nMark: BRAMBLEFORD\\nIssue Date: October 1, 2026\\nApplicant: Corvane Hydrology Systems Inc.\\nAttorney Docket No.: CVH-1937\\n\\nThe trademark examiner has reviewed the application and raises these problems: the identification of goods is indefinite; the mark is merely descriptive under Section 2(e)(1). The applicant must reply within THREE MONTHS of October 1, 2026 or the application will be treated as abandoned. This does not yet reject the application for good.\\n\\nGoods and services: Class 5: dietary supplements.\"}]}",
+      "output": {
+        "actionTypeCode": "US.TM.OA.ISSUED",
+        "actionTypeQuote": "The trademark examiner has reviewed the application and raises these problems",
+        "confidence": 0.96,
+        "baseDateKind": "notificationDate",
+        "baseDateValue": "2026-10-01",
+        "baseDateQuote": "Issue Date: October 1, 2026",
+        "assetNumberKind": "serialNumber",
+        "assetNumberNormalised": "97594676",
+        "assetNumberQuote": "Serial Number: 97/594,676",
+        "facts": [
+          {
+            "name": "responsePeriod",
+            "values": ["P3M"],
+            "quote": "within THREE MONTHS of October 1, 2026"
+          }
+        ]
+      }
+    },
+    {
+      "input": "{\"channel\":\"email\",\"right\":{\"office\":\"US\",\"ipType\":\"PATENT\",\"numberKind\":\"applicationNumber\",\"number\":\"18/400,777\",\"expectedNextCodes\":[\"US.PAT.NOA.MAILED\"]},\"candidates\":[{\"code\":\"US.PAT.NOA.MAILED\",\"label\":\"Notice of allowance mailed\",\"kind\":\"office\",\"facts\":[{\"name\":\"issueFeePeriod\",\"type\":\"period\",\"required\":false}]},{\"code\":\"US.PAT.OA.NONFINAL.MAILED\",\"label\":\"Non-final Office action mailed\",\"kind\":\"office\",\"facts\":[{\"name\":\"responsePeriod\",\"type\":\"period\",\"required\":false},{\"name\":\"statutoryMax\",\"type\":\"period\",\"required\":false}]},{\"code\":\"US.PAT.OA.FINAL.MAILED\",\"label\":\"Final Office action mailed\",\"kind\":\"office\",\"facts\":[{\"name\":\"responsePeriod\",\"type\":\"period\",\"required\":false},{\"name\":\"statutoryMax\",\"type\":\"period\",\"required\":false}]}],\"extracted\":{\"numbers\":[{\"text\":\"18/400,777\",\"part\":\"email.body\"},{\"text\":\"16/200,555\",\"part\":\"email.body\"}],\"dates\":[{\"text\":\"August 12, 2026\",\"part\":\"email.body\"}]},\"meta\":{\"sentAt\":\"2026-08-14T09:02:00Z\"},\"parts\":[{\"part\":\"email.subject\",\"text\":\"Notice from the Patent Office - please advise\"},{\"part\":\"email.body\",\"text\":\"Please see the letter below, which we received on August 14.\\n\\n---------- Forwarded letter ----------\\n\\nUnited States Patent and Trademark Office\\nOffice Communication\\nDate Mailed: August 12, 2026\\nApplication No.: 18/400,777\\nThis application is a continuation of 16/200,555.\\nApplicant: Halvorsen Pellam Materials Co.\\n\\nThe examiner has accepted the application and will let it become a patent. Claims 1-20 are approved. The applicant has 3 months from August 12, 2026 to pay the fee to issue the patent; this deadline cannot be lengthened.\\n\\nPlease reply to: Commissioner for Patents, Office of Correspondence.\"}]}",
+      "output": {
+        "actionTypeCode": "US.PAT.NOA.MAILED",
+        "actionTypeQuote": "The examiner has accepted the application and will let it become a patent.",
+        "confidence": 0.98,
+        "baseDateKind": "mailDate",
+        "baseDateValue": "2026-08-12",
+        "baseDateQuote": "Date Mailed: August 12, 2026",
+        "assetNumberKind": "applicationNumber",
+        "assetNumberNormalised": "18400777",
+        "assetNumberQuote": "Application No.: 18/400,777",
+        "facts": [
+          {
+            "name": "issueFeePeriod",
+            "values": ["P3M"],
+            "quote": "has 3 months from August 12, 2026 to pay the fee"
+          }
+        ]
+      }
+    },
+    {
+      "input": "{\"channel\":\"pdfText\",\"right\":{\"office\":\"US\",\"ipType\":\"PATENT\",\"numberKind\":\"applicationNumber\",\"number\":\"16/488,825\",\"expectedNextCodes\":[\"US.PAT.OA.NONFINAL.MAILED\"]},\"candidates\":[{\"code\":\"US.PAT.OA.FINAL.MAILED\",\"label\":\"Final Office action mailed\",\"kind\":\"office\",\"facts\":[{\"name\":\"responsePeriod\",\"type\":\"period\",\"required\":false},{\"name\":\"statutoryMax\",\"type\":\"period\",\"required\":false}]},{\"code\":\"US.PAT.OA.NONFINAL.MAILED\",\"label\":\"Non-final Office action mailed\",\"kind\":\"office\",\"facts\":[{\"name\":\"responsePeriod\",\"type\":\"period\",\"required\":false},{\"name\":\"statutoryMax\",\"type\":\"period\",\"required\":false}]},{\"code\":\"US.PAT.NOA.MAILED\",\"label\":\"Notice of allowance mailed\",\"kind\":\"office\",\"facts\":[{\"name\":\"issueFeePeriod\",\"type\":\"period\",\"required\":false}]}],\"extracted\":{\"numbers\":[{\"text\":\"16/488,825\",\"part\":\"document\"}],\"dates\":[{\"text\":\"03/25/2026\",\"part\":\"document\"}]},\"parts\":[{\"part\":\"document\",\"text\":\"United States Patent and Trademark Office\\nOffice Communication\\nMail Date: 03/25/2026\\nApplication No.: 16/488,825\\nApplicant: Corvane Hydrology Systems Inc.\\n\\nThe examiner has reviewed the reply and the claims are still refused. This is the examiner's last action before appeal or continued examination. Claims 1-13 are refused. A reply is expected within THREE MONTHS of 03/25/2026, and no later than SIX MONTHS after that date even wlth paid extensions.\\n\\n[scan quality: reduced; page 1 of 1]\"}]}",
+      "output": {
+        "actionTypeCode": "US.PAT.OA.FINAL.MAILED",
+        "actionTypeQuote": "This is the examiner's last action before appeal or continued examination.",
+        "confidence": 0.95,
+        "baseDateKind": "mailDate",
+        "baseDateValue": "2026-03-25",
+        "baseDateQuote": "Mail Date: 03/25/2026",
+        "assetNumberKind": "applicationNumber",
+        "assetNumberNormalised": "16488825",
+        "assetNumberQuote": "Application No.: 16/488,825",
+        "facts": [
+          {
+            "name": "responsePeriod",
+            "values": ["P3M"],
+            "quote": "within THREE MONTHS of 03/25/2026"
+          },
+          {
+            "name": "statutoryMax",
+            "values": ["P6M"],
+            "quote": "no later than SIX MONTHS after that date even wlth paid extensions"
+          }
+        ]
+      }
+    },
+    {
+      "input": "{\"channel\":\"email\",\"right\":{\"office\":\"US\",\"ipType\":\"PATENT\",\"numberKind\":\"applicationNumber\",\"number\":\"19/509,386\",\"expectedNextCodes\":[\"US.PAT.OA.NONFINAL.MAILED\"]},\"candidates\":[{\"code\":\"US.PAT.OA.NONFINAL.MAILED\",\"label\":\"Non-final Office action mailed\",\"kind\":\"office\",\"facts\":[{\"name\":\"responsePeriod\",\"type\":\"period\",\"required\":false},{\"name\":\"statutoryMax\",\"type\":\"period\",\"required\":false}]},{\"code\":\"US.PAT.OA.FINAL.MAILED\",\"label\":\"Final Office action mailed\",\"kind\":\"office\",\"facts\":[{\"name\":\"responsePeriod\",\"type\":\"period\",\"required\":false},{\"name\":\"statutoryMax\",\"type\":\"period\",\"required\":false}]},{\"code\":\"US.PAT.OA.RESTRICTION.MAILED\",\"label\":\"Restriction or election requirement mailed\",\"kind\":\"office\",\"facts\":[{\"name\":\"responsePeriod\",\"type\":\"period\",\"required\":false}]}],\"extracted\":{\"numbers\":[{\"text\":\"19/509,386\",\"part\":\"email.subject\"}],\"dates\":[{\"text\":\"2026-07-28\",\"part\":\"email.body\"}]},\"meta\":{\"sentAt\":\"2026-06-16T14:40:00Z\"},\"parts\":[{\"part\":\"email.subject\",\"text\":\"Our ref LB/4000: response filed in 19/509,386\"},{\"part\":\"email.body\",\"text\":\"Dear colleagues,\\n\\nWe confirm that the reply to the examiner's report in the foreign counterpart was filed on 2026-07-28. The national office has acknowledged receipt. We expect the next communication in approximately four months and will report when it arrives.\\n\\nRelated US application: 19/509,386.\\n\\nKind regards,\\nT. Prieto\\nLisboa Associates\"}]}",
+      "output": {
+        "actionTypeCode": "NONE",
+        "actionTypeQuote": "",
+        "confidence": 0.97,
+        "baseDateKind": "NONE",
+        "baseDateValue": "",
+        "baseDateQuote": "",
+        "assetNumberKind": "NONE",
+        "assetNumberNormalised": "",
+        "assetNumberQuote": "",
+        "facts": []
+      }
+    },
+    {
+      "input": "{\"channel\":\"email\",\"right\":{\"office\":\"US\",\"ipType\":\"TRADEMARK\",\"numberKind\":\"registrationNumber\",\"number\":\"5,700,111\",\"expectedNextCodes\":[\"US.TM.PUBLISHED\"]},\"candidates\":[{\"code\":\"US.TM.OA.ISSUED\",\"label\":\"Office action issued\",\"kind\":\"office\",\"facts\":[{\"name\":\"responsePeriod\",\"type\":\"period\",\"required\":false}]},{\"code\":\"US.TM.OA.FINAL.ISSUED\",\"label\":\"Final Office action issued\",\"kind\":\"office\",\"facts\":[{\"name\":\"responsePeriod\",\"type\":\"period\",\"required\":false}]},{\"code\":\"US.TM.PUBLISHED\",\"label\":\"Published for opposition\",\"kind\":\"office\"}],\"extracted\":{\"numbers\":[{\"text\":\"5,700,111\",\"part\":\"email.body\"}],\"dates\":[]},\"meta\":{\"sentAt\":\"2026-07-31T16:09:00Z\"},\"parts\":[{\"part\":\"email.subject\",\"text\":\"Final notice: trademark registration maintenance invoice\"},{\"part\":\"email.body\",\"text\":\"Dear trademark owner,\\n\\nOur records show that your mark is due for a registry maintenance fee. Pay the amount shown in the attached invoice within 10 days to avoid removal of your listing from our private directory. This is a commercial offer and not a notice from any government office.\\n\\nInvoice reference: 5,700,111.\"}]}",
+      "output": {
+        "actionTypeCode": "NONE",
+        "actionTypeQuote": "",
+        "confidence": 0.98,
+        "baseDateKind": "NONE",
+        "baseDateValue": "",
+        "baseDateQuote": "",
+        "assetNumberKind": "NONE",
+        "assetNumberNormalised": "",
+        "assetNumberQuote": "",
+        "facts": []
+      }
+    },
+    {
+      "input": "{\"channel\":\"email\",\"right\":{\"office\":\"US\",\"ipType\":\"PATENT\",\"numberKind\":\"applicationNumber\",\"number\":\"17/755,427\",\"expectedNextCodes\":[\"US.PAT.OA.NONFINAL.MAILED\"]},\"candidates\":[{\"code\":\"US.PAT.OA.NONFINAL.MAILED\",\"label\":\"Non-final Office action mailed\",\"kind\":\"office\",\"facts\":[{\"name\":\"responsePeriod\",\"type\":\"period\",\"required\":false},{\"name\":\"statutoryMax\",\"type\":\"period\",\"required\":false}]},{\"code\":\"US.PAT.OA.FINAL.MAILED\",\"label\":\"Final Office action mailed\",\"kind\":\"office\",\"facts\":[{\"name\":\"responsePeriod\",\"type\":\"period\",\"required\":false},{\"name\":\"statutoryMax\",\"type\":\"period\",\"required\":false}]},{\"code\":\"US.PAT.OA.RESTRICTION.MAILED\",\"label\":\"Restriction or election requirement mailed\",\"kind\":\"office\",\"facts\":[{\"name\":\"responsePeriod\",\"type\":\"period\",\"required\":false}]}],\"extracted\":{\"numbers\":[],\"dates\":[{\"text\":\"Friday\",\"part\":\"email.body\"}]},\"meta\":{\"sentAt\":\"2026-02-03T10:15:00Z\"},\"parts\":[{\"part\":\"email.subject\",\"text\":\"Please respond to the office action\"},{\"part\":\"email.body\",\"text\":\"Hi,\\n\\nPlease go ahead and file the response to the office action we discussed on the call, with the claim amendments we agreed. I would like it filed by Friday.\\n\\nThanks,\\nA. Client\"}]}",
+      "output": {
+        "actionTypeCode": "NONE",
+        "actionTypeQuote": "",
+        "confidence": 0.96,
+        "baseDateKind": "NONE",
+        "baseDateValue": "",
+        "baseDateQuote": "",
+        "assetNumberKind": "NONE",
+        "assetNumberNormalised": "",
+        "assetNumberQuote": "",
+        "facts": []
+      }
+    }
+  ],
+  "metadata": {
+    "author": "spaarke-rules-engine-r1",
+    "authorLevel": 0,
+    "createdAt": "2026-12-08T00:00:00Z",
+    "description": "Interprets an unresolved patent or trademark office notice into one Action type from a closed candidate list passed in the Input (or NONE), with a verbatim quote for the type, base date, office number and every fact, and a confidence. Facade-only (task 508); never computes dates or chooses rules.",
+    "tags": [
+      "docketing",
+      "signal-interpreter",
+      "grounded-extraction",
+      "catalog-action",
+      "prompted",
+      "closed-candidate-list",
+      "FR-33"
+    ]
+  }
+}

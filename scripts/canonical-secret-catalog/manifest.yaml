@@ -687,6 +687,16 @@ per_env_settings:
       that is not a GUID at startup, and without the setting the registration route answers
       500 registration_owner_unconfigured and creates nothing, so every stamp needs it.
 
+  # SET BY A PERSON, NEVER BY L2 — do not add an entry for either key (FlaggedOfficeEditNeverWrittenGuardTests
+  # fails the build if one appears here, in generated/ or in L2 code). H4b merges every entry on every run, so an
+  # entry would reset a per-environment owner go on the next L2 run:
+  #   - ExternalAccess__FlaggedOfficeEdit__Enabled — deployment guide §7.7 step 8, an owner go per environment;
+  #     held until #3861 (it also drives the flagged users' container-role sweep until #3943).
+  #   - EmailDocumentFilingAlignment__WritesEnabled — absent already means report-only in the BFF (#3876);
+  #     turning it on is a per-environment owner go.
+  # The three external-access switches (share, re-own, placement) are not here either: H11b writes them, only on
+  # a proven-fresh stamp whose access markers are field-secured.
+
   - key: 'Dataverse__EnvironmentUrl'
     per_env_source: 'from-h5-output:dataverse_env_url'
     iOptionsModule: 'DataverseOptions'

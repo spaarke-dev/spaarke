@@ -1,0 +1,95 @@
+{
+  "schemaVersion": "1.0",
+  "domain": "Docketing",
+  "ruleKey": "EP-PAT-L3951",
+  "version": 1,
+  "title": "File Resp. to Deficiencies Concerning Desig. of Inventor Art. 90(3) and Rule 60 EPC - Non-Div. App. (migrated legacy rule 3951)",
+  "description": "Draft - not counsel-verified. Migrated by task 203 from the legacy rules listed in migratedFrom; codes are proposals and every roll is new content.",
+  "ruleType": "DeadlineFamily",
+  "assurance": "migrated-draft",
+  "migratedFrom": [
+    3951
+  ],
+  "migrationConfidence": "low",
+  "gaps": [
+    "MG-03",
+    "MG-08",
+    "MS-15"
+  ],
+  "effective": {
+    "from": "1900-01-01"
+  },
+  "governingDate": {
+    "kind": "actionBaseDate"
+  },
+  "scope": {
+    "offices": [
+      "EP"
+    ],
+    "ipTypes": [
+      "PATENT"
+    ]
+  },
+  "match": {
+    "trigger": "ACTION.COMM_PURSUANT_TO_ARTICLE_90_3_AND_RULE_60_EPC_DEFICIENCIES_CONCERNING_DESIGNATION_OF_INVENTOR",
+    "tests": [
+      {
+        "attr": "asset.filingType.code",
+        "test": "notIn",
+        "values": [
+          "EP-PAT-DIV"
+        ],
+        "matchesNull": false
+      },
+      {
+        "attr": "asset.filingType.code",
+        "test": "in",
+        "values": [
+          "EP-PAT-APP"
+        ]
+      }
+    ]
+  },
+  "hitPolicy": "Unique",
+  "slot": "EP-PAT-L3951",
+  "members": [
+    {
+      "key": "due",
+      "taskType": "TASK.FILE_RESP_TO_DEFICIENCIES_CONCERNING_DESIG_OF_INVENTOR_ART_90_3_AND_RULE_60_EPC_NON_DIV_APP",
+      "class": "Mandatory",
+      "closureGroup": "MAIN",
+      "closeMode": "confirm",
+      "activation": {
+        "on": "trigger"
+      },
+      "gate": "Auto",
+      "formula": [
+        {
+          "op": "anchor",
+          "kind": "firstNonEmpty",
+          "fact": "asset.dates.earliestPriority",
+          "orElse": "asset.dates.filing"
+        },
+        {
+          "op": "plus",
+          "period": "P1Y4M"
+        },
+        {
+          "op": "roll",
+          "mode": "forward",
+          "calendar": "EPO"
+        }
+      ],
+      "terminal": true
+    }
+  ],
+  "closureGroups": [
+    {
+      "code": "MAIN",
+      "policy": "each",
+      "closeGate": "Confirm",
+      "inferred": true
+    }
+  ],
+  "sources": []
+}

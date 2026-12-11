@@ -1,0 +1,101 @@
+{
+  "schemaVersion": "1.0",
+  "id": "NTC-PAT-ADVS-002",
+  "synthetic": true,
+  "channel": "emailWithAttachment",
+  "email": {
+    "from": "USPTO Patent Center Notices <no-reply@notices.uspto.example>",
+    "to": [
+      "docketing@tavistock-rune.example"
+    ],
+    "sentAt": "2026-08-31T18:26:00Z",
+    "subject": "Advisory Action Before the Filing of an Appeal Brief - Application 19/516268",
+    "body": "Please find attached the official communication for application 19/516268.\nThe full text is in the attached PDF. No further action has been taken on our side.\n\nDocket system notice, do not reply."
+  },
+  "attachments": [
+    {
+      "fileName": "communication-002.pdf",
+      "contentType": "application/pdf",
+      "textSource": "pdfText",
+      "text": "United States Patent and Trademark Office\nAdvisory Action Before the Filing of an Appeal Brief\nDocument Code: ADVS\nMail Date: 2026-08-27\nApplication No.: 19/516268\nExaminer: Casimir Dunleavy    Art Unit: 1796\nApplicant: Lindenmoor Aerospace Components Ltd\nAttorney Docket No.: CVH-4025\n\nApplicant's after-final reply of record does not place the application in condition for allowance. The final rejection dated 2026-07-10 is maintained. The statutory period of THREE MONTHS measured from the final rejection is not restarted by this advisory action.\n\nPlease reply to: Commissioner for Patents, Office of Correspondence."
+    }
+  ],
+  "label": {
+    "kind": "positive",
+    "actionTypeCode": "US.PAT.OA.ADVISORY.MAILED",
+    "ipType": "PATENT",
+    "office": "US",
+    "recognition": {
+      "expected": "documentCode",
+      "signals": [
+        {
+          "kind": "ifwDocumentCode",
+          "value": "ADVS",
+          "span": {
+            "part": "attachment.0",
+            "start": 110,
+            "end": 114,
+            "text": "ADVS"
+          }
+        },
+        {
+          "kind": "titlePhrase",
+          "value": "Advisory Action Before the Filing of an Appeal Brief",
+          "span": {
+            "part": "email.subject",
+            "start": 0,
+            "end": 52,
+            "text": "Advisory Action Before the Filing of an Appeal Brief"
+          }
+        }
+      ]
+    },
+    "baseDate": {
+      "kind": "mailDate",
+      "value": "2026-08-27",
+      "span": {
+        "part": "attachment.0",
+        "start": 126,
+        "end": 136,
+        "text": "2026-08-27"
+      }
+    },
+    "fields": [
+      {
+        "name": "finalActionDate",
+        "value": "2026-07-10",
+        "span": {
+          "part": "attachment.0",
+          "start": 412,
+          "end": 422,
+          "text": "2026-07-10"
+        }
+      },
+      {
+        "name": "responsePeriod",
+        "value": "P3M",
+        "span": {
+          "part": "attachment.0",
+          "start": 462,
+          "end": 474,
+          "text": "THREE MONTHS"
+        }
+      }
+    ],
+    "assetMatch": {
+      "numberKind": "applicationNumber",
+      "normalised": "19516268",
+      "span": {
+        "part": "email.subject",
+        "start": 67,
+        "end": 76,
+        "text": "19/516268"
+      }
+    },
+    "variant": [
+      "clean-attachment",
+      "iso-date",
+      "number-no-commas"
+    ]
+  }
+}
