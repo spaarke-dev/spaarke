@@ -37,7 +37,13 @@ export function normalizeObjectId(value: unknown): string | null {
   return GUID_RE.test(id) ? id : null;
 }
 
-let pending: { promise: Promise<string | null>; at: number; ok: boolean } | null = null;
+let pending: {
+  promise: Promise<string | null>;
+  at: number;
+  ok: boolean;
+  settled: boolean;
+  oid: string | null;
+} | null = null;
 
 /** Drop the per-page answer (tests; the sessionStorage entry stays). */
 export function clearDataverseUserCache(): void {
@@ -55,13 +61,33 @@ export function dataverseUserObjectId(): Promise<string | null> | undefined {
   if (pending && (pending.ok || Date.now() - pending.at < LOOKUP_FAILURE_BACKOFF_MS)) {
     return pending.promise;
   }
-  const entry = { promise: Promise.resolve<string | null>(null), at: Date.now(), ok: false };
+  const entry = {
+    promise: Promise.resolve<string | null>(null),
+    at: Date.now(),
+    ok: false,
+    settled: false,
+    oid: null as string | null,
+  };
   entry.promise = readObjectId().then(oid => {
     entry.ok = oid !== null;
+    entry.oid = oid;
+    entry.settled = true;
     return oid;
   });
   pending = entry;
   return entry.promise;
+}
+
+/**
+ * The last settled answer, read without starting or waiting for anything (#4110: a click handler
+ * must not wait on a lookup that can take seconds — that spends the click's user activation):
+ *   - `undefined` — not a Dataverse host;
+ *   - `{ settled: true, oid }` — the last lookup finished; `oid` is `null` when it failed;
+ *   - `{ settled: false, oid: null }` — a lookup is running, or none has run yet.
+ */
+export function peekDataverseUserObjectId(): { settled: boolean; oid: string | null } | undefined {
+  if (!isDataverseHost()) return undefined;
+  return pending?.settled ? { settled: true, oid: pending.oid } : { settled: false, oid: null };
 }
 
 async function readObjectId(): Promise<string | null> {
