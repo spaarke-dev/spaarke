@@ -1,0 +1,116 @@
+{
+  "schemaVersion": "1.0",
+  "calendarId": "USPTO",
+  "office": "US",
+  "kind": "office",
+  "timeZone": "America/New_York",
+  "calendarVersion": "2027.1",
+  "description": "Schema example only - INVALID on purpose: dates are ISO yyyy-mm-dd.",
+  "assurance": "authored-draft",
+  "coverage": {
+    "from": "2027-01-01",
+    "to": "2027-12-31"
+  },
+  "weekendDays": [
+    "SATURDAY",
+    "SUNDAY"
+  ],
+  "sources": [
+    {
+      "id": "USC5-6103",
+      "title": "5 U.S.C. 6103 - Holidays",
+      "url": "https://uscode.house.gov/view.xhtml?req=granuleid:USC-prelim-title5-section6103&num=0&edition=prelim"
+    },
+    {
+      "id": "USC35-21B",
+      "title": "35 U.S.C. 21(b) - Day for taking action falling on Saturday, Sunday, or holiday",
+      "url": "https://uscode.house.gov/view.xhtml?req=granuleid:USC-prelim-title35-section21&num=0&edition=prelim"
+    }
+  ],
+  "closedDays": [
+    {
+      "date": "2027-1-1",
+      "label": "New Year's Day",
+      "sourceRef": "USC5-6103",
+      "recordedAt": "2026-12-08T00:00:00Z",
+      "provisional": true
+    },
+    {
+      "date": "2027-01-18",
+      "label": "Birthday of Martin Luther King, Jr.",
+      "sourceRef": "USC5-6103",
+      "recordedAt": "2026-12-08T00:00:00Z",
+      "provisional": true
+    },
+    {
+      "date": "2027-02-15",
+      "label": "Washington's Birthday",
+      "sourceRef": "USC5-6103",
+      "recordedAt": "2026-12-08T00:00:00Z",
+      "provisional": true
+    },
+    {
+      "date": "2027-05-31",
+      "label": "Memorial Day",
+      "sourceRef": "USC5-6103",
+      "recordedAt": "2026-12-08T00:00:00Z",
+      "provisional": true
+    },
+    {
+      "date": "2027-06-18",
+      "label": "Juneteenth (observed)",
+      "sourceRef": "USC5-6103",
+      "recordedAt": "2026-12-08T00:00:00Z",
+      "provisional": true
+    },
+    {
+      "date": "2027-07-05",
+      "label": "Independence Day (observed)",
+      "sourceRef": "USC5-6103",
+      "recordedAt": "2026-12-08T00:00:00Z",
+      "provisional": true
+    },
+    {
+      "date": "2027-09-06",
+      "label": "Labor Day",
+      "sourceRef": "USC5-6103",
+      "recordedAt": "2026-12-08T00:00:00Z",
+      "provisional": true
+    },
+    {
+      "date": "2027-10-11",
+      "label": "Columbus Day",
+      "sourceRef": "USC5-6103",
+      "recordedAt": "2026-12-08T00:00:00Z",
+      "provisional": true
+    },
+    {
+      "date": "2027-11-11",
+      "label": "Veterans Day",
+      "sourceRef": "USC5-6103",
+      "recordedAt": "2026-12-08T00:00:00Z",
+      "provisional": true
+    },
+    {
+      "date": "2027-11-25",
+      "label": "Thanksgiving Day",
+      "sourceRef": "USC5-6103",
+      "recordedAt": "2026-12-08T00:00:00Z",
+      "provisional": true
+    },
+    {
+      "date": "2027-12-24",
+      "label": "Christmas Day (observed)",
+      "sourceRef": "USC5-6103",
+      "recordedAt": "2026-12-08T00:00:00Z",
+      "provisional": true
+    },
+    {
+      "date": "2027-12-31",
+      "label": "New Year's Day 2028 (observed)",
+      "sourceRef": "USC5-6103",
+      "recordedAt": "2026-12-08T00:00:00Z",
+      "provisional": true
+    }
+  ]
+}

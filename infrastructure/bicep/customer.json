@@ -5,7 +5,7 @@
     "_generator": {
       "name": "bicep",
       "version": "0.46.1.21595",
-      "templateHash": "10228908818546409602"
+      "templateHash": "8076488614788086757"
     }
   },
   "parameters": {
@@ -2913,7 +2913,7 @@
             "_generator": {
               "name": "bicep",
               "version": "0.46.1.21595",
-              "templateHash": "15638523227508516644"
+              "templateHash": "5355078021300162605"
             }
           },
           "parameters": {
@@ -2935,11 +2935,12 @@
               "defaultValue": [
                 "procedures",
                 "invoice-files",
-                "billing-exports"
+                "billing-exports",
+                "rules-files"
               ],
               "minLength": 1,
               "metadata": {
-                "description": "The file-store containers (model 4.2): Procedure sources, invoice PDFs and supporting files, export files. One role assignment per container, at container scope."
+                "description": "The file-store containers (model 4.2): Procedure sources, invoice PDFs and supporting files, export files, and the rules engine release bundles and simulation reports (rules-files; spaarke-rules-engine-r1 tasks 210 and 303, reviewed by ebilling-r1). One role assignment per container, at container scope."
               }
             },
             "enableMalwareScanning": {

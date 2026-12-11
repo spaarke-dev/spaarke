@@ -1,0 +1,85 @@
+{
+  "schemaVersion": "1.0",
+  "domain": "Docketing",
+  "ruleKey": "SL-TM-L3843",
+  "version": 1,
+  "title": "Registration Fees Due (migrated legacy rule 3843)",
+  "description": "Draft - not counsel-verified. Migrated by task 203 from the legacy rules listed in migratedFrom; codes are proposals and every roll is new content.",
+  "ruleType": "DeadlineFamily",
+  "assurance": "migrated-draft",
+  "migratedFrom": [
+    3843
+  ],
+  "migrationConfidence": "low",
+  "gaps": [
+    "MG-01",
+    "MG-03",
+    "MG-08",
+    "MS-15"
+  ],
+  "effective": {
+    "from": "1900-01-01"
+  },
+  "governingDate": {
+    "kind": "actionBaseDate"
+  },
+  "scope": {
+    "offices": [
+      "SL"
+    ],
+    "ipTypes": [
+      "TRADEMARK"
+    ]
+  },
+  "match": {
+    "trigger": "ACTION.INVITATION_TO_PAY_REGISTRATION_FEE_RECEIVED",
+    "tests": [
+      {
+        "attr": "asset.filingType.code",
+        "test": "in",
+        "values": [
+          "XX-TM-APP"
+        ]
+      }
+    ]
+  },
+  "hitPolicy": "Unique",
+  "slot": "SL-TM-L3843",
+  "members": [
+    {
+      "key": "due",
+      "taskType": "TASK.REGISTRATION_FEES_DUE",
+      "class": "Mandatory",
+      "closureGroup": "MAIN",
+      "closeMode": "confirm",
+      "activation": {
+        "on": "trigger"
+      },
+      "gate": "Auto",
+      "formula": [
+        {
+          "op": "anchor",
+          "kind": "actionBaseDate"
+        },
+        {
+          "op": "plus",
+          "period": "P14D"
+        },
+        {
+          "op": "roll",
+          "mode": "none"
+        }
+      ],
+      "terminal": true
+    }
+  ],
+  "closureGroups": [
+    {
+      "code": "MAIN",
+      "policy": "each",
+      "closeGate": "Confirm",
+      "inferred": true
+    }
+  ],
+  "sources": []
+}

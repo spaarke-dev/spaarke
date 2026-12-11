@@ -1,0 +1,337 @@
+using System.Net;
+using System.Net.Http.Headers;
+using System.Security.Claims;
+using System.Text.Json;
+using FluentAssertions;
+using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.TestHost;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
+using Sprk.Bff.Api.Services.Ai.Context;
+using Sprk.Bff.Api.Services.Rules.Release;
+using Sprk.Bff.Api.Services.Rules.Store;
+using Sprk.Bff.Api.Services.Signals;
+using Sprk.Bff.Api.Tests.Auth.SpeAdmin;
+using Sprk.Bff.Api.Tests.Services.Rules.Store;
+using Xunit;
+
+namespace Sprk.Bff.Api.Tests.Auth.Rules;
+
+/// <summary>
+/// spaarke-rules-engine-r1 task 210: the rules release endpoints behind a real host. <c>POST /api/rules/releases</c> and
+/// <c>GET /api/rules/releases/current</c> require the "SystemAdmin" policy (Admin or SystemAdmin app role). The importer and the store
+/// are the real classes over in-memory Dataverse and blob fakes (the <see cref="RulesStoreRig"/>), so "nothing was written" is a count.
+/// </summary>
+public sealed class RulesHostFixture : AdminSurfaceHostFixture
+{
+    internal RulesStoreRig Rig { get; private set; } = new();
+
+    /// <summary>The systemuser the caller resolves to; null = the caller has no active systemuser.</summary>
+    public Guid? CallerSystemUser { get; set; } = RulesStoreRig.ActingUser;
+
+    protected override void ConfigureWebHost(IWebHostBuilder builder)
+    {
+        base.ConfigureWebHost(builder);
+        builder.ConfigureTestServices(services =>
+        {
+            services.RemoveAll<ReleaseImporter>();
+            services.RemoveAll<RuleStore>();
+            services.AddScoped(_ => Rig.Importer);
+            services.AddScoped(_ => Rig.Store);
+            services.RemoveAll<ICallerSystemUserResolver>();
+            services.AddSingleton<ICallerSystemUserResolver>(new StubResolver(this));
+        });
+    }
+
+    /// <summary>Replaces the rig (a test that needs the malware scan on).</summary>
+    internal void UseRig(RulesStoreRig rig) => Rig = rig;
+
+    public void ResetRules()
+    {
+        Rig = new RulesStoreRig();
+        CallerSystemUser = RulesStoreRig.ActingUser;
+        Reset();
+    }
+
+    private sealed class StubResolver(RulesHostFixture fixture) : ICallerSystemUserResolver
+    {
+        public Task<CallerSystemUserResolution> ResolveAsync(ClaimsPrincipal? caller, CancellationToken ct) =>
+            Task.FromResult(fixture.CallerSystemUser is { } id
+                ? CallerSystemUserResolution.Resolved(id.ToString("D"))
+                : CallerSystemUserResolution.Unresolved("no-matching-systemuser"));
+    }
+}
+
+public sealed class ReleaseImportAuthTests : IClassFixture<RulesHostFixture>
+{
+    private const string ImportUrl = "/api/rules/releases";
+    private const string CurrentUrl = "/api/rules/releases/current";
+
+    private readonly RulesHostFixture _fixture;
+
+    public ReleaseImportAuthTests(RulesHostFixture fixture)
+    {
+        _fixture = fixture;
+        _fixture.ResetRules();
+    }
+
+    public static TheoryData<string, string> Routes() => new()
+    {
+        { "POST", ImportUrl },
+        { "GET", CurrentUrl },
+    };
+
+    [Theory(DisplayName = "Auth (AC 6): a caller with a User role only is forbidden, and nothing is read or written")]
+    [MemberData(nameof(Routes))]
+    public async Task UserRoleOnly_IsForbidden(string method, string url)
+    {
+        using var client = _fixture.CreateCaller(["User"]);
+
+        var response = await client.SendAsync(Request(method, url));
+
+        response.StatusCode.Should().Be(HttpStatusCode.Forbidden);
+        NothingTouched();
+    }
+
+    [Theory(DisplayName = "Auth: a delegated caller with a scope but no app role is forbidden")]
+    [MemberData(nameof(Routes))]
+    public async Task DelegatedWithoutARole_IsForbidden(string method, string url)
+    {
+        using var client = _fixture.CreateCaller(scopes: "user_impersonation");
+
+        var response = await client.SendAsync(Request(method, url));
+
+        response.StatusCode.Should().Be(HttpStatusCode.Forbidden);
+        NothingTouched();
+    }
+
+    [Theory(DisplayName = "Auth: an anonymous caller is unauthorized")]
+    [MemberData(nameof(Routes))]
+    public async Task Anonymous_IsUnauthorized(string method, string url)
+    {
+        using var client = _fixture.CreateAnonymous();
+
+        var response = await client.SendAsync(Request(method, url));
+
+        response.StatusCode.Should().Be(HttpStatusCode.Unauthorized);
+        NothingTouched();
+    }
+
+    [Theory(DisplayName = "Auth (must-not-fire): Admin and SystemAdmin reach the handler")]
+    [InlineData("Admin")]
+    [InlineData("SystemAdmin")]
+    public async Task Administrators_ReachTheHandler(string role)
+    {
+        using var client = _fixture.CreateCaller([role]);
+
+        var response = await client.GetAsync(CurrentUrl);
+
+        response.StatusCode.Should().Be(HttpStatusCode.NotFound, "nothing is applied yet: the handler ran");
+        (await ErrorCodeOf(response)).Should().Be("rules.release.none_applied");
+    }
+
+    [Fact(DisplayName = "Import: an administrator with no active Dataverse user is refused 403 (the acting user is required); nothing is written")]
+    public async Task NoSystemUser_Forbidden()
+    {
+        _fixture.CallerSystemUser = null;
+        using var client = _fixture.CreateCaller(["SystemAdmin"]);
+
+        var response = await client.PostAsync(ImportUrl, Form(RulesReleaseFiles.OnDiskBundle, RulesReleaseFiles.Manifest));
+
+        response.StatusCode.Should().Be(HttpStatusCode.Forbidden);
+        (await ErrorCodeOf(response)).Should().Be("rules.release.caller_unresolved");
+        _fixture.Rig.RuleSets.Writes.Should().Be(0);
+        _fixture.Rig.Files.Gateway.Names.Should().BeEmpty();
+    }
+
+    [Fact(DisplayName = "Import (AC 1): the committed release is imported and applied; the response carries ids and the hash only; GET current then returns it")]
+    public async Task Import_AppliesTheCommittedRelease()
+    {
+        using var client = _fixture.CreateCaller(["SystemAdmin"]);
+
+        var response = await client.PostAsync(ImportUrl, Form(RulesReleaseFiles.OnDiskBundle, RulesReleaseFiles.Manifest, effectiveFrom: "2027-01-01"));
+        var body = await response.Content.ReadAsStringAsync();
+
+        response.StatusCode.Should().Be(HttpStatusCode.OK, body);
+        var json = JsonDocument.Parse(body).RootElement;
+        json.GetProperty("status").GetString().Should().Be("applied");
+        json.GetProperty("releaseId").GetString().Should().Be(RulesReleaseFiles.ReleaseId);
+        json.GetProperty("contentHash").GetString().Should().Be(RulesReleaseFiles.ManifestHash);
+        json.GetProperty("ruleSetId").GetGuid().Should().Be(RulesStoreRig.RuleSetId);
+        body.Should().NotContain("artifacts", "the response never carries rule content");
+
+        var current = await client.GetAsync(CurrentUrl);
+        current.StatusCode.Should().Be(HttpStatusCode.OK);
+        var applied = JsonDocument.Parse(await current.Content.ReadAsStringAsync()).RootElement;
+        applied.GetProperty("releaseId").GetString().Should().Be(RulesReleaseFiles.ReleaseId);
+        applied.GetProperty("effectiveFrom").GetDateTime().Should().Be(new DateTime(2027, 1, 1, 0, 0, 0, DateTimeKind.Utc));
+        applied.GetProperty("appliedBy").GetGuid().Should().Be(RulesStoreRig.ActingUser);
+    }
+
+    [Fact(DisplayName = "Import (AC 2): posting the same release again answers 200 alreadyApplied and writes nothing")]
+    public async Task ImportTwice_IsIdempotent()
+    {
+        using var client = _fixture.CreateCaller(["SystemAdmin"]);
+        await client.PostAsync(ImportUrl, Form(RulesReleaseFiles.OnDiskBundle, RulesReleaseFiles.Manifest));
+        var writes = _fixture.Rig.RuleSets.Writes + _fixture.Rig.Files.Dataverse.Writes;
+
+        var again = await client.PostAsync(ImportUrl, Form(RulesReleaseFiles.OnDiskBundle, RulesReleaseFiles.Manifest));
+
+        again.StatusCode.Should().Be(HttpStatusCode.OK);
+        JsonDocument.Parse(await again.Content.ReadAsStringAsync()).RootElement.GetProperty("status").GetString().Should().Be("alreadyApplied");
+        (_fixture.Rig.RuleSets.Writes + _fixture.Rig.Files.Dataverse.Writes).Should().Be(writes);
+    }
+
+    [Fact(DisplayName = "Import (AC 3): a tampered bundle is 422 with the stable code and the mismatch, and nothing is written")]
+    public async Task TamperedBundle_Is422()
+    {
+        using var client = _fixture.CreateCaller(["SystemAdmin"]);
+        var tampered = RulesReleaseFiles.Edited(root => root["artifacts"]![0]!["content"]!["tampered"] = true);
+
+        var response = await client.PostAsync(ImportUrl, Form(tampered, RulesReleaseFiles.Manifest));
+
+        response.StatusCode.Should().Be(HttpStatusCode.UnprocessableEntity);
+        (await ErrorCodeOf(response)).Should().Be("rules.release.bundle_mismatch");
+        _fixture.Rig.RuleSets.Rows.Should().BeEmpty();
+        _fixture.Rig.Files.Gateway.Names.Should().BeEmpty();
+    }
+
+    [Fact(DisplayName = "Import (negative): a request with a file missing is 400 files_missing")]
+    public async Task MissingFile_Is400()
+    {
+        using var client = _fixture.CreateCaller(["SystemAdmin"]);
+        using var form = new MultipartFormDataContent { { new ByteArrayContent(RulesReleaseFiles.Manifest), "manifest", "manifest.json" } };
+
+        var response = await client.PostAsync(ImportUrl, form);
+
+        response.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+        (await ErrorCodeOf(response)).Should().Be("rules.release.files_missing");
+    }
+
+    [Fact(DisplayName = "Import (negative): a body of another content type is 415 and writes nothing")]
+    public async Task WrongContentType_Is415()
+    {
+        using var client = _fixture.CreateCaller(["SystemAdmin"]);
+
+        var response = await client.PostAsync(ImportUrl, new StringContent("{}", System.Text.Encoding.UTF8, "application/json"));
+
+        response.StatusCode.Should().Be(HttpStatusCode.UnsupportedMediaType);
+        _fixture.Rig.RuleSets.Writes.Should().Be(0);
+    }
+
+    [Fact(DisplayName = "Import (negative): a request with no content type at all is 400 files_missing, not a 500")]
+    public async Task NoContentType_Is400FilesMissing()
+    {
+        using var client = _fixture.CreateCaller(["SystemAdmin"]);
+
+        var response = await client.PostAsync(ImportUrl, content: null);
+
+        response.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+        (await ErrorCodeOf(response)).Should().Be("rules.release.files_missing");
+        _fixture.Rig.RuleSets.Writes.Should().Be(0);
+    }
+
+    [Fact(DisplayName = "Import (negative): a bad effective date is 400 effective_from_invalid; nothing is written")]
+    public async Task BadEffectiveDate_Is400()
+    {
+        using var client = _fixture.CreateCaller(["SystemAdmin"]);
+
+        var response = await client.PostAsync(ImportUrl, Form(RulesReleaseFiles.OnDiskBundle, RulesReleaseFiles.Manifest, effectiveFrom: "tomorrow"));
+
+        response.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+        (await ErrorCodeOf(response)).Should().Be("rules.release.effective_from_invalid");
+        _fixture.Rig.RuleSets.Writes.Should().Be(0);
+    }
+
+    [Fact(DisplayName = "Import (negative): a bundle over the size limit is 413 before it is read")]
+    public async Task OversizedBundle_Is413()
+    {
+        using var client = _fixture.CreateCaller(["SystemAdmin"]);
+
+        var response = await client.PostAsync(ImportUrl, Form(new byte[ReleaseImporter.MaxBundleBytes + 1], RulesReleaseFiles.Manifest));
+
+        response.StatusCode.Should().Be(HttpStatusCode.RequestEntityTooLarge);
+        _fixture.Rig.RuleSets.Writes.Should().Be(0);
+    }
+
+    [Fact(DisplayName = "Import (scan): with the malware scan on, the answer is 202 pendingScan, and the same post after the scan applies it")]
+    public async Task PendingScan_Is202_ThenApplies()
+    {
+        var scanning = new RulesStoreRig(scanning: true);
+        _fixture.UseRig(scanning);
+        using var client = _fixture.CreateCaller(["SystemAdmin"]);
+
+        var first = await client.PostAsync(ImportUrl, Form(RulesReleaseFiles.OnDiskBundle, RulesReleaseFiles.Manifest));
+
+        first.StatusCode.Should().Be(HttpStatusCode.Accepted);
+        JsonDocument.Parse(await first.Content.ReadAsStringAsync()).RootElement.GetProperty("status").GetString().Should().Be("pendingScan");
+        (await client.GetAsync(CurrentUrl)).StatusCode.Should().Be(HttpStatusCode.NotFound, "an unscanned release is not the applied one");
+
+        scanning.ScanAllClean();
+        var second = await client.PostAsync(ImportUrl, Form(RulesReleaseFiles.OnDiskBundle, RulesReleaseFiles.Manifest));
+
+        second.StatusCode.Should().Be(HttpStatusCode.OK);
+        (await client.GetAsync(CurrentUrl)).StatusCode.Should().Be(HttpStatusCode.OK);
+    }
+
+    [Fact(DisplayName = "Source (ADR-008): the rules route group is built with the SystemAdmin policy on both routes, and no route is anonymous")]
+    public void Routes_AreBuiltWithTheAdminPolicy()
+    {
+        var source = File.ReadAllText(Path.Combine(RepoRoot(), "src", "server", "api", "Sprk.Bff.Api", "Api", "Rules", "RulesStoreEndpoints.cs"));
+
+        source.Split("RequireAuthorization(\"SystemAdmin\")").Length.Should().Be(3, "two routes, each behind the administrator policy");
+        source.Should().NotContain("AllowAnonymous");
+    }
+
+    private void NothingTouched()
+    {
+        _fixture.Dataverse.Calls.Should().BeEmpty();
+        _fixture.Rig.RuleSets.Calls.Should().BeEmpty();
+        _fixture.Rig.Files.Gateway.StorageCalls.Should().Be(0);
+    }
+
+    private static HttpRequestMessage Request(string method, string url)
+    {
+        var request = new HttpRequestMessage(new HttpMethod(method), url);
+        if (method == "POST")
+        {
+            request.Content = Form(RulesReleaseFiles.OnDiskBundle, RulesReleaseFiles.Manifest);
+        }
+
+        return request;
+    }
+
+    private static MultipartFormDataContent Form(byte[] bundle, byte[] manifest, string? effectiveFrom = null)
+    {
+        var form = new MultipartFormDataContent();
+        form.Add(NewFile(bundle), "bundle", "bundle.json");
+        form.Add(NewFile(manifest), "manifest", "manifest.json");
+        if (effectiveFrom is not null)
+        {
+            form.Add(new StringContent(effectiveFrom), "effectiveFrom");
+        }
+
+        return form;
+    }
+
+    private static ByteArrayContent NewFile(byte[] bytes)
+    {
+        var content = new ByteArrayContent(bytes);
+        content.Headers.ContentType = new MediaTypeHeaderValue("application/json");
+        return content;
+    }
+
+    private static async Task<string?> ErrorCodeOf(HttpResponseMessage response) =>
+        JsonDocument.Parse(await response.Content.ReadAsStringAsync()).RootElement.GetProperty("errorCode").GetString();
+
+    private static string RepoRoot()
+    {
+        var directory = new DirectoryInfo(AppContext.BaseDirectory);
+        while (directory is not null && !Directory.Exists(Path.Combine(directory.FullName, "src", "server", "api")))
+        {
+            directory = directory.Parent;
+        }
+
+        return directory?.FullName ?? throw new DirectoryNotFoundException("repo root");
+    }
+}

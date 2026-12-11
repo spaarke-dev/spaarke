@@ -156,6 +156,7 @@ public class OfficeEndpointsContractTests : IClassFixture<OfficeTestWebAppFactor
         // the caller returns 200 with its real status. The owner is the point — without it this asserts
         // nothing about authorization.
         var jobId = Guid.NewGuid();
+        // Own host until task 025 gives OfficeJobOwnershipTestWebAppFactory a shared mode; a task 023 follow-up then moves it (not FR-05, see #4133).
         using var factory = new OfficeJobOwnershipTestWebAppFactory();
 
         var ownedJob = new JobStatusResponse
@@ -423,6 +424,7 @@ public class OfficeEndpointsContractTests : IClassFixture<OfficeTestWebAppFactor
         // route had broken for every real job. It now streams a job that exists and is OWNED by the
         // caller, which is the shipped save-progress surface the pane actually consumes.
         var jobId = Guid.NewGuid();
+        // Own host until task 025 gives OfficeJobOwnershipTestWebAppFactory a shared mode; a task 023 follow-up then moves it (not FR-05, see #4133).
         using var factory = new OfficeJobOwnershipTestWebAppFactory();
 
         var ownedJob = new JobStatusResponse
@@ -1040,14 +1042,22 @@ public class TestAuthHandler : AuthenticationHandler<AuthenticationSchemeOptions
 /// module boundaries that fixture already doubles — <see cref="IDataverseService"/>, the <see cref="SpeFileStore"/>
 /// facade (ADR-007), the <see cref="OfficeJobQueue"/>'s <see cref="ServiceBusClient"/> — plus
 /// <see cref="IAccessDataSource"/>, the authorization decision's data seam (the same seam
-/// <c>DocumentIdentityContractTests</c> uses). No <c>Mock&lt;HttpMessageHandler&gt;</c> (ADR-038 B1). A fresh
-/// factory per test, because each test seeds its own world.</para>
+/// <c>DocumentIdentityContractTests</c> uses). No <c>Mock&lt;HttpMessageHandler&gt;</c> (ADR-038 B1). One
+/// shared host for the class (<see cref="OfficeVersionSaveSharedHost"/>); each test takes its own world, because each test seeds its own.</para>
 /// <para><b>"Wrote nothing"</b> is asserted against the world, not inferred from a status code: a 4xx alone
 /// would pass even if the bytes had been written first.</para>
 /// </remarks>
 [Trait("status", "repaired")]
 public class OfficeVersionSaveContractTests
+    : SharedHostTest<OfficeVersionSaveSharedHost>, IClassFixture<OfficeVersionSaveSharedHost>
 {
+    // bff-test-host-sharing-r1 task 023: one host for the class; each test takes a fresh world (Fixture.UseNewWorld()), and the
+    // fixture empties the distributed cache and the ownership double between tests (copy of OfficeVersionSaveRevertTests).
+    public OfficeVersionSaveContractTests(OfficeVersionSaveSharedHost fixture)
+        : base(fixture)
+    {
+    }
+
     // FR-02 (task 014): REAL minimal .docx bytes. A bare PK signature classifies CORRUPT once the save path
     // stamps document identity into the uploaded bytes, so every Document save here would be refused with
     // OFFICE_021. Dropping the PK prefix would also turn these green — by making the stamper pass the bytes
@@ -1060,10 +1070,9 @@ public class OfficeVersionSaveContractTests
     [Fact]
     public async Task Post_OfficeSave_DocumentWithoutExistingDocumentId_CreatesANewDocumentAsBefore()
     {
-        var world = new OfficeVersionSaveWorld();
-        using var factory = new OfficeVersionSaveTestWebAppFactory(world);
+        var world = Fixture.UseNewWorld();
 
-        var response = await factory.CreateClient().PostAsJsonAsync(
+        var response = await Fixture.CreateClient().PostAsJsonAsync(
             "/api/office/save", OfficeVersionSaveWorld.NewDocumentSave("New brief.docx", InitialBytes));
 
         response.StatusCode.Should().Be(HttpStatusCode.Accepted);
@@ -1080,10 +1089,9 @@ public class OfficeVersionSaveContractTests
     [Fact]
     public async Task Post_OfficeSave_DocumentWithDifferentTitleAndFileName_WritesTitleToDocumentNameAndSanitizedFileNameToSpe()
     {
-        var world = new OfficeVersionSaveWorld();
-        using var factory = new OfficeVersionSaveTestWebAppFactory(world);
+        var world = Fixture.UseNewWorld();
 
-        var response = await factory.CreateClient().PostAsJsonAsync(
+        var response = await Fixture.CreateClient().PostAsJsonAsync(
             "/api/office/save",
             OfficeVersionSaveWorld.NewDocumentSave(
                 "Acme Merger Agreement.docx", InitialBytes, title: "Acme Merger Agreement - Execution Copy"));
@@ -1101,11 +1109,10 @@ public class OfficeVersionSaveContractTests
     [Fact]
     public async Task Post_OfficeSave_DocumentWithNoTitle_FallsBackToTheSanitizedFileNameForDocumentName()
     {
-        var world = new OfficeVersionSaveWorld();
-        using var factory = new OfficeVersionSaveTestWebAppFactory(world);
+        var world = Fixture.UseNewWorld();
 
         // NewDocumentSave leaves Title unset — the negative case: sprk_documentname must still never be empty.
-        var response = await factory.CreateClient().PostAsJsonAsync(
+        var response = await Fixture.CreateClient().PostAsJsonAsync(
             "/api/office/save", OfficeVersionSaveWorld.NewDocumentSave("Brief.docx", InitialBytes));
 
         response.StatusCode.Should().Be(HttpStatusCode.Accepted);
@@ -1115,11 +1122,10 @@ public class OfficeVersionSaveContractTests
     [Fact]
     public async Task Post_OfficeSave_DocumentWithTitleOver850Characters_IsBoundedTo850AndSaveSucceeds()
     {
-        var world = new OfficeVersionSaveWorld();
-        using var factory = new OfficeVersionSaveTestWebAppFactory(world);
+        var world = Fixture.UseNewWorld();
         var longTitle = new string('A', 900);
 
-        var response = await factory.CreateClient().PostAsJsonAsync(
+        var response = await Fixture.CreateClient().PostAsJsonAsync(
             "/api/office/save",
             OfficeVersionSaveWorld.NewDocumentSave("Brief.docx", InitialBytes, title: longTitle));
 
@@ -1134,11 +1140,10 @@ public class OfficeVersionSaveContractTests
     [Fact]
     public async Task Post_OfficeSave_VersionSave_Returns202_AuthorizesWriteOnTheTarget_AndWritesAVersionOfItsItem()
     {
-        var world = new OfficeVersionSaveWorld();
+        var world = Fixture.UseNewWorld();
         var (documentId, itemId) = world.SeedDocument("b!doc-drive", "Brief.docx", InitialBytes);
-        using var factory = new OfficeVersionSaveTestWebAppFactory(world);
 
-        var response = await factory.CreateClient().PostAsJsonAsync(
+        var response = await Fixture.CreateClient().PostAsJsonAsync(
             "/api/office/save", OfficeVersionSaveWorld.VersionSave(documentId, RevisedBytes));
 
         response.StatusCode.Should().Be(HttpStatusCode.Accepted);
@@ -1163,12 +1168,11 @@ public class OfficeVersionSaveContractTests
         // Authorization answered "allowed" (e.g. the row was deleted between the gate and the read), so the
         // refusal is the SERVICE's own. With a real access data source an unknown id is refused one step
         // earlier, by the filter — see the 403 theory below.
-        var world = new OfficeVersionSaveWorld();
+        var world = Fixture.UseNewWorld();
         var unknownId = Guid.NewGuid();
         world.AccessByDocumentId[unknownId] = AccessRights.Read | AccessRights.Write;
-        using var factory = new OfficeVersionSaveTestWebAppFactory(world);
 
-        var response = await factory.CreateClient().PostAsJsonAsync(
+        var response = await Fixture.CreateClient().PostAsJsonAsync(
             "/api/office/save", OfficeVersionSaveWorld.VersionSave(unknownId, RevisedBytes));
 
         response.StatusCode.Should().Be(HttpStatusCode.NotFound);
@@ -1185,11 +1189,10 @@ public class OfficeVersionSaveContractTests
     public async Task Post_OfficeSave_VersionSave_WhenTheCallerLacksWrite_IsRefusedByTheFilter_AndWritesNothing(
         AccessRights rights)
     {
-        var world = new OfficeVersionSaveWorld();
+        var world = Fixture.UseNewWorld();
         var (documentId, itemId) = world.SeedDocument("b!doc-drive", "Brief.docx", InitialBytes, rights);
-        using var factory = new OfficeVersionSaveTestWebAppFactory(world);
 
-        var response = await factory.CreateClient().PostAsJsonAsync(
+        var response = await Fixture.CreateClient().PostAsJsonAsync(
             "/api/office/save", OfficeVersionSaveWorld.VersionSave(documentId, RevisedBytes));
 
         response.StatusCode.Should().Be(HttpStatusCode.Forbidden);
@@ -1205,11 +1208,10 @@ public class OfficeVersionSaveContractTests
     [Fact]
     public async Task Post_OfficeSave_VersionSave_WhenTheDocumentHasNoSpePointers_Returns409Office017_AndNeverFallsBackToANewItem()
     {
-        var world = new OfficeVersionSaveWorld();
+        var world = Fixture.UseNewWorld();
         var (documentId, _) = world.SeedDocument("b!doc-drive", "Brief.docx", InitialBytes, withPointers: false);
-        using var factory = new OfficeVersionSaveTestWebAppFactory(world);
 
-        var response = await factory.CreateClient().PostAsJsonAsync(
+        var response = await Fixture.CreateClient().PostAsJsonAsync(
             "/api/office/save", OfficeVersionSaveWorld.VersionSave(documentId, RevisedBytes));
 
         response.StatusCode.Should().Be(HttpStatusCode.Conflict);
@@ -1222,11 +1224,10 @@ public class OfficeVersionSaveContractTests
     [Fact]
     public async Task Post_OfficeSave_ExistingDocumentIdWithIsNewVersionFalse_Returns400Office018_AndWritesNothing()
     {
-        var world = new OfficeVersionSaveWorld();
+        var world = Fixture.UseNewWorld();
         var (documentId, itemId) = world.SeedDocument("b!doc-drive", "Brief.docx", InitialBytes);
-        using var factory = new OfficeVersionSaveTestWebAppFactory(world);
 
-        var response = await factory.CreateClient().PostAsJsonAsync(
+        var response = await Fixture.CreateClient().PostAsJsonAsync(
             "/api/office/save", OfficeVersionSaveWorld.VersionSave(documentId, RevisedBytes, isNewVersion: false));
 
         response.StatusCode.Should().Be(HttpStatusCode.BadRequest);
@@ -1240,12 +1241,11 @@ public class OfficeVersionSaveContractTests
     [Fact]
     public async Task Post_OfficeSave_VersionSave_WhenTheItemIsLocked_Returns423Office019_AndCreatesNoRow()
     {
-        var world = new OfficeVersionSaveWorld();
+        var world = Fixture.UseNewWorld();
         var (documentId, itemId) = world.SeedDocument("b!doc-drive", "Brief.docx", InitialBytes);
         world.LockedItemIds.Add(itemId);
-        using var factory = new OfficeVersionSaveTestWebAppFactory(world);
 
-        var response = await factory.CreateClient().PostAsJsonAsync(
+        var response = await Fixture.CreateClient().PostAsJsonAsync(
             "/api/office/save", OfficeVersionSaveWorld.VersionSave(documentId, RevisedBytes));
 
         response.StatusCode.Should().Be((HttpStatusCode)423);
@@ -1264,9 +1264,8 @@ public class OfficeVersionSaveContractTests
     public async Task Post_OfficeSave_EmailOrAttachmentCarryingExistingDocumentId_IgnoresIt_AndBehavesAsBefore(
         SaveContentType contentType)
     {
-        var world = new OfficeVersionSaveWorld();
+        var world = Fixture.UseNewWorld();
         var (documentId, itemId) = world.SeedDocument("b!doc-drive", "Brief.docx", InitialBytes);
-        using var factory = new OfficeVersionSaveTestWebAppFactory(world);
 
         var request = new SaveRequest
         {
@@ -1292,7 +1291,7 @@ public class OfficeVersionSaveContractTests
             },
         };
 
-        var response = await factory.CreateClient().PostAsJsonAsync("/api/office/save", request);
+        var response = await Fixture.CreateClient().PostAsJsonAsync("/api/office/save", request);
 
         response.StatusCode.Should().Be(HttpStatusCode.Accepted);
         world.DocumentCreates.Should().Be(1, "the Email/Attachment save creates its own document, as before");
@@ -2865,7 +2864,15 @@ public sealed class OfficeVersionSaveSharedHost : OfficeVersionSaveTestWebAppFac
 /// </remarks>
 [Trait("status", "repaired")]
 public class OfficeSaveAddInWireContractTests
+    : SharedHostTest<OfficeVersionSaveSharedHost>, IClassFixture<OfficeVersionSaveSharedHost>
 {
+    // bff-test-host-sharing-r1 task 023: one host for the class; each test takes a fresh world (Fixture.UseNewWorld()), and the
+    // fixture empties the distributed cache and the ownership double between tests (copy of OfficeVersionSaveRevertTests).
+    public OfficeSaveAddInWireContractTests(OfficeVersionSaveSharedHost fixture)
+        : base(fixture)
+    {
+    }
+
     // FR-02 (task 014): REAL minimal .docx bytes — see the note on OfficeVersionSaveContractTests' fixtures.
     private static readonly byte[] InitialBytes = MinimalDocx.Create("wire initial");
     private static readonly byte[] Revision2 = MinimalDocx.Create("wire revision 2");
@@ -2923,12 +2930,11 @@ public class OfficeSaveAddInWireContractTests
     [Fact]
     public async Task Post_OfficeSave_PaneVersionSaveBody_Returns202_WritesAVersion_AndLeavesExactlyOneRow()
     {
-        var world = new OfficeVersionSaveWorld();
+        var world = Fixture.UseNewWorld();
         var (documentId, itemId) = world.SeedDocument("b!doc-drive", "Brief.docx", InitialBytes);
-        using var factory = new OfficeVersionSaveTestWebAppFactory(world);
         var key = Key("revision-2");
 
-        var response = await factory.CreateClient().SendAsync(
+        var response = await Fixture.CreateClient().SendAsync(
             PanePost(PaneBody(Revision2, documentId.ToString("D"), key), key));
 
         response.StatusCode.Should().Be(HttpStatusCode.Accepted);
@@ -2946,12 +2952,11 @@ public class OfficeSaveAddInWireContractTests
     public async Task Post_OfficeSave_PaneVersionSave_WithAnUppercaseId_IsCanonicalizedAtTheServerBoundary()
     {
         // ADR-044: the pane canonicalizes before sending, and the server does again — a typed Guid formatted "D".
-        var world = new OfficeVersionSaveWorld();
+        var world = Fixture.UseNewWorld();
         var (documentId, _) = world.SeedDocument("b!doc-drive", "Brief.docx", InitialBytes);
-        using var factory = new OfficeVersionSaveTestWebAppFactory(world);
         var key = Key("uppercase");
 
-        var response = await factory.CreateClient().SendAsync(
+        var response = await Fixture.CreateClient().SendAsync(
             PanePost(PaneBody(Revision2, documentId.ToString("D").ToUpperInvariant(), key), key));
 
         response.StatusCode.Should().Be(HttpStatusCode.Accepted);
@@ -2962,10 +2967,9 @@ public class OfficeSaveAddInWireContractTests
     [Fact]
     public async Task SuccessivePaneRevisions_EachWithItsOwnKey_AreEachWritten_AndAnIdenticalResendIsNot()
     {
-        var world = new OfficeVersionSaveWorld();
+        var world = Fixture.UseNewWorld();
         var (documentId, itemId) = world.SeedDocument("b!doc-drive", "Brief.docx", InitialBytes);
-        using var factory = new OfficeVersionSaveTestWebAppFactory(world);
-        var client = factory.CreateClient();
+        var client = Fixture.CreateClient();
         var id = documentId.ToString("D");
 
         (await client.SendAsync(PanePost(PaneBody(Revision2, id, Key("r2")), Key("r2"))))
@@ -2987,11 +2991,10 @@ public class OfficeSaveAddInWireContractTests
     {
         // The pane counts the failed attempt into its next key, so the retry is not answered with the FAILED job
         // that the refused attempt left behind under the first key.
-        var world = new OfficeVersionSaveWorld();
+        var world = Fixture.UseNewWorld();
         var (documentId, itemId) = world.SeedDocument("b!doc-drive", "Brief.docx", InitialBytes);
         world.LockedItemIds.Add(itemId);
-        using var factory = new OfficeVersionSaveTestWebAppFactory(world);
-        var client = factory.CreateClient();
+        var client = Fixture.CreateClient();
         var id = documentId.ToString("D");
 
         var refused = await client.SendAsync(PanePost(PaneBody(Revision2, id, Key("attempt-0")), Key("attempt-0")));
@@ -3010,11 +3013,10 @@ public class OfficeSaveAddInWireContractTests
     [Fact]
     public async Task Post_OfficeSave_PaneOverrideBody_CreatesANewRow_AndNeverEngagesTheVersionGate()
     {
-        var world = new OfficeVersionSaveWorld();
+        var world = Fixture.UseNewWorld();
         var (_, seededItemId) = world.SeedDocument("b!doc-drive", "Brief.docx", InitialBytes);
-        using var factory = new OfficeVersionSaveTestWebAppFactory(world);
 
-        var response = await factory.CreateClient().SendAsync(
+        var response = await Fixture.CreateClient().SendAsync(
             PanePost(PaneBody(Revision2, existingDocumentId: null, bodyKey: null, withTarget: true), Key("override")));
 
         response.StatusCode.Should().Be(HttpStatusCode.Accepted);
@@ -3049,7 +3051,15 @@ public class OfficeSaveAddInWireContractTests
 /// <c>OfficeService</c>. No <c>Mock&lt;HttpMessageHandler&gt;</c> (ADR-038 B1).</remarks>
 [Trait("status", "repaired")]
 public class OfficeSaveSpineIdempotencyContractTests
+    : SharedHostTest<OfficeVersionSaveSharedHost>, IClassFixture<OfficeVersionSaveSharedHost>
 {
+    // bff-test-host-sharing-r1 task 023: one host for the class; each test takes a fresh world (Fixture.UseNewWorld()), and the
+    // fixture empties the distributed cache and the ownership double between tests (copy of OfficeVersionSaveRevertTests).
+    public OfficeSaveSpineIdempotencyContractTests(OfficeVersionSaveSharedHost fixture)
+        : base(fixture)
+    {
+    }
+
     // FR-02 (task 014): REAL minimal .docx bytes — see the note on OfficeVersionSaveContractTests' fixtures.
     // The ContentHash assertions below are unaffected: they hash the REQUEST's base64, which the stamper
     // never touches (it works on a decoded copy and never writes back to the request).
@@ -3088,10 +3098,9 @@ public class OfficeSaveSpineIdempotencyContractTests
         // A client that keeps ONE header across revisions but sends a fresh body key per revision. Before task
         // 039 the header answered the second revision from the response cache — its body key, the key the save
         // spine treats as authoritative, was never consulted, and the new bytes were never written.
-        var world = new OfficeVersionSaveWorld();
+        var world = Fixture.UseNewWorld();
         var (documentId, itemId) = world.SeedDocument("b!doc-drive", "Brief.docx", InitialBytes);
-        using var factory = new OfficeVersionSaveTestWebAppFactory(world);
-        var client = factory.CreateClient();
+        var client = Fixture.CreateClient();
         var target = new SaveEntityReference { EntityType = "matter", EntityId = Guid.NewGuid() };
 
         var second = OfficeVersionSaveWorld.VersionSave(documentId, Revision2) with { TargetEntity = target, IdempotencyKey = "body-r2" };
@@ -3114,10 +3123,9 @@ public class OfficeSaveSpineIdempotencyContractTests
     [Fact]
     public async Task DocumentSave_WithAHeaderKeyOnly_IsKeyedByTheServer_NeverByTheHeader()
     {
-        var world = new OfficeVersionSaveWorld();
-        using var factory = new OfficeVersionSaveTestWebAppFactory(world);
+        var world = Fixture.UseNewWorld();
 
-        var response = await factory.CreateClient().SendAsync(
+        var response = await Fixture.CreateClient().SendAsync(
             Post(OfficeVersionSaveWorld.NewDocumentSave("Brief.docx", InitialBytes), "pane-header-key"));
 
         response.StatusCode.Should().Be(HttpStatusCode.Accepted);
@@ -3130,9 +3138,8 @@ public class OfficeSaveSpineIdempotencyContractTests
         // Email/Attachment replay is deliberately UNCHANGED by task 039: the pane's Outlook header already names
         // the immutable message (and record) the server key names, so a header hit is a request the persistent
         // key would also have de-duplicated. The subject is the only thing that differs here.
-        var world = new OfficeVersionSaveWorld();
-        using var factory = new OfficeVersionSaveTestWebAppFactory(world);
-        var client = factory.CreateClient();
+        var world = Fixture.UseNewWorld();
+        var client = Fixture.CreateClient();
         var target = new SaveEntityReference { EntityType = "matter", EntityId = Guid.NewGuid() };
         SaveRequest Email(string subject) => new()
         {
@@ -3155,11 +3162,10 @@ public class OfficeSaveSpineIdempotencyContractTests
     [Fact]
     public async Task DocumentCreateKey_CarriesTheContentHash()
     {
-        var world = new OfficeVersionSaveWorld();
-        using var factory = new OfficeVersionSaveTestWebAppFactory(world);
+        var world = Fixture.UseNewWorld();
         var request = OfficeVersionSaveWorld.NewDocumentSave("Brief.docx", InitialBytes);
 
-        (await factory.CreateClient().PostAsJsonAsync("/api/office/save", request))
+        (await Fixture.CreateClient().PostAsJsonAsync("/api/office/save", request))
             .StatusCode.Should().Be(HttpStatusCode.Accepted);
 
         var canonical = $"Document|matter|{request.TargetEntity!.EntityId}|||Brief.docx||create-content:{ContentHash(InitialBytes)}";
@@ -3170,12 +3176,11 @@ public class OfficeSaveSpineIdempotencyContractTests
     public async Task VersionSaveKey_IsUnchangedByTask039()
     {
         // Task 023's shape, pinned: the create-key change must not move it.
-        var world = new OfficeVersionSaveWorld();
+        var world = Fixture.UseNewWorld();
         var (documentId, _) = world.SeedDocument("b!doc-drive", "Brief.docx", InitialBytes);
-        using var factory = new OfficeVersionSaveTestWebAppFactory(world);
         var request = OfficeVersionSaveWorld.VersionSave(documentId, Revision2);
 
-        (await factory.CreateClient().PostAsJsonAsync("/api/office/save", request))
+        (await Fixture.CreateClient().PostAsJsonAsync("/api/office/save", request))
             .StatusCode.Should().Be(HttpStatusCode.Accepted);
 
         var canonical = $"Document|matter|{request.TargetEntity!.EntityId}|||Brief.docx|{documentId}|version-content:{ContentHash(Revision2)}";
@@ -3187,8 +3192,7 @@ public class OfficeSaveSpineIdempotencyContractTests
     [InlineData(SaveContentType.Attachment)]
     public async Task EmailAndAttachmentKeys_AreUnchangedByTask039(SaveContentType contentType)
     {
-        var world = new OfficeVersionSaveWorld();
-        using var factory = new OfficeVersionSaveTestWebAppFactory(world);
+        var world = Fixture.UseNewWorld();
         var target = new SaveEntityReference { EntityType = "matter", EntityId = Guid.NewGuid() };
         var request = new SaveRequest
         {
@@ -3202,7 +3206,7 @@ public class OfficeSaveSpineIdempotencyContractTests
                 : null,
         };
 
-        (await factory.CreateClient().PostAsJsonAsync("/api/office/save", request))
+        (await Fixture.CreateClient().PostAsJsonAsync("/api/office/save", request))
             .StatusCode.Should().Be(HttpStatusCode.Accepted);
 
         var canonical = contentType == SaveContentType.Email
@@ -3217,9 +3221,8 @@ public class OfficeSaveSpineIdempotencyContractTests
     [Fact]
     public async Task CompletedCreateSave_JobStatusCarriesTheCreatedDocumentId()
     {
-        var world = new OfficeVersionSaveWorld();
-        using var factory = new OfficeVersionSaveTestWebAppFactory(world);
-        var client = factory.CreateClient();
+        var world = Fixture.UseNewWorld();
+        var client = Fixture.CreateClient();
 
         var response = await client.PostAsJsonAsync("/api/office/save", OfficeVersionSaveWorld.NewDocumentSave("Brief.docx", InitialBytes));
         response.StatusCode.Should().Be(HttpStatusCode.Accepted);
@@ -3238,10 +3241,9 @@ public class OfficeSaveSpineIdempotencyContractTests
     [Fact]
     public async Task CompletedVersionSave_JobStatusCarriesTheExistingDocumentId()
     {
-        var world = new OfficeVersionSaveWorld();
+        var world = Fixture.UseNewWorld();
         var (documentId, itemId) = world.SeedDocument("b!doc-drive", "Brief.docx", InitialBytes);
-        using var factory = new OfficeVersionSaveTestWebAppFactory(world);
-        var client = factory.CreateClient();
+        var client = Fixture.CreateClient();
 
         var response = await client.PostAsJsonAsync("/api/office/save", OfficeVersionSaveWorld.VersionSave(documentId, Revision2));
         response.StatusCode.Should().Be(HttpStatusCode.Accepted);
@@ -3258,9 +3260,8 @@ public class OfficeSaveSpineIdempotencyContractTests
     public async Task CompletedEmailSave_JobStatusCarriesItsDocumentId()
     {
         // Finding 3 is equally a defect for Outlook: the same pane hook needs the id to reach its success state.
-        var world = new OfficeVersionSaveWorld();
-        using var factory = new OfficeVersionSaveTestWebAppFactory(world);
-        var client = factory.CreateClient();
+        var world = Fixture.UseNewWorld();
+        var client = Fixture.CreateClient();
         var request = new SaveRequest
         {
             ContentType = SaveContentType.Email,
@@ -3284,10 +3285,9 @@ public class OfficeSaveSpineIdempotencyContractTests
         // The IMMUTABLE suppress branch (Email/Attachment only since task 028): no row is created, the transient
         // upload is deleted, and the job completes "DeduplicatedToExisting". It now names the canonical it
         // resolved to, so the pane can open that document instead of stalling on the job card.
-        var world = new OfficeVersionSaveWorld();
+        var world = Fixture.UseNewWorld();
         var (canonicalId, _) = world.SeedDocument("b!doc-drive", "Exhibit A.pdf", Revision2);
-        using var factory = new OfficeVersionSaveTestWebAppFactory(world);
-        var client = factory.CreateClient();
+        var client = Fixture.CreateClient();
         var request = new SaveRequest
         {
             ContentType = SaveContentType.Attachment,

@@ -1,0 +1,31 @@
+{
+  "schemaVersion": "1.0",
+  "id": "NTC-NEG-CLIENT-007",
+  "synthetic": true,
+  "channel": "email",
+  "email": {
+    "from": "Desmond Achterberg <desmond@halvorsen.example>",
+    "to": [
+      "docketing@ashgrove-whitlow.example"
+    ],
+    "sentAt": "2026-03-06T08:28:00Z",
+    "subject": "File a continuation of 18/648014",
+    "body": "Hello,\n\nWe would like a continuation filed for 18/648014 before the parent issues, with claims directed to the second embodiment. Can you send an estimate and a draft claim set by the end of next week?\n\nBest,\nDesmond Achterberg"
+  },
+  "label": {
+    "kind": "negative",
+    "negativeCategory": "client-instruction",
+    "route": "intake",
+    "routeReason": "Client instruction to file a continuation (family member creation); ip-instruction harness.",
+    "assetMatch": {
+      "numberKind": "applicationNumber",
+      "normalised": "18648014",
+      "span": {
+        "part": "email.subject",
+        "start": 23,
+        "end": 32,
+        "text": "18/648014"
+      }
+    }
+  }
+}

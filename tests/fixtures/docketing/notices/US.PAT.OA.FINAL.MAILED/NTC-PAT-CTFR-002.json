@@ -1,0 +1,113 @@
+{
+  "schemaVersion": "1.0",
+  "id": "NTC-PAT-CTFR-002",
+  "synthetic": true,
+  "channel": "emailWithAttachment",
+  "email": {
+    "from": "USPTO Patent Center Notices <no-reply@notices.uspto.example>",
+    "to": [
+      "docketing@pcd-ip.example"
+    ],
+    "sentAt": "2026-09-10T09:12:00Z",
+    "subject": "Final Rejection - Application 19/526498",
+    "body": "Please find attached the official communication for application 19/526498.\nThe full text is in the attached PDF. No further action has been taken on our side.\n\nDocket system notice, do not reply."
+  },
+  "attachments": [
+    {
+      "fileName": "communication-002.pdf",
+      "contentType": "application/pdf",
+      "textSource": "pdfText",
+      "text": "United States Patent and Trademark Office\nFinal Rejection\nDocument Code: CTFR\nMail Date: 2026-09-08\nApplication No.: 19/526498\nExaminer: Wystan Pell    Art Unit: 2341\nApplicant: Halvorsen Pellam Materials Co.\nAttorney Docket No.: TSM-9283\n\nThe amendments filed in response to the earlier action did not overcome the rejections, and claims 1-16 remain rejected. Because new grounds were not needed to address the amendments, this action is final.\n\nThe shortened statutory period ends three (3) months from the mailing date. Paid extensions cannot carry the reply past 6 months from that date.\n\nPlease reply to: Commissioner for Patents, Office of Correspondence."
+    }
+  ],
+  "label": {
+    "kind": "positive",
+    "actionTypeCode": "US.PAT.OA.FINAL.MAILED",
+    "ipType": "PATENT",
+    "office": "US",
+    "recognition": {
+      "expected": "documentCode",
+      "signals": [
+        {
+          "kind": "ifwDocumentCode",
+          "value": "CTFR",
+          "span": {
+            "part": "attachment.0",
+            "start": 73,
+            "end": 77,
+            "text": "CTFR"
+          }
+        },
+        {
+          "kind": "titlePhrase",
+          "value": "Final Rejection",
+          "span": {
+            "part": "email.subject",
+            "start": 0,
+            "end": 15,
+            "text": "Final Rejection"
+          }
+        }
+      ]
+    },
+    "baseDate": {
+      "kind": "mailDate",
+      "value": "2026-09-08",
+      "span": {
+        "part": "attachment.0",
+        "start": 89,
+        "end": 99,
+        "text": "2026-09-08"
+      }
+    },
+    "fields": [
+      {
+        "name": "responsePeriod",
+        "value": "P3M",
+        "span": {
+          "part": "attachment.0",
+          "start": 483,
+          "end": 499,
+          "text": "three (3) months"
+        }
+      },
+      {
+        "name": "statutoryMax",
+        "value": "P6M",
+        "span": {
+          "part": "attachment.0",
+          "start": 567,
+          "end": 575,
+          "text": "6 months"
+        }
+      },
+      {
+        "name": "claimsRejected",
+        "value": [
+          "1-16"
+        ],
+        "span": {
+          "part": "attachment.0",
+          "start": 339,
+          "end": 343,
+          "text": "1-16"
+        }
+      }
+    ],
+    "assetMatch": {
+      "numberKind": "applicationNumber",
+      "normalised": "19526498",
+      "span": {
+        "part": "email.subject",
+        "start": 30,
+        "end": 39,
+        "text": "19/526498"
+      }
+    },
+    "variant": [
+      "clean-attachment",
+      "iso-date",
+      "number-no-commas"
+    ]
+  }
+}

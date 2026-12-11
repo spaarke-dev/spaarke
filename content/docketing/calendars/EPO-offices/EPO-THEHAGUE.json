@@ -1,0 +1,1182 @@
+{
+  "schemaVersion": "1.0",
+  "calendarId": "EPO-THEHAGUE",
+  "office": "EP",
+  "kind": "office",
+  "timeZone": "Europe/Amsterdam",
+  "calendarVersion": "2026.1",
+  "description": "Draft, not counsel-verified. EPO The Hague filing office: closing days 2015-2028 other than Saturdays and Sundays, read from the EPO's yearly closing-day notices in the Official Journal (2015 to 2027 as published; additions OJ EPO 2020 A56 and A139 included). recordedAt is the date of the notice; publishedOn is its OJ online publication date. 2028 is provisional: the notice is not yet published, so only holidays following a fixed or Easter-based rule and the office pattern of the 2027 notice are listed; bridging days and any other discretionary closing days of 2028 are unknown (gap). Labour Day 2028 is listed for Munich and Berlin only, as in the 2023-2026 notices. Labels are the notice's own names; the closing office columns are the notice table's.",
+  "assurance": "authored-draft",
+  "coverage": {
+    "from": "2015-01-01",
+    "to": "2028-12-31"
+  },
+  "weekendDays": [
+    "SATURDAY",
+    "SUNDAY"
+  ],
+  "sources": [
+    {
+      "id": "EPO-OJ-2014-A108",
+      "title": "OJ EPO 2014, A108 - Notice of 30 October 2014: closing days of the EPO filing offices in 2015",
+      "url": "https://www.epo.org/en/legal/official-journal/2014/11/a108",
+      "publishedOn": "2014-11-30"
+    },
+    {
+      "id": "EPO-OJ-2015-A69",
+      "title": "OJ EPO 2015, A69 - Notice of 27 July 2015: closing days of the EPO filing offices in 2016",
+      "url": "https://www.epo.org/en/legal/official-journal/2015/08/a69",
+      "publishedOn": "2015-08-31"
+    },
+    {
+      "id": "EPO-OJ-2016-A74",
+      "title": "OJ EPO 2016, A74 - Notice of 21 July 2016: closing days of the EPO filing offices in 2017",
+      "url": "https://www.epo.org/en/legal/official-journal/2016/09/a74",
+      "publishedOn": "2016-09-30"
+    },
+    {
+      "id": "EPO-OJ-2017-A97",
+      "title": "OJ EPO 2017, A97 - Notice of 7 November 2017: closing days of the EPO filing offices in 2018",
+      "url": "https://www.epo.org/en/legal/official-journal/2017/11/a97",
+      "publishedOn": "2017-11-30"
+    },
+    {
+      "id": "EPO-OJ-2018-A81",
+      "title": "OJ EPO 2018, A81 - Notice of 5 October 2018: closing days of the EPO filing offices in 2019",
+      "url": "https://www.epo.org/en/legal/official-journal/2018/10/a81",
+      "publishedOn": "2018-10-31"
+    },
+    {
+      "id": "EPO-OJ-2019-A97",
+      "title": "OJ EPO 2019, A97 - Notice of 14 November 2019: closing days of the EPO filing offices in 2020",
+      "url": "https://www.epo.org/en/legal/official-journal/2019/11/a97",
+      "publishedOn": "2019-11-29"
+    },
+    {
+      "id": "EPO-OJ-2020-A115",
+      "title": "OJ EPO 2020, A115 - Notice of 16 October 2020: closing days of the EPO filing offices in 2021",
+      "url": "https://www.epo.org/en/legal/official-journal/2020/10/a115",
+      "publishedOn": "2020-10-30"
+    },
+    {
+      "id": "EPO-OJ-2021-A85",
+      "title": "OJ EPO 2021, A85 - Notice of 11 November 2021: closing days of the EPO filing offices in 2022",
+      "url": "https://www.epo.org/en/legal/official-journal/2021/11/a85",
+      "publishedOn": "2021-11-30"
+    },
+    {
+      "id": "EPO-OJ-2022-A107",
+      "title": "OJ EPO 2022, A107 - Notice of 14 November 2022: closing days of the EPO filing offices in 2023",
+      "url": "https://www.epo.org/en/legal/official-journal/2022/11/a107",
+      "publishedOn": "2022-11-30"
+    },
+    {
+      "id": "EPO-OJ-2023-A80",
+      "title": "OJ EPO 2023, A80 - Notice of 11 September 2023: closing days of the EPO filing offices in 2024",
+      "url": "https://www.epo.org/en/legal/official-journal/2023/09/a80",
+      "publishedOn": "2023-09-29"
+    },
+    {
+      "id": "EPO-OJ-2024-A91",
+      "title": "OJ EPO 2024, A91 - Notice of 16 October 2024: closing days of the EPO filing offices in 2025",
+      "url": "https://www.epo.org/en/legal/official-journal/2024/10/a91",
+      "publishedOn": "2024-10-31"
+    },
+    {
+      "id": "EPO-OJ-2025-A40",
+      "title": "OJ EPO 2025, A40 - Notice of 10 June 2025: closing days of the EPO filing offices in 2026",
+      "url": "https://www.epo.org/en/legal/official-journal/2025/06/a40",
+      "publishedOn": "2025-06-30"
+    },
+    {
+      "id": "EPO-OJ-2026-A30",
+      "title": "OJ EPO 2026, A30 - Notice of 27 May 2026: closing days of the EPO filing offices in 2027",
+      "url": "https://www.epo.org/en/legal/official-journal/2026/06/a30",
+      "publishedOn": "2026-06-30"
+    },
+    {
+      "id": "EPO-OJ-2020-A56",
+      "title": "OJ EPO 2020, A56 - Decision of 27 April 2020: closure of the EPO filing offices on 22 May 2020",
+      "url": "https://www.epo.org/en/legal/official-journal/2020/05/a56",
+      "publishedOn": "2020-05-29"
+    },
+    {
+      "id": "EPO-OJ-2020-A139",
+      "title": "OJ EPO 2020, A139 - Notice of 16 December 2020: additional days on which the EPO filing offices are closed in 2021",
+      "url": "https://www.epo.org/en/legal/official-journal/2020/12/a139",
+      "publishedOn": "2020-12-22"
+    }
+  ],
+  "closedDays": [
+    {
+      "date": "2015-01-01",
+      "label": "New Year's Day",
+      "sourceRef": "EPO-OJ-2014-A108",
+      "recordedAt": "2014-10-30T00:00:00Z"
+    },
+    {
+      "date": "2015-01-02",
+      "label": "Bridging day",
+      "sourceRef": "EPO-OJ-2014-A108",
+      "recordedAt": "2014-10-30T00:00:00Z"
+    },
+    {
+      "date": "2015-04-03",
+      "label": "Good Friday",
+      "sourceRef": "EPO-OJ-2014-A108",
+      "recordedAt": "2014-10-30T00:00:00Z"
+    },
+    {
+      "date": "2015-04-06",
+      "label": "Easter Monday",
+      "sourceRef": "EPO-OJ-2014-A108",
+      "recordedAt": "2014-10-30T00:00:00Z"
+    },
+    {
+      "date": "2015-04-27",
+      "label": "National Holiday",
+      "sourceRef": "EPO-OJ-2014-A108",
+      "recordedAt": "2014-10-30T00:00:00Z"
+    },
+    {
+      "date": "2015-05-01",
+      "label": "Labour Day",
+      "sourceRef": "EPO-OJ-2014-A108",
+      "recordedAt": "2014-10-30T00:00:00Z"
+    },
+    {
+      "date": "2015-05-05",
+      "label": "Liberation Day",
+      "sourceRef": "EPO-OJ-2014-A108",
+      "recordedAt": "2014-10-30T00:00:00Z"
+    },
+    {
+      "date": "2015-05-14",
+      "label": "Ascension Day",
+      "sourceRef": "EPO-OJ-2014-A108",
+      "recordedAt": "2014-10-30T00:00:00Z"
+    },
+    {
+      "date": "2015-05-25",
+      "label": "Whit Monday",
+      "sourceRef": "EPO-OJ-2014-A108",
+      "recordedAt": "2014-10-30T00:00:00Z"
+    },
+    {
+      "date": "2015-12-24",
+      "label": "Christmas Eve",
+      "sourceRef": "EPO-OJ-2014-A108",
+      "recordedAt": "2014-10-30T00:00:00Z"
+    },
+    {
+      "date": "2015-12-25",
+      "label": "Christmas Day",
+      "sourceRef": "EPO-OJ-2014-A108",
+      "recordedAt": "2014-10-30T00:00:00Z"
+    },
+    {
+      "date": "2015-12-28",
+      "label": "Bridging day",
+      "sourceRef": "EPO-OJ-2014-A108",
+      "recordedAt": "2014-10-30T00:00:00Z"
+    },
+    {
+      "date": "2015-12-29",
+      "label": "Bridging day",
+      "sourceRef": "EPO-OJ-2014-A108",
+      "recordedAt": "2014-10-30T00:00:00Z"
+    },
+    {
+      "date": "2015-12-30",
+      "label": "Bridging day",
+      "sourceRef": "EPO-OJ-2014-A108",
+      "recordedAt": "2014-10-30T00:00:00Z"
+    },
+    {
+      "date": "2015-12-31",
+      "label": "New Year's Eve",
+      "sourceRef": "EPO-OJ-2014-A108",
+      "recordedAt": "2014-10-30T00:00:00Z"
+    },
+    {
+      "date": "2016-01-01",
+      "label": "New Year's Day",
+      "sourceRef": "EPO-OJ-2015-A69",
+      "recordedAt": "2015-07-27T00:00:00Z"
+    },
+    {
+      "date": "2016-03-25",
+      "label": "Good Friday",
+      "sourceRef": "EPO-OJ-2015-A69",
+      "recordedAt": "2015-07-27T00:00:00Z"
+    },
+    {
+      "date": "2016-03-28",
+      "label": "Easter Monday",
+      "sourceRef": "EPO-OJ-2015-A69",
+      "recordedAt": "2015-07-27T00:00:00Z"
+    },
+    {
+      "date": "2016-04-27",
+      "label": "National Holiday",
+      "sourceRef": "EPO-OJ-2015-A69",
+      "recordedAt": "2015-07-27T00:00:00Z"
+    },
+    {
+      "date": "2016-05-05",
+      "label": "Ascension Day",
+      "sourceRef": "EPO-OJ-2015-A69",
+      "recordedAt": "2015-07-27T00:00:00Z"
+    },
+    {
+      "date": "2016-05-16",
+      "label": "Whit Monday",
+      "sourceRef": "EPO-OJ-2015-A69",
+      "recordedAt": "2015-07-27T00:00:00Z"
+    },
+    {
+      "date": "2016-12-26",
+      "label": "Boxing Day",
+      "sourceRef": "EPO-OJ-2015-A69",
+      "recordedAt": "2015-07-27T00:00:00Z"
+    },
+    {
+      "date": "2016-12-27",
+      "label": "Bridging day",
+      "sourceRef": "EPO-OJ-2015-A69",
+      "recordedAt": "2015-07-27T00:00:00Z"
+    },
+    {
+      "date": "2016-12-28",
+      "label": "Bridging day",
+      "sourceRef": "EPO-OJ-2015-A69",
+      "recordedAt": "2015-07-27T00:00:00Z"
+    },
+    {
+      "date": "2016-12-29",
+      "label": "Bridging day",
+      "sourceRef": "EPO-OJ-2015-A69",
+      "recordedAt": "2015-07-27T00:00:00Z"
+    },
+    {
+      "date": "2016-12-30",
+      "label": "Bridging day",
+      "sourceRef": "EPO-OJ-2015-A69",
+      "recordedAt": "2015-07-27T00:00:00Z"
+    },
+    {
+      "date": "2017-04-14",
+      "label": "Good Friday",
+      "sourceRef": "EPO-OJ-2016-A74",
+      "recordedAt": "2016-07-21T00:00:00Z"
+    },
+    {
+      "date": "2017-04-17",
+      "label": "Easter Monday",
+      "sourceRef": "EPO-OJ-2016-A74",
+      "recordedAt": "2016-07-21T00:00:00Z"
+    },
+    {
+      "date": "2017-04-27",
+      "label": "National Holiday",
+      "sourceRef": "EPO-OJ-2016-A74",
+      "recordedAt": "2016-07-21T00:00:00Z"
+    },
+    {
+      "date": "2017-05-01",
+      "label": "Labour Day",
+      "sourceRef": "EPO-OJ-2016-A74",
+      "recordedAt": "2016-07-21T00:00:00Z"
+    },
+    {
+      "date": "2017-05-05",
+      "label": "Liberation Day",
+      "sourceRef": "EPO-OJ-2016-A74",
+      "recordedAt": "2016-07-21T00:00:00Z"
+    },
+    {
+      "date": "2017-05-25",
+      "label": "Ascension Day",
+      "sourceRef": "EPO-OJ-2016-A74",
+      "recordedAt": "2016-07-21T00:00:00Z"
+    },
+    {
+      "date": "2017-06-05",
+      "label": "Whit Monday",
+      "sourceRef": "EPO-OJ-2016-A74",
+      "recordedAt": "2016-07-21T00:00:00Z"
+    },
+    {
+      "date": "2017-12-25",
+      "label": "Christmas Day",
+      "sourceRef": "EPO-OJ-2016-A74",
+      "recordedAt": "2016-07-21T00:00:00Z"
+    },
+    {
+      "date": "2017-12-26",
+      "label": "Boxing Day",
+      "sourceRef": "EPO-OJ-2016-A74",
+      "recordedAt": "2016-07-21T00:00:00Z"
+    },
+    {
+      "date": "2017-12-27",
+      "label": "Bridging day",
+      "sourceRef": "EPO-OJ-2016-A74",
+      "recordedAt": "2016-07-21T00:00:00Z"
+    },
+    {
+      "date": "2017-12-28",
+      "label": "Bridging day",
+      "sourceRef": "EPO-OJ-2016-A74",
+      "recordedAt": "2016-07-21T00:00:00Z"
+    },
+    {
+      "date": "2017-12-29",
+      "label": "Bridging day",
+      "sourceRef": "EPO-OJ-2016-A74",
+      "recordedAt": "2016-07-21T00:00:00Z"
+    },
+    {
+      "date": "2018-01-01",
+      "label": "New Year's Day",
+      "sourceRef": "EPO-OJ-2017-A97",
+      "recordedAt": "2017-11-07T00:00:00Z"
+    },
+    {
+      "date": "2018-03-30",
+      "label": "Good Friday",
+      "sourceRef": "EPO-OJ-2017-A97",
+      "recordedAt": "2017-11-07T00:00:00Z"
+    },
+    {
+      "date": "2018-04-02",
+      "label": "Easter Monday",
+      "sourceRef": "EPO-OJ-2017-A97",
+      "recordedAt": "2017-11-07T00:00:00Z"
+    },
+    {
+      "date": "2018-04-27",
+      "label": "National Holiday",
+      "sourceRef": "EPO-OJ-2017-A97",
+      "recordedAt": "2017-11-07T00:00:00Z"
+    },
+    {
+      "date": "2018-05-01",
+      "label": "Labour Day",
+      "sourceRef": "EPO-OJ-2017-A97",
+      "recordedAt": "2017-11-07T00:00:00Z"
+    },
+    {
+      "date": "2018-05-10",
+      "label": "Ascension Day",
+      "sourceRef": "EPO-OJ-2017-A97",
+      "recordedAt": "2017-11-07T00:00:00Z"
+    },
+    {
+      "date": "2018-05-21",
+      "label": "Whit Monday",
+      "sourceRef": "EPO-OJ-2017-A97",
+      "recordedAt": "2017-11-07T00:00:00Z"
+    },
+    {
+      "date": "2018-11-01",
+      "label": "All Saints' Day",
+      "sourceRef": "EPO-OJ-2017-A97",
+      "recordedAt": "2017-11-07T00:00:00Z"
+    },
+    {
+      "date": "2018-12-24",
+      "label": "Christmas Eve",
+      "sourceRef": "EPO-OJ-2017-A97",
+      "recordedAt": "2017-11-07T00:00:00Z"
+    },
+    {
+      "date": "2018-12-25",
+      "label": "Christmas Day",
+      "sourceRef": "EPO-OJ-2017-A97",
+      "recordedAt": "2017-11-07T00:00:00Z"
+    },
+    {
+      "date": "2018-12-26",
+      "label": "Boxing Day",
+      "sourceRef": "EPO-OJ-2017-A97",
+      "recordedAt": "2017-11-07T00:00:00Z"
+    },
+    {
+      "date": "2018-12-27",
+      "label": "Bridging day",
+      "sourceRef": "EPO-OJ-2017-A97",
+      "recordedAt": "2017-11-07T00:00:00Z"
+    },
+    {
+      "date": "2018-12-28",
+      "label": "Bridging day",
+      "sourceRef": "EPO-OJ-2017-A97",
+      "recordedAt": "2017-11-07T00:00:00Z"
+    },
+    {
+      "date": "2018-12-31",
+      "label": "New Year's Eve",
+      "sourceRef": "EPO-OJ-2017-A97",
+      "recordedAt": "2017-11-07T00:00:00Z"
+    },
+    {
+      "date": "2019-01-01",
+      "label": "New Year's Day",
+      "sourceRef": "EPO-OJ-2018-A81",
+      "recordedAt": "2018-10-05T00:00:00Z"
+    },
+    {
+      "date": "2019-04-19",
+      "label": "Good Friday",
+      "sourceRef": "EPO-OJ-2018-A81",
+      "recordedAt": "2018-10-05T00:00:00Z"
+    },
+    {
+      "date": "2019-04-22",
+      "label": "Easter Monday",
+      "sourceRef": "EPO-OJ-2018-A81",
+      "recordedAt": "2018-10-05T00:00:00Z"
+    },
+    {
+      "date": "2019-05-01",
+      "label": "Labour Day",
+      "sourceRef": "EPO-OJ-2018-A81",
+      "recordedAt": "2018-10-05T00:00:00Z"
+    },
+    {
+      "date": "2019-05-30",
+      "label": "Ascension Day",
+      "sourceRef": "EPO-OJ-2018-A81",
+      "recordedAt": "2018-10-05T00:00:00Z"
+    },
+    {
+      "date": "2019-06-10",
+      "label": "Whit Monday",
+      "sourceRef": "EPO-OJ-2018-A81",
+      "recordedAt": "2018-10-05T00:00:00Z"
+    },
+    {
+      "date": "2019-12-23",
+      "label": "Bridging day",
+      "sourceRef": "EPO-OJ-2018-A81",
+      "recordedAt": "2018-10-05T00:00:00Z"
+    },
+    {
+      "date": "2019-12-24",
+      "label": "Christmas Eve",
+      "sourceRef": "EPO-OJ-2018-A81",
+      "recordedAt": "2018-10-05T00:00:00Z"
+    },
+    {
+      "date": "2019-12-25",
+      "label": "Christmas Day",
+      "sourceRef": "EPO-OJ-2018-A81",
+      "recordedAt": "2018-10-05T00:00:00Z"
+    },
+    {
+      "date": "2019-12-26",
+      "label": "Boxing Day",
+      "sourceRef": "EPO-OJ-2018-A81",
+      "recordedAt": "2018-10-05T00:00:00Z"
+    },
+    {
+      "date": "2019-12-27",
+      "label": "Bridging day",
+      "sourceRef": "EPO-OJ-2018-A81",
+      "recordedAt": "2018-10-05T00:00:00Z"
+    },
+    {
+      "date": "2019-12-30",
+      "label": "Bridging day",
+      "sourceRef": "EPO-OJ-2018-A81",
+      "recordedAt": "2018-10-05T00:00:00Z"
+    },
+    {
+      "date": "2019-12-31",
+      "label": "New Year's Eve",
+      "sourceRef": "EPO-OJ-2018-A81",
+      "recordedAt": "2018-10-05T00:00:00Z"
+    },
+    {
+      "date": "2020-01-01",
+      "label": "New Year's Day",
+      "sourceRef": "EPO-OJ-2019-A97",
+      "recordedAt": "2019-11-14T00:00:00Z"
+    },
+    {
+      "date": "2020-04-10",
+      "label": "Good Friday",
+      "sourceRef": "EPO-OJ-2019-A97",
+      "recordedAt": "2019-11-14T00:00:00Z"
+    },
+    {
+      "date": "2020-04-13",
+      "label": "Easter Monday",
+      "sourceRef": "EPO-OJ-2019-A97",
+      "recordedAt": "2019-11-14T00:00:00Z"
+    },
+    {
+      "date": "2020-04-27",
+      "label": "King's Day",
+      "sourceRef": "EPO-OJ-2019-A97",
+      "recordedAt": "2019-11-14T00:00:00Z"
+    },
+    {
+      "date": "2020-05-01",
+      "label": "Labour Day",
+      "sourceRef": "EPO-OJ-2019-A97",
+      "recordedAt": "2019-11-14T00:00:00Z"
+    },
+    {
+      "date": "2020-05-05",
+      "label": "Liberation Day",
+      "sourceRef": "EPO-OJ-2019-A97",
+      "recordedAt": "2019-11-14T00:00:00Z"
+    },
+    {
+      "date": "2020-05-21",
+      "label": "Ascension Day",
+      "sourceRef": "EPO-OJ-2019-A97",
+      "recordedAt": "2019-11-14T00:00:00Z"
+    },
+    {
+      "date": "2020-05-22",
+      "label": "Additional closing day",
+      "sourceRef": "EPO-OJ-2020-A56",
+      "recordedAt": "2020-04-27T00:00:00Z"
+    },
+    {
+      "date": "2020-06-01",
+      "label": "Whit Monday",
+      "sourceRef": "EPO-OJ-2019-A97",
+      "recordedAt": "2019-11-14T00:00:00Z"
+    },
+    {
+      "date": "2020-12-24",
+      "label": "Christmas Eve",
+      "sourceRef": "EPO-OJ-2019-A97",
+      "recordedAt": "2019-11-14T00:00:00Z"
+    },
+    {
+      "date": "2020-12-25",
+      "label": "Christmas Day",
+      "sourceRef": "EPO-OJ-2019-A97",
+      "recordedAt": "2019-11-14T00:00:00Z"
+    },
+    {
+      "date": "2020-12-28",
+      "label": "Bridging day",
+      "sourceRef": "EPO-OJ-2019-A97",
+      "recordedAt": "2019-11-14T00:00:00Z"
+    },
+    {
+      "date": "2020-12-29",
+      "label": "Bridging day",
+      "sourceRef": "EPO-OJ-2019-A97",
+      "recordedAt": "2019-11-14T00:00:00Z"
+    },
+    {
+      "date": "2020-12-30",
+      "label": "Bridging day",
+      "sourceRef": "EPO-OJ-2019-A97",
+      "recordedAt": "2019-11-14T00:00:00Z"
+    },
+    {
+      "date": "2020-12-31",
+      "label": "New Year's Eve",
+      "sourceRef": "EPO-OJ-2019-A97",
+      "recordedAt": "2019-11-14T00:00:00Z"
+    },
+    {
+      "date": "2021-01-01",
+      "label": "New Year's Day",
+      "sourceRef": "EPO-OJ-2020-A115",
+      "recordedAt": "2020-10-16T00:00:00Z"
+    },
+    {
+      "date": "2021-01-04",
+      "label": "Additional closing day (COVID-19)",
+      "sourceRef": "EPO-OJ-2020-A139",
+      "recordedAt": "2020-12-16T00:00:00Z"
+    },
+    {
+      "date": "2021-01-05",
+      "label": "Additional closing day (COVID-19)",
+      "sourceRef": "EPO-OJ-2020-A139",
+      "recordedAt": "2020-12-16T00:00:00Z"
+    },
+    {
+      "date": "2021-01-06",
+      "label": "Epiphany",
+      "sourceRef": "EPO-OJ-2020-A139",
+      "recordedAt": "2020-12-16T00:00:00Z"
+    },
+    {
+      "date": "2021-01-07",
+      "label": "Additional closing day (COVID-19)",
+      "sourceRef": "EPO-OJ-2020-A139",
+      "recordedAt": "2020-12-16T00:00:00Z"
+    },
+    {
+      "date": "2021-01-08",
+      "label": "Additional closing day (COVID-19)",
+      "sourceRef": "EPO-OJ-2020-A139",
+      "recordedAt": "2020-12-16T00:00:00Z"
+    },
+    {
+      "date": "2021-04-02",
+      "label": "Good Friday",
+      "sourceRef": "EPO-OJ-2020-A115",
+      "recordedAt": "2020-10-16T00:00:00Z"
+    },
+    {
+      "date": "2021-04-05",
+      "label": "Easter Monday",
+      "sourceRef": "EPO-OJ-2020-A115",
+      "recordedAt": "2020-10-16T00:00:00Z"
+    },
+    {
+      "date": "2021-04-27",
+      "label": "King's Day",
+      "sourceRef": "EPO-OJ-2020-A115",
+      "recordedAt": "2020-10-16T00:00:00Z"
+    },
+    {
+      "date": "2021-05-05",
+      "label": "Liberation Day",
+      "sourceRef": "EPO-OJ-2020-A115",
+      "recordedAt": "2020-10-16T00:00:00Z"
+    },
+    {
+      "date": "2021-05-13",
+      "label": "Ascension Day",
+      "sourceRef": "EPO-OJ-2020-A115",
+      "recordedAt": "2020-10-16T00:00:00Z"
+    },
+    {
+      "date": "2021-05-24",
+      "label": "Whit Monday",
+      "sourceRef": "EPO-OJ-2020-A115",
+      "recordedAt": "2020-10-16T00:00:00Z"
+    },
+    {
+      "date": "2021-12-24",
+      "label": "Christmas Eve",
+      "sourceRef": "EPO-OJ-2020-A115",
+      "recordedAt": "2020-10-16T00:00:00Z"
+    },
+    {
+      "date": "2021-12-27",
+      "label": "Bridging day",
+      "sourceRef": "EPO-OJ-2020-A115",
+      "recordedAt": "2020-10-16T00:00:00Z"
+    },
+    {
+      "date": "2021-12-28",
+      "label": "Bridging day",
+      "sourceRef": "EPO-OJ-2020-A115",
+      "recordedAt": "2020-10-16T00:00:00Z"
+    },
+    {
+      "date": "2021-12-29",
+      "label": "Bridging day",
+      "sourceRef": "EPO-OJ-2020-A115",
+      "recordedAt": "2020-10-16T00:00:00Z"
+    },
+    {
+      "date": "2021-12-30",
+      "label": "Bridging day",
+      "sourceRef": "EPO-OJ-2020-A115",
+      "recordedAt": "2020-10-16T00:00:00Z"
+    },
+    {
+      "date": "2021-12-31",
+      "label": "New Year's Eve",
+      "sourceRef": "EPO-OJ-2020-A115",
+      "recordedAt": "2020-10-16T00:00:00Z"
+    },
+    {
+      "date": "2022-04-15",
+      "label": "Good Friday",
+      "sourceRef": "EPO-OJ-2021-A85",
+      "recordedAt": "2021-11-11T00:00:00Z"
+    },
+    {
+      "date": "2022-04-18",
+      "label": "Easter Monday",
+      "sourceRef": "EPO-OJ-2021-A85",
+      "recordedAt": "2021-11-11T00:00:00Z"
+    },
+    {
+      "date": "2022-04-27",
+      "label": "King's Day",
+      "sourceRef": "EPO-OJ-2021-A85",
+      "recordedAt": "2021-11-11T00:00:00Z"
+    },
+    {
+      "date": "2022-05-05",
+      "label": "Liberation Day",
+      "sourceRef": "EPO-OJ-2021-A85",
+      "recordedAt": "2021-11-11T00:00:00Z"
+    },
+    {
+      "date": "2022-05-26",
+      "label": "Ascension Day",
+      "sourceRef": "EPO-OJ-2021-A85",
+      "recordedAt": "2021-11-11T00:00:00Z"
+    },
+    {
+      "date": "2022-06-06",
+      "label": "Whit Monday",
+      "sourceRef": "EPO-OJ-2021-A85",
+      "recordedAt": "2021-11-11T00:00:00Z"
+    },
+    {
+      "date": "2022-12-26",
+      "label": "Boxing Day",
+      "sourceRef": "EPO-OJ-2021-A85",
+      "recordedAt": "2021-11-11T00:00:00Z"
+    },
+    {
+      "date": "2022-12-27",
+      "label": "Bridging day",
+      "sourceRef": "EPO-OJ-2021-A85",
+      "recordedAt": "2021-11-11T00:00:00Z"
+    },
+    {
+      "date": "2022-12-28",
+      "label": "Bridging day",
+      "sourceRef": "EPO-OJ-2021-A85",
+      "recordedAt": "2021-11-11T00:00:00Z"
+    },
+    {
+      "date": "2022-12-29",
+      "label": "Bridging day",
+      "sourceRef": "EPO-OJ-2021-A85",
+      "recordedAt": "2021-11-11T00:00:00Z"
+    },
+    {
+      "date": "2022-12-30",
+      "label": "Bridging day",
+      "sourceRef": "EPO-OJ-2021-A85",
+      "recordedAt": "2021-11-11T00:00:00Z"
+    },
+    {
+      "date": "2023-04-07",
+      "label": "Good Friday",
+      "sourceRef": "EPO-OJ-2022-A107",
+      "recordedAt": "2022-11-14T00:00:00Z"
+    },
+    {
+      "date": "2023-04-10",
+      "label": "Easter Monday",
+      "sourceRef": "EPO-OJ-2022-A107",
+      "recordedAt": "2022-11-14T00:00:00Z"
+    },
+    {
+      "date": "2023-04-27",
+      "label": "King's Day",
+      "sourceRef": "EPO-OJ-2022-A107",
+      "recordedAt": "2022-11-14T00:00:00Z"
+    },
+    {
+      "date": "2023-05-05",
+      "label": "Liberation Day",
+      "sourceRef": "EPO-OJ-2022-A107",
+      "recordedAt": "2022-11-14T00:00:00Z"
+    },
+    {
+      "date": "2023-05-18",
+      "label": "Ascension Day",
+      "sourceRef": "EPO-OJ-2022-A107",
+      "recordedAt": "2022-11-14T00:00:00Z"
+    },
+    {
+      "date": "2023-05-29",
+      "label": "Whit Monday",
+      "sourceRef": "EPO-OJ-2022-A107",
+      "recordedAt": "2022-11-14T00:00:00Z"
+    },
+    {
+      "date": "2023-12-25",
+      "label": "Christmas Day",
+      "sourceRef": "EPO-OJ-2022-A107",
+      "recordedAt": "2022-11-14T00:00:00Z"
+    },
+    {
+      "date": "2023-12-26",
+      "label": "Boxing Day",
+      "sourceRef": "EPO-OJ-2022-A107",
+      "recordedAt": "2022-11-14T00:00:00Z"
+    },
+    {
+      "date": "2023-12-27",
+      "label": "Bridging day",
+      "sourceRef": "EPO-OJ-2022-A107",
+      "recordedAt": "2022-11-14T00:00:00Z"
+    },
+    {
+      "date": "2023-12-28",
+      "label": "Bridging day",
+      "sourceRef": "EPO-OJ-2022-A107",
+      "recordedAt": "2022-11-14T00:00:00Z"
+    },
+    {
+      "date": "2023-12-29",
+      "label": "Bridging day",
+      "sourceRef": "EPO-OJ-2022-A107",
+      "recordedAt": "2022-11-14T00:00:00Z"
+    },
+    {
+      "date": "2024-01-01",
+      "label": "New Year's Day",
+      "sourceRef": "EPO-OJ-2023-A80",
+      "recordedAt": "2023-09-11T00:00:00Z"
+    },
+    {
+      "date": "2024-03-29",
+      "label": "Good Friday",
+      "sourceRef": "EPO-OJ-2023-A80",
+      "recordedAt": "2023-09-11T00:00:00Z"
+    },
+    {
+      "date": "2024-04-01",
+      "label": "Easter Monday",
+      "sourceRef": "EPO-OJ-2023-A80",
+      "recordedAt": "2023-09-11T00:00:00Z"
+    },
+    {
+      "date": "2024-05-09",
+      "label": "Ascension Day",
+      "sourceRef": "EPO-OJ-2023-A80",
+      "recordedAt": "2023-09-11T00:00:00Z"
+    },
+    {
+      "date": "2024-05-20",
+      "label": "Whit Monday",
+      "sourceRef": "EPO-OJ-2023-A80",
+      "recordedAt": "2023-09-11T00:00:00Z"
+    },
+    {
+      "date": "2024-12-24",
+      "label": "Christmas Eve",
+      "sourceRef": "EPO-OJ-2023-A80",
+      "recordedAt": "2023-09-11T00:00:00Z"
+    },
+    {
+      "date": "2024-12-25",
+      "label": "Christmas Day",
+      "sourceRef": "EPO-OJ-2023-A80",
+      "recordedAt": "2023-09-11T00:00:00Z"
+    },
+    {
+      "date": "2024-12-26",
+      "label": "Boxing Day",
+      "sourceRef": "EPO-OJ-2023-A80",
+      "recordedAt": "2023-09-11T00:00:00Z"
+    },
+    {
+      "date": "2024-12-27",
+      "label": "Bridging day",
+      "sourceRef": "EPO-OJ-2023-A80",
+      "recordedAt": "2023-09-11T00:00:00Z"
+    },
+    {
+      "date": "2024-12-30",
+      "label": "Bridging day",
+      "sourceRef": "EPO-OJ-2023-A80",
+      "recordedAt": "2023-09-11T00:00:00Z"
+    },
+    {
+      "date": "2024-12-31",
+      "label": "New Year's Eve",
+      "sourceRef": "EPO-OJ-2023-A80",
+      "recordedAt": "2023-09-11T00:00:00Z"
+    },
+    {
+      "date": "2025-01-01",
+      "label": "New Year's Day",
+      "sourceRef": "EPO-OJ-2024-A91",
+      "recordedAt": "2024-10-16T00:00:00Z"
+    },
+    {
+      "date": "2025-04-18",
+      "label": "Good Friday",
+      "sourceRef": "EPO-OJ-2024-A91",
+      "recordedAt": "2024-10-16T00:00:00Z"
+    },
+    {
+      "date": "2025-04-21",
+      "label": "Easter Monday",
+      "sourceRef": "EPO-OJ-2024-A91",
+      "recordedAt": "2024-10-16T00:00:00Z"
+    },
+    {
+      "date": "2025-05-05",
+      "label": "Liberation Day",
+      "sourceRef": "EPO-OJ-2024-A91",
+      "recordedAt": "2024-10-16T00:00:00Z"
+    },
+    {
+      "date": "2025-05-29",
+      "label": "Ascension Day",
+      "sourceRef": "EPO-OJ-2024-A91",
+      "recordedAt": "2024-10-16T00:00:00Z"
+    },
+    {
+      "date": "2025-06-09",
+      "label": "Whit Monday",
+      "sourceRef": "EPO-OJ-2024-A91",
+      "recordedAt": "2024-10-16T00:00:00Z"
+    },
+    {
+      "date": "2025-12-24",
+      "label": "Christmas Eve",
+      "sourceRef": "EPO-OJ-2024-A91",
+      "recordedAt": "2024-10-16T00:00:00Z"
+    },
+    {
+      "date": "2025-12-25",
+      "label": "Christmas Day",
+      "sourceRef": "EPO-OJ-2024-A91",
+      "recordedAt": "2024-10-16T00:00:00Z"
+    },
+    {
+      "date": "2025-12-26",
+      "label": "Boxing Day",
+      "sourceRef": "EPO-OJ-2024-A91",
+      "recordedAt": "2024-10-16T00:00:00Z"
+    },
+    {
+      "date": "2025-12-29",
+      "label": "Bridging day",
+      "sourceRef": "EPO-OJ-2024-A91",
+      "recordedAt": "2024-10-16T00:00:00Z"
+    },
+    {
+      "date": "2025-12-30",
+      "label": "Bridging day",
+      "sourceRef": "EPO-OJ-2024-A91",
+      "recordedAt": "2024-10-16T00:00:00Z"
+    },
+    {
+      "date": "2025-12-31",
+      "label": "New Year's Eve",
+      "sourceRef": "EPO-OJ-2024-A91",
+      "recordedAt": "2024-10-16T00:00:00Z"
+    },
+    {
+      "date": "2026-01-01",
+      "label": "New Year's Day",
+      "sourceRef": "EPO-OJ-2025-A40",
+      "recordedAt": "2025-06-10T00:00:00Z"
+    },
+    {
+      "date": "2026-04-03",
+      "label": "Good Friday",
+      "sourceRef": "EPO-OJ-2025-A40",
+      "recordedAt": "2025-06-10T00:00:00Z"
+    },
+    {
+      "date": "2026-04-06",
+      "label": "Easter Monday",
+      "sourceRef": "EPO-OJ-2025-A40",
+      "recordedAt": "2025-06-10T00:00:00Z"
+    },
+    {
+      "date": "2026-04-27",
+      "label": "King's Day",
+      "sourceRef": "EPO-OJ-2025-A40",
+      "recordedAt": "2025-06-10T00:00:00Z"
+    },
+    {
+      "date": "2026-05-05",
+      "label": "Liberation Day",
+      "sourceRef": "EPO-OJ-2025-A40",
+      "recordedAt": "2025-06-10T00:00:00Z"
+    },
+    {
+      "date": "2026-05-14",
+      "label": "Ascension Day",
+      "sourceRef": "EPO-OJ-2025-A40",
+      "recordedAt": "2025-06-10T00:00:00Z"
+    },
+    {
+      "date": "2026-05-25",
+      "label": "Whit Monday",
+      "sourceRef": "EPO-OJ-2025-A40",
+      "recordedAt": "2025-06-10T00:00:00Z"
+    },
+    {
+      "date": "2026-12-24",
+      "label": "Christmas Eve",
+      "sourceRef": "EPO-OJ-2025-A40",
+      "recordedAt": "2025-06-10T00:00:00Z"
+    },
+    {
+      "date": "2026-12-25",
+      "label": "Christmas Day",
+      "sourceRef": "EPO-OJ-2025-A40",
+      "recordedAt": "2025-06-10T00:00:00Z"
+    },
+    {
+      "date": "2026-12-28",
+      "label": "Bridging day",
+      "sourceRef": "EPO-OJ-2025-A40",
+      "recordedAt": "2025-06-10T00:00:00Z"
+    },
+    {
+      "date": "2026-12-29",
+      "label": "Bridging day",
+      "sourceRef": "EPO-OJ-2025-A40",
+      "recordedAt": "2025-06-10T00:00:00Z"
+    },
+    {
+      "date": "2026-12-30",
+      "label": "Bridging day",
+      "sourceRef": "EPO-OJ-2025-A40",
+      "recordedAt": "2025-06-10T00:00:00Z"
+    },
+    {
+      "date": "2026-12-31",
+      "label": "New Year's Eve",
+      "sourceRef": "EPO-OJ-2025-A40",
+      "recordedAt": "2025-06-10T00:00:00Z"
+    },
+    {
+      "date": "2027-01-01",
+      "label": "New Year’s Day",
+      "sourceRef": "EPO-OJ-2026-A30",
+      "recordedAt": "2026-05-27T00:00:00Z"
+    },
+    {
+      "date": "2027-03-26",
+      "label": "Good Friday",
+      "sourceRef": "EPO-OJ-2026-A30",
+      "recordedAt": "2026-05-27T00:00:00Z"
+    },
+    {
+      "date": "2027-03-29",
+      "label": "Easter Monday",
+      "sourceRef": "EPO-OJ-2026-A30",
+      "recordedAt": "2026-05-27T00:00:00Z"
+    },
+    {
+      "date": "2027-04-27",
+      "label": "King’s Day",
+      "sourceRef": "EPO-OJ-2026-A30",
+      "recordedAt": "2026-05-27T00:00:00Z"
+    },
+    {
+      "date": "2027-05-05",
+      "label": "Liberation Day",
+      "sourceRef": "EPO-OJ-2026-A30",
+      "recordedAt": "2026-05-27T00:00:00Z"
+    },
+    {
+      "date": "2027-05-06",
+      "label": "Ascension Day",
+      "sourceRef": "EPO-OJ-2026-A30",
+      "recordedAt": "2026-05-27T00:00:00Z"
+    },
+    {
+      "date": "2027-05-17",
+      "label": "Whit Monday",
+      "sourceRef": "EPO-OJ-2026-A30",
+      "recordedAt": "2026-05-27T00:00:00Z"
+    },
+    {
+      "date": "2027-12-24",
+      "label": "Christmas Eve",
+      "sourceRef": "EPO-OJ-2026-A30",
+      "recordedAt": "2026-05-27T00:00:00Z"
+    },
+    {
+      "date": "2027-12-27",
+      "label": "Bridging day",
+      "sourceRef": "EPO-OJ-2026-A30",
+      "recordedAt": "2026-05-27T00:00:00Z"
+    },
+    {
+      "date": "2027-12-28",
+      "label": "Bridging day",
+      "sourceRef": "EPO-OJ-2026-A30",
+      "recordedAt": "2026-05-27T00:00:00Z"
+    },
+    {
+      "date": "2027-12-29",
+      "label": "Bridging day",
+      "sourceRef": "EPO-OJ-2026-A30",
+      "recordedAt": "2026-05-27T00:00:00Z"
+    },
+    {
+      "date": "2027-12-30",
+      "label": "Bridging day",
+      "sourceRef": "EPO-OJ-2026-A30",
+      "recordedAt": "2026-05-27T00:00:00Z"
+    },
+    {
+      "date": "2027-12-31",
+      "label": "New Year’s Eve",
+      "sourceRef": "EPO-OJ-2026-A30",
+      "recordedAt": "2026-05-27T00:00:00Z"
+    },
+    {
+      "date": "2028-04-14",
+      "label": "Good Friday (provisional: expected from the pattern of the 2027 notice; the 2028 notice is not yet published)",
+      "sourceRef": "EPO-OJ-2026-A30",
+      "recordedAt": "2026-12-08T00:00:00Z",
+      "provisional": true
+    },
+    {
+      "date": "2028-04-17",
+      "label": "Easter Monday (provisional: expected from the pattern of the 2027 notice; the 2028 notice is not yet published)",
+      "sourceRef": "EPO-OJ-2026-A30",
+      "recordedAt": "2026-12-08T00:00:00Z",
+      "provisional": true
+    },
+    {
+      "date": "2028-04-27",
+      "label": "King's Day (provisional: expected from the pattern of the 2027 notice; the 2028 notice is not yet published)",
+      "sourceRef": "EPO-OJ-2026-A30",
+      "recordedAt": "2026-12-08T00:00:00Z",
+      "provisional": true
+    },
+    {
+      "date": "2028-05-05",
+      "label": "Liberation Day (provisional: expected from the pattern of the 2027 notice; the 2028 notice is not yet published)",
+      "sourceRef": "EPO-OJ-2026-A30",
+      "recordedAt": "2026-12-08T00:00:00Z",
+      "provisional": true
+    },
+    {
+      "date": "2028-05-25",
+      "label": "Ascension Day (provisional: expected from the pattern of the 2027 notice; the 2028 notice is not yet published)",
+      "sourceRef": "EPO-OJ-2026-A30",
+      "recordedAt": "2026-12-08T00:00:00Z",
+      "provisional": true
+    },
+    {
+      "date": "2028-06-05",
+      "label": "Whit Monday (provisional: expected from the pattern of the 2027 notice; the 2028 notice is not yet published)",
+      "sourceRef": "EPO-OJ-2026-A30",
+      "recordedAt": "2026-12-08T00:00:00Z",
+      "provisional": true
+    },
+    {
+      "date": "2028-12-25",
+      "label": "Christmas Day (provisional: expected from the pattern of the 2027 notice; the 2028 notice is not yet published)",
+      "sourceRef": "EPO-OJ-2026-A30",
+      "recordedAt": "2026-12-08T00:00:00Z",
+      "provisional": true
+    },
+    {
+      "date": "2028-12-26",
+      "label": "Boxing Day (provisional: expected from the pattern of the 2027 notice; the 2028 notice is not yet published)",
+      "sourceRef": "EPO-OJ-2026-A30",
+      "recordedAt": "2026-12-08T00:00:00Z",
+      "provisional": true
+    }
+  ]
+}

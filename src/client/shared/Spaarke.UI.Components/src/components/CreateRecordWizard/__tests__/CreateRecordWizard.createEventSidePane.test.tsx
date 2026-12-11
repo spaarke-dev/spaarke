@@ -12,7 +12,7 @@ import { act, fireEvent, screen, waitFor } from '@testing-library/react';
 
 import { renderWithProviders } from '../../../__mocks__/pcfMocks';
 import { createMockNavigationService } from '../../../__mocks__/mockNavigationService';
-import { ACTIVE_CONTACT_LOOKUP_FILTERS } from '../../LookupField/lookupFilters';
+import { ACTIVE_CONTACT_LOOKUP_FILTERS, PICKABLE_EVENT_TYPE_LOOKUP_FILTERS } from '../../LookupField/lookupFilters';
 import { CreateRecordWizard } from '../CreateRecordWizard';
 import type { ICreateRecordWizardConfig, ICreateRecordWizardProps, IFinishContext } from '../types';
 
@@ -75,7 +75,7 @@ describe('CreateRecordWizard — Create Event follow-on side pane (config.naviga
     fireEvent.change(screen.getByPlaceholderText('Enter event name'), { target: { value: 'Filing deadline' } });
 
     expect(nav.openLookup.mock.calls.map(c => c[0].entityType)).toEqual(['sprk_eventtype_ref', 'contact']);
-    expect(nav.openLookup.mock.calls.map(c => c[0].filters)).toEqual([undefined, ACTIVE_CONTACT_LOOKUP_FILTERS]);
+    expect(nav.openLookup.mock.calls.map(c => c[0].filters)).toEqual([PICKABLE_EVENT_TYPE_LOOKUP_FILTERS, ACTIVE_CONTACT_LOOKUP_FILTERS]);
 
     fireEvent.click(screen.getByRole('button', { name: 'Finish' }));
     await waitFor(() => expect(onFinish).toHaveBeenCalledTimes(1));

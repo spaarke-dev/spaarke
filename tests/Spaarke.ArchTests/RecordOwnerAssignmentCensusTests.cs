@@ -239,6 +239,10 @@ public class RecordOwnerAssignmentCensusTests
             "spaarke-intake-pipeline-r1 task 013: TryCreateRunAsync (task 021 review; was CreateRunAsync), the intake run of a service request (a pass of the orchestrator). "
             + "ForChild over the row's lookups (its request, secure-if-any); a refusal throws IntakeRunOwnerRefusedException and "
             + "creates nothing. Unlike the Office job row it names a core record, so it is routed, not waived."),
+        new CensusEntry("RunRecorder.cs", "sprk_processingjob", 1, Disposition.Routed,
+            "spaarke-rules-engine-r1 task 401: StartAsync, the run record of one rules evaluation (job type RulesEvaluation, deterministic id). "
+            + "Owned through RecordOwnershipContext.ContentOf over its source Action (sprk_event): the Action's team, the teams of the records it is filed under, or the "
+            + "creator only while the Action is unfiled; a refusal throws RulesRunOwnerRefusedException and creates nothing. No person asked (the engine)."),
         new CensusEntry("InquiryReplyTodoCreator.cs", "sprk_todo", 1, Disposition.Routed,
             "Ontology task 071 (D-111): the \"Record the outcome of the budget inquiry\" To Do raised when a reply arrives: ForChild "
             + "over the matter it is filed against (secure-if-any); the person it is for is Assigned To (task 152's rule); a "
@@ -299,6 +303,11 @@ public class RecordOwnerAssignmentCensusTests
             "ebilling-r1 task 095 (review K2): ResolveCommunicationFilingAsync's in-memory probe of a document linked only to the "
             + "communication, handed to the filing walk, which reads its columns; it is never written, so there is no row to own.",
             WaiverKind.Permanent),
+        new CensusEntry("EngineEventCreator.cs", "sprk_event", 1, Disposition.Waived,
+            "spaarke-rules-engine-r1 task 404 (uac-r2 accepted 2026-12-10): probe passed to AssignedToDefaults, never written. DecideAssigneeAsync's in-memory row handed to AssignedToDefaults.ApplyAsync, which only "
+            + "sets sprk_assignedto on it; it is never written, so there is no row to own. The engine row itself is created through "
+            + "RecordCreationService (the ownership resolver over the source Action).",
+            WaiverKind.Permanent),
         new CensusEntry("OfficeService.cs", "sprk_document", 2, Disposition.Waived,
             "spaarkeai-word-add-in-r1 task 155b-2: DecideEmailSaveFilingAsync's two in-memory rows, never written — the probe .eml the "
             + "create helper plans (EmailDocumentFilingMirror.CreateFiling.PlanAsync) and the staged row its Access Permission decision "
@@ -333,6 +342,12 @@ public class RecordOwnerAssignmentCensusTests
             + "the set with its one core-record lookup and record scope (RecordRuleSet.RequireOneHome), asks the row's own question "
             + "(ForChild: the core record is its one parent; the firm is no ownership parent) with the caller as RequestedBy, refuses before any "
             + "write when no team is resolved, and writes the answer with ApplyTo."),
+        // spaarke-rules-engine-r1 task 210 (FR-13): the rules release import writes the release's Official-scope manifest row.
+        new CensusEntry("ReleaseImporter.cs", "sprk_ruleset", 1, Disposition.Routed,
+            "spaarke-rules-engine-r1 task 210: CreateRowAsync is the one release-row create (POST /api/rules/releases, SystemAdmin). The row is an Official "
+            + "Docketing rule set with no record lookup, so its owner question is the row's own (RuleSetService.ContentOwnerContext: ForRow on the "
+            + "hard-deny sprk_ruleset, the caller's object id as RequestedBy), asked of IRecordOwnershipResolver before any write; a refusal ends the "
+            + "import with the resolver's own code and nothing is written (ReleaseImporterTests.OwnerRefused_NothingWritten). The answer is written with ApplyTo."),
         new CensusEntry("ProcedureAssignmentService.cs", "sprk_policy", 1, Disposition.Routed,
             "ebilling-r1 task 089c: RecordRuleCreateAsync is the one record-rule sprk_policy create (a change rule's stage 2, after its set "
             + "exists). It asks the row's own question (ForChild: the record-scoped set is its parent, so the rule follows its record) with the "
@@ -692,6 +707,8 @@ public class RecordOwnerAssignmentCensusTests
         new OwnerWriteEntry("IntakeRunStore.cs", "TryCreateRunAsync", 1, OwnerWriteKind.Routed,
             "spaarke-intake-pipeline-r1 task 013: an intake run is owned from its service request (ForChild, secure-if-any). Task 021 "
             + "review: the create moved from CreateRunAsync (now a wrapper) so it can say whether it created the row; same owner write."),
+        new OwnerWriteEntry("RunRecorder.cs", "StartAsync", 1, OwnerWriteKind.Routed,
+            "spaarke-rules-engine-r1 task 401: a rules run is owned over its source Action (ContentOf sprk_event, asked at write time); a refusal creates nothing."),
         new OwnerWriteEntry("IntakeRequestSubmitService.cs", "CreateRequestAsync", 1, OwnerWriteKind.Routed,
             "spaarke-intake-pipeline-r1 task 022 (FR-14): the Console door's service request is owned by the team the resolver returned for the "
             + "acting user (ActingUserTeam; the caller is an internal user with no contact); CreateRequestAsync refuses when the resolution is not owned."),
@@ -858,6 +875,14 @@ public class RecordOwnerAssignmentCensusTests
         new OwnerWriteEntry("DataverseWebApiPolicySeeder.cs", "VersionCreateBody", 1, OwnerWriteKind.RestrictedContentConfiguration,
             "H12b policies seed (#2300): a NEW sprk_policyversion row of an ontology policy is created owned by the same Restricted Content "
             + "Owners team as its policy (D-197); an existing version is never re-owned."),
+        // spaarke-rules-engine-r1 task 304: the docketing settings policy is a policy row like the ontology ones (D-197, U-06 Q5).
+        new OwnerWriteEntry("DataverseWebApiDocketingSettingsSeeder.cs", "PolicyBody", 1, OwnerWriteKind.RestrictedContentConfiguration,
+            "H12b docketing-settings seed (rules-engine task 304): the NEW DK-SETTINGS sprk_policy row (Docketing domain, no core record) is "
+            + "created owned by the customer's memberless Restricted Content Owners team (InterStepState.RestrictedContentOwnerTeamId, "
+            + "re-checked before any write), as D-197 gives policy rows; an existing row is never re-owned."),
+        new OwnerWriteEntry("DataverseWebApiDocketingSettingsSeeder.cs", "VersionBody", 1, OwnerWriteKind.RestrictedContentConfiguration,
+            "H12b docketing-settings seed (rules-engine task 304): the NEW version 1 of DK-SETTINGS is created owned by the same Restricted "
+            + "Content Owners team as its policy (D-197); later versions belong to the docketing settings service (task 418)."),
 
         // #2429; field-mapping design §13.3a FR-39 (the seeder owns its rows to the Customer Configuration Owners team, on the create).
         // The control plane cannot reach IRecordOwnershipResolver (no BFF reference), and these rows name no core record.
@@ -3322,6 +3347,8 @@ public class RecordOwnerAssignmentCensusTests
     {
         "RecordCreationService.cs", "RecordCreationService.Mapping.cs", "RecordCreationService.Repair.cs",
         "RecordCreationService.RouteAuthorized.cs", "RecordCreationService.SecureFromCreation.cs",
+        // spaarke-rules-engine-r1 task 402: the engine route (uac-r2 C2/C3) and the origin refusal (Q-305-1); it creates nothing itself.
+        "RecordCreationService.EngineRoute.cs",
     };
 
     private static bool IsRecordCreationServiceFile(string path)
@@ -4375,6 +4402,9 @@ public class RecordOwnerAssignmentCensusTests
         new PersonBearingWriter("RuleSetService.cs", "ContentOwnerContext", "the calling admin (oid) of a rule set, policy or policy version create"),
         // ebilling-r1 task 086: every Stored File records the person who asked (none for a job or a contact uploader, model 5.2 K6).
         new PersonBearingWriter("StoredFileService.cs", "StageCreateFlipAsync", "the caller (or the app create's requestedBy) as RequestedBy of the file's owner"),
+        // spaarke-rules-engine-r1 Q-700-1: an Official rules release's files and row record the approving administrator (RequestedBy).
+        new PersonBearingWriter("StoredFileService.cs", "OfficialRulesReleaseQuestionOf", "the approving administrator (requestedBy) of an Official rules release file"),
+        new PersonBearingWriter("ReleaseImporter.cs", "OwnerQuestionOf", "the approving administrator (oid) of an Official rules release row"),
         // ebilling-r1 task 089b: an override row records the calling billing admin (the owner question's RequestedBy, which ApplyTo stamps).
         new PersonBearingWriter("ProcedureAssignmentService.cs", "AssignmentCreateAsync", "the calling billing admin (oid) of an assignment, rule Exclude or rule change"),
         // ebilling-r1 task 089c: a change rule's record-scoped set, record rule and version record the calling billing admin too.
@@ -4424,6 +4454,7 @@ public class RecordOwnerAssignmentCensusTests
     /// </summary>
     private static readonly IReadOnlyDictionary<string, string> PersonLessWriters = new Dictionary<string, string>(StringComparer.Ordinal)
     {
+        ["RunRecorder.cs"] = "rules evaluation run record (task 401): written by the rules.evaluate job for the engine; no person started the chain",
         ["IncomingCommunicationProcessor.cs"] = "inbound mail: nobody in the organisation asked for it (the sender is outside it)",
         ["MessagingIngestor.cs"] = "inbound channel message (E1, keeps the application as creator): no BFF caller",
         ["CommunicationParticipantIndexer.cs"] = "derived index rows of a communication: system work",

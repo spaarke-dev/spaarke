@@ -1,0 +1,127 @@
+{
+  "schemaVersion": "golden-case-v1",
+  "id": "case-013",
+  "title": "USPTO ad hoc closure announced late (24 and 26 Dec 2025): recalculation diff, history retained",
+  "category": "closed-days",
+  "origin": {
+    "kind": "research-3.3",
+    "item": "13"
+  },
+  "jurisdiction": "US",
+  "assurance": "authored-draft",
+  "status": "active",
+  "phase": 1,
+  "operatorChain": [
+    {
+      "op": "anchor",
+      "from": "actionBaseDate"
+    },
+    {
+      "op": "plus",
+      "period": "P3M"
+    },
+    {
+      "op": "roll",
+      "mode": "forward",
+      "calendar": "FIX-USPTO"
+    }
+  ],
+  "inputs": {
+    "dates": {
+      "actionBaseDate": "2025-09-24"
+    },
+    "calendarKnownAt": "2025-12-30T00:00:00Z"
+  },
+  "calendarRefs": [
+    "FIX-USPTO"
+  ],
+  "expected": {
+    "computed": "2025-12-24",
+    "rolled": "2025-12-29",
+    "rollReason": "2025-12-24 ad hoc closure; 25 Christmas; 26 ad hoc closure; 27-28 weekend",
+    "recalculation": {
+      "before": {
+        "calendarKnownAt": "2025-12-23T00:00:00Z",
+        "rolled": "2025-12-24"
+      },
+      "after": {
+        "calendarKnownAt": "2025-12-30T00:00:00Z",
+        "rolled": "2025-12-29"
+      }
+    }
+  },
+  "variants": [
+    {
+      "key": "before-notice",
+      "title": "As known before the closure was recorded: no roll",
+      "inputs": {
+        "dates": {
+          "actionBaseDate": "2025-09-24"
+        },
+        "calendarKnownAt": "2025-12-23T00:00:00Z"
+      },
+      "expected": {
+        "computed": "2025-12-24",
+        "rolled": "2025-12-24"
+      }
+    },
+    {
+      "key": "dec26-after",
+      "title": "Due 26 Dec, after the notice: rolls to 29 Dec",
+      "inputs": {
+        "dates": {
+          "actionBaseDate": "2025-09-26"
+        },
+        "calendarKnownAt": "2025-12-30T00:00:00Z"
+      },
+      "expected": {
+        "computed": "2025-12-26",
+        "rolled": "2025-12-29",
+        "rollReason": "2025-12-26 ad hoc closure; 27-28 weekend"
+      }
+    },
+    {
+      "key": "dec26-before",
+      "title": "Due 26 Dec, before the notice: no roll",
+      "inputs": {
+        "dates": {
+          "actionBaseDate": "2025-09-26"
+        },
+        "calendarKnownAt": "2025-12-23T00:00:00Z"
+      },
+      "expected": {
+        "computed": "2025-12-26",
+        "rolled": "2025-12-26"
+      }
+    },
+    {
+      "key": "unaffected-dec23",
+      "title": "A date the late closure does not touch is unchanged by it (FR-02)",
+      "inputs": {
+        "dates": {
+          "actionBaseDate": "2025-09-23"
+        },
+        "calendarKnownAt": "2025-12-30T00:00:00Z"
+      },
+      "expected": {
+        "computed": "2025-12-23",
+        "rolled": "2025-12-23"
+      }
+    }
+  ],
+  "source": [
+    {
+      "kind": "statute",
+      "citation": "35 U.S.C. 21(b); 37 CFR 1.7(a)",
+      "evidence": "K",
+      "url": "https://www.law.cornell.edu/uscode/text/35/21",
+      "note": "Saturday, Sunday or Federal holiday within the District of Columbia: next succeeding business day."
+    },
+    {
+      "kind": "official-notice",
+      "citation": "Executive order closing executive departments on 24 and 26 December 2025; USPTO Official Gazette notice dated 29 December 2025 (actions due 24-26 Dec timely on 29 Dec)",
+      "evidence": "S",
+      "note": "Research section 3.2 [S]. The fixture records the entries at the notice date."
+    }
+  ]
+}

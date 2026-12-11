@@ -1,0 +1,145 @@
+{
+  "schemaVersion": "rule-golden-v1",
+  "ruleKey": "US-PAT-RCE",
+  "description": "Draft - not counsel-verified. Request for continued examination after a final rejection (legacy 95). Synthetic facts; dates computed by hand on the USPTO calendar (task 204) and checked independently.",
+  "asOf": "2026-12-08",
+  "calendarKnownAt": "2026-12-08T12:00:00Z",
+  "facts": {
+    "asset.office.st3Code": "US",
+    "asset.ipType": "PATENT",
+    "asset.filingType.code": "US-PAT-UTIL"
+  },
+  "cases": [
+    {
+      "key": "final-mailed",
+      "title": "Three months rolled from Sunday, tiers to the 6-month bar",
+      "source": "37 CFR 1.114; 37 CFR 1.134; 35 U.S.C. 133; rule US-PAT-RCE",
+      "action": {
+        "typeCode": "US.PAT.OA.FINAL.MAILED",
+        "baseDate": "2027-02-16"
+      },
+      "expect": {
+        "tasks": [
+          {
+            "member": "ssp",
+            "taskType": "PAT.RCE.FILE",
+            "class": "Mandatory",
+            "computed": "2027-05-16",
+            "due": "2027-05-17",
+            "finalDue": "2027-08-16"
+          },
+          {
+            "member": "ext1",
+            "taskType": "PAT.RCE.FILE",
+            "class": "Recommended",
+            "computed": "2027-06-16",
+            "due": "2027-06-16",
+            "finalDue": "2027-08-16"
+          },
+          {
+            "member": "ext2",
+            "taskType": "PAT.RCE.FILE",
+            "class": "Recommended",
+            "computed": "2027-07-16",
+            "due": "2027-07-16",
+            "finalDue": "2027-08-16"
+          },
+          {
+            "member": "bar",
+            "taskType": "PAT.RCE.FILE",
+            "class": "Mandatory",
+            "computed": "2027-08-16",
+            "due": "2027-08-16"
+          }
+        ]
+      }
+    },
+    {
+      "key": "design-excluded",
+      "title": "Negative: no RCE for a design application (37 CFR 1.114(e), G205-07)",
+      "source": "37 CFR 1.114(e); rule US-PAT-RCE scope (PATENT)",
+      "action": {
+        "typeCode": "US.PAT.OA.FINAL.MAILED",
+        "baseDate": "2027-02-16"
+      },
+      "facts": {
+        "asset.ipType": "DESIGN",
+        "asset.filingType.code": "US-DES-APP"
+      },
+      "expect": {
+        "tasks": []
+      }
+    },
+    {
+      "key": "appeal-filed-closes-not-applicable",
+      "title": "A notice of appeal closes the RCE option as not applicable",
+      "source": "rule US-PAT-RCE closing Action",
+      "action": {
+        "typeCode": "US.PAT.APPEAL.NOTICE.FILED",
+        "baseDate": "2027-04-20"
+      },
+      "openBlocks": [
+        {
+          "blockId": "blk-rce-1",
+          "ruleKey": "US-PAT-RCE",
+          "ruleVersion": 1
+        }
+      ],
+      "expect": {
+        "tasks": [],
+        "closes": [
+          {
+            "taskTypes": ["PAT.RCE.FILE"],
+            "outcome": "NotApplicable",
+            "gate": "Confirm"
+          }
+        ]
+      }
+    },
+    {
+      "key": "after-final-reply-keeps-block",
+      "title": "Negative: an after-final reply does not close the RCE block, so the bar stays docketed (G205-10)",
+      "source": "37 CFR 1.116; MPEP 706.07(f); gap G205-10",
+      "action": {
+        "typeCode": "US.PAT.OA.AFTER_FINAL.RESPONSE.FILED",
+        "baseDate": "2027-04-10"
+      },
+      "openBlocks": [
+        {
+          "blockId": "blk-rce-1",
+          "ruleKey": "US-PAT-RCE",
+          "ruleVersion": 1
+        }
+      ],
+      "expect": {
+        "tasks": []
+      }
+    },
+    {
+      "key": "abandonment-closes-not-applicable",
+      "title": "A notice of abandonment closes the RCE option as not applicable",
+      "source": "rule US-PAT-RCE closing Action",
+      "action": {
+        "typeCode": "US.PAT.ABANDONED.NOTICE",
+        "baseDate": "2027-09-01"
+      },
+      "openBlocks": [
+        {
+          "blockId": "blk-rce-1",
+          "ruleKey": "US-PAT-RCE",
+          "ruleVersion": 1
+        }
+      ],
+      "expect": {
+        "tasks": [],
+        "closes": [
+          {
+            "taskTypes": ["PAT.RCE.FILE"],
+            "outcome": "NotApplicable",
+            "gate": "Confirm"
+          }
+        ]
+      }
+    }
+  ]
+}

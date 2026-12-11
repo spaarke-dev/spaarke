@@ -4,7 +4,7 @@
  *
  * Fields:
  *   - Event Name (required, Input)
- *   - Event Type (DataverseLookupField -> sprk_eventtype_ref)
+ *   - Event Type (DataverseLookupField -> sprk_eventtype_ref; hand-maintained types only, never a rules catalog row, Q-301-1)
  *   - Due Date (Input type="date")
  *   - Priority (Dropdown: Low/Normal/High/Urgent)
  *   - Assigned To (DataverseLookupField -> active contacts, optional, + "Assign to me")
@@ -39,7 +39,7 @@ import {
 import { PersonRegular } from '@fluentui/react-icons';
 import { WizardStepHeader } from '../Wizard/WizardStepHeader';
 import { DataverseLookupField } from '../LookupField/DataverseLookupField';
-import { ACTIVE_CONTACT_LOOKUP_FILTERS } from '../LookupField/lookupFilters';
+import { ACTIVE_CONTACT_LOOKUP_FILTERS, PICKABLE_EVENT_TYPE_LOOKUP_FILTERS } from '../LookupField/lookupFilters';
 import type { ILookupItem } from '../../types/LookupTypes';
 import { EventService } from './eventService';
 import type { ICreateEventFormState } from './formTypes';
@@ -219,6 +219,8 @@ export const CreateEventStep: React.FC<ICreateEventStepProps> = ({
         navigationService={navigationService}
         onSearch={handleSearchEventTypes}
         placeholder="Search event types..."
+        filters={PICKABLE_EVENT_TYPE_LOOKUP_FILTERS}
+        disableMru
       />
 
       <div className={styles.row}>

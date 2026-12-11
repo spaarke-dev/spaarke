@@ -11,8 +11,12 @@ using Microsoft.Extensions.Logging;
 using Microsoft.Xrm.Sdk;
 using Moq;
 using Spaarke.Dataverse;
+using Sprk.Bff.Api.Infrastructure.Dataverse;
+using Sprk.Bff.Api.Infrastructure.ExternalAccess;
 using Sprk.Bff.Api.Models.Office;
 using Sprk.Bff.Api.Services.Dataverse;
+using Sprk.Bff.Api.Services.Office;
+using Sprk.Bff.Api.Tests.TestInfrastructure.SharedHost;
 using Xunit;
 using EntityReference = Microsoft.Xrm.Sdk.EntityReference;
 
@@ -35,12 +39,21 @@ namespace Sprk.Bff.Api.Tests.Api.Office;
 /// </remarks>
 [Trait("status", "repaired")]
 public class OfficeTodoRegardingContractTests
+    : SharedHostTest<TodoRegardingSharedHost>, IClassFixture<TodoRegardingSharedHost>
 {
+    // bff-test-host-sharing-r1 task 022: one host for the class (TodoRegardingSharedHost). Each test starts from the reset the
+    // fixture runs before it (an empty capture, empty row tables, default doubles) and arranges on the fixture as it did on
+    // its own host.
+    public OfficeTodoRegardingContractTests(TodoRegardingSharedHost fixture)
+        : base(fixture)
+    {
+    }
+
     [Fact]
     public async Task Post_OfficeCreateTodo_WordDocumentAndMatterRegarding_WritesBothLookups_AndResolverFieldsDescribeTheMatter()
     {
         // Arrange — Word: a resolved sprk_document alongside the Matter the pane filed it to.
-        using var factory = new TodoRegardingTestWebAppFactory();
+        var factory = Fixture;
         using var client = factory.CreateClient();
 
         var matterId = Guid.NewGuid();
@@ -79,7 +92,7 @@ public class OfficeTodoRegardingContractTests
     public async Task Post_OfficeCreateTodo_OutlookCommunicationAndProjectRegarding_WritesBothLookups_AndResolverFieldsDescribeTheProject()
     {
         // Arrange — Outlook: the filed sprk_communication alongside the Project the pane filed it to.
-        using var factory = new TodoRegardingTestWebAppFactory();
+        var factory = Fixture;
         using var client = factory.CreateClient();
 
         var projectId = Guid.NewGuid();
@@ -116,7 +129,7 @@ public class OfficeTodoRegardingContractTests
     public async Task Post_OfficeCreateTodo_RecordOnly_NoDocumentOrCommunication_CreatesWithRecordRegardingOnly_NoError()
     {
         // Arrange — acceptance criterion 4: only a record known (no resolved document) — graceful, not an error.
-        using var factory = new TodoRegardingTestWebAppFactory();
+        var factory = Fixture;
         using var client = factory.CreateClient();
 
         var matterId = Guid.NewGuid();
@@ -148,7 +161,7 @@ public class OfficeTodoRegardingContractTests
         // field-mapping-server-write-path-r1 045c (gap G5, writer W11): the to-do's display columns follow its pair. The
         // writer already holds the table and the id, so the relative record URL (the format every other writer of the pair
         // uses, RegardingRecordType.BuildRecordUrl) is written with them, never left blank.
-        using var factory = new TodoRegardingTestWebAppFactory();
+        var factory = Fixture;
         using var client = factory.CreateClient();
 
         var matterId = Guid.NewGuid();
@@ -176,7 +189,7 @@ public class OfficeTodoRegardingContractTests
     {
         // The URL describes the RECORD, like the id and the name: a to-do filed only to a document names no record, so no
         // URL is invented for the carrier.
-        using var factory = new TodoRegardingTestWebAppFactory();
+        var factory = Fixture;
         using var client = factory.CreateClient();
 
         var request = new CreateTodoRequest
@@ -200,7 +213,7 @@ public class OfficeTodoRegardingContractTests
     {
         // Arrange — negative case (acceptance criterion 6), extended beyond the sibling file's status-code-only
         // assertion to also prove no sprk_todo row is created.
-        using var factory = new TodoRegardingTestWebAppFactory();
+        var factory = Fixture;
         using var client = factory.CreateClient();
         client.DefaultRequestHeaders.Add("X-Test-Unauthenticated", "true");
 
@@ -225,7 +238,7 @@ public class OfficeTodoRegardingContractTests
     {
         // Arrange — negative case (acceptance criterion 7): a validation failure, not an unhandled exception,
         // and (extended beyond the sibling file's assertion) no row created.
-        using var factory = new TodoRegardingTestWebAppFactory();
+        var factory = Fixture;
         using var client = factory.CreateClient();
 
         var request = new CreateTodoRequest
@@ -251,7 +264,7 @@ public class OfficeTodoRegardingContractTests
         // deriving its stamp requires an IGenericEntityService.RetrieveAsync read — this factory's mock
         // throws for "sprk_invoice" on purpose so StampAsync's Error path is exercised without a real
         // Dataverse round-trip.
-        using var factory = new TodoRegardingTestWebAppFactory();
+        var factory = Fixture;
         using var client = factory.CreateClient();
 
         var request = new CreateTodoRequest
@@ -278,7 +291,7 @@ public class OfficeTodoRegardingContractTests
     [Fact]
     public async Task Post_OfficeCreateTodo_OnADocumentUnderARestrictedMatter_IsCreatedRestricted()
     {
-        using var factory = new TodoRegardingTestWebAppFactory();
+        var factory = Fixture;
         using var client = factory.CreateClient();
         var matterId = Guid.NewGuid();
         var documentId = Guid.NewGuid();
@@ -310,7 +323,7 @@ public class OfficeTodoRegardingContractTests
     public async Task Post_OfficeCreateTodo_StandardRecordAndADocumentUnderARestrictedMatter_IsCreatedRestricted()
     {
         // The record regarding is stamped before the carrier is set; the value is computed again over both (verifier K2).
-        using var factory = new TodoRegardingTestWebAppFactory();
+        var factory = Fixture;
         using var client = factory.CreateClient();
         var standardProject = Guid.NewGuid();
         var restrictedMatter = Guid.NewGuid();
@@ -348,7 +361,7 @@ public class OfficeTodoRegardingContractTests
     public async Task Post_OfficeCreateTodo_WhenTheMatterCannotBeRead_IsStillCreated_WithoutAnAccessPermission()
     {
         // The value is display only: a parent the walk cannot read never fails the create, and no Standard is guessed.
-        using var factory = new TodoRegardingTestWebAppFactory();
+        var factory = Fixture;
         using var client = factory.CreateClient();
         var matterId = Guid.NewGuid();
         factory.WalkRows[("sprk_project", Guid.NewGuid())] = new Entity("sprk_project"); // turns the column on; the matter read answers nothing
@@ -378,7 +391,7 @@ public class OfficeTodoRegardingContractTests
     public async Task Post_OfficeCreateTodo_CarrierOnly_IsBornWithTheCarriersRoot_SoItIsNotStale(
         string carrierEntity, string carrierRootColumn, string stampColumn)
     {
-        using var factory = new TodoRegardingTestWebAppFactory();
+        var factory = Fixture;
         using var client = factory.CreateClient();
 
         var carrierId = Guid.NewGuid();
@@ -424,7 +437,7 @@ public class OfficeTodoRegardingContractTests
     {
         // Two carriers and no record: nothing says which one the To Do is filed under (rule 5 → AmbiguousSource), so no
         // root is guessed — it inherits nothing, and the storage resolver refuses it as ambiguous (fail closed).
-        using var factory = new TodoRegardingTestWebAppFactory();
+        var factory = Fixture;
         using var client = factory.CreateClient();
 
         var documentId = Guid.NewGuid();
@@ -451,7 +464,7 @@ public class OfficeTodoRegardingContractTests
     public async Task Post_OfficeCreateTodo_CarrierOnly_WhenTheCarrierCannotBeRead_ReturnsFailure_AndCreatesNoRow()
     {
         // The same fail-closed contract as the record regarding: an unstamped To Do would silently inherit nothing.
-        using var factory = new TodoRegardingTestWebAppFactory();
+        var factory = Fixture;
         using var client = factory.CreateClient();
 
         var documentId = Guid.NewGuid();
@@ -481,13 +494,61 @@ public class OfficeTodoRegardingContractTests
 /// round-trip (the base factory's default <c>CoreAncestorResolver</c> registration opens a real scope
 /// against <c>MetadataService</c>, which is why the sibling file's happy-path To Do test stayed Skip'd).
 /// </summary>
-public sealed class TodoRegardingTestWebAppFactory : OfficeTestWebAppFactory
+/// <remarks>
+/// <para><b>Two modes</b> (bff-test-host-sharing-r1 task 022). <c>new TodoRegardingTestWebAppFactory()</c> is one host per test
+/// (unchanged; <c>OfficeRecordOwnershipTests</c> and <c>TodoOwnershipParityTests</c> still use it). The protected constructor
+/// taking a <see cref="SharedHostFixture"/> is the <b>shared-host mode</b>: one host for every test of a class that takes
+/// <see cref="TodoRegardingSharedHost"/> as its class fixture and derives from <c>SharedHostTest&lt;TFixture&gt;</c>.</para>
+/// <para><b>Reset before every test</b> in shared mode (<see cref="SharedHostFixture.BeginTest"/>): a fresh
+/// <see cref="RecordCreation"/> (the caller's Dataverse, the app-only writer and its capture); the carrier, source, walk-row and
+/// carrier-fault tables and the generic-create list emptied; <see cref="CallerResolver"/> and <see cref="Identity"/> reset with
+/// their class defaults re-applied; the captured logs emptied; and, through the base factory, the ownership double, the
+/// distributed cache and the memory cache. <see cref="Probe"/> and <see cref="RecordTypeSearchClient"/> are
+/// <b>optional overrides</b> (unset = what the host registers by default, read from the registered descriptor): a test that
+/// sets one asserts that the swap took effect.</para>
+/// </remarks>
+public class TodoRegardingTestWebAppFactory : OfficeTestWebAppFactory, ISharedHostFixture
 {
+    // Shared-host mode only: hands every test its own RecordCreation behind the one pair of registered services.
+    private readonly TodoRecordCreationForwarder? _recordCreations;
+
     /// <summary>
     /// Field mapping task 030a: the To Do is created by <c>RecordCreationService</c> as the caller. This host scripts the
-    /// caller's Dataverse for it and captures its one app-only create (<see cref="OfficeTodoRecordCreationHost"/>).
+    /// caller's Dataverse for it and captures its one app-only create (<see cref="OfficeTodoRecordCreationHost"/>). In shared-host
+    /// mode every test gets a fresh one.
     /// </summary>
-    public OfficeTodoRecordCreationHost RecordCreation { get; } = new();
+    public OfficeTodoRecordCreationHost RecordCreation { get; private set; } = new();
+
+    /// <summary>The reset registry and overlap guard; used only in the shared-host mode.</summary>
+    public SharedHostFixture SharedHost { get; }
+
+    /// <summary>
+    /// Shared-host mode, optional override: the caller's record-access probe for the rest of the test (unset = the base factory's,
+    /// the one the host registers). <c>OfficeTodoCreateThroughServiceContractTests</c> sets a deny-all probe to read the route
+    /// filter's own refusal on this host.
+    /// </summary>
+    public Slot<CallerRecordAccessProbe> Probe { get; }
+
+    /// <summary>
+    /// Shared-host mode, optional override: the Dataverse Web API client <c>OfficeSearchService</c> reads the record-type catalog
+    /// through (unset = the host's default). Set it with <see cref="UseRegardingRecordType"/>.
+    /// </summary>
+    public Slot<DataverseWebApiClient> RecordTypeSearchClient { get; }
+
+    /// <summary>
+    /// Shared-host mode: the record-type search answers <paramref name="recordTypeId"/> for the regarding table, as
+    /// <see cref="RegardingRecordTypeId"/> does for a host built per test, for the rest of the current test.
+    /// </summary>
+    public void UseRegardingRecordType(Guid recordTypeId)
+    {
+        if (_recordCreations is null)
+        {
+            throw new InvalidOperationException(
+                "UseRegardingRecordType is for the shared-host mode; a per-test host is configured through RegardingRecordTypeId.");
+        }
+
+        RecordTypeSearchClient.Set(BuildRecordTypeSearchClient(recordTypeId));
+    }
 
     /// <summary>
     /// Every created row, in call order, as the SDK entity the old <c>IGenericEntityService.CreateAsync</c> capture held: since
@@ -546,9 +607,36 @@ public sealed class TodoRegardingTestWebAppFactory : OfficeTestWebAppFactory
 
     public TodoRegardingTestWebAppFactory()
     {
-        // Defaults so a test that does not touch these doubles keeps the PRE-083 behavior (caller unresolved,
-        // no contact) instead of a loose mock returning null for a sealed record and 500ing the request. A
-        // test overrides either Setup individually with its own It.IsAny/specific-id match.
+        SharedHost = new SharedHostFixture(GetType());
+        Probe = new Slot<CallerRecordAccessProbe>();
+        RecordTypeSearchClient = new Slot<DataverseWebApiClient>();
+        ApplyDoubleDefaults();
+    }
+
+    /// <summary>
+    /// Shared-host mode (see the class remarks): <paramref name="sharedHost"/> is the registry the resets below register with.
+    /// Call it from a derived class that is the class fixture (<see cref="TodoRegardingSharedHost"/>).
+    /// </summary>
+    protected TodoRegardingTestWebAppFactory(SharedHostFixture sharedHost)
+    {
+        SharedHost = sharedHost;
+        _recordCreations = new TodoRecordCreationForwarder();
+        Probe = new Slot<CallerRecordAccessProbe>();
+        RecordTypeSearchClient = new Slot<DataverseWebApiClient>();
+        sharedHost.Register(Probe.Reset);
+        sharedHost.Register(RecordTypeSearchClient.Reset);
+        ApplyDoubleDefaults();
+        EnableSharedHost(sharedHost);
+        sharedHost.Register(ResetForNextTest);
+    }
+
+    /// <summary>
+    /// Defaults so a test that does not touch these doubles keeps the PRE-083 behavior (caller unresolved, no contact) instead
+    /// of a loose mock returning null for a sealed record and 500ing the request. A test overrides either Setup individually
+    /// with its own It.IsAny/specific-id match. Shared-host mode applies them again after every reset.
+    /// </summary>
+    private void ApplyDoubleDefaults()
+    {
         CallerResolver
             .Setup(r => r.ResolveAsync(It.IsAny<System.Security.Claims.ClaimsPrincipal>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(Sprk.Bff.Api.Services.Ai.Context.CallerSystemUserResolution.Unresolved("test-default-unresolved"));
@@ -556,6 +644,21 @@ public sealed class TodoRegardingTestWebAppFactory : OfficeTestWebAppFactory
             .Setup(i => i.ResolveAsync(It.IsAny<Guid>(), It.IsAny<CancellationToken>()))
             .Returns((Guid systemUserId, CancellationToken _) =>
                 Task.FromResult(new Sprk.Bff.Api.Services.Ai.Membership.Models.PersonIdentity(systemUserId)));
+    }
+
+    /// <summary>Shared-host mode: what one test leaves behind on the host's doubles, undone (runs at every <c>BeginTest</c>).</summary>
+    private void ResetForNextTest()
+    {
+        RecordCreation = _recordCreations!.UseNew();
+        GenericCreates.Clear();
+        CarrierRows.Clear();
+        SourceRows.Clear();
+        CarrierFaults.Clear();
+        WalkRows.Clear();
+        CallerResolver.Reset();
+        Identity.Reset();
+        ApplyDoubleDefaults();
+        Logs.Clear();
     }
 
     /// <summary>Columns assumed present on every probed entity — covers every sprk_regarding* lookup these tests touch.</summary>
@@ -646,23 +749,23 @@ public sealed class TodoRegardingTestWebAppFactory : OfficeTestWebAppFactory
             if (RegardingRecordTypeId is { } recordTypeId)
             {
                 // The best-effort search for the regarding table's record-type ref (OfficeSearchService, app-only Web API).
-                var searchClient = new Mock<DataverseWebApiClient>(
-                    MockBehavior.Loose,
-                    Mock.Of<IConfiguration>(c => c["Dataverse:ServiceUrl"] == "https://test.crm.dynamics.com"),
-                    Mock.Of<ILogger<DataverseWebApiClient>>(),
-                    new NoOpTokenCredential(),
-                    (IConfidentialClientProvider)null!);
-                searchClient
-                    .Setup(c => c.QueryAsync<Dictionary<string, System.Text.Json.JsonElement>>(
-                        "sprk_recordtype_refs", It.IsAny<string?>(), It.IsAny<string?>(), It.IsAny<int?>(), It.IsAny<int?>(),
-                        It.IsAny<CancellationToken>()))
-                    .ReturnsAsync(
-                    [
-                        System.Text.Json.JsonSerializer.Deserialize<Dictionary<string, System.Text.Json.JsonElement>>(
-                            $"{{ \"sprk_recordtype_refid\": \"{recordTypeId:D}\" }}")!,
-                    ]);
                 services.RemoveAll<DataverseWebApiClient>();
-                services.AddSingleton(searchClient.Object);
+                services.AddSingleton(BuildRecordTypeSearchClient(recordTypeId));
+            }
+
+            if (_recordCreations is not null)
+            {
+                // Shared-host mode: the two optional overrides. Each falls back to what the host registered before this point,
+                // read from the registration in place (never a hard-coded double), for a test that sets neither.
+                var defaultProbe = Registered<CallerRecordAccessProbe>(services);
+                services.RemoveAll<CallerRecordAccessProbe>();
+                services.AddScoped(sp => Probe.IsSet ? Probe.Current : defaultProbe(sp));
+
+                var defaultSearch = Registered<OfficeSearchService>(services);
+                services.RemoveAll<OfficeSearchService>();
+                services.AddScoped(sp => RecordTypeSearchClient.IsSet
+                    ? ActivatorUtilities.CreateInstance<OfficeSearchService>(sp, RecordTypeSearchClient.Current)
+                    : defaultSearch(sp));
             }
 
             // CoreAncestorResolver: replace the base registration (which opens a real MetadataService
@@ -683,9 +786,58 @@ public sealed class TodoRegardingTestWebAppFactory : OfficeTestWebAppFactory
             // Capture logs in-memory so a test can assert the "no linked contact" warning was actually written.
             services.AddSingleton<ILoggerProvider>(Logs);
 
-            // Task 030a: the caller's Dataverse and the service's app-only writer.
-            RecordCreation.Register(services);
+            // Task 030a: the caller's Dataverse and the service's app-only writer (in shared-host mode, forwarding to the
+            // current test's).
+            if (_recordCreations is null)
+            {
+                RecordCreation.Register(services);
+            }
+            else
+            {
+                _recordCreations.Register(services);
+            }
         });
+    }
+
+    /// <summary>The Web API client double whose record-type search answers <paramref name="recordTypeId"/> (as the per-test host built it).</summary>
+    private static DataverseWebApiClient BuildRecordTypeSearchClient(Guid recordTypeId)
+    {
+        var searchClient = new Mock<DataverseWebApiClient>(
+            MockBehavior.Loose,
+            Mock.Of<IConfiguration>(c => c["Dataverse:ServiceUrl"] == "https://test.crm.dynamics.com"),
+            Mock.Of<ILogger<DataverseWebApiClient>>(),
+            new NoOpTokenCredential(),
+            (IConfidentialClientProvider)null!);
+        searchClient
+            .Setup(c => c.QueryAsync<Dictionary<string, System.Text.Json.JsonElement>>(
+                "sprk_recordtype_refs", It.IsAny<string?>(), It.IsAny<string?>(), It.IsAny<int?>(), It.IsAny<int?>(),
+                It.IsAny<CancellationToken>()))
+            .ReturnsAsync(
+            [
+                System.Text.Json.JsonSerializer.Deserialize<Dictionary<string, System.Text.Json.JsonElement>>(
+                    $"{{ \"sprk_recordtype_refid\": \"{recordTypeId:D}\" }}")!,
+            ]);
+        return searchClient.Object;
+    }
+
+    /// <summary>Builds <typeparamref name="T"/> as the last registration of it in <paramref name="services"/> would.</summary>
+    /// <remarks>Same mechanism as <c>OfficeVersionSaveOptionalSwapsHost.Registered</c> (private there, in a file this task does not own).</remarks>
+    private static Func<IServiceProvider, T> Registered<T>(IServiceCollection services)
+        where T : class
+    {
+        var descriptor = services.Last(d => d.ServiceType == typeof(T));
+        if (descriptor.ImplementationFactory is { } factory)
+        {
+            return sp => (T)factory(sp);
+        }
+
+        if (descriptor.ImplementationInstance is { } instance)
+        {
+            return _ => (T)instance;
+        }
+
+        var implementation = descriptor.ImplementationType ?? typeof(T);
+        return sp => (T)ActivatorUtilities.CreateInstance(sp, implementation);
     }
 
     /// <summary>
@@ -698,6 +850,9 @@ public sealed class TodoRegardingTestWebAppFactory : OfficeTestWebAppFactory
         private readonly System.Collections.Concurrent.ConcurrentQueue<LogEntry> _entries = new();
 
         public IReadOnlyCollection<LogEntry> Entries => _entries.ToArray();
+
+        /// <summary>Shared-host mode: forgets what the previous test's requests logged.</summary>
+        public void Clear() => _entries.Clear();
 
         public ILogger CreateLogger(string categoryName) => new QueueLogger(_entries);
 
@@ -732,5 +887,56 @@ public sealed class TodoRegardingTestWebAppFactory : OfficeTestWebAppFactory
 
         public override ValueTask<AccessToken> GetTokenAsync(TokenRequestContext requestContext, CancellationToken cancellationToken)
             => new(Token);
+    }
+}
+
+/// <summary>
+/// bff-test-host-sharing-r1 task 022: <see cref="TodoRegardingTestWebAppFactory"/> in its shared-host mode, as a class fixture (xUnit
+/// needs a fixture type with one public constructor). A class that takes it derives from <c>SharedHostTest&lt;TFixture&gt;</c>.
+/// </summary>
+public sealed class TodoRegardingSharedHost : TodoRegardingTestWebAppFactory
+{
+    public TodoRegardingSharedHost()
+        : base(new SharedHostFixture(typeof(TodoRegardingSharedHost)))
+    {
+    }
+}
+
+/// <summary>
+/// bff-test-host-sharing-r1 task 022: the shared-host form of <see cref="OfficeTodoRecordCreationHost.Register"/>. A shared host
+/// registers the caller's Dataverse and the app-only writer ONCE, as forwarders; each test calls <see cref="UseNew"/> (the
+/// factory's reset does) for a fresh <see cref="OfficeTodoRecordCreationHost"/> the forwarders answer from, so one test's scripted
+/// caller world, field-mapping setups and captured create never reach the next.
+/// </summary>
+/// <remarks>
+/// Both To Do factories (<see cref="TodoRegardingTestWebAppFactory"/>, <see cref="TodoSourceAccessTestWebAppFactory"/>) use it.
+/// It is always set (never unset between tests): the service asks for both on every create.
+/// </remarks>
+public sealed class TodoRecordCreationForwarder
+{
+    private readonly Slot<IFieldMappingDataverseService> _fieldMappings = new();
+    private readonly Slot<IDataverseUserClient> _callerDataverse = new();
+
+    public TodoRecordCreationForwarder() => UseNew();
+
+    /// <summary>The current test's record-creation host.</summary>
+    public OfficeTodoRecordCreationHost Current { get; private set; } = null!;
+
+    /// <summary>Makes a fresh <see cref="OfficeTodoRecordCreationHost"/> the one the registered services answer from, and returns it.</summary>
+    public OfficeTodoRecordCreationHost UseNew()
+    {
+        Current = new OfficeTodoRecordCreationHost();
+        _fieldMappings.Set(Current.FieldMappings.Object);
+        _callerDataverse.Set(Current.CallerDataverse);
+        return Current;
+    }
+
+    /// <summary>Registers the forwarders in place of the host's own, as <see cref="OfficeTodoRecordCreationHost.Register"/> registers its doubles.</summary>
+    public void Register(IServiceCollection services)
+    {
+        services.RemoveAll<IFieldMappingDataverseService>();
+        services.AddSingleton(_fieldMappings.Proxy);
+        services.RemoveAll<IDataverseUserClient>();
+        services.AddSingleton(_callerDataverse.Proxy);
     }
 }

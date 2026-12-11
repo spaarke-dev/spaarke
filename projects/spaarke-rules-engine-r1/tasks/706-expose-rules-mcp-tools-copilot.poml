@@ -1,0 +1,88 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task id="706" project="spaarke-rules-engine-r1">
+  <metadata>
+    <title>Expose the rules MCP tools in the Copilot connector</title>
+    <phase>1 Official-rule spine</phase>
+    <gate>owner: copilot-tenant R1-R8</gate>
+    <status>not-started</status>
+    <rigor>STANDARD</rigor>
+    <rigor-reason>Packaging and tenant registration of merged tools; no new engine code.</rigor-reason>
+    <model-tier>sonnet</model-tier>
+    <model-tier-reason>Fixed procedure under copilot-tenant.md R1-R8 with owner steps.</model-tier-reason>
+    <effort>high</effort>
+    <parallel-group>W15</parallel-group>
+    <parallel-safe>false</parallel-safe>
+    <parallel-reason>Copilot tenant change with owner admin-portal steps; must run alone.</parallel-reason>
+    <deps>604, 605, 707</deps>
+    <tags>deploy</tags>
+  </metadata>
+
+  <prompt>Make the 604 and 605 tools available through the "Spaarke MCP" Copilot connector. Update the package in src/solutions/CopilotPlugins/spaarke/ if its tool list is enumerated there, and follow .claude/constraints/copilot-tenant.md R1-R8: register the row before upload, and the owner makes the admin-portal changes.</prompt>
+  <role>SPAARKE platform developer. Follow ADRs strictly. Expert in the Spaarke Copilot connector packaging and the dev-tenant rules in copilot-tenant.md.</role>
+  <goal>The tenant register row exists before upload; the package builds and its guard passes; the owner confirms the upload; a Copilot test call to spaarke_compute_deadlines returns a computed deadline; the simulate tool is refused for a non-admin.</goal>
+
+  <context>
+    <background>FR-38. The Copilot plugin build runs a package guard (PR #3584). Tool list changes are made only if the tools are enumerated in the package. The owner makes every admin-portal change.</background>
+    <relevant-files>
+      <file role="modify">src/solutions/CopilotPlugins/spaarke/** (only if the tools are enumerated there)</file>
+      <file role="canonical-reference">.claude/constraints/copilot-tenant.md</file>
+      <file role="canonical-reference">docs/architecture/SPAARKE-AI-SURFACES-AND-PACKAGING.md</file>
+    </relevant-files>
+    <dependencies>
+      <dependency task="604" status="pending">Task 604: MCP read-only rules tools.</dependency>
+      <dependency task="605" status="pending">Task 605: MCP simulate tool and date echo check.</dependency>
+      <dependency task="707" status="pending">Task 707: Deploy Phase 1 BFF drop 2 (IP integration, decisions, preview, build, simulate).</dependency>
+    </dependencies>
+  </context>
+
+  <constraints>
+    <constraint source="project">Scope: only the tool list for spaarke_compute_deadlines, spaarke_explain_deadline, spaarke_list_applicable_rules and spaarke_simulate_rule_change changes in the package; no other package content. Register the tenant row before any upload (R1). Scope: package changes and upload.</constraint>
+  </constraints>
+
+  <knowledge>
+    <files>
+      <file>docs/architecture/SPAARKE-AI-SURFACES-AND-PACKAGING.md</file>
+      <file>.claude/skills/declarative-agent/SKILL.md</file>
+    </files>
+  </knowledge>
+
+  <steps mode="prescriptive">
+    <step order="1">live DEV change: needs owner OK before executing. State what will change (tenant register row, package update and upload by the owner) and wait for the owner's yes in chat.</step>
+    <step order="2">Register the row in the tenant register per copilot-tenant.md R1 before any upload.</step>
+    <step order="3">Update the package tool list if the tools are enumerated in src/solutions/CopilotPlugins/spaarke/, then build the package and let the guard pass.</step>
+    <step order="4">The owner uploads the package and makes every admin-portal change; wait for the owner's confirmation.</step>
+    <step order="5">Verify a Copilot chat can call spaarke_compute_deadlines and returns a computed deadline; verify spaarke_simulate_rule_change is refused for a non-admin.</step>
+    <step order="6">Run context-handoff and record what changed, where and when in notes/deploy-706-copilot-rules-tools.md.</step>
+    <step order="7">Update TASK-INDEX.md: change this task's status cell to `✅ [done]` - the bracketed ASCII token is mandatory, the emoji alone is not greppable; then run pwsh scripts/check-task-status-drift.ps1.</step>
+    <step order="8">If anything deviated from the plan, document it in projects/spaarke-rules-engine-r1/notes/ (task notes file).</step>
+  </steps>
+
+  <escalation>
+    <trigger>If the package guard fails, STOP and escalate per CLAUDE.md section 6.</trigger>
+    <trigger>If the tenant rules need a portal change, STOP and ask the owner to make it; never make an admin-portal change.</trigger>
+  </escalation>
+
+  <tools>
+    <tool name="npm">Build the Copilot package (guard included)</tool>
+  </tools>
+
+  <outputs>
+    <output type="docs">projects/spaarke-rules-engine-r1/notes/deploy-706-copilot-rules-tools.md</output>
+    <output type="code">src/solutions/CopilotPlugins/spaarke/** (only if the tools are enumerated there)</output>
+  </outputs>
+
+  <acceptance-criteria>
+    <criterion testable="true">The tenant register row exists before upload.</criterion>
+    <criterion testable="true">The package build and its guard pass.</criterion>
+    <criterion testable="true">The owner confirms the upload.</criterion>
+    <criterion testable="true">A Copilot test call returns a computed deadline.</criterion>
+    <criterion testable="true">Negative: the simulate tool is refused for a non-admin.</criterion>
+  </acceptance-criteria>
+
+  <notes>Brief section 706. The notes file path is derived.</notes>
+
+  <execution>
+    <skill>.claude/skills/task-execute/SKILL.md</skill>
+    <protocol>Before starting, load all files listed in &lt;knowledge&gt;&lt;files&gt;. Follow task-execute for the pre-execution checklist.</protocol>
+  </execution>
+</task>

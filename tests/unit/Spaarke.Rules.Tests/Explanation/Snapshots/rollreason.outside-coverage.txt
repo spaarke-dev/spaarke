@@ -1,0 +1,1 @@
+the OA 2027.1 calendar (office EP, as known at 2027-06-01T00:00:00Z) does not cover Saturday 1 Jan 2028, so there is no rolled date

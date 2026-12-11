@@ -1,0 +1,83 @@
+{
+  "schemaVersion": "1.0",
+  "id": "NTC-TM-SUSP-007",
+  "synthetic": true,
+  "channel": "email",
+  "email": {
+    "from": "USPTO Trademark Notices <no-reply@tmnotices.uspto.example>",
+    "to": [
+      "docketing@ashgrove-whitlow.example"
+    ],
+    "sentAt": "2026-07-08T08:30:00Z",
+    "subject": "Notice of Suspension - Serial 97462123",
+    "body": "A new communication has been issued for serial 97462123.\nType: Notice of Suspension\nDate: 2026-07-08\nSuspended (an earlier-filed pending application that may bar registration); status check every six (6) months.\n\nThis message was generated automatically. The official document is available in your account."
+  },
+  "label": {
+    "kind": "positive",
+    "actionTypeCode": "US.TM.SUSPENSION.NOTICE",
+    "ipType": "TRADEMARK",
+    "office": "US",
+    "recognition": {
+      "expected": "titlePhrase",
+      "signals": [
+        {
+          "kind": "titlePhrase",
+          "value": "Notice of Suspension",
+          "span": {
+            "part": "email.subject",
+            "start": 0,
+            "end": 20,
+            "text": "Notice of Suspension"
+          }
+        }
+      ]
+    },
+    "baseDate": {
+      "kind": "notificationDate",
+      "value": "2026-07-08",
+      "span": {
+        "part": "email.body",
+        "start": 90,
+        "end": 100,
+        "text": "2026-07-08"
+      }
+    },
+    "fields": [
+      {
+        "name": "suspensionReason",
+        "value": "EARLIER_FILED_APPLICATION",
+        "span": {
+          "part": "email.body",
+          "start": 112,
+          "end": 174,
+          "text": "an earlier-filed pending application that may bar registration"
+        }
+      },
+      {
+        "name": "statusCheckPeriod",
+        "value": "P6M",
+        "span": {
+          "part": "email.body",
+          "start": 196,
+          "end": 210,
+          "text": "six (6) months"
+        }
+      }
+    ],
+    "assetMatch": {
+      "numberKind": "serialNumber",
+      "normalised": "97462123",
+      "span": {
+        "part": "email.subject",
+        "start": 30,
+        "end": 38,
+        "text": "97462123"
+      }
+    },
+    "variant": [
+      "notification-email",
+      "iso-date",
+      "number-gap-noise"
+    ]
+  }
+}

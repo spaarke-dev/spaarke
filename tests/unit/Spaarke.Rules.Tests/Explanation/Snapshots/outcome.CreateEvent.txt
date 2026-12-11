@@ -1,0 +1,1 @@
+Record the system Action SYS.HAGUE.REFUSAL_PERIOD.LAPSED; gate Auto (applied without a person)

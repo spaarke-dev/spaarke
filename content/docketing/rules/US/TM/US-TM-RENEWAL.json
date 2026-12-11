@@ -1,0 +1,57 @@
+{
+  "schemaVersion": "1.0",
+  "domain": "Docketing",
+  "ruleKey": "US-TM-RENEWAL",
+  "version": 1,
+  "title": "US registration: Section 8 declaration and Section 9 renewal every ten years, from the registration",
+  "description": "Draft - not counsel-verified. Promoted by task 207 from the task 004 spike draft US-TM-RENEWAL-S8-S9 (legacy rules 1033 and 1211), with the window the draft lacked (Q-109-11). Each registration must be renewed, with a Section 8 declaration of use, within the year before the end of each ten-year period after the registration date, or with a surcharge in the 6-month grace period after it (15 U.S.C. 1058(a)(2), 1059(a); 37 CFR 2.160(a)(2), (a)(3), 2.182). Period N is due N x 10 years after the registration date; for a registration from before 1989-11-16 (20-year terms) the same dates hold for every renewal still to come, and N counts ten-year steps (G207-11). Fires when the registration date is recorded; the period comes from the right's renewal state (a right imported mid-life gets its current period). US-TM-RENEWAL-NEXT plans the next period when a renewal is recorded as filed. The series starts at any stage from acceptance on (ACCEPTED_AWAITING_REGISTRATION, AWAITING_STATEMENT_OF_USE, REGISTERED, IN_GRACE_PERIOD, UNDER_CANCELLATION): the registration milestone is the evidence of registration, so a stage that still lags before REGISTERED must not drop the renewal (review R4c-2, as US-PAT-MAINT-FEE); it never starts at an earlier stage such as PUBLISHED_FOR_OPPOSITION and stops once the right is closed. The fee depends on the number of classes (reference only; no fee is computed). The sixth-year Section 8 declaration is US-TM-S8-SIXTH-YEAR, not a renewal period. A Madrid Section 66(a) registration is renewed at WIPO and uses US-TM-S71-TEN-YEAR instead. Grace end and window opening count from the computed due date (graceAndWindowFrom due): the 6-month grace period runs after the end of the period and the window opens one year before it (15 U.S.C. 1059(a), 1058(a)(2); 37 CFR 2.182), so a registration of 29 February gives period 3 due 2030-02-28 and grace end 2030-08-28, not 2030-08-29 (review R4c-3).",
+  "ruleType": "CycleSchedule",
+  "assurance": "migrated-draft",
+  "migratedFrom": [1033, 1211],
+  "migrationConfidence": "medium",
+  "gaps": ["G207-11", "G207-12", "MS-07", "MS-15"],
+  "effective": { "from": "1999-10-30" },
+  "governingDate": { "kind": "cycleDate" },
+  "scope": { "offices": ["US"], "ipTypes": ["TRADEMARK"] },
+  "match": {
+    "trigger": "ASSET.REGISTRATION.RECORDED",
+    "tests": [{ "attr": "asset.filingType.code", "test": "in", "values": ["US-TM-APP", "US-TM-DIV", "XX-TM-TRANS"] }]
+  },
+  "hitPolicy": "Unique",
+  "slot": "US-TM-RENEWAL",
+  "cycle": {
+    "periodKind": "RENEWAL_TERM",
+    "granularity": "right",
+    "base": { "kind": "assetDate", "fact": "asset.dates.registration" },
+    "firstTermNumber": 1,
+    "firstPeriod": "P10Y",
+    "period": "P10Y",
+    "until": { "kind": "count", "count": 100 },
+    "grace": { "period": "P6M", "asTier": false },
+    "graceAndWindowFrom": "due",
+    "windowOpenBefore": "P1Y",
+    "endOfMonth": false,
+    "roll": { "mode": "forward", "calendar": "USPTO" },
+    "startStageCodes": [
+      "ACCEPTED_AWAITING_REGISTRATION",
+      "AWAITING_STATEMENT_OF_USE",
+      "REGISTERED",
+      "IN_GRACE_PERIOD",
+      "UNDER_CANCELLATION"
+    ],
+    "feeDependsOn": ["classes"],
+    "dueTaskType": "TM.RENEWAL.S8S9",
+    "class": "Mandatory",
+    "gate": "Auto",
+    "closeMode": "confirm"
+  },
+  "sources": [
+    { "authorityCode": "15USC1058", "part": "offset", "locator": "15 U.S.C. 1058(a)(2)" },
+    { "authorityCode": "15USC1059", "part": "offset", "locator": "15 U.S.C. 1059(a)" },
+    { "authorityCode": "37CFR2.160", "part": "offset", "locator": "37 CFR 2.160(a)(2)" },
+    { "authorityCode": "37CFR2.160", "part": "extension", "locator": "37 CFR 2.160(a)(3)" },
+    { "authorityCode": "37CFR2.182", "part": "offset", "locator": "37 CFR 2.182" },
+    { "authorityCode": "37CFR2.196", "part": "extension", "locator": "37 CFR 2.196" },
+    { "authorityCode": "TMEP-1606", "part": "general", "locator": "TMEP 1604.04, 1606.03" }
+  ]
+}
