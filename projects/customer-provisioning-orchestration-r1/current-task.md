@@ -39,7 +39,9 @@
 1. Plan sizing for ACME (U2-L03). Who gets the Billing Administrator role on ACME.
 2. Delete the 3 dev-only tables (sprk_patentclassification, sprk_technologyarea, sprk_workassignmenttype; 0 rows, unreferenced) from dev.
 3. Worker Graph grant `CrossTenantInformation.ReadBasic.All` (before any Worker deploy with P2).
-4. Older: POL-COMMIT-BUDGET severity; seed inactive playbooks; ISS-074 action mirrors; ISS-072 per-key; DirectMessage settings on ACME.
+4. ACME BFF move: ask uac-r2 to gate a pure master SHA now (brings the .NET 10.0.16 Bcl.Cryptography pin; #3971 rules-engine not on master yet) OR wait until P3 merges and move once (P3 build adds the requiredAncestors map ACME's build 256 lacks). Asked 2026-12-10, unanswered.
+5. Merge go: #3982 (sidecar SARIF, all green; owner said "Wait") and #4090 (skill-length justification, CI pending).
+6. Older: POL-COMMIT-BUDGET severity; seed inactive playbooks; ISS-074 action mirrors; ISS-072 per-key; DirectMessage settings on ACME.
 
 ## Issues
 ISS-079 #3940, ISS-080 #3965, ISS-081 #3972; earlier: ISS-069 #3753, ISS-070 #3754, ISS-072 #3756, ISS-074 #3763, ISS-075 #3764, ISS-076 #3775, ISS-077 #3779.
