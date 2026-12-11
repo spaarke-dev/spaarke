@@ -1,6 +1,7 @@
 # spaarke-ip-module-r1 task 042 (FR-25, DEF-19 #4021): Merge-IpCreateRibbon.ps1 routes the IP "New" to the wizard and hides the
 # subgrid Add / Delete that would write an IP row outside the BFF. Pure file transformation, dry run by default.
 #
+# Task 054 adds the trademark class and design item tables to the hide list (their subgrids are on the trademark and design forms).
 # Must-fire: the right and family New are hidden and replaced by a wizard button carrying the create privilege rule; a link,
 # inventor and owner table loses Add New / Add Existing / New and every Delete; a second -Apply gives the same file (idempotent);
 # an existing command survives.
@@ -31,7 +32,7 @@ BeforeAll {
 
 Describe 'Merge-IpCreateRibbon.ps1' {
     It 'lists exactly the IP tables the task names' {
-        ($script:Config.tables.table | Sort-Object) | Should -Be @('sprk_ipfamily', 'sprk_ipinventor', 'sprk_ipinventorlink', 'sprk_iprightlink', 'sprk_ipownership', 'sprk_ipright' | Sort-Object)
+        ($script:Config.tables.table | Sort-Object) | Should -Be @('sprk_ipfamily', 'sprk_ipinventor', 'sprk_ipinventorlink', 'sprk_iprightlink', 'sprk_ipownership', 'sprk_ipright', 'sprk_iptrademarkclass', 'sprk_ipdesignitem' | Sort-Object)
     }
 
     It 'dry run writes nothing' {
@@ -78,7 +79,7 @@ Describe 'Merge-IpCreateRibbon.ps1' {
         Remove-Item $p
     }
 
-    It 'hides subgrid Add and every Delete of a link, inventor, inventor link or owner table, with no replacement button' -ForEach @('sprk_iprightlink', 'sprk_ipinventorlink', 'sprk_ipinventor', 'sprk_ipownership') {
+    It 'hides subgrid Add and every Delete of a link, inventor, inventor link, owner, trademark class or design item table, with no replacement button' -ForEach @('sprk_iprightlink', 'sprk_ipinventorlink', 'sprk_ipinventor', 'sprk_ipownership', 'sprk_iptrademarkclass', 'sprk_ipdesignitem') {
         $p = New-Ribbon
         Merge $p $_ -apply
         $hides = Hides $p

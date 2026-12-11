@@ -4,7 +4,7 @@
     "wizardNew": "true = the platform New is hidden on the home grid, the form (New and Save & New) and the subgrid (Add New Standard, New), and a Spaarke 'New <label>' opens the Create IP Right wizard (sprk_createiprightwizard). On the form and the subgrid the launcher seeds the wizard from the record it sits on (a family: that family; a right: its family and itself as the parent; a matter: that matter).",
     "gridButton": "true = also add the home-grid 'New <label>' button (MainTab.Management, Sequence 5).",
     "subgridButton": "true = add the subgrid 'New <label>' button (the SubGrid MainTab.Management group).",
-    "hideWrites": "true = no replacement: the platform subgrid Add New / Add Existing / New and every Delete (form, grid, subgrid) are hidden. The row is created and removed only through its BFF route (task 043 adds the wizard that creates links, inventors and owners).",
+    "hideWrites": "true = no replacement: the platform subgrid Add New / Add Existing / New and every Delete (form, grid, subgrid) are hidden. The row is created and removed only through its BFF route (task 043 adds the wizard that creates links, inventors and owners; task 051 the BFF create of a trademark class and a design item, task 054 added both tables here because their subgrids sit on the trademark and design forms).",
     "launcher": "JavaScriptFunction FunctionName @ Library of the 'New' command."
   },
   "tables": [
@@ -13,6 +13,8 @@
     { "table": "sprk_iprightlink", "hideWrites": true },
     { "table": "sprk_ipinventorlink", "hideWrites": true },
     { "table": "sprk_ipinventor", "hideWrites": true },
-    { "table": "sprk_ipownership", "hideWrites": true }
+    { "table": "sprk_ipownership", "hideWrites": true },
+    { "table": "sprk_iptrademarkclass", "hideWrites": true },
+    { "table": "sprk_ipdesignitem", "hideWrites": true }
   ]
 }

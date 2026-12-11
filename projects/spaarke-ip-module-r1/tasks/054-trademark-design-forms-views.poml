@@ -4,7 +4,7 @@
     <title>Matter Management: Trademarks and Designs forms, views, class and design subgrids (FR-24)</title>
     <phase>2 Trademarks and designs (UI)</phase>
     <gate>040 and 050 complete</gate>
-    <status>not-started</status>
+    <status>completed</status>
     <rigor>FULL</rigor>
     <rigor-reason>Forms and a form script (JavaScript); frontend tag.</rigor-reason>
     <model-tier>sonnet</model-tier>
@@ -106,6 +106,11 @@
     <criterion testable="true">ui-tests pass, including dark mode.</criterion>
     <criterion testable="true">Form sections (task 016 notes, 2026-12-08): the form-section names drafted on the filing-type rows (notes/task-016-notes.md) are the vocabulary of the forms; a section name the forms need that is not on a filing-type row is added to both, never only to the form.</criterion>
   </acceptance-criteria>
+
+  <notes>
+    Built in scripts/Deploy-IpMatterManagementUi.ps1 (trademark facts, classes, design items and designations sections; three subgrid views; structural site map check). sprk_ipright_form.js is unchanged on purpose (generic). Nothing applied live: -Apply, the IpRibbons import for the two new tables and the owner hand check (ui-tests) are pending the owner's OK. Details, live steps with rollback and deferred items: notes/task-054-notes.md.
+    rework: none task 054
+  </notes>
 
   <execution>
     <skill>.claude/skills/task-execute/SKILL.md</skill>

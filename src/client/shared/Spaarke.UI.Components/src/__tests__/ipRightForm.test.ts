@@ -375,3 +375,91 @@ describe('the section vocabulary: forms and filing types agree (task 040 criteri
     for (const name of new Set(names)) { expect([name, vocabulary.has(name)]).toEqual([name, true]); }
   });
 });
+
+/**
+ * Task 054 (spaarke-ip-module-r1, FR-24): the trademark and design forms. The form is one main form whose `sec_<name>` sections
+ * follow the filing type, so what a trademark or design user sees is decided by the filing-type rows. These tests run the REAL
+ * script against EVERY row of the filing-type seed with the section names the deploy script builds on the form, and check the
+ * acceptance criteria: a trademark or design right shows no patent section, a patent-like right shows no trademark or design
+ * section, the class and design item subgrids show on the types that need them, and designations only on an international
+ * registration.
+ */
+describe('trademark and design forms (task 054): every filing type of the seed, the real script and the sections the deploy script builds', () => {
+  type Row = { sprk_code: string; sprk_iptype: number; sprk_formsections: string; sprk_route: number };
+  const TRADEMARK = 659490003;
+  const DESIGN = 659490002;
+  const PATENT_ONLY = ['sec_patentfacts', 'sec_entitysize', 'sec_pctfacts'];
+  const MARK_DESIGN_ONLY = ['sec_trademarkfacts', 'sec_classes', 'sec_designfacts', 'sec_designitems', 'sec_designations'];
+
+  const seed = JSON.parse(fs.readFileSync(SEED, 'utf8'));
+  const rowsAll: Row[] = (Array.isArray(seed) ? seed : seed.rows) as Row[];
+  const deploy = fs.readFileSync(DEPLOY, 'utf8');
+  const formSections = [...new Set([...deploy.matchAll(/'(sec_[a-z0-9]+)'/g)].map((m) => m[1]))];
+
+  async function sectionsFor(row: Row) {
+    const id = 'bbbbbbbb-0000-0000-0000-000000000001';
+    const { ns } = load(jest.fn().mockResolvedValue({ sprk_formsections: row.sprk_formsections, sprk_route: row.sprk_route }));
+    const form = formWith({ sections: formSections, filingType: id });
+    await ns.onLoad(form.executionContext);
+    const shown = formSections.filter((s) => form.visible(s));
+    return { shown, hidden: formSections.filter((s) => !form.visible(s)) };
+  }
+
+  it('the form builds the trademark and design sections the filing types list', () => {
+    expect(rowsAll.length).toBeGreaterThan(40);
+    for (const name of ['sec_trademarkfacts', 'sec_classes', 'sec_designitems', 'sec_designations']) { expect(formSections).toContain(name); }
+  });
+
+  it('a trademark right shows no patent section and a design right shows no patent section, on every trademark and design filing type', async () => {
+    const rows = rowsAll.filter((r) => r.sprk_iptype === TRADEMARK || r.sprk_iptype === DESIGN);
+    expect(rows.length).toBeGreaterThanOrEqual(23);
+    for (const row of rows) {
+      const { shown } = await sectionsFor(row);
+      expect([row.sprk_code, shown.filter((s) => PATENT_ONLY.includes(s))]).toEqual([row.sprk_code, []]);
+      expect([row.sprk_code, shown.includes('sec_core')]).toEqual([row.sprk_code, true]);
+    }
+  });
+
+  it('a patent, utility model or SPC right shows no trademark or design section, on every such filing type', async () => {
+    const rows = rowsAll.filter((r) => r.sprk_iptype !== TRADEMARK && r.sprk_iptype !== DESIGN);
+    expect(rows.length).toBeGreaterThanOrEqual(24);
+    for (const row of rows) {
+      const { shown } = await sectionsFor(row);
+      expect([row.sprk_code, shown.filter((s) => MARK_DESIGN_ONLY.includes(s))]).toEqual([row.sprk_code, []]);
+    }
+  });
+
+  it('every trademark type shows the mark facts and the class subgrid; every design type shows the design item subgrid', async () => {
+    for (const row of rowsAll.filter((r) => r.sprk_iptype === TRADEMARK)) {
+      const { shown } = await sectionsFor(row);
+      expect([row.sprk_code, shown.includes('sec_trademarkfacts'), shown.includes('sec_classes'), shown.includes('sec_designitems')]).toEqual([row.sprk_code, true, true, false]);
+    }
+    for (const row of rowsAll.filter((r) => r.sprk_iptype === DESIGN)) {
+      const { shown } = await sectionsFor(row);
+      expect([row.sprk_code, shown.includes('sec_designitems'), shown.includes('sec_classes'), shown.includes('sec_trademarkfacts')]).toEqual([row.sprk_code, true, false, false]);
+    }
+  });
+
+  it('designations show under an international registration only (the Madrid and Hague IR filing types), never on a designation itself', async () => {
+    const withDesignations = rowsAll.filter((r) => r.sprk_formsections.toLowerCase().split(',').map((s) => s.trim()).includes('designations'));
+    expect(withDesignations.map((r) => r.sprk_code).sort()).toEqual(['WO-DES-IR', 'WO-TM-IR']);
+    for (const row of rowsAll) {
+      const { shown } = await sectionsFor(row);
+      expect([row.sprk_code, shown.includes('sec_designations')]).toEqual([row.sprk_code, withDesignations.includes(row)]);
+    }
+    for (const code of ['XX-TM-MD', 'XX-DES-HD']) {
+      const row = rowsAll.find((r) => r.sprk_code === code)!;
+      expect([code, (await sectionsFor(row)).shown.includes('sec_parent')]).toEqual([code, true]); // a designation shows its parent IR
+    }
+  });
+
+  it('opening a trademark and then a patent on the same page switches the trademark sections off again', async () => {
+    const tm = rowsAll.find((r) => r.sprk_code === 'WO-TM-IR')!;
+    const pat = rowsAll.find((r) => r.sprk_iptype === 659490000 && r.sprk_formsections.includes('PatentFacts'))!;
+    const a = await sectionsFor(tm);
+    const b = await sectionsFor(pat);
+    expect(a.shown).toEqual(expect.arrayContaining(['sec_classes', 'sec_designations']));
+    expect(b.shown).toContain('sec_patentfacts');
+    expect(b.shown).not.toContain('sec_classes');
+  });
+});
