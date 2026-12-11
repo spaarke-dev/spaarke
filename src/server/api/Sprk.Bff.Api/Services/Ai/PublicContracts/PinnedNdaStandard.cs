@@ -8,7 +8,7 @@ internal sealed record PinnedNdaTopic(string Id, string Position);
 
 /// <summary>
 /// The NDA standard the edit plan is written against, consumed at a pinned version (spaarke-intake-pipeline-r1 NFR-09):
-/// "Spaarke NDA – Mutual" v1.2, the accelerator's topic-keyed playbook, embedded verbatim from
+/// "Spaarke NDA – Mutual" v1.3, the accelerator's topic-keyed playbook, embedded verbatim from
 /// <c>src/accelerators/practices/nda/positions/</c>. The name, the version, the topic ids and the position text all
 /// come from that one file, so the stamp on a plan can never name a version other than the one the model was shown.
 /// </summary>
@@ -23,7 +23,7 @@ internal sealed record PinnedNdaTopic(string Id, string Position);
 /// </remarks>
 internal static class PinnedNdaStandard
 {
-    internal const string PlaybookResource = "Sprk.Bff.Api.Standards.spaarke-nda-mutual-v1.2.md";
+    internal const string PlaybookResource = "Sprk.Bff.Api.Standards.spaarke-nda-mutual-v1.3.md";
 
     internal const string EditPlanSchemaResource = "Sprk.Bff.Api.Standards.edit-plan.schema.json";
 
@@ -44,7 +44,7 @@ internal static class PinnedNdaStandard
     /// <summary>The playbook's title without its version, for example "Spaarke NDA – Mutual".</summary>
     public static string Name => Loaded.Value.Name;
 
-    /// <summary>The playbook's version, for example "1.2".</summary>
+    /// <summary>The playbook's version, for example "1.3".</summary>
     public static string Version => Loaded.Value.Version;
 
     /// <summary>The playbook's scope paragraph and header line (side represented, jurisdiction, what it is not for).</summary>

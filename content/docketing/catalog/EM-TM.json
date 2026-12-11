@@ -1,0 +1,110 @@
+{
+  "schemaVersion": "1.0",
+  "catalogId": "EM-TM",
+  "description": "Draft - not counsel-verified. Action types the task 512 signal maps map to, copied unchanged (code, label, kind, scope, migratedFrom) from the task 203 draft catalog drafts/catalog/MIGRATED-TM.json, so the maps validate against the release catalog (G512-01).  Codes and labels are legacy-derived proposals; identity is by code and labels are display only.",
+  "assurance": "migrated-draft",
+  "gaps": ["G512-01", "MG-08"],
+  "actionTypes": [
+    {
+      "code": "ACTION.CONFIRMATION_OF_RESTRICTED_GOODS_AND_SERVICES",
+      "label": "Confirmation of Restricted Goods and Services",
+      "kind": "office",
+      "scope": {
+        "offices": ["EM"],
+        "ipTypes": ["TRADEMARK"]
+      },
+      "migratedFrom": [3627]
+    },
+    {
+      "code": "ACTION.COVER_LETTER_FOR_REGISTRATION_CERTIFICATE_EUTM_FORM_NO_L304",
+      "label": "Cover Letter for Registration Certificate [EUTM Form No. L304]",
+      "kind": "office",
+      "scope": {
+        "offices": ["EM"],
+        "ipTypes": ["TRADEMARK"]
+      },
+      "migratedFrom": [3623]
+    },
+    {
+      "code": "ACTION.DECISION_OF_OPPOSITION",
+      "label": "Decision of Opposition",
+      "kind": "office",
+      "scope": {
+        "offices": ["EM"],
+        "ipTypes": ["TRADEMARK"]
+      },
+      "migratedFrom": [1570, 1573]
+    },
+    {
+      "code": "ACTION.INFORMATION_TO_PROPRIETORS_OF_EARLIER_APPLICATIONS_REGISTRATIONS_RECEIVED",
+      "label": "Information to Proprietors of Earlier Applications/Registrations Received",
+      "kind": "office",
+      "scope": {
+        "offices": ["EM"],
+        "ipTypes": ["TRADEMARK"]
+      },
+      "migratedFrom": [3628]
+    },
+    {
+      "code": "ACTION.NOTICE_OF_DEFICIENCY_RECEIVED",
+      "label": "Notice of Deficiency Received",
+      "kind": "office",
+      "scope": {
+        "offices": ["EM"],
+        "ipTypes": ["TRADEMARK"]
+      },
+      "migratedFrom": [3635, 3636]
+    },
+    {
+      "code": "ACTION.NOTIFICATION_OF_ACCEPTANCE_EUTM_FORM_NO_L124",
+      "label": "Notification of Acceptance [EUTM Form No. L124]",
+      "kind": "office",
+      "scope": {
+        "offices": ["EM"],
+        "ipTypes": ["TRADEMARK"]
+      },
+      "migratedFrom": [3629]
+    },
+    {
+      "code": "ACTION.NOTIFICATION_OF_ADMISSIBILITY",
+      "label": "Notification of Admissibility",
+      "kind": "office",
+      "scope": {
+        "offices": ["EM"],
+        "ipTypes": ["TRADEMARK"]
+      },
+      "migratedFrom": [1566, 1567]
+    },
+    {
+      "code": "ACTION.NOTIFICATION_OF_ADMISSIBILITY_EXTENDED_PERIOD_GRANTED",
+      "label": "Notification of Admissibility Extended Period Granted",
+      "kind": "office",
+      "scope": {
+        "offices": ["EM"],
+        "ipTypes": ["TRADEMARK"]
+      },
+      "migratedFrom": [3632]
+    },
+    {
+      "code": "ACTION.RECEIPT_OF_APPLICATION_RECEIVED",
+      "label": "Receipt of Application Received",
+      "kind": "office",
+      "scope": {
+        "offices": ["EM"],
+        "ipTypes": ["TRADEMARK"]
+      },
+      "migratedFrom": [3625]
+    },
+    {
+      "code": "ACTION.SEARCH_REPORT_RECEIVED",
+      "label": "Search Report Received",
+      "kind": "office",
+      "scope": {
+        "offices": ["EM"],
+        "ipTypes": ["TRADEMARK"]
+      },
+      "migratedFrom": [3626]
+    }
+  ],
+  "taskTypes": []
+}

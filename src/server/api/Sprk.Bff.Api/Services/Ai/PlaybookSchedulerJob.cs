@@ -507,6 +507,8 @@ public sealed class PlaybookSchedulerJob : IScheduledJob
                         // #2257 (owner round 123): a scheduled run has no person in it; it writes app-only, behind the
                         // deny-lists. The per-user "userId" parameter is the user it targets, never the identity it writes as.
                         StartedBy = PlaybookRunStartedBy.System,
+                        // FR-14 (spaarke-ai-platform-consolidation-r1 task 030): the run row says a schedule started it.
+                        TriggerSource = PlaybookRuns.PlaybookRunTriggerSource.Schedule,
                         DocumentIds = Array.Empty<Guid>(),
                         // No UserContext (#3268): it is the run's user focus and now reaches the prompt; a scheduled run has no user text (the userId/userName parameters carry the target).
                         Parameters = new Dictionary<string, string>

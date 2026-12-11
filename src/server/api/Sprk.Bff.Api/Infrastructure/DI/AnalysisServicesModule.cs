@@ -144,6 +144,27 @@ public static class AnalysisServicesModule
             Sprk.Bff.Api.Services.Ai.Jobs.DeletedDocumentIndexSweepJob.DefaultCronSchedule,
             enabled: configuration.GetSection(Sprk.Bff.Api.Services.Ai.Jobs.DeletedDocumentIndexSweepOptions.SectionName).GetValue("Enabled", false));
 
+        // GitHub #3492 — documents stamped with an index search no longer reads are marked not indexed and queued for indexing
+        // again through the enqueuer above. Same shape: UNCONDITIONAL, skips the run when AI search is absent; once a day; on by
+        // default (owner decision), kill switch StaleIndexNameReindex:Enabled.
+        services.Configure<Sprk.Bff.Api.Services.Ai.Jobs.StaleIndexNameReindexOptions>(
+            configuration.GetSection(Sprk.Bff.Api.Services.Ai.Jobs.StaleIndexNameReindexOptions.SectionName));
+        Spaarke.Scheduling.ScheduledJobServiceCollectionExtensions.AddScheduledJob<Sprk.Bff.Api.Services.Ai.Jobs.StaleIndexNameReindexJob>(
+            services,
+            Sprk.Bff.Api.Services.Ai.Jobs.StaleIndexNameReindexJob.DefaultCronSchedule,
+            enabled: configuration.GetSection(Sprk.Bff.Api.Services.Ai.Jobs.StaleIndexNameReindexOptions.SectionName).GetValue("Enabled", true));
+
+        // GitHub #3657 (consolidation-r1 task 043, FR-21) — queues an indexing job, through the same enqueuer, for each document that
+        // has a file and no search-index completion stamp after the grace period (an upload whose index attempt and retry both failed).
+        // Same shape: UNCONDITIONAL, skips the run when AI search is absent; hourly; OFF by default (task 044 turns it on per
+        // environment), kill switch UnindexedDocumentCatchUp:Enabled.
+        services.Configure<Sprk.Bff.Api.Services.Ai.Jobs.UnindexedDocumentCatchUpOptions>(
+            configuration.GetSection(Sprk.Bff.Api.Services.Ai.Jobs.UnindexedDocumentCatchUpOptions.SectionName));
+        Spaarke.Scheduling.ScheduledJobServiceCollectionExtensions.AddScheduledJob<Sprk.Bff.Api.Services.Ai.Jobs.UnindexedDocumentCatchUpJob>(
+            services,
+            Sprk.Bff.Api.Services.Ai.Jobs.UnindexedDocumentCatchUpJob.DefaultCronSchedule,
+            enabled: configuration.GetSection(Sprk.Bff.Api.Services.Ai.Jobs.UnindexedDocumentCatchUpOptions.SectionName).GetValue("Enabled", false));
+
         // unified-access-control-r2 task 166 f1-v1 (owner round 37 item 1) — the PublicContracts facade through which
         // DocumentContainerRelocator (CRUD code, ADR-013) re-indexes a MOVED file and removes the old item's chunks.
         // TRULY UNCONDITIONAL like the enqueuer it wraps: the relocator serves the unconditionally mapped
@@ -255,6 +276,17 @@ public static class AnalysisServicesModule
         // "Registered UNCONDITIONALLY" but the code placed it inside the compound gate — this
         // hoist reconciles code with the documented intent.
         services.AddSingleton<Sprk.Bff.Api.Services.Ai.PublicContracts.IActionSeam, Sprk.Bff.Api.Services.Ai.PublicContracts.ActionSeam>();
+
+        // GitHub #1548 (D-98) — the recipient access check every live appnotification write through NotificationActionCore
+        // passes (IActionSeam above; the CreateNotification executor is dead under D-100 and does not ask). UNCONDITIONAL, like
+        // the seam that resolves it (§10 F.1): its dependencies are AddExternalAccess's (CallerRecordAccessProbe,
+        // SecureShareNoAccessGuard, AppOnlyExternalVisibility; unconditional in Program.cs), AddNotificationsModule's
+        // ISystemUserIdentityResolver (unconditional), AddCommunicationModule's IDirectThreadAccessService (unconditional),
+        // AddCoreAncestorResolver (above, unconditional) and IGenericEntityService. SCOPED: the guard and the visibility seam are
+        // scoped, and its memo must last one run only; the singleton seam resolves it from a scope of its own per call
+        // (NotificationRecipientAccessLease).
+        // Concrete (ADR-010: one implementation). §11 justification: the class's own doc comment.
+        services.AddScoped<Sprk.Bff.Api.Services.Ai.Nodes.NotificationRecipientAccess>();
 
         var documentIntelligenceEnabled = configuration.GetValue<bool>("DocumentIntelligence:Enabled");
         if (documentIntelligenceEnabled)
@@ -487,6 +519,12 @@ public static class AnalysisServicesModule
         // Registered here (not a new module) per CLAUDE.md §11 — mirrors the NotificationService B1
         // promotion above (same "CRUD-only deps happen to live near AI/chat consumers" shape).
         services.AddSingleton<Sprk.Bff.Api.Services.Notifications.OutboxService>();
+
+        // spaarkeai-mcp-bff-api-r2 issue #3232 — DailyDigestPreferenceReader: the caller's saved Daily Digest preferences, read as the
+        // caller through IImpersonatedCommunicationQuery (CommunicationModule, unconditional singleton). Resolved from request services by
+        // DailyBriefingEndpoints.RenderForCallerAsync (the MCP briefing tool). It has no AI dependency, so it is registered here, not behind
+        // the compound AI gate: the tool resolves it before the composite (which is the Null peer when AI is off) answers its 503.
+        services.AddSingleton<Sprk.Bff.Api.Services.Ai.Narrators.DailyDigestPreferenceReader>();
 
         // B4 — IChatDataverseRepository + ChatDataverseRepository
         // (deps: IGenericEntityService, ILogger — all unconditional).

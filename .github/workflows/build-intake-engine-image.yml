@@ -45,6 +45,13 @@
 # upload, which runs `if: always()`, so they reach the Security tab even when
 # the gate fails the job. (The sidecar workflow uploads the output of its single
 # ignore-unfixed scan, so unfixed findings are in fact filtered from its SARIF.)
+# The SARIF is ALSO kept as a run artifact, and the Security-tab upload is
+# continue-on-error with a warning (the ci-standalone-checks.yml trivy-fs
+# pattern). Since the repo went private (2026-12-08) code-scanning uploads are
+# refused ("Resource not accessible by integration") unless GitHub Advanced
+# Security is on; a hard-failing upload then skipped every later step, so
+# master stopped publishing the image. The Trivy GATE above is unchanged: a
+# fixable HIGH/CRITICAL still fails the job before any push.
 #
 # Publish path: master push / workflow_dispatch only, via OIDC federated login
 # (ADR-028: no client secret, no ACR admin credentials, no stored ACR password).
@@ -78,7 +85,7 @@ on:
     paths:
       - 'src/server/services/Sprk.Intake.EngineJob/**'
       - 'src/accelerators/core/engines/**'
-      - 'src/accelerators/practices/nda/skills/nda-review/assets/summary-intro.md'
+      - 'src/accelerators/practices/nda/skills/spaarke-nda-review/assets/summary-intro.md'
       - 'src/accelerators/practices/nda/evals/**'
       - '.github/workflows/build-intake-engine-image.yml'
   pull_request:
@@ -87,7 +94,7 @@ on:
       - 'src/accelerators/core/engines/**'
       # The summary intro is COPYed into the image; the synthetic corpus, golden plan and run_local_e2e.py
       # CASES are the in-image parity test's fixtures.
-      - 'src/accelerators/practices/nda/skills/nda-review/assets/summary-intro.md'
+      - 'src/accelerators/practices/nda/skills/spaarke-nda-review/assets/summary-intro.md'
       - 'src/accelerators/practices/nda/evals/**'
       - '.github/workflows/build-intake-engine-image.yml'
   workflow_dispatch:
@@ -176,11 +183,19 @@ jobs:
       - name: Compute image tags
         id: tags
         shell: bash
+        # The manual input reaches the script only through the environment, never pasted into it,
+        # and is checked against a closed character set before use.
+        env:
+          IMAGE_TAG_SUFFIX: ${{ github.event.inputs.image_tag_suffix }}
         run: |
           set -euo pipefail
           sha_tag="${{ github.sha }}"
           semver_tag="$(date -u +%Y.%m.%d)-${{ github.run_number }}"
-          suffix="${{ github.event.inputs.image_tag_suffix }}"
+          suffix="${IMAGE_TAG_SUFFIX:-}"
+          if [ -n "$suffix" ] && ! [[ "$suffix" =~ ^[A-Za-z0-9._-]{1,32}$ ]]; then
+            echo "::error::image_tag_suffix may use only letters, digits, '.', '_' and '-', up to 32 characters."
+            exit 1
+          fi
           if [ -n "$suffix" ]; then
             semver_tag="${semver_tag}-${suffix}"
           fi
@@ -233,7 +248,7 @@ jobs:
           mounts=(
             -v "$PWD/$JOB_DIR/tests:/app/tests:ro"
             -v "$PWD/$NDA_DIR/evals:/parity/nda/evals:ro"
-            -v "$PWD/$NDA_DIR/skills/nda-review/assets:/parity/nda/skills/nda-review/assets:ro"
+            -v "$PWD/$NDA_DIR/skills/spaarke-nda-review/assets:/parity/nda/skills/spaarke-nda-review/assets:ro"
             -e INTAKE_ENGINES_DIR=/app/engines
             -e INTAKE_NDA_PRACTICE_DIR=/parity/nda
             -e INTAKE_SUMMARY_INTRO=/app/assets/summary-intro.md
@@ -283,14 +298,31 @@ jobs:
           ignore-unfixed: true
           exit-code: '1'   # FAIL the build on any FIXABLE HIGH/CRITICAL -- hard gate, not advisory
 
+      # The report always survives as a run artifact, whether or not the Security tab accepts it.
+      - name: Keep Trivy SARIF as a run artifact
+        uses: actions/upload-artifact@v6
+        if: always() && hashFiles('trivy-intake-engine-results.sarif') != ''
+        with:
+          name: trivy-intake-engine-results
+          path: trivy-intake-engine-results.sarif
+          retention-days: 30
+
       - name: Upload Trivy scan results to GitHub Security tab
+        id: upload-sarif
         uses: github/codeql-action/upload-sarif@v4
         # Only when the scan ran: an earlier failed step leaves no SARIF, and the upload's own
         # "Path does not exist" error would hide that step's real failure.
         if: always() && hashFiles('trivy-intake-engine-results.sarif') != ''
+        # The upload is reporting, not the gate: on a private repo without GitHub Advanced Security
+        # (and on fork/Dependabot PRs) it is refused, and that must not stop the size check and push.
+        continue-on-error: true
         with:
           sarif_file: 'trivy-intake-engine-results.sarif'
           category: 'trivy-intake-engine-image'
+
+      - name: Warn when the Security-tab upload failed
+        if: always() && steps.upload-sarif.outcome == 'failure'
+        run: echo "::warning::Trivy SARIF upload to the Security tab was refused (private repo without GitHub Advanced Security, or a fork/Dependabot PR). The scan and the gate ran; the report is in the run artifact 'trivy-intake-engine-results'."
 
       - name: Verify compressed size ceiling
         shell: bash

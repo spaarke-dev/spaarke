@@ -53,6 +53,7 @@ import type { IDataverseClient, EntityMetadata, SavedQueryResult } from '../../s
 import { XrmDataverseClient } from '../../services/XrmDataverseClient';
 import { OOB_MODAL_SIZES } from '../../utils/adapters/oobModalSizes';
 import { cleanGuid } from '../../utils/guid';
+import { odataFormattedValueOf } from '../../utils/formattedValue';
 import { getXrm } from '../../utils/xrmContext';
 import type { CommandBarAction, DataGridConfiguration, MembershipFilter } from '../../types/DataGridConfiguration';
 import { fetchConfigRecord, resolveSource } from './resolveGridSource';
@@ -64,6 +65,7 @@ import {
 import { dataGridTokens } from './tokens';
 import { dataGridCellStyle, dataGridHeaderCellStyle } from './cellStyles';
 import {
+  collectRequestedAttributeNames,
   resolveConfig,
   resolveEffectiveAvailableViews,
   resolveEffectivePageSize,
@@ -729,8 +731,11 @@ export function buildRecordOpenNavArgs(
 }
 
 /**
- * The display label the BFF fetch seam attached for one column: `row['@formattedValues'][column]`
- * (task 061). Undefined when the row has no map, no entry, or the entry is not a non-blank string.
+ * The server display label for one column of a row, from either shape a host can hand the grid (task 061; D-36, #3050):
+ *  1. `row['@formattedValues'][column]` - the map the BFF fetch seam attaches;
+ *  2. the Dataverse annotations a row read through `Xrm.WebApi` carries: `{column}@OData.Community.Display.V1.FormattedValue`,
+ *     and `_{column}_value@OData.Community.Display.V1.FormattedValue` for a lookup (see {@link odataFormattedValueOf}).
+ * The map wins when both are present. Undefined when there is no label or it is not a non-blank string.
  */
 export function formattedLabelOf(row: Record<string, unknown>, column: string): string | undefined {
   const map = row['@formattedValues'];
@@ -738,7 +743,44 @@ export function formattedLabelOf(row: Record<string, unknown>, column: string): 
     const label = (map as Record<string, unknown>)[column];
     if (typeof label === 'string' && label.trim()) return label;
   }
+  return odataFormattedValueOf(row, column);
+}
+
+/**
+ * The value a cell shows, sorts and exports for `column`: `row[column]`, except for a lookup read through `Xrm.WebApi`,
+ * whose row has no `{column}` key (the raw id sits under `_{column}_value`, its display name in that key's annotation).
+ * There the display name stands in for the value, so the cell, the sort and the export show the name, and never the id.
+ * A lookup with no name is undefined (an empty cell), as before.
+ */
+function cellValueOf(row: Record<string, unknown>, column: string): unknown {
+  const value = row[column];
+  if (value !== undefined) return value;
+  return row[`_${column}_value`] !== undefined ? formattedLabelOf(row, column) : undefined;
+}
+
+/** A well-formed ISO 4217 currency code. */
+const ISO_CURRENCY_CODE = /^[A-Za-z]{3}$/;
+
+/**
+ * The ISO currency code a row carries for its Money amounts, or undefined (D-35, #3046). Reads `isocurrencycode`, or
+ * the `{alias}.isocurrencycode` a view's linked `transactioncurrency` returns. The grid fetches nothing to find it:
+ * a row that does not already hold a code has none. A value that is not three letters is no code.
+ */
+function isoCurrencyCodeOf(row: Record<string, unknown>): string | undefined {
+  const direct = row['isocurrencycode'];
+  if (typeof direct === 'string' && ISO_CURRENCY_CODE.test(direct)) return direct;
+  for (const key of Object.keys(row)) {
+    if (key.toLowerCase().endsWith('.isocurrencycode')) {
+      const linked = row[key];
+      if (typeof linked === 'string' && ISO_CURRENCY_CODE.test(linked)) return linked;
+    }
+  }
   return undefined;
+}
+
+/** The code to format a cell's Money amount in: the row's, for a 'currency' cell only (other renderers ignore it). */
+function currencyCodeFor(row: Record<string, unknown>, renderer: string): string | undefined {
+  return renderer === 'currency' ? isoCurrencyCodeOf(row) : undefined;
 }
 
 /** Renderers whose client formatting wins over a server label: dates (task 098 calendar-day rule) and percentages. */
@@ -748,13 +790,13 @@ const CLIENT_FORMATTED_RENDERERS = new Set(['date', 'dateonly', 'datetime', 'per
 const DATE_RENDERERS = new Set(['date', 'dateonly', 'datetime']);
 
 /**
- * Whether a server label replaces the client rendering of a cell (task 061). Not for the client-formatted renderers,
- * and not for a plain number under 'currency' (a configured currency column keeps its client formatting; a Money
- * object, which would otherwise render as JSON, takes the label).
+ * Whether a server label replaces the client rendering of a cell (task 061). Not for the client-formatted renderers.
+ * It does for 'currency', plain number or Money object alike: the server label carries the row's own currency symbol,
+ * and a plain number is the shape `Xrm.WebApi` returns for a Money column, so rejecting it there lost the symbol
+ * (#3046). The order for a Money cell is server label, then the row's ISO code, then the plain number.
  */
-function usesFormattedLabel(value: unknown, renderer: string): boolean {
-  if (CLIENT_FORMATTED_RENDERERS.has(renderer)) return false;
-  return !(renderer === 'currency' && typeof value === 'number');
+function usesFormattedLabel(renderer: string): boolean {
+  return !CLIENT_FORMATTED_RENDERERS.has(renderer);
 }
 
 /**
@@ -763,14 +805,23 @@ function usesFormattedLabel(value: unknown, renderer: string): boolean {
  * `formattedLabel` is the server-side display string for the cell (see {@link formattedLabelOf}). It takes
  * precedence over the raw value so an option set / lookup / money value shows its label instead of JSON. The date and
  * percentage renderers ignore it (a server-formatted date carries the server's culture and zone and would undo the
- * calendar-day handling below, task 098), and so does 'currency' for a plain number (see usesFormattedLabel).
+ * calendar-day handling below, task 098). 'currency' takes the label, plain number or Money object (see usesFormattedLabel).
  *
  * An object with no label is never drawn as JSON or "[object Object]": a lookup shows its name (or label), a Money
  * object its amount, anything else nothing (see {@link objectCellText}).
+ *
+ * A Money amount with no server label is formatted in `currencyCode` (the row's ISO code, see {@link isoCurrencyCodeOf})
+ * when the row has one. With no code it is the plain number (locale grouping, two decimals), with no currency symbol:
+ * the grid never guesses a currency (D-35, #3046).
  */
-export function renderCellValue(value: unknown, renderer: string, formattedLabel?: string): string {
+export function renderCellValue(
+  value: unknown,
+  renderer: string,
+  formattedLabel?: string,
+  currencyCode?: string
+): string {
   if (value === null || value === undefined || value === '') return '';
-  if (formattedLabel && usesFormattedLabel(value, renderer)) {
+  if (formattedLabel && usesFormattedLabel(renderer)) {
     return formattedLabel;
   }
   // An object (not a Date; not Money, which the currency branch reads) has no label here: show its name or nothing.
@@ -787,11 +838,17 @@ export function renderCellValue(value: unknown, renderer: string, formattedLabel
             ? value
             : Number(value);
       if (Number.isNaN(num)) return typeof value === 'object' ? objectCellText(value) : String(value);
-      return new Intl.NumberFormat(undefined, {
-        style: 'currency',
-        currency: 'USD',
-        minimumFractionDigits: 2,
-      }).format(num);
+      if (currencyCode && ISO_CURRENCY_CODE.test(currencyCode)) {
+        try {
+          return new Intl.NumberFormat(undefined, { style: 'currency', currency: currencyCode.toUpperCase() }).format(
+            num
+          );
+          // eslint-disable-next-line no-restricted-syntax -- Intl throws RangeError for a code it does not know; the amount then shows as a plain number
+        } catch {
+          /* a code the runtime rejects: show the plain number below, never a guessed currency */
+        }
+      }
+      return new Intl.NumberFormat(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(num);
     }
     case 'percentage': {
       const num = typeof value === 'number' ? value : Number(value);
@@ -864,6 +921,34 @@ export function moneyAmountOf(raw: unknown): number | null {
   return finiteNumberOf(raw);
 }
 
+const MIN_COLUMN_WIDTH = 80;
+const HEADER_CHAR_WIDTH = 8;
+/** Cell padding (24) plus the sort chevron (about 20) plus slack. */
+const HEADER_CHROME_WIDTH = 56;
+/** How far a short heading may push its column past the configured width: 13 characters ("Last Activity"). */
+const SHORT_HEADING_MAX_WIDTH = 13 * HEADER_CHAR_WIDTH + HEADER_CHROME_WIDTH;
+
+/**
+ * The narrowest a column may be squeezed to (D-31, #3008). The old rule, `max(80, 0.5 x width)`, left about 30px for a
+ * header label once padding and the sort chevron were taken off, so short labels were cut ("Ty...") whenever the grid was
+ * squeezed. Now the minimum fits the label (about 8px a character plus 56px of padding and chevron), with 80px as the
+ * floor. A wide free-text column gives way instead: 0.35 of its configured width, so width flows from it to the
+ * short-label columns.
+ *
+ * A short heading (one that fits in {@link SHORT_HEADING_MAX_WIDTH}) may push its column past the configured width: a
+ * date column configured at 100px still shows "Created" in full (measured on DEV 2026-12-03: it needs about 103px). A
+ * longer heading would truncate anyway, so it claims no more than the configured width, as before; only short headings
+ * add width, at most 160px a column.
+ *
+ * This is the minimum for the container fit only. A width the user dragged or the host saved clamps to
+ * {@link MIN_COLUMN_WIDTH} alone (see `columnSizingOptions`), so it can be narrower than this.
+ */
+function columnMinWidth(label: string, configuredWidth: number): number {
+  const labelWidth = label.length * HEADER_CHAR_WIDTH + HEADER_CHROME_WIDTH;
+  const labelMin = labelWidth <= SHORT_HEADING_MAX_WIDTH ? labelWidth : Math.min(labelWidth, configuredWidth);
+  return Math.max(MIN_COLUMN_WIDTH, Math.round(configuredWidth * 0.35), labelMin);
+}
+
 /**
  * The comparator behind every sortable column (task 061 display-string key; task 033 Money). Returns the ascending
  * order; Fluent multiplies it by -1 for a descending sort, so both Fluent's own sort state and the host-controlled one
@@ -872,6 +957,9 @@ export function moneyAmountOf(raw: unknown): number | null {
  * - A Money column (renderer 'currency') compares the amount from {@link moneyAmountOf}, never the text, so $9 < $10 <
  *   $100. A row with no amount (null, undefined, '', or text with no number) sorts LOWEST: first ascending and last
  *   descending, the same place an empty cell already took when the grid compared display strings. Two empty rows tie.
+ * - A column whose cell shows a server label (either row has one, not a date or percentage column) compares those
+ *   labels, so an option set sorts as it reads, not by its integer (#3050). Two numbers whose labels have no letters
+ *   (a labelled Whole Number or Decimal) stay numeric.
  * - Two numbers compare numerically (any renderer).
  * - Date renderers compare the raw ISO text (the display string is locale order, not time order).
  * - Everything else compares what the cell shows (an option set or lookup is an object, which would otherwise compare as
@@ -882,8 +970,8 @@ export function compareColumnValues(
   b: Record<string, unknown>,
   column: { name: string; renderer: string }
 ): number {
-  const aVal = a[column.name];
-  const bVal = b[column.name];
+  const aVal = cellValueOf(a, column.name);
+  const bVal = cellValueOf(b, column.name);
   if (column.renderer === 'currency') {
     const aAmount = moneyAmountOf(aVal);
     const bAmount = moneyAmountOf(bVal);
@@ -891,6 +979,21 @@ export function compareColumnValues(
       return aAmount === bAmount ? 0 : aAmount === null ? -1 : 1;
     }
     return aAmount - bAmount;
+  }
+  // A cell that shows a server label (an option set or badge read through Xrm.WebApi is an integer with a label beside
+  // it) sorts on that label, before the numbers shortcut below: Draft (1) comes after Active (2) under "A to Z" (#3050).
+  // The client-formatted renderers (dates, percentages) never show the label, so they skip this. Dataverse also labels
+  // plain numbers ("1,200" beside 1200): two numbers whose labels hold no letters stay numeric, so 900 sorts before 1,200.
+  const aLabel = formattedLabelOf(a, column.name);
+  const bLabel = formattedLabelOf(b, column.name);
+  const bothNumbers = typeof aVal === 'number' && typeof bVal === 'number';
+  const wordy = (label: string | undefined): boolean => label !== undefined && /\p{L}/u.test(label);
+  if (
+    !CLIENT_FORMATTED_RENDERERS.has(column.renderer) &&
+    (aLabel !== undefined || bLabel !== undefined) &&
+    (!bothNumbers || wordy(aLabel) || wordy(bLabel))
+  ) {
+    return renderCellValue(aVal, column.renderer, aLabel).localeCompare(renderCellValue(bVal, column.renderer, bLabel));
   }
   if (typeof aVal === 'number' && typeof bVal === 'number') {
     return aVal - bVal;
@@ -924,7 +1027,7 @@ export function cellExportText(
   record: Record<string, unknown>,
   column: { name: string; renderer: string; isPrimaryName?: boolean }
 ): string | undefined {
-  const value = record[column.name];
+  const value = cellValueOf(record, column.name);
   const renderer = column.isPrimaryName ? 'default' : column.renderer;
   if (DATE_RENDERERS.has(renderer)) {
     const shown = renderCellValue(value, renderer, formattedLabelOf(record, column.name));
@@ -933,7 +1036,7 @@ export function cellExportText(
   if (value instanceof Date) return undefined;
   const isObject = typeof value === 'object' && value !== null;
   if (!isObject && CLIENT_FORMATTED_RENDERERS.has(renderer)) return undefined;
-  return renderCellValue(value, renderer, formattedLabelOf(record, column.name));
+  return renderCellValue(value, renderer, formattedLabelOf(record, column.name), currencyCodeFor(record, renderer));
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -1141,8 +1244,14 @@ export const DataGrid: React.FC<DataGridProps> = props => {
         // on failure we fall back to a single-view ViewSelector (just the active view).
         // Task 157 (F1): the sibling list only feeds the ViewSelector, so it is NOT
         // requested when the picker is off (always the case on the external host).
+        // ISS-067: name the attributes the grid renders. `Xrm.Utility.getEntityMetadata` returns an EMPTY
+        // Attributes collection when called without a list, so every column would fall back to the default
+        // renderer (raw status codes / ISO dates). No declared columns → argument-less call, as before.
+        const requestedAttributes = collectRequestedAttributeNames(savedQuery?.layoutXml, configRecord);
         const [entityMetadata, siblingViews] = await Promise.all([
-          dataverseClient.retrieveEntityMetadata(entityName),
+          requestedAttributes
+            ? dataverseClient.retrieveEntityMetadata(entityName, requestedAttributes)
+            : dataverseClient.retrieveEntityMetadata(entityName),
           showViewSelector
             ? dataverseClient.retrieveSavedQueriesForEntity(entityName).catch(() => [] as SavedQuerySummary[])
             : Promise.resolve([] as SavedQuerySummary[]),
@@ -1508,8 +1617,8 @@ export const DataGrid: React.FC<DataGridProps> = props => {
   // Export to Excel writes each cell as the grid draws it (cellExportText). A column the host draws with its own
   // `overrides.columnRenderers` entry is exported as that entry's text: it is called with the arguments the cell
   // render uses, and a string it returns IS the cell text. When it returns something else (a React node has no text to
-  // read), an object value (an option set, a lookup), a Money column and a date column still export the text the grid
-  // would draw, never JSON; any other value keeps the raw-value export (task 033 K2).
+  // read), an object value (an option set, a lookup), a cell with a server label, a Money column and a date column still
+  // export the text the grid would draw, never JSON; any other value keeps the raw-value export (task 033 K2).
   const hostColumnRenderers = resolved?.overrides.columnRenderers;
   const exportCellText = React.useCallback<ExportCellText>(
     (record, column) => {
@@ -1524,7 +1633,10 @@ export const DataGrid: React.FC<DataGridProps> = props => {
       if (typeof drawn === 'string') return drawn;
       const value = record[column.name];
       const isObject = typeof value === 'object' && value !== null && !(value instanceof Date);
-      return isObject || column.renderer === 'currency' || DATE_RENDERERS.has(column.renderer)
+      // A column whose cell has a server label (an Xrm option set is an integer beside its label, an Xrm lookup has no
+      // `{column}` key at all) exports that label, as the grid shows it (#3050).
+      const hasLabel = formattedLabelOf(record, column.name) !== undefined;
+      return isObject || hasLabel || column.renderer === 'currency' || DATE_RENDERERS.has(column.renderer)
         ? cellExportText(record, column)
         : undefined;
     },
@@ -1561,6 +1673,17 @@ export const DataGrid: React.FC<DataGridProps> = props => {
     [effectiveSort]
   );
 
+  // The rows in the order the user sees them, for Export to Excel (D-37, #3129). Fluent sorts its own copy of the items
+  // for display, so the command bar was handed the LOAD order and the file did not match the screen. This applies the
+  // same comparator and direction Fluent applies (`compare(a, b) * direction`, a stable sort). No sort: load order.
+  const sortedRecords = React.useMemo(() => {
+    if (!effectiveSort) return records;
+    const column = visibleColumns.find(c => c.name === effectiveSort.columnId);
+    if (!column) return records;
+    const direction = effectiveSort.direction === 'descending' ? -1 : 1;
+    return [...records].sort((a, b) => compareColumnValues(a, b, column) * direction);
+  }, [records, effectiveSort, visibleColumns]);
+
   const tableColumns: TableColumnDefinition<GridItem>[] = React.useMemo(() => {
     if (!resolved) return [];
     const columns = visibleColumns.map(col =>
@@ -1591,10 +1714,12 @@ export const DataGrid: React.FC<DataGridProps> = props => {
         ),
         renderCell: item => {
           const value = item[col.name];
+          // What the cell shows: the value, or for an Xrm-read lookup its display name (cellValueOf).
+          const shownValue = cellValueOf(item, col.name);
 
           if (col.isPrimaryName && resolved) {
             const idValue = String(item[resolved.primaryIdAttribute] ?? item._rowId ?? '');
-            const label = renderCellValue(value, 'default', formattedLabelOf(item, col.name)) || '(no name)';
+            const label = renderCellValue(shownValue, 'default', formattedLabelOf(item, col.name)) || '(no name)';
             const link = React.createElement(
               Link,
               {
@@ -1621,7 +1746,12 @@ export const DataGrid: React.FC<DataGridProps> = props => {
           if (customRenderer) {
             return customRenderer(value, item) as React.ReactNode;
           }
-          const text = renderCellValue(value, col.renderer, formattedLabelOf(item, col.name));
+          const text = renderCellValue(
+            shownValue,
+            col.renderer,
+            formattedLabelOf(item, col.name),
+            currencyCodeFor(item, col.renderer)
+          );
           return effectiveTruncateWithTooltip ? <TruncatedCellText text={text} /> : text;
         },
       })
@@ -1783,6 +1913,8 @@ export const DataGrid: React.FC<DataGridProps> = props => {
     const options: TableColumnSizingOptions = {};
     if (visibleColumns.length === 0) return options;
     const baseSum = visibleColumns.reduce((s, c) => s + c.width, 0);
+    // The grid fits the columns to the container until the user (or a saved setting) sets a width; see the loop below.
+    const fitsToContainer = Object.keys(userColumnWidths).length === 0;
     // Reserve space for selection cell (~44px when multiselect), gridScroll
     // horizontal padding (24px = 12+12), and a small scrollbar safety
     // buffer (10px). Anything left over is shared across the columns.
@@ -1816,7 +1948,7 @@ export const DataGrid: React.FC<DataGridProps> = props => {
     const mins: number[] = [];
     let sum = 0;
     for (const col of visibleColumns) {
-      const minW = Math.max(80, Math.round(col.width * 0.5));
+      const minW = columnMinWidth(col.label, col.width);
       const target = Math.max(minW, Math.round(col.width * scale));
       targets.push(target);
       mins.push(minW);
@@ -1844,10 +1976,14 @@ export const DataGrid: React.FC<DataGridProps> = props => {
     for (let i = 0; i < visibleColumns.length; i++) {
       // A column the user dragged keeps the dragged width (F1-2 above); the others take the fit.
       const userWidth = userColumnWidths[visibleColumns[i].name];
-      const width = userWidth !== undefined ? Math.max(mins[i], userWidth) : targets[i];
+      // The label-derived minimum is for the container fit only. Once the user has set a width (dragged, or saved by the
+      // host), Fluent's auto-fit is off, and a user or persisted width and the drag floor clamp to the fixed floor, so a
+      // saved 100px stays 100px and a long-label column can be narrowed again (#3008).
+      const minWidth = fitsToContainer ? mins[i] : MIN_COLUMN_WIDTH;
+      const width = userWidth !== undefined ? Math.max(MIN_COLUMN_WIDTH, userWidth) : targets[i];
       options[visibleColumns[i].name] = {
         defaultWidth: width,
-        minWidth: mins[i],
+        minWidth,
         idealWidth: width,
       };
     }
@@ -1944,9 +2080,10 @@ export const DataGrid: React.FC<DataGridProps> = props => {
     entityMetadata: loadState.entityMetadata,
   };
 
-  // Task 023a: host row-source states (`hostRowsTruncated` is always false on the FetchXML path).
+  // Task 023a: host row-source states. D-57 review F1: on the FetchXML path the notice follows the client's `truncated` flag
+  // (the external module seam's "records you may read can be missing"); a client that never sets it shows no notice.
   const hostRowsError = hostRowsActive ? hostRows.error : null;
-  const hostRowsTruncated = hostRowsActive && hostRows.truncated;
+  const hostRowsTruncated = hostRowsActive ? hostRows.truncated : lazy.truncated;
   const rowNounOne = rowNoun?.one || 'row';
   const rowNounOther = rowNoun?.other || 'rows';
   // An incomplete list with no rows, or a failed load, is not "no records": the notice / banner says so instead.
@@ -2021,7 +2158,7 @@ export const DataGrid: React.FC<DataGridProps> = props => {
               config={resolved.commandBar}
               entityName={resolved.entityName}
               selectedIds={Array.from(selectedRowIds).map(String)}
-              records={records}
+              records={sortedRecords}
               columns={visibleColumns}
               exportCellText={exportCellText}
               currentView={contextValue.currentView}

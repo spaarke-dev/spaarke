@@ -578,6 +578,9 @@ public class SpeFlatUploadPathTests
         securableEntities
             .Setup(r => r.GetSecurableEntitiesAsync(It.IsAny<CancellationToken>()))
             .ReturnsAsync(new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "sprk_matter" });
+        securableEntities
+            .Setup(r => r.GetSecurableContainerOwnersAsync(It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "sprk_matter" });
         // Task 155 f4: the communication ITSELF is now the record the resolver classifies (§F.2 — the double answers
         // the question the real registry is asked, through the shared model of the production rule).
         securableEntities

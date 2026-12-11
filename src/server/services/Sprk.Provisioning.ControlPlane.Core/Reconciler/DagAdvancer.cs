@@ -40,6 +40,9 @@
 //               H7 (env-var values — also waits for H8: it writes H8's BOUND root container)
 //                 ↓
 //                 H11 (user provisioning — waits for H10 and H7)
+//                   ├── H11b (Model 1 guest external flag — P2 B; H13 names it directly, as H7b/H7c)
+//                   │     ↓
+//                   │     H11c (Billing Administrator role — P3; also waits for H9 and H7b; H13 names it directly)
 //                   ├── H12a (AI seed chain)
 //                   └── H12b (app-config seed)         # parallel with H12a
 //   H12c (runtime references) needs H12a + H12b + H2a  # 3-way join
@@ -127,6 +130,12 @@ public sealed class DagAdvancer : IDagAdvancer
     /// <summary>Handler identifier for H11 user provisioning.</summary>
     public const string HandlerH11 = HandlerIds.H11;
 
+    /// <summary>Handler identifier for H11b, the Model 1 guest external flag.</summary>
+    public const string HandlerH11b = HandlerIds.H11b;
+
+    /// <summary>Handler identifier for H11c, the Billing Administrator role step.</summary>
+    public const string HandlerH11c = HandlerIds.H11c;
+
     /// <summary>Handler identifier for H12a AI seed chain.</summary>
     public const string HandlerH12a = HandlerIds.H12a;
 
@@ -182,11 +191,18 @@ public sealed class DagAdvancer : IDagAdvancer
             // T232 — it makes each B2B guest a Dataverse user holding the solution's role(s), which H6 imports (H6 → H7).
             [HandlerH10] = new[] { HandlerH3, HandlerH5 },
             [HandlerH11] = new[] { HandlerH10, HandlerH7 },
+            // P2 B (H11b): the guest external flag reads H11's own guest list (InterStepState.ProvisionedUsers) and the
+            // guests' systemusers H11 made; through H11 it also follows H6/H7, so sprk_isexternal (the package's column) exists.
+            [HandlerH11b] = new[] { HandlerH11 },
+            // P3 (H11c): the Billing Administrator role step needs H9 (the deployed build's commit and required-ancestors
+            // map, and the BFF whose placement setting it reads), H7b (the External Collaborators unit and team its check 1
+            // reads) and H11b (the flagged-external users its check 3 walks).
+            [HandlerH11c] = new[] { HandlerH9, HandlerH7b, HandlerH11b },
             [HandlerH12a] = new[] { HandlerH11 },
             [HandlerH12b] = new[] { HandlerH11, HandlerH7c },                 // Parallel with H12a. #2429 review: + H7c — H12b's policy and field-mapping seeds own their new rows by H7c's two teams (InterStepState RestrictedContentOwnerTeamId / CustomerConfigurationOwnerTeamId) and fail closed without them; named directly, like H13's edge, because a run in flight across the deploy that added H7c already has H9 and H11 completed, so the path through H9 does not hold it back.
             [HandlerH12c] = new[] { HandlerH12a, HandlerH12b, HandlerH2a },   // Join per task 072 + H14 handler code.
             [HandlerH14] = new[] { HandlerH12c },                             // ISS-019: H14b/H14c (the webhook wiring) were removed; their H9 edge (BffApiUrl) went with them. H9 still precedes H14 transitively (H12c <- H12a <- H11 <- H7 <- H9), so H13 still sees BffApiUrl.
-            [HandlerH13] = new[] { HandlerH14, HandlerH7b, HandlerH7c },      // T256: + H7b (INCOMING-145 §2) — no run passes acceptance without the secure anchor (also implied via H9). #2429 review: + H7c — H13's customer owner teams check (7e) must never run before H7c; named directly because a run in flight across the deploy that added H7c already has H9..H14 completed, so the path through H9 does not hold it back.
+            [HandlerH13] = new[] { HandlerH14, HandlerH7b, HandlerH7c, HandlerH11b, HandlerH11c },      // P3: + H11c — named directly, as H11b is (a run in flight across the deploy that added H11c already has H11..H14 done). P2 B: + H11b — named directly, as H7b/H7c are: a run in flight across the deploy that added H11b already has H11..H14 done, and acceptance must not pass before the guest external flag step. T256: + H7b (INCOMING-145 §2) — no run passes acceptance without the secure anchor (also implied via H9). #2429 review: + H7c — H13's customer owner teams check (7e) must never run before H7c; named directly because a run in flight across the deploy that added H7c already has H9..H14 completed, so the path through H9 does not hold it back.
         };
 
     /// <summary>

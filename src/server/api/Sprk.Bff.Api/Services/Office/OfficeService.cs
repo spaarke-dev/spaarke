@@ -107,6 +107,11 @@ internal class OfficeService : IOfficeService, IOfficeSubmissionEmailSave
     // unconditionally as a singleton by MembershipModule, so an absent one is a startup fault.
     private readonly Sprk.Bff.Api.Services.Ai.Membership.IIdentityNormalizationService _identity;
 
+    // Task 155b-2 (#3879): the create-time filing of an email's documents (EmailDocumentFilingMirror.CreateFiling) — the email
+    // save's .eml under an existing communication is planned, refused or filed by the same decision task 158's create paths use.
+    // Required (ADR-032): CommunicationModule registers it unconditionally (scoped).
+    private readonly EmailDocumentFilingMirror _filingMirror;
+
     public OfficeService(
         OfficeJobStatusService jobs,
         OfficeEmailEnricher emailEnricher,
@@ -130,10 +135,13 @@ internal class OfficeService : IOfficeService, IOfficeSubmissionEmailSave
         Sprk.Bff.Api.Services.Ai.Membership.IIdentityNormalizationService identity,
         EmailAttachmentAddPlanner attachmentAddPlanner,
         Spaarke.Core.Auth.IAuthorizationService authorizationService,
+        EmailDocumentFilingMirror filingMirror,
         ILogger<OfficeService> logger)
     {
         _authorizationService = authorizationService
             ?? throw new ArgumentNullException(nameof(authorizationService));
+        _filingMirror = filingMirror
+            ?? throw new ArgumentNullException(nameof(filingMirror));
         _attachmentAddPlanner = attachmentAddPlanner
             ?? throw new ArgumentNullException(nameof(attachmentAddPlanner));
         _containerResolver = containerResolver
@@ -202,16 +210,31 @@ internal class OfficeService : IOfficeService, IOfficeSubmissionEmailSave
             cancellationToken);
 
     /// <inheritdoc />
-    public Task<GenerateProfileResult> GenerateProfileAsync(
+    public async Task<GenerateProfileResult> GenerateProfileAsync(
         Guid documentId,
         HttpContext httpContext,
         CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(httpContext);
-        return _profileQueue.QueueAsync(
+
+        // Issue #3136: the request now has a job row the pane reads, so it records who asked, exactly as the save does
+        // (task 067): the creator OID ownership reads, and the caller's systemuser for sprk_initiatedby when it resolves.
+        // Resolved before anything is queued; an unresolved caller leaves sprk_initiatedby unset and ownership still reads
+        // the OID in the row's view.
+        Guid? initiatedBy = null;
+        var callerResolution = await _callerSystemUserResolver.ResolveAsync(httpContext.User, cancellationToken);
+        if (callerResolution.IsResolved
+            && Guid.TryParse(callerResolution.SystemUserId, out var systemUserId)
+            && systemUserId != Guid.Empty)
+        {
+            initiatedBy = systemUserId;
+        }
+
+        return await _profileQueue.QueueAsync(
             documentId,
             httpContext.TraceIdentifier,
-            CallerResolution.ResolveObjectId(httpContext.User));
+            CallerResolution.ResolveObjectId(httpContext.User),
+            initiatedBy);
     }
 
     /// <summary>
@@ -281,7 +304,10 @@ internal class OfficeService : IOfficeService, IOfficeSubmissionEmailSave
     /// compared against a <c>systemuserid</c>.
     /// </param>
     /// <param name="ct">Cancellation token.</param>
-    private async Task<string> ResolveContainerAsync(
+    /// <returns>The container, and whether it is a SECURE record's own (the resolver's
+    /// <see cref="ContainerDecisionOutcome.ResolvedSecure"/>); a business-unit or configured default container is not
+    /// (task 155f C2).</returns>
+    private async Task<(string ContainerId, bool IsSecure)> ResolveContainerAsync(
         SaveRequest request,
         string? actingUserObjectId,
         CancellationToken ct)
@@ -318,7 +344,7 @@ internal class OfficeService : IOfficeService, IOfficeSubmissionEmailSave
                     "Office save container derived from {EntityType} {EntityId} (outcome: {Outcome})",
                     target.EntityType, target.EntityId, decision.Outcome);
 
-                return decision.ContainerId!;
+                return (decision.ContainerId!, decision.Outcome == ContainerDecisionOutcome.ResolvedSecure);
             }
 
             // Unresolved: a non-secure record with no container and no business-unit default. Falling
@@ -351,7 +377,7 @@ internal class OfficeService : IOfficeService, IOfficeSubmissionEmailSave
                         + "business unit (outcome: {Outcome}).",
                         actingUserDecision.Outcome);
 
-                    return actingUserDecision.ContainerId!;
+                    return (actingUserDecision.ContainerId!, false);
                 }
 
                 // A business unit with no sprk_containerid stamped is a legitimate configuration state
@@ -383,7 +409,7 @@ internal class OfficeService : IOfficeService, IOfficeSubmissionEmailSave
                 + "a container.");
         }
 
-        return configured;
+        return (configured, false);
     }
 
     /// <inheritdoc />
@@ -540,6 +566,12 @@ internal class OfficeService : IOfficeService, IOfficeSubmissionEmailSave
             // filing or confirm step, and its children take the .eml row's own communication (see below).
             var namedEmailAdd = false;
 
+            // Task 155h: a key-matched re-save's 155 decision when its .eml is filed like a Resolved communication (Governing set);
+            // null otherwise. It places the add and names the record the response reports (EmailFiledTo); the children still copy
+            // the .eml row's own filing (task 155e F3).
+            EmailSaveFiling? resaveFiling = null;
+            Guid? resaveCommunicationId = null;
+
             // Task 141: an add-attachments save that NAMES the saved email (Email.SavedDocumentId). It needs no earlier job under
             // this key (the first save may be another user's, or left none, or the pane may not resend the key's target), so it is
             // never answered with a key-matched job. The route's filter has already required "write" on that exact document
@@ -594,7 +626,42 @@ internal class OfficeService : IOfficeService, IOfficeSubmissionEmailSave
                         return denied;
                     }
 
-                    var plan = await PlanEmailAttachmentAddAsync(request, candidate, existingJob, idempotencyKey, cancellationToken);
+                    var resaveFaulted = false;
+
+                    // Task 155h: an .eml whose communication C is a Resolved email was filed like C (task 155b-2), not to the pick.
+                    // The add runs the first save's ONE decision over the .eml row's own C (read app-only, after the rights check
+                    // above; never the request's Message-ID): a refusal is this save's answer, as for a first save; Filed places
+                    // the add by C's filing and C's container; kept on the pick (D3, F1) adds as before. No C: as before. A read
+                    // that faults: the duplicate answer, as the planner's own faults are.
+                    try
+                    {
+                        resaveCommunicationId = await _attachmentAddPlanner.CommunicationOfEmlAsync(candidate.Id, cancellationToken);
+                    }
+                    catch (Exception ex) when (ex is not OperationCanceledException)
+                    {
+                        _logger.LogWarning(
+                            ex,
+                            "Email re-save: could not read the communication of .eml document {DocumentId}; answering as a duplicate",
+                            candidate.Id);
+                        resaveFaulted = true;
+                    }
+
+                    if (resaveCommunicationId is { } resaveCommunication)
+                    {
+                        var decided = await DecideEmailSaveFilingAsync(
+                            request, resaveCommunication, reconciledToExisting: true, userId, httpContext, cancellationToken);
+                        if (decided.Refusal is { } resaveRefusal)
+                        {
+                            return resaveRefusal;
+                        }
+
+                        resaveFiling = decided.Governing is not null ? decided : null;
+                    }
+
+                    var plan = resaveFaulted
+                        ? null
+                        : await PlanEmailAttachmentAddAsync(
+                            request, candidate, existingJob, idempotencyKey, cancellationToken, resaveFiling?.AtCreate?.Targets);
 
                     // Names the selection asked for that the stored .eml does not hold are reported on either answer (an add or
                     // the duplicate one); a plan with no name to add is only that report.
@@ -608,8 +675,26 @@ internal class OfficeService : IOfficeService, IOfficeSubmissionEmailSave
                     // A fresh save derives its container from the record (or the caller's business unit) now, refusing
                     // what it cannot place. The add runs the same derivation, with the same refusals; if the record's
                     // documents now belong elsewhere than the .eml (e.g. the record became secure), nothing is added
-                    // there: the answer is the duplicate one, as before this task.
-                    var currentContainer = await ResolveContainerAsync(request, userId, cancellationToken);
+                    // there: the answer is the duplicate one, as before this task. Task 155h: an .eml filed like its Resolved
+                    // communication takes the Filed path's own derivation (the governing record's container, F2, C2), whose
+                    // refusal is this save's answer.
+                    string currentContainer;
+                    if (resaveFiling is not null)
+                    {
+                        var (filedContainerId, containerRefusal) = await ResolveFiledContainerAsync(
+                            request, resaveFiling, resaveCommunicationId, userId, cancellationToken);
+                        if (containerRefusal is not null)
+                        {
+                            return containerRefusal;
+                        }
+
+                        currentContainer = filedContainerId!;
+                    }
+                    else
+                    {
+                        (currentContainer, _) = await ResolveContainerAsync(request, userId, cancellationToken);
+                    }
+
                     if (!string.Equals(currentContainer, attachmentAdd.DriveId, StringComparison.Ordinal))
                     {
                         _logger.LogWarning(
@@ -667,6 +752,9 @@ internal class OfficeService : IOfficeService, IOfficeSubmissionEmailSave
             // Task 130 (#2126): the capture's communication id is KEPT and handed to the document create, which links
             // the document to it in the create itself — no re-resolve by Message-ID unless the capture produced none.
             Guid? emailCommunicationId = null;
+            // Task 155b-2: the capture reconciled the email to a communication that already existed (only then can it be filed
+            // elsewhere than the pick). Task 155g: for an attachment saved on its own, its parent email's capture.
+            var emailReconciledToExisting = false;
             // Task 131 (#2171): what the filing below did, reported on the success response. Null = nothing to report.
             EmailFilingOutcome? emailFiling = null;
             if (namedEmailAdd)
@@ -682,6 +770,7 @@ internal class OfficeService : IOfficeService, IOfficeSubmissionEmailSave
             {
                 var capture = await _emailUploadCapture.CaptureWithOutcomeAsync(request, userId, cancellationToken);
                 emailCommunicationId = capture?.CommunicationId;
+                emailReconciledToExisting = capture?.ReconciledToExisting == true;
 
                 // Task 121 (owner 2026-10-09, "file it if unfiled"): the email may already have been captured — from a
                 // mailbox, or saved by someone else — and so reconciled to an existing communication, which the capture
@@ -746,6 +835,8 @@ internal class OfficeService : IOfficeService, IOfficeSubmissionEmailSave
                 };
                 var parentCapture = await _emailUploadCapture.CaptureWithOutcomeAsync(parentSave, userId, cancellationToken);
                 emailCommunicationId = parentCapture?.CommunicationId;
+                // Task 155g (owner 2026-12-09, "Yes, follow email"): the attachment follows its parent email's C as the .eml does.
+                emailReconciledToExisting = parentCapture?.ReconciledToExisting == true;
 
                 emailFiling = ToEmailFilingOutcome(await _reconciledEmailFiling.FileIfUnfiledAsync(
                     parentSave, parentCapture, TokenHelper.ExtractBearerTokenOrNull(httpContext), cancellationToken));
@@ -776,14 +867,26 @@ internal class OfficeService : IOfficeService, IOfficeSubmissionEmailSave
             Guid? owningTeamId = null;
             Guid? createdByPersonId = null;
             var emailCommunicationResolved = false;
+            // Task 155b-2: what this email save decided for its .eml under the communication (task 155g: or a standalone attachment
+            // save for its document); null for every other save.
+            EmailSaveFiling? emailSaveFiling = null;
+            // Task 155b-2 (D4): the record the .eml was filed to when it is not the pick; reported on the success response.
+            EmailFiledToReference? emailFiledTo = null;
+            // Task 155e (F3): an attachments add's copy of its .eml's own filing, carried to the worker for the new children; null
+            // for every other save, and for an add whose .eml has no filing or whose children are linked to no communication.
+            Workers.Office.Messages.EmailFilingDecisionPayload? copiedEmlFiling = null;
             if (!IsVersionSave(request))
             {
                 // Task 141 review: a named add's communication is the .eml row's own link, final even when it is none: no lookup
-                // by the request's Message-ID.
+                // by the request's Message-ID. Task 155h (uac-r2 K2): a key-matched add whose .eml row names its own C was decided
+                // over that C, so its children link to that C (and copy the .eml's filing under it), never to the C the request's
+                // Message-ID reconciles to.
                 var (communicationResolved, relatedCommunicationId) = namedEmailAdd
                     ? (true, emailCommunicationId)
-                    : await _documentPersistence
-                        .ResolveEmailCommunicationAsync(request, emailCommunicationId, emailMessageIdFallback, cancellationToken);
+                    : attachmentAdd is not null && resaveCommunicationId is { } resaveLink
+                        ? (true, (Guid?)resaveLink)
+                        : await _documentPersistence
+                            .ResolveEmailCommunicationAsync(request, emailCommunicationId, emailMessageIdFallback, cancellationToken);
                 if (!communicationResolved)
                 {
                     // 194b V-fix (verifier B F1/F2): a read that FAILED is transient, not a refusal: the retryable
@@ -804,6 +907,23 @@ internal class OfficeService : IOfficeService, IOfficeSubmissionEmailSave
                 emailCommunicationId = relatedCommunicationId;
                 emailCommunicationResolved = true;
 
+                // Task 155b-2 (#3879): an email save's .eml under its communication C. A Resolved C's filing is the .eml's
+                // (refused, before anything is written, when the caller may not file to every record of it or it cannot be
+                // decided); otherwise the .eml stays on the pick (owner D3) with the Access Permission its parents give it (M6).
+                // Task 155g (owner 2026-12-09, "Yes, follow email"): an attachment saved on its own follows its parent email's C
+                // exactly as the .eml does, through the same decision.
+                if (request.ContentType is SaveContentType.Email or SaveContentType.Attachment
+                    && submission is null && attachmentAdd is null && !namedEmailAdd
+                    && relatedCommunicationId is { } filingCommunicationId && filingCommunicationId != Guid.Empty)
+                {
+                    emailSaveFiling = await DecideEmailSaveFilingAsync(
+                        request, filingCommunicationId, emailReconciledToExisting, userId, httpContext, cancellationToken);
+                    if (emailSaveFiling.Refusal is { } filingRefusal)
+                    {
+                        return filingRefusal;
+                    }
+                }
+
                 var documentOwner = await _ownershipResolver.ResolveOwnerAsync(
                     OfficeDocumentPersistence.DocumentOwnershipOf(
                         request.TargetEntity?.EntityType,
@@ -818,8 +938,27 @@ internal class OfficeService : IOfficeService, IOfficeSubmissionEmailSave
                         RequestedBy = Sprk.Bff.Api.Services.Dataverse.RecordRequester.OfObjectId(userId),
                     },
                     cancellationToken);
-                owningTeamId = documentOwner.IsOwned ? documentOwner.OwningTeamId : null;
-                createdByPersonId = documentOwner.CreatedByPerson;
+
+                // Task 155b-2: an .eml (task 155g: or a standalone attachment) filed like its Resolved communication takes the owner
+                // the plan resolved for the DOCUMENT with that filing staged (the question the mirror asks later), not the pick's.
+                var filedOwner = emailSaveFiling?.FiledOwner;
+                var owner = filedOwner ?? documentOwner;
+                owningTeamId = owner.IsOwned ? owner.OwningTeamId : null;
+                createdByPersonId = owner.CreatedByPerson;
+
+                // Task 155e (F3): an attachments add (tasks 138 and 141) files its new children as their .eml is filed: the .eml
+                // row's own filing lookups, owner team and Access Permission with its record, read once with the row by the
+                // planner. No decision about C is made here (no plan, no rights probe, no after-create step). The worker carries
+                // the copy only for children linked to a communication, so it is made only then; an .eml with no filing adds as
+                // before.
+                if (attachmentAdd is not null && relatedCommunicationId is { } addCommunicationId && addCommunicationId != Guid.Empty)
+                {
+                    copiedEmlFiling = EmailFilingAtCreate.CopyOfEmlFiling(attachmentAdd.Filing);
+                    if (copiedEmlFiling is not null && attachmentAdd.Filing is { OwningTeamId: { } emlTeamId })
+                    {
+                        owningTeamId = emlTeamId;
+                    }
+                }
 
                 if (owningTeamId is null)
                 {
@@ -831,7 +970,9 @@ internal class OfficeService : IOfficeService, IOfficeSubmissionEmailSave
                         Error = new SaveError
                         {
                             Code = OfficeErrorCodes.RecordOwnerUnresolved,
-                            Message = SaveOwnerRefusalMessage(documentOwner.RefusalCode, request.TargetEntity is not null),
+                            Message = filedOwner is not null
+                                ? SaveOwnerRefusalMessage(null, filedToRecord: true)
+                                : SaveOwnerRefusalMessage(documentOwner.RefusalCode, request.TargetEntity is not null),
                             Retryable = false
                         }
                     };
@@ -910,11 +1051,35 @@ internal class OfficeService : IOfficeService, IOfficeSubmissionEmailSave
             // FR-11 (task 023): a VERSION save writes to the target document's OWN drive — the destination is
             // an item that already exists, so a container derived from TargetEntity could only disagree with it.
             // Task 138: an attachments add writes into the existing .eml's own drive, where its first children are.
-            var derivedContainerId = versionTarget is not null
-                ? versionTarget.DriveId!
-                : attachmentAdd is not null
-                    ? attachmentAdd.DriveId
-                    : await ResolveContainerAsync(request, userId, cancellationToken);
+            // Task 155b-2: an .eml filed like its Resolved communication goes to the container of the communication's governing
+            // record, where its other documents are, never the pick's. Task 155g: so does an attachment saved on its own.
+            // Task 155e F2: a C with no governing record places the .eml with the first record of its filing (a service request, an
+            // organization), as a save resolves a record's container; one that yields none refuses here, before any write.
+            // Task 155f C2: on the whole Filed path, a secure owner with a container that is not secure refuses here too.
+            string derivedContainerId;
+            if (versionTarget is not null)
+            {
+                derivedContainerId = versionTarget.DriveId!;
+            }
+            else if (attachmentAdd is not null)
+            {
+                derivedContainerId = attachmentAdd.DriveId;
+            }
+            else if (emailSaveFiling is { Governing: not null } filedLike)
+            {
+                var (filedContainerId, containerRefusal) = await ResolveFiledContainerAsync(
+                    request, filedLike, emailCommunicationId, userId, cancellationToken);
+                if (containerRefusal is not null)
+                {
+                    return containerRefusal;
+                }
+
+                derivedContainerId = filedContainerId!;
+            }
+            else
+            {
+                (derivedContainerId, _) = await ResolveContainerAsync(request, userId, cancellationToken);
+            }
 
             // The request's METADATA for sprk_payload, never its content (task 060, #1084): the content's base64 made
             // Dataverse refuse the create for 27 of 40 saves in 60 days, and those saves ran with no job row.
@@ -1074,10 +1239,13 @@ internal class OfficeService : IOfficeService, IOfficeSubmissionEmailSave
                         cancellationToken,
                         createdByPersonId,
                         relatedCommunicationId: emailCommunicationId,
-                        attachmentsOnly: true);
+                        attachmentsOnly: true,
+                        emailFilingDecision: copiedEmlFiling);
 
                     // The job landed on the saved email (recorded above): a later re-save finds this job under the same
                     // key, with the same result as the first save's, and the pane completes on the .eml document.
+                    // Task 155h: an add under an .eml filed like its Resolved communication names that record, as the first save
+                    // does (EmailFiledToAsync: omitted when it is the pick or its name cannot be read).
                     return new SaveResponse
                     {
                         Success = true,
@@ -1086,6 +1254,9 @@ internal class OfficeService : IOfficeService, IOfficeSubmissionEmailSave
                         StatusUrl = $"/api/office/jobs/{jobId}",
                         StreamUrl = $"/api/office/jobs/{jobId}/stream",
                         EmailFiling = emailFiling,
+                        EmailFiledTo = resaveFiling is null
+                            ? null
+                            : await EmailFiledToAsync(request, resaveFiling, cancellationToken),
                         AttachmentsAdded = attachmentAdd.AttachmentNames,
                         AttachmentsNotStored = attachmentsNotStored,
                         AttachmentsNotSaveable = attachmentsNotSaveable
@@ -1301,7 +1472,7 @@ internal class OfficeService : IOfficeService, IOfficeSubmissionEmailSave
                 {
                     return await CompleteVersionSaveAsync(
                         versionTarget, request, userId, httpContext, jobId, jobRecord, idempotencyKey,
-                        correlationId, contentStream, fileName, fileSize, cancellationToken);
+                        correlationId, contentStream, fileName, fileSize, initiatedBySystemUserId, cancellationToken);
                 }
 
                 // ══ TASK 025 (spaarkeai-word-add-in-r1) — REFUSE-BEFORE-UPLOAD, DOCUMENT CREATES ══════
@@ -1497,12 +1668,24 @@ internal class OfficeService : IOfficeService, IOfficeSubmissionEmailSave
                     // V-fix 3: the identity the owner question above was asked with, so the create links exactly that canonical.
                     editableContentIdentity: editableIdentity,
                     // Task 095: the from-email submission's .eml is own-Restricted and marked in this create.
-                    submissionNarrowing: submission is not null);
+                    submissionNarrowing: submission is not null,
+                    // Task 155b-2: the communication's filing (a Resolved C) and the .eml's Access Permission, in this create (task
+                    // 155g: or the standalone attachment's).
+                    emailFilingAtCreate: emailSaveFiling?.AtCreate);
 
                 if (submission is not null)
                 {
                     submission.ContentDuplicate = wasContentDuplicate;
                     submission.EmlDocumentId = wasContentDuplicate ? null : documentId;
+                }
+
+                // Task 155b-2: the create helper's steps after a create it planned (the re-filed-meanwhile check and the secure
+                // sharee mirror for a filed .eml or standalone attachment; the look at C after a create planned while C was not yet confirmed). Never
+                // throws. Nothing was created for a content duplicate.
+                if (!wasContentDuplicate && emailSaveFiling is { Plan: { } createPlan } && emailCommunicationId is { } plannedFor)
+                {
+                    await _filingMirror.AtCreate.AfterCreateAsync(documentId, plannedFor, emailSaveFiling.Current, createPlan);
+                    emailFiledTo = await EmailFiledToAsync(request, emailSaveFiling, cancellationToken);
                 }
 
                 // FR-C3 (email-communication-intelligence-r2, R-3): the content is byte-identical to an existing
@@ -1611,7 +1794,13 @@ internal class OfficeService : IOfficeService, IOfficeSubmissionEmailSave
                     createdByPersonId,
                     // Task 130: the email's communication, so the worker creates the attachment children linked to it —
                     // null for an email-derived save whose document was created Restricted (its children are too).
-                    relatedCommunicationId: relatedCommunicationId);
+                    relatedCommunicationId: relatedCommunicationId,
+                    // Task 155c: the filing and Access Permission decided above for the .eml, carried so the attachment children
+                    // (and the worker's fallback create) take exactly it; never decided again in the worker. Task 155g: a standalone
+                    // attachment's decision is carried the same way, for the worker's fallback create of its document.
+                    emailFilingDecision: relatedCommunicationId is not null && emailSaveFiling?.AtCreate is { } decided
+                        ? decided.ToPayload(emailSaveFiling.Current)
+                        : null);
 
                 // Mark job as complete - background workers will process asynchronously
                 // User sees immediate success while AI processing continues in background. The save's view (task 060)
@@ -1644,7 +1833,8 @@ internal class OfficeService : IOfficeService, IOfficeSubmissionEmailSave
                 JobId = jobId,
                 StatusUrl = $"/api/office/jobs/{jobId}",
                 StreamUrl = $"/api/office/jobs/{jobId}/stream",
-                EmailFiling = emailFiling
+                EmailFiling = emailFiling,
+                EmailFiledTo = emailFiledTo
             };
         }
         catch (SdapProblemException refusal)
@@ -1752,6 +1942,470 @@ internal class OfficeService : IOfficeService, IOfficeSubmissionEmailSave
         ReconciledFilingResult.Failed => EmailFilingOutcome.Failed,
         _ => null,
     };
+
+    /// <summary>
+    /// Task 155b-2: what an email save decided for its <c>.eml</c> under the communication C, before any write.
+    /// <see cref="Refusal"/>: the save is refused (nothing written). <see cref="Plan"/>: the create helper's plan when C already
+    /// existed (null for a new capture); <see cref="Current"/>: C as that plan read it. <see cref="Governing"/>: C's governing record
+    /// when the .eml is filed like C (its container and the record <c>EmailFiledTo</c> names); null when it stays on the pick.
+    /// </summary>
+    private sealed record EmailSaveFiling(
+        SaveResponse? Refusal,
+        EmailFilingAtCreate? AtCreate = null,
+        EmailDocumentFilingMirror.CreateFiling.Plan? Plan = null,
+        Microsoft.Xrm.Sdk.Entity? Current = null,
+        Microsoft.Xrm.Sdk.EntityReference? Governing = null)
+    {
+        /// <summary>The owner of an .eml filed like C: the plan's (asked for the document with C's filing staged). Only when the
+        /// .eml is created filed to a record of C's filing (task 155e F1: a Filed plan with no record column keeps the pick).</summary>
+        internal Sprk.Bff.Api.Services.Dataverse.RecordOwnerResolution? FiledOwner =>
+            AtCreate is { IsFiled: true } && Plan is { Outcome: EmailDocumentFilingMirror.CreateFilingOutcome.Filed }
+                ? Plan.Owner
+                : null;
+
+        /// <summary>Task 155e F2: <see cref="Governing"/> is not C's governing record (C has none) but the first record of its
+        /// filing, whose container the .eml takes; a container that cannot be determined for it refuses the save.</summary>
+        internal bool GoverningIsFirstFiled { get; init; }
+    }
+
+    /// <summary>
+    /// Task 155b-2 (#3879, owner D3 and rule M6, uac-r2's refusal rules): the filing of an email save's <c>.eml</c> under its
+    /// communication <paramref name="communicationId"/>, decided before anything is written. When the save reconciled to a C
+    /// that already existed, C is read app-only and the create helper plans the .eml (a probe: an archive of C, no filing link):
+    /// <list type="bullet">
+    /// <item>Filed (C is a Resolved email): the caller must hold Read and Append To on EVERY record of C's filing (M5), else the
+    /// filter's own 403 naming the pick's type; the .eml takes C's filing, the plan's owner and Access Permission, and the
+    /// container of C's governing record.</item>
+    /// <item>Undecided: refused — OFFICE_022 for an owner refused, a non-retryable OFFICE_014 for a filing conflict or an Access
+    /// Permission not decided, a retryable OFFICE_014 for a read fault (C, an owner, an Access Permission) or any other fault.</item>
+    /// <item>Not confirmed (C is not a Resolved email), and every new capture: the .eml stays on the pick (D3) with the Access
+    /// Permission its parents give it (the pick and C, through the link); not decided is never refused — the .eml is created
+    /// provisional Restricted, linked to C.</item>
+    /// </list>
+    /// No refusal names a record of C's filing.
+    /// </summary>
+    private async Task<EmailSaveFiling> DecideEmailSaveFilingAsync(
+        SaveRequest request, Guid communicationId, bool reconciledToExisting, string userId,
+        Microsoft.AspNetCore.Http.HttpContext httpContext, CancellationToken ct)
+    {
+        var helper = _filingMirror.AtCreate;
+        Microsoft.Xrm.Sdk.Entity? current = null;
+        EmailDocumentFilingMirror.CreateFiling.Plan? plan = null;
+
+        if (reconciledToExisting)
+        {
+            try
+            {
+                current = await _filingMirror.ReadCurrentAsync(communicationId, ct);
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+            {
+                _logger.LogWarning(ex,
+                    "Email save: communication {CommunicationId} could not be read to file its email document; nothing was saved.",
+                    communicationId);
+            }
+
+            if (current is null)
+            {
+                return new EmailSaveFiling(EmailFilingUndecided(EmailDocumentFilingMirror.CreateFiling.CommunicationUnreadable));
+            }
+
+            var probe = new Microsoft.Xrm.Sdk.Entity("sprk_document")
+            {
+                ["sprk_relatedcommunication"] = new Microsoft.Xrm.Sdk.EntityReference("sprk_communication", communicationId),
+            };
+            StageEmailDocumentClass(probe, request);
+            // Task 155f (C1): the typed create cannot write a value without its record, so such a value is not decided.
+            plan = await helper.PlanAsync(
+                probe, communicationId, current, Sprk.Bff.Api.Services.Dataverse.RecordRequester.OfObjectId(userId), ct,
+                valueNeedsItsRecord: true);
+
+            switch (plan.Outcome)
+            {
+                case EmailDocumentFilingMirror.CreateFilingOutcome.Filed:
+                    return await FiledLikeCommunicationAsync(request, communicationId, current, plan, httpContext, ct);
+                case EmailDocumentFilingMirror.CreateFilingOutcome.CreatedUnfiled:
+                    _logger.LogWarning(
+                        "Email save: the filing of the email document of communication {CommunicationId} could not be decided ({ReasonCode}); "
+                        + "nothing was saved.", communicationId, plan.ReasonCode);
+                    return new EmailSaveFiling(EmailFilingUndecided(plan.ReasonCode));
+                case EmailDocumentFilingMirror.CreateFilingOutcome.LeftAsBuilt:
+                    // Unreachable for the probe, which holds no filing link: undecided, as a fault is.
+                    return new EmailSaveFiling(EmailFilingUndecided(EmailDocumentFilingMirror.CreateFiling.PlanFault));
+
+                    // NotConfirmed (C is not a Resolved email) falls through to the D3 path below on purpose (owner D3).
+            }
+        }
+
+        return await KeepThePickAsync(request, communicationId, plan, current, ct);
+    }
+
+    /// <summary>
+    /// Owner D3 (task 155b-2), and a Filed plan that names no record column (task 155e F1): the .eml stays on the pick, with the
+    /// pick's owner and container and the Access Permission its parents give it (the pick and C, through the link; M6). Never
+    /// refused: an undecided Access Permission is created provisional Restricted, linked to C.
+    /// </summary>
+    private async Task<EmailSaveFiling> KeepThePickAsync(
+        SaveRequest request, Guid communicationId, EmailDocumentFilingMirror.CreateFiling.Plan? plan,
+        Microsoft.Xrm.Sdk.Entity? current, CancellationToken ct)
+    {
+        var helper = _filingMirror.AtCreate;
+
+        // Owner D3: the pick's direct lookup and the link to C, as the create writes them — the parents its Access Permission is
+        // decided from (M6). Staged by hand: this is the decision's input row, not a create.
+        var staged = new Microsoft.Xrm.Sdk.Entity("sprk_document")
+        {
+            ["sprk_relatedcommunication"] = new Microsoft.Xrm.Sdk.EntityReference("sprk_communication", communicationId),
+        };
+        // Task 155g: a standalone attachment's row carries its source type, so it is a follower for anything that classifies it.
+        if (request.ContentType == SaveContentType.Attachment)
+        {
+            StageEmailDocumentClass(staged, request);
+        }
+
+        if (request.TargetEntity is { } pick && pick.EntityId != Guid.Empty
+            && DocumentAssociationMap.AssociationFieldFor(pick.EntityType) is { } pickField)
+        {
+            staged[pickField.LogicalName] = new Microsoft.Xrm.Sdk.EntityReference(pickField.TargetEntityLogicalName, pick.EntityId);
+        }
+
+        // Task 155f (C1): a value the typed create cannot record is not decided, so it takes the provisional Restricted below.
+        var access = await helper.DecideAccessOnlyAsync(staged, communicationId, ct, valueNeedsItsRecord: true);
+        return new EmailSaveFiling(
+            null,
+            new EmailFilingAtCreate(new Dictionary<string, Microsoft.Xrm.Sdk.EntityReference?>(), access),
+            plan,
+            current);
+    }
+
+    /// <summary>
+    /// Task 155b-2: the .eml of a Resolved C, filed like C (<paramref name="plan"/> is Filed). M5 first: the caller's rights on
+    /// every record of the filing, one batch under the caller's token; an unmapped type, an unanswered question, or no Read or no
+    /// Append To on any of them refuses with the filter's 403 for the pick. Then the plan's columns are applied to a scratch
+    /// request, so a filing the create could not stage is refused here, before any write, not in the create.
+    /// </summary>
+    private async Task<EmailSaveFiling> FiledLikeCommunicationAsync(
+        SaveRequest request, Guid communicationId, Microsoft.Xrm.Sdk.Entity current,
+        EmailDocumentFilingMirror.CreateFiling.Plan plan, Microsoft.AspNetCore.Http.HttpContext httpContext, CancellationToken ct)
+    {
+        var targets = plan.Columns
+            .Where(column => column.Value is Microsoft.Xrm.Sdk.EntityReference)
+            .ToDictionary(
+                column => column.Key,
+                column => (Microsoft.Xrm.Sdk.EntityReference?)column.Value,
+                StringComparer.OrdinalIgnoreCase);
+        var records = targets.Values.OfType<Microsoft.Xrm.Sdk.EntityReference>().ToList();
+        if (records.Count == 0)
+        {
+            // Task 155e F1: C is Resolved, but no record of its filing has a document column (an account, a budget…), so the
+            // .eml is filed to none of them: it stays on the pick, with the pick's owner and the Access Permission over the pick
+            // and C, exactly as an unconfirmed C (D3). No after-create step of C's filing applies to it.
+            _logger.LogInformation(
+                "Email save: communication {CommunicationId} is filed to no record a document can carry; the email document stays "
+                + "on the picked record.", communicationId);
+            return await KeepThePickAsync(
+                request, communicationId, EmailDocumentFilingMirror.CreateFiling.Plan.NotConfirmed, current, ct);
+        }
+
+        var questions = new List<(string EntitySet, Guid RecordId)>(records.Count);
+        foreach (var record in records)
+        {
+            if (!TryResolveFilingEntitySet(record.LogicalName, out var entitySet))
+            {
+                _logger.LogWarning(
+                    "Email save refused: communication {CommunicationId} is filed to a {EntityType} whose access the save cannot "
+                    + "ask; nothing was saved.", communicationId, record.LogicalName);
+                return new EmailSaveFiling(InsufficientRightsRefusal());
+            }
+
+            questions.Add((entitySet, record.Id));
+        }
+
+        var rights = await _callerAccess.GetCallerRightsForRecordsOrUnknownAsync(
+            TokenHelper.ExtractBearerTokenOrNull(httpContext), questions, ct);
+        for (var i = 0; i < questions.Count; i++)
+        {
+            var held = i < rights.Count ? rights[i] : null;
+            if (held is null)
+            {
+                // Task 155e F4 (uac-r2: a read fault is a retryable OFFICE_014): no answer (an OBO or transport fault) is not a
+                // "no". Ids only; the refusal names no record.
+                _logger.LogWarning(
+                    "Email save refused: the caller's rights on record {RecordId} of communication {CommunicationId}'s filing could "
+                    + "not be read; nothing was saved.", questions[i].RecordId, communicationId);
+                return new EmailSaveFiling(EmailFilingUndecided(EmailDocumentFilingMirror.CreateFiling.CommunicationUnreadable));
+            }
+
+            if (held is not { } answered || !answered.HasFlag(AccessRights.Read) || !answered.HasFlag(AccessRights.AppendTo))
+            {
+                // Ids only: the refusal itself names no record of C's filing (M5).
+                _logger.LogWarning(
+                    "Email save refused: the caller may not file to record {RecordId} of communication {CommunicationId}'s filing "
+                    + "({Rights}); nothing was saved.", questions[i].RecordId, communicationId, held?.ToString() ?? "unknown");
+                return new EmailSaveFiling(InsufficientRightsRefusal());
+            }
+        }
+
+        if (!EmailDocumentFilingMap.TryApply(new CreateDocumentRequest { Name = string.Empty, ContainerId = string.Empty }, targets))
+        {
+            _logger.LogWarning(
+                "Email save refused: communication {CommunicationId}'s filing cannot be written to its email document; nothing was "
+                + "saved.",
+                communicationId);
+            return new EmailSaveFiling(InsufficientRightsRefusal());
+        }
+
+        var permission = plan.Columns.TryGetValue(Sprk.Bff.Api.Services.Dataverse.InheritedAccessPermission.Column, out var level)
+            ? (level as Microsoft.Xrm.Sdk.OptionSetValue)?.Value
+            : null;
+        var accessRecord = plan.Columns.TryGetValue(Sprk.Bff.Api.Services.Access.AccessInheritance.Column, out var stored)
+            ? stored as string
+            : null;
+
+        // Task 155e F2: a C filed only to records the association map does not cover (a service request, an organization) has no
+        // governing record; the .eml then takes the container of the first record of its filing, and the pane is told it.
+        var governing = EmailDocumentFilingMap.GoverningOf(current, Sprk.Bff.Api.Services.Communication.Engine.RegardingFieldMap.All);
+        return new EmailSaveFiling(
+            null,
+            new EmailFilingAtCreate(
+                targets, new EmailDocumentFilingMirror.CreateFiling.AccessDecision(true, permission, accessRecord, null)),
+            plan,
+            current,
+            governing ?? records[0])
+        {
+            GoverningIsFirstFiled = governing is null,
+        };
+    }
+
+    /// <summary>
+    /// Task 155b-2 / 155e F2 / 155f C2: the container of an email document filed like its Resolved communication — the container
+    /// of the record it is placed with (<see cref="EmailSaveFiling.Governing"/>: C's governing record, else the first record of its
+    /// filing) — or the refusal, before any write. The ONE derivation for the Filed path: the create (task 155b-2, 155g) and the
+    /// key-matched attachments add of such an <c>.eml</c> (task 155h), which compares it with the <c>.eml</c>'s drive.
+    /// <list type="bullet">
+    /// <item>F2: for a first-filed record, a container that cannot be determined refuses: OFFICE_014, not retryable for the
+    /// resolver's FailClosed or a 4xx, retryable for a 5xx or any other fault. For C's governing record the resolver's exceptions
+    /// propagate, as for any record save.</item>
+    /// <item>C2: a secure owner (the plan's) with a container that is not a secure record's own refuses: OFFICE_014, not
+    /// retryable.</item>
+    /// </list>
+    /// Ids only: no refusal names a record of C's filing (M5).
+    /// </summary>
+    private async Task<(string? ContainerId, SaveResponse? Refusal)> ResolveFiledContainerAsync(
+        SaveRequest request, EmailSaveFiling filedLike, Guid? communicationId, string userId, CancellationToken cancellationToken)
+    {
+        var governingRecord = filedLike.Governing!;
+        var filedRequest = request with
+        {
+            TargetEntity = new SaveEntityReference
+            {
+                EntityType = governingRecord.LogicalName,
+                EntityId = governingRecord.Id,
+            },
+        };
+
+        string containerId;
+        bool containerIsSecure;
+        if (!filedLike.GoverningIsFirstFiled)
+        {
+            (containerId, containerIsSecure) = await ResolveContainerAsync(filedRequest, userId, cancellationToken);
+        }
+        else
+        {
+            try
+            {
+                (containerId, containerIsSecure) = await ResolveContainerAsync(filedRequest, userId, cancellationToken);
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
+            {
+                // Only "cannot be determined" is final: the resolver's FailClosed (InvalidOperationException) or a 4xx
+                // answer. A read fault — a 5xx answer, or any other fault (a timeout included) — is transient: the
+                // user may retry (uac-r2's rule). Ids only: the refusal names no record of C's filing (M5).
+                var retryable = ex switch
+                {
+                    SdapProblemException problem => problem.StatusCode >= 500,
+                    InvalidOperationException => false,
+                    _ => true,
+                };
+                _logger.LogWarning(ex,
+                    "Email document save refused: no container could be determined for record {RecordId} of communication "
+                    + "{CommunicationId}'s filing (retryable: {Retryable}); nothing was saved.",
+                    governingRecord.Id, communicationId, retryable);
+                return (null, new SaveResponse
+                {
+                    Success = false,
+                    Error = new SaveError
+                    {
+                        Code = OfficeErrorCodes.DataverseError,
+                        Message = retryable
+                            ? "This email is already filed in Spaarke, and where to store this item with it could not be "
+                              + "read just now, so it was not saved. Try again."
+                            : "This email is already filed in Spaarke, and where to store this item with it could not "
+                              + "be determined, so it was not saved.",
+                        Retryable = retryable,
+                    },
+                });
+            }
+        }
+
+        // Task 155f C2 (uac-r2's condition, option b; the whole Filed path): the .eml keeps the container of the record
+        // it is placed with, but a SECURE owner (the plan's, a Secure Record owner team) is never placed in a container
+        // that is not a secure record's own: SPE permissions are additive-only, so that cannot be undone. Refused here,
+        // before any write; ids only, the refusal names no record of C's filing (M5).
+        if (filedLike.FiledOwner is { IsSecureOwner: true } && !containerIsSecure)
+        {
+            _logger.LogWarning(
+                "Email save refused: the .eml of communication {CommunicationId} has a secure owner, and the container of "
+                + "record {RecordId} of its filing is not a secure record's own; nothing was saved.",
+                communicationId, governingRecord.Id);
+            return (null, new SaveResponse
+            {
+                Success = false,
+                Error = new SaveError
+                {
+                    Code = OfficeErrorCodes.DataverseError,
+                    Message = "This email is already filed in Spaarke, and where to store this item with it could not "
+                              + "be determined, so it was not saved.",
+                    Retryable = false,
+                },
+            });
+        }
+
+        return (containerId, null);
+    }
+
+    /// <summary>
+    /// Task 155b-2 (M5, review F1): the entity set the caller's rights on a record of C's filing are asked of.
+    /// <see cref="Sprk.Bff.Api.Api.Filters.EntityAccessFilter.TryResolveEntitySet"/> first, so every table in that map resolves
+    /// exactly as the filter resolves it; then the live-verified <see cref="RegardingNameFields.EntitySetName"/>, which holds the
+    /// filing tables the upload map does not (<c>sprk_organization</c>, <c>sprk_servicerequest</c>), as
+    /// <c>MappingSourceReadProbe.TryResolveSourceEntitySet</c> does. The upload map itself is unchanged (its lockstep invariant ties
+    /// it to upload targets). A table neither resolves is a miss, and the save refuses (fail closed).
+    /// </summary>
+    internal static bool TryResolveFilingEntitySet(string? entityLogicalName, out string entitySet)
+    {
+        if (Sprk.Bff.Api.Api.Filters.EntityAccessFilter.TryResolveEntitySet(entityLogicalName, out entitySet))
+        {
+            return true;
+        }
+
+        if (!string.IsNullOrWhiteSpace(entityLogicalName)
+            && RegardingNameFields.EntitySetName(entityLogicalName.Trim().ToLowerInvariant()) is { } regardingSet)
+        {
+            entitySet = regardingSet;
+            return true;
+        }
+
+        entitySet = string.Empty;
+        return false;
+    }
+
+    /// <summary>
+    /// Task 155g: an email document's classification on a row the decision stages (never written): an Email save's .eml is an
+    /// archive of C; an attachment saved on its own is linked to C with the Email Attachment source type, as its create writes it
+    /// (<see cref="Sprk.Bff.Api.Services.Communication.EmailDocumentClassifier"/>).
+    /// </summary>
+    private static void StageEmailDocumentClass(Microsoft.Xrm.Sdk.Entity row, SaveRequest request)
+    {
+        if (request.ContentType == SaveContentType.Attachment)
+        {
+            row[Sprk.Bff.Api.Services.Communication.EmailDocumentClassifier.SourceTypeColumn] = new Microsoft.Xrm.Sdk.OptionSetValue(
+                Sprk.Bff.Api.Services.Communication.EmailDocumentClassifier.SourceTypeEmailAttachment);
+        }
+        else
+        {
+            row["sprk_isemailarchive"] = true;
+        }
+    }
+
+    /// <summary>Task 155b-2 (M5): the filter's own refusal, marked so the endpoint answers its exact 403 for the pick.</summary>
+    private static SaveResponse InsufficientRightsRefusal() => new()
+    {
+        Success = false,
+        Error = new SaveError
+        {
+            Code = OfficeErrorCodes.AccessDenied,
+            Message = string.Empty,
+            Details = Sprk.Bff.Api.Api.Filters.EntityAccessFilter.InsufficientRightsReasonCode,
+            Retryable = false,
+        },
+    };
+
+    /// <summary>
+    /// Task 155b-2 (uac-r2's refusal rules): the refusal for a Resolved C whose .eml filing could not be decided, by the plan's
+    /// reason code. Names no record.
+    /// </summary>
+    private static SaveResponse EmailFilingUndecided(string? reasonCode) => reasonCode switch
+    {
+        EmailDocumentFilingMirror.CreateFiling.OwnerRefused => new SaveResponse
+        {
+            Success = false,
+            Error = new SaveError
+            {
+                Code = OfficeErrorCodes.RecordOwnerUnresolved,
+                Message = SaveOwnerRefusalMessage(null, filedToRecord: true),
+                Retryable = false,
+            },
+        },
+        EmailDocumentFilingMirror.CreateFiling.FilingConflict or EmailDocumentFilingMirror.CreateFiling.AccessUndecided => new SaveResponse
+        {
+            Success = false,
+            Error = new SaveError
+            {
+                Code = OfficeErrorCodes.DataverseError,
+                Message = "This email is already filed in Spaarke, and how to file this item with it could not be decided, so it "
+                          + "was not saved.",
+                Retryable = false,
+            },
+        },
+        _ => new SaveResponse
+        {
+            Success = false,
+            Error = new SaveError
+            {
+                Code = OfficeErrorCodes.DataverseError,
+                Message = "This email's record could not be read to file the item with it, so it was not saved. Try again.",
+                Retryable = true,
+            },
+        },
+    };
+
+    /// <summary>
+    /// Task 155b-2 (D4, S16): the record the .eml was filed to when it is not the pick — C's governing record, which the caller
+    /// holds Read on (M5). Its name is read app-only from the table's primary name column; when it cannot be read the member is
+    /// omitted (null), never sent without a name.
+    /// </summary>
+    private async Task<EmailFiledToReference?> EmailFiledToAsync(SaveRequest request, EmailSaveFiling filing, CancellationToken ct)
+    {
+        if (filing.Governing is not { } governing)
+            return null;
+
+        var pickTable = DocumentAssociationMap.ToLogicalName(request.TargetEntity?.EntityType) ?? request.TargetEntity?.EntityType;
+        if (request.TargetEntity?.EntityId == governing.Id
+            && string.Equals(pickTable, governing.LogicalName, StringComparison.OrdinalIgnoreCase))
+        {
+            return null;
+        }
+
+        if (RegardingRecordType.GetPrimaryNameField(governing.LogicalName) is not { } nameField)
+            return null;
+
+        try
+        {
+            var row = await _genericEntityService.RetrieveAsync(governing.LogicalName, governing.Id, [nameField], ct);
+            return row?.GetAttributeValue<string>(nameField) is { Length: > 0 } name
+                ? new EmailFiledToReference { EntityType = governing.LogicalName, Id = governing.Id, Name = name }
+                : null;
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+        {
+            _logger.LogWarning(ex,
+                "Email save: the name of the record {RecordId} the email document was filed to could not be read; the answer omits "
+                + "it.",
+                governing.Id);
+            return null;
+        }
+    }
 
     /// <summary>
     /// The user-facing reason of a save's early OFFICE_022 (the owner question refused before anything was written), chosen
@@ -1939,7 +2593,8 @@ internal class OfficeService : IOfficeService, IOfficeSubmissionEmailSave
         EmailAttachmentAddCandidate candidate,
         JobStatusResponse existingJob,
         string idempotencyKey,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        IReadOnlyDictionary<string, Microsoft.Xrm.Sdk.EntityReference?>? filedAs = null)
     {
         try
         {
@@ -1958,7 +2613,9 @@ internal class OfficeService : IOfficeService, IOfficeSubmissionEmailSave
                 DocumentAssociationMap.ToLogicalName(request.TargetEntity?.EntityType),
                 request.TargetEntity?.EntityId ?? Guid.Empty,
                 cancellationToken,
-                EmailAttachmentAddPlanner.ResolveRequestPicks(request.Email!));
+                EmailAttachmentAddPlanner.ResolveRequestPicks(request.Email!),
+                // Task 155h: an .eml filed like its Resolved communication is placed by that filing, not by the pick.
+                filedAs);
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
@@ -2040,7 +2697,7 @@ internal class OfficeService : IOfficeService, IOfficeSubmissionEmailSave
         {
             // As task 138's add: the children go where the record's documents are kept now. If that is no longer where the .eml
             // is (e.g. the record became secure), nothing is added there.
-            var currentContainer = await ResolveContainerAsync(request, userId, cancellationToken);
+            var (currentContainer, _) = await ResolveContainerAsync(request, userId, cancellationToken);
             if (!string.Equals(currentContainer, plan.DriveId, StringComparison.Ordinal))
             {
                 _logger.LogWarning(
@@ -2622,6 +3279,7 @@ internal class OfficeService : IOfficeService, IOfficeSubmissionEmailSave
         Stream content,
         string sanitizedFileName,
         long fileSize,
+        Guid? callerSystemUserId,
         CancellationToken cancellationToken)
     {
         var driveId = target.DriveId!;
@@ -2661,8 +3319,10 @@ internal class OfficeService : IOfficeService, IOfficeSubmissionEmailSave
         jobRecord = jobRecord with { Status = JobStatus.Running, Progress = 30, CurrentPhase = "FileUploaded" };
         await _jobs.RecordAsync(jobRecord, null, cancellationToken);
 
+        // GitHub #3677: the version is a change the signed-in person made; the row's modifiedby is the application user (this write is
+        // app-only), so the person is recorded beside it. null (the caller did not resolve to a systemuser) writes nothing.
         var metadataRefreshed = await _documentPersistence.RecordNewVersionAsync(
-            target, write.ItemName, write.WebUrl, fileSize, cancellationToken);
+            target, write.ItemName, write.WebUrl, fileSize, cancellationToken, modifiedByPersonId: callerSystemUserId);
 
         jobRecord = jobRecord with { Progress = 50, CurrentPhase = "RecordsCreated" };
         await _jobs.RecordAsync(jobRecord, null, cancellationToken);

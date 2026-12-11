@@ -634,7 +634,7 @@ config) returned **exit 0**: 26 of 26 tables present, and 2 "Outside the file", 
 the root `Spaarke` BU and holds the root copy, which carries the privileges. **The assignment already existed when
 this task started**, so no assign call was made. §7.7 recorded 0 holders on 2026-10-03, so it was made between
 then and now, presumably by the owner. It is the only holder, with no teams. Other "Ralph" accounts
-(`…@spaarke.onmicrosoft.com`, the `#EXT#` hotmail guest, two disabled test users) do **not** hold it.
+(`…@<tenant>.onmicrosoft.com`, the `#EXT#` hotmail guest, two disabled test users) do **not** hold it.
 
 ### 10.3 Union check (task 002 method, environment-wide)
 

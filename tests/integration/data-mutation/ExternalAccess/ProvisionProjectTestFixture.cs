@@ -197,6 +197,9 @@ public class ProvisionProjectTestFixture : WorkspaceTestFixture
     /// <summary>Task 114: records whose <c>sprk_accesspermission</c> reads Restricted (100000002).</summary>
     public HashSet<Guid> RestrictedRecords { get; } = new();
 
+    /// <summary>#3705: records whose <c>sprk_accesspermission</c> reads a value that is no known level (100000003).</summary>
+    public HashSet<Guid> UnknownAccessPermissionRecords { get; } = new();
+
     /// <summary>When false, a systemuser read by id throws (task 133: an unreadable createdby).</summary>
     public bool SystemUserByIdReadSucceeds { get; set; } = true;
 
@@ -892,6 +895,7 @@ public class ProvisionProjectTestFixture : WorkspaceTestFixture
         SystemUsers[CallerSystemUserId] = (false, false);
         ExternalUsers.Clear();
         RestrictedRecords.Clear();
+        UnknownAccessPermissionRecords.Clear();
         SystemUserByIdReadSucceeds = true;
         SystemUserReadFailsFor = null;
         SystemUserReadFailsWith = null;
@@ -1612,6 +1616,8 @@ public class ProvisionProjectTestFixture : WorkspaceTestFixture
 
                     if (RestrictedRecords.Contains(seeded.Id))
                         row["sprk_accesspermission"] = 100000002;
+                    else if (UnknownAccessPermissionRecords.Contains(seeded.Id))
+                        row["sprk_accesspermission"] = 100000003;
 
                     if (seeded.LegacySecurityBuId is { } legacy)
                         row["_sprk_securitybu_value"] = legacy;

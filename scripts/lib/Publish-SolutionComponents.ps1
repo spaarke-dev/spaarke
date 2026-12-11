@@ -199,7 +199,9 @@ function ConvertTo-ExtraList {
 }
 
 function Get-DataverseApiContext {
-<# Token via the operator's az CLI identity. Returns @{ Api; Headers }. #>
+<# Token via the operator's az CLI identity. Returns @{ Api; Headers; EnvironmentUrl; Renewable }. Renewable: the steps that can run
+   after a long wait (the publish after pac's import, each publish request) take a fresh token into Headers.Authorization first. A
+   hand-built context (tests) has no Renewable key and is never renewed. #>
     [CmdletBinding()]
     param([Parameter(Mandatory)][string]$EnvironmentUrl)
     $base = $EnvironmentUrl.TrimEnd('/')
@@ -208,6 +210,8 @@ function Get-DataverseApiContext {
     return @{
         Api     = "$base/api/data/v9.2"
         Headers = @{ Authorization = "Bearer $token"; Accept = 'application/json'; 'OData-MaxVersion' = '4.0'; 'OData-Version' = '4.0'; 'Content-Type' = 'application/json' }
+        EnvironmentUrl = $base
+        Renewable = $true
     }
 }
 
@@ -327,9 +331,12 @@ function Get-FullyOwnedEntityNames {
 # What a solution ZIP carries besides its root components (K3). customizations.xml top-level elements and the ZIP's top-level
 # folders each stand for a component type. Names read from a real SpaarkeMaster export (spaarkedev1, 2026-10-08) and the
 # Dataverse Customizations.xml schema. A NON-EMPTY element or folder that is not listed here is an unknown part and blocks the import.
+# A top-level RibbonDiffXml is the application ribbon (type 50); entity ribbons sit inside Entities (export of the ApplicationRibbon
+# solution, spaarkedev1, 2026-12-03).
 $script:ZipElementTypes = @{
     'Entities' = 1; 'EntityRelationships' = 10; 'EntityMaps' = 46; 'optionsets' = 9; 'Roles' = 20; 'Workflows' = 29
     'FieldSecurityProfiles' = 70; 'CustomControls' = 66; 'WebResources' = 61; 'AppModuleSiteMaps' = 62; 'AppModules' = 80; 'Dashboards' = 60
+    'RibbonDiffXml' = 50
 }
 $script:ZipIgnoredElements = @('Languages')
 $script:ZipFolderTypes = @{
@@ -390,6 +397,7 @@ function Get-ZipSolutionInfo {
     }
     return [pscustomobject]@{
         UniqueName   = "$($m.UniqueName)"
+        Version      = "$($m.Version)"
         Managed      = ("$($m.Managed)" -eq '1')
         RootTypes    = @($roots | ForEach-Object { [int]$_.type } | Sort-Object -Unique)
         AllTypes     = @($types | Sort-Object)
@@ -490,7 +498,13 @@ function Get-SolutionPublishPlan {
                 if ($f.type -eq 0 -or $f.objecttypecode -eq 'none') { $null } else { $f.objecttypecode }
             }
             'appsetting' { (Invoke-RestMethod -Method Get -Headers $h -Uri "$api/appsettings($id)?`$select=_parentappmoduleid_value").'_parentappmoduleid_value' }
-            'ribbon' { (Invoke-RestMethod -Method Get -Headers $h -Uri "$api/ribboncustomizations($id)?`$select=entity").entity }
+            'ribbon' {
+                # A GET by key on ribboncustomizations fails (0x80040800, spaarkedev1 2026-12-03); a $filter on the id works.
+                # entity is null for the application ribbon. A row that is not there stops the publish: never read it as "application ribbon".
+                $rows = @(Get-DvPages "$api/ribboncustomizations?`$select=entity&`$filter=ribboncustomizationid eq $((ConvertTo-PublishGuid "$id").Trim('{', '}'))" $h)
+                if ($rows.Count -eq 0) { throw "Ribbon customization $id is in the solution but was not found in $api." }
+                $rows[0].entity
+            }
             'controlhosts' {
                 $cc = Invoke-RestMethod -Method Get -Headers $h -Uri "$api/customcontrols($id)?`$select=name"
                 $forms = @(Get-DvPages "$api/systemforms?`$select=objecttypecode&`$filter=type eq 2 and contains(formxml,'$($cc.name)')" $h)
@@ -518,6 +532,22 @@ function Compare-UnpublishedArtifacts {
     return @(foreach ($u in @($Unpublished | Where-Object { $_ })) {
             if (-not $pub.ContainsKey("$($u.id)") -or $pub["$($u.id)"] -ne "$($u.modifiedon)") { $u }
         })
+}
+
+function Assert-SolutionImported {
+<# Throws unless the environment holds the solution at the ZIP's version. Used right after pac solution import. #>
+    [CmdletBinding()]
+    param([Parameter(Mandatory)][hashtable]$Context, [Parameter(Mandatory)][string]$ZipPath, [Parameter(Mandatory)][string]$SolutionUniqueName)
+    $want = (Get-ZipSolutionInfo -ZipPath $ZipPath).Version
+    $row = @((Invoke-RestMethod -Method Get -Headers $Context.Headers -Uri "$($Context.Api)/solutions?`$select=version&`$filter=uniquename eq '$SolutionUniqueName'").value)
+    $have = if ($row.Count -gt 0) { "$($row[0].version)" } else { '(not installed)' }
+    if ($have -eq $want) { return }
+    $why = ''
+    try {
+        $h = @((Invoke-RestMethod -Method Get -Headers $Context.Headers -Uri "$($Context.Api)/msdyn_solutionhistories?`$select=msdyn_exceptionmessage&`$filter=msdyn_name eq '$SolutionUniqueName'&`$orderby=msdyn_starttime desc&`$top=1").value)
+        if ($h.Count -gt 0 -and $h[0].msdyn_exceptionmessage) { $why = " Dataverse: $($h[0].msdyn_exceptionmessage)" }
+    } catch { $why = '' }
+    throw "$SolutionUniqueName was NOT imported: pac solution import exited 0, but the environment has version $have, not $want. Nothing was published.$why Retry the same import when the cause is gone."
 }
 
 function Get-EntityPublishCollateral {
@@ -595,7 +625,11 @@ function Invoke-PublishXml {
     [CmdletBinding()]
     param([Parameter(Mandatory)][hashtable]$Context, [Parameter(Mandatory)][string]$ParameterXml)
     if ($ParameterXml -notmatch '^<importexportxml>.+</importexportxml>$') { throw 'ParameterXml must be an <importexportxml> document.' }
-    Invoke-RestMethod -Method Post -Headers $Context.Headers -ContentType 'application/json' -Uri "$($Context.Api)/PublishXml" -Body (@{ ParameterXml = $ParameterXml } | ConvertTo-Json) | Out-Null
+    # Bounded wait. Invoke-RestMethod's default is no timeout at all, and on 2026-12-05 one PublishXml request (25 entities)
+    # never returned: the client waited 6.5 h on an open connection while the server had moved on. A chunk normally takes
+    # about 2 minutes, so 15 minutes only fires on a dropped or stuck request; the caller then throws with the -PublishOnly
+    # resume command (a publish is idempotent, so the resume repeats this request safely).
+    Invoke-RestMethod -Method Post -Headers $Context.Headers -ContentType 'application/json' -Uri "$($Context.Api)/PublishXml" -Body (@{ ParameterXml = $ParameterXml } | ConvertTo-Json) -TimeoutSec 900 | Out-Null
 }
 
 function Test-PublishedReadBack {
@@ -748,6 +782,10 @@ function Publish-SolutionComponents {
     foreach ($c in $chunks) {
         $n++
         try {
+            # A fresh token per request: one token taken at the start does not outlast a long import plus a many-request publish
+            # (2026-12-06: a 107-table ribbon import took 17 minutes and the first publish request got 401). az hands out a cached
+            # token only while it has more than 5 minutes left, and Dataverse checks the token when the request arrives.
+            if ($Context.Renewable) { $Context.Headers.Authorization = (Get-DataverseApiContext -EnvironmentUrl $Context.EnvironmentUrl).Headers.Authorization }
             $xml = New-PublishParameterXml -Entities $c.Entities -WebResources $c.WebResources -OptionSets $c.OptionSets -SiteMaps $c.SiteMaps `
                 -Dashboards $c.Dashboards -AppModules $c.AppModules -ApplicationRibbon:([bool]$c.ApplicationRibbon)
             Invoke-PublishXml -Context $Context -ParameterXml $xml
@@ -808,6 +846,23 @@ function Invoke-ScopedSolutionImport {
 
     & $PacExe solution import --environment $EnvironmentUrl --path $ZipPath @ImportArgs
     if ($LASTEXITCODE -ne 0) { throw "pac solution import failed ($LASTEXITCODE)." }
-    return Publish-SolutionComponents -Context $Context -SolutionUniqueName $SolutionUniqueName `
-        -ExtraWebResources $ExtraWebResources -ExtraEntities $ExtraEntities -IncludeControlHostEntities:$IncludeControlHostEntities -SkipCollateralCheck -AllowWorkflows:$AllowWorkflows -AllowPendingCollateral:$AllowPendingCollateral -AllowNothingToPublish
+    # Fresh token after pac (an import can outlast it). pac exits 0 when Dataverse refuses the import (2026-12-09: "another [EntityCustomization] running" refused two imports, and
+    # this script then reported one as imported and published). The solution at the ZIP's version is the proof; without it
+    # NOTHING was imported, so say that and stop before any publish.
+    if ($Context.Renewable) { $Context.Headers.Authorization = (Get-DataverseApiContext -EnvironmentUrl $Context.EnvironmentUrl).Headers.Authorization }
+    Assert-SolutionImported -Context $Context -ZipPath $ZipPath -SolutionUniqueName $SolutionUniqueName
+    # From here the solution IS imported. Any failure must say so and give the -PublishOnly resume, or a caller reports "nothing
+    # imported" and someone imports again (2026-12-06: a 401 on the first REST call after a 17-minute import reached the caller raw).
+    try {
+        return Publish-SolutionComponents -Context $Context -SolutionUniqueName $SolutionUniqueName `
+            -ExtraWebResources $ExtraWebResources -ExtraEntities $ExtraEntities -IncludeControlHostEntities:$IncludeControlHostEntities -SkipCollateralCheck -AllowWorkflows:$AllowWorkflows -AllowPendingCollateral:$AllowPendingCollateral -AllowNothingToPublish
+    } catch {
+        if ($_.Exception.Message -cmatch '-PublishOnly') { throw }
+        $resume = "pwsh scripts/Import-SolutionScoped.ps1 -EnvironmentUrl $EnvironmentUrl -SolutionUniqueName $SolutionUniqueName -PublishOnly" +
+            $(if ($AllowWorkflows) { ' -AllowWorkflows' } else { '' }) +
+            $(if ($ExtraWebResources.Count -gt 0) { " -ExtraWebResources '$($ExtraWebResources -join ',')'" } else { '' }) +
+            $(if ($ExtraEntities.Count -gt 0) { " -ExtraEntities '$($ExtraEntities -join ',')'" } else { '' }) +
+            $(if ($AllowPendingCollateral) { ' -AllowPendingCollateral' } else { '' })
+        throw "$SolutionUniqueName IS imported (pac solution import succeeded) but its publish failed before any publish request: $($_.Exception.Message) Do not import it again; resume the publish WITHOUT re-importing: $resume"
+    }
 }

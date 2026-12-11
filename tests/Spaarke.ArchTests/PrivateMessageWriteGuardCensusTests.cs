@@ -99,6 +99,17 @@ public class PrivateMessageWriteGuardCensusTests
             "Not a communication: it asks the rule for ExternalDocumentNarrowing.DocumentTable (sprk_document) only, and builds "
             + "document profile fields.",
             "ADR-013 (AI output is mapped onto the document by the BFF); ADR-002"),
+        new Listed(new Member("src/server/api/Sprk.Bff.Api/Services/Communication/EmailDocumentFilingMirror.cs", "WriteDocumentAsync"),
+            "Not a communication: spaarkeai-word-add-in-r1 task 154's email-document mirror asks the rule for its DocumentTable "
+            + "(sprk_document) only, and writes only that document's EmailDocumentFilingMap columns, through task 159's document "
+            + "re-file core. The communication's own re-file, which runs it, already passed the private-message rule (a private "
+            + "message is never filed, so its documents are never mirrored).",
+            "ADR-002 (one server-side owner per invariant: the communication's re-file owns its email documents' filing)"),
+        new Listed(new Member("src/server/api/Sprk.Bff.Api/Services/Jobs/Handlers/InvoiceAttachmentClassificationJobHandler.cs", "WriteAsync"),
+            "Not a communication: ebilling-r1 task 208's classification job asks the rule for its Document table (sprk_document) "
+            + "only, and writes only that document's fixed classification, review-status and invoice-hint columns (BuildFields), "
+            + "conditional on the document's row version.",
+            "ADR-002 (one server-side owner per invariant: the job owns a filed attachment's classification); ADR-013"),
         new Listed(new Member("src/server/api/Sprk.Bff.Api/Api/FieldMappings/PushRuleSelection.cs", "TypedWriterTargetRefusal"),
             "A predicate that writes nothing: the push's rule selection (PushRuleSelection.Select) asks it per rule to leave out a "
             + "rule whose target only its typed writers write (DI-053). The push's writer asks the guard per child row.",
@@ -124,7 +135,7 @@ public class PrivateMessageWriteGuardCensusTests
         foreach (var file in SourceScan.ServerSourceFiles())
         {
             var relative = SourceScan.Relative(file).Replace('\\', '/');
-            var lines = File.ReadAllLines(file);
+            var lines = SourceScan.ReadLines(file);
             callers.AddRange(FindCallers(relative, lines));
             foreach (var (member, asksGuard) in MemberGuards(relative, lines))
                 members[member] = asksGuard;
@@ -249,7 +260,7 @@ public class PrivateMessageWriteGuardCensusTests
             var relative = SourceScan.Relative(file).Replace('\\', '/');
             if (!GuardedWithoutTheColumnRule.Any(m => m.File == relative))
                 continue;
-            foreach (var (member, asksGuard) in MemberGuards(relative, File.ReadAllLines(file)))
+            foreach (var (member, asksGuard) in MemberGuards(relative, SourceScan.ReadLines(file)))
                 members[member] = members.TryGetValue(member, out var seen) ? seen | asksGuard : asksGuard;
         }
 

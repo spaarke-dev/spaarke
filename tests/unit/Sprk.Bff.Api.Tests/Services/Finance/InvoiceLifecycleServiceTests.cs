@@ -91,6 +91,34 @@ public sealed class InvoiceLifecycleServiceTests
         written["statecode"].Should().Be(expectedStateCode);
     }
 
+    /// <summary>
+    /// DI-189 (#3432): the invoice row as the PRODUCTION record read returns it from Dataverse's JSON (<c>statuscode</c> a status
+    /// choice, <c>versionnumber</c> a BigInt, both whole JSON numbers): the status is recognised and the write is conditional on the
+    /// version read.
+    /// </summary>
+    [Fact]
+    public async Task TheRowAsTheRealRecordReadReturnsIt_IsRecognised_AndTheWriteIsConditionalOnItsVersion()
+    {
+        var row = await Sprk.Bff.Api.Tests.TestInfrastructure.RealRecordRead.ReadAsync(
+            "sprk_invoice",
+            $"{{\"statuscode\":{InvoiceStatusCodes.StatusCodeOf(InvoiceLifecycleStatus.InReview)},"
+            + "\"statuscode@OData.Community.Display.V1.FormattedValue\":\"In Review\",\"versionnumber\":9007199254740993}",
+            "statuscode", "versionnumber");
+        ReadsReturn(row);
+        long? conditionalOn = null;
+        _records
+            .Setup(r => r.UpdateRecordFieldsIfUnchangedAsync(
+                "sprk_invoice", InvoiceId, It.IsAny<Dictionary<string, object?>>(), It.IsAny<long>(), It.IsAny<CancellationToken>()))
+            .Callback<string, Guid, Dictionary<string, object?>, long, CancellationToken>((_, _, _, version, _) => conditionalOn = version)
+            .Returns(Task.CompletedTask);
+
+        var result = await CreateService().TransitionAsync(InvoiceId, InvoiceLifecycleStatus.Approved);
+
+        result.Outcome.Should().Be(InvoiceTransitionOutcome.Transitioned);
+        result.Current.Should().Be(InvoiceLifecycleStatus.InReview);
+        conditionalOn.Should().Be(9007199254740993L, "the BigInt version is read exactly, never through a double");
+    }
+
     public static IEnumerable<object[]> DisallowedTransitions() =>
     [
         [InvoiceLifecycleStatus.Paid, InvoiceLifecycleStatus.InReview],
@@ -642,11 +670,18 @@ public sealed class InvoiceLifecycleServiceTests
         var services = new ServiceCollection();
         services.AddLogging();
         services.AddSingleton(_records.Object);
+        // Task 199: the lifecycle refreshes the parents' finance rollup after Approved -> Cancelled, so it resolves FinanceRollupService,
+        // which reads through IDataverseService and records through DecisionRecordWriter (the host's Dataverse and Signals modules,
+        // outside AddFinanceModule; no flag gates either).
+        services.AddSingleton(Mock.Of<IDataverseService>());
+        services.AddSingleton(new Sprk.Bff.Api.Tests.Services.Signals.DecisionRecordWriterTests.Harness().Writer);
+        services.AddSingleton(Mock.Of<Sprk.Bff.Api.Services.Ai.Membership.IIdentityNormalizationService>());
         services.AddFinanceModule(configuration);
 
         using var provider = services.BuildServiceProvider();
         using var scope = provider.CreateScope();
 
-        scope.ServiceProvider.GetRequiredService<IInvoiceLifecycleService>().Should().BeOfType<InvoiceLifecycleService>();
+        scope.ServiceProvider.GetRequiredService<IInvoiceLifecycleService>().Should().BeOfType<InvoiceLifecycleService>()
+            .Which.RefreshInvoiceParents.Should().NotBeNull("task 199: DI supplies the rollup, so an Approved -> Cancelled move refreshes the parents");
     }
 }

@@ -10,7 +10,7 @@ using Microsoft.Identity.Client;
 namespace Spaarke.Dataverse;
 
 /// <summary>
-/// Queries Dataverse for user access permissions and team memberships.
+/// Queries Dataverse for user access permissions (RetrievePrincipalAccess, which already accounts for teams and roles).
 /// Implements fail-closed security: returns AccessRights.None on errors.
 /// </summary>
 public class DataverseAccessDataSource : IAccessDataSource
@@ -288,7 +288,7 @@ public class DataverseAccessDataSource : IAccessDataSource
         ArgumentException.ThrowIfNullOrWhiteSpace(userId, nameof(userId));
         ArgumentException.ThrowIfNullOrWhiteSpace(resourceId, nameof(resourceId));
 
-        _logger.LogInformation(
+        _logger.LogDebug(
             "[UAC-DIAG] GetUserAccessAsync START: AzureAdOid={UserId}, ResourceId={ResourceId}, UsingOBO={UsingOBO}",
             userId, resourceId, !string.IsNullOrEmpty(userAccessToken));
 
@@ -322,53 +322,12 @@ public class DataverseAccessDataSource : IAccessDataSource
                 _logger.LogWarning(
                     "Could not find Dataverse user for Azure AD OID {AzureAdOid} (lookup faulted: {Faulted}). Returning None access.",
                     userId, lookup.Faulted);
-                return new AccessSnapshot
-                {
-                    UserId = userId,
-                    ResourceId = resourceId,
-                    AccessRights = AccessRights.None,
-                    TeamMemberships = Array.Empty<string>(),
-                    Roles = Array.Empty<string>(),
-                    CachedAt = DateTimeOffset.UtcNow,
-                    Faulted = lookup.Faulted
-                };
+                return NoAccess(userId, resourceId, lookup.Faulted);
             }
 
-            var dataverseUserId = lookup.SystemUserId;
-            _logger.LogDebug("Mapped Azure AD OID {AzureAdOid} to Dataverse systemuserid {DataverseUserId}", userId, dataverseUserId);
+            _logger.LogDebug("Mapped Azure AD OID {AzureAdOid} to Dataverse systemuserid {DataverseUserId}", userId, lookup.SystemUserId);
 
-            // Query user permissions from Dataverse using the Dataverse user ID
-            var permissions = await QueryUserPermissionsAsync(dataverseUserId, resourceId, dataverseToken, ct);
-
-            // Query team memberships using Dataverse user ID
-            var teams = await QueryUserTeamMembershipsAsync(dataverseUserId, dataverseToken, ct);
-
-            // Query user roles using Dataverse user ID
-            var roles = await QueryUserRolesAsync(dataverseUserId, dataverseToken, ct);
-
-            // Determine granular access rights based on permissions
-            var accessRights = DetermineAccessLevel(permissions.Records);
-
-            // Task 132 (C12): one fault anywhere — a degraded (probe-derived) or faulted permission read, or a failed
-            // team or role sub-read — makes the whole snapshot uncacheable. The rights returned are unchanged.
-            var faulted = permissions.Faulted || teams.Faulted || roles.Faulted;
-
-            var snapshot = new AccessSnapshot
-            {
-                UserId = userId,
-                ResourceId = resourceId,
-                AccessRights = accessRights,
-                TeamMemberships = teams.Values,
-                Roles = roles.Values,
-                CachedAt = DateTimeOffset.UtcNow,
-                Faulted = faulted
-            };
-
-            _logger.LogInformation(
-                "Access snapshot retrieved for user {UserId}: AccessRights={AccessRights}, Teams={TeamCount}, Roles={RoleCount}, Faulted={Faulted}",
-                userId, accessRights, teams.Values.Count, roles.Values.Count, faulted);
-
-            return snapshot;
+            return await ReadDocumentSnapshotAsync(userId, lookup.SystemUserId, resourceId, dataverseToken, ct);
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)
         {
@@ -386,18 +345,198 @@ public class DataverseAccessDataSource : IAccessDataSource
                 resourceId);
 
             // Fail-closed security: Return None on errors — FAULTED, so it is never cached (task 132).
-            return new AccessSnapshot
-            {
-                UserId = userId,
-                ResourceId = resourceId,
-                AccessRights = AccessRights.None,
-                TeamMemberships = Array.Empty<string>(),
-                Roles = Array.Empty<string>(),
-                CachedAt = DateTimeOffset.UtcNow,
-                Faulted = true
-            };
+            return NoAccess(userId, resourceId, faulted: true);
         }
     }
+
+    /// <summary>
+    /// The most document reads <see cref="GetUserAccessManyAsync"/> runs at once for one caller (#3730): the bound
+    /// <c>CallerRecordAccessProbe.MaxConcurrentRecordLookups</c> uses, so a batch cannot fan out unboundedly against Dataverse.
+    /// </summary>
+    internal const int MaxConcurrentDocumentReads = 4;
+
+    /// <inheritdoc />
+    /// <remarks>
+    /// <para><b>OBO (a caller token).</b> ONE token exchange and ONE oid → systemuser lookup for the set, then each
+    /// document's <c>RetrievePrincipalAccess</c> (and, when it gives no answer, the read probe) at most
+    /// <see cref="MaxConcurrentDocumentReads"/> at a time: the shape of <c>CallerRecordAccessProbe.GetCallerRightsForRecordsAsync</c>.
+    /// Every slot starts as a faulted <see cref="AccessRights.None"/> and is replaced only by its own document's answer;
+    /// every read is awaited before the list is returned. A lookup that finds no systemuser denies every id as an answer;
+    /// a lookup or exchange that FAULTS denies every id as a fault. A read that throws leaves its slot faulted without
+    /// touching the others. Caller cancellation propagates. Each read carries the token on its own request
+    /// (issue #1576 (c)) and the slots are distinct array elements, so the concurrent reads share no mutable state.</para>
+    /// <para><b>App-only (no token) is SEQUENTIAL</b>: one <see cref="GetUserAccessAsync"/> per id, exactly as before #3730.
+    /// <see cref="EnsureAuthenticatedAsync"/> refreshes the unsynchronised <c>_currentToken</c> field; running it from
+    /// concurrent reads on one instance would race that field. No caller batches app-only today
+    /// (<c>AuthorizationService</c> denies without a caller token), so synchronising it would buy nothing.</para>
+    /// <para>Never <see langword="null"/>: this source has a batch read.</para>
+    /// </remarks>
+    public Task<IReadOnlyList<AccessSnapshot>?> GetUserAccessManyAsync(
+        string userId,
+        IReadOnlyList<string> resourceIds,
+        string? userAccessToken,
+        CancellationToken ct = default)
+        => GetUserAccessManyAsync(userId, resourceIds, userAccessToken, onAnswered: null, ct);
+
+    /// <summary>
+    /// <see cref="GetUserAccessManyAsync(string, IReadOnlyList{string}, string?, CancellationToken)"/> that reports each
+    /// document's answer as its read completes (GitHub #3699): the concurrent reads call <paramref name="onAnswered"/> right after
+    /// writing their own slot, so a caller that cancels at a time limit keeps every answer that had arrived. The same single
+    /// code path serves both overloads; with no callback nothing changes.
+    /// </summary>
+    public async Task<IReadOnlyList<AccessSnapshot>?> GetUserAccessManyAsync(
+        string userId,
+        IReadOnlyList<string> resourceIds,
+        string? userAccessToken,
+        Action<int, AccessSnapshot>? onAnswered,
+        CancellationToken ct)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(userId, nameof(userId));
+        ArgumentNullException.ThrowIfNull(resourceIds);
+        foreach (var resourceId in resourceIds)
+        {
+            ArgumentException.ThrowIfNullOrWhiteSpace(resourceId, nameof(resourceIds));
+        }
+
+        var results = new AccessSnapshot[resourceIds.Count];
+        if (results.Length == 0)
+        {
+            return results;
+        }
+
+        if (string.IsNullOrEmpty(userAccessToken))
+        {
+            for (var i = 0; i < results.Length; i++)
+            {
+                results[i] = await GetUserAccessAsync(userId, resourceIds[i], userAccessToken: null, ct).ConfigureAwait(false);
+                onAnswered?.Invoke(i, results[i]);
+            }
+
+            return results;
+        }
+
+        // Every slot starts as a fault (fail closed): only its own document's answer replaces it.
+        for (var i = 0; i < results.Length; i++)
+        {
+            results[i] = NoAccess(userId, resourceIds[i], faulted: true);
+        }
+
+        _logger.LogDebug(
+            "[UAC-DIAG] GetUserAccessManyAsync START: AzureAdOid={UserId}, Documents={Count}", userId, results.Length);
+
+        try
+        {
+            var dataverseToken = await GetDataverseTokenViaOBOAsync(userAccessToken, ct).ConfigureAwait(false);
+
+            var lookup = await LookupDataverseUserIdAsync(dataverseToken, userId, ct).ConfigureAwait(false);
+            if (string.IsNullOrEmpty(lookup.SystemUserId))
+            {
+                // Task 132 (C12), for every id: no such user is an answer (cacheable), a failed lookup is a fault.
+                _logger.LogWarning(
+                    "Could not find Dataverse user for Azure AD OID {AzureAdOid} (lookup faulted: {Faulted}). Returning None " +
+                    "access for {Count} document(s).",
+                    userId, lookup.Faulted, results.Length);
+                for (var i = 0; i < results.Length; i++)
+                {
+                    results[i] = NoAccess(userId, resourceIds[i], lookup.Faulted);
+                    onAnswered?.Invoke(i, results[i]);
+                }
+
+                return results;
+            }
+
+            var systemUserId = lookup.SystemUserId;
+            using var gate = new SemaphoreSlim(MaxConcurrentDocumentReads);
+            var reads = resourceIds.Select(async (resourceId, index) =>
+            {
+                await gate.WaitAsync(ct).ConfigureAwait(false);
+                try
+                {
+                    results[index] = await ReadDocumentSnapshotAsync(userId, systemUserId, resourceId, dataverseToken, ct)
+                        .ConfigureAwait(false);
+                    onAnswered?.Invoke(index, results[index]);
+                }
+                catch (OperationCanceledException) when (ct.IsCancellationRequested)
+                {
+                    throw;
+                }
+                catch (Exception ex)
+                {
+                    // The slot keeps its fault; the other documents are unaffected.
+                    _logger.LogError(
+                        exception: ex,
+                        message: "Failed to fetch access data for user {UserId} on resource {ResourceId}. Fail-closed: " +
+                                 "returning AccessRights.None",
+                        userId, resourceId);
+                }
+                finally
+                {
+                    gate.Release();
+                }
+            }).ToList();
+
+            await Task.WhenAll(reads).ConfigureAwait(false);
+            return results;
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(
+                exception: ex,
+                message: "Failed to fetch access data for user {UserId} on {Count} document(s). Fail-closed: returning " +
+                         "AccessRights.None for every one",
+                userId, results.Length);
+
+            for (var i = 0; i < results.Length; i++)
+            {
+                results[i] = NoAccess(userId, resourceIds[i], faulted: true);
+            }
+
+            return results;
+        }
+    }
+
+    /// <summary>
+    /// One document's snapshot for an already-resolved systemuser: <c>RetrievePrincipalAccess</c>, or the degraded read
+    /// probe when it gives no answer. The ONE per-document step of <see cref="GetUserAccessAsync"/> and
+    /// <see cref="GetUserAccessManyAsync"/>.
+    /// </summary>
+    private async Task<AccessSnapshot> ReadDocumentSnapshotAsync(
+        string userId, string dataverseUserId, string resourceId, string dataverseToken, CancellationToken ct)
+    {
+        var permissions = await QueryUserPermissionsAsync(dataverseUserId, resourceId, dataverseToken, ct);
+        var accessRights = DetermineAccessLevel(permissions.Records);
+
+        // Task 132 (C12): a degraded (probe-derived) or faulted permission read makes the snapshot uncacheable. The rights
+        // returned are unchanged. (#3730: the team and role sub-reads that could also fault it are gone.)
+        var snapshot = new AccessSnapshot
+        {
+            UserId = userId,
+            ResourceId = resourceId,
+            AccessRights = accessRights,
+            CachedAt = DateTimeOffset.UtcNow,
+            Faulted = permissions.Faulted
+        };
+
+        _logger.LogDebug(
+            "Access snapshot retrieved for user {UserId}: AccessRights={AccessRights}, Faulted={Faulted}",
+            userId, accessRights, permissions.Faulted);
+
+        return snapshot;
+    }
+
+    /// <summary>An <see cref="AccessRights.None"/> snapshot: an answer when <paramref name="faulted"/> is false, else a fault.</summary>
+    private static AccessSnapshot NoAccess(string userId, string resourceId, bool faulted) => new()
+    {
+        UserId = userId,
+        ResourceId = resourceId,
+        AccessRights = AccessRights.None,
+        CachedAt = DateTimeOffset.UtcNow,
+        Faulted = faulted
+    };
 
     /// <summary>The entity set targeted by the document-scoped <see cref="GetUserAccessAsync"/> path.</summary>
     /// <remarks>Public since unified-access-control-r2 task 132's share-change eviction: the BFF's snapshot decorator keys
@@ -496,7 +635,7 @@ public class DataverseAccessDataSource : IAccessDataSource
                 faulted = probe != ProbeOutcome.Refused;
             }
 
-            _logger.LogInformation(
+            _logger.LogDebug(
                 "[UAC-DIAG] RECORD-ACCESS: User={UserId}, EntitySet={EntitySet}, Record={RecordId}, Rights={Rights}, Faulted={Faulted}",
                 userId, entitySetName, recordId, rights.Value, faulted);
 
@@ -730,13 +869,13 @@ public class DataverseAccessDataSource : IAccessDataSource
         {
             if (principalRights.Value == AccessRights.None)
             {
-                _logger.LogInformation(
+                _logger.LogDebug(
                     "[UAC-DIAG] RetrievePrincipalAccess: no rights. User={UserId}, Resource={ResourceId}",
                     userId, resourceId);
                 return new PermissionRead(new List<PermissionRecord>(), Faulted: false);
             }
 
-            _logger.LogInformation(
+            _logger.LogDebug(
                 "[UAC-DIAG] RetrievePrincipalAccess SUCCESS: User={UserId}, Resource={ResourceId}, GrantedAccess={AccessRights}",
                 userId, resourceId, principalRights.Value);
 
@@ -755,12 +894,6 @@ public class DataverseAccessDataSource : IAccessDataSource
     /// (task 132 · C12): <see cref="Faulted"/> is true for a probe-derived (degraded) Read or a failed probe.
     /// </summary>
     private readonly record struct PermissionRead(List<PermissionRecord> Records, bool Faulted);
-
-    /// <summary>A sub-read's values, and whether the read could be completed (task 132 · C12).</summary>
-    private readonly record struct SubRead(IReadOnlyList<string> Values, bool Faulted)
-    {
-        public static SubRead Fault => new(Array.Empty<string>(), true);
-    }
 
     /// <summary>
     /// Calls Dataverse's <c>RetrievePrincipalAccess</c> function for one principal against one record.
@@ -804,13 +937,14 @@ public class DataverseAccessDataSource : IAccessDataSource
 
             if (!response.IsSuccessStatusCode)
             {
-                var responseBody = await response.Content.ReadAsStringAsync(ct);
-
                 _logger.LogWarning(
                     "[UAC-DIAG] RPA-FALLBACK: RetrievePrincipalAccess returned {StatusCode} for User={UserId}, " +
                     "Resource={ResourceId}. Falling back to the read probe, which caps rights at Read — " +
-                    "Write+ operations will deny for this request. ResponseBody={ResponseBody}",
-                    response.StatusCode, userId, resourceId, responseBody);
+                    "Write+ operations will deny for this request.",
+                    response.StatusCode, userId, resourceId);
+
+                // The Dataverse response body only at Debug (#3730): it is diagnostic detail, not an operational signal.
+                await LogResponseBodyAtDebugAsync("RPA-FALLBACK", response, ct);
 
                 return null;
             }
@@ -872,7 +1006,7 @@ public class DataverseAccessDataSource : IAccessDataSource
             // If the query succeeds, the user has at least Read access (Dataverse enforces this).
             // If it fails with 403/404, they don't have access.
 
-            _logger.LogInformation(
+            _logger.LogDebug(
                 "[UAC-DIAG] Checking document access via direct query: User={UserId}, Resource={ResourceId}",
                 userId, resourceId);
 
@@ -890,12 +1024,12 @@ public class DataverseAccessDataSource : IAccessDataSource
 
             if (outcome != ProbeOutcome.Readable)
             {
-                // Capture response body for diagnostics
-                var responseBody = await response.Content.ReadAsStringAsync(ct);
-
                 _logger.LogWarning(
-                    "[UAC-DIAG] Document query FAILED: StatusCode={StatusCode}, User={UserId}, Resource={ResourceId}, ResponseBody={ResponseBody}",
-                    response.StatusCode, userId, resourceId, responseBody);
+                    "[UAC-DIAG] Document query FAILED: StatusCode={StatusCode}, User={UserId}, Resource={ResourceId}",
+                    response.StatusCode, userId, resourceId);
+
+                // The response body only at Debug (#3730).
+                await LogResponseBodyAtDebugAsync("Document query FAILED", response, ct);
 
                 // 403 or 404 means no access
                 if (outcome == ProbeOutcome.Refused)
@@ -917,7 +1051,7 @@ public class DataverseAccessDataSource : IAccessDataSource
             }
 
             // Success: the principal can retrieve the document, so they hold at least Read.
-            _logger.LogInformation(
+            _logger.LogDebug(
                 "[UAC-DIAG] Document query SUCCESS (fallback probe): User={UserId}, Resource={ResourceId}, GrantedAccess=Read",
                 userId, resourceId);
 
@@ -959,98 +1093,18 @@ public class DataverseAccessDataSource : IAccessDataSource
     }
 
     /// <summary>
-    /// Queries user's team memberships.
+    /// Logs a non-success Dataverse response body at Debug only, and reads it only when Debug is on (#3730): a body is
+    /// diagnostic detail and must not reach the Information/Warning stream on the hot path.
     /// </summary>
-    /// <remarks>Task 132 (C12): a failed read still yields an empty list for this request, but is marked faulted so
-    /// the snapshot carrying it is never cached; a successful read of zero teams is an answer.</remarks>
-    private async Task<SubRead> QueryUserTeamMembershipsAsync(string userId, string dataverseToken, CancellationToken ct)
+    private async Task LogResponseBodyAtDebugAsync(string marker, HttpResponseMessage response, CancellationToken ct)
     {
-        try
+        if (!_logger.IsEnabled(Microsoft.Extensions.Logging.LogLevel.Debug))
         {
-            // OData query: GET /systemusers(userId)/teammembership_association?$select=name
-            var url = $"systemusers({userId})/teammembership_association?$select=name,teamid";
-
-            _logger.LogDebug("Querying team memberships: {Url}", url);
-
-            // Per-request token (issue #1576 (c)), the shape the RetrievePrincipalAccess call uses.
-            using var requestMessage = new HttpRequestMessage(HttpMethod.Get, url)
-            {
-                Headers = { Authorization = new AuthenticationHeaderValue("Bearer", dataverseToken) }
-            };
-
-            var response = await _httpClient.SendAsync(requestMessage, ct);
-
-            if (!response.IsSuccessStatusCode)
-            {
-                _logger.LogWarning("Failed to query team memberships: {StatusCode}", response.StatusCode);
-                return SubRead.Fault;
-            }
-
-            var result = await response.Content.ReadFromJsonAsync<ODataResponse<TeamDto>>(ct);
-
-            if (result?.Value == null)
-            {
-                return SubRead.Fault;
-            }
-
-            return new SubRead(result.Value.Select(t => t.TeamId ?? t.Name ?? "unknown").ToList(), Faulted: false);
+            return;
         }
-        catch (OperationCanceledException) when (ct.IsCancellationRequested)
-        {
-            throw;
-        }
-        catch (Exception ex)
-        {
-            _logger.LogError(exception: ex, message: "Error querying team memberships for {UserId}", userId);
-            return SubRead.Fault;
-        }
-    }
 
-    /// <summary>
-    /// Queries user's security roles.
-    /// </summary>
-    /// <remarks>Task 132 (C12): classified exactly as <see cref="QueryUserTeamMembershipsAsync"/>.</remarks>
-    private async Task<SubRead> QueryUserRolesAsync(string userId, string dataverseToken, CancellationToken ct)
-    {
-        try
-        {
-            // OData query: GET /systemusers(userId)/systemuserroles_association?$select=name
-            var url = $"systemusers({userId})/systemuserroles_association?$select=name,roleid";
-
-            _logger.LogDebug("Querying user roles: {Url}", url);
-
-            // Per-request token (issue #1576 (c)), the shape the RetrievePrincipalAccess call uses.
-            using var requestMessage = new HttpRequestMessage(HttpMethod.Get, url)
-            {
-                Headers = { Authorization = new AuthenticationHeaderValue("Bearer", dataverseToken) }
-            };
-
-            var response = await _httpClient.SendAsync(requestMessage, ct);
-
-            if (!response.IsSuccessStatusCode)
-            {
-                _logger.LogWarning("Failed to query user roles: {StatusCode}", response.StatusCode);
-                return SubRead.Fault;
-            }
-
-            var result = await response.Content.ReadFromJsonAsync<ODataResponse<RoleDto>>(ct);
-
-            if (result?.Value == null)
-            {
-                return SubRead.Fault;
-            }
-
-            return new SubRead(result.Value.Select(r => r.Name ?? "unknown").ToList(), Faulted: false);
-        }
-        catch (OperationCanceledException) when (ct.IsCancellationRequested)
-        {
-            throw;
-        }
-        catch (Exception ex)
-        {
-            _logger.LogError(exception: ex, message: "Error querying user roles for {UserId}", userId);
-            return SubRead.Fault;
-        }
+        var responseBody = await response.Content.ReadAsStringAsync(ct);
+        _logger.LogDebug("[UAC-DIAG] {Marker} response body: {ResponseBody}", marker, responseBody);
     }
 
     /// <summary>
@@ -1058,7 +1112,7 @@ public class DataverseAccessDataSource : IAccessDataSource
     /// Combines permissions using bitwise OR to allow cumulative rights.
     /// </summary>
     /// <param name="permissions">List of permission records from Dataverse</param>
-    /// <returns>Combined AccessRights from all sources (teams, roles, direct grants)</returns>
+    /// <returns>Combined AccessRights from all permission records</returns>
     private AccessRights DetermineAccessLevel(List<PermissionRecord> permissions)
     {
         if (!permissions.Any())
@@ -1083,31 +1137,8 @@ public class DataverseAccessDataSource : IAccessDataSource
     // DTOs for Dataverse responses
     private record PermissionRecord(string UserId, string ResourceId, AccessRights AccessRights);
 
-    private class ODataResponse<T>
-    {
-        public List<T>? Value { get; set; }
-    }
-
     private class PrincipalAccessResponse
     {
         public string? AccessRights { get; set; }
-    }
-
-    private class TeamDto
-    {
-        [System.Text.Json.Serialization.JsonPropertyName("teamid")]
-        public string? TeamId { get; set; }
-
-        [System.Text.Json.Serialization.JsonPropertyName("name")]
-        public string? Name { get; set; }
-    }
-
-    private class RoleDto
-    {
-        [System.Text.Json.Serialization.JsonPropertyName("roleid")]
-        public string? RoleId { get; set; }
-
-        [System.Text.Json.Serialization.JsonPropertyName("name")]
-        public string? Name { get; set; }
     }
 }

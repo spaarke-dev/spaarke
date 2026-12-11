@@ -21,10 +21,10 @@
 
       customer-configuration-owner-role.json  'Spaarke Customer Configuration Owners' / 'Customer Configuration Owner'
           R4b-3b (field-mapping #2399, owner shape A): customer configuration rows (the declared configuration tables) are
-          owned by this team. The BFF does not resolve it. Provisioning's H12b seeder creates new field-mapping rows owned
-          by this team (FR-39, #2429) and re-owns to it the existing field-mapping rows it matches. Other rows
-          (another seeder's, such as field-mapping's task 004, or a stamp whose H12b ran before that) keep the seeding
-          identity until a new run or an operator re-owns them to this team. Users keep reading the rows through their own roles
+          owned by this team. The BFF does not resolve it. Provisioning's H12b seeder creates new field-mapping rows (FR-39,
+          #2429) and the Semantic Search index picker rows (#3515) owned by this team, and re-owns to it the existing rows
+          it matches. Other rows (another seeder's, such as field-mapping's task 004, or a stamp whose H12b ran before that)
+          keep the seeding identity until a new run or an operator re-owns them to this team. Users keep reading the rows through their own roles
           (Spaarke Core User, Deep).
 
     Every customer top unit needs both set up BEFORE a BFF with the rule, or a seeder, writes its rows.

@@ -52,6 +52,26 @@ public sealed class H7bSecureRecordSetupHandlerTests
     }
 
     [Fact]
+    public async Task HappyPath_RecordsTheProductContentOwnerTeamAndRole_InTheGateEvidence()
+    {
+        // S31: the team and role H7b created or verified are in the gate evidence (ids only; no user is named).
+        var dv = FakeSecureRecordSetupDataverse.NewEnvironment(Set);
+        var repo = new FakeRepository(BuildRun(dv));
+
+        (await BuildHandler(repo, dv).HandleAsync(Envelope(), CancellationToken.None)).Should().BeOfType<HandlerResult.Success>();
+
+        var evidence = repo.LastWrittenRun!.GateStates[H7bSecureRecordSetupHandler.SetupGateId].Evidence!.Value;
+        var owners = evidence.GetProperty("productContentOwners");
+        owners.GetProperty("status").GetString().Should().Be("Configured");
+        owners.GetProperty("teamId").GetString().Should().Be(
+            dv.Team(dv.RootUnitId, FakeSecureRecordSetupDataverse.ProductContentTeamName, isDefault: false)!.Id.ToString());
+        owners.GetProperty("roleId").GetString().Should().Be(
+            dv.Role(dv.RootUnitId, FakeSecureRecordSetupDataverse.ProductContentRoleName)!.Id.ToString());
+        owners.GetProperty("privileges").EnumerateArray().Select(p => p.GetString())
+            .Should().BeEquivalentTo("prvReadsprk_ruleset at Basic", "prvReadsprk_StoredFile at Basic");
+    }
+
+    [Fact]
     public async Task S23_TheRuntimeRoleGoesToInterStepStateSystemUserId_NotToTheAppRegistrationUser()
     {
         var dv = FakeSecureRecordSetupDataverse.NewEnvironment(Set);
@@ -85,18 +105,11 @@ public sealed class H7bSecureRecordSetupHandlerTests
             .Concat(SecureRecordSetupProcedure.BffOnlyColumns)
             .Append(SecureRecordSetupProcedure.AccessRemovedOnColumn)
             .ToArray();
-        // Task 270 (S28): plus the optional message-access columns, which provisioning never creates: the direct recipient
-        // (the Direct-message feature stays off) and the three private-context references (field-mapping 056b).
-        recorded.Should().HaveCount(absentColumns.Length + SecureRecordSetupProcedure.OptionalMessageAccessColumns.Count);
+        // S28 records nothing: from SpaarkeMaster 1.3.7.0 all nine message-access columns ship and are required.
+        recorded.Should().HaveCount(absentColumns.Length);
         foreach (var column in absentColumns)
         {
             recorded.Should().ContainSingle(n => n.Contains(column) && n.Contains("absent"));
-        }
-        recorded.Should().ContainSingle(n => n.Contains("sprk_communication.sprk_directrecipient: not in this environment")
-                                             && n.Contains("the Direct-message feature stays off: leave DirectMessage:BusinessUnitName and DirectMessage:OwnerTeamName unset"));
-        foreach (var (_, column, _) in SecureRecordSetupProcedure.OptionalMessageAccessColumns.Where(o => o.Column != SecureRecordSetupProcedure.DirectRecipientColumnName))
-        {
-            recorded.Should().ContainSingle(n => n.Contains($"sprk_communication.{column}: not in this environment") && n.Contains("Set-PrivateContextSchema.ps1 not run"));
         }
     }
 
@@ -332,7 +345,7 @@ public sealed class H7bSecureRecordSetupHandlerTests
         result.Should().BeOfType<HandlerResult.Success>().Which.IdempotencyKey.Should().NotContain(v1Hash);
         dv.ProfileUsers[dv.LinkWriterProfileId].Should().BeEquivalentTo(new[] { dv.BffAppUser, dv.MiAppUser });
         dv.ProfileTeams[dv.LinkReaderProfileId].Should().BeEquivalentTo(
-            dv.Teams.Where(t => t.IsDefault && t.Id != dv.WriterDefaultTeamId).Select(t => t.Id));
+            dv.Teams.Where(t => t.IsDefault && t.Id != dv.WriterDefaultTeamId && !dv.IsExternalCollaboratorsTeam(t)).Select(t => t.Id));
         dv.Writes.Should().OnlyContain(w => w.StartsWith("AssociateProfile", StringComparison.Ordinal));
     }
 
@@ -491,11 +504,10 @@ public sealed class H7bSecureRecordSetupHandlerTests
     public async Task ARunCompletedUnderProcedureVersion10_DoesNotShortCircuit_AndChecksThePrivateContextLock()
     {
         // Field-mapping 056b: an environment H7b configured before S28 covered the private-context columns, where
-        // Set-PrivateContextSchema.ps1 has since run but the columns' lock is not whole. The re-run reaches S28 and refuses.
+        // the columns have since arrived but their lock is not whole. The re-run reaches S28 and refuses.
         var dv = FakeSecureRecordSetupDataverse.NewEnvironment(Set);
         (await BuildHandler(new FakeRepository(BuildRun(dv)), dv).HandleAsync(Envelope(), CancellationToken.None))
             .Should().BeOfType<HandlerResult.Success>();
-        dv.AddPrivateContextColumns();
         dv.SecuredColumns[FakeSecureRecordSetupDataverse.ColumnKey("sprk_communication", "sprk_privatecontextmatter")] = false;
         dv.Writes.Clear();
         var v10Hash = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(
@@ -578,7 +590,134 @@ public sealed class H7bSecureRecordSetupHandlerTests
         result.Should().BeOfType<HandlerResult.Success>();
         dv.Writes.Should().Contain($"AssociateUserRole {dv.BffAppUser} {dv.DecisionReaderRoleId}");
         dv.Writes.Should().Contain($"AssociateUserRole {dv.MiAppUser} {dv.DecisionReaderRoleId}");
-        H7bSecureRecordSetupHandler.ProcedureVersion.Should().Be("secure-setup-procedure=13");
+    }
+
+    [Fact]
+    public async Task ARunCompletedUnderProcedureVersion13_DoesNotShortCircuit_AndRequiresTheDirectRecipient()
+    {
+        // #3729: procedure 13 noted an absent sprk_directrecipient and passed. From 14 (SpaarkeMaster 1.3.6.0 creates and locks
+        // it) S28 requires it, so an H7b redelivered within a run that recorded H7b complete under 13 must not short-circuit:
+        // it reaches S28 again and refuses (a new run re-runs H7b anyway: CompletedPhases is per run).
+        var dv = FakeSecureRecordSetupDataverse.NewEnvironment(Set);
+        (await BuildHandler(new FakeRepository(BuildRun(dv)), dv).HandleAsync(Envelope(), CancellationToken.None))
+            .Should().BeOfType<HandlerResult.Success>();
+        dv.RemoveColumn("sprk_communication", "sprk_directrecipient");
+        dv.Writes.Clear();
+        var v13Hash = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(
+            "secure-setup-procedure=13\n" + Set.RoleName + "\n" + Set.BusinessUnitName + "\n" + Set.SetHash()))).ToLowerInvariant();
+        var run = BuildRun(dv);
+        run.CompletedPhases.Add(new CompletedPhase
+        {
+            Phase = "H7b",
+            IdempotencyKey = H7bSecureRecordSetupHandler.BuildIdempotencyKey(CustomerId, v13Hash),
+            StartedAt = DateTimeOffset.UtcNow,
+            CompletedAt = DateTimeOffset.UtcNow,
+            JobId = RunId,
+        });
+
+        var result = await BuildHandler(new FakeRepository(run), dv).HandleAsync(Envelope(), CancellationToken.None);
+
+        var failure = result.Should().BeOfType<HandlerResult.Failure>().Subject;
+        failure.Class.Should().Be(FailureClass.Resumable);
+        failure.RejectionCode.Should().Be(SecureRecordSetupRejectionCodes.MessageAccessLockIncomplete);
+        dv.Writes.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task ARunCompletedUnderProcedureVersion14_DoesNotShortCircuit_AndRequiresTheDocumentFilingMarker()
+    {
+        // word-add-in-r1 task 154: procedure 14 did not know the retry marker. From 15 (SpaarkeMaster 1.3.7.0 creates and locks
+        // it) S28 requires it, so an H7b redelivered within a run that recorded H7b complete under 14 must not short-circuit:
+        // it reaches S28 again and refuses when the marker is absent.
+        var dv = FakeSecureRecordSetupDataverse.NewEnvironment(Set);
+        (await BuildHandler(new FakeRepository(BuildRun(dv)), dv).HandleAsync(Envelope(), CancellationToken.None))
+            .Should().BeOfType<HandlerResult.Success>();
+        dv.RemoveColumn("sprk_communication", "sprk_documentfilingpending");
+        dv.Writes.Clear();
+        var v14Hash = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(
+            "secure-setup-procedure=14\n" + Set.RoleName + "\n" + Set.BusinessUnitName + "\n" + Set.SetHash()))).ToLowerInvariant();
+        var run = BuildRun(dv);
+        run.CompletedPhases.Add(new CompletedPhase
+        {
+            Phase = "H7b",
+            IdempotencyKey = H7bSecureRecordSetupHandler.BuildIdempotencyKey(CustomerId, v14Hash),
+            StartedAt = DateTimeOffset.UtcNow,
+            CompletedAt = DateTimeOffset.UtcNow,
+            JobId = RunId,
+        });
+
+        var result = await BuildHandler(new FakeRepository(run), dv).HandleAsync(Envelope(), CancellationToken.None);
+
+        var failure = result.Should().BeOfType<HandlerResult.Failure>().Subject;
+        failure.Class.Should().Be(FailureClass.Resumable);
+        failure.RejectionCode.Should().Be(SecureRecordSetupRejectionCodes.MessageAccessLockIncomplete);
+        dv.Writes.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task ARunCompletedUnderProcedureVersion15_DoesNotShortCircuit_AndRefusesTheExternalCollaboratorsTeamInAProfile()
+    {
+        // #3780: procedures 14 and 15 added the External Collaborators unit's default team to both reader profiles. From 16 (OQ-1 a)
+        // that team is in no profile, so an H7b redelivered within a run that recorded H7b complete under 15 must not
+        // short-circuit: it reaches S24 and refuses the team still on a reader profile (the operator removes it).
+        var dv = FakeSecureRecordSetupDataverse.NewEnvironment(Set);
+        (await BuildHandler(new FakeRepository(BuildRun(dv)), dv).HandleAsync(Envelope(), CancellationToken.None))
+            .Should().BeOfType<HandlerResult.Success>();
+        var externalTeam = dv.Teams.Single(dv.IsExternalCollaboratorsTeam).Id;
+        dv.ProfileTeams[dv.ReaderProfileId].Add(externalTeam);
+        dv.ProfileTeams[dv.LinkReaderProfileId].Add(externalTeam);
+        dv.Writes.Clear();
+        var v15Hash = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(
+            "secure-setup-procedure=15\n" + Set.RoleName + "\n" + Set.BusinessUnitName + "\n" + Set.SetHash()))).ToLowerInvariant();
+        var run = BuildRun(dv);
+        run.CompletedPhases.Add(new CompletedPhase
+        {
+            Phase = "H7b",
+            IdempotencyKey = H7bSecureRecordSetupHandler.BuildIdempotencyKey(CustomerId, v15Hash),
+            StartedAt = DateTimeOffset.UtcNow,
+            CompletedAt = DateTimeOffset.UtcNow,
+            JobId = RunId,
+        });
+
+        var result = await BuildHandler(new FakeRepository(run), dv).HandleAsync(Envelope(), CancellationToken.None);
+
+        var failure = result.Should().BeOfType<HandlerResult.Failure>().Subject;
+        failure.Class.Should().Be(FailureClass.QuarantineRequired);
+        failure.RejectionCode.Should().Be(SecureRecordSetupRejectionCodes.ExternalCollaboratorsTeamHoldsProfile);
+        dv.Writes.Should().BeEmpty();
+        H7bSecureRecordSetupHandler.ProcedureVersion.Should().Be("secure-setup-procedure=18");
+    }
+
+    [Fact]
+    public async Task ARunCompletedUnderProcedureVersion16_DoesNotShortCircuit_AndCreatesTheExternalCollaboratorsSetup()
+    {
+        // S30: procedure 16 only found the External Collaborators unit. An H7b redelivered within a run that recorded H7b
+        // complete under 16 must not short-circuit: it creates the unit, its default team and the role.
+        var dv = FakeSecureRecordSetupDataverse.NewEnvironment(Set);
+        (await BuildHandler(new FakeRepository(BuildRun(dv)), dv).HandleAsync(Envelope(), CancellationToken.None))
+            .Should().BeOfType<HandlerResult.Success>();
+        var unit = dv.Units.Single(u => u.Name == "External Collaborators").Id;
+        dv.Units.RemoveAll(u => u.Id == unit);
+        dv.Teams.RemoveAll(t => t.BusinessUnitId == unit);
+        dv.Roles.RemoveAll(r => r.BusinessUnitId == unit);
+        dv.Writes.Clear();
+        var v16Hash = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(
+            "secure-setup-procedure=16\n" + Set.RoleName + "\n" + Set.BusinessUnitName + "\n" + Set.SetHash()))).ToLowerInvariant();
+        var run = BuildRun(dv);
+        run.CompletedPhases.Add(new CompletedPhase
+        {
+            Phase = "H7b",
+            IdempotencyKey = H7bSecureRecordSetupHandler.BuildIdempotencyKey(CustomerId, v16Hash),
+            StartedAt = DateTimeOffset.UtcNow,
+            CompletedAt = DateTimeOffset.UtcNow,
+            JobId = RunId,
+        });
+
+        var result = await BuildHandler(new FakeRepository(run), dv).HandleAsync(Envelope(), CancellationToken.None);
+
+        result.Should().BeOfType<HandlerResult.Success>().Which.IdempotencyKey.Should().NotContain(v16Hash);
+        dv.Writes.Should().Contain("CreateBusinessUnit External Collaborators");
+        dv.Roles.Should().ContainSingle(r => r.Name == "Spaarke External Collaborator");
     }
 
     [Theory]
@@ -668,6 +807,86 @@ public sealed class H7bSecureRecordSetupHandlerTests
         var failure = result.Should().BeOfType<HandlerResult.Failure>().Subject;
         failure.RejectionCode.Should().Be(code);
         failure.Class.Should().Be(FailureClass.Resumable);
+    }
+
+    public static TheoryData<string, string> S31FaultsAfterACreate() => new()
+    {
+        // the team was created and its creator's removal faulted: the next run refuses the member (team_has_members)
+        { "RemoveTeamMembers", SecureRecordSetupRejectionCodes.ProductContentTeamHasMembers },
+        // the role create's response was lost (the role may exist with the privileges the create injected)
+        { "CreateRole", SecureRecordSetupRejectionCodes.ProductContentRolePrivilegesDiffer },
+    };
+
+    [Theory]
+    [MemberData(nameof(S31FaultsAfterACreate))]
+    public async Task S31_AFaultAfterThisRunCreatedTheTeamOrRole_SaysTheNextRunRefusesUntilAnAdministratorRepairsIt(string faulting, string nextRunCode)
+    {
+        // H2: "resuming re-runs H7b safely" is not true here — the resume refuses (condition 4) until an administrator acts.
+        var dv = FakeSecureRecordSetupDataverse.NewEnvironment(Set);
+        (await BuildHandler(new FakeRepository(BuildRun(dv)), dv).HandleAsync(Envelope(), CancellationToken.None))
+            .Should().BeOfType<HandlerResult.Success>();
+        var pcTeam = dv.Teams.Single(t => t.Name == FakeSecureRecordSetupDataverse.ProductContentTeamName).Id;
+        dv.Teams.RemoveAll(t => t.Id == pcTeam);
+        dv.TeamMembers.Remove(pcTeam);
+        dv.TeamRoles.Remove(pcTeam);
+        dv.Roles.RemoveAll(r => r.Name == FakeSecureRecordSetupDataverse.ProductContentRoleName);
+        dv.CreateOwnerTeamAddsMember = dv.BffAppUser;
+        dv.Fault = member => member == faulting
+            ? new SecureRecordSetupDataverseException(SecureRecordSetupFaultKind.Other, $"{member} returned 503 ServiceUnavailable.")
+            : null;
+
+        var result = await BuildHandler(new FakeRepository(BuildRun(dv)), dv).HandleAsync(Envelope(), CancellationToken.None);
+
+        var failure = result.Should().BeOfType<HandlerResult.Failure>().Subject;
+        failure.Class.Should().Be(FailureClass.Resumable);
+        failure.RejectionCode.Should().Be(SecureRecordSetupRejectionCodes.DataverseInvocationFailed);
+        failure.Diagnostic.Should().Contain($"{faulting} returned 503").And.Contain(nextRunCode).And.NotContain("re-runs H7b safely");
+        if (faulting == "RemoveTeamMembers")
+        {
+            failure.Diagnostic.Should().Contain("application user");
+        }
+        else
+        {
+            // The team's creator was removed and read back clean before the role create: no team advice.
+            failure.Diagnostic.Should().NotContain(SecureRecordSetupRejectionCodes.ProductContentTeamHasMembers);
+        }
+    }
+
+    [Fact]
+    public async Task S31_ANonDataverseExceptionAfterThisRunCreatedTheRole_CarriesTheSameAdvice()
+    {
+        // K2: any non-cancellation fault after S31 created something (not only a Dataverse fault) says the resume refuses.
+        var dv = FakeSecureRecordSetupDataverse.NewEnvironment(Set);
+        (await BuildHandler(new FakeRepository(BuildRun(dv)), dv).HandleAsync(Envelope(), CancellationToken.None))
+            .Should().BeOfType<HandlerResult.Success>();
+        var pcTeam = dv.Teams.Single(t => t.Name == FakeSecureRecordSetupDataverse.ProductContentTeamName).Id;
+        dv.Teams.RemoveAll(t => t.Id == pcTeam);
+        dv.TeamMembers.Remove(pcTeam);
+        dv.TeamRoles.Remove(pcTeam);
+        dv.Roles.RemoveAll(r => r.Name == FakeSecureRecordSetupDataverse.ProductContentRoleName);
+        dv.Fault = member => member == "CreateRole" ? new InvalidOperationException("the response could not be read") : null;
+
+        var result = await BuildHandler(new FakeRepository(BuildRun(dv)), dv).HandleAsync(Envelope(), CancellationToken.None);
+
+        var failure = result.Should().BeOfType<HandlerResult.Failure>().Subject;
+        failure.Class.Should().Be(FailureClass.Resumable);
+        failure.RejectionCode.Should().Be(SecureRecordSetupRejectionCodes.DataverseInvocationFailed);
+        failure.Diagnostic.Should().Contain("InvalidOperationException").And.Contain(SecureRecordSetupRejectionCodes.ProductContentRolePrivilegesDiffer)
+            .And.NotContain(SecureRecordSetupRejectionCodes.ProductContentTeamHasMembers).And.NotContain("re-runs H7b safely");
+    }
+
+    [Fact]
+    public async Task AFaultBeforeS31CreatesAnything_StillSaysResumingIsSafe()
+    {
+        var dv = FakeSecureRecordSetupDataverse.NewEnvironment(Set);
+        dv.Fault = member => member == nameof(ISecureRecordSetupDataverse.ProbeNoAccessEntryAsync)
+            ? new SecureRecordSetupDataverseException(SecureRecordSetupFaultKind.Other, "boom")
+            : null;
+
+        var result = await BuildHandler(new FakeRepository(BuildRun(dv)), dv).HandleAsync(Envelope(), CancellationToken.None);
+
+        result.Should().BeOfType<HandlerResult.Failure>().Which.Diagnostic.Should().Contain("resuming re-runs H7b safely")
+            .And.NotContain(SecureRecordSetupRejectionCodes.ProductContentTeamHasMembers);
     }
 
     [Fact]
@@ -767,6 +986,115 @@ public sealed class H7bSecureRecordSetupHandlerTests
 
         ab.Should().Be(ba);
         abc.Should().NotBe(ab, "extending the codified set re-applies on the next run (INCOMING-145 §2.3)");
+    }
+
+    // ------------------------------------------------------------ S30: resume after a partial write
+
+    private const string EcUnitName = "External Collaborators";
+    private const string EcRoleName = "Spaarke External Collaborator";
+
+    /// <summary>Faults the first <paramref name="member"/> write after the S30 write that starts with <paramref name="after"/>.</summary>
+    private static void FaultOnceAfter(FakeSecureRecordSetupDataverse dv, string after, string member)
+    {
+        var armed = false;
+        var fired = false;
+        dv.OnWrite = w => armed |= w.StartsWith(after, StringComparison.Ordinal);
+        dv.Fault = m =>
+        {
+            if (!armed || fired || m != member)
+            {
+                return null;
+            }
+            fired = true;
+            return new SecureRecordSetupDataverseException(SecureRecordSetupFaultKind.Other, "503 Service Unavailable");
+        };
+    }
+
+    [Fact]
+    public async Task S30_ARoleThisRunCreated_LeftPartWritten_IsFinishedOnResume_NotQuarantined()
+    {
+        var dv = FakeSecureRecordSetupDataverse.NewEnvironment(Set);
+        FaultOnceAfter(dv, $"CreateRoleWithIsInherited {EcRoleName}", "AddPrivileges");
+        var repo = new FakeRepository(BuildRun(dv));
+        var handler = BuildHandler(repo, dv);
+
+        var first = await handler.HandleAsync(Envelope(), CancellationToken.None);
+
+        first.Should().BeOfType<HandlerResult.Failure>().Which.Class.Should().Be(FailureClass.Resumable);
+        var unit = dv.Unit(EcUnitName)!;
+        var role = dv.Role(unit.Id, EcRoleName)!;
+        repo.LastWrittenRun!.InterStepState.ExternalCollaboratorsCreatedRoleId.Should().Be(role.Id.ToString("D"));
+        repo.LastWrittenRun.InterStepState.ExternalCollaboratorsCreatedUnitId.Should().Be(unit.Id.ToString("D"));
+        dv.RolePrivileges[role.Id].Should().NotContainKey(dv.Privilege("prvReadsprk_matter").Id,
+            "the run stopped before any declared privilege was added");
+
+        var second = await handler.HandleAsync(Envelope(), CancellationToken.None);
+
+        second.Should().BeOfType<HandlerResult.Success>();
+        var run = repo.LastWrittenRun!;
+        run.Status.Should().NotBe(RunStatus.Quarantined);
+        run.CompletedPhases.Should().ContainSingle(p => p.Phase == "H7b");
+        dv.Roles.Count(r => r.Name == EcRoleName && r.BusinessUnitId == unit.Id).Should().Be(1, "the resume finishes the role, never a second one");
+        dv.RolePrivileges[role.Id].Values.Should().NotContain(v => v.Name == "prvCreateSharePointData" || v.Name == "prvWriteSharePointData",
+            "everything outside the file comes off");
+        dv.RolePrivileges[role.Id][dv.Privilege("prvReadsprk_matter").Id].Depth.Should().Be("Basic");
+    }
+
+    [Fact]
+    public async Task S30_AUnitThisRunCreated_WhoseTeamStillHoldsARole_IsFinishedOnResume_NotQuarantined()
+    {
+        var dv = FakeSecureRecordSetupDataverse.NewEnvironment(Set);
+        FaultOnceAfter(dv, $"CreateBusinessUnit {EcUnitName}", "DisassociateTeamRole");
+        var repo = new FakeRepository(BuildRun(dv));
+        var handler = BuildHandler(repo, dv);
+
+        (await handler.HandleAsync(Envelope(), CancellationToken.None)).Should().BeOfType<HandlerResult.Failure>()
+            .Which.Class.Should().Be(FailureClass.Resumable);
+        var unit = dv.Unit(EcUnitName)!;
+        var team = dv.DefaultTeamOf(unit.Id);
+        dv.TeamRoles[team.Id].Should().NotBeEmpty("the new team still holds the role it arrived with");
+        repo.LastWrittenRun!.InterStepState.ExternalCollaboratorsCreatedUnitId.Should().Be(unit.Id.ToString("D"));
+
+        (await handler.HandleAsync(Envelope(), CancellationToken.None)).Should().BeOfType<HandlerResult.Success>();
+
+        dv.TeamRoles[team.Id].Should().BeEmpty();
+        dv.Role(unit.Id, EcRoleName).Should().NotBeNull();
+        repo.LastWrittenRun!.CompletedPhases.Should().ContainSingle(p => p.Phase == "H7b");
+    }
+
+    [Fact]
+    public async Task S30_ARoleThisRunDidNotCreate_WithExtraPrivileges_StillQuarantines()
+    {
+        var dv = FakeSecureRecordSetupDataverse.NewEnvironment(Set);
+        var (unitId, teamId, roleId) = dv.AddExternalCollaboratorsSetup();
+        var share = dv.Privilege("prvSharesprk_matter");
+        dv.RolePrivileges[roleId][share.Id] = (share.Name, "Basic");
+        var run = BuildRun(dv);
+        run.InterStepState.ExternalCollaboratorsCreatedRoleId = Guid.NewGuid().ToString("D");   // another role, not this one
+        run.InterStepState.ExternalCollaboratorsCreatedUnitId = Guid.NewGuid().ToString("D");
+        var repo = new FakeRepository(run);
+
+        var result = await BuildHandler(repo, dv).HandleAsync(Envelope(), CancellationToken.None);
+
+        var failure = result.Should().BeOfType<HandlerResult.Failure>().Subject;
+        failure.Class.Should().Be(FailureClass.QuarantineRequired);
+        failure.RejectionCode.Should().Be(SecureRecordSetupRejectionCodes.ExternalCollaboratorRolePrivilegesDiffer);
+        dv.RolePrivileges[roleId].Should().ContainKey(share.Id, "a role this run did not create is never repaired");
+        dv.Writes.Should().NotContain(w => w.Contains(teamId.ToString(), StringComparison.Ordinal) || w.Contains(unitId.ToString(), StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task S30_AUnitThisRunDidNotCreate_WhoseTeamHoldsARole_StillQuarantines()
+    {
+        var dv = FakeSecureRecordSetupDataverse.NewEnvironment(Set);
+        var (_, teamId, _) = dv.AddExternalCollaboratorsSetup();
+        dv.TeamRoles[teamId].Add(dv.CoreUserRoleId);
+
+        var result = await BuildHandler(new FakeRepository(BuildRun(dv)), dv).HandleAsync(Envelope(), CancellationToken.None);
+
+        result.Should().BeOfType<HandlerResult.Failure>().Which.RejectionCode
+            .Should().Be(SecureRecordSetupRejectionCodes.ExternalCollaboratorsTeamHoldsRole);
+        dv.TeamRoles[teamId].Should().Contain(dv.CoreUserRoleId);
     }
 
     // ------------------------------------------------------------ helpers

@@ -48,6 +48,14 @@ const normal = () =>
   ]);
 
 const row = (n: number) => screen.getByTestId(`line-row-${lineId(n)}`);
+// A button of a dialog is pressed by its text: a role query computes the role and name of every button it matches, which is slow (#1906). What the press does is asserted after it.
+const press = (scope: HTMLElement, name: string) => {
+  const text = within(scope).getByText(name);
+  // The text must sit in a button: a click that lands elsewhere would let a "was not called" check pass on nothing.
+  const button = text.closest('button');
+  if (!button) throw new Error(`No button holds the text "${text.textContent}"`);
+  fireEvent.click(button);
+};
 
 describe('InvoiceReviewPage: launch line (EB-D-194)', () => {
   it('preselects a known launch line through the click path and scrolls it into view; an unknown one keeps the default', async () => {
@@ -262,7 +270,7 @@ describe('InvoiceReviewPage: layout and states', () => {
     expect(screen.queryByTestId(`unmatched-${lineId(1)}`)).not.toBeInTheDocument();
     expect(screen.queryByTestId(`aiobs-${lineId(1)}`)).not.toBeInTheDocument();
     // The value keeps saying so in its own name.
-    expect(screen.getByRole('button', { name: /Hours, line 1, check this value/ })).toBeInTheDocument();
+    expect(within(row(1)).getByRole('button', { name: /Hours, line 1, check this value/ })).toBeInTheDocument();
   });
 
   it('DEF-074: a line with no mark has no indicator', async () => {
@@ -310,7 +318,7 @@ describe('InvoiceReviewPage: decisions (task 100)', () => {
     fireEvent.click(screen.getByTestId('start-first'));
     await screen.findByTestId(`pane-line-${lineId(2)}`);
     // Suggestion first and preselected; nothing is sent until Confirm.
-    expect(screen.getByRole('radio', { name: /Suggested: reduce to 1,012.50/ })).toBeChecked();
+    expect(within(screen.getByTestId(`pane-line-${lineId(2)}`)).getByRole('radio', { name: /Suggested: reduce to 1,012.50/ })).toBeChecked();
     expect(api.decideLine).not.toHaveBeenCalled();
     fireEvent.change(screen.getByLabelText(`Reason for line 2`), { target: { value: 'Above the approved rate' } });
     fireEvent.click(screen.getByTestId('decision-confirm'));
@@ -335,7 +343,7 @@ describe('InvoiceReviewPage: decisions (task 100)', () => {
     await screen.findByTestId('review-title');
     fireEvent.click(row(2));
     await screen.findByTestId(`pane-line-${lineId(2)}`);
-    fireEvent.click(screen.getByRole('radio', { name: 'Reduce…' }));
+    fireEvent.click(screen.getByLabelText('Reduce…'));
     fireEvent.change(screen.getByLabelText('Approved amount for line 2'), { target: { value: '900' } });
     fireEvent.click(screen.getByTestId('decision-confirm'));
 
@@ -389,13 +397,13 @@ describe('InvoiceReviewPage: decisions (task 100)', () => {
     const api = mockApi(normal());
     renderPage(api);
     await screen.findByTestId('review-title');
-    fireEvent.click(within(row(2)).getByRole('checkbox'));
-    fireEvent.click(within(row(4)).getByRole('checkbox'));
+    fireEvent.click(within(row(2)).getByLabelText('Select line 2'));
+    fireEvent.click(within(row(4)).getByLabelText('Select line 4'));
     expect(screen.queryByTestId(`pane-line-${lineId(2)}`)).not.toBeInTheDocument();
     fireEvent.click(screen.getByTestId('bulk-disallow'));
     const dialog = await screen.findByRole('dialog');
     fireEvent.change(within(dialog).getByLabelText('Reason'), { target: { value: 'Duplicate entries' } });
-    fireEvent.click(within(dialog).getByRole('button', { name: 'Disallow 2 lines' }));
+    press(dialog, 'Disallow 2 lines');
     await waitFor(() => expect(api.decideLines).toHaveBeenCalledTimes(1));
     expect(api.decideLines).toHaveBeenCalledWith(INVOICE_ID, {
       decisionId: expect.any(String),
@@ -412,11 +420,11 @@ describe('InvoiceReviewPage: decisions (task 100)', () => {
     const api = mockApi(normal());
     renderPage(api);
     await screen.findByTestId('review-title');
-    fireEvent.click(screen.getByRole('tab', { name: 'By rule' }));
-    fireEvent.click(await screen.findByRole('button', { name: 'Apply suggestion to 2 lines…' }));
+    fireEvent.click(screen.getByTestId('tab-by-rule'));
+    fireEvent.click(await within(await screen.findByLabelText('Findings by rule')).findByRole('button', { name: 'Apply suggestion to 2 lines…' }));
     const dialog = await screen.findByRole('dialog');
     fireEvent.change(within(dialog).getByLabelText('Reason'), { target: { value: 'Approved rate' } });
-    fireEvent.click(within(dialog).getByRole('button', { name: 'Reduce 2 lines' }));
+    press(dialog, 'Reduce 2 lines');
     await waitFor(() => expect(api.decideLines).toHaveBeenCalledTimes(1));
     expect(api.decideLines.mock.calls[0][1]).toMatchObject({
       action: 'reduce',
@@ -435,11 +443,11 @@ describe('InvoiceReviewPage: decisions (task 100)', () => {
       .mockResolvedValueOnce(ok({ decisionId: 'x', lines: [], totals: null }));
     renderPage(api);
     await screen.findByTestId('review-title');
-    fireEvent.click(within(row(2)).getByRole('checkbox'));
+    fireEvent.click(within(row(2)).getByLabelText('Select line 2'));
     fireEvent.click(screen.getByTestId('bulk-accept'));
     const dialog = await screen.findByRole('dialog');
     expect(screen.getByText('Accept 1 selected line')).toBeInTheDocument();
-    fireEvent.click(within(dialog).getByRole('button', { name: 'Accept 1 line' }));
+    press(dialog, 'Accept 1 line');
     // The change was saved: the form closes and the page offers Repeat (text query: it also sees content Fluent hides from roles).
     await waitFor(() => expect(screen.queryByText('Accept 1 selected line')).not.toBeInTheDocument());
     fireEvent.click(await screen.findByTestId('notice-repeat'));
@@ -464,10 +472,10 @@ describe('InvoiceReviewPage: decisions (task 100)', () => {
     api.decideLines.mockResolvedValue(failed(problem(400, 'ebilling.line.reason_required', { detail: 'A reason is required to disallow.' })));
     renderPage(api);
     await screen.findByTestId('review-title');
-    fireEvent.click(within(row(2)).getByRole('checkbox'));
+    fireEvent.click(within(row(2)).getByLabelText('Select line 2'));
     fireEvent.click(screen.getByTestId('bulk-disallow'));
     const dialog = await screen.findByRole('dialog');
-    fireEvent.click(within(dialog).getByRole('button', { name: 'Disallow 1 line' }));
+    press(dialog, 'Disallow 1 line');
     expect(await within(dialog).findByTestId('bulk-error')).toHaveTextContent('A reason is required to disallow.');
   });
 });
@@ -487,17 +495,17 @@ describe('InvoiceReviewPage: the invoice needs its firm first (095d-0, EB-D-185 
 
     fireEvent.click(row(2));
     const pane = await screen.findByTestId(`pane-line-${lineId(2)}`);
-    fireEvent.click(within(pane).getByRole('radio', { name: 'Disallow' }));
+    fireEvent.click(within(pane).getByLabelText('Disallow'));
     expect(within(pane).getByTestId('decision-confirm')).toBeDisabled();
     expect(within(pane).getByTestId('decision-firm-first')).toHaveTextContent(FIRM_SENTENCE);
     expect(within(pane).getByTestId('correct-Hours')).toBeDisabled();
 
-    fireEvent.click(within(row(2)).getByRole('checkbox'));
+    fireEvent.click(within(row(2)).getByLabelText('Select line 2'));
     expect(screen.getByTestId('bulk-accept')).toHaveAttribute('aria-disabled', 'true');
     expect(screen.getByTestId('bulk-disallow')).toHaveAttribute('aria-disabled', 'true');
 
-    fireEvent.click(screen.getByRole('tab', { name: 'By rule' }));
-    expect(await screen.findByRole('button', { name: 'Apply suggestion to 2 lines…' })).toBeDisabled();
+    fireEvent.click(screen.getByTestId('tab-by-rule'));
+    expect(await within(await screen.findByLabelText('Findings by rule')).findByRole('button', { name: 'Apply suggestion to 2 lines…' })).toBeDisabled();
     expect(api.decideLine).not.toHaveBeenCalled();
     expect(api.decideLines).not.toHaveBeenCalled();
     expect(api.acceptClean).not.toHaveBeenCalled();
@@ -512,11 +520,11 @@ describe('InvoiceReviewPage: the invoice needs its firm first (095d-0, EB-D-185 
     expect(screen.getByTestId('correct-header')).not.toHaveAttribute('aria-disabled', 'true');
     fireEvent.click(row(2));
     const pane = await screen.findByTestId(`pane-line-${lineId(2)}`);
-    fireEvent.click(within(pane).getByRole('radio', { name: 'Disallow' }));
+    fireEvent.click(within(pane).getByLabelText('Disallow'));
     expect(within(pane).getByTestId('decision-confirm')).toBeEnabled();
     expect(within(pane).queryByTestId('decision-firm-first')).not.toBeInTheDocument();
     expect(within(pane).getByTestId('correct-Hours')).toBeEnabled();
-    fireEvent.click(within(row(2)).getByRole('checkbox'));
+    fireEvent.click(within(row(2)).getByLabelText('Select line 2'));
     expect(screen.getByTestId('bulk-accept')).not.toHaveAttribute('aria-disabled', 'true');
     expect(screen.getByTestId('bulk-disallow')).not.toHaveAttribute('aria-disabled', 'true');
   });
@@ -526,11 +534,11 @@ describe('InvoiceReviewPage: the invoice needs its firm first (095d-0, EB-D-185 
     api.decideLines.mockResolvedValue(failed(problem(409, 'ebilling.line_decision.firm_missing', { detail: SERVER_SENTENCE })));
     renderPage(api);
     await screen.findByTestId('review-title');
-    fireEvent.click(within(row(2)).getByRole('checkbox'));
+    fireEvent.click(within(row(2)).getByLabelText('Select line 2'));
     fireEvent.click(screen.getByTestId('bulk-disallow'));
     const dialog = await screen.findByRole('dialog');
     fireEvent.change(within(dialog).getByLabelText('Reason'), { target: { value: 'Rate above the agreed cap' } });
-    fireEvent.click(within(dialog).getByRole('button', { name: 'Disallow 1 line' }));
+    press(dialog, 'Disallow 1 line');
 
     expect(await within(dialog).findByTestId('bulk-error')).toHaveTextContent(SERVER_SENTENCE);
     expect(dialog).toBeInTheDocument();
@@ -546,7 +554,7 @@ describe('InvoiceReviewPage: the invoice needs its firm first (095d-0, EB-D-185 
     await screen.findByTestId('review-title');
     fireEvent.click(row(2));
     const pane = await screen.findByTestId(`pane-line-${lineId(2)}`);
-    fireEvent.click(within(pane).getByRole('radio', { name: 'Disallow' }));
+    fireEvent.click(within(pane).getByLabelText('Disallow'));
     fireEvent.change(within(pane).getByLabelText('Reason for line 2'), { target: { value: 'Duplicate of line 1' } });
     fireEvent.click(within(pane).getByTestId('decision-confirm'));
 
@@ -561,10 +569,10 @@ describe('InvoiceReviewPage: the invoice needs its firm first (095d-0, EB-D-185 
     api.decideLines.mockResolvedValue(failed(problem(409, 'ebilling.line.changed', { detail: 'A line changed. Reload and decide again.' })));
     renderPage(api);
     await screen.findByTestId('review-title');
-    fireEvent.click(within(row(2)).getByRole('checkbox'));
+    fireEvent.click(within(row(2)).getByLabelText('Select line 2'));
     fireEvent.click(screen.getByTestId('bulk-disallow'));
     const dialog = await screen.findByRole('dialog');
-    fireEvent.click(within(dialog).getByRole('button', { name: 'Disallow 1 line' }));
+    press(dialog, 'Disallow 1 line');
     expect(await screen.findByTestId('notice-reload')).toBeInTheDocument();
   });
 });
@@ -640,7 +648,7 @@ describe('InvoiceReviewPage: failures and recovery (task 110 fix round 2)', () =
     await screen.findByTestId('review-title');
     fireEvent.click(row(1));
     await screen.findByTestId(`pane-line-${lineId(1)}`);
-    fireEvent.click(screen.getByRole('radio', { name: /Accept at/ }));
+    fireEvent.click(screen.getByLabelText(/Accept at/));
     expect(screen.queryByLabelText('Reason for line 1')).not.toBeInTheDocument();
     fireEvent.click(screen.getByTestId('decision-confirm'));
     await waitFor(() => expect(api.decideLine).toHaveBeenCalledTimes(1));
@@ -651,11 +659,11 @@ describe('InvoiceReviewPage: failures and recovery (task 110 fix round 2)', () =
     const api = mockApi(normal());
     renderPage(api);
     await screen.findByTestId('review-title');
-    fireEvent.click(within(row(1)).getByRole('checkbox'));
+    fireEvent.click(within(row(1)).getByLabelText('Select line 1'));
     fireEvent.click(screen.getByTestId('bulk-accept'));
     const dialog = await screen.findByRole('dialog');
     expect(within(dialog).queryByLabelText('Reason')).not.toBeInTheDocument();
-    fireEvent.click(within(dialog).getByRole('button', { name: 'Accept 1 line' }));
+    press(dialog, 'Accept 1 line');
     await waitFor(() => expect(api.decideLines).toHaveBeenCalledTimes(1));
     expect(api.decideLines.mock.calls[0][1]).toMatchObject({ action: 'accept', reason: null });
   });
@@ -665,10 +673,10 @@ describe('InvoiceReviewPage: failures and recovery (task 110 fix round 2)', () =
     api.decideLines.mockResolvedValue(failed(problem(409, 'ebilling.line.changed', { detail: 'A line changed. Reload and decide again.' })));
     renderPage(api);
     await screen.findByTestId('review-title');
-    fireEvent.click(within(row(2)).getByRole('checkbox'));
+    fireEvent.click(within(row(2)).getByLabelText('Select line 2'));
     fireEvent.click(screen.getByTestId('bulk-disallow'));
     const dialog = await screen.findByRole('dialog');
-    fireEvent.click(within(dialog).getByRole('button', { name: 'Disallow 1 line' }));
+    press(dialog, 'Disallow 1 line');
     await waitFor(() => expect(screen.queryByText('Disallow 1 selected line')).not.toBeInTheDocument());
     expect(screen.getByTestId('notice')).toHaveTextContent('A line changed. Reload and decide again.');
     expect(screen.queryByTestId('bulk-error')).not.toBeInTheDocument();
@@ -685,7 +693,7 @@ describe('InvoiceReviewPage: failures and recovery (task 110 fix round 2)', () =
     fireEvent.click(within(await screen.findByTestId(`pane-line-${lineId(2)}`)).getByTestId('correct-Hours'));
     const dialog = await screen.findByRole('dialog');
     fireEvent.change(within(dialog).getByLabelText('Correct value'), { target: { value: '2' } });
-    fireEvent.click(within(dialog).getByRole('button', { name: 'Save correction' }));
+    press(dialog, 'Save correction');
     // Wait for the dialog itself to go (the error box is absent from the start, so waiting on it proved nothing).
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
     expect(screen.queryByTestId('correct-error')).not.toBeInTheDocument();
@@ -735,7 +743,7 @@ describe('InvoiceReviewPage: failures and recovery (task 110 fix round 2)', () =
     api.getReview.mockResolvedValue(failed(problem(503, null)));
     fireEvent.click(row(1));
     await screen.findByTestId(`pane-line-${lineId(1)}`);
-    fireEvent.click(screen.getByRole('radio', { name: /Accept at/ }));
+    fireEvent.click(screen.getByLabelText(/Accept at/));
     fireEvent.click(screen.getByTestId('decision-confirm'));
     await waitFor(() => expect(screen.getByTestId('notice')).toHaveTextContent('could not refresh'));
     expect(screen.getByTestId('notice')).toHaveAttribute('data-intent', 'warning');
@@ -762,7 +770,7 @@ describe('InvoiceReviewPage: failures and recovery (task 110 fix round 2)', () =
       await screen.findByTestId('review-title');
       fireEvent.click(row(2));
       await screen.findByTestId(`pane-line-${lineId(2)}`);
-      fireEvent.click(screen.getByRole('radio', { name: /Accept at/ }));
+      fireEvent.click(screen.getByLabelText(/Accept at/));
       fireEvent.click(screen.getByTestId('decision-confirm'));
       await waitFor(() => expect(api.getReview).toHaveBeenCalledTimes(2));
 
@@ -817,7 +825,7 @@ describe('InvoiceReviewPage: corrections (task 101) and the PDF', () => {
     const api = mockApi(lowHours());
     renderPage(api);
     await screen.findByTestId('review-title');
-    fireEvent.click(screen.getByRole('button', { name: /Hours, line 7, check this value/ }));
+    fireEvent.click(screen.getByLabelText(/Hours, line 7, check this value/));
     await screen.findByTestId(`pane-line-${lineId(7)}`);
     const viewer = screen.getByTestId('pdf-viewer');
     const h = JSON.parse(viewer.getAttribute('data-highlight')!);
@@ -842,7 +850,7 @@ describe('InvoiceReviewPage: corrections (task 101) and the PDF', () => {
     expect(dialog).toHaveTextContent('As read: 25');
     expect(screen.getByText('Correct hours · line 7')).toBeInTheDocument();
     fireEvent.change(within(dialog).getByLabelText('Correct value'), { target: { value: '2.5' } });
-    fireEvent.click(within(dialog).getByRole('button', { name: 'Save correction' }));
+    press(dialog, 'Save correction');
 
     await waitFor(() => expect(api.correctLine).toHaveBeenCalledWith(INVOICE_ID, lineId(7), { field: 'Hours', value: '2.5', confirm: false }));
     expect(api.decideLine).not.toHaveBeenCalled();
@@ -868,7 +876,7 @@ describe('InvoiceReviewPage: corrections (task 101) and the PDF', () => {
     fireEvent.click(within(pane).getByTestId('confirm-Hours'));
     const dialog = await screen.findByRole('dialog');
     expect(api.correctLine).not.toHaveBeenCalled();
-    fireEvent.click(within(dialog).getByRole('button', { name: 'Confirm as read' }));
+    press(dialog, 'Confirm as read');
     await waitFor(() => expect(api.correctLine).toHaveBeenCalledWith(INVOICE_ID, lineId(7), { field: 'Hours', value: null, confirm: true }));
     expect(Object.keys(api.correctLine.mock.calls[0][2])).not.toContain('note');
   });
@@ -882,7 +890,7 @@ describe('InvoiceReviewPage: corrections (task 101) and the PDF', () => {
     fireEvent.click(within(await screen.findByTestId(`pane-line-${lineId(7)}`)).getByTestId('correct-Hours'));
     const dialog = await screen.findByRole('dialog');
     fireEvent.change(within(dialog).getByLabelText('Correct value'), { target: { value: 'x' } });
-    fireEvent.click(within(dialog).getByRole('button', { name: 'Save correction' }));
+    press(dialog, 'Save correction');
     expect(await within(dialog).findByTestId('correct-error')).toHaveTextContent('Hours must be a number.');
   });
 
@@ -893,7 +901,7 @@ describe('InvoiceReviewPage: corrections (task 101) and the PDF', () => {
     fireEvent.click(screen.getByTestId('correct-header'));
     const dialog = await screen.findByRole('dialog');
     fireEvent.change(within(dialog).getByLabelText('Correct value'), { target: { value: 'INV-2025-78233' } });
-    fireEvent.click(within(dialog).getByRole('button', { name: 'Save correction' }));
+    press(dialog, 'Save correction');
     await waitFor(() =>
       expect(api.correctHeader).toHaveBeenCalledWith(INVOICE_ID, { field: 'FirmInvoiceNumber', value: 'INV-2025-78233', confirm: false })
     );
@@ -949,8 +957,16 @@ describe('InvoiceReviewPage: Add line (task 164b)', () => {
     return dialog;
   }
 
+  // The title says Add line too, so the button is searched in the footer (the element after the dialog's data-layout body), not by text.
+  const addLineButton = (dialog: HTMLElement) => within(dialog.querySelector('[data-layout]')!.nextElementSibling as HTMLElement).getByRole('button', { name: 'Add line', hidden: true });
   // hidden: true - the dialog surface can carry aria-hidden once it has been used in jsdom; the element is still the one on screen.
-  const submit = (dialog: HTMLElement) => fireEvent.click(within(dialog).getByRole('button', { name: 'Add line', hidden: true }));
+  const submit = (dialog: HTMLElement) => {
+    const text = within(dialog.querySelector('[data-layout]')!.nextElementSibling as HTMLElement).getByText('Add line');
+    // The text must sit in a button: a click that lands elsewhere would let a "was not called" check pass on nothing.
+    const button = text.closest('button');
+    if (!button) throw new Error(`No button holds the text "${text.textContent}"`);
+    fireEvent.click(button);
+  };
   // Queried by DOM, not by role: a role query skips an aria-hidden surface and would pass for the wrong reason.
   const noDialog = () => expect(document.querySelector('[role="dialog"]')).toBeNull();
 
@@ -1019,7 +1035,7 @@ describe('InvoiceReviewPage: Add line (task 164b)', () => {
     fireEvent.click(await screen.findByTestId('add-line'));
     const dialog = await screen.findByRole('dialog');
     fireEvent.change(within(dialog).getByLabelText('Timekeeper'), { target: { value: 'left over from the Fee tab' } });
-    fireEvent.click(within(dialog).getByRole('radio', { name: 'Expense' }));
+    fireEvent.click(within(dialog).getByLabelText('Expense'));
     fireEvent.change(within(dialog).getByLabelText('Date'), { target: { value: '2025-03-20' } });
     fireEvent.change(within(dialog).getByLabelText('Amount'), { target: { value: '42.10' } });
     fireEvent.change(within(dialog).getByLabelText('Expense code'), { target: { value: 'E101' } });
@@ -1263,7 +1279,7 @@ describe('InvoiceReviewPage: Add line (task 164b)', () => {
     renderPage(api);
     await screen.findByTestId('review-title');
     const dialog = await openAndFillFee();
-    const button = () => within(dialog).getByRole('button', { name: 'Add line', hidden: true });
+    const button = () => addLineButton(dialog);
     expect(button()).toBeEnabled();
     submit(dialog);
     await waitFor(() => expect(button()).toBeDisabled());
@@ -1399,10 +1415,10 @@ describe('source guards', () => {
     }
   });
 
-  it('registers the Navigator side pane on mount (through the e-billing shared bootstrap, issue 2965)', () => {
+  it('registers the Navigator side pane on mount (through the shared bootstrap in ui-components, issues 2965 and 3052)', () => {
     const main = fs.readFileSync(path.join(srcDir, 'main.tsx'), 'utf8');
     expect(main).toMatch(/useCodePageBootstrap\(\{[^}]*registerNavigator: true/);
-    const shared = fs.readFileSync(path.resolve(srcDir, '../../_ebilling-shared/codePageBootstrap.ts'), 'utf8');
+    const shared = fs.readFileSync(path.resolve(srcDir, '../../../client/shared/Spaarke.UI.Components/src/utils/codePageBootstrap.ts'), 'utf8');
     expect(shared).toMatch(/React\.useEffect\(\(\) => \{\s*if \(registerNavigator\) ensureNavigatorSidePane\(\);\s*\}, \[registerNavigator\]\);/);
   });
 

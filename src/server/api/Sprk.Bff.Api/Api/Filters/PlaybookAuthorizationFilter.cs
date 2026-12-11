@@ -5,6 +5,8 @@ using Sprk.Bff.Api.Infrastructure.Auth;
 using Sprk.Bff.Api.Models.Ai;
 using Sprk.Bff.Api.Services.Ai;
 using Sprk.Bff.Api.Services.Ai.Nodes;
+using Sprk.Bff.Api.Services.Ai.DurableWorkflows;
+using Sprk.Bff.Api.Services.Ai.PublicContracts;
 using Sprk.Bff.Api.Infrastructure.Authentication;
 using Sprk.Bff.Api.Infrastructure.Dataverse;
 using Sprk.Bff.Api.Infrastructure.Errors;
@@ -162,6 +164,13 @@ public enum PlaybookRunAuthorizationOutcome
 
     /// <summary>The caller may run this playbook over these documents and parameters.</summary>
     Allowed = 6,
+
+    /// <summary>
+    /// Task 061 (FR-24a, #3659): the parameters do not match the playbook's declared arguments (missing, undeclared for this playbook,
+    /// wrong type, too long). REST: 400 <see cref="RunArgumentReasonCodes.Invalid"/>. Decided after the playbook-use check (its 404 stays
+    /// uniform) and before any record is read; nothing runs.
+    /// </summary>
+    ArgumentsInvalid = 7,
 }
 
 /// <summary>
@@ -176,13 +185,15 @@ public sealed record PlaybookRunAuthorization
         string? reasonCode,
         Guid? runUserId = null,
         string? rejectedParameterKey = null,
-        string? rejectedParameterReason = null)
+        string? rejectedParameterReason = null,
+        RunArgumentValidation? arguments = null)
     {
         Outcome = outcome;
         ReasonCode = reasonCode;
         RunUserId = runUserId;
         RejectedParameterKey = rejectedParameterKey;
         RejectedParameterReason = rejectedParameterReason;
+        ArgumentCheck = arguments;
     }
 
     /// <summary>No request context or no signed-in caller (ADR-028 A10): <see cref="DataverseUserClientErrorCodes.UserContextRequired"/>.</summary>
@@ -224,10 +235,24 @@ public sealed record PlaybookRunAuthorization
     /// <summary>On <see cref="PlaybookRunAuthorizationOutcome.ParameterRejected"/>, the policy's reason for refusing the key.</summary>
     public string? RejectedParameterReason { get; }
 
+    /// <summary>
+    /// Task 061: the start-time argument check. On <see cref="PlaybookRunAuthorizationOutcome.ArgumentsInvalid"/>, the refused argument's
+    /// name, the problem and the expected type (never a value); when allowed, the validated arguments (typed when the playbook declares
+    /// them), for the run record. <c>null</c> on every other refusal.
+    /// </summary>
+    public RunArgumentValidation? ArgumentCheck { get; }
+
     public bool IsAllowed => Outcome == PlaybookRunAuthorizationOutcome.Allowed;
 
-    internal static PlaybookRunAuthorization Allowed(Guid runUserId) =>
-        new(PlaybookRunAuthorizationOutcome.Allowed, null, runUserId);
+    internal static PlaybookRunAuthorization Allowed(Guid runUserId, RunArgumentValidation? arguments = null) =>
+        new(PlaybookRunAuthorizationOutcome.Allowed, null, runUserId, arguments: arguments);
+
+    /// <summary>Task 061: the arguments do not match the declaration (<see cref="RunArgumentReasonCodes.Invalid"/>).</summary>
+    public static PlaybookRunAuthorization ArgumentsInvalid(RunArgumentValidation check)
+    {
+        ArgumentNullException.ThrowIfNull(check);
+        return new(PlaybookRunAuthorizationOutcome.ArgumentsInvalid, RunArgumentReasonCodes.Invalid, arguments: check);
+    }
 
     internal static PlaybookRunAuthorization ParameterRejected(string? key, string? reason) =>
         new(PlaybookRunAuthorizationOutcome.ParameterRejected, PlaybookAuthorizationFilter.ParameterRejectedErrorCode,
@@ -407,14 +432,23 @@ public class PlaybookAuthorizationFilter : IEndpointFilter
     /// (<see cref="ResolveCallerSystemUserIdAsync"/>) and compares THAT with the owner. A fault in the lookup propagates;
     /// every caller denies on it (ADR-003).
     /// </remarks>
-    public static async Task<FinanceAuthorizationCheck?> BuildPlaybookUseCheckAsync(
-        IPlaybookService playbookService, Guid playbookId, string source, CancellationToken cancellationToken)
+    public static Task<FinanceAuthorizationCheck?> BuildPlaybookUseCheckAsync(
+        IPlaybookService playbookService, Guid playbookId, string source, CancellationToken cancellationToken) =>
+        BuildPlaybookUseCheckAsync(playbookService, request: null, playbookId, source, cancellationToken);
+
+    /// <summary>
+    /// The same decision, with the playbook row read through <paramref name="request"/>'s <see cref="PlaybookUseReads"/> memo
+    /// (#3731): one HTTP request that decides playbook use twice (a playbook run start decides the run, then the analysis create
+    /// decides the create, both on the same id) reads the row once. A <see langword="null"/> request reads every time, as before.
+    /// </summary>
+    internal static async Task<FinanceAuthorizationCheck?> BuildPlaybookUseCheckAsync(
+        IPlaybookService playbookService, HttpContext? request, Guid playbookId, string source, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(playbookService);
 
         if (playbookId != Guid.Empty)
         {
-            var playbook = await playbookService.GetPlaybookAsync(playbookId, cancellationToken);
+            var playbook = await PlaybookUseReads.ReadAsync(playbookService, request, playbookId, cancellationToken);
             if (playbook is { IsPublic: true })
             {
                 return null;
@@ -434,17 +468,105 @@ public class PlaybookAuthorizationFilter : IEndpointFilter
 
     /// <summary>
     /// The same decision as <see cref="BuildPlaybookUseCheckAsync(IPlaybookService, Guid, string, CancellationToken)"/>,
-    /// resolving <see cref="IPlaybookService"/> from <paramref name="services"/>. For callers OUTSIDE the AI API surface
+    /// resolving <see cref="IPlaybookService"/> from <paramref name="httpContext"/>'s request services and reading the row
+    /// through that request's <see cref="PlaybookUseReads"/> memo (#3731). For callers OUTSIDE the AI API surface
     /// (e.g. AnalysisAuthorizationFilter): ADR-013 / FR-C6 keeps <see cref="IPlaybookService"/> out of their type
     /// dependencies (ADR013_AiBoundaryTests), and this filter is the grandfathered owner of that lookup. A missing
     /// registration throws, which every caller denies on (ADR-003).
     /// </summary>
     public static Task<FinanceAuthorizationCheck?> BuildPlaybookUseCheckAsync(
-        IServiceProvider services, Guid playbookId, string source, CancellationToken cancellationToken)
+        HttpContext httpContext, Guid playbookId, string source, CancellationToken cancellationToken)
     {
-        ArgumentNullException.ThrowIfNull(services);
+        ArgumentNullException.ThrowIfNull(httpContext);
         return BuildPlaybookUseCheckAsync(
-            services.GetRequiredService<IPlaybookService>(), playbookId, source, cancellationToken);
+            httpContext.RequestServices.GetRequiredService<IPlaybookService>(), httpContext, playbookId, source, cancellationToken);
+    }
+
+    /// <summary>
+    /// #3731: ONE request's playbook rows as the playbook-use decision read them, in that request's <see cref="HttpContext.Items"/>
+    /// (the <see cref="CallerMetadataReadMemo.RequestScope"/> pattern), so a request that decides playbook use on the same id twice
+    /// reads the row once. A playbook run start does exactly that: the run decision (<see cref="DecideRunAsync"/>), then the
+    /// analysis create decision (<c>AnalysisAuthorizationFilter.DecideCreateAsync</c>), both inside the same request. Every
+    /// playbook-use decision reads through it (it sits in <c>EvaluatePlaybookUseAsync</c>): this filter's own routes, the run
+    /// decision, the analysis promote/create/execute decisions and the chat-context check (<c>AiAuthorizationFilter</c>, which can
+    /// decide several playbook ids on one request; the key is the playbook id).
+    /// </summary>
+    /// <remarks>
+    /// <para><b>What is kept.</b> Only a playbook the read FOUND. A read that throws is not kept (the exception reaches the
+    /// decision, which denies as before, and the next decision in the same request reads again); a playbook not found
+    /// (<see langword="null"/>) is not kept either, so it is read again as before. The row is read by the app-only
+    /// <see cref="IPlaybookService"/>, so the answer does not depend on who asks; the memo keeps no authorization answer (the
+    /// caller's own rights on a non-public row are still asked by every decision). Only the playbook-use decision reads or
+    /// writes it, and nothing refreshes it on a playbook write: that is sound because every decision runs before its
+    /// request's handler (in an endpoint filter, or in the MCP start's decisions before its create), so a decision never
+    /// follows a playbook write of its own request.</para>
+    /// <para><b>For how long.</b> The store lives and dies with the request: nothing is shared across requests and there is no
+    /// process-wide cache. A <see langword="null"/> or ended request has no memo: every read is asked, as before.</para>
+    /// <para><b>Component justification (CLAUDE.md §11).</b> Existing: <see cref="CallerMetadataReadMemo.RequestScope"/>
+    /// (table metadata only, under the caller's client) and <c>Spaarke.Core.Cache.RequestCache</c> (scoped, not thread-safe,
+    /// unused). Extension: neither holds a playbook row: the metadata scope is limited to <c>EntityDefinitions(…)</c> reads
+    /// of the caller's client, and the request cache would need thread safety it does not have. Cost of doing nothing: the
+    /// <c>spaarke_run_playbook</c> start reads the playbook row and its four N:N lists twice (#3731), only to read
+    /// <c>IsPublic</c> each time.</para>
+    /// </remarks>
+    private static class PlaybookUseReads
+    {
+        /// <summary>The <see cref="HttpContext.Items"/> key; a private object, so no other code can reach it.</summary>
+        private static readonly object ItemsKey = new();
+
+        internal static async Task<PlaybookResponse?> ReadAsync(
+            IPlaybookService playbookService, HttpContext? request, Guid playbookId, CancellationToken ct)
+        {
+            var store = StoreOf(request);
+            if (store is not null && store.TryGetValue(playbookId, out var known))
+            {
+                return known;
+            }
+
+            var playbook = await playbookService.GetPlaybookAsync(playbookId, ct);
+            if (store is not null && playbook is not null)
+            {
+                store.TryAdd(playbookId, playbook);
+            }
+
+            return playbook;
+        }
+
+        /// <summary>
+        /// The store of <paramref name="request"/>, created on first use; <see langword="null"/> without a request or once it has
+        /// ended. Locks the request, then its <c>Items</c>, in the order <see cref="CallerMetadataReadMemo.RequestScope"/> does.
+        /// </summary>
+        private static System.Collections.Concurrent.ConcurrentDictionary<Guid, PlaybookResponse>? StoreOf(HttpContext? request)
+        {
+            if (request is null)
+            {
+                return null;
+            }
+
+            try
+            {
+                lock (request)
+                {
+                    var items = request.Items;
+                    lock (items)
+                    {
+                        if (items.TryGetValue(ItemsKey, out var known)
+                            && known is System.Collections.Concurrent.ConcurrentDictionary<Guid, PlaybookResponse> store)
+                        {
+                            return store;
+                        }
+
+                        var created = new System.Collections.Concurrent.ConcurrentDictionary<Guid, PlaybookResponse>();
+                        items[ItemsKey] = created;
+                        return created;
+                    }
+                }
+            }
+            catch (Exception ex) when (ex is ObjectDisposedException or InvalidOperationException or NullReferenceException)
+            {
+                return null; // an ended request: no memo, every read asked as before
+            }
+        }
     }
 
     /// <summary>
@@ -608,7 +730,8 @@ public class PlaybookAuthorizationFilter : IEndpointFilter
             return await next(context);
         }
 
-        if (await _playbookService.GetPlaybookAsync(playbookId) == null)
+        // The decision above read the row through the request's memo (#3731); a found row is answered from it, so a deny no longer reads it again.
+        if (await PlaybookUseReads.ReadAsync(_playbookService, httpContext, playbookId, httpContext.RequestAborted) == null)
         {
             _logger?.LogWarning("Playbook not found: {PlaybookId}", playbookId);
             return Results.NotFound();
@@ -662,6 +785,7 @@ public class PlaybookAuthorizationFilter : IEndpointFilter
         {
             case PlaybookRunAuthorizationOutcome.Allowed when decision.RunUserId is { } runUserId:
                 httpContext.Items[RunUserIdItemKey] = runUserId;
+                httpContext.Items[RunArgumentsItemKey] = decision.ArgumentCheck?.Arguments;
                 return await next(context);
             case PlaybookRunAuthorizationOutcome.DocumentIdsRequired:
                 // The execute handler's existing 400 (same constant, same ProblemDetails body), before any rights query.
@@ -669,6 +793,8 @@ public class PlaybookAuthorizationFilter : IEndpointFilter
                     StatusCodes.Status400BadRequest, PlaybookRunEndpoints.DocumentIdsRequiredMessage);
             case PlaybookRunAuthorizationOutcome.ParameterRejected:
                 return ParameterRejected(httpContext, decision.RejectedParameterKey, decision.RejectedParameterReason);
+            case PlaybookRunAuthorizationOutcome.ArgumentsInvalid:
+                return ArgumentsInvalid(httpContext, decision.ArgumentCheck);
             case PlaybookRunAuthorizationOutcome.PlaybookUnavailable:
                 return UniformPlaybookNotFound(httpContext);
             case PlaybookRunAuthorizationOutcome.RecordAccessDenied:
@@ -791,8 +917,23 @@ public class PlaybookAuthorizationFilter : IEndpointFilter
             return PlaybookRunAuthorization.PlaybookUnavailable;
         }
 
+        // The node list, read once: the declaration below and the record rights below both use it (the same source the engine runs).
+        var nodes = await TryReadNodesAsync(httpContext, playbookId, userId, ct);
+
+        // 1b. Task 061 (FR-24a, #3659): the playbook's declared arguments (its Start node's "arguments"), checked before any record is
+        // read and before anything runs. An undeclared playbook keeps step 0's global allow-list only. Names and problem codes are
+        // logged, never values (ADR-015).
+        var argumentCheck = RunArgumentValidator.Validate(DeclaredArguments(nodes, userId), RunArguments.FromStringMap(parameters));
+        if (!argumentCheck.IsValid)
+        {
+            _logger?.LogWarning(
+                "Playbook run REFUSED for caller {UserId}: argument {Argument} not accepted ({Problem})",
+                userId, argumentCheck.ArgumentName, argumentCheck.Problem);
+            return PlaybookRunAuthorization.ArgumentsInvalid(argumentCheck);
+        }
+
         // 2. Every document and every record parameter, as the caller — the record kind answers the uniform 403.
-        if (!await AreRunRecordsAllowedAsync(httpContext, playbookId, distinctDocumentIds, parameterEvaluation.RecordParameters, userId, ct))
+        if (!await AreRunRecordsAllowedAsync(httpContext, nodes, distinctDocumentIds, parameterEvaluation.RecordParameters, userId, ct))
         {
             return PlaybookRunAuthorization.RecordAccessDenied;
         }
@@ -805,11 +946,70 @@ public class PlaybookAuthorizationFilter : IEndpointFilter
             return PlaybookRunAuthorization.RunUserUnresolved;
         }
 
-        return PlaybookRunAuthorization.Allowed(resolvedRunUserId);
+        return PlaybookRunAuthorization.Allowed(resolvedRunUserId, argumentCheck);
+    }
+
+    /// <summary>
+    /// Task 061: the playbook's node list for the declaration and the record rights, or <c>null</c> when it cannot be read (no node
+    /// service, a fault). <c>null</c> leaves the playbook undeclared here, and step 2 then denies, as it did when it read the list itself.
+    /// </summary>
+    private async Task<IReadOnlyCollection<PlaybookNodeDto>?> TryReadNodesAsync(HttpContext httpContext, Guid playbookId, string userId, CancellationToken ct)
+    {
+        var nodeService = httpContext.RequestServices.GetService<INodeService>();
+        if (nodeService is null)
+        {
+            return null;
+        }
+
+        try
+        {
+            return await nodeService.GetNodesAsync(playbookId, ct);
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            _logger?.LogWarning("Playbook run for caller {UserId}: the node list could not be read ({ErrorType})", userId, ex.GetType().Name);
+            return null;
+        }
+    }
+
+    /// <summary>Task 061: the Start node's declaration; a declaration entry that cannot be declared is logged by name and left out.</summary>
+    private RunArgumentSchema DeclaredArguments(IReadOnlyCollection<PlaybookNodeDto>? nodes, string userId)
+    {
+        if (nodes is null)
+        {
+            return RunArgumentSchema.Undeclared;
+        }
+
+        var schema = RunArgumentDeclarations.FromStartNode(nodes, out var refused);
+        if (refused.Count > 0)
+        {
+            _logger?.LogWarning(
+                "Playbook run for caller {UserId}: the Start node declares {Count} argument(s) that cannot be declared ({Names})",
+                userId, refused.Count, string.Join(",", refused));
+        }
+
+        return schema;
     }
 
     /// <summary>The <see cref="HttpContext.Items"/> key under which the run mode publishes the caller's systemuserid.</summary>
     private const string RunUserIdItemKey = "Sprk.PlaybookAuthorizationFilter.RunUserId";
+
+    /// <summary>Task 061: the <see cref="HttpContext.Items"/> key under which the run mode publishes the validated run arguments.</summary>
+    private const string RunArgumentsItemKey = "Sprk.PlaybookAuthorizationFilter.RunArguments";
+
+    /// <summary>
+    /// Task 061: the run arguments the run mode validated (typed when the playbook declares them), for the handler to put on
+    /// <see cref="PlaybookRunRequest.Arguments"/>; <c>null</c> when the run-mode filter did not pass on this request.
+    /// </summary>
+    public static RunArguments? GetRunArguments(HttpContext httpContext)
+    {
+        ArgumentNullException.ThrowIfNull(httpContext);
+        return httpContext.Items.TryGetValue(RunArgumentsItemKey, out var value) ? value as RunArguments : null;
+    }
 
     /// <summary>
     /// The run's user (the caller's Dataverse systemuserid) the run mode resolved and published, for the handler to put on
@@ -838,6 +1038,22 @@ public class PlaybookAuthorizationFilter : IEndpointFilter
     /// only in <see cref="PlaybookRunAuthorization"/>.
     /// </summary>
     public const string DocumentIdsRequiredReasonCode = "playbook.document-ids-required";
+
+    /// <summary>
+    /// Task 061: the 400 for arguments that do not match the playbook's declaration (<see cref="RunArgumentReasonCodes.Invalid"/>). It names
+    /// the argument and what was expected, never the value, and does not depend on any record.
+    /// </summary>
+    private static IResult ArgumentsInvalid(HttpContext httpContext, RunArgumentValidation? check) =>
+        Results.Problem(
+            statusCode: StatusCodes.Status400BadRequest,
+            title: "Bad Request",
+            detail: RunArgumentMessages.Describe(check?.ArgumentName, check?.Problem, check?.ExpectedType),
+            type: "https://tools.ietf.org/html/rfc7231#section-6.5.1",
+            extensions: new Dictionary<string, object?>
+            {
+                ["errorCode"] = RunArgumentReasonCodes.Invalid,
+                ["correlationId"] = httpContext.TraceIdentifier,
+            });
 
     /// <summary>The parameter 400 from its two parts, so the Run mode renders a <see cref="PlaybookRunAuthorization"/> refusal unchanged.</summary>
     private static IResult ParameterRejected(HttpContext httpContext, string? rejectedKey, string? reason) =>
@@ -1007,7 +1223,7 @@ public class PlaybookAuthorizationFilter : IEndpointFilter
     {
         try
         {
-            var check = await BuildPlaybookUseCheckAsync(playbookService, playbookId, source, ct);
+            var check = await BuildPlaybookUseCheckAsync(playbookService, httpContext, playbookId, source, ct);
             if (check is null)
             {
                 return true;
@@ -1053,7 +1269,7 @@ public class PlaybookAuthorizationFilter : IEndpointFilter
     /// </summary>
     private async Task<bool> AreRunRecordsAllowedAsync(
         HttpContext httpContext,
-        Guid playbookId,
+        IReadOnlyCollection<PlaybookNodeDto>? playbookNodes,
         IReadOnlyList<Guid> documentIds,
         IReadOnlyList<PlaybookParameterPolicy.RecordParameter> recordParameters,
         string userId,
@@ -1068,8 +1284,8 @@ public class PlaybookAuthorizationFilter : IEndpointFilter
                 return false;
             }
 
-            // The SAME source PlaybookOrchestrationService uses to pick the mode and dispatch each node.
-            var nodes = await nodeService.GetNodesAsync(playbookId, ct)
+            // The SAME source PlaybookOrchestrationService uses to pick the mode and dispatch each node (read once by DecideRunAsync).
+            var nodes = playbookNodes
                 ?? throw new InvalidOperationException("The playbook's node list could not be read.");
             var operation = AnalysisAuthorizationFilter.RunCanWriteDocuments(nodes) ? "write" : "read";
             var callerToken = TokenHelper.ExtractBearerTokenOrNull(httpContext);

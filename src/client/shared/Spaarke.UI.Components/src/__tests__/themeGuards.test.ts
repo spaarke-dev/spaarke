@@ -6,7 +6,7 @@
  * colours and the Auto choice. Without a build check each of them comes back with the next copied file, so this scan fails
  * the build when one does. Rule text: `.claude/constraints/theme-consistency.md`; project spec FR-24.
  *
- * What it checks. Eight rules, each with its scan roots. "src" is the repository's `src/` folder; "UIC" is
+ * What it checks. Nine rules, each with its scan roots. "src" is the repository's `src/` folder; "UIC" is
  * `src/client/shared/Spaarke.UI.Components/src`. Rule ids are stable: the rule documents cite them.
  *   1. `prefers-color-scheme`   - the text `prefers-color-scheme` in code (.ts .tsx .js .mjs .html .css) under src, outside
  *                                 `src/client/office-addins/**` (Office owns its own theming). Comments are ignored; a string
@@ -30,6 +30,11 @@
  *                                 `src/solutions/**`: in a union or list with `'light'`/`'dark'`, compared with or assigned to
  *                                 a theme/preference/colour-scheme name, passed to a theme function, stored under a theme key,
  *                                 or a `case 'auto'` in a file that handles themes. `overflow: 'auto'` and the like never match.
+ *   9. `pcf-color-scheme`       - a `FluentProvider` (JSX element or `React.createElement(FluentProvider, {...})`) in .ts/.tsx
+ *                                 under `src/client/pcf/**` (outside `stories/` and `.storybook/`) whose props have no
+ *                                 `className` from `getColorSchemeClassName(...)` or a `colorSchemeClassName`, or set
+ *                                 `colorScheme` inline. A PCF does not own the page root, and Fluent copies the provider's class
+ *                                 names (not its style) to the dialogs and menus it portals to `<body>` (FR-06; task 046 D-046-1).
  *
  * What it skips (all rules). `node_modules`, `dist`, `out`, `build`, `bin`, `obj`, `coverage` and other build-output folders;
  * `__tests__` and `__mocks__` folders; `*.test.*` and `*.spec.*` files; `jest.setup.*` and `jest.config.*` files (test setup, not
@@ -67,7 +72,8 @@ export type ThemeGuardRule =
   | 'thin-scrollbar'
   | 'step-subtitle-style'
   | 'hex-colour'
-  | 'auto-theme-value';
+  | 'auto-theme-value'
+  | 'pcf-color-scheme';
 
 export const RULE_IDS: readonly ThemeGuardRule[] = [
   'prefers-color-scheme',
@@ -78,6 +84,7 @@ export const RULE_IDS: readonly ThemeGuardRule[] = [
   'step-subtitle-style',
   'hex-colour',
   'auto-theme-value',
+  'pcf-color-scheme',
 ];
 
 export interface ISourceFile {
@@ -114,11 +121,11 @@ const OFFICE_ADDINS = /^src\/client\/office-addins\//;
 
 /**
  * Escalation threshold of task 050: more than 25 baseline entries for one rule means the owning fix task likely missed scope.
- * `thin-scrollbar` holds 33 (task 012 limited FR-07 to ten files and left the rest for this baseline); the override below is
- * recorded in projects/spaarke-mda-darkmode-theme-r3/notes/task-050-notes.md for the owner to confirm or lower.
+ * `thin-scrollbar` is capped at 0: its baseline was worked down to empty (#3455), so a scroll slot without the shared style
+ * fails the build and cannot be listed instead.
  */
 const BASELINE_CAP_DEFAULT = 25;
-const BASELINE_CAP: Readonly<Partial<Record<ThemeGuardRule, number>>> = { 'thin-scrollbar': 33 };
+const BASELINE_CAP: Readonly<Partial<Record<ThemeGuardRule, number>>> = { 'thin-scrollbar': 0 };
 
 // ---------------------------------------------------------------------------------------------------------------------
 // Comment- and string-aware walk (copied from wizardLookupPatternGuard.test.ts, with a view switch).
@@ -358,8 +365,16 @@ const SCROLLING_OVERFLOW = new RegExp(
 const THIN_SCROLLBAR_SPREAD = new RegExp(
   String.raw`\.\.\.\s*(?:[A-Za-z0-9_$]+\s*\.\s*)*thinScrollbar(?:Descendant)?Style${NOT_IDENT_AFTER}`
 );
+/**
+ * A slot that hides its scrollbar on purpose (`scrollbarWidth: 'none'`: a chip row, a scroller with its own arrows, an outer
+ * scroller whose sections carry their own scrollbars) shows no native scrollbar, so it passes. `scrollbarWidth` set to any
+ * other value does not.
+ */
+const HIDDEN_SCROLLBAR = new RegExp(
+  String.raw`${NOT_IDENT_BEFORE}['"]?(?:scrollbarWidth|scrollbar-width)['"]?\s*:\s*['"\`]none['"\`]`
+);
 
-/** Number of `makeStyles` slots with a scrolling overflow and no thin-scrollbar spread. */
+/** Number of `makeStyles` slots with a scrolling overflow, no thin-scrollbar spread and no hidden scrollbar. */
 function slotsWithoutThinScrollbar(source: string): number {
   const code = codeOnly(source);
   const text = stripComments(source);
@@ -380,7 +395,8 @@ function slotsWithoutThinScrollbar(source: string): number {
         depth--;
         if (depth === 0 && slotStart !== -1) {
           const slot = text.slice(slotStart, i + 1);
-          if (SCROLLING_OVERFLOW.test(slot) && !THIN_SCROLLBAR_SPREAD.test(slot)) count++;
+          if (SCROLLING_OVERFLOW.test(slot) && !THIN_SCROLLBAR_SPREAD.test(slot) && !HIDDEN_SCROLLBAR.test(slot))
+            count++;
           slotStart = -1;
         }
       }
@@ -464,6 +480,46 @@ export function hasAutoThemeValue(f: ISourceFile): boolean {
   return CASE_AUTO.test(text) && /theme/i.test(text);
 }
 
+// Rule 9 - pcf-color-scheme.
+const PCF_ROOT = 'src/client/pcf/';
+const PCF_NOT_SHIPPED = /\/(stories|\.storybook)\//;
+const PROVIDER_JSX = /<FluentProvider(?![A-Za-z0-9_$.\-])/g;
+const PROVIDER_CREATE = /createElement\(\s*FluentProvider\s*,\s*/g;
+const SCHEME_CLASS = new RegExp(
+  String.raw`${NOT_IDENT_BEFORE}className\s*[=:]\s*\{?\s*(?:getColorSchemeClassName\s*\(|[A-Za-z0-9_$.]*colorSchemeClassName${NOT_IDENT_AFTER})`
+);
+const INLINE_SCHEME = new RegExp(String.raw`${NOT_IDENT_BEFORE}colorScheme\s*:`);
+
+/** The props text of each FluentProvider in a `code` view: JSX attributes up to the tag's `>`, or the createElement props object. */
+function fluentProviderProps(code: string): string[] {
+  const props: string[] = [];
+  for (const m of code.matchAll(PROVIDER_JSX)) {
+    let depth = 0;
+    let end = code.length;
+    for (let i = m.index + m[0].length; i < code.length; i++) {
+      if (code[i] === '{') depth++;
+      else if (code[i] === '}') depth--;
+      else if (code[i] === '>' && depth === 0) {
+        end = i;
+        break;
+      }
+    }
+    props.push(code.slice(m.index, end));
+  }
+  for (const m of code.matchAll(PROVIDER_CREATE)) {
+    const open = m.index + m[0].length;
+    // A props value that is not an object literal (a variable, null) cannot be checked: report it.
+    props.push(code[open] === '{' ? code.slice(open, matchBrace(code, open) + 1) : '');
+  }
+  return props;
+}
+
+export function hasPcfProviderWithoutColorSchemeClass(f: ISourceFile): boolean {
+  if (!f.file.startsWith(PCF_ROOT) || !TS_EXT.test(f.file) || PCF_NOT_SHIPPED.test(f.file)) return false;
+  if (!f.source.includes('FluentProvider')) return false;
+  return fluentProviderProps(viewOf(f.source, 'code')).some(p => INLINE_SCHEME.test(p) || !SCHEME_CLASS.test(p));
+}
+
 // ---------------------------------------------------------------------------------------------------------------------
 // The rules, the scan, the ratchet.
 // ---------------------------------------------------------------------------------------------------------------------
@@ -477,6 +533,7 @@ export const RULES: Readonly<Record<ThemeGuardRule, (f: ISourceFile) => boolean>
   'step-subtitle-style': hasStepSubtitleStyle,
   'hex-colour': hasHexColour,
   'auto-theme-value': hasAutoThemeValue,
+  'pcf-color-scheme': hasPcfProviderWithoutColorSchemeClass,
 };
 
 /** Every violation, sorted for a stable report. Named exclusions are NOT applied here (see `applyExclusions`). */
@@ -668,6 +725,7 @@ const WIZ = `${UIC}/components/CreateSeededWizard/SeededStep.tsx`;
 const UIC_STYLE = `${UIC}/components/Seeded/Seeded.tsx`;
 const PAGE = 'src/solutions/SeededPage/src/App.tsx';
 const PCF = 'src/client/pcf/SeededControl/control/index.ts';
+const PCF_HOST = 'src/client/pcf/SeededControl/control/SeededHost.tsx';
 const WEB_RESOURCE = 'src/client/webresources/js/sprk_seeded.js';
 
 const fx = (label: string, file: string, source: string): IFixture => ({ label, file, source });
@@ -762,6 +820,16 @@ const MUST_FIRE: Readonly<Record<ThemeGuardRule, readonly IFixture[]>> = {
       "const s = makeStyles({ pane: { ':hover': { overflowY: 'auto' } } });"
     ),
     fx('a mixed value', UIC_STYLE, "const s = makeStyles({ pane: { overflow: 'hidden auto' } });"),
+    fx(
+      'a scrollbar set thin by hand, not hidden',
+      UIC_STYLE,
+      "const s = makeStyles({ pane: { overflowY: 'auto', scrollbarWidth: 'thin' } });"
+    ),
+    fx(
+      'a hidden scrollbar in a different slot does not help',
+      UIC_STYLE,
+      "const s = makeStyles({\n  a: { overflowY: 'auto' },\n  b: { overflowX: 'auto', scrollbarWidth: 'none' },\n});"
+    ),
   ],
   'step-subtitle-style': [
     fx(
@@ -804,6 +872,39 @@ const MUST_FIRE: Readonly<Record<ThemeGuardRule, readonly IFixture[]>> = {
       'a case in a theme switch',
       WEB_RESOURCE,
       "switch (v) { case 'dark': a(); break; case 'auto': b(); }\nvar theme = 1;"
+    ),
+  ],
+  'pcf-color-scheme': [
+    fx('a JSX provider with no className', PCF_HOST, 'const a = <FluentProvider theme={theme}>x</FluentProvider>;'),
+    fx(
+      'a JSX provider with colorScheme inline (does not reach portals)',
+      PCF_HOST,
+      "const a = <FluentProvider theme={theme} style={{ colorScheme: isDark ? 'dark' : 'light' }}>x</FluentProvider>;"
+    ),
+    fx(
+      'a JSX provider with an unrelated className',
+      PCF_HOST,
+      'const a = <FluentProvider theme={theme} className={styles.root}>x</FluentProvider>;'
+    ),
+    fx(
+      'a createElement provider with no className',
+      PCF,
+      "ReactDOM.render(React.createElement(FluentProvider, { theme, style: { width: '100%' } }, app), el);"
+    ),
+    fx(
+      'a createElement provider with the class and an inline colorScheme',
+      PCF,
+      "React.createElement(FluentProvider, { theme, className: getColorSchemeClassName(), style: { colorScheme: 'dark' } }, app);"
+    ),
+    fx(
+      'a createElement provider whose props are a variable',
+      PCF,
+      'React.createElement(FluentProvider, providerProps, app);'
+    ),
+    fx(
+      'the second of two providers has no class',
+      PCF_HOST,
+      'const a = <FluentProvider theme={t} className={colorSchemeClassName}>x</FluentProvider>;\nconst b = <FluentProvider theme={t}>y</FluentProvider>;'
     ),
   ],
 };
@@ -962,6 +1063,16 @@ const MUST_NOT_FIRE: Readonly<Record<ThemeGuardRule, readonly IFixture[]>> = {
       UIC_STYLE,
       "const s = makeStyles({ a: { ...thinScrollbarStyle, height: '100%', overflowY: 'auto' } });"
     ),
+    fx(
+      'a scrollbar hidden on purpose',
+      UIC_STYLE,
+      "const s = makeStyles({ a: { overflowX: 'auto', scrollbarWidth: 'none', '::-webkit-scrollbar': { display: 'none' } } });"
+    ),
+    fx(
+      'a hidden scrollbar under a quoted kebab key',
+      UIC_STYLE,
+      "const s = makeStyles({ a: { overflowY: 'scroll', 'scrollbar-width': 'none' } });"
+    ),
     fx('overflow hidden', UIC_STYLE, "const s = makeStyles({ a: { overflow: 'hidden' } });"),
     fx(
       'overflow visible and clip',
@@ -1047,6 +1158,49 @@ const MUST_NOT_FIRE: Readonly<Record<ThemeGuardRule, readonly IFixture[]>> = {
       "const theme = 'auto';"
     ),
   ],
+  'pcf-color-scheme': [
+    fx(
+      'a JSX provider with the hook class',
+      PCF_HOST,
+      'const a = <FluentProvider theme={theme} className={colorSchemeClassName}>x</FluentProvider>;'
+    ),
+    fx(
+      'a JSX provider with the helper class and a size style',
+      PCF_HOST,
+      "const a = <FluentProvider theme={theme} className={getColorSchemeClassName(isDark)} style={{ width: '100%' }}>x</FluentProvider>;"
+    ),
+    fx(
+      'a createElement provider with the helper class',
+      PCF,
+      'React.createElement(FluentProvider, { theme, className: getColorSchemeClassName(), style: PCF_HOST_PROVIDER_STYLE }, app);'
+    ),
+    fx(
+      'an arrow function with a > before the class attribute',
+      PCF_HOST,
+      'const a = <FluentProvider theme={theme} onClick={() => n > 1} className={colorSchemeClassName}>x</FluentProvider>;'
+    ),
+    fx(
+      'a provider outside the PCF root (a code page owns its page root)',
+      PAGE,
+      'const a = <FluentProvider theme={theme}>x</FluentProvider>;'
+    ),
+    fx(
+      'a storybook story',
+      'src/client/pcf/SeededControl/stories/Seeded.stories.tsx',
+      'const a = <FluentProvider theme={theme}>x</FluentProvider>;'
+    ),
+    fx(
+      'a provider named only in a comment',
+      PCF,
+      '// wrap it in a <FluentProvider theme={theme}>\nexport const x = 1;'
+    ),
+    fx('a provider named only in a string', PCF, "const msg = 'render <FluentProvider theme={theme}> first';"),
+    fx(
+      'a type import of FluentProvider props',
+      PCF_HOST,
+      "import type { FluentProviderProps } from '@fluentui/react-components';"
+    ),
+  ],
 };
 
 /** Smallest control counts per rule: deleting a control below these fails the suite. */
@@ -1055,29 +1209,32 @@ const MIN_MUST_FIRE: Readonly<Record<ThemeGuardRule, number>> = {
   'spaarke_theme-key': 6,
   'local-theme-detector': 7,
   'wizard-hide-title': 6,
-  'thin-scrollbar': 7,
+  'thin-scrollbar': 9,
   'step-subtitle-style': 4,
   'hex-colour': 7,
   'auto-theme-value': 10,
+  'pcf-color-scheme': 7,
 };
 const MIN_MUST_NOT_FIRE: Readonly<Record<ThemeGuardRule, number>> = {
   'prefers-color-scheme': 10,
   'spaarke_theme-key': 6,
   'local-theme-detector': 10,
   'wizard-hide-title': 14,
-  'thin-scrollbar': 12,
+  'thin-scrollbar': 14,
   'step-subtitle-style': 8,
   'hex-colour': 12,
   'auto-theme-value': 14,
+  'pcf-color-scheme': 9,
 };
 
 describe('theme guards - controls (each rule can fire, and can stay quiet)', () => {
-  it('there are exactly the eight FR-24 rules', () => {
+  it('there are exactly the nine FR-24 rules', () => {
     expect([...RULE_IDS].sort()).toEqual(
       [
         'auto-theme-value',
         'hex-colour',
         'local-theme-detector',
+        'pcf-color-scheme',
         'prefers-color-scheme',
         'spaarke_theme-key',
         'step-subtitle-style',

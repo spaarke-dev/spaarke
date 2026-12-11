@@ -20,6 +20,11 @@ import type { RecordSectionId } from './recordTemplate.types';
 export interface ChildRecordSource {
   seed?: DetailRecord;
   read?: (id: string) => Promise<DetailRecord>;
+  /**
+   * #3713. False when a `?record=` link could not open this record: it is readable only through the list it was opened from
+   * (a service request's document). The child then offers no Copy link. Absent = linkable.
+   */
+  linkable?: boolean;
 }
 
 /**

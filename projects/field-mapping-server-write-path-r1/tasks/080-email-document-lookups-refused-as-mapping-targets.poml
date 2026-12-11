@@ -1,0 +1,71 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task id="080" project="field-mapping-server-write-path-r1">
+  <metadata>
+    <title>Email-document record lookups, sprk_relatedcommunication and sprk_parentdocument are refused field-mapping targets (create, push, Repair)</title>
+    <phase>Follow-up (owner go 2026-12-04 "Yes, start 080"; word-add-in-r1 task 144 option A)</phase>
+    <status>completed</status>
+    <rigor>FULL</rigor>
+    <rigor-reason>BFF C# on the create, push and Repair write paths; filing-integrity rule (a mapping must not re-file a record).</rigor-reason>
+    <model-tier>opus</model-tier>
+    <model-tier-reason>Brownfield: three surfaces, a row-level predicate, and a must-not-break boundary with the app-only writers that legitimately set these columns.</model-tier-reason>
+    <effort>high</effort>
+    <parallel-group>none</parallel-group>
+    <parallel-safe>true</parallel-safe>
+    <parallel-reason>Mapping-target predicate and its three call sites only.</parallel-reason>
+    <deps>067, 068, 079</deps>
+    <tags>bff-api, field-mapping, dataverse</tags>
+    <estimated-effort>4-6 hours</estimated-effort>
+  </metadata>
+
+  <prompt>Under word-add-in-r1 task 144 option A, an email document (an .eml archive or an attachment of an email Communication C) carries a copy of C's filing in its record lookups, and one writer owns that copy (the mirror inside ReparentAsync, task 154; the creators, task 155). A field-mapping rule must never write those lookups, or a push or Repair could move the document away from C. Make these columns refused field-mapping targets on create, push and Repair, each skipped rule or value named by its target column in a warning, the rest of the mapping unchanged.</prompt>
+  <role>SPAARKE platform engineer, BFF field mapping write paths.</role>
+  <goal>(a) On every sprk_document, `sprk_relatedcommunication` and `sprk_parentdocument` are never written by a field-mapping rule. (b) On a sprk_document that is an email document, none of the record lookups in `DocumentLinkFields.All` (direct `sprk_matter`, `sprk_project`, `sprk_invoice`, `sprk_workassignment` and every `sprk_related*`, plus `sprk_email`) is written by a field-mapping rule. Plain-data columns of an email document are still mapped from its filing parent, unchanged.</goal>
+
+  <context>
+    <background>
+      Design and owner answers: word-add-in-r1 `projects/spaarkeai-word-add-in-r1/notes/144-email-filing-alignment-design.md` (§5b field-mapping-r1, §7) and its tasks 154-156 on branch work/spaarkeai-word-add-in-r1 (read with `git show origin/work/spaarkeai-word-add-in-r1:...`). 154/155 wait for this task on master before dev; 156 is not done until a field-mapping push that would write a mirrored lookup of an email document is refused.
+      Email document, for this rule (fail closed, decided from the row, never from the rule): `sprk_isemailarchive = true`, OR `sprk_relatedcommunication` set, OR `sprk_parentdocument` set. On create, from the payload being written (caller values and anything the server adds before mapping); on push and Repair, from the target row as read.
+      Existing patterns to follow: DI-053 typed-writer refusal (`PushRuleSelection.TypedWriterTargetRefusal` / `TypedWriterTargetWarning`, and the create mapping and Repair calls of `InheritedAccessPermission.RefuseAppOnlyWrite(..., AppOnly)`); #2181 `OneTimeRuleWarning`. Warning text names the column only, never a value.
+    </background>
+    <relevant-files>
+      <file role="read-first">src/server/api/Sprk.Bff.Api/Api/FieldMappings/PushRuleSelection.cs</file>
+      <file role="read-first">src/server/api/Sprk.Bff.Api/Api/FieldMappings/FieldMappingEndpoints.cs (push handler; apply loop and PushMayWrite)</file>
+      <file role="read-first">src/server/api/Sprk.Bff.Api/Api/FieldMappings/FieldMappingPushFamily.cs (preview)</file>
+      <file role="read-first">the create mapping step (grep `CreateTimeFieldMapping`, `RecordCreationService`, `IsCopyInvariantColumn`)</file>
+      <file role="read-first">the Repair mapping step (grep `RecordRepair`, `RefuseAppOnlyWrite`)</file>
+      <file role="read-first">src/server/shared/Spaarke.Dataverse/Models.cs (`DocumentLinkFields.All`)</file>
+    </relevant-files>
+  </context>
+
+  <constraints>
+    <constraint source="design">ONE predicate for "is this a refused mapping target on this document row", in one place, asked by create, push (preview and apply, ordinary and family) and Repair. No per-surface copies of the column list.</constraint>
+    <constraint source="must-not-break">Do NOT add these columns to `InheritedAccessPermission.RefuseAppOnlyWrite` or any predicate that non-mapping app-only writers ask: the inbound processor, Office save, the mirror and the link sweep legitimately write them. The refusal applies to field-mapping rule writes only.</constraint>
+    <constraint source="fill-only / FR-02">A caller-supplied value on create is the caller's, not a mapping write: it is never refused by this rule.</constraint>
+    <constraint source="task 040 / 079">Push selection and counts for other rules are unchanged. A push rule refused for every child row is named in a warning; a rule refused only on some children (email documents) skips only those values, each child's skip visible (follow how the push reports a per-child skip today; do not invent a new response shape unless none fits, and then additively).</constraint>
+    <constraint source="project CLAUDE.md">Do not edit the do-not-edit or call-only files listed in projects/field-mapping-server-write-path-r1/current-task.md and the project CLAUDE.md (OwnedChildWrite, RecordOwnershipResolver, SecureRootInheritance, SecureChildReconciler, ChildCreateExecutorBase, ChildRecordEndpoints, CallerWriteAuthorization, and the others named there). If the change needs one, STOP and report.</constraint>
+    <constraint source="CLAUDE.md §10/§11">No new service, endpoint, DI registration or package unless justified; publish-size delta and CVE check recorded (main session).</constraint>
+    <constraint source="public repo">Comments, commits and notes state the rule, never a hole.</constraint>
+  </constraints>
+
+  <steps mode="directional">
+    <step order="1">Trace the three surfaces: where each decides a rule may write a target column, and what each has read of the target row at that point (push children: their $select; Repair: its row read; create: the merged payload). Record the trace in the task notes.</step>
+    <step order="2">Write the predicate (column list from `DocumentLinkFields.All`, plus the two always-refused columns) and its must-fire / must-not-fire unit tests.</step>
+    <step order="3">Wire it into create, push (selection for the always-refused pair; per child row for the email-document lookups, adding the three flag columns to the child read if needed) and Repair. Warnings name the column.</step>
+    <step order="4">Tests per surface (see criteria), ArchTests, filtered suites, docs (framework doc, admin guide troubleshooting row).</step>
+  </steps>
+
+  <acceptance-criteria>
+    <criterion testable="true">Must fire, every surface: a Copy rule targeting `sprk_relatedcommunication` or `sprk_parentdocument` on any sprk_document writes nothing to it and is named in a warning.</criterion>
+    <criterion testable="true">Must fire, push (preview and apply): a matter→document rule onto `sprk_matter` (and one onto `sprk_relatedproject`) does not write it on an email-document child (each of the three email-document markers), and the document's lookups are unchanged; the same rule still writes a non-email document child.</criterion>
+    <criterion testable="true">Must fire, create and Repair: a mapping rule onto a `DocumentLinkFields` lookup does not fill it on an email document; it does on a non-email document.</criterion>
+    <criterion testable="true">Must not fire: a plain-data Copy rule on an email document is mapped as before on all three surfaces; a caller-supplied lookup on create is kept; other tables are unaffected; non-mapping writers (inbound, Office, mirror, sweep) are not touched by the change (no call-site change outside the mapping paths).</criterion>
+    <criterion testable="true">Warnings name the column only, never a value.</criterion>
+  </acceptance-criteria>
+
+  <escalation>
+    <trigger>If a surface cannot know whether the target row is an email document before writing (the flag columns are not read and cannot be added without a second read per child), STOP and report the options.</trigger>
+    <trigger>If the change requires editing a do-not-edit file, STOP and report.</trigger>
+  </escalation>
+
+  <execution><skill>.claude/skills/task-execute/SKILL.md</skill></execution>
+</task>

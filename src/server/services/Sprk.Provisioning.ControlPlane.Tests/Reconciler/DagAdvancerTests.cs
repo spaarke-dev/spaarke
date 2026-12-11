@@ -172,6 +172,27 @@ public sealed class DagAdvancerTests
     }
 
     [Fact]
+    public void HandlerDependencies_H2bAndH2aAreUpstreamOfH12b_SoTheCatalogSeedSeesTheVerifiedIndexes()
+    {
+        // #3515: H12b's search-index catalog scope reads InterStepState.AiSearchIndexNames (H2b) and AiSearchEndpoint (H2a). Both
+        // are upstream through H12b <- H11 <- H7 <- H9 <- H4b <- H2b <- H2a, so no direct edge is needed; this pins that path.
+        var upstream = new HashSet<string>(StringComparer.Ordinal);
+        var pending = new Stack<string>(DagAdvancer.HandlerDependencies[DagAdvancer.HandlerH12b]);
+        while (pending.TryPop(out var handler))
+        {
+            if (upstream.Add(handler) && DagAdvancer.HandlerDependencies.TryGetValue(handler, out var dependencies))
+            {
+                foreach (var dependency in dependencies)
+                {
+                    pending.Push(dependency);
+                }
+            }
+        }
+
+        upstream.Should().Contain(DagAdvancer.HandlerH2b).And.Contain(DagAdvancer.HandlerH2a);
+    }
+
+    [Fact]
     public void HandlerDependencies_H4bDependsOnH10_AndH10DoesNotDependOnH4b()
     {
         // R3 073: H4b reads InterStepState.CustomerBusinessUnitId (H10's output), so the edge must exist and must not cycle.
@@ -311,6 +332,70 @@ public sealed class DagAdvancerTests
     }
 
     [Fact]
+    public void H11b_DependsOnlyOnH11_AndH13NamesItDirectly()
+    {
+        // P2 B: the Model 1 guest external flag classifies the guests H11 invited, so it follows H11 (which follows H6/H7).
+        DagAdvancer.HandlerDependencies["H11b"].Should().Equal("H11");
+        DagAdvancer.HandlerDependencies["H13"].Should().Contain("H11b");
+    }
+
+    [Fact]
+    public void ComputeReadyHandlers_H11bWaitsForH11()
+    {
+        var ready = _sut.ComputeReadyHandlers(MakeRun(RunStatus.Running,
+            "H0", "H1", "H2a", "H2b", "H4", "H4b", "H3", "H8", "H9",
+            "H5", "H6", "H7b", "H7c", "H7", "H10"));
+
+        ready.Should().Contain("H11");
+        ready.Should().NotContain("H11b", "[H11b] = { H11 }, and H11 has not completed");
+    }
+
+    [Fact]
+    public void H11c_DependsOnH9H7bAndH11b_AndH13NamesItDirectly()
+    {
+        // P3: the Billing Administrator role step reads H9's build commit and required-ancestors map (and the BFF it
+        // deployed), H7b's External Collaborators unit and team, and walks the users H11b flagged.
+        DagAdvancer.HandlerDependencies["H11c"].Should().BeEquivalentTo(["H9", "H7b", "H11b"]);
+        DagAdvancer.HandlerDependencies["H13"].Should().Contain("H11c");
+    }
+
+    [Fact]
+    public void ComputeReadyHandlers_H11cWaitsForH11b()
+    {
+        var ready = _sut.ComputeReadyHandlers(MakeRun(RunStatus.Running,
+            "H0", "H1", "H2a", "H2b", "H4", "H4b", "H3", "H8", "H9",
+            "H5", "H6", "H7b", "H7c", "H7", "H10", "H11"));
+
+        ready.Should().Contain("H11b");
+        ready.Should().NotContain("H11c", "[H11c] = { H9, H7b, H11b }, and H11b has not completed");
+    }
+
+    [Fact]
+    public void ComputeReadyHandlers_ARunInFlightAcrossTheH11cDeploy_RunsH11cAndHoldsH13()
+    {
+        // P3: a run past H14 (H11b included) when the deploy added H11c: H13 must not accept the stamp before the role
+        // step, so H13 names H11c directly (the path through H14 is already satisfied).
+        var ready = _sut.ComputeReadyHandlers(MakeRun(RunStatus.Running,
+            "H0", "H1", "H2a", "H2b", "H4", "H4b", "H3", "H8", "H9",
+            "H5", "H6", "H7b", "H7c", "H7", "H10", "H11", "H11b", "H12a", "H12b", "H12c", "H14"));
+
+        ready.Should().ContainSingle().Which.Should().Be("H11c", "[H11c] = { H9, H7b, H11b }, all done");
+    }
+
+    [Fact]
+    public void ComputeReadyHandlers_ARunInFlightAcrossTheH11bDeploy_RunsH11bAndHoldsH13()
+    {
+        // P2 B: a run that was past H14 when the deploy added H11b has every other handler done. H13 must not accept the
+        // stamp before the guest flag pass, so H13 names H11b directly (the path through H14 is already satisfied).
+        var ready = _sut.ComputeReadyHandlers(MakeRun(RunStatus.Running,
+            "H0", "H1", "H2a", "H2b", "H4", "H4b", "H3", "H8", "H9",
+            "H5", "H6", "H7b", "H7c", "H7", "H10", "H11", "H12a", "H12b", "H12c", "H14"));
+
+        ready.Should().Contain("H11b", "[H11b] = { H11 }, and H11 is done");
+        ready.Should().NotContain("H13", "H11b has not completed");
+    }
+
+    [Fact]
     public void ComputeReadyHandlers_ARunInFlightAcrossTheH7cDeploy_RunsH7cAndHoldsH12b()
     {
         // #2429 review: a run that was past H11 when the deploy added H7c has H9 and H11 completed. H12b's seeds own their new rows by
@@ -425,7 +510,8 @@ public sealed class DagAdvancerTests
 
         var ready = _sut.ComputeReadyHandlers(run);
 
-        ready.Should().BeEquivalentTo(new[] { "H12a", "H12b" },
+        // P2 B: H11b (the Model 1 guest external flag) needs only H11, so it is ready beside H12a and H12b.
+        ready.Should().BeEquivalentTo(new[] { "H11b", "H12a", "H12b" },
             "design.md §4.1 DAG v3.2: H12a and H12b are parallel — H12b does NOT need H12a.");
     }
 
@@ -450,7 +536,7 @@ public sealed class DagAdvancerTests
     {
         var run = MakeRun(RunStatus.Running,
             "H0", "H1", "H2a", "H2b", "H4", "H4b", "H3", "H8", "H9",
-            "H5", "H6", "H7b", "H7c", "H7", "H10", "H11", "H12a", "H12b");
+            "H5", "H6", "H7b", "H7c", "H7", "H10", "H11", "H11b", "H11c", "H12a", "H12b");
 
         var ready = _sut.ComputeReadyHandlers(run);
 
@@ -463,7 +549,7 @@ public sealed class DagAdvancerTests
     {
         var run = MakeRun(RunStatus.Running,
             "H0", "H1", "H2a", "H2b", "H4", "H4b", "H3", "H8", "H9",
-            "H5", "H6", "H7b", "H7c", "H7", "H10", "H11", "H12a", "H12b", "H12c");
+            "H5", "H6", "H7b", "H7c", "H7", "H10", "H11", "H11b", "H11c", "H12a", "H12b", "H12c");
 
         var ready = _sut.ComputeReadyHandlers(run);
 
@@ -476,7 +562,7 @@ public sealed class DagAdvancerTests
     {
         var run = MakeRun(RunStatus.Running,
             "H0", "H1", "H2a", "H2b", "H4", "H4b", "H3", "H8", "H9",
-            "H5", "H6", "H7b", "H7c", "H7", "H10", "H11", "H12a", "H12b", "H12c", "H14");
+            "H5", "H6", "H7b", "H7c", "H7", "H10", "H11", "H11b", "H11c", "H12a", "H12b", "H12c", "H14");
 
         var ready = _sut.ComputeReadyHandlers(run);
 
@@ -489,7 +575,7 @@ public sealed class DagAdvancerTests
     {
         var run = MakeRun(RunStatus.Running,
             "H0", "H1", "H2a", "H2b", "H4", "H4b", "H3", "H8", "H9",
-            "H5", "H6", "H7b", "H7c", "H7", "H10", "H11", "H12a", "H12b", "H12c", "H14", "H13");
+            "H5", "H6", "H7b", "H7c", "H7", "H10", "H11", "H11b", "H11c", "H12a", "H12b", "H12c", "H14", "H13");
 
         var ready = _sut.ComputeReadyHandlers(run);
 

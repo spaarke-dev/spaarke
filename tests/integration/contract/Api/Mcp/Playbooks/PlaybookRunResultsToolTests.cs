@@ -217,24 +217,24 @@ public sealed class PlaybookRunResultsToolTests
         world.AnalysisReads.Should().BeEmpty();
     }
 
-    [Fact(DisplayName = "037b results: a durable record still Running past the cap is reported interrupted with 'none', as the status tool reports it")]
-    public async Task InterruptedRun_IsNone()
+    [Fact(DisplayName = "037b results: a run the shared read timed out is reported timed_out with 'none', as the status tool reports it")]
+    public async Task TimedOutRun_IsNone()
     {
         await using var world = await PlaybookRunWorld.StartAsync();
         var documentId = world.Host.ReadableDocument();
         var analysisId = Guid.NewGuid();
-        var runId = world.SeedStoredRun(Guid.NewGuid(), PlaybookRunState.Running, PlaybookRunWorld.CallerOid, ("sprk_analysis", analysisId), documentId);
+        var runId = world.SeedStoredRun(Guid.NewGuid(), PlaybookRunState.Failed, PlaybookRunWorld.CallerOid, ("sprk_analysis", analysisId), documentId);
         world.SeedAnalysisAnchor(analysisId, documentId);
         world.CallerReadsAnalysis(analysisId, documentId, null);
-        world.Time.Advance(TimeSpan.FromHours(2));
+        world.StoredRuns[runId] = world.StoredRuns[runId] with { FailureCode = PlaybookRunReasonCodes.TimedOut, FailureCategory = "transient" };
 
         var result = await world.ResultsToolAsync(world.CallerContext(), runId);
 
         var body = Body(result);
         body.GetProperty("status").GetString().Should().Be("failed");
-        body.GetProperty("outcome").GetString().Should().Be("interrupted");
+        body.GetProperty("outcome").GetString().Should().Be("timed_out");
         body.GetProperty("results").GetString().Should().Be("none");
-        body.GetProperty("reasonCode").GetString().Should().Be(PlaybookRunReasonCodes.Interrupted);
+        body.GetProperty("reasonCode").GetString().Should().Be(PlaybookRunReasonCodes.TimedOut);
     }
 
     // ---- task 037 review F-A: a completed run whose save failed is "unsaved", not "none" ---------------------------------------------
@@ -245,7 +245,7 @@ public sealed class PlaybookRunResultsToolTests
         await using var world = await PlaybookRunWorld.StartAsync();
         var (playbookId, documentId) = world.AllowedRun();
         world.SeedAnalysisAnchor(PlaybookRunWorld.AnalysisId, documentId);
-        world.CallerReadsAnalysis(PlaybookRunWorld.AnalysisId, documentId, workingDocument: null, statusCode: 1);
+        world.CallerReadsAnalysis(PlaybookRunWorld.AnalysisId, documentId, workingDocument: null, analysisStatus: 0);
         world.CallerReadsDocuments((documentId, "NDA.docx"));
         var runId = await StartAndFinishAsync(world, playbookId, documentId);
 
@@ -258,7 +258,7 @@ public sealed class PlaybookRunResultsToolTests
         body.GetProperty("resultsReason").GetString().Should().Be(GetPlaybookRunResultsTool.UnsavedReason);
         body.GetProperty("sections").GetArrayLength().Should().Be(0);
         body.GetProperty("consoleLink").GetString().Should().Be(Links.BuildAnalysisWorkspaceUrl(PlaybookRunWorld.AnalysisId, documentId));
-        world.AnalysisReads.Should().ContainSingle().Which.Should().Contain("statuscode");
+        world.AnalysisReads.Should().ContainSingle().Which.Should().Contain("sprk_analysisstatus");
         Text(result).Should().Contain("could not be saved");
     }
 
@@ -270,7 +270,7 @@ public sealed class PlaybookRunResultsToolTests
         var analysisId = Guid.NewGuid();
         var runId = world.SeedStoredRun(Guid.NewGuid(), PlaybookRunState.Failed, PlaybookRunWorld.CallerOid, ("sprk_analysis", analysisId), documentId);
         world.SeedAnalysisAnchor(analysisId, documentId);
-        world.CallerReadsAnalysis(analysisId, documentId, workingDocument: null, statusCode: 1);
+        world.CallerReadsAnalysis(analysisId, documentId, workingDocument: null, analysisStatus: 0);
         world.CallerReadsDocuments((documentId, "NDA.docx"));
 
         var body = Body(await world.ResultsToolAsync(world.CallerContext(), runId));

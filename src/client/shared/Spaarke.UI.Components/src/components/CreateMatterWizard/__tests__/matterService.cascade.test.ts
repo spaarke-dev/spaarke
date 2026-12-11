@@ -7,24 +7,21 @@
  * follows the content type, and the create path drops whatever a caller sends for either. Task 021 moves the wizard onto
  * `POST /api/v1/child-records/sprk_matter` with the user's own values only, so the last client-side cascade write goes.
  *
- * Contract: `matterService.createMatter` still accepts `cascadeDefaults?: IUserBuCascadeDefaults` (the host resolves it
- * from `Xrm.Utility.getGlobalContext().userSettings.userId`), but only to name the index that uploaded FILES are indexed
- * into. It is never a source for the matter's own columns.
+ * Contract: `matterService.createMatter` takes no cascade-defaults parameter (DI-044 / #3190 removed the dead one, and
+ * the wizard no longer resolves them on submit). The BU is never a source for the matter's own columns.
  *
- * Covered (all negative on the create body, plus the graceful-degradation cases the old suite held):
+ * Covered (all negative on the create body):
  *   - `sprk_searchindexname`, `sprk_ai_search_index` (the bind, whichever nav-prop casing) and `sprk_containerid` are
- *     NEVER in the body -- whatever the host resolved and however the service was constructed;
- *   - omitted / partial cascade defaults still create the matter, and no BU lookup is made on the client.
+ *     NEVER in the body -- however the service was constructed;
+ *   - the matter is created and no BU lookup is made on the client.
  */
 
 import { MatterService } from '../matterService';
 import type { ICreateMatterFormState } from '../formTypes';
 import type { IDataService } from '../../../types/serviceInterfaces';
 import { EntityCreationService } from '../../../services/EntityCreationService';
-import type { IUserBuCascadeDefaults } from '../../../services/EntityCreationService';
 import type { IUploadedFile } from '../wizardTypes';
 
-const MOCK_BU_ID = 'bu-guid-xyz';
 const MOCK_CONTAINER_ID = 'spe-container-from-host';
 const BFF_BASE = 'https://example.test';
 const ROUTE = `${BFF_BASE}/api/v1/child-records/sprk_matter`;
@@ -84,7 +81,7 @@ function expectNoCascadeColumns(body: Record<string, unknown>): void {
   expect(Object.keys(body).filter(k => /ai_search_index/i.test(k))).toEqual([]);
 }
 
-describe('MatterService — BU cascade defaults are not written onto the matter (task 021)', () => {
+describe('MatterService — no BU cascade is written onto the matter (task 021)', () => {
   beforeEach(() => {
     jest.spyOn(console, 'info').mockImplementation(() => undefined);
     jest.spyOn(console, 'warn').mockImplementation(() => undefined);
@@ -95,15 +92,11 @@ describe('MatterService — BU cascade defaults are not written onto the matter 
     jest.clearAllMocks();
   });
 
-  it('writes none of the cascade columns when the host resolved the BU defaults (BU id, container)', async () => {
+  it('writes none of the cascade columns when the service holds a host container', async () => {
     const fetchMock = makeFetch();
-    const cascadeDefaults: IUserBuCascadeDefaults = {
-      businessUnitId: MOCK_BU_ID,
-      containerId: MOCK_CONTAINER_ID,
-    };
 
     const service = new MatterService(makeDataService(), fetchMock, BFF_BASE, MOCK_CONTAINER_ID);
-    const result = await service.createMatter(makeForm(), [], {}, cascadeDefaults);
+    const result = await service.createMatter(makeForm(), [], {});
 
     expect(result.status).toBe('success');
     const body = createBody(fetchMock);
@@ -111,36 +104,20 @@ describe('MatterService — BU cascade defaults are not written onto the matter 
     expect(JSON.stringify(body)).not.toContain(MOCK_CONTAINER_ID);
   });
 
-  it('writes no container from EITHER source (the host-injected container, the BU cascade container)', async () => {
+  it('writes no container with or without a host-injected container', async () => {
     const fetchMock = makeFetch();
-    const cascadeDefaults: IUserBuCascadeDefaults = {
-      businessUnitId: MOCK_BU_ID,
-      containerId: 'cascade-container-should-be-ignored',
-    };
 
-    // No host container: the only container in play is the cascade's.
-    await new MatterService(makeDataService(), fetchMock, BFF_BASE, undefined).createMatter(
-      makeForm(),
-      [],
-      {},
-      cascadeDefaults
-    );
+    await new MatterService(makeDataService(), fetchMock, BFF_BASE, undefined).createMatter(makeForm(), [], {});
     expectNoCascadeColumns(createBody(fetchMock));
 
-    // Both: still neither.
     const second = makeFetch();
-    await new MatterService(makeDataService(), second, BFF_BASE, MOCK_CONTAINER_ID).createMatter(
-      makeForm(),
-      [],
-      {},
-      cascadeDefaults
-    );
+    await new MatterService(makeDataService(), second, BFF_BASE, MOCK_CONTAINER_ID).createMatter(makeForm(), [], {});
     const body = createBody(second);
     expectNoCascadeColumns(body);
-    expect(JSON.stringify(body)).not.toContain('cascade-container-should-be-ignored');
+    expect(JSON.stringify(body)).not.toContain(MOCK_CONTAINER_ID);
   });
 
-  it('creates the matter when cascadeDefaults is omitted entirely, and makes no BU lookup on the client', async () => {
+  it('creates the matter and makes no BU lookup on the client', async () => {
     const fetchMock = makeFetch();
     const dataService = makeDataService();
 
@@ -157,9 +134,9 @@ describe('MatterService — BU cascade defaults are not written onto the matter 
   });
 });
 
-// Fix round 1 (task 021, finding 4): the server's FileIndexRequest has no searchIndexName (FR-40: the index follows the
-// content type), so the wizard no longer names an index when it indexes the uploaded files.
-describe('MatterService — file indexing names no search index (task 021 fix round 1)', () => {
+// bff-performance-r1 (FR-02): the server queues indexing when a file is attached, so Finish sends no `index-file` request
+// and its result carries no per-file indexing warning. (Before, task 021 fix round 1 checked the call named no index.)
+describe('MatterService — Finish sends no index-file request (bff-performance-r1 FR-02)', () => {
   beforeEach(() => {
     jest.spyOn(console, 'info').mockImplementation(() => undefined);
     jest.spyOn(console, 'warn').mockImplementation(() => undefined);
@@ -170,35 +147,37 @@ describe('MatterService — file indexing names no search index (task 021 fix ro
     jest.restoreAllMocks();
   });
 
-  it('calls indexUploadedFiles with no search index argument (the index follows the content type)', async () => {
-    const file = { id: 'item-1', name: 'a.pdf', size: 10, webUrl: 'https://x/a.pdf', driveId: 'b!drive' };
-    jest.spyOn(EntityCreationService.prototype, 'uploadFilesToSpe').mockResolvedValue({
-      success: true,
-      successCount: 1,
-      failureCount: 0,
-      uploadedFiles: [file],
-      errors: [],
-    } as never);
-    jest
-      .spyOn(EntityCreationService.prototype, 'createDocumentRecords')
-      .mockResolvedValue({ success: true, linkedCount: 1, createdDocumentIds: ['doc-1'], warnings: [] });
-    const index = jest.spyOn(EntityCreationService.prototype, 'indexUploadedFiles').mockResolvedValue([]);
-    const cascadeDefaults: IUserBuCascadeDefaults = {
-      businessUnitId: MOCK_BU_ID,
-      containerId: MOCK_CONTAINER_ID,
-    };
+  it('uploads and links two files without posting index-file, and adds no indexing warning', async () => {
+    const files = [
+      { id: 'item-1', name: 'a.pdf', size: 10, webUrl: 'https://x/a.pdf', driveId: 'b!drive' },
+      { id: 'item-2', name: 'b.pdf', size: 10, webUrl: 'https://x/b.pdf', driveId: 'b!drive' },
+    ];
+    // One chain per file (bff-performance-r1 FR-03, task 033): upload, document and attach behind one call.
+    const link = jest.spyOn(EntityCreationService.prototype, 'uploadAndCreateDocuments').mockResolvedValue({
+      upload: { success: true, successCount: 2, failureCount: 0, uploadedFiles: files, errors: [] },
+      documents: { success: true, linkedCount: 2, createdDocumentIds: ['doc-1', 'doc-2'], warnings: [] },
+      documentProfile: Promise.resolve(),
+    });
+    const fetchMock = makeFetch();
 
     const result = await new MatterService(
       makeDataService(),
-      makeFetch(),
+      fetchMock,
       BFF_BASE,
       MOCK_CONTAINER_ID,
       'tenant-1'
-    ).createMatter(makeForm(), [{ id: 'u1', name: 'a.pdf' } as unknown as IUploadedFile], {}, cascadeDefaults);
+    ).createMatter(
+      makeForm(),
+      [
+        { id: 'u1', name: 'a.pdf' },
+        { id: 'u2', name: 'b.pdf' },
+      ] as unknown as IUploadedFile[],
+      {}
+    );
 
     expect(result.status).not.toBe('error');
-    expect(index).toHaveBeenCalledTimes(1);
-    const args = index.mock.calls[0];
-    expect(args).toHaveLength(4);
+    expect(link).toHaveBeenCalledTimes(1);
+    expect(fetchMock.mock.calls.filter(([url]) => String(url).includes('index-file'))).toHaveLength(0);
+    expect(result.warnings.filter(w => /index/i.test(w))).toEqual([]);
   });
 });

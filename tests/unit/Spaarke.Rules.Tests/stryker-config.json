@@ -1,0 +1,16 @@
+{
+  "stryker-config": {
+    "project": "Spaarke.Rules.csproj",
+    "mutate": ["**/Dates/*.cs", "**/Calendars/CalendarView.cs", "**/Evaluation/FormulaEvaluator.cs"],
+    "coverage-analysis": "perTest",
+    "mutation-level": "Standard",
+    "concurrency": 4,
+    "additional-timeout": 5000,
+    "reporters": ["cleartext", "json", "html"],
+    "thresholds": {
+      "high": 85,
+      "low": 70,
+      "break": 0
+    }
+  }
+}

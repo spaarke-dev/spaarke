@@ -1,0 +1,19 @@
+{
+  "version": 1,
+  "tables": {
+    "sprk_matter": [
+      {
+        "kind": "group", "bar": "Form", "row": "fx-group-create",
+        "menu": { "id": "sprk.CommandBar.sprk_matter.Form.Create", "label": "Create", "icon": "Add", "location": "Mscrm.Form.sprk_matter.MainTab.Actions.Controls._children", "sequence": "60" },
+        "members": [
+          "sprk.Wizard.Matter.CreateEvent.Button",
+          "sprk.Wizard.Matter.CreateProject.Button",
+          "sprk.Wizard.Matter.CreateTodo.Button",
+          "sprk.Wizard.Matter.SummarizeFiles.Button",
+          "sprk.Wizard.Matter.FindSimilar.Button"
+        ],
+        "ownedBy": "wizard ribbon family, smart-todo", "agreement": "https://github.com/spaarke-dev/spaarke/issues/3000#issuecomment-1"
+      }
+    ]
+  }
+}

@@ -137,11 +137,13 @@ public sealed class AgreementAiEditPlanSeamTests
         plan.TopicIds.Should().OnlyContain(t => topicIds.Contains(t));
 
         plan.StandardName.Should().Be("Spaarke NDA – Mutual");
-        plan.StandardVersion.Should().Be("1.2");
+        plan.StandardVersion.Should().Be("1.3");
         var basis = json.RootElement.GetProperty("review_basis");
-        basis.GetProperty("playbook").GetString().Should().Be("Spaarke NDA – Mutual");
-        basis.GetProperty("version").GetString().Should().Be("1.2");
-        json.RootElement.GetProperty("provenance").GetString().Should().Contain("Spaarke NDA – Mutual v1.2");
+        basis.GetProperty("playbook").ValueKind.Should().Be(JsonValueKind.Null, "page 1 must not name a playbook under 'Spaarke baseline positions (not tailored)' (the engine's summary intro reads playbook first)");
+        basis.GetProperty("version").GetString().Should().Be("1.3");
+        basis.GetProperty("source").GetString().Should().Be("spaarke-baseline", "the pinned standard is the Spaarke baseline, not a customer's playbook");
+        json.RootElement.GetProperty("provenance").GetString().Should().Contain("Spaarke baseline positions (not tailored) v1.3")
+            .And.NotContain("customer playbook");
         json.RootElement.GetProperty("date").GetString().Should().Be("2026-11-26T09:30:00Z", "the plan carries the review time of the injected clock");
         json.RootElement.GetProperty("author").GetString().Should().Be(AgreementEditPlanRequest.DefaultAuthor);
         plan.EditCount.Should().Be(json.RootElement.GetProperty("edits").GetArrayLength()).And.BeGreaterThan(0);
@@ -198,12 +200,12 @@ public sealed class AgreementAiEditPlanSeamTests
         sent.Select(s => s.GetProperty("text").GetString()).Should().Equal(expected.Select(s => s.GetProperty("text").GetString()));
         sent.Should().OnlyContain(s => s.EnumerateObject().Select(p => p.Name).SequenceEqual(new[] { "index", "number", "heading", "para_key", "text" }));
         input.GetProperty("standard").GetProperty("name").GetString().Should().Be("Spaarke NDA – Mutual");
-        input.GetProperty("standard").GetProperty("version").GetString().Should().Be("1.2");
+        input.GetProperty("standard").GetProperty("version").GetString().Should().Be("1.3");
         var topics = input.GetProperty("topics").EnumerateArray().ToList();
         topics.Select(t => t.GetProperty("id").GetString()).Should().BeEquivalentTo(AcceleratorTopicIds());
         topics.Should().OnlyContain(t => t.GetProperty("position").GetString()!.Contains("Preferred:"));
         topics.Single(t => t.GetProperty("id").GetString() == "nda.term").GetProperty("position").GetString()
-            .Should().Contain("provided that obligations with respect to trade secrets continue", "the position's model language is what the model is shown");
+            .Should().Contain("for any Confidential Information that is a trade secret, for as long as it remains a trade secret under applicable law", "the position's model language is what the model is shown");
 
         var schema = JsonDocument.Parse(rig.Schemas.Single()).RootElement;
         schema.GetProperty("properties").EnumerateObject().Select(p => p.Name).Should().Equal("edits", "unplaceable");
@@ -726,6 +728,35 @@ public sealed class AgreementAiEditPlanSeamTests
         rig.RegistryReader.Setup(r => r.GetRowsAsync(It.IsAny<CancellationToken>())).ThrowsAsync(new InvalidOperationException("dataverse"));
 
         var act = () => rig.Ai.ClassifyAsync(Classify("text"));
+
+        (await act.Should().ThrowAsync<AgreementAiException>()).Which.ReasonCode.Should().Be(AgreementAiException.CompletionFailed);
+    }
+
+    // Task 021c-4: the intake classifier reads the registry through the facade for its label, threshold and cache key.
+    [Fact]
+    public async Task GetAgreementTypes_GivesEveryRegistryRow_WithItsLabelThresholdCueAndFallback()
+    {
+        var rig = new Rig(_ => NdaClassification,
+        [
+            new("nda", "NDA Confidentiality", "Mutual or one-way nondisclosure terms.", false, 0.9m),
+            new("general", "General Agreement", "Any other agreement.", true, null),
+        ]);
+
+        var types = await rig.Ai.GetAgreementTypesAsync();
+
+        types.Should().Equal(
+            new AgreementTypeInfo("nda", "NDA Confidentiality", 0.9, "Mutual or one-way nondisclosure terms.", false),
+            new AgreementTypeInfo("general", "General Agreement", null, "Any other agreement.", true));
+        rig.Prompts.Should().BeEmpty("reading the registry is not a model call");
+    }
+
+    [Fact]
+    public async Task GetAgreementTypes_WhenTheRegistryReadFails_ThrowsCompletionFailed()
+    {
+        var rig = new Rig(_ => NdaClassification);
+        rig.RegistryReader.Setup(r => r.GetRowsAsync(It.IsAny<CancellationToken>())).ThrowsAsync(new InvalidOperationException("dataverse"));
+
+        var act = () => rig.Ai.GetAgreementTypesAsync();
 
         (await act.Should().ThrowAsync<AgreementAiException>()).Which.ReasonCode.Should().Be(AgreementAiException.CompletionFailed);
     }

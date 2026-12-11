@@ -341,9 +341,10 @@ public class OfficeEditAccessService
         {
             var row = await _entities.RetrieveAsync(record.EntityLogicalName, record.RecordId, ["sprk_accesspermission"], ct)
                 .ConfigureAwait(false);
+            // #3705: an own value that is no known level ranks as Restricted.
             if (row is null
-                || row.GetAttributeValue<Microsoft.Xrm.Sdk.OptionSetValue>("sprk_accesspermission")?.Value
-                    == ExternalParticipationService.AccessPermissionRestricted)
+                || Sprk.Bff.Api.Services.Dataverse.InheritedAccessPermission.RanksAsRestricted(
+                    row.GetAttributeValue<Microsoft.Xrm.Sdk.OptionSetValue>("sprk_accesspermission")?.Value))
                 return true;
 
             // #1478 (task 175): Restricted THROUGH a parent counts (task 174's effective rule); a chain that cannot be read

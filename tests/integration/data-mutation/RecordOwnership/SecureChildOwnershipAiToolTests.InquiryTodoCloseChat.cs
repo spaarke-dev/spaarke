@@ -2,6 +2,8 @@ using System.Text.Json;
 using FluentAssertions;
 using Sprk.Bff.Api.Api;
 using Sprk.Bff.Api.Infrastructure.Dataverse;
+using Sprk.Bff.Api.Models.Ai.Chat;
+using Sprk.Bff.Api.Services.Ai;
 using Sprk.Bff.Api.Services.Ai.Handlers;
 using Sprk.Bff.Api.Services.Signals;
 using Xunit;
@@ -11,8 +13,8 @@ namespace Sprk.Bff.Api.Tests.Integration.DataMutation.RecordOwnership;
 /// <summary>
 /// spaarke-ontology-platform-r1 task 234 (#3279, D-233; #1984, D-111): the chat update tool (<c>dataverse.update_record</c>) refuses
 /// completing or dismissing the "Record the outcome" To Do of an OPEN budget inquiry with the browser route's own guard
-/// (<see cref="ChildRecordEndpoints.InquiryTodoCloseRefusalAsync"/>), and writes nothing. The refusal comes after the confirm dialog
-/// (D-233 option B for the chat leg): the pre-confirm validation does no I/O, which the last test pins. Driven through the REAL handler
+/// (<see cref="ChildRecordEndpoints.InquiryTodoCloseRefusalAsync"/>), and writes nothing. The refusal is asked after the confirm dialog
+/// (defence in depth) and, since DI-181 (#3291), also BEFORE it by the async pre-confirm validation; the synchronous validation still does no I/O. Driven through the REAL handler
 /// over the scripted caller Dataverse of this harness, with the same world as the route's tests.
 /// </summary>
 public sealed partial class SecureChildOwnershipAiToolTests
@@ -134,25 +136,131 @@ public sealed partial class SecureChildOwnershipAiToolTests
         InquiryReads.Should().BeEmpty("only a write that closes a To Do is checked");
     }
 
+    // ── DI-181 (#3291): the ASYNC pre-confirm validation refuses an open inquiry's To Do BEFORE the dialog ─────────────
+
+    private DataverseUpdateRecordHandler PreConfirmHandler() =>
+        new(_user, new Sprk.Bff.Api.Tests.Integration.DataMutation.CoreAncestorStamping.StampWorld().AfterWriteRestamp,
+            CreateLogger<DataverseUpdateRecordHandler>(), _world.Resolver(),
+            Sprk.Bff.Api.Tests.TestInfrastructure.SecureRootFilingGateFixtures.NothingSecure());
+
+    private static ChatInvocationContext PreConfirmContext(string table, Guid id, Dictionary<string, object?> item) =>
+        BuildChatInvocationContext(toolArgumentsJson: JsonSerializer.Serialize(new { tablename = table, recordId = id, item }));
+
+    // Called THROUGH the interface, as the gate's adapter calls it: a default interface member has no `override`, so a signature
+    // drift on the handler would compile and silently fall back to the no-op default. Calling the class directly would hide that.
+    private Task<ToolValidationResult> PreConfirm(string table, Guid id, Dictionary<string, object?> item) =>
+        ((IToolHandler)PreConfirmHandler())
+            .ValidateChatBeforeConfirmAsync(
+                PreConfirmContext(table, id, item), BuildAnalysisTool(nameof(DataverseUpdateRecordHandler)), CancellationToken.None)
+            .AsTask();
+
     [Fact]
-    public void ChatTool_ThePreConfirmValidation_DoesNoIo_SoTheInquiryRefusalComesAfterTheConfirm_KnownLimit()
+    public async Task PreConfirm_AnOpenInquirysToDoClose_IsRefusedBeforeTheDialog_InTheWordsOfThePostConfirmRefusal()
     {
         InquiryTodoWorld($"serviceRequestId={OpenInquiry:D}", InquiryMatter);
         ScriptInquiryReads();
-        var args = JsonSerializer.Serialize(new
-        {
-            tablename = "sprk_todo",
-            recordId = InquiryTodo,
-            item = new Dictionary<string, object> { ["statecode"] = 1, ["statuscode"] = 2 },
-        });
 
-        var validation = new DataverseUpdateRecordHandler(
-                _user, new Sprk.Bff.Api.Tests.Integration.DataMutation.CoreAncestorStamping.StampWorld().AfterWriteRestamp,
-                CreateLogger<DataverseUpdateRecordHandler>(), _world.Resolver(),
-                Sprk.Bff.Api.Tests.TestInfrastructure.SecureRootFilingGateFixtures.NothingSecure())
-            .ValidateChat(BuildChatInvocationContext(toolArgumentsJson: args), BuildAnalysisTool(nameof(DataverseUpdateRecordHandler)));
+        var validation = await PreConfirm("sprk_todo", InquiryTodo, Completion());
+        var afterConfirm = await UpdateRecord("sprk_todo", InquiryTodo, ChatItem(Completion()));
 
-        validation.IsValid.Should().BeTrue("ValidateChat does no I/O (D-233: the chat refusal comes after the confirm dialog)");
+        validation.IsValid.Should().BeFalse("the person is never asked to confirm a close that will be refused");
+        afterConfirm.Success.Should().BeFalse();
+        validation.Errors.Should().ContainSingle().Which.Should().Be(afterConfirm.ErrorMessage, "only the timing changed");
+        validation.Errors[0].Should().Contain("record the outcome on the inquiry first")
+            .And.Contain(ChildRecordEndpoints.InquiryDispositionRequiredDetail)
+            .And.Contain(DecisionCommitReasons.InquiryDispositionRequired);
+        _user.Patches.Should().BeEmpty("nothing is written on either leg");
+    }
+
+    [Theory]
+    [InlineData(1, 100000001)] // the inquiry is closed
+    [InlineData(0, 100000000)] // an inbound service request is not an inquiry
+    public async Task PreConfirm_TheToDoOfAClosedInquiry_OrOfANonInquiry_PassesToItsDialog_MustNotFire(int state, int direction)
+    {
+        InquiryTodoWorld($"serviceRequestId={OpenInquiry:D}", matter: null, inquiryState: state, direction: direction);
+        ScriptInquiryReads();
+
+        (await PreConfirm("sprk_todo", InquiryTodo, Completion())).IsValid.Should().BeTrue();
+        _user.Patches.Should().BeEmpty("the pre-confirm check writes nothing");
+    }
+
+    [Fact]
+    public async Task PreConfirm_AToDoWithNoInquiry_PassesToItsDialog_MustNotFire()
+    {
+        InquiryTodoWorld(notes: null, matter: null);
+        ScriptInquiryReads();
+
+        (await PreConfirm("sprk_todo", InquiryTodo, Completion())).IsValid.Should().BeTrue();
+    }
+
+    [Fact]
+    public async Task PreConfirm_AnUpdateThatDoesNotCloseTheToDo_OrAnotherTable_ReadsNothing_MustNotFire()
+    {
+        InquiryTodoWorld($"serviceRequestId={OpenInquiry:D}", InquiryMatter);
+        ScriptInquiryReads();
+        var reads = new List<string>();
+        var inner = _user.GetOverride;
+        _user.GetOverride = path => { reads.Add(path); return inner?.Invoke(path); };
+
+        (await PreConfirm("sprk_todo", InquiryTodo, new() { ["sprk_name"] = "renamed", ["statecode"] = 0 })).IsValid.Should().BeTrue();
+        (await PreConfirm("sprk_event", InquiryTodo, Completion())).IsValid.Should().BeTrue();
+
+        reads.Should().BeEmpty("only a close of a To Do is checked, and nothing else costs a read");
+        InquiryReads.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task PreConfirm_AnInquiryLookupFault_PassesToTheDialog_AndThePostConfirmCheckStillFailsClosed()
+    {
+        InquiryTodoWorld($"serviceRequestId={OpenInquiry:D}", InquiryMatter);
+        ScriptInquiryReads(_ => DataverseUserResponse.Fail(500, DataverseUserClientErrorCodes.BadRequest, "Scripted fault."));
+
+        (await PreConfirm("sprk_todo", InquiryTodo, Completion())).IsValid.Should().BeTrue("a fault is not proof the close is refused");
+        var afterConfirm = await UpdateRecord("sprk_todo", InquiryTodo, ChatItem(Completion()));
+
+        afterConfirm.Success.Should().BeFalse();
+        afterConfirm.ErrorCode.Should().Be(ChildRecordEndpoints.InquiryCheckUnavailableCode);
+        _user.Patches.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task PreConfirm_TheToDoRowCannotBeRead_PassesToTheDialog()
+    {
+        InquiryTodoWorld($"serviceRequestId={OpenInquiry:D}", InquiryMatter);
+        ScriptInquiryReads();
+        var inner = _user.GetOverride;
+        _user.GetOverride = path => path.StartsWith("sprk_todos(", StringComparison.Ordinal)
+            ? DataverseUserResponse.Fail(500, DataverseUserClientErrorCodes.BadRequest, "Scripted fault.")
+            : inner?.Invoke(path);
+
+        (await PreConfirm("sprk_todo", InquiryTodo, Completion())).IsValid.Should().BeTrue();
+    }
+
+    [Fact]
+    public async Task PostConfirm_TheInquiryOpensBetweenTheDialogAndTheWrite_IsStillRefused_DefenceInDepth()
+    {
+        InquiryTodoWorld($"serviceRequestId={OpenInquiry:D}", matter: null, inquiryState: 1); // closed when the dialog is built
+        ScriptInquiryReads();
+        (await PreConfirm("sprk_todo", InquiryTodo, Completion())).IsValid.Should().BeTrue();
+
+        _user.RowValues[OpenInquiry] = new() { ["statecode"] = 0, ["sprk_direction"] = 100000001 }; // reopened before the confirm
+        var afterConfirm = await UpdateRecord("sprk_todo", InquiryTodo, ChatItem(Completion()));
+
+        afterConfirm.Success.Should().BeFalse();
+        afterConfirm.ErrorCode.Should().Be(DecisionCommitReasons.InquiryDispositionRequired);
+        _user.Patches.Should().BeEmpty();
+    }
+
+    [Fact]
+    public void ChatTool_TheSyncValidateChat_StillDoesNoIo_EvenForAnOpenInquirysToDo()
+    {
+        InquiryTodoWorld($"serviceRequestId={OpenInquiry:D}", InquiryMatter);
+        ScriptInquiryReads();
+
+        var validation = PreConfirmHandler().ValidateChat(
+            PreConfirmContext("sprk_todo", InquiryTodo, Completion()), BuildAnalysisTool(nameof(DataverseUpdateRecordHandler)));
+
+        validation.IsValid.Should().BeTrue("the synchronous ValidateChat does no I/O for every handler; the read lives in the async member");
         InquiryReads.Should().BeEmpty();
     }
 }

@@ -24,7 +24,19 @@ namespace Sprk.Bff.Api.Infrastructure.ExternalAccess;
 /// grandparent's: at most <see cref="MaxHops"/> parent hops. The first link found decides, through THE task 065 rule
 /// (<see cref="CommunicationOpenThreadGate.ReadVisibleCommunicationIdsAsync"/>, reused, never copied: flag JSON
 /// <c>false</c>, a thread set, the thread explicitly Open now). Derived at read time, never stamped, so lowering the flag
-/// (<c>CommunicationInternalOnlyFloor.LowerWhenSafeAsync</c>) shows the documents with nothing else written.</item>
+/// (<c>CommunicationInternalOnlyFloor.LowerWhenSafeAsync</c>) shows the documents with nothing else written. Task 160
+/// (spaarkeai-word-add-in-r1, uac-r2 review M4 / R2-M2a–f): the same first communication also hides the document when its
+/// OWN <c>sprk_accesspermission</c> reads Restricted or unreadable (an absent column, a value that is not an integer, an
+/// unknown option: <see cref="AccessPermissionOf"/>). An explicit null, Standard and Limited do not hide on this leg (Limited
+/// follows the access evaluator, which vetoes contacts on Restricted only; decided with uac-r2 2026-12-04). The value rides
+/// in the 065 rule's own communication read (<c>hideRestrictedAccess</c>), so it costs no request; the 065 rule's other
+/// caller (<see cref="ExternalVisibility"/>'s communication node) does not ask for it and is unchanged. Task 154 (uac-r2
+/// 2026-12-05): the same read also hides the document while that communication carries the retry marker of an unfinished
+/// re-file of its email documents (<see cref="CommunicationOpenThreadGate.DocumentFilingPendingField"/>; set, or absent from
+/// the answer), whatever the caller's root: the documents may still be filed to a record the communication has left. Decision B
+/// (uac-r2 2026-12-09): a communication hidden by that veto (or whose row did not come back) reads
+/// <see cref="DocumentNarrowingReason.CommunicationRestricted"/>; one hidden only as internal-only or with no Open thread reads
+/// <see cref="DocumentNarrowingReason.CommunicationHidden"/>. Both hide alike.</item>
 /// <item><b>A Restricted ancestor</b> (main-session scope addition and decision, 2026-10-20). On the SAME walk, ANY
 /// ancestor document (parent, grandparent, great-grandparent) whose own value reads Restricted (or unreadable) hides the
 /// descendant: an attachment under a Restricted .eml is hidden, even when the attachment carries its own visible link. The
@@ -49,7 +61,8 @@ namespace Sprk.Bff.Api.Infrastructure.ExternalAccess;
 /// no link and no parent). Otherwise one batched read per hop level over the DISTINCT parents still undecided (OR-filter
 /// chunks of <see cref="ChunkSize"/> ids, the URL bound, up to <see cref="CommunicationOpenThreadGate.MaxChunksInFlight"/>
 /// in flight at once; a parent already on the page or read at an earlier hop is not read again), then the 065 rule's two
-/// batched reads (communications, threads) over the DISTINCT communications, chunked the same way. Never one read per row.
+/// batched reads (communications, threads) over the DISTINCT communications, chunked the same way (task 160: the
+/// communication's Access Permission is one more column of the communication read, not another request). Never one read per row.
 /// The counts are returned (<see cref="DocumentNarrowingResult.Cost"/>) and logged once per request by the seam. No cache:
 /// an own Access Permission change or a flag change applies on the next request.</para>
 /// <para><b>Component Justification (CLAUDE.md §11):</b> (1) Existing — <see cref="ExternalMultiRootRule"/> decides by
@@ -208,19 +221,25 @@ internal static class ExternalDocumentNarrowing
     /// read, which says nothing about its value, so it is treated as unreadable (fix round 3f); <c>SkipsOwnLeg</c>
     /// never lifts an unreadable own value.
     /// </summary>
-    private static DocumentNarrowingRow FromJson(Guid documentId, Func<string, JsonElement?> valueOf)
-    {
-        var own = valueOf(AccessPermissionField) is { } permission
-            ? permission.ValueKind switch
-            {
-                JsonValueKind.Null or JsonValueKind.Undefined => DocumentPermission.NotNarrowed,
-                JsonValueKind.Number when permission.TryGetInt32(out var value) => PermissionOf(value),
-                _ => DocumentPermission.Unreadable,
-            }
-            : DocumentPermission.Unreadable;
-        return new DocumentNarrowingRow(
-            documentId, own, JsonLink(valueOf(RelatedCommunicationValue)), JsonLink(valueOf(ParentDocumentValue)));
-    }
+    private static DocumentNarrowingRow FromJson(Guid documentId, Func<string, JsonElement?> valueOf) =>
+        new(documentId, AccessPermissionOf(valueOf(AccessPermissionField)),
+            JsonLink(valueOf(RelatedCommunicationValue)), JsonLink(valueOf(ParentDocumentValue)));
+
+    /// <summary>
+    /// THE reading of one Web API <c>sprk_accesspermission</c> value (<see langword="null"/>: the row did not carry the column),
+    /// for a document's own and ancestor legs and (task 160) a communication's own value
+    /// (<see cref="CommunicationOpenThreadGate.ReadVisibleCommunicationIdsAsync(IEnumerable{Guid}, CommunicationOpenThreadGate.RowQuery, CancellationToken, bool)"/>):
+    /// an explicit JSON null narrows nothing; Standard and Limited narrow nothing; Restricted is Restricted; an absent column, a
+    /// value that is not an integer, and an integer that is not a known level are unreadable (fail closed).
+    /// </summary>
+    internal static DocumentPermission AccessPermissionOf(JsonElement? value) => value is { } permission
+        ? permission.ValueKind switch
+        {
+            JsonValueKind.Null or JsonValueKind.Undefined => DocumentPermission.NotNarrowed,
+            JsonValueKind.Number when permission.TryGetInt32(out var level) => PermissionOf(level),
+            _ => DocumentPermission.Unreadable,
+        }
+        : DocumentPermission.Unreadable;
 
     /// <summary>An explicit JSON null: <see cref="Guid.Empty"/> (not set); a non-empty GUID string: that id; anything else, and a
     /// column that is ABSENT from the row (it was not read; fix round 3d), unreadable.</summary>
@@ -287,17 +306,23 @@ internal static class ExternalDocumentNarrowing
         var hopLevels = await WalkChainsAsync(
             input, (ids, c) => ReadDocumentsByIdAsync(ids, query, c), Visit, End, ct).ConfigureAwait(false);
 
-        // The communication leg, for the subjects whose whole walk passed (a hidden walk needs no communication read).
+        // The communication leg, for the subjects whose whole walk passed (a hidden walk needs no communication read). Task 160: the
+        // same batched read also carries each communication's own Access Permission and leaves a Restricted or unreadable one out.
         var linked = communicationOf.Where(kv => !decided.ContainsKey(kv.Key)).ToList();
         if (linked.Count > 0)
         {
-            var visible = await CommunicationOpenThreadGate.ReadVisibleCommunicationIdsAsync(
-                linked.Select(kv => kv.Value), query, ct).ConfigureAwait(false);
+            // Decision B (uac-r2, 2026-12-09): a communication the veto hid (own Access Permission narrowed or unreadable, filing
+            // pending, row not returned) says CommunicationRestricted; one hidden only because it is internal-only or has no Open
+            // thread says CommunicationHidden. Both hide exactly as before.
+            var read = await CommunicationOpenThreadGate.ReadVisibleCommunicationIdsAsync(
+                linked.Select(kv => kv.Value), query, hideRestrictedAccess: true, ct).ConfigureAwait(false);
             foreach (var (subject, communicationId) in linked)
             {
-                decided[subject] = visible.Contains(communicationId)
+                decided[subject] = read.Visible.Contains(communicationId)
                     ? DocumentNarrowingReason.Visible
-                    : DocumentNarrowingReason.CommunicationHidden;
+                    : read.Vetoed.Contains(communicationId)
+                        ? DocumentNarrowingReason.CommunicationRestricted
+                        : DocumentNarrowingReason.CommunicationHidden;
             }
         }
 
@@ -768,6 +793,15 @@ internal enum DocumentNarrowingReason
     Cycle,
     ChainTooLong,
     ReadFailed,
+
+    /// <summary>
+    /// Decision B (unified-access-control-r2 2026-12-09, for messaging-communication-app-r4 FR-09 (b)): the document's first
+    /// communication is hidden by its own narrowing — its own Access Permission reads Restricted or unreadable, its email
+    /// documents' re-file is pending, or its row did not come back. It hides exactly as <see cref="CommunicationHidden"/> does
+    /// (that reason now means only internal-only or no Open thread); the split lets a copy rule tell the two apart. Appended
+    /// last so the earlier members keep their values.
+    /// </summary>
+    CommunicationRestricted,
 }
 
 /// <summary>
@@ -855,6 +889,7 @@ public sealed class DocumentNarrowingResult
         DocumentNarrowingReason.AncestorRestricted => "ancestor_restricted",
         DocumentNarrowingReason.AncestorUnreadable => "ancestor_unreadable",
         DocumentNarrowingReason.CommunicationHidden => "related_communication_hidden",
+        DocumentNarrowingReason.CommunicationRestricted => "related_communication_restricted",
         DocumentNarrowingReason.LinkUnreadable => "link_unreadable",
         DocumentNarrowingReason.ParentUnreadable => "parent_unreadable",
         DocumentNarrowingReason.ParentNotFound => "parent_not_found",

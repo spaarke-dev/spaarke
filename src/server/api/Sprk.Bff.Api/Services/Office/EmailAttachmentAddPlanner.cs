@@ -159,7 +159,26 @@ public class EmailAttachmentAddPlanner
         /// </summary>
         public IReadOnlyList<Workers.Office.Messages.SelectedAttachmentPayload> Picks { get; init; } =
             Array.Empty<Workers.Office.Messages.SelectedAttachmentPayload>();
+
+        /// <summary>
+        /// Task 155e (F3): the <c>.eml</c> row's own filing (<see cref="FilingOf"/>), read in this plan's one read of the row, for
+        /// the add to copy onto its new children; <see langword="null"/> when the row names no filing record.
+        /// </summary>
+        public EmlFiling? Filing { get; init; }
     }
+
+    /// <summary>
+    /// Task 155e (F3): an <c>.eml</c> row's own filing as stored: the record each filing lookup it holds names (the direct and
+    /// related columns <see cref="EmailDocumentFilingMap.OwnedColumns"/> lists), its owner team, and its Access Permission with its
+    /// record — both, or neither when the row holds a value without its record (a create stages a value only with its record).
+    /// </summary>
+    /// <param name="Targets">Lookup column → the record it names; never empty.</param>
+    /// <param name="OwningTeamId">The row's <c>ownerid</c> when it is a team; otherwise <see langword="null"/>.</param>
+    public sealed record EmlFiling(
+        IReadOnlyDictionary<string, Microsoft.Xrm.Sdk.EntityReference?> Targets,
+        Guid? OwningTeamId,
+        int? AccessPermission,
+        string? AccessRecord);
 
     /// <summary>
     /// The plan for a re-save of an email whose earlier save created <paramref name="emlDocumentId"/> on
@@ -175,6 +194,9 @@ public class EmailAttachmentAddPlanner
     /// <para>The <c>.eml</c> must still be filed to the request's record (<see cref="IsFiledTo"/>): the job that named it was
     /// found by an idempotency key, which says nothing about WHERE the email was filed (the client may send its own key, and
     /// the <c>.eml</c> may have been re-filed since). Otherwise nothing is added.</para>
+    /// <para>Task 155h: with <paramref name="filedAs"/> (the targets of the save's 155 decision for an <c>.eml</c> filed like its
+    /// Resolved communication), the <c>.eml</c> must instead be filed exactly as those targets (<see cref="IsFiledExactlyAs"/>);
+    /// the request's record is not compared.</para>
     /// </remarks>
     public async Task<Plan?> PlanAsync(
         Guid emlDocumentId,
@@ -183,8 +205,20 @@ public class EmailAttachmentAddPlanner
         string? targetLogicalName,
         Guid targetRecordId,
         CancellationToken cancellationToken,
-        IReadOnlyCollection<SelectedAttachmentPayload>? picks = null)
-        => (await PlanCoreAsync(emlDocumentId, emlItemId, selection, targetLogicalName, targetRecordId, cancellationToken, picks: picks)).Plan;
+        IReadOnlyCollection<SelectedAttachmentPayload>? picks = null,
+        IReadOnlyDictionary<string, Microsoft.Xrm.Sdk.EntityReference?>? filedAs = null)
+        => (await PlanCoreAsync(
+            emlDocumentId, emlItemId, selection, targetLogicalName, targetRecordId, cancellationToken, picks: picks, filedAs: filedAs)).Plan;
+
+    /// <summary>
+    /// Task 155h: the <c>.eml</c> row's own <c>sprk_relatedcommunication</c> (app-only), or <see langword="null"/> when it has none or
+    /// the row is gone. A read that faults throws: the caller answers the re-save as a duplicate.
+    /// </summary>
+    internal async Task<Guid?> CommunicationOfEmlAsync(Guid emlDocumentId, CancellationToken cancellationToken)
+    {
+        var row = await _entities.RetrieveAsync("sprk_document", emlDocumentId, [RelatedCommunicationColumn], cancellationToken);
+        return CommunicationOf(row);
+    }
 
     /// <summary>
     /// Task 141: why <see cref="PlanForSavedEmailAsync"/> has no plan to act on.
@@ -279,7 +313,8 @@ public class EmailAttachmentAddPlanner
         Guid targetRecordId,
         CancellationToken cancellationToken,
         RequestEmailKeys? requestEmail = null,
-        IReadOnlyCollection<SelectedAttachmentPayload>? picks = null)
+        IReadOnlyCollection<SelectedAttachmentPayload>? picks = null,
+        IReadOnlyDictionary<string, Microsoft.Xrm.Sdk.EntityReference?>? filedAs = null)
     {
         var eml = await _documents.GetDocumentAsync(emlDocumentId.ToString("D"), cancellationToken);
         var itemId = emlItemId ?? eml?.GraphItemId;
@@ -299,10 +334,12 @@ public class EmailAttachmentAddPlanner
         }
 
         // A named add (task 141) also reads the row's own message id and conversation index (its children carry them, F4) and
-        // its invoice-submission marker (F5), in the same read; the communication link is one of the filing columns.
+        // its invoice-submission marker (F5), in the same read; the communication link is one of the filing columns. Task 155e
+        // (F3): every add also reads the row's owner and Access Permission with its record, which its children copy (FilingOf).
+        var filingColumns = DocumentLinkFields.LogicalNames.Concat(EmlFilingColumns);
         var columns = requestEmail is null
-            ? DocumentLinkFields.LogicalNames.ToArray()
-            : DocumentLinkFields.LogicalNames
+            ? filingColumns.ToArray()
+            : filingColumns
                 .Append(EmailMessageIdColumn)
                 .Append(EmailConversationIndexColumn)
                 .Append(InheritedAccessPermission.SubmissionMarkerColumn)
@@ -331,8 +368,12 @@ public class EmailAttachmentAddPlanner
         // Task 143: THE "filed" rule (FiledRecordAsync): the .eml's own record link, else its communication's record. A named
         // add that names NO record adds only under an .eml filed to neither; one that names a record, only under an .eml filed
         // to that record by the rule. The key-matched add (task 138) always names its save's record.
+        // Task 155h: a key-matched re-save of an .eml filed like its Resolved communication is placed by that filing (the save's
+        // 155 decision), never by the request's record; the row must hold exactly those targets.
         var namesNoRecord = requestEmail is not null && targetLogicalName is null && targetRecordId == Guid.Empty;
-        var placement = await IsPlacedHereAsync(emlDocumentId, filing, namesNoRecord, targetLogicalName, targetRecordId, cancellationToken);
+        var placement = filedAs is not null
+            ? IsFiledExactlyAs(filing, filedAs)
+            : await IsPlacedHereAsync(emlDocumentId, filing, namesNoRecord, targetLogicalName, targetRecordId, cancellationToken);
         if (placement is null)
         {
             // The .eml has no record link of its own and its communication could not be read: where it is filed is not
@@ -467,6 +508,7 @@ public class EmailAttachmentAddPlanner
                             : NonEmpty(filing?.GetAttributeValue<string>(EmailConversationIndexColumn)),
                         NamedEmail = requestEmail is not null,
                         Picks = missingParts.Select(PickOf).ToList(),
+                        Filing = FilingOf(filing),
                     });
         }
         finally
@@ -1017,6 +1059,40 @@ public class EmailAttachmentAddPlanner
                 || id == Guid.Empty);
 
     /// <summary>
+    /// Task 155h: whether the <c>.eml</c> row is filed EXACTLY as <paramref name="targets"/> (the targets of the save's 155 decision
+    /// for an <c>.eml</c> filed like its Resolved communication): every <see cref="DocumentLinkFields.All"/> column except
+    /// <see cref="EmailIdentityLinkColumns"/> holds the record the targets name for it, or is empty where they name none. Used only
+    /// by the key-matched add of such an <c>.eml</c>; <see cref="IsFiledTo"/> and <see cref="IsPlacedHereAsync"/> are unchanged
+    /// for every other caller. A row filed otherwise (C was re-filed and the mirror has not caught up, or the <c>.eml</c> was
+    /// re-filed on its own), a target column outside those links, no target, or an unreadable row is not placed: fail closed.
+    /// </summary>
+    internal static bool IsFiledExactlyAs(
+        Microsoft.Xrm.Sdk.Entity? emlRow,
+        IReadOnlyDictionary<string, Microsoft.Xrm.Sdk.EntityReference?> targets)
+    {
+        if (emlRow is null)
+        {
+            return false;
+        }
+
+        var linkColumns = DocumentLinkFields.All
+            .Where(f => !EmailIdentityLinkColumns.Contains(f.LogicalName))
+            .Select(f => f.LogicalName)
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var named = targets
+            .Where(t => t.Value is { Id: var id } && id != Guid.Empty)
+            .ToDictionary(t => t.Key, t => t.Value!.Id, StringComparer.OrdinalIgnoreCase);
+        if (named.Count == 0 || named.Keys.Any(column => !linkColumns.Contains(column)))
+        {
+            return false;
+        }
+
+        return linkColumns.All(column =>
+            (emlRow.GetAttributeValue<Microsoft.Xrm.Sdk.EntityReference>(column) is { Id: var held } ? held : Guid.Empty)
+            == (named.TryGetValue(column, out var wanted) ? wanted : Guid.Empty));
+    }
+
+    /// <summary>
     /// The attachment selection rule of an email save: <c>null</c> = every attachment, a list = the attachments with those
     /// file names (case-insensitive). The caller handles <c>[]</c> (none) before asking.
     /// </summary>
@@ -1163,4 +1239,40 @@ public class EmailAttachmentAddPlanner
         emlRow?.GetAttributeValue<bool?>(InheritedAccessPermission.SubmissionMarkerColumn) == true;
 
     private static string? NonEmpty(string? value) => string.IsNullOrWhiteSpace(value) ? null : value;
+
+    private const string OwnerColumn = "ownerid";
+
+    /// <summary>Task 155e (F3): the row's columns besides its links that <see cref="FilingOf"/> reads.</summary>
+    private static readonly string[] EmlFilingColumns =
+        [OwnerColumn, InheritedAccessPermission.Column, Sprk.Bff.Api.Services.Access.AccessInheritance.Column];
+
+    /// <summary>
+    /// Task 155e (F3): <paramref name="emlRow"/>'s own filing (<see cref="EmlFiling"/>) as this plan read it; <see langword="null"/>
+    /// when the row names no record in a filing lookup (the add then copies nothing and runs as before).
+    /// </summary>
+    internal static EmlFiling? FilingOf(Microsoft.Xrm.Sdk.Entity? emlRow)
+    {
+        if (emlRow is null)
+            return null;
+
+        var targets = new Dictionary<string, Microsoft.Xrm.Sdk.EntityReference?>(StringComparer.OrdinalIgnoreCase);
+        foreach (var column in EmailDocumentFilingMap.OwnedColumns)
+        {
+            if (emlRow.GetAttributeValue<Microsoft.Xrm.Sdk.EntityReference>(column) is { } link && link.Id != Guid.Empty)
+                targets[column] = new Microsoft.Xrm.Sdk.EntityReference(link.LogicalName, link.Id);
+        }
+
+        if (targets.Count == 0)
+            return null;
+
+        var owner = emlRow.GetAttributeValue<Microsoft.Xrm.Sdk.EntityReference>(OwnerColumn);
+        var permission = emlRow.GetAttributeValue<Microsoft.Xrm.Sdk.OptionSetValue>(InheritedAccessPermission.Column)?.Value;
+        var record = NonEmpty(emlRow.GetAttributeValue<string>(Sprk.Bff.Api.Services.Access.AccessInheritance.Column));
+        var withRecord = permission is not null && record is not null;
+        return new EmlFiling(
+            targets,
+            owner is { LogicalName: "team" } && owner.Id != Guid.Empty ? owner.Id : null,
+            withRecord ? permission : null,
+            withRecord ? record : null);
+    }
 }

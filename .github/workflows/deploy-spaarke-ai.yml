@@ -47,6 +47,8 @@ on:
       - 'src/solutions/DocumentUploadWizard/**'
       - 'src/solutions/FindSimilarCodePage/**'
       - 'src/solutions/WorkspaceLayoutWizard/**'
+      # The page's vite.config.ts is built by this shared factory (#3052): a change to it changes the Console bundle.
+      - 'src/solutions/vite.wizard.shared.ts'
       - '.github/workflows/deploy-spaarke-ai.yml'
   workflow_dispatch:
     inputs:
@@ -204,6 +206,11 @@ jobs:
           tenant-id: ${{ secrets.AZURE_TENANT_ID }}
           subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
 
+      - name: Check sign-in redirect pages exist (#3691)
+        shell: pwsh
+        run: |
+          ./scripts/Assert-AuthRedirectPages.ps1 -DataverseUrl '${{ env.DATAVERSE_URL }}'
+
       - name: Deploy web resource to Dataverse
         shell: pwsh
         run: |
@@ -285,6 +292,11 @@ jobs:
           client-id: ${{ secrets.AZURE_CLIENT_ID }}
           tenant-id: ${{ secrets.AZURE_TENANT_ID }}
           subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+
+      - name: Check sign-in redirect pages exist (#3691)
+        shell: pwsh
+        run: |
+          ./scripts/Assert-AuthRedirectPages.ps1 -DataverseUrl '${{ env.DATAVERSE_URL }}'
 
       - name: Deploy web resource to production Dataverse
         shell: pwsh

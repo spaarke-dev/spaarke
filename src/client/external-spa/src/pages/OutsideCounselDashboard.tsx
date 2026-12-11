@@ -61,10 +61,12 @@ import {
   ArrowClockwiseRegular,
   CheckmarkCircleRegular,
   InfoRegular,
+  AlertOffRegular,
 } from '@fluentui/react-icons';
 
 import { useExternalContext } from '../hooks/useExternalContext';
 import { getProjects, getEvents, getDocuments } from '../api/web-api-client';
+import { EmptyState } from '@spaarke/ui-components/components/EmptyState';
 import { daysBetweenLocalMidnight, parseDueDate } from '@spaarke/ui-components/utils/dateLocal';
 import type { ODataProject, ODataDocument, ODataEvent } from '../api/web-api-client';
 import { PageContainer } from '../components/PageContainer';
@@ -204,11 +206,6 @@ const useStyles = makeStyles({
     minWidth: '300px',
     maxWidth: '400px',
   },
-  notifEmpty: {
-    padding: tokens.spacingVerticalM,
-    color: tokens.colorNeutralForeground3,
-    textAlign: 'center',
-  },
   notifItem: {
     display: 'flex',
     alignItems: 'flex-start',
@@ -221,16 +218,8 @@ const useStyles = makeStyles({
     ':last-child': { borderBottomStyle: 'none' },
   },
   // Misc
-  emptyState: {
-    display: 'flex',
-    flexDirection: 'column',
-    alignItems: 'center',
-    justifyContent: 'center',
-    padding: tokens.spacingVerticalXL,
-    gap: tokens.spacingVerticalS,
-    textAlign: 'center',
-  },
-  emptyStateText: { color: tokens.colorNeutralForeground3 },
+  // The shared EmptyState leaves the icon's colour to its caller (R4 task 024, FR-17).
+  emptyIcon: { color: tokens.colorNeutralForeground4 },
   spinnerContainer: {
     display: 'flex',
     justifyContent: 'center',
@@ -413,18 +402,6 @@ const SectionSpinner: React.FC<{ label: string }> = ({ label }) => {
   );
 };
 
-const EmptyState: React.FC<{ message: string; icon?: React.ReactElement }> = ({ message, icon }) => {
-  const styles = useStyles();
-  return (
-    <div className={styles.emptyState}>
-      {icon && <span style={{ color: tokens.colorNeutralForeground4, fontSize: '32px' }}>{icon}</span>}
-      <Text size={300} className={styles.emptyStateText}>
-        {message}
-      </Text>
-    </div>
-  );
-};
-
 // ---------------------------------------------------------------------------
 // Notifications popover
 // ---------------------------------------------------------------------------
@@ -450,9 +427,11 @@ const NotificationsPopover: React.FC<{ items: NotificationItem[] }> = ({ items }
           Notifications
         </Text>
         {items.length === 0 ? (
-          <div className={styles.notifEmpty}>
-            <Text size={300}>No notifications at this time.</Text>
-          </div>
+          <EmptyState
+            size="compact"
+            icon={<AlertOffRegular className={styles.emptyIcon} />}
+            heading="No notifications at this time."
+          />
         ) : (
           items.map(item => (
             <div key={item.id} className={styles.notifItem}>
@@ -499,7 +478,11 @@ const RecentActivitySection: React.FC<{
       ) : items.length === 0 ? (
         // An incomplete empty list is not "no activity": the notice above says it could not be loaded.
         truncated ? null : (
-          <EmptyState message="No recent activity found across your projects." icon={<CalendarRegular />} />
+          <EmptyState
+            size="compact"
+            icon={<CalendarRegular className={styles.emptyIcon} />}
+            heading="No recent activity found across your projects."
+          />
         )
       ) : (
         <div className={styles.itemList}>
@@ -547,7 +530,11 @@ const UpcomingSection: React.FC<{ items: UpcomingItem[]; truncated: boolean; isL
       ) : items.length === 0 ? (
         // Task 105: an incomplete empty list is not "nothing upcoming".
         truncated ? null : (
-          <EmptyState message="No upcoming events or tasks in the next 30 days." icon={<CheckmarkCircleRegular />} />
+          <EmptyState
+            size="compact"
+            icon={<CheckmarkCircleRegular className={styles.emptyIcon} />}
+            heading="No upcoming events or tasks in the next 30 days."
+          />
         )
       ) : (
         <div className={styles.itemList}>
@@ -594,8 +581,10 @@ const MyProjectsSection: React.FC<{
         <SectionSpinner label="Loading projects..." />
       ) : rows.length === 0 ? (
         <EmptyState
-          message="You do not have access to any projects yet. Contact your administrator to request access."
-          icon={<FolderRegular />}
+          size="compact"
+          icon={<FolderRegular className={styles.emptyIcon} />}
+          heading="You do not have access to any projects yet."
+          description="Contact your administrator to request access."
         />
       ) : (
         <DataGrid
@@ -659,7 +648,11 @@ const MyDocumentsSection: React.FC<{
         truncated ? (
           <TruncatedListNotice truncated shown={0} noun="documents" />
         ) : (
-          <EmptyState message="No documents found across your projects." icon={<FolderRegular />} />
+          <EmptyState
+            size="compact"
+            icon={<FolderRegular className={styles.emptyIcon} />}
+            heading="No documents found across your projects."
+          />
         )
       ) : (
         <div>

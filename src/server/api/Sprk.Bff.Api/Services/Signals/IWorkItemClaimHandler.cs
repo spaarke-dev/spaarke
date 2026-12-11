@@ -90,10 +90,13 @@ public sealed record DecisionPlanPrerequisite(
 /// number (the table numbers its rows 1..N) and a client must not show it as one.</param>
 /// <param name="Code">The closed reason code (the engine's <c>EDIT_REFUSAL_CODES</c>, or <c>edit_invalid</c>).</param>
 /// <param name="TopicId">The pinned standard's topic id; null, and not serialized, when the edit named none.</param>
+/// <param name="Subject">Task 021c-3: the 0-based subject document the edit is in, when the run reviewed several (each subject numbers
+/// its edits from 0, so <see cref="Index"/> is unique only within a subject); null, and not serialized, for a run with one.</param>
 public sealed record DecisionPlanRefusedEdit(
     int Index,
     string Code,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? TopicId = null);
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? TopicId = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] int? Subject = null);
 
 /// <summary>
 /// The edits of an intake request's run that were NOT applied, as the decision plan's <c>refusedEdits</c> member shows them before the

@@ -122,6 +122,7 @@ const BADGE_COLOUR: Record<RunOutcome, BadgeProps['color']> = {
   failed: 'danger',
   cancelled: 'warning',
   interrupted: 'warning',
+  timed_out: 'warning',
 };
 
 function stateOf(view: RunView): RunState | null {
@@ -136,6 +137,8 @@ function finishedLine(outcome: RunOutcome): string {
       return 'The run was stopped before it finished.';
     case 'interrupted':
       return 'The run was interrupted (Spaarke restarted while it ran) and did not finish. Start it again in the chat.';
+    case 'timed_out':
+      return 'The run did not finish in time (Spaarke may have restarted while it ran). Start it again in the chat.';
     default:
       return 'The run failed.';
   }

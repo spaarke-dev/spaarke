@@ -119,6 +119,17 @@ export function leftOpenCopy(
   return null;
 }
 
+/**
+ * The sentence a recorded-but-left-open item shows (the Confirm step's recorded view and the finish screen): the taken action's
+ * own words, else the inquiry's.
+ */
+export function leftOpenDetail(steps: ReadonlyArray<{ code: string; taken: boolean }> | null | undefined): string {
+  return (
+    leftOpenCopy(steps)?.detail ??
+    'The inquiry was sent and the decision recorded. This item stays open until the work is done.'
+  );
+}
+
 /** Task 191 (D-223): the step status of an inquiry the person recorded without sending. */
 const NOT_SENT_BY_CHOICE = 'NotSentByChoice';
 

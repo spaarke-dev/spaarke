@@ -98,8 +98,8 @@ public static class FinanceEndpoints
             .WithName("GetFinanceSummary")
             .WithSummary("Get financial summary for a matter")
             .WithDescription(
-                "Returns aggregated financial data for a matter: current spend, budget variance, " +
-                "active signals, and recent invoices. Results are cached for performance.")
+                "Returns aggregated financial data for a matter: counted spend, budget, variance, month-to-date velocity " +
+                "and recent invoices. activeSignals is empty until task 201. Results are cached for performance.")
             .Produces<FinanceSummaryDto>(StatusCodes.Status200OK)
             .ProducesProblem(StatusCodes.Status404NotFound)
             .ProducesProblem(StatusCodes.Status401Unauthorized)
@@ -625,19 +625,22 @@ public static class FinanceEndpoints
                     });
             }
 
+            // ADR-015 / NFR-05: ids and counts only, never a spend amount (task 198: the summary now carries counted spend).
             logger.LogInformation(
-                "Finance summary retrieved. MatterId={MatterId}, CurrentSpend={CurrentSpend:C}, " +
+                "Finance summary retrieved. MatterId={MatterId}, " +
                 "ActiveSignals={SignalCount}, RecentInvoices={InvoiceCount}, CorrelationId={CorrelationId}",
-                matterId, summary.CurrentSpend, summary.ActiveSignals.Count,
+                matterId, summary.ActiveSignals.Count,
                 summary.RecentInvoices.Count, correlationId);
 
             return Results.Ok(summary);
         }
-        catch (Exception ex)
+        catch (Exception ex) when (!cancellationToken.IsCancellationRequested)
         {
-            logger.LogError(ex,
-                "Finance summary retrieval failed. MatterId={MatterId}, CorrelationId={CorrelationId}",
-                matterId, correlationId);
+            // The exception type only, as the MCP tool logs it (ADR-015: a Dataverse message can carry ids and amounts). A caller who has
+            // gone away rethrows: a cancelled request is not a failed read and logs no Error (task 198 review).
+            logger.LogError(
+                "Finance summary retrieval failed ({ExceptionType}). MatterId={MatterId}, CorrelationId={CorrelationId}",
+                ex.GetType().Name, matterId, correlationId);
 
             return Results.Problem(
                 title: "Finance Summary Error",

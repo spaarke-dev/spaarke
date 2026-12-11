@@ -30,7 +30,7 @@ namespace Sprk.Bff.Api.Tests.DataMutation.ChildAccessPermission;
 /// (app-only and caller), the one update-side check <see cref="RecordTableRules.RefuseFixedAfterCreateColumns"/> (every
 /// update path, a confirmed proposal written as its user included), the create service's caller column policy
 /// (<see cref="RecordCreationService.CallerBlockedColumnRefusal"/>, except the "for" person the server stamps itself), and the
-/// field-mapping push (the rule is skipped). <c>scripts/Set-ThreadFlagFieldSecurity.ps1</c> secures the same eight columns (task 056b added the three private-context references).
+/// field-mapping push (the rule is skipped). <c>scripts/Set-ThreadFlagFieldSecurity.ps1</c> secures the same nine columns (task 056b added the three private-context references; word-add-in-r1 task 154 the email-document filing retry marker).
 /// Must fire: each column, in its plain, case-variant, <c>@odata.bind</c> and <c>_{column}_value</c> forms. Must not fire:
 /// neighbouring names, the same names on other tables, a server-stamped "for" person, and the typed thread-filing writer.
 /// </summary>
@@ -50,6 +50,7 @@ public class CommunicationBffOwnedColumnRefusalTests
         ("sprk_communication", PrivateContextColumns.Matter),
         ("sprk_communication", PrivateContextColumns.Project),
         ("sprk_communication", PrivateContextColumns.WorkAssignment),
+        ("sprk_communication", Sprk.Bff.Api.Services.Communication.EmailDocumentFilingMirror.PendingMarkerColumn),
     ];
 
     private readonly Mock<IFieldMappingDataverseService> _writes = new();
@@ -374,15 +375,9 @@ public class CommunicationBffOwnedColumnRefusalTests
         ["sprk_communicationthread"] = "sprk_CommunicationThread",
     };
 
-    /// <summary>
-    /// Exist only live, not in the solution source: <c>sprk_directrecipient</c> (added by <c>scripts/Set-DirectRecipientSchema.ps1</c>)
-    /// and the three private-context references (added by <c>scripts/Set-PrivateContextSchema.ps1</c>, task 056b).
-    /// </summary>
-    private static readonly IReadOnlySet<string> LiveOnlyColumns = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
-    {
-        "sprk_directrecipient", PrivateContextColumns.Matter, PrivateContextColumns.Project, PrivateContextColumns.WorkAssignment,
-    };
-
+    // Every owned column (sprk_directrecipient, the three private-context references and the email-document filing
+    // marker sprk_documentfilingpending) ships in the solution source, so none is exempt: a column dropped from the
+    // package fails here.
     [Fact]
     public void TheSolutionSource_SecuresEveryOwnedColumnItDefines()
     {
@@ -391,18 +386,6 @@ public class CommunicationBffOwnedColumnRefusalTests
         foreach (var (table, column) in Owned)
         {
             var secured = SolutionSecured(File.ReadAllText(SolutionEntityPath(table)));
-            if (LiveOnlyColumns.Contains(column))
-            {
-                // Known limit: a live-only column; Set-ThreadFlagFieldSecurity.ps1 -Verify after each SpaarkeMaster import.
-                if (secured.TryGetValue(column, out var exported))
-                {
-                    exported.Should().BeTrue($"{table}.{column} once exported must be IsSecured=1");
-                    ProfileRowGaps(profiles, table, column).Should().BeEmpty($"{table}.{column} once exported is read by every user");
-                }
-
-                continue;
-            }
-
             secured.Should().ContainKey(column, $"{table}.{column} is defined in the solution source");
             secured[column].Should().BeTrue($"{table}.{column} is a BFF-owned column, so the solution source secures it");
 

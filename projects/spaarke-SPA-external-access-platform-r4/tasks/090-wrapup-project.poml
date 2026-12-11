@@ -4,7 +4,7 @@
     <title>Project wrap-up: quality gates, SC-7 issue checklist, /test-diet, lessons learned, archive</title>
     <phase>Wrap-up</phase>
     <gate>after every other task (a task deferred by owner decision is recorded with its reason)</gate>
-    <status>not-started</status>
+    <status>completed</status>
     <rigor>FULL</rigor>
     <rigor-reason>Mandatory wrap-up (task-create Step 3.7): code-review + adr-check over all project code; /test-diet changes tests</rigor-reason>
     <model-tier>sonnet</model-tier>

@@ -311,18 +311,7 @@ public class EntityAccessFilter : IEndpointFilter
                     userId, targetEntity.EntityType, targetEntity.EntityId, entitySet, rights,
                     OperationAccessPolicy.GetRequiredRights(AssociateOperation), httpContext.TraceIdentifier);
 
-                return Results.Problem(
-                    statusCode: 403,
-                    title: "Forbidden",
-                    detail: InsufficientRightsDetail,
-                    type: "https://tools.ietf.org/html/rfc7231#section-6.5.3",
-                    extensions: new Dictionary<string, object?>
-                    {
-                        ["errorCode"] = AccessDeniedErrorCode,
-                        ["reasonCode"] = "insufficient_rights",
-                        ["entityType"] = targetEntity.EntityType,
-                        ["correlationId"] = httpContext.TraceIdentifier
-                    });
+                return InsufficientRightsProblem(targetEntity.EntityType, httpContext.TraceIdentifier);
             }
         }
         catch (Exception ex)
@@ -445,4 +434,27 @@ public class EntityAccessFilter : IEndpointFilter
         + "requires the \"Append To\" permission on it, and your security role does not currently grant "
         + "that. Ask an administrator to grant Append To for this record type, or ask the record's owner "
         + "to share the record with you.";
+
+    /// <summary>The <c>reasonCode</c> of <see cref="InsufficientRightsProblem"/>.</summary>
+    internal const string InsufficientRightsReasonCode = "insufficient_rights";
+
+    /// <summary>
+    /// The 403 a filing refused for want of rights answers. One builder for the filter and for the Office email save's refusal
+    /// when the caller may not file to every record of a Resolved communication's filing (task 155b-2, M5): the two bodies are the
+    /// same, byte for byte but for the correlation id, so the save's refusal discloses nothing the filter's would not.
+    /// <paramref name="entityType"/> is the PICK's type as the request named it — never another record's.
+    /// </summary>
+    internal static IResult InsufficientRightsProblem(string? entityType, string correlationId) =>
+        Results.Problem(
+            statusCode: 403,
+            title: "Forbidden",
+            detail: InsufficientRightsDetail,
+            type: "https://tools.ietf.org/html/rfc7231#section-6.5.3",
+            extensions: new Dictionary<string, object?>
+            {
+                ["errorCode"] = AccessDeniedErrorCode,
+                ["reasonCode"] = InsufficientRightsReasonCode,
+                ["entityType"] = entityType,
+                ["correlationId"] = correlationId
+            });
 }

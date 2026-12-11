@@ -3,7 +3,7 @@
   <metadata>
     <title>D7 Dataverse side: a flagged-external systemuser reaches no internal-only record, in Dataverse or the SPA (#2179 reopened)</title>
     <phase>Session 28: UAC (owner round 113, 2026-10-21)</phase>
-    <status>pending</status>
+    <status>completed</status>
     <rigor>FULL</rigor>
     <rigor-reason>Security and tenant isolation; changes who can read rows directly in Dataverse; schema and share-job changes likely.</rigor-reason>
     <model-tier>opus</model-tier>

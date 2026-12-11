@@ -125,7 +125,7 @@ public class MappingSourceCallerMaskGuardTests
                 continue;
             }
 
-            var scan = ScanCalls(File.ReadAllText(file));
+            var scan = ScanCalls(SourceScan.ReadText(file));
             callSites += scan.Calls.Count;
             offenders.AddRange(Offenders(relative, scan, UnmaskedCallExemptions).Select(v => $"{relative}:{v}"));
         }
@@ -145,7 +145,7 @@ public class MappingSourceCallerMaskGuardTests
         var stale = StaleExemptions(UnmaskedCallExemptions, relative =>
         {
             var path = Path.Combine(SourceScan.RepoRoot, relative.Replace('/', Path.DirectorySeparatorChar));
-            return File.Exists(path) ? File.ReadAllText(path) : null;
+            return File.Exists(path) ? SourceScan.ReadText(path) : null;
         });
 
         Assert.True(stale.Count == 0, "Fix or remove these UnmaskedCallExemptions entries (the ratchet):\n" + string.Join("\n", stale));
@@ -284,7 +284,7 @@ public class MappingSourceCallerMaskGuardTests
             .ToList();
 
         Assert.NotEmpty(files);
-        var offenders = files.SelectMany(f => UsingItemViolations(File.ReadAllText(f)).Select(v => $"{SourceScan.Relative(f)}: {v}")).ToList();
+        var offenders = files.SelectMany(f => UsingItemViolations(SourceScan.ReadText(f)).Select(v => $"{SourceScan.Relative(f)}: {v}")).ToList();
         Assert.True(offenders.Count == 0,
             "A project file imports CreateTimeFieldMapping into every file (a <Using> item), which hides its calls from the mask guard: "
             + string.Join("\n", offenders));

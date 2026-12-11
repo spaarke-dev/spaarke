@@ -166,7 +166,7 @@ $DryRun = [bool]$WhatIfPreference
 $DevUrl = 'https://spaarkedev1.crm.dynamics.com'
 # `pwsh -File` passes a comma list as ONE string: split it.
 $BffApplicationIds = @($BffApplicationIds | ForEach-Object { $_ -split ',' } | ForEach-Object { $_.Trim() } | Where-Object { $_ })
-# Keeps the ontology writer's business unit's default team out of the reader profile (ebilling-r1; the helper is customer-provisioning-orchestration-r1 task 267's).
+# Keeps the reserved business units' default teams (the ontology writer's; the External Collaborators', OQ-1 (a) 2026-12-06) out of the reader profile (ebilling-r1; the helper is customer-provisioning-orchestration-r1 task 267's).
 . (Join-Path $PSScriptRoot '../common/OntologyWriterUnit.ps1')
 
 # ---------------------------------------------------------------------------------------------------------------
@@ -189,6 +189,12 @@ $ScopeKnown = [System.Collections.Generic.SortedDictionary[int, string]]::new()
 $ScopeKnown.Add(100000000, 'Client default'); $ScopeKnown.Add(100000001, 'Firm')
 $ScopeNew = [System.Collections.Generic.SortedDictionary[int, string]]::new()
 $ScopeNew.Add(100000002, 'Record'); $ScopeNew.Add(100000003, 'Firm record')
+# Accepted, never inserted or required here: Official 100000004, the release-manifest scope of spaarke-rules-engine-r1 (task 302,
+# U-06 approved 2026-12-09 with ebilling-r1's review). scripts/rules/Deploy-RulesPolicyStoreSchema.ps1 inserts it. When present it must
+# keep its label and must survive the securing of sprk_scope; when absent nothing here needs it.
+$ScopeAccepted = [System.Collections.Generic.SortedDictionary[int, string]]::new()
+$ScopeAccepted.Add(100000004, 'Official')
+$script:ScopeAcceptedPresent = @()   # the accepted values the pre-flight (0e) found, filled there
 
 # P1: the five global choices, in the order of the task. Values are assigned 100000000, 100000001, ... in label order.
 $GlobalChoices = @(
@@ -744,7 +750,7 @@ function Get-ProfileByName([string]$Name) {
 function Test-ProfilePreconditions {
     $problems = [System.Collections.Generic.List[string]]::new()
     $allDefaultTeams = @((Invoke-Dv "teams?`$select=teamid,name,_businessunitid_value&`$filter=isdefault eq true&`$expand=businessunitid(`$select=name,isdisabled)").value)
-    # The ontology writer's business unit's default team (scripts/common/OntologyWriterUnit.ps1) is never added to or expected on the reader profile.
+    # The reserved business units' default teams (the ontology writer's; the External Collaborators', OQ-1 (a) 2026-12-06; scripts/common/OntologyWriterUnit.ps1) are never added to or expected on the reader profile.
     # Strongly consistent reads: attribute metadata (IsSecured) is cached per server, and a plain read soon after a change can
     # come back stale (a secured column reported as unsecured). The header is ignored on data requests.
     $dvHeaders = @{ Authorization = "Bearer $(Get-DataverseToken)"; Accept = 'application/json'; 'OData-MaxVersion' = '4.0'; 'OData-Version' = '4.0'; Consistency = 'Strong' }
@@ -752,7 +758,7 @@ function Test-ProfilePreconditions {
     $writerUnitTeams = @($split.WriterUnitTeams)
     $defaultTeams = @($split.ReaderTeams | Where-Object { -not $_.businessunitid.isdisabled })
     $leftOut = if ($writerUnitTeams.Count) { (($writerUnitTeams | ForEach-Object { "'$($_.name)'" }) -join ', ') } else { 'none' }
-    Write-Report 'INFO' "ontology writer business unit: default team left out of the reader profile: $leftOut"
+    Write-Report 'INFO' "reserved business units (ontology writer, External Collaborators): default teams left out of the reader profile: $leftOut"
     if ($defaultTeams.Count -eq 0) { $problems.Add('no business-unit default team was read - the query is wrong') }
 
     $readers = Get-ProfileByName $ReaderProfileName
@@ -761,14 +767,14 @@ function Test-ProfilePreconditions {
         $script:ReaderId = $readers[0].fieldsecurityprofileid
         $onReader = @((Invoke-Dv "fieldsecurityprofiles($($script:ReaderId))/teamprofiles_association?`$select=teamid,name").value | ForEach-Object { $_.teamid.ToString().ToLowerInvariant() })
         foreach ($w in @(Get-DvOntologyWriterUnitTeamsOnProfile -Api $State.ApiBase -Headers $dvHeaders -ProfileId $script:ReaderId -WriterUnitTeams $writerUnitTeams)) {
-            $problems.Add("the ontology writer business unit's default team '$($w.name)' holds '$ReaderProfileName' - it must hold no field-security profile. Removing it is a team change (the owner's); this script never removes a member from a profile")
+            $problems.Add("the $((Get-DvReservedUnitOfTeam -Split $split -Team $w).Label)'s default team '$($w.name)' holds '$ReaderProfileName' - it must hold no field-security profile. Removing it is a team change (the owner's); this script never removes a member from a profile")
         }
         foreach ($t in $defaultTeams) {
             if ($onReader -contains $t.teamid.ToString().ToLowerInvariant()) { Write-Report 'OK' "reader profile '$ReaderProfileName' is on default team '$($t.name)' (BU '$($t.businessunitid.name)')" }
             else { $problems.Add("default team '$($t.name)' (BU '$($t.businessunitid.name)') is NOT on '$ReaderProfileName': its users would read the P9 columns EMPTY. Adding a team is a team change (the owner's / uac-r2's); this script never adds a member to an existing profile") }
         }
     }
-    elseif ($CreateProfiles) { $script:ProfilesToCreate.Add($ReaderProfileName); Write-Report 'WOULD' "create reader profile '$ReaderProfileName' and add every business unit default team ($($defaultTeams.Count): $((($defaultTeams | ForEach-Object { "'$($_.name)'" }) -join ', '))); left out (ontology writer business unit): $leftOut" }
+    elseif ($CreateProfiles) { $script:ProfilesToCreate.Add($ReaderProfileName); Write-Report 'WOULD' "create reader profile '$ReaderProfileName' and add every business unit default team ($($defaultTeams.Count): $((($defaultTeams | ForEach-Object { "'$($_.name)'" }) -join ', '))); left out (reserved business units): $leftOut" }
     else { $problems.Add("reader profile '$ReaderProfileName' does not exist (uac-r2 creates it). Pass -CreateProfiles to create it here") }
 
     $bffUsers = @()
@@ -931,7 +937,8 @@ function Write-MaskedRecovery([string]$Table, [string]$Column, [string]$Cause) {
 # Review K4: securing a choice sends its whole definition back. Right after sprk_ruleset.sprk_scope is secured, re-read its options and
 # fail when any of 100000000-100000003 is gone. Inside Invoke-ColumnSecurity's try, so a failure reverts the column to not secured.
 function Assert-ScopeOptionsIntact {
-    $want = (@($ScopeKnown.Keys) + @($ScopeNew.Keys)) | ForEach-Object { [int]$_ }
+    # An accepted option (Official 100000004) that the pre-flight read is held to the same rule: securing must not lose it.
+    $want = (@($ScopeKnown.Keys) + @($ScopeNew.Keys) + @($script:ScopeAcceptedPresent)) | ForEach-Object { [int]$_ }
     $missing = @()
     for ($n = 0; $n -lt 3; $n++) {
         $missing = @(Get-MissingOptionValue (Get-ScopeOptions) $want)
@@ -1229,7 +1236,14 @@ try {
         $cur = $have | Where-Object { $_.Value -eq [int]$v }
         if ($cur -and (ConvertTo-LabelKey $cur.Label) -ne $key) { throw [EscalationException]::new("Value $v is labelled '$($cur.Label)', expected '$($ScopeNew[$v])'. Owner decision needed; nothing relabelled.") }
     }
-    $other = @($have | Where-Object { $_.Value -notin @($ScopeKnown.Keys) + @($ScopeNew.Keys) })
+    foreach ($v in $ScopeAccepted.Keys) {
+        $cur = $have | Where-Object { $_.Value -eq [int]$v }
+        if (-not $cur) { continue }
+        if ((ConvertTo-LabelKey $cur.Label) -ne (ConvertTo-LabelKey $ScopeAccepted[$v])) { throw [EscalationException]::new("Value $v is labelled '$($cur.Label)', expected '$($ScopeAccepted[$v])' (spaarke-rules-engine-r1). Owner decision needed; nothing relabelled.") }
+        $script:ScopeAcceptedPresent += [int]$v
+        Write-Host "  $RuleSet.$ScopeColumn has the accepted option $v $($ScopeAccepted[$v]) (spaarke-rules-engine-r1; never inserted here)"
+    }
+    $other = @($have | Where-Object { $_.Value -notin @($ScopeKnown.Keys) + @($ScopeNew.Keys) + @($ScopeAccepted.Keys) })
     if ($other.Count -gt 0) { Write-Host "  note: $RuleSet.$ScopeColumn has options outside the set this task knows: $(Format-Options $other)" -ForegroundColor Yellow }
     Write-Host "  no existing item conflicts" -ForegroundColor Green
 
@@ -1473,11 +1487,18 @@ try {
             if ($pp.Count -eq 0) { Write-Host "  $($pt[0]).$($pt[1]) is the only parental relationship on $($pt[0]); no other Cascade there" }
         }
 
-        # sprk_scope options exactly 100000000-100000003; one record lookup per FilingCores table.
+        # sprk_scope options exactly 100000000-100000003, plus the accepted Official 100000004 (spaarke-rules-engine-r1) when present;
+        # one record lookup per FilingCores table.
         $now = Get-ScopeOptions
         Write-Host "  $RuleSet.$ScopeColumn options: $(Format-Options $now)"
         $want = @($ScopeKnown.Keys) + @($ScopeNew.Keys) | ForEach-Object { [int]$_ }
-        if (@($now | Where-Object { $_.Value -notin $want }).Count -gt 0 -or @($want | Where-Object { $_ -notin $now.Value }).Count -gt 0) { $bad.Add("$RuleSet.$ScopeColumn options are not exactly 100000000-100000003") }
+        $allowed = @($want) + @($ScopeAccepted.Keys | ForEach-Object { [int]$_ })
+        if (@($now | Where-Object { $_.Value -notin $allowed }).Count -gt 0 -or @($want | Where-Object { $_ -notin $now.Value }).Count -gt 0) { $bad.Add("$RuleSet.$ScopeColumn options are not exactly 100000000-100000003 (plus the accepted 100000004 Official)") }
+        foreach ($v in $ScopeAccepted.Keys) {
+            $cur = $now | Where-Object { $_.Value -eq [int]$v }
+            if ($cur -and (ConvertTo-LabelKey $cur.Label) -ne (ConvertTo-LabelKey $ScopeAccepted[$v])) { $bad.Add("$RuleSet.$ScopeColumn option $v is '$($cur.Label)', expected '$($ScopeAccepted[$v])'") }
+            if (-not $cur -and $script:ScopeAcceptedPresent -contains [int]$v) { $bad.Add("$RuleSet.$ScopeColumn lost the accepted option $v $($ScopeAccepted[$v]) during this run") }
+        }
         foreach ($c in $script:Cores) {
             $n = @((Get-DvOrNull "EntityDefinitions(LogicalName='$RuleSet')/ManyToOneRelationships?`$select=SchemaName&`$filter=ReferencedEntity eq '$($c.Table)'").value).Count
             if ($n -ne 1) { $bad.Add("$RuleSet has $n lookups to $($c.Table), expected exactly 1") }

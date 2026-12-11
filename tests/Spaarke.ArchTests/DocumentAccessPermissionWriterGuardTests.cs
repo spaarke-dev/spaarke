@@ -65,9 +65,16 @@ public class DocumentAccessPermissionWriterGuardTests
             "without its record (DocumentCommunicationFieldsStagingTests). ebilling-r1 task 095: the same method's " +
             "submissionNarrowing branch sets Restricted with the NON-provisional AccessInheritance.OwnNarrowing(Restricted) and " +
             "the submission marker, for the from-email submission's .eml only (SubmissionMarkerWriterGuardTests). " +
-            "spaarke-intake-pipeline-r1 task 015: NdaIntakeHarness.RestrictUntilReturn sets Restricted with the NON-provisional " +
-            "AccessInheritance.OwnNarrowing(Restricted) on each NDA intake output, so the requester's external listing hides it until " +
-            "the request's Return releases it (DocumentCreateStagesCommunicationFieldsGuardTests lists both record setters)."),
+            "spaarke-intake-pipeline-r1 task 015 (marker added by task 021b): NdaIntakeHarness.RestrictUntilReturn sets Restricted " +
+            "with the NON-provisional AccessInheritance.OwnNarrowingUntilReturn(Restricted) record (the until-return marker, " +
+            "AccessInheritanceUntilReturnMarkerGuardTests) on each NDA intake output, so the requester's external listing hides it " +
+            "until the request's Return releases it (DocumentCreateStagesCommunicationFieldsGuardTests lists the record setters)."),
+        new Writer(Resolver, "BuildReturnReleaseUpdate",
+            "spaarke-intake-pipeline-r1 task 021b (uac-r2 release shape; owner 2026-12-02: we build, uac-r2 reviews): the Front " +
+            "Door Return release. It lowers only a document whose record carries the until-return marker and whose stored value " +
+            "is still the untouched hold (PlanReturnReleaseAsync; anything else is KeptByHand or held), to the value " +
+            "InheritedAccessPermission.DecideDocument gives once the own narrowing is removed, with that decision's record in the " +
+            "same update, If-Match on each row's version, every row in one ExecuteTransaction (ExecuteReturnReleaseAsync)."),
         new Writer("src/server/api/Sprk.Bff.Api/Services/RecordCreation/RecordCreationService.cs", "BindInCreateAccessPermission",
             "field-mapping-server-write-path-r1 task 022b: step 10 of the unified create. A document's value comes only from " +
             "CoreAncestorResolver.DecideNewDocumentAccessPermissionAsync, which decides it through " +
@@ -77,7 +84,16 @@ public class DocumentAccessPermissionWriterGuardTests
             "Ontology task 177 review F1b (uac-r2 binding addition): a sent .eml embeds its attachments' bytes, so it is created " +
             "with the most restrictive OWN value of their source documents (unreadable = Restricted), only Limited or " +
             "Restricted, always with the NON-provisional AccessInheritance.OwnNarrowing(level) record in the same create — an " +
-            "own narrowing the reconciler's DecideDocument keeps as max(own, inherited) and never widens."),
+            "own narrowing the reconciler's DecideDocument keeps as max(own, inherited) and never widens. " +
+            "messaging-communication-app-r4 task 005 FR-09 (c) (owner 2026-12-08): MessageAttachmentMaterializer.MaterializeAsync " +
+            "calls it for a Message attachment copy whose source the pre-flight found Restricted for copy, with Restricted only " +
+            "(the same value + NON-provisional record pair, in the copy's one create)."),
+        new Writer("src/server/api/Sprk.Bff.Api/Services/Communication/EmailDocumentFilingMirror.CreateFiling.cs", "DecideAsync",
+            "spaarkeai-word-add-in-r1 task 158 round 4a (uac-r2 create-path condition 4): an email's .eml and attachment documents " +
+            "created filed like their Resolved email. The value comes only from CoreAncestorResolver." +
+            "DecideNewDocumentAccessPermissionAsync (as BindInCreateAccessPermission), over the document's own staged value and its " +
+            "staged parents, and is written with that decision's record in the same create; an undecided value leaves the document " +
+            "unfiled with none of it written (condition 5)."),
     };
 
     private static readonly IReadOnlyList<Writer> NonDocumentWriters = new[]
@@ -111,13 +127,16 @@ public class DocumentAccessPermissionWriterGuardTests
         ("src/server/api/Sprk.Bff.Api/Services/Access/SecureChildShareSynchronizer.cs", "AccessPermissionColumn"),
         ("src/server/api/Sprk.Bff.Api/Services/Access/SecureRootInheritance.cs", "AccessPermissionColumn"),
         ("src/server/shared/Spaarke.Dataverse/DataverseServiceClientImpl.cs", "AccessPermissionColumn"), // task 130
+        // provisioning-r1 P2 (H11b freshness probe): read-only — a metadata discovery filter and messages; never a write key.
+        ("src/server/services/Sprk.Provisioning.ControlPlane.Core/Handlers/GuestExternalFlag/DataverseWebApiExternalAccessSwitchReader.cs",
+            "AccessPermissionColumn"),
     };
 
     [Fact(DisplayName = "Task 189: only the approved writers write a document's sprk_accesspermission (every writer is listed)")]
     public void OnlyTheApprovedWritersWriteADocumentsAccessPermission()
     {
         var sites = SourceScan.ServerSourceFiles()
-            .SelectMany(f => WritesIn(Normalize(SourceScan.Relative(f)), File.ReadAllLines(f)))
+            .SelectMany(f => WritesIn(Normalize(SourceScan.Relative(f)), SourceScan.ReadLines(f)))
             .ToList();
 
         // Non-vacuity: the approved writers are seen writing (every other listed member is held by the STALE check).
@@ -152,7 +171,7 @@ public class DocumentAccessPermissionWriterGuardTests
     public void EveryConstantHoldingTheColumnIsMatchedByTheScan()
     {
         var found = SourceScan.ServerSourceFiles()
-            .SelectMany(f => AliasesIn(File.ReadAllLines(f)).Select(name => (File: Normalize(SourceScan.Relative(f)), Name: name)))
+            .SelectMany(f => AliasesIn(SourceScan.ReadLines(f)).Select(name => (File: Normalize(SourceScan.Relative(f)), Name: name)))
             .ToList();
 
         Assert.NotEmpty(found);

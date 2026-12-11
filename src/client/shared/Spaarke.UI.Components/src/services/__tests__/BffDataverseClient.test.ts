@@ -332,6 +332,20 @@ describe('BffDataverseClient', () => {
       expect(result.moreRecords).toBe(true);
       expect(result.pagingCookie).toBe('cookie-xyz');
     });
+
+    it("D-57 review F1: passes the external seam's `truncated` (the BFF FetchResponseDto wire field) through; absent stays absent", async () => {
+      const fetchFn = makeMockFetch();
+      fetchFn
+        .mockResolvedValueOnce(makeResponse(200, { entities: [], moreRecords: false, truncated: true }))
+        .mockResolvedValueOnce(makeResponse(200, { entities: [{ id: '1' }], moreRecords: false }));
+      const client = new BffDataverseClient({
+        authenticatedFetch: fetchFn,
+        bffBaseUrl: BASE_URL,
+      });
+
+      expect((await client.retrieveMultipleRecords('sprk_document', '<fetch/>')).truncated).toBe(true);
+      expect((await client.retrieveMultipleRecords('sprk_document', '<fetch/>')).truncated).toBeUndefined();
+    });
   });
 
   // -------------------------------------------------------------------------

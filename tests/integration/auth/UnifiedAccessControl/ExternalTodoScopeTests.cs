@@ -1217,6 +1217,72 @@ public sealed class ExternalTodoScopeTests : IClassFixture<ExternalTodoScopeTest
         _fixture.Data.CreateCallCount.Should().Be(0);
     }
 
+    // ── #1409: the root-name read of a create. Its 503 is decided AFTER the route's access gate, so a caller who may not
+    //    create here gets the refusal they always got, never a 503 that would show the record exists. ────────────────────
+
+    /// <summary>Dataverse for the create: the root GET answers 500, every request is recorded.</summary>
+    private sealed class RootNameFaultHandler : HttpMessageHandler
+    {
+        public List<(HttpMethod Method, string Url)> Requests { get; } = new();
+
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
+        {
+            Requests.Add((request.Method, request.RequestUri!.AbsoluteUri));
+            var status = request.Method == HttpMethod.Post ? HttpStatusCode.Created : HttpStatusCode.InternalServerError;
+            return Task.FromResult(new HttpResponseMessage(status)
+            {
+                Content = new StringContent("{}", System.Text.Encoding.UTF8, "application/json"),
+            });
+        }
+    }
+
+    [Theory(DisplayName = "#1409: a caller who may not create is refused as before (403), and the root name is never read")]
+    [InlineData("todos")]
+    [InlineData("events")]
+    public async Task ChildCreate_ADeniedCaller_GetsTheUsual403_NotThe503_AndTheRootNameIsNeverRead(string route)
+    {
+        _fixture.Reset();
+        _fixture.Principal = PrincipalWith((InScopeProject, ExternalAccessLevel.ViewOnly));
+        var dataverse = new RootNameFaultHandler();
+        _fixture.Data.CreateTransport = dataverse;
+
+        using var client = _fixture.CreateAuthenticatedClient();
+        var response = route == "todos"
+            ? await client.PostAsJsonAsync($"/api/v1/external/projects/{InScopeProject}/todos", ValidCreate())
+            : await client.PostAsJsonAsync($"/api/v1/external/projects/{InScopeProject}/events", new { sprk_name = "Kickoff" });
+
+        var body = await response.Content.ReadAsStringAsync();
+        response.StatusCode.Should().Be(HttpStatusCode.Forbidden, body);
+        body.Should().Contain("sdap.access.deny.insufficient_rights", "the denied caller's refusal is the one it always got");
+        dataverse.Requests.Should().BeEmpty("the root's name is read only for a caller the route has already admitted");
+        _fixture.Data.CreateCallCount.Should().Be(0);
+        _fixture.Data.CreateEventCallCount.Should().Be(0);
+    }
+
+    [Theory(DisplayName = "#1409: an admitted caller whose root-name read fails gets the create's own 503 code, and nothing is posted")]
+    [InlineData("todos", "todo_root_unreadable")]
+    [InlineData("events", "event_root_unreadable")]
+    public async Task ChildCreate_AnAdmittedCaller_WhoseRootNameReadFails_Gets503WithItsCode_AndNothingIsPosted(
+        string route, string code)
+    {
+        _fixture.Reset();
+        _fixture.Principal = PrincipalWith((InScopeProject, ExternalAccessLevel.Collaborate));
+        var dataverse = new RootNameFaultHandler();
+        _fixture.Data.CreateTransport = dataverse;
+
+        using var client = _fixture.CreateAuthenticatedClient();
+        var response = route == "todos"
+            ? await client.PostAsJsonAsync($"/api/v1/external/projects/{InScopeProject}/todos", ValidCreate())
+            : await client.PostAsJsonAsync($"/api/v1/external/projects/{InScopeProject}/events", new { sprk_name = "Kickoff" });
+
+        var body = await response.Content.ReadAsStringAsync();
+        response.StatusCode.Should().Be(HttpStatusCode.ServiceUnavailable, body);
+        System.Text.Json.JsonDocument.Parse(body).RootElement.GetProperty("extensions").GetProperty("code").GetString()
+            .Should().Be(code);
+        dataverse.Requests.Should().Contain(r => r.Method == HttpMethod.Get && r.Url.Contains($"/sprk_projects({InScopeProject})"));
+        dataverse.Requests.Should().NotContain(r => r.Method == HttpMethod.Post, "nothing is created");
+    }
+
     // ── Task 036 fix round 4 (F1): over the production probe and a scripted Dataverse, a question Dataverse gives no answer
     //    to (a timeout, an UNKNOWN 403, a 5xx) is a retry-able 503 and writes nothing; a real denial stays a 403. ─────────
 
@@ -1999,9 +2065,16 @@ public sealed class ExternalTodoScopeTestFixture : ExternalCollaborationTestFixt
     /// </summary>
     public StubRecordContactAccessService ContactAccess { get; } = new();
 
+    /// <summary>
+    /// #3933: the event log the External event PATCH writes when it moves an event to Completed (the complete core's side effect,
+    /// <c>EventsCapability.LogCompletionAsync</c>), at its module boundary. No external route reads or writes anything else through it.
+    /// </summary>
+    public Moq.Mock<Spaarke.Dataverse.IEventDataverseService> Events { get; } = new();
+
     /// <summary>Clears per-test state. The fixture is class-scoped, so tests must not leak into each other.</summary>
     public void Reset()
     {
+        Events.Invocations.Clear();
         Data.Reset();
         ContactAccess.Reset();
         Probe.Reset();
@@ -2029,6 +2102,9 @@ public sealed class ExternalTodoScopeTestFixture : ExternalCollaborationTestFixt
             services.AddScoped<CallerRecordAccessProbe>(_ => Probe);
             // R4 task 014b: the assignable set (RecordContactAccessService's virtual seam).
             services.AddScoped<RecordContactAccessService>(_ => ContactAccess);
+            // #3933: the completion's event log (the External event PATCH's side effect on a move to Completed).
+            services.RemoveAll<Spaarke.Dataverse.IEventDataverseService>();
+            services.AddSingleton(_ => Events.Object);
         });
     }
 
@@ -2115,6 +2191,16 @@ public sealed class ExternalTodoScopeTestFixture : ExternalCollaborationTestFixt
             return Task.FromResult(LiveParents);
         }
 
+        /// <summary>D-58 review F1: the roots known NOT to be secure, when a test sets them (every other root then counts as
+        /// secure). <see langword="null"/>: the real read (a test that sets nothing never reaches it).</summary>
+        public HashSet<(ExternalGrantRootType Root, Guid Id)>? NonSecureRoots { get; set; }
+
+        public override Task<NonSecureRootsRead> GetNonSecureRootsAsync(
+            IReadOnlyCollection<(ExternalGrantRootType Root, Guid Id)> roots, CancellationToken ct = default) =>
+            NonSecureRoots is { } open
+                ? Task.FromResult(new NonSecureRootsRead(roots.Where(open.Contains).ToHashSet()))
+                : base.GetNonSecureRootsAsync(roots, ct);
+
         /// <summary>uac-r2 task 191h fix round 1: what the external visibility write gate answers (Readable unless a test says so;
         /// the gate itself is pinned by <c>ExternalListVisibilityTests</c> over the real predicate).</summary>
         public ExternalDataService.LiveParentDecision ExternalVisibility { get; set; } = ExternalDataService.LiveParentDecision.Readable;
@@ -2185,6 +2271,19 @@ public sealed class ExternalTodoScopeTestFixture : ExternalCollaborationTestFixt
             });
         }
 
+        /// <summary>#3933: the status-only read of a move to Completed (from <see cref="EventsById"/>; absent: the row is gone).</summary>
+        public int EventStatusReads { get; private set; }
+        public bool EventStatusFault { get; set; }
+
+        public override Task<ExternalDataService.EventStatusRead?> GetEventStatusAsync(Guid eventId, CancellationToken ct = default)
+        {
+            EventStatusReads++;
+            if (EventStatusFault)
+                throw new ExternalDataService.DataverseUnavailableException("test: the event status could not be read");
+            return Task.FromResult<ExternalDataService.EventStatusRead?>(
+                EventsById.TryGetValue(eventId, out var dto) ? new ExternalDataService.EventStatusRead(dto.SprkStatus) : null);
+        }
+
         public override Task<IReadOnlyList<ExternalDataService.EventTypeOption>> GetEventTypesAsync(CancellationToken ct = default)
         {
             EventTypeReads++;
@@ -2240,6 +2339,7 @@ public sealed class ExternalTodoScopeTestFixture : ExternalCollaborationTestFixt
             ThrowOnLookup = false;
             LiveParents = ExternalDataService.LiveParentDecision.Readable;
             LiveParentChecks = 0;
+            NonSecureRoots = null;
             ExternalVisibility = ExternalDataService.LiveParentDecision.Readable;
             ExternalVisibilityChecks = 0;
             UpdateCallCount = 0;
@@ -2262,6 +2362,8 @@ public sealed class ExternalTodoScopeTestFixture : ExternalCollaborationTestFixt
             EventsById.Clear();
             EventByIdTruncated = false;
             EventByIdReads = 0;
+            EventStatusReads = 0;
+            EventStatusFault = false;
             EventTypes.Clear();
             EventTypes.Add(TaskType);
             EventTypesFault = false;
@@ -2269,6 +2371,7 @@ public sealed class ExternalTodoScopeTestFixture : ExternalCollaborationTestFixt
             EventUpdates.Clear();
             UpdateEventFound = true;
             UpdateEventTransport = null;
+            CreateTransport = null;
         }
 
         /// <summary>R4 task 002: what the route handed the event create (root kind and id from the ROUTE, the owner team).</summary>
@@ -2276,12 +2379,27 @@ public sealed class ExternalTodoScopeTestFixture : ExternalCollaborationTestFixt
             LastCreateEventArgs
         { get; private set; }
 
+        /// <summary>#1409: when set, the to-do and event creates that reach Dataverse run the REAL
+        /// <see cref="ExternalDataService"/> create over this transport (the <see cref="UpdateEventTransport"/> pattern), so a
+        /// test pins what a failed root-name read does to the route's answer. A refused route never gets this far.</summary>
+        public HttpMessageHandler? CreateTransport { get; set; }
+
+        private ExternalDataService RealOverCreateTransport() => new(
+            new HttpClient(CreateTransport!, disposeHandler: false),
+            new ConfigurationBuilder()
+                .AddInMemoryCollection(new Dictionary<string, string?> { ["Dataverse:ServiceUrl"] = "https://org.test" })
+                .Build(),
+            new Credential(),
+            NullLogger<ExternalDataService>.Instance);
+
         public override Task<ExternalEventDto> CreateEventAsync(
             ExternalDataService.TodoRootKind rootKind, Guid rootId, CreateExternalEventRequest request, Guid owningTeamId,
             CallerPrincipal creator, CancellationToken ct = default)
         {
             CreateEventCallCount++;
             LastCreateEventArgs = (rootKind, rootId, owningTeamId, request, creator);
+            if (CreateTransport is not null)
+                return RealOverCreateTransport().CreateEventAsync(rootKind, rootId, request, owningTeamId, creator, ct);
             return Task.FromResult(new ExternalEventDto { SprkEventid = Guid.NewGuid().ToString(), SprkName = request.SprkName });
         }
 
@@ -2315,6 +2433,8 @@ public sealed class ExternalTodoScopeTestFixture : ExternalCollaborationTestFixt
             LastCreateOwningTeamId = owningTeamId;
             LastCreateCallerContactId = callerContactId;
             LastCreateCreator = creator;
+            if (CreateTransport is not null)
+                return RealOverCreateTransport().CreateTodoAsync(rootKind, rootId, request, owningTeamId, callerContactId, creator, ct);
             return Task.FromResult(new ExternalTodoDto
             {
                 SprkTodoid = Guid.NewGuid().ToString(),

@@ -50,7 +50,12 @@ import { WorkAssignmentService } from '../CreateWorkAssignmentWizard/workAssignm
 import type { ICreateWorkAssignmentFormState, IAssignWorkState } from '../CreateWorkAssignmentWizard/formTypes';
 import type { AssociationResult } from '../AssociateToStep/types';
 import { fileProjectUnderMatter } from '../../utils/adapters/bffChildWriteAdapter';
-import { EMAIL_NOT_SENT_NO_SERVER, sendComposedEmail } from '../EmailComposer/composeOnlySend';
+import {
+  EMAIL_NOT_SENT_NO_SERVER,
+  attachWizardFilesToEmail,
+  emailAttachesWizardFiles,
+  sendComposedEmail,
+} from '../EmailComposer/composeOnlySend';
 import type { IEmailComposeHandlers } from '../EmailComposer/composeOnlySend';
 import { createWebApiFromDataService } from '../../utils/adapters/dataServiceWebApiAdapter';
 import { searchContactsAsLookup, searchUsersAsLookup } from '../../services/userLookup';
@@ -178,10 +183,8 @@ export interface ICreateProjectWizardProps {
    */
   resolveSpeContainerId?: () => Promise<string>;
   /**
-   * AAD tenant ID. Forwarded to `EntityCreationService.indexUploadedFiles()` so
-   * post-upload RAG indexing via the SDAP client (`services/sdap`) can route to the
-   * correct multi-tenant index. When omitted, indexing is skipped (files still
-   * upload to SPE successfully). Typically sourced from solution
+   * AAD tenant ID. No longer read for indexing: the server queues post-upload RAG indexing when a file is attached
+   * (bff-performance-r1, FR-02). Kept so existing hosts keep compiling. Typically sourced from solution
    * `config.tenantId` in `main.tsx`.
    */
   tenantId?: string;
@@ -283,7 +286,6 @@ const CreateProjectWizard: React.FC<ICreateProjectWizardProps> = ({
   authenticatedFetch: authFetch,
   bffBaseUrl,
   resolveSpeContainerId,
-  tenantId,
   initialFormValues,
   initialFileRefs,
   onComplete,
@@ -769,86 +771,98 @@ const CreateProjectWizard: React.FC<ICreateProjectWizardProps> = ({
         //     securing, the assigned-access reconciliation job runs it (task 049 fix round 1). The client's
         //     `/assigned-access/sync` call that stood here only repeated that pass.
 
-        // 2. Upload files to SPE + create document records
+        // 2 and 3 overlapped (bff-performance-r1 FR-03, task 033): the files' chains (upload → document → attach per
+        // file) and the email start together, here, once the project is created, secured and filed — the email is filed
+        // under the project, so it does not go out ahead of those steps. An email that attaches wizard files waits for
+        // their documents; one without them does not. Warnings keep their old order (files, then email).
         //
-        // Task 076: keyed on the PROJECT. This is the site finding F-9 named — the wizard uploaded
-        // into the container resolved when it OPENED, so a project that had just been provisioned a
-        // secure container of its own (step 1d above) still had its files written to the shared
-        // business-unit container, and the correct stamp was discarded. Resolving server-side from
-        // `projectId` closes that window: provisioning has already run by the time we get here, so
-        // the server reads the container provisioning just stamped.
+        // #3897: the document created for each wizard file, by the file's id, for the Finish email's attachments. Stays
+        // empty when the files were held back (secure-blocked), and the held-back email is not sent either.
         if (secureBlocked && context.uploadedFiles.length > 0) skippedForSecure.push('the files you attached');
-        if (!secureBlocked && context.uploadedFiles.length > 0 && authFetch && bffBaseUrl) {
-          try {
-            const entityService = new EntityCreationService(webApiAdapter, authFetch, bffBaseUrl);
-
-            const uploadResult = await entityService.uploadFilesToSpe('sprk_project', projectId, context.uploadedFiles);
-
-            if (uploadResult.errors.length > 0) {
-              for (const err of uploadResult.errors) {
-                warnings.push(`File upload failed for "${err.fileName}": ${err.error}`);
-              }
-            }
-
-            if (uploadResult.uploadedFiles.length > 0) {
-              const docResult = await entityService.createDocumentRecords(
-                'sprk_projects',
-                projectId,
-                'sprk_Project',
-                uploadResult.uploadedFiles,
+        const filesStep = (async (): Promise<{
+          warnings: string[];
+          documentIdByFileId: Record<string, string>;
+          documentProfile: Promise<void>;
+        }> => {
+          const stepWarnings: string[] = [];
+          let documentIdByFileId: Record<string, string> = {};
+          let documentProfile: Promise<void> = Promise.resolve();
+          if (!secureBlocked && context.uploadedFiles.length > 0 && authFetch && bffBaseUrl) {
+            // Task 076: keyed on the PROJECT. This is the site finding F-9 named — the wizard uploaded into the
+            // container resolved when it OPENED, so a project that had just been provisioned a secure container of its
+            // own (step 1d above) still had its files written to the shared business-unit container. Resolving
+            // server-side from `projectId` closes that window: provisioning has already run by the time we get here.
+            try {
+              const entityService = new EntityCreationService(webApiAdapter, authFetch, bffBaseUrl);
+              const filed = await entityService.uploadAndCreateDocuments(
+                { entityLogicalName: 'sprk_project', recordId: projectId },
+                context.uploadedFiles,
                 {
-                  // No `containerId` — `sprk_graphdriveid` comes from the server's upload response,
-                  // which for a secure project is its OWN container, not the shared BU one.
-                  parentRecordName: projectName,
+                  parentEntityName: 'sprk_projects',
+                  parentEntityId: projectId,
+                  navigationProperty: 'sprk_Project',
+                  // No `containerId` — `sprk_graphdriveid` comes from the server's upload response, which for a secure
+                  // project is its OWN container, not the shared BU one.
+                  options: { parentRecordName: projectName },
                 }
               );
+              documentProfile = filed.documentProfile;
 
-              if (docResult.warnings.length > 0) {
-                warnings.push(...docResult.warnings);
+              for (const err of filed.upload.errors) {
+                stepWarnings.push(`File upload failed for "${err.fileName}": ${err.error}`);
               }
-
-              // Trigger RAG indexing per file (canonical sync OBO path via
-              // SdapApiClient.indexFile in services/sdap). Non-fatal —
-              // file uploads already succeeded; indexing is best-effort. No index is named (task 022, as task 021
-              // fix round 1): the server's FileIndexRequest has no searchIndexName, the index follows the content
-              // type (FR-40).
-              const indexingWarnings = await entityService.indexUploadedFiles(
-                uploadResult.uploadedFiles,
-                tenantId ?? '',
-                {
-                  entityType: 'sprk_project',
-                  entityId: projectId,
-                  entityName: projectName,
-                },
-                docResult.createdDocumentIds
-              );
-              if (indexingWarnings.length > 0) {
-                warnings.push(...indexingWarnings);
+              if (filed.upload.uploadedFiles.length > 0) {
+                stepWarnings.push(...filed.documents.warnings);
+                documentIdByFileId = filed.documents.documentIdByClientFileId ?? {};
               }
+              // No indexing call here (bff-performance-r1, FR-02): the server queues indexing when the file is attached.
+            } catch (err) {
+              const message = err instanceof Error ? err.message : 'File processing failed';
+              stepWarnings.push(`File pipeline error: ${message}`);
             }
-          } catch (err) {
-            const message = err instanceof Error ? err.message : 'File processing failed';
-            warnings.push(`File pipeline error: ${message}`);
+          } else if (!secureBlocked && context.uploadedFiles.length > 0 && !context.speContainerId) {
+            stepWarnings.push('SPE container not configured — files were not uploaded to SharePoint Embedded.');
           }
-        } else if (!secureBlocked && context.uploadedFiles.length > 0 && !context.speContainerId) {
-          warnings.push('SPE container not configured — files were not uploaded to SharePoint Embedded.');
-        }
+          return { warnings: stepWarnings, documentIdByFileId, documentProfile };
+        })();
 
         // 3. Send email (if selected) — the sent message is recorded against the project, so it is held back too.
         const wantsEmail = context.selectedActions.includes('send-email') && context.followOn.email.to.length > 0;
         if (secureBlocked && wantsEmail) skippedForSecure.push('the email');
-        if (!secureBlocked && wantsEmail && authFetch && bffBaseUrl) {
-          // Task 182 (D-219): the composer's request path (From, To, Cc, Bcc, attachments), filed under the project.
-          const emailResult = await sendComposedEmail(context.followOn.email, {
-            associations: [{ entityType: 'sprk_project', entityId: projectId, entityName: projectName }],
-            authenticatedFetch: authFetch,
-            bffBaseUrl,
-            onResolveShareLink: emailComposeHandlers?.onResolveShareLink,
-          });
-          if (!emailResult.success && emailResult.warning) warnings.push(emailResult.warning);
-        } else if (!secureBlocked && wantsEmail) {
-          warnings.push(EMAIL_NOT_SENT_NO_SERVER);
-        }
+        const emailStep = (async (): Promise<string[]> => {
+          const stepWarnings: string[] = [];
+          if (!secureBlocked && wantsEmail && authFetch && bffBaseUrl) {
+            // Task 182 (D-219): the composer's request path (From, To, Cc, Bcc, attachments), filed under the project.
+            // #3897: attach the wizard files the user kept in the email step, as the documents created from them.
+            const documentIdByFileId = emailAttachesWizardFiles(context.followOn.email, context.uploadedFiles)
+              ? (await filesStep).documentIdByFileId
+              : {};
+            const withFiles = attachWizardFilesToEmail(
+              context.followOn.email,
+              context.uploadedFiles,
+              documentIdByFileId
+            );
+            if (withFiles.warning) stepWarnings.push(withFiles.warning);
+            const emailResult = await sendComposedEmail(withFiles.email, {
+              associations: [{ entityType: 'sprk_project', entityId: projectId, entityName: projectName }],
+              authenticatedFetch: authFetch,
+              bffBaseUrl,
+              onResolveShareLink: emailComposeHandlers?.onResolveShareLink,
+            });
+            if (!emailResult.success && emailResult.warning) stepWarnings.push(emailResult.warning);
+          } else if (!secureBlocked && wantsEmail) {
+            stepWarnings.push(EMAIL_NOT_SENT_NO_SERVER);
+          }
+          return stepWarnings;
+        })();
+
+        // Both settle before either result is read, so no request is left running behind the result screen.
+        await Promise.allSettled([filesStep, emailStep]);
+        const filesOutcome = await filesStep;
+        warnings.push(...filesOutcome.warnings);
+        warnings.push(...(await emailStep));
+        // The Document Profile requests went out when the last document existed; the Finish ends after them.
+        await filesOutcome.documentProfile;
 
         // Surface a provisioning refusal as the designed state the service classified, VERBATIM.
         //

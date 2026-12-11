@@ -24,8 +24,8 @@ let _initializer: CodePageAuthInitializer | null = null;
 /**
  * Build the factory once, on first use. By this time, the caller MUST have
  * arranged for `setRuntimeConfig(...)` to be called before any auth method
- * actually fires `initAuth(...)` — which is exactly what `bootstrapAuth()` in
- * `main.tsx` does (it `setRuntimeConfig`s, THEN awaits `ensureAuthInitialized`).
+ * actually fires `initAuth(...)` — which is exactly what `bootstrapCodePageAuth()` (@spaarke/ui-components)
+ * does when `main.tsx` calls it (it `setRuntimeConfig`s, THEN awaits `ensureAuthInitialized`).
  *
  * The factory's `beforeInit: waitForConfig` provides a second line of defense:
  * even if a caller invokes `ensureAuthInitialized()` before `setRuntimeConfig`,

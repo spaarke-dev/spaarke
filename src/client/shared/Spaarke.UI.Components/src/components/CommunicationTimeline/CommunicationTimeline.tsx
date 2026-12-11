@@ -39,6 +39,7 @@
  */
 import * as React from 'react';
 import { Text, makeStyles, mergeClasses, tokens } from '@fluentui/react-components';
+import { thinScrollbarStyle } from '../../theme/scrollbar';
 import { useThreadPoll } from './hooks/useThreadPoll';
 import { useRegardingPoll } from './hooks/useRegardingPoll';
 import { buildTimeline } from './CommunicationTimeline.buildTimeline';
@@ -79,6 +80,7 @@ const useStyles = makeStyles({
     flex: 1,
     minHeight: 0,
     overflowY: 'auto',
+    ...thinScrollbarStyle,
     display: 'flex',
     flexDirection: 'column',
   },
@@ -119,6 +121,7 @@ const useRegardingStyles = makeStyles({
     height: '100%',
     minHeight: 0,
     overflowY: 'auto',
+    ...thinScrollbarStyle,
     backgroundColor: tokens.colorNeutralBackground1,
   },
   emptyState: {
@@ -449,7 +452,7 @@ const RegardingModeCommunicationTimeline: React.FC<CommunicationTimelineRegardin
     [onError]
   );
 
-  useRegardingPoll({
+  const { notifyUserAction } = useRegardingPoll({
     entityType,
     id,
     authenticatedFetch,
@@ -471,6 +474,8 @@ const RegardingModeCommunicationTimeline: React.FC<CommunicationTimelineRegardin
       className={mergeClasses(styles.root, className)}
       role="region"
       aria-label={`Communications for ${entityType} ${id}`}
+      onPointerDownCapture={notifyUserAction}
+      onKeyDownCapture={notifyUserAction}
     >
       {error && (
         <Text role="alert" className={styles.errorBar}>

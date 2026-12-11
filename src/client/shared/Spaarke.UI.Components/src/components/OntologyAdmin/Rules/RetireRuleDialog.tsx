@@ -12,7 +12,16 @@
  */
 
 import * as React from 'react';
-import { Button, Field, MessageBar, MessageBarBody, Text, Textarea, makeStyles, tokens } from '@fluentui/react-components';
+import {
+  Button,
+  Field,
+  MessageBar,
+  MessageBarBody,
+  Text,
+  Textarea,
+  makeStyles,
+  tokens,
+} from '@fluentui/react-components';
 import { SprkModal, useDangerButtonClassName } from '../../SprkModal';
 import type { RuleClosure, RuleRetiredResult, RulesResult } from './rulesService';
 
@@ -66,7 +75,14 @@ export function describeClosure(closure: RuleClosure): { intent: 'success' | 'wa
   };
 }
 
-export const RetireRuleDialog: React.FC<RetireRuleDialogProps> = ({ open, ruleCode, ruleName, onRetire, onCancel, onDone }) => {
+export const RetireRuleDialog: React.FC<RetireRuleDialogProps> = ({
+  open,
+  ruleCode,
+  ruleName,
+  onRetire,
+  onCancel,
+  onDone,
+}) => {
   const styles = useStyles();
   const dangerClassName = useDangerButtonClassName();
   const [reason, setReason] = React.useState('');
@@ -147,8 +163,8 @@ export const RetireRuleDialog: React.FC<RetireRuleDialogProps> = ({ open, ruleCo
         ) : (
           <>
             <Text>
-              Retiring <strong>{ruleName}</strong> stops it for good and closes its open items now. No decision record is written for them.
-              This cannot be undone here.
+              Retiring <strong>{ruleName}</strong> stops it for good and closes its open items now. No decision record
+              is written for them. This cannot be undone here.
             </Text>
             <Field
               label="Why is this rule being retired?"

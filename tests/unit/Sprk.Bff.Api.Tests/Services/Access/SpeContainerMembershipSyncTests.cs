@@ -66,6 +66,8 @@ public class SpeContainerMembershipSyncTests
             })
             { MoreRecords = false });
         _dataverse.Setup(d => d.GetEntitySetNameAsync("sprk_project", It.IsAny<CancellationToken>())).ReturnsAsync("sprk_projects");
+        _registry.Setup(r => r.GetSecurableContainerOwnersAsync(It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new HashSet<string> { "sprk_project" });
         _registry.Setup(r => r.GetSecurableEntitiesAsync(It.IsAny<CancellationToken>()))
             .ReturnsAsync(new HashSet<string> { "sprk_project" });
         _membership.Setup(m => m.GrantMarkedWriterAsync(
@@ -277,6 +279,41 @@ public class SpeContainerMembershipSyncTests
         => _dataverse.Setup(d => d.RetrieveAsync("systemuser", id, It.IsAny<string[]>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(new Entity("systemuser", id) { ["isdisabled"] = disabled, ["sprk_isexternal"] = external, ["azureactivedirectoryobjectid"] = OidOf(id) });
 
+    [Fact(DisplayName = "#3980: the JIT pass lists only securable tables that own a container; a securable table without sprk_containerid is never queried")]
+    public async Task Jit_SecurableTableWithoutContainerColumn_IsNeverQueried()
+    {
+        // The registry's two answers differ exactly as on dev: sprk_ipfamily is securable but owns no container.
+        _registry.Setup(r => r.GetSecurableEntitiesAsync(It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new HashSet<string> { "sprk_project", "sprk_ipfamily" });
+        _dataverse.Setup(d => d.RetrieveMultipleAsync(
+                It.Is<QueryExpression>(q => q.EntityName == "sprk_ipfamily"), It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new InvalidOperationException("'sprk_ipfamily' entity doesn't contain attribute with Name = 'sprk_containerid'"));
+        SecureContainerWithJitGrant(Alice);
+        Holder(Alice);
+        HolderRights(Alice, AccessRights.Read | AccessRights.Write);
+
+        var result = await Sut().RemoveRevokedJitGrantsAsync(CancellationToken.None);
+
+        result.Failed.Should().Be(0);
+        result.Kept.Should().Be(1);
+        _dataverse.Verify(d => d.RetrieveMultipleAsync(
+            It.Is<QueryExpression>(q => q.EntityName == "sprk_ipfamily"), It.IsAny<CancellationToken>()), Times.Never);
+    }
+
+    [Fact(DisplayName = "#3980: a registry that cannot name a container-owning table throws, so no JIT grant is judged (fail closed)")]
+    public async Task Jit_ContainerOwnersUnknown_Throws()
+    {
+        _registry.Setup(r => r.GetSecurableContainerOwnersAsync(It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new InvalidOperationException("none carrying sprk_containerid"));
+        SecureContainerWithJitGrant(Alice);
+        Holder(Alice);
+
+        var act = () => Sut().RemoveRevokedJitGrantsAsync(CancellationToken.None);
+
+        await act.Should().ThrowAsync<InvalidOperationException>();
+        RemovalVerified(SecureContainer, Alice, Membership.JitWriterMarkerPrefix, Times.Never());
+    }
+
     [Fact(DisplayName = "Task 171: a JIT grant is REMOVED once Dataverse answers that the holder has no Write (unshare / No Access)")]
     public async Task Jit_HolderWithoutWrite_IsRemoved()
     {
@@ -342,6 +379,44 @@ public class SpeContainerMembershipSyncTests
         await Sut().RemoveRevokedJitGrantsAsync(CancellationToken.None);
 
         RemovalVerified(SecureContainer, Alice, Membership.JitWriterMarkerPrefix, Times.Once());
+    }
+
+    [Theory(DisplayName = "#3705: a JIT grant on a record whose Access Permission is no known level, held by a user flagged external, is removed (it ranks as Restricted)")]
+    [InlineData(100000003)]
+    [InlineData(9)]
+    public async Task Jit_UnknownAccessPermission_ExternalHolder_IsRemoved(int unknown)
+    {
+        SecureContainerWithJitGrant(Alice);
+        _dataverse.Setup(d => d.RetrieveAsync("sprk_project", SecureProject, It.IsAny<string[]>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new Entity("sprk_project", SecureProject) { ["sprk_accesspermission"] = new OptionSetValue(unknown) });
+        Holder(Alice, external: true);
+        _rights.Setup(r => r.GetPrincipalRightsOrUnknownAsync(Alice, "sprk_projects", SecureProject, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(AccessRights.Write);
+
+        await Sut().RemoveRevokedJitGrantsAsync(CancellationToken.None);
+
+        RemovalVerified(SecureContainer, Alice, Membership.JitWriterMarkerPrefix, Times.Once());
+    }
+
+    [Theory(DisplayName = "#3705 must-not-fire: a JIT grant on a Standard, blank or Limited record held by a user flagged external with Write is kept")]
+    [InlineData(100000000)]
+    [InlineData(100000001)]
+    [InlineData(null)]
+    public async Task Jit_KnownNonRestrictedAccessPermission_ExternalHolder_IsKept(int? permission)
+    {
+        SecureContainerWithJitGrant(Alice);
+        var row = new Entity("sprk_project", SecureProject);
+        if (permission is { } p)
+            row["sprk_accesspermission"] = new OptionSetValue(p);
+        _dataverse.Setup(d => d.RetrieveAsync("sprk_project", SecureProject, It.IsAny<string[]>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(row);
+        Holder(Alice, external: true);
+        _rights.Setup(r => r.GetPrincipalRightsOrUnknownAsync(Alice, "sprk_projects", SecureProject, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(AccessRights.Write);
+
+        await Sut().RemoveRevokedJitGrantsAsync(CancellationToken.None);
+
+        RemovalVerified(SecureContainer, Alice, Membership.JitWriterMarkerPrefix, Times.Never());
     }
 
     [Fact(DisplayName = "Task 171: a Dataverse fault removes NOTHING and is counted unknown — never a revocation loop")]

@@ -305,6 +305,10 @@ public static class CommunicationModule
         services.AddSingleton<IAppOnlyCommunicationQuery, DataverseAppOnlyCommunicationQuery>();
         services.TryAddScoped<Sprk.Bff.Api.Services.Ai.Context.ICallerSystemUserResolver,
                               Sprk.Bff.Api.Services.Ai.Context.CallerSystemUserResolver>();
+        // uac-r2 access gate F1: THE document narrowing of an external caller's attachment refs in the thread reads (the listed
+        // consumer of the narrowing seam, so the read service itself never holds it). SCOPED: it resolves the scoped seam from the
+        // request scope; a host without AddExternalAccess gets "nothing visible" from it, never a resolution failure.
+        services.AddScoped<ThreadAttachmentReadNarrowing>();
         services.AddScoped<CommunicationThreadReadService>();
 
         // FR-17 ranked-exceptions queue-feed (email-communication-intelligence-r1 task 032). SAME impersonated
@@ -412,17 +416,16 @@ public static class CommunicationModule
         // messaging sender (020), membership reconcile (041), and outbound send (051).
         services.AddAcsThreadPlane();
 
-        // Messaging (ACS Chat) channel seam (messaging-communication-app-r1 task 020 / FR-01). The SECOND
+        // Messaging channel seam (messaging-communication-app-r1 task 020 / FR-01). The SECOND
         // implementation of each ADR-045 seam, keyed to CommunicationType.Message — proving "add a channel
         // by additive keyed registration alone" (NFR-04): the dispatcher's ToDictionary(SupportedType) picks
         // these up with NO change to the dispatch site in CommunicationService, the Association Engine, the
         // enrichment service, the regarding model, or the review UI. Registered UNCONDITIONALLY (ADR-010 /
-        // ADR-032 — the dispatcher consumes them unconditionally; no feature gate). MessagingChannelSender
-        // transmits server-side over ACS Chat using the task-010/011 identity + thread planes registered
-        // above, returning the ACS message id as ProviderMessageId (the echo-dedup key, FR-04);
+        // ADR-032 — the dispatcher consumes them unconditionally; no feature gate). MessagingChannelSender is
+        // the Spaarke-native sender (ADR-046 A1, messaging-communication-app-r4 task 022): it transmits nothing
+        // and depends on no ACS service, so a Message send works where ACS is not configured.
         // MessagingArchiver emits a chat-transcript artifact archived to SPE via the same
-        // ICommunicationArchiver → SpeFileStore flow as email's .eml (ADR-007). Placed after the ACS planes
-        // because the sender depends on IAcsIdentityService + IAcsThreadService.
+        // ICommunicationArchiver → SpeFileStore flow as email's .eml (ADR-007).
         services.AddSingleton<ICommunicationChannelSender, MessagingChannelSender>();
         services.AddSingleton<ICommunicationArchiver, MessagingArchiver>();
 
@@ -595,6 +598,29 @@ public static class CommunicationModule
         // scoped service from root provider" at the first upload — visible only on the path that actually
         // writes bytes. Unconditional (no feature gate → no ADR-032 Null-Object peer required).
         services.AddScoped<Sprk.Bff.Api.Services.Communication.Engine.CommunicationContainerResolver>();
+
+        // spaarkeai-word-add-in-r1 task 154 — THE email-document mirror (invariant E-1): after a re-file of an email
+        // communication that moves one of its own ownership-parent lookups, its email documents follow its filing. Concrete
+        // (ADR-010: one implementation). SCOPED, because the SecureChildReconciler it composes is. The RecordOwnershipResolver
+        // (a singleton) resolves it from a scope of its own per re-file: that scope factory is where the constructor cycle
+        // resolver → mirror → document re-file core → resolver is broken (uac-r2 review R2-S8 N1). Every dependency is registered
+        // unconditionally (the resolver and restamper in AddDataverseMetadataServices, the reconciler in ExternalAccessModule, the
+        // app-only IGenericEntityService in GraphModule, the index enqueuer in AnalysisServicesModule).
+        services.AddScoped<Sprk.Bff.Api.Services.Communication.EmailDocumentFilingMirror>();
+
+        // spaarkeai-word-add-in-r1 task 158 (uac-r2 condition j) — the safety net behind the mirror: every 2 minutes it retries
+        // EVERY communication that carries the mirror's retry marker, whenever it was last modified, through the mirror's own
+        // marked-C entry (ADR-036 IScheduledJob, ADR-052 "BFF, schedule"). Registered ENABLED; it writes only while
+        // EmailDocumentFilingAlignment:WritesEnabled is true (absent, false or unrecognised: report only, #3876). Beside the mirror it calls, so it exists wherever the mirror does
+        // (bff-extensions.md §F.1); it takes the Scoped mirror from a scope of its own per communication.
+        services.AddScheduledJob<EmailDocumentFilingAlignmentJob>(
+            EmailDocumentFilingAlignmentJob.DefaultCronSchedule, enabled: true);
+
+        // Task 158 part 2C2 — the manual run's report reads (an external path, Restricted, a secure container) over the records a
+        // backfill would file documents to. SCOPED: it composes the scoped RecordContainerResolver and app-only entity service; the job
+        // takes one per run from a scope of its own. Concrete (ADR-010); its dependencies are registered unconditionally elsewhere
+        // (DataverseWebApiClient in SpeAdminModule, ExternalDataService in ExternalAccessModule).
+        services.AddScoped<EmailDocumentBackfillEnrichment>();
     }
 
     /// <summary>

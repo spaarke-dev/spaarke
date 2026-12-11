@@ -23,7 +23,7 @@
 | 013 | Collapsible sections remembered per user; invoice/document rows open a child record modal (retest round 2) | 1 | ✅ [done] | 012 | — | sonnet / high |
 | 014 | BFF: event types, richer create, GET/PATCH /events/{id}, assignable people (FR-35–FR-37; retest round 3) — gated on uac-r2 UAC review — merged #2852, #2869, #2872 | 1 | ✅ [done] | 018 | — | opus / high |
 | 015 | SPA: Add event with type/priority/assignee/description; Event record (child + deep link) with Edit and Change status (FR-35–FR-37) | 1 | ✅ [done] | 014 | — | sonnet / high |
-| 016 | Event forms deploy (BFF via uac-r2, SPA dev) + owner E2E | 1 | 🔄 [wip] | 014, 015 | — (live) | sonnet / high |
+| 016 | Event forms deploy (BFF via uac-r2, SPA dev) + owner E2E | 1 | ✅ [done] | 014, 015 | — (live) | sonnet / high |
 | 018 | P1 deploy (BFF via uac-r2, SPA dev) + E2E + first-E2E checks (FR-33) — redeploy + retest after 008–013 | 1 | ✅ [done] | 002, 004, 005, 006, 007, 008, 009, 010, 011, 012, 013 | — (live) | sonnet / high |
 | 020 | Review detail (082c) + held-Accepted badge (FR-11, FR-12) | 2 | ✅ [done] | 018 | Group B | sonnet / high |
 | 022 | Inline PDF/image preview (FR-14) | 2 | ✅ [done] | 018 | Group B | sonnet / high |
@@ -53,7 +53,7 @@
 | 046 | acme fault: owner-approved checks + data fix (FR-31a/b) | 4 | ✅ [done] | none (owner-gated) | — (live) | sonnet / high |
 | 058 | P4 deploy (BFF via uac-r2, SPA dev, Teams package) + E2E | 4 | ✅ [done] | 040, 041, 042, 043, 044, 045, 046, 047, 048 | — (live) | sonnet / high |
 | 080 | Standards proposals (FR-34) — main session | Closing | ✅ [done] | 018 | — (`.claude/`) | sonnet / high |
-| 090 | Project wrap-up (`090-wrapup-project.poml`) | Closing | 🔲 [open] | all | — | sonnet / high |
+| 090 | Project wrap-up (`090-wrapup-project.poml`) | Closing | ✅ [done] | all | — | sonnet / high |
 
 **Total:** 34 tasks — P1: 8 · P2: 6 · P3: 8 · P4: 10 · Closing: 2.
 

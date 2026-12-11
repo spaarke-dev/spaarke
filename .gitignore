@@ -178,3 +178,6 @@ conformance-results/
 
 # jscpd duplication report (local runs of the weekly sweep; .jscpd.json)
 jscpd-report/
+
+# TypeScript incremental build info (tsc -p tsconfig.node.json writes it beside the config)
+*.tsbuildinfo

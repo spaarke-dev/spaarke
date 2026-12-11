@@ -149,6 +149,19 @@ All dated 2026-10-19 unless noted; rationale in design.md §7 and spec "Owner Cl
   - leaving those writers out of the service is valid.
 - **external-access-r3**: `ExternalDataService` creates are an inventory exception; they adopt the mapping step
   themselves.
+- **Theme and record-modal r3: command-bar ownership** (agreed 2026-12-06 at the owner's request; full text in
+  `notes/decisions.md`; added here on the owner's yes, 2026-12-07):
+  - Theme r3 owns command-bar layout and the live walk-throughs on every table, New position included. This session
+    asks the owner nothing about bar order and forwards any bar answer given here.
+  - One writer per node: `Merge-NativeCreateRibbon.ps1` + `native-create-surfaces.json` alone write `sprk.NativeCreate.*`
+    and Push Updates. When the owner settles a New position, theme r3 sends the location and Sequence; this project
+    changes its config and tests (`Test-NativeCreateSurfaces`, `SecureChildNewCommandAgreementTests`) in its own PR.
+  - A dev import carrying a `sprk.NativeCreate.*` change needs the owner's go given in this session.
+  - After any ribbon import by either session: NativeCreate `-Verify`, ThemeSwitch `-Verify`, and uac-r2's Access
+    verify after the Regenerate. One import at a time, with before/after messages.
+- **word-add-in-r1: DI-062 / #3879** (Office save filing an email's documents only to the pane's record) is done by
+  word-add-in-r1 as its own follow-up after #3907 (task 158) merges, reusing `EmailDocumentFilingMirror.CreateFiling`
+  (agreed 2026-12-07).
 
 ## 5. Environment and live actions
 

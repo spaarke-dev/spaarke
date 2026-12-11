@@ -5,6 +5,7 @@ using System.Xml.Linq;
 using Microsoft.Xrm.Sdk;
 using Microsoft.Xrm.Sdk.Query;
 using Spaarke.Dataverse;
+using Sprk.Bff.Api.Infrastructure.Dataverse;
 using Sprk.Bff.Api.Services.Dataverse;
 using Sprk.Bff.Api.Services.Finance;
 
@@ -215,7 +216,7 @@ public sealed class SignalEvaluator
             entity.AddFirst(new XElement("attribute", new XAttribute("name", column)));
         }
 
-        var rows = await RetrieveAllAsync(fetch, ct).ConfigureAwait(false);
+        var rows = await GuardRuleReadAsync(() => RetrieveAllAsync(fetch, ct), compiled).ConfigureAwait(false);
 
         var recipientDays = dateBounds.Count > 0 ? new DataverseRecipientDays(_entities, anchor) : null;
         var candidates = new List<Entity>();
@@ -277,7 +278,8 @@ public sealed class SignalEvaluator
         }
 
         var clauses = ReadClauses(root);
-        var witnesses = await ReadWitnessesAsync(entity, clauses, candidates.Select(r => r.Id).ToList(), anchor, ct).ConfigureAwait(false);
+        var witnesses = await GuardRuleReadAsync(
+            () => ReadWitnessesAsync(entity, clauses, candidates.Select(r => r.Id).ToList(), anchor, ct), compiled).ConfigureAwait(false);
         var pinnedFacts = ReadPinnedFacts(clauses, anchor);
 
         var hits = new List<SignalHit>(candidates.Count);
@@ -730,6 +732,52 @@ public sealed class SignalEvaluator
     private static bool IsLogicalName(string value) =>
         value.Length > 0 && char.IsAsciiLetterLower(value[0]) && value.All(c => char.IsAsciiLetterLower(c) || char.IsAsciiDigit(c) || c == '_');
 
+    /// <summary>The most characters of the Dataverse fault message carried as an unevaluable policy's reason.</summary>
+    internal const int MaxUnevaluableReasonLength = 300;
+
+    /// <summary>
+    /// ISS-064: runs one of the rule's own reads (the subject query, the witness queries). When it faults because the rule's subject or
+    /// related table, or a column the rule names, is not in this environment's schema, throws <see cref="SignalPolicyUnevaluableException"/>;
+    /// every other fault (including one naming a column the RULE does not own, such as a catalog display column or the due-date column)
+    /// propagates unchanged and fails the run.
+    /// </summary>
+    private static async Task<T> GuardRuleReadAsync<T>(Func<Task<T>> read, CompiledPredicate compiled)
+    {
+        try
+        {
+            return await read().ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException
+            && TryClassifyMissingSchema(ex, compiled.SubjectEntity, compiled.ReadColumns, out var reason))
+        {
+            throw new SignalPolicyUnevaluableException(reason, ex);
+        }
+    }
+
+    /// <summary>
+    /// ISS-064: whether <paramref name="ex"/> (or an exception it wraps) says a table or column the RULE names is not in this environment:
+    /// the subject table, a related (exists / notExists) table or any <paramref name="readColumns"/> entry, by
+    /// <see cref="DataverseSchemaFaults"/>. A timeout, a privilege refusal, a throttle or any fault about a table or column outside the
+    /// rule's read set is NOT one. <paramref name="reason"/> is the matching fault's message, capped.
+    /// </summary>
+    internal static bool TryClassifyMissingSchema(
+        Exception ex, string subjectEntity, IEnumerable<(string Entity, string Column)>? readColumns, out string reason)
+    {
+        var columns = (readColumns ?? Array.Empty<(string, string)>()).ToList();
+        var tables = columns.Select(c => c.Entity).Append(subjectEntity).Distinct(StringComparer.Ordinal).ToList();
+        if (tables.Any(t => DataverseSchemaFaults.IsMissingTableFault(ex, t))
+            || columns.Select(c => c.Column).Distinct(StringComparer.Ordinal).Any(c => DataverseSchemaFaults.IsMissingColumnFault(ex, c)))
+        {
+            var message = ex.Message ?? string.Empty;
+            for (var e = ex.InnerException; e is not null && message.Length == 0; e = e.InnerException) message = e.Message;
+            reason = message.Length <= MaxUnevaluableReasonLength ? message : message[..MaxUnevaluableReasonLength] + "...";
+            return true;
+        }
+
+        reason = string.Empty;
+        return false;
+    }
+
     /// <summary>Pages a FetchXML query to the end (paging cookie). More than <see cref="MaxPages"/> pages throws.</summary>
     private async Task<List<Entity>> RetrieveAllAsync(XDocument fetch, CancellationToken ct)
     {
@@ -778,4 +826,20 @@ public sealed class SignalEvaluator
         DateTime dateTime => DateTime.SpecifyKind(dateTime, DateTimeKind.Utc),
         _ => value,
     };
+}
+
+/// <summary>
+/// ISS-064: a policy's own read faulted because its subject or related table, or a column its rule names, is not in this environment's
+/// Dataverse schema, so it cannot be evaluated HERE. Thrown only by <see cref="SignalEvaluator"/>'s guarded rule reads; the job reports the
+/// policy as unevaluable instead of failing the run.
+/// </summary>
+internal sealed class SignalPolicyUnevaluableException : Exception
+{
+    public SignalPolicyUnevaluableException(string reason, Exception inner) : base(reason, inner)
+    {
+        Reason = reason;
+    }
+
+    /// <summary>The Dataverse fault's message, capped; names a table or column, never record data.</summary>
+    public string Reason { get; }
 }

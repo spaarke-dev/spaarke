@@ -440,6 +440,8 @@ const WorkAssignmentWizardDialog: React.FC<IWorkAssignmentWizardDialogProps> = (
             onChange={setEmail}
             composeHandlers={emailComposeHandlers}
             onSearchRecipients={handleSearchUsers}
+            // #3897: the files added in the files step are offered as attachments (attached at Finish).
+            wizardFiles={uploadedFilesRef.current.map(f => ({ id: f.id, name: f.name, sizeBytes: f.sizeBytes }))}
           />
         ),
       },
@@ -599,12 +601,18 @@ const WorkAssignmentWizardDialog: React.FC<IWorkAssignmentWizardDialogProps> = (
     const files = uploadedFilesRef.current;
     const service = serviceRef.current!;
 
-    // 1. Create work assignment record (includes file upload + document records)
+    // 1. Create work assignment record (includes file upload + document records) and 2. the follow-on Send Email: the
+    //    service sends it once the record exists — alongside the uploads, or after the documents when it attaches wizard
+    //    files (#3897; bff-performance-r1 FR-03) — and returns its warnings in `emailWarnings`.
     const result = await service.createWorkAssignment(
       form,
       [], // No linked doc IDs -- docs are on the associated record
       files,
-      actions.includes('assign-work') ? assignWorkStateRef.current : undefined
+      actions.includes('assign-work') ? assignWorkStateRef.current : undefined,
+      undefined,
+      actions.includes('send-email')
+        ? { email: emailRef.current, onResolveShareLink: emailComposeHandlers?.onResolveShareLink }
+        : undefined
     );
 
     if (result.status === 'error') {
@@ -628,18 +636,8 @@ const WorkAssignmentWizardDialog: React.FC<IWorkAssignmentWizardDialogProps> = (
     const waId = result.workAssignmentId!;
     const warnings = [...result.warnings];
 
-    // 2. Execute follow-on: Send Email
-    if (actions.includes('send-email')) {
-      const emailResult = await service.sendEmail(
-        waId,
-        form.name,
-        emailRef.current,
-        emailComposeHandlers?.onResolveShareLink
-      );
-      if (!emailResult.success && emailResult.warning) {
-        warnings.push(emailResult.warning);
-      }
-    }
+    // 2. Follow-on Send Email (sent inside createWorkAssignment above): its warnings after the create's own, as before.
+    if (result.emailWarnings) warnings.push(...result.emailWarnings);
 
     // 3. Execute follow-on: Create Event
     if (actions.includes('create-event')) {

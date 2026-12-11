@@ -237,6 +237,9 @@ public sealed class DocumentContainerRelocator
     /// <summary>Who an APP-ONLY upload was made for (task 171 attach fix); without it an app-uploaded file is refused.</summary>
     private readonly UploadAttribution? _uploadAttribution;
 
+    /// <summary>Whether <c>sprk_modifiedbyperson</c> exists in this environment (GitHub #3677); shared process-wide by default.</summary>
+    private readonly DocumentModifierPersonAvailability _modifierColumn;
+
     /// <summary>
     /// Where the ADR-004 job queue is resolved from, on first use (<see cref="QueueReleaseRetryAsync"/>) — never at
     /// construction: the attach route constructs this type on every client upload and must not fail where Service Bus is
@@ -280,8 +283,10 @@ public sealed class DocumentContainerRelocator
         IConfiguration configuration,
         TimeProvider? timeProvider = null,
         UploadAttribution? uploadAttribution = null,
-        IServiceProvider? services = null)
+        IServiceProvider? services = null,
+        DocumentModifierPersonAvailability? modifierColumn = null)
     {
+        _modifierColumn = modifierColumn ?? DocumentModifierPersonAvailability.Shared;
         _uploadAttribution = uploadAttribution;
         _services = services;
         _resolver = resolver ?? throw new ArgumentNullException(nameof(resolver));
@@ -528,7 +533,7 @@ public sealed class DocumentContainerRelocator
     /// </remarks>
     public async Task<PointerAttachResult> AttachFileAsync(
         Guid documentId, string? callerObjectId, string? driveId, string? itemId, CancellationToken ct = default,
-        string? callerTenantId = null)
+        string? callerTenantId = null, Guid? callerSystemUserId = null)
     {
         if (documentId == Guid.Empty || string.IsNullOrWhiteSpace(driveId) || string.IsNullOrWhiteSpace(itemId)
             || driveId.Length > 512 || itemId.Length > 512)
@@ -646,7 +651,10 @@ public sealed class DocumentContainerRelocator
             return NotTheUploader(documentId, drive, item, caller);
         }
 
-        await WritePointerAsync(documentId, drive, item, facts.WebUrl, alsoWrite: null, ct).ConfigureAwait(false);
+        // GitHub #3677: attaching the file is the person's change (this write is app-only, so modifiedby is the application user);
+        // the caller's systemuser, when the route resolved one, is recorded as the modifier. null records nobody.
+        await WritePointerAsync(documentId, drive, item, facts.WebUrl, alsoWrite: null, ct, modifiedByPersonId: callerSystemUserId)
+            .ConfigureAwait(false);
         if (consumeBinding)
         {
             // After the pointer is written: the binding has served its one purpose. Consuming it opens no other way of
@@ -657,7 +665,7 @@ public sealed class DocumentContainerRelocator
         _logger.LogInformation(
             "[DOCUMENT-ATTACH] document {DocumentId} -> {Drive}/{Item} (uploaded by its creator, in its derived container).",
             documentId, drive, item);
-        return PointerAttachResult.Attached(drive, item, alreadyAttached: false);
+        return PointerAttachResult.Attached(drive, item, alreadyAttached: false, facts.Name, facts.Size);
     }
 
     private PointerAttachResult NotTheUploader(Guid documentId, string drive, string item, Guid caller)
@@ -677,7 +685,7 @@ public sealed class DocumentContainerRelocator
     /// </summary>
     private Task WritePointerAsync(
         Guid documentId, string drive, string item, string? webUrl, IReadOnlyDictionary<string, object>? alsoWrite,
-        CancellationToken ct)
+        CancellationToken ct, Guid? modifiedByPersonId = null)
     {
         var fields = new Dictionary<string, object>
         {
@@ -696,7 +704,20 @@ public sealed class DocumentContainerRelocator
             fields[column] = value;
         }
 
-        return _dataverse.UpdateAsync(DocumentEntity, documentId, fields, ct);
+        // Only the client attach names a person; a relocation (a system move) never does. Written once more without the column when
+        // the environment does not have it yet (DocumentModifierPersonAvailability), so the pointer itself still lands.
+        return _modifierColumn.RunAsync(
+            async includeModifierPerson =>
+            {
+                if (includeModifierPerson && modifiedByPersonId is { } person && person != Guid.Empty)
+                    fields[DocumentModifierPersonColumn.LogicalName] = new EntityReference(DocumentModifierPersonColumn.TargetEntity, person);
+                else
+                    fields.Remove(DocumentModifierPersonColumn.LogicalName);
+                await _dataverse.UpdateAsync(DocumentEntity, documentId, fields, ct).ConfigureAwait(false);
+                return true;
+            },
+            _logger,
+            usesColumn: modifiedByPersonId is { } named && named != Guid.Empty);
     }
 
     // ═════════════════════════════════════════════════════════════════════════════════════════════════════════════
@@ -3924,11 +3945,16 @@ public enum PointerAttachOutcome
 }
 
 /// <summary>The result of <see cref="DocumentContainerRelocator.AttachFileAsync"/>.</summary>
+/// <param name="FileName">The attached item's name as Graph reported it during the checks (bff-performance-r1 FR-02: the
+/// queued index reads the extension from it). Set on a first attach only; null on a refusal and on a same-file replay.</param>
+/// <param name="FileSizeBytes">The attached item's size as Graph reported it, on a first attach only.</param>
 public sealed record PointerAttachResult(
-    PointerAttachOutcome Outcome, string? DriveId, string? ItemId, bool AlreadyAttached, string? Detail)
+    PointerAttachOutcome Outcome, string? DriveId, string? ItemId, bool AlreadyAttached, string? Detail,
+    string? FileName = null, long? FileSizeBytes = null)
 {
-    internal static PointerAttachResult Attached(string drive, string item, bool alreadyAttached)
-        => new(PointerAttachOutcome.Attached, drive, item, alreadyAttached, null);
+    internal static PointerAttachResult Attached(
+        string drive, string item, bool alreadyAttached, string? fileName = null, long? fileSizeBytes = null)
+        => new(PointerAttachOutcome.Attached, drive, item, alreadyAttached, null, fileName, fileSizeBytes);
 
     internal static PointerAttachResult Refused(PointerAttachOutcome outcome, string detail)
         => new(outcome, null, null, false, detail);

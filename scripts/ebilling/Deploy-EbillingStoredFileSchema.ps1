@@ -13,7 +13,10 @@
 
     Items (F1-F5 of the task):
       F1  Global choice sprk_storedfilepurpose: Procedure source 100000000, Invoice PDF 100000001, Invoice supporting file 100000002,
-          Export file 100000003. An existing set with other values stops the script (never edited).
+          Export file 100000003, Import report 100000004 (data-onboarding-r1 task 011), Rules release bundle 100000005 and
+          Rules simulation report 100000006 (rules-engine-r1 task 303; both agreed with ebilling-r1 on 2026-12-08). An existing set with other
+          values stops the script (never edited); a live set that lacks a value this list names needs its option inserted first (the rules
+          script scripts/rules/Deploy-RulesSimulationTable.ps1 -IncludeStoredFile inserts 100000005 and 100000006).
       F2  Table sprk_storedfile (user-owned, IsAuditEnabled, primary sprk_name = the file name, max length 400):
             parent lookups (exactly one is set on a row, enforced by the BFF, task 090), each RemoveLink and optional:
               sprk_procedureversion (-> sprk_procedureversion), sprk_invoice (-> sprk_invoice), sprk_billingexport (-> sprk_billingexport);
@@ -122,7 +125,7 @@ $DryRun = [bool]$WhatIfPreference
 $DevUrl = 'https://spaarkedev1.crm.dynamics.com'
 # `pwsh -File` passes a comma list as ONE string: split it.
 $BffApplicationIds = @($BffApplicationIds | ForEach-Object { $_ -split ',' } | ForEach-Object { $_.Trim() } | Where-Object { $_ })
-# Keeps the ontology writer's business unit's default team out of the reader profile (ebilling-r1; the helper is customer-provisioning-orchestration-r1 task 267's).
+# Keeps the reserved business units' default teams (the ontology writer's; the External Collaborators', OQ-1 (a) 2026-12-06) out of the reader profile (ebilling-r1; the helper is customer-provisioning-orchestration-r1 task 267's).
 . (Join-Path $PSScriptRoot '../common/OntologyWriterUnit.ps1')
 
 # ---------------------------------------------------------------------------------------------------------------
@@ -146,7 +149,7 @@ $StoredFileNameSchema = 'sprk_Name'
 $RelatedMenuBehavior = 'DoNotDisplay'
 
 # F1: values are assigned 100000000, 100000001, ... in label order.
-$PurposeChoice = @{ Name = 'sprk_storedfilepurpose'; Display = 'Stored File Purpose'; Description = 'What a Stored File is for: a Procedure Version''s source document, an invoice PDF, an invoice supporting file or an export file (ebilling-r1 task 088, model 4.1).'; Labels = @('Procedure source', 'Invoice PDF', 'Invoice supporting file', 'Export file') }
+$PurposeChoice = @{ Name = 'sprk_storedfilepurpose'; Display = 'Stored File Purpose'; Description = 'What a Stored File is for: a Procedure Version''s source document, an invoice PDF, an invoice supporting file, an export file, an import report (data-onboarding-r1 task 011), a rules release bundle or a rules simulation report (rules-engine-r1 task 303) (ebilling-r1 task 088, model 4.1).'; Labels = @('Procedure source', 'Invoice PDF', 'Invoice supporting file', 'Export file', 'Import report', 'Rules release bundle', 'Rules simulation report') }
 
 # F2: the local choice sprk_filestatus, values 100000000.. in label order.
 $FileStatusLabels = @('Not yet servable', 'Servable', 'Removed')
@@ -529,7 +532,7 @@ function Get-ProfileMembers {
 function Test-ProfilePreconditions {
     $problems = [System.Collections.Generic.List[string]]::new()
     $allDefaultTeams = @((Invoke-Dv "teams?`$select=teamid,name,_businessunitid_value&`$filter=isdefault eq true&`$expand=businessunitid(`$select=name,isdisabled)").value)
-    # The ontology writer's business unit's default team (scripts/common/OntologyWriterUnit.ps1) is never expected on the reader profile, and is a problem when it holds it.
+    # The reserved business units' default teams (the ontology writer's; the External Collaborators', OQ-1 (a) 2026-12-06; scripts/common/OntologyWriterUnit.ps1) are never expected on the reader profile, and is a problem when it holds it.
     # Strongly consistent reads: attribute metadata (IsSecured) is cached per server, and a plain read soon after a change can
     # come back stale (a secured column reported as unsecured). The header is ignored on data requests.
     $dvHeaders = @{ Authorization = "Bearer $(Get-DataverseToken)"; Accept = 'application/json'; 'OData-MaxVersion' = '4.0'; 'OData-Version' = '4.0'; Consistency = 'Strong' }
@@ -537,7 +540,7 @@ function Test-ProfilePreconditions {
     $writerUnitTeams = @($split.WriterUnitTeams)
     $defaultTeams = @($split.ReaderTeams | Where-Object { -not $_.businessunitid.isdisabled })
     $leftOut = if ($writerUnitTeams.Count) { (($writerUnitTeams | ForEach-Object { "'$($_.name)'" }) -join ', ') } else { 'none' }
-    Write-Report 'INFO' "ontology writer business unit: default team left out of the reader profile: $leftOut"
+    Write-Report 'INFO' "reserved business units (ontology writer, External Collaborators): default teams left out of the reader profile: $leftOut"
     if ($defaultTeams.Count -eq 0) { $problems.Add('no business-unit default team was read - the query is wrong') }
 
     $readers = Get-ProfileByName $ReaderProfileName
@@ -546,11 +549,12 @@ function Test-ProfilePreconditions {
         $script:ReaderId = $readers[0].fieldsecurityprofileid
         $onReader = @((Invoke-Dv "fieldsecurityprofiles($($script:ReaderId))/teamprofiles_association?`$select=teamid,name").value | ForEach-Object { $_.teamid.ToString().ToLowerInvariant() })
         foreach ($w in @(Get-DvOntologyWriterUnitTeamsOnProfile -Api $State.ApiBase -Headers $dvHeaders -ProfileId $script:ReaderId -WriterUnitTeams $writerUnitTeams)) {
-            $problems.Add("the ontology writer business unit's default team '$($w.name)' holds '$ReaderProfileName' - it must hold no field-security profile. Removing it is a team change (the owner's); this script never removes a member from a profile")
+            $problems.Add("the $((Get-DvReservedUnitOfTeam -Split $split -Team $w).Label)'s default team '$($w.name)' holds '$ReaderProfileName' - it must hold no field-security profile. Removing it is a team change (the owner's); this script never removes a member from a profile")
         }
         # The reader profile is checked against an EXPLICIT, named set of business units (-ReaderBusinessUnits), never "every default team":
         # a field-security reader row grants COLUMN read, not ROW read, so the profile must never be the boundary for flagged-external
         # users. UAC task 191 adds an "External Collaborators" business unit whose default team must NEVER get this profile; a check
+        # (since OQ-1 (a), 2026-12-06, the shared helper also leaves that team out and reports it as a problem when it holds the profile);
         # over every default team would fail on it, or push someone to add the profile there. Default teams of business units outside
         # the set are reported once and never fail the run. This script never adds a team to the profile.
         $named = @($defaultTeams | Where-Object { $_.businessunitid.name -in $ReaderBusinessUnits })
@@ -899,7 +903,7 @@ try {
         Add-Lookup -Column $s.Column -SchemaName $s.Schema -RelSchema $s.Rel -Target $s.Target -Display $s.Display -Description $s.Desc -DeleteBehavior $s.Delete -MenuBehavior $s.Menu
     }
     Set-EbEntity $StoredFile
-    Add-GlobalChoiceColumn 'sprk_purpose' 'sprk_Purpose' 'Purpose' 'Procedure source, Invoice PDF, Invoice supporting file or Export file. Written only by the BFF (field-secured).' $PurposeChoice.Name
+    Add-GlobalChoiceColumn 'sprk_purpose' 'sprk_Purpose' 'Purpose' 'Procedure source, Invoice PDF, Invoice supporting file, Export file, Import report, Rules release bundle or Rules simulation report. Written only by the BFF (field-secured).' $PurposeChoice.Name
     Add-Column 'sprk_firmvisible' (New-TwoOptionDef 'sprk_FirmVisible' 'Firm-visible' 'Yes only for an invoice PDF the firm uploaded through the SPA; a Submit Invoice copy, a supporting file, a Procedure file and an export file are always No (uac-r2 F1-d). The firm file route serves only Invoice PDF + Firm-visible + Servable. Written only by the BFF (field-secured). Default No.' $false) 'Boolean'
     Add-LocalChoice -Column 'sprk_filestatus' -Schema 'sprk_FileStatus' -Display 'File Status' -Description 'Not yet servable (staged, or committed but not yet re-checked), Servable, or Removed. Every reader refuses a row that is not Servable (model 4.1, 9.1 steps 4-6). Written only by the BFF (field-secured).' -Labels $FileStatusLabels
     Add-Column 'sprk_sourceattachmentidentity' (New-StringDef 'sprk_SourceAttachmentIdentity' 'Source Attachment Identity' 'For a Submit Invoice copy: the marked attachment''s identity inside the source (the .eml''s MIME part: ordinal, name; model 9.1 step 3). Never an Exchange item id. Written only by the BFF (field-secured).' 1000) 'String'

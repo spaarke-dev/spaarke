@@ -67,6 +67,28 @@ public static class ExternalInvoiceSubmissionAuthorizationFilterExtensions
     }
 }
 
+/// <summary>What <see cref="ExternalInvoiceSubmissionAuthorizationFilter.DecideSubmitCallerAsync"/> decided, in the route's check order.</summary>
+internal enum SubmitCallerOutcome
+{
+    /// <summary>Every caller-and-record check passed; the request's firm and the firm link are still to be decided.</summary>
+    Allowed,
+
+    /// <summary>A workforce systemuser: 403 use_internal_route.</summary>
+    UseInternalRoute,
+
+    /// <summary>The route named no record: 403 record_forbidden.</summary>
+    RecordInvalid,
+
+    /// <summary>The caller lacks Read and Create on the record: 403 record_forbidden.</summary>
+    RecordRightsMissing,
+
+    /// <summary>The caller's firms could not be read: 503 firm_unverifiable.</summary>
+    FirmsUnreadable,
+
+    /// <summary>The caller belongs to no active firm: 403 firm_forbidden.</summary>
+    NoFirm,
+}
+
 /// <summary>What the filter decided, for the handler that runs after it.</summary>
 /// <param name="Principal">The resolved caller principal.</param>
 /// <param name="FirmIds">The caller's conferring organizations (active, current memberships of active organizations).</param>
@@ -197,41 +219,39 @@ internal sealed class ExternalInvoiceSubmissionAuthorizationFilter : IEndpointFi
 
     private async Task<(ExternalInvoiceSubmissionScope?, IResult?)> DecideSubmitAsync(HttpContext http, CallerPrincipal principal)
     {
-        // A workforce systemuser is refused before anything is read or written, whatever contact it is linked to: the firm membership a
-        // linked contact carries is a CONTACT's, and an internal user submits through the internal route (the shape of
-        // ContactGrantorAuthorizationFilter's UseManageAccessDenial). /me lists no firms for such a caller, so the SPA never offers it.
-        if (IsSystemUser(principal))
-        {
-            _logger.LogWarning(
-                "[EBILLING-SUBMIT] DENIED: systemuser {SystemUserId} called an external invoice submission route; internal users submit " +
-                "through the internal route.", principal.SystemUserId);
-            return (null, Deny(StatusCodes.Status403Forbidden, InvoiceSubmissionErrors.UseInternalRoute,
-                "This is the external invoice submission. As an internal user, submit invoices through the internal route instead."));
-        }
+        var core = Guid.TryParse(http.Request.RouteValues["id"]?.ToString(), out var recordId) && recordId != Guid.Empty
+            ? new InvoiceCoreRecord(_coreKind!.Value, recordId)
+            : null;
 
-        if (!Guid.TryParse(http.Request.RouteValues["id"]?.ToString(), out var recordId) || recordId == Guid.Empty)
-        {
-            return (null, Deny(StatusCodes.Status403Forbidden, InvoiceSubmissionErrors.RecordForbidden, "You cannot submit invoices on this record."));
-        }
+        var (outcome, firms) = await DecideSubmitCallerAsync(
+            principal, core, token => ReadCallerFirmsAsync(principal, _participations, _logger, token), http.RequestAborted);
 
-        // The record first: a caller without Collaborate on it learns nothing about firms.
-        var core = new InvoiceCoreRecord(_coreKind!.Value, recordId);
-        if (!principal.RightsOn(core.GrantRootType, recordId).HasFlag(SubmitRights))
+        switch (outcome)
         {
-            _logger.LogInformation("[EBILLING-SUBMIT] Denied: caller lacks Read+Create on {Kind} {RecordId}", core.Kind, recordId);
-            return (null, Deny(StatusCodes.Status403Forbidden, InvoiceSubmissionErrors.RecordForbidden, "You cannot submit invoices on this record."));
-        }
+            case SubmitCallerOutcome.Allowed:
+                break;
 
-        var (firms, firmDenial) = await ReadFirmsAsync(principal, http.RequestAborted);
-        if (firmDenial is not null)
-        {
-            return (null, firmDenial);
-        }
+            case SubmitCallerOutcome.UseInternalRoute:
+                _logger.LogWarning(
+                    "[EBILLING-SUBMIT] DENIED: systemuser {SystemUserId} called an external invoice submission route; internal users submit " +
+                    "through the internal route.", principal.SystemUserId);
+                return (null, Deny(StatusCodes.Status403Forbidden, InvoiceSubmissionErrors.UseInternalRoute,
+                    "This is the external invoice submission. As an internal user, submit invoices through the internal route instead."));
 
-        if (firms.Count == 0)
-        {
-            return (null, Deny(StatusCodes.Status403Forbidden, InvoiceSubmissionErrors.FirmForbidden,
-                "You do not belong to an active firm, so you cannot submit invoices."));
+            case SubmitCallerOutcome.RecordRightsMissing:
+                _logger.LogInformation("[EBILLING-SUBMIT] Denied: caller lacks Read+Create on {Kind} {RecordId}", core!.Kind, recordId);
+                return (null, Deny(StatusCodes.Status403Forbidden, InvoiceSubmissionErrors.RecordForbidden, "You cannot submit invoices on this record."));
+
+            case SubmitCallerOutcome.FirmsUnreadable:
+                return (null, Unverifiable());
+
+            case SubmitCallerOutcome.NoFirm:
+                return (null, Deny(StatusCodes.Status403Forbidden, InvoiceSubmissionErrors.FirmForbidden,
+                    "You do not belong to an active firm, so you cannot submit invoices."));
+
+            default:
+                // RecordInvalid (and, fail closed, any outcome this switch does not name).
+                return (null, Deny(StatusCodes.Status403Forbidden, InvoiceSubmissionErrors.RecordForbidden, "You cannot submit invoices on this record."));
         }
 
         Guid firmId;
@@ -261,12 +281,57 @@ internal sealed class ExternalInvoiceSubmissionAuthorizationFilter : IEndpointFi
         }
 
         // D-106: the chosen firm must be linked to the chosen record. Last, so the answer says nothing to a caller who failed any check above.
-        if (await DenyUnlinkedFirmAsync(core, firmId, http.RequestAborted) is { } unlinked)
+        if (await DenyUnlinkedFirmAsync(core!, firmId, http.RequestAborted) is { } unlinked)
         {
             return (null, unlinked);
         }
 
         return (new ExternalInvoiceSubmissionScope(principal, firms, firmId, core, null), null);
+    }
+
+    /// <summary>
+    /// The ONE definition of the caller-and-record part of a submit (spaarke-SPA-external-access-platform-r4, #3576 / #3159), without an
+    /// <see cref="HttpContext"/>: <see cref="DecideSubmitAsync"/> maps its outcome to the route's refusals and log lines, and
+    /// <c>GET /api/v1/external/me</c> maps it to <c>canSubmitInvoice</c>. In the route's order:
+    /// <list type="number">
+    /// <item>A workforce systemuser is refused before anything is read, whatever contact it is linked to: the firm membership a linked
+    /// contact carries is a CONTACT's, and an internal user submits through the internal route (the shape of
+    /// ContactGrantorAuthorizationFilter's UseManageAccessDenial).</item>
+    /// <item>The record (<paramref name="core"/> null: the route named none): <see cref="SubmitRights"/> in the caller's post-veto rights
+    /// (<see cref="CallerPrincipal.RightsOn"/>). The record first: a caller without Collaborate on it learns nothing about firms.</item>
+    /// <item>The caller's firms (<paramref name="readFirms"/>, called at most once and only after the checks above): unreadable, or none.</item>
+    /// </list>
+    /// What a request adds after this — the chosen <c>firmId</c> (several firms with none named is the firm picker's 400) and the firm's
+    /// link to the record (D-106) — is decided per request by <see cref="DecideSubmitAsync"/>.
+    /// </summary>
+    internal static async Task<(SubmitCallerOutcome Outcome, IReadOnlyList<Guid> Firms)> DecideSubmitCallerAsync(
+        CallerPrincipal principal,
+        InvoiceCoreRecord? core,
+        Func<CancellationToken, Task<(IReadOnlyList<Guid> Firms, bool Unreadable)>> readFirms,
+        CancellationToken ct)
+    {
+        if (IsSystemUser(principal))
+        {
+            return (SubmitCallerOutcome.UseInternalRoute, Array.Empty<Guid>());
+        }
+
+        if (core is null)
+        {
+            return (SubmitCallerOutcome.RecordInvalid, Array.Empty<Guid>());
+        }
+
+        if (!principal.RightsOn(core.GrantRootType, core.RecordId).HasFlag(SubmitRights))
+        {
+            return (SubmitCallerOutcome.RecordRightsMissing, Array.Empty<Guid>());
+        }
+
+        var (firms, unreadable) = await readFirms(ct);
+        if (unreadable)
+        {
+            return (SubmitCallerOutcome.FirmsUnreadable, firms);
+        }
+
+        return firms.Count == 0 ? (SubmitCallerOutcome.NoFirm, firms) : (SubmitCallerOutcome.Allowed, firms);
     }
 
     /// <summary>True for a workforce systemuser principal (any non-null systemuser id, fail closed: no emptiness test).</summary>
@@ -610,13 +675,32 @@ internal sealed class ExternalInvoiceSubmissionAuthorizationFilter : IEndpointFi
         ReadContactFirmsAsync(principal.ContactId, principal.ContactUnreadable, participations, logger, ct);
 
     /// <summary>
-    /// Task 130-0b: the contact-keyed core of <see cref="ReadCallerFirmsAsync"/>, the ONE definition of a contact's firms. The contact plane
+    /// <see cref="ReadCallerFirmsAsync(CallerPrincipal, ExternalParticipationService, ILogger, CancellationToken)"/> with the membership read
+    /// supplied by the caller (spaarke-SPA-external-access-platform-r4, #3576): <c>GET /api/v1/external/me</c> reads the caller contact's
+    /// memberships ONCE and shares that read between its firm list and its <c>canInvite</c> flags. <paramref name="readMemberships"/> must
+    /// read <see cref="ExternalParticipationService.ReadOrganizationMembershipsAsync"/> for the principal's own contact; the contact-state rule
+    /// and the fault handling are unchanged.
+    /// </summary>
+    internal static Task<(IReadOnlyList<Guid> Firms, bool Unreadable)> ReadCallerFirmsAsync(
+        CallerPrincipal principal, ExternalParticipationService participations,
+        Func<CancellationToken, Task<ActiveOrgMemberships>> readMemberships, ILogger logger, CancellationToken ct) =>
+        ReadContactFirmsAsync(principal.ContactId, principal.ContactUnreadable, participations, readMemberships, logger, ct);
+
+    /// <summary>
+    /// Task 130-0b: the contact-keyed core of <see cref="ReadCallerFirmsAsync(CallerPrincipal, ExternalParticipationService, ILogger, CancellationToken)"/>,
+    /// the ONE definition of a contact's firms. The contact plane
     /// passes its principal's contact; the assistant tools pass the contact of the caller's systemuser (<see cref="ReadSystemUserFirmsAsync"/>).
     /// <paramref name="contactUnreadable"/>: the reads that decide the contact failed (unknown, never "no firm"). <see cref="Guid.Empty"/>: no
     /// contact (no firm).
     /// </summary>
-    internal static async Task<(IReadOnlyList<Guid> Firms, bool Unreadable)> ReadContactFirmsAsync(
-        Guid contactId, bool contactUnreadable, ExternalParticipationService participations, ILogger logger, CancellationToken ct)
+    internal static Task<(IReadOnlyList<Guid> Firms, bool Unreadable)> ReadContactFirmsAsync(
+        Guid contactId, bool contactUnreadable, ExternalParticipationService participations, ILogger logger, CancellationToken ct) =>
+        ReadContactFirmsAsync(contactId, contactUnreadable, participations,
+            token => participations.ReadOrganizationMembershipsAsync(contactId, token), logger, ct);
+
+    private static async Task<(IReadOnlyList<Guid> Firms, bool Unreadable)> ReadContactFirmsAsync(
+        Guid contactId, bool contactUnreadable, ExternalParticipationService participations,
+        Func<CancellationToken, Task<ActiveOrgMemberships>> readMemberships, ILogger logger, CancellationToken ct)
     {
         if (contactUnreadable)
         {
@@ -645,7 +729,7 @@ internal sealed class ExternalInvoiceSubmissionAuthorizationFilter : IEndpointFi
         ActiveOrgMemberships memberships;
         try
         {
-            memberships = await participations.ReadOrganizationMembershipsAsync(contactId, ct);
+            memberships = await readMemberships(ct);
         }
         catch (Exception ex) when (!ct.IsCancellationRequested)
         {

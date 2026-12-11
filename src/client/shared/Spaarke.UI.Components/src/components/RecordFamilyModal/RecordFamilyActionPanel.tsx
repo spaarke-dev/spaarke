@@ -43,6 +43,7 @@ import type { IFamilySelection } from './recordFamilyService';
 import type { RecordFamilyAction } from './RecordFamilyModal';
 import {
   buildPushRequest,
+  emailDocumentLinkSkipText,
   groupRowsByTable,
   isNoFilingEdgeRefusal,
   isNoProfileRefusal,
@@ -51,6 +52,7 @@ import {
   pushErrorText,
   pushFieldMappings,
   sourceRuleSkipText,
+  type IEmailDocumentLinkSkip,
   type IPushError,
   type IPushPreviewChange,
   type IPushSource,
@@ -103,10 +105,20 @@ interface IReview {
   /**
    * Rules the push does not apply, summed over the tables (`skippedRuleCount`): One-time rules, rules that are not a Copy, and
    * (task 032b-1) a display copy such as an invoice's attorney columns, whose fields are set only when a record is created; a rule
-   * whose target column the server manages (#3326); and a rule whose source column is field-secured (DI-051). The push's
-   * warnings name the columns.
+   * whose target column the server manages (#3326); and a rule whose source column is field-secured (DI-051). Only the
+   * One-time rules are named, by column, in `oneTimeRuleColumns`.
    */
   skippedRuleCount: number;
+  /**
+   * #2181: the target columns of the Copy rules the preview skipped because their Sync Mode is One-time, over the tables, each
+   * listed once (case-insensitive, the first spelling kept). Carried through the apply like `skippedRuleCount`.
+   */
+  oneTimeRuleColumns: string[];
+  /**
+   * DI-060: the children whose email-document link column a rule was skipped for, over the tables, each child and column once.
+   * Rendered by {@link emailDocumentLinkSkipText} from these structured entries, never from the server's warnings.
+   */
+  emailDocumentLinkSkips: IEmailDocumentLinkSkip[];
   /**
    * Task 022 fix round 4 (the mapping-source rule): records the preview returned with a source-rule code. Their values are not
    * listed and the apply does not write them.
@@ -117,10 +129,19 @@ interface IReview {
 /**
  * Task 032b-1 (review F1): one fixed line when the push skips rules, so "already have the current values" is never said for them.
  * #3327: it covers every reason the server counts a rule as skipped (create-only, server-managed target, protected source). It
- * names no column or value: the push's warnings do.
+ * names no column or value: the One-time rules are named by {@link oneTimeRulesText}.
  */
 const SKIPPED_RULES_TEXT =
   'Some fields are not updated here: they are copied only when a record is created, are managed by the system, or come from a protected field.';
+
+/**
+ * #2181: the fixed line naming the Copy rules the push skipped because their Sync Mode is One-time (the default of a new rule),
+ * with the fix. Only target column names are inserted (the structured `oneTimeRuleColumns`); the server's warning text is
+ * never shown.
+ */
+export function oneTimeRulesText(columns: readonly string[]): string {
+  return `Not pushed because their Sync Mode is One-time (copied only when a record is created): ${columns.join(', ')}. If these fields should be updated by a push, an administrator can set their rules to Manual Refresh.`;
+}
 
 type Phase =
   | { kind: 'previewing' }
@@ -204,6 +225,8 @@ export const RecordFamilyActionPanel: React.FC<RecordFamilyActionPanelProps> = (
           unsupportedTables: [],
           noProfileTables: [],
           skippedRuleCount: 0,
+          oneTimeRuleColumns: [],
+          emailDocumentLinkSkips: [],
           sourceRuleSkips: [],
         };
         for (const { table, ids } of groupRowsByTable(rows)) {
@@ -233,6 +256,17 @@ export const RecordFamilyActionPanel: React.FC<RecordFamilyActionPanelProps> = (
           review.truncated = review.truncated || response.truncated;
           review.refusedCount += response.refusedChildIds.length;
           review.skippedRuleCount += response.skippedRuleCount;
+          for (const column of response.oneTimeRuleColumns) {
+            if (!review.oneTimeRuleColumns.some(c => c.toLowerCase() === column.toLowerCase())) {
+              review.oneTimeRuleColumns.push(column);
+            }
+          }
+          for (const skip of response.emailDocumentLinkSkips) {
+            const same = (s: IEmailDocumentLinkSkip) =>
+              s.recordId.toLowerCase() === skip.recordId.toLowerCase() &&
+              s.column.toLowerCase() === skip.column.toLowerCase();
+            if (!review.emailDocumentLinkSkips.some(same)) review.emailDocumentLinkSkips.push(skip);
+          }
           review.sourceRuleSkips.push(...response.errors.filter(isSourceRuleSkip));
         }
         if (!run.cancelled) setPhase({ kind: 'review', ...review });
@@ -256,6 +290,8 @@ export const RecordFamilyActionPanel: React.FC<RecordFamilyActionPanelProps> = (
       unsupportedTables: phase.unsupportedTables,
       noProfileTables: phase.noProfileTables,
       skippedRuleCount: phase.skippedRuleCount,
+      oneTimeRuleColumns: phase.oneTimeRuleColumns,
+      emailDocumentLinkSkips: phase.emailDocumentLinkSkips,
       sourceRuleSkips: phase.sourceRuleSkips,
     };
     setPhase({ kind: 'applying', ...review });
@@ -391,6 +427,14 @@ export const RecordFamilyActionPanel: React.FC<RecordFamilyActionPanelProps> = (
               </Text>
             ))}
             {phase.skippedRuleCount > 0 && <Text className={styles.muted}>{SKIPPED_RULES_TEXT}</Text>}
+            {phase.oneTimeRuleColumns.length > 0 && (
+              <Text className={styles.muted}>{oneTimeRulesText(phase.oneTimeRuleColumns)}</Text>
+            )}
+            {emailDocumentLinkSkipText(phase.emailDocumentLinkSkips).map(line => (
+              <Text key={line} className={styles.muted}>
+                {line}
+              </Text>
+            ))}
             {sourceRuleSkipText(phase.sourceRuleSkips).map(line => (
               <MessageBar key={line} intent="warning">
                 <MessageBarBody>{line}</MessageBarBody>

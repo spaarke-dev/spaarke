@@ -77,7 +77,13 @@ public class RecordSyncOptions
 // Entity configuration — mirrors Sync-RecordsToIndex.ps1
 // ─────────────────────────────────────────────────────────────────────────────
 
-/// <summary>Describes how to query and map a single Dataverse entity type.</summary>
+/// <summary>
+/// Describes how to query and map a single Dataverse entity type. <paramref name="PersonLookups"/> and
+/// <paramref name="OrganizationLookups"/> are the lookup columns (in their Web API <c>_&lt;name&gt;_value</c> select form, which
+/// <paramref name="SelectFields"/> must also carry) whose target rows' names fill the index's <c>people</c> and <c>organizations</c>
+/// (task 042): people are <c>contact</c> rows only, organizations are <c>sprk_organization</c> rows only. The name is the lookup's
+/// formatted-value annotation, so no expand and no per-record request is needed.
+/// </summary>
 public sealed record EntityConfig(
     string EntityLogicalName,
     string EntitySetName,
@@ -85,7 +91,9 @@ public sealed record EntityConfig(
     string NameField,
     string? DescriptionField,
     string? ReferenceField,
-    string SelectFields);
+    string SelectFields,
+    IReadOnlyList<string>? PersonLookups = null,
+    IReadOnlyList<string>? OrganizationLookups = null);
 
 // ─────────────────────────────────────────────────────────────────────────────
 // AI Search document model — must match spaarke-records-index schema
@@ -95,6 +103,11 @@ public sealed record EntityConfig(
 /// Represents a single document in the spaarke-records-index Azure AI Search index.
 /// Field names match the index JSON schema exactly.
 /// </summary>
+/// <remarks>
+/// The one write model of the records index (GitHub #3655): the scheduled <see cref="RecordSyncJob"/> and the admin re-sync
+/// (<c>DataverseIndexSyncService</c>) both map a Dataverse record through <see cref="RecordSyncJob.MapToSearchDocument"/> and upload it
+/// through <see cref="RecordSyncJob.WriteBatchAsync"/>. <c>SearchIndexDocument</c> is the read model only.
+/// </remarks>
 public sealed class RecordSearchDocument
 {
     [JsonPropertyName("id")]
@@ -195,7 +208,7 @@ public class RecordSyncJob : IScheduledJob
     private const string IndexName = "spaarke-records-index";
     private const string WatermarkKeyPrefix = "recordsync:watermark:";
     private const string SweepKeyPrefix = "recordsync:sweep:";
-    private const int AiSearchBatchSize = 50;
+    internal const int AiSearchBatchSize = 50;
     private const int DeleteBatchSize = 1000;
     private const int IndexPageSize = 1000;
     private const int DataversePageSize = 200;
@@ -206,6 +219,32 @@ public class RecordSyncJob : IScheduledJob
 
     // ── Entity catalogue (mirrors Sync-RecordsToIndex.ps1) ──────────────────
 
+    // Party lookups of matter and project (task 042, owner decision 2026-12-09; targets checked in the SpaarkeMaster relationship XML).
+    // People are contact lookups, organizations are sprk_organization lookups. sprk_billingresponsible targets sprk_organization, so it
+    // is an organization; there is no billing-contact column on matter or project; sprk_assignedoutsidecounsel is not in the solution
+    // files, and selecting a column that does not exist would fail the whole page, so it is left out.
+    private static readonly string[] CoreRecordPersonLookups =
+    {
+        "_sprk_assignedattorney1_value", "_sprk_assignedattorney2_value",
+        "_sprk_assignedparalegal1_value", "_sprk_assignedparalegal2_value",
+        "_sprk_assignedtointernal_value", "_sprk_assignedtoexternal_value",
+    };
+
+    private static readonly string[] CoreRecordOrganizationLookups =
+    {
+        "_sprk_assignedlawfirm1_value", "_sprk_assignedlawfirm2_value",
+        "_sprk_billingfirm_value", "_sprk_billingresponsible_value",
+    };
+
+    /// <summary>
+    /// The <c>Prefer</c> preference that makes Dataverse return each lookup's display name next to its id
+    /// (<c>_x_value@OData.Community.Display.V1.FormattedValue</c>). Every reader of records-index source rows sends it (the scheduled
+    /// job and the admin re-sync), so a MergeOrUpload from either path carries the same names.
+    /// </summary>
+    internal const string FormattedValuePreference = "odata.include-annotations=OData.Community.Display.V1.FormattedValue";
+
+    private const string FormattedValueSuffix = "@OData.Community.Display.V1.FormattedValue";
+
     private static readonly IReadOnlyList<EntityConfig> EntityConfigs = new[]
     {
         new EntityConfig(
@@ -215,7 +254,10 @@ public class RecordSyncJob : IScheduledJob
             NameField:         "sprk_mattername",
             DescriptionField:  "sprk_matterdescription",
             ReferenceField:    "sprk_matternumber",
-            SelectFields:      "sprk_matterid,sprk_mattername,sprk_matterdescription,sprk_matternumber,modifiedon,_sprk_mattertype_value"),
+            SelectFields:      "sprk_matterid,sprk_mattername,sprk_matterdescription,sprk_matternumber,modifiedon,_sprk_mattertype_value," +
+                               string.Join(",", CoreRecordPersonLookups.Concat(CoreRecordOrganizationLookups)),
+            PersonLookups:       CoreRecordPersonLookups,
+            OrganizationLookups: CoreRecordOrganizationLookups),
 
         new EntityConfig(
             EntityLogicalName: "sprk_project",
@@ -224,7 +266,10 @@ public class RecordSyncJob : IScheduledJob
             NameField:         "sprk_projectname",
             DescriptionField:  "sprk_projectdescription",
             ReferenceField:    "sprk_projectnumber",
-            SelectFields:      "sprk_projectid,sprk_projectname,sprk_projectdescription,sprk_projectnumber,modifiedon,_sprk_mattertype_value"),
+            SelectFields:      "sprk_projectid,sprk_projectname,sprk_projectdescription,sprk_projectnumber,modifiedon,_sprk_mattertype_value," +
+                               string.Join(",", CoreRecordPersonLookups.Concat(CoreRecordOrganizationLookups)),
+            PersonLookups:       CoreRecordPersonLookups,
+            OrganizationLookups: CoreRecordOrganizationLookups),
 
         // Invoice (email-r4 Phase 2, 2026-07-18): indexing invoices makes them matchable by the Association
         // Engine's record-name/number + semantic rungs (previously matter/project only). Name field is
@@ -236,7 +281,9 @@ public class RecordSyncJob : IScheduledJob
             NameField:         "sprk_name",
             DescriptionField:  "sprk_description",
             ReferenceField:    "sprk_invoicenumber",
-            SelectFields:      "sprk_invoiceid,sprk_name,sprk_description,sprk_invoicenumber,modifiedon"),
+            // Parties (task 042): the vendor organization only. sprk_createdbyperson is a systemuser, not a person here.
+            SelectFields:      "sprk_invoiceid,sprk_name,sprk_description,sprk_invoicenumber,modifiedon,_sprk_vendororg_value",
+            OrganizationLookups: new[] { "_sprk_vendororg_value" }),
 
         new EntityConfig(
             EntityLogicalName: "contact",
@@ -249,7 +296,9 @@ public class RecordSyncJob : IScheduledJob
             // `parentcustomerid` 400s with 0x80060888 ("Could not find a property named
             // 'parentcustomerid'"), which failed the contacts sync every run (every ~15 min).
             // Confirmed via App Insights 2026-08-31. Pre-existing on master.
-            SelectFields:      "contactid,fullname,description,jobtitle,_parentcustomerid_value,modifiedon"),
+            // Parties (task 042): the contact's own organization (sprk_organization); parentcustomerid is not used for names.
+            SelectFields:      "contactid,fullname,description,jobtitle,_parentcustomerid_value,modifiedon,_sprk_organization_value",
+            OrganizationLookups: new[] { "_sprk_organization_value" }),
 
         new EntityConfig(
             EntityLogicalName: "account",
@@ -258,6 +307,7 @@ public class RecordSyncJob : IScheduledJob
             NameField:         "name",
             DescriptionField:  "description",
             ReferenceField:    "accountnumber",
+            // Account has no party lookups (task 042 owner decision): organizations and people stay empty.
             SelectFields:      "accountid,name,description,accountnumber,modifiedon"),
     };
 
@@ -809,9 +859,7 @@ public class RecordSyncJob : IScheduledJob
             using var request = new HttpRequestMessage(HttpMethod.Get, url);
             request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", dataverseToken);
             request.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("application/json"));
-            request.Headers.Add("Prefer",
-                "odata.include-annotations=OData.Community.Display.V1.FormattedValue," +
-                $"odata.maxpagesize={DataversePageSize}");
+            request.Headers.Add("Prefer", $"{FormattedValuePreference},odata.maxpagesize={DataversePageSize}");
             request.Headers.Add("OData-MaxVersion", "4.0");
             request.Headers.Add("OData-Version", "4.0");
 
@@ -883,8 +931,8 @@ public class RecordSyncJob : IScheduledJob
             RecordType = entity.EntityLogicalName,
             RecordName = recordName,
             RecordDescription = desc,
-            Organizations = new List<string>(),  // TODO: expand lookup joins
-            People = new List<string>(),
+            Organizations = ReadLookupNames(record, entity.OrganizationLookups),
+            People = ReadLookupNames(record, entity.PersonLookups),
             ReferenceNumbers = refNumbers,
             Keywords = keywords,
             LastModified = lastModified,
@@ -915,7 +963,20 @@ public class RecordSyncJob : IScheduledJob
             return 0;
         }, entityType, ct);
 
-    private async Task<T> WithThrottleRetryAsync<T>(Func<Task<T>> call, string entityType, CancellationToken ct)
+    private Task<T> WithThrottleRetryAsync<T>(Func<Task<T>> call, string entityType, CancellationToken ct) =>
+        RetryOnThrottleAsync(call, entityType, _logger, _timeProvider, GetRetryDelay, ct);
+
+    /// <summary>
+    /// Runs <paramref name="call"/>, retrying with backoff on HTTP 429 from AI Search (ADR-017); any other failure, and a 429 on the last
+    /// attempt, is thrown. The one retry loop of every records-index write (the job's and the admin re-sync's).
+    /// </summary>
+    internal static async Task<T> RetryOnThrottleAsync<T>(
+        Func<Task<T>> call,
+        string entityType,
+        ILogger logger,
+        TimeProvider timeProvider,
+        Func<int, TimeSpan> retryDelay,
+        CancellationToken ct)
     {
         for (int attempt = 1; ; attempt++)
         {
@@ -929,19 +990,19 @@ public class RecordSyncJob : IScheduledJob
             {
                 if (attempt >= MaxRetries)
                 {
-                    _logger.LogError(ex,
+                    logger.LogError(ex,
                         "RecordSyncJob: AI Search 429 after {MaxRetries} retries for {EntityType} — giving up on this batch.",
                         MaxRetries, entityType);
                     throw;
                 }
 
-                var delay = GetRetryDelay(attempt);
-                _logger.LogWarning(
+                var delay = retryDelay(attempt);
+                logger.LogWarning(
                     "RecordSyncJob: AI Search 429 for {EntityType} (attempt {Attempt}/{MaxRetries}). " +
                     "Retrying in {DelaySeconds}s.",
                     entityType, attempt, MaxRetries, delay.TotalSeconds);
 
-                await Task.Delay(delay, _timeProvider, ct);
+                await Task.Delay(delay, timeProvider, ct);
             }
         }
     }
@@ -950,41 +1011,71 @@ public class RecordSyncJob : IScheduledJob
     /// Returns the delay to wait after a 429 before the next retry attempt.
     /// Virtual so tests can return <see cref="TimeSpan.Zero"/> to avoid slow delays.
     /// </summary>
-    public virtual TimeSpan GetRetryDelay(int attempt) =>
-        TimeSpan.FromSeconds(Math.Pow(2, attempt));
+    public virtual TimeSpan GetRetryDelay(int attempt) => DefaultRetryDelay(attempt);
+
+    /// <summary>The backoff after a 429: 2 s, then 4 s.</summary>
+    internal static TimeSpan DefaultRetryDelay(int attempt) => TimeSpan.FromSeconds(Math.Pow(2, attempt));
 
     /// <summary>
     /// Performs the actual AI Search IndexDocuments call for one batch.
     /// Virtual so tests can override to simulate 429 or other failures without
     /// replacing the retry orchestration in <see cref="UploadBatchWithRetryAsync"/>.
     /// </summary>
-    public virtual async Task DoUploadBatchAsync(
+    public virtual Task DoUploadBatchAsync(
         List<RecordSearchDocument> batch,
         string entityType,
+        CancellationToken ct) =>
+        WriteBatchAsync(Search, batch, entityType, _logger, ct);
+
+    /// <summary>
+    /// Writes one batch to a records index with 429 backoff: the upload path of the admin re-sync
+    /// (<c>DataverseIndexSyncService</c>), the same <see cref="WriteBatchAsync"/> and retry loop the scheduled job runs. Returns how many
+    /// documents the index accepted; throws when the batch could not be written.
+    /// </summary>
+    internal static Task<int> WriteBatchWithRetryAsync(
+        SearchClient client,
+        IReadOnlyList<RecordSearchDocument> batch,
+        string entityType,
+        ILogger logger,
+        TimeProvider timeProvider,
+        CancellationToken ct) =>
+        RetryOnThrottleAsync(
+            () => WriteBatchAsync(client, batch, entityType, logger, ct),
+            entityType, logger, timeProvider, DefaultRetryDelay, ct);
+
+    /// <summary>
+    /// The one records-index write: MergeOrUpload of one batch of <see cref="RecordSearchDocument"/>. A document the index rejects is
+    /// logged (key and status only) and not counted; the batch itself was accepted. Returns how many documents were accepted.
+    /// </summary>
+    internal static async Task<int> WriteBatchAsync(
+        SearchClient client,
+        IReadOnlyList<RecordSearchDocument> batch,
+        string entityType,
+        ILogger logger,
         CancellationToken ct)
     {
         var actions = batch
             .Select(IndexDocumentsAction.MergeOrUpload)
-            .ToList();
+            .ToArray();
 
-        var indexBatch = IndexDocumentsBatch.Create(actions.ToArray());
-
-        var result = await Search.IndexDocumentsAsync(
-            indexBatch,
+        var result = await client.IndexDocumentsAsync(
+            IndexDocumentsBatch.Create(actions),
             new IndexDocumentsOptions { ThrowOnAnyError = false },
             ct);
 
         // Log any per-document failures (non-fatal — the whole batch was accepted by AI Search)
         foreach (var r in result.Value.Results.Where(r => !r.Succeeded))
         {
-            _logger.LogWarning(
+            logger.LogWarning(
                 "RecordSyncJob: AI Search rejected document {Key} (status {Status}): {Message}",
                 r.Key, r.Status, r.ErrorMessage);
         }
 
-        _logger.LogDebug(
+        logger.LogDebug(
             "RecordSyncJob: uploaded batch of {Count} documents for {EntityType}",
             batch.Count, entityType);
+
+        return result.Value.Results.Count(r => r.Succeeded);
     }
 
     // ─────────────────────────────────────────────────────────────────────────
@@ -1067,6 +1158,32 @@ public class RecordSyncJob : IScheduledJob
     private static string Serialize(RecordSyncCounts counts) => JsonSerializer.Serialize(counts, ResultJsonOptions);
 
     private static string EscapeODataLiteral(string value) => value.Replace("'", "''", StringComparison.Ordinal);
+
+    /// <summary>
+    /// The display names of the records the given lookup columns point at, from each column's formatted-value annotation, in column
+    /// order. An empty or missing lookup adds nothing; a name already present (ignoring case, first spelling wins) is kept once, the
+    /// same rule as <c>ProfilePartyNames</c>. Never null. ADR-015: names are index content only and are never logged.
+    /// </summary>
+    private static List<string> ReadLookupNames(JsonElement record, IReadOnlyList<string>? lookupColumns)
+    {
+        var names = new List<string>();
+        if (lookupColumns is null || lookupColumns.Count == 0)
+        {
+            return names;
+        }
+
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var column in lookupColumns)
+        {
+            var name = GetString(record, column + FormattedValueSuffix).Trim();
+            if (name.Length > 0 && seen.Add(name))
+            {
+                names.Add(name);
+            }
+        }
+
+        return names;
+    }
 
     private static string GetString(JsonElement record, string field)
     {

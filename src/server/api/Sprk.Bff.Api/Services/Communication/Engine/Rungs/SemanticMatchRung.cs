@@ -14,7 +14,8 @@ namespace Sprk.Bff.Api.Services.Communication.Engine.Rungs;
 /// rung composes a query from the normalized envelope (subject + body) and runs hybrid (vector + keyword,
 /// RRF) search over the <c>spaarke-records-index</c> via the <see cref="IRecordMatchingAi"/> facade to
 /// find fuzzy candidates for the searchable target entities (matter / project / invoice). Each hit becomes
-/// a <see cref="RungMatch"/> carrying the search <c>confidenceScore</c> + <c>matchReasons</c> as provenance.
+/// a <see cref="RungMatch"/> carrying the search <c>confidenceScore</c> as provenance (the index's
+/// <c>matchReasons</c> are not stored: provenance stores ids, not display values).
 /// </summary>
 /// <remarks>
 /// <para>
@@ -178,9 +179,10 @@ public sealed class SemanticMatchRung : IAssociationRung
 
             var confidence = Math.Min(result.ConfidenceScore, opts.ScoreCeiling);
 
-            var reasons = result.MatchReasons is { Count: > 0 }
-                ? string.Join("; ", result.MatchReasons)
-                : "hybrid record-index match";
+            // Provenance stores ids, not display values. The index's match reasons are captions/highlights of the
+            // candidate record's own name and description, so they are not written here; the candidate's
+            // targetEntity/targetId identify it, and names are resolved for the reader at display time.
+            const string reasons = "hybrid record-index match";
 
             var match = new RungMatch
             {

@@ -5,16 +5,13 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 using FluentAssertions;
 using Microsoft.AspNetCore.Http;
-using Microsoft.AspNetCore.TestHost;
-using Microsoft.Extensions.DependencyInjection;
-using Microsoft.Extensions.DependencyInjection.Extensions;
-using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Graph;
 using Moq;
 using Sprk.Bff.Api.Infrastructure.Graph;
 using Sprk.Bff.Api.Models.Office;
 using Sprk.Bff.Api.Services.Office;
 using Sprk.Bff.Api.Tests.Api.Office;
+using Sprk.Bff.Api.Tests.TestInfrastructure.SharedHost;
 using Xunit;
 
 namespace Sprk.Bff.Api.Tests.Integration.DataMutation.OfficeVersionSave;
@@ -30,7 +27,16 @@ namespace Sprk.Bff.Api.Tests.Integration.DataMutation.OfficeVersionSave;
 /// </remarks>
 [Trait("status", "task-145-word-add-in-r1")]
 public class OfficeEmailAttachmentsAddSameNameTests
+    : SharedHostTest<OfficeVersionSaveOptionalSwapsHost>, IClassFixture<OfficeVersionSaveOptionalSwapsHost>
 {
+    // bff-test-host-sharing-r1 task 011: one host for the class; each test takes a fresh world (Fixture.UseNewWorld()), and the
+    // fixture empties the distributed cache between tests, so the IdempotencyFilter replays nothing an earlier test cached. The one
+    // test that reads the mailbox through its own Graph sets Fixture.EnricherGraph.
+    public OfficeEmailAttachmentsAddSameNameTests(OfficeVersionSaveOptionalSwapsHost fixture)
+        : base(fixture)
+    {
+    }
+
     private const string RfcId = "<CAF0-145-route@mail.example.com>";
     private const string SameName = "report.pdf";
     private const string Brief = "Brief.pdf";
@@ -49,8 +55,7 @@ public class OfficeEmailAttachmentsAddSameNameTests
     [Fact]
     public async Task Add_OfTheSavedCopy_AddsNothing_AndQueuesNothing()
     {
-        var (world, factory, client, emlId) = await SavedWithChildHolding(First, Second, First);
-        using var _ = factory;
+        var (world, client, emlId) = await SavedWithChildHolding(First, Second, First);
 
         var response = await client.SendAsync(Add(emlId, Hash(First), "add-saved-copy"));
 
@@ -62,8 +67,7 @@ public class OfficeEmailAttachmentsAddSameNameTests
     [Fact]
     public async Task Add_OfTheOtherCopy_QueuesExactlyItsOwnPick()
     {
-        var (world, factory, client, emlId) = await SavedWithChildHolding(First, Second, First);
-        using var _ = factory;
+        var (world, client, emlId) = await SavedWithChildHolding(First, Second, First);
 
         var response = await client.SendAsync(Add(emlId, Hash(Second), "add-other-copy"));
 
@@ -76,8 +80,7 @@ public class OfficeEmailAttachmentsAddSameNameTests
     [Fact]
     public async Task Add_OfAHashNoStoredPartHas_IsReportedNotStored_AndQueuesNothing()
     {
-        var (world, factory, client, emlId) = await SavedWithChildHolding(First, Second, First);
-        using var _ = factory;
+        var (world, client, emlId) = await SavedWithChildHolding(First, Second, First);
 
         var response = await client.SendAsync(Add(emlId, new string('0', 64), "add-unknown-hash"));
 
@@ -91,8 +94,7 @@ public class OfficeEmailAttachmentsAddSameNameTests
     [Fact]
     public async Task Add_OfTwoIdenticalFiles_OneSaved_QueuesTheSecond()
     {
-        var (world, factory, client, emlId) = await SavedWithChildHolding(First, First, First);
-        using var _ = factory;
+        var (world, client, emlId) = await SavedWithChildHolding(First, First, First);
 
         var response = await client.SendAsync(Add(emlId, Hash(First), "add-identical"));
 
@@ -105,9 +107,8 @@ public class OfficeEmailAttachmentsAddSameNameTests
     [Fact]
     public async Task Add_WhenTheSavedChildCannotBeRead_IsARetryableRefusal_AndQueuesNothing()
     {
-        var world = new OfficeVersionSaveWorld();
-        using var factory = new OfficeVersionSaveTestWebAppFactory(world);
-        var client = factory.CreateClient();
+        var world = Fixture.UseNewWorld();
+        var client = Fixture.CreateClient();
         var emlId = await FirstSave(client, world, Pdf("a1", SameName, First), Pdf("a2", SameName, Second));
         world.SpeItems.Remove(SeedChildHolding(world, emlId, SameName, First)); // its SPE item is gone: its content cannot be read
         var jobsBefore = world.Jobs.Count;
@@ -125,9 +126,8 @@ public class OfficeEmailAttachmentsAddSameNameTests
     [Fact]
     public async Task ReSave_ById_WhoseOnceNamedAttachmentsAreAllSaved_DownloadsNoSpeBytes()
     {
-        var world = new OfficeVersionSaveWorld();
-        using var factory = new OfficeVersionSaveTestWebAppFactory(world);
-        var client = factory.CreateClient();
+        var world = Fixture.UseNewWorld();
+        var client = Fixture.CreateClient();
         var save = EmailSave(new[] { Pdf("att-brief", Brief, First), Pdf("att-memo", Memo, Second) }, "att-brief");
         (await client.SendAsync(Post(save, "first-save"))).StatusCode.Should().Be(HttpStatusCode.Accepted);
         world.SeedAttachmentChild(EmlId(world), Brief);
@@ -145,14 +145,10 @@ public class OfficeEmailAttachmentsAddSameNameTests
     [Fact]
     public async Task EmailSave_WithAnEmptyBody_SelectsByOfficeId_BeforeGraphReplacesTheAttachments()
     {
-        var world = new OfficeVersionSaveWorld();
+        var world = Fixture.UseNewWorld();
         var graph = new MailboxGraph();
-        using var factory = new OfficeVersionSaveTestWebAppFactory(world).WithWebHostBuilder(b => b.ConfigureTestServices(services =>
-        {
-            services.RemoveAll<OfficeEmailEnricher>();
-            services.AddScoped(_ => new OfficeEmailEnricher(graph.Factory, NullLogger<OfficeEmailEnricher>.Instance));
-        }));
-        var client = factory.CreateClient();
+        Fixture.EnricherGraph.Set(graph.Factory);
+        var client = Fixture.CreateClient();
         var save = EmailSave(new[] { Pdf("office-brief", Brief, First), Pdf("office-memo", Memo, Second) }, "office-memo");
         save = save with { Email = save.Email! with { Body = string.Empty, ExchangeItemId = MailboxGraph.ItemId } };
 
@@ -169,15 +165,14 @@ public class OfficeEmailAttachmentsAddSameNameTests
     /// A saved email holding two "report.pdf" (<paramref name="a1"/>, <paramref name="a2"/>), with one child of that name whose SPE
     /// item holds <paramref name="child"/>.
     /// </summary>
-    private static async Task<(OfficeVersionSaveWorld World, OfficeVersionSaveTestWebAppFactory Factory, HttpClient Client, Guid EmlId)> SavedWithChildHolding(
+    private async Task<(OfficeVersionSaveWorld World, HttpClient Client, Guid EmlId)> SavedWithChildHolding(
         byte[] a1, byte[] a2, byte[] child)
     {
-        var world = new OfficeVersionSaveWorld();
-        var factory = new OfficeVersionSaveTestWebAppFactory(world);
-        var client = factory.CreateClient();
+        var world = Fixture.UseNewWorld();
+        var client = Fixture.CreateClient();
         var emlId = await FirstSave(client, world, Pdf("a1", SameName, a1), Pdf("a2", SameName, a2));
         SeedChildHolding(world, emlId, SameName, child);
-        return (world, factory, client, emlId);
+        return (world, client, emlId);
     }
 
     private static async Task<Guid> FirstSave(HttpClient client, OfficeVersionSaveWorld world, params AttachmentReference[] attachments)

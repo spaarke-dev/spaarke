@@ -25,6 +25,15 @@ Which call path to use: a widget that calls tools itself uses `useWidgetMcpTrans
 `caller`). A widget that runs a shared service over an injected `fetch` uses `createMcpFetch` over `useMcpHost().callTool`. The
 Decisions widget uses only `createMcpFetch`; its own titles for a failed commit are in `spaarke-decisions/src/mcp/mcpFetch.ts`.
 
+## `widgetViteConfig.ts`: the widgets' one Vite config
+
+`widgetViteConfig(import.meta.url, options)` returns the config every widget builds with (single-file output, resolving the bare
+imports of this folder's and the library sources' files from the widget's `node_modules`, the React dedupe). Each widget's
+`vite.config.ts` wraps it in `defineConfig` and passes only what is its own: `sourceRoots`, `sharedUiSource`, `nodeModuleAliases`,
+`alias`. This folder has no `node_modules`, so the file imports only Node built-ins (and no `vite` types, which the widget
+`tsconfig`s would fail to resolve here); each widget passes in its own `react` and `viteSingleFile` factories. A change to it changes
+all five widgets' pages: compare the built `dist/index.html` hashes before and after.
+
 ## Importing it from a widget
 
 The Decisions widget (`src/client/widgets/spaarke-decisions/`) is the reference:
@@ -33,8 +42,8 @@ The Decisions widget (`src/client/widgets/spaarke-decisions/`) is the reference:
 - **`tsconfig.json`**: add `"../shared"` to `include` (so `tsc --noEmit` checks this folder and its tests), and map the bare names its
   files import to the widget's `node_modules`: `react` (already mapped), `@spaarke/ui-components/*` (already mapped) and
   `"@modelcontextprotocol/ext-apps/react-with-deps": ["node_modules/@modelcontextprotocol/ext-apps/dist/src/react/index.d.ts"]`.
-- **`vite.config.ts`**: resolve bare imports from files under `../shared` from the widget's own `node_modules` (the
-  `resolveSharedLibDeps` plugin covers both shared source roots), and keep `dedupe: ['react', 'react-dom']`.
+- **`vite.config.ts`**: call `widgetViteConfig(import.meta.url, { react, viteSingleFile, ... })` from `../shared/widgetViteConfig` (see
+  the section above); do not copy the config.
 - **`jest.config.cjs`**: `react` is already mapped and `modulePaths` points at the widget's `node_modules`. The Decisions widget also
   lists `'<rootDir>/../shared'` in `roots`, so this folder's tests run in its suite; a second widget need not run them again.
 - **Tests that mount `McpHostProvider`** replace the ESM-only SDK with `jest.mock('@modelcontextprotocol/ext-apps/react-with-deps', ..., { virtual: true })`

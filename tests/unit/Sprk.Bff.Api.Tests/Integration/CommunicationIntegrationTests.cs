@@ -1209,7 +1209,10 @@ public class CommunicationIntegrationTests
                 Mock.Of<ILogger<IncomingAssociationResolver>>()),
             new GraphMessageNormalizer(),
             new GraphMessageToEmlConverter(),
-            Mock.Of<IServiceScopeFactory>(), // SpeFileStore + IPostUploadIndexingEnqueuer now resolved per-message via scope (R4); archival path skipped when ArchiveContainerId unset
+            // SpeFileStore + IPostUploadIndexingEnqueuer now resolved per-message via scope (R4); archival path skipped when
+            // ArchiveContainerId unset. Task 155d: a real (empty) container, as the cross-path link step opens a scope on every
+            // message for the filing mirror (none composed here: the hand-over is skipped with a Warning, the link stands).
+            new ServiceCollection().BuildServiceProvider().GetRequiredService<IServiceScopeFactory>(),
             jobSubmissionService,
             new NotificationService(Mock.Of<Spaarke.Dataverse.IGenericEntityService>(), Mock.Of<ILogger<NotificationService>>()),
             Mock.Of<ICommunicationEnrichmentService>(),

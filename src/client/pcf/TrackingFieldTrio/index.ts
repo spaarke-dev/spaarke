@@ -382,7 +382,11 @@ import {
 } from '@spaarke/ui-components/dist/components/AccessGrantModal';
 // Spaarke theme resolution (ADR-021 dark mode): the user's Spaarke theme choice, then the MDA's own theme — the same
 // helpers the Communication PCFs use.
-import { resolveThemeWithUserPreference, setupThemeListener } from '@spaarke/ui-components/dist/utils/themeStorage';
+import {
+  getColorSchemeClassName,
+  resolveThemeWithUserPreference,
+  setupThemeListener,
+} from '@spaarke/ui-components/dist/utils/themeStorage';
 // Shared side-pane Advanced Lookup (task 071) — adopted as-is per §11: the PCF
 // host wires INavigationService.openLookup (→ Xrm.Utility.lookupObjects) and
 // passes plain pickPerson/pickOrganization callbacks into the Xrm-free modal.
@@ -1717,7 +1721,7 @@ export class TrackingFieldTrio implements ComponentFramework.StandardControl<IIn
       title: (this.context.parameters.title?.raw as string) || undefined,
       showTitle,
       showVersion,
-      versionText: 'v1.0.71 • Built 2026-12-02',
+      versionText: 'v1.0.74 • Built 2026-12-10',
       // Task 175 (owner round 87): only the options at or above the parent's floor.
       accessPermissionOptions: accessPermissionPill.options,
       // Labels pulled from each bound field's Dataverse metadata so they
@@ -1791,7 +1795,7 @@ export class TrackingFieldTrio implements ComponentFramework.StandardControl<IIn
         FluentProvider,
         // No PCF context: in a STANDARD control `fluentDesignLanguage.isDarkTheme` reads false in Spaarke dark mode
         // (owner test 2026-10-07), so the theme comes from the user's choice, the dark-mode URL flag, then the navbar.
-        { theme: resolveThemeWithUserPreference(), style: { width: '100%' } },
+        { theme: resolveThemeWithUserPreference(), className: getColorSchemeClassName(), style: { width: '100%' } },
         React.createElement(
           React.Fragment,
           null,

@@ -32,7 +32,7 @@
 // compare needs: H13 fails Resumable, never a pass). Never writes.
 //
 // PLACEMENT (CLAUDE.md section 11): Existing: H12b's policies seeder writes and reads back, but nothing at acceptance proves the rows
-// are still there; ISS-050's WorklistConfigurationVerifier does the same for the worklist row. Extension: reuses PolicyDefinition and
+// are still there; ISS-050's GridConfigurationRowVerifier does the same for the fixed grid-configuration rows (worklist, external record Documents). Extension: reuses PolicyDefinition and
 // PolicyComparison (the seeder's own definitions and compare, so the two cannot disagree), PolicyLiveRead (its read columns and option
 // parse) and the H12b credential idiom. Cost of doing nothing: a stamp could reach Ready with no policies, so its nightly evaluator
 // raises no signal and the Decide and Do lanes stay empty without anyone being told.
@@ -450,12 +450,12 @@ public sealed class PolicyConfigurationVerifier : IPolicyConfigurationVerifier
         internal async Task<JsonElement> GetAsync(string relative, string bearerToken)
         {
             var uri = new Uri(envUri, PolicyLiveRead.Api + relative);
-            using var request = WorklistGridConfiguration.BuildRequest(HttpMethod.Get, uri, bearerToken);
+            using var request = FixedGridConfigurationDefinition.BuildRequest(HttpMethod.Get, uri, bearerToken);
             using var response = await httpClient.SendAsync(request, cancellationToken).ConfigureAwait(false);
             var text = await response.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);
             if (!response.IsSuccessStatusCode)
             {
-                throw new ReadFailure($"GET {uri.AbsolutePath} returned {(int)response.StatusCode} {response.StatusCode}. Body: {WorklistGridConfiguration.Truncate(text)}");
+                throw new ReadFailure($"GET {uri.AbsolutePath} returned {(int)response.StatusCode} {response.StatusCode}. Body: {FixedGridConfigurationDefinition.Truncate(text)}");
             }
 
             using var document = JsonDocument.Parse(text);

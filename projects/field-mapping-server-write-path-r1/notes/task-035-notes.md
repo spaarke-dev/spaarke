@@ -160,3 +160,17 @@ No runtime defect was found: no live importer of a deleted symbol, all `indexUpl
 - **CVE:** `dotnet list package --vulnerable --include-transitive` reports none.
 - **ArchTests** (no `--no-build`) on the merged branch: 2834 / 2834.
 - The BFF change (log level) ships with the next batched BFF deploy. Client pages pick up the deletion at their next deploy; the deletion changes no runtime behaviour.
+
+## Wizard smoke on dev (2026-11-30, PASS)
+
+Run by the session in the browser pane on the owner's word ("if app checks or tests are needed … you can use" the pane), light theme
+(dark-mode looks moved to the theme project r3, owner 2026-11-29). Dev BFF fe9df633b4 (live ~14:35Z). Active profiles used:
+"Project to Matter (Attorney Matrix)" and "Matter to Event (Attorney Matrix)", 8 Copy rules each (attorney 1/2, paralegal 1/2,
+law firm 1/2, assigned-to internal/external).
+
+| Step | Parent | Created | Result |
+|---|---|---|---|
+| Create Matter from the project's Matters tab (files skipped, "keep it filed under" left at default, no follow-ons) | project PRJ-000044 "FMSWP-019 B" | matter MAT-000116 `7b251ff0-8bc1-4874-9006-64e8722615e8`, 14:39:16Z | 6 of 6 set fields copied, 2 empty stay empty; record opens |
+| Create Event from the matter's command bar (files skipped, no follow-ons) | MAT-000116 | event `66ec1172-4fbd-408b-b17b-4f3e1178c50f`, 14:40:48Z, regarding MAT-000116 | 6 of 6 set fields copied, 2 empty stay empty; record opens |
+
+Checked by Web API read-back of all 8 lookups, parent vs child. Test rows left in place (named "FMSWP-035 live check …").

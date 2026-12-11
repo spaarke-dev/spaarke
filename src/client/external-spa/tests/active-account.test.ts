@@ -168,7 +168,7 @@ describe('syncActiveAccountOnInteractiveSignIn', () => {
     });
     instance.emit({
       ...base,
-      eventType: EventType.LOGIN_START,
+      eventType: EventType.ACQUIRE_TOKEN_START,
       interactionType: InteractionType.Redirect,
       payload: { account: acct('B') },
     });

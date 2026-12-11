@@ -133,6 +133,13 @@ public record PlaybookRunRequest
     public IReadOnlyDictionary<string, string>? Parameters { get; init; }
 
     /// <summary>
+    /// Task 061 (FR-24a): the run's arguments as the start validated them (typed when the playbook declares them). The engine still
+    /// substitutes <see cref="Parameters"/>; this is what the run record stores in <c>sprk_inputcontextjson</c> v1. <c>null</c> when the
+    /// entry did not validate them (the record then stores <see cref="Parameters"/> typed by the global allow-list).
+    /// </summary>
+    public PublicContracts.RunArguments? Arguments { get; init; }
+
+    /// <summary>
     /// Pre-loaded document context with extracted text.
     /// When provided, PlaybookOrchestrationService sets this on PlaybookRunContext.Document
     /// so all nodes share the same extracted text without re-downloading from SPE.
@@ -158,6 +165,16 @@ public record PlaybookRunRequest
     /// and only <see cref="IPlaybookOrchestrationService.ExecuteAppOnlyAsync"/> honours it: an HTTP run is always a person's.
     /// </summary>
     public PlaybookRunStartedBy StartedBy { get; init; } = PlaybookRunStartedBy.Person;
+
+    /// <summary>
+    /// FR-14 (spaarke-ai-platform-consolidation-r1 task 030, #3660): why a run no person started was started, recorded on its run row
+    /// (<c>sprk_triggersource</c>): the scheduler says <see cref="PlaybookRuns.PlaybookRunTriggerSource.Schedule"/>, app-only document
+    /// analysis says <see cref="PlaybookRuns.PlaybookRunTriggerSource.AppOnly"/>. Read only by
+    /// <see cref="IPlaybookOrchestrationService.ExecuteAppOnlyAsync"/> for a <see cref="PlaybookRunStartedBy.System"/> run; <c>null</c> or
+    /// <see cref="PlaybookRuns.PlaybookRunTriggerSource.Person"/> there reads as <see cref="PlaybookRuns.PlaybookRunTriggerSource.System"/>.
+    /// A person's run is always <see cref="PlaybookRuns.PlaybookRunTriggerSource.Person"/>, whatever this says.
+    /// </summary>
+    public PlaybookRuns.PlaybookRunTriggerSource? TriggerSource { get; init; }
 
     /// <summary>
     /// spaarkeai-mcp-bff-api-r2 task 037a (owner decision D-037-engine): the <c>sprk_analysis</c> the run's result is saved to. Set ONLY by
@@ -277,6 +294,15 @@ public record PlaybookStreamEvent
     /// endpoints write when execution throws; <c>null</c> on every other event.
     /// </summary>
     public string? ErrorCode { get; init; }
+
+    /// <summary>
+    /// spaarkeai-mcp-bff-api-r2 #3615: the run record's stable failure code (<c>sprk_errorcode</c> form, for example
+    /// <c>playbook_node_failed:INVALID_NODE_CONFIGURATION</c>) on a run-failed event, so a reader in this process can name the failure
+    /// category (<see cref="PublicContracts.PlaybookFailureCategories"/>). <see cref="System.Text.Json.Serialization.JsonIgnoreAttribute"/>: it
+    /// never reaches a response or an SSE body.
+    /// </summary>
+    [System.Text.Json.Serialization.JsonIgnore]
+    public string? FailureCode { get; init; }
 
     /// <summary>
     /// Correlation id (the request trace id) a user can quote to support so the server log entry can be found
@@ -408,7 +434,8 @@ public record PlaybookStreamEvent
         string error,
         PlaybookRunMetrics? metrics = null,
         string? errorCode = null,
-        string? correlationId = null) => new()
+        string? correlationId = null,
+        string? failureCode = null) => new()
         {
             Type = PlaybookEventType.RunFailed,
             RunId = runId,
@@ -417,7 +444,8 @@ public record PlaybookStreamEvent
             Error = error,
             Metrics = metrics,
             ErrorCode = errorCode,
-            CorrelationId = correlationId
+            CorrelationId = correlationId,
+            FailureCode = failureCode
         };
 
     /// <summary>
@@ -439,8 +467,8 @@ public record PlaybookStreamEvent
     /// event to that log entry. Lives here, not on an endpoint class, so the service layer does not depend on the
     /// Api layer.
     /// </summary>
-    public static PlaybookStreamEvent BuildRunFailedEvent(Guid runId, Guid playbookId, string correlationId) =>
-        RunFailed(runId, playbookId, RunFailedMessage, errorCode: RunFailedErrorCode, correlationId: correlationId);
+    public static PlaybookStreamEvent BuildRunFailedEvent(Guid runId, Guid playbookId, string correlationId, string? failureCode = null) =>
+        RunFailed(runId, playbookId, RunFailedMessage, errorCode: RunFailedErrorCode, correlationId: correlationId, failureCode: failureCode);
 
     /// <summary>Creates a RunCancelled event.</summary>
     public static PlaybookStreamEvent RunCancelled(Guid runId, Guid playbookId) => new()
@@ -740,6 +768,30 @@ public record PlaybookRunStatus
     /// </summary>
     [System.Text.Json.Serialization.JsonIgnore]
     public string? StartedByOid { get; init; }
+
+    /// <summary>
+    /// spaarkeai-mcp-bff-api-r2 #3615: the run record's stable failure code of a failed run (<c>sprk_errorcode</c> form). Never part of a
+    /// response body (<see cref="System.Text.Json.Serialization.JsonIgnoreAttribute"/>): the body carries only the category.
+    /// </summary>
+    [System.Text.Json.Serialization.JsonIgnore]
+    public string? FailureCode { get; init; }
+
+    /// <summary>
+    /// FR-15 (spaarke-ai-platform-consolidation-r1 task 031): why the run-row read rule returned the durable record to THIS request's caller
+    /// (<see cref="PlaybookRuns.PlaybookRunReadGrant.None"/> for a run this request holds in memory). A reader that checks the starter itself
+    /// (the detached runner's read) accepts a non-starter on this value only, never on a status the engine did not decide that way. Internal,
+    /// so never part of a response body.
+    /// </summary>
+    [System.Text.Json.Serialization.JsonIgnore]
+    internal PlaybookRuns.PlaybookRunReadGrant ReadGrant { get; init; }
+
+    /// <summary>
+    /// spaarkeai-mcp-bff-api-r2 #3615: why a failed run failed, as one word of <see cref="PublicContracts.PlaybookFailureCategories"/>
+    /// (<c>configuration</c>, <c>transient</c>, <c>access</c>, <c>input</c>, <c>unknown</c>). Purely additive: <c>null</c>, so absent from
+    /// the body, unless the run failed. Never exception text (NFR-07).
+    /// </summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public string? FailureCategory { get; init; }
 }
 
 /// <summary>

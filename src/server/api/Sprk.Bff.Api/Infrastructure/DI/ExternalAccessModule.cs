@@ -519,7 +519,8 @@ public static class ExternalAccessModule
                 // spaarke-SPA-external-access-platform-r4 task 031 (FR-18; columns verified live in task 030, owner 2026-11-23): NOT
                 // grid-derived: Information section. The description (Memo), the practice area (lookup to the reference table
                 // sprk_practicearea_ref, which has no module), and the assigned attorney and paralegal (lookups to contact, which has
-                // no module: the internal person's name comes only as the lookup's @formattedValues entry, owner 2026-11-08/11-23).
+                // no module: the lookup is returned as FetchService projects it, { id, logicalName, name }: the internal person's name
+                // and the contact's id (the id grants nothing), not a contact read; owner 2026-11-08/11-23).
                 // UAC review: APPROVED by uac-r2 2026-11-23 (R4 notes/task-031-notes.md).
                 "sprk_projectdescription", "sprk_practicearea", "sprk_assignedattorney1", "sprk_assignedparalegal1",
             },
@@ -552,6 +553,16 @@ public static class ExternalAccessModule
                 new ScopeDimension { Attribute = "sprk_project", AccessibleIds = p => p.GetAccessibleProjectIds().ToHashSet() },
                 new ScopeDimension { Attribute = "sprk_matter", AccessibleIds = p => p.GetAccessibleMatterIds() },
                 new ScopeDimension { Attribute = "sprk_workassignment", AccessibleIds = p => p.GetAccessibleWorkAssignmentIds() },
+                // D-57 #3734 (owner 2026-12-05; uac-r2 ruling 2026-12-05): also the documents of the caller's OWN service
+                // requests, exactly as GET /servicerequests/{id}/documents lists them. A request is not a grant root (not in
+                // RootLinks, not in ExternalGrantRootType): its ids are resolved once per module fetch
+                // (ExternalModuleDataEndpoints.ResolveCallerServiceRequestIdsAsync), and every synchronous reader sees none.
+                new ScopeDimension
+                {
+                    Attribute = "sprk_relatedservicerequest",
+                    AccessibleIds = _ => EmptyRecordIds,
+                    Source = ScopeDimensionSource.CallerServiceRequests,
+                },
             },
             // Grid 3af4102c. Primary name = sprk_documentname. Unchanged by task 157 (task 134 already
             // admitted no sibling-view column here). No pointer column (sprk_graphdriveid / sprk_graphitemid /
@@ -568,6 +579,10 @@ public static class ExternalAccessModule
                 "sprk_createdbyperson", "sprk_createdbycontact",
                 // spaarke-SPA-external-access-platform-r3 task 002 (owner 2026-10-29): grid column on grid 3af4102c.
                 "sprk_filetype", "modifiedon",
+                // D-57 #3734, uac-r2 ruling 2026-12-05: lets the SPA open a request-admitted row through the request's own routes.
+                // Not grid-derived: the fetch returns it only when it names one of the caller's admitted requests
+                // (ExternalModuleDataEndpoints.RedactPerRequestLinks), and it cannot be filtered or sorted on.
+                "sprk_relatedservicerequest",
             },
         });
 
@@ -645,7 +660,8 @@ public static class ExternalAccessModule
                 "sprk_mattertype", "modifiedon",
                 // spaarke-SPA-external-access-platform-r4 task 031 (FR-18; columns verified live in task 030, owner 2026-11-23): NOT
                 // grid-derived: Information section. The description (Memo), the assignee (lookup to contact, which has no module:
-                // the internal person's name comes only as the lookup's @formattedValues entry), and the regarding matter (lookup
+                // the lookup is returned as FetchService projects it, { id, logicalName, name }: the internal person's name and the
+                // contact's id, which grants nothing, not a contact read), and the regarding matter (lookup
                 // to sprk_matter: its id and name only, never a matter read; like sprk_regardingproject above, the name shows
                 // whether or not the caller holds a grant on that matter - the disclosure question put to UAC).
                 // UAC review: sprk_description, sprk_assignedto APPROVED by uac-r2 2026-11-23; sprk_regardingmatter held by uac-r2, ACCEPTED by the owner 2026-11-23 (uac-r2 notes/decisions.md).
@@ -676,7 +692,8 @@ public static class ExternalAccessModule
                 // spaarke-SPA-external-access-platform-r4 task 031 (FR-18; columns verified live in task 030, owner 2026-11-23): NOT
                 // grid-derived: Information section. The description (Memo), the practice area (lookup to the reference table
                 // sprk_practicearea_ref, which has no module), the assigned attorney and paralegal (lookups to contact, which has no
-                // module: the internal person's name comes only as the lookup's @formattedValues entry, owner 2026-11-08/11-23), and
+                // module: the lookup is returned as FetchService projects it, { id, logicalName, name }: the internal person's name and
+                // the contact's id, which grants nothing, not a contact read; owner 2026-11-08/11-23), and
                 // createdon, shown as the matter's open date (sprk_opendate does not exist; owner 2026-11-23).
                 // UAC review: APPROVED by uac-r2 2026-11-23 (R4 notes/task-031-notes.md).
                 "sprk_matterdescription", "sprk_practicearea", "sprk_assignedattorney1", "sprk_assignedparalegal1", "createdon",

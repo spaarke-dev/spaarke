@@ -42,7 +42,10 @@
 //
 // ROLLBACK CLASSIFICATION (§4C): Resumable everywhere except the owner-decision refusals listed in
 //   SecureRecordSetupRejectionCodes (QuarantineRequired). No RetryableWithCleanup path: every write is guarded by a read,
-//   so re-running after a mid-way failure resumes where it stopped.
+//   so re-running after a mid-way failure resumes where it stopped. S31 (the product content owner team) keeps no such
+//   record: a team or role it created and could not finish is refused on the next run (condition 4), as the script does.
+//   S30: the ids of the External Collaborators unit and role this run created are kept in InterStepState (ExternalCollaboratorsCreatedUnitId / RoleId) on every exit, so a
+//   resume finishes them instead of quarantining them as a wrong shape.
 // -----------------------------------------------------------------------------
 
 using System.Diagnostics;
@@ -92,8 +95,27 @@ public sealed class H7bSecureRecordSetupHandler : IProvisioningHandler
     ///      (ISS-025 / #1803), verified only.
     /// 13 = S29 — the BFF's two application users hold "Spaarke Decision Record Reader" (DEF-059); the role's one privilege and
     ///      its holders are verified only, and only the user-to-role association is written.
+    /// 14 = S28 requires all eight message-access columns and their lock: SpaarkeMaster 1.3.6.0 (#3729) creates and locks the
+    ///      direct recipient and the three private-context references, so an absent one now refuses (was: noted, skipped).
+    ///      CompletedPhases is per run, so a new run re-runs H7b whatever the version; the bump covers a redelivery of H7b's
+    ///      queue message within the same run that recorded H7b complete under 13.
+    /// 15 = S28 requires the ninth message-access column, the email-document filing retry marker
+    ///      <c>sprk_communication.sprk_documentfilingpending</c> (spaarkeai-word-add-in-r1 task 154): SpaarkeMaster 1.3.7.0
+    ///      creates and locks it, so an absent or unlocked marker refuses. A run that recorded H7b complete under 14 re-runs S28.
+    /// 16 = #3780 (owner decision OQ-1 (a)): the External Collaborators unit's default team, where that unit exists, is left
+    ///      out of S11/S16 and the verify demand and refused in any field-security profile at S24 (two units of the name
+    ///      refuse). As for 15, the bump covers a redelivery of H7b's queue message within the same run that recorded H7b
+    ///      complete under 15.
+    /// 17 = S30 (owner decision 2026-12-08): H7b creates the External Collaborators unit, its default team and the
+    ///      "Spaarke External Collaborator" role on every stamp from config/external-collaborator-role.json (only what is
+    ///      missing; a wrong shape refuses at a manual gate). The definition's hash is part of the set hash, so a change to
+    ///      the file re-runs H7b too.
+    /// 18 = S31 (rules-engine-r1 Q-700-1, owner 2026-12-10): H7b creates the memberless "Spaarke Product Content Owners" team
+    ///      and its "Product Content Owner" role in the ROOT unit from config/product-content-owner-role.json (only what is
+    ///      missing; a wrong shape refuses; deferred, nothing written, where metadata lacks a declared table). The
+    ///      definition's hash is part of the set hash.
     /// </remarks>
-    internal const string ProcedureVersion = "secure-setup-procedure=13";
+    internal const string ProcedureVersion = "secure-setup-procedure=18";
 
     private readonly IProvisioningRunRepository _repository;
     private readonly ISecureRecordSetupDataverse _dataverse;
@@ -215,6 +237,8 @@ public sealed class H7bSecureRecordSetupHandler : IProvisioningHandler
         try
         {
             roleSet = _roleSet();
+            _ = ExternalCollaboratorRoleDefinition.Embedded;   // S30: a missing or invalid definition fails here, before any call
+            _ = ProductContentOwnerRoleDefinition.Embedded;    // S31: likewise
         }
         catch (InvalidOperationException ex)
         {
@@ -246,7 +270,15 @@ public sealed class H7bSecureRecordSetupHandler : IProvisioningHandler
             writerAppUser,
             customerUnitId,
             writerUnit,
-            dryRun);
+            dryRun)
+        {
+            // S30: what this run already created (an earlier attempt that stopped part-way); copied back on every exit below.
+            ExternalCollaboratorsCreated = new ExternalCollaboratorsRunRecord
+            {
+                CreatedUnitId = ParseCreatedId(state.ExternalCollaboratorsCreatedUnitId),
+                CreatedRoleId = ParseCreatedId(state.ExternalCollaboratorsCreatedRoleId),
+            },
+        };
         SecureRecordSetupOutcome outcome;
         try
         {
@@ -258,6 +290,7 @@ public sealed class H7bSecureRecordSetupHandler : IProvisioningHandler
         }
         catch (SecureRecordSetupDataverseException ex)
         {
+            RecordExternalCollaboratorsCreated(run, request.ExternalCollaboratorsCreated);
             _logger.LogWarning(ex, "H7b Dataverse fault: runId={RunId} kind={Kind}", envelope.RunId, ex.Kind);
             var code = ex.Kind switch
             {
@@ -266,17 +299,20 @@ public sealed class H7bSecureRecordSetupHandler : IProvisioningHandler
                 _ => SecureRecordSetupRejectionCodes.DataverseInvocationFailed,
             };
             return await FailAsync(run, etag, FailureClass.Resumable, code,
-                $"{ex.Message} Every step reads before it writes — resuming re-runs H7b safely.", null, cancellationToken)
+                $"{ex.Message} {ex.ResumeAdvice ?? "Every step reads before it writes — resuming re-runs H7b safely."}", null, cancellationToken)
                 .ConfigureAwait(false);
         }
         catch (Exception ex)
         {
+            RecordExternalCollaboratorsCreated(run, request.ExternalCollaboratorsCreated);
             _logger.LogError(ex, "H7b infrastructure fault: runId={RunId}", envelope.RunId);
             return await FailAsync(run, etag, FailureClass.Resumable, SecureRecordSetupRejectionCodes.DataverseInvocationFailed,
-                $"Secure Record setup infrastructure error: {ex.GetType().Name}: {ex.Message}. Resuming re-runs H7b safely.",
+                $"Secure Record setup infrastructure error: {ex.GetType().Name}: {ex.Message}. " +
+                $"{ex.Data[ProductContentOwnerTeamSetup.ResumeAdviceDataKey] as string ?? "Resuming re-runs H7b safely."}",
                 null, cancellationToken).ConfigureAwait(false);
         }
 
+        RecordExternalCollaboratorsCreated(run, request.ExternalCollaboratorsCreated);
         switch (outcome)
         {
             case SecureRecordSetupOutcome.Refused refused:
@@ -304,12 +340,32 @@ public sealed class H7bSecureRecordSetupHandler : IProvisioningHandler
                     roleId = applied.State.RoleId,
                     privilegeCount = applied.State.PrivilegeCount,
                     lockedTables = applied.State.LockedTables,
+                    productContentOwners = applied.State.ProductContentOwners is { } pco
+                        ? new { status = pco.Status, teamId = pco.TeamId, roleId = pco.RoleId, roleCopies = pco.RoleCopies, privileges = pco.Privileges, detail = pco.Detail }
+                        : null,
                     notes = applied.State.Notes ?? [],
                     writes = applied.Actions,
                 }, cancellationToken).ConfigureAwait(false);
 
             default:
                 throw new InvalidOperationException($"Unknown Secure Record setup outcome {outcome.GetType().Name}.");
+        }
+    }
+
+    /// <summary>A recorded created id (GUID "D"), or null when absent or not a non-empty GUID.</summary>
+    private static Guid? ParseCreatedId(string? value)
+        => Guid.TryParse(value, out var id) && id != Guid.Empty ? id : null;
+
+    /// <summary>S30: keeps the ids of the External Collaborators unit and role this run created, for a resume (never cleared).</summary>
+    private static void RecordExternalCollaboratorsCreated(ProvisioningRun run, ExternalCollaboratorsRunRecord created)
+    {
+        if (created.CreatedUnitId is { } unitId)
+        {
+            run.InterStepState.ExternalCollaboratorsCreatedUnitId = unitId.ToString("D");
+        }
+        if (created.CreatedRoleId is { } roleId)
+        {
+            run.InterStepState.ExternalCollaboratorsCreatedRoleId = roleId.ToString("D");
         }
     }
 
@@ -321,12 +377,17 @@ public sealed class H7bSecureRecordSetupHandler : IProvisioningHandler
         return $"secure-setup-{customerId}-{setHash}";
     }
 
-    /// <summary>The set's hash, salted with <see cref="ProcedureVersion"/>.</summary>
+    /// <summary>
+    /// The set's hash, the External Collaborator definition's (S30) and the product content owner definition's (S31), salted
+    /// with <see cref="ProcedureVersion"/>.
+    /// </summary>
     internal static string ComputeSetHash(SecureRecordOwnerRoleSet roleSet)
     {
         ArgumentNullException.ThrowIfNull(roleSet);
         var bytes = System.Security.Cryptography.SHA256.HashData(
-            System.Text.Encoding.UTF8.GetBytes(ProcedureVersion + "\n" + roleSet.RoleName + "\n" + roleSet.BusinessUnitName + "\n" + roleSet.SetHash()));
+            System.Text.Encoding.UTF8.GetBytes(ProcedureVersion + "\n" + roleSet.RoleName + "\n" + roleSet.BusinessUnitName + "\n" + roleSet.SetHash() +
+                "\n" + ExternalCollaboratorRoleDefinition.Embedded.SetHash() +
+                "\n" + ProductContentOwnerRoleDefinition.Embedded.SetHash()));
         return Convert.ToHexString(bytes).ToLowerInvariant();
     }
 

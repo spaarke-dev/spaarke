@@ -40,6 +40,7 @@ import {
   sendCommunication,
   type SendCommunicationOptions,
   type SendCommunicationResult,
+  type SendMessageResult,
   type ICommunicationApiClientOptions,
 } from './communicationApi';
 
@@ -378,11 +379,26 @@ export async function readByRegarding(
  * still calls `sendTimelineMessage` without those fields, so its replies remain
  * Email-typed/unthreaded by default — extending the timeline's own reply UX to
  * default to a threaded Message send is a follow-up, not part of this closure.
+ *
+ * Attachments (messaging-communication-app-r4 task 010): a Message send may carry `attachmentDocumentIds` (the
+ * `sprk_document` ids) and an attachment-only message (empty `body`) is allowed. The result's `attachmentsNotAttached`
+ * lists the files the message was sent without (FR-07); the caller must show them and keep their uploads. A refusal
+ * before anything is sent (for example `ATTACHMENT_TOO_LARGE`, `ATTACHMENT_SOURCE_PROTECTED`) throws
+ * {@link SendCommunicationError} and sends and writes nothing. A Message the server sent but did not record returns
+ * without a `communicationId` (type {@link SendMessageResult}, selected by `communicationType: 'message'`).
  */
+export function sendTimelineMessage(
+  options: SendCommunicationOptions & { communicationType: 'message' },
+  client: ICommunicationApiClientOptions
+): Promise<SendMessageResult>;
+export function sendTimelineMessage(
+  options: SendCommunicationOptions,
+  client: ICommunicationApiClientOptions
+): Promise<SendCommunicationResult>;
 export async function sendTimelineMessage(
   options: SendCommunicationOptions,
   client: ICommunicationApiClientOptions
-): Promise<SendCommunicationResult> {
+): Promise<SendMessageResult> {
   return sendCommunication(options, client);
 }
 

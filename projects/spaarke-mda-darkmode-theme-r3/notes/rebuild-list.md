@@ -415,6 +415,21 @@ Method: each code page opened as `main.aspx?appid=<Matter Management>&pagetype=w
 
 Defects found in passing (not caused by this branch), filed: #3486 (DataGrid shows logical names and raw ISO dates: metadata requested without an attribute list), #3487 (Email page archive lookup queries `_sprk_communication_value` on `sprk_document`), #3489 (dev Matter form RecordHeader `layoutJson` names table names).
 
+### Smoke pass part 2 (ui-test "Dark Mode Compliance"), dev, 2026-12-03
+
+Owner go: "yes continue with remaining items" (2026-12-03), given in answer to the note that this step writes the theme preference. Dark was set through the live command-bar menu (Matters view, "Dark Mode" flyout > Dark), so `sprk_ThemeMenu.js` wrote `spaarke-theme=dark`, its change stamp and the user-preference record, and reloaded the shell with `flags=themeOption=darkmode`. Window 1440 × 900. Afterwards the theme was set back to Light through the same menu (`spaarke-theme=light`), which is what the account showed before the test (no stored value reads as light).
+
+| Surface | Result |
+|---|---|
+| Matters view | Dark. |
+| Matter main form (RecordHeader, TrackingFieldTrio 1.0.71, CommunicationConversationPanel 1.18.11, SemanticSearch, calendar) | All dark. A scan of every visible element larger than 40 × 20 px found no light background and no dark text; the one light element is the platform `shell-container` behind the page, fully covered. |
+| Console code page (`sprk_spaarkeai`) | Dark. Frame `color-scheme: dark`, so native scrollbars are dark; no light background, no dark text; 27 visible icons, none with a dark hard-coded fill (all inherit the text colour). The outer scroller is `scrollbarWidth: none`, as intended (WorkspaceShell). |
+| Console errors | None from our bundles. Seen: UCI `[storage] ... Does Not Exist` (deleted records), cross-origin 404s, and a 400 for `sprk_mattertype_ref` on `sprk_matter` (a form or view asks for a column the table does not have). |
+
+Result: PASS. Observations: the dev command bar still offers "Auto (follows system)" and shows no tick on the selected choice; both are the old per-entity menu that task 040/041 replaces. In passing: the SemanticSearch filter row clips its dropdown labels in a narrow section, in light and dark alike: filed #3585.
+
+Daily Briefing (`sprk_dailyupdate`): the #3506 fix (#3491) is on dev (web resource modified 2026-12-02 06:11Z; the served file carries the fix's bootstrap gate). On 2026-12-03 the page loaded the briefing (counts, AI summary, task list) with no "Sign-in required". **Closed.**
+
 ## 10. Escalations and observations
 
 No hard escalation trigger fired: no PCF is over 5 MB, no bundled React, no `build:prod` failure, and no affected component was missing from the code tasks' notes. The items below need the owner or the main session.
@@ -422,7 +437,7 @@ No hard escalation trigger fired: no PCF is over 5 MB, no bundled React, no `bui
 1. **office-addins not built** (section 7): the build needs `ADDIN_CLIENT_ID`, `TENANT_ID`, `BFF_API_CLIENT_ID`, `BFF_API_BASE_URL`, supplied by the pipeline. The Outlook add-in bundles the changed `RecipientField` through `send-email-pane`. Decide whether to build and deploy it (Azure SWA, `/office-addins-deploy`) in this release.
 2. **external-spa** bundles changed modules and builds, but deploys through a GitHub workflow to Azure Static Web Apps, not to dev Dataverse. Owner decides.
 3. **eBilling code pages without a dedicated deploy script** (`InvoiceReview`, `ApExport`, `RecordProcedures`, and `InvoiceFiles`, which has an inline route): a read-only lookup on dev shows `sprk_invoicereviewpage` and `sprk_apexport` exist, so they are in A2 (inline helper, dist paths in section 4). `sprk_recordprocedures` and `sprk_invoicefiles` are not present on dev, so both are held (uploading would create a new web resource).
-4. **UpdateRelatedButton has no `pack.ps1`** (its `Solution/` holds only `solution.xml`, `customizations.xml`, `Content_Types.xml` and `Controls/`; `create-solution.ps1` does not generate one). It builds and the sources are bumped to 1.0.2, but the standard pack step cannot run. Options: pack with the same `ZipFile` logic as another control's `pack.ps1`, or skip this control (its committed `bundle.js` is a 1.1 MB dev-mode build; the production build is 18 KB). Held in Batch B.
+4. **UpdateRelatedButton has no `pack.ps1`** (its `Solution/` holds only `solution.xml`, `customizations.xml`, `Content_Types.xml` and `Controls/`; `create-solution.ps1` does not generate one). It builds and the sources are bumped to 1.0.2, but the standard pack step cannot run. Options: pack with the same `ZipFile` logic as another control's `pack.ps1`, or skip this control (its committed `bundle.js` is a 1.1 MB dev-mode build; the production build is 18 KB). Held in Batch B. **Resolved 2026-12-02** (branch `fix/update-related-button-pack`): `Solution/pack.ps1` added, with the same stale-bundle guard as VisualHost's; the committed `Solution/Controls` files are now the 1.0.2 production build. Import still needs the owner's go.
 5. **EventCommands dialogs**: none of the three (`sprk_event_complete_dialog.html`, `sprk_event_reassign_dialog.html`, `sprk_event_reschedule_dialog.html`) is present on dev, so all three are held (uploading would create a new web resource). Only the complete dialog is referenced in the repo (by `sprk_event_ribbon_commands.js`); the other two are referenced nowhere, and none has a SpaarkeMaster copy. If the owner wants the complete dialog created, that is a separate decision.
 6. **Stale committed build outputs**: `Solution/Controls/*/bundle.js` and `ControlManifest.xml` in each PCF still hold the previous build (and `SpaarkeMaster/Controls/...` mirrors the same). `VisualHost`'s `pack.ps1` guard refuses to pack until the fresh `out/` files are copied in (expected).
 7. **Stale file in UIC `dist/`** (resolved by the merged-tree rebuild): `dist/` of every shared library that has one was deleted before the rebuild, so the leftover `dist/utils/themeDetection.js` is gone (checked). `dist/` is not committed.

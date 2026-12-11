@@ -407,11 +407,10 @@ public class InquiryRecordFacts
     /// <summary>
     /// True only for exactly Standard. A null, blank, Limited, Restricted or unrecognised value is not (the record-access rules
     /// elsewhere read a null as Standard; the footer's label does not).
-    /// <para>DI-185: <see cref="IFieldMappingDataverseService.RetrieveRecordFieldsAsync"/> hands a choice back as a <see cref="double"/>.
-    /// <c>DataverseWebApiService.ConvertJsonElementToObject</c> writes <c>TryGetInt64(out l) ? l : GetDouble()</c>, and the type of that
-    /// conditional is <c>double</c>, so EVERY whole JSON number is boxed as a double, never a long. This test used to match only
-    /// <see cref="int"/> and <see cref="long"/>, so on a real Dataverse no record was ever Standard and the name was always left out.
-    /// The three numeric shapes are all read; the comparison is exact, so 100000000.5 or a string is still not Standard.</para>
+    /// <para>DI-185 / DI-189: <see cref="IFieldMappingDataverseService.RetrieveRecordFieldsAsync"/> hands a choice back as a
+    /// <see cref="long"/> (until DI-189 its reader boxed every number as a <see cref="double"/>, and this test, matching only
+    /// <see cref="int"/> and <see cref="long"/>, never saw a record as Standard). The three numeric shapes are all read; the comparison
+    /// is exact, so 100000000.5 or a string is still not Standard.</para>
     /// </summary>
     private static bool IsStandard(object? value) => value switch
     {

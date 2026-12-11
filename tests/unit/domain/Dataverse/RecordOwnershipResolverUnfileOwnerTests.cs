@@ -129,7 +129,10 @@ public class RecordOwnershipResolverUnfileOwnerTests
         directory.Assignments.Should().BeEmpty();
     }
 
-    public static TheoryData<string> MessagesHeldSecureOrRestricted => new() { "owned by the Secure team", "flagged secure", "restricted", "no owning unit" };
+    public static TheoryData<string> MessagesHeldSecureOrRestricted => new()
+    {
+        "owned by the Secure team", "flagged secure", "restricted", "no owning unit", "access permission no known level",
+    };
 
     [Theory]
     [MemberData(nameof(MessagesHeldSecureOrRestricted))]
@@ -145,6 +148,8 @@ public class RecordOwnershipResolverUnfileOwnerTests
             directory.Write("sprk_communication", MessageId, new Dictionary<string, object?> { ["sprk_accesspermission"] = new OptionSetValue(Restricted) });
         if (held == "no owning unit")
             directory.Write("sprk_communication", MessageId, new Dictionary<string, object?> { ["owningbusinessunit"] = null });
+        if (held == "access permission no known level") // fails closed: never read as "not Restricted"
+            directory.Write("sprk_communication", MessageId, new Dictionary<string, object?> { ["sprk_accesspermission"] = new OptionSetValue(100000099) });
         var ownerBefore = Owner(directory);
 
         var resolution = await Resolver(directory).ReparentAsync(Unfile(), Applies(directory, Unfile()), CancellationToken.None);

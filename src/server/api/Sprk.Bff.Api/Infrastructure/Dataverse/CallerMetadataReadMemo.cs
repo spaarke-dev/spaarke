@@ -11,7 +11,9 @@ namespace Sprk.Bff.Api.Infrastructure.Dataverse;
 /// <remarks>
 /// <para><b>What is remembered.</b> Only a SUCCESSFUL answer to a GET whose path starts with <c>EntityDefinitions(</c> — a
 /// table's privileges' names, its columns, its relationships, its entity set, its ownership type: data about the schema, read
-/// under the caller's token. A failure is never remembered, so the next identical read asks again, as before. Nothing else is
+/// under the caller's token. A failure is never remembered, so the next identical read asks again, as before. Identical reads
+/// asked at the same time share one request (single flight, <see cref="ReadOnceForAllAsync{TKey}"/>: every waiter gets the one
+/// answer, a fault reaches every waiter as a failure, and only a success is kept). Nothing else is
 /// remembered by THIS memo: <c>RetrievePrincipalAccess</c>, <c>RetrieveUserSetOfPrivilegesByNames</c>, record reads and every other
 /// caller question go on to the client it wraps (ADR-009: this memo caches no authorization answer; inside a decision commit that client may be
 /// the <see cref="Sprk.Bff.Api.Services.Signals.DecisionAccessWindow"/> view, which answers some of them within its own rules: one request, record access per step). A write (POST, PATCH,
@@ -46,19 +48,28 @@ internal sealed class CallerMetadataReadMemo : IDataverseUserClient
 {
     private readonly IDataverseUserClient inner;
     private readonly ConcurrentDictionary<string, (int StatusCode, string? RawJson)> _answers;
+    private readonly ConcurrentDictionary<string, SharedFlight> _inFlight;
     private readonly bool _forgetOnWrite;
 
     /// <summary>A memo of its own: answers kept by this instance only, and forgotten on any write (the per-create behaviour).</summary>
     public CallerMetadataReadMemo(IDataverseUserClient inner)
-        : this(inner, new ConcurrentDictionary<string, (int StatusCode, string? RawJson)>(StringComparer.Ordinal), forgetOnWrite: true)
+        : this(
+            inner,
+            new ConcurrentDictionary<string, (int StatusCode, string? RawJson)>(StringComparer.Ordinal),
+            new ConcurrentDictionary<string, SharedFlight>(StringComparer.Ordinal),
+            forgetOnWrite: true)
     {
     }
 
     private CallerMetadataReadMemo(
-        IDataverseUserClient inner, ConcurrentDictionary<string, (int StatusCode, string? RawJson)> answers, bool forgetOnWrite)
+        IDataverseUserClient inner,
+        ConcurrentDictionary<string, (int StatusCode, string? RawJson)> answers,
+        ConcurrentDictionary<string, SharedFlight> inFlight,
+        bool forgetOnWrite)
     {
         this.inner = inner ?? throw new ArgumentNullException(nameof(inner));
         _answers = answers;
+        _inFlight = inFlight;
         _forgetOnWrite = forgetOnWrite;
     }
 
@@ -75,14 +86,17 @@ internal sealed class CallerMetadataReadMemo : IDataverseUserClient
     internal static CallerMetadataReadMemo For(IDataverseUserClient inner, RequestScope? requestReads) =>
         requestReads is not null
         && (inner is DataverseUserClient || (inner is ICallerClientView view && view.Inner is DataverseUserClient))
-            ? new CallerMetadataReadMemo(inner, requestReads.Store, forgetOnWrite: false)
+            ? new CallerMetadataReadMemo(inner, requestReads.Store, requestReads.InFlight, forgetOnWrite: false)
             : new CallerMetadataReadMemo(inner);
 
     /// <summary>A write passes through; a memo of its own then forgets everything (a request-scoped one keeps the schema it read).</summary>
     private void Forget()
     {
         if (_forgetOnWrite)
+        {
             _answers.Clear();
+            _inFlight.Clear(); // a read started before the write is not joined after it
+        }
     }
 
     /// <summary>
@@ -100,8 +114,9 @@ internal sealed class CallerMetadataReadMemo : IDataverseUserClient
     /// app-only path. So one request means one caller identity for everything the type sends, and a table's metadata read under
     /// it is the same answer every time. The share is therefore gated on the concrete type
     /// (<see cref="For"/>): any other <see cref="IDataverseUserClient"/> (a test double, a later token-based or impersonating
-    /// client, a chat or job client that happens to run inside a request) keeps its own per-create memo and never touches this
-    /// store, because nothing says it speaks as the request's caller. This store wraps only the caller's client, never an
+    /// client, a job client that happens to run inside a request) keeps a memo of its own and never touches this
+    /// store, because nothing says it speaks as the request's caller. The callers that open this store are listed under
+    /// "Who gets it" below; a <see cref="DataverseUserClient"/> held by any other caller does not open it. This store wraps only the caller's client, never an
     /// app-only one; a system-principal or no-user create has no caller client and gets no memo, as before.</para>
     /// <para><b>Contract change.</b> Before, every memo instance kept its own answers for one step of one create and forgot them
     /// on any write. A memo built over this scope shares its answers with every other memo of the same request, and a row write
@@ -112,11 +127,15 @@ internal sealed class CallerMetadataReadMemo : IDataverseUserClient
     /// (ADR-009: this memo caches no authorization answer; inside a decision commit the client it wraps may be the <see cref="Sprk.Bff.Api.Services.Signals.DecisionAccessWindow"/>
     /// view, which may answer them within its own rules: one request, record access per step). The store lives and dies with the request: nothing is
     /// shared across requests, and there is no process-wide cache.</para>
-    /// <para><b>Who gets it.</b> Only a create whose request names it (<c>RecordCreationRequest.MetadataReads</c>), which
+    /// <para><b>Who gets it.</b> Exactly two callers open this store, both listed in <c>RequestMetadataScopeCallerGuardTests</c>.
+    /// (1) A create whose request names it (<c>RecordCreationRequest.MetadataReads</c>), which
     /// <c>ChildRecordEndpoints.CreateAsync</c> sets from its own request: the shared store applies to every create that goes
     /// through it, including the decision commit from the MCP complete-decision tool (via <c>DecisionRouteCores.CreateChildAsync</c>).
     /// Any create that does not go through <c>ChildRecordEndpoints.CreateAsync</c> (a job, any other off-route create) names none
-    /// and keeps the per-create memo.</para>
+    /// and keeps the per-create memo. (2) bff-performance-r1 task 011 (FR-07): the <c>dataverse.*</c> chat tool handlers'
+    /// table-metadata reads, through their one shared call (<c>ChatToolMetadataReads</c>, itself callable only from
+    /// <c>Services/Ai/Handlers/</c>); they run inside the chat request, and their <see cref="DataverseUserClient"/> takes its
+    /// bearer token from that same request. Every other chat or job client keeps a memo of its own.</para>
     /// <para><b>Component justification (CLAUDE.md §11).</b> Existing: this memo (one step of one create) and
     /// <see cref="CallerWhoAmIMemo"/> (the caller's <c>WhoAmI</c> per request, static over <c>HttpContext.Items</c>). Extension:
     /// this IS the extension of the memo, scoped to a request instead of a step; the WhoAmI memo holds one keyed answer per
@@ -166,11 +185,158 @@ internal sealed class CallerMetadataReadMemo : IDataverseUserClient
 
         /// <summary>The request's store; handed out only by <see cref="For"/>, and only for a <see cref="DataverseUserClient"/>.</summary>
         internal ConcurrentDictionary<string, (int StatusCode, string? RawJson)> Store { get; } = new(StringComparer.Ordinal);
+
+        /// <summary>The request's metadata reads in flight, joined by an identical read (<see cref="ReadOnceForAllAsync{TKey}"/>).</summary>
+        internal ConcurrentDictionary<string, SharedFlight> InFlight { get; } = new(StringComparer.Ordinal);
+    }
+
+    /// <summary>One read's answer as every waiter of it receives it: the response and its body as text, so each waiter parses its own copy.</summary>
+    internal sealed record SharedRead(DataverseUserResponse Response, string? RawBody)
+    {
+        /// <summary>The response with a freshly parsed body (a parsed body is not shared across threads).</summary>
+        internal DataverseUserResponse Copy()
+        {
+            if (RawBody is null)
+                return Response with { Body = null };
+
+            using var document = JsonDocument.Parse(RawBody);
+            return Response with { Body = document.RootElement.Clone() };
+        }
+    }
+
+    /// <summary>
+    /// Single flight (create-latency design 2026-12-07, item 1): concurrent identical reads share ONE request to Dataverse. The
+    /// first asker starts <paramref name="read"/>; an asker that arrives while it is in flight waits for the same answer. Used by
+    /// this memo and by <c>DecisionAccessWindow.RouteGetAsync</c>; each keeps its own rule for what is remembered afterwards.
+    /// </summary>
+    /// <remarks>
+    /// <para><b>What every waiter receives.</b> Its own copy of the one answer (<see cref="SharedRead.Copy"/>), success or failure. A
+    /// fault of the read (an exception, a cancellation, a timeout) reaches every waiter as that exception: a failure, never an
+    /// answer. <paramref name="keep"/> sees the answer once, before any waiter, and decides whether to remember it (only a
+    /// success is ever remembered; a fault reaches no <paramref name="keep"/> at all). Once the read ends, the in-flight entry is
+    /// removed, so the next identical read asks again unless <paramref name="keep"/> remembered the answer.</para>
+    /// <para><b>Cancellation.</b> The shared read runs on a token of its own, not any waiter's, so one waiter's cancellation never
+    /// ends the read the others wait on: that waiter alone stops waiting (<see cref="OperationCanceledException"/> on its own
+    /// token). When EVERY waiter has left before the answer, the shared read is cancelled (as a lone read was before single
+    /// flight), and an asker that arrives after that starts a new read rather than joining the cancelled one. A fault of a read
+    /// no waiter is left to see is observed here.</para>
+    /// </remarks>
+    internal static async Task<DataverseUserResponse> ReadOnceForAllAsync<TKey>(
+        ConcurrentDictionary<TKey, SharedFlight> inFlight,
+        TKey key,
+        Func<CancellationToken, Task<DataverseUserResponse>> read,
+        Action<DataverseUserResponse> keep,
+        CancellationToken waiterToken)
+        where TKey : notnull
+    {
+        SharedFlight flight;
+        while (true)
+        {
+            flight = inFlight.GetOrAdd(key, static _ => new SharedFlight());
+            if (flight.TryJoin())
+                break;
+            inFlight.TryRemove(new KeyValuePair<TKey, SharedFlight>(key, flight)); // every waiter left it: start a new read
+        }
+
+        var joined = flight;
+        var pending = joined.Start(token => RunAsync(joined, token));
+        try
+        {
+            return (await pending.WaitAsync(waiterToken).ConfigureAwait(false)).Copy();
+        }
+        catch (OperationCanceledException) when (waiterToken.IsCancellationRequested)
+        {
+            // This waiter left. A fault of the read, now or later, is observed, never left unobserved.
+            _ = pending.ContinueWith(static t => _ = t.Exception, CancellationToken.None,
+                TaskContinuationOptions.OnlyOnFaulted | TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
+            throw;
+        }
+        finally
+        {
+            joined.Leave();
+        }
+
+        async Task<SharedRead> RunAsync(SharedFlight self, CancellationToken flightToken)
+        {
+            try
+            {
+                var response = await read(flightToken).ConfigureAwait(false);
+                var answer = new SharedRead(response, response.Body?.GetRawText());
+                keep(response);
+                return answer;
+            }
+            finally
+            {
+                inFlight.TryRemove(new KeyValuePair<TKey, SharedFlight>(key, self));
+            }
+        }
+    }
+
+    /// <summary>
+    /// One read in flight for <see cref="ReadOnceForAllAsync{TKey}"/>: started once, joined by every identical asker, and cancelled
+    /// only when the last of its waiters leaves before the answer.
+    /// </summary>
+    internal sealed class SharedFlight
+    {
+        private readonly object _gate = new();
+        private readonly CancellationTokenSource _cancel = new();
+        private Task<SharedRead>? _task;
+        private int _waiters;
+        private bool _abandoned;
+
+        /// <summary>Joins the read; <see langword="false"/> when every earlier waiter has left it (it is being cancelled).</summary>
+        internal bool TryJoin()
+        {
+            lock (_gate)
+            {
+                if (_abandoned)
+                    return false;
+                _waiters++;
+                return true;
+            }
+        }
+
+        /// <summary>The read's task, started by the first waiter to get here.</summary>
+        internal Task<SharedRead> Start(Func<CancellationToken, Task<SharedRead>> run)
+        {
+            lock (_gate)
+                return _task ??= run(_cancel.Token);
+        }
+
+        /// <summary>A waiter is done (answered, failed or cancelled); the last one out before the answer cancels the read.</summary>
+        internal void Leave()
+        {
+            lock (_gate)
+            {
+                if (--_waiters > 0 || _task is null || _task.IsCompleted)
+                    return;
+                _abandoned = true;
+            }
+
+            _cancel.Cancel();
+        }
     }
 
     /// <summary>Whether a GET path reads table metadata (and so may be remembered).</summary>
     internal static bool IsMetadataRead(string relativePath) =>
         relativePath.TrimStart('/').StartsWith("EntityDefinitions(", StringComparison.Ordinal);
+
+    /// <summary>
+    /// The remembered answer to the metadata read <paramref name="relativePath"/>, without asking Dataverse; <see langword="false"/>
+    /// when it has not been read (or not successfully) in this memo's scope. Create-latency item 3: a lookup's ownership type is
+    /// used first only when it costs nothing (<c>CallerWriteAuthorization.CallerMayAppendToAsync</c>).
+    /// </summary>
+    internal bool TryRemembered(string relativePath, out DataverseUserResponse response)
+    {
+        if (IsMetadataRead(relativePath) && _answers.TryGetValue(relativePath, out var known))
+        {
+            response = Answer(known);
+            return true;
+        }
+
+        response = null!;
+        return false;
+    }
 
     public async Task<DataverseUserResponse> GetAsync(string relativePath, CancellationToken cancellationToken)
     {
@@ -180,10 +346,18 @@ internal sealed class CallerMetadataReadMemo : IDataverseUserClient
         if (_answers.TryGetValue(relativePath, out var known))
             return Answer(known);
 
-        var response = await inner.GetAsync(relativePath, cancellationToken).ConfigureAwait(false);
-        if (response.IsSuccess)
-            _answers.TryAdd(relativePath, (response.StatusCode, response.Body?.GetRawText()));
-        return response;
+        // Single flight: an identical read already in flight (this request's other check, asked in parallel) is joined.
+        return await ReadOnceForAllAsync(
+                _inFlight,
+                relativePath,
+                token => inner.GetAsync(relativePath, token),
+                response =>
+                {
+                    if (response.IsSuccess)
+                        _answers.TryAdd(relativePath, (response.StatusCode, response.Body?.GetRawText()));
+                },
+                cancellationToken)
+            .ConfigureAwait(false);
     }
 
     /// <summary>spaarke-intake-pipeline-r1 task 025: a data read with display text (never metadata), passed through unremembered. Declared

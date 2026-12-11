@@ -197,11 +197,19 @@ export function createPaneAuthenticatedFetch(input: CreatePaneAuthenticatedFetch
   };
 
   return async (url: string, init?: RequestInit): Promise<Response> => {
+    // The observers speak about THE EMAIL ("not sent" / "may have been sent"), so only the send route may raise them
+    // (ontology task 189, word-add-in-r1 review): the same fetch now also lists and renders templates and drafts with
+    // AI, and a failure there must never put a false send banner over the form. Those calls just reject, and the
+    // composer reports them where they happened.
+    const sendRoute = isSendRoute(url);
+
     let token: string;
     try {
       token = await getToken();
     } catch (err) {
-      input.observer.onNotSent(err instanceof Error ? err.message : 'You are not signed in to Spaarke.');
+      if (sendRoute) {
+        input.observer.onNotSent(err instanceof Error ? err.message : 'You are not signed in to Spaarke.');
+      }
       throw err;
     }
 
@@ -212,12 +220,14 @@ export function createPaneAuthenticatedFetch(input: CreatePaneAuthenticatedFetch
         ...(input.clearTokenCache ? { onBeforeRetry: input.clearTokenCache } : {}),
       });
     } catch (err) {
-      const message = err instanceof Error ? err.message : 'Could not reach Spaarke.';
-      input.observer.onTransportError(message);
+      if (sendRoute) {
+        const message = err instanceof Error ? err.message : 'Could not reach Spaarke.';
+        input.observer.onTransportError(message);
+      }
       throw err;
     }
 
-    if (response.ok && isSendRoute(url)) {
+    if (response.ok && sendRoute) {
       try {
         const payload = (await response.clone().json()) as Record<string, unknown>;
         if (!payload['communicationId'] && !payload['CommunicationId']) {

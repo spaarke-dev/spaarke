@@ -70,10 +70,12 @@ public sealed class CommunicationParticipantIndexer
 
     /// <summary>
     /// Writes the participant rows for a persisted message. Best-effort / non-fatal (never throws) and
-    /// idempotent per message.
+    /// idempotent per message. bff-performance-r1 task 010 (FR-06): <paramref name="ownerLookups"/> is the post-send job run's
+    /// business-unit and team configuration cache, read by the rows' owner question; <see langword="null"/> reads as before.
     /// </summary>
     public async Task WriteParticipantsAsync(
-        Guid communicationId, CommunicationParticipantSet participants, CancellationToken ct)
+        Guid communicationId, CommunicationParticipantSet participants, CancellationToken ct,
+        Sprk.Bff.Api.Services.Dataverse.RecordOwnerLookupCache? ownerLookups = null)
     {
         try
         {
@@ -99,7 +101,8 @@ public sealed class CommunicationParticipantIndexer
                     continue; // already present (an existing row, or a duplicate within this call)
 
                 owner ??= await _ownership.ResolveOwnerAsync(
-                    Sprk.Bff.Api.Services.Dataverse.RecordOwnershipContext.ContentOf("sprk_communication", communicationId), ct);
+                    Sprk.Bff.Api.Services.Dataverse.RecordOwnershipContext.ContentOf("sprk_communication", communicationId) with { LookupCache = ownerLookups },
+                    ct);
                 if (owner.IsRefused)
                 {
                     _logger.LogWarning(

@@ -266,23 +266,25 @@ When the user wants to deploy manually for fastest iteration:
 
 **The trap**: Code page A's `vite.config.ts` aliases another code page B's source tree (e.g., `resolve.alias: { "my-workspace": path.resolve(__dirname, "../OtherCodePage/src") }`). When B's source is edited and B is deployed, A does NOT automatically pick up the change — A keeps whatever it bundled at its own last build. Deploying B alone is a NO-OP for A's consumers.
 
-**Recipe to detect aliased-source pairs before deployment:**
+**Recipe to detect aliased-source pairs before deployment.** Since #3052 every single-file code page builds through the shared factory `src/solutions/vite.wizard.shared.ts` (`createCodePageViteConfig`), so a page's `vite.config.ts` names the source trees it bundles as `extraSourceDirs`, `aliases` or `solutionSrc(...)` options rather than as a raw `resolve.alias` block:
 
 ```powershell
-Get-ChildItem src/solutions/*/vite.config.ts | Select-String -Pattern "resolve\.alias|\.resolve\(__dirname"
+Get-ChildItem src/solutions/*/vite.config.ts | Select-String -Pattern "extraSourceDirs|aliases:|solutionSrc\(|resolve\.alias"
+Get-ChildItem src/solutions/*/package.json | Select-String -Pattern '"file:\.\./'
 ```
 
 Or in bash-like environments:
 
 ```bash
-grep -rn 'resolve.alias\|__dirname' src/solutions/*/vite.config.ts
+grep -n 'extraSourceDirs\|aliases:\|solutionSrc(\|resolve\.alias' src/solutions/*/vite.config.ts
+grep -n '"file:\.\./' src/solutions/*/package.json
 ```
 
-If a target code page's `vite.config.ts` aliases into another code page's `src/` tree, BOTH consumers must be rebuilt + redeployed for a source-file edit to reach every runtime.
+If a target code page bundles another code page's `src/` tree (an `extraSourceDirs` or `solutionSrc(...)` entry, an alias, or a `file:` dependency), BOTH consumers must be rebuilt + redeployed for a source-file edit to reach every runtime. A change to the factory itself changes the build of every code page that uses it.
 
 **Live case**: `SpaarkeAi` ← `LegalWorkspace`. SpaarkeAi bundles LegalWorkspace's source through a declared `file:` dependency (`"legal-workspace": "file:../LegalWorkspace"`, resolved via that solution's `exports` entry `./src/index.ts`). History: a raw Vite alias until 2026-07-02, then a `@spaarke/legal-workspace` re-export facade (R2 FR-10) until it was retired on 2026-11-13 (reuse-governance-tightening-r1 task 032). None of the three changes the bundling: an edit under `src/solutions/LegalWorkspace/src/` reaches SpaarkeAi only when SpaarkeAi is rebuilt and redeployed. On master, `deploy-spaarke-ai.yml` covers this with its `src/solutions/LegalWorkspace/**` path trigger; a manual deploy of LegalWorkspace alone does not.
 
-**Why the warning stays**: any code page that bundles another code page's source, by alias or by `file:` dependency, has this coupling. A dependency declares it; it does not remove it. Either the consumer's deploy trigger includes every source tree it bundles, or the operator redeploys every dependent consumer. `deploy-spaarke-ai.yml` covers LegalWorkspace this way, but not the other trees SpaarkeAi's `vite.config.ts` bundles (Compose, Communication and Notifications components, DocumentUploadWizard, FindSimilarCodePage, WorkspaceLayoutWizard): an edit to one of those alone reaches the Console only when SpaarkeAi is redeployed. A shared package is the answer only when the code passes ADR-012's three tests.
+**Why the warning stays**: any code page that bundles another code page's source, by alias or by `file:` dependency, has this coupling. A dependency declares it; it does not remove it. Either the consumer's deploy trigger includes every source tree it bundles, or the operator redeploys every dependent consumer. `deploy-spaarke-ai.yml` covers this way every tree SpaarkeAi's `vite.config.ts` lists in `extraSourceDirs` (the shared component libraries, LegalWorkspace, DocumentUploadWizard, FindSimilarCodePage, WorkspaceLayoutWizard) and the factory file; a tree added to `extraSourceDirs` must be added to that workflow's `paths:` in the same change. Other code pages have no deploy workflow: after an edit to a tree they bundle, or to the factory, redeploy them by hand. A shared package is the answer only when the code passes ADR-012's three tests.
 
 ---
 

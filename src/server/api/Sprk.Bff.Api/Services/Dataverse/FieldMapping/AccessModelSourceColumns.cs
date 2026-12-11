@@ -64,6 +64,10 @@ internal static class AccessModelSourceColumns
         "sprk_graphdriveid",
         "sprk_graphitemid",
         "sprk_graphitemidbound",
+
+        // sprk_communication: the email-document filing retry marker (task 154). While it is set the external plane hides that
+        // communication's email documents (CommunicationOpenThreadGate), so it gates an external caller's view of them
+        "sprk_documentfilingpending",
     };
 
     /// <summary>Whether <paramref name="column"/> is an access-model column (by exact name or by the identity-collision prefix).</summary>

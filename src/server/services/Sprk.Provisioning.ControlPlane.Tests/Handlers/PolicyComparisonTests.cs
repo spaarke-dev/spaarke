@@ -20,7 +20,7 @@ public sealed class PolicyComparisonTests
 {
     private static readonly Guid Owner = Guid.Parse("11111111-aaaa-4aaa-8aaa-111111111111");
 
-    private static PolicyEntry Know => PolicyDefinition.Embedded[1].Policies.Single();
+    private static PolicyEntry Know => PolicyDefinition.Embedded[1].Policies.Single(p => p.Code == "POL-MATTER-NOBUDGET");
 
     /// <summary>Every label of every column gets its own number (the lookup a caller builds from the live picklists).</summary>
     private static int? Option(string entity, string column, string? label)
@@ -60,7 +60,7 @@ public sealed class PolicyComparisonTests
 
     [Theory]
     [InlineData("{\"sprk_domain\":100000000}", "100000000 (Billing)")]
-    [InlineData("{\"sprk_domain\":100000002}", "100000002 (Docketing, reserved)")]
+    [InlineData("{\"sprk_domain\":100000002}", "100000002 (Docketing)")]
     [InlineData("{\"sprk_domain\":42}", "42 (not a known sprk_policydomain value)")]
     [InlineData("{\"sprk_domain\":\"Billing\"}", "\"Billing\" (a JSON String, not a sprk_policydomain value)")]
     public void DomainRefusal_OfAnotherDomainsRow_NamesTheCodeTheIdAndTheLiveDomain(string row, string expectedDomain)

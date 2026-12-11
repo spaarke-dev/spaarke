@@ -1,6 +1,7 @@
 using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Text.Json;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Xrm.Sdk;
 using Spaarke.Dataverse;
 using Sprk.Bff.Api.Services.Communication.Engine;
@@ -55,6 +56,13 @@ public sealed class IncomingAssociationResolver
     /// </summary>
     private readonly IThreadResolver? _threadResolver;
 
+    /// <summary>
+    /// spaarkeai-word-add-in-r1 task 158: where the Scoped email-document mirror is resolved for a plain write of a decision
+    /// (<see cref="WriteWithEmailDocumentMirrorAsync"/>) — from a scope of its own, never through a constructor (this class is a
+    /// Singleton). <c>null</c> only where a test builds the engine without one (no mirror runs).
+    /// </summary>
+    private readonly Microsoft.Extensions.DependencyInjection.IServiceScopeFactory? _scopes;
+
     /// <summary>Deterministic rungs (Kind 0–3), evaluated unconditionally, in ascending Order.</summary>
     private readonly IReadOnlyList<IAssociationRung> _deterministicRungs;
 
@@ -84,8 +92,10 @@ public sealed class IncomingAssociationResolver
         Sprk.Bff.Api.Services.Dataverse.CoreAncestorResolver coreAncestors,
         Sprk.Bff.Api.Services.Dataverse.IRecordOwnershipResolver ownership,
         ILogger<IncomingAssociationResolver> logger,
-        IThreadResolver? threadResolver = null)
+        IThreadResolver? threadResolver = null,
+        Microsoft.Extensions.DependencyInjection.IServiceScopeFactory? scopes = null)
     {
+        _scopes = scopes;
         _communicationService = communicationService;
         _genericEntityService = genericEntityService;
         _statusMapper = statusMapper;
@@ -142,8 +152,12 @@ public sealed class IncomingAssociationResolver
     /// Applies a decision evaluated BEFORE the communication was created to the row just created with the owner
     /// that decision resolved (unified-access-control-r2 task 146 — the inbound and upload-capture paths evaluate
     /// first so a secure email is owned by the named Secure team from its first write, never exposed in between).
-    /// Writes the same fields <see cref="ResolveAsync"/> does; skips the reparent re-derivation, because the
-    /// caller created the row from these very parents.
+    /// Writes the same fields <see cref="ResolveAsync"/> does, through the plain write (no reparent of its own: the caller created
+    /// the row from these very parents). Spaarkeai-word-add-in-r1 task 158 part 3f: that write runs the email-document mirror's
+    /// session, and on a row created filed to nothing the decision's regarding pair is a pair move, which the mirror routes
+    /// through <see cref="Sprk.Bff.Api.Services.Dataverse.IRecordOwnershipResolver.ReparentAsync"/>: the owner is re-decided
+    /// from the new primary record, and <c>SecureChildReconciler.AfterRefileAsync</c> runs after it. A refused owner move throws
+    /// <see cref="Sprk.Bff.Api.Services.Dataverse.RecordOwnerUnresolvedException"/>; the caller logs it at Error.
     /// </summary>
     public Task ApplyToNewRecordAsync(Guid communicationId, AssociationDecision decision, CancellationToken ct)
     {
@@ -241,7 +255,11 @@ public sealed class IncomingAssociationResolver
         WithholdIntermediateTheRowCannotPlace(row);
 
         var stamps = await DeriveCoreAncestorStampsAsync(Guid.Empty, row, decision, ct).ConfigureAwait(false);
-        return OwnershipContextOf(decision.RegardingWrites, stamps);
+        // Task 158 part 3f (uac-r2 2026-12-07): the pair the decision writes names the communication's primary record, which
+        // decides its owner (RecordOwnershipContext.SubjectColumnOf), as the reconciler asks the written row.
+        return OwnershipContextOf(
+            decision.RegardingWrites, stamps,
+            row.TryGetValue(CoreAncestorResolver.RegardingRecordIdColumn, out var pairId) ? pairId as string : null);
     }
 
     /// <summary>
@@ -252,17 +270,21 @@ public sealed class IncomingAssociationResolver
     /// communication is). Fix round R (B1): in <c>sprk_communication</c>'s primary order over every lookup the row will hold
     /// (<see cref="Sprk.Bff.Api.Services.Dataverse.RecordOwnershipContext.InPrimaryOrder{TValue}"/>), the order the reconciler
     /// asks the written row in — never the order the rungs wrote, so the PRIMARY (an ordinary row's business unit) is the
-    /// same for both. A stamp never shares a lookup with a regarding write (the derivation skips those).
+    /// same for both. A stamp never shares a lookup with a regarding write (the derivation skips those). Task 158 part 3f:
+    /// <paramref name="pairId"/> is the <c>sprk_regardingrecordid</c> the decision writes (none: <c>null</c>); the record it names
+    /// is the communication's primary, asked first when it is an ownership parent.
     /// </summary>
     internal static Sprk.Bff.Api.Services.Dataverse.RecordOwnershipContext OwnershipContextOf(
-        IEnumerable<KeyValuePair<string, EntityReference>> regardingWrites, IEnumerable<KeyValuePair<string, EntityReference>> stamps) =>
+        IEnumerable<KeyValuePair<string, EntityReference>> regardingWrites, IEnumerable<KeyValuePair<string, EntityReference>> stamps,
+        string? pairId = null) =>
         Sprk.Bff.Api.Services.Dataverse.RecordOwnershipContext.ForRow(
             CommunicationEntity,
             regardingWrites.Concat(stamps).Select(w => KeyValuePair.Create(
                 w.Key,
                 w.Value is { } r
                     ? new Sprk.Bff.Api.Services.Dataverse.RecordOwnershipParent(r.LogicalName, r.Id)
-                    : (Sprk.Bff.Api.Services.Dataverse.RecordOwnershipParent?)null))) with
+                    : (Sprk.Bff.Api.Services.Dataverse.RecordOwnershipParent?)null)),
+            pairId) with
         {
             WhenUnfiled = Sprk.Bff.Api.Services.Dataverse.UnfiledOwnership.KeepCreator,
         };
@@ -529,7 +551,8 @@ public sealed class IncomingAssociationResolver
                 throw Sprk.Bff.Api.Services.Communication.Access.PrivateMessageWriteGuard.UpdateRefused("sprk_communication", privateRefusal);
             }
 
-            await _genericEntityService.UpdateAsync("sprk_communication", communicationId, fields, ct);
+            await WriteWithEmailDocumentMirrorAsync(communicationId, fields, parentChanges, decision.Status, secureExitCaller, ct)
+                .ConfigureAwait(false);
         }
         else
         {
@@ -545,6 +568,12 @@ public sealed class IncomingAssociationResolver
                     RecordId = communicationId,
                     ParentChanges = parentChanges,
                     WhenUnfiled = Sprk.Bff.Api.Services.Dataverse.UnfiledOwnership.KeepCreator,
+                    // Task 158 part 3d: the regarding pair the decision writes (a decision that makes a lookup C already holds
+                    // its primary moves no parent, and runs the mirror for the pair).
+                    RegardingPairWritten = Sprk.Bff.Api.Services.Dataverse.RecordReparent.RegardingPairWrittenIn("sprk_communication", fields),
+                    // Task 158 (review): the status the decision writes (as the plain write below does), so a re-file that
+                    // saves C Resolved runs the email-document mirror judged with that status.
+                    AssociationStatusSet = decision.Status,
                     SecureExitCaller = secureExitCaller,
                 },
                 token => _genericEntityService.UpdateAsync("sprk_communication", communicationId, fields, token),
@@ -553,12 +582,82 @@ public sealed class IncomingAssociationResolver
             if (reparent.IsRefused)
                 throw new Sprk.Bff.Api.Services.Dataverse.RecordOwnerUnresolvedException("sprk_communication", reparent);
             refiled = true;
+
+            // spaarkeai-word-add-in-r1 task 154 (review R2-S8): this inbound filing has no one to answer, so an unfinished re-file of
+            // the communication's email documents is logged CRITICAL (the communication's filing stands and it carries the retry
+            // marker for task 158's pass). Ids only.
+            if (reparent.DocumentFilingUnfinished)
+            {
+                _logger.LogCritical(
+                    "Inbound filing of communication {CommunicationId} was written, but its email documents are not all filed with it "
+                    + "({ReasonCode}); marked for the alignment pass.",
+                    communicationId, EmailDocumentFilingMirror.UnfinishedReasonCode);
+            }
         }
 
         _logger.LogDebug(
             "Applied association to communication {CommunicationId} | Status: {Status}, AutoFiled: {AutoFiled}, FieldCount: {FieldCount}",
             communicationId, AssociationStatusCodes.Name(decision.Status), decision.AutoFiled, fields.Count);
         return refiled;
+    }
+
+    /// <summary>
+    /// spaarkeai-word-add-in-r1 task 158 (owner 2026-12-06, option A): the plain write of a decision — regarding lookups that are
+    /// no ownership parent, the resolver pair and the status — runs the email-document mirror's session around it
+    /// (<see cref="EmailDocumentFilingMirror.AroundPlainWriteAsync"/>), so C's email documents that follow it take its filing.
+    /// With no person (the inbound engine) an unfinished alignment is logged CRITICAL and never fails the write (uac-r2
+    /// condition b): C's filing stands and it carries the retry marker. With a person (an Office save that files an unfiled
+    /// communication) a refusal throws before anything is written, as a refused reparent does. The mirror is Scoped and resolved
+    /// from a scope of its own (this class is a Singleton; uac-r2 review R2-S8 N1). Without a scope factory (a unit test of the
+    /// engine alone) the write runs alone.
+    /// </summary>
+    private async Task WriteWithEmailDocumentMirrorAsync(
+        Guid communicationId,
+        Dictionary<string, object> fields,
+        IReadOnlyDictionary<string, EntityReference?> parentChanges,
+        int status,
+        Sprk.Bff.Api.Services.Access.SecureRemovalCaller? secureExitCaller,
+        CancellationToken ct)
+    {
+        if (_scopes is null)
+        {
+            await _genericEntityService.UpdateAsync("sprk_communication", communicationId, fields, ct);
+            return;
+        }
+
+        await using var scope = _scopes.CreateAsyncScope();
+        var mirror = scope.ServiceProvider.GetRequiredService<EmailDocumentFilingMirror>();
+        var answer = await mirror.AroundPlainWriteAsync(
+            new Sprk.Bff.Api.Services.Dataverse.RecordReparent
+            {
+                EntityLogicalName = "sprk_communication",
+                RecordId = communicationId,
+                ParentChanges = parentChanges,
+                RegardingLinksSet = Sprk.Bff.Api.Services.Dataverse.RecordReparent.RegardingLinksSetIn("sprk_communication", fields),
+                AssociationStatusSet = status,
+                // Task 158 part 3d: the regarding pair the decision writes, so M5 is judged against the primary it leaves.
+                RegardingPairWritten = Sprk.Bff.Api.Services.Dataverse.RecordReparent.RegardingPairWrittenIn("sprk_communication", fields),
+                WhenUnfiled = Sprk.Bff.Api.Services.Dataverse.UnfiledOwnership.KeepCreator,
+                SecureExitCaller = secureExitCaller,
+            },
+            current: null,
+            async token =>
+            {
+                await _genericEntityService.UpdateAsync("sprk_communication", communicationId, fields, token);
+                return true;
+            },
+            ct).ConfigureAwait(false);
+
+        if (answer.IsRefused)
+            throw new Sprk.Bff.Api.Services.Dataverse.RecordOwnerUnresolvedException("sprk_communication", answer);
+
+        if (answer.DocumentFilingUnfinished)
+        {
+            _logger.LogCritical(
+                "Filing of communication {CommunicationId} was written, but its email documents are not all filed with it "
+                + "({ReasonCode}); marked for the alignment pass.",
+                communicationId, EmailDocumentFilingMirror.UnfinishedReasonCode);
+        }
     }
 
     /// <summary>

@@ -1,0 +1,1 @@
+Prepare a draft email to the role CLIENT_CONTACT from the template PAT-GRANT-CLIENT (external recipient: yes); it is never sent automatically, a person releases it; gate Draft (prepared as a draft)

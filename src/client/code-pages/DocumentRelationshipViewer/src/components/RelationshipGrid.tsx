@@ -38,6 +38,8 @@ import {
   Eye20Regular,
 } from '@fluentui/react-icons';
 import type { DocumentGraphNode as DocumentNode, DocumentNodeData } from '@spaarke/ui-components';
+// Deep import (DRV's alias maps '@spaarke/ui-components' to dist) — avoids the barrel.
+import { thinScrollbarStyle } from '@spaarke/ui-components/theme/scrollbar';
 
 export interface GridRow {
   id: string;
@@ -65,8 +67,9 @@ const useStyles = makeStyles({
     height: '100%',
     overflow: 'auto',
     backgroundColor: tokens.colorNeutralBackground1,
-    scrollbarWidth: 'none',
-    '&::-webkit-scrollbar': { display: 'none' },
+    // Canonical scrollbar, hidden until hover (ADR-051 A1). The grid scrolls, so
+    // removing the bar entirely is not allowed here.
+    ...thinScrollbarStyle,
   },
   grid: {
     width: '100%',

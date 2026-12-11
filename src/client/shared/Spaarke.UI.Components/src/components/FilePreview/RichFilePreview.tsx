@@ -58,6 +58,7 @@ import {
   shorthands,
   tokens,
 } from '@fluentui/react-components';
+import { thinScrollbarStyle } from '../../theme/scrollbar';
 import { ChevronLeft20Regular, ChevronRight20Regular } from '@fluentui/react-icons';
 import { DocumentRowMenu, type DocumentRowAction, type IDocumentRowMenuTarget } from '../DocumentRowMenu';
 
@@ -327,6 +328,7 @@ const useStyles = makeStyles({
     minWidth: 0,
     height: '100%',
     overflowY: 'auto',
+    ...thinScrollbarStyle,
     overflowX: 'hidden',
     backgroundColor: tokens.colorNeutralBackground2,
     boxSizing: 'border-box',

@@ -325,7 +325,7 @@ public class OwnSubmissionRuleSingleSourceTests
     {
         var copies = SourceScan.ServerSourceFiles()
             .Where(f => !Exempt.Contains(RelativeToBff(f), StringComparer.Ordinal))
-            .SelectMany(f => ComparisonLines(File.ReadAllText(f)).Select(line => $"{SourceScan.Relative(f)}:{line}"))
+            .SelectMany(f => ComparisonLines(SourceScan.ReadText(f)).Select(line => $"{SourceScan.Relative(f)}:{line}"))
             .ToList();
 
         Assert.True(copies.Count == 0,
@@ -346,7 +346,7 @@ public class OwnSubmissionRuleSingleSourceTests
         var copies = SourceScan.ServerSourceFiles()
             .SelectMany(f =>
             {
-                var code = File.ReadAllText(f);
+                var code = SourceScan.ReadText(f);
                 var lines = RelativeToBff(f) == DocumentRuleFile
                     ? ComparisonLinesOutsideRule(code, DocumentDerivation, DocumentRuleSignature)
                     : ComparisonLines(code, DocumentDerivation);
@@ -364,7 +364,7 @@ public class OwnSubmissionRuleSingleSourceTests
     {
         var file = Path.Combine(SourceScan.RepoRoot, "src", "server", "api", "Sprk.Bff.Api", DocumentRuleFile);
         Assert.True(File.Exists(file), DocumentRuleFile);
-        var code = File.ReadAllText(file);
+        var code = SourceScan.ReadText(file);
         Assert.Contains(DocumentRuleSignature, code, StringComparison.Ordinal);
         var (first, last) = RuleSpan(code, DocumentRuleSignature);
         Assert.True(last > first, "the rule method's span is a real body");

@@ -114,6 +114,10 @@ public sealed record DecisionActionOutcome(
     string? Warning = null,
     DecisionSendFailure? SendFailure = null)
 {
+    /// <summary>DI-195 (#3617): further commit warnings of a finished step, after <see cref="Warning"/> (which stays the first). Server-side
+    /// only: the step's JSON still carries the one <see cref="Warning"/>; the commit result's flat <c>warnings</c> list carries them all.</summary>
+    internal IReadOnlyList<string>? AlsoWarnings { get; init; }
+
     /// <summary>Records whose write got no clear answer (5xx, timeout, transport failure): they MAY have changed. Empty unless
     /// <see cref="DecisionActionStatus.Failed"/>.</summary>
     public IReadOnlyList<DecisionRecordRef> PossiblyWritten => PossiblyWrittenRecords ?? [];
@@ -1338,8 +1342,10 @@ public abstract class MessageExecutorBase : IDecisionActionExecutor
             : null;
 }
 
-/// <summary>An outside firm's contact as the caller reads it: the contact, its name and an email address.</summary>
-public sealed record OutsideFirmContact(Guid ContactId, string? Name, string Email);
+/// <summary>An outside firm's contact as the caller reads it: the contact, its name and an email address. <paramref name="FirmId"/> and
+/// <paramref name="FirmName"/> are set only when the contact was found through its firm (<see cref="OutsideFirmContactResolver.FirmPrimaryContactAsync"/>),
+/// and the name only when the firm's primary name is readable and not blank.</summary>
+public sealed record OutsideFirmContact(Guid ContactId, string? Name, string Email, Guid? FirmId = null, string? FirmName = null);
 
 /// <summary>
 /// The outside-firm contact resolver <c>send-reminder</c> uses (a firm's primary contact 1, then 2, with an email address), shared with
@@ -1355,14 +1361,20 @@ internal static class OutsideFirmContactResolver
     internal static async Task<OutsideFirmContact?> FirmPrimaryContactAsync(IDataverseUserClient user, Guid firmId, CancellationToken ct)
     {
         var firm = await user.GetAsync(
-            $"sprk_organizations({firmId:D})?$select=_sprk_primarycontact1_value,_sprk_primarycontact2_value", ct).ConfigureAwait(false);
+            $"sprk_organizations({firmId:D})?$select=sprk_organizationname,_sprk_primarycontact1_value,_sprk_primarycontact2_value", ct).ConfigureAwait(false);
         if (!firm.IsSuccess)
             return null;
+
+        var firmName = firm.Body is { ValueKind: JsonValueKind.Object } row
+            && row.TryGetProperty("sprk_organizationname", out var nameValue) && nameValue.ValueKind == JsonValueKind.String
+            && nameValue.GetString()?.Trim() is { Length: > 0 } trimmed
+                ? trimmed
+                : null;
 
         foreach (var column in new[] { "_sprk_primarycontact1_value", "_sprk_primarycontact2_value" })
         {
             if (ReadGuid(firm.Body, column) is { } contact && await ContactAsync(user, contact, ct).ConfigureAwait(false) is { } found)
-                return found;
+                return found with { FirmId = firmId, FirmName = firmName };
         }
 
         return null;
@@ -1827,7 +1839,7 @@ public sealed class BudgetInquiryActionExecutor : IDecisionActionExecutor
         if (request.Param("outsideFirm") is { } firmText)
         {
             if (!DecisionExec.TryGuid(firmText, out var firmId))
-                return (null, DecisionActionOutcome.Refused(code, DecisionActionReasons.InvalidParameter, "Pick the outside firm the inquiry is to."));
+                return (null, DecisionActionOutcome.Refused(code, DecisionActionReasons.InvalidParameter, "Pick the addressee firm the inquiry is to."));
             firm = firmId;
         }
 
@@ -1858,7 +1870,15 @@ public sealed class BudgetInquiryActionExecutor : IDecisionActionExecutor
                 if (result.CommunicationId is { } communication) written.Add(new DecisionRecordRef("sprk_communication", communication));
                 // D-216: a sent inquiry whose .eml was not archived is still Done (the email is out), with a commit warning.
                 var done = DecisionActionOutcome.Done(code, [.. written]);
-                return string.IsNullOrWhiteSpace(result.ArchivalWarning) ? done : done with { Warning = BudgetInquiryExecutor.EmailNotArchivedWarning };
+                // DI-195 (#3617): every warning that applies, in this order; the first stays the step's Warning (so a step with only the
+                // archival warning is exactly what it was), the rest ride as AlsoWarnings into the commit result's warnings list.
+                var warnings = new List<string>(3);
+                if (!string.IsNullOrWhiteSpace(result.ArchivalWarning)) warnings.Add(BudgetInquiryExecutor.EmailNotArchivedWarning);
+                if (result.RepliesNotTracked) warnings.Add(BudgetInquiryExecutor.RepliesNotTrackedWarning);
+                if (result.ReplyRoutingNotChecked) warnings.Add(BudgetInquiryExecutor.ReplyRoutingNotCheckedWarning);
+                return warnings.Count == 0
+                    ? done
+                    : done with { Warning = warnings[0], AlsoWarnings = warnings.Count > 1 ? warnings.Skip(1).ToList() : null };
             case BudgetInquiryOutcome.NotConfirmed or BudgetInquiryOutcome.Invalid:
                 return DecisionActionOutcome.Refused(code, DecisionActionReasons.InvalidParameter,
                     Fixed("The inquiry is not complete; nothing was created or sent.", DecisionActionReasons.InvalidParameter));

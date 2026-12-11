@@ -1,0 +1,80 @@
+{
+  "schemaVersion": "1.0",
+  "domain": "Docketing",
+  "ruleKey": "ANY-DES-L2080",
+  "version": 1,
+  "title": "Check for Application Filing Receipt (migrated legacy rule 2080)",
+  "description": "Draft - not counsel-verified. Migrated by task 203 from the legacy rules listed in migratedFrom; codes are proposals and every roll is new content.",
+  "ruleType": "DeadlineFamily",
+  "assurance": "migrated-draft",
+  "migratedFrom": [2080],
+  "migrationConfidence": "low",
+  "gaps": ["G11", "MG-02", "MG-03", "MG-07", "MG-08", "MG-09", "MG-16", "MG-17", "MS-07", "MS-15"],
+  "effective": {
+    "from": "1900-01-01"
+  },
+  "governingDate": {
+    "kind": "assetDate",
+    "fact": "asset.dates.filing"
+  },
+  "scope": {
+    "offices": ["ANY"],
+    "ipTypes": ["DESIGN"]
+  },
+  "match": {
+    "trigger": "ASSET.FILING.RECORDED",
+    "tests": [
+      {
+        "attr": "asset.filingType.routeCode",
+        "test": "notIn",
+        "values": ["HAGUE_DESIGNATION"],
+        "matchesNull": true
+      },
+      {
+        "attr": "asset.filingType.code",
+        "test": "in",
+        "values": ["EM-DES-RCD", "US-DES-APP", "US-DES-CON", "US-DES-DIV", "WO-DES-IR", "XX-DES-APP", "XX-DES-DIV"]
+      }
+    ]
+  },
+  "hitPolicy": "Unique",
+  "slot": "ANY-DES-L2080",
+  "members": [
+    {
+      "key": "due",
+      "taskType": "TASK.CHECK_FOR_APPLICATION_FILING_RECEIPT",
+      "class": "Recommended",
+      "closureGroup": "MAIN",
+      "closeMode": "confirm",
+      "activation": {
+        "on": "trigger"
+      },
+      "gate": "Auto",
+      "formula": [
+        {
+          "op": "anchor",
+          "kind": "assetDate",
+          "fact": "asset.dates.filing"
+        },
+        {
+          "op": "plus",
+          "period": "P21D"
+        },
+        {
+          "op": "roll",
+          "mode": "none"
+        }
+      ],
+      "terminal": true
+    }
+  ],
+  "closureGroups": [
+    {
+      "code": "MAIN",
+      "policy": "each",
+      "closeGate": "Confirm",
+      "inferred": true
+    }
+  ],
+  "sources": []
+}

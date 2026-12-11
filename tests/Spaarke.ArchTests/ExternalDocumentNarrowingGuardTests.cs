@@ -52,8 +52,13 @@ public class ExternalDocumentNarrowingGuardTests
         [$"{typeof(ExternalMessageEndpoints).FullName}::EvaluateRecordGateAsync"] =
             "Scopes the message's REGARDING record (a project / matter / work assignment row) to gate the message; it returns " +
             "no document row, and the message routes refuse attachments.",
-        [$"{typeof(ExternalNotificationFeedEndpoints).FullName}::GetFeedCoreAsync"] =
-            "Scopes service-request rows for the notification feed; no documents.",
+        // D-57 review F2: the one helper the notification feed (GetFeedCoreAsync) and the module documents fetch
+        // (ResolveCallerServiceRequestIdsAsync) share; both entries it replaced are gone.
+        [$"{typeof(ExternalModuleDataEndpoints).FullName}::AdmittedOwnServiceRequestsAsync"] =
+            "Scopes the caller's own SERVICE-REQUEST rows (the Service Requests module's requester predicate) for the notification " +
+            "feed and, D-57 #3734, to the id set of the documents module's request dimension; it returns no document row. The " +
+            "documents those ids admit are scoped, narrowed and hidden by ExecuteScopedFetchCoreAsync, which reaches the " +
+            "narrowing (pinned above).",
     };
 
     private static readonly Lazy<IReadOnlyList<Type>> BffTypes = new(() => typeof(Program).Assembly.GetTypes());
@@ -453,6 +458,25 @@ public class ExternalDocumentNarrowingGuardTests
         ["Sprk.Bff.Api.Services.Access.SecureChildReconciler"] =
             "uac-r2 197b: constructs DirectMessageParticipantShares on the refile path WITHOUT the visibility seam (the optional " +
             "parameter stays null), so participants flagged external are deferred there and the share job grants them.",
+        ["Sprk.Bff.Api.Services.Ai.Nodes.NotificationRecipientAccess"] =
+            "#1548 (D-98): asks the visibility seam, for a notification recipient flagged external only, whether the ONE record " +
+            "the notification names is Visible; anything else withholds the notification. No rows, nothing returned to any " +
+            "caller but a yes/no on writing the notification.",
+        // K7 (uac-r2 2026-12-09): the FR-09 rule's own small top-level type, not all of CommunicationService (the key is the
+        // OUTERMOST type, so a nested type would not narrow the entry); CommunicationService only calls it.
+        ["Sprk.Bff.Api.Services.Communication.MessageAttachmentSourceRule"] =
+            "messaging-communication-app-r4 task 005 (FR-09 (b) layer 1, uac-r2 decisions 2026-12-08 and 2026-12-09): the Message " +
+            "pre-flight asks the internal-routes seam whether a named attachment is Restricted or under a Restricted parent (every " +
+            "hidden reason except CommunicationHidden, so CommunicationRestricted counts; a fault counts as Restricted) and " +
+            "REFUSES the send (one fixed 422 text); no rows, no reasons and nothing app-only returned to the caller.",
+        // Same shape as the entry above: a small top-level type (scoped, injected into CommunicationThreadReadService), so the
+        // read service itself is not a consumer.
+        ["Sprk.Bff.Api.Services.Communication.ThreadAttachmentReadNarrowing"] =
+            "messaging-communication-app-r4 (uac-r2 access gate F1, 2026-12-09): the impersonated thread reads " +
+            "(CommunicationThreadReadService) ask the internal-routes seam, for a caller who is not an internal systemuser, which " +
+            "attachment documents of the page are Visible (ONE call per read) and OMIT every other attachment ref (hidden, " +
+            "undecidable, no document, or a faulted narrowing), so a hidden document's file name is never listed; it returns the " +
+            "visible id set only: no rows, no reasons and nothing app-only reaches the caller.",
         ["Sprk.Bff.Api.Infrastructure.ExternalAccess.ExternalVisibility"] =
             "uac-r2 191b: THE external visibility predicate asks the seam for a document's hide decision only (its verdict, " +
             "never a row) and returns Visible / Hidden / Undecided; every reader it takes is app-only.",
@@ -593,9 +617,9 @@ public class ExternalDocumentNarrowingGuardTests
     public void TheAllVisibleTestDouble_NeverReachesProduction()
     {
         // Non-vacuity: the double still exists under this name in the tests.
-        Assert.Contains(SourceScan.TestSourceFiles(), f => ReferencesTheAllVisibleDouble(File.ReadAllText(f)));
+        Assert.Contains(SourceScan.TestSourceFiles(), f => ReferencesTheAllVisibleDouble(SourceScan.ReadText(f)));
 
-        var offenders = SourceScan.ServerSourceFiles().Where(f => ReferencesTheAllVisibleDouble(File.ReadAllText(f)))
+        var offenders = SourceScan.ServerSourceFiles().Where(f => ReferencesTheAllVisibleDouble(SourceScan.ReadText(f)))
             .Select(f => Path.GetRelativePath(SourceScan.RepoRoot, f)).ToArray();
         Assert.True(offenders.Length == 0,
             $"src/ must never reference the test double {AllVisibleDouble} (it shows every document):\n" + string.Join("\n", offenders));
@@ -891,9 +915,6 @@ public class ExternalDocumentNarrowingGuardTests
         ["Sprk.Bff.Api.Services.Ai.AppOnlyAnalysisService::AnalyzeDocumentAsync"] =
             "Unattended document profile (the AppOnlyDocumentAnalysis and ProfileSummary jobs, the Office profile worker; no " +
             "caller): the profile fields go to Dataverse, which every read path narrows, never to a caller in this call.",
-        ["Sprk.Bff.Api.Services.Ai.AppOnlyAnalysisService::ExtractDocumentTextAsync"] =
-            "Unattended document profile / analysis pipeline (no caller): the text goes to Dataverse and the index, which every " +
-            "read path narrows (slice A trim, the dataverse.* tools), never to a caller in this call.",
         ["Sprk.Bff.Api.Services.Ai.FileIndexingService::IndexFileAsync"] =
             "Indexing: the bytes become index chunks, never a response; every retrieval of them is trimmed (slice A).",
         ["Sprk.Bff.Api.Services.Ai.FileIndexingService::IndexFileAppOnlyAsync"] =
@@ -1060,6 +1081,7 @@ public class ExternalDocumentNarrowingGuardTests
         var fixtures = new[]
         {
             typeof(DocumentGrantControlDirect), typeof(DocumentGrantControlDirectThroughTheInterface),
+            typeof(DocumentGrantControlDirectBatch),
             typeof(DocumentGrantControlThroughTheHelper), typeof(DocumentGrantControlRecordPath),
             typeof(DocumentGrantControlListed),
         };
@@ -1075,6 +1097,7 @@ public class ExternalDocumentNarrowingGuardTests
             new[]
             {
                 $"DIRECT document grant: {typeof(DocumentGrantControlDirect).FullName}::GrantAsync",
+                $"DIRECT document grant: {typeof(DocumentGrantControlDirectBatch).FullName}::GrantAsync",
                 $"DIRECT document grant: {typeof(DocumentGrantControlDirectThroughTheInterface).FullName}::GrantAsync",
                 $"STALE entry {typeof(DocumentGrantControlThroughTheHelper).FullName}::GrantAsync: it no longer grants directly — remove it (the ratchet).",
             },
@@ -1091,12 +1114,16 @@ public class ExternalDocumentNarrowingGuardTests
         return problems;
     }
 
-    /// <summary>Every source method that calls the document-resource <c>AuthorizeAsync</c> of Spaarke.Core's authorization service.</summary>
+    /// <summary>
+    /// Every source method that calls the document-resource <c>AuthorizeAsync</c> of Spaarke.Core's authorization service, or
+    /// its batch sibling <c>AuthorizeManyAsync</c> (#3730: the same root-grant decision for several documents).
+    /// </summary>
     private static IReadOnlySet<string> DirectDocumentGrantCallers(IEnumerable<Type> types) =>
         IlCallScan.MethodReferences(types)
             .Where(r => (r.Target.DeclaringType == typeof(Spaarke.Core.Auth.AuthorizationService)
                          || r.Target.DeclaringType == typeof(Spaarke.Core.Auth.IAuthorizationService))
-                        && r.Target.Name == nameof(Spaarke.Core.Auth.IAuthorizationService.AuthorizeAsync))
+                        && (r.Target.Name == nameof(Spaarke.Core.Auth.IAuthorizationService.AuthorizeAsync)
+                            || r.Target.Name == nameof(Spaarke.Core.Auth.AuthorizationService.AuthorizeManyAsync)))
             .Select(r => SourceKey(r.Caller, r.CallerMethod))
             .ToHashSet(StringComparer.Ordinal);
 
@@ -1143,7 +1170,8 @@ public class ExternalDocumentNarrowingGuardTests
                      // Round 4d (#2199, #2200): still a snapshot / a Record-path check on sprk_documents, now narrowed.
                      "Sprk.Bff.Api.Api.Filters.SemanticSearchAuthorizationFilter::AuthorizeDocumentIdsScopeAsync",
                      "Sprk.Bff.Api.Api.Ai.RagEndpoints::SendToIndex",
-                     "Sprk.Bff.Api.Api.DataverseDocumentsEndpoints::AuthorizeRefileTargetsAsync",
+                     // Task 159 (word-add-in-r1): the PUT route's target check moved into the one document re-file core.
+                     "Sprk.Bff.Api.Services.Documents.DocumentRefileCore::AuthorizeAsRequestCallerAsync",
                  })
         {
             Assert.True(uses.ContainsKey(site), $"{site} should be seen using a document decision shape (a snapshot or a Record-path check on sprk_documents) — the scan lost its signal.");
@@ -1163,6 +1191,7 @@ public class ExternalDocumentNarrowingGuardTests
         var fixtures = new[]
         {
             typeof(DocumentDecisionControlSnapshotSkipsTheNarrowing), typeof(DocumentDecisionControlSnapshotNarrows),
+            typeof(DocumentDecisionControlBatchSnapshotSkipsTheNarrowing),
             typeof(DocumentDecisionControlRecordCheckOnADocument), typeof(DocumentDecisionControlRecordAccessOnDocuments),
             typeof(DocumentDecisionControlDocumentPath), typeof(DocumentDecisionControlListed), typeof(DocumentGrantControlRecordPath),
         };
@@ -1179,6 +1208,7 @@ public class ExternalDocumentNarrowingGuardTests
             {
                 $"NOT NARROWED (record path on sprk_documents): {typeof(DocumentDecisionControlRecordAccessOnDocuments).FullName}::ReadAsync",
                 $"NOT NARROWED (record path on sprk_documents): {typeof(DocumentDecisionControlRecordCheckOnADocument).FullName}::Declare",
+                $"NOT NARROWED (snapshot): {typeof(DocumentDecisionControlBatchSnapshotSkipsTheNarrowing).FullName}::ReadAsync",
                 $"NOT NARROWED (snapshot): {typeof(DocumentDecisionControlSnapshotSkipsTheNarrowing).FullName}::ReadAsync",
                 $"STALE entry {typeof(DocumentDecisionControlSnapshotNarrows).FullName}::ReadAsync: it now reaches the narrowing — remove it (the ratchet).",
             },
@@ -1226,7 +1256,8 @@ public class ExternalDocumentNarrowingGuardTests
 
     private static string? DocumentSnapshotPrimitive(MethodBase method) =>
         method.DeclaringType == typeof(Spaarke.Core.Auth.AuthorizationService)
-        && method.Name == nameof(Spaarke.Core.Auth.AuthorizationService.GetCallerAccessAsync)
+        && (method.Name == nameof(Spaarke.Core.Auth.AuthorizationService.GetCallerAccessAsync)
+            || method.Name == nameof(Spaarke.Core.Auth.AuthorizationService.GetCallerAccessManyAsync))
             ? "snapshot"
             : null;
 
@@ -1348,10 +1379,13 @@ public class ExternalDocumentNarrowingGuardTests
             "Writes BuildReviewStatusFields on sprk_document: the invoice review status, reviewed-on and notes (literal keys).",
         ["Sprk.Bff.Api.Services.Finance.InvoiceReviewService::RejectInvoiceAsync"] =
             "Writes BuildReviewStatusFields on sprk_document: the invoice review status, reviewed-on and notes (literal keys).",
-        ["Sprk.Bff.Api.Services.Finance.SignalEvaluationService::UpsertSignalAsync"] = "Writes sprk_spendsignal only (SignalEntity).",
         // spaarke-intake-pipeline-r1 task 013: the intake run store's conditional writes (the claim, fenced stage writes, the claim
         // release, the engine-completion record). Every one targets RunEntity (sprk_processingjob) with a payload the store builds
         // from its own column constants; none names a document column (sprk_outputdocument is a lookup ON the run, not a document write).
+        ["Sprk.Bff.Api.Services.Rules.Evaluation.RunRecorder::WriteGuardedAsync"] = "Writes sprk_processingjob only (RunEntity): the rules run record's result, status and error code (spaarke-rules-engine-r1 task 401); no document column.",
+        ["Sprk.Bff.Api.Services.Rules.Evaluation.RunRecorder::ResumeAsync"] = "Writes sprk_processingjob only (RunEntity): puts a failed rules run back to InProgress (spaarke-rules-engine-r1 task 401); no document column.",
+        ["Sprk.Bff.Api.Services.Rules.Store.ReleaseImporter::ImportAsync"] =
+            "Writes sprk_ruleset only: the conditional Draft -> Published publish of a rules release (statecode, statuscode, applied-on, applied-by, effective-from; literal keys built in the method; PR #3971 review P2); no document column.",
         ["Sprk.Bff.Api.Services.Intake.IntakeRunStore::TryClaimAsync"] = "Writes sprk_processingjob only (RunEntity): the run state and its error columns.",
         ["Sprk.Bff.Api.Services.Intake.IntakeRunStore::WriteRunAsync"] =
             "Writes sprk_processingjob only (RunEntity): the run state plus run columns its handler passes (status, stage, dates, codes, harness key, output-document lookup).",
@@ -1365,6 +1399,20 @@ public class ExternalDocumentNarrowingGuardTests
         ["Sprk.Bff.Api.Services.Intake.IntakeRunStore::FailHeldRunAsync"] =
             "Writes sprk_processingjob only (RunEntity): the terminal status, completion date and run state of a stopped run.",
         ["Sprk.Bff.Api.Services.Intake.IntakeRunStore::MarkContinuationEnqueuedAsync"] = "Writes sprk_processingjob only (RunEntity): the run state's markers.",
+        // Task 063b (spaarke-ai-platform-consolidation-r1): the runner core's row store, extracted from IntakeRunStore byte for byte. Every
+        // write goes to the RunEntity constant (sprk_processingjob, the durable run row) under the row version read; never a document.
+        ["Sprk.Bff.Api.Services.Ai.DurableWorkflows.Runner.DurableRunRowStore`1::TryClaimAsync"] = "Writes sprk_processingjob only (RunEntity): the run state and its error columns.",
+        ["Sprk.Bff.Api.Services.Ai.DurableWorkflows.Runner.DurableRunRowStore`1::WriteFencedAsync"] =
+            "Writes sprk_processingjob only (RunEntity): the run state plus the run columns its caller passes (status, stage, dates, codes); the table is the store's constant.",
+        ["Sprk.Bff.Api.Services.Ai.DurableWorkflows.Runner.DurableRunRowStore`1::ReleaseClaimAsync"] = "Writes sprk_processingjob only (RunEntity): the run state.",
+        ["Sprk.Bff.Api.Services.Ai.DurableWorkflows.Runner.DurableRunRowStore`1::RecordExternalStepResultAsync"] = "Writes sprk_processingjob only (RunEntity): the run state.",
+        ["Sprk.Bff.Api.Services.Ai.DurableWorkflows.Runner.DurableRunRowStore`1::RecordRedriveAsync"] =
+            "Writes sprk_processingjob only (RunEntity), two literal keys: the re-drive count and the last re-drive time, under the row version read.",
+        ["Sprk.Bff.Api.Services.Ai.DurableWorkflows.Runner.DurableRunRowStore`1::StopAwaitedStepAsync"] =
+            "Writes sprk_processingjob only (RunEntity): the run state, current stage and error columns (the hold that fences the stop).",
+        ["Sprk.Bff.Api.Services.Ai.DurableWorkflows.Runner.DurableRunRowStore`1::FailHeldRunAsync"] =
+            "Writes sprk_processingjob only (RunEntity): the terminal status, completion date and run state of a stopped run.",
+        ["Sprk.Bff.Api.Services.Ai.DurableWorkflows.Runner.DurableRunRowStore`1::MarkContinuationAsync"] = "Writes sprk_processingjob only (RunEntity): the run state's markers.",
         ["Sprk.Bff.Api.Services.Intake.IntakeRunStore::WriteRequestStageAsync"] =
             "Writes sprk_servicerequest only (RequestEntity): sprk_intakestage and the sprk_currentrun lookup (to a run), built here.",
         // spaarke-intake-pipeline-r1 task 020: the status email's failure entry, in the run's state column on the run only.
@@ -1375,6 +1423,17 @@ public class ExternalDocumentNarrowingGuardTests
         ["Sprk.Bff.Api.Services.Intake.IntakeRunStore::ClaimRequestAsync"] =
             "Writes sprk_servicerequest only (RequestEntity): the one claimer column (RequestClaimedBy, a contact reference built here), " +
             "conditioned on the row version; never an owner, a link column or an Access Permission.",
+        // spaarke-intake-pipeline-r1 task 021c-5: the Front Door submit opens the request and makes its run current, each conditional on
+        // the row version read.
+        ["Sprk.Bff.Api.Services.Intake.IntakeRunStore::OpenRequestAsync"] =
+            "Writes sprk_servicerequest only (RequestEntity): sprk_intakestage, sprk_intakechannel and sprk_sendemailupdates (literal keys, " +
+            "values built here), only while the request has no intake stage.",
+        ["Sprk.Bff.Api.Services.Intake.IntakeRunStore::MakeCurrentRunAsync"] =
+            "Writes sprk_servicerequest only (RequestEntity): the sprk_currentrun lookup (to a run), built here.",
+        // Owner decision 2026-12-10: the request type an untyped request's run inferred, only while the request's type is empty.
+        ["Sprk.Bff.Api.Services.Intake.IntakeRunStore::WriteInferredRequestTypeAsync"] =
+            "Writes sprk_servicerequest only (RequestEntity): the one sprk_requesttype option (a literal key, value from the run's token map), " +
+            "only while the request has no type, conditioned on the row version.",
         // ebilling-r1 task 095d-2b-2: the re-run's after-commit Signal steps record their state on the submission.
         ["Sprk.Bff.Api.Services.Finance.Submission.InvoiceSubmissionRerun::WriteSignalStateAsync"] =
             "Writes sprk_invoicesubmission only (FinanceBaseValues.SubmissionEntity): sprk_findingsjson and sprk_adminattention, a payload it builds itself.",
@@ -1410,6 +1469,11 @@ public class ExternalDocumentNarrowingGuardTests
         // ebilling-r1 task 151c-1a: Email to AP / Mark Sent to AP set the batch's Sent to AP Date once, conditional on the row version read.
         ["Sprk.Bff.Api.Services.Finance.ApExportDeliveryService::SetSentToApDateIfEmptyAsync"] =
             "Writes only sprk_senttoapdate on sprk_billingexport (a literal key, never a document), only when the date was empty, under the version just read.",
+        // spaarke-rules-engine-r1 task 305: the engine route on sprk_event. It cannot ask the refusal: the stamps it writes are the table's
+        // WriterOnlyColumns, which RefuseAppOnlyWrite refuses to every other writer, and this is their writer.
+        ["Sprk.Bff.Api.Services.Rules.Execution.EngineEventWriter::UpdateAsync"] =
+            "Writes only sprk_event's engine stamps and sprk_finalduedate (EngineEventColumns constants) on an engine-stamped Task, under the " +
+            "version just read (UpdateIfRowVersionMatchesAsync); never a document.",
         // ebilling-r1 task 090 (found at the merge of master's #2253 guard): the Stored File store's verified flip. It cannot ask the
         // refusal: sprk_storedfile is itself refused whole (AccessTables, uac-r2 F4), and this is its typed writer.
         ["Sprk.Bff.Api.Services.Finance.Files.StoredFileService::FlipToServableAsync"] =
@@ -1477,6 +1541,19 @@ public class ExternalDocumentNarrowingGuardTests
             "the BFF's own typed link writer: sets a NULL sprk_relatedcommunication to the exactly-one communication whose " +
             "internet message id ordinal-equals the document's recorded key; never clears or re-points; conditional on row " +
             "version (uac-r2 task 190)",
+        // spaarkeai-word-add-in-r1 task 154 part 2 (uac-r2 gate F1 rule F, F-4): the retry marker is set and cleared conditionally.
+        // Task 158 round 4a: the one marker write moved from WriteMarkerAsync into this static, which the create helper's "unfiled at
+        // create" entry write and the retry's consumption share.
+        ["Sprk.Bff.Api.Services.Communication.EmailDocumentFilingMirror::WriteMarkerAtVersionAsync"] =
+            "Writes sprk_communication only, one literal key (PendingMarkerColumn, sprk_documentfilingpending): the marker's JSON " +
+            "or DBNull, conditional on the communication's row version; never a document column. The documents themselves are " +
+            "written through DocumentRefileCore after RefuseAppOnlyWrite (WriteDocumentAsync), or created by their own create path.",
+        // spaarkeai-word-add-in-r1 task 158 part 2C (uac-r2 condition k): the parent-only child stamp, a copy of the sweep job's LinkAsync.
+        ["Sprk.Bff.Api.Services.Communication.EmailDocumentFilingMirror::StampOneAsync"] =
+            "the BFF's own typed link writer (a copy of EmailArchiveCommunicationLinkSweepJob.LinkAsync): sets an EMPTY " +
+            "sprk_relatedcommunication of a document saved under an archive of the communication to that communication, one literal " +
+            "key; the scope is the mirror's listing filtered by the one classifier to ArchiveChild with the column empty; never " +
+            "clears or re-points; conditional on row version",
         // #2237: IDocumentDataverseService.UpdateDocumentFieldsAsync is scanned. The AI document-profile writers write
         // DocumentProfileOutputMapper.BuildFields's output, which asks the refusal per key and drops every refused one
         // (DocumentProfileWriters below holds each to that: it must reach BuildFields).
@@ -1491,9 +1568,6 @@ public class ExternalDocumentNarrowingGuardTests
         ["Sprk.Bff.Api.Services.Ai.AnalysisResultPersistence::StoreDocumentProfileOutputsAsync"] =
             "Writes DocumentProfileFieldMapper.CreateFieldMapping: only the fixed GetFieldName targets (sprk_filetldr, " +
             "sprk_filesummary, sprk_filekeywords, sprk_documenttype, sprk_entities, sprk_searchprofile); unknown outputs map to none.",
-        ["Sprk.Bff.Api.Services.Jobs.Handlers.AttachmentClassificationJobHandler::WriteClassificationToDataverseAsync"] =
-            "Writes literal keys only: sprk_classification, sprk_classificationconfidence, sprk_invoicehintsjson, " +
-            "sprk_mattersuggestionjson, sprk_mattersuggestedref, sprk_invoicereviewstatus.",
     };
 
     /// <summary>
@@ -2158,6 +2232,13 @@ internal sealed class DocumentGrantControlDirectThroughTheInterface(Spaarke.Core
         });
 }
 
+/// <summary>MUST FIRE (#3730): the batch document grant on the root grants alone.</summary>
+internal sealed class DocumentGrantControlDirectBatch(Spaarke.Core.Auth.AuthorizationService authorization)
+{
+    internal Task<IReadOnlyList<Spaarke.Core.Auth.AuthorizationResult>> GrantAsync(Guid id) =>
+        authorization.AuthorizeManyAsync("u", new[] { id.ToString() }, "read", null, null);
+}
+
 /// <summary>MUST NOT FIRE (r4b F1-2): grants through THE helper.</summary>
 internal sealed class DocumentGrantControlThroughTheHelper(Spaarke.Core.Auth.AuthorizationService authorization)
 {
@@ -2191,6 +2272,14 @@ internal sealed class DocumentDecisionControlSnapshotSkipsTheNarrowing(Spaarke.C
 {
     internal async Task<bool> ReadAsync(Guid id) =>
         (await authorization.GetCallerAccessAsync("u", id.ToString(), "t")).AccessRights.HasFlag(Spaarke.Dataverse.AccessRights.Read);
+}
+
+/// <summary>MUST FIRE (#3730): a Read answer from the batch rights snapshot alone.</summary>
+internal sealed class DocumentDecisionControlBatchSnapshotSkipsTheNarrowing(Spaarke.Core.Auth.AuthorizationService authorization)
+{
+    internal async Task<bool> ReadAsync(Guid id) =>
+        (await authorization.GetCallerAccessManyAsync("u", new[] { id.ToString() }, "t"))[0].AccessRights
+            .HasFlag(Spaarke.Dataverse.AccessRights.Read);
 }
 
 /// <summary>MUST NOT FIRE (r4c F1): the snapshot, then THE narrowing (the control lists it as a stale entry).</summary>

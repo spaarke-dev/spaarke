@@ -60,6 +60,11 @@ export interface UseLazyLoadResult<T = Record<string, unknown>> {
   /** Last error from a fetch attempt, or `null`. */
   error: Error | null;
   /**
+   * `true` once a loaded page said `truncated: true` (the external module seam's "records you may read can be missing",
+   * {@link FetchMultipleResult.truncated}); cleared by a reset. A client that never sets the flag leaves this `false`.
+   */
+  truncated: boolean;
+  /**
    * Trigger the next page. Idempotent if already loading or no more pages.
    * Safe to call from an IntersectionObserver callback.
    */
@@ -138,6 +143,7 @@ export function useLazyLoad<T = Record<string, unknown>>({
   const [isLoading, setIsLoading] = React.useState<boolean>(false);
   const [hasMore, setHasMore] = React.useState<boolean>(false);
   const [error, setError] = React.useState<Error | null>(null);
+  const [truncated, setTruncated] = React.useState<boolean>(false);
 
   const pageRef = React.useRef<number>(1);
   const cookieRef = React.useRef<string | undefined>(undefined);
@@ -174,6 +180,8 @@ export function useLazyLoad<T = Record<string, unknown>>({
           pageRef.current = targetPage;
           cookieRef.current = result.pagingCookie;
           setRecords(prev => (mode === 'reset' ? result.entities : prev.concat(result.entities)));
+          // D-57 review F1: a page scoped through an incomplete set makes the whole loaded list incomplete.
+          setTruncated(prev => (mode === 'reset' ? false : prev) || result.truncated === true);
           // Robust `hasMore`: prefer the server's `moreRecords` flag, but fall back to
           // page-fullness when it is absent. `Xrm.WebApi.retrieveMultipleRecords` (the MDA
           // client) RESPECTS the injected `page`/`count` on a FetchXML query but STRIPS the
@@ -207,6 +215,7 @@ export function useLazyLoad<T = Record<string, unknown>>({
     cookieRef.current = undefined;
     setRecords([]);
     setHasMore(false);
+    setTruncated(false);
     loadPage('reset');
     // loadPage is stable across the dep set (it changes IFF its deps change), so re-running here
     // is equivalent to re-running on the underlying dep change.
@@ -222,8 +231,9 @@ export function useLazyLoad<T = Record<string, unknown>>({
     cookieRef.current = undefined;
     setRecords([]);
     setHasMore(false);
+    setTruncated(false);
     loadPage('reset');
   }, [loadPage]);
 
-  return { records, isLoading, hasMore, error, fetchNextPage, reset };
+  return { records, isLoading, hasMore, error, truncated, fetchNextPage, reset };
 }

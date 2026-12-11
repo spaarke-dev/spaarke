@@ -219,6 +219,115 @@ public sealed class ExternalIntakeRunStatusEndpointsContractTests
             p.Kind == ExternalDataService.DocumentParentKind.ServiceRequest && p.Id == IntakeRunTestBed.RequestId);
     }
 
+    // Issue #3519: the requester's document list was cut short at its row cap and one released output is past it. The visible id is kept,
+    // the dropped one is not named, and the run says so instead of silently showing fewer outputs.
+    [Fact]
+    public async Task GetRuns_OnceApproved_WhenTheDocumentListIsTruncated_AndAnOutputIsPastTheCap_SaysOutputsMayBeIncomplete()
+    {
+        var bed = await ApprovedWithTwoOutputsAsync();
+        _data.Documents = [Document(IntakeRunTestBed.OutputDocumentId)]; // the other output is past the cap
+        _data.Truncated = true;
+
+        var (status, body, text) = await GetAsync(bed, WorkforceContact(Requester));
+
+        status.Should().Be(HttpStatusCode.OK);
+        OutputIds(body!).Should().Equal(IntakeRunTestBed.OutputDocumentId);
+        text.Should().NotContain(PastTheCapDocumentId.ToString());
+        var run = body!["runs"]!.AsArray().Single()!.AsObject();
+        run["outputsMayBeIncomplete"]!.GetValue<bool>().Should().BeTrue();
+        run.Select(p => p.Key).Should().BeEquivalentTo(
+            "runId", "status", "currentStage", "stages", "createdOn", "completedOn", "outputDocumentIds", "outputsMayBeIncomplete");
+
+        // One log line, ids and counts only (ADR-015).
+        var logged = bed.Run.Logs.AllText();
+        logged.Should().Contain("outputsMayBeIncomplete").And.Contain(IntakeRunTestBed.RequestId.ToString());
+        logged.Should().NotContain(PastTheCapDocumentId.ToString()).And.NotContain(IntakeRunTestBed.SecretDocumentText);
+    }
+
+    // Must-not-fire: a complete list (not truncated) drops an unlisted id as before, with no new field on the wire.
+    [Fact]
+    public async Task GetRuns_OnceApproved_WhenTheDocumentListIsComplete_AnUnlistedOutputIsDropped_WithNoIncompleteField()
+    {
+        var bed = await ApprovedWithTwoOutputsAsync();
+        _data.Documents = [Document(IntakeRunTestBed.OutputDocumentId)];
+
+        var (status, body, text) = await GetAsync(bed, WorkforceContact(Requester));
+
+        status.Should().Be(HttpStatusCode.OK);
+        OutputIds(body!).Should().Equal(IntakeRunTestBed.OutputDocumentId);
+        text.Should().NotContain("outputsMayBeIncomplete");
+        bed.Run.Logs.AllText().Should().NotContain("outputsMayBeIncomplete");
+    }
+
+    // Issue #3519 review: the flag must not depend on which ids are missing. An output can be absent because the requester may not see it
+    // (internal-only, Restricted, hidden invoice), so a per-run flag would tell them which run holds such an output. Run A has an output the
+    // list does not show; run B has every output visible. On a truncated list both are flagged identically.
+    // Run A holds an output the requester cannot see; run B holds only visible outputs. Both carry the flag, so it says nothing about
+    // the withheld output.
+    [Fact]
+    public async Task GetRuns_WhenTheDocumentListIsTruncated_ARunWithAWithheldOutputAndARunWithoutOneAreFlaggedIdentically()
+    {
+        var bed = await ApprovedWithTwoOutputsAsync();
+        var runB = await bed.Run.CreateApprovedRunWithOutputsOfAsync(bed.RunId, "issue-3519-second-run");
+        bed.Run.RemoveOutputDocument(runB, PastTheCapDocumentId); // run B released only the visible output
+        _data.Documents = [Document(IntakeRunTestBed.OutputDocumentId)];
+        _data.Truncated = true;
+
+        var (status, body, text) = await GetAsync(bed, WorkforceContact(Requester));
+
+        status.Should().Be(HttpStatusCode.OK);
+        var runs = body!["runs"]!.AsArray().ToDictionary(r => r!["runId"]!.GetValue<Guid>(), r => r!.AsObject());
+        runs[bed.RunId]["outputsMayBeIncomplete"]!.GetValue<bool>().Should().BeTrue();
+        runs[runB]["outputsMayBeIncomplete"]!.GetValue<bool>().Should().BeTrue("a run that lost nothing is flagged like the one that did");
+        runs[bed.RunId].Select(p => p.Key).Should().BeEquivalentTo(runs[runB].Select(p => p.Key));
+        // The withheld id is still never named.
+        text.Should().NotContain(PastTheCapDocumentId.ToString());
+        runs[bed.RunId]["outputDocumentIds"]!.AsArray().Should().HaveCount(1);
+        runs[runB]["outputDocumentIds"]!.AsArray().Should().HaveCount(1);
+    }
+
+    // A truncated list that still shows every released output flags the runs too: the flag does not depend on which ids are missing.
+    [Fact]
+    public async Task GetRuns_OnceApproved_WhenTheDocumentListIsTruncated_ButEveryOutputIsListed_StillFlagsTheRun()
+    {
+        var bed = await ApprovedWithTwoOutputsAsync();
+        _data.Documents = [Document(IntakeRunTestBed.OutputDocumentId), Document(PastTheCapDocumentId)];
+        _data.Truncated = true;
+
+        var (status, body, _) = await GetAsync(bed, WorkforceContact(Requester));
+
+        status.Should().Be(HttpStatusCode.OK);
+        OutputIds(body!).Should().BeEquivalentTo([IntakeRunTestBed.OutputDocumentId, PastTheCapDocumentId]);
+        body!["runs"]!.AsArray().Single()!["outputsMayBeIncomplete"]!.GetValue<bool>().Should().BeTrue();
+    }
+
+    // Must-not-fire: a complete list flags no run, even when one of two runs holds an output the requester cannot see.
+    [Fact]
+    public async Task GetRuns_WhenTheDocumentListIsComplete_NoRunIsFlagged_EvenWithAWithheldOutput()
+    {
+        var bed = await ApprovedWithTwoOutputsAsync();
+        await bed.Run.CreateApprovedRunWithOutputsOfAsync(bed.RunId, "issue-3519-second-run");
+        _data.Documents = [Document(IntakeRunTestBed.OutputDocumentId)];
+
+        var (status, body, text) = await GetAsync(bed, WorkforceContact(Requester));
+
+        status.Should().Be(HttpStatusCode.OK);
+        body!["runs"]!.AsArray().Should().HaveCount(2);
+        text.Should().NotContain("outputsMayBeIncomplete");
+        bed.Run.Logs.AllText().Should().NotContain("outputsMayBeIncomplete");
+    }
+
+    private static readonly Guid PastTheCapDocumentId = Guid.Parse("02400000-0000-4000-8000-0000000000d9");
+
+    /// <summary>An approved run that released two outputs: the harness's one and <see cref="PastTheCapDocumentId"/>.</summary>
+    private static async Task<IntakeApprovalTestBed> ApprovedWithTwoOutputsAsync()
+    {
+        var bed = await new IntakeApprovalTestBed().AwaitingApprovalAsync();
+        bed.Run.AddOutputDocument(bed.RunId, "issue-3519-second-output", PastTheCapDocumentId);
+        bed.Run.Approve(bed.RunId);
+        return bed;
+    }
+
     // Review 2 F4: the document list's own workforce ceiling (Read on the request and on sprk_document) applies to the output ids too.
     [Fact]
     public async Task GetRuns_OnceApproved_AWorkforceRoleWithoutDocumentRead_SeesNoOutputIds()
@@ -430,9 +539,53 @@ internal sealed class RunStatusDocumentData : ExternalDataService
     /// <summary>The rows the list query returns for the request.</summary>
     public IReadOnlyList<ExternalDocumentDto> Documents { get; set; } = [];
 
+    /// <summary>Issue #3519: the list query stopped at its row cap (<see cref="ExternalCollectionResponse{T}.Truncated"/>).</summary>
+    public bool Truncated { get; set; }
+
     public int DocumentListCalls => Volatile.Read(ref _documentListCalls);
 
     public ConcurrentQueue<(DocumentParentKind Kind, Guid Id)> ListedParents { get; } = new();
+
+    /// <summary>Documents whose own Access Permission is Restricted: the single-document check's narrowing hides them.</summary>
+    public HashSet<Guid> RestrictedDocuments { get; } = new();
+
+    /// <summary>Document id → the invoice it links to. No invoice-hiding seam is registered, so such a document's decision cannot be made.</summary>
+    public Dictionary<Guid, Guid> InvoiceLinkedDocuments { get; } = new();
+
+    /// <summary>Every document read by the single-document check, so a test can assert a refused document was asked about once.</summary>
+    public ConcurrentQueue<Guid> DocumentScopeReads { get; } = new();
+
+    /// <summary>
+    /// The scope read the download route's check starts from, in memory: every document is filed on the request through the service-request
+    /// lookup, with no root link, no parent and no invoice link (an explicit null each), unless the test restricted it or linked an invoice.
+    /// </summary>
+    public override Task<DocumentScopeRead> GetDocumentParentAndNameAsync(
+        DocumentParentKind parentKind, Guid documentId, CancellationToken ct = default)
+    {
+        DocumentScopeReads.Enqueue(documentId);
+        var row = ExternalRecordDocumentRoutesTests.InMemoryExternalDataService.NoLinks.Row!.ToDictionary(kv => kv.Key, kv => kv.Value);
+        if (RestrictedDocuments.Contains(documentId))
+        {
+            row[ExternalDocumentNarrowing.AccessPermissionField] = System.Text.Json.JsonSerializer.SerializeToElement(InheritedAccessPermission.Restricted);
+        }
+
+        if (InvoiceLinkedDocuments.TryGetValue(documentId, out var invoice))
+        {
+            row[InvoiceLinks.LinkColumnsOf("sprk_document").Select(c => $"_{c}_value").First()] =
+                System.Text.Json.JsonSerializer.SerializeToElement(invoice.ToString("D"));
+        }
+
+        return Task.FromResult(new DocumentScopeRead(
+            parentKind == DocumentParentKind.ServiceRequest ? IntakeRunTestBed.RequestId : null,
+            "SYNTHETIC draft.docx",
+            ExternalRecordDocumentRoutesTests.InMemoryExternalDataService.NoLinks with { Row = row }));
+    }
+
+    /// <summary>Every asked live parent resolves, to no root (an invoice with no matter or project).</summary>
+    public override Task<LiveParentRootsRead> GetLiveParentRootsAsync(
+        IReadOnlyCollection<(string Table, Guid Id)> parents, CancellationToken ct = default) =>
+        Task.FromResult(new LiveParentRootsRead(
+            parents.ToDictionary(p => p, _ => (IReadOnlyList<(ExternalGrantRootType Root, Guid Id)>)Array.Empty<(ExternalGrantRootType, Guid)>())));
 
     public override Task<Guid?> GetServiceRequestRequesterAsync(Guid serviceRequestId, CancellationToken ct = default) =>
         RequesterReadFault is { } fault
@@ -447,7 +600,7 @@ internal sealed class RunStatusDocumentData : ExternalDataService
     {
         Interlocked.Increment(ref _documentListCalls);
         ListedParents.Enqueue((parentKind, parentId));
-        return Task.FromResult(new ExternalCollectionResponse<ExternalDocumentDto> { Value = Documents });
+        return Task.FromResult(new ExternalCollectionResponse<ExternalDocumentDto> { Value = Documents, Truncated = Truncated });
     }
 
     private sealed class NoCredential : TokenCredential

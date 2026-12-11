@@ -1,0 +1,41 @@
+# Decisions — bff-test-host-sharing-r1
+
+Full rationale for decisions that `CLAUDE.md` §3 states in one line. Newest first. Superseded entries stay, marked
+"superseded YYYY-MM-DD".
+
+## 2026-12-09 — Task decomposition choices (project-pipeline Step 3)
+
+- **Large namespaces split by factory family, one PR each.** NFR-05 asks for one PR per namespace group; OfficeVersionSave
+  (147 factory sites in its folder) and Api.Office (~300 hosts) are too large for one reviewable PR or a 2–4 h task, so each
+  is split into sub-groups by factory family. Each sub-group PR carries its own leak check and ≥ 3 seeded regressions.
+- **Ratchet baseline edited in each conversion PR; host budget edited only by serial close-out tasks.** The repo's ratchet
+  convention fails a stale baseline entry, so a conversion PR must remove its own entries; entries are separated by blank
+  lines so parallel PRs remove disjoint, non-adjacent lines and merge cleanly. The host budget is checked only nightly,
+  so conversions record proposals in `notes/host-budget/{task-id}.md` and the phase close-out applies them in one edit.
+- **Phases run in order.** Each phase's conversions depend on the previous close-out so measurements inform caps and the
+  next phase; FR-14 (060) is independent and gated by date and evidence.
+- **Namespaces the spec does not list** (`Api.Mcp.*`, `Api.Ai`, `Api.CatalogHealthMemo`, `Api.ContentUnderstandingHost`,
+  `Api.Communication` baseline) go to Phase 3 task 036; `EndToEnd`, root-namespace `OfficeInvoiceLegsRouteRetirementTests`
+  and `Seam` ratchet entries go to Phase 4 task 042; `Infrastructure.DI.*` and `TestInfrastructure.*` go to Phase 5 task 051.
+- **Shared-host control tests live beside the building blocks** in `TestInfrastructure/SharedHost/`, following the
+  `TestHostReleaseTests` / `TestOutboundNetworkGuardTests` precedent for test-infrastructure tests in the grandfathered
+  project folder. If code-review rules that they must live under a KEEP path, task 001 escalates rather than moving them silently.
+
+## 2026-12-09 — Design approved
+
+Owner: "Approve, start R1". Answers to design §11.1–§11.4 recorded in spec.md "Owner Clarifications".
+
+## 2026-12-10 — Pilot (task 010, PR #4041) approved — owner review gate passed
+
+Owner, in this session: "Approve pilot". The pattern in #4041 (factory shared mode + `SharedHostTest<T>` classes, slots per
+swapped seam, derived fixtures for extra seams) is the template for 011–014 and later phases; 011–014 are unblocked.
+Also on #4041: `OfficeVersionSaveCaptureHost` moved to its own file at word-add-in-r1's request (task 155 derives from it).
+#4041 CI: green apart from the known Dependencies audit (#4006); Tier 2 test shards carry no failure annotations.
+
+## 2026-12-10 — Optional override slots allowed (companion rule to FR-03)
+
+Owner, in this session: "Allow" (asked on #4094/#4095). A shared fixture may offer optional override slots: when a test does
+not set one, the host's registered default is used instead of throwing. Conditions: only for services the old per-test host left
+at their default; every test that sets one asserts the swap took effect; the default comes from the registered descriptor.
+`Slot<T>` itself still throws when unset (FR-03, CAPABILITY-INDEX row 68). Reference: `OfficeVersionSaveOptionalSwapsHost`
+(#4094), used by tasks 011 and 012. Recorded in conversion-procedure §2.

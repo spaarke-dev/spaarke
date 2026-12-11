@@ -357,7 +357,7 @@ public class BudgetInquiryEmailFilingTests
                 .ReturnsAsync(Guid.NewGuid());
 
             var dispatcher = new CommunicationChannelDispatcher(
-                new ICommunicationChannelSender[] { new AcceptingSender() }, Array.Empty<ICommunicationArchiver>());
+                new ICommunicationChannelSender[] { new AcceptingSender(Sent) }, Array.Empty<ICommunicationArchiver>());
 
             IThreadResolver? threadResolver = realThreads
                 ? new ThreadResolver(
@@ -374,6 +374,9 @@ public class BudgetInquiryEmailFilingTests
         }
 
         public CommunicationService Service { get; }
+
+        /// <summary>DI-195 (#3617): every request the channel was handed, in order (what the core finally sent, with its Reply-To).</summary>
+        public List<ChannelSendRequest> Sent { get; } = [];
 
         public RecordOwnershipResolverDouble Ownership { get; }
 
@@ -424,12 +427,15 @@ public class BudgetInquiryEmailFilingTests
         }
     }
 
-    private sealed class AcceptingSender : ICommunicationChannelSender
+    private sealed class AcceptingSender(List<ChannelSendRequest> sent) : ICommunicationChannelSender
     {
         public CommunicationType SupportedType => CommunicationType.Email;
 
-        public Task<ChannelSendResult> SendAsync(ChannelSendRequest request, CancellationToken cancellationToken = default) =>
-            Task.FromResult(new ChannelSendResult { FromAddress = request.FromAddress, ProviderMessageId = "<inquiry@contoso.com>" });
+        public Task<ChannelSendResult> SendAsync(ChannelSendRequest request, CancellationToken cancellationToken = default)
+        {
+            sent.Add(request);
+            return Task.FromResult(new ChannelSendResult { FromAddress = request.FromAddress, ProviderMessageId = "<inquiry@contoso.com>" });
+        }
     }
 
     // =====================================================================================
@@ -594,7 +600,8 @@ public class BudgetInquiryEmailFilingTests
     }
 
     // -------------------------------------------------------------------------------------
-    // Review round 3, item R3-1: the reply whose primary is the SERVICE REQUEST is FILED, not held, and owned from its matter
+    // Review round 3, item R3-1 (amended 2026-12-07): the reply whose primary is the SERVICE REQUEST is FILED, not held, and
+    // owned by its primary's unit
     // -------------------------------------------------------------------------------------
 
     /// <summary>
@@ -604,11 +611,20 @@ public class BudgetInquiryEmailFilingTests
     /// written), the REAL <see cref="RecordOwnershipResolver"/> and a REAL <see cref="CoreAncestorResolver"/> (the access value).
     /// Only Dataverse is doubled. The ordinary matter sits in a business unit OTHER than the service request's, so the matter's
     /// default team is distinguishable from the request's.
+    /// <para><b>R3-1 amended 2026-12-07 (word-add-in-r1 task 158 part 3f; ontology-r1 is amending D-216).</b> An email
+    /// communication is owned by its PRIMARY record's unit: the regarding pair decides the owner. The ordinary-matter reply
+    /// was owned by the matter's default team; it is now owned by the service request's default team, because the service
+    /// request is the pair. Only the owner changes: the access value still comes from <see cref="CoreAncestorResolver"/> over
+    /// both parents (Limited for the ordinary matter, Restricted for the secure one), the reply is still an inquiry reply and
+    /// so stays internal-only (step 4.6b, pinned by the Item7 tests below), and it keeps its <c>sprk_regardingmatter</c>
+    /// lookup. A secure parent still wins, so the secure-matter case is unchanged. The global regarding priority (matter
+    /// before service request for every other email) is pinned by
+    /// <see cref="Reply_FiledToANonInquiryServiceRequestAndAMatter_KeepsTheMatterAsItsPrimary"/>.</para>
     /// </summary>
     [Theory]
     [InlineData(true)]  // must-fire: a SECURE matter - the Secure team owns, with the secure matter's Restricted value
-    [InlineData(false)] // control: an ordinary matter - the matter's default team owns, with the matter's own Limited value
-    public async Task Reply_WithTheServiceRequestAsPrimary_IsFiledNotHeld_AndOwnedByItsMattersTeam_R3_1(bool secureMatter)
+    [InlineData(false)] // amended R3-1: an ordinary matter - the PRIMARY's (service request's) default team owns; access stays the matter's Limited
+    public async Task Reply_WithTheServiceRequestAsPrimary_IsFiledNotHeld_AndOwnedByItsPrimarysUnit_R3_1(bool secureMatter)
     {
         var matter = secureMatter ? OtherMatterId : MatterId;
         var ownership = Directory.Standard()
@@ -630,7 +646,9 @@ public class BudgetInquiryEmailFilingTests
         result.FilingFields.Should().NotBeNull("an owned reply is created WITH its filing");
         result.FilingFields!["sprk_regardingrecordid"].Should().Be(ServiceRequestId.ToString("D"), "the shape under test: the request is the primary");
         ((EntityReference)result.FilingFields["sprk_regardingservicerequest"]).Id.Should().Be(ServiceRequestId);
-        ((EntityReference)result.FilingFields["sprk_regardingmatter"]).Id.Should().Be(matter);
+        ((EntityReference)result.FilingFields["sprk_regardingmatter"]).Id.Should().Be(matter, "the reply keeps its matter lookup");
+        result.FilingFields.Should().NotContainKey(CommunicationInternalOnlyFloor.InternalOnlyField,
+            "the filing never lowers internal-only; the inquiry-reply flag above keeps the row internal-only at step 4.6b");
 
         if (secureMatter)
         {
@@ -639,8 +657,9 @@ public class BudgetInquiryEmailFilingTests
         }
         else
         {
-            result.Owner.OwningTeamId.Should().Be(Directory.CustomerChildTeam,
-                "the matter's default team, not the service request's (" + Directory.ChildTeam + ")");
+            result.Owner.OwningTeamId.Should().Be(Directory.ChildTeam,
+                "R3-1 amended 2026-12-07: the pair (the service request) decides the owner, not the matter's team ("
+                + Directory.CustomerChildTeam + ")");
             result.Owner.IsSecureOwner.Should().BeFalse();
         }
 

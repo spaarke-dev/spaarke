@@ -35,6 +35,18 @@ public sealed record AgreementClassifyRequest
 public sealed record AgreementCandidate(string SubDomainKey, double Confidence);
 
 /// <summary>
+/// One active row of the live <c>sprk_agreementtype</c> registry, as <see cref="IAgreementAi.GetAgreementTypesAsync"/> returns it
+/// (spaarke-intake-pipeline-r1 task 021c-4): the key the classifier emits, its display label, its per-type confirm threshold and the
+/// prompt data the classifier is given for it. Reference data only; no document content.
+/// </summary>
+/// <param name="Key"><c>sprk_key</c>: the sub-domain key a classification names (for example <c>nda</c>).</param>
+/// <param name="Label"><c>sprk_name</c>: the display label, or null on a bare row.</param>
+/// <param name="ConfidenceThreshold"><c>sprk_confidencethreshold</c>: the per-type override of the caller's global threshold, or null.</param>
+/// <param name="ClassificationCue"><c>sprk_classificationcue</c>: the recognition guidance the classifier prompt carries for the type, or null.</param>
+/// <param name="IsFallback"><c>sprk_isfallback</c>: the one fallback type.</param>
+public sealed record AgreementTypeInfo(string Key, string? Label, double? ConfidenceThreshold, string? ClassificationCue, bool IsFallback);
+
+/// <summary>
 /// The classifier's verdict: whether the document is an agreement at all, which registered sub-domain(s) it is,
 /// and whether it is a composite of several. A non-agreement has no candidates.
 /// </summary>
@@ -119,7 +131,7 @@ public sealed record AgreementEditPlan
     /// <summary>The standard the plan was written against, for example "Spaarke NDA – Mutual" (NFR-09).</summary>
     public required string StandardName { get; init; }
 
-    /// <summary>The pinned version of that standard, for example "1.2" (NFR-09).</summary>
+    /// <summary>The pinned version of that standard, for example "1.3" (NFR-09).</summary>
     public required string StandardVersion { get; init; }
 
     /// <summary>The distinct topic ids the plan edits, in order of first appearance.</summary>

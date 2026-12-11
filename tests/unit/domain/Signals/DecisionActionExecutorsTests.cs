@@ -1584,6 +1584,45 @@ public class DecisionActionExecutorsTests
         archived.Warning.Should().BeNull();
     }
 
+    [Fact]
+    public void InquiryAdapter_RepliesNotTracked_IsDone_WithTheFixedCommitWarning_DI195()
+    {
+        var sr = Guid.NewGuid();
+        var comm = Guid.NewGuid();
+
+        var untracked = BudgetInquiryActionExecutor.ToOutcome(
+            new BudgetInquiryResult(BudgetInquiryOutcome.Sent, sr, comm, RepliesNotTracked: true));
+        var both = BudgetInquiryActionExecutor.ToOutcome(
+            new BudgetInquiryResult(BudgetInquiryOutcome.Sent, sr, comm, ArchivalWarning: "archival failed", RepliesNotTracked: true));
+        var neither = BudgetInquiryActionExecutor.ToOutcome(new BudgetInquiryResult(BudgetInquiryOutcome.Sent, sr, comm));
+
+        untracked.Status.Should().Be(DecisionActionStatus.Done, "the email is out; the decision stands");
+        untracked.Warning.Should().Be("inquiry_replies_not_tracked");
+        both.Warning.Should().Be("inquiry_email_not_archived", "the archival warning keeps its slot when both apply");
+        both.AlsoWarnings.Should().Equal(new[] { "inquiry_replies_not_tracked" }, "the replies warning is not hidden by it");
+        untracked.AlsoWarnings.Should().BeNull();
+        neither.Warning.Should().BeNull();
+        neither.AlsoWarnings.Should().BeNull();
+    }
+
+    [Fact]
+    public void InquiryAdapter_ReplyRoutingNotChecked_IsDone_WithTheFixedCommitWarning_DI195()
+    {
+        var sr = Guid.NewGuid();
+        var comm = Guid.NewGuid();
+
+        var notChecked = BudgetInquiryActionExecutor.ToOutcome(
+            new BudgetInquiryResult(BudgetInquiryOutcome.Sent, sr, comm, ReplyRoutingNotChecked: true));
+        var withArchival = BudgetInquiryActionExecutor.ToOutcome(
+            new BudgetInquiryResult(BudgetInquiryOutcome.Sent, sr, comm, ArchivalWarning: "archival failed", ReplyRoutingNotChecked: true));
+
+        notChecked.Status.Should().Be(DecisionActionStatus.Done);
+        notChecked.Warning.Should().Be("inquiry_reply_routing_not_checked");
+        notChecked.AlsoWarnings.Should().BeNull();
+        withArchival.Warning.Should().Be("inquiry_email_not_archived");
+        withArchival.AlsoWarnings.Should().Equal("inquiry_reply_routing_not_checked");
+    }
+
     /// <summary>Captures what is logged, to show where the inquiry's raw error text goes.</summary>
     private sealed class CapturingLogger : ILogger
     {

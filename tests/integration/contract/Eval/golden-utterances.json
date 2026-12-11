@@ -2612,6 +2612,106 @@
         "dispatchAssertPhase": "P3",
         "activatedBy": "spaarke-intake-pipeline-r1 task 015b (FR-09f)"
       }
+    },
+    {
+      "caseId": "GU-153",
+      "family": "list-tasks",
+      "ucId": "UC-H-1",
+      "channel": "text",
+      "utterance": "what are my open tasks?",
+      "notes": "FR-P2-08 full-catalog coverage for the ConsumerTypes.ListTasks constant (added by fix/ai-catalog-boot-drift; the Binding row was already live, spaarkeai-assistant-enhancements-r1 task 050). A surface_launch Binding: dispatch opens the My Tasks workspace grid tab client-side. Dedicated routing and view-vs-create coverage lives in AssistantEnhancementsR1EvalTests.cs (assistant-r1-eval-cases.json) and AssistantEnhancementsR4EvalTests.cs; this entry exists ONLY to satisfy P2LoopInjectionEvalSuiteTests.FullCatalog_EveryClosedCatalogConsumerType_HasAnEvalFamily's ConsumerTypes.All scan of this shared file.",
+      "context": { "surface": "assistant-chat" },
+      "expected": {
+        "outcomeClass": "dispatch",
+        "consumerType": "list-tasks",
+        "consumerCode": "default",
+        "catalogStatus": "existing"
+      },
+      "assertions": { "schemaConformance": null, "citationIntegrity": false },
+      "activation": {
+        "dispatchAssertPhase": "P3",
+        "activatedBy": "fix/ai-catalog-boot-drift (ConsumerTypes constant added so the live Binding row reconciles)"
+      }
+    },
+    {
+      "caseId": "GU-154",
+      "family": "create-todo",
+      "ucId": "UC-H-1",
+      "channel": "text",
+      "utterance": "add a to-do for me to review the indemnity clause by Friday",
+      "notes": "FR-P2-08 full-catalog coverage for the ConsumerTypes.CreateTodo constant (added by fix/ai-catalog-boot-drift; the Binding row was already live, spaarkeai-assistant-enhancements-r1 task 002). A surface_launch Binding: dispatch opens the sprk_todo form client-side, which owns the write. Dedicated routing and to-do-vs-task disambiguation coverage lives in AssistantEnhancementsR1EvalTests.cs (assistant-r1-eval-cases.json); this entry exists ONLY to satisfy P2LoopInjectionEvalSuiteTests.FullCatalog_EveryClosedCatalogConsumerType_HasAnEvalFamily's ConsumerTypes.All scan of this shared file.",
+      "context": { "surface": "assistant-chat" },
+      "expected": {
+        "outcomeClass": "dispatch",
+        "consumerType": "create-todo",
+        "consumerCode": "default",
+        "catalogStatus": "existing"
+      },
+      "assertions": { "schemaConformance": null, "citationIntegrity": false },
+      "activation": {
+        "dispatchAssertPhase": "P3",
+        "activatedBy": "fix/ai-catalog-boot-drift (ConsumerTypes constant added so the live Binding row reconciles)"
+      }
+    },
+    {
+      "caseId": "GU-155",
+      "family": "create-project",
+      "ucId": "UC-B-6",
+      "channel": "text",
+      "utterance": "create a project from this file",
+      "notes": "FR-P2-08 full-catalog coverage for the ConsumerTypes.CreateProject constant (added by fix/ai-catalog-boot-drift; the Binding row was already live, spaarkeai-assistant-enhancements-r1 UAT1). The project analogue of create-matter (UC-B-6): a surface_launch Binding whose drafted proposal pre-seeds the Create Project wizard, which owns the write. Dedicated routing and matter-vs-project coverage lives in AssistantEnhancementsR1EvalTests.cs (assistant-r1-eval-cases.json); this entry exists ONLY to satisfy P2LoopInjectionEvalSuiteTests.FullCatalog_EveryClosedCatalogConsumerType_HasAnEvalFamily's ConsumerTypes.All scan of this shared file.",
+      "context": { "surface": "assistant-chat" },
+      "expected": {
+        "outcomeClass": "dispatch",
+        "consumerType": "create-project",
+        "consumerCode": "default",
+        "catalogStatus": "existing"
+      },
+      "assertions": { "schemaConformance": null, "citationIntegrity": false },
+      "activation": {
+        "dispatchAssertPhase": "P3",
+        "activatedBy": "fix/ai-catalog-boot-drift (ConsumerTypes constant added so the live Binding row reconciles)"
+      }
+    },
+    {
+      "caseId": "GU-156",
+      "family": "compose-make-concise",
+      "ucId": "UC-G-2",
+      "channel": "click",
+      "utterance": "Compose toolbar: Make more concise on a selected clause",
+      "notes": "FR-P2-08 full-catalog coverage for the ConsumerTypes.ComposeMakeConcise constant (added by fix/ai-catalog-boot-drift; the Binding row was already in sprk_playbookconsumer-rows.json, ai-advanced-capabilities-nda-r1). A compose-disposition Click-path Binding that returns a pending track-change on the selection. Dedicated coverage lives in the Compose toolbar tests (ComposeAiToolbar.test.tsx) and ComposeEditActionAnchorContractSeamTests.cs; this entry exists ONLY to satisfy P2LoopInjectionEvalSuiteTests.FullCatalog_EveryClosedCatalogConsumerType_HasAnEvalFamily's ConsumerTypes.All scan of this shared file.",
+      "context": { "surface": "compose-workspace" },
+      "expected": {
+        "outcomeClass": "dispatch",
+        "consumerType": "compose-make-concise",
+        "consumerCode": "default",
+        "catalogStatus": "existing"
+      },
+      "assertions": { "schemaConformance": null, "citationIntegrity": false },
+      "activation": {
+        "dispatchAssertPhase": "P3",
+        "activatedBy": "fix/ai-catalog-boot-drift (ConsumerTypes constant added so the live Binding row reconciles)"
+      }
+    },
+    {
+      "caseId": "GU-157",
+      "family": "compose-rewrite-instruction",
+      "ucId": "UC-G-2",
+      "channel": "click",
+      "utterance": "Compose toolbar: Describe a change on a selected clause, with a free-text instruction",
+      "notes": "FR-P2-08 full-catalog coverage for the ConsumerTypes.ComposeRewriteInstruction constant (added by fix/ai-catalog-boot-drift; the Binding row was already in sprk_playbookconsumer-rows.json, ai-advanced-capabilities-nda-r1). A compose-disposition Click-path Binding that takes the selection plus an instruction slot and returns a pending track-change. Dedicated coverage lives in the Compose toolbar tests (ComposeAiToolbar.test.tsx, ComposeEditor.describeChangeHotkey.test.tsx) and ComposeEditActionAnchorContractSeamTests.cs; this entry exists ONLY to satisfy P2LoopInjectionEvalSuiteTests.FullCatalog_EveryClosedCatalogConsumerType_HasAnEvalFamily's ConsumerTypes.All scan of this shared file.",
+      "context": { "surface": "compose-workspace" },
+      "expected": {
+        "outcomeClass": "dispatch",
+        "consumerType": "compose-rewrite-instruction",
+        "consumerCode": "default",
+        "catalogStatus": "existing"
+      },
+      "assertions": { "schemaConformance": null, "citationIntegrity": false },
+      "activation": {
+        "dispatchAssertPhase": "P3",
+        "activatedBy": "fix/ai-catalog-boot-drift (ConsumerTypes constant added so the live Binding row reconciles)"
+      }
     }
   ]
 }

@@ -46,6 +46,7 @@ import {
   LoadingState,
   EmptyState,
   ErrorState,
+  AccessNoticeBar,
   ListView,
   CommandBar,
   BulkActionBar,
@@ -61,6 +62,7 @@ import {
   supportsAssociatedOnly,
 } from './services';
 import { resolveSearchIndexNameAsync } from './services/SearchIndexResolver';
+import { resolveRecordSearchScope, UNSUPPORTED_RECORD_TYPE_MESSAGE } from './services/recordSearchScope';
 import {
   bulkDownloadFailureForStatus,
   bulkDownloadFailureForThrown,
@@ -80,6 +82,9 @@ import { AppInsightsService } from '@spaarke/ui-components/dist/services/AppInsi
 import { openInDesktopApp, OPEN_IN_DESKTOP_FAILED_MESSAGE } from '@spaarke/ui-components/dist/utils/openInDesktopApp';
 import { getXrm } from '@spaarke/ui-components/dist/utils/xrmContext';
 import type { IDataService } from '@spaarke/ui-components/dist/types/serviceInterfaces';
+
+/** The version footer (mandatory on every PCF control); bump it with ControlManifest.Input.xml. */
+const VERSION_FOOTER_TEXT = 'v1.1.101 • Built 2026-12-10';
 
 /**
  * Styles using makeStyles with Fluent design tokens.
@@ -290,54 +295,18 @@ export const SemanticSearchControl: React.FC<ISemanticSearchControlProps> = ({
   // Page context detection — debug log removed per FR-DOC-07 (telemetry-only
   // logging in production code path; structured properties only, no PII).
 
-  // Map Dataverse entity logical names to API entity types
-  const getEntityTypeFromLogicalName = (logicalName: string | null): string | null => {
-    if (!logicalName) return null;
-    const mapping: Record<string, string> = {
-      sprk_matter: 'matter',
-      sprk_project: 'project',
-      sprk_invoice: 'invoice',
-      sprk_document: 'document',
-      account: 'account',
-      contact: 'contact',
-    };
-    // Return mapped name, or fall back to the raw logical name so any entity
-    // form still scopes correctly (the BFF accepts arbitrary entityType values).
-    return mapping[logicalName.toLowerCase()] ?? logicalName.toLowerCase();
-  };
-
-  // Determine search scope and entity context
-  // Priority: 1) Page context auto-detection, 2) Configured scope parameter
-  // When configured as "entity" (or legacy "matter"), auto-detect from form context.
-  // When configured as "all" or "custom", use as-is.
+  // Determine search scope and entity context (#3635): on a record form of a supported table, search within that
+  // record; on any other record form, an all-records search when that is configured, otherwise "not available"
+  // (the BFF refuses a search within an unsupported record type). Off a form, the configured scope as before;
+  // "entity" without a scopeId returns no results (safe default).
   const configuredScope = (context.parameters.searchScope?.raw ?? 'entity') as SearchScope;
   const parameterScopeId = context.parameters.scopeId?.raw ?? null;
-
-  // Auto-detect entity type from page context (works on any entity form)
-  const detectedEntityType = getEntityTypeFromLogicalName(pageEntityTypeName);
-
-  // Resolve final search scope:
-  // - If on a record form with a page entity ID → always scope to that entity
-  // - If configured as "entity" but NOT on a form → keep "entity" (will show no results
-  //   rather than searching all documents unscoped)
-  // - If configured as "all" or "custom" → use as-is
-  // - Legacy: "matter" configured value still works (auto-detection overrides when on form)
-  let searchScope: SearchScope;
-  if (pageEntityId && detectedEntityType) {
-    // On a record form → auto-detect overrides any configured scope
-    searchScope = detectedEntityType as SearchScope;
-  } else if (pageEntityId && !detectedEntityType) {
-    // On a record form but entity type not mapped → use configured scope
-    // (scopeId below will still be set to pageEntityId)
-    searchScope = configuredScope;
-  } else {
-    // Not on a record form → use configured scope as-is
-    // Note: "entity" scope without a scopeId will return no results (safe default)
-    searchScope = configuredScope;
-  }
-
-  // Use page entityId (GUID) when on a record form, otherwise use bound parameter
-  const scopeId = pageEntityId ?? parameterScopeId;
+  // scopeId: the form's record when searching within it, otherwise the bound parameter.
+  const {
+    scope: searchScope,
+    scopeId,
+    unsupportedRecordType,
+  } = resolveRecordSearchScope(pageEntityTypeName, pageEntityId, configuredScope, parameterScopeId);
 
   // Scope determination — debug log removed per FR-DOC-07.
 
@@ -592,11 +561,20 @@ export const SemanticSearchControl: React.FC<ISemanticSearchControlProps> = ({
     error,
     loadMoreError,
     hasMore,
+    accessNotice,
     query,
-    search,
+    search: runSearch,
     loadMore,
     reset,
   } = useSemanticSearch(apiService, searchScope, scopeId, boundSearchIndexName);
+
+  // On a record type search does not support, no search is sent (#3635): the BFF would refuse it, and the control
+  // shows "not available" instead (see the render below). Every search path in this control goes through here.
+  const search = useCallback(
+    (searchQuery: string, searchFilters: SearchFilters): Promise<void> =>
+      unsupportedRecordType ? Promise.resolve() : runSearch(searchQuery, searchFilters),
+    [unsupportedRecordType, runSearch]
+  );
 
   // The associated-only toggle is a setting for a search within a record. An all-records or document-set search
   // has no such toggle, so whatever `filters.associatedOnly` still holds is not in effect there (the service sends
@@ -1617,6 +1595,19 @@ export const SemanticSearchControl: React.FC<ISemanticSearchControlProps> = ({
       );
     }
 
+    // Empty because the server could not confirm which documents the user may open (#3528): say so, with a retry.
+    // Never the "No results found" state, which would tell the user nothing matched.
+    if (hasSearched && results.length === 0 && !isLoading && accessNotice === 'unavailable') {
+      return (
+        <>
+          {renderActionsToolbar()}
+          <div className={styles.centeredState}>
+            <AccessNoticeBar notice="unavailable" onRetry={handleRetry} />
+          </div>
+        </>
+      );
+    }
+
     // Empty state (after search with no results)
     if (hasSearched && results.length === 0 && !isLoading) {
       return (
@@ -1642,6 +1633,7 @@ export const SemanticSearchControl: React.FC<ISemanticSearchControlProps> = ({
         return (
           <>
             {renderActionsToolbar()}
+            {renderPartialAccessNotice()}
             <ListView
               results={filteredResults}
               selectedIds={selectedIds}
@@ -1683,6 +1675,7 @@ export const SemanticSearchControl: React.FC<ISemanticSearchControlProps> = ({
               Clarification. ResultsList still owns the inner header on
               the card surface for its own per-card affordances. */}
           {renderActionsToolbar()}
+          {renderPartialAccessNotice()}
           <ResultsList
             results={filteredResults}
             isLoading={isLoading}
@@ -1737,6 +1730,14 @@ export const SemanticSearchControl: React.FC<ISemanticSearchControlProps> = ({
     );
   };
 
+  // Rows are shown, but access was not fully confirmed (#3528): a warning banner when a check did not run
+  // (ACCESS_CHECK_UNAVAILABLE), an info banner when some were withheld by access (PARTIAL_RESULTS alone). Null when
+  // there is no such notice.
+  const renderPartialAccessNotice = () =>
+    accessNotice === 'partial' || accessNotice === 'withheld' ? (
+      <AccessNoticeBar notice={accessNotice} onRetry={handleRetry} />
+    ) : null;
+
   // A page that failed to load: the rows stay, and this says so at the end of the list with a retry (the same page
   // is asked for again). Null when there is no failure.
   const renderLoadMoreError = () => {
@@ -1781,6 +1782,29 @@ export const SemanticSearchControl: React.FC<ISemanticSearchControlProps> = ({
 
   // Combine root styles based on mode
   const rootClassName = compactMode ? `${styles.root} ${styles.rootCompact}` : styles.root;
+
+  // A record type search does not support (#3635): say so, with nothing to search or act on.
+  if (unsupportedRecordType) {
+    return (
+      <div className={rootClassName}>
+        <div className={styles.header}>
+          <div className={styles.titleRow}>
+            <Text size={300} weight="semibold">
+              Documents
+            </Text>
+          </div>
+        </div>
+        <div className={styles.centeredState}>
+          <Text size={300} style={{ color: tokens.colorNeutralForeground2 }}>
+            {UNSUPPORTED_RECORD_TYPE_MESSAGE}
+          </Text>
+        </div>
+        <div className={styles.versionFooter}>
+          <Text size={100}>{VERSION_FOOTER_TEXT}</Text>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className={rootClassName}>
@@ -1905,7 +1929,7 @@ export const SemanticSearchControl: React.FC<ISemanticSearchControlProps> = ({
 
       {/* Version Footer (always visible) */}
       <div className={styles.versionFooter}>
-        <Text size={100}>v1.1.96 • Built 2026-12-01</Text>
+        <Text size={100}>{VERSION_FOOTER_TEXT}</Text>
       </div>
 
       {/* Host-mounted preview dialog. Single instance per PCF surface so

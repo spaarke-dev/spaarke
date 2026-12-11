@@ -1,0 +1,82 @@
+{
+  "schemaVersion": "1.0",
+  "id": "NTC-PAT-ABN-003",
+  "synthetic": true,
+  "channel": "email",
+  "email": {
+    "from": "Odalys Pemberton-Ng <odalys@tavistock-rune.example>",
+    "to": [
+      "docketing@tavistock-rune.example"
+    ],
+    "sentAt": "2026-06-03T14:05:00Z",
+    "subject": "FW: Notice of Abandonment - Application 16/856,456",
+    "body": "FYI\n\nForwarding for docketing, please process.\n\nOdalys Pemberton-Ng\nTavistock Rune IP Group\n\n---------- Forwarded message ----------\nFrom: USPTO Patent Center Notices <no-reply@notices.uspto.example>\nDate: June 3, 2026\nSubject: Official communication\n\nUnited States Patent and Trademark Office\nNotice of Abandonment\nMail Date: June 1, 2026\nApplication No.: 16/856,456\nExaminer: Wystan Pell    Art Unit: 1706\nApplicant: Marrowby Optics Ltd\nAttorney Docket No.: BRX-8676\n\nNotice of Abandonment\n\nThis application is abandoned because of failure to file a timely reply dated December 15, 2025. Unless a petition to revive is promptly filed, the application will not be revived.\n\nA petition to revive on the ground of unintentional delay should be filed without delay after the applicant learns of the abandonment.\n\nPlease reply to: Commissioner for Patents, Office of Correspondence."
+  },
+  "label": {
+    "kind": "positive",
+    "actionTypeCode": "US.PAT.ABANDONED.NOTICE",
+    "ipType": "PATENT",
+    "office": "US",
+    "recognition": {
+      "expected": "titlePhrase",
+      "signals": [
+        {
+          "kind": "titlePhrase",
+          "value": "Notice of Abandonment",
+          "span": {
+            "part": "email.subject",
+            "start": 4,
+            "end": 25,
+            "text": "Notice of Abandonment"
+          }
+        }
+      ]
+    },
+    "baseDate": {
+      "kind": "mailDate",
+      "value": "2026-06-01",
+      "span": {
+        "part": "email.body",
+        "start": 327,
+        "end": 339,
+        "text": "June 1, 2026"
+      }
+    },
+    "fields": [
+      {
+        "name": "referencedActionDate",
+        "value": "2025-12-15",
+        "span": {
+          "part": "email.body",
+          "start": 571,
+          "end": 588,
+          "text": "December 15, 2025"
+        }
+      },
+      {
+        "name": "abandonmentReason",
+        "value": "NO_REPLY",
+        "span": {
+          "part": "email.body",
+          "start": 534,
+          "end": 564,
+          "text": "failure to file a timely reply"
+        }
+      }
+    ],
+    "assetMatch": {
+      "numberKind": "applicationNumber",
+      "normalised": "16856456",
+      "span": {
+        "part": "email.subject",
+        "start": 40,
+        "end": 50,
+        "text": "16/856,456"
+      }
+    },
+    "variant": [
+      "forwarded-paste",
+      "title-only"
+    ]
+  }
+}

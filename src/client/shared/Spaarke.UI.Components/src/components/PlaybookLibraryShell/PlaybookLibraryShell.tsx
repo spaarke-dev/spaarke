@@ -24,6 +24,7 @@ import {
   makeStyles,
   tokens,
 } from '@fluentui/react-components';
+import { thinScrollbarStyle } from '../../theme/scrollbar';
 import { PlaybookCardGrid } from '../Playbook/PlaybookCardGrid';
 import { ScopeConfigurator } from '../Playbook/ScopeConfigurator';
 import { loadAllData, loadPlaybookScopes } from '../Playbook/playbookService';
@@ -126,6 +127,7 @@ const useStyles = makeStyles({
   content: {
     flex: 1,
     overflow: 'auto',
+    ...thinScrollbarStyle,
     paddingTop: tokens.spacingVerticalL,
     paddingBottom: tokens.spacingVerticalL,
     paddingLeft: tokens.spacingHorizontalXL,

@@ -1,0 +1,5 @@
+{
+  "description": "Test table list whose sourceSolutions names SpaarkeCore: the script must refuse it (a ribbon is never imported through SpaarkeCore).",
+  "sourceSolutions": ["SpaarkeMaster", "SpaarkeCore"],
+  "tables": ["sprk_matter", "sprk_project"]
+}

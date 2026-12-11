@@ -70,6 +70,8 @@ Where there is no Griffel (`makeStyles`) — e.g. an OOB `sprk_todo` form opened
    mechanism (form OnLoad, cross-frame, theme-gated). */
 ```
 
+**React code page `index.html`** (theme-aware, no hex at runtime): the Fluent tokens are CSS custom properties that `FluentProvider` defines on its own div, so they do not resolve on `#root` (its parent). Let the page scroll in the provider div instead — `#root` keeps `overflow: hidden`, and `#root > div` takes `overflow: auto` plus the rules above with `var(--colorNeutralStroke1, #d1d1d1)`, `var(--colorNeutralStroke1Hover, #c7c7c7)` and `var(--borderRadiusMedium, 4px)` (the fallbacks are the light-theme values). The 20 code pages whose `index.html` hid the `#root` scrollbar use this form (e.g. `src/solutions/ApExport/index.html`). `src/solutions/LegalWorkspace/index.html` uses the `*` form with the same `var()` values, which resolve for every scroller inside the provider; component styles (`thinScrollbarStyle`, or `scrollbarWidth: 'none'` with a reason) still win over these element-level rules.
+
 For the OOB form-dialog case, inject this via the form OnLoad script per [`oob-form-dialog-chrome.md`](oob-form-dialog-chrome.md) — same cross-frame + theme-gating rules apply. The one live injection, `sprk_todo_hide_tabnav.js` (step 3), still injects the always-visible rules; moving it to the CSS above is a web-resource change with its own version bump and Dataverse deploy.
 
 ## Do NOT
@@ -80,11 +82,14 @@ For the OOB form-dialog case, inject this via the form OnLoad script per [`oob-f
 - **Try to set the thumb length** — it is native/proportional; not a CSS knob.
 - **Hand-write a hover reveal** — the canonical style already is one. Removing a scrollbar entirely (`scrollbar-width: none`) needs a stated reason in a comment (e.g. a horizontal tab strip that scrolls by its own controls).
 
+**Enforced by:** the `thin-scrollbar` rule in `src/client/shared/Spaarke.UI.Components/src/__tests__/themeGuards.test.ts`. In `@spaarke/ui-components`, a `makeStyles` slot with `overflow*: auto|scroll` must spread `thinScrollbarStyle` / `thinScrollbarDescendantStyle` or set `scrollbarWidth: 'none'`. The baseline is empty and capped at 0 (#3455), so a new slot cannot be listed instead of being fixed.
+
 ## Live examples
 
 - Canonical: `src/client/shared/Spaarke.UI.Components/src/theme/scrollbar.ts`
 - Code Page root (descendant variant): `src/solutions/SmartTodo/src/SmartTodoApp.tsx` (`page` slot)
-- Single-scroller consumers: `DataGrid.tsx` `gridScroll` (canonical, converged 2026-08-31), `WorkspaceShell.styles.ts`, `SprkModal`/`ModalScrollArea.tsx`, `ConversationWorkspace` ThreadList
+- Single-scroller consumers: `DataGrid.tsx` `gridScroll` (canonical, converged 2026-08-31), `SprkModal.tsx`, `ConversationWorkspace` ThreadList, `KanbanBoard.tsx`, `CommunicationTimeline.tsx`
+- Hidden on purpose (`scrollbarWidth: 'none'`, reason in a comment): `ModalScrollArea.tsx` (scrolls by its chevrons), the `WorkspaceShell.styles.ts` outer shell (sections carry their own scrollbars), `QuickActionChips.tsx` chip row, the `RichFilePreview.tsx` thumbnail cell (the iframe draws its own)
 
 ## Related
 

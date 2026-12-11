@@ -2,8 +2,11 @@
 // Builds dist/spaarke-plugin.zip: manifest.json and the icons at the zip root, skills/<name>/... beside them.
 // Runs the gate first and refuses to build an invalid package. Pure Node (zlib), so it works the same on Windows and Linux.
 // Entries are sorted and carry a fixed timestamp, so the same sources always give the same zip.
+// Then runs the Copilot package guard (rules R1-R4, .claude/constraints/copilot-tenant.md) on the zip it wrote, as a
+// product package, and deletes the zip if the guard fails or cannot run, so no unchecked package is left to upload.
 
-import { mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
+import { mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { deflateRawSync } from 'node:zlib';
@@ -12,6 +15,27 @@ import { validatePackage } from './validate-plugin.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const out = path.join(root, 'dist', 'spaarke-plugin.zip');
+const repoRoot = path.resolve(root, '..', '..', '..', '..');
+const guard = path.join(repoRoot, 'scripts', 'quality', 'check-copilot-packages.py');
+
+// Windows: the py launcher (the Store "python3" alias can be a stub that never returns). Elsewhere: python3.
+const PYTHON = process.platform === 'win32' ? ['py', '-3'] : ['python3'];
+
+/** Runs the guard on the built zip. Returns true when it passes; prints why when it does not. */
+function guardPasses(zip) {
+  const [cmd, ...pre] = PYTHON;
+  const run = spawnSync(cmd, [...pre, guard, '--root', repoRoot, '--package', zip, '--product'], {
+    encoding: 'utf8',
+    timeout: 60_000,
+  });
+  if (run.error) {
+    console.error(`Could not run the Copilot package guard with "${PYTHON.join(' ')}": ${run.error.message}`);
+    return false;
+  }
+  process.stdout.write(run.stdout ?? '');
+  process.stderr.write(run.stderr ?? '');
+  return run.status === 0;
+}
 
 const CRC_TABLE = Uint32Array.from({ length: 256 }, (_, n) => {
   let c = n;
@@ -113,4 +137,10 @@ writeFileSync(out, buildZip(entries));
 console.log(`Wrote ${path.relative(process.cwd(), out) || out} (${entries.length} entries):`);
 for (const e of entries) {
   console.log(`  ${e.name}`);
+}
+
+if (!guardPasses(out)) {
+  rmSync(out, { force: true });
+  console.error('Deleted the zip: the Copilot package guard did not pass. Rules: .claude/constraints/copilot-tenant.md');
+  process.exit(1);
 }

@@ -1,0 +1,5 @@
+{
+  "description": "Test table list whose sourceSolutions names the generated staging solution SpaarkeThemeSwitchRibbons: the script must refuse it (it is never a source of a table's current ribbon).",
+  "sourceSolutions": ["SpaarkeMaster", "SpaarkeThemeSwitchRibbons"],
+  "tables": ["sprk_matter", "sprk_project"]
+}

@@ -28,6 +28,7 @@ using Sprk.Bff.Api.Api.Mcp.LegalOperations.Briefing;
 using Sprk.Bff.Api.Configuration;
 using Sprk.Bff.Api.Infrastructure.Dataverse;
 using Sprk.Bff.Api.Services.Ai.Narrators;
+using Sprk.Bff.Api.Services.Communication;
 using Sprk.Bff.Api.Tests.Api.Mcp.Portfolio;
 using Xunit;
 
@@ -63,7 +64,7 @@ public sealed class GetBriefingToolTests : IClassFixture<BriefingProgramHostFact
         var tools = await McpCall.ListToolsAsync(client, BriefingProgramHostFactory.MintToken(OidA));
 
         var tool = tools[GetBriefingTool.Name];
-        tool.GetProperty("title").GetString().Should().Be("Get my daily briefing");
+        tool.GetProperty("title").GetString().Should().Be("Get my Spaarke daily briefing");
         var description = tool.GetProperty("description").GetString()!;
         description.Length.Should().BeLessThanOrEqualTo(1024);
         description.Should().Contain("Use for:").And.Contain("Not for:");
@@ -84,10 +85,11 @@ public sealed class GetBriefingToolTests : IClassFixture<BriefingProgramHostFact
         properties.GetProperty("dueWithinDays").GetProperty("maximum").GetInt32().Should().Be(31);
         properties.GetProperty("recencyHours").GetProperty("maximum").GetInt32().Should().Be(744);
 
-        // The defaults the model reads are the defaults the tool applies (the Console's: 5 days, 168 hours), not the collector's 120.
-        description.Should().Contain("dueWithinDays (1 to 31, default 5)").And.Contain("recencyHours (1 to 744, default 168").And.NotContain("120");
-        properties.GetProperty("dueWithinDays").GetProperty("description").GetString().Should().Contain("Default: 5");
-        properties.GetProperty("recencyHours").GetProperty("description").GetString().Should().Contain("Default: 168").And.NotContain("120");
+        // The defaults the model reads are the defaults the tool applies: the user's saved setting, else the Console's (5 days, 168 hours), not the collector's 120.
+        description.Should().Contain("dueWithinDays (1 to 31)").And.Contain("recencyHours (1 to 744)")
+            .And.Contain("saved briefing settings (5 days and 168 hours").And.NotContain("120");
+        properties.GetProperty("dueWithinDays").GetProperty("description").GetString().Should().Contain("saved setting, else 5");
+        properties.GetProperty("recencyHours").GetProperty("description").GetString().Should().Contain("saved setting, else 168").And.NotContain("120");
     }
 
     // ---- parity with REST --------------------------------------------------------------------------------------------------------------
@@ -687,6 +689,8 @@ public sealed class BriefingProgramHostFactory : McpProgramHostFactory
     private readonly Dictionary<string, Guid> _systemUsers = new(StringComparer.OrdinalIgnoreCase);
     private readonly object _gate = new();
     private readonly List<RenderCall> _renderCalls = [];
+    private readonly Dictionary<Guid, string> _savedPreferences = [];
+    private readonly List<PreferenceRead> _preferenceReads = [];
 
     public BriefingProgramHostFactory() : this(mcpEnabled: true)
     {
@@ -696,6 +700,33 @@ public sealed class BriefingProgramHostFactory : McpProgramHostFactory
 
     /// <summary>One render the composite received.</summary>
     internal sealed record RenderCall(Guid SystemUserId, string TenantId, DailyBriefingCollector.BriefingWindowOptions Windows);
+
+    /// <summary>One read of the caller's preference row: the entity set, the OData query and the user the read was made as.</summary>
+    internal sealed record PreferenceRead(string EntitySet, string? Query, Guid AsSystemUserId);
+
+    /// <summary>When set the preference read throws it (issue #3232).</summary>
+    internal Exception? PreferenceReadFault { get; set; }
+
+    /// <summary>Every preference read since <see cref="Reset"/>, in order.</summary>
+    internal IReadOnlyList<PreferenceRead> PreferenceReads
+    {
+        get
+        {
+            lock (_gate)
+            {
+                return _preferenceReads.ToList();
+            }
+        }
+    }
+
+    /// <summary>Saves <paramref name="preferenceValue"/> as the Daily Digest <c>sprk_preferencevalue</c> of <paramref name="systemUserId"/>'s own row (issue #3232).</summary>
+    internal void SavePreferences(Guid systemUserId, string preferenceValue)
+    {
+        lock (_gate)
+        {
+            _savedPreferences[systemUserId] = preferenceValue;
+        }
+    }
 
     /// <summary>What the composite answers (null: a small fixed briefing).</summary>
     internal DailyBriefingNarrateResponse? Briefing { get; set; }
@@ -748,7 +779,11 @@ public sealed class BriefingProgramHostFactory : McpProgramHostFactory
         lock (_gate)
         {
             _renderCalls.Clear();
+            _savedPreferences.Clear();
+            _preferenceReads.Clear();
         }
+
+        PreferenceReadFault = null;
 
         Briefing = null;
         Fault = null;
@@ -772,6 +807,39 @@ public sealed class BriefingProgramHostFactory : McpProgramHostFactory
         services.AddSingleton<DailyBriefingCompositeService>(new StubComposite(this));
         services.RemoveAll<IGenericEntityService>();
         services.AddSingleton(SystemUserLookup());
+        services.RemoveAll<IImpersonatedCommunicationQuery>();
+        services.AddSingleton<IImpersonatedCommunicationQuery>(new PreferenceQuery(this));
+    }
+
+    /// <summary>
+    /// The caller-context read seam (module boundary): answers the Daily Digest preference row of the user the read is made AS, only when the query
+    /// names that user and the Daily Digest type, as the Console's own filter does; every other read is empty.
+    /// </summary>
+    private sealed class PreferenceQuery(BriefingProgramHostFactory host) : IImpersonatedCommunicationQuery
+    {
+        public Task<IReadOnlyList<Dictionary<string, JsonElement>>> QueryAsync(string entitySetName, string? odataQuery, Guid callerSystemUserId, CancellationToken ct)
+        {
+            string? value;
+            lock (host._gate)
+            {
+                host._preferenceReads.Add(new PreferenceRead(entitySetName, odataQuery, callerSystemUserId));
+                host._savedPreferences.TryGetValue(callerSystemUserId, out value);
+            }
+
+            if (host.PreferenceReadFault is { } fault)
+            {
+                throw fault;
+            }
+
+            var asksForTheCallersDigest = entitySetName == "sprk_userpreferences"
+                && odataQuery is not null
+                && odataQuery.Contains(callerSystemUserId.ToString("D"), StringComparison.OrdinalIgnoreCase)
+                && odataQuery.Contains("sprk_preferencetype eq 100000002", StringComparison.Ordinal);
+            IReadOnlyList<Dictionary<string, JsonElement>> rows = asksForTheCallersDigest && value is not null
+                ? [new Dictionary<string, JsonElement> { ["sprk_preferencevalue"] = JsonSerializer.SerializeToElement(value) }]
+                : [];
+            return Task.FromResult(rows);
+        }
     }
 
     /// <summary>The oid -> systemuserid FetchXML lookup the route makes, answered from the seed (no row for an unseeded oid).</summary>

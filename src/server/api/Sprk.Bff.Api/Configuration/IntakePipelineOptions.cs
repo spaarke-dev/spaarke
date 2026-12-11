@@ -7,7 +7,8 @@ namespace Sprk.Bff.Api.Configuration;
 /// </summary>
 /// <remarks>
 /// <para><b>Absent means enabled.</b> A door or harness is off only when its entry says <c>false</c>; the switches exist
-/// to stop one thing quickly, not to opt each new harness in.</para>
+/// to stop one thing quickly, not to opt each new harness in. One exception: the Front Door ships off and is turned on per stamp
+/// (<see cref="DoorsOffUnlessEnabled"/>, task 021a review finding 3).</para>
 /// <para><b>Harness off</b>: <c>IntakeRunJobHandler</c> holds the run with admin-attention text before it calls the
 /// harness (never Failed, never Completed); re-enabling and re-driving resumes it from its stored state.
 /// <b>Door off</b>: enforced by each door (Front Door 021, Console 022, email 040, Copilot 044) with
@@ -23,7 +24,7 @@ public sealed class IntakePipelineOptions
 
     /// <summary>
     /// Per-door switches, keyed by the door name (<c>FrontDoor</c>, <c>Console</c>, <c>Email</c>, <c>Copilot</c>),
-    /// matched case-insensitively. Absent → enabled.
+    /// matched case-insensitively. Absent → enabled, except the doors in <see cref="DoorsOffUnlessEnabled"/>.
     /// </summary>
     public Dictionary<string, bool> Doors { get; set; } = new(StringComparer.OrdinalIgnoreCase);
 
@@ -65,20 +66,44 @@ public sealed class IntakePipelineOptions
             ? TriageConfidenceThreshold
             : DefaultTriageConfidenceThreshold;
 
+    /// <summary>
+    /// Task 021c-1 (design §3, owner Q2 2026-12-02): the most subject documents one run reviews. Each subject adds about 1.5 KB to the run
+    /// state (<c>sprk_stagestatus</c>, 20 000 characters; the stored form is compacted so that three subjects also fit the older
+    /// 10 000-character column). A run whose classifier-selected subjects exceed it goes to manual triage
+    /// (<c>intake.triage.too_many_subjects</c>). App setting <c>IntakePipeline__MaxSubjectsPerRun</c>; read through
+    /// <see cref="EffectiveMaxSubjectsPerRun"/>.
+    /// </summary>
+    public int MaxSubjectsPerRun { get; set; } = DefaultMaxSubjectsPerRun;
+
+    /// <summary>3 (owner Q2).</summary>
+    public const int DefaultMaxSubjectsPerRun = 3;
+
+    /// <summary>The cap in force: <see cref="MaxSubjectsPerRun"/> when it is at least 1, else <see cref="DefaultMaxSubjectsPerRun"/>.</summary>
+    public int EffectiveMaxSubjectsPerRun() => MaxSubjectsPerRun >= 1 ? MaxSubjectsPerRun : DefaultMaxSubjectsPerRun;
+
     /// <summary>The engine job's plumbing (task 014): its request queue, the staging container and the hard timeout.</summary>
     public IntakeEngineOptions Engine { get; set; } = new();
 
     /// <summary>The status emails (task 020, FR-12): their kill switch and the links they carry. Section <c>IntakePipeline:StatusEmails</c>.</summary>
     public IntakeStatusEmailOptions StatusEmails { get; set; } = new();
 
-    /// <summary>True unless <see cref="Doors"/> sets <paramref name="door"/> to false.</summary>
-    public bool IsDoorEnabled(string door) => IsEnabled(Doors, door);
+    /// <summary>
+    /// The doors that are OFF when <see cref="Doors"/> has no entry for them (task 021a review finding 3, main-session decision
+    /// 2026-12-02): the Front Door writes the task 010 request columns, which exist only on stamps that have them, so it ships off and a
+    /// stamp turns it on explicitly (<c>IntakePipeline__Doors__FrontDoor=true</c>). Task 022 (owner-approved note 022-console-door.md, decision 11): the Console door ships off the same way (<c>IntakePipeline__Doors__Console=true</c>), because it writes the same request columns. Every other door keeps "absent means enabled".
+    /// </summary>
+    public static readonly IReadOnlySet<string> DoorsOffUnlessEnabled = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "FrontDoor", "Console" };
+
+    /// <summary>
+    /// The door's switch in <see cref="Doors"/>; with no entry, true, except for a door in <see cref="DoorsOffUnlessEnabled"/>.
+    /// </summary>
+    public bool IsDoorEnabled(string door) => IsEnabled(Doors, door, absent: !DoorsOffUnlessEnabled.Contains(door));
 
     /// <summary>True unless <see cref="Harnesses"/> sets <paramref name="harnessKey"/> to false.</summary>
-    public bool IsHarnessEnabled(string harnessKey) => IsEnabled(Harnesses, harnessKey);
+    public bool IsHarnessEnabled(string harnessKey) => IsEnabled(Harnesses, harnessKey, absent: true);
 
     // Configuration binding can replace the dictionaries with ordinal (case-sensitive) ones, so match by hand.
-    private static bool IsEnabled(Dictionary<string, bool> switches, string key)
+    private static bool IsEnabled(Dictionary<string, bool> switches, string key, bool absent)
     {
         foreach (var (name, enabled) in switches)
         {
@@ -88,7 +113,7 @@ public sealed class IntakePipelineOptions
             }
         }
 
-        return true;
+        return absent;
     }
 }
 

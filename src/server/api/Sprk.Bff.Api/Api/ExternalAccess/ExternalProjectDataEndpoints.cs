@@ -9,6 +9,7 @@ using Sprk.Bff.Api.Models;
 using Sprk.Bff.Api.Services;
 using Sprk.Bff.Api.Services.Ai;
 using Sprk.Bff.Api.Services.Ai.Jobs;
+using Sprk.Bff.Api.Services.Ai.PublicContracts;
 using Sprk.Bff.Api.Services.Dataverse;
 using Sprk.Bff.Api.Services.Dataverse.Privileges;
 using Sprk.Bff.Api.Services.Jobs;
@@ -670,25 +671,67 @@ public static class ExternalProjectDataEndpoints
             return DenyDocumentParent(parentKind);
 
         var documents = await VisibleDocumentsAsync(parentKind, parentId, callerContext, dataService, hideInvoices, logger, ct);
+
+        // #3154 review round 2 (#3619): each affordance is decided on the principal its write route would hand its handler, so a
+        // right only the linked WorkforceHome contact's grants give is not offered where the role does not let that contact use
+        // it (the same principal unless that term is bound; otherwise the parent's rights are read again on it).
+        async Task<Spaarke.Dataverse.AccessRights> RightsForRouteAsync(IReadOnlyList<WorkforceCeilingRequirement> routeCeiling)
+        {
+            var bound = await WorkforceRoleCeilingGate.PrincipalForRouteAsync(callerContext, privileges, routeCeiling, ct);
+            if (ReferenceEquals(bound, callerContext))
+                return rights;
+            var (boundRights, boundFault, _) = await RightsForDocumentParentAsync(
+                bound, parentKind, parentId, dataService, modules, ct, CallerRightsReader(probe, httpContext), logger,
+                CallerPrivilegeReader(probe, httpContext), hideInvoices);
+            return boundFault is null ? boundRights : Spaarke.Dataverse.AccessRights.None;
+        }
+
+        // The upload route's own Create check, on the rights just used for Read (task 054 review: a ViewOnly reader
+        // must not be offered an upload that can only fail) — and, since R4 task 002, the workforce ceiling the upload
+        // route declares, so a workforce contact whose role cannot create a document is not offered an upload that the
+        // route's ceiling filter refuses (FR-06).
+        var canCreate = rights.HasFlag(Spaarke.Dataverse.AccessRights.Create)
+                        && await WorkforceRoleCeilingGate.AdmitsAsync(callerContext, privileges, UploadCeiling(parentKind), ct)
+                        && (await RightsForRouteAsync(UploadCeiling(parentKind))).HasFlag(Spaarke.Dataverse.AccessRights.Create);
+
+        // R4 D-27 (#2962): the delete-own route's list-level answer, so a workforce contact whose role cannot delete a
+        // document is not offered a Delete the route's ceiling filter refuses. That route asks Read on the row's parents
+        // (this parent's Read was just confirmed above) and declares DeleteCeiling; for a Dataverse-decided caller it also
+        // asks Dataverse's Delete on the row, so the list asks that caller's sprk_document Delete privilege (review F4).
+        var canDelete = rights.HasFlag(Spaarke.Dataverse.AccessRights.Read)
+                        && await WorkforceRoleCeilingGate.AdmitsAsync(callerContext, privileges, DeleteCeiling(parentKind), ct)
+                        && (await RightsForRouteAsync(DeleteCeiling(parentKind))).HasFlag(Spaarke.Dataverse.AccessRights.Read)
+                        && await DataverseAdmitsDeleteAsync(callerContext, CallerPrivilegeReader(probe, httpContext), DeleteDocumentPrivilege, logger, ct);
+
+        // #3433, D-58 (#3744): every row says whether the delete route would admit it — the list-level answer AND the route's own
+        // row decision (DeleteOwnRowDecisionAsync: the creator stamp, Read on EVERY parent the row is filed under, and for a
+        // Dataverse-decided caller Dataverse's Delete on the row), asked for the principal the route's ceiling filter would hand
+        // its handler. Never the creator stamp alone: a row also filed under a record the caller cannot read is false. The route
+        // still decides every delete. Review F1: when that principal is narrower than the list's (#3154), the row must also pass
+        // the list's own hiding rules for it (the route's steps 3 and 4), decided over what the list already read.
+        var deletePrincipal = canDelete
+            ? await WorkforceRoleCeilingGate.PrincipalForRouteAsync(callerContext, privileges, DeleteCeiling(parentKind), ct)
+            : callerContext;
+        var rowCanDelete = await RowDeleteAffordancesAsync(
+            ExternalDataService.DeletableKind.Document,
+            documents.Value.Select(d => new DeleteAffordanceRow(d.SprkDocumentid, d.DeleteTarget, d.RuleRoots, d.InvoiceLinks)).ToList(),
+            canDelete, callerContext, deletePrincipal,
+            // The list's own parent: its Read was just decided above (unless the route binds another principal, then it is read).
+            ReferenceEquals(deletePrincipal, callerContext)
+                ? (new ExternalDataService.DeleteTargetParent(parentKind, parentId), rights & Spaarke.Dataverse.AccessRights.Read)
+                : null,
+            hiding => RouteParentReader(deletePrincipal, dataService, modules, hiding),
+            RememberedRowRightsReader(deletePrincipal, probe, httpContext), dataService, hideInvoices, logger, ct);
+        for (var i = 0; i < documents.Value.Count; i++)
+            documents.Value[i].CanDelete = rowCanDelete[i];
+
         return Results.Ok(new ExternalDocumentListResponse
         {
             Value = documents.Value,
             Truncated = documents.Truncated,
-            // The upload route's own Create check, on the rights just used for Read (task 054 review: a ViewOnly reader
-            // must not be offered an upload that can only fail) — and, since R4 task 002, the workforce ceiling the upload
-            // route declares, so a workforce contact whose role cannot create a document is not offered an upload that the
-            // route's ceiling filter refuses (FR-06).
-            CanCreate = rights.HasFlag(Spaarke.Dataverse.AccessRights.Create)
-                        && await WorkforceRoleCeilingGate.AdmitsAsync(callerContext, privileges, UploadCeiling(parentKind), ct),
-            // R4 D-27 (#2962): the delete-own route's list-level answer, so a workforce contact whose role cannot delete a
-            // document is not offered a Delete the route's ceiling filter refuses. That route asks Read on the row's parents
-            // (this parent's Read was just confirmed above) and declares DeleteCeiling; for a Dataverse-decided caller it also
-            // asks Dataverse's Delete on the row, so the list asks that caller's sprk_document Delete privilege (review F4). The
-            // per-row halves (the creator stamp, the row's other parents, and the privilege's depth against the row's owner,
-            // #3433) stay with the client and the route; the route decides every delete.
-            CanDelete = rights.HasFlag(Spaarke.Dataverse.AccessRights.Read)
-                        && await WorkforceRoleCeilingGate.AdmitsAsync(callerContext, privileges, DeleteCeiling(parentKind), ct)
-                        && await DataverseAdmitsDocumentDeleteAsync(callerContext, CallerPrivilegeReader(probe, httpContext), logger, ct),
+            CanCreate = canCreate,
+            // R4 D-27 (#2962): the list-level answer computed above; the per-row half is on each row (#3433).
+            CanDelete = canDelete,
         });
     }
 
@@ -711,29 +754,40 @@ public static class ExternalProjectDataEndpoints
     /// its Read check on the parent (<see cref="RightsForDocumentParentAsync"/>, app-only, as the download route asks it) and its query and
     /// invoice rule (<see cref="VisibleDocumentsAsync"/>). A ceiling the caller does not meet, and no Read, are the empty set;
     /// <see langword="null"/> when the check could not be made (its 503), so the caller can answer "unavailable", never a partial list.
+    /// Issue #3519: the result also says whether the list was cut short (<see cref="ExternalCollectionResponse{T}.Truncated"/>: it hit its row
+    /// cap, or a narrowing, invoice-hiding or ancestor read failed part-way and dropped rows), so a caller does not read an id the list did
+    /// not reach as one the list would not show. A complete list (a ceiling or Read refusal included) says <c>false</c>.
     /// </summary>
-    internal static async Task<IReadOnlySet<Guid>?> ListedDocumentIdsAsync(
+    internal static async Task<ListedDocumentIds?> ListedDocumentIdsAsync(
         ExternalDataService.DocumentParentKind parentKind, Guid parentId, CallerPrincipal caller, ExternalDataService dataService,
         ExternalModuleRegistry modules, IDataversePrivilegeChecker privileges, ExternalInvoiceHiding? hideInvoices, ILogger logger,
         CancellationToken ct)
     {
         // Review 2 F4: the list route's ceiling first — a caller the list would refuse (403) sees none of its ids here either.
         if (!await WorkforceRoleCeilingGate.AdmitsAsync(caller, privileges, ReadCeiling(parentKind), ct))
-            return new HashSet<Guid>();
+            return new ListedDocumentIds(new HashSet<Guid>(), Truncated: false);
 
         var (rights, upstreamFault, _) = await RightsForDocumentParentAsync(
             caller, parentKind, parentId, dataService, modules, ct, hideInvoices: hideInvoices);
         if (upstreamFault is not null)
             return null;
         if (!rights.HasFlag(Spaarke.Dataverse.AccessRights.Read))
-            return new HashSet<Guid>();
+            return new ListedDocumentIds(new HashSet<Guid>(), Truncated: false);
 
         var documents = await VisibleDocumentsAsync(parentKind, parentId, caller, dataService, hideInvoices, logger, ct);
-        return documents.Value
-            .Select(d => Guid.TryParse(d.SprkDocumentid, out var id) ? id : Guid.Empty)
-            .Where(id => id != Guid.Empty)
-            .ToHashSet();
+        return new ListedDocumentIds(
+            documents.Value
+                .Select(d => Guid.TryParse(d.SprkDocumentid, out var id) ? id : Guid.Empty)
+                .Where(id => id != Guid.Empty)
+                .ToHashSet(),
+            documents.Truncated);
     }
+
+    /// <summary>The ids <see cref="ListedDocumentIdsAsync"/> found, and whether the list they came from was cut short (issue #3519).</summary>
+    /// <param name="Ids">The ids the caller's own document list returned.</param>
+    /// <param name="Truncated">The list was cut short (it hit its row cap, or a narrowing, invoice-hiding or ancestor read failed part-way),
+    /// so it may hold more than <paramref name="Ids"/>.</param>
+    internal sealed record ListedDocumentIds(IReadOnlySet<Guid> Ids, bool Truncated);
 
     /// <summary>The workforce ceiling the document LIST route of a parent kind declares (its <c>RequireWorkforceCeiling</c>), so the
     /// route and <see cref="ListedDocumentIdsAsync"/> read one definition.</summary>
@@ -750,17 +804,24 @@ public static class ExternalProjectDataEndpoints
     /// <summary>The <c>sprk_document</c> Delete privilege, as the privilege reader names it.</summary>
     internal const string DeleteDocumentPrivilege = "prvDeletesprk_Document";
 
+    /// <summary>The <c>sprk_event</c> Delete privilege, as the privilege reader names it (the events lists' and GET's <c>canDelete</c>).</summary>
+    internal const string DeleteEventPrivilege = "prvDeletesprk_Event";
+
     /// <summary>
     /// R4 D-27 review F4: for a caller whose access Dataverse decides (<see cref="CallerPrincipal.DataverseConfirmsWrites"/>), the
     /// delete route also needs Dataverse's Delete on the row (<see cref="AuthorizeDeleteOwnAsync"/> step 2b), so the list offers
-    /// Delete only when the caller holds the <c>sprk_document</c> Delete privilege, asked through the same reader the list's
+    /// Delete only when the caller holds the row kind's Delete privilege (<c>sprk_document</c>: <see cref="DeleteDocumentPrivilege"/>;
+    /// <c>sprk_event</c>: <see cref="DeleteEventPrivilege"/>), asked through the same reader the list's
     /// <c>canCreate</c> uses. Every other caller is asked nothing (<see langword="true"/>). An unanswered question (no
     /// answer, or a throw) is <see langword="false"/>; only the caller's own cancellation is rethrown. Whether that privilege's
-    /// depth reaches a given row's owner is per row and stays with the route (#3433).
+    /// depth reaches a given row's owner is per row: since #3433 the lists answer it on each row the caller created
+    /// (<see cref="RowDeleteAffordancesAsync"/>) and <c>GET /events/{id}</c> on its row, through the route's own
+    /// <see cref="RowDeleteDecisionAsync"/>.
     /// </summary>
-    private static async Task<bool> DataverseAdmitsDocumentDeleteAsync(
+    private static async Task<bool> DataverseAdmitsDeleteAsync(
         CallerPrincipal caller,
         Func<string, CancellationToken, Task<bool?>> readCallerPrivilege,
+        string privilege,
         ILogger logger,
         CancellationToken ct)
     {
@@ -770,12 +831,12 @@ public static class ExternalProjectDataEndpoints
         bool? holds;
         try
         {
-            holds = await readCallerPrivilege(DeleteDocumentPrivilege, ct).ConfigureAwait(false);
+            holds = await readCallerPrivilege(privilege, ct).ConfigureAwait(false);
         }
         catch (Exception ex) when (!(ex is OperationCanceledException && ct.IsCancellationRequested))
         {
             logger.LogWarning(ex,
-                "[WF-AUTHZ] Whether the caller holds {Privilege} could not be read: the list offers no Delete.", DeleteDocumentPrivilege);
+                "[WF-AUTHZ] Whether the caller holds {Privilege} could not be read: the list offers no Delete.", privilege);
             return false;
         }
 
@@ -783,7 +844,7 @@ public static class ExternalProjectDataEndpoints
         {
             logger.LogWarning(
                 "[WF-AUTHZ] Dataverse gave no answer whether the caller holds {Privilege}: the list offers no Delete.",
-                DeleteDocumentPrivilege);
+                privilege);
             return false;
         }
 
@@ -984,6 +1045,9 @@ public static class ExternalProjectDataEndpoints
         if (!await WorkforceRoleCeilingGate.AdmitsAsync(caller, privileges, createCeiling, ct))
             return false;
 
+        // #3154 review round 2 (#3619): decided on the principal the create route would hand its handler — a right only the
+        // linked WorkforceHome contact gives is not offered where the role does not let that contact create.
+        caller = await WorkforceRoleCeilingGate.PrincipalForRouteAsync(caller, privileges, createCeiling, ct);
         var createRights = await RightsForRootWriteAsync(
             caller, rootKind, rootId, CallerRightsReader(probe, httpContext), logger, ct,
             childCreatePrivilege, CallerPrivilegeReader(probe, httpContext));
@@ -1513,7 +1577,9 @@ public static class ExternalProjectDataEndpoints
     /// <returns>The rights; a fault to answer instead (a 503); and, with <paramref name="confirmWrites"/>, the rights
     /// Dataverse gave no answer for (<see cref="ConfirmedRights.Unanswered"/>, fix round 4 F1: the upload answers a 503 when
     /// Create is missing only for that reason). Without <paramref name="confirmWrites"/> it is always None.</returns>
-    private static async Task<(Spaarke.Dataverse.AccessRights Rights, IResult? Fault, Spaarke.Dataverse.AccessRights Unanswered)>
+    // Internal since spaarke-intake-pipeline-r1 task 021c-4: the service-request classify route (ExternalIntakeClassificationEndpoints) asks this same
+    // gate. Only the access modifier changed; the behaviour is unchanged.
+    internal static async Task<(Spaarke.Dataverse.AccessRights Rights, IResult? Fault, Spaarke.Dataverse.AccessRights Unanswered)>
         RightsForDocumentParentAsync(
         CallerPrincipal caller,
         ExternalDataService.DocumentParentKind parentKind,
@@ -1607,26 +1673,87 @@ public static class ExternalProjectDataEndpoints
     /// already known to reach the invoice can be told "could not check" (503) rather than "no access".
     /// </summary>
     private static async Task<(bool Visible, bool Faulted)> InvoiceVisibleToAsync(
-        CallerPrincipal caller, Guid invoiceId, ExternalInvoiceHiding? hideInvoices, ILogger logger, CancellationToken ct)
+        CallerPrincipal caller, Guid invoiceId, ExternalInvoiceHiding? hideInvoices, ILogger logger, CancellationToken ct) =>
+        (await InvoicesVisibleToAsync(caller, new[] { invoiceId }, hideInvoices, logger, ct).ConfigureAwait(false))[invoiceId];
+
+    /// <summary>
+    /// <see cref="InvoiceVisibleToAsync"/> for several invoices at once: ONE call of the (a') predicate for all of
+    /// <paramref name="invoiceIds"/> (D-58 review F3, the list's per-row <c>canDelete</c>), the answer of each as the one-invoice form
+    /// gives it. The predicate decides per invoice (<see cref="InvoiceVisibilityResult.IsVisible"/>), but one call is ONE question to
+    /// the source reads behind it: a batch that hits their bounds (for example more than
+    /// <c>ExternalInvoiceVisibility.MaxSourceFilesPerChunk</c> source files in a chunk) hides every invoice of that chunk as truncated,
+    /// and a predicate that faults, faults for all of them. Either way an invoice is reported NOT visible (fail closed), so a row the
+    /// single-invoice question would have allowed can read <c>false</c> in the list; the delete route, which asks per invoice,
+    /// still decides every delete.
+    /// </summary>
+    private static async Task<IReadOnlyDictionary<Guid, (bool Visible, bool Faulted)>> InvoicesVisibleToAsync(
+        CallerPrincipal caller, IReadOnlyCollection<Guid> invoiceIds, ExternalInvoiceHiding? hideInvoices, ILogger logger,
+        CancellationToken ct)
     {
+        var answers = new Dictionary<Guid, (bool Visible, bool Faulted)>();
         if (hideInvoices is null)
         {
-            logger.LogError(
-                "[EXT-INVOICE-DOCS] No invoice (a') predicate is configured; invoice {InvoiceId} is denied (fail closed).", invoiceId);
-            return (false, false);
+            foreach (var invoiceId in invoiceIds)
+            {
+                logger.LogError(
+                    "[EXT-INVOICE-DOCS] No invoice (a') predicate is configured; invoice {InvoiceId} is denied (fail closed).", invoiceId);
+                answers[invoiceId] = (false, false);
+            }
+
+            return answers;
         }
 
-        var decision = await hideInvoices(caller, new[] { invoiceId }, ct).ConfigureAwait(false);
-        if (decision.IsVisible(invoiceId))
-            return (true, false);
+        var decision = await hideInvoices(caller, invoiceIds, ct).ConfigureAwait(false);
+        foreach (var invoiceId in invoiceIds)
+        {
+            if (decision.IsVisible(invoiceId))
+            {
+                answers[invoiceId] = (true, false);
+                continue;
+            }
 
-        logger.LogInformation(
-            "[EXT-INVOICE-DOCS] Invoice {InvoiceId} hidden by the (a') predicate ({Reasons}); denied like a missing invoice.",
-            invoiceId, decision.HiddenSummary());
-        // Fix round 3 (Q2): this invoice's own failed decision is a fault too, not only a whole failed read.
-        return (false, decision.IsFaultedFor(invoiceId));
+            logger.LogInformation(
+                "[EXT-INVOICE-DOCS] Invoice {InvoiceId} hidden by the (a') predicate ({Reasons}); denied like a missing invoice.",
+                invoiceId, decision.HiddenSummary());
+            // Fix round 3 (Q2): this invoice's own failed decision is a fault too, not only a whole failed read.
+            answers[invoiceId] = (false, decision.IsFaultedFor(invoiceId));
+        }
+
+        return answers;
     }
 
+    /// <summary>
+    /// Whether <paramref name="caller"/> holds a grant on no matter, project or work assignment at all: no invoice parent can give it
+    /// Read, so the invoice's parents need not be read (the read could not change the answer).
+    /// </summary>
+    private static bool HoldsNoInvoiceParentRoot(CallerPrincipal caller) =>
+        caller.GetAccessibleMatterIds().Count == 0 && !caller.GetAccessibleProjectIds().Any()
+        && caller.GetAccessibleWorkAssignmentIds().Count == 0;
+
+    /// <summary>
+    /// The caller's rights on an invoice through <paramref name="parents"/>, the invoice's parent records (its <c>sprk_matter</c>,
+    /// <c>sprk_project</c> and work assignment, through the same <see cref="RightsForRoot"/> the root routes use):
+    /// <see cref="Spaarke.Dataverse.AccessRights.None"/> for a missing invoice (<paramref name="parents"/> null). THE reach of
+    /// <see cref="RightsForInvoiceAsync"/>, before its invoice decision, and of the list's per-row <c>canDelete</c>
+    /// (<see cref="InvoiceParentsReadableAsync"/>), which each read the parents themselves. Reads nothing.
+    /// </summary>
+    private static Spaarke.Dataverse.AccessRights RightsThroughInvoiceParents(
+        CallerPrincipal caller, (Guid? MatterId, Guid? ProjectId, Guid? WorkAssignmentId)? parents)
+    {
+        if (parents is not { } invoiceParents)
+            return Spaarke.Dataverse.AccessRights.None;
+
+        // Task 130-0 fix round 2 (K3, D-28): the invoice's core record is exactly one of matter, project or work assignment, so the
+        // union covers all three, through the same RightsForRoot the root routes use.
+        var rights = Spaarke.Dataverse.AccessRights.None;
+        if (invoiceParents.MatterId is { } matterId)
+            rights |= RightsForRoot(caller, ExternalDataService.TodoRootKind.Matter, matterId);
+        if (invoiceParents.ProjectId is { } projectId)
+            rights |= RightsForRoot(caller, ExternalDataService.TodoRootKind.Project, projectId);
+        if (invoiceParents.WorkAssignmentId is { } workAssignmentId)
+            rights |= RightsForRoot(caller, ExternalDataService.TodoRootKind.WorkAssignment, workAssignmentId);
+        return rights;
+    }
     /// <summary>
     /// The caller's Read on a document's invoice parent, for delete-own (task 031, owner decision 2026-10-11, option A "inherit"):
     /// Read when the caller holds Read on any of the invoice's parent records (its <c>sprk_matter</c>, <c>sprk_project</c> or work
@@ -1651,27 +1778,15 @@ public static class ExternalProjectDataEndpoints
         ExternalInvoiceHiding? hideInvoices = null)
     {
         var denied = new ConfirmedRights(Spaarke.Dataverse.AccessRights.None, Spaarke.Dataverse.AccessRights.None);
-        if (caller.GetAccessibleMatterIds().Count == 0 && !caller.GetAccessibleProjectIds().Any()
-            && caller.GetAccessibleWorkAssignmentIds().Count == 0)
-            return denied;
 
-        var parents = await dataService.GetInvoiceParentsAsync(invoiceId, ct);
-        if (parents is not { } invoiceParents)
+        // A caller holding Read on no matter, project or work assignment is denied before any read.
+        if (HoldsNoInvoiceParentRoot(caller))
             return denied;
-
-        // Task 130-0 fix round 2 (K3, D-28): the invoice's core record is exactly one of matter, project or work assignment, so the
-        // union covers all three, through the same RightsForRoot the root routes use.
-        var rights = Spaarke.Dataverse.AccessRights.None;
-        if (invoiceParents.MatterId is { } matterId)
-            rights |= RightsForRoot(caller, ExternalDataService.TodoRootKind.Matter, matterId);
-        if (invoiceParents.ProjectId is { } projectId)
-            rights |= RightsForRoot(caller, ExternalDataService.TodoRootKind.Project, projectId);
-        if (invoiceParents.WorkAssignmentId is { } workAssignmentId)
-            rights |= RightsForRoot(caller, ExternalDataService.TodoRootKind.WorkAssignment, workAssignmentId);
 
         // Task 130-0 fix round 2 (K1): no Read through any parent is the uniform refusal BEFORE the invoice decision, so the seam is
         // asked only for a caller who reaches the invoice (no timing difference).
-        if (!rights.HasFlag(Spaarke.Dataverse.AccessRights.Read))
+        var parents = await dataService.GetInvoiceParentsAsync(invoiceId, ct);
+        if (!RightsThroughInvoiceParents(caller, parents).HasFlag(Spaarke.Dataverse.AccessRights.Read))
             return denied;
 
         // ebilling-r1 task 098 (model 9.1, (a')): an invoice whose Submit Invoice source is isolated is denied exactly like a
@@ -1784,7 +1899,7 @@ public static class ExternalProjectDataEndpoints
     /// failed) is not refused: <c>InvoiceFaulted</c> is set and the route answers the invoice-unreadable 503. A linked invoice that is
     /// decided not visible keeps the refusal.</para>
     /// </summary>
-    private static async Task<(bool Readable, bool InvoiceFaulted)> IsDocumentReadableUnderAsync(
+    internal static async Task<(bool Readable, bool InvoiceFaulted)> IsDocumentReadableUnderAsync(
         ExternalDataService.DocumentScopeRead document, Guid documentId, Guid routeParentId, CallerPrincipal caller,
         ExternalDataService dataService, CancellationToken ct, ExternalInvoiceHiding? hideInvoices, ILogger logger)
     {
@@ -1934,35 +2049,35 @@ public static class ExternalProjectDataEndpoints
     private static Task<IResult> UploadDocument(
         Guid id, IFormFile file, HttpContext httpContext, ExternalDataService dataService,
         ExternalModuleRegistry modules, RecordContainerResolver containerResolver, ISpeFileOperations fileStore,
-        IRecordOwnershipResolver ownership, IPostUploadIndexingEnqueuer indexing, JobSubmissionService jobs,
-        IConfiguration configuration, CallerRecordAccessProbe probe, ILogger<Program> logger, CancellationToken ct) =>
+        IRecordOwnershipResolver ownership, IRelocatedFileIndexing indexing, JobSubmissionService jobs,
+        CallerRecordAccessProbe probe, ILogger<Program> logger, CancellationToken ct) =>
         UploadDocumentForParent(ExternalDataService.DocumentParentKind.Project, id, file, httpContext, dataService,
-            modules, containerResolver, fileStore, ownership, indexing, jobs, configuration, probe, logger, ct);
+            modules, containerResolver, fileStore, ownership, indexing, jobs, probe, logger, ct);
 
     private static Task<IResult> UploadMatterDocument(
         Guid id, IFormFile file, HttpContext httpContext, ExternalDataService dataService,
         ExternalModuleRegistry modules, RecordContainerResolver containerResolver, ISpeFileOperations fileStore,
-        IRecordOwnershipResolver ownership, IPostUploadIndexingEnqueuer indexing, JobSubmissionService jobs,
-        IConfiguration configuration, CallerRecordAccessProbe probe, ILogger<Program> logger, CancellationToken ct) =>
+        IRecordOwnershipResolver ownership, IRelocatedFileIndexing indexing, JobSubmissionService jobs,
+        CallerRecordAccessProbe probe, ILogger<Program> logger, CancellationToken ct) =>
         UploadDocumentForParent(ExternalDataService.DocumentParentKind.Matter, id, file, httpContext, dataService,
-            modules, containerResolver, fileStore, ownership, indexing, jobs, configuration, probe, logger, ct);
+            modules, containerResolver, fileStore, ownership, indexing, jobs, probe, logger, ct);
 
     private static Task<IResult> UploadWorkAssignmentDocument(
         Guid id, IFormFile file, HttpContext httpContext, ExternalDataService dataService,
         ExternalModuleRegistry modules, RecordContainerResolver containerResolver, ISpeFileOperations fileStore,
-        IRecordOwnershipResolver ownership, IPostUploadIndexingEnqueuer indexing, JobSubmissionService jobs,
-        IConfiguration configuration, CallerRecordAccessProbe probe, ILogger<Program> logger, CancellationToken ct) =>
+        IRecordOwnershipResolver ownership, IRelocatedFileIndexing indexing, JobSubmissionService jobs,
+        CallerRecordAccessProbe probe, ILogger<Program> logger, CancellationToken ct) =>
         UploadDocumentForParent(ExternalDataService.DocumentParentKind.WorkAssignment, id, file, httpContext, dataService,
-            modules, containerResolver, fileStore, ownership, indexing, jobs, configuration, probe, logger, ct);
+            modules, containerResolver, fileStore, ownership, indexing, jobs, probe, logger, ct);
 
     private static Task<IResult> UploadServiceRequestDocument(
         Guid id, IFormFile file, HttpContext httpContext, ExternalDataService dataService,
         ExternalModuleRegistry modules, RecordContainerResolver containerResolver, ISpeFileOperations fileStore,
-        IRecordOwnershipResolver ownership, IPostUploadIndexingEnqueuer indexing, JobSubmissionService jobs,
-        IConfiguration configuration, CallerRecordAccessProbe probe, [Microsoft.AspNetCore.Mvc.FromServices] ExternalInvoiceHiding? hideInvoices,
+        IRecordOwnershipResolver ownership, IRelocatedFileIndexing indexing, JobSubmissionService jobs,
+        CallerRecordAccessProbe probe, [Microsoft.AspNetCore.Mvc.FromServices] ExternalInvoiceHiding? hideInvoices,
         ILogger<Program> logger, CancellationToken ct) =>
         UploadDocumentForParent(ExternalDataService.DocumentParentKind.ServiceRequest, id, file, httpContext, dataService,
-            modules, containerResolver, fileStore, ownership, indexing, jobs, configuration, probe, logger, ct, hideInvoices);
+            modules, containerResolver, fileStore, ownership, indexing, jobs, probe, logger, ct, hideInvoices);
 
     private static Task<IResult> GetDocumentVersions(
         Guid id, Guid documentId, HttpContext httpContext, ExternalDataService dataService,
@@ -1997,8 +2112,8 @@ public static class ExternalProjectDataEndpoints
             dataService, modules, storageResolver, fileStore, entityService, logger, ct, hideInvoices);
 
     private static IResult DenyRoot(ExternalDataService.TodoRootKind rootKind) =>
-        Results.Problem(statusCode: 403, title: "Forbidden",
-            detail: $"You do not have access to this {RootNoun(rootKind)}");
+        Results.Problem(statusCode: 403, title: "Forbidden", detail: $"You do not have access to this {RootNoun(rootKind)}",
+            extensions: new Dictionary<string, object?> { ["reasonCode"] = "sdap.access.deny.insufficient_rights" }); // ADR-019: the siblings' stable code
 
     /// <summary>The user-facing noun of a root kind in a problem detail ("project", "matter", "work assignment").</summary>
     private static string RootNoun(ExternalDataService.TodoRootKind rootKind) => rootKind switch
@@ -2094,9 +2209,8 @@ public static class ExternalProjectDataEndpoints
         RecordContainerResolver containerResolver,
         ISpeFileOperations fileStore,
         IRecordOwnershipResolver ownership,
-        IPostUploadIndexingEnqueuer indexing,
+        IRelocatedFileIndexing indexing,
         JobSubmissionService jobs,
-        IConfiguration configuration,
         CallerRecordAccessProbe probe,
         ILogger<Program> logger,
         CancellationToken ct,
@@ -2253,138 +2367,22 @@ public static class ExternalProjectDataEndpoints
 
         // Task 063 (owner decision 2026-10-13): index AND profile the new document, both app-only. Only reached once
         // the bytes and the row exist; neither queue can change the 201.
-        await QueueIndexingAndProfileAsync(
-            parentKind, id, created.SprkDocumentid, pointers, file.ContentType,
-            indexing, jobs, configuration, httpContext.TraceIdentifier, logger);
+        // Task 022: the follow-up moved to the shared PostUploadFollowUp (the Console door runs the same one).
+        await PostUploadFollowUp.QueueIndexingAndProfileAsync(
+            parentKind.ToString(), id, created.SprkDocumentid,
+            new PostUploadFilePointers(pointers.DriveId, pointers.ItemId, pointers.FileName, pointers.FileSizeBytes, pointers.WebUrl),
+            file.ContentType, ExternalUploadSource, "[EXT-UPLOAD]",
+            indexing, jobs, httpContext.TraceIdentifier, logger);
 
         // Response carries the document row only — Graph pointers are never surfaced on this surface.
+        // #2687 (R4 D-2): Location names a route that exists — the document's content read under the same parent (no
+        // GET …/documents/{documentId} is mapped on this plane). It is authorized like every read here.
         return Results.Created(
-            $"/api/v1/external/{DocumentParentSegment(parentKind)}/{id}/documents/{created.SprkDocumentid}", created);
-    }
-
-    /// <summary>
-    /// Task 063 (owner decision 2026-10-13): queues app-only AI Search indexing and the document profile for a document an
-    /// external caller just uploaded, so it is searchable and profiled like an MDA upload. Best-effort: never throws.
-    /// </summary>
-    /// <remarks>
-    /// <para><b>App-only is correct for both.</b> The bytes were written by <see cref="ISpeFileOperations.UploadSmallAsync"/>
-    /// (the BFF's app identity), so this is an MI-written file, the precondition of
-    /// <see cref="IPostUploadIndexingEnqueuer.EnqueueAppOnlyIfApplicableAsync"/> (<c>.claude/constraints/auth.md</c>). The
-    /// external plane has no user token to queue, and neither job needs one: the profile job
-    /// (<see cref="AppOnlyDocumentAnalysisJobHandler"/>) reads the row and downloads the file app-only.</para>
-    /// <para><b>Each queue is independent</b>: the two run side by side, and an indexing failure does not stop the
-    /// profile. A failure is logged (identifiers and the queue's exception, no content — ADR-015) and never reaches the
-    /// response.</para>
-    /// <para><b>Bounded, and not cancelled with the request.</b> The bytes and the row are committed, so a caller that
-    /// disconnects now must not leave the document un-indexed and un-profiled (the reasoning of <c>OfficeProfileQueue</c>).
-    /// But the Service Bus client's default retry budget can hold a send for minutes when the namespace hangs; holding the
-    /// 201 that long would time the SPA out on an upload that DID land, and its retry would then meet the route's 409.
-    /// So both share one <see cref="PostUploadQueueBudget"/> of their own: a timeout is logged like any other queue
-    /// failure, and the 201 goes out.</para>
-    /// <para><b>Tenant</b> is the Spaarke tenant from configuration, as every app-only producer reads it — never the
-    /// caller token's <c>tid</c>, which names a CIAM directory or a customer's home directory.</para>
-    /// </remarks>
-    private static async Task QueueIndexingAndProfileAsync(
-        ExternalDataService.DocumentParentKind parentKind,
-        Guid parentId,
-        string? documentId,
-        ExternalUploadedFilePointers pointers,
-        string? contentType,
-        IPostUploadIndexingEnqueuer indexing,
-        JobSubmissionService jobs,
-        IConfiguration configuration,
-        string correlationId,
-        ILogger logger)
-    {
-        using var budget = new CancellationTokenSource(PostUploadQueueBudget);
-        await Task.WhenAll(QueueIndexingAsync(budget.Token), QueueProfileAsync(budget.Token));
-
-        async Task QueueIndexingAsync(CancellationToken queueCt)
-        {
-            try
-            {
-                var result = await indexing.EnqueueAppOnlyIfApplicableAsync(
-                    new PostUploadIndexingRequest(
-                        TenantId: configuration["TENANT_ID"] ?? configuration["AzureAd:TenantId"] ?? "",
-                        DriveId: pointers.DriveId,
-                        ItemId: pointers.ItemId,
-                        FileName: pointers.FileName,
-                        FileSizeBytes: pointers.FileSizeBytes,
-                        ContentType: contentType,
-                        DocumentId: documentId,
-                        ParentEntity: null, // the app-only handler resolves the governing parent from the document row
-                        Source: ExternalUploadSource,
-                        CorrelationId: correlationId),
-                    queueCt);
-
-                // The production enqueuer reports its own failure as a result rather than throwing; surface it here with the
-                // document and parent ids so a failed enqueue is findable from the route's log. The 201 is unchanged.
-                if (result.FailureReason is not null)
-                {
-                    logger.LogWarning(
-                        "[EXT-UPLOAD] Queueing indexing for document {DocumentId} ({ParentKind} {ParentId}) failed ({FailureReason}); the upload stands",
-                        documentId, parentKind, parentId, result.FailureReason);
-                }
-            }
-            catch (Exception ex)
-            {
-                // Defensive: the enqueuer catches and logs its own failures; this keeps a throw from ever reaching the 201.
-                logger.LogWarning(ex,
-                    "[EXT-UPLOAD] Queueing indexing for document {DocumentId} ({ParentKind} {ParentId}) failed; the upload stands",
-                    documentId, parentKind, parentId);
-            }
-        }
-
-        async Task QueueProfileAsync(CancellationToken queueCt)
-        {
-            if (!Guid.TryParse(documentId, out var documentGuid))
-            {
-                logger.LogWarning(
-                    "[EXT-UPLOAD] Not queueing the profile: the created document id '{DocumentId}' ({ParentKind} {ParentId}) is not a GUID",
-                    documentId, parentKind, parentId);
-                return;
-            }
-
-            try
-            {
-                await jobs.SubmitJobAsync(
-                    new JobContract
-                    {
-                        JobId = Guid.NewGuid(),
-                        JobType = AppOnlyDocumentAnalysisJobHandler.JobTypeName,
-                        SubjectId = documentGuid.ToString(),
-                        CorrelationId = correlationId,
-                        IdempotencyKey = AppOnlyDocumentAnalysisJobHandler.ProfileIdempotencyKey(documentGuid),
-                        Attempt = 1,
-                        MaxAttempts = 3,
-                        CreatedAt = DateTimeOffset.UtcNow,
-                        Payload = JsonDocument.Parse(JsonSerializer.Serialize(new
-                        {
-                            DocumentId = documentGuid,
-                            Source = ExternalUploadSource,
-                            EnqueuedAt = DateTimeOffset.UtcNow,
-                        })),
-                    },
-                    queueCt);
-            }
-            catch (Exception ex)
-            {
-                logger.LogWarning(ex,
-                    "[EXT-UPLOAD] Queueing the document profile for document {DocumentId} ({ParentKind} {ParentId}) failed; the upload stands",
-                    documentId, parentKind, parentId);
-            }
-        }
+            $"/api/v1/external/{DocumentParentSegment(parentKind)}/{id}/documents/{created.SprkDocumentid}/content", created);
     }
 
     /// <summary>The <c>Source</c> the external upload's index request and profile job carry (telemetry only).</summary>
     private const string ExternalUploadSource = "ExternalUpload";
-
-    /// <summary>
-    /// How long an external upload's response waits for its two post-upload queues (task 063). A healthy Service Bus send
-    /// takes well under a second and the client's transient retries a few seconds; past this the namespace is degraded,
-    /// and the upload's 201 must not wait on it.
-    /// </summary>
-    private static readonly TimeSpan PostUploadQueueBudget = TimeSpan.FromSeconds(15);
 
     /// <summary>The route segment of a document parent, for the Location of a created document.</summary>
     private static string DocumentParentSegment(ExternalDataService.DocumentParentKind parentKind) => parentKind switch
@@ -2565,11 +2563,41 @@ public static class ExternalProjectDataEndpoints
         var rows = await WithEventEditAffordancesAsync(
             events.Value, callerContext, httpContext, probe, privileges, logger, ct);
 
+        // R4 review F1 (FR-06/07): the event delete route's list-level answer (the documents list's D-27 rule): Read on the
+        // root was confirmed above; the route's own ceiling (DeleteEvent) and, for a Dataverse-decided caller, the sprk_event
+        // Delete privilege.
+        // #3154 review round 2 (#3619): that Read again on the principal the delete route would hand its handler.
+        var deletePrincipal = await WorkforceRoleCeilingGate.PrincipalForRouteAsync(
+            callerContext, privileges, WorkforceRoleCeilingGate.DeleteEvent, ct);
+        var canDelete = await WorkforceRoleCeilingGate.AdmitsAsync(callerContext, privileges, WorkforceRoleCeilingGate.DeleteEvent, ct)
+                        && RightsForRoot(deletePrincipal, rootKind, rootId).HasFlag(Spaarke.Dataverse.AccessRights.Read)
+                        && await DataverseAdmitsDeleteAsync(callerContext, CallerPrivilegeReader(probe, httpContext), DeleteEventPrivilege, logger, ct);
+
+        // #3433, D-58 (#3744): every row says whether the delete route would admit it — the list-level answer AND the route's own
+        // row decision (DeleteOwnRowDecisionAsync: the creator stamp, Read on EVERY root the event is filed under, and for a
+        // Dataverse-decided caller Dataverse's Delete on the row, through the edit decision's remembered row question,
+        // EventRowRightsReader, so a row is asked once for both), for the principal the route would hand its handler. Never the
+        // creator stamp alone: an event also filed under a record the caller cannot read is false. An event's parents are roots,
+        // decided from the principal's rights, so no parent is read. The route still decides every delete. Review F1: when that
+        // principal is narrower than the caller's (#3154), the row must also pass the list's own hiding rules for it.
+        var rowCanDelete = await RowDeleteAffordancesAsync(
+            ExternalDataService.DeletableKind.Event,
+            rows.Select(e => new DeleteAffordanceRow(e.SprkEventid, e.DeleteTarget, e.RuleRoots, e.InvoiceLinks)).ToList(),
+            canDelete, callerContext, deletePrincipal, routeParentRead: null,
+            // The route's parent read (RightsForDocumentParentAsync) for a root parent is RightsForRoot on the principal: no read.
+            // A parent that is not a root (never an event's) is None, so its row is false.
+            _ => (parent, _) => Task.FromResult<(Spaarke.Dataverse.AccessRights, IResult?)>(
+                (RightsForRoot(deletePrincipal, RootKindOf(parent.Kind), parent.Id), null)),
+            EventRowRightsReader(deletePrincipal, probe, httpContext, logger), dataService, hideInvoices, logger, ct);
+        for (var i = 0; i < rows.Count; i++)
+            rows[i].CanDelete = rowCanDelete[i];
+
         return Results.Ok(new ExternalCollectionResponse<ExternalEventDto>
         {
             Value = rows,
             Truncated = events.Truncated,
             CanCreate = canCreate,
+            CanDelete = canDelete,
             CanCreateTask = canCreateTask,
             CreatableEventTypes = creatable.Select(ToTypeOptionDto).ToList(),
         });
@@ -2771,6 +2799,17 @@ public static class ExternalProjectDataEndpoints
             if (!await WorkforceRoleCeilingGate.AdmitsAsync(callerContext, privileges, WorkforceRoleCeilingGate.AssignEventContact, ct))
                 return DenyEventAssign(rootKind);
 
+            // #3154 review round 2 (owner decision B): when the create right on the root is only the linked WorkforceHome contact's,
+            // the role must also let that contact read contacts, as the contact signing in itself would be asked (a systemuser too).
+            // #3154 part 5b: a Create Dataverse itself grants on the root (AppendTo plus the event Create privilege) is not linked-only.
+            if (!await WorkforceRoleCeilingGate.AdmitsLinkedTermAsync(
+                    callerContext, privileges, WorkforceRoleCeilingGate.AssignEventContact,
+                    GrantRootsOf(new[] { (rootKind, id) }), Spaarke.Dataverse.AccessRights.Create,
+                    RightsWithoutLinkedTerm(callerContext, CallerRightsReader(probe, httpContext), logger,
+                        Sprk.Bff.Api.Api.Events.EventEndpoints.CreateEventPrivilege, CallerPrivilegeReader(probe, httpContext)),
+                    ct))
+                return DenyEventAssign(rootKind);
+
             // A create is filed under the route root only, so checking the root's assignable set is sufficient (coordinator, 2026-11-16).
             if (await AssigneeDecisionAsync(contactAccess, rootKind, id, assignee, ct) is { } assigneeRefusal)
                 return assigneeRefusal;
@@ -2792,7 +2831,9 @@ public static class ExternalProjectDataEndpoints
 
         // Task 030 (FR-25): the creator stamp comes from the resolved principal.
         var created = await dataService.CreateEventAsync(rootKind, id, request, owningTeamId, callerContext, ct);
-        return Results.Created($"/api/v1/external/{RootRouteSegment(rootKind)}/{id}/events/{created.SprkEventid}", created);
+        // #2687 (R4 D-2): Location names the event read that exists (GET /events/{id}); no GET …/{root}/{id}/events/{eventId}
+        // is mapped on this plane. That read re-checks Read on every parent of the event.
+        return Results.Created($"/api/v1/external/events/{created.SprkEventid}", created);
     }
 
     /// <summary>The event create's insufficient-rights 403 (its detail and <c>reasonCode</c> are the shipped ones).</summary>
@@ -2856,8 +2897,10 @@ public static class ExternalProjectDataEndpoints
         }
         catch (Exception ex) when (!(ex is OperationCanceledException && ct.IsCancellationRequested))
         {
-            logger.LogInformation(ex,
-                "[EXT-EVENT] AppendTo on event type {EventTypeId} could not be read. TraceId={TraceId}", eventTypeId, traceId);
+            // #3313 (R4 D-46): the exception's type only, never its text (NFR-04: no tenant, oid, UPN, email or token in logs).
+            logger.LogInformation(
+                "[EXT-EVENT] AppendTo on event type {EventTypeId} could not be read | ExceptionType {ExceptionType}. TraceId={TraceId}",
+                eventTypeId, ex.GetType().Name, traceId);
             return null;
         }
 
@@ -3173,6 +3216,8 @@ public static class ExternalProjectDataEndpoints
             return rows;
 
         var ceiling = await WorkforceRoleCeilingGate.AdmitsAsync(caller, privileges, WorkforceRoleCeilingGate.UpdateEvent, ct);
+        // #3154 review round 2 (#3619): canEdit is decided on the principal the PATCH would hand its handler.
+        caller = await WorkforceRoleCeilingGate.PrincipalForRouteAsync(caller, privileges, WorkforceRoleCeilingGate.UpdateEvent, ct);
         if (!ceiling || (caller.DataverseConfirmsWrites && rows.Count > EventEditAffordanceRowLimit))
         {
             if (ceiling)
@@ -3203,7 +3248,14 @@ public static class ExternalProjectDataEndpoints
                     && await EventEditDecisionAsync(caller, eventId, parentsOf[i], readCallerRights, logger, inner, rootCache, httpContext)
                         .ConfigureAwait(false) == EventEditDecision.Allowed).ConfigureAwait(false);
 
-        return rows.Select((row, i) => WithAffordances(row, canEdit[i], mayAssign)).ToList();
+        // #3154 review round 2 (owner decision B): a reassign whose edit right on the row's roots is only the linked contact's also
+        // needs the Contact Read ceiling, as that contact would (asked only for an editable row).
+        var mayAssignRow = new bool[rows.Count];
+        for (var i = 0; i < rows.Count; i++)
+            mayAssignRow[i] = mayAssign && canEdit[i]
+                && await AdmitsEventReassignAsync(caller, privileges, parentsOf[i], readCallerRights, logger, ct);
+
+        return rows.Select((row, i) => WithAffordances(row, canEdit[i], mayAssignRow[i])).ToList();
     }
 
     /// <summary>The bound on concurrent event-row questions for the list's <c>canEdit</c> (as <see cref="EventTypeProbeConcurrency"/>).</summary>
@@ -3229,6 +3281,61 @@ public static class ExternalProjectDataEndpoints
     /// </summary>
     private static Task<bool> AdmitsEventAssignAsync(CallerPrincipal caller, IDataversePrivilegeChecker privileges, CancellationToken ct) =>
         WorkforceRoleCeilingGate.AdmitsAsync(caller, privileges, WorkforceRoleCeilingGate.AssignEventContact, ct);
+
+    /// <summary>
+    /// #3154 review round 2 (owner decision B): the Contact Read ceiling a reassign needs when the edit right it uses on the
+    /// event's roots is only the linked WorkforceHome contact's (<see cref="WorkforceRoleCeilingGate.AdmitsLinkedTermAsync"/>
+    /// with Write): asked of a systemuser too, as the contact signing in itself would be asked. The PATCH reassign and
+    /// <c>canReassign</c> both ask it, after <see cref="AdmitsEventAssignAsync"/>.
+    /// </summary>
+    /// <remarks>#3154 part 5b: an edit right Dataverse itself grants on a root is not linked-only (<see cref="RightsWithoutLinkedTerm"/>).</remarks>
+    private static Task<bool> AdmitsEventReassignAsync(
+        CallerPrincipal caller, IDataversePrivilegeChecker privileges,
+        IEnumerable<(ExternalDataService.TodoRootKind Kind, Guid Id)> roots,
+        Func<string, Guid, CancellationToken, Task<Spaarke.Dataverse.AccessRights?>> readCallerRights,
+        ILogger logger, CancellationToken ct) =>
+        WorkforceRoleCeilingGate.AdmitsLinkedTermAsync(
+            caller, privileges, WorkforceRoleCeilingGate.AssignEventContact, GrantRootsOf(roots),
+            Spaarke.Dataverse.AccessRights.Write, RightsWithoutLinkedTerm(caller, readCallerRights, logger), ct);
+
+    /// <summary>
+    /// #3154 part 5b (review round 3: "a right Dataverse itself grants is never linked-only"): the reader
+    /// <see cref="WorkforceRoleCeilingGate.AdmitsLinkedTermAsync"/> asks for a Dataverse-decided caller — the caller's rights on a
+    /// root WITHOUT the linked WorkforceHome contact's term, widened by Dataverse's own answer exactly as the write route widens
+    /// them (<see cref="RightsForRootWriteAsync"/>, the same app-only reader; a route that creates a child names its Create
+    /// privilege as the route does). An unanswered right adds nothing, so the ceiling is then still asked (fail closed).
+    /// </summary>
+    private static Func<(ExternalGrantRootType RootType, Guid RootId), CancellationToken, Task<Spaarke.Dataverse.AccessRights>>
+        RightsWithoutLinkedTerm(
+            CallerPrincipal caller,
+            Func<string, Guid, CancellationToken, Task<Spaarke.Dataverse.AccessRights?>> readCallerRights,
+            ILogger logger,
+            string? childCreatePrivilege = null,
+            Func<string, CancellationToken, Task<bool?>>? readCallerPrivilege = null)
+    {
+        var own = caller.WithoutLinkedContactOnlyRights();
+        return async (root, ct) => RootKindOf(root.RootType) is { } kind
+            ? (await RightsForRootWriteAsync(own, kind, root.RootId, readCallerRights, logger, ct,
+                childCreatePrivilege, readCallerPrivilege)).Rights
+            : Spaarke.Dataverse.AccessRights.None;
+    }
+
+    /// <summary>The route root kind of a grant root type (<see cref="GrantRootTypeOf"/> reversed); null for any other value.</summary>
+    private static ExternalDataService.TodoRootKind? RootKindOf(ExternalGrantRootType rootType) => rootType switch
+    {
+        ExternalGrantRootType.Project => ExternalDataService.TodoRootKind.Project,
+        ExternalGrantRootType.Matter => ExternalDataService.TodoRootKind.Matter,
+        ExternalGrantRootType.WorkAssignment => ExternalDataService.TodoRootKind.WorkAssignment,
+        _ => null,
+    };
+
+    /// <summary>The grant roots of event parents (the ones a grant can name; others are skipped).</summary>
+    private static IEnumerable<(ExternalGrantRootType RootType, Guid RootId)> GrantRootsOf(
+        IEnumerable<(ExternalDataService.TodoRootKind Kind, Guid Id)> roots) =>
+        roots.Select(r => (Type: GrantRootTypeOf(r.Kind), r.Id))
+            .Where(r => r.Type is not null)
+            .Select(r => (r.Type!.Value, r.Id))
+            .ToList();
 
     /// <summary>
     /// The DTO with its edit affordances set (and, for the single GET, its regarding record). <c>canReassign</c> (R4 task 014c) is
@@ -3368,11 +3475,23 @@ public static class ExternalProjectDataEndpoints
         var ceiling = await WorkforceRoleCeilingGate.CeilingForAsync(callerContext, privileges, ct);
         if (ceiling is { IsAvailable: false })
             return EventUnavailable();
-        foreach (var (kind, _) in roots)
+        foreach (var (kind, rootId) in roots)
         {
             if (!await WorkforceRoleCeilingGate.AdmitsAsync(callerContext, privileges, ReadEventsCeiling(kind), ct))
             {
                 logger.LogInformation("[EXT-EVENT] Event {Id} withheld: the workforce role does not read its {ParentKind}", id, kind);
+                return Sprk.Bff.Api.Infrastructure.Errors.ProblemDetailsHelper.UniformRecordNotFound(httpContext);
+            }
+
+            // #3154 part 5a: AdmitsAsync always admits a systemuser, and the route binds the linked WorkforceHome contact's term to
+            // Event Read only. A parent read ONLY through that contact's grants stays readable only where the role lets that
+            // contact read the parent's events list (ReadEventsCeiling), as the contact signing in itself gets the 404 above.
+            var bound = await WorkforceRoleCeilingGate.PrincipalForRouteAsync(callerContext, privileges, ReadEventsCeiling(kind), ct);
+            if (!RightsForRoot(bound, kind, rootId).HasFlag(Spaarke.Dataverse.AccessRights.Read))
+            {
+                logger.LogInformation(
+                    "[EXT-EVENT] Event {Id} withheld: its {ParentKind} is read only through the linked contact, whose role does not read it",
+                    id, kind);
                 return Sprk.Bff.Api.Infrastructure.Errors.ProblemDetailsHelper.UniformRecordNotFound(httpContext);
             }
         }
@@ -3397,11 +3516,38 @@ public static class ExternalProjectDataEndpoints
             return Sprk.Bff.Api.Infrastructure.Errors.ProblemDetailsHelper.UniformRecordNotFound(httpContext);
         }
 
+        // #3154 review round 2 (#3619): each affordance is decided on the principal its write route would hand its handler, so a
+        // right only the linked WorkforceHome contact's grants give is not offered where the role does not let that contact use it.
+        var editPrincipal = await WorkforceRoleCeilingGate.PrincipalForRouteAsync(
+            callerContext, privileges, WorkforceRoleCeilingGate.UpdateEvent, ct);
         var canEdit = await WorkforceRoleCeilingGate.AdmitsAsync(callerContext, privileges, WorkforceRoleCeilingGate.UpdateEvent, ct)
-            && await EventEditDecisionAsync(callerContext, id, roots, CallerRightsReader(probe, httpContext), logger, ct,
+            && await EventEditDecisionAsync(editPrincipal, id, roots, CallerRightsReader(probe, httpContext), logger, ct,
                 httpContext: httpContext) == EventEditDecision.Allowed;
-        var mayAssign = canEdit && await AdmitsEventAssignAsync(callerContext, privileges, ct);
-        return Results.Ok(WithAffordances(served, canEdit, mayAssign, withRegarding: true));
+        var mayAssign = canEdit && await AdmitsEventAssignAsync(callerContext, privileges, ct)
+                        && await AdmitsEventReassignAsync(
+                            editPrincipal, privileges, roots, CallerRightsReader(probe, httpContext), logger, ct);
+        var affordances = WithAffordances(served, canEdit, mayAssign, withRegarding: true);
+        // R4 review F1: the delete route's answer (the lists' canDelete; Read on every parent was just proved above — and, #3154
+        // review round 2, is proved again on the principal the delete route would hand its handler).
+        // #3433, D-58 (#3744): and the route's own row decision (DeleteOwnRowDecisionAsync — the creator stamp, Read on every parent
+        // through the route's parent read, and for a Dataverse-decided caller Dataverse's Delete on this event, through the edit
+        // decision's remembered row question), for the principal the delete route would hand its handler; unanswered is false. An
+        // event the caller did not create (the stamps this GET already read) is false without asking anything, as on the lists.
+        // Review F1: when that principal is narrower than the caller's (#3154), the event must also pass, for it, the hiding rules
+        // this GET applied for the caller (the route's steps 3 and 4), decided over what this GET already read.
+        var deletePrincipal = await WorkforceRoleCeilingGate.PrincipalForRouteAsync(
+            callerContext, privileges, WorkforceRoleCeilingGate.DeleteEvent, ct);
+        affordances.CanDelete = ExternalDataService.IsCreatedByCaller(target!, deletePrincipal)
+                                && await WorkforceRoleCeilingGate.AdmitsAsync(callerContext, privileges, WorkforceRoleCeilingGate.DeleteEvent, ct)
+                                && await DataverseAdmitsDeleteAsync(callerContext, CallerPrivilegeReader(probe, httpContext), DeleteEventPrivilege, logger, ct)
+                                && (ReferenceEquals(deletePrincipal, callerContext)
+                                    || (await ListedForAsync(deletePrincipal, new[] { (served.RuleRoots, served.InvoiceLinks) },
+                                        dataService, hideInvoices, logger, "event-delete-affordance", ct))[0])
+                                && OffersDelete((await DeleteOwnRowDecisionAsync(
+                                    deletePrincipal, ExternalDataService.DeletableKind.Event, id, target!,
+                                    RouteParentReader(deletePrincipal, dataService, modules, hideInvoices),
+                                    EventRowRightsReader(deletePrincipal, probe, httpContext, logger), logger, ct)).Outcome);
+        return Results.Ok(affordances);
     }
 
     /// <summary>
@@ -3416,6 +3562,13 @@ public static class ExternalProjectDataEndpoints
     /// <see cref="ExternalDataService.UpdateEventAsync"/>, of ONLY the allow-listed columns
     /// (<see cref="BuildEventUpdateWithReassign"/>).</para>
     /// <para>Any status may be set; its <c>statecode</c> is written with it (<see cref="Spaarke.Dataverse.EventStatusCode.GetStateCode"/>).</para>
+    /// <para><b>#3933 (ADR-002, one owner per invariant).</b> The status triple and the due date are built by their one owner,
+    /// <see cref="Spaarke.Dataverse.EventStateColumns"/>. A due date brings the reschedule stamps (rescheduled-by = the caller's
+    /// contact, left out when there is none). A move to Completed from another status brings the completion date
+    /// (<see cref="Sprk.Bff.Api.Services.Events.EventsCapability.CompletionDateForCallerAsync"/>) and, after the write, the Completed
+    /// event log (<see cref="Sprk.Bff.Api.Services.Events.EventsCapability.LogCompletionAsync"/>), as the complete core does. Whether it
+    /// is a transition is judged on the CURRENT status, read in (4): the full read when a reassign or due-date rule needs it, else
+    /// <see cref="ExternalDataService.GetEventStatusAsync"/> (the status column alone).</para>
     /// <para><b>Reassign</b> (R4 task 014c, owner option (a) "match internal reassign"; uac-r2 conditions). A non-null
     /// <c>assignedToContactId</c>, after (3): (a) the role's Contact Read ceiling (<see cref="WorkforceRoleCeilingGate.AssignEventContact"/>)
     /// before any assignable set is asked — refused is 403 <c>event_assign</c>; (b) open work only, judged on the event's CURRENT
@@ -3432,7 +3585,12 @@ public static class ExternalProjectDataEndpoints
         Guid id, UpdateExternalEventRequest request, HttpContext httpContext, ExternalDataService dataService,
         ExternalModuleRegistry modules, CallerRecordAccessProbe probe, IDataversePrivilegeChecker privileges,
         RecordContactAccessService contactAccess,
-        [Microsoft.AspNetCore.Mvc.FromServices] ExternalInvoiceHiding? hideInvoices, ILogger<Program> logger, CancellationToken ct)
+        [Microsoft.AspNetCore.Mvc.FromServices] ExternalInvoiceHiding? hideInvoices, ILogger<Program> logger,
+        [Microsoft.AspNetCore.Mvc.FromServices] Spaarke.Dataverse.IEventDataverseService events,
+        [Microsoft.AspNetCore.Mvc.FromServices] IRecordOwnershipResolver ownership,
+        [Microsoft.AspNetCore.Mvc.FromServices] Sprk.Bff.Api.Services.Ai.Context.ICallerSystemUserResolver callerResolver,
+        [Microsoft.AspNetCore.Mvc.FromServices] Spaarke.Dataverse.IGenericEntityService entities,
+        CancellationToken ct)
     {
         var callerContext = GetCallerPrincipal(httpContext);
         if (callerContext is null) return MissingContextResult();
@@ -3496,12 +3654,35 @@ public static class ExternalProjectDataEndpoints
 
         // R4 task 014c (a): naming an assignee asks the assignable set, which is contact data: the role must read contacts, checked
         // BEFORE any set is asked (uac-r2 gate F3, as the create does). The edit right above already ran (G5).
-        if (reassignTo is not null && !await AdmitsEventAssignAsync(callerContext, privileges, ct))
+        if (reassignTo is not null
+            && (!await AdmitsEventAssignAsync(callerContext, privileges, ct)
+                || !await AdmitsEventReassignAsync(callerContext, privileges, RootsOf(target!),
+                    CallerRightsReader(probe, httpContext), logger, ct)))
             return DenyEventAssign(RootsOf(target!)[0].Kind);
 
         // (4) The app-only read of the event's own fields, once, only when a rule needs it — after the right check (G5).
+        // #3933: a move to Completed needs the CURRENT status too, so the completion (its date and event log, the complete core's
+        // side effects) is recorded only on the transition, never re-dated on an event that is already Completed. When no other
+        // rule needs the full read, that is ONE read of the status column alone (GetEventStatusAsync): it applies none of the
+        // lists' rules, so the PATCH answers as it did before #3933 (a missing row is the 404 the write would give; only a read
+        // that fails is the 503, and then nothing is written).
         var clearsDueDate = request.DueDateSent && request.SprkDuedate is null;
-        if (clearsDueDate || reassignTo is not null)
+        var setsCompleted = request.StatusSent && request.SprkStatus == Spaarke.Dataverse.EventStatusCode.Completed;
+        int? previousStatus = null;
+        if (setsCompleted && !clearsDueDate && reassignTo is null)
+        {
+            try
+            {
+                if (await dataService.GetEventStatusAsync(id, ct) is not { } status)
+                    return Sprk.Bff.Api.Infrastructure.Errors.ProblemDetailsHelper.UniformRecordNotFound(httpContext);
+                previousStatus = status.Status;
+            }
+            catch (ExternalDataService.DataverseUnavailableException)
+            {
+                return EventUnavailable();
+            }
+        }
+        else if (clearsDueDate || reassignTo is not null)
         {
             try
             {
@@ -3510,6 +3691,7 @@ public static class ExternalProjectDataEndpoints
                     return EventUnavailable();
                 if (current.Value.Count == 0)
                     return Sprk.Bff.Api.Infrastructure.Errors.ProblemDetailsHelper.UniformRecordNotFound(httpContext);
+                previousStatus = current.Value[0].SprkStatus;
 
                 // R4 task 014c (b): only open work is reassigned, judged on the CURRENT status (the internal gate,
                 // EventDueAssigneeWrite.ReadStatusAsync, reads the row's status before its write); a status in the same PATCH does
@@ -3563,6 +3745,16 @@ public static class ExternalProjectDataEndpoints
                 return EventBadRequest("This person cannot be assigned here.", ExternalDataService.EventAssigneeNotAllowedErrorCode);
         }
 
+        // #3933 (ADR-002): a move to Completed carries the completion date, as the complete core's does: the caller's local date,
+        // the UTC date when it cannot be resolved (it never fails). Only on the transition.
+        var completes = setsCompleted && previousStatus != Spaarke.Dataverse.EventStatusCode.Completed;
+        if (completes)
+        {
+            var completedDate = await Sprk.Bff.Api.Services.Events.EventsCapability.CompletionDateForCallerAsync(
+                httpContext, callerResolver, entities, logger, ct);
+            Spaarke.Dataverse.EventStateColumns.AddStatus(payload, Spaarke.Dataverse.EventStatusCode.Completed, completedDate);
+        }
+
         // (5) The write: only the allow-listed columns the body sent.
         try
         {
@@ -3573,6 +3765,12 @@ public static class ExternalProjectDataEndpoints
         {
             return EventUnavailable();
         }
+
+        // #3933: the completion's event log after the write committed, as the complete core writes it (best effort, never a failure).
+        if (completes)
+            await Sprk.Bff.Api.Services.Events.EventsCapability.LogCompletionAsync(events, ownership, id,
+                previousStatus is { } previous ? Spaarke.Dataverse.EventStatusCode.GetDisplayName(previous) : "Unknown",
+                logger, httpContext, ct);
 
         return Results.NoContent();
     }
@@ -3597,7 +3795,8 @@ public static class ExternalProjectDataEndpoints
             Sprk.Bff.Api.Api.Events.EventDueAssigneeWrite.AddReassignColumns(body, assignee, callerContactId, now);
         }
 
-        foreach (var (column, value) in ExternalDataService.BuildEventUpdatePayload(request))
+        // #3933: a due date is stamped rescheduled by the caller's contact (left out when there is none), as the internal reschedule.
+        foreach (var (column, value) in ExternalDataService.BuildEventUpdatePayload(request, now, callerContactId))
             body[column] = value;
         return body;
     }
@@ -3621,16 +3820,25 @@ public static class ExternalProjectDataEndpoints
             || !RightsForRoot(callerContext, rootKind, id).HasFlag(Spaarke.Dataverse.AccessRights.Read))
             return DenyRoot(rootKind);
 
-        var rights = await RightsForRootWriteAsync(
-            callerContext, rootKind, id, CallerRightsReader(probe, httpContext), logger, ct,
-            Sprk.Bff.Api.Api.Events.EventEndpoints.CreateEventPrivilege, CallerPrivilegeReader(probe, httpContext));
-        var mayCreate = rights.Rights.HasFlag(Spaarke.Dataverse.AccessRights.Create)
+        // #3154 review round 2 (#3619): the create right and the edit right are each decided on the principal the create route and
+        // the PATCH would hand their handlers, so a right only the linked WorkforceHome contact's grants give opens this set only
+        // where the role lets that contact create or edit an event (the same principal, and one read, unless that term is bound).
+        Task<ConfirmedRights> RightsOnAsync(CallerPrincipal principal) =>
+            RightsForRootWriteAsync(
+                principal, rootKind, id, CallerRightsReader(probe, httpContext), logger, ct,
+                Sprk.Bff.Api.Api.Events.EventEndpoints.CreateEventPrivilege, CallerPrivilegeReader(probe, httpContext));
+
+        var createPrincipal = await WorkforceRoleCeilingGate.PrincipalForRouteAsync(callerContext, privileges, CreateEventCeiling(rootKind), ct);
+        var editPrincipal = await WorkforceRoleCeilingGate.PrincipalForRouteAsync(callerContext, privileges, WorkforceRoleCeilingGate.UpdateEvent, ct);
+        var createRights = await RightsOnAsync(createPrincipal);
+        var editRights = ReferenceEquals(editPrincipal, createPrincipal) ? createRights : await RightsOnAsync(editPrincipal);
+        var mayCreate = createRights.Rights.HasFlag(Spaarke.Dataverse.AccessRights.Create)
             && await WorkforceRoleCeilingGate.AdmitsAsync(callerContext, privileges, CreateEventCeiling(rootKind), ct);
-        var mayEdit = rights.Rights.HasFlag(Spaarke.Dataverse.AccessRights.Write)
+        var mayEdit = editRights.Rights.HasFlag(Spaarke.Dataverse.AccessRights.Write)
             && await WorkforceRoleCeilingGate.AdmitsAsync(callerContext, privileges, WorkforceRoleCeilingGate.UpdateEvent, ct);
         if (!mayCreate && !mayEdit)
         {
-            if (rights.IsUnavailableFor(Spaarke.Dataverse.AccessRights.Create) || rights.IsUnavailableFor(Spaarke.Dataverse.AccessRights.Write))
+            if (createRights.IsUnavailableFor(Spaarke.Dataverse.AccessRights.Create) || editRights.IsUnavailableFor(Spaarke.Dataverse.AccessRights.Write))
                 return DataverseRightsUnavailable();
             return DenyEventAssign(rootKind);
         }
@@ -3931,55 +4139,18 @@ public static class ExternalProjectDataEndpoints
         }
 
         // (1) The creator stamp. Absent and not-yours deny identically.
-        if (target is null || !ExternalDataService.IsCreatedByCaller(target, caller))
+        if (target is null)
         {
             logger.LogWarning("[EXT-DELETE] Refused {Kind} {Id}: absent or not created by the caller", kind, id);
             return DenyDeleteOwn();
         }
 
-        // (2) Read on every parent this plane authorizes (the modelled lookups only).
-        if (target.Parents.Count == 0 || target.HasUnreadableParentLink)
-        {
-            logger.LogWarning("[EXT-DELETE] Refused {Kind} {Id}: filed to no parent this plane authorizes", kind, id);
-            return DenyDeleteOwn();
-        }
-
-        foreach (var parent in target.Parents)
-        {
-            var (rights, fault, _) = await RightsForDocumentParentAsync(
-                caller, parent.Kind, parent.Id, dataService, modules, ct, hideInvoices: hideInvoices);
-            if (fault is not null)
-                return fault;
-            if (!rights.HasFlag(Spaarke.Dataverse.AccessRights.Read))
-            {
-                logger.LogWarning("[EXT-DELETE] Refused {Kind} {Id}: no Read on its {ParentKind} {ParentId}",
-                    kind, id, parent.Kind, parent.Id);
-                return DenyDeleteOwn();
-            }
-        }
-
-        // (2b) Task 036 (FR-20, owner round 59 item 2): a caller whose access Dataverse decided must ALSO hold Delete on the
-        //      row itself in Dataverse, asked as the caller. The creator stamp stays required (FR-26): Dataverse adds its own
-        //      answer, it never stands in for the stamp. A question Dataverse gave no answer to (a timeout, a fault, an answer
-        //      not about the user) is the 503 — a read that FAILED, never a 403 (fix round 4, F1) — and nothing is deleted.
-        if (caller.DataverseConfirmsWrites)
-        {
-            var confirmed = await WithDataverseRightsAsync(
-                caller, Spaarke.Dataverse.AccessRights.Read, ExternalDataService.GetDeletableBinding(kind).EntitySet, id,
-                readCallerRights, logger, ct);
-            if (confirmed.IsUnavailableFor(Spaarke.Dataverse.AccessRights.Delete))
-            {
-                logger.LogWarning(
-                    "[EXT-DELETE] {Kind} {Id}: Dataverse gave no answer for the caller's Delete on it; nothing deleted", kind, id);
-                return DeleteOwnUnavailable();
-            }
-
-            if (!confirmed.Rights.HasFlag(Spaarke.Dataverse.AccessRights.Delete))
-            {
-                logger.LogWarning("[EXT-DELETE] Refused {Kind} {Id}: Dataverse does not grant the caller Delete on it", kind, id);
-                return DenyDeleteOwn();
-            }
-        }
+        // (1)-(2b) D-58 (#3744): ONE row decision (DeleteOwnRowDecisionAsync), which the document lists' per-row canDelete also
+        // asks, so the list cannot offer a Delete this route refuses. Here each parent is read live, in order, as before.
+        var verdict = await DeleteOwnRowDecisionAsync(
+            caller, kind, id, target, RouteParentReader(caller, dataService, modules, hideInvoices), readCallerRights, logger, ct);
+        if (DeleteOwnRefusal(verdict, kind, id, logger) is { } refusal)
+            return refusal;
 
         // (3) Task 187 (owner round 99, D-123): a to-do, event or (fix round 1, owner decision D3) document whose LIVE parent
         //     sits under a SECURE root the caller cannot read is behind that root's wall (the creator may have lost access
@@ -4034,6 +4205,523 @@ public static class ExternalProjectDataEndpoints
         }
 
         return null;
+    }
+
+    /// <summary>The row's own Dataverse Delete, as <see cref="RowDeleteDecisionAsync"/> decides it (#3433).</summary>
+    internal enum RowDeleteDecision
+    {
+        Allowed,
+        Denied,
+
+        /// <summary>Dataverse gave no answer for Delete: the route's 503; the per-row <c>canDelete</c> says <c>false</c>.</summary>
+        Unavailable,
+    }
+
+    /// <summary>
+    /// THE row half of delete-own (<see cref="AuthorizeDeleteOwnAsync"/> step 2b, task 036; factored out for #3433): a caller whose
+    /// access Dataverse decided (<see cref="CallerPrincipal.DataverseConfirmsWrites"/>) must hold Dataverse's Delete on the row
+    /// itself, asked app-only naming the systemuser (<see cref="WithDataverseRightsAsync"/> — no OBO). Every other caller is asked
+    /// nothing (<see cref="RowDeleteDecision.Allowed"/>: its per-row rule is the creator stamp). The route answers Denied with its
+    /// 403 and Unavailable with its 503; the per-row <c>canDelete</c> of the document and event lists
+    /// (<see cref="RowDeleteAffordancesAsync"/>) and of <c>GET /events/{id}</c> offers Delete only on Allowed. It is per row
+    /// because the Delete privilege's depth is judged against the row's owner, which the lists' privilege question cannot see.
+    /// </summary>
+    private static async Task<RowDeleteDecision> RowDeleteDecisionAsync(
+        CallerPrincipal caller,
+        ExternalDataService.DeletableKind kind,
+        Guid id,
+        Func<string, Guid, CancellationToken, Task<Spaarke.Dataverse.AccessRights?>> readCallerRights,
+        ILogger logger,
+        CancellationToken ct)
+    {
+        if (!caller.DataverseConfirmsWrites)
+            return RowDeleteDecision.Allowed;
+
+        var confirmed = await WithDataverseRightsAsync(
+            caller, Spaarke.Dataverse.AccessRights.Read, ExternalDataService.GetDeletableBinding(kind).EntitySet, id,
+            readCallerRights, logger, ct);
+        if (confirmed.IsUnavailableFor(Spaarke.Dataverse.AccessRights.Delete))
+            return RowDeleteDecision.Unavailable;
+        return confirmed.Rights.HasFlag(Spaarke.Dataverse.AccessRights.Delete)
+            ? RowDeleteDecision.Allowed
+            : RowDeleteDecision.Denied;
+    }
+
+    /// <summary>The outcome of <see cref="DeleteOwnRowDecisionAsync"/> (D-58, #3744).</summary>
+    internal enum DeleteOwnRowOutcome
+    {
+        Allowed,
+
+        /// <summary>Step 1: the caller did not create the row (the stamps match nobody, or someone else).</summary>
+        NotCreatedByCaller,
+
+        /// <summary>Step 2: filed to no parent this plane authorizes, or one parent link could not be read.</summary>
+        NoAuthorizedParent,
+
+        /// <summary>Step 2: a parent's Read could not be decided (the route answers that parent's fault, a 503).</summary>
+        ParentUnavailable,
+
+        /// <summary>Step 2: the caller does not hold Read on one of the row's parents.</summary>
+        NoReadOnParent,
+
+        /// <summary>Step 2b: Dataverse gave no answer for the caller's Delete on the row (the route's 503).</summary>
+        RowDeleteUnavailable,
+
+        /// <summary>Step 2b: Dataverse does not grant the caller Delete on the row.</summary>
+        RowDeleteDenied,
+    }
+
+    /// <summary>A <see cref="DeleteOwnRowOutcome"/>, with the fault to answer (<see cref="DeleteOwnRowOutcome.ParentUnavailable"/>)
+    /// or the parent that decided it (<see cref="DeleteOwnRowOutcome.ParentUnavailable"/>, <see cref="DeleteOwnRowOutcome.NoReadOnParent"/>).</summary>
+    internal readonly record struct DeleteOwnRowVerdict(
+        DeleteOwnRowOutcome Outcome, IResult? Fault = null, ExternalDataService.DeleteTargetParent? Parent = null);
+
+    /// <summary>
+    /// THE row decision of delete-own (D-58, #3744): <see cref="AuthorizeDeleteOwnAsync"/> steps 1, 2 and 2b, extracted so the
+    /// delete route, the document and event lists' per-row <c>canDelete</c> (<see cref="RowDeleteAffordancesAsync"/>) and
+    /// <c>GET /events/{id}</c>'s ask the SAME
+    /// question and cannot drift: (1) the creator stamp (<see cref="ExternalDataService.IsCreatedByCaller"/>); (2) the row is filed
+    /// to at least one parent this plane authorizes and carries no unreadable parent link, and the caller holds Read on EVERY such
+    /// parent (in the row's order; the first fault or missing Read decides); (2b) the row's own Dataverse Delete
+    /// (<see cref="RowDeleteDecisionAsync"/>, asked for a Dataverse-decided caller only). Nothing is logged here: the route logs
+    /// each refusal as before, and a list says nothing per row.
+    /// </summary>
+    /// <param name="readParent">The caller's rights on one parent, and the fault to answer when they could not be read. The route
+    /// reads each parent live (<see cref="RightsForDocumentParentAsync"/>); a list hands in the answers it read once per request.</param>
+    /// <param name="readRowRights">The rights reader for step 2b (<see cref="RowDeleteDecisionAsync"/>).</param>
+    private static async Task<DeleteOwnRowVerdict> DeleteOwnRowDecisionAsync(
+        CallerPrincipal caller,
+        ExternalDataService.DeletableKind kind,
+        Guid id,
+        ExternalDataService.DeleteTarget target,
+        DeleteParentReader readParent,
+        Func<string, Guid, CancellationToken, Task<Spaarke.Dataverse.AccessRights?>> readRowRights,
+        ILogger logger,
+        CancellationToken ct)
+    {
+        // (1) The creator stamp.
+        if (!ExternalDataService.IsCreatedByCaller(target, caller))
+            return new(DeleteOwnRowOutcome.NotCreatedByCaller);
+
+        // (2) Read on every parent this plane authorizes (the modelled lookups only).
+        if (target.Parents.Count == 0 || target.HasUnreadableParentLink)
+            return new(DeleteOwnRowOutcome.NoAuthorizedParent);
+
+        foreach (var parent in target.Parents)
+        {
+            var (rights, fault) = await readParent(parent, ct).ConfigureAwait(false);
+            if (fault is not null)
+                return new(DeleteOwnRowOutcome.ParentUnavailable, fault, parent);
+            if (!rights.HasFlag(Spaarke.Dataverse.AccessRights.Read))
+                return new(DeleteOwnRowOutcome.NoReadOnParent, Parent: parent);
+        }
+
+        // (2b) Task 036 (FR-20, owner round 59 item 2): a caller whose access Dataverse decided must ALSO hold Delete on the
+        //      row itself in Dataverse, asked as the caller. The creator stamp stays required (FR-26): Dataverse adds its own
+        //      answer, it never stands in for the stamp. A question Dataverse gave no answer to (a timeout, a fault, an answer
+        //      not about the user) is the route's 503 — a read that FAILED, never a 403 (fix round 4, F1) — and nothing is
+        //      deleted. #3433: ONE decision (RowDeleteDecisionAsync), which GET /events/{id}'s canDelete also asks.
+        return new(OutcomeOf(await RowDeleteDecisionAsync(caller, kind, id, readRowRights, logger, ct).ConfigureAwait(false)));
+    }
+
+    /// <summary>
+    /// Step 2b's answer as a <see cref="DeleteOwnRowOutcome"/> (D-58 review F2): exhaustive and fail closed. Only
+    /// <see cref="RowDeleteDecision.Allowed"/> allows; a value this mapping does not name (a future decision) is
+    /// <see cref="DeleteOwnRowOutcome.RowDeleteDenied"/>, never Allowed.
+    /// </summary>
+    internal static DeleteOwnRowOutcome OutcomeOf(RowDeleteDecision decision) => decision switch
+    {
+        RowDeleteDecision.Allowed => DeleteOwnRowOutcome.Allowed,
+        RowDeleteDecision.Denied => DeleteOwnRowOutcome.RowDeleteDenied,
+        RowDeleteDecision.Unavailable => DeleteOwnRowOutcome.RowDeleteUnavailable,
+        _ => DeleteOwnRowOutcome.RowDeleteDenied,
+    };
+
+    /// <summary>
+    /// Whether a list or <c>GET /events/{id}</c> offers Delete on a row the delete-own decision answered (D-58 review F2):
+    /// exhaustive and fail closed. Only <see cref="DeleteOwnRowOutcome.Allowed"/> offers it; every refusal, every answer that could
+    /// not be made and any outcome this switch does not name (a future one) offers nothing.
+    /// </summary>
+    internal static bool OffersDelete(DeleteOwnRowOutcome outcome) => outcome switch
+    {
+        DeleteOwnRowOutcome.Allowed => true,
+        DeleteOwnRowOutcome.NotCreatedByCaller or DeleteOwnRowOutcome.NoAuthorizedParent or DeleteOwnRowOutcome.ParentUnavailable
+            or DeleteOwnRowOutcome.NoReadOnParent or DeleteOwnRowOutcome.RowDeleteUnavailable or DeleteOwnRowOutcome.RowDeleteDenied => false,
+        _ => false,
+    };
+
+    /// <summary>
+    /// The delete route's answer to a row decision (<see cref="AuthorizeDeleteOwnAsync"/> steps 1-2b, D-58 review F2):
+    /// <see langword="null"/> only for <see cref="DeleteOwnRowOutcome.Allowed"/> (the route goes on to step 3); otherwise the
+    /// response, each refusal logged as before. Exhaustive and fail closed: an outcome this switch does not name (a future one) is
+    /// the uniform 403, and a parent fault that carries no response is the delete-own 503, never a pass.
+    /// </summary>
+    internal static IResult? DeleteOwnRefusal(
+        DeleteOwnRowVerdict verdict, ExternalDataService.DeletableKind kind, Guid id, ILogger logger)
+    {
+        switch (verdict.Outcome)
+        {
+            case DeleteOwnRowOutcome.Allowed:
+                return null;
+            case DeleteOwnRowOutcome.NotCreatedByCaller:
+                logger.LogWarning("[EXT-DELETE] Refused {Kind} {Id}: absent or not created by the caller", kind, id);
+                return DenyDeleteOwn();
+            case DeleteOwnRowOutcome.NoAuthorizedParent:
+                logger.LogWarning("[EXT-DELETE] Refused {Kind} {Id}: filed to no parent this plane authorizes", kind, id);
+                return DenyDeleteOwn();
+            case DeleteOwnRowOutcome.ParentUnavailable:
+                return verdict.Fault ?? DeleteOwnUnavailable();
+            case DeleteOwnRowOutcome.NoReadOnParent:
+                logger.LogWarning("[EXT-DELETE] Refused {Kind} {Id}: no Read on its {ParentKind} {ParentId}",
+                    kind, id, verdict.Parent?.Kind, verdict.Parent?.Id);
+                return DenyDeleteOwn();
+            case DeleteOwnRowOutcome.RowDeleteUnavailable:
+                logger.LogWarning(
+                    "[EXT-DELETE] {Kind} {Id}: Dataverse gave no answer for the caller's Delete on it; nothing deleted", kind, id);
+                return DeleteOwnUnavailable();
+            case DeleteOwnRowOutcome.RowDeleteDenied:
+                logger.LogWarning("[EXT-DELETE] Refused {Kind} {Id}: Dataverse does not grant the caller Delete on it", kind, id);
+                return DenyDeleteOwn();
+            default:
+                logger.LogWarning("[EXT-DELETE] Refused {Kind} {Id}: an unrecognised row decision ({Outcome}) refuses (fail closed)",
+                    kind, id, verdict.Outcome);
+                return DenyDeleteOwn();
+        }
+    }
+
+    /// <summary>A principal's rights on one parent of a delete-own row, and the fault to answer when they could not be read.</summary>
+    private delegate Task<(Spaarke.Dataverse.AccessRights Rights, IResult? Fault)> DeleteParentReader(
+        ExternalDataService.DeleteTargetParent parent, CancellationToken ct);
+
+    /// <summary>
+    /// THE parent read of delete-own (D-58 review F6): <paramref name="principal"/>'s rights on one parent through
+    /// <see cref="RightsForDocumentParentAsync"/> (no write confirmation), and its fault. The delete route, the document list's
+    /// per-row <c>canDelete</c> and <c>GET /events/{id}</c>'s use this one reader, so they cannot read a parent differently.
+    /// </summary>
+    private static DeleteParentReader RouteParentReader(
+        CallerPrincipal principal, ExternalDataService dataService, ExternalModuleRegistry modules, ExternalInvoiceHiding? hideInvoices) =>
+        async (parent, ct) =>
+        {
+            var (rights, fault, _) = await RightsForDocumentParentAsync(
+                principal, parent.Kind, parent.Id, dataService, modules, ct, hideInvoices: hideInvoices).ConfigureAwait(false);
+            return (rights, fault);
+        };
+
+    /// <summary>
+    /// One list row as <see cref="RowDeleteAffordancesAsync"/> decides it (D-58, #3744): its id, its delete-own facts
+    /// (<see cref="ExternalDocumentDto.DeleteTarget"/> / <see cref="ExternalEventDto.DeleteTarget"/>), the multi-root rule input the
+    /// list decided it on (<c>RuleRoots</c>) and the invoice links the list hid it by (its own and its ancestors', the same set the
+    /// delete route's step 4 decides). All taken from what the list read; nothing is read again.
+    /// </summary>
+    private readonly record struct DeleteAffordanceRow(
+        string? Id, ExternalDataService.DeleteTarget? Target, ChildRowRoots RuleRoots, IReadOnlyList<Guid>? InvoiceLinks);
+
+    /// <summary>
+    /// D-58 review F1: whether each row would still be served to <paramref name="principal"/> by the list's own hiding rules — THE
+    /// multi-root rule (<see cref="ExternalMultiRootRule.ChildRowReadable"/>) over the rule input the list decided the row on
+    /// (<c>RuleRoots</c>: its root links and the live roots of its other parents), and the invoice decision
+    /// (<see cref="ExternalDataService.HideInvoiceLinkedRowsAsync"/>) over its invoice links. These are the delete route's steps 3
+    /// (<see cref="ExternalDataService.CheckLiveParentsAsync"/>) and 4 (<see cref="InvoiceLinkWriteDecisionAsync"/>) for that
+    /// principal. The list applied them for its own principal; this asks them again only for a NARROWER principal (#3154: a
+    /// licensed user whose linked WorkforceHome contact's grants the delete route does not let it use).
+    /// </summary>
+    /// <remarks>
+    /// Exact, not a guess: the secure flags are read for <paramref name="principal"/> (one batched app-only read over the distinct
+    /// roots it cannot read, none when it reads them all; <see cref="ExternalDataService.ReadSecureRootFlagsAsync"/>), and the
+    /// invoice decision is ONE call for every invoice the rows link to. The live roots are the list's own (no walk again). Fail
+    /// closed: a row without rule input (default <see cref="ChildRowRoots"/>), a flag read that failed, an unreadable or unread link
+    /// and a decision that could not be made are <c>false</c>.
+    /// </remarks>
+    private static async Task<bool[]> ListedForAsync(
+        CallerPrincipal principal,
+        IReadOnlyList<(ChildRowRoots RuleRoots, IReadOnlyList<Guid>? InvoiceLinks)> rows,
+        ExternalDataService dataService,
+        ExternalInvoiceHiding? hideInvoices,
+        ILogger logger,
+        string surface,
+        CancellationToken ct)
+    {
+        var listed = new bool[rows.Count];
+        if (rows.Count == 0)
+            return listed;
+
+        var flags = await dataService.ReadSecureRootFlagsAsync(
+            principal, rows.Select(r => (IEnumerable<(ExternalGrantRootType, string?)>)r.RuleRoots), ct).ConfigureAwait(false);
+        var (visible, _) = await ExternalDataService.HideInvoiceLinkedRowsAsync(
+            principal, rows.Select((r, i) => (Index: i, Links: r.InvoiceLinks ?? LinksNotRead)).ToList(), r => r.Links,
+            hideInvoices, logger, surface, ct, undecidableTruncates: false).ConfigureAwait(false);
+        foreach (var (index, _) in visible)
+            listed[index] = ExternalMultiRootRule.ChildRowReadable(principal, flags, rows[index].RuleRoots);
+        return listed;
+    }
+
+    /// <summary>
+    /// D-58 review F3: which of <paramref name="invoices"/> (the invoice parents of one list's rows) <paramref name="principal"/>
+    /// holds Read on, as the delete route's own parent read decides each (<see cref="RightsForInvoiceAsync"/>): Read through one of
+    /// the invoice's parent records (<see cref="RightsThroughInvoiceParents"/> over one read of each invoice's parents) AND the invoice
+    /// visible under the (a') predicate. The predicate is asked ONCE, for the invoices the principal reaches through a parent: the
+    /// route never puts an unreachable invoice to it (the uniform refusal comes first), so neither does this.
+    /// </summary>
+    /// <remarks>
+    /// Fail closed, and not always the answer the route would give. One call is ONE question to the source reads behind the predicate:
+    /// a batch that hits their bounds (see <see cref="InvoicesVisibleToAsync"/>) hides a whole chunk as truncated, and a predicate that
+    /// faults, faults for every invoice asked. Those invoices read <c>false</c> here although the route, which asks per invoice, could
+    /// allow the delete. An invoice whose parents could not be read, or whose decision could not be made, is <c>false</c> too; the list
+    /// itself is never failed (a UI hint only).
+    /// </remarks>
+    private static async Task<IReadOnlyDictionary<Guid, bool>> InvoiceParentsReadableAsync(
+        CallerPrincipal principal, IReadOnlyList<Guid> invoices, ExternalDataService dataService, ExternalInvoiceHiding? hideInvoices,
+        ILogger logger, CancellationToken ct)
+    {
+        var reach = new Spaarke.Dataverse.AccessRights[invoices.Count];
+        await Parallel.ForEachAsync(Enumerable.Range(0, invoices.Count),
+            new ParallelOptions { MaxDegreeOfParallelism = EventRowProbeConcurrency, CancellationToken = ct },
+            async (i, inner) =>
+            {
+                try
+                {
+                    // As RightsForInvoiceAsync: a principal holding no root is not read for, and its parents are read once.
+                    reach[i] = HoldsNoInvoiceParentRoot(principal)
+                        ? Spaarke.Dataverse.AccessRights.None
+                        : RightsThroughInvoiceParents(principal, await dataService.GetInvoiceParentsAsync(invoices[i], inner).ConfigureAwait(false));
+                }
+                catch (Exception ex) when (ex is not OperationCanceledException || !inner.IsCancellationRequested)
+                {
+                    logger.LogWarning(ex,
+                        "[EXT-DELETE] The parents of invoice {InvoiceId} could not be read: the rows filed under it carry canDelete false.",
+                        invoices[i]);
+                }
+            }).ConfigureAwait(false);
+
+        var answers = invoices.ToDictionary(invoice => invoice, _ => false);
+        var reached = invoices.Where((_, i) => reach[i].HasFlag(Spaarke.Dataverse.AccessRights.Read)).ToList();
+        if (reached.Count == 0)
+            return answers;
+
+        try
+        {
+            foreach (var (invoice, (visible, _)) in await InvoicesVisibleToAsync(principal, reached, hideInvoices, logger, ct).ConfigureAwait(false))
+                answers[invoice] = visible;
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+        {
+            logger.LogWarning(ex,
+                "[EXT-DELETE] The invoice decision for {Count} invoice(s) could not be made: the rows filed under them carry canDelete false.",
+                reached.Count);
+        }
+
+        return answers;
+    }
+    /// <summary>
+    /// D-58 (#3744): the per-row <c>canDelete</c> of a document or event list, for EVERY caller: the list-level
+    /// <paramref name="listCanDelete"/> AND the delete route's own row decision (<see cref="DeleteOwnRowDecisionAsync"/>) for
+    /// <paramref name="deletePrincipal"/>, the principal the delete route's ceiling filter would hand its handler. Only
+    /// <see cref="DeleteOwnRowOutcome.Allowed"/> is <c>true</c>. A row the caller did not create is <c>false</c> without any read; so
+    /// is a row whose facts were not read (<see cref="ExternalDocumentDto.DeleteTarget"/> or <see cref="ExternalEventDto.DeleteTarget"/>
+    /// null), and every row when the list-level
+    /// answer is false. A parent read that faulted or threw, a parent or row past the bounds below, and a row question Dataverse
+    /// did not answer make THAT row <c>false</c>; the list itself is never failed (a UI hint only: the route decides every delete).
+    /// </summary>
+    /// <remarks>
+    /// <para><b>Cost per list request.</b> No row is read again: each row's parents and stamps come from the columns the list read
+    /// already selected (the DTO's <c>DeleteTarget</c>). An event's parents are its roots only, so an event list reads no parent.
+    /// Each DISTINCT parent (kind + id) of the rows the caller
+    /// created is decided once, before any row (<see cref="RightsForDocumentParentAsync"/>, the route's own call; an invoice by the same
+    /// two questions, asked together, review F3 below): a project, matter
+    /// or work assignment from the principal's rights (no read); a service request or an invoice with its own read, at most
+    /// <see cref="EventRowProbeConcurrency"/> at a time and at most <see cref="RowDeleteAffordanceRowLimit"/> of them (past that bound
+    /// the rows filed under an unread parent are <c>false</c>). The list's own parent is not read again: its Read was just decided
+    /// (<paramref name="routeParentRead"/>). Then, for a Dataverse-decided caller only, each such row whose parents all hold Read asks
+    /// Dataverse's Delete on the row once (<see cref="RowDeleteDecisionAsync"/>, remembered for the request), at most
+    /// <see cref="EventRowProbeConcurrency"/> at a time; above <see cref="RowDeleteAffordanceRowLimit"/> rows to decide no row is asked
+    /// and those rows are <c>false</c> (the client hides Delete; the route would still decide a delete).</para>
+    /// <para><b>Review F3.</b> The invoice parents are decided together (<see cref="InvoiceParentsReadableAsync"/>): each invoice's
+    /// parents are read once, and the invoice decision is ONE call for the invoices the principal reaches through a parent (an
+    /// invoice it cannot reach is never put to it, as the route never does). That one call is fail closed but can say <c>false</c>
+    /// where the route's per-invoice question would allow (a batch over the predicate's source-file bound, or a predicate fault,
+    /// takes every invoice of the batch with it); the delete route still decides every delete. A service request is its requester
+    /// read and its invoice-link read, as the route reads them (<paramref name="parentReaderFor"/>; no batched read exists).</para>
+    /// <para><b>Review F1.</b> The route decides its steps 3 (live parents) and 4 (invoice links) for <paramref name="deletePrincipal"/>;
+    /// the list hid its rows by the same rules for <paramref name="listPrincipal"/>. When the two differ (a narrower delete principal,
+    /// #3154), each row the caller created must also pass those rules for <paramref name="deletePrincipal"/>
+    /// (<see cref="ListedForAsync"/>: one secure-flag read and one invoice decision for the rows, over the rule input and links the
+    /// list already read). When they are the same principal the list already applied them.</para>
+    /// </remarks>
+    private static async Task<bool[]> RowDeleteAffordancesAsync(
+        ExternalDataService.DeletableKind kind,
+        IReadOnlyList<DeleteAffordanceRow> rows,
+        bool listCanDelete,
+        CallerPrincipal listPrincipal,
+        CallerPrincipal deletePrincipal,
+        (ExternalDataService.DeleteTargetParent Parent, Spaarke.Dataverse.AccessRights Rights)? routeParentRead,
+        Func<ExternalInvoiceHiding?, DeleteParentReader> parentReaderFor,
+        Func<string, Guid, CancellationToken, Task<Spaarke.Dataverse.AccessRights?>> readRowRights,
+        ExternalDataService dataService,
+        ExternalInvoiceHiding? hideInvoices,
+        ILogger logger,
+        CancellationToken ct)
+    {
+        var answers = new bool[rows.Count];
+        if (!listCanDelete)
+            return answers;
+
+        // Only the rows the caller created are decided; every other row stays false without any read.
+        var decided = new List<(int Index, Guid Id, ExternalDataService.DeleteTarget Target, ChildRowRoots RuleRoots, IReadOnlyList<Guid>? InvoiceLinks)>();
+        for (var i = 0; i < rows.Count; i++)
+        {
+            if (rows[i].Target is { } target
+                && Guid.TryParse(rows[i].Id, out var rowId)
+                && ExternalDataService.IsCreatedByCaller(target, deletePrincipal))
+            {
+                decided.Add((i, rowId, target, rows[i].RuleRoots, rows[i].InvoiceLinks));
+            }
+        }
+
+        if (decided.Count == 0)
+            return answers;
+
+        // The row question (step 2b) is asked of Dataverse for a Dataverse-decided caller only, and only up to the row bound;
+        // above it those rows cannot be answered, so they are false and nothing else is read for them.
+        if (deletePrincipal.DataverseConfirmsWrites && decided.Count > RowDeleteAffordanceRowLimit)
+        {
+            logger.LogInformation(
+                "[EXT-DELETE] {Rows} {Kind} rows the caller created exceed the {Limit}-row delete-affordance limit: their canDelete " +
+                "is false without asking Dataverse (the delete route decides).",
+                decided.Count, kind, RowDeleteAffordanceRowLimit);
+            return answers;
+        }
+
+        // Review F1: the route's steps 3 and 4 for a narrower delete principal, over what the list read (see ListedForAsync).
+        if (!ReferenceEquals(deletePrincipal, listPrincipal))
+        {
+            var listed = await ListedForAsync(
+                deletePrincipal, decided.Select(r => (r.RuleRoots, r.InvoiceLinks)).ToList(), dataService, hideInvoices, logger,
+                $"delete-{kind}-affordance", ct).ConfigureAwait(false);
+            decided = decided.Where((_, i) => listed[i]).ToList();
+            if (decided.Count == 0)
+                return answers;
+        }
+
+        // Each distinct parent once, in row order (so the bound below is deterministic). A parent that is not answered is a fault
+        // here, which the row decision turns into false for every row filed under it.
+        var unanswered = (Spaarke.Dataverse.AccessRights.None, (IResult?)DeleteOwnUnavailable());
+        var parents = new Dictionary<ExternalDataService.DeleteTargetParent, (Spaarke.Dataverse.AccessRights Rights, IResult? Fault)>();
+        if (routeParentRead is { } known)
+            parents[known.Parent] = (known.Rights, null);
+
+        var toRead = new List<ExternalDataService.DeleteTargetParent>();
+        var remoteReads = 0;
+        var pastBound = 0;
+        foreach (var parent in decided.Where(r => !r.Target.HasUnreadableParentLink).SelectMany(r => r.Target.Parents).Distinct())
+        {
+            if (parents.ContainsKey(parent))
+                continue;
+            if (parent.Kind is ExternalDataService.DocumentParentKind.ServiceRequest or ExternalDataService.DocumentParentKind.Invoice)
+            {
+                if (remoteReads >= RowDeleteAffordanceRowLimit)
+                {
+                    parents[parent] = unanswered;
+                    pastBound++;
+                    continue;
+                }
+
+                remoteReads++;
+            }
+
+            toRead.Add(parent);
+        }
+
+        if (pastBound > 0)
+        {
+            logger.LogInformation(
+                "[EXT-DELETE] {Count} {Kind} parent(s) past the {Limit}-parent delete-affordance bound were not read: the rows filed " +
+                "under them carry canDelete false (the delete route decides).",
+                pastBound, kind, RowDeleteAffordanceRowLimit);
+        }
+
+        // Review F3: every invoice parent is decided together, one read of its parents and ONE invoice-visibility call for the ones the
+        // principal reaches (InvoiceParentsReadableAsync); every other remote parent is read as the route reads it.
+        var invoiceParents = toRead.Where(p => p.Kind == ExternalDataService.DocumentParentKind.Invoice).ToList();
+        if (invoiceParents.Count > 0)
+        {
+            var readable = await InvoiceParentsReadableAsync(
+                deletePrincipal, invoiceParents.Select(p => p.Id).ToList(), dataService, hideInvoices, logger, ct).ConfigureAwait(false);
+            foreach (var parent in invoiceParents)
+                parents[parent] = (readable[parent.Id] ? Spaarke.Dataverse.AccessRights.Read : Spaarke.Dataverse.AccessRights.None, null);
+            toRead = toRead.Except(invoiceParents).ToList();
+        }
+
+        var readParent = parentReaderFor(hideInvoices);
+        var read = new (Spaarke.Dataverse.AccessRights Rights, IResult? Fault)[toRead.Count];
+        await Parallel.ForEachAsync(Enumerable.Range(0, toRead.Count),
+            new ParallelOptions { MaxDegreeOfParallelism = EventRowProbeConcurrency, CancellationToken = ct },
+            async (i, inner) =>
+            {
+                try
+                {
+                    read[i] = await readParent(toRead[i], inner).ConfigureAwait(false);
+                }
+                catch (Exception ex) when (ex is not OperationCanceledException || !inner.IsCancellationRequested)
+                {
+                    logger.LogWarning(ex,
+                        "[EXT-DELETE] The caller's Read on {Kind} parent {ParentKind} {ParentId} could not be decided: the rows " +
+                        "filed under it carry canDelete false.",
+                        kind, toRead[i].Kind, toRead[i].Id);
+                    read[i] = unanswered;
+                }
+            }).ConfigureAwait(false);
+        for (var i = 0; i < toRead.Count; i++)
+            parents[toRead[i]] = read[i];
+
+        await Parallel.ForEachAsync(decided,
+            new ParallelOptions { MaxDegreeOfParallelism = EventRowProbeConcurrency, CancellationToken = ct },
+            async (row, inner) =>
+            {
+                var verdict = await DeleteOwnRowDecisionAsync(
+                    deletePrincipal, kind, row.Id, row.Target,
+                    (parent, _) => Task.FromResult(parents.TryGetValue(parent, out var answer) ? answer : unanswered),
+                    readRowRights, logger, inner).ConfigureAwait(false);
+                answers[row.Index] = OffersDelete(verdict.Outcome);
+            }).ConfigureAwait(false);
+        return answers;
+    }
+
+    /// <summary>
+    /// Above this many rows the caller created, a Dataverse-decided caller's list rows say <c>canDelete</c> false without asking
+    /// Dataverse (#3433; D-58, #3744: false, no longer omitted); it also bounds the parent reads of one list
+    /// (<see cref="RowDeleteAffordancesAsync"/>). The same bound as <see cref="EventEditAffordanceRowLimit"/>, below the lists' own
+    /// row cap. The delete route decides.
+    /// </summary>
+    internal const int RowDeleteAffordanceRowLimit = EventEditAffordanceRowLimit;
+
+    /// <summary>
+    /// The app-only rights reader (<see cref="CallerRightsReader"/>), each answer remembered for the request in
+    /// <see cref="RequestAccessMemo"/> (key: the entity set, the named systemuser and the row) only when Dataverse answered (#3433,
+    /// the document list's per-row <c>canDelete</c>). No request, no memo: every read is live.
+    /// </summary>
+    private static Func<string, Guid, CancellationToken, Task<Spaarke.Dataverse.AccessRights?>> RememberedRowRightsReader(
+        CallerPrincipal caller, CallerRecordAccessProbe probe, HttpContext httpContext)
+    {
+        var read = CallerRightsReader(probe, httpContext);
+        var memo = RequestAccessMemo.For(httpContext);
+        if (memo is null)
+            return read;
+
+        var principal = AppOnlyConfirmationPrincipal(caller);
+        return (entitySet, rowId, ct) => memo.GetOrReadAsync(
+            $"row-rights:{entitySet}:systemuser:{principal:N}:{rowId:N}",
+            token => read(entitySet, rowId, token), rights => rights is not null, ct);
+    }
+
+    /// <summary>
+    /// The event-row rights reader for <see cref="RowDeleteDecisionAsync"/> (#3433): <see cref="EventRowRightsAsync"/>, so the delete
+    /// question shares the request's remembered answer with the edit decision's (one Dataverse question per event row).
+    /// </summary>
+    private static Func<string, Guid, CancellationToken, Task<Spaarke.Dataverse.AccessRights?>> EventRowRightsReader(
+        CallerPrincipal caller, CallerRecordAccessProbe probe, HttpContext httpContext, ILogger logger)
+    {
+        var read = CallerRightsReader(probe, httpContext);
+        return (_, eventId, ct) => EventRowRightsAsync(caller, eventId, read, httpContext, logger, ct);
     }
 
     /// <summary>
@@ -4230,8 +4918,11 @@ public static class ExternalProjectDataEndpoints
     /// nothing deleted.</para>
     /// <para><b>3. Option A.</b> If ANY row is related (every 1:N relationship from <c>sprk_servicerequest</c>:
     /// documents, messages, threads, events, to-dos, memos, analyses, signals - active or not), nothing is deleted and the
-    /// answer is 409 <c>has_related_records</c>: all eight relationships are <c>RemoveLink</c>, so a delete would orphan
-    /// staff records. The relationship probes are app-only; one that cannot be read is a 503 and nothing is deleted.</para>
+    /// answer is 409 <c>has_related_records</c>: the nine listed relationships (<c>ExternalDataService.ServiceRequestRelations</c>)
+    /// are <c>RemoveLink</c>, so a delete would orphan staff records. The processing-job link (an intake run,
+    /// <c>sprk_processingjob.sprk_servicerequest</c>) is <c>RemoveLink</c> too but is not probed: a run is processing history,
+    /// not a filed child, so the delete goes ahead and the run is kept, unlinked (owner decision 2026-12-05). The relationship
+    /// probes are app-only; one that cannot be read is a 503 and nothing is deleted.</para>
     /// <para><b>4. Recall.</b> The 409 tells the user to ask legal to recall it. That request is a plain message posted on
     /// the request's own thread, <c>POST /api/v1/external/servicerequests/{id}/messages</c> (task 034, requester only, no
     /// email) - no endpoint or column of its own.</para>

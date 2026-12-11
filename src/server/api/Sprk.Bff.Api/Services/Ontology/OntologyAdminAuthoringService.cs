@@ -357,7 +357,7 @@ public sealed partial class OntologyAdminAuthoringService
     {
         static OntologyCatalogAction ActionOf(DecisionActionDefinition a) => new(a.Code, a.Label,
             a.Excludes.Where(code => !(DecisionActionCatalog.TryGet(code, out var excluded) && excluded.SubstitutionOnly)).ToList());
-        static IReadOnlyList<OntologyCatalogOption> OptionsOf(IReadOnlyDictionary<int, string> labels) =>
+        static IReadOnlyList<OntologyCatalogOption> OptionsOf(IEnumerable<KeyValuePair<int, string>> labels) =>
             labels.OrderBy(kv => kv.Key).Select(kv => new OntologyCatalogOption(kv.Key, kv.Value)).ToList();
 
         return new OntologyCatalogLane(
@@ -366,7 +366,8 @@ public sealed partial class OntologyAdminAuthoringService
             DecisionActionCatalog.All.Where(a => a.IsNextStep).Select(ActionOf).ToList(),
             DecisionActionCatalog.DismissalReasons(lane).Select(r => new OntologyCatalogChoice(r.Code, r.Label)).ToList(),
             OptionsOf(OntologyAdminRulesService.SeverityLabels),
-            OptionsOf(OntologyAdminRulesService.WorkTypeLabels));
+            // A reserved work type (#3451) is not offered: the picker never shows a choice the save refuses.
+            OptionsOf(OntologyAdminRulesService.WorkTypeLabels.Where(kv => !OntologyAdminRulesService.ReservedWorkTypePolicyCodes.ContainsKey(kv.Key))));
     }
 
     private async Task<Read<IReadOnlyList<OntologyCatalogCategory>>> ReadTriageCategoriesAsync(CancellationToken ct)
@@ -941,6 +942,12 @@ public sealed partial class OntologyAdminAuthoringService
             {
                 errors["workType"] = ["The work type is not one of the worklist's work types."];
             }
+            else if (request.WorkType is { } reserved
+                && OntologyAdminRulesService.ReservedWorkTypeRefusal(reserved, code) is { } reservedRefusal)
+            {
+                // Create is the only path that writes sprk_worktype today; any future edit path must apply this same check (#3451).
+                errors["workType"] = [reservedRefusal];
+            }
 
             var priority = request.Priority ?? DefaultPriority;
             if (priority is < 0 or > MaxPriority)
@@ -1229,7 +1236,14 @@ public sealed partial class OntologyAdminAuthoringService
                     superseded = pass.SupersededClosed;
                     raised = pass.Raised;
                     reevaluation = pass.Success ? ReevaluationCompleted : ReevaluationFailed;
-                    if (!pass.Success)
+                    if (pass.Unevaluable > 0)
+                    {
+                        // ISS-064: nothing was evaluated, and the nightly run cannot either, until the table or column the rule names exists.
+                        _logger.LogError("Ontology authoring: version {VersionId} of policy {PolicyId} is published, but the policy is not " +
+                            "evaluable in this environment (a table or column its rule names is not in the Dataverse schema); it is skipped " +
+                            "until the schema has it ({Summary}).", versionId, policy.Id, pass.FailureSummary);
+                    }
+                    else if (!pass.Success)
                     {
                         _logger.LogError("Ontology authoring: version {VersionId} of policy {PolicyId} is published, but the supersede pass " +
                             "did not complete ({Summary}); the nightly run retries.", versionId, policy.Id, pass.FailureSummary);

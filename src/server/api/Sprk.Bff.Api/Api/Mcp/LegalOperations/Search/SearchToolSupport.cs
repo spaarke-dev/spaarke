@@ -224,6 +224,9 @@ internal static partial class SearchToolSupport
                 => new McpToolError(code ?? SearchErrorCodes.EntityAccessDenied,
                     "You can't search that record. It may not exist, or you may not have access to it.", StatusCodes.Status403Forbidden),
 
+            // GitHub #3699: the request-phase access check could not run. 503 with the same error the empty-page case gives; never a 403.
+            SemanticSearchAccessOutcome.AccessCheckUnavailable => SearchDocumentsTool.AccessCheckUnavailable,
+
             SemanticSearchAccessOutcome.NoReadableDocuments or SemanticSearchAccessOutcome.ScopeAllNotPermitted
                 => new McpToolError(code ?? SearchErrorCodes.NoReadableDocuments,
                     "That document search is not available to you.", StatusCodes.Status403Forbidden),

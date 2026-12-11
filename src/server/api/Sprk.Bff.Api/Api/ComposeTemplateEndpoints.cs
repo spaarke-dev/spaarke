@@ -219,7 +219,7 @@ internal static class ComposeTemplateEndpoints
     /// <see cref="JsonElement"/>) to the scalar shapes the template engine's <c>{{variable}}</c>
     /// render expects — strings/numbers/bools pass through as scalars; anything else degrades to its
     /// raw JSON text (never a <c>JsonElement.ToString()</c> surprise).</summary>
-    private static Dictionary<string, object?>? NormalizeTemplateVariables(Dictionary<string, JsonElement>? variables)
+    internal static Dictionary<string, object?>? NormalizeTemplateVariables(Dictionary<string, JsonElement>? variables)
     {
         if (variables is null || variables.Count == 0) return null;
 
@@ -229,7 +229,7 @@ internal static class ComposeTemplateEndpoints
             normalized[key] = value.ValueKind switch
             {
                 JsonValueKind.String => value.GetString(),
-                JsonValueKind.Number => value.TryGetInt64(out var l) ? l : value.GetDouble(),
+                JsonValueKind.Number => value.TryGetInt64(out var l) ? (object)l : value.GetDouble(),
                 JsonValueKind.True => true,
                 JsonValueKind.False => false,
                 JsonValueKind.Null or JsonValueKind.Undefined => null,

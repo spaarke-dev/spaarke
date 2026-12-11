@@ -896,6 +896,8 @@ public sealed partial class SecureChildOwnershipAiToolTests : TypedToolHandlerTe
                 ("sprk_directrecipient", "systemuser", "sprk_DirectRecipient"),
                 // fm task 054 piece 3b: a typed regarding lookup to a table that is no ownership parent (live: sprk_RegardingPerson).
                 ("sprk_regardingperson", "contact", "sprk_RegardingPerson"),
+                // spaarkeai-word-add-in-r1 task 158: the organization regarding (no ownership parent; live: sprk_RegardingOrganization).
+                ("sprk_regardingorganization", "sprk_organization", "sprk_RegardingOrganization"),
                 ("sprk_regardinginvoice", "sprk_invoice", "sprk_RegardingInvoice"),
                 // #2091 (b): a communication's project filing (SecureChildLineage: sprk_communication.sprk_regardingproject).
                 ("sprk_regardingproject", "sprk_project", "sprk_RegardingProject"),
@@ -1042,6 +1044,9 @@ public sealed partial class SecureChildOwnershipAiToolTests : TypedToolHandlerTe
                 // Field mapping task 017 (Phase 2d-1): an event filed under another event, an intermediate, so its I-1 stamp
                 // is derived (live navigation property: Spaarke.Dataverse.Models GetEventNavigationProperty).
                 ("sprk_regardingevent", "sprk_event", "sprk_RegardingEvent"),
+                // spaarke-rules-engine-r1 task 403: the engine's provenance self-lookup (task 300 script: schema sprk_SourceAction;
+                // live casing checked by task 700 when the column is applied).
+                ("sprk_sourceaction", "sprk_event", "sprk_SourceAction"),
                 // Field mapping task 031: the typed event route's analysis regarding and event type (live navigation properties:
                 // Spaarke.Dataverse.Models GetEventNavigationProperty).
                 ("sprk_regardinganalysis", "sprk_analysis", "sprk_RegardingAnalysis"),

@@ -21,18 +21,18 @@
  */
 
 import * as React from 'react';
-import { makeStyles, Spinner, MessageBar, MessageBarBody, Text } from '@fluentui/react-components';
 import { authenticatedFetch } from '@spaarke/auth';
 import { CommunicationTimeline, type CommunicationTimelineProps, cleanGuid, getXrm } from '@spaarke/ui-components';
 import { IInputs } from './generated/ManifestTypes';
 import {
   usePcfAuthBootstrap,
   createHostContext,
-  timelineShellStyles,
+  PcfShellFrame,
+  resolveRegardingContext,
   type IHostFormPage,
+  type PcfShellNotice,
   readPcfManifestSettings,
 } from '@spaarke/communication-components/logic/pcf-host';
-import { resolveRegardingContext } from './hostContext';
 import { getMsalClientId, getBffApiAppId, getApiBaseUrl, getTenantId } from '../../shared/utils/environmentVariables';
 
 /** The environment-variable readers the shared auth bootstrap resolves its settings with. */
@@ -48,9 +48,6 @@ const getClientUrl = (): unknown => getXrm('clientUrl')?.Utility?.getGlobalConte
 const CommunicationTimelineR16 = CommunicationTimeline as unknown as React.ComponentType<CommunicationTimelineProps>;
 
 const POLL_INTERVAL_MS = 5000;
-
-// The timeline frame is shared with the other timeline PCF (#2866).
-const useStyles = makeStyles(timelineShellStyles);
 
 // Host-form readers (#2866). getXrm stays in this file, so the capability guard follows every use.
 const hostPage = (): IHostFormPage | undefined => getXrm('page')?.Page as IHostFormPage | undefined;
@@ -69,8 +66,6 @@ export const CommunicationTimelineRegardingApp: React.FC<ICommunicationTimelineR
   context,
   version,
 }) => {
-  const s = useStyles();
-
   const { showVersionFooter, ...manifestAuth } = readPcfManifestSettings(context.parameters);
 
   const hostEntityName = React.useMemo(() => getHostEntityName(), []);
@@ -91,40 +86,23 @@ export const CommunicationTimelineRegardingApp: React.FC<ICommunicationTimelineR
     [hostEntityName, hostRecordId]
   );
 
+  // The frame (loading / error / unavailable notice, version footer) is shared with the other PCFs (#3096).
+  let notice: PcfShellNotice | undefined;
   if (authError) {
-    return (
-      <div className={s.notice}>
-        <MessageBar intent="error">
-          <MessageBarBody>{authError}</MessageBarBody>
-        </MessageBar>
-      </div>
-    );
-  }
-
-  if (!authReady) {
-    return (
-      <div className={s.notice}>
-        <Spinner size="tiny" label="Loading conversations…" />
-      </div>
-    );
-  }
-
-  if (!regardingContext) {
-    return (
-      <div className={s.notice}>
-        <MessageBar intent="info">
-          <MessageBarBody>
-            Communication timeline unavailable — place this control on a supported record form (Matter, Project,
-            Invoice, Service Request, Work Assignment, Event, Budget, Analysis, Organization, Account, or Contact).
-          </MessageBarBody>
-        </MessageBar>
-      </div>
-    );
+    notice = { kind: 'error', message: authError };
+  } else if (!authReady) {
+    notice = { kind: 'loading', label: 'Loading conversations…' };
+  } else if (!regardingContext) {
+    notice = {
+      kind: 'info',
+      message:
+        'Communication timeline unavailable — place this control on a supported record form (Matter, Project, Invoice, Service Request, Work Assignment, Event, Budget, Analysis, Organization, Account, or Contact).',
+    };
   }
 
   return (
-    <div className={s.root}>
-      <div className={s.content}>
+    <PcfShellFrame notice={notice} version={showVersionFooter ? version : undefined} fillContent>
+      {regardingContext && (
         <CommunicationTimelineR16
           mode="regarding"
           entityType={regardingContext.entityType}
@@ -133,12 +111,7 @@ export const CommunicationTimelineRegardingApp: React.FC<ICommunicationTimelineR
           bffBaseUrl={bffBaseUrl}
           pollIntervalMs={POLL_INTERVAL_MS}
         />
-      </div>
-      {showVersionFooter && (
-        <div className={s.footer}>
-          <Text className={s.versionText}>v{version}</Text>
-        </div>
       )}
-    </div>
+    </PcfShellFrame>
   );
 };

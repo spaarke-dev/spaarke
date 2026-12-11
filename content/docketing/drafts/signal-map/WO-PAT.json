@@ -1,0 +1,2790 @@
+{
+  "schemaVersion": "1.0",
+  "signalMapId": "WO-PAT",
+  "description": "Draft - not counsel-verified. Migrated by task 203 from the legacy document rules of WO; codes are proposals, every entry is capped at yellow and dated at the document date as the legacy rules did.",
+  "assurance": "migrated-draft",
+  "gaps": [
+    "MS-15",
+    "MS-17",
+    "MS-19",
+    "MS-22"
+  ],
+  "entries": [
+    {
+      "id": "WO-PAT-0001",
+      "source": "WIPO_PCT",
+      "signalKind": "formNumber",
+      "precedence": "documentCode",
+      "matchMode": "exact",
+      "value": "P.102",
+      "scope": {
+        "offices": [
+          "WO"
+        ],
+        "ipTypes": [
+          "PATENT"
+        ]
+      },
+      "effective": {
+        "from": "1900-01-01"
+      },
+      "actionTypeCode": "ACTION.NOTICE_CONCERNING_PAYMENT_OF_FEES_RECEIVED_RO_102",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "migratedFrom": [
+        383
+      ]
+    },
+    {
+      "id": "WO-PAT-0002",
+      "source": "WIPO_PCT",
+      "signalKind": "formNumber",
+      "precedence": "documentCode",
+      "matchMode": "exact",
+      "value": "P.103",
+      "scope": {
+        "offices": [
+          "WO"
+        ],
+        "ipTypes": [
+          "PATENT"
+        ]
+      },
+      "effective": {
+        "from": "1900-01-01"
+      },
+      "actionTypeCode": "ACTION.INVITATION_TO_CORRECT_THE_PURPORTED_INTERNATIONAL_APPLICATION_RECEIVED",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "migratedFrom": [
+        557
+      ]
+    },
+    {
+      "id": "WO-PAT-0003",
+      "source": "WIPO_PCT",
+      "signalKind": "formNumber",
+      "precedence": "documentCode",
+      "matchMode": "exact",
+      "value": "P.104",
+      "scope": {
+        "offices": [
+          "WO"
+        ],
+        "ipTypes": [
+          "PATENT"
+        ]
+      },
+      "effective": {
+        "from": "1900-01-01"
+      },
+      "actionTypeCode": "ACTION.NOTICE_REGARDING_PURPORTED_IA_RECEIVED",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "migratedFrom": [
+        385
+      ]
+    },
+    {
+      "id": "WO-PAT-0004",
+      "source": "WIPO_PCT",
+      "signalKind": "formNumber",
+      "precedence": "documentCode",
+      "matchMode": "exact",
+      "value": "P.105",
+      "scope": {
+        "offices": [
+          "WO"
+        ],
+        "ipTypes": [
+          "PATENT"
+        ]
+      },
+      "effective": {
+        "from": "1900-01-01"
+      },
+      "actionTypeCode": "ACTION.NOTICE_OF_IA_NUMBER_AND_INTERNATIONAL_FILING_DATE_RECEIVED",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "migratedFrom": [
+        386
+      ]
+    },
+    {
+      "id": "WO-PAT-0005",
+      "source": "WIPO_PCT",
+      "signalKind": "formNumber",
+      "precedence": "documentCode",
+      "matchMode": "exact",
+      "value": "P.106",
+      "scope": {
+        "offices": [
+          "WO"
+        ],
+        "ipTypes": [
+          "PATENT"
+        ]
+      },
+      "effective": {
+        "from": "1900-01-01"
+      },
+      "actionTypeCode": "ACTION.INVITATION_TO_CORRECT_INTERNATIONAL_APPLICATION_RECEIVED",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "migratedFrom": [
+        387
+      ]
+    },
+    {
+      "id": "WO-PAT-0006",
+      "source": "WIPO_PCT",
+      "signalKind": "formNumber",
+      "precedence": "documentCode",
+      "matchMode": "exact",
+      "value": "P.107",
+      "scope": {
+        "offices": [
+          "WO"
+        ],
+        "ipTypes": [
+          "PATENT"
+        ]
+      },
+      "effective": {
+        "from": "1900-01-01"
+      },
+      "actionTypeCode": "ACTION.INVITATION_RELATING_TO_MISSING_PARTS_OF_THE_INTERNATIONAL_APPLICATION_RECEIVED",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "migratedFrom": [
+        388
+      ]
+    },
+    {
+      "id": "WO-PAT-0007",
+      "source": "WIPO_PCT",
+      "signalKind": "formNumber",
+      "precedence": "documentCode",
+      "matchMode": "exact",
+      "value": "P.108",
+      "scope": {
+        "offices": [
+          "WO"
+        ],
+        "ipTypes": [
+          "PATENT"
+        ]
+      },
+      "effective": {
+        "from": "1900-01-01"
+      },
+      "actionTypeCode": "ACTION.INVITATION_TO_REQUEST_RECTIFICATION_RECEIVED",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "migratedFrom": [
+        389
+      ]
+    },
+    {
+      "id": "WO-PAT-0008",
+      "source": "WIPO_PCT",
+      "signalKind": "formNumber",
+      "precedence": "documentCode",
+      "matchMode": "exact",
+      "value": "P.109",
+      "scope": {
+        "offices": [
+          "WO"
+        ],
+        "ipTypes": [
+          "PATENT"
+        ]
+      },
+      "effective": {
+        "from": "1900-01-01"
+      },
+      "actionTypeCode": "ACTION.NOTICE_OF_DECISION_CONCERNING_REQUEST_FOR_RECTIFICATION_RECEIVED",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "migratedFrom": [
+        390
+      ]
+    },
+    {
+      "id": "WO-PAT-0009",
+      "source": "WIPO_PCT",
+      "signalKind": "formNumber",
+      "precedence": "documentCode",
+      "matchMode": "exact",
+      "value": "P.110",
+      "scope": {
+        "offices": [
+          "WO"
+        ],
+        "ipTypes": [
+          "PATENT"
+        ]
+      },
+      "effective": {
+        "from": "1900-01-01"
+      },
+      "actionTypeCode": "ACTION.INVITATION_TO_CORRECT_PRIORITY_CLAIM_RECEIVED",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "migratedFrom": [
+        391
+      ]
+    },
+    {
+      "id": "WO-PAT-0010",
+      "source": "WIPO_PCT",
+      "signalKind": "formNumber",
+      "precedence": "documentCode",
+      "matchMode": "exact",
+      "value": "P.111",
+      "scope": {
+        "offices": [
+          "WO"
+        ],
+        "ipTypes": [
+          "PATENT"
+        ]
+      },
+      "effective": {
+        "from": "1900-01-01"
+      },
+      "actionTypeCode": "ACTION.NOTICE_RELATING_TO_PRIORITY_CLAIM_RECEIVED",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "migratedFrom": [
+        392
+      ]
+    },
+    {
+      "id": "WO-PAT-0011",
+      "source": "WIPO_PCT",
+      "signalKind": "formNumber",
+      "precedence": "documentCode",
+      "matchMode": "exact",
+      "value": "P.112",
+      "scope": {
+        "offices": [
+          "WO"
+        ],
+        "ipTypes": [
+          "PATENT"
+        ]
+      },
+      "effective": {
+        "from": "1900-01-01"
+      },
+      "actionTypeCode": "ACTION.NOTICE_CONCERNING_EXPRESSIONS_NOT_CONTAINED_IN_IA_RECEIVED",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "migratedFrom": [
+        393
+      ]
+    },
+    {
+      "id": "WO-PAT-0012",
+      "source": "WIPO_PCT",
+      "signalKind": "formNumber",
+      "precedence": "documentCode",
+      "matchMode": "exact",
+      "value": "P.113",
+      "scope": {
+        "offices": [
+          "WO"
+        ],
+        "ipTypes": [
+          "PATENT"
+        ]
+      },
+      "effective": {
+        "from": "1900-01-01"
+      },
+      "actionTypeCode": "ACTION.REQUEST_FOR_THE_RECORDING_OF_A_CHANGE_RECEIVED",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "migratedFrom": [
+        394
+      ]
+    },
+    {
+      "id": "WO-PAT-0013",
+      "source": "WIPO_PCT",
+      "signalKind": "formNumber",
+      "precedence": "documentCode",
+      "matchMode": "exact",
+      "value": "P.114",
+      "scope": {
+        "offices": [
+          "WO"
+        ],
+        "ipTypes": [
+          "PATENT"
+        ]
+      },
+      "effective": {
+        "from": "1900-01-01"
+      },
+      "actionTypeCode": "ACTION.NOTICE_CONFIRMING_INCORPORATION_BY_REFERENCE_OF_MISSING_PARTS_RECEIVED",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "migratedFrom": [
+        395
+      ]
+    },
+    {
+      "id": "WO-PAT-0014",
+      "source": "WIPO_PCT",
+      "signalKind": "formNumber",
+      "precedence": "documentCode",
+      "matchMode": "exact",
+      "value": "P.115",
+      "scope": {
+        "offices": [
+          "WO"
+        ],
+        "ipTypes": [
+          "PATENT"
+        ]
+      },
+      "effective": {
+        "from": "1900-01-01"
+      },
+      "actionTypeCode": "ACTION.NOTICE_OF_INTENT_TO_CONSIDER_IA_WITHDRAWN_RECEIVED",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "migratedFrom": [
+        396
+      ]
+    },
+    {
+      "id": "WO-PAT-0015",
+      "source": "WIPO_PCT",
+      "signalKind": "formNumber",
+      "precedence": "documentCode",
+      "matchMode": "exact",
+      "value": "P.117",
+      "scope": {
+        "offices": [
+          "WO"
+        ],
+        "ipTypes": [
+          "PATENT"
+        ]
+      },
+      "effective": {
+        "from": "1900-01-01"
+      },
+      "actionTypeCode": "ACTION.NOTICE_THAT_IA_CONSIDERED_TO_BE_WITHDRAWN_RECEIVED",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "migratedFrom": [
+        404
+      ]
+    },
+    {
+      "id": "WO-PAT-0016",
+      "source": "WIPO_PCT",
+      "signalKind": "formNumber",
+      "precedence": "documentCode",
+      "matchMode": "exact",
+      "value": "P.118",
+      "scope": {
+        "offices": [
+          "WO"
+        ],
+        "ipTypes": [
+          "PATENT"
+        ]
+      },
+      "effective": {
+        "from": "1900-01-01"
+      },
+      "actionTypeCode": "ACTION.NOTICE_CONCERNING_DOCUMENTS_TRANSMITTED_RECEIVED",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "migratedFrom": [
+        381
+      ]
+    },
+    {
+      "id": "WO-PAT-0017",
+      "source": "WIPO_PCT",
+      "signalKind": "formNumber",
+      "precedence": "documentCode",
+      "matchMode": "exact",
+      "value": "P.119",
+      "scope": {
+        "offices": [
+          "WO"
+        ],
+        "ipTypes": [
+          "PATENT"
+        ]
+      },
+      "effective": {
+        "from": "1900-01-01"
+      },
+      "actionTypeCode": "ACTION.NOTICE_OF_REFUND_OF_FEES_RECEIVED",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "migratedFrom": [
+        406
+      ]
+    },
+    {
+      "id": "WO-PAT-0018",
+      "source": "WIPO_PCT",
+      "signalKind": "formNumber",
+      "precedence": "documentCode",
+      "matchMode": "exact",
+      "value": "P.120",
+      "scope": {
+        "offices": [
+          "WO"
+        ],
+        "ipTypes": [
+          "PATENT"
+        ]
+      },
+      "effective": {
+        "from": "1900-01-01"
+      },
+      "actionTypeCode": "ACTION.INVITATION_TO_PAY_FEE_FOR_PREPARATION_OF_COPIES_RECEIVED",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "migratedFrom": [
+        407
+      ]
+    },
+    {
+      "id": "WO-PAT-0019",
+      "source": "WIPO_PCT",
+      "signalKind": "formNumber",
+      "precedence": "documentCode",
+      "matchMode": "exact",
+      "value": "P.123",
+      "scope": {
+        "offices": [
+          "WO"
+        ],
+        "ipTypes": [
+          "PATENT"
+        ]
+      },
+      "effective": {
+        "from": "1900-01-01"
+      },
+      "actionTypeCode": "ACTION.NOTICE_CONCERNING_REPRESENTATION_RECEIVED",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "migratedFrom": [
+        408
+      ]
+    },
+    {
+      "id": "WO-PAT-0020",
+      "source": "WIPO_PCT",
+      "signalKind": "formNumber",
+      "precedence": "documentCode",
+      "matchMode": "exact",
+      "value": "P.124",
+      "scope": {
+        "offices": [
+          "WO"
+        ],
+        "ipTypes": [
+          "PATENT"
+        ]
+      },
+      "effective": {
+        "from": "1900-01-01"
+      },
+      "actionTypeCode": "ACTION.NOTICE_OF_DEFECTIVE_POWER_OF_ATTORNEY_RECEIVED",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "migratedFrom": [
+        409
+      ]
+    },
+    {
+      "id": "WO-PAT-0021",
+      "source": "WIPO_PCT",
+      "signalKind": "formNumber",
+      "precedence": "documentCode",
+      "matchMode": "exact",
+      "value": "P.126",
+      "scope": {
+        "offices": [
+          "WO"
+        ],
+        "ipTypes": [
+          "PATENT"
+        ]
+      },
+      "effective": {
+        "from": "1900-01-01"
+      },
+      "actionTypeCode": "ACTION.NOTICE_CONCERNING_LATER_SUBMITTED_SHEETS_OR_DRAWINGS_RECEIVED",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "migratedFrom": [
+        410
+      ]
+    },
+    {
+      "id": "WO-PAT-0022",
+      "source": "WIPO_PCT",
+      "signalKind": "formNumber",
+      "precedence": "documentCode",
+      "matchMode": "exact",
+      "value": "P.127",
+      "scope": {
+        "offices": [
+          "WO"
+        ],
+        "ipTypes": [
+          "PATENT"
+        ]
+      },
+      "effective": {
+        "from": "1900-01-01"
+      },
+      "actionTypeCode": "ACTION.NOTICE_REGARDING_WITHDRAWAL_OF_IA_RECEIVED",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "migratedFrom": [
+        411
+      ]
+    },
+    {
+      "id": "WO-PAT-0023",
+      "source": "WIPO_PCT",
+      "signalKind": "formNumber",
+      "precedence": "documentCode",
+      "matchMode": "exact",
+      "value": "P.132",
+      "scope": {
+        "offices": [
+          "WO"
+        ],
+        "ipTypes": [
+          "PATENT"
+        ]
+      },
+      "effective": {
+        "from": "1900-01-01"
+      },
+      "actionTypeCode": "ACTION.COMMUNICATION_IN_CASES_FOR_WHICH_NO_OTHER_FORM_IS_APPLICABLE_RECEIVED",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "migratedFrom": [
+        412
+      ]
+    },
+    {
+      "id": "WO-PAT-0024",
+      "source": "WIPO_PCT",
+      "signalKind": "formNumber",
+      "precedence": "documentCode",
+      "matchMode": "exact",
+      "value": "P.133",
+      "scope": {
+        "offices": [
+          "WO"
+        ],
+        "ipTypes": [
+          "PATENT"
+        ]
+      },
+      "effective": {
+        "from": "1900-01-01"
+      },
+      "actionTypeCode": "ACTION.INVITATION_TO_PAY_PRESCRIBED_FEES_TOGETHER_WITH_LATE_PAYMENT_FEE_RECEIVED_RO_133",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "migratedFrom": [
+        413
+      ]
+    },
+    {
+      "id": "WO-PAT-0025",
+      "source": "WIPO_PCT",
+      "signalKind": "formNumber",
+      "precedence": "documentCode",
+      "matchMode": "exact",
+      "value": "P.135",
+      "scope": {
+        "offices": [
+          "WO"
+        ],
+        "ipTypes": [
+          "PATENT"
+        ]
+      },
+      "effective": {
+        "from": "1900-01-01"
+      },
+      "actionTypeCode": "ACTION.NOTICE_OF_DATE_OF_RECEIPT_OF_PRIORITY_DOCUMENT_OR_OF_PRIORITY_APPLICATION_NUMBER_RECEIVED",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "migratedFrom": [
+        414
+      ]
+    },
+    {
+      "id": "WO-PAT-0026",
+      "source": "WIPO_PCT",
+      "signalKind": "formNumber",
+      "precedence": "documentCode",
+      "matchMode": "exact",
+      "value": "P.136",
+      "scope": {
+        "offices": [
+          "WO"
+        ],
+        "ipTypes": [
+          "PATENT"
+        ]
+      },
+      "effective": {
+        "from": "1900-01-01"
+      },
+      "actionTypeCode": "ACTION.NOTICE_OF_WITHDRAWAL_RECEIVED",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "migratedFrom": [
+        415
+      ]
+    },
+    {
+      "id": "WO-PAT-0027",
+      "source": "WIPO_PCT",
+      "signalKind": "formNumber",
+      "precedence": "documentCode",
+      "matchMode": "exact",
+      "value": "P.138",
+      "scope": {
+        "offices": [
+          "WO"
+        ],
+        "ipTypes": [
+          "PATENT"
+        ]
+      },
+      "effective": {
+        "from": "1900-01-01"
+      },
+      "actionTypeCode": "ACTION.COMMUNICATION_REGARDING_EXTENSION_OF_TIME_LIMIT_RECEIVED",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "migratedFrom": [
+        416
+      ]
+    },
+    {
+      "id": "WO-PAT-0028",
+      "source": "WIPO_PCT",
+      "signalKind": "formNumber",
+      "precedence": "documentCode",
+      "matchMode": "exact",
+      "value": "P.13TER.STMT",
+      "scope": {
+        "offices": [
+          "WO"
+        ],
+        "ipTypes": [
+          "PATENT"
+        ]
+      },
+      "effective": {
+        "from": "1900-01-01"
+      },
+      "actionTypeCode": "ACTION.STATEMENT_UNDER_RULE_13TER_SEQUENCE_LISTING",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "migratedFrom": [
+        713
+      ]
+    },
+    {
+      "id": "WO-PAT-0029",
+      "source": "WIPO_PCT",
+      "signalKind": "formNumber",
+      "precedence": "documentCode",
+      "matchMode": "exact",
+      "value": "P.143",
+      "scope": {
+        "offices": [
+          "WO"
+        ],
+        "ipTypes": [
+          "PATENT"
+        ]
+      },
+      "effective": {
+        "from": "1900-01-01"
+      },
+      "actionTypeCode": "ACTION.NOTICE_THAT_IA_CONSIDERED_TO_BE_WITHDRAWN_RECEIVED",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "migratedFrom": [
+        417
+      ]
+    },
+    {
+      "id": "WO-PAT-0030",
+      "source": "WIPO_PCT",
+      "signalKind": "formNumber",
+      "precedence": "documentCode",
+      "matchMode": "exact",
+      "value": "P.145",
+      "scope": {
+        "offices": [
+          "WO"
+        ],
+        "ipTypes": [
+          "PATENT"
+        ]
+      },
+      "effective": {
+        "from": "1900-01-01"
+      },
+      "actionTypeCode": "ACTION.INVITATION_TO_PAY_FEE_FOR_CONFIRMATION_OF_PRECAUTIONARY_DESIGNATION_RECEIVED",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "migratedFrom": [
+        418
+      ]
+    },
+    {
+      "id": "WO-PAT-0031",
+      "source": "WIPO_PCT",
+      "signalKind": "formNumber",
+      "precedence": "documentCode",
+      "matchMode": "exact",
+      "value": "P.146",
+      "scope": {
+        "offices": [
+          "WO"
+        ],
+        "ipTypes": [
+          "PATENT"
+        ]
+      },
+      "effective": {
+        "from": "1900-01-01"
+      },
+      "actionTypeCode": "ACTION.NOTICE_REGARDING_CERTAIN_CORRECTIONS_MADE_EX_OFFICIO_RECEIVED",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "migratedFrom": [
+        419
+      ]
+    },
+    {
+      "id": "WO-PAT-0032",
+      "source": "WIPO_PCT",
+      "signalKind": "formNumber",
+      "precedence": "documentCode",
+      "matchMode": "exact",
+      "value": "P.147",
+      "scope": {
+        "offices": [
+          "WO"
+        ],
+        "ipTypes": [
+          "PATENT"
+        ]
+      },
+      "effective": {
+        "from": "1900-01-01"
+      },
+      "actionTypeCode": "ACTION.NOTICE_REGARDING_NATIONAL_SECURITY_SUBJECT_MATTER_RECEIVED",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "migratedFrom": [
+        420
+      ]
+    },
+    {
+      "id": "WO-PAT-0033",
+      "source": "WIPO_PCT",
+      "signalKind": "formNumber",
+      "precedence": "documentCode",
+      "matchMode": "exact",
+      "value": "P.151",
+      "scope": {
+        "offices": [
+          "WO"
+        ],
+        "ipTypes": [
+          "PATENT"
+        ]
+      },
+      "effective": {
+        "from": "1900-01-01"
+      },
+      "actionTypeCode": "ACTION.NOTICE_OF_TRANSMITTAL_OF_IA_TO_THE_IB_AS_RECEIVING_OFFICE_AND_INVITATION_TO_PAY_FEE_RECEIVED",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "migratedFrom": [
+        421
+      ]
+    },
+    {
+      "id": "WO-PAT-0034",
+      "source": "WIPO_PCT",
+      "signalKind": "formNumber",
+      "precedence": "documentCode",
+      "matchMode": "exact",
+      "value": "P.152",
+      "scope": {
+        "offices": [
+          "WO"
+        ],
+        "ipTypes": [
+          "PATENT"
+        ]
+      },
+      "effective": {
+        "from": "1900-01-01"
+      },
+      "actionTypeCode": "ACTION.INVITATION_TO_AUTHORIZE_TRANSMITTAL_OF_IA_TO_THE_IB_AS_RECEIVING_OFFICE_AND_TO_PAY_F_7F7A12BC",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "migratedFrom": [
+        422
+      ]
+    },
+    {
+      "id": "WO-PAT-0035",
+      "source": "WIPO_PCT",
+      "signalKind": "formNumber",
+      "precedence": "documentCode",
+      "matchMode": "exact",
+      "value": "P.153",
+      "scope": {
+        "offices": [
+          "WO"
+        ],
+        "ipTypes": [
+          "PATENT"
+        ]
+      },
+      "effective": {
+        "from": "1900-01-01"
+      },
+      "actionTypeCode": "ACTION.NOTICE_OF_TRANSMITTAL_OF_DEMAND_TO_THE_IB_OR_THE_COMPETENT_IPEA_RECEIVED",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "migratedFrom": [
+        423
+      ]
+    },
+    {
+      "id": "WO-PAT-0036",
+      "source": "WIPO_PCT",
+      "signalKind": "formNumber",
+      "precedence": "documentCode",
+      "matchMode": "exact",
+      "value": "P.154",
+      "scope": {
+        "offices": [
+          "WO"
+        ],
+        "ipTypes": [
+          "PATENT"
+        ]
+      },
+      "effective": {
+        "from": "1900-01-01"
+      },
+      "actionTypeCode": "ACTION.INVITATION_TO_INDICATE_COMPETENT_IPEA_RECEIVED",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "migratedFrom": [
+        424
+      ]
+    },
+    {
+      "id": "WO-PAT-0037",
+      "source": "WIPO_PCT",
+      "signalKind": "formNumber",
+      "precedence": "documentCode",
+      "matchMode": "exact",
+      "value": "P.155",
+      "scope": {
+        "offices": [
+          "WO"
+        ],
+        "ipTypes": [
+          "PATENT"
+        ]
+      },
+      "effective": {
+        "from": "1900-01-01"
+      },
+      "actionTypeCode": "ACTION.NOTICE_THAT_DEMAND_CONSIDERED_NOT_TO_HAVE_BEEN_SUBMITTED_RECEIVED",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "migratedFrom": [
+        425
+      ]
+    },
+    {
+      "id": "WO-PAT-0038",
+      "source": "WIPO_PCT",
+      "signalKind": "formNumber",
+      "precedence": "documentCode",
+      "matchMode": "exact",
+      "value": "P.156",
+      "scope": {
+        "offices": [
+          "WO"
+        ],
+        "ipTypes": [
+          "PATENT"
+        ]
+      },
+      "effective": {
+        "from": "1900-01-01"
+      },
+      "actionTypeCode": "ACTION.INVITATION_TO_CORRECT_DECLARATIONS_MADE_IN_THE_REQUEST_UNDER_PCT_RULE_4_17_RECEIVED",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "migratedFrom": [
+        426
+      ]
+    },
+    {
+      "id": "WO-PAT-0039",
+      "source": "WIPO_PCT",
+      "signalKind": "formNumber",
+      "precedence": "documentCode",
+      "matchMode": "exact",
+      "value": "P.158",
+      "scope": {
+        "offices": [
+          "WO"
+        ],
+        "ipTypes": [
+          "PATENT"
+        ]
+      },
+      "effective": {
+        "from": "1900-01-01"
+      },
+      "actionTypeCode": "ACTION.NOTICE_OF_INTENDED_REFUSAL_OF_REQUEST_TO_RESTORE_RIGHT_OF_PRIORITY_RECEIVED",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "migratedFrom": [
+        427
+      ]
+    },
+    {
+      "id": "WO-PAT-0040",
+      "source": "WIPO_PCT",
+      "signalKind": "formNumber",
+      "precedence": "documentCode",
+      "matchMode": "exact",
+      "value": "P.159",
+      "scope": {
+        "offices": [
+          "WO"
+        ],
+        "ipTypes": [
+          "PATENT"
+        ]
+      },
+      "effective": {
+        "from": "1900-01-01"
+      },
+      "actionTypeCode": "ACTION.NOTICE_OF_DECISION_ON_REQUEST_TO_RESTORE_RIGHT_OF_PRIORITY_RECEIVED",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "migratedFrom": [
+        428
+      ]
+    },
+    {
+      "id": "WO-PAT-0041",
+      "source": "WIPO_PCT",
+      "signalKind": "formNumber",
+      "precedence": "documentCode",
+      "matchMode": "exact",
+      "value": "P.202.IN",
+      "scope": {
+        "offices": [
+          "WO"
+        ],
+        "ipTypes": [
+          "PATENT"
+        ]
+      },
+      "effective": {
+        "from": "1900-01-01"
+      },
+      "actionTypeCode": "ACTION.NOTICE_OF_RECEIPT_OF_SEARCH_COPY_RECEIVED",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "migratedFrom": [
+        429
+      ]
+    },
+    {
+      "id": "WO-PAT-0042",
+      "source": "WIPO_PCT",
+      "signalKind": "formNumber",
+      "precedence": "documentCode",
+      "matchMode": "exact",
+      "value": "P.202.OUT",
+      "scope": {
+        "offices": [
+          "WO"
+        ],
+        "ipTypes": [
+          "PATENT"
+        ]
+      },
+      "effective": {
+        "from": "1900-01-01"
+      },
+      "actionTypeCode": "ACTION.NOTICE_OF_RECEIPT_OF_SEARCH_COPY_RECEIVED",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "migratedFrom": [
+        429
+      ]
+    },
+    {
+      "id": "WO-PAT-0043",
+      "source": "WIPO_PCT",
+      "signalKind": "formNumber",
+      "precedence": "documentCode",
+      "matchMode": "exact",
+      "value": "P.203",
+      "scope": {
+        "offices": [
+          "WO"
+        ],
+        "ipTypes": [
+          "PATENT"
+        ]
+      },
+      "effective": {
+        "from": "1900-01-01"
+      },
+      "actionTypeCode": "ACTION.DECLARATION_OF_NON_ESTABLISHMENT_OF_INTERNATIONAL_SEARCH_REPORT_RECEIVED",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "migratedFrom": [
+        430
+      ]
+    },
+    {
+      "id": "WO-PAT-0044",
+      "source": "WIPO_PCT",
+      "signalKind": "formNumber",
+      "precedence": "documentCode",
+      "matchMode": "exact",
+      "value": "P.205",
+      "scope": {
+        "offices": [
+          "WO"
+        ],
+        "ipTypes": [
+          "PATENT"
+        ]
+      },
+      "effective": {
+        "from": "1900-01-01"
+      },
+      "actionTypeCode": "ACTION.NOTICE_OF_CHANGE_IN_ABSTRACT_AS_PREVIOUSLY_ESTABLISHED_BY_ISA_RECEIVED",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "migratedFrom": [
+        431
+      ]
+    },
+    {
+      "id": "WO-PAT-0045",
+      "source": "WIPO_PCT",
+      "signalKind": "formNumber",
+      "precedence": "documentCode",
+      "matchMode": "exact",
+      "value": "P.206",
+      "scope": {
+        "offices": [
+          "WO"
+        ],
+        "ipTypes": [
+          "PATENT"
+        ]
+      },
+      "effective": {
+        "from": "1900-01-01"
+      },
+      "actionTypeCode": "ACTION.INVITATION_TO_PAY_ADDITIONAL_FEES_RECEIVED",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "migratedFrom": [
+        432
+      ]
+    },
+    {
+      "id": "WO-PAT-0046",
+      "source": "WIPO_PCT",
+      "signalKind": "formNumber",
+      "precedence": "documentCode",
+      "matchMode": "exact",
+      "value": "P.209",
+      "scope": {
+        "offices": [
+          "WO"
+        ],
+        "ipTypes": [
+          "PATENT"
+        ]
+      },
+      "effective": {
+        "from": "1900-01-01"
+      },
+      "actionTypeCode": "ACTION.NOTICE_REGARDING_INTERNATIONAL_FILING_DATE",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "migratedFrom": [
+        433
+      ]
+    },
+    {
+      "id": "WO-PAT-0047",
+      "source": "WIPO_PCT",
+      "signalKind": "formNumber",
+      "precedence": "documentCode",
+      "matchMode": "exact",
+      "value": "P.210",
+      "scope": {
+        "offices": [
+          "WO"
+        ],
+        "ipTypes": [
+          "PATENT"
+        ]
+      },
+      "effective": {
+        "from": "1900-01-01"
+      },
+      "actionTypeCode": "ACTION.SEARCH_REPORT_AND_WRITTEN_OPINION_OF_THE_ISA_RECEIVED",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "migratedFrom": [
+        434
+      ]
+    },
+    {
+      "id": "WO-PAT-0048",
+      "source": "WIPO_PCT",
+      "signalKind": "formNumber",
+      "precedence": "documentCode",
+      "matchMode": "exact",
+      "value": "P.212",
+      "scope": {
+        "offices": [
+          "WO"
+        ],
+        "ipTypes": [
+          "PATENT"
+        ]
+      },
+      "effective": {
+        "from": "1900-01-01"
+      },
+      "actionTypeCode": "ACTION.NOTICE_OF_DECISION_ON_PROTEST_RECEIVED",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "migratedFrom": [
+        435
+      ]
+    },
+    {
+      "id": "WO-PAT-0049",
+      "source": "WIPO_PCT",
+      "signalKind": "formNumber",
+      "precedence": "documentCode",
+      "matchMode": "exact",
+      "value": "P.216",
+      "scope": {
+        "offices": [
+          "WO"
+        ],
+        "ipTypes": [
+          "PATENT"
+        ]
+      },
+      "effective": {
+        "from": "1900-01-01"
+      },
+      "actionTypeCode": "ACTION.INVITATION_TO_REQUEST_RECTIFICATION_RECEIVED",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "migratedFrom": [
+        436
+      ]
+    },
+    {
+      "id": "WO-PAT-0050",
+      "source": "WIPO_PCT",
+      "signalKind": "formNumber",
+      "precedence": "documentCode",
+      "matchMode": "exact",
+      "value": "P.217.OUT",
+      "scope": {
+        "offices": [
+          "WO"
+        ],
+        "ipTypes": [
+          "PATENT"
+        ]
+      },
+      "effective": {
+        "from": "1900-01-01"
+      },
+      "actionTypeCode": "ACTION.NOTICE_OF_DECISION_CONCERNING_REQUEST_FOR_RECTIFICATION_RECEIVED",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "migratedFrom": [
+        437
+      ]
+    },
+    {
+      "id": "WO-PAT-0051",
+      "source": "WIPO_PCT",
+      "signalKind": "formNumber",
+      "precedence": "documentCode",
+      "matchMode": "exact",
+      "value": "P.220",
+      "scope": {
+        "offices": [
+          "WO"
+        ],
+        "ipTypes": [
+          "PATENT"
+        ]
+      },
+      "effective": {
+        "from": "1900-01-01"
+      },
+      "actionTypeCode": "ACTION.SEARCH_REPORT_AND_WRITTEN_OPINION_OF_THE_ISA_RECEIVED",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "migratedFrom": [
+        319
+      ]
+    },
+    {
+      "id": "WO-PAT-0052",
+      "source": "WIPO_PCT",
+      "signalKind": "formNumber",
+      "precedence": "documentCode",
+      "matchMode": "exact",
+      "value": "P.224.OUT",
+      "scope": {
+        "offices": [
+          "WO"
+        ],
+        "ipTypes": [
+          "PATENT"
+        ]
+      },
+      "effective": {
+        "from": "1900-01-01"
+      },
+      "actionTypeCode": "ACTION.MISCELLANEOUS_COMMUNICATION_RECEIVED_ISA_224",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "migratedFrom": [
+        280
+      ]
+    },
+    {
+      "id": "WO-PAT-0053",
+      "source": "WIPO_PCT",
+      "signalKind": "formNumber",
+      "precedence": "documentCode",
+      "matchMode": "exact",
+      "value": "P.225.IN",
+      "scope": {
+        "offices": [
+          "WO"
+        ],
+        "ipTypes": [
+          "PATENT"
+        ]
+      },
+      "effective": {
+        "from": "1900-01-01"
+      },
+      "actionTypeCode": "ACTION.INVITATION_TO_FURNISH_SEQUENCE_LISTING_RECEIVED",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "migratedFrom": [
+        438
+      ]
+    },
+    {
+      "id": "WO-PAT-0054",
+      "source": "WIPO_PCT",
+      "signalKind": "formNumber",
+      "precedence": "documentCode",
+      "matchMode": "exact",
+      "value": "P.225.OUT",
+      "scope": {
+        "offices": [
+          "WO"
+        ],
+        "ipTypes": [
+          "PATENT"
+        ]
+      },
+      "effective": {
+        "from": "1900-01-01"
+      },
+      "actionTypeCode": "ACTION.INVITATION_TO_FURNISH_SEQUENCE_LISTING_RECEIVED",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "migratedFrom": [
+        438
+      ]
+    },
+    {
+      "id": "WO-PAT-0055",
+      "source": "WIPO_PCT",
+      "signalKind": "formNumber",
+      "precedence": "documentCode",
+      "matchMode": "exact",
+      "value": "P.234.OUT",
+      "scope": {
+        "offices": [
+          "WO"
+        ],
+        "ipTypes": [
+          "PATENT"
+        ]
+      },
+      "effective": {
+        "from": "1900-01-01"
+      },
+      "actionTypeCode": "ACTION.NOTICE_OF_TRANSMISSION_OF_DEMAND_TO_IB_OR_THE_COMPETENT_IPEA_RECEIVED",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "migratedFrom": [
+        439
+      ]
+    },
+    {
+      "id": "WO-PAT-0056",
+      "source": "WIPO_PCT",
+      "signalKind": "formNumber",
+      "precedence": "documentCode",
+      "matchMode": "exact",
+      "value": "P.237.OUT",
+      "scope": {
+        "offices": [
+          "WO"
+        ],
+        "ipTypes": [
+          "PATENT"
+        ]
+      },
+      "effective": {
+        "from": "1900-01-01"
+      },
+      "actionTypeCode": "ACTION.SEARCH_REPORT_AND_WRITTEN_OPINION_OF_THE_ISA_RECEIVED",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "migratedFrom": [
+        440
+      ]
+    },
+    {
+      "id": "WO-PAT-0057",
+      "source": "WIPO_PCT",
+      "signalKind": "formNumber",
+      "precedence": "documentCode",
+      "matchMode": "exact",
+      "value": "P.299",
+      "scope": {
+        "offices": [
+          "WO"
+        ],
+        "ipTypes": [
+          "PATENT"
+        ]
+      },
+      "effective": {
+        "from": "1900-01-01"
+      },
+      "actionTypeCode": "ACTION.UNITY_OF_INVENTION_TELEPHONE_MEMORANDUM_RECEIVED",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "migratedFrom": [
+        441
+      ]
+    },
+    {
+      "id": "WO-PAT-0058",
+      "source": "WIPO_PCT",
+      "signalKind": "formNumber",
+      "precedence": "documentCode",
+      "matchMode": "exact",
+      "value": "P.316",
+      "scope": {
+        "offices": [
+          "WO"
+        ],
+        "ipTypes": [
+          "PATENT"
+        ]
+      },
+      "effective": {
+        "from": "1900-01-01"
+      },
+      "actionTypeCode": "ACTION.INVITATION_TO_CORRECT_PRIORITY_CLAIM_RECEIVED",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "migratedFrom": [
+        391
+      ]
+    },
+    {
+      "id": "WO-PAT-0059",
+      "source": "WIPO_PCT",
+      "signalKind": "formNumber",
+      "precedence": "documentCode",
+      "matchMode": "exact",
+      "value": "P.372",
+      "scope": {
+        "offices": [
+          "WO"
+        ],
+        "ipTypes": [
+          "PATENT"
+        ]
+      },
+      "effective": {
+        "from": "1900-01-01"
+      },
+      "actionTypeCode": "ACTION.NOTICE_OF_WITHDRAWAL_RECEIVED",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "migratedFrom": [
+        442
+      ]
+    },
+    {
+      "id": "WO-PAT-0060",
+      "source": "WIPO_PCT",
+      "signalKind": "formNumber",
+      "precedence": "documentCode",
+      "matchMode": "exact",
+      "value": "P.92BIS",
+      "scope": {
+        "offices": [
+          "WO"
+        ],
+        "ipTypes": [
+          "PATENT"
+        ]
+      },
+      "effective": {
+        "from": "1900-01-01"
+      },
+      "actionTypeCode": "ACTION.REQUEST_FOR_RECORDING_APPLICANT_OR_INVENTOR_CHANGE_RULE_92BIS",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "migratedFrom": [
+        719
+      ]
+    },
+    {
+      "id": "WO-PAT-0061",
+      "source": "WIPO_PCT",
+      "signalKind": "formNumber",
+      "precedence": "documentCode",
+      "matchMode": "exact",
+      "value": "P.CORP.RES",
+      "scope": {
+        "offices": [
+          "WO"
+        ],
+        "ipTypes": [
+          "PATENT"
+        ]
+      },
+      "effective": {
+        "from": "1900-01-01"
+      },
+      "actionTypeCode": "ACTION.AUTHORIZATION_TO_ACT_ON_BEHALF_OF_CORPORATION_FILED",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "migratedFrom": [
+        714
+      ]
+    },
+    {
+      "id": "WO-PAT-0062",
+      "source": "WIPO_PCT",
+      "signalKind": "formNumber",
+      "precedence": "documentCode",
+      "matchMode": "exact",
+      "value": "P.LET",
+      "scope": {
+        "offices": [
+          "WO"
+        ],
+        "ipTypes": [
+          "PATENT"
+        ]
+      },
+      "effective": {
+        "from": "1900-01-01"
+      },
+      "actionTypeCode": "ACTION.MISCELLANEOUS_LETTER_FILED_WITH_RO",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "migratedFrom": [
+        718
+      ]
+    },
+    {
+      "id": "WO-PAT-0063",
+      "source": "WIPO_PCT",
+      "signalKind": "formNumber",
+      "precedence": "documentCode",
+      "matchMode": "exact",
+      "value": "P.N.101.ANX",
+      "scope": {
+        "offices": [
+          "WO"
+        ],
+        "ipTypes": [
+          "PATENT"
+        ]
+      },
+      "effective": {
+        "from": "1900-01-01"
+      },
+      "actionTypeCode": "ACTION.DOCUMENT_P_N_101_ANX",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "migratedFrom": [
+        791
+      ]
+    },
+    {
+      "id": "WO-PAT-0064",
+      "source": "WIPO_PCT",
+      "signalKind": "formNumber",
+      "precedence": "documentCode",
+      "matchMode": "exact",
+      "value": "P.N.101.CONV",
+      "scope": {
+        "offices": [
+          "WO"
+        ],
+        "ipTypes": [
+          "PATENT"
+        ]
+      },
+      "effective": {
+        "from": "1900-01-01"
+      },
+      "actionTypeCode": "ACTION.SUBSTITUTE_SHEETS_SUBMITTED_TO_RO_RULE_26",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "migratedFrom": [
+        723
+      ]
+    },
+    {
+      "id": "WO-PAT-0065",
+      "source": "WIPO_PCT",
+      "signalKind": "formNumber",
+      "precedence": "documentCode",
+      "matchMode": "exact",
+      "value": "P.N.101.SAFE",
+      "scope": {
+        "offices": [
+          "WO"
+        ],
+        "ipTypes": [
+          "PATENT"
+        ]
+      },
+      "effective": {
+        "from": "1900-01-01"
+      },
+      "actionTypeCode": "ACTION.NEW_IA_FILED_PCT_EASY_FORMAT",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "migratedFrom": [
+        790
+      ]
+    },
+    {
+      "id": "WO-PAT-0066",
+      "source": "WIPO_PCT",
+      "signalKind": "formNumber",
+      "precedence": "documentCode",
+      "matchMode": "exact",
+      "value": "P.REQ.RECON",
+      "scope": {
+        "offices": [
+          "WO"
+        ],
+        "ipTypes": [
+          "PATENT"
+        ]
+      },
+      "effective": {
+        "from": "1900-01-01"
+      },
+      "actionTypeCode": "ACTION.REQUEST_FOR_RECONSIDERATION_FILED",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "migratedFrom": [
+        706
+      ]
+    },
+    {
+      "id": "WO-PAT-0067",
+      "source": "WIPO_PCT",
+      "signalKind": "formNumber",
+      "precedence": "documentCode",
+      "matchMode": "exact",
+      "value": "P.REQ.RECT",
+      "scope": {
+        "offices": [
+          "WO"
+        ],
+        "ipTypes": [
+          "PATENT"
+        ]
+      },
+      "effective": {
+        "from": "1900-01-01"
+      },
+      "actionTypeCode": "ACTION.DOCUMENT_P_REQ_RECT",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "migratedFrom": [
+        720
+      ]
+    },
+    {
+      "id": "WO-PAT-0068",
+      "source": "WIPO_PCT",
+      "signalKind": "formNumber",
+      "precedence": "documentCode",
+      "matchMode": "exact",
+      "value": "P.RESP.206",
+      "scope": {
+        "offices": [
+          "WO"
+        ],
+        "ipTypes": [
+          "PATENT"
+        ]
+      },
+      "effective": {
+        "from": "1900-01-01"
+      },
+      "actionTypeCode": "ACTION.RESPONSE_RE_UNITY_OF_INVENTION_ISA_206_FILED",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "migratedFrom": [
+        733
+      ]
+    },
+    {
+      "id": "WO-PAT-0069",
+      "source": "WIPO_PCT",
+      "signalKind": "formNumber",
+      "precedence": "documentCode",
+      "matchMode": "exact",
+      "value": "P.RESP.225",
+      "scope": {
+        "offices": [
+          "WO"
+        ],
+        "ipTypes": [
+          "PATENT"
+        ]
+      },
+      "effective": {
+        "from": "1900-01-01"
+      },
+      "actionTypeCode": "ACTION.FURNISH_COPY_OF_SEQUENCE_LISTING_TO_IPEA_ISA_225",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "migratedFrom": [
+        734
+      ]
+    },
+    {
+      "id": "WO-PAT-0070",
+      "source": "WIPO_PCT",
+      "signalKind": "formNumber",
+      "precedence": "documentCode",
+      "matchMode": "exact",
+      "value": "P.RESTORE.PC",
+      "scope": {
+        "offices": [
+          "WO"
+        ],
+        "ipTypes": [
+          "PATENT"
+        ]
+      },
+      "effective": {
+        "from": "1900-01-01"
+      },
+      "actionTypeCode": "ACTION.EVIDENCE_TO_RESTORE_PRIORITY_CLAIM",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "migratedFrom": [
+        721
+      ]
+    },
+    {
+      "id": "WO-PAT-0071",
+      "source": "WIPO_PCT",
+      "signalKind": "formNumber",
+      "precedence": "documentCode",
+      "matchMode": "exact",
+      "value": "P.SELECT.ISA",
+      "scope": {
+        "offices": [
+          "WO"
+        ],
+        "ipTypes": [
+          "PATENT"
+        ]
+      },
+      "effective": {
+        "from": "1900-01-01"
+      },
+      "actionTypeCode": "ACTION.CHAPTER_I_FILE_SELECTION_OF_COMPETENT_ISA_WITH_RO",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "migratedFrom": [
+        735
+      ]
+    },
+    {
+      "id": "WO-PAT-0072",
+      "source": "WIPO_PCT",
+      "signalKind": "formNumber",
+      "precedence": "documentCode",
+      "matchMode": "exact",
+      "value": "P.SUB.SH.101",
+      "scope": {
+        "offices": [
+          "WO"
+        ],
+        "ipTypes": [
+          "PATENT"
+        ]
+      },
+      "effective": {
+        "from": "1900-01-01"
+      },
+      "actionTypeCode": "ACTION.SUBSTITUTE_SHEETS_SUBMITTED_TO_RO_RULE_26",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "migratedFrom": [
+        723
+      ]
+    },
+    {
+      "id": "WO-PAT-0073",
+      "source": "WIPO_PCT",
+      "signalKind": "formNumber",
+      "precedence": "documentCode",
+      "matchMode": "exact",
+      "value": "P.SUB.SH.DRW",
+      "scope": {
+        "offices": [
+          "WO"
+        ],
+        "ipTypes": [
+          "PATENT"
+        ]
+      },
+      "effective": {
+        "from": "1900-01-01"
+      },
+      "actionTypeCode": "ACTION.SUBSTITUTE_SHEETS_SUBMITTED_TO_RO_RULE_26",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "migratedFrom": [
+        723
+      ]
+    },
+    {
+      "id": "WO-PAT-0074",
+      "source": "WIPO_PCT",
+      "signalKind": "formNumber",
+      "precedence": "documentCode",
+      "matchMode": "exact",
+      "value": "P.SUB.SHEET",
+      "scope": {
+        "offices": [
+          "WO"
+        ],
+        "ipTypes": [
+          "PATENT"
+        ]
+      },
+      "effective": {
+        "from": "1900-01-01"
+      },
+      "actionTypeCode": "ACTION.SUBSTITUTE_SHEETS_SUBMITTED_TO_RO_RULE_26",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "migratedFrom": [
+        723
+      ]
+    },
+    {
+      "id": "WO-PAT-0075",
+      "source": "WIPO_PCT",
+      "signalKind": "formNumber",
+      "precedence": "documentCode",
+      "matchMode": "exact",
+      "value": "P.WD.ATTY",
+      "scope": {
+        "offices": [
+          "WO"
+        ],
+        "ipTypes": [
+          "PATENT"
+        ]
+      },
+      "effective": {
+        "from": "1900-01-01"
+      },
+      "actionTypeCode": "ACTION.REQUEST_TO_WITHDRAW_AS_ATTORNEY_FILED",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "migratedFrom": [
+        725
+      ]
+    },
+    {
+      "id": "WO-PAT-0076",
+      "source": "WIPO_PCT",
+      "signalKind": "formNumber",
+      "precedence": "documentCode",
+      "matchMode": "exact",
+      "value": "P.WD.DES",
+      "scope": {
+        "offices": [
+          "WO"
+        ],
+        "ipTypes": [
+          "PATENT"
+        ]
+      },
+      "effective": {
+        "from": "1900-01-01"
+      },
+      "actionTypeCode": "ACTION.REQUEST_TO_WITHDRAW_DESIGNATION_FILED",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "migratedFrom": [
+        724
+      ]
+    },
+    {
+      "id": "WO-PAT-0077",
+      "source": "WIPO_PCT",
+      "signalKind": "formNumber",
+      "precedence": "documentCode",
+      "matchMode": "exact",
+      "value": "P.WD.PRIORIT",
+      "scope": {
+        "offices": [
+          "WO"
+        ],
+        "ipTypes": [
+          "PATENT"
+        ]
+      },
+      "effective": {
+        "from": "1900-01-01"
+      },
+      "actionTypeCode": "ACTION.REQUEST_TO_WITHDRAW_PRIORITY_CLAIM_FILED",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "migratedFrom": [
+        726
+      ]
+    },
+    {
+      "id": "WO-PAT-0078",
+      "source": "WIPO_PCT",
+      "signalKind": "formNumber",
+      "precedence": "documentCode",
+      "matchMode": "exact",
+      "value": "P2.401",
+      "scope": {
+        "offices": [
+          "WO"
+        ],
+        "ipTypes": [
+          "PATENT"
+        ]
+      },
+      "effective": {
+        "from": "1900-01-01"
+      },
+      "actionTypeCode": "ACTION.DOCUMENT_P2_401",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "migratedFrom": [
+        729
+      ]
+    },
+    {
+      "id": "WO-PAT-0079",
+      "source": "WIPO_PCT",
+      "signalKind": "formNumber",
+      "precedence": "documentCode",
+      "matchMode": "exact",
+      "value": "P2.401.ANX",
+      "scope": {
+        "offices": [
+          "WO"
+        ],
+        "ipTypes": [
+          "PATENT"
+        ]
+      },
+      "effective": {
+        "from": "1900-01-01"
+      },
+      "actionTypeCode": "ACTION.DOCUMENT_P2_401_ANX",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "migratedFrom": [
+        729
+      ]
+    },
+    {
+      "id": "WO-PAT-0080",
+      "source": "WIPO_PCT",
+      "signalKind": "formNumber",
+      "precedence": "documentCode",
+      "matchMode": "exact",
+      "value": "P2.402",
+      "scope": {
+        "offices": [
+          "WO"
+        ],
+        "ipTypes": [
+          "PATENT"
+        ]
+      },
+      "effective": {
+        "from": "1900-01-01"
+      },
+      "actionTypeCode": "ACTION.NOTICE_OF_RECEIPT_OF_DEMAND_BY_COMPETENT_IPEA_RECEIVED",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "migratedFrom": [
+        443
+      ]
+    },
+    {
+      "id": "WO-PAT-0081",
+      "source": "WIPO_PCT",
+      "signalKind": "formNumber",
+      "precedence": "documentCode",
+      "matchMode": "exact",
+      "value": "P2.403",
+      "scope": {
+        "offices": [
+          "WO"
+        ],
+        "ipTypes": [
+          "PATENT"
+        ]
+      },
+      "effective": {
+        "from": "1900-01-01"
+      },
+      "actionTypeCode": "ACTION.NOTICE_CONCERNING_PAYMENT_OF_FEES_RECEIVED_IPEA_403",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "migratedFrom": [
+        444
+      ]
+    },
+    {
+      "id": "WO-PAT-0082",
+      "source": "WIPO_PCT",
+      "signalKind": "formNumber",
+      "precedence": "documentCode",
+      "matchMode": "exact",
+      "value": "P2.404",
+      "scope": {
+        "offices": [
+          "WO"
+        ],
+        "ipTypes": [
+          "PATENT"
+        ]
+      },
+      "effective": {
+        "from": "1900-01-01"
+      },
+      "actionTypeCode": "ACTION.INVITATION_TO_CORRECT_DEFECTS_IN_THE_DEMAND_RECEIVED",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "migratedFrom": [
+        445
+      ]
+    },
+    {
+      "id": "WO-PAT-0083",
+      "source": "WIPO_PCT",
+      "signalKind": "formNumber",
+      "precedence": "documentCode",
+      "matchMode": "exact",
+      "value": "P2.405",
+      "scope": {
+        "offices": [
+          "WO"
+        ],
+        "ipTypes": [
+          "PATENT"
+        ]
+      },
+      "effective": {
+        "from": "1900-01-01"
+      },
+      "actionTypeCode": "ACTION.INVITATION_TO_RESTRICT_OR_PAY_ADDITIONAL_FEES_RECEIVED",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "migratedFrom": [
+        446
+      ]
+    },
+    {
+      "id": "WO-PAT-0084",
+      "source": "WIPO_PCT",
+      "signalKind": "formNumber",
+      "precedence": "documentCode",
+      "matchMode": "exact",
+      "value": "P2.407",
+      "scope": {
+        "offices": [
+          "WO"
+        ],
+        "ipTypes": [
+          "PATENT"
+        ]
+      },
+      "effective": {
+        "from": "1900-01-01"
+      },
+      "actionTypeCode": "ACTION.NOTICE_THAT_DEMAND_CONSIDERED_NOT_TO_HAVE_BEEN_SUBMITTED_RECEIVED",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "migratedFrom": [
+        447
+      ]
+    },
+    {
+      "id": "WO-PAT-0085",
+      "source": "WIPO_PCT",
+      "signalKind": "formNumber",
+      "precedence": "documentCode",
+      "matchMode": "exact",
+      "value": "P2.409",
+      "scope": {
+        "offices": [
+          "WO"
+        ],
+        "ipTypes": [
+          "PATENT"
+        ]
+      },
+      "effective": {
+        "from": "1900-01-01"
+      },
+      "actionTypeCode": "ACTION.INTERNATIONAL_PRELIMINARY_REPORT_ON_PATENTABILITY_RECEIVED",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "migratedFrom": [
+        449
+      ]
+    },
+    {
+      "id": "WO-PAT-0086",
+      "source": "WIPO_PCT",
+      "signalKind": "formNumber",
+      "precedence": "documentCode",
+      "matchMode": "exact",
+      "value": "P2.411",
+      "scope": {
+        "offices": [
+          "WO"
+        ],
+        "ipTypes": [
+          "PATENT"
+        ]
+      },
+      "effective": {
+        "from": "1900-01-01"
+      },
+      "actionTypeCode": "ACTION.INVITATION_TO_REQUEST_RECTIFICATION_RECEIVED",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "migratedFrom": [
+        450
+      ]
+    },
+    {
+      "id": "WO-PAT-0087",
+      "source": "WIPO_PCT",
+      "signalKind": "formNumber",
+      "precedence": "documentCode",
+      "matchMode": "exact",
+      "value": "P2.412",
+      "scope": {
+        "offices": [
+          "WO"
+        ],
+        "ipTypes": [
+          "PATENT"
+        ]
+      },
+      "effective": {
+        "from": "1900-01-01"
+      },
+      "actionTypeCode": "ACTION.NOTICE_OF_DECISION_CONCERNING_REQUEST_FOR_RECTIFICATION_RECEIVED",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "migratedFrom": [
+        451
+      ]
+    },
+    {
+      "id": "WO-PAT-0088",
+      "source": "WIPO_PCT",
+      "signalKind": "formNumber",
+      "precedence": "documentCode",
+      "matchMode": "exact",
+      "value": "P2.416",
+      "scope": {
+        "offices": [
+          "WO"
+        ],
+        "ipTypes": [
+          "PATENT"
+        ]
+      },
+      "effective": {
+        "from": "1900-01-01"
+      },
+      "actionTypeCode": "ACTION.NOTICE_OF_TRANSMITTAL_OF_INTERNATIONAL_PRELIMINARY_REPORT_ON_PATENTABILITY_RECEIVED",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "migratedFrom": [
+        452
+      ]
+    },
+    {
+      "id": "WO-PAT-0089",
+      "source": "WIPO_PCT",
+      "signalKind": "formNumber",
+      "precedence": "documentCode",
+      "matchMode": "exact",
+      "value": "P2.420",
+      "scope": {
+        "offices": [
+          "WO"
+        ],
+        "ipTypes": [
+          "PATENT"
+        ]
+      },
+      "effective": {
+        "from": "1900-01-01"
+      },
+      "actionTypeCode": "ACTION.NOTICE_OF_DECISION_ON_PROTEST_RECEIVED",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "migratedFrom": [
+        453
+      ]
+    },
+    {
+      "id": "WO-PAT-0090",
+      "source": "WIPO_PCT",
+      "signalKind": "formNumber",
+      "precedence": "documentCode",
+      "matchMode": "exact",
+      "value": "P2.424",
+      "scope": {
+        "offices": [
+          "WO"
+        ],
+        "ipTypes": [
+          "PATENT"
+        ]
+      },
+      "effective": {
+        "from": "1900-01-01"
+      },
+      "actionTypeCode": "ACTION.MISCELLANEOUS_COMMUNICATION_RECEIVED_IPEA_424",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "migratedFrom": [
+        281
+      ]
+    },
+    {
+      "id": "WO-PAT-0091",
+      "source": "WIPO_PCT",
+      "signalKind": "formNumber",
+      "precedence": "documentCode",
+      "matchMode": "exact",
+      "value": "P2.425",
+      "scope": {
+        "offices": [
+          "WO"
+        ],
+        "ipTypes": [
+          "PATENT"
+        ]
+      },
+      "effective": {
+        "from": "1900-01-01"
+      },
+      "actionTypeCode": "ACTION.NOTICE_OF_CANCELLATION_OF_CERTAIN_ELECTIONS_RECEIVED",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "migratedFrom": [
+        454
+      ]
+    },
+    {
+      "id": "WO-PAT-0092",
+      "source": "WIPO_PCT",
+      "signalKind": "formNumber",
+      "precedence": "documentCode",
+      "matchMode": "exact",
+      "value": "P2.428",
+      "scope": {
+        "offices": [
+          "WO"
+        ],
+        "ipTypes": [
+          "PATENT"
+        ]
+      },
+      "effective": {
+        "from": "1900-01-01"
+      },
+      "actionTypeCode": "ACTION.MISCELLANEOUS_COMMUNICATION_RECEIVED_IPEA_428",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "migratedFrom": [
+        282
+      ]
+    },
+    {
+      "id": "WO-PAT-0093",
+      "source": "WIPO_PCT",
+      "signalKind": "formNumber",
+      "precedence": "documentCode",
+      "matchMode": "exact",
+      "value": "P2.430",
+      "scope": {
+        "offices": [
+          "WO"
+        ],
+        "ipTypes": [
+          "PATENT"
+        ]
+      },
+      "effective": {
+        "from": "1900-01-01"
+      },
+      "actionTypeCode": "ACTION.REQUEST_FOR_ISA_TO_FURNISH_COPY_OF_SEQUENCE_LISTING_TO_IPEA_RECEIVED",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "migratedFrom": [
+        455
+      ]
+    },
+    {
+      "id": "WO-PAT-0094",
+      "source": "WIPO_PCT",
+      "signalKind": "formNumber",
+      "precedence": "documentCode",
+      "matchMode": "exact",
+      "value": "P2.431",
+      "scope": {
+        "offices": [
+          "WO"
+        ],
+        "ipTypes": [
+          "PATENT"
+        ]
+      },
+      "effective": {
+        "from": "1900-01-01"
+      },
+      "actionTypeCode": "ACTION.INVITATION_TO_SUBMIT_AMENDMENTS_RECEIVED",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "migratedFrom": [
+        456
+      ]
+    },
+    {
+      "id": "WO-PAT-0095",
+      "source": "WIPO_PCT",
+      "signalKind": "formNumber",
+      "precedence": "documentCode",
+      "matchMode": "exact",
+      "value": "P2.436",
+      "scope": {
+        "offices": [
+          "WO"
+        ],
+        "ipTypes": [
+          "PATENT"
+        ]
+      },
+      "effective": {
+        "from": "1900-01-01"
+      },
+      "actionTypeCode": "ACTION.CHAPTER_II_NOTICE_OF_TRANSMITTAL_OF_DEMAND_TO_THE_IB_OR_THE_COMPETENT_IPEA_RECEIVED",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "migratedFrom": [
+        457
+      ]
+    },
+    {
+      "id": "WO-PAT-0096",
+      "source": "WIPO_PCT",
+      "signalKind": "formNumber",
+      "precedence": "documentCode",
+      "matchMode": "exact",
+      "value": "P2.440",
+      "scope": {
+        "offices": [
+          "WO"
+        ],
+        "ipTypes": [
+          "PATENT"
+        ]
+      },
+      "effective": {
+        "from": "1900-01-01"
+      },
+      "actionTypeCode": "ACTION.INVITATION_TO_PAY_PRESCRIBED_FEES_TOGETHER_WITH_LATE_PAYMENT_FEE_RECEIVED_IPEA_440",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "migratedFrom": [
+        458
+      ]
+    },
+    {
+      "id": "WO-PAT-0097",
+      "source": "WIPO_PCT",
+      "signalKind": "formNumber",
+      "precedence": "documentCode",
+      "matchMode": "exact",
+      "value": "P2.441",
+      "scope": {
+        "offices": [
+          "WO"
+        ],
+        "ipTypes": [
+          "PATENT"
+        ]
+      },
+      "effective": {
+        "from": "1900-01-01"
+      },
+      "actionTypeCode": "ACTION.INVITATION_TO_FURNISH_NUCLEOTIDE_AND_OR_AMINO_ACID_SEQUENCE_LISTING_RECEIVED",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "migratedFrom": [
+        459
+      ]
+    },
+    {
+      "id": "WO-PAT-0098",
+      "source": "WIPO_PCT",
+      "signalKind": "formNumber",
+      "precedence": "documentCode",
+      "matchMode": "exact",
+      "value": "P2.92BIS",
+      "scope": {
+        "offices": [
+          "WO"
+        ],
+        "ipTypes": [
+          "PATENT"
+        ]
+      },
+      "effective": {
+        "from": "1900-01-01"
+      },
+      "actionTypeCode": "ACTION.REQUEST_FOR_RECORDING_APPLICANT_OR_INVENTOR_CHANGE_RULE_92BIS",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "migratedFrom": [
+        719
+      ]
+    },
+    {
+      "id": "WO-PAT-0099",
+      "source": "WIPO_PCT",
+      "signalKind": "formNumber",
+      "precedence": "documentCode",
+      "matchMode": "exact",
+      "value": "P2.LET",
+      "scope": {
+        "offices": [
+          "WO"
+        ],
+        "ipTypes": [
+          "PATENT"
+        ]
+      },
+      "effective": {
+        "from": "1900-01-01"
+      },
+      "actionTypeCode": "ACTION.MISCELLANEOUS_LETTER_FILED_WITH_RO",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "migratedFrom": [
+        718
+      ]
+    },
+    {
+      "id": "WO-PAT-0100",
+      "source": "WIPO_PCT",
+      "signalKind": "formNumber",
+      "precedence": "documentCode",
+      "matchMode": "exact",
+      "value": "P2.REQ.RECON",
+      "scope": {
+        "offices": [
+          "WO"
+        ],
+        "ipTypes": [
+          "PATENT"
+        ]
+      },
+      "effective": {
+        "from": "1900-01-01"
+      },
+      "actionTypeCode": "ACTION.REQUEST_FOR_RECONSIDERATION_FILED",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "migratedFrom": [
+        706
+      ]
+    },
+    {
+      "id": "WO-PAT-0101",
+      "source": "WIPO_PCT",
+      "signalKind": "formNumber",
+      "precedence": "documentCode",
+      "matchMode": "exact",
+      "value": "P2.RESP.404",
+      "scope": {
+        "offices": [
+          "WO"
+        ],
+        "ipTypes": [
+          "PATENT"
+        ]
+      },
+      "effective": {
+        "from": "1900-01-01"
+      },
+      "actionTypeCode": "ACTION.DOCUMENT_P2_RESP_404",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "migratedFrom": [
+        728
+      ]
+    },
+    {
+      "id": "WO-PAT-0102",
+      "source": "WIPO_PCT",
+      "signalKind": "formNumber",
+      "precedence": "documentCode",
+      "matchMode": "exact",
+      "value": "P2.RESP.405",
+      "scope": {
+        "offices": [
+          "WO"
+        ],
+        "ipTypes": [
+          "PATENT"
+        ]
+      },
+      "effective": {
+        "from": "1900-01-01"
+      },
+      "actionTypeCode": "ACTION.DOCUMENT_P2_RESP_405",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "migratedFrom": [
+        731
+      ]
+    },
+    {
+      "id": "WO-PAT-0103",
+      "source": "WIPO_PCT",
+      "signalKind": "formNumber",
+      "precedence": "documentCode",
+      "matchMode": "exact",
+      "value": "P2.RESP.408",
+      "scope": {
+        "offices": [
+          "WO"
+        ],
+        "ipTypes": [
+          "PATENT"
+        ]
+      },
+      "effective": {
+        "from": "1900-01-01"
+      },
+      "actionTypeCode": "ACTION.DOCUMENT_P2_RESP_408",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "migratedFrom": [
+        709,
+        711
+      ]
+    },
+    {
+      "id": "WO-PAT-0104",
+      "source": "WIPO_PCT",
+      "signalKind": "formNumber",
+      "precedence": "documentCode",
+      "matchMode": "exact",
+      "value": "P2.WD.ATTY",
+      "scope": {
+        "offices": [
+          "WO"
+        ],
+        "ipTypes": [
+          "PATENT"
+        ]
+      },
+      "effective": {
+        "from": "1900-01-01"
+      },
+      "actionTypeCode": "ACTION.REQUEST_TO_WITHDRAW_AS_ATTORNEY_FILED",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "migratedFrom": [
+        725
+      ]
+    },
+    {
+      "id": "WO-PAT-0105",
+      "source": "WIPO_PCT",
+      "signalKind": "formNumber",
+      "precedence": "documentCode",
+      "matchMode": "exact",
+      "value": "P2.WD.DES",
+      "scope": {
+        "offices": [
+          "WO"
+        ],
+        "ipTypes": [
+          "PATENT"
+        ]
+      },
+      "effective": {
+        "from": "1900-01-01"
+      },
+      "actionTypeCode": "ACTION.REQUEST_TO_WITHDRAW_DESIGNATION_FILED",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "migratedFrom": [
+        724
+      ]
+    },
+    {
+      "id": "WO-PAT-0106",
+      "source": "WIPO_PCT",
+      "signalKind": "formNumber",
+      "precedence": "documentCode",
+      "matchMode": "exact",
+      "value": "P2.WD.PRRITY",
+      "scope": {
+        "offices": [
+          "WO"
+        ],
+        "ipTypes": [
+          "PATENT"
+        ]
+      },
+      "effective": {
+        "from": "1900-01-01"
+      },
+      "actionTypeCode": "ACTION.REQUEST_TO_WITHDRAW_PRIORITY_CLAIM_FILED",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "migratedFrom": [
+        726
+      ]
+    },
+    {
+      "id": "WO-PAT-0107",
+      "source": "WIPO_PCT",
+      "signalKind": "formNumber",
+      "precedence": "documentCode",
+      "matchMode": "exact",
+      "value": "PET.41.3",
+      "scope": {
+        "offices": [
+          "WO"
+        ],
+        "ipTypes": [
+          "PATENT"
+        ]
+      },
+      "effective": {
+        "from": "1900-01-01"
+      },
+      "actionTypeCode": "ACTION.PETITION_TO_CHIEF_ADMINISTRATIVE_JUDGE_RULE_41_3_FILED",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "migratedFrom": [
+        736
+      ]
+    },
+    {
+      "id": "WO-PAT-0108",
+      "source": "WIPO_PCT",
+      "signalKind": "formNumber",
+      "precedence": "documentCode",
+      "matchMode": "exact",
+      "value": "PET.P2.PCT",
+      "scope": {
+        "offices": [
+          "WO"
+        ],
+        "ipTypes": [
+          "PATENT"
+        ]
+      },
+      "effective": {
+        "from": "1900-01-01"
+      },
+      "actionTypeCode": "ACTION.PETITION_FOR_REVIEW_BY_PCT_LEGAL_OFFICE_FILED",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "migratedFrom": [
+        732
+      ]
+    },
+    {
+      "id": "WO-PAT-0109",
+      "source": "WIPO_PCT",
+      "signalKind": "formNumber",
+      "precedence": "documentCode",
+      "matchMode": "exact",
+      "value": "PET.PCT",
+      "scope": {
+        "offices": [
+          "WO"
+        ],
+        "ipTypes": [
+          "PATENT"
+        ]
+      },
+      "effective": {
+        "from": "1900-01-01"
+      },
+      "actionTypeCode": "ACTION.PETITION_FOR_REVIEW_BY_PCT_LEGAL_OFFICE_FILED",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "migratedFrom": [
+        732
+      ]
+    },
+    {
+      "id": "WO-PAT-0110",
+      "source": "WIPO_PCT",
+      "signalKind": "formNumber",
+      "precedence": "documentCode",
+      "matchMode": "exact",
+      "value": "RO/108",
+      "scope": {
+        "offices": [
+          "WO"
+        ],
+        "ipTypes": [
+          "PATENT"
+        ]
+      },
+      "effective": {
+        "from": "1900-01-01"
+      },
+      "actionTypeCode": "ACTION.INVITATION_TO_REQUEST_RECTIFICATION_RECEIVED",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "migratedFrom": [
+        389
+      ]
+    },
+    {
+      "id": "WO-PAT-0111",
+      "source": "WIPO_PCT",
+      "signalKind": "formNumber",
+      "precedence": "documentCode",
+      "matchMode": "exact",
+      "value": "WFEE",
+      "scope": {
+        "offices": [
+          "WO"
+        ],
+        "ipTypes": [
+          "PATENT"
+        ]
+      },
+      "effective": {
+        "from": "1900-01-01"
+      },
+      "actionTypeCode": "ACTION.DOCUMENT_WFEE",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "migratedFrom": [
+        791
+      ]
+    }
+  ]
+}

@@ -1,0 +1,113 @@
+{
+  "schemaVersion": "1.0",
+  "id": "NTC-TM-SUSP-006",
+  "synthetic": true,
+  "channel": "emailWithAttachment",
+  "email": {
+    "from": "USPTO Trademark Notices <no-reply@tmnotices.uspto.example>",
+    "to": [
+      "docketing@ashgrove-whitlow.example"
+    ],
+    "sentAt": "2026-02-26T10:29:00Z",
+    "subject": "Notice of Suspension - Serial 97/652154",
+    "body": "Please find attached the official communication for serial 97/652154.\nThe full text is in the attached PDF. No further action has been taken on our side.\n\nDocket system notice, do not reply."
+  },
+  "attachments": [
+    {
+      "fileName": "communication-006.pdf",
+      "contentType": "application/pdf",
+      "textSource": "pdfText",
+      "text": "United States Patent and Trademark Office\nNotice of Suspension\nSerial Number: 97/652154\nMark: PLINTHORPE\nIssue Date: 26 Feb 2026\nApplicant: Tessellate Marine Holdings Inc.\nAttorney Docket No.: CVH-0733\n\nExamination is suspended because of an earlier-filed pending application that may bar registration. The applicant need not respond now. Status will be reviewed every SIX MONTHS.\n\nGoods and services: Class 3: non-medicated skin care preparations.\n\nThe blocking filing is serial 97/607,094.\n\nTrademark examining attorneys communicate by electronic mail; replies are filed through the electronic system."
+    }
+  ],
+  "label": {
+    "kind": "positive",
+    "actionTypeCode": "US.TM.SUSPENSION.NOTICE",
+    "ipType": "TRADEMARK",
+    "office": "US",
+    "recognition": {
+      "expected": "titlePhrase",
+      "signals": [
+        {
+          "kind": "titlePhrase",
+          "value": "Notice of Suspension",
+          "span": {
+            "part": "email.subject",
+            "start": 0,
+            "end": 20,
+            "text": "Notice of Suspension"
+          }
+        }
+      ]
+    },
+    "baseDate": {
+      "kind": "notificationDate",
+      "value": "2026-02-26",
+      "span": {
+        "part": "attachment.0",
+        "start": 117,
+        "end": 128,
+        "text": "26 Feb 2026"
+      }
+    },
+    "fields": [
+      {
+        "name": "suspensionReason",
+        "value": "EARLIER_FILED_APPLICATION",
+        "span": {
+          "part": "attachment.0",
+          "start": 239,
+          "end": 301,
+          "text": "an earlier-filed pending application that may bar registration"
+        }
+      },
+      {
+        "name": "statusCheckPeriod",
+        "value": "P6M",
+        "span": {
+          "part": "attachment.0",
+          "start": 369,
+          "end": 379,
+          "text": "SIX MONTHS"
+        }
+      },
+      {
+        "name": "markText",
+        "value": "PLINTHORPE",
+        "span": {
+          "part": "attachment.0",
+          "start": 94,
+          "end": 104,
+          "text": "PLINTHORPE"
+        }
+      }
+    ],
+    "assetMatch": {
+      "numberKind": "serialNumber",
+      "normalised": "97652154",
+      "span": {
+        "part": "email.subject",
+        "start": 30,
+        "end": 39,
+        "text": "97/652154"
+      },
+      "distractors": [
+        {
+          "numberKind": "serialNumber",
+          "normalised": "97607094",
+          "span": {
+            "part": "attachment.0",
+            "start": 480,
+            "end": 490,
+            "text": "97/607,094"
+          }
+        }
+      ]
+    },
+    "variant": [
+      "multi-number",
+      "day-month-date",
+      "attachment"
+    ]
+  }
+}

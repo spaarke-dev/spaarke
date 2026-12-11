@@ -63,9 +63,11 @@ internal sealed partial class RecordCreationService
     /// (<see cref="RecordTableRule.WriterOnlyColumns"/>). A Procedure Version is created, owned and changed by <c>ProcedureService</c>, so
     /// registering it must not make Repair read, map into or re-own it: it stays exactly what it was before the entry, a table this service
     /// does not create (<see cref="RecordRepairReason.TableUnsupported"/>, neutral wording; not "append-only", which it is not).
+    /// spaarke-ai-platform-consolidation-r1 task 062 (uac-r2 review): and <c>sprk_playbookrun</c>, registered only for its two writer-only person
+    /// columns; a run row is created, owned and changed by <c>PlaybookRunRecordStore</c> alone.
     /// </summary>
     internal static readonly IReadOnlySet<string> NotCreatedHereTables =
-        new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "sprk_procedureversion" };
+        new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "sprk_procedureversion", "sprk_playbookrun" };
 
     /// <summary>
     /// Task 052b (owner 2026-11-08): the chat create's <c>task</c> and <c>account</c> are registered for the create only. Repair
@@ -1281,6 +1283,8 @@ internal sealed partial class RecordCreationService
                 .Select(c => c!)
                 .Distinct(StringComparer.OrdinalIgnoreCase)
                 .Order(StringComparer.Ordinal);
+            // Task 080: whether the row is an email document, from the row as read (every column).
+            var isEmailDocument = EmailDocumentMappingTargets.IsEmailDocument(row);
             foreach (var column in columns)
             {
                 if (DocumentServerOwnedRefusal(table, column) is { } serverOwned)
@@ -1288,6 +1292,15 @@ internal sealed partial class RecordCreationService
                     // UAC-r2: a document's access record and its D7 links are Spaarke's. Fill-only does not make a write safe:
                     // filling an empty link changes who sees the document.
                     report.Add(RecordRepairField.Skipped(RecordRepairPart.Mapping, column, serverOwned));
+                    continue;
+                }
+
+                if (EmailDocumentMappingTargets.Refuses(table, column, isEmailDocument))
+                {
+                    // Task 080: an email document's record links follow its email (one writer); a mapping rule never fills one.
+                    report.Add(HoldsValue(row, column)
+                        ? RecordRepairField.Present(RecordRepairPart.Mapping, column)
+                        : RecordRepairField.Skipped(RecordRepairPart.Mapping, column, RecordRepairReason.MappedValueEmailDocumentLink));
                     continue;
                 }
 
@@ -2021,6 +2034,10 @@ internal static class RecordRepairReason
     /// <summary>Task 032b-1: a display copy (<see cref="MembershipOptionsDefaults.DisplayCopyColumns"/>, e.g. an invoice's
     /// attorney columns) — set only when the row is created, never re-filled by Repair's mapping.</summary>
     internal const string MappedValueIsDisplayCopy = "record_repair.mapped_value_display_copy";
+
+    /// <summary>Task 080: a record lookup of an email document (<see cref="EmailDocumentMappingTargets"/>) — it follows the
+    /// document's email and has one writer, so Repair's mapping never fills it.</summary>
+    internal const string MappedValueEmailDocumentLink = "record_repair.mapped_value_email_document_link";
 
     internal const string OwnerUnknown = "record_repair.owner_unknown";
     internal const string OwnerTeamOwned = "record_repair.owner_team_owned";

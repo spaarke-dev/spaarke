@@ -199,7 +199,7 @@ describe('each lookup-bearing action type is completed with its lookup resolved 
         enter(screen.getByRole('textbox', { name: /^To\b/ }), 'budgets@acme.example');
         enter(screen.getByRole('textbox', { name: /^Subject/ }), 'Budget question');
         enter(screen.getByRole('textbox', { name: /^Message/ }), 'Please confirm the budget.');
-        await pick(/search outside firm/i, 'acme', FIRM.name);
+        await pick(/search addressee firm/i, 'acme', FIRM.name);
         next();
       },
       values: r => r.actions[0].values,
@@ -447,7 +447,8 @@ describe('what the server says is shown, and the Work Item stays open', () => {
     enter(screen.getByRole('textbox', { name: /^Message/ }), 'Please confirm the budget.');
     next();
     await confirmAndRecord(host);
-    const warnings = await screen.findByTestId('record-warnings');
+    // The shared finish screen shows the route's warnings in its own warnings section (the other wizards' pattern).
+    const warnings = await screen.findByTestId('wizard-success-warnings');
     expect(warnings).toHaveTextContent(
       'The inquiry email was sent, but a copy of it could not be saved to the matter.'
     );

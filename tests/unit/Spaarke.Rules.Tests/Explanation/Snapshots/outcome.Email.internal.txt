@@ -1,0 +1,1 @@
+Prepare a draft email to the role RESPONSIBLE_ATTORNEY from the template PAT-GRANT-INTERNAL (external recipient: no); it is never sent automatically, a person releases it; gate Draft (prepared as a draft)

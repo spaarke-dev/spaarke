@@ -1096,6 +1096,10 @@ public sealed class ExternalVisibilityTests
                 ["sprk_communicationid"] = id.ToString(),
                 ["sprk_isinternalonly"] = internalOnly,
                 ["_sprk_communicationthread_value"] = thread?.ToString(),
+                // Task 160: the Web API answers a selected, unset choice as an explicit null (an ABSENT one hides).
+                ["sprk_accesspermission"] = null,
+                // Task 154 (R1-2): the retry marker rides in the same read; unset is an explicit null (an ABSENT one hides).
+                ["sprk_documentfilingpending"] = null,
             });
             if (flag is { } f)
                 row["sprk_isinternalonly"] = f;

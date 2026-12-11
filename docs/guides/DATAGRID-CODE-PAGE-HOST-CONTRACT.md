@@ -46,7 +46,7 @@ A Custom Page hosting `<DataGrid>` is a Vite + React single-file bundle. The min
 src/solutions/<your-page-name>/
 ├── package.json         # vite + react + @spaarke/ui-components workspace dep
 ├── tsconfig.json
-├── vite.config.ts       # rollup singlefile plugin
+├── vite.config.ts       # one call to createCodePageViteConfig (src/solutions/vite.wizard.shared.ts)
 ├── index.html           # ← CRITICAL — see §2
 └── src/
     ├── main.tsx         # createRoot mount
@@ -202,7 +202,7 @@ Then the configjson's `behavior.parentContextFilter` declares how to overlay it:
 
 `DataGridPageShell`'s `useUrlParentContext` prop is shorthand for the common case (single matterId from the `data=` envelope).
 
-For non-trivial parent contexts (multi-key, JSON envelope, fallback to `Xrm.Page`), parse manually and pass `parentContext` directly to `<DataGrid>` — see [`sprk_invoicespage/src/main.tsx`](../../src/solutions/sprk_invoicespage/src/main.tsx)'s `parseMatterId` as the canonical multi-fallback implementation.
+For non-trivial parent contexts (multi-key, JSON envelope, fallback to `Xrm.Page`), parse manually and pass `parentContext` directly to `<DataGrid>` — see `parseMatterId` in [`MatterDrillThroughPage`](../../src/client/shared/Spaarke.UI.Components/src/components/DataGrid/MatterDrillThroughPage.tsx) (`@spaarke/ui-components`) as the canonical multi-fallback implementation, mounted by `sprk_invoicespage` and `sprk_kpiassessmentspage`.
 
 ---
 

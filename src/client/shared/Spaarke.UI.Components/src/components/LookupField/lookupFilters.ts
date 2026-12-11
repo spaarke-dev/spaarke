@@ -25,3 +25,18 @@ export const INTERNAL_USER_CONDITIONS_XML =
 export const INTERNAL_USER_LOOKUP_FILTERS: NonNullable<LookupOptions['filters']> = [
   { entityLogicalName: 'systemuser', filterXml: `<filter>${INTERNAL_USER_CONDITIONS_XML}</filter>` },
 ];
+
+/**
+ * FetchXML condition: an event type a person may pick (rules engine Q-301-1, owner 2026-12-09). A `sprk_eventtype_ref` row the
+ * rules catalog manages has `sprk_catalogkind` set (task 301's catalog sync); a hand-maintained row has it blank. Catalog rows
+ * are the engine's, never offered in a picker.
+ */
+export const PICKABLE_EVENT_TYPE_CONDITION_XML = '<condition attribute="sprk_catalogkind" operator="null"/>';
+
+/** The same rule as {@link PICKABLE_EVENT_TYPE_CONDITION_XML}, as an OData Web API `$filter` clause. */
+export const PICKABLE_EVENT_TYPE_ODATA_FILTER = 'sprk_catalogkind eq null';
+
+/** Limits a `sprk_eventtype_ref` side pane to the hand-maintained event types (no rules catalog rows). */
+export const PICKABLE_EVENT_TYPE_LOOKUP_FILTERS: NonNullable<LookupOptions['filters']> = [
+  { entityLogicalName: 'sprk_eventtype_ref', filterXml: `<filter>${PICKABLE_EVENT_TYPE_CONDITION_XML}</filter>` },
+];

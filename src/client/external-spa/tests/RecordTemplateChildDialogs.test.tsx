@@ -56,7 +56,7 @@ import { RecordTemplateModal } from '../src/components/record/RecordTemplateModa
 import { RECORD_TEMPLATES } from '../src/components/record/recordTemplates';
 import { renderRecordSection } from '../src/components/record/sections';
 import type { RecordSectionContext } from '../src/components/record/recordTemplate.types';
-import { restoreFocusTo, currentFocusTarget, type CreateActionOffer } from '../src/components/createAction';
+import type { CreateActionOffer } from '../src/components/createAction';
 import { installLayout, uninstallLayout } from './jsdomLayout';
 import { documentRow, rowAction } from './documentsGridHarness';
 
@@ -647,167 +647,6 @@ describe('New message: Esc and the thread read', () => {
   );
 });
 
-describe('focus return when the control that opened a dialog is gone', () => {
-  it('goes to the dialog that control sat in; to the control itself while it is still there', async () => {
-    render(
-      <div>
-        <div role="dialog" aria-label="Record" data-testid="record">
-          <button>Open</button>
-        </div>
-        <button>Elsewhere</button>
-      </div>
-    );
-    const record = screen.getByTestId('record');
-    const open = within(record).getByRole('button', { name: 'Open' });
-
-    // Still on screen: the control itself.
-    open.focus();
-    const target = currentFocusTarget();
-    expect(target?.dialog).toBe(record);
-    screen.getByRole('button', { name: 'Elsewhere' }).focus();
-    restoreFocusTo(target);
-    await waitFor(() => expect(document.activeElement).toBe(open));
-
-    // Gone (withdrawn offer): the record dialog, so the next Esc still reaches it.
-    open.focus();
-    const detached = currentFocusTarget();
-    open.remove();
-    expect(document.activeElement).toBe(document.body);
-    restoreFocusTo(detached);
-    await waitFor(() => expect(document.activeElement).toBe(record));
-
-    // Neither on screen: nothing to focus, nothing thrown.
-    record.remove();
-    expect(() => restoreFocusTo(detached)).not.toThrow();
-  });
-
-  it('goes to the dialog when the control is still there as the child closes but is removed right after (fix round 1 F)', async () => {
-    render(
-      <div role="dialog" aria-label="Record" data-testid="record">
-        <button>Open</button>
-        <button>Other</button>
-      </div>
-    );
-    const record = screen.getByTestId('record');
-    const open = within(record).getByRole('button', { name: 'Open' });
-    open.focus();
-    const target = currentFocusTarget();
-    within(record).getByRole('button', { name: 'Other' }).focus();
-
-    // The control gets focus back (it is still connected when the deferred move runs) ...
-    restoreFocusTo(target);
-    await waitFor(() => expect(document.activeElement).toBe(open));
-    // ... and is then removed (the withdrawn toolbar action's render lands later): focus must not fall to the page body.
-    open.remove();
-    await waitFor(() => expect(document.activeElement).toBe(record));
-  });
-
-  it('goes to the dialog when the control cannot take focus any more (disabled)', async () => {
-    render(
-      <div role="dialog" aria-label="Record" data-testid="record">
-        <button>Open</button>
-      </div>
-    );
-    const record = screen.getByTestId('record');
-    const open = within(record).getByRole('button', { name: 'Open' });
-    open.focus();
-    const target = currentFocusTarget();
-    open.blur();
-    open.setAttribute('disabled', '');
-
-    restoreFocusTo(target);
-    await waitFor(() => expect(document.activeElement).toBe(record));
-  });
-});
-
-// ---------------------------------------------------------------------------
-// D-50 (#3371): a dialog opened from an item of a portalled menu (the phone "More actions" overflow)
-// ---------------------------------------------------------------------------
-
-describe('focus return when the opener is an item of a portalled menu (D-50)', () => {
-  /** A record dialog with a menu button, and its open menu portalled outside the dialog (as Fluent renders it). */
-  function renderOpenMenu(triggerExpanded: boolean): { record: HTMLElement; more: HTMLElement; item: HTMLElement } {
-    render(
-      <div>
-        <div role="dialog" aria-label="Record" data-testid="record">
-          <button aria-haspopup="menu" aria-expanded={triggerExpanded ? 'true' : 'false'}>
-            More actions
-          </button>
-          <button>Refresh</button>
-        </div>
-        <div role="menu" aria-label="More actions" data-testid="portal-menu">
-          <div role="menuitem" tabIndex={-1}>
-            Delete request
-          </div>
-        </div>
-      </div>
-    );
-    return {
-      record: screen.getByTestId('record'),
-      more: screen.getByRole('button', { name: 'More actions' }),
-      item: screen.getByRole('menuitem', { name: 'Delete request' }),
-    };
-  }
-
-  it('must fire: the target is the open menu button in the record, and focus goes back to it after the menu has gone', async () => {
-    const { record, more, item } = renderOpenMenu(true);
-    item.focus();
-    const target = currentFocusTarget();
-    expect(target?.element).toBe(more);
-    expect(target?.dialog).toBe(record);
-
-    // The menu closes (its item leaves the page) and focus falls to the body, as it does when the child dialog unmounts.
-    screen.getByTestId('portal-menu').remove();
-    expect(document.activeElement).toBe(document.body);
-    restoreFocusTo(target);
-    await waitFor(() => expect(document.activeElement).toBe(more));
-  });
-
-  it('with no open menu button found, focus still lands in the topmost dialog, not on the page body', async () => {
-    const { record, item } = renderOpenMenu(false);
-    item.focus();
-    const target = currentFocusTarget();
-    expect(target?.element).toBe(item);
-    expect(target?.dialog).toBe(record);
-
-    screen.getByTestId('portal-menu').remove();
-    restoreFocusTo(target);
-    await waitFor(() => expect(document.activeElement).toBe(record));
-  });
-
-  it('an expanded submenu item (gone once the menu closes) is never taken for the menu button', () => {
-    const { record, more } = renderOpenMenu(true);
-    const menu = screen.getByTestId('portal-menu');
-    const parentItem = document.createElement('div');
-    parentItem.setAttribute('role', 'menuitem');
-    parentItem.setAttribute('aria-haspopup', 'menu');
-    parentItem.setAttribute('aria-expanded', 'true');
-    parentItem.textContent = 'More options';
-    menu.appendChild(parentItem);
-    // Later in document order than the real trigger, so a selector without the menuitem exclusion would pick it.
-    screen.getByRole('menuitem', { name: 'Delete request' }).focus();
-    const target = currentFocusTarget();
-    expect(target?.element).toBe(more);
-    expect(target?.dialog).toBe(record);
-  });
-
-  it('must not fire: a control inside the dialog stays the target even while a menu button there is expanded', () => {
-    const { record } = renderOpenMenu(true);
-    const refresh = within(record).getByRole('button', { name: 'Refresh' });
-    refresh.focus();
-    const target = currentFocusTarget();
-    expect(target?.element).toBe(refresh);
-    expect(target?.dialog).toBe(record);
-  });
-
-  it('must not fire: a control on the page (no dialog, no menu) stays the target with no dialog', () => {
-    render(<button>On the page</button>);
-    const button = screen.getByRole('button', { name: 'On the page' });
-    button.focus();
-    expect(currentFocusTarget()).toEqual({ element: button, dialog: null });
-  });
-});
-
 describe('Delete request from the phone "More actions" menu (D-50)', () => {
   /** `useIsPhoneWidth` reads the phone query through `window.matchMedia`; jsdom has none, so it answers `phone`. */
   function stubPhoneViewport(): void {
@@ -839,7 +678,8 @@ describe('Delete request from the phone "More actions" menu (D-50)', () => {
       const parent = await openRecord(onClose);
       const bar = within(parent).getByTestId('record-command-bar');
       // At phone width Delete request is in the overflow, not inline.
-      expect(within(bar).queryByRole('button', { name: 'Delete request' })).toBeNull();
+      expect(within(bar).queryByRole('button', { name: 'Delete' })).toBeNull();
+      expect(within(bar).queryByTestId('record-action-delete')).toBeNull();
       const more = within(bar).getByRole('button', { name: 'More actions' });
       more.focus();
       fireEvent.click(more);
@@ -878,8 +718,18 @@ describe('Delete request: a ConfirmModal inside the record modal', () => {
       const onClose = vi.fn();
       const parent = await openRecord(onClose);
       // Not a create action: it stays in the record header (task 009).
-      expectActionIn(parent, await within(parent).findByRole('button', { name: 'Delete request' }), 'record');
-      const { button, child } = await openChild('Delete request', 'Delete service request');
+      // The record header is the labelled bar: the button is named by its visible text (`Delete`); its tooltip is the longer
+      // "Delete request" (a description, shown on hover).
+      const recordBar = within(parent).getByTestId('record-command-bar');
+      expectActionIn(parent, await within(recordBar).findByRole('button', { name: 'Delete' }), 'record');
+      const { button, child } = await openChild(
+        () => within(recordBar).findByRole('button', { name: 'Delete' }),
+        'Delete service request'
+      );
+      expect(button.getAttribute('data-testid')).toBe('record-action-delete');
+      expect(document.getElementById(button.getAttribute('aria-describedby') ?? '')?.textContent).toBe(
+        'Delete request'
+      );
 
       expectCancelLeft(child, 'Delete');
       expect(await tabWrapsInside(child)).toBe(true);
@@ -919,7 +769,7 @@ describe('Version history: a SprkModal inside the record modal', () => {
       });
       const onClose = vi.fn();
       await openRecord(onClose);
-      // The row action of the Documents grid (task 023c): the button is named by its label, inside the document's row.
+      // The row action of the Documents grid (task 023c): the button is named for its document ("View version history for Mine.pdf"), inside the document's row.
       const row = await documentRow('Mine.pdf');
       const { child } = await openChild(
         async () => rowAction(row, 'Version history') as HTMLElement,

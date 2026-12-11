@@ -1,0 +1,36 @@
+{
+  "schemaVersion": "1.0",
+  "synthetic": true,
+  "purpose": "Action types some US rule triggers on that no signal can reach, with the reason (task 209). The fixture test computes the unreachable set from the rules and the maps and compares it with this list both ways.",
+  "unreachable": [
+    {
+      "actionTypeCode": "ASSET.FILING.RECORDED",
+      "reason": "milestone: the filing date is read from the application record (IP module), not from a notice; a filing receipt date is not the filing date (G209-01, G209-07)"
+    },
+    {
+      "actionTypeCode": "ASSET.NATIONAL_PHASE_ENTRY.RECORDED",
+      "reason": "milestone: the national-stage entry date comes from the application record; the 371 completion date (event 371COMP) is a different date (G209-07)"
+    },
+    {
+      "actionTypeCode": "US.PAT.GRANTED",
+      "reason": "milestone: the grant date comes from the application metadata; the date of the grant-recordation event is unverified (G209-07)"
+    },
+    { "actionTypeCode": "US.DES.GRANTED", "reason": "milestone: as US.PAT.GRANTED, for a design patent (G209-07)" },
+    {
+      "actionTypeCode": "US.DES.HAGUE.IR.PUBLISHED",
+      "reason": "the publication of an international design registration comes from the WIPO Hague feed; no verified code or title exists, and that source belongs to a WO map (G209-10)"
+    },
+    {
+      "actionTypeCode": "US.PAT.MAINT.FEE.PAID",
+      "reason": "completion Action: recorded when a person completes the maintenance Task; the maintenance-fee payment event codes were not found in a published list (G209-07)"
+    },
+    {
+      "actionTypeCode": "US.TM.RENEWAL.FILED",
+      "reason": "completion Action: recorded when a person completes the renewal Task; no verified TSDR entry (G209-05)"
+    },
+    {
+      "actionTypeCode": "US.TM.S71.TENTH_YEAR.FILED",
+      "reason": "completion Action: recorded when a person completes the Section 71 Task; no verified TSDR entry (G209-05)"
+    }
+  ]
+}

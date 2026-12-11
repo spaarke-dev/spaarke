@@ -57,7 +57,7 @@ public class ThreadFlagUpdateWriterGuardTests
     public void TheThreadFlagsAreUpdatedOnlyByTheSanctionedAnchor()
     {
         var writes = SourceScan.ServerSourceFiles()
-            .SelectMany(f => ScanFile(Normalize(SourceScan.Relative(f)), File.ReadAllLines(f), AliasNames(KnownAliases)))
+            .SelectMany(f => ScanFile(Normalize(SourceScan.Relative(f)), SourceScan.ReadLines(f), AliasNames(KnownAliases)))
             .ToList();
 
         // Non-vacuity: the sanctioned update and the typed creates are seen.
@@ -76,7 +76,7 @@ public class ThreadFlagUpdateWriterGuardTests
     public void EveryConstantHoldingAThreadFlagIsListed()
     {
         var found = AliasFixedPoint(SourceScan.ServerSourceFiles()
-            .Select(f => (File: Normalize(SourceScan.Relative(f)), Lines: (IReadOnlyList<string>)File.ReadAllLines(f)))
+            .Select(f => (File: Normalize(SourceScan.Relative(f)), Lines: (IReadOnlyList<string>)SourceScan.ReadLines(f)))
             .ToList());
 
         var problems = found.Except(KnownAliases).Select(a => $"NEW constant {a.Name} in {a.File}: list it in KnownAliases")

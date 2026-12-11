@@ -31,3 +31,22 @@ Written by `/project-defer-issue-tracking` (each entry also has a GitHub issue).
 - **Found by**: task 050 (the `thin-scrollbar` rule's baseline holds 33 entries, over the POML's 25-per-rule trigger).
 - **What**: 33 shared-library scrollers outside FR-07's wizard and modal scope keep the native scrollbar. They are dark in dark mode (task 011) but not thin.
 - **r3 handling**: planned remainder (task 012 notes). The guard caps the rule at 33, so the list can only shrink; the burn-down is #3455.
+- **Resolved (2026-12-02, branch `fix/3455-thin-scrollbar-burndown`)**: by then other merges had cut the list to 24. Twenty slots now spread `thinScrollbarStyle`. Four hide their scrollbar on purpose (`QuickActionChips` chip row, `ModalScrollArea` with its own arrows, the `WorkspaceShell` outer scroller, the `RichFilePreview` thumbnail strip). The guard now accepts `scrollbarWidth: 'none'` as a pass, with controls. Baseline empty, cap 0.
+
+## DI-006 — Scoped import reads have no timeout (2026-12-06)
+- **GitHub**: #3837
+- **Found by**: task 041 (ts8 import on dev, second run).
+- **What**: the pre-flight, plan and read-back GETs in `scripts/lib/Publish-SolutionComponents.ps1` have no timeout; only `PublishXml` is bounded. A 107-table import stopped in the pre-flight for 28 minutes with no CPU and one open connection; it was stopped by hand before anything was imported.
+- **r3 handling**: fixed in scope the two defects that misled the first run (2913bec2ad: fresh token after pac and per publish request; a failure after pac imported always says "IS imported" and prints the `-PublishOnly` resume). The read timeouts are a shared-library change filed as #3837.
+
+## DI-007 — Required-field labels show two asterisks (2026-12-10)
+- **GitHub**: #4053
+- **Found by**: task 046 (Create New Project wizard on dev, Enter Info step).
+- **What**: `Field` with `required` adds Fluent's marker and the label adds a hand-written `' *'`: CreateProjectStep (Project Name), CreateRecordStep `renderLabel` (Matter Name), LookupField `renderLabel` (every required lookup). Pre-existing since 2026-03-19.
+- **r3 handling**: not a theme defect; filed, not fixed here.
+
+## DI-008 — TrackingFieldTrio reads `sprk_issecure` on To Do (2026-12-10)
+- **GitHub**: #4059
+- **Found by**: task 046 (C21 To Do save on dev).
+- **What**: `ensureSecureFlag` and the owner/BU read in `src/client/pcf/TrackingFieldTrio/index.ts` select `sprk_issecure` on any host table; `sprk_todo` has no such column, so each To Do open returns 400 and logs an error. Fails closed to named grants (the right outcome). Pre-existing since uac-r2 task 138.
+- **r3 handling**: not a theme defect; filed for uac-r2, not fixed here.

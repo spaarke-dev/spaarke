@@ -577,7 +577,7 @@ public static class FieldMappingEndpoints
             if (selection.Warnings.Count > 0)
             {
                 logger.LogInformation(
-                    "Push skipped {Count} rule(s) whose target column only its typed writers write. ProfileId={ProfileId}",
+                    "Push named {Count} skipped rule(s) in its warnings. ProfileId={ProfileId}",
                     selection.Warnings.Count, profile.Id);
             }
 
@@ -598,6 +598,7 @@ public static class FieldMappingEndpoints
                     // DI-053: when rules were refused, their warnings say why; the generic sentence is only for a profile with nothing set to push.
                     Warnings = selection.Warnings.Count == 0 ? ["None of this profile's rules is set to be pushed."] : [.. selection.Warnings],
                     SkippedRuleCount = selection.SkippedCount,
+                    OneTimeRuleColumns = [.. selection.OneTimeRuleColumns],
                     Preview = request.Preview ? true : null,
                     Changes = request.Preview ? [] : null,
                     SkippedNoWriteCount = request.Preview ? 0 : null,
@@ -689,6 +690,7 @@ public static class FieldMappingEndpoints
                         SkippedCount = 0,
                         Warnings = sourceRuleWarnings,
                         SkippedRuleCount = skippedRuleCount,
+                        OneTimeRuleColumns = [.. selection.OneTimeRuleColumns],
                         Preview = request.Preview ? true : null,
                         Changes = request.Preview ? [] : null,
                         SkippedNoWriteCount = request.Preview ? 0 : null,
@@ -854,9 +856,11 @@ public static class FieldMappingEndpoints
                     participations.GetEffectiveRootRecordFlagsAsync,
                     ct,
                     logger);
-                return TypedResults.Ok(sourceRuleWarnings.Length == 0
-                    ? preview
-                    : preview with { Warnings = [.. preview.Warnings, .. sourceRuleWarnings] });
+                return TypedResults.Ok(preview with
+                {
+                    Warnings = [.. preview.Warnings, .. sourceRuleWarnings],
+                    OneTimeRuleColumns = [.. selection.OneTimeRuleColumns],
+                });
             }
 
             var refusals = refusedChildIds
@@ -878,11 +882,13 @@ public static class FieldMappingEndpoints
                     Errors = refusals,
                     Warnings = sourceRuleWarnings,
                     SkippedRuleCount = skippedRuleCount,
+                    OneTimeRuleColumns = [.. selection.OneTimeRuleColumns],
                 });
             }
 
             // Step 4: For each child, apply mapping rules and update
             var writtenTargets = new HashSet<string>(StringComparer.Ordinal);
+            var emailDocumentSkips = new SortedSet<string>(StringComparer.OrdinalIgnoreCase);
             var (updatedCount, failedCount, skippedCount, errors, fieldResults) = await ApplyMappingsToChildRecordsAsync(
                 sourceGate,
                 dataverseService,
@@ -901,7 +907,14 @@ public static class FieldMappingEndpoints
                 impersonatedQuery,
                 // #2799: a locked invoice-family column is checked as the caller (this probe, naming them) and written as the app.
                 lockedWriteProbe: probe,
-                writtenTargets: writtenTargets);
+                writtenTargets: writtenTargets,
+                emailDocumentSkippedColumns: emailDocumentSkips,
+                // Task 080 (UAC-r2 condition 1): the email-document markers are read only for children the caller may write.
+                writableAmong: (ids, token) => CallerWritableAmongAsync(
+                    probe, TokenHelper.ExtractBearerTokenOrNull(httpContext), entityService, request.TargetEntity, ids, token));
+
+            // Task 080: each column a rule did not write on at least one email-document child is named once (the column only).
+            sourceRuleWarnings = [.. sourceRuleWarnings, .. emailDocumentSkips.Select(EmailDocumentMappingTargets.SkipWarning)];
 
             // Task 067 (C7): one Information line per rule that wrote, into at least one child, a value of the filing parent the
             // caller's own read did not return: the rule id and the source and target column names, never the value. Only after
@@ -933,6 +946,7 @@ public static class FieldMappingEndpoints
                 FieldResults = fieldResults,
                 Warnings = sourceRuleWarnings,
                 SkippedRuleCount = skippedRuleCount,
+                OneTimeRuleColumns = [.. selection.OneTimeRuleColumns],
             });
         }
         catch (Exception ex)
@@ -1200,11 +1214,14 @@ public static class FieldMappingEndpoints
             : FieldMappingPushLookups.MapSourceRow(rows[0], lifted, callerRead.Attributes, callerRead.Referents, ToClrValue);
     }
 
-    /// <summary>The JSON → CLR conversion the app-only field read applied (kept identical for the rule engine).</summary>
-    private static object? ToClrValue(System.Text.Json.JsonElement element) => element.ValueKind switch
+    /// <summary>The JSON → CLR conversion the app-only field read applies (kept identical for the rule engine): a whole JSON
+    /// number is a <see cref="long"/>, any other a <see cref="double"/>. DI-189 (#3432): the cast is what keeps it a long — an
+    /// unannotated <c>? l : GetDouble()</c> conditional is typed double, so every number arrived as a double and a choice never
+    /// became a <see cref="SourceChoiceValue"/> (<see cref="FieldMappingPushLookups.MapSourceRow"/> matches a long).</summary>
+    internal static object? ToClrValue(System.Text.Json.JsonElement element) => element.ValueKind switch
     {
         System.Text.Json.JsonValueKind.String => element.GetString(),
-        System.Text.Json.JsonValueKind.Number => element.TryGetInt64(out var l) ? l : element.GetDouble(),
+        System.Text.Json.JsonValueKind.Number => element.TryGetInt64(out var l) ? (object)l : element.GetDouble(),
         System.Text.Json.JsonValueKind.True => true,
         System.Text.Json.JsonValueKind.False => false,
         System.Text.Json.JsonValueKind.Null => null,
@@ -1546,7 +1563,9 @@ public static class FieldMappingEndpoints
         IGenericEntityService? appOnlyEntities = null,
         IImpersonatedCommunicationQuery? callerQuery = null,
         CallerRecordAccessProbe? lockedWriteProbe = null,
-        ISet<string>? writtenTargets = null)
+        ISet<string>? writtenTargets = null,
+        ISet<string>? emailDocumentSkippedColumns = null,
+        Func<IReadOnlyList<Guid>, CancellationToken, Task<IReadOnlyCollection<Guid>>>? writableAmong = null)
     {
         var errors = new List<PushFieldMappingsError>();
         var fieldResults = new List<FieldMappingResultDto>();
@@ -1568,9 +1587,35 @@ public static class FieldMappingEndpoints
         if (lookupBinds is not null)
             lookupBinds = FieldMappingPushLookups.ConfineToNamedColumn(targetEntity, lookupBinds);
 
+        // Task 080: which children are email documents (EmailDocumentMappingTargets), read app-only in batches before any child is
+        // written, and only when a rule targets a column refused on an email document only. A child the read does not return
+        // counts as one (fail closed); a fault fails the push before anything is written.
+        var notWritable = new HashSet<Guid>();
+        var emailDocuments = await EmailDocumentMappingTargets.EmailDocumentsAmongAsync(
+            appOnlyEntities, targetEntity, childRecordIds, rules.Select(r => (string?)r.TargetField),
+            // Only children the caller may write (asked as the caller) are read; with no answer, none is (every child counts as one).
+            writableAmong ?? NoChildWritable,
+            ct,
+            notWritable: notWritable);
+
         foreach (var childRecordId in childRecordIds)
         {
             ct.ThrowIfCancellationRequested();
+
+            // Task 080 (UAC-r2 F1): a child the caller may not write (asked as the caller, above) fails here, before any rule, as
+            // the preview counts it: it is never written, and nothing about it is reported but the refusal. Never left to the
+            // write itself: if the rights answer was not to be had, that write could succeed unchecked.
+            if (notWritable.Contains(childRecordId))
+            {
+                failed++;
+                errors.Add(new PushFieldMappingsError
+                {
+                    RecordId = childRecordId,
+                    Error = ChildNotWritableMessage,
+                    ReasonCode = ChildNotWritableCode,
+                });
+                continue;
+            }
 
             try
             {
@@ -1639,6 +1684,21 @@ public static class FieldMappingEndpoints
                         continue;
                     }
 
+                    // Task 080: on an email document a record lookup follows its email (one writer), so a rule onto one is skipped
+                    // for THIS child only, visibly and by its column; the same rule still writes every other child.
+                    if (EmailDocumentMappingTargets.Refuses(targetEntity, rule.TargetField, emailDocuments.Contains(childRecordId)))
+                    {
+                        recordFieldResults.Add(new FieldMappingResultDto
+                        {
+                            SourceField = rule.SourceField,
+                            TargetField = rule.TargetField,
+                            Status = FieldMappingStatus.Skipped,
+                            ErrorMessage = EmailDocumentMappingTargets.SkipWarning(rule.TargetField),
+                            RecordId = childRecordId,
+                        });
+                        continue;
+                    }
+
                     // Task 039 (FR-38): on a search-indexed table both index columns are the SERVER's (step 8 of the create writes
                     // them from the owning business unit), so a rule aimed at either is skipped — never written, never an error —
                     // and the dropped value is logged, ids only (the rule is applied to a scratch payload to read it).
@@ -1678,6 +1738,14 @@ public static class FieldMappingEndpoints
                 // Task 022c: the same safety net for the access columns. A bind plan can name an access column's key under a rule
                 // whose TargetField does not (an alias), so whatever sits under one is removed from the final payload, and logged.
                 DropAccessColumns(targetEntity, childRecordId, updatePayload, logger);
+
+                // Task 080: the same safety net for an email document's record lookups (a bind key read as its column).
+                foreach (var key in updatePayload.Keys
+                             .Where(k => EmailDocumentMappingTargets.Refuses(targetEntity, k, emailDocuments.Contains(childRecordId)))
+                             .ToList())
+                {
+                    updatePayload.Remove(key);
+                }
 
                 if (updatePayload.Count > 0)
                 {
@@ -1869,7 +1937,61 @@ public static class FieldMappingEndpoints
                     {
                         if (!mayRefile)
                         {
-                            await Write(ct);
+                            // Task 158 part 3e (owner 2026-12-06, option A): a push that changes a communication's filing without a
+                            // re-file — a regarding lookup that is no ownership parent, the regarding pair, or the association status —
+                            // runs the email-document mirror's session around its write, as the person it acts as. A host without
+                            // the mirror writes alone, as every plain writer does.
+                            var regardingLinks = Sprk.Bff.Api.Services.Dataverse.RecordReparent.RegardingLinksSetIn(targetEntity, updatePayload);
+                            var status = Sprk.Bff.Api.Services.Dataverse.RecordReparent.AssociationStatusSetIn(targetEntity, updatePayload);
+                            var pair = Sprk.Bff.Api.Services.Dataverse.RecordReparent.RegardingPairWrittenIn(targetEntity, updatePayload);
+                            using var mirrorScope = Sprk.Bff.Api.Services.Communication.EmailDocumentFilingMirror.AppliesTo(targetEntity)
+                                                    && (regardingLinks.Count > 0 || status is not null || pair.SetsEither)
+                                ? scopes?.CreateScope()
+                                : null;
+                            if (mirrorScope?.ServiceProvider.GetService<Sprk.Bff.Api.Services.Communication.EmailDocumentFilingMirror>() is { } mirror)
+                            {
+                                var plain = await mirror.AroundPlainWriteAsync(
+                                    new Sprk.Bff.Api.Services.Dataverse.RecordReparent
+                                    {
+                                        EntityLogicalName = targetEntity,
+                                        RecordId = childRecordId,
+                                        ParentChanges = parentChanges,
+                                        RegardingLinksSet = regardingLinks,
+                                        AssociationStatusSet = status,
+                                        RegardingPairWritten = pair,
+                                        SecureExitCaller = Sprk.Bff.Api.Services.Access.SecureRemovalCaller.ForImpersonatedUser(
+                                            callerSystemUserId,
+                                            mirrorScope.ServiceProvider.GetService<Sprk.Bff.Api.Services.Access.IDataverseRecordShareService>()),
+                                    },
+                                    current: null,
+                                    async token =>
+                                    {
+                                        await Write(token);
+                                        return true;
+                                    },
+                                    ct);
+                                if (plain.IsRefused)
+                                {
+                                    // As the re-file below answers the mirror's refusal: the code only, nothing written.
+                                    LogRefileRefusal(logger, "email-document filing", targetEntity, childRecordId, plain);
+                                    failed++;
+                                    errors.Add(new PushFieldMappingsError
+                                    {
+                                        RecordId = childRecordId,
+                                        Error = plain.MirrorTargetUnavailable
+                                            ? $"Not written: the {Sprk.Bff.Api.Services.Dataverse.DataverseUpdateHandler.RecordNotFoundPhrase(personWording: false, refersToOtherRecord: true)}; nothing was written for it ({Sprk.Bff.Api.Services.Dataverse.RecordOwnerRefusal.RecordMissing})."
+                                            : RefileRefusedMessage(plain.RefusalCode),
+                                    });
+                                    continue;
+                                }
+
+                                // Not a re-file (no step after one runs); an unfinished alignment is reported below as a re-file's is.
+                                refiledBy = plain;
+                            }
+                            else
+                            {
+                                await Write(ct);
+                            }
                         }
                         else if (children is null || ownership is null)
                         {
@@ -1903,6 +2025,17 @@ public static class FieldMappingEndpoints
                                         targetEntity, updatePayload),
                                     UnfileRuleColumnsWritten = Sprk.Bff.Api.Services.Dataverse.RecordReparent.UnfileRuleColumnsWrittenIn(
                                         targetEntity, updatePayload),
+                                    // Task 158 part 3d: the regarding pair the push writes (a switch of the primary runs the mirror).
+                                    RegardingPairWritten = Sprk.Bff.Api.Services.Dataverse.RecordReparent.RegardingPairWrittenIn(
+                                        targetEntity, updatePayload),
+                                    // Task 158 fix round 2 (item G): a status CLEAR that reaches this branch carries the filing
+                                    // PATCH's signal, so the mirror runs and finishes (a marker C carries is cleared).
+                                    // Task 158 (review): the status the push SETS is carried too, so the mirror judges the row with
+                                    // the status it is saved with.
+                                    AssociationStatusSet = Sprk.Bff.Api.Services.Dataverse.RecordReparent.AssociationStatusSetIn(
+                                        targetEntity, updatePayload),
+                                    AssociationStatusCleared = Sprk.Bff.Api.Services.Dataverse.RecordReparent.AssociationStatusClearedIn(
+                                        targetEntity, updatePayload),
                                     // A move out of a secure root (owner round 10 item 7) is asked of the person this push acts as.
                                     SecureExitCaller = secureExitCaller = Sprk.Bff.Api.Services.Access.SecureRemovalCaller.ForImpersonatedUser(
                                         callerSystemUserId,
@@ -1918,7 +2051,11 @@ public static class FieldMappingEndpoints
                                 errors.Add(new PushFieldMappingsError
                                 {
                                     RecordId = childRecordId,
-                                    Error = RefileRefusedMessage(reparent.RefusalCode),
+                                    // Task 154 (review M5): a record the communication's email documents would be filed to that the
+                                    // person may not read or append to is answered as a record this write refers to that is not found.
+                                    Error = reparent.MirrorTargetUnavailable
+                                        ? $"Not written: the {Sprk.Bff.Api.Services.Dataverse.DataverseUpdateHandler.RecordNotFoundPhrase(personWording: false, refersToOtherRecord: true)}; nothing was written for it ({Sprk.Bff.Api.Services.Dataverse.RecordOwnerRefusal.RecordMissing})."
+                                        : RefileRefusedMessage(reparent.RefusalCode),
                                 });
                                 continue;
                             }
@@ -1999,6 +2136,19 @@ public static class FieldMappingEndpoints
                     // column is a no-op; after the update committed; never throws, never fails this push.
                     await Sprk.Bff.Api.Services.ExternalAccess.AssignedAccessMaterializer.RunAfterWriteAsync(
                         scopes, targetEntity, childRecordId, updatePayload.Keys, grantorOid: null, logger, ct);
+
+                    // spaarkeai-word-add-in-r1 task 154 (review R2-S8 M3): the child — an email communication — was re-filed, but
+                    // its email documents could not all be re-filed with it. Written (counted updated), and reported with the stable
+                    // code and a fixed sentence that names no record; the communication is marked for task 158's pass.
+                    if (refiledBy?.DocumentFilingUnfinished == true)
+                    {
+                        errors.Add(new PushFieldMappingsError
+                        {
+                            RecordId = childRecordId,
+                            Error = Sprk.Bff.Api.Services.Communication.EmailDocumentFilingMirror.UnfinishedMessage,
+                            ReasonCode = Sprk.Bff.Api.Services.Communication.EmailDocumentFilingMirror.UnfinishedReasonCode,
+                        });
+                    }
                 }
                 else
                 {
@@ -2006,6 +2156,13 @@ public static class FieldMappingEndpoints
                 }
 
                 fieldResults.AddRange(recordFieldResults);
+
+                // Task 080: a column is named only from a child whose results are reported (a child refused whole is not).
+                if (emailDocumentSkippedColumns is not null)
+                {
+                    foreach (var skip in recordFieldResults.Where(r => r.RecordId is not null && r.Status == FieldMappingStatus.Skipped))
+                        emailDocumentSkippedColumns.Add(skip.TargetField);
+                }
             }
             catch (Sprk.Bff.Api.Services.Dataverse.RecordOwnerUnsettledException)
             {
@@ -2246,6 +2403,31 @@ public static class FieldMappingEndpoints
     /// <summary>The id a log entry is found by: the request's trace id, else a fresh one.</summary>
     private static string CorrelationId() =>
         System.Diagnostics.Activity.Current?.TraceId.ToString() ?? Guid.NewGuid().ToString("N");
+
+    /// <summary>Task 080 (UAC-r2 F1): the stable code and fixed text for a child the caller may not write, failed before any rule
+    /// when the push asked the caller's rights (to read the email-document markers of writable children only).</summary>
+    internal const string ChildNotWritableCode = "field_mapping.push.child_not_writable";
+
+    internal const string ChildNotWritableMessage = "Not written: you may not change this record";
+
+    /// <summary>Task 080: the write filter when a caller of <see cref="ApplyMappingsToChildRecordsAsync"/> gives none: no child is
+    /// taken as writable, so no marker is read and, when the markers are needed, every child fails as not writable (fail
+    /// closed).</summary>
+    private static Task<IReadOnlyCollection<Guid>> NoChildWritable(IReadOnlyList<Guid> ids, CancellationToken ct) =>
+        Task.FromResult<IReadOnlyCollection<Guid>>([]);
+
+    /// <summary>Task 080: the children among <paramref name="ids"/> the CALLER may write, asked as the caller in one batch (the
+    /// preview's question). An answer that cannot be had reads as no Write.</summary>
+    private static async Task<IReadOnlyCollection<Guid>> CallerWritableAmongAsync(
+        CallerRecordAccessProbe probe, string? callerToken, IGenericEntityService entityService, string targetEntity,
+        IReadOnlyList<Guid> ids, CancellationToken ct)
+    {
+        if (ids.Count == 0)
+            return [];
+        var set = await entityService.GetEntitySetNameAsync(targetEntity, ct);
+        var rights = await probe.GetCallerRightsForRecordsAsync(callerToken, ids.Select(id => (set, id)).ToList(), ct);
+        return ids.Where((_, i) => i < rights.Count && OperationAccessPolicy.HasRequiredRights(rights[i], WriteOperation)).ToList();
+    }
 
     /// <summary>
     /// Whether a rule's target column is one a push may write at all: the table is not writer-only, the column is not set by

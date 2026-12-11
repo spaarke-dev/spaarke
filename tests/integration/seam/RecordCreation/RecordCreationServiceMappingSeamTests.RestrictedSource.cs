@@ -238,6 +238,31 @@ public sealed partial class RecordCreationServiceMappingSeamTests
         warning.Detail.Should().Be(RecordCreationService.MappingSourceRestrictedStripped).And.NotContain(RestrictedMatter.ToString("D"));
     }
 
+    /// <summary>DI-024 (#2648): the Restricted-source strip fills again the adapter default a removed mapped value displaced.</summary>
+    [Fact]
+    public async Task RestrictedSource_Strip_AnAdapterDefaultAMappedValueShadowed_IsFilledAgain_OverTheStrippedColumn()
+    {
+        TheRestrictedMatter();
+        MatterToEventProfile();
+
+        var outcome = await Service().CreateAsync(
+            EventUnder(OrdinaryMatter, mappingSource: ("sprk_matter", RestrictedMatter)) with
+            {
+                PostMappingDefaults = new Dictionary<string, object?> { ["sprk_description"] = "The adapter's own description" },
+            },
+            AsCaller(), CancellationToken.None);
+
+        outcome.Succeeded.Should().BeTrue(outcome.Refusal?.Detail);
+        var fields = _creates.Should().ContainSingle().Subject.Fields;
+        StringOf(fields, "sprk_description").Should().Be("The adapter's own description",
+            "the mapped description is removed, and the default it shadowed at step 3½ is filled again after the strip");
+        fields.Should().NotContainKey("sprk_location", "the values from the Restricted source stay removed");
+        StringOf(fields, "sprk_eventname").Should().Be("Hearing");
+        var warning = outcome.MappingWarnings.Should().ContainSingle().Subject;
+        warning.Code.Should().Be(RecordCreationWarning.MappingSourceRestrictedCode);
+        warning.Detail.Should().Be(RecordCreationService.MappingSourceRestrictedStripped);
+    }
+
     /// <summary>AC1: the Project wizard's no-parent create from a Restricted source (a caller's project is never created
     /// Restricted: the column is the server's on a root).</summary>
     [Fact]

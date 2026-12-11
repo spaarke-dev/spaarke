@@ -218,9 +218,9 @@ internal sealed class PlaybookRunWorld : IAsyncDisposable
 
     /// <summary>
     /// The caller's own OBO read of the analysis row: its name, its document and (when selected) its working document and
-    /// <c>statuscode</c> (<paramref name="statusCode"/>: 2 once the run's save finalized it, the create's 1 when it never did).
+    /// <c>sprk_analysisstatus</c> (<paramref name="analysisStatus"/>: 2 Completed once the run's save finalized it, 0 Draft when it never did, null when the Picklist was never written) and <c>sprk_completedon</c> (<paramref name="completedOn"/>: an ISO time once the run finished, null before the save).
     /// </summary>
-    public void CallerReadsAnalysis(Guid analysisId, Guid documentId, string? workingDocument, int statusCode = 2) =>
+    public void CallerReadsAnalysis(Guid analysisId, Guid documentId, string? workingDocument, int? analysisStatus = 2, string? completedOn = null) =>
         DataverseUser
             .Setup(d => d.GetAsync(It.Is<string>(p => p.StartsWith($"sprk_analysises({analysisId:D})", StringComparison.Ordinal)), It.IsAny<CancellationToken>()))
             .ReturnsAsync((string path, CancellationToken _) =>
@@ -237,9 +237,14 @@ internal sealed class PlaybookRunWorld : IAsyncDisposable
                     row["sprk_workingdocument"] = workingDocument;
                 }
 
-                if (path.Contains("statuscode", StringComparison.Ordinal))
+                if (path.Contains("sprk_analysisstatus", StringComparison.Ordinal))
                 {
-                    row["statuscode"] = statusCode;
+                    row["sprk_analysisstatus"] = analysisStatus;
+                }
+
+                if (path.Contains("sprk_completedon", StringComparison.Ordinal))
+                {
+                    row["sprk_completedon"] = completedOn;
                 }
 
                 return DataverseUserResponse.Ok(200, JsonSerializer.SerializeToElement(row));
@@ -307,6 +312,36 @@ internal sealed class PlaybookRunWorld : IAsyncDisposable
         {
             row[PlaybookRunRecordStore.RegardingEntityTypeColumn] = link.Type;
             row[PlaybookRunRecordStore.RegardingRecordIdColumn] = link.Id.ToString("D");
+        }
+
+        _storedRows[runId] = row;
+        _systemUsers[systemUser] = Guid.Parse(oid);
+        RunRecords
+            .Setup(e => e.RetrieveMultipleAsync(It.IsAny<Microsoft.Xrm.Sdk.Query.QueryExpression>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync((Microsoft.Xrm.Sdk.Query.QueryExpression query, CancellationToken _) => AnswerRecordQuery(query));
+        return runId;
+    }
+
+    /// <summary>
+    /// #3178: a coded Binding run row (no playbook id) that this process does not hold, as a restart leaves it: <paramref name="state"/>,
+    /// started at <paramref name="startedOn"/>, last modified at <paramref name="modifiedOn"/> (omitted when null), started by <paramref name="oid"/>.
+    /// The engine does not know it (its status read answers null), so the run reads through the Binding record path.
+    /// </summary>
+    public Guid SeedStoredCodedRun(PlaybookRunState state, string oid, DateTime startedOn, DateTime? modifiedOn = null)
+    {
+        var runId = Guid.NewGuid();
+        var systemUser = Guid.NewGuid();
+        var row = new Microsoft.Xrm.Sdk.Entity(PlaybookRunRecordStore.RunEntity, runId)
+        {
+            [PlaybookRunRecordStore.RunKindColumn] = new Microsoft.Xrm.Sdk.OptionSetValue((int)PlaybookRunKind.Coded),
+            [PlaybookRunRecordStore.BindingColumn] = new Microsoft.Xrm.Sdk.EntityReference(PlaybookRunRecordStore.BindingEntity, Guid.NewGuid()),
+            [PlaybookRunRecordStore.StatusColumn] = new Microsoft.Xrm.Sdk.OptionSetValue(PlaybookRunRecordStore.ToRunOption(state)),
+            [PlaybookRunRecordStore.StartedOnColumn] = startedOn,
+            [PlaybookRunRecordStore.TriggeredByColumn] = new Microsoft.Xrm.Sdk.EntityReference(PlaybookRunRecordStore.SystemUserEntity, systemUser),
+        };
+        if (modifiedOn is { } modified)
+        {
+            row[PlaybookRunRecordStore.ModifiedOnColumn] = modified;
         }
 
         _storedRows[runId] = row;

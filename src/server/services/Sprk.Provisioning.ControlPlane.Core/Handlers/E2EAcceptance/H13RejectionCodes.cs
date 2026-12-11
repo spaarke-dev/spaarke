@@ -91,6 +91,14 @@ public static class H13Rejections
     /// <summary>Task 230b: <c>InterStepState.bffAppRegId</c> (H3's output) is missing — the keyless proof's token audience.</summary>
     public const string MissingBffAppRegId = "h13-missing-bff-app-reg-id";
 
+    /// <summary>
+    /// P3 review D2: a handler H13 depends on (DagAdvancer.HandlerDependencies["H13"]) has no CompletedPhase on the run — a
+    /// resume re-dispatches H13 without the DAG's readiness check, so a run that failed at H13 before a deploy added a new
+    /// dependency (H11c, H11b, H7c) could otherwise complete without it. A skipped handler records a CompletedPhase too, so
+    /// it counts as done. Resumable; the diagnostic names the missing handler ids.
+    /// </summary>
+    public const string DependenciesIncomplete = "h13-dependencies-incomplete";
+
     // ---- Secure-record isolation census (task 260, ISS-014) ----
 
     /// <summary>
@@ -137,6 +145,16 @@ public static class H13Rejections
 
     /// <summary>ISS-050: the worklist row check reached no verdict (missing input, token or Dataverse read failure). Resumable.</summary>
     public const string WorklistConfigurationInconclusive = "h13-worklist-configuration-inconclusive";
+
+    /// <summary>
+    /// #3426 (D-51): the external record Documents row (sprk_gridconfiguration 286be8b4-...) is absent, inactive or differs from
+    /// config/external-record-documents.gridconfiguration.json, so every external record's Documents section shows a load error.
+    /// QuarantineRequired.
+    /// </summary>
+    public const string ExternalRecordDocumentsConfigurationFailed = "h13-external-record-documents-configuration-failed";
+
+    /// <summary>#3426: the external record Documents row check reached no verdict (missing input, token or Dataverse read failure). Resumable.</summary>
+    public const string ExternalRecordDocumentsConfigurationInconclusive = "h13-external-record-documents-configuration-inconclusive";
 
     /// <summary>
     /// #2429: a customer owner team H7c set up is not in the declared state — missing, ambiguous, not an Owner team, a member,
@@ -265,6 +283,9 @@ public static class H13Gates
 
     /// <summary>Flips to Verified when the ontology worklist row is present, active and in sync (ISS-050).</summary>
     public const string WorklistConfigurationVerified = "h13-worklist-configuration";
+
+    /// <summary>Flips to Verified when the external record Documents row is present, active and in sync (#3426).</summary>
+    public const string ExternalRecordDocumentsConfigurationVerified = "h13-external-record-documents-configuration";
 
     /// <summary>Flips to Verified when both customer owner teams H7c set up are in the declared state (#2429).</summary>
     public const string CustomerOwnerTeamsVerified = "h13-customer-owner-teams";

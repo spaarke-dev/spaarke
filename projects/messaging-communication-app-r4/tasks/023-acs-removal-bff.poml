@@ -1,0 +1,128 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task id="023" project="messaging-communication-app-r4">
+  <metadata>
+    <title>Remove ACS from the BFF: services, packages, Event Grid ingress, job, config, DI, tests (FR-16 BFF)</title>
+    <phase>3 Transport (ACS retirement)</phase>
+    <gate>after 022</gate>
+    <status>not-started</status>
+    <rigor>FULL</rigor>
+    <rigor-reason>Tag bff-api; deletes production .cs files, packages and DI registrations; modifies tests (code-review + adr-check regardless, root CLAUDE.md §8).</rigor-reason>
+    <model-tier>sonnet</model-tier>
+    <model-tier-reason>Deletion executed from an owner-confirmed, file-by-file assessment with a fixed removal order and test classification.</model-tier-reason>
+    <effort>high</effort>
+    <parallel-group>D</parallel-group>
+    <parallel-safe>true</parallel-safe>
+    <deps>022</deps>
+    <tags>bff-api, backend, refactoring, deletion, testing</tags>
+    <estimated-effort>1 day</estimated-effort>
+  </metadata>
+
+  <prompt>Delete ACS from Sprk.Bff.Api as listed in notes/acs-transport-assessment.md: Services/Communication/Acs/**, the Messaging channel sender/ingestor/archiver ACS parts, Engine/AcsEventNormalizer.cs, Api/AcsEventGridEndpoints.cs, IncomingMessagingJobHandler, membership reconcile's ACS projection, Threads/MessagingThreadKeyStrategy.cs (if the assessment retires it), Configuration/Acs*, Services/Registration/CommunicationProvisioning/Acs*, their DI registrations in CommunicationModule/RegistrationModule, and the two Azure.Communication.* packages; reconcile tests under ADR-038.</prompt>
+  <role>SPAARKE platform developer. Follow ADRs strictly. Expert in safe code deletion in ASP.NET Core and ADR-038 test reconciliation.</role>
+  <goal>No Azure.Communication reference remains in src/**; build, unit tests and ArchTests are green; maintain-class tests that guarded non-ACS behaviour were moved, not deleted; publish size drops.</goal>
+
+  <context>
+    <background>spec.md FR-16 (BFF part), NFR-05; design.md §12.5; the owner-confirmed assessment is the authoritative list and order. ADR-004/036/052: one background job (Event Grid → Service Bus → IncomingMessagingJobHandler) is removed and none added. sprk_acs* Dataverse columns stay as history.</background>
+    <relevant-files>
+      <file role="modify">src/server/api/Sprk.Bff.Api/Sprk.Bff.Api.csproj</file>
+      <file role="modify">src/server/api/Sprk.Bff.Api/Infrastructure/DI/CommunicationModule.cs</file>
+      <file role="modify">src/server/api/Sprk.Bff.Api/Infrastructure/DI/RegistrationModule.cs</file>
+      <file role="modify">src/server/api/Sprk.Bff.Api/Services/Communication/Acs/AcsServiceCollectionExtensions.cs</file>
+      <file role="modify">src/server/api/Sprk.Bff.Api/Api/AcsEventGridEndpoints.cs</file>
+      <file role="modify">src/server/api/Sprk.Bff.Api/Services/Communication/Engine/AcsEventNormalizer.cs</file>
+      <file role="modify">src/server/api/Sprk.Bff.Api/Services/Jobs/Handlers/IncomingMessagingJobHandler.cs</file>
+      <file role="modify">src/server/api/Sprk.Bff.Api/Services/Communication/Membership/MembershipReconciler.cs</file>
+      <file role="modify">src/server/api/Sprk.Bff.Api/Services/Communication/Channels/MessagingChannelSender.cs</file>
+      <file role="modify">src/server/api/Sprk.Bff.Api/Services/Communication/Channels/MessagingIngestor.cs</file>
+      <file role="modify">src/server/api/Sprk.Bff.Api/Configuration/AcsOptions.cs</file>
+      <file role="modify">src/server/api/Sprk.Bff.Api/Services/Registration/CommunicationProvisioning/AcsBoundaryProvisioningService.cs</file>
+      <file role="modify">tests/unit/Sprk.Bff.Api.Tests/Services/Communication/AcsThreadServiceTests.cs</file>
+      <file role="modify">tests/unit/Sprk.Bff.Api.Tests/Services/Communication/IncomingMessagingJobHandlerTests.cs</file>
+      <file role="modify">tests/integration/seam/Communication/MessagingSpineSeamTests.cs</file>
+      <file role="canonical-reference">projects/messaging-communication-app-r4/notes/acs-transport-assessment.md</file>
+    </relevant-files>
+    <dependencies>
+      <dependency task="022" status="pending">Native sender in place; nothing on the Message path calls ACS.</dependency>
+    </dependencies>
+  </context>
+
+  <constraints>
+    <constraint source="project">The file list and order are exactly those in notes/acs-transport-assessment.md (the relevant-files above are the known entry points; "modify" here includes delete). Nothing outside that list is deleted.</constraint>
+    <constraint source="ADR-038">Each ACS test is handled per the assessment's classification: scaffolding is deleted; a test that guards non-ACS behaviour is moved to a non-ACS test file with its assertion kept; KEEP-path tests (tests/integration/**, tests/unit/domain/**, tests/Spaarke.ArchTests/**) are only changed where they reference deleted types, and each such change is listed in task notes.</constraint>
+    <constraint source="ADR-010">DI registrations for deleted types are deleted; none are added.</constraint>
+    <constraint source="ADR-004 / ADR-036 / ADR-052">The Event Grid endpoint, its Service Bus job type and handler are removed together; no orphan job type remains in the job registry; no new background work.</constraint>
+    <constraint source="ADR-028">ACS token minting is removed; no credential construction site is added.</constraint>
+    <constraint source="ADR-046 (as amended)">sprk_acs* columns and their model properties used for reading history stay; no Dataverse schema change.</constraint>
+    <constraint source="root CLAUDE.md §10 / .claude/constraints/bff-extensions.md">PR Placement Justification (removal; one background job deleted, none added); publish size measured against a fresh origin/master build and must DECREASE; no new HIGH CVE; /conflict-check before the PR (CommunicationModule.cs and the Communication folder are shared with word-add-in-r1, field-mapping-r1, uac-r2).</constraint>
+    <constraint source="NFR-08">No deploys; Azure resources untouched (task 031).</constraint>
+  </constraints>
+
+  <knowledge>
+    <files>
+      <file>.claude/constraints/api.md</file>
+      <file>.claude/patterns/api/endpoint-definition.md</file>
+      <file>.claude/patterns/api/endpoint-filters.md</file>
+      <file>.claude/patterns/api/background-workers.md</file>
+      <file>src/server/api/Sprk.Bff.Api/CLAUDE.md</file>
+      <file>.claude/constraints/bff-extensions.md</file>
+      <file>.claude/rules/bff-hygiene.md</file>
+      <file>.claude/constraints/jobs.md</file>
+      <file>.claude/adr/ADR-004-job-contract.md</file>
+      <file>.claude/adr/ADR-036-background-job-infrastructure.md</file>
+      <file>.claude/adr/ADR-052-workload-placement.md</file>
+      <file>.claude/adr/ADR-010-di-minimalism.md</file>
+      <file>.claude/adr/ADR-046-acs-messaging-channel.md</file>
+      <file>.claude/constraints/testing.md</file>
+      <file>docs/adr/ADR-038-testing-strategy.md</file>
+      <file>docs/standards/TEST-ARCHITECTURE.md</file>
+      <file>.claude/skills/test-diet/SKILL.md</file>
+      <file>projects/messaging-communication-app-r4/notes/acs-transport-assessment.md</file>
+    </files>
+    <patterns>
+      <pattern name="Removal order" location="projects/messaging-communication-app-r4/notes/acs-transport-assessment.md">Follow the confirmed order; do not re-derive it.</pattern>
+    </patterns>
+  </knowledge>
+
+  <steps mode="prescriptive">
+    <step order="1">Measure publish size on a fresh origin/master build (baseline) before any deletion.</step>
+    <step order="2">Delete in the assessment's order, building after each group; remove DI registrations and the two package references.</step>
+    <step order="3">Reconcile tests per the assessment's classification; list every moved and every KEEP-path change in task notes.</step>
+    <step order="4">Grep src/** for Azure.Communication and \bAcs[A-Z] (excluding retained sprk_acs* history fields named in the assessment); zero matches.</step>
+    <step order="5">Run dotnet build, all BFF unit tests, integration seam tests and ArchTests; all green. Measure publish size; run /conflict-check.</step>
+    <step order="6">Update TASK-INDEX.md: change this task's status cell to `✅ [done]` — the bracketed ASCII token is mandatory, the emoji alone is not greppable (Step 5 status token table + FAILURE-MODES G-16)</step>
+    <step order="7">Document deviations from the assessment in projects/messaging-communication-app-r4/notes/task-023-notes.md</step>
+  </steps>
+
+  <escalation>
+    <trigger>If a file the assessment lists for deletion is referenced by non-ACS production code not named in the assessment, STOP and escalate (root CLAUDE.md §6) rather than refactoring that code.</trigger>
+    <trigger>If a KEEP-path test would have to be deleted (not just updated) to make the build pass, STOP and escalate under ADR-038.</trigger>
+  </escalation>
+
+  <tools>
+    <tool name="dotnet">dotnet build; dotnet test tests/unit/Sprk.Bff.Api.Tests; dotnet test tests/integration; dotnet test tests/Spaarke.ArchTests</tool>
+    <tool name="terminal">Grep for Azure.Communication; dotnet publish size comparison</tool>
+  </tools>
+
+  <outputs>
+    <output type="code">src/server/api/Sprk.Bff.Api/Sprk.Bff.Api.csproj</output>
+    <output type="code">src/server/api/Sprk.Bff.Api/Infrastructure/DI/CommunicationModule.cs</output>
+    <output type="docs">projects/messaging-communication-app-r4/notes/task-023-notes.md</output>
+  </outputs>
+
+  <acceptance-criteria>
+    <criterion testable="true">Grep for "Azure.Communication" under src/** returns zero matches; Sprk.Bff.Api.csproj references neither Azure.Communication.Identity nor Azure.Communication.Chat.</criterion>
+    <criterion testable="true">The ACS Event Grid route no longer exists (route-table test or ArchTest); the incoming messaging job type is not registered.</criterion>
+    <criterion testable="true">dotnet build is 0 errors; BFF unit tests, integration seam tests and ArchTests pass.</criterion>
+    <criterion testable="true">Every deleted test is classified scaffolding in the assessment; every moved test keeps its assertion; KEEP-path changes are listed in notes.</criterion>
+    <criterion testable="true">Negative: a Message send with no ACS configuration still succeeds (task 022 tests pass unchanged); sprk_acs* history fields remain readable.</criterion>
+    <criterion testable="true">Publish size is lower than the fresh origin/master baseline; both numbers are in notes and the PR.</criterion>
+    <criterion testable="true">Test scope: cover the stated contract plus the edge cases named above. Anything beyond that needs a one-line justification in task notes.</criterion>
+  </acceptance-criteria>
+
+  <notes>Provisioning (customer.bicep/json, readiness) is task 024; the dev Azure resource is task 031. Relevant-files lists entry points; the assessment holds the full 38-file list.</notes>
+
+  <execution>
+    <skill>.claude/skills/task-execute/SKILL.md</skill>
+    <protocol>Before starting, load all files listed in &lt;knowledge&gt;&lt;files&gt;. Follow task-execute for the pre-execution checklist.</protocol>
+  </execution>
+</task>

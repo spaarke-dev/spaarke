@@ -44,9 +44,10 @@ public class ExternalDataService
     private readonly SemaphoreSlim _tokenSemaphore = new(1, 1);
     private AccessToken? _currentToken;
 
-    // Per-instance cache of sprk_recordtype_ref lookups (entity logical name → GUID + display name).
+    // Per-instance cache of sprk_recordtype_ref lookups (entity logical name → GUID + display name + the type's
+    // reference-number column, which the row names in sprk_regardingrecordnumberfield).
     // Mirrors TodoRegardingBuilder's _recordTypeRefCache.
-    private readonly Dictionary<string, (Guid Id, string DisplayName)?> _recordTypeRefCache = new();
+    private readonly Dictionary<string, (Guid Id, string DisplayName, string? NumberField)?> _recordTypeRefCache = new();
     private readonly SemaphoreSlim _recordTypeCacheSemaphore = new(1, 1);
 
     // ---------------------------------------------------------------------------
@@ -190,6 +191,10 @@ public class ExternalDataService
         // Task 187: every other selected column, among them the row's live-parent lookups (ExternalMultiRootRule.LiveParentSelect),
         // read by name so the select and the rule share ONE list. Never mapped onto the wire DTO.
         [JsonExtensionData] public Dictionary<string, JsonElement>? Extra { get; set; }
+
+        // D-58 (#3744) review F1: the multi-root rule input the list decided this row on (GetDocumentsAsync), carried to the DTO so
+        // the per-row canDelete can decide the same rule for the delete route's principal. Never read from or written to JSON.
+        [JsonIgnore] internal ChildRowRoots RuleRoots { get; set; }
     }
 
     /// <summary>
@@ -241,7 +246,7 @@ public class ExternalDataService
     // of record; the deprecated second status column is neither read nor written here. The SPA wire names (sprk_name / sprk_status on
     // ExternalEventDto) are unchanged; only the Dataverse side is mapped here.
     internal const string EventNameColumn = "sprk_eventname";
-    internal const string EventStatusColumn = "statuscode";
+    internal const string EventStatusColumn = EventStateColumns.StatusCode;
 
     /// <summary>
     /// The statuses an external caller may create an event in (review F9): Draft or Open — both Active. Any other value
@@ -304,6 +309,16 @@ public class ExternalDataService
             ExternalMultiRootRule.StampOf(_regardingProjectRead, _regardingProject),
             ExternalMultiRootRule.StampOf(_regardingMatterRead, _regardingMatter),
             ExternalMultiRootRule.StampOf(_regardingWorkAssignmentRead, _regardingWorkAssignment));
+
+        /// <summary>D-58 (#3744): the three root lookups as delete-target columns. A column the row did not carry is left out, which
+        /// <see cref="ParseDeleteTarget"/> reads as an unreadable parent link (fail closed), never as "not filed".</summary>
+        internal IEnumerable<(string Column, string? Value)> ReadRootLookups()
+        {
+            if (_regardingProjectRead) yield return ("_sprk_regardingproject_value", _regardingProject);
+            if (_regardingMatterRead) yield return ("_sprk_regardingmatter_value", _regardingMatter);
+            if (_regardingWorkAssignmentRead) yield return ("_sprk_regardingworkassignment_value", _regardingWorkAssignment);
+        }
+
         [JsonPropertyName(CreatedByPersonValueAttribute)] public string? CreatedByPersonValue { get; set; }
         [JsonPropertyName(CreatedByContactValueAttribute)] public string? CreatedByContactValue { get; set; }
 
@@ -323,6 +338,10 @@ public class ExternalDataService
         // Task 187: every other selected column, among them the row's live-parent lookups (ExternalMultiRootRule.LiveParentSelect),
         // read by name so the select and the rule share ONE list. Never mapped onto the wire DTO.
         [JsonExtensionData] public Dictionary<string, JsonElement>? Extra { get; set; }
+
+        // D-58 (#3744) review F1: the multi-root rule input the read decided this row on (ReadableEventsAsync), carried to the DTO
+        // so the per-row canDelete can decide the same rule for the delete route's principal. Never read from or written to JSON.
+        [JsonIgnore] internal ChildRowRoots RuleRoots { get; set; }
     }
 
     /// <summary>The OData annotation suffix of a column's display label (Prefer <c>odata.include-annotations</c>).</summary>
@@ -370,9 +389,16 @@ public class ExternalDataService
     /// <summary>
     /// One <c>sprk_eventtype_ref</c> row (R4 task 014b, FR-35): its id, name, whether an event of it needs a due date
     /// (<c>sprk_requiredduedate</c>), and whether the row is ACTIVE (only an active row can be picked; an existing event keeps a
-    /// type that was later deactivated, uac-r2 Q3).
+    /// type that was later deactivated, uac-r2 Q3). <paramref name="IsCatalog"/>: the rules catalog manages the row
+    /// (<c>sprk_catalogkind</c> set; rules engine Q-301-1): never offered to a person, so never creatable here.
     /// </summary>
-    public sealed record EventTypeOption(Guid Id, string Name, bool RequiresDueDate, bool IsActive);
+    public sealed record EventTypeOption(Guid Id, string Name, bool RequiresDueDate, bool IsActive, bool IsCatalog = false);
+
+    /// <summary>
+    /// <c>sprk_eventtype_ref.sprk_catalogkind</c> (rules engine task 301): set on a row the rules catalog sync manages (Action type
+    /// or Task type), blank on a hand-maintained row. Rules engine Q-301-1 (owner): a catalog row is never offered to a person.
+    /// </summary>
+    internal const string EventTypeCatalogKindColumn = "sprk_catalogkind";
 
     private sealed class EventTypeRow
     {
@@ -380,6 +406,7 @@ public class ExternalDataService
         [JsonPropertyName("sprk_name")] public string? Name { get; set; }
         [JsonPropertyName("sprk_requiredduedate")] public bool? RequiresDueDate { get; set; }
         [JsonPropertyName("statecode")] public int? StateCode { get; set; }
+        [JsonPropertyName(EventTypeCatalogKindColumn)] public int? CatalogKind { get; set; }
     }
 
     private sealed class ContactRow
@@ -417,6 +444,7 @@ public class ExternalDataService
     {
         [JsonPropertyName("sprk_recordtype_refid")] public string? Id { get; set; }
         [JsonPropertyName("sprk_recorddisplayname")] public string? DisplayName { get; set; }
+        [JsonPropertyName(RegardingRecordType.RecordNumberFieldColumn)] public string? NumberField { get; set; }
     }
 
     // ---------------------------------------------------------------------------
@@ -633,6 +661,9 @@ public class ExternalDataService
         var links = read.Rows.Select(DocumentLinksOf).ToList();
         var live = await ReadLiveParentRootsAsync(links.Select(l => l.LiveParents), ct);
         var roots = links.Select(l => l.RuleInput(live)).ToList();
+        // D-58 (#3744) review F1: each row keeps the rule input it is decided on here (its DTO's RuleRoots, never serialized).
+        for (var i = 0; i < read.Rows.Count; i++)
+            read.Rows[i].RuleRoots = roots[i];
         var flags = await ReadSecureRootFlagsAsync(caller, roots.Select(r => (IEnumerable<(ExternalGrantRootType, string?)>)r), ct);
         var readable = read.Rows.Where((_, i) => ExternalMultiRootRule.ChildRowReadable(caller, flags, roots[i])).ToList();
         if (readable.Count != read.Rows.Count)
@@ -1082,8 +1113,8 @@ public class ExternalDataService
         {
             var errorBody = await response.Content.ReadAsStringAsync(ct);
             _logger.LogWarning(
-                "[EXT-DATA] Create document failed for {ParentKind} {ParentId}: {Status} — {Body}",
-                parentKind, parentId, response.StatusCode, errorBody);
+                "[EXT-DATA] Create document failed for {ParentKind} {ParentId}: {Status} {ErrorCode}",
+                parentKind, parentId, response.StatusCode, DataverseContactIdentityStore.ErrorCodeOf(errorBody) ?? "(no error code)");
             throw new InvalidOperationException($"Failed to create document: {response.StatusCode}");
         }
 
@@ -1193,16 +1224,40 @@ public class ExternalDataService
 
         // Decide first, so a refusal leaves the payload untouched.
         EnsureCanStampCreator(creator);
-        Guid? systemUserId = creator.SystemUserId;
-        Guid? contactId = systemUserId is null ? creator.ContactId : null;
+        var stamp = CreatorOf(creator)!.Value;
 
         foreach (var key in body.Keys.Where(NamesCreatorColumn).ToList())
             body.Remove(key);
 
-        if (systemUserId is { } person)
-            RecordCreatorPersonColumn.BindIfKnown(body, person);
+        if (stamp.IsPerson)
+            RecordCreatorPersonColumn.BindIfKnown(body, stamp.Id);
         else
-            body[CreatedByContactBindKey] = $"/contacts({contactId!.Value:D})";
+            body[CreatedByContactBindKey] = $"/contacts({stamp.Id:D})";
+    }
+
+    /// <summary>
+    /// The one creator column a row created by <paramref name="creator"/> carries, and its value: <c>sprk_createdbyperson</c> = the
+    /// systemuser id for a principal that has one (even when it also carries a linked contact), otherwise <c>sprk_createdbycontact</c> =
+    /// the contact id for a contact principal. Null for a principal that is neither (or carries an empty id).
+    /// </summary>
+    /// <remarks>
+    /// THE selection rule of <see cref="StampCreator(IDictionary{string, object?}, CallerPrincipal)"/> and its SDK overload, extracted
+    /// (spaarke-intake-pipeline-r1 task 021c-5) so a reader that asks "did this caller create the row" (the intake requester-content gate,
+    /// <c>IntakeRunStore.IsRequesterContentAsync</c>) applies the writer's own rule and cannot drift from it. Never "either column".
+    /// </remarks>
+    internal static RecordCreator? CreatorOf(CallerPrincipal creator)
+    {
+        ArgumentNullException.ThrowIfNull(creator);
+        if (creator.SystemUserId is { } person)
+            return person == Guid.Empty ? null : new RecordCreator(true, person);
+        return creator.IsContactPrincipal ? new RecordCreator(false, creator.ContactId) : null;
+    }
+
+    /// <summary>Who created a row: a systemuser (<see cref="IsPerson"/>) or a contact, and the id in that column.</summary>
+    internal readonly record struct RecordCreator(bool IsPerson, Guid Id)
+    {
+        /// <summary>The logical name of the creator column this creator is stamped in.</summary>
+        public string Column => IsPerson ? RecordCreatorPersonColumn.LogicalName : CreatedByContactColumn;
     }
 
     /// <summary>The <c>sprk_createdbycontact</c> (→ contact) lookup's logical name: what an SDK create payload sets.</summary>
@@ -1222,16 +1277,15 @@ public class ExternalDataService
 
         // Decide first, so a refusal leaves the row untouched.
         EnsureCanStampCreator(creator);
-        Guid? systemUserId = creator.SystemUserId;
-        Guid? contactId = systemUserId is null ? creator.ContactId : null;
+        var stamp = CreatorOf(creator)!.Value;
 
         foreach (var key in row.Attributes.Keys.Where(NamesCreatorColumn).ToList())
             row.Attributes.Remove(key);
 
-        if (systemUserId is { } person)
-            Sprk.Bff.Api.Services.Dataverse.RecordCreatorPerson.Stamp(row, person);
+        if (stamp.IsPerson)
+            Sprk.Bff.Api.Services.Dataverse.RecordCreatorPerson.Stamp(row, stamp.Id);
         else
-            row[CreatedByContactColumn] = new Microsoft.Xrm.Sdk.EntityReference("contact", contactId!.Value);
+            row[CreatedByContactColumn] = new Microsoft.Xrm.Sdk.EntityReference("contact", stamp.Id);
     }
 
     /// <summary>Whether <paramref name="creator"/> is attributable: a systemuser (non-empty id) or a contact principal.
@@ -1555,8 +1609,8 @@ public class ExternalDataService
         {
             var errorBody = await response.Content.ReadAsStringAsync(ct);
             _logger.LogWarning(
-                "[EXT-DATA] Create service request (type {RequestType}) failed for contact {ContactId}: {Status} — {Body}",
-                requestType, requesterContactId, response.StatusCode, errorBody);
+                "[EXT-DATA] Create service request (type {RequestType}) failed for contact {ContactId}: {Status} {ErrorCode}",
+                requestType, requesterContactId, response.StatusCode, DataverseContactIdentityStore.ErrorCodeOf(errorBody) ?? "(no error code)");
 
             // 429 and 5xx are Dataverse being unavailable or throttling: retryable, so a 503 upstream. Anything else
             // (a 4xx the payload earned) stays a plain failure and a 500.
@@ -1891,7 +1945,11 @@ public class ExternalDataService
     /// <summary>An app-only Dataverse read could not be completed (not a 404): the caller reports it as a 503.</summary>
     public sealed class DataverseUnavailableException : Exception
     {
-        public DataverseUnavailableException(string message, Exception? inner = null) : base(message, inner) { }
+        public DataverseUnavailableException(string message, Exception? inner = null, int? statusCode = null)
+            : base(message, inner) => StatusCode = statusCode;
+
+        /// <summary>The HTTP status Dataverse answered, when it answered; null for a transport failure or timeout.</summary>
+        public int? StatusCode { get; }
     }
 
     /// <summary>A GUID-valued column of a dictionary row, or null when it is absent, null or not a GUID.</summary>
@@ -2244,6 +2302,34 @@ public class ExternalDataService
         return $"sprk_events?$filter={filter}&$select={EventSelect()}";
     }
 
+    /// <summary>An event's current <c>statuscode</c>, from ONE row read.</summary>
+    /// <param name="Status">The status; null when it is not a readable number.</param>
+    public readonly record struct EventStatusRead(int? Status);
+
+    /// <summary>
+    /// #3933: the CURRENT status of one event, ONE app-only read of that column only, for the event PATCH's move to Completed (the
+    /// completion's date and event log are recorded only on the transition). It applies none of the lists' rules: the route has
+    /// already checked the caller's read and edit rights on the row (G5), and the value only decides the side effects, never the
+    /// answer's body. Null when the row does not exist (the uniform 404); a read that FAILS throws, so the route answers 503 and
+    /// nothing is written.
+    /// </summary>
+    /// <remarks><c>virtual</c> per ADR-038 section 4 (substitution seam).</remarks>
+    /// <exception cref="DataverseUnavailableException">The read could not be completed.</exception>
+    public virtual async Task<EventStatusRead?> GetEventStatusAsync(Guid eventId, CancellationToken ct = default)
+    {
+        if (eventId == Guid.Empty)
+            throw new ArgumentException("Event id must be a non-empty GUID.", nameof(eventId));
+
+        var row = await GetSingleOrThrowAsync<Dictionary<string, JsonElement>>(
+            $"{GetApiUrl()}/sprk_events({eventId})?$select={EventStateColumns.StatusCode}", ct);
+        if (row is null) return null;
+
+        return new EventStatusRead(row.TryGetValue(EventStateColumns.StatusCode, out var status)
+                                   && status.ValueKind == JsonValueKind.Number && status.TryGetInt32(out var code)
+            ? code
+            : null);
+    }
+
     /// <summary>The events read shared by the lists and the single read: page, withhold, hide, follow the invoice chain.</summary>
     private async Task<ExternalCollectionResponse<ExternalEventDto>> ReadEventRowsAsync(
         string url, CallerPrincipal caller, string scope, CancellationToken ct)
@@ -2300,6 +2386,9 @@ public class ExternalDataService
         var roots = rows
             .Select(r => ChildRowRoots.Of(EventTable, r.Extra, r.RootStamps(), live))
             .ToList();
+        // D-58 (#3744) review F1: each row keeps the rule input it is decided on here (its DTO's RuleRoots, never serialized).
+        for (var i = 0; i < rows.Count; i++)
+            rows[i].RuleRoots = roots[i];
         var flags = await ReadSecureRootFlagsAsync(caller, roots.Select(r => (IEnumerable<(ExternalGrantRootType, string?)>)r), ct);
         return (rows.Where((_, i) => ExternalMultiRootRule.ChildRowReadable(caller, flags, roots[i])).ToList(), flags, live);
     }
@@ -2309,7 +2398,9 @@ public class ExternalDataService
     /// <see cref="GetNonSecureRootsAsync"/>): one app-only read for the distinct linked roots the caller cannot read, none
     /// when there are none. Fails closed (see the rule).
     /// </summary>
-    public Task<SecureRootFlags> ReadSecureRootFlagsAsync(
+    /// <remarks><c>virtual</c> per ADR-038 section 4 (substitution seam): a test observes the rule input a list and the delete route's
+    /// live-parent check each decide one row on (<c>ExternalDocumentRowRootsParityTests</c>).</remarks>
+    public virtual Task<SecureRootFlags> ReadSecureRootFlagsAsync(
         CallerPrincipal caller,
         IEnumerable<IEnumerable<(ExternalGrantRootType Root, string? LookupValue)>> rowRoots,
         CancellationToken ct = default) =>
@@ -3446,11 +3537,15 @@ public class ExternalDataService
     /// <c>sprk_regardingworkassignment</c>).
     /// </summary>
     /// <remarks>
-    /// <para>Unlike <see cref="CreateTodoAsync"/> this does NOT yet write the ADR-024 resolver fields
-    /// (<c>sprk_regardingrecordid</c>/<c>…name</c>/<c>…url</c>/<c>sprk_RegardingRecordType</c>), although
-    /// <c>sprk_event</c> has them and the internal <c>EventEndpoints</c> create writes them: an event created here
-    /// carries the direct root lookup only, so a read keyed on the resolver fields misses it. Known gap, recorded in
-    /// R4 <c>notes/defer-issues.md</c> (task 002 review, F1); out of task 002's scope.</para>
+    /// <para><b>The ADR-024 resolver fields (task 077, #2686).</b> As <see cref="CreateTodoAsync"/> does, the one POST carries
+    /// the root bind AND the four resolver fields (<c>sprk_regardingrecordid</c>/<c>…name</c>/<c>…url</c>/
+    /// <c>sprk_RegardingRecordType</c>), naming the route root's own table, so a read keyed on them (for example
+    /// <c>GET /api/v1/events?regardingRecordId=</c>) finds the event. The root's display name and its
+    /// <c>sprk_recordtype_ref</c> are read here and handed to the pure <see cref="BuildEventCreatePayload"/>; a missing type
+    /// row leaves the type bind out with a warning, and a type read that fails refuses the create (nothing is written).</para>
+    /// <para><b>An invalid request costs no Dataverse call.</b> The builder's refusals (root kind, root id, owner, status,
+    /// event type, priority, description, type id, due date) and the creator-stamp decision run before the token and the two
+    /// reads: the pure builder is run once with no resolver input to decide them, then again with the resolved values.</para>
     /// <para><b>spaarke-SPA-external-access-platform-r4 task 002 (FR-08) widened this from project-only</b>, as task 029
     /// widened the to-do create: the root kind comes from the ROUTE, and the bind from
     /// <see cref="TryGetRootBinding"/>, never from the request.</para>
@@ -3461,10 +3556,29 @@ public class ExternalDataService
         TodoRootKind rootKind, Guid rootId, CreateExternalEventRequest request, Guid owningTeamId, CallerPrincipal creator,
         CancellationToken ct = default)
     {
-        var body = BuildEventCreatePayload(rootKind, rootId, request, owningTeamId);
-        StampCreator(body, creator); // FR-25 (task 030)
+        // Task 077: every refusal the pure builder makes is decided BEFORE any token, read or request — the resolver inputs
+        // below need Dataverse, so they are read only for a request the builder accepts. Its result is discarded.
+        _ = BuildEventCreatePayload(rootKind, rootId, request, owningTeamId, rootDisplayName: string.Empty, recordTypeRefId: null);
+        EnsureCanStampCreator(creator); // FR-25: decided before any token / lookup / request, as StampCreator below would
+        var binding = TryGetRootBinding(rootKind)!; // the builder refused a deny state above
 
         var token = await GetAppOnlyTokenAsync(ct);
+
+        // ADR-024 (task 077, #2686): the root's display name, its reference number (DI-058) and its sprk_recordtype_ref, as
+        // CreateTodoAsync reads them.
+        var (rootDisplayName, rootRecordNumber, recordTypeRef) =
+            await ReadRegardingInputsAsync(binding, rootId, EventRootRefusal, EventRecordTypeRefusal, ct);
+        if (recordTypeRef is null)
+        {
+            _logger.LogWarning(
+                "[EXT-DATA] sprk_recordtype_ref not found for entity '{Entity}'. Resolver type field left unset.",
+                binding.EntityLogicalName);
+        }
+
+        // The root bind and the four resolver fields are written ATOMICALLY in this one request — never a follow-up PATCH.
+        var body = BuildEventCreatePayload(
+            rootKind, rootId, request, owningTeamId, rootDisplayName, recordTypeRef?.Id, rootRecordNumber);
+        StampCreator(body, creator); // FR-25 (task 030)
 
         var url = $"{GetApiUrl()}/sprk_events";
         using var httpRequest = new HttpRequestMessage(HttpMethod.Post, url);
@@ -3482,8 +3596,8 @@ public class ExternalDataService
         if (!response.IsSuccessStatusCode)
         {
             var errorBody = await response.Content.ReadAsStringAsync(ct);
-            _logger.LogWarning("[EXT-DATA] Create event failed for {RootKind} {RootId}: {Status} — {Body}",
-                rootKind, rootId, response.StatusCode, errorBody);
+            _logger.LogWarning("[EXT-DATA] Create event failed for {RootKind} {RootId}: {Status} {ErrorCode}",
+                rootKind, rootId, response.StatusCode, DataverseContactIdentityStore.ErrorCodeOf(errorBody) ?? "(no error code)");
             throw new InvalidOperationException($"Failed to create event: {response.StatusCode}");
         }
 
@@ -3547,16 +3661,29 @@ public class ExternalDataService
     }
 
     /// <summary>
-    /// Every <c>sprk_eventtype_ref</c> row, active and inactive (R4 task 014b, FR-35): the creatable set is the active ones
-    /// (<see cref="CreatableEventTypes"/>), and a PATCH that clears a due date asks the event's own type, which may since have
-    /// been deactivated (uac-r2 Q3). One paged app-only read through this service's own client.
+    /// The rows <see cref="GetEventTypesAsync"/> reads (rules engine Q-301-1): every hand-maintained row (no catalog kind), and a
+    /// catalog row only when it requires a due date. The rules catalog adds about 1,600 rows that are never offered to a person,
+    /// so they are not paged through, held against the 5,000-row cap, or asked AppendTo on every list. The one thing a catalog
+    /// row can still decide here is the PATCH's due-date rule (the event's own type, uac-r2 Q3), and only a row that requires a
+    /// due date can refuse that PATCH, so those rows are read and <see cref="CreatableEventTypes"/> leaves them out.
+    /// </summary>
+    internal const string EventTypesReadFilter =
+        EventTypeCatalogKindColumn + " eq null or sprk_requiredduedate eq true";
+
+    /// <summary>
+    /// The hand-maintained <c>sprk_eventtype_ref</c> rows, active and inactive (R4 task 014b, FR-35), plus any rules catalog row
+    /// that requires a due date (<see cref="EventTypesReadFilter"/>, rules engine Q-301-1): the creatable set is the active
+    /// hand-maintained ones (<see cref="CreatableEventTypes"/>), and a PATCH that clears a due date asks the event's own type, which
+    /// may since have been deactivated (uac-r2 Q3). One paged app-only read through this service's own client.
     /// </summary>
     /// <exception cref="DataverseUnavailableException">The read did not complete (any failed or capped page): the type set is
     /// never guessed from part of it.</exception>
     // `virtual` per ADR-038 section 4 (substitution seam).
     public virtual async Task<IReadOnlyList<EventTypeOption>> GetEventTypesAsync(CancellationToken ct = default)
     {
-        var url = $"{GetApiUrl()}/{EventTypeRef.EntitySet}?$select=sprk_eventtype_refid,sprk_name,sprk_requiredduedate,statecode"
+        var url = $"{GetApiUrl()}/{EventTypeRef.EntitySet}?$select=sprk_eventtype_refid,sprk_name,sprk_requiredduedate,statecode,"
+                  + EventTypeCatalogKindColumn
+                  + "&$filter=" + EventTypesReadFilter
                   + "&$orderby=sprk_name asc,sprk_eventtype_refid asc";
         var read = await GetCollectionAsync<EventTypeRow>(url, ct);
         if (read.Truncated)
@@ -3565,7 +3692,7 @@ public class ExternalDataService
         return read.Rows
             .Where(r => Guid.TryParse(r.Id, out _))
             .Select(r => new EventTypeOption(
-                Guid.Parse(r.Id!), r.Name ?? "", r.RequiresDueDate == true, r.StateCode == 0))
+                Guid.Parse(r.Id!), r.Name ?? "", r.RequiresDueDate == true, r.StateCode == 0, IsCatalog: r.CatalogKind is not null))
             .ToList();
     }
 
@@ -3584,14 +3711,16 @@ public class ExternalDataService
     }
 
     /// <summary>
-    /// THE creatable event-type set (R4 task 014b, owner Q-1, uac-r2 Q3): the ACTIVE rows of <paramref name="types"/>, narrowed
-    /// to <paramref name="allowed"/> when one is configured, and — for a caller whose access Dataverse decides — to the rows
-    /// <paramref name="appendTo"/> answers <see langword="true"/> (an unanswered row is left out). A contact passes
-    /// <see langword="null"/>: every active row (an event type confers no access). Ordered as read. Pure.
+    /// THE creatable event-type set (R4 task 014b, owner Q-1, uac-r2 Q3): the ACTIVE rows of <paramref name="types"/> that the
+    /// rules catalog does not manage (rules engine Q-301-1: a catalog row is never offered, and so never creatable, even when
+    /// configuration allows it), narrowed to <paramref name="allowed"/> when one is configured, and — for a caller whose access
+    /// Dataverse decides — to the rows <paramref name="appendTo"/> answers <see langword="true"/> (an unanswered row is left out).
+    /// A contact passes <see langword="null"/>: every active row (an event type confers no access). Ordered as read. Pure.
     /// </summary>
     internal static IReadOnlyList<EventTypeOption> CreatableEventTypes(
         IReadOnlyList<EventTypeOption> types, IReadOnlySet<Guid>? allowed, IReadOnlyDictionary<Guid, bool?>? appendTo) =>
         types.Where(t => t.IsActive
+                         && !t.IsCatalog
                          && (allowed is null || allowed.Contains(t.Id))
                          && (appendTo is null || (appendTo.TryGetValue(t.Id, out var holds) && holds == true)))
             .ToList();
@@ -3607,11 +3736,16 @@ public class ExternalDataService
     /// R4 task 002 (FR-08): the bind comes from <see cref="TryGetRootBinding"/> for the route's root kind — the same row
     /// the to-do create and the events list use; <c>sprk_event</c>'s three regarding lookups carry the same schema names
     /// as <c>sprk_todo</c>'s (<c>docs/data-model/sprk_event-related-tables.md</c>).
+    /// Task 077 (#2686): the four ADR-024 resolver fields go in the same body as the root bind, through
+    /// <see cref="WriteRegardingResolverFields"/> (the to-do create's writer), and the finished body passes
+    /// <see cref="AssertSingleRegardingLookup"/>. <paramref name="rootDisplayName"/> and <paramref name="recordTypeRefId"/> are
+    /// the two async inputs; <see cref="CreateEventAsync"/> resolves them and passes them in, so the builder stays pure.
     /// <exception cref="ArgumentOutOfRangeException">sprk_status is not in <see cref="ExternalCreatableStatuses"/>, or
     /// <paramref name="rootKind"/> is a deny state (None/Ambiguous).</exception>
     /// </summary>
     internal static Dictionary<string, object?> BuildEventCreatePayload(
-        TodoRootKind rootKind, Guid rootId, CreateExternalEventRequest request, Guid owningTeamId)
+        TodoRootKind rootKind, Guid rootId, CreateExternalEventRequest request, Guid owningTeamId,
+        string rootDisplayName, Guid? recordTypeRefId, string? rootRecordNumber = null)
     {
         var binding = TryGetRootBinding(rootKind)
             ?? throw new ArgumentOutOfRangeException(nameof(rootKind), rootKind,
@@ -3655,6 +3789,10 @@ public class ExternalDataService
         // R5 002: PascalCase nav prop (metadata-verified) — same binding the to-do create uses. ONE root, ONE bind: the key
         // and the entity set come from the same binding row (R4 task 002).
         body[binding.BindKey] = $"/{binding.EntitySet}({rootId})";
+
+        // Task 077 (#2686): the ADR-024 resolver fields, naming the route root's own table, in this same request.
+        WriteRegardingResolverFields(body, binding, rootId, rootDisplayName, recordTypeRefId, rootRecordNumber);
+
         body[OwnerBindKey] = $"/teams({owningTeamId})";
 
         // R4 task 008 / 014b: the type the route validated — eventTypeId, or "task" mapped to the Task row (one release).
@@ -3663,14 +3801,17 @@ public class ExternalDataService
 
         // R4 task 014b (owner Q-4, S-2): priority (Normal when not sent), description, and the first assignee — a plain bind of
         // the contact the route found in the record's assignable set (setting the first assignee is not a reassign).
-        // LEGACY-EVENT-CREATE-R4 (CreateExternalEventRequest.IsLegacyUntypedCreate): the legacy untyped body writes exactly the
-        // pre-014b payload, so no priority; when the legacy shapes are removed in R5, write the priority unconditionally.
+        // LEGACY-EVENT-CREATE-R4 (CreateExternalEventRequest.IsLegacyUntypedCreate): the legacy untyped body writes the
+        // pre-014b fields (no type, priority, description or assignee; it does get the ADR-024 resolver fields, task 077),
+        // so no priority; when the legacy shapes are removed in R5, write the priority unconditionally.
         if (!request.IsLegacyUntypedCreate)
             body[EventPriorityColumn] = priority;
         if (!string.IsNullOrEmpty(request.SprkDescription))
             body[EventDescriptionColumn] = request.SprkDescription;
         if (request.AssignedToContactId is { } assignee && assignee != Guid.Empty)
             body[EventAssignedToBindKey] = $"/contacts({assignee})";
+
+        AssertSingleRegardingLookup(body);
         return body;
     }
 
@@ -3701,8 +3842,15 @@ public class ExternalDataService
     /// <c>sprk_issecure</c> or the event type (S-4) (uac-r2 2026-11-16, condition 3). The assignee is never emitted HERE: the
     /// route adds the internal reassign's columns (R4 task 014c, <c>ExternalProjectDataEndpoints.BuildEventUpdateWithReassign</c>)
     /// only after its own checks. Pure; the route has validated each value first, and anything out of shape throws here.
+    /// <para><b>#3933 (ADR-002, one owner per invariant).</b> The status and the due date are written by their one owner,
+    /// <see cref="EventStateColumns"/>, as on every internal route: a due date brings its reschedule stamps
+    /// (<c>sprk_rescheduleddate</c>, and <c>sprk_rescheduledby</c> = <paramref name="rescheduledByContactId"/> when it is a contact),
+    /// and a status brings its paired <c>statecode</c>. A move to Completed carries no completion date HERE: whether it is a
+    /// transition needs the event's current status, which only the route reads, so the route adds the date through the same owner
+    /// (<see cref="EventStateColumns.AddStatus"/>) and writes the completion's event log after the write.</para>
     /// </summary>
-    internal static Dictionary<string, object?> BuildEventUpdatePayload(UpdateExternalEventRequest request)
+    internal static Dictionary<string, object?> BuildEventUpdatePayload(
+        UpdateExternalEventRequest request, DateTimeOffset now, Guid? rescheduledByContactId = null)
     {
         ArgumentNullException.ThrowIfNull(request);
         if (request.EventTypeIdSent)
@@ -3717,9 +3865,8 @@ public class ExternalDataService
         }
 
         if (request.DueDateSent)
-            body["sprk_duedate"] = request.SprkDuedate is null
-                ? null
-                : DataverseDateOnly.Format(DataverseDateOnly.Parse(request.SprkDuedate));
+            EventStateColumns.AddDueDate(body,
+                request.SprkDuedate is null ? null : DataverseDateOnly.Parse(request.SprkDuedate), rescheduledByContactId, now);
 
         if (request.PrioritySent)
         {
@@ -3739,8 +3886,7 @@ public class ExternalDataService
         {
             if (request.SprkStatus is not { } status || !EventStatusCode.IsDefined(status))
                 throw new ArgumentOutOfRangeException(nameof(request), request.SprkStatus, "sprk_status must be a sprk_event statuscode.");
-            body[EventStatusColumn] = status;
-            body["statecode"] = EventStatusCode.GetStateCode(status);
+            EventStateColumns.AddStatus(body, status);
         }
 
         return body;
@@ -3754,8 +3900,12 @@ public class ExternalDataService
     /// </summary>
     internal static readonly IReadOnlySet<string> EventUpdateColumns = new HashSet<string>(StringComparer.Ordinal)
     {
-        EventNameColumn, "sprk_duedate", EventPriorityColumn, EventDescriptionColumn, EventStatusColumn, "statecode",
+        EventNameColumn, EventStateColumns.DueDate, EventPriorityColumn, EventDescriptionColumn, EventStateColumns.StatusCode,
+        EventStateColumns.StateCode,
         "sprk_AssignedTo@odata.bind", "sprk_reassigneddate", "sprk_ReassignedBy@odata.bind",
+        // #3933: the owner's stamps of the two invariants — the completion date of a move to Completed, and the reschedule
+        // stamps of a due-date change. Audit and date columns only: no ownership, access or type column.
+        EventStateColumns.CompletedDate, EventStateColumns.RescheduledDate, EventStateColumns.RescheduledByBind,
     };
 
     /// <summary>
@@ -3860,16 +4010,17 @@ public class ExternalDataService
 
         var token = await GetAppOnlyTokenAsync(ct);
 
-        // Look up the ROOT's display name first — needed for sprk_regardingrecordname. Absent root
-        // yields an empty name rather than a throw, matching the prior project-only behaviour.
+        // Look up the ROOT's display name first — needed for sprk_regardingrecordname. An absent root (404) yields an
+        // empty name; a read that FAILED refuses the create with a 503 (#1409), before anything is written.
         // ⚠️ The column differs per root (sprk_projectname / sprk_mattername / sprk_name) and is NOT
         // the PrimaryNameAttribute for project or matter — see TodoRootBinding's remarks.
-        var rootDisplayName = await GetRootDisplayNameAsync(binding, rootId, ct);
-
-        // The one genuinely async part of the payload: the sprk_recordtype_ref row for the PARENT's
+        // The same read carries the root's reference number (DI-058), in the column its sprk_recordtype_ref row names.
+        //
+        // The other genuinely async part of the payload: the sprk_recordtype_ref row for the PARENT's
         // entity. Resolved here (cached per instance) and handed to the pure builder, so everything
         // that DECIDES anything about the payload is synchronous and directly testable.
-        var recordTypeRef = await ResolveRecordTypeRefAsync(binding.EntityLogicalName, ct);
+        var (rootDisplayName, rootRecordNumber, recordTypeRef) =
+            await ReadRegardingInputsAsync(binding, rootId, TodoRootRefusal, TodoRecordTypeRefusal, ct);
         if (recordTypeRef is null)
         {
             _logger.LogWarning(
@@ -3880,7 +4031,7 @@ public class ExternalDataService
         // ADR-024: the specific regarding lookup + the 4 resolver fields are written ATOMICALLY in
         // this one request — never in a follow-up PATCH.
         var body = BuildTodoCreatePayload(
-            request, binding, rootId, rootDisplayName, recordTypeRef?.Id, owningTeamId, callerContactId);
+            request, binding, rootId, rootDisplayName, recordTypeRef?.Id, owningTeamId, callerContactId, rootRecordNumber);
         StampCreator(body, creator); // FR-25 (task 030)
         if (!body.ContainsKey(AssignedToBindKey))
         {
@@ -3906,8 +4057,8 @@ public class ExternalDataService
         if (!response.IsSuccessStatusCode)
         {
             var errorBody = await response.Content.ReadAsStringAsync(ct);
-            _logger.LogWarning("[EXT-DATA] Create to-do failed for {RootKind} {RootId}: {Status} — {Body}",
-                rootKind, rootId, response.StatusCode, errorBody);
+            _logger.LogWarning("[EXT-DATA] Create to-do failed for {RootKind} {RootId}: {Status} {ErrorCode}",
+                rootKind, rootId, response.StatusCode, DataverseContactIdentityStore.ErrorCodeOf(errorBody) ?? "(no error code)");
             throw new InvalidOperationException($"Failed to create to-do: {response.StatusCode}");
         }
 
@@ -3944,7 +4095,8 @@ public class ExternalDataService
         string rootDisplayName,
         Guid? recordTypeRefId,
         Guid owningTeamId,
-        Guid? assignedToContactId = null)
+        Guid? assignedToContactId = null,
+        string? rootRecordNumber = null)
     {
         // Task 146: the owner the route resolved from the ROOT (the named Secure team for a secure root, else the
         // root's business-unit default team). Checked first, so a payload without one is never built.
@@ -3973,22 +4125,8 @@ public class ExternalDataService
         // navigation property can never be paired with another root's entity set.
         body[binding.BindKey] = $"/{binding.EntitySet}({rootId})";
 
-        // The four ADR-024 resolver fields, carrying the PARENT's own entity — not sprk_project.
-        // A matter-parented to-do whose resolver said "sprk_project" would render a broken
-        // cross-entity link and mis-report the parent type to every consumer of the resolver.
-        var cleanId = rootId.ToString("D").ToLowerInvariant();
-        body["sprk_regardingrecordid"] = cleanId;
-        body["sprk_regardingrecordname"] = rootDisplayName ?? string.Empty;
-        body["sprk_regardingrecordurl"] = BuildRecordUrl(binding.EntityLogicalName, cleanId);
-
-        if (recordTypeRefId.HasValue)
-        {
-            // R5 002: PascalCase nav prop (metadata-verified; re-confirmed live 2026-09-09).
-            body["sprk_RegardingRecordType@odata.bind"] = $"/sprk_recordtype_refs({recordTypeRefId.Value})";
-        }
-
-        // Non-fatal when absent, mirroring the SDK path: correctness is intact, only the
-        // cross-entity-view icon is lost. The caller logs the warning (it owns the lookup).
+        // The ADR-024 resolver fields, in the same request as the bind (task 077: one writer for to-do and event).
+        WriteRegardingResolverFields(body, binding, rootId, rootDisplayName, recordTypeRefId, rootRecordNumber);
 
         body[OwnerBindKey] = $"/teams({owningTeamId})";
 
@@ -4002,6 +4140,45 @@ public class ExternalDataService
         AssertSingleRegardingLookup(body);
 
         return body;
+    }
+
+    /// <summary>
+    /// THE ADR-024 resolver fields of an external child create (<see cref="BuildTodoCreatePayload"/> and
+    /// <see cref="BuildEventCreatePayload"/>), written into <paramref name="body"/> alongside the root's own regarding
+    /// bind, so both go to Dataverse in ONE request — never a follow-up PATCH.
+    /// </summary>
+    /// <remarks>
+    /// <para>The fields carry the PARENT's own entity (<paramref name="binding"/>), never a fixed <c>sprk_project</c>: a
+    /// matter-parented row whose resolver said "sprk_project" would render a broken cross-entity link and mis-report the
+    /// parent type to every consumer of the resolver.</para>
+    /// <para><paramref name="recordTypeRefId"/> <see langword="null"/> (no active <c>sprk_recordtype_ref</c> row) leaves the
+    /// type bind out and writes the three text fields: non-fatal, mirroring the SDK path — correctness is intact, only the
+    /// cross-entity-view icon is lost. The caller logs the warning (it owns the lookup).</para>
+    /// <para><paramref name="rootRecordNumber"/> is the root's reference number, read by the caller in the same read as the
+    /// display name from the column the type's catalog row names. A root with no number column, or an empty number, passes
+    /// <see langword="null"/> or blank and <c>sprk_regardingrecordnumber</c> is left out of the body (the fifth field,
+    /// ADR-024); it is never an error.</para>
+    /// </remarks>
+    internal static void WriteRegardingResolverFields(
+        IDictionary<string, object?> body,
+        TodoRootBinding binding,
+        Guid rootId,
+        string? rootDisplayName,
+        Guid? recordTypeRefId,
+        string? rootRecordNumber = null)
+    {
+        var cleanId = rootId.ToString("D").ToLowerInvariant();
+        body["sprk_regardingrecordid"] = cleanId;
+        body["sprk_regardingrecordname"] = rootDisplayName ?? string.Empty;
+        body["sprk_regardingrecordurl"] = BuildRecordUrl(binding.EntityLogicalName, cleanId);
+        if (!string.IsNullOrWhiteSpace(rootRecordNumber))
+            body["sprk_regardingrecordnumber"] = rootRecordNumber;
+
+        if (recordTypeRefId.HasValue)
+        {
+            // R5 002: PascalCase nav prop (metadata-verified; re-confirmed live 2026-09-09).
+            body["sprk_RegardingRecordType@odata.bind"] = $"/sprk_recordtype_refs({recordTypeRefId.Value})";
+        }
     }
 
     /// <summary>
@@ -4035,26 +4212,135 @@ public class ExternalDataService
 
         if (parentBinds.Length != 1)
             throw new InvalidOperationException(
-                $"ADR-024 violation: a to-do create must set EXACTLY ONE regarding parent lookup, "
+                $"ADR-024 violation: a create must set EXACTLY ONE regarding parent lookup, "
                 + $"found {parentBinds.Length} ({string.Join(", ", parentBinds)}). A multi-parent row "
-                + "would be classified Ambiguous by GetTodoRootAsync and denied to every caller forever.");
+                + "would be classified Ambiguous by the root reads and denied to every caller forever.");
     }
 
     /// <summary>
-    /// Reads one accessible root's DISPLAY name for <c>sprk_regardingrecordname</c>. Returns empty
-    /// when the root is absent or unreadable — matching the prior project-only behaviour, which
-    /// surfaced a missing root as an empty resolver name rather than a failed create.
+    /// Reads one accessible root's DISPLAY name for <c>sprk_regardingrecordname</c>. Absent and unreadable are different
+    /// answers (#1409): a 404 (the root is gone — it passed the route's access check moments before, so the create's own
+    /// root bind fails if it was deleted in between) and a 200 whose name is missing or not a string give an empty name
+    /// and the create goes on; a read that FAILED (a non-success status other than 404, a transport error or timeout, an
+    /// unreadable body) proves nothing, so the create is refused with a 503 rather than written with an empty name. A
+    /// cancelled request still surfaces <see cref="OperationCanceledException"/>. Both creates fetch their token before
+    /// this read, so a token failure there is not this refusal.
     /// </summary>
-    private async Task<string> GetRootDisplayNameAsync(
-        TodoRootBinding binding, Guid rootId, CancellationToken ct)
+    /// <param name="refusal">Names the row being created in the 503 (<see cref="TodoRootRefusal"/> /
+    /// <see cref="EventRootRefusal"/>), so an event refusal never says a to-do failed.</param>
+    /// <exception cref="SdapProblemException">503 <c>refusal.Code</c> — the read failed; nothing was created.</exception>
+    private async Task<(string Name, string? Number)> GetRootDisplayNameAsync(
+        TodoRootBinding binding, Guid rootId, (string Code, string Noun) refusal, string? numberField, CancellationToken ct)
     {
-        var url = $"{GetApiUrl()}/{binding.EntitySet}({rootId})?$select={binding.DisplayNameAttribute}";
+        // The root's reference number rides on this same read (ADR-024's fifth resolver field): its column is the one the
+        // type's catalog row names, so no second round trip and no per-root column table kept here.
+        // The column is read app-only and copied into a row external users can read, so the catalog must never name a
+        // field-secured column (UAC-r2 note).
+        var select = numberField is null ? binding.DisplayNameAttribute : $"{binding.DisplayNameAttribute},{numberField}";
+        var url = $"{GetApiUrl()}/{binding.EntitySet}({rootId})?$select={select}";
 
-        var row = await GetSingleAsync<Dictionary<string, JsonElement>>(url, ct);
-        if (row is null || !row.TryGetValue(binding.DisplayNameAttribute, out var value))
-            return string.Empty;
+        Dictionary<string, JsonElement>? row;
+        try
+        {
+            try
+            {
+                row = await GetSingleOrThrowAsync<Dictionary<string, JsonElement>>(url, ct);
+            }
+            catch (DataverseUnavailableException bad) when (numberField is not null && bad.StatusCode == StatusCodes.Status400BadRequest)
+            {
+                // Dataverse answered 400: the catalog names a number column the root table does not have. The number is
+                // display-only, so degrade to the name alone (the same app-only read, after the access gate) instead of
+                // refusing the create. A timeout, a 5xx or any other failure is not this case and gets no second read.
+                _logger.LogWarning(
+                    "[EXT-DATA] The number column '{NumberField}' named by the catalog for '{Entity}' was refused (HTTP 400); "
+                    + "the regarding number is left unset and the display name is read alone.",
+                    numberField, binding.EntityLogicalName);
+                numberField = null;
+                row = await GetSingleOrThrowAsync<Dictionary<string, JsonElement>>(
+                    $"{GetApiUrl()}/{binding.EntitySet}({rootId})?$select={binding.DisplayNameAttribute}", ct);
+            }
+        }
+        catch (DataverseUnavailableException ex)
+        {
+            _logger.LogError(
+                "[EXT-DATA] The root '{Entity}' {RootId} could not be read ({ExceptionType}: {Reason}); the create is "
+                + "refused with {RefusalCode} rather than written with an empty regarding name.",
+                binding.EntityLogicalName, rootId, ex.GetType().Name, ex.Message, refusal.Code);
+            throw new SdapProblemException(
+                refusal.Code,
+                $"The {refusal.Noun} could not be created",
+                "Its record could not be read just now, so nothing was created. Please try again.",
+                StatusCodes.Status503ServiceUnavailable);
+        }
 
-        return value.ValueKind == JsonValueKind.String ? value.GetString() ?? string.Empty : string.Empty;
+        if (row is null)
+            return (string.Empty, null);
+
+        var name = row.TryGetValue(binding.DisplayNameAttribute, out var value) && value.ValueKind == JsonValueKind.String
+            ? value.GetString() ?? string.Empty
+            : string.Empty;
+
+        // An empty or missing number writes nothing for the field (never an error), as the internal create does.
+        string? number = null;
+        if (numberField is not null
+            && row.TryGetValue(numberField, out var numberValue)
+            && numberValue.ValueKind == JsonValueKind.String
+            && !string.IsNullOrWhiteSpace(numberValue.GetString()))
+        {
+            number = numberValue.GetString();
+        }
+
+        return (name, number);
+    }
+
+    /// <summary>
+    /// The one read both external creates make of their root: its display name, its reference number, and the root's
+    /// <c>sprk_recordtype_ref</c> row. The type row comes first because it NAMES the number column (the catalog is the one
+    /// source of the root-table to number-column mapping); a refused type read is held while the root is read, so a failed
+    /// root read still refuses with its own 503 code first, as before (#1409), and the type refusal follows when the root
+    /// read succeeded.
+    /// </summary>
+    private async Task<(string Name, string? Number, (Guid Id, string DisplayName, string? NumberField)? RecordType)>
+        ReadRegardingInputsAsync(
+            TodoRootBinding binding, Guid rootId, (string Code, string Noun) rootRefusal,
+            (string Code, string Noun) typeRefusal, CancellationToken ct)
+    {
+        (Guid Id, string DisplayName, string? NumberField)? recordType = null;
+        SdapProblemException? typeRefused = null;
+        try
+        {
+            recordType = await ResolveRecordTypeRefAsync(binding.EntityLogicalName, typeRefusal, ct);
+        }
+        catch (SdapProblemException ex)
+        {
+            typeRefused = ex;
+        }
+
+        var (name, number) = await GetRootDisplayNameAsync(binding, rootId, rootRefusal, recordType?.NumberField, ct);
+
+        if (typeRefused is not null)
+            System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(typeRefused).Throw();
+
+        return (name, number, recordType);
+    }
+
+    /// <summary>
+    /// A number column the catalog names, or null when it names none or something that is not a Dataverse logical name
+    /// (it goes into a <c>$select</c>, so only a plain logical name is used).
+    /// </summary>
+    private string? UsableNumberColumn(string? column, string entityLogicalName)
+    {
+        var trimmed = column?.Trim();
+        if (string.IsNullOrEmpty(trimmed))
+            return null;
+        if (LookupNamePattern.IsMatch(trimmed))
+            return trimmed;
+
+        _logger.LogWarning(
+            "[EXT-DATA] The number column the catalog names for '{Entity}' is not a plain logical name and is not used; "
+            + "the regarding number is left unset.",
+            entityLogicalName);
+        return null;
     }
 
     /// <summary>
@@ -4136,8 +4422,8 @@ public class ExternalDataService
         if (!response.IsSuccessStatusCode)
         {
             var errorBody = await response.Content.ReadAsStringAsync(ct);
-            _logger.LogWarning("[EXT-DATA] Update to-do failed for to-do {TodoId}: {Status} — {Body}",
-                todoId, response.StatusCode, errorBody);
+            _logger.LogWarning("[EXT-DATA] Update to-do failed for to-do {TodoId}: {Status} {ErrorCode}",
+                todoId, response.StatusCode, DataverseContactIdentityStore.ErrorCodeOf(errorBody) ?? "(no error code)");
             throw new InvalidOperationException($"Failed to update to-do: {response.StatusCode}");
         }
     }
@@ -4392,8 +4678,8 @@ public class ExternalDataService
             if (!response.IsSuccessStatusCode)
             {
                 var errorBody = await response.Content.ReadAsStringAsync(ct);
-                _logger.LogWarning("[EXT-DATA] Delete {Entity} {Id} failed: {Status} — {Body}",
-                    binding.EntityLogicalName, id, response.StatusCode, errorBody);
+                _logger.LogWarning("[EXT-DATA] Delete {Entity} {Id} failed: {Status} {ErrorCode}",
+                    binding.EntityLogicalName, id, response.StatusCode, DataverseContactIdentityStore.ErrorCodeOf(errorBody) ?? "(no error code)");
                 throw new DataverseUnavailableException($"Dataverse answered {(int)response.StatusCode} to the delete.");
             }
 
@@ -4422,10 +4708,13 @@ public class ExternalDataService
 
     /// <summary>
     /// EVERY 1:N relationship from <c>sprk_servicerequest</c> (solution source
-    /// <c>src/dataverse/solutions/SpaarkeMaster/Other/Relationships/sprk_ServiceRequest.xml</c>, 9 relationships, all
-    /// <c>CascadeDelete=RemoveLink</c>): deleting the request would orphan every row listed here, so ANY row (active or not)
-    /// blocks the delete. A relationship added to the solution must be added here; the pinned test
-    /// <c>TheRelationshipList_IsExactlyTheSolutionsOneToManyRelationships</c> reads the solution XML and fails until it is.
+    /// <c>src/dataverse/solutions/SpaarkeMaster/Other/Relationships/sprk_ServiceRequest.xml</c>, 9 filed-child relationships,
+    /// all <c>CascadeDelete=RemoveLink</c>): deleting the request would orphan every row listed here, so ANY row (active or not)
+    /// blocks the delete. A relationship added to the solution must be added here or named as an exclusion in the pinned test
+    /// <c>TheRelationshipList_IsExactlyTheSolutionsOneToManyRelationships</c>, which reads the solution XML and fails until it
+    /// is. Its one exclusion is <c>sprk_processingjob.sprk_servicerequest</c> (an intake run: processing history, not a filed
+    /// child; RemoveLink, so the delete goes ahead and the run is kept, unlinked). This list also feeds RecordFamilyEdges,
+    /// SecureChildReconciler and RecordOwnershipResolver.FilingParentOf, so a run must not be listed here.
     /// </summary>
     internal static readonly IReadOnlyList<ServiceRequestRelation> ServiceRequestRelations = new ServiceRequestRelation[]
     {
@@ -4636,6 +4925,18 @@ public class ExternalDataService
         return $"/main.aspx?pagetype=entityrecord&etn={entityLogicalName}&id={recordId}";
     }
 
+    /// <summary>The 503 a to-do create's failed record-type read returns (code unchanged since task 105).</summary>
+    private static readonly (string Code, string Noun) TodoRecordTypeRefusal = ("todo_record_type_unreadable", "to-do");
+
+    /// <summary>The 503 an event create's failed record-type read returns (task 077).</summary>
+    private static readonly (string Code, string Noun) EventRecordTypeRefusal = ("event_record_type_unreadable", "event");
+
+    /// <summary>The 503 a to-do create's failed root-name read returns (#1409).</summary>
+    private static readonly (string Code, string Noun) TodoRootRefusal = ("todo_root_unreadable", "to-do");
+
+    /// <summary>The 503 an event create's failed root-name read returns (#1409).</summary>
+    private static readonly (string Code, string Noun) EventRootRefusal = ("event_root_unreadable", "event");
+
     /// <summary>
     /// Resolve the <c>sprk_recordtype_ref</c> GUID + display name for an entity logical name.
     /// Cached per service instance.
@@ -4646,11 +4947,14 @@ public class ExternalDataService
     /// pre-existing, non-fatal design). A read that FAILED proves nothing, so it is never cached and never treated as
     /// absent: the create is refused with a 503 problem, because writing it would silently drop the fourth ADR-024
     /// resolver field. Before task 105 a failure (and any exception) was cached as "absent" for the instance's life.</para>
+    /// <para><paramref name="refusal"/> names the row being created in that 503 (task 077): the to-do create keeps
+    /// <c>todo_record_type_unreadable</c> unchanged, and the event create says <c>event_record_type_unreadable</c>, so an
+    /// event refusal never tells the user that a to-do failed.</para>
     /// </remarks>
-    /// <exception cref="SdapProblemException">503 <c>todo_record_type_unreadable</c> — the lookup failed; nothing was
+    /// <exception cref="SdapProblemException">503 <c>refusal.Code</c> — the lookup failed; nothing was
     /// created.</exception>
-    private async Task<(Guid Id, string DisplayName)?> ResolveRecordTypeRefAsync(
-        string entityLogicalName, CancellationToken ct)
+    private async Task<(Guid Id, string DisplayName, string? NumberField)?> ResolveRecordTypeRefAsync(
+        string entityLogicalName, (string Code, string Noun) refusal, CancellationToken ct)
     {
         if (_recordTypeRefCache.TryGetValue(entityLogicalName, out var cached))
             return cached;
@@ -4671,18 +4975,19 @@ public class ExternalDataService
             // Task 105: no $top=1 — GetCollectionAsync refuses $top (it suppresses @odata.nextLink). The filter names one
             // entity, so this is one row on one page; the first is taken, as before.
             var url = $"{GetApiUrl()}/sprk_recordtype_refs?$filter={filter}" +
-                      "&$select=sprk_recordtype_refid,sprk_recorddisplayname&$orderby=sprk_recordtype_refid asc";
+                      $"&$select=sprk_recordtype_refid,sprk_recorddisplayname,{RegardingRecordType.RecordNumberFieldColumn}" +
+                      "&$orderby=sprk_recordtype_refid asc";
 
             var read = await GetCollectionAsync<RecordTypeRefRow>(url, ct);
             if (read.Outcome != CollectionReadOutcome.Complete)
             {
                 _logger.LogError(
-                    "[EXT-DATA] sprk_recordtype_ref for '{Entity}' could not be read ({Outcome}); the to-do create is "
+                    "[EXT-DATA] sprk_recordtype_ref for '{Entity}' could not be read ({Outcome}); the {Noun} create is "
                     + "refused rather than written without its record-type bind. Not cached.",
-                    entityLogicalName, read.Outcome);
+                    entityLogicalName, read.Outcome, refusal.Noun);
                 throw new SdapProblemException(
-                    "todo_record_type_unreadable",
-                    "The to-do could not be created",
+                    refusal.Code,
+                    $"The {refusal.Noun} could not be created",
                     "Its record type could not be read just now, so nothing was created. Please try again.",
                     StatusCodes.Status503ServiceUnavailable);
             }
@@ -4692,7 +4997,8 @@ public class ExternalDataService
             {
                 var entry = (
                     Id: refId,
-                    DisplayName: row.DisplayName ?? entityLogicalName
+                    DisplayName: row.DisplayName ?? entityLogicalName,
+                    NumberField: UsableNumberColumn(row.NumberField, entityLogicalName)
                 );
                 _recordTypeRefCache[entityLogicalName] = entry;
                 return entry;
@@ -4963,7 +5269,8 @@ public class ExternalDataService
             if (!response.IsSuccessStatusCode)
             {
                 _logger.LogWarning("[EXT-DATA] GET single failed: {Status} — {Url}", response.StatusCode, url);
-                throw new DataverseUnavailableException($"Dataverse answered {(int)response.StatusCode}.");
+                throw new DataverseUnavailableException(
+                    $"Dataverse answered {(int)response.StatusCode}.", statusCode: (int)response.StatusCode);
             }
 
             return await response.Content.ReadFromJsonAsync<TRow>(ct);
@@ -5076,7 +5383,39 @@ public class ExternalDataService
         InvoiceLinks = ancestorLinks is null
             ? InvoiceLinksOf(DocumentTable, r.Extra)
             : InvoiceLinksOf(DocumentTable, r.Extra).Concat(ancestorLinks).Distinct().ToList(),
+        // D-58 (#3744): the delete-own facts, from the columns this read already selected; never serialized.
+        DeleteTarget = DeleteTargetOf(r),
+        // D-58 (#3744) review F1: the multi-root rule input the list decided the row on (default when none: withheld); never serialized.
+        RuleRoots = r.RuleRoots,
     };
+
+    /// <summary>
+    /// D-58 (#3744): the delete-own facts (<see cref="DeleteTarget"/>) of a document row a list read returned, parsed by the delete
+    /// route's own <see cref="ParseDeleteTarget"/> so the list's per-row <c>canDelete</c> and <c>DELETE /documents/{id}</c> decide on
+    /// the same parents. The six root links are typed columns of <see cref="DocumentRow"/> (a column the read did not return is
+    /// <see cref="DocumentRootLinks.Unreadable"/>, which the parse reports as an unreadable parent link: fail closed); every other
+    /// parent lookup comes from the row's other selected columns. Pure.
+    /// </summary>
+    private static DeleteTarget DeleteTargetOf(DocumentRow r)
+    {
+        var row = new Dictionary<string, JsonElement>(StringComparer.Ordinal);
+        if (r.Extra is not null)
+        {
+            foreach (var (column, value) in r.Extra)
+                row[column] = value;
+        }
+
+        var links = DocumentLinksOf(r);
+        var values = new[]
+        {
+            links.Project, links.RelatedProject, links.Matter, links.RelatedMatter, links.WorkAssignment, links.RelatedWorkAssignment,
+        };
+        for (var i = 0; i < values.Length; i++)
+            row[DocumentRootLinks.SelectColumns[i]] = JsonSerializer.SerializeToElement(values[i]);
+        row[CreatedByPersonValueAttribute] = JsonSerializer.SerializeToElement(r.CreatedByPersonValue);
+        row[CreatedByContactValueAttribute] = JsonSerializer.SerializeToElement(r.CreatedByContactValue);
+        return ParseDeleteTarget(DeletableKind.Document, row);
+    }
 
     private static ExternalTodoDto MapTodo(TodoRow r, IReadOnlyList<Guid>? ancestorLinks = null) => new()
     {
@@ -5126,7 +5465,33 @@ public class ExternalDataService
         Parents = ParentsOf(r),
         // task 130-0 fix round 1; never serialized. F3b fix round 1: plus the invoices of the rows it is filed under.
         InvoiceLinks = InvoiceLinksOf(EventTable, r.Extra).Concat(ancestorLinks ?? Array.Empty<Guid>()).Distinct().ToList(),
+        // D-58 (#3744): the delete-own facts, from the columns this read already selected; never serialized.
+        DeleteTarget = DeleteTargetOf(r),
+        // D-58 (#3744) review F1: the multi-root rule input the list decided the row on (default when none: withheld); never serialized.
+        RuleRoots = r.RuleRoots,
     };
+
+    /// <summary>
+    /// D-58 (#3744): the delete-own facts (<see cref="DeleteTarget"/>) of an event row a read returned, parsed by the delete route's
+    /// own <see cref="ParseDeleteTarget"/> so the events list's per-row <c>canDelete</c> and <c>DELETE /events/{id}</c> decide on the
+    /// same parents (its three root lookups). A lookup column the read did not return is left out, which the parse reports as an
+    /// unreadable parent link (fail closed). Pure.
+    /// </summary>
+    private static DeleteTarget DeleteTargetOf(EventRow r)
+    {
+        var row = new Dictionary<string, JsonElement>(StringComparer.Ordinal);
+        if (r.Extra is not null)
+        {
+            foreach (var (column, value) in r.Extra)
+                row[column] = value;
+        }
+
+        foreach (var (column, value) in r.ReadRootLookups())
+            row[column] = JsonSerializer.SerializeToElement(value);
+        row[CreatedByPersonValueAttribute] = JsonSerializer.SerializeToElement(r.CreatedByPersonValue);
+        row[CreatedByContactValueAttribute] = JsonSerializer.SerializeToElement(r.CreatedByContactValue);
+        return ParseDeleteTarget(DeletableKind.Event, row);
+    }
 
     /// <summary>R4 task 014b: the roots an event row is filed under, with their names (server-side only).</summary>
     private static IReadOnlyList<ExternalEventParent> ParentsOf(EventRow r)

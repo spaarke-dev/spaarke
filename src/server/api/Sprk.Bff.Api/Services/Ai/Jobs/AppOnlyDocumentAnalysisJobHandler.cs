@@ -1,8 +1,12 @@
 using System.Diagnostics;
 using System.Text.Json;
+using Spaarke.Dataverse;
+using Sprk.Bff.Api.Models.Office;
 using Sprk.Bff.Api.Services.Ai;
 using Sprk.Bff.Api.Services.Jobs;
+using Sprk.Bff.Api.Services.Office;
 using Sprk.Bff.Api.Telemetry;
+using OfficeJobStatus = Sprk.Bff.Api.Models.Office.JobStatus;
 
 namespace Sprk.Bff.Api.Services.Ai.Jobs;
 
@@ -20,6 +24,14 @@ namespace Sprk.Bff.Api.Services.Ai.Jobs;
 /// - System integrations
 ///
 /// Idempotency key pattern: <see cref="ProfileIdempotencyKey"/>.
+///
+/// <para><b>A finished profile queues one re-index of its document</b> (consolidation-r1 task 043, #3657; owner decision
+/// 2026-12-09). The profile writes the party names (<c>sprk_extractorganization</c>, <c>sprk_extractpeople</c>) that the files
+/// index stamps on every chunk, and on the app-only upload paths the first index is queued with the upload, before the profile
+/// exists: those chunks keep empty party lists until something indexes the document again. So, once the profile is Completed,
+/// this handler queues ONE <c>RagIndexing</c> job for the document through <see cref="IPostUploadIndexingEnqueuer"/>, whose job
+/// reads the names from the row. See <see cref="ReindexDiscriminator"/> for the key and <see cref="QueueReindexAsync"/> for the
+/// rules.</para>
 /// </remarks>
 public class AppOnlyDocumentAnalysisJobHandler : IJobHandler
 {
@@ -27,6 +39,12 @@ public class AppOnlyDocumentAnalysisJobHandler : IJobHandler
     private readonly IIdempotencyService _idempotencyService;
     private readonly DocumentTelemetry _telemetry;
     private readonly ILogger<AppOnlyDocumentAnalysisJobHandler> _logger;
+    private readonly OfficeJobStatusService _officeJobs;
+    // Task 043: the re-index after a Completed profile. Optional so a construction without them (the handler's existing tests)
+    // queues no re-index; all three are registered unconditionally, so the host always passes them.
+    private readonly IDocumentDataverseService? _documents;
+    private readonly IPostUploadIndexingEnqueuer? _indexingEnqueuer;
+    private readonly IConfiguration? _configuration;
 
     /// <summary>
     /// Job type constant - must match the JobType used when enqueuing analysis jobs.
@@ -44,16 +62,54 @@ public class AppOnlyDocumentAnalysisJobHandler : IJobHandler
             ? $"analysis-{documentId}-documentprofile-version-{id:N}"
             : $"analysis-{documentId}-documentprofile";
 
+    /// <summary>The <c>Source</c> the re-index job carries in its payload (telemetry and logs).</summary>
+    internal const string ReindexSource = "DocumentProfileReindex";
+
+    /// <summary>
+    /// The most the re-index (the document read and the queue send together) may add to a profile job: a send takes well under a
+    /// second. It runs on its own token, not the delivery's: a stop signal is not a reason to lose it (the delivery is redelivered and
+    /// repeats the same key), and a slow queue must not hold the job's message lock.
+    /// </summary>
+    private static readonly TimeSpan ReindexBudget = TimeSpan.FromSeconds(10);
+
+    /// <summary>
+    /// The key discriminator of the re-index a profile job queues: <c>profile-{jobId}</c>, which the enqueuer appends to the index
+    /// job's key as <c>rag-index-{driveId}-{itemId}-version-profile-{jobId}</c>.
+    /// </summary>
+    /// <remarks>
+    /// <para><b>Why the profile job's own id.</b> (a) The upload's own index job has the key <c>rag-index-{driveId}-{itemId}</c>, and
+    /// <c>RagIndexingJobHandler</c> marks a key processed for 7 days after a successful index, so the same key would be a silent no-op
+    /// for the whole week: the discriminator makes the key differ. (b) A Service Bus redelivery carries the same <see cref="JobContract"/>,
+    /// so it carries the same id: a delivery that re-runs the profile after a crash between the queue send and this handler's
+    /// processed marker repeats the key, and the second send is dropped by the index handler's marker. (c) Every profile request is
+    /// its own job (a version save, a Generate Profile request, a later automatic profile after the profile marker expired), so a
+    /// later re-profile of the same document has a new id and queues again, never meeting the earlier re-index's marker.</para>
+    /// <para><b>Why not something else.</b> The document id alone (<c>profile-{documentId}</c>) repeats for every profile of the document,
+    /// so a re-profile within 7 days would be a no-op and the index would keep the earlier profile's names. A hash of the names the
+    /// profile wrote repeats when the names return to an earlier value (A, then B, then A again), which would also be a no-op while the
+    /// index holds B. A timestamp is not stable across a redelivery. The job id is the only identity that is the same for one profile
+    /// request and different for the next.</para>
+    /// </remarks>
+    internal static string ReindexDiscriminator(Guid profileJobId) => $"profile-{profileJobId:N}";
+
     public AppOnlyDocumentAnalysisJobHandler(
         IAppOnlyAnalysisService analysisService,
         IIdempotencyService idempotencyService,
         DocumentTelemetry telemetry,
-        ILogger<AppOnlyDocumentAnalysisJobHandler> logger)
+        ILogger<AppOnlyDocumentAnalysisJobHandler> logger,
+        OfficeJobStatusService officeJobs,
+        IDocumentDataverseService? documents = null,
+        IPostUploadIndexingEnqueuer? indexingEnqueuer = null,
+        IConfiguration? configuration = null)
     {
         _analysisService = analysisService ?? throw new ArgumentNullException(nameof(analysisService));
         _idempotencyService = idempotencyService ?? throw new ArgumentNullException(nameof(idempotencyService));
         _telemetry = telemetry ?? throw new ArgumentNullException(nameof(telemetry));
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
+        _officeJobs = officeJobs ?? throw new ArgumentNullException(nameof(officeJobs));
+        _documents = documents;
+        _indexingEnqueuer = indexingEnqueuer;
+        _configuration = configuration;
     }
 
     public string JobType => JobTypeName;
@@ -100,6 +156,9 @@ public class AppOnlyDocumentAnalysisJobHandler : IJobHandler
 
                 _telemetry.RecordAnalysisJobSkippedDuplicate();
                 stopwatch.Stop();
+
+                // A redelivery of a request this handler already finished: its row says so.
+                await RecordRequestRowAsync(job, payload, OfficeJobStatus.Completed, null, ct);
                 return JobOutcome.Success(job.JobId, JobType, stopwatch.Elapsed);
             }
 
@@ -121,6 +180,8 @@ public class AppOnlyDocumentAnalysisJobHandler : IJobHandler
 
             try
             {
+                await RecordRequestRowAsync(job, payload, OfficeJobStatus.Running, null, ct);
+
                 // Call AppOnlyAnalysisService to perform analysis
                 var result = await _analysisService.AnalyzeDocumentAsync(documentId, playbookName, ct);
 
@@ -133,6 +194,7 @@ public class AppOnlyDocumentAnalysisJobHandler : IJobHandler
                     // Check if this is a permanent or transient failure
                     if (IsPermanentFailure(result.ErrorMessage))
                     {
+                        await RecordRequestRowAsync(job, payload, OfficeJobStatus.Failed, FailureCodePermanent, ct);
                         _telemetry.RecordAnalysisJobFailure("permanent_failure", result.AnalysisId);
                         return JobOutcome.Poisoned(
                             job.JobId, JobType,
@@ -140,13 +202,25 @@ public class AppOnlyDocumentAnalysisJobHandler : IJobHandler
                             job.Attempt, stopwatch.Elapsed);
                     }
 
-                    // Transient failure - allow retry
+                    // Transient failure - allow retry. The request's row stays Running while a retry is coming; only the
+                    // last delivery's failure is the request's outcome.
+                    if (job.IsFinalDelivery)
+                    {
+                        await RecordRequestRowAsync(job, payload, OfficeJobStatus.Failed, FailureCodeRetriesExhausted, ct);
+                    }
+
                     _telemetry.RecordAnalysisJobFailure("transient_failure", result.AnalysisId);
                     return JobOutcome.Failure(
                         job.JobId, JobType,
                         result.ErrorMessage ?? "Analysis failed",
                         job.Attempt, stopwatch.Elapsed);
                 }
+
+                // The profile is Completed (the service wrote its fields and the status before it returned success). Queue ONE
+                // re-index of the document so its chunks pick up the names the profile just wrote (task 043). Before the processed
+                // marker on purpose: a crash after the send and before the marker redelivers this job, which repeats the same key.
+                // Best effort: it never fails, retries or reverses the profile.
+                await QueueReindexAsync(job, documentId);
 
                 // Mark as processed
                 await _idempotencyService.MarkEventAsProcessedAsync(
@@ -155,6 +229,10 @@ public class AppOnlyDocumentAnalysisJobHandler : IJobHandler
                     ct);
 
                 _telemetry.RecordAnalysisJobSuccess(stopwatch.Elapsed, result.AnalysisId);
+
+                // After the profile fields and the document's status are written: a pane that reads the row Completed
+                // and then the document finds the finished profile.
+                await RecordRequestRowAsync(job, payload, OfficeJobStatus.Completed, null, ct);
 
                 _logger.LogInformation(
                     "App-only document analysis job {JobId} completed in {Duration}ms for document {DocumentId}, AnalysisId {AnalysisId}",
@@ -177,6 +255,11 @@ public class AppOnlyDocumentAnalysisJobHandler : IJobHandler
             var isRetryable = IsRetryableException(ex);
             _telemetry.RecordAnalysisJobFailure(isRetryable ? "transient_error" : "permanent_error");
 
+            if (!isRetryable || job.IsFinalDelivery)
+            {
+                await RecordRequestRowAsync(job, ParsePayload(job.Payload), OfficeJobStatus.Failed, ExceptionFailureMessage(ex), CancellationToken.None);
+            }
+
             if (isRetryable)
             {
                 return JobOutcome.Failure(job.JobId, JobType, ex.Message, job.Attempt, stopwatch.Elapsed);
@@ -186,6 +269,189 @@ public class AppOnlyDocumentAnalysisJobHandler : IJobHandler
             return JobOutcome.Poisoned(job.JobId, JobType, ex.Message, job.Attempt, stopwatch.Elapsed);
         }
     }
+
+    /// <summary>
+    /// Queues ONE app-only <c>RagIndexing</c> job for a document whose profile just completed, so the files index picks up the party
+    /// names the profile wrote after the upload's first index (consolidation-r1 task 043, #3657). Never throws and never changes the
+    /// profile's outcome: a failure to queue is logged (identifiers and the exception type only, ADR-015) and the profile result stands.
+    /// </summary>
+    /// <remarks>
+    /// <para>Goes through <see cref="IPostUploadIndexingEnqueuer.EnqueueAppOnlyIfApplicableAsync"/>, so it respects every switch and skip
+    /// rule that seam has (<c>Indexing:PostUploadEnqueueEnabled</c>, an empty or too large file, a type with no text); no new switch.
+    /// The key is <see cref="ReindexDiscriminator"/> on the document's item key. The queued job reads the party names from the row when
+    /// it runs, so it needs no names in the payload, and it recovers the chunks' parent from the row too.</para>
+    /// <para>Nothing is queued for a document with no file pointer, and nothing is queued without a tenant: both are logged and the
+    /// profile stands.</para>
+    /// </remarks>
+    private async Task QueueReindexAsync(JobContract job, Guid documentId)
+    {
+        if (_documents is null || _indexingEnqueuer is null)
+        {
+            _logger.LogDebug(
+                "Document {DocumentId}: no re-index after the profile (the indexing seam is not available to this handler)", documentId);
+            return;
+        }
+
+        var correlationId = string.IsNullOrWhiteSpace(job.CorrelationId) ? job.JobId.ToString("N") : job.CorrelationId;
+
+        try
+        {
+            using var budget = new CancellationTokenSource(ReindexBudget);
+
+            var tenantId = _configuration?["TENANT_ID"] ?? _configuration?["AzureAd:TenantId"];
+            if (string.IsNullOrWhiteSpace(tenantId))
+            {
+                _logger.LogWarning(
+                    "[ProfileReindex] No re-index after the profile: no tenant is configured (DocumentId={DocumentId} JobId={JobId} CorrelationId={CorrelationId})",
+                    documentId, job.JobId, correlationId);
+                return;
+            }
+
+            var document = await _documents.GetDocumentAsync(documentId.ToString(), budget.Token).ConfigureAwait(false);
+            if (document is null
+                || string.IsNullOrWhiteSpace(document.GraphDriveId)
+                || string.IsNullOrWhiteSpace(document.GraphItemId))
+            {
+                _logger.LogInformation(
+                    "[ProfileReindex] No re-index after the profile: the document row has no file pointer (DocumentId={DocumentId} JobId={JobId} CorrelationId={CorrelationId})",
+                    documentId, job.JobId, correlationId);
+                return;
+            }
+
+            var request = new PostUploadIndexingRequest(
+                TenantId: tenantId,
+                DriveId: document.GraphDriveId,
+                ItemId: document.GraphItemId,
+                FileName: document.FileName ?? document.Name,
+                FileSizeBytes: document.FileSize,
+                ContentType: document.MimeType,
+                DocumentId: documentId.ToString(),
+                ParentEntity: null,
+                Source: ReindexSource,
+                CorrelationId: correlationId,
+                VersionDiscriminator: ReindexDiscriminator(job.JobId == Guid.Empty ? Guid.NewGuid() : job.JobId));
+
+            var outcome = await _indexingEnqueuer.EnqueueAppOnlyIfApplicableAsync(request, budget.Token).ConfigureAwait(false);
+
+            if (outcome.JobSubmitted)
+            {
+                _logger.LogInformation(
+                    "[ProfileReindex] Queued re-index job {ReindexJobId} after the profile (DocumentId={DocumentId} JobId={JobId} CorrelationId={CorrelationId})",
+                    outcome.JobId, documentId, job.JobId, correlationId);
+            }
+            else if (outcome.FailureReason is { } failure)
+            {
+                // The queue refused the job (the enqueuer logged the exception type). The profile stands.
+                _logger.LogWarning(
+                    "[ProfileReindex] The re-index job after the profile could not be queued ({FailureReason}); the profile stands (DocumentId={DocumentId} JobId={JobId} CorrelationId={CorrelationId})",
+                    failure, documentId, job.JobId, correlationId);
+            }
+            else
+            {
+                // A skip of the seam's own (indexing off, empty or too large file, a type with no text): a job would not index it either.
+                _logger.LogInformation(
+                    "[ProfileReindex] No re-index queued after the profile ({SkipReason}) (DocumentId={DocumentId} JobId={JobId} CorrelationId={CorrelationId})",
+                    outcome.SkipReason ?? "unknown", documentId, job.JobId, correlationId);
+            }
+        }
+        catch (Exception ex)
+        {
+            // The profile is done: a failed read or send of the re-index is never the profile's failure and is not retried by it.
+            _logger.LogWarning(
+                "[ProfileReindex] The re-index after the profile could not be queued ({ExceptionType}); the profile stands (DocumentId={DocumentId} JobId={JobId} CorrelationId={CorrelationId})",
+                ex.GetType().Name, documentId, job.JobId, correlationId);
+        }
+    }
+
+    /// <summary>
+    /// Moves a Generate Profile request's job row (issue #3136) to <paramref name="status"/>, so the pane that polls
+    /// <c>GET /api/office/jobs/{jobId}</c> sees THIS job's own progress and result, not the document's status, which any
+    /// earlier job also writes. Only for a job whose payload names <see cref="OfficeProfileQueue.JobSource"/>: the other
+    /// producers of this job type (a save's profile, email intake) have no row. Best effort, like every status write on the
+    /// save's path: a failed write is logged, and the profile itself is never failed or retried because of it.
+    /// </summary>
+    private async Task RecordRequestRowAsync(
+        JobContract job,
+        AppOnlyDocumentAnalysisPayload? payload,
+        OfficeJobStatus status,
+        string? errorMessage,
+        CancellationToken ct)
+    {
+        if (!string.Equals(payload?.Source, OfficeProfileQueue.JobSource, StringComparison.Ordinal))
+        {
+            return;
+        }
+
+        try
+        {
+            var current = await _officeJobs.GetAsync(job.JobId, userId: null, ct);
+            if (current is null)
+            {
+                _logger.LogWarning(
+                    "Generate Profile job {JobId} has no job row to record {Status} on; the pane's wait will end on its own cap.",
+                    job.JobId, status);
+                return;
+            }
+
+            // A finished request stays finished (K3). A redelivery that runs after the row is Completed must not move it back
+            // to Running or on to Failed: the pane that already showed the profile would read a reversed outcome. Completed
+            // again is the same write.
+            if (current.Status == OfficeJobStatus.Completed && status != OfficeJobStatus.Completed)
+            {
+                _logger.LogInformation(
+                    "Generate Profile job {JobId} is already Completed; not recording {Status} over it.",
+                    job.JobId, status);
+                return;
+            }
+
+            var terminal = status is OfficeJobStatus.Completed or OfficeJobStatus.Failed;
+            await _officeJobs.RecordAsync(
+                current with
+                {
+                    Status = status,
+                    Progress = terminal ? 100 : 50,
+                    CurrentPhase = status switch
+                    {
+                        OfficeJobStatus.Completed => "Complete",
+                        OfficeJobStatus.Failed => "Failed",
+                        _ => "Profiling",
+                    },
+                    StartedAt = current.StartedAt ?? DateTimeOffset.UtcNow,
+                    CompletedAt = terminal ? DateTimeOffset.UtcNow : null,
+                    Error = status == OfficeJobStatus.Failed
+                        ? new JobError
+                        {
+                            Code = "OFFICE_PROFILE_FAILED",
+                            Message = "The profile could not be generated.",
+                            Retryable = true,
+                        }
+                        : null,
+                },
+                errorMessage,
+                ct);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex,
+                "Could not record {Status} on Generate Profile job {JobId}'s row; the pane's wait will end on its own cap.",
+                status, job.JobId);
+        }
+    }
+
+    /// <summary>What <c>sprk_errormessage</c> holds for a profile the analysis refused for good. The raw text is logged, not stored (see <see cref="ExceptionFailureMessage"/>).</summary>
+    internal const string FailureCodePermanent = "PROFILE_ANALYSIS_REFUSED: the analysis could not run for this document.";
+
+    /// <summary>What <c>sprk_errormessage</c> holds for a profile whose every delivery failed with a transient error.</summary>
+    internal const string FailureCodeRetriesExhausted = "PROFILE_ANALYSIS_FAILED: every attempt failed; the last error is in the service log.";
+
+    /// <summary>
+    /// What <c>sprk_errormessage</c> holds for a profile that threw: an error code and the exception's type, never its
+    /// message. <c>sprk_errormessage</c> is metadata and holds 2,000 characters; an exception's message can carry a response
+    /// body or be any length, and a value over the limit makes Dataverse refuse the whole update, which left the row Running
+    /// (#3136 review). The full text goes to the log.
+    /// </summary>
+    internal static string ExceptionFailureMessage(Exception ex) =>
+        $"PROFILE_EXCEPTION: {ex.GetType().Name}; the message is in the service log.";
 
     private AppOnlyDocumentAnalysisPayload? ParsePayload(JsonDocument? payload)
     {

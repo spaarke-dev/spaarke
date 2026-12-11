@@ -154,6 +154,72 @@ public sealed class ProvisioningRunProductionSerializerTests
         readBack.Parameters.Secrets["ClientSecret"].SecretName.Should().Be("s");
     }
 
+    [Theory]
+    [InlineData("cosmos")]   // what the run repository persists with (the production CosmosClient's serializer)
+    [InlineData("stj")]      // System.Text.Json, as GET /api/runs/{id} returns the run
+    public void H11bsOtherDirectoryReviewState_AndTheGateAdvanceMark_RoundTrip_AndStayNullWhenAbsent(string serializer)
+    {
+        Func<ProvisioningRun, ProvisioningRun> roundTrip = serializer == "cosmos"
+            ? ProductionCosmosSerializer.RoundTrip
+            : r => JsonSerializer.Deserialize<ProvisioningRun>(JsonSerializer.Serialize(r))!;
+        const string gateId = "h11b-other-tenant-guests-review";
+        var advancedAt = DateTimeOffset.Parse("2026-12-08T10:11:12.1234567+00:00");
+
+        // Set: every value reads back as written.
+        var run = FullyPopulatedRun();
+        run.GateStates[gateId] = new GateEntry { Status = GateState.Pending, VerifierHandler = "H11b", AdvanceRequestedAt = advancedAt };
+        run.InterStepState.ExternalFlagOtherTenantsUnderReview = ["aaaaaaaa-0000-4000-8000-000000000001", "aaaaaaaa-0000-4000-8000-000000000002"];
+        run.InterStepState.ExternalFlagApprovedOtherTenantIds = ["bbbbbbbb-0000-4000-8000-000000000003"];
+
+        var readBack = roundTrip(run);
+
+        readBack.GateStates[gateId].AdvanceRequestedAt.Should().Be(advancedAt);
+        readBack.InterStepState.ExternalFlagOtherTenantsUnderReview.Should()
+            .Equal("aaaaaaaa-0000-4000-8000-000000000001", "aaaaaaaa-0000-4000-8000-000000000002");
+        readBack.InterStepState.ExternalFlagApprovedOtherTenantIds.Should().Equal("bbbbbbbb-0000-4000-8000-000000000003");
+
+        // Null / absent: stays null (never an empty list that reads as "reviewed nothing", never a default date).
+        var empty = FullyPopulatedRun();
+        empty.GateStates[gateId] = new GateEntry { Status = GateState.Pending, VerifierHandler = "H11b" };
+
+        var emptyBack = roundTrip(empty);
+
+        emptyBack.GateStates[gateId].AdvanceRequestedAt.Should().BeNull("H11b's Pending write resets the advance mark");
+        emptyBack.InterStepState.ExternalFlagOtherTenantsUnderReview.Should().BeNullOrEmpty();
+        emptyBack.InterStepState.ExternalFlagApprovedOtherTenantIds.Should().BeNullOrEmpty();
+    }
+
+    [Theory]
+    [InlineData("cosmos")]
+    [InlineData("stj")]
+    public void H9sSourceShaAndRequiredAncestorsMap_RoundTrip_AndStayNullWhenAbsent(string serializer)
+    {
+        // P3 (uac-r2 ruling 5): H11c reads both after H9 wrote them — what Cosmos loses, H11c sees as "missing" and gates on.
+        Func<ProvisioningRun, ProvisioningRun> roundTrip = serializer == "cosmos"
+            ? ProductionCosmosSerializer.RoundTrip
+            : r => JsonSerializer.Deserialize<ProvisioningRun>(JsonSerializer.Serialize(r))!;
+        var run = FullyPopulatedRun();
+        run.InterStepState.BffSourceSha = "55069363ab50d209af67154011636a7a92fd160b";
+        run.InterStepState.BffRequiredAncestors = new Dictionary<string, BffRequiredAncestor>(StringComparer.Ordinal)
+        {
+            ["placement-job-3786"] = new("e92d5898167646344595fe9b430612a83c5fd1d5", IsAncestor: true),
+            ["Other-Name"] = new("0123456789012345678901234567890123456789", IsAncestor: false),
+        };
+
+        var readBack = roundTrip(run);
+
+        readBack.InterStepState.BffSourceSha.Should().Be("55069363ab50d209af67154011636a7a92fd160b");
+        var map = readBack.InterStepState.BffRequiredAncestors
+            ?? throw new InvalidOperationException("BffRequiredAncestors did not survive the round trip.");
+        map.Should().HaveCount(2);
+        map["placement-job-3786"].Should().Be(new BffRequiredAncestor("e92d5898167646344595fe9b430612a83c5fd1d5", true));
+        map["Other-Name"].IsAncestor.Should().BeFalse("names are kept as written");
+
+        var emptyBack = roundTrip(FullyPopulatedRun());
+        emptyBack.InterStepState.BffSourceSha.Should().BeNull();
+        emptyBack.InterStepState.BffRequiredAncestors.Should().BeNull();
+    }
+
     private static ProvisioningRun FullyPopulatedRun()
     {
         var run = new ProvisioningRun
