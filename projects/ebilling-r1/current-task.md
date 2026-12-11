@@ -1,6 +1,6 @@
 # Current Task State
 
-> **Last Updated:** 2026-12-10 ~12:30Z (task 208 in review fixes; #4045 waits on ontology-r1)
+> **Last Updated:** 2026-12-11 (task 206 in progress)
 > History: `notes/handoff-history/current-task-2026-12-08a.md` (state before task 202), `notes/handoff-history/current-task-2026-12-07a.md` (done items through 2026-12-07), `notes/handoff-history/current-task-2026-12-02a.md` (state through 2026-12-01), plus `-2026-11-28a`, `-26a`, `-24a`, `-20a`, `-16a`, `-15a` and `-13a`.
 
 ## Owner mode
@@ -10,6 +10,10 @@
 
 
 ## Now — read first
+
+- **ACTIVE: task 206** (EB-D-280), STANDARD, test-modifying (Step 9.5 code-review + adr-check required). Worktree `C:\wt206`, branch feat/ebilling-financials-accruals from master a8eaba0ae6. (1) Implementer agent (sonnet, background) changes ONLY scripts/ebilling/Set-EbillingFinancialsSection.ps1 + tests/scripts/Set-EbillingFinancialsSection.Tests.ps1: new layout (total, pending, pending count, accrued, Total Incurred, then budget fields, timeline), new owned section tab_billing_section_accruals (editable sprk_accruedspend + sprk_accruedreportingdate) after the financials section, column pre-check (exit 2 listing missing), -Verify covers both; commits locally, no push, dry run read-only on dev. (2) Me: SpaarkeMaster source sync of sprk_AccruedSpend (+ sprk_accruedspend_Base), sprk_AccruedReportingDate, sprk_TotalIncurredSpend (formula, FormulaDefinitionFileName /Formulas/sprk_{matter,project}-FormulaDefinitions.yaml) on sprk_Matter + sprk_Project from the dev export unpacked at scratchpad/sm206/src (IntroducedVersion 1.3.7.0); then pac pack --packagetype Both check. POML said SpaarkeMaster not edited here, but the TASK-INDEX note (2026-12-10) put the formula column into source in 206: say so in the PR. NEXT after both: review (code-review + adr-check), push, PR, ask owner for the dev -Apply OK (uac-r2 BEFORE/AFTER notices).
+- Task 205 open owner question: run Recalculate for the 100 dev matters/projects with an empty pending count (no nightly roll-up exists).
+- Branch work/ebilling-r1 merged with master 2026-12-11 (00a3854656 + stale DEF-018 test removed); only PR #3805 test files differ from master.
 
 - **task 205** ✅ closed 2026-12-11: live on dev (candidate 76), verified on PAT-792345 (count 1 = 1 In Review). There is NO nightly roll-up (SignalReevaluationJob recalculates only a subject whose Signal it raises): the other 64 matters and 36 projects keep an empty count until an invoice change or POST .../recalculate. OPEN OWNER QUESTION: run Recalculate for all 101 dev rows now (live write, owner OK + uac-r2 notices)?
 - **Columns on dev (owner's go 2026-12-10, uac-r2 BEFORE/AFTER sent, types confirmed to uac-r2):** `sprk_pendinginvoicecount` Integer on sprk_matter + sprk_project (script; in SpaarkeMaster source via PR #4045). `sprk_totalincurredspend` Decimal formula (SourceType 3) on both, created in the maker portal inside SpaarkeMaster on dev = `Decimal('Total Spend to Date') + Decimal('Pending Spend') + Decimal('Accrued Spend')`; MAT-000113 reads 48450.83. Task 206 must bring the formula column into SpaarkeMaster source (export from dev; includes `Formulas/*-FormulaDefinitions.yaml`). The BFF never writes it.
