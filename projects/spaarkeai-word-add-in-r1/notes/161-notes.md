@@ -1,0 +1,129 @@
+# Task 161: pick path, a secure owner is never placed in a container that is not secure (ISS-048, #3988)
+
+Worktree `C:\wt161`, branch `task/wai-161-pick-path-secure-container`, from origin/master 3055440839 (the #3987 merge).
+First built as a refusal (e6c75f41c6); reworked to **option P, place it securely** (uac-r2's ruling, 2026-12-11).
+
+## 1. As built (option P)
+
+`OfficeService.SaveCoreAsync`, the save's container block, final `else` branch (the regular path: the container comes from
+`ResolveContainerAsync(request, …)`, i.e. the pick or the caller's business unit):
+
+```csharp
+if (createdDocumentOwner is { IsSecureOwner: true } && !containerIsSecure)
+    → ResolveSecureOwnerContainerAsync(request, createdDocumentOwner, emailCommunicationId)
+```
+
+- `createdDocumentOwner` is the owner the created document gets on this branch (`filedOwner ?? documentOwner`). It is asked over the
+  document's record AND its communication C (`OfficeDocumentPersistence.DocumentOwnershipOf(target, relatedCommunicationId, …)`).
+  `RecordOwnerResolution.IsSecureOwner` exists on that answer (escalation trigger 1 does not fire).
+- `ResolveSecureOwnerContainerAsync` (new private helper) resolves the container ONLY from C, server-side:
+  `_containerResolver.ResolveForRecordAsync("sprk_communication", C)` (`relatedCommunicationId`, the id the owner was asked with).
+  Never the pick, the request or the client. A `ResolvedSecure` answer is used; the save proceeds (202).
+- **The document stays filed to the pick (D3) and is stored in C's secure container.** Its filing lookup, owner (the Secure Record
+  owner team), Access Permission and communication link are written as before; only the storage location moves. Matter readers
+  without secure access gain no new reach: the row is owned by the Secure team (they could not read it before 161 either), and the
+  file sits in C's secure container, whose members are the secure record's, not the matter's. Before 161 the file sat in the
+  matter's (or the caller's business unit's) shared container, readable by that container's members.
+- The job payload carries the same container, so an email save's attachment children (worker) go to the same secure container.
+- Refusals (all before the job row, upload, document row, document update, communication write and finalization message):
+
+| Case | Answer (uac-r2 accepted these codes) |
+|---|---|
+| No C (`relatedCommunicationId` null/empty) | OFFICE_014, not retryable, names no record (helper) |
+| C resolves to no container, or a non-secure one (`ResolvedFallback`, `Unresolved`, a returned `FailClosed`) | OFFICE_014, not retryable (helper) |
+| C's secure root has no container | the resolver's `secure_record_container_missing`, not retryable (detail names the table only, no id) |
+| A read of C or its root faults / times out | the resolver's `container_ancestor_unresolved` (503 from the resolver, retryable); any other exception: `OFFICE_INTERNAL` (500, retryable) |
+
+  The coordinator's text expected `OFFICE_INTERNAL` for a fault on C's resolution; the actual existing answer for an unreadable
+  root is the resolver's own transient refusal `container_ancestor_unresolved` (retryable), which the save's existing
+  `SdapProblemException` catch returns. Both are retryable refusals, never a pass. Pinned by test.
+
+- Not shared with C2: the POML forbids changing `ResolveFiledContainerAsync`, and the two placements differ (C2 refuses; P moves the
+  storage). No new service, interface, DI registration, package or error code.
+
+Escalation trigger 2 does not fire: a pick that is itself secure (or a child of a secure root) resolves `ResolvedSecure`, so a secure
+owner there takes the pick's container as before (test `ASecureOwner_WithTheSecurePicksOwnContainer_IsSavedInThatContainer`).
+
+### Can a secure owner have no C? (the no-C refusal)
+
+On the regular path the owner question names the pick, C and the caller. `IsSecureOwner` is set only for the NAMED Secure Record
+owner team (never a business unit's default team). With no C, it can be secure only through the pick: the pick is secure or a child
+of a secure root. `RecordContainerResolver` then answers `ResolvedSecure` (its own or the root's container) or refuses, so the P
+branch is not reached. A no-record save has no pick and no C, so its owner is the caller's business unit's default team, never the
+named Secure team. So with consistent data a secure owner with no C does not reach the P branch. The refusal is the fail-closed
+guard for a divergence between the ownership resolver's ancestry walk and the container resolver's (a link one follows and the other
+does not, or a record that became secure between the two reads). **For Word saves and no-record saves, P therefore means: no change
+in practice (no C to store with); if the owner is ever secure while the container is not, the save is refused (OFFICE_014).**
+
+## 2. Sites in `OfficeService.cs`
+
+| Site | Creates a document with a resolved owner? | 161 |
+|---|---|---|
+| Save, container block, `else` (D3 email on the pick, standalone attachment on the pick, Word document save, no-record save, submission .eml) | Yes | **Covered (P)** |
+| Save, container block, Filed branch (`ResolveFiledContainerAsync`) | Yes | Already covered by 155f C2; unchanged |
+| Save, container block, version save (`versionTarget`) | No: a new SPE version of an existing document; no document created, owner not resolved, no new placement | **Out of scope** |
+| Save, container block, attachments add (`attachmentAdd`, tasks 138/141/155h): `derivedContainerId = attachmentAdd.DriveId` | Children, placed in the existing .eml's own drive, with the .eml's own owner team when it has a filing | **Out of scope**: no new placement decision (the .eml's own drive and owner); see finding F-A |
+| Key-matched add and named add, `ResolveContainerAsync` compares | Compare only (a mismatch drops or refuses the add) | Out of scope |
+| Editable copy of a canonical (`copyOwner`, UAC 194b V-fix 3) | Yes, owner re-asked AFTER the upload | Out of scope; see finding F-B |
+
+## 3. Findings outside 161 (reported to the coordinator; not filed here)
+
+- **F-A, attachments add (tasks 138/141, key-matched and named).** The children's owner is the .eml's team when the .eml row has a
+  filing (`copiedEmlFiling`); otherwise `documentOwner`, asked over the pick and the .eml's communication. The container is the .eml's
+  drive, which the add requires to equal `ResolveContainerAsync(request)` (the pick's). So an .eml saved before 161 (or whose
+  communication's ancestry became secure after it was saved) can still receive attachment children with a secure owner in a
+  container that is not secure. New .eml saves are now placed in C's secure container, whose drive then differs from the pick's,
+  so a later add to such an .eml is dropped (key-matched: the duplicate answer) or refused (named add) by the existing compare, not
+  mis-placed. The window is existing .eml rows only.
+- **F-B, editable copy of a secure canonical.** The copy does NOT land in the canonical's drive. The upload goes to
+  `derivedContainerId` (`OfficeService.cs:1490`, upload at `:1534`), decided before the upload from `createdDocumentOwner`, which is
+  asked without the canonical (the canonical is only known from the uploaded item, `:1622`). The owner is then re-asked with the
+  canonical as a Secure-only parent (`:1625`) and the row is created with that team (`:1664`, create `:1670`). So a copy of a secure
+  canonical saved to an ordinary pick, with no secure C, is uploaded to the pick's container and created owned by the Secure team:
+  its drive differs from the canonical's secure container. P does not reach it (the pre-upload owner is not secure). uac-r2's
+  `OfficeCopyOfCanonicalOwnershipTests.ACopyOfASecureCanonical_IsCreatedOwnedByTheSecureTeam_AndLinked` pins that it saves today
+  (it asserts the owner, not the container). The bytes are the caller's own copy of content they already hold, but the secure-owned
+  row's file sits in a shared container. Any fix is post-upload (move or delete-and-refuse): uac-r2's decision.
+- **Ordering, unchanged by 161.** The email capture (a new communication's create, race-proof on the Message-ID) and task 121's
+  filing of an unfiled existing communication run before the owner question (194b R4-2, by design). A refusal here writes no job
+  row, upload, document or finalization message, but a NEW capture's communication exists, as mailbox intake would create it.
+- **Test helper fix.** `EmailFilingSaveHost.KnownTablesRegistry` (task 155f, our file) did not answer
+  `GetSecurableContainerOwnersAsync`, so any secure-root walk under `KnownNonSecurableTables` threw a NullReferenceException (500).
+  It now answers as the world's own registry does.
+
+## 4. Tests
+
+`tests/integration/data-mutation/OfficeVersionSave/OfficeSavePickPathSecureOwnerContainerTests.cs` (14), on the shared host
+(`SharedHostTest<OfficeVersionSaveEmailFilingHost>` + `EmailFilingSaveHost`; no `WithWebHostBuilder`, no ratchet or budget entry):
+
+- P (202): an email on the pick, and a standalone attachment on the pick, with C Suggested to a secure project X and a secure owner:
+  stored in X's container (not the pick's default), owned by the Secure team, filed to the pick, linked to C, the job payload carries
+  X's container, C not written.
+- Must fire, with the zero-write assert (no job row, upload, document create or update, finalization message or communication write):
+  (a) C Suggested to an ordinary matter (no container) → OFFICE_014; a new capture (C under nothing) → OFFICE_014; (c) the read of C's
+  secure root faults → `container_ancestor_unresolved`, retryable; C's secure root has no container → `secure_record_container_missing`;
+  no C: a Word save and a no-record save with a secure owner → OFFICE_014.
+  (b) "C resolves to a non-secure container" (`ResolvedFallback`) is not expressible: this world stamps no business-unit container on a
+  communication. It takes the same `!ResolvedSecure` branch as (a).
+- Fail closed on the pick's own container (unchanged): the pick's read faults (`OFFICE_INTERNAL`, retryable); the pick is secure with
+  no container (`secure_record_container_missing`).
+- Must not fire: a secure owner with the secure pick's own container; a non-secure owner on the pick even with C under a secure record
+  (stays in the pick's container); non-secure Word and no-record saves.
+
+uac-r2's two 194b R4-2 tests in `OfficeEmailDocumentCommunicationLinkTests` (permitted edit, comment
+`// uac-r2 2026-12-11, ISS-048 P: stored in C's secure container`): their owner and worker checks are kept, plus an assert that the
+created document's container is C's secure container and not the matter's. Their host's registry knows no `sprk_communication`, so C's
+secure container is stated through the world's secure-record stand-in (`World.SecureRecords[("sprk_communication", C)]`); the real
+walk from C to its secure root is covered in the new class.
+
+The Filed path, version saves and attachments adds are pinned by their existing suites (§6).
+
+## 5. Fail-before evidence
+
+With the P branch disabled (`if (false && …)`), over the new class and `OfficeEmailDocumentCommunicationLinkTests`: 10 failed / 46
+passed. The 10 are the 8 P and must-fire tests of the new class (each saved into the pick's container) and the two 194b tests. Restored
+(file `LastWriteTime` touched): 56 / 56 passed.
+
+## 6. Gates
+
+Recorded in the task report (run on the committed tree).
