@@ -1423,6 +1423,27 @@ public sealed class OfficeVersionSaveWorld
     /// <summary>Stand-in for SPE's quickXorHash: equal bytes → equal hash.</summary>
     public static string Hash(byte[] bytes) => Convert.ToBase64String(System.Security.Cryptography.SHA256.HashData(bytes));
 
+    /// <summary>
+    /// Task 162 (#4105): when set, the items' live hash (and a seeded row's) is SPE's REAL <c>quickXorHash</c>
+    /// (<see cref="Sprk.Bff.Api.Services.Documents.SpeQuickXorHash"/>), the value the save computes before its upload, so the
+    /// lookups before and after the upload find the same canonical. Off by default: every other test keeps <see cref="Hash"/>.
+    /// </summary>
+    public bool UsesSpeQuickXorHash { get; set; }
+
+    /// <summary>The content hash this world stores and serves: <see cref="Hash"/>, or the real one under <see cref="UsesSpeQuickXorHash"/>.</summary>
+    public string ContentHash(byte[] bytes) =>
+        UsesSpeQuickXorHash ? Sprk.Bff.Api.Services.Documents.SpeQuickXorHash.Compute(bytes) : Hash(bytes);
+
+    /// <summary>
+    /// Task 162: when set, <c>RecordContainerResolver.ResolveOwningRecordAsync</c>'s claimant probes are answered from
+    /// <see cref="SecureRecords"/> (each a secure record claiming its container; no non-secure claimant). Off by default: those
+    /// probes answer empty, as before.
+    /// </summary>
+    public bool AnswersSecureContainerClaimants { get; set; }
+
+    /// <summary>Task 162: every canonical lookup by content hash (the content dedup's query), in order, by the hash asked.</summary>
+    public List<string> CanonicalHashQueries { get; } = new();
+
     /// <summary>Seeds an existing Spaarke document: an SPE item with ONE version, and its row.</summary>
     public (Guid DocumentId, string ItemId) SeedDocument(
         string driveId,
@@ -1452,7 +1473,7 @@ public sealed class OfficeVersionSaveWorld
             FileName = fileName,
             FileSize = bytes.Length,
             FilePath = item.WebUrl,
-            CanonicalHash = linkedHash ?? Hash(bytes),
+            CanonicalHash = linkedHash ?? ContentHash(bytes),
             CanonicalDocumentId = linkedToCanonical,
             DocumentName = documentName,
             MatterId = matterId,
@@ -2192,6 +2213,24 @@ public sealed class OfficeVersionSaveWorld
                 result.Entities.Add(new Microsoft.Xrm.Sdk.Entity("team", secureTeam));
             return result;
         }
+        if (AnswersSecureContainerClaimants
+            && query.Criteria.Conditions.Any(c =>
+                c.AttributeName == "sprk_containerid" && c.Operator == Microsoft.Xrm.Sdk.Query.ConditionOperator.Like))
+        {
+            // Task 162: the resolver's claimant probes. Pass 1 (sprk_issecure = true) finds the secure records of this table with
+            // their containers (the resolver compares the container itself); pass 2 (co-mingling) finds no non-secure claimant.
+            if (query.Criteria.Conditions.Any(c =>
+                    c.AttributeName == "sprk_issecure" && c.Operator == Microsoft.Xrm.Sdk.Query.ConditionOperator.Equal))
+            {
+                foreach (var ((entity, id), container) in SecureRecords)
+                {
+                    if (string.Equals(entity, query.EntityName, StringComparison.OrdinalIgnoreCase) && !string.IsNullOrWhiteSpace(container))
+                        result.Entities.Add(new Microsoft.Xrm.Sdk.Entity(entity, id) { ["sprk_containerid"] = container });
+                }
+            }
+
+            return result;
+        }
         if (!string.Equals(query.EntityName, DocumentEntityName, StringComparison.Ordinal))
         {
             // Task 155b-1: the access walk's parent read answers (Standard unless seeded); any other query answers empty, as before.
@@ -2256,6 +2295,7 @@ public sealed class OfficeVersionSaveWorld
 
         lock (_gate)
         {
+            CanonicalHashQueries.Add(hash);
             var canonical = Documents.Values.FirstOrDefault(r =>
                 string.Equals(r.CanonicalHash, hash, StringComparison.Ordinal) && r.CanonicalDocumentId is null);
             if (canonical is not null)
@@ -2410,7 +2450,7 @@ public sealed class OfficeVersionSaveWorld
     {
         lock (_gate)
         {
-            return SpeItems.TryGetValue(itemId, out var item) ? Hash(item.Versions[^1]) : null;
+            return SpeItems.TryGetValue(itemId, out var item) ? ContentHash(item.Versions[^1]) : null;
         }
     }
 
