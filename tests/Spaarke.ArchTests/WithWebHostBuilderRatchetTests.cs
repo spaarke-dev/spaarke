@@ -179,13 +179,7 @@ public sealed class WithWebHostBuilderRatchetTests
         // Citation: ADR-038 Amendment A1; spec FR-12.
         ["tests/integration/contract/Api/Memory/PinnedMemoryEndpointsContractTests.cs"] = (1, "033"),
 
-        // Reason: BuildHost(..) builds a derived host with a per-test impersonated communication query (P3).
-        // Citation: ADR-038 Amendment A1; spec FR-12.
-        ["tests/integration/contract/Api/Office/OfficeEntitySearchAuthorizationContractTests.cs"] = (1, "024"),
 
-        // Reason: a test and WithDataverseClient(..) swap DataverseWebApiClient with a derived host (P2/P3).
-        // Citation: ADR-038 Amendment A1; spec FR-12.
-        ["tests/integration/contract/Api/Office/OfficeMatterTypeLookupContractTests.cs"] = (2, "024"),
 
         // Reason: WithMakersContact(..) swaps IIdentityNormalizationService with a derived host per test (P3).
         // Citation: ADR-038 Amendment A1; spec FR-12.
