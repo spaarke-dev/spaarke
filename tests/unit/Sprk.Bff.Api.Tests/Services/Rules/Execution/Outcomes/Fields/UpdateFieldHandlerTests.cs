@@ -431,6 +431,10 @@ public sealed class UpdateFieldHandlerTests
     [InlineData("filed under a matter flagged secure but not isolated")]
     [InlineData("the Secure Record owner team is ambiguous")]
     [InlineData("gone before the check")]
+    [InlineData("filed under a Restricted matter, its own value still Standard")]
+    [InlineData("filed under a matter that does not come back")]
+    [InlineData("in a Secure Record business unit without its owner team")]
+    [InlineData("in an environment with two Secure Record business units")]
     public async Task AHeldWrite_OnASecureOrRestrictedTarget_RaisesNoHeldChange_AndNoValueIsWrittenAnywhere(string target)
     {
         var row = Row(EngineEventColumns.FinalDueDate, Stored, FieldValueSource.Human);
@@ -448,6 +452,17 @@ public sealed class UpdateFieldHandlerTests
                 break;
             case "the Secure Record owner team is ambiguous": world.SecureTeams = 2; break;
             case "gone before the check": world.TargetGoneAfterTheWrite = true; break;
+            case "filed under a Restricted matter, its own value still Standard":
+                // uac-r2 edge 1: the parent changed and the cascade has not reached the event yet.
+                row[InheritedAccessPermission.Column] = new OptionSetValue(InheritedAccessPermission.Standard);
+                row["sprk_regardingmatter"] = new EntityReference("sprk_matter", OrdinaryMatter);
+                world.Roots[OrdinaryMatter][InheritedAccessPermission.Column] = new OptionSetValue(InheritedAccessPermission.Restricted);
+                break;
+            case "filed under a matter that does not come back":
+                row["sprk_regardingmatter"] = new EntityReference("sprk_matter", Guid.Parse("40400000-0000-4000-8000-0000000f0d99"));
+                break;
+            case "in a Secure Record business unit without its owner team": world.SecureTeams = 0; break; // uac-r2 edge 2
+            case "in an environment with two Secure Record business units": world.SecureUnits = 2; break;
         }
 
         var log = new Captured();
@@ -669,7 +684,8 @@ public sealed class UpdateFieldHandlerTests
                     {
                         // The Secure Record business unit and its owner team (SecureChildShareSynchronizer's resolution).
                         case "businessunit":
-                            return Task.FromResult(SecureSetup ? new EntityCollection([new Entity("businessunit", SecureUnit)]) : new EntityCollection());
+                            return Task.FromResult(new EntityCollection(Enumerable.Range(0, SecureSetup ? SecureUnits : 0)
+                                .Select(i => new Entity("businessunit", i == 0 ? SecureUnit : Guid.Parse("40400000-0000-4000-8000-0000000f0b99"))).ToList()));
                         case "team":
                             return Task.FromResult(new EntityCollection(Enumerable.Range(0, SecureTeams)
                                 .Select(i => new Entity("team", i == 0 ? SecureTeam : Guid.Parse("40400000-0000-4000-8000-0000000f0c99"))).ToList()));
@@ -706,7 +722,10 @@ public sealed class UpdateFieldHandlerTests
         /// <summary>The environment has a Secure Record business unit (with <see cref="SecureTeams"/> owner teams of the configured name).</summary>
         public bool SecureSetup { get; init; } = true;
 
-        /// <summary>How many owner teams carry the Secure Record name (two: ambiguous).</summary>
+        /// <summary>How many business units carry the Secure Record name (two: ambiguous).</summary>
+        public int SecureUnits { get; set; } = 1;
+
+        /// <summary>How many owner teams carry the Secure Record name (none: missing; two: ambiguous).</summary>
         public int SecureTeams { get; set; } = 1;
 
         /// <summary>The matters (secure roots) by id.</summary>

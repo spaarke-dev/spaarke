@@ -250,6 +250,12 @@ internal sealed class UpdateFieldHandler : IOutcomeHandler
     /// (<see cref="InheritedAccessPermission.RanksAsRestricted"/>), a secure root above it (<see cref="SecureChildShareSynchronizer.SecureRootsAboveAsync"/>),
     /// or the row itself owned by the Secure Record owner team (<see cref="SecureChildShareSynchronizer.IsSecureOwnerTeamAsync"/>). An answer
     /// that cannot be told is a reason too (fail closed). A Dataverse fault propagates: nothing was written, and the run is retried.
+    /// <para>uac-r2 edges, closed for this path only (the synchronizer is unchanged for its other callers): (1) a Restricted PARENT whose
+    /// cascade has not reached the event yet: every lineage parent the row names, on a table that carries the column, is read as the app and
+    /// refuses when it ranks as Restricted; a parent that does not come back is undetermined. (2) A Secure Record business unit whose owner
+    /// team is missing or ambiguous refuses (<see cref="SecureChildShareSynchronizer.SecureOwnerTeamAsync(CancellationToken)"/>, the
+    /// mapping copy gate's resolution, which tells "not set up" from "set up but not found"); only an environment with no Secure Record
+    /// business unit at all has no secure record.</para>
     /// </summary>
     private async Task<string?> HeldSecureReasonAsync(Guid targetId, CancellationToken ct)
     {
@@ -262,15 +268,41 @@ internal sealed class UpdateFieldHandler : IOutcomeHandler
         if (InheritedAccessPermission.RanksAsRestricted(row.GetAttributeValue<OptionSetValue>(InheritedAccessPermission.Column)?.Value))
             return "restricted";
 
+        // Edge 1: a Restricted parent whose cascade has not reached the event yet.
+        foreach (var (column, parentTable) in lineage.Lookups)
+        {
+            if (row.GetAttributeValue<EntityReference>(column) is not { } parent || parent.Id == Guid.Empty
+                || !InheritedAccessPermission.SourceCarriesColumn(parentTable))
+                continue;
+
+            var parentQuery = new QueryExpression(parentTable)
+            {
+                ColumnSet = new ColumnSet(InheritedAccessPermission.Column),
+                TopCount = 1,
+                NoLock = false,
+            };
+            parentQuery.Criteria.AddCondition(parentTable + "id", ConditionOperator.Equal, parent.Id);
+            var parentRow = (await _dataverse.RetrieveMultipleAsync(parentQuery, ct).ConfigureAwait(false)).Entities.FirstOrDefault();
+            if (parentRow is null)
+                return "undetermined";
+            if (InheritedAccessPermission.RanksAsRestricted(parentRow.GetAttributeValue<OptionSetValue>(InheritedAccessPermission.Column)?.Value))
+                return "restricted";
+        }
+
+        // Edge 2: a Secure Record business unit whose owner team is missing or ambiguous cannot tell a secure record: fail closed.
+        var secureTeam = await _shares.SecureOwnerTeamAsync(ct).ConfigureAwait(false);
+        if (secureTeam.Refusal is not null)
+            return "undecided";
+        if (secureTeam.TeamId is null)
+            return null; // no Secure Record business unit in this environment: no record is secure
+
         var above = await _shares.SecureRootsAboveAsync([row], ct).ConfigureAwait(false);
         switch (above.Status)
         {
-            case SecureChildShareSyncStatus.NotApplicable:
-                return null; // no Secure Record owner team in this environment: no record is secure
             case SecureChildShareSyncStatus.Completed:
                 break;
             default:
-                return "undecided"; // the Secure Record owner team cannot be told
+                return "undecided"; // the Secure Record owner team cannot be told (or changed since the read above)
         }
 
         if (above.Undetermined.Count > 0)
