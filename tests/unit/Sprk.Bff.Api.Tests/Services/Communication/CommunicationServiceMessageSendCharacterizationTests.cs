@@ -27,8 +27,9 @@ namespace Sprk.Bff.Api.Tests.Services.Communication;
 /// <summary>
 /// Characterization (messaging-communication-app-r4 task 001): pins what <c>CommunicationService.SendMessageAsync</c> does TODAY
 /// for a Message send, so task 004 (attachments on a Message) and task 022 (the Spaarke-native channel replacing ACS Chat) can
-/// prove they changed nothing else: which thread the message is filed into, the order of the steps, the non-fatal record-create
-/// failure and the empty-body refusal. The #3881 test (named attachments were dropped without a word) was flipped by task 004.
+/// prove they changed nothing else: which thread the message is filed into, the order of the steps, the record-create failure and
+/// the empty-body refusal. The #3881 test (named attachments were dropped without a word) was flipped by task 004. Task 022 removed
+/// the ACS-named tests, made a record-create failure fail the send and added the unfiled-send Direct thread test (owner, 2026-12-10).
 /// </summary>
 /// <remarks>
 /// <para>Driven through the public entry point <see cref="CommunicationService.SendAsync"/> with the REAL
@@ -37,11 +38,10 @@ namespace Sprk.Bff.Api.Tests.Services.Communication;
 /// (<see cref="IGenericEntityService"/>), the POA share seam, the Direct thread access service, the internal-user email read, the
 /// enrichment service, and the channel sender (a recording double, so no ACS or Graph call). The harness follows
 /// <c>DirectMessageRecipientStampTests</c> and <c>CommunicationServiceMessageSendTests</c> (not edited).</para>
-/// <para>ACS isolation: a Message send today reaches the transport through <see cref="CommunicationType.Message"/>'s sender, whose
-/// result carries an ACS thread id. Every assertion that depends on that id, the ACS identity or the echo mark lives in a test
-/// whose name contains <c>Acs</c>, so task 022 removes exactly those. The remaining tests use a sender that returns no thread id.</para>
-/// <para>Order of the steps (code order, which matches design.md section 4.2): prepare the record, transport send, record create,
-/// echo mark (ACS), thread join with its grant, enrichment, participant index, <c>OwnDirectAfterContentAsync</c>, then
+/// <para>ACS isolation: until task 022 the Message sender's result carried an ACS thread id. Every assertion that depended on that
+/// id, the ACS identity or the echo mark lived in a test whose name contained <c>Acs</c>, and task 022 removed exactly those.</para>
+/// <para>Order of the steps (code order, which matches design.md section 4.2): prepare the record, the (native, no-op) sender, record
+/// create, thread join with its grant, enrichment, participant index, <c>OwnDirectAfterContentAsync</c>, then
 /// communication-arrived. The participant index is a no-op without an indexer, so its position is not characterizable here.</para>
 /// </remarks>
 public class CommunicationServiceMessageSendCharacterizationTests
@@ -49,7 +49,7 @@ public class CommunicationServiceMessageSendCharacterizationTests
     private const string SenderOid = "11111111-1111-1111-1111-111111111111";
     private const string SenderAddress = "sender@contoso.com";
     private const string OtherAddress = "other@contoso.com";
-    private const string AcsThreadId = "19:acs:thread_characterization@thread.v2";
+    private const string ThirdAddress = "third@contoso.com";
     private const string ThreadLookup = "sprk_communicationthread";
     private const int ThreadTypeDirect = 100000001;
 
@@ -80,7 +80,6 @@ public class CommunicationServiceMessageSendCharacterizationTests
     private Entity _threadRow = ThreadRow(owner: Sender);
     private List<DataversePrincipalAccess> _threadShares = new() { UserShare(Other) };
     private bool _failTheRecordCreate;
-    private bool _channelRefExists;
 
     public CommunicationServiceMessageSendCharacterizationTests()
     {
@@ -124,15 +123,6 @@ public class CommunicationServiceMessageSendCharacterizationTests
                 return new EntityCollection(new List<Entity> { new(ThreadLookup, DefaultThread) });
             });
 
-        // The ACS channel-ref lookup of the messaging key strategy.
-        _entities
-            .Setup(e => e.RetrieveMultipleAsync(It.Is<QueryExpression>(q => q.EntityName == "sprk_communicationchannelref"), It.IsAny<CancellationToken>()))
-            .ReturnsAsync(() => _channelRefExists
-                ? new EntityCollection(new List<Entity>
-                {
-                    new("sprk_communicationchannelref") { ["sprk_thread"] = new EntityReference(ThreadLookup, DirectThread) },
-                })
-                : new EntityCollection());
 
         _entities
             .Setup(e => e.RetrieveMultipleAsync(It.Is<QueryExpression>(q => q.EntityName == "systemuser"), It.IsAny<CancellationToken>()))
@@ -220,40 +210,96 @@ public class CommunicationServiceMessageSendCharacterizationTests
     }
 
     /// <summary>
-    /// With ACS the transport answers a thread id, and the key strategy groups on THAT id (a channel-ref row by
-    /// <c>sprk_externalref</c>) before the record's default thread is ever considered: a first message on a new ACS thread creates a
-    /// thread and the channel-ref row. Task 022 removes this test with the ACS transport.
+    /// r4 task 022 (owner, 2026-12-10): a send that names no thread, is filed under no record and is not routed to a pair (two
+    /// recipients) gets a NEW Direct thread of its own, as each such send did under ACS, and never the sender's one per-user catch-all
+    /// thread. (The two ACS-keyed tests that stood here were removed with the ACS transport.)
     /// </summary>
     [Fact]
-    public async Task SendMessage_AcsThreadIdOnANewAcsThread_CreatesTheThreadAndItsChannelRef_NotTheRecordsDefaultThread()
+    public async Task SendMessage_UnfiledSendNotRoutedToAPair_CreatesANewDirectThread_NotTheSendersCatchAllThread()
+    {
+        var response = await Service(RealResolver(), identities: Directory())
+            .SendAsync(MessageTo(OtherAddress, ThirdAddress), Caller(), CancellationToken.None);
+
+        response.CommunicationId.Should().Be(MessageId);
+        var thread = _created.Should().ContainSingle(e => e.LogicalName == ThreadLookup).Which;
+        thread.GetAttributeValue<OptionSetValue>("sprk_threadtype").Value.Should().Be(ThreadTypeDirect);
+        _created.Should().NotContain(e => e.LogicalName == "sprk_communicationchannelref", "a key-less create writes no channel-ref row");
+        _threadQueries.Should().BeEmpty("neither the record's default thread nor the per-user catch-all thread is looked up");
+        ((EntityReference)_messageUpdates.Should().ContainSingle(u => u.ContainsKey(ThreadLookup)).Which[ThreadLookup]).Id.Should().Be(DirectThread);
+        _directAccess.Verify(d => d.FindOrCreateDirectThreadAsync(It.IsAny<Guid>(), It.IsAny<Guid>(), It.IsAny<CancellationToken>()), Times.Never);
+    }
+    /// <summary>
+    /// r4 task 022 review F1: with no ThreadId, a message filed under a record joins the record's default thread, known only after
+    /// the create, and that thread may be Private. The row is written internal-only and lowered only when the joined thread reads
+    /// Open; a Private (or unreadable) default thread keeps it internal-only. A row is never written shareable while its thread is
+    /// unknown (CommunicationInternalOnlyFloor).
+    /// </summary>
+    [Theory]
+    [InlineData(100000000, false)] // Open default thread → lowered to shareable
+    [InlineData(100000001, true)]  // Private default thread → stays internal-only
+    [InlineData(null, true)]       // no privacy value → stays internal-only (fail closed)
+    public async Task SendMessage_FiledUnderARecordWithNoThreadId_IsWrittenInternalOnly_AndLoweredOnlyWhenTheDefaultThreadIsOpen(
+        int? defaultThreadPrivacy, bool staysInternalOnly)
     {
         _messageRow = MessageRow(regardingMatter: Matter);
-        _sender.ProviderThreadId = AcsThreadId;
+        var defaultThread = new Entity(ThreadLookup, DefaultThread);
+        if (defaultThreadPrivacy is { } privacy)
+            defaultThread["sprk_privacystate"] = new OptionSetValue(privacy);
+        _entities
+            .Setup(e => e.RetrieveAsync(ThreadLookup, DefaultThread, It.IsAny<string[]>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(defaultThread);
 
         await Service(RealResolver()).SendAsync(MessageFiledUnderMatter(), Caller(), CancellationToken.None);
 
-        var thread = _created.Should().ContainSingle(e => e.LogicalName == ThreadLookup).Which;
-        thread.Contains("sprk_isdefaultthread").Should().BeFalse("this is a keyed thread, not the per-record default");
-        var channelRef = _created.Should().ContainSingle(e => e.LogicalName == "sprk_communicationchannelref").Which;
-        channelRef.GetAttributeValue<string>("sprk_externalref").Should().Be(AcsThreadId);
-        _threadQueries.Should().BeEmpty("the default-thread lookup is never reached");
-        ((EntityReference)_messageUpdates.Should().ContainSingle(u => u.ContainsKey(ThreadLookup)).Which[ThreadLookup]).Id.Should().Be(DirectThread);
-        _created.Single(e => e.LogicalName == "sprk_communication").GetAttributeValue<string>("sprk_acsthreadid").Should().Be(AcsThreadId);
+        _created.Single(e => e.LogicalName == "sprk_communication").GetAttributeValue<bool?>("sprk_isinternalonly")
+            .Should().BeTrue("the row is written before its thread is known");
+        var lowered = _messageUpdates.Where(u => u.ContainsKey("sprk_isinternalonly")).ToList();
+        if (staysInternalOnly)
+            lowered.Should().BeEmpty();
+        else
+            lowered.Should().ContainSingle().Which["sprk_isinternalonly"].Should().Be(false);
     }
 
-    /// <summary>A later message on a known ACS thread joins the thread its channel-ref row names. Removed with the ACS transport (task 022).</summary>
     [Fact]
-    public async Task SendMessage_AcsThreadIdOnAKnownAcsThread_JoinsTheThreadTheChannelRefNames()
+    public async Task SendMessage_FiledUnderARecordAndAskedInternalOnly_StaysInternalOnly_AndIsNeverLowered()
     {
-        _channelRefExists = true;
-        _sender.ProviderThreadId = AcsThreadId;
+        _messageRow = MessageRow(regardingMatter: Matter);
+        _entities
+            .Setup(e => e.RetrieveAsync(ThreadLookup, DefaultThread, It.IsAny<string[]>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new Entity(ThreadLookup, DefaultThread) { ["sprk_privacystate"] = new OptionSetValue(100000000) });
 
-        await Service(RealResolver()).SendAsync(MessageTo(OtherAddress), Caller(), CancellationToken.None);
+        await Service(RealResolver()).SendAsync(MessageFiledUnderMatter() with { IsInternalOnly = true }, Caller(), CancellationToken.None);
 
-        _created.Should().NotContain(e => e.LogicalName == ThreadLookup);
-        ((EntityReference)_messageUpdates.Should().ContainSingle(u => u.ContainsKey(ThreadLookup)).Which[ThreadLookup]).Id.Should().Be(DirectThread);
+        _created.Single(e => e.LogicalName == "sprk_communication").GetAttributeValue<bool?>("sprk_isinternalonly").Should().BeTrue();
+        _messageUpdates.Should().NotContain(u => u.ContainsKey("sprk_isinternalonly"));
     }
 
+    /// <summary>
+    /// r4 task 022: a 1:1 unfiled send whose pair thread is not usable (here Private, so not a strict Open pair) is not routed to
+    /// it; the thread resolver files it with CreateWhenNoChannelKey, so it gets a new Direct thread of its own.
+    /// </summary>
+    [Fact]
+    public async Task SendMessage_OneToOneSendWhosePairThreadIsNotAStrictOpenPair_GetsANewDirectThread()
+    {
+        _directAccess
+            .Setup(d => d.FindOrCreateDirectThreadAsync(It.IsAny<Guid>(), It.IsAny<Guid>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync((Guid caller, Guid other, CancellationToken _) =>
+            {
+                var row = ThreadRow(caller);
+                row["sprk_privacystate"] = new OptionSetValue(100000001); // Private
+                _threadRow = row;
+                _threadShares = new() { UserShare(other) };
+                return DirectThread;
+            });
+
+        var response = await Service(RealResolver(), identities: Directory()).SendAsync(MessageTo(OtherAddress), Caller(), CancellationToken.None);
+
+        response.CommunicationId.Should().Be(MessageId);
+        _directAccess.Verify(d => d.FindOrCreateDirectThreadAsync(Sender, Other, It.IsAny<CancellationToken>()), Times.Once);
+        _created.Should().ContainSingle(e => e.LogicalName == ThreadLookup)
+            .Which.GetAttributeValue<OptionSetValue>("sprk_threadtype").Value.Should().Be(ThreadTypeDirect);
+        _threadQueries.Should().BeEmpty("no default or catch-all thread is looked up");
+    }
     // ── Call order ─────────────────────────────────────────────────────────────────────────────────────────────────────
 
     [Fact]
@@ -278,17 +324,18 @@ public class CommunicationServiceMessageSendCharacterizationTests
     }
 
     [Fact]
-    public async Task SendMessage_WhenTheRecordCreateFailsAfterASuccessfulSend_ReturnsSuccessWithNoCommunicationId()
+    public async Task SendMessage_WhenTheRecordCreateFails_Is503MessageNotSaved_AndRunsNoLaterStep()
     {
+        // r4 task 022 (owner, 2026-12-10): a native Message is delivered by its record, so a failed create fails the send. Under
+        // ACS this returned success with no record id, because the inbound echo stored the message later; no echo exists now.
         _failTheRecordCreate = true;
 
-        var response = await Service(new Mock<IThreadResolver>(MockBehavior.Strict).Object, arrived: ArrivedProducer())
+        var act = () => Service(new Mock<IThreadResolver>(MockBehavior.Strict).Object, arrived: ArrivedProducer())
             .SendAsync(MessageTo(OtherAddress), Caller(), CancellationToken.None);
 
-        response.Status.Should().Be(CommunicationStatus.Send);
-        response.CommunicationId.Should().BeNull("the record was not created");
-        response.From.Should().Be(SenderAddress);
-        _sender.Sends.Should().Be(1, "the message was sent before the record create failed");
+        var problem = (await act.Should().ThrowAsync<SdapProblemException>()).Which;
+        problem.Code.Should().Be(CommunicationService.MessageNotSavedCode);
+        problem.StatusCode.Should().Be(503);
         _events.Should().Equal("prepare", "send", "create:sprk_communication");
         _messageUpdates.Should().BeEmpty("with no record there is no thread join, enrichment, owner step or arrival");
         _arrivedReads.Should().BeEmpty();

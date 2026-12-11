@@ -19,7 +19,7 @@
 | 013 | sprk_communicationconversationpage: upload, picker, open attachment | 2 | ✅ [done] | 010 | Group C | FULL | sonnet / high |
 | 020 | ACS transport assessment (FR-13) — OWNER CONFIRMATION GATE | 3 | ✅ [done] | none | Group A | STANDARD | opus / high |
 | 021 | ADR-046 amendment, concise + full (FR-14) — main session only | 3 | ✅ [done] | 020 (+ owner confirmation) | — (.claude/) | STANDARD | opus / high |
-| 022 | Native Message sender behind ICommunicationChannelSender (FR-15) | 3 | 🔲 [open] | 021, 004 (merged) | — | FULL | opus / xhigh |
+| 022 | Native Message sender behind ICommunicationChannelSender (FR-15) | 3 | ✅ [done] | 021, 004 (merged) | — | FULL | opus / xhigh |
 | 023 | Remove ACS from the BFF (FR-16 BFF) | 3 | 🔲 [open] | 022 | Group D | FULL | sonnet / high |
 | 024 | Remove ACS from provisioning (FR-16 infra; provisioning-r1 reviews) | 3 | 🔲 [open] | 022 | Group D | FULL | sonnet / high |
 | 025 | messages-enhancements-r1 cross-reference (FR-18) | 3 | 🔲 [open] | 022 | Group D | MINIMAL | sonnet / low |

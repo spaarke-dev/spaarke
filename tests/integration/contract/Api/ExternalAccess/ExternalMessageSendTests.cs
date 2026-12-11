@@ -1509,5 +1509,6 @@ public class ExternalMessageSendTests
         seen.Should().NotBeNull();
         seen!.RequireOpenDefaultThread.Should().BeTrue(
             "D8: the post must not be filed into a Private default thread the author cannot read back");
+        seen.CreateWhenNoChannelKey.Should().BeFalse("r4 task 022: only an internal unfiled send creates a thread with no channel key");
     }
 }

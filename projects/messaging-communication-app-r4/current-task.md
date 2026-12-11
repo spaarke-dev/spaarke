@@ -1,16 +1,16 @@
 # Current Task State — messaging-communication-app-r4
 
-> **Last Updated**: 2026-12-10 ~17:00Z (task 022 STARTED; Step 0.5 done; PR #4010 merged 186b3207c3)
+> **Last Updated**: 2026-12-10 ~18:00Z (task 022 IMPLEMENTED, uncommitted; unit tests running)
 > **Recovery**: self-contained; read this, then project `CLAUDE.md`, `tasks/TASK-INDEX.md`, `spec.md`.
 
 ## Quick Recovery
 
 | Field | Value |
 |---|---|
-| **Active task** | **Task 022 in progress** (native Message sender behind `ICommunicationChannelSender`, FR-15; POML `tasks/022-native-message-sender.poml`). Rigor FULL, opus @ xhigh, steps directional. **Done:** Step 0.5 (rigor declared; conflict-check vs 39 open PRs: no overlap on CommunicationService.cs, CommunicationChannelDispatcher.cs, CommunicationModule.cs, MessagingChannelSender.cs). **Not yet:** Steps 4–7 knowledge load (POML <knowledge> list: api constraints, endpoint/filter/service-registration patterns, BFF CLAUDE.md, bff-extensions, ADR-045/046/010/024/028, testing constraints + mocking patterns, ADR-038, communication-service-architecture.md, notes/acs-transport-assessment.md). Background: PR #4010 MERGED 186b3207c3 (2026-12-10 16:40Z, closed #3881/#3924); uac-r2 and theme-r3 told. Conversation Panel: theme-r3 (local_26cca126) ships combined 1.18.16 to the owner for a deploy go; task 030 uses it. |
+| **Active task** | **Task 022 in progress** (native Message sender, FR-15; FULL, opus/xhigh). Owner decided 2026-12-10 (notes/decisions.md): (1) record-create failure fails the send, 503 `sdap.communication.message_not_saved`; (2) unfiled, unrouted send → NEW Direct thread via `ThreadResolutionRequest.CreateWhenNoChannelKey`. **Done (uncommitted):** `MessagingChannelSender` rewritten in place (logger only, transmits nothing, returns FromAddress, no ids; ADR-046 A1 rule 1, so no new file, net-zero DI); `SendMessageAsync` drops sprk_acs* writes + echo mark (`MarkOutboundEchoProcessedAsync` deleted), create now fatal, dead no-record branches removed; strategy answers CreateNew when flag set; doc drift fixed (IThreadKeyStrategy, IThreadResolver); `MessageNotRecorded` kept, marked not emitted (023 removes with client wording). Tests: 001 file (2 Acs tests removed, create-failure rewritten, new unfiled-send Direct-thread test), 004 attachment create-failure test rewritten, MessageSendTests (echo tests + scaffolding removed, native no-ACS test added), routing test ctor, `MessagingChannelSenderTests.cs` deleted (git rm). BFF build clean. |
 | **Branch / worktree** | `work/messaging-communication-app-r4` in `C:/code_files/spaarke-worktrees/demo-w2-ai-content-c381ab`, fast-forwarded to master `186b3207c3`. 022 goes in a new PR from this branch. No temporary worktrees. |
 | **Portfolio** | Project Issue #3887, Board #2 (Tasks Completed kept in sync by hand), Epic #431 |
-| **Next action** | Step 4: read `notes/acs-transport-assessment.md` (sender section + thread targeting) and the knowledge files; then read `Channels/ICommunicationChannelSender.cs`, `MessagingChannelSender.cs`, `CommunicationChannelDispatcher.cs`, `Threads/MessagingThreadKeyStrategy.cs`, `SendMessageAsync` and `PostToRecordThreadAsync` in CommunicationService.cs, and `CommunicationServiceMessageSendCharacterizationTests.cs`. Decide (POML constraint): new `NativeMessageChannelSender` vs dropping the sender call for Messages; record in `notes/task-022-notes.md`. Work on branch `work/messaging-communication-app-r4` (= master 186b3207c3 + 2 docs commits); new PR when done; uac-r2 reviews. Escalate if any non-Acs 001 characterization test must change. |
+| **Next action** | Read test run output (task bybdfm0cn: filter Communication/Thread/Messag/Direct). Then check `tests/integration/seam/Communication/MessagingSpineSeamTests.cs:193-241` and `PrivateMessageSendTests.cs:246` (assert sprk_acs* on outbound) and `ThreadResolverSeamTests.cs:361`, `DirectMessageRecipientStampTests.cs:675` (fake senders returning ACS ids). Then: full BFF unit + ArchTests, publish size vs fresh master (C:\wt022m / C:\wt022b), conflict-check, code-review + adr-check, notes/task-022-notes.md, TASK-INDEX 022 ✅, PR (cite ADR-046 A1, owner decisions), message uac-r2 for review. |
 
 ## Open with the owner / others
 
@@ -27,3 +27,5 @@
 - **provisioning-r1** reviews 024; **uac-r2** runs deploys and reviews access PRs (004, 005, 010–013, 022).
 - **Rules**: no deploys; no live Dataverse/Azure change without the owner's go here. Never run `python -` heredocs in Bash. Use absolute paths with `[IO.File]`.
 - **Environment**: the 4 `ComposeReadFidelityHarnessSeamTests.NumberingCharacterization_*` failures here are un-smudged Git LFS fixtures (`git lfs pull`); the shared UI package's tsc build lacks a built `@spaarke/auth` in this worktree.
+
+> **Task 030 note (2026-12-10):** Conversation Panel **1.18.16 is LIVE on dev** (theme-r3 commit 284ee8c530, PR #4084 not merged yet; owner go; import 100%; dark/light checked; attach/open NOT exercised). Task 030 builds/deploys no panel: it UAT-checks attach/open on that build.

@@ -72,7 +72,7 @@ public sealed record SendCommunicationResponse
 /// </summary>
 public sealed record AttachmentNotAttached
 {
-    /// <summary>The message was sent but its record was not created, so no file could be attached to it.</summary>
+    /// <summary>The message was sent but its record was not created, so no file could be attached to it. No longer emitted since the native Message sender (r4 task 022): a failed create now fails the send. Kept because clients still name it; task 023 removes it with the client wording.</summary>
     public const string MessageNotRecorded = "MESSAGE_NOT_RECORDED";
 
     /// <summary>The file could not be stored for an unexpected reason (logged with the correlation id).</summary>

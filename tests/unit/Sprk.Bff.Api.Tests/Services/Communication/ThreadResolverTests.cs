@@ -3064,4 +3064,25 @@ public class ThreadResolverTests
         await act.Should().NotThrowAsync();
         outcome.Should().Be(ThreadOwnerReconcileOutcome.Failed);
     }
+
+    /// <summary>
+    /// r4 task 022 (owner, 2026-12-10): with no channel key, the Message strategy CREATES only when the caller asks
+    /// (<see cref="ThreadResolutionRequest.CreateWhenNoChannelKey"/>: an unfiled send not routed to a pair); otherwise it SKIPS to the
+    /// fallback ladder (a message filed under a record joins that record's default thread). It reads nothing either way.
+    /// </summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task MessagingStrategy_WithNoChannelKey_CreatesOnlyWhenAsked_AndReadsNothing(bool createWhenNoChannelKey)
+    {
+        var entities = new Mock<IGenericEntityService>(MockBehavior.Strict);
+        var strategy = new MessagingThreadKeyStrategy(entities.Object);
+
+        var resolution = await strategy.ResolveAsync(
+            Request(CommunicationType.Message, acsThreadId: null) with { CreateWhenNoChannelKey = createWhenNoChannelKey },
+            CancellationToken.None);
+
+        resolution.Should().Be(createWhenNoChannelKey ? ThreadKeyResolution.CreateNew : ThreadKeyResolution.Skip);
+        entities.Invocations.Should().BeEmpty();
+    }
 }

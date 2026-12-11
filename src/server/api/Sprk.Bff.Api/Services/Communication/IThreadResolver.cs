@@ -342,14 +342,14 @@ public sealed record ThreadAssignment(
 /// <summary>
 /// Channel-neutral input to <see cref="IThreadResolver.ResolveAndAssignThreadAsync"/>. The resolver
 /// dispatches to a per-channel key strategy by <see cref="ChannelType"/> (email = <c>sprk_inreplyto</c>
-/// ancestry root; <c>Message</c> = ACS <see cref="AcsThreadId"/>).
+/// ancestry root; <c>Message</c> = <see cref="CreateWhenNoChannelKey"/>, or the dormant ACS <see cref="AcsThreadId"/>).
 /// </summary>
 public sealed record ThreadResolutionRequest
 {
     /// <summary>The already-persisted <c>sprk_communication</c> whose thread is being resolved.</summary>
     public required Guid CommunicationId { get; init; }
 
-    /// <summary>Channel dispatch key: <c>Email</c> → ancestry-root strategy; <c>Message</c> → ACS thread strategy.</summary>
+    /// <summary>Channel dispatch key: <c>Email</c> → ancestry-root strategy; <c>Message</c> → the Message strategy.</summary>
     public required CommunicationType ChannelType { get; init; }
 
     /// <summary>Direction (recorded for symmetry/provenance; the resolver does not branch on it).</summary>
@@ -363,9 +363,9 @@ public sealed record ThreadResolutionRequest
 
     /// <summary>
     /// ACS <c>ChatThreadId</c> for the <c>Message</c> channel — the <c>sprk_communicationchannelref</c>
-    /// external key. Null for email and when unavailable (e.g. outbound chat in R1, where the authoritative
-    /// ACS thread id is carried by the inbound echo path). A <c>Message</c> request with no thread id is a
-    /// no-op (the resolver skips rather than creating an ungroupable thread).
+    /// external key. Only the inbound ACS ingest sets it (dormant since the native sender, r4 task 022; removed by task 023);
+    /// every outbound Message send leaves it null. A <c>Message</c> request with no thread id gets no channel key: the
+    /// strategy answers <see cref="CreateWhenNoChannelKey"/>, else skips to the fallback ladder.
     /// </summary>
     public string? AcsThreadId { get; init; }
 
@@ -377,6 +377,16 @@ public sealed record ThreadResolutionRequest
     /// internal caller.
     /// </summary>
     public bool RequireOpenDefaultThread { get; init; }
+
+    /// <summary>
+    /// <c>Message</c> channel, messaging-communication-app-r4 task 022 (owner, 2026-12-10). True for an internal Message send
+    /// that names no thread, is filed under no record and was not routed into a Direct pair thread. With no channel key the
+    /// Message strategy then answers CREATE: a new Direct thread for this send, as each such send got under ACS (one thread per
+    /// send, not one catch-all thread for every such send of the sender). The new thread has no participants yet, so, as under
+    /// ACS, it grants nobody beyond the message's owner. False (the default) for every other caller, so a message filed under a
+    /// record still joins that record's default thread.
+    /// </summary>
+    public bool CreateWhenNoChannelKey { get; init; }
 
     /// <summary>
     /// bff-performance-r1 task 010 (FR-06): the email send request's, or the post-send job run's, business-unit and team configuration
