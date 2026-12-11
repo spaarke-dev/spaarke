@@ -3,12 +3,16 @@ using System.Net.Http.Json;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using FluentAssertions;
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Xrm.Sdk;
 using Moq;
 using Spaarke.Dataverse;
+using Sprk.Bff.Api.Infrastructure.ExternalAccess;
 using Sprk.Bff.Api.Models.Office;
 using Sprk.Bff.Api.Services.Dataverse.FieldMapping;
 using Sprk.Bff.Api.Tests.TestInfrastructure;
+using Sprk.Bff.Api.Tests.TestInfrastructure.SharedHost;
 using Xunit;
 using EntityReference = Microsoft.Xrm.Sdk.EntityReference;
 
@@ -29,13 +33,22 @@ namespace Sprk.Bff.Api.Tests.Api.Office;
 /// <see cref="OfficeTodoRecordCreationHost"/>'s.</para>
 /// </remarks>
 public class OfficeTodoCreateThroughServiceContractTests
+    : SharedHostTest<TodoRegardingSharedHost>, IClassFixture<TodoRegardingSharedHost>
 {
+    // bff-test-host-sharing-r1 task 022: one host for the class (TodoRegardingSharedHost); every test arranges on the fixture after
+    // the reset it runs before each test. The route filter's own refusal (FilterDenialBodyAsync) is read from the same host through
+    // its optional probe override, where it used to build a second host of another factory.
+    public OfficeTodoCreateThroughServiceContractTests(TodoRegardingSharedHost fixture)
+        : base(fixture)
+    {
+    }
+
     private const string Route = "/api/office/todo";
 
     [Fact]
     public async Task Post_Todo_UnderAMatter_IsOneAppOnlyCreateThroughTheUnifiedCreate_AsTheCaller()
     {
-        using var factory = new TodoRegardingTestWebAppFactory();
+        var factory = Fixture;
         var matterId = Guid.NewGuid();
 
         var response = await factory.CreateClient().PostAsJsonAsync(Route, new CreateTodoRequest
@@ -63,7 +76,7 @@ public class OfficeTodoCreateThroughServiceContractTests
     [Fact]
     public async Task Post_Todo_UnderAMatterWithAProfile_TakesTheMattersValue_FillOnly_ReadAsTheCaller()
     {
-        using var factory = new TodoRegardingTestWebAppFactory();
+        var factory = Fixture;
         var matterId = Guid.NewGuid();
         var matter = new Entity("sprk_matter", matterId)
         {
@@ -108,7 +121,7 @@ public class OfficeTodoCreateThroughServiceContractTests
     [Fact]
     public async Task Post_Todo_NoAssignee_AMappedAssignedTo_BeatsTheCallersOwnContact()
     {
-        using var factory = new TodoRegardingTestWebAppFactory();
+        var factory = Fixture;
         var (matterId, mappedContactId, callerContactId) = ArrangeAssignedToProfile(factory);
 
         var response = await factory.CreateClient().PostAsJsonAsync(Route, new CreateTodoRequest
@@ -129,7 +142,7 @@ public class OfficeTodoCreateThroughServiceContractTests
     [Fact]
     public async Task Post_Todo_AnExplicitAssignee_BeatsTheMappedValue_AndTheCallersOwnContact()
     {
-        using var factory = new TodoRegardingTestWebAppFactory();
+        var factory = Fixture;
         var (matterId, mappedContactId, callerContactId) = ArrangeAssignedToProfile(factory);
         var explicitContactId = Guid.NewGuid();
 
@@ -152,7 +165,8 @@ public class OfficeTodoCreateThroughServiceContractTests
     [Fact]
     public async Task Post_Todo_UnderAMatter_WhenTheRecordTypeResolves_CarriesTheTypedPair()
     {
-        using var factory = new TodoRegardingTestWebAppFactory { RegardingRecordTypeId = RecordTypeCatalogSetup.MatterTypeId };
+        var factory = Fixture;
+        factory.UseRegardingRecordType(RecordTypeCatalogSetup.MatterTypeId);
         var matterId = Guid.NewGuid();
 
         var response = await factory.CreateClient().PostAsJsonAsync(Route, new CreateTodoRequest
@@ -174,7 +188,8 @@ public class OfficeTodoCreateThroughServiceContractTests
     [Fact]
     public async Task Post_Todo_UnderAMatter_WhenTheCallerLacksAppendToOnTheRecordType_IsTheUniformRefusal_AndNothingIsCreated()
     {
-        using var factory = new TodoRegardingTestWebAppFactory { RegardingRecordTypeId = RecordTypeCatalogSetup.MatterTypeId };
+        var factory = Fixture;
+        factory.UseRegardingRecordType(RecordTypeCatalogSetup.MatterTypeId);
         factory.RecordCreation.CallerDataverse.Held.Remove("prvAppendTosprk_RecordType_Ref");
 
         var response = await factory.CreateClient().PostAsJsonAsync(Route, new CreateTodoRequest
@@ -196,7 +211,8 @@ public class OfficeTodoCreateThroughServiceContractTests
     [Fact]
     public async Task Post_Todo_UnderAMatter_WhenTheCallerCannotReadTheRecordTypeRow_IsRefused_AndNothingIsCreated()
     {
-        using var factory = new TodoRegardingTestWebAppFactory { RegardingRecordTypeId = RecordTypeCatalogSetup.MatterTypeId };
+        var factory = Fixture;
+        factory.UseRegardingRecordType(RecordTypeCatalogSetup.MatterTypeId);
         factory.RecordCreation.CallerDataverse.Unreadable.Add(("sprk_recordtype_ref", RecordTypeCatalogSetup.MatterTypeId));
 
         var response = await factory.CreateClient().PostAsJsonAsync(Route, new CreateTodoRequest
@@ -215,38 +231,32 @@ public class OfficeTodoCreateThroughServiceContractTests
     public async Task Post_Todo_ARegardingRecordTheCallerMayNotAppendTo_IsTheFiltersUniformRefusal_AndNothingIsCreated()
     {
         var matterId = Guid.NewGuid();
-        var (status, body, factory) = await PostAsync(world => world.NoAppendTo.Add(("sprk_matter", matterId)), new CreateTodoRequest
+        var (status, body) = await PostAsync(world => world.NoAppendTo.Add(("sprk_matter", matterId)), new CreateTodoRequest
         {
             Name = "Not mine to file under",
             RegardingEntityType = "Matter",
             RegardingRecordId = matterId,
         });
 
-        using (factory)
-        {
-            status.Should().Be(HttpStatusCode.Forbidden);
-            body.Should().Be(await FilterDenialBodyAsync(), "the service's refusal is the route filter's ONE body, byte for byte");
-            AssertNothingCreated(factory);
-        }
+        status.Should().Be(HttpStatusCode.Forbidden);
+        body.Should().Be(await FilterDenialBodyAsync(), "the service's refusal is the route filter's ONE body, byte for byte");
+        AssertNothingCreated(Fixture);
     }
 
     [Fact]
     public async Task Post_Todo_ARegardingRecordThatNoLongerExists_IsRefusedExactlyAsADeniedOne()
     {
         var matterId = Guid.NewGuid();
-        var (status, body, factory) = await PostAsync(world => world.Missing.Add(("sprk_matter", matterId)), new CreateTodoRequest
+        var (status, body) = await PostAsync(world => world.Missing.Add(("sprk_matter", matterId)), new CreateTodoRequest
         {
             Name = "Filed under a deleted matter",
             RegardingEntityType = "Matter",
             RegardingRecordId = matterId,
         });
 
-        using (factory)
-        {
-            status.Should().Be(HttpStatusCode.Forbidden);
-            body.Should().Be(await FilterDenialBodyAsync(), "a caller must not learn whether the record exists");
-            AssertNothingCreated(factory);
-        }
+        status.Should().Be(HttpStatusCode.Forbidden);
+        body.Should().Be(await FilterDenialBodyAsync(), "a caller must not learn whether the record exists");
+        AssertNothingCreated(Fixture);
     }
 
     [Theory]
@@ -264,20 +274,17 @@ public class OfficeTodoCreateThroughServiceContractTests
             AssignedToContactId = table == "contact" ? recordId : null,
         };
 
-        var (status, body, factory) = await PostAsync(world => world.NoAppendTo.Add((table, recordId)), request);
+        var (status, body) = await PostAsync(world => world.NoAppendTo.Add((table, recordId)), request);
 
-        using (factory)
-        {
-            status.Should().Be(HttpStatusCode.Forbidden);
-            body.Should().Be(await FilterDenialBodyAsync());
-            AssertNothingCreated(factory);
-        }
+        status.Should().Be(HttpStatusCode.Forbidden);
+        body.Should().Be(await FilterDenialBodyAsync());
+        AssertNothingCreated(Fixture);
     }
 
     [Fact]
     public async Task Post_Todo_WhenNoOwnerResolves_IsOffice022_AndNothingIsCreated()
     {
-        using var factory = new TodoRegardingTestWebAppFactory();
+        var factory = Fixture;
         factory.Ownership.TeamId = null;
 
         var response = await factory.CreateClient().PostAsJsonAsync(Route, new CreateTodoRequest
@@ -300,7 +307,7 @@ public class OfficeTodoCreateThroughServiceContractTests
     public async Task Post_Todo_WhenTheStampCannotBeDerived_IsTheGenericOffice010_AndNothingIsCreated()
     {
         // Invoice is child-class: its stamp is read app-only, and this host's read of an invoice faults.
-        using var factory = new TodoRegardingTestWebAppFactory();
+        var factory = Fixture;
 
         var response = await factory.CreateClient().PostAsJsonAsync(Route, new CreateTodoRequest
         {
@@ -322,7 +329,7 @@ public class OfficeTodoCreateThroughServiceContractTests
     [Fact]
     public async Task Post_Todo_WhenACheckFaults_IsOffice010_WithTheTryAgainDetail_AndNothingIsCreated()
     {
-        using var factory = new TodoRegardingTestWebAppFactory();
+        var factory = Fixture;
 
         var response = await factory.CreateClient().PostAsJsonAsync(Route, new CreateTodoRequest
         {
@@ -345,7 +352,7 @@ public class OfficeTodoCreateThroughServiceContractTests
     [Fact]
     public async Task Post_Todo_WhenTheCallerMayNotCreateToDos_IsTheGenericOffice010_NotTheTryAgainDetail()
     {
-        using var factory = new TodoRegardingTestWebAppFactory();
+        var factory = Fixture;
         factory.RecordCreation.CallerDataverse.Held.Remove("prvCreatesprk_Todo");
 
         var response = await factory.CreateClient().PostAsJsonAsync(Route, new CreateTodoRequest
@@ -423,31 +430,55 @@ public class OfficeTodoCreateThroughServiceContractTests
         return (matterId, mappedContactId, callerContactId);
     }
 
-    private static async Task<(HttpStatusCode Status, string Body, TodoRegardingTestWebAppFactory Factory)> PostAsync(
+    private async Task<(HttpStatusCode Status, string Body)> PostAsync(
         Action<OfficeCallerDataverseDouble> arrange, CreateTodoRequest request)
     {
-        var factory = new TodoRegardingTestWebAppFactory();
+        var factory = Fixture;
         arrange(factory.RecordCreation.CallerDataverse);
         var response = await factory.CreateClient().PostAsJsonAsync(Route, request);
-        return (response.StatusCode, await NormalizeAsync(response), factory);
+        return (response.StatusCode, await NormalizeAsync(response));
     }
 
-    /// <summary>The route filter's own refusal of a record the caller cannot read (the filter denies; the service is not reached).</summary>
-    private static async Task<string> FilterDenialBodyAsync()
+    /// <summary>
+    /// The route filter's own refusal of a record the caller cannot read (the filter denies; the service is not reached). It is asked
+    /// of this host with a probe that denies every record: the same real filter chain answers, as it did on the source-access host.
+    /// The override is lifted again before the caller's test goes on.
+    /// </summary>
+    private async Task<string> FilterDenialBodyAsync()
     {
-        using var factory = new TodoSourceAccessTestWebAppFactory();
-        var response = await factory.CreateClient().PostAsJsonAsync(Route, new CreateTodoRequest
+        Fixture.Probe.Set(new DenyEveryRecordProbe());
+        try
         {
-            Name = "Unreadable",
-            RegardingEntityType = "Matter",
-            RegardingRecordId = Guid.NewGuid(),
-        });
-        response.StatusCode.Should().Be(HttpStatusCode.Forbidden);
-        var body = await NormalizeAsync(response);
-        using var json = JsonDocument.Parse(body);
-        json.RootElement.GetProperty("errorCode").GetString().Should().Be("OFFICE_009");
-        json.RootElement.GetProperty("reasonCode").GetString().Should().Be("source_record_inaccessible");
-        return body;
+            var response = await Fixture.CreateClient().PostAsJsonAsync(Route, new CreateTodoRequest
+            {
+                Name = "Unreadable",
+                RegardingEntityType = "Matter",
+                RegardingRecordId = Guid.NewGuid(),
+            });
+            response.StatusCode.Should().Be(HttpStatusCode.Forbidden);
+            var body = await NormalizeAsync(response);
+            using var json = JsonDocument.Parse(body);
+            json.RootElement.GetProperty("errorCode").GetString().Should().Be("OFFICE_009");
+            json.RootElement.GetProperty("reasonCode").GetString().Should().Be("source_record_inaccessible");
+            return body;
+        }
+        finally
+        {
+            Fixture.Probe.Reset();
+        }
+    }
+
+    /// <summary>A caller-rights probe on which the caller holds no right on any record (the answer Dataverse gives for "denied" and "not found").</summary>
+    private sealed class DenyEveryRecordProbe : CallerRecordAccessProbe
+    {
+        public DenyEveryRecordProbe()
+            : base(new HttpClient(), new ConfigurationBuilder().Build(), NullLogger<CallerRecordAccessProbe>.Instance)
+        {
+        }
+
+        public override Task<Spaarke.Dataverse.AccessRights> GetCallerRightsAsync(
+            string? callerBearerToken, string entitySet, Guid recordId, CancellationToken ct = default)
+            => Task.FromResult(Spaarke.Dataverse.AccessRights.None);
     }
 
     private static void AssertNothingCreated(TodoRegardingTestWebAppFactory factory)
