@@ -1,0 +1,617 @@
+<#
+.SYNOPSIS
+    Creates sprk_iprenewal (spaarke-ip-module-r1 task 060: FR-21, D-IP-04): one row per renewal period THE ENGINE HAS WRITTEN
+    (the next period only), with the right, the period and its dates, the decision, the outcome, the agent confirmation, the
+    payer, the money, the pipeline, the basis facts, the engine output reference, the family stamp and the onboarding landing
+    columns. DRY RUN by default; -Apply writes; -Verify checks (read-only, exit 0 / 1); -Probe writes and then deletes a few
+    test rows to prove the keys and the column behaviour.
+
+.DESCRIPTION
+    Design: projects/spaarke-ip-module-r1/design.md 9.1 to 9.4 (the record, who creates it, the standing instruction) and
+    notes/ip-fact-contract-v1.md 3.3 (W3: the engine writes the next period only), 3.6 (W5: decision, outcome and pipeline),
+    notes/r07-renewal-instruction-proposal.md (the R-07 fields). Data-model doc: docs/data-model/sprk_iprenewal.md.
+    Additive and idempotent: every item is check-then-create; a second -Apply reports everything as skipped and writes
+    nothing (no publish either). A conflicting existing item stops the run with exit 2.
+
+    ONLY THE NEXT PERIOD IS A ROW. Later periods are projected by the rules engine on read; they have no row and no
+    placeholder column here. This module holds NO renewal or annuity rules: the table has no term length, fee table,
+    period count, schedule definition or column for a later period (FR-21). -Verify fails on any rule-, schedule- or
+    future-period-named column on sprk_iprenewal, on sprk_ipright and on the office table (sprk_countryregion_ref), and on a
+    table whose name says annuity or renewal rule. The two engine OUTPUT REFERENCE columns (the rule key and its version, for
+    traceability) are the only rule-named columns allowed; they are text, never rule content.
+
+    Column groups (design 9.2): what (right, design item, classes renewed, period, basis date and kind), when (due date,
+    grace-period end, instruction deadline, original due date, manually pinned, due with the grant fee, periods covered),
+    decision (decision, who and when, reason; the decision actor can be the standing instruction), outcome (Paid, Paid by
+    another channel, Not payable, Abandoned, Cancelled, On hold), agent confirmation (value, by, on), payer (kind, reference,
+    paid on), money (official fee, service fee, surcharge, estimate or actual, quote / order / invoice links; the currency is
+    the platform's transactioncurrencyid, created with the first money column), pipeline, basis facts (entity size applied,
+    claims counted, classes or designs counted), engine output reference, the family stamp sprk_regardingipfamily and the
+    landing columns (source system, id, etag, as-of, import batch lookup).
+
+    Alternate keys (the right and the design item are lookups, the number is never a printed one):
+      sprk_iprenewal_rightperiod  right + design item + period number    (one row per period per right and design item)
+      sprk_iprenewal_source       source system + source id              (onboarding landing contract, created while empty)
+    The design item is optional (a right that renews as a whole has none). Dataverse does not reliably enforce a key whose
+    member is null (task 050 finding), so with no design item the one-row-per-period rule is the BFF's (task 063: at most
+    one open period per right and design item). -Probe records what DEV does; it never fails on either answer.
+
+    What it never creates: a plugin, a plugin-backed Custom API, a rule, schedule or future-period column, a hierarchical
+    relationship, a global choice, a second copy of the sprk_iptype / sprk_iplifecycle / ST.27 value sets (this table has no
+    such column), or a solution ZIP.
+
+    The onboarding lookup sprk_importbatchid (-> sprk_importbatch) is added only when onboarding's sprk_importbatch table
+    exists in the environment; otherwise it is reported as DEFERRED (a later column-only change, notes/defer-issues.md).
+
+    Solution (ADR-027): everything is created under the -SolutionUniqueName header (default SpaarkeMaster). The unpacked
+    source sync and the solution version bump are task 067. The form, subgrid and views are scripts/Deploy-IpMatterManagementUi.ps1.
+
+.PARAMETER EnvironmentUrl
+    Dataverse environment URL. Default: $env:DATAVERSE_URL, else the dev environment. Another environment needs the owner's OK.
+
+.PARAMETER SolutionUniqueName
+    Unmanaged solution the components are added to. Default SpaarkeMaster.
+
+.PARAMETER Apply
+    Create what is missing, wait for the key indexes, publish, then run the checks.
+
+.PARAMETER Verify
+    Read-only check of every column, relationship, key, the negative checks and solution membership.
+
+.PARAMETER Probe
+    Writes test rows (a family, rights, a design item and renewal rows), proves the period key, the required members, the
+    column types and the landing key, then deletes every test row it wrote. Run after -Apply.
+
+.EXAMPLE
+    pwsh scripts/Set-IpRenewalSchema.ps1               # dry run
+    pwsh scripts/Set-IpRenewalSchema.ps1 -Apply
+    pwsh scripts/Set-IpRenewalSchema.ps1 -Verify
+    pwsh scripts/Set-IpRenewalSchema.ps1 -Probe
+
+.NOTES
+    OPERATOR-RUN. Auth: the operator's own `az login` (System Administrator in the environment). No secrets.
+    Needs sprk_ipfamily, sprk_ipright (task 012) and sprk_ipdesignitem (task 050).
+    Exit codes: 0 = done / nothing to do / dry run / VERIFY PASS / PROBE PASS; 1 = VERIFY FAIL, PROBE FAIL or an error;
+    2 = escalation (a conflicting existing item, or Dataverse refused a key; nothing further changed).
+#>
+
+using module .\ebilling\EbillingSchema.psm1
+
+[CmdletBinding()]
+param(
+    [string]$EnvironmentUrl = $(if ($env:DATAVERSE_URL) { $env:DATAVERSE_URL } else { 'https://spaarkedev1.crm.dynamics.com' }),
+    [ValidatePattern('^[A-Za-z0-9_]+$')][string]$SolutionUniqueName = 'SpaarkeMaster',
+    [switch]$Apply,
+    [switch]$Verify,
+    [switch]$Probe
+)
+
+$ErrorActionPreference = 'Stop'
+if (@($Apply, $Verify, $Probe | Where-Object { $_ }).Count -gt 1) { throw '-Apply, -Verify and -Probe are separate modes; pass at most one.' }
+$EnvironmentUrl = $EnvironmentUrl.TrimEnd('/')
+$DryRun = -not $Apply
+$Renewal = 'sprk_iprenewal'
+$Right = 'sprk_ipright'
+$Family = 'sprk_ipfamily'
+$DesignItem = 'sprk_ipdesignitem'
+$Office = 'sprk_countryregion_ref'
+$ImportBatchTable = 'sprk_importbatch'
+
+# ── FR-21 negative check ────────────────────────────────────────────────────────────────────────────────────────
+# A column name or label that says rule, schedule, annuity, cycle, term length, period count, projection or a later period is a
+# renewal RULE or a FUTURE-PERIOD column: it belongs to the rules engine, never here. Exactly two engine OUTPUT REFERENCE
+# columns (the rule key and its version, plain text, for traceability) are allowed on sprk_iprenewal.
+$RuleColumnPattern = 'rule|schedul|annuit|termlength|periodcount|projected|forecast|futur|laterperiod|nextperiod|followingperiod'
+$RenewalEngineRefAllowed = @('sprk_engineruleref', 'sprk_engineruleversion')
+# On the right, the family and the office, a renewal-named column is a rule unless it is one of the standing-instruction, scope,
+# next-date or provider columns of task 012 (the same list as Set-IpRecordSchema.ps1).
+$RightRenewalAllowed = @(
+    'sprk_nextrenewaldate', 'sprk_renewalscope', 'sprk_renewalinstruction', 'sprk_renewalinstructionfromperiod',
+    'sprk_renewalservicestartdate', 'sprk_renewalinstructionsetby', 'sprk_renewalinstructionseton',
+    'sprk_annuityproviderid', 'sprk_annuityproviderreference'
+)
+
+function Test-RuleColumn {
+    # True when the column (logical name + display label) is a renewal rule or a future-period column that must not exist.
+    param([string]$LogicalName, [string]$Label, [string[]]$Allowed = @(), [switch]$AlsoRenewalNamed)
+    if ($LogicalName -like '*_base') { return $false }
+    if ($LogicalName -in $Allowed) { return $false }
+    $text = "$LogicalName $Label"
+    if ($text -match $RuleColumnPattern) { return $true }
+    if ($AlsoRenewalNamed -and $text -match 'renew') { return $true }
+    return $false
+}
+
+# ── Choices (local to each column; the labels are the contract the BFF and the forms use) ────────────────────────
+$BasisKindLabels = @('Filing date', 'Grant date', 'Registration date', 'International registration date', 'Term expiry')
+$DecisionLabels = @('Undecided', 'Pay', 'Abandon', 'Hold')
+$DecisionActorLabels = @('User', 'Standing instruction')
+$OutcomeLabels = @('Paid', 'Paid by another channel', 'Not payable', 'Abandoned', 'Cancelled', 'On hold')
+$PayerKindLabels = @('Provider', 'Agent', 'In-house')
+$AmountBasisLabels = @('Estimate', 'Actual')
+$PipelineLabels = @('Unprocessed', 'Reminder sent', 'Instructed to pay', 'Instructed to abandon', 'Paid, awaiting receipt', 'Receipt received', 'Closed', 'Abandoned', 'Lapsed')
+$EntitySizeLabels = @('Large', 'Small', 'Micro')   # the same set as sprk_ipright.sprk_entitysize (Set-IpRecordSchema.ps1)
+
+# ── Column specification (the one list apply, verify, the doc and the tests read) ────────────────────────────────
+# K: Str | Memo | Date | DateTime | Int | Bool | Money | Local | Lookup
+function S([string]$N, [string]$S, [string]$D, [int]$Max, [string]$Desc, [string]$Format = 'Text') { @{ K = 'Str'; N = $N; S = $S; D = $D; Max = $Max; Desc = $Desc; Format = $Format } }
+function Dt([string]$N, [string]$S, [string]$D, [string]$Desc) { @{ K = 'Date'; N = $N; S = $S; D = $D; Desc = $Desc } }
+function Dtm([string]$N, [string]$S, [string]$D, [string]$Desc) { @{ K = 'DateTime'; N = $N; S = $S; D = $D; Desc = $Desc } }
+function I([string]$N, [string]$S, [string]$D, [int]$Min, [int]$Max, [string]$Desc, [string]$Level = 'None') { @{ K = 'Int'; N = $N; S = $S; D = $D; Min = $Min; Max = $Max; Desc = $Desc; Level = $Level } }
+function B([string]$N, [string]$S, [string]$D, [string]$Desc) { @{ K = 'Bool'; N = $N; S = $S; D = $D; Desc = $Desc } }
+function M([string]$N, [string]$S, [string]$D, [string]$Desc) { @{ K = 'Money'; N = $N; S = $S; D = $D; Desc = $Desc } }
+function C([string]$N, [string]$S, [string]$D, [string[]]$Labels, [string]$Desc, [int]$Default = -1) { @{ K = 'Local'; N = $N; S = $S; D = $D; Labels = $Labels; Desc = $Desc; Default = $Default } }
+function L([string]$N, [string]$S, [string]$D, [string]$Target, [string]$Desc, [string]$Delete = 'Restrict', [string]$Menu = 'DoNotDisplay', [string]$Rel = '', [string]$Level = 'None') {
+    @{ K = 'Lookup'; N = $N; S = $S; D = $D; Target = $Target; Desc = $Desc; Delete = $Delete; Menu = $Menu; Rel = $Rel; Level = $Level }
+}
+
+function Get-LandingColumns {
+    @(
+        S 'sprk_sourcesystem' 'sprk_SourceSystem' 'Source System' 50 'Landing contract: the system the record was imported from. Null for records created in Spaarke.'
+        S 'sprk_sourceid' 'sprk_SourceId' 'Source Id' 100 'Landing contract: the record id in the source system (URL-safe). Alternate key with Source System.'
+        S 'sprk_sourceetag' 'sprk_SourceEtag' 'Source ETag' 100 'Landing contract: the source record version used to skip unchanged rows on re-import.'
+        Dtm 'sprk_sourceasof' 'sprk_SourceAsOf' 'Source As Of' 'Landing contract: the date and time the source data was current.'
+    )
+}
+
+$RenewalColumns = @(
+    # What
+    L 'sprk_rightid' 'sprk_RightId' 'Right' $Right 'The right the renewal period belongs to. Required. A right has one row per period (alternate key with the design item and the period number).' -Menu 'UseCollectionName' -Rel 'sprk_ipright_iprenewal_right' -Level 'SystemRequired'
+    L 'sprk_designitemid' 'sprk_DesignItemId' 'Design Item' $DesignItem 'The design item the renewal is for, where renewal is per design. Empty when the right renews as a whole. A citation, not a parent: the right is the parent.' -Rel 'sprk_ipdesignitem_iprenewal_designitem'
+    S 'sprk_classesrenewed' 'sprk_ClassesRenewed' 'Classes Renewed' 200 'Trademarks: the class numbers this renewal covers, as a text list (for example 9, 35, 42). Empty = all classes of the right.'
+    I 'sprk_periodnumber' 'sprk_PeriodNumber' 'Period Number' 1 200 'The renewal period: annuity year or renewal term number. Required: a member of the alternate key. Written by the engine through the BFF.' -Level 'SystemRequired'
+    Dt 'sprk_basisdate' 'sprk_BasisDate' 'Basis Date' 'The date the period is counted from (see Basis Kind). Written by the engine through the BFF.'
+    C 'sprk_basiskind' 'sprk_BasisKind' 'Basis Kind' $BasisKindLabels 'What the basis date is: filing, grant, registration, international registration date, or the expiry of the term (the anchor of the next term).'
+    # When
+    Dt 'sprk_duedate' 'sprk_DueDate' 'Due Date' 'The date the period is due. Empty while the period is due with the grant fee. Written by the engine through the BFF.'
+    Dt 'sprk_graceperiodend' 'sprk_GracePeriodEnd' 'Grace Period End' 'The last day the period can still be paid with a surcharge. Written by the engine through the BFF.'
+    Dt 'sprk_instructiondeadline' 'sprk_InstructionDeadline' 'Instruction Deadline' 'The date the client must decide by, before the payer''s cut-off. Written by the engine through the BFF.'
+    Dt 'sprk_originalduedate' 'sprk_OriginalDueDate' 'Original Due Date' 'The due date before any recalculation (R-07). Written by the engine through the BFF.'
+    B 'sprk_manuallypinned' 'sprk_ManuallyPinned' 'Manually Pinned' 'A user-fixed date the engine does not move (R-07).'
+    B 'sprk_duewithgrantfee' 'sprk_DueWithGrantFee' 'Due With Grant Fee' 'The period has no calendar date: it is due with the grant (issue) fee, and the due date stays empty until that Action exists (R-07).'
+    I 'sprk_periodscovered' 'sprk_PeriodsCovered' 'Periods Covered' 1 200 'How many periods one payment covers (R-07). One for an ordinary renewal.'
+    # Decision
+    C 'sprk_decision' 'sprk_Decision' 'Decision' $DecisionLabels 'Pay, abandon, hold or undecided (design 9.2). Recorded only through the BFF decision path (fact contract 3.6, W5).' -Default 100000000
+    C 'sprk_decisionactor' 'sprk_DecisionActor' 'Decision Actor' $DecisionActorLabels 'Who decided: a user, or the standing instruction when the instruction decided it (design 9.4).'
+    L 'sprk_decidedbyid' 'sprk_DecidedById' 'Decided By' 'systemuser' 'The user who decided. Empty when the standing instruction decided.' -Delete 'RemoveLink' -Rel 'sprk_systemuser_iprenewal_decidedby'
+    Dtm 'sprk_decidedon' 'sprk_DecidedOn' 'Decided On' 'When the decision was recorded.'
+    @{ K = 'Memo'; N = 'sprk_decisionreason'; S = 'sprk_DecisionReason'; D = 'Decision Reason'; Max = 2000; Desc = 'Why (required for an abandon; the Decision Record holds the entry).' }
+    C 'sprk_outcome' 'sprk_Outcome' 'Outcome' $OutcomeLabels 'The terminal outcome of the period (R-07): paid, paid by another channel, not payable, abandoned, cancelled or on hold. A period is recorded when it has a terminal outcome.'
+    # Agent confirmation
+    S 'sprk_agentconfirmation' 'sprk_AgentConfirmation' 'Agent Confirmation' 200 'The agent''s confirmation (a reference or a value), separate from the client''s instruction (R-07).'
+    S 'sprk_agentconfirmedby' 'sprk_AgentConfirmedBy' 'Agent Confirmed By' 100 'The person at the agent who confirmed, as the agent gave it (R-07).'
+    Dt 'sprk_agentconfirmedon' 'sprk_AgentConfirmedOn' 'Agent Confirmed On' 'The date the agent confirmed (R-07).'
+    # Payer
+    C 'sprk_payerkind' 'sprk_PayerKind' 'Payer Kind' $PayerKindLabels 'Who pays the period: the annuity provider, the agent or the firm itself (in-house).'
+    S 'sprk_payerreference' 'sprk_PayerReference' 'Payer Reference' 100 'The payer''s reference for this period.'
+    Dt 'sprk_paidon' 'sprk_PaidOn' 'Paid On' 'The date the period was paid. Read by the fact contract (renewal.lastPaidOn) and used as the base date of the completion Action.'
+    # Money (the currency is the platform's transactioncurrencyid, one per row)
+    M 'sprk_officialfee' 'sprk_OfficialFee' 'Official Fee' 'The office''s fee for the period, in the row''s currency.'
+    M 'sprk_servicefee' 'sprk_ServiceFee' 'Service Fee' 'The agent or provider service fee for the period, in the row''s currency.'
+    M 'sprk_surcharge' 'sprk_Surcharge' 'Surcharge' 'The late-payment surcharge, in the row''s currency.'
+    C 'sprk_amountbasis' 'sprk_AmountBasis' 'Amount Basis' $AmountBasisLabels 'Whether the amounts are an estimate or the actual amounts.'
+    S 'sprk_quoteurl' 'sprk_QuoteUrl' 'Quote Link' 500 'Link to the payer''s quote for the period.' 'Url'
+    S 'sprk_orderurl' 'sprk_OrderUrl' 'Order Link' 500 'Link to the order placed with the payer.' 'Url'
+    S 'sprk_invoiceurl' 'sprk_InvoiceUrl' 'Invoice Link' 500 'Link to the payer''s invoice for the period.' 'Url'
+    # Pipeline
+    C 'sprk_pipeline' 'sprk_Pipeline' 'Pipeline' $PipelineLabels 'Where the period is in the payment pipeline: unprocessed, reminder sent, instructed to pay or abandon, paid awaiting receipt, receipt received, closed, abandoned, lapsed.'
+    # Basis facts (as applied when the period was written)
+    C 'sprk_entitysizeapplied' 'sprk_EntitySizeApplied' 'Entity Size Applied' $EntitySizeLabels 'The entity size (reduced-fee status) the fee was worked out with. The same set as the right''s entity size.'
+    I 'sprk_claimscount' 'sprk_ClaimsCount' 'Claims Counted' 0 100000 'The number of claims the fee was worked out with (a number only; claim text is never stored here).'
+    I 'sprk_classordesigncount' 'sprk_ClassOrDesignCount' 'Classes or Designs Counted' 0 1000 'The number of classes or designs the fee was worked out with.'
+    # Engine output reference (traceability only: the key and the version of the rule that produced the period, never its content)
+    S 'sprk_engineruleref' 'sprk_EngineRuleRef' 'Engine Rule Reference' 100 'Traceability: the key of the engine schedule rule that produced this period. A reference only; the rule itself lives in the rules engine.'
+    S 'sprk_engineruleversion' 'sprk_EngineRuleVersion' 'Engine Rule Version' 50 'Traceability: the version (release) of that rule when the period was written.'
+    # Access stamp
+    L 'sprk_regardingipfamily' 'sprk_RegardingIPFamily' 'Regarding IP Family' $Family 'The family core-ancestor stamp (ADR-034): the family of the right. Written by the BFF.' -Rel 'sprk_ipfamily_iprenewal_regardingipfamily'
+) + (Get-LandingColumns)
+
+$Tables = @(
+    @{ Name = $Renewal; Display = 'IP Renewal'; Plural = 'IP Renewals'; Ownership = 'UserOwned'; PrimaryLen = 400; Primary = 'Renewal title'
+       Desc = 'One renewal or annuity period of one right that the rules engine has written (design 9.2, FR-21): the next period only. Later periods are projected by the engine on read and have no row. Holds the decision, outcome, payer, money and pipeline; holds no renewal rule.'
+       Columns = $RenewalColumns
+       Keys = @(
+           @{ Schema = 'sprk_iprenewal_rightperiod'; Display = 'Right, design item and period (unique)'; Attrs = @('sprk_rightid', 'sprk_designitemid', 'sprk_periodnumber') }
+           @{ Schema = 'sprk_iprenewal_source'; Display = 'Renewal source system and id (landing)'; Attrs = @('sprk_sourcesystem', 'sprk_sourceid') }
+       ) }
+)
+
+# ── Local definition builders ────────────────────────────────────────────────────────────────────────────────────
+function New-IntDef([string]$Schema, [string]$Display, [string]$Description, [int]$Min, [int]$Max) {
+    @{ '@odata.type' = 'Microsoft.Dynamics.CRM.IntegerAttributeMetadata'; SchemaName = $Schema; DisplayName = New-Label $Display
+       Description = New-Label $Description; RequiredLevel = @{ Value = 'None' }; Format = 'None'; MinValue = $Min; MaxValue = $Max }
+}
+function New-BoolDef([string]$Schema, [string]$Display, [string]$Description) {
+    @{ '@odata.type' = 'Microsoft.Dynamics.CRM.BooleanAttributeMetadata'; SchemaName = $Schema; DisplayName = New-Label $Display
+       Description = New-Label $Description; RequiredLevel = @{ Value = 'None' }; DefaultValue = $false
+       OptionSet = @{ TrueOption = @{ Value = 1; Label = (New-Label 'Yes') }; FalseOption = @{ Value = 0; Label = (New-Label 'No') } } }
+}
+
+$ModeText = if ($Apply) { 'APPLY' } elseif ($Verify) { 'VERIFY (read-only)' } elseif ($Probe) { 'PROBE (writes and deletes test rows)' } else { 'DRY RUN (read-only; pass -Apply to write)' }
+Write-Host ''
+Write-Host "Set-IpRenewalSchema  -  $ModeText" -ForegroundColor White
+Write-Host "Environment: $EnvironmentUrl   Table: $Renewal   Solution: $SolutionUniqueName"
+
+$State = Initialize-EbillingSchema -EnvironmentUrl $EnvironmentUrl -SolutionUniqueName $SolutionUniqueName -DryRun:$DryRun -UnqualifiedTallies
+$script:Gaps = [System.Collections.Generic.List[string]]::new()
+function Report([string]$Kind, [string]$What) {
+    $color = switch ($Kind) { 'OK' { 'Green' } 'INFO' { 'Gray' } 'DEFERRED' { 'DarkYellow' } default { 'Red' } }
+    Write-Host ("  {0,-8} {1}" -f $Kind, $What) -ForegroundColor $color
+    if ($Kind -in 'FAIL', 'MISSING') { $script:Gaps.Add($What) }
+}
+
+# ── Apply helpers ────────────────────────────────────────────────────────────────────────────────────────────────
+function Set-TableAudit([string]$Table) {
+    $path = "EntityDefinitions(LogicalName='$Table')"
+    $e = Get-DvOrNull $path -Retries 4
+    if (-not $e) { return }
+    if ($e.IsAuditEnabled.Value -eq $true) { $State.Skipped.Add("$Table audit"); Write-Host "  skipped  audit on $Table (already enabled)" -ForegroundColor Yellow; return }
+    if ($DryRun) { $State.Changed.Add("$Table audit"); Write-Host "  WOULD ENABLE audit on $Table" -ForegroundColor Cyan; return }
+    try {
+        $e.IsAuditEnabled.Value = $true
+        Invoke-WhilePropagating { Invoke-Dv -Path $path -Method PUT -Body $e -ExtraHeaders @{ 'MSCRM.MergeLabels' = 'true' } | Out-Null }
+        $State.Changed.Add("$Table audit"); Write-Host "  CHANGED  audit enabled on $Table" -ForegroundColor Green
+    } catch {
+        $State.Deferred.Add("$Table audit (could not enable: $($_.Exception.Message))")
+        Write-Host "  WARNING: could not enable audit on $Table ($($_.Exception.Message)); reported as deferred" -ForegroundColor DarkYellow
+    }
+}
+
+function Add-SpecColumn([string]$Table, $c) {
+    switch ($c.K) {
+        'Str' { Add-Column $c.N (New-StringDef $c.S $c.D $c.Desc $c.Max $c.Format) 'String' }
+        'Memo' { Add-Column $c.N (New-MemoDef $c.S $c.D $c.Desc $c.Max) 'Memo' }
+        'Date' { Add-Column $c.N (New-DateOnlyDef $c.S $c.D $c.Desc) 'DateTime' }
+        'DateTime' { Add-Column $c.N (New-DateTimeDef $c.S $c.D $c.Desc) 'DateTime' }
+        'Bool' { Add-Column $c.N (New-BoolDef $c.S $c.D $c.Desc) 'Boolean' }
+        'Money' { Add-Column $c.N (New-MoneyDef $c.S $c.D $c.Desc) 'Money' }
+        'Int' {
+            Add-Column $c.N (New-IntDef $c.S $c.D $c.Desc $c.Min $c.Max) 'Integer'
+            if ($c.Level -ne 'None') { Set-IntegerRequiredLevel -Table $Table -Column $c.N -Level $c.Level }
+        }
+        'Local' { Add-LocalChoice -Column $c.N -Schema $c.S -Display $c.D -Description $c.Desc -Labels $c.Labels -DefaultValue $c.Default }
+        'Lookup' {
+            $rel = if ($c.Rel) { $c.Rel } else { "sprk_$($c.Target)_$($Table)_$($c.N)" }
+            Add-Lookup -Column $c.N -SchemaName $c.S -RelSchema $rel -Target $c.Target -Display $c.D -Description $c.Desc -DeleteBehavior $c.Delete -MenuBehavior $c.Menu
+            if ($c.Level -ne 'None') { Set-LookupRequiredLevel -Table $Table -Column $c.N -Level $c.Level }
+        }
+    }
+}
+
+# ── Verify helpers ───────────────────────────────────────────────────────────────────────────────────────────────
+$AttrType = @{ Str = 'String'; Memo = 'Memo'; Date = 'DateTime'; DateTime = 'DateTime'; Int = 'Integer'; Bool = 'Boolean'; Money = 'Money'; Local = 'Picklist'; Lookup = 'Lookup' }
+
+function Read-TableChecks($t) {
+    $table = $t.Name
+    Write-Host "  -- $table" -ForegroundColor White
+    $ent = Get-DvOrNull "EntityDefinitions(LogicalName='$table')?`$select=MetadataId,LogicalName,OwnershipType,PrimaryNameAttribute,IsAuditEnabled" -Retries 2
+    if (-not $ent) { Report 'MISSING' "table $table"; return $null }
+    if ($ent.OwnershipType -ne $t.Ownership) { Report 'FAIL' "$table is $($ent.OwnershipType), expected $($t.Ownership)" } else { Report 'OK' "table $table ($($t.Ownership), primary name $($ent.PrimaryNameAttribute))" }
+    if ($ent.IsAuditEnabled.Value -ne $true) { Report 'FAIL' "$table audit is not enabled" } else { Report 'OK' "$table audit enabled" }
+    foreach ($c in $t.Columns) {
+        $a = Get-Attr $table $c.N 'LogicalName,AttributeType,MetadataId,RequiredLevel'
+        if (-not $a) { Report 'MISSING' "$table.$($c.N) ($($c.K))"; continue }
+        if ("$($a.AttributeType)" -ne $AttrType[$c.K]) { Report 'FAIL' "$table.$($c.N) is $($a.AttributeType), expected $($AttrType[$c.K])"; continue }
+        $extra = ''
+        if ($c.K -eq 'Lookup') {
+            $lk = Get-DvOrNull "EntityDefinitions(LogicalName='$table')/Attributes(LogicalName='$($c.N)')/Microsoft.Dynamics.CRM.LookupAttributeMetadata?`$select=Targets"
+            if (-not $lk -or @($lk.Targets) -notcontains $c.Target) { Report 'FAIL' "$table.$($c.N) targets [$(@($lk.Targets) -join ',')], expected $($c.Target)"; continue }
+            if ($c.Level -ne 'None' -and $a.RequiredLevel.Value -ne $c.Level) { Report 'FAIL' "$table.$($c.N) is '$($a.RequiredLevel.Value)', expected $($c.Level)"; continue }
+            $extra = " -> $($c.Target)$(if ($c.Level -ne 'None') { ', ' + $c.Level })"
+        }
+        elseif ($c.K -eq 'Int') {
+            $ia = Get-DvOrNull "EntityDefinitions(LogicalName='$table')/Attributes(LogicalName='$($c.N)')/Microsoft.Dynamics.CRM.IntegerAttributeMetadata?`$select=MinValue,MaxValue" -Retries 2
+            if (-not $ia -or [int]$ia.MinValue -ne $c.Min -or [int]$ia.MaxValue -ne $c.Max) { Report 'FAIL' "$table.$($c.N) range is $($ia.MinValue)..$($ia.MaxValue), expected $($c.Min)..$($c.Max)"; continue }
+            if ($c.Level -ne 'None' -and $a.RequiredLevel.Value -ne $c.Level) { Report 'FAIL' "$table.$($c.N) is '$($a.RequiredLevel.Value)', expected $($c.Level)"; continue }
+            $extra = ", $($c.Min)..$($c.Max)$(if ($c.Level -ne 'None') { ', ' + $c.Level })"
+        }
+        elseif ($c.K -eq 'Local') {
+            $have = @(Get-PicklistLabels $table $c.N)
+            if ($have.Count -ne $c.Labels.Count -or @($have | Where-Object { $_ -notin $c.Labels }).Count -gt 0) { Report 'FAIL' "$table.$($c.N) options are [$($have -join ', ')], expected [$($c.Labels -join ', ')]"; continue }
+            $extra = " ($($have.Count) options)"
+        }
+        Report 'OK' "$table.$($c.N) ($($c.K)$extra)"
+    }
+    return $ent
+}
+
+function Read-Checks {
+    $script:Gaps.Clear()
+    $ents = @{}
+    foreach ($t in $Tables) { $ents[$t.Name] = Read-TableChecks $t }
+    $hasTable = -not ($script:Gaps | Where-Object { $_ -like 'table *' })
+
+    if ($hasTable) {
+        Write-Host '  -- relationships' -ForegroundColor White
+        $h = Get-DvOrNull "EntityDefinitions(LogicalName='$Renewal')/OneToManyRelationships?`$filter=IsHierarchical eq true&`$select=SchemaName"
+        if (@($h.value).Count -ne 0) { Report 'FAIL' "$Renewal has a hierarchical relationship; expected none" } else { Report 'OK' "$Renewal has no hierarchical relationship" }
+        foreach ($c in @($RenewalColumns | Where-Object { $_.K -eq 'Lookup' })) {
+            $rels = Get-DvOrNull "EntityDefinitions(LogicalName='$Renewal')/ManyToOneRelationships?`$filter=ReferencingAttribute eq '$($c.N)'&`$select=SchemaName,CascadeConfiguration" -Retries 1
+            $r = @($rels.value) | Select-Object -First 1
+            if (-not $r) { continue }
+            if ($c.Delete -and $r.CascadeConfiguration.Delete -ne $c.Delete) { Report 'FAIL' "$Renewal.$($c.N) delete behaviour is $($r.CascadeConfiguration.Delete), expected $($c.Delete)" }
+        }
+        Report 'INFO' 'relationship delete behaviours match the specification (Restrict on the right, design item and family lookups, RemoveLink on the deciding user)'
+
+        Write-Host '  -- currency' -ForegroundColor White
+        if (Get-Attr $Renewal 'transactioncurrencyid') { Report 'OK' "$Renewal.transactioncurrencyid (the row's currency; the three money columns share it)" }
+        else { Report 'MISSING' "$Renewal.transactioncurrencyid (created by the platform with the first money column)" }
+
+        Write-Host '  -- alternate keys' -ForegroundColor White
+        $keys = Get-Keys $Renewal
+        foreach ($want in $Tables[0].Keys) {
+            $k = $keys | Where-Object { $_.SchemaName -eq $want.Schema } | Select-Object -First 1
+            if (-not $k) { Report 'MISSING' "key $($want.Schema)"; continue }
+            if ((@($k.KeyAttributes | Sort-Object) -join ',') -ne (@($want.Attrs | Sort-Object) -join ',')) { Report 'FAIL' "key $($want.Schema) is on [$(@($k.KeyAttributes) -join ', ')], expected [$($want.Attrs -join ', ')]"; continue }
+            if ($k.EntityKeyIndexStatus -ne 'Active') { Report 'FAIL' "key $($want.Schema) index is $($k.EntityKeyIndexStatus), expected Active"; continue }
+            Report 'OK' "key $($want.Schema) on ($($want.Attrs -join ' + ')), index Active"
+        }
+    }
+
+    Write-Host '  -- negative checks (FR-21: no renewal or annuity rule, schedule or future-period column or table; no plugin)' -ForegroundColor White
+    if ($hasTable) {
+        $labelled = @((Get-DvOrNull "EntityDefinitions(LogicalName='$Renewal')/Attributes?`$select=LogicalName,DisplayName,AttributeOf" -Retries 2).value | Where-Object { $_.LogicalName -like 'sprk_*' -and -not $_.AttributeOf })
+        $hits = @($labelled | Where-Object { Test-RuleColumn -LogicalName $_.LogicalName -Label $_.DisplayName.UserLocalizedLabel.Label -Allowed $RenewalEngineRefAllowed })
+        if ($hits.Count -gt 0) { Report 'FAIL' "$Renewal has rule-, schedule- or future-period-named column(s): $(($hits | ForEach-Object { $_.LogicalName }) -join ', ') (FR-21)" }
+        else { Report 'OK' "$Renewal`: no rule, schedule or future-period column (only the two engine output reference columns)" }
+        $spec = @($RenewalColumns | ForEach-Object { $_.N })
+        $extra = @($labelled | Where-Object { $_.LogicalName -notin $spec -and $_.LogicalName -ne 'sprk_name' -and $_.LogicalName -ne 'sprk_iprenewalid' -and $_.LogicalName -ne 'sprk_importbatchid' })
+        if ($extra.Count -gt 0) { Report 'FAIL' "$Renewal has custom column(s) the specification does not list: $(($extra | ForEach-Object { $_.LogicalName }) -join ', ')" }
+        else { Report 'OK' "$Renewal`: no custom column outside the specification" }
+        try {
+            $steps = Get-DvOrNull "sdkmessageprocessingsteps?`$select=name&`$expand=plugintypeid(`$select=assemblyname)&`$filter=sdkmessagefilterid/primaryobjecttypecode eq '$Renewal'" -Retries 1
+            $custom = @($steps.value | Where-Object { "$($_.plugintypeid.assemblyname)" -notlike 'Microsoft.*' })
+            if ($custom.Count -gt 0) { Report 'FAIL' "$Renewal has $($custom.Count) non-platform plugin step(s) registered (ADR-002)" } else { Report 'OK' "$Renewal`: no plugin step registered (only the $(@($steps.value).Count) platform steps)" }
+        } catch { Report 'INFO' "$Renewal`: plugin-step query not available ($($_.Exception.Message))" }
+    }
+    foreach ($name in @($Right, $Family, $Office)) {
+        $attrs = Get-DvOrNull "EntityDefinitions(LogicalName='$name')/Attributes?`$select=LogicalName,DisplayName,AttributeOf" -Retries 2
+        if (-not $attrs) { Report 'INFO' "$name not readable; skipped"; continue }
+        $hits = @($attrs.value | Where-Object { $_.LogicalName -like 'sprk_*' -and -not $_.AttributeOf } |
+            Where-Object { Test-RuleColumn -LogicalName $_.LogicalName -Label $_.DisplayName.UserLocalizedLabel.Label -Allowed $RightRenewalAllowed -AlsoRenewalNamed })
+        if ($hits.Count -gt 0) { Report 'FAIL' "$name has renewal rule, annuity or future-period column(s) outside the allowed list: $(($hits | ForEach-Object { $_.LogicalName }) -join ', ') (FR-21)" }
+        else { Report 'OK' "$name`: no renewal rule, annuity or future-period column" }
+    }
+    $tables = @((Get-DvOrNull 'EntityDefinitions?$select=LogicalName' -Retries 1).value | Where-Object { $_.LogicalName -like 'sprk_ip*' -or $_.LogicalName -match 'annuit|renewal' })
+    $badTables = @($tables | Where-Object { $_.LogicalName -match 'annuit|renewalrule|ipschedule|cycleschedule|feetable|termlength' })
+    if ($badTables.Count -gt 0) { Report 'FAIL' "table(s) that hold renewal or annuity rules: $(($badTables | ForEach-Object { $_.LogicalName }) -join ', ') (FR-21)" }
+    else { Report 'OK' "no annuity, renewal-rule, schedule or fee-table table exists ($(@($tables).Count) sprk_ip* / renewal-named tables checked)" }
+
+    Write-Host '  -- onboarding lookup' -ForegroundColor White
+    $ib = Get-DvOrNull "EntityDefinitions(LogicalName='$ImportBatchTable')?`$select=LogicalName" -Retries 1
+    if (-not $ib) { Report 'DEFERRED' "$ImportBatchTable does not exist in this environment: $Renewal.sprk_importbatchid not added (notes/defer-issues.md; later column-only change)" }
+    elseif ($hasTable) {
+        if (-not (Get-Attr $Renewal 'sprk_importbatchid')) { Report 'MISSING' "$Renewal.sprk_importbatchid (onboarding's $ImportBatchTable exists)" } else { Report 'OK' "$Renewal.sprk_importbatchid" }
+    }
+
+    if (-not $hasTable) { return }
+    Write-Host '  -- solution membership' -ForegroundColor White
+    . (Join-Path $PSScriptRoot 'common/DataverseSolutionMembership.ps1')
+    $api = "$EnvironmentUrl/api/data/v9.2"
+    $headers = @{ Authorization = "Bearer $(Get-DataverseToken)"; Accept = 'application/json'; 'OData-MaxVersion' = '4.0'; 'OData-Version' = '4.0'; Consistency = 'Strong' }
+    $sol = Invoke-RestMethod -Uri "$api/solutions?`$select=solutionid,ismanaged&`$filter=uniquename eq '$SolutionUniqueName'" -Headers $headers
+    if (@($sol.value).Count -eq 0) { Report 'FAIL' "solution $SolutionUniqueName not found"; return }
+    $membership = Get-DvSolutionMembership -Api $api -Headers $headers -SolutionId $sol.value[0].solutionid
+    foreach ($t in $Tables) {
+        $e = $ents[$t.Name]
+        if (-not (Test-DvInSolution -Membership $membership -ComponentId $e.MetadataId)) { Report 'FAIL' "table $($t.Name) is not in $SolutionUniqueName"; continue }
+        $outside = @()
+        foreach ($c in $t.Columns) {
+            $a = Get-Attr $t.Name $c.N 'LogicalName,MetadataId'
+            if ($a -and -not (Test-DvInSolution -Membership $membership -ComponentId $a.MetadataId -TableMetadataId $e.MetadataId)) { $outside += $c.N }
+        }
+        if ($outside.Count -gt 0) { Report 'FAIL' "$($t.Name): not in ${SolutionUniqueName}: $($outside -join ', ')" } else { Report 'OK' "$($t.Name) and all its columns ship in $SolutionUniqueName" }
+    }
+}
+
+# ── Probe (proves the table with real rows, then deletes them) ───────────────────────────────────────────────────
+function Invoke-Probe {
+    $set = @{}
+    foreach ($n in @($Renewal, $Right, $Family, $DesignItem)) {
+        $set[$n] = (Get-DvOrNull "EntityDefinitions(LogicalName='$n')?`$select=EntitySetName" -Retries 2).EntitySetName
+        if (-not $set[$n]) { throw "Table $n does not exist yet; run -Apply (and tasks 012 and 050) first." }
+    }
+    $optValue = { param($column, $label) foreach ($o in ((Get-DvOrNull "EntityDefinitions(LogicalName='$Renewal')/Attributes(LogicalName='$column')/Microsoft.Dynamics.CRM.PicklistAttributeMetadata?`$select=LogicalName&`$expand=OptionSet(`$select=Options)").OptionSet.Options)) { if ($o.Label.UserLocalizedLabel.Label -eq $label) { return $o.Value } } }
+    $ipPatent = ((Get-DvOrNull "GlobalOptionSetDefinitions(Name='sprk_iptype')/Microsoft.Dynamics.CRM.OptionSetMetadata?`$select=Options").Options | Where-Object { $_.Label.UserLocalizedLabel.Label -eq 'Patent' } | Select-Object -First 1).Value
+    $ipDesign = ((Get-DvOrNull "GlobalOptionSetDefinitions(Name='sprk_iptype')/Microsoft.Dynamics.CRM.OptionSetMetadata?`$select=Options").Options | Where-Object { $_.Label.UserLocalizedLabel.Label -eq 'Design' } | Select-Object -First 1).Value
+    $created = [System.Collections.Generic.List[string]]::new()   # "entityset(id)" in creation order
+    $results = [System.Collections.Generic.List[string]]::new()
+    $failed = $false
+    function Add-ProbeRow([string]$Table, $Body) {
+        $r = Invoke-Dv -Path $set[$Table] -Method POST -Body $Body -ExtraHeaders @{ Prefer = 'return=representation' } -NoRetry
+        $id = $r."${Table}id"
+        $created.Add("$($set[$Table])($id)"); return $id
+    }
+    function Test-Refused([scriptblock]$Action) { try { & $Action | Out-Null; return $null } catch { return $_.Exception.Message } }
+    try {
+        $famP = Add-ProbeRow $Family @{ sprk_name = 'IP060 PROBE patent family'; sprk_iptype = $ipPatent }
+        $rP = Add-ProbeRow $Right @{ sprk_name = 'IP060 PROBE patent right'; 'sprk_FamilyId@odata.bind' = "/$($set[$Family])($famP)"; sprk_iptype = $ipPatent }
+        $rP2 = Add-ProbeRow $Right @{ sprk_name = 'IP060 PROBE patent right 2'; 'sprk_FamilyId@odata.bind' = "/$($set[$Family])($famP)"; sprk_iptype = $ipPatent }
+        $famD = Add-ProbeRow $Family @{ sprk_name = 'IP060 PROBE design family'; sprk_iptype = $ipDesign }
+        $rD = Add-ProbeRow $Right @{ sprk_name = 'IP060 PROBE design right'; 'sprk_FamilyId@odata.bind' = "/$($set[$Family])($famD)"; sprk_iptype = $ipDesign }
+        $i1 = Add-ProbeRow $DesignItem @{ sprk_name = 'IP060 PROBE design 1'; sprk_itemnumber = 1; 'sprk_RightId@odata.bind' = "/$($set[$Right])($rD)" }
+        $i2 = Add-ProbeRow $DesignItem @{ sprk_name = 'IP060 PROBE design 2'; sprk_itemnumber = 2; 'sprk_RightId@odata.bind' = "/$($set[$Right])($rD)" }
+
+        # A: a full period row reads back as written (dates, choices, bools, money, R-07 fields, engine reference).
+        $body = @{
+            sprk_name = 'IP060 PROBE period 4'; sprk_periodnumber = 4; 'sprk_RightId@odata.bind' = "/$($set[$Right])($rP)"; 'sprk_RegardingIPFamily@odata.bind' = "/$($set[$Family])($famP)"
+            sprk_basisdate = '2024-03-01'; sprk_basiskind = (& $optValue 'sprk_basiskind' 'Grant date'); sprk_duedate = '2028-03-31'; sprk_graceperiodend = '2028-09-30'; sprk_instructiondeadline = '2028-02-15'
+            sprk_originalduedate = '2028-03-31'; sprk_manuallypinned = $true; sprk_duewithgrantfee = $false; sprk_periodscovered = 2
+            sprk_decision = (& $optValue 'sprk_decision' 'Pay'); sprk_decisionactor = (& $optValue 'sprk_decisionactor' 'Standing instruction'); sprk_outcome = (& $optValue 'sprk_outcome' 'Paid by another channel')
+            sprk_agentconfirmation = 'CONF-1'; sprk_agentconfirmedby = 'A. Agent'; sprk_agentconfirmedon = '2028-02-20'
+            sprk_payerkind = (& $optValue 'sprk_payerkind' 'Provider'); sprk_payerreference = 'PAY-9'; sprk_paidon = '2028-03-01'
+            sprk_officialfee = 123.45; sprk_servicefee = 20; sprk_surcharge = 0; sprk_amountbasis = (& $optValue 'sprk_amountbasis' 'Estimate')
+            sprk_quoteurl = 'https://example.test/quote/1'; sprk_pipeline = (& $optValue 'sprk_pipeline' 'Paid, awaiting receipt')
+            sprk_entitysizeapplied = (& $optValue 'sprk_entitysizeapplied' 'Small'); sprk_claimscount = 12; sprk_classordesigncount = 3
+            sprk_engineruleref = 'PROBE.RULE'; sprk_engineruleversion = '0.0.1'; sprk_classesrenewed = '9, 35'
+        }
+        $p4 = Add-ProbeRow $Renewal $body
+        $r4 = Invoke-Dv "$($set[$Renewal])($p4)?`$select=sprk_periodnumber,sprk_duedate,sprk_manuallypinned,sprk_duewithgrantfee,sprk_periodscovered,sprk_decisionactor,sprk_outcome,sprk_officialfee,sprk_paidon,sprk_engineruleref,sprk_classesrenewed,_transactioncurrencyid_value"
+        if ($r4.sprk_periodnumber -eq 4 -and $r4.sprk_duedate -eq '2028-03-31' -and $r4.sprk_manuallypinned -eq $true -and $r4.sprk_duewithgrantfee -eq $false -and $r4.sprk_periodscovered -eq 2 -and
+            $r4.sprk_decisionactor -eq (& $optValue 'sprk_decisionactor' 'Standing instruction') -and $r4.sprk_outcome -eq (& $optValue 'sprk_outcome' 'Paid by another channel') -and [decimal]$r4.sprk_officialfee -eq 123.45 -and $r4.sprk_paidon -eq '2028-03-01' -and
+            $r4.sprk_engineruleref -eq 'PROBE.RULE' -and $r4.sprk_classesrenewed -eq '9, 35') {
+            $results.Add('PASS  a full period row (dates, R-07 fields, standing-instruction actor, outcome Paid by another channel, money, engine reference) reads back as written')
+        } else { $failed = $true; $results.Add('FAIL  the period row did not read back as written') }
+        if ($r4._transactioncurrencyid_value) { $results.Add('PASS  the row took a currency from the platform default (transactioncurrencyid is set)') }
+        else { $results.Add('INFO  the row has no currency when the create names none: the BFF must set transactioncurrencyid (task 063)') }
+
+        # B: the same right + design item (none) + period twice. Dataverse may not enforce a key with a null member (task 050); record the answer.
+        $dupNull = Test-Refused { Add-ProbeRow $Renewal @{ sprk_name = 'IP060 PROBE period 4 again'; sprk_periodnumber = 4; 'sprk_RightId@odata.bind' = "/$($set[$Right])($rP)" } }
+        if ($dupNull -and $dupNull -match '0x80060892|412|duplicate') { $results.Add('INFO  a second row for the same right and period with NO design item was refused by the key (null member enforced)') }
+        else { $results.Add('INFO  a second row for the same right and period with NO design item was ACCEPTED: the key does not cover a null design item here, so the one-row-per-period rule for a whole-right renewal is the BFF''s (task 063, one open period per right and design item)') }
+        $other = Test-Refused { Add-ProbeRow $Renewal @{ sprk_name = 'IP060 PROBE period 4 on another right'; sprk_periodnumber = 4; 'sprk_RightId@odata.bind' = "/$($set[$Right])($rP2)" } }
+        if (-not $other) { $results.Add('PASS  the same period number on another right was written') } else { $failed = $true; $results.Add("FAIL  period 4 on another right was refused: $other") }
+        $p5 = Add-ProbeRow $Renewal @{ sprk_name = 'IP060 PROBE period 5'; sprk_periodnumber = 5; 'sprk_RightId@odata.bind' = "/$($set[$Right])($rP)" }
+        $results.Add('PASS  a different period number on the same right was written')
+
+        # C: per-design renewals: the key enforces right + design item + period when the design item is set.
+        $d1 = Add-ProbeRow $Renewal @{ sprk_name = 'IP060 PROBE design 1 period 1'; sprk_periodnumber = 1; 'sprk_RightId@odata.bind' = "/$($set[$Right])($rD)"; 'sprk_DesignItemId@odata.bind' = "/$($set[$DesignItem])($i1)" }
+        $d2 = Add-ProbeRow $Renewal @{ sprk_name = 'IP060 PROBE design 2 period 1'; sprk_periodnumber = 1; 'sprk_RightId@odata.bind' = "/$($set[$Right])($rD)"; 'sprk_DesignItemId@odata.bind' = "/$($set[$DesignItem])($i2)" }
+        $results.Add('PASS  period 1 of two different design items of one right was written (per-design renewals)')
+        $dupI = Test-Refused { Add-ProbeRow $Renewal @{ sprk_name = 'IP060 PROBE design 1 period 1 again'; sprk_periodnumber = 1; 'sprk_RightId@odata.bind' = "/$($set[$Right])($rD)"; 'sprk_DesignItemId@odata.bind' = "/$($set[$DesignItem])($i1)" } }
+        if ($dupI -and $dupI -match '0x80060892|412|duplicate') { $results.Add('PASS  a second row for the same right, design item and period was refused (alternate key)') }
+        else { $failed = $true; $results.Add("FAIL  a duplicate right + design item + period was not refused (message: $dupI)") }
+
+        # D: required members and ranges.
+        $noRight = Test-Refused { Add-ProbeRow $Renewal @{ sprk_name = 'IP060 PROBE no right'; sprk_periodnumber = 1 } }
+        if ($noRight) { $results.Add('PASS  a renewal row with no right was refused') } else { $failed = $true; $results.Add('FAIL  a renewal row with no right was accepted') }
+        $noPeriod = Test-Refused { Add-ProbeRow $Renewal @{ sprk_name = 'IP060 PROBE no period'; 'sprk_RightId@odata.bind' = "/$($set[$Right])($rP)" } }
+        if ($noPeriod) { $results.Add('PASS  a renewal row with no period number was refused') } else { $failed = $true; $results.Add('FAIL  a renewal row with no period number was accepted') }
+        $zero = Test-Refused { Add-ProbeRow $Renewal @{ sprk_name = 'IP060 PROBE period 0'; sprk_periodnumber = 0; 'sprk_RightId@odata.bind' = "/$($set[$Right])($rP)" } }
+        if ($zero) { $results.Add('PASS  period number 0 (outside 1-200) was refused') } else { $failed = $true; $results.Add('FAIL  period number 0 was accepted') }
+
+        # E: retrieve by the right + design item + period key (design item set), and the source key (landing contract).
+        $byKey = Test-Refused { Invoke-Dv -Path "$($set[$Renewal])(_sprk_rightid_value=$rD,_sprk_designitemid_value=$i2,sprk_periodnumber=1)?`$select=sprk_name" -NoRetry }
+        if (-not $byKey) { $results.Add('PASS  retrieve by the right + design item + period key works') } else { $failed = $true; $results.Add("FAIL  retrieve by the period key failed: $byKey") }
+        $b1 = @{ sprk_name = 'IP060 PROBE source 1'; sprk_periodnumber = 11; sprk_sourcesystem = 'IP060PROBE'; sprk_sourceid = 'S1'; 'sprk_RightId@odata.bind' = "/$($set[$Right])($rP2)" }
+        $b2 = @{ sprk_name = 'IP060 PROBE source 2'; sprk_periodnumber = 12; sprk_sourcesystem = 'IP060PROBE'; sprk_sourceid = 'S1'; 'sprk_RightId@odata.bind' = "/$($set[$Right])($rP2)" }
+        Add-ProbeRow $Renewal $b1 | Out-Null
+        $dupS = Test-Refused { Add-ProbeRow $Renewal $b2 }
+        if ($dupS -and $dupS -match '0x80060892|412|duplicate') { $results.Add('PASS  a second row with the same source system and id was refused (alternate key)') }
+        else { $failed = $true; $results.Add("FAIL  a duplicate source key was not refused (message: $dupS)") }
+        $bySrc = Test-Refused { Invoke-Dv -Path "$($set[$Renewal])(sprk_sourcesystem='IP060PROBE',sprk_sourceid='S1')?`$select=sprk_name" -NoRetry }
+        if (-not $bySrc) { $results.Add('PASS  retrieve by the source key works') } else { $failed = $true; $results.Add("FAIL  retrieve by the source key failed: $bySrc") }
+    }
+    catch { $failed = $true; $results.Add("FAIL  probe stopped: $($_.Exception.Message)") }
+    finally {
+        # Delete in reverse creation order: renewals, design items, rights, families (Restrict relationships).
+        $order = @($created); [array]::Reverse($order)
+        foreach ($ref in $order) {
+            try { Invoke-Dv -Path $ref -Method DELETE -NoRetry | Out-Null } catch { $failed = $true; $results.Add("FAIL  could not delete test row $ref : $($_.Exception.Message)") }
+        }
+        $left = 0
+        foreach ($ref in $created) {
+            $gone = $false
+            try { Invoke-Dv -Path "$ref`?`$select=createdon" -NoRetry | Out-Null } catch { $gone = $true }
+            if (-not $gone) { $left++ }
+        }
+        if ($left -eq 0) { $results.Add("PASS  every test row this probe wrote ($($created.Count)) was deleted and reads as gone") }
+        else { $failed = $true; $results.Add("FAIL  $left test row(s) still exist after cleanup") }
+    }
+    Write-Host ''
+    Write-Host 'Probe results' -ForegroundColor Cyan
+    $results | ForEach-Object { Write-Host "  $_" -ForegroundColor $(if ($_ -like 'FAIL*') { 'Red' } elseif ($_ -like 'INFO*') { 'Gray' } else { 'Green' }) }
+    if ($failed) { Write-Host 'PROBE FAIL' -ForegroundColor Red; exit 1 }
+    Write-Host 'PROBE PASS: the renewal row, its required members, the period key and the landing key behave as designed.' -ForegroundColor Green
+}
+
+# ── Main ─────────────────────────────────────────────────────────────────────────────────────────────────────────
+try {
+    if ($Probe) { Invoke-Probe; exit 0 }
+
+    if (-not $Verify) {
+        Write-Host ''
+        Write-Host '1. Prerequisites' -ForegroundColor Cyan
+        foreach ($need in @($Right, $Family, $DesignItem, 'systemuser')) {
+            if (-not (Test-TableKnown $need)) { throw "Table $need does not exist in $EnvironmentUrl (task 012 creates the right and the family, task 050 the design item)." }
+            Write-Host "  found    table $need" -ForegroundColor Yellow
+        }
+
+        Write-Host ''
+        Write-Host '2. Table' -ForegroundColor Cyan
+        foreach ($t in $Tables) {
+            Add-Table -Table $t.Name -Display $t.Display -Plural $t.Plural -Description $t.Desc -PrimaryColumn 'sprk_name' -PrimaryDisplay 'Name' `
+                -PrimaryDescription $t.Primary -PrimaryLength $t.PrimaryLen -Ownership $t.Ownership -PrimarySchema 'sprk_name'
+            Set-PrimaryNameLength -Table $t.Name -Column 'sprk_name' -Wanted $t.PrimaryLen
+            Set-PrimaryNameRequired -Table $t.Name -Column 'sprk_name'
+            Set-TableAudit $t.Name
+        }
+
+        Write-Host ''
+        Write-Host '3. Columns and lookups' -ForegroundColor Cyan
+        $importBatchKnown = Test-TableKnown $ImportBatchTable
+        foreach ($t in $Tables) {
+            Write-Host "  -- $($t.Name)" -ForegroundColor White
+            Set-EbEntity $t.Name
+            if ($DryRun -and ($State.Planned -contains $t.Name)) {
+                # The table does not exist yet: every read of a missing column is slow, so the plan is listed from the spec.
+                foreach ($c in $t.Columns) { $State.Created.Add((Format-Tally $t.Name $c.N)); Write-Host "  WOULD CREATE $($c.N) ($($c.K)$(if ($c.Target) { ' -> ' + $c.Target }))" -ForegroundColor Cyan }
+                if ($importBatchKnown) { $State.Created.Add((Format-Tally $t.Name 'sprk_importbatchid')); Write-Host "  WOULD CREATE sprk_importbatchid (Lookup -> $ImportBatchTable; the table exists in this environment)" -ForegroundColor Cyan }
+                else { Write-Host "  DEFERRED $($t.Name).sprk_importbatchid: $ImportBatchTable does not exist yet (notes/defer-issues.md)" -ForegroundColor DarkYellow }
+                continue
+            }
+            foreach ($c in $t.Columns) { Add-SpecColumn $t.Name $c }
+            if ($importBatchKnown) {
+                Add-Lookup -Column 'sprk_importbatchid' -SchemaName 'sprk_ImportBatchId' -RelSchema "sprk_importbatch_$($t.Name)_importbatchid" -Target $ImportBatchTable `
+                    -Display 'Import Batch' -Description 'Landing contract: the onboarding import batch that created the record.' -MenuBehavior DoNotDisplay
+            }
+            else { Write-Host "  DEFERRED $($t.Name).sprk_importbatchid: $ImportBatchTable does not exist yet (notes/defer-issues.md)" -ForegroundColor DarkYellow }
+        }
+
+        Write-Host ''
+        Write-Host '4. Alternate keys' -ForegroundColor Cyan
+        foreach ($t in $Tables) {
+            Write-Host "  -- $($t.Name)" -ForegroundColor White
+            foreach ($k in $t.Keys) { Add-AlternateKey -Table $t.Name -Schema $k.Schema -Display $k.Display -Attributes $k.Attrs }
+        }
+
+        Write-Host ''
+        Write-Host '5. Publish' -ForegroundColor Cyan
+        if ($DryRun) { Write-Host '  dry run: publish skipped' -ForegroundColor Cyan }
+        elseif (($State.Created.Count + $State.Changed.Count) -eq 0) { Write-Host '  nothing changed - no publish' -ForegroundColor Yellow }
+        else {
+            $entities = ($Tables | ForEach-Object { "<entity>$($_.Name)</entity>" }) -join ''
+            Invoke-Dv -Path 'PublishXml' -Method POST -Body @{ ParameterXml = "<importexportxml><entities>$entities</entities></importexportxml>" } | Out-Null
+            Write-Host '  customizations published' -ForegroundColor Green
+        }
+    }
+
+    if ($Apply -or $Verify) {
+        Write-Host ''
+        Write-Host 'Checks' -ForegroundColor Cyan
+        Read-Checks
+        if ($script:Gaps.Count -gt 0) {
+            Write-Host ''
+            Write-Host "FAIL ($($script:Gaps.Count)):" -ForegroundColor Red
+            $script:Gaps | ForEach-Object { Write-Host "  - $_" -ForegroundColor Red }
+            exit 1
+        }
+        Write-Host ''
+        Write-Host "PASS: every column, relationship and alternate key of $Renewal is present and Active; no renewal rule or future-period column exists." -ForegroundColor Green
+    }
+}
+catch [EscalationException] {
+    Write-Host ''
+    Write-Host "ESCALATION - STOPPED, nothing further was changed: $($_.Exception.Message)" -ForegroundColor Red
+    exit 2
+}
+catch {
+    Write-Host ''
+    Write-Host "ERROR: $($_.Exception.Message)" -ForegroundColor Red
+    if ($Apply) {
+        if ($_.Exception.Message -match '(?i)alternate key|EntityKey|/Keys|hierarch') { Write-Host 'ESCALATION: Dataverse refused or failed a key; do not change the key design. Report to the owner.' -ForegroundColor Red; exit 2 }
+        Write-Host 'Items already created stay (the script is re-runnable).' -ForegroundColor Red
+    }
+    exit 1
+}
+
+if (-not $Verify) {
+    Write-Host ''
+    Write-Host '================ Summary ================' -ForegroundColor Cyan
+    Write-Host ("created : {0}" -f $State.Created.Count)
+    Write-Host ("changed : {0}  {1}" -f $State.Changed.Count, ($State.Changed -join ', '))
+    Write-Host ("skipped : {0}" -f $State.Skipped.Count)
+    if ($State.Deferred.Count -gt 0) { Write-Host ("deferred: {0}  {1}" -f $State.Deferred.Count, ($State.Deferred -join '; ')) -ForegroundColor DarkYellow }
+    if ($DryRun) { Write-Host 'DRY RUN: nothing was written. Re-run with -Apply.' -ForegroundColor Cyan }
+}
+exit 0

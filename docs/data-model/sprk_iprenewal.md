@@ -1,0 +1,154 @@
+# IP Renewal (`sprk_iprenewal`)
+
+> **Last Updated**: 2026-12-11
+> **Solution**: SpaarkeMaster (to be created in dev by `scripts/Set-IpRenewalSchema.ps1 -Apply`; the unpacked solution source and version are synchronised once, in spaarke-ip-module-r1 task 067)
+> **Project**: spaarke-ip-module-r1, task 060 (FR-21, D-IP-04). Design: `projects/spaarke-ip-module-r1/design.md` sections 9.1 to 9.4; fact contract `notes/ip-fact-contract-v1.md` sections 2.4, 3.3 and 3.6; R-07 note `notes/r07-renewal-instruction-proposal.md`
+> **Source of truth**: live Dataverse metadata (`spaarkedev1`) once applied; `scripts/Set-IpRenewalSchema.ps1 -Verify` checks every column, relationship and key below. Until the owner's go for the dev run the table does not exist in dev.
+
+## Purpose
+
+One row is **one renewal or annuity period of one right that the rules engine has written**. A renewal has money, a decision with an approver, an exchange with an outside payer and a status pipeline of its own; a deadline task has none of these. One table serves every IP type (D-IP-04).
+
+### Only the next period is a row; later periods are projected
+
+This is the rule that shapes the table (FR-21, design 9.3, rules engine 8.8):
+
+- **Only the next period exists as a row.** The rules engine computes the schedule from the right's facts and writes the next period through one BFF operation (fact contract 3.3, W3). Later periods are **projected**: the engine computes them on read, with no row, no task and no placeholder column here.
+- A period is **recorded** when its row has a terminal outcome (Paid, Paid by another channel, Abandoned). Recording raises the period's completion Action, and that Action starts the next period (fact contract 2.4 and 3.4). The next period is anchored on the asset date (term expiry), not on the completion date.
+- Whether a later period will exist, and when it falls due, is the engine's computation. This table therefore has **no column for a later or projected period**, and an instruction about future periods sits on the family and the right (the standing renewal instruction, design 9.4), never on a renewal row.
+
+### No renewal or annuity rules here
+
+The table holds **no renewal or annuity rule**: no term length, fee table, period count, schedule definition or cycle (FR-21). Helios kept annuity rules as columns on each country row; here the schedules are the engine's `CycleSchedule` rules in its own library. `Set-IpRenewalSchema.ps1 -Verify` fails on any rule-, schedule-, annuity- or later-period-named column on `sprk_iprenewal`, `sprk_ipright`, `sprk_ipfamily` and the office table `sprk_countryregion_ref`, and on any table whose name says annuity or renewal rule. Exactly two rule-named columns are allowed and are plain text: `sprk_engineruleref` and `sprk_engineruleversion` (traceability: which engine rule, at which version, produced the period).
+
+Who writes what: the engine writes the period, basis, due date, grace end, instruction deadline and original due date through the BFF (task 063). Users edit the payer and money fields; the decision, outcome and pipeline are recorded through the BFF decision path (fact contract 3.6, W5, task 064). Plugins are not used (ADR-002); the editable-column rule is BFF code.
+
+## Table
+
+| Property | Value |
+|---|---|
+| Logical name / entity set | `sprk_iprenewal` / `sprk_iprenewals` |
+| Ownership | User-owned; audit enabled |
+| Primary name | `sprk_name` (text 400, application-required): the BFF writes a readable title, e.g. "Year 4" |
+| Currency | The platform's `transactioncurrencyid` (created with the first money column): one currency per row, shared by the three money columns. The BFF sets it when it writes the row (task 063) |
+
+## Alternate keys
+
+| Key | Columns | Purpose |
+|---|---|---|
+| `sprk_iprenewal_rightperiod` | `sprk_rightid` + `sprk_designitemid` + `sprk_periodnumber` | One row per period per right and design item. Retrieve by key uses `_sprk_rightid_value=<id>,_sprk_designitemid_value=<id>,sprk_periodnumber=<n>` |
+| `sprk_iprenewal_source` | `sprk_sourcesystem` + `sprk_sourceid` | Onboarding landing contract; not applied while either is null. Created while the table is empty |
+
+The right and the period number are **SystemRequired** (key members). The design item is optional (a right that renews as a whole has none), and **Dataverse does not reliably enforce a key whose member is null** (task 050 finding). So for a whole-right renewal (no design item) the one-row-per-period rule is the BFF's, not the key's: at most one open period per right and design item (fact contract 3.3, task 063). `Set-IpRenewalSchema.ps1 -Probe` records what dev does with a null design item and does not fail on either answer. For per-design renewals the key enforces the rule.
+
+## Columns
+
+Display names are the form labels. "Written by" is who sets the column in normal operation; none is enforced here (the form disables the engine and BFF columns, the BFF enforces the rest, task 063).
+
+### What
+
+| Display name | Logical name | Type | Notes |
+|---|---|---|---|
+| Name | `sprk_name` | Text (400), required | Primary name |
+| Right | `sprk_rightid` | Lookup to `sprk_ipright`, **SystemRequired** | Delete behaviour Restrict; the right's Related menu shows its renewals |
+| Design Item | `sprk_designitemid` | Lookup to `sprk_ipdesignitem` | Optional; per-design renewals. A citation, not a parent. Restrict |
+| Classes Renewed | `sprk_classesrenewed` | Text (200) | Trademarks: the class numbers covered, as a text list. Empty = all classes |
+| Period Number | `sprk_periodnumber` | Whole number 1 to 200, **SystemRequired** | Annuity year or renewal term number. Engine |
+| Basis Date | `sprk_basisdate` | Date only | The date the period is counted from. Engine |
+| Basis Kind | `sprk_basiskind` | Choice (5, local) | Filing date, Grant date, Registration date, International registration date, Term expiry (the anchor of the next term; fact contract 3.3 `basisDateKind`). Engine |
+
+### When
+
+| Display name | Logical name | Type | Notes |
+|---|---|---|---|
+| Due Date | `sprk_duedate` | Date only | Empty while the period is due with the grant fee. Engine |
+| Grace Period End | `sprk_graceperiodend` | Date only | Engine |
+| Instruction Deadline | `sprk_instructiondeadline` | Date only | The date the client must decide by, before the payer's cut-off. Engine |
+| Original Due Date | `sprk_originalduedate` | Date only | R-07: the due date before any recalculation. Engine |
+| Manually Pinned | `sprk_manuallypinned` | Yes/No | R-07: a user-fixed date the engine does not move |
+| Due With Grant Fee | `sprk_duewithgrantfee` | Yes/No | R-07: no calendar date; the engine anchors the period on the grant-fee Action |
+| Periods Covered | `sprk_periodscovered` | Whole number 1 to 200 | R-07: how many periods one payment covers |
+
+### Decision and outcome
+
+| Display name | Logical name | Type | Notes |
+|---|---|---|---|
+| Decision | `sprk_decision` | Choice (4, local), default Undecided | Undecided, Pay, Abandon, Hold. Recorded through W5 |
+| Decision Actor | `sprk_decisionactor` | Choice (2, local) | User, **Standing instruction** (design 9.4: actor = the instruction when it decided) |
+| Decided By | `sprk_decidedbyid` | Lookup to `systemuser` | Empty when the standing instruction decided. RemoveLink |
+| Decided On | `sprk_decidedon` | Date and time | |
+| Decision Reason | `sprk_decisionreason` | Multiline text (2,000) | Required for an abandon (BFF); the Decision Record holds the entry |
+| Outcome | `sprk_outcome` | Choice (6, local) | R-07: Paid, Paid by another channel, Not payable, Abandoned, Cancelled, On hold. A period is recorded when it has a terminal outcome |
+
+### Agent confirmation and payer
+
+| Display name | Logical name | Type | Notes |
+|---|---|---|---|
+| Agent Confirmation | `sprk_agentconfirmation` | Text (200) | R-07: the agent's confirmation value, separate from the client's instruction |
+| Agent Confirmed By | `sprk_agentconfirmedby` | Text (100) | R-07: the person at the agent, as the agent gave it |
+| Agent Confirmed On | `sprk_agentconfirmedon` | Date only | R-07 |
+| Payer Kind | `sprk_payerkind` | Choice (3, local) | Provider, Agent, In-house |
+| Payer Reference | `sprk_payerreference` | Text (100) | The payer's reference |
+| Paid On | `sprk_paidon` | Date only | The paid date. Not listed in design 9.2; added because fact contract 1.3.0 reads `renewal.lastPaidOn` and the completion Action's base date is the paid date |
+
+### Money
+
+| Display name | Logical name | Type | Notes |
+|---|---|---|---|
+| Official Fee | `sprk_officialfee` | Money (0 to 1,000,000,000, 2 decimals) | Platform base-currency columns are created with it |
+| Service Fee | `sprk_servicefee` | Money | The agent or provider service fee |
+| Surcharge | `sprk_surcharge` | Money | Late-payment surcharge |
+| Amount Basis | `sprk_amountbasis` | Choice (2, local) | Estimate, Actual |
+| Quote Link / Order Link / Invoice Link | `sprk_quoteurl`, `sprk_orderurl`, `sprk_invoiceurl` | Text (500, URL format) | Links to the payer's documents. Plain links, not lookups: no quote or order table exists, and the payer's invoice is not necessarily an `sprk_invoice` |
+
+### Pipeline, basis facts, engine reference
+
+| Display name | Logical name | Type | Notes |
+|---|---|---|---|
+| Pipeline | `sprk_pipeline` | Choice (9, local) | Unprocessed, Reminder sent, Instructed to pay, Instructed to abandon, Paid awaiting receipt, Receipt received, Closed, Abandoned, Lapsed |
+| Entity Size Applied | `sprk_entitysizeapplied` | Choice (3, local) | Large, Small, Micro: the same set as `sprk_ipright.sprk_entitysize` |
+| Claims Counted | `sprk_claimscount` | Whole number 0 to 100,000 | Number only; claim text is never stored |
+| Classes or Designs Counted | `sprk_classordesigncount` | Whole number 0 to 1,000 | |
+| Engine Rule Reference | `sprk_engineruleref` | Text (100) | Traceability: the key of the engine schedule rule that produced the period. A reference, not rule content |
+| Engine Rule Version | `sprk_engineruleversion` | Text (50) | Traceability: the rule's version when the period was written |
+
+### Access and landing
+
+| Display name | Logical name | Type | Notes |
+|---|---|---|---|
+| Regarding IP Family | `sprk_regardingipfamily` | Lookup to `sprk_ipfamily` | The family core-ancestor stamp (ADR-034). Written by the BFF. Restrict |
+| Source System | `sprk_sourcesystem` | Text (50) | Landing contract. Null for records created in Spaarke |
+| Source Id | `sprk_sourceid` | Text (100) | Landing contract, URL-safe |
+| Source ETag | `sprk_sourceetag` | Text (100) | Landing contract |
+| Source As Of | `sprk_sourceasof` | Date and time | Landing contract |
+| Import Batch | `sprk_importbatchid` | Lookup to `sprk_importbatch` | Landing contract. Added because onboarding's table exists in dev. RemoveLink, hidden from the batch's Related menu |
+
+The four landing columns are optional; the BFF write path never requires them, and a user request never sets them (writer-only and mapping-protected once the table has a create-registry entry, task 063; until then listed by name in `IpLandingColumnGuardTests`). The choices are local to each column. The table has **no IP type, lifecycle or ST.27 column**, so it holds no copy of the `sprk_iptype`, `sprk_iplifecycle`, `sprk_ipst27state` or `sprk_ipst27stage` value sets (task 010).
+
+## Relationships
+
+| Relationship | From | To | Delete | Related menu on target |
+|---|---|---|---|---|
+| `sprk_ipright_iprenewal_right` | `sprk_iprenewal.sprk_rightid` | `sprk_ipright` | Restrict | Shown (collection name) |
+| `sprk_ipdesignitem_iprenewal_designitem` | `sprk_iprenewal.sprk_designitemid` | `sprk_ipdesignitem` | Restrict | Hidden |
+| `sprk_ipfamily_iprenewal_regardingipfamily` | `sprk_iprenewal.sprk_regardingipfamily` | `sprk_ipfamily` | Restrict | Hidden |
+| `sprk_systemuser_iprenewal_decidedby` | `sprk_iprenewal.sprk_decidedbyid` | `systemuser` | RemoveLink | Hidden |
+| `sprk_importbatch_sprk_iprenewal_importbatchid` | `sprk_iprenewal.sprk_importbatchid` | `sprk_importbatch` | RemoveLink | Hidden |
+
+None is hierarchical. A right or design item with renewal rows cannot be deleted (Restrict): rights are closed, not deleted, and a wizard rollback deletes the right's renewal rows first.
+
+## Access
+
+The renewal row is a child of the right and reaches the family through the stamp `sprk_regardingipfamily`, like the class and design item rows (design 10.2, ADR-034). It is registered in the secure lists in the same change set as the table (uac-r2 condition 3a): `SecureChildLineage.Children` (lookups `sprk_rightid` and `sprk_regardingipfamily`, never externally visible), `config/secure-record-owner-role.json`, the owner-assignment census and the edge registry. See `projects/spaarke-ip-module-r1/notes/task-060-notes.md`. The IP User and IP Administrator roles hold their privileges on the table through `scripts/Set-IpPartySchema.ps1 -ApplyRoles` (task 014).
+
+## Behaviour owned elsewhere
+
+- The engine-output endpoint (W3), the editable-column rule, the one-open-period invariant, the family stamp and the currency: BFF (task 063, ADR-002).
+- The decision, outcome and pipeline write (W5), pay/abandon, provider scope: BFF (task 064).
+- The form, the Renewals subgrid on the right form and the renewal views: `scripts/Deploy-IpMatterManagementUi.ps1`.
+- Source sync of the unpacked solution: task 067.
+
+## Related
+
+- [`sprk_ipright.md`](sprk_ipright.md) (next renewal date, standing renewal instruction), [`sprk_ipfamily.md`](sprk_ipfamily.md), [`sprk_ipdesignitem.md`](sprk_ipdesignitem.md), [`sprk_iptrademarkclass.md`](sprk_iptrademarkclass.md)
+- Spec: FR-21, FR-22. Reuse scan: `notes/reuse-scan.md` (design 9.1: `sprk_event` holds the deadline tasks, not money, decision or pipeline)
