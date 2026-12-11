@@ -104,6 +104,10 @@ public static class IpEndpoints
         // Task 027 (FR-04, FR-15, FR-27): the IP administrator routes, /api/ip/admin, behind the IP Administrator role. They declare their
         // own group (Api/Ip/IpAdminEndpoints.cs), so the route guard reads them in that file and no group is passed across files.
         app.MapIpAdminEndpoints();
+
+        // Task 036 (FR-19): the family wizard's preview and commit routes, /api/ip/family-wizard (their own group and file, like the admin
+        // routes, so the route guard reads the group where it is declared).
+        app.MapIpFamilyWizardEndpoints();
     }
 
     internal static Task<IResult> ChangePartyAsync(
