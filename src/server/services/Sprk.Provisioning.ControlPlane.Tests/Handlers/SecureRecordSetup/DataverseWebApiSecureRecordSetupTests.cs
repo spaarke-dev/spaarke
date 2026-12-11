@@ -738,6 +738,31 @@ public sealed class DataverseWebApiSecureRecordSetupTests
         none.Requests.Should().BeEmpty("no names, no request");
     }
 
+    [Fact]
+    public async Task W38_ErrorAndFaultText_CopiedIntoDiagnostics_NamesNoId()
+    {
+        // H1: Dataverse error text and a transport fault's path are copied into the run's diagnostics and logs; a GUID in
+        // them (e.g. "systemuser With Id = … Does Not Exist", or /systemusers(…)/) becomes {id}.
+        var user = Guid.Parse("44444444-0000-0000-0000-000000000004");
+        var upper = user.ToString().ToUpperInvariant();
+
+        var dataverseError = new Recorder().Respond(_ => new HttpResponseMessage(HttpStatusCode.BadRequest)
+        {
+            Content = new StringContent($"{{\"error\":{{\"message\":\"systemuser With Id = {upper} Does Not Exist\"}}}}"),
+        });
+        var detail = (await Api(dataverseError).ProbeNoAccessEntryAsync(CancellationToken.None)).Detail;
+        detail.Should().Contain("systemuser With Id = {id} Does Not Exist").And.NotContainEquivalentOf(upper);
+
+        var transport = new Recorder().Respond(_ => throw new HttpRequestException($"reset while sending for {user}"));
+        var fault = (await FluentActions.Awaiting(() => Api(transport).AssociateUserRoleAsync(user, Role, CancellationToken.None))
+            .Should().ThrowAsync<SecureRecordSetupDataverseException>()).Which;
+        fault.Message.Should().Contain("/systemusers({id})/").And.Contain("reset while sending for {id}").And.NotContain(user.ToString());
+
+        var notJson = new Recorder().Respond(_ => new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent("<html/>") });
+        (await FluentActions.Awaiting(() => Api(notJson).GetUserBusinessUnitAsync(user, CancellationToken.None))
+            .Should().ThrowAsync<SecureRecordSetupDataverseException>()).Which.Message.Should().NotContain(user.ToString());
+    }
+
     // ------------------------------------------------------------ helpers
 
     private static SecureRecordSetupWebApi Api(Recorder http)
