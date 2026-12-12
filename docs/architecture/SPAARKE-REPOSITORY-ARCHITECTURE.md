@@ -2,6 +2,7 @@
 
 > **Version**: 1.2
 > **Date**: December 30, 2025
+> **Last Reviewed**: 2026-12-12
 > **Purpose**: Comprehensive guide to the Spaarke repository structure for developers and AI coding agents
 
 ---

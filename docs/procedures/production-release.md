@@ -1,6 +1,7 @@
 # Production Release Procedure
 
 > **Last Updated**: 2026-04-06
+> **Last Reviewed**: 2026-12-12
 > **Owner**: Platform Operations
 > **Scope**: Deploying Spaarke updates to existing production environments
 >
