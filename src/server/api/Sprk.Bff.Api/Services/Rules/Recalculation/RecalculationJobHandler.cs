@@ -9,7 +9,9 @@ using Microsoft.Xrm.Sdk.Query;
 using Spaarke.Dataverse;
 using Spaarke.Rules.Plans;
 using Sprk.Bff.Api.Services.Jobs;
+using Sprk.Bff.Api.Services.Rules.Evaluation;
 using Sprk.Bff.Api.Services.Rules.Execution;
+using Sprk.Bff.Api.Services.Rules.Facts;
 using Sprk.Bff.Api.Services.Rules.Store;
 
 namespace Sprk.Bff.Api.Services.Rules.Recalculation;
@@ -22,10 +24,10 @@ namespace Sprk.Bff.Api.Services.Rules.Recalculation;
 public sealed record RecalculatePayload(Guid RuleSetId);
 
 /// <summary>
-/// The plan of one Action under the applied release, for recalculation, or <see langword="null"/> when it cannot be had. The job's only way to
-/// evaluate (task 413a-4). Production has none yet (<see cref="RecalculationJobHandler.NoEvaluator"/>): see the handler's remarks.
+/// How the job evaluates one Action under the release <paramref name="releaseId"/> names: its plan, or the code saying why not (task 413a-4).
+/// Production: <see cref="ActionPlanEvaluator"/> (uac-r2 2026-12-12 ruling (b)); a test sets <see cref="RecalculationJobHandler.Evaluator"/>.
 /// </summary>
-internal delegate Task<OutcomePlan?> RecalculationEvaluator(Guid actionId, CancellationToken ct);
+internal delegate Task<ActionPlanEvaluation> RecalculationEvaluator(Guid actionId, string releaseId, CancellationToken ct);
 
 /// <summary>
 /// The <c>rules.recalculate</c> job (spaarke-rules-engine-r1 task 413a-4; FR-04, FR-24; design 13.4; <c>notes/task-413-design-escalation.md</c>
@@ -41,11 +43,13 @@ internal delegate Task<OutcomePlan?> RecalculationEvaluator(Guid actionId, Cance
 /// Engine) that this application created and whose release is not the applied one. The stamps are person-writable, so this only chooses which
 /// Actions are recomputed; compute's own selection (<see cref="EngineTaskRow"/>) decides what is a Task. More than
 /// <see cref="RecalculationChangeSet.MaxItems"/> Actions is refused <see cref="ChangeSetStoreCodes.TooLarge"/> before any evaluation.</para>
-/// <para><b>Evaluation (escalated, not improvised).</b> Re-evaluating an Action needs the right it is about, and the <c>sprk_event</c> Action
-/// row has no server-held link to one (task 408 F1; IP 050 / <c>sprk_regardingipright</c>, option 1). So the evaluator is a seam that is
-/// <see cref="NoEvaluator"/> in production: every affected Action is counted <see cref="RecalculationCodes.ActionUnevaluated"/> (a secure one
-/// only as waiting) and nothing is listed. The tests set <see cref="Evaluator"/> to drive compute and the store; option 1, or a decision to
-/// trust the right of the Action's own intact run (408 option C), replaces only this seam.</para>
+/// <para><b>Evaluation (uac-r2 2026-12-12 ruling (b), permanent for recalculation).</b> Each affected Action is evaluated by the shared
+/// <see cref="ActionPlanEvaluator"/>: the right is the one on the Action's own intact evaluate run, never the <c>sprk_regardingipright</c>
+/// link alone, and a link that does not agree with it (changed, cleared, or several intact runs naming different rights) is
+/// <see cref="ActionEvaluationCodes.RightLinkMismatch"/>. The facts are read as the background caller, which only this job may build. An
+/// Action not evaluated, for any reason, is counted <see cref="RecalculationCodes.ActionUnevaluated"/> (a secure one only as waiting) and
+/// never listed; the reasons are logged as counts per code, never with an id. Recalculation never starts an evaluate run: such an Action
+/// is evaluated again only through the background path.</para>
 /// <para><b>Owner and requester.</b> The change set is the job's: no requester (413a decision 5), and its row and report are owned by the
 /// restricted-content owner team (<see cref="ChangeSetStore"/>, D6).</para>
 /// <para><b>Dependencies are resolved when the job runs</b> (the <c>EvaluateActionJobHandler</c> rule): <c>ServiceBusJobProcessor</c> builds
@@ -84,11 +88,8 @@ internal sealed class RecalculationJobHandler : IJobHandler
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
     }
 
-    /// <summary>The production evaluator: none (see the class remarks). Every Action is unevaluated.</summary>
-    internal static RecalculationEvaluator NoEvaluator { get; } = (_, _) => Task.FromResult<OutcomePlan?>(null);
-
-    /// <summary>How an affected Action is evaluated. <see cref="NoEvaluator"/> unless a test sets it.</summary>
-    internal RecalculationEvaluator Evaluator { get; init; } = NoEvaluator;
+    /// <summary>How an affected Action is evaluated. Null (production): the scope's <see cref="ActionPlanEvaluator"/>, as the background caller.</summary>
+    internal RecalculationEvaluator? Evaluator { get; init; }
 
     /// <inheritdoc />
     public string JobType => JobTypeName;
@@ -200,25 +201,38 @@ internal sealed class RecalculationJobHandler : IJobHandler
         }
 
         // 4. Evaluate each Action; one that cannot be evaluated is counted, never listed.
+        var evaluate = Evaluator ?? ProductionEvaluator();
         var inputs = new List<RecalculationInput>();
         var unevaluated = new List<Guid>();
+        var reasons = new SortedDictionary<string, int>(StringComparer.Ordinal);
         foreach (var actionId in actions)
         {
-            OutcomePlan? plan;
+            ActionPlanEvaluation evaluation;
             try
             {
-                plan = await Evaluator(actionId, ct).ConfigureAwait(false);
+                evaluation = await evaluate(actionId, releaseId, ct).ConfigureAwait(false);
             }
             catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
             {
                 _logger.LogWarning("[RULES-RECALC] run {RunId}: Action {ActionId} could not be evaluated ({ExceptionType}).", runId, actionId, ex.GetType().Name);
-                plan = null;
+                evaluation = ActionPlanEvaluation.Unevaluated(ActionEvaluationCodes.EvaluationFault);
             }
 
-            if (plan is null)
-                unevaluated.Add(actionId);
-            else
+            if (evaluation.Plan is { } plan && string.Equals(evaluation.ReleaseId, releaseId, StringComparison.Ordinal))
+            {
                 inputs.Add(new RecalculationInput(actionId, plan, releaseId));
+                continue;
+            }
+
+            var reason = evaluation.Plan is null ? evaluation.Code ?? ActionEvaluationCodes.EvaluationFault : ActionEvaluationCodes.ReleaseChanged;
+            reasons[reason] = reasons.GetValueOrDefault(reason) + 1;
+            unevaluated.Add(actionId);
+        }
+
+        if (reasons.Count > 0)
+        {
+            _logger.LogWarning("[RULES-RECALC] run {RunId}: Actions not evaluated, by reason: {Reasons}.",
+                runId, string.Join(", ", reasons.Select(r => $"{r.Key}={r.Value.ToString(CultureInfo.InvariantCulture)}")));
         }
 
         // 5. Compute (writes nothing) and store.
@@ -244,6 +258,16 @@ internal sealed class RecalculationJobHandler : IJobHandler
     /// The distinct source Actions of the engine rows this application created under a release other than <paramref name="releaseId"/>, in id
     /// order, at most <see cref="RecalculationChangeSet.MaxItems"/> + 1 (one more tells the caller the set is too large).
     /// </summary>
+    /// <summary>
+    /// The production evaluator: the scope's shared <see cref="ActionPlanEvaluator"/>, reading the facts as the background caller (only a job
+    /// handler may build it: <c>RulesBackgroundFactCallerTests</c>). Resolved when the job runs, not when the handler is built.
+    /// </summary>
+    private RecalculationEvaluator ProductionEvaluator()
+    {
+        var evaluator = _services.GetRequiredService<ActionPlanEvaluator>();
+        return (actionId, releaseId, ct) => evaluator.EvaluateAsync(actionId, FactCaller.ForBackgroundRun(), releaseId, ct);
+    }
+
     private async Task<IReadOnlyList<Guid>> AffectedActionsAsync(string releaseId, CancellationToken ct)
     {
         var dataverse = _services.GetRequiredService<IGenericEntityService>();

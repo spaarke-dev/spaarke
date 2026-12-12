@@ -44,6 +44,9 @@ public sealed record StoredRun(RulesRunStatus Status, RulesRunState? State, stri
     public bool IsMarkedTampered => Status == RulesRunStatus.Failed && string.Equals(State?.ErrorCode, RunRecorder.TamperedCode, StringComparison.Ordinal);
 }
 
+/// <summary>A rules run row found by <see cref="RunRecorder.FindRunsOfActionAsync"/>: its row id and what it holds, judged on its own stamps.</summary>
+public sealed record FoundRun(Guid RowId, StoredRun Run);
+
 /// <summary>
 /// The stored run cannot be trusted or disagrees with the job (uac-r2 access review F1). <see cref="MarkFailed"/>: the row is not this
 /// application's work (a foreign writer, or a state no delivery of this run could have written), so the job writes it Failed with
@@ -154,6 +157,12 @@ public class RunRecorder
 
     /// <summary>How many times a guarded write re-reads and retries when another delivery changed the row between its read and its write.</summary>
     private const int ConflictAttempts = 3;
+
+    /// <summary>
+    /// The most run rows <see cref="FindRunsOfActionAsync"/> reads for one Action. One right gives one run per pass (its id is derived), so
+    /// more means rows no delivery wrote; the query asks for one more, so a caller can tell "more than this" and refuse.
+    /// </summary>
+    internal const int MaxRunsOfAction = 50;
 
     private static readonly string[] ReadColumns =
         [JobTypeColumn, StatusColumn, ResultColumn, VersionNumberColumn, CreatedByColumn, ModifiedByColumn, CreatedOnBehalfByColumn, ModifiedOnBehalfByColumn];
@@ -418,6 +427,38 @@ public class RunRecorder
                 : new RulesRunRefusedException(runId, TamperedCode, "job_type", markFailed: false);
         }
 
+        return StoredOf(row, integrity);
+    }
+
+    /// <summary>
+    /// The rules run rows whose payload names <paramref name="actionEventId"/>, every pass (task 413a-4; uac-r2 2026-12-12 ruling (b)). A run
+    /// row has no lookup to its Action, so it is found by the payload's first member, the Action id (<see cref="PayloadOf"/>), with a
+    /// begins-with condition (no leading wildcard). The payload is text, so a row found here is only a candidate: each comes with its own
+    /// integrity, and a reader trusts only what <see cref="IsTrustedRunOf"/> accepts. At most <see cref="MaxRunsOfAction"/> + 1 rows. Reads only.
+    /// </summary>
+    public virtual async Task<IReadOnlyList<FoundRun>> FindRunsOfActionAsync(Guid actionEventId, CancellationToken ct)
+    {
+        if (actionEventId == Guid.Empty)
+            return [];
+
+        var query = new Microsoft.Xrm.Sdk.Query.QueryExpression(RunEntity)
+        {
+            ColumnSet = new Microsoft.Xrm.Sdk.Query.ColumnSet(ReadColumns),
+            TopCount = MaxRunsOfAction + 1,
+        };
+        query.Criteria.AddCondition(JobTypeColumn, Microsoft.Xrm.Sdk.Query.ConditionOperator.Equal, (int)ProcessingJobType.RulesEvaluation);
+        query.Criteria.AddCondition(PayloadColumn, Microsoft.Xrm.Sdk.Query.ConditionOperator.BeginsWith, PayloadPrefixOf(actionEventId));
+        var rows = await _entities.RetrieveMultipleAsync(query, ct).ConfigureAwait(false);
+        var app = await _entities.GetCurrentIdentityIdAsync(ct).ConfigureAwait(false);
+        return rows.Entities.Select(row => new FoundRun(row.Id, StoredOf(row, IntegrityOf(row, app)))).ToList();
+    }
+
+    /// <summary>How every payload <see cref="PayloadOf"/> writes for <paramref name="actionEventId"/> begins.</summary>
+    internal static string PayloadPrefixOf(Guid actionEventId) =>
+        $"{{\"actionEventId\":\"{actionEventId.ToString("D", CultureInfo.InvariantCulture)}\"";
+
+    private static StoredRun StoredOf(Entity row, RunIntegrity integrity)
+    {
         var state = RulesRunState.TryParse(row.GetAttributeValue<string>(ResultColumn));
         var status = state?.Status ?? StatusOfRow(row.GetAttributeValue<OptionSetValue>(StatusColumn)?.Value);
         var version = row.RowVersion

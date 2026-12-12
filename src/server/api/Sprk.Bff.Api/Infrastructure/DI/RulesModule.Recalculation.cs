@@ -3,6 +3,7 @@ using Spaarke.Dataverse;
 using Sprk.Bff.Api.Services.Dataverse;
 using Sprk.Bff.Api.Services.Finance.Files;
 using Sprk.Bff.Api.Services.Jobs;
+using Sprk.Bff.Api.Services.Rules.Evaluation;
 using Sprk.Bff.Api.Services.Rules.Recalculation;
 using Sprk.Bff.Api.Services.Rules.Store;
 
@@ -18,6 +19,8 @@ namespace Sprk.Bff.Api.Infrastructure.DI;
 //   (RecalculationApplyUnreachableGuardTests) until 413b ships approval, four-eyes and the K2 run state.
 // - The rules.recalculate job (ADR-004; scoped like every IJobHandler, built per message, its dependencies resolved when it runs) and the
 //   release handler that enqueues it (the task 210 seam; 413a decision 6).
+// - ActionPlanEvaluator: the one shared "read the Action, derive its right from its intact evaluate run, evaluate against the release"
+//   (uac-r2 2026-12-12 ruling (b)). The job evaluates through it; 408 and 409a/409b may adopt it (their seams are unchanged here).
 //
 // Lifetimes: scoped, as their dependencies (StoredFileService, UpdateFieldHandler, IEngineEventCreator) are scoped.
 public static partial class RulesModule
@@ -34,6 +37,7 @@ public static partial class RulesModule
             sp.GetRequiredService<ILogger<ChangeSetStore>>()));
         services.AddScoped<RecalculationService>();
         services.AddScoped<RollbackService>();
+        services.AddScoped<ActionPlanEvaluator>();
 
         services.AddScoped<IJobHandler, RecalculationJobHandler>();
         services.AddScoped<IReleaseImportedHandler, RecalculationReleaseHandler>();

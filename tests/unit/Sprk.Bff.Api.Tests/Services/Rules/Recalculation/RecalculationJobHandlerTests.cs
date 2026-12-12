@@ -18,11 +18,15 @@ using Sprk.Bff.Api.Infrastructure.DI;
 using Sprk.Bff.Api.Services.Dataverse;
 using Sprk.Bff.Api.Services.Finance.Files;
 using Sprk.Bff.Api.Services.Jobs;
+using Sprk.Bff.Api.Services.Rules.Evaluation;
+using Sprk.Bff.Api.Services.Rules.Facts;
 using Sprk.Bff.Api.Services.Rules.Execution;
 using Sprk.Bff.Api.Services.Rules.Recalculation;
 using Sprk.Bff.Api.Services.Rules.Release;
 using Sprk.Bff.Api.Services.Rules.Store;
+using Sprk.Bff.Api.Tests.Services.Rules.Evaluation;
 using Sprk.Bff.Api.Tests.Services.Rules.Store;
+using Sprk.Bff.Api.Tests.Shared.RulesFacts;
 using Xunit;
 using W = Sprk.Bff.Api.Tests.Services.Rules.Recalculation.RecalculationWorld;
 
@@ -40,6 +44,8 @@ public class RecalculationJobHandlerTests
     private static readonly LocalDate Final = new(2027, 6, 1);
     private static readonly LocalDate NewDue = new(2027, 3, 15);
     private static readonly LocalDate NewFinal = new(2027, 6, 15);
+    private static readonly Guid Right = RulesFactTestSupport.RightIdOf("patent-us-continuation");
+    private static readonly Guid OtherRight = RulesFactTestSupport.RightIdOf("renewal-due-trademark-us");
 
     // ── The run ──
 
@@ -68,8 +74,8 @@ public class RecalculationJobHandlerTests
         rig.World.Updates.Should().BeEmpty("the job computes only: no Task is written");
     }
 
-    [Fact(DisplayName = "413a-4 (must-fire): with no evaluator (production today) every affected Action is counted unevaluated and nothing is listed")]
-    public async Task WithTheProductionEvaluator_EveryActionIsUnevaluated()
+    [Fact(DisplayName = "Ruling (b) (must-fire): the production evaluator is the shared ActionPlanEvaluator; Actions with no evaluate run are counted unevaluated, by reason, never listed")]
+    public async Task WithTheProductionEvaluator_ActionsWithNoRunAreUnevaluated()
     {
         var rig = await JobRig.CreateAsync();
         await rig.DocketAsync();
@@ -81,7 +87,40 @@ public class RecalculationJobHandlerTests
         rig.Row.GetAttributeValue<int>("sprk_errorcount").Should().Be(2);
         rig.Row.GetAttributeValue<int>("sprk_changedcount").Should().Be(0);
         (await rig.Store.Store.LoadAsync(rig.RunId, CancellationToken.None)).ChangeSet!.Items.Should().BeEmpty();
-        rig.World.Log.Text.Should().Contain(RecalculationCodes.ActionUnevaluated);
+        rig.World.Log.Text.Should().Contain(RecalculationCodes.ActionUnevaluated).And.Contain($"{ActionEvaluationCodes.RightNoRun}=2");
+        rig.RunQueries.Should().HaveCount(2, "the shared evaluator searched each Action's runs");
+        rig.Runs.Creates.Should().Be(0, "recalculation never starts an evaluate run");
+    }
+
+    [Fact(DisplayName = "Ruling (b) (must-fire): through the job, a PATCHed link with an intact run is counted right_link_mismatch, and nothing is written")]
+    public async Task ThroughTheJob_APatchedLinkIsAMismatch()
+    {
+        var rig = await JobRig.CreateAsync();
+        await rig.DocketAsync();
+        await rig.EvaluatedForAsync(W.Action, Right);
+        rig.Runs.PersonWrite(W.Action, new Dictionary<string, object> { [EngineEventRegardingLock.RightColumn] = new EntityReference("sprk_ipright", OtherRight) });
+        var creates = rig.Runs.Creates;
+
+        var outcome = await rig.RunAsync(production: true);
+
+        outcome.Status.Should().Be(JobStatus.Completed, outcome.ErrorMessage);
+        rig.Row.GetAttributeValue<int>("sprk_errorcount").Should().Be(1);
+        rig.World.Log.Text.Should().Contain($"{ActionEvaluationCodes.RightLinkMismatch}=1");
+        rig.Runs.Creates.Should().Be(creates, "no evaluate run is started");
+        rig.World.Updates.Should().BeEmpty();
+    }
+
+    [Fact(DisplayName = "Ruling (b) (must-not-fire): through the job, an intact run matching the link is evaluated: no Action is counted unevaluated")]
+    public async Task ThroughTheJob_AMatchingRunIsEvaluated()
+    {
+        var rig = await JobRig.CreateAsync();
+        await rig.DocketAsync();
+        await rig.EvaluatedForAsync(W.Action, Right);
+
+        var outcome = await rig.RunAsync(production: true);
+
+        outcome.Status.Should().Be(JobStatus.Completed, outcome.ErrorMessage);
+        rig.World.Log.Text.Should().NotContain("not evaluated, by reason").And.NotContain(RecalculationCodes.ActionUnevaluated);
     }
 
     [Fact(DisplayName = "413a-4 F4-1 (must-fire, seeding proof): an unevaluated SECURE Action is counted only as waiting: not in the stored error count, its id nowhere stored")]
@@ -296,6 +335,11 @@ public class RecalculationJobHandlerTests
     {
         private JobRig()
         {
+            _runOwners.Setup(o => o.ResolveOwnerAsync(It.IsAny<RecordOwnershipContext>(), It.IsAny<CancellationToken>()))
+                .ReturnsAsync(RecordOwnerResolution.Owned(Guid.Parse("413a4000-0000-4000-8000-0000000000aa")));
+            ActionPlanEvaluatorTests.Rig.SupportRunSearch(Runs, RunQueries);
+            foreach (var action in new[] { W.Action, W.OtherAction })
+                Runs.AddAction(action, "US.PAT.OA.NONFINAL.MAILED", new DateTime(2026, 12, 1));
             Selection.Setup(d => d.GetCurrentIdentityIdAsync(It.IsAny<CancellationToken>())).ReturnsAsync(W.App);
             Selection.Setup(d => d.RetrieveMultipleAsync(It.IsAny<QueryExpression>(), It.IsAny<CancellationToken>()))
                 .Returns<QueryExpression, CancellationToken>((query, _) =>
@@ -323,6 +367,32 @@ public class RecalculationJobHandlerTests
 
         public Func<Guid, OutcomePlan?> Plans { get; set; } = _ => null;
 
+        /// <summary>The production evaluator's rows: the Actions and their runs (separate from the compute world's Task rows).</summary>
+        public RunRowsFake Runs { get; } = new();
+
+        public List<QueryExpression> RunQueries { get; } = [];
+
+        private readonly Mock<IRecordOwnershipResolver> _runOwners = new();
+
+        private RunRecorder Recorder => new(Runs.Service, _runOwners.Object, Rules.Time, NullLogger<RunRecorder>.Instance);
+
+        /// <summary>The Action as the evaluate job left it: its link to <paramref name="right"/> and its intact evaluate run for it.</summary>
+        public async Task EvaluatedForAsync(Guid actionId, Guid right)
+        {
+            Runs.Rows[actionId][EngineEventRegardingLock.RightColumn] = new EntityReference("sprk_ipright", right);
+            var start = await Recorder.StartAsync(new RulesRunState
+            {
+                RunId = RunRecorder.RunIdFor(actionId, right, ActionPlanEvaluator.TrustedPassKey),
+                ActionEventId = actionId,
+                RightId = right,
+                PassKey = ActionPlanEvaluator.TrustedPassKey,
+                ActionTypeCode = "US.PAT.OA.NONFINAL.MAILED",
+                AsOf = "2026-12-09",
+                EvaluatedAt = "2026-12-09T09:00:00Z",
+            }, "corr-413a4", CancellationToken.None);
+            start.Created.Should().BeTrue();
+        }
+
         public Guid RunId => RecalculationJobHandler.RunIdFor(RulesStoreRig.RuleSetId);
 
         public Entity Row => Store.Rows.Rows[ReleaseManifestRow.RecalculationSimulationIdFor(RunId)];
@@ -347,17 +417,22 @@ public class RecalculationJobHandlerTests
                 .AddSingleton(Store.Store)
                 .AddSingleton(World.Service())
                 .AddSingleton(Rules.Store)
+                .AddSingleton(new ActionPlanEvaluator(
+                    Runs.Service, Recorder, new FixtureFactResolver(RulesFactTestSupport.Options(), RulesFactTestSupport.Environment()), Rules.Store,
+                    Rules.Time, NullLogger<ActionPlanEvaluator>.Instance))
                 .BuildServiceProvider();
-            return new RecalculationJobHandler(provider, World.Log.For<RecalculationJobHandler>())
-            {
-                Evaluator = production
-                    ? RecalculationJobHandler.NoEvaluator
-                    : (id, _) =>
+            return production
+                ? new RecalculationJobHandler(provider, World.Log.For<RecalculationJobHandler>())
+                : new RecalculationJobHandler(provider, World.Log.For<RecalculationJobHandler>())
+                {
+                    Evaluator = (id, release, _) =>
                     {
                         Evaluated.Add(id);
-                        return Task.FromResult(Plans(id));
+                        return Task.FromResult(Plans(id) is { } plan
+                            ? ActionPlanEvaluation.Evaluated(plan, release)
+                            : ActionPlanEvaluation.Unevaluated(ActionEvaluationCodes.RightNoRun));
                     },
-            };
+                };
         }
 
         public Task<JobOutcome> RunAsync(bool production = false, RecalculatePayload? payload = null) =>

@@ -1,0 +1,314 @@
+using System.Globalization;
+using Microsoft.Xrm.Sdk;
+using NodaTime;
+using NodaTime.Text;
+using Spaarke.Dataverse;
+using Spaarke.Rules.Evaluation;
+using Spaarke.Rules.Plans;
+using Sprk.Bff.Api.Infrastructure.Dataverse;
+using Sprk.Bff.Api.Services.Rules.Admin;
+using Sprk.Bff.Api.Services.Rules.Execution;
+using Sprk.Bff.Api.Services.Rules.Facts;
+using Sprk.Bff.Api.Services.Rules.Interactive;
+using Sprk.Bff.Api.Services.Rules.Store;
+
+namespace Sprk.Bff.Api.Services.Rules.Evaluation;
+
+/// <summary>Why <see cref="ActionPlanEvaluator"/> did not evaluate an Action. Each is a count in the caller's log, never a stored value.</summary>
+internal static class ActionEvaluationCodes
+{
+    /// <summary>
+    /// The right on the Action's intact evaluate run is not the Action's current <c>sprk_regardingipright</c>: the link was changed or
+    /// cleared after the run, or the Action's intact evaluate runs name different rights. Re-evaluated only through the background path.
+    /// </summary>
+    internal const string RightLinkMismatch = "rules.recalc.right_link_mismatch";
+
+    /// <summary>The Action has no evaluate run: no right this application recorded for it.</summary>
+    internal const string RightNoRun = "rules.recalc.right_no_run";
+
+    /// <summary>A run row of the Action is not this application's alone (created or last modified by someone else), or was marked tampered.</summary>
+    internal const string RightRunUntrusted = "rules.recalc.right_run_untrusted";
+
+    /// <summary>The Action row does not exist.</summary>
+    internal const string ActionNotFound = "rules.recalc.action_not_found";
+
+    /// <summary>The Action has no type code or no base date.</summary>
+    internal const string ActionIncomplete = "rules.recalc.action_incomplete";
+
+    /// <summary>The right's facts are not found, not readable by the caller, or of a contract version this build cannot read.</summary>
+    internal const string FactsUnavailable = "rules.recalc.facts_unavailable";
+
+    /// <summary>The docketing settings could not be read.</summary>
+    internal const string SettingsUnavailable = "rules.recalc.settings_unavailable";
+
+    /// <summary>No release is applied, or it cannot be loaded.</summary>
+    internal const string ReleaseUnavailable = "rules.recalc.release_unavailable";
+
+    /// <summary>The applied release is not the one the caller asked to evaluate under.</summary>
+    internal const string ReleaseChanged = "rules.recalc.release_changed";
+
+    /// <summary>The evaluator, or a read before it, faulted.</summary>
+    internal const string EvaluationFault = "rules.recalc.evaluation_fault";
+
+    internal static readonly IReadOnlyList<string> All =
+    [
+        RightLinkMismatch, RightNoRun, RightRunUntrusted, ActionNotFound, ActionIncomplete, FactsUnavailable, SettingsUnavailable,
+        ReleaseUnavailable, ReleaseChanged, EvaluationFault,
+    ];
+}
+
+/// <summary>
+/// The right an Action is about, as <see cref="ActionPlanEvaluator.TrustedRightAsync"/> derives it: the right, family and as-of of the
+/// Action's one trusted evaluate run, or the code saying why there is none. Exactly one of <see cref="RightId"/> and <see cref="Code"/> is set.
+/// </summary>
+internal sealed record ActionTrustedRight(Guid? RightId, Guid? FamilyId, LocalDate? AsOf, string? Code)
+{
+    public static ActionTrustedRight None(string code) => new(null, null, null, code);
+}
+
+/// <summary>The plan of one Action and the release it was evaluated under, or the code saying why it was not evaluated.</summary>
+internal sealed record ActionPlanEvaluation(OutcomePlan? Plan, string? ReleaseId, string? Code)
+{
+    public static ActionPlanEvaluation Evaluated(OutcomePlan plan, string releaseId) => new(plan, releaseId, null);
+
+    public static ActionPlanEvaluation Unevaluated(string code) => new(null, null, code);
+}
+
+/// <summary>
+/// The one shared "read the Action, derive its right from its intact evaluate run, evaluate it against the release" (spaarke-rules-engine-r1
+/// task 413a-4; uac-r2 2026-12-12 ruling (b), permanent for recalculation). Recalculation (<c>RecalculationJobHandler</c>) evaluates through
+/// it; the interactive commit (task 408) and the closure right check (409a/409b) may adopt it through <see cref="CheckRightAsync"/>, which has
+/// the shape of their <see cref="ActionRightSource"/> seam. Neither is wired to it here: 408's production source stays
+/// <see cref="InteractiveRulesService.NoActionRightSource"/> (the ruling does not cover the commit). Writes nothing.
+/// </summary>
+/// <remarks>
+/// <para><b>The trusted right (ruling (b)).</b> Only the right recorded on the Action's own intact <c>rules.evaluate</c> run is trusted: a run
+/// of pass <see cref="EvaluateActionJobHandler.DefaultPassKey"/> that this application alone created and last modified, not marked tampered,
+/// whose identity is the Action's (<see cref="RunRecorder.IsTrustedRunOf"/>). The Action's <c>sprk_regardingipright</c> link alone is never
+/// trusted: a person can write it. The link only has to agree: a trusted run whose right is not the link (a changed or cleared link), or two
+/// trusted runs naming different rights, is <see cref="ActionEvaluationCodes.RightLinkMismatch"/>, and the Action is not evaluated. Nothing is
+/// written; the Action is evaluated again only through the background path (a new evaluate run), which this class never starts.</para>
+/// <para><b>Fail closed.</b> Any run row of the Action that is not this application's alone (<see cref="StoredRun.IsIntact"/> false, an
+/// unreadable state, a state naming another Action, or a run marked tampered) makes the Action
+/// <see cref="ActionEvaluationCodes.RightRunUntrusted"/>, even when another run is trusted: a run whose content a person changed may have
+/// been the Action's real right. Runs of another pass (the interactive commit's <c>interactive</c>, a docket build's) are not the Action's
+/// evaluate run and are not read for its right: the interactive run's right came from a request.</para>
+/// <para><b>Finding the runs.</b> A run row has no lookup to its Action, so the runs are found by the Action id that begins their payload
+/// (<see cref="RunRecorder.FindRunsOfActionAsync"/>); each row found is then judged on its own stamps and result as above. A Task's
+/// <c>sprk_runid</c> is not used: it names the last run that wrote the Task (a close, a held-change accept), not the one that created it.
+/// Known limits (notes/task-413a-4-wiring.md): a person who rewrites a genuine run's payload hides that run from this search (the row is no
+/// longer intact, but it is not found either); and the payload is a large text column, so the search is not indexed.</para>
+/// <para><b>Evaluation.</b> As the evaluate job does it: the Action's type code and base date (read app-only), the facts of the trusted right
+/// and family as the given caller, the applied release under the settings version in force, every rule in, as of the trusted run's own
+/// as-of (so the comparison isolates the release change from the passage of time). The caller supplies the fact caller: only a job may build
+/// the background caller (<c>RulesBackgroundFactCallerTests</c>).</para>
+/// <para><b>Component justification (CLAUDE.md section 11).</b> (1) Existing: <c>EvaluateActionJobHandler</c> (evaluates for a right a job
+/// names, records a run, executes) and <c>InteractiveRulesService</c> (evaluates for the right a request names; its right seam answers
+/// Unavailable). (2) Extension: neither derives the right from the server's own record, and both are tied to their run recording and
+/// execution; this is the one piece the coordinator asked to be shared instead of a third copy. (3) Cost of doing nothing: recalculation
+/// cannot evaluate any Action, so every change set is all errors (FR-04).</para>
+/// </remarks>
+internal sealed class ActionPlanEvaluator
+{
+    /// <summary>The pass of the Action's own evaluate run: the only run whose right is trusted.</summary>
+    internal const string TrustedPassKey = EvaluateActionJobHandler.DefaultPassKey;
+
+    private static readonly string[] ActionColumns = ["sprk_eventtypecode", "sprk_basedate", EngineEventRegardingLock.RightColumn];
+
+    private readonly IGenericEntityService _entities;
+    private readonly RunRecorder _runs;
+    private readonly IFactResolver _facts;
+    private readonly RuleStore _store;
+    private readonly TimeProvider _time;
+    private readonly ILogger<ActionPlanEvaluator> _logger;
+    private readonly DocketingRunSettingsLoader? _settings;
+
+    public ActionPlanEvaluator(
+        IGenericEntityService entities,
+        RunRecorder runs,
+        IFactResolver facts,
+        RuleStore store,
+        TimeProvider time,
+        ILogger<ActionPlanEvaluator> logger,
+        DocketingRunSettingsLoader? settings = null)
+    {
+        _entities = entities ?? throw new ArgumentNullException(nameof(entities));
+        _runs = runs ?? throw new ArgumentNullException(nameof(runs));
+        _facts = facts ?? throw new ArgumentNullException(nameof(facts));
+        _store = store ?? throw new ArgumentNullException(nameof(store));
+        _time = time ?? throw new ArgumentNullException(nameof(time));
+        _logger = logger ?? throw new ArgumentNullException(nameof(logger));
+        _settings = settings;
+    }
+
+    /// <summary>
+    /// The right of <paramref name="actionId"/>, derived from its intact evaluate run and checked against its current link (see the class
+    /// remarks). Reads app-only; writes nothing.
+    /// </summary>
+    public async Task<ActionTrustedRight> TrustedRightAsync(Guid actionId, CancellationToken ct)
+    {
+        var action = await ReadActionAsync(actionId, ct).ConfigureAwait(false);
+        return action is null
+            ? ActionTrustedRight.None(ActionEvaluationCodes.ActionNotFound)
+            : await TrustedRightOfAsync(actionId, action, ct).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// The <see cref="ActionRightSource"/> answer from the trusted right: <see cref="ActionRightCheck.Matches"/> when it is
+    /// <paramref name="requestedRightId"/>, <see cref="ActionRightCheck.Mismatch"/> when it is another right, and
+    /// <see cref="ActionRightCheck.Unavailable"/> when there is no trusted right. Offered to 408 and 409a/409b; not wired to either here.
+    /// </summary>
+    public async Task<ActionRightCheck> CheckRightAsync(Guid actionId, Guid requestedRightId, CancellationToken ct)
+    {
+        var trusted = await TrustedRightAsync(actionId, ct).ConfigureAwait(false);
+        return trusted.RightId is not { } right
+            ? ActionRightCheck.Unavailable
+            : right == requestedRightId ? ActionRightCheck.Matches : ActionRightCheck.Mismatch;
+    }
+
+    /// <summary>
+    /// The plan of <paramref name="actionId"/> for its trusted right under the applied release, read as <paramref name="caller"/>; when
+    /// <paramref name="releaseId"/> is given, only under that release (another applied release is
+    /// <see cref="ActionEvaluationCodes.ReleaseChanged"/>). An Action it cannot evaluate is answered with the code; a fault (a read or the
+    /// evaluator throwing) propagates, and the caller counts it (<see cref="ActionEvaluationCodes.EvaluationFault"/>). Writes nothing.
+    /// </summary>
+    public async Task<ActionPlanEvaluation> EvaluateAsync(Guid actionId, FactCaller caller, string? releaseId, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(caller);
+
+        // 1. The Action and its trusted right.
+        var action = await ReadActionAsync(actionId, ct).ConfigureAwait(false);
+        if (action is null)
+            return ActionPlanEvaluation.Unevaluated(ActionEvaluationCodes.ActionNotFound);
+
+        var trusted = await TrustedRightOfAsync(actionId, action, ct).ConfigureAwait(false);
+        if (trusted is not { RightId: { } right, AsOf: { } asOf })
+            return ActionPlanEvaluation.Unevaluated(trusted.Code ?? ActionEvaluationCodes.RightNoRun);
+
+        var typeCode = action.GetAttributeValue<string>("sprk_eventtypecode")?.Trim();
+
+        // A date-only column: its calendar date as stored, never converted through a time zone.
+        var baseDate = action.GetAttributeValue<DateTime?>("sprk_basedate") is { } d ? new LocalDate(d.Year, d.Month, d.Day) : (LocalDate?)null;
+        if (string.IsNullOrWhiteSpace(typeCode) || baseDate is not { } base0)
+            return ActionPlanEvaluation.Unevaluated(ActionEvaluationCodes.ActionIncomplete);
+
+        // 2. The facts of the trusted right, as the caller.
+        var evaluatedAt = Instant.FromDateTimeOffset(_time.GetUtcNow());
+        FactResolution facts;
+        try
+        {
+            facts = await _facts.ResolveAsync(new FactRequest
+            {
+                RightId = right,
+                AsOf = evaluatedAt,
+                Caller = caller,
+                FamilyId = trusted.FamilyId,
+                ActionId = actionId.ToString("D", CultureInfo.InvariantCulture),
+            }, ct).ConfigureAwait(false);
+        }
+        catch (FactContractVersionException)
+        {
+            return ActionPlanEvaluation.Unevaluated(ActionEvaluationCodes.FactsUnavailable);
+        }
+
+        if (facts.Snapshot is not { } snapshot)
+            return ActionPlanEvaluation.Unevaluated(ActionEvaluationCodes.FactsUnavailable);
+
+        // 3. The applied release, under the settings version in force (as the evaluate job loads it).
+        if (await SettingsVersionAsync(ct).ConfigureAwait(false) is not { } settingsVersion)
+            return ActionPlanEvaluation.Unevaluated(ActionEvaluationCodes.SettingsUnavailable);
+
+        var load = await _store.LoadCurrentAsync(EvaluateActionJobHandler.TenantKey, settingsVersion, ct).ConfigureAwait(false);
+        if (load.State != RuleStoreLoadState.Loaded || load.Index is not { } index)
+            return ActionPlanEvaluation.Unevaluated(ActionEvaluationCodes.ReleaseUnavailable);
+
+        var content = index.Content;
+        if (releaseId is not null && !string.Equals(content.ReleaseId, releaseId, StringComparison.Ordinal))
+            return ActionPlanEvaluation.Unevaluated(ActionEvaluationCodes.ReleaseChanged);
+
+        // 4. Evaluate: every rule of the release goes in (the evaluator selects versions and applies scope itself), as the job does.
+        var plan = Evaluator.Evaluate(new EvaluationContext
+        {
+            Action = new EvaluationAction { ActionId = actionId.ToString("D", CultureInfo.InvariantCulture), TypeCode = typeCode!, BaseDate = base0 },
+            Facts = snapshot.Facts,
+            Rules = content.Rules,
+            Calendars = content.Calendars,
+            Parameters = content.Parameters,
+            Catalog = content.Catalog,
+            Settings = new EvaluationSettings { EngineVersion = EvaluateActionJobHandler.EngineVersion, Release = content.ReleaseId },
+            AsOf = asOf,
+            CalendarKnownAt = evaluatedAt,
+            OpenBlocks = [],
+        });
+        return ActionPlanEvaluation.Evaluated(plan, content.ReleaseId);
+    }
+
+    private async Task<Entity?> ReadActionAsync(Guid actionId, CancellationToken ct)
+    {
+        if (actionId == Guid.Empty)
+            return null;
+
+        try
+        {
+            return await _entities.RetrieveAsync(RunRecorder.ActionEntity, actionId, ActionColumns, ct).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (RecordContainerResolver.IsRecordNotFoundInChain(ex))
+        {
+            return null;
+        }
+    }
+
+    private async Task<ActionTrustedRight> TrustedRightOfAsync(Guid actionId, Entity action, CancellationToken ct)
+    {
+        var found = await _runs.FindRunsOfActionAsync(actionId, ct).ConfigureAwait(false);
+        if (found.Count > RunRecorder.MaxRunsOfAction)
+        {
+            _logger.LogWarning("[RULES-RIGHT] Action {ActionId}: more than {Max} run rows name it ({Code}).",
+                actionId, RunRecorder.MaxRunsOfAction, ActionEvaluationCodes.RightRunUntrusted);
+            return ActionTrustedRight.None(ActionEvaluationCodes.RightRunUntrusted);
+        }
+
+        var trusted = new List<RulesRunState>();
+        foreach (var (rowId, stored) in found)
+        {
+            if (!stored.IsIntact || stored.IsMarkedTampered || stored.State is not { } state || state.ActionEventId != actionId)
+                return ActionTrustedRight.None(ActionEvaluationCodes.RightRunUntrusted);
+
+            if (!string.Equals(state.PassKey, TrustedPassKey, StringComparison.Ordinal))
+                continue; // another pass (interactive, docket build): not the Action's evaluate run
+
+            if (rowId != state.RunId || !RunRecorder.IsTrustedRunOf(stored, actionId, state.RightId, TrustedPassKey)
+                || state.AsOf is not { } asOfText || !LocalDatePattern.Iso.Parse(asOfText).Success)
+                return ActionTrustedRight.None(ActionEvaluationCodes.RightRunUntrusted);
+
+            trusted.Add(state);
+        }
+
+        if (trusted.Count == 0)
+            return ActionTrustedRight.None(ActionEvaluationCodes.RightNoRun);
+
+        var run = trusted[0];
+        var link = action.GetAttributeValue<EntityReference>(EngineEventRegardingLock.RightColumn)?.Id;
+        if (trusted.Any(t => t.RightId != run.RightId) || link is not { } linked || linked != run.RightId)
+            return ActionTrustedRight.None(ActionEvaluationCodes.RightLinkMismatch);
+
+        return new ActionTrustedRight(run.RightId, run.FamilyId, LocalDatePattern.Iso.Parse(run.AsOf!).Value, null);
+    }
+
+    /// <summary>The settings version in force (as <c>EvaluateActionJobHandler</c> reads it); null when the settings cannot be read.</summary>
+    private async Task<string?> SettingsVersionAsync(CancellationToken ct)
+    {
+        if (_settings is null)
+            return EvaluateActionJobHandler.UnversionedSettings;
+
+        try
+        {
+            return await _settings.CurrentVersionAsync(ct).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+        {
+            _logger.LogWarning("[RULES-RIGHT] the docketing settings could not be read ({ExceptionType}).", ex.GetType().Name);
+            return null;
+        }
+    }
+}
