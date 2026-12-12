@@ -250,3 +250,28 @@ A change set is split into access partitions: one for all non-secure items (Deci
   - **Direct Dataverse:** SpaarkeMaster roles grant only `prvReadsprk_ProcessingJob` (Basic User and Core User Deep, Office Add-In User Basic); no shipped role has Create, Write or Append on the table.
   - **Identity check:** `RunRecorder.IntegrityOf` (`RunRecorder.cs:429`) requires the row to have been created AND last modified by the BFF app user.
   - **406 must:** read the plan only through a run row that passes `IntegrityOf` and the plan-hash check, and answer NotKnown otherwise. Must-fire tests: a run row created or modified by a person is never Known; a plan whose hash doesn't match is never Known.  - **2026-12-11: uac-r2 says condition 2 is MET; no separate registration.** 406 answers Known only for a run row that passes `IntegrityOf` and the stored `PlanHash`. Two must-fire tests are required: a person-created or person-modified row, and a hash mismatch. Accepted known limit: a Dataverse System Administrator or Customizer could write or impersonate; the defence is the integrity check plus admin trust, as for every engine-written row.
+
+## 18. IP member refusal codes (ip-module-r1, 2026-12-12)
+
+ip-module-r1 commit `4a44456647` on `ip-r1/task-037` (local; uac-r2 review next). The closed list of `members[].errorCode` values: 29 stable codes. Any other internal code becomes `ip_check_failed`. Source: `Spaarke.Dataverse/Ip/IpRefusalCodes.cs`; allow-list: `IpFamilyWizardStorableRefusalCodes`.
+
+**The codes:**
+- **Duplicates:** `ip_member_duplicate_open`, `ip_member_possible_duplicate`, `ip_identity_duplicate`.
+- **Filing type:** `ip_member_filingtype_ambiguous`, `ip_filingtype_office_invalid`, `ip_filingtype_generic_shadowed`, `ip_filingtype_iptype_mismatch`.
+- **Parents and links:** `ip_parent_missing`, `ip_parent_not_allowed`, `ip_second_parent`, `ip_required_link_missing`, `ip_link_type_not_applicable`, `ip_link_target_incomplete`, `ip_self_link`.
+- **Facts and limits:** `ip_required_fact_missing`, `ip_single_class_exceeded`, `ip_single_design_exceeded`.
+- **Numbers:** `ip_number_collision`, `ip_number_invalid`, `ip_number_setting_unusable`, `ip_number_unavailable`, `ip_number_undecided`, `ip_outside_number_invalid`.
+- **Undecided or invalid:** `ip_identity_undecided`, `ip_identity_invalid`, `ip_classification_undecided`, `ip_link_undecided`.
+- **Other:** `ip_check_failed`, `ip_record_not_found`.
+
+**Meaning:**
+- A member fact with an unknown value gets `ip_classification_undecided`. A fact that doesn't apply to the IP type gets `ip_filingtype_iptype_mismatch`.
+- A whole-request refusal (access, run or token) is one uniform 403, not a member code.
+- `jobState` today is created, links-pending or failed. A completed state comes with IP slice b3.
+- **Re-triable as-is (transient):** `ip_number_unavailable` and `ip_check_failed`. Every other code needs a change before a retry.
+- **Not built yet:** IP's engine path (the 406 `Known` derived run id and the proposal). It answers the generic refusal until IP's next slice; ip-module-r1 sends the property names then.
+
+**Engine mapping (for 406/500b, to confirm when built):**
+- The two transient codes leave the CreateFamilyMembers intent pending and re-triable on the next evaluate.
+- Every other code refuses the member: the intent is recorded refused with the IP code verbatim, and shown as needing a change.
+- A code outside the list is treated as `ip_check_failed`, matching IP's own collapse.
