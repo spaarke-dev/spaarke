@@ -387,16 +387,381 @@ public sealed class ClosureServiceTests
     }
 
     [Theory(DisplayName = "409a K2: exactly one of the member key and the block id is refused (422); nothing written")]
-    [InlineData(true)]
-    [InlineData(false)]
-    public async Task HalfMarkedBlockMember_IsRefused(bool dropMember)
+    [InlineData(true, ClosureCodes.StampMismatch)] // 409a K3: with no member key the intent key is no CreateTask intent of the Action, refused first
+    [InlineData(false, ClosureCodes.BlockMismatch)]
+    public async Task HalfMarkedBlockMember_IsRefused(bool dropMember, string code)
     {
         _rig.Rows[ClosureTestRig.TaskA].Attributes.Remove(dropMember ? EngineEventColumns.MemberKey : EngineEventColumns.BlockId);
 
         var result = await CloseAsync(ClosureTestRig.TaskA);
 
         result.Refusal!.Status.Should().Be(StatusCodes.Status422UnprocessableEntity);
+        result.Refusal.ErrorCode.Should().Be(code);
+        NothingWritten();
+    }
+
+    // ── uac-r2 409a K3: the engine stamps are writer-only on BFF paths only (a person can PATCH them natively) ──
+
+    [Fact(DisplayName = "409a K3 must-fire: a Task whose sprk_sourceaction was natively re-pointed at another engine Action is 422 stamp_mismatch; nothing asked, written or enqueued")]
+    public async Task TaskRepointedAtAnotherEngineAction_Is422()
+    {
+        var other = Guid.Parse("40900000-0000-4000-8000-000000000199");
+        _rig.Rows[other] = EventOutcomeTestData.EngineRow(other, (ClosureService.CreatedByColumn, new EntityReference("systemuser", ClosureTestRig.Engine)));
+        _rig.Rows[ClosureTestRig.TaskA][EngineEventColumns.SourceAction] = new EntityReference(EngineEventColumns.Table, other);
+        var asked = 0;
+
+        var result = await CloseAsync(ClosureTestRig.TaskA, service: _rig.Service((_, _, _) =>
+        {
+            asked++;
+            return Task.FromResult(ActionRightCheck.Matches);
+        }));
+
+        result.Refusal!.Status.Should().Be(StatusCodes.Status422UnprocessableEntity);
+        result.Refusal.ErrorCode.Should().Be(ClosureCodes.StampMismatch);
+        asked.Should().Be(0, "the right seam is never asked about an Action the Task was not created under");
+        _rig.BlockReads.Should().Be(0);
+        NothingWritten();
+    }
+
+    [Fact(DisplayName = "409a K3 must-fire: a Task whose source Action does not exist (or cannot be read app-only) is 422 stamp_mismatch; nothing written")]
+    public async Task TaskWhoseSourceActionIsGone_Is422()
+    {
+        _rig.Rows.TryRemove(ClosureTestRig.SourceAction, out _);
+
+        var result = await CloseAsync(ClosureTestRig.TaskA);
+
+        result.Refusal!.ErrorCode.Should().Be(ClosureCodes.StampMismatch);
+        NothingWritten();
+    }
+
+    [Theory(DisplayName = "409a K3 must-NOT-fire (coordinator correction): a Task under a person-recorded source Action (a person's create, on someone's behalf, not engine-stamped) still closes with its block")]
+    [InlineData("person")]
+    [InlineData("on-behalf")]
+    [InlineData("not-engine")]
+    public async Task TaskUnderAPersonRecordedAction_StillCloses(string how)
+    {
+        var action = _rig.Rows[ClosureTestRig.SourceAction];
+        switch (how)
+        {
+            case "person":
+                action[ClosureService.CreatedByColumn] = new EntityReference("systemuser", ClosureTestRig.Forger);
+                break;
+            case "on-behalf":
+                action[EngineTaskOrigin.CreatedOnBehalfByColumn] = new EntityReference("systemuser", ClosureTestRig.Forger);
+                break;
+            default:
+                action.Attributes.Remove(EngineEventColumns.Source);
+                break;
+        }
+
+        var result = await CloseAsync(ClosureTestRig.TaskA);
+
+        result.Refusal.Should().BeNull();
+        result.Value!.SiblingsClosed.Should().Be(1);
+        result.Value.Completion.Should().Be(nameof(CompletionRecordState.Enqueued), "the enqueue asks the same rule and records the completion too");
+        _rig.Status(ClosureTestRig.TaskA).Should().Be(EventStatusCode.Completed);
+        _rig.Status(ClosureTestRig.SiblingB).Should().Be(EventStatusCode.Closed);
+    }
+
+    [Theory(DisplayName = "409a K3 must-fire: a stamped Task a person created, or whose intent key is not its member's under its Action, is 422 stamp_mismatch")]
+    [InlineData("person-created")]
+    [InlineData("member-changed")]
+    [InlineData("rule-changed")]
+    public async Task TaskTheEngineDidNotCreateAsStamped_Is422(string how)
+    {
+        var row = _rig.Rows[ClosureTestRig.TaskA];
+        switch (how)
+        {
+            case "person-created":
+                row[ClosureService.CreatedByColumn] = new EntityReference("systemuser", ClosureTestRig.Forger);
+                break;
+            case "member-changed":
+                row[EngineEventColumns.MemberKey] = ClosureTestRig.MemberB;
+                break;
+            default:
+                row[EngineEventColumns.RuleKey] = "US-TM-OTHER";
+                break;
+        }
+
+        var result = await CloseAsync(ClosureTestRig.TaskA);
+
+        result.Refusal!.ErrorCode.Should().Be(ClosureCodes.StampMismatch);
+        NothingWritten();
+    }
+
+    [Fact(DisplayName = "409a K3 must-fire: a Task the BFF created app-only FOR a person (createdby the app, sprk_createdbyperson set) is 422 stamp_mismatch; nothing written")]
+    public async Task TaskTheAppCreatedForAPerson_Is422()
+    {
+        // uac-r2 finding: Office quick-create, the chat create and the child-records POST create sprk_event as the application for a person;
+        // that person could patch the stamps and the computable intent key natively. The field-secured creator-person column says whose row it is.
+        _rig.Rows[ClosureTestRig.TaskA][RecordCreatorPersonColumn.LogicalName] = new EntityReference("systemuser", ClosureTestRig.Forger);
+
+        var result = await CloseAsync(ClosureTestRig.TaskA);
+
+        result.Refusal!.Status.Should().Be(StatusCodes.Status422UnprocessableEntity);
+        result.Refusal.ErrorCode.Should().Be(ClosureCodes.StampMismatch);
+        NothingWritten();
+    }
+
+    [Fact(DisplayName = "409a K3: the close and the enqueue read sprk_createdbyperson (an unread column would let a person's row through)")]
+    public void TheTaskColumns_IncludeTheCreatorPerson() =>
+        EngineTaskOrigin.TaskColumns.Should().Contain(RecordCreatorPersonColumn.LogicalName);
+
+    [Fact(DisplayName = "409a K3 must-fire: a row whose block id (and member key) was natively changed to join the block is never closed by a sibling's completion")]
+    public async Task RowNativelyJoinedToTheBlock_IsNeverClosed()
+    {
+        // Two engine rows of the same Action and creator from ANOTHER rule's block, re-marked natively: block id, group and member key set to
+        // this block's; the intent key stays the one each was created with.
+        var joined = Guid.Parse("40900000-0000-4000-8000-0000000000f3");
+        var renamed = Guid.Parse("40900000-0000-4000-8000-0000000000f4");
+        _rig.Rows[joined] = ClosureTestRig.TaskRow(joined, "ext1", intentKey: ClosureTestRig.IntentKeyOf("ext1", ruleKey: "US-TM-OTHER"));
+        _rig.Rows[renamed] = ClosureTestRig.TaskRow(renamed, ClosureTestRig.MemberB, intentKey: ClosureTestRig.IntentKeyOf(ClosureTestRig.MemberB, ruleKey: "US-TM-OTHER"));
+
+        var result = await CloseAsync(ClosureTestRig.TaskA);
+
+        result.Value!.SiblingsClosed.Should().Be(1, "only the sibling the plan names");
+        result.Value.SiblingsNotClosed.Should().Be(2);
+        result.Value.SiblingsNotClosedCode.Should().Be(ClosureCodes.SiblingNotInPlan);
+        _rig.Writes.Single().Select(w => w.Id).Should().Equal(ClosureTestRig.TaskA, ClosureTestRig.SiblingB);
+        _rig.Status(joined).Should().Be(EventStatusCode.Open);
+        _rig.Status(renamed).Should().Be(EventStatusCode.Open);
+        _rig.WriteChecks.Should().Equal([ClosureTestRig.SiblingB], "a row the plan does not name is not even asked about");
+    }
+
+    [Fact(DisplayName = "409a K3 must-fire: a sibling whose member key is not in the stored block plan is never closed; the Task closes and the sibling is reported")]
+    public async Task SiblingNotInThePlan_IsNeverClosed()
+    {
+        _rig.PlanMembers.RemoveAll(m => m.Member == ClosureTestRig.MemberB);
+
+        var result = await CloseAsync(ClosureTestRig.TaskA);
+
+        result.Value!.SiblingsClosed.Should().Be(0);
+        result.Value.SiblingsNotClosed.Should().Be(1);
+        result.Value.SiblingsNotClosedCode.Should().Be(ClosureCodes.SiblingNotInPlan);
+        _rig.Writes.Single().Select(w => w.Id).Should().Equal(ClosureTestRig.TaskA);
+        _rig.Status(ClosureTestRig.SiblingB).Should().Be(EventStatusCode.Open);
+        _rig.Submitted.Should().ContainSingle("the Task's own close still records its completion");
+    }
+
+    [Theory(DisplayName = "409a K3: with no stored plan (it did not fit, the run is gone, or the run does not plan the Task) only the Task closes; the siblings are reported, never guessed")]
+    [InlineData("not-stored")]
+    [InlineData("no-run")]
+    [InlineData("no-run-id")]
+    [InlineData("target-not-planned")]
+    public async Task NoStoredPlan_ClosesTheTaskAlone(string how)
+    {
+        switch (how)
+        {
+            case "not-stored":
+                _rig.PlanStored = false;
+                break;
+            case "no-run":
+                _rig.RunExists = false;
+                break;
+            case "no-run-id":
+                _rig.Rows[ClosureTestRig.TaskA].Attributes.Remove(EngineEventColumns.RunId);
+                break;
+            default:
+                _rig.PlanMembers.RemoveAll(m => m.Member == ClosureTestRig.MemberA);
+                break;
+        }
+
+        var result = await CloseAsync(ClosureTestRig.TaskA);
+
+        result.Value!.SiblingsClosed.Should().Be(0);
+        result.Value.SiblingsNotClosed.Should().Be(1);
+        result.Value.SiblingsNotClosedCode.Should().Be(ClosureCodes.BlockPlanUnavailable);
+        _rig.Writes.Single().Select(w => w.Id).Should().Equal(ClosureTestRig.TaskA);
+        _rig.Status(ClosureTestRig.SiblingB).Should().Be(EventStatusCode.Open);
+    }
+
+    [Theory(DisplayName = "409a K3: a run row that is not intact, not this Action's and right's run, or whose plan does not match its hash is 422 block_plan_untrusted; nothing written")]
+    [InlineData("foreign-created")]
+    [InlineData("foreign-modified")]
+    [InlineData("hash")]
+    [InlineData("another-right")]
+    public async Task UntrustedRun_Is422_AndNothingIsWritten(string how)
+    {
+        var request = ClosureTestRig.Request();
+        switch (how)
+        {
+            case "foreign-created":
+                _rig.RunCreator = ClosureTestRig.Forger;
+                break;
+            case "foreign-modified":
+                _rig.RunModifier = ClosureTestRig.Forger;
+                break;
+            case "hash":
+                _rig.PlanHashOverride = "sha256:" + new string('b', 64);
+                break;
+            default:
+                request = request with { RightId = Guid.Parse("40900000-0000-4000-8000-0000000000f9") };
+                break;
+        }
+
+        var result = await CloseAsync(ClosureTestRig.TaskA, request);
+
+        result.Refusal!.Status.Should().Be(StatusCodes.Status422UnprocessableEntity);
+        result.Refusal.ErrorCode.Should().Be(ClosureCodes.BlockPlanUntrusted);
+        NothingWritten();
+    }
+
+    [Fact(DisplayName = "409a K3 must-not-fire: an untampered block close reads the run once and closes the planned sibling, reporting none left open")]
+    public async Task UntamperedBlockClose_StillCloses()
+    {
+        var result = await CloseAsync(ClosureTestRig.TaskA);
+
+        result.Value!.SiblingsClosed.Should().Be(1);
+        result.Value.SiblingsNotClosed.Should().Be(0);
+        result.Value.SiblingsNotClosedCode.Should().BeNull();
+        _rig.RunReads.Should().Be(1);
+        _rig.Status(ClosureTestRig.SiblingB).Should().Be(EventStatusCode.Closed);
+    }
+
+    [Fact(DisplayName = "409a K3 must-not-fire: a Task that closes alone (its own group) reads no run and closes")]
+    public async Task LoneTask_ClosesWithoutARunRead()
+    {
+        var lone = Guid.Parse("40900000-0000-4000-8000-0000000000a9");
+        _rig.Rows[lone] = _rig.LoneTask(lone);
+
+        var result = await CloseAsync(lone);
+
+        result.Value!.SiblingsClosed.Should().Be(0);
+        result.Value.SiblingsNotClosed.Should().Be(0);
+        _rig.RunReads.Should().Be(0);
+        _rig.Status(lone).Should().Be(EventStatusCode.Completed);
+    }
+
+    // ── uac-r2 ruling on lone members: a member key and no block id closes alone only when the release says it is no block member ──
+
+    [Fact(DisplayName = "409a lone member must-fire: a real block member whose sprk_blockid was natively blanked is 422 block_mismatch; nothing written")]
+    public async Task BlockMemberWithItsBlockIdBlanked_Is422BlockMismatch()
+    {
+        _rig.Rows[ClosureTestRig.TaskA].Attributes.Remove(EngineEventColumns.BlockId);
+
+        var result = await CloseAsync(ClosureTestRig.TaskA);
+
+        result.Refusal!.Status.Should().Be(StatusCodes.Status422UnprocessableEntity);
         result.Refusal.ErrorCode.Should().Be(ClosureCodes.BlockMismatch);
+        NothingWritten();
+        _rig.Status(ClosureTestRig.SiblingB).Should().Be(EventStatusCode.Open);
+    }
+
+    [Fact(DisplayName = "409a lone member must-fire: a member key with no block id whose rule the release does not hold is 422 block_mismatch (the release says nothing)")]
+    public async Task LoneMemberOfARuleTheReleaseDoesNotHold_Is422BlockMismatch()
+    {
+        var renewal = Guid.Parse("40900000-0000-4000-8000-0000000000aa");
+        _rig.Rows[renewal] = ClosureTestRig.RenewalTask(renewal);
+        _rig.RulesHeld.Clear();
+
+        var result = await CloseAsync(renewal);
+
+        result.Refusal!.ErrorCode.Should().Be(ClosureCodes.BlockMismatch);
+        NothingWritten();
+    }
+
+    [Fact(DisplayName = "409a lone member must-not-fire: a CycleSchedule renewal Task (member key, no block id, no block member in the release) closes alone and its completion is recorded")]
+    public async Task CycleScheduleRenewalTask_ClosesAloneAndRecordsItsCompletion()
+    {
+        var renewal = Guid.Parse("40900000-0000-4000-8000-0000000000aa");
+        _rig.Rows[renewal] = ClosureTestRig.RenewalTask(renewal);
+
+        var result = await CloseAsync(renewal);
+
+        result.Refusal.Should().BeNull();
+        result.Value!.SiblingsClosed.Should().Be(0);
+        result.Value.SiblingsNotClosed.Should().Be(0);
+        result.Value.Completion.Should().Be(nameof(CompletionRecordState.Enqueued));
+        _rig.Status(renewal).Should().Be(EventStatusCode.Completed);
+        _rig.Status(ClosureTestRig.SiblingB).Should().Be(EventStatusCode.Open, "a lone member names no siblings");
+        _rig.BlockReads.Should().Be(0);
+        _rig.RunReads.Should().Be(0);
+    }
+
+    // ── uac-r2 ruling on lone members' close mode: the CycleSchedule's close mode and class at the Task's own version ──
+
+    private static readonly Guid Renewal = Guid.Parse("40900000-0000-4000-8000-0000000000ab");
+
+    [Theory(DisplayName = "409a lone member must-fire: a Decision-mode CycleSchedule Task is refused decision_member (as a block decision member), single and bulk; nothing written")]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task DecisionModeLoneMember_IsRefused(bool bulk)
+    {
+        _rig.Rows[Renewal] = ClosureTestRig.RenewalTask(Renewal);
+        _rig.LoneRules[(EventOutcomeTestData.RuleKey, 3, ClosureTestRig.RenewalMember)] = new ClosureLoneRule(ContentCloseMode.Decision, ContentTaskClass.Recommended);
+
+        var result = await CloseAsync(Renewal, bulk: bulk);
+
+        result.Refusal!.ErrorCode.Should().Be(ClosureCodes.DecisionMember);
+        NothingWritten();
+    }
+
+    [Theory(DisplayName = "409a lone member must-fire: a Mandatory CycleSchedule Task closed any way but Completed is refused needs_confirm (as a block member); nothing written")]
+    [InlineData("NotApplicable")] // the renewal Task type's other catalog outcome (an outcome outside the catalog is refused first, 400)
+    public async Task MandatoryLoneMember_NotCompleted_IsRefused(string outcome)
+    {
+        _rig.Rows[Renewal] = ClosureTestRig.RenewalTask(Renewal);
+        _rig.LoneRules[(EventOutcomeTestData.RuleKey, 3, ClosureTestRig.RenewalMember)] = new ClosureLoneRule(ContentCloseMode.Quick, ContentTaskClass.Mandatory);
+
+        var result = await CloseAsync(Renewal, ClosureTestRig.Request(outcome));
+
+        result.Refusal!.ErrorCode.Should().Be(ClosureCodes.NeedsConfirm);
+        NothingWritten();
+    }
+
+    [Fact(DisplayName = "409a lone member must-not-fire: a Mandatory CycleSchedule Task closed as Completed closes alone")]
+    public async Task MandatoryLoneMember_Completed_Closes()
+    {
+        _rig.Rows[Renewal] = ClosureTestRig.RenewalTask(Renewal);
+        _rig.LoneRules[(EventOutcomeTestData.RuleKey, 3, ClosureTestRig.RenewalMember)] = new ClosureLoneRule(ContentCloseMode.Quick, ContentTaskClass.Mandatory);
+
+        var result = await CloseAsync(Renewal);
+
+        result.Refusal.Should().BeNull();
+        _rig.Status(Renewal).Should().Be(EventStatusCode.Completed);
+    }
+
+    [Fact(DisplayName = "409a lone member must-fire: no answer from the release (no CycleSchedule entry for the member) is 422 member_unknown; nothing written")]
+    public async Task LoneMemberWithNoReleaseAnswer_Is422()
+    {
+        _rig.Rows[Renewal] = ClosureTestRig.RenewalTask(Renewal);
+        _rig.LoneRules.Clear();
+
+        var result = await CloseAsync(Renewal);
+
+        result.Refusal!.Status.Should().Be(StatusCodes.Status422UnprocessableEntity);
+        result.Refusal.ErrorCode.Should().Be(ClosureCodes.MemberUnknown);
+        NothingWritten();
+    }
+
+    [Fact(DisplayName = "409a lone member: held versions that disagree answer at the Task's OWN version (its intent key's), never the stamped later one")]
+    public async Task DisagreeingVersions_UseTheTasksOwnVersion()
+    {
+        // Created at version 3 (its intent key), restamped to 4 by a recalculation; the release holds both, v3 Quick and v4 Decision.
+        _rig.Rows[Renewal] = ClosureTestRig.RenewalTask(Renewal);
+        _rig.Rows[Renewal][EngineEventColumns.RuleVersion] = "4";
+        _rig.RulesHeld.Add((EventOutcomeTestData.RuleKey, 4));
+        _rig.LoneRules[(EventOutcomeTestData.RuleKey, 4, ClosureTestRig.RenewalMember)] = new ClosureLoneRule(ContentCloseMode.Decision, ContentTaskClass.Recommended);
+
+        var result = await CloseAsync(Renewal);
+
+        result.Refusal.Should().BeNull("version 3, the Task's own, is Quick");
+        _rig.Status(Renewal).Should().Be(EventStatusCode.Completed);
+    }
+
+    [Fact(DisplayName = "409a lone member must-fire: when the Task's own version is not held (only a later one is), the close is 422 member_unknown")]
+    public async Task OwnVersionNotHeld_Is422()
+    {
+        _rig.Rows[Renewal] = ClosureTestRig.RenewalTask(Renewal);
+        _rig.Rows[Renewal][EngineEventColumns.RuleVersion] = "4";
+        _rig.RulesHeld.Clear();
+        _rig.RulesHeld.Add((EventOutcomeTestData.RuleKey, 4));
+        _rig.LoneRules.Clear();
+        _rig.LoneRules[(EventOutcomeTestData.RuleKey, 4, ClosureTestRig.RenewalMember)] = new ClosureLoneRule(ContentCloseMode.Quick, ContentTaskClass.Recommended);
+
+        var result = await CloseAsync(Renewal);
+
+        result.Refusal!.ErrorCode.Should().Be(ClosureCodes.MemberUnknown);
         NothingWritten();
     }
 

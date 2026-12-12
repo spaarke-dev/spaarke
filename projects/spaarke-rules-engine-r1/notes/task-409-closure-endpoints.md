@@ -353,3 +353,163 @@ The first F1 mutation used `if (false)`, which does not compile in this build (C
 - **Known limit:** on a Completed Task the repeat date comes from `sprk_completeddate`, which isn't writer-only. A person with native Write could change it between a failed create and the retry, which would change the completion Action's base date. That's the same reach they had at the first close, so accepted. To close it, prefer the provenance `closedOn` for every outcome.
 - **Nit:** drop the unused `sprk_regardingevent` from ClosureService's column set on the next edit of that file (409b).
 - **To master:** on the owner's go, with Router + Client lint green and the Tier 2 annotations read. It travels with the rules branch.
+
+## 409a K3 follow-up: stop trusting stamp columns a person can forge natively (2026-12-11)
+
+uac-r2's K3 ruling: before 409a goes live anywhere but DEV, the close must not trust engine stamps a person can set by a direct Dataverse PATCH. The stamp columns on `sprk_event` are writer-only on BFF paths only (`EngineEventColumns.WriterOnly`), not field-secured, and Spaarke Core User and Office Add In User hold Create/Write on `sprk_event` at Deep. The rules branch was merged into t409 first (`git merge --no-ff work/spaarke-rules-engine-r1`, f51eed51b3); no conflict.
+
+### What the close and the enqueue now check (`EngineTaskOrigin`, `Services/Rules/Execution/Outcomes/Events/EngineTaskOrigin.cs`)
+Before anything acts on the Task's `sprk_sourceaction`:
+- **The Task row was created by the BFF app user**, never on behalf of anyone (`IsCreatedBy`: `createdby` = `GetCurrentIdentityIdAsync`, no `createdonbehalfby`).
+- **The Task's `sprk_intentkey` is a CreateTask intent of the stated source Action** (`IsCreateTaskRowOf`): the intent id of (Action, rule key, member key) for the stamped rule version or an earlier one, the same derivation as 413a-3's `IsCreateTaskRow`. A Task re-pointed at another Action, or given another member or rule key, keeps the key it was created with and fails.
+- **The source Action exists**, read app-only. Its creator and its stamps are NOT required (coordinator correction, confirmed by uac-r2): source Actions include Actions a person records (FR-07, FR-19: docketed office actions, confirm closures).
+- On any mismatch the close is 422 `rules.closure.stamp_mismatch` (`ClosureService.cs`, before the right seam), and `CompletionActionEnqueuer` refuses with `rules.completion.stamp_mismatch`. Nothing is written or enqueued.
+- **Fold-in at merge:** `IsCreatedBy`, `IsCreateTaskRowOf` and `MaxRuleVersion` are the same predicates as 413a-3's `EngineTaskRow.IsAppCreated`, `IsCreateTaskRowOf` and `MaxRuleVersion` (branch t413a3, not merged; no dependency taken). When the branches meet, they fold into `EngineTaskRow` and `RefusalAsync` calls it.
+
+### Block close (`ClosureService.ReadBlockPlanAsync`, `BlockPlan.Names`)
+A sibling is closed only when the stored plan of the Task's run names it.
+- **The run:** the Task's `sprk_runid`, read through `RunRecorder.ReadAsync`. It is believed only when `RunRecorder.IsTrustedRunOf` holds under the run's own pass key (intact: created and modified by the app user; not marked tampered; its run id, Action and right are the close's), and the stored plan hashes to the stored hash (`EvaluateActionJobHandler.StoredPlanOf`, made internal for this).
+- **A member:** a CreateTask Task intent of the plan whose block id, member key and closure group are the row's, and whose CreateTask intent id from (Action, the PLAN's rule, member key) is the row's intent key.
+- **Answers:**
+  - an untrusted run (foreign writer, tampered, another right, hash mismatch, a non-run row at the id) is 422 `rules.closure.block_plan_untrusted`; nothing is written;
+  - no plan (no run id, run gone, `PlanStored` false, or the plan does not name the Task) closes the Task alone and reports the siblings in the 200 (`siblingsNotClosed`, `siblingsNotClosedCode` `rules.closure.block_plan_unavailable`);
+  - a row the plan does not name is left open and reported (`rules.closure.sibling_not_in_plan`), and is never asked about.
+- The stored plan carries what is needed (`CreateTaskIntent.BlockId`, `MemberKey`, `ClosureGroup`, `IntentId`), so no new store.
+- `TaskCloseResponse` gains `SiblingsNotClosed` and `SiblingsNotClosedCode` (additive, defaulted).
+
+### uac-r2's nit
+The unused `sprk_regardingevent` is dropped from `ClosureService`'s column set.
+
+### Not built: the Task's intent key in a stored plan for every close (coordinator's optional addition)
+The ask: the Task's intent key must also appear as a CreateTask intent in a trusted stored plan for the stated source Action. Not cheap by the stated rule, so not built:
+- The only run read the block check has is the Task's own `sprk_runid`. That column is rewritten by later writes: a close writes its closure run id (so every repeat close, the retry path of a failed enqueue, would be refused), a held-change accept writes the held change's id, and 413a-3's recalculation restamps it. Using it for every close would refuse legitimate closes.
+- Finding a run row for the Action independently needs a new read pattern: the run id is `RunRecorder.RunIdFor(action, right, passKey)` and the pass key is not known (`evaluate`, `interactive`, `frontdoor`, a recalculation or docket-build id), and the Action id sits inside `sprk_result` JSON, not in a queryable column.
+- So the derived-key check plus the known limit below stands until the stamp field security ships. The block close already requires its plan to name the Task before any sibling closes.
+
+### Known limits (until the next SpaarkeMaster after 1.3.9.0 field-secures the stamp columns)
+- **`sprk_intentkey` is not field-secured.** The CreateTask intent id is computable, so a person with native Write on an app-created Task could re-point `sprk_sourceaction` AND set a matching intent key. `createdby` cannot be forged, so only engine-created Tasks within that person's Write reach are exposed. After this fix, rows already in a person's write reach can be mis-stamped natively; that is an integrity issue, not an escalation.
+- **Block close after a held-change accept:** the accept rewrites the Task's `sprk_runid`, so its block close closes the Task alone and reports the siblings (`block_plan_unavailable`). Fails safe.
+- **A run for another right:** a Task whose run is for another right than the one the close names is 422 `block_plan_untrusted` (fail closed).
+
+### Found, not fixed (reported to the main session)
+**409a K2 refuses every non-block engine Task.** The executor writes `sprk_memberkey` on every Task and `sprk_blockid` only for block members (`PlanExecutor.cs:322-323`; `EngineEventCreator.cs:216-219`). CycleSchedule renewal Tasks have a member key and no block id (`CycleScheduleEvaluator.cs:148`). K2 ("exactly one of member key / block id is 422 `block_mismatch`", `ClosureService.cs`) therefore refuses them, so renewal Tasks cannot be quick-closed. The fix needs a design call: which close rules apply to a non-block member (`ClosureRelease.FindMember` covers block members only). Not changed here. The auth tests' lone Tasks were made one-member blocks of their own group so they stay representable.
+
+### Tests
+**New or changed:**
+- `ClosureServiceTests` (+12 facts and theories):
+  - must-fire: a re-pointed source Action; a gone source Action; a person-created Task, member key changed, rule key changed; a row natively joined to the block (block id and member key changed, two rows); a sibling not in the stored plan; an untrusted run (foreign creator, foreign modifier, hash mismatch, another right);
+  - fail closed: no stored plan (not stored, no run, no run id, Task not in the plan);
+  - must-NOT-fire: a person-recorded source Action (person, on-behalf, not engine-stamped) still closes with its block; the untampered block close reads the run once; a lone Task reads no run;
+  - K2 theory: the no-member-key case is now `stamp_mismatch` (no member key means no CreateTask intent).
+- `CompletionActionEnqueuerTests`: must-fire for a re-pointed Action, a gone Action, a person-created Task, member changed, no intent key; must-NOT-fire for a person-recorded Action; the version walk.
+- `ClosureTestRig`: intent keys, run ids, an app-created source Action, the app identity, and a run row with a real stored plan (`PlanMembers`, `PlanStored`, `RunExists`, `RunCreator`, `RunModifier`, `PlanHashOverride`).
+- `ClosureAuthTests`: lone Tasks come from `ClosureTestRig.LoneTask`.
+
+**Seeding proofs** (each mutation applied, built and run over `ClosureServiceTests`, `CompletionActionEnqueuerTests` and `ClosureAuthTests`, then restored with `git checkout`; `git diff` empty afterwards):
+
+| Guard broken | Mutation | Tests that failed (of 100) |
+|---|---|---|
+| Intent-key match (`EngineTaskOrigin.RefusalAsync`) | the `IsCreateTaskRowOf` refusal made unreachable | 7: closure re-pointed sourceaction; Task rule-changed and member-changed; K2 no-member-key case; enqueuer re-pointed, member-changed, no-intent-key |
+| Task created by the app user (`RefusalAsync`) | the `IsCreatedBy(task, app)` refusal made unreachable | 2: closure and enqueuer person-created Task |
+| Block plan (`ClosureService`, `plan.Names`) | every candidate sibling treated as named | 2: `RowNativelyJoinedToTheBlock_IsNeverClosed`, `SiblingNotInThePlan_IsNeverClosed` |
+
+Before the coordinator's correction, a fourth proof covered the now-removed Action-creator check: 4 failed (person and on-behalf in both suites).
+
+**Gates (head of the code commits):**
+- BFF build: succeeded, 0 warnings, 0 errors.
+- `dotnet test tests/unit/Sprk.Bff.Api.Tests --filter "FullyQualifiedName~Rules|FullyQualifiedName~Closure"`: 2977/2977 passed.
+- Auth suite (`FullyQualifiedName~Sprk.Bff.Api.Tests.Auth`): 1416/1416 passed.
+- ArchTests (full): 3431/3431 passed.
+- `dotnet format whitespace . --folder --include <changed .cs> --verify-no-changes`: clean.
+
+
+## 409a lone members: CycleSchedule renewal Tasks close alone (uac-r2 ruling, 2026-12-11)
+
+uac-r2 approved the lone-member close for the K2 finding above, with one binding rule.
+
+### The rule
+A Task with a member key and NO block id closes alone only if the RELEASE says that member key is not a block member. Otherwise it keeps K2's 422 `rules.closure.block_mismatch`, so a real block member whose `sprk_blockid` was blanked natively does not escape its block's rules.
+- **Where:** `ClosureService.cs`, step (4), and `ClosureRelease.BlockMembership` (`ClosureModels.cs`).
+- **Inputs:** the rule key and member key the Task's intent key binds (`EngineTaskOrigin`), never the row's block column.
+- **The release's definition** (`ReleaseMembership`):
+  - `BlockMember` when any version of the rule the release holds lists the key in its `members`;
+  - `NotBlockMember` when the release holds the rule at the Task's stamped version and no version lists the key;
+  - `RuleUnknown` otherwise, which is refused.
+  A release built without a membership answer never says `NotBlockMember` (fail closed).
+- **Unchanged:** the `EngineTaskOrigin` check; the outcome must be in the Task type's catalog; a block id without a member key is still 422.
+- **A lone close:** no block read, no run read, no siblings. The completion is recorded as for any close (`CompletionActionEnqueuer` files it without a block id or member key).
+
+### Tests
+- Must-fire: a real block member with its block id blanked is 422 `block_mismatch`, nothing written and the sibling left open; a lone member of a rule the release does not hold is 422 `block_mismatch`.
+- Must-not-fire: a CycleSchedule renewal Task (`period:3/due`, no block id or closure group) closes alone, records its completion (`Enqueued`), and reads no block or run.
+- Release: `ClosureRelease.From`'s membership over the committed release (every member is `BlockMember`; an unlisted key of a held rule is `NotBlockMember`; an unheld version or rule is `RuleUnknown`); a release without a membership answer never says `NotBlockMember`.
+- Fails before the change: the must-not-fire fails on the previous `ClosureService.cs` (K2 refused it), 1 failed of 64.
+
+**Seeding proof:** skipping the release lookup (any lone member closes alone) fails 3 of 105: the blanked-block-id must-fire, the unheld-rule must-fire and the K2 `dropMember: False` case. Restored; `git diff` empty.
+
+**Gates:**
+Gates at `463a451bce` (the lone-member and creator-person commits together; run with no edits in flight):
+- BFF build: 0 warnings, 0 errors.
+- `--filter "FullyQualifiedName~Rules|FullyQualifiedName~Closure"`: 2984/2984 passed.
+- Auth suite: 1416/1416 passed.
+- ArchTests (full): 3431/3431 passed.
+- `dotnet format whitespace --verify-no-changes` on the changed `.cs` files: clean.
+- The lone-member commit alone (`6369ca88a1`): build clean, Rules|Closure 2981/2981, auth 1416/1416.
+
+### Known limits (until the release after SpaarkeMaster 1.3.9.0 secures the stamp columns)
+- **Plan membership for single closes is not checked.** A lone close, like the target of a block close, is not matched against a stored plan. It rests on `createdby`, the derived intent key and the release's membership, for the reasons under "Not built" above.
+- **A lone member's close mode and class are not consulted.** `FindMember` covers block members only, so a CycleSchedule Task is not checked for decision-only close or for a mandatory class needing Completed. The CycleSchedule intent carries both (`CloseMode`, `TaskClass`), and `cycle.CloseMode` / `InstructionCloseMode` may be `Decision`. Reported to the main session; not changed here.
+
+## 409a K3: a Task the BFF created app-only for a person is that person's row (uac-r2 finding, 2026-12-11)
+
+**The gap.** `EngineTaskOrigin.IsCreatedBy` admitted a person's own Task. The BFF creates `sprk_event` app-only FOR people (Office quick-create, the chat create, the child-records POST; `RecordCreatorPerson.cs`), with `createdby` = the application and an empty `createdonbehalfby`. So a person could quick-create a Task, natively patch the stamps and the computable intent key, and pass.
+
+**The fix.** The app-created check also requires `sprk_createdbyperson` to be null.
+- That column is field-secured and written only by the BFF.
+- The engine creates its Tasks as the system principal with no requester (`EngineEventCreator`, `RecordCreationPrincipal.ForSystem()`), so its rows never carry it.
+- It is read in `EngineTaskOrigin.TaskColumns`, which both the closure's and the enqueuer's column sets spread.
+- The predicate keeps the same shape as 413a-3's `EngineTaskRow.IsAppCreated`, which takes the same rule separately, so the two fold together at merge.
+
+**Tests:** must-fire on close (422 `stamp_mismatch`, nothing written) and on enqueue (refused, nothing claimed); the column is in the read set.
+
+**Seeding proof:** dropping the check fails 2 of 108: the close and enqueue must-fire tests. Restored; `git diff` empty.
+
+**Known limit, updated.** This replaces the `sprk_intentkey` limit stated above, until the release after SpaarkeMaster 1.3.9.0 secures the stamp columns. A person's own app-created rows are now refused. Rows the application created for nobody (inbound mail, background jobs, AI) and engine-created Tasks within a person's native Write reach can still be converted: re-pointed, with a matching computable intent key. That is an integrity issue of rows the person could already write, not an escalation.
+
+## 409a lone members: close mode and class (uac-r2 ruling, 2026-12-11)
+
+uac-r2 approved the check this file's lone-member section listed under "Found, not fixed". That item is now fixed.
+
+### The rule
+The release answers, per (rule, version, member key), the close mode and class a CycleSchedule gives its Task (`ClosureRelease.FindLoneMember`, `ClosureLoneRule`; `ClosureModels.cs`), the way `CycleScheduleEvaluator` plans them:
+- `period:{n}/due` takes `closeMode`;
+- `period:{n}/grace` takes `closeMode`, only when grace is a tier;
+- `period:{n}/instruction` takes `instructionCloseMode`, only when the rule declares an instruction Task;
+- every Task takes the rule's `class`.
+
+The answer is read at the Task's OWN version, the one its intent key binds (`EngineTaskOrigin.OwnVersionOf`). Held versions that disagree never mix: v1 Quick and v2 Decision answer v1 for a Task created at v1.
+
+### The refusals (`ClosureService.cs`, the lone branch of step 4)
+- **No answer** (no entry, not a CycleSchedule Task key, or the own version not held): 422 `rules.closure.member_unknown`, the block path's code for a member the release does not resolve.
+- **Decision mode:** `rules.closure.decision_member` (400), single and bulk.
+- **Mandatory, closed other than Completed:** `rules.closure.needs_confirm` (400).
+
+**Codes, a deviation from the brief.** The brief named `rules.closure.decision_required` and `rules.closure.outcome_not_allowed` at 422 and said to reuse existing codes, "the same code as for block decision members". Neither named code exists. The block members' codes are `decision_member` and `needs_confirm` at 400 (design 8.7), so the lone path reuses those codes and that status: one Task kind, one answer. If 422 is wanted, both paths should move together.
+
+### Tests
+- **Must-fire:** Decision mode (single and bulk); Mandatory closed as NotApplicable; no answer; own version not held.
+- **Must-not-fire:** a Quick, non-mandatory renewal closes (the earlier test); a Mandatory Task closed as Completed closes; disagreeing versions are answered at the own version and close.
+- **Release:** `From` over the committed release's 12 CycleSchedule rules (due, grace, instruction, another version, malformed keys) and over a block rule (null).
+- **Fails before:** all 5 must-fire cases fail on the previous `ClosureService.cs`.
+
+**Seeding proof:** replacing the release answer with a fixed Quick, Recommended rule fails 5 of 116, the must-fire cases above. Restored; `git diff` empty.
+
+**Gates at `41e7f21459`** (no edits in flight):
+- BFF build: 0 warnings, 0 errors.
+- Rules|Closure: 2992/2992 passed.
+- Auth suite: 1416/1416 passed.
+- ArchTests (full): 3431/3431 passed.
+- Format: clean.
+
+### Known limit
+After a recalculation restamps a Task to a later version and the release no longer holds its own version, its lone close is 422 `member_unknown` (fail closed, as ruled).

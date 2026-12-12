@@ -7,13 +7,18 @@ using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using Microsoft.Xrm.Sdk;
 using Microsoft.Xrm.Sdk.Query;
+using System.ServiceModel;
 using Moq;
+using NodaTime;
 using Spaarke.Dataverse;
 using Spaarke.Rules.Evaluation;
 using Spaarke.Rules.Model;
+using Spaarke.Rules.Plans;
 using Sprk.Bff.Api.Configuration;
+using Sprk.Bff.Api.Services.Dataverse;
 using Sprk.Bff.Api.Services.Jobs;
 using Sprk.Bff.Api.Services.Rules.Closures;
+using Sprk.Bff.Api.Services.Rules.Evaluation;
 using Sprk.Bff.Api.Services.Rules.Execution;
 using Sprk.Bff.Api.Services.Rules.Execution.Outcomes.Events;
 using Sprk.Bff.Api.Services.Rules.Interactive;
@@ -46,6 +51,11 @@ internal sealed class ClosureTestRig
     internal const string Group = "respond";
     internal const string MemberA = "renewal";
     internal const string MemberB = "grace";
+    internal const string MemberC = "lapsed";
+    internal const string MemberD = "other";
+
+    /// <summary>The evaluation run that created the block (default pass): its id is on every Task the rig makes (uac-r2 409a K3).</summary>
+    internal static readonly Guid Run = RunRecorder.RunIdFor(SourceAction, Right, EvaluateActionJobHandler.DefaultPassKey);
 
     public ClosureTestRig()
     {
@@ -54,11 +64,29 @@ internal sealed class ClosureTestRig
 
         Rows[TaskA] = TaskRow(TaskA, MemberA);
         Rows[SiblingB] = TaskRow(SiblingB, MemberB);
-        Rows[ClosedSiblingC] = TaskRow(ClosedSiblingC, MemberB, EventStatusCode.Completed);
-        Rows[OtherGroupD] = TaskRow(OtherGroupD, MemberB, group: "other");
+        Rows[ClosedSiblingC] = TaskRow(ClosedSiblingC, MemberC, EventStatusCode.Completed);
+        Rows[OtherGroupD] = TaskRow(OtherGroupD, MemberD, group: "other");
+
+        // The source Action: an engine row the application created (uac-r2 409a K3: the close and the enqueue ask it).
+        Rows[SourceAction] = EventOutcomeTestData.EngineRow(SourceAction,
+            (CreateTaskHandler.TypeCodeColumn, EventOutcomeTestData.RenewalFiled),
+            (ClosureService.CreatedByColumn, new EntityReference("systemuser", Engine)));
+
+        // The block as the run planned it: (member, group) of each Task intent of the block, in plan order.
+        PlanMembers.AddRange([(MemberA, Group), (MemberB, Group), (MemberC, Group), (MemberD, "other")]);
 
         Dataverse.Setup(d => d.RetrieveMultipleAsync(It.IsAny<QueryExpression>(), It.IsAny<CancellationToken>()))
             .Returns<QueryExpression, CancellationToken>((query, _) => Task.FromResult(Query(query)));
+        Dataverse.Setup(d => d.GetCurrentIdentityIdAsync(It.IsAny<CancellationToken>())).ReturnsAsync(Engine);
+        Dataverse.Setup(d => d.RetrieveAsync(RunRecorder.RunEntity, It.IsAny<Guid>(), It.IsAny<string[]>(), It.IsAny<CancellationToken>()))
+            .Returns<string, Guid, string[], CancellationToken>((_, id, _, _) =>
+            {
+                RunReads++;
+                return id == Run && RunRow() is { } row
+                    ? Task.FromResult(row)
+                    : Task.FromException<Entity>(new FaultException<OrganizationServiceFault>(
+                        new OrganizationServiceFault { ErrorCode = unchecked((int)0x80040217) }, "Does Not Exist"));
+            });
         Dataverse.Setup(d => d.BulkUpdateIfRowVersionsMatchAsync(EngineEventColumns.Table, It.IsAny<List<(Guid id, Dictionary<string, object> fields, long rowVersion)>>(), It.IsAny<CancellationToken>()))
             .Returns<string, List<(Guid id, Dictionary<string, object> fields, long rowVersion)>, CancellationToken>((_, updates, _) => BulkWrite(updates));
 
@@ -87,6 +115,18 @@ internal sealed class ClosureTestRig
     public ConcurrentDictionary<Guid, Entity> Rows { get; } = new();
 
     public Dictionary<(string RuleKey, int Version, string Member), ClosureMemberRule> Members { get; } = new();
+
+    /// <summary>The rules (key, version) the small release holds; a member key no version of the rule lists is not a block member of it.</summary>
+    public HashSet<(string RuleKey, int Version)> RulesHeld { get; } = [(EventOutcomeTestData.RuleKey, 3)];
+
+    /// <summary>The CycleSchedule lone members the small release holds: (rule key, version, member key) to close mode and class.</summary>
+    public Dictionary<(string RuleKey, int Version, string Member), ClosureLoneRule> LoneRules { get; } = new()
+    {
+        [(EventOutcomeTestData.RuleKey, 3, RenewalMember)] = new ClosureLoneRule(ContentCloseMode.Quick, ContentTaskClass.Recommended),
+    };
+
+    /// <summary>When set, the release's membership answer is replaced (seeding: a release that is never asked).</summary>
+    public Func<string, int, string, ReleaseMembership>? MembershipOverride { get; set; }
 
     public List<List<(Guid Id, Dictionary<string, object> Fields)>> Writes { get; } = [];
 
@@ -117,16 +157,62 @@ internal sealed class ClosureTestRig
 
     public List<Guid> WriteChecks { get; } = [];
 
+    // ── The run row (uac-r2 409a K3): what the block close believes about the block ──
+
+    /// <summary>The block's Task intents the stored plan names: (member key, closure group).</summary>
+    public List<(string Member, string Group)> PlanMembers { get; } = [];
+
+    /// <summary>False: the plan did not fit the run row (<see cref="RulesRunState.PlanStored"/> false).</summary>
+    public bool PlanStored { get; set; } = true;
+
+    /// <summary>False: there is no run row at the Tasks' run id.</summary>
+    public bool RunExists { get; set; } = true;
+
+    /// <summary>Who created and last modified the run row.</summary>
+    public Guid RunCreator { get; set; } = Engine;
+
+    public Guid RunModifier { get; set; } = Engine;
+
+    /// <summary>When set, the stored plan hash is this (the plan no longer matches it).</summary>
+    public string? PlanHashOverride { get; set; }
+
+    /// <summary>How many run reads ran.</summary>
+    public int RunReads { get; private set; }
+
     public EngineEventWriter Writer() => new(Dataverse.Object, FailClosedManualValueGuard.Instance, NullLogger<EngineEventWriter>.Instance);
 
     public CompletionActionEnqueuer Enqueuer() => new(Dataverse.Object, Claims, Jobs.Object, NullLogger<CompletionActionEnqueuer>.Instance);
 
+    public RunRecorder Runs() => new(Dataverse.Object, Mock.Of<IRecordOwnershipResolver>(), TimeProvider.System, NullLogger<RunRecorder>.Instance);
+
     public ClosureRelease Release() =>
-        new(EventOutcomeTestData.Catalog(), (key, version, member) => Members.TryGetValue((key, version, member), out var rule) ? rule : null);
+        new(EventOutcomeTestData.Catalog(), (key, version, member) => Members.TryGetValue((key, version, member), out var rule) ? rule : null,
+            MembershipOverride ?? Membership, (key, version, member) => LoneRules.TryGetValue((key, version, member), out var lone) ? lone : null);
+
+    /// <summary>The release's definition as <see cref="ClosureRelease.From"/> applies it: a member of any held version, else the rule at that version.</summary>
+    private ReleaseMembership Membership(string ruleKey, int version, string memberKey) =>
+        Members.Keys.Any(k => k.RuleKey == ruleKey && k.Member == memberKey) ? ReleaseMembership.BlockMember
+        : RulesHeld.Contains((ruleKey, version)) ? ReleaseMembership.NotBlockMember
+        : ReleaseMembership.RuleUnknown;
+
+    /// <summary>The member key a CycleSchedule renewal Task carries (<c>CycleScheduleEvaluator</c>: <c>period:{n}/due</c>); no rule member of the release.</summary>
+    internal const string RenewalMember = "period:3/due";
+
+    /// <summary>
+    /// An open CycleSchedule renewal Task (uac-r2 ruling on lone members): the executor writes its member key and intent key but no block id or
+    /// closure group, because it is not a block member of its rule.
+    /// </summary>
+    public static Entity RenewalTask(Guid id, string member = RenewalMember)
+    {
+        var row = TaskRow(id, member);
+        row.Attributes.Remove(EngineEventColumns.BlockId);
+        row.Attributes.Remove(EngineEventColumns.ClosureGroup);
+        return row;
+    }
 
     /// <summary>The service with the test seams set: the server "knows" the right named is the Action's, and reads the small release.</summary>
     public ClosureService Service(ActionRightSource? rightSource = null) =>
-        new(Dataverse.Object, Writer(), Enqueuer(), new ServiceCollection().BuildServiceProvider(), NullLogger<ClosureService>.Instance)
+        new(Dataverse.Object, Writer(), Enqueuer(), Runs(), new ServiceCollection().BuildServiceProvider(), NullLogger<ClosureService>.Instance)
         {
             RightSource = rightSource ?? KnownRight,
             ReleaseSource = _ => Task.FromResult<ClosureRelease?>(Release()),
@@ -134,10 +220,90 @@ internal sealed class ClosureTestRig
 
     /// <summary>The service as production builds it: no right source (decision B2), so every close is refused before any write.</summary>
     public ClosureService ProductionService() =>
-        new(Dataverse.Object, Writer(), Enqueuer(), new ServiceCollection().BuildServiceProvider(), NullLogger<ClosureService>.Instance)
+        new(Dataverse.Object, Writer(), Enqueuer(), Runs(), new ServiceCollection().BuildServiceProvider(), NullLogger<ClosureService>.Instance)
         {
             ReleaseSource = _ => Task.FromResult<ClosureRelease?>(Release()),
         };
+
+    /// <summary>
+    /// An open engine Task that closes alone: a block member of its own closure group (so no sibling is ever read as one), with its member in
+    /// the release. The executor writes a member key on every Task it creates, so a lone Task is still a member.
+    /// </summary>
+    public Entity LoneTask(Guid id)
+    {
+        var member = "lone-" + id.ToString("N")[^4..];
+        Members[(EventOutcomeTestData.RuleKey, 3, member)] =
+            new ClosureMemberRule(ContentCloseMode.Quick, ContentTaskClass.Recommended, RuleClosurePolicy.FirstCompletes, ContentGate.Auto);
+        return TaskRow(id, member, group: member);
+    }
+
+    /// <summary>The CreateTask intent id the executor gives a Task of <paramref name="member"/> (rule version 3) under <paramref name="action"/>.</summary>
+    internal static string IntentKeyOf(string member, Guid? action = null, string ruleKey = EventOutcomeTestData.RuleKey) =>
+        IntentId.Compute((action ?? SourceAction).ToString("D"), ruleKey, 3, IntentKind.CreateTask, member);
+
+    /// <summary>The run row as the evaluation job writes it: job type 9, the run document with the plan and its hash, the application as writer.</summary>
+    private Entity? RunRow()
+    {
+        if (!RunExists)
+            return null;
+
+        var rule = new PlanRuleReference { RuleKey = EventOutcomeTestData.RuleKey, Version = 3, ContentHash = EventOutcomeTestData.ContentHash };
+        var plan = new OutcomePlan
+        {
+            SchemaVersion = OutcomePlan.SupportedSchemaVersion,
+            Source = new PlanSource { ActionId = SourceAction.ToString("D"), ActionTypeCode = EventOutcomeTestData.RenewalFiled },
+            AsOf = new LocalDate(2027, 1, 2),
+            Release = "2027.Q1-full-draft",
+            EngineVersion = "engine-1",
+            CalendarVersions = [],
+            Intents = PlanMembers.Select(m => (PlanIntent)new CreateTaskIntent
+            {
+                IntentId = IntentKeyOf(m.Member),
+                MemberKey = m.Member,
+                Gate = ContentGate.Auto,
+                Trace = new DerivationTrace
+                {
+                    Rule = rule,
+                    EffectiveDate = new LocalDate(2027, 1, 2),
+                    Steps = [new TraceStep { Operator = "roll", Argument = "forward", Value = new LocalDate(2027, 3, 1) }],
+                    Facts = [],
+                    Authorities = [],
+                },
+                EventKind = PlanEventKind.Task,
+                TypeCode = EventOutcomeTestData.RenewalTaskType,
+                BlockId = Block,
+                ClosureGroup = m.Group,
+                DueDate = new LocalDate(2027, 3, 1),
+            }).ToList(),
+            Diagnostics = [],
+        };
+
+        var state = new RulesRunState
+        {
+            RunId = Run,
+            ActionEventId = SourceAction,
+            RightId = Right,
+            PassKey = EvaluateActionJobHandler.DefaultPassKey,
+            AsOf = "2027-01-02",
+            EvaluatedAt = "2027-01-02T09:00:00Z",
+            Status = RulesRunStatus.Completed,
+            PlanHash = PlanHashOverride ?? PlanJson.Hash(plan),
+            PlanStored = PlanStored,
+        };
+        if (PlanStored)
+        {
+            using var document = System.Text.Json.JsonDocument.Parse(PlanJson.Canonical(plan));
+            state.Plan = document.RootElement.Clone();
+        }
+
+        return new Entity(RunRecorder.RunEntity, Run)
+        {
+            [RunRecorder.JobTypeColumn] = new OptionSetValue((int)Sprk.Bff.Api.Models.ProcessingJobType.RulesEvaluation),
+            [RunRecorder.ResultColumn] = state.Serialize(),
+            ["createdby"] = new EntityReference("systemuser", RunCreator),
+            ["modifiedby"] = new EntityReference("systemuser", RunModifier),
+        };
+    }
 
     public static readonly ActionRightSource KnownRight = (_, _, _) => Task.FromResult(ActionRightCheck.Matches);
 
@@ -155,12 +321,18 @@ internal sealed class ClosureTestRig
 
     public int? Outcome(Guid id) => Rows[id].GetAttributeValue<OptionSetValue>(EngineEventColumns.CompletionOutcome)?.Value;
 
-    /// <summary>An open engine Task of the block (origin Engine, the four stamps, the 403 renewal type, filed under the source Action), version 1.</summary>
-    public static Entity TaskRow(Guid id, string member, int status = EventStatusCode.Open, string group = Group, Guid? creator = null, string? block = null)
+    /// <summary>
+    /// An open engine Task of the block (origin Engine, the four stamps, the 403 renewal type, filed under the source Action), version 1, created by
+    /// the engine with the CreateTask intent key of its member and the block's run id (uac-r2 409a K3).
+    /// </summary>
+    public static Entity TaskRow(
+        Guid id, string member, int status = EventStatusCode.Open, string group = Group, Guid? creator = null, string? block = null, string? intentKey = null)
     {
         var row = EventOutcomeTestData.EngineRow(id,
             (CreateTaskHandler.TypeCodeColumn, EventOutcomeTestData.RenewalTaskType),
             (EngineEventColumns.SourceAction, new EntityReference(EngineEventColumns.Table, SourceAction)),
+            (EngineEventColumns.IntentKey, intentKey ?? IntentKeyOf(member)),
+            (EngineEventColumns.RunId, Run.ToString("D")),
             (ClosureService.CreatedByColumn, new EntityReference("systemuser", creator ?? Engine)),
             (ClosureService.CreatedOnColumn, CreatedOn),
             (EngineEventColumns.BlockId, block ?? Block),

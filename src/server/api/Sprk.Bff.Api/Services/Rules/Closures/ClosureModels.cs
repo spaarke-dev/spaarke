@@ -54,6 +54,21 @@ internal static class ClosureCodes
     internal const string WriteRefused = "rules.closure.write_refused";
     internal const string NotConfigured = "rules.closure.not_configured";
     internal const string NotFound = "rules.closure.not_found";
+
+    /// <summary>
+    /// uac-r2 409a K3: the Task's link to its source Action is not the engine's (<c>EngineTaskOrigin</c>): the Task was not created by this
+    /// application, its intent key is not a CreateTask intent of that Action, or the Action does not exist. Nothing is written.
+    /// </summary>
+    internal const string StampMismatch = "rules.closure.stamp_mismatch";
+
+    /// <summary>uac-r2 409a K3: the run row holding the block's plan is not this application's work, not this Action's and right's run, or its plan does not match its hash. Nothing is written.</summary>
+    internal const string BlockPlanUntrusted = "rules.closure.block_plan_untrusted";
+
+    /// <summary>uac-r2 409a K3 (a 200's <see cref="TaskCloseResponse.SiblingsNotClosedCode"/>): the block's plan is not stored on the Task's run (or the run does not plan this Task), so only the Task was closed.</summary>
+    internal const string BlockPlanUnavailable = "rules.closure.block_plan_unavailable";
+
+    /// <summary>uac-r2 409a K3 (a 200's <see cref="TaskCloseResponse.SiblingsNotClosedCode"/>): a row marked as a sibling is not a member the stored plan names, so it was not closed.</summary>
+    internal const string SiblingNotInPlan = "rules.closure.sibling_not_in_plan";
 }
 
 /// <summary>A quick close of one Task (<c>POST /api/rules/tasks/{id}/close</c>).</summary>
@@ -77,8 +92,11 @@ public sealed record TaskBulkCloseItem(Guid? TaskId, string? Outcome, Guid? Righ
 /// <param name="Completion">The completion Action's state (<c>Enqueued</c>, <c>AlreadyRecorded</c>, <c>NothingToRecord</c>).</param>
 /// <param name="CompletionActionId">The completion Action's row, when one is recorded or holds the key.</param>
 /// <param name="Repeated">True when the Task was already closed with this outcome: nothing was written, the enqueue ran again.</param>
+/// <param name="SiblingsNotClosed">uac-r2 409a K3: rows marked as the Task's siblings that the close left open because the engine's stored block plan does not name them, or is not available.</param>
+/// <param name="SiblingsNotClosedCode">Why (<see cref="ClosureCodes.BlockPlanUnavailable"/> or <see cref="ClosureCodes.SiblingNotInPlan"/>); null when none was left open.</param>
 public sealed record TaskCloseResponse(
-    Guid TaskId, string Outcome, string Status, int SiblingsClosed, int SiblingsAwaitingConfirmation, string Completion, Guid? CompletionActionId, bool Repeated);
+    Guid TaskId, string Outcome, string Status, int SiblingsClosed, int SiblingsAwaitingConfirmation, string Completion, Guid? CompletionActionId, bool Repeated,
+    int SiblingsNotClosed = 0, string? SiblingsNotClosedCode = null);
 
 /// <summary>One item's answer in a bulk close.</summary>
 /// <param name="TaskId">The Task the item named.</param>
@@ -118,22 +136,67 @@ internal sealed record ClosureCaller(Guid SystemUserId, DateOnly Today, Func<Gui
 /// <summary>What a close needs to know about a rule member: its close mode, its class, and its closure group's policy and close gate.</summary>
 internal sealed record ClosureMemberRule(ContentCloseMode CloseMode, ContentTaskClass Class, RuleClosurePolicy Policy, ContentGate CloseGate);
 
+/// <summary>What the applied release says about a member key of a rule (<see cref="ClosureRelease.BlockMembership"/>).</summary>
+internal enum ReleaseMembership
+{
+    /// <summary>The release does not hold the rule at that version, so it says nothing (a close fails closed).</summary>
+    RuleUnknown,
+
+    /// <summary>The key is a block member of the rule (at any version the release holds), whether or not its group is declared.</summary>
+    BlockMember,
+
+    /// <summary>The release holds the rule at that version and no version of it the release holds lists the key as a block member.</summary>
+    NotBlockMember,
+}
+
+/// <summary>What a close needs to know about a lone member (a CycleSchedule Task): its close mode and its class.</summary>
+internal sealed record ClosureLoneRule(ContentCloseMode CloseMode, ContentTaskClass Class);
+
 /// <summary>The applied release as a close reads it: the catalog (outcomes per Task type) and the rule members.</summary>
 internal sealed class ClosureRelease
 {
     private readonly Func<string, int, string, ClosureMemberRule?> _member;
+    private readonly Func<string, int, string, ReleaseMembership> _membership;
+    private readonly Func<string, int, string, ClosureLoneRule?> _lone;
 
-    public ClosureRelease(CatalogSet catalog, Func<string, int, string, ClosureMemberRule?> member)
+    /// <param name="catalog">The release's catalog.</param>
+    /// <param name="member">The member rule of (rule key, version, member key), or null.</param>
+    /// <param name="membership">
+    /// The release's block membership of (rule key, version, member key). When omitted, a key <paramref name="member"/> resolves is a block
+    /// member and anything else is <see cref="ReleaseMembership.RuleUnknown"/>: it never answers "not a block member" (fail closed).
+    /// </param>
+    /// <param name="lone">The lone-member rule of (rule key, version, member key), or null. When omitted, there is never one (fail closed).</param>
+    public ClosureRelease(
+        CatalogSet catalog, Func<string, int, string, ClosureMemberRule?> member, Func<string, int, string, ReleaseMembership>? membership = null,
+        Func<string, int, string, ClosureLoneRule?>? lone = null)
     {
         Catalog = catalog ?? throw new ArgumentNullException(nameof(catalog));
         _member = member ?? throw new ArgumentNullException(nameof(member));
+        _membership = membership ?? ((ruleKey, version, memberKey) =>
+            _member(ruleKey, version, memberKey) is null ? ReleaseMembership.RuleUnknown : ReleaseMembership.BlockMember);
+        _lone = lone ?? ((_, _, _) => null);
     }
+
+    /// <summary>
+    /// uac-r2 ruling on lone members' close mode (409a): the close mode and class of lone member <paramref name="memberKey"/> of the CycleSchedule
+    /// rule <paramref name="ruleKey"/> at exactly <paramref name="version"/> (the Task's OWN version, the one its intent key binds; held versions
+    /// may disagree, so no other version answers). Null when the release does not hold that version, the rule is not a CycleSchedule, or the
+    /// key is not one of its Tasks (a close fails closed).
+    /// </summary>
+    public ClosureLoneRule? FindLoneMember(string ruleKey, int version, string memberKey) => _lone(ruleKey, version, memberKey);
 
     /// <summary>The release's catalog.</summary>
     public CatalogSet Catalog { get; }
 
     /// <summary>The member <paramref name="memberKey"/> of rule <paramref name="ruleKey"/> version <paramref name="version"/>, or null when the release has no such member, or its group is not declared.</summary>
     public ClosureMemberRule? FindMember(string ruleKey, int version, string memberKey) => _member(ruleKey, version, memberKey);
+
+    /// <summary>
+    /// uac-r2 ruling on lone members (409a): whether <paramref name="memberKey"/> is a block member of rule <paramref name="ruleKey"/> by the
+    /// release's own definition (the rule's <c>members</c>), never by a row's block column. A Task with a member key and no block id closes alone
+    /// only on <see cref="ReleaseMembership.NotBlockMember"/>, so blanking a real member's block id natively does not escape its block's rules.
+    /// </summary>
+    public ReleaseMembership BlockMembership(string ruleKey, int version, string memberKey) => _membership(ruleKey, version, memberKey);
 
     /// <summary>The close's view of a compiled release.</summary>
     internal static ClosureRelease From(ReleaseBundleContent content)
@@ -146,7 +209,46 @@ internal sealed class ClosureRelease
             var member = rule?.Members?.FirstOrDefault(m => string.Equals(m.Key, memberKey, StringComparison.Ordinal));
             var group = member is null ? null : rule!.ClosureGroups?.FirstOrDefault(g => string.Equals(g.Code, member.ClosureGroup, StringComparison.Ordinal));
             return member is null || group is null ? null : new ClosureMemberRule(member.CloseMode, member.Class, group.Policy, group.CloseGate);
+        },
+        (ruleKey, version, memberKey) =>
+        {
+            var versions = rules.Where(r => string.Equals(r.RuleKey, ruleKey, StringComparison.Ordinal)).ToList();
+            if (versions.Any(r => r.Members?.Any(m => string.Equals(m.Key, memberKey, StringComparison.Ordinal)) == true))
+                return ReleaseMembership.BlockMember;
+            return versions.Any(r => r.Version == version) ? ReleaseMembership.NotBlockMember : ReleaseMembership.RuleUnknown;
+        },
+        (ruleKey, version, memberKey) =>
+        {
+            var rule = rules.FirstOrDefault(r => string.Equals(r.RuleKey, ruleKey, StringComparison.Ordinal) && r.Version == version);
+            return rule?.Cycle is { } cycle ? CycleLoneRule(cycle, memberKey) : null;
         });
+    }
+
+    /// <summary>
+    /// The close mode and class a CycleSchedule gives its Task <paramref name="memberKey"/>, as <c>CycleScheduleEvaluator</c> plans it:
+    /// <c>period:{n}/due</c> and <c>period:{n}/grace</c> (only when grace is a tier) take <c>closeMode</c>; <c>period:{n}/instruction</c>
+    /// (only when the rule declares an instruction Task) takes <c>instructionCloseMode</c>; every Task takes the rule's <c>class</c>. Anything
+    /// else is null.
+    /// </summary>
+    internal static ClosureLoneRule? CycleLoneRule(ParametersCycleSchedule cycle, string memberKey)
+    {
+        ArgumentNullException.ThrowIfNull(cycle);
+        const string Prefix = "period:";
+        var slash = memberKey.IndexOf('/', StringComparison.Ordinal);
+        if (!memberKey.StartsWith(Prefix, StringComparison.Ordinal) || slash <= Prefix.Length
+            || !int.TryParse(memberKey.AsSpan(Prefix.Length, slash - Prefix.Length), System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out _))
+        {
+            return null;
+        }
+
+        ContentCloseMode? mode = memberKey[(slash + 1)..] switch
+        {
+            "due" => cycle.CloseMode,
+            "grace" when cycle.Grace is { AsTier: true } => cycle.CloseMode,
+            "instruction" when cycle.InstructionTaskType is not null => cycle.InstructionCloseMode,
+            _ => null,
+        };
+        return mode is { } closeMode ? new ClosureLoneRule(closeMode, cycle.Class) : null;
     }
 }
 

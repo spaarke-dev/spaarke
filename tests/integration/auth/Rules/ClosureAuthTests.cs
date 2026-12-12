@@ -416,15 +416,11 @@ public sealed class ClosureAuthTests : IAsyncLifetime
         _rig.Status(ClosureTestRig.TaskA).Should().Be(EventStatusCode.Open);
     }
 
-    /// <summary>An open engine Task with no block (no member, no siblings): closes alone.</summary>
-    private static Entity LoneTask(Guid id)
-    {
-        var row = ClosureTestRig.TaskRow(id, "unused");
-        row.Attributes.Remove(EngineEventColumns.BlockId);
-        row.Attributes.Remove(EngineEventColumns.MemberKey);
-        row.Attributes.Remove(EngineEventColumns.ClosureGroup);
-        return row;
-    }
+    /// <summary>
+    /// An open engine Task that closes alone (no siblings). uac-r2 409a K3: the executor writes a member key and an intent key on every Task, and
+    /// a row without them is not one it created (422 stamp_mismatch), so a lone Task is a member of its own closure group.
+    /// </summary>
+    private Entity LoneTask(Guid id) => _rig.LoneTask(id);
 
     private async Task<HttpResponseMessage> CloseAsync(Guid task, bool authenticated = true)
     {

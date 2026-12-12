@@ -4,6 +4,7 @@ using NodaTime;
 using Spaarke.Dataverse;
 using Spaarke.Rules.Evaluation;
 using Spaarke.Rules.Model;
+using Spaarke.Rules.Plans;
 using Sprk.Bff.Api.Services.Rules.Evaluation;
 using Sprk.Bff.Api.Services.Rules.Execution;
 using Sprk.Bff.Api.Services.Rules.Execution.Outcomes.Events;
@@ -27,6 +28,11 @@ namespace Sprk.Bff.Api.Services.Rules.Closures;
 /// <see cref="ClosureCodes.SiblingNotWritable"/>, no sibling named); (7) ONE all-or-nothing write (<see cref="EngineEventWriter.CloseAsync"/>);
 /// (8) <see cref="CompletionActionEnqueuer.RecordAsync"/>: a failure there keeps the close and answers 503
 /// <see cref="ClosureCodes.CompletionNotEnqueued"/>.</para>
+/// <para><b>Stamps a person can forge natively (uac-r2 409a K3).</b> The engine stamp columns are writer-only on BFF paths only, not
+/// field-secured. So before (3) the Task's link to its source Action is re-derived from what a person cannot set (<see cref="EngineTaskOrigin"/>:
+/// the Task's creator and its intent key; 422 <see cref="ClosureCodes.StampMismatch"/>), and in (6) a sibling is closed only when the stored block
+/// plan of the Task's run names it (a run that is not trusted: 422 <see cref="ClosureCodes.BlockPlanUntrusted"/>; no plan: the Task alone,
+/// <see cref="ClosureCodes.BlockPlanUnavailable"/>; a row the plan does not name: left open, <see cref="ClosureCodes.SiblingNotInPlan"/>).</para>
 /// <para><b>Identity.</b> The caller's rights are asked as the caller (the route filter, and <see cref="ClosureCaller.CanWrite"/> per sibling).
 /// The rows are written app-only through the engine route, as the person (<see cref="EngineEventUpdate.ClosedBy"/>, in the outcome's
 /// provenance). Logs carry ids and codes only (ADR-015).</para>
@@ -41,15 +47,18 @@ internal sealed class ClosureService
     private readonly IGenericEntityService _dataverse;
     private readonly EngineEventWriter _writer;
     private readonly CompletionActionEnqueuer _completions;
+    private readonly RunRecorder _runs;
     private readonly IServiceProvider _services;
     private readonly ILogger<ClosureService> _logger;
 
     public ClosureService(
-        IGenericEntityService dataverse, EngineEventWriter writer, CompletionActionEnqueuer completions, IServiceProvider services, ILogger<ClosureService> logger)
+        IGenericEntityService dataverse, EngineEventWriter writer, CompletionActionEnqueuer completions, RunRecorder runs, IServiceProvider services,
+        ILogger<ClosureService> logger)
     {
         _dataverse = dataverse ?? throw new ArgumentNullException(nameof(dataverse));
         _writer = writer ?? throw new ArgumentNullException(nameof(writer));
         _completions = completions ?? throw new ArgumentNullException(nameof(completions));
+        _runs = runs ?? throw new ArgumentNullException(nameof(runs));
         _services = services ?? throw new ArgumentNullException(nameof(services));
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
     }
@@ -127,6 +136,17 @@ internal sealed class ClosureService
         if (sourceAction is not { } action || action == Guid.Empty)
             return ClosureResult.Refused(StatusCodes.Status422UnprocessableEntity, ClosureCodes.NoSourceAction, "The Task names no source Action.");
 
+        // uac-r2 409a K3: the stamps are writer-only on BFF paths only (not field-secured), so before anything acts on the source Action the link
+        // is re-derived from what a person cannot set natively: the Task created by this application and its intent key a CreateTask intent of that Action,
+        // which must exist (EngineTaskOrigin; a person-recorded Action is a valid source).
+        var app = await _dataverse.GetCurrentIdentityIdAsync(ct).ConfigureAwait(false);
+        if (await EngineTaskOrigin.RefusalAsync(_dataverse, task, action, app, ct).ConfigureAwait(false) is { } stampRefusal)
+        {
+            _logger.LogWarning("[RULES-CLOSE] Task {TaskId}: its link to its source Action is not the engine's ({Reason}); nothing written.", taskId, stampRefusal);
+            return ClosureResult.Refused(StatusCodes.Status422UnprocessableEntity, ClosureCodes.StampMismatch,
+                "The Task's rules marking does not match the Action it names, so it cannot be closed here.");
+        }
+
         // (3) The right (decision B2): the same seam as the interactive commit, asked for the Task's source Action, BEFORE any write.
         switch (await RightSource(action, rightId, ct).ConfigureAwait(false))
         {
@@ -162,11 +182,50 @@ internal sealed class ClosureService
         var memberKey = Text(task, EngineEventColumns.MemberKey);
         var group = Text(task, EngineEventColumns.ClosureGroup);
         ClosureMemberRule? member = null;
-        if ((blockId is null) != (memberKey is null))
+        if (blockId is not null && memberKey is null)
         {
-            // uac-r2 409a K2: the engine writes both or neither; one without the other is not a row it wrote, and how it closes is not known.
+            // uac-r2 409a K2: a block id without a member key is not a row the engine wrote, and how it closes is not known.
             return ClosureResult.Refused(StatusCodes.Status422UnprocessableEntity, ClosureCodes.BlockMismatch,
                 "The Task's block marking is incomplete, so how it closes is not known.");
+        }
+
+        if (blockId is null && memberKey is not null)
+        {
+            // uac-r2 ruling on lone members (409a): the engine writes a member key on every Task and a block id only on block members (a
+            // CycleSchedule renewal Task has none). Such a Task closes alone only when the RELEASE says its member key is not a block member of
+            // its rule; the rule key and member key are the ones its intent key binds (EngineTaskOrigin, above), never the row's block column.
+            // Otherwise it stays K2's block_mismatch, so a real member whose block id was blanked natively does not escape its block's rules.
+            if (!int.TryParse(Text(task, EngineEventColumns.RuleVersion), System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out var loneVersion)
+                || loneVersion < 1
+                || Text(task, EngineEventColumns.RuleKey) is not { } loneRule
+                || release.BlockMembership(loneRule, loneVersion, memberKey) != ReleaseMembership.NotBlockMember)
+            {
+                _logger.LogWarning("[RULES-CLOSE] Task {TaskId}: a member key without a block id, and the release does not say it is not a block member; nothing written.", taskId);
+                return ClosureResult.Refused(StatusCodes.Status422UnprocessableEntity, ClosureCodes.BlockMismatch,
+                    "The Task's block marking is incomplete, so how it closes is not known.");
+            }
+
+            // uac-r2 ruling on lone members' close mode: the CycleSchedule's close mode and class for this member key, at the Task's OWN rule
+            // version (the one its intent key binds; held versions may disagree). No answer is the block path's member_unknown (fail closed);
+            // a decision Task and a mandatory Task's non-Completed outcome are refused with the block members' own codes (design 8.7).
+            if (EngineTaskOrigin.OwnVersionOf(task, action) is not { } ownVersion
+                || release.FindLoneMember(loneRule, ownVersion, memberKey) is not { } lone)
+            {
+                return ClosureResult.Refused(StatusCodes.Status422UnprocessableEntity, ClosureCodes.MemberUnknown,
+                    "The Task's rule member is not in the applied release, so how it closes is not known.");
+            }
+
+            if (lone.CloseMode == ContentCloseMode.Decision)
+            {
+                return ClosureResult.Refused(StatusCodes.Status400BadRequest, ClosureCodes.DecisionMember,
+                    bulk ? "A decision task cannot be closed in bulk; open it in the decision flow." : "A decision task cannot be quick-closed; open it in the decision flow.");
+            }
+
+            if (lone.Class == ContentTaskClass.Mandatory && outcome != ContentCompletionOutcome.Completed)
+            {
+                return ClosureResult.Refused(StatusCodes.Status400BadRequest, ClosureCodes.NeedsConfirm,
+                    "A mandatory task can be quick-closed only as Completed; other outcomes need a confirmation.");
+            }
         }
 
         if (blockId is not null && memberKey is not null)
@@ -226,7 +285,8 @@ internal sealed class ClosureService
                         "The Task is already closed with this outcome on another date.");
                 }
 
-                return await RecordCompletionAsync(taskId, rightId, outcome, closedOn, release.Catalog, choice, 0, 0, repeated: true, correlationId, ct).ConfigureAwait(false);
+                return await RecordCompletionAsync(taskId, rightId, outcome, closedOn, release.Catalog, choice, new SiblingCounts(0, 0, 0, null), repeated: true, correlationId, ct)
+                    .ConfigureAwait(false);
             }
 
             return ClosureResult.Refused(StatusCodes.Status409Conflict, ClosureCodes.AlreadyClosed, "The Task is already closed with another outcome.");
@@ -235,6 +295,8 @@ internal sealed class ClosureService
         // (6) The firstCompletes siblings (task 403's decision), each a row the caller must be able to write (decision 3).
         var siblings = new List<Entity>();
         var awaitingConfirmation = 0;
+        var notClosed = 0;
+        string? notClosedCode = null;
         if (member is not null && group is not null)
         {
             // uac-r2 409a F1: the candidates are bounded by columns a person cannot set (the creator) and the Task's own source Action.
@@ -260,9 +322,41 @@ internal sealed class ClosureService
                 // ADR-041: the group's automatic closes are gated; the siblings stay open for a person to confirm (task 409b).
                 awaitingConfirmation = ids.Count;
             }
-            else
+            else if (ids.Count > 0)
             {
-                siblings.AddRange(ids.Select(id => members.First(m => m.Id == id)));
+                // uac-r2 409a K3: a sibling is closed only when the engine's stored block plan for the Task's run names it (its block id, member
+                // key, group and intent key). The block marking a person can set natively never decides it.
+                var plan = await ReadBlockPlanAsync(task, action, rightId, ct).ConfigureAwait(false);
+                if (plan.State == BlockPlanState.Untrusted)
+                {
+                    _logger.LogWarning("[RULES-CLOSE] Task {TaskId}: the run holding its block's plan is not trusted; nothing written.", taskId);
+                    return ClosureResult.Refused(StatusCodes.Status422UnprocessableEntity, ClosureCodes.BlockPlanUntrusted,
+                        "The rules run that planned the Task's group cannot be trusted, so the Task cannot be closed here.");
+                }
+
+                if (plan.State == BlockPlanState.Unavailable || !plan.Names(task, action))
+                {
+                    // Fail closed, never a guess: the Task alone is closed and its siblings are reported as left open.
+                    _logger.LogInformation("[RULES-CLOSE] Task {TaskId}: its block's plan is not available; {Count} sibling(s) left open.", taskId, ids.Count);
+                    (notClosed, notClosedCode) = (ids.Count, ClosureCodes.BlockPlanUnavailable);
+                }
+                else
+                {
+                    foreach (var row in ids.Select(id => members.First(m => m.Id == id)))
+                    {
+                        if (plan.Names(row, action))
+                        {
+                            siblings.Add(row);
+                        }
+                        else
+                        {
+                            (notClosed, notClosedCode) = (notClosed + 1, ClosureCodes.SiblingNotInPlan);
+                        }
+                    }
+
+                    if (notClosed > 0)
+                        _logger.LogWarning("[RULES-CLOSE] Task {TaskId}: {Count} row(s) marked as its siblings are not in its block's plan; left open.", taskId, notClosed);
+                }
             }
         }
 
@@ -311,13 +405,17 @@ internal sealed class ClosureService
         }
 
         // (8) The completion Action (claim-idempotent); a failure keeps the close (decision 2).
-        return await RecordCompletionAsync(taskId, rightId, outcome, completedOn, release.Catalog, choice, siblings.Count, awaitingConfirmation, repeated: false, correlationId, ct)
+        return await RecordCompletionAsync(taskId, rightId, outcome, completedOn, release.Catalog, choice,
+                new SiblingCounts(siblings.Count, awaitingConfirmation, notClosed, notClosedCode), repeated: false, correlationId, ct)
             .ConfigureAwait(false);
     }
 
+    /// <summary>What a close did to the Task's siblings: closed, left for a confirmation, and left open with why (uac-r2 409a K3).</summary>
+    private sealed record SiblingCounts(int Closed, int AwaitingConfirmation, int NotClosed, string? NotClosedCode);
+
     private async Task<ClosureResult> RecordCompletionAsync(
-        Guid taskId, Guid rightId, ContentCompletionOutcome outcome, DateOnly completedOn, CatalogSet catalog, int choice, int siblingsClosed,
-        int awaitingConfirmation, bool repeated, string correlationId, CancellationToken ct)
+        Guid taskId, Guid rightId, ContentCompletionOutcome outcome, DateOnly completedOn, CatalogSet catalog, int choice, SiblingCounts siblings,
+        bool repeated, string correlationId, CancellationToken ct)
     {
         CompletionRecordResult recorded;
         try
@@ -339,10 +437,10 @@ internal sealed class ClosureService
         }
 
         _logger.LogInformation("[RULES-CLOSE] Task {TaskId} closed ({Outcome}); {Siblings} sibling(s) closed by block; completion {Completion}.",
-            taskId, outcome, siblingsClosed, recorded.State);
+            taskId, outcome, siblings.Closed, recorded.State);
         return ClosureResult.Ok(new TaskCloseResponse(
-            taskId, outcome.ToString(), EventStatusCode.GetDisplayName(EngineEventWriter.ClosureStatusFor(choice)), siblingsClosed, awaitingConfirmation,
-            recorded.State.ToString(), recorded.ActionEventId, repeated));
+            taskId, outcome.ToString(), EventStatusCode.GetDisplayName(EngineEventWriter.ClosureStatusFor(choice)), siblings.Closed, siblings.AwaitingConfirmation,
+            recorded.State.ToString(), recorded.ActionEventId, repeated, siblings.NotClosed, siblings.NotClosedCode));
 
         static ClosureResult NotEnqueued(string? reason) => ClosureResult.Refused(StatusCodes.Status503ServiceUnavailable, ClosureCodes.CompletionNotEnqueued,
             "The Task was closed, but its next steps were not started. Close it again with the same outcome to retry.", reason);
@@ -398,11 +496,91 @@ internal sealed class ClosureService
 
     private static readonly string[] TaskColumns =
     [
-        EngineEventColumns.Source, EngineEventColumns.RuleKey, EngineEventColumns.RuleVersion, EngineEventColumns.ReleaseId, EngineEventColumns.ContentHash,
-        EngineEventColumns.BlockId, EngineEventColumns.MemberKey, EngineEventColumns.ClosureGroup, EngineEventColumns.SourceAction,
-        EngineEventColumns.CompletionOutcome, EngineEventCreator.RegardingEventColumn, CreateTaskHandler.TypeCodeColumn, EventStateColumns.StatusCode,
-        CreatedByColumn, CreatedOnColumn, EventStateColumns.CompletedDate, EngineEventColumns.FieldProvenance,
+        .. EngineTaskOrigin.TaskColumns,
+        EngineEventColumns.BlockId, EngineEventColumns.ClosureGroup, EngineEventColumns.RunId,
+        EngineEventColumns.CompletionOutcome, CreateTaskHandler.TypeCodeColumn, EventStateColumns.StatusCode,
+        CreatedOnColumn, EventStateColumns.CompletedDate, EngineEventColumns.FieldProvenance,
     ];
+
+    /// <summary>How far a block's stored plan can be believed (uac-r2 409a K3).</summary>
+    private enum BlockPlanState
+    {
+        /// <summary>The plan is the trusted run's own and holds what it holds.</summary>
+        Verified,
+
+        /// <summary>No plan to read (the Task names no run, the run is gone, or its plan did not fit the run row): only the Task is closed.</summary>
+        Unavailable,
+
+        /// <summary>The run row or its plan is not this application's work for this Action and right: the close is refused.</summary>
+        Untrusted,
+    }
+
+    /// <summary>The block members a trusted run's stored plan names (CreateTask Task intents of the Task's block).</summary>
+    private sealed record BlockPlan(BlockPlanState State, IReadOnlyList<CreateTaskIntent> Members)
+    {
+        public static BlockPlan Unavailable { get; } = new(BlockPlanState.Unavailable, []);
+
+        public static BlockPlan Untrusted { get; } = new(BlockPlanState.Untrusted, []);
+
+        /// <summary>
+        /// True when the plan names <paramref name="row"/>: an intent of its block id, member key and closure group whose CreateTask intent id
+        /// (from <paramref name="action"/> and the PLAN's rule) is the row's intent key. A row whose block id, member key or rule key a person set
+        /// natively keeps the intent key it was created with, so it never matches.
+        /// </summary>
+        public bool Names(Entity row, Guid action)
+        {
+            var blockId = Text(row, EngineEventColumns.BlockId);
+            var memberKey = Text(row, EngineEventColumns.MemberKey);
+            var group = Text(row, EngineEventColumns.ClosureGroup);
+            var intentKey = row.GetAttributeValue<string>(EngineEventColumns.IntentKey);
+            return State == BlockPlanState.Verified && blockId is not null && memberKey is not null
+                   && Members.Any(i => string.Equals(i.BlockId, blockId, StringComparison.Ordinal)
+                                       && string.Equals(i.MemberKey, memberKey, StringComparison.Ordinal)
+                                       && string.Equals(i.ClosureGroup, group, StringComparison.Ordinal)
+                                       && EngineTaskOrigin.IsCreateTaskIntentOf(intentKey, action, i.Rule.RuleKey, i.Rule.Version, i.MemberKey));
+        }
+    }
+
+    /// <summary>
+    /// uac-r2 409a K3: the stored plan of the run that wrote <paramref name="task"/> (its <c>sprk_runid</c>; <c>sprk_processingjob.sprk_result</c>).
+    /// Believed only from a row this application alone created and modified that is the run of <paramref name="action"/> and
+    /// <paramref name="rightId"/> (<see cref="RunRecorder.IsTrustedRunOf"/> under the run's own pass key), and only when the stored plan hashes
+    /// to the stored hash (<see cref="EvaluateActionJobHandler.StoredPlanOf"/>). A run that is gone, or whose plan did not fit
+    /// (<see cref="RulesRunState.PlanStored"/> false), is <see cref="BlockPlanState.Unavailable"/>; anything else is
+    /// <see cref="BlockPlanState.Untrusted"/>. A read fault is thrown (the close answers 503).
+    /// </summary>
+    private async Task<BlockPlan> ReadBlockPlanAsync(Entity task, Guid action, Guid rightId, CancellationToken ct)
+    {
+        if (!Guid.TryParseExact(Text(task, EngineEventColumns.RunId), "D", out var runId) || runId == Guid.Empty)
+            return BlockPlan.Unavailable;
+
+        StoredRun? run;
+        try
+        {
+            run = await _runs.ReadAsync(runId, ct).ConfigureAwait(false);
+        }
+        catch (InvalidOperationException)
+        {
+            // A row at the run's id that is not a rules run (RulesRunRefusedException when another identity wrote it).
+            return BlockPlan.Untrusted;
+        }
+
+        if (run is null)
+            return BlockPlan.Unavailable;
+        if (run.State is not { } state || state.RunId != runId || string.IsNullOrWhiteSpace(state.PassKey)
+            || !RunRecorder.IsTrustedRunOf(run, action, rightId, state.PassKey))
+        {
+            return BlockPlan.Untrusted;
+        }
+
+        if (!state.PlanStored)
+            return BlockPlan.Unavailable;
+        if (EvaluateActionJobHandler.StoredPlanOf(state) is not { } plan)
+            return BlockPlan.Untrusted;
+
+        return new BlockPlan(BlockPlanState.Verified,
+            plan.Intents.OfType<CreateTaskIntent>().Where(i => i.EventKind == PlanEventKind.Task && i.BlockId is not null).ToList());
+    }
 
     private async Task<Entity?> ReadTaskAsync(Guid taskId, CancellationToken ct)
     {
