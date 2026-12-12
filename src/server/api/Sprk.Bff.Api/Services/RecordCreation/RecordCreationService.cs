@@ -215,6 +215,7 @@ internal sealed partial class RecordCreationService
         ValidateRouteAuthorizedLookups(table, request, principal);
         ValidateSecureFromCreation(table, request, principal);
         ValidateEngineRoute(table, request, principal); // rules-engine task 402: the engine route (RecordCreationService.EngineRoute.cs)
+        ValidateIpWizardRunKey(table, request, principal); // ip task 037b: the wizard member's run key (RecordCreationService.IpWizardRunKey.cs)
         var defaults = PostMappingDefaultValues(table, rule, request);
 
         Decision decision;
@@ -754,7 +755,8 @@ internal sealed partial class RecordCreationService
             // The table's own server-owned columns first (the child-record route's order) — its autonumber among them: the
             // platform issues the number, as the Office create's protected list says — then the ones every app-only create
             // owns, with the creator person (the G5 core's first check, the same words).
-            if (CallerBlockedColumnRefusal(rule, noun, item.Columns, request.ServerSetLookupColumns) is { } blockedColumn)
+            // Task 037b (F4 (b)): the wizard member's own run key is not asked about (IpWizardRunKeyColumnsAsked); every other column is.
+            if (CallerBlockedColumnRefusal(rule, noun, IpWizardRunKeyColumnsAsked(table, request, item), request.ServerSetLookupColumns) is { } blockedColumn)
                 return Decision.Refuse(blockedColumn);
             if (EngineOriginRefusal(table, request, item, noun) is { } callerEngineOrigin) // rules-engine task 402, Q-305-1
                 return Decision.Refuse(callerEngineOrigin);
@@ -3227,6 +3229,14 @@ internal sealed record RecordCreationRequest(string Table, RecordCreationPayload
     /// <see langword="null"/> (every other create): exactly as before.
     /// </summary>
     internal Sprk.Bff.Api.Services.Rules.Execution.EngineRunRoute? EngineRoute { get; init; }
+
+    /// <summary>
+    /// spaarke-ip-module-r1 task 037b (uac-r2 b2b pass 1, F4 (b)): the family wizard member's run key, set ONLY by
+    /// <c>IpWizardMemberWriter.CreateAsync</c> (ArchTest <c>IpWizardRunKeyChannelGuardTests</c>). A known route lifts the writer-only refusal
+    /// of the right's two run-key columns, for a caller's <c>sprk_ipright</c> create whose body names exactly this run key; nothing else
+    /// (<c>RecordCreationService.IpWizardRunKey.cs</c>). <see langword="null"/> (every other create): exactly as before.
+    /// </summary>
+    internal Sprk.Bff.Api.Services.Ip.IpWizardRunKeyRoute? IpWizardRunKey { get; init; }
 
     /// <summary>
     /// ISS-010 part D1 (#3184): the HTTP request's business-unit and team configuration answers (<see cref="RecordOwnerLookupCache"/>:

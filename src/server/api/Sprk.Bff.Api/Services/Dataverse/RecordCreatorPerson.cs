@@ -133,6 +133,11 @@ public static class RecordCreatorPerson
         // app-only and routes its owner through IRecordOwnershipResolver, so it records the person who asked when a door names one.
         // Added to scripts/Set-ChildRecordCreatorPersonSchema.ps1 in the same change (dry run / -Apply / -Verify on dev).
         "sprk_processingjob",
+        // spaarke-ip-module-r1 task 037b (b1): IpWizardRunWriter creates the wizard run row (a child of its IP family) app-only
+        // and routes its owner through IRecordOwnershipResolver with the starter as RequestedBy, so the row records who started
+        // the run. scripts/Set-IpWizardRunSchema.ps1 creates the column with the table (SpaarkeMaster, the ebilling precedent);
+        // scripts/Set-ChildRecordCreatorPersonSchema.ps1 lists it (secures, grants, verifies).
+        "sprk_ipwizardrun",
     };
 
     /// <summary>Whether <paramref name="entityLogicalName"/> carries the column: a secure root or a stamped child table.</summary>

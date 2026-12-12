@@ -857,6 +857,8 @@ public sealed partial class SecureChildOwnershipAiToolTests : TypedToolHandlerTe
                 ("sprk_closedreasonid", "sprk_ipclosedreason_ref", "sprk_ClosedReasonId"),
                 // task 030: the family stamp, bound in the create body (Set-IpRecordSchema.ps1's navigation property).
                 ("sprk_regardingipfamily", "sprk_ipfamily", "sprk_RegardingIPFamily"),
+                // task 037b: the family wizard member's matter (FR-28), bound by IpWizardMemberWriter (Set-IpRecordSchema.ps1's navigation property).
+                ("sprk_matterid", "sprk_matter", "sprk_MatterId"),
             },
             ["sprk_todo"] = new[]
             {

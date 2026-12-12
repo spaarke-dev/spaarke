@@ -864,6 +864,67 @@ public static class DecisionActionCatalog
         return false;
     }
 
+    // ── spaarke-ip-module-r1 task 037a (FR-19; owner 2026-12-11): the commit of a family wizard run, a Decision with no Signal ──
+
+    /// <summary>
+    /// The gate of a family wizard commit: Tier2b (a system-of-record create on the family), reversible (each new right starts Planned and can
+    /// be closed), record-of-truth impact (new rights). Change it here, and only here.
+    /// </summary>
+    private static readonly DecisionGateFactors IpFamilyWizardGate = new(GateRiskTier.Tier2b, Reversible: true, RecordOfTruthImpact: true);
+
+    /// <summary>The one family wizard code: the commit of one wizard run on one family.</summary>
+    public const string IpFamilyWizardCommitCode = "ip-family-wizard-commit";
+
+    /// <summary>
+    /// The family wizard commit, a closed set of its own, recorded ONLY by <c>DecisionRecordWriter.WriteIpFamilyWizardDecisionAsync</c>: not in
+    /// <see cref="All"/>, <see cref="BillingActions"/>, <see cref="RecordProcedureActions"/> or <see cref="IpCloseActions"/>, so no other entry
+    /// accepts it, and no <c>SignalReadService.SignalLessKinds</c> read lists it. Judgement: a person chose the offices to file in. Each parameter
+    /// code is the <c>Values</c> key the writer records; the created rights are the step's written rows.
+    /// </summary>
+    private static readonly DecisionActionDefinition[] IpFamilyWizardDefinitions = SeparateIpFamilyWizard(
+    [
+        new(IpFamilyWizardCommitCode, "Create family members", PlanLane: null, IsNextStep: false, WorkType: null,
+            [
+                new("basisRight", "Basis right", DecisionParameterKind.Lookup, Required: true, LookupEntity: "sprk_ipright"),
+                new("action", "Filing action", DecisionParameterKind.Text, Required: true),
+            ],
+            ["Creates the family's new rights from the basis right, one for each office chosen"],
+            Excludes: [],
+            DecisionRecordClass.Judgement)
+        { Gate = IpFamilyWizardGate },
+    ]);
+
+    /// <summary>Throws when a family wizard code is also a code of another set.</summary>
+    private static DecisionActionDefinition[] SeparateIpFamilyWizard(DecisionActionDefinition[] wizard)
+    {
+        foreach (var clash in wizard.Where(p => Definitions.Concat(BillingDefinitions).Concat(RecordProcedureDefinitions).Concat(IpCloseDefinitions)
+                     .Any(s => s.Code == p.Code)))
+        {
+            throw new InvalidOperationException($"Action catalog: family wizard code '{clash.Code}' is also a code of another set.");
+        }
+
+        return wizard;
+    }
+
+    private static readonly FrozenDictionary<string, DecisionActionDefinition> IpFamilyWizardByCode =
+        IpFamilyWizardDefinitions.ToFrozenDictionary(d => d.Code, StringComparer.Ordinal);
+
+    /// <summary>Task 037a: the family wizard commit action, in declaration order.</summary>
+    public static IReadOnlyList<DecisionActionDefinition> IpFamilyWizardActions => IpFamilyWizardDefinitions;
+
+    /// <summary>Resolves a family wizard code, as <see cref="TryGet"/> resolves a Signals code: case-sensitive, never guessed.</summary>
+    public static bool TryGetIpFamilyWizard(string? code, out DecisionActionDefinition definition)
+    {
+        if (code is not null && IpFamilyWizardByCode.TryGetValue(code, out var found))
+        {
+            definition = found;
+            return true;
+        }
+
+        definition = null!;
+        return false;
+    }
+
     /// <summary>
     /// Makes every declared exclusion mutual. Throws (at static initialisation, so the catalog cannot load) when an exclusion
     /// names a code that is not declared: a typo would otherwise silently drop the exclusion.

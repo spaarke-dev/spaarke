@@ -1,6 +1,10 @@
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
+using Microsoft.Xrm.Sdk;
+using Microsoft.Xrm.Sdk.Query;
+using Moq;
+using Spaarke.Dataverse;
 using Sprk.Bff.Api.Infrastructure.Dataverse;
 
 namespace Sprk.Bff.Api.Tests.Shared.Ip;
@@ -117,6 +121,70 @@ public sealed class IpWizardDataverse : IDataverseUserClient
         });
         return rightId;
     }
+
+    /// <summary>Every reference-data read the application made (task 037b K7: filing types and offices are read as the app), by table.</summary>
+    public List<string> AppReads { get; } = [];
+
+    /// <summary>
+    /// Task 037b (uac-r2 b2a review K7): the APPLICATION's Dataverse over the same in-memory reference tables. It answers the preview's
+    /// reference reads (a <see cref="QueryExpression"/> of the filing-type or office table with Equal and NotNull conditions) with every
+    /// matching row, <see cref="Hidden"/> or not: the application is not the caller. Numbers come back as <see cref="long"/>, yes/no as
+    /// <see cref="bool"/>, text as <see cref="string"/>. Anything else it is asked answers as the default (Moq, loose).
+    /// </summary>
+    public IGenericEntityService AsApp()
+    {
+        var app = new Mock<IGenericEntityService>(MockBehavior.Loose);
+        app.Setup(a => a.RetrieveMultipleAsync(It.IsAny<QueryExpression>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync((QueryExpression query, CancellationToken _) =>
+            {
+                var set = query.EntityName + "s";
+                lock (_gate)
+                    AppReads.Add(query.EntityName);
+                if (FailRead is { } fail && set.StartsWith(fail.EntitySet, StringComparison.Ordinal))
+                    throw new InvalidOperationException("The application's read failed (test).");
+                var idColumn = IdColumns[set];
+                var answer = new EntityCollection();
+                List<JsonObject> snapshot;
+                lock (_gate)
+                    snapshot = [.. _tables[set]];
+                foreach (var row in snapshot.Where(r => query.Criteria.Conditions.All(c => AppMatches(r, c))))
+                {
+                    var entity = new Entity(query.EntityName, Guid.Parse(row[idColumn]!.GetValue<string>()));
+                    foreach (var column in query.ColumnSet.Columns)
+                    {
+                        if (row[column] is JsonValue value)
+                            entity[column] = ClrOf(value);
+                    }
+
+                    answer.Entities.Add(entity);
+                }
+
+                return answer;
+            });
+        return app.Object;
+    }
+
+    private static bool AppMatches(JsonObject row, ConditionExpression condition)
+    {
+        var actual = row[condition.AttributeName];
+        if (condition.AttributeName == "statecode" && actual is null)
+            actual = 0;
+        return condition.Operator switch
+        {
+            ConditionOperator.NotNull => actual is not null,
+            ConditionOperator.Equal => actual is not null && actual.ToString() == Convert.ToString(condition.Values.Single(), System.Globalization.CultureInfo.InvariantCulture),
+            _ => throw new InvalidOperationException($"The fake application reads only Equal and NotNull conditions: {condition.Operator}"),
+        };
+    }
+
+    private static object? ClrOf(JsonValue value) => value.GetValueKind() switch
+    {
+        JsonValueKind.True => true,
+        JsonValueKind.False => false,
+        JsonValueKind.Number => decimal.Parse(value.ToJsonString(), System.Globalization.CultureInfo.InvariantCulture) is var n && n == decimal.Truncate(n) ? (object)(long)n : n,
+        JsonValueKind.String => value.GetValue<string>(),
+        _ => null,
+    };
 
     public Task<DataverseUserResponse> GetAsync(string relativePath, CancellationToken cancellationToken) =>
         AnswerAsync(relativePath, cancellationToken);

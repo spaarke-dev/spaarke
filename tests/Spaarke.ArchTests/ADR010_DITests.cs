@@ -490,7 +490,13 @@ public class ADR010_DITests
         // engine (Services/Ip/IpEngineTasksPreview.cs remarks): R1 runs on the no-engine default, and the contract tests double
         // it (IpFamilyWizardEndpointsContractTests StubEngine). Accepted. Falsifiable: when IP task 062's IIpRulesEngineGateway
         // absorbs it, or an engine-backed implementation is registered beside the default, the ceiling drops by 1.
-        const int knownOneToOneCeiling = 177;
+        // ───────── Ceiling 177 → 178, 2026-12-11 (spaarke-ip-module-r1 task 037b slice b2a) ─────────
+        // IEngineRunConfirmation -> UnavailableEngineRunConfirmation (Services/Rules/Evaluation). The contract the IP family wizard's run
+        // binding asks whether an engine run id names a recorded run with an open Confirm-gated intent in the family (uac-r2 2026-12-11,
+        // run-binding item 1). The rules engine implements it (task 406); until then the fail-closed default (TryAdd) answers NotKnown,
+        // and the auth tests double it (IpWizardRunBindingTests FakeEngine). Accepted: a genuine cross-project seam. Falsifiable: when
+        // the engine's implementation is registered beside the default the mapping is no longer 1:1 and the ceiling drops by 1.
+        const int knownOneToOneCeiling = 178;
 
         Assert.True(
             oneToOneInterfaces.Count <= knownOneToOneCeiling,

@@ -11,11 +11,48 @@ namespace Sprk.Bff.Api.Services.Ip;
 /// <param name="Action">The action: <c>paris-filing</c>, <c>pct-national-phase</c> (national and regional phase), <c>ep-validation</c>,
 /// <c>unitary-effect</c>, <c>divisional</c>, <c>continuation</c> (<see cref="IpWizardActionMap.Actions"/>).</param>
 /// <param name="Members">One entry per member, in the order the user listed them.</param>
-/// <param name="RunId">The wizard run id (a GUID). None on the first preview: the preview issues one, and every later preview, commit
-/// and retry of the run sends it back.</param>
+/// <param name="RunId">The browser wizard: not read (task 037b b2a, uac-r2 run token): a run id the client names is never authoritative and
+/// is not echoed. The run is carried by <paramref name="RunToken"/>. Kept so an older client's body still binds; its shape is still checked.
+/// The engine path (with <paramref name="IntentId"/>): the rules-engine run (required), which only the engine's own answer turns into a
+/// wizard run id; it is never the run id the commit writes under.</param>
 /// <param name="MatterId">An existing matter chosen in the wizard (FR-28), set on every member at commit; optional.</param>
+/// <param name="RunToken">The run token the last preview issued (<see cref="IpFamilyWizardPreview.RunToken"/>). None on the first preview.
+/// A later preview of the same family, basis right and action keeps its run id; the commit and its retries send the last preview's
+/// token (task 037b).</param>
+/// <param name="FamilyId">The engine path only (task 037b, uac-r2 stricter form item 3): the family the engine run's intent regards.</param>
+/// <param name="IntentId">The engine path only: the engine run's Confirm-gated intent. Its presence selects the engine path, whose body is
+/// <paramref name="RunId"/>, <paramref name="FamilyId"/>, <paramref name="IntentId"/> and optional <paramref name="Approvals"/>, nothing
+/// else: members, basis right, action, run token or matter on the engine path are a 400 before any check.</param>
+/// <param name="Approvals">The engine path only (stricter form item 4): per proposed member key, the user who approved filing it. Each
+/// approver is checked by the commit's caller gate exactly as on the wizard path.</param>
 public sealed record IpFamilyWizardRequest(
-    Guid? BasisRightId, string? Action, IReadOnlyList<IpFamilyWizardMemberRequest>? Members, string? RunId = null, Guid? MatterId = null);
+    Guid? BasisRightId, string? Action, IReadOnlyList<IpFamilyWizardMemberRequest>? Members, string? RunId = null, Guid? MatterId = null,
+    string? RunToken = null, Guid? FamilyId = null, Guid? IntentId = null, IReadOnlyList<IpFamilyWizardEngineApproval>? Approvals = null)
+{
+    /// <summary>Whether the body names the engine path (any engine-only field present); its shape is then the engine path's.</summary>
+    internal bool IsEnginePath => IntentId is not null || FamilyId is not null || Approvals is not null;
+
+    // uac-r2 pass 2 (K3): a printed request (any log or exception message that formats it) never carries the run token.
+    private bool PrintMembers(System.Text.StringBuilder builder)
+    {
+        builder.Append("BasisRightId = ").Append(BasisRightId)
+            .Append(", Action = ").Append(Action)
+            .Append(", Members = ").Append(Members?.Count)
+            .Append(", RunId = ").Append(RunId)
+            .Append(", MatterId = ").Append(MatterId)
+            .Append(", RunToken = ").Append(RunToken is null ? "null" : IpWizardBindRequest.Redacted)
+            .Append(", FamilyId = ").Append(FamilyId)
+            .Append(", IntentId = ").Append(IntentId)
+            .Append(", Approvals = ").Append(Approvals?.Count);
+        return true;
+    }
+}
+
+/// <summary>Task 037b (engine path): one approval the client gives for a member the engine proposed.</summary>
+/// <param name="MemberKey">The proposed member's key (as the engine's proposal names it).</param>
+/// <param name="ApprovedByUserId">The approving user (a systemuser); checked by the caller gate.</param>
+/// <param name="ApprovedOn">Approved on.</param>
+public sealed record IpFamilyWizardEngineApproval(string? MemberKey, Guid? ApprovedByUserId, DateOnly? ApprovedOn = null);
 
 /// <summary>One member the user asks for.</summary>
 /// <param name="Office">The office's ST.3 code (e.g. <c>US</c>).</param>
@@ -55,13 +92,16 @@ public static class IpWizardMemberStatus
 }
 
 /// <summary>The family wizard's preview: nothing was written.</summary>
-/// <param name="RunId">The run id: the request's, or one issued by this preview.</param>
+/// <param name="RunId">The run id the server minted for this run (or kept from the request's valid run token).</param>
 /// <param name="BasisRightId">The basis right.</param>
 /// <param name="FamilyId">The basis right's family, which every member joins.</param>
 /// <param name="Action">The action (its code).</param>
 /// <param name="MatterId">The matter from the request, echoed (FR-28).</param>
 /// <param name="Members">One entry per requested member, in request order.</param>
 /// <param name="Warnings">Preview-level warnings (e.g. the copied fields of a purpose could not be read).</param>
+/// <param name="RunToken">The protected run token (task 037b b2a; about one hour): the commit binds the run only with it. Opaque; it is a
+/// binding handle, never authorization (the commit checks the caller again first).</param>
+/// <param name="RunTokenExpiresOn">When <paramref name="RunToken"/> stops binding (UTC; uac-r2 b2a review K6): a later preview of the run renews it.</param>
 public sealed record IpFamilyWizardPreview(
     string RunId,
     Guid BasisRightId,
@@ -69,7 +109,25 @@ public sealed record IpFamilyWizardPreview(
     string Action,
     Guid? MatterId,
     IReadOnlyList<IpFamilyWizardMemberPreview> Members,
-    IReadOnlyList<IpWizardNotice> Warnings);
+    IReadOnlyList<IpWizardNotice> Warnings,
+    string RunToken,
+    DateTimeOffset RunTokenExpiresOn)
+{
+    // uac-r2 pass 2 (K3): a printed preview never carries the run token.
+    private bool PrintMembers(System.Text.StringBuilder builder)
+    {
+        builder.Append("RunId = ").Append(RunId)
+            .Append(", BasisRightId = ").Append(BasisRightId)
+            .Append(", FamilyId = ").Append(FamilyId)
+            .Append(", Action = ").Append(Action)
+            .Append(", MatterId = ").Append(MatterId)
+            .Append(", Members = ").Append(Members.Count)
+            .Append(", Warnings = ").Append(Warnings.Count)
+            .Append(", RunToken = ").Append(IpWizardBindRequest.Redacted)
+            .Append(", RunTokenExpiresOn = ").Append(RunTokenExpiresOn);
+        return true;
+    }
+}
 
 /// <summary>One member of the preview.</summary>
 /// <param name="Index">Its position in the request (0-based).</param>
@@ -165,3 +223,77 @@ public sealed record IpWizardTaskPreview(string Code, string Name, DateOnly? Due
 
 /// <summary>A preview-level warning: a stable code and words.</summary>
 public sealed record IpWizardNotice(string Code, string Detail);
+
+// ── Task 037b (slice b2b): the synchronous commit ───────────────────────────────────────────────────────────────────────
+
+/// <summary>
+/// Who commits (task 037b b2b), from the server's own request context, never from a request body: the endpoint builds it from the
+/// authenticated request. The engine path's run and intent are in the request body (<see cref="IpFamilyWizardRequest.IsEnginePath"/>),
+/// never here.
+/// </summary>
+/// <param name="BearerToken">The caller's bearer token: the caller gate and every create check ask Dataverse as the caller.</param>
+/// <param name="ObjectId">The caller's Entra object id, when known.</param>
+/// <remarks>Printed with the token redacted.</remarks>
+internal sealed record IpWizardCommitCaller(string? BearerToken, Guid? ObjectId)
+{
+    private bool PrintMembers(System.Text.StringBuilder builder)
+    {
+        builder.Append("BearerToken = ").Append(BearerToken is null ? "null" : IpWizardBindRequest.Redacted)
+            .Append(", ObjectId = ").Append(ObjectId);
+        return true;
+    }
+}
+
+/// <summary>A committed member's status (<see cref="IpFamilyWizardCommitMember.Status"/>).</summary>
+public static class IpWizardCommitMemberStatus
+{
+    /// <summary>Created by this call (Planned stage); the run's job links it.</summary>
+    public const string Created = "created";
+
+    /// <summary>This run created it earlier, or a concurrent request of this run did: nothing was written for it by this call.</summary>
+    public const string AlreadyCreated = "already-created";
+
+    /// <summary>Not written; <c>errorCode</c> says why.</summary>
+    public const string Refused = "refused";
+
+    /// <summary>Created by this call, and it cannot be evaluated yet (a required fact or link is missing; <c>errorCode</c> names it).</summary>
+    public const string Planned = "planned";
+}
+
+/// <summary>What the run's background job does next (<see cref="IpFamilyWizardCommitResult.JobState"/>).</summary>
+public static class IpWizardJobState
+{
+    /// <summary>Every creatable member exists; the links, the Decision Record and the creating Actions are being completed (the wizard shows
+    /// "being completed"). Task 037b b3 picks the run up from its row.</summary>
+    public const string LinksPending = "links-pending";
+
+    /// <summary>A member create failed: the run is Failed and a retry of the same commit (same run token) re-drives it.</summary>
+    public const string Failed = "failed";
+
+    /// <summary>The run is complete: nothing more happens.</summary>
+    public const string Completed = "completed";
+}
+
+/// <summary>The commit's answer (task 037b b2b). Ids, codes and statuses only: never the run row's inputs, members, requester or reason.</summary>
+/// <param name="RunId">The bound run id.</param>
+/// <param name="FamilyId">The family every member joined.</param>
+/// <param name="JobState">One of <see cref="IpWizardJobState"/>.</param>
+/// <param name="Members">One entry per requested member, in request order.</param>
+public sealed record IpFamilyWizardCommitResult(string RunId, Guid FamilyId, string JobState, IReadOnlyList<IpFamilyWizardCommitMember> Members)
+{
+    /// <summary>The whole-request refusal (never serialized): the caller gate's one 403, a 400, or a read's own failure. Nothing was written.</summary>
+    internal IResult? Failure { get; init; }
+
+    /// <summary>Whether this call created at least one member (the route's 201 rather than 200).</summary>
+    internal bool CreatedAny => Members.Any(m => m.Status is IpWizardCommitMemberStatus.Created or IpWizardCommitMemberStatus.Planned);
+
+    internal static IpFamilyWizardCommitResult RefusedWith(IResult failure) => new(string.Empty, Guid.Empty, string.Empty, []) { Failure = failure };
+}
+
+/// <summary>One committed member.</summary>
+/// <param name="Index">Its position in the request (0-based).</param>
+/// <param name="RunKey">Run id + member key, when the member has one.</param>
+/// <param name="Status">One of <see cref="IpWizardCommitMemberStatus"/>.</param>
+/// <param name="RightId">The right, for created, planned and already-created (an already-created right only when the caller can read it).</param>
+/// <param name="ErrorCode">For refused and planned: a code of the wizard's storable list (task 037b b2b notes), else <c>null</c>.</param>
+public sealed record IpFamilyWizardCommitMember(int Index, string? RunKey, string Status, Guid? RightId, string? ErrorCode);

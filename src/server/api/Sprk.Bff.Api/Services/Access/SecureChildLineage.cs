@@ -363,6 +363,13 @@ internal static class SecureChildLineage
         // sprk_decidedbyid is a user, so both are left out. sprk_invoiceid (task 060b) CITES the payer's invoice, an ownership-parent table that many renewals share; it is a RecordOwnershipResolver.CitationLookups entry and left out here.
         T("sprk_iprenewal", "sprk_iprenewals", ExternalMarker.Never,
             ("sprk_rightid", IpRight), ("sprk_regardingipfamily", IpFamily)),
+        // spaarke-ip-module-r1 task 037b (b1): a family wizard commit run is the family's child (the family stamp
+        // sprk_regardingipfamily is its one parent; docs/data-model/sprk_ipwizardrun.md). Written by IpWizardRunWriter alone, as the
+        // application. Never externally visible. Its sprk_basisrightid CITES the right the members are created from and files
+        // nothing (a RecordOwnershipResolver.CitationLookups entry); sprk_createdbyperson and sprk_completedbyid are users. All three
+        // are left out.
+        T("sprk_ipwizardrun", "sprk_ipwizardruns", ExternalMarker.Never,
+            ("sprk_regardingipfamily", IpFamily)),
         T("sprk_memo", "sprk_memos", ExternalMarker.None,
             Regarding("sprk_agreement", "sprk_analysis", "sprk_budget", "sprk_communication", "sprk_document", "sprk_event",
                     "sprk_invoice", Matter, Project, WorkAssignment)

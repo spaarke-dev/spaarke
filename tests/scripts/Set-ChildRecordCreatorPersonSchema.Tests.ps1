@@ -82,11 +82,12 @@ Describe 'the script''s table and solution wiring' {
         $homes = [regex]::Match($text, '(?ms)^\$SolutionHomes = @\{(.*?)^\}').Groups[1].Value
         $homes | Should -Match '(?m)^\s+sprk_signal\s+= @\(''SpaarkeMaster'', ''OntologyPlatformSolution''\)'
         # exactly the three ontology tables, the four eBilling tables (ebilling-r1 task 013), the two Procedure tables and the two
-        # policy tables (task 081), the rule set and Procedure assignment (task 090) and the Stored File (task 086) have solution homes; every other child's
+        # policy tables (task 081), the rule set and Procedure assignment (task 090), the Stored File (task 086) and the IP wizard run
+        # (spaarke-ip-module-r1 037b) have solution homes; every other child's
         # column stays in SpaarkeCore
         @([regex]::Matches($homes, '(?m)^\s+(sprk_\w+)\s+=') | ForEach-Object { $_.Groups[1].Value } | Sort-Object) |
             Should -Be @('sprk_budgetrevision', 'sprk_decisionrecord', 'sprk_externalidentifier', 'sprk_invoiceapproval',
-                'sprk_invoicecorrection', 'sprk_invoicesubmission', 'sprk_policy', 'sprk_policyversion', 'sprk_procedure',
+                'sprk_invoicecorrection', 'sprk_invoicesubmission', 'sprk_ipwizardrun', 'sprk_policy', 'sprk_policyversion', 'sprk_procedure',
                 'sprk_procedureassignment', 'sprk_procedureversion', 'sprk_ruleset', 'sprk_signal', 'sprk_storedfile')
     }
 
@@ -121,6 +122,16 @@ Describe 'the script''s table and solution wiring' {
         $homes | Should -Match "(?m)^\s+sprk_storedfile\s+= @\('SpaarkeMaster'\)"
         # 088 created the column (canonical relationship name); a home means no mode of this script creates it (F3).
         $text | Should -Not -Match "(?m)^\`$OntologyWriterTables = @\([^)]*'sprk_storedfile'"
+    }
+
+    It 'spaarke-ip-module-r1 037b: lists sprk_ipwizardrun in $Tables with SpaarkeMaster as its only home, outside the narrow profile' {
+        $text = Get-Content -Raw $script:ScriptPath
+        $homes = [regex]::Match($text, '(?ms)^\$SolutionHomes = @\{(.*?)^\}').Groups[1].Value
+        $text | Should -Match "(?m)^\`$Tables = @\([^)]*'sprk_ipwizardrun'[^)]*\)"
+        $homes | Should -Match "(?m)^\s+sprk_ipwizardrun\s+= @\('SpaarkeMaster'\)"
+        # Set-IpWizardRunSchema.ps1 creates the column with the table (canonical relationship name); a home means no mode of this
+        # script creates it (F3).
+        $text | Should -Not -Match "(?m)^\`$OntologyWriterTables = @\([^)]*'sprk_ipwizardrun'"
     }
 
     It 'D-136: the narrow profile covers exactly sprk_budgetrevision, sprk_decisionrecord and sprk_signal' {
@@ -171,7 +182,7 @@ Describe 'a simulated run' {
         # the canonical relationship name).
         $global:SimCpMasterOnlyTables = @('sprk_invoicesubmission', 'sprk_invoiceapproval', 'sprk_externalidentifier', 'sprk_invoicecorrection',
             'sprk_procedure', 'sprk_procedureversion', 'sprk_policy', 'sprk_policyversion', 'sprk_ruleset', 'sprk_procedureassignment',
-            'sprk_storedfile')
+            'sprk_storedfile', 'sprk_ipwizardrun')
         # Task 081: the tables a field-permission POST was sent for (the write list records only "POST fieldpermissions"), and no
         # real waiting: Ensure-FieldPermission's retry sleeps are shadowed so a refused grant fails fast instead of after two minutes.
         $global:SimCpPermissionPosts = [System.Collections.Generic.List[string]]::new()

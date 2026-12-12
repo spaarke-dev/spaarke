@@ -54,6 +54,10 @@ public class CreatorPersonColumnSecuredGuardTests
         new("sprk_ruleset", EbillingScriptReason, ChildCreatorPersonScript),
         new("sprk_procedureassignment", EbillingScriptReason, ChildCreatorPersonScript),
         new("sprk_storedfile", EbillingScriptReason, ChildCreatorPersonScript),
+        new("sprk_ipwizardrun",
+            "spaarke-ip-module-r1 task 037b (b1): no Entity.xml in the repo yet (the table is created by scripts/Set-IpWizardRunSchema.ps1, " +
+            "its column with it); secured by the script's empty-before-securing gate",
+            ChildCreatorPersonScript),
     ];
 
     private const string ChildCreatorPersonScript = "scripts/Set-ChildRecordCreatorPersonSchema.ps1";

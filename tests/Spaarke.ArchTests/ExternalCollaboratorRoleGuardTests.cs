@@ -35,6 +35,8 @@ public class ExternalCollaboratorRoleGuardTests
         "sprk_iptrademarkclass", "sprk_ipdesignitem",
         // task 060: the right's renewal period rows.
         "sprk_iprenewal",
+        // task 037b (b1): the family's wizard run rows.
+        "sprk_ipwizardrun",
     ];
 
     private static readonly HashSet<string> LineageAccess = new(StringComparer.Ordinal) { "Read", "Write", "Append", "AppendTo", "Create" };

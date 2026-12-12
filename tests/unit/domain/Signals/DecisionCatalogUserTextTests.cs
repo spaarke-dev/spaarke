@@ -23,7 +23,8 @@ public class DecisionCatalogUserTextTests
     {
         var definitions = DecisionActionCatalog.All
             .Concat(DecisionActionCatalog.BillingActions)
-            .Concat(DecisionActionCatalog.RecordProcedureActions);
+            .Concat(DecisionActionCatalog.RecordProcedureActions)
+            .Concat(DecisionActionCatalog.IpFamilyWizardActions); // ip-module-r1 task 037a: its label names the Decision Record
 
         foreach (var action in definitions)
         {

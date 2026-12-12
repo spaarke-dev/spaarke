@@ -2,12 +2,14 @@ using System.Diagnostics;
 using System.Globalization;
 using System.Text.RegularExpressions;
 using Microsoft.Xrm.Sdk;
+using Microsoft.Xrm.Sdk.Query;
 using Spaarke.Dataverse;
 using Spaarke.Dataverse.Ip;
 using Sprk.Bff.Api.Api.Ip;
 using Sprk.Bff.Api.Infrastructure.Dataverse;
 using Sprk.Bff.Api.Services.Dataverse.FieldMapping;
 using Sprk.Bff.Api.Services.RecordCreation;
+using Sprk.Bff.Api.Services.Rules.Evaluation;
 
 namespace Sprk.Bff.Api.Services.Ip;
 
@@ -26,8 +28,10 @@ namespace Sprk.Bff.Api.Services.Ip;
 /// <para><b>As the caller (ADR-008; uac-r2 conditions §1, §3c).</b> Every record is read through the caller's own client, so Dataverse
 /// applies their row access: a right, link, inventor link or ownership row the caller cannot read is not in any answer, is not
 /// counted, and nothing names it (a carried priority claim to a right they cannot read is left out). The route's filter has already
-/// confirmed the caller can read the basis right's family. The one app-only read is the mapping profile (configuration, the same read
-/// the create pipeline makes, so the preview lists what the commit copies).</para>
+/// confirmed the caller can read the basis right's family. The app-only reads are configuration and reference data: the mapping profile
+/// (the same read the create pipeline makes, so the preview lists what the commit copies), and the filing types and offices (task 037b,
+/// uac-r2 b2a review K7): they decide each member's filing type and member key, which the run's inputs hash holds, so every caller's
+/// hash of the same request is the same whatever reference-table Read their role grants.</para>
 /// <para><b>Fail closed.</b> A read that fails keeps the caller's status or is 503; a list longer than one page, or a reference row the
 /// rules cannot parse, is 500 <see cref="IpErrorCodes.CheckFailed"/>, never a shorter preview presented as complete. The engine's tasks
 /// and the copied fields are advisory: when they cannot be read the preview says so in <see cref="IpFamilyWizardPreview.Warnings"/>.</para>
@@ -49,10 +53,6 @@ internal sealed class IpFamilyWizardService
     private const string RightTable = "sprk_ipright";
     private const string RightEntitySet = "sprk_iprights";
     private const string RightIdColumn = "sprk_iprightid";
-    private const string FilingTypeEntitySet = "sprk_ipfilingtype_refs";
-    private const string FilingTypeIdColumn = "sprk_ipfilingtype_refid";
-    private const string OfficeEntitySet = "sprk_countryregion_refs";
-    private const string OfficeIdColumn = "sprk_countryregion_refid";
     private const string LinkEntitySet = "sprk_iprightlinks";
     private const string LinkIdColumn = "sprk_iprightlinkid";
     private const string LinkTypeEntitySet = "sprk_iplinktype_refs";
@@ -75,16 +75,28 @@ internal sealed class IpFamilyWizardService
     private static readonly Regex OfficeCode = new("^[A-Za-z0-9]{1,10}$", RegexOptions.Compiled | RegexOptions.CultureInvariant);
 
     private readonly IDataverseUserClient _user;
+    private readonly IGenericEntityService _app;
     private readonly IFieldMappingDataverseService _mappings;
     private readonly IIpEngineTasksPreview _engine;
+    private readonly IpWizardRunTokenProtector _runTokens;
+    private readonly IpWizardRunBinding _binding;
+    private readonly IpWizardRunWriter _runs;
+    private readonly IpWizardMemberWriter _members;
     private readonly ILogger<IpFamilyWizardService> _logger;
 
     public IpFamilyWizardService(
-        IDataverseUserClient user, IFieldMappingDataverseService mappings, IIpEngineTasksPreview engine, ILogger<IpFamilyWizardService> logger)
+        IDataverseUserClient user, IGenericEntityService app, IFieldMappingDataverseService mappings, IIpEngineTasksPreview engine,
+        IpWizardRunTokenProtector runTokens, IpWizardRunBinding binding, IpWizardRunWriter runs, IpWizardMemberWriter members,
+        ILogger<IpFamilyWizardService> logger)
     {
         _user = user;
+        _app = app;
         _mappings = mappings;
         _engine = engine;
+        _runTokens = runTokens;
+        _binding = binding;
+        _runs = runs;
+        _members = members;
         _logger = logger;
     }
 
@@ -94,12 +106,15 @@ internal sealed class IpFamilyWizardService
 
     /// <summary>
     /// Why <paramref name="request"/> is malformed, or <c>null</c>: a basis right, a known action, 1 to <see cref="MaxMembers"/> members
-    /// each naming an office code, known fact names, at most one approver per member, and a run id that is a GUID when given.
+    /// each naming an office code, known fact names, at most one approver per member, and a run id that is a GUID when given (the run id
+    /// itself is no longer read, task 037b b2a; its shape is kept so an older body still gets the same 400).
     /// </summary>
     internal static string? ShapeProblem(IpFamilyWizardRequest? request)
     {
         if (request is null)
             return "A request body is required.";
+        if (request.IsEnginePath)
+            return EngineShapeProblem(request);
         if (request.BasisRightId is not { } basis || basis == Guid.Empty)
             return "basisRightId is required: the id of the right the members are created from.";
         if (!IpWizardActionMap.TryGet(request.Action, out _))
@@ -133,6 +148,51 @@ internal sealed class IpFamilyWizardService
         return null;
     }
 
+    /// <summary>The longest member key an engine-path approval may name (a key is parent | purpose | office [| ordinal]).</summary>
+    internal const int MaxMemberKeyLength = 200;
+
+    /// <summary>
+    /// Task 037b (engine path; uac-r2 2026-12-11, stricter form item 3): the engine path's shape. The body is runId (the engine run), familyId
+    /// and intentId, plus optional approvals; anything the server composes itself (members, basis right, action), a run token or a matter is
+    /// a 400 here, before the family check and the gate, and the 400 says nothing about the run, the family or the intent.
+    /// </summary>
+    private static string? EngineShapeProblem(IpFamilyWizardRequest request)
+    {
+        if (request.Members is not null)
+            return "members are not accepted on the engine path: the server composes them from the engine's proposal.";
+        if (request.BasisRightId is not null || request.Action is not null || request.RunToken is not null || request.MatterId is not null)
+            return "The engine path takes only runId, familyId, intentId and approvals.";
+        if (request.RunId is not { } runText || !Guid.TryParse(runText, out var run) || run == Guid.Empty)
+            return "runId is required on the engine path: the rules-engine run (a GUID).";
+        if (request.FamilyId is not { } family || family == Guid.Empty)
+            return "familyId is required on the engine path.";
+        if (request.IntentId is not { } intent || intent == Guid.Empty)
+            return "intentId is required on the engine path.";
+        if (request.Approvals is not { } approvals)
+            return null;
+        if (approvals.Count > MaxMembers)
+            return $"A run takes at most {MaxMembers} approvals.";
+        var keys = new HashSet<string>(StringComparer.Ordinal);
+        for (var i = 0; i < approvals.Count; i++)
+        {
+            var approval = approvals[i];
+            if (approval is null || string.IsNullOrWhiteSpace(approval.MemberKey) || approval.MemberKey.Length > MaxMemberKeyLength)
+                return $"approvals[{i}].memberKey is required: the proposed member's key.";
+            if (approval.ApprovedByUserId is not { } user || user == Guid.Empty)
+                return $"approvals[{i}].approvedByUserId is required.";
+            if (!keys.Add(approval.MemberKey))
+                return $"approvals[{i}] names a member twice.";
+        }
+
+        return null;
+    }
+
+    /// <summary>The preview's shape: <see cref="ShapeProblem"/>, and the engine path is never previewed (it commits the engine's proposal).</summary>
+    internal static string? PreviewShapeProblem(IpFamilyWizardRequest? request) =>
+        request is { IsEnginePath: true }
+            ? "The preview takes a basis right and members; an engine run's proposal is committed directly."
+            : ShapeProblem(request);
+
     // =====================================================================================
     // The preview
     // =====================================================================================
@@ -144,100 +204,30 @@ internal sealed class IpFamilyWizardService
     internal async Task<IResult> PreviewAsync(IpFamilyWizardRequest request, string traceId, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(request);
-        if (ShapeProblem(request) is { } problem)
+        if (PreviewShapeProblem(request) is { } problem)
             return IpLookupEndpoints.Problem(StatusCodes.Status400BadRequest, IpErrorCodes.WizardRequestInvalid, problem, traceId);
 
         var clock = Stopwatch.StartNew();
-        IpWizardActionMap.TryGet(request.Action, out var action);
-        var runId = request.RunId is { } given ? Guid.Parse(given).ToString("D") : Guid.NewGuid().ToString("D");
-        var basisId = request.BasisRightId!.Value;
+        var composition = await ReadAndComposeAsync(request, traceId, ct).ConfigureAwait(false);
+        if (composition.Failure is not null)
+            return composition.Failure;
+        var (action, basisId, familyId, inputs, members, inputsHash) =
+            (composition.Action!, composition.Basis!.Id, composition.Basis.FamilyId, composition.Inputs!, composition.Members!, composition.Canonical!.Hash);
+        var fresh = Guid.Parse(inputs.RunId);
 
-        // ── The basis right, as the caller ───────────────────────────────────────────────────────────────────────────────
-        string[] basisColumns = [Lookup(IpFamilyInvariant.FamilyColumn), Lookup(IpIdentity.FilingTypeColumn), Lookup(IpIdentity.OfficeColumn),
-            IpIdentity.IpTypeColumn];
-        var basisRead = await IpLookupEndpoints.ReadAsync(_user,
-            $"{RightEntitySet}?$select={RightIdColumn},{string.Join(",", basisColumns)}&$filter={RightIdColumn} eq {basisId:D}",
-            RightEntitySet, RightTable, RightIdColumn, basisColumns, traceId, ct).ConfigureAwait(false);
-        if (basisRead.Failure is not null)
-            return basisRead.Failure;
-        if (basisRead.Rows!.Count != 1)
-            return IpKeyFieldChange.NotFound(traceId);
-        var basisRow = basisRead.Rows[0];
-        var familyId = IpFilingTypeReader.LookupOf(basisRow, IpFamilyInvariant.FamilyColumn);
-        var basisFilingTypeId = IpFilingTypeReader.LookupOf(basisRow, IpIdentity.FilingTypeColumn);
-        var basisIpType = IpFilingTypeReader.NumberOf(basisRow, IpIdentity.IpTypeColumn);
-        if (familyId is null || basisFilingTypeId is null || basisIpType is null)
-        {
-            return IpLookupEndpoints.Problem(StatusCodes.Status400BadRequest, IpErrorCodes.WizardRequestInvalid,
-                "The basis right has no family, filing type or IP type, so no member can be derived from it.", traceId);
-        }
-
-        // ── Everything else the preview needs, read together (NFR-02) ─────────────────────────────────────────────────────
-        var filingTypesTask = ReadFilingTypesAsync(basisIpType.Value, traceId, ct);
-        var officesTask = ReadOfficesAsync(traceId, ct);
-        var familyRightsTask = ReadFamilyRightsAsync(familyId.Value, traceId, ct);
-        var basisLinksTask = action!.PriorityToBasis
-            ? Task.FromResult(new Read<IReadOnlyList<BasisLink>>([], null))
-            : ReadBasisLinksAsync(basisId, traceId, ct);
-        var linkTypesTask = ReadLinkTypesAsync(traceId, ct);
-        var inventorsTask = ReadFamilyRowsAsync(InventorLinkEntitySet, IpPartyRules.InventorLinkTable, InventorLinkIdColumn,
-            [Lookup(IpPartyRules.InventorColumn), IpPartyRules.OrderColumn, IpPartyRules.ShareColumn], familyId.Value, traceId, ct);
-        var ownersTask = ReadFamilyRowsAsync(OwnershipEntitySet, IpPartyRules.OwnershipTable, OwnershipIdColumn,
-            [Lookup(IpPartyRules.OrganizationColumn), Lookup(IpPartyRules.ContactColumn), OwnershipRoleColumn, IpPartyRules.ShareColumn,
-                IpPartyRules.FromDateColumn, IpPartyRules.ToDateColumn], familyId.Value, traceId, ct);
-        await Task.WhenAll(filingTypesTask, officesTask, familyRightsTask, basisLinksTask, linkTypesTask, inventorsTask, ownersTask)
-            .ConfigureAwait(false);
-
-        foreach (var failure in new[]
-                 {
-                     filingTypesTask.Result.Failure, officesTask.Result.Failure, familyRightsTask.Result.Failure, basisLinksTask.Result.Failure,
-                     linkTypesTask.Result.Failure, inventorsTask.Result.Failure, ownersTask.Result.Failure,
-                 })
-        {
-            if (failure is not null)
-                return failure;
-        }
-
-        var filingTypes = filingTypesTask.Result.Value!;
-        if (filingTypes.FirstOrDefault(f => f.Id == basisFilingTypeId) is not { } basisFilingType)
-        {
-            return IpLookupEndpoints.Unreadable("The basis right's filing type could not be read, so its members could not be decided.", traceId, PreviewFailedTitle);
-        }
-
-        var basis = new WizardBasis(basisId, familyId.Value, basisFilingType, IpFilingTypeReader.LookupOf(basisRow, IpIdentity.OfficeColumn),
-            basisIpType.Value);
-        var linkTypes = linkTypesTask.Result.Value!;
-        if (action.PriorityToBasis && !linkTypes.Any(t => string.Equals(t.Code, PriorityLinkType, StringComparison.OrdinalIgnoreCase)))
-        {
-            return IpLookupEndpoints.Unreadable("The priority link type could not be read, so the members' priority claims could not be decided.", traceId, PreviewFailedTitle);
-        }
-
-        // ── A carried priority claim to a right outside the family is kept only when the caller can read that right ─────────
-        var familyRights = familyRightsTask.Result.Value!;
-        var readable = familyRights.Select(r => r.Id).Append(basisId).ToHashSet();
-        // Only the links a member carries (claimed PRIORITY claims): a link the preview never uses costs no read and cannot fail it.
-        var priorityTypeIds = linkTypes.Where(t => string.Equals(t.Code, PriorityLinkType, StringComparison.OrdinalIgnoreCase))
-            .Select(t => t.Id).ToHashSet();
-        var outsideTargets = basisLinksTask.Result.Value!
-            .Where(l => l is { Claimed: true, LinkTypeId: { } typeId } && priorityTypeIds.Contains(typeId))
-            .Where(l => l.ToRightId is { } to && !readable.Contains(to))
-            .Select(l => l.ToRightId!.Value)
-            .Distinct()
-            .ToList();
-        var targetReads = await Task.WhenAll(outsideTargets.Select(id => CallerCanReadRightAsync(id, traceId, ct))).ConfigureAwait(false);
-        foreach (var target in targetReads)
-        {
-            if (target.Failure is not null)
-                return target.Failure;
-            if (target.Value is { } id)
-                readable.Add(id);
-        }
-
-        var inputs = new WizardInputs(
-            action, basis, runId, request, filingTypes.Where(f => f.IsActive && !f.IsHidden).ToList(), officesTask.Result.Value!, familyRights,
-            basisLinksTask.Result.Value!.Where(l => l.ToRightId is null || readable.Contains(l.ToRightId.Value)).ToList(), linkTypes,
-            inventorsTask.Result.Value!.Select(ToInventor).ToList(), ownersTask.Result.Value!.Select(ToOwner).ToList());
-        var members = Compose(inputs);
+        // ── The run id (task 037b b2a, uac-r2 run token): minted by the server, or kept from the request's valid run token for this same
+        // family, basis right, action AND inputs hash (a later preview of the unchanged run; uac-r2 b2a review F1). A run id the client
+        // names is never read. The hash does not depend on the run id (the filing type and member key do not; the run key is not in
+        // it), so it is taken from a composition under a fresh id first, and the run is re-composed under the kept id only on a match. ──
+        var earlier = _runTokens.TryRead(request.RunToken);
+        var runGuid = earlier is not null && earlier.FamilyId == familyId && earlier.BasisRightId == basisId
+                      && string.Equals(earlier.Action, action.Code, StringComparison.Ordinal)
+                      && string.Equals(earlier.InputsHash, inputsHash.Value, StringComparison.Ordinal)
+            ? earlier.RunId
+            : fresh;
+        var runId = runGuid.ToString("D");
+        if (runGuid != fresh)
+            members = Compose(inputs with { RunId = runId });
 
         // ── The copied fields per purpose, and the engine's tasks (both advisory) ────────────────────────────────────────────
         var warnings = new List<IpWizardNotice>();
@@ -273,16 +263,625 @@ internal sealed class IpFamilyWizardService
                 : [],
         }).ToList();
 
+        // The run token: issued only here, after the route's read check on the family and the basis read as the caller succeeded. Its
+        // inputs hash is THE one the commit re-derives (IpWizardRunInputs): request-derived values the server re-composed, nothing the
+        // caller's view decides (uac-r2 b1 review K2).
+        var (runToken, runTokenExpiresOn) = _runTokens.Issue(new IpWizardRunTokenPayload(IpWizardRunTokenProtector.PayloadVersion, runGuid,
+            familyId, basisId, action.Code, inputsHash.Value));
+
         _logger.LogInformation(
-            "[IP-WIZARD] preview run {RunId} basis {BasisRightId} action {Action}: {Members} members ({Ready} ready, {Confirm} to confirm, " +
+            "[IP-WIZARD] preview run {RunRef} basis {BasisRightId} action {Action}: {Members} members ({Ready} ready, {Confirm} to confirm, " +
             "{Planned} cannot evaluate yet, {Refused} cannot create, {Created} already created) in {ElapsedMs} ms (traceId={TraceId})",
-            runId, basisId, action.Code, finished.Count, Count(IpWizardMemberStatus.Ready), Count(IpWizardMemberStatus.NeedsConfirmation),
+            IpWizardRunTokenProtector.RunReference(runGuid), basisId, action.Code, finished.Count, Count(IpWizardMemberStatus.Ready), Count(IpWizardMemberStatus.NeedsConfirmation),
             Count(IpWizardMemberStatus.CannotEvaluateYet), Count(IpWizardMemberStatus.CannotCreate), Count(IpWizardMemberStatus.AlreadyCreated),
             clock.ElapsedMilliseconds, traceId);
 
-        return Results.Ok(new IpFamilyWizardPreview(runId, basisId, familyId.Value, action.Code, request.MatterId, finished, warnings));
+        return Results.Ok(new IpFamilyWizardPreview(runId, basisId, familyId, action.Code, request.MatterId, finished, warnings, runToken, runTokenExpiresOn));
 
         int Count(string status) => finished.Count(m => m.Status == status);
+    }
+
+    /// <summary>
+    /// What <see cref="ReadAndComposeAsync"/> answers: the failure, or the basis, the inputs (under a fresh run id), the members composed under it
+    /// and the inputs hash (which does not depend on the run id).
+    /// </summary>
+    private sealed record Composition(
+        IResult? Failure, IpWizardActionMap.WizardAction? Action = null, WizardBasis? Basis = null, WizardInputs? Inputs = null,
+        IReadOnlyList<IpFamilyWizardMemberPreview>? Members = null, IpWizardRunInputs.InputsHash.Canonical? Canonical = null);
+
+    /// <summary>
+    /// THE server-side composition of a request, shared by the preview and the commit (task 037b b2b: the commit re-composes, never trusting
+    /// preview output): every read (as the caller, reference data as the application), then <see cref="Compose"/> under a fresh run id, and the
+    /// inputs hash of that one composition.
+    /// </summary>
+    private async Task<Composition> ReadAndComposeAsync(IpFamilyWizardRequest request, string traceId, CancellationToken ct)
+    {
+        IpWizardActionMap.TryGet(request.Action, out var action);
+        var basisId = request.BasisRightId!.Value;
+
+        // ── The basis right, as the caller ───────────────────────────────────────────────────────────────────────────────
+        string[] basisColumns = [Lookup(IpFamilyInvariant.FamilyColumn), Lookup(IpIdentity.FilingTypeColumn), Lookup(IpIdentity.OfficeColumn),
+            IpIdentity.IpTypeColumn];
+        var basisRead = await IpLookupEndpoints.ReadAsync(_user,
+            $"{RightEntitySet}?$select={RightIdColumn},{string.Join(",", basisColumns)}&$filter={RightIdColumn} eq {basisId:D}",
+            RightEntitySet, RightTable, RightIdColumn, basisColumns, traceId, ct).ConfigureAwait(false);
+        if (basisRead.Failure is not null)
+            return new(basisRead.Failure);
+        if (basisRead.Rows!.Count != 1)
+            return new(IpKeyFieldChange.NotFound(traceId));
+        var basisRow = basisRead.Rows[0];
+        var familyId = IpFilingTypeReader.LookupOf(basisRow, IpFamilyInvariant.FamilyColumn);
+        var basisFilingTypeId = IpFilingTypeReader.LookupOf(basisRow, IpIdentity.FilingTypeColumn);
+        var basisIpType = IpFilingTypeReader.NumberOf(basisRow, IpIdentity.IpTypeColumn);
+        if (familyId is null || basisFilingTypeId is null || basisIpType is null)
+        {
+            return new(IpLookupEndpoints.Problem(StatusCodes.Status400BadRequest, IpErrorCodes.WizardRequestInvalid,
+                "The basis right has no family, filing type or IP type, so no member can be derived from it.", traceId));
+        }
+
+        // ── Everything else the preview needs, read together (NFR-02) ─────────────────────────────────────────────────────
+        var filingTypesTask = ReadFilingTypesAsync(basisIpType.Value, traceId, ct);
+        var officesTask = ReadOfficesAsync(traceId, ct);
+        var familyRightsTask = ReadFamilyRightsAsync(familyId.Value, traceId, ct);
+        var basisLinksTask = action!.PriorityToBasis
+            ? Task.FromResult(new Read<IReadOnlyList<BasisLink>>([], null))
+            : ReadBasisLinksAsync(basisId, traceId, ct);
+        var linkTypesTask = ReadLinkTypesAsync(traceId, ct);
+        var inventorsTask = ReadFamilyRowsAsync(InventorLinkEntitySet, IpPartyRules.InventorLinkTable, InventorLinkIdColumn,
+            [Lookup(IpPartyRules.InventorColumn), IpPartyRules.OrderColumn, IpPartyRules.ShareColumn], familyId.Value, traceId, ct);
+        var ownersTask = ReadFamilyRowsAsync(OwnershipEntitySet, IpPartyRules.OwnershipTable, OwnershipIdColumn,
+            [Lookup(IpPartyRules.OrganizationColumn), Lookup(IpPartyRules.ContactColumn), OwnershipRoleColumn, IpPartyRules.ShareColumn,
+                IpPartyRules.FromDateColumn, IpPartyRules.ToDateColumn], familyId.Value, traceId, ct);
+        await Task.WhenAll(filingTypesTask, officesTask, familyRightsTask, basisLinksTask, linkTypesTask, inventorsTask, ownersTask)
+            .ConfigureAwait(false);
+
+        foreach (var failure in new[]
+                 {
+                     filingTypesTask.Result.Failure, officesTask.Result.Failure, familyRightsTask.Result.Failure, basisLinksTask.Result.Failure,
+                     linkTypesTask.Result.Failure, inventorsTask.Result.Failure, ownersTask.Result.Failure,
+                 })
+        {
+            if (failure is not null)
+                return new(failure);
+        }
+
+        var filingTypes = filingTypesTask.Result.Value!;
+        if (filingTypes.FirstOrDefault(f => f.Id == basisFilingTypeId) is not { } basisFilingType)
+        {
+            return new(IpLookupEndpoints.Unreadable("The basis right's filing type could not be read, so its members could not be decided.", traceId, PreviewFailedTitle));
+        }
+
+        var basis = new WizardBasis(basisId, familyId.Value, basisFilingType, IpFilingTypeReader.LookupOf(basisRow, IpIdentity.OfficeColumn),
+            basisIpType.Value);
+        var linkTypes = linkTypesTask.Result.Value!;
+        if (action.PriorityToBasis && !linkTypes.Any(t => string.Equals(t.Code, PriorityLinkType, StringComparison.OrdinalIgnoreCase)))
+        {
+            return new(IpLookupEndpoints.Unreadable("The priority link type could not be read, so the members' priority claims could not be decided.", traceId, PreviewFailedTitle));
+        }
+
+        // ── A carried priority claim to a right outside the family is kept only when the caller can read that right ─────────
+        var familyRights = familyRightsTask.Result.Value!;
+        var readable = familyRights.Select(r => r.Id).Append(basisId).ToHashSet();
+        // Only the links a member carries (claimed PRIORITY claims): a link the preview never uses costs no read and cannot fail it.
+        var priorityTypeIds = linkTypes.Where(t => string.Equals(t.Code, PriorityLinkType, StringComparison.OrdinalIgnoreCase))
+            .Select(t => t.Id).ToHashSet();
+        var outsideTargets = basisLinksTask.Result.Value!
+            .Where(l => l is { Claimed: true, LinkTypeId: { } typeId } && priorityTypeIds.Contains(typeId))
+            .Where(l => l.ToRightId is { } to && !readable.Contains(to))
+            .Select(l => l.ToRightId!.Value)
+            .Distinct()
+            .ToList();
+        var targetReads = await Task.WhenAll(outsideTargets.Select(id => CallerCanReadRightAsync(id, traceId, ct))).ConfigureAwait(false);
+        foreach (var target in targetReads)
+        {
+            if (target.Failure is not null)
+                return new(target.Failure);
+            if (target.Value is { } id)
+                readable.Add(id);
+        }
+
+        var fresh = Guid.NewGuid();
+        var inputs = new WizardInputs(
+            action, basis, fresh.ToString("D"), request, filingTypes.Where(f => f.IsActive && !f.IsHidden).ToList(), officesTask.Result.Value!,
+            familyRights, basisLinksTask.Result.Value!.Where(l => l.ToRightId is null || readable.Contains(l.ToRightId.Value)).ToList(), linkTypes,
+            inventorsTask.Result.Value!.Select(ToInventor).ToList(), ownersTask.Result.Value!.Select(ToOwner).ToList());
+        var members = Compose(inputs);
+        return new(null, action, basis, inputs, members, IpWizardRunInputs.InputsHash.Canonical.Of(familyId.Value, basisId, action.Code, request, members));
+    }
+
+    // =====================================================================================
+    // The commit, synchronous part (task 037b slice b2b)
+    // =====================================================================================
+
+    /// <summary>How many member creates run at once (owner 2026-12-11, decision 3: bounded parallel creates through RecordCreationService).</summary>
+    internal const int MaxParallelCreates = 4;
+
+    /// <summary>The run's status reason when a member create faulted: the run is Failed and a retry of the same commit re-drives it.</summary>
+    internal const string MemberCreateFailedReason = "member_create_failed";
+
+    /// <summary>
+    /// The family wizard's commit, synchronous part (task 037b b2b): creates the run's member rights and records them on the run row. The links,
+    /// the Decision Record, the creating Actions and the rules trigger are the run's background job (b3/b4), which picks the run up from its row.
+    /// </summary>
+    /// <remarks>
+    /// <para><b>Order (task 037 constraints).</b> (1) The family from the server's read of the basis right, as the caller. (2) The ONE server-side
+    /// re-composition (<see cref="ReadAndComposeAsync"/>): the client's preview is never trusted. (3)-(4) <see cref="IpWizardRunBinding.BindAsync"/>:
+    /// the caller gate, fresh, then the run token or the engine intent, over that composition's family, approvers and sealed inputs hash.
+    /// (5) All or nothing before any write: an unknown office and an open duplicate the caller cannot read (walled) are one refusal, with the
+    /// reason in the server log only. (6) The run row through <see cref="IpWizardRunWriter.StartAsync"/> (the run taken only from the writer's own
+    /// read; K3); an existing run started by another person is refused generically (completing it is b2c). (7) The member rights through
+    /// <see cref="IpWizardMemberWriter"/>, bounded parallel, idempotent per run key, created Planned, no party copies. (8) Each member's progress on
+    /// the run row; the server sets the status.</para>
+    /// <para><b>Answers.</b> A whole-request refusal is <see cref="IpFamilyWizardCommitResult.Failure"/>: the gate's one 403 for the gate, an
+    /// unknown or not-bindable run, an owner refusal or another starter; the shape's 400; a read's own failure. Per member, codes only from the
+    /// stable list (<see cref="MemberErrorCodeOf"/>). Rights are reported only from rows read as the caller (K2).</para>
+    /// </remarks>
+    internal async Task<IpFamilyWizardCommitResult> CommitAsync(
+        IpFamilyWizardRequest request, IpWizardCommitCaller caller, string traceId, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        ArgumentNullException.ThrowIfNull(caller);
+        if (ShapeProblem(request) is { } shape)
+        {
+            return IpFamilyWizardCommitResult.RefusedWith(
+                IpLookupEndpoints.Problem(StatusCodes.Status400BadRequest, IpErrorCodes.WizardRequestInvalid, shape, traceId));
+        }
+
+        var clock = Stopwatch.StartNew();
+        var enginePath = request.IsEnginePath;
+        Composition composition;
+        IpWizardBindResult bind;
+        if (enginePath)
+        {
+            // Task 037b engine path ("stricter form", uac-r2 2026-12-11): the binding runs the family-scope gate, asks the engine, and only then
+            // calls back for the members composed from the engine's stored proposal (ComposeEngineProposalAsync), runs the full gate fresh on
+            // that composition's subject and binds under the engine's derived wizard run id. Every refusal is the one generic refusal.
+            Composition? engineComposition = null;
+            bind = await _binding.BindAsync(
+                new IpWizardBindRequest(caller.BearerToken, new IpWizardGateSubject(request.FamilyId!.Value, Guid.Empty, null, [], []), string.Empty,
+                    null, null, Guid.Parse(request.RunId!), request.IntentId)
+                {
+                    EngineCompose = async (known, token) =>
+                    {
+                        engineComposition = await ComposeEngineProposalAsync(request, known, traceId, token).ConfigureAwait(false);
+                        return engineComposition is { Failure: null, Basis: { } b, Action: { } a, Canonical: { } c, Members: { } m }
+                            ? new IpWizardEngineComposed(SubjectOf(b, null, m), a.Code, c.Hash)
+                            : null;
+                    },
+                }, ct).ConfigureAwait(false);
+            if (engineComposition is not { Failure: null } composedFromProposal || !bind.Bindable || bind.Run is null
+                || !ReferenceEquals(bind.Run.InputsHash, composedFromProposal.Canonical!.Hash))
+            {
+                _logger.LogWarning("[IP-WIZARD] commit refused (engine path) | FamilyId: {FamilyId} | Reason: {Reason} | traceId: {TraceId}",
+                    request.FamilyId, bind.Bindable ? "composition_not_bound" : bind.ReasonCode, traceId);
+                return IpFamilyWizardCommitResult.RefusedWith(IpWizardCallerGate.Refusal(traceId));
+            }
+
+            composition = composedFromProposal;
+        }
+        else
+        {
+            // (1)-(2) The family and the one re-composition, under a fresh id (the inputs hash does not depend on the run id).
+            composition = await ReadAndComposeAsync(request, traceId, ct).ConfigureAwait(false);
+            if (composition.Failure is not null)
+                return IpFamilyWizardCommitResult.RefusedWith(composition.Failure);
+
+            // (3)-(4) The caller gate, fresh, then the run-id rule; approvers from the re-composition (b2a review K2), never a run row.
+            bind = await _binding.BindAsync(new IpWizardBindRequest(caller.BearerToken,
+                SubjectOf(composition.Basis!, request.MatterId, composition.Members!), composition.Action!.Code, composition.Canonical!.Hash,
+                request.RunToken, null, null), ct).ConfigureAwait(false);
+        }
+
+        var action = composition.Action!;
+        var basis = composition.Basis!;
+        var inputs = composition.Inputs!;
+        var canonical = composition.Canonical!;
+        if (!bind.Bindable || bind.Run is not { } bound)
+            return Refuse(basis, "not_bindable");
+        var callerId = bound.CallerId;
+
+        var runId = bound.RunId.ToString("D");
+        var members = Compose(inputs with { RunId = runId });
+
+        // (5) All or nothing, before any write. On the engine path an invalid office and a walled duplicate are the one generic refusal.
+        if (members.FirstOrDefault(m => m.OfficeId is null) is { } unknown)
+            return enginePath ? Refuse(basis, "office_unknown") : InvalidOffice(basis, unknown.Index, "office_unknown");
+        var walled = await WalledDuplicateAsync(basis.FamilyId, bound.RunId, inputs, members, traceId, ct).ConfigureAwait(false);
+        if (walled.Failure is not null)
+            return enginePath ? Refuse(basis, "walled_check_failed") : IpFamilyWizardCommitResult.RefusedWith(walled.Failure);
+        if (walled.Value is { } walledIndex)
+            return enginePath ? Refuse(basis, "walled_duplicate") : InvalidOffice(basis, walledIndex, "walled_duplicate");
+        var stage = await ReadPlannedStageAsync(basis.IpType, traceId, ct).ConfigureAwait(false);
+        if (stage.Failure is not null)
+            return IpFamilyWizardCommitResult.RefusedWith(stage.Failure);
+        var serverNames = await ServerNamedPurposesAsync(members, ct).ConfigureAwait(false);
+
+        // (6) The run row: the audit anchor, written before any member right (uac-r2 037b condition 1).
+        IpWizardRunStartResult start;
+        try
+        {
+            // K4: the bound run and the ONE factory's canonical inputs (the row's hash is the bind's); no raw id, action or JSON.
+            start = await _runs.StartAsync(bound, canonical, members.Count, ct).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+        {
+            _logger.LogWarning(ex, "[IP-WIZARD] commit: the run row could not be started | Run: {RunRef} | traceId: {TraceId}",
+                IpWizardRunTokenProtector.RunReference(bound.RunId), traceId);
+            return IpFamilyWizardCommitResult.RefusedWith(IpLookupEndpoints.Problem(StatusCodes.Status503ServiceUnavailable, IpErrorCodes.CheckFailed,
+                "The run could not be started. Nothing was written; try again in a few minutes.", traceId));
+        }
+
+        if (start.Run is not { } run || start.Outcome is not (IpWizardRunStartOutcome.Created or IpWizardRunStartOutcome.Existing))
+            return Refuse(basis, "run_" + start.Outcome.ToString().ToLowerInvariant());
+
+        // Completion by someone other than the starter is task 037b b2c; until then it is the one generic refusal, nothing written.
+        if (start.Outcome == IpWizardRunStartOutcome.Existing && run.RequestedBy != callerId)
+            return Refuse(basis, "not_the_starter");
+
+        // A completed run is final: write nothing; report only what the caller reads (the re-composition, read as the caller), never the row.
+        if (run.Status == IpWizardRunStatus.Completed)
+        {
+            _logger.LogInformation("[IP-WIZARD] commit of a completed run: nothing written | Run: {RunRef} | traceId: {TraceId}",
+                IpWizardRunTokenProtector.RunReference(bound.RunId), traceId);
+            return new IpFamilyWizardCommitResult(runId, basis.FamilyId, IpWizardJobState.Completed, members.Select(m => Report(m, null, null)).ToList());
+        }
+
+        // (7) The member rights, bounded parallel; members this run already created are not touched.
+        var creates = new IpWizardMemberCreateResult?[members.Count];
+        var toCreate = members.Where(m => m.Status is IpWizardMemberStatus.Ready or IpWizardMemberStatus.CannotEvaluateYet).ToList();
+        await Parallel.ForEachAsync(toCreate, new ParallelOptions { MaxDegreeOfParallelism = MaxParallelCreates, CancellationToken = ct },
+            async (member, token) => creates[member.Index] = await _members.CreateAsync(bound, SpecOf(member), caller, traceId, token).ConfigureAwait(false))
+            .ConfigureAwait(false);
+
+        // A member another request created first (the run key's alternate key refuses the second) is this run's: re-read as the caller.
+        // uac-r2 b2b pass 1 (F4, F2): run-key matching hardened. A right is this member's only when it is of this family (the read's filter)
+        // AND has the member's parent, office and filing type; any other right under the key refuses the member (check failed) and leaves
+        // the run Failed. A failed re-read is logged, and a member the run key refused with no matching right settled is a fault.
+        var settled = new Dictionary<string, Guid>(StringComparer.Ordinal);
+        var mismatched = members.Where(m => m.Status == IpWizardMemberStatus.CannotCreate && m.Detail == RunKeyMismatchDetail).Select(m => m.Index).ToHashSet();
+        if (creates.Any(c => c is { Outcome: not IpWizardMemberCreateOutcome.Created }))
+        {
+            var reread = await RunRightsAsCallerAsync(runId, basis.FamilyId, traceId, ct).ConfigureAwait(false);
+            foreach (var m in members.Where(m => m.MemberKey is not null && creates[m.Index] is { Outcome: not IpWizardMemberCreateOutcome.Created }))
+            {
+                if (reread?.TryGetValue(m.MemberKey!, out var right) != true)
+                    continue;
+                if (right!.ParentId == m.ParentRightId && right.OfficeId == m.OfficeId && right.FilingTypeId == m.FilingTypeId)
+                    settled[m.MemberKey!] = right.Id;
+                else
+                    mismatched.Add(m.Index);
+            }
+        }
+
+        foreach (var index in mismatched)
+        {
+            _logger.LogWarning("[IP-WIZARD] commit: a member's run key is held by a right that is not the member | Run: {RunRef} | Member: {Index} | Code: {Code} | traceId: {TraceId}",
+                IpWizardRunTokenProtector.RunReference(bound.RunId), index, IpErrorCodes.CheckFailed, traceId);
+        }
+
+        var report = members.Select(m => mismatched.Contains(m.Index)
+            ? new IpFamilyWizardCommitMember(m.Index, m.RunKey, IpWizardCommitMemberStatus.Refused, null, IpErrorCodes.CheckFailed)
+            : Report(m, creates[m.Index], settled)).ToList();
+        var faulted = mismatched.Count > 0 || members.Any(m =>
+            creates[m.Index] is { Outcome: IpWizardMemberCreateOutcome.Faulted or IpWizardMemberCreateOutcome.AlreadyExists } && !settled.ContainsKey(m.MemberKey!));
+
+        // (8) The progress, set by the server (K3).
+        var status = faulted ? IpWizardRunStatus.Failed : IpWizardRunStatus.Completing;
+        var jobState = faulted ? IpWizardJobState.Failed : IpWizardJobState.LinksPending;
+        var membersJson = MembersJsonOf(members, report);
+        // F2: progress is written whenever it differs from the row, the member list included, even when nothing was created this time.
+        if (toCreate.Count > 0 || run.Status != status || !string.Equals(run.MembersJson, membersJson, StringComparison.Ordinal))
+        {
+            var progress = new IpWizardRunProgress(
+                status, report.Count(r => r.RightId is not null), membersJson, LinksPending: true, run.Attempts + 1,
+                faulted ? MemberCreateFailedReason : null);
+            try
+            {
+                await _runs.UpdateProgressAsync(run, progress, ct).ConfigureAwait(false);
+            }
+            catch (System.Data.DBConcurrencyException)
+            {
+                // K-b2b-1: another submit of this run recorded its progress first (the row version moved). The members stand (each exactly
+                // once, per run key); the writer re-reads the run, moves a Failed or Started run to Completing when THIS call settled every
+                // member (K2: a faulted submit that won the race never leaves the run Failed while every member exists), and the answer is
+                // the run's real state, not this call's lost write.
+                try
+                {
+                    jobState = JobStateOf(await _runs.SettleAfterConflictAsync(bound.RunId, progress, ct).ConfigureAwait(false));
+                }
+                catch (Exception reread) when (reread is not OperationCanceledException || !ct.IsCancellationRequested)
+                {
+                    _logger.LogWarning(reread, "[IP-WIZARD] commit: the run's state could not be re-read | Run: {RunRef} | traceId: {TraceId}",
+                        IpWizardRunTokenProtector.RunReference(bound.RunId), traceId);
+                    jobState = IpWizardJobState.Failed;
+                }
+
+                _logger.LogInformation("[IP-WIZARD] commit: another submit recorded the run's progress first | Run: {RunRef} | JobState: {JobState} | traceId: {TraceId}",
+                    IpWizardRunTokenProtector.RunReference(bound.RunId), jobState, traceId);
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+            {
+                // The members stand (each idempotent per run key); the row keeps its earlier status, and a retry re-drives the run.
+                _logger.LogWarning(ex, "[IP-WIZARD] commit: the run's progress could not be recorded | Run: {RunRef} | traceId: {TraceId}",
+                    IpWizardRunTokenProtector.RunReference(bound.RunId), traceId);
+                jobState = IpWizardJobState.Failed;
+            }
+        }
+
+        if (jobState == IpWizardJobState.LinksPending)
+            RunCompletionJobSeam(bound.RunId);
+
+        _logger.LogInformation(
+            "[IP-WIZARD] commit run {RunRef} family {FamilyId}: {Members} members ({Created} created, {Planned} planned, {Already} already created, " +
+            "{Refused} refused), job {JobState}, in {ElapsedMs} ms (traceId={TraceId})",
+            IpWizardRunTokenProtector.RunReference(bound.RunId), basis.FamilyId, report.Count, Count(IpWizardCommitMemberStatus.Created),
+            Count(IpWizardCommitMemberStatus.Planned), Count(IpWizardCommitMemberStatus.AlreadyCreated), Count(IpWizardCommitMemberStatus.Refused),
+            jobState, clock.ElapsedMilliseconds, traceId);
+        return new IpFamilyWizardCommitResult(runId, basis.FamilyId, jobState, report);
+
+        int Count(string s) => report.Count(r => r.Status == s);
+
+        IpWizardMemberSpec SpecOf(IpFamilyWizardMemberPreview m) => new(
+            m.MemberKey!, m.OfficeId!.Value, basis.IpType, m.FilingTypeId!.Value, m.ParentRightId,
+            stage.Value, m.Purpose!, request.MatterId, m.ApprovedByUserId, m.ApprovedOn, m.TargetFilingDate, m.Facts,
+            serverNames.Contains(m.Purpose!) ? IpWizardMemberWriter.NameOf(m.FilingTypeCode!, m.Office, m.Ordinal) : null);
+
+        IpFamilyWizardCommitResult Refuse(WizardBasis b, string reason)
+        {
+            _logger.LogWarning("[IP-WIZARD] commit refused | FamilyId: {FamilyId} | BasisRightId: {BasisRightId} | Reason: {Reason} | traceId: {TraceId}",
+                b.FamilyId, b.Id, reason, traceId);
+            return IpFamilyWizardCommitResult.RefusedWith(IpWizardCallerGate.Refusal(traceId));
+        }
+
+        IpFamilyWizardCommitResult InvalidOffice(WizardBasis b, int index, string reason)
+        {
+            _logger.LogWarning("[IP-WIZARD] commit refused before any write | FamilyId: {FamilyId} | Member: {Index} | Reason: {Reason} | traceId: {TraceId}",
+                b.FamilyId, index, reason, traceId);
+            return IpFamilyWizardCommitResult.RefusedWith(InvalidOfficeRefusal(index, traceId));
+        }
+    }
+
+    /// <summary>The caller gate's subject of a composition: its family and basis right, the matter, and the approvers the composition carries
+    /// (b2a review K2: never a run row).</summary>
+    private static IpWizardGateSubject SubjectOf(WizardBasis basis, Guid? matterId, IReadOnlyList<IpFamilyWizardMemberPreview> composed) =>
+        new(basis.FamilyId, basis.Id, matterId,
+            composed.Where(m => m.ApprovedByUserId is not null).Select(m => m.ApprovedByUserId!.Value).Distinct().ToList(),
+            composed.Where(m => m.ApprovedByContactId is not null).Select(m => m.ApprovedByContactId!.Value).Distinct().ToList());
+
+    /// <summary>The refusal codes of a member whose office is not valid for the filing type the server chose (or that no filing type fits).</summary>
+    private static readonly IReadOnlySet<string> OfficeNotValidForFilingType = new HashSet<string>(StringComparer.Ordinal)
+    {
+        IpRefusalCodes.FilingTypeInvalidAtOffice, IpRefusalCodes.FilingTypeGenericShadowed, IpRefusalCodes.IpTypeMismatch,
+        IpRefusalCodes.MemberFilingTypeAmbiguous, IpErrorCodes.RecordNotFound,
+    };
+
+    /// <summary>
+    /// Task 037b engine path ("stricter form", uac-r2 2026-12-11, item 5): the members of an engine intent's proposal, composed EXACTLY as the
+    /// preview composes a request (<see cref="ReadAndComposeAsync"/>: the basis right as the caller, reference data as the application), from a
+    /// request the server builds: the proposal's basis right, the engine's wizard action, the proposal's offices in order, and the client's
+    /// approvals by member key (stricter form item 4). Any failure is a composition with a <see cref="Composition.Failure"/> (the binding then
+    /// refuses): a read, a basis right outside the family, an office not valid for its filing type, a filing type or member key other than the
+    /// proposal's, an approval for a key the proposal does not name. Called only from the binding, after the engine answered Known.
+    /// </summary>
+    private async Task<Composition> ComposeEngineProposalAsync(
+        IpFamilyWizardRequest request, EngineRunConfirmationResult.Known known, string traceId, CancellationToken ct)
+    {
+        var refused = new Composition(IpWizardCallerGate.Refusal(traceId));
+        var proposal = known.Proposal;
+        if (proposal.Members.IsDefaultOrEmpty || proposal.Members.Length > MaxMembers)
+            return Logged(refused, "proposal_size");
+
+        var approvals = (request.Approvals ?? []).ToDictionary(a => a.MemberKey!, StringComparer.Ordinal);
+        var proposedKeys = proposal.Members.Select(m => m.MemberKey).ToHashSet(StringComparer.Ordinal);
+        if (approvals.Keys.Any(k => !proposedKeys.Contains(k)))
+            return Logged(refused, "approval_for_unproposed_member");
+
+        var synthetic = new IpFamilyWizardRequest(proposal.BasisRightId, known.WizardAction, proposal.Members
+            .Select(m => new IpFamilyWizardMemberRequest(m.OfficeCode,
+                ApprovedByUserId: approvals.TryGetValue(m.MemberKey, out var a) ? a.ApprovedByUserId : null,
+                ApprovedOn: approvals.TryGetValue(m.MemberKey, out var on) ? on.ApprovedOn : null))
+            .ToList());
+        if (ShapeProblem(synthetic) is not null)
+            return Logged(refused, "proposal_shape");
+
+        var composition = await ReadAndComposeAsync(synthetic, traceId, ct).ConfigureAwait(false);
+        if (composition.Failure is not null)
+            return Logged(refused, "proposal_read_failed");
+        if (composition.Basis!.FamilyId != known.FamilyId)
+            return Logged(refused, "basis_outside_family");
+
+        var members = composition.Members!;
+        for (var i = 0; i < members.Count; i++)
+        {
+            var (member, proposed) = (members[i], proposal.Members[i]);
+            if (member.OfficeId is null || (member.ErrorCode is { } code && OfficeNotValidForFilingType.Contains(code))
+                || !string.Equals(member.FilingTypeCode, proposed.FilingTypeCode, StringComparison.Ordinal)
+                || !string.Equals(member.MemberKey, proposed.MemberKey, StringComparison.Ordinal))
+            {
+                return Logged(refused, "proposal_member_not_composable");
+            }
+        }
+
+        return composition;
+
+        Composition Logged(Composition answer, string reason)
+        {
+            _logger.LogWarning("[IP-WIZARD] engine proposal not composed | FamilyId: {FamilyId} | Reason: {Reason} | traceId: {TraceId}",
+                known.FamilyId, reason, traceId);
+            return answer;
+        }
+    }
+
+    /// <summary>
+    /// THE refusal of a member office the commit cannot create at: an unknown office and an open duplicate the caller cannot read (walled) give
+    /// this same code, status and text (uac-r2 2026-12-11, walled duplicate), and nothing is written. Indistinguishable in body; inferable
+    /// against the preview by family writers (uac-r2 b2b pass 1 K1, accepted known limit).
+    /// </summary>
+    internal static IResult InvalidOfficeRefusal(int index, string traceId) =>
+        IpLookupEndpoints.Problem(StatusCodes.Status400BadRequest, IpErrorCodes.WizardRequestInvalid,
+            $"members[{index}].office is not an office a member of this run can be created at. Nothing was written.", traceId);
+
+    /// <summary>
+    /// The stable code a committed member may carry (task 037b b2b): a code on the wizard record's storable list
+    /// (<c>DecisionRecordWriter.IpFamilyWizardStorableRefusalCodes</c>, uac-r2 037a) as it is; any other refusal, and a fault, as
+    /// <see cref="IpErrorCodes.CheckFailed"/>. No walled-, hidden- or access-specific code reaches a caller.
+    /// </summary>
+    internal static string MemberErrorCodeOf(string? code) =>
+        code is not null && Sprk.Bff.Api.Services.Signals.DecisionRecordWriter.IpFamilyWizardStorableRefusalCodes.Contains(code)
+            ? code
+            : IpErrorCodes.CheckFailed;
+
+    /// <summary>
+    /// The job state a run's stored status answers (task 037b K-b2b-1): Completing = links pending, Completed = completed; Failed, Started
+    /// (no progress recorded yet) and a run with no readable row = failed, which a retry of the same commit re-drives.
+    /// </summary>
+    internal static string JobStateOf(IpWizardRunStatus status) => status switch
+    {
+        IpWizardRunStatus.Completing => IpWizardJobState.LinksPending,
+        IpWizardRunStatus.Completed => IpWizardJobState.Completed,
+        _ => IpWizardJobState.Failed,
+    };
+
+    /// <summary>The detail of a member whose run key is held by a right that is not the member (F4): refused, check failed, run Failed.</summary>
+    internal const string RunKeyMismatchDetail = "this member could not be checked; nothing was created for it";
+
+    /// <summary>One member's answer, from the server's re-composition and this call's create (or none).</summary>
+    private static IpFamilyWizardCommitMember Report(
+        IpFamilyWizardMemberPreview m, IpWizardMemberCreateResult? create, IReadOnlyDictionary<string, Guid>? settled)
+    {
+        if (m.Status == IpWizardMemberStatus.AlreadyCreated)
+            return new(m.Index, m.RunKey, IpWizardCommitMemberStatus.AlreadyCreated, m.ExistingRightId, null);
+        if (m.Status == IpWizardMemberStatus.NeedsConfirmation)
+            return new(m.Index, m.RunKey, IpWizardCommitMemberStatus.Refused, null, IpErrorCodes.MemberPossibleDuplicate);
+        if (m.Status == IpWizardMemberStatus.CannotCreate)
+            return new(m.Index, m.RunKey, IpWizardCommitMemberStatus.Refused, null, MemberErrorCodeOf(m.ErrorCode));
+        if (create is { Outcome: IpWizardMemberCreateOutcome.Created, RightId: { } id })
+        {
+            return m.Status == IpWizardMemberStatus.CannotEvaluateYet
+                ? new(m.Index, m.RunKey, IpWizardCommitMemberStatus.Planned, id, MemberErrorCodeOf(m.ErrorCode))
+                : new(m.Index, m.RunKey, IpWizardCommitMemberStatus.Created, id, null);
+        }
+
+        if (m.MemberKey is { } key && settled is not null && settled.TryGetValue(key, out var existing))
+            return new(m.Index, m.RunKey, IpWizardCommitMemberStatus.AlreadyCreated, existing, null);
+        // uac-r2 b2b pass 1 (F2): the run key refused this create but no matching right of this run was settled (re-read failed, or not
+        // readable as the caller): a fault, not "already created"; the run stays Failed and a retry re-drives it.
+        return new(m.Index, m.RunKey, IpWizardCommitMemberStatus.Refused, null,
+            create is { Outcome: IpWizardMemberCreateOutcome.Refused } ? MemberErrorCodeOf(create.RefusalCode) : IpErrorCodes.CheckFailed);
+    }
+
+    /// <summary>The run row's member list (a JSON array): per member its index, member key, right, status, code and whether its links are pending.</summary>
+    internal static string MembersJsonOf(IReadOnlyList<IpFamilyWizardMemberPreview> members, IReadOnlyList<IpFamilyWizardCommitMember> report) =>
+        System.Text.Json.JsonSerializer.Serialize(report.Select(r => new
+        {
+            index = r.Index,
+            memberKey = members[r.Index].MemberKey,
+            rightId = r.RightId,
+            status = r.Status,
+            code = r.ErrorCode,
+            linksPending = r.RightId is not null,
+        }));
+
+    /// <summary>
+    /// TODO(task 037b b3): submit the ADR-004 run-completion job (links, Decision Record, creating Actions, rules trigger), its message carrying
+    /// only the run key. b2b submits nothing: the job picks the run up from its row (status Completing, links pending).
+    /// </summary>
+    private static void RunCompletionJobSeam(Guid runId)
+    {
+        _ = runId;
+    }
+
+    /// <summary>
+    /// The first member with an open right of the family at its parent, office and filing type that the CALLER cannot read (a walled duplicate),
+    /// read as the application (uac-r2 2026-12-11): its index, or <c>null</c>. A right of this run is not a duplicate of its own member. One
+    /// page or fail closed.
+    /// </summary>
+    private async Task<Read<int?>> WalledDuplicateAsync(
+        Guid familyId, Guid runId, WizardInputs inputs, IReadOnlyList<IpFamilyWizardMemberPreview> members, string traceId, CancellationToken ct)
+    {
+        var filter = new FilterExpression(LogicalOperator.And);
+        filter.AddCondition(IpFamilyInvariant.FamilyColumn, ConditionOperator.Equal, familyId);
+        var read = await ReadReferenceAsync(RightTable,
+            [RightIdColumn, IpClassification.ParentColumn, IpIdentity.OfficeColumn, IpIdentity.FilingTypeColumn, IpStatus.LifecycleColumn, FilingBatchColumn],
+            filter, traceId, ct).ConfigureAwait(false);
+        if (read.Failure is not null)
+            return new(null, read.Failure);
+
+        var readable = inputs.FamilyRights.Select(r => r.Id).ToHashSet();
+        var run = runId.ToString("D");
+        var hidden = read.Value!
+            .Where(r => !readable.Contains(r.Id) && r.Id != inputs.Basis.Id)
+            .Where(r => IpFilingTypeReader.NumberOf(r, IpStatus.LifecycleColumn) != IpStatus.ClosedLifecycle)
+            .Where(r => !string.Equals(IpFilingTypeReader.TextOf(r, FilingBatchColumn), run, StringComparison.OrdinalIgnoreCase))
+            .Select(r => (Parent: IpFilingTypeReader.LookupOf(r, IpClassification.ParentColumn), Office: IpFilingTypeReader.LookupOf(r, IpIdentity.OfficeColumn),
+                FilingType: IpFilingTypeReader.LookupOf(r, IpIdentity.FilingTypeColumn)))
+            .ToHashSet();
+        var walled = members
+            .Where(m => m.Status is not (IpWizardMemberStatus.CannotCreate or IpWizardMemberStatus.AlreadyCreated))
+            .FirstOrDefault(m => hidden.Contains((m.ParentRightId, m.OfficeId, m.FilingTypeId)));
+        return new(walled?.Index, null);
+    }
+
+    /// <summary>
+    /// The purposes whose members get the server's <c>sprk_name</c> (<see cref="IpWizardMemberWriter.NameOf"/>): every purpose whose mapping
+    /// profile does not copy into <c>sprk_name</c>, or whose profile could not be read. Mapping is fill-only, so a server name would stop a
+    /// profile from filling it; a missing profile never leaves a member unnamed.
+    /// </summary>
+    private async Task<IReadOnlySet<string>> ServerNamedPurposesAsync(IReadOnlyList<IpFamilyWizardMemberPreview> members, CancellationToken ct)
+    {
+        var purposes = members.Where(m => m.Purpose is not null).Select(m => m.Purpose!).Distinct(StringComparer.Ordinal).ToList();
+        var fields = await Task.WhenAll(purposes.Select(p => ReadCopiedFieldsAsync(p, ct))).ConfigureAwait(false);
+        return purposes.Zip(fields)
+            .Where(x => x.Second is null || !x.Second.Any(f => string.Equals(f.TargetColumn, IpWizardMemberWriter.NameColumn, StringComparison.Ordinal)))
+            .Select(x => x.First)
+            .ToHashSet(StringComparer.Ordinal);
+    }
+
+    /// <summary>The Planned stage of <paramref name="ipType"/> (reference data, as the application): the lowest-ordered active one.</summary>
+    private async Task<Read<Guid>> ReadPlannedStageAsync(long ipType, string traceId, CancellationToken ct)
+    {
+        var filter = new FilterExpression(LogicalOperator.And);
+        filter.AddCondition("statecode", ConditionOperator.Equal, 0);
+        filter.AddCondition(IpStatus.LifecycleColumn, ConditionOperator.Equal, (int)IpFilingTypeReader.PlannedLifecycle);
+        var read = await ReadReferenceAsync(IpFilingTypeReader.StageTable, ["sprk_ipstage_refid", "sprk_iptype", IpStatus.LifecycleColumn, "sprk_order"],
+            filter, traceId, ct).ConfigureAwait(false);
+        if (read.Failure is not null)
+            return new(Guid.Empty, read.Failure);
+
+        var stage = read.Value!
+            .Where(r => IpFilingTypeReader.NumberOf(r, IpStatus.LifecycleColumn) == IpFilingTypeReader.PlannedLifecycle)
+            .Where(r => IpFilingTypeReader.NumberOf(r, "sprk_iptype") is not { } type || type == ipType)
+            .OrderBy(r => IpFilingTypeReader.NumberOf(r, "sprk_iptype") is null ? 1 : 0)
+            .ThenBy(r => IpFilingTypeReader.NumberOf(r, "sprk_order") ?? long.MaxValue)
+            .ThenBy(r => r.Id)
+            .FirstOrDefault();
+        return stage is null
+            ? new(Guid.Empty, IpLookupEndpoints.Unreadable("No Planned stage could be read for the IP type, so no member could be created.", traceId, PreviewFailedTitle))
+            : new(stage.Id, null);
+    }
+
+    /// <summary>This run's rights the caller can read, by member key; empty when the read fails (the members stay as their creates answered).</summary>
+    private async Task<IReadOnlyDictionary<string, ExistingRight>?> RunRightsAsCallerAsync(string runId, Guid familyId, string traceId, CancellationToken ct)
+    {
+        // uac-r2 b2b pass 1 (F4): only rights of THIS family, with the columns the member match compares (parent, office, filing type).
+        string[] columns = [Lookup(IpClassification.ParentColumn), Lookup(IpIdentity.OfficeColumn), Lookup(IpIdentity.FilingTypeColumn), MemberKeyColumn];
+        var read = await IpLookupEndpoints.ReadAsync(_user,
+            $"{RightEntitySet}?$select={RightIdColumn},{string.Join(",", columns)}&$filter={FilingBatchColumn} eq '{runId}' and {Lookup(IpFamilyInvariant.FamilyColumn)} eq {familyId:D}",
+            RightEntitySet, RightTable, RightIdColumn, columns, traceId, ct).ConfigureAwait(false);
+        if (read.Failure is not null)
+        {
+            // F2: never silent. The members the run key refused stay unsettled, so the run is Failed and a retry re-drives it.
+            _logger.LogWarning("[IP-WIZARD] commit: the run's rights could not be re-read as the caller | FamilyId: {FamilyId} | traceId: {TraceId}",
+                familyId, traceId);
+            return null;
+        }
+
+        return read.Rows!
+            .Where(r => IpFilingTypeReader.TextOf(r, MemberKeyColumn) is not null)
+            .GroupBy(r => IpFilingTypeReader.TextOf(r, MemberKeyColumn)!, StringComparer.Ordinal)
+            .ToDictionary(g => g.Key, g => g.First() is var r ? new ExistingRight(r.Id, IpFilingTypeReader.LookupOf(r, IpClassification.ParentColumn),
+                IpFilingTypeReader.LookupOf(r, IpIdentity.OfficeColumn), IpFilingTypeReader.LookupOf(r, IpIdentity.FilingTypeColumn), null, runId, g.Key)
+                : null!, StringComparer.Ordinal);
     }
 
     // =====================================================================================
@@ -401,6 +1000,14 @@ internal sealed class IpFamilyWizardService
             // ── A retry: this run already created the member ───────────────────────────────────────────────────────────────
             if (inputs.FamilyRights.FirstOrDefault(r => r.FilingBatch == inputs.RunId && r.MemberKey == memberKey) is { } created)
             {
+                // uac-r2 b2b pass 1 (F4): run-key matching hardened. The family's right under this member's run key is adopted only when
+                // it IS this member (parent, office and filing type); otherwise the member is refused (check failed), nothing adopted.
+                if (created.ParentId != parent || created.OfficeId != office.Id || created.FilingTypeId != filingType.Id)
+                {
+                    result.Add(preview with { Status = IpWizardMemberStatus.CannotCreate, ErrorCode = IpErrorCodes.CheckFailed, Detail = RunKeyMismatchDetail });
+                    continue;
+                }
+
                 result.Add(preview with { Status = IpWizardMemberStatus.AlreadyCreated, ExistingRightId = created.Id });
                 creatable.Add((index, parent, office.Id, filingType.Id));
                 continue;
@@ -563,18 +1170,20 @@ internal sealed class IpFamilyWizardService
     private static decimal? DecimalOf(Entity row, string column) =>
         decimal.TryParse(IpFilingTypeReader.TextOf(row, column), NumberStyles.Number, CultureInfo.InvariantCulture, out var value) ? value : null;
 
-    /// <summary>Every filing type of the IP type (active or not: the basis's own may be retired); a live row the rules cannot parse is 500.</summary>
+    /// <summary>
+    /// Every filing type of the IP type (active or not: the basis's own may be retired), read as the application (reference data; uac-r2
+    /// b2a review K7); a live row the rules cannot parse is 500.
+    /// </summary>
     private async Task<Read<IReadOnlyList<IpFilingType>>> ReadFilingTypesAsync(long ipType, string traceId, CancellationToken ct)
     {
-        var read = await IpLookupEndpoints.ReadAsync(_user,
-            $"{FilingTypeEntitySet}?$select={FilingTypeIdColumn},{string.Join(",", IpFilingTypeReader.FilingTypeColumns)}" +
-            $"&$filter=sprk_iptype eq {ipType.ToString(CultureInfo.InvariantCulture)}",
-            FilingTypeEntitySet, IpIdentity.FilingTypeTable, FilingTypeIdColumn, IpFilingTypeReader.FilingTypeColumns, traceId, ct).ConfigureAwait(false);
+        var filter = new FilterExpression(LogicalOperator.And);
+        filter.AddCondition("sprk_iptype", ConditionOperator.Equal, (int)ipType);
+        var read = await ReadReferenceAsync(IpIdentity.FilingTypeTable, IpFilingTypeReader.FilingTypeColumns, filter, traceId, ct).ConfigureAwait(false);
         if (read.Failure is not null)
             return new(null, read.Failure);
 
         var parsed = new List<IpFilingType>();
-        foreach (var row in read.Rows!)
+        foreach (var row in read.Value!)
         {
             if (IpFilingTypeReader.ParseFilingType(row) is { } filingType)
             {
@@ -589,14 +1198,49 @@ internal sealed class IpFamilyWizardService
         return new(parsed, null);
     }
 
-    /// <summary>The active offices that carry a code.</summary>
+    /// <summary>The active offices that carry a code, read as the application (reference data; uac-r2 b2a review K7).</summary>
     private async Task<Read<IReadOnlyList<IpOffice>>> ReadOfficesAsync(string traceId, CancellationToken ct)
     {
-        var read = await IpLookupEndpoints.ReadAsync(_user,
-            $"{OfficeEntitySet}?$select={OfficeIdColumn},{string.Join(",", IpFilingTypeReader.OfficeColumns)}&$filter=statecode eq 0 and sprk_st3code ne null",
-            OfficeEntitySet, IpFilingTypeReader.OfficeTable, OfficeIdColumn, IpFilingTypeReader.OfficeColumns, traceId, ct).ConfigureAwait(false);
-        return read.Failure is not null ? new(null, read.Failure) : new(read.Rows!.Select(IpFilingTypeReader.ParseOffice).ToList(), null);
+        var filter = new FilterExpression(LogicalOperator.And);
+        filter.AddCondition("statecode", ConditionOperator.Equal, 0);
+        filter.AddCondition("sprk_st3code", ConditionOperator.NotNull);
+        var read = await ReadReferenceAsync(IpFilingTypeReader.OfficeTable, IpFilingTypeReader.OfficeColumns, filter, traceId, ct).ConfigureAwait(false);
+        return read.Failure is not null ? new(null, read.Failure) : new(read.Value!.Select(IpFilingTypeReader.ParseOffice).ToList(), null);
     }
+
+    /// <summary>
+    /// One reference-data list read as the application, in one page: a failed read is 503, an answer that continues on another page or does
+    /// not come back is 500 <see cref="IpErrorCodes.CheckFailed"/> (never a shorter list presented as whole). The rows keep the SDK's typed
+    /// values, which <see cref="IpFilingTypeReader"/>'s parsers read as they read the caller reader's text form.
+    /// </summary>
+    private async Task<Read<IReadOnlyList<Entity>>> ReadReferenceAsync(
+        string table, string[] columns, FilterExpression filter, string traceId, CancellationToken ct)
+    {
+        var query = new QueryExpression(table)
+        {
+            ColumnSet = new ColumnSet(columns),
+            Criteria = filter,
+            PageInfo = new PagingInfo { Count = ReferencePageSize, PageNumber = 1 },
+        };
+        EntityCollection? answer;
+        try
+        {
+            answer = await _app.RetrieveMultipleAsync(query, ct).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+        {
+            _logger.LogWarning(ex, "[IP-WIZARD] reference read failed | Table: {Table} | traceId: {TraceId}", table, traceId);
+            return new(null, IpLookupEndpoints.Problem(StatusCodes.Status503ServiceUnavailable, IpErrorCodes.CheckFailed,
+                "Dataverse could not be reached. Try again in a few minutes.", traceId));
+        }
+
+        if (answer is null || answer.MoreRecords)
+            return new(null, IpLookupEndpoints.Unreadable($"A read of {table} could not be completed in one page, so the list could not be decided.", traceId, PreviewFailedTitle));
+        return new(answer.Entities.ToList(), null);
+    }
+
+    /// <summary>The page size of a reference-data read (one page is the whole list or the read fails closed).</summary>
+    private const int ReferencePageSize = 5000;
 
     /// <summary>The family's rights the caller can read: parent, office, filing type, lifecycle and wizard run columns.</summary>
     private async Task<Read<IReadOnlyList<ExistingRight>>> ReadFamilyRightsAsync(Guid familyId, string traceId, CancellationToken ct)
