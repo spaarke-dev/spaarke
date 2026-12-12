@@ -30,7 +30,7 @@ Two gaps, both live changes that need the owner (see Owner actions): table audit
 1. **Enable table auditing** on `sprk_ipfilingtype_ref` and `environmentvariablevalue` in DEV and in the SpaarkeMaster solution source (task 046 syncs solution source).
 2. **Add `Ip:AdministratorRoleName`** only if a stamp names the role differently; the default is `Spaarke IP Administrator`. Nothing to set in DEV.
 3. **`sprk_IpFamilyNumbering` definition**: task 024's decision said the set creates it; the code does (display name "IP family numbering", type String, no default value). Preferred instead: ship the definition in SpaarkeMaster (ADR-027) so the first set only writes the value row. Until the definition exists everything works (default pattern; the first PUT creates it). The BFF application user must be allowed to create `environmentvariabledefinition` and `environmentvariablevalue` rows (it is a System Administrator in the customer unit per provisioning H10); the first live PUT proves it, and a privilege fault returns 503 `ip_check_failed` with nothing known to have changed.
-4. **Assign the IP Administrator role** to the people who need it (users directly, not a team). 8 role rows named `Spaarke IP Administrator` exist in DEV (one per business unit).
+4. **Assign the IP Administrator role** to the people who need it: assign it to each user directly (not to a team) AND add each of them to the team "Spaarke IP Users" (task 038, F1-2: the team gives the IP User depth and the inventor-data profile; `Set-IpPartySchema -Verify` fails on an administrator who is not a member). 8 role rows named `Spaarke IP Administrator` exist in DEV (one per business unit).
 
 ## Tests (tests/unit/Sprk.Bff.Api.Tests/Api/Ip/IpAdminEndpointsTests.cs, 86 cases)
 

@@ -43,7 +43,7 @@ Fail-before proof: all of it is new code, so seven mutations were applied to the
 
 1. `npm run build` in `src/solutions/IpAdministration`, then `pwsh scripts/Deploy-IpAdministration.ps1 -Apply` (dry run is the default and was run: it would create the web resource `sprk_ipadministration` and add the area `area_ip_administration` ("IP" > "IP Administration") to the `sprk_SpaarkeAdministration` site map after the 4 existing areas, then a scoped publish; existing areas proved untouched). `-Verify` after. Rollback is in the script header.
 2. ui-tests (POML `<ui-tests>`) after deployment: task 048.
-3. Assign the IP Administrator role to the testers (users directly, not a team; task 027 owner action 4).
+3. Assign the IP Administrator role to the testers directly (not to a team) AND add them to the team "Spaarke IP Users" (task 027 owner action 4; task 038, F1-2).
 
 ## Known limits (K)
 

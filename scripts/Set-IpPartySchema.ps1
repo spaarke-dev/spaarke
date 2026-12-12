@@ -957,7 +957,7 @@ try {
     if ($ApplyRoles) {
         Write-Host ''; Write-Host 'Roles' -ForegroundColor Cyan
         Sync-Role $IpUserRoleId $IpUserRoleName $false 'IP User (spaarke-ip-module-r1 task 014, FR-27): create, read, write, append and append-to on the IP record tables (Deep, as Spaarke Core User holds on sprk_matter), read on the IP reference tables. People get it by joining the owner team Spaarke IP Users; never on a default team.' $true
-        Sync-Role $IpAdminRoleId $IpAdministratorRoleName $true 'IP Administrator (spaarke-ip-module-r1 task 014, FR-27): everything IP User holds, plus write on filing types; the BFF enforces what an administrator may change (task 027). Assign to users directly, never to a team.' $true
+        Sync-Role $IpAdminRoleId $IpAdministratorRoleName $true 'IP Administrator (spaarke-ip-module-r1 task 014, FR-27): everything IP User holds, plus write on filing types; the BFF enforces what an administrator may change (task 027). Assign to users directly, never to a team, and add each holder to the team Spaarke IP Users.' $true
         Write-Host ''; Write-Host 'Team and profile membership' -ForegroundColor Cyan
         Sync-IpTeam $true
         # Solution membership of the roles (type 20).

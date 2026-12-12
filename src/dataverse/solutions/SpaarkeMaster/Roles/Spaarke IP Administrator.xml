@@ -2,7 +2,7 @@
 <Role id="{9a226331-2a32-4523-9250-6ca94ae02d35}" name="Spaarke IP Administrator" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
   <IsCustomizable>1</IsCustomizable>
   <IsAutoAssigned>0</IsAutoAssigned>
-  <Description>IP Administrator (spaarke-ip-module-r1 task 014, FR-27): everything IP User holds, plus write on filing types; the BFF enforces what an administrator may change (task 027). Assign to users directly, never to a team.</Description>
+  <Description>IP Administrator (spaarke-ip-module-r1 task 014, FR-27): everything IP User holds, plus write on filing types; the BFF enforces what an administrator may change (task 027). Assign to users directly, never to a team, and add each holder to the team Spaarke IP Users.</Description>
   <RolePrivileges>
     <RolePrivilege name="prvAppendsprk_ipdesignitem" level="Deep" />
     <RolePrivilege name="prvAppendsprk_ipfamily" level="Deep" />
