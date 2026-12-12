@@ -1,0 +1,239 @@
+using System.Reflection;
+using System.Text.RegularExpressions;
+using Sprk.Bff.Api.Infrastructure.Dataverse;
+using Sprk.Bff.Api.Services.Dataverse;
+using Xunit;
+
+namespace Spaarke.ArchTests;
+
+/// <summary>
+/// spaarke-ip-module-r1 task 038 (uac-r2 ruling 2026-12-11; design notes/task-038-design.md §4): the IP owner rule has ONE way in.
+/// Pinned here by compiled call site (IL, so a call in a lambda or a state machine counts and a <c>nameof</c> does not):
+/// <list type="bullet">
+/// <item>the resolver's <c>IpOwnerAnswerAsync</c> and <c>ResolveDefaultOwnerTeamAsync</c> (the default team) are called only from
+/// <c>OrdinaryAnswerAsync</c>, which the parents path and the user path call after the secure-if-any decision — so no path reaches
+/// a default team for an IP table, and no path reaches the IP team without the table-set rule;</item>
+/// <item><see cref="IpRecordOwnerTeam.IdentifyAsync"/> and <see cref="IpRecordOwnerTeam.MembersTeamAsync"/> are called only from the
+/// resolver's <c>IpOwnerTeamForAsync</c>;</item>
+/// <item>no IP writer (a type in <c>Sprk.Bff.Api.Services.Ip</c>: the census entries' IP writers, design K1) builds its owner
+/// question with <see cref="RecordOwnershipContext.ContentOf"/>, <see cref="RecordOwnershipContext.ForParents"/>, a
+/// <see cref="RecordOwnershipContext.WhenUnfiled"/> option or <see cref="RecordOwnershipContext.KeepCreatorUnlessTargetIsTeamOwned"/>.</item>
+/// </list>
+/// Enforced by: this guard (Stop hook and CI), with must-fire and must-not-fire controls.
+/// <para><b>Maintenance.</b> A new caller of a pinned method is a design change for uac-r2: add it to <see cref="AllowList"/> only
+/// with their agreement. A stale entry (the call is gone) fails too, so the list follows the code. A new IP writer outside
+/// <c>Services/Ip</c> joins <see cref="IpOwnerRuleCensusTests"/> and, if it builds its own question, <see cref="IpWriterNamespaces"/>.</para>
+/// </summary>
+public class IpOwnerRuleCallerGuardTests
+{
+    private const string OrdinaryAnswer = "OrdinaryAnswerAsync";
+    private const string IpAnswer = "IpOwnerAnswerAsync";
+    private const string IpTeamFor = "IpOwnerTeamForAsync";
+    private const string DefaultTeam = "ResolveDefaultOwnerTeamAsync";
+
+    private static readonly IReadOnlyList<(Type Target, string TargetMethod, Type Caller, string CallerMethod)> AllowList = new[]
+    {
+        (typeof(RecordOwnershipResolver), OrdinaryAnswer, typeof(RecordOwnershipResolver), "ResolveFromParentsAsync"),
+        (typeof(RecordOwnershipResolver), OrdinaryAnswer, typeof(RecordOwnershipResolver), "ResolveFromUserAsync"),
+        (typeof(RecordOwnershipResolver), IpAnswer, typeof(RecordOwnershipResolver), OrdinaryAnswer),
+        (typeof(RecordOwnershipResolver), DefaultTeam, typeof(RecordOwnershipResolver), OrdinaryAnswer),
+        (typeof(RecordOwnershipResolver), IpTeamFor, typeof(RecordOwnershipResolver), IpAnswer),
+        (typeof(IpRecordOwnerTeam), nameof(IpRecordOwnerTeam.IdentifyAsync), typeof(RecordOwnershipResolver), IpTeamFor),
+        (typeof(IpRecordOwnerTeam), nameof(IpRecordOwnerTeam.MembersTeamAsync), typeof(RecordOwnershipResolver), IpTeamFor),
+    };
+
+    private static readonly (Type Type, string Method)[] Targets = AllowList.Select(a => (a.Target, a.TargetMethod)).Distinct().ToArray();
+
+    /// <summary>The namespaces whose types are IP writers for the question-builder ban.</summary>
+    internal static readonly string[] IpWriterNamespaces = ["Sprk.Bff.Api.Services.Ip"];
+
+    /// <summary>The question builders and options an IP writer never uses (the setters are the init accessors).</summary>
+    private static readonly (Type Type, string Method)[] BannedForIpWriters =
+    [
+        (typeof(RecordOwnershipContext), nameof(RecordOwnershipContext.ContentOf)),
+        (typeof(RecordOwnershipContext), nameof(RecordOwnershipContext.ForParents)),
+        (typeof(RecordOwnershipContext), "set_" + nameof(RecordOwnershipContext.WhenUnfiled)),
+        (typeof(RecordOwnershipContext), "set_" + nameof(RecordOwnershipContext.KeepCreatorUnlessTargetIsTeamOwned)),
+    ];
+
+    [Fact(DisplayName = "Task 038: the IP owner rule and the default team are reached only through OrdinaryAnswerAsync")]
+    public void TheIpRuleAndTheDefaultTeam_HaveOneWayIn()
+    {
+        var calls = CallsOf(typeof(Program).Assembly.GetTypes(), Targets);
+
+        var outside = calls
+            .Where(c => !AllowList.Any(a => a.Target == c.Target && a.TargetMethod == c.TargetMethod && a.Caller == c.Caller && a.CallerMethod == c.CallerMethod))
+            .Select(c => $"{c.Caller.FullName}.{c.CallerMethod} -> {c.Target.Name}.{c.TargetMethod}")
+            .Distinct(StringComparer.Ordinal)
+            .Order(StringComparer.Ordinal)
+            .ToArray();
+        Assert.True(outside.Length == 0,
+            "The IP owner rule (task 038) and a business unit's default team are reached only through the resolver's one ordinary "
+            + "answer, so an IP table never gets a default team. Not on the list:\n" + string.Join("\n", outside));
+
+        var stale = AllowList
+            .Where(a => !calls.Any(c => c.Target == a.Target && c.TargetMethod == a.TargetMethod && c.Caller == a.Caller && c.CallerMethod == a.CallerMethod))
+            .Select(a => $"{a.Caller.Name}.{a.CallerMethod} -> {a.TargetMethod}")
+            .ToArray();
+        Assert.True(stale.Length == 0, "An allow-list entry is no longer a call (the scan lost its signal, or remove it): " + string.Join(", ", stale));
+    }
+
+    [Fact(DisplayName = "Task 038: no IP writer builds its owner question with ContentOf, ForParents, WhenUnfiled or KeepCreator")]
+    public void NoIpWriter_UsesABannedQuestionShape()
+    {
+        var ipTypes = typeof(Program).Assembly.GetTypes()
+            .Where(t => t.Namespace is { } ns && IpWriterNamespaces.Any(n => ns == n || ns.StartsWith(n + ".", StringComparison.Ordinal)))
+            .ToArray();
+        Assert.NotEmpty(ipTypes); // non-vacuity: the IP namespace is scanned
+
+        var found = CallsOf(ipTypes, BannedForIpWriters)
+            .Select(c => $"{c.Caller.FullName}.{c.CallerMethod} -> {c.Target.Name}.{c.TargetMethod}")
+            .Distinct(StringComparer.Ordinal)
+            .ToArray();
+        Assert.True(found.Length == 0,
+            "An IP writer asks the resolver with a question that can skip the IP rule (content-of, parents-only, an unfiled or "
+            + "keep-creator option): ask ForRow / ForChild / ReparentAsync with the table named.\n" + string.Join("\n", found));
+    }
+
+    [Fact(DisplayName = "Task 038 control: a direct or lambda call of a pinned method is found; a nameof is not")]
+    public void Detector_MustFireAndMustNotFire()
+    {
+        var fixtures = new[] { typeof(IpOwnerControlDirectCaller), typeof(IpOwnerControlLambdaCaller), typeof(IpOwnerControlNameOnly) };
+        var found = CallsOf(fixtures.SelectMany(IlCallScan.WithNested), Targets)
+            .Select(c => c.Caller.Name)
+            .Distinct(StringComparer.Ordinal)
+            .Order(StringComparer.Ordinal)
+            .ToArray();
+        Assert.Equal(new[] { nameof(IpOwnerControlDirectCaller), nameof(IpOwnerControlLambdaCaller) }, found);
+
+        var banned = CallsOf(
+                new[] { typeof(IpOwnerControlContentOfCaller), typeof(IpOwnerControlKeepCreatorCaller), typeof(IpOwnerControlForRowCaller) }
+                    .SelectMany(IlCallScan.WithNested), BannedForIpWriters)
+            .Select(c => c.Caller.Name)
+            .Distinct(StringComparer.Ordinal)
+            .Order(StringComparer.Ordinal)
+            .ToArray();
+        Assert.Equal(new[] { nameof(IpOwnerControlContentOfCaller), nameof(IpOwnerControlKeepCreatorCaller) }, banned);
+    }
+
+    private static IReadOnlyList<(Type Target, string TargetMethod, Type Caller, string CallerMethod)> CallsOf(
+        IEnumerable<Type> types, IReadOnlyCollection<(Type Type, string Method)> targets) =>
+        IlCallScan.MethodReferences(types)
+            .Where(r => r.Target.DeclaringType is { } declaring && targets.Contains((declaring, r.Target.Name)))
+            .Select(r => (r.Target.DeclaringType!, r.Target.Name, IlCallScan.Outermost(r.Caller), IlCallScan.SourceMethodName(r.Caller, r.CallerMethod)))
+            .ToArray();
+}
+
+internal static class IpOwnerControlDirectCaller
+{
+    public static Task<IpMembersTeamStatus> Ask() => IpRecordOwnerTeam.MembersTeamAsync(null!, "x", Guid.Empty, CancellationToken.None);
+}
+
+internal static class IpOwnerControlLambdaCaller
+{
+    public static Func<Task<RestrictedContentOwnerTeamIdentity>> Ask() =>
+        () => IpRecordOwnerTeam.IdentifyAsync(null!, null!, Guid.Empty, null, CancellationToken.None);
+}
+
+internal static class IpOwnerControlNameOnly
+{
+    public static string Ask() => nameof(IpRecordOwnerTeam.IdentifyAsync) + nameof(IpRecordOwnerTeam.MembersTeamAsync);
+}
+
+internal static class IpOwnerControlContentOfCaller
+{
+    public static RecordOwnershipContext Ask() => RecordOwnershipContext.ContentOf("sprk_ipright", Guid.Empty);
+}
+
+internal static class IpOwnerControlKeepCreatorCaller
+{
+    public static RecordOwnershipContext Ask() =>
+        RecordOwnershipContext.ForRow("sprk_ipright", Array.Empty<KeyValuePair<string, RecordOwnershipParent?>>()) with
+        {
+            KeepCreatorUnlessTargetIsTeamOwned = true,
+        };
+}
+
+internal static class IpOwnerControlForRowCaller
+{
+    public static RecordOwnershipContext Ask() =>
+        RecordOwnershipContext.ForRow("sprk_ipright", Array.Empty<KeyValuePair<string, RecordOwnershipParent?>>());
+}
+
+/// <summary>
+/// spaarke-ip-module-r1 task 038 (design §4 census entry): every server create of an IP owner table that the census scanner can
+/// see (<see cref="RecordOwnerAssignmentCensusTests.ScanSites"/>: a literal or <c>const</c> table) is listed here with its writer
+/// and its question builder, and every listed writer routes through the resolver. The unscanned IP writers (a table held in a
+/// variable, a re-file) are listed too and must call the resolver. An unlisted create of an IP table fails the build.
+/// Enforced by: this guard (Stop hook and CI), with a must-fire control (a seeded unlisted create is found) and a must-not-fire
+/// control (a seeded create of a non-IP table is not).
+/// <para><b>Maintenance.</b> A new IP create path: add it to <see cref="Census"/> (scanned) or <see cref="UnscannedIpWriters"/>
+/// (variable table, re-file) with its question builder. It must ask the resolver with the table named (ForRow / ForChild /
+/// ForExistingRowAsync / ReparentAsync), never ContentOf, ForParents or a keep-creator option (<see cref="IpOwnerRuleCallerGuardTests"/>).
+/// The family root's un-wall (task 031) joins <see cref="UnscannedIpWriters"/> when it lands (<see cref="UnwallRootTypeGuardTests"/>).</para>
+/// </summary>
+public class IpOwnerRuleCensusTests
+{
+    private sealed record IpCreate(string FileName, string Table, int Count, string Writer, string QuestionBuilder);
+
+    private sealed record IpWriter(string FileName, string Writer, string QuestionBuilder, string ResolverCall);
+
+    /// <summary>The scanned creates of IP owner tables (literal or const table). None today: every IP create passes the table as a
+    /// value to RecordCreationService.</summary>
+    private static readonly IReadOnlyList<IpCreate> Census = Array.Empty<IpCreate>();
+
+    /// <summary>The IP writers the scanner cannot see, each with the resolver call it must make.</summary>
+    private static readonly IReadOnlyList<IpWriter> UnscannedIpWriters =
+    [
+        new("RecordCreationService.cs", "RecordCreationService (Create, the one-member pair, Repair; the 037 member writer)",
+            "ForRow(table, ...)", "ResolveOwnerAsync("),
+        new("IpKeyFieldChange.cs", "IpKeyFieldChange (a right's family move, a re-file)", "ReparentAsync(table, ...)", "ReparentAsync("),
+    ];
+
+    [Fact(DisplayName = "Task 038: every scanned create of an IP owner table is censused, and every IP writer asks the resolver")]
+    public void EveryIpCreate_IsCensused_AndRoutesThroughTheResolver()
+    {
+        var files = RecordOwnerAssignmentCensusTests.ServerFiles();
+        var actual = RecordOwnerAssignmentCensusTests.ScanSites(files, RecordOwnershipResolver.IpOwnerTables.ToArray());
+
+        var problems = new List<string>();
+        foreach (var ((file, table), lines) in actual)
+        {
+            var entry = Census.FirstOrDefault(c => c.FileName == file && string.Equals(c.Table, table, StringComparison.OrdinalIgnoreCase));
+            if (entry is null)
+                problems.Add($"{file}: an unlisted create of {table} (lines {string.Join(", ", lines)})");
+            else if (entry.Count != lines.Count)
+                problems.Add($"{file}: {lines.Count} create(s) of {table}, the census lists {entry.Count}");
+        }
+        foreach (var stale in Census.Where(c => !actual.ContainsKey((c.FileName, c.Table))))
+            problems.Add($"{stale.FileName}: the census lists a create of {stale.Table} that is gone");
+
+        foreach (var writer in UnscannedIpWriters)
+        {
+            if (!files.TryGetValue(writer.FileName, out var code))
+                problems.Add($"{writer.FileName}: listed as an IP writer but not found");
+            else if (!code.Contains(writer.ResolverCall, StringComparison.Ordinal))
+                problems.Add($"{writer.FileName}: an IP writer that no longer calls {writer.ResolverCall.TrimEnd('(')}");
+        }
+        foreach (var create in Census)
+        {
+            if (!files.TryGetValue(create.FileName, out var code) || !Regex.IsMatch(code, @"\b(ResolveOwnerAsync|ReparentAsync)\s*\("))
+                problems.Add($"{create.FileName}: creates {create.Table} but asks the resolver nothing");
+        }
+
+        Assert.True(problems.Count == 0, "IP create census (task 038):\n" + string.Join("\n", problems));
+    }
+
+    [Fact(DisplayName = "Task 038 control: a seeded unlisted IP create is found; a non-IP create is not")]
+    public void Detector_MustFireAndMustNotFire()
+    {
+        var seeded = new Dictionary<string, string>(StringComparer.Ordinal)
+        {
+            ["SeededIpWriter.cs"] = "class X { void M() { var e = new Entity(\"sprk_ipfamily\"); } }",
+            ["SeededOtherWriter.cs"] = "class Y { void M() { var e = new Entity(\"sprk_matter\"); } }",
+        };
+        var sites = RecordOwnerAssignmentCensusTests.ScanSites(seeded, RecordOwnershipResolver.IpOwnerTables.ToArray());
+        Assert.True(sites.ContainsKey(("SeededIpWriter.cs", "sprk_ipfamily")), "a seeded create of sprk_ipfamily must be found");
+        Assert.DoesNotContain(sites.Keys, k => k.File == "SeededOtherWriter.cs");
+    }
+}
