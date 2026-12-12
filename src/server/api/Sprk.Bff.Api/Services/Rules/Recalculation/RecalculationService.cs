@@ -42,7 +42,14 @@ internal static class RecalculationCodes
     /// </summary>
     internal const string RollbackNotApplied = "rules.recalc.rollback_not_applied";
 
-    internal static readonly IReadOnlyList<string> All = [RollbackEmptyBefore, ClaimUnavailable, StillChanging, RollbackSuperseded, RowNotSelected, RollbackNotApplied];
+    /// <summary>
+    /// Task 413a-4: an Action the job could not evaluate (no server-held right for it yet, or its facts or plan could not be had). Counted in
+    /// the error count (a secure one only as waiting, the F4-1 rule) and listed nowhere.
+    /// </summary>
+    internal const string ActionUnevaluated = "rules.recalc.action_unevaluated";
+
+    internal static readonly IReadOnlyList<string> All =
+        [RollbackEmptyBefore, ClaimUnavailable, StillChanging, RollbackSuperseded, RowNotSelected, RollbackNotApplied, ActionUnevaluated];
 }
 
 /// <summary>One Action's already-evaluated input to <see cref="RecalculationService.ComputeAsync"/> (D-413 compute seam: 413a-4's job evaluates).</summary>
@@ -146,16 +153,31 @@ internal sealed class RecalculationService
     }
 
     /// <summary>The change set of <paramref name="runId"/> over <paramref name="inputs"/> (see the class remarks). Writes nothing.</summary>
-    internal async Task<RecalculationChangeSet> ComputeAsync(Guid runId, IReadOnlyList<RecalculationInput> inputs, CancellationToken ct)
+    internal Task<RecalculationChangeSet> ComputeAsync(Guid runId, IReadOnlyList<RecalculationInput> inputs, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(inputs);
+        if (inputs.Count == 0 || inputs[0] is null)
+            throw new ArgumentException("Each input names its Action and its plan.", nameof(inputs));
+        return ComputeAsync(runId, inputs[0].ReleaseId, inputs, [], ct);
+    }
+
+    /// <summary>
+    /// The change set of <paramref name="runId"/> under <paramref name="release"/>: <paramref name="inputs"/> as above, plus the Actions the
+    /// job could not evaluate (<paramref name="unevaluated"/>, task 413a-4), each K3-checked: a secure one is counted only as waiting, any
+    /// other in the error count under <see cref="RecalculationCodes.ActionUnevaluated"/>. Either list may be empty, not both. Writes nothing.
+    /// </summary>
+    internal async Task<RecalculationChangeSet> ComputeAsync(
+        Guid runId, string release, IReadOnlyList<RecalculationInput> inputs, IReadOnlyList<Guid> unevaluated, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(inputs);
+        ArgumentNullException.ThrowIfNull(unevaluated);
         if (runId == Guid.Empty)
             throw new ArgumentException("A change set names its run.", nameof(runId));
-        if (inputs.Count == 0 || inputs.Any(i => i is null || i.ActionId == Guid.Empty || i.Plan is null))
+        if ((inputs.Count == 0 && unevaluated.Count == 0) || inputs.Any(i => i is null || i.ActionId == Guid.Empty || i.Plan is null))
             throw new ArgumentException("Each input names its Action and its plan.", nameof(inputs));
-        if (inputs.Select(i => i.ActionId).Distinct().Count() != inputs.Count)
+        var actionIds = inputs.Select(i => i.ActionId).Concat(unevaluated).ToList();
+        if (actionIds.Contains(Guid.Empty) || actionIds.Distinct().Count() != actionIds.Count)
             throw new ArgumentException("An Action is recalculated once per change set.", nameof(inputs));
-        var release = inputs[0].ReleaseId;
         if (string.IsNullOrWhiteSpace(release) || inputs.Any(i => !string.Equals(i.ReleaseId, release, StringComparison.Ordinal)))
             throw new ArgumentException("A change set is computed under one release.", nameof(inputs));
         if (inputs.Any(i => !Guid.TryParse(i.Plan.Source.ActionId, out var source) || source != i.ActionId))
@@ -255,6 +277,29 @@ internal sealed class RecalculationService
                 if (action.Unchanged.Contains(task))
                     unchanged++;
             }
+        }
+
+        // Task 413a-4: an Action that could not be evaluated is counted, never listed; a secure one only as waiting (F4-1: the stored error
+        // count must not tell a reader a secure Action exists).
+        var unevaluatedCount = 0;
+        foreach (var actionId in unevaluated.Order())
+        {
+            var answer = await _fields.HeldSecureAsync(actionId, ct).ConfigureAwait(false);
+            if (answer.Reason is not null)
+            {
+                secureItems++;
+                AddPartitions(partitions, answer, actionId);
+                continue;
+            }
+
+            errors++;
+            unevaluatedCount++;
+        }
+
+        if (unevaluatedCount > 0)
+        {
+            _logger.LogWarning("[RULES-RECALC] run {RunId}: {Count} Action(s) could not be evaluated ({Code}); counted, never listed.",
+                runId, unevaluatedCount, RecalculationCodes.ActionUnevaluated);
         }
 
         var ordered = items

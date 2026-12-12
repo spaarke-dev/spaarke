@@ -1,4 +1,3 @@
-using System.Globalization;
 using Microsoft.Xrm.Sdk;
 using Microsoft.Xrm.Sdk.Query;
 using Spaarke.Dataverse;
@@ -30,10 +29,12 @@ namespace Sprk.Bff.Api.Services.Rules.Execution.Outcomes.Events;
 /// app-created rows (Office quick-create, the chat create, the child-records POST) are refused; app-created rows made for nobody (inbound mail,
 /// background jobs, AI) and engine-created Tasks within the person's Write reach can still be converted. After this check that is an
 /// integrity issue of rows the person could already write, not an escalation to rows they could not.</para>
-/// <para><b>Fold-in.</b> <see cref="IsCreatedBy"/>, <see cref="IsCreateTaskRowOf"/> and <see cref="MaxRuleVersion"/> are the same predicates as
-/// task 413a-3's <c>EngineTaskRow.IsAppCreated</c> (which takes the same <c>sprk_createdbyperson</c> rule separately), <c>IsCreateTaskRowOf</c>
-/// and <c>MaxRuleVersion</c> (branch t413a3, not merged): when both
-/// branches meet, these fold into <c>EngineTaskRow</c> and <see cref="RefusalAsync"/> calls it.</para>
+/// <para><b>Fold-in (task 413a-4).</b> <see cref="EngineTaskRow"/> owns the predicates: <see cref="IsCreatedBy"/> is
+/// <see cref="EngineTaskRow.IsAppCreated"/>, <see cref="MaxRuleVersion"/> is <see cref="EngineTaskRow.MaxRuleVersion"/>, and
+/// <see cref="IsCreateTaskIntentOf"/>, <see cref="IsCreateTaskRowOf"/> and <see cref="OwnVersionOf"/> ask
+/// <see cref="EngineTaskRow.CreatingVersionOf(Entity, Guid)"/>. Two differences are kept as named variants, so neither caller's behaviour
+/// changed: this path refuses an empty Action id, and it does not require the type code <see cref="EngineTaskRow.IsCreateTaskRowOf"/> asks
+/// recalculation for.</para>
 /// <para><b>Component justification (CLAUDE.md section 11).</b> (1) Existing: <see cref="EngineEventColumns.IsEngineStamped"/> (the
 /// writer-only stamps, which a native write can set) and <c>RunRecorder.IntegrityOf</c> (the run row's writer). (2) Extension: neither ties a
 /// Task to its Action; this composes them with the intent key derivation the executor uses. It lives beside
@@ -42,14 +43,14 @@ namespace Sprk.Bff.Api.Services.Rules.Execution.Outcomes.Events;
 /// </remarks>
 internal static class EngineTaskOrigin
 {
-    /// <summary>The row's creator (Dataverse sets it).</summary>
-    internal const string CreatedByColumn = "createdby";
+    /// <summary>The row's creator (Dataverse sets it). The same column <see cref="EngineTaskRow.IsAppCreated"/> reads.</summary>
+    internal const string CreatedByColumn = Evaluation.RunRecorder.CreatedByColumn;
 
     /// <summary>Set when the row was created on behalf of another identity (impersonation): not this application's own create.</summary>
-    internal const string CreatedOnBehalfByColumn = "createdonbehalfby";
+    internal const string CreatedOnBehalfByColumn = Evaluation.RunRecorder.CreatedOnBehalfByColumn;
 
-    /// <summary>The highest rule version the intent key derivation walks down from (the recalculation's bound, task 413a-3).</summary>
-    internal const int MaxRuleVersion = 1000;
+    /// <summary>The highest rule version the intent key derivation walks down from (<see cref="EngineTaskRow.MaxRuleVersion"/>, the one owner).</summary>
+    internal const int MaxRuleVersion = EngineTaskRow.MaxRuleVersion;
 
     /// <summary>The Task columns <see cref="RefusalAsync"/> reads (besides the stamps <see cref="EngineEventColumns.IsEngineStamped"/> reads).</summary>
     internal static readonly IReadOnlyList<string> TaskColumns =
@@ -69,6 +70,7 @@ internal static class EngineTaskOrigin
 
     /// <summary>
     /// True when <paramref name="row"/> was created by <paramref name="app"/> itself, never on behalf of anyone, and FOR nobody. Fail closed.
+    /// <see cref="EngineTaskRow.IsAppCreated"/> is the one owner of the rule.
     /// </summary>
     /// <remarks>
     /// uac-r2 finding (after the lone-member close): the BFF also creates <c>sprk_event</c> app-only FOR a person (Office quick-create, the
@@ -77,58 +79,24 @@ internal static class EngineTaskOrigin
     /// creates its Tasks as the system principal with no requester (<c>EngineEventCreator</c>, <c>RecordCreationPrincipal.ForSystem()</c>), so
     /// its rows never carry it. A row that names a person there is a person's own row, however it is stamped.
     /// </remarks>
-    internal static bool IsCreatedBy(Entity row, Guid app)
-    {
-        ArgumentNullException.ThrowIfNull(row);
-        return app != Guid.Empty
-               && row.GetAttributeValue<EntityReference>(CreatedByColumn)?.Id is { } creator && creator == app
-               && row.GetAttributeValue<EntityReference>(CreatedOnBehalfByColumn) is null
-               && row.GetAttributeValue<EntityReference>(RecordCreatorPersonColumn.LogicalName) is null;
-    }
+    internal static bool IsCreatedBy(Entity row, Guid app) => EngineTaskRow.IsAppCreated(row, app);
 
     /// <summary>
     /// True when <paramref name="intentKey"/> is the CreateTask intent id of (<paramref name="action"/>, <paramref name="ruleKey"/>,
-    /// <paramref name="memberKey"/>) for <paramref name="version"/> or an earlier version (see the class remarks). False for any blank value,
-    /// a version outside 1 to <see cref="MaxRuleVersion"/>, or a value the id cannot be computed from.
+    /// <paramref name="memberKey"/>) for <paramref name="version"/> or an earlier version (see the class remarks). False for an empty Action id,
+    /// any blank value, a version outside 1 to <see cref="MaxRuleVersion"/>, or a value the id cannot be computed from
+    /// (<see cref="EngineTaskRow.CreatingVersionOf(string, Guid, string, int, string)"/>, plus the empty-Action refusal this path keeps).
     /// </summary>
-    internal static bool IsCreateTaskIntentOf(string? intentKey, Guid action, string? ruleKey, int version, string? memberKey)
-    {
-        if (string.IsNullOrWhiteSpace(intentKey) || action == Guid.Empty || string.IsNullOrWhiteSpace(ruleKey) || string.IsNullOrWhiteSpace(memberKey)
-            || version < 1 || version > MaxRuleVersion)
-        {
-            return false;
-        }
-
-        try
-        {
-            var source = action.ToString("D", CultureInfo.InvariantCulture);
-            for (var v = version; v >= 1; v--)
-            {
-                if (string.Equals(intentKey, IntentId.Compute(source, ruleKey, v, IntentKind.CreateTask, memberKey), StringComparison.Ordinal))
-                    return true;
-            }
-
-            return false;
-        }
-        catch (ArgumentException)
-        {
-            return false;
-        }
-    }
+    internal static bool IsCreateTaskIntentOf(string? intentKey, Guid action, string? ruleKey, int version, string? memberKey) =>
+        action != Guid.Empty && EngineTaskRow.CreatingVersionOf(intentKey, action, ruleKey, version, memberKey) is not null;
 
     /// <summary>
     /// True when <paramref name="task"/> is a Task the executor created under <paramref name="action"/>: engine-stamped, with a member key and a
     /// stamped rule version, and an intent key that is a CreateTask intent id of that Action, rule and member (<see cref="IsCreateTaskIntentOf"/>).
+    /// The named variant of <see cref="EngineTaskRow.IsCreateTaskRowOf"/> without its type-code requirement (a completion source or a closed
+    /// Task is not asked for one; task 413a-4 fold-in kept each caller's behaviour), refusing an empty Action id.
     /// </summary>
-    internal static bool IsCreateTaskRowOf(Entity task, Guid action)
-    {
-        ArgumentNullException.ThrowIfNull(task);
-        return EngineEventColumns.IsEngineStamped(task)
-               && int.TryParse(task.GetAttributeValue<string>(EngineEventColumns.RuleVersion), NumberStyles.None, CultureInfo.InvariantCulture, out var version)
-               && IsCreateTaskIntentOf(
-                   task.GetAttributeValue<string>(EngineEventColumns.IntentKey), action, task.GetAttributeValue<string>(EngineEventColumns.RuleKey), version,
-                   task.GetAttributeValue<string>(EngineEventColumns.MemberKey));
-    }
+    internal static bool IsCreateTaskRowOf(Entity task, Guid action) => OwnVersionOf(task, action) is not null;
 
     /// <summary>
     /// The rule version <paramref name="task"/>'s intent key binds: the version, from its stamped one down to 1, whose CreateTask intent id of
@@ -138,23 +106,7 @@ internal static class EngineTaskOrigin
     internal static int? OwnVersionOf(Entity task, Guid action)
     {
         ArgumentNullException.ThrowIfNull(task);
-        if (!IsCreateTaskRowOf(task, action)
-            || !int.TryParse(task.GetAttributeValue<string>(EngineEventColumns.RuleVersion), NumberStyles.None, CultureInfo.InvariantCulture, out var stamped))
-        {
-            return null;
-        }
-
-        var intentKey = task.GetAttributeValue<string>(EngineEventColumns.IntentKey);
-        var ruleKey = task.GetAttributeValue<string>(EngineEventColumns.RuleKey)!;
-        var memberKey = task.GetAttributeValue<string>(EngineEventColumns.MemberKey)!;
-        var source = action.ToString("D", CultureInfo.InvariantCulture);
-        for (var v = stamped; v >= 1; v--)
-        {
-            if (string.Equals(intentKey, IntentId.Compute(source, ruleKey, v, IntentKind.CreateTask, memberKey), StringComparison.Ordinal))
-                return v;
-        }
-
-        return null;
+        return action == Guid.Empty ? null : EngineTaskRow.CreatingVersionOf(task, action);
     }
 
     /// <summary>

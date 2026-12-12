@@ -271,8 +271,9 @@ internal sealed record RecalculationChangeSet(Guid RunId, IReadOnlyList<ChangeSe
 
     /// <summary>
     /// uac-r2 K3 ruling (413a-3): of <see cref="ErrorCount"/>, the typed engine rows under an Action that were not selected because they are
-    /// not a plan's Task this application created (<c>rules.recalc.row_not_selected</c>). Not stored on its own: the stored error count holds
-    /// them (a report field is 413a-4's, with <c>ChangeSetStore</c>); 0 on a set read back from the store.
+    /// not a plan's Task this application created (<c>rules.recalc.row_not_selected</c>). The stored error count holds them, and the report
+    /// carries this count as <c>notSelectedCount</c> (task 413a-4; non-secure rows only, as a count, like the error count), so a set read back
+    /// from the store has it. Never more than <see cref="ErrorCount"/>.
     /// </summary>
     public int NotSelectedCount { get; init; }
 
@@ -306,8 +307,10 @@ internal sealed record RecalculationChangeSet(Guid RunId, IReadOnlyList<ChangeSe
             return "a change set names its release, within its column length";
         if (Items is null)
             return "a change set has an item list";
-        if (UnchangedCount < 0 || HeldCount < 0 || ErrorCount < 0)
+        if (UnchangedCount < 0 || HeldCount < 0 || ErrorCount < 0 || NotSelectedCount < 0)
             return "counts are never negative";
+        if (NotSelectedCount > ErrorCount)
+            return "the rows not selected are part of the error count";
         if (SecureWaiting?.Problem() is { } secureProblem)
             return secureProblem;
 

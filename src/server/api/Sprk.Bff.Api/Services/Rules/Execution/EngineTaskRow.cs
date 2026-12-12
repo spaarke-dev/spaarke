@@ -58,47 +58,77 @@ internal static class EngineTaskRow
     /// A row recalculation may treat as a plan's Task of <paramref name="actionId"/> (task 413a-3; uac-r2 K3 ruling): an engine Task with a member
     /// key whose <c>sprk_intentkey</c> (the alternate key set at create) is the CreateTask intent id the engine derives for this Action, its rule
     /// key and member key, for some rule version from 1 up to its stamped one (the key is the creating version's and never rewritten; rule
-    /// versions only grow; capped at <see cref="MaxRuleVersion"/>). A Task re-pointed at the Action through <c>sprk_sourceaction</c> keeps the
-    /// key of the Action that created it, so it is not one. It must carry a type code too (every plan Task has one, <c>PlanIntent.TypeCode</c> is
-    /// required): a D7 claim-only row carries the same CreateTask intent key with no type code and no member key, so a member key added to it
-    /// natively does not make it a Task (uac-r2 pass 2; the type code is not field-secured either, so this narrows, not closes, until the stamp
-    /// field security ships). Compute's selection and apply's and rollback's re-read both ask this.
+    /// versions only grow; capped at <see cref="MaxRuleVersion"/>): <see cref="CreatingVersionOf(Entity, Guid)"/> is not null. A Task re-pointed
+    /// at the Action through <c>sprk_sourceaction</c> keeps the key of the Action that created it, so it is not one. It must carry a type code too
+    /// (every plan Task has one, <c>PlanIntent.TypeCode</c> is required): a D7 claim-only row carries the same CreateTask intent key with no type
+    /// code and no member key, so a member key added to it natively does not make it a Task (uac-r2 pass 2; the type code is not field-secured
+    /// either, so this narrows, not closes, until the stamp field security ships). Compute's selection and apply's and rollback's re-read both ask
+    /// this. The completion and close paths ask the same row check without the type code (<c>EngineTaskOrigin.IsCreateTaskRowOf</c>, which also
+    /// refuses an empty Action id).
     /// </summary>
     internal static bool IsCreateTaskRowOf(Entity row, Guid actionId)
     {
         ArgumentNullException.ThrowIfNull(row);
+        return !string.IsNullOrWhiteSpace(row.GetAttributeValue<string>(Outcomes.Events.CreateTaskHandler.TypeCodeColumn))
+               && CreatingVersionOf(row, actionId) is not null;
+    }
+
+    /// <summary>
+    /// The rule version <paramref name="row"/>'s intent key binds under <paramref name="actionId"/> (task 413a-4 fold-in: the one owner of the
+    /// derivation <see cref="IsCreateTaskRowOf"/>, <c>EngineTaskOrigin.IsCreateTaskRowOf</c> and <c>EngineTaskOrigin.OwnVersionOf</c> ask): an
+    /// engine-stamped row (<see cref="EngineEventColumns.IsEngineStamped"/>) whose stamped rule version parses (digits only, invariant) and
+    /// whose intent key is the CreateTask intent id of (Action, its rule key, its member key) for that version or an earlier one
+    /// (<see cref="CreatingVersionOf(string, Guid, string, int, string)"/>). Null otherwise. No type code is asked here.
+    /// </summary>
+    internal static int? CreatingVersionOf(Entity row, Guid actionId)
+    {
+        ArgumentNullException.ThrowIfNull(row);
         if (!EngineEventColumns.IsEngineStamped(row)
-            || string.IsNullOrWhiteSpace(row.GetAttributeValue<string>(Outcomes.Events.CreateTaskHandler.TypeCodeColumn))
-            || row.GetAttributeValue<string>(EngineEventColumns.MemberKey) is not { Length: > 0 } member || string.IsNullOrWhiteSpace(member)
             || !int.TryParse(row.GetAttributeValue<string>(EngineEventColumns.RuleVersion), System.Globalization.NumberStyles.None,
-                System.Globalization.CultureInfo.InvariantCulture, out var version)
-            || version < 1 || version > MaxRuleVersion
-            || row.GetAttributeValue<string>(EngineEventColumns.IntentKey) is not { } intentKey)
+                System.Globalization.CultureInfo.InvariantCulture, out var version))
         {
-            return false;
+            return null;
+        }
+
+        return CreatingVersionOf(
+            row.GetAttributeValue<string>(EngineEventColumns.IntentKey), actionId, row.GetAttributeValue<string>(EngineEventColumns.RuleKey), version,
+            row.GetAttributeValue<string>(EngineEventColumns.MemberKey));
+    }
+
+    /// <summary>
+    /// The version, from <paramref name="version"/> down to 1, whose CreateTask intent id of (<paramref name="actionId"/>,
+    /// <paramref name="ruleKey"/>, <paramref name="memberKey"/>) is <paramref name="intentKey"/>; null for any blank value, a version outside 1
+    /// to <see cref="MaxRuleVersion"/>, a value the id cannot be computed from, or no match. An empty Action id is NOT refused here (the
+    /// recalculation callers never pass one); <c>EngineTaskOrigin</c> refuses it before asking.
+    /// </summary>
+    internal static int? CreatingVersionOf(string? intentKey, Guid actionId, string? ruleKey, int version, string? memberKey)
+    {
+        if (string.IsNullOrWhiteSpace(intentKey) || string.IsNullOrWhiteSpace(ruleKey) || string.IsNullOrWhiteSpace(memberKey)
+            || version < 1 || version > MaxRuleVersion)
+        {
+            return null;
         }
 
         try
         {
-            var action = actionId.ToString("D");
-            var ruleKey = row.GetAttributeValue<string>(EngineEventColumns.RuleKey);
+            var action = actionId.ToString("D", System.Globalization.CultureInfo.InvariantCulture);
             for (var v = version; v >= 1; v--)
             {
                 if (string.Equals(intentKey,
-                        Spaarke.Rules.Plans.IntentId.Compute(action, ruleKey, v, Spaarke.Rules.Plans.IntentKind.CreateTask, member), StringComparison.Ordinal))
+                        Spaarke.Rules.Plans.IntentId.Compute(action, ruleKey, v, Spaarke.Rules.Plans.IntentKind.CreateTask, memberKey), StringComparison.Ordinal))
                 {
-                    return true;
+                    return v;
                 }
             }
 
-            return false;
+            return null;
         }
         catch (ArgumentException)
         {
-            return false;
+            return null;
         }
     }
 
-    /// <summary>The highest stamped rule version <see cref="IsCreateTaskRowOf"/> walks back from (a bound on the per-row hashing, never reached by real content).</summary>
+    /// <summary>The highest stamped rule version <see cref="CreatingVersionOf(string, Guid, string, int, string)"/> walks back from (a bound on the per-row hashing, never reached by real content).</summary>
     internal const int MaxRuleVersion = 1000;
 }

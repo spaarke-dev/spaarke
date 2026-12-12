@@ -1,0 +1,374 @@
+using System.Text;
+using System.Text.Json;
+using Azure.Messaging.ServiceBus;
+using FluentAssertions;
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Extensions.Options;
+using Microsoft.Xrm.Sdk;
+using Microsoft.Xrm.Sdk.Query;
+using Moq;
+using NodaTime;
+using Spaarke.Dataverse;
+using Spaarke.Rules.Plans;
+using Sprk.Bff.Api.Configuration;
+using Sprk.Bff.Api.Infrastructure.DI;
+using Sprk.Bff.Api.Services.Dataverse;
+using Sprk.Bff.Api.Services.Finance.Files;
+using Sprk.Bff.Api.Services.Jobs;
+using Sprk.Bff.Api.Services.Rules.Execution;
+using Sprk.Bff.Api.Services.Rules.Recalculation;
+using Sprk.Bff.Api.Services.Rules.Release;
+using Sprk.Bff.Api.Services.Rules.Store;
+using Sprk.Bff.Api.Tests.Services.Rules.Store;
+using Xunit;
+using W = Sprk.Bff.Api.Tests.Services.Rules.Recalculation.RecalculationWorld;
+
+namespace Sprk.Bff.Api.Tests.Services.Rules.Recalculation;
+
+/// <summary>
+/// The <c>rules.recalculate</c> job, its release handler and the Recalculation area's registrations (spaarke-rules-engine-r1 task 413a-4;
+/// <c>notes/task-413-design-escalation.md</c> decisions 4 to 6, D6; uac-r2 F4-1 and pass 2 F4). Over the real compute
+/// (<see cref="RecalculationWorld"/>), the real change-set store (<see cref="ChangeSetStoreRig"/>) and the real rules store with the
+/// committed release imported (<see cref="RulesStoreRig"/>).
+/// </summary>
+public class RecalculationJobHandlerTests
+{
+    private static readonly LocalDate Due = new(2027, 3, 1);
+    private static readonly LocalDate Final = new(2027, 6, 1);
+    private static readonly LocalDate NewDue = new(2027, 3, 15);
+    private static readonly LocalDate NewFinal = new(2027, 6, 15);
+
+    // ── The run ──
+
+    [Fact(DisplayName = "413a-4 (must-not-fire): the job computes the release's change set over the affected Actions and stores it, counts only on the row")]
+    public async Task TheJob_ComputesAndStoresTheChangeSet()
+    {
+        var rig = await JobRig.CreateAsync();
+        await rig.DocketAsync();
+        rig.Plans = id => id == W.Action ? W.Plan(RulesReleaseFiles.ReleaseId, W.TaskIntent("m1", 1, NewDue, NewFinal)) : null;
+
+        var outcome = await rig.RunAsync();
+
+        outcome.Status.Should().Be(JobStatus.Completed, outcome.ErrorMessage);
+        rig.Evaluated.Should().Equal(W.Action);
+        var row = rig.Row;
+        row.GetAttributeValue<int>("sprk_changedcount").Should().Be(1);
+        row.GetAttributeValue<int>("sprk_errorcount").Should().Be(0);
+        var loaded = await rig.Store.Store.LoadAsync(rig.RunId, CancellationToken.None);
+        loaded.Outcome.Should().Be(ChangeSetLoadOutcome.Found);
+        loaded.ChangeSet!.ReleaseId.Should().Be(RulesReleaseFiles.ReleaseId);
+        loaded.ChangeSet.Items.Select(i => (i.Column, i.Before, i.After)).Should().BeEquivalentTo(new[]
+        {
+            (EventStateColumns.DueDate, (DateOnly?)new DateOnly(2027, 3, 1), (DateOnly?)new DateOnly(2027, 3, 15)),
+            (EngineEventColumns.FinalDueDate, (DateOnly?)new DateOnly(2027, 6, 1), (DateOnly?)new DateOnly(2027, 6, 15)),
+        });
+        rig.World.Updates.Should().BeEmpty("the job computes only: no Task is written");
+    }
+
+    [Fact(DisplayName = "413a-4 (must-fire): with no evaluator (production today) every affected Action is counted unevaluated and nothing is listed")]
+    public async Task WithTheProductionEvaluator_EveryActionIsUnevaluated()
+    {
+        var rig = await JobRig.CreateAsync();
+        await rig.DocketAsync();
+        rig.Affected = [W.Action, W.OtherAction];
+
+        var outcome = await rig.RunAsync(production: true);
+
+        outcome.Status.Should().Be(JobStatus.Completed, outcome.ErrorMessage);
+        rig.Row.GetAttributeValue<int>("sprk_errorcount").Should().Be(2);
+        rig.Row.GetAttributeValue<int>("sprk_changedcount").Should().Be(0);
+        (await rig.Store.Store.LoadAsync(rig.RunId, CancellationToken.None)).ChangeSet!.Items.Should().BeEmpty();
+        rig.World.Log.Text.Should().Contain(RecalculationCodes.ActionUnevaluated);
+    }
+
+    [Fact(DisplayName = "413a-4 F4-1 (must-fire, seeding proof): an unevaluated SECURE Action is counted only as waiting: not in the stored error count, its id nowhere stored")]
+    public async Task AnUnevaluatedSecureAction_IsNeverInTheStoredCounts()
+    {
+        var rig = await JobRig.CreateAsync();
+        rig.World.Rows[W.OtherAction]["sprk_regardingmatter"] = new EntityReference("sprk_matter", W.SecureMatter);
+        rig.Affected = [W.Action, W.OtherAction];
+
+        var outcome = await rig.RunAsync(production: true);
+
+        outcome.Status.Should().Be(JobStatus.Completed, outcome.ErrorMessage);
+        rig.Row.GetAttributeValue<int>("sprk_errorcount").Should().Be(1, "only the ordinary Action; the secure one is waiting, never stored");
+        var stored = string.Join("|", rig.Row.Attributes.Values.Select(v => v switch { EntityReference r => r.Id.ToString("D"), _ => v?.ToString() }))
+                     + string.Join("|", rig.Store.BlobTexts());
+        stored.Should().NotContain(W.OtherAction.ToString("D")).And.NotContain(W.SecureMatter.ToString("D"));
+    }
+
+    [Fact(DisplayName = "413a-4 (ADR-004): a second delivery finds the change set stored and does nothing (no evaluation, no write)")]
+    public async Task ASecondDelivery_DoesNothing()
+    {
+        var rig = await JobRig.CreateAsync();
+        await rig.DocketAsync();
+        (await rig.RunAsync(production: true)).Status.Should().Be(JobStatus.Completed);
+        var writes = rig.Store.Rows.Writes;
+        rig.Evaluated.Clear();
+        rig.Queries.Clear();
+
+        var again = await rig.RunAsync();
+
+        again.Status.Should().Be(JobStatus.Completed);
+        rig.Store.Rows.Writes.Should().Be(writes);
+        rig.Evaluated.Should().BeEmpty();
+        rig.Queries.Should().BeEmpty("the stored run is found before the Actions are read");
+    }
+
+    [Fact(DisplayName = "413a-4 (must-fire): a release that is no longer the applied one ends the run with nothing read or written")]
+    public async Task ASupersededRelease_DoesNothing()
+    {
+        var rig = await JobRig.CreateAsync();
+
+        var outcome = await rig.RunAsync(payload: new RecalculatePayload(Guid.Parse("413a4000-0000-4000-8000-0000000000e1")));
+
+        outcome.Status.Should().Be(JobStatus.Completed);
+        rig.Queries.Should().BeEmpty();
+        rig.Store.NothingStored.Should().BeTrue();
+    }
+
+    [Fact(DisplayName = "413a-4 (must-fire): no applied release is retried (Failure), nothing written")]
+    public async Task NoAppliedRelease_IsRetried()
+    {
+        var rig = await JobRig.CreateAsync(import: false);
+
+        var outcome = await rig.RunAsync();
+
+        outcome.Status.Should().Be(JobStatus.Failed);
+        outcome.ErrorMessage.Should().Be(RecalculationJobHandler.ReleaseUnavailableCode);
+        rig.Store.NothingStored.Should().BeTrue();
+    }
+
+    [Fact(DisplayName = "413a decision 4 (must-fire): more than 5,000 affected Actions is refused too_large before any evaluation; nothing stored")]
+    public async Task TooManyActions_AreRefused()
+    {
+        var rig = await JobRig.CreateAsync();
+        rig.Affected = Enumerable.Range(1, RecalculationChangeSet.MaxItems + 1).Select(i => new Guid($"413a4000-0000-4000-8000-{i:D12}")).ToList();
+
+        var outcome = await rig.RunAsync();
+
+        outcome.Status.Should().Be(JobStatus.Poisoned);
+        outcome.ErrorMessage.Should().Be(ChangeSetStoreCodes.TooLarge);
+        rig.Evaluated.Should().BeEmpty();
+        rig.Store.NothingStored.Should().BeTrue();
+    }
+
+    [Fact(DisplayName = "413a-4 (must-not-fire): no affected Action stores nothing")]
+    public async Task NoAffectedAction_StoresNothing()
+    {
+        var rig = await JobRig.CreateAsync();
+        rig.Affected = [];
+
+        (await rig.RunAsync()).Status.Should().Be(JobStatus.Completed);
+        rig.Store.NothingStored.Should().BeTrue();
+    }
+
+    [Fact(DisplayName = "413a-4: the affected Actions are the source Actions of engine rows this application created under another release")]
+    public async Task TheAffectedActionsQuery_IsEngineRowsOfThisApp_UnderAnotherRelease()
+    {
+        var rig = await JobRig.CreateAsync();
+        rig.Affected = [];
+
+        await rig.RunAsync();
+
+        var query = rig.Queries.Single();
+        query.EntityName.Should().Be(EngineEventColumns.Table);
+        query.Distinct.Should().BeTrue();
+        query.TopCount.Should().Be(RecalculationChangeSet.MaxItems + 1);
+        query.Criteria.Conditions.Select(c => (c.AttributeName, c.Operator, string.Join(",", c.Values))).Should().BeEquivalentTo(new[]
+        {
+            (EngineEventColumns.Source, ConditionOperator.Equal, EngineEventColumns.EngineSourceValue.ToString(System.Globalization.CultureInfo.InvariantCulture)),
+            (EngineEventColumns.ReleaseId, ConditionOperator.NotEqual, RulesReleaseFiles.ReleaseId),
+            (EngineEventColumns.SourceAction, ConditionOperator.NotNull, string.Empty),
+            ("createdby", ConditionOperator.Equal, W.App.ToString()),
+        });
+    }
+
+    // ── The payload: ids only, the run id derived on the server ──
+
+    [Theory(DisplayName = "ADR-015 / pass 2 (must-fire, seeding proof): a payload that is not exactly { ruleSetId } is poisoned; a run id is never taken from it")]
+    [InlineData("{}")]
+    [InlineData("{\"ruleSetId\":\"00000000-0000-0000-0000-000000000000\"}")]
+    [InlineData("{\"ruleSetId\":\"RULESET\",\"runId\":\"413a4000-0000-4000-8000-0000000000f1\"}")]
+    [InlineData("{\"ruleSetId\":\"RULESET\",\"rollbackRunId\":\"413a4000-0000-4000-8000-0000000000f2\"}")]
+    public async Task APayloadThatIsNotExactlyARuleSet_IsPoisoned(string json)
+    {
+        var rig = await JobRig.CreateAsync();
+        var job = RecalculationJobHandler.CreateJob(new RecalculatePayload(RulesStoreRig.RuleSetId), "corr-413a4");
+        job.Payload = JsonDocument.Parse(json.Replace("RULESET", RulesStoreRig.RuleSetId.ToString("D"), StringComparison.Ordinal));
+
+        var outcome = await rig.Handler(production: true).ProcessAsync(job, CancellationToken.None);
+
+        outcome.Status.Should().Be(JobStatus.Poisoned);
+        outcome.ErrorMessage.Should().Be(RecalculationJobHandler.PayloadInvalidCode);
+        rig.Store.NothingStored.Should().BeTrue();
+    }
+
+    [Fact(DisplayName = "ADR-004: the job is keyed on its run (derived from the rule set), carries ids only, and the run id is deterministic")]
+    public void TheJob_IsKeyedOnItsRun()
+    {
+        var a = RecalculationJobHandler.CreateJob(new RecalculatePayload(RulesStoreRig.RuleSetId), "corr-1");
+        var b = RecalculationJobHandler.CreateJob(new RecalculatePayload(RulesStoreRig.RuleSetId), "corr-2");
+        var runId = RecalculationJobHandler.RunIdFor(RulesStoreRig.RuleSetId);
+
+        a.JobType.Should().Be("rules.recalculate");
+        a.IdempotencyKey.Should().Be(b.IdempotencyKey).And.Be($"rules-recalc-{runId:N}");
+        a.JobId.Should().NotBe(b.JobId);
+        a.Payload!.RootElement.EnumerateObject().Select(p => p.Name).Should().Equal("ruleSetId");
+        RecalculationJobHandler.RunIdFor(Guid.Parse("413a4000-0000-4000-8000-0000000000e1")).Should().NotBe(runId);
+        FluentActions.Invoking(() => RecalculationJobHandler.RunIdFor(Guid.Empty)).Should().Throw<ArgumentException>();
+    }
+
+    // ── The release handler ──
+
+    [Fact(DisplayName = "413a decision 6 (must-fire): applying a release enqueues rules.recalculate with the rule set id only; a re-import enqueues the same run")]
+    public async Task ApplyingARelease_EnqueuesItsRecalculation()
+    {
+        var jobs = Jobs(out var submitted);
+        var handler = new RecalculationReleaseHandler(jobs.Object, NullLogger<RecalculationReleaseHandler>.Instance);
+        var rules = new RulesStoreRig(handlers: handler);
+
+        (await rules.ImportAsync()).Outcome.Should().Be(ReleaseImportOutcome.Applied);
+        await rules.ImportAsync();
+
+        submitted.Should().HaveCount(2);
+        submitted.Should().OnlyContain(j => j.JobType == RecalculationJobHandler.JobTypeName
+                                            && j.IdempotencyKey == RecalculationJobHandler.KeyFor(RecalculationJobHandler.RunIdFor(RulesStoreRig.RuleSetId)));
+        submitted[0].Payload!.RootElement.GetRawText().Should().Be($"{{\"ruleSetId\":\"{RulesStoreRig.RuleSetId:D}\"}}");
+    }
+
+    // ── The registrations ──
+
+    [Fact(DisplayName = "413a-4 (413a-2b): the change-set store asks THE registered owner resolver (the app-only singleton), and the job and release handler are registered")]
+    public async Task TheRegistrations_UseTheRegisteredSingletonResolver()
+    {
+        var storeRig = new ChangeSetStoreRig();
+        var services = new ServiceCollection().AddLogging()
+            .AddSingleton<IConfiguration>(new ConfigurationBuilder().Build())
+            .AddRulesModule();
+        services.AddSingleton(storeRig.Rows.Mock.Object);
+        services.AddSingleton(storeRig.Files.Service);
+        services.AddSingleton(storeRig.Files.Owners.Object);
+        services.AddSingleton(Jobs(out _).Object);
+
+        services.Should().ContainSingle(d => d.ServiceType == typeof(ChangeSetStore) && d.Lifetime == ServiceLifetime.Scoped && d.ImplementationFactory != null);
+        services.Where(d => d.ServiceType == typeof(IJobHandler)).Select(d => d.ImplementationType).Should().Contain(typeof(RecalculationJobHandler));
+        services.Where(d => d.ServiceType == typeof(IReleaseImportedHandler)).Select(d => d.ImplementationType).Should().Contain(typeof(RecalculationReleaseHandler));
+        services.Should().ContainSingle(d => d.ServiceType == typeof(RecalculationService) && d.Lifetime == ServiceLifetime.Scoped);
+        services.Should().ContainSingle(d => d.ServiceType == typeof(RollbackService) && d.Lifetime == ServiceLifetime.Scoped);
+        new ServiceCollection().AddRecordOwnershipResolverForTest().Single().Lifetime.Should().Be(ServiceLifetime.Singleton);
+
+        await using var provider = services.BuildServiceProvider(new ServiceProviderOptions { ValidateScopes = true });
+        await using var scope = provider.CreateAsyncScope();
+        var store = scope.ServiceProvider.GetRequiredService<ChangeSetStore>();
+
+        (await store.SaveAsync(ChangeSets.Mixed(), null, CancellationToken.None)).Outcome.Should().Be(ChangeSetSaveOutcome.Stored);
+        storeRig.Files.OwnerContexts.Select(q => q.ChildEntityLogicalName).Should().Equal("sprk_rulesimulation", StoredFileSchema.Entity);
+        storeRig.Files.OwnerContexts.Should().OnlyContain(q => q.RulesChangeSet);
+    }
+
+    private static Mock<JobSubmissionService> Jobs(out List<JobContract> submitted)
+    {
+        var list = new List<JobContract>();
+        submitted = list;
+        var options = new Mock<IOptions<ServiceBusOptions>>();
+        options.Setup(o => o.Value).Returns(new ServiceBusOptions
+        {
+            QueueName = "test-jobs",
+            CommunicationQueueName = "test-comms",
+            ConnectionString = "Endpoint=sb://test.servicebus.windows.net/;SharedAccessKeyName=k;SharedAccessKey=v",
+        });
+        var jobs = new Mock<JobSubmissionService>(MockBehavior.Strict, options.Object, Mock.Of<ILogger<JobSubmissionService>>(), new Mock<ServiceBusClient>().Object);
+        jobs.Setup(j => j.SubmitJobAsync(It.IsAny<JobContract>(), It.IsAny<CancellationToken>()))
+            .Returns<JobContract, CancellationToken>((job, _) =>
+            {
+                list.Add(job);
+                return Task.CompletedTask;
+            });
+        return jobs;
+    }
+
+    /// <summary>The job over the real compute, store and rules store; the affected-Action read is a recorded fake.</summary>
+    private sealed class JobRig
+    {
+        private JobRig()
+        {
+            Selection.Setup(d => d.GetCurrentIdentityIdAsync(It.IsAny<CancellationToken>())).ReturnsAsync(W.App);
+            Selection.Setup(d => d.RetrieveMultipleAsync(It.IsAny<QueryExpression>(), It.IsAny<CancellationToken>()))
+                .Returns<QueryExpression, CancellationToken>((query, _) =>
+                {
+                    Queries.Add(query);
+                    return Task.FromResult(new EntityCollection(Affected
+                        .Select(id => new Entity(EngineEventColumns.Table, Guid.NewGuid()) { [EngineEventColumns.SourceAction] = new EntityReference(EngineEventColumns.Table, id) })
+                        .ToList()));
+                });
+        }
+
+        public RecalculationWorld World { get; } = new();
+
+        public ChangeSetStoreRig Store { get; } = new();
+
+        public RulesStoreRig Rules { get; } = new();
+
+        public Mock<IGenericEntityService> Selection { get; } = new(MockBehavior.Strict);
+
+        public List<QueryExpression> Queries { get; } = [];
+
+        public List<Guid> Affected { get; set; } = [W.Action];
+
+        public List<Guid> Evaluated { get; } = [];
+
+        public Func<Guid, OutcomePlan?> Plans { get; set; } = _ => null;
+
+        public Guid RunId => RecalculationJobHandler.RunIdFor(RulesStoreRig.RuleSetId);
+
+        public Entity Row => Store.Rows.Rows[ReleaseManifestRow.RecalculationSimulationIdFor(RunId)];
+
+        public static async Task<JobRig> CreateAsync(bool import = true)
+        {
+            var rig = new JobRig();
+            if (import)
+                (await rig.Rules.ImportAsync()).Outcome.Should().Be(ReleaseImportOutcome.Applied);
+            return rig;
+        }
+
+        /// <summary>One engine Task (member m1) on the Action, created by a v1 evaluation under the earlier release.</summary>
+        public async Task DocketAsync() =>
+            (await World.EvaluateAsync(W.Plan(W.Release1, W.TaskIntent("m1", 1, Due, Final)), Guid.Parse("413a4000-0000-4000-8000-0000000e0001"), W.Release1))
+                .State.Should().Be(Sprk.Bff.Api.Services.Rules.Evaluation.PlanExecutionState.Executed);
+
+        public RecalculationJobHandler Handler(bool production = false)
+        {
+            var provider = new ServiceCollection()
+                .AddSingleton(Selection.Object)
+                .AddSingleton(Store.Store)
+                .AddSingleton(World.Service())
+                .AddSingleton(Rules.Store)
+                .BuildServiceProvider();
+            return new RecalculationJobHandler(provider, World.Log.For<RecalculationJobHandler>())
+            {
+                Evaluator = production
+                    ? RecalculationJobHandler.NoEvaluator
+                    : (id, _) =>
+                    {
+                        Evaluated.Add(id);
+                        return Task.FromResult(Plans(id));
+                    },
+            };
+        }
+
+        public Task<JobOutcome> RunAsync(bool production = false, RecalculatePayload? payload = null) =>
+            Handler(production).ProcessAsync(
+                RecalculationJobHandler.CreateJob(payload ?? new RecalculatePayload(RulesStoreRig.RuleSetId), "corr-413a4"), CancellationToken.None);
+    }
+}
+
+internal static class RecalculationRegistrationTestExtensions
+{
+    /// <summary>The production resolver registration, as the BFF makes it (to read its lifetime).</summary>
+    public static IServiceCollection AddRecordOwnershipResolverForTest(this IServiceCollection services) =>
+        Sprk.Bff.Api.Services.Dataverse.Extensions.MetadataServiceExtensions.AddRecordOwnershipResolver(services);
+}

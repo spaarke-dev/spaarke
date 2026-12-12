@@ -12,7 +12,9 @@ namespace Sprk.Bff.Api.Services.Rules.Recalculation;
 /// </summary>
 /// <remarks>Schema <c>/2</c> (task 413a-3, design escalation D8): the set's release, and on each changed line the new rule version and content
 /// hash and the Task's stamp before the change (ids and hashes only); D10/D11: claim-only lines and their count (<c>claimOnlyCount</c>), and
-/// the engine and calendar versions current at compute on every changed and claim-only line. A <c>/1</c> report is not read.</remarks>
+/// the engine and calendar versions current at compute on every changed and claim-only line. A <c>/1</c> report is not read. Task 413a-4
+/// (413a-3 notes section 12): <c>notSelectedCount</c>, the K3 rows counted under <c>rules.recalc.row_not_selected</c> (a count of non-secure
+/// rows; part of the row's error count). A <c>/2</c> report written before it reads as 0.</remarks>
 internal static class ChangeSetReport
 {
     /// <summary>The report's schema marker; a later shape gets a new one.</summary>
@@ -33,14 +35,17 @@ internal static class ChangeSetReport
     {
         ArgumentNullException.ThrowIfNull(changeSet);
         var document = new ReportDocument(
-            Schema, changeSet.RunId, changeSet.ReleaseId, changeSet.ClaimOnlyCount, changeSet.Items.Select(item => (ReportLine?)ToLine(item)).ToList());
+            Schema, changeSet.RunId, changeSet.ReleaseId, changeSet.ClaimOnlyCount, changeSet.Items.Select(item => (ReportLine?)ToLine(item)).ToList())
+        {
+            NotSelectedCount = changeSet.NotSelectedCount,
+        };
         return JsonSerializer.SerializeToUtf8Bytes(document, Options);
     }
 
     /// <summary>
     /// The release and items of a stored report for <paramref name="runId"/>, or <see langword="null"/> when the bytes are not a well-formed
     /// report of that run: unknown members, another schema or run, no release, an unknown kind, a claim-only count that is not the number of
-    /// claim-only lines, or an item that fails
+    /// claim-only lines, a negative not-selected count, or an item that fails
     /// <see cref="ChangeSetItem.Problem"/>. Fails closed: a report that cannot be read whole is not read.
     /// </summary>
     internal static ChangeSetReportContent? Read(ReadOnlySpan<byte> bytes, Guid runId)
@@ -56,7 +61,7 @@ internal static class ChangeSetReport
         }
 
         if (document is null || document.Schema != Schema || document.RunId != runId || document.Items is null
-            || string.IsNullOrWhiteSpace(document.ReleaseId))
+            || string.IsNullOrWhiteSpace(document.ReleaseId) || document.NotSelectedCount < 0)
             return null;
 
         var items = new List<ChangeSetItem>(document.Items.Count);
@@ -70,7 +75,7 @@ internal static class ChangeSetReport
         if (document.ClaimOnlyCount != items.Count(i => i.Kind == ChangeSetItemKind.ClaimOnly))
             return null;
 
-        return new ChangeSetReportContent(document.ReleaseId, items);
+        return new ChangeSetReportContent(document.ReleaseId, items) { NotSelectedCount = document.NotSelectedCount };
     }
 
     private static ReportLine ToLine(ChangeSetItem item) => new(
@@ -118,7 +123,11 @@ internal static class ChangeSetReport
         _ => throw new ArgumentOutOfRangeException(nameof(kind), kind, "Not a change-set item kind."),
     };
 
-    private sealed record ReportDocument(string? Schema, Guid RunId, string? ReleaseId, int ClaimOnlyCount, List<ReportLine?>? Items);
+    private sealed record ReportDocument(string? Schema, Guid RunId, string? ReleaseId, int ClaimOnlyCount, List<ReportLine?>? Items)
+    {
+        /// <summary>Task 413a-4: the K3 not-selected count; absent in an earlier <c>/2</c> report, read as 0.</summary>
+        public int NotSelectedCount { get; init; }
+    }
 
     private sealed record ReportLine(
         string? Kind, Guid? Task, string? Column, DateOnly? Before, DateOnly? After,
@@ -128,5 +137,9 @@ internal static class ChangeSetReport
     private sealed record ReportStamp(string? RuleVersion, string? ReleaseId, string? ContentHash, string? EngineVersion, string? CalendarVersion);
 }
 
-/// <summary>What a stored report holds: the set's release and its items (<see cref="ChangeSetReport.Read"/>).</summary>
-internal sealed record ChangeSetReportContent(string ReleaseId, IReadOnlyList<ChangeSetItem> Items);
+/// <summary>What a stored report holds: the set's release, its items and its not-selected count (<see cref="ChangeSetReport.Read"/>).</summary>
+internal sealed record ChangeSetReportContent(string ReleaseId, IReadOnlyList<ChangeSetItem> Items)
+{
+    /// <summary>Task 413a-4: <see cref="RecalculationChangeSet.NotSelectedCount"/> as the report carries it.</summary>
+    public int NotSelectedCount { get; init; }
+}
