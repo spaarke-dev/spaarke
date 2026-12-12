@@ -1,6 +1,6 @@
 # Current Task State
 
-> **Last Updated:** 2026-12-12 (task 206 closed; next 207)
+> **Last Updated:** 2026-12-12 (task 207 in progress)
 > History: `notes/handoff-history/current-task-2026-12-08a.md` (state before task 202), `notes/handoff-history/current-task-2026-12-07a.md` (done items through 2026-12-07), `notes/handoff-history/current-task-2026-12-02a.md` (state through 2026-12-01), plus `-2026-11-28a`, `-26a`, `-24a`, `-20a`, `-16a`, `-15a` and `-13a`.
 
 ## Owner mode
@@ -11,7 +11,11 @@
 
 ## Now — read first
 
-- **NEXT: task 207** (`tasks/207-stacked-spend-timeline.poml`, FULL, sonnet/high; EB-D-280): stacked approved / pending / accrued timeline plus an empty-state message. Status not-started; begin Step 1 via task-execute. Touches the BFF (FinanceRollupService timeline JSON): run /conflict-check, and the RecordSection PCF (next version 1.0.4).
+- **ACTIVE: task 207** (`tasks/207-stacked-spend-timeline.poml`, FULL; EB-D-280), in progress 2026-12-12. Worktree **C:\wt207**, branch `feat/ebilling-stacked-spend-timeline` from master 8599517c8b, pushed (no PR yet). Conflict check: no open PR touches the files.
+  - DONE 00b60053d3 (BFF): `FinanceBaseValues.ReadPendingInvoicesAsync` (open rows) + `SumPending`; `ReadPendingAsync` unchanged in result. `FinanceRollupService` reads pending once (with invoice date) before the counted PATCH; timeline rows `{month, spend, pending}`; a pending read fault writes the old `{month, spend}` shape. Tests: 188/188 filtered Finance (3 new: 2 in SpendServerWrittenSourcesTests T207_*, 1 in FinanceRollupPayloadTests). dotnet format clean. FinanceBaseValues.cs is ontology-r1's file: send them the PR for review.
+  - WIP 976984a70a (frontend, tests NOT yet run for RecordSection): shared `parseTimelineStacks` in Spaarke.UI.Components utils/timelineSeries.ts (jest 27/27); new `StackedBarChart` in Spaarke.Visuals (VerticalStackedBarChart; jest 13/13 with BarChart; tsc clean); RecordSection layout `timeline.series` / `fieldSeries` / `emptyText` (recordSectionConfig.ts sanitizeTimeline + buildSectionSelect), `TimelineFieldCell.buildTimelineModel` (series all-zero dropped; nothing to plot → emptyText; single-series all-zero now shows "No timeline"), mock `StackedBarChart` in __mocks__/spaarkeVisuals.tsx, 6 new tests at the end of __tests__/RecordSection.test.tsx.
+  - NEXT: run RecordSection jest (jest maps ui-components to source); add sanitizeTimeline tests to __tests__/recordSectionConfig.test.ts; RecordSection version 1.0.4 in every pcf-deploy location; `npm run build:prod`; update `scripts/ebilling/Set-EbillingFinancialsSection.ps1` layout (series spend "Approved" / pending "Pending", fieldSeries "Accrued" sprk_accruedspend + sprk_accruedreportingdate, emptyText) + its Pester; docs (json-field-schemas timeline shape); code review + adversarial reviewer; PR (ontology-r1 review for FinanceBaseValues); BFF deploy via uac-r2; PCF import + form re-apply on owner OK.
+  - Machine is slow: a 2-file jest run took ~8 min; run jest in the background.
 - **task 206** ✅ closed 2026-12-12: merged cdd276e1bd (#4122), live on dev 2026-12-11 22:30Z, owner check AR passed (Total Incurred Spend updates after an accrual save without Refresh). Portfolio Tasks Completed 204. On dev the stored customcontrol row for RecordSection still says 1.0.1 although the 1.0.3 bundle loads (ISS-073 #4169); a later PCF import may hit the same thing.
 - Task 205 open owner question: run Recalculate for the 100 dev matters/projects with an empty pending count (no nightly roll-up exists).
 - Branch work/ebilling-r1 merged with master 2026-12-11 (00a3854656 + stale DEF-018 test removed); only PR #3805 test files differ from master.
