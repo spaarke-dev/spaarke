@@ -380,12 +380,14 @@ public class PlaybookSchedulerJobTests
         child.SkippedNoReadAccessCount.Should().Be(2);
         VerifyLogged(LogLevel.Information, null, Times.Exactly(2), "each skipped user is logged at Information", "no read access");
         VerifyLogged(LogLevel.Warning, null, Times.Never(), "a skipped user is not a failure", "failed for user");
+        VerifyLogged(LogLevel.Warning, PlaybookSchedulerJob.EveryUserSkippedEventId, Times.Never(), "one user could read");
         VerifyLogged(LogLevel.Error, null, Times.Never());
+        child.ErrorMessage.Should().BeNull();
         VerifyLastRunPersisted(playbook.Id, Times.Once());
     }
 
     [Fact]
-    public async Task ExecuteAsync_EveryUserSkippedForNoReadAccess_IsNotATotalFailure()
+    public async Task ExecuteAsync_EveryUserSkippedForNoReadAccess_IsNotATotalFailure_ButWarnsWithItsOwnEvent()
     {
         var playbook = CreatePlaybookEntity(Guid.NewGuid(), "Tasks Overdue");
         SetupPlaybookQuery(new List<Entity> { playbook });
@@ -399,6 +401,9 @@ public class PlaybookSchedulerJobTests
         var child = ParseChildren(result.ResultJson!).Single();
         child.FailureCount.Should().Be(0);
         child.SkippedNoReadAccessCount.Should().Be(3);
+        child.Status.Should().Be("Succeeded", "a Failed child re-runs hourly, and every re-run would skip everyone again");
+        child.ErrorMessage.Should().Contain("All 3 user run(s) were skipped");
+        VerifyLogged(LogLevel.Warning, PlaybookSchedulerJob.EveryUserSkippedEventId, Times.Once());
         VerifyLogged(LogLevel.Error, PlaybookSchedulerJob.TotalFailureEventId, Times.Never());
         VerifyLastRunPersisted(playbook.Id, Times.Once());
     }
@@ -459,6 +464,13 @@ public class PlaybookSchedulerJobTests
         yield return PlaybookStreamEvent.RunFailed(
             Guid.NewGuid(), playbookId, "Query Tasks: no rows returned", failureCode: failureCode);
     }
+
+    [Theory]
+    [InlineData(0, 0, false)]
+    [InlineData(3, 3, true)]
+    [InlineData(3, 2, false)]
+    public void EveryUserSkipped_OnlyWhenEveryTargetedUserWasSkipped(int users, int skipped, bool expected) =>
+        PlaybookSchedulerJob.EveryUserSkipped(users, skipped).Should().Be(expected);
 
     [Theory]
     [InlineData(0, 0, false)]

@@ -38,16 +38,17 @@ namespace Sprk.Bff.Api.Services.Ai.Nodes;
 public sealed class QueryDataverseNodeExecutor : INodeExecutor
 {
     /// <summary>Stable reason code: the run has no user to evaluate the query as; nothing was queried.</summary>
-    public const string NoRunUserCode = "query_dataverse.no_run_user";
+    public const string NoRunUserCode = NodeErrorCodes.QueryNoRunUser;
 
     /// <summary>
     /// Stable reason code: the run's user holds no Read privilege on a table the query reads (Dataverse's access-check 403
-    /// naming <c>prvRead{table}</c>); nothing was returned. A scheduled fan-out counts it as skipped, not failed.
+    /// naming that user as the principal and <c>prvRead{table}</c>); nothing was returned. A scheduled fan-out counts it as
+    /// skipped, not failed. A 403 naming any other principal is <see cref="IdentityRefusedCode"/>.
     /// </summary>
-    public const string NoReadAccessCode = "query_dataverse.no_read_access";
+    public const string NoReadAccessCode = NodeErrorCodes.QueryNoReadAccess;
 
     /// <summary>Stable reason code: Dataverse refused to run the query as the run's user (any other HTTP 403); nothing was returned.</summary>
-    public const string IdentityRefusedCode = "query_dataverse.identity_refused";
+    public const string IdentityRefusedCode = NodeErrorCodes.QueryIdentityRefused;
 
     /// <summary>Stable reason code: the query as the run's user failed; nothing was returned and it was not retried.</summary>
     public const string QueryFailedCode = "query_dataverse.query_failed";
@@ -250,10 +251,11 @@ public sealed class QueryDataverseNodeExecutor : INodeExecutor
             {
                 results = await ExecuteFetchXmlAsUserAsync(resolvedFetchXml, fetch, runUserId, cancellationToken);
             }
-            catch (DataverseForbiddenException ex) when (fetch.TableNames.Any(ex.IsMissingReadPrivilegeOn))
+            catch (DataverseForbiddenException ex) when (fetch.TableNames.Any(table => ex.IsMissingReadPrivilegeOn(table, runUserId)))
             {
-                // The run's user cannot read a table the query reads. An expected answer, not a fault (a scheduled
-                // fan-out reaches users without the role), so it is logged at Information, and nothing is returned.
+                // The run's user cannot read a table the query reads: Dataverse's access check names this user and prvRead on
+                // one of the query's tables. An expected answer, not a fault (a scheduled fan-out reaches users without the
+                // role), so it is logged at Information, and nothing is returned. A 403 that names anyone else is a refusal.
                 _logger.LogInformation(
                     "QueryDataverse node {NodeId}: the run's user has no read access to a table this query reads ({Code}); nothing was returned",
                     context.Node.Id, NoReadAccessCode);
@@ -264,9 +266,11 @@ public sealed class QueryDataverseNodeExecutor : INodeExecutor
                     NoReadAccessCode,
                     NodeExecutionMetrics.Timed(startedAt, DateTimeOffset.UtcNow));
             }
-            catch (Exception ex) when (ex is not OperationCanceledException)
+            catch (Exception ex) when (ex is not OperationCanceledException && !IsThrottled(ex))
             {
                 // Fail closed: a query Dataverse would not run as the run's user is never retried under another identity.
+                // A 429 is not caught here: it reaches the orchestrator's rate-limit retry, which runs this node again with the
+                // same run context, so the same user.
                 var refused = ex is HttpRequestException { StatusCode: System.Net.HttpStatusCode.Forbidden };
                 var code = refused ? IdentityRefusedCode : QueryFailedCode;
                 var detail = ex is DataverseForbiddenException forbidden && forbidden.ErrorCode is not null
@@ -303,7 +307,7 @@ public sealed class QueryDataverseNodeExecutor : INodeExecutor
                 textContent: $"Query returned {results.Count} records",
                 metrics: NodeExecutionMetrics.Timed(startedAt, DateTimeOffset.UtcNow));
         }
-        catch (Exception ex)
+        catch (Exception ex) when (!IsThrottled(ex))
         {
             _logger.LogError(ex, "QueryDataverse node {NodeId} failed: {ErrorMessage}", context.Node.Id, ex.Message);
             return NodeOutput.Error(
@@ -314,6 +318,10 @@ public sealed class QueryDataverseNodeExecutor : INodeExecutor
                 NodeExecutionMetrics.Timed(startedAt, DateTimeOffset.UtcNow));
         }
     }
+
+    /// <summary>Dataverse throttled the read (HTTP 429): left to the orchestrator's rate-limit retry, never a node failure.</summary>
+    private static bool IsThrottled(Exception ex) =>
+        ex is HttpRequestException { StatusCode: System.Net.HttpStatusCode.TooManyRequests };
 
     /// <summary>
     /// Substitutes the FetchXML template variables. <paramref name="today"/> is the run user's local calendar date

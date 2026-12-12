@@ -104,6 +104,17 @@ public sealed class PlaybookSchedulerJob : IScheduledJob
     /// </summary>
     internal static readonly EventId TotalFailureEventId = new(46101, "NotificationPlaybookTotalFailure");
 
+    /// <summary>
+    /// The event logged (at Warning) when every targeted user's run of a playbook was skipped because no user could read a
+    /// table its QueryDataverse node reads (#4179). Not a failure: the run advances (see <see cref="EveryUserSkipped"/>). It
+    /// says either that no one holds the role the playbook needs, or that the roles or the query changed.
+    /// </summary>
+    internal static readonly EventId EveryUserSkippedEventId = new(46102, "NotificationPlaybookEveryUserSkipped");
+
+    /// <summary>True when at least one user was targeted and every one of them was skipped for no read access (#4179).</summary>
+    internal static bool EveryUserSkipped(int userCount, int skippedNoReadAccess) =>
+        userCount > 0 && skippedNoReadAccess >= userCount;
+
     /// <summary>True when every one of at least one targeted user's runs failed (ISS-018, D-78).</summary>
     internal static bool IsTotalFailure(int userCount, int failureCount) => userCount > 0 && failureCount >= userCount;
 
@@ -278,6 +289,22 @@ public sealed class PlaybookSchedulerJob : IScheduledJob
                     await PersistLastRunTimestampAsync(entityService, playbookId, now, cancellationToken)
                         .ConfigureAwait(false);
 
+                    // #4179: every user skipped for no read access. Kept Succeeded and advanced, not Failed: a Failed child
+                    // re-runs every hour, and with no one able to read the playbook's tables every re-run skips everyone again.
+                    // It is a configuration state (roles, or the query), so it is a Warning with its own event id that an alert
+                    // can match, and the child says so.
+                    string? skippedMessage = null;
+                    if (EveryUserSkipped(userCount, skippedNoReadAccess))
+                    {
+                        _logger.LogWarning(
+                            EveryUserSkippedEventId,
+                            "Playbook {PlaybookId} ({Name}) was skipped for every user — {SkippedCount}/{UserCount} users have no read access " +
+                            "to a table it queries; nothing was sent (childCorrelationId={ChildCorrelationId})",
+                            playbookId, playbookName, skippedNoReadAccess, userCount, childCorrelationId);
+                        skippedMessage =
+                            $"All {userCount} user run(s) were skipped: no user could read a table this playbook queries (childCorrelationId={childCorrelationId}).";
+                    }
+
                     children.Add(new ChildPlaybookRun(
                         PlaybookId: playbookId,
                         PlaybookName: playbookName,
@@ -286,7 +313,7 @@ public sealed class PlaybookSchedulerJob : IScheduledJob
                         UserCount: userCount,
                         SuccessCount: successCount,
                         FailureCount: failureCount,
-                        ErrorMessage: null,
+                        ErrorMessage: skippedMessage,
                         SkippedNoReadAccessCount: skippedNoReadAccess));
                 }
                 catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
@@ -738,7 +765,8 @@ public sealed class PlaybookSchedulerJob : IScheduledJob
     /// <param name="SuccessCount">Users where orchestration completed without a RunFailed event.</param>
     /// <param name="FailureCount">Users where orchestration emitted RunFailed OR threw an exception (not a skipped user).</param>
     /// <param name="ErrorMessage">
-    /// Per-playbook error (only set on Status=Failed or Cancelled); <c>null</c> otherwise — per-user
+    /// Per-playbook error (set on Status=Failed or Cancelled, and on a Succeeded child whose every user was skipped for no
+    /// read access, #4179); <c>null</c> otherwise — per-user
     /// errors are not surfaced individually (kept in logs to bound payload size; per design
     /// guidance "keep the payload small").
     /// </param>

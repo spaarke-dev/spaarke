@@ -1,8 +1,11 @@
 using System.Reflection;
 using Microsoft.Xrm.Sdk.Query;
 using Spaarke.Dataverse;
+using Sprk.Bff.Api.Services.Ai.Membership;
 using Sprk.Bff.Api.Services.Ai.Nodes;
 using Sprk.Bff.Api.Services.Communication;
+using Sprk.Bff.Api.Services.Dataverse;
+using Sprk.Bff.Api.Services.Dataverse.Models;
 using Xunit;
 
 namespace Spaarke.ArchTests;
@@ -28,8 +31,20 @@ namespace Spaarke.ArchTests;
 /// </remarks>
 public sealed class QueryDataverseNodeImpersonationGuardTests
 {
+    /// <summary>
+    /// The Dataverse client namespaces, and the BFF's own namespaces whose services read Dataverse rows (many of them
+    /// app-only): the Dataverse services, the Dataverse infrastructure, membership, communication, access, and the AI tool
+    /// handlers for Dataverse.
+    /// </summary>
     private static readonly string[] DataverseNamespaces =
-        ["Spaarke.Dataverse", "Microsoft.Xrm.Sdk", "Microsoft.PowerPlatform.Dataverse.Client"];
+    [
+        "Spaarke.Dataverse", "Microsoft.Xrm.Sdk", "Microsoft.PowerPlatform.Dataverse.Client",
+        "Sprk.Bff.Api.Services.Dataverse", "Sprk.Bff.Api.Infrastructure.Dataverse", "Sprk.Bff.Api.Services.Ai.Membership",
+        "Sprk.Bff.Api.Services.Communication", "Sprk.Bff.Api.Services.Access", "Sprk.Bff.Api.Services.Ai.Handlers.Dataverse",
+    ];
+
+    /// <summary>Plain data shapes in a scanned namespace: every member is allowed, because none of them performs I/O.</summary>
+    private static readonly Type[] AllowedDataTypes = [typeof(EntityMetadataDto), typeof(AttributeDto), typeof(OptionSetDto)];
 
     private static readonly Type[] HttpClients =
         [typeof(HttpClient), typeof(HttpMessageInvoker), typeof(IHttpClientFactory)];
@@ -44,6 +59,8 @@ public sealed class QueryDataverseNodeImpersonationGuardTests
         (typeof(DataverseDateOnly), nameof(DataverseDateOnly.TryParse)),
         (typeof(DataverseForbiddenException), "get_" + nameof(DataverseForbiddenException.ErrorCode)),
         (typeof(DataverseForbiddenException), nameof(DataverseForbiddenException.IsMissingReadPrivilegeOn)),
+        // Column metadata (entity definitions, cached), never rows.
+        (typeof(MetadataService), nameof(MetadataService.GetMetadataAsync)),
     ];
 
     private static List<(MethodBase Caller, MethodBase Target)> References(Type type) =>
@@ -70,7 +87,8 @@ public sealed class QueryDataverseNodeImpersonationGuardTests
     }
 
     private static bool IsAllowed(MethodBase target) =>
-        Allowed.Any(a => a.Type == target.DeclaringType && a.Member == target.Name);
+        AllowedDataTypes.Contains(target.DeclaringType)
+        || Allowed.Any(a => a.Type == target.DeclaringType && a.Member == target.Name);
 
     [Fact(DisplayName = "#4179: QueryDataverseNodeExecutor reaches Dataverse only through the impersonated read, never an app-only read")]
     public void TheExecutor_NeverCallsAnAppOnlyRead()
@@ -100,6 +118,16 @@ public sealed class QueryDataverseNodeImpersonationGuardTests
         Assert.Contains(violations, v => v.Contains("DataverseWebApiService.RetrieveMultipleAppOnlyAsync", StringComparison.Ordinal));
     }
 
+    [Fact(DisplayName = "#4179 guard (must-fire): an app-only row read through a BFF Dataverse service fails the guard")]
+    public void ABffAppOnlyRowRead_Fails()
+    {
+        var violations = Violations(typeof(QueryNodeThatReadsThroughABffService));
+
+        Assert.Contains(violations, v => v.Contains("IRecordOwnershipResolver.ResolveOwningTeamAsync", StringComparison.Ordinal));
+        Assert.Contains(violations, v => v.Contains("IMembershipResolverService.ResolveAsync", StringComparison.Ordinal));
+        Assert.DoesNotContain(violations, v => v.Contains("GetMetadataAsync", StringComparison.Ordinal));
+    }
+
     [Fact(DisplayName = "#4179 guard (must-not-fire): the impersonated read and the entity-set lookup pass")]
     public void TheImpersonatedRead_Passes()
     {
@@ -115,6 +143,19 @@ internal sealed class QueryNodeThatReadsAppOnly(IGenericEntityService entities, 
 
     internal async Task<int> ViaTheWebApi(string fetchXml) =>
         (await webApi.RetrieveMultipleAppOnlyAsync("sprk_events", "fetchXml=" + Uri.EscapeDataString(fetchXml))).Count;
+}
+
+/// <summary>Must-fire fixture for <see cref="QueryDataverseNodeImpersonationGuardTests"/>: app-only reads through BFF services. Never called.</summary>
+internal sealed class QueryNodeThatReadsThroughABffService(
+    IRecordOwnershipResolver owners, IMembershipResolverService memberships, MetadataService metadata)
+{
+    internal async Task<object?> Read(Guid user)
+    {
+        var columns = await metadata.GetMetadataAsync("sprk_event", CancellationToken.None);
+        var team = await owners.ResolveOwningTeamAsync(null!, CancellationToken.None);
+        var matters = await memberships.ResolveAsync(user, "sprk_matter", null, CancellationToken.None);
+        return (columns, team, matters);
+    }
 }
 
 /// <summary>Must-not-fire fixture for <see cref="QueryDataverseNodeImpersonationGuardTests"/>: never called.</summary>

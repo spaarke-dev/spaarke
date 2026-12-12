@@ -1077,6 +1077,11 @@ public class DataverseWebApiService : IEventDataverseService, IFieldMappingDatav
             ? entitySetName
             : $"{entitySetName}?{odataQuery}";
 
+        // #4179: Dataverse refuses a request URL over 32,768 characters (a FetchXML naming hundreds of ids reaches it), so a
+        // longer read is sent as the same GET inside a $batch POST, under the same identity.
+        if ((_httpClient.BaseAddress?.AbsoluteUri.Length ?? 0) + url.Length > MaxGetUrlLength)
+            return await RetrieveMultipleRowsInBatchAsync(url, impersonateSystemUserId, ct).ConfigureAwait(false);
+
         // Request FormattedValue annotations so a lookup's display name (e.g. sprk_sentby → the sender's
         // systemuser display name) rides the SAME impersonated row as the lookup value itself. This is the
         // canonical Dataverse way to project a related record's name without a second query OR a broken/
@@ -1085,8 +1090,7 @@ public class DataverseWebApiService : IEventDataverseService, IFieldMappingDatav
         // V1.FormattedValue") that non-communication readers of this impersonated seam simply ignore.
         using var request = await CreateAuthenticatedRequestAsync(
             HttpMethod.Get, url, ct, impersonateSystemUserId);
-        request.Headers.TryAddWithoutValidation(
-            "Prefer", "odata.include-annotations=\"OData.Community.Display.V1.FormattedValue\"");
+        request.Headers.TryAddWithoutValidation("Prefer", FormattedValuePreference);
         // Headers first: the body of a 403 is read by TryReadErrorAsync, which tolerates one that cannot be read or decoded.
         // Buffering it inside SendAsync would let a bad charset or a stream fault replace the 403 with another exception.
         using var response = await _httpClient.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, ct);
@@ -1102,6 +1106,106 @@ public class DataverseWebApiService : IEventDataverseService, IFieldMappingDatav
 
         var data = await response.Content.ReadFromJsonAsync<ODataCollectionResponse>(cancellationToken: ct);
         return data?.Value ?? new List<Dictionary<string, JsonElement>>();
+    }
+
+    /// <summary>
+    /// The longest request URL (absolute, in characters) <see cref="RetrieveMultipleRowsAsync"/> sends as a plain GET. Dataverse
+    /// refuses a URL over 32,768 characters; a longer read goes inside a <c>$batch</c> POST (#4179).
+    /// </summary>
+    internal const int MaxGetUrlLength = 30_000;
+
+    private const string FormattedValuePreference = "odata.include-annotations=\"OData.Community.Display.V1.FormattedValue\"";
+
+    /// <summary>
+    /// The read of <see cref="RetrieveMultipleRowsAsync"/> for a URL too long for a GET: the same GET as the one request of a
+    /// <c>$batch</c> POST (the Web API's documented way to send a long query). When <paramref name="impersonateSystemUserId"/>
+    /// is set, the inner GET carries <c>MSCRMCallerID</c> for it (and so does the POST); <see cref="Guid.Empty"/> is refused
+    /// before anything is sent. The inner answer is read like the GET's: a 403 is a <see cref="DataverseForbiddenException"/>
+    /// with Dataverse's code and message, any other failure an <see cref="HttpRequestException"/> with the inner status (a 429
+    /// stays a 429), and an answer that cannot be read is a failure, never an empty result.
+    /// </summary>
+    private async Task<IReadOnlyList<Dictionary<string, JsonElement>>> RetrieveMultipleRowsInBatchAsync(
+        string url,
+        Guid? impersonateSystemUserId,
+        CancellationToken ct)
+    {
+        // The POST is built first, so an empty caller id is refused (ApplyAsSystemUser) before the body names it.
+        using var request = await CreateAuthenticatedRequestAsync(HttpMethod.Post, "$batch", ct, impersonateSystemUserId);
+        var boundary = "batch_" + Guid.NewGuid().ToString("N");
+        var body = new System.Text.StringBuilder()
+            .Append("--").Append(boundary).Append("\r\n")
+            .Append("Content-Type: application/http\r\n")
+            .Append("Content-Transfer-Encoding: binary\r\n\r\n")
+            .Append("GET ").Append(new Uri(_httpClient.BaseAddress!, url).AbsoluteUri).Append(" HTTP/1.1\r\n")
+            .Append("Accept: application/json\r\n")
+            .Append("Prefer: ").Append(FormattedValuePreference).Append("\r\n");
+        if (impersonateSystemUserId is { } caller)
+            body.Append(DataverseImpersonation.CallerIdHeader).Append(": ").Append(caller.ToString("D")).Append("\r\n");
+        body.Append("\r\n--").Append(boundary).Append("--\r\n");
+
+        request.Content = new StringContent(body.ToString(), System.Text.Encoding.UTF8);
+        request.Content.Headers.ContentType = MediaTypeHeaderValue.Parse($"multipart/mixed; boundary={boundary}");
+
+        using var response = await _httpClient.SendAsync(request, ct).ConfigureAwait(false);
+        response.EnsureSuccessStatusCode();
+        var responseBoundary = response.Content.Headers.ContentType?.Parameters
+            .FirstOrDefault(p => string.Equals(p.Name, "boundary", StringComparison.OrdinalIgnoreCase))?.Value?.Trim('"');
+        var text = await response.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
+
+        var (status, innerBody) = ReadSingleBatchAnswer(text, responseBoundary);
+        if (status == (int)System.Net.HttpStatusCode.Forbidden)
+        {
+            var (code, message) = TryReadError(innerBody);
+            throw new DataverseForbiddenException(code, message);
+        }
+
+        if (status is < 200 or > 299)
+        {
+            throw new HttpRequestException(
+                $"Response status code does not indicate success: {status} (in a $batch).",
+                inner: null,
+                statusCode: (System.Net.HttpStatusCode)status);
+        }
+
+        var data = JsonSerializer.Deserialize<ODataCollectionResponse>(innerBody);
+        return data?.Value ?? new List<Dictionary<string, JsonElement>>();
+    }
+
+    /// <summary>
+    /// The status and body of the one answer in a <c>$batch</c> response (<c>multipart/mixed</c>): the part's HTTP status line,
+    /// and what follows its headers. A response with no boundary, no part or no status line throws: it is never read as empty.
+    /// Internal for tests.
+    /// </summary>
+    internal static (int Status, string Body) ReadSingleBatchAnswer(string text, string? boundary)
+    {
+        if (string.IsNullOrWhiteSpace(boundary))
+            throw new HttpRequestException("The $batch response named no boundary.");
+
+        var delimiter = "--" + boundary;
+        var part = text.Split(delimiter, StringSplitOptions.None)
+            .Skip(1)
+            .FirstOrDefault(p => !p.StartsWith("--", StringComparison.Ordinal) && !string.IsNullOrWhiteSpace(p))
+            ?? throw new HttpRequestException("The $batch response carried no answer.");
+
+        var lines = part.Replace("\r\n", "\n", StringComparison.Ordinal).Split('\n');
+        var i = 0;
+        // The part's own headers (Content-Type: application/http, ...) end at the first blank line after them.
+        while (i < lines.Length && lines[i].Length == 0) i++;
+        while (i < lines.Length && lines[i].Length > 0) i++;
+        while (i < lines.Length && lines[i].Length == 0) i++;
+        if (i >= lines.Length)
+            throw new HttpRequestException("The $batch answer carried no status line.");
+
+        var statusLine = lines[i].Split(' ', 3, StringSplitOptions.RemoveEmptyEntries);
+        if (statusLine.Length < 2 || !statusLine[0].StartsWith("HTTP/", StringComparison.Ordinal)
+            || !int.TryParse(statusLine[1], System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out var status))
+            throw new HttpRequestException("The $batch answer's status line could not be read.");
+
+        // The answer's headers, then its body.
+        i++;
+        while (i < lines.Length && lines[i].Length > 0) i++;
+        var answerBody = i + 1 < lines.Length ? string.Join('\n', lines[(i + 1)..]).Trim() : string.Empty;
+        return (status, answerBody);
     }
 
     // ── POA (principalobjectaccess) primitives — messaging-communication-app-r1 task 043 ──────────────
@@ -1717,8 +1821,28 @@ public class DataverseWebApiService : IEventDataverseService, IFieldMappingDatav
         try
         {
             var body = await response.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
-            if (string.IsNullOrWhiteSpace(body))
-                return (null, null);
+            return TryReadError(body);
+        }
+        catch (Exception ex) when (ex is JsonException or HttpRequestException or IOException or InvalidOperationException
+                                       or NotSupportedException)
+        {
+            // An undecodable body (a bad charset, a stream fault) or a non-JSON one leaves code and message null; the 403 still
+            // identifies the failure. The same tolerated set as DataverseWebApiClient.CreateFailureAsync. Both callers treat
+            // (null, null) as "not an answer about the principal / not a missing privilege", never as success.
+            return (null, null);
+        }
+    }
+
+    /// <summary>
+    /// The OData <c>error.code</c> and <c>error.message</c> of an error body, or (null, null) when it is empty or not one. Shared
+    /// by a GET's answer and a <c>$batch</c> answer, so both read a 403 the same way.
+    /// </summary>
+    private static (string? Code, string? Message) TryReadError(string? body)
+    {
+        if (string.IsNullOrWhiteSpace(body))
+            return (null, null);
+        try
+        {
             using var document = JsonDocument.Parse(body);
             if (!document.RootElement.TryGetProperty("error", out var error) || error.ValueKind != JsonValueKind.Object)
                 return (null, null);
@@ -1728,12 +1852,8 @@ public class DataverseWebApiService : IEventDataverseService, IFieldMappingDatav
 
             return (StringOf(error, "code"), StringOf(error, "message"));
         }
-        catch (Exception ex) when (ex is JsonException or HttpRequestException or IOException or InvalidOperationException
-                                       or NotSupportedException)
+        catch (JsonException)
         {
-            // An undecodable body (a bad charset, a stream fault) or a non-JSON one leaves code and message null; the 403 still
-            // identifies the failure. The same tolerated set as DataverseWebApiClient.CreateFailureAsync. Both callers treat
-            // (null, null) as "not an answer about the principal / not a missing privilege", never as success.
             return (null, null);
         }
     }

@@ -98,7 +98,7 @@ public sealed class LookupUserMembershipNodeExecutor : INodeExecutor
     /// Stable reason code: the run has no user (<see cref="NodeExecutionContext.UserId"/>) to resolve memberships for;
     /// the resolver was not called.
     /// </summary>
-    public const string NoRunUserCode = "lookup_user_membership.no_run_user";
+    public const string NoRunUserCode = NodeErrorCodes.MembershipNoRunUser;
 
     private static readonly JsonSerializerOptions JsonOptions = new()
     {

@@ -106,9 +106,14 @@ public static class PlaybookFailureCategories
                 or PlaybookRunReasonCodes.RunLimit
                 or PlaybookRunReasonCodes.TimedOut => Transient,
 
-            // Refused: the caller's delegated access could not be obtained or ended.
+            // Refused: the caller's delegated access could not be obtained or ended; or a node evaluated as the run's user had no
+            // user, or Dataverse refused it (#4179).
             PlaybookRunReasonCodes.AuthUnavailable
-                or PlaybookRunReasonCodes.AuthExpired => Access,
+                or PlaybookRunReasonCodes.AuthExpired
+                or NodeErrorCodes.QueryNoRunUser
+                or NodeErrorCodes.QueryNoReadAccess
+                or NodeErrorCodes.QueryIdentityRefused
+                or NodeErrorCodes.MembershipNoRunUser => Access,
 
             // The input the node needs is missing or unusable.
             ToolErrorCodes.InvalidContent

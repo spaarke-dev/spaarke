@@ -57,4 +57,25 @@ public sealed class DataverseForbiddenException : HttpRequestException
             $"(?<![A-Za-z0-9_])prvRead{Regex.Escape(table.Trim())}(?![A-Za-z0-9_])",
             RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
     }
+
+    /// <summary>
+    /// <see cref="IsMissingReadPrivilegeOn(string)"/>, and the principal the message names is the user
+    /// <paramref name="principalSystemUserId"/>: Dataverse's access-check text names it as <c>Principal user (Id=&lt;guid&gt;, ...)</c>
+    /// (captured on dev: <c>projects/spaarke-ontology-platform-r1/notes/security-roles.md</c>). A message that names no principal
+    /// user, a team, or any other user (the application user, for one) is not this user's answer, so it is false (#4179).
+    /// </summary>
+    public bool IsMissingReadPrivilegeOn(string table, Guid principalSystemUserId)
+    {
+        if (principalSystemUserId == Guid.Empty || !IsMissingReadPrivilegeOn(table))
+            return false;
+
+        var principals = PrincipalUserId.Matches(ErrorMessage!);
+        return principals.Count > 0
+            && principals.All(m => Guid.TryParse(m.Groups["id"].Value, out var id) && id == principalSystemUserId);
+    }
+
+    private static readonly Regex PrincipalUserId = new(
+        @"Principal\s+user\s*\(\s*Id\s*=\s*(?<id>[^,)\s]+)",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant,
+        TimeSpan.FromMilliseconds(100));
 }

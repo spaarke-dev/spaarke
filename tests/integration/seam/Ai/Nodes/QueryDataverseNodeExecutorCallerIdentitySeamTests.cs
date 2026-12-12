@@ -152,9 +152,7 @@ public class QueryDataverseNodeExecutorCallerIdentitySeamTests
     {
         // Dataverse's access-check 403 for a user without Read on the table: a scheduled fan-out counts it as skipped.
         var (executor, query, entities) = Executor();
-        query.Fault = new DataverseForbiddenException(
-            DataverseWebApiService.AccessCheckDeniedErrorCode,
-            "Principal user (Id=x) is missing prvReadsprk_event privilege (Id=y) on OTC=10001 for entity 'sprk_event'.");
+        query.Fault = ReadDenied(RunUser, "sprk_event");
 
         var result = await executor.ExecuteAsync(Context(RunUser), CancellationToken.None);
 
@@ -162,6 +160,54 @@ public class QueryDataverseNodeExecutorCallerIdentitySeamTests
         result.ErrorCode.Should().Be(QueryDataverseNodeExecutor.NoReadAccessCode);
         query.Calls.Should().ContainSingle();
         entities.Verify(e => e.RetrieveMultipleAsync(It.IsAny<FetchExpression>(), It.IsAny<CancellationToken>()), Times.Never);
+    }
+
+    [Fact]
+    public async Task AReadDenial_NamingAnotherPrincipal_IsARefusal_NotASkip()
+    {
+        // The application user (or anyone but the run's user) missing prvRead is not this user's answer.
+        var (executor, query, _) = Executor();
+        query.Fault = ReadDenied(OtherUser, "sprk_event");
+
+        var result = await executor.ExecuteAsync(Context(RunUser), CancellationToken.None);
+
+        result.ErrorCode.Should().Be(QueryDataverseNodeExecutor.IdentityRefusedCode);
+    }
+
+    [Fact]
+    public async Task AReadDenial_NamingNoPrincipalUser_IsARefusal_NotASkip()
+    {
+        var (executor, query, _) = Executor();
+        query.Fault = new DataverseForbiddenException(
+            DataverseWebApiService.AccessCheckDeniedErrorCode,
+            "Principal team (Id=" + RunUser + ", type=9) is missing prvReadsprk_event privilege (Id=y) on OTC=10001.");
+
+        var result = await executor.ExecuteAsync(Context(RunUser), CancellationToken.None);
+
+        result.ErrorCode.Should().Be(QueryDataverseNodeExecutor.IdentityRefusedCode);
+    }
+
+    [Fact]
+    public async Task AReadDenial_OnATableTheQueryDoesNotRead_IsARefusal_NotASkip()
+    {
+        var (executor, query, _) = Executor();
+        query.Fault = ReadDenied(RunUser, "sprk_invoice");
+
+        var result = await executor.ExecuteAsync(Context(RunUser), CancellationToken.None);
+
+        result.ErrorCode.Should().Be(QueryDataverseNodeExecutor.IdentityRefusedCode);
+    }
+
+    [Fact]
+    public async Task AThrottledRead_IsLeftToTheOrchestratorsRetry_NotAQueryFailure()
+    {
+        var (executor, query, _) = Executor();
+        query.Fault = new HttpRequestException("throttled", inner: null, statusCode: HttpStatusCode.TooManyRequests);
+
+        var act = () => executor.ExecuteAsync(Context(RunUser), CancellationToken.None);
+
+        (await act.Should().ThrowAsync<HttpRequestException>()).Which.StatusCode.Should().Be(HttpStatusCode.TooManyRequests);
+        query.Calls.Should().ContainSingle().Which.Caller.Should().Be(RunUser);
     }
 
     // ── must-not-fire ────────────────────────────────────────────────────────────────────────
@@ -303,6 +349,12 @@ public class QueryDataverseNodeExecutorCallerIdentitySeamTests
         QueryDataverseNodeExecutor.SdkDateTime(webApi, behavior).Should().Be(expected);
 
     // ── helpers ──────────────────────────────────────────────────────────────────────────────
+
+    /// <summary>Dataverse's access-check 403 (the captured dev shape) for <paramref name="principal"/> missing Read on <paramref name="table"/>.</summary>
+    private static DataverseForbiddenException ReadDenied(Guid principal, string table) =>
+        new(DataverseWebApiService.AccessCheckDeniedErrorCode,
+            $"Principal user (Id={principal}, type=8, roleCount=1, privilegeCount=12, accessMode='0 Read-Write'), is missing "
+            + $"prvRead{table} privilege (Id=11111111-2222-3333-4444-555555555555) on OTC=10001 for entity '{table}'. context.Caller={principal}.");
 
     /// <summary>The SDK path's conversion, verbatim from the executor before #4179 (<c>ConvertAttributeValue</c>).</summary>
     private static Dictionary<string, object?> SdkPathItem(Microsoft.Xrm.Sdk.Entity entity)
