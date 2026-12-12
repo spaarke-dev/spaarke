@@ -65,7 +65,7 @@ import { SECTION_NOT_CONFIGURED_TEXT } from '../control/recordSectionConfig';
 import { resetSectionAuthForTests } from '../control/authInit';
 import { resolveSectionEntityContext } from '../control/entityContext';
 import { CONTROL_VERSION } from '../control/version';
-import { TIMELINE_STACK_COLORS } from '../control/TimelineFieldCell';
+import { TIMELINE_STACK_COLORS, buildTimelineModel } from '../control/TimelineFieldCell';
 
 interface IRecordSectionHostPropsLike {
   section?: { reloadOnChange?: number | null };
@@ -1233,5 +1233,74 @@ describe('single-series timeline with nothing to plot (task 207)', () => {
     renderHost(undefined);
     expect(await screen.findByText('No timeline')).toBeInTheDocument();
     expect(screen.queryByTestId('visuals-bar-chart')).toBeNull();
+  });
+});
+
+describe('buildTimelineModel: a stale or missing month window (task 207 review)', () => {
+  const TIMELINE = {
+    series: [
+      { key: 'spend', label: 'Approved' },
+      { key: 'pending', label: 'Pending' },
+    ],
+    fieldSeries: [{ label: 'Accrued', valueField: 'acc', dateField: 'accdate' }],
+  };
+  const NOW = new Date(Date.UTC(2026, 11, 12, 10, 0, 0)); // 2026-12-12
+
+  it('adds the months after the last roll-up up to an accrual dated this month, keeping 12 bars', () => {
+    const stored = JSON.stringify(
+      Array.from({ length: 12 }, (_, i) => ({
+        month: `${i < 1 ? '2025-12' : `2026-${String(i).padStart(2, '0')}`}`,
+        spend: 10,
+        pending: 0,
+      }))
+    );
+    const model = buildTimelineModel(stored, TIMELINE, { acc: 25, accdate: '2026-12-31' }, NOW);
+    expect(model.kind).toBe('stacked');
+    if (model.kind !== 'stacked') return;
+    expect(model.series.map(s => s.label)).toEqual(['Approved', 'Accrued']);
+    expect(model.points).toHaveLength(12);
+    expect(model.points[0].label).toBe('2026-01');
+    expect(model.points[11]).toEqual({ label: '2026-12', values: [0, 25] });
+  });
+
+  it('draws an accrual on a record with no stored timeline, in the last 12 months ending now', () => {
+    const model = buildTimelineModel(null, TIMELINE, { acc: 25, accdate: '2026-12-01' }, NOW);
+    expect(model.kind).toBe('stacked');
+    if (model.kind !== 'stacked') return;
+    expect(model.series.map(s => s.label)).toEqual(['Accrued']);
+    expect(model.points.map(p => p.label)).toEqual([
+      '2026-01',
+      '2026-02',
+      '2026-03',
+      '2026-04',
+      '2026-05',
+      '2026-06',
+      '2026-07',
+      '2026-08',
+      '2026-09',
+      '2026-10',
+      '2026-11',
+      '2026-12',
+    ]);
+    expect(model.points[11].values).toEqual([25]);
+  });
+
+  it('does not draw an accrual dated after the current month, and shows the empty text if nothing else is there', () => {
+    expect(buildTimelineModel(null, TIMELINE, { acc: 25, accdate: '2027-01-15' }, NOW)).toEqual({ kind: 'empty' });
+  });
+
+  it('crosses a year end when filling the months', () => {
+    const stored = JSON.stringify([{ month: '2026-11', spend: 10, pending: 5 }]);
+    const model = buildTimelineModel(
+      stored,
+      TIMELINE,
+      { acc: 7, accdate: '2027-01-03' },
+      new Date(Date.UTC(2027, 0, 20))
+    );
+    expect(model.kind === 'stacked' && model.points.map(p => [p.label, p.values.join('|')])).toEqual([
+      ['2026-11', '10|5|0'],
+      ['2026-12', '0|0|0'],
+      ['2027-01', '0|0|7'],
+    ]);
   });
 });

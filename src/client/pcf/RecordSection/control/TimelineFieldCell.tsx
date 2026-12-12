@@ -109,6 +109,29 @@ export function monthOf(raw: unknown): string | undefined {
   return match ? `${match[1]}-${match[2]}` : undefined;
 }
 
+/** The UTC "yyyy-MM" month of `now`: the server's roll-up keys its months in UTC. */
+export function currentMonthUtc(now: Date): string {
+  return `${now.getUTCFullYear()}-${String(now.getUTCMonth() + 1).padStart(2, '0')}`;
+}
+
+/** The "yyyy-MM" month after `month`. */
+function nextMonth(month: string): string {
+  const [year, m] = month.split('-').map(Number);
+  return m === 12 ? `${year + 1}-01` : `${year}-${String(m + 1).padStart(2, '0')}`;
+}
+
+/** The "yyyy-MM" month `count` months before `month`. */
+function monthsBefore(month: string, count: number): string {
+  const [year, m] = month.split('-').map(Number);
+  const index = year * 12 + (m - 1) - count;
+  return `${Math.floor(index / 12)}-${String((index % 12) + 1).padStart(2, '0')}`;
+}
+
+const MONTH_LABEL = /^\d{4}-\d{2}$/;
+
+/** Months in a server-written timeline (FinanceRollupService writes 12). */
+export const TIMELINE_MONTHS = 12;
+
 /**
  * Decide what a timeline cell draws (task 207).
  *
@@ -119,11 +142,18 @@ export function monthOf(raw: unknown): string | undefined {
  * series existed draws only the series it has. Nothing above 0 to plot (or a
  * malformed value): `empty`, so the cell shows its one-line text instead of an
  * empty chart area.
+ *
+ * The stored months end at the last roll-up, which can be weeks old, and a new
+ * record has none. A record-based value dated after the last stored month (up
+ * to the current UTC month) therefore adds zero months up to its own and keeps
+ * the last 12, so an accrual entered today is drawn without a roll-up. A value
+ * dated after the current month, or more than 12 months back, is not drawn.
  */
 export function buildTimelineModel(
   value: unknown,
   timeline?: RecordSectionTimelineConfig,
-  values?: Record<string, unknown> | null
+  values?: Record<string, unknown> | null,
+  now: Date = new Date()
 ): TimelineModel {
   const series = timeline?.series ?? [];
   if (series.length === 0) {
@@ -132,21 +162,47 @@ export function buildTimelineModel(
   }
 
   const stacks = parseTimelineStacks(value, { labelKey: timeline?.labelKey, seriesKeys: series.map(s => s.key) });
-  if (stacks.points.length === 0) return { kind: 'empty' };
+  const fieldValues = (timeline?.fieldSeries ?? []).map(s => {
+    const amount = values?.[s.valueField];
+    const month = monthOf(values?.[s.dateField]);
+    return typeof amount === 'number' && Number.isFinite(amount) && amount !== 0 && month !== undefined
+      ? { amount, month }
+      : undefined;
+  });
+
+  // Extend a stale or missing month window up to the latest record-based month (bounded by now).
+  let points: { label: string; values: number[] }[] = stacks.points.map(p => ({ label: p.label, values: p.values }));
+  const thisMonth = currentMonthUtc(now);
+  const latest = fieldValues
+    .map(f => f?.month)
+    .filter((m): m is string => m !== undefined && m <= thisMonth)
+    .sort()
+    .pop();
+  const monthLabels = points.every(p => MONTH_LABEL.test(p.label));
+  if (latest !== undefined && monthLabels) {
+    const last = points.length > 0 ? points[points.length - 1].label : undefined;
+    if (last === undefined || latest > last) {
+      let month = last === undefined ? monthsBefore(thisMonth, TIMELINE_MONTHS - 1) : nextMonth(last);
+      while (month <= latest) {
+        points.push({ label: month, values: series.map(() => 0) });
+        month = nextMonth(month);
+      }
+      points = points.slice(-TIMELINE_MONTHS);
+    }
+  }
+  if (points.length === 0) return { kind: 'empty' };
 
   const columns: { label: string; color: string; values: number[] }[] = series.map((s, index) => ({
     label: s.label,
     color: TIMELINE_STACK_COLORS[index % TIMELINE_STACK_COLORS.length],
-    values: stacks.points.map(point => point.values[index]),
+    values: points.map(point => point.values[index]),
   }));
   (timeline?.fieldSeries ?? []).forEach((s, index) => {
-    const amount = values?.[s.valueField];
-    const month = monthOf(values?.[s.dateField]);
-    const usable = typeof amount === 'number' && Number.isFinite(amount) && month !== undefined;
+    const field = fieldValues[index];
     columns.push({
       label: s.label,
       color: TIMELINE_STACK_COLORS[(series.length + index) % TIMELINE_STACK_COLORS.length],
-      values: stacks.points.map(point => (usable && point.label === month ? (amount as number) : 0)),
+      values: points.map(point => (field !== undefined && point.label === field.month ? field.amount : 0)),
     });
   });
 
@@ -155,7 +211,7 @@ export function buildTimelineModel(
   return {
     kind: 'stacked',
     series: shown.map(column => ({ label: column.label, color: column.color })),
-    points: stacks.points.map((point, row) => ({
+    points: points.map((point, row) => ({
       label: point.label,
       values: shown.map(column => column.values[row]),
     })),
