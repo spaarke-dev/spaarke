@@ -3385,6 +3385,8 @@ public class RecordOwnerAssignmentCensusTests
         "RecordCreationService.RouteAuthorized.cs", "RecordCreationService.SecureFromCreation.cs",
         // spaarke-rules-engine-r1 task 402: the engine route (uac-r2 C2/C3) and the origin refusal (Q-305-1); it creates nothing itself.
         "RecordCreationService.EngineRoute.cs",
+        // spaarke-ip-module-r1 task 037b (uac-r2 b2b pass 1, F4 (b)): the wizard member's run-key channel (an argument rule and a column filter); it creates nothing itself.
+        "RecordCreationService.IpWizardRunKey.cs",
     };
 
     private static bool IsRecordCreationServiceFile(string path)
