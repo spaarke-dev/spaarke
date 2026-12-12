@@ -42,7 +42,7 @@ namespace Sprk.Bff.Api.Services.Rules.Closures;
 /// composes the three existing pieces and adds only the order and the answers. (3) Cost of doing nothing: closing a Task cannot drive the next
 /// steps (FR-19) and a completed <c>firstCompletes</c> member leaves false misses open (FR-05).</para>
 /// </remarks>
-internal sealed class ClosureService
+internal sealed partial class ClosureService
 {
     private readonly IGenericEntityService _dataverse;
     private readonly EngineEventWriter _writer;
@@ -215,6 +215,8 @@ internal sealed class ClosureService
                     "The Task's rule member is not in the applied release, so how it closes is not known.");
             }
 
+            // Owner decision 2026-12-12: confirm-mode members may be quick-closed until 408's interactive commit (the confirm dialog) works in production;
+            // then quick close of a confirm member is refused 400 confirm_member, mirroring decision_member (design 8.7, "the rule sets the minimum").
             if (lone.CloseMode == ContentCloseMode.Decision)
             {
                 return ClosureResult.Refused(StatusCodes.Status400BadRequest, ClosureCodes.DecisionMember,
@@ -248,6 +250,8 @@ internal sealed class ClosureService
             }
 
             member = found;
+            // Owner decision 2026-12-12: confirm-mode members may be quick-closed until 408's interactive commit (the confirm dialog) works in production;
+            // then quick close of a confirm member is refused 400 confirm_member, mirroring decision_member (design 8.7, "the rule sets the minimum").
             if (member.CloseMode == ContentCloseMode.Decision)
             {
                 // Design 8.7: a decision member is never quick-closed; in bulk it is refused with the reason.
@@ -551,8 +555,22 @@ internal sealed class ClosureService
     /// </summary>
     private async Task<BlockPlan> ReadBlockPlanAsync(Entity task, Guid action, Guid rightId, CancellationToken ct)
     {
+        var (state, plan) = await ReadStoredPlanAsync(task, action, rightId, ct).ConfigureAwait(false);
+        return plan is null
+            ? (state == BlockPlanState.Untrusted ? BlockPlan.Untrusted : BlockPlan.Unavailable)
+            : new BlockPlan(BlockPlanState.Verified,
+                plan.Intents.OfType<CreateTaskIntent>().Where(i => i.EventKind == PlanEventKind.Task && i.BlockId is not null).ToList());
+    }
+
+    /// <summary>
+    /// The stored plan of the run that wrote <paramref name="task"/> (see <see cref="ReadBlockPlanAsync"/> for what is believed), whole: the plan
+    /// when the state is <see cref="BlockPlanState.Verified"/>, otherwise null with why. Shared by the block close and the confirm route (task 409b),
+    /// so the two believe the same run.
+    /// </summary>
+    private async Task<(BlockPlanState State, OutcomePlan? Plan)> ReadStoredPlanAsync(Entity task, Guid action, Guid rightId, CancellationToken ct)
+    {
         if (!Guid.TryParseExact(Text(task, EngineEventColumns.RunId), "D", out var runId) || runId == Guid.Empty)
-            return BlockPlan.Unavailable;
+            return (BlockPlanState.Unavailable, null);
 
         StoredRun? run;
         try
@@ -562,24 +580,22 @@ internal sealed class ClosureService
         catch (InvalidOperationException)
         {
             // A row at the run's id that is not a rules run (RulesRunRefusedException when another identity wrote it).
-            return BlockPlan.Untrusted;
+            return (BlockPlanState.Untrusted, null);
         }
 
         if (run is null)
-            return BlockPlan.Unavailable;
+            return (BlockPlanState.Unavailable, null);
         if (run.State is not { } state || state.RunId != runId || string.IsNullOrWhiteSpace(state.PassKey)
             || !RunRecorder.IsTrustedRunOf(run, action, rightId, state.PassKey))
         {
-            return BlockPlan.Untrusted;
+            return (BlockPlanState.Untrusted, null);
         }
 
         if (!state.PlanStored)
-            return BlockPlan.Unavailable;
-        if (EvaluateActionJobHandler.StoredPlanOf(state) is not { } plan)
-            return BlockPlan.Untrusted;
-
-        return new BlockPlan(BlockPlanState.Verified,
-            plan.Intents.OfType<CreateTaskIntent>().Where(i => i.EventKind == PlanEventKind.Task && i.BlockId is not null).ToList());
+            return (BlockPlanState.Unavailable, null);
+        return EvaluateActionJobHandler.StoredPlanOf(state) is { } plan
+            ? (BlockPlanState.Verified, plan)
+            : (BlockPlanState.Untrusted, null);
     }
 
     private async Task<Entity?> ReadTaskAsync(Guid taskId, CancellationToken ct)

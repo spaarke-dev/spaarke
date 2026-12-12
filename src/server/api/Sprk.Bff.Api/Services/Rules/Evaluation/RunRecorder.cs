@@ -119,7 +119,7 @@ public sealed class RulesRunOwnerRefusedException(Guid runId, string refusalCode
 /// result), and the Office service must not see these rows; the table is reused, not a new one. <i>Cost of doing nothing</i> - a retried
 /// evaluation would have no run to find, so a duplicate delivery would evaluate and execute twice with nothing recorded.</para>
 /// </remarks>
-public class RunRecorder
+public partial class RunRecorder
 {
     internal const string RunEntity = "sprk_processingjob";
     internal const string ActionEntity = "sprk_event";
@@ -229,7 +229,7 @@ public class RunRecorder
         seed.Status = RulesRunStatus.InProgress;
         var row = new Entity(RunEntity, runId)
         {
-            [NameColumn] = $"Rules evaluation {runId:N}",
+            [NameColumn] = seed.Confirmation is { } confirmation ? ConfirmationNamePrefix + confirmation.IntentId : $"Rules evaluation {runId:N}",
             [JobTypeColumn] = new OptionSetValue((int)ProcessingJobType.RulesEvaluation),
             [StatusColumn] = new OptionSetValue((int)ProcessingJobStatus.InProgress),
             [StartedColumn] = now,

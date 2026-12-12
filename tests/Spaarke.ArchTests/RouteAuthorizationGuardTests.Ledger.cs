@@ -210,11 +210,12 @@ public partial class RouteAuthorizationGuardTests
             + "are the same uniform 404. AcceptHeldChangeService.AcceptAsync's only caller (AcceptHeldChangeCallerGuardTests) (spaarke-rules-engine-r1 task 422). "
             + "401/403/404 proven by tests/integration/auth/Rules/HeldChangeAcceptAuthTests.cs."),
         new GovernedFile("Api/Rules/RulesClosuresEndpoints.cs", Scope.GroupGated,
-            "/api/rules/tasks/{taskId}/close and /api/rules/tasks/close-bulk — internal users only (CallerExternality.ClassifyCallerAsync; a contact, a flagged or "
-            + "unresolvable caller or a lookup fault is 403), then the caller's own Write on each Task: the close carries RecordRouteAccessAuthorizationFilter(\"write\", "
+            "/api/rules/tasks/{taskId}/close, /api/rules/tasks/{taskId}/confirm and /api/rules/tasks/close-bulk — internal users only (CallerExternality.ClassifyCallerAsync; a contact, a flagged or "
+            + "unresolvable caller or a lookup fault is 403), then the caller's own Write on each Task: the close and the confirm carry RecordRouteAccessAuthorizationFilter(\"write\", "
             + "sprk_events, taskId) (no Read, an absent row or a probe fault: the uniform 404; Read without Write: 403), the bulk close asks the same decision "
             + "(DecideRouteRecordAsync) per item in its handler (HandlerDecisions), and a close that closes firstCompletes siblings asks it for every sibling too "
-            + "(spaarke-rules-engine-r1 task 409a). 401/403/404 proven by tests/integration/auth/Rules/ClosureAuthTests.cs."),
+            + "(spaarke-rules-engine-r1 task 409a; the confirm is task 409b: one held item, no siblings, the origin check before the right check). "
+            + "401/403/404 proven by tests/integration/auth/Rules/ClosureAuthTests.cs."),
         new GovernedFile("Api/Admin/RecordMatchingAdminEndpoints.cs", Scope.RouteLevelGate,
             "/api/admin/record-matching/* — record-index sync behind sign-in only (sweep S-47, S-48, S-77; task 165)."),
         new GovernedFile("Api/Insights/InsightEndpoints.cs", Scope.RouteLevelGate,

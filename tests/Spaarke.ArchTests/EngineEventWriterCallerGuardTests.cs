@@ -132,6 +132,10 @@ public class EngineEventWriterCallerGuardTests
             "task 409a D1: a person's quick close; the route checks Write as the caller on the Task and every sibling first"),
         (typeof(Sprk.Bff.Api.Services.Rules.Closures.ClosureService), typeof(EngineEventWriter), nameof(EngineEventWriter.ClosureStatusFor),
             "task 409a D1: the outcome-to-status mapping the writer enforces, read so the service builds a close the writer accepts; a pure function that writes nothing"),
+        // Its own row (uac-r2 409a Q6): the confirm is a different write with a different route, so it is not covered by the close's allowance.
+        (typeof(Sprk.Bff.Api.Services.Rules.Closures.ClosureService), typeof(EngineEventWriter), nameof(EngineEventWriter.ConfirmAsync),
+            "task 409b D2: a person's confirmation of a held CreateTask item into its Task; takes only the Confirmation route and requires the confirming person; "
+            + "the route checks Write as the caller on the item first, then the origin check (EngineTaskOrigin), the right and the run's stored plan"),
     ];
 
     /// <summary>Whether <paramref name="caller"/> calling <paramref name="route"/>.<paramref name="method"/> is a reviewed outside call.</summary>
@@ -147,6 +151,27 @@ public class EngineEventWriterCallerGuardTests
         Assert.Contains(calls, c => c.Route == typeof(EngineEventWriter) && c.Target == nameof(EngineEventWriter.CloseAsync));
         Assert.All(calls, c => Assert.True(IsAllowedOutsideCall(c.Type, c.Route, c.Target),
             $"ClosureService calls {c.Route?.Name}.{c.Target}; only EngineEventWriter.CloseAsync and ClosureStatusFor are reviewed"));
+    }
+
+    [Fact(DisplayName = "409b guard: the closure service calls the engine writer's ConfirmAsync, and each of its route calls has its own reviewed row")]
+    public void TheClosureService_CallsTheConfirmRoute_UnderItsOwnAllowance()
+    {
+        var calls = Callers(BffTypes.Value).Where(c => c.Type == typeof(Sprk.Bff.Api.Services.Rules.Closures.ClosureService)).ToArray();
+
+        Assert.Contains(calls, c => c.Route == typeof(EngineEventWriter) && c.Target == nameof(EngineEventWriter.ConfirmAsync));
+        Assert.Single(AllowedOutsideCalls, a => a.Method == nameof(EngineEventWriter.ConfirmAsync));
+    }
+
+    [Fact(DisplayName = "409b guard controls: the confirm route from any other class fires; the close's allowance does not cover it and the confirm's does not cover an update")]
+    public void ConfirmRouteAllowance_MustFireAndMustNotFire()
+    {
+        var closure = typeof(Sprk.Bff.Api.Services.Rules.Closures.ClosureService);
+        Assert.True(Outside(IlCallScan.WithNested(typeof(EngineWriterControlConfirmCall))).Length > 0, "an outsider calling ConfirmAsync must fire");
+        Assert.True(IsAllowedOutsideCall(closure, typeof(EngineEventWriter), nameof(EngineEventWriter.ConfirmAsync)));
+        Assert.False(IsAllowedOutsideCall(typeof(EngineWriterControlConfirmCall), typeof(EngineEventWriter), nameof(EngineEventWriter.ConfirmAsync)));
+        // Another writer route from the closure service is still not allowed (the creator and the field update).
+        Assert.False(IsAllowedOutsideCall(closure, typeof(EngineEventWriter), nameof(EngineEventWriter.UpdateAsync)));
+        Assert.False(IsAllowedOutsideCall(closure, typeof(EngineEventCreator), nameof(EngineEventCreator.DecideAssigneeAsync)));
     }
 
     [Fact(DisplayName = "409a guard controls: the close route from any other class fires; any other route method from the closure service is not allowed")]
@@ -211,6 +236,13 @@ internal static class EngineWriterControlCloseCall
 {
     internal static Task<EngineEventWriteResult> Run(EngineEventWriter writer, EngineRunRoute route, IReadOnlyList<EngineEventUpdate> closes) =>
         writer.CloseAsync(route, closes, CancellationToken.None);
+}
+
+/// <summary>MUST FIRE (task 409b): an outside caller of the confirm route that is not the reviewed closure service.</summary>
+internal static class EngineWriterControlConfirmCall
+{
+    internal static Task<EngineEventWriteResult> Run(EngineEventWriter writer, EngineRunRoute route, EngineEventConfirm confirm) =>
+        writer.ConfirmAsync(route, confirm, CancellationToken.None);
 }
 
 /// <summary>MUST NOT FIRE: only names the routes.</summary>

@@ -14,6 +14,9 @@ internal enum EngineConfirmationState
     /// <summary>Awaiting a person: a confirmation, a draft or a review item (FR-28, FR-36).</summary>
     Pending = 100000000,
 
+    /// <summary>A person confirmed the held item and it became its effect (task 409b; the same option value the intake candidate uses for Confirmed).</summary>
+    Confirmed = 100000001,
+
     /// <summary>Applied without a person (the Auto gate), logged by the run.</summary>
     AutoCreated = 100000003,
 }
