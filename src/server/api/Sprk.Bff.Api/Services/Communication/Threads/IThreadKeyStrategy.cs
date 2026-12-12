@@ -22,9 +22,8 @@ public interface IThreadKeyStrategy
     Task<ThreadKeyResolution> ResolveAsync(ThreadResolutionRequest request, CancellationToken ct);
 
     /// <summary>
-    /// Invoked AFTER a new thread is created for this message, to persist channel-specific linkage — chat
-    /// writes a channel-key row mapping the provider thread key → the new
-    /// thread. No-op for email.
+    /// Invoked AFTER a new thread is created for this message, to persist channel-specific linkage. No current channel
+    /// needs any: email and Message are no-ops (the ACS chat key row was removed with ACS, ADR-046 A1, r4 task 023).
     /// </summary>
     Task OnThreadCreatedAsync(Guid threadId, ThreadResolutionRequest request, CancellationToken ct);
 }

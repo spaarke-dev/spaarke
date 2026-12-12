@@ -1137,8 +1137,10 @@ public class CommunicationIntegrationTests
         ex.Which.Code.Should().Be("GRAPH_SEND_FAILED",
             "OBO token failure should be wrapped as GRAPH_SEND_FAILED");
         ex.Which.Title.Should().Be("Email Send Failed");
-        ex.Which.Detail.Should().Contain("OBO",
-            "Error detail should indicate this was an OBO-related failure");
+        // #3903: the detail is fixed text (no exception text); the OBO path is marked by the sendMode extension.
+        ex.Which.Extensions!["sendMode"].Should().Be("User", "the problem marks an OBO (user-mode) failure");
+        ex.Which.Detail.Should().NotContain("session expired", "exception text never reaches the caller")
+            .And.Contain("e2e-obo-error-p7-001", "the reference finds the logged exception");
 
         // Verify Dataverse was NOT called (failure happened before record creation)
         dataverseMock.Verify(
