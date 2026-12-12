@@ -68,6 +68,7 @@ public sealed class CommunicationRiActionService
 {
     private const string CommunicationEntity = "sprk_communication";
 
+    private const string SystemUserEntity = "systemuser";
     private const string OwnerField = "ownerid";
     private const string ThreadLookupField = "sprk_communicationthread";
     private const string CommunicationTypeField = "sprk_communicationtype";
@@ -168,6 +169,18 @@ public sealed class CommunicationRiActionService
                 return;
             }
 
+            // #4177: the RI action is FOR one user (the task, the outbox row, the ping and the bell all target the owner as a
+            // systemuser), and an outbox row is owned by that user. A communication owned by a team (its record's business-unit team,
+            // I-6) has no such user, so the action is refused explicitly, coded and counted, before anything is written: the same
+            // "better no action than a mis-targeted one" rule as the re-read above. Before, the team id was sent on as a user id and
+            // the outbox write failed into the catch-all below.
+            if (!string.Equals(ownerRef.LogicalName, SystemUserEntity, StringComparison.OrdinalIgnoreCase))
+            {
+                NotificationOwnerRefusal.ReportTeamOwner(
+                    _logger, NotificationOwnerRefusal.ProducerCommunicationRiAction, ownerRef, signal.CommunicationId);
+                return;
+            }
+
             var recipientSystemUserId = ownerRef.Id;
             var threadRef = communication.GetAttributeValue<EntityReference>(ThreadLookupField);
             var threadId = threadRef?.Id ?? Guid.Empty;
@@ -239,20 +252,36 @@ public sealed class CommunicationRiActionService
             //    PingUserAsync requires the outboxRowId this write returns).
             var envelope = BuildEnvelope(signal, threadId, channel, regardingId);
 
-            var outboxRowId = await _outbox.WriteAsync(
-                recipientSystemUserId,
-                NotificationKind.CommunicationAssessed,
-                envelope,
-                regardingRecordId: string.IsNullOrWhiteSpace(regardingId) ? null : regardingId,
-                regardingRecordType: string.IsNullOrWhiteSpace(regardingType) ? null : regardingType,
-                expiresAt: null,
-                cancellationToken: ct).ConfigureAwait(false);
+            Guid? outboxRowId;
+            try
+            {
+                outboxRowId = await _outbox.WriteAsync(
+                    recipientSystemUserId,
+                    NotificationKind.CommunicationAssessed,
+                    envelope,
+                    regardingRecordId: string.IsNullOrWhiteSpace(regardingId) ? null : regardingId,
+                    regardingRecordType: string.IsNullOrWhiteSpace(regardingType) ? null : regardingType,
+                    expiresAt: null,
+                    cancellationToken: ct).ConfigureAwait(false);
+            }
+            catch (Exception ex) when (NotificationOwnerRefusal.IsOwnerReadRefusal(ex))
+            {
+                // #4177: Dataverse refused the owner as the row's owner (no Read on the outbox). Coded and counted, not lost silently.
+                // No row, so no ping; the task above is written and the appnotification mirror below does not depend on the row.
+                NotificationOwnerRefusal.ReportOwnerReadMissing(
+                    _logger, NotificationOwnerRefusal.ProducerCommunicationRiAction, recipientSystemUserId,
+                    NotificationKind.CommunicationAssessed, ex);
+                outboxRowId = null;
+            }
 
             // 4) Layer-C ping AFTER the outbox write. Best-effort: a delivery failure never rolls back the
             //    durable outbox row or the created records (the poll fallback carries the truth).
-            await _delivery
-                .PingUserAsync(outboxRowId, recipientSystemUserId, NotificationKind.CommunicationAssessed, ct)
-                .ConfigureAwait(false);
+            if (outboxRowId is { } rowId)
+            {
+                await _delivery
+                    .PingUserAsync(rowId, recipientSystemUserId, NotificationKind.CommunicationAssessed, ct)
+                    .ConfigureAwait(false);
+            }
 
             // 5) Appnotification mirror via the ONE platform writer (NotificationService), so the RI action is
             //    visible in Daily Briefing (Success Criterion 2). Explicit call — the narrator does NOT write

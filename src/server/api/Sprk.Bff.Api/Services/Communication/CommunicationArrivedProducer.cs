@@ -245,16 +245,33 @@ public sealed class CommunicationArrivedProducer
             //    persistent, clickable Dataverse app-notification (Q2) via the Layer-A IActionSeam facade.
             foreach (var recipientSystemUserId in recipients)
             {
-                var outboxRowId = await _outbox.WriteAsync(
-                    recipientSystemUserId,
-                    NotificationKind.CommunicationArrived,
-                    envelope,
-                    regardingRecordId: string.IsNullOrWhiteSpace(regardingId) ? null : regardingId,
-                    regardingRecordType: string.IsNullOrWhiteSpace(regardingType) ? null : regardingType,
-                    expiresAt: null,
-                    cancellationToken: ct);
+                Guid? outboxRowId;
+                try
+                {
+                    outboxRowId = await _outbox.WriteAsync(
+                        recipientSystemUserId,
+                        NotificationKind.CommunicationArrived,
+                        envelope,
+                        regardingRecordId: string.IsNullOrWhiteSpace(regardingId) ? null : regardingId,
+                        regardingRecordType: string.IsNullOrWhiteSpace(regardingType) ? null : regardingType,
+                        expiresAt: null,
+                        cancellationToken: ct);
+                }
+                catch (Exception ex) when (NotificationOwnerRefusal.IsOwnerReadRefusal(ex))
+                {
+                    // #4177: Dataverse refused this recipient as the row's owner (no Read on the outbox). Coded and counted, not lost
+                    // silently, and it no longer ends the loop: the other recipients still get theirs. No row, so no ping; the bell
+                    // mirror below does not depend on the row.
+                    NotificationOwnerRefusal.ReportOwnerReadMissing(
+                        _logger, NotificationOwnerRefusal.ProducerCommunicationArrived, recipientSystemUserId,
+                        NotificationKind.CommunicationArrived, ex);
+                    outboxRowId = null;
+                }
 
-                await _delivery.PingUserAsync(outboxRowId, recipientSystemUserId, NotificationKind.CommunicationArrived, ct);
+                if (outboxRowId is { } rowId)
+                {
+                    await _delivery.PingUserAsync(rowId, recipientSystemUserId, NotificationKind.CommunicationArrived, ct);
+                }
 
                 // App-notification MIRROR (Q2, mirrors the sanctioned CommunicationRiActionService pattern). A
                 // persistent, clickable bell notification in the MDA notification center, deep-linked to the

@@ -1,0 +1,96 @@
+using Microsoft.Xrm.Sdk;
+using Spaarke.Dataverse;
+using Sprk.Bff.Api.Services.Notifications.Envelopes;
+using Sprk.Bff.Api.Telemetry;
+
+namespace Sprk.Bff.Api.Services.Notifications;
+
+/// <summary>
+/// #4177: the one place the notice producers classify and report a recipient that cannot own its outbox row. Each
+/// <c>sprk_notificationoutbox</c> row is owned by its recipient (<see cref="OutboxService.WriteAsync{TEnvelope}"/>), and Dataverse
+/// refuses an owner whose roles hold no Read on the table (0x80040299). The producers are non-fatal by design (NFR-05), so before this
+/// the refusal fell into their catch-all and the notice was lost silently. Each refusal now gets a coded log line and a count on
+/// <see cref="NotificationOwnerTelemetry"/>.
+/// </summary>
+/// <remarks>
+/// Component justification (root CLAUDE.md §11). <i>Existing:</i> <c>ExternalInviteService.IsOwnerPrivilegeRefusal</c> classifies the
+/// same code, but only from the Web API client's <see cref="DataverseWebApiClient.ErrorCodeOf"/>, and is private to external access; the
+/// outbox writes through the ServiceClient, which carries the code as a typed fault. <i>Extension:</i> the three producers
+/// (<c>DailyBriefingSuggestionProducer</c>, <c>CommunicationArrivedProducer</c>, <c>CommunicationRiActionService</c>) would each copy
+/// the same classification, log line and counter. <i>Cost of doing nothing:</i> a notice for a recipient without outbox Read is lost
+/// with no signal (#4177).
+/// </remarks>
+public static class NotificationOwnerRefusal
+{
+    /// <summary>The log code of a notice Dataverse refused because the recipient's roles hold no Read on the outbox table.</summary>
+    public const string OwnerReadMissingCode = "notification.owner.read_missing";
+
+    /// <summary>The log code of a notice refused because its target is a team, which cannot own a per-user outbox row.</summary>
+    public const string TeamOwnerCode = "notification.owner.team_refused";
+
+    /// <summary>Producer tag: <c>DailyBriefingSuggestionProducer</c> (the briefing's caller).</summary>
+    public const string ProducerDailyBriefingSuggestion = "daily-briefing-suggestion";
+
+    /// <summary>Producer tag: <c>CommunicationArrivedProducer</c> (each fan-out recipient).</summary>
+    public const string ProducerCommunicationArrived = "communication-arrived";
+
+    /// <summary>Producer tag: <c>CommunicationRiActionService</c> (the assessed communication's owner).</summary>
+    public const string ProducerCommunicationRiAction = "communication-ri-action";
+
+    /// <summary>"Read Privilege Check For Owner failed": the owner named on a create holds no Read on the table.</summary>
+    internal const int OwnerReadPrivilegeErrorCode = unchecked((int)0x80040299);
+
+    private const string OwnerReadPrivilegeErrorCodeText = "0x80040299";
+
+    /// <summary>
+    /// True when <paramref name="ex"/>, or any inner exception, is Dataverse's 0x80040299: a typed
+    /// <see cref="System.ServiceModel.FaultException{TDetail}"/> of <see cref="OrganizationServiceFault"/> with that code (the
+    /// ServiceClient, wrapped in <c>InvalidOperationException</c> by <c>DataverseServiceClientImpl.CreateAsync</c>), an exception whose
+    /// <see cref="Exception.HResult"/> is the code (the client's <c>DataverseOperationException</c>), or a Web API failure that recorded
+    /// it (<see cref="DataverseWebApiClient.ErrorCodeOf"/>). Exact code only: no message match (Dataverse messages are localized), and
+    /// 0x80040220 (the BFF identity's own missing privilege) is not an owner fault. Pure.
+    /// </summary>
+    public static bool IsOwnerReadRefusal(Exception? ex)
+    {
+        for (var e = ex; e is not null; e = e.InnerException)
+        {
+            if (e is System.ServiceModel.FaultException<OrganizationServiceFault> { Detail.ErrorCode: OwnerReadPrivilegeErrorCode })
+                return true;
+            if (e.HResult == OwnerReadPrivilegeErrorCode)
+                return true;
+        }
+
+        return string.Equals(DataverseWebApiClient.ErrorCodeOf(ex), OwnerReadPrivilegeErrorCodeText, StringComparison.OrdinalIgnoreCase);
+    }
+
+    /// <summary>
+    /// Reports a notice Dataverse refused for its owner: a Warning carrying <see cref="OwnerReadMissingCode"/>, and one count of
+    /// <see cref="NotificationOwnerTelemetry.ReasonOwnerReadMissing"/>. Ids only; the exception is attached for its stack, as the
+    /// producers' other failure lines do.
+    /// </summary>
+    public static void ReportOwnerReadMissing(ILogger logger, string producer, Guid recipientSystemUserId, NotificationKind kind, Exception ex)
+    {
+        ArgumentNullException.ThrowIfNull(logger);
+        logger.LogWarning(ex,
+            "[{Producer}] notice not written ({Code}): Dataverse refused recipient {RecipientId} as the owner of the {Kind} outbox row "
+            + "(0x80040299, Read Privilege Check For Owner). Every role that receives notices must hold Read on sprk_notificationoutbox at "
+            + "Basic (#4177).",
+            producer, OwnerReadMissingCode, recipientSystemUserId, kind);
+        NotificationOwnerTelemetry.RecordOwnerRefused(producer, NotificationOwnerTelemetry.ReasonOwnerReadMissing);
+    }
+
+    /// <summary>
+    /// Reports a notice refused because its target is not a user (a team owner): a Warning carrying <see cref="TeamOwnerCode"/>, and
+    /// one count of <see cref="NotificationOwnerTelemetry.ReasonTeamOwner"/>.
+    /// </summary>
+    public static void ReportTeamOwner(ILogger logger, string producer, EntityReference owner, Guid regardingId)
+    {
+        ArgumentNullException.ThrowIfNull(logger);
+        ArgumentNullException.ThrowIfNull(owner);
+        logger.LogWarning(
+            "[{Producer}] notice refused ({Code}): the target {OwnerType} {OwnerId} of {RegardingId} is not a user; an outbox row is owned "
+            + "by the one user it is for, so nothing was written (#4177).",
+            producer, TeamOwnerCode, owner.LogicalName, owner.Id, regardingId);
+        NotificationOwnerTelemetry.RecordOwnerRefused(producer, NotificationOwnerTelemetry.ReasonTeamOwner);
+    }
+}
