@@ -1743,7 +1743,7 @@ internal class OfficeService : IOfficeService, IOfficeSubmissionEmailSave
                         var canonicalRead = await CallerReadOfCanonicalAsync(foundCanonicalId, httpContext, cancellationToken);
                         if (canonicalRead is null)
                         {
-                            await DeleteOwnCopyUploadAsync(driveId, itemId, foundCanonicalId, jobId, cancellationToken);
+                            await DeleteOwnCopyUploadAsync(driveId, itemId, foundCanonicalId, jobId);
                             jobRecord = jobRecord with
                             {
                                 Status = JobStatus.Failed,
@@ -1777,7 +1777,7 @@ internal class OfficeService : IOfficeService, IOfficeSubmissionEmailSave
                             cancellationToken);
                         if (!copyOwner.IsOwned)
                         {
-                            await DeleteOwnCopyUploadAsync(driveId, itemId, canonicalId, jobId, cancellationToken);
+                            await DeleteOwnCopyUploadAsync(driveId, itemId, canonicalId, jobId);
 
                             jobRecord = jobRecord with
                             {
@@ -1807,7 +1807,7 @@ internal class OfficeService : IOfficeService, IOfficeSubmissionEmailSave
                         if (copyOwner.IsSecureOwner && !pickContainerIsSecure
                             && !await IsCanonicalsSecureContainerAsync(canonicalId, driveId, cancellationToken))
                         {
-                            await DeleteOwnCopyUploadAsync(driveId, itemId, canonicalId, jobId, cancellationToken);
+                            await DeleteOwnCopyUploadAsync(driveId, itemId, canonicalId, jobId);
                             jobRecord = jobRecord with
                             {
                                 Status = JobStatus.Failed,
@@ -2608,29 +2608,69 @@ internal class OfficeService : IOfficeService, IOfficeSubmissionEmailSave
     /// <item>The permanent delete (driveItem <c>permanentDelete</c>, behind the container ownership guard). On any failure, the
     /// recycle-bin delete, with an error-level alert for a manual purge. Never a purge from the recycle bin.</item>
     /// </list>
+    /// Fix round 1 (item 2): the whole removal runs on its own token (<see cref="CancellationToken.None"/> bounded by
+    /// <see cref="OwnCopyUploadRemovalTimeout"/>), never the request's: a caller who disconnects after the upload must not leave
+    /// the secure content in a shared container. <c>office_copy_upload_in_recycle_bin</c> is logged only when the recycle-bin
+    /// delete is confirmed; every other outcome that removes nothing (a referenced item, a failed reference read, both deletes
+    /// failing, a timeout or fault) logs the error-level <c>office_copy_upload_not_removed</c> with a stable reason. Never throws.
     /// Ids and a stable code only in the log, never a file name.
     /// </summary>
-    private async Task DeleteOwnCopyUploadAsync(
-        string driveId, string itemId, Guid canonicalId, Guid jobId, CancellationToken cancellationToken)
+    private async Task DeleteOwnCopyUploadAsync(string driveId, string itemId, Guid canonicalId, Guid jobId)
     {
-        if (!await _documentPersistence.IsUploadUnreferencedByAnyRowAsync(itemId, canonicalId, cancellationToken))
+        using var removal = new CancellationTokenSource(OwnCopyUploadRemovalTimeout);
+        var removalToken = removal.Token;
+        try
         {
-            return;
-        }
+            if (!await _documentPersistence.IsUploadUnreferencedByAnyRowAsync(itemId, canonicalId, removalToken))
+            {
+                LogOwnCopyUploadNotRemoved(jobId, driveId, itemId, canonicalId, "referenced_or_unreadable");
+                return;
+            }
 
-        if (await _storageUploader.PermanentDeleteFromSpeAsync(driveId, itemId, cancellationToken))
+            var outcome = await _storageUploader.PermanentDeleteFromSpeAsync(driveId, itemId, removalToken);
+            if (outcome == OfficeStorageUploader.PermanentDeleteOutcome.Deleted)
+            {
+                _logger.LogInformation(
+                    "office_copy_upload_permanently_deleted: job {JobId}, drive {DriveId}, item {ItemId}, canonical {CanonicalId}.",
+                    jobId, driveId, itemId, canonicalId);
+                return;
+            }
+
+            // NotFound as well as Failed: a recycle-bin delete of an item that is really gone also answers "not found" and
+            // removes nothing, while one that a 404 misreported is at least taken out of the shared container.
+            if (await _storageUploader.DeleteFromSpeAsync(driveId, itemId, removalToken))
+            {
+                _logger.LogError(
+                    "office_copy_upload_in_recycle_bin: job {JobId}, drive {DriveId}, item {ItemId}, canonical {CanonicalId}.",
+                    jobId, driveId, itemId, canonicalId);
+                return;
+            }
+
+            LogOwnCopyUploadNotRemoved(
+                jobId, driveId, itemId, canonicalId,
+                outcome == OfficeStorageUploader.PermanentDeleteOutcome.NotFound ? "not_found" : "delete_failed");
+        }
+        catch (OperationCanceledException)
         {
-            _logger.LogInformation(
-                "office_copy_upload_permanently_deleted: job {JobId}, drive {DriveId}, item {ItemId}, canonical {CanonicalId}.",
-                jobId, driveId, itemId, canonicalId);
-            return;
+            LogOwnCopyUploadNotRemoved(jobId, driveId, itemId, canonicalId, "timed_out");
         }
-
-        await _storageUploader.DeleteFromSpeAsync(driveId, itemId, cancellationToken);
-        _logger.LogError(
-            "office_copy_upload_in_recycle_bin: job {JobId}, drive {DriveId}, item {ItemId}, canonical {CanonicalId}.",
-            jobId, driveId, itemId, canonicalId);
+        catch (Exception)
+        {
+            LogOwnCopyUploadNotRemoved(jobId, driveId, itemId, canonicalId, "fault");
+        }
     }
+
+    /// <summary>Task 162 fix round 1 (item 2): how long the removal of a save's own upload may take, whatever the request does.</summary>
+    private static readonly TimeSpan OwnCopyUploadRemovalTimeout = TimeSpan.FromSeconds(30);
+
+    /// <summary>
+    /// Task 162 fix round 1 (item 2): the alert for an own upload that is NOT removed (still live in its container, or its state
+    /// unknown). Ids and a stable reason code only.
+    /// </summary>
+    private void LogOwnCopyUploadNotRemoved(Guid jobId, string driveId, string itemId, Guid canonicalId, string reason) =>
+        _logger.LogError(
+            "office_copy_upload_not_removed: job {JobId}, drive {DriveId}, item {ItemId}, canonical {CanonicalId}, reason {Reason}.",
+            jobId, driveId, itemId, canonicalId, reason);
 
     /// <summary>
     /// Task 162: the refusal for a secure-owned copy whose secure container cannot be determined (OFFICE_014, not retryable). The

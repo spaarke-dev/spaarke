@@ -2220,7 +2220,8 @@ public sealed class OfficeVersionSaveWorld
     /// whose <c>sprk_graphdriveid</c> AND <c>sprk_filename</c> both equal the collision's, top 1.</item>
     /// </list>
     /// </summary>
-    internal Microsoft.Xrm.Sdk.EntityCollection RetrieveMultiple(Microsoft.Xrm.Sdk.Query.QueryExpression query)
+    internal Microsoft.Xrm.Sdk.EntityCollection RetrieveMultiple(
+        Microsoft.Xrm.Sdk.Query.QueryExpression query, CancellationToken cancellationToken = default)
     {
         var result = new Microsoft.Xrm.Sdk.EntityCollection();
         if (string.Equals(query.EntityName, "businessunit", StringComparison.Ordinal))
@@ -2259,6 +2260,7 @@ public sealed class OfficeVersionSaveWorld
             // Task 162: the upload-removal reference check on attachment rows.
             lock (_gate)
                 AttachmentReferenceQueries.Add(referencedItemId);
+            cancellationToken.ThrowIfCancellationRequested();
             if (FailAttachmentReferenceLookup)
                 throw new InvalidOperationException("Test: the sprk_communicationattachment item-reference lookup failed.");
             if (AttachmentRowsReferenceEveryItem)
@@ -2299,6 +2301,10 @@ public sealed class OfficeVersionSaveWorld
             c.AttributeName == "sprk_graphitemid" && c.Operator == Microsoft.Xrm.Sdk.Query.ConditionOperator.Equal);
         if (itemCondition is not null && conditions.All(c => c.AttributeName != "sprk_canonicalhash"))
         {
+            // Task 162 fix round 1: the test's hook (the request aborted, the item reclaimed), then the token, as Dataverse honours it.
+            if (itemCondition.Values is [string recheckedItemId])
+                OnUploadReferenceRecheck?.Invoke(recheckedItemId);
+            cancellationToken.ThrowIfCancellationRequested();
             if (FailDocumentReferenceLookup)
                 throw new InvalidOperationException("Test: the sprk_document file-reference lookup failed.");
 
@@ -2514,10 +2520,13 @@ public sealed class OfficeVersionSaveWorld
         }
     }
 
-    internal bool Delete(string itemId)
+    internal bool Delete(string itemId, CancellationToken cancellationToken = default)
     {
+        cancellationToken.ThrowIfCancellationRequested();
         lock (_gate)
         {
+            if (FailRecycleDeletes)
+                throw new InvalidOperationException("Test: Failed to delete file: Graph refused the delete (status 403).");
             DeletedItemIds.Add(itemId);
             RecycledItemIds.Add(itemId);
             return SpeItems.Remove(itemId);
@@ -2526,6 +2535,15 @@ public sealed class OfficeVersionSaveWorld
 
     /// <summary>Task 162: items removed by the recycle-bin delete (<c>SpeFileStore.DeleteFileAsync</c>); also in <see cref="DeletedItemIds"/>.</summary>
     public List<string> RecycledItemIds { get; } = new();
+
+    /// <summary>Task 162 fix round 1 (item 2): when set, the recycle-bin delete throws (Graph refused it).</summary>
+    public bool FailRecycleDeletes { get; set; }
+
+    /// <summary>
+    /// Task 162 fix round 1 (items 2, 6): called with the item id when the <c>sprk_document</c> item-reference read is asked
+    /// (the first step of the own-upload removal), before it answers: a test aborts the request here, or reclaims the item.
+    /// </summary>
+    public Action<string>? OnUploadReferenceRecheck { get; set; }
 
     /// <summary>
     /// Task 162: items removed by the permanent delete (<c>SpeFileStore.PermanentDeleteAsync</c>), as the (drive, item) the call
@@ -2539,8 +2557,9 @@ public sealed class OfficeVersionSaveWorld
     /// <summary>Task 162: every (drive, item) a create upload returned, in order.</summary>
     public List<(string DriveId, string ItemId)> UploadedItems { get; } = new();
 
-    internal bool PermanentDelete(string driveId, string itemId)
+    internal bool PermanentDelete(string driveId, string itemId, CancellationToken cancellationToken = default)
     {
+        cancellationToken.ThrowIfCancellationRequested();
         lock (_gate)
         {
             if (FailPermanentDeletes)
@@ -2851,7 +2870,7 @@ public class OfficeVersionSaveTestWebAppFactory : OfficeTestWebAppFactory, IShar
             // as before), so the editable LINK a byte-identical "Save as new document" writes is observable.
             dataverse
                 .Setup(d => d.RetrieveMultipleAsync(It.IsAny<Microsoft.Xrm.Sdk.Query.QueryExpression>(), It.IsAny<CancellationToken>()))
-                .ReturnsAsync((Microsoft.Xrm.Sdk.Query.QueryExpression query, CancellationToken _) => World.RetrieveMultiple(query));
+                .ReturnsAsync((Microsoft.Xrm.Sdk.Query.QueryExpression query, CancellationToken ct) => World.RetrieveMultiple(query, ct));
             // Task 080 review (F1): the secure-record read RecordContainerResolver makes. Null for anything the world
             // has not registered as secure — the loose mock's previous answer, so no other test changes.
             dataverse
@@ -2928,10 +2947,10 @@ public class OfficeVersionSaveTestWebAppFactory : OfficeTestWebAppFactory, IShar
             spe.Setup(s => s.DownloadFileAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<CancellationToken>()))
                 .ReturnsAsync((string _, string itemId, CancellationToken _) => World.Download(itemId));
             spe.Setup(s => s.DeleteFileAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<CancellationToken>()))
-                .ReturnsAsync((string _, string itemId, CancellationToken _) => World.Delete(itemId));
+                .ReturnsAsync((string _, string itemId, CancellationToken ct) => World.Delete(itemId, ct));
             // Task 162: the permanent delete of the save's own upload (World.FailPermanentDeletes makes it throw).
             spe.Setup(s => s.PermanentDeleteAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<CancellationToken>()))
-                .Returns((string driveId, string itemId, CancellationToken _) => Task.FromResult(World.PermanentDelete(driveId, itemId)));
+                .Returns((string driveId, string itemId, CancellationToken ct) => Task.FromResult(World.PermanentDelete(driveId, itemId, ct)));
             services.RemoveAll<SpeFileStore>();
             services.AddScoped(_ => spe.Object);
 

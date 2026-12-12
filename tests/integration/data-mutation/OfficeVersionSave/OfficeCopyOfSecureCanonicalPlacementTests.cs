@@ -13,7 +13,11 @@ using System.Net.Http.Json;
 using System.Text;
 using System.Text.Json.Nodes;
 using FluentAssertions;
+using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Http.Features;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Spaarke.Dataverse;
 using Sprk.Bff.Api.Models.Office;
@@ -355,6 +359,52 @@ public sealed class OfficeCopyOfSecureCanonicalPlacementTests
         alert.Level.Should().Be(LogLevel.Error);
         alert.Message.Should().Contain(upload.DriveId).And.Contain(upload.ItemId).And.NotContain(CopyFileName, "ids and a code only");
         Fixture.Logs.Should().NotContain(l => l.Message.StartsWith("office_copy_upload_permanently_deleted"));
+        Fixture.Logs.Should().NotContain(l => l.Message.StartsWith("office_copy_upload_not_removed"));
+    }
+
+    // ── Must fire (fix round 1, item 2): both deletes fail → not removed, alerted as such, never reported as recycled ──────────
+
+    [Fact]
+    public async Task ThePermanentAndTheRecycleBinDeletesBothFail_TheUploadIsNotRemoved_AlertedAsSuch_NoRecycleBinAlert()
+    {
+        var world = NewWorld(realHash: false, claimed: false);
+        var (canonicalId, canonicalItemId) = world.SeedDocument(CanonicalDrive, CanonicalFileName, Content);
+        SecureWhenTheCanonicalIsAParent(canonicalId);
+        world.FailPermanentDeletes = true;
+        world.FailRecycleDeletes = true;
+
+        var refused = await PostAsync(OfficeVersionSaveWorld.NewDocumentSave(CopyFileName, Content));
+
+        await ShouldBeRefusedAfterTheUploadAsync(world, refused, canonicalId, canonicalItemId);
+        var upload = world.UploadedItems.Should().ContainSingle().Subject;
+        world.DeletedItemIds.Should().BeEmpty();
+        world.SpeItems.Should().ContainKey(upload.ItemId, "neither delete removed it");
+        ShouldHaveAlertedNotRemoved(upload);
+        Fixture.Logs.Should().NotContain(l => l.Message.StartsWith("office_copy_upload_in_recycle_bin"),
+            "the recycle-bin delete was not confirmed");
+        Fixture.Logs.Should().NotContain(l => l.Message.StartsWith("office_copy_upload_permanently_deleted"));
+    }
+
+    // ── Must fire (fix round 1, item 2): a request aborted after the upload still removes its own upload ─────────────────────
+
+    [Fact]
+    public async Task TheRequestIsAbortedAfterTheUpload_TheRemovalOfTheOwnUploadStillRuns()
+    {
+        var world = NewWorld(realHash: false, claimed: false);
+        var (canonicalId, _) = world.SeedDocument(CanonicalDrive, CanonicalFileName, Content);
+        SecureWhenTheCanonicalIsAParent(canonicalId);
+        // The caller disconnects as the removal starts (its first read); the doubles honour a cancelled token, as Dataverse and
+        // Graph do.
+        world.OnUploadReferenceRecheck = _ => Fixture.AbortTheCurrentRequest();
+
+        // A disconnected caller reads no answer, so the answer is not asserted; only what happened to the upload is.
+        await Record.ExceptionAsync(() => PostAsync(OfficeVersionSaveWorld.NewDocumentSave(CopyFileName, Content)));
+
+        var upload = world.UploadedItems.Should().ContainSingle().Subject;
+        world.PermanentlyDeletedItems.Should().Equal(new[] { upload }, "the removal does not run on the request's token");
+        world.SpeItems.Should().NotContainKey(upload.ItemId);
+        Fixture.Logs.Should().ContainSingle(l => l.Message.StartsWith("office_copy_upload_permanently_deleted"));
+        Fixture.Logs.Should().NotContain(l => l.Message.StartsWith("office_copy_upload_not_removed"));
     }
 
     // ── Must fire: a referenced upload, or one whose references cannot be read, is never deleted at all ──────────────────────
@@ -383,6 +433,8 @@ public sealed class OfficeCopyOfSecureCanonicalPlacementTests
         {
             world.AttachmentReferenceQueries.Should().Equal(new[] { upload.ItemId }, "attachment rows were asked about this item");
         }
+
+        ShouldHaveAlertedNotRemoved(upload); // fix round 1 (item 2): an upload kept for this reason is still alerted
     }
 
     // ── Must fire: no request field can name the item that is deleted ─────────────────────────────────────────────────────────
@@ -516,6 +568,14 @@ public sealed class OfficeCopyOfSecureCanonicalPlacementTests
         world.SpeItems.Should().ContainKey(canonicalItemId, "the canonical's file is untouched");
     }
 
+    /// <summary>Fix round 1 (item 2): the error-level alert for an own upload that was not removed, ids and a code only.</summary>
+    private void ShouldHaveAlertedNotRemoved((string DriveId, string ItemId) upload)
+    {
+        var alert = Fixture.Logs.Should().ContainSingle(l => l.Message.StartsWith("office_copy_upload_not_removed")).Subject;
+        alert.Level.Should().Be(LogLevel.Error);
+        alert.Message.Should().Contain(upload.DriveId).And.Contain(upload.ItemId).And.NotContain(CopyFileName, "ids and a code only");
+    }
+
     /// <summary>No job row, no SPE upload, no document, no finalization message, no delete.</summary>
     private static void ShouldHaveWrittenNothing(OfficeVersionSaveWorld world)
     {
@@ -543,10 +603,14 @@ public sealed class OfficeCopyOfSecureCanonicalPlacementTests
 /// <summary>
 /// Task 162: the shared Office version-save host (<see cref="OfficeVersionSaveTestWebAppFactory"/>, shared-host mode) with a log
 /// capture, emptied before every test, so the copy guard's alert and hash-glitch code are observable. One host per class.
+/// Fix round 1 (item 2): each request's <c>RequestAborted</c> is a token this host can cancel
+/// (<see cref="AbortTheCurrentRequest"/>), as a client that disconnects mid-save does; the connection itself stays open, so the
+/// test still reads what the server did.
 /// </summary>
 public sealed class OfficeCopyOfSecureCanonicalHost : OfficeVersionSaveTestWebAppFactory
 {
     private readonly ConcurrentQueue<(LogLevel Level, string Message)> _logs = new();
+    private CancellationTokenSource? _currentRequest;
 
     public OfficeCopyOfSecureCanonicalHost()
     {
@@ -556,10 +620,49 @@ public sealed class OfficeCopyOfSecureCanonicalHost : OfficeVersionSaveTestWebAp
     /// <summary>What <c>OfficeService</c> logged during the current test.</summary>
     public IReadOnlyList<(LogLevel Level, string Message)> Logs => _logs.ToArray();
 
+    /// <summary>Fix round 1 (item 2): cancels the <c>RequestAborted</c> token of the request in progress.</summary>
+    public void AbortTheCurrentRequest() => Volatile.Read(ref _currentRequest)?.Cancel();
+
     protected override void ConfigureWebHost(IWebHostBuilder builder)
     {
         base.ConfigureWebHost(builder);
         builder.ConfigureLogging(logging => logging.AddProvider(new CaptureProvider(_logs)));
+        builder.ConfigureServices(services => services.AddSingleton<IStartupFilter>(new AbortableRequests(this)));
+    }
+
+    /// <summary>Gives every request a <c>RequestAborted</c> token that <see cref="AbortTheCurrentRequest"/> cancels.</summary>
+    private sealed class AbortableRequests(OfficeCopyOfSecureCanonicalHost host) : IStartupFilter
+    {
+        public Action<IApplicationBuilder> Configure(Action<IApplicationBuilder> next) => app =>
+        {
+            app.Use(async (context, nextMiddleware) =>
+            {
+                using var abort = CancellationTokenSource.CreateLinkedTokenSource(context.RequestAborted);
+                var original = context.Features.Get<IHttpRequestLifetimeFeature>();
+                context.Features.Set<IHttpRequestLifetimeFeature>(new AbortableLifetime(abort, original));
+                Volatile.Write(ref host._currentRequest, abort);
+                try
+                {
+                    await nextMiddleware();
+                }
+                finally
+                {
+                    Interlocked.CompareExchange(ref host._currentRequest, null, abort);
+                }
+            });
+            next(app);
+        };
+    }
+
+    private sealed class AbortableLifetime(CancellationTokenSource abort, IHttpRequestLifetimeFeature? original) : IHttpRequestLifetimeFeature
+    {
+        public CancellationToken RequestAborted
+        {
+            get => abort.Token;
+            set { }
+        }
+
+        public void Abort() => original?.Abort();
     }
 
     private sealed class CaptureProvider(ConcurrentQueue<(LogLevel Level, string Message)> sink) : ILoggerProvider

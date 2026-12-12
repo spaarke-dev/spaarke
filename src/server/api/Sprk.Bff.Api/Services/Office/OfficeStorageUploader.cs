@@ -167,23 +167,41 @@ public class OfficeStorageUploader
     }
 
     /// <summary>
-    /// Task 162 (#4105): permanently deletes THIS request's own just-uploaded drive item (no recycle bin). <c>true</c> only when
-    /// Graph accepted the permanent delete; <c>false</c> on any failure (not found, refused, not supported, a fault), so the
-    /// caller falls back to <see cref="DeleteFromSpeAsync"/>. The caller proves, immediately before, that no row references the
-    /// item, and passes only the ids its own upload returned. Ids only in the log.
+    /// Task 162 fix round 1 (decision D4): what <see cref="PermanentDeleteFromSpeAsync"/> did. Only <see cref="Deleted"/> means
+    /// the item is gone for good; the caller treats the other two as "not removed yet" and falls back to the recycle-bin delete.
     /// </summary>
-    public async Task<bool> PermanentDeleteFromSpeAsync(string driveId, string itemId, CancellationToken cancellationToken)
+    public enum PermanentDeleteOutcome
+    {
+        /// <summary>Graph accepted the permanent delete: the item is gone, not in the recycle bin.</summary>
+        Deleted,
+
+        /// <summary>Graph answered 404 for the item: it was not deleted by this call, and where it is cannot be told.</summary>
+        NotFound,
+
+        /// <summary>Any other answer (refused, not supported, a fault, a timeout): the item was not deleted.</summary>
+        Failed,
+    }
+
+    /// <summary>
+    /// Task 162 (#4105): permanently deletes THIS request's own just-uploaded drive item (no recycle bin). Fix round 1 (D4): the
+    /// answer says which of <see cref="PermanentDeleteOutcome"/> happened, so a 404 is no longer the same answer as a refusal.
+    /// Never throws. The caller proves, immediately before, that no row references the item, and passes only the ids its own
+    /// upload returned. Ids only in the log.
+    /// </summary>
+    public async Task<PermanentDeleteOutcome> PermanentDeleteFromSpeAsync(string driveId, string itemId, CancellationToken cancellationToken)
     {
         try
         {
-            return await _speFileStore.PermanentDeleteAsync(driveId, itemId, cancellationToken);
+            return await _speFileStore.PermanentDeleteAsync(driveId, itemId, cancellationToken)
+                ? PermanentDeleteOutcome.Deleted
+                : PermanentDeleteOutcome.NotFound;
         }
         catch (Exception ex)
         {
             _logger.LogWarning(ex,
                 "Permanent delete failed for DriveId={DriveId}, ItemId={ItemId}; the caller falls back to the recycle-bin delete",
                 driveId, itemId);
-            return false;
+            return PermanentDeleteOutcome.Failed;
         }
     }
 
