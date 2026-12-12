@@ -1871,6 +1871,10 @@ public partial class RouteAuthorizationGuardTests
             "Task 036: POST /api/ip/family-wizard/{preview,commit} request SHAPE only (IpFamilyWizardEndpoints.ValidateWizardRequestAsync -> "
             + "IpFamilyWizardService.ShapeProblem, no I/O: a basis right id, a known action, 1-200 offices, known fact keys), run BEFORE the routes' "
             + "AddRecordRouteAccessAuthorizationFilter(\"read\") on the basis right's family so a 400 never becomes a 403; it decides nothing about any record."),
+        new NotAuthorizationForm("AddEndpointFilter(ValidatePreviewRequestAsync)",
+            "Task 037b engine path: POST /api/ip/family-wizard/preview request SHAPE only (IpFamilyWizardEndpoints.ValidatePreviewRequestAsync -> "
+            + "IpFamilyWizardService.PreviewShapeProblem, no I/O: the commit's shape, and an engine-path body is a 400), run BEFORE the route's "
+            + "AddRecordRouteAccessAuthorizationFilter(\"read\") on the basis right's family so a 400 never becomes a 403; it decides nothing about any record."),
         new NotAuthorizationForm("AddEndpointFilter(ValidateDueAssigneeRequestAsync)",
             "Ontology platform R1 task 044: PATCH /api/v1/events/{id}/due-assignee request SHAPE only (EventDueAssigneeWrite.ShapeProblem, "
             + "no I/O): at least a due date or an assignee. It runs before the route's RecordRouteAccessAuthorizationFilter(\"write\") "
