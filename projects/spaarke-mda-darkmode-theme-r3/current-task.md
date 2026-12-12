@@ -15,14 +15,15 @@
 | **Peers** | uac-r2 asked (2026-12-08) to resend a 065 question this session never sent; replied: no open request, 065 not started, will send one request on the owner's go. |
 | **Board** | Project #3375, Tasks Completed 33 / Task Count 36 (064 cancelled). |
 
-## Pre-090 issue sweep (owner 2026-12-11: "Do all five") — DONE except owner checks
-- Commits: 92898708a2 worklist hover contrast (#1684); 842d621d34 ThemeEnforcer source retired (#3418); 1394994ce9 stale ribbon sources deleted (#3641 #3642 #3644 #3645 #1521 #3256); abfd97048a VisualHost ChartThemeBridge 1.4.46 (#3921).
-- Dev: sprk_MatterManagement sitemap lost subarea_79794859 (112->111 subareas, read back; pre-change XML in %TEMP%\sitemap-57410a70-...-before.xml). VisualHost 1.4.46 imported, solution version read back; light-mode donut (Matter Health on LITG-763955) renders with real segment colours.
-- Kept on purpose: 10 createtodo-button.xml fragments (standard d8 deploys them; already extension-less), Project/Event customizations.xml (live sources), Project/Event Playbook Library defs (standard d6 remove rows name them).
-- Issue comments posted on all eight; none closed (work not on master).
-- OPEN, owner: (a) explicit OK to delete the ThemeEnforcer customcontrol from dev (permanent); (b) dark/high-contrast chart check needs owner Theme menu = Dark (URL flag is overridden by stored theme).
-- #1684 reaches users with the next SpaarkeAi build (shared UI lib consumer).
-- Next: 090 wrap-up (test-diet, notes, board sync), push + PR on owner go.
+## Task 090 wrap-up — IN PROGRESS (owner "Continue" 2026-12-11)
+- Pre-090 sweep DONE (commits 92898708a2 842d621d34 1394994ce9 abfd97048a dfd8470fa3); ThemeEnforcer control+solution+icon deleted from dev (owner OK). Dark chart check = owner (Theme menu Dark).
+- 090 done so far: README/plan/spec complete + lessons-learned.md (8594330ef8); drift check clean; master overlap none; repo-cleanup: nothing to delete (spike code cited by FormWizardHost source; command-bars.json read by Pester).
+- Final review (adversarial-reviewer, opus): 10 F + 6 K. FIXED in d0ad94cf59: #1 Event dialog dark contrast (+guard test), #4 stale "solution export" folder deleted, #5 README, #6 ThemeMenu JSDoc, #7 script header, #8 jsdom fallback, #9 tautological worklist test, #10 package-scope reason.
+- OPEN owner (ADR-006 §6.5): #2 Event ribbon script calls BFF + status guard + 3 HTML dialogs (pre-existing Feb 2026; BFF calls added by r3) — recommend Path A + follow-up issue to rebuild as Code Pages; #3 sprk_ThemeMenu.js save-and-switch writes the record (rule 1a) — recommend Path C: refuse the switch while dirty, no save.
+- OPEN owner: dev upload of the changed web resources (2 dialogs, event ribbon commands, ThemeMenu) — not yet uploaded.
+- K list for notes/PR: K4 Document Discard-and-refresh not live-verified (hand check); K4 Save-and-switch may skip Dataverse write; K2 dialog-form-only dirty check; K2 setTheme .then no rejection handler; K4 SpaarkeMaster sprk_Document RibbonDiff lags dev; K stale refs in other projects notes.
+- Test diet: general-purpose agent (sonnet) writing notes/test-diet-report.md — waiting. Then apply decisions.
+- Next: owner answers -> apply ADR path, re-run Event + UIC tests, scoped re-check, test-diet apply, POML notes + status, TASK-INDEX ✅, drift check, /devops-project-sync; archive (closes #3375) and push/PR only on owner go.
 
 ## Done recently
 - 046 ✅ 2026-12-10: all SC rows PASS. D-046-1 (PCF portals had no color-scheme) fixed with a static class from `getColorSchemeClassName()` on every PCF FluentProvider, guard rule 9 `pcf-color-scheme`. 18 PCFs + 2 review-fix rebuilds imported on dev and confirmed; live recheck PASS in Dark and Light; C21 To Do save PASS (TEST record kept). CommunicationConversationPanel 1.18.16 (after #4010) is on dev and checked live too.14 carries messaging-communication-app-r4 work not on master) — give it the class when that branch merges and redeploys. Found in passing: DI-007 #4053, DI-008 #4059 (uac-r2 TrackingFieldTrio `sprk_issecure` read on To Do).
