@@ -116,6 +116,9 @@
     <criterion testable="true">The solution source is updated and matches DEV.</criterion>
     <criterion testable="true">Negative: every live step has a recorded owner OK in the task notes; a step without one was not run.</criterion>
     <criterion testable="true">No BFF deploy command was run from this session; BFF deploys (if any) were performed by the uac-r2 gate session and its reference is recorded.</criterion>
+    <criterion testable="true">HARD (uac-r2 2026-12-12; task 700 cannot merge without it): the Docketing administrator role ships in SpaarkeMaster/Roles with prvReadsprk_RuleSimulation at Organization (owner decision 2026-12-12), and (a) RuleSimulationReadDepthGuard carries ONE named allowance for exactly that role and privilege citing the owner decision, with a must-fire control that any other role at Organization or Global still fails.</criterion>
+    <criterion testable="true">HARD (b): the Docketing administrator role holds no Read above Basic on sprk_storedfile or any other table the rules report touches (guard assertion); the report file stays readable only through the BFF route (docketing marker + D6 condition-4 trimming).</criterion>
+    <criterion testable="true">HARD (c): the role is assigned only to named users, never to a team (default, owner or Secure Record teams); a guard or -Verify check enforces it where role placement is scripted.</criterion>
   </acceptance-criteria>
 
   <notes>Brief section 700. The notes file path is derived (the brief says the task notes record the deploy).</notes>
