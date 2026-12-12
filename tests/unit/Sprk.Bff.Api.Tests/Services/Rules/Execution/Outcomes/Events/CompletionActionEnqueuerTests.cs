@@ -233,6 +233,17 @@ public sealed class CompletionActionEnqueuerTests
         _claims.Rows.Should().BeEmpty();
     }
 
+    [Fact(DisplayName = "409a K3: a Task the BFF created app-only FOR a person (createdby the app, sprk_createdbyperson set) is refused stamp_mismatch; nothing claimed")]
+    public async Task ATaskTheAppCreatedForAPerson_IsRefused()
+    {
+        _rows[RenewalTask][Spaarke.Dataverse.RecordCreatorPersonColumn.LogicalName] = new EntityReference("systemuser", Person);
+
+        var result = await Enqueuer().RecordAsync(Completed(RenewalTask, period: 2), EventOutcomeTestData.Catalog(), "corr-403", CancellationToken.None);
+
+        result.Should().Be(new CompletionRecordResult(CompletionRecordState.Refused, CompletionCodes.StampMismatch));
+        _claims.Rows.Should().BeEmpty();
+    }
+
     [Fact(DisplayName = "409a K3: the intent key of an earlier rule version (the key is the creating version's) still matches; a later one does not")]
     public void TheIntentKey_MatchesTheStampedVersionOrAnEarlierOne()
     {

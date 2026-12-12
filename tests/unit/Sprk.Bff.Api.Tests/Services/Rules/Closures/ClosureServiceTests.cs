@@ -489,6 +489,24 @@ public sealed class ClosureServiceTests
         NothingWritten();
     }
 
+    [Fact(DisplayName = "409a K3 must-fire: a Task the BFF created app-only FOR a person (createdby the app, sprk_createdbyperson set) is 422 stamp_mismatch; nothing written")]
+    public async Task TaskTheAppCreatedForAPerson_Is422()
+    {
+        // uac-r2 finding: Office quick-create, the chat create and the child-records POST create sprk_event as the application for a person;
+        // that person could patch the stamps and the computable intent key natively. The field-secured creator-person column says whose row it is.
+        _rig.Rows[ClosureTestRig.TaskA][RecordCreatorPersonColumn.LogicalName] = new EntityReference("systemuser", ClosureTestRig.Forger);
+
+        var result = await CloseAsync(ClosureTestRig.TaskA);
+
+        result.Refusal!.Status.Should().Be(StatusCodes.Status422UnprocessableEntity);
+        result.Refusal.ErrorCode.Should().Be(ClosureCodes.StampMismatch);
+        NothingWritten();
+    }
+
+    [Fact(DisplayName = "409a K3: the close and the enqueue read sprk_createdbyperson (an unread column would let a person's row through)")]
+    public void TheTaskColumns_IncludeTheCreatorPerson() =>
+        EngineTaskOrigin.TaskColumns.Should().Contain(RecordCreatorPersonColumn.LogicalName);
+
     [Fact(DisplayName = "409a K3 must-fire: a row whose block id (and member key) was natively changed to join the block is never closed by a sibling's completion")]
     public async Task RowNativelyJoinedToTheBlock_IsNeverClosed()
     {

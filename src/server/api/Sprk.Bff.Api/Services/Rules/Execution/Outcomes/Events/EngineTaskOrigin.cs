@@ -16,7 +16,8 @@ namespace Sprk.Bff.Api.Services.Rules.Execution.Outcomes.Events;
 /// executor's alternate-key claim. The intent key of a Task the executor created is the CreateTask intent id of (source Action, rule key,
 /// rule version, member key) (<see cref="IntentId.Compute(string, string, int, IntentKind, string)"/>), so a Task re-pointed at another
 /// Action, or given another member key, no longer matches its own key.</para>
-/// <para><b>The check.</b> (1) The Task was created by this application's own identity, never on behalf of anyone. (2) Its intent key is a
+/// <para><b>The check.</b> (1) The Task was created by this application's own identity, never on behalf of anyone, and for nobody (no
+/// <c>sprk_createdbyperson</c>: a row the BFF creates app-only for a person is that person's row). (2) Its intent key is a
 /// CreateTask intent id of its source Action, its rule key and its member key, for its stamped rule version or an earlier one (the key is the
 /// creating version's and is never rewritten; a recalculation may stamp a later version: the same derivation as the recalculation's
 /// <c>IsCreateTaskRow</c>, task 413a-3). (3) The source Action row exists and is readable app-only. Its creator and its stamps are NOT
@@ -25,10 +26,13 @@ namespace Sprk.Bff.Api.Services.Rules.Execution.Outcomes.Events;
 /// not be read, fails (fail closed).</para>
 /// <para><b>Known limits (until the next SpaarkeMaster after 1.3.9.0 field-secures the stamp columns).</b> <c>sprk_intentkey</c> is not
 /// field-secured either, and the CreateTask intent id is computable, so a person with native Write on an app-created Task could re-point it
-/// AND set a matching intent key. <c>createdby</c> cannot be forged, so only engine-created Tasks within that person's Write reach are
-/// exposed; after this check that is an integrity issue of rows the person could already write, not an escalation to rows they could not.</para>
+/// AND set a matching intent key. <c>createdby</c> cannot be forged and <c>sprk_createdbyperson</c> is field-secured, so a person's own
+/// app-created rows (Office quick-create, the chat create, the child-records POST) are refused; app-created rows made for nobody (inbound mail,
+/// background jobs, AI) and engine-created Tasks within the person's Write reach can still be converted. After this check that is an
+/// integrity issue of rows the person could already write, not an escalation to rows they could not.</para>
 /// <para><b>Fold-in.</b> <see cref="IsCreatedBy"/>, <see cref="IsCreateTaskRowOf"/> and <see cref="MaxRuleVersion"/> are the same predicates as
-/// task 413a-3's <c>EngineTaskRow.IsAppCreated</c>, <c>IsCreateTaskRowOf</c> and <c>MaxRuleVersion</c> (branch t413a3, not merged): when both
+/// task 413a-3's <c>EngineTaskRow.IsAppCreated</c> (which takes the same <c>sprk_createdbyperson</c> rule separately), <c>IsCreateTaskRowOf</c>
+/// and <c>MaxRuleVersion</c> (branch t413a3, not merged): when both
 /// branches meet, these fold into <c>EngineTaskRow</c> and <see cref="RefusalAsync"/> calls it.</para>
 /// <para><b>Component justification (CLAUDE.md section 11).</b> (1) Existing: <see cref="EngineEventColumns.IsEngineStamped"/> (the
 /// writer-only stamps, which a native write can set) and <c>RunRecorder.IntegrityOf</c> (the run row's writer). (2) Extension: neither ties a
@@ -52,6 +56,7 @@ internal static class EngineTaskOrigin
     [
         EngineEventColumns.Source, EngineEventColumns.RuleKey, EngineEventColumns.RuleVersion, EngineEventColumns.ReleaseId, EngineEventColumns.ContentHash,
         EngineEventColumns.MemberKey, EngineEventColumns.IntentKey, EngineEventColumns.SourceAction, CreatedByColumn, CreatedOnBehalfByColumn,
+        RecordCreatorPersonColumn.LogicalName,
     ];
 
     /// <summary>Why a Task's link to its source Action is not the engine's (a fixed word for the log, never content).</summary>
@@ -62,13 +67,23 @@ internal static class EngineTaskOrigin
         internal const string ActionMissing = "action_missing";
     }
 
-    /// <summary>True when <paramref name="row"/> was created by <paramref name="app"/> itself, never on behalf of anyone. Fail closed.</summary>
+    /// <summary>
+    /// True when <paramref name="row"/> was created by <paramref name="app"/> itself, never on behalf of anyone, and FOR nobody. Fail closed.
+    /// </summary>
+    /// <remarks>
+    /// uac-r2 finding (after the lone-member close): the BFF also creates <c>sprk_event</c> app-only FOR a person (Office quick-create, the
+    /// chat create, the child-records POST). Those rows carry the application as <c>createdby</c>, no <c>createdonbehalfby</c>, and the
+    /// person in <c>sprk_createdbyperson</c> (<see cref="RecordCreatorPersonColumn"/>; field-secured, written only by the BFF). The engine
+    /// creates its Tasks as the system principal with no requester (<c>EngineEventCreator</c>, <c>RecordCreationPrincipal.ForSystem()</c>), so
+    /// its rows never carry it. A row that names a person there is a person's own row, however it is stamped.
+    /// </remarks>
     internal static bool IsCreatedBy(Entity row, Guid app)
     {
         ArgumentNullException.ThrowIfNull(row);
         return app != Guid.Empty
                && row.GetAttributeValue<EntityReference>(CreatedByColumn)?.Id is { } creator && creator == app
-               && row.GetAttributeValue<EntityReference>(CreatedOnBehalfByColumn) is null;
+               && row.GetAttributeValue<EntityReference>(CreatedOnBehalfByColumn) is null
+               && row.GetAttributeValue<EntityReference>(RecordCreatorPersonColumn.LogicalName) is null;
     }
 
     /// <summary>
