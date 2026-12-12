@@ -203,4 +203,12 @@ Step 10's selective copy missed task 300 (sprk_event: 20 engine columns, alterna
   - block closure is checked against the run's stored block plan.
   - This is being built in the 409a follow-up and 413a-3.
 - **Next SpaarkeMaster after 1.3.9.0:** put every `EngineEventColumns.WriterOnly` column except `sprk_intentkey` (the alternate key) on the BFF-Managed reader/writer field-security pair, coordinated with provisioning-r1 (the profile, provisioning, and the release order). Add it as a 700-path task when 1.3.9.0 has shipped.
-- **Known limit until then:** rows already in a person's write reach can be mis-stamped natively. Once the code checks bind the cross-record references, that is an integrity issue, not an escalation.
+- **Known limit until then:** rows already in a person's write reach can be mis-stamped natively. Once the code checks bind the cross-record references, that is an integrity issue, not an escalation.- **provisioning-r1's plan for K3 (2026-12-11).** Rides the release after 1.3.9.0.
+  - **Profile:** reuse the existing BFF-Managed Field Readers/Writers pair, with no new profile (the S26/S27/S28 pattern). Readers are the default teams (read); Writers are the two BFF app users (read, create, update).
+  - **Our side, a new 700-path task:**
+    - in SpaarkeMaster source: the column list (`EngineEventColumns.WriterOnly` minus `sprk_intentkey`), `IsSecured`, and the profile grants;
+    - a source guard pinning the list (copy `InvoiceFamilyFieldLockSourceGuardTests`);
+    - `Set-EngineEventFieldSecurity.ps1` with -Apply/-Verify for DEV and for any environment that can't wait.
+  - **provisioning-r1's side:** an H7b check that only verifies (S26–S28 style), filed with K2.
+  - **Release order (binding):** the BFF that writes these columns app-only must be live on a stamp before that stamp imports the release.
+  - **Pre-import check (model: the 1.3.2.0 pre-import note):** confirm every write of these columns is app-only (`EngineEventWriter`, `EngineEventCreator`, closure, recalculation, repair), and that no client bundle writes them.
