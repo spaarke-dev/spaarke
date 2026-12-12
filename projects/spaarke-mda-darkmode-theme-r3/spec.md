@@ -443,10 +443,10 @@ All other listed ADRs apply without exception.
 
 ## Unresolved Questions
 
-- [ ] **Home-grid "New" launches (no form host)**: keep `navigateTo`, open full page (`target: 1`), or a grid-level host? Owner decides after spike A. Blocks: FR-21.
+- [x] ~~**Home-grid "New" launches (no form host)**~~: resolved 2026-12-09, keep `navigateTo` (owner, option a; task 063, notes/decisions.md#home-grid-new).
 - [x] ~~Reuse: theme sync hook~~: resolved 2026-11-29, extend `useTheme` (Owner Clarifications).
 - [x] ~~ADR-006 and `sprk_ThemeMenu.js`~~: resolved 2026-11-29, Path B as its own revision (2.2), merging first (Owner Clarifications).
-- [ ] **Host choice**: a dedicated wizard-host PCF, or RecordHeader/MatterHeader? Spike A decides from bundle size and form coverage. Blocks: FR-20.
+- [x] ~~**Host choice**~~: resolved 2026-12-08, a dedicated PCF `Spaarke.Wizards.FormWizardHost` (spike A verdict PASS, 1.32 MB; task 060 notes).
 - [x] ~~Theme-menu logo swap~~: resolved 2026-11-29, kept as a named part of revision 2.2 (FR-26, Owner Clarifications).
 
 ---
