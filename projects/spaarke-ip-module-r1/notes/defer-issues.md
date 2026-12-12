@@ -405,3 +405,13 @@ A class create interleaved, within about a second, with a key-field change that 
 **Suggested fix**: a post-update re-check or a reconcile report. **Estimated effort**: hours.
 
 ---
+
+## DEF-25 — Scheduled correction of user-owned IP rows (go-live condition, from task 038)
+
+**Found**: 2026-12-11, task 038 design pass 1 (uac-r2 Q7). **GitHub Issue**: https://github.com/spaarke-dev/spaarke/issues/4184. **Status**: Open. **Urgency**: next-round (before IP goes live outside DEV).
+
+IP rows created outside the BFF (native forms or the Web API by IP users) can be user-owned. The scheduled reconciliation pass (`SecureChildReconciliationJob`, table list around line 104) covers projects, matters and work assignments only, so such rows are found only by `Set-IpPartySchema -Verify` and the reconciler report (task 038 §5a). That is enough for DEV and R1.
+
+**Failure scenario if dropped**: after a customer goes live, user-owned IP rows accumulate unnoticed and sit outside the owner-team model.
+
+**Suggested fix**: add IP families to the scheduled pass, or schedule the census with an alert and let Repair re-own. **Blockers**: task 038.
