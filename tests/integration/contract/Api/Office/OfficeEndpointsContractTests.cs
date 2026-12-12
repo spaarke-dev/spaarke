@@ -1488,6 +1488,9 @@ public sealed class OfficeVersionSaveWorld
     /// </summary>
     public bool ReturnsBoundItemIds { get; set; } = true;
 
+    /// <summary>Task 162 gate F1 round (K4): called with the item id when a permanent delete answers 412, before it throws.</summary>
+    public Action<string>? OnPermanentDeletePreconditionFailed { get; set; }
+
     /// <summary>Task 162: every canonical lookup by content hash (the content dedup's query), in order, by the hash asked.</summary>
     public List<string> CanonicalHashQueries { get; } = new();
 
@@ -2562,6 +2565,17 @@ public sealed class OfficeVersionSaveWorld
         }
     }
 
+    /// <summary>Task 162 gate F1 round (K4): an item's current metadata (its eTag moves with content and metadata changes).</summary>
+    internal FileHandleDto? CurrentMetadata(string driveId, string itemId)
+    {
+        lock (_gate)
+        {
+            return SpeItems.TryGetValue(itemId, out var item) && string.Equals(item.DriveId, driveId, StringComparison.Ordinal)
+                ? Handle(item, item.Versions[^1].Length)
+                : null;
+        }
+    }
+
     internal string? LiveHash(string itemId)
     {
         lock (_gate)
@@ -2648,7 +2662,10 @@ public sealed class OfficeVersionSaveWorld
             if (FailPermanentDeletes)
                 throw new InvalidOperationException("Test: Failed to permanently delete the item (status 403).");
             if (SpeItems.TryGetValue(itemId, out var current) && !string.Equals(current.ETag, ifMatch, StringComparison.Ordinal))
+            {
+                OnPermanentDeletePreconditionFailed?.Invoke(itemId);
                 throw new EtagPreconditionFailedException(itemId, ifMatch);
+            }
             PermanentlyDeletedItems.Add((driveId, itemId));
             DeletedItemIds.Add(itemId);
             return SpeItems.Remove(itemId);
@@ -3038,6 +3055,9 @@ public class OfficeVersionSaveTestWebAppFactory : OfficeTestWebAppFactory, IShar
             spe.Setup(s => s.PermanentDeleteAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<string>(), It.IsAny<CancellationToken>()))
                 .Returns((string driveId, string itemId, string ifMatch, CancellationToken ct) =>
                     Task.FromResult(World.PermanentDelete(driveId, itemId, ifMatch, ct)));
+            // Task 162 gate F1 round (K4): the item's CURRENT metadata (its eTag), app-only and uncached; null for an unknown item.
+            spe.Setup(s => s.GetFileMetadataUncachedAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<CancellationToken>()))
+                .ReturnsAsync((string driveId, string itemId, CancellationToken _) => World.CurrentMetadata(driveId, itemId));
             services.RemoveAll<SpeFileStore>();
             services.AddScoped(_ => spe.Object);
 

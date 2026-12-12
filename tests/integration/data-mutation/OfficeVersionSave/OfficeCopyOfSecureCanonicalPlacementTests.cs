@@ -661,10 +661,10 @@ public sealed class OfficeCopyOfSecureCanonicalPlacementTests
         Fixture.Logs.Should().NotContain(l => l.Message.StartsWith("office_copy_upload_not_removed"));
     }
 
-    // ── Must fire (gate pass 1, K3): the item changes between the re-checks and the delete → 412, nothing deleted, no fallback ─
+    // ── Must fire (gate F1 round, K4): a 412 whose item still holds this upload's content is retried ONCE with its current eTag ─
 
     [Fact]
-    public async Task TheItemChangesAfterTheReChecks_ThePermanentDeleteIsRefusedByItsETag_NothingIsDeleted_NoRecycleBinFallback()
+    public async Task TheItemsETagMovesAfterTheReChecks_ItsContentIsUnchanged_ThePermanentDeleteIsRetriedOnceWithTheCurrentETag_Deleted()
     {
         var world = NewWorld(realHash: false, claimed: false);
         var (canonicalId, canonicalItemId) = world.SeedDocument(CanonicalDrive, CanonicalFileName, Content);
@@ -676,8 +676,37 @@ public sealed class OfficeCopyOfSecureCanonicalPlacementTests
 
         await ShouldBeRefusedAfterTheUploadAsync(world, refused, canonicalId, canonicalItemId);
         var upload = world.UploadedItems.Should().ContainSingle().Subject;
-        world.PermanentDeleteIfMatches.Should().Equal(world.UploadedETags, "the delete was sent with the upload's own eTag");
-        world.PermanentlyDeletedItems.Should().BeEmpty("412: the item changed after the upload");
+        world.PermanentDeleteIfMatches.Should().HaveCount(2, "the first delete and ONE retry");
+        world.PermanentDeleteIfMatches[0].Should().Be(world.UploadedETags.Single(), "first with the upload's own eTag (K3)");
+        world.PermanentDeleteIfMatches[1].Should().NotBe(world.UploadedETags.Single(), "the retry carries the item's current eTag");
+        world.PermanentlyDeletedItems.Should().Equal(new[] { upload }, "the content is still this upload's (D1): deleted for good");
+        world.RecycledItemIds.Should().BeEmpty();
+        world.SpeItems.Should().NotContainKey(upload.ItemId);
+        Fixture.Logs.Should().ContainSingle(l => l.Message.StartsWith("office_copy_upload_permanently_deleted"));
+        Fixture.Logs.Should().NotContain(l => l.Message.StartsWith("office_copy_upload_not_removed"));
+        Fixture.Logs.Should().NotContain(l => l.Message.StartsWith("office_copy_upload_in_recycle_bin"));
+    }
+
+    // ── Must fire (gate pass 1, K3; gate F1 round, K4): the item's content changes too → nothing deleted, no fallback ──────────
+
+    [Fact]
+    public async Task TheItemsETagMovesAndItsContentChanges_NothingIsDeleted_NoRetry_NoRecycleBinFallback()
+    {
+        var world = NewWorld(realHash: false, claimed: false);
+        var (canonicalId, canonicalItemId) = world.SeedDocument(CanonicalDrive, CanonicalFileName, Content);
+        SecureWhenTheCanonicalIsAParent(canonicalId);
+        // The eTag moves after the re-checks (so the first delete answers 412), and by the time the item is re-read someone has
+        // written new content to it: it no longer holds this upload.
+        world.OnUploadReferenceRecheck = itemId => world.SpeItems[itemId].MetadataRevisions++;
+        world.OnPermanentDeletePreconditionFailed = itemId =>
+            world.SpeItems[itemId].Versions.Add(Encoding.UTF8.GetBytes("Someone else's edit (task 162 K4)."));
+
+        var refused = await PostAsync(OfficeVersionSaveWorld.NewDocumentSave(CopyFileName, Content));
+
+        await ShouldBeRefusedAfterTheUploadAsync(world, refused, canonicalId, canonicalItemId);
+        var upload = world.UploadedItems.Should().ContainSingle().Subject;
+        world.PermanentDeleteIfMatches.Should().Equal(world.UploadedETags, "only the first delete: the content changed, so no retry");
+        world.PermanentlyDeletedItems.Should().BeEmpty("412, and the item no longer holds this upload's content");
         world.RecycledItemIds.Should().BeEmpty("no fallback: the item is no longer provably the own upload");
         world.SpeItems.Should().ContainKey(upload.ItemId);
         ShouldHaveAlertedNotRemoved(upload);

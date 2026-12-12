@@ -196,6 +196,24 @@ public class OfficeStorageUploader
     }
 
     /// <summary>
+    /// Task 162 gate F1 round (K4): the item's CURRENT eTag, read app-only and uncached
+    /// (<see cref="SpeFileStore.GetFileMetadataUncachedAsync"/>), or <see langword="null"/> when the item is gone or the read
+    /// fails. Never throws. Ids only in the log.
+    /// </summary>
+    public async Task<string?> ReadCurrentETagAsync(string driveId, string itemId, CancellationToken cancellationToken)
+    {
+        try
+        {
+            return (await _speFileStore.GetFileMetadataUncachedAsync(driveId, itemId, cancellationToken))?.ETag;
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "Could not read the current eTag of DriveId={DriveId}, ItemId={ItemId}.", driveId, itemId);
+            return null;
+        }
+    }
+
+    /// <summary>
     /// Task 162 fix round 1 (decision D4): what <see cref="PermanentDeleteFromSpeAsync"/> did. Only <see cref="Deleted"/> means
     /// the item is gone for good; the caller treats the other two as "not removed yet" and falls back to the recycle-bin delete.
     /// </summary>
