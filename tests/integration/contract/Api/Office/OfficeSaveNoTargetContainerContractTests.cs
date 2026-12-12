@@ -854,6 +854,12 @@ public sealed class NoTargetSaveFactory : OfficeTestWebAppFactory, ISharedHostFi
     private void ApplyDataverseDefaults()
     {
         _dataverse.Setup(d => d.TestConnectionAsync()).ReturnsAsync(true);
+        // spaarkeai-word-add-in-r1 task 162 fix round 1 (C-1): a query nothing else arranges finds no rows, as Dataverse answers
+        // (an empty collection, never null). The loose mock's null read as a failed read once the canonical lookup before a Word
+        // upload kept "lookup failed" apart from "no canonical" (item 4). Later, specific setups (UseCaller) still win.
+        _dataverse
+            .Setup(d => d.RetrieveMultipleAsync(It.IsAny<Microsoft.Xrm.Sdk.Query.QueryExpression>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(() => new Microsoft.Xrm.Sdk.EntityCollection());
         _dataverse
             .Setup(d => d.CreateDocumentAsync(
                 It.IsAny<CreateDocumentRequest>(), It.IsAny<CancellationToken>()))
