@@ -113,14 +113,27 @@ internal class IpWizardCallerGate
     /// on a refusal. Task 037b (b2b): the run's starter comes only from here, never from a request. The result itself is unchanged (no
     /// caller on <see cref="IpWizardGateResult"/>), so a pass is still <see cref="IpWizardGateResult.Pass"/>.
     /// </summary>
-    internal async Task<(IpWizardGateResult Result, Guid? CallerId)> CheckCallerAsync(string? callerToken, IpWizardGateSubject subject, CancellationToken ct)
+    internal Task<(IpWizardGateResult Result, Guid? CallerId)> CheckCallerAsync(string? callerToken, IpWizardGateSubject subject, CancellationToken ct) =>
+        CheckAsync(callerToken, subject, familyScope: false, ct);
+
+    /// <summary>
+    /// Task 037b (engine path): the gate's checks that need no basis right, approver or matter (Write on the family, Create privileges, an
+    /// eligible caller, the wall on the family), for the engine path's binding BEFORE it asks the engine (the engine's answer names the basis
+    /// right and the proposal, so the full gate cannot run first). It is never a pass on its own: the binding then runs
+    /// <see cref="CheckCallerAsync"/>, the full gate, fresh, on the subject composed from the engine's proposal, before anything is bound.
+    /// </summary>
+    internal Task<(IpWizardGateResult Result, Guid? CallerId)> CheckFamilyScopeAsync(string? callerToken, Guid familyId, CancellationToken ct) =>
+        CheckAsync(callerToken, new IpWizardGateSubject(familyId, Guid.Empty, null, [], []), familyScope: true, ct);
+
+    private async Task<(IpWizardGateResult Result, Guid? CallerId)> CheckAsync(
+        string? callerToken, IpWizardGateSubject subject, bool familyScope, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(subject);
         IpWizardGateResult result;
         var resolved = new System.Runtime.CompilerServices.StrongBox<Guid>(Guid.Empty);
         try
         {
-            result = await DecideAsync(callerToken, subject, resolved, ct).ConfigureAwait(false);
+            result = await DecideAsync(callerToken, subject, familyScope, resolved, ct).ConfigureAwait(false);
         }
         catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
         {
@@ -140,18 +153,22 @@ internal class IpWizardCallerGate
     }
 
     private async Task<IpWizardGateResult> DecideAsync(
-        string? callerToken, IpWizardGateSubject subject, System.Runtime.CompilerServices.StrongBox<Guid> resolved, CancellationToken ct)
+        string? callerToken, IpWizardGateSubject subject, bool familyScope, System.Runtime.CompilerServices.StrongBox<Guid> resolved,
+        CancellationToken ct)
     {
-        if (string.IsNullOrWhiteSpace(callerToken) || subject.FamilyId == Guid.Empty || subject.BasisRightId == Guid.Empty)
+        if (string.IsNullOrWhiteSpace(callerToken) || subject.FamilyId == Guid.Empty || (!familyScope && subject.BasisRightId == Guid.Empty))
             return IpWizardGateResult.Refuse("subject_or_caller_missing");
 
         // 1-2. Write on the family; Read and AppendTo on the basis right.
         var family = await _probe.GetCallerRightsForAuthorizationGateAsync(callerToken, FamilyEntitySet, subject.FamilyId, ct).ConfigureAwait(false);
         if (!family.HasFlag(AccessRights.Write))
             return IpWizardGateResult.Refuse("family_write");
-        var basis = await _probe.GetCallerRightsForAuthorizationGateAsync(callerToken, RightEntitySet, subject.BasisRightId, ct).ConfigureAwait(false);
-        if (!basis.HasFlag(AccessRights.Read) || !basis.HasFlag(AccessRights.AppendTo))
-            return IpWizardGateResult.Refuse("basis_read_appendto");
+        if (!familyScope)
+        {
+            var basis = await _probe.GetCallerRightsForAuthorizationGateAsync(callerToken, RightEntitySet, subject.BasisRightId, ct).ConfigureAwait(false);
+            if (!basis.HasFlag(AccessRights.Read) || !basis.HasFlag(AccessRights.AppendTo))
+                return IpWizardGateResult.Refuse("basis_read_appendto");
+        }
 
         // 3. Create on every IP table written.
         foreach (var privilege in CreatePrivileges)

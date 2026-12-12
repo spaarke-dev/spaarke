@@ -503,11 +503,18 @@ public sealed class IpWizardRunBindingTests
 
         public Guid? AnswerIntentId { get; set; }
 
+        /// <summary>The wizard run id the engine derives (task 037b engine path); null answers the derivation of the asked run and intent.</summary>
+        public Guid? WizardRunId { get; set; }
+
+        /// <summary>The intent's proposal (task 037b engine path); null answers an empty proposal on <see cref="RightId"/>.</summary>
+        public EngineWizardProposal? Proposal { get; set; }
+
         public Task<EngineRunConfirmationResult> VerifyAsync(Guid runId, Guid familyId, Guid intentId, CancellationToken ct)
         {
             Asked.Add((runId, familyId, intentId));
             return Task.FromResult(runId == EngineRun && familyId == FamilyId && intentId == OpenIntent
-                ? new EngineRunConfirmationResult.Known(AnswerRunId ?? runId, Guid.NewGuid(), RightId, AnswerFamilyId ?? familyId, AnswerIntentId ?? intentId, WizardAction)
+                ? new EngineRunConfirmationResult.Known(AnswerRunId ?? runId, Guid.NewGuid(), RightId, AnswerFamilyId ?? familyId, AnswerIntentId ?? intentId, WizardAction,
+                    WizardRunId ?? EngineWizardRunId.Derive(runId, intentId), Proposal ?? new EngineWizardProposal(RightId, []))
                 : EngineRunConfirmationResult.NotKnown);
         }
     }

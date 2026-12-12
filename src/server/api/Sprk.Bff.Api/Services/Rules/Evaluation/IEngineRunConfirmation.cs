@@ -1,3 +1,7 @@
+using System.Collections.Immutable;
+using System.Security.Cryptography;
+using System.Text;
+
 namespace Sprk.Bff.Api.Services.Rules.Evaluation;
 
 /// <summary>
@@ -42,11 +46,64 @@ public abstract record EngineRunConfirmationResult
     /// <param name="FamilyId">The right's family.</param>
     /// <param name="IntentId">The open intent.</param>
     /// <param name="WizardAction">The family wizard action code the intent proposes (e.g. <c>pct-national-phase</c>), derived by the engine
-    /// from the intent itself, never from the request; the binding compares it with the request's action (uac-r2 b2a pass 2, F4).</param>
-    public sealed record Known(Guid RunId, Guid ActionEventId, Guid RightId, Guid FamilyId, Guid IntentId, string WizardAction)
+    /// from the intent itself, never from the request; the commit composes the run under it (uac-r2 b2a pass 2, F4).</param>
+    /// <param name="WizardRunId">The wizard run id the engine derived for (engine run, intent): <see cref="EngineWizardRunId.Derive"/>, a
+    /// version-5 GUID under <see cref="EngineWizardRunId.Namespace"/>. THE only run id the IP commit binds and writes its run row under
+    /// (uac-r2 engine path, stricter form, item 1): never the engine run id, never a client value. Two intents of one run give two ids.</param>
+    /// <param name="Proposal">What the intent proposes, read by the engine as the application from the STORED, engine-written intent row
+    /// (stricter form, item 2), never from the request: the basis right and the members. The commit composes the members from it exactly as
+    /// the preview does.</param>
+    public sealed record Known(
+        Guid RunId, Guid ActionEventId, Guid RightId, Guid FamilyId, Guid IntentId, string WizardAction, Guid WizardRunId,
+        EngineWizardProposal Proposal)
         : EngineRunConfirmationResult;
 
     private sealed record NotKnownResult : EngineRunConfirmationResult;
+}
+
+/// <summary>
+/// Task 037b (engine path; uac-r2 2026-12-11, stricter form, item 2): what an engine intent proposes to the IP family wizard, read by the
+/// engine from its stored intent row. Immutable: the members are an <see cref="ImmutableArray{T}"/>.
+/// </summary>
+/// <param name="BasisRightId">The right the members are created from; the binding requires it to equal <see cref="EngineRunConfirmationResult.Known.RightId"/>.</param>
+/// <param name="Members">The proposed members, in order. Empty (or default) is refused by the commit.</param>
+public sealed record EngineWizardProposal(Guid BasisRightId, ImmutableArray<EngineWizardProposalMember> Members);
+
+/// <summary>One proposed member of an <see cref="EngineWizardProposal"/>.</summary>
+/// <param name="OfficeCode">The office's ST.3 code (e.g. <c>US</c>).</param>
+/// <param name="FilingTypeCode">The filing type code the engine expects at that office (e.g. <c>US-PAT-NP</c>); the commit refuses the run
+/// when the server's own composition derives another filing type for the office.</param>
+/// <param name="MemberKey">The member key the engine expects (parent | purpose | office [| ordinal], as the wizard composes it); the commit
+/// refuses the run when the server's composition derives another key.</param>
+public sealed record EngineWizardProposalMember(string OfficeCode, string FilingTypeCode, string MemberKey);
+
+/// <summary>
+/// Task 037b (engine path; uac-r2 2026-12-11, stricter form, item 1): THE derivation of the IP family wizard's run id from an engine run and
+/// one of its intents: an RFC 4122 version-5 (SHA-1, name-based) GUID of the two ids under <see cref="Namespace"/>. The rules engine
+/// (task 406) answers it as <see cref="EngineRunConfirmationResult.Known.WizardRunId"/>; the IP binding refuses a Known whose id is not
+/// this derivation, so the two cannot drift.
+/// </summary>
+public static class EngineWizardRunId
+{
+    /// <summary>The fixed namespace of the derivation. Never change it: every engine-path run row is keyed under it.</summary>
+    public static readonly Guid Namespace = Guid.Parse("6f1c3a52-0d4e-5b7a-9c21-4037b0e0a1f5");
+
+    /// <summary>The wizard run id of intent <paramref name="intentId"/> of engine run <paramref name="engineRunId"/>.</summary>
+    /// <remarks>The name is the two ids in "D" form, lower case, joined by <c>|</c>; the namespace and the name are hashed in network byte
+    /// order (RFC 4122 section 4.3).</remarks>
+    public static Guid Derive(Guid engineRunId, Guid intentId)
+    {
+        var name = Encoding.UTF8.GetBytes(engineRunId.ToString("D") + "|" + intentId.ToString("D"));
+        var space = Namespace.ToByteArray(bigEndian: true);
+        var input = new byte[space.Length + name.Length];
+        space.CopyTo(input, 0);
+        name.CopyTo(input, space.Length);
+        var hash = SHA1.HashData(input);
+        var bytes = hash.AsSpan(0, 16).ToArray();
+        bytes[6] = (byte)((bytes[6] & 0x0F) | 0x50);
+        bytes[8] = (byte)((bytes[8] & 0x3F) | 0x80);
+        return new Guid(bytes, bigEndian: true);
+    }
 }
 
 /// <summary>

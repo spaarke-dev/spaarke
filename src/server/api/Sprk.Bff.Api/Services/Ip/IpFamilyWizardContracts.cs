@@ -11,16 +11,27 @@ namespace Sprk.Bff.Api.Services.Ip;
 /// <param name="Action">The action: <c>paris-filing</c>, <c>pct-national-phase</c> (national and regional phase), <c>ep-validation</c>,
 /// <c>unitary-effect</c>, <c>divisional</c>, <c>continuation</c> (<see cref="IpWizardActionMap.Actions"/>).</param>
 /// <param name="Members">One entry per member, in the order the user listed them.</param>
-/// <param name="RunId">Not read (task 037b b2a, uac-r2 run token): a run id the client names is never authoritative and is not echoed.
-/// The run is carried by <paramref name="RunToken"/>. Kept so an older client's body still binds; its shape is still checked.</param>
+/// <param name="RunId">The browser wizard: not read (task 037b b2a, uac-r2 run token): a run id the client names is never authoritative and
+/// is not echoed. The run is carried by <paramref name="RunToken"/>. Kept so an older client's body still binds; its shape is still checked.
+/// The engine path (with <paramref name="IntentId"/>): the rules-engine run (required), which only the engine's own answer turns into a
+/// wizard run id; it is never the run id the commit writes under.</param>
 /// <param name="MatterId">An existing matter chosen in the wizard (FR-28), set on every member at commit; optional.</param>
 /// <param name="RunToken">The run token the last preview issued (<see cref="IpFamilyWizardPreview.RunToken"/>). None on the first preview.
 /// A later preview of the same family, basis right and action keeps its run id; the commit and its retries send the last preview's
 /// token (task 037b).</param>
+/// <param name="FamilyId">The engine path only (task 037b, uac-r2 stricter form item 3): the family the engine run's intent regards.</param>
+/// <param name="IntentId">The engine path only: the engine run's Confirm-gated intent. Its presence selects the engine path, whose body is
+/// <paramref name="RunId"/>, <paramref name="FamilyId"/>, <paramref name="IntentId"/> and optional <paramref name="Approvals"/>, nothing
+/// else: members, basis right, action, run token or matter on the engine path are a 400 before any check.</param>
+/// <param name="Approvals">The engine path only (stricter form item 4): per proposed member key, the user who approved filing it. Each
+/// approver is checked by the commit's caller gate exactly as on the wizard path.</param>
 public sealed record IpFamilyWizardRequest(
     Guid? BasisRightId, string? Action, IReadOnlyList<IpFamilyWizardMemberRequest>? Members, string? RunId = null, Guid? MatterId = null,
-    string? RunToken = null)
+    string? RunToken = null, Guid? FamilyId = null, Guid? IntentId = null, IReadOnlyList<IpFamilyWizardEngineApproval>? Approvals = null)
 {
+    /// <summary>Whether the body names the engine path (any engine-only field present); its shape is then the engine path's.</summary>
+    internal bool IsEnginePath => IntentId is not null || FamilyId is not null || Approvals is not null;
+
     // uac-r2 pass 2 (K3): a printed request (any log or exception message that formats it) never carries the run token.
     private bool PrintMembers(System.Text.StringBuilder builder)
     {
@@ -29,10 +40,19 @@ public sealed record IpFamilyWizardRequest(
             .Append(", Members = ").Append(Members?.Count)
             .Append(", RunId = ").Append(RunId)
             .Append(", MatterId = ").Append(MatterId)
-            .Append(", RunToken = ").Append(RunToken is null ? "null" : IpWizardBindRequest.Redacted);
+            .Append(", RunToken = ").Append(RunToken is null ? "null" : IpWizardBindRequest.Redacted)
+            .Append(", FamilyId = ").Append(FamilyId)
+            .Append(", IntentId = ").Append(IntentId)
+            .Append(", Approvals = ").Append(Approvals?.Count);
         return true;
     }
 }
+
+/// <summary>Task 037b (engine path): one approval the client gives for a member the engine proposed.</summary>
+/// <param name="MemberKey">The proposed member's key (as the engine's proposal names it).</param>
+/// <param name="ApprovedByUserId">The approving user (a systemuser); checked by the caller gate.</param>
+/// <param name="ApprovedOn">Approved on.</param>
+public sealed record IpFamilyWizardEngineApproval(string? MemberKey, Guid? ApprovedByUserId, DateOnly? ApprovedOn = null);
 
 /// <summary>One member the user asks for.</summary>
 /// <param name="Office">The office's ST.3 code (e.g. <c>US</c>).</param>

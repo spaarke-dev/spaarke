@@ -38,7 +38,7 @@ public static class IpFamilyWizardEndpoints
             .RequireAuthorization();
 
         group.MapPost("/preview", PreviewAsync)
-            .AddEndpointFilter(ValidateWizardRequestAsync)
+            .AddEndpointFilter(ValidatePreviewRequestAsync)
             .AddRecordRouteAccessAuthorizationFilter("read", ResolveBasisFamilyAsync)
             .WithName("PreviewIpFamilyWizard")
             .WithSummary("Preview the members a family-wizard run would create")
@@ -61,7 +61,9 @@ public static class IpFamilyWizardEndpoints
             .AddRecordRouteAccessAuthorizationFilter("read", ResolveBasisFamilyAsync)
             .WithName("CommitIpFamilyWizard")
             .WithSummary("Commit a family-wizard run")
-            .WithDescription("The preview's body with the preview's runToken. The server re-composes the run, checks the caller, binds the " +
+            .WithDescription("The preview's body with the preview's runToken; or, on the engine path, only runId (the rules-engine run), " +
+                "familyId, intentId and optional approvals (memberKey, approvedByUserId, approvedOn): the server composes the members from " +
+                "the engine's stored proposal, and a body that also sends members is a 400. The server re-composes the run, checks the caller, binds the " +
                 "run and creates the member rights (Planned) synchronously; the links and the Decision Record are completed by the run's " +
                 "background job (jobState). Returns runId, familyId, jobState and per member index, runKey, status (created, " +
                 "already-created, refused, planned), rightId and errorCode. 201 when this call created a member, else 200; every " +
@@ -84,7 +86,8 @@ public static class IpFamilyWizardEndpoints
 
     /// <summary>
     /// Task 037b (b2b): the commit's synchronous part (<see cref="IpFamilyWizardService.CommitAsync"/>). The caller is the authenticated
-    /// request's (its bearer token and object id), never anything from the body; the engine path is not served from this route.
+    /// request's (its bearer token and object id), never anything from the body. The engine path's handle (engine run, intent) is in the
+    /// body and only the engine's own answer turns it into a run (<see cref="IpWizardRunBinding"/>).
     /// </summary>
     internal static async Task<IResult> CommitAsync(
         [FromBody] IpFamilyWizardRequest request,
@@ -103,10 +106,18 @@ public static class IpFamilyWizardEndpoints
         result.Failure ?? (result.CreatedAny ? Results.Json(result, statusCode: StatusCodes.Status201Created) : Results.Ok(result));
 
     /// <summary>The shape filter: a malformed body is a 400 before the family check, so it never becomes a 403. No I/O.</summary>
-    private static ValueTask<object?> ValidateWizardRequestAsync(EndpointFilterInvocationContext context, EndpointFilterDelegate next)
+    private static ValueTask<object?> ValidateWizardRequestAsync(EndpointFilterInvocationContext context, EndpointFilterDelegate next) =>
+        Validate(context, next, IpFamilyWizardService.ShapeProblem);
+
+    /// <summary>The preview's shape filter: the commit's, and the engine path is not previewed (task 037b engine path).</summary>
+    private static ValueTask<object?> ValidatePreviewRequestAsync(EndpointFilterInvocationContext context, EndpointFilterDelegate next) =>
+        Validate(context, next, IpFamilyWizardService.PreviewShapeProblem);
+
+    private static ValueTask<object?> Validate(
+        EndpointFilterInvocationContext context, EndpointFilterDelegate next, Func<IpFamilyWizardRequest?, string?> shapeProblem)
     {
         var request = context.Arguments.OfType<IpFamilyWizardRequest>().FirstOrDefault();
-        return IpFamilyWizardService.ShapeProblem(request) is { } problem
+        return shapeProblem(request) is { } problem
             ? ValueTask.FromResult<object?>(IpLookupEndpoints.Problem(StatusCodes.Status400BadRequest, IpErrorCodes.WizardRequestInvalid, problem,
                 context.HttpContext.TraceIdentifier))
             : next(context);
@@ -120,6 +131,10 @@ public static class IpFamilyWizardEndpoints
     {
         var request = context.Arguments.OfType<IpFamilyWizardRequest>().FirstOrDefault()
                       ?? throw new InvalidOperationException("The request names no basis right.");
+        // Task 037b engine path: the body names the family itself (the shape filter required it); the route is authorized on it directly,
+        // and the commit's gate then requires Write on it as the caller.
+        if (request.IsEnginePath)
+            return (FamilyEntitySet, request.FamilyId ?? throw new InvalidOperationException("The engine path names no family."));
         var basis = request.BasisRightId ?? throw new InvalidOperationException("The request names no basis right.");
         var user = context.HttpContext.RequestServices.GetRequiredService<IDataverseUserClient>();
         var family = $"_{IpFamilyInvariant.FamilyColumn}_value";

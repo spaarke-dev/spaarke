@@ -112,6 +112,8 @@ internal sealed class IpFamilyWizardService
     {
         if (request is null)
             return "A request body is required.";
+        if (request.IsEnginePath)
+            return EngineShapeProblem(request);
         if (request.BasisRightId is not { } basis || basis == Guid.Empty)
             return "basisRightId is required: the id of the right the members are created from.";
         if (!IpWizardActionMap.TryGet(request.Action, out _))
@@ -145,6 +147,51 @@ internal sealed class IpFamilyWizardService
         return null;
     }
 
+    /// <summary>The longest member key an engine-path approval may name (a key is parent | purpose | office [| ordinal]).</summary>
+    internal const int MaxMemberKeyLength = 200;
+
+    /// <summary>
+    /// Task 037b (engine path; uac-r2 2026-12-11, stricter form item 3): the engine path's shape. The body is runId (the engine run), familyId
+    /// and intentId, plus optional approvals; anything the server composes itself (members, basis right, action), a run token or a matter is
+    /// a 400 here, before the family check and the gate, and the 400 says nothing about the run, the family or the intent.
+    /// </summary>
+    private static string? EngineShapeProblem(IpFamilyWizardRequest request)
+    {
+        if (request.Members is not null)
+            return "members are not accepted on the engine path: the server composes them from the engine's proposal.";
+        if (request.BasisRightId is not null || request.Action is not null || request.RunToken is not null || request.MatterId is not null)
+            return "The engine path takes only runId, familyId, intentId and approvals.";
+        if (request.RunId is not { } runText || !Guid.TryParse(runText, out var run) || run == Guid.Empty)
+            return "runId is required on the engine path: the rules-engine run (a GUID).";
+        if (request.FamilyId is not { } family || family == Guid.Empty)
+            return "familyId is required on the engine path.";
+        if (request.IntentId is not { } intent || intent == Guid.Empty)
+            return "intentId is required on the engine path.";
+        if (request.Approvals is not { } approvals)
+            return null;
+        if (approvals.Count > MaxMembers)
+            return $"A run takes at most {MaxMembers} approvals.";
+        var keys = new HashSet<string>(StringComparer.Ordinal);
+        for (var i = 0; i < approvals.Count; i++)
+        {
+            var approval = approvals[i];
+            if (approval is null || string.IsNullOrWhiteSpace(approval.MemberKey) || approval.MemberKey.Length > MaxMemberKeyLength)
+                return $"approvals[{i}].memberKey is required: the proposed member's key.";
+            if (approval.ApprovedByUserId is not { } user || user == Guid.Empty)
+                return $"approvals[{i}].approvedByUserId is required.";
+            if (!keys.Add(approval.MemberKey))
+                return $"approvals[{i}] names a member twice.";
+        }
+
+        return null;
+    }
+
+    /// <summary>The preview's shape: <see cref="ShapeProblem"/>, and the engine path is never previewed (it commits the engine's proposal).</summary>
+    internal static string? PreviewShapeProblem(IpFamilyWizardRequest? request) =>
+        request is { IsEnginePath: true }
+            ? "The preview takes a basis right and members; an engine run's proposal is committed directly."
+            : ShapeProblem(request);
+
     // =====================================================================================
     // The preview
     // =====================================================================================
@@ -156,7 +203,7 @@ internal sealed class IpFamilyWizardService
     internal async Task<IResult> PreviewAsync(IpFamilyWizardRequest request, string traceId, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(request);
-        if (ShapeProblem(request) is { } problem)
+        if (PreviewShapeProblem(request) is { } problem)
             return IpLookupEndpoints.Problem(StatusCodes.Status400BadRequest, IpErrorCodes.WizardRequestInvalid, problem, traceId);
 
         var clock = Stopwatch.StartNew();
