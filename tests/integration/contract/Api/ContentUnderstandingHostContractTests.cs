@@ -41,6 +41,8 @@ public sealed class ContentUnderstandingHostContractTests : IClassFixture<Custom
     [Fact]
     public async Task Host_ReaderConfigured_StartsAndAnUnreachableAnalyzerIsReportedAsMissing()
     {
+        // Keeps its own host: the ContentUnderstanding:* settings are bound at start-up, and the test asserts the host starts with the
+        // reader configured (a start-up assertion, FR-05). The class fixture's host is the not-configured one.
         using var factory = _factory.WithWebHostBuilder(builder =>
         {
             builder.UseSetting("ContentUnderstanding:Endpoint", "https://cu-contract.cognitiveservices.azure.com/");
@@ -67,6 +69,8 @@ public sealed class ContentUnderstandingHostContractTests : IClassFixture<Custom
     [Fact]
     public void Host_MalformedEndpoint_FailsAtStartup()
     {
+        // Keeps its own host: the assertion is that a malformed setting stops the host at start-up (ValidateOnStart), which only a host
+        // built with that setting can show (FR-05).
         using var factory = _factory.WithWebHostBuilder(builder =>
             builder.UseSetting("ContentUnderstanding:Endpoint", "http://not-https.example.com/"));
 

@@ -30,11 +30,12 @@ using Sprk.Bff.Api.Infrastructure.Dataverse;
 using Sprk.Bff.Api.Services.Ai.Narrators;
 using Sprk.Bff.Api.Services.Communication;
 using Sprk.Bff.Api.Tests.Api.Mcp.Portfolio;
+using Sprk.Bff.Api.Tests.TestInfrastructure.SharedHost;
 using Xunit;
 
 namespace Sprk.Bff.Api.Tests.Api.Mcp.Briefing;
 
-public sealed class GetBriefingToolTests : IClassFixture<BriefingProgramHostFactory>
+public sealed class GetBriefingToolTests : SharedHostTest<BriefingSharedHost>, IClassFixture<BriefingSharedHost>
 {
     private const string RestRoute = "/api/ai/daily-briefing/render";
 
@@ -44,12 +45,14 @@ public sealed class GetBriefingToolTests : IClassFixture<BriefingProgramHostFact
 
     private const string SecretMatter = "Confidential Matter Alpha";
 
-    private readonly BriefingProgramHostFactory _factory;
+    private readonly BriefingSharedHost _factory;
 
-    public GetBriefingToolTests(BriefingProgramHostFactory factory)
+    // bff-test-host-sharing-r1 task 036: ONE host for the class. The fixture's reset (run by SharedHostTest before this constructor)
+    // clears the composite's recorded renders and states and the captured log; the seeded callers are stated here, as before.
+    public GetBriefingToolTests(BriefingSharedHost factory)
+        : base(factory)
     {
         _factory = factory;
-        _factory.Reset();
         _factory.Seed(OidA);
         _factory.Seed(OidB);
     }
@@ -312,6 +315,8 @@ public sealed class GetBriefingToolTests : IClassFixture<BriefingProgramHostFact
         response.StatusCode.Should().Be(HttpStatusCode.Unauthorized);
         _factory.RenderCalls.Should().BeEmpty();
 
+        // Keeps its own host: Mcp:Enabled is read while Program.cs registers services, so the kill-switch answer (503 with MCP off) needs a host
+        // built with it off (FR-05).
         await using var off = new BriefingProgramHostFactory(mcpEnabled: false);
         using var offClient = off.CreateClient();
         using var offRequest = new HttpRequestMessage(HttpMethod.Post, McpEndpoints.LegalOperationsRoute)
@@ -386,9 +391,8 @@ public sealed class GetBriefingToolTests : IClassFixture<BriefingProgramHostFact
     [Fact]
     public async Task GetBriefing_WhenTheCallerLookupIsCancelledByTheBudget_IsATimeoutResult_NotAFailure_AndLogsNoError()
     {
-        var logs = new PortfolioProgramHostFactory.CapturedLogs();
-        using var factory = _factory.WithWebHostBuilder(b => b.ConfigureLogging(l => l.AddProvider(logs)));
-        using var scope = factory.Services.CreateScope();
+        var logs = _factory.Logs;
+        using var scope = _factory.Services.CreateScope();
         _factory.HangLookup = true;
         var http = AuthenticatedContext(scope, OidA);
 
@@ -551,9 +555,8 @@ public sealed class GetBriefingToolTests : IClassFixture<BriefingProgramHostFact
     [Fact]
     public async Task GetBriefing_WritesOneTelemetryLine_WithToolOutcomeAndCorrelation_AndNoIdentityOrRecordText()
     {
-        var logs = new PortfolioProgramHostFactory.CapturedLogs();
-        using var factory = _factory.WithWebHostBuilder(b => b.ConfigureLogging(l => l.AddProvider(logs)));
-        using var client = factory.CreateClient();
+        var logs = _factory.Logs;
+        using var client = _factory.CreateClient();
         _factory.Briefing = SmallBriefing();
 
         await McpCall.CallAsync(client, GetBriefingTool.Name, null, BriefingProgramHostFactory.MintToken(OidA));
@@ -683,7 +686,7 @@ public sealed class GetBriefingToolTests : IClassFixture<BriefingProgramHostFact
 /// (<see cref="IGenericEntityService"/>, answered from <see cref="Seed"/>) and the coded composite (<see cref="StubComposite"/>, which records
 /// every render and answers <see cref="Briefing"/>, a fault, or never). Everything between them is production code.
 /// </summary>
-public sealed class BriefingProgramHostFactory : McpProgramHostFactory
+public class BriefingProgramHostFactory : McpProgramHostFactory
 {
     private readonly bool _mcpEnabled;
     private readonly Dictionary<string, Guid> _systemUsers = new(StringComparer.OrdinalIgnoreCase);
@@ -907,5 +910,33 @@ public sealed class BriefingProgramHostFactory : McpProgramHostFactory
                 GeneratedAtUtc = new DateTimeOffset(2026, 11, 26, 8, 0, 0, TimeSpan.Zero),
             };
         }
+    }
+}
+
+/// <summary>
+/// bff-test-host-sharing-r1 task 036: <see cref="BriefingProgramHostFactory"/> as ONE host for <see cref="GetBriefingToolTests"/>. A
+/// derived fixture rather than a change to the factory, because the issue-3232 regression class also builds the factory per test and is
+/// converted by its own task. <see cref="BriefingProgramHostFactory.Reset"/> (the composite's recorded renders, answers and faults, the
+/// saved preferences) runs before every test; the host captures its log from the start, and the telemetry tests read <see cref="Logs"/>
+/// instead of building a host with a log provider.
+/// </summary>
+public sealed class BriefingSharedHost : BriefingProgramHostFactory, ISharedHostFixture
+{
+    public BriefingSharedHost()
+    {
+        SharedHost = new SharedHostFixture(GetType());
+        SharedHost.Register(Reset);
+        SharedHost.Register(Logs.Clear);
+    }
+
+    public SharedHostFixture SharedHost { get; }
+
+    /// <summary>Every log entry the host has written since the test began.</summary>
+    internal PortfolioProgramHostFactory.CapturedLogs Logs { get; } = new();
+
+    protected override void ConfigureWebHost(IWebHostBuilder builder)
+    {
+        base.ConfigureWebHost(builder);
+        builder.ConfigureLogging(l => l.AddProvider(Logs));
     }
 }

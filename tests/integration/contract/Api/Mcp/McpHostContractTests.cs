@@ -18,8 +18,16 @@ using Xunit;
 
 namespace Sprk.Bff.Api.Tests.Api.Mcp;
 
-public sealed class McpHostContractTests
+public sealed class McpHostContractTests : IClassFixture<McpProgramHostFactory>
 {
+    // bff-test-host-sharing-r1 task 036: the two real-BFF-host tests that read the production tool catalog (the exact tools/list and the
+    // schema scan) share ONE host, the class fixture. It holds no per-test state (nothing a test sets, no cache a test writes), so the
+    // class does not derive from SharedHostTest. The kill-switch theory below keeps a host per row (start-up configuration); the probe
+    // hosts (McpTestHost) are slim hosts, which this project leaves alone.
+    private readonly McpProgramHostFactory _factory;
+
+    public McpHostContractTests(McpProgramHostFactory factory) => _factory = factory;
+
     private static readonly Guid CallerOne = Guid.Parse("66666666-7777-4888-9999-aaaaaaaaaaaa");
     private static readonly Guid CallerTwo = Guid.Parse("66666666-7777-4888-9999-bbbbbbbbbbbb");
 
@@ -231,6 +239,8 @@ public sealed class McpHostContractTests
     [InlineData(true)]
     public async Task RealBffHost_AnonymousRequest_Returns401_WhateverTheKillSwitch(bool mcpEnabled)
     {
+        // Keeps its own host: Mcp:Enabled is read while Program.cs registers services, so each row needs a host built with it on or off
+        // (the test proves the registration cannot abort start-up in either state).
         // UseSetting, not ConfigureAppConfiguration: AddMcpModule reads Mcp:Enabled while Program.cs registers services, and a
         // ConfigureAppConfiguration source added here arrives after that read (both rows would silently run disabled).
         using var factory = new CustomWebAppFactory().WithWebHostBuilder(builder =>
@@ -264,7 +274,7 @@ public sealed class McpHostContractTests
     [Fact]
     public async Task RealBffHost_ToolsList_WhenEnabledWithAValidToken_IsExactlyThePinnedTools()
     {
-        using var factory = new McpProgramHostFactory();
+        var factory = _factory;
         using var client = factory.CreateClient();
         using var request = new HttpRequestMessage(HttpMethod.Post, McpEndpoints.LegalOperationsRoute)
         {
@@ -327,7 +337,7 @@ public sealed class McpHostContractTests
     [Fact]
     public void EveryToolSchema_HasOnlyStringEnums_BecauseCopilotDropsAToolWithANumericEnum()
     {
-        using var factory = new McpProgramHostFactory();
+        var factory = _factory;
         using var client = factory.CreateClient();
 
         var tools = factory.Services.GetRequiredService<McpToolCatalog>().ToolsFor(McpEndpoints.LegalOperationsArea);

@@ -108,25 +108,17 @@ public sealed class WithWebHostBuilderRatchetTests
         // Citation: ADR-038 Amendment A1; spec FR-12.
         ["tests/integration/auth/UnifiedAccessControl/AccessCacheInvalidationTests.cs"] = (1, "041"),
 
-        // Reason: OverLimitHost() builds a host with a lower AiSpendLimit:MonthlyLimitUsd per test (P3; start-up configuration).
-        // Citation: ADR-038 Amendment A1; spec FR-12.
-        ["tests/integration/contract/Api/Ai/AiSpendLimitContractTests.cs"] = (1, "036"),
 
-        // Reason: the test swaps TimeProvider and the identity-key health check with a derived host (P2).
-        // Citation: ADR-038 Amendment A1; spec FR-12.
-        ["tests/integration/contract/Api/CatalogHealthMemoContractTests.cs"] = (1, "036"),
 
-        // Reason: the 401 test registers an anonymous authentication scheme with a derived host (P2).
+        // Reason: deferred (not FR-05; owner decision needed, task 036 notes): Send_Unauthenticated_Returns401 registers an anonymous authentication scheme
+        // with a derived host because CommunicationRecordAuthorizationHost's RecordAuthTestAuthHandler has no anonymous mode, and that file is outside
+        // task 036's file list. A header the handler honours would let the test use the class host and drop this entry.
         // Citation: ADR-038 Amendment A1; spec FR-12.
         ["tests/integration/contract/Api/Communication/CommunicationSendContractBaselineTests.cs"] = (1, "036"),
 
-        // Reason: the test swaps ComposeIdentityKeyHealthCheck with a derived host (P2). Not named in task 036's file list;
-        // assigned to 036 here (Api classes with a health check).
-        // Citation: ADR-038 Amendment A1; spec FR-12.
-        ["tests/integration/contract/Api/Compose/ComposeIdentityKeyHealthCheckContractTests.cs"] = (1, "036"),
 
-        // Reason: two tests set ContentUnderstanding:* settings read at start-up with a derived host; one asserts the host fails
-        // to start (start-up assertion, likely keeps its own host under FR-05).
+        // Reason: keeps its own host (FR-05): Host_ReaderConfigured_StartsAndAnUnreachableAnalyzerIsReportedAsMissing and Host_MalformedEndpoint_FailsAtStartup set
+        // ContentUnderstanding:* settings bound at start-up, and the host starting (or refusing to start) with them is what each asserts.
         // Citation: ADR-038 Amendment A1; spec FR-12.
         ["tests/integration/contract/Api/ContentUnderstandingHostContractTests.cs"] = (2, "036"),
 
@@ -149,21 +141,13 @@ public sealed class WithWebHostBuilderRatchetTests
 
 
 
-        // Reason: two tests add a per-test capturing logger provider with a derived host (log capture, P2).
-        // Citation: ADR-038 Amendment A1; spec FR-12.
-        ["tests/integration/contract/Api/Mcp/Briefing/GetBriefingToolTests.cs"] = (2, "036"),
 
-        // Reason: the telemetry test adds a per-test capturing logger provider with a derived host (log capture, P2).
-        // Citation: ADR-038 Amendment A1; spec FR-12.
-        ["tests/integration/contract/Api/Mcp/Finance/GetMatterFinanceToolContractTests.cs"] = (1, "036"),
 
-        // Reason: the theory builds a host per row with Mcp:Enabled on or off (P4; start-up configuration).
+        // Reason: keeps its own host (FR-05): RealBffHost_AnonymousRequest_Returns401_WhateverTheKillSwitch builds a host per row with Mcp:Enabled on or off to
+        // prove the registration cannot abort start-up in either state (start-up configuration).
         // Citation: ADR-038 Amendment A1; spec FR-12.
         ["tests/integration/contract/Api/Mcp/McpHostContractTests.cs"] = (1, "036"),
 
-        // Reason: the telemetry test adds a per-test capturing logger provider with a derived host (log capture, P2).
-        // Citation: ADR-038 Amendment A1; spec FR-12.
-        ["tests/integration/contract/Api/Mcp/Portfolio/GetPortfolioToolTests.cs"] = (1, "036"),
 
         // Reason: CreateClientWithClaims varies the caller's tid claim per test (P2).
         // Citation: ADR-038 Amendment A1; spec FR-12.

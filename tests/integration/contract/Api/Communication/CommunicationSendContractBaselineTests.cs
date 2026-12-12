@@ -150,6 +150,10 @@ public sealed class CommunicationSendContractBaselineTests : IClassFixture<Commu
     [Fact]
     public async Task Send_Unauthenticated_Returns401()
     {
+        // DEFERRED, not FR-05 (task 036 notes): this test keeps a second host only because CommunicationRecordAuthorizationHost's test
+        // auth handler (RecordAuthTestAuthHandler) has no anonymous mode, and that file is outside task 036's file list (it is also the
+        // host of the send-email, private-message, thread and route-budget classes). A header the handler honours, like NoOidHeader, would
+        // let this test use the class host; that edit needs the owner's OK.
         using var anonymous = _host.WithWebHostBuilder(builder => builder.ConfigureTestServices(services =>
         {
             services.AddAuthentication().AddScheme<AuthenticationSchemeOptions, AnonymousAuthHandler>(AnonymousAuthHandler.SchemeName, _ => { });

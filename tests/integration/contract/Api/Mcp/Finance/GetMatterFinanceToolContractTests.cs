@@ -29,18 +29,21 @@ using Sprk.Bff.Api.Api.Mcp.LegalOperations.Finance;
 using Sprk.Bff.Api.Services.Finance;
 using Sprk.Bff.Api.Tests.Api.Finance;
 using Sprk.Bff.Api.Tests.Api.Mcp.Portfolio;
+using Sprk.Bff.Api.Tests.TestInfrastructure.SharedHost;
 using Xunit;
 using static Sprk.Bff.Api.Tests.Api.Finance.FinanceEndpointsAuthorizationContractTests;
 
 namespace Sprk.Bff.Api.Tests.Api.Mcp.FinanceTool;
 
-public sealed class GetMatterFinanceToolContractTests : IClassFixture<FinanceProgramHostFactory>
+public sealed class GetMatterFinanceToolContractTests : SharedHostTest<FinanceProgramHostFactory>, IClassFixture<FinanceProgramHostFactory>
 {
     private static readonly Guid Oid = Guid.Parse(FinanceAuthzTestAuthHandler.CallerObjectId);
 
     private readonly FinanceProgramHostFactory _factory;
 
-    public GetMatterFinanceToolContractTests(FinanceProgramHostFactory factory) => _factory = factory;
+    // bff-test-host-sharing-r1 task 036: ONE host for the class; the telemetry test reads the log the host captures from the start.
+    public GetMatterFinanceToolContractTests(FinanceProgramHostFactory factory)
+        : base(factory) => _factory = factory;
 
     // ---- tools/list -------------------------------------------------------------------------------------------------------------------
 
@@ -278,9 +281,8 @@ public sealed class GetMatterFinanceToolContractTests : IClassFixture<FinancePro
     [Fact]
     public async Task GetMatterFinance_WritesOneTelemetryLine_WithToolOutcomeAndCorrelation_AndNoAmountOrIdentity()
     {
-        var logs = new PortfolioProgramHostFactory.CapturedLogs();
-        using var factory = _factory.WithWebHostBuilder(b => b.ConfigureLogging(l => l.AddProvider(logs)));
-        using var client = factory.CreateClient();
+        var logs = _factory.Logs;
+        using var client = _factory.CreateClient();
         var token = McpProgramHostFactory.MintToken(Oid);
         var allowed = Guid.NewGuid();
         var refused = Guid.NewGuid();
@@ -345,12 +347,28 @@ public sealed class GetMatterFinanceToolContractTests : IClassFixture<FinancePro
 /// lookup (<see cref="StatedCaller"/>), the rights source, the privilege probe and the summary service. The step-0 resolvers, the
 /// <see cref="AuthorizationService"/>, <c>OperationAccessRule</c>, the route's filters and the tool are production code.
 /// </summary>
-public sealed class FinanceProgramHostFactory : McpProgramHostFactory
+public sealed class FinanceProgramHostFactory : McpProgramHostFactory, ISharedHostFixture
 {
-    // WithWebHostBuilder builds a second host from this factory's configuration, so ConfigureSeededServices can run more than once: the
-    // caller's state is one field every registered lookup reads, and the lookups are counted across all of them.
+    // The caller's state is one field every registered lookup reads, and the lookups are counted across every StatedCaller this factory
+    // registered (one per host it builds).
     private readonly List<StatedCaller> _callers = new();
     private StepZeroCallerKind _kind = StepZeroCallerKind.FlagFalse;
+
+    public FinanceProgramHostFactory()
+    {
+        SharedHost = new SharedHostFixture(GetType());
+        // The class's one host serves every test, so what a test states is put back before the next: the summary double (a strict mock
+        // each test sets up for its own matter), the step-0 caller kind and the captured log. The rights table (Access) has no reset and
+        // needs none: every test grants on its own fresh matter id and reads the call list only as a before/after difference.
+        SharedHost.Register(() => Summary.Reset());
+        SharedHost.Register(() => _kind = StepZeroCallerKind.FlagFalse);
+        SharedHost.Register(Logs.Clear);
+    }
+
+    public SharedHostFixture SharedHost { get; }
+
+    /// <summary>Every log entry the host has written since the test began (task 036: the one host captures from the start).</summary>
+    internal PortfolioProgramHostFactory.CapturedLogs Logs { get; } = new();
 
     internal RecordingAccessDataSource Access { get; } = new();
 
@@ -370,6 +388,12 @@ public sealed class FinanceProgramHostFactory : McpProgramHostFactory
 
     /// <summary>States the caller's systemuser row for the next requests. Tests in this class run one at a time.</summary>
     internal void Arrange(StepZeroCallerKind kind) => _kind = kind;
+
+    protected override void ConfigureWebHost(IWebHostBuilder builder)
+    {
+        base.ConfigureWebHost(builder);
+        builder.ConfigureLogging(l => l.AddProvider(Logs));
+    }
 
     protected override void ConfigureSeededServices(IServiceCollection services)
     {
