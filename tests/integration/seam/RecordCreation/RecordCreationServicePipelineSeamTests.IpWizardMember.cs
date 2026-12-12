@@ -48,7 +48,7 @@ public sealed partial class RecordCreationServicePipelineSeamTests
         CallerOid, rowExists: true);
 
     private static IpWizardMemberSpec WizardMember(Guid? matter = null) => new(
-        WizardMemberKey, IpExistingFamily, WizardBasisRight, IpOffice, Patent, IpFilingType, ParentRightId: null,
+        WizardMemberKey, IpOffice, Patent, IpFilingType, ParentRightId: null,
         IpStagePlanned, "paris-filing", matter, ApprovedByUserId: null, ApprovedOn: null, TargetFilingDate: null,
         new Dictionary<string, string>(StringComparer.Ordinal), "TEST-PAT-APP TT");
 
@@ -203,6 +203,27 @@ public sealed partial class RecordCreationServicePipelineSeamTests
         table.Should().Be(IpFamilyInvariant.RightTable);
         Text(fields, "sprk_filingbatchid").Should().Be(WizardRun.ToString("D"));
         Text(fields, "sprk_wizardmemberkey").Should().Be(WizardMemberKey);
+    }
+
+    [Fact(DisplayName = "037b pass 2: the member's family bind and field-mapping source are the bound run's, never the spec's")]
+    public async Task MemberWriter_TheFamilyAndTheBasis_AreTheBoundRuns()
+    {
+        WizardMemberWorld();
+        var otherFamily = Guid.Parse("a037b000-0000-4000-8000-0000000000c1");
+        var otherBasis = Guid.Parse("a037b000-0000-4000-8000-0000000000c2");
+        var bound = new IpWizardBoundRun(
+            WizardRun, otherFamily, otherBasis, "paris-filing", WizardBound().InputsHash, CallerOid, rowExists: true);
+        var writer = MemberWriter();
+
+        await writer.CreateAsync(bound, WizardMember(), WizardCaller(), FixedCorrelation, CancellationToken.None);
+
+        var request = writer.Requests.Should().ContainSingle().Subject;
+        var body = request.Payload.Should().BeOfType<RecordCreationPayload.WebApi>().Subject.Body;
+        body.GetProperty("sprk_FamilyId@odata.bind").GetString().Should().Be($"/sprk_ipfamilies({otherFamily:D})");
+        request.Mapping!.SourceId.Should().Be(otherBasis);
+        request.Mapping.SourceTable.Should().Be(IpWizardMemberWriter.RightTable);
+        IpWizardMemberWriter.BodyOf(bound, WizardMember(), new Dictionary<string, object>())
+            .GetProperty("sprk_FamilyId@odata.bind").GetString().Should().Be($"/sprk_ipfamilies({otherFamily:D})");
     }
 
     // =====================================================================================

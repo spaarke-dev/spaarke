@@ -622,7 +622,7 @@ internal sealed class IpFamilyWizardService
         int Count(string s) => report.Count(r => r.Status == s);
 
         IpWizardMemberSpec SpecOf(IpFamilyWizardMemberPreview m) => new(
-            m.MemberKey!, basis.FamilyId, basis.Id, m.OfficeId!.Value, basis.IpType, m.FilingTypeId!.Value, m.ParentRightId,
+            m.MemberKey!, m.OfficeId!.Value, basis.IpType, m.FilingTypeId!.Value, m.ParentRightId,
             stage.Value, m.Purpose!, request.MatterId, m.ApprovedByUserId, m.ApprovedOn, m.TargetFilingDate, m.Facts,
             serverNames.Contains(m.Purpose!) ? IpWizardMemberWriter.NameOf(m.FilingTypeCode!, m.Office, m.Ordinal) : null);
 

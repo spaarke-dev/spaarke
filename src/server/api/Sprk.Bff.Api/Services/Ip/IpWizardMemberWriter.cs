@@ -11,10 +11,9 @@ using Sprk.Bff.Api.Services.RecordCreation;
 namespace Sprk.Bff.Api.Services.Ip;
 
 /// <summary>Task 037b (b2b): one member right the commit creates. Every value is the server's re-composition of the request. The run id is
-/// not here: <see cref="IpWizardMemberWriter.CreateAsync"/> takes it only from the bound run (uac-r2 b2b pass 2, F4).</summary>
+/// not here, nor are the family and the basis right: <see cref="IpWizardMemberWriter.CreateAsync"/> takes all three only from the bound run
+/// (uac-r2 b2b pass 2, F4).</summary>
 /// <param name="MemberKey">The wizard member key: <c>sprk_wizardmemberkey</c> (with the run id, the right's alternate key <c>sprk_ipright_wizardrun</c>).</param>
-/// <param name="FamilyId">The basis right's family, which every member joins.</param>
-/// <param name="BasisRightId">The basis right: the field-mapping source.</param>
 /// <param name="OfficeId">The member's office.</param>
 /// <param name="IpType">The basis right's IP type.</param>
 /// <param name="FilingTypeId">The filing type the server chose.</param>
@@ -28,7 +27,7 @@ namespace Sprk.Bff.Api.Services.Ip;
 /// <param name="Facts">The member's facts by name (<see cref="IpClassification.FactColumns"/>), trimmed, blanks dropped.</param>
 /// <param name="Name">The right's <c>sprk_name</c> set by the server, or <c>null</c> when the purpose's mapping profile fills it.</param>
 internal sealed record IpWizardMemberSpec(
-    string MemberKey, Guid FamilyId, Guid BasisRightId, Guid OfficeId, long IpType, Guid FilingTypeId, Guid? ParentRightId,
+    string MemberKey, Guid OfficeId, long IpType, Guid FilingTypeId, Guid? ParentRightId,
     Guid PlannedStageId, string Purpose, Guid? MatterId, Guid? ApprovedByUserId, DateOnly? ApprovedOn, DateOnly? TargetFilingDate,
     IReadOnlyDictionary<string, string> Facts, string? Name);
 
@@ -224,7 +223,7 @@ internal class IpWizardMemberWriter
         ArgumentNullException.ThrowIfNull(factColumns);
         var body = new Dictionary<string, object?>(StringComparer.Ordinal)
         {
-            ["sprk_FamilyId@odata.bind"] = $"/sprk_ipfamilies({spec.FamilyId:D})",
+            ["sprk_FamilyId@odata.bind"] = $"/sprk_ipfamilies({run.FamilyId:D})",
             ["sprk_OfficeId@odata.bind"] = $"/sprk_countryregion_refs({spec.OfficeId:D})",
             ["sprk_iptype"] = spec.IpType,
             ["sprk_FilingTypeId@odata.bind"] = $"/sprk_ipfilingtype_refs({spec.FilingTypeId:D})",
@@ -254,7 +253,8 @@ internal class IpWizardMemberWriter
     /// <see cref="IpWizardMemberCreateOutcome.Refused"/>, the run key already taken is <see cref="IpWizardMemberCreateOutcome.AlreadyExists"/>,
     /// anything else <see cref="IpWizardMemberCreateOutcome.Faulted"/>.
     /// </summary>
-    /// <remarks>uac-r2 b2b pass 2 (F4): the run id (<c>sprk_filingbatchid</c> and the run-key route) comes ONLY from <paramref name="run"/>,
+    /// <remarks>uac-r2 b2b pass 2 (F4): the run id (<c>sprk_filingbatchid</c> and the run-key route), the family the member joins and the
+    /// basis right that is the field-mapping source come ONLY from <paramref name="run"/>,
     /// which only <c>IpWizardRunBinding.BindRunAsync</c> mints; this method is referenced only by <c>IpFamilyWizardService.CommitAsync</c>
     /// (both pinned by <c>IpWizardRunBindingGuardTests</c>).</remarks>
     internal async Task<IpWizardMemberCreateResult> CreateAsync(
@@ -280,7 +280,7 @@ internal class IpWizardMemberWriter
                     new RecordCreationRequest(RightTable, new RecordCreationPayload.WebApi(BodyOf(run, spec, factColumns)))
                     {
                         CorrelationId = traceId,
-                        Mapping = RecordCreationMapping.ForCaller(_probe, caller.BearerToken, RightTable, spec.BasisRightId, purpose: spec.Purpose),
+                        Mapping = RecordCreationMapping.ForCaller(_probe, caller.BearerToken, RightTable, run.BasisRightId, purpose: spec.Purpose),
                         IpWizardRunKey = new IpWizardRunKeyRoute(run.RunId, spec.MemberKey),
                     },
                     caller, ct)
