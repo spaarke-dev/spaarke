@@ -10,8 +10,8 @@ namespace Sprk.Bff.Api.Services.Communication.Channels;
 /// </summary>
 /// <remarks>
 /// It stays registered as the Message sender so the send keeps one path through the existing dispatcher (ADR-045). It depends on no
-/// ACS service, option or credential: a Message send works where <c>Communication:Acs</c> is not configured (ADR-028: no credential
-/// site). The ACS identity, thread and ingest code is removed by task 023.
+/// external service, option or credential (ADR-028: no credential
+/// site). The ACS identity, thread and ingest code was removed by r4 task 023.
 /// </remarks>
 public sealed class MessagingChannelSender : ICommunicationChannelSender
 {

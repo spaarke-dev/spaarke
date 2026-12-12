@@ -16,7 +16,7 @@
  *
  * IN-CONVERSATION COMPOSE (task 013 / FR-06): a Teams-style single chat input
  * sits at the bottom of this view. It sends through the EXISTING send path
- * (`sendTimelineMessage` → `sendCommunication`, ADR-045) on the ACS Message
+ * (`sendTimelineMessage` → `sendCommunication`, ADR-045) on the Spaarke-native Message
  * branch (`communicationType: 'message'`, ADR-046), stamped onto the active
  * `threadId` — NO new send implementation and no 6th send path. The full
  * `<TimelineComposeBox/>` (To/Cc/Bcc/Subject/attachments email composer) does
@@ -26,7 +26,7 @@
  * waiting for the ~5s tick); the ~5s interval polling is retained, and a
  * manual refresh control also forces a poll.
  *
- * Reads persisted records ONLY — no client-side ACS SDK (NFR-04). All
+ * Reads persisted records ONLY — no client-side chat SDK (NFR-04). All
  * network I/O flows through the injected `authenticatedFetch` prop via
  * `communicationTimelineApi.ts` (through the core's `useThreadPoll` for reads
  * and `sendTimelineMessage` for the send); this component never imports
@@ -467,6 +467,9 @@ type ComposeStatus = 'idle' | 'sending' | 'sent' | 'partial' | 'failed';
 /** How many not-attached file names the notice spells out before it says "and N more". */
 const MAX_NAMES_IN_NOT_ATTACHED_NOTICE = 5;
 
+/** The BFF's code for a Message whose record could not be created: nothing was sent (503). */
+const MESSAGE_NOT_SAVED_CODE = 'sdap.communication.message_not_saved';
+
 /**
  * The sentence for a failed send. A refusal the server makes about an attachment BEFORE anything is sent (any
  * `ATTACHMENT_*` code, `document_storage_unverified`, and codes this client does not know yet, such as
@@ -480,6 +483,9 @@ function describeSendError(err: unknown, privateContext: { entityType: string; i
   ) {
     return `${err.detail.replace(/[.\s]+$/, '')}. Nothing was sent.`;
   }
+  // The record create failed, so nothing was sent (503 `sdap.communication.message_not_saved`, r4 task 022): the server's own
+  // wording is the answer, and the draft and every file stay on the bar (the catch below keeps them) so one more Send retries.
+  if (err instanceof SendCommunicationError && err.code === MESSAGE_NOT_SAVED_CODE) return err.detail;
   if (privateContext) return privateSendRefusalMessage(err);
   return err instanceof Error ? err.message : 'Failed to send message.';
 }
@@ -509,9 +515,9 @@ interface ConversationComposeBarProps {
 
 /**
  * Minimal Teams-style chat input. Sends via the EXISTING send path
- * (`sendTimelineMessage` → `sendCommunication`, ADR-045) on the ACS Message
+ * (`sendTimelineMessage` → `sendCommunication`, ADR-045) on the Spaarke-native Message
  * branch (`communicationType: 'message'`, ADR-046), stamped onto `threadId`.
- * Message sends need only a body — ACS Chat addresses by thread, so no
+ * Message sends need only a body — a Message addresses by thread, so no
  * recipient/subject fields are surfaced here (see `SendCommunicationOptions`).
  * Local `useState` (a small single-purpose form, not the multi-mode
  * `<EmailComposer/>` reducer — root CLAUDE.md §11).

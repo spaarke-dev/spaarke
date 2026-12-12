@@ -23,7 +23,7 @@ public interface IThreadKeyStrategy
 
     /// <summary>
     /// Invoked AFTER a new thread is created for this message, to persist channel-specific linkage — chat
-    /// writes the <c>sprk_communicationchannelref</c> row mapping the ACS <c>ChatThreadId</c> → the new
+    /// writes a channel-key row mapping the provider thread key → the new
     /// thread. No-op for email.
     /// </summary>
     Task OnThreadCreatedAsync(Guid threadId, ThreadResolutionRequest request, CancellationToken ct);
