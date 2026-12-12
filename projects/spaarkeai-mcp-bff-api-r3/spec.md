@@ -49,7 +49,7 @@ Every write happens only when the user presses Create or Save in a widget, runs 
 - `BFF/Api/Mcp/LegalOperations/Records/` (new): eight tools and two widget resources. Patterns: `LegalOperations/Tasks/CreateTaskTool.cs`, `Decisions/CompleteDecisionTool.cs`, `Email/` (compose → app-only send).
 - `BFF/Api/Mcp/McpEndpoints.cs`: `MaxRequestBodyBytes`, currently 256 KiB, at `:44`. Owned by mcp-r2 until its wrap-up; agree the change with it.
 - `BFF/Services/Records/` (new): `RecordFieldSets`, `RecordUpdateService`, the draft store.
-- `BFF/Services/RecordCreation/`: server-side file save after commit (reusing the chat document-persist path) and `RecordTableRules` checks of the field set.
+- `BFF/Services/RecordCreation/` and `BFF/Services/Documents/`: server-side file save after commit (a service composing the wizard's server file pipeline, task 022) and `RecordTableRules` checks of the field set.
 - `BFF/Services/Ai/Handlers/DataverseUpdateRecordHandler.cs`: moves onto `RecordUpdateService` with unchanged behaviour.
 - `BFF/Services/Jobs/` (or `Services/Records/Jobs/`): a new `IJobHandler` for the record pre-fill, on `sdap-jobs`.
 - `BFF/Services/Workspace/MatterPreFillService.cs`, `ProjectPreFillService.cs`: an entry point that takes tenant + staged files, owned by consolidation-r1 (Dependencies).
@@ -134,7 +134,7 @@ Every write happens only when the user presses Create or Save in a widget, runs 
    - **Behaviour:**
      - Re-validates the draft: it belongs to the caller, it hasn't expired, the caller still has the rights, and the lookups still resolve.
      - Builds the **same request the child-records route builds** and calls `RecordCreationService.CreateAsync`, field mapping included.
-     - Saves each staged file into the new record's container as a `sprk_document` linked to the record, as the wizard does today. This runs on the server, reusing the chat document-persist path and `SpeFileStore` (ADR-007).
+     - Saves each staged file into the new record's container as a `sprk_document` linked to the record, as the wizard does today. This runs on the server, composing the wizard's existing server file pipeline (record container upload `OBOEndpoints.cs:102` → `sprk_document` via child records → `DocumentContainerRelocator.AttachFileAsync` and its indexing enqueue) in one service (task 022) over `SpeFileStore` (ADR-007). Corrected 2026-12-12: the chat persist endpoint uploads to a staging container and creates no `sprk_document`, so it is not the source.
      - Deletes the draft.
    - **Acceptance:**
      - (a) It returns `{id, number, title, consoleLink}` and any file warnings.
@@ -222,15 +222,15 @@ Every write happens only when the user presses Create or Save in a widget, runs 
     - **Matter:**
       - Number (`sprk_matternumber`, read-only);
       - Title (`sprk_mattername`) and Description (`sprk_matterdescription`) (D-005);
-      - Matter Type (`sprk_mattertype_ref`);
-      - Practice Area (`sprk_practicearea_ref`);
+      - Matter Type (`sprk_mattertype`, lookup to `sprk_mattertype_ref`; `RecordTableRules.cs:219`);
+      - Practice Area (`sprk_practicearea`, lookup to `sprk_practicearea_ref`);
       - Assigned To (`sprk_assignedtointernal`, contact; `RecordTableRules.cs:202`).
     - **Project:**
       - Number (`sprk_projectnumber`);
       - Title (`sprk_projectname`);
       - Description (`sprk_projectdescription`);
-      - Project Type (`sprk_projecttype_ref`);
-      - Practice Area (`sprk_practicearea_ref`);
+      - Project Type (`sprk_projecttype_ref`, the lookup column carries the table's name; `RecordTableRules.cs:247-248`);
+      - Practice Area (`sprk_practicearea`, lookup to `sprk_practicearea_ref`);
       - Assigned To (`sprk_assignedtointernal`, contact; D-005).
     - **Not editable in v1:** Assigned To External (`sprk_assignedtoexternal`), Assigned Attorney 1/2, Assigned Paralegal 1/2, Assigned Law Firm 1/2. A request to change them is refused with the editable fields named.
     - **Acceptance:**
@@ -244,7 +244,7 @@ Every write happens only when the user presses Create or Save in a widget, runs 
       - (b) Create, Save and Cancel delete the draft and its files.
       - (c) Expiry after 4 h.
       - (d) Authorization decisions are never cached: commit and save re-check (ADR-009).
-      - (e) It works with the cache's Null/kill-switch state (ADR-032).
+      - (e) When the cache is unavailable (it throws; there is no Null `ITenantCache` — `CacheModule` registers Redis, in-memory only in Development/Testing), the tools fail closed with an `isError` reason code and stage nothing (ADR-032 spirit, corrected 2026-12-12).
 
 16. **FR-16 — Wizard seam fixes and the hide-Next-Steps prop (`UIC`).**
     - **What changes:**
@@ -341,7 +341,7 @@ Every write happens only when the user presses Create or Save in a widget, runs 
 - Widget polls a status tool: `src/client/widgets/spaarke-playbook-run` (`useRunController`) with `GetPlaybookRunTool`.
 - Lookup tool: `LegalOperations/Decisions/SearchDecisionLookupTool.cs`.
 - Job handler on `sdap-jobs` for AI over a file: `BFF/Services/Ai/Jobs/AppOnlyDocumentAnalysisJobHandler.cs` (idempotency key helper `:61`), producer `Services/Office/OfficeProfileQueue.cs`.
-- Redis staging of files: `BFF/Api/Ai/ChatDocumentEndpoints.cs` (`DocBinaryResource` `:91`, write `:1118`); persist a staged file to a record: `PersistDocumentAsync` (`:946`).
+- Redis staging of files: `BFF/Api/Ai/ChatDocumentEndpoints.cs` (`DocBinaryResource` `:91`, write `:1118`). Save a file to a record as the wizard does: `Api/OBOEndpoints.cs:102` (record container upload), `DocumentContainerRelocator.AttachFileAsync` (`:534`) and its indexing enqueue (`:1123`) — not `ChatDocumentEndpoints.PersistDocumentAsync`, which targets a staging container.
 - Create path: `BFF/Services/RecordCreation/RecordCreationService.cs` (`CreateAsync`), request shape from `Api/ChildRecordEndpoints.cs`.
 - Versioned PATCH: `Infrastructure/Dataverse/IDataverseUserClient.cs:128`.
 - Recipes: `docs/guides/HOW-TO-ADD-AN-MCP-TOOL.md`; skills `mcp-tool-handler`, `widget-design`, `fluent-v9-component`.
