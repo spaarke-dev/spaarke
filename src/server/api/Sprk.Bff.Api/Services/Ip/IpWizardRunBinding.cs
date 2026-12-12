@@ -214,7 +214,9 @@ internal sealed class IpWizardRunBinding
                 return IpWizardBindResult.Refused(IpWizardBindStage.Run, "engine_handle_incomplete");
             if (request.EngineCompose is not { } compose)
                 return IpWizardBindResult.Refused(IpWizardBindStage.Run, "engine_compose_missing");
-            var answer = await _engine.VerifyAsync(engineRun, subject.FamilyId, intent, ct).ConfigureAwait(false);
+            // uac-r2 b2b pass 2: the engine is told WHO commits (the gate's caller, resolved under the caller's token), so it can answer Known
+            // only for the intent's confirmer; otherwise any family writer who passes the gate would become the run's starter.
+            var answer = await _engine.VerifyAsync(engineRun, subject.FamilyId, intent, callerId, ct).ConfigureAwait(false);
             // F4 (uac-r2 b2a review) and the stricter form (uac-r2 2026-12-11): the engine's answer must be about THIS run, family and intent;
             // the wizard run id is the engine's derivation for (run, intent) and never the engine run id; the proposal's basis right is the
             // run's right; the proposal names at least one member; the action is one the wizard knows. The wizard request carries no

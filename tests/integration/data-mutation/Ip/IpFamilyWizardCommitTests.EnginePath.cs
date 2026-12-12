@@ -29,7 +29,7 @@ public sealed partial class IpFamilyWizardCommitTests
     /// <summary>The engine: Known for <see cref="EngineRun"/> with either open intent, answering what the test set.</summary>
     private sealed class ProposalEngine : IEngineRunConfirmation
     {
-        public List<(Guid Run, Guid Family, Guid Intent)> Asked { get; } = [];
+        public List<(Guid Run, Guid Family, Guid Intent, Guid Caller)> Asked { get; } = [];
 
         public Guid RightId { get; set; } = Pct;
 
@@ -37,9 +37,9 @@ public sealed partial class IpFamilyWizardCommitTests
 
         public EngineWizardProposal Proposal { get; set; } = new(Pct, []);
 
-        public Task<EngineRunConfirmationResult> VerifyAsync(Guid runId, Guid familyId, Guid intentId, CancellationToken ct)
+        public Task<EngineRunConfirmationResult> VerifyAsync(Guid runId, Guid familyId, Guid intentId, Guid callerSystemUserId, CancellationToken ct)
         {
-            Asked.Add((runId, familyId, intentId));
+            Asked.Add((runId, familyId, intentId, callerSystemUserId));
             return Task.FromResult(runId == EngineRun && familyId == Family && (intentId == IntentOne || intentId == IntentTwo)
                 ? new EngineRunConfirmationResult.Known(runId, Guid.NewGuid(), RightId, familyId, intentId, Action,
                     (WizardRunIdOf ?? EngineWizardRunId.Derive)(runId, intentId), Proposal)
@@ -82,7 +82,7 @@ public sealed partial class IpFamilyWizardCommitTests
         _runs.Should().ContainSingle().Which["sprk_runid"].Should().Be(derived.ToString("D"), "the run row is written under the derived id only");
         RunRights(derived.ToString("D")).Should().HaveCount(2);
         RunRights(EngineRun.ToString("D")).Should().BeEmpty("nothing is ever written under the engine run id");
-        engine.Asked.Should().ContainSingle().Which.Should().Be((EngineRun, Family, IntentOne));
+        engine.Asked.Should().ContainSingle().Which.Should().Be((EngineRun, Family, IntentOne, CallerId), "the engine is told the gate's caller");
     }
 
     [Fact(DisplayName = "037b engine path: two intents of one engine run commit as two distinct wizard runs, neither the engine run id")]

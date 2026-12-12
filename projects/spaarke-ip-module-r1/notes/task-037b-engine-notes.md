@@ -4,7 +4,18 @@ Status 2026-12-11 (later): wired into the commit and the binding (see "Wiring (d
 
 ## Contract for the rules engine (task 406)
 
-`EngineRunConfirmationResult.Known` (in `Services/Rules/Evaluation/IEngineRunConfirmation.cs`) gains two members. `VerifyAsync` is unchanged.
+`EngineRunConfirmationResult.Known` (in `Services/Rules/Evaluation/IEngineRunConfirmation.cs`) gains two members, and `VerifyAsync` gains the caller (uac-r2 b2b pass 2, changed before 406 builds against it):
+
+```csharp
+Task<EngineRunConfirmationResult> VerifyAsync(Guid runId, Guid familyId, Guid intentId, Guid callerSystemUserId, CancellationToken ct);
+```
+
+`callerSystemUserId` is the committing caller's systemuser id as the commit's caller gate resolved it under the caller's own token (the same id the bound run carries as its starter), never a client value. Without it, on the engine path the first family writer who passed the gate would become the run's starter. The placeholder (`UnavailableEngineRunConfirmation`) still answers NotKnown.
+
+Binding preconditions for 406:
+
+- The proposal is read from the stored, engine-written intent row (never from the request).
+- 406 answers Known only for the intent's confirmer (the caller id matches the intent's confirming user); any other caller is NotKnown, with no reason.
 
 | Member | Type | Meaning |
 |---|---|---|

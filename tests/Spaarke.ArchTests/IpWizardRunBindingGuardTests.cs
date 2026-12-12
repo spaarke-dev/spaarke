@@ -43,7 +43,7 @@ public class IpWizardRunBindingGuardTests
     private const string Preview = "Sprk.Bff.Api.Services.Ip.IpFamilyWizardService";
     private const string MemberWriter = "Sprk.Bff.Api.Services.Ip.IpWizardMemberWriter";
 
-    internal static readonly MemberSig VerifyAsync = Sig(Confirmation, nameof(IEngineRunConfirmation.VerifyAsync), Guid, Guid, Guid, Ct);
+    internal static readonly MemberSig VerifyAsync = Sig(Confirmation, nameof(IEngineRunConfirmation.VerifyAsync), Guid, Guid, Guid, Guid, Ct);
     internal static readonly MemberSig BindRunAsync = Sig(Binding, "BindRunAsync", BindRequest, Guid, Ct);
     internal static readonly MemberSig BindAsync = Sig(Binding, "BindAsync", BindRequest, Ct);
     internal static readonly MemberSig PreviewAsync = Sig(Preview, "PreviewAsync", "Sprk.Bff.Api.Services.Ip.IpFamilyWizardRequest", "System.String", Ct);
@@ -317,19 +317,19 @@ public class IpWizardRunBindingGuardTests
 internal static class IpWizardRunBindingGuardControlFixtures
 {
     internal static Task<EngineRunConfirmationResult> DirectVerify(IEngineRunConfirmation engine) =>
-        engine.VerifyAsync(System.Guid.Empty, System.Guid.Empty, System.Guid.Empty, CancellationToken.None);
+        engine.VerifyAsync(System.Guid.Empty, System.Guid.Empty, System.Guid.Empty, System.Guid.Empty, CancellationToken.None);
 
-    internal static Func<System.Guid, System.Guid, System.Guid, CancellationToken, Task<EngineRunConfirmationResult>> VerifyMethodGroup(IEngineRunConfirmation engine) =>
+    internal static Func<System.Guid, System.Guid, System.Guid, System.Guid, CancellationToken, Task<EngineRunConfirmationResult>> VerifyMethodGroup(IEngineRunConfirmation engine) =>
         engine.VerifyAsync;
 
     internal static Func<Task<EngineRunConfirmationResult>> VerifyInALambda(IEngineRunConfirmation engine) =>
-        () => engine.VerifyAsync(System.Guid.Empty, System.Guid.Empty, System.Guid.Empty, CancellationToken.None);
+        () => engine.VerifyAsync(System.Guid.Empty, System.Guid.Empty, System.Guid.Empty, System.Guid.Empty, CancellationToken.None);
 
     internal static Task<IpWizardBindResult> UnlistedBinder(IpWizardRunBinding binding, IpWizardBindRequest request) =>
         binding.BindAsync(request, CancellationToken.None);
 
     internal static Task<EngineRunConfirmationResult> ConcreteVerify(FixtureConfirmation engine) =>
-        engine.VerifyAsync(System.Guid.Empty, System.Guid.Empty, System.Guid.Empty, CancellationToken.None);
+        engine.VerifyAsync(System.Guid.Empty, System.Guid.Empty, System.Guid.Empty, System.Guid.Empty, CancellationToken.None);
 
     internal static IpWizardRunTokenPayload? ForeignTokenRead(IpWizardRunTokenProtector tokens) => tokens.TryRead("token");
 
@@ -353,7 +353,7 @@ internal static class IpWizardRunBindingGuardControlFixtures
     /// <summary>An implementer of the engine question: a call on it is pinned like a call on the interface.</summary>
     internal sealed class FixtureConfirmation : IEngineRunConfirmation
     {
-        public Task<EngineRunConfirmationResult> VerifyAsync(System.Guid runId, System.Guid familyId, System.Guid intentId, CancellationToken ct) =>
+        public Task<EngineRunConfirmationResult> VerifyAsync(System.Guid runId, System.Guid familyId, System.Guid intentId, System.Guid callerSystemUserId, CancellationToken ct) =>
             Task.FromResult(EngineRunConfirmationResult.NotKnown);
     }
 }

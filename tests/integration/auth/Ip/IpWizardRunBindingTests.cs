@@ -77,6 +77,9 @@ public sealed class IpWizardRunBindingTests
     private readonly LineLogger _log = new();
     private SecureShareWallDecision _wall = new(SecureShareWallOutcome.NotWalled, []);
 
+    /// <summary>The caller the token resolves to (the gate's caller); a test may name another.</summary>
+    private Guid _tokenCaller = CallerId;
+
     public IpWizardRunBindingTests()
     {
         _probe = new Mock<CallerRecordAccessProbe>(MockBehavior.Loose, new HttpClient(), new ConfigurationBuilder().Build(),
@@ -214,9 +217,27 @@ public sealed class IpWizardRunBindingTests
         (result.Run!.RunId, result.Run.FamilyId, result.Run.BasisRightId, result.Run.Action, result.Run.CallerId)
             .Should().Be((derived, FamilyId, BasisId, Action, CallerId), "the bound run is the composition's: proposal basis, engine action, gate caller");
         result.Run.InputsHash.Should().BeSameAs(InputsHash, "the run's hash is the composition's");
-        _engine.Asked.Should().ContainSingle().Which.Should().Be((EngineRun, FamilyId, OpenIntent));
+        _engine.Asked.Should().ContainSingle().Which.Should().Be((EngineRun, FamilyId, OpenIntent, CallerId), "the engine is told the gate's caller");
         _composedFor.Should().ContainSingle("the commit composes only after the engine answered Known");
         NothingWasWritten();
+    }
+
+    // uac-r2 b2b pass 2 (precondition for rules-engine task 406): the engine is asked with the caller the gate resolved under the caller's
+    // token, the same id the bound run carries as its starter, so the engine can answer Known only for the intent's confirmer.
+    [Fact]
+    public async Task BindAsync_EnginePath_TellsTheEngineTheGatesCaller_TheBoundRunsStarter()
+    {
+        var gateCaller = Guid.Parse("037b2a00-0000-4000-8000-0000000000ca");
+        _users[gateCaller] = Person(gateCaller);
+        _tokenCaller = gateCaller;
+        _probe.Setup(p => p.GetCallerSystemUserIdAsync(CallerToken, It.IsAny<CancellationToken>())).ReturnsAsync(gateCaller);
+
+        var result = await Binding().BindAsync(ByEngine(EngineRun, OpenIntent), CancellationToken.None);
+
+        result.Bindable.Should().BeTrue(result.ReasonCode);
+        result.Run!.CallerId.Should().Be(gateCaller);
+        _engine.Asked.Should().ContainSingle().Which.Caller.Should().Be(result.Run.CallerId, "the engine is asked about the bound run's starter")
+            .And.NotBe(Guid.Empty);
     }
 
     [Fact]
@@ -565,7 +586,7 @@ public sealed class IpWizardRunBindingTests
     {
         internal override Task<SecureShareWallDecision> CallerWallAsync(Guid callerId, Guid familyId, CancellationToken ct)
         {
-            callerId.Should().Be(CallerId, "the wall is asked for the caller resolved from the token");
+            callerId.Should().Be(t._tokenCaller, "the wall is asked for the caller resolved from the token");
             familyId.Should().Be(FamilyId);
             return Task.FromResult(t._wall);
         }
@@ -574,7 +595,8 @@ public sealed class IpWizardRunBindingTests
     /// <summary>The engine: Known only for the run's open Confirm-gated intent, in the right family; a decided intent is not open.</summary>
     private sealed class FakeEngine : IEngineRunConfirmation
     {
-        public List<(Guid Run, Guid Family, Guid Intent)> Asked { get; } = [];
+        /// <summary>Every question, with the caller the binding named (uac-r2 b2b pass 2: the gate's caller).</summary>
+        public List<(Guid Run, Guid Family, Guid Intent, Guid Caller)> Asked { get; } = [];
 
         /// <summary>The basis right the engine's run is about (another one: uac-r2 b2a review F4).</summary>
         public Guid RightId { get; set; } = BasisId;
@@ -595,9 +617,9 @@ public sealed class IpWizardRunBindingTests
         /// <summary>The intent's proposal (task 037b engine path); null answers one member on <see cref="RightId"/>.</summary>
         public EngineWizardProposal? Proposal { get; set; }
 
-        public Task<EngineRunConfirmationResult> VerifyAsync(Guid runId, Guid familyId, Guid intentId, CancellationToken ct)
+        public Task<EngineRunConfirmationResult> VerifyAsync(Guid runId, Guid familyId, Guid intentId, Guid callerSystemUserId, CancellationToken ct)
         {
-            Asked.Add((runId, familyId, intentId));
+            Asked.Add((runId, familyId, intentId, callerSystemUserId));
             return Task.FromResult(runId == EngineRun && familyId == FamilyId && (intentId == OpenIntent || intentId == SecondOpenIntent)
                 ? new EngineRunConfirmationResult.Known(AnswerRunId ?? runId, Guid.NewGuid(), RightId, AnswerFamilyId ?? familyId, AnswerIntentId ?? intentId, WizardAction,
                     WizardRunId ?? EngineWizardRunId.Derive(runId, intentId), Proposal ?? new EngineWizardProposal(RightId, [ProposedMember]))

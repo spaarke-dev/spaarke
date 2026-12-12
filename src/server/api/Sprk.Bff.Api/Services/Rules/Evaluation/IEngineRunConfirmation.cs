@@ -23,10 +23,17 @@ public interface IEngineRunConfirmation
 {
     /// <summary>
     /// <see cref="EngineRunConfirmationResult.Known"/> when <paramref name="runId"/> is a recorded engine run whose open Confirm-gated
-    /// intent <paramref name="intentId"/> regards a right or family of <paramref name="familyId"/>; otherwise
-    /// <see cref="EngineRunConfirmationResult.NotKnown"/>.
+    /// intent <paramref name="intentId"/> regards a right or family of <paramref name="familyId"/> AND <paramref name="callerSystemUserId"/>
+    /// is that intent's confirmer (the user who confirms it on the intent row); otherwise <see cref="EngineRunConfirmationResult.NotKnown"/>.
     /// </summary>
-    Task<EngineRunConfirmationResult> VerifyAsync(Guid runId, Guid familyId, Guid intentId, CancellationToken ct);
+    /// <param name="runId">The engine run.</param>
+    /// <param name="familyId">The family the commit is about.</param>
+    /// <param name="intentId">The open Confirm-gated intent.</param>
+    /// <param name="callerSystemUserId">The committing caller's systemuser id, as the commit's caller gate resolved it under the caller's own
+    /// token (never a client value). uac-r2 b2b pass 2: without it the first family writer who passes the gate would become the run's
+    /// starter; the engine (task 406) answers Known only for the intent's confirmer.</param>
+    /// <param name="ct">Cancellation.</param>
+    Task<EngineRunConfirmationResult> VerifyAsync(Guid runId, Guid familyId, Guid intentId, Guid callerSystemUserId, CancellationToken ct);
 }
 
 /// <summary>Task 037b (b2a): <see cref="IEngineRunConfirmation.VerifyAsync"/>'s answer: <see cref="Known"/> or the one <see cref="NotKnown"/>.</summary>
@@ -118,6 +125,6 @@ public static class EngineWizardRunId
 internal sealed class UnavailableEngineRunConfirmation : IEngineRunConfirmation
 {
     /// <inheritdoc />
-    public Task<EngineRunConfirmationResult> VerifyAsync(Guid runId, Guid familyId, Guid intentId, CancellationToken ct) =>
+    public Task<EngineRunConfirmationResult> VerifyAsync(Guid runId, Guid familyId, Guid intentId, Guid callerSystemUserId, CancellationToken ct) =>
         Task.FromResult(EngineRunConfirmationResult.NotKnown);
 }
