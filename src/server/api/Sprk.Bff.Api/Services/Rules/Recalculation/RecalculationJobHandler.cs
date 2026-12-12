@@ -24,8 +24,9 @@ namespace Sprk.Bff.Api.Services.Rules.Recalculation;
 public sealed record RecalculatePayload(Guid RuleSetId);
 
 /// <summary>
-/// How the job evaluates one Action under the release <paramref name="releaseId"/> names: its plan, or the code saying why not (task 413a-4).
-/// Production: <see cref="ActionPlanEvaluator"/> (uac-r2 2026-12-12 ruling (b)); a test sets <see cref="RecalculationJobHandler.Evaluator"/>.
+/// How the job evaluates one Action under the release <paramref name="releaseId"/> names: its plan, or the final code saying why not (task
+/// 413a-4). A passing fault throws. Production: <see cref="ActionPlanEvaluator"/> (uac-r2 2026-12-12 ruling (b)); a test sets
+/// <see cref="RecalculationJobHandler.Evaluator"/>.
 /// </summary>
 internal delegate Task<ActionPlanEvaluation> RecalculationEvaluator(Guid actionId, string releaseId, CancellationToken ct);
 
@@ -47,9 +48,15 @@ internal delegate Task<ActionPlanEvaluation> RecalculationEvaluator(Guid actionI
 /// <see cref="ActionPlanEvaluator"/>: the right is the one on the Action's own intact evaluate run, never the <c>sprk_regardingipright</c>
 /// link alone, and a link that does not agree with it (changed, cleared, or several intact runs naming different rights) is
 /// <see cref="ActionEvaluationCodes.RightLinkMismatch"/>. The facts are read as the background caller, which only this job may build. An
-/// Action not evaluated, for any reason, is counted <see cref="RecalculationCodes.ActionUnevaluated"/> (a secure one only as waiting) and
-/// never listed; the reasons are logged as counts per code, never with an id. Recalculation never starts an evaluate run: such an Action
-/// is evaluated again only through the background path.</para>
+/// Action not evaluated for a final reason (<see cref="ActionEvaluationCodes.Final"/>) is counted
+/// <see cref="RecalculationCodes.ActionUnevaluated"/> (a secure one only as waiting) and never listed; this job logs the reasons as counts
+/// per code with no Action id. Recalculation never starts an evaluate run: such an Action is evaluated again only through the background
+/// path.</para>
+/// <para><b>Passing faults store nothing (uac-r2 pass 1 F1-1).</b> A stored change set makes every later delivery a no-op, so only final
+/// answers may reach it. The settings version and the release index are loaded ONCE, before any Action; settings or a release that cannot
+/// be had, or a release other than the job's, is <see cref="JobOutcome.Failure"/> (retried), and so is any read that throws while an Action
+/// is evaluated. A fact resolver that cannot be built in this environment is <see cref="FactsNotConfiguredCode"/>, poisoned (F1-3, as
+/// <c>EvaluateActionJobHandler</c> does).</para>
 /// <para><b>Owner and requester.</b> The change set is the job's: no requester (413a decision 5), and its row and report are owned by the
 /// restricted-content owner team (<see cref="ChangeSetStore"/>, D6).</para>
 /// <para><b>Dependencies are resolved when the job runs</b> (the <c>EvaluateActionJobHandler</c> rule): <c>ServiceBusJobProcessor</c> builds
@@ -74,6 +81,9 @@ internal sealed class RecalculationJobHandler : IJobHandler
     /// <summary>A stored change set of this run cannot be read whole: poisoned (a person looks at the row).</summary>
     internal const string StoredUnreadableCode = "rules.recalc.stored_unreadable";
 
+    /// <summary>The fact resolver cannot be built in this environment: poisoned (a configuration fault no retry clears).</summary>
+    internal const string FactsNotConfiguredCode = "rules.facts.not_configured";
+
     private static readonly JsonSerializerOptions PayloadOptions = new(JsonSerializerDefaults.Web)
     {
         UnmappedMemberHandling = JsonUnmappedMemberHandling.Disallow,
@@ -88,7 +98,10 @@ internal sealed class RecalculationJobHandler : IJobHandler
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
     }
 
-    /// <summary>How an affected Action is evaluated. Null (production): the scope's <see cref="ActionPlanEvaluator"/>, as the background caller.</summary>
+    /// <summary>
+    /// How an affected Action is evaluated. Null (production): the scope's <see cref="ActionPlanEvaluator"/> over the release it loads once,
+    /// as the background caller. A test seam skips the release load.
+    /// </summary>
     internal RecalculationEvaluator? Evaluator { get; init; }
 
     /// <inheritdoc />
@@ -200,31 +213,60 @@ internal sealed class RecalculationJobHandler : IJobHandler
             return JobOutcome.Success(job.JobId, JobType, stopwatch.Elapsed);
         }
 
-        // 4. Evaluate each Action; one that cannot be evaluated is counted, never listed.
-        var evaluate = Evaluator ?? ProductionEvaluator();
+        // 4. The evaluator, and the release loaded ONCE (F1-1, F1-3): a passing fault ends the delivery with nothing stored.
+        RecalculationEvaluator evaluate;
+        if (Evaluator is { } seam)
+        {
+            evaluate = seam;
+        }
+        else
+        {
+            IFactResolver facts;
+            try
+            {
+                facts = _services.GetRequiredService<IFactResolver>();
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+            {
+                _logger.LogError("[RULES-RECALC] run {RunId}: the fact resolver cannot be built here ({ExceptionType}, {Code}); poisoned.",
+                    runId, ex.GetType().Name, FactsNotConfiguredCode);
+                return JobOutcome.Poisoned(job.JobId, JobType, FactsNotConfiguredCode, job.Attempt, stopwatch.Elapsed);
+            }
+
+            var evaluator = _services.GetRequiredService<ActionPlanEvaluator>();
+            var load = await evaluator.LoadReleaseAsync(ct).ConfigureAwait(false);
+            if (load.Index is not { } index || !string.Equals(load.ReleaseId, releaseId, StringComparison.Ordinal))
+            {
+                var loadCode = load.Code ?? ActionEvaluationCodes.ReleaseChanged;
+                _logger.LogWarning("[RULES-RECALC] run {RunId}: the release cannot be evaluated against now ({Code}); retried, nothing stored.", runId, loadCode);
+                return JobOutcome.Failure(job.JobId, JobType, loadCode, job.Attempt, stopwatch.Elapsed);
+            }
+
+            evaluate = (actionId, _, token) => evaluator.EvaluateAsync(actionId, facts, FactCaller.ForBackgroundRun(), index, token);
+        }
+
+        // 5. Evaluate each Action. A final reason is counted, never listed; a read that throws propagates (ProcessAsync: Failure, nothing stored).
         var inputs = new List<RecalculationInput>();
         var unevaluated = new List<Guid>();
         var reasons = new SortedDictionary<string, int>(StringComparer.Ordinal);
         foreach (var actionId in actions)
         {
-            ActionPlanEvaluation evaluation;
-            try
+            var evaluation = await evaluate(actionId, releaseId, ct).ConfigureAwait(false);
+            if (evaluation.Plan is { } plan)
             {
-                evaluation = await evaluate(actionId, releaseId, ct).ConfigureAwait(false);
-            }
-            catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
-            {
-                _logger.LogWarning("[RULES-RECALC] run {RunId}: Action {ActionId} could not be evaluated ({ExceptionType}).", runId, actionId, ex.GetType().Name);
-                evaluation = ActionPlanEvaluation.Unevaluated(ActionEvaluationCodes.EvaluationFault);
-            }
-
-            if (evaluation.Plan is { } plan && string.Equals(evaluation.ReleaseId, releaseId, StringComparison.Ordinal))
-            {
+                if (!string.Equals(evaluation.ReleaseId, releaseId, StringComparison.Ordinal))
+                    return JobOutcome.Failure(job.JobId, JobType, ActionEvaluationCodes.ReleaseChanged, job.Attempt, stopwatch.Elapsed);
                 inputs.Add(new RecalculationInput(actionId, plan, releaseId));
                 continue;
             }
 
-            var reason = evaluation.Plan is null ? evaluation.Code ?? ActionEvaluationCodes.EvaluationFault : ActionEvaluationCodes.ReleaseChanged;
+            if (evaluation.Code is not { } reason || !ActionEvaluationCodes.Final.Contains(reason))
+            {
+                var passing = evaluation.Code ?? ActionEvaluationCodes.EvaluationFault;
+                _logger.LogWarning("[RULES-RECALC] run {RunId}: an evaluation answered a passing code ({Code}); retried, nothing stored.", runId, passing);
+                return JobOutcome.Failure(job.JobId, JobType, passing, job.Attempt, stopwatch.Elapsed);
+            }
+
             reasons[reason] = reasons.GetValueOrDefault(reason) + 1;
             unevaluated.Add(actionId);
         }
@@ -235,7 +277,7 @@ internal sealed class RecalculationJobHandler : IJobHandler
                 runId, string.Join(", ", reasons.Select(r => $"{r.Key}={r.Value.ToString(CultureInfo.InvariantCulture)}")));
         }
 
-        // 5. Compute (writes nothing) and store.
+        // 6. Compute (writes nothing) and store.
         var changeSet = await _services.GetRequiredService<RecalculationService>()
             .ComputeAsync(runId, releaseId, inputs, unevaluated, ct).ConfigureAwait(false);
         var saved = await store.SaveAsync(changeSet, requestedBy: null, ct).ConfigureAwait(false);
@@ -258,16 +300,6 @@ internal sealed class RecalculationJobHandler : IJobHandler
     /// The distinct source Actions of the engine rows this application created under a release other than <paramref name="releaseId"/>, in id
     /// order, at most <see cref="RecalculationChangeSet.MaxItems"/> + 1 (one more tells the caller the set is too large).
     /// </summary>
-    /// <summary>
-    /// The production evaluator: the scope's shared <see cref="ActionPlanEvaluator"/>, reading the facts as the background caller (only a job
-    /// handler may build it: <c>RulesBackgroundFactCallerTests</c>). Resolved when the job runs, not when the handler is built.
-    /// </summary>
-    private RecalculationEvaluator ProductionEvaluator()
-    {
-        var evaluator = _services.GetRequiredService<ActionPlanEvaluator>();
-        return (actionId, releaseId, ct) => evaluator.EvaluateAsync(actionId, FactCaller.ForBackgroundRun(), releaseId, ct);
-    }
-
     private async Task<IReadOnlyList<Guid>> AffectedActionsAsync(string releaseId, CancellationToken ct)
     {
         var dataverse = _services.GetRequiredService<IGenericEntityService>();

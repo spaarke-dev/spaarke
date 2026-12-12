@@ -5,6 +5,7 @@ using Microsoft.Xrm.Sdk.Query;
 using Moq;
 using NodaTime;
 using Spaarke.Dataverse;
+using Sprk.Bff.Api.Services.Rules.Admin;
 using Sprk.Bff.Api.Services.Rules.Evaluation;
 using Sprk.Bff.Api.Services.Rules.Execution;
 using Sprk.Bff.Api.Services.Rules.Facts;
@@ -29,6 +30,9 @@ public class ActionPlanEvaluatorTests
     private static readonly LocalDate BaseDate = new(2026, 12, 1);
     private const string Trigger = "US.PAT.OA.NONFINAL.MAILED";
 
+    /// <summary>The as-of the trusted run recorded: not the rig clock's date (2026-12-09), so a plan evaluated as of "now" is told apart.</summary>
+    private const string TrustedAsOf = "2026-11-02";
+
     // ── Must-not-fire ──
 
     [Fact(DisplayName = "Ruling (b) (must-not-fire): an intact evaluate run whose right is the Action's link is trusted, and the Action is evaluated for it")]
@@ -38,12 +42,13 @@ public class ActionPlanEvaluatorTests
         await rig.RunAsync(Right);
         var writes = rig.Writes;
 
-        var result = await rig.Evaluator.EvaluateAsync(EvaluationRig.ActionId, FactCaller.ForBackgroundRun(), RulesReleaseFiles.ReleaseId, CancellationToken.None);
+        var result = await rig.EvaluateAsync();
 
         result.Code.Should().BeNull();
         result.Plan.Should().NotBeNull();
         result.ReleaseId.Should().Be(RulesReleaseFiles.ReleaseId);
         result.Plan!.Source.ActionId.Should().Be(EvaluationRig.ActionId.ToString("D"));
+        result.Plan.AsOf.Should().Be(new LocalDate(2026, 11, 2), "the plan is evaluated as of the trusted run's own as-of, not the clock (F3)");
         (await rig.Evaluator.TrustedRightAsync(EvaluationRig.ActionId, CancellationToken.None)).RightId.Should().Be(Right);
         (await rig.Evaluator.CheckRightAsync(EvaluationRig.ActionId, Right, CancellationToken.None)).Should().Be(ActionRightCheck.Matches);
         (await rig.Evaluator.CheckRightAsync(EvaluationRig.ActionId, OtherRight, CancellationToken.None)).Should().Be(ActionRightCheck.Mismatch);
@@ -77,7 +82,7 @@ public class ActionPlanEvaluatorTests
         rig.PersonPatchesLink(OtherRight);
         var writes = rig.Writes;
 
-        var result = await rig.Evaluator.EvaluateAsync(EvaluationRig.ActionId, FactCaller.ForBackgroundRun(), RulesReleaseFiles.ReleaseId, CancellationToken.None);
+        var result = await rig.EvaluateAsync();
 
         result.Plan.Should().BeNull();
         result.Code.Should().Be(ActionEvaluationCodes.RightLinkMismatch);
@@ -93,7 +98,7 @@ public class ActionPlanEvaluatorTests
         await rig.RunAsync(Right);
         rig.PersonPatchesLink(null);
 
-        var result = await rig.Evaluator.EvaluateAsync(EvaluationRig.ActionId, FactCaller.ForBackgroundRun(), RulesReleaseFiles.ReleaseId, CancellationToken.None);
+        var result = await rig.EvaluateAsync();
 
         result.Code.Should().Be(ActionEvaluationCodes.RightLinkMismatch);
     }
@@ -105,7 +110,7 @@ public class ActionPlanEvaluatorTests
         await rig.RunAsync(Right);
         await rig.RunAsync(OtherRight);
 
-        var result = await rig.Evaluator.EvaluateAsync(EvaluationRig.ActionId, FactCaller.ForBackgroundRun(), RulesReleaseFiles.ReleaseId, CancellationToken.None);
+        var result = await rig.EvaluateAsync();
 
         result.Plan.Should().BeNull();
         result.Code.Should().Be(ActionEvaluationCodes.RightLinkMismatch);
@@ -118,7 +123,7 @@ public class ActionPlanEvaluatorTests
         var runId = await rig.RunAsync(Right);
         rig.Rows.PersonWrite(runId, new Dictionary<string, object> { ["sprk_progress"] = 50 });
 
-        var result = await rig.Evaluator.EvaluateAsync(EvaluationRig.ActionId, FactCaller.ForBackgroundRun(), RulesReleaseFiles.ReleaseId, CancellationToken.None);
+        var result = await rig.EvaluateAsync();
 
         result.Plan.Should().BeNull();
         result.Code.Should().Be(ActionEvaluationCodes.RightRunUntrusted);
@@ -134,7 +139,7 @@ public class ActionPlanEvaluatorTests
             fake[column] = value;
         rig.Rows.PersonCreate(fake);
 
-        var result = await rig.Evaluator.EvaluateAsync(EvaluationRig.ActionId, FactCaller.ForBackgroundRun(), RulesReleaseFiles.ReleaseId, CancellationToken.None);
+        var result = await rig.EvaluateAsync();
 
         result.Code.Should().Be(ActionEvaluationCodes.RightRunUntrusted);
     }
@@ -148,7 +153,7 @@ public class ActionPlanEvaluatorTests
             .Should().Be(RunWriteOutcome.Written);
         rig.Rows.Rows[runId].GetAttributeValue<EntityReference>("modifiedby").Id.Should().Be(RunRowsFake.AppIdentity, "the mark is the app's own write");
 
-        var result = await rig.Evaluator.EvaluateAsync(EvaluationRig.ActionId, FactCaller.ForBackgroundRun(), RulesReleaseFiles.ReleaseId, CancellationToken.None);
+        var result = await rig.EvaluateAsync();
 
         result.Code.Should().Be(ActionEvaluationCodes.RightRunUntrusted);
     }
@@ -158,7 +163,7 @@ public class ActionPlanEvaluatorTests
     {
         var rig = await Rig.CreateAsync(link: Right);
 
-        var result = await rig.Evaluator.EvaluateAsync(EvaluationRig.ActionId, FactCaller.ForBackgroundRun(), RulesReleaseFiles.ReleaseId, CancellationToken.None);
+        var result = await rig.EvaluateAsync();
 
         result.Plan.Should().BeNull();
         result.Code.Should().Be(ActionEvaluationCodes.RightNoRun);
@@ -171,21 +176,72 @@ public class ActionPlanEvaluatorTests
         var rig = await Rig.CreateAsync(link: Right);
         await rig.RunAsync(Right, InteractiveRulesService.PassKey);
 
-        var result = await rig.Evaluator.EvaluateAsync(EvaluationRig.ActionId, FactCaller.ForBackgroundRun(), RulesReleaseFiles.ReleaseId, CancellationToken.None);
+        var result = await rig.EvaluateAsync();
 
         result.Code.Should().Be(ActionEvaluationCodes.RightNoRun);
     }
 
-    [Fact(DisplayName = "413a-4: another applied release than the one asked for is unevaluated (release_changed); a missing Action is not_found")]
-    public async Task AnotherRelease_OrNoAction_IsUnevaluated()
+    [Fact(DisplayName = "413a-4: the release loads once with its id; settings that cannot be read are the passing settings_unavailable; a missing Action is not_found")]
+    public async Task TheReleaseLoad_AndAMissingAction()
+    {
+        var rig = await Rig.CreateAsync(link: Right);
+
+        (await rig.Evaluator.LoadReleaseAsync(CancellationToken.None)).ReleaseId.Should().Be(RulesReleaseFiles.ReleaseId);
+        var unreadable = new Mock<IGenericEntityService>();
+        unreadable.Setup(e => e.RetrieveMultipleAsync(It.IsAny<QueryExpression>(), It.IsAny<CancellationToken>())).ThrowsAsync(new TimeoutException("throttled"));
+        var withSettings = new ActionPlanEvaluator(rig.Rows.Service, rig.Eval.Recorder, rig.Eval.Store.Store, rig.Eval.Time,
+            NullLogger<ActionPlanEvaluator>.Instance, new DocketingRunSettingsLoader(new DocketingSettingsStore(unreadable.Object)));
+        var load = await withSettings.LoadReleaseAsync(CancellationToken.None);
+        load.Index.Should().BeNull();
+        load.Code.Should().Be(ActionEvaluationCodes.SettingsUnavailable);
+        ActionEvaluationCodes.Final.Should().NotContain(ActionEvaluationCodes.SettingsUnavailable);
+        (await rig.EvaluateAsync(Guid.Parse("413a4000-0000-4000-8000-00000000a404"))).Code.Should().Be(ActionEvaluationCodes.ActionNotFound);
+    }
+
+    [Fact(DisplayName = "F1-2 (must-fire, seeding proof): a type code edited after the trusted run is unevaluated type_mismatch")]
+    public async Task ATypeCodeChangedAfterTheRun_IsATypeMismatch()
     {
         var rig = await Rig.CreateAsync(link: Right);
         await rig.RunAsync(Right);
+        rig.Rows.PersonWrite(EvaluationRig.ActionId, new Dictionary<string, object> { ["sprk_eventtypecode"] = "US.PAT.NOA.MAILED" });
 
-        (await rig.Evaluator.EvaluateAsync(EvaluationRig.ActionId, FactCaller.ForBackgroundRun(), "docketing/us/other", CancellationToken.None))
-            .Code.Should().Be(ActionEvaluationCodes.ReleaseChanged);
-        (await rig.Evaluator.EvaluateAsync(Guid.Parse("413a4000-0000-4000-8000-00000000a404"), FactCaller.ForBackgroundRun(), null, CancellationToken.None))
-            .Code.Should().Be(ActionEvaluationCodes.ActionNotFound);
+        var result = await rig.EvaluateAsync();
+
+        result.Plan.Should().BeNull();
+        result.Code.Should().Be(ActionEvaluationCodes.TypeMismatch);
+    }
+
+    [Fact(DisplayName = "F1-2 (must-not-fire): the same type code with surrounding spaces is not a mismatch (trimmed, ordinal)")]
+    public async Task TheSameTypeCodeTrimmed_IsNotAMismatch()
+    {
+        var rig = await Rig.CreateAsync(link: Right);
+        await rig.RunAsync(Right);
+        rig.Rows.PersonWrite(EvaluationRig.ActionId, new Dictionary<string, object> { ["sprk_eventtypecode"] = $"  {Trigger} " });
+
+        (await rig.EvaluateAsync()).Code.Should().BeNull();
+    }
+
+    [Fact(DisplayName = "F3 (must-fire): more than 50 run rows naming the Action are right_run_untrusted (not judged one by one)")]
+    public async Task MoreThanFiftyRuns_AreUntrusted()
+    {
+        var rig = await Rig.CreateAsync(link: Right);
+        for (var i = 0; i <= RunRecorder.MaxRunsOfAction; i++)
+            await rig.RunAsync(Guid.Parse($"413a4000-0000-4000-8000-{i + 1:D12}"));
+
+        (await rig.EvaluateAsync()).Code.Should().Be(ActionEvaluationCodes.RightRunUntrusted);
+    }
+
+    [Theory(DisplayName = "F3 (must-fire): a person-changed run of ANOTHER pass beside an intact evaluate run fails the Action closed")]
+    [InlineData(InteractiveRulesService.PassKey)]
+    [InlineData("docket-build-413a4")]
+    public async Task APersonChangedRunOfAnotherPass_FailsTheActionClosed(string passKey)
+    {
+        var rig = await Rig.CreateAsync(link: Right);
+        await rig.RunAsync(Right);
+        var other = await rig.RunAsync(Right, passKey);
+        rig.Rows.PersonWrite(other, new Dictionary<string, object> { ["sprk_progress"] = 50 });
+
+        (await rig.EvaluateAsync()).Code.Should().Be(ActionEvaluationCodes.RightRunUntrusted);
     }
 
     /// <summary>The evaluator over <see cref="EvaluationRig"/>'s rows, recorder, facts and store; the run search answered over the rows.</summary>
@@ -204,7 +260,16 @@ public class ActionPlanEvaluatorTests
         public List<QueryExpression> Queries { get; } = [];
 
         public ActionPlanEvaluator Evaluator =>
-            new(Rows.Service, Eval.Recorder, Eval.Facts, Eval.Store.Store, Eval.Time, NullLogger<ActionPlanEvaluator>.Instance);
+            new(Rows.Service, Eval.Recorder, Eval.Store.Store, Eval.Time, NullLogger<ActionPlanEvaluator>.Instance);
+
+        /// <summary>Loads the release once, as the job does, and evaluates the Action against it as the background caller.</summary>
+        public async Task<ActionPlanEvaluation> EvaluateAsync(Guid? actionId = null)
+        {
+            var evaluator = Evaluator;
+            var load = await evaluator.LoadReleaseAsync(CancellationToken.None);
+            load.Index.Should().NotBeNull(load.Code);
+            return await evaluator.EvaluateAsync(actionId ?? EvaluationRig.ActionId, Eval.Facts, FactCaller.ForBackgroundRun(), load.Index!, CancellationToken.None);
+        }
 
         /// <summary>Creates and updates so far.</summary>
         public int Writes => Rows.Calls.Count(c => c.StartsWith("create", StringComparison.Ordinal) || c.StartsWith("update", StringComparison.Ordinal)
@@ -226,7 +291,7 @@ public class ActionPlanEvaluatorTests
             RightId = right,
             PassKey = passKey,
             ActionTypeCode = Trigger,
-            AsOf = "2026-12-09",
+            AsOf = TrustedAsOf,
             EvaluatedAt = "2026-12-09T09:00:00Z",
         };
 

@@ -18,6 +18,7 @@ using Sprk.Bff.Api.Infrastructure.DI;
 using Sprk.Bff.Api.Services.Dataverse;
 using Sprk.Bff.Api.Services.Finance.Files;
 using Sprk.Bff.Api.Services.Jobs;
+using Sprk.Bff.Api.Services.Rules.Admin;
 using Sprk.Bff.Api.Services.Rules.Evaluation;
 using Sprk.Bff.Api.Services.Rules.Facts;
 using Sprk.Bff.Api.Services.Rules.Execution;
@@ -108,6 +109,108 @@ public class RecalculationJobHandlerTests
         rig.World.Log.Text.Should().Contain($"{ActionEvaluationCodes.RightLinkMismatch}=1");
         rig.Runs.Creates.Should().Be(creates, "no evaluate run is started");
         rig.World.Updates.Should().BeEmpty();
+    }
+
+    // ── uac-r2 pass 1 F1-1 / F1-3: a passing fault stores nothing ──
+
+    [Fact(DisplayName = "F1-1 (must-fire, seeding proof): settings that cannot be read end the delivery as Failure settings_unavailable, with nothing stored")]
+    public async Task UnreadableSettings_AreAFailure_NothingStored()
+    {
+        var rig = await JobRig.CreateAsync();
+        await rig.DocketAsync();
+        var unreadable = new Mock<IGenericEntityService>();
+        unreadable.Setup(e => e.RetrieveMultipleAsync(It.IsAny<QueryExpression>(), It.IsAny<CancellationToken>())).ThrowsAsync(new TimeoutException("throttled"));
+        rig.Settings = new DocketingRunSettingsLoader(new DocketingSettingsStore(unreadable.Object));
+
+        var outcome = await rig.RunAsync(production: true);
+
+        outcome.Status.Should().Be(JobStatus.Failed);
+        outcome.ErrorMessage.Should().Be(ActionEvaluationCodes.SettingsUnavailable);
+        rig.Store.NothingStored.Should().BeTrue("a stored set would make every later delivery a no-op");
+        rig.RunQueries.Should().BeEmpty("the release is loaded before any Action is read");
+    }
+
+    [Fact(DisplayName = "F1-1 (must-fire): a release that cannot be loaded ends the delivery as Failure release_unavailable, with nothing stored")]
+    public async Task AnUnloadableRelease_IsAFailure_NothingStored()
+    {
+        var rig = await JobRig.CreateAsync();
+        await rig.DocketAsync();
+        foreach (var id in rig.Rules.Files.Dataverse.Rows.Keys.ToList())
+            rig.Rules.Files.Dataverse.Rows.TryRemove(id, out _);
+        rig.Rules.Cache.Invalidate(Sprk.Bff.Api.Services.Rules.Evaluation.EvaluateActionJobHandler.TenantKey);
+
+        var outcome = await rig.RunAsync(production: true);
+
+        outcome.Status.Should().Be(JobStatus.Failed);
+        outcome.ErrorMessage.Should().Be(ActionEvaluationCodes.ReleaseUnavailable);
+        rig.Store.NothingStored.Should().BeTrue();
+    }
+
+    [Fact(DisplayName = "F1-1 (must-fire): a read that throws while an Action is evaluated ends the delivery as Failure, with nothing stored; the retry then stores")]
+    public async Task ATransientReadFault_IsAFailure_NothingStored()
+    {
+        var rig = await JobRig.CreateAsync();
+        await rig.DocketAsync();
+        rig.Runs.Mock.Setup(e => e.RetrieveMultipleAsync(It.IsAny<QueryExpression>(), It.IsAny<CancellationToken>())).ThrowsAsync(new TimeoutException("throttled"));
+
+        var outcome = await rig.RunAsync(production: true);
+
+        outcome.Status.Should().Be(JobStatus.Failed);
+        rig.Store.NothingStored.Should().BeTrue();
+
+        ActionPlanEvaluatorTests.Rig.SupportRunSearch(rig.Runs, rig.RunQueries);
+        (await rig.RunAsync(production: true)).Status.Should().Be(JobStatus.Completed, "the blip passed: the retry computes and stores");
+        rig.Row.GetAttributeValue<int>("sprk_errorcount").Should().Be(1);
+    }
+
+    [Fact(DisplayName = "F1-1 (must-fire): a passing code from the evaluator is a Failure, never a stored count")]
+    public async Task APassingCodeFromTheEvaluator_IsAFailure()
+    {
+        var rig = await JobRig.CreateAsync();
+        await rig.DocketAsync();
+        var handler = new RecalculationJobHandler(rig.Provider(), rig.World.Log.For<RecalculationJobHandler>())
+        {
+            Evaluator = (_, _, _) => Task.FromResult(ActionPlanEvaluation.Unevaluated(ActionEvaluationCodes.ReleaseUnavailable)),
+        };
+
+        var outcome = await handler.ProcessAsync(RecalculationJobHandler.CreateJob(new RecalculatePayload(RulesStoreRig.RuleSetId), "corr"), CancellationToken.None);
+
+        outcome.Status.Should().Be(JobStatus.Failed);
+        rig.Store.NothingStored.Should().BeTrue();
+    }
+
+    [Fact(DisplayName = "F1-3 (must-fire): a fact resolver that cannot be built here is Poisoned rules.facts.not_configured, with nothing stored")]
+    public async Task AnUnbuildableFactResolver_IsPoisoned()
+    {
+        var rig = await JobRig.CreateAsync();
+        await rig.DocketAsync();
+        rig.Facts = () => throw new InvalidOperationException("The fixture fact source does not serve Production.");
+
+        var outcome = await rig.RunAsync(production: true);
+
+        outcome.Status.Should().Be(JobStatus.Poisoned);
+        outcome.ErrorMessage.Should().Be(RecalculationJobHandler.FactsNotConfiguredCode).And.Be("rules.facts.not_configured");
+        rig.Store.NothingStored.Should().BeTrue();
+    }
+
+    [Fact(DisplayName = "F1-3: from the real AddRulesModule container in Production, ActionPlanEvaluator resolves and the fact resolver is what cannot be built")]
+    public void TheRealContainer_ResolvesTheEvaluator_AndRefusesTheFactResolverInProduction()
+    {
+        var storeRig = new ChangeSetStoreRig();
+        var services = new ServiceCollection().AddLogging()
+            .AddSingleton<IConfiguration>(new ConfigurationBuilder().Build())
+            .AddSingleton<Microsoft.Extensions.Hosting.IHostEnvironment>(RulesFactTestSupport.Environment("Production"))
+            .AddRulesModule();
+        services.AddSingleton(storeRig.Rows.Mock.Object);
+        services.AddSingleton(storeRig.Files.Service);
+        services.AddSingleton(storeRig.Files.Owners.Object);
+        services.AddSingleton(Jobs(out _).Object);
+
+        using var provider = services.BuildServiceProvider(new ServiceProviderOptions { ValidateScopes = true });
+        using var scope = provider.CreateScope();
+
+        scope.ServiceProvider.GetRequiredService<ActionPlanEvaluator>().Should().NotBeNull();
+        FluentActions.Invoking(() => scope.ServiceProvider.GetRequiredService<IFactResolver>()).Should().Throw<InvalidOperationException>();
     }
 
     [Fact(DisplayName = "Ruling (b) (must-not-fire): through the job, an intact run matching the link is evaluated: no Action is counted unevaluated")]
@@ -393,6 +496,12 @@ public class RecalculationJobHandlerTests
             start.Created.Should().BeTrue();
         }
 
+        /// <summary>The production evaluator's settings loader (null: no settings service, the unversioned run).</summary>
+        public DocketingRunSettingsLoader? Settings { get; set; }
+
+        /// <summary>Builds the fact resolver when the job resolves it (a throw is a resolver that cannot be built in this environment).</summary>
+        public Func<IFactResolver> Facts { get; set; } = () => new FixtureFactResolver(RulesFactTestSupport.Options(), RulesFactTestSupport.Environment());
+
         public Guid RunId => RecalculationJobHandler.RunIdFor(RulesStoreRig.RuleSetId);
 
         public Entity Row => Store.Rows.Rows[ReleaseManifestRow.RecalculationSimulationIdFor(RunId)];
@@ -412,15 +521,7 @@ public class RecalculationJobHandlerTests
 
         public RecalculationJobHandler Handler(bool production = false)
         {
-            var provider = new ServiceCollection()
-                .AddSingleton(Selection.Object)
-                .AddSingleton(Store.Store)
-                .AddSingleton(World.Service())
-                .AddSingleton(Rules.Store)
-                .AddSingleton(new ActionPlanEvaluator(
-                    Runs.Service, Recorder, new FixtureFactResolver(RulesFactTestSupport.Options(), RulesFactTestSupport.Environment()), Rules.Store,
-                    Rules.Time, NullLogger<ActionPlanEvaluator>.Instance))
-                .BuildServiceProvider();
+            var provider = Provider();
             return production
                 ? new RecalculationJobHandler(provider, World.Log.For<RecalculationJobHandler>())
                 : new RecalculationJobHandler(provider, World.Log.For<RecalculationJobHandler>())
@@ -434,6 +535,16 @@ public class RecalculationJobHandlerTests
                     },
                 };
         }
+
+        public IServiceProvider Provider() =>
+            new ServiceCollection()
+                .AddSingleton(Selection.Object)
+                .AddSingleton(Store.Store)
+                .AddSingleton(World.Service())
+                .AddSingleton(Rules.Store)
+                .AddSingleton(new ActionPlanEvaluator(Runs.Service, Recorder, Rules.Store, Rules.Time, NullLogger<ActionPlanEvaluator>.Instance, Settings))
+                .AddScoped(_ => Facts())
+                .BuildServiceProvider();
 
         public Task<JobOutcome> RunAsync(bool production = false, RecalculatePayload? payload = null) =>
             Handler(production).ProcessAsync(
