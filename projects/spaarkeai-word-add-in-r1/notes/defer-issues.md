@@ -1451,3 +1451,19 @@ Compose create-on-save links an editable copy to its byte-identical canonical fr
 
 **Entry-points**: `src/server/api/Sprk.Bff.Api/Services/Compose/ComposeCreateOnSavePromoter.cs` (content identity after the upload, the `sprk_canonicaldocument` link). Reference fix: task 162.
 
+
+## ISS-050 — Office Word save does not write the inherited access permission (I-16) at create
+
+| Field | Value |
+|---|---|
+| **Status** | Open — owner: this project, coordinated with field-mapping-r1 (create-path guards) and unified-access-control-r2 (I-16) |
+| **Urgency** | next-round |
+| **Filed** | 2026-12-12 (task 162 gate F1 trace; uac-r2 accepted it as a known limit in PR #4186 and asked for this issue) |
+| **Source** | Task 162 notes §13, condition 2(b) trace |
+| **GitHub Issue** | [#4202](https://github.com/spaarke-dev/spaarke/issues/4202) |
+
+A document created by the Word save stores no inherited access permission (I-16) in its create call, for any parent, so it reads Standard until `ChildAccessPermissionReconciler` runs. Failure: in that window a document filed under a Restricted record shows Standard as its stored access value to every reader of that column. Enforcement is unaffected: external visibility folds the linked roots' effective flags and never reads the child's I-16 value.
+
+**Entry-points**: `src/server/api/Sprk.Bff.Api/Services/Office/OfficeDocumentPersistence.cs` (the create); `src/server/api/Sprk.Bff.Api/Services/Dataverse/ParentLineage.cs` (`InheritedAccessPermission`); `RecordCreationService` (already writes it at create).
+
+**Suggested fix**: call the existing I-16 computation from the Word create and write the value in the create call. **Effort**: half a day plus tests.
