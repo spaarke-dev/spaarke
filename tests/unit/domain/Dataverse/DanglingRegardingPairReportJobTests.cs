@@ -41,6 +41,8 @@ public sealed class DanglingRegardingPairReportJobTests
         "sprk_todo", "sprk_workassignment",
         // spaarke-ip-module-r1 task 030: the IP family (a root) and the rows that hang off it (intermediates).
         "sprk_ipfamily", "sprk_ipinventorlink", "sprk_ipownership", "sprk_ipright", "sprk_iprightlink",
+        // task 050: the right's trademark class and design item rows (intermediates under the right).
+        "sprk_ipdesignitem", "sprk_iptrademarkclass",
     ];
 
     private static readonly Guid LiveMatter = Guid.Parse("33960000-0000-4000-8000-0000000000b1");

@@ -2946,15 +2946,20 @@ public sealed class SecureChildReconciler
                 // R4b-2c (F2): the restricted-content owner team replaces a default team only. A row this pass never moves —
                 // user-owned, or owned by a team that is not a default team — is left as it is whether or not that team can
                 // be used, so its refusal is reported on the row and does not leave the pass Incomplete on every run.
+                // IP task 038 (design §5a): the IP owner team's refusal is handled the same way — reported, not moved.
                 if (resolution.IsRefused
-                    && resolution.RefusalCode == RecordOwnerRefusal.RestrictedContentOwnerTeamUnresolved
+                    && resolution.RefusalCode is RecordOwnerRefusal.RestrictedContentOwnerTeamUnresolved
+                        or RecordOwnerRefusal.IpOwnerTeamUnresolved
                     && (current.Value.Kind != DataversePrincipalKind.Team || owningTeam is { IsDefault: false }))
                 {
+                    var whichTeam = resolution.RefusalCode == RecordOwnerRefusal.IpOwnerTeamUnresolved
+                        ? "IP owner team"
+                        : "restricted-content owner team";
                     return new(RowMove.Stay, SecureChildRowOutcome.Untouched, null, current.Value.Kind != DataversePrincipalKind.Team
-                        ? "owned by a user, and the restricted-content owner team its answer needs cannot be used " +
+                        ? $"owned by a user, and the {whichTeam} its answer needs cannot be used " +
                           $"({resolution.Reason}): reported, not moved (I-6 interim — a row created outside the product keeps " +
                           "its creator)"
-                        : "owned by a team that is not a business unit's default team, and the restricted-content owner team " +
+                        : $"owned by a team that is not a business unit's default team, and the {whichTeam} " +
                           $"its answer needs cannot be used ({resolution.Reason}): reported, not moved");
                 }
 
@@ -3010,6 +3015,17 @@ public sealed class SecureChildReconciler
             // R4b-4 (A-K1): a hard-deny row owned by a team that is neither a default team nor the restricted-content owner team
             // (the target, AlreadyCorrect above) is never moved — this pass moves default teams only — but its owner is not the
             // one its answer names, so it is reported whatever that team's business unit. Ids only, never names.
+            // IP task 038 (design §5a): an IP row's answer is the IP owner team of its record-first unit, which never sets
+            // InPlaceOfDefaultTeamId, so the IP rule keys on the table: a row owned by any other team ("Spaarke IP Users"
+            // included) or by a user is reported whatever its business unit — never moved by this pass.
+            if (RecordOwnershipResolver.IsIpOwnerTable(table))
+            {
+                return new(RowMove.Stay, SecureChildRowOutcome.Untouched, resolution, current.Value.Kind == DataversePrincipalKind.Team
+                    ? $"an IP row owned by team {current.Value.Id:D}, which is not the IP owner team ({target:D}) and not a " +
+                      "business unit's default team: reported, not moved"
+                    : $"an IP row owned by a user, not the IP owner team ({target:D}): reported, not moved (Repair re-owns it)");
+            }
+
             if (current.Value.Kind == DataversePrincipalKind.Team && resolution.InPlaceOfDefaultTeamId is not null)
             {
                 return new(RowMove.Stay, SecureChildRowOutcome.Untouched, resolution,

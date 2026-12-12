@@ -4710,7 +4710,7 @@ public class RecordOwnerAssignmentCensusTests
     // =============================================================================================
 
     /// <summary>File name → comment-stripped code, for every server source file.</summary>
-    private static Dictionary<string, string> ServerFiles()
+    internal static Dictionary<string, string> ServerFiles()
     {
         var files = new Dictionary<string, string>(StringComparer.Ordinal);
         foreach (var path in SourceScan.ServerSourceFiles())
@@ -4731,7 +4731,7 @@ public class RecordOwnerAssignmentCensusTests
     /// <summary>(file, table) → the 1-based lines of each create site.</summary>
     /// <remarks>Task 061 (field-mapping-server-write-path-r1, FR-27): <paramref name="tables"/> is the set of tables whose creates are
     /// counted; it defaults to <see cref="ChildTables"/>, so every existing caller is unchanged.</remarks>
-    private static Dictionary<(string File, string Table), List<int>> ScanSites(
+    internal static Dictionary<(string File, string Table), List<int>> ScanSites(
         IReadOnlyDictionary<string, string> files, IReadOnlyCollection<string>? tables = null)
         => ScanSiteIndexes(files, tables).ToDictionary(
             kv => kv.Key,

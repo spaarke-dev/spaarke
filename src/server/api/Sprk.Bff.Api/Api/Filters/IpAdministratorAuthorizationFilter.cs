@@ -61,7 +61,9 @@ public sealed record IpAdministratorDecision(Guid? SystemUserId, IpAdministrator
 /// </summary>
 /// <remarks>
 /// <para><b>Direct assignment only.</b> The roles script gives IP Administrator to users directly and never to a team (uac-r2
-/// K-1, <c>scripts/Set-IpPartySchema.ps1</c>), so a role that arrives through a team is not the authority this check recognises.</para>
+/// K-1, <c>scripts/Set-IpPartySchema.ps1</c>), so a role that arrives through a team is not the authority this check recognises.
+/// Each administrator is also a member of the team "Spaarke IP Users" (task 038, F1-2: the team gives the IP User depth and the
+/// inventor-data profile; <c>Set-IpPartySchema -Verify</c> checks it). This filter still checks the direct role only.</para>
 /// <para><b>Fail closed (ADR-008).</b> A blank configured role name, an unresolved caller, a read fault and a check that runs past
 /// <see cref="CheckTimeout"/> all refuse, with an operator-only <see cref="IpAdministratorReason"/>. The caller's own cancellation
 /// propagates. No cache: a role removed in Dataverse takes effect on the next request.</para>

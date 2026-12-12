@@ -1613,10 +1613,17 @@ public class SecureChildOrdinaryParentMoveTests
             "a family re-owned to another business unit must be found by the existing ordinary-moves reconciliation");
     }
 
-    [Fact(DisplayName = "032c (uac-r2 (b)) must fire: an IP family moved A to B — its right, a To Do on the right and a document under the family follow it to B's default team")]
+    // IP task 038 (design §2a option C): the right's owner is the IP owner team of the family's own unit, never that unit's
+    // default team (which holds no IP privilege); the To Do and the document are not IP rows and still take B's default team (N3).
+    [Fact(DisplayName = "032c (uac-r2 (b)) must fire: an IP family moved A to B — its right follows it to B's IP owner team (038), a To Do on the right and a document under the family to B's default team")]
     public async Task ChildrenOfAMovedIpFamily_AreReownedToTheNewBusinessUnitsDefaultTeam()
     {
         var documentId = Guid.Parse("032c0000-0000-4000-8000-000000194022");
+        var ipOwnerTeamB = Guid.Parse("032c0000-0000-4000-8000-000000194023");
+        // B as a customer top unit (a direct child of the root) that holds "Spaarke IP Users" and the memberless IP owner team.
+        _world.Set("businessunit", BuB, "parentbusinessunitid", new EntityReference("businessunit", GeneralBu));
+        _world.Team(Guid.NewGuid(), BuB, Sprk.Bff.Api.Infrastructure.Dataverse.IpRecordOwnerTeam.DefaultMembersTeamName, isDefault: false, teamType: 0)
+            .Team(ipOwnerTeamB, BuB, Sprk.Bff.Api.Infrastructure.Dataverse.IpRecordOwnerTeam.DefaultOwnerTeamName, isDefault: false, teamType: 0);
         _world.Add(IpFamily, IpFamilyId, ("owningteam", new EntityReference("team", TeamB)), ("sprk_issecure", false));
         Row("sprk_ipright", IpRightId, TeamRef(GeneralTeam),
             ("sprk_familyid", IpFamily, IpFamilyId), ("sprk_regardingipfamily", IpFamily, IpFamilyId));
@@ -1628,7 +1635,9 @@ public class SecureChildOrdinaryParentMoveTests
             IpFamily, IpFamilyId, SecureChildReconcileMode.Apply, maxWrites: 200, CancellationToken.None);
 
         report.Status.Should().Be(SecureChildReconcileStatus.Completed, report.Detail);
-        foreach (var (table, id) in new[] { ("sprk_ipright", IpRightId), ("sprk_todo", TodoId), ("sprk_document", documentId) })
+        _world.OwnerOf("sprk_ipright", IpRightId).Should().Be(DataversePrincipalRef.Team(ipOwnerTeamB),
+            "an IP row follows its family to B's IP owner team, never B's default team");
+        foreach (var (table, id) in new[] { ("sprk_todo", TodoId), ("sprk_document", documentId) })
             _world.OwnerOf(table, id).Should().Be(DataversePrincipalRef.Team(TeamB), $"{table} follows its family to B");
         report.OrdinaryHandOffDocumentIds.Should().Contain(documentId, "its file is handed to the re-file pass");
     }
