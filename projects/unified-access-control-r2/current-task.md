@@ -2,7 +2,7 @@
 
 > **Format:** CURRENT state only; rewrite at each checkpoint, keep ≤ 10 KB. Standing rules: project `CLAUDE.md`. Every ruling: `notes/decisions.md`. Private details: `~/.claude/projects/c--code-files-spaarke-wt-unified-access-control-r2/private-*.md`.
 
-> **Last Updated**: 2026-12-12 ~02:45Z (uac-r2, context-handoff). LIVE 79 b2414faad9 (GATE PASS 02:16Z). OWNER QUESTIONS OPEN: (1) build go for candidate 80; (2) #4183 deleted-parent rule (code fix "confirmed-deleted parent = no parent", recommended, vs clean 5 dev rows). 1.3.9.0 RELEASE-WINDOW HOLD on SpaarkeMaster/roles/role-config merges until provisioning-r1 says the publish is done.
+> **Last Updated**: 2026-12-12 ~02:45Z (uac-r2, context-handoff). LIVE 79 b2414faad9 (GATE PASS 02:16Z). OWNER QUESTIONS OPEN: (1) build go for candidate 80; (2) #4183 deleted-parent rule (code fix "confirmed-deleted parent = no parent", recommended, vs clean 5 dev rows). 1.3.9.0 PUBLISHED 04:04Z: release-window hold LIFTED.
 
 ## Quick Recovery (READ THIS FIRST)
 
