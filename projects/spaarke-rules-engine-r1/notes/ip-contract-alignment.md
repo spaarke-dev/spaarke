@@ -292,3 +292,12 @@ Source: `Sprk.Bff.Api/Services/Rules/Evaluation/IEngineRunConfirmation.cs` on `i
 - The engine-path request carries only runId, familyId and intentId (plus approvers). Anything else is a 400.
 
 **For 406:** `Known` is answered only for a run row that passes `RunRecorder.IntegrityOf` and the plan hash (§17). `WizardAction` comes from the stored intent's `wizardAction` enum.
+### 19.1 Contract change and binding condition (uac-r2 037b pass 2, relayed by ip-module-r1, 2026-12-12)
+
+- **Contract change:** `VerifyAsync(Guid runId, Guid familyId, Guid intentId, Guid callerSystemUserId, CancellationToken ct)`; it gains the caller. `Known` and the proposal names are unchanged.
+- **BINDING on 406:** answer `Known` ONLY when `callerSystemUserId` is the intent's confirming user. Otherwise the first family writer to pass the gate could commit someone else's confirmed intent.
+- **This means 409b (the confirm route) must record who confirmed** a Confirm-gated intent, in a place only the BFF writes and 406 reads app-only. That's the confirmation's field provenance, as 409a records `ClosedBy`, or a writer-only column.
+- **Still binding:**
+  - `Known` only from the engine-written intent row (`IntegrityOf` plus the plan hash);
+  - a must-fire test that a planted non-engine intent row is never Known;
+  - a must-fire test that a caller other than the confirming user is never Known.
