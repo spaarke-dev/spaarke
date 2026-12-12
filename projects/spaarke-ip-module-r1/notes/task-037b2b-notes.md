@@ -95,6 +95,10 @@ Codes the commit can emit: the preview's member codes on that list (duplicate op
 
 - K-b2b-1: FIXED (it was a defect, not a limit). The loser of the progress race re-reads the run (`IpWizardRunWriter.SettleAfterConflictAsync`, pinned to the commit) and answers its real state.
 - K4 (uac-r2 b2b pass 1): duplicate rights across different runs, or from a generic create, are check-then-create: there is no unique rule on (parent, office, filing type). Within one run the run key's alternate key makes each member exactly once.
+- (uac-r2 b2b pass 2) The run-key columns (`sprk_filingbatchid`, `sprk_wizardmemberkey`) are writer-only in the BFF only. A direct Dataverse PATCH by a user who can write the right is still possible (ADR-002: the BFF is not the only door; the guards watch product code). The impact is bounded: a right is adopted under a run key only when it is of the run's family and has the member's parent, office and filing type (pass 1 F4 (a)). Column security on the two columns is optional, not planned for R1.
+- (uac-r2 b2b pass 2) Low-risk test gaps, accepted: no contract test of an HTTP 400 for an engine-path body through the endpoint (the shape filter's 400 is tested at the service, `EngineCommit_ClientSentMembers_Are400_BeforeTheGateAndTheEngine`); no engine-path retry test (the retry path is shared with the token path, tested there); no progress-race test with a Started winner (only a Failed winner, `Commit_ThatLosesTheProgressRace_AnswersTheRunsRealState`).
+- (uac-r2 b2b pass 2) The engine path's checks on the basis right, an empty proposal, the office, the family and the gate's pass flag are layered, so removing one alone is not observable (engine notes, "Mutations"). Accepted as redundant defence.
+- (uac-r2 b2b pass 2) A non-secure family cannot commit until task 038 (the IP owner team) lands: the run row's owner resolution (`ResolveOwnerAsync(ForChild(row))`) has no team for a non-secure family yet (access item 11).
 
 ## Tests
 
@@ -143,3 +147,13 @@ Counts: the filtered wizard suites (`IpFamilyWizard*`, `IpWizard*`) 207 → 209 
 | K3 | An unavailable number is Faulted (transient), not Refused. Narrowed by pass 2 K1: a Conflict is no longer Faulted as such (see "Final per-member `errorCode` set"). | `Commit_ATransientAnswer_IsAFault_TheRunIsFailed` |
 | K4 | Recorded under Known limits. | - |
 | Main session | The run writer refuses any owner answer that names no team (Unchanged, Owned with no team): OwnerRefused, nothing written. | `AnOwnerAnswerNamingNoTeam_WritesNothing` |
+
+## uac-r2 b2b pass 2 fixes (2026-12-11)
+
+| Finding | Change | Test (must fire unless noted) |
+|---|---|---|
+| F4 | `IpWizardMemberWriter.CreateAsync(IpWizardBoundRun run, IpWizardMemberSpec spec, ...)`: the run id (body `sprk_filingbatchid` and the `IpWizardRunKeyRoute`) comes only from the bound run, which only `BindRunAsync` mints; `IpWizardMemberSpec` no longer has a run id. Pinned: `CreateAsync` is referenced only by `CommitAsync` (`IpWizardRunBindingGuardTests.Pins`, `CallersMustReference: true`). | `FiresOnAHandleTouchedOutsideItsPins(ForeignMemberCreate, "CreateAsync")`; the real-assembly pin (must not fire). |
+| F3 | Engine-path approvers reach the full gate. | `EngineCommit_AnApproverTheGateDoesNotAllow_IsTheGenericRefusal_NothingWritten` (an approver `_recipients` refuses; a disabled user). Mutation `SubjectOf(b, null, m)` → `SubjectOf(b, null, [])`: caught by both cases. |
+| K1 | Only transient answers are Faulted (Unavailable, Upstream, PrincipalUnresolved, Undecided, and `NumberUnavailableCode` of any kind); every other Conflict is Refused. See "Final per-member `errorCode` set". | `Commit_ATransientAnswer_IsAFault_TheRunIsFailed` (4 cases); `Commit_ASettledConflict_IsARefusalWithItsCode_NotAFault` (identity duplicate, number collision: failed on the old writer). Mutation: the `NumberUnavailableCode` clause dropped: caught by the two number cases. |
+| 406 precondition | `IEngineRunConfirmation.VerifyAsync(Guid runId, Guid familyId, Guid intentId, Guid callerSystemUserId, CancellationToken ct)`: the binding passes the gate's resolved caller (the bound run's starter). Engine notes: 406 answers Known only for the intent's confirmer. | `BindAsync_EnginePath_TellsTheEngineTheGatesCaller_TheBoundRunsStarter`; the engine must-not-fire tests assert the caller. Mutation `Guid.Empty` passed instead: caught by 3 tests. |
+| Known limits | Recorded under "Known limits" (run-key columns BFF-only, test gaps, layered engine checks, non-secure families until 038). | - |
