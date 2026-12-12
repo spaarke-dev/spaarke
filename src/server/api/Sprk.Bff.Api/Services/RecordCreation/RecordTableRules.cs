@@ -591,6 +591,12 @@ internal static partial class RecordTableRules
         },
 
         // ── Policies and policy versions: the columns that decide which rule is in force (uac-r2 pass 1 on spaarke-rules-engine-r1 task 418, item 2) ──
+        // uac-r2 ruling on the fix round: every column that changes what is in force, not only the body. The policy: its current-version pointer,
+        // code, domain, enabled switch, rule set and record (sprk_matter: a record rule's record), and its state and status. The version: its body,
+        // in-force dates, number, rule type, policy, publish state (only Published versions load), proposal status, Procedure Version and base
+        // version, and its state and status (deactivating a version must not go through a generic path). There is no Mandatory column: Mandatory
+        // is a member's class inside sprk_rulebody. A generic delete of either table is NOT refused yet: the delete guard pins the delete
+        // refusal to CreatedOnlyByItsWriter (WriterOnlyTablesDeleteGuardTests); held for a decision (task 418 notes, uac-r2 ruling A.1).
         // A sprk_policy row's current-version pointer, code and domain decide which rule body is in force and for whom (the docketing
         // settings DK-SETTINGS, a billing rule, an ontology policy); a sprk_policyversion row's body, dates, number, type and policy ARE the
         // rule. The generic writers run app-only, so a playbook's Update Record node, an output mapping or the field-mapping push could
@@ -610,7 +616,12 @@ internal static partial class RecordTableRules
             WriterOnlyColumns = Columns(
                 Sprk.Bff.Api.Services.Rules.Admin.DocketingSettingsStore.CurrentVersionColumn,
                 Sprk.Bff.Api.Services.Rules.Admin.DocketingSettingsStore.PolicyCodeColumn,
-                Sprk.Bff.Api.Services.Signals.RuleDomains.PolicyDomainColumn),
+                Sprk.Bff.Api.Services.Signals.RuleDomains.PolicyDomainColumn,
+                "sprk_enabled",
+                "sprk_ruleset",
+                "sprk_matter",
+                "statecode",
+                "statuscode"),
             GenericCreateOnlyRefused = true,
         },
         new RecordTableRule
@@ -623,7 +634,13 @@ internal static partial class RecordTableRules
                 Sprk.Bff.Api.Services.Rules.Admin.DocketingSettingsStore.InForceToColumn,
                 Sprk.Bff.Api.Services.Rules.Admin.DocketingSettingsStore.VersionNumberColumn,
                 Sprk.Bff.Api.Services.Rules.Admin.DocketingSettingsStore.RuleTypeColumn,
-                Sprk.Bff.Api.Services.Rules.Admin.DocketingSettingsStore.VersionPolicyColumn),
+                Sprk.Bff.Api.Services.Rules.Admin.DocketingSettingsStore.VersionPolicyColumn,
+                Sprk.Bff.Api.Services.Finance.RuleSetService.PublishStateColumn,
+                Sprk.Bff.Api.Services.Finance.RuleSetService.ProcedureVersionColumn,
+                Sprk.Bff.Api.Services.Finance.Procedures.ProcedureAssignmentService.BasedOnVersionColumn,
+                "sprk_proposalstatus",
+                "statecode",
+                "statuscode"),
             GenericCreateOnlyRefused = true,
         },
     ];

@@ -31,6 +31,13 @@ public sealed partial class SecureChildOwnershipAiToolTests
         { "sprk_policyversion", "sprk_versionnumber" },
         { "sprk_policyversion", "sprk_ruletype" },
         { "sprk_policyversion", "sprk_policy" },
+        // uac-r2 ruling A.2: state and status (deactivation) and the rest of what decides which rule is in force.
+        { "sprk_policy", "statecode" },
+        { "sprk_policy", "statuscode" },
+        { "sprk_policy", "sprk_enabled" },
+        { "sprk_policyversion", "statecode" },
+        { "sprk_policyversion", "statuscode" },
+        { "sprk_policyversion", "sprk_publishstate" },
     };
 
     [Theory(DisplayName = "418 uac-r2 item 2 (must fire): the chat update tool refuses a policy item naming a rule column, at validation and on execute, with nothing read or written")]

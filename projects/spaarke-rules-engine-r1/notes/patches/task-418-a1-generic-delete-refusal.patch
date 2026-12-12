@@ -1,0 +1,138 @@
+diff --git a/src/server/api/Sprk.Bff.Api/Services/RecordCreation/RecordTableRules.cs b/src/server/api/Sprk.Bff.Api/Services/RecordCreation/RecordTableRules.cs
+index 32a2944b88..b1055bf7ba 100644
+--- a/src/server/api/Sprk.Bff.Api/Services/RecordCreation/RecordTableRules.cs
++++ b/src/server/api/Sprk.Bff.Api/Services/RecordCreation/RecordTableRules.cs
+@@ -595,8 +595,7 @@ internal static partial class RecordTableRules
+         // code, domain, enabled switch, rule set and record (sprk_matter: a record rule's record), and its state and status. The version: its body,
+         // in-force dates, number, rule type, policy, publish state (only Published versions load), proposal status, Procedure Version and base
+         // version, and its state and status (deactivating a version must not go through a generic path). There is no Mandatory column: Mandatory
+-        // is a member's class inside sprk_rulebody. A generic delete of either table is NOT refused yet: the delete guard pins the delete
+-        // refusal to CreatedOnlyByItsWriter (WriterOnlyTablesDeleteGuardTests); held for a decision (task 418 notes, uac-r2 ruling A.1).
++        // is a member's class inside sprk_rulebody. A generic delete of either table is refused too (GenericDeleteOnlyRefused).
+         // A sprk_policy row's current-version pointer, code and domain decide which rule body is in force and for whom (the docketing
+         // settings DK-SETTINGS, a billing rule, an ontology policy); a sprk_policyversion row's body, dates, number, type and policy ARE the
+         // rule. The generic writers run app-only, so a playbook's Update Record node, an output mapping or the field-mapping push could
+@@ -623,6 +622,7 @@ internal static partial class RecordTableRules
+                 "statecode",
+                 "statuscode"),
+             GenericCreateOnlyRefused = true,
++            GenericDeleteOnlyRefused = true,
+         },
+         new RecordTableRule
+         {
+@@ -642,6 +642,7 @@ internal static partial class RecordTableRules
+                 "statecode",
+                 "statuscode"),
+             GenericCreateOnlyRefused = true,
++            GenericDeleteOnlyRefused = true,
+         },
+     ];
+ 
+@@ -768,10 +769,12 @@ internal static partial class RecordTableRules
+     /// only: it reads nothing, so it answers the same for any record, identity and approval. The table is matched trimmed and in any
+     /// case. The only generic delete whose table a caller chooses is the chat delete tool (<c>DataverseDeleteRecordHandler</c>, validate
+     /// and execute); every other delete names a fixed table (<c>WriterOnlyTablesUpdateGuardTests</c> lists them).
++    /// Task 418 (uac-r2): it reads <see cref="RecordTableRule.GenericDeleteRefused"/>, so a table registered for its columns with
++    /// <see cref="RecordTableRule.GenericDeleteOnlyRefused"/> (the policy pair) is refused too.
+     /// </summary>
+     /// <param name="table">The table the delete names.</param>
+     internal static RecordOwnerResolution? RefuseWriterOnlyTableDelete(string? table) =>
+-        Find(table) is { CreatedOnlyByItsWriter: true } rule
++        Find(table) is { GenericDeleteRefused: true } rule
+             ? RecordOwnerResolution.Refused(RemovedOnlyByItsWriterReasonCode, ChangedOnlyByItsWriterDeleteMessage(rule.Table))
+             : null;
+ 
+@@ -1468,4 +1471,20 @@ internal sealed record RecordTableRule
+     /// create-only table is still updated and deleted as before.
+     /// </summary>
+     public bool GenericCreateRefused => CreatedOnlyByItsWriter || GenericCreateOnlyRefused;
++
++    /// <summary>
++    /// Whether a GENERIC delete of the table is refused although the table is not <see cref="CreatedOnlyByItsWriter"/>
++    /// (spaarke-rules-engine-r1 task 418, uac-r2 ruling on pass 1 item 2): a table registered for its writer-only columns, whose person
++    /// roles write it natively, but whose rows no generic path may remove. Today <c>sprk_policy</c> and <c>sprk_policyversion</c>: removing
++    /// a version or its policy changes which rule is in force as surely as rewriting its columns. Read only through
++    /// <see cref="GenericDeleteRefused"/>.
++    /// </summary>
++    public bool GenericDeleteOnlyRefused { get; init; }
++
++    /// <summary>
++    /// Whether a GENERIC delete of the table is refused: <see cref="CreatedOnlyByItsWriter"/> or <see cref="GenericDeleteOnlyRefused"/>.
++    /// <see cref="RecordTableRules.RefuseWriterOnlyTableDelete"/> reads this; the update refusal still reads
++    /// <see cref="CreatedOnlyByItsWriter"/> alone.
++    /// </summary>
++    public bool GenericDeleteRefused => CreatedOnlyByItsWriter || GenericDeleteOnlyRefused;
+ }
+diff --git a/src/server/api/Sprk.Bff.Api/Services/Ai/Handlers/DataverseDeleteRecordHandler.cs b/src/server/api/Sprk.Bff.Api/Services/Ai/Handlers/DataverseDeleteRecordHandler.cs
+index 37d42946ec..68ee1274bf 100644
+--- a/src/server/api/Sprk.Bff.Api/Services/Ai/Handlers/DataverseDeleteRecordHandler.cs
++++ b/src/server/api/Sprk.Bff.Api/Services/Ai/Handlers/DataverseDeleteRecordHandler.cs
+@@ -135,7 +135,14 @@ public sealed partial class DataverseDeleteRecordHandler : IToolHandler
+         ChatMessageFor(RecordTableRules.Find(tablename)?.Table ?? tablename);
+ 
+     private static string ChatMessageFor(string tablename) =>
+-        $"'{tablename}' records can't be removed from chat — this request was REJECTED and nothing was removed. They are changed " +
++        tablename is "sprk_policy" or "sprk_policyversion"
++            // spaarke-rules-engine-r1 task 418 (uac-r2): a policy or its version decides which rule is in force; it is removed only on its
++            // administration page (RecordTableRule.GenericDeleteOnlyRefused), never through a generic path.
++            ? $"'{tablename}' records can't be removed from chat — this request was REJECTED and nothing was removed. Policies and policy " +
++              "versions are changed only on their administration pages (docketing settings, billing rules, ontology policies). Do NOT retry " +
++              $"this request — {tablename} is blocked on this tool unconditionally, with or without user approval, and no argument change makes " +
++              $"it valid; make the change on its administration page instead ({RecordTableRules.RemovedOnlyByItsWriterReasonCode})."
++            : $"'{tablename}' records can't be removed from chat — this request was REJECTED and nothing was removed. They are changed " +
+         "only by Spaarke itself: a signal by its evaluation and its lifecycle, a decision record or a budget revision when a " +
+         $"decision is committed. Do NOT retry this request — {tablename} is blocked on this tool unconditionally, with or without " +
+         $"user approval, and no argument change makes it valid; work from the signal or its decision instead ({RecordTableRules.RemovedOnlyByItsWriterReasonCode}).";
+diff --git a/tests/unit/Sprk.Bff.Api.Tests/Services/Ai/Handlers/DataverseDeleteRecordHandlerTests.cs b/tests/unit/Sprk.Bff.Api.Tests/Services/Ai/Handlers/DataverseDeleteRecordHandlerTests.cs
+index c3e689e935..4ebc373d13 100644
+--- a/tests/unit/Sprk.Bff.Api.Tests/Services/Ai/Handlers/DataverseDeleteRecordHandlerTests.cs
++++ b/tests/unit/Sprk.Bff.Api.Tests/Services/Ai/Handlers/DataverseDeleteRecordHandlerTests.cs
+@@ -99,7 +99,9 @@ public sealed class DataverseDeleteRecordHandlerTests : TypedToolHandlerTestFixt
+     public static TheoryData<string, bool> WriterOnlyTablesAndApproval()
+     {
+         var data = new TheoryData<string, bool>();
+-        foreach (var table in new[] { "sprk_signal", "sprk_decisionrecord", "sprk_budgetrevision", "sprk_invoicecorrection", "sprk_processingjob", "sprk_rulesimulation" })
++        foreach (var table in new[] { "sprk_signal", "sprk_decisionrecord", "sprk_budgetrevision", "sprk_invoicecorrection", "sprk_processingjob", "sprk_rulesimulation",
++            // spaarke-rules-engine-r1 task 418 (uac-r2 ruling A.1): registered for their columns, with the generic delete refused.
++            "sprk_policy", "sprk_policyversion" })
+         {
+             data.Add(table, true);
+             data.Add(table, false);
+@@ -145,6 +147,8 @@ public sealed class DataverseDeleteRecordHandlerTests : TypedToolHandlerTestFixt
+     [InlineData("sprk_decisionrecord")]
+     [InlineData("sprk_budgetrevision")]
+     [InlineData("sprk_invoicecorrection")]
++    [InlineData("sprk_policy")]
++    [InlineData("sprk_policyversion")]
+     public void TheMessage_IsPlainOffChat_AndTheModelsOnChat(string table)
+     {
+         var plain = RecordTableRules.RefuseWriterOnlyTableDelete(table)!;
+@@ -155,6 +159,15 @@ public sealed class DataverseDeleteRecordHandlerTests : TypedToolHandlerTestFixt
+         DataverseDeleteRecordHandler.ChangedOnlyByItsWriterChatMessage(table).Should().Contain("Do NOT retry this request");
+     }
+ 
++    [Theory(DisplayName = "418 (uac-r2 A.1): the chat refusal of a policy delete points at its administration page, not at signals")]
++    [InlineData("sprk_policy")]
++    [InlineData("SPRK_PolicyVersion")]
++    public void ThePolicyRefusal_PointsAtTheAdministrationPage(string table)
++    {
++        DataverseDeleteRecordHandler.ChangedOnlyByItsWriterChatMessage(table)
++            .Should().Contain("administration pages").And.Contain("Do NOT retry this request").And.NotContain("a signal by its evaluation");
++    }
++
+     [Fact(DisplayName = "048 fix 2 (D-204, must not fire): the chat delete tool still validates an ordinary table")]
+     public void ValidateChat_AnOrdinaryTable_IsStillValid()
+     {
+diff --git a/tests/integration/data-mutation/Rules/PolicyRuleColumnsWriterOnlyTests.cs b/tests/integration/data-mutation/Rules/PolicyRuleColumnsWriterOnlyTests.cs
+index 2f2f23e8cf..e3496f2daf 100644
+--- a/tests/integration/data-mutation/Rules/PolicyRuleColumnsWriterOnlyTests.cs
++++ b/tests/integration/data-mutation/Rules/PolicyRuleColumnsWriterOnlyTests.cs
+@@ -107,6 +107,8 @@ public sealed class PolicyRuleColumnsWriterOnlyTests
+             rule.Kind.Should().Be(RecordTableKind.Child, "not a secure root");
+             RecordCreationService.NotCreatedHereTables.Should().Contain(table);
+             RecordRepairPassJob.ExcludedTables.Should().Contain(table, "the repair pass never sweeps policy rows");
++            rule.GenericDeleteRefused.Should().BeTrue($"uac-r2 A.1: no generic path removes a {table} row");
++            RecordTableRules.RefuseWriterOnlyTableDelete($" {table.ToUpperInvariant()} ")!.RefusalCode.Should().Be(RecordTableRules.RemovedOnlyByItsWriterReasonCode);
+             RecordTableRules.RefuseWriterOnlyTableUpdate(table).Should().BeNull("only the rule columns are refused on update, not the table");
+             DataverseCreateRecordHandler.IsCreatedOnlyByItsWriter(table).Should().BeTrue("the chat create tool refuses it too");
+             DataverseCreateRecordHandler.CreatedOnlyByItsWriterCreateBlockedMessage(table)

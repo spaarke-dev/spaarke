@@ -50,12 +50,16 @@ public sealed class PolicyRuleColumnsWriterOnlyTests
     private readonly Mock<IFieldMappingDataverseService> _writes = new();
 
     private static readonly string[] PolicyColumns =
-        [DocketingSettingsStore.CurrentVersionColumn, DocketingSettingsStore.PolicyCodeColumn, RuleDomains.PolicyDomainColumn];
+    [
+        DocketingSettingsStore.CurrentVersionColumn, DocketingSettingsStore.PolicyCodeColumn, RuleDomains.PolicyDomainColumn,
+        "sprk_enabled", "sprk_ruleset", "sprk_matter", "statecode", "statuscode",
+    ];
 
     private static readonly string[] VersionColumns =
     [
         DocketingSettingsStore.RuleBodyColumn, DocketingSettingsStore.InForceFromColumn, DocketingSettingsStore.InForceToColumn,
         DocketingSettingsStore.VersionNumberColumn, DocketingSettingsStore.RuleTypeColumn, DocketingSettingsStore.VersionPolicyColumn,
+        "sprk_publishstate", "sprk_procedureversion", "sprk_basedonversion", "sprk_proposalstatus", "statecode", "statuscode",
     ];
 
     private static IEnumerable<(string Table, string Column)> All() =>
@@ -81,8 +85,12 @@ public sealed class PolicyRuleColumnsWriterOnlyTests
     [Fact(DisplayName = "418 uac-r2 item 2: the rule columns are the writers' logical names")]
     public void TheColumns_AreTheWritersLogicalNames()
     {
-        PolicyColumns.Should().Equal("sprk_currentversion", "sprk_policycode", "sprk_domain");
-        VersionColumns.Should().Equal("sprk_rulebody", "sprk_inforcefrom", "sprk_inforceto", "sprk_versionnumber", "sprk_ruletype", "sprk_policy");
+        // uac-r2 ruling A.2: every column that changes what is in force (state and status included). There is no Mandatory column.
+        PolicyColumns.Should().Equal(
+            "sprk_currentversion", "sprk_policycode", "sprk_domain", "sprk_enabled", "sprk_ruleset", "sprk_matter", "statecode", "statuscode");
+        VersionColumns.Should().Equal(
+            "sprk_rulebody", "sprk_inforcefrom", "sprk_inforceto", "sprk_versionnumber", "sprk_ruletype", "sprk_policy",
+            "sprk_publishstate", "sprk_procedureversion", "sprk_basedonversion", "sprk_proposalstatus", "statecode", "statuscode");
     }
 
     [Fact(DisplayName = "418 uac-r2 item 2: the registry declares the rule columns writer-only; the generic create stays refused, the tables are not writer-only tables, and Repair skips them")]
@@ -99,6 +107,7 @@ public sealed class PolicyRuleColumnsWriterOnlyTests
             rule.Kind.Should().Be(RecordTableKind.Child, "not a secure root");
             RecordCreationService.NotCreatedHereTables.Should().Contain(table);
             RecordRepairPassJob.ExcludedTables.Should().Contain(table, "the repair pass never sweeps policy rows");
+            RecordTableRules.RefuseWriterOnlyTableUpdate(table).Should().BeNull("only the rule columns are refused on update, not the table");
             DataverseCreateRecordHandler.IsCreatedOnlyByItsWriter(table).Should().BeTrue("the chat create tool refuses it too");
             DataverseCreateRecordHandler.CreatedOnlyByItsWriterCreateBlockedMessage(table)
                 .Should().Contain("administration pages").And.NotContain("signal").And.NotContain("decision");
@@ -164,6 +173,42 @@ public sealed class PolicyRuleColumnsWriterOnlyTests
         }
 
         _writes.Invocations.Should().BeEmpty(key);
+    }
+
+    [Theory(DisplayName = "418 uac-r2 A.2 must-fire: deactivating a policy or a policy version (statecode and statuscode) through the Update Record node is refused, and nothing is written")]
+    [InlineData(Policy)]
+    [InlineData(Version)]
+    public async Task TheUpdateRecordNode_Deactivation_IsRefused(string table)
+    {
+        foreach (var fields in new[]
+                 {
+                     new Dictionary<string, string?> { ["statecode"] = "1", ["statuscode"] = "2" },
+                     new Dictionary<string, string?> { ["statecode"] = "1" },
+                     new Dictionary<string, string?> { ["sprk_name"] = "renamed", ["StateCode"] = "0" },
+                 })
+        {
+            var write = () => Core(table).UpdateAsync(new UpdateRecordActionInput(table, Row, FieldMappings: null, LegacyFields: fields, Lookups: null), CancellationToken.None);
+
+            var refusal = (await write.Should().ThrowAsync<RecordOwnerUnresolvedException>()).Which;
+            refusal.RefusalCode.Should().Be(Code);
+            refusal.Message.Should().Contain("statecode");
+        }
+
+        _writes.Invocations.Should().BeEmpty();
+    }
+
+    [Fact(DisplayName = "418 uac-r2 A.2 must-fire: moving the in-force pointer (sprk_currentversion) through the Update Record node is refused, and nothing is written")]
+    public async Task TheUpdateRecordNode_InForcePointer_IsRefused()
+    {
+        var write = () => Core(Policy).UpdateAsync(
+            new UpdateRecordActionInput(Policy, Row, FieldMappings: null,
+                LegacyFields: new Dictionary<string, string?> { [DocketingSettingsStore.CurrentVersionColumn] = OtherVersion.ToString("D") }, Lookups: null),
+            CancellationToken.None);
+
+        var refusal = (await write.Should().ThrowAsync<RecordOwnerUnresolvedException>()).Which;
+        refusal.RefusalCode.Should().Be(Code);
+        refusal.Message.Should().Contain(DocketingSettingsStore.CurrentVersionColumn);
+        _writes.Invocations.Should().BeEmpty();
     }
 
     [Fact(DisplayName = "418 uac-r2 item 2 must-fire: the Update Record node's lookup bind of the policy's current version is refused, and nothing is written")]

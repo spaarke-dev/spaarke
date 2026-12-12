@@ -248,3 +248,106 @@ All local; no DEV/Azure call; no push.
   included; branch from an export of the working tree with `config/` and `content/docketing/`). Master b5b356aade: 45,193,430 bytes; branch:
   45,395,979 bytes; **delta +202,549 bytes (+0.20 MB)** (+10,333 over the first round). 188 files both sides. No package added.
 - **CVE:** `dotnet list package --vulnerable --include-transitive` for Sprk.Bff.Api: no vulnerable packages.
+
+## uac-r2 ruling on pass 1, and K4 from the 413a-2b review (2026-12-11)
+
+### K4: the docketing administrator must hold the privilege through a role of their own
+
+- **Problem.** `RetrieveUserSetOfPrivilegesByNames` (the marker's question, asked as the caller) counts team roles. The restricted-content owner
+  team holds `prvReadsprk_RuleSimulation` (413a-2b D6), so a member of that team, or of any team given the Docketing administrator role, passed.
+- **Option 1 (a privilege only the Docketing administrator role grants) does not exist naturally.** The role plan (task 700) gives it Read on
+  `sprk_rulesimulation` and nothing else docketing-specific; Create/Write/Delete on that table belong to the BFF application user only. No table
+  was invented.
+- **Option 2, built.** `Services/Rules/Admin/DocketingAdminRoleGrant.cs`: app-only (`IGenericEntityService`), with the caller's systemuser from
+  `ICallerSystemUserResolver`. One query: `role` inner-joined to `systemuserroles` on the caller (the user's own assignments; `teamroles` and
+  `teammembership` are never read) and, through `role.parentrootroleid`, to `roleprivileges` and `privilege` by name (only the root copy of a role
+  carries privileges; a child-business-unit copy reaches them through `parentrootroleid`). A row means Held, none NotHeld; an unresolved caller or a
+  throw means Faulted, 403 `system_failure`. `DocketingAdminMarker.AskAsync` asks it only after the probe answers Held; a missing service is
+  Faulted. Registered scoped in `RulesModule.Admin.cs`. The depth of the role is not read or changed (still the owner's question).
+- **Side effect.** Import by an administrator with no active systemuser was 403 `rules.release.caller_unresolved` (the route's own check); the
+  marker now refuses first with 403 `rules.admin.system_failure`. Still 403 and nothing written. In production the probe already faults here
+  (WhoAmI fails), so the stub-only difference is in `ReleaseImportAuthTests.NoSystemUser_Forbidden`.
+- **Tests.** `DocketingAdminRoleGrantTests` (an in-memory role world, `DocketingRoleWorld`, that answers the query's joins over role,
+  roleprivileges, privilege, systemuserroles, teamroles and teammembership): team-only through the restricted-content team NotHeld; the Docketing
+  role given to a team NotHeld; a direct holder Held; a direct holder of the child-BU copy Held; a direct role without the privilege, and another
+  user's grant, NotHeld; an unresolved caller Faulted with no query; the query never links a team table. `AdminAuthTests`: on every settings
+  route, an administrator whose probe answer is Held but who inherits only through a team is 403 `not_docketing_admin` (must-fire); a fault of
+  the direct check is 403 `system_failure`; the existing tests are the must-not-fire (the fixtures now hold the role directly).
+- **Seeding.** Reverting `DocketingAdminMarker.cs` to the inheriting check: the 4 team-only and 4 fault cases fail. Dropping the
+  `systemuserroles` join from the query: 4 grant unit tests and the 4 team-only auth cases fail.
+
+### A.1: generic delete of a policy or a policy version: HELD, a guard fights it (stopped and reported)
+
+- **Paths.** `WriterOnlyTablesDeleteGuardTests` (ArchTests) scans every BFF member that sends a delete through `IDataverseUserClient.DeleteAsync`,
+  `IGenericEntityService.DeleteAsync` or `DataverseWebApiClient.DeleteAsync`: the only one whose table a caller, a model or a playbook chooses is
+  the chat delete tool, `DataverseDeleteRecordHandler` (`ValidateChat` and `ExecuteChatAsync`, both asking `RefuseWriterOnlyTableDelete`). Every
+  other delete names a fixed table in code; no `MapDelete` route takes a table. So one path, two seams.
+- **Built, then held.** A delete-only flag (`RecordTableRule.GenericDeleteOnlyRefused`; `GenericDeleteRefused` =
+  `CreatedOnlyByItsWriter || GenericDeleteOnlyRefused`; `RefuseWriterOnlyTableDelete` reads `GenericDeleteRefused`), set on both tables, a
+  policy-specific chat wording, and must-fire tests (chat delete, both tables, approved and not, validate and execute, no Dataverse call; seeded:
+  reading `CreatedOnlyByItsWriter` again fails the 8 chat cases, 2 plain-message cases and the registry pin). Gates green except one ArchTest:
+  `WriterOnlyTablesDeleteGuardTests.TheDeleteRefusal_IsTheRegistryFlag_TheListTheOtherRefusalsRead` asserts, for every registry row, delete
+  refusal == `CreatedOnlyByItsWriter` == update refusal, and `ReadsTheWriterOnlyFlag` checks the delete refusal reads that flag. Per the
+  coordinator's instruction the change is NOT committed; it is kept as `notes/patches/task-418-a1-generic-delete-refusal.patch`
+  (`git apply --check` clean on this head).
+- **Proposed guard amendment (needs uac-r2):** delete refusal == `GenericDeleteRefused`; update refusal == `CreatedOnlyByItsWriter`; every
+  update-refused table is delete-refused (delete covers update); the chat create refuses every delete-refused table (already true: both policy
+  tables are `GenericCreateOnlyRefused`); `ReadsTheWriterOnlyFlag` for the delete method accepts `GenericDeleteRefused`. Same shape as the
+  164a-1 amendment that split create from update and delete.
+
+### A.2: the final writer-only column set
+
+There is no Mandatory column on either table: Mandatory is a member's class inside `sprk_rulebody` (already covered).
+
+| Table | Writer-only columns |
+|---|---|
+| `sprk_policy` | `sprk_currentversion` (the in-force pointer), `sprk_policycode`, `sprk_domain`, `sprk_enabled`, `sprk_ruleset`, `sprk_matter`, `statecode`, `statuscode` |
+| `sprk_policyversion` | `sprk_rulebody`, `sprk_inforcefrom`, `sprk_inforceto`, `sprk_versionnumber`, `sprk_ruletype`, `sprk_policy` (policy → version lookup), `sprk_publishstate`, `sprk_procedureversion`, `sprk_basedonversion`, `sprk_proposalstatus`, `statecode`, `statuscode` |
+
+Added in this round beyond the ruling's list, because each changes what loads as in force: `sprk_enabled`, `sprk_ruleset`, `sprk_matter`
+(policy) and `sprk_publishstate`, `sprk_procedureversion`, `sprk_basedonversion`, `sprk_proposalstatus` (version; the billing loaders read them to
+choose the rule). None of the typed writers (DocketingSettingsService, RuleSetService, ProcedureAssignmentService, OntologyAdminAuthoringService)
+asks the column refusal, so they are unaffected.
+
+- **Must-fire.** `PolicyRuleColumnsWriterOnlyTests`: deactivation (statecode and statuscode; statecode alone; with an ordinary column) on both
+  tables through the Update Record node; the in-force pointer through the Update Record node (and the existing lookup-bind case); every column in
+  every key form for the app-only, playbook and caller identities, the Update Record node and the output mapping.
+  `SecureChildOwnershipAiToolTests.PolicyRuleColumns`: the chat update tool and the child-records update for statecode, statuscode, sprk_enabled
+  and sprk_publishstate.
+- **Seeding.** Removing `statecode` from both entries: the 2 deactivation cases, the statecode key-form cases and the chat/child-records
+  statecode cases fail.
+
+### A.3: known limit (not built)
+
+The Billing administrator role (Create/Write at Basic) and the Ontology administrator role (Create/Write/Delete at Deep) can still change the
+rule columns, or delete a row, with a native Dataverse write (model-driven form, Web API). The BFF's refusals cover only the BFF's generic paths.
+Follow-up option: a field-security profile on the rule columns (the A.2 set), held only by the BFF application user. Not built now.
+
+### B: K8, generic reads of `sprk_rulesimulation` (NOT done here: stopped, needs a decision)
+
+Findings so far (file:line, branch t418):
+- `RecordOwnershipResolver.cs:2618` `RestrictedContentTableSet` is an OWNERSHIP set (which owner team a row goes to), not a read refusal. No
+  generic read path refuses those five tables by that set, so "mirror how RestrictedContentTableSet tables are refused" has nothing to mirror.
+- The chat read tools run as the caller (OBO), so Dataverse's own Read privilege decides: `DataverseReadQueryHandler.cs:75`,
+  `DataverseSearchDataHandler.cs:81`, `DataverseDescribeHandler.cs:84` (all `IDataverseUserClient`). Only Docketing administrators (and the
+  memberless restricted-content team) hold Read on the table.
+- `QueryDataverseNodeExecutor.cs:286`: a playbook's Query Dataverse node runs its configured FetchXML APP-ONLY (`IGenericEntityService`) with
+  no table refusal at all. It reaches `sprk_rulesimulation` and every RestrictedContentTableSet table. Adding a refusal is a design decision
+  (which tables; whether existing playbooks read policy tables this way), not a mirror of an existing one.
+- External: `SecureChildLineage.cs:322-368` marks the policy, version, assignment, rule set and stored-file tables HardDeny for external callers;
+  `sprk_rulesimulation` is not registered in `SecureChildLineage` at all (how an unregistered table is answered on
+  `ExternalModuleDataEndpoints.cs:141` `/record/{entityLogicalName}/{id}` was not checked).
+- Not yet checked: export, the AI index, `CommunicationEndpoints.cs:340` by-regarding, the Insights search/query routes.
+
+### Gates (this round)
+
+- BFF build: 0 warnings, 0 errors.
+- Affected suites (Rules, RecordTableRules, WriterOnly, RecordCreation, Auth, chat delete and update tools, SecureChildOwnership,
+  FieldMapping, RecordRepair, Docketing): 11,064 passed, 0 failed, 2 skipped (with A.1 in). After holding A.1: the focused filter 1,774
+  passed, 0 failed.
+- ArchTests: full run 3,419 passed, 1 failed (the A.1 guard above, so A.1 was held); after holding A.1, the WriterOnly, RecordTableRules,
+  RouteAuthorization, FeatureRolePrivilege and SourceScan classes: 211 passed, 0 failed.
+- `dotnet format whitespace --verify-no-changes` on every changed C# file: clean.
+- Publish size (same method; measured with A.1 in, a few hundred bytes of difference): 45,402,243 bytes against master 45,193,430,
+  **delta +208,813 bytes (+0.21 MB)**, 188 files both sides. No package added.
+- CVE: no vulnerable packages.
