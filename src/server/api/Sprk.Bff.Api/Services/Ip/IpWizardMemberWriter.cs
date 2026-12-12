@@ -32,6 +32,24 @@ internal sealed record IpWizardMemberSpec(
     Guid PlannedStageId, string Purpose, Guid? MatterId, Guid? ApprovedByUserId, DateOnly? ApprovedOn, DateOnly? TargetFilingDate,
     IReadOnlyDictionary<string, string> Facts, string? Name);
 
+/// <summary>
+/// Task 037b (uac-r2 b2b pass 1, F4 (b)): the member create's run key, the ONE channel past the writer-only refusal of the run-key columns
+/// (<see cref="Columns"/>) on <c>sprk_ipright</c>. Carried only on <see cref="RecordCreationRequest.IpWizardRunKey"/>, which no HTTP body,
+/// header or column can carry; only <see cref="IpWizardMemberWriter.CreateAsync"/> sets it (ArchTest <c>IpWizardRunKeyChannelGuardTests</c>).
+/// The pipeline lifts the refusal for these two columns alone, for a caller's create of a right, and only when the body's values are
+/// exactly this run key (<c>RecordCreationService.IpWizardRunKey.cs</c>).
+/// </summary>
+/// <param name="RunId">The bound run id the body writes to <c>sprk_filingbatchid</c>.</param>
+/// <param name="MemberKey">The member key the body writes to <c>sprk_wizardmemberkey</c>.</param>
+internal sealed record IpWizardRunKeyRoute(Guid RunId, string MemberKey)
+{
+    /// <summary>The run-key columns: writer-only and mapping-protected on <c>sprk_ipright</c> (<c>RecordTableRules.Ip.cs</c>).</summary>
+    internal static IReadOnlyList<string> Columns { get; } = [IpWizardMemberWriter.FilingBatchColumn, IpWizardMemberWriter.MemberKeyColumn];
+
+    /// <summary>Whether the route names a run and a member key (an unknown route is an argument error, never a lift).</summary>
+    internal bool IsKnown => RunId != Guid.Empty && !string.IsNullOrWhiteSpace(MemberKey);
+}
+
 /// <summary>Task 037b (b2b): what one member create came to.</summary>
 internal enum IpWizardMemberCreateOutcome
 {
@@ -256,6 +274,7 @@ internal class IpWizardMemberWriter
                     {
                         CorrelationId = traceId,
                         Mapping = RecordCreationMapping.ForCaller(_probe, caller.BearerToken, RightTable, spec.BasisRightId, purpose: spec.Purpose),
+                        IpWizardRunKey = new IpWizardRunKeyRoute(spec.RunId, spec.MemberKey),
                     },
                     caller, ct)
                 .ConfigureAwait(false);

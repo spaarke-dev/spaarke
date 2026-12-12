@@ -105,11 +105,16 @@ internal static partial class RecordTableRules
             // FR-14 (task 023): the lifecycle and the ST.27 state and stage are derived from the stage, never written directly.
             // Task 035 (FR-13, FR-20): the list of local fields is the server's alone (IpFieldOwnership): a caller's create or update
             // never sets or clears it, and a mapping rule never targets it; a user's edit adds to it and a confirmed push removes from it.
-            WriterOnlyColumns = Columns([.. IpStatusRules.DerivedColumns, .. referenceNumber, IpFieldOwnership.LocalFieldsColumn, .. landing]),
+            // Task 037b (uac-r2 b2b pass 1, F4 (b)): the family wizard's run key (IpWizardRunKeyRoute.Columns) is the member writer's alone:
+            // refused to every generic create and update and never mapped; the member create reaches it through the typed route only.
+            WriterOnlyColumns = Columns(
+            [
+                .. IpStatusRules.DerivedColumns, .. referenceNumber, IpFieldOwnership.LocalFieldsColumn, .. landing, .. IpWizardRunKeyRoute.Columns,
+            ]),
             MappingProtectedColumns = Columns(
             [
                 .. IpStatusRules.DerivedColumns, familyStamp, .. referenceNumber, .. IpIdentity.DerivedColumns, IpFieldOwnership.LocalFieldsColumn,
-                .. landing,
+                .. landing, .. IpWizardRunKeyRoute.Columns,
             ]),
             // Task 023 (DEF-8, decided 2026-12-08 on the owner's E1 pattern: lock + typed change, no generic update hook): the stage and
             // closed reason move only through the typed stage change; the procedural parent and the fact columns the classification reads
