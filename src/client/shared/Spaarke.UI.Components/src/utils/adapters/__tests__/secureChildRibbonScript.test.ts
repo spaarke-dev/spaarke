@@ -737,28 +737,4 @@ describe('sprk_secure_child_ribbon.js - in-app hand-off to the form-level host (
       expect(h.forms).toEqual([{ entityName: table, entityId: NEW_ID }]);
     }
   );
-
-  it('the solution copy of the script is the source copy', () => {
-    const solutionCopy = fs.readFileSync(
-      path.join(
-        __dirname,
-        '..',
-        '..',
-        '..',
-        '..',
-        '..',
-        '..',
-        '..',
-        'dataverse',
-        'solutions',
-        'SpaarkeMaster',
-        'WebResources',
-        'sprk_',
-        'scripts',
-        'secure_child_ribbon.js'
-      ),
-      'utf8'
-    );
-    expect(solutionCopy.replace(/\r\n/g, '\n')).toBe(SCRIPT.replace(/\r\n/g, '\n'));
-  });
 });

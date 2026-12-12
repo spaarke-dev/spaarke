@@ -151,6 +151,16 @@ Hand-off received from field-mapping-r1:
 - (e) MCP-R2-049-TEST (a test Matter showing a different bar): field-mapping-r1 still to chase; it reports when found.
 - Master's committed SpaarkeMaster RibbonDiffs still show NativeCreate at MainTab.Actions/1 (pre-#3643); r3's SpaarkeMaster re-export (single writer) will change them; send field-mapping-r1 the commit.
 
+## 2026-12-11 — Command-bar decision 14: Document form bar, Event status commands, theme prompt {#command-bar-d14}
+Owner answers, verbatim in part (2026-12-11):
+- Document form: "one is a custom refresh and other is OOB ... if its not needed on the main form then remove it (and it needs and icon); there is also duplicate delete; other missing icons". **Outcome:** keep Spaarke's Refresh (it also clears the cached check-out state) and Spaarke's Delete (it also removes the SharePoint Embedded file through the BFF); hide the platform Refresh and Delete on the form; modern icons on the 12 Document buttons that drew a placeholder (legacy /_imgs/ribbon/*.png). New icons `sprk_/icons/cmd/download.svg` and `sprk_/icons/cmd/lock-closed.svg` (Fluent paths). Agreement: #3644 issuecomment-7612010183.
+- "add eventcommands". **Outcome:** Complete, Reschedule and Reassign on the Event main form, each calling its BFF route as the signed-in user (`POST /api/v1/events/{id}/complete`, `PATCH /api/v1/events/{id}/due-assignee`); Cancel not added (no BFF route). Agreement: #3642 issuecomment-7612010500.
+- Report Card list: "follow patter for other entities so they are all consistent". **Outcome:** no change; on dev its list bar already matches Budget's (Delete, Refresh, Show Chart, Run Report, Excel Templates).
+- Theme switch reload: warn about unsaved edits: "yes". **Outcome:** `sprk_ThemeMenu.js` asks "Save and switch" / "Cancel" when the form is dirty (live on dev).
+- Show Chart on Matter lists stays as it is; Navigator stays off Event, Document, To Do and Communication; 063 Home-grid New stays.
+
+The standard's rows carry `d14:` (14 = the next number after the review table's 13).
+
 ## 2026-12-09 — Home-grid "New": keep navigateTo {#home-grid-new}
 Owner, verbatim: "(a) Keep navigateTo". Task 063, spec FR-21, Unresolved Question 1.
 
@@ -161,3 +171,8 @@ Owner, verbatim: "(a) Keep navigateTo". Task 063, spec FR-21, Unresolved Questio
 
 ## 2026-12-09 — Form host on all 12 main forms {#form-host-forms}
 Owner, verbatim: "yes all 12 main forms". Task 065 places `sprk_Spaarke.Wizards.FormWizardHost` on the 12 unmanaged main forms on dev that launch an in-scope wizard (command bar, subgrid "New" or VisualHost "+"): Matter main form, Project main form, Work Assignment main form, Event main form, Event Assign Work main form, Invoice main form, Budget main form, Document main form, Message main form (sprk_communication), Report Card main form, Analysis main form, Organization main form. Left on `navigateTo`: Contact forms (managed), the "Information" forms, the Event side-pane and modal forms, the To Do form (launches no in-scope wizard) and list-view "New" (#home-grid-new). Document Upload stays on `navigateTo` on every form (in-app renderer not proven; open owner question).
+
+## 2026-12-11 — Task 090 review: two ADR-006 conflicts {#adr006-090}
+Owner, verbatim: "Yes, both" (to: Path A for the Event buttons, Path C for the theme menu).
+- **Theme menu (Path C):** `sprk_ThemeMenu.js` no longer offers "Save and switch". While the command's form or the page's form has unsaved edits, the switch tells the user to save first and changes nothing; it never saves a record. This replaces the 2026-12-11 "Save and switch" outcome above. Tests: `themeMenuUnsavedEdits.test.ts`.
+- **Event commands (Path A):** recorded as spec ADR Tensions row 3; the rebuild as a Code Page is #4188 (DI-009).

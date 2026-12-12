@@ -4,22 +4,38 @@
  * Web resource for Event entity ribbon command bar buttons:
  *
  * Main Form Buttons:
- * - Complete: Mark event as complete
- * - Cancel: Cancel event with optional reason
- * - Reschedule: Change event due date
- * - Reassign: Assign event to another user
+ * - Complete: Mark event as complete         - POST  /api/v1/events/{id}/complete      (no body)
+ * - Reschedule: Change event due date        - PATCH /api/v1/events/{id}/due-assignee  { dueDate: "YYYY-MM-DD" }
+ * - Reassign: Assign event to another person - PATCH /api/v1/events/{id}/due-assignee  { assigneeContactId: "<contact id>" }
+ * - Cancel: NOT on the ribbon. The BFF has no cancel route (EventEndpoints: POST /{id}/cancel was deleted), and the
+ *   status is the server's to write (CLAUDE.md section 17), so CancelEvent below is not wired to any button.
  * - Add Memo: Create a memo for the event
+ *
+ * Complete, Reschedule and Reassign go through the BFF: the server owns statuscode/statecode, the dates, the
+ * completed/reassigned/rescheduled stamps and the assignee, so these commands never write them through Xrm.WebApi or the
+ * form. Each command loads, in order: sprk_/scripts/bff_auth.js (Spaarke.BffAuth - silent SSO, ADR-028),
+ * sprk_/scripts/assignedaccess_postsave.js (Spaarke.AssignedAccess.getApiBaseUrl - the BFF host) and this file; the same
+ * sign-in as sprk_/scripts/secure_child_ribbon.js. On success the form is refreshed; on failure the server's message is shown.
+ *
+ * Dialogs (sprk_event_complete_dialog.html, sprk_event_reschedule_dialog.html, sprk_event_reassign_dialog.html) open with
+ * Xrm.Navigation.navigateTo (target 2). The result crosses the UCI iframes through sessionStorage (same origin, same tab):
+ * the command passes a one-time key in `data`; on confirm the dialog writes its result under that key BEFORE it closes;
+ * when the navigateTo promise settles the command reads and removes the key. Cancel / Escape write nothing. The dialog
+ * then closes itself by clicking the platform's dialog close button (the shared xrmNavigationServiceAdapter.closeDialog
+ * approach); where that button is not found it shows "Done - close this dialog" and the user closes it - the result is
+ * already stored, so either way the command acts on it.
+ *
+ * Functions with no button on the deployed ribbon (kept, not wired):
  * - Close: Mark event as closed (no action taken)
  * - Archive: Archive event (sets status + deactivates)
  * - On Hold: Put event on hold
  * - Resume: Resume event from on hold
- *
- * HomepageGrid Buttons (Entity Main View - bulk operations):
- * - Complete: Mark selected events as complete
- * - Close: Close selected events
- * - Cancel: Cancel selected events
- * - On Hold: Put selected events on hold
- * - Archive: Archive selected events
+ * - Bulk grid commands (HomepageGrid, selected events):
+ *   - Complete: Mark selected events as complete
+ *   - Close: Close selected events
+ *   - Cancel: Cancel selected events
+ *   - On Hold: Put selected events on hold
+ *   - Archive: Archive selected events
  *
  * Event Status Values (sprk_event.statuscode - D-28, task 066; the second status column is deprecated):
  * - 1: Draft, 659490001: Open, 659490002: Completed, 659490003: Closed, 659490006: On Hold
@@ -32,8 +48,8 @@
  * @see docs/guides/RIBBON-WORKBENCH-HOW-TO-ADD-BUTTON.md
  *
  * Deployment:
- * 1. Upload as web resource: sprk_event_ribbon_commands
- * 2. Add ribbon XML to Event entity (see EventRibbonDiffXml.xml)
+ * 1. Upload as web resource: sprk_event_ribbon_commands.js (and the three dialogs under their file names)
+ * 2. Ribbon: src/dataverse/solutions/SpaarkeMaster/Entities/sprk_Event/RibbonDiff.xml (the source of truth)
  * 3. Publish customizations
  */
 
@@ -93,6 +109,16 @@ Spaarke.Event.EventStatus = {
     CANCELLED: 659490004,
     TRANSFERRED: 659490005
 };
+
+/**
+ * Open work (the BFF's EventStatusCode.IsOpenWork): the statuses Complete, Reschedule and Reassign act on.
+ */
+Spaarke.Event.OpenStatuses = [
+    Spaarke.Event.EventStatus.DRAFT,
+    Spaarke.Event.EventStatus.OPEN,
+    Spaarke.Event.EventStatus.ON_HOLD,
+    Spaarke.Event.EventStatus.REASSIGNED
+];
 
 /**
  * OOB State codes (only used when archiving)
@@ -238,15 +264,7 @@ Spaarke.Event.IsEventActive = function(formContext) {
         return stateCode && stateCode.getValue() === Spaarke.Event.StateCode.ACTIVE;
     }
 
-    var currentStatus = statusAttr.getValue();
-    // Open work (the BFF's EventStatusCode.IsOpenWork): Draft, Open, On Hold, Reassigned
-    var activeStatuses = [
-        Spaarke.Event.EventStatus.DRAFT,
-        Spaarke.Event.EventStatus.OPEN,
-        Spaarke.Event.EventStatus.ON_HOLD,
-        Spaarke.Event.EventStatus.REASSIGNED
-    ];
-    return activeStatuses.indexOf(currentStatus) !== -1;
+    return Spaarke.Event.OpenStatuses.indexOf(statusAttr.getValue()) !== -1;
 };
 
 /**
@@ -265,101 +283,300 @@ Spaarke.Event.CanReschedule = function(formContext) {
 };
 
 // ─────────────────────────────────────────────────────────────────────────────
+// BFF calls and dialogs (Complete, Reschedule, Reassign)
+// ─────────────────────────────────────────────────────────────────────────────
+
+/** The event routes on the BFF (EventEndpoints.cs). */
+Spaarke.Event.Routes = {
+    complete: function(eventId) { return "/api/v1/events/" + eventId + "/complete"; },
+    dueAssignee: function(eventId) { return "/api/v1/events/" + eventId + "/due-assignee"; }
+};
+
+/** The dialog web resources (opened with Xrm.Navigation.navigateTo, target 2). */
+Spaarke.Event.Dialogs = {
+    complete: "sprk_event_complete_dialog.html",
+    reschedule: "sprk_event_reschedule_dialog.html",
+    reassign: "sprk_event_reassign_dialog.html"
+};
+
+/** The saved event's id without braces, or "" for an unsaved form. */
+Spaarke.Event._eventId = function(formContext) {
+    var entity = formContext && formContext.data && formContext.data.entity;
+    return entity ? String(entity.getId() || "").replace(/[{}]/g, "").toLowerCase() : "";
+};
+
+/** The event's primary name (sprk_eventname), or "Event". */
+Spaarke.Event._eventName = function(formContext) {
+    var attr = formContext.getAttribute("sprk_eventname");
+    return (attr && attr.getValue()) || "Event";
+};
+
+/** Whether the shared sign-in helpers (bff_auth.js, assignedaccess_postsave.js) are loaded. */
+Spaarke.Event._helpersLoaded = function() {
+    return typeof Spaarke.BffAuth !== "undefined" && !!Spaarke.BffAuth.getToken &&
+        typeof Spaarke.AssignedAccess !== "undefined" && !!Spaarke.AssignedAccess.getApiBaseUrl;
+};
+
+/** The message of a failed BFF response: the ProblemDetails detail, else the first validation error, else the title. */
+Spaarke.Event._problemText = function(response) {
+    var fallback = "HTTP " + response.status;
+    return response.text().then(function(text) {
+        try {
+            var problem = JSON.parse(text);
+            if (problem.detail) return problem.detail;
+            if (problem.errors) {
+                for (var key in problem.errors) {
+                    if (problem.errors.hasOwnProperty(key) && problem.errors[key] && problem.errors[key].length) {
+                        return String(problem.errors[key][0]);
+                    }
+                }
+            }
+            return problem.title || fallback;
+        } catch (e) {
+            return text || fallback;
+        }
+    }, function() { return fallback; });
+};
+
+/**
+ * Call a BFF route as the signed-in user (the secure_child_ribbon.js sign-in: Spaarke.AssignedAccess.getApiBaseUrl, then
+ * Spaarke.BffAuth.getToken, then a Bearer fetch). Resolves with the parsed body (or null); rejects with an Error whose
+ * message is the server's.
+ * @param {string} method - "POST" | "PATCH"
+ * @param {string} path - The route path, starting with /api/
+ * @param {Object} [body] - JSON body; omitted when undefined
+ * @returns {Promise<Object|null>}
+ * @private
+ */
+Spaarke.Event._callBff = function(method, path, body) {
+    if (!Spaarke.Event._helpersLoaded()) {
+        return Promise.reject(new Error("The sign-in helper for this command is not loaded on this form. Reload the page " +
+            "and try again; if it persists, ask an administrator to check the command's libraries."));
+    }
+    return Spaarke.AssignedAccess.getApiBaseUrl().then(function(baseUrl) {
+        return Spaarke.BffAuth.getToken(baseUrl).then(function(token) {
+            if (!token) {
+                throw new Error("Sign-in needed - reload the page and retry.");
+            }
+            var init = { method: method, headers: { Accept: "application/json", Authorization: "Bearer " + token } };
+            if (body !== undefined) {
+                init.headers["Content-Type"] = "application/json";
+                init.body = JSON.stringify(body);
+            }
+            return fetch(baseUrl + path, init);
+        });
+    }).then(function(response) {
+        if (!response.ok) {
+            return Spaarke.Event._problemText(response).then(function(text) { throw new Error(text); });
+        }
+        return response.text().then(function(text) {
+            try { return text ? JSON.parse(text) : null; } catch (e) { return null; }
+        });
+    });
+};
+
+/**
+ * Run one server-owned change: save the form first when it has unsaved edits (so the refresh does not drop them), call
+ * the route, then refresh the form and its command bar and confirm. A failure shows the server's message and writes
+ * nothing else.
+ * @returns {Promise<boolean>} true when the server accepted the change
+ * @private
+ */
+Spaarke.Event._runServerAction = function(formContext, failureText, successText, method, path, body) {
+    var entity = formContext.data.entity;
+    var dirty = entity && entity.getIsDirty ? entity.getIsDirty() : false;
+    var saved = dirty ? formContext.data.save() : Promise.resolve();
+    return saved.then(function() {
+        return Spaarke.Event._callBff(method, path, body);
+    }).then(function() {
+        // The server call succeeded. A refresh that fails after it is NOT an action failure: say so and ask for a reload.
+        return new Promise(function(resolve) { resolve(formContext.data.refresh(false)); }).then(function() {
+            return true;
+        }, function(error) {
+            console.error("[Event Commands] The form refresh failed after the change was saved on the server:", error);
+            return false;
+        });
+    }).then(function(refreshed) {
+        if (refreshed) {
+            try {
+                if (formContext.ui && formContext.ui.refreshRibbon) formContext.ui.refreshRibbon();
+            } catch (e) { /* the command bar re-evaluates on its own */ }
+        }
+        Xrm.App.addGlobalNotification({
+            type: 2,
+            level: 1,
+            message: refreshed ? successText : successText + ". Reload the page to see the change.",
+            showCloseButton: true
+        });
+        return true;
+    }).catch(function(error) {
+        console.error("[Event Commands] " + failureText, error);
+        return Promise.resolve(Xrm.Navigation.openAlertDialog({
+            title: "Error",
+            text: failureText + ": " + (error && error.message ? error.message : String(error))
+        })).then(function() { return false; }, function() { return false; });
+    });
+};
+
+/** The tab's sessionStorage (same origin as the dialog iframes), or null. */
+Spaarke.Event._sessionStorage = function() {
+    try {
+        return window.sessionStorage || null;
+    } catch (e) {
+        return null;
+    }
+};
+
+/**
+ * Open a dialog web resource and resolve with its result: the object the dialog stored under the one-time key, or null
+ * when it was cancelled, escaped or closed without confirming. The key is removed whatever happens.
+ * @param {string} webResourceName - A Spaarke.Event.Dialogs value
+ * @param {Object} data - What the dialog shows (sent as JSON in navigateTo's data)
+ * @param {{width:number,height:number,title:string}} size
+ * @returns {Promise<Object|null>}
+ * @private
+ */
+Spaarke.Event._openDialog = function(webResourceName, data, size) {
+    var key = "sprk_event_dialog_" + Date.now().toString(36) + "_" + Math.random().toString(36).slice(2);
+    var payload = { resultKey: key };
+    for (var name in data) {
+        if (data.hasOwnProperty(name)) payload[name] = data[name];
+    }
+    var forget = function() {
+        var store = Spaarke.Event._sessionStorage();
+        try {
+            if (store) store.removeItem(key);
+        } catch (e) { /* storage unavailable: nothing to remove */ }
+    };
+    var read = function() {
+        var store = Spaarke.Event._sessionStorage();
+        if (!store) return null;
+        var raw = null;
+        try {
+            raw = store.getItem(key);
+            store.removeItem(key);
+        } catch (e) {
+            return null;
+        }
+        if (!raw) return null;
+        try {
+            var result = JSON.parse(raw);
+            return result && result.confirmed === true ? result : null;
+        } catch (e) {
+            return null;
+        }
+    };
+    return Xrm.Navigation.navigateTo(
+        { pageType: "webresource", webresourceName: webResourceName, data: JSON.stringify(payload) },
+        {
+            target: 2,
+            position: 1,
+            width: { value: size.width, unit: "px" },
+            height: { value: size.height, unit: "px" },
+            title: size.title
+        }
+    ).then(read, function(error) {
+        // navigateTo rejecting means the dialog never opened (a closed or Escaped dialog resolves): not a Cancel.
+        forget();
+        console.error("[Event Commands] The dialog could not be opened:", error);
+        return Promise.resolve(Xrm.Navigation.openAlertDialog({
+            title: size.title,
+            text: "The dialog could not be opened. " + (error && error.message ? error.message : String(error))
+        })).then(function() { return null; }, function() { return null; });
+    });
+};
+
+/** The words the open-status guard uses for a status the commands do not act on. */
+Spaarke.Event._statusLabels = {};
+Spaarke.Event._statusLabels[Spaarke.Event.EventStatus.COMPLETED] = "Completed";
+Spaarke.Event._statusLabels[Spaarke.Event.EventStatus.CLOSED] = "Closed";
+Spaarke.Event._statusLabels[Spaarke.Event.EventStatus.CANCELLED] = "Cancelled";
+Spaarke.Event._statusLabels[Spaarke.Event.EventStatus.TRANSFERRED] = "Transferred";
+Spaarke.Event._statusLabels[Spaarke.Event.EventStatus.ARCHIVED] = "No Further Action";
+
+/**
+ * Before a command opens its dialog: read the SAVED status (the form may not carry statuscode, so the enable rule can show
+ * the button on a finished event) and refuse unless it is open work. The enable rules stay display-only; the server stays
+ * the authority.
+ * @param {string} eventId - The saved event's id
+ * @param {string} title - The alert title
+ * @param {string} verb - What the command does, past tense ("completed")
+ * @returns {Promise<boolean|null>} true to go on; null when the status is not open (the user was told); false when the status could not be read (the user was told)
+ * @private
+ */
+Spaarke.Event._requireOpen = function(eventId, title, verb) {
+    return Promise.resolve(Xrm.WebApi.retrieveRecord("sprk_event", eventId, "?$select=statuscode")).then(function(row) {
+        var status = row ? row.statuscode : null;
+        if (Spaarke.Event.OpenStatuses.indexOf(status) !== -1) return true;
+        var label = Spaarke.Event._statusLabels[status];
+        return Promise.resolve(Xrm.Navigation.openAlertDialog({
+            title: title,
+            text: "This event" + (label ? " is " + label + " and" : "") + " cannot be " + verb + ". Only open events " +
+                "(Draft, Open, On Hold or Reassigned) can be. Nothing was changed."
+        })).then(function() { return null; });
+    }, function(error) {
+        console.error("[Event Commands] Could not read the event status:", error);
+        return Promise.resolve(Xrm.Navigation.openAlertDialog({
+            title: title,
+            text: "The event's status could not be checked: " + (error && error.message ? error.message : String(error)) +
+                " Nothing was changed."
+        })).then(function() { return false; });
+    });
+};
+
+/** True for a saved event; otherwise tells the user to save it first and returns false. */
+Spaarke.Event._requireSaved = function(eventId, title) {
+    if (eventId) return true;
+    Xrm.Navigation.openAlertDialog({ title: title, text: "Save this event first." });
+    return false;
+};
+
+// ─────────────────────────────────────────────────────────────────────────────
 // Command Actions
 // ─────────────────────────────────────────────────────────────────────────────
 
 /**
  * Complete Event
- * Opens custom dialog for completion with date and optional notes
+ * Opens the complete dialog (a confirmation: the route takes no date or notes - the server records today, in the
+ * completing user's time zone, as sprk_completeddate), then POSTs /api/v1/events/{id}/complete.
  * @param {Object} formContext - The form context (PrimaryControl)
+ * @returns {Promise<boolean|null>}
  */
 Spaarke.Event.CompleteEvent = function(formContext) {
-    var eventId = formContext.data.entity.getId().replace(/[{}]/g, '');
-    var eventNameAttr = formContext.getAttribute("sprk_name");
-    var eventName = eventNameAttr ? eventNameAttr.getValue() : "Event";
-    var dueDateAttr = formContext.getAttribute("sprk_duedate");
-    // Task 098: the form's Date Only value is the user's local day — pass it as that calendar date.
-    var dueDate = dueDateAttr && dueDateAttr.getValue() ? Spaarke.Event._toDateOnly(dueDateAttr.getValue()) : "";
+    var eventId = Spaarke.Event._eventId(formContext);
+    if (!Spaarke.Event._requireSaved(eventId, "Complete Event")) return Promise.resolve(null);
 
-    // Build URL with parameters
-    var dialogUrl = "sprk_event_complete_dialog.html" +
-        "?eventId=" + encodeURIComponent(eventId) +
-        "&eventName=" + encodeURIComponent(eventName) +
-        "&dueDate=" + encodeURIComponent(dueDate);
-
-    // Set up message listener for dialog response
-    var messageHandler = function(event) {
-        if (event.data && event.data.type === "EVENT_COMPLETE_DIALOG_RESULT") {
-            window.removeEventListener("message", messageHandler);
-            if (event.data.data.confirmed) {
-                Spaarke.Event._executeComplete(
-                    formContext,
-                    event.data.data.completedDate,
-                    event.data.data.notes
-                );
-            }
-        }
-    };
-    window.addEventListener("message", messageHandler);
-
-    // Open custom dialog
-    Xrm.Navigation.openWebResource(dialogUrl, {
-        openInNewWindow: false,
-        width: 450,
-        height: 380
+    return Spaarke.Event._requireOpen(eventId, "Complete Event", "completed").then(function(open) {
+        if (open !== true) return null;
+        return Spaarke.Event._openDialog(Spaarke.Event.Dialogs.complete,
+            { eventName: Spaarke.Event._eventName(formContext) },
+            { width: 440, height: 280, title: "Complete Event" }
+        );
+    }).then(function(result) {
+        return result ? Spaarke.Event._executeComplete(formContext) : null;
     });
 };
 
 /**
- * Internal: Execute the complete action
+ * Internal: complete the event on the server (status Completed, completed date, event log - EventsCapability.CompleteCoreAsync).
  * @param {Object} formContext - The form context
- * @param {string} completedDateStr - Optional completed date string (YYYY-MM-DD)
- * @param {string} notes - Optional completion notes
+ * @returns {Promise<boolean>}
  * @private
  */
-Spaarke.Event._executeComplete = function(formContext, completedDateStr, notes) {
-    // Task 098: the dialog returns "YYYY-MM-DD" — that LOCAL day (new Date("YYYY-MM-DD") was the previous day west
-    // of UTC). setValue on a Date Only attribute stores the Date's local calendar day.
-    var completedDate = Spaarke.Event._parseDateOnly(completedDateStr) || Spaarke.Event._parseDateOnly(Spaarke.Event._toDateOnly(new Date()));
-
-    // Set completed date
-    var completedDateAttr = formContext.getAttribute("sprk_completeddate");
-    if (completedDateAttr) {
-        completedDateAttr.setValue(completedDate);
-    }
-
-    // Add history entry with optional notes
-    var details = notes ? "Notes: " + notes : null;
-    Spaarke.Event._appendHistoryEntry(
-        formContext,
-        Spaarke.Event.ActionType.COMPLETED,
-        details
-    );
-
-    // Save the form
-    Spaarke.Event._saveThenSetStatus(formContext, Spaarke.Event.EventStatus.COMPLETED).then(function() {
-        Xrm.App.addGlobalNotification({
-            type: 2, // Success
-            level: 1,
-            message: "Event completed successfully",
-            showCloseButton: true
-        });
-    }).catch(function(error) {
-        console.error("[Event Commands] Complete save failed:", error);
-        Xrm.Navigation.openAlertDialog({
-            title: "Error",
-            text: "Failed to complete event: " + error.message
-        });
-    });
+Spaarke.Event._executeComplete = function(formContext) {
+    var eventId = Spaarke.Event._eventId(formContext);
+    return Spaarke.Event._runServerAction(formContext, "Failed to complete event", "Event completed successfully",
+        "POST", Spaarke.Event.Routes.complete(eventId));
 };
 
 /**
  * Cancel Event
+ * NOT on the ribbon: the BFF has no cancel route, and this function still writes the status through Xrm.WebApi.
  * Sets status to Cancelled and adds history entry with reason
  * @param {Object} formContext - The form context (PrimaryControl)
  */
 Spaarke.Event.CancelEvent = function(formContext) {
-    var eventNameAttr = formContext.getAttribute("sprk_name");
+    var eventNameAttr = formContext.getAttribute("sprk_eventname");
     var eventName = eventNameAttr ? eventNameAttr.getValue() : "Event";
 
     // Confirm action (for more sophisticated dialog with reason input, use custom HTML dialog)
@@ -406,142 +623,139 @@ Spaarke.Event._executeCancel = function(formContext, reason) {
 
 /**
  * Reschedule Event
- * Opens a dialog to set new due date, updates event, adds history entry
+ * Opens the reschedule dialog (new due date, prefilled with the current one as the form shows it), then PATCHes
+ * /api/v1/events/{id}/due-assignee with { dueDate }. The route takes no reason, so the dialog asks for none.
  * @param {Object} formContext - The form context (PrimaryControl)
+ * @returns {Promise<boolean|null>}
  */
 Spaarke.Event.RescheduleEvent = function(formContext) {
+    var eventId = Spaarke.Event._eventId(formContext);
+    if (!Spaarke.Event._requireSaved(eventId, "Reschedule Event")) return Promise.resolve(null);
+
     var dueDateAttr = formContext.getAttribute("sprk_duedate");
     var currentDueDate = dueDateAttr ? dueDateAttr.getValue() : null;
 
-    // For now, use a simple prompt approach
-    // TODO: Replace with custom dialog web resource for better UX
-    var newDateStr = prompt(
-        "Enter new due date (YYYY-MM-DD):",
-        currentDueDate ? Spaarke.Event._toDateOnly(currentDueDate) : ""
-    );
-
-    if (newDateStr) {
-        var newDate = Spaarke.Event._parseDateOnly(newDateStr); // task 098: the typed LOCAL day
-        if (!newDate) {
-            Xrm.Navigation.openAlertDialog({
-                title: "Invalid Date",
-                text: "Please enter a valid date in YYYY-MM-DD format."
-            });
-            return;
-        }
-
-        Spaarke.Event._executeReschedule(formContext, newDate, currentDueDate);
-    }
+    return Spaarke.Event._requireOpen(eventId, "Reschedule Event", "rescheduled").then(function(open) {
+        if (open !== true) return null;
+        return Spaarke.Event._openDialog(Spaarke.Event.Dialogs.reschedule,
+            {
+                eventName: Spaarke.Event._eventName(formContext),
+                // Task 098: the form's Date Only value is the user's local day - pass it as that calendar date.
+                dueDate: currentDueDate ? Spaarke.Event._toDateOnly(currentDueDate) : ""
+            },
+            { width: 460, height: 360, title: "Reschedule Event" }
+        );
+    }).then(function(result) {
+        if (!result) return null;
+        return Spaarke.Event._executeReschedule(formContext, result.dueDate);
+    });
 };
 
 /**
- * Internal: Execute the reschedule action
+ * Internal: reschedule on the server. `dueDate` is the dialog's "YYYY-MM-DD" (a calendar day, sent as-is: the route's
+ * DueDate is a DateOnly). Anything else is refused here and nothing is sent.
+ * @param {Object} formContext - The form context
+ * @param {string} dueDate - "YYYY-MM-DD"
+ * @returns {Promise<boolean>}
  * @private
  */
-Spaarke.Event._executeReschedule = function(formContext, newDate, oldDate) {
-    var details = "Due date changed";
-    if (oldDate) {
-        details += " from " + oldDate.toLocaleDateString() + " to " + newDate.toLocaleDateString();
-    } else {
-        details += " to " + newDate.toLocaleDateString();
+Spaarke.Event._executeReschedule = function(formContext, dueDate) {
+    var value = String(dueDate || "").trim();
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(value) || !Spaarke.Event._parseDateOnly(value)) {
+        return Promise.resolve(Xrm.Navigation.openAlertDialog({
+            title: "Invalid Date",
+            text: "Please choose a valid due date. The event was not changed."
+        })).then(function() { return false; });
     }
+    var eventId = Spaarke.Event._eventId(formContext);
+    return Spaarke.Event._runServerAction(formContext, "Failed to reschedule event",
+        "Event rescheduled to " + Spaarke.Event._parseDateOnly(value).toLocaleDateString(),
+        "PATCH", Spaarke.Event.Routes.dueAssignee(eventId), { dueDate: value });
+};
 
-    // Update due date
-    var dueDateAttr = formContext.getAttribute("sprk_duedate");
-    if (dueDateAttr) {
-        dueDateAttr.setValue(newDate);
-    }
-
-    // Add history entry
-    Spaarke.Event._appendHistoryEntry(
-        formContext,
-        Spaarke.Event.ActionType.RESCHEDULED,
-        details
-    );
-
-    // Save the form
-    formContext.data.save().then(function() {
-        Xrm.App.addGlobalNotification({
-            type: 2,
-            level: 1,
-            message: "Event rescheduled to " + newDate.toLocaleDateString(),
-            showCloseButton: true
-        });
-    }).catch(function(error) {
-        console.error("[Event Commands] Reschedule save failed:", error);
-        Xrm.Navigation.openAlertDialog({
-            title: "Error",
-            text: "Failed to reschedule event: " + error.message
-        });
-    });
+/** The id and name of one contact lookup from a Web API row, or null. */
+Spaarke.Event._contactOf = function(row, column) {
+    var id = row && row["_" + column + "_value"];
+    if (!id) return null;
+    return {
+        id: String(id).replace(/[{}]/g, "").toLowerCase(),
+        name: row["_" + column + "_value@OData.Community.Display.V1.FormattedValue"] || "(no name)"
+    };
 };
 
 /**
  * Reassign Event
- * Opens user lookup and reassigns the event to selected user
+ * Reads the event's assignee, attorney and paralegal (all contact lookups), opens the reassign dialog, then PATCHes
+ * /api/v1/events/{id}/due-assignee with { assigneeContactId }. The route reassigns to a CONTACT (sprk_assignedto), so the
+ * choices are contacts: the Assigned Attorney, the Assigned Paralegal, or another contact picked after the dialog.
  * @param {Object} formContext - The form context (PrimaryControl)
+ * @returns {Promise<boolean|null>}
  */
 Spaarke.Event.ReassignEvent = function(formContext) {
-    // Open user lookup
-    Xrm.Utility.lookupObjects({
-        entityTypes: ["systemuser"],
-        allowMultiSelect: false,
-        defaultViewId: null
-    }).then(function(results) {
-        if (results && results.length > 0) {
-            var newOwner = results[0];
-            Spaarke.Event._executeReassign(formContext, newOwner);
+    var eventId = Spaarke.Event._eventId(formContext);
+    if (!Spaarke.Event._requireSaved(eventId, "Reassign Event")) return Promise.resolve(null);
+
+    var people = null;
+    var stopped = false;
+    return Spaarke.Event._requireOpen(eventId, "Reassign Event", "reassigned").then(function(open) {
+        if (open !== true) {
+            stopped = true;
+            return null;
         }
+        return Xrm.WebApi.retrieveRecord("sprk_event", eventId,
+            "?$select=_sprk_assignedto_value,_sprk_assignedattorney1_value,_sprk_assignedparalegal1_value"
+        );
+    }).then(function(row) {
+        if (stopped) return null;
+        people = {
+            current: Spaarke.Event._contactOf(row, "sprk_assignedto"),
+            attorney: Spaarke.Event._contactOf(row, "sprk_assignedattorney1"),
+            paralegal: Spaarke.Event._contactOf(row, "sprk_assignedparalegal1")
+        };
+        return Spaarke.Event._openDialog(Spaarke.Event.Dialogs.reassign,
+            {
+                eventName: Spaarke.Event._eventName(formContext),
+                currentName: people.current ? people.current.name : "",
+                attorneyName: people.attorney ? people.attorney.name : "",
+                paralegalName: people.paralegal ? people.paralegal.name : ""
+            },
+            { width: 480, height: 520, title: "Reassign Event" }
+        );
+    }).then(function(result) {
+        if (!result) return null;
+        if (result.choice === "attorney" || result.choice === "paralegal") {
+            return people[result.choice];
+        }
+        if (result.choice === "other") {
+            return Xrm.Utility.lookupObjects({ entityTypes: ["contact"], defaultEntityType: "contact", allowMultiSelect: false })
+                .then(function(picked) {
+                    if (!picked || picked.length === 0) return null;
+                    return { id: String(picked[0].id).replace(/[{}]/g, "").toLowerCase(), name: picked[0].name };
+                });
+        }
+        return null;
+    }).then(function(assignee) {
+        return assignee ? Spaarke.Event._executeReassign(formContext, assignee) : null;
     }).catch(function(error) {
-        console.error("[Event Commands] User lookup failed:", error);
+        console.error("[Event Commands] Reassign failed before the server call:", error);
+        return Promise.resolve(Xrm.Navigation.openAlertDialog({
+            title: "Error",
+            text: "Failed to reassign event: " + (error && error.message ? error.message : String(error))
+        })).then(function() { return false; });
     });
 };
 
 /**
- * Internal: Execute the reassign action
- * Sets Event Status to REASSIGNED and updates owner
+ * Internal: reassign on the server (sprk_assignedto, statuscode Reassigned, reassigned date/by - EventDueAssigneeWrite).
+ * @param {Object} formContext - The form context
+ * @param {{id:string,name:string}} assignee - The contact
+ * @returns {Promise<boolean>}
  * @private
  */
-Spaarke.Event._executeReassign = function(formContext, newOwner) {
-    // Get current owner for history
-    var ownerAttr = formContext.getAttribute("ownerid");
-    var currentOwner = ownerAttr ? ownerAttr.getValue() : null;
-    var details = "Reassigned to " + newOwner.name;
-    if (currentOwner && currentOwner.length > 0) {
-        details = "Reassigned from " + currentOwner[0].name + " to " + newOwner.name;
-    }
-
-    // Update owner
-    if (ownerAttr) {
-        ownerAttr.setValue([{
-            id: newOwner.id.replace(/[{}]/g, ''),
-            name: newOwner.name,
-            entityType: newOwner.entityType || "systemuser"
-        }]);
-    }
-
-    // Add history entry
-    Spaarke.Event._appendHistoryEntry(
-        formContext,
-        Spaarke.Event.ActionType.REASSIGNED,
-        details
-    );
-
-    // Save the form
-    Spaarke.Event._saveThenSetStatus(formContext, Spaarke.Event.EventStatus.REASSIGNED).then(function() {
-        Xrm.App.addGlobalNotification({
-            type: 2,
-            level: 1,
-            message: "Event reassigned to " + newOwner.name,
-            showCloseButton: true
-        });
-    }).catch(function(error) {
-        console.error("[Event Commands] Reassign save failed:", error);
-        Xrm.Navigation.openAlertDialog({
-            title: "Error",
-            text: "Failed to reassign event: " + error.message
-        });
-    });
+Spaarke.Event._executeReassign = function(formContext, assignee) {
+    var eventId = Spaarke.Event._eventId(formContext);
+    return Spaarke.Event._runServerAction(formContext, "Failed to reassign event", "Event reassigned to " + assignee.name,
+        "PATCH", Spaarke.Event.Routes.dueAssignee(eventId), { assigneeContactId: assignee.id });
 };
 
 /**
@@ -617,7 +831,7 @@ Spaarke.Event.AddMemo = function(formContext) {
  * @param {Object} formContext - The form context (PrimaryControl)
  */
 Spaarke.Event.CloseEvent = function(formContext) {
-    var eventNameAttr = formContext.getAttribute("sprk_name");
+    var eventNameAttr = formContext.getAttribute("sprk_eventname");
     var eventName = eventNameAttr ? eventNameAttr.getValue() : "Event";
 
     Xrm.Navigation.openConfirmDialog({
@@ -667,7 +881,7 @@ Spaarke.Event._executeClose = function(formContext) {
  * @param {Object} formContext - The form context (PrimaryControl)
  */
 Spaarke.Event.ArchiveEvent = function(formContext) {
-    var eventNameAttr = formContext.getAttribute("sprk_name");
+    var eventNameAttr = formContext.getAttribute("sprk_eventname");
     var eventName = eventNameAttr ? eventNameAttr.getValue() : "Event";
 
     Xrm.Navigation.openConfirmDialog({
@@ -718,7 +932,7 @@ Spaarke.Event._executeArchive = function(formContext) {
  * @param {Object} formContext - The form context (PrimaryControl)
  */
 Spaarke.Event.PutOnHold = function(formContext) {
-    var eventNameAttr = formContext.getAttribute("sprk_name");
+    var eventNameAttr = formContext.getAttribute("sprk_eventname");
     var eventName = eventNameAttr ? eventNameAttr.getValue() : "Event";
 
     Xrm.Navigation.openConfirmDialog({

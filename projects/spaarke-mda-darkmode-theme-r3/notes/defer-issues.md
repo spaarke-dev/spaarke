@@ -50,3 +50,9 @@ Written by `/project-defer-issue-tracking` (each entry also has a GitHub issue).
 - **Found by**: task 046 (C21 To Do save on dev).
 - **What**: `ensureSecureFlag` and the owner/BU read in `src/client/pcf/TrackingFieldTrio/index.ts` select `sprk_issecure` on any host table; `sprk_todo` has no such column, so each To Do open returns 400 and logs an error. Fails closed to named grants (the right outcome). Pre-existing since uac-r2 task 138.
 - **r3 handling**: not a theme defect; filed for uac-r2, not fixed here.
+
+## DI-009 — Event command dialogs are HTML web resources, not a Code Page (2026-12-11)
+- **GitHub**: #4188
+- **Found by**: task 090 final review (finding 2).
+- **What**: the Event Complete, Reschedule and Reassign commands call the BFF and check the status from the ribbon script, and open three hand-built HTML dialogs. ADR-006 rule 1 wants invocation-only scripts and Code Page dialogs.
+- **r3 handling**: owner chose Path A (project exception, spec ADR Tensions row 3); the rebuild is filed, not done here.

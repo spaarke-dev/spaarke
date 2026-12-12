@@ -6,94 +6,62 @@ This folder contains the ribbon customization for Event entity command bar butto
 
 | File | Purpose |
 |------|---------|
-| `sprk_event_ribbon_commands.js` | JavaScript web resource for button actions |
-| `EventRibbonDiffXml.xml` | Ribbon XML definition for Ribbon Workbench |
+| `sprk_event_ribbon_commands.js` | JavaScript web resource for button actions (mirror: `src/dataverse/solutions/SpaarkeMaster/WebResources/`, kept identical) |
+| `dialogs/sprk_event_{complete,reschedule,reassign}_dialog.html` | Dialog web resources, uploaded under their file names |
+| (ribbon) | No ribbon file in this folder. The Event form Complete, Reschedule and Reassign buttons are defined by `infrastructure/dataverse/ribbon/EventRibbons/event-status-commands.xml` and deployed by the command-bar standard (`infrastructure/dataverse/ribbon/ThemeSwitch/`). The deployed ribbon is `src/dataverse/solutions/SpaarkeMaster/Entities/sprk_Event/RibbonDiff.xml`. |
 
 ## Buttons Included
 
 ### Main Form Command Bar
 | Button | Action | Enable Rule |
 |--------|--------|-------------|
-| **Complete** | Mark event as complete | Active events only |
-| **Cancel** | Cancel event with history | Active events only |
-| **Reschedule** | Change due date | Active events with due date |
-| **Reassign** | Assign to another user | Active events only |
-| **Add Memo** | Create memo for event | Always enabled |
+| **Complete** | `POST /api/v1/events/{id}/complete` (no body; the server records today as the completed date) | Active events only |
+| **Reschedule** | `PATCH /api/v1/events/{id}/due-assignee` `{ dueDate }` | Active events with due date |
+| **Reassign** | `PATCH /api/v1/events/{id}/due-assignee` `{ assigneeContactId }` (a contact: the attorney, the paralegal or another contact) | Active events only |
+| ~~Cancel~~ | Not on the ribbon: the BFF has no cancel route | - |
+| **Add Memo** | Creates a memo through the BFF create path (`Spaarke.SecureChild.Ribbon.createChild`), records it in the event history and opens it | Always enabled |
 
-### Subgrid Command Bar (Events tab on Matter/Project)
-| Button | Action | Enable Rule |
-|--------|--------|-------------|
-| **Complete Selected** | Bulk complete events | At least one selected |
+Complete, Reschedule and Reassign write nothing on the client: the BFF owns the status, dates, stamps and assignee. Each
+command loads `sprk_/scripts/bff_auth.js` and `sprk_/scripts/assignedaccess_postsave.js` first (the sign-in). The dialogs
+open with `Xrm.Navigation.navigateTo` and return their result through `sessionStorage` under a one-time key; see the header of
+`sprk_event_ribbon_commands.js`.
+
+### Not on the ribbon
+
+The script still holds functions for Close, Archive, On Hold, Resume and the bulk grid commands (Complete Selected and the others). No deployed button calls them.
 
 ## Deployment Steps
 
-### Step 1: Upload Web Resource
+### Step 1: Upload the web resources
 
-1. Open Power Apps maker portal: https://make.powerapps.com
-2. Select your environment (e.g., spaarkedev1)
-3. Navigate to **Solutions** → Open your solution
-4. Click **+ New** → **More** → **Web resource**
-5. Configure:
-   - **Display name**: Event Ribbon Commands
-   - **Name**: `sprk_event_ribbon_commands` (no `.js` extension)
-   - **Type**: JavaScript (JScript)
-   - Upload `sprk_event_ribbon_commands.js`
-6. Click **Save** then **Publish**
+Upload each file under its own name, with the extension, and publish it:
+
+| File | Web resource name | Type |
+|------|-------------------|------|
+| `sprk_event_ribbon_commands.js` | `sprk_event_ribbon_commands.js` | JavaScript (3) |
+| `dialogs/sprk_event_complete_dialog.html` | `sprk_event_complete_dialog.html` | HTML (1) |
+| `dialogs/sprk_event_reschedule_dialog.html` | `sprk_event_reschedule_dialog.html` | HTML (1) |
+| `dialogs/sprk_event_reassign_dialog.html` | `sprk_event_reassign_dialog.html` | HTML (1) |
+
+`scripts/Deploy-WebResourceInline.ps1 -DataverseUrl <org> -WebResourceName <name> -FilePath <file> -WebResourceType <3|1>` creates or updates one and publishes it. Copy each change to its SpaarkeMaster mirror in `src/dataverse/solutions/SpaarkeMaster/WebResources/` too; a test checks they stay identical.
 
 ### Step 2: Add Ribbon Customization
 
-**Option A: Using Ribbon Workbench (Recommended)**
+The buttons come from `infrastructure/dataverse/ribbon/EventRibbons/event-status-commands.xml` (a RibbonDiffXml fragment; its commands name the library `$webresource:sprk_event_ribbon_commands.js`, with the extension, as on the environment). It is an `add` row of the command-bar standard, so deploy it with `infrastructure/dataverse/ribbon/ThemeSwitch/Set-ThemeSwitchRibbon.ps1` (see `ThemeSwitch/README.md`), not by pasting XML into a solution by hand.
 
-1. Install Ribbon Workbench from XrmToolBox
-2. Open solution containing Event entity
-3. Click **Import XML**
-4. Paste contents of `EventRibbonDiffXml.xml`
-5. Publish customizations
+### Step 3: Icons
 
-**Option B: Manual XML Editing**
-
-1. Export the solution containing Event entity
-2. Extract the solution zip
-3. Edit `customizations.xml`
-4. Find the `<Entity>` node for `sprk_event`
-5. Add the `<RibbonDiffXml>` content inside the Entity node
-6. Repackage and import the solution
-7. Publish customizations
-
-### Step 3: Configure Icons (Optional)
-
-The ribbon XML references custom icon web resources. You can either:
-
-**Option A: Create Custom Icons**
-- Create SVG icons (16x16 and 32x32) and upload as web resources
-- Use paths matching the XML: `sprk_/icons/{name}_{size}.svg`
-
-**Option B: Use Standard Dynamics Icons**
-Replace the image references in the XML with standard icon paths:
-```xml
-<!-- Instead of custom icons -->
-Image16by16="/_imgs/ribbon/check16.png"
-Image32by32="/_imgs/ribbon/check32.png"
-
-<!-- Or use web resource icon placeholders -->
-Image16by16="$webresource:sprk_/icons/placeholder_16.png"
-```
-
-**Option C: Use Fluent UI Icons (via web resource)**
-Upload Fluent UI icon SVGs as web resources and reference them.
+The fragment uses Spaarke icon web resources that SpaarkeMaster already ships (`sprk_/icons/cmd/...`); there is nothing to configure.
 
 ### Step 4: Test
 
-1. Open an Event record
-2. Verify buttons appear in command bar
-3. Test each button:
-   - Complete: Sets status, adds history entry
-   - Cancel: Sets status, adds history entry
-   - Reschedule: Prompts for new date, updates, adds history
-   - Reassign: Opens user lookup, reassigns, adds history
-   - Add Memo: Opens Quick Create form for Memo entity
-4. Verify Event History JSON field is populated correctly
-5. Test subgrid "Complete Selected" from Matter/Project Events tab
+1. Open an Event record in an open status (Draft, Open, On Hold or Reassigned).
+2. Complete, Reschedule and Reassign are in the command bar (the overflow menu on narrow screens), with Add Memo.
+3. Reschedule: pick a date; the form refreshes with the new due date.
+4. Reassign: pick the attorney, the paralegal or another contact; the form refreshes with the new assignee.
+5. Complete: confirm; the form refreshes as completed.
+6. On a completed event, each of the three commands explains that the event is not open and changes nothing.
+7. Add Memo: a memo is created and opened.
 
 ## Event History JSON Format
 

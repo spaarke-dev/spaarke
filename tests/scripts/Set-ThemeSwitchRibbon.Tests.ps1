@@ -1197,11 +1197,25 @@ Describe 'command-bar add (deploys a button that exists only in a checked-in sou
             $rules | Should -HaveCount 1
             ConvertTo-CanonicalXml $rules[0] | Should -BeExactly "<DisplayRule Id=`"sprk.CreatePrivilege.$entity.DisplayRule`"><EntityPrivilegeRule EntityName=`"$entity`" PrivilegeDepth=`"Basic`" PrivilegeType=`"Create`"></EntityPrivilegeRule></DisplayRule>"
         }
-        # every command any add row of the real standard deploys calls one of the four wizard functions, from the extension-less library
+        # every command any wizard add row of the real standard deploys calls one of the four wizard functions, from the extension-less library;
+        # decision 14's Event status row (Complete, Reschedule, Reassign) loads the two BFF helper libraries, then its Spaarke.Event handler
         $allowed = 'Spaarke.Commands.Wizards.openCreateTodoWizard', 'Spaarke.Commands.Wizards.openDocumentUploadWizard', 'Spaarke.Commands.Wizards.openSummarizeFilesWizard', 'Spaarke.Commands.Wizards.openFindSimilarDialog'
+        $statusHandlers = 'Spaarke.Event.CompleteEvent', 'Spaarke.Event.RescheduleEvent', 'Spaarke.Event.ReassignEvent'
         foreach ($p in $standard.tables.PSObject.Properties) {
             foreach ($add in @($p.Value | Where-Object kind -eq 'add')) {
                 $fragment = Get-AddFragmentRibbon $add $p.Name
+                if ($add.row -like 'd14:*') {
+                    $p.Name | Should -Be 'sprk_event'
+                    $handlers = foreach ($ca in $add.customActions) {
+                        foreach ($commandId in @($fragment.SelectNodes("*[local-name()='CustomActions']/*[@Id='$ca']//*[@Command]") | ForEach-Object { $_.GetAttribute('Command') })) {
+                            $fs = @($fragment.SelectNodes("*[local-name()='CommandDefinitions']/*[@Id='$commandId']//*[local-name()='JavaScriptFunction']"))
+                            @($fs | ForEach-Object { $_.GetAttribute('Library') }) | Should -Be @('$webresource:sprk_/scripts/bff_auth.js', '$webresource:sprk_/scripts/assignedaccess_postsave.js', '$webresource:sprk_event_ribbon_commands.js') -Because $commandId
+                            $fs[2].GetAttribute('FunctionName')
+                        }
+                    }
+                    @($handlers | Sort-Object) | Should -Be @($statusHandlers | Sort-Object)
+                    continue
+                }
                 foreach ($ca in $add.customActions) {
                     foreach ($commandId in @($fragment.SelectNodes("*[local-name()='CustomActions']/*[@Id='$ca']//*[@Command]") | ForEach-Object { $_.GetAttribute('Command') })) {
                         $f = $fragment.SelectSingleNode("*[local-name()='CommandDefinitions']/*[@Id='$commandId']//*[local-name()='JavaScriptFunction']")
@@ -1235,7 +1249,7 @@ Describe 'the checked-in command-bar standard (task 044: the owner-approved revi
 
     It 'covers the 32 customized tables, and its entries are hide plus add, set, move, group and remove (each agreed by its owner)' {
         @($script:RealStandard.tables.PSObject.Properties).Count | Should -Be 32
-        ($script:Entries | Group-Object { $_.Entry.kind } | Sort-Object Name | ForEach-Object { "$($_.Name)=$($_.Count)" }) -join ',' | Should -Be 'add=16,group=3,hide=342,move=6,remove=7,set=29'
+        ($script:Entries | Group-Object { $_.Entry.kind } | Sort-Object Name | ForEach-Object { "$($_.Name)=$($_.Count)" }) -join ',' | Should -Be 'add=17,group=3,hide=344,move=6,remove=7,set=41'
         foreach ($e in $script:Entries) { $e.Entry.kind -in 'add', 'hide', 'set', 'move', 'group', 'remove' | Should -BeTrue -Because "task 044 writes no unhide: $($e.Entry.row)" }
     }
 
@@ -1274,6 +1288,10 @@ Describe 'the checked-in command-bar standard (task 044: the owner-approved revi
         @($decision | Where-Object { $_ -like 'd8:*' } | ForEach-Object { ($_ -split '/')[0].Substring(3) } | Sort-Object -Unique) | Should -Be @('contact', 'sprk_analysis', 'sprk_budget', 'sprk_communication', 'sprk_document', 'sprk_event', 'sprk_invoice', 'sprk_organization', 'sprk_project', 'sprk_workassignment')
         @($decision | Where-Object { $_ -like 'd9:*' }) | Should -Be @('d9:sprk_event/Form/Spaarke.Event.AddMemo.Button')
         @($decision | Where-Object { $_ -like 'd10:*' }) | Should -Be @('d10:sprk_document/SubGrid/Spaarke.Document.AddMultiple.Button')
+        # decision 14 (owner, 2026-12-11; decisions.md#command-bar-d14): the Document form's platform Delete and Refresh hidden, modern icons on
+        # 12 Document buttons, and the Event status commands (one add row)
+        @($decision | Where-Object { $_ -like 'd14:*' }) | Should -HaveCount 15
+        @($decision | Where-Object { $_ -like 'd14:*' } | ForEach-Object { ($_ -split '/')[0].Substring(4) } | Sort-Object -Unique) | Should -Be @('sprk_document', 'sprk_event')
         # decision 10 (#3644, 2026-12-06): the dev button's icon paths lacked the $webresource: prefix, so the modern bar drew a placeholder
         $d10 = @($script:Entries | Where-Object { $_.Entry.row -like 'd10:*' })[0].Entry
         $d10.kind | Should -Be 'set'
@@ -1281,7 +1299,7 @@ Describe 'the checked-in command-bar standard (task 044: the owner-approved revi
         $d10.attributes.ModernImage | Should -BeExactly 'Add'
         @($d10.attributes.PSObject.Properties.Name) | Should -HaveCount 3 -Because 'icons only: label, command and placement stay'
         @($decision | Where-Object { $_ -like 'd11:*' }) | Should -HaveCount 10
-        $decision.Count | Should -Be 85
+        $decision.Count | Should -Be 100
         # each entry is tied to its review row's target and approved change, not only to its code string
         $byCode = @{}
         foreach ($t in $tables) { foreach ($bar in 'HomepageGrid', 'Form', 'SubGrid') { foreach ($row in @($t.bars.$bar.proposed | Where-Object { $_ })) { $byCode["$($t.table)/$bar/$($row.id)"] = $row } } }
@@ -1345,13 +1363,13 @@ Describe 'the checked-in command-bar standard (task 044: the owner-approved revi
         @($apply | Where-Object { $_.kind -eq 'hide' -and $_.ownedBy }) | Should -HaveCount 0 -Because 'a platform hide has no other owner'
         @($waiting | Where-Object { $_.kind -eq 'hide' }) | Should -HaveCount 0
         $owned = @($script:Entries | Where-Object { $_.Entry.kind -ne 'hide' } | ForEach-Object { $_.Entry })
-        $owned | Should -HaveCount 61
+        $owned | Should -HaveCount 74
         @($owned | Where-Object { -not $_.ownedBy }) | Should -HaveCount 0
         # #3643 (native-create New label, icon and placement) left the standard 2026-12-04: field-mapping-server-write-path-r1's generator emits it
-        $owners = $owned | Group-Object { if ($_.row -like 'd10:*') { '#3644 d10' } elseif ($_.row -like 'd11:*') { '#3642 d11' } elseif ($_.ownedBy -like '*#3642*' -and $_.ownedBy -like '*#3641*') { '#3642+#3641' } elseif ($_.ownedBy -like '*#3642*') { '#3642' } elseif ($_.ownedBy -like '*#3641*') { '#3641' } elseif ($_.ownedBy -like '*#3644*') { '#3644' } elseif ($_.ownedBy -like '*#3375*') { '#3375' } else { 'unknown' } }
-        ($owners | Sort-Object Name | ForEach-Object { "$($_.Name)=$($_.Count)" }) -join ',' | Should -Be '#3375=1,#3641=21,#3642=27,#3642 d11=6,#3642+#3641=3,#3644=2,#3644 d10=1'
+        $owners = $owned | Group-Object { if ($_.row -like 'd10:*') { '#3644 d10' } elseif ($_.row -like 'd14:*' -and $_.ownedBy -like '*#3642*') { '#3642 d14' } elseif ($_.row -like 'd14:*') { '#3644 d14' } elseif ($_.row -like 'd11:*') { '#3642 d11' } elseif ($_.ownedBy -like '*#3642*' -and $_.ownedBy -like '*#3641*') { '#3642+#3641' } elseif ($_.ownedBy -like '*#3642*') { '#3642' } elseif ($_.ownedBy -like '*#3641*') { '#3641' } elseif ($_.ownedBy -like '*#3644*') { '#3644' } elseif ($_.ownedBy -like '*#3375*') { '#3375' } else { 'unknown' } }
+        ($owners | Sort-Object Name | ForEach-Object { "$($_.Name)=$($_.Count)" }) -join ',' | Should -Be '#3375=1,#3641=21,#3642=27,#3642 d11=6,#3642 d14=1,#3642+#3641=3,#3644=2,#3644 d10=1,#3644 d14=12'
         # 2026-12-05: every owner agreed in an issue comment; a row naming both #3642 and #3641 uses the #3642 comment
-        $urls = @{ '#3641' = 'https://github.com/spaarke-dev/spaarke/issues/3641#issuecomment-7440514847'; '#3642' = 'https://github.com/spaarke-dev/spaarke/issues/3642#issuecomment-7440515121'; '#3642+#3641' = 'https://github.com/spaarke-dev/spaarke/issues/3642#issuecomment-7440515121'; '#3644' = 'https://github.com/spaarke-dev/spaarke/issues/3644#issuecomment-7440515401'; '#3644 d10' = 'https://github.com/spaarke-dev/spaarke/issues/3644#issuecomment-7451379884'; '#3642 d11' = 'https://github.com/spaarke-dev/spaarke/issues/3642#issuecomment-7460395630'; '#3375' = 'https://github.com/spaarke-dev/spaarke/issues/3375#issuecomment-7445897628' }
+        $urls = @{ '#3641' = 'https://github.com/spaarke-dev/spaarke/issues/3641#issuecomment-7440514847'; '#3642' = 'https://github.com/spaarke-dev/spaarke/issues/3642#issuecomment-7440515121'; '#3642+#3641' = 'https://github.com/spaarke-dev/spaarke/issues/3642#issuecomment-7440515121'; '#3644' = 'https://github.com/spaarke-dev/spaarke/issues/3644#issuecomment-7440515401'; '#3644 d10' = 'https://github.com/spaarke-dev/spaarke/issues/3644#issuecomment-7451379884'; '#3642 d11' = 'https://github.com/spaarke-dev/spaarke/issues/3642#issuecomment-7460395630'; '#3375' = 'https://github.com/spaarke-dev/spaarke/issues/3375#issuecomment-7445897628'; '#3644 d14' = 'https://github.com/spaarke-dev/spaarke/issues/3644#issuecomment-7612010183'; '#3642 d14' = 'https://github.com/spaarke-dev/spaarke/issues/3642#issuecomment-7612010500' }
         foreach ($g in $owners) { foreach ($row in $g.Group) { $row.agreement | Should -Be $urls[$g.Name] -Because $row.row } }
         $waiting | Should -HaveCount 0
         # the Create menu names two owners and the schema holds one agreement URL: the row is applied by one comment, so both owners must have agreed in it
