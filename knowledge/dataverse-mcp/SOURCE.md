@@ -23,10 +23,10 @@ Per the curation directive: *"Dataverse MCP / Business Skills / App MCP are rece
 
 | Repo | Commit SHA (2026-05-14) | Default branch | What we kept |
 |---|---|---|---|
-| [`microsoft/PowerApps-Samples`](https://github.com/microsoft/PowerApps-Samples) | `a6d30c10d17938fbeb85245e57a4a2cb435c71c8` | `master` | **Nothing copied** — no MCP / business-skill / app-mcp subdirs found. Listed only for provenance: we verified absence. |
+| [`microsoft/PowerApps-Samples`](https://github.com/microsoft/PowerApps-Samples) | `81d1364ff6ac4d4f94ba2719d308efc31995059e` | `master` | **Nothing copied** — no MCP / business-skill / app-mcp subdirs found. Listed only for provenance: we verified absence. |
 | [`microsoft/Dataverse-MCP`](https://github.com/microsoft/Dataverse-MCP) | `2bc5d0098b8ff49a7228aaf2a08df426a060ef6c` | `main` | The verbatim Claude-desktop transcripts from `lab02/README.md` were quoted into `samples/mcp-invocations/standard-tool-invocations.md`, and the legacy .NET-tool config from the same lab was preserved as `samples/mcp-client-config/local-proxy-dotnet-tool-claude-config.json`. |
 | [`microsoft/dataverse-business-skills`](https://github.com/microsoft/dataverse-business-skills) | `10016dd09acfa5f4dfce84de4e34ef294961faaf` | `main` | Two SKILL.md files + one test-scenarios file (see Curated files below). |
-| [`microsoft/Dataverse-skills`](https://github.com/microsoft/Dataverse-skills) | `b2f21c1eec233d1b20e89618c3ffcb25cfdd55e4` | `main` | **Nothing copied** — referenced for routing context in NOTES.md but the plugin source itself is out-of-scope for this topic (it's a Claude Code plugin, not a Dataverse MCP authoring sample). |
+| [`microsoft/Dataverse-skills`](https://github.com/microsoft/Dataverse-skills) | `d4c596ab8607fe4d2093365ff5e260562fa70a62` | `main` | **Nothing copied** — referenced for routing context in NOTES.md but the plugin source itself is out-of-scope for this topic (it's a Claude Code plugin, not a Dataverse MCP authoring sample). |
 
 > **Note on directive vs. reality**: The original directive listed `microsoft/Dataverse-Web-API-Samples`. That repository **does not exist** under that name on 2026-05-14 — `gh repo view` returns "Could not resolve to a Repository." A search for "Dataverse" under the `microsoft` org surfaced the three additional repos above. We treated these as the canonical replacements and clearly attribute everything pulled from them.
 
@@ -102,3 +102,13 @@ Logged here for the next refresh; if Microsoft publishes these later, they shoul
 - [ ] Re-check the four 404'd directive URLs — any of them may have shipped.
 - [ ] Look for **App MCP** GA / docs and a **widget-attached custom tool** sample. Both are the highest-value gaps.
 - [ ] Verify the npm package `@microsoft/dataverse` still exists at its current major version; if it ships breaking changes, update `samples/mcp-client-config/`.
+
+---
+
+## Refresh 2026-12-11
+
+Re-checked 2026-12-11. `microsoft/Dataverse-MCP` (`2bc5d009`) and `microsoft/dataverse-business-skills` (`10016dd0`) HEAD unchanged (verified with `git ls-remote`; curated samples unchanged). Outcome: **docs substantive**.
+
+- `microsoft/PowerApps-Samples` -> `81d1364ff6ac4d4f94ba2719d308efc31995059e`: still no MCP / business-skill directories (absence re-verified).
+- `microsoft/Dataverse-skills` -> `d4c596ab8607fe4d2093365ff5e260562fa70a62`: the plugin is now laid out under `.github/plugins/dataverse/` with `dv-admin`, `dv-connect`, `dv-data` ... skills and multi-agent marketplace manifests. Nothing copied (unchanged policy).
+- Docs re-fetched (6); `data-platform-mcp.md` and `data-platform-intelligence.md` changed most (updated 2026-11-13 / 2026-12-07). Stale `gitcommit` frontmatter fields were dropped (the MicrosoftDocs commit is not known for the new fetch); `ms_date_on_page` updated.

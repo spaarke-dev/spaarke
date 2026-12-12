@@ -16,7 +16,7 @@ There is **no first-party Dataverse → Azure AI Search indexer**. AI Search has
 
 - [Use Webhooks to Create External Handlers for Server Events](https://learn.microsoft.com/en-us/power-apps/developer/data-platform/use-webhooks) — last updated 2026-04-01
 - [Azure Service Bus Integration for Dataverse](https://learn.microsoft.com/en-us/power-apps/developer/data-platform/azure-integration) — last updated 2026-04-01
-- [Microsoft 365 Copilot connectors overview](https://learn.microsoft.com/en-us/microsoftsearch/connectors-overview)
+- [Microsoft 365 Copilot connectors overview](https://learn.microsoft.com/en-us/microsoft-365/copilot/connectors/overview)
 - [Microsoft Search API in Microsoft Graph overview](https://learn.microsoft.com/en-us/graph/search-concept-overview)
 - [Azure AI Search Data Sources Gallery](https://learn.microsoft.com/en-us/azure/search/search-data-sources-gallery)
 - [Microsoft Graph search connector sample](https://github.com/microsoftgraph/msgraph-search-connector-sample)
@@ -43,6 +43,8 @@ The combination Spaarke wants is **Service Bus topic (real-time) + scheduled cha
 - Microsoft Search (the m365.cloud.microsoft search surface).
 - Microsoft 365 Copilot's grounding (without you having to build retrieval).
 - BizChat answers.
+
+> **Refresh note 2026-12-11:** the Learn page moved from `microsoftsearch/connectors-overview` to `microsoft-365/copilot/connectors/overview`. It now distinguishes **synced connectors** (index into Microsoft Graph; tenant or self-serve configuration; custom connectors supported only for tenant configuration) from **federated connectors** (an MCP model that fetches data live without indexing into Microsoft 365). Neither writes to an application's Azure AI Search index, so the conclusion below is unchanged; a federated connector is a possible future route for surfacing live Dataverse data in Copilot, not a replacement for the AI Search sync.
 
 Connectors do *not* write to your application's Azure AI Search index. There's no "send these indexed items to my AI Search service" pipeline.
 
