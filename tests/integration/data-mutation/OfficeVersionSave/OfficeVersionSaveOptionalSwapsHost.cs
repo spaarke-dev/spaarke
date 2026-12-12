@@ -30,7 +30,7 @@ namespace Sprk.Bff.Api.Tests.Integration.DataMutation.OfficeVersionSave;
 /// test's double. Every member here is an <b>override (unset = the host's default registration)</b>: while it is unset the host
 /// registers exactly what the old per-test host registered when the test did not swap the seam (the base factory's probe, the
 /// production authorization service, enricher, capture, filing, and the host's own <see cref="IDataverseService"/> double as the
-/// communication store). The default is read from the registration in place (<see cref="Registered{T}"/>), never hard-coded.</para>
+/// communication store). The default is read from the registration in place (<see cref="RegisteredDefault.Of{T}"/>), never hard-coded.</para>
 /// <para><b>Rule.</b> Optional slots are only for seams the old per-test host left at their default, and every test that sets
 /// one asserts that the swap took effect (a read count, a captured write, a refusal). A seam the old host always replaced belongs
 /// on a strict <see cref="Slot{T}"/> host instead. A test sets a slot after the saves that must run on the unswapped host, which
@@ -79,12 +79,12 @@ public sealed class OfficeVersionSaveOptionalSwapsHost : OfficeVersionSaveTestWe
         builder.ConfigureTestServices(services =>
         {
             // What each seam resolved to without a swap, read from the registrations in place when this runs.
-            var defaultProbe = Registered<CallerRecordAccessProbe>(services);
-            var defaultAuthorization = Registered<Spaarke.Core.Auth.IAuthorizationService>(services);
-            var defaultEnricher = Registered<OfficeEmailEnricher>(services);
-            var defaultCapture = Registered<EmailUploadCaptureService>(services);
-            var defaultFiling = Registered<ReconciledEmailFiling>(services);
-            var defaultCommunications = Registered<ICommunicationDataverseService>(services);
+            var defaultProbe = RegisteredDefault.Of<CallerRecordAccessProbe>(services);
+            var defaultAuthorization = RegisteredDefault.Of<Spaarke.Core.Auth.IAuthorizationService>(services);
+            var defaultEnricher = RegisteredDefault.Of<OfficeEmailEnricher>(services);
+            var defaultCapture = RegisteredDefault.Of<EmailUploadCaptureService>(services);
+            var defaultFiling = RegisteredDefault.Of<ReconciledEmailFiling>(services);
+            var defaultCommunications = RegisteredDefault.Of<ICommunicationDataverseService>(services);
 
             services.RemoveAll<CallerRecordAccessProbe>();
             services.AddScoped(sp => Probe.IsSet ? Probe.Current : defaultProbe(sp));
@@ -137,25 +137,6 @@ public sealed class OfficeVersionSaveOptionalSwapsHost : OfficeVersionSaveTestWe
                     "An EmailCaptureArrangement swaps the filing only with Resolver, Communications and Probe all given."),
             };
         }
-    }
-
-    /// <summary>Builds <typeparamref name="T"/> as the last registration of it in <paramref name="services"/> would.</summary>
-    private static Func<IServiceProvider, T> Registered<T>(IServiceCollection services)
-        where T : class
-    {
-        var descriptor = services.Last(d => d.ServiceType == typeof(T));
-        if (descriptor.ImplementationFactory is { } factory)
-        {
-            return sp => (T)factory(sp);
-        }
-
-        if (descriptor.ImplementationInstance is { } instance)
-        {
-            return _ => (T)instance;
-        }
-
-        var implementation = descriptor.ImplementationType ?? typeof(T);
-        return sp => (T)ActivatorUtilities.CreateInstance(sp, implementation);
     }
 
     /// <summary>

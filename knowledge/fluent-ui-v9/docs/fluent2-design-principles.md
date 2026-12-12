@@ -1,6 +1,6 @@
 ---
 source: https://fluent2.microsoft.design/design-principles
-fetched: 2026-05-26
+fetched: 2026-12-11
 summary: Four Fluent 2 principles — Natural on every platform / Built for focus / One for all, all for one / Unmistakably Microsoft.
 loadWhen: design-review discussions OR justifying a UX choice. Not needed for routine implementation.
 ---

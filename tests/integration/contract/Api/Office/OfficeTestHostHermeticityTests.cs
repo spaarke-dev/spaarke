@@ -42,6 +42,8 @@ public class OfficeTestHostHermeticityTests : IClassFixture<OfficeTestWebAppFact
     [Fact]
     public void OfficeVersionSaveTestWebAppFactory_InheritsTheFakeGraphClientFactory()
     {
+        // Keeps its own host: the assertion is about what the host of OfficeVersionSaveTestWebAppFactory itself binds (a different
+        // factory from the class fixture's), so that host is the subject of the test, not a means to it.
         // The factory every email-save suite builds its host on (OfficeVersionSaveWorld + WithWebHostBuilder).
         using var factory = new OfficeVersionSaveTestWebAppFactory(new OfficeVersionSaveWorld());
         using var scope = factory.Services.CreateScope();

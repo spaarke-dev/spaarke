@@ -38,7 +38,7 @@ No declarative agent manifest example wires Work IQ MCP in — none exists in th
 
 ### 3. Microsoft Learn — Work IQ CLI (preview)
 
-- **URL**: https://learn.microsoft.com/en-us/microsoft-365/copilot/extensibility/work-iq-cli (canonical; entered via `workiq-overview` redirect)
+- **URL**: https://learn.microsoft.com/en-us/microsoft-365/copilot/extensibility/work-iq/cli (canonical; entered via `workiq-overview` redirect)
 - **Fetched**: 2026-05-14
 - **Page `ms.date`**: 2026-05-12 · **`updated_at`**: 2026-05-12 (newest doc — published ~2 days before curation)
 - **Curated to**: `docs/work-iq-cli.md`
@@ -62,7 +62,7 @@ No declarative agent manifest example wires Work IQ MCP in — none exists in th
 
 ### 6. Microsoft Learn — Work IQ Copilot MCP server reference (the `copilot_chat` tool)
 
-- **URL**: https://learn.microsoft.com/en-us/microsoft-agent-365/mcp-server-reference/searchtools
+- **URL**: https://learn.microsoft.com/en-us/microsoft-copilot-studio/mcp-copilot-tools
 - **Fetched**: 2026-05-14
 - **Page `ms.date`**: 2026-04-28 · **`updated_at`**: 2026-05-01
 - **Curated to**: `docs/workiq-mcp-server-reference-copilot.md`
@@ -113,7 +113,7 @@ No declarative agent manifest example wires Work IQ MCP in — none exists in th
 | `https://learn.microsoft.com/en-us/microsoft-365/copilot/extensibility/work-iq-mcp` | **404** | Page does not exist (was the directive's first guess). Replaced by the actual canonical page: `https://learn.microsoft.com/en-us/microsoft-agent-365/tooling-servers-overview` |
 | `https://learn.microsoft.com/en-us/microsoft-365/copilot/extensibility/work-iq` | 200 | Curated to `docs/work-iq-overview.md`. This was the breadcrumb that pointed at `tooling-servers-overview`. |
 | `https://learn.microsoft.com/en-us/microsoft-agent-365/tooling-servers-overview` | 200 | Curated to `docs/work-iq-mcp-overview.md` |
-| `https://learn.microsoft.com/en-us/microsoft-agent-365/mcp-server-reference/searchtools` | 200 | Curated to `docs/workiq-mcp-server-reference-copilot.md` |
+| `https://learn.microsoft.com/en-us/microsoft-copilot-studio/mcp-copilot-tools` | 200 | Curated to `docs/workiq-mcp-server-reference-copilot.md` |
 | `https://learn.microsoft.com/en-us/microsoft-agent-365/mcp-server-reference/mail` | 200 | Used in `tool-catalog.md` |
 | `https://learn.microsoft.com/en-us/microsoft-agent-365/mcp-server-reference/calendar` | 200 | Used in `tool-catalog.md` |
 | `https://learn.microsoft.com/en-us/microsoft-agent-365/mcp-server-reference/teams` | 200 | Used in `tool-catalog.md` |
@@ -223,3 +223,13 @@ work-iq/
 └── copilot-camp-baf6/
     └── README.md                          (lab fragment + REST-vs-MCP comparison)
 ```
+
+---
+
+## Refresh 2026-12-11
+
+Re-cloned `microsoft/copilot-camp` (`937fd5b6af4c705597381dd24d5e8aa7693521ad`) and `microsoft/work-iq-mcp` (`206072a88695f14000fc72cddcd5f2f40871ba01`; CLI/plugin marketplace repo, nothing curated). Outcome: **substantive**.
+
+- **New:** copilot-camp now has a dedicated Work IQ lab series (`docs/pages/work-iq/`: WIQ01 setup + CLI, WIQ02 A2A, WIQ03 MCP via MCP Inspector, WIQ04 REST). Curated to `copilot-camp-work-iq/` (5 files). This closes the 2026-05 gap "no Work IQ MCP sample found". Images dropped; relative links made absolute.
+- The BAF6 lab (`custom-engine/agent-framework/06-add-copilot-api.md`) moved to `archive/` upstream; the curated `copilot-camp-baf6/README.md` excerpt is kept as is.
+- Docs re-fetched (6). URL changes: `work-iq-cli` -> `work-iq/cli`; `workiq-mcp-server-reference-copilot` now resolves to `microsoft-copilot-studio/mcp-copilot-tools`; `work-iq` overview is now `work-iq/`. `tool-catalog.md` was not regenerated this month (synthesized from the Agent 365 reference pages - see that file's provenance note).

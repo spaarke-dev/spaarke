@@ -757,11 +757,11 @@ public class TodoRegardingTestWebAppFactory : OfficeTestWebAppFactory, ISharedHo
             {
                 // Shared-host mode: the two optional overrides. Each falls back to what the host registered before this point,
                 // read from the registration in place (never a hard-coded double), for a test that sets neither.
-                var defaultProbe = Registered<CallerRecordAccessProbe>(services);
+                var defaultProbe = RegisteredDefault.Of<CallerRecordAccessProbe>(services);
                 services.RemoveAll<CallerRecordAccessProbe>();
                 services.AddScoped(sp => Probe.IsSet ? Probe.Current : defaultProbe(sp));
 
-                var defaultSearch = Registered<OfficeSearchService>(services);
+                var defaultSearch = RegisteredDefault.Of<OfficeSearchService>(services);
                 services.RemoveAll<OfficeSearchService>();
                 services.AddScoped(sp => RecordTypeSearchClient.IsSet
                     ? ActivatorUtilities.CreateInstance<OfficeSearchService>(sp, RecordTypeSearchClient.Current)
@@ -818,26 +818,6 @@ public class TodoRegardingTestWebAppFactory : OfficeTestWebAppFactory, ISharedHo
                     $"{{ \"sprk_recordtype_refid\": \"{recordTypeId:D}\" }}")!,
             ]);
         return searchClient.Object;
-    }
-
-    /// <summary>Builds <typeparamref name="T"/> as the last registration of it in <paramref name="services"/> would.</summary>
-    /// <remarks>Same mechanism as <c>OfficeVersionSaveOptionalSwapsHost.Registered</c> (private there, in a file this task does not own).</remarks>
-    private static Func<IServiceProvider, T> Registered<T>(IServiceCollection services)
-        where T : class
-    {
-        var descriptor = services.Last(d => d.ServiceType == typeof(T));
-        if (descriptor.ImplementationFactory is { } factory)
-        {
-            return sp => (T)factory(sp);
-        }
-
-        if (descriptor.ImplementationInstance is { } instance)
-        {
-            return _ => (T)instance;
-        }
-
-        var implementation = descriptor.ImplementationType ?? typeof(T);
-        return sp => (T)ActivatorUtilities.CreateInstance(sp, implementation);
     }
 
     /// <summary>
