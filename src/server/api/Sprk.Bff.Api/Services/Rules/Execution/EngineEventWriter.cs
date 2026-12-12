@@ -127,7 +127,7 @@ internal sealed record EngineEventUpdate(Guid EventId, EngineEventStamp Stamp)
     public DateOnly? RaisedOver { get; init; }
 
     /// <summary>
-    /// Task 413a-3 (uac-r2 pass 1 F1-1): the row must still be open work (<see cref="EngineEventWriter.IsOpenWork"/>, the rule recalculation's
+    /// Task 413a-3 (uac-r2 pass 1 F1-1): the row must still be open work (<see cref="EngineTaskRow.IsOpenWork"/>, the rule recalculation's
     /// compute moves by) in the row this write reads, the same read the conditional update is bound to. A row that is not (completed, closed,
     /// cancelled, Pending, or its status not read) is refused <see cref="EngineEventWriter.NotOpenWorkCode"/>: nothing is written.
     /// </summary>
@@ -265,7 +265,7 @@ internal sealed class EngineEventWriter
 
     /// <summary>
     /// uac-r2 K3 ruling (413a-3): with <see cref="EngineEventUpdate.ExpectedMatch"/>, the row is not a plan's Task of that Action
-    /// (<see cref="IsCreateTaskRowOf"/>) created by this application (<see cref="IsAppCreated"/>). Refused, nothing written.
+    /// (<see cref="EngineTaskRow.IsCreateTaskRowOf"/>) created by this application (<see cref="EngineTaskRow.IsAppCreated"/>). Refused, nothing written.
     /// </summary>
     internal const string NotEngineTaskCode = "engine_write.not_engine_task";
 
@@ -527,81 +527,10 @@ internal sealed class EngineEventWriter
         return columns;
     }
 
-    /// <summary>
-    /// A Task that is open work and not awaiting a person's confirmation: the only kind recalculation moves (task 413a-3, compute's movable
-    /// check, and apply's and rollback's <see cref="EngineEventUpdate.RequireOpenWork"/>: one rule). Open work is
-    /// <see cref="EventStatusCode.IsOpenWork"/> (THE definition: Draft, Open, On Hold, Reassigned) with statecode Active; Completed and Closed
-    /// are Active but finished. A status that was not read is not open work (fail closed).
-    /// </summary>
-    internal static bool IsOpenWork(Entity row)
-    {
-        ArgumentNullException.ThrowIfNull(row);
-        return row.GetAttributeValue<OptionSetValue>(EventStateColumns.StateCode)?.Value == EventStatusCode.StateActive
-               && row.GetAttributeValue<OptionSetValue>(EventStateColumns.StatusCode) is { } status && EventStatusCode.IsOpenWork(status.Value)
-               && row.GetAttributeValue<OptionSetValue>(EngineEventColumns.ConfirmationState)?.Value != (int)EngineConfirmationState.Pending;
-    }
-
-    /// <summary>
-    /// uac-r2 K3 ruling (413a-3): whether <paramref name="row"/> was created by this application (<paramref name="app"/>, its own systemuser) and
-    /// not on anyone's behalf, the creator half of <c>RunRecorder.IntegrityOf</c>. <c>createdby</c> cannot be patched, while the engine stamp
-    /// columns are writer-only on BFF paths only, so a stamped row a person created is not an engine row. Fail closed.
-    /// </summary>
-    internal static bool IsAppCreated(Entity row, Guid app)
-    {
-        ArgumentNullException.ThrowIfNull(row);
-        return app != Guid.Empty
-               && row.GetAttributeValue<EntityReference>(Evaluation.RunRecorder.CreatedByColumn)?.Id == app
-               && row.GetAttributeValue<EntityReference>(Evaluation.RunRecorder.CreatedOnBehalfByColumn) is null;
-    }
-
-    /// <summary>
-    /// A row recalculation may treat as a plan's Task of <paramref name="actionId"/> (task 413a-3; uac-r2 K3 ruling): an engine Task with a member
-    /// key whose <c>sprk_intentkey</c> (the alternate key set at create) is the CreateTask intent id the engine derives for this Action, its rule
-    /// key and member key, for some rule version from 1 up to its stamped one (the key is the creating version's and never rewritten; rule
-    /// versions only grow; capped at <see cref="MaxRuleVersion"/>). A Task re-pointed at the Action through <c>sprk_sourceaction</c> keeps the
-    /// key of the Action that created it, so it is not one. Compute's selection and apply's and rollback's re-read both ask this.
-    /// </summary>
-    internal static bool IsCreateTaskRowOf(Entity row, Guid actionId)
-    {
-        ArgumentNullException.ThrowIfNull(row);
-        if (!EngineEventColumns.IsEngineStamped(row)
-            || row.GetAttributeValue<string>(EngineEventColumns.MemberKey) is not { Length: > 0 } member || string.IsNullOrWhiteSpace(member)
-            || !int.TryParse(row.GetAttributeValue<string>(EngineEventColumns.RuleVersion), System.Globalization.NumberStyles.None,
-                System.Globalization.CultureInfo.InvariantCulture, out var version)
-            || version < 1 || version > MaxRuleVersion
-            || row.GetAttributeValue<string>(EngineEventColumns.IntentKey) is not { } intentKey)
-        {
-            return false;
-        }
-
-        try
-        {
-            var action = actionId.ToString("D");
-            var ruleKey = row.GetAttributeValue<string>(EngineEventColumns.RuleKey);
-            for (var v = version; v >= 1; v--)
-            {
-                if (string.Equals(intentKey,
-                        Spaarke.Rules.Plans.IntentId.Compute(action, ruleKey, v, Spaarke.Rules.Plans.IntentKind.CreateTask, member), StringComparison.Ordinal))
-                {
-                    return true;
-                }
-            }
-
-            return false;
-        }
-        catch (ArgumentException)
-        {
-            return false;
-        }
-    }
-
-    /// <summary>The highest stamped rule version <see cref="IsCreateTaskRowOf"/> walks back from (a bound on the per-row hashing, never reached by real content).</summary>
-    internal const int MaxRuleVersion = 1000;
-
     /// <summary>The refusal code when the row no longer meets what the caller decided on (task 413a-3 F1-1..F1-3), or <see langword="null"/>.</summary>
     private static string? RefusalOfCallerExpectations(EngineRunRoute route, EngineEventUpdate update, Entity row, Guid app)
     {
-        if (update.RequireOpenWork && !IsOpenWork(row))
+        if (update.RequireOpenWork && !EngineTaskRow.IsOpenWork(row))
             return NotOpenWorkCode;
 
         if (update.ExpectedMatch is { } match
@@ -612,7 +541,7 @@ internal sealed class EngineEventWriter
         }
 
         // uac-r2 K3 ruling: the row must still be a plan's Task of that Action (its intent key) that this application created.
-        if (update.ExpectedMatch is { } selected && (!IsCreateTaskRowOf(row, selected.SourceActionId) || !IsAppCreated(row, app)))
+        if (update.ExpectedMatch is { } selected && (!EngineTaskRow.IsCreateTaskRowOf(row, selected.SourceActionId) || !EngineTaskRow.IsAppCreated(row, app)))
             return NotEngineTaskCode;
 
         if (update.ExpectedRunId is { } expectedRun)

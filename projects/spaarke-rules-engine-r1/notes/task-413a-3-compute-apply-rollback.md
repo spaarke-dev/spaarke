@@ -263,3 +263,118 @@ There is still no DI, endpoint or package change; `ClaimOnlyRow` is a static hel
   | ArchTests (full) | 3418/3418 passed |
   | Format (every `.cs` changed since 11bd07a094, `--verify-no-changes`) | clean |
 - **For uac-r2.** The movable check is narrower: compute now reads `statuscode` app-only. A non-movable Task gets a claim row only; nothing on the Task itself is written.
+
+## 12. uac-r2 pass 1 fix (on 75dfab647c; binding: `notes/task-413-design-escalation.md`, "uac-r2 pass 1 on 413a-3")
+
+Step 0 merged `work/spaarke-rules-engine-r1` (408b's event lock, the review notes) cleanly: no overlap with the writer or the event writers.
+
+### What changed
+
+| Finding | Before | After | Where |
+|---|---|---|---|
+| **F1-1** | Apply and rollback wrote a Task compute had seen as open, whatever its state at write time. | `EngineEventUpdate.RequireOpenWork` (always set by recalculation's `WriteAsync`). The writer reads statecode, statuscode and `sprk_confirmationstate` in its row-versioned read and refuses a Task that is not open work: `engine_write.not_open_work`, nothing written. One rule, `EngineTaskRow.IsOpenWork` (moved from the writer, see below); compute's `IsMovable` now calls it. | `EngineEventWriter.cs` `RequireOpenWork` :134, `RefusalOfCallerExpectations` :538 (called :350), read columns in `ReadAsync`; `RecalculationService.cs` `IsMovable` :551 |
+| **F1-2 secure** | A Task that became secure or Restricted after compute was written (no hold, so no K3 check ran). | Before a Task's first write in apply and in rollback, `HeldSecureNowAsync` asks `UpdateFieldHandler.HeldSecureAsync` (the K3 check, reused). A reason marks every item of the Task `HeldSecureWaiting` (`rules.field.held_secure_waiting`); nothing is written, no held change is raised, and apply writes no claim for it (as compute treats a secure Task). Nothing about the Task is logged. | `RecalculationService.cs` `HeldSecureNowAsync` :287, apply :252; `RollbackService.cs` :60 |
+| **F1-2 key** | A Task whose `sprk_sourceaction` or `sprk_memberkey` changed after compute was still written. | `EngineEventUpdate.ExpectedMatch` (the item's source Action and member key). The writer checks it in the same row-versioned read the conditional update is bound to: `engine_write.match_key_changed`, nothing written. | `EngineEventWriter.cs` `ExpectedMatch` :141; `RecalculationService.WriteAsync` |
+| **F1-3** | Rollback restamped a row a later run had taken, and a set that was never applied rewrote the evaluation's stamp. | `EngineEventUpdate.ExpectedRunId`; rollback passes `changeSet.RunId`. The writer accepts `sprk_runid` equal to it or to the route's own run id (a repeat, or the next column of the same row in the same rollback); anything else, or none, is refused. Rollback reports `rules.recalc.rollback_superseded`. | `EngineEventWriter.cs` `ExpectedRunId` :148; `RollbackService.cs` :79; `RecalculationCodes.RollbackSuperseded` `RecalculationService.cs:29` |
+| **F1-4** | Rollback leaves apply's held changes open. | **Not built: cannot be fixed as stated.** There is no held-change decline or cancel path in this branch: `HeldFieldChange` only raises, `AcceptHeldChangeService` only accepts, and `UndoService` says the cancel write waits on Q-404-2. The close writer (409a D1, `EngineRunKind.Closure` and an SDK form of `EventStateColumns.AddStatus`) is in the 409a worktree, not merged. Hand-writing the status is forbidden. Reported to the main session. | none |
+| **F4-1** | An error about a secure Task (two Tasks under one key, stamps that cannot be carried, a claim that is not valid) was added to `ErrorCount`, which is stored. | `ActionDiff.ErrorTasks` carries the Task ids of each error. Compute K3-checks them; an error naming a secure Task is counted once in `SecureWaiting` (its partitions added), never in `ErrorCount`. Errors that name no Task stay in `ErrorCount`. Under a secure Action, they are counted waiting with its items. | `RecalculationService.cs` :152-185, :379, :411, :429, :443 |
+| **F3-1** | `RecalculationWorld.Copy` returned every column, so a column a service forgot to read was still present in the tests. | `Copy(source, query.ColumnSet)` returns only the queried columns (id and row version kept). The 125 existing tests pass under it unchanged. | `RecalculationTestWorld.cs` :274 |
+
+### Tests (new: `RecalculationWriteTimeRecheckTests.cs`, 22 cases)
+
+- F1-1: `F1_1_MustFire_ATaskThatStoppedBeingOpenWorkAfterCompute_IsNotMovedByApply` and `…AfterApply_IsNotMovedByRollback`, each for completed, closed and Pending confirmation.
+- F1-2: `F1_2_MustFire_ATaskThatBecameSecureAfterCompute_IsWrittenNothingByApply_AllItsItemsWait` and `…AfterApply_…ByRollback…`, each for Secure-team owner, a secure matter and Restricted. No update, no held change, no claim.
+- F1-2: `F1_2_MustFire_ATaskWhoseMatchingKeyChangedAfterCompute_IsRefusedByApply` and `…AfterApply_IsRefusedByRollback`, each for the member key and the source Action.
+- F1-3: `F1_3_MustFire_RollingBackRunA_AfterRunBMovedTheSameTask_IsRefusedSuperseded_AndWritesNothing` (A moves the due date, B the final date) and `F1_3_MustFire_RollingBackASetThatWasNeverApplied_IsRefused_AndWritesNothing`. The control `F1_3_Control_ARepeatedRollback_IsARepeat_NotSuperseded` shows that the own-run allowance holds.
+- F4-1: `F4_1_MustFire_ASecureTaskThatErrors_AddsToSecureWaiting_NotToTheErrorCount`, with the control `F4_1_Control_AnOrdinaryTaskThatErrors_IsCountedAsAnError`.
+- `TheNewCodes_FitTheErrorCodeColumn`.
+
+Fail-before: the new tests use new members, so they do not compile against 75dfab647c. Each guard's fail-before is therefore its seeding run below, which disables only that guard.
+
+### Seeding proofs
+
+Method: `scratchpad/seed/seed.sh` applies the mutation with perl, runs the `Rules.Recalculation|UndoService` slice (147), lists the failures, restores the file with `git checkout`, and checks `git diff --quiet`. Every restore was clean.
+
+| # | Guard | Mutation | Failed (exactly) |
+|---|---|---|---|
+| S8 | F1-1 | the writer's `RequireOpenWork` check disabled | 6: both `F1_1_MustFire_…` theories × completed, closed, pending |
+| S9 | F1-2 secure | `HeldSecureNowAsync` always answers ordinary | 6: both `F1_2_MustFire_ATaskThatBecameSecure…` theories × 3 shapes |
+| S10 | F1-2 key | the writer's `ExpectedMatch` check disabled | 4: both `F1_2_MustFire_ATaskWhoseMatchingKeyChanged…` theories × member key, source Action |
+| S11 | F1-3 | the writer's `ExpectedRunId` check disabled | 2: `F1_3_MustFire_RollingBackRunA…`, `F1_3_MustFire_RollingBackASetThatWasNeverApplied…` |
+| S11b | F1-3 (allowance) | the own-run allowance removed | 2: `Rollback_RestoresTheBeforeValues_AndTheEarlierStamp_AndKeepsTheClaim` (second column refused), `F1_3_Control_ARepeatedRollback…` |
+| S12 | F4-1 | an error naming a secure Task counted in `ErrorCount` again | 1: `F4_1_MustFire_ASecureTaskThatErrors…` |
+| S13a | F3-1 (new world) | `statuscode` removed from `ReadTasksAsync`'s columns | 38 (21 distinct tests): every apply, rollback, F1 and secure must-fire that needs a movable Task |
+| S13b | F3-1 (old world, `c3a528bc5b~1`) | the same mutation | **0: passes.** The old world was blind to an unread column |
+| S14a | F3-1 (new world) | `CreateTaskHandler.NameColumn` removed from `ClaimOnlyRow.ReadColumns` (it has no `statuscode`, so its load-bearing column was removed instead) | 1: `D9_UndoAfterARecalculationApply_NeitherListsNorCancelsTheClaimOnlyRow_AndStillListsTheTasks` |
+| S14b | F3-1 (old world) | the same mutation | **0: passes** (blind) |
+
+For the b runs the old world was put back with `git show`, and `git checkout` restored it afterwards. The "NOT CLEAN" lines in those logs are the notes file being written at the time; `git status` after the runs showed only this notes file modified.
+
+### uac-r2 K3 ruling (coordinator, mid-run): row selection must not trust the stamp columns alone
+
+`sprk_sourceaction`, `sprk_memberkey`, `sprk_blockid` and provenance are writer-only on BFF paths only. They are not field-secured, and Core User and Office Add In User can PATCH them natively. Commit `fec7e4ab63`:
+
+- **Compute selects a row only when** `EngineTaskRow.IsCreateTaskRowOf(row, action)` holds (its `sprk_intentkey` is the CreateTask intent id the engine derives for this Action, rule key and member key; moved from `RecalculationService.IsCreateTaskRow`, so compute and the re-read share one definition) **and** `EngineTaskRow.IsAppCreated(row, app)` holds (`createdby` is the current app identity and `createdonbehalfby` is empty, the creator half of `RunRecorder.IntegrityOf`).
+- **Not selected is counted, never dropped.** A typed engine row (type code and member key) under the Action that fails either check is never matched or written. It is counted under `rules.recalc.row_not_selected`, in the stored `ErrorCount` and in `RecalculationChangeSet.NotSelectedCount`, and logged with the Action id and the code only. A secure one counts only in `SecureWaiting` (the F4-1 rule). Its plan intent is then listed Created, which is never applied.
+- **The apply and rollback re-read** (`ExpectedMatch`) asks the same two checks in the writer's row-versioned read: `engine_write.not_engine_task`, nothing written.
+- **Deviation:** `NotSelectedCount` is not a separate report field. Adding one means changing `ChangeSetStore.LoadAsync`, which the 413a-2b fix is editing in parallel, so it is counted in the stored error count instead. Requirement for 413a-4: add `notSelectedCount` to the `/2` report and the store round trip.
+- **NOT BUILT, escalated: "the source Action itself is engine-stamped and was created by the app user."** A source Action is not always an engine row. FR-07 and FR-19 have Actions a person records (a `confirm` closure "recorded as an Action", a docketed office action), and `rules.evaluate` (`EvaluateActionJobHandler`) evaluates such Actions; only completion Actions are engine-created (`UndoService` refuses anything else, `NotEngineAction`). Built as stated, recalculation would select nothing under every person-recorded Action, so an anchor correction (FR-04) would silently do nothing. Options:
+  - (a) Require only `IsAppCreated` of the Action, if every Action, person-recorded ones included, is created through the BFF as the app.
+  - (b) Require it only of completion Actions.
+  - (c) Rely on the Task-level intent key, which is bound to the Action id.
+
+  Recommendation: (c) now, with (a) once it is confirmed that Actions are created app-only.
+- **Tests:**
+  - `K3_MustFire_ATaskNativelyRePointedAtThisAction_IsNotSelected_CountedAndNeverWritten`;
+  - `K3_MustFire_ATaskAPersonCreatedWithCopiedStamps_IsNotSelected_CountedAndNeverWritten` (with the engine-derivable intent key for a new member);
+  - `K3_MustFire_ATaskWhoseIntentKeyWasPatchedAfterCompute_IsRefusedByApply`;
+  - `K3_ASecureRowThatIsNotSelected_IsCountedWaitingOnly`.
+- **Known limit, until the SpaarkeMaster release after 1.3.9.0 field-secures the non-key stamp columns:**
+  - `sprk_intentkey` is the alternate key but is not field-secured either. A person with Write on an app-created Task can re-point `sprk_sourceaction` AND set `sprk_intentkey` to the (computable, unsalted) CreateTask key of the new Action and member key, and the row then passes both checks.
+  - `createdby` cannot be forged, so only an engine-created Task can be moved this way, never a person's own row.
+  - The bound until then is the caller's Write on that Task, plus the K3 secure checks at compute and write time. A keyed (HMAC) intent key or field security on the stamp columns closes it.
+
+### Known limits handed to 413a-4 and 413b (uac-r2 pass 1 on 413a-3; binding requirements, not built here)
+
+The review section lists K1-K3; there is no K4.
+
+- **K1:** apply and rollback take only `ChangeSetStore.LoadAsync` output, never a request body.
+- **K2:** a run state machine (computed → applied → rolled back). A re-apply after rollback, or a rollback of a set that was never applied, is refused at the run level. F1-3 now refuses the latter per Task, writer-side, as a second line.
+- **K3:** a Restricted Task under a secure root is counted under its Action.
+- **F1-4 (not built here):** rollback must decline or cancel the open held changes it raised under `changeSet.RunId` and count them. This needs a held-change close path. Candidate: 409a's D1 close writer (`EngineRunKind.Closure`, the SDK form of `EventStateColumns.AddStatus`), once 409a merges. The held changes of a run are the `SYS.HELD_FIELD_CHANGE` rows under the Task's source Action whose `sprk_runid` is `changeSet.RunId`.
+
+### Open points for the main session
+
+1. A Task refused at apply as not open work (F1-1), as no longer matching (F1-2) or as not an engine Task gets no D7 claim, because claims are written only when every item ended Written, Held or HeldSecureWaiting. For a Task completed after compute under a version bump, the next `rules.evaluate` therefore re-creates that obligation until a recompute lists it ClaimOnly (D12). Should apply claim it anyway, as D12 does at compute?
+2. A Task that became secure after compute gets no claim (F1-2, the same as compute). A ClaimOnly item is not re-checked for secure state at apply; it writes only a claim row (an intent hash and stamps, no values).
+3. A Task whose apply held every column was never stamped with the run, so its rollback is refused `rollback_superseded`. That is correct, since nothing was changed, but the code reads as "superseded".
+
+### `EngineTaskRow` (new static class, `Services/Rules/Execution/EngineTaskRow.cs`)
+
+The first full ArchTest run failed one test: `EngineEventWriterCallerGuardTests.OnlyTheEngineCallsItsWriteRoutes`. Recalculation called the writer's new static predicates (`IsOpenWork`, `IsCreateTaskRowOf`, `IsAppCreated`), and the guard counts any member of the writer type as a route. Those predicates are read-only, so they moved unchanged into `EngineTaskRow` (the `ClaimOnlyRow` idiom: one definition both sides ask), and the guard is unchanged.
+
+Section 11:
+1. Existing: compute's private `IsMovable` and `IsCreateTaskRow`, `RunRecorder.IntegrityOf`, `ClaimOnlyRow`.
+2. Extension: the writer's re-read must ask the same rules, and recalculation may not call the writer type (C1), so a shared static is the narrow fit.
+3. Cost of doing nothing: apply and rollback move Tasks completed, re-pointed or person-created since compute.
+
+No DI, endpoint or package change, so the publish-size delta is 0.
+
+### K3 seeding
+
+| # | Mutation | Failed (exactly) |
+|---|---|---|
+| S15 | compute's selection drops `IsAppCreated` | 1: `K3_MustFire_ATaskAPersonCreatedWithCopiedStamps_IsNotSelected_CountedAndNeverWritten` |
+| S16 | the writer's re-read drops the `IsCreateTaskRowOf`/`IsAppCreated` check | 1: `K3_MustFire_ATaskWhoseIntentKeyWasPatchedAfterCompute_IsRefusedByApply` |
+
+The re-pointed must-fire test is held by the intent-key half, which compute already had (`IsCreateTaskRow`). Its seeding is S10 for the re-read; at compute it is the same predicate as S16.
+
+### Gates (final tree)
+
+| Gate | Result |
+|---|---|
+| `dotnet build src/server/api/Sprk.Bff.Api/` | Build succeeded, 0 warnings, 0 errors |
+| `dotnet test tests/unit/Sprk.Bff.Api.Tests --filter "FullyQualifiedName~Rules\|FullyQualifiedName~RecordCreation\|FullyQualifiedName~Undo"` | 3933 passed, 0 failed |
+| `dotnet test tests/Spaarke.ArchTests` (full) | 3420 passed, 0 failed (the first run failed 1, the C1 caller guard; fixed by `EngineTaskRow`) |
+| `Rules.Recalculation\|UndoService` slice | 151 passed (125 before this fix + 26 new) |
+| `dotnet format whitespace . --folder --include <the 8 changed .cs> --verify-no-changes` | clean |

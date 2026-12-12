@@ -429,7 +429,7 @@ internal sealed class RecalculationService
         // uac-r2 K3 ruling: the stamp columns are writer-only on BFF paths only, so a row is a plan's Task only when its intent key is this
         // Action's CreateTask key AND this application created it. A typed engine row with a member key that fails either (a Task re-pointed
         // here through sprk_sourceaction, a person's row with copied stamps) is never selected or written, and is counted, never dropped silently.
-        bool Selected(Entity r) => EngineEventWriter.IsCreateTaskRowOf(r, input.ActionId) && EngineEventWriter.IsAppCreated(r, app);
+        bool Selected(Entity r) => EngineTaskRow.IsCreateTaskRowOf(r, input.ActionId) && EngineTaskRow.IsAppCreated(r, app);
         diff.Unselected.AddRange(rows.Where(r => !Selected(r) && EngineEventColumns.IsEngineStamped(r)
                                                  && !string.IsNullOrWhiteSpace(r.GetAttributeValue<string>(EngineEventColumns.MemberKey))
                                                  && !string.IsNullOrWhiteSpace(r.GetAttributeValue<string>(CreateTaskHandler.TypeCodeColumn)))
@@ -553,7 +553,7 @@ internal sealed class RecalculationService
     /// finished, so they are never moved (D12: they are only claimed). A status that was not read is not open work (fail closed).
     /// </summary>
     /// <remarks>One rule with apply's and rollback's write-time re-check (<see cref="EngineEventUpdate.RequireOpenWork"/>, uac-r2 pass 1 F1-1).</remarks>
-    private static bool IsMovable(Entity row) => EngineEventWriter.IsOpenWork(row);
+    private static bool IsMovable(Entity row) => EngineTaskRow.IsOpenWork(row);
 
     private static DateOnly? DateOf(Entity row, string column) =>
         row.GetAttributeValue<DateTime?>(column) is { } stored ? DateOnly.FromDateTime(stored) : null;
