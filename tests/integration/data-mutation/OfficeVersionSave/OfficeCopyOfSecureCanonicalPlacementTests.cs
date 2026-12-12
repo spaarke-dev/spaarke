@@ -20,6 +20,7 @@ using Microsoft.AspNetCore.Http.Features;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Spaarke.Dataverse;
+using Sprk.Bff.Api.Infrastructure.Dataverse;
 using Sprk.Bff.Api.Models.Office;
 using Sprk.Bff.Api.Services.Dataverse;
 using Sprk.Bff.Api.Services.Documents;
@@ -63,6 +64,7 @@ public sealed class OfficeCopyOfSecureCanonicalPlacementTests
     private static readonly byte[] Content = Encoding.UTF8.GetBytes("Plain notes the stamper passes through unchanged (task 162).");
     private static readonly Guid SecureProject = Guid.Parse("16200000-0000-4000-8000-0000000000a1");
     private static readonly Guid SecureTeam = Guid.Parse("16200000-0000-4000-8000-0000000000f5");
+    private static readonly Guid SecureAgreement = Guid.Parse("16200000-0000-4000-8000-0000000000a2");
 
     // ── Must fire: option (a), the copy is stored in the canonical's secure container ─────────────────────────────────────────
 
@@ -86,6 +88,104 @@ public sealed class OfficeCopyOfSecureCanonicalPlacementTests
         copy.CanonicalDocumentId.Should().Be(canonicalId, "linked to its canonical");
         OfficeVersionSaveWorld.PayloadValue(world.FinalizationPayloads.Should().ContainSingle().Subject, "ContainerId")
             .Should().Be(CanonicalDrive, "the job's payload carries the same container");
+    }
+
+    // ── Gate F1 (option A): the copy is linked to the secure record S in its create, and so passes the document-pointer check ──
+
+    /// <summary>
+    /// Gate F1 (i): the copy placed in the canonical's secure container is created with <c>sprk_relatedproject</c> = S (the secure
+    /// project that claims the container), in the create, and its pointer passes the production pointer check
+    /// (<see cref="RecordContainerResolver.IsDocumentPointerContainerAllowedAsync(Guid, string?, string?, CancellationToken)"/>).
+    /// The row is read with the links its create wrote (the test-world switch applies to seeded rows only).
+    /// </summary>
+    [Fact]
+    public async Task ACopyPlacedInTheCanonicalsSecureContainer_IsLinkedToTheSecureRecordInItsCreate_AndPassesThePointerCheck()
+    {
+        var (world, copy) = await SaveACopyPlacedInTheCanonicalsSecureContainerAsync();
+
+        var created = world.CreatedDocumentRequests.Should().ContainSingle().Subject;
+        created.RelatedFiling.Should().ContainSingle("only S, server-written")
+            .Which.Should().Be(new DocumentAssociationBind(
+                DocumentLinkFields.All.Single(f => f.LogicalName == "sprk_relatedproject"), SecureProject));
+        created.Association!.Field.LogicalName.Should().Be("sprk_matter", "still filed to the pick");
+        copy.CreatedBySave.Should().BeTrue();
+        copy.OtherFilingLinks.Should().ContainKey("sprk_relatedproject");
+        copy.OtherFilingLinks.Should().NotContainKey("sprk_project", "the switch for seeded rows did not touch the created row");
+
+        (await PointerAllowedAsync(copy.Id, copy.DriveId, copy.ItemId)).Should().BeTrue("the copy hangs off S through its own link");
+    }
+
+    /// <summary>Gate F1 (ii): the same row with the S link removed is refused by the same check.</summary>
+    [Fact]
+    public async Task ACopyPlacedInTheCanonicalsSecureContainer_WithItsSecureRecordLinkRemoved_FailsThePointerCheck()
+    {
+        var (_, copy) = await SaveACopyPlacedInTheCanonicalsSecureContainerAsync();
+        (await PointerAllowedAsync(copy.Id, copy.DriveId, copy.ItemId)).Should().BeTrue("the control: allowed with the link");
+
+        copy.OtherFilingLinks.Remove("sprk_relatedproject");
+
+        (await PointerAllowedAsync(copy.Id, copy.DriveId, copy.ItemId)).Should().BeFalse(
+            "without the S link nothing on the row ties it to the secure container (the canonical link is not followed)");
+    }
+
+    /// <summary>
+    /// Gate F1 (iii): a row that keeps its related S link but whose pointer a user re-wrote (another item in S's container, or
+    /// another drive) is refused: the field-secured columns (<c>sprk_graphitemidbound</c>, <c>sprk_graphdriveid</c>), not the
+    /// link, carry the trust.
+    /// </summary>
+    [Theory]
+    [InlineData("another item in the secure container")]
+    [InlineData("another drive")]
+    public async Task ACopyWithItsSecureRecordLink_WhosePointerIsReWritten_FailsThePointerCheck(string repoint)
+    {
+        var (world, copy) = await SaveACopyPlacedInTheCanonicalsSecureContainerAsync();
+        var (drive, item) = repoint == "another item in the secure container"
+            ? (CanonicalDrive, world.Documents.Values.Single(r => r.Id != copy.Id).ItemId!)
+            : (PickContainer, world.SeedDocument(PickContainer, "Other.txt", Encoding.UTF8.GetBytes("Other content (gate F1).")).ItemId);
+        copy.DriveId = drive;
+        copy.ItemId = item;
+
+        copy.OtherFilingLinks.Should().ContainKey("sprk_relatedproject", "the S link is intact");
+        (await PointerAllowedAsync(copy.Id, drive, item)).Should().BeFalse(
+            "the item differs from the row's field-secured copy of its item id");
+    }
+
+    /// <summary>Gate F1 must-not-fire: a copy of a canonical that is not secure gets no related link.</summary>
+    [Fact]
+    public async Task ACopyOfANonSecureCanonical_GetsNoRelatedLink()
+    {
+        var world = NewWorld(realHash: true, claimed: true);
+        world.SeedDocument(CanonicalDrive, CanonicalFileName, Content);
+
+        var response = await PostAsync(OfficeVersionSaveWorld.NewDocumentSave(CopyFileName, Content));
+
+        response.StatusCode.Should().Be(HttpStatusCode.Accepted, await response.Content.ReadAsStringAsync());
+        var created = world.CreatedDocumentRequests.Should().ContainSingle().Subject;
+        created.ContainerId.Should().Be(PickContainer);
+        created.RelatedFiling.Should().BeNull("not placed in a secure container: nothing to link");
+    }
+
+    /// <summary>
+    /// Gate F1: the secure record that claims the canonical's container is of a table with no related document column the create
+    /// can write (an agreement: <c>sprk_relatedagreement</c> exists, but a create's related filing cannot carry it). OFFICE_014,
+    /// not retryable, naming nothing, before any write.
+    /// </summary>
+    [Fact]
+    public async Task ACanonicalInTheContainerOfASecureRecordWithNoRelatedColumn_IsRefusedOffice014_NothingWritten()
+    {
+        var world = NewWorld(realHash: true, claimed: false);
+        world.SecureRecords[("sprk_agreement", SecureAgreement)] = CanonicalDrive;
+        var (canonicalId, _) = world.SeedDocument(CanonicalDrive, CanonicalFileName, Content);
+        world.Documents[canonicalId].OtherFilingLinks["sprk_relatedagreement"] =
+            new Microsoft.Xrm.Sdk.EntityReference("sprk_agreement", SecureAgreement);
+        SecureWhenTheCanonicalIsAParent(canonicalId);
+        (await PointerAllowedAsync(canonicalId, CanonicalDrive, world.Documents[canonicalId].ItemId))
+            .Should().BeTrue("the control: the canonical's own pointer verifies, so the refusal is the link's");
+
+        var refused = await PostAsync(OfficeVersionSaveWorld.NewDocumentSave(CopyFileName, Content));
+
+        await ShouldBePlacementRefusalAsync(world, refused, canonicalId);
+        (await refused.Content.ReadAsStringAsync()).Should().NotContain(SecureAgreement.ToString());
     }
 
     // ── Must fire: the canonical's container cannot be verified → OFFICE_014, not retryable, nothing written ──────────────────
@@ -800,6 +900,30 @@ public sealed class OfficeCopyOfSecureCanonicalPlacementTests
     }
 
     // ── Helpers ───────────────────────────────────────────────────────────────────────────────────────────────────────────────
+
+    /// <summary>Gate F1: a copy saved (202) into the canonical's secure container, and its created row.</summary>
+    private async Task<(OfficeVersionSaveWorld World, OfficeVersionSaveWorld.DocumentRow Copy)> SaveACopyPlacedInTheCanonicalsSecureContainerAsync()
+    {
+        var world = NewWorld(realHash: true, claimed: true);
+        var (canonicalId, _) = world.SeedDocument(CanonicalDrive, CanonicalFileName, Content);
+        SecureWhenTheCanonicalIsAParent(canonicalId);
+
+        var response = await PostAsync(OfficeVersionSaveWorld.NewDocumentSave(CopyFileName, Content));
+
+        response.StatusCode.Should().Be(HttpStatusCode.Accepted, await response.Content.ReadAsStringAsync());
+        var copy = world.Documents.Values.Single(r => r.Id != canonicalId);
+        copy.DriveId.Should().Be(CanonicalDrive);
+        copy.CanonicalDocumentId.Should().Be(canonicalId);
+        return (world, copy);
+    }
+
+    /// <summary>The production pointer check (the host's <see cref="RecordContainerResolver"/> over this world), as a download asks it.</summary>
+    private async Task<bool> PointerAllowedAsync(Guid documentId, string? driveId, string? itemId)
+    {
+        using var scope = Fixture.Services.CreateScope();
+        return await scope.ServiceProvider.GetRequiredService<RecordContainerResolver>()
+            .IsDocumentPointerContainerAllowedAsync(documentId, driveId, itemId);
+    }
 
     private OfficeVersionSaveWorld NewWorld(bool realHash, bool claimed)
     {

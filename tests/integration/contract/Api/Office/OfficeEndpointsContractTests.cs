@@ -1399,6 +1399,19 @@ public sealed class OfficeVersionSaveWorld
 
         /// <summary>Task 155e (F3): the row's <c>sprk_accessinheritance</c> record, written in the create.</summary>
         public string? AccessInheritanceRecord { get; set; }
+
+        /// <summary>
+        /// Task 162 gate F1: the row was written by a save's <c>CreateDocumentAsync</c>, not seeded by a test. The test-world switch
+        /// <see cref="OfficeVersionSaveWorld.SecureContainerRowsBelongToTheirRecord"/> applies to SEEDED rows only, so a row the save
+        /// creates is read with exactly the links its create wrote.
+        /// </summary>
+        public bool CreatedBySave { get; set; }
+
+        /// <summary>
+        /// Task 162 gate F1: the row's field-secured copy of its item id (<c>sprk_graphitemidbound</c>), written by the create with the
+        /// SPE pointer (<c>DocumentPointerBinding</c>). Null on seeded rows (read with no copy, as a row not yet backfilled).
+        /// </summary>
+        public string? BoundItemId { get; set; }
     }
 
     public sealed class SpeItem
@@ -1468,6 +1481,12 @@ public sealed class OfficeVersionSaveWorld
     /// document-pointer check's container half holds. On by default; a test turns it off for a row that does not belong.
     /// </summary>
     public bool SecureContainerRowsBelongToTheirRecord { get; set; } = true;
+
+    /// <summary>
+    /// Task 162 gate F1: a document row is read with its field-secured item-id copy (<see cref="DocumentRow.BoundItemId"/>) when it
+    /// has one. On by default; a seeding proof turns it off to show which test depends on the copy.
+    /// </summary>
+    public bool ReturnsBoundItemIds { get; set; } = true;
 
     /// <summary>Task 162: every canonical lookup by content hash (the content dedup's query), in order, by the hash asked.</summary>
     public List<string> CanonicalHashQueries { get; } = new();
@@ -1761,7 +1780,10 @@ public sealed class OfficeVersionSaveWorld
                         document[column] = record;
                     // Task 162 fix round 1 (item 1): a row stored in a secure record's claimed container belongs to that record
                     // (its own link column), as a row the BFF placed there does, so the pointer check's container half holds.
-                    if (AnswersSecureContainerClaimants && SecureContainerRowsBelongToTheirRecord && row.DriveId is { } rowDrive)
+                    // Task 162 gate F1 (uac-r2 condition 3): SEEDED rows only. A row the save created reads with the links its create
+                    // wrote, so a test sees the real link.
+                    if (AnswersSecureContainerClaimants && SecureContainerRowsBelongToTheirRecord && !row.CreatedBySave
+                        && row.DriveId is { } rowDrive)
                     {
                         foreach (var ((secureEntity, secureId), secureContainer) in SecureRecords)
                         {
@@ -1769,6 +1791,9 @@ public sealed class OfficeVersionSaveWorld
                                 document[secureEntity] = new Microsoft.Xrm.Sdk.EntityReference(secureEntity, secureId);
                         }
                     }
+                    // Task 162 gate F1: the field-secured copy of the item id, when the row has one (the pointer check compares it).
+                    if (row.BoundItemId is { } boundItemId && ReturnsBoundItemIds)
+                        document[Spaarke.Dataverse.DocumentPointerBinding.BoundItemIdColumn] = boundItemId;
                     if (row.OwningTeamId is { } owningTeamId)
                         document["ownerid"] = new Microsoft.Xrm.Sdk.EntityReference("team", owningTeamId);
                     if (row.AccessPermission is { } accessPermission)
@@ -1878,7 +1903,11 @@ public sealed class OfficeVersionSaveWorld
                 Documents[id].DriveId = pointer.DriveId;
                 Documents[id].ItemId = pointer.ItemId;
                 Documents[id].FilePath = pointer.WebUrl;
+                // Task 162 gate F1: the create writes the field-secured copy of the item id with the pointer, as Dataverse stores it.
+                Documents[id].BoundItemId = pointer.ItemId;
             }
+
+            Documents[id].CreatedBySave = true;
             // Task 055: the SAVER holds rights on the document they just created. In real Dataverse that is
             // simply true — the row is created in their business unit and their role grants Read/Write on
             // sprk_document. This world granted rights ONLY through SeedDocument, so every save-created

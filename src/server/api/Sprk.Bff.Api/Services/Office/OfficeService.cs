@@ -1137,6 +1137,10 @@ internal class OfficeService : IOfficeService, IOfficeSubmissionEmailSave
             // Task 162: the regular path's own container decision was a secure record's own container (the copy guard after the
             // upload does not refuse a secure owner there, as the placement below does not move it).
             var pickContainerIsSecure = false;
+            // Task 162 gate F1 (option A): the secure record that claims the canonical's container, when the copy is placed there
+            // (verified above through ResolveOwningRecordAsync and the canonical's pointer check). Never from the request. The
+            // create links the copy to it (sprk_related{type}), so the copy passes the same pointer check.
+            Sprk.Bff.Api.Infrastructure.Dataverse.OwningSecureRecord? canonicalSecureContainerRecord = null;
             if (versionTarget is not null)
             {
                 derivedContainerId = versionTarget.DriveId!;
@@ -1189,7 +1193,7 @@ internal class OfficeService : IOfficeService, IOfficeSubmissionEmailSave
                         return SecureCopyPlacementRefusal();
                     }
 
-                    var (canonicalContainerId, canonicalPlacementRefusal) = await ResolveCanonicalSecureContainerAsync(
+                    var (canonicalContainerId, secureRecord, canonicalPlacementRefusal) = await ResolveCanonicalSecureContainerAsync(
                         request, createdDocumentOwner, canonical, cancellationToken);
                     if (canonicalPlacementRefusal is not null)
                     {
@@ -1197,6 +1201,7 @@ internal class OfficeService : IOfficeService, IOfficeSubmissionEmailSave
                     }
 
                     derivedContainerId = canonicalContainerId!;
+                    canonicalSecureContainerRecord = secureRecord;
                 }
                 else if (createdDocumentOwner is { IsSecureOwner: true } && !containerIsSecure)
                 {
@@ -1957,6 +1962,13 @@ internal class OfficeService : IOfficeService, IOfficeSubmissionEmailSave
                     emailCommunicationResolved: emailCommunicationResolved,
                     // V-fix 3: the identity the owner question above was asked with, so the create links exactly that canonical.
                     editableContentIdentity: editableIdentity,
+                    // Task 162 gate F1 (option A): only when the copy was placed in its canonical's secure container AND links that
+                    // same canonical (the guards above refuse any other canonical after the upload): S, the record that claims it.
+                    secureContainerRecord: canonicalSecureContainerRecord is not null
+                                           && editableIdentity?.CanonicalDocumentId is { } linkedCanonical
+                                           && linkedCanonical == preUploadCanonicalId
+                        ? canonicalSecureContainerRecord
+                        : null,
                     // Task 095: the from-email submission's .eml is own-Restricted and marked in this create.
                     submissionNarrowing: submission is not null,
                     // Task 155b-2: the communication's filing (a Resolved C) and the .eml's Access Permission, in this create (task
@@ -2713,40 +2725,55 @@ internal class OfficeService : IOfficeService, IOfficeSubmissionEmailSave
     /// (<see cref="RecordContainerResolver.ResolveOwningRecordAsync"/>). No drive, no secure claimant, or a fault refuses with
     /// <see cref="SecureCopyPlacementRefusal"/>, before any write.
     /// </summary>
-    private async Task<(string? ContainerId, SaveResponse? Refusal)> ResolveCanonicalSecureContainerAsync(
-        SaveRequest request,
-        Sprk.Bff.Api.Services.Dataverse.RecordOwnerResolution owner,
-        Guid canonicalId,
-        CancellationToken cancellationToken)
+    private async Task<(string? ContainerId, Sprk.Bff.Api.Infrastructure.Dataverse.OwningSecureRecord? SecureRecord, SaveResponse? Refusal)>
+        ResolveCanonicalSecureContainerAsync(
+            SaveRequest request,
+            Sprk.Bff.Api.Services.Dataverse.RecordOwnerResolution owner,
+            Guid canonicalId,
+            CancellationToken cancellationToken)
     {
-        var container = await CanonicalsSecureContainerOrNullAsync(canonicalId, cancellationToken);
-        if (container is not null)
+        if (await CanonicalsSecureContainerOrNullAsync(canonicalId, cancellationToken) is { } container)
         {
+            // Task 162 gate F1 (option A): the copy is also linked to the secure record S that claims the container
+            // (sprk_related{type} = S, in the create), so the document-pointer check finds it hanging off S. A type with no
+            // related column the create can write cannot be linked: refused before any write.
+            if (OfficeDocumentPersistence.SecureContainerRecordLinkOf(container.SecureRecord.EntityLogicalName) is not { } link)
+            {
+                _logger.LogWarning(
+                    "Office save refused: the copy of canonical {CanonicalId} is stored in the secure container of a {SecureTable}, "
+                    + "which has no related document column the create can write; nothing was saved.",
+                    canonicalId, container.SecureRecord.EntityLogicalName);
+                return (null, null, SecureCopyPlacementRefusal());
+            }
+
             _logger.LogInformation(
                 "Office save: the copy of canonical {CanonicalId} has a secure owner (team {OwningTeamId}); stored in the canonical's "
-                + "secure container, filed to record {RecordId} as picked.",
-                canonicalId, owner.OwningTeamId, request.TargetEntity?.EntityId);
-            return (container, null);
+                + "secure container, filed to record {RecordId} as picked, and linked to the secure record through {Column}.",
+                canonicalId, owner.OwningTeamId, request.TargetEntity?.EntityId, link.LogicalName);
+            return (container.Drive, container.SecureRecord, null);
         }
 
         _logger.LogWarning(
             "Office save refused: the copy of canonical {CanonicalId} has a secure owner (team {OwningTeamId}), the container for "
             + "record {RecordId} is not a secure record's own, and the canonical's container is not verified as one; nothing was saved.",
             canonicalId, owner.OwningTeamId, request.TargetEntity?.EntityId);
-        return (null, SecureCopyPlacementRefusal());
+        return (null, null, SecureCopyPlacementRefusal());
     }
 
     /// <summary>Task 162 (rule 4): the upload's drive is <paramref name="canonicalId"/>'s own verified secure container.</summary>
     private async Task<bool> IsCanonicalsSecureContainerAsync(Guid canonicalId, string driveId, CancellationToken cancellationToken)
-        => RecordContainerResolver.IsSameContainerId(await CanonicalsSecureContainerOrNullAsync(canonicalId, cancellationToken), driveId);
+        => RecordContainerResolver.IsSameContainerId(
+            (await CanonicalsSecureContainerOrNullAsync(canonicalId, cancellationToken))?.Drive, driveId);
 
     /// <summary>
     /// Task 162: the canonical row's own drive when a secure record claims it AND the row's pointer is one it may use (the version
     /// save's round-72 check, <see cref="RecordContainerResolver.IsDocumentPointerContainerAllowedAsync(Guid, string?, string?, CancellationToken)"/>,
-    /// over the row's own drive and item); <see langword="null"/> for no row, no drive, no secure claimant, a pointer that is not
-    /// allowed, or a fault (never thrown: the callers refuse).
+    /// over the row's own drive and item), with the secure record that claims it (gate F1, option A: the copy is linked to it);
+    /// <see langword="null"/> for no row, no drive, no secure claimant, a pointer that is not allowed, or a fault (never thrown:
+    /// the callers refuse).
     /// </summary>
-    private async Task<string?> CanonicalsSecureContainerOrNullAsync(Guid canonicalId, CancellationToken cancellationToken)
+    private async Task<(string Drive, Sprk.Bff.Api.Infrastructure.Dataverse.OwningSecureRecord SecureRecord)?> CanonicalsSecureContainerOrNullAsync(
+        Guid canonicalId, CancellationToken cancellationToken)
     {
         try
         {
@@ -2774,7 +2801,7 @@ internal class OfficeService : IOfficeService, IOfficeSubmissionEmailSave
                 return null;
             }
 
-            return drive;
+            return (drive, claimant);
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {

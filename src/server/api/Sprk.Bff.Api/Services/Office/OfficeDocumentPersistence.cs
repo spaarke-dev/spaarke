@@ -316,7 +316,8 @@ public class OfficeDocumentPersistence
         bool emailCommunicationResolved = false,
         EditableContentIdentity? editableContentIdentity = null,
         bool submissionNarrowing = false,
-        EmailFilingAtCreate? emailFilingAtCreate = null)
+        EmailFilingAtCreate? emailFilingAtCreate = null,
+        Sprk.Bff.Api.Infrastructure.Dataverse.OwningSecureRecord? secureContainerRecord = null)
     {
         // Task 095: only an Email save carries the submission narrowing (the from-email route's .eml).
         if (submissionNarrowing && request.ContentType != SaveContentType.Email)
@@ -493,6 +494,27 @@ public class OfficeDocumentPersistence
             throw new InvalidOperationException(
                 "The communication's filing could not be applied to the email document's create (tasks 155b-2, 155g); it was checked "
                 + "before any write.");
+        }
+
+        // Task 162 gate F1 (option A): a copy stored in its canonical's secure container is ALSO linked to the secure record S that
+        // claims that container (sprk_related{type} = S), in this same create, never a follow-up write: the document-pointer
+        // check then finds the copy hanging off S (DocumentLinkFields). The caller decided S server-side, only for that placement,
+        // and checked the column before any write, so a refusal here is a defect and nothing is created.
+        if (secureContainerRecord is not null)
+        {
+            if (request.ContentType != SaveContentType.Document || linkedCanonicalId is null || filedLikeCommunication
+                || SecureContainerRecordLinkOf(secureContainerRecord.EntityLogicalName) is not { } secureLink
+                || !EmailDocumentFilingMap.TryApply(
+                    createRequest,
+                    new Dictionary<string, XrmEntityReference?>(StringComparer.Ordinal)
+                    {
+                        [secureLink.LogicalName] = new XrmEntityReference(secureLink.TargetEntityLogicalName, secureContainerRecord.RecordId),
+                    }))
+            {
+                throw new InvalidOperationException(
+                    "The secure container's record could not be linked in the copy's create (task 162 gate F1); it was checked before "
+                    + "any write.");
+            }
         }
 
         var documentIdString = await _documentService.CreateDocumentAsync(createRequest, cancellationToken);
@@ -1280,6 +1302,26 @@ public class OfficeDocumentPersistence
 
     /// <summary>The <c>sprk_document</c> column an email-derived document's communication is written to (task 130).</summary>
     internal const string RelatedCommunicationColumn = "sprk_relatedcommunication";
+
+    /// <summary>
+    /// Task 162 gate F1 (option A): the <c>sprk_related{type}</c> column a copy stored in a secure record's container is linked to
+    /// that record through: the <see cref="DocumentLinkFields.All"/> entry named <c>sprk_related</c> + the table's name (without
+    /// its <c>sprk_</c> prefix) whose target is that table, and only when the create can write it
+    /// (<see cref="EmailDocumentFilingMap.RelatedFieldFor"/>, the columns <see cref="CreateDocumentRequest.RelatedFiling"/>'s stager
+    /// accepts). <see langword="null"/>: none, and the save is refused before any write.
+    /// </summary>
+    internal static DocumentLinkField? SecureContainerRecordLinkOf(string? secureTable)
+    {
+        if (string.IsNullOrWhiteSpace(secureTable))
+            return null;
+
+        var table = secureTable.Trim();
+        var column = "sprk_related" + (table.StartsWith("sprk_", StringComparison.Ordinal) ? table["sprk_".Length..] : table);
+        var field = DocumentLinkFields.All.SingleOrDefault(f =>
+            string.Equals(f.LogicalName, column, StringComparison.Ordinal)
+            && string.Equals(f.TargetEntityLogicalName, table, StringComparison.Ordinal));
+        return field is not null && Equals(EmailDocumentFilingMap.RelatedFieldFor(table), field) ? field : null;
+    }
 
     /// <summary>
     /// UAC task 194b R4-2: the owner question for a document an Office save creates, over the lookups the document is
