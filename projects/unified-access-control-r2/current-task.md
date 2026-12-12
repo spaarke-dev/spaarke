@@ -27,7 +27,7 @@
 - **rules 421:** pass 1 FIX sent (removed external contact counted active; two issues to file) → pass 2 on the fix head.
 - **rules 409b:** COMPLETE (62b98cdd18).
 - **rules 413a-4:** pass 1 FIX sent (f1cd401fa7: stored passing faults, row type code, resolver not configured, 3 must-fires) → pass 2 on the fix head. Index column = owner schema decision before 413b.
-- **word-add-in #4186:** pass 2 RUNNING on 7195d100cd (option A + fixes). Open rulings: same-type two roots (x)/(y). A pointer-rule gap check on master is running (uac-r2-owned; private).
+- **word-add-in #4186:** pass 2 FIX sent (AppendTo on S; K4 retry race; ApiException 412) → scoped check on the fix head. Same-type two roots = known limit (prefer-direct rejected).
 - **IP:** 037b COMPLETE (ebe1d55006). 038 design ACCEPTED; code pass 1 running.
 - **#4178:** merge resolution accepted (ArchTests 3396 is genuine); merges on the owner's go in rules session; rides the candidate after 80.
 - Rules 409a/413a-3/418 complete (merged into the rules branch). 406 precondition binding (confirmer only; option 1 run-row store).
