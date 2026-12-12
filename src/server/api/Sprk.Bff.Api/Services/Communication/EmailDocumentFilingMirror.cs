@@ -48,7 +48,7 @@ namespace Sprk.Bff.Api.Services.Communication;
 /// backfill) then drops every document that is LINKED ONLY — linked to C directly, no archive, no archive parent, and a source
 /// type that is not Email Archive or Email Attachment, or none — before any decision is made on it: it gets no write of any
 /// kind, never enters the marker's pending list, is logged (Information) and reported
-/// (<see cref="RecordOwnerResolution.EmailDocumentsHandLinked"/>). A communication of another type (a chat or ACS message) and
+/// (<see cref="RecordOwnerResolution.EmailDocumentsHandLinked"/>). A communication of another type (a chat message) and
 /// an invoice-submission email (a document of it carries <c>sprk_restrictedbysubmission</c>) are not mirrored.</para>
 /// <para><b>Only Resolved is confirmed</b> (owner Q1; task 158 owner ruling 2026-12-06): an unconfirmed filing writes nothing.
 /// A filing is confirmed only when C's <c>sprk_associationstatus</c> is Resolved (<see cref="TargetsOf"/>); Suggested, Pending

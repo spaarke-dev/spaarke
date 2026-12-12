@@ -15,7 +15,7 @@ namespace Sprk.Bff.Api.Services.Communication.Channels;
 /// the SAME type the Association Engine + enrichment already operate over) and persists it as a
 /// <c>sprk_communication</c> record, then hands off to the shared enrichment/association path. The channel
 /// event → <see cref="NormalizedMessage"/> mapping happens ONCE at the pipeline boundary (messaging: task 031's
-/// normalizer), NOT inside the ingestor — so no <c>Azure.Communication.*</c> / <c>Microsoft.Graph.Message</c>
+/// normalizer), NOT inside the ingestor — so no channel-provider / <c>Microsoft.Graph.Message</c>
 /// type ever crosses this seam (ADR-045). Adding a future inbound channel (SMS in R2) is purely additive:
 /// register a new ingestor keyed to its own <see cref="SupportedType"/> — the engine, enrichment service,
 /// regarding model, and review UI do NOT change (NFR-04).
@@ -47,22 +47,22 @@ public sealed record ChannelIngestRequest
     public required NormalizedMessage Message { get; init; }
 
     /// <summary>
-    /// Provider-assigned message id — the echo-dedup / idempotency key persisted as <c>sprk_acsmessageid</c>
-    /// for the messaging channel (ACS <c>SendChatMessageResult.Id</c>; FR-04 / NFR-03). Channel-neutral name:
+    /// Provider-assigned message id — the echo-dedup / idempotency key persisted as the provider message-id column
+    /// for a channel that has one (FR-04 / NFR-03). Channel-neutral name:
     /// another channel supplies its own provider id here. Null when the provider returns none.
     /// </summary>
     public string? ProviderMessageId { get; init; }
 
     /// <summary>
     /// Provider-assigned thread/conversation id when the channel is thread-based — persisted as the
-    /// denormalized <c>sprk_acsthreadid</c> for the messaging channel (the ACS <c>ChatThreadId</c>). The
+    /// denormalized provider-thread column for a channel that has one. The
     /// message → thread LOOKUP (<c>sprk_communicationthread</c>) is assigned later by the thread resolver
     /// (task 040); this seam only carries the raw transport id. Null for channels with no thread concept.
     /// </summary>
     public string? ProviderThreadId { get; init; }
 
     /// <summary>
-    /// Provider-assigned identity of the sender (the ACS raw id of a chat message's sender), captured at the pipeline
+    /// Provider-assigned identity of the sender (a channel-specific raw id), captured at the pipeline
     /// boundary. Task 054: mapped to the sending systemuser when the message joins a Direct thread. Null when the event
     /// carries none.
     /// </summary>
@@ -81,7 +81,7 @@ public sealed record ChannelIngestResult
     /// <summary>
     /// True when the message was recognized as an already-captured duplicate and NO new record was created.
     /// The R1 skeleton always persists (returns false); the idempotent-dedupe short-circuit that sets this
-    /// true is wired by task 031 (dedupe on <c>sprk_acsmessageid</c>, NFR-03).
+    /// true is wired by the channel that adds an ingestor (dedupe on the provider message id, NFR-03).
     /// </summary>
     public bool WasDuplicate { get; init; }
 }

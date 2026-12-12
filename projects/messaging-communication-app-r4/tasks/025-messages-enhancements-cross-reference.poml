@@ -4,7 +4,7 @@
     <title>messages-enhancements-r1 cross-reference: attachments shipped in r4, ACS removed (FR-18)</title>
     <phase>3 Transport (ACS retirement)</phase>
     <gate>after 022</gate>
-    <status>not-started</status>
+    <status>completed</status>
     <rigor>MINIMAL</rigor>
     <rigor-reason>Documentation-only cross-reference in another project's README and requirements.</rigor-reason>
     <model-tier>sonnet</model-tier>
@@ -78,4 +78,6 @@
     <skill>.claude/skills/task-execute/SKILL.md</skill>
     <protocol>Before starting, load all files listed in &lt;knowledge&gt;&lt;files&gt;. Follow task-execute for the pre-execution checklist.</protocol>
   </execution>
+  <completion-notes>2026-12-11: dated r4 notes added to projects/messages-enhancements-r1/README.md (attachments delivered by r4, ACS retired, link to amended ADR-046) and requirements.md MR-4 (live channel per ADR-046 A1 decision 8: Web PubSub / SignalR or the notification spine). Only added lines (12), no other file changed.
+  rework: none task 025</completion-notes>
 </task>

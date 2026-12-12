@@ -3,7 +3,7 @@
   <!-- NOTE: no attribute VALUE in this file may contain an apostrophe.
        `pac solution import` rejects the solution with noAposStringType.
        Apostrophes inside XML comments are fine. -->
-  <control namespace="Spaarke.Records" constructor="RecordSection" version="1.0.1"
+  <control namespace="Spaarke.Records" constructor="RecordSection" version="1.0.3"
            display-name-key="Spaarke Record Section"
            description-key="Read-only titled section of stored values for any Dataverse form, laid out by the layoutJson property. Optional collapse, Refresh button and toolbar slots. Entity and record are self-detected from the form context."
            control-type="virtual">
@@ -44,6 +44,10 @@
     <property name="refreshOnSubgrids" display-name-key="Refresh on subgrid change"
               description-key="Comma-separated subgrid control names. When the row count of one changes, Refresh runs after 2 seconds. Requires Refresh API path."
               of-type="SingleLine.Text" usage="input" required="false" />
+    <!-- Optional bound property (ebilling-r1 task 206). Not required, so existing placements are unaffected. -->
+    <property name="reloadOnChange" display-name-key="Reload on change"
+              description-key="Re-read the section when this column changes. Bind it to Modified On to refresh the figures after each save. The control only watches the value and never writes it."
+              of-type="DateAndTime.DateAndTime" usage="bound" required="false" />
     <property name="showAiSummary" display-name-key="Show AI summary"
               description-key="Show the AI summary button when the table has the summary column."
               of-type="TwoOptions" usage="input" required="false" default-value="true" />

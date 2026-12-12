@@ -153,7 +153,6 @@ resource lifecyclePolicy 'Microsoft.Storage/storageAccounts/managementPolicies@2
 // Owner 2026-10-21 (ebilling-r1 re-plan Q5): the identity holds no data role at
 // account scope; it is granted only on the containers it uses, so a container it
 // does not list (another workload's, or the eBilling file store's) is not readable.
-// Same pattern as acs-communication.bicep's dead-letter writer.
 // ============================================================================
 
 // Storage Blob Data Contributor built-in role ID

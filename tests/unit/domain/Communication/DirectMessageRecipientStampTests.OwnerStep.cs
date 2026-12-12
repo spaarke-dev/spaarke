@@ -14,7 +14,7 @@ namespace Sprk.Bff.Api.Tests.Services.Communication;
 
 /// <summary>
 /// field-mapping-server-write-path-r1 task 054 piece 3a, through the real entry points: every join path (the send with no thread
-/// id, the respond into a thread, the inbound capture) runs the one owner step, and a 1:1 message send is refused before anything
+/// id, the respond into a thread) runs the one owner step, and a 1:1 message send is refused before anything
 /// is sent when the Direct message owner team is configured but unusable (409) or cannot be read (503). No Direct setting at all
 /// sends as before.
 /// </summary>
@@ -195,18 +195,6 @@ public partial class DirectMessageRecipientStampTests
         _messageOwnerTeam.Should().Be(team);
     }
 
-    [Fact]
-    public async Task InboundJoin_WithAResolvedLookup_MovesTheMessageToTheDirectTeam()
-    {
-        var team = ArrangeTheOwnerStepWorld();
-        _messageRow = MessageRow(sentBy: null); // an inbound row carries no sender until the join stamps the mapped one
-
-        await InboundHandler(Join(DirectThread), OwnerStep(new DirectMessageOwnerTeamDouble().WithDirectTeam(team).Lookup()))
-            .ProcessAsync(InboundJob(SenderChatId), CancellationToken.None);
-
-        _messageOwnerTeam.Should().Be(team);
-    }
-
     // ── fm 054 (F1): the participant rows the path itself writes move with the message ───────────────────────────────────
 
     [Fact]
@@ -223,22 +211,6 @@ public partial class DirectMessageRecipientStampTests
         _participantRows.Should().NotBeEmpty("the send writes its participant index");
         _participantRows.Values.Should().OnlyContain(r => OwningTeamOf(r) == team,
             "the participant rows are written before the message moves, so they move with it");
-    }
-
-    [Fact]
-    public async Task InboundJoin_WithAResolvedLookup_TheParticipantRowsTheCaptureWrites_AreOwnedByTheDirectTeam()
-    {
-        var team = ArrangeTheOwnerStepWorld();
-        ArrangeTheParticipantIndex();
-        _messageRow = MessageRow(sentBy: null);
-
-        await InboundHandler(Join(DirectThread), OwnerStep(new DirectMessageOwnerTeamDouble().WithDirectTeam(team).Lookup()),
-                ParticipantIndexer())
-            .ProcessAsync(InboundJob(SenderChatId), CancellationToken.None);
-
-        _messageOwnerTeam.Should().Be(team);
-        _participantRows.Should().NotBeEmpty("the capture writes its participant index");
-        _participantRows.Values.Should().OnlyContain(r => OwningTeamOf(r) == team);
     }
 
     [Fact]
@@ -406,15 +378,6 @@ public partial class DirectMessageRecipientStampTests
     {
         await Service(resolver: null, ownerStep: OwnerStep(DirectMessageOwnerTeamDouble.Unconfigured()))
             .SendAsync(MessageRequest() with { ThreadId = DirectThread }, Caller(), CancellationToken.None);
-
-        StepRanFor(DirectThread);
-    }
-
-    [Fact]
-    public async Task InboundJoin_RunsTheOwnerStep()
-    {
-        await InboundHandler(Join(DirectThread), OwnerStep(DirectMessageOwnerTeamDouble.Unconfigured()))
-            .ProcessAsync(InboundJob(SenderChatId), CancellationToken.None);
 
         StepRanFor(DirectThread);
     }

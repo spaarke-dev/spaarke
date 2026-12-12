@@ -82,10 +82,9 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
     /// reply's parent thread (email ancestry) or create a fresh thread (NFR-02, non-fatal).
     /// </param>
     /// <param name="scopeFactory">
-    /// Scope factory used to reach the Scoped <see cref="IIdempotencyService"/> from this Singleton service
-    /// (the codebase's canonical Singleton→Scoped bridge). Used on the outbound MESSAGE path (task 051 / FR-04)
-    /// to mark our own ACS message id processed so the Event Grid echo of our outbound message is a no-op inbound
-    /// (echo-dedup). Optional so existing unit constructions keep compiling; production DI always supplies it.
+    /// Scope factory used to reach Scoped services (<see cref="IIdempotencyService"/>, SPE access) from this Singleton service
+    /// (the codebase's canonical Singleton→Scoped bridge). (The ACS echo-dedup mark it once served on the Message path was removed, r4 task 023.)
+    /// Optional so existing unit constructions keep compiling; production DI always supplies it.
     /// </param>
     /// <param name="directThreadAccess">
     /// Direct 1:1 thread access mechanics (task 043 / FR-09) — invoked best-effort right after an outbound
@@ -974,7 +973,6 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
                     ChannelType = request.CommunicationType,
                     Direction = CommunicationDirection.Outgoing,
                     Message = envelope,
-                    AcsThreadId = null, // outbound ACS thread id is assigned by the inbound echo path in R1
                     // Ontology task 176 (D-216): the budget inquiry's new thread is created Private.
                     CreatePrivate = request.CreateThreadPrivate,
                     // Task 010 (FR-06): a new record thread's owner reads the send's or the job run's configuration cache.
@@ -1226,8 +1224,8 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
 
     /// <summary>
     /// Resolves the outbound message's sending participant from the authenticated user's claims: the Entra
-    /// <c>oid</c> → Dataverse <c>systemuserid</c> (the durable key <see cref="Acs.IAcsIdentityService"/> maps to
-    /// an ACS <c>communicationUserId</c>). Returns the participant plus the user's email + display name for the
+    /// <c>oid</c> → Dataverse <c>systemuserid</c> (the durable key the participant index and the sender stamp use).
+    /// Returns the participant plus the user's email + display name for the
     /// persisted record + sender display. Throws RFC 7807 <see cref="SdapProblemException"/> (400) when the
     /// claims or the systemuser mapping cannot be resolved — a message cannot be sent without a sending identity.
     /// </summary>
@@ -1277,7 +1275,7 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
             throw new SdapProblemException(
                 code: "SENDER_NOT_RESOLVED",
                 title: "Sender Not Resolved",
-                detail: "The sending user has no Dataverse systemuser record; cannot act as an ACS participant.",
+                detail: "The sending user has no Dataverse systemuser record; cannot act as a message participant.",
                 statusCode: 400,
                 extensions: new Dictionary<string, object> { ["correlationId"] = correlationId });
         }
@@ -1293,7 +1291,7 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
     /// <summary>
     /// Builds — BEFORE the send — the one <c>sprk_communication</c> (type=Message, Direction=Outgoing) the outbound
     /// message persists as, with its filing and owner decided (task 146 r1). The caller creates it (r4 task 022: no ACS id is
-    /// written). Mirrors <see cref="Channels.MessagingIngestor"/>'s persist shape for the inbound direction so both directions
+    /// written). The same persist shape the inbound email writers use, so both directions
     /// land one comparable record.
     /// <para>Task 065 (external-access r3, owner 2026-10-13): <c>sprk_sentby</c> is the resolved sending systemuser, and
     /// <c>sprk_isinternalonly</c> is written explicitly — the request's value, else <c>false</c>, except a message into
@@ -2293,8 +2291,8 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
     /// Resolves the outbound message's <c>sprk_communicationthread</c>. Two paths (task 062 / FR-12):
     /// <b>(1) Explicit target</b> — when <see cref="SendCommunicationRequest.ThreadId"/> is supplied (the
     /// "respond into the current thread" case), the lookup is stamped DIRECTLY to that thread, bypassing the
-    /// ACS-thread find-or-create resolver below entirely (R1 has no live channel — see the field's doc
-    /// comment; ACS-thread-session reuse is R2). <b>(2) Find-or-create</b> — otherwise, the task-040
+    /// thread find-or-create resolver below entirely (R1 has no live channel — see the field's doc
+    /// comment). <b>(2) Find-or-create</b> — otherwise, the task-040
     /// <see cref="IThreadResolver"/> with no channel key: <paramref name="createWhenNoChannelKey"/> creates a new thread, else the
     /// fallback ladder files the message into its record's default thread (r4 task 022). Both paths are best-effort /
     /// non-fatal (NFR-02) — a resolve failure MUST NOT fail the send. <paramref name="direction"/> is the row's
@@ -2362,7 +2360,7 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
     /// <summary>
     /// R1 "respond into the current thread" explicit-target path (task 062 / FR-12). Stamps
     /// <c>sprk_communication.sprk_communicationthread</c> directly to <paramref name="threadId"/> — no
-    /// find-or-create, no ACS-thread key lookup (see <see cref="SendCommunicationRequest.ThreadId"/> for the
+    /// find-or-create, no thread key lookup (see <see cref="SendCommunicationRequest.ThreadId"/> for the
     /// R1-vs-R2 scope note). Chains the SAME task-043 Direct-thread message-access grant the find-or-create
     /// path uses, so a message stamped this way is equally visible under the impersonated read (task 050).
     /// Best-effort / non-fatal (NFR-02): a stamp failure MUST NOT fail the already-sent + persisted message.
@@ -2429,15 +2427,15 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
 
     /// <summary>
     /// Posts a message to a record's thread AS the resolved external-plane caller (FR-11): ONE <c>sprk_communication</c>
-    /// (type Message) regarding the record, and nothing sent anywhere — no channel dispatch, no Graph, no ACS, no OBO.
+    /// (type Message) regarding the record, and nothing sent anywhere — no channel dispatch, no Graph, no OBO.
     /// The caller (the external route) has already decided the record is in the author's accessible set with Create.
     /// </summary>
     /// <remarks>
     /// <para><b>Same pipeline, no send.</b> The row is filed by the SAME steps every outbound communication takes:
     /// <see cref="ResolveOutboundOwnerAsync"/> (ADR-024 regarding lookup through <see cref="RegardingLookupMap"/>, the FR-26
     /// core-ancestor stamp, the denormalized regarding fields, then the owner — the record's team; a refusal is a 409 and
-    /// nothing is written). Thread assignment is the existing best-effort message-thread step: with no ACS thread id the
-    /// resolver files the post in the record's default thread (Tier 2), as an outbound chat message with no ACS id is.</para>
+    /// nothing is written). Thread assignment is the existing best-effort message-thread step: with no channel key the
+    /// resolver files the post in the record's default thread (Tier 2), as an outbound chat message with no channel key is.</para>
     /// <para><b>Author.</b> From the resolved principal only (FR-11, FR-25): the creator stamp is
     /// <see cref="Sprk.Bff.Api.Infrastructure.ExternalAccess.ExternalDataService.StampCreator(Entity, Sprk.Bff.Api.Infrastructure.ExternalAccess.CallerPrincipal)"/>
     /// (<c>sprk_createdbyperson</c> or <c>sprk_createdbycontact</c>), decided BEFORE anything is read or written, so an
@@ -2694,10 +2692,10 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
                 });
         }
 
-        // Branch: MESSAGE (ACS Chat) sends take the persist-on-send + echo-dedup path (task 051 / FR-04).
+        // Branch: MESSAGE sends take the persist-on-send path (task 051 / FR-04; no transport since r4 task 022).
         // Dispatch still flows through the SAME CommunicationChannelDispatcher (ADR-045 — no second send path);
         // this branch only supplies the messaging-specific sender-identity + persistence shape (participant, not
-        // mailbox; ACS correlation ids; echo-dedup mark), mirroring the SendMode.User branch below.
+        // mailbox), mirroring the SendMode.User branch below.
         // fm task 056b: a request carrying a private context must be a private message (a Message into the caller's own 1:1 Direct
         // thread, nobody in To/Cc/Bcc, no association or inheritance); anything else is a 400 before anything is read or sent.
         if (request.PrivateContext is not null)
@@ -2723,18 +2721,8 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
         // Step 1: Validate request (shared mailbox path)
         ValidateRequest(request, correlationId);
 
-        // Step 1b: Download and validate attachments (if any)
-        List<ChannelAttachment>? fileAttachments = null;
-        IReadOnlyList<OutboundAttachmentSource>? attachmentSources = null;
-        if (request.AttachmentDocumentIds is { Length: > 0 })
-        {
-            var prepared = await TimeSendStage("attachments-download", () => DownloadAndBuildAttachmentsAsync(
-                request.AttachmentDocumentIds, correlationId, cancellationToken, recordVersions: request.DeferPostSend));
-            fileAttachments = prepared.Attachments;
-            attachmentSources = prepared.Sources;
-        }
-
-        // Step 2: Resolve sender
+        // Step 2: Resolve sender (bff-performance-r1 task 023: before the attachments are downloaded, so a refused sender or a
+        // sender at its daily limit is answered at once instead of after every attachment has been read)
         var senderResult = _senderValidator.Resolve(request.FromMailbox);
         if (!senderResult.IsValid)
         {
@@ -2786,6 +2774,17 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
                     ["sendsToday"] = senderAccount.SendsToday,
                     ["dailySendLimit"] = senderAccount.DailySendLimit.Value
                 });
+        }
+
+        // Step 1b: Download and validate attachments (if any)
+        List<ChannelAttachment>? fileAttachments = null;
+        IReadOnlyList<OutboundAttachmentSource>? attachmentSources = null;
+        if (request.AttachmentDocumentIds is { Length: > 0 })
+        {
+            var prepared = await TimeSendStage("attachments-download", () => DownloadAndBuildAttachmentsAsync(
+                request.AttachmentDocumentIds, correlationId, cancellationToken, recordVersions: request.DeferPostSend));
+            fileAttachments = prepared.Attachments;
+            attachmentSources = prepared.Sources;
         }
 
         // Step 2c (task 146 r1, verifier item 10): the communication's record — its filing and OWNER — is prepared BEFORE
@@ -3167,24 +3166,6 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
                 });
         }
 
-        // Step 1c: Download and validate attachments (if any)
-        List<ChannelAttachment>? fileAttachments = null;
-        IReadOnlyList<OutboundAttachmentSource>? attachmentSources = null;
-        if (request.AttachmentDocumentIds is { Length: > 0 })
-        {
-            var prepared = await TimeSendStage("attachments-download", () => DownloadAndBuildAttachmentsAsync(
-                request.AttachmentDocumentIds, correlationId, ct, recordVersions: request.DeferPostSend));
-            fileAttachments = prepared.Attachments;
-            attachmentSources = prepared.Sources;
-        }
-
-        // Step 1d (ebilling-r1 task 151c-1a): files a server caller holds in memory join the document attachments, under the same count
-        // and total-size limits applied to the combined list. They go to the mail channel only: no document, attachment row or archived copy.
-        if (request.ServerSend is { Attachments.Count: > 0 } serverSend)
-        {
-            fileAttachments = MergeServerAttachments(fileAttachments, serverSend.Attachments, correlationId);
-        }
-
         // Step 2: Resolve user email from claims (no ApprovedSenderValidator for user mode)
         // Check multiple claim types: v2.0 tokens use preferred_username/email,
         // v1.0 tokens use upn/unique_name, ClaimTypes.Email maps to xmlsoap email claim
@@ -3209,6 +3190,26 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
         // Step 2b (issue #2033, NFR-01): the caller sends as themselves, so their Dataverse user must be ENABLED. Checked
         // before anything is sent or written; a disabled user (still active in Entra) is refused, and a failed read refuses.
         var senderSystemUserId = await RequireEnabledSenderAsync(userObjectId, correlationId, ct);
+
+        // Step 2c-pre: Download and validate attachments (if any). bff-performance-r1 task 023: after the sender checks above, so a
+        // caller with no email claim or no enabled Dataverse user is refused at once instead of after every attachment has been read.
+        List<ChannelAttachment>? fileAttachments = null;
+        IReadOnlyList<OutboundAttachmentSource>? attachmentSources = null;
+        if (request.AttachmentDocumentIds is { Length: > 0 })
+        {
+            var prepared = await TimeSendStage("attachments-download", () => DownloadAndBuildAttachmentsAsync(
+                request.AttachmentDocumentIds, correlationId, ct, recordVersions: request.DeferPostSend));
+            fileAttachments = prepared.Attachments;
+            attachmentSources = prepared.Sources;
+        }
+
+        // Step 2c-pre (ebilling-r1 task 151c-1a): files a server caller holds in memory join the document attachments, under the same
+        // count and total-size limits applied to the combined list. They go to the mail channel only: no document, attachment row or
+        // archived copy.
+        if (request.ServerSend is { Attachments.Count: > 0 } serverSend)
+        {
+            fileAttachments = MergeServerAttachments(fileAttachments, serverSend.Attachments, correlationId);
+        }
 
         _logger.LogInformation(
             "Sending as user (OBO) | CorrelationId: {CorrelationId}, UserEmail: {UserEmail}",

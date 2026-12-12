@@ -266,17 +266,6 @@ public class RecordOwnerAssignmentCensusTests
             + "the Finance file store, no SPE document) or any write."),
 
         // ── Waived─────────────────────────────────────────────────────────────────────────────────────────────
-        new CensusEntry("MessagingIngestor.cs", "sprk_communication", 1, Disposition.Waived,
-            "An inbound chat message names no parent at create, so it keeps its creator: task 146 escalation E1, ACCEPTED "
-            + "by owner round 10 item 8 (2026-10-03) — unfiled communications (inbound, chat, outbound naming no record) "
-            + "keep their creator as owner; filed ones are routed secure-if-any. The per-user master thread keys on the "
-            + "message's owner and Direct-thread privacy rests on per-participant shares. It is filed only by joining a "
-            + "record thread, which re-derives its owner (ThreadResolver JOIN → ReparentAsync). The registry names this "
-            + "rule UnfiledCommunicationKeepsCreator (the unified service refuses such a create); this file is its only "
-            + "creator on the chat path, pinned by InboundIngestionCreatorsGuardTests (task 034). The Direct owner rule is "
-            + "not this file's: after the join the only owner change is DirectMessageOwnerStep (fm 054 piece 3a), called "
-            + "from here and pinned by the same guard.",
-            WaiverKind.Permanent),
         new CensusEntry("DirectThreadAccessService.cs", "sprk_communicationthread", 1, Disposition.Waived,
             "A Direct (two-party) thread has no regarding record and is private by per-participant shares — per-user by "
             + "design (task 146 constraint 'per-user artifacts'; escalation E2).",
@@ -290,10 +279,6 @@ public class RecordOwnerAssignmentCensusTests
             + "never a secure child, so it is not in the Secure Record Owner role set or the creator-person set; the requester is recorded on "
             + "the run (sprk_initiatedby) and the document (sprk_createdbyperson). OWNER DECISION NEEDED if a Console request may be "
             + "filed under a secure record later: then it becomes Routed and needs the role-set and creator-person columns.",
-            WaiverKind.Permanent),
-        new CensusEntry("MessagingThreadKeyStrategy.cs", "sprk_communicationchannelref", 1, Disposition.Waived,
-            "The ACS thread-key mapping row: a transport key (ACS thread id → thread), no record content or "
-            + "participants; read only by the BFF app-only.",
             WaiverKind.Permanent),
         new CensusEntry("DataverseServiceClientImpl.cs", "sprk_processingjob", 1, Disposition.Waived,
             "An Office job-tracking row (status and progress), authorized by its sprk_initiatedby creator lookup and "
@@ -875,7 +860,7 @@ public class RecordOwnerAssignmentCensusTests
         new OwnerWriteEntry("DirectMessageOwnerStep.cs", "WriteDirectTeamOwnerAsync", 1, OwnerWriteKind.DirectMessageTeam,
             "The Direct owner rule's one writer (fm 054 pieces 3a and 3b): a Direct 1:1 message filed under no record, and the content "
             + "rows that had its owner, to the resolved Direct message owner team. Reached from the join (GrantAtJoinAsync / "
-            + "OwnDirectAfterContentAsync, MessagingIngestor and CommunicationService) and from an unfile (AfterReparentAsync, behind "
+            + "OwnDirectAfterContentAsync, from CommunicationService) and from an unfile (AfterReparentAsync, behind "
             + "UnfiledOwnershipFor on the four re-file writers). Owner only, conditional on the row version, evicted and read back; no "
             + "other member of the server assigns a communication to the Direct team (DirectMessageOwnerStepGuardTests)."),
 
@@ -4540,7 +4525,6 @@ public class RecordOwnerAssignmentCensusTests
     {
         ["RunRecorder.cs"] = "rules evaluation run record (task 401): written by the rules.evaluate job for the engine; no person started the chain",
         ["IncomingCommunicationProcessor.cs"] = "inbound mail: nobody in the organisation asked for it (the sender is outside it)",
-        ["MessagingIngestor.cs"] = "inbound channel message (E1, keeps the application as creator): no BFF caller",
         ["CommunicationParticipantIndexer.cs"] = "derived index rows of a communication: system work",
         ["CommunicationEnrichmentService.cs"] = "background enrichment and its review logs: system work",
         ["TodoGenerationService.cs"] = "scheduled to-do generation: system work",

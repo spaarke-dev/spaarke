@@ -34,10 +34,6 @@
 //                                cache since D-12; Microsoft.Cache/redisEnterprise
 //                                since task 242)
 //   - Microsoft.OperationalInsights (modules/monitoring.bicep — Log Analytics workspace)
-//   - Microsoft.EventGrid      (modules/acs-communication.bicep — system topic + event
-//                                subscription; conditional on deployAcsMessaging)
-//   - Microsoft.Communication  (modules/acs-communication.bicep — ACS resource;
-//                                conditional on deployAcsMessaging)
 //   - Microsoft.SignalRService (modules/signalr.bicep; conditional on signalrEnabled,
 //                                ADR-032 feature flag)
 //   T186 (2026-10-14): the conditional modules' namespaces are registered up front too. A
@@ -73,9 +69,7 @@ public sealed class SubscriptionReadinessOptions
         "Microsoft.Insights",
         "Microsoft.Cache",
         "Microsoft.OperationalInsights",
-        "Microsoft.EventGrid",
         "Microsoft.SignalRService",
-        "Microsoft.Communication",
         // eBilling: a prod stamp's file store deploys Microsoft.Security/defenderForStorageSettings (ebilling-file-store.bicep).
         "Microsoft.Security",
     };
