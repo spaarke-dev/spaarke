@@ -28,7 +28,8 @@ No assertion, test name, `[Theory]` row or attribute changed, and no test was ad
   `RegisteredDefault.Of<CallerRecordAccessProbe>(services)`; no new copy of the helper). `Use(spe, entities, access, probe = null)` sets the slots
   and returns the host; it throws in per-test mode. `CreateHost` throws if a shared host is built twice (no `WithWebHostBuilder`).
 - No state to reset on the shared host: the identity route reads no cache (`IAccessDataSource` is replaced, so `CachedAccessDataSource` is bypassed)
-  and each test's doubles live in the slots, which `SharedHost.EndTest` clears.
+  and each test's doubles live in the slots. `SharedHostFixture.CreateSlot` registers `slot.Reset` as a reset action, which `SharedHostFixture.BeginTest`
+runs before the next test; `EndTest` only clears the in-use mark.
 
 ### DocumentProfileTestWebAppFactory
 
@@ -54,17 +55,22 @@ constructor (if that throws the first is ended and the exception rethrown) and e
    It cannot without changing a shared fixture file under `data-mutation/OfficeVersionSave/` (the identity route needs `CustomWebAppFactory` /
    `FakeAuthHandler` and strict generic-entity/access doubles; the save host is an `OfficeTestWebAppFactory` world). That is an escalation, so I did not.
    The deferral is resolved in the sense that matters: the per-test `WithWebHostBuilder` host is gone, the ratchet entry is removed, and both hosts are
-   shared fixtures. Budget row stays 2 with a new reason (see `host-budget/032.md`). Needs an owner decision if 1 is still wanted.
+   shared fixtures. Budget row stays 2 with a new reason (see `host-budget/032.md`).
+   **Owner decision, 2026-12-12: "Accept 2 hosts".** `OfficeAttachmentSaveNamingTests` keeps 2 hosts. Reasons: only one test ever built the identity host,
+   and merging the harnesses conflicts (the `IDataverseService` composite answers `IGenericEntityService` on the save host, and the two hosts use different
+   auth handlers). Same two-fixture shape as the task 021 precedent.
 2. **Two-factory test in `DocumentCreateOwnershipContractTests`** (`PostDocument_AContainerThatIsNotTheCallersBusinessUnitContainer_IsTheSame403_AndWritesNothing`).
    The old test built two hosts and compared the 403s. On one host the two requests are made in sequence with `noPrivilege.HoldsCreate = false` set between them,
    so the assertions on `otherContainer.CreatedRequests` / `Ownership.Requests` now observe the one shared double after both requests. They are the same
    assertions and still prove "writes nothing" (a write by either request would show). Assertion text unchanged.
-3. **Probe override, two tests prove nothing about the swap (needs a NAMED owner exception).** The `Probe` slot is an optional override because the old per-test
+3. **Probe override, two tests prove nothing about the swap (named owner exception granted 2026-12-12, see `decisions.md`, entry "Optional-slot exception: task 032 DocumentIdentityContractTests withheld rows").** The `Probe` slot is an optional override because the old per-test
    host left the probe at its default for most tests. The two tests that set `Probe(matterId, AccessRights.None)`
    (`ResolveIdentity_ForAnArchiveWithNoSlot_WhenTheCallerMayNotReadTheRecord_Returns200WithoutTheCard_AndSaysItIsWithheld` and
    `GetDocumentIdentity_ForAnArchiveWithNoSlot_WhenTheCallerMayNotReadTheRecord_Returns200WithoutTheCard_AndSaysItIsWithheld`) assert "card withheld", which the
-   host's default fail-closed probe gives too, so they cannot show the swap took effect. I did not assume an exception. Seed S1 shows the guard itself
+   host's default fail-closed probe gives too, so they cannot show the swap took effect. Seed S1 shows the guard itself
    is still tested (both fail when the production check is reverted), but not that the override reaches the route. The two "MayReadIt" tests do prove the swap (card shown).
+   A strict `Probe` slot was rejected: all three identity handlers take `CallerRecordAccessProbe` from `[FromServices]` (`FileAccessEndpoints.cs:281, 307, 340`),
+   so 23 tests that pass no probe would need a hard-coded double, which conversion-procedure section 2 forbids.
 4. `DocumentIdentityTestWebAppFactory` went from `internal sealed` to `public` (class-fixture requirement); its per-test constructor is unchanged.
 5. Ledger BEFORE shows 9 hosts for `DocumentCreateOwnershipContractTests` against a budget of 8 (the two-factory test builds 2); AFTER is 1.
 
@@ -100,12 +106,13 @@ Each run with the six classes, once with the unconverted test files and once wit
 | Seed (src file, one line) | Failing before | Failing after | Identical | Tests |
 |---|---|---|---|---|
 | S1 `Api/FileAccessEndpoints.cs` `CallerMayReadDerivedRecordAsync`: `return (rights & AccessRights.Read) == AccessRights.Read;` becomes `return true;` | 2 | 2 | yes | the two `..._WhenTheCallerMayNotReadTheRecord_Returns200WithoutTheCard_AndSaysItIsWithheld` tests of `DocumentIdentityContractTests` |
+| S2 `Api/DataverseDocumentsEndpoints.cs` `AuthorizeDocumentCreateAsync`: `if (!RecordContainerResolver.IsSameContainerId(decision.ContainerId, request.ContainerId))` becomes `if (!RecordContainerResolver.IsSameContainerId(decision.ContainerId, request.ContainerId) && decision.ContainerId is null)` (the business-unit container check passes wrongly; compiles). Run with `DocumentCreateOwnershipContractTests` only, throwaway detached worktrees at `057873fd8d` and at this branch's HEAD `2411816783`, removed after | 1 | 1 | yes | `DocumentCreateOwnershipContractTests.PostDocument_AContainerThatIsNotTheCallersBusinessUnitContainer_IsTheSame403_AndWritesNothing` (7 of 8 pass in both) |
 | S3 `Api/FileAccessEndpoints.cs` `GetDocumentIdentity`: `document_not_found` answered 410 instead of 404 | 1 | 1 | yes | `DocumentIdentityByIdContractTests.GetIdentity_WhenTheRowIsGoneAfterAuthorization_Returns404ProblemDetails` |
 | S4 `Api/DataverseDocumentsEndpoints.cs`: line `.AddDocumentAuthorizationFilter("read")` removed from the GET `/{id}` route | 1 | 1 | yes | `DocumentProfileContractTests.GetDocument_WhenCallerLacksReadOnTheDocument_Returns403AndLeaksNoProfileData` |
 | S5 `Api/DataverseDocumentsEndpoints.cs` create route: `request.OwningTeamId = owningTeamId;` commented out | 1 | 1 | yes | `DocumentCreateOwnershipContractTests.PostDocument_WhenTheBodyNamesAnOwnerTeamAndAnId_OwnsItByTheCallersTeam_AndNeverTakesTheId` |
 
-Not completed: S2 (skipping the create-privilege check at `if (!holdsCreate)`) failed to build as written (`if (false)` is CS0162, an error here);
-the corrected form was not run because the session was interrupted and four seeds already satisfy the brief's three. S6 (swap name/number in the related-record card)
+S2 was first tried as skipping the create-privilege check at `if (!holdsCreate)`, which failed to build (`if (false)` is CS0162, an error here); it was
+rerun on 2026-12-12 as the container-check seed in the table (the review's K3 finding: that test changed its act sequence and no seed covered it). Not completed: S6 (swap name/number in the related-record card)
 was started and interrupted by the restart: no result, nothing to report. The seed patches are described here in words only.
 
 ## Keeps own host
