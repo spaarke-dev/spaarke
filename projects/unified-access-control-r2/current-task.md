@@ -16,26 +16,23 @@
 |---|---|
 | **Mode** | Wrap-up, extended. uac-r2 is the access gate for peers and runs EVERY dev BFF deploy. A live action needs the owner's go IN THIS SESSION for an exact SHA; a relayed go is not a go. Agents never change app settings or Key Vault (names only). At most 2 agents; Opus for authorization work (two passes for auth). Don't merge other sessions' PRs. |
 | **Live** | Dev BFF 8599517c8b (80), GATE PASS ~18:02Z. Rollback = 79 b2414faad9 (C:/wtdep79). C:/wtdep78p can go. |
-| **NEXT ACTION** | Repeat every test/gate result produced between 08:52 local and EXPO off (machine instability). Restart the #4177 pass 1 that the shutdown interrupted. Scoped checks when the fix heads arrive: #4186 (word-add-in), 413a-4 pass 2 (rules). Then the open owner questions below. |
+| **NEXT ACTION** | Wait for fix heads: #4177 pass 2 (rules: F1 recipient access check + skip externals, F2 RI task regression, :213 lookup read, tests, log type only), 413a-4 pass 2 (rules, after gate re-run; rules-branch 054a066b3b re-run settles the unverified 421 merge), #4186 scoped check (word-add-in re-running all gates). Then cut candidate 81 (master at/after #4219 merge; includes #4204, #4070, #4219), build/test/edge check, ask owner for deploy go. |
 
 ## Open owner questions
-2. **Pairing column on dev:** run `scripts/Deploy-ExternalRecordAccessPairedSystemUser.ps1 -EnvironmentUrl https://spaarkedev1.crm.dynamics.com -BffApplicationIds 5967251e-171c-46fe-a6c2-ef843c90309d,1e40baad-e065-4aea-a8d4-4b7ab273458c -Apply`, then `-Verify` (dry run done: creates sprk_externalrecordaccess.sprk_pairedsystemuser + FLS only). Fixes #4183 cause (1).
-4. **Field-mapping DI-045 live check:** set dev app setting FieldMappingPush__ChildWriteBudgetSeconds=3 (restart) after 80 gate, field-mapping runs ONE push, then remove it (second restart). Owner go needed in THIS session.
-3. **Delete the 5 orphan dev work assignments** (425fa95a, 4dbaa0c7, 778e74d1, c725d730, 8a39fc23 — names in decisions.md) and their children: 1 event, 1 communication thread, 1 communication, 2 signals; grant rows (13 assignedaccess, 7 externalrecordaccess) via the grant lifecycle/R4. Owner rule 2026-12-12: deleting cascades to children (#4187). Fixes #4183 cause (2).
+1. **Pairing column on dev:** run `scripts/Deploy-ExternalRecordAccessPairedSystemUser.ps1 -EnvironmentUrl https://spaarkedev1.crm.dynamics.com -BffApplicationIds 5967251e-171c-46fe-a6c2-ef843c90309d,1e40baad-e065-4aea-a8d4-4b7ab273458c -Apply`, then `-Verify` (dry run done). Fixes #4183 cause (1).
+2. **Delete the 5 orphan dev work assignments** (425fa95a, 4dbaa0c7, 778e74d1, c725d730, 8a39fc23; names in decisions.md) and their children: 1 event, 1 communication thread, 1 communication, 2 signals; grant rows (13 assignedaccess, 7 externalrecordaccess) via the grant lifecycle/R4. Owner rule: deleting cascades to children (#4187). Fixes #4183 cause (2).
 
-## Agents running
-- #4179: PR #4196 open (186f0ae134, 2 passes + scoped check done). After merge it rides a candidate; a live long-query batch probe on dev after that deploy.
-- IP 038 code pass 1 (Opus) on C:/wt/ip038 9bdc9e1e5c..33261008f7.
+## Candidate 81 (requested, not cut)
+ebilling #4204 7df77d8378 (rollups rewrite sprk_monthlyspendtimeline once, D-61 budget; ebilling imports RecordSection 1.0.4 + Set-EbillingFinancialsSection after GATE); mcp-r2 #4070 5e8b51e2ac (latency re-measure after LIVE); messaging #4219 (ACCEPTED, auto-merge; send me the merge SHA).
 
 ## Reviews queued / waiting on peers
-- **rules 421:** COMPLETE (a805525208). K3 confirm-assignment wiring → scoped check when sent.
-- **rules 409b:** COMPLETE (62b98cdd18).
-- **rules 413a-4:** pass 1 FIX sent (f1cd401fa7: stored passing faults, row type code, resolver not configured, 3 must-fires) → pass 2 on the fix head. Index column = owner schema decision before 413b.
-- **word-add-in #4186:** pass 2 FIX sent (AppendTo on S; K4 retry race; ApiException 412) → scoped check on the fix head. Same-type two roots = known limit (prefer-direct rejected).
-- **IP:** 037b COMPLETE (ebe1d55006). 038 design ACCEPTED; code pass 1 running.
-- **#4178:** merge resolution accepted (ArchTests 3396 is genuine); merges on the owner's go in rules session; rides the candidate after 80.
-- Rules 409a/413a-3/418 complete (merged into the rules branch). 406 precondition binding (confirmer only; option 1 run-row store).
-
+- **#4177 (rules, fix/notificationoutbox-recipient-read 3e6219ef91):** pass 1 FIX sent → pass 2 on the fix head (incl. the owner's "internal only").
+- **rules 413a-4:** pass 2 on the re-run fix head (846be8144d or later). Index column = owner schema decision before 413b.
+- **word-add-in #4186:** scoped check on the fix head (AppendTo on S, K4 dropped, 412 catch; §13 citation fix pending).
+- **IP 038a:** ACCEPTED (0c1c088ad2). The IP branch stays off master until a SpaarkeMaster release has all 10 IP tables (owner). IP Pester counts pending (Pester 5 install = owner OK).
+- **#4179:** PR #4196 open; rides a candidate; live long-query batch probe after deploy.
+- **mcp-r3:** told its index lists 33 missing blobs (working files intact); must re-add before committing.
+- Done today: 421, 409b, 4219, IP 038a, DI-045 (cancelled, setting removed).
 ## Issues this session
 #4179 (PR #4196), #4182 (filed), #4198 (Front Door claim: owner team + members team + team-admin screen; owner schedules), #4183 (two causes; see questions 2–3; access rule stays fail-closed), #4187 (delete cascades to children, owner rule).
 
