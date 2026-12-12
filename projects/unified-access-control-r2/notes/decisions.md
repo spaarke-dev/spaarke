@@ -1806,3 +1806,4 @@ Owner decision (ip-module-r1, 2026-12-08): an in-process seam with no public end
   - **K-3:** the direct-grant check must require Organization depth.
   - **K-5:** complete the stamps when the pointer has moved.
   - **Rulings:** ruling B covers the app-only paths; the chat reads run OBO, which is the owner's Organization choice, protected by (e). K-2 is for 701's smoke (a user with neither admin role). K-4 is binding on 700: a per-privilege direct-only census exception, not the role allow-list.
+- **2026-12-12: #4179 fix 5a7572694b** (C:/wtqdv, local). The node runs impersonated as the context systemuser via the existing impersonated query; fails closed (no_run_user / identity_refused / query_failed); fallback removed; IL guard added. Follow-up asked: keep the old value shapes (dates, multi-select etc.), and have the scheduler count no-access users as skipped. Then two passes, then the PR.
