@@ -24,7 +24,7 @@
 
 ## Reviews queued / waiting on peers
 - **rules 421** (task assignment, head 3d22972b71, branch work/spaarke-rules-engine-r1-t421, base 7e77716050): two passes when a slot frees. Portal finding: the external event list doesn't filter by assignee → rule Task text is visible to every external reader of the root (owner awareness). Cross-task: 409b must re-run DecideAssigneesAsync on confirm.
-- **rules 409b:** pass 1 FIX sent (phantom confirmer; ConfirmerOf fail-open; cap) → pass 2 on the fix head.
+- **rules 409b:** pass 1 fixes at 8f55fb02b7 (branch work/spaarke-rules-engine-r1-t409b, base 7e77716050) → pass 2 NEXT when a slot frees (before 421).
 - **rules 413a-4:** (b) accepted (trust only the intact evaluate run's right; a mismatch → unevaluated). Two passes when the head with (b) arrives.
 - **word-add-in #4186:** pass 1 FIX sent; owner chose (A) (also link S) + 5 conditions → pass 2 on the fix head with the access table.
 - **IP:** 037b COMPLETE (ebe1d55006). 038 design ACCEPTED; code pass 1 running.
