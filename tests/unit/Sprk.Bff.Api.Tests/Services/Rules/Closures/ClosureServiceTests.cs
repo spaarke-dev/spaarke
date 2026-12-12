@@ -614,6 +614,52 @@ public sealed class ClosureServiceTests
         _rig.Status(lone).Should().Be(EventStatusCode.Completed);
     }
 
+    // ── uac-r2 ruling on lone members: a member key and no block id closes alone only when the release says it is no block member ──
+
+    [Fact(DisplayName = "409a lone member must-fire: a real block member whose sprk_blockid was natively blanked is 422 block_mismatch; nothing written")]
+    public async Task BlockMemberWithItsBlockIdBlanked_Is422BlockMismatch()
+    {
+        _rig.Rows[ClosureTestRig.TaskA].Attributes.Remove(EngineEventColumns.BlockId);
+
+        var result = await CloseAsync(ClosureTestRig.TaskA);
+
+        result.Refusal!.Status.Should().Be(StatusCodes.Status422UnprocessableEntity);
+        result.Refusal.ErrorCode.Should().Be(ClosureCodes.BlockMismatch);
+        NothingWritten();
+        _rig.Status(ClosureTestRig.SiblingB).Should().Be(EventStatusCode.Open);
+    }
+
+    [Fact(DisplayName = "409a lone member must-fire: a member key with no block id whose rule the release does not hold is 422 block_mismatch (the release says nothing)")]
+    public async Task LoneMemberOfARuleTheReleaseDoesNotHold_Is422BlockMismatch()
+    {
+        var renewal = Guid.Parse("40900000-0000-4000-8000-0000000000aa");
+        _rig.Rows[renewal] = ClosureTestRig.RenewalTask(renewal);
+        _rig.RulesHeld.Clear();
+
+        var result = await CloseAsync(renewal);
+
+        result.Refusal!.ErrorCode.Should().Be(ClosureCodes.BlockMismatch);
+        NothingWritten();
+    }
+
+    [Fact(DisplayName = "409a lone member must-not-fire: a CycleSchedule renewal Task (member key, no block id, no block member in the release) closes alone and its completion is recorded")]
+    public async Task CycleScheduleRenewalTask_ClosesAloneAndRecordsItsCompletion()
+    {
+        var renewal = Guid.Parse("40900000-0000-4000-8000-0000000000aa");
+        _rig.Rows[renewal] = ClosureTestRig.RenewalTask(renewal);
+
+        var result = await CloseAsync(renewal);
+
+        result.Refusal.Should().BeNull();
+        result.Value!.SiblingsClosed.Should().Be(0);
+        result.Value.SiblingsNotClosed.Should().Be(0);
+        result.Value.Completion.Should().Be(nameof(CompletionRecordState.Enqueued));
+        _rig.Status(renewal).Should().Be(EventStatusCode.Completed);
+        _rig.Status(ClosureTestRig.SiblingB).Should().Be(EventStatusCode.Open, "a lone member names no siblings");
+        _rig.BlockReads.Should().Be(0);
+        _rig.RunReads.Should().Be(0);
+    }
+
     // ── uac-r2 pass 1, F2: dates and faults ──
 
     [Fact(DisplayName = "409a F2: a completion date before 1900-01-01 or before the Task was created is 400; the creation day's local eve is accepted")]

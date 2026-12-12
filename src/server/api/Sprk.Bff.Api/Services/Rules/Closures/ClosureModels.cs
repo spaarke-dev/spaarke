@@ -136,15 +136,37 @@ internal sealed record ClosureCaller(Guid SystemUserId, DateOnly Today, Func<Gui
 /// <summary>What a close needs to know about a rule member: its close mode, its class, and its closure group's policy and close gate.</summary>
 internal sealed record ClosureMemberRule(ContentCloseMode CloseMode, ContentTaskClass Class, RuleClosurePolicy Policy, ContentGate CloseGate);
 
+/// <summary>What the applied release says about a member key of a rule (<see cref="ClosureRelease.BlockMembership"/>).</summary>
+internal enum ReleaseMembership
+{
+    /// <summary>The release does not hold the rule at that version, so it says nothing (a close fails closed).</summary>
+    RuleUnknown,
+
+    /// <summary>The key is a block member of the rule (at any version the release holds), whether or not its group is declared.</summary>
+    BlockMember,
+
+    /// <summary>The release holds the rule at that version and no version of it the release holds lists the key as a block member.</summary>
+    NotBlockMember,
+}
+
 /// <summary>The applied release as a close reads it: the catalog (outcomes per Task type) and the rule members.</summary>
 internal sealed class ClosureRelease
 {
     private readonly Func<string, int, string, ClosureMemberRule?> _member;
+    private readonly Func<string, int, string, ReleaseMembership> _membership;
 
-    public ClosureRelease(CatalogSet catalog, Func<string, int, string, ClosureMemberRule?> member)
+    /// <param name="catalog">The release's catalog.</param>
+    /// <param name="member">The member rule of (rule key, version, member key), or null.</param>
+    /// <param name="membership">
+    /// The release's block membership of (rule key, version, member key). When omitted, a key <paramref name="member"/> resolves is a block
+    /// member and anything else is <see cref="ReleaseMembership.RuleUnknown"/>: it never answers "not a block member" (fail closed).
+    /// </param>
+    public ClosureRelease(CatalogSet catalog, Func<string, int, string, ClosureMemberRule?> member, Func<string, int, string, ReleaseMembership>? membership = null)
     {
         Catalog = catalog ?? throw new ArgumentNullException(nameof(catalog));
         _member = member ?? throw new ArgumentNullException(nameof(member));
+        _membership = membership ?? ((ruleKey, version, memberKey) =>
+            _member(ruleKey, version, memberKey) is null ? ReleaseMembership.RuleUnknown : ReleaseMembership.BlockMember);
     }
 
     /// <summary>The release's catalog.</summary>
@@ -152,6 +174,13 @@ internal sealed class ClosureRelease
 
     /// <summary>The member <paramref name="memberKey"/> of rule <paramref name="ruleKey"/> version <paramref name="version"/>, or null when the release has no such member, or its group is not declared.</summary>
     public ClosureMemberRule? FindMember(string ruleKey, int version, string memberKey) => _member(ruleKey, version, memberKey);
+
+    /// <summary>
+    /// uac-r2 ruling on lone members (409a): whether <paramref name="memberKey"/> is a block member of rule <paramref name="ruleKey"/> by the
+    /// release's own definition (the rule's <c>members</c>), never by a row's block column. A Task with a member key and no block id closes alone
+    /// only on <see cref="ReleaseMembership.NotBlockMember"/>, so blanking a real member's block id natively does not escape its block's rules.
+    /// </summary>
+    public ReleaseMembership BlockMembership(string ruleKey, int version, string memberKey) => _membership(ruleKey, version, memberKey);
 
     /// <summary>The close's view of a compiled release.</summary>
     internal static ClosureRelease From(ReleaseBundleContent content)
@@ -164,6 +193,13 @@ internal sealed class ClosureRelease
             var member = rule?.Members?.FirstOrDefault(m => string.Equals(m.Key, memberKey, StringComparison.Ordinal));
             var group = member is null ? null : rule!.ClosureGroups?.FirstOrDefault(g => string.Equals(g.Code, member.ClosureGroup, StringComparison.Ordinal));
             return member is null || group is null ? null : new ClosureMemberRule(member.CloseMode, member.Class, group.Policy, group.CloseGate);
+        },
+        (ruleKey, version, memberKey) =>
+        {
+            var versions = rules.Where(r => string.Equals(r.RuleKey, ruleKey, StringComparison.Ordinal)).ToList();
+            if (versions.Any(r => r.Members?.Any(m => string.Equals(m.Key, memberKey, StringComparison.Ordinal)) == true))
+                return ReleaseMembership.BlockMember;
+            return versions.Any(r => r.Version == version) ? ReleaseMembership.NotBlockMember : ReleaseMembership.RuleUnknown;
         });
     }
 }

@@ -39,5 +39,37 @@ public sealed class ClosureReleaseTests
         var any = withMembers[0];
         release.FindMember(any.RuleKey, any.Version + 1000, any.Members![0].Key).Should().BeNull("another version is another rule");
         release.FindMember(any.RuleKey, any.Version, "no-such-member").Should().BeNull();
+
+        // uac-r2 ruling on lone members: the release's own definition of a block member, never a row's block column.
+        foreach (var rule in withMembers)
+        {
+            foreach (var member in rule.Members!)
+                release.BlockMembership(rule.RuleKey, rule.Version, member.Key).Should().Be(ReleaseMembership.BlockMember);
+        }
+
+        release.BlockMembership(any.RuleKey, any.Version, "period:1/due").Should().Be(ReleaseMembership.NotBlockMember, "the rule is held and lists no such member");
+        release.BlockMembership(any.RuleKey, any.Version + 1000, "period:1/due").Should().Be(ReleaseMembership.RuleUnknown, "the release does not hold that version");
+        release.BlockMembership(any.RuleKey, any.Version + 1000, any.Members![0].Key)
+            .Should().Be(ReleaseMembership.BlockMember, "a member of any held version of the rule stays a block member");
+        release.BlockMembership("no-such-rule", 1, "period:1/due").Should().Be(ReleaseMembership.RuleUnknown);
+
+        var withoutMembers = content.Rules.Select(r => r.Document).FirstOrDefault(d => d.Members is not { Count: > 0 });
+        if (withoutMembers is not null)
+        {
+            release.BlockMembership(withoutMembers.RuleKey, withoutMembers.Version, "period:1/due")
+                .Should().Be(ReleaseMembership.NotBlockMember, "a rule with no block members (a CycleSchedule rule) makes no key a block member");
+        }
+    }
+
+    [Fact(DisplayName = "409a lone member: a release built without a membership answer never says 'not a block member' (fail closed)")]
+    public void ReleaseWithoutMembership_NeverSaysNotABlockMember()
+    {
+        var rule = new ClosureMemberRule(Spaarke.Rules.Model.ContentCloseMode.Quick, Spaarke.Rules.Model.ContentTaskClass.Recommended,
+            Spaarke.Rules.Model.RuleClosurePolicy.FirstCompletes, Spaarke.Rules.Model.ContentGate.Auto);
+        var release = new ClosureRelease(Sprk.Bff.Api.Tests.Services.Rules.Execution.Outcomes.Events.EventOutcomeTestData.Catalog(),
+            (_, _, member) => member == "known" ? rule : null);
+
+        release.BlockMembership("r", 1, "known").Should().Be(ReleaseMembership.BlockMember);
+        release.BlockMembership("r", 1, "period:1/due").Should().Be(ReleaseMembership.RuleUnknown);
     }
 }

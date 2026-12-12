@@ -116,6 +116,12 @@ internal sealed class ClosureTestRig
 
     public Dictionary<(string RuleKey, int Version, string Member), ClosureMemberRule> Members { get; } = new();
 
+    /// <summary>The rules (key, version) the small release holds; a member key no version of the rule lists is not a block member of it.</summary>
+    public HashSet<(string RuleKey, int Version)> RulesHeld { get; } = [(EventOutcomeTestData.RuleKey, 3)];
+
+    /// <summary>When set, the release's membership answer is replaced (seeding: a release that is never asked).</summary>
+    public Func<string, int, string, ReleaseMembership>? MembershipOverride { get; set; }
+
     public List<List<(Guid Id, Dictionary<string, object> Fields)>> Writes { get; } = [];
 
     public List<JobContract> Submitted { get; } = [];
@@ -174,7 +180,29 @@ internal sealed class ClosureTestRig
     public RunRecorder Runs() => new(Dataverse.Object, Mock.Of<IRecordOwnershipResolver>(), TimeProvider.System, NullLogger<RunRecorder>.Instance);
 
     public ClosureRelease Release() =>
-        new(EventOutcomeTestData.Catalog(), (key, version, member) => Members.TryGetValue((key, version, member), out var rule) ? rule : null);
+        new(EventOutcomeTestData.Catalog(), (key, version, member) => Members.TryGetValue((key, version, member), out var rule) ? rule : null,
+            MembershipOverride ?? Membership);
+
+    /// <summary>The release's definition as <see cref="ClosureRelease.From"/> applies it: a member of any held version, else the rule at that version.</summary>
+    private ReleaseMembership Membership(string ruleKey, int version, string memberKey) =>
+        Members.Keys.Any(k => k.RuleKey == ruleKey && k.Member == memberKey) ? ReleaseMembership.BlockMember
+        : RulesHeld.Contains((ruleKey, version)) ? ReleaseMembership.NotBlockMember
+        : ReleaseMembership.RuleUnknown;
+
+    /// <summary>The member key a CycleSchedule renewal Task carries (<c>CycleScheduleEvaluator</c>: <c>period:{n}/due</c>); no rule member of the release.</summary>
+    internal const string RenewalMember = "period:3/due";
+
+    /// <summary>
+    /// An open CycleSchedule renewal Task (uac-r2 ruling on lone members): the executor writes its member key and intent key but no block id or
+    /// closure group, because it is not a block member of its rule.
+    /// </summary>
+    public static Entity RenewalTask(Guid id, string member = RenewalMember)
+    {
+        var row = TaskRow(id, member);
+        row.Attributes.Remove(EngineEventColumns.BlockId);
+        row.Attributes.Remove(EngineEventColumns.ClosureGroup);
+        return row;
+    }
 
     /// <summary>The service with the test seams set: the server "knows" the right named is the Action's, and reads the small release.</summary>
     public ClosureService Service(ActionRightSource? rightSource = null) =>

@@ -182,11 +182,28 @@ internal sealed class ClosureService
         var memberKey = Text(task, EngineEventColumns.MemberKey);
         var group = Text(task, EngineEventColumns.ClosureGroup);
         ClosureMemberRule? member = null;
-        if ((blockId is null) != (memberKey is null))
+        if (blockId is not null && memberKey is null)
         {
-            // uac-r2 409a K2: the engine writes both or neither; one without the other is not a row it wrote, and how it closes is not known.
+            // uac-r2 409a K2: a block id without a member key is not a row the engine wrote, and how it closes is not known.
             return ClosureResult.Refused(StatusCodes.Status422UnprocessableEntity, ClosureCodes.BlockMismatch,
                 "The Task's block marking is incomplete, so how it closes is not known.");
+        }
+
+        if (blockId is null && memberKey is not null)
+        {
+            // uac-r2 ruling on lone members (409a): the engine writes a member key on every Task and a block id only on block members (a
+            // CycleSchedule renewal Task has none). Such a Task closes alone only when the RELEASE says its member key is not a block member of
+            // its rule; the rule key and member key are the ones its intent key binds (EngineTaskOrigin, above), never the row's block column.
+            // Otherwise it stays K2's block_mismatch, so a real member whose block id was blanked natively does not escape its block's rules.
+            if (!int.TryParse(Text(task, EngineEventColumns.RuleVersion), System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out var loneVersion)
+                || loneVersion < 1
+                || Text(task, EngineEventColumns.RuleKey) is not { } loneRule
+                || release.BlockMembership(loneRule, loneVersion, memberKey) != ReleaseMembership.NotBlockMember)
+            {
+                _logger.LogWarning("[RULES-CLOSE] Task {TaskId}: a member key without a block id, and the release does not say it is not a block member; nothing written.", taskId);
+                return ClosureResult.Refused(StatusCodes.Status422UnprocessableEntity, ClosureCodes.BlockMismatch,
+                    "The Task's block marking is incomplete, so how it closes is not known.");
+            }
         }
 
         if (blockId is not null && memberKey is not null)
