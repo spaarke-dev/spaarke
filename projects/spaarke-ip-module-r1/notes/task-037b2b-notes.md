@@ -130,7 +130,10 @@ Counts: the filtered wizard suites (`IpFamilyWizard*`, `IpWizard*`) 207 → 209 
 - **`InputsHash.Canonical`**. Existing: `IpWizardRunInputs.HashOf` / `CanonicalJson`, now removed and replaced by it. Cost of doing nothing: the row's JSON and the bound hash could come from two calls (K4).
 - **`IpWizardCommitCaller`, commit result records**. Existing: the preview's records. Extension: the commit's answer has a different shape (run, members' outcomes). Cost of doing nothing: no typed contract for the rules engine (406/603 build against it).
 - **DI**: one scoped registration (`IpWizardMemberWriter`) in `IpModule`.
-- **Publish-size delta**: not measured.
+- **Publish-size delta** (NFR-06, BFF Hygiene §10 + NFR-01; measured 2026-12-11 after the pass 2 fixes): branch `ip-r1/task-037` at `15ce9bf5b0` against a fresh detached worktree of `origin/master` at `cdd276e1bd`. Convention: `dotnet publish src/server/api/Sprk.Bff.Api -c Release -o <scratch>` (each from its own worktree), framework-dependent linux-x64 (csproj `RuntimeIdentifier`, `SelfContained=false`), `Compress-Archive -CompressionLevel Optimal` over the output, PDBs included.
+  - Compressed: master **43.13 MB**, branch **43.50 MB**, delta **+0.37 MB** (below the +5 MB justification trigger; far below the 55 MB review and 60 MB hard stop). The delta is the whole branch against master (every IP module change not yet on master), not this slice alone.
+  - Uncompressed: master 142.34 MB, branch 143.46 MB, delta +1.11 MB; 188 files each, none new or removed.
+  - Changed assemblies over 100 KB: `Sprk.Bff.Api.dll` +774 KB, `Spaarke.Dataverse.dll` +201 KB, `Sprk.Bff.Api.pdb` +131 KB (`Spaarke.Dataverse.pdb` +31 KB). No package added, so no new CVE surface from this task (not re-scanned).
 
 ## uac-r2 b2b pass 1 fixes (2026-12-11)
 
@@ -157,3 +160,5 @@ Counts: the filtered wizard suites (`IpFamilyWizard*`, `IpWizard*`) 207 → 209 
 | K1 | Only transient answers are Faulted (Unavailable, Upstream, PrincipalUnresolved, Undecided, and `NumberUnavailableCode` of any kind); every other Conflict is Refused. See "Final per-member `errorCode` set". | `Commit_ATransientAnswer_IsAFault_TheRunIsFailed` (4 cases); `Commit_ASettledConflict_IsARefusalWithItsCode_NotAFault` (identity duplicate, number collision: failed on the old writer). Mutation: the `NumberUnavailableCode` clause dropped: caught by the two number cases. |
 | 406 precondition | `IEngineRunConfirmation.VerifyAsync(Guid runId, Guid familyId, Guid intentId, Guid callerSystemUserId, CancellationToken ct)`: the binding passes the gate's resolved caller (the bound run's starter). Engine notes: 406 answers Known only for the intent's confirmer. | `BindAsync_EnginePath_TellsTheEngineTheGatesCaller_TheBoundRunsStarter`; the engine must-not-fire tests assert the caller. Mutation `Guid.Empty` passed instead: caught by 3 tests. |
 | Known limits | Recorded under "Known limits" (run-key columns BFF-only, test gaps, layered engine checks, non-secure families until 038). | - |
+
+Pass 2 counts: the filtered suites (`IpFamilyWizard*`, `IpWizard*`, `RecordCreationServicePipelineSeamTests*`) 451 → 458 passed, 0 failed. ArchTests full run: 3552 passed, 0 failed (baseline 3548; +1 must-fire control for the member create, plus the ArchTests' own changes on this branch since that count).
