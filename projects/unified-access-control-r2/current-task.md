@@ -24,7 +24,7 @@
 - IP 038 code pass 1 (Opus) on C:/wt/ip038 9bdc9e1e5c..33261008f7.
 
 ## Reviews queued / waiting on peers
-- **rules 421:** pass 1 FIX sent (removed external contact counted active; two issues to file) → pass 2 on the fix head.
+- **rules 421:** COMPLETE (a805525208). K3 confirm-assignment wiring → scoped check when sent.
 - **rules 409b:** COMPLETE (62b98cdd18).
 - **rules 413a-4:** pass 1 FIX sent (f1cd401fa7: stored passing faults, row type code, resolver not configured, 3 must-fires) → pass 2 on the fix head. Index column = owner schema decision before 413b.
 - **word-add-in #4186:** pass 2 FIX sent (AppendTo on S; K4 retry race; ApiException 412) → scoped check on the fix head. Same-type two roots = known limit (prefer-direct rejected).
