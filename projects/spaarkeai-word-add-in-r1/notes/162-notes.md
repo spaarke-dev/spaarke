@@ -173,3 +173,51 @@ Commits: `0e0f5509ae` (1), `4f516a12f9` (3), `73ffd0e673` (4), `014ec72f79` (9),
 | S9 a second Graph permanentDelete sender (`DriveItemOperations.RogueSeed9`) | 9 | `OnlyThePermanentDeleteFileHopSendsGraphsPermanentDelete` ("sent from [...RogueSeed9]"); 1 failed / 5 passed |
 
 Clean tree after restore: placement 26/26, uac-r2 ownership 5/5, `ContentDedupDetectorTests` 16/16, `DriveItemOperationsPermanentDeleteTests` 4/4, `SpePermanentDeleteCallerPinTests` 6/6; BFF build 0 warnings, 0 errors.
+
+### Part B (items 2, 6, 7; decisions D1, D4)
+
+Commits: `ebaec953b4` (2, D4), `d033bdd00c` (6, D1), `f0e26870de` (7).
+
+- **Item 2.** `DeleteOwnCopyUploadAsync` no longer takes the request's token: the whole removal (reference re-check, hash re-check, permanent delete, recycle-bin fallback) runs on its own `CancellationTokenSource` (`CancellationToken.None` bounded by 30 s, `OwnCopyUploadRemovalTimeout`) and never throws. `office_copy_upload_in_recycle_bin` (error) is logged only when `DeleteFromSpeAsync` answers `true`. Every other outcome that removes nothing logs the error-level `office_copy_upload_not_removed` with ids and a stable reason: `referenced_or_unreadable` (a row references the item, or a reference read failed), `content_not_confirmed` (item 6), `not_found` / `delete_failed` (the permanent delete answered NotFound / Failed and the fallback removed nothing), `timed_out`, `fault`. Test world: `FailRecycleDeletes`; `OnUploadReferenceRecheck` (called when the document item-reference read is asked, i.e. as the removal starts); the removal doubles (reference reads, permanent and recycle-bin deletes) honour a cancelled token as Dataverse and Graph do; `OfficeCopyOfSecureCanonicalHost` gives each request a `RequestAborted` it can cancel (`AbortTheCurrentRequest`, an `IStartupFilter`), the connection staying open so the test reads what the server did.
+- **D4.** `OfficeStorageUploader.PermanentDeleteFromSpeAsync` answers `OfficeStorageUploader.PermanentDeleteOutcome` (public, nested, as the class's `UploadResult` / `VersionWriteResult`): `Deleted` (Graph accepted), `NotFound` (Graph 404), `Failed` (anything else, a fault or a cancellation included; never throws). Only `Deleted` ends the removal. `NotFound` also falls back to the recycle-bin delete: an item that is really gone answers "not found" there too and nothing is removed (alerted `not_found`), while an item a 404 misreported is at least taken out of the shared container. The difference shows in the alert's reason.
+- **Item 6 / D1.** After the reference re-check and before ANY delete (permanent or fallback), `OfficeStorageUploader.ReadQuickXorHashAsync` (over `SpeFileStore.GetQuickXorHashAsync`) re-reads the item's SPE hash and compares it, ordinal, with `editableIdentity.CanonicalHash`, the hash SPE returned to this request's own identity read after the upload (`ResolveEditableContentIdentityAsync`). All three callers (the post-upload undecided-rights, V-fix 3 owner and rule-4 placement refusals) run after that read and pass it. No baseline, an unreadable hash or a different one: nothing deleted, `content_not_confirmed`. Not compared with a local `SpeQuickXorHash.Compute`; `OfficeVersionSaveWorld.Hash` semantics unchanged (the test world's stand-in hash is both the baseline and the re-read).
+- **Item 7.** `IsUploadUnreferencedByAnyRowAsync` reads `sprk_document` once, the columns of `OfficeDocumentPersistence.DocumentItemReferenceColumns` ORed, any state, top 1; then the attachment read as before. The dedup (FR-C3) cleanup keeps `IsUploadUnreferencedAsync` (pointer only), unchanged. Columns, each proven from code (all `nvarchar` on `sprk_document` in `src/dataverse/solutions/SpaarkeMaster/Entities/sprk_Document/Entity.xml`):
+
+| Column | Holds | Proof in code |
+|---|---|---|
+| `sprk_graphitemid` | the document's own item (the pointer) | `OfficeDocumentPersistence.GraphItemIdAttribute`; `DocumentPointerBinding.ItemIdColumn`; every create writes it |
+| `sprk_graphitemidbound` | the field-secured copy of the same item id | `DocumentPointerBinding.BoundItemIdColumn` ("holds the SAME value", written on the same write as the pointer); compared by `RecordContainerResolver.DocumentPointer` |
+| `sprk_driveitemid` | legacy copy of the item id | `DocumentContainerRelocator.ReKeyedOwnColumns` ("hold the item id", re-keyed when equal to the source item); matched as an item id by `AiAuthorizationFilter` (`sprk_graphitemid eq … or sprk_driveitemid eq …`), `IRetrievalAccessTrim`, `DataverseObservationMirror` |
+| `spk_fileviewerid` | legacy copy of the item id | `DocumentContainerRelocator.ReKeyedOwnColumns` and `ReKeyOwnColumns` (`case "sprk_driveitemid" or "spk_fileviewerid" when value == sourceItem`) |
+| `sprk_parentgraphitemid` | a child attachment document's PARENT item | `DataverseServiceClientImpl` writes `CreateDocumentRequest.ParentGraphItemId`, set by `UploadFinalizationWorker`; `DocumentContainerRelocator.ReKeyReferencesAsync` re-keys children by it |
+
+  Not included: `sprk_parentfolderid` (a folder's id, `ReKeyOwnColumns`; the upload is a file, never a folder), `sprk_containerid` / `sprk_graphdriveid` (drive ids), `sprk_filepath` (a path). The reference theory has a row per included column (a document naming the upload in that column alone keeps it); world seam `DocumentRowsReferenceEveryItemBy` answers an OR read when any condition is on the column, an AND read only when all are.
+
+**§11 answers (Part B new surface).**
+
+`OfficeStorageUploader.PermanentDeleteOutcome` (new nested enum; D4).
+1. Existing: the method's `bool` answer, which merged a 404 (`false` from `SpeFileStore.PermanentDeleteAsync`) with every caught failure (`false` from the catch).
+2. Extension: it replaces that `bool` on the one method (one caller, pinned by `SpePermanentDeleteCallerPinTests`); a nullable `bool?` would encode three outcomes in an implicit convention.
+3. Cost of doing nothing: the removal cannot tell an item that is already gone from one Graph refused to delete, so the not-removed alert cannot say which, and an operator cannot tell whether secure content may still be live in a shared container.
+
+`OfficeStorageUploader.ReadQuickXorHashAsync(driveId, itemId)` (new method in an existing file; D1).
+1. Existing: `SpeFileStore.GetQuickXorHashAsync` (the facade), `ContentDedupDetector.ResolveContentIdentityAsync` (the hash plus a canonical lookup), `OfficeStorageUploader.ItemHoldsContentAsync` (a byte compare).
+2. Extension: OfficeService reaches SPE only through this uploader (ADR-007), so the facade read needs a wrapper here; the detector method adds a Dataverse query the removal does not need, and D1 fixes the baseline as SPE's own hash, not the bytes.
+3. Cost of doing nothing: the permanent delete would act on an item id without confirming it still holds this request's upload, so an item reclaimed or rewritten after the identity read would be destroyed for good.
+
+`OfficeDocumentPersistence.DocumentItemReferenceColumns` is a constant list inside the existing method's file (no new service, interface, registration, endpoint or package).
+
+**Seeding proofs (Part B).** Each break built and run over `OfficeCopyOfSecureCanonicalPlacementTests` + `OfficeCopyOfCanonicalOwnershipTests`, restored from a saved copy (hash-equal) and touched.
+
+| Break | Item | Tests that failed |
+|---|---|---|
+| B2 the HEAD `OfficeService.cs` + `OfficeStorageUploader.cs` (request token, unchecked fallback, no not_removed alert, `bool` answer) | 2, D4 | `TheRequestIsAbortedAfterTheUpload_TheRemovalOfTheOwnUploadStillRuns` (nothing permanently deleted), `ThePermanentAndTheRecycleBinDeletesBothFail_…` (no not_removed alert), the three original rows of `AnUploadThatIsReferenced_…` (no not_removed alert); 5 failed / 28 passed |
+| B6 the hash check weakened to "no baseline and no hash" | 6 | both rows of `TheItemNoLongerProvablyHoldsTheOwnUpload_NothingIsDeleted_AndItIsAlerted`; 2 failed / 33 passed |
+| S7a only the first column (`sprk_graphitemid`, today's read) | 7 | the `sprk_graphitemidbound`, `sprk_driveitemid`, `spk_fileviewerid`, `sprk_parentgraphitemid` rows; 4 failed / 36 passed |
+| S7b the columns ANDed | 7 | all five column rows; 5 failed / 35 passed |
+
+Clean tree after restore: the two classes 40/40 (placement 35, uac-r2 ownership 5); `SpePermanentDeleteCallerPinTests` 6/6; BFF build 0 warnings, 0 errors.
+
+**Noticed, not changed (outside items 2/6/7).** Between the upload and the removal decision, the reads that decide whether to remove (the caller-rights read on the canonical, the owner question, the canonical's container check) still take the request token. The job-status write and the identity read catch their own faults; the other three were not traced. If one of them throws on an aborted request, the save ends before the removal is reached and the upload stays in its container with no `office_copy_upload_not_removed` alert. Listed for the caller.
+
+**Wider run (Part B tree, `f0e26870de`).** `FullyQualifiedName~Office` in `Sprk.Bff.Api.Tests`: 1614 passed, 13 failed, 7 skipped (1634). All 13 failures are in `OfficeSaveNoTargetContainerContractTests` (same result when the class runs alone). They are not caused by Part B; they come from Part A item 4 (`73ffd0e673`). That class's `NoTargetSaveFactory` uses a loose `IDataverseService` mock whose `RetrieveMultipleAsync` answers null. Its Document body (an empty OOXML zip, which the stamp leaves unchanged) therefore runs the pre-upload canonical lookup, which faults on the null collection and is now undecided, so `OfficeService` line 2477 refuses with `CopyAccessUndecided` (502, OFFICE_014, retryable) before any upload. The likely fix is in the fixture (answer the lookup with an empty collection, as real Dataverse does), but it was not made here because it is outside Part B. It is left for Part C or the main session.
