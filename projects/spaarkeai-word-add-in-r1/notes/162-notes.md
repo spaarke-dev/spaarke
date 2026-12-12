@@ -344,3 +344,77 @@ Test support: `OfficeVersionSaveWorld.SpeItem` gained `MetadataRevisions` and `E
 **Runs (Part D, tree `482436c38b`), 2026-12-11.** BFF build 0 warnings, 0 errors. `FullyQualifiedName~Office|FullyQualifiedName~DriveItemOperationsPermanentDeleteTests` in `Sprk.Bff.Api.Tests`: 1647 passed, 0 failed, 7 skipped (1654). `SpePermanentDeleteCallerPinTests` 6/6. Per class: placement 47 (44 + F4, K2-fix, K3; the glitch test renamed), uac-r2 ownership 5, `DriveItemOperationsPermanentDeleteTests` 8. `dotnet format --verify-no-changes` clean on the eight changed .cs files (the working copies re-materialized with CRLF first; the index is LF as everywhere in the repo). The full ArchTests suite, the leak check and the host budget were not re-run in Part D.
 
 **Noticed, not changed.** The recycle-bin fallback (`DeleteFromSpeAsync`) is not conditional on the eTag (the brief scoped K3 to the permanent delete; a recycle-bin delete is recoverable).
+
+## 13. Gate F1 (option A): the copy is linked to the secure record S, plus K4
+
+Owner chose (A) on 2026-12-12; uac-r2 accepted it with conditions. "S" below is the secure record that claims the canonical X's container; "P" is the pick. Paths are relative to `src/server/api/Sprk.Bff.Api/` unless they are shown in full.
+
+**The fix.** When the save stores the copy in X's secure container (the placement case, `Services/Office/OfficeService.cs:1191-1205`), the create ALSO writes `sprk_related{type}` = S, in the same `CreateDocumentAsync` call, never as a follow-up update. The rules:
+- **S is server-derived.** S is the `ResolveOwningRecordAsync` claimant that `CanonicalsSecureContainerOrNullAsync` (`OfficeService.cs:2775`) already verified, together with X's pointer check. It is never taken from the request.
+- **The column.** `OfficeDocumentPersistence.SecureContainerRecordLinkOf` (`Services/Office/OfficeDocumentPersistence.cs:1313`) chooses the `DocumentLinkFields.All` entry `sprk_related` + table, which must target S's table and must be accepted by the create's related-filing stager (`EmailDocumentFilingMap.RelatedFieldFor`).
+- **No column.** If S's table has none (an agreement, a to-do, a communication), the save is refused with OFFICE_014, not retryable, naming nothing, before any write (`OfficeService.cs:2740`).
+- **What is passed to the create.** The value goes in as `secureContainerRecord` (`OfficeService.cs:1967`), only when the create links that same pre-upload canonical.
+- **How it is written.** It is applied through `EmailDocumentFilingMap.TryApply` (`OfficeDocumentPersistence.cs:503-517`; an approved caller in `tests/Spaarke.ArchTests/EmailDocumentFilingApplyCallerGuardTests.cs`). A refusal at that point throws before the create.
+- **What is unchanged.** `RecordContainerResolver.DocumentPointer.cs` is unchanged. `DocumentHangsOffAsync` now finds the copy hanging off S through its own link.
+
+**STOP check 1: does the create path refuse or mis-stamp a document whose direct lookup is P and whose related lookup is S of the same root type? No stop.**
+- The document row carries no stamp columns: "a document ... carry none, so they are never re-stamped" (`Services/Dataverse/CoreAncestorResolver.cs:231`).
+- No create-path code derives a root for the document's own row.
+- The ownership resolver has no "two roots" refusal. It is secure-if-any, which gives the named Secure team (`Services/Dataverse/RecordOwnershipResolver.cs:5653`).
+
+Finding, fail-closed and not a leak: the document is an INTERMEDIATE for stamped children (`CoreAncestorResolver.cs:209-212` includes the related twins). So a to-do, event, analysis, memo, signal or decision record filed under the copy (`sprk_regardingdocument` = copy) is refused stamp derivation with `MultipleRoots` (`CoreAncestorResolver.cs:762`) when P and S are the same root type (both matters, or both projects). It is not mis-stamped. `SignalWriter.cs:1535` special-cases MultipleRoots. This is reported for the owner; it is not changed here.
+
+**STOP check 2: does the link change the copy's owner, container or share mirror? No stop.**
+- **Owner.** The create-time owner comes from the pre-upload question (P, plus X as a Secure-only parent), which gives the named Secure team. The reconciler's question over the written row (P, S and X) gives the same team (`RecordOwnershipResolver.cs:5653`).
+- **Container.** The placement is unchanged: S's container. Under strict derivation the link makes the derived container S's (it was P's before), so the relocator no longer tries to move the copy.
+- **Mirror.** The secure roots are the Secure-team-owned matter, project or work-assignment rows reachable upward (`Services/Access/SecureChildShareSynchronizer.cs:245-261`). Today that is {S}, through X (`Services/Access/SecureChildLineage.cs:263`, `sprk_canonicaldocument`). Under (A) it is {S} through X and directly, so the mirror is identical. P is not secure, so it adds no root.
+
+**Condition 2(a): creator share.** The Word create path makes no share call; creator shares exist only for secure ROOT creates (`Services/Access/SecureRootInheritance.cs`). The mirror revokes every direct share on the child that is outside the intersection (`SecureChildShareSynchronizer.cs:259-261`).
+
+**Condition 2(b), I-16 at create: STOP, not implemented.**
+- The Word Document create writes no Access Permission for any parent: "A Document save is untouched: no link, its Access Permission left at the default" (`OfficeDocumentPersistence.cs:484`). Only email-derived saves set one (`ApplyEmailCommunicationOutcome`, `OfficeDocumentPersistence.cs:169`, `:488`).
+- The existing create-time computation, `CoreAncestorResolver.DecideNewDocumentAccessPermissionAsync` (`CoreAncestorResolver.cs:1215`, through `CoreAncestorRestamper.cs:189`), is used only by `Services/RecordCreation/RecordCreationService.cs:1291` and `Services/Communication/EmailDocumentFilingMirror.CreateFiling.cs:190`/`:199`. The Office path does not use it.
+- So the copy reads Standard until `ChildAccessPermissionReconciler` runs, for P as well as S. That window is pre-existing on master, because X is already an I-16 lineage parent (`SecureChildLineage.cs:263`).
+- (A) does not change the inherited value: the tops are {P, S} with or without the link.
+- The brief says to write it at create only "if the create path already supports that for other parents". It does not, so this is reported, not built.
+- Mitigation that already exists: external enforcement reads the ROOT's Restricted flag through filing, not the child's display copy (`Infrastructure/ExternalAccess/ExternalVisibility.cs:21-24`). The mirror holds back external sharees of a Restricted record (`SecureChildShareSynchronizer.cs:1060-1061`).
+
+**Access by principal: Read on the copy versus Read on X.** No principal gains anything.
+
+| Principal | Read on the copy | Read on X | Source |
+|---|---|---|---|
+| S internal members (share on S) | Yes, through the mirror of S (intersection over {S}) | Yes, the same mirror | `SecureChildShareSynchronizer.cs:245-261`; roots unchanged by (A) |
+| S external/contact grantees (incl. a service-request requester) | Only if the copy is externally visible: no Restricted linked root, and no hidden lineage parent (S and P both lineage roots), with Read on S | The same rule over X's lineage | `ExternalVisibility.cs:21-33`; the requester is not reached unless X links that service request |
+| P members (not on S) | No. The copy is Secure-team-owned, and the mirror is from S only (P is not a secure root) | No | `SecureChildShareSynchronizer.cs:245-250` |
+| The creator | Only through S's mirror, like any other S member; no share at create | Same | no share call on the Word create path |
+| A user on S's No Access list | No: dropped before any child grant | No | `SecureChildShareSynchronizer.cs:262-269` |
+
+**Known limit for the owner: P's NAME.** Internal S members who cannot read P see P's name on the copy, through `Services/Ai/Narrators/DailyBriefingCollector.cs:1173`, `Services/Ai/Visualization/VisualizationService.cs:914` and the native model-driven form. (A) does not cause this: the copy is already Secure-owned and mirrored from S through `sprk_canonicaldocument` on master, and the same holds under (B) or (C). The owner question stays open: hide it in the briefing and the viewer, or accept it as a known limit (the form shows it regardless).
+
+**Restricted S veto.** A Restricted S hides the copy from external users through the effective root flags (`ExternalVisibility.cs:21-24`). The mirror never gives a Restricted record's external-flagged sharees a share (`SecureChildShareSynchronizer.cs:1060-1061`). The copy's own Restricted display value lags until the reconciler runs (2(b)); it is not what enforcement reads.
+
+**K4 (412 retry).** When the conditional permanent delete answers 412, `DeleteOwnCopyUploadAsync` (`OfficeService.cs`, K4 block) reads the item's current eTag (`OfficeStorageUploader.ReadCurrentETagAsync`: app-only, uncached `GetFileMetadataUncachedAsync`) and then its hash.
+- If the hash still equals this upload's hash (the D1 baseline), it retries the permanent delete ONCE, conditional on that eTag.
+- Otherwise nothing is deleted and the existing `office_copy_upload_not_removed` / `item_changed_since_upload` alert is logged.
+- A change between the hash read and the retry answers 412 again, and nothing is deleted.
+
+**Test world (condition 3).**
+- `OfficeVersionSaveWorld.DocumentRow.CreatedBySave` is set by the world's `CreateDocumentAsync`. `SecureContainerRowsBelongToTheirRecord` now applies to seeded rows only.
+- The create writes `BoundItemId` (`sprk_graphitemidbound`, as `DataverseServiceClientImpl.cs:527` does), and the row read returns it (`ReturnsBoundItemIds`, on by default).
+- `OnPermanentDeletePreconditionFailed` and `CurrentMetadata` (`GetFileMetadataUncachedAsync`) were added for K4.
+- `OfficeVersionSaveWorld.Hash` is unchanged (D1).
+
+**Tests** (`tests/integration/data-mutation/OfficeVersionSave/OfficeCopyOfSecureCanonicalPlacementTests.cs`; pointer checks go through the host's production `RecordContainerResolver.IsDocumentPointerContainerAllowedAsync`):
+- (i) `ACopyPlacedInTheCanonicalsSecureContainer_IsLinkedToTheSecureRecordInItsCreate_AndPassesThePointerCheck`: `RelatedFiling` = [`sprk_relatedproject` = S] in the create request; still filed to the pick; the check is allowed.
+- (ii) `..._WithItsSecureRecordLinkRemoved_FailsThePointerCheck`: allowed with the link (control), refused without it.
+- (iii) `ACopyWithItsSecureRecordLink_WhosePointerIsReWritten_FailsThePointerCheck` (another item in S's container; another drive): refused with the link intact.
+- Must-not-fire: `ACopyOfANonSecureCanonical_GetsNoRelatedLink`.
+- No related column: `ACanonicalInTheContainerOfASecureRecordWithNoRelatedColumn_IsRefusedOffice014_NothingWritten` (S = a secure agreement).
+- K4: `TheItemsETagMovesAfterTheReChecks_ItsContentIsUnchanged_ThePermanentDeleteIsRetriedOnceWithTheCurrentETag_Deleted` replaces the K3 test of the same set-up, whose expectation (no retry) K4 changes; and `TheItemsETagMovesAndItsContentChanges_NothingIsDeleted_NoRetry_NoRecycleBinFallback`.
+
+**Seeding proofs** (2026-12-12, class `OfficeCopyOfSecureCanonicalPlacementTests`, 54 tests):
+- **A.** The three production files (`OfficeService.cs`, `OfficeDocumentPersistence.cs`, `OfficeStorageUploader.cs`) were set back to HEAD `9705875dbe`, keeping the new world and tests: 6 failed, 48 passed. The six failures were (i), (ii) (at its control: the copy is not allowed even with the link, because no link was written), both cases of (iii) (also at the control), the no-column refusal, and the K4 same-content retry. The K4 different-content test passes on HEAD as well; it pins K3's no-delete outcome, which K4 must keep.
+- **B.** In the test world only, with production as new: `ReturnsBoundItemIds = false` makes both (iii) cases pass the check, so the field-secured item id carries the trust, not the link. Un-scoping the switch (dropping `!row.CreatedBySave`) makes (ii) pass the check: the switch re-adds S, so the test could not see the real link. 3 failed, 51 passed.
+- Restored afterwards, and the timestamps were touched.
+
+**Observed, not changed** (resolver; out of scope; `RecordContainerResolver.DocumentPointer.cs` is not to be edited): with no `sprk_graphitemidbound` on the row (not backfilled, and the backfill flag off), a row re-pointed to an item in a NON-secure drive passes the interim pointer rule, even though the row links a secure record. Rows the create writes always carry the bound id (`DataverseServiceClientImpl.cs:527`), so a copy saved by this path is covered.
