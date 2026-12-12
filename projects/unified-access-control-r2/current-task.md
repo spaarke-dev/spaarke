@@ -15,7 +15,7 @@
 
 ## Agents running
 - #4179 implementer (Opus): LookupUserMembership fallback removal; then report SHA.
-- word-add-in 162 PR #4186 pass 1 (Opus adversarial-reviewer). IP 038 design pass 2 = FIX sent (scoped check owed on the revised head).
+- #4179 pass 1 (Opus, C:/wtqdv 159cd3ed1a). word-add-in 162 PR #4186 pass 1 = FIX sent (F1 pointer hop, F4 reclaim delete); pass 2 on the fix head. IP 038 design pass 2 = FIX sent (scoped check owed on the revised head).
 
 ## Gates in flight (rulings in decisions.md 2026-12-12)
 - **Rules (all access reviews COMPLETE; merges under hold + owner go):** 409a (5c66134a4a), 413a-3 (f58beece1e), 418 (f9ed9bb1e0), 413a-2b. 700/701 binding conditions recorded (Org-depth census exception per privilege; 701 smoke with a user holding neither admin role).
