@@ -32,7 +32,7 @@ Not changed: Spaarke Basic User; no IP privilege to any default team; `IpWizardR
 4. IP owner team cache read from the restricted-content per-unit dictionary → 1 fails (F7).
 5. (Found by the new Pester must-fire, then fixed before commit) the first edit of `Get-Drift` split the team `if/else`, which skipped every team check for the IP team; the member must-fire test caught it.
 
-## Defect found, not fixed (pre-existing, another area)
+## Defect found in the first run (fixed in the second run, below)
 
 `H7cCustomerOwnerTeamsHandlerTests` (96 cases) fail on this base without this change: the control plane's `ExternalCollaboratorRoleDefinition` refuses `config/external-collaborator-role.json` because its never list holds `sprk_ipfamily` (added by IP task 030/060) and the L2 declared never list does not. File for provisioning-r1 / the IP module (the never list needs the IP tables).
 
@@ -61,9 +61,28 @@ Confirmed as design §9: `IpOwnerTableSet` + `OrdinaryAnswerAsync` branch; `Reco
 
 **Publish-size delta:** not measured against a fresh master build (not run in this task). The change adds one small source file and edits three; no package or resource is added to the BFF, so the delta is expected to be negligible (well under the +5 MB line).
 
-## Remaining (not done in this task run)
+## Second run (2026-12-11): the remaining items
 
-- `Set-IpPartySchema.ps1 -Verify` read-only checks (design §3, §5): placement of the IP owner team (only in the unit holding "Spaarke IP Users"), members homed in its subtree (warning), admins are members, nobody holds IP User directly across every role copy, `isinherited` = 1 on the IP User root and every copy, the IP-set row owner census — and their Pester pins (including a child-unit copy holder).
-- F5 reconciler tests (the code is in; the three report cases need tests in the reconciler suite).
-- The L2 pre-existing defect above.
-- Live evidence (design §8), at the owner's go.
+| Item | Change |
+|---|---|
+| `Set-IpPartySchema.ps1 -Verify` (design §2, §3, §5) | New read-only checks under "IP owner team, members and role holders (task 038)", called from `Read-Checks` after the team and profile checks. FAIL lines: an IP owner team in any unit other than the IP top unit (the unit holding "Spaarke IP Users"), none there or two there; a member homed outside the top unit's subtree (another top unit, the root, Secure Record, an unknown unit); a direct IP Administrator holder who is not a team member; any direct IP User holder; `isinherited` other than 1 on the IP User root or any copy, or a copy that differs from the root; IP rows (the 10 tables, read from `config/ip-owner-role.json`) owned by anything other than an IP owner team or Secure Record Owners, reported as an ESCALATION line. WARN (not a failure): a member homed below the top unit (Q6). Holders are read over every copy (`_parentrootroleid_value eq <root>`, plus the root if the filter omits it), every page. New parameter `-SecureOwnerTeamName` (default "Secure Record Owners"). |
+| Pester `tests/scripts/Set-IpPartySchema.Tests.ps1` (new; there was no file for this script) | Lifts the check functions from the script's syntax tree (the `Deploy-Ebilling*` pattern) and runs them over a mocked Dataverse. 30 cases, a must-fire and a must-not-fire per check: child-unit IP Administrator copy held by a non-member (fires) and by a member (does not); child-unit IP User copy held directly; root copy; a holder on a second page; the root missing from the copy filter; `isinherited` 0 on a child copy, on the root, root unreadable; a misplaced owner team (other top unit, child unit only, two in the top unit); member homes (other top unit, root, Secure Record, unknown unit fire; child and grandchild warn); the census (user, "Spaarke IP Users", a default team fire; IP owner team and Secure Record Owners do not; missing tables are NOT YET); the wiring into `Read-Checks`. Not in a CI job yet (neither is `IpOwnerTeamPlacement.Tests.ps1`). |
+| Reconciler F5 (`tests/integration/data-mutation/ExternalAccess/IpOwnerTeamReconcileTests.cs`, new, KEEP path) | The real reconciler and resolver over `SecureChildShareWorld`, `ReconcileOrdinaryParentMoveAsync` on an IP family: unresolved team on a user-owned and a "Spaarke IP Users"-owned row reported, not moved, pass Completed; a default-team row refused (boundary); A-K1: a "Spaarke IP Users"-owned and a user-owned row in the answer's own unit reported by id; a correctly owned row silent, a default-team row moved to the IP owner team. |
+| 032c pin (`SecureChildOrdinaryParentMoveTests.ChildrenOfAMovedIpFamily_...`) | **Broken by the first 038 run** (still expected an IP right to follow its family to the unit's default team). Updated: B is a customer top unit holding the IP teams; the right goes to B's IP owner team; the To Do and document keep B's default team (N3). |
+| L2 regression (IP tasks 030, 050, 060) | `ExternalCollaboratorRoleDefinition.NeverTables` gains the 8 IP tables the config file's never list holds (same comments as the ArchTests list, which already had them). New pin `TheIpTables_AreNeverTables_AndTheRepositoryFileParses`. No H7b set hash is pinned anywhere. |
+| Control-plane counts (hidden by the regression) | Three H7c tests and `CustomerOwnerRoleSetTests.GoodDocuments_AreAccepted_PositiveControl` still counted three declared roles / two owner teams; updated for the IP owner team. |
+
+**Mutations (second run):** each fails at least one case — role copies read as the root only (14 fail); copy `isinherited` not checked (2); misplaced owner team not reported (2); an outside member treated as below the top unit (4); admin membership not checked (2); IP User direct holders ignored (4); census owner filter broken (7); reconciler: `IpOwnerTeamUnresolved` dropped from the reported branch (1); the `IsIpOwnerTable` A-K1 branch disabled (1).
+
+**Test counts (second run):** Pester `Set-IpPartySchema.Tests.ps1` 30/30, `Set-CustomerOwnerTeams.Tests.ps1` 91/91, `IpOwnerTeamPlacement.Tests.ps1` 16/16. Control plane, full project: 5185 pass, 1 skipped (before the fix: `ExternalCollaboratorRoleDefinitionTests` + `H7cCustomerOwnerTeamsHandlerTests` 132 of 155 failed). BFF: reconciler suites (`IpOwnerTeamReconcileTests`, `SecureChildOrdinaryParentMoveTests`, `RestrictedContentReconcileTests`) 115/115; the ownership and reconciler namespaces (DataMutation.ExternalAccess, .RecordOwnership, .Ip; Domain.Dataverse, .Access) 4643/4647. The 4 failures are not 038's areas (038 touched no Entity.xml, container resolver or family-edge code): `RecordFamilyEdgesTests` x2 (SpaarkeMaster source sync has caught up: stale pending entries for the IP tables and `sprk_decisionrecord.sprk_regardingipfamily`) and `DanglingRegardingPairReportJobTests` x2 (the walkable list now holds `sprk_iptrademarkclass` and `sprk_ipdesignitem`, task 050, and the test's expected list does not). Not fixed here; for the owner of those tasks. The full BFF project run did not finish within 50 minutes on the shared machine. Full ArchTests: 3540/3540 (the three suites that scan the script, re-run after the rename: 76/76). `dotnet format whitespace --verify-no-changes` clean on every changed .cs file.
+
+## For provisioning-r1 (second run)
+
+5. `ExternalCollaboratorRoleDefinition.NeverTables` now holds the IP tables (`sprk_ipfamily`, `sprk_ipright`, `sprk_iprightlink`, `sprk_ipinventorlink`, `sprk_ipownership`, `sprk_iptrademarkclass`, `sprk_ipdesignitem`, `sprk_iprenewal`). Without it the embedded definition refused `config/external-collaborator-role.json` and H7b/H7c could not load it on this branch. The external-collaborator set hash changes, so H7b re-applies on its next run (the role file itself is unchanged by this commit).
+6. H7c test expectations now count three owner teams (restricted content, configuration, IP owner).
+7. `Set-IpPartySchema.ps1 -Verify` now fails until the IP owner team exists in the unit holding "Spaarke IP Users", every direct IP Administrator holder is a team member, and IP User's `isinherited` is 1 everywhere (design §6 step 1 lists the read-only checks to run first). A non-zero IP row census is an escalation to uac-r2 before 047.
+
+## Remaining
+
+- Live evidence (design §8), at the owner's go: run the read-only `-Verify` on DEV after `Set-CustomerOwnerTeams.ps1` for the IP top unit.
+- Adding `Set-IpPartySchema.Tests.ps1` and `IpOwnerTeamPlacement.Tests.ps1` to a CI Pester job (`.github/workflows/ci-standalone-checks.yml`) — not done here (workflow change outside the task).
