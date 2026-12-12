@@ -44,3 +44,12 @@ The spec session checked design v0.5 against the code (origin/master 8599517c8b)
 | C-2 | 5 files × 10 MB = 50 MB per draft cannot fit one call, and no tool adds files | "we need to address the file size limit; it is not uncommon to have large attachment payloads — at the least we need to accommodate 30 MB"; then "30 MB total, 10 MB per file" | FR-02: ≤ 5 files, ≤ 10 MB each, ≤ 30 MB total per draft, in one call; FR-17: route limit about 42 MB (30 MB after base64 + envelope) |
 | C-3 | `DetachedPlaybookRunner` covers only runs on an existing record (ADR-052 rows 1a/1b); a create draft has none. Pre-fill (linear only since consolidation 065) uses `HttpContext` for `tid` and the trace id only | "already resolved in other context and components … research fully"; then "use the correct technical approach that does not fall trap to Copilot's timeout limit" | Research: the Console wizard waits synchronously on the pre-fill route (`useAiPrefill.ts`, 60 s); a saved document is profiled by an `sdap-jobs` job (`AppOnlyDocumentAnalysisJobHandler`; Office moved there in #1086 because a restart lost work). Spec FR-03: the pre-fill runs as an `IJobHandler` on `sdap-jobs` carrying the draft id, and the widget polls. ADR-052 Path C, no amendment |
 | C-4 | ADR-015 needs explicit approval to cache sensitive content | "Approve, 4 h" | FR-15: files and extracted values in Redis, caller-bound, 4 h TTL, deleted on Create/Save/Cancel |
+
+## D-005 — Assigned To column and matter/project name columns (2026-12-12)
+
+Checked against the SpaarkeMaster solution (`src/dataverse/solutions/SpaarkeMaster/Entities/sprk_Matter|sprk_Project/Entity.xml`). Matter and project have no plain `sprk_assignedto` (that column is on events and work assignments only; `docs/data-model/sprk_ebillingsetting.md` says the same). Both tables have `sprk_assignedtointernal` ("Assigned To Internal") and `sprk_assignedtoexternal` ("Assigned To External"), both contact lookups.
+
+| Topic | Owner answer | Effect (spec.md) |
+|---|---|---|
+| Assigned To column | "Yes, use Internal" | Assigned To = `sprk_assignedtointernal` (contact) on both matter and project. `sprk_assignedtoexternal`, Assigned Attorney 1/2, Assigned Paralegal 1/2 and Assigned Law Firm 1/2 are not editable in v1 |
+| Title / Description columns | (schema fact, no question) | Matter: `sprk_mattername`, `sprk_matterdescription`. Project: `sprk_projectname`, `sprk_projectdescription`. The spec's open column question is closed |

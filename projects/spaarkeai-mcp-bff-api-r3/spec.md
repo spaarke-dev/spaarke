@@ -221,7 +221,7 @@ Every write happens only when the user presses Create or Save in a widget, runs 
     - **What it is:** one server definition per record type: fields, labels, model synonyms ("name" → Title), editable flags and lookup targets. It is the Copilot write allow-list.
     - **Matter:**
       - Number (`sprk_matternumber`, read-only);
-      - Title and Description (column settled in Phase 0: `sprk_mattername` vs `sprk_name`, `sprk_matterdescription` vs `sprk_description`);
+      - Title (`sprk_mattername`) and Description (`sprk_matterdescription`) (D-005);
       - Matter Type (`sprk_mattertype_ref`);
       - Practice Area (`sprk_practicearea_ref`);
       - Assigned To (`sprk_assignedtointernal`, contact; `RecordTableRules.cs:202`).
@@ -231,10 +231,11 @@ Every write happens only when the user presses Create or Save in a widget, runs 
       - Description (`sprk_projectdescription`);
       - Project Type (`sprk_projecttype_ref`);
       - Practice Area (`sprk_practicearea_ref`);
-      - Assigned To (column confirmed in Phase 0).
+      - Assigned To (`sprk_assignedtointernal`, contact; D-005).
+    - **Not editable in v1:** Assigned To External (`sprk_assignedtoexternal`), Assigned Attorney 1/2, Assigned Paralegal 1/2, Assigned Law Firm 1/2. A request to change them is refused with the editable fields named.
     - **Acceptance:**
       - (a) A test proves every editable field passes `RecordTableRules`: not server-owned, not writer-only, not fixed after create.
-      - (b) Phase 0 confirms each column against the Dataverse schema by display name, and the owner confirms the field set.
+      - (b) The columns above match the SpaarkeMaster solution schema (checked 2026-12-12, D-005); Phase 0 re-checks them against DEV Dataverse by display name.
 
 15. **FR-15 — Draft store (Redis, `ITenantCache`, ADR-009).**
     - **What it is:** drafts and proposals with their files and the pre-fill result, keyed by tenant + caller `oid` + draft id. TTL 4 h, the chat-upload pattern (`ChatDocumentEndpoints.cs:91`, `DocBinaryResource`).
@@ -426,7 +427,7 @@ Overlaps come from `notes/reuse-scan.md`.
 - mcp-r2 agrees file ownership for `Api/Mcp/**`, the ledger and the widget transport per task until its 090 wrap-up, including the `McpEndpoints.MaxRequestBodyBytes` change.
 - consolidation-r1 adds (or approves) the pre-fill entry point that takes tenant + staged files, and owns the speed levers (Action input, model deployment).
 - uac-r2 reviews every caller-path diff (tools, `RecordUpdateService`, draft store, job handler) and decides the `$ref` write question before the seam task.
-- Phase 0 settles the Title/Description columns and the project Assigned To column against Dataverse; the owner confirms the field set.
+- Phase 0 re-checks the field-set columns (D-005) against DEV Dataverse.
 
 ### External Dependencies
 - Copilot Chat and Cowork behaviour: base64 file parameters in Cowork (documented); Chat (not documented, spike a); file pickers in widgets (spike b); whether hosts or App Service accept a ~42 MB MCP request (spike d).
@@ -447,7 +448,7 @@ Overlaps come from `notes/reuse-scan.md`.
 | Q10 sequencing (D-002) | When to start? | "can start now" | Alongside r2's wrap-up; ownership agreed per task |
 | Q11 view and edit (D-002) | Form, card, which surfaces? | Read-only summary card in an Adaptive Card style; conversational edits; no full edit screens; Copilot only | FR-07–FR-12; Console/SPA out of scope |
 | Q2 update route (D-003) | REST route for updates? | "no new server route; follow our standard" | ADR Tensions Path A |
-| Q12 Assigned To (D-003) | Which person field? | "for now let's use 'Assigned To'" | `sprk_assignedtointernal`; attorney and paralegal not editable |
+| Q12 Assigned To (D-003) | Which person field? | "for now let's use 'Assigned To'"; D-005: "Yes, use Internal" | `sprk_assignedtointernal` on matter and project; external, attorney, paralegal and law firm not editable |
 | Request size (D-004, C-1) | The MCP route accepts 256 KiB, not 30 MB; what limit? | Raise it (30 MB) | FR-17 |
 | Attachment total (D-004, C-2) | 5 × 10 MB didn't fit one call | "we need to address the file size limit … at the least we need to accommodate 30 MB" | FR-02: 30 MB total per draft; FR-17: about 42 MB route limit |
 | Per-file size (D-004, C-2) | Per-file limit within 30 MB total? | "30 MB total, 10 MB per file" | FR-02, the same as the Console wizard |
@@ -468,7 +469,7 @@ Overlaps come from `notes/reuse-scan.md`.
 - [ ] Spike (b): does a plain file picker work inside a widget in Chat and Cowork? - Blocks: nothing in v1; an option for Chat files later.
 - [ ] Spike (d): do Copilot/Cowork and App Service accept a ~42 MB MCP request, and what does the user see on a 413? - Blocks: FR-17 value and the user guidance on limits.
 - [ ] Spike (e): Console pre-fill baseline (p50/p95, extraction vs AI split) and queue delay. - Blocks: Phase 1's commitment to NFR-03.
-- [ ] Matter Title/Description columns (`sprk_mattername` vs `sprk_name`; `sprk_matterdescription` vs `sprk_description`) and the project Assigned To column. - Blocks: FR-14 and the card.
+- [x] Matter Title/Description columns and the project Assigned To column. - Resolved 2026-12-12 (D-005): `sprk_mattername`, `sprk_matterdescription`; Assigned To = `sprk_assignedtointernal` on both tables.
 - [ ] `$ref` write: BFF call or documented exception (uac-r2). - Blocks: the FR-16 seam task.
 - [ ] Does `SearchDecisionLookupTool`'s shape generalise to record lookups? - Blocks: the FR-05 build choice (Phase 1).
 
