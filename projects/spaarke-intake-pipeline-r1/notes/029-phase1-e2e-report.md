@@ -19,3 +19,9 @@ Owner claimed and approved request b83863b2's Work Item in the Console; approval
 ## A3 requester checks (Console request) — 2026-12-10
 - Returned documents: PASS. Original, Redline, External Redline and Clean are on the service request and open.
 - Bell: none, **by design for the Console door** (`ConsoleReturn`: no message; the internal submitter follows the request in the Console). The bell check applies to a Front Door request (FrontDoorReturn posts the message) and moves to A4/A7. Owner asked whether Console submitters should also get a bell: open question.
+
+## Approval fixes on dev — 2026-12-12
+- Dev BFF candidate 80 (master 8599517c8b, carries #4120 + #4162) LIVE 17:31:59Z, GATE PASS (uac-r2). The first attempts failed on files zero-filled by the morning's crashes; machine results after 08:52 local are void.
+- Record Decisions page (`sprk_recorddecisions`) uploaded and published at 20:06:40Z, built from #4120's merged head 7e8055151f. The stored copy is byte-identical to the build and the page serves. The previous live copy (2026-12-05 build) is kept locally for rollback.
+- ontology-r1 post-merge review of #4120 and #4162: AGREE, no defect. Notes: context lines with no clause are left out (never shown withheld) for any older Signal too, which shows less, never more; dev's nightly Signal re-evaluation has failed since 2026-12-03 (#4111), so on dev the intake trigger does the raising.
+- Owner sitting steps still to run: fresh NDA evidence check, own list shows "waiting", approve RQST-0023 (A5), reject RQST-0025 (A4).
