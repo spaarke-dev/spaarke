@@ -219,6 +219,11 @@ Two uac-r2 passes, because the change touches auth.
 - **Q1, accepted:** rows are owned in the customer top unit. Condition: `-Verify` warns with a count of every IP User holder homed below the top unit, so a depth gap shows up instead of looking like missing data. In Model 1 one customer business unit holds the users, so this is rare.
 - **Q2:** `sprk_ipinventor` stays out of `secure-record-owner-role.json`. It is never secure, so Secure Record Owners never owns it (least privilege over "every table" literally).
 - **Q3:** fixed in task 037. The run writer refuses any owner answer that is not Owned.
-- **Q4:** relayed by uac-r2 to provisioning-r1 (does H7c fail on an environment whose solution lacks `sprk_iprenewal` or `sprk_ipwizardrun`?). Open until answered.
+- **Q4, answered by provisioning-r1:** yes, H7c fails. `CustomerOwnerTeamsProcedure` reads each declared table's Read privilege from metadata and refuses Resumable `owner_teams.privilege_name_mismatch` when it finds none (`CustomerOwnerTeamsProcedure.cs:1013-1018`). The name match is ordinal and case-sensitive (`:1020`), so each `privilegeName` follows the table's schema-name casing. H13 reads the same set. No "absent: skip" rule (it would hide a misspelling). Required order:
+  1. all 10 IP tables, including `sprk_iprenewal` and `sprk_ipwizardrun`, in SpaarkeMaster source;
+  2. that release published as the manifest's latest and imported on every stamp H7c targets (1.3.9.0 excludes the IP tables, so the release after it at the earliest);
+  3. only then a control plane carrying `ip-owner-role.json`, and the manifest never rolls back below that release.
+  Mechanics for L2: besides `$DeclaredRoleFiles`, an `<EmbeddedResource>` link in `Sprk.Provisioning.ControlPlane.Core.csproj`, a file and resource constant in `CustomerOwnerRoleSet.cs` (pinned by `CustomerOwnerRoleSetTests`), and an H7c procedure version bump. That is provisioning code: provisioning-r1 reviews it.
+  DEV is set up directly by the script, after the run-table and renewal schemas are applied there, at the owner's go.
 - **Q5, known limit:** an operator homed in the root unit cannot create IP rows, the same accepted behaviour as restricted content and secure records. Remedy: home the operator in the customer unit. (Also put to the owner, 2026-12-11.)
 - One owning script per role (`Set-CustomerOwnerTeams` owns the role; `Set-IpPartySchema` verifies only) is accepted as a deviation from the POML.
