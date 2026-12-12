@@ -65,20 +65,73 @@ public class ChangeSetStoreTests
         report.Should().Contain(ChangeSets.TaskId(1).ToString("D")).And.Contain("\"superseded\"").And.Contain("\"created\"").And.Contain(ChangeSets.IntentFor(3));
     }
 
-    [Fact]
-    public async Task TheRowsOwner_IsAskedWithNoParents_AndTheActingUser()
+    [Fact(DisplayName = "413a-2b (D6): the row AND the report are asked the change-set question — no parent, no caller; the requester is only recorded")]
+    public async Task TheRowAndTheReport_AreAskedTheChangeSetQuestion_WithNoCaller()
     {
         var rig = new ChangeSetStoreRig();
 
         await rig.SaveAsync(ChangeSets.Mixed());
 
-        var question = rig.Files.OwnerContexts.First();
-        question.ChildEntityLogicalName.Should().Be("sprk_rulesimulation");
-        question.Parents.Should().BeEmpty();
-        question.TargetEntityLogicalName.Should().BeNull();
-        question.CallerSystemUserId.Should().Be(ChangeSetStoreRig.ActingUser);
-        rig.Files.OwnerContexts.Should().HaveCount(2, "the row's question, then the Stored File service's own for the report");
-        rig.Files.OwnerContexts[1].ChildEntityLogicalName.Should().Be(StoredFileSchema.Entity);
+        rig.Files.OwnerContexts.Should().HaveCount(2, "the row's question, then the report's");
+        rig.Files.OwnerContexts.Select(q => q.ChildEntityLogicalName).Should().Equal("sprk_rulesimulation", StoredFileSchema.Entity);
+        foreach (var question in rig.Files.OwnerContexts)
+        {
+            question.RulesChangeSet.Should().BeTrue();
+            question.Parents.Should().BeEmpty();
+            question.TargetEntityLogicalName.Should().BeNull();
+            question.CallerSystemUserId.Should().BeNull("the requester's business unit decides nothing (D6)");
+            question.CallerObjectId.Should().BeNull();
+            question.RequestedBy!.SystemUserId.Should().Be(ChangeSetStoreRig.ActingUser);
+        }
+    }
+
+    [Fact(DisplayName = "413a-2b (D6) must fire: a person-started change set's row and report are both owned by the customer's restricted-content team, never the requester's")]
+    public async Task APersonStartedChangeSet_RowAndReport_TakeTheRestrictedContentTeam_NeverTheRequesters()
+    {
+        var rig = new ChangeSetStoreRig();
+        rig.Files.Ownership = Sprk.Bff.Api.Tests.Domain.Dataverse.RulesChangeSetOwnerTests.World();
+
+        var saved = await rig.Store.SaveAsync(ChangeSets.Mixed(), Sprk.Bff.Api.Tests.Domain.Dataverse.RulesChangeSetOwnerTests.Requester, CancellationToken.None);
+
+        saved.Outcome.Should().Be(ChangeSetSaveOutcome.Stored);
+        var rowOwner = rig.Rows.Rows[RowId].GetAttributeValue<EntityReference>("ownerid").Id;
+        var fileOwner = rig.Files.Dataverse.Rows[FileId].GetAttributeValue<EntityReference>("ownerid").Id;
+        rowOwner.Should().Be(Sprk.Bff.Api.Tests.TestInfrastructure.OwnershipDirectory.RestrictedContentTeam);
+        fileOwner.Should().Be(rowOwner, "the row and its report have the same owner");
+        foreach (var owner in new[] { rowOwner, fileOwner })
+        {
+            owner.Should().NotBe(Sprk.Bff.Api.Tests.Domain.Dataverse.RulesChangeSetOwnerTests.OtherCustomerContentTeam);
+            owner.Should().NotBe(Sprk.Bff.Api.Tests.Domain.Dataverse.RulesChangeSetOwnerTests.OtherCustomerDefaultTeam);
+        }
+    }
+
+    [Fact(DisplayName = "413a-2b (D6) must fire: a job-started change set (no requester) gets the same team on its row and report")]
+    public async Task AJobStartedChangeSet_RowAndReport_TakeTheSameTeam()
+    {
+        var rig = new ChangeSetStoreRig();
+        rig.Files.Ownership = Sprk.Bff.Api.Tests.Domain.Dataverse.RulesChangeSetOwnerTests.World();
+
+        var saved = await rig.Store.SaveAsync(ChangeSets.Mixed(), requestedBy: null, CancellationToken.None);
+
+        saved.Outcome.Should().Be(ChangeSetSaveOutcome.Stored);
+        rig.Rows.Rows[RowId].GetAttributeValue<EntityReference>("ownerid").Id.Should().Be(Sprk.Bff.Api.Tests.TestInfrastructure.OwnershipDirectory.RestrictedContentTeam);
+        rig.Files.Dataverse.Rows[FileId].GetAttributeValue<EntityReference>("ownerid").Id.Should().Be(Sprk.Bff.Api.Tests.TestInfrastructure.OwnershipDirectory.RestrictedContentTeam);
+    }
+
+    [Fact(DisplayName = "413a-2b (D6) fail closed: no customer unit above the application user writes nothing — no fallback to the requester's team")]
+    public async Task NoCustomerUnit_WritesNothing()
+    {
+        var rig = new ChangeSetStoreRig();
+        rig.Files.Ownership = Sprk.Bff.Api.Tests.Domain.Dataverse.RulesChangeSetOwnerTests.World(appUserUnit: Sprk.Bff.Api.Tests.TestInfrastructure.OwnershipDirectory.GeneralBu);
+
+        var saved = await rig.Store.SaveAsync(ChangeSets.Mixed(), Sprk.Bff.Api.Tests.Domain.Dataverse.RulesChangeSetOwnerTests.Requester, CancellationToken.None);
+
+        saved.Code.Should().Be(ChangeSetStoreCodes.OwnerUnresolved);
+        saved.DetailCode.Should().Be(RecordOwnerRefusal.RestrictedContentOwnerTeamUnresolved);
+        rig.Rows.Rows.Should().BeEmpty();
+        rig.Rows.Writes.Should().Be(0);
+        rig.Files.Gateway.Names.Should().BeEmpty();
+        rig.Files.Dataverse.Rows.Should().BeEmpty();
     }
 
     [Fact]

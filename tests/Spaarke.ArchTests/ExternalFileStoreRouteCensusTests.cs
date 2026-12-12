@@ -164,7 +164,7 @@ public sealed class ExternalFileStoreRouteCensusTests
         // Rules simulation report (parent the run's sprk_rulesimulation row). Not mapped to any route in this slice; 413a-3/413a-4 reach it
         // from the recalculation job and the internal rules routes, never from a Ciam token.
         ["Sprk.Bff.Api.Services.Rules.Recalculation.ChangeSetStore"] = new(Reach.NotOnAnExternalRoute,
-            "Writes the run's report through StoredFileService.CreateForAppAsync (purpose Rules simulation report, parent the run's sprk_rulesimulation "
+            "Writes the run's report through StoredFileService.CreateRulesChangeSetReportFileAsync (413a-2b; purpose Rules simulation report, parent the run's sprk_rulesimulation "
             + "row, deterministic file id) and reads it back through OpenForProcessingAsync by that id; lists and serves no other Stored File."),
     };
 

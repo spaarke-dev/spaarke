@@ -151,3 +151,27 @@ Every change set (person-started or job/release-started) and its report Stored F
   - SpaarkeMaster **1.3.9.0** (base master 1e77eb8a03, containing 61ad6e9751) carries the table; provisioning-r1 is building it.
   - The fix corrects `config/restricted-content-owner-role.json:55` `evidence` and `docs/data-model/sprk_rulesimulation.md:54,127`, and drops `not applied to any environment yet`.
   - **Precondition:** 1.3.9.0 is published AND imported on every H7c stamp before a control plane with this config deploys, with no manifest rollback below it. On DEV, `Set-CustomerOwnerTeams -Apply` then `-Verify` runs before the 413a-4 BFF.
+
+## uac-r2 pass 1 on 413a-3 (75dfab647c), 2026-12-11: FIX (queued; a fresh opus agent in `...-rre-t413a3`)
+
+Sound: row selection, `IsMovable`, the K3 refactor, secure checks at compute, claim-only rows, the guard exemption, undo D9, exact expected values with row-version writes. But apply and rollback trust what compute saw.
+
+- **F1-1: apply and rollback never re-check movability** (`RecalculationService.cs:225`, `RollbackService.cs:63`, writer `EngineEventWriter.cs:483-497`).
+  - Fix: add `EngineEventUpdate.RequireOpenWork`. The writer reads statecode, statuscode and `sprk_confirmationstate` in the same row-versioned read, and a Task that isn't open work comes back Held or Refused with a code.
+  - Must-fire tests for apply and for rollback.
+- **F1-2: a Task that became secure or Restricted after compute gets written.**
+  - Fix: before a Task's first write in apply and rollback, call `HeldSecureAsync(taskId)`. A reason marks all of that Task's items `HeldSecureWaiting` and nothing is written.
+  - In the same re-read, check that `sprk_sourceaction` and `sprk_memberkey` still match the item's key.
+- **F1-3: rollback restamps rows that are no longer this run's.**
+  - Fix: rollback expects `sprk_runid == changeSet.RunId` (a writer-side expected run id); otherwise it refuses with `rules.recalc.rollback_superseded`.
+- **F1-4: rollback leaves apply's held changes open.**
+  - Fix: rollback declines or cancels the open held changes from `changeSet.RunId` and counts them.
+- **F4-1: secure Tasks can leak into the stored ErrorCount** (`RecalculationService.cs:350-356`, `:369-372`).
+  - Fix: carry the erroring Task ids, K3-check them, and count secure ones only in `SecureWaiting`.
+- **F3-1: the test world ignores `query.ColumnSet`** (`RecalculationTestWorld.cs:270`).
+  - Fix: make `Copy` honour the column set, and add a seeding run that removes `statuscode`.
+- **Known limits for 413a-4 and 413b:**
+  - **K1:** apply and rollback take only `ChangeSetStore.LoadAsync` output, never a request body.
+  - **K2:** a run state machine (computed → applied → rolled back): a re-apply after rollback, or a rollback of a set that was never applied, is refused.
+  - **K3:** a Restricted Task under a secure root is counted under its Action.
+  - **K4:** only the job calls Apply and Rollback (ArchTest). Callers need SystemAdmin plus the marker, plus 413b approval and four-eyes review. The server generates the rollback run id. Item outcome lists are never shown. The report read route trims per D6 condition 4.

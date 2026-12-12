@@ -416,10 +416,11 @@ public class RecordOwnerAssignmentCensusTests
         // child table (uac-r2 review 10.2: no census, lineage or secure-role entry), so it is named here as its typed writer ──────────────
         new UnscannedWriter("ChangeSetStore.cs",
             "app-only create of one sprk_rulesimulation row (a recalculation change set) with a deterministic id from the run id",
-            "spaarke-rules-engine-r1 task 413a-2: ResolveOwnerAsync over RecordOwnershipContext.ForRow(sprk_rulesimulation) with NO parents and "
-            + "the acting user (docs/data-model/sprk_rulesimulation.md, uac-r2 review 10.2), asked at write time, applied with "
-            + "RecordOwnerResolution.ApplyTo; a refusal writes nothing. The report is a Stored File created through StoredFileService, whose own "
-            + "owner question decides it."),
+            "spaarke-rules-engine-r1 task 413a-2b (D6): ResolveOwnerAsync over RecordOwnershipContext.ForRulesChangeSet(sprk_rulesimulation) "
+            + "(ChangeSetStore.OwnerQuestionOf: no parent, no caller; the customer's restricted-content owner team above the application user's "
+            + "own business unit), asked at write time, applied with RecordOwnerResolution.ApplyTo; a refusal writes nothing. The report is a "
+            + "Stored File created through StoredFileService.CreateRulesChangeSetReportFileAsync, asked the same question for sprk_storedfile "
+            + "(RulesChangeSetOwnerCallerGuardTests)."),
         new UnscannedWriter("InvoiceAdjustmentService.cs",
             "transaction CreateRequest of one sprk_billingevent Adjustment line built with a deterministic id",
             "ebilling-r1 task 102: ResolveOwnerAsync ForParents over the invoice's one core record (secure-if-any), applied with "
@@ -4413,6 +4414,9 @@ public class RecordOwnerAssignmentCensusTests
         // spaarke-rules-engine-r1 Q-700-1: an Official rules release's files and row record the approving administrator (RequestedBy).
         new PersonBearingWriter("StoredFileService.cs", "OfficialRulesReleaseQuestionOf", "the approving administrator (requestedBy) of an Official rules release file"),
         new PersonBearingWriter("ReleaseImporter.cs", "OwnerQuestionOf", "the approving administrator (oid) of an Official rules release row"),
+        // spaarke-rules-engine-r1 413a-2b (D6): a rules change set's row and report record the person who started it (RequestedBy; none for a job).
+        new PersonBearingWriter("StoredFileService.cs", "RulesChangeSetQuestionOf", "the person who started a rules change set (requestedBy) of its report file"),
+        new PersonBearingWriter("ChangeSetStore.cs", "OwnerQuestionOf", "the person who started a rules change set (requestedBy) of its simulation row"),
         // ebilling-r1 task 089b: an override row records the calling billing admin (the owner question's RequestedBy, which ApplyTo stamps).
         new PersonBearingWriter("ProcedureAssignmentService.cs", "AssignmentCreateAsync", "the calling billing admin (oid) of an assignment, rule Exclude or rule change"),
         // ebilling-r1 task 089c: a change rule's record-scoped set, record rule and version record the calling billing admin too.
