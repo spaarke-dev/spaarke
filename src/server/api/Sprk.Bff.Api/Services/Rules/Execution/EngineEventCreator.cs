@@ -2,6 +2,7 @@ using System.Text.Json;
 using Microsoft.Xrm.Sdk;
 using Microsoft.Xrm.Sdk.Query;
 using Spaarke.Dataverse;
+using Sprk.Bff.Api.Infrastructure.ExternalAccess;
 using Sprk.Bff.Api.Services.Access;
 using Sprk.Bff.Api.Services.Dataverse;
 using Sprk.Bff.Api.Services.RecordCreation;
@@ -474,7 +475,11 @@ internal sealed class EngineEventCreator : IEngineEventCreator
         return (action, action);
     }
 
-    /// <summary>Task 421: which of <paramref name="contacts"/> are active contacts (one query). Empty when the query failed (logged).</summary>
+    /// <summary>
+    /// Task 421: which of <paramref name="contacts"/> may be assigned (one query): ACTIVE contacts (<c>statecode</c> 0) whose external access
+    /// was not removed (<see cref="ContactBindingDecision.ExternalAccessRemovedOnColumn"/> empty; uac-r2 pass 1 F1: a person removed through
+    /// <c>ExternalPersonRemovalService</c> stays active and stays in the parent's role column). Empty when the query failed (logged).
+    /// </summary>
     private static async Task<IReadOnlySet<Guid>> ActiveContactsAsync(IGenericEntityService dataverse, IEnumerable<Guid> contacts, ILogger logger, CancellationToken ct)
     {
         var ids = contacts.Distinct().ToArray();
@@ -484,6 +489,7 @@ internal sealed class EngineEventCreator : IEngineEventCreator
         var query = new QueryExpression("contact") { ColumnSet = new ColumnSet("contactid") };
         query.Criteria.AddCondition("contactid", ConditionOperator.In, ids.Cast<object>().ToArray());
         query.Criteria.AddCondition("statecode", ConditionOperator.Equal, ContactStateActive);
+        query.Criteria.AddCondition(ContactBindingDecision.ExternalAccessRemovedOnColumn, ConditionOperator.Null);
         try
         {
             return (await dataverse.RetrieveMultipleAsync(query, ct).ConfigureAwait(false)).Entities.Select(e => e.Id).ToHashSet();

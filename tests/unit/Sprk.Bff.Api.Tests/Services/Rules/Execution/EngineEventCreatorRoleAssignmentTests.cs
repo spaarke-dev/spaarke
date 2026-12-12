@@ -6,6 +6,7 @@ using Microsoft.Xrm.Sdk.Query;
 using Moq;
 using Spaarke.Dataverse;
 using Spaarke.Rules.Model;
+using Sprk.Bff.Api.Infrastructure.ExternalAccess;
 using Sprk.Bff.Api.Services.Ai.Membership;
 using Sprk.Bff.Api.Services.Dataverse;
 using Sprk.Bff.Api.Services.Rules.Admin;
@@ -31,6 +32,9 @@ public sealed class EngineEventCreatorRoleAssignmentTests
     private static readonly Guid Project = Guid.Parse("42100000-0000-4000-8000-0000000a7702");
     private static readonly Guid SiblingAction = Guid.Parse("42100000-0000-4000-8000-0000000a5502");
     private static readonly Guid Inactive = Guid.Parse("42100000-0000-4000-8000-0000000c0dea");
+
+    /// <summary>An ACTIVE contact whose external access an administrator removed (the marker is set; statecode stays 0).</summary>
+    private static readonly Guid RemovedExternal = Guid.Parse("42100000-0000-4000-8000-0000000c0e0d");
     private static readonly Guid SiblingContact = Guid.Parse("42100000-0000-4000-8000-0000000c05b1");
 
     /// <summary>One distinct contact per role column on the matter, so a slot shows which column it was read from.</summary>
@@ -48,7 +52,10 @@ public sealed class EngineEventCreatorRoleAssignmentTests
 
     private readonly Mock<IGenericEntityService> _dataverse = new(MockBehavior.Strict);
     private readonly CapturingLogger<EngineEventCreator> _logger = new();
-    private readonly HashSet<Guid> _active = [.. MatterPeople.Values, .. ActionPeople.Values, ActionInternal, SiblingContact];
+    private readonly HashSet<Guid> _active = [.. MatterPeople.Values, .. ActionPeople.Values, ActionInternal, SiblingContact, RemovedExternal];
+
+    /// <summary>Contacts with <c>sprk_externalaccessremovedon</c> set: excluded only by a query that asks for the marker to be empty.</summary>
+    private readonly HashSet<Guid> _removed = [RemovedExternal];
     private readonly List<QueryExpression> _stateQueries = [];
 
     public static TheoryData<string, string> EverySlotFromEveryRole()
@@ -117,7 +124,26 @@ public sealed class EngineEventCreatorRoleAssignmentTests
 
         var picked = await Decide(new TaskAssigneeCodes(null, null, "assignedToExternal"));
 
-        picked[TaskAssigneeSlot.AssignedTo2].Should().Be(MatterPeople["sprk_assignedtoexternal"]);
+        picked[TaskAssigneeSlot.AssignedTo2].Should().Be(MatterPeople["sprk_assignedtoexternal"], "an active contact with no removal marker is assigned");
+        _stateQueries.Should().ContainSingle().Which.Criteria.Conditions.Should().Contain(c =>
+            c.AttributeName == ContactBindingDecision.ExternalAccessRemovedOnColumn && c.Operator == ConditionOperator.Null);
+    }
+
+    [Fact]
+    public async Task AContactWhoseExternalAccessWasRemoved_LeavesTheSlotBlank_AndAssignedToFallsBackToTask404()
+    {
+        // uac-r2 pass 1 F1: ExternalPersonRemovalService leaves the contact active and in the matter's column; it must not be assigned.
+        var people = new Dictionary<string, Guid>(MatterPeople, StringComparer.Ordinal) { ["sprk_assignedtoexternal"] = RemovedExternal };
+        TheSourceAction(core: ("sprk_regardingmatter", "sprk_matter", Matter), people: ActionPeople);
+        TheRecord("sprk_matter", Matter, people);
+        ContactStates();
+
+        var picked = await Decide(new TaskAssigneeCodes("assignedToExternal", null, null));
+
+        picked.Should().ContainSingle().Which.Should().Be(new KeyValuePair<TaskAssigneeSlot, Guid>(TaskAssigneeSlot.AssignedTo, ActionInternal),
+            "the removed person is refused and task 404's rule decides Assigned To");
+        _logger.Entries.Should().ContainSingle(e => e.Level == LogLevel.Warning && e.Message.Contains("reason=contact_inactive_or_missing")
+            && e.Message.Contains("slot=AssignedTo ") && e.Message.Contains(RemovedExternal.ToString()));
     }
 
     [Fact]
@@ -441,7 +467,10 @@ public sealed class EngineEventCreatorRoleAssignmentTests
             .ReturnsAsync(row);
     }
 
-    /// <summary>The active-contact query: answers the asked ids that are in <see cref="_active"/>, and only for an active-state filter.</summary>
+    /// <summary>
+    /// The active-contact query: answers the asked ids that are in <see cref="_active"/>, and only for an active-state filter; a contact in
+    /// <see cref="_removed"/> is left out only when the query asks for the removal marker to be empty (as Dataverse would).
+    /// </summary>
     private void ContactStates() =>
         _dataverse.Setup(d => d.RetrieveMultipleAsync(It.Is<QueryExpression>(q => q.EntityName == "contact"), It.IsAny<CancellationToken>()))
             .ReturnsAsync((QueryExpression query, CancellationToken _) =>
@@ -449,6 +478,8 @@ public sealed class EngineEventCreatorRoleAssignmentTests
                 _stateQueries.Add(query);
                 query.Criteria.Conditions.Should().Contain(c => c.AttributeName == "statecode" && c.Operator == ConditionOperator.Equal && Equals(c.Values.Single(), 0));
                 var asked = query.Criteria.Conditions.Single(c => c.AttributeName == "contactid").Values.Cast<Guid>();
-                return new EntityCollection([.. asked.Where(_active.Contains).Select(id => new Entity("contact", id))]);
+                var unmarkedOnly = query.Criteria.Conditions.Any(c =>
+                    c.AttributeName == ContactBindingDecision.ExternalAccessRemovedOnColumn && c.Operator == ConditionOperator.Null);
+                return new EntityCollection([.. asked.Where(_active.Contains).Where(id => !unmarkedOnly || !_removed.Contains(id)).Select(id => new Entity("contact", id))]);
             });
 }

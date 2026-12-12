@@ -166,3 +166,45 @@ How every size below was measured:
 - Well under the +5 MB per-task justification line and the 55 MB / 60 MB limits.
 - `dotnet list package --vulnerable --include-transitive`: no vulnerable packages. No package was added or changed.
 - Full ArchTests on the final code: **3440 / 3440** pass. The run before the review fixes also passed 3440 / 3440.
+
+## Step 3: uac-r2 pass 1 (2026-12-12): FIX, small; all five conditions hold
+
+### 3.1 F1, fixed: a removed external person was still assignable
+
+- **The problem.** `ActiveContactsAsync` tested only `statecode = 0`. A person removed through `ExternalPersonRemovalService` stays active and stays in `matter.sprk_assignedtoexternal`. A map to `assignedToExternal` would therefore:
+  - assign the Task to someone refused everywhere else;
+  - skip task 404's internal fallback;
+  - let To Do Rule 5 send them the "Assigned:" To Do.
+  - No access was gained, but the deadline had no reachable internal owner and no warning.
+- **The fix.** The same single state query now also requires `ContactBindingDecision.ExternalAccessRemovedOnColumn` (`sprk_externalaccessremovedon`) to be empty. The constant is reused, not copied.
+- **Must-fire:** `AContactWhoseExternalAccessWasRemoved_LeavesTheSlotBlank_AndAssignedToFallsBackToTask404`. The slot is blank, the `contact_inactive_or_missing` warning names the slot and the contact id, and Assigned To falls back to task 404's rule.
+- **Must-not-fire:** `AnExternalContact_IsAccepted_FromTheParentsColumn`. An active, unmarked contact is still assigned, and the state query carries the marker condition.
+- The test fake answers the way Dataverse would: a marked contact is left out only when the query asks for the marker to be empty.
+
+### 3.2 Filed (CLAUDE.md §8.5)
+
+- **See #4189:** `AssignedToDefaults` never checks contact state or the removal marker, so the mapped path and the no-map path disagree about who may be assigned. (§2.8 recorded this as reported, not filed.)
+- **See #4201:** To Do Rule 5 dedups "Assigned: {name}" by title across the whole system. It should be scoped to the source event.
+
+### 3.3 Known limits added by uac-r2
+
+- **K1. The assignee is copied at create.**
+  - A later change of role on the matter leaves the old holder in the slot, so the old holder keeps contact-plane reach on that Task.
+  - The FR-26 stale-stamp window (≤ 5 min) can take the old matter's people.
+  - An optional live-root compare, as `RecordContainerResolver` does, could close both.
+- **K2. A malformed `taskAssignment` section stops the whole run.** It fails closed (`task-assignment-unreadable`). Save-time validation keeps it out on the supported path.
+- **K3, hand-off to 409b (refines §2.7 K3).**
+  - On confirm, re-running `DecideAssigneesAsync` must fill ONLY slots that are still blank: a person may assign the held row while it waits, and condition 4 holds.
+  - It must use the run's `state.SettingsVersion`.
+  - The coordinator wires this as a separate small change after both merge.
+
+### 3.4 Seeding proof and gates (pass-1 fix)
+
+- **Seeding.** I removed the marker condition from `ActiveContactsAsync`, ran `EngineEventCreatorRoleAssignmentTests` and restored the file byte-exact (`cmp`).
+  - With the condition removed: **2 failed / 48**. One is the must-fire test; the other is the must-not-fire test's assertion that the condition is in the query.
+  - Restored: 48 / 48 pass.
+- **Gates on the fix:**
+  - BFF build: 0 warnings, 0 errors.
+  - Unit filter `Rules|RecordCreation|SecureChildOwnership|AssignedToDefaults`: 5389 -> **5390**, all pass.
+  - Format check on the two changed .cs files: exit 0.
+  - Full ArchTests: **3440 / 3440**.
