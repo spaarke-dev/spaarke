@@ -29,7 +29,11 @@
     "Spaarke IP Users" (in the customer business unit, never a default team; IP owner team business-unit placement), which also holds the IP User role, so people get both by joining
     it; and (b) the BFF's two application users, added DIRECTLY (never through the team, never with the role). -ApplyRoles does
     both; -AddSignedInUserToTeam (dev only) adds the operator to the team. -Verify checks the team, its role, the profile members
-    and that the profile is on no default team. -MaskCheck reads a test inventor as a member and as a non-member.
+    and that the profile is on no default team. Task 038 (notes/task-038-design.md §3, §5): -Verify also checks that the IP owner team
+    "Spaarke IP Record Owners" is in the unit holding the team above and in no other, that the team's members are homed in that unit's
+    subtree (below it: a warning), that every direct IP Administrator holder is a team member and nobody holds IP User directly (across
+    every business unit's copy of each role), that IP User's isinherited is 1 on the root role and every copy, and that no IP row
+    is owned by anything other than an IP owner team or Secure Record Owners (a non-zero count is an escalation). -MaskCheck reads a test inventor as a member and as a non-member.
 
     Roles (-ApplyRoles; names default to the owner's choice "Spaarke IP User" / "Spaarke IP Administrator"). Fixed role ids,
     root business unit, SpaarkeMaster:
@@ -101,6 +105,8 @@ param(
     [string]$CustomerBusinessUnitName,
     [string]$CustomerBusinessUnitId,
     [string]$SecureBusinessUnitName = 'Secure Record',
+    # Task 038: the team that owns walled IP rows (the BFF's SecureRecordOwnerTeam default name); the IP row census accepts it as an owner.
+    [string]$SecureOwnerTeamName = 'Secure Record Owners',
     # Application (client) ids of the BFF's Dataverse application users: direct members of the profile, never of the team.
     [string[]]$BffApplicationIds = @('5967251e-171c-46fe-a6c2-ef843c90309d', '1e40baad-e065-4aea-a8d4-4b7ab273458c'),
     # Dev only: adds the signed-in operator's user to the team so the read check can run.
@@ -128,6 +134,10 @@ $Link = 'sprk_ipinventorlink'
 $Ownership = 'sprk_ipownership'
 $Family = 'sprk_ipfamily'
 $Right = 'sprk_ipright'
+# Task 038: the IP owner team and the IP table set come from the declared role file (the one list; RecordOwnershipResolver.IpOwnerTableSet).
+$IpOwnerConfig = Get-Content -LiteralPath (Join-Path $PSScriptRoot '..' 'config' 'ip-owner-role.json') -Raw | ConvertFrom-Json
+$IpOwnerTeamName = [string]$IpOwnerConfig.teamName
+$IpOwnerTables = @($IpOwnerConfig.tables | ForEach-Object { [string]$_.logicalName })
 
 # ── Fixed ids (the ids the SpaarkeMaster source will carry, task 046) ────────────────────────────────────────────
 $ProfileName = 'Spaarke IP Inventor Personal Data'
@@ -260,7 +270,7 @@ $State = Initialize-EbillingSchema -EnvironmentUrl $EnvironmentUrl -SolutionUniq
 $script:Gaps = [System.Collections.Generic.List[string]]::new()
 $script:Pending = [System.Collections.Generic.List[string]]::new()
 function Report([string]$Kind, [string]$What) {
-    $color = switch ($Kind) { 'OK' { 'Green' } 'INFO' { 'Gray' } 'DEFERRED' { 'DarkYellow' } 'PENDING' { 'DarkYellow' } 'NOT YET' { 'DarkYellow' } default { 'Red' } }
+    $color = switch ($Kind) { 'OK' { 'Green' } 'INFO' { 'Gray' } 'DEFERRED' { 'DarkYellow' } 'PENDING' { 'DarkYellow' } 'NOT YET' { 'DarkYellow' } 'WARN' { 'DarkYellow' } default { 'Red' } }
     Write-Host ("  {0,-8} {1}" -f $Kind, $What) -ForegroundColor $color
     if ($Kind -in 'FAIL', 'MISSING') { $script:Gaps.Add($What) }
     if ($Kind -eq 'PENDING') { $script:Pending.Add($What) }
@@ -696,6 +706,128 @@ function Test-IpTeamAndProfile {
     }
 }
 
+# ── IP owner team, members and role holders (task 038, design §2, §3 and §5; read-only, run by -Verify) ──────────────
+# Every check below is a FAIL line except a member homed below the IP top unit (WARN: they read every IP row, but in R1 their family
+# and inventor creates refuse, design Q6). Tested in tests/scripts/Set-IpPartySchema.Tests.ps1 over mocked reads.
+
+# Every page of a collection (the roles' holders, a team's members and the IP row census can pass one page).
+function Get-DvAllPages([string]$Path) {
+    $out = @(); $next = $Path
+    while ($next) { $page = Invoke-Dv $next; $out += @($page.value); $next = $page.'@odata.nextLink' }
+    return $out
+}
+# A role and every business unit's copy of it: the roles whose parent root is the role, plus the root itself. Dataverse copies a root
+# role into every unit, so a check over the root alone misses every holder of a unit's copy (design §3; the read Test-RoleCopies makes).
+function Get-IpRoleCopies([string]$RootRoleId) {
+    $copies = @(Get-DvAllPages "roles?`$select=roleid,isinherited,_businessunitid_value&`$filter=_parentrootroleid_value eq $RootRoleId")
+    if (-not @($copies | Where-Object { ([string]$_.roleid).ToLower() -eq $RootRoleId })) {
+        $root = Get-DvOrNull "roles($RootRoleId)?`$select=roleid,isinherited,_businessunitid_value"
+        if ($root) { $copies = @($root) + $copies }
+    }
+    return $copies
+}
+# The users holding any copy of the role directly (a team holding it is Test-RoleCopies' check).
+function Get-IpRoleUserHolders([string]$RootRoleId) {
+    @(foreach ($c in @(Get-IpRoleCopies $RootRoleId)) {
+            foreach ($u in @(Get-DvAllPages "roles($(([string]$c.roleid).ToLower()))/systemuserroles_association?`$select=systemuserid,fullname,_businessunitid_value")) {
+                [pscustomobject]@{ Id = ([string]$u.systemuserid).ToLower(); Name = [string]$u.fullname; CopyUnit = ([string]$c._businessunitid_value).ToLower() }
+            }
+        })
+}
+
+# F1-1: the IP owner team exists in the IP top unit (the unit holding the members' team) and in no other unit.
+function Test-IpOwnerTeamUnits([string]$TopUnitId) {
+    $teams = @((Invoke-Dv "teams?`$select=teamid,name,teamtype,isdefault,_businessunitid_value&`$filter=name eq '$($IpOwnerTeamName -replace "'", "''")'").value)
+    $here = @($teams | Where-Object { ([string]$_._businessunitid_value).ToLower() -eq $TopUnitId })
+    foreach ($t in @($teams | Where-Object { ([string]$_._businessunitid_value).ToLower() -ne $TopUnitId })) {
+        Report 'FAIL' "IP owner team '$IpOwnerTeamName' ($(([string]$t.teamid).ToLower())) is in business unit $(([string]$t._businessunitid_value).ToLower()), not the IP top unit $TopUnitId that holds '$IpTeamName'; R1 provisions it there only (design §2, F1-1)"
+    }
+    if ($here.Count -eq 0) { Report 'FAIL' "no IP owner team '$IpOwnerTeamName' in the IP top unit $TopUnitId (run Set-CustomerOwnerTeams.ps1 for that unit; design §6 step 2)" }
+    elseif ($here.Count -gt 1) { Report 'FAIL' "$($here.Count) teams named '$IpOwnerTeamName' in the IP top unit $TopUnitId; the resolver refuses an ambiguous team" }
+    else { Report 'OK' "IP owner team '$IpOwnerTeamName' is in the IP top unit only" }
+}
+
+# F1-1: every member of the members' team is homed in the IP top unit's subtree. Below the top unit is a warning; outside it (another
+# top unit, the root, Secure Record, a unit that cannot be walked) fails. Returns the member ids for the administrator check.
+function Test-IpMemberHomes([string]$TeamId, [string]$TopUnitId, [object[]]$Units) {
+    $members = @(Get-DvAllPages "teams($TeamId)/teammembership_association?`$select=systemuserid,fullname,_businessunitid_value")
+    $outside = 0
+    foreach ($m in $members) {
+        $homeUnit = ([string]$m._businessunitid_value).ToLower()
+        if ($homeUnit -eq $TopUnitId) { continue }
+        $walk = Get-IpBusinessUnitAncestry -Units $Units -BusinessUnitId $homeUnit
+        if ($walk.Complete -and $TopUnitId -in @($walk.Ancestors)) {
+            Report 'WARN' "'$IpTeamName' member '$($m.fullname)' is homed in business unit $homeUnit below the IP top unit: they read every IP row, but in R1 their family and inventor creates refuse (design Q6)"
+        }
+        else { $outside++; Report 'FAIL' "'$IpTeamName' member '$($m.fullname)' is homed in business unit $homeUnit, outside the IP top unit's subtree (design §3, F1-1)" }
+    }
+    if ($outside -eq 0) { Report 'OK' "every '$IpTeamName' member ($($members.Count)) is homed in the IP top unit's subtree" }
+    return @($members | ForEach-Object { ([string]$_.systemuserid).ToLower() })
+}
+
+# F1-2: every direct IP Administrator holder is a member of the members' team, and nobody holds IP User directly; both across every copy.
+function Test-IpRoleHolders([string[]]$MemberIds) {
+    $admins = @(Get-IpRoleUserHolders $IpAdminRoleId)
+    $notMembers = @($admins | Where-Object { $_.Id -notin @($MemberIds) })
+    foreach ($h in $notMembers) { Report 'FAIL' "'$($h.Name)' holds '$IpAdministratorRoleName' directly (the copy in business unit $($h.CopyUnit)) but is not a member of '$IpTeamName'; add them to the team (design §3, F1-2)" }
+    if ($notMembers.Count -eq 0) { Report 'OK' "every direct '$IpAdministratorRoleName' holder ($($admins.Count), every copy) is a member of '$IpTeamName'" }
+    $direct = @(Get-IpRoleUserHolders $IpUserRoleId)
+    foreach ($h in $direct) { Report 'FAIL' "'$($h.Name)' holds '$IpUserRoleName' directly (the copy in business unit $($h.CopyUnit)); IP User goes to '$IpTeamName' only (design §3, F1-2)" }
+    if ($direct.Count -eq 0) { Report 'OK' "nobody holds '$IpUserRoleName' directly (every copy)" }
+}
+
+# §2: isinherited is 1 on the IP User root role and on every copy (K2 and the row census are written for 1). Any other value, or a copy
+# that differs from the root, fails and goes to uac-r2. The read is Set-CustomerOwnerTeams.ps1's Get-RoleState, expecting 1 instead of 0.
+function Test-IpUserInheritance {
+    $copies = @(Get-IpRoleCopies $IpUserRoleId)
+    $root = @($copies | Where-Object { ([string]$_.roleid).ToLower() -eq $IpUserRoleId }) | Select-Object -First 1
+    if (-not $root) { Report 'FAIL' "'$IpUserRoleName' root role ($IpUserRoleId) not found: isinherited cannot be checked"; return }
+    $rootValue = "$($root.isinherited)"
+    $bad = 0
+    if ($rootValue -ne '1') { $bad++; Report 'FAIL' "'$IpUserRoleName' isinherited is $rootValue on the root role, expected 1 (design §2; to uac-r2)" }
+    foreach ($c in @($copies | Where-Object { ([string]$_.roleid).ToLower() -ne $IpUserRoleId })) {
+        $v = "$($c.isinherited)"
+        if ($v -ne '1' -or $v -ne $rootValue) { $bad++; Report 'FAIL' "'$IpUserRoleName' copy in business unit $(([string]$c._businessunitid_value).ToLower()) has isinherited $v (root $rootValue), expected 1 (design §2; to uac-r2)" }
+    }
+    if ($bad -eq 0) { Report 'OK' "'$IpUserRoleName' isinherited is 1 on the root role and its $($copies.Count - 1) copies" }
+}
+
+# §5: the IP row census. Rows of the IP tables owned by anything other than an IP owner team or the Secure Record Owners team. A count
+# above zero is an escalation: it goes to uac-r2 before 047, and the BFF is not deployed until it is resolved (K2 for user-owned rows).
+function Test-IpRowOwnerCensus {
+    $allowed = @(foreach ($n in $IpOwnerTeamName, $SecureOwnerTeamName) {
+            @((Invoke-Dv "teams?`$select=teamid&`$filter=name eq '$($n -replace "'", "''")'").value) | ForEach-Object { ([string]$_.teamid).ToLower() }
+        })
+    $filter = if ($allowed.Count) { '&$filter=' + (($allowed | ForEach-Object { "_ownerid_value ne $_" }) -join ' and ') } else { '' }
+    $total = 0
+    foreach ($t in $IpOwnerTables) {
+        $e = Get-DvOrNull "EntityDefinitions(LogicalName='$t')?`$select=EntitySetName,PrimaryIdAttribute"
+        if (-not $e) { Report 'NOT YET' "IP row census: $t does not exist in this environment"; continue }
+        $rows = @(Get-DvAllPages "$($e.EntitySetName)?`$select=$($e.PrimaryIdAttribute),_ownerid_value$filter")
+        if ($rows.Count) {
+            $total += $rows.Count
+            $owners = @($rows | ForEach-Object { ([string]$_._ownerid_value).ToLower() } | Sort-Object -Unique)
+            Report 'FAIL' "ESCALATION (design §5; to uac-r2 before 047, no BFF deploy until resolved): $($rows.Count) $t row(s) owned by something other than '$IpOwnerTeamName' or '$SecureOwnerTeamName' (owner(s): $($owners -join ', '))"
+        }
+    }
+    if ($total -eq 0) { Report 'OK' "IP row census: no row of the $($IpOwnerTables.Count) IP tables is owned by anything other than '$IpOwnerTeamName' or '$SecureOwnerTeamName'" }
+}
+
+function Test-IpOwnerAccess {
+    Write-Host '  -- IP owner team, members and role holders (task 038)' -ForegroundColor White
+    $found = @(Get-IpTeams)
+    if ($found.Count -ne 1) { Report 'FAIL' "IP owner team placement, member homes and administrator membership cannot be checked: $($found.Count) team(s) named '$IpTeamName' (exactly one decides the IP top unit)" }
+    else {
+        $topUnitId = ([string]$found[0]._businessunitid_value).ToLower()
+        $teamId = ([string]$found[0].teamid).ToLower()
+        Test-IpOwnerTeamUnits $topUnitId
+        $memberIds = @(Test-IpMemberHomes -TeamId $teamId -TopUnitId $topUnitId -Units @(Get-AllBusinessUnits))
+        Test-IpRoleHolders $memberIds
+    }
+    Test-IpUserInheritance
+    Test-IpRowOwnerCensus
+}
+
 # ── Verify ───────────────────────────────────────────────────────────────────────────────────────────────────────
 $AttrType = @{ Str = 'String'; Memo = 'Memo'; Date = 'DateTime'; DateTime = 'DateTime'; Int = 'Integer'; Decimal = 'Decimal'; Bool = 'Boolean'; Local = 'Picklist'; Lookup = 'Lookup' }
 
@@ -798,6 +930,7 @@ function Read-Checks {
         Report 'INFO' "'$ProfileName' members: $($users.Count) user(s), $($teams.Count) team(s)"
     }
     Test-IpTeamAndProfile
+    Test-IpOwnerAccess
 
     Write-Host '  -- onboarding lookup' -ForegroundColor White
     $ib = Get-DvOrNull "EntityDefinitions(LogicalName='$ImportBatchTable')?`$select=LogicalName" -Retries 1
