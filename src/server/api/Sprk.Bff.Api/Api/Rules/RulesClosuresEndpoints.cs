@@ -16,12 +16,13 @@ namespace Sprk.Bff.Api.Api.Rules;
 //   POST /api/rules/tasks/{taskId}/close   quick-close one engine Task with a catalog outcome; closes its firstCompletes siblings by block in the
 //                                          same all-or-nothing write and records the Task type's completion Action (task 403's keyed claim).
 //   POST /api/rules/tasks/close-bulk       quick-close up to Rules:Closures:BulkCap Tasks (default 200), each authorized and answered on its own.
+//   POST /api/rules/tasks/{taskId}/confirm confirm a held Confirm-gated item into its Task from its run's stored plan (task 409b, design D2; same filters).
 // Authorization (ADR-008, ADR-003; notes/task-409-closure-endpoints.md): the /api/rules group requires sign-in (401). Then, all AS THE CALLER and all
 // failing closed:
-//   1. internal callers only (both routes): task 422's filter, shared (RequireInternalCallerAsync; uac-r2 409a Q4): the one externality definition
+//   1. internal callers only (every route): task 422's filter, shared (RequireInternalCallerAsync; uac-r2 409a Q4): the one externality definition
 //      (CallerExternality.ClassifyCallerAsync): a contact, a flagged sprk_isexternal or an unresolvable caller is a 403, and so is a lookup fault or
 //      timeout. It publishes the caller's systemuserid (the closer).
-//   2. close: RecordRouteAccessAuthorizationFilter("write", sprk_events, taskId): no Read, an absent row or a probe fault (a timeout included) is the
+//   2. close and confirm: RecordRouteAccessAuthorizationFilter("write", sprk_events, taskId): no Read, an absent row or a probe fault (a timeout included) is the
 //      uniform 404; Read without Write is a 403.
 //      close-bulk: the SAME decision (RecordRouteAccessAuthorizationFilter.DecideRouteRecordAsync) per item in the handler: no Read is that item's
 //      notFound, Read without Write its forbidden; a refused item is never written, and the others go on.
@@ -71,6 +72,32 @@ public static partial class RulesEndpoints
             .ProducesProblem(StatusCodes.Status401Unauthorized)
             .ProducesProblem(StatusCodes.Status403Forbidden)
             .ProducesProblem(StatusCodes.Status503ServiceUnavailable);
+
+        group.MapPost("/tasks/{taskId:guid}/confirm", ConfirmTask)
+            .AddEndpointFilter(RequireInternalCallerAsync)
+            .AddRecordRouteAccessAuthorizationFilter(ClosureWriteOperation, ClosureTaskEventSet, "taskId")
+            .WithName("ConfirmRulesTask")
+            .WithSummary("Confirm a held Confirm-gated item into its Task")
+            .WithDescription("Internal users only; the caller needs Write on the item, asked as the caller. Turns a Pending Confirm: item into the Task its rules run's stored plan describes, in one write, and records who confirmed it. Confirming again is a 200 no-op that creates nothing twice. A run that did not store its plan is a 409 (fails closed); the values come from the stored plan, never from the request.")
+            .Produces<TaskConfirmResponse>(StatusCodes.Status200OK)
+            .ProducesProblem(StatusCodes.Status400BadRequest)
+            .ProducesProblem(StatusCodes.Status401Unauthorized)
+            .ProducesProblem(StatusCodes.Status403Forbidden)
+            .ProducesProblem(StatusCodes.Status404NotFound)
+            .ProducesProblem(StatusCodes.Status409Conflict)
+            .ProducesProblem(StatusCodes.Status422UnprocessableEntity)
+            .ProducesProblem(StatusCodes.Status503ServiceUnavailable);
+    }
+
+    internal static async Task<IResult> ConfirmTask(Guid taskId, [FromBody] TaskConfirmRequest? body, HttpContext http, CancellationToken ct)
+    {
+        if (Closer(http) is not { } confirmer)
+            return CloserUnknown(http);
+        if (!TryResolveClosures(http, out var service))
+            return ClosureProblem(new ClosureRefusal(StatusCodes.Status503ServiceUnavailable, ClosureCodes.NotConfigured, "The rules engine is not configured in this environment."), http);
+
+        var result = await service.ConfirmAsync(taskId, body, confirmer, ct);
+        return result.Value is { } confirmed ? Results.Ok(confirmed) : ClosureProblem(result.Refusal!, http);
     }
 
     internal static async Task<IResult> CloseTask(Guid taskId, [FromBody] TaskCloseRequest? body, HttpContext http, CancellationToken ct)

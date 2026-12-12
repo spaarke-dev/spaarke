@@ -1,0 +1,247 @@
+using FluentAssertions;
+using Microsoft.Xrm.Sdk;
+using Sprk.Bff.Api.Services.Rules.Closures;
+using Sprk.Bff.Api.Services.Rules.Evaluation;
+using Sprk.Bff.Api.Services.Rules.Execution;
+using Xunit;
+
+namespace Sprk.Bff.Api.Tests.Services.Rules.Closures;
+
+/// <summary>
+/// spaarke-rules-engine-r1 task 409b (binding for 406, ip-contract-alignment 19.1; uac-r2): <see cref="RunRecorder.ConfirmerOfAsync"/> answers who
+/// confirmed an intent from the confirmation run row only (written and last modified by this application), while the intent is still the one
+/// confirmed. The field provenance on the Task row, which anyone with Write on the event can PATCH, is never read.
+/// </summary>
+public sealed class ClosureConfirmerTests
+{
+    private static readonly Guid Other = Guid.Parse("40900000-0000-4000-8000-0000000000a2");
+
+    private readonly ClosureTestRig _rig = new();
+
+    private static string Intent => ClosureTestRig.IntentKeyOf(ClosureTestRig.HeldMember);
+
+    private Entity Held => _rig.Rows[ClosureTestRig.HeldItem];
+
+    private Task<ConfirmResult> ConfirmAsync(Guid? by = null) =>
+        _rig.Service().ConfirmAsync(ClosureTestRig.HeldItem, ClosureTestRig.ConfirmRequest(), by ?? ClosureTestRig.Person, CancellationToken.None);
+
+    private Task<Guid?> ConfirmerAsync() => _rig.Runs().ConfirmerOfAsync(Intent, CancellationToken.None);
+
+    private Task RecordAsync(Guid by) => _rig.Runs().RecordConfirmationAsync(ClosureTestRig.SourceAction, ClosureTestRig.Right,
+        new RunConfirmation(by, Intent, ClosureTestRig.HeldItem, EventOutcomeRuleKey, "3", CurrentPlanHash()), CancellationToken.None);
+
+    private const string EventOutcomeRuleKey = Sprk.Bff.Api.Tests.Services.Rules.Execution.Outcomes.Events.EventOutcomeTestData.RuleKey;
+
+    private string? CurrentPlanHash() => _rig.ConfirmRuns.Values
+        .Select(r => RulesRunState.TryParse(r.GetAttributeValue<string>(RunRecorder.ResultColumn))?.Confirmation?.PlanHash).FirstOrDefault(h => h is not null);
+
+    // ── Must not fire ──
+
+    [Fact(DisplayName = "409b binding for 406: a genuine confirmation answers the caller who confirmed, from a Completed row of this application; the provenance names the same person")]
+    public async Task AGenuineConfirm_NamesTheConfirmer()
+    {
+        (await ConfirmerAsync()).Should().BeNull("nothing is confirmed yet");
+
+        (await ConfirmAsync()).Value.Should().NotBeNull();
+
+        (await ConfirmerAsync()).Should().Be(ClosureTestRig.Person);
+        var row = _rig.ConfirmRuns.Should().ContainSingle().Subject.Value;
+        var state = RulesRunState.TryParse(row.GetAttributeValue<string>(RunRecorder.ResultColumn))!;
+        state.Status.Should().Be(RulesRunStatus.Completed);
+        state.Confirmation.Should().Be(new RunConfirmation(ClosureTestRig.Person, Intent, ClosureTestRig.HeldItem,
+            EventOutcomeRuleKey, "3", state.Confirmation!.PlanHash));
+        state.Confirmation.PlanHash.Should().StartWith("sha256:");
+        state.ActionEventId.Should().Be(ClosureTestRig.SourceAction);
+    }
+
+    [Fact(DisplayName = "409b binding for 406: a repeat by the same person is idempotent (one row), and a repeat by another person adds none and changes nothing")]
+    public async Task Repeats_AddNoRow()
+    {
+        await ConfirmAsync();
+        await ConfirmAsync();
+        await ConfirmAsync(Other);
+
+        _rig.ConfirmRuns.Should().ContainSingle();
+        (await ConfirmerAsync()).Should().Be(ClosureTestRig.Person);
+    }
+
+    [Fact(DisplayName = "409b binding for 406: the same user recorded twice (a retry, two rows) is still that user; the same person's record is idempotent")]
+    public async Task TheSameUserTwice_IsThatUser()
+    {
+        await ConfirmAsync();
+        var twin = _rig.ConfirmRuns.Values.Single().Id;
+        var copy = new Entity(RunRecorder.RunEntity, Guid.NewGuid());
+        foreach (var attribute in _rig.ConfirmRuns[twin].Attributes)
+            copy[attribute.Key] = attribute.Value;
+        _rig.ConfirmRuns[copy.Id] = copy;
+        await RecordAsync(ClosureTestRig.Person);
+
+        _rig.ConfirmRuns.Should().HaveCount(2);
+        (await ConfirmerAsync()).Should().Be(ClosureTestRig.Person);
+    }
+
+    // ── Must fire ──
+
+    [Fact(DisplayName = "409b binding for 406 must-fire: a provenance entry PATCHed to name another user does not change the answer")]
+    public async Task APatchedProvenance_IsIgnored()
+    {
+        await ConfirmAsync();
+        Held[EngineEventColumns.FieldProvenance] = ((string)Held[EngineEventColumns.FieldProvenance]).Replace(ClosureTestRig.Person.ToString("D"), Other.ToString("D"));
+
+        (await ConfirmerAsync()).Should().Be(ClosureTestRig.Person);
+    }
+
+    [Fact(DisplayName = "409b binding for 406 must-fire: a Task confirmed natively, with a provenance naming a person and NO trusted run row, answers null")]
+    public async Task NoRunRow_IsNull()
+    {
+        Held[EngineEventColumns.ConfirmationState] = new OptionSetValue((int)EngineConfirmationState.Confirmed);
+        Held[EngineEventColumns.FieldProvenance] = "{\"confirmedBy\":\"" + Other.ToString("D") + "\"}";
+
+        (await ConfirmerAsync()).Should().BeNull();
+    }
+
+    [Theory(DisplayName = "409b binding for 406 must-fire: a row a person created, modified, or wrote on behalf of is not trusted: null")]
+    [InlineData("created")]
+    [InlineData("modified")]
+    [InlineData("created-on-behalf")]
+    [InlineData("modified-on-behalf")]
+    [InlineData("no-modifier")]
+    public async Task ARowAPersonWrote_IsNull(string how)
+    {
+        await ConfirmAsync();
+        var row = _rig.ConfirmRuns.Values.Single();
+        switch (how)
+        {
+            case "created":
+                row["createdby"] = new EntityReference("systemuser", ClosureTestRig.Forger);
+                break;
+            case "modified":
+                row["modifiedby"] = new EntityReference("systemuser", ClosureTestRig.Forger);
+                break;
+            case "created-on-behalf":
+                row["createdonbehalfby"] = new EntityReference("systemuser", ClosureTestRig.Forger);
+                break;
+            case "modified-on-behalf":
+                row["modifiedonbehalfby"] = new EntityReference("systemuser", ClosureTestRig.Forger);
+                break;
+            default:
+                row.Attributes.Remove("modifiedby");
+                break;
+        }
+
+        (await ConfirmerAsync()).Should().BeNull();
+    }
+
+    [Fact(DisplayName = "409b binding for 406 must-fire: a row a person wrote naming themselves, next to nothing genuine, answers null")]
+    public async Task AForgedRow_IsNull()
+    {
+        await ConfirmAsync();
+        var row = _rig.ConfirmRuns.Values.Single();
+        var state = RulesRunState.TryParse(row.GetAttributeValue<string>(RunRecorder.ResultColumn))!;
+        row[RunRecorder.ResultColumn] = new RulesRunState
+        {
+            RunId = state.RunId,
+            ActionEventId = state.ActionEventId,
+            RightId = state.RightId,
+            PassKey = state.PassKey,
+            AsOf = state.AsOf,
+            EvaluatedAt = state.EvaluatedAt,
+            Status = RulesRunStatus.Completed,
+            Confirmation = state.Confirmation! with { ConfirmedBy = Other },
+        }.Serialize();
+
+        (await ConfirmerAsync()).Should().BeNull("the row's pass key names another person than its confirmation does");
+    }
+
+    [Fact(DisplayName = "409b binding for 406 must-fire: an InProgress or Failed row, or one of another intent, is not an answer")]
+    public async Task ANotCompletedRow_IsNull()
+    {
+        await ConfirmAsync();
+        var row = _rig.ConfirmRuns.Values.Single();
+        var state = RulesRunState.TryParse(row.GetAttributeValue<string>(RunRecorder.ResultColumn))!;
+        state.Status = RulesRunStatus.InProgress;
+        row[RunRecorder.ResultColumn] = state.Serialize();
+
+        (await ConfirmerAsync()).Should().BeNull();
+        (await _rig.Runs().ConfirmerOfAsync(ClosureTestRig.IntentKeyOf(ClosureTestRig.MemberA), CancellationToken.None)).Should().BeNull();
+    }
+
+    [Fact(DisplayName = "409b binding for 406 must-fire: two different confirmers recorded for one intent answer null, never either one")]
+    public async Task TwoDifferentConfirmers_IsNull()
+    {
+        await ConfirmAsync();
+        await RecordAsync(Other);
+
+        _rig.ConfirmRuns.Should().HaveCount(2);
+        (await ConfirmerAsync()).Should().BeNull();
+    }
+
+    // ── Stale confirmations ──
+
+    [Theory(DisplayName = "409b binding for 406 must-fire: a confirmation, then the intent restamped, re-opened, re-planned or removed, answers null")]
+    [InlineData("intent-key")]
+    [InlineData("rule-version")]
+    [InlineData("rule-key")]
+    [InlineData("reopened")]
+    [InlineData("source-action")]
+    [InlineData("re-planned")]
+    [InlineData("run-changed")]
+    [InlineData("deleted")]
+    public async Task AStaleConfirmation_IsNull(string how)
+    {
+        await ConfirmAsync();
+        (await ConfirmerAsync()).Should().Be(ClosureTestRig.Person);
+
+        switch (how)
+        {
+            case "intent-key":
+                Held[EngineEventColumns.IntentKey] = ClosureTestRig.IntentKeyOf("another-member");
+                break;
+            case "rule-version":
+                Held[EngineEventColumns.RuleVersion] = "4";
+                break;
+            case "rule-key":
+                Held[EngineEventColumns.RuleKey] = "US-TM-OTHER";
+                break;
+            case "reopened":
+                Held[EngineEventColumns.ConfirmationState] = new OptionSetValue((int)EngineConfirmationState.Pending);
+                break;
+            case "source-action":
+                Held[EngineEventColumns.SourceAction] = new EntityReference(EngineEventColumns.Table, Guid.NewGuid());
+                break;
+            case "re-planned":
+                _rig.PlanHashOverride = "sha256:" + new string('0', 64);
+                break;
+            case "run-changed":
+                Held[EngineEventColumns.RunId] = Guid.NewGuid().ToString("D");
+                break;
+            default:
+                _rig.Rows.TryRemove(ClosureTestRig.HeldItem, out _);
+                break;
+        }
+
+        (await ConfirmerAsync()).Should().BeNull();
+    }
+
+    [Fact(DisplayName = "409b binding for 406: the confirmation row carries no person: created and modified by the application, owned through the owner resolver")]
+    public async Task TheRow_IsTheApplications()
+    {
+        await ConfirmAsync();
+
+        var row = _rig.ConfirmRuns.Values.Single();
+        row.GetAttributeValue<EntityReference>("createdby")!.Id.Should().Be(ClosureTestRig.Engine);
+        row.GetAttributeValue<string>(RunRecorder.NameColumn).Should().Be(RunRecorder.ConfirmationNamePrefix + Intent);
+        row.GetAttributeValue<string>(RunRecorder.PayloadColumn).Should().NotContain(ClosureTestRig.Person.ToString("D"), "the payload carries the Action and right, not the person");
+        row.GetAttributeValue<EntityReference>("ownerid")!.LogicalName.Should().Be("team");
+    }
+
+    [Fact(DisplayName = "409b binding for 406: a refused confirmation (not Pending) records nothing")]
+    public async Task ARefusal_RecordsNothing()
+    {
+        Held[EngineEventColumns.ConfirmationState] = new OptionSetValue((int)EngineConfirmationState.AutoCreated);
+
+        (await ConfirmAsync()).Refusal.Should().NotBeNull();
+
+        _rig.ConfirmRuns.Should().BeEmpty();
+    }
+}

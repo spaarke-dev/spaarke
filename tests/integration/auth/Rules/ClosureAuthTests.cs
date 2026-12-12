@@ -409,6 +409,159 @@ public sealed class ClosureAuthTests : IAsyncLifetime
         Probe.Calls.Should().BeEmpty();
     }
 
+    // ── Task 409b: POST /api/rules/tasks/{taskId}/confirm (the same filters, then the confirm) ──
+
+    [Fact(DisplayName = "409b AC: an internal user with Write on the held item confirms it: 200, one write, the Task's type and Confirmed, the confirmer is the caller")]
+    public async Task Confirm_Writer_ConfirmsTheItem()
+    {
+        Probe.Grant(ClosureTestRig.HeldItem, AccessRights.Read | AccessRights.Write);
+
+        var response = await ConfirmAsync(ClosureTestRig.HeldItem);
+
+        response.StatusCode.Should().Be(HttpStatusCode.OK);
+        var body = JsonNode.Parse(await response.Content.ReadAsStringAsync())!;
+        body["confirmationState"]!.GetValue<string>().Should().Be("Confirmed");
+        body["repeated"]!.GetValue<bool>().Should().BeFalse();
+        _rig.Writes.Should().ContainSingle();
+        var item = _rig.Rows[ClosureTestRig.HeldItem];
+        item.GetAttributeValue<string>(CreateTaskHandler.TypeCodeColumn).Should().Be(EventOutcomeTestData.RenewalTaskType);
+        item.GetAttributeValue<string>(EngineEventColumns.FieldProvenance).Should().Contain("\"confirmedBy\":\"" + ClosureTestRig.Person.ToString("D"));
+        _rig.Submitted.Should().BeEmpty("a confirmation records no completion Action");
+    }
+
+    [Fact(DisplayName = "409b auth: confirming twice is 200 both times and the second writes nothing")]
+    public async Task Confirm_Twice_WritesOnce()
+    {
+        Probe.Grant(ClosureTestRig.HeldItem, AccessRights.Read | AccessRights.Write);
+
+        (await ConfirmAsync(ClosureTestRig.HeldItem)).StatusCode.Should().Be(HttpStatusCode.OK);
+        var again = await ConfirmAsync(ClosureTestRig.HeldItem);
+
+        again.StatusCode.Should().Be(HttpStatusCode.OK);
+        JsonNode.Parse(await again.Content.ReadAsStringAsync())!["repeated"]!.GetValue<bool>().Should().BeTrue();
+        _rig.Writes.Should().ContainSingle();
+    }
+
+    [Fact(DisplayName = "409b must-fire: Read without Write on the item is 403 from the route filter, and nothing is read or written")]
+    public async Task Confirm_ReadWithoutWrite_Is403()
+    {
+        Probe.Grant(ClosureTestRig.HeldItem, AccessRights.Read);
+
+        var response = await ConfirmAsync(ClosureTestRig.HeldItem);
+
+        response.StatusCode.Should().Be(HttpStatusCode.Forbidden);
+        response.Content.Headers.ContentType!.MediaType.Should().Be("application/problem+json");
+        Probe.Calls.Should().Equal([(Set, ClosureTestRig.HeldItem, true)]);
+        ConfirmNothingTouched();
+    }
+
+    [Fact(DisplayName = "409b must-fire: no rights on the item is the uniform 404, byte-identical to an item that does not exist, and nothing is written")]
+    public async Task Confirm_NoRights_IsTheUniform404()
+    {
+        var noRights = await ConfirmAsync(ClosureTestRig.HeldItem);
+        var absent = await ConfirmAsync(Absent);
+
+        noRights.StatusCode.Should().Be(HttpStatusCode.NotFound);
+        absent.StatusCode.Should().Be(HttpStatusCode.NotFound);
+        (await Normalised(noRights)).Should().Be(await Normalised(absent));
+        ConfirmNothingTouched();
+    }
+
+    [Theory(DisplayName = "409b must-fire: a fault or timeout of the item's access check refuses (uniform 404) and nothing is written")]
+    [InlineData("fault")]
+    [InlineData("timeout")]
+    public async Task Confirm_AccessCheckFault_FailsClosed(string kind)
+    {
+        Probe.Grant(ClosureTestRig.HeldItem, AccessRights.Read | AccessRights.Write);
+        Probe.Faults[ClosureTestRig.HeldItem] = kind == "timeout" ? new TaskCanceledException("the HttpClient timeout elapsed") : new HttpRequestException("dataverse down");
+
+        (await ConfirmAsync(ClosureTestRig.HeldItem)).StatusCode.Should().Be(HttpStatusCode.NotFound);
+        ConfirmNothingTouched();
+    }
+
+    [Theory(DisplayName = "409b must-fire: a contact, an external caller, or a caller lookup that faults is 403 before the item is asked about")]
+    [InlineData("contact")]
+    [InlineData("external")]
+    [InlineData("fault")]
+    public async Task Confirm_NotAnInternalCaller_Is403(string caller)
+    {
+        Probe.Grant(ClosureTestRig.HeldItem, AccessRights.Read | AccessRights.Write);
+        Caller = caller;
+
+        (await ConfirmAsync(ClosureTestRig.HeldItem)).StatusCode.Should().Be(HttpStatusCode.Forbidden);
+        Probe.Calls.Should().BeEmpty();
+        ConfirmNothingTouched();
+    }
+
+    [Fact(DisplayName = "409b must-fire: an unauthenticated confirmation is 401 and nothing is asked or written")]
+    public async Task Confirm_Anonymous_Is401()
+    {
+        Probe.Grant(ClosureTestRig.HeldItem, AccessRights.Read | AccessRights.Write);
+
+        (await ConfirmAsync(ClosureTestRig.HeldItem, authenticated: false)).StatusCode.Should().Be(HttpStatusCode.Unauthorized);
+        Probe.Calls.Should().BeEmpty();
+        ConfirmNothingTouched();
+    }
+
+    [Fact(DisplayName = "409b B2 auth: with the production right source the filters still answer first, then every confirmation is 503 and nothing is written")]
+    public async Task Confirm_ProductionRightSource_IsReachedOnlyAfterTheFilters()
+    {
+        Production = true;
+        Probe.Grant(ClosureTestRig.HeldItem, AccessRights.Read);
+
+        (await ConfirmAsync(ClosureTestRig.HeldItem)).StatusCode.Should().Be(HttpStatusCode.Forbidden);
+        Probe.Grant(ClosureTestRig.HeldItem, AccessRights.Read | AccessRights.Write);
+        var response = await ConfirmAsync(ClosureTestRig.HeldItem);
+
+        response.StatusCode.Should().Be(HttpStatusCode.ServiceUnavailable);
+        (await ErrorCode(response)).Should().Be(ClosureCodes.Unavailable);
+        _rig.RunReads.Should().Be(0);
+        ConfirmNothingTouched();
+    }
+
+    [Fact(DisplayName = "409b: a thrown fault on a confirmation answers 503 rules.closure.unavailable (a problem, not the global 500) and nothing is written")]
+    public async Task Confirm_ThrownFault_Is503()
+    {
+        Probe.Grant(ClosureTestRig.HeldItem, AccessRights.Read | AccessRights.Write);
+        _rig.FaultingReads.Add(ClosureTestRig.HeldItem);
+
+        var response = await ConfirmAsync(ClosureTestRig.HeldItem);
+
+        response.StatusCode.Should().Be(HttpStatusCode.ServiceUnavailable);
+        (await ErrorCode(response)).Should().Be(ClosureCodes.Unavailable);
+        ConfirmNothingTouched();
+    }
+
+    [Fact(DisplayName = "409b: an item whose run did not store its plan is 409 plan_not_stored over HTTP, and nothing is written")]
+    public async Task Confirm_PlanNotStored_Is409()
+    {
+        Probe.Grant(ClosureTestRig.HeldItem, AccessRights.Read | AccessRights.Write);
+        _rig.PlanStored = false;
+
+        var response = await ConfirmAsync(ClosureTestRig.HeldItem);
+
+        response.StatusCode.Should().Be(HttpStatusCode.Conflict);
+        (await ErrorCode(response)).Should().Be(ClosureCodes.PlanNotStored);
+        ConfirmNothingTouched();
+    }
+
+    private void ConfirmNothingTouched()
+    {
+        _rig.Writes.Should().BeEmpty();
+        _rig.Submitted.Should().BeEmpty();
+        _rig.Rows[ClosureTestRig.HeldItem].GetAttributeValue<OptionSetValue>(EngineEventColumns.ConfirmationState)!.Value
+            .Should().Be((int)EngineConfirmationState.Pending);
+    }
+
+    private async Task<HttpResponseMessage> ConfirmAsync(Guid item, bool authenticated = true)
+    {
+        var request = new HttpRequestMessage(HttpMethod.Post, $"/api/rules/tasks/{item:D}/confirm")
+        {
+            Content = JsonContent.Create(new { rightId = ClosureTestRig.Right }),
+        };
+        return await SendAsync(request, authenticated);
+    }
+
     private void NothingTouched()
     {
         _rig.Writes.Should().BeEmpty();

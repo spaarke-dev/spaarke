@@ -46,6 +46,12 @@ internal sealed record FieldProvenanceEntry
     /// </summary>
     public string? ClosedOn { get; init; }
 
+    /// <summary>
+    /// Task 409b: the person (system user id) who confirmed a held item, on the <c>sprk_confirmationstate</c> entry. There is no confirmed-by
+    /// column; this is where the confirmer is recorded.
+    /// </summary>
+    public string? ConfirmedBy { get; init; }
+
     /// <summary>An entry for <paramref name="value"/> written now by <paramref name="source"/> in <paramref name="run"/>.</summary>
     internal static FieldProvenanceEntry For(FieldValueSource source, object value, Guid run) => new()
     {

@@ -54,6 +54,18 @@ internal sealed class ClosureTestRig
     internal const string MemberC = "lapsed";
     internal const string MemberD = "other";
 
+    // ── Task 409b: the held item (a Confirm-gated CreateTask intent the run held) ──
+    internal static readonly Guid HeldItem = Guid.Parse("40900000-0000-4000-8000-0000000000e1");
+    internal const string HeldMember = "held-confirm";
+    internal const string HeldGroup = "held";
+
+    /// <summary>The due date and statutory bar the plan's held intent carries: what a confirmation writes.</summary>
+    internal static readonly DateOnly HeldDue = new(2027, 3, 1);
+    internal static readonly DateOnly HeldBar = new(2027, 5, 1);
+
+    /// <summary>The internal contact the source Action names (task 404: a confirmed Task is assigned from it, as at create).</summary>
+    internal static readonly Guid Responsible = Guid.Parse("40900000-0000-4000-8000-0000000000c0");
+
     /// <summary>The evaluation run that created the block (default pass): its id is on every Task the rig makes (uac-r2 409a K3).</summary>
     internal static readonly Guid Run = RunRecorder.RunIdFor(SourceAction, Right, EvaluateActionJobHandler.DefaultPassKey);
 
@@ -72,18 +84,63 @@ internal sealed class ClosureTestRig
             (CreateTaskHandler.TypeCodeColumn, EventOutcomeTestData.RenewalFiled),
             (ClosureService.CreatedByColumn, new EntityReference("systemuser", Engine)));
 
+        // Task 409b: a Confirm-gated CreateTask intent the run held (Pending, Yellow, only its name), in a group of its own so no close reads it as a sibling.
+        Rows[HeldItem] = HeldRow(HeldItem, HeldMember);
+
         // The block as the run planned it: (member, group) of each Task intent of the block, in plan order.
-        PlanMembers.AddRange([(MemberA, Group), (MemberB, Group), (MemberC, Group), (MemberD, "other")]);
+        PlanMembers.AddRange([(MemberA, Group), (MemberB, Group), (MemberC, Group), (MemberD, "other"), (HeldMember, HeldGroup)]);
 
         Dataverse.Setup(d => d.RetrieveMultipleAsync(It.IsAny<QueryExpression>(), It.IsAny<CancellationToken>()))
             .Returns<QueryExpression, CancellationToken>((query, _) => Task.FromResult(Query(query)));
         Dataverse.Setup(d => d.GetCurrentIdentityIdAsync(It.IsAny<CancellationToken>())).ReturnsAsync(Engine);
+        // The source Action as the assignee decision reads it (task 404): the responsible internal contact it names, when it names one.
+        Dataverse.Setup(d => d.RetrieveAsync(EngineEventColumns.Table, It.IsAny<Guid>(), It.IsAny<string[]>(), It.IsAny<CancellationToken>()))
+            .Returns<string, Guid, string[], CancellationToken>((_, id, _, _) =>
+            {
+                if (id == SourceAction)
+                {
+                    var action = new Entity(EngineEventColumns.Table, SourceAction);
+                    if (ActionNamesResponsible)
+                        action["sprk_assignedtointernal"] = new EntityReference("contact", Responsible);
+                    return Task.FromResult(action);
+                }
+
+                return Rows.TryGetValue(id, out var row)
+                    ? Task.FromResult(Clone(row))
+                    : Task.FromException<Entity>(new FaultException<OrganizationServiceFault>(
+                        new OrganizationServiceFault { ErrorCode = unchecked((int)0x80040217) }, "Does Not Exist"));
+            });
+        Dataverse.Setup(d => d.UpdateIfRowVersionMatchesAsync(RunRecorder.RunEntity, It.IsAny<Guid>(), It.IsAny<string>(), It.IsAny<Dictionary<string, object>>(), It.IsAny<CancellationToken>()))
+            .Returns<string, Guid, string, Dictionary<string, object>, CancellationToken>((_, id, version, fields, _) =>
+            {
+                if (!ConfirmRuns.TryGetValue(id, out var row) || row.RowVersion != version)
+                    return Task.FromException(new DBConcurrencyException("the run row changed"));
+                foreach (var (column, value) in fields)
+                    row[column] = value is DBNull ? null : value;
+                row.RowVersion = (long.Parse(version) + 1).ToString();
+                return Task.CompletedTask;
+            });
+        Dataverse.Setup(d => d.CreateAsync(It.IsAny<Entity>(), It.IsAny<CancellationToken>()))
+            .Returns<Entity, CancellationToken>((entity, _) =>
+            {
+                if (entity.LogicalName != RunRecorder.RunEntity)
+                    throw new InvalidOperationException("the rig creates only run rows");
+                if (ConfirmRuns.ContainsKey(entity.Id))
+                    throw new InvalidOperationException("duplicate key");
+                var stored = Clone(entity);
+                stored["createdby"] = new EntityReference("systemuser", Engine);
+                stored["modifiedby"] = new EntityReference("systemuser", Engine);
+                stored.RowVersion = "1";
+                ConfirmRuns[entity.Id] = stored;
+                return Task.FromResult(entity.Id);
+            });
         Dataverse.Setup(d => d.RetrieveAsync(RunRecorder.RunEntity, It.IsAny<Guid>(), It.IsAny<string[]>(), It.IsAny<CancellationToken>()))
             .Returns<string, Guid, string[], CancellationToken>((_, id, _, _) =>
             {
                 RunReads++;
                 return id == Run && RunRow() is { } row
                     ? Task.FromResult(row)
+                    : ConfirmRuns.TryGetValue(id, out var confirmation) ? Task.FromResult(Clone(confirmation))
                     : Task.FromException<Entity>(new FaultException<OrganizationServiceFault>(
                         new OrganizationServiceFault { ErrorCode = unchecked((int)0x80040217) }, "Does Not Exist"));
             });
@@ -139,6 +196,9 @@ internal sealed class ClosureTestRig
 
     public bool FailJobs { get; set; }
 
+    /// <summary>Whether the source Action names a responsible internal contact (the assignee a confirmed Task gets, task 404).</summary>
+    public bool ActionNamesResponsible { get; set; } = true;
+
     /// <summary>When set, this row is deleted just before the write (uac-r2 409a K4).</summary>
     public Guid? DeleteBeforeWrite { get; set; }
 
@@ -183,7 +243,16 @@ internal sealed class ClosureTestRig
 
     public CompletionActionEnqueuer Enqueuer() => new(Dataverse.Object, Claims, Jobs.Object, NullLogger<CompletionActionEnqueuer>.Instance);
 
-    public RunRecorder Runs() => new(Dataverse.Object, Mock.Of<IRecordOwnershipResolver>(), TimeProvider.System, NullLogger<RunRecorder>.Instance);
+    public RunRecorder Runs()
+    {
+        var owners = new Mock<IRecordOwnershipResolver>();
+        owners.Setup(o => o.ResolveOwnerAsync(It.IsAny<RecordOwnershipContext>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new RecordOwnerResolution(RecordOwnerOutcome.Owned, Guid.Parse("40900000-0000-4000-8000-0000000000d1"), null, null));
+        return new(Dataverse.Object, owners.Object, TimeProvider.System, NullLogger<RunRecorder>.Instance);
+    }
+
+    /// <summary>The confirmation rows (task 409b) the application wrote, by id: the rig's <c>sprk_processingjob</c> rows besides the evaluation run.</summary>
+    public Dictionary<Guid, Entity> ConfirmRuns { get; } = new();
 
     public ClosureRelease Release() =>
         new(EventOutcomeTestData.Catalog(), (key, version, member) => Members.TryGetValue((key, version, member), out var rule) ? rule : null,
@@ -260,7 +329,7 @@ internal sealed class ClosureTestRig
             {
                 IntentId = IntentKeyOf(m.Member),
                 MemberKey = m.Member,
-                Gate = ContentGate.Auto,
+                Gate = m.Member == HeldMember ? ContentGate.Confirm : ContentGate.Auto,
                 Trace = new DerivationTrace
                 {
                     Rule = rule,
@@ -273,7 +342,8 @@ internal sealed class ClosureTestRig
                 TypeCode = EventOutcomeTestData.RenewalTaskType,
                 BlockId = Block,
                 ClosureGroup = m.Group,
-                DueDate = new LocalDate(2027, 3, 1),
+                DueDate = LocalDate.FromDateOnly(HeldDue),
+                FinalDueDate = LocalDate.FromDateOnly(HeldBar),
             }).ToList(),
             Diagnostics = [],
         };
@@ -345,8 +415,41 @@ internal sealed class ClosureTestRig
         return row;
     }
 
+    /// <summary>
+    /// A held CreateTask item as the executor writes it at a Confirm gate (task 402 D2): engine-stamped, the CreateTask intent key of its member, the
+    /// run id, Pending and Yellow, and nothing but its name ("Confirm: type (rule)"): no Task type, no dates, no assignee.
+    /// </summary>
+    public static Entity HeldRow(Guid id, string member, string group = HeldGroup)
+    {
+        var row = EventOutcomeTestData.EngineRow(id,
+            (CreateTaskHandler.NameColumn, $"Confirm: {EventOutcomeTestData.RenewalTaskType} ({EventOutcomeTestData.RuleKey})"),
+            (EngineEventColumns.SourceAction, new EntityReference(EngineEventColumns.Table, SourceAction)),
+            (EngineEventColumns.IntentKey, IntentKeyOf(member)),
+            (EngineEventColumns.RunId, Run.ToString("D")),
+            (ClosureService.CreatedByColumn, new EntityReference("systemuser", Engine)),
+            (ClosureService.CreatedOnColumn, CreatedOn),
+            (EngineEventColumns.BlockId, Block),
+            (EngineEventColumns.MemberKey, member),
+            (EngineEventColumns.ClosureGroup, group),
+            (EngineEventColumns.ConfirmationState, new OptionSetValue((int)EngineConfirmationState.Pending)),
+            (EngineEventColumns.ConfidenceBand, new OptionSetValue((int)EngineConfidenceBand.Yellow)),
+            (EventStateColumns.StatusCode, new OptionSetValue(EventStatusCode.Open)),
+            (EventStateColumns.StateCode, new OptionSetValue(EventStatusCode.GetStateCode(EventStatusCode.Open))),
+            ("versionnumber", 1L));
+        row.RowVersion = "1";
+        return row;
+    }
+
+    public static TaskConfirmRequest ConfirmRequest() => new(Right);
+
     private EntityCollection Query(QueryExpression query)
     {
+        if (query.EntityName == RunRecorder.RunEntity)
+        {
+            var name = query.Criteria.Conditions.FirstOrDefault(c => c.AttributeName == RunRecorder.NameColumn)?.Values.Single();
+            return new EntityCollection(ConfirmRuns.Values.Where(r => Equals(r.GetAttributeValue<string>(RunRecorder.NameColumn), name)).Select(Clone).ToList());
+        }
+
         if (query.EntityName != EngineEventColumns.Table)
             return new EntityCollection();
 

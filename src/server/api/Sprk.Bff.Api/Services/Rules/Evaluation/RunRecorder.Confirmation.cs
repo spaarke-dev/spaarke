@@ -1,0 +1,176 @@
+using System.Data;
+using System.Globalization;
+using Microsoft.Xrm.Sdk;
+using Microsoft.Xrm.Sdk.Query;
+using Sprk.Bff.Api.Models;
+using Sprk.Bff.Api.Services.Dataverse;
+using Sprk.Bff.Api.Services.Rules.Execution;
+
+namespace Sprk.Bff.Api.Services.Rules.Evaluation;
+
+/// <summary>
+/// spaarke-rules-engine-r1 task 409b (binding for 406, ip-contract-alignment 19.1; uac-r2): WHO confirmed a held intent, recorded where a person
+/// cannot write. The confirmation is one <c>sprk_processingjob</c> row of the rules run kind, written by this application only (a person's role
+/// holds Read on the table), whose <see cref="RulesRunState.Confirmation"/> names the caller's systemuser, the intent, the Task, the source Action
+/// and the intent's rule version and plan hash at the time. The field provenance on the Task row is display only and is never read for this.
+/// </summary>
+/// <remarks>
+/// <para>§11: <i>Existing</i> - this recorder's run row, its integrity proof (<see cref="IntegrityOf"/>) and its owner rule. <i>Extension</i> - no new
+/// table or column: the row's id is deterministic over (Action, right, "confirm|intent|confirmer"), its name is <see cref="ConfirmationNamePrefix"/>
+/// plus the intent id (the one lookup key), its result carries <see cref="RunConfirmation"/>. <i>Cost of doing nothing</i> - 406 could only
+/// read the confirmer from a column anyone with Write on the event can PATCH, so a person could name themselves the confirmer.</para>
+/// <para><b>Answering.</b> <see cref="ConfirmerOfAsync"/> answers from rows that pass <see cref="IntegrityOf"/> (created and last modified by this
+/// application alone), are Completed, hold the confirmation of exactly this intent, and are still current: the Task row still carries the intent
+/// key and rule version recorded, is still Confirmed, and its creating run still holds the recorded plan hash. Several current rows that name
+/// the same user give that user; rows naming different users give null (never one of them). A stale row, a foreign row, or none gives null.</para>
+/// </remarks>
+public partial class RunRecorder
+{
+    /// <summary>The name prefix of a confirmation row; the intent id follows (the lookup key).</summary>
+    internal const string ConfirmationNamePrefix = "Rules confirmation ";
+
+    private const int ConfirmationRowCap = 50;
+
+    /// <summary>The pass key (and so the run id) of one person's confirmation of one intent.</summary>
+    internal static string ConfirmationPassKey(string intentId, Guid confirmer) => $"confirm|{intentId}|{confirmer:N}";
+
+    /// <summary>The columns a confirmation row is read with.</summary>
+    private static readonly string[] ConfirmationColumns =
+        [NameColumn, JobTypeColumn, StatusColumn, ResultColumn, CreatedByColumn, ModifiedByColumn, CreatedOnBehalfByColumn, ModifiedOnBehalfByColumn];
+
+    /// <summary>
+    /// Records that <paramref name="confirmation"/>'s person confirmed its intent: this recorder's own <see cref="StartAsync(RulesRunState, string, CancellationToken)"/>
+    /// (the one create of the row, its owner rule and its integrity proof) and then <see cref="FinishAsync"/> (Completed). A repeat by the same person
+    /// finds its row and writes nothing more; a row at the id that is not intact or not this confirmation is refused. Only a Completed row answers.
+    /// </summary>
+    /// <exception cref="RulesRunOwnerRefusedException">No owner resolved for the Action; nothing was written.</exception>
+    /// <exception cref="RulesRunRefusedException">A row at the id is not this application's confirmation (left as it is).</exception>
+    public virtual async Task RecordConfirmationAsync(Guid actionEventId, Guid rightId, RunConfirmation confirmation, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(confirmation);
+        var passKey = ConfirmationPassKey(confirmation.IntentId, confirmation.ConfirmedBy);
+        var runId = RunIdFor(actionEventId, rightId, passKey);
+        var now = _time.GetUtcNow();
+        var seed = new RulesRunState
+        {
+            RunId = runId,
+            ActionEventId = actionEventId,
+            RightId = rightId,
+            PassKey = passKey,
+            AsOf = RulesRunState.FormatDate(NodaTime.LocalDate.FromDateTime(now.UtcDateTime)),
+            EvaluatedAt = RulesRunState.FormatInstant(NodaTime.Instant.FromDateTimeOffset(now)),
+            Confirmation = confirmation,
+        };
+
+        var start = await StartAsync(seed, runId.ToString("N"), ct).ConfigureAwait(false);
+        if (!IsConfirmationOf(start.State, runId, actionEventId, rightId, passKey, confirmation))
+        {
+            throw new RulesRunRefusedException(runId, TamperedCode, "identity", markFailed: false);
+        }
+
+        if (start.State.Status != RulesRunStatus.Completed)
+        {
+            start.State.Status = RulesRunStatus.Completed;
+            await FinishAsync(start.State, ct).ConfigureAwait(false);
+        }
+    }
+
+    /// <summary>
+    /// The systemuser who confirmed <paramref name="intentId"/>, or null (never confirmed, not recorded by this application, stale, or two
+    /// different people recorded). Fails closed on any unreadable row. Whatever the Task's provenance says is ignored.
+    /// </summary>
+    public virtual async Task<Guid?> ConfirmerOfAsync(string intentId, CancellationToken ct)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(intentId);
+        var app = await _entities.GetCurrentIdentityIdAsync(ct).ConfigureAwait(false);
+        var query = new QueryExpression(RunEntity)
+        {
+            ColumnSet = new ColumnSet(ConfirmationColumns),
+            TopCount = ConfirmationRowCap,
+            NoLock = false,
+        };
+        query.Criteria.AddCondition(NameColumn, ConditionOperator.Equal, ConfirmationNamePrefix + intentId);
+        query.Criteria.AddCondition(JobTypeColumn, ConditionOperator.Equal, (int)ProcessingJobType.RulesEvaluation);
+
+        var rows = await _entities.RetrieveMultipleAsync(query, ct).ConfigureAwait(false);
+        var confirmers = new HashSet<Guid>();
+        foreach (var row in rows.Entities)
+        {
+            if (IntegrityOf(row, app) != RunIntegrity.Intact
+                || RulesRunState.TryParse(row.GetAttributeValue<string>(ResultColumn)) is not { Status: RulesRunStatus.Completed, Confirmation: { } confirmation } state
+                || !string.Equals(confirmation.IntentId, intentId, StringComparison.Ordinal)
+                || !IsConfirmationOf(state, row.Id, state.ActionEventId, state.RightId, ConfirmationPassKey(intentId, confirmation.ConfirmedBy), confirmation))
+            {
+                continue;
+            }
+
+            if (confirmation.ConfirmedBy != Guid.Empty && await IsCurrentAsync(confirmation, state.ActionEventId, app, ct).ConfigureAwait(false))
+            {
+                confirmers.Add(confirmation.ConfirmedBy);
+            }
+        }
+
+        return confirmers.Count == 1 ? confirmers.Single() : null;
+    }
+
+    private static bool IsConfirmationOf(RulesRunState? state, Guid runId, Guid actionEventId, Guid rightId, string passKey, RunConfirmation expected) =>
+        state is { Confirmation: { } stored } && state.RunId == runId && state.ActionEventId == actionEventId && state.RightId == rightId
+        && string.Equals(state.PassKey, passKey, StringComparison.Ordinal) && stored.ConfirmedBy == expected.ConfirmedBy
+        && string.Equals(stored.IntentId, expected.IntentId, StringComparison.Ordinal) && stored.TaskId == expected.TaskId;
+
+    /// <summary>
+    /// The intent is still the one confirmed: the Task row carries the recorded intent key and rule version, is still Confirmed, and the run it was
+    /// created by still holds the recorded plan hash. Re-opened, restamped, re-planned, deleted or unreadable: not current.
+    /// </summary>
+    private async Task<bool> IsCurrentAsync(RunConfirmation confirmation, Guid actionEventId, Guid app, CancellationToken ct)
+    {
+        Entity task;
+        try
+        {
+            task = await _entities.RetrieveAsync(ActionEntity, confirmation.TaskId,
+                [EngineEventColumns.IntentKey, EngineEventColumns.RuleVersion, EngineEventColumns.RuleKey, EngineEventColumns.ConfirmationState, EngineEventColumns.RunId, EngineEventColumns.SourceAction], ct).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            return false;
+        }
+
+        if (!string.Equals(task.GetAttributeValue<string>(EngineEventColumns.IntentKey), confirmation.IntentId, StringComparison.Ordinal)
+            || !string.Equals(Text(task, EngineEventColumns.RuleVersion), confirmation.RuleVersion, StringComparison.Ordinal)
+            || !string.Equals(task.GetAttributeValue<string>(EngineEventColumns.RuleKey), confirmation.RuleKey, StringComparison.Ordinal)
+            || task.GetAttributeValue<EntityReference>(EngineEventColumns.SourceAction)?.Id != actionEventId
+            || task.GetAttributeValue<OptionSetValue>(EngineEventColumns.ConfirmationState)?.Value != (int)EngineConfirmationState.Confirmed)
+        {
+            return false;
+        }
+
+        if (confirmation.PlanHash is null)
+        {
+            return true;
+        }
+
+        if (!Guid.TryParse(task.GetAttributeValue<string>(EngineEventColumns.RunId), out var creatingRun))
+        {
+            return false;
+        }
+
+        try
+        {
+            var run = await ReadAsync(creatingRun, ct).ConfigureAwait(false);
+            return run is { IsIntact: true } && !run.IsMarkedTampered && string.Equals(run.State?.PlanHash, confirmation.PlanHash, StringComparison.Ordinal);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            return false;
+        }
+    }
+
+    private static string? Text(Entity row, string column) => row.GetAttributeValue<object>(column) switch
+    {
+        null => null,
+        string text => text,
+        int number => number.ToString(CultureInfo.InvariantCulture),
+        long number => number.ToString(CultureInfo.InvariantCulture),
+        var other => other.ToString(),
+    };
+}

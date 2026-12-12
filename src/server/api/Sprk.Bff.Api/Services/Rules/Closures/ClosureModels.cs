@@ -69,6 +69,47 @@ internal static class ClosureCodes
 
     /// <summary>uac-r2 409a K3 (a 200's <see cref="TaskCloseResponse.SiblingsNotClosedCode"/>): a row marked as a sibling is not a member the stored plan names, so it was not closed.</summary>
     internal const string SiblingNotInPlan = "rules.closure.sibling_not_in_plan";
+
+    /// <summary>Task 409b: the row is not a held item awaiting a confirmation (it is not Pending, or it changed while it was confirmed). Nothing is written.</summary>
+    internal const string NotPending = "rules.closure.not_pending";
+
+    /// <summary>Task 409b: the row is awaiting a person's review (a Manual gate), not a confirmation: a person does it, so the confirm route does not apply. Nothing is written.</summary>
+    internal const string NotConfirmable = "rules.closure.not_confirmable";
+
+    /// <summary>Task 409b (design D2): the run that held the item did not store its plan (or has none), so there is nothing to confirm from. Fails closed; nothing is written.</summary>
+    internal const string PlanNotStored = "rules.closure.plan_not_stored";
+
+    /// <summary>Task 409b: the run row holding the plan is not this application's work for this Action and right, or its plan does not match its hash. Nothing is written.</summary>
+    internal const string PlanUntrusted = "rules.closure.plan_untrusted";
+
+    /// <summary>Task 409b: the stored plan holds no CreateTask intent that is this item's (its intent key, rule, member, block and group). Nothing is written.</summary>
+    internal const string IntentNotInPlan = "rules.closure.intent_not_in_plan";
+}
+
+/// <summary>A confirmation of one held Task (<c>POST /api/rules/tasks/{id}/confirm</c>, task 409b).</summary>
+/// <param name="RightId">The right the item is about; the server must confirm it is the item's source Action's own (decision B2, as the close).</param>
+public sealed record TaskConfirmRequest(Guid? RightId);
+
+/// <summary>A confirmation as recorded: ids and the state (no content, ADR-015).</summary>
+/// <param name="TaskId">The item confirmed.</param>
+/// <param name="ConfirmationState">Always <c>Confirmed</c> in a 200.</param>
+/// <param name="Repeated">True when the item was already confirmed: nothing was written (design D2: a repeat is a 200 no-op, so confirming twice creates nothing twice).</param>
+public sealed record TaskConfirmResponse(Guid TaskId, string ConfirmationState, bool Repeated);
+
+/// <summary>
+/// The run id of a person's confirmation (task 409b): deterministic over ("confirmation", item), in <see cref="ClosureRunId"/>'s style, so a repeat
+/// names the same run. It is the route's run id and the run recorded in the confirmed values' provenance; the item keeps its creating run's
+/// <c>sprk_runid</c> (a later close reads its block plan by it), so no run row is recorded for this id (the same side effect as a close's, 409a Q3).
+/// </summary>
+internal static class ConfirmationRunId
+{
+    internal static Guid For(Guid itemId)
+    {
+        if (itemId == Guid.Empty)
+            throw new ArgumentException("The item is required.", nameof(itemId));
+        var hash = SHA256.HashData(Encoding.UTF8.GetBytes($"rules-confirmation|{itemId:N}"));
+        return new Guid(hash.AsSpan(0, 16));
+    }
 }
 
 /// <summary>A quick close of one Task (<c>POST /api/rules/tasks/{id}/close</c>).</summary>

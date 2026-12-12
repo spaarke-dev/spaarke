@@ -513,3 +513,58 @@ The answer is read at the Task's OWN version, the one its intent key binds (`Eng
 
 ### Known limit
 After a recalculation restamps a Task to a later version and the release no longer holds its own version, its lone close is 422 `member_unknown` (fail closed, as ruled).
+## 409b: the confirm route (2026-12-11)
+
+`POST /api/rules/tasks/{taskId}/confirm`, body `{ rightId }`. Filters in 409a's order: `RequireInternalCallerAsync`, then the caller's Write on the Task (`AddRecordRouteAccessAuthorizationFilter("write", "sprk_events", "taskId")`). No new endpoint file (`RulesClosuresEndpoints.cs`; the ledger count stays 168, its comment names the route). Built on what the notes say is built today: the claim row task 402 creates is the Task row. **Q-402-2 is not decided here.**
+
+### Before -> after
+
+| | Before | After |
+|---|---|---|
+| A Pending `Confirm:` item | No route turned it into its Task | The route does, in one row-version-conditional write through `EngineEventWriter.ConfirmAsync` (new `EngineRunKind.Confirmation`), with the Task's name, type code, base/due/final dates (the `CreateTaskHandler.EffectOf` the create path now also uses, so create and confirm cannot drift), the assignee (task 404 decision, made inside the writer so the caller guard needs no new allowance beyond `ConfirmAsync`), `sprk_confirmationstate` Confirmed, and a provenance entry (`confirmedBy`) |
+| The confirmer | Not recorded | Recorded on a run row of this application (see below); the provenance entry is display only |
+| Repeat confirm | n/a | 200 `repeated: true`, nothing written |
+
+Order in `ClosureService.ConfirmAsync`: shape (400), item read (404), engine-stamped / source Action (422), `EngineTaskOrigin.RefusalAsync` (422 `stamp_mismatch`) BEFORE the right seam, right seam (production default Unavailable -> 503, B2; mismatch -> uniform 404), state (Confirmed -> 200 repeat; not Pending -> 409 `not_pending`; not Yellow -> 422 `not_confirmable`), stored plan read exactly as the block close reads it (`ReadStoredPlanAsync`: untrusted -> 422 `plan_untrusted`, not stored -> 409 `plan_not_stored`), the plan's own CreateTask intent (422 `intent_not_in_plan`), the confirmer record, the write (conflict -> 409 `row_changed`; refusal `not_held_item` -> 409 `not_pending`). A fault anywhere answers 503 `unavailable`. The body never carries a plan or a person; the confirmer is the authenticated caller (`Closer(http)`).
+
+The writer refuses a row that is not a held item in the read the write is bound to: Pending, Yellow, open status and active state, and no type code, due date, final due date or base date (a person-entered value is never overwritten). The row's stamps and `sprk_runid` are NOT rewritten, so a later block close still finds its plan.
+
+### Binding for 406 (ip-contract-alignment 19.1): who confirmed, where a person cannot write
+
+uac-r2 ruled the field provenance on `sprk_event` is not enough (anyone with Write on the event can PATCH it). The confirmer is recorded on a `sprk_processingjob` row of the rules run kind, which this application alone creates and last modifies (person roles hold Read), proved by the existing `RunRecorder.IntegrityOf`:
+
+- `RunRecorder.RecordConfirmationAsync(actionId, rightId, RunConfirmation)` goes through the recorder's own `StartAsync` (the one create site, owner rule and integrity read; the only change there is the row name) and `FinishAsync` (Completed). No new table, no new column, no new create site: `RulesRunState` gained one optional `Confirmation` block (`ConfirmedBy`, `IntentId`, `TaskId`, `RuleKey`, `RuleVersion`, `PlanHash`). The row id is deterministic over (Action, right, `confirm|intent|confirmer`), so the same person confirming twice is one row; the name is `Rules confirmation {intentId}` (the lookup key). The Action id is the state's `ActionEventId`.
+- It is recorded BEFORE the Task write, so a confirmation with no record answers nobody (fail closed), and a record with no confirmation is never current.
+- `RunRecorder.ConfirmerOfAsync(intentId)` is the app-only reader for 406. It answers only from rows that are intact (`IntegrityOf`), Completed, hold this intent's confirmation, with the pass key consistent with the confirmer, AND are still current. Provenance is ignored. Several current rows naming the SAME user give that user; rows naming DIFFERENT users give null (never one of them).
+- **Staleness** (uac-r2): a row is current only while the Task row still carries the recorded intent key, rule key, rule version and source Action, is still Confirmed, and its creating run (`sprk_runid`) still holds the recorded plan hash (`PlanJson.Hash` of the stored plan the confirm read). Restamped, re-opened, re-planned, run changed, or deleted -> null.
+- Rows a person wrote or modified (created, modified, on-behalf) are not trusted and are skipped, so a person can neither name themselves nor displace the genuine confirmer.
+
+### Tests (all added; none removed)
+
+`ClosureConfirmServiceTests` 38 (happy path writes type, dates, assignee, Confirmed, provenance, keeps run id, one write; repeat; origin before right and before plan read for person-created, `sprk_createdbyperson` set, on-behalf, re-pointed source Action, source Action gone, member/rule changed, no intent key; non-Pending; Red; pre-filled value; production right 503; mismatch 404; plan not stored / run gone / untrusted / intent not in plan / block, group, version differ; fault 503; conflict 409; deleted 404; touches only the item), `ClosureConfirmerTests` (genuine -> confirmer; repeat adds no row; same user twice -> user; two users -> null; PATCHed provenance ignored; no run row -> null; person-created/modified/on-behalf rows -> null; forged row -> null; not Completed -> null; 8 stale cases -> null; the row is the application's), `EngineEventWriterConfirmTests` (one write, route refusals, malformed shapes, identity checks, not-held-item cases, conflict), and 10 auth tests in `ClosureAuthTests` (200, repeat, Read-only 403, no rights uniform 404, access-check fault/timeout, external/contact/lookup-fault 403, anonymous 401, production right 503 after the filters, thrown fault 503, plan not stored 409). ArchTests: `ConfirmAsync` has its own allowance row in the writer caller guard (Q6) with must-fire and must-not-fire controls.
+
+### Seeding proofs (each applied, built, run, restored; `git diff` of the file empty afterwards)
+
+| Mutation | Result |
+|---|---|
+| `EngineTaskOrigin.RefusalAsync` skipped in the confirm | 8 failures (origin theory, plus the auth suite stayed green as it should) |
+| `IsHeldItem` (writer) and the service Pending check removed | 14 failures (not-held-item cases, non-Pending, pre-filled value, ordinary Task, refusal-records-nothing) |
+| `IntegrityOf` check removed in `ConfirmerOfAsync` | 5 failures (created, modified, created-on-behalf, modified-on-behalf, no-modifier rows) |
+
+### Gates
+
+Build 0 warnings 0 errors. Unit `Rules|Closure|Auth`: 4910 passed. Full ArchTests: 3442 passed (a first run failed the three create/owner censuses because a second create site was added in the recorder; fixed by reusing `StartAsync`/`FinishAsync` instead of bumping a count). `dotnet format whitespace --verify-no-changes` on every changed .cs: clean. `dotnet list package --vulnerable --include-transitive`: none. Publish (Release, framework-dependent): 44,404,528 bytes zipped (42.3 MB, Optimal), 150,116,186 bytes unzipped (143.2 MB); 409a measured 43.25 / 142.73 MB, so the change is within noise (well under +5 MB); measured against 409a's number, not a fresh master build.
+
+### Component justification (CLAUDE.md 11) and placement (10)
+
+Existing: `ClosureService` (origin, right seam, stored-plan read), `EngineEventWriter` (single engine write route, 409a's `CloseAsync` pattern), `RunRecorder` (run row, integrity). Extension: all three extended; the confirm is a partial of `ClosureService`, the write an `EngineEventWriter` member, the record a partial of `RunRecorder`. No new table, column, DI registration, package or background work. Cost of doing nothing: held items could never become Tasks, and 406 could only trust a column a person can PATCH.
+
+### Known limits
+
+- Manual (Red, "Review:") items are not confirmable here: 422 `not_confirmable`. A conservative reading; decide with Q-402-2.
+- The production right source is Unavailable, so the route answers 503 in production until a real right source lands (B2, same as 409a).
+- A held item created by an interactive commit has no stored plan: 409 `plan_not_stored`.
+- A held item that already carries a type code or date is refused (409 `not_pending`).
+- A failed write after the confirmer record leaves a Completed record with an unconfirmed Task: harmless (`ConfirmerOfAsync` requires the Task to be Confirmed), but a second person's later confirm then makes two different confirmers for the intent, so `ConfirmerOfAsync` answers null (fail closed).
+- `sprk_runid` is kept, so the confirmation run id (`ConfirmationRunId`) appears only in the provenance, the same accepted side effect as 409a Q3; it is not a run row.
+- **Question, no behaviour change (notes line ~91):** whether `CloseMode.Confirm` members need this confirm. Design 8.7 describes the `confirm` close mode as a facts dialog creating a new Action, not the Pending-item confirm; neither the notes nor 8.7 settles whether a Confirm-mode member may be quick-closed. Owner/coordinator decision needed.
