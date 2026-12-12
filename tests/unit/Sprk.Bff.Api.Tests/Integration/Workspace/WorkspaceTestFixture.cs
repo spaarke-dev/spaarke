@@ -17,6 +17,8 @@ using Moq;
 using Spaarke.Dataverse;
 using Sprk.Bff.Api.Services.Workspace;
 using Sprk.Bff.Api.Services.Identity;
+using Sprk.Bff.Api.Tests.Api.Office;
+using Sprk.Bff.Api.Tests.TestInfrastructure.SharedHost;
 
 namespace Sprk.Bff.Api.Tests.Integration.Workspace;
 
@@ -67,6 +69,45 @@ public static class WorkspaceTestConstants
 /// </summary>
 public class WorkspaceTestFixture : WebApplicationFactory<Program>
 {
+    // -- Shared-host mode (bff-test-host-sharing-r1 task 033) ----------------------------------------------------------------
+    // Off unless a derived fixture's constructor calls EnableSharedHost; then the host is built once for a test class and the
+    // state below is reset before every test. Without it, nothing here changes what the host registers.
+
+    private SharedHostFixture? _sharedHost;
+    private ResettableDistributedCache? _distributedCache;
+    private IServiceProvider? _hostServices;
+
+    /// <summary>
+    /// Shared-host mode: registers with <paramref name="sharedHost"/> the resets of what a test writes to this host, so one host
+    /// serves every test of a class. Call it from the derived constructor, before the host is built (the first
+    /// <c>CreateClient()</c>).
+    /// </summary>
+    /// <remarks>
+    /// <para>Reset before every test (<see cref="SharedHostFixture.BeginTest"/>): <c>IDistributedCache</c> and <c>IMemoryCache</c>
+    /// are emptied (the workspace services cache the portfolio and the briefing under the caller's identity, so a later test must
+    /// not read what an earlier one cached).</para>
+    /// <para><b>Each test is a new caller.</b> The per-user rate limiters ("ai-stream" 10/min with a queue of 2, "ai-context") are
+    /// partitioned by the caller's oid and live as long as the host. A per-test host started every test with empty limiters; one
+    /// shared host would pile every request of the class into one partition (13 "ai-stream" requests in a class whose hosts saw
+    /// at most 7: the 11th queues for about a minute and the 14th is a 429). So the reset also gives <see cref="FakeAuthHandler"/>
+    /// a new oid, which is a new partition. The Dataverse identity double resolves any non-blank oid to the same systemuserid and
+    /// the caches are emptied above, so nothing else is keyed by the oid.</para>
+    /// <para>The Dataverse and identity doubles this fixture registers hold no other per-test state.</para>
+    /// <para>A derived fixture that is not a shared host never calls this; its host, its per-test constructor and its fixed
+    /// <see cref="WorkspaceTestConstants.TestUserId"/> are unchanged.</para>
+    /// </remarks>
+    protected void EnableSharedHost(SharedHostFixture sharedHost)
+    {
+        _sharedHost = sharedHost;
+        _callerOid = new FakeCallerOid();
+        sharedHost.Register(() => _distributedCache?.Reset());
+        sharedHost.Register(() => (_hostServices?.GetService<IMemoryCache>() as MemoryCache)?.Clear());
+        sharedHost.Register(_callerOid.NewCaller);
+    }
+
+    // Shared-host mode only: the oid FakeAuthHandler issues, new for every test (EnableSharedHost). Null = the fixed TestUserId.
+    private FakeCallerOid? _callerOid;
+
     protected override IHost CreateHost(IHostBuilder builder)
     {
         // Provide all configuration required by Program.cs validators BEFORE the host builds.
@@ -184,7 +225,17 @@ public class WorkspaceTestFixture : WebApplicationFactory<Program>
             config.AddInMemoryCollection(settings);
         });
 
-        return base.CreateHost(builder);
+        // A shared host is built once. WithWebHostBuilder on it would run CreateHost/ConfigureWebHost again on this instance
+        // and repoint the caches the reset clears; vary the configuration with a fixture of its own instead.
+        if (_sharedHost is not null && _hostServices is not null)
+        {
+            throw new InvalidOperationException(
+                $"{GetType().Name} is a shared host and is built once; use a separate fixture instead of WithWebHostBuilder.");
+        }
+
+        var host = base.CreateHost(builder);
+        _hostServices = host.Services; // shared-host mode clears its IMemoryCache between tests
+        return host;
     }
 
     protected override void ConfigureWebHost(IWebHostBuilder builder)
@@ -219,11 +270,25 @@ public class WorkspaceTestFixture : WebApplicationFactory<Program>
             services.AddSingleton<IMemoryCache, MemoryCache>(sp =>
                 new MemoryCache(Options.Create(new MemoryCacheOptions())));
 
+            // Shared-host mode: the same in-memory distributed cache, but one the fixture can empty between tests
+            // (EnableSharedHost).
+            if (_sharedHost is not null)
+            {
+                _distributedCache = new ResettableDistributedCache();
+                services.RemoveAll<IDistributedCache>();
+                services.AddSingleton<IDistributedCache>(_distributedCache);
+            }
+
             // ---------------------------------------------------------------
             // AUTHENTICATION: Replace JWT/OIDC with a fake handler that
             // injects a known test identity. This satisfies RequireAuthorization()
             // and WorkspaceAuthorizationFilter (which reads the "oid" claim).
             // ---------------------------------------------------------------
+            if (_callerOid is not null)
+            {
+                services.AddSingleton(_callerOid);
+            }
+
             services.AddAuthentication(options =>
             {
                 options.DefaultAuthenticateScheme = FakeAuthHandler.SchemeName;
@@ -398,6 +463,20 @@ public class WorkspaceTestFixture : WebApplicationFactory<Program>
 }
 
 /// <summary>
+/// The oid a shared workspace host's <see cref="FakeAuthHandler"/> issues: one value for the whole of a test, a new one for the
+/// next (<see cref="WorkspaceTestFixture"/>.EnableSharedHost). The same shape as <see cref="WorkspaceTestConstants.TestUserId"/>
+/// (not GUID-shaped, so nothing starts parsing it as a Guid).
+/// </summary>
+internal sealed class FakeCallerOid
+{
+    private volatile string _current = WorkspaceTestConstants.TestUserId;
+
+    public string Current => _current;
+
+    public void NewCaller() => _current = $"test-user-{Guid.NewGuid():D}";
+}
+
+/// <summary>
 /// Fake authentication handler used exclusively in integration tests.
 /// When an Authorization header is present (any non-empty value), it creates
 /// a ClaimsPrincipal with the "oid" claim set to <see cref="WorkspaceTestConstants.TestUserId"/>.
@@ -429,10 +508,12 @@ internal sealed class FakeAuthHandler : AuthenticationHandler<AuthenticationSche
         // Build a test ClaimsPrincipal that:
         //   - WorkspaceAuthorizationFilter will accept (reads "oid" claim)
         //   - SpeAdminAuthorizationFilter will accept (checks "roles" claim for Admin/SystemAdmin)
+        // A shared host registers FakeCallerOid (a new oid per test); every other host has none and keeps the fixed TestUserId.
+        var oid = Context.RequestServices.GetService<FakeCallerOid>()?.Current ?? WorkspaceTestConstants.TestUserId;
         var claims = new[]
         {
-            new Claim("oid", WorkspaceTestConstants.TestUserId),
-            new Claim(ClaimTypes.NameIdentifier, WorkspaceTestConstants.TestUserId),
+            new Claim("oid", oid),
+            new Claim(ClaimTypes.NameIdentifier, oid),
             new Claim(ClaimTypes.Name, "Test User"),
             new Claim("name", "Test User"),
             // Every real Entra access token carries `tid`; omitting it here made the fixture
