@@ -10,6 +10,8 @@ using Microsoft.Xrm.Sdk.Query;
 using Moq;
 using Spaarke.Scheduling;
 using Sprk.Bff.Api.Services.Ai;
+using Sprk.Bff.Api.Services.Ai.Nodes;
+using Sprk.Bff.Api.Services.Ai.PublicContracts;
 using Xunit;
 
 namespace Sprk.Bff.Api.Tests.Services.Ai;
@@ -354,6 +356,110 @@ public class PlaybookSchedulerJobTests
         VerifyLastRunPersisted(healthy.Id, Times.Once());
     }
 
+    // ── #4179: a QueryDataverse node evaluates as the user; a user without read access is skipped, not failed ─────
+
+    [Fact]
+    public async Task ExecuteAsync_UsersWithNoReadAccess_AreCountedSkipped_AtInformation_NotFailed()
+    {
+        var playbook = CreatePlaybookEntity(Guid.NewGuid(), "Tasks Overdue");
+        var users = Enumerable.Range(1, 3).Select(i => CreateUserEntity(Guid.NewGuid(), $"User {i}")).ToList();
+        SetupPlaybookQuery(new List<Entity> { playbook });
+        SetupActiveUsers(users);
+        SetupUpdateNoop();
+        var reader = users[0].Id.ToString();
+        SetupOrchestration(userId => userId == reader ? EmptyStreamEvents() : NoReadAccessStreamEvents(playbook.Id));
+
+        var result = await _sut.ExecuteAsync(BuildContext(), CancellationToken.None);
+
+        result.Success.Should().BeTrue();
+        var child = ParseChildren(result.ResultJson!).Single();
+        child.Status.Should().Be("Succeeded");
+        child.UserCount.Should().Be(3, "who is fanned out does not change");
+        child.SuccessCount.Should().Be(1);
+        child.FailureCount.Should().Be(0);
+        child.SkippedNoReadAccessCount.Should().Be(2);
+        VerifyLogged(LogLevel.Information, null, Times.Exactly(2), "each skipped user is logged at Information", "no read access");
+        VerifyLogged(LogLevel.Warning, null, Times.Never(), "a skipped user is not a failure", "failed for user");
+        VerifyLogged(LogLevel.Error, null, Times.Never());
+        VerifyLastRunPersisted(playbook.Id, Times.Once());
+    }
+
+    [Fact]
+    public async Task ExecuteAsync_EveryUserSkippedForNoReadAccess_IsNotATotalFailure()
+    {
+        var playbook = CreatePlaybookEntity(Guid.NewGuid(), "Tasks Overdue");
+        SetupPlaybookQuery(new List<Entity> { playbook });
+        SetupActiveUsers(Enumerable.Range(1, 3).Select(i => CreateUserEntity(Guid.NewGuid(), $"User {i}")).ToList());
+        SetupUpdateNoop();
+        SetupOrchestration(_ => NoReadAccessStreamEvents(playbook.Id));
+
+        var result = await _sut.ExecuteAsync(BuildContext(), CancellationToken.None);
+
+        result.Success.Should().BeTrue();
+        var child = ParseChildren(result.ResultJson!).Single();
+        child.FailureCount.Should().Be(0);
+        child.SkippedNoReadAccessCount.Should().Be(3);
+        VerifyLogged(LogLevel.Error, PlaybookSchedulerJob.TotalFailureEventId, Times.Never());
+        VerifyLastRunPersisted(playbook.Id, Times.Once());
+    }
+
+    [Fact]
+    public async Task ExecuteAsync_EveryUserWhoCouldRunFailed_IsStillATotalFailure()
+    {
+        // One user skipped, the other two failed: every run that could run failed, so the alarm still fires.
+        var playbook = CreatePlaybookEntity(Guid.NewGuid(), "Tasks Overdue");
+        var users = Enumerable.Range(1, 3).Select(i => CreateUserEntity(Guid.NewGuid(), $"User {i}")).ToList();
+        SetupPlaybookQuery(new List<Entity> { playbook });
+        SetupActiveUsers(users);
+        SetupUpdateNoop();
+        var skipped = users[0].Id.ToString();
+        SetupOrchestration(userId => userId == skipped ? NoReadAccessStreamEvents(playbook.Id) : FailedStreamEvents(playbook.Id));
+
+        var result = await _sut.ExecuteAsync(BuildContext(), CancellationToken.None);
+
+        result.Success.Should().BeFalse();
+        var child = ParseChildren(result.ResultJson!).Single();
+        child.Status.Should().Be("Failed");
+        child.FailureCount.Should().Be(2);
+        child.SkippedNoReadAccessCount.Should().Be(1);
+        VerifyLogged(LogLevel.Error, PlaybookSchedulerJob.TotalFailureEventId, Times.Once());
+        VerifyLastRunPersisted(playbook.Id, Times.Never());
+    }
+
+    [Fact]
+    public async Task ExecuteAsync_AnotherQueryRefusal_IsStillAFailure()
+    {
+        // Only the no-read-access code is a skip; a refused impersonation (a missing app-user privilege) still fails.
+        var playbook = CreatePlaybookEntity(Guid.NewGuid(), "Tasks Overdue");
+        SetupPlaybookQuery(new List<Entity> { playbook });
+        SetupActiveUsers(new List<Entity> { CreateUserEntity(Guid.NewGuid(), "Only User") });
+        SetupUpdateNoop();
+        SetupOrchestration(_ => CodedFailureStreamEvents(
+            playbook.Id, PlaybookFailureCategories.NodeFailedCode(QueryDataverseNodeExecutor.IdentityRefusedCode)));
+
+        var result = await _sut.ExecuteAsync(BuildContext(), CancellationToken.None);
+
+        var child = ParseChildren(result.ResultJson!).Single();
+        child.FailureCount.Should().Be(1);
+        child.SkippedNoReadAccessCount.Should().Be(0);
+    }
+
+    private void SetupOrchestration(Func<string, IAsyncEnumerable<PlaybookStreamEvent>> stream) =>
+        _orchestrationServiceMock
+            .Setup(o => o.ExecuteAppOnlyAsync(It.IsAny<PlaybookRunRequest>(), It.IsAny<string>(), It.IsAny<CancellationToken>()))
+            .Returns<PlaybookRunRequest, string, CancellationToken>((req, _, _) => stream(req.Parameters!["userId"]));
+
+    private static IAsyncEnumerable<PlaybookStreamEvent> NoReadAccessStreamEvents(Guid playbookId) =>
+        CodedFailureStreamEvents(playbookId, PlaybookFailureCategories.NodeFailedCode(QueryDataverseNodeExecutor.NoReadAccessCode));
+
+    private static async IAsyncEnumerable<PlaybookStreamEvent> CodedFailureStreamEvents(
+        Guid playbookId, string failureCode, [EnumeratorCancellation] CancellationToken ct = default)
+    {
+        await Task.CompletedTask;
+        yield return PlaybookStreamEvent.RunFailed(
+            Guid.NewGuid(), playbookId, "Query Tasks: no rows returned", failureCode: failureCode);
+    }
+
     [Theory]
     [InlineData(0, 0, false)]
     [InlineData(3, 3, true)]
@@ -695,7 +801,8 @@ public class PlaybookSchedulerJobTests
                 FailureCount: element.GetProperty("FailureCount").GetInt32(),
                 ErrorMessage: element.TryGetProperty("ErrorMessage", out var errEl) && errEl.ValueKind == JsonValueKind.String
                     ? errEl.GetString()
-                    : null));
+                    : null,
+                SkippedNoReadAccessCount: element.GetProperty("SkippedNoReadAccessCount").GetInt32()));
         }
         return list;
     }
@@ -708,5 +815,6 @@ public class PlaybookSchedulerJobTests
         int UserCount,
         int SuccessCount,
         int FailureCount,
-        string? ErrorMessage);
+        string? ErrorMessage,
+        int SkippedNoReadAccessCount);
 }

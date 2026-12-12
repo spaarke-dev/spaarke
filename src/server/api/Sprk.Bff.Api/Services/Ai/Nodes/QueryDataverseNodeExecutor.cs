@@ -1,9 +1,12 @@
+using System.Globalization;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using System.Xml.Linq;
 using Spaarke.Dataverse;
 using Sprk.Bff.Api.Models.Ai;
 using Sprk.Bff.Api.Services.Communication;
+using Sprk.Bff.Api.Services.Dataverse;
+using Sprk.Bff.Api.Services.Dataverse.Models;
 
 namespace Sprk.Bff.Api.Services.Ai.Nodes;
 
@@ -24,6 +27,10 @@ namespace Sprk.Bff.Api.Services.Ai.Nodes;
 /// (<c>QueryDataverseNodeImpersonationGuardTests</c>) pins that the executor reaches no app-only row read.
 /// </para>
 /// <para>
+/// <b>Item values keep the shape the SDK path emitted.</b> Each Web API value is typed from the column's metadata
+/// (<see cref="MetadataService"/>, cached) and written as the old path wrote it: see <see cref="ToItem"/>.
+/// </para>
+/// <para>
 /// <see cref="IGenericEntityService"/> is kept for metadata (the FetchXML root's entity-set name) and for the run user's
 /// own time zone (<see cref="DataverseUserTimeZone"/>); it never runs the node's query.
 /// </para>
@@ -33,7 +40,13 @@ public sealed class QueryDataverseNodeExecutor : INodeExecutor
     /// <summary>Stable reason code: the run has no user to evaluate the query as; nothing was queried.</summary>
     public const string NoRunUserCode = "query_dataverse.no_run_user";
 
-    /// <summary>Stable reason code: Dataverse refused to run the query as the run's user (HTTP 403); nothing was returned.</summary>
+    /// <summary>
+    /// Stable reason code: the run's user holds no Read privilege on a table the query reads (Dataverse's access-check 403
+    /// naming <c>prvRead{table}</c>); nothing was returned. A scheduled fan-out counts it as skipped, not failed.
+    /// </summary>
+    public const string NoReadAccessCode = "query_dataverse.no_read_access";
+
+    /// <summary>Stable reason code: Dataverse refused to run the query as the run's user (any other HTTP 403); nothing was returned.</summary>
     public const string IdentityRefusedCode = "query_dataverse.identity_refused";
 
     /// <summary>Stable reason code: the query as the run's user failed; nothing was returned and it was not retried.</summary>
@@ -47,6 +60,7 @@ public sealed class QueryDataverseNodeExecutor : INodeExecutor
     private readonly ITemplateEngine _templateEngine;
     private readonly IGenericEntityService _entityService;
     private readonly IImpersonatedCommunicationQuery _impersonatedQuery;
+    private readonly IServiceScopeFactory _scopeFactory;
     private readonly ILogger<QueryDataverseNodeExecutor> _logger;
     private readonly TimeProvider _clock;
 
@@ -54,12 +68,15 @@ public sealed class QueryDataverseNodeExecutor : INodeExecutor
         ITemplateEngine templateEngine,
         IGenericEntityService entityService,
         IImpersonatedCommunicationQuery impersonatedQuery,
+        IServiceScopeFactory scopeFactory,
         ILogger<QueryDataverseNodeExecutor> logger,
         TimeProvider? clock = null)
     {
         _templateEngine = templateEngine;
         _entityService = entityService;
         _impersonatedQuery = impersonatedQuery ?? throw new ArgumentNullException(nameof(impersonatedQuery));
+        // MetadataService is scoped; this singleton opens a scope per read (the UpdateRecordNodeExecutor bridge).
+        _scopeFactory = scopeFactory ?? throw new ArgumentNullException(nameof(scopeFactory));
         _logger = logger;
         _clock = clock ?? TimeProvider.System; // optional so direct constructions need not supply one
     }
@@ -225,10 +242,27 @@ public sealed class QueryDataverseNodeExecutor : INodeExecutor
                 config.EntityLogicalName,
                 resolvedFetchXml.Length);
 
+            // The shape validator has already parsed this document.
+            var fetch = FetchTables.Of(XDocument.Parse(resolvedFetchXml));
+
             List<Dictionary<string, object?>> results;
             try
             {
-                results = await ExecuteFetchXmlAsUserAsync(resolvedFetchXml, runUserId, cancellationToken);
+                results = await ExecuteFetchXmlAsUserAsync(resolvedFetchXml, fetch, runUserId, cancellationToken);
+            }
+            catch (DataverseForbiddenException ex) when (fetch.TableNames.Any(ex.IsMissingReadPrivilegeOn))
+            {
+                // The run's user cannot read a table the query reads. An expected answer, not a fault (a scheduled
+                // fan-out reaches users without the role), so it is logged at Information, and nothing is returned.
+                _logger.LogInformation(
+                    "QueryDataverse node {NodeId}: the run's user has no read access to a table this query reads ({Code}); nothing was returned",
+                    context.Node.Id, NoReadAccessCode);
+                return NodeOutput.Error(
+                    context.Node.Id,
+                    context.Node.OutputVariable,
+                    $"{NoReadAccessCode}: the run's user has no read access to a table this query reads, so nothing was returned.",
+                    NoReadAccessCode,
+                    NodeExecutionMetrics.Timed(startedAt, DateTimeOffset.UtcNow));
             }
             catch (Exception ex) when (ex is not OperationCanceledException)
             {
@@ -315,47 +349,72 @@ public sealed class QueryDataverseNodeExecutor : INodeExecutor
     /// <summary>
     /// Runs <paramref name="fetchXml"/> AS <paramref name="runUserId"/> through the shared impersonated read (the Web API
     /// <c>fetchXml</c> query option on the FetchXML root's entity set, <c>MSCRMCallerID</c> = the run's user), and maps
-    /// each row to the shape the node has always emitted. The entity-set name is metadata; no row is read app-only.
+    /// each row to the shape the node has always emitted. The entity-set name and the column types are metadata; no row
+    /// is read app-only.
     /// </summary>
     private async Task<List<Dictionary<string, object?>>> ExecuteFetchXmlAsUserAsync(
         string fetchXml,
+        FetchTables fetch,
         Guid runUserId,
         CancellationToken cancellationToken)
     {
         // The Web API requires the entity set in the path to match the FetchXML root entity, so the root is authoritative.
-        // The shape validator has already parsed this document.
-        var rootEntity = XDocument.Parse(fetchXml).Root?.Element("entity")?.Attribute("name")?.Value;
-        if (string.IsNullOrWhiteSpace(rootEntity))
+        if (string.IsNullOrWhiteSpace(fetch.Root))
             throw new InvalidOperationException("The FetchXML has no root <entity name=\"...\"> element.");
 
-        var entitySetName = await _entityService.GetEntitySetNameAsync(rootEntity, cancellationToken).ConfigureAwait(false);
+        var entitySetName = await _entityService.GetEntitySetNameAsync(fetch.Root, cancellationToken).ConfigureAwait(false);
         var rows = await _impersonatedQuery.QueryAsync(
             entitySetName,
             "fetchXml=" + Uri.EscapeDataString(fetchXml),
             runUserId,
             cancellationToken).ConfigureAwait(false);
+        if (rows.Count == 0)
+            return new List<Dictionary<string, object?>>();
 
+        // Column types for every table the query reads, so each value is written as the SDK path wrote it.
+        var metadata = new Dictionary<string, EntityMetadataDto>(StringComparer.OrdinalIgnoreCase);
+        using (var scope = _scopeFactory.CreateScope())
+        {
+            var metadataService = scope.ServiceProvider.GetRequiredService<MetadataService>();
+            foreach (var table in fetch.TableNames)
+                metadata[table] = await metadataService.GetMetadataAsync(table, cancellationToken).ConfigureAwait(false);
+        }
+
+        var columnOf = fetch.ColumnLookup(metadata);
         var results = new List<Dictionary<string, object?>>(rows.Count);
         foreach (var row in rows)
-            results.Add(ToItem(row));
+            results.Add(ToItem(row, columnOf));
         return results;
     }
 
     /// <summary>
-    /// Maps one Web API row to the item shape downstream templates read (<c>{{item.ownerid}}</c>,
-    /// <c>{{item.m.sprk_mattername}}</c>): annotations are dropped, a lookup's <c>_x_value</c> key becomes <c>x</c>, a
-    /// link-entity column is keyed <c>alias.attribute</c>, and values are plain scalars (lookups and ids as GUID
-    /// strings, option sets as integers, money and decimals as numbers). Internal for tests.
+    /// Maps one Web API row to the item the SDK path emitted, so templates (<c>{{item.ownerid}}</c>,
+    /// <c>{{item.m.sprk_mattername}}</c>) and notification payloads see the same keys and values:
+    /// <list type="table">
+    ///   <listheader><term>Column (metadata)</term><description>Web API value → item value (the old SDK conversion)</description></listheader>
+    ///   <item><term>Date Only behaviour</term><description><c>"2026-12-10"</c> → <c>"2026-12-10T00:00:00.0000000"</c> (midnight, kind Unspecified, <c>"o"</c>)</description></item>
+    ///   <item><term>User Local behaviour</term><description><c>"2026-12-10T14:03:22Z"</c> → <c>"2026-12-10T14:03:22.0000000Z"</c> (UTC, <c>"o"</c>)</description></item>
+    ///   <item><term>Time Zone Independent</term><description><c>"2026-12-10T14:03:22Z"</c> → <c>"2026-12-10T14:03:22.0000000"</c> (wall clock, kind Unspecified, <c>"o"</c>)</description></item>
+    ///   <item><term>Multi-select choice</term><description><c>"1,3"</c> → <c>int[] {1, 3}</c></description></item>
+    ///   <item><term>Money, Decimal</term><description>number → <see cref="decimal"/> (as written, scale kept)</description></item>
+    ///   <item><term>Choice, State, Status, Whole number</term><description>number → <see cref="int"/>; Big integer → <see cref="long"/>; Float → <see cref="double"/></description></item>
+    ///   <item><term>Lookup, Owner, Customer</term><description><c>_x_value</c> key → key <c>x</c>, the id as a GUID string (no name, no logical name)</description></item>
+    ///   <item><term>Link-entity column</term><description>keyed <c>alias.attribute</c></description></item>
+    ///   <item><term>Null</term><description>omitted (the SDK omits a null column)</description></item>
+    /// </list>
+    /// Annotations (<c>@odata.etag</c>, FormattedValue, lookup logical name) are not columns and are dropped. A column with
+    /// no metadata (an aggregate alias) keeps its JSON value. Internal for tests.
     /// </summary>
-    internal static Dictionary<string, object?> ToItem(IReadOnlyDictionary<string, JsonElement> row)
+    internal static Dictionary<string, object?> ToItem(
+        IReadOnlyDictionary<string, JsonElement> row, Func<string, AttributeDto?> columnOf)
     {
         var item = new Dictionary<string, object?>(row.Count, StringComparer.OrdinalIgnoreCase);
         foreach (var (key, value) in row)
         {
-            // @odata.etag, FormattedValue and lookup-logical-name annotations are not columns.
-            if (key.Contains('@', StringComparison.Ordinal))
+            if (key.Contains('@', StringComparison.Ordinal) || value.ValueKind is JsonValueKind.Null or JsonValueKind.Undefined)
                 continue;
-            item[ItemKey(key)] = ItemValue(value);
+            var itemKey = ItemKey(key);
+            item[itemKey] = ItemValue(value, columnOf(itemKey));
         }
         return item;
     }
@@ -370,18 +429,164 @@ public sealed class QueryDataverseNodeExecutor : INodeExecutor
         return dot >= 0 ? name[..(dot + 1)] + leaf : leaf;
     }
 
-    private static object? ItemValue(JsonElement value) => value.ValueKind switch
+    private static object? ItemValue(JsonElement value, AttributeDto? column)
     {
-        JsonValueKind.Null or JsonValueKind.Undefined => null,
-        JsonValueKind.String => value.GetString(),
-        JsonValueKind.True => true,
-        JsonValueKind.False => false,
-        JsonValueKind.Number when value.TryGetInt32(out var i) => i,
-        JsonValueKind.Number when value.TryGetInt64(out var l) => l,
-        JsonValueKind.Number when value.TryGetDecimal(out var d) => d,
-        JsonValueKind.Number => value.GetDouble(),
-        _ => value.Clone(),
-    };
+        switch (column?.AttributeType, value.ValueKind)
+        {
+            case ("DateTime", JsonValueKind.String):
+                return SdkDateTime(value.GetString()!, column!.DateTimeBehavior);
+            case ("Money" or "Decimal", JsonValueKind.Number):
+                return value.GetDecimal();
+            case ("Double", JsonValueKind.Number):
+                return value.GetDouble();
+            case ("Integer" or "Picklist" or "State" or "Status", JsonValueKind.Number):
+                return value.GetInt32();
+            case ("BigInt", JsonValueKind.Number):
+                return value.GetInt64();
+            case ("Virtual", JsonValueKind.String) when column!.OptionSet is not null:
+                return MultiSelect(value.GetString()!);
+        }
+
+        return value.ValueKind switch
+        {
+            JsonValueKind.String => value.GetString(),
+            JsonValueKind.True => true,
+            JsonValueKind.False => false,
+            JsonValueKind.Number when value.TryGetInt32(out var i) => i,
+            JsonValueKind.Number when value.TryGetInt64(out var l) => l,
+            JsonValueKind.Number when value.TryGetDecimal(out var d) => d,
+            JsonValueKind.Number => value.GetDouble(),
+            _ => value.Clone(),
+        };
+    }
+
+    /// <summary>
+    /// A date column as the SDK path wrote it: <c>DateTime.ToString("o")</c> of the value the SDK returns — midnight of
+    /// the date, kind Unspecified, for Date Only; the UTC instant for User Local; the stored wall clock, kind Unspecified,
+    /// for Time Zone Independent. A behaviour missing from metadata is read from the Web API's own type: only a Date Only
+    /// column is an <c>Edm.Date</c> (<c>yyyy-MM-dd</c>). Text that is not a date is kept as it is.
+    /// </summary>
+    internal static string SdkDateTime(string text, string? behavior)
+    {
+        var dateOnly = string.Equals(behavior, "DateOnly", StringComparison.OrdinalIgnoreCase)
+            || (behavior is null && text.Length == DataverseDateOnly.WireFormat.Length);
+        if (dateOnly)
+        {
+            return DataverseDateOnly.TryParse(text, out var date)
+                ? date.ToDateTime(TimeOnly.MinValue, DateTimeKind.Unspecified).ToString("o", CultureInfo.InvariantCulture)
+                : text;
+        }
+
+        if (!DateTimeOffset.TryParse(text, CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out var instant))
+            return text;
+
+        return string.Equals(behavior, "TimeZoneIndependent", StringComparison.OrdinalIgnoreCase)
+            ? DateTime.SpecifyKind(instant.UtcDateTime, DateTimeKind.Unspecified).ToString("o", CultureInfo.InvariantCulture)
+            : instant.UtcDateTime.ToString("o", CultureInfo.InvariantCulture);
+    }
+
+    private static object MultiSelect(string text)
+    {
+        var parts = text.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+        var values = new int[parts.Length];
+        for (var i = 0; i < parts.Length; i++)
+        {
+            if (!int.TryParse(parts[i], NumberStyles.Integer, CultureInfo.InvariantCulture, out values[i]))
+                return text;
+        }
+        return values;
+    }
+}
+
+/// <summary>
+/// The tables a FetchXML reads, and how each Web API item key names a column: a root column by its name, a link-entity
+/// column as <c>alias.attribute</c>, an aliased attribute by its alias. Internal for tests.
+/// </summary>
+internal sealed class FetchTables
+{
+    private readonly Dictionary<string, string> _linkAliases = new(StringComparer.OrdinalIgnoreCase);
+    private readonly List<string> _unaliasedLinks = new();
+    private readonly Dictionary<string, (string Table, string Attribute)> _attributeAliases = new(StringComparer.OrdinalIgnoreCase);
+
+    private FetchTables(string root) => Root = root;
+
+    /// <summary>The root entity's logical name, or empty when the FetchXML has none.</summary>
+    public string Root { get; }
+
+    /// <summary>Every table the query reads: the root and each link-entity.</summary>
+    public IReadOnlyList<string> TableNames =>
+        new[] { Root }.Concat(_linkAliases.Values).Concat(_unaliasedLinks)
+            .Where(t => !string.IsNullOrWhiteSpace(t))
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToList();
+
+    public static FetchTables Of(XDocument document)
+    {
+        var root = document.Root?.Element("entity");
+        var tables = new FetchTables(root?.Attribute("name")?.Value ?? string.Empty);
+        if (root is null)
+            return tables;
+
+        tables.AddAttributeAliases(root, tables.Root);
+        foreach (var link in root.Descendants("link-entity"))
+        {
+            var name = link.Attribute("name")?.Value;
+            if (string.IsNullOrWhiteSpace(name))
+                continue;
+            if (link.Attribute("alias")?.Value is { Length: > 0 } alias)
+                tables._linkAliases[alias] = name;
+            else
+                tables._unaliasedLinks.Add(name);
+            tables.AddAttributeAliases(link, name);
+        }
+        return tables;
+    }
+
+    /// <summary>The column metadata behind an item key, or <c>null</c> when none is known (an aggregate alias).</summary>
+    public Func<string, AttributeDto?> ColumnLookup(IReadOnlyDictionary<string, EntityMetadataDto> metadata)
+    {
+        var columns = metadata.ToDictionary(
+            m => m.Key,
+            m => m.Value.Attributes
+                .GroupBy(a => a.LogicalName, StringComparer.OrdinalIgnoreCase)
+                .ToDictionary(g => g.Key, g => g.First(), StringComparer.OrdinalIgnoreCase),
+            StringComparer.OrdinalIgnoreCase);
+
+        AttributeDto? Column(string table, string attribute) =>
+            columns.TryGetValue(table, out var byName) && byName.TryGetValue(attribute, out var column) ? column : null;
+
+        return key =>
+        {
+            if (_attributeAliases.TryGetValue(key, out var aliased))
+                return Column(aliased.Table, aliased.Attribute);
+
+            var dot = key.IndexOf('.');
+            if (dot < 0)
+                return Column(Root, key);
+
+            var prefix = key[..dot];
+            var attribute = key[(dot + 1)..];
+            if (_linkAliases.TryGetValue(prefix, out var table))
+                return Column(table, attribute);
+
+            // A link-entity without an alias is keyed by a generated alias: its table name and a number.
+            var unaliased = _unaliasedLinks.FirstOrDefault(t =>
+                prefix.StartsWith(t, StringComparison.OrdinalIgnoreCase) && prefix[t.Length..].All(char.IsAsciiDigit));
+            return unaliased is null ? null : Column(unaliased, attribute);
+        };
+    }
+
+    private void AddAttributeAliases(XElement entity, string table)
+    {
+        foreach (var attribute in entity.Elements("attribute"))
+        {
+            if (attribute.Attribute("alias")?.Value is { Length: > 0 } alias
+                && attribute.Attribute("name")?.Value is { Length: > 0 } name)
+            {
+                _attributeAliases[alias] = (table, name);
+            }
+        }
+    }
 }
 
 internal sealed record QueryDataverseNodeConfig

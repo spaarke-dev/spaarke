@@ -57,7 +57,7 @@ public class QueryDataverseNodeExecutorTodaySeamTests
         entities.Setup(e => e.GetEntitySetNameAsync("sprk_event", It.IsAny<CancellationToken>())).ReturnsAsync("sprk_events");
         var query = new RecordingFetchXmlQuery();
         var executor = new QueryDataverseNodeExecutor(
-            new TemplateEngine(NullLogger<TemplateEngine>.Instance), entities.Object, query,
+            new TemplateEngine(NullLogger<TemplateEngine>.Instance), entities.Object, query, SeededEntityMetadata.ScopeFactory(),
             NullLogger<QueryDataverseNodeExecutor>.Instance, new FakeTimeProvider(EveningEastern));
         return (executor, query);
     }

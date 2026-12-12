@@ -18,7 +18,8 @@ namespace Spaarke.ArchTests;
 /// machines), via <see cref="IlCallScan"/>. Every referenced method declared in a Dataverse client namespace
 /// (<c>Spaarke.Dataverse</c>, <c>Microsoft.Xrm.Sdk</c>, <c>Microsoft.PowerPlatform.Dataverse.Client</c>) or on an HTTP client must
 /// be on <see cref="Allowed"/>: the impersonated read, the entity-set metadata lookup, the run user's own time zone, the date
-/// formatter and the 403 error code. Anything else, such as <c>RetrieveMultipleAsync</c>, <c>RetrieveAsync</c> or
+/// formatter and parser, and the 403's error code and no-read-access test. Column metadata comes through the BFF's
+/// <c>MetadataService</c> (entity definitions, never rows), outside these namespaces. Anything else, such as <c>RetrieveMultipleAsync</c>, <c>RetrieveAsync</c> or
 /// <c>RetrieveMultipleAppOnlyAsync</c>, fails the guard.</para>
 /// <para><b>Enforced by this test</b>, with a must-fire control (an app-only FetchXML read and an app-only Web API read) and a
 /// must-not-fire control (the impersonated read and the metadata lookup), and a pin that the executor's impersonated read is seen.</para>
@@ -40,7 +41,9 @@ public sealed class QueryDataverseNodeImpersonationGuardTests
         (typeof(IGenericEntityService), nameof(IGenericEntityService.GetEntitySetNameAsync)),
         (typeof(DataverseUserTimeZone), nameof(DataverseUserTimeZone.TodayForUserAsync)),
         (typeof(DataverseDateOnly), nameof(DataverseDateOnly.Format)),
+        (typeof(DataverseDateOnly), nameof(DataverseDateOnly.TryParse)),
         (typeof(DataverseForbiddenException), "get_" + nameof(DataverseForbiddenException.ErrorCode)),
+        (typeof(DataverseForbiddenException), nameof(DataverseForbiddenException.IsMissingReadPrivilegeOn)),
     ];
 
     private static List<(MethodBase Caller, MethodBase Target)> References(Type type) =>

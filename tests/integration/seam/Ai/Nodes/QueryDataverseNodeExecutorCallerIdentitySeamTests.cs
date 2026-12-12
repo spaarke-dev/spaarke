@@ -147,6 +147,23 @@ public class QueryDataverseNodeExecutorCallerIdentitySeamTests
         entities.Verify(e => e.RetrieveMultipleAsync(It.IsAny<FetchExpression>(), It.IsAny<CancellationToken>()), Times.Never);
     }
 
+    [Fact]
+    public async Task NoReadAccess_FailsWithItsOwnCode_AndIsNeverRetriedAppOnly()
+    {
+        // Dataverse's access-check 403 for a user without Read on the table: a scheduled fan-out counts it as skipped.
+        var (executor, query, entities) = Executor();
+        query.Fault = new DataverseForbiddenException(
+            DataverseWebApiService.AccessCheckDeniedErrorCode,
+            "Principal user (Id=x) is missing prvReadsprk_event privilege (Id=y) on OTC=10001 for entity 'sprk_event'.");
+
+        var result = await executor.ExecuteAsync(Context(RunUser), CancellationToken.None);
+
+        result.Success.Should().BeFalse();
+        result.ErrorCode.Should().Be(QueryDataverseNodeExecutor.NoReadAccessCode);
+        query.Calls.Should().ContainSingle();
+        entities.Verify(e => e.RetrieveMultipleAsync(It.IsAny<FetchExpression>(), It.IsAny<CancellationToken>()), Times.Never);
+    }
+
     // ── must-not-fire ────────────────────────────────────────────────────────────────────────
 
     [Fact]
@@ -190,7 +207,152 @@ public class QueryDataverseNodeExecutorCallerIdentitySeamTests
         item.EnumerateObject().Select(p => p.Name).Should().NotContain(n => n.Contains('@') || n.StartsWith('_'));
     }
 
+    // ── value shapes: the Web API row maps to exactly the item the SDK path emitted ────────────
+
+    [Fact]
+    public async Task EachValue_KeepsTheShapeTheSdkPathEmitted()
+    {
+        var (executor, query, _) = Executor();
+        var eventId = Guid.Parse("0e8c6f0a-1111-4222-8333-944455556666");
+
+        // What the Web API returns for the row (Learn: Date Only is Edm.Date; User Local and Time Zone Independent are
+        // UTC timestamps; a multi-select is a comma string; a lookup is _x_value; a null column is omitted or null).
+        query.Rows = new[]
+        {
+            RecordingFetchXmlQuery.Row($$"""
+                {
+                  "@odata.etag": "W/\"9\"",
+                  "sprk_eventid": "{{eventId}}",
+                  "sprk_eventname": "File the brief",
+                  "sprk_duedate": "2026-12-10",
+                  "sprk_duedate@OData.Community.Display.V1.FormattedValue": "12/10/2026",
+                  "modifiedon": "2026-12-10T14:03:22Z",
+                  "sprk_plannedstart": "2026-12-10T09:30:00Z",
+                  "sprk_tags": "1,3",
+                  "sprk_amount": 12.5000,
+                  "_ownerid_value": "{{RunUser}}",
+                  "_ownerid_value@Microsoft.Dynamics.CRM.lookuplogicalname": "systemuser",
+                  "statuscode": 1,
+                  "sprk_description": null,
+                  "m.sprk_mattername": "Acme v. Beta",
+                  "m.sprk_opendate": "2026-11-01"
+                }
+                """),
+        };
+
+        // The same row as the SDK returned it (Date Only at midnight, kind Unspecified; User Local in UTC; Time Zone
+        // Independent as the stored wall clock, kind Unspecified; a null column absent), converted by the SDK path's own code.
+        var sdkRow = new Microsoft.Xrm.Sdk.Entity("sprk_event", eventId)
+        {
+            ["sprk_eventid"] = eventId,
+            ["sprk_eventname"] = "File the brief",
+            ["sprk_duedate"] = new DateTime(2026, 12, 10, 0, 0, 0, DateTimeKind.Unspecified),
+            ["modifiedon"] = new DateTime(2026, 12, 10, 14, 3, 22, DateTimeKind.Utc),
+            ["sprk_plannedstart"] = new DateTime(2026, 12, 10, 9, 30, 0, DateTimeKind.Unspecified),
+            ["sprk_tags"] = new Microsoft.Xrm.Sdk.OptionSetValueCollection { new(1), new(3) },
+            ["sprk_amount"] = new Microsoft.Xrm.Sdk.Money(12.5000m),
+            ["ownerid"] = new Microsoft.Xrm.Sdk.EntityReference("systemuser", RunUser) { Name = "Run User" },
+            ["statuscode"] = new Microsoft.Xrm.Sdk.OptionSetValue(1),
+            ["m.sprk_mattername"] = new Microsoft.Xrm.Sdk.AliasedValue("sprk_matter", "sprk_mattername", "Acme v. Beta"),
+            ["m.sprk_opendate"] = new Microsoft.Xrm.Sdk.AliasedValue(
+                "sprk_matter", "sprk_opendate", new DateTime(2026, 11, 1, 0, 0, 0, DateTimeKind.Unspecified)),
+        };
+
+        var result = await executor.ExecuteAsync(Context(RunUser), CancellationToken.None);
+
+        result.Success.Should().BeTrue(result.ErrorMessage);
+        var item = result.StructuredData!.Value.GetProperty("items")[0];
+        Sorted(item).Should().Be(Sorted(SdkPathItem(sdkRow)));
+        item.GetProperty("sprk_duedate").GetString().Should().Be("2026-12-10T00:00:00.0000000", "Date Only");
+        item.GetProperty("modifiedon").GetString().Should().Be("2026-12-10T14:03:22.0000000Z", "date and time (User Local)");
+        item.GetProperty("sprk_plannedstart").GetString().Should().Be("2026-12-10T09:30:00.0000000", "Time Zone Independent");
+        item.GetProperty("sprk_tags").GetRawText().Should().Be("[1,3]", "multi-select");
+        item.GetProperty("sprk_amount").GetRawText().Should().Be("12.5000", "money");
+        item.GetProperty("ownerid").GetString().Should().Be(RunUser.ToString(), "lookup");
+        item.GetProperty("statuscode").GetRawText().Should().Be("1", "option set");
+        item.GetProperty("m.sprk_opendate").GetString().Should().Be("2026-11-01T00:00:00.0000000", "a link-entity Date Only");
+        item.TryGetProperty("sprk_description", out _).Should().BeFalse("the SDK omits a null column");
+    }
+
+    [Fact]
+    public async Task ColumnMetadataUnavailable_FailsCoded_RatherThanChangeTheShape()
+    {
+        var entities = new Mock<IGenericEntityService>();
+        entities.Setup(e => e.GetEntitySetNameAsync("sprk_event", It.IsAny<CancellationToken>())).ReturnsAsync("sprk_events");
+        var query = new RecordingFetchXmlQuery { Rows = new[] { RecordingFetchXmlQuery.Row("""{ "sprk_duedate": "2026-12-10" }""") } };
+        var executor = new QueryDataverseNodeExecutor(
+            new TemplateEngine(NullLogger<TemplateEngine>.Instance), entities.Object, query,
+            SeededEntityMetadata.ScopeFactory(), // no table seeded: the metadata read fails
+            NullLogger<QueryDataverseNodeExecutor>.Instance);
+
+        var result = await executor.ExecuteAsync(Context(RunUser), CancellationToken.None);
+
+        result.Success.Should().BeFalse();
+        result.ErrorCode.Should().Be(QueryDataverseNodeExecutor.QueryFailedCode);
+        query.Calls.Should().ContainSingle();
+    }
+
+    [Theory]
+    [InlineData("2026-12-10", "DateOnly", "2026-12-10T00:00:00.0000000")]
+    [InlineData("2026-12-10", null, "2026-12-10T00:00:00.0000000")] // no behaviour in metadata: Edm.Date is Date Only
+    [InlineData("2026-12-10T14:03:22Z", "UserLocal", "2026-12-10T14:03:22.0000000Z")]
+    [InlineData("2026-12-10T14:03:22Z", null, "2026-12-10T14:03:22.0000000Z")]
+    [InlineData("2026-12-10T09:30:00Z", "TimeZoneIndependent", "2026-12-10T09:30:00.0000000")]
+    [InlineData("not a date", "UserLocal", "not a date")]
+    public void SdkDateTime_WritesTheSdkPathsForm(string webApi, string? behavior, string expected) =>
+        QueryDataverseNodeExecutor.SdkDateTime(webApi, behavior).Should().Be(expected);
+
     // ── helpers ──────────────────────────────────────────────────────────────────────────────
+
+    /// <summary>The SDK path's conversion, verbatim from the executor before #4179 (<c>ConvertAttributeValue</c>).</summary>
+    private static Dictionary<string, object?> SdkPathItem(Microsoft.Xrm.Sdk.Entity entity)
+    {
+        static object? Convert(object? value) => value switch
+        {
+            null => null,
+            Microsoft.Xrm.Sdk.AliasedValue av => Convert(av.Value),
+            Microsoft.Xrm.Sdk.EntityReference er => er.Id.ToString(),
+            Microsoft.Xrm.Sdk.OptionSetValue osv => osv.Value,
+            Microsoft.Xrm.Sdk.OptionSetValueCollection osvc => osvc.Select(x => x.Value).ToArray(),
+            Microsoft.Xrm.Sdk.Money m => m.Value,
+            Guid g => g.ToString(),
+            DateTime dt => dt.ToString("o"),
+            DateTimeOffset dto => dto.ToString("o"),
+            _ => value
+        };
+
+        var record = new Dictionary<string, object?>(entity.Attributes.Count, StringComparer.OrdinalIgnoreCase);
+        foreach (var (key, value) in entity.Attributes)
+            record[key] = Convert(value);
+        return record;
+    }
+
+    /// <summary>The item as NodeOutput serializes it, keys sorted, so two items compare as text (number scale included).</summary>
+    private static string Sorted(Dictionary<string, object?> item) =>
+        Sorted(JsonSerializer.SerializeToElement(item));
+
+    private static string Sorted(JsonElement item) =>
+        JsonSerializer.Serialize(new SortedDictionary<string, JsonElement>(
+            item.EnumerateObject().ToDictionary(p => p.Name, p => p.Value), StringComparer.Ordinal));
+
+    private static readonly Sprk.Bff.Api.Services.Dataverse.Models.EntityMetadataDto EventTable = SeededEntityMetadata.Table(
+        "sprk_event",
+        SeededEntityMetadata.Column("sprk_eventid", "Uniqueidentifier"),
+        SeededEntityMetadata.Column("sprk_eventname", "String"),
+        SeededEntityMetadata.Column("sprk_duedate", "DateTime", "DateOnly"),
+        SeededEntityMetadata.Column("modifiedon", "DateTime", "UserLocal"),
+        SeededEntityMetadata.Column("sprk_plannedstart", "DateTime", "TimeZoneIndependent"),
+        SeededEntityMetadata.Column("sprk_tags", "Virtual", optionSet: true),
+        SeededEntityMetadata.Column("sprk_amount", "Money"),
+        SeededEntityMetadata.Column("sprk_description", "Memo"),
+        SeededEntityMetadata.Column("ownerid", "Owner"),
+        SeededEntityMetadata.Column("statuscode", "Status", optionSet: true));
+
+    private static readonly Sprk.Bff.Api.Services.Dataverse.Models.EntityMetadataDto MatterTable = SeededEntityMetadata.Table(
+        "sprk_matter",
+        SeededEntityMetadata.Column("sprk_mattername", "String"),
+        SeededEntityMetadata.Column("sprk_matternumber", "String"),
+        SeededEntityMetadata.Column("sprk_opendate", "DateTime", "DateOnly"));
 
     private static (QueryDataverseNodeExecutor Executor, RecordingFetchXmlQuery Query, Mock<IGenericEntityService> Entities) Executor()
     {
@@ -199,6 +361,7 @@ public class QueryDataverseNodeExecutorCallerIdentitySeamTests
         var query = new RecordingFetchXmlQuery();
         var executor = new QueryDataverseNodeExecutor(
             new TemplateEngine(NullLogger<TemplateEngine>.Instance), entities.Object, query,
+            SeededEntityMetadata.ScopeFactory(EventTable, MatterTable),
             NullLogger<QueryDataverseNodeExecutor>.Instance);
         return (executor, query, entities);
     }

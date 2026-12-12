@@ -137,7 +137,8 @@ public class Issue1452_NotificationPlaybookFetchXmlShapeTests
         // #4179: the node's query runs as the run's user, through the impersonated read.
         var query = new RecordingFetchXmlQuery();
         var fetches = query.Calls;
-        var executor = new QueryDataverseNodeExecutor(Engine, entities.Object, query, NullLogger<QueryDataverseNodeExecutor>.Instance);
+        var executor = new QueryDataverseNodeExecutor(
+            Engine, entities.Object, query, SeededEntityMetadata.ScopeFactory(), NullLogger<QueryDataverseNodeExecutor>.Instance);
         var a = Guid.NewGuid().ToString();
         var b = Guid.NewGuid().ToString();
 
