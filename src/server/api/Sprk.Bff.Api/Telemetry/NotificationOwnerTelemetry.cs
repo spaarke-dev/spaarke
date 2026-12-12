@@ -16,6 +16,9 @@ namespace Sprk.Bff.Api.Telemetry;
 /// tostring(customDimensions.producer), tostring(customDimensions.reason)</c>. Any sustained nonzero rate means a role that receives
 /// notices lacks Read on <c>sprk_notificationoutbox</c> (owner-read-missing), or a communication owned by a team reached the RI action
 /// (team-owner).</para>
+/// <para><c>notification.recipient_skipped</c> (#4177, owner decision "internal only"): a recipient skipped before any write, tagged the same
+/// way: <see cref="ReasonExternalRecipient"/> (no communication notices to external users this release), <see cref="ReasonAccessRefused"/> and
+/// <see cref="ReasonAccessUnverified"/> (the per-recipient record access check, fail closed). Same meter, so the one <c>AddMeter</c> covers it.</para>
 /// <para><b>Component justification (root CLAUDE.md §11).</b> <i>Existing:</i> <see cref="CommunicationTelemetry"/> is a DI instance on
 /// the communication pipeline and is not reachable from the Daily Briefing producer; <see cref="OntologyWriterTelemetry"/> counts the
 /// ontology writer. <i>Extension:</i> neither fits a counter shared by three producers in two areas, and widening either would make one
@@ -38,6 +41,18 @@ public static class NotificationOwnerTelemetry
     /// <summary>The notice's target is a team, which cannot own a per-user outbox row: refused before anything is written.</summary>
     public const string ReasonTeamOwner = "team-owner";
 
+    /// <summary>The counter of a notice not written because its recipient was skipped before the write (#4177): see <see cref="RecordRecipientSkipped"/>.</summary>
+    public const string RecipientSkippedInstrument = "notification.recipient_skipped";
+
+    /// <summary>The recipient is flagged external (<c>systemuser.sprk_isexternal</c> true, or unresolvable, so fail closed): no communication notices to external users this release (owner decision, #4177).</summary>
+    public const string ReasonExternalRecipient = "external-recipient";
+
+    /// <summary>The recipient access check answered Refused: the recipient cannot read the thread, or a rule hides it from them.</summary>
+    public const string ReasonAccessRefused = "access-refused";
+
+    /// <summary>The recipient access check could not be made (a fault): fail closed, nothing is written.</summary>
+    public const string ReasonAccessUnverified = "access-unverified";
+
     private static readonly Meter Meter = new(MeterName, "1.0.0");
 
     private static readonly Counter<long> OwnerRefusedCounter = Meter.CreateCounter<long>(
@@ -45,6 +60,18 @@ public static class NotificationOwnerTelemetry
         unit: "{notice}",
         description: "Count of notices not written because the recipient could not own the outbox row, by producer and reason "
                      + "(owner-read-missing: the recipient's roles hold no Read on sprk_notificationoutbox; team-owner: the target is a team).");
+
+    private static readonly Counter<long> RecipientSkippedCounter = Meter.CreateCounter<long>(
+        name: RecipientSkippedInstrument,
+        unit: "{notice}",
+        description: "Count of notices not written because the recipient was skipped first, by producer and reason "
+                     + "(external-recipient, access-refused, access-unverified).");
+
+    /// <summary>Counts one notice skipped before any write, for a closed-set <paramref name="reason"/> (one of the <c>Reason*</c> constants).</summary>
+    public static void RecordRecipientSkipped(string producer, string reason) =>
+        RecipientSkippedCounter.Add(1,
+            new KeyValuePair<string, object?>("producer", producer),
+            new KeyValuePair<string, object?>("reason", reason));
 
     /// <summary>Counts one refused notice.</summary>
     public static void RecordOwnerRefused(string producer, string reason) =>

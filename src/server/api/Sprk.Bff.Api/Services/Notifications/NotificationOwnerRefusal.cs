@@ -28,6 +28,15 @@ public static class NotificationOwnerRefusal
     /// <summary>The log code of a notice refused because its target is a team, which cannot own a per-user outbox row.</summary>
     public const string TeamOwnerCode = "notification.owner.team_refused";
 
+    /// <summary>The log code of a communication notice skipped because its recipient is not internal (<c>sprk_isexternal</c> true, or unresolvable). No communication notices to external users this release (owner decision, #4177).</summary>
+    public const string ExternalRecipientCode = "notification.recipient.external_skipped";
+
+    /// <summary>The log code of a notice skipped because the recipient access check answered Refused.</summary>
+    public const string AccessRefusedCode = "notification.recipient.access_refused";
+
+    /// <summary>The log code of a notice skipped because the recipient access check could not be made (fail closed).</summary>
+    public const string AccessUnverifiedCode = "notification.recipient.access_unverified";
+
     /// <summary>Producer tag: <c>DailyBriefingSuggestionProducer</c> (the briefing's caller).</summary>
     public const string ProducerDailyBriefingSuggestion = "daily-briefing-suggestion";
 
@@ -65,18 +74,37 @@ public static class NotificationOwnerRefusal
 
     /// <summary>
     /// Reports a notice Dataverse refused for its owner: a Warning carrying <see cref="OwnerReadMissingCode"/>, and one count of
-    /// <see cref="NotificationOwnerTelemetry.ReasonOwnerReadMissing"/>. Ids only; the exception is attached for its stack, as the
-    /// producers' other failure lines do.
+    /// <see cref="NotificationOwnerTelemetry.ReasonOwnerReadMissing"/>. Ids only; the exception's TYPE is logged, not the exception
+    /// itself (its message and stack can carry what the fault names; #4177 F4).
     /// </summary>
     public static void ReportOwnerReadMissing(ILogger logger, string producer, Guid recipientSystemUserId, NotificationKind kind, Exception ex)
     {
         ArgumentNullException.ThrowIfNull(logger);
-        logger.LogWarning(ex,
+        ArgumentNullException.ThrowIfNull(ex);
+        logger.LogWarning(
             "[{Producer}] notice not written ({Code}): Dataverse refused recipient {RecipientId} as the owner of the {Kind} outbox row "
-            + "(0x80040299, Read Privilege Check For Owner). Every role that receives notices must hold Read on sprk_notificationoutbox at "
-            + "Basic (#4177).",
-            producer, OwnerReadMissingCode, recipientSystemUserId, kind);
+            + "(0x80040299, Read Privilege Check For Owner; {ExceptionType}). Every role that receives notices must hold Read on "
+            + "sprk_notificationoutbox at Basic (#4177).",
+            producer, OwnerReadMissingCode, recipientSystemUserId, kind, ex.GetType().Name);
         NotificationOwnerTelemetry.RecordOwnerRefused(producer, NotificationOwnerTelemetry.ReasonOwnerReadMissing);
+    }
+
+    /// <summary>
+    /// Reports a notice skipped before any write because of who the recipient is or what they may read: a line carrying
+    /// <paramref name="code"/> (Warning for <see cref="AccessUnverifiedCode"/>, a fault; Information for the two settled rule answers, which a
+    /// busy thread would otherwise flood; one of <see cref="ExternalRecipientCode"/>,
+    /// <see cref="AccessRefusedCode"/>, <see cref="AccessUnverifiedCode"/>), and one count of <c>notification.recipient_skipped</c> with
+    /// <paramref name="reason"/> (the matching <c>NotificationOwnerTelemetry.Reason*</c>). Ids only. Never silent (#4177).
+    /// </summary>
+    public static void ReportRecipientSkipped(
+        ILogger logger, string producer, Guid recipientSystemUserId, NotificationKind kind, string code, string reason)
+    {
+        ArgumentNullException.ThrowIfNull(logger);
+        logger.Log(
+            string.Equals(code, AccessUnverifiedCode, StringComparison.Ordinal) ? LogLevel.Warning : LogLevel.Information,
+            "[{Producer}] notice not written ({Code}): recipient {RecipientId} is skipped for the {Kind} notice before any write.",
+            producer, code, recipientSystemUserId, kind);
+        NotificationOwnerTelemetry.RecordRecipientSkipped(producer, reason);
     }
 
     /// <summary>

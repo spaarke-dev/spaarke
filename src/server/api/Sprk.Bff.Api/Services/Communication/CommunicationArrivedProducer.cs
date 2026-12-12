@@ -1,10 +1,12 @@
 using Microsoft.Xrm.Sdk;
 using Spaarke.Dataverse;
+using Sprk.Bff.Api.Services.Ai.Nodes;
 using Sprk.Bff.Api.Services.Ai.PublicContracts;
 using Sprk.Bff.Api.Services.Communication.Engine;
 using Sprk.Bff.Api.Services.Communication.Models;
 using Sprk.Bff.Api.Services.Notifications;
 using Sprk.Bff.Api.Services.Notifications.Envelopes;
+using Sprk.Bff.Api.Telemetry;
 
 namespace Sprk.Bff.Api.Services.Communication;
 
@@ -113,6 +115,7 @@ public sealed class CommunicationArrivedProducer
     private readonly OutboxService _outbox;
     private readonly SignalRDeliveryService _delivery;
     private readonly IActionSeam _actionSeam;
+    private readonly IServiceScopeFactory _scopeFactory;
     private readonly ILogger<CommunicationArrivedProducer> _logger;
 
     public CommunicationArrivedProducer(
@@ -121,6 +124,7 @@ public sealed class CommunicationArrivedProducer
         OutboxService outbox,
         SignalRDeliveryService delivery,
         IActionSeam actionSeam,
+        IServiceScopeFactory scopeFactory,
         ILogger<CommunicationArrivedProducer> logger)
     {
         _entityService = entityService ?? throw new ArgumentNullException(nameof(entityService));
@@ -128,6 +132,7 @@ public sealed class CommunicationArrivedProducer
         _outbox = outbox ?? throw new ArgumentNullException(nameof(outbox));
         _delivery = delivery ?? throw new ArgumentNullException(nameof(delivery));
         _actionSeam = actionSeam ?? throw new ArgumentNullException(nameof(actionSeam));
+        _scopeFactory = scopeFactory ?? throw new ArgumentNullException(nameof(scopeFactory));
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
     }
 
@@ -193,12 +198,14 @@ public sealed class CommunicationArrivedProducer
             }
 
             // 3) Fan-out recipients (task 023) — fail-closed; composes the existing access primitives, no new logic.
-            var recipients = await _targeting.GetEligibleRecipientsAsync(message, thread, ct);
+            //    #4177: external users are not notified this release; fan-out drops them (coded and counted) and reports how many.
+            var fanOut = await _targeting.GetEligibleRecipientsAsync(message, thread, ct);
+            var recipients = fanOut.Recipients;
             if (recipients.Count == 0)
             {
                 _logger.LogInformation(
-                    "[communication-arrived] communication {CommunicationId} thread {ThreadId}: 0 eligible recipients; nothing to deliver.",
-                    communicationId, threadRef.Id);
+                    "[communication-arrived] communication {CommunicationId} thread {ThreadId}: 0 eligible recipients ({ExternalSkippedCount} skipped as external); nothing to deliver.",
+                    communicationId, threadRef.Id, fanOut.ExternalSkipped);
                 return;
             }
 
@@ -210,7 +217,9 @@ public sealed class CommunicationArrivedProducer
             }
 
             var regardingId = message.GetAttributeValue<string>(RegardingIdField);
-            var regardingType = message.GetAttributeValue<string>(RegardingTypeField);
+            // sprk_regardingrecordtype is a LOOKUP to sprk_recordtype_ref: a <string> read threw InvalidCastException for any filed
+            // communication and the catch-all below swallowed it (#4177 F2). The shared label reader tolerates both shapes.
+            var regardingType = RegardingNameFields.ReadRegardingTypeLabel(message);
 
             // Q2 (2026-07-28) + round-8.4 item 2: deep-link target for the MDA bell notification = the REGARDING record
             // (it hosts the Communications conversation panel). Resolve from the TYPED ADR-024 lookup for a reliable
@@ -243,11 +252,33 @@ public sealed class CommunicationArrivedProducer
             // 5) Per recipient: durable outbox row FIRST, then best-effort ping. Ordering is structural
             //    (PingUserAsync requires the outboxRowId that only exists after the write). Then mirror a
             //    persistent, clickable Dataverse app-notification (Q2) via the Layer-A IActionSeam facade.
-            //    #4177: the closing log counts the recipients whose row was written apart from those refused as its owner.
+            //    #4177: the closing log counts the recipients whose row was written apart from those refused as its owner, and those
+            //    skipped by the recipient access check.
             var deliveredCount = 0;
             var refusedCount = 0;
+            var accessRefusedCount = 0;
+            var accessUnverifiedCount = 0;
+            // The recipient access check (#1548) is scoped; this producer is a singleton, so one scope per emit, as ActionSeam does per call.
+            using var recipientAccess = new NotificationRecipientAccessLease(_scopeFactory);
             foreach (var recipientSystemUserId in recipients)
             {
+                // #4177 F1: the outbox row names the thread's communication to its recipient, as the bell below does, so the SAME check
+                // gates it, and gates it first: a recipient who cannot read the thread (Dataverse Read, a No Access wall, the external
+                // visibility rule) gets no row, no ping and no bell. Refused is a rule's answer; Unverified is a fault. Both fail closed,
+                // coded and counted.
+                var access = await CheckRecipientAccessAsync(recipientAccess, recipientSystemUserId, threadRef.Id, ct);
+                if (access != NotificationRecipientDecision.Allowed)
+                {
+                    var refused = access == NotificationRecipientDecision.Refused;
+                    NotificationOwnerRefusal.ReportRecipientSkipped(
+                        _logger, NotificationOwnerRefusal.ProducerCommunicationArrived, recipientSystemUserId,
+                        NotificationKind.CommunicationArrived,
+                        refused ? NotificationOwnerRefusal.AccessRefusedCode : NotificationOwnerRefusal.AccessUnverifiedCode,
+                        refused ? NotificationOwnerTelemetry.ReasonAccessRefused : NotificationOwnerTelemetry.ReasonAccessUnverified);
+                    if (refused) accessRefusedCount++; else accessUnverifiedCount++;
+                    continue;
+                }
+
                 Guid? outboxRowId;
                 try
                 {
@@ -319,8 +350,10 @@ public sealed class CommunicationArrivedProducer
 
             _logger.LogInformation(
                 "[communication-arrived] emitted for communication {CommunicationId} thread {ThreadId} channel {Channel} to {DeliveredCount} recipient(s); "
-                + "{RefusedCount} refused as the outbox row's owner.",
-                communicationId, threadRef.Id, envelope.Channel, deliveredCount, refusedCount);
+                + "{RefusedCount} refused as the outbox row's owner; {ExternalSkippedCount} skipped as external; "
+                + "{AccessRefusedCount} refused and {AccessUnverifiedCount} unverified by the recipient access check.",
+                communicationId, threadRef.Id, envelope.Channel, deliveredCount, refusedCount,
+                fanOut.ExternalSkipped, accessRefusedCount, accessUnverifiedCount);
         }
         catch (Exception ex)
         {
@@ -328,6 +361,27 @@ public sealed class CommunicationArrivedProducer
             _logger.LogWarning(ex,
                 "[communication-arrived] producer failed (non-fatal) for communication {CommunicationId}.",
                 communicationId);
+        }
+    }
+
+    /// <summary>
+    /// The recipient's access to the thread, from the emit's one scope (<see cref="NotificationRecipientAccess.CheckAsync"/>, the check the bell
+    /// write passes). The check never throws but for the caller's cancellation; a check that cannot be resolved at all is Unverified, as
+    /// <c>NotificationActionCore</c> treats it.
+    /// </summary>
+    private async Task<NotificationRecipientDecision> CheckRecipientAccessAsync(
+        NotificationRecipientAccessLease lease, Guid recipientSystemUserId, Guid threadId, CancellationToken ct)
+    {
+        try
+        {
+            return await lease.Get().CheckAsync(recipientSystemUserId, ThreadEntity, threadId, ct);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+        {
+            _logger.LogWarning(
+                "[communication-arrived] the recipient access check for {Recipient} on thread {ThreadId} could not run ({ExceptionType}); fail closed.",
+                recipientSystemUserId, threadId, ex.GetType().Name);
+            return NotificationRecipientDecision.Unverified;
         }
     }
 

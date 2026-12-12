@@ -11,6 +11,7 @@ using Spaarke.Dataverse;
 using Sprk.Bff.Api.Api.Ai;
 using Sprk.Bff.Api.Configuration;
 using Sprk.Bff.Api.Services;
+using Sprk.Bff.Api.Services.Ai.Nodes;
 using Sprk.Bff.Api.Services.Ai.Narrators;
 using Sprk.Bff.Api.Services.Ai.PublicContracts;
 using Sprk.Bff.Api.Services.Communication;
@@ -21,6 +22,7 @@ using Sprk.Bff.Api.Services.Identity;
 using Sprk.Bff.Api.Services.Notifications;
 using Sprk.Bff.Api.Services.Notifications.Envelopes;
 using Sprk.Bff.Api.Telemetry;
+using Sprk.Bff.Api.Tests.TestInfrastructure;
 using Xunit;
 using DataverseEntity = Microsoft.Xrm.Sdk.Entity;
 
@@ -68,7 +70,7 @@ public sealed class NotificationOwnerRefusalTests
 
     // ── Daily briefing: the caller ─────────────────────────────────────────────────────────────────────────────────
 
-    [Fact(DisplayName = "#4177 daily briefing: an owner-Read refusal is logged with its code and counted once, stops the run (same owner), and pings nothing")]
+    [Fact(DisplayName = "#4177 daily briefing: an owner-Read refusal is logged with its code and the exception TYPE (not the exception), counted once, stops the run (same owner), and pings nothing")]
     public async Task DailyBriefing_OwnerReadRefusal_IsCodedCountedAndStopsTheRun()
     {
         using var metrics = new OwnerRefusedMetrics();
@@ -90,7 +92,8 @@ public sealed class NotificationOwnerRefusalTests
         entities.Verify(e => e.CreateAsync(It.IsAny<DataverseEntity>(), It.IsAny<CancellationToken>()), Times.Once);
         delivery.Pings.Should().BeEmpty();
         log.Entries.Should().ContainSingle(e => e.Message.Contains(NotificationOwnerRefusal.OwnerReadMissingCode)
-            && e.Message.Contains(caller.ToString()) && e.Level == LogLevel.Warning && e.Exception != null);
+            && e.Message.Contains(caller.ToString()) && e.Level == LogLevel.Warning
+            && e.Exception == null && e.Message.Contains(nameof(InvalidOperationException)));
         log.Entries.Should().NotContain(e => e.Message.Contains("producer failed"), "the refusal is coded, not the catch-all");
         metrics.Seen.Should().Equal((NotificationOwnerRefusal.ProducerDailyBriefingSuggestion, NotificationOwnerTelemetry.ReasonOwnerReadMissing));
     }
@@ -158,39 +161,76 @@ public sealed class NotificationOwnerRefusalTests
 
     /// <summary>Runs <see cref="CommunicationArrivedProducer"/> over one incoming email on an Open thread whose resolved internal
     /// participants are <paramref name="refused"/> (Dataverse refuses it as the outbox row's owner) and <paramref name="received"/>.</summary>
-    private static async Task<ArrivedRun> RunCommunicationArrivedAsync(Guid refused, params Guid[] received)
+    private static Task<ArrivedRun> RunCommunicationArrivedAsync(Guid refused, params Guid[] received) =>
+        RunArrivedAsync(new[] { refused }.Concat(received).ToArray(), ownerRefused: refused);
+
+    /// <summary>Runs <see cref="CommunicationArrivedProducer"/> over one incoming email on an Open thread whose resolved systemuser
+    /// participants are <paramref name="participants"/>. <paramref name="ownerRefused"/>: Dataverse refuses that user as the row's owner;
+    /// <paramref name="external"/>: flagged external; <paramref name="identityFault"/>: the externality read throws; <paramref name="access"/>:
+    /// the recipient access check's answer per recipient (default Allowed); <paramref name="outboxFailure"/>: every outbox write throws it;
+    /// <paramref name="filed"/>: the communication is filed under a record, its <c>sprk_regardingrecordtype</c> a LOOKUP as in Dataverse.</summary>
+    private static async Task<ArrivedRun> RunArrivedAsync(
+        Guid[] participants,
+        Guid? ownerRefused = null,
+        ISet<Guid>? external = null,
+        ISet<Guid>? identityFault = null,
+        IReadOnlyDictionary<Guid, NotificationRecipientDecision>? access = null,
+        Exception? outboxFailure = null,
+        bool filed = false)
     {
         var communicationId = Guid.NewGuid();
         var threadId = Guid.NewGuid();
         var entities = new Mock<IGenericEntityService>(MockBehavior.Strict);
+        var communication = new DataverseEntity("sprk_communication", communicationId)
+        {
+            ["sprk_communicationthread"] = new EntityReference("sprk_communicationthread", threadId),
+            ["sprk_communicationtype"] = new OptionSetValue((int)CommunicationType.Email),
+            ["sprk_direction"] = new OptionSetValue((int)CommunicationDirection.Incoming),
+            ["sprk_isinternalonly"] = false,
+            ["createdon"] = DateTime.UtcNow,
+        };
+        if (filed)
+        {
+            communication["sprk_regardingrecordid"] = Guid.NewGuid().ToString();
+            communication["sprk_regardingrecordtype"] = new EntityReference("sprk_recordtype_ref", Guid.NewGuid()) { Name = "Matter" };
+        }
+
         entities.Setup(e => e.RetrieveAsync("sprk_communication", communicationId, It.IsAny<string[]>(), It.IsAny<CancellationToken>()))
-            .ReturnsAsync(new DataverseEntity("sprk_communication", communicationId)
-            {
-                ["sprk_communicationthread"] = new EntityReference("sprk_communicationthread", threadId),
-                ["sprk_communicationtype"] = new OptionSetValue((int)CommunicationType.Email),
-                ["sprk_direction"] = new OptionSetValue((int)CommunicationDirection.Incoming),
-                ["sprk_isinternalonly"] = false,
-                ["createdon"] = DateTime.UtcNow,
-            });
+            .ReturnsAsync(communication);
         entities.Setup(e => e.RetrieveAsync("sprk_communicationthread", threadId, It.IsAny<string[]>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(new DataverseEntity("sprk_communicationthread", threadId) { ["sprk_privacystate"] = new OptionSetValue((int)ThreadPrivacyState.Open) });
         entities.Setup(e => e.RetrieveMultipleAsync(It.Is<QueryExpression>(q => q.EntityName == "sprk_communicationparticipant"), It.IsAny<CancellationToken>()))
-            .ReturnsAsync(new EntityCollection(new[] { refused }.Concat(received)
+            .ReturnsAsync(new EntityCollection(participants
                 .Select(id => new DataverseEntity("sprk_communicationparticipant") { ["sprk_isresolved"] = true, ["sprk_systemuser"] = new EntityReference("systemuser", id) })
                 .ToList()));
         var written = new List<Guid>();
+        var rows = new List<DataverseEntity>();
         entities.Setup(e => e.CreateAsync(It.Is<DataverseEntity>(x => x.LogicalName == "sprk_notificationoutbox"), It.IsAny<CancellationToken>()))
             .ReturnsAsync((DataverseEntity row, CancellationToken _) =>
             {
                 var owner = row.GetAttributeValue<EntityReference>("ownerid").Id;
-                if (owner == refused) throw OwnerReadRefused();
+                if (outboxFailure is not null) throw outboxFailure;
+                if (owner == ownerRefused) throw OwnerReadRefused();
                 written.Add(owner);
+                rows.Add(row);
                 return Guid.NewGuid();
             });
         var identity = new Mock<ISystemUserIdentityResolver>(MockBehavior.Strict);
-        identity.Setup(r => r.IsExternalAsync(It.IsAny<Guid>(), It.IsAny<CancellationToken>())).ReturnsAsync(false);
+        identity.Setup(r => r.IsExternalAsync(It.IsAny<Guid>(), It.IsAny<CancellationToken>()))
+            .Returns((Guid id, CancellationToken _) => identityFault?.Contains(id) == true
+                ? throw new InvalidOperationException("systemuser read failed")
+                : Task.FromResult(external?.Contains(id) == true));
+        var fanOutLog = new CapturingLogger<CommunicationFanOutTargetingService>();
         var fanOut = new CommunicationFanOutTargetingService(entities.Object, new CommunicationAccessFilter(NullLogger<CommunicationAccessFilter>.Instance),
-            new DenyAllThreadPrivateGrantProvider(), identity.Object, NullLogger<CommunicationFanOutTargetingService>.Instance);
+            new DenyAllThreadPrivateGrantProvider(), identity.Object, fanOutLog);
+        var checks = new List<(Guid Recipient, string? Table, Guid RecordId)>();
+        var accessCheck = new Mock<NotificationRecipientAccess>(MockBehavior.Loose, null!, null!, null!, null!, null!, null!, null!, null!);
+        accessCheck.Setup(a => a.CheckAsync(It.IsAny<Guid>(), It.IsAny<string?>(), It.IsAny<Guid>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync((Guid recipient, string? table, Guid recordId, CancellationToken _) =>
+            {
+                lock (checks) checks.Add((recipient, table, recordId));
+                return access is not null && access.TryGetValue(recipient, out var decision) ? decision : NotificationRecipientDecision.Allowed;
+            });
         var bells = new List<Guid>();
         var seam = new Mock<IActionSeam>(MockBehavior.Strict);
         seam.Setup(s => s.CreateNotificationAsync(It.IsAny<CreateNotificationRequest>(), It.IsAny<CancellationToken>()))
@@ -199,19 +239,129 @@ public sealed class NotificationOwnerRefusalTests
         var delivery = new RecordingDelivery();
         var log = new CapturingLogger<CommunicationArrivedProducer>();
         var producer = new CommunicationArrivedProducer(entities.Object, fanOut,
-            new OutboxService(entities.Object, NullLogger<OutboxService>.Instance), delivery, seam.Object, log);
+            new OutboxService(entities.Object, NullLogger<OutboxService>.Instance), delivery, seam.Object,
+            NotificationRecipientAccessDoubles.ScopeFactoryWith(accessCheck.Object), log);
 
         await producer.EmitCommunicationArrivedAsync(communicationId);
 
-        return new ArrivedRun(written, bells, delivery, log);
+        return new ArrivedRun(written, bells, delivery, log, rows, checks, threadId, fanOutLog);
     }
 
-    private sealed record ArrivedRun(List<Guid> Written, List<Guid> Bells, RecordingDelivery Delivery, CapturingLogger<CommunicationArrivedProducer> Log);
+    private sealed record ArrivedRun(
+        List<Guid> Written, List<Guid> Bells, RecordingDelivery Delivery, CapturingLogger<CommunicationArrivedProducer> Log,
+        List<DataverseEntity> Rows, List<(Guid Recipient, string? Table, Guid RecordId)> Checks, Guid ThreadId,
+        CapturingLogger<CommunicationFanOutTargetingService> FanOutLog);
+
+    // ── Communication arrived: #4177 F1 (internal only, per-recipient access) and F2 (the regarding lookup) ───────────
+
+    [Fact(DisplayName = "#4177 communication arrived (must fire): a communication filed under a record, its regarding type a LOOKUP, writes the row with the type's label and pings; no catch-all")]
+    public async Task CommunicationArrived_FiledCommunication_WithTheRegardingLookup_WritesTheRow()
+    {
+        var recipient = Guid.NewGuid();
+
+        var run = await RunArrivedAsync([recipient], filed: true);
+
+        run.Written.Should().Equal(recipient);
+        run.Rows.Should().ContainSingle().Which.GetAttributeValue<string>("sprk_regardingrecordtype").Should().Be("Matter");
+        run.Delivery.Pings.Select(p => p.Recipient).Should().Equal(recipient);
+        run.Bells.Should().Equal(recipient);
+        run.Log.Entries.Should().NotContain(e => e.Message.Contains("producer failed"), "the lookup read as a string threw InvalidCastException into the catch-all");
+    }
+
+    [Fact(DisplayName = "#4177 communication arrived (must not receive): a flagged-external systemuser gets no row, ping or bell, is coded and counted once, and the internal recipient still receives")]
+    public async Task CommunicationArrived_FlaggedExternalRecipient_IsSkippedCodedAndCounted()
+    {
+        using var metrics = new OwnerRefusedMetrics();
+        var external = Guid.NewGuid();
+        var internalUser = Guid.NewGuid();
+
+        var run = await RunArrivedAsync([external, internalUser], external: new HashSet<Guid> { external });
+
+        run.Written.Should().Equal(internalUser);
+        run.Delivery.Pings.Select(p => p.Recipient).Should().Equal(internalUser);
+        run.Bells.Should().Equal(internalUser);
+        run.Checks.Select(c => c.Recipient).Should().NotContain(external, "an external user is skipped before the access check");
+        run.FanOutLog.Entries.Should().ContainSingle(e => e.Message.Contains(NotificationOwnerRefusal.ExternalRecipientCode) && e.Message.Contains(external.ToString()));
+        metrics.Skipped.Should().Equal((NotificationOwnerRefusal.ProducerCommunicationArrived, NotificationOwnerTelemetry.ReasonExternalRecipient));
+        metrics.Seen.Should().BeEmpty("a skipped recipient is not an owner refusal");
+        var closing = run.Log.Entries.Should().ContainSingle(e => e.Message.Contains("emitted for communication")).Subject;
+        closing.State.Should().Contain(new KeyValuePair<string, object?>("ExternalSkippedCount", 1));
+        closing.State.Should().Contain(new KeyValuePair<string, object?>("DeliveredCount", 1));
+    }
+
+    [Fact(DisplayName = "#4177 communication arrived (must not receive): a systemuser whose externality cannot be read is treated as external (fail closed), coded and counted")]
+    public async Task CommunicationArrived_UnresolvableRecipient_IsTreatedAsExternal()
+    {
+        using var metrics = new OwnerRefusedMetrics();
+        var unresolvable = Guid.NewGuid();
+        var internalUser = Guid.NewGuid();
+
+        var run = await RunArrivedAsync([unresolvable, internalUser], identityFault: new HashSet<Guid> { unresolvable });
+
+        run.Written.Should().Equal(internalUser);
+        run.Bells.Should().Equal(internalUser);
+        run.FanOutLog.Entries.Should().ContainSingle(e => e.Message.Contains(NotificationOwnerRefusal.ExternalRecipientCode) && e.Message.Contains(unresolvable.ToString()));
+        run.Log.Entries.Should().NotContain(e => e.Message.Contains("producer failed"));
+        metrics.Skipped.Should().Equal((NotificationOwnerRefusal.ProducerCommunicationArrived, NotificationOwnerTelemetry.ReasonExternalRecipient));
+    }
+
+    [Fact(DisplayName = "#4177 communication arrived: when every recipient is external nothing is written, and the \"0 eligible\" line carries the external count")]
+    public async Task CommunicationArrived_OnlyExternalRecipients_WritesNothingAndCountsThem()
+    {
+        var external = Guid.NewGuid();
+
+        var run = await RunArrivedAsync([external], external: new HashSet<Guid> { external });
+
+        run.Written.Should().BeEmpty();
+        run.Bells.Should().BeEmpty();
+        var line = run.Log.Entries.Should().ContainSingle(e => e.Message.Contains("0 eligible recipients")).Subject;
+        line.State.Should().Contain(new KeyValuePair<string, object?>("ExternalSkippedCount", 1));
+    }
+
+    [Theory(DisplayName = "#4177 communication arrived (must not receive): a recipient the access check refuses or cannot verify gets no row, ping or bell; it is coded, counted and in the closing log; the others still receive")]
+    [InlineData(NotificationRecipientDecision.Refused, "notification.recipient.access_refused", "access-refused", "AccessRefusedCount", "AccessUnverifiedCount")]
+    [InlineData(NotificationRecipientDecision.Unverified, "notification.recipient.access_unverified", "access-unverified", "AccessUnverifiedCount", "AccessRefusedCount")]
+    public async Task CommunicationArrived_AccessCheckRefusesOrCannotVerify_SkipsTheRecipient(
+        NotificationRecipientDecision decision, string code, string reason, string countedState, string otherState)
+    {
+        using var metrics = new OwnerRefusedMetrics();
+        var blocked = Guid.NewGuid();
+        var allowed = Guid.NewGuid();
+
+        var run = await RunArrivedAsync([blocked, allowed], access: new Dictionary<Guid, NotificationRecipientDecision> { [blocked] = decision });
+
+        run.Written.Should().Equal(allowed);
+        run.Delivery.Pings.Select(p => p.Recipient).Should().Equal(allowed);
+        run.Bells.Should().Equal(allowed);
+        run.Checks.Should().BeEquivalentTo(new[] { (blocked, (string?)"sprk_communicationthread", run.ThreadId), (allowed, (string?)"sprk_communicationthread", run.ThreadId) },
+            "the check is asked of each recipient about the thread, the record the bell names");
+        run.Log.Entries.Should().ContainSingle(e => e.Message.Contains(code) && e.Message.Contains(blocked.ToString()));
+        metrics.Skipped.Should().Equal((NotificationOwnerRefusal.ProducerCommunicationArrived, reason));
+        var closing = run.Log.Entries.Should().ContainSingle(e => e.Message.Contains("emitted for communication")).Subject;
+        closing.State.Should().Contain(new KeyValuePair<string, object?>(countedState, 1));
+        closing.State.Should().Contain(new KeyValuePair<string, object?>(otherState, 0));
+        closing.State.Should().Contain(new KeyValuePair<string, object?>("DeliveredCount", 1));
+    }
+
+    [Fact(DisplayName = "#4177 communication arrived (must not fire): an outbox failure that is not the owner-Read refusal keeps the catch-all, is not coded, and is not counted")]
+    public async Task CommunicationArrived_OtherOutboxFailure_IsNotAnOwnerRefusal()
+    {
+        using var metrics = new OwnerRefusedMetrics();
+        var recipient = Guid.NewGuid();
+
+        var run = await RunArrivedAsync([recipient], outboxFailure: Wrapped(CallerPrivilegeMissing));
+
+        run.Delivery.Pings.Should().BeEmpty();
+        run.Log.Entries.Should().ContainSingle(e => e.Message.Contains("producer failed"));
+        run.Log.Entries.Should().NotContain(e => e.Message.Contains(NotificationOwnerRefusal.OwnerReadMissingCode));
+        metrics.Seen.Should().BeEmpty();
+        metrics.Skipped.Should().BeEmpty();
+    }
 
     // ── Communication RI action: the communication's owner ─────────────────────────────────────────────────────────
 
-    [Fact(DisplayName = "#4177 RI action: a team owner is refused explicitly, coded and counted, before any task, outbox row, ping or appnotification")]
-    public async Task RiAction_TeamOwner_IsRefusedExplicitly()
+    [Fact(DisplayName = "#4177 RI action: a team owner still gets the follow-up task (its owner from the parent: no OwnerId, no ActingUserId); only the outbox row, ping and appnotification are refused, coded and counted")]
+    public async Task RiAction_TeamOwner_CreatesTheTaskAndRefusesTheNoticeExplicitly()
     {
         using var metrics = new OwnerRefusedMetrics();
         var team = Guid.NewGuid();
@@ -219,9 +369,14 @@ public sealed class NotificationOwnerRefusalTests
 
         await h.Service.ExecuteAuthorizedActionsAsync(h.Signal, Authorized);
 
-        h.Seam.Verify(s => s.CreateTaskAsync(It.IsAny<CreateTaskRequest>(), It.IsAny<CancellationToken>()), Times.Never);
+        h.Seam.Verify(s => s.CreateTaskAsync(
+            It.Is<CreateTaskRequest>(r => r.OwnerId == null && r.ActingUserId == null
+                && r.RegardingObjectId == h.Signal.CommunicationId && r.RegardingObjectType == "sprk_communication"),
+            It.IsAny<CancellationToken>()), Times.Once);
         h.Entities.Verify(e => e.CreateAsync(It.IsAny<DataverseEntity>(), It.IsAny<CancellationToken>()), Times.Never);
+        h.Entities.Verify(e => e.RetrieveAsync("usersettings", It.IsAny<Guid>(), It.IsAny<string[]>(), It.IsAny<CancellationToken>()), Times.Never);
         h.Delivery.Pings.Should().BeEmpty();
+        h.AppNotifications.Should().BeEmpty();
         h.Log.Entries.Should().ContainSingle(e => e.Message.Contains(NotificationOwnerRefusal.TeamOwnerCode)
             && e.Message.Contains(team.ToString()) && e.Message.Contains("team") && e.Level == LogLevel.Warning);
         h.Log.Entries.Should().NotContain(e => e.Message.Contains("RI action path failed"), "the refusal is explicit, not the catch-all");
@@ -246,7 +401,21 @@ public sealed class NotificationOwnerRefusalTests
         metrics.Seen.Should().Equal((NotificationOwnerRefusal.ProducerCommunicationRiAction, NotificationOwnerTelemetry.ReasonOwnerReadMissing));
     }
 
-    [Fact(DisplayName = "#4177 RI action (must not fire): a user owner whose row is written is neither refused nor counted, and is pinged")]
+    [Fact(DisplayName = "#4177 RI action (must not fire): an outbox failure that is not the owner-Read refusal keeps the catch-all, is not coded, and is not counted")]
+    public async Task RiAction_OtherOutboxFailure_IsNotAnOwnerRefusal()
+    {
+        using var metrics = new OwnerRefusedMetrics();
+        var h = new RiHarness(new EntityReference("systemuser", Guid.NewGuid()), outboxFailure: Wrapped(CallerPrivilegeMissing));
+
+        await h.Service.ExecuteAuthorizedActionsAsync(h.Signal, Authorized);
+
+        h.Delivery.Pings.Should().BeEmpty();
+        h.Log.Entries.Should().ContainSingle(e => e.Message.Contains("RI action path failed"));
+        h.Log.Entries.Should().NotContain(e => e.Message.Contains(NotificationOwnerRefusal.OwnerReadMissingCode) || e.Message.Contains(NotificationOwnerRefusal.TeamOwnerCode));
+        metrics.Seen.Should().BeEmpty();
+    }
+
+    [Fact(DisplayName = "#4177 RI action (must not fire): a user owner whose row is written is neither refused nor counted, is pinged, and is named on the task")]
     public async Task RiAction_UserOwner_IsNotRefused()
     {
         using var metrics = new OwnerRefusedMetrics();
@@ -255,6 +424,8 @@ public sealed class NotificationOwnerRefusalTests
 
         await h.Service.ExecuteAuthorizedActionsAsync(h.Signal, Authorized);
 
+        h.Seam.Verify(s => s.CreateTaskAsync(
+            It.Is<CreateTaskRequest>(r => r.OwnerId == owner && r.ActingUserId == owner), It.IsAny<CancellationToken>()), Times.Once);
         h.Delivery.Pings.Select(p => p.Recipient).Should().Equal(owner);
         h.AppNotifications.Should().Equal(owner);
         h.Log.Entries.Should().NotContain(e => e.Message.Contains(NotificationOwnerRefusal.TeamOwnerCode) || e.Message.Contains(NotificationOwnerRefusal.OwnerReadMissingCode));
@@ -337,8 +508,8 @@ public sealed class NotificationOwnerRefusalTests
         }
     }
 
-    /// <summary><c>notification.owner_refused</c> counts on this async flow only (the Meter is process-global; the DecisionRecordWriterTests
-    /// pattern).</summary>
+    /// <summary><c>notification.owner_refused</c> (<see cref="Seen"/>) and <c>notification.recipient_skipped</c> (<see cref="Skipped"/>) counts on
+    /// this async flow only (the Meter is process-global; the DecisionRecordWriterTests pattern).</summary>
     private sealed class OwnerRefusedMetrics : IDisposable
     {
         private static readonly AsyncLocal<Guid> Scope = new();
@@ -347,15 +518,18 @@ public sealed class NotificationOwnerRefusalTests
 
         public List<(string? Producer, string? Reason)> Seen { get; } = new();
 
+        public List<(string? Producer, string? Reason)> Skipped { get; } = new();
+
         public OwnerRefusedMetrics()
         {
             Scope.Value = _scope;
             _listener.InstrumentPublished = (instrument, l) =>
             {
-                if (instrument.Meter.Name == NotificationOwnerTelemetry.MeterName && instrument.Name == NotificationOwnerTelemetry.OwnerRefusedInstrument)
+                if (instrument.Meter.Name == NotificationOwnerTelemetry.MeterName
+                    && instrument.Name is NotificationOwnerTelemetry.OwnerRefusedInstrument or NotificationOwnerTelemetry.RecipientSkippedInstrument)
                     l.EnableMeasurementEvents(instrument);
             };
-            _listener.SetMeasurementEventCallback<long>((_, _, tags, _) =>
+            _listener.SetMeasurementEventCallback<long>((instrument, _, tags, _) =>
             {
                 if (Scope.Value != _scope) return;
                 string? producer = null, reason = null;
@@ -365,7 +539,8 @@ public sealed class NotificationOwnerRefusalTests
                     if (tag.Key == "reason") reason = tag.Value as string;
                 }
 
-                lock (Seen) Seen.Add((producer, reason));
+                var target = instrument.Name == NotificationOwnerTelemetry.RecipientSkippedInstrument ? Skipped : Seen;
+                lock (target) target.Add((producer, reason));
             });
             _listener.Start();
         }
