@@ -855,7 +855,7 @@ public class InsightEndpointsTestFixture : WebApplicationFactory<Program>, IShar
     }
 
     /// <summary>
-    /// The routing mock's class default, applied at construction and again after every reset (a Moq reset drops it). Task 163: a
+    /// The routing mock's class default, applied by the reset that BeginTest() runs before every test (a Moq reset drops it). Task 163: a
     /// raw playbook GUID is accepted only when it is bound as insights-ask. The base client models "every GUID these tests send
     /// is a bound insights-ask playbook".
     /// </summary>
