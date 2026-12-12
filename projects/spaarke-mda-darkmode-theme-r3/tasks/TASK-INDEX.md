@@ -43,7 +43,7 @@
 | 063 | Home-grid "New" decision (FR-21) | 6 Record launches | ✅ [done] | 003 | main (owner decision) | sonnet / high |
 | 064 | Fluent version pin, only if drift (FR-22) | 6 Record launches | 🚫 [cancelled] | 001 | Group D | sonnet / high |
 | 065 | Deploy phase 6 to dev and verify (FR-20) | 6 Record launches | ✅ [done] | 060–064 | main (owner go) | sonnet / high |
-| 090 | Project wrap-up | Wrap-up | 🔲 [open] | all | serial | sonnet / high |
+| 090 | Project wrap-up | Wrap-up | ✅ [done] | all | serial | sonnet / high |
 
 ## Parallel Execution Plan
 
