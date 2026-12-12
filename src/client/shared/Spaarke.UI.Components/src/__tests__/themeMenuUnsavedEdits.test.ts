@@ -1,10 +1,10 @@
 /**
- * A theme switch that reloads the page asks first when the record form has unsaved edits (owner, 2026-12-11).
+ * A theme switch that reloads the page is refused while a record form has unsaved edits (owner, 2026-12-11).
  *
  * The command-bar Dark Mode switch reloads the top page into the new theme, which would drop a form's unsaved edits.
- * sprk_ThemeMenu.js asks "Save and switch" / "Cancel": Save saves, then switches only if the save succeeded; Cancel and a
- * failed save change nothing (no stored theme, no reload). A clean form, a grid, or a switch that needs no reload does
- * not ask.
+ * sprk_ThemeMenu.js never saves the record (ADR-006 rule 1a, Path C): it tells the user to save first and changes
+ * nothing (no stored theme, no reload). The command's own form and the page's form both count. A clean form, a grid,
+ * or a switch that needs no reload goes ahead.
  *
  * Like themeMenuDialogResume.test.ts, the REAL classic web resource is injected as a <script> into the jsdom window.
  */
@@ -28,24 +28,24 @@ function injectThemeMenu(): void {
   document.head.appendChild(script);
 }
 
-/** A record form context with the given dirty state and save outcome. */
-function formOf(dirty: boolean, save: () => Promise<void> = () => Promise.resolve()) {
+/** A record form context with the given dirty state; save is a spy that must never be called. */
+function formOf(dirty: boolean) {
   return {
     data: {
       getIsDirty: jest.fn(() => dirty),
-      save: jest.fn(save),
+      save: jest.fn(() => Promise.resolve()),
       entity: { getEntityName: () => 'sprk_matter', getId: () => '{6F9619FF-8B86-D011-B42D-00C04FC964FF}' },
     },
   };
 }
 
-/** Let the confirm dialog's and the save's promise chains settle. */
+/** Let any promise chains settle. */
 async function settle(): Promise<void> {
   for (let i = 0; i < 5; i++) await Promise.resolve();
 }
 
-describe('sprk_ThemeMenu.js: a theme switch asks before it reloads a form with unsaved edits', () => {
-  let openConfirmDialog: jest.Mock;
+describe('sprk_ThemeMenu.js: a theme switch is refused while a form has unsaved edits', () => {
+  let openAlertDialog: jest.Mock;
 
   beforeAll(() => {
     jest.spyOn(console, 'log').mockImplementation(() => undefined);
@@ -60,8 +60,8 @@ describe('sprk_ThemeMenu.js: a theme switch asks before it reloads a form with u
     jest.useFakeTimers();
     window.localStorage.clear();
     window.sessionStorage.clear();
-    openConfirmDialog = jest.fn(() => Promise.resolve({ confirmed: true }));
-    win.Xrm = { Navigation: { openConfirmDialog, navigateTo: jest.fn(() => Promise.resolve()) } };
+    openAlertDialog = jest.fn(() => Promise.resolve());
+    win.Xrm = { Navigation: { openAlertDialog, navigateTo: jest.fn(() => Promise.resolve()) } };
     window.history.replaceState({}, '', RECORD_LIGHT);
   });
 
@@ -73,70 +73,55 @@ describe('sprk_ThemeMenu.js: a theme switch asks before it reloads a form with u
     window.history.replaceState({}, '', '/');
   });
 
-  it('a dirty form: asks with "Save and switch" / "Cancel" before storing anything', () => {
-    const form = formOf(true);
-
-    win.Spaarke.Theme.setTheme('dark', form);
-
-    expect(openConfirmDialog).toHaveBeenCalledTimes(1);
-    expect(openConfirmDialog.mock.calls[0][0]).toMatchObject({
-      confirmButtonLabel: 'Save and switch',
-      cancelButtonLabel: 'Cancel',
-    });
-    expect(window.localStorage.getItem('spaarke-theme')).toBeNull();
-  });
-
-  it('"Save and switch": saves the record, then stores the new theme', async () => {
+  it('a dirty form: tells the user to save first, never saves, and stores no theme', async () => {
     const form = formOf(true);
 
     win.Spaarke.Theme.setTheme('dark', form);
     await settle();
 
-    expect(form.data.save).toHaveBeenCalledTimes(1);
-    expect(window.localStorage.getItem('spaarke-theme')).toBe('dark');
-  });
-
-  it('Cancel: no save, no stored theme', async () => {
-    openConfirmDialog.mockImplementation(() => Promise.resolve({ confirmed: false }));
-    const form = formOf(true);
-
-    win.Spaarke.Theme.setTheme('dark', form);
-    await settle();
-
+    expect(openAlertDialog).toHaveBeenCalledTimes(1);
+    expect(openAlertDialog.mock.calls[0][0].text).toMatch(/Save your changes first/);
     expect(form.data.save).not.toHaveBeenCalled();
     expect(window.localStorage.getItem('spaarke-theme')).toBeNull();
   });
 
-  it('a failed save: the theme is not changed', async () => {
-    const form = formOf(true, () => Promise.reject(new Error('required field missing')));
+  it('the page form is dirty (the command runs from a clean dialog form): refused too', () => {
+    win.Xrm.Page = { data: { getIsDirty: () => true } };
 
-    win.Spaarke.Theme.setTheme('dark', form);
-    await settle();
+    win.Spaarke.Theme.setTheme('dark', formOf(false));
 
-    expect(form.data.save).toHaveBeenCalledTimes(1);
+    expect(openAlertDialog).toHaveBeenCalledTimes(1);
+    expect(window.localStorage.getItem('spaarke-theme')).toBeNull();
+  });
+
+  it('no alert API: still refused (a reload would drop the edits)', () => {
+    win.Xrm = {};
+
+    win.Spaarke.Theme.setTheme('dark', formOf(true));
+
     expect(window.localStorage.getItem('spaarke-theme')).toBeNull();
   });
 
   it('a clean form: switches without asking', () => {
     win.Spaarke.Theme.setTheme('dark', formOf(false));
 
-    expect(openConfirmDialog).not.toHaveBeenCalled();
+    expect(openAlertDialog).not.toHaveBeenCalled();
     expect(window.localStorage.getItem('spaarke-theme')).toBe('dark');
   });
 
   it('a grid (no form data): switches without asking', () => {
     win.Spaarke.Theme.setTheme('dark', { getGrid: () => ({}) });
 
-    expect(openConfirmDialog).not.toHaveBeenCalled();
+    expect(openAlertDialog).not.toHaveBeenCalled();
     expect(window.localStorage.getItem('spaarke-theme')).toBe('dark');
   });
 
-  it('no reload needed (already in the chosen theme): does not ask', () => {
+  it('no reload needed (already in the chosen theme): goes ahead', () => {
     window.history.replaceState({}, '', RECORD_DARK);
 
     win.Spaarke.Theme.setTheme('dark', formOf(true));
 
-    expect(openConfirmDialog).not.toHaveBeenCalled();
+    expect(openAlertDialog).not.toHaveBeenCalled();
     expect(window.localStorage.getItem('spaarke-theme')).toBe('dark');
   });
 });

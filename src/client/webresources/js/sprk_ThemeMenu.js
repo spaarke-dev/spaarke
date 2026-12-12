@@ -292,13 +292,12 @@ Spaarke.Theme = Spaarke.Theme || {};
         }
         theme = theme === 'dark' ? 'dark' : 'light';
 
-        // A switch that reloads the page would lose a record form's unsaved edits (owner, 2026-12-11): ask first.
-        // "Save and switch" saves, then switches only if the save succeeded; Cancel changes nothing.
+        // A switch that reloads the page would lose a record form's unsaved edits (owner, 2026-12-11). The theme script
+        // never saves a record (ADR-006 rule 1a; owner chose Path C, 2026-12-11): it asks the user to save first and
+        // changes nothing. Both the command's own form (a dialog's) and the page's form are checked.
         var reloadUrl = Spaarke.Theme.buildThemeUrl((window.top || window).location.href, theme);
-        if (reloadUrl !== null && hasUnsavedEdits(primaryControl)) {
-            confirmSaveThenSwitch(primaryControl).then(function(proceed) {
-                if (proceed) applyTheme(theme, primaryControl);
-            });
+        if (reloadUrl !== null && (hasUnsavedEdits(primaryControl) || pageFormIsDirty())) {
+            tellSaveFirst();
             return;
         }
         applyTheme(theme, primaryControl);
@@ -315,31 +314,19 @@ Spaarke.Theme = Spaarke.Theme || {};
     }
 
     /**
-     * Ask whether to save the record before the theme reload. Resolves true when the switch should go ahead (the user
-     * chose "Save and switch" and the save succeeded), false otherwise. A failed save stays on the page: the form shows
-     * its own validation message. Without the confirm dialog API the switch is not blocked (NFR-03).
+     * Tell the user to save before changing the theme. Nothing is stored and nothing reloads. Never throws (NFR-03);
+     * without the alert API the switch is still refused (a reload would drop the edits).
      */
-    function confirmSaveThenSwitch(formContext) {
-        var xrm = window.Xrm || (window.parent && window.parent.Xrm);
-        if (!xrm || !xrm.Navigation || typeof xrm.Navigation.openConfirmDialog !== 'function') {
-            return Promise.resolve(true);
-        }
-        return Promise.resolve(xrm.Navigation.openConfirmDialog({
-            title: 'Unsaved changes',
-            text: 'This record has unsaved changes. Changing the theme reloads the page. Save the record and switch?',
-            confirmButtonLabel: 'Save and switch',
-            cancelButtonLabel: 'Cancel'
-        })).then(function(result) {
-            if (!result || !result.confirmed) return false;
-            return Promise.resolve(formContext.data.save()).then(function() {
-                return true;
-            }, function(error) {
-                console.warn('[Spaarke.Theme] Save before the theme switch failed; theme not changed:', error);
-                return false;
-            });
-        }, function() {
-            return false;
-        });
+    function tellSaveFirst() {
+        console.log('[Spaarke.Theme] Theme not changed: the form has unsaved edits');
+        try {
+            var xrm = window.Xrm || (window.parent && window.parent.Xrm);
+            if (!xrm || !xrm.Navigation || typeof xrm.Navigation.openAlertDialog !== 'function') return;
+            Promise.resolve(xrm.Navigation.openAlertDialog({
+                title: 'Unsaved changes',
+                text: 'Changing the theme reloads the page. Save your changes first, then change the theme.'
+            })).then(null, function() { /* dialog closed or unavailable */ });
+        } catch (e) { /* no dialog API on this page */ }
     }
 
     /** Store the theme, persist it, and reload into it (the former body of setTheme). */
