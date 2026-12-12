@@ -410,10 +410,6 @@ Spaarke.Theme = Spaarke.Theme || {};
     };
 
     /**
-     * The stored theme: 'dark' only when 'dark' is stored; anything else, or blocked storage, is 'light' (NFR-03).
-     * @returns {string} 'light' or 'dark'
-     */
-    /**
      * True when the page's record form has unsaved edits. init() runs from the ribbon enable rule with no form context,
      * so it asks the page's Xrm.Page (the top window's first: the reload replaces the top page). Never throws; false when
      * there is no form or no way to tell.
@@ -431,6 +427,10 @@ Spaarke.Theme = Spaarke.Theme || {};
         return false;
     }
 
+    /**
+     * The stored theme: 'dark' only when 'dark' is stored; anything else, or blocked storage, is 'light' (NFR-03).
+     * @returns {string} 'light' or 'dark'
+     */
     function getStoredTheme() {
         try {
             return localStorage.getItem(STORAGE_KEY) === 'dark' ? 'dark' : 'light';

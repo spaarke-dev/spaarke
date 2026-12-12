@@ -55,7 +55,7 @@
     {
       "type": "CustomControl",
       "name": "sprk_Spaarke.ThemeEnforcer",
-      "reason": "No form, view or default-control configuration in dev uses it (T218e check; Build-SpaarkeMaster excluded it since April). Remove this exclusion when it is placed - the export dependency guard fails until then.",
+      "reason": "Retired 2026-12-11 (#3418): its source is gone from the repo and the control is deleted from dev. Was unused on every form and view (T218e check).",
       "date": "2026-10-08"
     },
     {

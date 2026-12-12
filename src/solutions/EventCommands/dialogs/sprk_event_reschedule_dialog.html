@@ -112,6 +112,10 @@
             color: #a4262c;
         }
 
+        :root[data-theme="dark"] .form-group label .required {
+            color: #f1707b;
+        }
+
         .form-group input,
         .form-group textarea {
             width: 100%;
@@ -149,6 +153,20 @@
             border-radius: 12px;
             background: rgba(255, 185, 0, 0.2);
             color: #8a6914;
+        }
+
+        /* Later / earlier tint. Text is at least 4.5:1 on its tint in both themes (light 4.55 / 5.12, dark 6.86 / 8.15). */
+        .date-diff.earlier {
+            background: rgba(16, 124, 16, 0.2);
+            color: #0b6a0b;
+        }
+
+        :root[data-theme="dark"] .date-diff {
+            color: #f2c661;
+        }
+
+        :root[data-theme="dark"] .date-diff.earlier {
+            color: #7fd673;
         }
 
         .button-group {
@@ -356,8 +374,7 @@
                         var dayWord = Math.abs(diffDays) === 1 ? 'day' : 'days';
                         dateDiffSpan.textContent = direction + diffDays + ' ' + dayWord;
                         dateDiffSpan.style.display = 'inline-block';
-                        dateDiffSpan.style.background = diffDays > 0 ? 'rgba(255, 185, 0, 0.2)' : 'rgba(16, 124, 16, 0.2)';
-                        dateDiffSpan.style.color = diffDays > 0 ? '#8a6914' : '#0b6a0b';
+                        dateDiffSpan.classList.toggle('earlier', diffDays < 0);
                     } else {
                         dateDiffSpan.style.display = 'none';
                     }

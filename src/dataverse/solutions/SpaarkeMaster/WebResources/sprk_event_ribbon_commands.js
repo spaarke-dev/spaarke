@@ -24,17 +24,18 @@
  * then closes itself by clicking the platform's dialog close button (the shared xrmNavigationServiceAdapter.closeDialog
  * approach); where that button is not found it shows "Done - close this dialog" and the user closes it - the result is
  * already stored, so either way the command acts on it.
+ *
+ * Functions with no button on the deployed ribbon (kept, not wired):
  * - Close: Mark event as closed (no action taken)
  * - Archive: Archive event (sets status + deactivates)
  * - On Hold: Put event on hold
  * - Resume: Resume event from on hold
- *
- * HomepageGrid Buttons (Entity Main View - bulk operations):
- * - Complete: Mark selected events as complete
- * - Close: Close selected events
- * - Cancel: Cancel selected events
- * - On Hold: Put selected events on hold
- * - Archive: Archive selected events
+ * - Bulk grid commands (HomepageGrid, selected events):
+ *   - Complete: Mark selected events as complete
+ *   - Close: Close selected events
+ *   - Cancel: Cancel selected events
+ *   - On Hold: Put selected events on hold
+ *   - Archive: Archive selected events
  *
  * Event Status Values (sprk_event.statuscode - D-28, task 066; the second status column is deprecated):
  * - 1: Draft, 659490001: Open, 659490002: Completed, 659490003: Closed, 659490006: On Hold
