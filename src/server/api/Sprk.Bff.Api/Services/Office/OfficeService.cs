@@ -1785,7 +1785,7 @@ internal class OfficeService : IOfficeService, IOfficeSubmissionEmailSave
                                         request, emailCommunicationId, userId, canonicalFoundAfterUpload, cancellationToken);
                                     if (security != CanonicalSecurity.NotSecure)
                                     {
-                                        await DeleteOwnCopyUploadAsync(driveId, itemId, upload.ETag, uploadHash, canonicalFoundAfterUpload, jobId);
+                                        await DeleteOwnCopyUploadAsync(driveId, itemId, upload.ETag, upload.CreatedByThisUpload, uploadHash, canonicalFoundAfterUpload, jobId);
                                         jobRecord = jobRecord with
                                         {
                                             Status = JobStatus.Failed,
@@ -1828,7 +1828,7 @@ internal class OfficeService : IOfficeService, IOfficeSubmissionEmailSave
                                     cancellationToken);
                                 if (!copyOwner.IsOwned)
                                 {
-                                    await DeleteOwnCopyUploadAsync(driveId, itemId, upload.ETag, uploadHash, canonicalId, jobId);
+                                    await DeleteOwnCopyUploadAsync(driveId, itemId, upload.ETag, upload.CreatedByThisUpload, uploadHash, canonicalId, jobId);
 
                                     jobRecord = jobRecord with
                                     {
@@ -1858,7 +1858,7 @@ internal class OfficeService : IOfficeService, IOfficeSubmissionEmailSave
                                 if (copyOwner.IsSecureOwner && !pickContainerIsSecure
                                     && !await IsCanonicalsSecureContainerAsync(canonicalId, driveId, cancellationToken))
                                 {
-                                    await DeleteOwnCopyUploadAsync(driveId, itemId, upload.ETag, uploadHash, canonicalId, jobId);
+                                    await DeleteOwnCopyUploadAsync(driveId, itemId, upload.ETag, upload.CreatedByThisUpload, uploadHash, canonicalId, jobId);
                                     jobRecord = jobRecord with
                                     {
                                         Status = JobStatus.Failed,
@@ -1879,7 +1879,7 @@ internal class OfficeService : IOfficeService, IOfficeSubmissionEmailSave
                             // above has removed the upload yet when this runs. Ids and a code only.
                             _logger.LogWarning(
                                 ex, "office_copy_decision_undecided: job {JobId}; the decision after the upload could not be made.", jobId);
-                            await DeleteOwnCopyUploadAsync(driveId, itemId, upload.ETag, uploadHash, canonicalFoundAfterUpload, jobId);
+                            await DeleteOwnCopyUploadAsync(driveId, itemId, upload.ETag, upload.CreatedByThisUpload, uploadHash, canonicalFoundAfterUpload, jobId);
                             jobRecord = jobRecord with
                             {
                                 Status = JobStatus.Failed,
@@ -2769,10 +2769,14 @@ internal class OfficeService : IOfficeService, IOfficeSubmissionEmailSave
     /// NOTHING and does not fall back to the recycle-bin delete: <c>office_copy_upload_not_removed</c>, reason
     /// <c>item_changed_since_upload</c>. An upload that returned no eTag is never permanently deleted: the recycle-bin delete, with
     /// the alert's reason <c>no_etag</c>.
+    /// Gate pass 1 (F4): only an item this request CREATED (<paramref name="createdByThisUpload"/>,
+    /// <see cref="OfficeStorageUploader.UploadResult.CreatedByThisUpload"/>) may be permanently deleted. An item the upload reclaimed
+    /// (the name-collision reclaim of an orphan, <see cref="ConflictBehavior.Replace"/>) existed before, with its own version
+    /// history: it goes to the recycle bin instead, with the alert's reason <c>reclaimed_item_not_permanently_deleted</c>.
     /// Ids and a stable code only in the log, never a file name.
     /// </summary>
     private async Task DeleteOwnCopyUploadAsync(
-        string driveId, string itemId, string? uploadETag, string? uploadHash, Guid canonicalId, Guid jobId)
+        string driveId, string itemId, string? uploadETag, bool createdByThisUpload, string? uploadHash, Guid canonicalId, Guid jobId)
     {
         using var removal = new CancellationTokenSource(OwnCopyUploadRemovalTimeout);
         var removalToken = removal.Token;
@@ -2794,7 +2798,12 @@ internal class OfficeService : IOfficeService, IOfficeSubmissionEmailSave
             }
 
             string recycleReason;
-            if (string.IsNullOrWhiteSpace(uploadETag))
+            if (!createdByThisUpload)
+            {
+                // F4: never destroy the version history of an item this request did not create.
+                recycleReason = "reclaimed_item_not_permanently_deleted";
+            }
+            else if (string.IsNullOrWhiteSpace(uploadETag))
             {
                 // K3: without the upload's own eTag the permanent delete cannot be made conditional, so it is not sent.
                 recycleReason = "no_etag";
@@ -3906,7 +3915,10 @@ internal class OfficeService : IOfficeService, IOfficeSubmissionEmailSave
 
             var reclaimed = await _storageUploader.UploadToSpeAsync(
                 containerId, fileName, contentStream, cancellationToken, ConflictBehavior.Replace);
-            return (null, reclaimed);
+
+            // Task 162 gate pass 1 (F4): the reclaimed item existed before this request (it keeps its id and version history), so
+            // it is NOT this request's creation, whatever the upload answers; the own-upload removal never permanently deletes it.
+            return (null, reclaimed with { CreatedByThisUpload = false });
         }
 
         var isEditable = OfficeDocumentPersistence.IsEditableContent(contentType);

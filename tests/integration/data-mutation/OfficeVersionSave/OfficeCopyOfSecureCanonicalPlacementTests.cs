@@ -532,6 +532,35 @@ public sealed class OfficeCopyOfSecureCanonicalPlacementTests
         Fixture.Logs.Should().NotContain(l => l.Message.StartsWith("office_copy_upload_permanently_deleted"));
     }
 
+    // ── Must fire (gate pass 1, F4): an item the upload reclaimed (it existed before) is never permanently deleted ──────────────
+
+    [Fact]
+    public async Task AReclaimedItem_IsNeverPermanentlyDeleted_ItGoesToTheRecycleBin_WithItsOwnAlertReason()
+    {
+        var world = NewWorld(realHash: false, claimed: false);
+        var (canonicalId, canonicalItemId) = world.SeedDocument(CanonicalDrive, CanonicalFileName, Content);
+        SecureWhenTheCanonicalIsAParent(canonicalId);
+        // An orphan under the copy's name in the pick's container (an earlier attempt uploaded, then failed before its row): the
+        // save's Fail upload collides, nothing owns the name, so the save reclaims the item (Replace). It keeps its id and history.
+        var orphan = new OfficeVersionSaveWorld.SpeItem { DriveId = PickContainer, Id = $"item-{Guid.NewGuid():N}", Name = CopyFileName };
+        orphan.Versions.Add(Encoding.UTF8.GetBytes("An earlier attempt's bytes (task 162 F4)."));
+        world.SpeItems[orphan.Id] = orphan;
+
+        var refused = await PostAsync(OfficeVersionSaveWorld.NewDocumentSave(CopyFileName, Content));
+
+        await ShouldBeRefusedAfterTheUploadAsync(world, refused, canonicalId, canonicalItemId);
+        world.UploadedItems.Should().Equal(new[] { (PickContainer, orphan.Id) }, "the save's upload is the reclaimed orphan");
+        world.PermanentlyDeletedItems.Should().BeEmpty("the item existed before this request: its history is never destroyed");
+        world.PermanentDeleteIfMatches.Should().BeEmpty("no permanent delete is even sent");
+        world.RecycledItemIds.Should().Equal(new[] { orphan.Id }, "taken out of the container, recoverably");
+        var alert = Fixture.Logs.Should().ContainSingle(l => l.Message.StartsWith("office_copy_upload_in_recycle_bin")).Subject;
+        alert.Level.Should().Be(LogLevel.Error);
+        alert.Message.Should().Contain(orphan.Id).And.Contain("reclaimed_item_not_permanently_deleted")
+            .And.NotContain(CopyFileName, "ids and a code only");
+        Fixture.Logs.Should().NotContain(l => l.Message.StartsWith("office_copy_upload_permanently_deleted"));
+        Fixture.Logs.Should().NotContain(l => l.Message.StartsWith("office_copy_upload_not_removed"));
+    }
+
     // ── Must fire (gate pass 1, K3): the item changes between the re-checks and the delete → 412, nothing deleted, no fallback ─
 
     [Fact]

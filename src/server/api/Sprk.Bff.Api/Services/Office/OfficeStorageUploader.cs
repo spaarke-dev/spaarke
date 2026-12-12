@@ -36,7 +36,11 @@ public class OfficeStorageUploader
     /// one it asked for. <see cref="DriveId"/> is populated even on failure (it is resolved before the
     /// upload is attempted), so a collision caller can still look up what already owns the name.
     /// Task 162 gate pass 1 (K3): <see cref="ETag"/> is the eTag the upload response carried, the precondition of a later
-    /// permanent delete of this item.
+    /// permanent delete of this item. (F4): <see cref="CreatedByThisUpload"/> is <c>true</c> only when the upload provably created
+    /// the item: a success under <see cref="Sprk.Bff.Api.Models.ConflictBehavior.Fail"/> (an existing name is refused) or
+    /// <see cref="Sprk.Bff.Api.Models.ConflictBehavior.Rename"/> (a new item, under a free name). Under
+    /// <see cref="Sprk.Bff.Api.Models.ConflictBehavior.Replace"/> the item may have existed before (a reclaimed orphan, with its own
+    /// version history), so it is <c>false</c>: such an item is never permanently deleted.
     /// </summary>
     public sealed record UploadResult(
         bool Success,
@@ -46,7 +50,8 @@ public class OfficeStorageUploader
         string? WebUrl,
         string? Error,
         bool IsNameCollision,
-        string? ETag = null);
+        string? ETag = null,
+        bool CreatedByThisUpload = false);
 
     /// <summary>
     /// Uploads content to SPE and returns the DriveId, ItemId, WebUrl, and any error.
@@ -113,7 +118,8 @@ public class OfficeStorageUploader
                 return new UploadResult(
                     Success: true, DriveId: driveId, ItemId: result.Id, FileName: result.Name,
                     WebUrl: result.WebUrl, Error: null, IsNameCollision: false,
-                    ETag: result.ETag);
+                    ETag: result.ETag,
+                    CreatedByThisUpload: conflictBehavior != Sprk.Bff.Api.Models.ConflictBehavior.Replace);
             }
 
             return new UploadResult(
