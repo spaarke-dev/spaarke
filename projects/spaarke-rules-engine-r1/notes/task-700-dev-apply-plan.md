@@ -194,3 +194,13 @@ Run as the operator's az identity against `https://spaarkedev1.crm.dynamics.com`
 Step 10's selective copy missed task 300 (sprk_event: 20 engine columns, alternate key sprk_event_intentkey, sprk_source option Engine = 5, relationships sprk_event_sourceaction and sprk_document_event_sourcedocument), task 301 (6 sprk_eventtype_ref columns) and step 5 (sprk_jobtype option 9 Rules evaluation). All were on DEV since 2026-12-09; only the SOURCE lacked them, so an environment provisioned from source could not store engine rows. Copied byte-identical from the same DEV export (scratch merge-700-10b.ps1, verified by verify-700-10b.ps1: 35 elements identical; negative checks: sprk_source 4, sprk_jobtype 8 and the IP regarding columns absent); packs offline. Tasks 302/303 re-checked complete. Version still 1.3.8.0.
 
 - **B3 decided (owner, 2026-12-11):** a NEW security role, `Docketing administrator`, with Organization Read on `sprk_rulesimulation` only. Create it on DEV, add it to the SpaarkeMaster source, and assign it to the docketing administrators, who also hold the BFF Admin app role. Not an extension of Spaarke IP Administrator.
+
+## uac-r2 K3 (2026-12-11, from the SpaarkeMaster 1.3.9.0 roles review): secure the engine stamp columns in the NEXT SpaarkeMaster after 1.3.9.0
+
+- **The fact:** the engine stamp columns on `sprk_event` are `IsSecured=0`. Core User and Office Add In User hold Create and Write on sprk_event at Deep, so `EngineEventColumns.WriterOnly` binds only BFF paths, and a native Web API PATCH can change `sprk_sourceaction`, `sprk_blockid`, `sprk_memberkey`, `sprk_closuregroup`, provenance and the rest.
+- **Now, in code, before 409 or 413a goes live beyond DEV:**
+  - every engine path that acts on stamps re-derives consistency from values a person can't forge alone (the app-user createdby, plus the `sprk_intentkey` match through `IsCreateTaskRow`, plus the source Action being engine-stamped and created by the app user);
+  - block closure is checked against the run's stored block plan.
+  - This is being built in the 409a follow-up and 413a-3.
+- **Next SpaarkeMaster after 1.3.9.0:** put every `EngineEventColumns.WriterOnly` column except `sprk_intentkey` (the alternate key) on the BFF-Managed reader/writer field-security pair, coordinated with provisioning-r1 (the profile, provisioning, and the release order). Add it as a 700-path task when 1.3.9.0 has shipped.
+- **Known limit until then:** rows already in a person's write reach can be mis-stamped natively. Once the code checks bind the cross-record references, that is an integrity issue, not an escalation.
