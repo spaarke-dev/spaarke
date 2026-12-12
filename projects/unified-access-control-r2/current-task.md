@@ -2,7 +2,7 @@
 
 > **Format:** CURRENT state only; rewrite at each checkpoint, keep ≤ 10 KB. Standing rules: project `CLAUDE.md`. Every ruling: `notes/decisions.md`. Private details: `~/.claude/projects/c--code-files-spaarke-wt-unified-access-control-r2/private-*.md`.
 
-> **Last Updated**: 2026-12-12 ~05:30Z (uac-r2, context-handoff). LIVE 79 b2414faad9. **Candidate 80 BUILDING** (owner "yes build 80 from master", in this session) at master 8599517c8b in C:/wtdep80. SpaarkeMaster 1.3.9.0 PUBLISHED 04:04Z → release-window HOLD LIFTED (never imported on spaarkedev1, by rule).
+> **Last Updated**: 2026-12-12 ~14:15Z (uac-r2, context-handoff). LIVE 79 b2414faad9 (unchanged). **Owner GO for candidate 80 (8599517c8b) given in this session.** First deploy attempt 13:58Z FAILED in the widget build before upload (a node_modules file zero-filled by the 13:52Z unclean shutdown). Shared .git/config was zero-filled too: REBUILT on owner go 14:01Z (working copy .git/config.good-2026-12-12; zeroed copy deleted per owner); all sessions told. NEXT: clear zero-filled files in C:/wtdep80 (widget node_modules), re-run the deploy, LIVE, gate.
 
 ## Quick Recovery (READ THIS FIRST)
 
@@ -11,7 +11,7 @@
 | **Mode** | Wrap-up, extended. uac-r2 is the access gate for peers and runs EVERY dev BFF deploy. A live action needs the owner's go IN THIS SESSION for an exact SHA; a relayed go is not a go. Agents never change app settings or Key Vault (names only). At most 2 agents; Opus for authorization work (two passes for auth). Don't merge other sessions' PRs. |
 | **Live** | Dev BFF b2414faad9 (79), GATE PASS 02:16Z. Rollback = 78 a8eaba0ae6 (C:/wtdep78p). |
 | **Candidate 80** | master **8599517c8b** in C:/wtdep80 (57+ commits past 79). Contains #4120 #4162 #4145 #4146 #4148 #4160 #4152 #4151 #4166 #4181 #4173(source). Edge check: no new Dataverse names vs 79. Config check: only ACS settings removed. Background build/test (task b3e35rf88): logs in scratchpad build80.log, arch80b.log/arch80.log, unit80.log (exit lines appended). Re-run starvation failures by class. Then ask the owner for the DEPLOY go for 8599517c8b. BEFORE notice: include messaging-r4's ACS dead-letter note; notice list incl. bff-performance-r1. |
-| **NEXT ACTION** | Candidate 80 GREEN (Release 0/0, ArchTests 3390, unit 63,075 + rerun of 93 starvation classes 451/451). Waiting for the owner deploy go for 8599517c8b, then the deploy flow below. |
+| **NEXT ACTION** | Owner go for 80 given. Read the wtdep80 zero-file scan (task bhj6o5vwg), delete zeroed widget node_modules in C:/wtdep80/src/client/widgets/*/node_modules, re-run Deploy-BffApi.ps1 (BEFORE notices already sent 13:58Z), then start80.ps1, LIVE notices, gate. Restart #4177 pass 1 (interrupted by the shutdown). Tell bff-performance-r1: invalid reflog entry ff008d7b51 on work/bff-performance-r1. |
 
 ## Open owner questions (ask together with the 80 result)
 1. **Deploy go for candidate 80 (8599517c8b).**
