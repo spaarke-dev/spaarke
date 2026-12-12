@@ -377,6 +377,16 @@ Note: no screen creates a Procedure yet (079 step 10). Until one does, the first
 
 
 
+## AS. Stacked spend timeline (task 207): BUILT, NOT YET ON DEV (needs the BFF deploy, the RecordSection 1.0.4 import and the layout re-apply, each on your go)
+Hard-refresh the browser first (Ctrl+Shift+R). On a record, click Refresh in the Financials section once, so the timeline is rewritten with pending amounts.
+- [ ] Open a matter with approved and pending invoices this year (MAT-000113). The timeline shows one bar per month in up to three colours: Approved, Pending, Accrued, with a legend under the chart. The footer shows 1.0.4.
+- [ ] Hover a bar: the tooltip shows each part. The figure above the bar is the month's total.
+- [ ] Type an Accrued Spend amount with an Accrued Reporting Date in this month and save. An Accrued part appears on this month's bar without clicking Refresh. Clear the accrual afterwards.
+- [ ] Open a matter or project with no spend in the last 12 months. The chart area shows "No spend in the last 12 months", not an empty chart.
+- [ ] Switch the app to dark mode: the axis text, legend and bars stay readable.
+- [ ] On a record whose chart was last recalculated in an earlier month, an accrual dated this month still appears, on a new bar for this month.
+- Known: an accrual dated in a future month, more than 12 months back, or with no date is not drawn. An open invoice with no invoice date counts in Pending Spend but sits on no bar.
+
 ## AR. Financials layout, accruals and reload on save (task 206, PR #4122): LIVE on dev 2026-12-11 22:30Z. PASSED 2026-12-12 (owner: Total Incurred Spend updates without Refresh)
 Hard-refresh the browser first (Ctrl+Shift+R).
 - [ ] Open a matter (MAT-000113 has pending invoices). The Financials section shows, in order: Total Spend to Date, Pending Spend, Pending Invoice Count, Accrued Spend, Total Incurred Spend, then the budget fields and the timeline. The footer shows 1.0.3.
