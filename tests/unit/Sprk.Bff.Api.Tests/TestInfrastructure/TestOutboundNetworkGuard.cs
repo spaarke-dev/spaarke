@@ -64,6 +64,14 @@
 //   product code. Those are covered by Layer 1 instead: they must acquire a token before they can
 //   talk to anything, and Layer 1 makes that fail offline in ~0 ms.
 //
+// LAYER 3 — Azure SDK clients (AzureSdkOutboundGuard.cs, added 2026-12-11 for #2460 / #4165).
+//   Layer 1's assumption above did not hold for two kinds of Azure SDK client: a KEY-credential
+//   client (SearchClient + AzureKeyCredential, AzureOpenAIClient + an API key) never acquires a
+//   token, and a token client in a fixture with the stub TokenCredential gets a fake token
+//   instantly. Both sent real requests to the fixture hosts. Layer 3 refuses any Azure SDK request
+//   to a non-loopback host, process-wide, through the HTTP handler's DiagnosticListener. Still not
+//   covered: Cosmos direct-mode TCP and any non-SDK `new HttpClient()` in product code (MSAL).
+//
 // ESCAPE HATCH:
 //   Set `SPAARKE_TESTS_ALLOW_OUTBOUND=1` to disable Layer 2 for a deliberate live-endpoint run.
 //   Set `AZURE_TOKEN_CREDENTIALS` yourself (to anything) to override Layer 1 — an explicit value
