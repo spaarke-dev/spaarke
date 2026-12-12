@@ -179,7 +179,7 @@ Clean tree after restore: placement 26/26, uac-r2 ownership 5/5, `ContentDedupDe
 Commits: `ebaec953b4` (2, D4), `d033bdd00c` (6, D1), `f0e26870de` (7).
 
 - **Item 2.** `DeleteOwnCopyUploadAsync` no longer takes the request's token: the whole removal (reference re-check, hash re-check, permanent delete, recycle-bin fallback) runs on its own `CancellationTokenSource` (`CancellationToken.None` bounded by 30 s, `OwnCopyUploadRemovalTimeout`) and never throws. `office_copy_upload_in_recycle_bin` (error) is logged only when `DeleteFromSpeAsync` answers `true`. Every other outcome that removes nothing logs the error-level `office_copy_upload_not_removed` with ids and a stable reason: `referenced_or_unreadable` (a row references the item, or a reference read failed), `content_not_confirmed` (item 6), `not_found` / `delete_failed` (the permanent delete answered NotFound / Failed and the fallback removed nothing), `timed_out`, `fault`. Test world: `FailRecycleDeletes`; `OnUploadReferenceRecheck` (called when the document item-reference read is asked, i.e. as the removal starts); the removal doubles (reference reads, permanent and recycle-bin deletes) honour a cancelled token as Dataverse and Graph do; `OfficeCopyOfSecureCanonicalHost` gives each request a `RequestAborted` it can cancel (`AbortTheCurrentRequest`, an `IStartupFilter`), the connection staying open so the test reads what the server did.
-- **D4.** `OfficeStorageUploader.PermanentDeleteFromSpeAsync` answers `OfficeStorageUploader.PermanentDeleteOutcome` (public, nested, as the class's `UploadResult` / `VersionWriteResult`): `Deleted` (Graph accepted), `NotFound` (Graph 404), `Failed` (anything else, a fault or a cancellation included; never throws). Only `Deleted` ends the removal. `NotFound` also falls back to the recycle-bin delete: an item that is really gone answers "not found" there too and nothing is removed (alerted `not_found`), while an item a 404 misreported is at least taken out of the shared container. The difference shows in the alert's reason.
+- **D4.** `OfficeStorageUploader.PermanentDeleteFromSpeAsync` answers `OfficeStorageUploader.PermanentDeleteOutcome` (public, nested, as the class's `UploadResult` / `VersionWriteResult`): `Deleted` (Graph accepted), `NotFound` (Graph 404), `Failed` (anything else, a fault or a cancellation included; never throws). Only `Deleted` ends the removal. `NotFound` also falls back to the recycle-bin delete: an item that is really gone answers "not found" there too and nothing is removed (alerted `not_found`), while an item a 404 misreported is at least taken out of the shared container. The difference shows in the alert's reason. **NotFound from the permanent delete falls back to the recycle-bin delete: accepted as built (fix round 1, C-3).**
 - **Item 6 / D1.** After the reference re-check and before ANY delete (permanent or fallback), `OfficeStorageUploader.ReadQuickXorHashAsync` (over `SpeFileStore.GetQuickXorHashAsync`) re-reads the item's SPE hash and compares it, ordinal, with `editableIdentity.CanonicalHash`, the hash SPE returned to this request's own identity read after the upload (`ResolveEditableContentIdentityAsync`). All three callers (the post-upload undecided-rights, V-fix 3 owner and rule-4 placement refusals) run after that read and pass it. No baseline, an unreadable hash or a different one: nothing deleted, `content_not_confirmed`. Not compared with a local `SpeQuickXorHash.Compute`; `OfficeVersionSaveWorld.Hash` semantics unchanged (the test world's stand-in hash is both the baseline and the re-read).
 - **Item 7.** `IsUploadUnreferencedByAnyRowAsync` reads `sprk_document` once, the columns of `OfficeDocumentPersistence.DocumentItemReferenceColumns` ORed, any state, top 1; then the attachment read as before. The dedup (FR-C3) cleanup keeps `IsUploadUnreferencedAsync` (pointer only), unchanged. Columns, each proven from code (all `nvarchar` on `sprk_document` in `src/dataverse/solutions/SpaarkeMaster/Entities/sprk_Document/Entity.xml`):
 
@@ -218,6 +218,102 @@ Commits: `ebaec953b4` (2, D4), `d033bdd00c` (6, D1), `f0e26870de` (7).
 
 Clean tree after restore: the two classes 40/40 (placement 35, uac-r2 ownership 5); `SpePermanentDeleteCallerPinTests` 6/6; BFF build 0 warnings, 0 errors.
 
-**Noticed, not changed (outside items 2/6/7).** Between the upload and the removal decision, the reads that decide whether to remove (the caller-rights read on the canonical, the owner question, the canonical's container check) still take the request token. The job-status write and the identity read catch their own faults; the other three were not traced. If one of them throws on an aborted request, the save ends before the removal is reached and the upload stays in its container with no `office_copy_upload_not_removed` alert. Listed for the caller.
+**Noticed, not changed (outside items 2/6/7).** Between the upload and the removal decision, the reads that decide whether to remove (the caller-rights read on the canonical, the owner question, the canonical's container check) still take the request token. The job-status write and the identity read catch their own faults; the other three were not traced. If one of them throws on an aborted request, the save ends before the removal is reached and the upload stays in its container with no `office_copy_upload_not_removed` alert. Listed for the caller. **Fixed in Part C (C-2).**
 
-**Wider run (Part B tree, `f0e26870de`).** `FullyQualifiedName~Office` in `Sprk.Bff.Api.Tests`: 1614 passed, 13 failed, 7 skipped (1634). All 13 failures are in `OfficeSaveNoTargetContainerContractTests` (same result when the class runs alone). They are not caused by Part B; they come from Part A item 4 (`73ffd0e673`). That class's `NoTargetSaveFactory` uses a loose `IDataverseService` mock whose `RetrieveMultipleAsync` answers null. Its Document body (an empty OOXML zip, which the stamp leaves unchanged) therefore runs the pre-upload canonical lookup, which faults on the null collection and is now undecided, so `OfficeService` line 2477 refuses with `CopyAccessUndecided` (502, OFFICE_014, retryable) before any upload. The likely fix is in the fixture (answer the lookup with an empty collection, as real Dataverse does), but it was not made here because it is outside Part B. It is left for Part C or the main session.
+**Wider run (Part B tree, `f0e26870de`).** `FullyQualifiedName~Office` in `Sprk.Bff.Api.Tests`: 1614 passed, 13 failed, 7 skipped (1634). All 13 failures are in `OfficeSaveNoTargetContainerContractTests` (same result when the class runs alone). They are not caused by Part B; they come from Part A item 4 (`73ffd0e673`). That class's `NoTargetSaveFactory` uses a loose `IDataverseService` mock whose `RetrieveMultipleAsync` answers null. Its Document body (an empty OOXML zip, which the stamp leaves unchanged) therefore runs the pre-upload canonical lookup, which faults on the null collection and is now undecided, so `OfficeService` line 2477 refuses with `CopyAccessUndecided` (502, OFFICE_014, retryable) before any upload. The likely fix is in the fixture (answer the lookup with an empty collection, as real Dataverse does), but it was not made here because it is outside Part B. It is left for Part C or the main session. **Fixed in Part C (C-1).**
+
+
+### Part C (items 11, 12, 8 (K2 part), 13; C-1, C-2, C-3)
+
+Commits: `bc5a41a7c8` (C-1), `898c6114b9` (11, K1), `3c11c73f21` (12 and 8, K2), `3c827936fd` (C-2), and this notes commit (13).
+
+- **C-1.** `NoTargetSaveFactory` answers an unarranged `RetrieveMultipleAsync(QueryExpression)` with an empty `EntityCollection` (later, specific setups still win). The 13 failures above came from the loose mock's null, read as a failed canonical lookup since item 4. Production never hands the detector a null collection: the registered `IGenericEntityService` is `DataverseServiceClientImpl` (GraphModule singleton), whose `RetrieveMultipleAsync` dereferences the SDK's result (`results.Entities.Count`, in its log line) before returning it, so a null from the SDK would throw inside that wrapper. `FindCanonicalForHashAsync` catches it as a fault, which stays **undecided** (the retryable refusal). Null = fault = undecided; not loosened.
+- **Item 11 (uac-r2 K1, decision D3).** A Document create whose bytes the stamp leaves unchanged (`PassedThrough` / `Unsupported`) and that names **no target record** proves the caller's token exchange FIRST and unconditionally, before the hash lookup: `CallerTokenExchangeSucceedsAsync` → `CallerRecordAccessProbe.GetCallerSystemUserIdAsync` (OBO exchange, then `WhoAmI` under it; fails closed to null, never throws). A failure is the retryable undecided refusal (`CopyAccessUndecided`, OFFICE_014, names nothing) before any write, whether or not the bytes match a canonical. Stamped creates run no check (unchanged).
+  - D3 resolution: `ICallerSystemUserResolver` performs **no** exchange (it maps the token's oid to a systemuser with a cached app-only lookup), so it cannot prove the exchange; the probe's own exchange step is public and used as is (no new surface beyond a private helper).
+  - Verified (code): a save WITH a target already refuses when the exchange fails. `EntityAccessFilter` with a `TargetEntity` calls `CallerRecordAccessProbe.GetCallerRightsAsync`, which answers `AccessRights.None` when the exchange fails, and the filter answers 403 (insufficient rights) before `OfficeService` runs. A save with no target passes the filter untouched, which is the gap K1 closes.
+- **Item 12 (uac-r2 K2, decision D2)** and **item 8 (K2 part).** An undecided rights answer on a canonical is split by its secure status, decided with the existing owner question for the copy, the canonical included as a Secure-only parent (`DocumentOwnershipOf(..., canonicalDocumentId: …)` with `RequestedBy`; no new read): `IsSecureOwner` → secure; resolved and not secure → not secure; refused (`ParentUnresolved` included) or a fault → undecided (`CanonicalSecurityAsync`).
+  - Not secure: the save goes on **unlinked**, an independent document in the container it would otherwise get, owned as asked without the canonical; logged once as `office_copy_rights_undecided_saved_unlinked` (warning, job id only); no refusal.
+  - Secure, or secure status undecided: the retryable undecided refusal. Before the upload: nothing written. After the upload: this request's own upload removed (`DeleteOwnCopyUploadAsync`), job Failed.
+  - No Read: unlinked, as before.
+  - The same split runs before the upload (`PreUploadCanonicalAsync`) and after it (the post-upload guard, for a canonical the step before did not accept).
+  - Consequence of D2 as written: the owner question also carries the target and the communication, so a save whose target is secure, with undecided rights on a not-secure canonical, is refused (conservative).
+- **C-2.** After the upload, once SPE's own hash has found a canonical, every decision read (the caller's rights, the owner question, the canonical's container check) runs inside one `try`. Any exception or cancellation (a caller disconnecting mid-decision included) is **undecided**: logged `office_copy_decision_undecided` (job id), this request's own upload removed through the existing removal (own token, D1 hash re-check, D4 outcomes and alerts), the job recorded Failed on `CancellationToken.None`, the retryable undecided refusal naming nothing. Not widened to saves where no canonical was found. The removal and the refusals inside the `try` never throw, so the catch never runs after a removal has started.
+- **C-3.** D4's NotFound → recycle-bin fallback is accepted as built (marked in the D4 line above).
+
+**Tests (Part C).** `OfficeCopyOfSecureCanonicalPlacementTests` (on `OfficeCopyOfSecureCanonicalHost`), 9 new cases, 1 renamed:
+
+| Test | Item |
+|---|---|
+| `NoTargetRecord_TheCallersTokenCannotBeExchanged_IsRefusedRetryable_BeforeTheLookup_TheSameAnswerMatchOrNot` (a match and a non-match: both refused, same status, code, retryable flag and words; no lookup; zero writes) | 11 |
+| `NoTargetRecord_AStampedWordCreate_RunsNoExchangeCheck_SavesAsToday` (must-not-fire) | 11 |
+| `ASecureCanonical_TheCallersRightsCannotBeRead_IsRefusedRetryable_NamingNothing_NothingWritten` (renamed from `ACanonical_…`) | 12 (secure, before) |
+| `ANonSecureCanonical_TheCallersRightsCannotBeRead_IsSavedUnlinked_InThePicksContainer_TodaysOwner_Logged` | 12 (not secure, before) |
+| `ACanonicalWhoseSecureStatusCannotBeDecided_TheCallersRightsCannotBeRead_IsRefusedRetryable_NothingWritten` (owner question refused / faults) | 12 (undecided, before) |
+| `NoCanonicalBeforeTheUpload_ANonSecureOneAfterIt_TheCallersRightsCannotBeRead_IsSavedUnlinked_InThePicksContainer_Logged` | 8, 12 (not secure, after) |
+| `NoCanonicalBeforeTheUpload_OneAfterIt_WhoseSecureStatusCannotBeDecided_TheCallersRightsCannotBeRead_IsRefusedRetryable_OwnUploadRemoved` (two rows) | 8, 12 (undecided, after) |
+| `TheRequestIsAbortedDuringTheRightsReadAfterTheUpload_TheOwnUploadIsRemoved_NotLeftUnalerted` (permanent delete, no not-removed alert) | C-2 |
+
+The secure-after case keeps Part A's `NoCanonicalBeforeTheUpload_ASecureOneAfterIt_TheCallersRightsCannotBeRead_…`. Test seams: `OfficeEmailFilingFacts.CallerTokenExchangeFails` (default off) and `OnCallerRightsRead` (called per record as the shared host's rights read is asked; a cancelled request is then rethrown, as the real probe does); the shared host's probe double answers `GetCallerSystemUserIdAsync`; `NoTargetSaveFactory.RecordingProbe` answers it without recording a per-record question.
+
+**Seeding proofs (Part C).** Each break applied, built, run over `OfficeCopyOfSecureCanonicalPlacementTests` + `OfficeCopyOfCanonicalOwnershipTests` + `OfficeSaveNoTargetContainerContractTests` (65), restored from a saved copy (hash-equal) and touched.
+
+| Break | Item | Tests that failed |
+|---|---|---|
+| P1 the exchange check limited to email saves (never runs for a Word create) | 11 | `NoTargetRecord_TheCallersTokenCannotBeExchanged_…` |
+| P2 an undecided rights answer before the upload always refuses (no split) | 12 | `ANonSecureCanonical_TheCallersRightsCannotBeRead_IsSavedUnlinked_…` |
+| P3 the C-2 catch excludes `OperationCanceledException` | C-2 | `TheRequestIsAbortedDuringTheRightsReadAfterTheUpload_…` |
+| (batch 1: P1–P3 together) | | 3 failed / 62 passed — exactly the rows above |
+| P4 an undecided rights answer after the upload always refuses | 8, 12 | `NoCanonicalBeforeTheUpload_ANonSecureOneAfterIt_…`, `ANonSecureCanonical_…` (the pre-upload unlinked save meets the same canonical again after the upload); 2 failed / 63 passed |
+| P5 an undecided secure status read as "not secure" (both returns of `CanonicalSecurityAsync`) + P6 the unlinked log demoted to debug | 12 (D2), 12 (log) | both rows of `ACanonicalWhoseSecureStatusCannotBeDecided_…`, both rows of `NoCanonicalBeforeTheUpload_OneAfterIt_WhoseSecureStatusCannotBeDecided_…`, both unlinked tests (log assertion); 6 failed / 59 passed |
+| P7 the no-target fixture answers null again | C-1 | the 13 Word-save tests of `OfficeSaveNoTargetContainerContractTests`; 13 failed / 3 passed |
+
+Clean tree after restore: the three classes 65/65 (placement 44, uac-r2 ownership 5, no-target 16).
+
+**Gates (Part C, on the committed code tree `3c827936fd`; the notes commit changes no code), 2026-12-11.**
+
+| Gate | Result |
+|---|---|
+| BFF build | 0 warnings, 0 errors |
+| `FullyQualifiedName~Office` | 1636 passed, 0 failed, 7 skipped (1643) |
+| `tests/Spaarke.ArchTests` | 3415 passed, 0 failed |
+| `SpeQuickXorHashTests` | 70/70 |
+| `Invoke-TestLeakCheck.ps1` on `OfficeCopyOfSecureCanonicalPlacementTests` | IDENTICAL: 44/44 in normal, reversed and each-alone runs |
+| `Compare-TestHostBudget.ps1` (`SPRK_TEST_HOST_LEDGER` of the Office run) | PASS |
+| `dotnet format --verify-no-changes` on the changed .cs files | whitespace clean on all five; IMPORTS ordering reported in `OfficeDocumentPersistence.cs` and `OfficeSaveNoTargetContainerContractTests.cs`, both pre-existing on master 93d0b2e7e6 (this branch changes no `using` in either: the test file's `Sprk.Bff.Api.Tests.*` usings sit after `Xunit` on master) |
+
+**Publish size.** +0.0238 MB against a fresh master build of 93d0b2e7e6: 142.3316 → 142.3554 MB (full runtime publish; measured by the main session). Part C adds no package and no project reference.
+
+**Known limits (uac-r2 K3).**
+- The hash glitch: a canonical accepted before the upload but not found by SPE's hash after it gives a row with the hash stamped and **no** canonical link (placement and owner stand). Sweeps that walk canonical links (owner or placement changes on a canonical carried to its copies) do not reach that row; a sweep by hash would.
+- SPE might rewrite an `Unsupported` package on upload, so its hash differs from the local one. That fails closed: the step before the upload already placed and owned the copy for the canonical it found (secure container, secure owner); the post-upload read then finds no canonical (the glitch path, unlinked) or another one, which is checked in full.
+
+### Fix round 1: finding → fix → test → seeding proof
+
+| Item | Finding | Fix | Test | Seeding proof |
+|---|---|---|---|---|
+| 1 | The secure-container check accepted a container without proving the canonical's own pointer | The pointer check (`IsDocumentPointerContainerAllowedAsync`) joins the container rule; not allowed or a fault → OFFICE_014 | `ASecureCanonical_WhosePointerDoesNotVerify_IsRefusedOffice014_NothingWritten` (2 rows) | Part A S1 |
+| 2 | The removal ran on the request's token; recycle-bin outcome assumed; no not-removed alert | Own 30 s token, never throws; `office_copy_upload_not_removed` with a reason | `TheRequestIsAbortedAfterTheUpload_…`, `ThePermanentAndTheRecycleBinDeletesBothFail_…`, `AnUploadThatIsReferenced_…` | Part B B2 |
+| 3 | The hash lookup had no order (any matching canonical) | `createdon` ascending, top 1 | `FindCanonicalByHash_OrdersByCreatedOnAscending_…` | Part A S3 |
+| 4 | A failed lookup before the upload read as "no canonical" | `(Decided, CanonicalId)`; undecided → retryable refusal | `TheCanonicalLookupBeforeTheUploadFails_…`, `FindCanonicalForHashAsync_ALookupFault_IsUndecided_NeverNone` | Part A S4, S4b |
+| 5 | Rule 4 skipped the canonical accepted before the upload | Asked for every canonical | `TheSameCanonicalBeforeAndAfterTheUpload_WhoseOwnerBecameSecure_…` | Part A S5 |
+| 6 | The removal deleted an item id without confirming it still held this upload | SPE hash re-read vs the identity read's hash before any delete (D1) | `TheItemNoLongerProvablyHoldsTheOwnUpload_…` (2 rows) | Part B B6 |
+| 7 | "Unreferenced" checked the pointer column only | Every column that holds an item id, ORed | `AnUploadThatIsReferenced_…` (5 column rows) | Part B S7a, S7b |
+| 8 | Post-upload undecided rights not route-tested | Secure (Part A); not secure / undecided (Part C, K2) | `NoCanonicalBeforeTheUpload_ASecureOneAfterIt_…`, `…_ANonSecureOneAfterIt_…`, `…_WhoseSecureStatusCannotBeDecided_…` | Part A S8; Part C P4, P5 |
+| 9 | Nothing pinned who may send Graph permanentDelete | `SpePermanentDeleteCallerPinTests` (must-fire / must-not-fire) | itself | Part A S9 |
+| 10a–e | Duplicate stamp, duplicate same-container helper, unreachable C case, stale comment, uac-r2 test asserted too little | As listed in Part A | 10b theory; 10e uac-r2 test (a, c, d change no behaviour / unreachable) | Part A S10e |
+| 11 (K1) | A no-target save reached the exchange only on a match: the answer told a match from a non-match | Exchange first, unconditionally, before the lookup (D3) | `NoTargetRecord_TheCallersTokenCannotBeExchanged_…`, `NoTargetRecord_AStampedWordCreate_…` | Part C P1 |
+| 12 (K2) | Undecided rights refused even for a canonical that is not secure | Split by secure status (D2): not secure → unlinked + log; secure or undecided → refusal | the four K2 tests above | Part C P2, P4, P5, P6 |
+| 13 | Notes | This section | — | — |
+| C-1 | 13 no-target tests failed after item 4 (fixture's null collection) | Fixture answers an empty collection; production null = fault = undecided | the 13 tests | Part C P7 |
+| C-2 | A fault or cancellation in a post-upload decision read left the upload in place, unalerted | One `try`: undecided → own upload removed, job Failed, retryable refusal | `TheRequestIsAbortedDuringTheRightsReadAfterTheUpload_…` | Part C P3 |
+| C-3 | NotFound → recycle-bin fallback | Accepted as built | (Part B tests) | — |
+
+**Decisions.**
+- **D1.** The removal's hash baseline is SPE's own hash from this request's identity read after the upload, not a local hash; `OfficeVersionSaveWorld.Hash` semantics unchanged (Part B).
+- **D2.** Secure status of a canonical = the existing owner question with the canonical as a Secure-only parent: secure owner → secure; resolved, not secure → not secure; refused / `ParentUnresolved` / fault → undecided. No new read (Part C).
+- **D3.** The K1 exchange proof uses `CallerRecordAccessProbe.GetCallerSystemUserIdAsync` (OBO + WhoAmI, fails closed); `ICallerSystemUserResolver` does no exchange. A save with a target is already refused by `EntityAccessFilter` (403) when the exchange fails (Part C).
+- **D4.** `PermanentDeleteFromSpeAsync` answers `Deleted | NotFound | Failed`; only `Deleted` ends the removal; NotFound falls back to the recycle-bin delete (accepted, C-3) (Part B).
+
+**Noticed, not changed (Part C).**
+- The V-fix 3 owner refusal (`!copyOwner.IsOwned`) and the rule-4 placement refusal still record the job's Failed status on the request's token (pre-existing). The upload is removed either way (own token). If the caller has disconnected at that point, `OfficeJobStatusService.RecordAsync` swallows the cancellation and the job row may stay Running.
+- For a save WITH a target, a transient fault in the rights read on a SECURE canonical still refuses while a non-match saves. That is the residual oracle the K2 ruling accepts (it needs a fault, not a broken exchange, which `EntityAccessFilter` already refuses).
