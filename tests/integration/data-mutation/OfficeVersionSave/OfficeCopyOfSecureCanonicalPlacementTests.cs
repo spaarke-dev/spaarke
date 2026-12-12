@@ -187,10 +187,10 @@ public sealed class OfficeCopyOfSecureCanonicalPlacementTests
         WithoutJobIdentity(copyText).Should().Be(WithoutJobIdentity(nonCopyText), "the answer is a non-copy's answer");
     }
 
-    // ── Must fire: an undecided rights answer refuses, retryable, before any write ───────────────────────────────────────────
+    // ── Must fire: an undecided rights answer on a SECURE canonical refuses, retryable, before any write ──────────────────────
 
     [Fact]
-    public async Task ACanonical_TheCallersRightsCannotBeRead_IsRefusedRetryable_NamingNothing_NothingWritten()
+    public async Task ASecureCanonical_TheCallersRightsCannotBeRead_IsRefusedRetryable_NamingNothing_NothingWritten()
     {
         var world = NewWorld(realHash: true, claimed: true);
         var (canonicalId, _) = world.SeedDocument(CanonicalDrive, CanonicalFileName, Content);
@@ -206,6 +206,44 @@ public sealed class OfficeCopyOfSecureCanonicalPlacementTests
         body["retryable"]!.GetValue<bool>().Should().BeTrue("M5's undecided refusal: a retry may succeed");
         text.Should().NotContainEquivalentOf("secure");
         text.Should().NotContain(canonicalId.ToString()).And.NotContain(CanonicalDrive);
+        ShouldHaveWrittenNothing(world);
+    }
+
+    // ── Fix round 1 (item 12, uac-r2 K2): undecided rights split by the canonical's secure status, before the upload ─────────────
+
+    [Fact]
+    public async Task ANonSecureCanonical_TheCallersRightsCannotBeRead_IsSavedUnlinked_InThePicksContainer_TodaysOwner_Logged()
+    {
+        var world = NewWorld(realHash: true, claimed: true);
+        var (canonicalId, _) = world.SeedDocument(CanonicalDrive, CanonicalFileName, Content);
+        world.EmailFiling.SetCallerRights(canonicalId, null); // no answer: an OBO or transport fault
+
+        var response = await PostAsync(OfficeVersionSaveWorld.NewDocumentSave(CopyFileName, Content));
+
+        var text = await response.Content.ReadAsStringAsync();
+        response.StatusCode.Should().Be(HttpStatusCode.Accepted, text);
+        var created = world.CreatedDocumentRequests.Should().ContainSingle().Subject;
+        created.ContainerId.Should().Be(PickContainer, "the container it would otherwise get");
+        created.OwningTeamId.Should().Be(RecordOwnershipResolverDouble.DefaultTeamId);
+        world.Documents.Values.Single(r => r.Id != canonicalId).CanonicalDocumentId.Should().BeNull("an independent document");
+        text.Should().NotContain(canonicalId.ToString()).And.NotContain(CanonicalDrive);
+        ShouldHaveLoggedUnlinked(text);
+        world.DeletedItemIds.Should().BeEmpty();
+    }
+
+    [Theory]
+    [InlineData("the owner question is refused")]
+    [InlineData("the owner question faults")]
+    public async Task ACanonicalWhoseSecureStatusCannotBeDecided_TheCallersRightsCannotBeRead_IsRefusedRetryable_NothingWritten(string why)
+    {
+        var world = NewWorld(realHash: true, claimed: true);
+        var (canonicalId, _) = world.SeedDocument(CanonicalDrive, CanonicalFileName, Content);
+        world.EmailFiling.SetCallerRights(canonicalId, null);
+        SecureStatusUndecidedWhenTheCanonicalIsAParent(canonicalId, why);
+
+        var refused = await PostAsync(OfficeVersionSaveWorld.NewDocumentSave(CopyFileName, Content));
+
+        await ShouldBeUndecidedRefusalAsync(refused, canonicalId);
         ShouldHaveWrittenNothing(world);
     }
 
@@ -329,6 +367,47 @@ public sealed class OfficeCopyOfSecureCanonicalPlacementTests
         world.FinalizationPayloads.Should().BeEmpty();
         var upload = world.UploadedItems.Should().ContainSingle().Subject;
         world.DeletedItemIds.Should().Equal(new[] { upload.ItemId }, "only this request's own upload is removed");
+        world.SpeItems.Should().ContainKey(canonicalItemId, "the canonical's file is untouched");
+    }
+
+    // ── Fix round 1 (items 8 and 12, uac-r2 K2): the same split after the upload ──────────────────────────────────────────────────
+
+    [Fact]
+    public async Task NoCanonicalBeforeTheUpload_ANonSecureOneAfterIt_TheCallersRightsCannotBeRead_IsSavedUnlinked_InThePicksContainer_Logged()
+    {
+        var world = NewWorld(realHash: false, claimed: false); // the stand-in hash: found only after the upload
+        var (canonicalId, _) = world.SeedDocument(CanonicalDrive, CanonicalFileName, Content);
+        world.EmailFiling.SetCallerRights(canonicalId, null);
+
+        var response = await PostAsync(OfficeVersionSaveWorld.NewDocumentSave(CopyFileName, Content));
+
+        var text = await response.Content.ReadAsStringAsync();
+        response.StatusCode.Should().Be(HttpStatusCode.Accepted, text);
+        var created = world.CreatedDocumentRequests.Should().ContainSingle().Subject;
+        created.ContainerId.Should().Be(PickContainer);
+        created.OwningTeamId.Should().Be(RecordOwnershipResolverDouble.DefaultTeamId, "the owner asked before the upload");
+        world.Documents.Values.Single(r => r.Id != canonicalId).CanonicalDocumentId.Should().BeNull("never linked");
+        ShouldHaveLoggedUnlinked(text);
+        world.DeletedItemIds.Should().BeEmpty("the upload is the document's own file");
+    }
+
+    [Theory]
+    [InlineData("the owner question is refused")]
+    [InlineData("the owner question faults")]
+    public async Task NoCanonicalBeforeTheUpload_OneAfterIt_WhoseSecureStatusCannotBeDecided_TheCallersRightsCannotBeRead_IsRefusedRetryable_OwnUploadRemoved(string why)
+    {
+        var world = NewWorld(realHash: false, claimed: false);
+        var (canonicalId, canonicalItemId) = world.SeedDocument(CanonicalDrive, CanonicalFileName, Content);
+        world.EmailFiling.SetCallerRights(canonicalId, null);
+        SecureStatusUndecidedWhenTheCanonicalIsAParent(canonicalId, why);
+
+        var refused = await PostAsync(OfficeVersionSaveWorld.NewDocumentSave(CopyFileName, Content));
+
+        await ShouldBeUndecidedRefusalAsync(refused, canonicalId);
+        world.DocumentCreates.Should().Be(0, "no document row");
+        world.FinalizationPayloads.Should().BeEmpty();
+        var upload = world.UploadedItems.Should().ContainSingle().Subject;
+        world.PermanentlyDeletedItems.Should().Equal(new[] { upload }, "only this request's own upload is removed");
         world.SpeItems.Should().ContainKey(canonicalItemId, "the canonical's file is untouched");
     }
 
@@ -618,6 +697,20 @@ public sealed class OfficeCopyOfSecureCanonicalPlacementTests
                 ? RecordOwnerResolution.Owned(SecureTeam) with { IsSecureOwner = true }
                 : null;
 
+    /// <summary>
+    /// Fix round 1 (item 12, decision D2): the owner question with the canonical as a Secure-only parent gives no answer, refused
+    /// (an unresolved parent) or faulting; every other question is answered as the host's default.
+    /// </summary>
+    private void SecureStatusUndecidedWhenTheCanonicalIsAParent(Guid canonicalId, string why) =>
+        Fixture.Ownership.AnswerFor = context =>
+        {
+            if (!context.SecureOnlyParents.Any(p => p.RecordId == canonicalId))
+                return null;
+            if (why == "the owner question faults")
+                throw new InvalidOperationException("Test: the owner question faulted (task 162 K2).");
+            return RecordOwnerResolution.Refused(RecordOwnerRefusal.ParentUnresolved, "Test: a parent could not be read (task 162 K2).");
+        };
+
     /// <summary>The same save, naming no target record (the Word ribbon quick-save's shape).</summary>
     private static SaveRequest WithNoTarget(SaveRequest save) => save with { TargetEntity = null };
 
@@ -646,6 +739,16 @@ public sealed class OfficeCopyOfSecureCanonicalPlacementTests
         }
 
         return node.ToJsonString();
+    }
+
+    /// <summary>Fix round 1 (item 12): the unlinked-copy code, once, with the save's own job id and nothing else.</summary>
+    private void ShouldHaveLoggedUnlinked(string acceptedResponse)
+    {
+        var jobId = JsonNode.Parse(acceptedResponse)!.AsObject()
+            .Single(p => p.Key.Equals("jobId", StringComparison.OrdinalIgnoreCase)).Value!.GetValue<string>();
+        var logged = Fixture.Logs.Should().ContainSingle(l => l.Message.StartsWith("office_copy_rights_undecided_saved_unlinked")).Subject;
+        logged.Level.Should().Be(LogLevel.Warning);
+        logged.Message.Should().Contain(jobId).And.NotContain(CopyFileName).And.NotContain(CanonicalDrive);
     }
 
     private Task<HttpResponseMessage> PostAsync(SaveRequest save) =>
