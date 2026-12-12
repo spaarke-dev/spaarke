@@ -454,10 +454,12 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
         }
         catch (InvalidOperationException ex)
         {
+            // #3903: the exception text names configuration; it goes to the log only.
+            _logger.LogError(ex, "Archival not configured | CommunicationId: {CommunicationId}", communicationId);
             throw new SdapProblemException(
                 code: "ARCHIVE_NOT_CONFIGURED",
                 title: "Archival not configured",
-                detail: ex.Message,
+                detail: $"The email could not be archived because archival is not configured. Reference: communication {communicationId}.",
                 statusCode: 500);
         }
 
@@ -2897,7 +2899,7 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
                     }
                     catch (Exception attEx)
                     {
-                        attachmentRecordWarning = $"Email sent successfully but attachment record creation failed: {attEx.Message}";
+                        attachmentRecordWarning = $"Email sent successfully but attachment record creation failed: see the server log, reference {correlationId}."; // #3903
                         _logger.LogWarning(
                             attEx,
                             "Attachment record creation failed (non-fatal) | CommunicationId: {CommunicationId}, CorrelationId: {CorrelationId}",
@@ -3005,7 +3007,7 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
                 }
                 catch (Exception archEx)
                 {
-                    archivalWarning = $"Email sent successfully but archival failed: {archEx.Message}";
+                    archivalWarning = $"Email sent successfully but archival failed: see the server log, reference {correlationId}."; // #3903
                     _logger.LogWarning(
                         archEx,
                         "SPE archival failed (non-fatal) | CorrelationId: {CorrelationId}",
@@ -3116,7 +3118,7 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
             throw new SdapProblemException(
                 code: "GRAPH_SEND_FAILED",
                 title: "Email Send Failed",
-                detail: $"Unexpected error: {ex.Message}",
+                detail: $"The email could not be sent because of an unexpected error. Reference: {correlationId}", // #3903: ex is logged above
                 statusCode: 500,
                 extensions: new Dictionary<string, object>
                 {
@@ -3304,7 +3306,7 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
                     }
                     catch (Exception attEx)
                     {
-                        attachmentRecordWarning = $"Email sent successfully but attachment record creation failed: {attEx.Message}";
+                        attachmentRecordWarning = $"Email sent successfully but attachment record creation failed: see the server log, reference {correlationId}."; // #3903
                         _logger.LogWarning(
                             attEx,
                             "Attachment record creation failed (non-fatal) | CommunicationId: {CommunicationId}, CorrelationId: {CorrelationId}",
@@ -3414,7 +3416,7 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
                 }
                 catch (Exception archEx)
                 {
-                    archivalWarning = $"Email sent successfully but archival failed: {archEx.Message}";
+                    archivalWarning = $"Email sent successfully but archival failed: see the server log, reference {correlationId}."; // #3903
                     _logger.LogWarning(
                         archEx,
                         "SPE archival failed (non-fatal) | CorrelationId: {CorrelationId}",
@@ -3526,7 +3528,7 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
             throw new SdapProblemException(
                 code: "GRAPH_SEND_FAILED",
                 title: "Email Send Failed",
-                detail: $"Unexpected error (OBO): {ex.Message}",
+                detail: $"The email could not be sent because of an unexpected error. Reference: {correlationId}", // #3903: ex is logged above
                 statusCode: 500,
                 extensions: new Dictionary<string, object>
                 {
