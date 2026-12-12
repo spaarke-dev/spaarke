@@ -1,0 +1,95 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task id="038" project="spaarke-ip-module-r1">
+  <metadata>
+    <title>IP owner team: a memberless owner team owns non-secure IP rows (all IP tables, wizard runs)</title>
+    <phase>1 Patents end to end</phase>
+    <gate>uac-r2 ruling 2026-12-11 (IP row ownership); before 047 and before 037b deploys</gate>
+    <status>not-started</status>
+    <rigor>FULL</rigor>
+    <rigor-reason>Auth: record ownership resolution for every IP table; two uac-r2 review passes.</rigor-reason>
+    <model-tier>opus</model-tier>
+    <model-tier-reason>Cross-cutting ownership branch in RecordOwnershipResolver with fail-closed semantics and provisioning.</model-tier-reason>
+    <effort>high</effort>
+    <parallel-group>W9</parallel-group>
+    <parallel-safe>false</parallel-safe>
+    <deps>030, 046</deps>
+    <tags>auth, security, dataverse, provisioning, testing</tags>
+    <estimated-effort>1-2 days</estimated-effort>
+  </metadata>
+
+  <prompt>Make a memberless IP owner team the owner of every non-secure IP row (sprk_ipfamily, sprk_ipright and the rest of the IP table set, including sprk_ipwizardrun), instead of the business unit's default team, which holds no IP privilege and so cannot own IP rows. Walled (secure-if-any) families stay with the Secure Record Owners team.</prompt>
+  <role>SPAARKE platform developer. Follow ADRs strictly. Expert in Dataverse ownership, security roles and the BFF write path (RecordOwnershipResolver).</role>
+  <goal>Every non-secure IP create is owned by the IP owner team of the record-first business unit; secure ones by the Secure Record Owners team; no IP row is ever owned by a default team, the root unit or a user; the team is memberless and provisioned with exactly Read Basic on the IP table set; live owner-refusal evidence is recorded on DEV before 047.</goal>
+
+  <context>
+    <background>
+      uac-r2 ruling 2026-12-11, replacing the earlier "Read Basic to the owning team's role". Finding: RecordOwnershipResolver returns the default Owner team of the family's business unit for a non-secure IP child (RecordOwnershipResolver.cs around 5248-5250, read at 6334-6347); that team holds Spaarke Basic User, and no SpaarkeMaster role holds any sprk_ip* privilege, so Dataverse refuses it as owner (0x80040299) and every non-secure IP create would fail. DEV has no IP families or rights yet, so it has never been exercised. The pattern is the memberless owner team used for restricted content (413a-2b D6): RestrictedContentOwnerTeam / ProductContentOwnerTeam (identified by configuration, members detected and refused). People read IP rows through their own IP User role depth, which reaches rows owned by any principal in their business-unit scope; nobody reads sprk_ipwizardrun natively (K7: IP User has no run privilege; the owner role is never inherited through membership).
+      The existing team "Spaarke IP Users" (#4128) has members and holds IP User; do not reuse it as the owner. Create a separate memberless IP owner team and keep the members' team for role membership.
+    </background>
+    <relevant-files>
+      <file role="modify">src/server/api/Sprk.Bff.Api/Services/RecordCreation/RecordOwnershipResolver.cs (one new branch for the IP table set)</file>
+      <file role="canonical-reference">src/server/api/Sprk.Bff.Api/Infrastructure/Dataverse/RestrictedContentOwnerTeam.cs</file>
+      <file role="canonical-reference">src/server/api/Sprk.Bff.Api/Infrastructure/Dataverse/ProductContentOwnerTeam.cs</file>
+      <file role="modify">scripts/Set-CustomerOwnerTeams.ps1 (H7c: the IP owner team and its role, -Verify)</file>
+      <file role="modify">scripts/Set-IpPartySchema.ps1 (the IP owner role: Read Basic on each IP table, nothing else)</file>
+      <file role="modify">config/secure-record-owner-role.json (Read Basic on every IP table)</file>
+      <file role="reference">src/server/api/Sprk.Bff.Api/Services/Ip/IpWizardRunWriter.cs (run rows use the same branch)</file>
+    </relevant-files>
+  </context>
+
+  <constraints>
+    <constraint source="uac-r2 2026-12-11 (IP row ownership)">Scope: owner of non-secure IP rows (every IP table, wizard runs). The IP owner team of the record's business unit as record-first places it (the matter's business unit); never the default team. The team holds an IP owner role with Read at Basic on each IP table and nothing else. Walled families: the Secure Record Owners team, whose role must cover Read Basic on every IP table.</constraint>
+    <constraint source="uac-r2 2026-12-11 (IP row ownership)">Scope: the team. Memberless; H7c/H13 detect and refuse a member, as for the restricted-content owner team. "Spaarke IP Users" is not reused as the owner; record the choice in the notes.</constraint>
+    <constraint source="uac-r2 2026-12-11 (IP row ownership)">Scope: RecordOwnershipResolver. One new branch (ForIpChild or a table-set rule) for the IP table set: the IP owner team of the record-first business unit, or the Secure Record Owners team when the family is secure-if-any. No team found: fail closed with a coded refusal; never fall back to the default team, the root unit or a user. Pin its callers like ForRulesChangeSet; add a census entry.</constraint>
+    <constraint source="uac-r2 2026-12-11 (IP row ownership)">Scope: provisioning. Team and role go through Set-CustomerOwnerTeams / H7c with -Verify (memberless; role exactly Read Basic on the IP set; customer business unit; never the Secure Record unit or its ancestors or descendants). Coordinate with customer-provisioning-orchestration-r1; #4128 tracks the IP owner team step.</constraint>
+    <constraint source="uac-r2 2026-12-11 (IP row ownership)">Scope: evidence, live on DEV at the owner's go, before 047 and the 037b deploy. Owner-refusal probe for family, right and run for: the default team (refused), the IP owner team without the role (refused), with the role (allowed), the Secure Record Owners team. If Dataverse does NOT refuse an owner without Read, report to uac-r2 before building further (the ruling stands for K7, the urgency changes).</constraint>
+    <constraint source="uac-r2 2026-12-11 (IP row ownership)">Scope: tests. Must-fire: no IP owner team (refused); a secure family resolves to Secure Record Owners; a default-team result is never returned for the IP set. Must-not-fire: a non-secure family resolves to the IP owner team. Two uac-r2 passes (auth).</constraint>
+    <constraint source="project">Scope: live writes. Every DEV write (team, role, probe rows) needs the owner's OK in chat. Repo is public: notes and commits name areas only.</constraint>
+    <constraint source="ADR-002">Scope: all. No plugins; ownership is set in the BFF write path.</constraint>
+  </constraints>
+
+  <knowledge>
+    <files>
+      <file>.claude/adr/ADR-028-spaarke-auth-architecture.md</file>
+      <file>.claude/constraints/auth.md</file>
+      <file>docs/architecture/DATAVERSE-WRITE-PATH-ARCHITECTURE.md</file>
+      <file>docs/guides/SPAARKE-CUSTOMER-DEPLOYMENT-GUIDE.md</file>
+    </files>
+  </knowledge>
+
+  <steps mode="directional">
+    <step>Read the resolver's non-secure child path and the restricted-content owner-team pattern; write a short design note (notes/task-038-design.md) for uac-r2 before coding.</step>
+    <step>Add the IP owner role privileges to the role script and the secure owner role config; add the team to Set-CustomerOwnerTeams with -Verify.</step>
+    <step>Add the resolver branch with fail-closed refusal, caller pins and census entry; route IP creates and run rows through it.</step>
+    <step>Tests per the constraints; ArchTests 0 failures.</step>
+    <step>At the owner's go on DEV: create the team and role, run the probes, record evidence, send to uac-r2.</step>
+  </steps>
+
+  <escalation>
+    <trigger>The probe shows Dataverse accepts an owner without Read.</trigger>
+    <trigger>The record-first business unit has no IP owner team in an environment that already holds IP rows.</trigger>
+  </escalation>
+
+  <justification>
+    <existing>RecordOwnershipResolver already resolves owners for children (default team, Secure Record Owners); RestrictedContentOwnerTeam/ProductContentOwnerTeam give the memberless owner-team pattern.</existing>
+    <extension>Extended with one table-set branch and one team/role in the existing provisioning script; no new service.</extension>
+    <cost-of-doing-nothing>Every non-secure IP family, right and wizard-run create is refused by Dataverse because the default-team owner holds no IP privilege.</cost-of-doing-nothing>
+  </justification>
+
+  <outputs>
+    <output type="code">RecordOwnershipResolver IP branch, caller pins, census entry</output>
+    <output type="script">Set-CustomerOwnerTeams.ps1 / Set-IpPartySchema.ps1 / secure-record-owner-role.json changes</output>
+    <output type="notes">notes/task-038-design.md, notes/task-038-notes.md (evidence)</output>
+  </outputs>
+
+  <acceptance-criteria>
+    <criterion>A non-secure IP create (family, right, run) resolves to the IP owner team of the record-first business unit.</criterion>
+    <criterion>A secure-if-any family's rows resolve to the Secure Record Owners team.</criterion>
+    <criterion>No IP owner team: the create is refused with a coded refusal and nothing is written; no default team, root or user is ever returned for the IP set.</criterion>
+    <criterion>The IP owner team is memberless; a member is detected and refused by -Verify.</criterion>
+    <criterion>The IP owner role holds exactly Read Basic on each IP table; IP User still holds no privilege on sprk_ipwizardrun.</criterion>
+    <criterion>DEV probe evidence for the four owner cases is recorded and accepted by uac-r2.</criterion>
+  </acceptance-criteria>
+
+  <notes>2026-12-11: created from the uac-r2 ruling during 037b b2b (the b2b agent found the default-team owner gap).</notes>
+</task>

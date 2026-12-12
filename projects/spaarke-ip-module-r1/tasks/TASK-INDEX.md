@@ -39,13 +39,14 @@
 | 035 | Inherited vs local fields and family propagation with Confirm (FR-13, FR-20) | 1 | ✅ [done 2026-12-10; uac-r2 accepted; sprk_localfields live in DEV; party-row executor #4071, other-path marks #4072, purpose push #4073, chat-confirm #4076] | 034 | W7 |
 | 036 | Family wizard preview endpoint (FR-19, NFR-02) | 1 | ✅ [completed 2026-12-11; uac-r2 accepted] | 022, 024, 025, 026, 035 | W8 |
 | 037 | Family wizard commit: one idempotent change set with a Decision Record (FR-19, FR-28, NFR-02) | 1 | 🔲 [open] | 036 | W9 |
+| 038 | IP owner team: a memberless owner team owns non-secure IP rows, all IP tables and wizard runs (uac-r2 2026-12-11) | 1 | 🔲 [open; blocks 047 and the 037b deploy; live probe needs owner go] | 030, 046 | W9 |
 | 040 | Matter Management: IP areas, patent and family forms, views (FR-24) | 1 | 🟡 [merged; owner: add 11 IP tables to the Matter Management app in the app designer, UI hand check; re-run Deploy-IpMatterManagementUi.ps1 -Apply after 050 for the two date fields] | 012, 013, 014, 016 | W7 |
 | 041 | Console IP section with a grid filterable by type (FR-25) | 1 | ✅ [done] | 021 | W7 |
 | 042 | IP create wizard: type, office, filing type, parent, family, matter (FR-25, FR-28) | 1 | 🟡 [merged 2026-12-10, uac-r2 accepted; live: wizard code page, sprk_wizard_commands + Console build, IpRibbons import - owner OK; ui-tests in 048] | 041, 028 | W8 |
 | 043 | Family wizard code page on SprkModal (FR-19, FR-26, NFR-07) | 1 | 🔲 [open] | 037, 028 | W10 |
 | 044 | IP admin UI: filing types, numbering pattern, renumber (FR-27) | 1 | 🟡 [merged 2026-12-10; deploy to DEV needs owner OK (Deploy-IpAdministration.ps1); ui-tests in 048] | 027 | W8 |
 | 046 | Phase 1 deploy: sync SpaarkeMaster source from dev, version bump, verify import | 1 | 🟡 [merged 2026-12-11 (squash); ArchTests clean; full SpaarkeMaster DEV import SKIPPED by owner 2026-12-11 (pre-import check: it would revert other sessions' DEV-only forms/site map/ribbon/PCF changes; IP schema already in DEV); IP pieces deploy by their own scripts; -ApplyRoles run on DEV 2026-12-11 with owner go (team in Spaarke Business Unit 1; 8 privileges; verify x3 clean; census clean; evidence to uac-r2; renewal privileges wait for the renewal table); seed/inventory/DEF-12 deferred] | 010-017, 034, 035, 040, 044 | W10 |
-| 047 | Phase 1 deploy: BFF to dev through the uac-r2 gate, integration and timing checks | 1 | 🔲 [open] | 046, 023, 027, 028, 031, 033, 037 | W11 |
+| 047 | Phase 1 deploy: BFF to dev through the uac-r2 gate, integration and timing checks | 1 | 🔲 [open] | 046, 023, 027, 028, 031, 033, 037, 038 | W11 |
 | 048 | Phase 1 deploy: Console, create wizard, family wizard, admin code pages; UI tests | 1 | 🔲 [open] | 047, 041, 042, 043, 044 | W12 |
 | 050 | Schema: sprk_iptrademarkclass and sprk_ipdesignitem (FR-12) | 2 | ✅ [done 2026-12-10; live in DEV; K2 and D3-D5 to 051, K1 = #4060 blocks 031] | 012 | W8 |
 | 051 | Class and design item write rules; single-class and single-design refusal (FR-12) | 2 | ✅ [done 2026-12-11; uac-r2 accepted; ISS-042 #4130 known limit] | 050, 022 | W9 |
