@@ -1743,7 +1743,7 @@ internal class OfficeService : IOfficeService, IOfficeSubmissionEmailSave
                         var canonicalRead = await CallerReadOfCanonicalAsync(foundCanonicalId, httpContext, cancellationToken);
                         if (canonicalRead is null)
                         {
-                            await DeleteOwnCopyUploadAsync(driveId, itemId, foundCanonicalId, jobId);
+                            await DeleteOwnCopyUploadAsync(driveId, itemId, editableIdentity.CanonicalHash, foundCanonicalId, jobId);
                             jobRecord = jobRecord with
                             {
                                 Status = JobStatus.Failed,
@@ -1777,7 +1777,7 @@ internal class OfficeService : IOfficeService, IOfficeSubmissionEmailSave
                             cancellationToken);
                         if (!copyOwner.IsOwned)
                         {
-                            await DeleteOwnCopyUploadAsync(driveId, itemId, canonicalId, jobId);
+                            await DeleteOwnCopyUploadAsync(driveId, itemId, editableIdentity.CanonicalHash, canonicalId, jobId);
 
                             jobRecord = jobRecord with
                             {
@@ -1807,7 +1807,7 @@ internal class OfficeService : IOfficeService, IOfficeSubmissionEmailSave
                         if (copyOwner.IsSecureOwner && !pickContainerIsSecure
                             && !await IsCanonicalsSecureContainerAsync(canonicalId, driveId, cancellationToken))
                         {
-                            await DeleteOwnCopyUploadAsync(driveId, itemId, canonicalId, jobId);
+                            await DeleteOwnCopyUploadAsync(driveId, itemId, editableIdentity.CanonicalHash, canonicalId, jobId);
                             jobRecord = jobRecord with
                             {
                                 Status = JobStatus.Failed,
@@ -2613,9 +2613,13 @@ internal class OfficeService : IOfficeService, IOfficeSubmissionEmailSave
     /// the secure content in a shared container. <c>office_copy_upload_in_recycle_bin</c> is logged only when the recycle-bin
     /// delete is confirmed; every other outcome that removes nothing (a referenced item, a failed reference read, both deletes
     /// failing, a timeout or fault) logs the error-level <c>office_copy_upload_not_removed</c> with a stable reason. Never throws.
+    /// Fix round 1 (item 6, decision D1): after the reference re-check and before any delete, the item's CURRENT SPE hash must
+    /// equal <paramref name="uploadHash"/>, the hash SPE gave this request's own identity read after the upload
+    /// (<see cref="OfficeDocumentPersistence.ResolveEditableContentIdentityAsync"/>). No baseline, an unreadable hash or a
+    /// different one (the item was reclaimed or rewritten meanwhile) deletes nothing.
     /// Ids and a stable code only in the log, never a file name.
     /// </summary>
-    private async Task DeleteOwnCopyUploadAsync(string driveId, string itemId, Guid canonicalId, Guid jobId)
+    private async Task DeleteOwnCopyUploadAsync(string driveId, string itemId, string? uploadHash, Guid canonicalId, Guid jobId)
     {
         using var removal = new CancellationTokenSource(OwnCopyUploadRemovalTimeout);
         var removalToken = removal.Token;
@@ -2624,6 +2628,15 @@ internal class OfficeService : IOfficeService, IOfficeSubmissionEmailSave
             if (!await _documentPersistence.IsUploadUnreferencedByAnyRowAsync(itemId, canonicalId, removalToken))
             {
                 LogOwnCopyUploadNotRemoved(jobId, driveId, itemId, canonicalId, "referenced_or_unreadable");
+                return;
+            }
+
+            var currentHash = string.IsNullOrWhiteSpace(uploadHash)
+                ? null
+                : await _storageUploader.ReadQuickXorHashAsync(driveId, itemId, removalToken);
+            if (currentHash is null || !string.Equals(currentHash, uploadHash, StringComparison.Ordinal))
+            {
+                LogOwnCopyUploadNotRemoved(jobId, driveId, itemId, canonicalId, "content_not_confirmed");
                 return;
             }
 

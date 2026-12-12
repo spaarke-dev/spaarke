@@ -407,6 +407,36 @@ public sealed class OfficeCopyOfSecureCanonicalPlacementTests
         Fixture.Logs.Should().NotContain(l => l.Message.StartsWith("office_copy_upload_not_removed"));
     }
 
+    // ── Must fire (fix round 1, item 6, decision D1): an item that no longer holds this request's upload is never deleted ─────
+
+    [Theory]
+    [InlineData("the item was reclaimed: its content changed after the upload")]
+    [InlineData("the item's hash cannot be read")]
+    public async Task TheItemNoLongerProvablyHoldsTheOwnUpload_NothingIsDeleted_AndItIsAlerted(string why)
+    {
+        var world = NewWorld(realHash: false, claimed: false);
+        var (canonicalId, canonicalItemId) = world.SeedDocument(CanonicalDrive, CanonicalFileName, Content);
+        SecureWhenTheCanonicalIsAParent(canonicalId);
+        // Between the identity read after the upload (the baseline: SPE's own hash then) and the delete.
+        world.OnUploadReferenceRecheck = itemId =>
+        {
+            if (why.StartsWith("the item was reclaimed"))
+                world.SpeItems[itemId].Versions.Add(Encoding.UTF8.GetBytes("Someone else's content now (task 162 item 6)."));
+            else
+                world.SpeItems.Remove(itemId); // the world's hash read answers null for an item it does not hold
+        };
+
+        var refused = await PostAsync(OfficeVersionSaveWorld.NewDocumentSave(CopyFileName, Content));
+
+        await ShouldBeRefusedAfterTheUploadAsync(world, refused, canonicalId, canonicalItemId);
+        var upload = world.UploadedItems.Should().ContainSingle().Subject;
+        world.DeletedItemIds.Should().BeEmpty(why);
+        world.PermanentlyDeletedItems.Should().BeEmpty(why);
+        world.RecycledItemIds.Should().BeEmpty("no fallback either: nothing is deleted");
+        ShouldHaveAlertedNotRemoved(upload);
+        Fixture.Logs.Should().NotContain(l => l.Message.StartsWith("office_copy_upload_in_recycle_bin"));
+    }
+
     // ── Must fire: a referenced upload, or one whose references cannot be read, is never deleted at all ──────────────────────
 
     [Theory]

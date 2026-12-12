@@ -167,6 +167,25 @@ public class OfficeStorageUploader
     }
 
     /// <summary>
+    /// Task 162 fix round 1 (item 6, decision D1): SPE's CURRENT <c>quickXorHash</c> of a drive item, read immediately before the
+    /// own-upload removal deletes it, so the caller can confirm the item still holds what its own upload put there (the hash SPE
+    /// gave that request's identity read after the upload). <c>null</c> when it cannot be read (absent, not yet populated, a fault,
+    /// the container ownership refusal): the caller then deletes nothing. Never throws. Ids only in the log.
+    /// </summary>
+    public async Task<string?> ReadQuickXorHashAsync(string driveId, string itemId, CancellationToken cancellationToken)
+    {
+        try
+        {
+            return await _speFileStore.GetQuickXorHashAsync(driveId, itemId, cancellationToken);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "Could not read the content hash of DriveId={DriveId}, ItemId={ItemId}.", driveId, itemId);
+            return null;
+        }
+    }
+
+    /// <summary>
     /// Task 162 fix round 1 (decision D4): what <see cref="PermanentDeleteFromSpeAsync"/> did. Only <see cref="Deleted"/> means
     /// the item is gone for good; the caller treats the other two as "not removed yet" and falls back to the recycle-bin delete.
     /// </summary>
