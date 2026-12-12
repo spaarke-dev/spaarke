@@ -2471,12 +2471,12 @@ public class FeatureRolePrivilegeGuardTests
     /// list. Core User's Read on the Procedure tables is NOT in the role source and not in the expectations (uac-r2 e0d6279d0a,
     /// option A): Deploy-EbillingBillingAdminRole.ps1 applies it per environment after every release import. Pending: CR2-AGENTPROFILE
     /// (specialist-legal-agents-contracts-r2 task 040, owner 2026-12-07 "User/Basic"): Core User and Basic User Read on sprk_agentprofile and
-    /// sprk_agentprofileversion at Basic, raised against 1.3.8.0 (1.3.8.0 was cut from master before this branch merged); the first release
+    /// sprk_agentprofileversion at Basic, raised against 1.3.9.0 (first raised against 1.3.8.0; 1.3.8.0 and 1.3.9.0 were both cut from master before this branch merged); the first release
     /// that ships the two tables carries it in both roles' present lists.</summary>
     internal static readonly IReadOnlyDictionary<string, Version> PendingNextReleaseChangeGaps =
         new Dictionary<string, Version>(StringComparer.Ordinal)
         {
-            ["CR2-AGENTPROFILE"] = new Version(1, 3, 8, 0),
+            ["CR2-AGENTPROFILE"] = new Version(1, 3, 9, 0),
         };
 
     /// <summary>One expectations file: its version and its roles.</summary>
