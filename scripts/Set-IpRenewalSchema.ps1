@@ -282,6 +282,10 @@ function Add-SpecColumn([string]$Table, $c) {
 # ── Verify helpers ───────────────────────────────────────────────────────────────────────────────────────────────
 $AttrType = @{ Str = 'String'; Memo = 'Memo'; Date = 'DateTime'; DateTime = 'DateTime'; Int = 'Integer'; Bool = 'Boolean'; Money = 'Money'; Local = 'Picklist'; Lookup = 'Lookup' }
 
+# Dataverse creates a read-only <name>_base column (the amount in the base currency) for every Money column. They are platform-generated,
+# not specification drift: the negative check lists exactly the _base partner of each Money column the specification declares.
+function Get-MoneyBaseColumns($Columns) { @($Columns | Where-Object { $_.K -eq 'Money' } | ForEach-Object { "$($_.N)_base" }) }
+
 function Read-TableChecks($t) {
     $table = $t.Name
     Write-Host "  -- $table" -ForegroundColor White
@@ -355,7 +359,7 @@ function Read-Checks {
         $hits = @($labelled | Where-Object { Test-RuleColumn -LogicalName $_.LogicalName -Label $_.DisplayName.UserLocalizedLabel.Label -Allowed $RenewalEngineRefAllowed })
         if ($hits.Count -gt 0) { Report 'FAIL' "$Renewal has rule-, schedule- or future-period-named column(s): $(($hits | ForEach-Object { $_.LogicalName }) -join ', ') (FR-21)" }
         else { Report 'OK' "$Renewal`: no rule, schedule or future-period column (only the two engine output reference columns)" }
-        $spec = @($RenewalColumns | ForEach-Object { $_.N })
+        $spec = @($RenewalColumns | ForEach-Object { $_.N }) + @(Get-MoneyBaseColumns $RenewalColumns)
         $extra = @($labelled | Where-Object { $_.LogicalName -notin $spec -and $_.LogicalName -ne 'sprk_name' -and $_.LogicalName -ne 'sprk_iprenewalid' -and $_.LogicalName -ne 'sprk_importbatchid' })
         if ($extra.Count -gt 0) { Report 'FAIL' "$Renewal has custom column(s) the specification does not list: $(($extra | ForEach-Object { $_.LogicalName }) -join ', ')" }
         else { Report 'OK' "$Renewal`: no custom column outside the specification" }
@@ -373,10 +377,11 @@ function Read-Checks {
         if ($hits.Count -gt 0) { Report 'FAIL' "$name has renewal rule, annuity or future-period column(s) outside the allowed list: $(($hits | ForEach-Object { $_.LogicalName }) -join ', ') (FR-21)" }
         else { Report 'OK' "$name`: no renewal rule, annuity or future-period column" }
     }
-    $tables = @((Get-DvOrNull 'EntityDefinitions?$select=LogicalName' -Retries 1).value | Where-Object { $_.LogicalName -like 'sprk_ip*' -or $_.LogicalName -match 'annuit|renewal' })
-    $badTables = @($tables | Where-Object { $_.LogicalName -match 'annuit|renewalrule|ipschedule|cycleschedule|feetable|termlength' })
+    # Not `$tables`: PowerShell names are case-insensitive, so that would shadow `$Tables` (the specification) for the membership step below.
+    $ipTables = @((Get-DvOrNull 'EntityDefinitions?$select=LogicalName' -Retries 1).value | Where-Object { $_.LogicalName -like 'sprk_ip*' -or $_.LogicalName -match 'annuit|renewal' })
+    $badTables = @($ipTables | Where-Object { $_.LogicalName -match 'annuit|renewalrule|ipschedule|cycleschedule|feetable|termlength' })
     if ($badTables.Count -gt 0) { Report 'FAIL' "table(s) that hold renewal or annuity rules: $(($badTables | ForEach-Object { $_.LogicalName }) -join ', ') (FR-21)" }
-    else { Report 'OK' "no annuity, renewal-rule, schedule or fee-table table exists ($(@($tables).Count) sprk_ip* / renewal-named tables checked)" }
+    else { Report 'OK' "no annuity, renewal-rule, schedule or fee-table table exists ($(@($ipTables).Count) sprk_ip* / renewal-named tables checked)" }
 
     Write-Host '  -- onboarding lookup' -ForegroundColor White
     $ib = Get-DvOrNull "EntityDefinitions(LogicalName='$ImportBatchTable')?`$select=LogicalName" -Retries 1

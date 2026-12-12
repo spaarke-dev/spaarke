@@ -286,7 +286,8 @@ try {
         if (-not $DryRun) {
             Write-Host ''
             Write-Host '5. Publish' -ForegroundColor Cyan
-            Publish-EbCustomizations -Tables @($Run)
+            Invoke-Dv -Path 'PublishXml' -Method POST -Body @{ ParameterXml = "<importexportxml><entities><entity>$Run</entity></entities></importexportxml>" } | Out-Null
+            Write-Host '  customizations published' -ForegroundColor Green
         }
 
         Write-Host ''

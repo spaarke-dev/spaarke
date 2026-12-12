@@ -18,7 +18,7 @@ BeforeAll {
     $ast = [System.Management.Automation.Language.Parser]::ParseFile($script:Schema, [ref]$tokens, [ref]$errors)
     if ($errors.Count -gt 0) { throw "parse errors in $($script:Schema): $($errors[0].Message)" }
 
-    $wantFns = 'S', 'Dt', 'Dtm', 'I', 'B', 'M', 'C', 'L', 'Get-LandingColumns', 'Test-RuleColumn'
+    $wantFns = 'S', 'Dt', 'Dtm', 'I', 'B', 'M', 'C', 'L', 'Get-LandingColumns', 'Test-RuleColumn', 'Get-MoneyBaseColumns'
     $wantVars = 'Renewal', 'Right', 'Family', 'DesignItem', 'Invoice', 'Office', 'ImportBatchTable', 'RuleColumnPattern', 'RenewalEngineRefAllowed', 'RightRenewalAllowed',
         'BasisKindLabels', 'DecisionLabels', 'DecisionActorLabels', 'OutcomeLabels', 'PayerKindLabels', 'AmountBasisLabels', 'PipelineLabels', 'EntitySizeLabels',
         'RenewalColumns', 'Tables'
@@ -211,6 +211,51 @@ Describe 'FR-21 rule-column detector' {
     It 'does not mistake lifecycle (it contains the letters cycle) or a platform base column for a rule (must-not-fire)' {
         Test-RuleColumn -LogicalName 'sprk_lifecycle' -Label 'Lifecycle' -Allowed $script:RightRenewalAllowed -AlsoRenewalNamed | Should -BeFalse
         Test-RuleColumn -LogicalName 'sprk_officialfee_base' -Label 'Official Fee (Base)' | Should -BeFalse
+    }
+}
+
+Describe 'Platform-generated <name>_base columns of the Money columns (live DEV -Verify, 2026-12-12)' {
+    BeforeAll {
+        # The negative check's closed set, built the way Read-TableChecks builds it.
+        function script:Get-ExtraColumns($Live) {
+            $spec = @($script:RenewalColumns | ForEach-Object { $_.N }) + @(Get-MoneyBaseColumns $script:RenewalColumns)
+            @($Live | Where-Object { $_ -notin $spec -and $_ -ne 'sprk_name' -and $_ -ne 'sprk_iprenewalid' -and $_ -ne 'sprk_importbatchid' })
+        }
+    }
+    It 'names exactly the _base partner of each declared Money column and nothing broader (must-not-fire)' {
+        $money = @($script:RenewalColumns | Where-Object { $_.K -eq 'Money' } | ForEach-Object { $_.N })
+        $money | Should -Be @('sprk_officialfee', 'sprk_servicefee', 'sprk_surcharge')
+        @(Get-MoneyBaseColumns $script:RenewalColumns) | Should -Be @('sprk_officialfee_base', 'sprk_servicefee_base', 'sprk_surcharge_base')
+    }
+    It 'does not report the three platform _base columns as drift (must-not-fire)' {
+        Get-ExtraColumns @('sprk_officialfee', 'sprk_officialfee_base', 'sprk_servicefee_base', 'sprk_surcharge_base') | Should -BeNullOrEmpty
+    }
+    It 'still reports a _base column of a column that is not Money, and any other undeclared column (must-fire)' {
+        # sprk_claimscount is an Integer: Dataverse makes no _base for it, so a column of that name is drift.
+        @(Get-ExtraColumns @('sprk_claimscount_base')) | Should -Be @('sprk_claimscount_base')
+        @(Get-ExtraColumns @('sprk_unlisted_base', 'sprk_extra')) | Should -Be @('sprk_unlisted_base', 'sprk_extra')
+    }
+}
+
+Describe 'Read-Checks must not shadow the Tables specification (live DEV -Verify: "array index evaluated to null")' {
+    BeforeAll {
+        # PowerShell variable names are case-insensitive: assigning $tables inside a function hides $Tables for the rest of it.
+        function script:Get-TablesShadowAssignments([string]$Source) {
+            $e = $null; $t = $null
+            $a = [System.Management.Automation.Language.Parser]::ParseInput($Source, [ref]$t, [ref]$e)
+            @($a.FindAll({ param($n) $n -is [System.Management.Automation.Language.AssignmentStatementAst] -and
+                $n.Left -is [System.Management.Automation.Language.VariableExpressionAst] -and $n.Left.VariablePath.UserPath -ieq 'Tables' }, $true) |
+                Where-Object { $p = $_.Parent; while ($p -and $p -isnot [System.Management.Automation.Language.FunctionDefinitionAst]) { $p = $p.Parent }; $null -ne $p })
+        }
+    }
+    It 'detects a case-variant assignment to Tables inside a function (must-fire)' {
+        @(Get-TablesShadowAssignments 'function f { $tables = @(1); $x = $Tables[0] }').Count | Should -Be 1
+    }
+    It 'ignores the top-level specification assignment and other names (must-not-fire)' {
+        @(Get-TablesShadowAssignments '$Tables = @(1); function f { $ipTables = @(1) }').Count | Should -Be 0
+    }
+    It 'has no function in the script that assigns a variable named Tables' {
+        @(Get-TablesShadowAssignments (Get-Content $script:Schema -Raw)).Count | Should -Be 0
     }
 }
 

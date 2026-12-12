@@ -99,7 +99,45 @@ Describe 'the script is safe by default' {
     It 'is a dry run unless -Apply is passed, and has no probe that writes rows' {
         $script:Text | Should -Match '\$DryRun = -not \$Apply'
         $script:Text | Should -Not -Match '\[switch\]\$Probe'
-        $script:Text | Should -Not -Match 'Method POST'
+        # The only POST is the scoped PublishXml (metadata publish); no POST to an entity set, so no row is ever written.
+        $posts = @([regex]::Matches($script:Text, "Invoke-Dv[^\r\n]*-Method POST") | ForEach-Object { $_.Value })
+        foreach ($p in $posts) { $p | Should -Match "-Path 'PublishXml'" }
+    }
+}
+
+Describe 'the publish step calls functions that exist (live DEV -Apply: "Publish-EbCustomizations is not recognized")' {
+    BeforeAll {
+        Import-Module (Join-Path $PSScriptRoot '../../scripts/ebilling/EbillingSchema.psm1') -Force
+        $t = $null; $e = $null
+        $script:SchemaAst = [System.Management.Automation.Language.Parser]::ParseFile($script:Schema, [ref]$t, [ref]$e)
+        $membership = (Resolve-Path (Join-Path $PSScriptRoot '../../scripts/common/DataverseSolutionMembership.ps1')).Path
+        $mast = [System.Management.Automation.Language.Parser]::ParseFile($membership, [ref]$t, [ref]$e)
+        $script:Defined = @($script:SchemaAst.FindAll({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] }, $true) | ForEach-Object { $_.Name }) +
+            @($mast.FindAll({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] }, $true) | ForEach-Object { $_.Name })
+        function script:Test-CommandResolves([string]$Name) {
+            ($script:Defined -contains $Name) -or [bool](Get-Command $Name -ErrorAction SilentlyContinue)
+        }
+        function script:Get-CommandNames($Ast) {
+            @($Ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.CommandAst] }, $true) |
+                ForEach-Object { $_.GetCommandName() } | Where-Object { $_ -and $_ -match '^[A-Za-z]+-[A-Za-z]+$' } | Sort-Object -Unique)
+        }
+    }
+    It 'recognises an undefined helper (must-fire)' {
+        Test-CommandResolves 'Publish-EbCustomizations' | Should -BeFalse
+    }
+    It 'recognises the module and script helpers (must-not-fire)' {
+        foreach ($n in 'Invoke-Dv', 'Get-DvOrNull', 'Set-TableAudit', 'Get-DvSolutionMembership', 'Write-Host') { Test-CommandResolves $n | Should -BeTrue -Because $n }
+    }
+    It 'publishes the table through a PublishXml call to a command that exists' {
+        $publish = @($script:SchemaAst.FindAll({ param($n) $n -is [System.Management.Automation.Language.CommandAst] -and $n.Extent.Text -match "PublishXml" }, $true))
+        $publish.Count | Should -BeGreaterThan 0
+        foreach ($c in $publish) { Test-CommandResolves $c.GetCommandName() | Should -BeTrue -Because $c.GetCommandName() }
+        $publish[0].Extent.Text | Should -Match '<entity>\$Run</entity>'
+        $script:Text | Should -Not -Match 'Publish-EbCustomizations'
+    }
+    It 'calls only commands that are defined, dot-sourced, exported by the module or built in (the whole script)' {
+        $missing = @(Get-CommandNames $script:SchemaAst | Where-Object { -not (Test-CommandResolves $_) })
+        $missing | Should -BeNullOrEmpty
     }
 }
 
