@@ -133,6 +133,12 @@ public sealed class OfficeEmailFilingFacts
     public bool CallerTokenExchangeFails { get; set; }
 
     /// <summary>
+    /// Task 162 fix round 1 (C-2): called with each record id <c>GetCallerRightsForRecordsOrUnknownAsync</c> is asked about, before it
+    /// answers; the double then honours a cancelled token, as the real probe rethrows the caller's own cancellation per record.
+    /// </summary>
+    public Action<Guid>? OnCallerRightsRead { get; set; }
+
+    /// <summary>
     /// C as an app-only read answers it: the seeded row, else the default (an unfiled email, no status). A new object each call, so a
     /// caller that stages onto it changes nothing held here.
     /// </summary>

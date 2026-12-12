@@ -1761,109 +1761,134 @@ internal class OfficeService : IOfficeService, IOfficeSubmissionEmailSave
                             "office_copy_canonical_not_found_after_upload: job {JobId}; the document is created unlinked.", jobId);
                     }
 
+                    // Fix round 1 (C-2): once SPE's own hash has found a canonical, the reads that decide what becomes of this request's
+                    // upload (the caller's rights, the owner question, the canonical's container) are UNDECIDED if any of them throws or
+                    // is cancelled (a caller who disconnects mid-decision included): the own upload is removed (the removal does not run
+                    // on the request's token), the job is recorded Failed and the save refuses retryable, naming nothing. Never widened
+                    // to a save where no canonical was found.
                     if (editableIdentity.CanonicalDocumentId is { } canonicalFoundAfterUpload)
                     {
                         var uploadHash = editableIdentity.CanonicalHash;
-                        if (canonicalFoundAfterUpload != foundBeforeUpload)
+                        try
                         {
-                            var canonicalRead = await CallerReadOfCanonicalAsync(canonicalFoundAfterUpload, httpContext, cancellationToken);
-                            if (canonicalRead is null)
+                            if (canonicalFoundAfterUpload != foundBeforeUpload)
                             {
-                                // Fix round 1 (item 12, uac-r2 K2): the caller's rights cannot be read. A canonical decided NOT
-                                // secure (the owner question with it as a Secure-only parent, decision D2) is no canonical: the
-                                // document is created unlinked, owned as asked before the upload, in the container it already
-                                // has. A secure canonical, or one whose secure status cannot be decided, refuses retryable with
-                                // the own upload removed.
-                                var security = await CanonicalSecurityAsync(
-                                    request, emailCommunicationId, userId, canonicalFoundAfterUpload, cancellationToken);
-                                if (security != CanonicalSecurity.NotSecure)
+                                var canonicalRead = await CallerReadOfCanonicalAsync(canonicalFoundAfterUpload, httpContext, cancellationToken);
+                                if (canonicalRead is null)
                                 {
-                                    await DeleteOwnCopyUploadAsync(driveId, itemId, uploadHash, canonicalFoundAfterUpload, jobId);
+                                    // Fix round 1 (item 12, uac-r2 K2): the caller's rights cannot be read. A canonical decided NOT
+                                    // secure (the owner question with it as a Secure-only parent, decision D2) is no canonical: the
+                                    // document is created unlinked, owned as asked before the upload, in the container it already
+                                    // has. A secure canonical, or one whose secure status cannot be decided, refuses retryable with
+                                    // the own upload removed.
+                                    var security = await CanonicalSecurityAsync(
+                                        request, emailCommunicationId, userId, canonicalFoundAfterUpload, cancellationToken);
+                                    if (security != CanonicalSecurity.NotSecure)
+                                    {
+                                        await DeleteOwnCopyUploadAsync(driveId, itemId, uploadHash, canonicalFoundAfterUpload, jobId);
+                                        jobRecord = jobRecord with
+                                        {
+                                            Status = JobStatus.Failed,
+                                            CurrentPhase = "CopyAccessUndecided",
+                                            CompletedAt = DateTimeOffset.UtcNow
+                                        };
+                                        await _jobs.RecordAsync(
+                                            jobRecord, "The caller's rights on the content's canonical could not be read", CancellationToken.None);
+                                        return CopyAccessUndecided();
+                                    }
+
+                                    if (!copyUnlinkedRightsUndecided)
+                                    {
+                                        LogCopyUnlinkedRightsUndecided(jobId);
+                                        copyUnlinkedRightsUndecided = true;
+                                    }
+
+                                    editableIdentity = editableIdentity with { CanonicalDocumentId = null };
+                                }
+                                else if (canonicalRead == false)
+                                {
+                                    // Never linked to a canonical the caller may not read: an independent document, owned as asked
+                                    // before the upload. The hash is still stamped.
+                                    editableIdentity = editableIdentity with { CanonicalDocumentId = null };
+                                }
+                            }
+
+                            if (editableIdentity.CanonicalDocumentId is { } canonicalId)
+                            {
+                                var copyOwner = await _ownershipResolver.ResolveOwnerAsync(
+                                    OfficeDocumentPersistence.DocumentOwnershipOf(
+                                        request.TargetEntity?.EntityType,
+                                        request.TargetEntity?.EntityId,
+                                        emailCommunicationId,
+                                        Guid.TryParse(userId, out var copyCallerObjectId) ? copyCallerObjectId : null,
+                                        canonicalDocumentId: canonicalId) with
+                                    {
+                                        RequestedBy = Sprk.Bff.Api.Services.Dataverse.RecordRequester.OfObjectId(userId),
+                                    },
+                                    cancellationToken);
+                                if (!copyOwner.IsOwned)
+                                {
+                                    await DeleteOwnCopyUploadAsync(driveId, itemId, uploadHash, canonicalId, jobId);
+
                                     jobRecord = jobRecord with
                                     {
                                         Status = JobStatus.Failed,
-                                        CurrentPhase = "CopyAccessUndecided",
+                                        CurrentPhase = "OwnerUnresolved",
                                         CompletedAt = DateTimeOffset.UtcNow
                                     };
-                                    await _jobs.RecordAsync(
-                                        jobRecord, "The caller's rights on the content's canonical could not be read", CancellationToken.None);
-                                    return CopyAccessUndecided();
+                                    await _jobs.RecordAsync(jobRecord, copyOwner.Reason, cancellationToken);
+
+                                    return new SaveResponse
+                                    {
+                                        Success = false,
+                                        Error = new SaveError
+                                        {
+                                            Code = OfficeErrorCodes.RecordOwnerUnresolved,
+                                            Message = "This document is identical to an existing document, and an owner could not be "
+                                                      + "assigned with that document taken into account, so it was not saved.",
+                                            Retryable = false
+                                        }
+                                    };
                                 }
 
-                                if (!copyUnlinkedRightsUndecided)
+                                // Task 162 (rule 4): a copy whose owner is secure is kept only in a secure container: the pick's own,
+                                // or the canonical's own (the upload's drive is its row's verified drive and a secure record claims
+                                // it). Anything else: this request's own upload is removed, no row. Fix round 1 (item 5): asked for
+                                // EVERY canonical, the one accepted before the upload included (its owner answer may have changed).
+                                if (copyOwner.IsSecureOwner && !pickContainerIsSecure
+                                    && !await IsCanonicalsSecureContainerAsync(canonicalId, driveId, cancellationToken))
                                 {
-                                    LogCopyUnlinkedRightsUndecided(jobId);
-                                    copyUnlinkedRightsUndecided = true;
+                                    await DeleteOwnCopyUploadAsync(driveId, itemId, uploadHash, canonicalId, jobId);
+                                    jobRecord = jobRecord with
+                                    {
+                                        Status = JobStatus.Failed,
+                                        CurrentPhase = "SecureCopyPlacement",
+                                        CompletedAt = DateTimeOffset.UtcNow
+                                    };
+                                    await _jobs.RecordAsync(jobRecord, "A secure copy's container is not its canonical's secure container", cancellationToken);
+                                    return SecureCopyPlacementRefusal();
                                 }
 
-                                editableIdentity = editableIdentity with { CanonicalDocumentId = null };
-                            }
-                            else if (canonicalRead == false)
-                            {
-                                // Never linked to a canonical the caller may not read: an independent document, owned as asked
-                                // before the upload. The hash is still stamped.
-                                editableIdentity = editableIdentity with { CanonicalDocumentId = null };
+                                owningTeamId = copyOwner.OwningTeamId;
+                                createdByPersonId = copyOwner.CreatedByPerson;
                             }
                         }
-
-                        if (editableIdentity.CanonicalDocumentId is { } canonicalId)
+                        catch (Exception ex)
                         {
-                            var copyOwner = await _ownershipResolver.ResolveOwnerAsync(
-                                OfficeDocumentPersistence.DocumentOwnershipOf(
-                                    request.TargetEntity?.EntityType,
-                                    request.TargetEntity?.EntityId,
-                                    emailCommunicationId,
-                                    Guid.TryParse(userId, out var copyCallerObjectId) ? copyCallerObjectId : null,
-                                    canonicalDocumentId: canonicalId) with
-                                {
-                                    RequestedBy = Sprk.Bff.Api.Services.Dataverse.RecordRequester.OfObjectId(userId),
-                                },
-                                cancellationToken);
-                            if (!copyOwner.IsOwned)
+                            // C-2: a fault or a cancellation in a decision read. The removal and the refusal never throw, so nothing
+                            // above has removed the upload yet when this runs. Ids and a code only.
+                            _logger.LogWarning(
+                                ex, "office_copy_decision_undecided: job {JobId}; the decision after the upload could not be made.", jobId);
+                            await DeleteOwnCopyUploadAsync(driveId, itemId, uploadHash, canonicalFoundAfterUpload, jobId);
+                            jobRecord = jobRecord with
                             {
-                                await DeleteOwnCopyUploadAsync(driveId, itemId, uploadHash, canonicalId, jobId);
-
-                                jobRecord = jobRecord with
-                                {
-                                    Status = JobStatus.Failed,
-                                    CurrentPhase = "OwnerUnresolved",
-                                    CompletedAt = DateTimeOffset.UtcNow
-                                };
-                                await _jobs.RecordAsync(jobRecord, copyOwner.Reason, cancellationToken);
-
-                                return new SaveResponse
-                                {
-                                    Success = false,
-                                    Error = new SaveError
-                                    {
-                                        Code = OfficeErrorCodes.RecordOwnerUnresolved,
-                                        Message = "This document is identical to an existing document, and an owner could not be "
-                                                  + "assigned with that document taken into account, so it was not saved.",
-                                        Retryable = false
-                                    }
-                                };
-                            }
-
-                            // Task 162 (rule 4): a copy whose owner is secure is kept only in a secure container: the pick's own,
-                            // or the canonical's own (the upload's drive is its row's verified drive and a secure record claims
-                            // it). Anything else: this request's own upload is removed, no row. Fix round 1 (item 5): asked for
-                            // EVERY canonical, the one accepted before the upload included (its owner answer may have changed).
-                            if (copyOwner.IsSecureOwner && !pickContainerIsSecure
-                                && !await IsCanonicalsSecureContainerAsync(canonicalId, driveId, cancellationToken))
-                            {
-                                await DeleteOwnCopyUploadAsync(driveId, itemId, uploadHash, canonicalId, jobId);
-                                jobRecord = jobRecord with
-                                {
-                                    Status = JobStatus.Failed,
-                                    CurrentPhase = "SecureCopyPlacement",
-                                    CompletedAt = DateTimeOffset.UtcNow
-                                };
-                                await _jobs.RecordAsync(jobRecord, "A secure copy's container is not its canonical's secure container", cancellationToken);
-                                return SecureCopyPlacementRefusal();
-                            }
-
-                            owningTeamId = copyOwner.OwningTeamId;
-                            createdByPersonId = copyOwner.CreatedByPerson;
+                                Status = JobStatus.Failed,
+                                CurrentPhase = "CopyAccessUndecided",
+                                CompletedAt = DateTimeOffset.UtcNow
+                            };
+                            await _jobs.RecordAsync(
+                                jobRecord, "The decision about the content's canonical could not be made", CancellationToken.None);
+                            return CopyAccessUndecided();
                         }
                     }
                 }

@@ -411,6 +411,35 @@ public sealed class OfficeCopyOfSecureCanonicalPlacementTests
         world.SpeItems.Should().ContainKey(canonicalItemId, "the canonical's file is untouched");
     }
 
+    // ── Must fire (fix round 1, C-2): a decision read after the upload that is cancelled is undecided: the upload is removed ───
+
+    [Fact]
+    public async Task TheRequestIsAbortedDuringTheRightsReadAfterTheUpload_TheOwnUploadIsRemoved_NotLeftUnalerted()
+    {
+        var world = NewWorld(realHash: false, claimed: false); // the stand-in hash: the canonical is found only after the upload
+        var (canonicalId, canonicalItemId) = world.SeedDocument(CanonicalDrive, CanonicalFileName, Content);
+        SecureWhenTheCanonicalIsAParent(canonicalId);
+        // The caller disconnects while the caller's rights on the canonical are read; the probe double rethrows the cancellation as
+        // the real probe does.
+        world.EmailFiling.OnCallerRightsRead = recordId =>
+        {
+            if (recordId == canonicalId)
+                Fixture.AbortTheCurrentRequest();
+        };
+
+        // A disconnected caller reads no answer, so the answer is not asserted; only what happened to the upload is.
+        await Record.ExceptionAsync(() => PostAsync(OfficeVersionSaveWorld.NewDocumentSave(CopyFileName, Content)));
+
+        var upload = world.UploadedItems.Should().ContainSingle().Subject;
+        world.PermanentlyDeletedItems.Should().Equal(new[] { upload }, "the own upload is removed, for good");
+        world.SpeItems.Should().NotContainKey(upload.ItemId);
+        world.SpeItems.Should().ContainKey(canonicalItemId, "the canonical's file is untouched");
+        world.DocumentCreates.Should().Be(0, "no document row");
+        Fixture.Logs.Should().ContainSingle(l => l.Message.StartsWith("office_copy_decision_undecided"));
+        Fixture.Logs.Should().ContainSingle(l => l.Message.StartsWith("office_copy_upload_permanently_deleted"));
+        Fixture.Logs.Should().NotContain(l => l.Message.StartsWith("office_copy_upload_not_removed"));
+    }
+
     // ── Must fire: a secure canonical found only after the upload, not in its secure container → own upload removed, OFFICE_014 ─
 
     [Fact]
