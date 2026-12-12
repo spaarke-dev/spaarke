@@ -268,6 +268,20 @@ Describe 'ConvertTo-FormWithFinancialsSection (T1)' {
         $layout.columns | Should -Be 3
     }
 
+    It 'the timeline stacks approved and pending from the stored rows and accrued from the record, with an empty text (task 207)' {
+        foreach ($placed in @($script:MatterPlaced, $script:ProjectPlaced)) {
+            $timeline = (((Get-Param ([xml]$placed) 'layoutJson').InnerText | ConvertFrom-Json).fields |
+                Where-Object { $_.name -eq 'sprk_monthlyspendtimeline' }).timeline
+            @($timeline.series | ForEach-Object { "$($_.key)=$($_.label)" }) | Should -Be @('spend=Approved', 'pending=Pending')
+            @($timeline.fieldSeries).Count | Should -Be 1
+            $timeline.fieldSeries[0].label | Should -Be 'Accrued'
+            $timeline.fieldSeries[0].valueField | Should -Be 'sprk_accruedspend'
+            $timeline.fieldSeries[0].dateField | Should -Be 'sprk_accruedreportingdate'
+            $timeline.emptyText | Should -Be 'No spend in the last 12 months'
+        }
+        Get-RequiredColumns | Should -Contain 'sprk_accruedreportingdate' -Because 'the record-based series reads it, so -Apply checks it exists'
+    }
+
     It 'a form in the task 200 / 204 shape (old layout, no Accruals section) is not placed and is rebuilt to the 206 shape' {
         foreach ($c in @(@($script:MatterOld, $script:MatterSpec, $script:MatterPlaced), @($script:ProjectOld, $script:ProjectSpec, $script:ProjectPlaced))) {
             Test-Placed $c[0] $c[1] | Should -BeFalse
