@@ -260,9 +260,12 @@ public class DriveItemOperations
             _logger.LogWarning("Permanent delete: item {ItemId} not found in drive {DriveId}", itemId, driveId);
             return false;
         }
-        catch (ODataError ex) when (ex.ResponseStatusCode == (int)System.Net.HttpStatusCode.PreconditionFailed)
+        catch (Microsoft.Kiota.Abstractions.ApiException ex)
+            when (ex.ResponseStatusCode == (int)System.Net.HttpStatusCode.PreconditionFailed)
         {
-            // K3: the item changed after the caller's upload; nothing was deleted.
+            // K3: the item changed after the caller's upload; nothing was deleted. Gate pass 2: ODataError derives from ApiException,
+            // and Kiota throws the base type when the 412's body is empty or not OData; both are the precondition failure, never a
+            // generic failure (which the caller would answer with an unconditional recycle-bin delete).
             _logger.LogWarning("Permanent delete of item {ItemId} in drive {DriveId} refused: the item changed (If-Match)", itemId, driveId);
             throw new EtagPreconditionFailedException(itemId, ifMatch, ex);
         }

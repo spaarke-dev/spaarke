@@ -13,7 +13,8 @@ namespace Sprk.Bff.Api.Tests.Infrastructure.Graph;
 /// <c>false</c>, any other Graph error → an exception. Over the SDK's own seam (<see cref="SpeContainerGraphStub"/>, an
 /// <c>IRequestAdapter</c>), not a transport mock.
 /// Gate pass 1 (K3): the delete is always sent with <c>If-Match</c> (the caller's upload eTag); a 412 throws
-/// <see cref="EtagPreconditionFailedException"/>; a blank tag sends nothing.
+/// <see cref="EtagPreconditionFailedException"/>; a blank tag sends nothing. Gate pass 2: an empty-body 412 (a bare Kiota
+/// <c>ApiException</c>) is the same precondition failure.
 /// </summary>
 public class DriveItemOperationsPermanentDeleteTests
 {
@@ -47,6 +48,22 @@ public class DriveItemOperationsPermanentDeleteTests
     {
         var (stub, ops) = Build();
         stub.NoContentError = SpeContainerGraphStub.Error(412, "resourceModified", "The resource has changed.");
+
+        var act = () => ops.PermanentDeleteFileAsync("drive-1", "item-1", UploadETag);
+
+        (await act.Should().ThrowAsync<EtagPreconditionFailedException>()).Which.IfMatch.Should().Be(UploadETag);
+    }
+
+    /// <summary>
+    /// Gate pass 2: a 412 whose body is empty (or not OData) reaches the SDK caller as a bare Kiota <see cref="Microsoft.Kiota.Abstractions.ApiException"/>,
+    /// not an <c>ODataError</c>. It is the same precondition failure: never a generic failure, which the removal would answer with
+    /// an unconditional recycle-bin delete of an item that changed.
+    /// </summary>
+    [Fact]
+    public async Task PreconditionFailed_WithAnEmptyBody_ThrowsTheTypedException_NamingTheTag()
+    {
+        var (stub, ops) = Build();
+        stub.NoContentError = new Microsoft.Kiota.Abstractions.ApiException { ResponseStatusCode = 412 };
 
         var act = () => ops.PermanentDeleteFileAsync("drive-1", "item-1", UploadETag);
 
