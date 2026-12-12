@@ -1,8 +1,8 @@
 # Research: a Claude edition of the Legal AI Accelerator (r2)
 
 > **Created** 2026-11-07, from the r1 session's review of the owner's Microsoft 365 app-package research.
-> **Status:** research complete (2026-11-07; findings in §8, reports in `notes/research/`), pre-design. Next step:
-> `design.md` (then `/design-to-spec` → `/project-pipeline`), after the owner answers §8.6.
+> **Status:** research complete (2026-11-07; findings in §8, reports in `notes/research/`). The owner answered §8.6 on
+> 2026-12-12. `design.md` is drafted; next come `/design-to-spec` → `/project-pipeline`.
 > **Relationship:** a separate project, coordinated with `spaarke-legal-ai-accelerator-r1` (Microsoft: Word + Cowork).
 > r1 owns the shared source (`src/accelerators/`) until it merges. This project must not fork it (see §5).
 
@@ -329,6 +329,19 @@ New questions for the owner before `design.md`:
 8. **Anthropic's legal plugins beside Spaarke's (added 2026-12-05, §10):** keep §7.2's "build on Anthropic's legal
    plugins" as recommend-only, or hold that recommendation until collision test L8 shows Spaarke's skills still get
    picked?
+
+**Answered 2026-12-12 (owner: "Use your defaults", accepting the session's recommendations):**
+
+| Q | Answer |
+|---|---|
+| §6 Q2 | **Start now.** `src/accelerators/` has been on master since #3163, so r2 builds against master. RC1 (#2528, a draft) is r1's tracking PR, not a gate |
+| §6 Q3 | **Confirmed:** the two-layer profile (§8.5). The SharePoint team playbook waits for L6 |
+| Q1 | **Positions first, skills second.** The positions seeds are generated from the declared standard by the build |
+| Q2 | **Claude for Legal `commercial-legal`** is the primary seed (its `NDA triage positions` section). The generalist plugin's `legal.local.md` is a second file generated from the same source, so it adds a template, not a second copy to maintain |
+| Q3 | **Pro and up.** The README and the setup skill carry the consumer-terms notice (§8.5) |
+| Q4 | **v2** |
+| Q5 | **The owner's own account** runs L1–L4 and L6–L8. L5's org upload and local Cowork wait for a Team org, and are listed as not yet tested |
+| Q8 | **Hold.** The README recommends Anthropic's plugins only after L8 passes. The seeds ship regardless; until then they are described as files for users who already use those plugins |
 
 ### 8.7 Live tests before the design is frozen
 
