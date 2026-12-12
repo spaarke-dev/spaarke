@@ -1267,6 +1267,62 @@
       "privilege": "prvWritesprk_ProcessingJob",
       "expectedDepth": "Basic",
       "feature": "Processing job rows: written only by the app, end users keep Read (#4025, uac-r2 2026-12-09)"
+    },
+    {
+      "gap": "NOTIFICATIONOUTBOX-4168",
+      "role": "Spaarke Core User",
+      "table": "sprk_notificationoutbox",
+      "privilege": "prvAppendsprk_notificationoutbox",
+      "expectedDepth": "Deep",
+      "feature": "Notification outbox rows: read and written only by the app, no client reads them (#4168)"
+    },
+    {
+      "gap": "NOTIFICATIONOUTBOX-4168",
+      "role": "Spaarke Core User",
+      "table": "sprk_notificationoutbox",
+      "privilege": "prvAppendTosprk_notificationoutbox",
+      "expectedDepth": "Deep",
+      "feature": "Notification outbox rows: read and written only by the app, no client reads them (#4168)"
+    },
+    {
+      "gap": "NOTIFICATIONOUTBOX-4168",
+      "role": "Spaarke Core User",
+      "table": "sprk_notificationoutbox",
+      "privilege": "prvCreatesprk_notificationoutbox",
+      "expectedDepth": "Deep",
+      "feature": "Notification outbox rows: read and written only by the app, no client reads them (#4168)"
+    },
+    {
+      "gap": "NOTIFICATIONOUTBOX-4168",
+      "role": "Spaarke Core User",
+      "table": "sprk_notificationoutbox",
+      "privilege": "prvDeletesprk_notificationoutbox",
+      "expectedDepth": "Deep",
+      "feature": "Notification outbox rows: read and written only by the app, no client reads them (#4168)"
+    },
+    {
+      "gap": "NOTIFICATIONOUTBOX-4168",
+      "role": "Spaarke Core User",
+      "table": "sprk_notificationoutbox",
+      "privilege": "prvReadsprk_notificationoutbox",
+      "expectedDepth": "Deep",
+      "feature": "Notification outbox rows: read and written only by the app, no client reads them (#4168)"
+    },
+    {
+      "gap": "NOTIFICATIONOUTBOX-4168",
+      "role": "Spaarke Core User",
+      "table": "sprk_notificationoutbox",
+      "privilege": "prvSharesprk_notificationoutbox",
+      "expectedDepth": "Deep",
+      "feature": "Notification outbox rows: read and written only by the app, no client reads them (#4168)"
+    },
+    {
+      "gap": "NOTIFICATIONOUTBOX-4168",
+      "role": "Spaarke Core User",
+      "table": "sprk_notificationoutbox",
+      "privilege": "prvWritesprk_notificationoutbox",
+      "expectedDepth": "Deep",
+      "feature": "Notification outbox rows: read and written only by the app, no client reads them (#4168)"
     }
   ]
 }

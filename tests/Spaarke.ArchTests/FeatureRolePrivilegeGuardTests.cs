@@ -730,6 +730,17 @@ public class FeatureRolePrivilegeGuardTests
             ],
             [],
             "tests/Spaarke.ArchTests/ProcessingJobRoleGuardTests.cs"),
+        // #4168: notification outbox rows are read and written by the BFF as the app only, and no client reads them, so no person role
+        // holds any privilege on the table (removals gap NOTIFICATIONOUTBOX-4168). Assign is in the Assign rule above.
+        new("Notification outbox (sprk_notificationoutbox): no person role holds any privilege; the BFF reads and writes the rows as the "
+            + "app (#4168)",
+            [
+                "prvCreatesprk_notificationoutbox", "prvReadsprk_notificationoutbox", "prvWritesprk_notificationoutbox",
+                "prvDeletesprk_notificationoutbox", "prvSharesprk_notificationoutbox", "prvAppendsprk_notificationoutbox",
+                "prvAppendTosprk_notificationoutbox",
+            ],
+            [],
+            "src/server/api/Sprk.Bff.Api/Services/Notifications/OutboxService.cs"),
     ];
 
     /// <summary>A rule that the named roles hold <paramref name="Privileges"/> at no more than <paramref name="MaxDepth"/> (a ceiling;
@@ -2146,14 +2157,16 @@ public class FeatureRolePrivilegeGuardTests
         var changes = LoadRuledChanges(RuledChangesPath);
         // R1 (046b), the 80 of R3 (046c: Basic User is read-only on Spaarke tables), the 5 of ISS028 (correction rows: native write
         // hardening), the 38 of ASSIGN-3245 (#3245: person roles' Assign with no product use, owner 2026-11-26), the 8 of
-        // APPONLY-AI-4013 (#4013: Basic and Core User's Reads on the app-only AI tables) and the 6 of PROCESSINGJOB-4025 (#4025:
-        // Office Add In User's non-Read privileges on sprk_processingjob)
-        Assert.Equal(138, removals.Count);
+        // APPONLY-AI-4013 (#4013: Basic and Core User's Reads on the app-only AI tables), the 6 of PROCESSINGJOB-4025 (#4025:
+        // Office Add In User's non-Read privileges on sprk_processingjob) and the 7 of NOTIFICATIONOUTBOX-4168 (#4168: Core User's
+        // privileges on sprk_notificationoutbox)
+        Assert.Equal(145, removals.Count);
         Assert.Equal(80, removals.Count(r => r.Gap == "R3" && r.Role == Basic));
         Assert.Equal(5, removals.Count(r => r.Gap == WriterOnlyRemovalGap));
         Assert.Equal(38, removals.Count(r => r.Gap == "ASSIGN-3245"));
         Assert.Equal(8, removals.Count(r => r.Gap == "APPONLY-AI-4013"));
         Assert.Equal(6, removals.Count(r => r.Gap == "PROCESSINGJOB-4025"));
+        Assert.Equal(7, removals.Count(r => r.Gap == "NOTIFICATIONOUTBOX-4168"));
         var personRoles = PersonRoles(SolutionsDirectory);
         var roles = LoadRoles(RolesDirectory, removals.Select(r => r.Role));
 
@@ -2294,8 +2307,8 @@ public class FeatureRolePrivilegeGuardTests
     /// <summary>Removal gaps that no expectations file carries yet, each with the newest expectations version it was raised against. The
     /// next release's role-privilege expectations file must carry their entries (managed stage-and-upgrade); then the gap leaves this list.
     /// ISS028 (correction rows: native write hardening, raised against 1.3.1.0) is carried by 1.3.2.0 and left the list; ASSIGN-3245
-    /// (#3245, raised against 1.3.3.0) is carried by 1.3.4.0 and left it. Pending now: APPONLY-AI-4013 (#4013) and PROCESSINGJOB-4025
-    /// (#4025), both raised against 1.3.8.0.</summary>
+    /// (#3245, raised against 1.3.3.0) is carried by 1.3.4.0 and left it. Pending now: APPONLY-AI-4013 (#4013), PROCESSINGJOB-4025
+    /// (#4025) and NOTIFICATIONOUTBOX-4168 (#4168), all raised against 1.3.8.0.</summary>
     internal static readonly IReadOnlyDictionary<string, Version> PendingNextReleaseRemovalGaps =
         new Dictionary<string, Version>(StringComparer.Ordinal)
         {
@@ -2305,6 +2318,9 @@ public class FeatureRolePrivilegeGuardTests
             // #4025 (uac-r2 2026-12-09): Office Add In User's Create, Write, Delete, Share, Append and AppendTo on sprk_processingjob,
             // raised against 1.3.8.0. The next release's expectations file carries each entry in its role's absent list.
             ["PROCESSINGJOB-4025"] = new Version(1, 3, 8, 0),
+            // #4168: Core User's Create, Read, Write, Delete, Share, Append and AppendTo on sprk_notificationoutbox, raised against 1.3.8.0.
+            // The next release's expectations file carries each entry in its role's absent list.
+            ["NOTIFICATIONOUTBOX-4168"] = new Version(1, 3, 8, 0),
         };
 
     /// <summary>Change gaps that no expectations file carries yet, each with the newest expectations version it was raised against; the same
@@ -2481,9 +2497,9 @@ public class FeatureRolePrivilegeGuardTests
 
         // The pending gaps (the next release's expectations file takes them) are left out here, and held by their own ratchet, which
         // fails once a newer expectations file than the one a gap was raised against leaves the gap's entries out.
-        // ISS028 left the list when 1.3.2.0 carried it; ASSIGN-3245 (#3245) left it when 1.3.4.0 carried it. APPONLY-AI-4013 (#4013)
-        // and PROCESSINGJOB-4025 (#4025) wait for the release after 1.3.8.0.
-        Assert.Equal(new[] { "APPONLY-AI-4013", "PROCESSINGJOB-4025" }, PendingNextReleaseRemovalGaps.Keys.Order(StringComparer.Ordinal).ToArray());
+        // ISS028 left the list when 1.3.2.0 carried it; ASSIGN-3245 (#3245) left it when 1.3.4.0 carried it. APPONLY-AI-4013 (#4013),
+        // PROCESSINGJOB-4025 (#4025) and NOTIFICATIONOUTBOX-4168 (#4168) wait for the release after 1.3.8.0.
+        Assert.Equal(new[] { "APPONLY-AI-4013", "NOTIFICATIONOUTBOX-4168", "PROCESSINGJOB-4025" }, PendingNextReleaseRemovalGaps.Keys.Order(StringComparer.Ordinal).ToArray());
         var pendingProblems = PendingRemovalProblems(allRemovals, PendingNextReleaseRemovalGaps, LoadAllExpectations(ExpectationsDirectory));
         Assert.True(pendingProblems.Count == 0, "Pending removal gaps:\n  " + string.Join("\n  ", pendingProblems));
         var removals = allRemovals.Where(r => !PendingNextReleaseRemovalGaps.ContainsKey(r.Gap)).ToList();
@@ -2538,7 +2554,8 @@ public class FeatureRolePrivilegeGuardTests
         var changes = LoadRuledChanges(RuledChangesPath);
         var allReleases = LoadAllExpectations(ExpectationsDirectory);
 
-        // must-not-fire: the real files and list (APPONLY-AI-4013 and PROCESSINGJOB-4025 are pending, raised against the newest file)
+        // must-not-fire: the real files and list (APPONLY-AI-4013, PROCESSINGJOB-4025 and NOTIFICATIONOUTBOX-4168 are pending, raised
+        // against the newest file)
         Assert.Empty(PendingRemovalProblems(allRemovals, PendingNextReleaseRemovalGaps, allReleases));
 
         // The controls below replay ISS028's history, whatever gaps are pending now: raised against 1.3.1.0, before
