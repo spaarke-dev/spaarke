@@ -2875,8 +2875,6 @@ internal class OfficeService : IOfficeService, IOfficeSubmissionEmailSave
     /// NOTHING and does not fall back to the recycle-bin delete: <c>office_copy_upload_not_removed</c>, reason
     /// <c>item_changed_since_upload</c>. An upload that returned no eTag is never permanently deleted: the recycle-bin delete, with
     /// the alert's reason <c>no_etag</c>.
-    /// Gate F1 round (K4): after a 412, the item's current eTag and then its hash are re-read; when the hash still equals
-    /// <paramref name="uploadHash"/> the permanent delete is retried ONCE with that eTag, otherwise nothing is deleted.
     /// Gate pass 1 (F4): only an item this request CREATED (<paramref name="createdByThisUpload"/>,
     /// <see cref="OfficeStorageUploader.UploadResult.CreatedByThisUpload"/>) may be permanently deleted. An item the upload reclaimed
     /// (the name-collision reclaim of an orphan, <see cref="ConflictBehavior.Replace"/>) existed before, with its own version
@@ -2919,22 +2917,6 @@ internal class OfficeService : IOfficeService, IOfficeSubmissionEmailSave
             else
             {
                 var outcome = await _storageUploader.PermanentDeleteFromSpeAsync(driveId, itemId, uploadETag, removalToken);
-                if (outcome == OfficeStorageUploader.PermanentDeleteOutcome.PreconditionFailed)
-                {
-                    // Gate F1 round (K4): SharePoint may move an item's eTag on its own after the upload (a property write). The item
-                    // is retried ONCE, only when it still provably holds this upload: its current eTag is read FIRST, then its hash,
-                    // which must still equal this upload's (the D1 baseline). The retry is conditional on that eTag, so a change after
-                    // the hash read answers 412 again. Anything else deletes nothing (below: item_changed_since_upload).
-                    var currentETag = await _storageUploader.ReadCurrentETagAsync(driveId, itemId, removalToken);
-                    var hashNow = string.IsNullOrWhiteSpace(currentETag)
-                        ? null
-                        : await _storageUploader.ReadQuickXorHashAsync(driveId, itemId, removalToken);
-                    if (hashNow is not null && string.Equals(hashNow, uploadHash, StringComparison.Ordinal))
-                    {
-                        outcome = await _storageUploader.PermanentDeleteFromSpeAsync(driveId, itemId, currentETag!, removalToken);
-                    }
-                }
-
                 if (outcome == OfficeStorageUploader.PermanentDeleteOutcome.Deleted)
                 {
                     _logger.LogInformation(
@@ -2946,7 +2928,9 @@ internal class OfficeService : IOfficeService, IOfficeSubmissionEmailSave
                 if (outcome == OfficeStorageUploader.PermanentDeleteOutcome.PreconditionFailed)
                 {
                     // K3: the item changed after this request's upload. It is no longer provably the own upload: nothing is
-                    // deleted, and no other delete is tried.
+                    // deleted, and no other delete is tried. Gate pass 2 (F2): never retried either, not even when the hash is
+                    // unchanged: an identical-bytes Replace (a retried or double-clicked save) moves the eTag but not the hash, so
+                    // the item may now be another request's.
                     LogOwnCopyUploadNotRemoved(jobId, driveId, itemId, canonicalId, "item_changed_since_upload");
                     return;
                 }
