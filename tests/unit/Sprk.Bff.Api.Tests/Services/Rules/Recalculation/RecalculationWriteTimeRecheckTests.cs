@@ -7,6 +7,7 @@ using Sprk.Bff.Api.Services.Dataverse;
 using Sprk.Bff.Api.Services.Rules.Evaluation;
 using Sprk.Bff.Api.Services.Rules.Execution;
 using Sprk.Bff.Api.Services.Rules.Execution.Core;
+using Sprk.Bff.Api.Services.Rules.Execution.Outcomes.Events;
 using Sprk.Bff.Api.Services.Rules.Execution.Outcomes.Fields;
 using Sprk.Bff.Api.Services.Rules.Recalculation;
 using Xunit;
@@ -25,6 +26,7 @@ public class RecalculationWriteTimeRecheckTests
     private static readonly Guid RunA = Guid.Parse("413a3000-0000-4000-8000-0000000f1001");
     private static readonly Guid RunB = Guid.Parse("413a3000-0000-4000-8000-0000000f1002");
     private static readonly Guid RollbackRun = Guid.Parse("413a3000-0000-4000-8000-0000000f10b1");
+    private static readonly Guid EvaluationV2 = Guid.Parse("413a3000-0000-4000-8000-0000000e1002");
 
     private static readonly LocalDate Due = new(2027, 3, 1);
     private static readonly LocalDate Final = new(2027, 6, 1);
@@ -193,6 +195,7 @@ public class RecalculationWriteTimeRecheckTests
         var applied = await world.Service().ApplyAsync(set, null, CancellationToken.None);
 
         applied.Items.Should().HaveCount(2).And.OnlyContain(i => i.State == RecalculationItemState.Refused && i.Code == EngineEventWriter.MatchKeyChangedCode);
+        applied.Claims.Should().BeEmpty("a Task refused for its key is not claimed (coordinator 2026-12-11)");
         world.Updates.Should().BeEmpty();
         DatesOf(world, task).Should().Be(before);
     }
@@ -360,6 +363,7 @@ public class RecalculationWriteTimeRecheckTests
         var applied = await world.Service().ApplyAsync(set, null, CancellationToken.None);
 
         applied.Items.Should().HaveCount(2).And.OnlyContain(i => i.State == RecalculationItemState.Refused && i.Code == EngineEventWriter.NotEngineTaskCode);
+        applied.Claims.Should().BeEmpty("a row refused as not an engine Task is not claimed (coordinator 2026-12-11)");
         world.Updates.Should().BeEmpty();
     }
 
@@ -382,10 +386,108 @@ public class RecalculationWriteTimeRecheckTests
     private static OutcomePlan V2Of(params string[] members) =>
         W.Plan(W.Release2, members.Select(m => (PlanIntent)W.TaskIntent(m, 2, NewDue, NewFinal)).ToArray());
 
+    // ── Follow-up 1 (coordinator 2026-12-11): a Task refused as no longer open work at apply is still claimed, as compute claims one (D12) ──
+
+    [Theory]
+    [MemberData(nameof(NotOpenWork))]
+    public async Task NotOpenWorkAtApply_MustFire_TheNewVersionIntentIsClaimed_SoTheNextEvaluateIsAlreadyApplied(string state)
+    {
+        var world = await DocketAsync();
+        var task = world.TaskOf("m1").Id;
+        var set = await world.ComputeAsync(RunA, V2(), W.Release2);
+        MakeNotOpenWork(world, task, state);
+
+        var applied = await world.Service().ApplyAsync(set, null, CancellationToken.None);
+
+        applied.Items.Should().OnlyContain(i => i.State == RecalculationItemState.Refused && i.Code == EngineEventWriter.NotOpenWorkCode);
+        var claim = applied.Claims.Should().ContainSingle().Which;
+        claim.Outcome.Should().Be(EngineEventCreateOutcome.Created);
+        ClaimOnlyRow.Is(world.Rows[claim.ClaimEventId!.Value]).Should().BeTrue("D7: a claim-only row, the Task itself is not touched");
+        world.Updates.Should().BeEmpty();
+        var rows = world.EngineRows.Count;
+
+        var evaluated = await world.EvaluateAsync(V2(), EvaluationV2, W.Release2);
+
+        evaluated.Intents.Should().ContainSingle().Which.State.Should().Be(nameof(IntentState.AlreadyApplied));
+        world.EngineRows.Should().HaveCount(rows, "the obligation does not come back as a new Task");
+    }
+
+    // ── Follow-up 2 and the uac-r2 F1-4 ruling: rollback names what the apply held and lists the held changes it leaves open ──
+
+    /// <summary>Docketed, computed V2, then a person moves both dates before the apply, so the apply holds every column of m1.</summary>
+    private static async Task<(W World, Guid Task, RecalculationChangeSet Set, RecalculationWriteResult Applied)> AppliedAllHeldAsync()
+    {
+        var world = await DocketAsync();
+        var task = world.TaskOf("m1").Id;
+        var set = await world.ComputeAsync(RunA, V2(), W.Release2);
+        world.PersonEdits(task, EventStateColumns.DueDate, new DateOnly(2027, 3, 9));
+        world.PersonEdits(task, EngineEventColumns.FinalDueDate, new DateOnly(2027, 6, 9));
+        var applied = await world.Service().ApplyAsync(set, null, CancellationToken.None);
+        applied.Items.Should().HaveCount(2).And.OnlyContain(i => i.State == RecalculationItemState.Held && i.HeldChangeId != null);
+        return (world, task, set, applied);
+    }
+
+    [Fact]
+    public async Task RollbackOfATaskTheApplyHeldWhole_MustFire_IsNotApplied_NotSuperseded_AndNamesTheHeldChange()
+    {
+        var (world, task, set, applied) = await AppliedAllHeldAsync();
+        var updates = world.Updates.Count;
+
+        var rolledBack = await world.Rollback().RollbackAsync(set, RollbackRun, null, CancellationToken.None);
+
+        rolledBack.Items.Should().BeEquivalentTo(applied.Items.Select(i =>
+            new RecalculationItemOutcome(task, i.Column, RecalculationItemState.Refused, RecalculationCodes.RollbackNotApplied, i.HeldChangeId)));
+        world.Updates.Should().HaveCount(updates, "the run never wrote the Task, so nothing is rolled back");
+        DatesOf(world, task).Should().Be((new DateOnly(2027, 3, 9), new DateOnly(2027, 6, 9), EvaluationV1.ToString("D")));
+    }
+
+    [Fact]
+    public async Task Rollback_MustFire_ListsTheOpenHeldChangesTheApplyRaised()
+    {
+        var world = await DocketAsync();
+        var task = world.TaskOf("m1").Id;
+        var set = await world.ComputeAsync(RunA, V2(), W.Release2);
+        world.PersonEdits(task, EngineEventColumns.FinalDueDate, new DateOnly(2027, 6, 20)); // after compute: the apply holds this column only
+        var applied = await world.Service().ApplyAsync(set, null, CancellationToken.None);
+        var heldId = applied.Items.Single(i => i.State == RecalculationItemState.Held).HeldChangeId!.Value;
+
+        var rolledBack = await world.Rollback().RollbackAsync(set, RollbackRun, null, CancellationToken.None);
+
+        rolledBack.OpenHeldChangeIds.Should().Equal([heldId], "accepting it later would write the rolled-back value; the operator must see it");
+        rolledBack.Items.Single(i => i.Column == EventStateColumns.DueDate).State.Should().Be(RecalculationItemState.Written);
+    }
+
+    [Fact]
+    public async Task Rollback_Control_AClosedHeldChangeIsNotListed()
+    {
+        var (world, _, set, applied) = await AppliedAllHeldAsync();
+        var closed = applied.Items[0].HeldChangeId!.Value;
+        world.Rows[closed][EventStateColumns.StateCode] = new OptionSetValue(1);
+
+        var rolledBack = await world.Rollback().RollbackAsync(set, RollbackRun, null, CancellationToken.None);
+
+        rolledBack.OpenHeldChangeIds.Should().Equal([applied.Items[1].HeldChangeId!.Value]);
+    }
+
+    [Fact]
+    public async Task Rollback_MustFire_AHeldChangeAPersonCreated_IsNotListed_AndDoesNotMakeAnItemNotApplied()
+    {
+        var (world, task, set, applied) = await AppliedAllHeldAsync();
+        foreach (var held in applied.Items.Select(i => i.HeldChangeId!.Value))
+            world.Rows[held][RunRecorder.CreatedByColumn] = new EntityReference("systemuser", W.Person); // K3: the stamps are not field-secured
+
+        var rolledBack = await world.Rollback().RollbackAsync(set, RollbackRun, null, CancellationToken.None);
+
+        rolledBack.OpenHeldChangeIds.Should().BeEmpty();
+        rolledBack.Items.Should().HaveCount(2).And.OnlyContain(i => i.Code == RecalculationCodes.RollbackSuperseded && i.HeldChangeId == null);
+        DatesOf(world, task).Run.Should().Be(EvaluationV1.ToString("D"));
+    }
+
     [Fact]
     public void TheNewCodes_FitTheErrorCodeColumn()
     {
         RecalculationCodes.RollbackSuperseded.Should().Be("rules.recalc.rollback_superseded");
+        RecalculationCodes.RollbackNotApplied.Should().Be("rules.recalc.rollback_not_applied");
         RecalculationCodes.RowNotSelected.Should().Be("rules.recalc.row_not_selected");
         new[] { EngineEventWriter.NotOpenWorkCode, EngineEventWriter.MatchKeyChangedCode, EngineEventWriter.RunSupersededCode, EngineEventWriter.NotEngineTaskCode }
             .Should().OnlyContain(c => c.Length <= 50 && c.StartsWith("engine_write.", StringComparison.Ordinal));

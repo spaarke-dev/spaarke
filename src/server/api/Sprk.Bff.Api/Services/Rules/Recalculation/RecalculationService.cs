@@ -36,7 +36,13 @@ internal static class RecalculationCodes
     /// </summary>
     internal const string RowNotSelected = "rules.recalc.row_not_selected";
 
-    internal static readonly IReadOnlyList<string> All = [RollbackEmptyBefore, ClaimUnavailable, StillChanging, RollbackSuperseded, RowNotSelected];
+    /// <summary>
+    /// Rollback of an item whose column the change set's apply HELD (a held change that run raised for the Task and column, proposing the
+    /// item's after-value): the run never wrote it, so there is nothing to roll back. Nothing is written.
+    /// </summary>
+    internal const string RollbackNotApplied = "rules.recalc.rollback_not_applied";
+
+    internal static readonly IReadOnlyList<string> All = [RollbackEmptyBefore, ClaimUnavailable, StillChanging, RollbackSuperseded, RowNotSelected, RollbackNotApplied];
 }
 
 /// <summary>One Action's already-evaluated input to <see cref="RecalculationService.ComputeAsync"/> (D-413 compute seam: 413a-4's job evaluates).</summary>
@@ -81,6 +87,12 @@ internal sealed record RecalculationWriteResult(
     string? RefusedCode, IReadOnlyList<RecalculationItemOutcome> Items, IReadOnlyList<RecalculationClaimOutcome> Claims)
 {
     internal static RecalculationWriteResult Refused(string code) => new(code, [], []);
+
+    /// <summary>
+    /// A rollback only: the held changes the change set's apply raised that are still open (uac-r2 ruling on F1-4). The rollback leaves them
+    /// open; the accept path must refuse them (see <c>RollbackService</c>). Their number is <c>OpenHeldChangeIds.Count</c>.
+    /// </summary>
+    internal IReadOnlyList<Guid> OpenHeldChangeIds { get; init; } = [];
 
     internal int Count(RecalculationItemState state) => Items.Count(i => i.State == state);
 }
@@ -298,7 +310,11 @@ internal sealed class RecalculationService
             }
 
             outcomes.AddRange(mine);
-            if (mine.All(o => o.State is RecalculationItemState.Written or RecalculationItemState.Held or RecalculationItemState.HeldSecureWaiting))
+            // D7, and D12 at write time (coordinator 2026-12-11): a Task that stopped being open work since compute is not moved, but its
+            // new-version intent is still claimed, as compute claims a completed, closed or Pending Task; otherwise the next evaluate re-creates
+            // it. Never for a Task refused for its key or as not an engine Task, and never for a secure one (it returned above).
+            if (mine.All(o => o.State is RecalculationItemState.Written or RecalculationItemState.Held or RecalculationItemState.HeldSecureWaiting
+                              || (o.State == RecalculationItemState.Refused && o.Code == EngineEventWriter.NotOpenWorkCode)))
                 claims.Add(await ClaimAsync(route, task.First(), changeSet.ReleaseId, correlationId, ct).ConfigureAwait(false));
         }
 

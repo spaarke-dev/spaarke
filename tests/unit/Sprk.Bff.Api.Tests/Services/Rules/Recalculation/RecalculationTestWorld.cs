@@ -156,7 +156,7 @@ internal sealed class RecalculationWorld
 
     public RecalculationService Service() => new(_dataverse.Object, Fields(), Creator, Log.For<RecalculationService>());
 
-    public RollbackService Rollback() => new(Fields(), Log.For<RollbackService>());
+    public RollbackService Rollback() => new(_dataverse.Object, Fields(), Log.For<RollbackService>());
 
     /// <summary>
     /// The real undo (task 403) of the Action as a completion Action, over this table (D9). The Action is made an engine row, and its

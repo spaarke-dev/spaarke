@@ -1,4 +1,8 @@
+using Microsoft.Xrm.Sdk;
+using Microsoft.Xrm.Sdk.Query;
+using Spaarke.Dataverse;
 using Sprk.Bff.Api.Services.Rules.Execution;
+using Sprk.Bff.Api.Services.Rules.Execution.Outcomes.Events;
 using Sprk.Bff.Api.Services.Rules.Execution.Outcomes.Fields;
 
 namespace Sprk.Bff.Api.Services.Rules.Recalculation;
@@ -17,7 +21,15 @@ namespace Sprk.Bff.Api.Services.Rules.Recalculation;
 /// secure or Restricted is written nothing, all its items <see cref="RecalculationItemState.HeldSecureWaiting"/> (F1-2). The writer then
 /// refuses, in the read its conditional update is bound to, a Task that is no longer open work (F1-1), one that no longer carries the item's
 /// source Action and member key (F1-2), and one last written by any run but the change set's or this rollback's
-/// (<see cref="RecalculationCodes.RollbackSuperseded"/>, F1-3: a later run took the row, or the set was never applied to it).</para>
+/// (<see cref="RecalculationCodes.RollbackSuperseded"/>, F1-3: a later run took the row, or the set was never applied to it). Such an item is
+/// <see cref="RecalculationCodes.RollbackNotApplied"/> instead when the apply HELD that column: a held change the change set's run raised for
+/// this Task and column, proposing the item's after-value, is under the Task's source Action (that held change's id is on the item). Either way
+/// nothing is written; only the code differs.</para>
+/// <para><b>Open held changes (uac-r2 ruling on F1-4).</b> A rollback does not close the held changes its run's apply raised: accepting one
+/// later would write the rolled-back value. The result lists every one still open (<see cref="RecalculationWriteResult.OpenHeldChangeIds"/>, the
+/// same ids apply returned in <see cref="RecalculationItemOutcome.HeldChangeId"/>), read back because apply's outcomes are not stored. Only rows
+/// the app created count (K3: the stamp columns are not field-secured). Until a decline path exists, the accept path refuses them (the
+/// preconditions pinned by <c>AcceptHeldChangeUnreachableGuardTests</c>).</para>
 /// <para><b>Empty before-value.</b> The writer cannot clear a date, so such an item is not rolled back: it is reported per item as
 /// <see cref="RecalculationCodes.RollbackEmptyBefore"/> and counted, never cleared and never skipped silently.</para>
 /// <para><b>Stamp.</b> The Task's earlier stamp (<see cref="ChangeSetItem.BeforeStamp"/>) is written back with the before-value (FR-14), under
@@ -30,11 +42,13 @@ namespace Sprk.Bff.Api.Services.Rules.Recalculation;
 /// </remarks>
 internal sealed class RollbackService
 {
+    private readonly IGenericEntityService _dataverse;
     private readonly UpdateFieldHandler _fields;
     private readonly ILogger<RollbackService> _logger;
 
-    public RollbackService(UpdateFieldHandler fields, ILogger<RollbackService> logger)
+    public RollbackService(IGenericEntityService dataverse, UpdateFieldHandler fields, ILogger<RollbackService> logger)
     {
+        _dataverse = dataverse ?? throw new ArgumentNullException(nameof(dataverse));
         _fields = fields ?? throw new ArgumentNullException(nameof(fields));
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
     }
@@ -54,6 +68,11 @@ internal sealed class RollbackService
         var route = new EngineRunRoute(EngineRunKind.Recalculation, rollbackRunId);
         var derivation = $"Rollback of recalculation run {changeSet.RunId:D}";
         var outcomes = new List<RecalculationItemOutcome>();
+        var app = await _dataverse.GetCurrentIdentityIdAsync(ct).ConfigureAwait(false);
+        var heldByTheRun = new Dictionary<Guid, IReadOnlyList<HeldByTheRun>>();
+        foreach (var actionId in changeSet.Items.Where(i => i.Kind == ChangeSetItemKind.Changed).Select(i => i.Key.SourceActionId).Distinct())
+            heldByTheRun[actionId] = await HeldChangesOfRunAsync(actionId, changeSet.RunId, app, ct).ConfigureAwait(false);
+
         foreach (var task in changeSet.Items.Where(i => i.Kind == ChangeSetItemKind.Changed).GroupBy(i => i.TaskId!.Value))
         {
             // uac-r2 pass 1 F1-2: a Task that became secure or Restricted since compute is written nothing: every item of it waits for 413c.
@@ -77,17 +96,64 @@ internal sealed class RollbackService
                 // F1-1 / F1-2 in the writer's read; F1-3: only a row this change set's run last wrote (or this rollback, a repeat) is restored.
                 var outcome = await RecalculationService.WriteAsync(_fields, route, item, value: before, expected: item.After, item.EarlierStamp(),
                     derivation, correlationId, expectedRunId: changeSet.RunId, ct).ConfigureAwait(false);
-                outcomes.Add(outcome.Code == EngineEventWriter.RunSupersededCode ? outcome with { Code = RecalculationCodes.RollbackSuperseded } : outcome);
+                if (outcome.Code == EngineEventWriter.RunSupersededCode)
+                {
+                    // The run never wrote this column when its apply held it: "not applied", not "superseded" (coordinator 2026-12-11).
+                    var proposed = FieldProvenance.Canonical(item.After!.Value);
+                    var heldHere = heldByTheRun[item.Key.SourceActionId]
+                        .FirstOrDefault(h => h.TaskId == task.Key && h.Column == item.Column && h.Proposed == proposed);
+                    outcome = heldHere is null
+                        ? outcome with { Code = RecalculationCodes.RollbackSuperseded }
+                        : outcome with { Code = RecalculationCodes.RollbackNotApplied, HeldChangeId = heldHere.Id };
+                }
+
+                outcomes.Add(outcome);
             }
         }
 
-        var result = new RecalculationWriteResult(null, outcomes, []);
+        var result = new RecalculationWriteResult(null, outcomes, [])
+        {
+            OpenHeldChangeIds = heldByTheRun.Values.SelectMany(h => h).Where(h => h.Open).Select(h => h.Id).Distinct().ToList(),
+        };
         _logger.LogInformation(
-            "[RULES-RECALC] rollback {RunId} of run {ChangeSetRun}: {Written} restored, {Held} held, {Waiting} held secure, {Empty} empty before-value, {Superseded} superseded, {Other} not written.",
+            "[RULES-RECALC] rollback {RunId} of run {ChangeSetRun}: {Written} restored, {Held} held, {Waiting} held secure, {Empty} empty before-value, {Superseded} superseded or not applied, {Other} not written, {OpenHeld} held changes of the run still open.",
             rollbackRunId, changeSet.RunId, result.Count(RecalculationItemState.Written), result.Count(RecalculationItemState.Held),
             result.Count(RecalculationItemState.HeldSecureWaiting), result.Count(RecalculationItemState.EmptyBefore),
-            result.Items.Count(i => i.Code == RecalculationCodes.RollbackSuperseded),
-            result.Count(RecalculationItemState.NotFound) + result.Count(RecalculationItemState.Refused) + result.Count(RecalculationItemState.Conflict));
+            result.Items.Count(i => i.Code is RecalculationCodes.RollbackSuperseded or RecalculationCodes.RollbackNotApplied),
+            result.Count(RecalculationItemState.NotFound) + result.Count(RecalculationItemState.Refused) + result.Count(RecalculationItemState.Conflict),
+            result.OpenHeldChangeIds.Count);
         return result;
+    }
+
+    /// <summary>A held change the change set's run raised: its row, the Task, column and proposed value from its key, and whether it is open.</summary>
+    private sealed record HeldByTheRun(Guid Id, Guid TaskId, string Column, string Proposed, bool Open);
+
+    /// <summary>
+    /// The held changes the change set's run <paramref name="runId"/> raised under <paramref name="sourceActionId"/>, parsed from their keys
+    /// (<see cref="HeldFieldChange.TryParseKey"/>). Only rows the app itself created (<paramref name="app"/>; K3). App-only; ids and keys only.
+    /// A held change an EARLIER run raised and this run's apply found already open (<c>AlreadyRaised</c>) carries that run's id and is not
+    /// found here (a known limit: the item is then reported superseded).
+    /// </summary>
+    private async Task<IReadOnlyList<HeldByTheRun>> HeldChangesOfRunAsync(Guid sourceActionId, Guid runId, Guid app, CancellationToken ct)
+    {
+        var query = new QueryExpression(EngineEventColumns.Table)
+        {
+            ColumnSet = new ColumnSet(EngineEventColumns.IntentKey, EventStateColumns.StateCode,
+                Evaluation.RunRecorder.CreatedByColumn, Evaluation.RunRecorder.CreatedOnBehalfByColumn),
+            TopCount = RecalculationChangeSet.MaxItems,
+        };
+        query.Criteria.AddCondition(EngineEventColumns.SourceAction, ConditionOperator.Equal, sourceActionId);
+        query.Criteria.AddCondition(EngineEventColumns.RunId, ConditionOperator.Equal, runId.ToString("D"));
+        query.Criteria.AddCondition(CreateTaskHandler.TypeCodeColumn, ConditionOperator.Equal, HeldFieldChange.TypeCode);
+        var rows = (await _dataverse.RetrieveMultipleAsync(query, ct).ConfigureAwait(false)).Entities;
+        var held = new List<HeldByTheRun>();
+        foreach (var row in rows.Where(r => EngineTaskRow.IsAppCreated(r, app)))
+        {
+            if (HeldFieldChange.TryParseKey(row.GetAttributeValue<string>(EngineEventColumns.IntentKey)) is { } key)
+                held.Add(new HeldByTheRun(row.Id, key.TargetId, key.Column, key.ProposedValue,
+                    row.GetAttributeValue<OptionSetValue>(EventStateColumns.StateCode) is null or { Value: EventStatusCode.StateActive }));
+        }
+
+        return held;
     }
 }
