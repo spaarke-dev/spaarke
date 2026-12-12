@@ -38,6 +38,8 @@ public sealed partial class SecureChildOwnershipAiToolTests
         { "sprk_policyversion", "statecode" },
         { "sprk_policyversion", "statuscode" },
         { "sprk_policyversion", "sprk_publishstate" },
+        // uac-r2 pass 2 F4-1.
+        { "sprk_policyversion", "sprk_authoredby" },
     };
 
     [Theory(DisplayName = "418 uac-r2 item 2 (must fire): the chat update tool refuses a policy item naming a rule column, at validation and on execute, with nothing read or written")]

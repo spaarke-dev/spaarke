@@ -59,7 +59,8 @@ public sealed class PolicyRuleColumnsWriterOnlyTests
     [
         DocketingSettingsStore.RuleBodyColumn, DocketingSettingsStore.InForceFromColumn, DocketingSettingsStore.InForceToColumn,
         DocketingSettingsStore.VersionNumberColumn, DocketingSettingsStore.RuleTypeColumn, DocketingSettingsStore.VersionPolicyColumn,
-        "sprk_publishstate", "sprk_procedureversion", "sprk_basedonversion", "sprk_proposalstatus", "statecode", "statuscode",
+        "sprk_publishstate", "sprk_procedureversion", "sprk_basedonversion", "sprk_proposalstatus", DocketingSettingsStore.AuthoredByColumn,
+        "statecode", "statuscode",
     ];
 
     private static IEnumerable<(string Table, string Column)> All() =>
@@ -90,7 +91,7 @@ public sealed class PolicyRuleColumnsWriterOnlyTests
             "sprk_currentversion", "sprk_policycode", "sprk_domain", "sprk_enabled", "sprk_ruleset", "sprk_matter", "statecode", "statuscode");
         VersionColumns.Should().Equal(
             "sprk_rulebody", "sprk_inforcefrom", "sprk_inforceto", "sprk_versionnumber", "sprk_ruletype", "sprk_policy",
-            "sprk_publishstate", "sprk_procedureversion", "sprk_basedonversion", "sprk_proposalstatus", "statecode", "statuscode");
+            "sprk_publishstate", "sprk_procedureversion", "sprk_basedonversion", "sprk_proposalstatus", "sprk_authoredby", "statecode", "statuscode");
     }
 
     [Fact(DisplayName = "418 uac-r2 item 2: the registry declares the rule columns writer-only; the generic create stays refused, the tables are not writer-only tables, and Repair skips them")]

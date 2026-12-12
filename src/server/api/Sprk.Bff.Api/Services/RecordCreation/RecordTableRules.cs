@@ -639,6 +639,8 @@ internal static partial class RecordTableRules
                 Sprk.Bff.Api.Services.Finance.RuleSetService.ProcedureVersionColumn,
                 Sprk.Bff.Api.Services.Finance.Procedures.ProcedureAssignmentService.BasedOnVersionColumn,
                 "sprk_proposalstatus",
+                // uac-r2 pass 2 F4-1: who authored a version (the settings-versions route and the ontology history show it).
+                Sprk.Bff.Api.Services.Rules.Admin.DocketingSettingsStore.AuthoredByColumn,
                 "statecode",
                 "statuscode"),
             GenericCreateOnlyRefused = true,
