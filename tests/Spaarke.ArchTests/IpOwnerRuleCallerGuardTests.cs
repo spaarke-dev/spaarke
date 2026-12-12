@@ -15,6 +15,10 @@ namespace Spaarke.ArchTests;
 /// a default team for an IP table, and no path reaches the IP team without the table-set rule;</item>
 /// <item><see cref="IpRecordOwnerTeam.IdentifyAsync"/> and <see cref="IpRecordOwnerTeam.MembersTeamAsync"/> are called only from the
 /// resolver's <c>IpOwnerTeamForAsync</c>;</item>
+/// <item>(uac-r2 pass 1, by exact overload) the internal name-parameterised <c>RestrictedContentOwnerTeam.IdentifyAsync(dataverse,
+/// teamName, …)</c> is called only from the public restricted-content overload and <see cref="IpRecordOwnerTeam.IdentifyAsync"/>,
+/// and the default-team reads (<c>ReadDefaultOwnerTeamAsync</c>, <c>RecordOwnerLookupCache.DefaultOwnerTeamAsync</c>) only from
+/// <c>ResolveDefaultOwnerTeamAsync</c>;</item>
 /// <item>no IP writer (a type in <c>Sprk.Bff.Api.Services.Ip</c>: the census entries' IP writers, design K1) builds its owner
 /// question with <see cref="RecordOwnershipContext.ContentOf"/>, <see cref="RecordOwnershipContext.ForParents"/>, a
 /// <see cref="RecordOwnershipContext.WhenUnfiled"/> option or <see cref="RecordOwnershipContext.KeepCreatorUnlessTargetIsTeamOwned"/>.</item>
@@ -116,6 +120,113 @@ public class IpOwnerRuleCallerGuardTests
         Assert.Equal(new[] { nameof(IpOwnerControlContentOfCaller), nameof(IpOwnerControlKeepCreatorCaller) }, banned);
     }
 
+    // ── uac-r2 pass 1: exact-overload pins (an overload shares its name, so these match by metadata identity) ─────────
+
+    /// <summary>The internal name-parameterised identify (<c>IdentifyAsync(dataverse, teamName, unit, secure, ct)</c>): it takes
+    /// ANY team name, so only the restricted-content public overload (its own configured name) and
+    /// <see cref="IpRecordOwnerTeam.IdentifyAsync"/> (the IP owner team's configured name) call it.</summary>
+    internal static readonly MethodInfo NamedIdentify = typeof(RestrictedContentOwnerTeam).GetMethod(
+        nameof(RestrictedContentOwnerTeam.IdentifyAsync), BindingFlags.NonPublic | BindingFlags.Static,
+        [typeof(Spaarke.Dataverse.IGenericEntityService), typeof(string), typeof(Guid), typeof(Guid?), typeof(CancellationToken)])
+        ?? throw new InvalidOperationException("RestrictedContentOwnerTeam's name-parameterised IdentifyAsync is gone: update this pin.");
+
+    private static readonly MethodInfo PublicIdentify = typeof(RestrictedContentOwnerTeam).GetMethod(
+        nameof(RestrictedContentOwnerTeam.IdentifyAsync), BindingFlags.Public | BindingFlags.Static,
+        [typeof(Spaarke.Dataverse.IGenericEntityService), typeof(Microsoft.Extensions.Configuration.IConfiguration), typeof(Guid), typeof(Guid?), typeof(CancellationToken)])
+        ?? throw new InvalidOperationException("RestrictedContentOwnerTeam's public IdentifyAsync is gone: update this pin.");
+
+    private static readonly MethodInfo IpIdentify = typeof(IpRecordOwnerTeam).GetMethod(
+        nameof(IpRecordOwnerTeam.IdentifyAsync), BindingFlags.Public | BindingFlags.Static)
+        ?? throw new InvalidOperationException("IpRecordOwnerTeam.IdentifyAsync is gone: update this pin.");
+
+    /// <summary>The default-team reads: the resolver's Dataverse read and the lookup cache's per-unit memo.</summary>
+    internal static readonly MethodInfo ReadDefaultTeam = typeof(RecordOwnershipResolver).GetMethod(
+        "ReadDefaultOwnerTeamAsync", BindingFlags.NonPublic | BindingFlags.Instance)
+        ?? throw new InvalidOperationException("RecordOwnershipResolver.ReadDefaultOwnerTeamAsync is gone: update this pin.");
+
+    internal static readonly MethodInfo CachedDefaultTeam = typeof(RecordOwnerLookupCache).GetMethod(
+        "DefaultOwnerTeamAsync", BindingFlags.NonPublic | BindingFlags.Instance)
+        ?? throw new InvalidOperationException("RecordOwnerLookupCache.DefaultOwnerTeamAsync is gone: update this pin.");
+
+    private static readonly MethodInfo ResolveDefaultTeam = typeof(RecordOwnershipResolver).GetMethod(
+        DefaultTeam, BindingFlags.NonPublic | BindingFlags.Instance)
+        ?? throw new InvalidOperationException("RecordOwnershipResolver.ResolveDefaultOwnerTeamAsync is gone: update this pin.");
+
+    /// <summary>(target, the one allowed source method). The default-team reads are reached only from
+    /// <c>ResolveDefaultOwnerTeamAsync</c>, which <see cref="AllowList"/> pins to <c>OrdinaryAnswerAsync</c>; a call from a lambda
+    /// inside the allowed method (the cache's read delegate) counts as that method.</summary>
+    internal static readonly IReadOnlyList<(MethodInfo Target, MethodInfo Caller)> ExactAllowList =
+    [
+        (NamedIdentify, PublicIdentify),
+        (NamedIdentify, IpIdentify),
+        (ReadDefaultTeam, ResolveDefaultTeam),
+        (CachedDefaultTeam, ResolveDefaultTeam),
+    ];
+
+    [Fact(DisplayName = "Task 038 (uac-r2 pass 1): the named identify and the default-team reads have one way in each, by exact overload")]
+    public void TheNamedIdentifyAndTheDefaultTeamReads_HaveOneWayIn()
+    {
+        var problems = ExactCallProblems(IlCallScan.MethodReferences(typeof(Program).Assembly.GetTypes()), ExactAllowList);
+        Assert.True(problems.Count == 0,
+            "The name-parameterised RestrictedContentOwnerTeam.IdentifyAsync takes any team name, and the default-team reads answer "
+            + "a default team: each is reached only from its pinned caller (uac-r2 pass 1).\n" + string.Join("\n", problems));
+    }
+
+    [Fact(DisplayName = "Task 038 control (uac-r2 pass 1): a call of the named identify or a default-team read from elsewhere is found; the allowed callers and the public overload are not")]
+    public void ExactPins_MustFireAndMustNotFire()
+    {
+        var fixtures = new[] { typeof(IpOwnerControlNamedIdentifyCaller), typeof(IpOwnerControlPublicIdentifyCaller), typeof(IpOwnerControlDefaultTeamCaller) }
+            .SelectMany(IlCallScan.WithNested);
+        var found = ExactCallProblems(IlCallScan.MethodReferences(fixtures), ExactAllowList);
+
+        Assert.Contains(found, p => p.Contains(nameof(IpOwnerControlNamedIdentifyCaller), StringComparison.Ordinal)); // must fire
+        Assert.Contains(found, p => p.Contains(nameof(IpOwnerControlDefaultTeamCaller), StringComparison.Ordinal));   // must fire (lambda)
+        Assert.DoesNotContain(found, p => p.Contains(nameof(IpOwnerControlPublicIdentifyCaller), StringComparison.Ordinal)); // must not fire
+
+        // Must not fire: the live allowed callers (scanned alone) give no outside call; they are not stale either.
+        var allowedTypes = new[] { typeof(RestrictedContentOwnerTeam), typeof(IpRecordOwnerTeam), typeof(RecordOwnershipResolver) }
+            .SelectMany(IlCallScan.WithNested);
+        Assert.Empty(ExactCallProblems(IlCallScan.MethodReferences(allowedTypes), ExactAllowList));
+    }
+
+    /// <summary>Every call of an <paramref name="allow"/> target from a source method not paired with it, and every pair that
+    /// is no longer a call (stale) when the scan saw the pair's caller type.</summary>
+    internal static IReadOnlyList<string> ExactCallProblems(
+        IEnumerable<(Type Caller, MethodBase CallerMethod, MethodBase Target)> references,
+        IReadOnlyList<(MethodInfo Target, MethodInfo Caller)> allow)
+    {
+        var targets = allow.Select(a => a.Target).Distinct().ToArray();
+        var calls = references
+            .Select(r => (r.Caller, r.CallerMethod, Target: targets.FirstOrDefault(t => r.Target.HasSameMetadataDefinitionAs(t))))
+            .Where(r => r.Target is not null)
+            .ToArray();
+
+        bool IsAllowed(Type caller, MethodBase callerMethod, MethodInfo target, MethodInfo allowedCaller)
+        {
+            if (IlCallScan.Outermost(caller) != allowedCaller.DeclaringType)
+                return false;
+            if (IlCallScan.SourceMethod(caller, callerMethod) is { } source)
+                return source.HasSameMetadataDefinitionAs(allowedCaller);
+            // A lambda's body: the compiler names it <{method}>b__N, so it counts only inside the allowed method itself.
+            return callerMethod.Name.StartsWith("<" + allowedCaller.Name + ">b__", StringComparison.Ordinal);
+        }
+
+        var problems = calls
+            .Where(c => !allow.Any(a => a.Target == c.Target && IsAllowed(c.Caller, c.CallerMethod, c.Target!, a.Caller)))
+            .Select(c => $"{IlCallScan.Outermost(c.Caller).FullName}.{IlCallScan.SourceMethodName(c.Caller, c.CallerMethod)} -> "
+                + $"{c.Target!.DeclaringType!.Name}.{c.Target.Name}({string.Join(", ", c.Target.GetParameters().Select(p => p.ParameterType.Name))})")
+            .Distinct(StringComparer.Ordinal)
+            .Order(StringComparer.Ordinal)
+            .ToList();
+
+        var scannedTypes = references.Select(r => IlCallScan.Outermost(r.Caller)).ToHashSet();
+        problems.AddRange(allow
+            .Where(a => scannedTypes.Contains(a.Caller.DeclaringType!)
+                && !calls.Any(c => c.Target == a.Target && IsAllowed(c.Caller, c.CallerMethod, c.Target!, a.Caller)))
+            .Select(a => $"stale: {a.Caller.DeclaringType!.Name}.{a.Caller.Name} no longer calls {a.Target.DeclaringType!.Name}.{a.Target.Name}"));
+        return problems;
+    }
+
     private static IReadOnlyList<(Type Target, string TargetMethod, Type Caller, string CallerMethod)> CallsOf(
         IEnumerable<Type> types, IReadOnlyCollection<(Type Type, string Method)> targets) =>
         IlCallScan.MethodReferences(types)
@@ -133,6 +244,27 @@ internal static class IpOwnerControlLambdaCaller
 {
     public static Func<Task<RestrictedContentOwnerTeamIdentity>> Ask() =>
         () => IpRecordOwnerTeam.IdentifyAsync(null!, null!, Guid.Empty, null, CancellationToken.None);
+}
+
+/// <summary>MUST FIRE (uac-r2 pass 1): a direct call of the internal name-parameterised identify from outside its two callers.</summary>
+internal static class IpOwnerControlNamedIdentifyCaller
+{
+    public static Task<RestrictedContentOwnerTeamIdentity> Ask() =>
+        RestrictedContentOwnerTeam.IdentifyAsync(null!, "Any Team", Guid.Empty, null, CancellationToken.None);
+}
+
+/// <summary>MUST NOT FIRE (uac-r2 pass 1): the public overload (its own configured name) is not the pinned overload.</summary>
+internal static class IpOwnerControlPublicIdentifyCaller
+{
+    public static Task<RestrictedContentOwnerTeamIdentity> Ask() =>
+        RestrictedContentOwnerTeam.IdentifyAsync(null!, (Microsoft.Extensions.Configuration.IConfiguration)null!, Guid.Empty, null, CancellationToken.None);
+}
+
+/// <summary>MUST FIRE (uac-r2 pass 1): the lookup cache's default-team memo reached from a lambda outside the resolver.</summary>
+internal static class IpOwnerControlDefaultTeamCaller
+{
+    public static Func<RecordOwnerLookupCache, Task<RecordOwnerResolution>> Ask() =>
+        cache => cache.DefaultOwnerTeamAsync(Guid.Empty, null!);
 }
 
 internal static class IpOwnerControlNameOnly
