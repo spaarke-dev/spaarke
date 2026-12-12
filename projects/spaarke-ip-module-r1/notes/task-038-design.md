@@ -213,3 +213,12 @@ Two uac-r2 passes, because the change touches auth.
 - **Q3 (037 / uac-r2):** should `IpWizardRunWriter` refuse `!IsOwned` (§4)? This is hardening only and unreachable today. Should it land in 037 or 038?
 - **Q4 (provisioning-r1):** H7c resolves privilege names from metadata. Will a stamp whose solution lacks `sprk_iprenewal` or `sprk_ipwizardrun` fail H7c? If so, those tables must be in SpaarkeMaster before this file reaches master, or the file needs a gate for tables that do not exist yet.
 - **Q5 (owner):** an operator homed in the root unit cannot create IP rows (refused, as for restricted content). Is that accepted?
+
+## Answers to the open questions (uac-r2, 2026-12-11)
+
+- **Q1, accepted:** rows are owned in the customer top unit. Condition: `-Verify` warns with a count of every IP User holder homed below the top unit, so a depth gap shows up instead of looking like missing data. In Model 1 one customer business unit holds the users, so this is rare.
+- **Q2:** `sprk_ipinventor` stays out of `secure-record-owner-role.json`. It is never secure, so Secure Record Owners never owns it (least privilege over "every table" literally).
+- **Q3:** fixed in task 037. The run writer refuses any owner answer that is not Owned.
+- **Q4:** relayed by uac-r2 to provisioning-r1 (does H7c fail on an environment whose solution lacks `sprk_iprenewal` or `sprk_ipwizardrun`?). Open until answered.
+- **Q5, known limit:** an operator homed in the root unit cannot create IP rows, the same accepted behaviour as restricted content and secure records. Remedy: home the operator in the customer unit. (Also put to the owner, 2026-12-11.)
+- One owning script per role (`Set-CustomerOwnerTeams` owns the role; `Set-IpPartySchema` verifies only) is accepted as a deviation from the POML.
