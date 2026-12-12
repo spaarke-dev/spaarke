@@ -21,7 +21,7 @@ in `IClassFixture<T>` as fixture construction, not per-test use; `Host` is that 
 | `BinderFaultStatusTests` | nested `Host` | `State` (`ExternalAccessContractFixture`) + `Server` + `Resolver` (strict `Slot<IWorkforcePrincipalResolver>`); reset = `State.Reset` |
 | `LicensedFirstSignInHintTests` | nested `Host` | `State` + `Server` built once with the registration-required resolver and the header-email claims transformation; reset = `State.Reset` |
 | `Issue3313_ExternalAccessLogHygieneTests` | nested `Host` | `State` (`ExternalTodoScopeTestFixture`) + `Server` + `Logs`; resets = `State.Reset`, `State.WorkforceCeiling.Reset`, `Logs.Clear` |
-| `SendEmailToolAuthTests` | (unchanged; already one class host) | comment added on one test, see "Keeps its own host" |
+| `SendEmailToolAuthTests` | two class fixtures: `CommunicationRecordAuthorizationHost` (unchanged) and `McpProgramHostFactory` (new, for the tools/list test) | `McpProgramHostFactory` is stateless for this test, so no reset; see "Two harnesses" |
 
 `LicensedFirstSignInHintTests` and `Issue3313_ExternalAccessLogHygieneTests` are not in the brief's list of six, but they are in the POML's `modify` list and
 the ratchet entries are owned by 035 (one site each), so they are converted here. Their host counts stay 1 -> 1; the gain is the removed per-test site.
@@ -98,12 +98,14 @@ the `src` seeds left in place).
 
 Combined: 18 failed before, 18 failed after, the sorted lists of failing test names are identical (`diff` empty). SendEmailToolAuthTests: 0 and 0 (no seed).
 
-## Keeps its own host
+## Two harnesses, one shared host each
 
-- `Sprk.Bff.Api.Tests.Integration.Auth.Mcp.Email.SendEmailToolAuthTests.ToolsList_AsTheModelSeesIt_HasComposeAndNotSend_AndSendIsAppOnly`:
-  asserts the tool catalog the host registers at start-up (the production assembly scan behind the MCP route and its A10 JwtBearer scheme), so it needs
-  `McpProgramHostFactory`, which the class's communication-contract host (`CommunicationRecordAuthorizationHost`) cannot be (no MCP route). FR-05, not a
-  deferral. Comment `// Keeps its own host: ...` on the test. Budget stays 2 (see `host-budget/035.md`; owner decision proposed).
+- `Sprk.Bff.Api.Tests.Integration.Auth.Mcp.Email.SendEmailToolAuthTests`: the class has two harnesses, one shared host each (021/032 precedent). The 35 send tests
+  share `CommunicationRecordAuthorizationHost` (through `EmailToolsWorld`); `ToolsList_AsTheModelSeesIt_HasComposeAndNotSend_AndSendIsAppOnly` asserts the tool
+  catalog the real MCP host serves (the production assembly scan behind the MCP route and its A10 JwtBearer scheme), so it takes `McpProgramHostFactory` as a
+  second `IClassFixture` and calls `_mcpHost.CreateClient()`; the communication-contract host maps no MCP route. This is not FR-05 (it asserts a running host's
+  response, not start-up behaviour) and no test constructs a host in its body. `McpProgramHostFactory` keeps no per-test state (it is not an
+  `ISharedHostFixture`), so no reset is needed. Owner decision needed for `maxHosts` 2 (see `host-budget/035.md`).
 
 No deferrals (no test keeps a second host only because a factory lacks a shared mode).
 
