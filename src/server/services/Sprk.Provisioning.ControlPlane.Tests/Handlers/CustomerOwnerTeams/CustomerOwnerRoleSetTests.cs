@@ -132,7 +132,7 @@ public sealed class CustomerOwnerRoleSetTests
             Doc(), Doc(extra: "\"assignment\":\"team\",", teamName: "T2", roleName: "R2", tables: Entry("sprk_b", "prvReadsprk_B")), Users(), Ip(), Direct());
 
         set.Definitions.Select(d => d.TeamName).Should().Equal("T1", "T2", null, "IP Owners");
-        set.Definitions.Select(d => d.Assignment).Should().Equal("team", "team", "users");
+        set.Definitions.Select(d => d.Assignment).Should().Equal("team", "team", "users", "team"); // IP task 038: the IP owner file (no assignment) is a team role
     }
 
     // ------------------------------------------------------------ the directly assigned role (assignment 'users')
