@@ -13,6 +13,8 @@
 //   - 'assignment' 'users': a role assigned directly to users — depth Deep (never Global, never the root's copy), no
 //     teamName, isinherited "0", a holderPrivilege, and requiresOrgSetting EnableOwnershipAcrossBusinessUnits;
 //   - any other assignment is refused.
+// spaarke-ip-module-r1 task 038: the fourth declared file, config/ip-owner-role.json — the memberless IP owner team
+// ("Spaarke IP Record Owners", role "IP Record Owner", Read at Basic on the IP tables), read by the same rules.
 // Across the files (Group-Object: case-insensitive): no teamName twice among the owner teams, no roleName twice among all
 // files, and no table declared by two OWNER teams (a directly assigned role only reads, so its table may be an owner team's).
 // CustomerOwnerRoleSetTests pins the embedded set to what the script reads.
@@ -45,6 +47,9 @@ public sealed class CustomerOwnerRoleSet
     /// <summary>File name of the directly assigned Billing Rule Reader role (the script's third <c>$DeclaredRoleFiles</c> entry).</summary>
     public const string BillingRuleReaderFile = "billing-rule-readers-role.json";
 
+    /// <summary>File name of the IP owner role (the script's fourth <c>$DeclaredRoleFiles</c> entry; IP task 038).</summary>
+    public const string IpOwnerFile = "ip-owner-role.json";
+
     /// <summary>File name of the Direct-message owner role (the script's <c>$DirectMessageRoleFiles</c>).</summary>
     public const string DirectMessageOwnerFile = "direct-message-owner-role.json";
 
@@ -56,6 +61,9 @@ public sealed class CustomerOwnerRoleSet
 
     /// <summary>Manifest resource name of <see cref="BillingRuleReaderFile"/> (set by <c>LogicalName</c> in the csproj).</summary>
     public const string BillingRuleReaderResourceName = "Sprk.Provisioning.ControlPlane.Handlers.CustomerOwnerTeams.BillingRuleReadersRole.json";
+
+    /// <summary>Manifest resource name of <see cref="IpOwnerFile"/> (set by <c>LogicalName</c> in the csproj).</summary>
+    public const string IpOwnerResourceName = "Sprk.Provisioning.ControlPlane.Handlers.CustomerOwnerTeams.IpOwnerRole.json";
 
     /// <summary>Manifest resource name of <see cref="DirectMessageOwnerFile"/> (set by <c>LogicalName</c> in the csproj).</summary>
     public const string DirectMessageOwnerResourceName = "Sprk.Provisioning.ControlPlane.Handlers.CustomerOwnerTeams.DirectMessageOwnerRole.json";
@@ -90,12 +98,14 @@ public sealed class CustomerOwnerRoleSet
         CustomerOwnerRoleDefinition restrictedContent,
         CustomerOwnerRoleDefinition customerConfiguration,
         CustomerOwnerRoleDefinition billingRuleReader,
+        CustomerOwnerRoleDefinition ipOwner,
         string directMessageOwnerRoleName)
     {
         RestrictedContent = restrictedContent;
         CustomerConfiguration = customerConfiguration;
         BillingRuleReader = billingRuleReader;
-        Definitions = [restrictedContent, customerConfiguration, billingRuleReader];
+        IpOwner = ipOwner;
+        Definitions = [restrictedContent, customerConfiguration, billingRuleReader, ipOwner];
         TeamDefinitions = Definitions.Where(d => !d.IsAssignedToUsers).ToArray();
         UserDefinitions = Definitions.Where(d => d.IsAssignedToUsers).ToArray();
         DirectMessageOwnerRoleName = directMessageOwnerRoleName;
@@ -109,6 +119,9 @@ public sealed class CustomerOwnerRoleSet
 
     /// <summary>"Billing Rule Reader" — assigned directly to users (never by H7c, never to a team).</summary>
     public CustomerOwnerRoleDefinition BillingRuleReader { get; }
+
+    /// <summary>"Spaarke IP Record Owners" / "IP Record Owner" — the memberless owner of non-secure IP rows (IP task 038).</summary>
+    public CustomerOwnerRoleDefinition IpOwner { get; }
 
     /// <summary>Every definition, in the script's <c>$DeclaredRoleFiles</c> order.</summary>
     public IReadOnlyList<CustomerOwnerRoleDefinition> Definitions { get; }
@@ -144,17 +157,19 @@ public sealed class CustomerOwnerRoleSet
     }
 
     /// <summary>
-    /// Parses and validates the three declared files (the script's order) and the Direct-message file. Throws
+    /// Parses and validates the four declared files (the script's order) and the Direct-message file. Throws
     /// <see cref="InvalidOperationException"/> on anything the script refuses.
     /// </summary>
     public static CustomerOwnerRoleSet Parse(
-        string restrictedContentJson, string customerConfigurationJson, string billingRuleReaderJson, string directMessageOwnerJson)
+        string restrictedContentJson, string customerConfigurationJson, string billingRuleReaderJson, string ipOwnerJson,
+        string directMessageOwnerJson)
     {
         var definitions = new[]
         {
             ParseOne(RestrictedContentFile, restrictedContentJson),
             ParseOne(CustomerConfigurationFile, customerConfigurationJson),
             ParseOne(BillingRuleReaderFile, billingRuleReaderJson),
+            ParseOne(IpOwnerFile, ipOwnerJson),
         };
         var directRoleName = ParseDirectRoleName(DirectMessageOwnerFile, directMessageOwnerJson);
 
@@ -186,7 +201,7 @@ public sealed class CustomerOwnerRoleSet
                 string.Join("; ", tableDupes.Select(g => $"{g.Key} ({string.Join(", ", g.Select(x => x.File))})")) + ".");
         }
 
-        return new CustomerOwnerRoleSet(definitions[0], definitions[1], definitions[2], directRoleName);
+        return new CustomerOwnerRoleSet(definitions[0], definitions[1], definitions[2], definitions[3], directRoleName);
     }
 
     private static CustomerOwnerRoleDefinition ParseOne(string file, string json)
@@ -396,6 +411,7 @@ public sealed class CustomerOwnerRoleSet
         => Parse(ReadResource(RestrictedContentResourceName, RestrictedContentFile),
             ReadResource(CustomerConfigurationResourceName, CustomerConfigurationFile),
             ReadResource(BillingRuleReaderResourceName, BillingRuleReaderFile),
+            ReadResource(IpOwnerResourceName, IpOwnerFile),
             ReadResource(DirectMessageOwnerResourceName, DirectMessageOwnerFile));
 
     private static string ReadResource(string resourceName, string file)

@@ -361,6 +361,12 @@
                        Link="Handlers\CustomerOwnerTeams\billing-rule-readers-role.json">
       <LogicalName>Sprk.Provisioning.ControlPlane.Handlers.CustomerOwnerTeams.BillingRuleReadersRole.json</LogicalName>
     </EmbeddedResource>
+    <!-- spaarke-ip-module-r1 task 038: the fourth declared file, the memberless IP owner team's role (Read at Basic on the IP
+         tables). H7c resolves its privilege names, so every IP table must be in the imported solution first (design Q4). -->
+    <EmbeddedResource Include="..\..\..\..\config\ip-owner-role.json"
+                       Link="Handlers\CustomerOwnerTeams\ip-owner-role.json">
+      <LogicalName>Sprk.Provisioning.ControlPlane.Handlers.CustomerOwnerTeams.IpOwnerRole.json</LogicalName>
+    </EmbeddedResource>
     <EmbeddedResource Include="..\..\..\..\config\direct-message-owner-role.json"
                        Link="Handlers\CustomerOwnerTeams\direct-message-owner-role.json">
       <LogicalName>Sprk.Provisioning.ControlPlane.Handlers.CustomerOwnerTeams.DirectMessageOwnerRole.json</LogicalName>

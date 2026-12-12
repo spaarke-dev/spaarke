@@ -70,9 +70,12 @@ public sealed class H7cCustomerOwnerTeamsHandler : IProvisioningHandler
     /// 1 = #2429: the port of scripts/Set-CustomerOwnerTeams.ps1 (UAC-r2 194b, 2cd0f62e2c). 2 = the current script: the
     /// directly assigned Billing Rule Reader and the org setting (089d option R, with ISS-053's companion elements), the
     /// ontology writer's and the Direct-message units refused and excluded (tasks 269 and 198, R6), TEAM PLACE and the
-    /// tree's shape.
+    /// tree's shape. 3 = spaarke-ip-module-r1 task 038: the fourth declared file, the memberless IP owner team
+    /// (config/ip-owner-role.json). Its placement needs no new rule here: the customer top unit is a direct child of the root
+    /// and never Secure Record, so it is neither Secure Record, one of its ancestors nor below it (the script's
+    /// Test-IpOwnerTeamPlacement).
     /// </remarks>
-    internal const string ProcedureVersion = "customer-owner-teams-procedure=2";
+    internal const string ProcedureVersion = "customer-owner-teams-procedure=3";
 
     private readonly IProvisioningRunRepository _repository;
     private readonly ISecureRecordSetupDataverse _dataverse;

@@ -203,12 +203,16 @@ param(
     [string[]]$ConfigPaths
 )
 
+# The IP owner team's file (task 038): its team also gets the IP placement check (Test-IpOwnerTeamPlacement).
+$IpOwnerRoleFile = 'ip-owner-role.json'
+
 # THE declared role files, one config file each. RestrictedContentOwnerRoleGuardTests requires this array (its uncommented
 # entries) to EQUAL the guard's declared set: no declared file missing, no other file added.
 $DeclaredRoleFiles = @(
     'restricted-content-owner-role.json',
     'customer-configuration-owner-role.json',
-    'billing-rule-readers-role.json'
+    'billing-rule-readers-role.json',
+    'ip-owner-role.json'
 )
 
 # 089d (option R): the org setting a directly assigned role from another unit's copy needs (matrix business units).
@@ -234,6 +238,8 @@ $EnvironmentUrl = $EnvironmentUrl.TrimEnd('/')
 $Api = "$EnvironmentUrl/api/data/v9.2"
 # Task 269: the ontology writer's business unit (task 267), found by the shared helper H7b's name is pinned to.
 . (Join-Path $PSScriptRoot 'common/OntologyWriterUnit.ps1')
+# Task 038: the IP owner team's placement rule (never Secure Record, its ancestors or its descendants), shared with Set-IpPartySchema.ps1.
+. (Join-Path $PSScriptRoot 'common/IpOwnerTeamPlacement.ps1')
 $IsDirectMode = $PSCmdlet.ParameterSetName -eq 'Direct'
 if ($IsDirectMode -and (-not $ConfigPaths -or $ConfigPaths.Count -eq 0)) {
     $ConfigPaths = @($DirectMessageRoleFiles | ForEach-Object { Join-Path $PSScriptRoot '..' 'config' $_ })
@@ -706,6 +712,15 @@ try {
             $otherRoles = @($s.TeamRoles | Where-Object { $roleIds -notcontains $_.roleid })
             foreach ($o in $otherRoles) { $r.Add("TEAM ROLE: '$($config.teamName)' holds another role '$($o.name)' ($($o.roleid)).") }
         }
+        # Task 038: the IP owner team (and this run's unit, where -Apply would create it) also passes the shared IP placement
+        # rule. Every team of its name is checked, so a copy in a unit this run does not set up is reported too.
+        if ($d.File -eq $IpOwnerRoleFile) {
+            foreach ($place in @(@($customerId) + @($s.AllTeams | ForEach-Object { $_._businessunitid_value }) | Select-Object -Unique)) {
+                if (-not (Test-IpOwnerTeamPlacement -Units $units -TeamBusinessUnitId $place -SecureBusinessUnitId $secureId)) {
+                    $r.Add("IP TEAM PLACE: '$($config.teamName)' in unit $place fails the IP placement rule (Secure Record, an ancestor or a descendant of it, or a unit whose chain cannot be read).")
+                }
+            }
+        }
         if ($null -eq $s.Role) { $r.Add("ROLE MISSING: no role named '$($config.roleName)' in the root business unit.") }
         else {
             if ($null -eq $s.Copy) { $r.Add("ROLE COPY MISSING: '$($config.roleName)' has no copy in $($customer.name).") }
@@ -1059,7 +1074,7 @@ try {
 
     # ── What -Apply may and may not change ──────────────────────────────────────────────────────────────────
     # Owner decisions, never changed here: refuse before anything is written (the org setting included).
-    $ownerOnly = @(@($results | ForEach-Object { $_.Drift } | Where-Object { $_ -match '^(TEAM PLACE|TEAM TYPE|TEAM DEFAULT|TEAM MEMBERS|TEAM ROLE|ROLE ASSIGNED ELSEWHERE|ROLE HELD BY TEAM|HOLDER PRIVILEGE|HOLDER UNIT):' }) + $assignRefusals)
+    $ownerOnly = @(@($results | ForEach-Object { $_.Drift } | Where-Object { $_ -match '^(TEAM PLACE|IP TEAM PLACE|TEAM TYPE|TEAM DEFAULT|TEAM MEMBERS|TEAM ROLE|ROLE ASSIGNED ELSEWHERE|ROLE HELD BY TEAM|HOLDER PRIVILEGE|HOLDER UNIT):' }) + $assignRefusals)
     Write-Host ''
     if ($ownerOnly.Count -gt 0) {
         Write-Host "OWNER DECISION NEEDED: -Apply never changes these; it refuses while they stand:" -ForegroundColor Red
@@ -1124,6 +1139,11 @@ try {
         foreach ($name in $added) { Write-Host "ORG SETTING : Dataverse added its companion element $name = '$($now[$name])' with the write (ISS-053; accepted)." -ForegroundColor Yellow }
         $others = if ($added.Count -gt 0) { "no other orgdborgsettings element changed beyond the $($added.Count) companion element(s) Dataverse added" } else { 'no other orgdborgsettings element changed' }
         Write-Host "SET $CrossUnitOrgSetting = true (read back; $others)." -ForegroundColor Green
+    }
+    # Task 038: the IP owner team is never created, given a role or changed in a unit the IP placement rule refuses; checked
+    # before any team write, so a refusal leaves every team as it was.
+    foreach ($x in @($results | Where-Object { $_.Kind -eq 'team' -and $_.Drift.Count -gt 0 -and $_.Def.File -eq $IpOwnerRoleFile })) {
+        Assert-IpOwnerTeamPlacement -Units $units -TeamBusinessUnitId $customerId -SecureBusinessUnitId $secureId
     }
     foreach ($x in @($results | Where-Object { $_.Kind -eq 'team' -and $_.Drift.Count -gt 0 })) { Invoke-ApplyTeam $x.Def $x.State }
     foreach ($x in @($results | Where-Object { $_.Kind -eq 'users' -and ($_.Drift.Count -gt 0 -or @($_.Candidates).Count -gt 0) })) { Invoke-ApplyRole $x.Def $x.State $x.Candidates }

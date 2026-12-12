@@ -26,7 +26,7 @@ BeforeAll {
     # Each table's Read privilege name, as the config files declare it (metadata agrees with them here), and a stable id.
     $global:SetCustomerOwnerTeamsTest_Privileges = @{}
     $global:SetCustomerOwnerTeamsTest_PrivilegeIds = @{}
-    foreach ($file in 'restricted-content-owner-role.json', 'customer-configuration-owner-role.json', 'billing-rule-readers-role.json', 'direct-message-owner-role.json') {
+    foreach ($file in 'restricted-content-owner-role.json', 'customer-configuration-owner-role.json', 'billing-rule-readers-role.json', 'ip-owner-role.json', 'direct-message-owner-role.json') {
         $config = Get-Content -LiteralPath (Join-Path $script:RepoRoot 'config' $file) -Raw | ConvertFrom-Json
         foreach ($t in @($config.tables)) {
             $global:SetCustomerOwnerTeamsTest_Privileges[$t.logicalName] = $t.privilegeName
@@ -35,6 +35,9 @@ BeforeAll {
     }
     $global:SetCustomerOwnerTeamsTest_RestrictedTeamName = (Get-Content -LiteralPath (Join-Path $script:RepoRoot 'config' 'restricted-content-owner-role.json') -Raw |
             ConvertFrom-Json).teamName
+    # spaarke-ip-module-r1 task 038: the IP owner team's declared file.
+    $script:IpConfig = Get-Content -LiteralPath (Join-Path $script:RepoRoot 'config' 'ip-owner-role.json') -Raw | ConvertFrom-Json
+    $global:SetCustomerOwnerTeamsTest_IpTeamName = $script:IpConfig.teamName
     $script:DirectConfig = Get-Content -LiteralPath (Join-Path $script:RepoRoot 'config' 'direct-message-owner-role.json') -Raw | ConvertFrom-Json
     $global:SetCustomerOwnerTeamsTest_DirectTeamName = $script:DirectConfig.teamName
     $global:SetCustomerOwnerTeamsTest_DirectRoleName = $script:DirectConfig.roleName
@@ -222,6 +225,59 @@ Describe 'Set-CustomerOwnerTeams.ps1 (mocked Dataverse, no writes)' {
         $r = Invoke-Script @{ EnvironmentUrl = $script:Url; CustomerBusinessUnitName = 'Customer One' }
         $r.ExitCode | Should -Be 1
         $r.Output | Should -Match 'TEAM PLACE: .* sits in the Secure Record business unit'
+    }
+
+    Context 'The IP owner team (spaarke-ip-module-r1 task 038)' {
+        It 'the IP owner file is declared, and its shape is fixed: a memberless team, Read at Basic, the customer unit, no assignment' {
+            $script = Get-Content -LiteralPath $script:Script -Raw
+            $script | Should -Match "(?s)\`$DeclaredRoleFiles\s*=\s*@\([^)]*'ip-owner-role\.json'"
+            $script:IpConfig.teamName | Should -Be 'Spaarke IP Record Owners'
+            $script:IpConfig.roleName | Should -Be 'IP Record Owner'
+            $script:IpConfig.access | Should -Be 'Read'
+            $script:IpConfig.depth | Should -Be 'Basic'
+            $script:IpConfig.businessUnit | Should -Be 'customer'
+            $script:IpConfig.PSObject.Properties.Name | Should -Not -Contain 'assignment'
+            @($script:IpConfig.tables).Count | Should -Be 10
+        }
+
+        It 'must fire: -Verify reports a member of the IP owner team as drift and exits 1' {
+            $global:SetCustomerOwnerTeamsTest_WithTeam = $true
+            $global:SetCustomerOwnerTeamsTest_TeamName = $global:SetCustomerOwnerTeamsTest_IpTeamName
+            $global:SetCustomerOwnerTeamsTest_Members = 1
+            $r = Invoke-Script @{ EnvironmentUrl = $script:Url; CustomerBusinessUnitName = 'Customer One'; Verify = $true }
+            $r.ExitCode | Should -Be 1
+            $r.Output | Should -Match "TEAM MEMBERS: '$([regex]::Escape($global:SetCustomerOwnerTeamsTest_IpTeamName))' has 1 member"
+        }
+
+        It 'must not fire: a memberless IP owner team in the customer unit reports no member and no IP placement drift' {
+            $global:SetCustomerOwnerTeamsTest_WithTeam = $true
+            $global:SetCustomerOwnerTeamsTest_TeamName = $global:SetCustomerOwnerTeamsTest_IpTeamName
+            $r = Invoke-Script @{ EnvironmentUrl = $script:Url; CustomerBusinessUnitName = 'Customer One'; Verify = $true }
+            $r.Output | Should -Not -Match "TEAM MEMBERS: '$([regex]::Escape($global:SetCustomerOwnerTeamsTest_IpTeamName))'"
+            $r.Output | Should -Not -Match 'IP TEAM PLACE'
+        }
+
+        It 'must fire: an IP owner team below Secure Record fails the shared IP placement rule (Test-IpOwnerTeamPlacement) and is an owner decision' {
+            $below = '00000000-0000-4000-8000-0000000000b5'
+            $global:SetCustomerOwnerTeamsTest_ExtraUnits = @([pscustomobject]@{ businessunitid = $below; name = 'Below Secure'; _parentbusinessunitid_value = $global:SetCustomerOwnerTeamsTest_SecureId })
+            $global:SetCustomerOwnerTeamsTest_WithTeam = $true
+            $global:SetCustomerOwnerTeamsTest_TeamName = $global:SetCustomerOwnerTeamsTest_IpTeamName
+            $global:SetCustomerOwnerTeamsTest_TeamUnitId = $below
+            $r = Invoke-Script @{ EnvironmentUrl = $script:Url; CustomerBusinessUnitName = 'Customer One' }
+            $r.ExitCode | Should -Be 1
+            $r.Output | Should -Match "IP TEAM PLACE: '$([regex]::Escape($global:SetCustomerOwnerTeamsTest_IpTeamName))' in unit $below fails the IP placement rule"
+            $r.Output | Should -Match 'OWNER DECISION NEEDED'
+        }
+
+        It 'must not fire: the restricted-content team below Secure Record is TEAM PLACE drift only, never the IP rule' {
+            $below = '00000000-0000-4000-8000-0000000000b5'
+            $global:SetCustomerOwnerTeamsTest_ExtraUnits = @([pscustomobject]@{ businessunitid = $below; name = 'Below Secure'; _parentbusinessunitid_value = $global:SetCustomerOwnerTeamsTest_SecureId })
+            $global:SetCustomerOwnerTeamsTest_WithTeam = $true
+            $global:SetCustomerOwnerTeamsTest_TeamUnitId = $below
+            $r = Invoke-Script @{ EnvironmentUrl = $script:Url; CustomerBusinessUnitName = 'Customer One' }
+            $r.Output | Should -Match 'TEAM PLACE: '
+            $r.Output | Should -Not -Match 'IP TEAM PLACE'
+        }
     }
 
     It 'Customer mode reads only the customer files: it never plans the Direct team' {

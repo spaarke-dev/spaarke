@@ -671,11 +671,12 @@ public sealed class H7cCustomerOwnerTeamsHandlerTests
             string.Join(",", privileges.Select(p => "{\"logicalName\":\"" + p + "\",\"privilegeName\":\"prvRead" + p + "\",\"reason\":\"r\",\"evidence\":\"e\"}")) + "]}";
         var billing = File.ReadAllText(Path.Combine(RepoRoot(), "config", CustomerOwnerRoleSet.BillingRuleReaderFile));
         var direct = File.ReadAllText(Path.Combine(RepoRoot(), "config", CustomerOwnerRoleSet.DirectMessageOwnerFile));
+        var ip = File.ReadAllText(Path.Combine(RepoRoot(), "config", CustomerOwnerRoleSet.IpOwnerFile));
 
-        var ab = CustomerOwnerRoleSet.Parse(Doc("T1", "R1", "a"), Doc("T2", "R2", "b"), billing, direct);
-        var abc = CustomerOwnerRoleSet.Parse(Doc("T1", "R1", "a", "c"), Doc("T2", "R2", "b"), billing, direct);
+        var ab = CustomerOwnerRoleSet.Parse(Doc("T1", "R1", "a"), Doc("T2", "R2", "b"), billing, ip, direct);
+        var abc = CustomerOwnerRoleSet.Parse(Doc("T1", "R1", "a", "c"), Doc("T2", "R2", "b"), billing, ip, direct);
         var deeper = CustomerOwnerRoleSet.Parse(Doc("T1", "R1", "a"), Doc("T2", "R2", "b"),
-            billing.Replace("\"holderPrivilege\": \"prvWritesprk_ruleset\"", "\"holderPrivilege\": \"prvWritesprk_policy\"", StringComparison.Ordinal), direct);
+            billing.Replace("\"holderPrivilege\": \"prvWritesprk_ruleset\"", "\"holderPrivilege\": \"prvWritesprk_policy\"", StringComparison.Ordinal), ip, direct);
 
         H7cCustomerOwnerTeamsHandler.ComputeSetHash(abc).Should().NotBe(H7cCustomerOwnerTeamsHandler.ComputeSetHash(ab));
         H7cCustomerOwnerTeamsHandler.ComputeSetHash(deeper).Should().NotBe(H7cCustomerOwnerTeamsHandler.ComputeSetHash(ab),
@@ -706,7 +707,8 @@ public sealed class H7cCustomerOwnerTeamsHandlerTests
         good.Should().Contain(original);
 
         var act = () => CustomerOwnerRoleSet.Parse(restricted, good.Replace(original, replacement, StringComparison.Ordinal),
-            ConfigFile(CustomerOwnerRoleSet.BillingRuleReaderFile), ConfigFile(CustomerOwnerRoleSet.DirectMessageOwnerFile));
+            ConfigFile(CustomerOwnerRoleSet.BillingRuleReaderFile), ConfigFile(CustomerOwnerRoleSet.IpOwnerFile),
+            ConfigFile(CustomerOwnerRoleSet.DirectMessageOwnerFile));
 
         act.Should().Throw<InvalidOperationException>();
     }
@@ -719,7 +721,8 @@ public sealed class H7cCustomerOwnerTeamsHandlerTests
             .Replace("\"sprk_aisearchindex\"", "\"sprk_policy\"", StringComparison.Ordinal);
 
         var act = () => CustomerOwnerRoleSet.Parse(restricted, configuration,
-            ConfigFile(CustomerOwnerRoleSet.BillingRuleReaderFile), ConfigFile(CustomerOwnerRoleSet.DirectMessageOwnerFile));
+            ConfigFile(CustomerOwnerRoleSet.BillingRuleReaderFile), ConfigFile(CustomerOwnerRoleSet.IpOwnerFile),
+            ConfigFile(CustomerOwnerRoleSet.DirectMessageOwnerFile));
 
         act.Should().Throw<InvalidOperationException>().WithMessage("*declared by two owner roles*");
     }
