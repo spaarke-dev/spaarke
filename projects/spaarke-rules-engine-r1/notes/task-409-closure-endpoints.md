@@ -565,10 +565,24 @@ Existing: `ClosureService` (origin, right seam, stored-plan read), `EngineEventW
 - The production right source is Unavailable, so the route answers 503 in production until a real right source lands (B2, same as 409a).
 - A held item created by an interactive commit has no stored plan: 409 `plan_not_stored`.
 - A held item that already carries a type code or date is refused (409 `not_pending`).
-- A failed write after the confirmer record leaves a Completed record with an unconfirmed Task: harmless (`ConfirmerOfAsync` requires the Task to be Confirmed), but a second person's later confirm then makes two different confirmers for the intent, so `ConfirmerOfAsync` answers null (fail closed).
+- (Superseded by the uac-r2 pass 1 fix below: the record is now completed only after a `Written` result, so a failed write leaves no Completed record and no second-confirmer limit.)
 - `sprk_runid` is kept, so the confirmation run id (`ConfirmationRunId`) appears only in the provenance, the same accepted side effect as 409a Q3; it is not a run row.
 - **Question, no behaviour change (notes line ~91):** whether `CloseMode.Confirm` members need this confirm. Design 8.7 describes the `confirm` close mode as a facts dialog creating a new Action, not the Pending-item confirm; neither the notes nor 8.7 settles whether a Confirm-mode member may be quick-closed. Owner/coordinator decision needed.
 
 ### 409b follow-up: Confirm-mode members (owner decision 2026-12-12)
 
 Owner decision 2026-12-12: confirm-mode members may be quick-closed until 408's interactive commit (the confirm dialog) works in production; then quick close of a confirm member is refused 400 `confirm_member`, mirroring `decision_member` (design 8.7, "the rule sets the minimum"). Until then Confirm-mode Tasks close as Quick ones do. The behaviour is pinned by `ConfirmModeMember_StillQuickCloses` (block and lone), so the later change is a deliberate test edit; the code comment sits at the close-mode checks in `ClosureService`. (A `confirm_member` refusal was built and verified earlier the same day, never committed, and dropped on this decision.)
+
+## 409b uac-r2 pass 1 (4b65eb8f3a): FIX, all in the confirmer record (2026-12-12)
+
+The route's access control was judged sound. Fixed on top of 1787dc86b8:
+
+- **F2-1 (someone recorded for a confirmation that never happened).** (a) The service now applies the writer's whole held-item test (`EngineTaskOrigin.IsHeldItem`, moved there so the writer and the service share ONE test; the writer's call is unchanged in effect) before it records anyone, and reads the date columns for it. (b) The record is split: `BeginConfirmationAsync` (the recorder's `StartAsync`, InProgress) before the write, `CompleteConfirmationAsync` (`FinishAsync`, Completed) ONLY when the write result is `Written`; `ConfirmerOfAsync` ignores non-Completed rows. A refused or conflicted write leaves an open row and no answer. (c) `ConfirmationPassKey` now holds the rule key, rule version and plan hash, so a resumed row cannot keep an earlier attempt's values; `IsConfirmationOf` compares all three.
+- **F2-2.** `ConfirmerOfAsync` answers null for the whole call on any fault (rows, the Task read, the creating-run read); only a not-found Task, or a row at the run id that is not this application's, counts as "not current". A lookup that reaches `ConfirmationRowCap` (50) answers null.
+- **Tests (must-fire):** writer refusal then native Confirmed -> null; writer conflict then native Confirmed -> null; every refused confirm (not pending, Red, pre-filled date/type, plan not stored, right mismatch) leaves NO Completed row (asserted on the recorder rows); another plan is another row and swapped stored values are no answer; two current users with a fault reading one -> null; row cap -> null.
+- **Seeding proofs (applied, run, restored):** completing at Begin (Written-only finish removed) -> 2 failures; plan hash dropped from the pass key -> 1 failure; any fault read as "not current" -> 1 failure.
+- **Known limits (uac-r2):**
+  - **K4:** the right seam has no caller identity, so a user walled off the right but holding Write on the Task can confirm. The values equal the Auto gate's, so there is no escalation, and it is latent (production answers 503 until the right source lands). Decide whether the real source is caller-scoped when the right link lands.
+  - **K2:** a TOCTOU on the origin facts (intent key, source Action, run, block, group are not re-checked in the writer's read). Bounded by the stamps not being field-secured; `IsCurrentAsync` answers stale afterwards.
+  - **K2:** a re-open followed by a native re-confirm revives an old record. It closes when `sprk_confirmationstate` is field-secured; added to the planned post-1.3.9.0 FLS set (`task-700-dev-apply-plan.md`, K3 section).
+  - A crash between the `Written` result and the completion leaves the record InProgress: the Task is confirmed and nobody is attributed (fail closed). A repeat confirm never completes a record (that would let a native Confirmed complete one).

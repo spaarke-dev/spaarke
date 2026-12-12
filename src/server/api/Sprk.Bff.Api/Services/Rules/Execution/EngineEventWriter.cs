@@ -727,7 +727,7 @@ internal sealed class EngineEventWriter
         if (!string.Equals(row.GetAttributeValue<string>(EngineEventColumns.RuleKey), confirm.Stamp.RuleKey, StringComparison.Ordinal))
             return EngineEventWriteResult.Refused(RuleKeyMismatchCode);
 
-        if (!IsHeldItem(row))
+        if (!Outcomes.Events.EngineTaskOrigin.IsHeldItem(row))
         {
             _logger.LogInformation("[RULES-WRITE] Refused a confirmation: the event is not a held item awaiting one: event {EventId}, run {RunId}.", confirm.EventId, route.RunId);
             return EngineEventWriteResult.Refused(NotHeldItemCode);
@@ -807,21 +807,6 @@ internal sealed class EngineEventWriter
         && (effect.IsTask
             ? effect.DueDate is not null && effect.BaseDate is null
             : effect.BaseDate is not null && effect.DueDate is null && effect.FinalDueDate is null);
-
-    /// <summary>
-    /// Task 409b: a held item awaiting a person's confirmation, in the read the write is bound to: Pending, the Confirm gate's Yellow band (a Manual
-    /// item is Red: a person does it, it is not confirmed here), open work, and none of the columns a confirmation writes (no Task type, no date).
-    /// A status that was not read is not open (fail closed).
-    /// </summary>
-    private static bool IsHeldItem(Entity row) =>
-        row.GetAttributeValue<OptionSetValue>(EngineEventColumns.ConfirmationState)?.Value == (int)EngineConfirmationState.Pending
-        && row.GetAttributeValue<OptionSetValue>(EngineEventColumns.ConfidenceBand)?.Value == (int)EngineConfidenceBand.Yellow
-        && row.GetAttributeValue<OptionSetValue>(EventStateColumns.StateCode)?.Value == EventStatusCode.StateActive
-        && row.GetAttributeValue<OptionSetValue>(EventStateColumns.StatusCode) is { } status && EventStatusCode.IsOpenWork(status.Value)
-        && string.IsNullOrWhiteSpace(row.GetAttributeValue<string>(Outcomes.Events.CreateTaskHandler.TypeCodeColumn))
-        && row.GetAttributeValue<DateTime?>(EventStateColumns.DueDate) is null
-        && row.GetAttributeValue<DateTime?>(EngineEventColumns.FinalDueDate) is null
-        && row.GetAttributeValue<DateTime?>(EngineEventColumns.BaseDate) is null;
 
     /// <summary>The row a confirmation checks, with its gate state and the columns it would write; <see langword="null"/> when it does not exist.</summary>
     private async Task<Entity?> ReadForConfirmAsync(Guid eventId, CancellationToken ct)

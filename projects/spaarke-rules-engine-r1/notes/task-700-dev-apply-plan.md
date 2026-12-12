@@ -203,6 +203,7 @@ Step 10's selective copy missed task 300 (sprk_event: 20 engine columns, alterna
   - block closure is checked against the run's stored block plan.
   - This is being built in the 409a follow-up and 413a-3.
 - **Next SpaarkeMaster after 1.3.9.0:** put every `EngineEventColumns.WriterOnly` column except `sprk_intentkey` (the alternate key) on the BFF-Managed reader/writer field-security pair, coordinated with provisioning-r1 (the profile, provisioning, and the release order). Add it as a 700-path task when 1.3.9.0 has shipped.
+- **Add to the FLS set (409b, uac-r2 pass 1 K2):** `sprk_confirmationstate` too. `RunRecorder.ConfirmerOfAsync` (binding for 406) takes a Task row's Confirmed state as proof the confirmed write happened, and that column is not secured; a re-open followed by a native re-confirm revives an old confirmer record until it is.
 - **Known limit until then:** rows already in a person's write reach can be mis-stamped natively. Once the code checks bind the cross-record references, that is an integrity issue, not an escalation.- **provisioning-r1's plan for K3 (2026-12-11).** Rides the release after 1.3.9.0.
   - **Profile:** reuse the existing BFF-Managed Field Readers/Writers pair, with no new profile (the S26/S27/S28 pattern). Readers are the default teams (read); Writers are the two BFF app users (read, create, update).
   - **Our side, a new 700-path task:**

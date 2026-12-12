@@ -29,6 +29,7 @@ internal sealed partial class ClosureService
         EngineEventColumns.BlockId, EngineEventColumns.ClosureGroup, EngineEventColumns.RunId,
         EngineEventColumns.ConfirmationState, EngineEventColumns.ConfidenceBand,
         CreateTaskHandler.TypeCodeColumn, EventStateColumns.StatusCode, EventStateColumns.StateCode,
+        EventStateColumns.DueDate, EngineEventColumns.FinalDueDate, EngineEventColumns.BaseDate,
     ];
 
     /// <summary>
@@ -126,6 +127,10 @@ internal sealed partial class ClosureService
                 "The item awaits a person's review, not a confirmation, so it cannot be confirmed here.");
         }
 
+        // uac-r2 F2-1a: the writer's whole held-item test, here, before anyone is recorded (a value a person entered natively is never overwritten).
+        if (!EngineTaskOrigin.IsHeldItem(item))
+            return ConfirmResult.Refused(StatusCodes.Status409Conflict, ClosureCodes.NotPending, "The item is not awaiting a confirmation.");
+
         // (7) The run's stored plan, believed only as the block close believes it.
         var (planState, plan) = await ReadStoredPlanAsync(item, action, rightId, ct).ConfigureAwait(false);
         if (planState == BlockPlanState.Untrusted)
@@ -164,8 +169,9 @@ internal sealed partial class ClosureService
         }
 
         // (8b) WHO confirmed, where a person cannot write (binding for 406): a Completed run row of this application, naming the authenticated caller, the intent, the Task and the
-        // intent's version and plan hash now. Recorded BEFORE the write: a confirmation with no record answers nobody (fail closed); a record with no confirmation is never current.
-        await _runs.RecordConfirmationAsync(action, rightId,
+        // intent's version and plan hash now. OPENED before the write (a confirmation with no record answers nobody) and COMPLETED only when the write is Written (uac-r2 F2-1b):
+        // a refused or conflicted write leaves an InProgress row, which never answers.
+        var opened = await _runs.BeginConfirmationAsync(action, rightId,
             new RunConfirmation(confirmer, intent.IntentId, itemId, intent.Rule.RuleKey, intent.Rule.Version.ToString(System.Globalization.CultureInfo.InvariantCulture), PlanJson.Hash(plan)), ct).ConfigureAwait(false);
 
         // (9) One conditional write of the Task the intent describes, as the person (provenance), under the confirmation's run id.
@@ -179,6 +185,7 @@ internal sealed partial class ClosureService
         switch (written.Outcome)
         {
             case EngineEventWriteOutcome.Written:
+                await _runs.CompleteConfirmationAsync(opened, ct).ConfigureAwait(false);
                 _logger.LogInformation("[RULES-CONFIRM] Item {ItemId} confirmed into its Task.", itemId);
                 return ConfirmResult.Ok(new TaskConfirmResponse(itemId, nameof(EngineConfirmationState.Confirmed), Repeated: false));
             case EngineEventWriteOutcome.NotFound:

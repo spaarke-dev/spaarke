@@ -3,6 +3,8 @@ using Microsoft.Xrm.Sdk;
 using Sprk.Bff.Api.Services.Rules.Closures;
 using Sprk.Bff.Api.Services.Rules.Evaluation;
 using Sprk.Bff.Api.Services.Rules.Execution;
+using Sprk.Bff.Api.Services.Rules.Interactive;
+using Spaarke.Dataverse;
 using Xunit;
 
 namespace Sprk.Bff.Api.Tests.Services.Rules.Closures;
@@ -27,8 +29,24 @@ public sealed class ClosureConfirmerTests
 
     private Task<Guid?> ConfirmerAsync() => _rig.Runs().ConfirmerOfAsync(Intent, CancellationToken.None);
 
-    private Task RecordAsync(Guid by) => _rig.Runs().RecordConfirmationAsync(ClosureTestRig.SourceAction, ClosureTestRig.Right,
-        new RunConfirmation(by, Intent, ClosureTestRig.HeldItem, EventOutcomeRuleKey, "3", CurrentPlanHash()), CancellationToken.None);
+    private RunConfirmation ConfirmationOf(Guid by, Guid? task = null, string? planHash = null) =>
+        new(by, Intent, task ?? ClosureTestRig.HeldItem, EventOutcomeRuleKey, "3", planHash ?? CurrentPlanHash());
+
+    /// <summary>A COMPLETED record (opened and completed), as the service leaves after a Written write.</summary>
+    private async Task RecordAsync(Guid by, Guid? task = null)
+    {
+        var runs = _rig.Runs();
+        var opened = await runs.BeginConfirmationAsync(ClosureTestRig.SourceAction, ClosureTestRig.Right, ConfirmationOf(by, task), CancellationToken.None);
+        await runs.CompleteConfirmationAsync(opened, CancellationToken.None);
+    }
+
+    private bool AnyCompletedRecord() => _rig.ConfirmRuns.Values.Any(r => RulesRunState.TryParse(r.GetAttributeValue<string>(RunRecorder.ResultColumn))?.Status == RulesRunStatus.Completed);
+
+    private void NativelyConfirm()
+    {
+        Held[EngineEventColumns.ConfirmationState] = new OptionSetValue((int)EngineConfirmationState.Confirmed);
+        Held[EngineEventColumns.FieldProvenance] = "{\"confirmedBy\":\"" + ClosureTestRig.Person.ToString("D") + "\"}";
+    }
 
     private const string EventOutcomeRuleKey = Sprk.Bff.Api.Tests.Services.Rules.Execution.Outcomes.Events.EventOutcomeTestData.RuleKey;
 
@@ -218,6 +236,135 @@ public sealed class ClosureConfirmerTests
             default:
                 _rig.Rows.TryRemove(ClosureTestRig.HeldItem, out _);
                 break;
+        }
+
+        (await ConfirmerAsync()).Should().BeNull();
+    }
+
+    // ── uac-r2 pass 1 on 409b ──
+
+    [Fact(DisplayName = "409b F2-1 must-fire: the writer refuses a row the service passed (a date entered natively in between), then a native Confirmed: null, and no Completed record exists")]
+    public async Task AWriterRefusal_ThenANativeConfirmed_IsNull()
+    {
+        _rig.OnWriterReadOfHeldItem = () => Held[EventStateColumns.DueDate] = new DateTime(2027, 6, 1);
+
+        var result = await ConfirmAsync();
+
+        result.Refusal!.ErrorCode.Should().Be(ClosureCodes.NotPending);
+        _rig.Writes.Should().BeEmpty();
+        _rig.ConfirmRuns.Should().ContainSingle("the record was opened before the write");
+        AnyCompletedRecord().Should().BeFalse();
+        NativelyConfirm();
+        (await ConfirmerAsync()).Should().BeNull();
+    }
+
+    [Fact(DisplayName = "409b F2-1 must-fire: a writer conflict, then a native Confirmed: null, and no Completed record exists")]
+    public async Task AWriterConflict_ThenANativeConfirmed_IsNull()
+    {
+        _rig.ChangeBeforeWrite = ClosureTestRig.HeldItem;
+
+        (await ConfirmAsync()).Refusal!.ErrorCode.Should().Be(ClosureCodes.RowChanged);
+
+        AnyCompletedRecord().Should().BeFalse();
+        NativelyConfirm();
+        (await ConfirmerAsync()).Should().BeNull();
+    }
+
+    [Theory(DisplayName = "409b F2-1 must-fire: every refused confirmation leaves NO Completed record (asserted on the recorder rows)")]
+    [InlineData("not-pending")]
+    [InlineData("red")]
+    [InlineData("prefilled-date")]
+    [InlineData("prefilled-type")]
+    [InlineData("plan-not-stored")]
+    [InlineData("right-mismatch")]
+    public async Task EveryRefusal_LeavesNoCompletedRecord(string how)
+    {
+        switch (how)
+        {
+            case "not-pending":
+                Held[EngineEventColumns.ConfirmationState] = new OptionSetValue((int)EngineConfirmationState.AutoCreated);
+                break;
+            case "red":
+                Held[EngineEventColumns.ConfidenceBand] = new OptionSetValue((int)EngineConfidenceBand.Red);
+                break;
+            case "prefilled-date":
+                Held[EngineEventColumns.BaseDate] = new DateTime(2027, 6, 1);
+                break;
+            case "prefilled-type":
+                Held[Sprk.Bff.Api.Services.Rules.Execution.Outcomes.Events.CreateTaskHandler.TypeCodeColumn] = "SOMETHING.ELSE";
+                break;
+            case "plan-not-stored":
+                _rig.PlanStored = false;
+                break;
+            default:
+                break;
+        }
+
+        var result = how == "right-mismatch"
+            ? await _rig.Service((_, _, _) => Task.FromResult(ActionRightCheck.Mismatch)).ConfirmAsync(ClosureTestRig.HeldItem, ClosureTestRig.ConfirmRequest(), ClosureTestRig.Person, CancellationToken.None)
+            : await ConfirmAsync();
+
+        result.Refusal.Should().NotBeNull();
+        AnyCompletedRecord().Should().BeFalse();
+        (await ConfirmerAsync()).Should().BeNull();
+    }
+
+    [Fact(DisplayName = "409b F2-1c: the plan hash and rule version are part of the row's identity: another plan is another row, and a row whose stored values were swapped is not an answer")]
+    public async Task ThePlanAndVersion_BindTheRow()
+    {
+        await ConfirmAsync();
+        var first = _rig.ConfirmRuns.Values.Single();
+
+        var runs = _rig.Runs();
+        await runs.BeginConfirmationAsync(ClosureTestRig.SourceAction, ClosureTestRig.Right, ConfirmationOf(ClosureTestRig.Person, planHash: "sha256:" + new string('1', 64)), CancellationToken.None);
+        _rig.ConfirmRuns.Should().HaveCount(2, "another plan is another row; the first attempt's values cannot be resumed");
+
+        var state = RulesRunState.TryParse(first.GetAttributeValue<string>(RunRecorder.ResultColumn))!;
+        first[RunRecorder.ResultColumn] = new RulesRunState
+        {
+            RunId = state.RunId,
+            ActionEventId = state.ActionEventId,
+            RightId = state.RightId,
+            PassKey = state.PassKey,
+            AsOf = state.AsOf,
+            EvaluatedAt = state.EvaluatedAt,
+            Status = RulesRunStatus.Completed,
+            Confirmation = state.Confirmation! with { RuleVersion = "4" },
+        }.Serialize();
+        (await ConfirmerAsync()).Should().BeNull("the stored version no longer matches the row's pass key");
+    }
+
+    [Fact(DisplayName = "409b F2-2 must-fire: two current rows naming different users with a fault reading one answer null, not the other's user")]
+    public async Task AFaultReadingOneRow_IsNullForTheWholeCall()
+    {
+        await ConfirmAsync();
+        var second = Guid.NewGuid();
+        _rig.Rows[second] = ClosureTestRig.HeldRow(second, ClosureTestRig.HeldMember);
+        _rig.Rows[second][EngineEventColumns.ConfirmationState] = new OptionSetValue((int)EngineConfirmationState.Confirmed);
+        await RecordAsync(Other, second);
+        (await ConfirmerAsync()).Should().BeNull("two different users, both current");
+
+        _rig.Rows.TryRemove(second, out _);
+        (await ConfirmerAsync()).Should().Be(ClosureTestRig.Person, "the second row's Task is gone (not found = not current)");
+
+        _rig.Rows[second] = ClosureTestRig.HeldRow(second, ClosureTestRig.HeldMember);
+        _rig.Rows[second][EngineEventColumns.ConfirmationState] = new OptionSetValue((int)EngineConfirmationState.Confirmed);
+        _rig.FaultingTaskReads.Add(second);
+        (await ConfirmerAsync()).Should().BeNull("a fault reading one row is not 'not current'");
+    }
+
+    [Fact(DisplayName = "409b: a lookup that reaches the row cap answers null (it cannot know it saw them all)")]
+    public async Task ReachingTheRowCap_IsNull()
+    {
+        await ConfirmAsync();
+        (await ConfirmerAsync()).Should().Be(ClosureTestRig.Person);
+        var row = _rig.ConfirmRuns.Values.Single();
+        for (var i = 0; i < RunRecorder.ConfirmationRowCap; i++)
+        {
+            var copy = new Entity(RunRecorder.RunEntity, Guid.NewGuid());
+            foreach (var attribute in row.Attributes)
+                copy[attribute.Key] = attribute.Value;
+            _rig.ConfirmRuns[copy.Id] = copy;
         }
 
         (await ConfirmerAsync()).Should().BeNull();

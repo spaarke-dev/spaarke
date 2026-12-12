@@ -177,4 +177,19 @@ internal static class EngineTaskOrigin
         var exists = (await dataverse.RetrieveMultipleAsync(query, ct).ConfigureAwait(false)).Entities.Count > 0;
         return exists ? null : Reasons.ActionMissing;
     }
+
+    /// <summary>
+    /// Task 409b (uac-r2 F2-1: ONE test, applied by the service before it records anyone and by the writer on the read its write is bound to): a held item awaiting a person's confirmation, in the read the write is bound to: Pending, the Confirm gate's Yellow band (a Manual
+    /// item is Red: a person does it, it is not confirmed here), open work, and none of the columns a confirmation writes (no Task type, no date).
+    /// A status that was not read is not open (fail closed).
+    /// </summary>
+    internal static bool IsHeldItem(Entity row) =>
+        row.GetAttributeValue<OptionSetValue>(EngineEventColumns.ConfirmationState)?.Value == (int)EngineConfirmationState.Pending
+        && row.GetAttributeValue<OptionSetValue>(EngineEventColumns.ConfidenceBand)?.Value == (int)EngineConfidenceBand.Yellow
+        && row.GetAttributeValue<OptionSetValue>(EventStateColumns.StateCode)?.Value == EventStatusCode.StateActive
+        && row.GetAttributeValue<OptionSetValue>(EventStateColumns.StatusCode) is { } status && EventStatusCode.IsOpenWork(status.Value)
+        && string.IsNullOrWhiteSpace(row.GetAttributeValue<string>(CreateTaskHandler.TypeCodeColumn))
+        && row.GetAttributeValue<DateTime?>(EventStateColumns.DueDate) is null
+        && row.GetAttributeValue<DateTime?>(EngineEventColumns.FinalDueDate) is null
+        && row.GetAttributeValue<DateTime?>(EngineEventColumns.BaseDate) is null;
 }

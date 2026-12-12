@@ -2,6 +2,7 @@ using System.Data;
 using System.Globalization;
 using Microsoft.Xrm.Sdk;
 using Microsoft.Xrm.Sdk.Query;
+using Sprk.Bff.Api.Infrastructure.Dataverse;
 using Sprk.Bff.Api.Models;
 using Sprk.Bff.Api.Services.Dataverse;
 using Sprk.Bff.Api.Services.Rules.Execution;
@@ -29,26 +30,30 @@ public partial class RunRecorder
     /// <summary>The name prefix of a confirmation row; the intent id follows (the lookup key).</summary>
     internal const string ConfirmationNamePrefix = "Rules confirmation ";
 
-    private const int ConfirmationRowCap = 50;
+    /// <summary>The most confirmation rows one lookup reads; a lookup that reaches it answers null (it cannot tell it saw them all).</summary>
+    internal const int ConfirmationRowCap = 50;
 
-    /// <summary>The pass key (and so the run id) of one person's confirmation of one intent.</summary>
-    internal static string ConfirmationPassKey(string intentId, Guid confirmer) => $"confirm|{intentId}|{confirmer:N}";
+    /// <summary>
+    /// The pass key (and so the run id) of one person's confirmation of one intent AT one rule version and plan (uac-r2 F2-1c): a row resumed by a
+    /// later attempt can never keep an earlier attempt's values, because a different plan or version is a different row.
+    /// </summary>
+    internal static string ConfirmationPassKey(RunConfirmation c) => $"confirm|{c.IntentId}|{c.RuleKey}|{c.RuleVersion}|{c.PlanHash}|{c.ConfirmedBy:N}";
 
     /// <summary>The columns a confirmation row is read with.</summary>
     private static readonly string[] ConfirmationColumns =
         [NameColumn, JobTypeColumn, StatusColumn, ResultColumn, CreatedByColumn, ModifiedByColumn, CreatedOnBehalfByColumn, ModifiedOnBehalfByColumn];
 
     /// <summary>
-    /// Records that <paramref name="confirmation"/>'s person confirmed its intent: this recorder's own <see cref="StartAsync(RulesRunState, string, CancellationToken)"/>
-    /// (the one create of the row, its owner rule and its integrity proof) and then <see cref="FinishAsync"/> (Completed). A repeat by the same person
-    /// finds its row and writes nothing more; a row at the id that is not intact or not this confirmation is refused. Only a Completed row answers.
+    /// Opens the record of <paramref name="confirmation"/> BEFORE the Task write (uac-r2 F2-1b): this recorder's own <see cref="StartAsync(RulesRunState, string, CancellationToken)"/>
+    /// (the one create of the row, its owner rule and its integrity proof), leaving it InProgress, which never answers. The caller finishes it with
+    /// <see cref="CompleteConfirmationAsync"/> ONLY when the write was <c>Written</c>; a refused or conflicted write leaves an open row and nothing else.
     /// </summary>
     /// <exception cref="RulesRunOwnerRefusedException">No owner resolved for the Action; nothing was written.</exception>
     /// <exception cref="RulesRunRefusedException">A row at the id is not this application's confirmation (left as it is).</exception>
-    public virtual async Task RecordConfirmationAsync(Guid actionEventId, Guid rightId, RunConfirmation confirmation, CancellationToken ct)
+    public virtual async Task<RulesRunState> BeginConfirmationAsync(Guid actionEventId, Guid rightId, RunConfirmation confirmation, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(confirmation);
-        var passKey = ConfirmationPassKey(confirmation.IntentId, confirmation.ConfirmedBy);
+        var passKey = ConfirmationPassKey(confirmation);
         var runId = RunIdFor(actionEventId, rightId, passKey);
         var now = _time.GetUtcNow();
         var seed = new RulesRunState
@@ -68,10 +73,22 @@ public partial class RunRecorder
             throw new RulesRunRefusedException(runId, TamperedCode, "identity", markFailed: false);
         }
 
-        if (start.State.Status != RulesRunStatus.Completed)
+        return start.State;
+    }
+
+    /// <summary>Completes a record opened by <see cref="BeginConfirmationAsync"/> (a Completed row is left as it is). Only a Completed row answers.</summary>
+    public virtual async Task CompleteConfirmationAsync(RulesRunState opened, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(opened);
+        if (opened.Confirmation is null)
         {
-            start.State.Status = RulesRunStatus.Completed;
-            await FinishAsync(start.State, ct).ConfigureAwait(false);
+            throw new ArgumentException("Not a confirmation record.", nameof(opened));
+        }
+
+        if (opened.Status != RulesRunStatus.Completed)
+        {
+            opened.Status = RulesRunStatus.Completed;
+            await FinishAsync(opened, ct).ConfigureAwait(false);
         }
     }
 
@@ -82,6 +99,20 @@ public partial class RunRecorder
     public virtual async Task<Guid?> ConfirmerOfAsync(string intentId, CancellationToken ct)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(intentId);
+        try
+        {
+            return await ConfirmerCoreAsync(intentId, ct).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+        {
+            // uac-r2 F2-2: a fault (not a not-found) reading anything the answer rests on answers null for the whole call; never "that row is not current".
+            _logger.LogWarning("[RULES-CONFIRMER] Intent {IntentId}: the confirmer lookup faulted ({ExceptionType}); answered null.", intentId, ex.GetType().Name);
+            return null;
+        }
+    }
+
+    private async Task<Guid?> ConfirmerCoreAsync(string intentId, CancellationToken ct)
+    {
         var app = await _entities.GetCurrentIdentityIdAsync(ct).ConfigureAwait(false);
         var query = new QueryExpression(RunEntity)
         {
@@ -93,13 +124,18 @@ public partial class RunRecorder
         query.Criteria.AddCondition(JobTypeColumn, ConditionOperator.Equal, (int)ProcessingJobType.RulesEvaluation);
 
         var rows = await _entities.RetrieveMultipleAsync(query, ct).ConfigureAwait(false);
+        if (rows.Entities.Count >= ConfirmationRowCap)
+        {
+            return null;
+        }
+
         var confirmers = new HashSet<Guid>();
         foreach (var row in rows.Entities)
         {
             if (IntegrityOf(row, app) != RunIntegrity.Intact
                 || RulesRunState.TryParse(row.GetAttributeValue<string>(ResultColumn)) is not { Status: RulesRunStatus.Completed, Confirmation: { } confirmation } state
                 || !string.Equals(confirmation.IntentId, intentId, StringComparison.Ordinal)
-                || !IsConfirmationOf(state, row.Id, state.ActionEventId, state.RightId, ConfirmationPassKey(intentId, confirmation.ConfirmedBy), confirmation))
+                || !IsConfirmationOf(state, row.Id, state.ActionEventId, state.RightId, ConfirmationPassKey(confirmation), confirmation))
             {
                 continue;
             }
@@ -116,7 +152,9 @@ public partial class RunRecorder
     private static bool IsConfirmationOf(RulesRunState? state, Guid runId, Guid actionEventId, Guid rightId, string passKey, RunConfirmation expected) =>
         state is { Confirmation: { } stored } && state.RunId == runId && state.ActionEventId == actionEventId && state.RightId == rightId
         && string.Equals(state.PassKey, passKey, StringComparison.Ordinal) && stored.ConfirmedBy == expected.ConfirmedBy
-        && string.Equals(stored.IntentId, expected.IntentId, StringComparison.Ordinal) && stored.TaskId == expected.TaskId;
+        && string.Equals(stored.IntentId, expected.IntentId, StringComparison.Ordinal) && stored.TaskId == expected.TaskId
+        && string.Equals(stored.RuleKey, expected.RuleKey, StringComparison.Ordinal) && string.Equals(stored.RuleVersion, expected.RuleVersion, StringComparison.Ordinal)
+        && string.Equals(stored.PlanHash, expected.PlanHash, StringComparison.Ordinal);
 
     /// <summary>
     /// The intent is still the one confirmed: the Task row carries the recorded intent key and rule version, is still Confirmed, and the run it was
@@ -130,7 +168,7 @@ public partial class RunRecorder
             task = await _entities.RetrieveAsync(ActionEntity, confirmation.TaskId,
                 [EngineEventColumns.IntentKey, EngineEventColumns.RuleVersion, EngineEventColumns.RuleKey, EngineEventColumns.ConfirmationState, EngineEventColumns.RunId, EngineEventColumns.SourceAction], ct).ConfigureAwait(false);
         }
-        catch (Exception ex) when (ex is not OperationCanceledException)
+        catch (Exception ex) when (RecordContainerResolver.IsRecordNotFoundInChain(ex))
         {
             return false;
         }
@@ -159,8 +197,9 @@ public partial class RunRecorder
             var run = await ReadAsync(creatingRun, ct).ConfigureAwait(false);
             return run is { IsIntact: true } && !run.IsMarkedTampered && string.Equals(run.State?.PlanHash, confirmation.PlanHash, StringComparison.Ordinal);
         }
-        catch (Exception ex) when (ex is not OperationCanceledException)
+        catch (RulesRunRefusedException)
         {
+            // A row at the run's id that is not a rules run written by this application: the data says not current (a fault would propagate).
             return false;
         }
     }

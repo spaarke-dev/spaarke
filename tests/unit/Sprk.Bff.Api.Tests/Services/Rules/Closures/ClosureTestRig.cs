@@ -97,6 +97,8 @@ internal sealed class ClosureTestRig
         Dataverse.Setup(d => d.RetrieveAsync(EngineEventColumns.Table, It.IsAny<Guid>(), It.IsAny<string[]>(), It.IsAny<CancellationToken>()))
             .Returns<string, Guid, string[], CancellationToken>((_, id, _, _) =>
             {
+                if (FaultingTaskReads.Contains(id))
+                    return Task.FromException<Entity>(new TimeoutException("the read timed out"));
                 if (id == SourceAction)
                 {
                     var action = new Entity(EngineEventColumns.Table, SourceAction);
@@ -253,6 +255,17 @@ internal sealed class ClosureTestRig
 
     /// <summary>The confirmation rows (task 409b) the application wrote, by id: the rig's <c>sprk_processingjob</c> rows besides the evaluation run.</summary>
     public Dictionary<Guid, Entity> ConfirmRuns { get; } = new();
+
+    /// <summary>Task rows whose by-id read (the confirmer lookup's currency check) faults with a timeout (uac-r2 F2-2).</summary>
+    public HashSet<Guid> FaultingTaskReads { get; } = new();
+
+    /// <summary>
+    /// Runs once, on the SECOND read of the held item that asks for its due date (the service's read is the first, the writer's the second): a native change
+    /// between the service's checks and the writer's (uac-r2 F2-1), so the writer refuses a row the service passed.
+    /// </summary>
+    public Action? OnWriterReadOfHeldItem { get; set; }
+
+    private int _heldReadsWithDates;
 
     public ClosureRelease Release() =>
         new(EventOutcomeTestData.Catalog(), (key, version, member) => Members.TryGetValue((key, version, member), out var rule) ? rule : null,
@@ -458,6 +471,12 @@ internal sealed class ClosureTestRig
             BlockReads++;
             if (FailBlockReads)
                 throw new TimeoutException("the block read timed out");
+        }
+
+        if (query.Criteria.Conditions.Any(c => c.AttributeName == $"{EngineEventColumns.Table}id" && c.Values.Single() is Guid held && held == HeldItem)
+            && query.ColumnSet.Columns.Contains(EventStateColumns.DueDate) && ++_heldReadsWithDates == 2)
+        {
+            OnWriterReadOfHeldItem?.Invoke();
         }
 
         IEnumerable<Entity> found = Rows.Values;
