@@ -51,7 +51,7 @@
   - Follow-ups: ISS-084 #4174, ISS-085 #4175, ISS-086 #4180.
   - Remove worktree `C:\tmp\wt-rel139` with Remove-WorktreeSafe.
 - **Next steps for ACME, each needs the owner's OK:**
-  - (b) **PLANNED, waiting on the owner's go:** `notes/acme-spaarkemaster-1.3.9.0-import-plan.md` (15c7e658c8).
+  - (b) **OWNER GO 2026-12-12 ("Yes, run the import"); RUN IN PROGRESS via /provision-environment acme.** The confirmation phrase is still to be typed by the owner at Step 3. uac-r2 rulings are in the plan file. Plan: `notes/acme-spaarkemaster-1.3.9.0-import-plan.md` (15c7e658c8).
     - **NEXT on "yes":** set `upgradeOfProvisionedOn` in runs/acme-intake.json from the registry; keep buildId 256; the owner types the confirmation phrase; run `/provision-environment acme`; then the read-only -Verify list.
     - **Facts:** the deployed L2 is pre-P2/P3/S31; latest.json is BFF 256; 6a has 0 users; §7.7 step 5 never ran on ACME (the markers are unsecured; known).
     - **Asked uac-r2:** reconfirm -FlaggedUserPlacementConfirmed for this verify; sequence step 5; the -BffApplicationIds list.
