@@ -68,7 +68,10 @@ const METADATA: EntityMetadata = {
   attributes: {
     sprk_eventid: { attributeType: 'String', isPrimaryId: true },
     ...Object.fromEntries(
-      COLUMNS.map(c => [c.name, { attributeType: 'String', displayName: c.label, isPrimaryName: c.name === 'sprk_name' }])
+      COLUMNS.map(c => [
+        c.name,
+        { attributeType: 'String', displayName: c.label, isPrimaryName: c.name === 'sprk_name' },
+      ])
     ),
   },
 };
@@ -94,7 +97,10 @@ function makeClient(): IDataverseClient {
     retrieveSavedQueriesForEntity: jest.fn(async () => []),
     retrieveEntityMetadata: jest.fn(async () => METADATA),
     retrieveMultipleRecords: jest.fn(
-      async (): Promise<FetchMultipleResult> => ({ entities: ROWS.map(r => ({ ...r })), moreRecords: false })
+      async (): Promise<FetchMultipleResult> => ({
+        entities: ROWS.map(r => ({ ...r })),
+        moreRecords: false,
+      })
     ),
   } as unknown as IDataverseClient;
 }
@@ -182,7 +188,10 @@ function headerCell(label: string): HTMLElement {
 
 /** The width the browser lays the column out at (Fluent's inline style on the header cell). */
 const widthOf = (label: string): number => parseFloat(headerCell(label).style.width);
-const widths = (): number[] => { const w = COLUMNS.map(c => widthOf(c.label)); return w; };
+const widths = (): number[] => {
+  const w = COLUMNS.map(c => widthOf(c.label));
+  return w;
+};
 const sum = (xs: number[]): number => xs.reduce((s, x) => s + x, 0);
 
 async function flushFrames(): Promise<void> {
