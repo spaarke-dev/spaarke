@@ -237,6 +237,28 @@ Describe 'Platform-generated <name>_base columns of the Money columns (live DEV 
     }
 }
 
+Describe 'Read-Checks must not shadow the Tables specification (live DEV -Verify: "array index evaluated to null")' {
+    BeforeAll {
+        # PowerShell variable names are case-insensitive: assigning $tables inside a function hides $Tables for the rest of it.
+        function script:Get-TablesShadowAssignments([string]$Source) {
+            $e = $null; $t = $null
+            $a = [System.Management.Automation.Language.Parser]::ParseInput($Source, [ref]$t, [ref]$e)
+            @($a.FindAll({ param($n) $n -is [System.Management.Automation.Language.AssignmentStatementAst] -and
+                $n.Left -is [System.Management.Automation.Language.VariableExpressionAst] -and $n.Left.VariablePath.UserPath -ieq 'Tables' }, $true) |
+                Where-Object { $p = $_.Parent; while ($p -and $p -isnot [System.Management.Automation.Language.FunctionDefinitionAst]) { $p = $p.Parent }; $null -ne $p })
+        }
+    }
+    It 'detects a case-variant assignment to Tables inside a function (must-fire)' {
+        @(Get-TablesShadowAssignments 'function f { $tables = @(1); $x = $Tables[0] }').Count | Should -Be 1
+    }
+    It 'ignores the top-level specification assignment and other names (must-not-fire)' {
+        @(Get-TablesShadowAssignments '$Tables = @(1); function f { $ipTables = @(1) }').Count | Should -Be 0
+    }
+    It 'has no function in the script that assigns a variable named Tables' {
+        @(Get-TablesShadowAssignments (Get-Content $script:Schema -Raw)).Count | Should -Be 0
+    }
+}
+
 Describe 'The script itself' {
     It 'is a dry run unless -Apply is passed, and writes no plugin, solution ZIP or Custom API' {
         $script:Text | Should -Match '\$DryRun = -not \$Apply'
