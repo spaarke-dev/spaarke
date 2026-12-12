@@ -1,27 +1,44 @@
 using System.Text.Json;
 using System.Text.Json.Serialization;
-using Microsoft.Xrm.Sdk;
-using Microsoft.Xrm.Sdk.Query;
+using System.Xml.Linq;
 using Spaarke.Dataverse;
 using Sprk.Bff.Api.Models.Ai;
+using Sprk.Bff.Api.Services.Communication;
 
 namespace Sprk.Bff.Api.Services.Ai.Nodes;
 
 /// <summary>
 /// Node executor for querying Dataverse via FetchXML from playbook execution.
 /// Resolves template variables in FetchXML (date tokens, user references),
-/// executes the query via <see cref="IGenericEntityService"/>, and returns
-/// structured results for downstream condition/notification nodes.
+/// executes the query AS the run's user, and returns structured results
+/// for downstream condition/notification nodes.
 /// </summary>
 /// <remarks>
-/// Uses the canonical <see cref="IGenericEntityService"/> shared library
-/// (which forwards to <c>DataverseServiceClientImpl</c>) rather than an
-/// app-private named HttpClient. This gives correct BaseAddress + token
-/// acquisition + lifecycle management for app-only execution paths
-/// (background scheduler, Daily Briefing producer).
+/// <para>
+/// <b>Evaluates as the run's user (#4179).</b> The FetchXML runs through the shared impersonated read
+/// (<see cref="IImpersonatedCommunicationQuery"/> → <c>DataverseWebApiService.RetrieveMultipleImpersonatedAsync</c>,
+/// <c>MSCRMCallerID</c> = <see cref="NodeExecutionContext.UserId"/>, the run's Dataverse <c>systemuserid</c>), so Dataverse
+/// returns only the rows that user can read. The user comes from the run context alone. A run with no user, a query
+/// Dataverse refuses to run as that user, and any other fault each end in a failed, coded <see cref="NodeOutput"/>; the
+/// node never runs the query under the BFF's own identity. <c>Spaarke.ArchTests</c>
+/// (<c>QueryDataverseNodeImpersonationGuardTests</c>) pins that the executor reaches no app-only row read.
+/// </para>
+/// <para>
+/// <see cref="IGenericEntityService"/> is kept for metadata (the FetchXML root's entity-set name) and for the run user's
+/// own time zone (<see cref="DataverseUserTimeZone"/>); it never runs the node's query.
+/// </para>
 /// </remarks>
 public sealed class QueryDataverseNodeExecutor : INodeExecutor
 {
+    /// <summary>Stable reason code: the run has no user to evaluate the query as; nothing was queried.</summary>
+    public const string NoRunUserCode = "query_dataverse.no_run_user";
+
+    /// <summary>Stable reason code: Dataverse refused to run the query as the run's user (HTTP 403); nothing was returned.</summary>
+    public const string IdentityRefusedCode = "query_dataverse.identity_refused";
+
+    /// <summary>Stable reason code: the query as the run's user failed; nothing was returned and it was not retried.</summary>
+    public const string QueryFailedCode = "query_dataverse.query_failed";
+
     private static readonly JsonSerializerOptions JsonOptions = new() { PropertyNameCaseInsensitive = true };
 
     private const int DefaultDueSoonDays = 7;
@@ -29,17 +46,20 @@ public sealed class QueryDataverseNodeExecutor : INodeExecutor
 
     private readonly ITemplateEngine _templateEngine;
     private readonly IGenericEntityService _entityService;
+    private readonly IImpersonatedCommunicationQuery _impersonatedQuery;
     private readonly ILogger<QueryDataverseNodeExecutor> _logger;
     private readonly TimeProvider _clock;
 
     public QueryDataverseNodeExecutor(
         ITemplateEngine templateEngine,
         IGenericEntityService entityService,
+        IImpersonatedCommunicationQuery impersonatedQuery,
         ILogger<QueryDataverseNodeExecutor> logger,
         TimeProvider? clock = null)
     {
         _templateEngine = templateEngine;
         _entityService = entityService;
+        _impersonatedQuery = impersonatedQuery ?? throw new ArgumentNullException(nameof(impersonatedQuery));
         _logger = logger;
         _clock = clock ?? TimeProvider.System; // optional so direct constructions need not supply one
     }
@@ -142,21 +162,36 @@ public sealed class QueryDataverseNodeExecutor : INodeExecutor
             }
 
             var config = JsonSerializer.Deserialize<QueryDataverseNodeConfig>(context.Node.ConfigJson!, JsonOptions)!;
-            var userId = ResolveUserId(context);
+
+            // #4179: the query evaluates as the run's user — the run context's Dataverse systemuserid, nothing else. With
+            // no user there is no identity to evaluate as, so the node fails before any Dataverse call.
+            if (context.UserId is not { } runUserId || runUserId == Guid.Empty)
+            {
+                _logger.LogWarning(
+                    "QueryDataverse node {NodeId}: the run has no user to evaluate the query as ({Code}); nothing was queried",
+                    context.Node.Id, NoRunUserCode);
+                return NodeOutput.Error(
+                    context.Node.Id,
+                    context.Node.OutputVariable,
+                    $"{NoRunUserCode}: this run has no user to evaluate the query as, so nothing was queried.",
+                    NoRunUserCode,
+                    NodeExecutionMetrics.Timed(startedAt, DateTimeOffset.UtcNow));
+            }
+
+            var userId = runUserId.ToString();
             // Task 098: {{todayUtc}} / {{dueSoonWindowUtc}} feed Date Only comparisons — the run's USER's local
-            // calendar date (Dataverse time zone), when the run has a user; otherwise the UTC date. In orchestrated
-            // runs the orchestrator renders these tokens from the run parameters first (PlaybookSchedulerJob supplies
-            // them per user), so this applies only when the tokens reach the executor unrendered — and the zone is
-            // read only then, never on every run.
+            // calendar date (Dataverse time zone). In orchestrated runs the orchestrator renders these tokens from the
+            // run parameters first (PlaybookSchedulerJob supplies them per user), so this applies only when the tokens
+            // reach the executor unrendered — and the zone is read only then, never on every run.
             var now = _clock.GetUtcNow();
             var today = DateOnly.FromDateTime(now.UtcDateTime);
             var usesDateToken = config.FetchXml!.Contains("{{todayUtc}}", StringComparison.Ordinal)
                 || config.FetchXml.Contains("{{dueSoonWindowUtc}}", StringComparison.Ordinal);
-            if (usesDateToken && Guid.TryParse(userId, out var userGuid) && userGuid != Guid.Empty)
+            if (usesDateToken)
             {
                 string? fallback;
                 (today, fallback) = await Spaarke.Dataverse.DataverseUserTimeZone
-                    .TodayForUserAsync(_entityService, userGuid, now, cancellationToken).ConfigureAwait(false);
+                    .TodayForUserAsync(_entityService, runUserId, now, cancellationToken).ConfigureAwait(false);
                 if (fallback is not null)
                 {
                     _logger.LogWarning(
@@ -165,9 +200,7 @@ public sealed class QueryDataverseNodeExecutor : INodeExecutor
                 }
             }
             var resolvedFetchXml = ResolveFetchXmlVariables(config.FetchXml!, config.Parameters, userId, today, now);
-
-            if (userId is not null)
-                resolvedFetchXml = ReplaceEqUserIdOperator(resolvedFetchXml, userId);
+            resolvedFetchXml = ReplaceEqUserIdOperator(resolvedFetchXml, userId);
 
             // ISS-018 (#1452, D-77): refuse a query Dataverse would mis-read — a list operator with a `value`
             // attribute (e.g. `in value="a,b"`), the wrong number of <value> children, or an unrendered template.
@@ -192,7 +225,31 @@ public sealed class QueryDataverseNodeExecutor : INodeExecutor
                 config.EntityLogicalName,
                 resolvedFetchXml.Length);
 
-            var results = await ExecuteFetchXmlAsync(resolvedFetchXml, cancellationToken);
+            List<Dictionary<string, object?>> results;
+            try
+            {
+                results = await ExecuteFetchXmlAsUserAsync(resolvedFetchXml, runUserId, cancellationToken);
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                // Fail closed: a query Dataverse would not run as the run's user is never retried under another identity.
+                var refused = ex is HttpRequestException { StatusCode: System.Net.HttpStatusCode.Forbidden };
+                var code = refused ? IdentityRefusedCode : QueryFailedCode;
+                var detail = ex is DataverseForbiddenException forbidden && forbidden.ErrorCode is not null
+                    ? $" (Dataverse {forbidden.ErrorCode})"
+                    : string.Empty;
+                _logger.LogError(ex,
+                    "QueryDataverse node {NodeId}: the query as the run's user failed ({Code}); nothing was returned",
+                    context.Node.Id, code);
+                return NodeOutput.Error(
+                    context.Node.Id,
+                    context.Node.OutputVariable,
+                    refused
+                        ? $"{code}: Dataverse refused to run this query as the run's user{detail}, so nothing was returned."
+                        : $"{code}: the query as the run's user failed: {ex.Message}",
+                    code,
+                    NodeExecutionMetrics.Timed(startedAt, DateTimeOffset.UtcNow));
+            }
 
             _logger.LogInformation(
                 "QueryDataverse node {NodeId} completed -- entity: {Entity}, results: {ResultCount}",
@@ -222,30 +279,6 @@ public sealed class QueryDataverseNodeExecutor : INodeExecutor
                 NodeErrorCodes.InternalError,
                 NodeExecutionMetrics.Timed(startedAt, DateTimeOffset.UtcNow));
         }
-    }
-
-    private static string? ResolveUserId(NodeExecutionContext context)
-    {
-        // Primary: UserId set directly on the execution context by PlaybookSchedulerService
-        if (context.UserId.HasValue)
-            return context.UserId.Value.ToString();
-
-        // Fallback: check previous outputs for userId
-        foreach (var (_, output) in context.PreviousOutputs)
-        {
-            if (output.StructuredData.HasValue)
-            {
-                try
-                {
-                    var data = output.StructuredData.Value;
-                    if (data.TryGetProperty("userId", out var userIdProp) &&
-                        userIdProp.ValueKind == JsonValueKind.String)
-                        return userIdProp.GetString();
-                }
-                catch { }
-            }
-        }
-        return null;
     }
 
     /// <summary>
@@ -279,47 +312,76 @@ public sealed class QueryDataverseNodeExecutor : INodeExecutor
         return result;
     }
 
-    private async Task<List<Dictionary<string, object?>>> ExecuteFetchXmlAsync(
+    /// <summary>
+    /// Runs <paramref name="fetchXml"/> AS <paramref name="runUserId"/> through the shared impersonated read (the Web API
+    /// <c>fetchXml</c> query option on the FetchXML root's entity set, <c>MSCRMCallerID</c> = the run's user), and maps
+    /// each row to the shape the node has always emitted. The entity-set name is metadata; no row is read app-only.
+    /// </summary>
+    private async Task<List<Dictionary<string, object?>>> ExecuteFetchXmlAsUserAsync(
         string fetchXml,
+        Guid runUserId,
         CancellationToken cancellationToken)
     {
-        var entityCollection = await _entityService.RetrieveMultipleAsync(
-            new FetchExpression(fetchXml), cancellationToken);
+        // The Web API requires the entity set in the path to match the FetchXML root entity, so the root is authoritative.
+        // The shape validator has already parsed this document.
+        var rootEntity = XDocument.Parse(fetchXml).Root?.Element("entity")?.Attribute("name")?.Value;
+        if (string.IsNullOrWhiteSpace(rootEntity))
+            throw new InvalidOperationException("The FetchXML has no root <entity name=\"...\"> element.");
 
-        var results = new List<Dictionary<string, object?>>(entityCollection.Entities.Count);
-        foreach (var entity in entityCollection.Entities)
-        {
-            var record = new Dictionary<string, object?>(entity.Attributes.Count, StringComparer.OrdinalIgnoreCase);
-            foreach (var (key, value) in entity.Attributes)
-            {
-                record[key] = ConvertAttributeValue(value);
-            }
-            results.Add(record);
-        }
+        var entitySetName = await _entityService.GetEntitySetNameAsync(rootEntity, cancellationToken).ConfigureAwait(false);
+        var rows = await _impersonatedQuery.QueryAsync(
+            entitySetName,
+            "fetchXml=" + Uri.EscapeDataString(fetchXml),
+            runUserId,
+            cancellationToken).ConfigureAwait(false);
+
+        var results = new List<Dictionary<string, object?>>(rows.Count);
+        foreach (var row in rows)
+            results.Add(ToItem(row));
         return results;
     }
 
     /// <summary>
-    /// Converts an SDK <see cref="Entity"/> attribute value into a primitive shape
-    /// suitable for downstream template substitution. Mirrors the scalar values
-    /// the Web API previously returned (e.g. lookups → GUID string, option sets → int).
+    /// Maps one Web API row to the item shape downstream templates read (<c>{{item.ownerid}}</c>,
+    /// <c>{{item.m.sprk_mattername}}</c>): annotations are dropped, a lookup's <c>_x_value</c> key becomes <c>x</c>, a
+    /// link-entity column is keyed <c>alias.attribute</c>, and values are plain scalars (lookups and ids as GUID
+    /// strings, option sets as integers, money and decimals as numbers). Internal for tests.
     /// </summary>
-    private static object? ConvertAttributeValue(object? value)
+    internal static Dictionary<string, object?> ToItem(IReadOnlyDictionary<string, JsonElement> row)
     {
-        return value switch
+        var item = new Dictionary<string, object?>(row.Count, StringComparer.OrdinalIgnoreCase);
+        foreach (var (key, value) in row)
         {
-            null => null,
-            AliasedValue av => ConvertAttributeValue(av.Value),
-            EntityReference er => er.Id.ToString(),
-            OptionSetValue osv => osv.Value,
-            OptionSetValueCollection osvc => osvc.Select(x => x.Value).ToArray(),
-            Money m => m.Value,
-            Guid g => g.ToString(),
-            DateTime dt => dt.ToString("o"),
-            DateTimeOffset dto => dto.ToString("o"),
-            _ => value
-        };
+            // @odata.etag, FormattedValue and lookup-logical-name annotations are not columns.
+            if (key.Contains('@', StringComparison.Ordinal))
+                continue;
+            item[ItemKey(key)] = ItemValue(value);
+        }
+        return item;
     }
+
+    private static string ItemKey(string key)
+    {
+        var name = key.Replace("_x002e_", ".", StringComparison.Ordinal);
+        var dot = name.LastIndexOf('.');
+        var leaf = dot >= 0 ? name[(dot + 1)..] : name;
+        if (leaf.Length > "__value".Length && leaf.StartsWith('_') && leaf.EndsWith("_value", StringComparison.Ordinal))
+            leaf = leaf[1..^"_value".Length];
+        return dot >= 0 ? name[..(dot + 1)] + leaf : leaf;
+    }
+
+    private static object? ItemValue(JsonElement value) => value.ValueKind switch
+    {
+        JsonValueKind.Null or JsonValueKind.Undefined => null,
+        JsonValueKind.String => value.GetString(),
+        JsonValueKind.True => true,
+        JsonValueKind.False => false,
+        JsonValueKind.Number when value.TryGetInt32(out var i) => i,
+        JsonValueKind.Number when value.TryGetInt64(out var l) => l,
+        JsonValueKind.Number when value.TryGetDecimal(out var d) => d,
+        JsonValueKind.Number => value.GetDouble(),
+        _ => value.Clone(),
+    };
 }
 
 internal sealed record QueryDataverseNodeConfig
