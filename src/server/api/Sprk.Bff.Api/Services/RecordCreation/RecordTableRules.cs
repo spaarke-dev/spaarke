@@ -595,8 +595,7 @@ internal static partial class RecordTableRules
         // code, domain, enabled switch, rule set and record (sprk_matter: a record rule's record), and its state and status. The version: its body,
         // in-force dates, number, rule type, policy, publish state (only Published versions load), proposal status, Procedure Version and base
         // version, and its state and status (deactivating a version must not go through a generic path). There is no Mandatory column: Mandatory
-        // is a member's class inside sprk_rulebody. A generic delete of either table is NOT refused yet: the delete guard pins the delete
-        // refusal to CreatedOnlyByItsWriter (WriterOnlyTablesDeleteGuardTests); held for a decision (task 418 notes, uac-r2 ruling A.1).
+        // is a member's class inside sprk_rulebody. A generic delete of either table is refused too (GenericDeleteOnlyRefused).
         // A sprk_policy row's current-version pointer, code and domain decide which rule body is in force and for whom (the docketing
         // settings DK-SETTINGS, a billing rule, an ontology policy); a sprk_policyversion row's body, dates, number, type and policy ARE the
         // rule. The generic writers run app-only, so a playbook's Update Record node, an output mapping or the field-mapping push could
@@ -623,6 +622,7 @@ internal static partial class RecordTableRules
                 "statecode",
                 "statuscode"),
             GenericCreateOnlyRefused = true,
+            GenericDeleteOnlyRefused = true,
         },
         new RecordTableRule
         {
@@ -642,6 +642,7 @@ internal static partial class RecordTableRules
                 "statecode",
                 "statuscode"),
             GenericCreateOnlyRefused = true,
+            GenericDeleteOnlyRefused = true,
         },
     ];
 
@@ -768,10 +769,12 @@ internal static partial class RecordTableRules
     /// only: it reads nothing, so it answers the same for any record, identity and approval. The table is matched trimmed and in any
     /// case. The only generic delete whose table a caller chooses is the chat delete tool (<c>DataverseDeleteRecordHandler</c>, validate
     /// and execute); every other delete names a fixed table (<c>WriterOnlyTablesUpdateGuardTests</c> lists them).
+    /// Task 418 (uac-r2): it reads <see cref="RecordTableRule.GenericDeleteRefused"/>, so a table registered for its columns with
+    /// <see cref="RecordTableRule.GenericDeleteOnlyRefused"/> (the policy pair) is refused too.
     /// </summary>
     /// <param name="table">The table the delete names.</param>
     internal static RecordOwnerResolution? RefuseWriterOnlyTableDelete(string? table) =>
-        Find(table) is { CreatedOnlyByItsWriter: true } rule
+        Find(table) is { GenericDeleteRefused: true } rule
             ? RecordOwnerResolution.Refused(RemovedOnlyByItsWriterReasonCode, ChangedOnlyByItsWriterDeleteMessage(rule.Table))
             : null;
 
@@ -1468,4 +1471,20 @@ internal sealed record RecordTableRule
     /// create-only table is still updated and deleted as before.
     /// </summary>
     public bool GenericCreateRefused => CreatedOnlyByItsWriter || GenericCreateOnlyRefused;
+
+    /// <summary>
+    /// Whether a GENERIC delete of the table is refused although the table is not <see cref="CreatedOnlyByItsWriter"/>
+    /// (spaarke-rules-engine-r1 task 418, uac-r2 ruling on pass 1 item 2): a table registered for its writer-only columns, whose person
+    /// roles write it natively, but whose rows no generic path may remove. Today <c>sprk_policy</c> and <c>sprk_policyversion</c>: removing
+    /// a version or its policy changes which rule is in force as surely as rewriting its columns. Read only through
+    /// <see cref="GenericDeleteRefused"/>.
+    /// </summary>
+    public bool GenericDeleteOnlyRefused { get; init; }
+
+    /// <summary>
+    /// Whether a GENERIC delete of the table is refused: <see cref="CreatedOnlyByItsWriter"/> or <see cref="GenericDeleteOnlyRefused"/>.
+    /// <see cref="RecordTableRules.RefuseWriterOnlyTableDelete"/> reads this; the update refusal still reads
+    /// <see cref="CreatedOnlyByItsWriter"/> alone.
+    /// </summary>
+    public bool GenericDeleteRefused => CreatedOnlyByItsWriter || GenericDeleteOnlyRefused;
 }

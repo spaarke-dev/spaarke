@@ -107,6 +107,8 @@ public sealed class PolicyRuleColumnsWriterOnlyTests
             rule.Kind.Should().Be(RecordTableKind.Child, "not a secure root");
             RecordCreationService.NotCreatedHereTables.Should().Contain(table);
             RecordRepairPassJob.ExcludedTables.Should().Contain(table, "the repair pass never sweeps policy rows");
+            rule.GenericDeleteRefused.Should().BeTrue($"uac-r2 A.1: no generic path removes a {table} row");
+            RecordTableRules.RefuseWriterOnlyTableDelete($" {table.ToUpperInvariant()} ")!.RefusalCode.Should().Be(RecordTableRules.RemovedOnlyByItsWriterReasonCode);
             RecordTableRules.RefuseWriterOnlyTableUpdate(table).Should().BeNull("only the rule columns are refused on update, not the table");
             DataverseCreateRecordHandler.IsCreatedOnlyByItsWriter(table).Should().BeTrue("the chat create tool refuses it too");
             DataverseCreateRecordHandler.CreatedOnlyByItsWriterCreateBlockedMessage(table)
