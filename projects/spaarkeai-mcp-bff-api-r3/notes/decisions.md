@@ -33,3 +33,14 @@
 | Q12 Assigned To | "Assigned To is a field; we also have Assigned Attorney 1, Assigned Paralegal 1, etc. for now let's use 'Assigned To'" | The field set uses the record's own Assigned To column (likely `sprk_assignedtointernal`, the registry's "for" person; Phase 0 confirms the column). Assigned Attorney / Paralegal lookups are not in the v1 field set: a request to change them is refused with the editable fields named; adding them later is a field-set change |
 
 No owner questions remain open on the design. Next: `/design-to-spec` in the mcp-r3 session.
+
+## D-004 — owner answers in the design-to-spec interview (2026-12-11/12)
+
+The spec session checked design v0.5 against the code (origin/master 8599517c8b). Two design premises were wrong; design.md is kept unchanged and spec.md carries the corrections.
+
+| # | Finding | Owner answer | Effect (spec.md) |
+|---|---|---|---|
+| C-1 | `/mcp/legal-operations` accepts **256 KiB** per request (`Api/Mcp/McpEndpoints.cs:44`), not the 30 MB D-003 assumed | "Raise to 30 MB" | FR-17: raise the route limit; agreed with mcp-r2, which owns `McpEndpoints.cs` |
+| C-2 | 5 files × 10 MB = 50 MB per draft cannot fit one call, and no tool adds files | "we need to address the file size limit; it is not uncommon to have large attachment payloads — at the least we need to accommodate 30 MB"; then "30 MB total, 10 MB per file" | FR-02: ≤ 5 files, ≤ 10 MB each, ≤ 30 MB total per draft, in one call; FR-17: route limit about 42 MB (30 MB after base64 + envelope) |
+| C-3 | `DetachedPlaybookRunner` covers only runs on an existing record (ADR-052 rows 1a/1b); a create draft has none. Pre-fill (linear only since consolidation 065) uses `HttpContext` for `tid` and the trace id only | "already resolved in other context and components … research fully"; then "use the correct technical approach that does not fall trap to Copilot's timeout limit" | Research: the Console wizard waits synchronously on the pre-fill route (`useAiPrefill.ts`, 60 s); a saved document is profiled by an `sdap-jobs` job (`AppOnlyDocumentAnalysisJobHandler`; Office moved there in #1086 because a restart lost work). Spec FR-03: the pre-fill runs as an `IJobHandler` on `sdap-jobs` carrying the draft id, and the widget polls. ADR-052 Path C, no amendment |
+| C-4 | ADR-015 needs explicit approval to cache sensitive content | "Approve, 4 h" | FR-15: files and extracted values in Redis, caller-bound, 4 h TTL, deleted on Create/Save/Cancel |
