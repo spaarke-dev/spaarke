@@ -347,3 +347,9 @@ The first F1 mutation used `if (false)`, which does not compile in this build (C
 - No package or project-file change.
 
 **Left as is:** `ClosureService`'s read column set still names `sprk_regardingevent`, which is unused now. It is harmless; drop it with the next edit of that file.
+
+## 409a ACCEPTED by uac-r2 (scoped check 22696fad26..d8380907d6), 2026-12-11. Merged into the rules branch.
+
+- **Known limit:** on a Completed Task the repeat date comes from `sprk_completeddate`, which isn't writer-only. A person with native Write could change it between a failed create and the retry, which would change the completion Action's base date. That's the same reach they had at the first close, so accepted. To close it, prefer the provenance `closedOn` for every outcome.
+- **Nit:** drop the unused `sprk_regardingevent` from ClosureService's column set on the next edit of that file (409b).
+- **To master:** on the owner's go, with Router + Client lint green and the Tier 2 annotations read. It travels with the rules branch.
