@@ -1883,8 +1883,8 @@ public class ExternalDocumentNarrowingGuardTests
         new Dictionary<string, NeverTableExemption>(StringComparer.Ordinal)
         {
             ["Sprk.Bff.Api.Services.Dataverse.RecordOwnershipResolver::IpOwnerTableSet"] = new(
-                ["sprk_ipdesignitem", "sprk_ipinventorlink", "sprk_ipownership", "sprk_iprenewal", "sprk_ipright", "sprk_iprightlink", "sprk_iptrademarkclass"],
-                "IP task 038: the IP owner rule's table set (which rows the IP owner team owns); an ownership rule, not an external-visibility map. IpOwnerRoleGuardTests ties it to the role file and the lineage."),
+                ["sprk_ipdesignitem", "sprk_ipinventorlink", "sprk_ipownership", "sprk_iprenewal", "sprk_ipright", "sprk_iprightlink", "sprk_iptrademarkclass", "sprk_ipwizardrun"],
+                "IP task 038: the IP owner rule's table set (which rows the IP owner team owns); an ownership rule, not an external-visibility map. IpOwnerRoleGuardTests ties it to the role file and the lineage. sprk_ipwizardrun is named since task 037b made the run table a Never lineage child: its run row is owned by the IP owner team (non-secure) or Secure Record Owners (walled), and its external visibility stays the registry's."),
             ["Sprk.Bff.Api.Api.ChildRecordEndpoints::CreateTables"] = new(
                 ["sprk_ipdesignitem", "sprk_ipinventorlink", "sprk_ipownership", "sprk_ipright", "sprk_iprightlink", "sprk_iptrademarkclass"],
                 "Task 030: the create route's table census names the IP tables it creates; a route census, not an external-visibility map."),

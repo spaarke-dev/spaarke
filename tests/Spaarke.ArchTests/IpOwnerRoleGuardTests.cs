@@ -108,13 +108,17 @@ public class IpOwnerRoleGuardTests
     [Fact(DisplayName = "Task 038: a pending table whose Entity.xml exists fails, so the pending list only shrinks")]
     public void ThePendingList_OnlyShrinks()
     {
-        var shipped = PendingTables.Where(t => File.Exists(Path.Combine(EntitiesRoot, t, "Entity.xml"))).ToArray();
-        Assert.True(shipped.Length == 0,
+        var shipped = ShippedPending(EntitiesRoot, PendingTables);
+        Assert.True(shipped.Count == 0,
             "Remove from IpOwnerRoleGuardTests.PendingTables (its Entity.xml has shipped, so the SpaarkeMaster source now names it): "
             + string.Join(", ", shipped));
     }
 
-    [Fact(DisplayName = "Task 038 must fire: a shipped pending table, a new UserOwned IP entity and a missing lineage table each change the union")]
+    /// <summary>The <paramref name="pending"/> tables whose <c>Entity.xml</c> exists under <paramref name="entitiesRoot"/>.</summary>
+    internal static IReadOnlyList<string> ShippedPending(string entitiesRoot, IEnumerable<string> pending) =>
+        pending.Where(t => File.Exists(Path.Combine(entitiesRoot, t, "Entity.xml"))).ToArray();
+
+    [Fact(DisplayName = "Task 038 must fire: a shipped pending table is reported, a new UserOwned IP entity changes the union; the pending tables are pending")]
     public void TheSourceChecks_MustFire()
     {
         var root = Path.Combine(Path.GetTempPath(), "ip038-guard-" + Guid.NewGuid().ToString("N"));
@@ -131,15 +135,24 @@ public class IpOwnerRoleGuardTests
             Assert.NotEqual(seeded, RecordOwnershipResolver.IpOwnerTables.Select(t => t.ToLowerInvariant()).Order(StringComparer.Ordinal));
             // Must not fire: an organisation-owned *_ref table is never in it.
             Assert.DoesNotContain("sprk_ipthing_ref", seeded);
+
+            // Must fire: a pending table whose Entity.xml has shipped is reported, so the pending list only shrinks.
+            Assert.Empty(ShippedPending(root, PendingTables));
+            Directory.CreateDirectory(Path.Combine(root, "sprk_ipwizardrun"));
+            File.WriteAllText(Path.Combine(root, "sprk_ipwizardrun", "Entity.xml"), "<Entity><OwnershipTypeMask>UserOwned</OwnershipTypeMask></Entity>");
+            Assert.Equal(new[] { "sprk_ipwizardrun" }, ShippedPending(root, PendingTables));
         }
         finally
         {
             Directory.Delete(root, recursive: true);
         }
 
-        // Must fire: dropping a pending table (without its Entity.xml) loses it from the union.
-        var withoutPending = SourceUnion(UserOwnedIpEntities(EntitiesRoot), LineageIpTables(), ["sprk_iprenewal"]);
-        Assert.DoesNotContain("sprk_ipwizardrun", withoutPending);
+        // The pending tables are pending (design §7: kept until each has an Entity.xml): no SpaarkeMaster UserOwned entity names
+        // them, yet each is in the union. Since task 037b the run table is also a lineage table, so the union no longer depends on
+        // the pending list for it; the list stays until the release ships its Entity.xml.
+        Assert.Equal(new[] { "sprk_iprenewal", "sprk_ipwizardrun" }, PendingTables.Order(StringComparer.Ordinal));
+        Assert.Empty(UserOwnedIpEntities(EntitiesRoot).Intersect(PendingTables, StringComparer.Ordinal));
+        Assert.Empty(PendingTables.Except(LiveUnion(), StringComparer.Ordinal));
     }
 
     [Fact(DisplayName = "Task 038: the IP owner tables are disjoint from the restricted-content and product-content sets")]

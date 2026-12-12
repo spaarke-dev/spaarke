@@ -174,16 +174,26 @@ internal static class IpOwnerControlForRowCaller
 /// </summary>
 public class IpOwnerRuleCensusTests
 {
-    private sealed record IpCreate(string FileName, string Table, int Count, string Writer, string QuestionBuilder);
+    /// <summary>A scanned create of an IP owner table. <paramref name="QuestionBuilder"/> is the exact question text the writer
+    /// asks the resolver with, and <paramref name="OwnedOnly"/> the exact text of its refusal of any non-Owned answer: both must
+    /// stay in the file, so the row's owner is the resolver's named team or nothing is written.</summary>
+    internal sealed record IpCreate(string FileName, string Table, int Count, string Writer, string QuestionBuilder, string OwnedOnly);
 
-    private sealed record IpWriter(string FileName, string Writer, string QuestionBuilder, string ResolverCall);
+    internal sealed record IpWriter(string FileName, string Writer, string QuestionBuilder, string ResolverCall);
 
-    /// <summary>The scanned creates of IP owner tables (literal or const table). None today: every IP create passes the table as a
-    /// value to RecordCreationService.</summary>
-    private static readonly IReadOnlyList<IpCreate> Census = Array.Empty<IpCreate>();
+    /// <summary>The scanned creates of IP owner tables (literal or const table).</summary>
+    internal static readonly IReadOnlyList<IpCreate> Census =
+    [
+        // Task 037b (merged into 038): the wizard run row. Its owner comes from RecordOwnershipResolver over ForChild(row) (the
+        // family stamp files it; the basis right is a citation), so the non-secure answer is the IP owner team of the family's
+        // unit (option C) and a walled family's run goes to Secure Record Owners (design §1). The writer refuses any answer that is
+        // not Owned (Q3): nothing is written, so the row is never left owned by the application user.
+        new("IpWizardRunWriter.cs", "sprk_ipwizardrun", 1, "IpWizardRunWriter.StartRowAsync",
+            "RecordOwnershipContext.ForChild(row)", "if (!owner.IsOwned)"),
+    ];
 
     /// <summary>The IP writers the scanner cannot see, each with the resolver call it must make.</summary>
-    private static readonly IReadOnlyList<IpWriter> UnscannedIpWriters =
+    internal static readonly IReadOnlyList<IpWriter> UnscannedIpWriters =
     [
         new("RecordCreationService.cs", "RecordCreationService (Create, the one-member pair, Repair; the 037 member writer)",
             "ForRow(table, ...)", "ResolveOwnerAsync("),
@@ -193,35 +203,45 @@ public class IpOwnerRuleCensusTests
     [Fact(DisplayName = "Task 038: every scanned create of an IP owner table is censused, and every IP writer asks the resolver")]
     public void EveryIpCreate_IsCensused_AndRoutesThroughTheResolver()
     {
-        var files = RecordOwnerAssignmentCensusTests.ServerFiles();
+        var problems = Problems(RecordOwnerAssignmentCensusTests.ServerFiles(), Census, UnscannedIpWriters);
+        Assert.True(problems.Count == 0, "IP create census (task 038):\n" + string.Join("\n", problems));
+    }
+
+    /// <summary>The census findings over <paramref name="files"/> (file name → source).</summary>
+    internal static IReadOnlyList<string> Problems(
+        IReadOnlyDictionary<string, string> files, IReadOnlyList<IpCreate> census, IReadOnlyList<IpWriter> unscanned)
+    {
         var actual = RecordOwnerAssignmentCensusTests.ScanSites(files, RecordOwnershipResolver.IpOwnerTables.ToArray());
 
         var problems = new List<string>();
         foreach (var ((file, table), lines) in actual)
         {
-            var entry = Census.FirstOrDefault(c => c.FileName == file && string.Equals(c.Table, table, StringComparison.OrdinalIgnoreCase));
+            var entry = census.FirstOrDefault(c => c.FileName == file && string.Equals(c.Table, table, StringComparison.OrdinalIgnoreCase));
             if (entry is null)
                 problems.Add($"{file}: an unlisted create of {table} (lines {string.Join(", ", lines)})");
             else if (entry.Count != lines.Count)
                 problems.Add($"{file}: {lines.Count} create(s) of {table}, the census lists {entry.Count}");
         }
-        foreach (var stale in Census.Where(c => !actual.ContainsKey((c.FileName, c.Table))))
+        foreach (var stale in census.Where(c => !actual.Keys.Any(k => k.File == c.FileName && string.Equals(k.Table, c.Table, StringComparison.OrdinalIgnoreCase))))
             problems.Add($"{stale.FileName}: the census lists a create of {stale.Table} that is gone");
 
-        foreach (var writer in UnscannedIpWriters)
+        foreach (var writer in unscanned)
         {
             if (!files.TryGetValue(writer.FileName, out var code))
                 problems.Add($"{writer.FileName}: listed as an IP writer but not found");
             else if (!code.Contains(writer.ResolverCall, StringComparison.Ordinal))
                 problems.Add($"{writer.FileName}: an IP writer that no longer calls {writer.ResolverCall.TrimEnd('(')}");
         }
-        foreach (var create in Census)
+        foreach (var create in census)
         {
             if (!files.TryGetValue(create.FileName, out var code) || !Regex.IsMatch(code, @"\b(ResolveOwnerAsync|ReparentAsync)\s*\("))
                 problems.Add($"{create.FileName}: creates {create.Table} but asks the resolver nothing");
+            else if (!code.Contains(create.QuestionBuilder, StringComparison.Ordinal))
+                problems.Add($"{create.FileName}: creates {create.Table} but no longer asks {create.QuestionBuilder}");
+            else if (!code.Contains(create.OwnedOnly, StringComparison.Ordinal))
+                problems.Add($"{create.FileName}: creates {create.Table} but no longer refuses a non-Owned answer ({create.OwnedOnly})");
         }
-
-        Assert.True(problems.Count == 0, "IP create census (task 038):\n" + string.Join("\n", problems));
+        return problems;
     }
 
     [Fact(DisplayName = "Task 038 control: a seeded unlisted IP create is found; a non-IP create is not")]
@@ -235,5 +255,30 @@ public class IpOwnerRuleCensusTests
         var sites = RecordOwnerAssignmentCensusTests.ScanSites(seeded, RecordOwnershipResolver.IpOwnerTables.ToArray());
         Assert.True(sites.ContainsKey(("SeededIpWriter.cs", "sprk_ipfamily")), "a seeded create of sprk_ipfamily must be found");
         Assert.DoesNotContain(sites.Keys, k => k.File == "SeededOtherWriter.cs");
+    }
+
+    [Fact(DisplayName = "Task 038 must fire: the run row's create without its ForChild question, or without the non-Owned refusal, is found; the listed shape passes")]
+    public void TheRunRowCreate_MustFireAndMustNotFire()
+    {
+        const string ownedOnly = "if (!owner.IsOwned) { return Refused(owner); } owner.ApplyTo(row);";
+        const string ask = "var owner = await _ownership.ResolveOwnerAsync(RecordOwnershipContext.ForChild(row) with { }, ct);";
+        static Dictionary<string, string> Writer(string body) => new(StringComparer.Ordinal)
+        {
+            ["IpWizardRunWriter.cs"] = "class W { internal const string Table = \"sprk_ipwizardrun\"; async Task M() { var row = new Entity(Table); "
+                + body + " await _entities.CreateAsync(row, ct); } }",
+        };
+        var none = Array.Empty<IpWriter>();
+
+        // Must not fire: the listed shape (the ForChild question and the non-Owned refusal).
+        Assert.Empty(Problems(Writer(ask + " " + ownedOnly), Census, none));
+        // Must fire: the run row's create is not listed.
+        Assert.Contains(Problems(Writer(ask + " " + ownedOnly), Array.Empty<IpCreate>(), none), p => p.Contains("unlisted create of sprk_ipwizardrun", StringComparison.Ordinal));
+        // Must fire: the writer writes whatever the resolver answered (no non-Owned refusal).
+        Assert.Contains(Problems(Writer(ask + " owner.ApplyTo(row);"), Census, none), p => p.Contains("non-Owned", StringComparison.Ordinal));
+        // Must fire: the writer asks another question (content-of, parents-only).
+        Assert.Contains(Problems(Writer(ask.Replace("ForChild(row)", "ContentOf(Table, id)", StringComparison.Ordinal) + " " + ownedOnly), Census, none),
+            p => p.Contains("no longer asks", StringComparison.Ordinal));
+        // Must fire: the writer asks the resolver nothing.
+        Assert.Contains(Problems(Writer(ownedOnly), Census, none), p => p.Contains("asks the resolver nothing", StringComparison.Ordinal));
     }
 }

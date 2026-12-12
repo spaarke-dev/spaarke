@@ -255,6 +255,52 @@ public class IpOwnerTeamTests
         resolution.IsSecureOwner.Should().BeTrue();
     }
 
+    // ── The wizard run row (task 037b's writer shape, design §1) ────────────────────────────────────────────────────
+
+    /// <summary>The run row exactly as <c>IpWizardRunWriter.StartRowAsync</c> asks about it: <c>ForChild(row)</c> over the family
+    /// stamp (<c>sprk_regardingipfamily</c>) and the basis right (<c>sprk_basisrightid</c>, a citation), with the starter as
+    /// RequestedBy only.</summary>
+    private static RecordOwnershipContext RunRow(Guid family) =>
+        RecordOwnershipContext.ForChild(Row("sprk_ipwizardrun",
+            ("sprk_regardingipfamily", "sprk_ipfamily", family), ("sprk_basisrightid", "sprk_ipright", Right)))
+        with { RequestedBy = RecordRequester.Of(TopUser) };
+
+    [Fact(DisplayName = "Run row (option C): a non-secure family's run is owned by the IP owner team of the family's unit, no default team read")]
+    public async Task ARunRow_OfANonSecureFamily_IsOwnedByTheIpOwnerTeamOfTheFamilysUnit()
+    {
+        var (top, topDefaultReads) = await AskAsync(World(), RunRow(Family));
+        top.IsOwned.Should().BeTrue(top.Reason);
+        top.OwningTeamId.Should().Be(IpTeam);
+        top.IsSecureOwner.Should().BeFalse();
+        top.InPlaceOfDefaultTeamId.Should().BeNull();
+        topDefaultReads.Should().BeEmpty();
+
+        var (sub, _) = await AskAsync(World(), RunRow(SubFamily));
+        sub.OwningTeamId.Should().Be(SubIpTeam, "the family's own unit, never the starter's or the top unit's");
+    }
+
+    [Fact(DisplayName = "Run row: a walled family's run is owned by Secure Record Owners")]
+    public async Task ARunRow_OfAWalledFamily_IsOwnedBySecureRecordOwners()
+    {
+        var (resolution, _) = await AskAsync(World(), RunRow(SecureFamily));
+
+        resolution.IsOwned.Should().BeTrue(resolution.Reason);
+        resolution.OwningTeamId.Should().Be(SecureNamedTeam);
+        resolution.IsSecureOwner.Should().BeTrue();
+    }
+
+    [Fact(DisplayName = "Run row must fire: no IP owner team in the family's unit refuses with the IP code, never the default team")]
+    public async Task ARunRow_WithNoIpOwnerTeam_Refuses()
+    {
+        var (resolution, defaultReads) = await AskAsync(World(withIpTeam: false), RunRow(Family));
+
+        resolution.IsOwned.Should().BeFalse("the run writer writes only an Owned answer");
+        resolution.IsRefused.Should().BeTrue();
+        resolution.RefusalCode.Should().Be(RecordOwnerRefusal.IpOwnerTeamUnresolved);
+        resolution.OwningTeamId.Should().BeNull();
+        defaultReads.Should().BeEmpty();
+    }
+
     // ── N2 / N3: other tables unchanged ──────────────────────────────────────────────────────────────────────────────
 
     [Fact(DisplayName = "N3: a memo about a non-secure family (and one in a sub-unit) takes the default team of the family's own unit")]
