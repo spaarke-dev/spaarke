@@ -1811,3 +1811,10 @@ Owner decision (ip-module-r1, 2026-12-08): an in-process seam with no public end
 - **2026-12-12: rules 418 f9ed9bb1e0 and 413a-3 f58beece1e ACCEPTED (scoped checks of the pass-2 fixes).** Access review of both is complete; merges under the release-window hold plus the owner's go. One confirmation asked: 418 v1 is never left with stamps owed.
 - **2026-12-12: 409a close-mode 5c66134a4a ACCEPTED (scoped);** reusing the block codes at 400 is accepted. 409a's access review is complete (merge under the hold + the owner's go).
 - **2026-12-12: IP 038 design pass 1 (Opus, 0a8322bbe3): FIX.** F1: the team only in the top unit that holds Spaarke IP Users (other units refuse); the Q1 warning also counts direct IP Administrator holders. F4: state the consequences for non-IP default-team ownership and the SPE container; un-wall of a family root via the IP answer (binding for 031); reconciler parity + a wrong-team flag. F3: the smoke reads as users; the guard's table list from SpaarkeMaster plus a pending list. K1–K5 written into the design. (The reviewer started a python heredoc against the brief and killed its own stray processes; nothing was written.)
+- **2026-12-12: candidate 79 GATE PASS** (01:45:36Z–02:16Z, one role instance).
+  - **Requests:** 45, 0 5xx; 401s only for anonymous `/` and robots.
+  - **Jobs:** 20 kinds ran. assigned-access-reconciliation 6/6 and the census 2/2 "failed", as before.
+  - **Exceptions:** the daily drift faults are already filed (#2325, #2621, #2850).
+  - **New:** one start-up DI failure on secure-child-reconciliation attempt 1, cleared by the retry → **#4182**.
+  - **Filed this gate:** the recurring 400 on the sprk_externalrecordaccesses read (~350/day since 12-05, uac-r2's own assigned-access job) → **#4183**. It directly affects uac-r2, so uac-r2 fixes it (wrap-up rule).
+  - **Notices:** GATE sent. Live = 79 b2414faad9; rollback = 78 a8eaba0ae6.

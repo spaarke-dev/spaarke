@@ -2,7 +2,7 @@
 
 > **Format:** CURRENT state only; rewrite at each checkpoint, keep ≤ 10 KB. Standing rules: project `CLAUDE.md`. Every ruling: `notes/decisions.md`. Private details: `~/.claude/projects/c--code-files-spaarke-wt-unified-access-control-r2/private-*.md`.
 
-> **Last Updated**: 2026-12-12 (uac-r2). DEPLOYING 79 b2414faad9 (owner go in this session); rollback = 78 a8eaba0ae6 (C:/wtdep78p). Docketing role depth = Organization (owner, in rules session); expired outbox rows left (owner). 1.3.9.0 RELEASE-WINDOW HOLD on SpaarkeMaster/roles/role-config merges until provisioning-r1 says the publish is done.
+> **Last Updated**: 2026-12-12 (uac-r2). LIVE 79 b2414faad9, GATE PASS 02:16Z; rollback = 78 a8eaba0ae6. OWNER QUESTION OPEN: build go for candidate 80. TODO: fix #4183 (assigned-access 400). Docketing role depth = Organization (owner, in rules session); expired outbox rows left (owner). 1.3.9.0 RELEASE-WINDOW HOLD on SpaarkeMaster/roles/role-config merges until provisioning-r1 says the publish is done.
 
 ## Quick Recovery (READ THIS FIRST)
 
