@@ -2144,6 +2144,39 @@ Second part: rules-engine plans to put the `sprk_event` engine columns (`EngineE
 **Related**: #4173 (SpaarkeMaster 1.3.9.0)
 
 ---
+### ISS-085 — Ship the access-marker field security in SpaarkeMaster so an import keeps it
+
+| Field | Value |
+|---|---|
+| **Status** | Open |
+| **Urgency** | next-round |
+| **Filed** | 2026-12-11 |
+| **Source** | Independent review of SpaarkeMaster 1.3.9.0 PR #4173 (K4); unified-access-control-r2 ruling, which also makes it the roles and field-security reviewer |
+| **GitHub Issue** | https://github.com/spaarke-dev/spaarke/issues/4175 |
+
+**Description**
+
+`scripts/Set-AccessMarkerFieldSecurity.ps1` applies the access-marker field security per environment (customer deployment guide §7.7 step 5). The SpaarkeMaster source carries those columns unsecured, and an import overwrites unmanaged customizations, so every import needs a re-check. Since 1.3.9.0 that re-check is per-stamp step 6 (`-Verify`, then `-Apply` with the owner's go). Today the lock depends on that manual step.
+
+**Entry-points**
+
+- `scripts/Set-AccessMarkerFieldSecurity.ps1`
+- `src/dataverse/solutions/SpaarkeMaster/Other/FieldSecurityProfiles.xml`
+- the Entity.xml files carrying `sprk_accesspermission` (8 tables), `sprk_Communication`, `sprk_CommunicationThread`
+
+**Suggested fix**
+
+- Put `IsSecured=1` and the script's profile grants into source.
+- Add a source guard.
+- Ship it in a release with a 1.3.2.0-style pre-import check: the BFF writes these columns app-only, and no client bundle writes them.
+- Then add an H7b verify-never-repair check.
+- Step 6 stays until then.
+
+**Estimated effort**: 2–3 days plus a release
+**Blockers**: none; uac-r2 reviews the roles and field-security side
+**Related**: #4173, #4174, ISS-079 / #3940
+
+---
 ## Resolved
 
 ### ISS-029 — New stamps lack the invoice-family (#2799) and message-access field locks; H7b does not check them (#2859)
