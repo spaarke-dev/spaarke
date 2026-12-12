@@ -1,0 +1,80 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task id="031" project="spaarke-legal-ai-accelerator-claude-r2">
+  <metadata>
+    <title>Live tests L4-L8 and README updates</title>
+    <phase>3 Live validation</phase>
+    <gate>030 complete</gate>
+    <status>not-started</status>
+    <rigor>STANDARD</rigor>
+    <rigor-reason>Live tests plus small build-text updates with tests</rigor-reason>
+    <model-tier>sonnet</model-tier>
+    <model-tier-reason>Running written procedures; small README updates</model-tier-reason>
+    <effort>high</effort>
+    <parallel-group>none</parallel-group>
+    <parallel-safe>false</parallel-safe>
+    <parallel-reason>Owner-in-the-loop live tests; main session only</parallel-reason>
+    <deps>030</deps>
+    <tags>testing, integration-test</tags>
+  </metadata>
+  <prompt>Run L4-L8 with the owner on the real zip, record each result, and update the Claude README for L5 (update procedure), L7 (dashboard format) and L8 (recommendation flag) (FR-11).</prompt>
+  <role>SPAARKE platform developer. Follow ADRs strictly. Expert in Python packaging and build tooling, unittest, and Anthropic Claude plugin packaging.</role>
+  <goal>projects/spaarke-legal-ai-accelerator-claude-r2/notes/live-tests/L4.md to L8.md exist; package_docs.py reflects L5, L7 and L8; tests pass.</goal>
+  <context>
+    <background>Design §8. L8 needs the G6 shared task set from specialist-legal-agents-r1.</background>
+    <relevant-files>
+      <file role="modify">src/accelerators/build/package_docs.py</file>
+      <file role="modify">src/accelerators/build/tests/test_claude_readme.py</file>
+    </relevant-files>
+    <dependencies>
+      <dependency task="030" status="pending">the real zip works</dependency>
+    </dependencies>
+  </context>
+  <constraints>
+    <constraint source="project">The owner performs every upload, install and connector connect.</constraint>
+    <constraint source="project">Set the L8 flag to passed only if most of the G6 tasks reach Spaarke's skills in both chat and Cowork; record the counts.</constraint>
+    <constraint source="project">The Team-org half of L5 is recorded as not tested (no Team org).</constraint>
+    <constraint source="project">Every change under src/accelerators/ is covered by the shared-change notice of task 010 (FR-02); a change outside that notice's list is out of scope.</constraint>
+  </constraints>
+  <knowledge>
+    <files>
+      <file>projects/spaarke-legal-ai-accelerator-claude-r2/CLAUDE.md</file>
+      <file>projects/spaarke-legal-ai-accelerator-claude-r2/spec.md</file>
+      <file>projects/spaarke-legal-ai-accelerator-claude-r2/design.md</file>
+      <file>src/accelerators/README.md</file>
+      <file>projects/spaarke-legal-ai-accelerator-claude-r2/notes/research/claude-visual-outputs.md</file>
+      <file>projects/spaarke-legal-ai-accelerator-claude-r2/notes/research/anthropic-legal-catalogue-and-m365-connector.md</file>
+    </files>
+  </knowledge>
+  <steps mode="prescriptive">
+    <step order="1">Request the G6 shared task set from specialist-legal-agents-r1 (SendMessage) if not already in the repo.</step>
+    <step order="2">For each of L4-L8: write the owner's steps, collect the result, record date, plan, surface, evidence, verdict and the design change (or 'no change').</step>
+    <step order="3">Update package_docs.py: the update procedure from L5; the dashboard note from L7; the L8 flag.</step>
+    <step order="4">Run the suites. Run the suites as CI does, in a venv with lxml==6.1.3 python-docx==1.2.0 PyYAML==6.0.3 jsonschema==4.26.0: from src/accelerators/build/tests `python -B -m unittest discover -s .` and from src/accelerators/core/engines `python -B -m unittest discover -s tests`. Both pass (baseline 2026-12-12: 174 build OK with 1 skip, 283 engine OK) plus the new tests.</step>
+    <step order="5">Update projects/spaarke-legal-ai-accelerator-claude-r2/tasks/TASK-INDEX.md: this task's status cell to `✅ [done]` and the POML &lt;status&gt; to completed; run `pwsh scripts/check-task-status-drift.ps1`.</step>
+    <step order="6">Record any deviation from the spec in projects/spaarke-legal-ai-accelerator-claude-r2/notes/ and the outcome in current-task.md.</step>
+  </steps>
+  <escalation>
+    <trigger>If L8 fails (Anthropic's plugins take Spaarke's tasks), STOP and escalate the README scoping question (spec Unresolved Question 3) to the owner.</trigger>
+  </escalation>
+  <tools>
+    <tool name="python">Run the accelerator build and unittest suites (pinned-deps venv)</tool>
+    <tool name="terminal">Run shell commands</tool>
+  </tools>
+  <outputs>
+    <output type="docs">projects/spaarke-legal-ai-accelerator-claude-r2/notes/live-tests/L4.md</output>
+    <output type="docs">projects/spaarke-legal-ai-accelerator-claude-r2/notes/live-tests/L8.md</output>
+    <output type="code">src/accelerators/build/package_docs.py</output>
+  </outputs>
+  <acceptance-criteria>
+    <criterion testable="true">Each of L4-L8 has a record with verdict and design consequence.</criterion>
+    <criterion testable="true">The README's update step matches L5; the Team-org half is recorded as not tested.</criterion>
+    <criterion testable="true">The L8 flag matches the L8 result, and the README test for it passes.</criterion>
+    <criterion testable="true">Negative: no result is recorded as passed without the owner's evidence.</criterion>
+    <criterion testable="true">Both accelerator suites pass.</criterion>
+  </acceptance-criteria>
+  <notes>L5, L6 and L7 records are L5.md, L6.md and L7.md beside the listed outputs.</notes>
+  <execution>
+    <skill>.claude/skills/task-execute/SKILL.md</skill>
+    <protocol>Before starting, load all files listed in &lt;knowledge&gt;&lt;files&gt;. Follow task-execute for the pre-execution checklist.</protocol>
+  </execution>
+</task>

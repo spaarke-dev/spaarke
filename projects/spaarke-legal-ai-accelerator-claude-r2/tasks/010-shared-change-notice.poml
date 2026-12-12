@@ -1,0 +1,76 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task id="010" project="spaarke-legal-ai-accelerator-claude-r2">
+  <metadata>
+    <title>Send the shared-change notice to accelerator-r1</title>
+    <phase>1 Coordination</phase>
+    <gate>001 complete</gate>
+    <status>not-started</status>
+    <rigor>MINIMAL</rigor>
+    <rigor-reason>Documentation and a coordination message; no code</rigor-reason>
+    <model-tier>sonnet</model-tier>
+    <model-tier-reason>Writing a notice from a known list of changes</model-tier-reason>
+    <effort>medium</effort>
+    <parallel-group>none</parallel-group>
+    <parallel-safe>false</parallel-safe>
+    <parallel-reason>Sends a message to another session on the owner's behalf; main session only</parallel-reason>
+    <deps>001</deps>
+    <tags>coordination, documentation</tags>
+  </metadata>
+  <prompt>Send accelerator-r1 the shared-change notice listing every file under src/accelerators/ and the CI job that r2 will change, and why, before any of those changes are made (FR-02).</prompt>
+  <role>SPAARKE platform developer. Follow ADRs strictly. Expert in Python packaging and build tooling, unittest, and Anthropic Claude plugin packaging.</role>
+  <goal>The notice is sent to accelerator-r1 and recorded in research.md §9 with date and content.</goal>
+  <context>
+    <background>Owner decision 2026-12-12: r2 builds the shared changes after a notice and accelerator-r1 reviews the PR. Process: projects/spaarke-ai-platform-consolidation-r1/coordination/README.md.</background>
+    <relevant-files>
+      <file role="modify">projects/spaarke-legal-ai-accelerator-claude-r2/research.md</file>
+      <file role="canonical-reference">projects/spaarke-ai-platform-consolidation-r1/coordination/README.md</file>
+      <file role="canonical-reference">projects/spaarke-legal-ai-accelerator-claude-r2/spec.md</file>
+    </relevant-files>
+    <dependencies>
+      <dependency task="001" status="pending">the {{script_dir}} decision, which sets the token list in the notice</dependency>
+    </dependencies>
+  </context>
+  <constraints>
+    <constraint source="project">The notice lists exactly the changes in spec FR-04 to FR-08 and FR-12 (tokens in the four shared SKILL.md files, Claude target in build_accelerator.py/build_package.py, Claude zip gates and extended RESERVED_NAMES in gates.py, the seed writer in core/engines, the Claude README in package_docs.py, the 3.11 run in ci-standalone-checks.yml); nothing else.</constraint>
+    <constraint source="project">Send it with SendMessage to accelerator-r1 (local_733112e7-19ce-4e32-bf88-fa257400f6a8) only after the owner has seen the text in chat; it is a message on the owner's behalf.</constraint>
+  </constraints>
+  <knowledge>
+    <files>
+      <file>projects/spaarke-legal-ai-accelerator-claude-r2/CLAUDE.md</file>
+      <file>projects/spaarke-legal-ai-accelerator-claude-r2/spec.md</file>
+      <file>projects/spaarke-legal-ai-accelerator-claude-r2/design.md</file>
+      <file>src/accelerators/README.md</file>
+      <file>projects/spaarke-ai-platform-consolidation-r1/coordination/README.md</file>
+      <file>projects/spaarke-legal-ai-accelerator-claude-r2/research.md</file>
+    </files>
+  </knowledge>
+  <steps mode="prescriptive">
+    <step order="1">Draft the notice: what changes, which files, why, the byte-identical guarantee for the Cowork package (NFR-04), the PR and review plan, and what r2 asks of r1 (review; objections).</step>
+    <step order="2">Show the draft to the owner in chat and get their go.</step>
+    <step order="3">Send it to accelerator-r1 with SendMessage.</step>
+    <step order="4">Record the notice (date, recipient, content summary, any reply) in research.md §9 under a new 'Notice from r2' heading.</step>
+    <step order="5">Update projects/spaarke-legal-ai-accelerator-claude-r2/tasks/TASK-INDEX.md: this task's status cell to `✅ [done]` and the POML &lt;status&gt; to completed; run `pwsh scripts/check-task-status-drift.ps1`.</step>
+    <step order="6">Record any deviation from the spec in projects/spaarke-legal-ai-accelerator-claude-r2/notes/ and the outcome in current-task.md.</step>
+  </steps>
+  <escalation>
+    <trigger>If accelerator-r1 objects to a listed change, STOP the affected build tasks and escalate to the owner with the objection and options.</trigger>
+  </escalation>
+  <tools>
+    <tool name="python">Run the accelerator build and unittest suites (pinned-deps venv)</tool>
+    <tool name="terminal">Run shell commands</tool>
+  </tools>
+  <outputs>
+    <output type="docs">projects/spaarke-legal-ai-accelerator-claude-r2/research.md</output>
+  </outputs>
+  <acceptance-criteria>
+    <criterion testable="true">The notice names every shared file the spec changes and no other.</criterion>
+    <criterion testable="true">The owner approved the text before it was sent.</criterion>
+    <criterion testable="true">research.md §9 records the date, recipient and content summary.</criterion>
+    <criterion testable="true">Negative: no file under src/accelerators/ was changed before the notice was sent (git log shows no such commit before it).</criterion>
+  </acceptance-criteria>
+  <notes>accelerator-r1's session may be idle; the notice still counts once sent. Record any reply when it arrives.</notes>
+  <execution>
+    <skill>.claude/skills/task-execute/SKILL.md</skill>
+    <protocol>Before starting, load all files listed in &lt;knowledge&gt;&lt;files&gt;. Follow task-execute for the pre-execution checklist.</protocol>
+  </execution>
+</task>

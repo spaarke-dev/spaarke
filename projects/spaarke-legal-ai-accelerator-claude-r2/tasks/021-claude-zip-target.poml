@@ -1,0 +1,97 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task id="021" project="spaarke-legal-ai-accelerator-claude-r2">
+  <metadata>
+    <title>Claude zip target spaarke-legal-v&lt;version&gt;.zip</title>
+    <phase>2 Build</phase>
+    <gate>020, 024 complete</gate>
+    <status>not-started</status>
+    <rigor>FULL</rigor>
+    <rigor-reason>Modifies build code in two files; 6+ steps; depends on 3 tasks</rigor-reason>
+    <model-tier>sonnet</model-tier>
+    <model-tier-reason>Complex multi-file change with a complete spec and canonical reference</model-tier-reason>
+    <effort>xhigh</effort>
+    <parallel-group>B</parallel-group>
+    <parallel-safe>true</parallel-safe>
+    <deps>020, 024, 025</deps>
+    <tags>testing, unit-test</tags>
+  </metadata>
+  <prompt>Extend the existing Claude output so one build command writes spaarke-legal-v&lt;version&gt;.zip with the individual-base skills (Claude tokens resolved), the README, LICENSE and the generated positions seeds, listed in the package manifest (FR-05).</prompt>
+  <role>SPAARKE platform developer. Follow ADRs strictly. Expert in Python packaging and build tooling, unittest, and Anthropic Claude plugin packaging.</role>
+  <goal>Build-Package writes spaarke-legal-v&lt;version&gt;.zip beside the Cowork package, with the FR-05 layout, and manifest.json lists it with size and SHA-256.</goal>
+  <context>
+    <background>build_accelerator.py lines ~350-360 write t0/claude-plugin/&lt;pkg&gt;/ per practice; the kit needs one plugin across PACKAGE_PRACTICES (nda, legal-hold). Plugin name spaarke-legal (owner, permanent).</background>
+    <relevant-files>
+      <file role="modify">src/accelerators/build/build_accelerator.py</file>
+      <file role="modify">src/accelerators/build/build_package.py</file>
+      <file role="new">src/accelerators/build/tests/test_claude_package.py</file>
+      <file role="canonical-reference">src/accelerators/build/build_package.py (manifest + SHA-256)</file>
+      <file role="canonical-reference">src/accelerators/core/engines/positions_seed.py</file>
+    </relevant-files>
+    <dependencies>
+      <dependency task="020" status="pending">token resolution</dependency>
+      <dependency task="024" status="pending">seed writer</dependency>
+      <dependency task="025" status="pending">Claude README writer</dependency>
+    </dependencies>
+  </context>
+  <constraints>
+    <constraint source="project">The plugin name is exactly spaarke-legal; the version is build_package.py's single package version.</constraint>
+    <constraint source="project">Layout: one top-level folder spaarke-legal/ with .claude-plugin/plugin.json, README.md, LICENSE, skills/, positions/; no bin/, .mcp.json, commands/, agents/ or hooks/.</constraint>
+    <constraint source="project">The Cowork zip and its manifest entries are unchanged apart from the new Claude zip line (NFR-04).</constraint>
+    <constraint source="project">The existing per-practice &lt;pkg&gt;-claude-format.zip may stay; do not remove it without r1's agreement.</constraint>
+    <constraint source="project">Every change under src/accelerators/ is covered by the shared-change notice of task 010 (FR-02); a change outside that notice's list is out of scope.</constraint>
+  </constraints>
+  <knowledge>
+    <files>
+      <file>projects/spaarke-legal-ai-accelerator-claude-r2/CLAUDE.md</file>
+      <file>projects/spaarke-legal-ai-accelerator-claude-r2/spec.md</file>
+      <file>projects/spaarke-legal-ai-accelerator-claude-r2/design.md</file>
+      <file>src/accelerators/README.md</file>
+      <file>.claude/constraints/testing.md</file>
+      <file>.claude/patterns/testing/unit-test-structure.md</file>
+      <file>.claude/patterns/testing/mocking-patterns.md</file>
+      <file>docs/adr/ADR-038-testing-strategy.md</file>
+      <file>projects/spaarke-legal-ai-accelerator-claude-r2/notes/research/claude-install-and-runtime.md</file>
+    </files>
+  </knowledge>
+  <steps mode="directional">
+    <step order="1">Read build_package.py's assembly and the existing Claude output in build_accelerator.py.</step>
+    <step order="2">Add the kit assembly in build_package.py: gather the individual-base skills from the Claude-target build, write plugin.json, README (task 025), LICENSE, and run positions_seed for positions/.</step>
+    <step order="3">Zip with a single top-level folder; add the zip to manifest.json with size and SHA-256.</step>
+    <step order="4">Write test_claude_package.py: layout, plugin name and version, skills present with matching stamped versions, seeds present, manifest entry, Cowork package unchanged.</step>
+    <step order="5">Run the suites. Run the suites as CI does, in a venv with lxml==6.1.3 python-docx==1.2.0 PyYAML==6.0.3 jsonschema==4.26.0: from src/accelerators/build/tests `python -B -m unittest discover -s .` and from src/accelerators/core/engines `python -B -m unittest discover -s tests`. Both pass (baseline 2026-12-12: 174 build OK with 1 skip, 283 engine OK) plus the new tests.</step>
+    <step order="6">Update projects/spaarke-legal-ai-accelerator-claude-r2/tasks/TASK-INDEX.md: this task's status cell to `✅ [done]` and the POML &lt;status&gt; to completed; run `pwsh scripts/check-task-status-drift.ps1`.</step>
+    <step order="7">Record any deviation from the spec in projects/spaarke-legal-ai-accelerator-claude-r2/notes/ and the outcome in current-task.md.</step>
+  </steps>
+  <escalation>
+    <trigger>If the individual-base skills need different versions per practice and no single version exists, STOP and escalate.</trigger>
+  </escalation>
+  <justification>
+    <existing>CAPABILITY-INDEX: no row (grep 'claude-plugin|claude-format' in .claude/patterns/CAPABILITY-INDEX.md). Closest: build_accelerator.py:350-360 writes the per-practice Claude-format zip.</existing>
+    <extension>Yes — extends build_package.py, which already assembles the individual-base package, and reuses the existing Claude output; no new build script.</extension>
+    <cost-of-doing-nothing>Today's output is one practice per zip named spaarke-nda, with no README or seeds, so it cannot be emailed as the kit.</cost-of-doing-nothing>
+  </justification>
+  <tools>
+    <tool name="python">Run the accelerator build and unittest suites (pinned-deps venv)</tool>
+    <tool name="terminal">Run shell commands</tool>
+  </tools>
+  <outputs>
+    <output type="code">src/accelerators/build/build_package.py</output>
+    <output type="code">src/accelerators/build/build_accelerator.py</output>
+    <output type="test">src/accelerators/build/tests/test_claude_package.py</output>
+  </outputs>
+  <acceptance-criteria>
+    <criterion testable="true">One build command writes spaarke-legal-v&lt;version&gt;.zip with the FR-05 layout.</criterion>
+    <criterion testable="true">plugin.json name is spaarke-legal and version equals the package version; every skill's stamped version matches.</criterion>
+    <criterion testable="true">positions/ holds both seeds, identical to positions_seed output.</criterion>
+    <criterion testable="true">manifest.json lists the zip with size and SHA-256.</criterion>
+    <criterion testable="true">Negative: no bin/, .mcp.json, commands/, agents/ or hooks/ in the zip.</criterion>
+    <criterion testable="true">The Cowork package is unchanged.</criterion>
+    <criterion testable="true">Test scope: cover the contract above plus the edge cases named; anything beyond needs a one-line justification in task notes.</criterion>
+    <criterion testable="true">Both accelerator suites pass.</criterion>
+  </acceptance-criteria>
+  <notes>Zip-rule gates are task 022.</notes>
+  <execution>
+    <skill>.claude/skills/task-execute/SKILL.md</skill>
+    <protocol>Before starting, load all files listed in &lt;knowledge&gt;&lt;files&gt;. Follow task-execute for the pre-execution checklist.</protocol>
+  </execution>
+</task>

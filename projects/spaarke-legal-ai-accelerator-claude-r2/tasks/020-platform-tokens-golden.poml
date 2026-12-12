@@ -1,0 +1,100 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task id="020" project="spaarke-legal-ai-accelerator-claude-r2">
+  <metadata>
+    <title>Platform tokens in shared skills with a byte-identical Cowork golden test</title>
+    <phase>2 Build</phase>
+    <gate>010 complete</gate>
+    <status>not-started</status>
+    <rigor>FULL</rigor>
+    <rigor-reason>Modifies shared skill text and build code across several files; 6+ steps</rigor-reason>
+    <model-tier>opus</model-tier>
+    <model-tier-reason>Cross-cutting change to four shared skills plus the build, with a byte-identity guarantee to r1's package (high blast radius)</model-tier-reason>
+    <effort>high</effort>
+    <parallel-group>A</parallel-group>
+    <parallel-safe>true</parallel-safe>
+    <deps>010</deps>
+    <tags>refactoring, testing, unit-test</tags>
+  </metadata>
+  <prompt>Replace the Cowork-only lines in the four shared skills with build-time platform tokens resolved per target from one table, extending the {{version}} mechanism, and prove the Cowork package is byte-identical before and after (FR-04).</prompt>
+  <role>SPAARKE platform developer. Follow ADRs strictly. Expert in Python packaging and build tooling, unittest, and Anthropic Claude plugin packaging.</role>
+  <goal>Shared skills carry tokens; the build resolves them per target; a golden test shows the Cowork package unchanged; an unresolved token fails the build.</goal>
+  <context>
+    <background>Design §5.2: about 14 lines name Documents/Cowork/Profile/legal-profile.md, the 'Cowork output folder' and 'the Word legal plugin'. On Claude these places differ. Task 001's L1.md decides whether {{script_dir}} is also needed.</background>
+    <relevant-files>
+      <file role="modify">src/accelerators/core/skills/spaarke-accelerator-setup/SKILL.md</file>
+      <file role="modify">src/accelerators/practices/nda/skills/spaarke-nda-review/SKILL.md</file>
+      <file role="modify">src/accelerators/practices/nda/skills/spaarke-nda-library-review/SKILL.md</file>
+      <file role="modify">src/accelerators/practices/legal-hold/skills/spaarke-legal-hold-review/SKILL.md</file>
+      <file role="modify">src/accelerators/build/gates.py</file>
+      <file role="modify">src/accelerators/build/build_accelerator.py</file>
+      <file role="new">src/accelerators/build/tests/test_platform_tokens.py</file>
+      <file role="canonical-reference">src/accelerators/build/gates.py (VERSION_TOKEN line 59; stamping function line 96)</file>
+      <file role="canonical-reference">projects/spaarke-legal-ai-accelerator-claude-r2/notes/live-tests/L1.md</file>
+    </relevant-files>
+    <dependencies>
+      <dependency task="010" status="pending">the shared-change notice</dependency>
+      <dependency task="001" status="pending">the script_dir decision</dependency>
+    </dependencies>
+  </context>
+  <constraints>
+    <constraint source="ADR-038">Every new check in this task ships a must-fire and a must-not-fire test in test_platform_tokens.py.</constraint>
+    <constraint source="project">Token values for the Cowork target reproduce today's exact text, so the Cowork package bytes do not change (NFR-04).</constraint>
+    <constraint source="project">One token table in the build defines every token for both targets; no token value is hard-coded in a skill.</constraint>
+    <constraint source="project">Every change under src/accelerators/ is covered by the shared-change notice of task 010 (FR-02); a change outside that notice's list is out of scope.</constraint>
+  </constraints>
+  <knowledge>
+    <files>
+      <file>projects/spaarke-legal-ai-accelerator-claude-r2/CLAUDE.md</file>
+      <file>projects/spaarke-legal-ai-accelerator-claude-r2/spec.md</file>
+      <file>projects/spaarke-legal-ai-accelerator-claude-r2/design.md</file>
+      <file>src/accelerators/README.md</file>
+      <file>.claude/constraints/testing.md</file>
+      <file>.claude/patterns/testing/unit-test-structure.md</file>
+      <file>.claude/patterns/testing/mocking-patterns.md</file>
+      <file>docs/adr/ADR-038-testing-strategy.md</file>
+      <file>projects/spaarke-legal-ai-accelerator-claude-r2/notes/live-tests/L1.md</file>
+    </files>
+  </knowledge>
+  <steps mode="directional">
+    <step order="1">Before editing, build the Cowork package and keep its zip and per-file SHA-256 as the golden baseline (in a temp folder or as a test fixture of hashes).</step>
+    <step order="2">Find every Cowork-only line in the four skills (grep Documents/Cowork, 'Cowork output folder', 'Word legal plugin', and relative scripts/ calls if L1 requires).</step>
+    <step order="3">Add the token table (cowork and claude targets) beside the {{version}} handling and resolve tokens in the same pass that stamps the version.</step>
+    <step order="4">Replace the lines with {{profile_location}}, {{output_location}}, {{word_surface}} (and {{script_dir}} if L1.md says so).</step>
+    <step order="5">Add a build failure for any unresolved {{...}} token left in an assembled skill.</step>
+    <step order="6">Write test_platform_tokens.py: Cowork output equals the golden bytes; Claude output contains none of the Cowork-only phrases; unresolved token fails (must-fire); a skill with no tokens passes (must-not-fire).</step>
+    <step order="7">Run the suites. Run the suites as CI does, in a venv with lxml==6.1.3 python-docx==1.2.0 PyYAML==6.0.3 jsonschema==4.26.0: from src/accelerators/build/tests `python -B -m unittest discover -s .` and from src/accelerators/core/engines `python -B -m unittest discover -s tests`. Both pass (baseline 2026-12-12: 174 build OK with 1 skip, 283 engine OK) plus the new tests.</step>
+    <step order="8">Update projects/spaarke-legal-ai-accelerator-claude-r2/tasks/TASK-INDEX.md: this task's status cell to `✅ [done]` and the POML &lt;status&gt; to completed; run `pwsh scripts/check-task-status-drift.ps1`.</step>
+    <step order="9">Record any deviation from the spec in projects/spaarke-legal-ai-accelerator-claude-r2/notes/ and the outcome in current-task.md.</step>
+  </steps>
+  <escalation>
+    <trigger>If a Cowork-only line cannot be expressed as a token without changing the Cowork text, STOP and escalate rather than altering the Cowork output.</trigger>
+    <trigger>If the golden comparison differs for any reason other than this task's changes (e.g. a timestamp in the zip), STOP and report; do not weaken the test to bytes-ignoring comparisons without owner approval.</trigger>
+  </escalation>
+  <justification>
+    <existing>CAPABILITY-INDEX: no row (grep 'token|accelerator' in .claude/patterns/CAPABILITY-INDEX.md). Closest: gates.py:59 VERSION_TOKEN and the stamping function at gates.py:96.</existing>
+    <extension>Yes — extends the existing {{version}} stamping with a per-target token table; no new mechanism.</extension>
+    <cost-of-doing-nothing>Claude users are told to read Documents/Cowork/Profile/legal-profile.md and save to a 'Cowork output folder', which don't exist on Claude, so setup and review steps fail.</cost-of-doing-nothing>
+  </justification>
+  <tools>
+    <tool name="python">Run the accelerator build and unittest suites (pinned-deps venv)</tool>
+    <tool name="terminal">Run shell commands</tool>
+  </tools>
+  <outputs>
+    <output type="code">src/accelerators/build/gates.py</output>
+    <output type="code">src/accelerators/build/build_accelerator.py</output>
+    <output type="test">src/accelerators/build/tests/test_platform_tokens.py</output>
+  </outputs>
+  <acceptance-criteria>
+    <criterion testable="true">Given the build before and after this task, the Cowork package's files are byte-identical.</criterion>
+    <criterion testable="true">The Claude-target skills contain no 'Documents/Cowork', 'Cowork output folder' or 'Word legal plugin' text.</criterion>
+    <criterion testable="true">Must-fire: an assembled skill with an unresolved {{token}} fails the build with a message naming the file and token.</criterion>
+    <criterion testable="true">Must-not-fire: a skill with no tokens builds unchanged.</criterion>
+    <criterion testable="true">Test scope: cover the contract above plus the edge cases named; anything beyond needs a one-line justification in task notes.</criterion>
+    <criterion testable="true">Both accelerator suites pass.</criterion>
+  </acceptance-criteria>
+  <notes>The four skills belong to r1. Keep diffs minimal: one token per line changed.</notes>
+  <execution>
+    <skill>.claude/skills/task-execute/SKILL.md</skill>
+    <protocol>Before starting, load all files listed in &lt;knowledge&gt;&lt;files&gt;. Follow task-execute for the pre-execution checklist.</protocol>
+  </execution>
+</task>
