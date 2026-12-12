@@ -344,6 +344,12 @@ Two uac-r2 passes, because the change touches auth.
   - "Spaarke IP Users" without IP User leaves its members unable to read IP rows, and the caller check refuses their creates.
   - `Set-CustomerOwnerTeams -Verify`, H13 and `Set-IpPartySchema -Verify` catch both.
 
+- **K9 (uac-r2 pass 1 on the build): the resolver's placement check is the subtree, not the provisioned unit.**
+  - The resolver accepts an IP owner team in any unit of the IP top unit's subtree, not only in the top unit where R1 provisions it. A hand-made team in a sub-unit would be answered.
+  - It refuses an answer in the Secure Record unit itself, but not one in a unit below a Secure Record unit nested under the customer unit. Spaarke's topology puts Secure Record directly under the root, so that shape exists only if someone builds it.
+  - Covered by provisioning, not by the resolver: H7c places the team only in the customer top unit and `Test-IpOwnerTeamPlacement` refuses Secure Record, its ancestors and its descendants; `Set-IpPartySchema -Verify` fails on an IP owner team in any unit other than the IP top unit (§3, F1-1) and reads owner teams only (not access or default teams). No IP owner team is made by hand anywhere (split constraint, K8).
+  - This is the Q6 remedy path. If the owner chooses sub-unit teams, the relaxed `-Verify` (§11 Q6) and H7c support are what keep the placement right; the resolver's check stays the subtree.
+
 ## 11. Open questions
 
 - **Q1' (uac-r2):** please accept §2a option C (the team in the record-first unit). It replaces the pass-0 top-unit answer, and it also replaces the Q1 warning condition with the F1-2 membership check (§3).
