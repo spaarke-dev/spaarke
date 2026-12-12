@@ -17,6 +17,8 @@ using Moq;
 using Spaarke.Dataverse;
 using Sprk.Bff.Api.Services.Workspace;
 using Sprk.Bff.Api.Services.Identity;
+using Sprk.Bff.Api.Tests.Api.Office;
+using Sprk.Bff.Api.Tests.TestInfrastructure.SharedHost;
 
 namespace Sprk.Bff.Api.Tests.Integration.Workspace;
 
@@ -67,6 +69,34 @@ public static class WorkspaceTestConstants
 /// </summary>
 public class WorkspaceTestFixture : WebApplicationFactory<Program>
 {
+    // -- Shared-host mode (bff-test-host-sharing-r1 task 033) ----------------------------------------------------------------
+    // Off unless a derived fixture's constructor calls EnableSharedHost; then the host is built once for a test class and the
+    // state below is reset before every test. Without it, nothing here changes what the host registers.
+
+    private SharedHostFixture? _sharedHost;
+    private ResettableDistributedCache? _distributedCache;
+    private IServiceProvider? _hostServices;
+
+    /// <summary>
+    /// Shared-host mode: registers with <paramref name="sharedHost"/> the resets of what a test writes to this host, so one host
+    /// serves every test of a class. Call it from the derived constructor, before the host is built (the first
+    /// <c>CreateClient()</c>).
+    /// </summary>
+    /// <remarks>
+    /// <para>Reset before every test (<see cref="SharedHostFixture.BeginTest"/>): <c>IDistributedCache</c> and <c>IMemoryCache</c>
+    /// are emptied (the workspace services cache the portfolio and the briefing under the caller's identity, so a later test must
+    /// not read what an earlier one cached).</para>
+    /// <para>Per-test identity needs no reset: <see cref="FakeAuthHandler"/> reads it from each request's <c>Authorization</c> header.
+    /// The Dataverse and identity doubles this fixture registers hold no per-test state.</para>
+    /// <para>A derived fixture that is not a shared host never calls this; its host and per-test constructor are unchanged.</para>
+    /// </remarks>
+    protected void EnableSharedHost(SharedHostFixture sharedHost)
+    {
+        _sharedHost = sharedHost;
+        sharedHost.Register(() => _distributedCache?.Reset());
+        sharedHost.Register(() => (_hostServices?.GetService<IMemoryCache>() as MemoryCache)?.Clear());
+    }
+
     protected override IHost CreateHost(IHostBuilder builder)
     {
         // Provide all configuration required by Program.cs validators BEFORE the host builds.
@@ -184,7 +214,17 @@ public class WorkspaceTestFixture : WebApplicationFactory<Program>
             config.AddInMemoryCollection(settings);
         });
 
-        return base.CreateHost(builder);
+        // A shared host is built once. WithWebHostBuilder on it would run CreateHost/ConfigureWebHost again on this instance
+        // and repoint the caches the reset clears; vary the configuration with a fixture of its own instead.
+        if (_sharedHost is not null && _hostServices is not null)
+        {
+            throw new InvalidOperationException(
+                $"{GetType().Name} is a shared host and is built once; use a separate fixture instead of WithWebHostBuilder.");
+        }
+
+        var host = base.CreateHost(builder);
+        _hostServices = host.Services; // shared-host mode clears its IMemoryCache between tests
+        return host;
     }
 
     protected override void ConfigureWebHost(IWebHostBuilder builder)
@@ -218,6 +258,15 @@ public class WorkspaceTestFixture : WebApplicationFactory<Program>
             services.AddSingleton<IDistributedCache, MemoryDistributedCache>();
             services.AddSingleton<IMemoryCache, MemoryCache>(sp =>
                 new MemoryCache(Options.Create(new MemoryCacheOptions())));
+
+            // Shared-host mode: the same in-memory distributed cache, but one the fixture can empty between tests
+            // (EnableSharedHost).
+            if (_sharedHost is not null)
+            {
+                _distributedCache = new ResettableDistributedCache();
+                services.RemoveAll<IDistributedCache>();
+                services.AddSingleton<IDistributedCache>(_distributedCache);
+            }
 
             // ---------------------------------------------------------------
             // AUTHENTICATION: Replace JWT/OIDC with a fake handler that
