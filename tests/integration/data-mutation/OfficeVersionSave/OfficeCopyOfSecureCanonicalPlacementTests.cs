@@ -454,6 +454,7 @@ public sealed class OfficeCopyOfSecureCanonicalPlacementTests
         await ShouldBeRefusedAfterTheUploadAsync(world, refused, canonicalId, canonicalItemId);
         var upload = world.UploadedItems.Should().ContainSingle().Subject;
         world.PermanentlyDeletedItems.Should().Equal(new[] { upload }, "only this request's own upload, for good");
+        world.PermanentDeleteIfMatches.Should().Equal(world.UploadedETags, "conditional on the eTag the upload returned (K3)");
         world.RecycledItemIds.Should().BeEmpty("the permanent delete succeeded: nothing goes to the recycle bin");
         world.SpeItems.Values.Should().NotContain(i => i.Name == CopyFileName, "the upload is gone");
         var logged = Fixture.Logs.Should().ContainSingle(l => l.Message.StartsWith("office_copy_upload_permanently_deleted")).Subject;
@@ -528,6 +529,32 @@ public sealed class OfficeCopyOfSecureCanonicalPlacementTests
         ShouldHaveAlertedNotRemoved(upload);
         Fixture.Logs.Should().NotContain(l => l.Message.StartsWith("office_copy_upload_in_recycle_bin"),
             "the recycle-bin delete was not confirmed");
+        Fixture.Logs.Should().NotContain(l => l.Message.StartsWith("office_copy_upload_permanently_deleted"));
+    }
+
+    // ── Must fire (gate pass 1, K3): the item changes between the re-checks and the delete → 412, nothing deleted, no fallback ─
+
+    [Fact]
+    public async Task TheItemChangesAfterTheReChecks_ThePermanentDeleteIsRefusedByItsETag_NothingIsDeleted_NoRecycleBinFallback()
+    {
+        var world = NewWorld(realHash: false, claimed: false);
+        var (canonicalId, canonicalItemId) = world.SeedDocument(CanonicalDrive, CanonicalFileName, Content);
+        SecureWhenTheCanonicalIsAParent(canonicalId);
+        // A change that is not content (its hash still matches, so the D1 re-check passes) moves the item's eTag before the delete.
+        world.OnUploadReferenceRecheck = itemId => world.SpeItems[itemId].MetadataRevisions++;
+
+        var refused = await PostAsync(OfficeVersionSaveWorld.NewDocumentSave(CopyFileName, Content));
+
+        await ShouldBeRefusedAfterTheUploadAsync(world, refused, canonicalId, canonicalItemId);
+        var upload = world.UploadedItems.Should().ContainSingle().Subject;
+        world.PermanentDeleteIfMatches.Should().Equal(world.UploadedETags, "the delete was sent with the upload's own eTag");
+        world.PermanentlyDeletedItems.Should().BeEmpty("412: the item changed after the upload");
+        world.RecycledItemIds.Should().BeEmpty("no fallback: the item is no longer provably the own upload");
+        world.SpeItems.Should().ContainKey(upload.ItemId);
+        ShouldHaveAlertedNotRemoved(upload);
+        Fixture.Logs.Should().ContainSingle(l => l.Message.StartsWith("office_copy_upload_not_removed"))
+            .Which.Message.Should().Contain("item_changed_since_upload");
+        Fixture.Logs.Should().NotContain(l => l.Message.StartsWith("office_copy_upload_in_recycle_bin"));
         Fixture.Logs.Should().NotContain(l => l.Message.StartsWith("office_copy_upload_permanently_deleted"));
     }
 

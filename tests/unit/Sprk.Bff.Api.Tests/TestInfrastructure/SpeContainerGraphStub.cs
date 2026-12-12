@@ -84,11 +84,15 @@ internal sealed class SpeContainerGraphStub : IRequestAdapter
         CancellationToken cancellationToken = default)
     {
         Requests.Add($"{requestInfo.HttpMethod} {requestInfo.URI}");
+        NoContentRequests.Add(requestInfo);
         return NoContentError is { } error ? Task.FromException(error) : Task.CompletedTask;
     }
 
     /// <summary>Thrown by every no-content request (a DELETE, an action POST) when set. Task 162 fix round 1 (item 8).</summary>
     public ODataError? NoContentError { get; set; }
+
+    /// <summary>Every no-content request as the SDK built it (headers included). Task 162 gate pass 1 (K3).</summary>
+    public List<RequestInformation> NoContentRequests { get; } = [];
 
     public Task<ModelType?> SendPrimitiveAsync<ModelType>(
         RequestInformation requestInfo,

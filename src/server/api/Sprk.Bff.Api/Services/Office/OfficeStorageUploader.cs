@@ -35,6 +35,8 @@ public class OfficeStorageUploader
     /// Rename (Graph auto-generates a non-colliding name) — the caller must persist THAT name, not the
     /// one it asked for. <see cref="DriveId"/> is populated even on failure (it is resolved before the
     /// upload is attempted), so a collision caller can still look up what already owns the name.
+    /// Task 162 gate pass 1 (K3): <see cref="ETag"/> is the eTag the upload response carried, the precondition of a later
+    /// permanent delete of this item.
     /// </summary>
     public sealed record UploadResult(
         bool Success,
@@ -43,7 +45,8 @@ public class OfficeStorageUploader
         string? FileName,
         string? WebUrl,
         string? Error,
-        bool IsNameCollision);
+        bool IsNameCollision,
+        string? ETag = null);
 
     /// <summary>
     /// Uploads content to SPE and returns the DriveId, ItemId, WebUrl, and any error.
@@ -109,7 +112,8 @@ public class OfficeStorageUploader
 
                 return new UploadResult(
                     Success: true, DriveId: driveId, ItemId: result.Id, FileName: result.Name,
-                    WebUrl: result.WebUrl, Error: null, IsNameCollision: false);
+                    WebUrl: result.WebUrl, Error: null, IsNameCollision: false,
+                    ETag: result.ETag);
             }
 
             return new UploadResult(
@@ -199,21 +203,36 @@ public class OfficeStorageUploader
 
         /// <summary>Any other answer (refused, not supported, a fault, a timeout): the item was not deleted.</summary>
         Failed,
+
+        /// <summary>
+        /// Gate pass 1 (K3): Graph answered 412 to the <c>If-Match</c> precondition: the item changed after the caller's upload and
+        /// was NOT deleted. The caller must not fall back to any other delete: the item is no longer provably its own upload.
+        /// </summary>
+        PreconditionFailed,
     }
 
     /// <summary>
     /// Task 162 (#4105): permanently deletes THIS request's own just-uploaded drive item (no recycle bin). Fix round 1 (D4): the
     /// answer says which of <see cref="PermanentDeleteOutcome"/> happened, so a 404 is no longer the same answer as a refusal.
     /// Never throws. The caller proves, immediately before, that no row references the item, and passes only the ids its own
-    /// upload returned. Ids only in the log.
+    /// upload returned. Ids only in the log. Gate pass 1 (K3): conditional on <paramref name="ifMatch"/>, the eTag that upload
+    /// returned; a changed item answers <see cref="PermanentDeleteOutcome.PreconditionFailed"/>.
     /// </summary>
-    public async Task<PermanentDeleteOutcome> PermanentDeleteFromSpeAsync(string driveId, string itemId, CancellationToken cancellationToken)
+    public async Task<PermanentDeleteOutcome> PermanentDeleteFromSpeAsync(
+        string driveId, string itemId, string ifMatch, CancellationToken cancellationToken)
     {
         try
         {
-            return await _speFileStore.PermanentDeleteAsync(driveId, itemId, cancellationToken)
+            return await _speFileStore.PermanentDeleteAsync(driveId, itemId, ifMatch, cancellationToken)
                 ? PermanentDeleteOutcome.Deleted
                 : PermanentDeleteOutcome.NotFound;
+        }
+        catch (EtagPreconditionFailedException)
+        {
+            _logger.LogWarning(
+                "Permanent delete refused for DriveId={DriveId}, ItemId={ItemId}: the item changed after the upload (If-Match)",
+                driveId, itemId);
+            return PermanentDeleteOutcome.PreconditionFailed;
         }
         catch (Exception ex)
         {

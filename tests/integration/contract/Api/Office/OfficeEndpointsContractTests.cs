@@ -1407,6 +1407,16 @@ public sealed class OfficeVersionSaveWorld
         public required string Id { get; init; }
         public required string Name { get; init; }
         public List<byte[]> Versions { get; } = new();
+
+        /// <summary>
+        /// Task 162 gate pass 1 (K3): changes to the item that are not content (a rename, a property write). Each moves the item's
+        /// eTag, as SharePoint's does, but not its content hash.
+        /// </summary>
+        public int MetadataRevisions { get; set; }
+
+        /// <summary>The item's CURRENT eTag: moves with every version and every metadata revision.</summary>
+        public string ETag => $"\"{{{Id}}},{Versions.Count + MetadataRevisions}\"";
+
         public string WebUrl => $"https://contoso.sharepoint.com/contentstorage/{DriveId}/{Uri.EscapeDataString(Name)}";
     }
 
@@ -2480,6 +2490,7 @@ public sealed class OfficeVersionSaveWorld
                 newItem.Versions.Add(bytes);
                 SpeItems[newItem.Id] = newItem;
                 UploadedItems.Add((driveId, newItem.Id));
+                UploadedETags.Add(newItem.ETag);
                 return Handle(newItem, bytes.Length);
             }
 
@@ -2489,6 +2500,7 @@ public sealed class OfficeVersionSaveWorld
                 SpeItems[item.Id] = item;
             item.Versions.Add(bytes);
             UploadedItems.Add((driveId, item.Id));
+            UploadedETags.Add(item.ETag);
             return Handle(item, bytes.Length);
         }
     }
@@ -2588,13 +2600,26 @@ public sealed class OfficeVersionSaveWorld
     /// <summary>Task 162: every (drive, item) a create upload returned, in order.</summary>
     public List<(string DriveId, string ItemId)> UploadedItems { get; } = new();
 
-    internal bool PermanentDelete(string driveId, string itemId, CancellationToken cancellationToken = default)
+    /// <summary>Task 162 gate pass 1 (K3): the eTag each create upload returned, in the order of <see cref="UploadedItems"/>.</summary>
+    public List<string> UploadedETags { get; } = new();
+
+    /// <summary>Task 162 gate pass 1 (K3): the <c>If-Match</c> each permanent delete was sent with, in order.</summary>
+    public List<string> PermanentDeleteIfMatches { get; } = new();
+
+    /// <summary>
+    /// Task 162 (K3 in gate pass 1): the permanent delete, conditional on <paramref name="ifMatch"/> as Graph's is: an item whose
+    /// eTag moved since answers 412 (the facade's <see cref="EtagPreconditionFailedException"/>) and is not deleted.
+    /// </summary>
+    internal bool PermanentDelete(string driveId, string itemId, string ifMatch, CancellationToken cancellationToken = default)
     {
         cancellationToken.ThrowIfCancellationRequested();
         lock (_gate)
         {
+            PermanentDeleteIfMatches.Add(ifMatch);
             if (FailPermanentDeletes)
                 throw new InvalidOperationException("Test: Failed to permanently delete the item (status 403).");
+            if (SpeItems.TryGetValue(itemId, out var current) && !string.Equals(current.ETag, ifMatch, StringComparison.Ordinal))
+                throw new EtagPreconditionFailedException(itemId, ifMatch);
             PermanentlyDeletedItems.Add((driveId, itemId));
             DeletedItemIds.Add(itemId);
             return SpeItems.Remove(itemId);
@@ -2617,7 +2642,7 @@ public sealed class OfficeVersionSaveWorld
         Size: size,
         CreatedDateTime: DateTimeOffset.UtcNow,
         LastModifiedDateTime: DateTimeOffset.UtcNow,
-        ETag: $"\"{{{item.Id}}},{item.Versions.Count}\"",
+        ETag: item.ETag,
         IsFolder: false,
         WebUrl: item.WebUrl);
 
@@ -2979,9 +3004,11 @@ public class OfficeVersionSaveTestWebAppFactory : OfficeTestWebAppFactory, IShar
                 .ReturnsAsync((string _, string itemId, CancellationToken _) => World.Download(itemId));
             spe.Setup(s => s.DeleteFileAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<CancellationToken>()))
                 .ReturnsAsync((string _, string itemId, CancellationToken ct) => World.Delete(itemId, ct));
-            // Task 162: the permanent delete of the save's own upload (World.FailPermanentDeletes makes it throw).
-            spe.Setup(s => s.PermanentDeleteAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<CancellationToken>()))
-                .Returns((string driveId, string itemId, CancellationToken ct) => Task.FromResult(World.PermanentDelete(driveId, itemId, ct)));
+            // Task 162: the permanent delete of the save's own upload (World.FailPermanentDeletes makes it throw; gate pass 1 K3: a
+            // moved eTag answers 412).
+            spe.Setup(s => s.PermanentDeleteAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<string>(), It.IsAny<CancellationToken>()))
+                .Returns((string driveId, string itemId, string ifMatch, CancellationToken ct) =>
+                    Task.FromResult(World.PermanentDelete(driveId, itemId, ifMatch, ct)));
             services.RemoveAll<SpeFileStore>();
             services.AddScoped(_ => spe.Object);
 

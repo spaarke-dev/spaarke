@@ -158,7 +158,7 @@ public class SpePermanentDeleteCallerPinTests
     /// <summary>A seeded disallowed caller for <see cref="ThePermanentDeletePin_SeesACallerItDoesNotAllow"/>. Never run.</summary>
     private static class PermanentDeleteSeed
     {
-        internal static Task<bool> Seed(SpeFileStore store) => store.PermanentDeleteAsync("drive", "item");
+        internal static Task<bool> Seed(SpeFileStore store) => store.PermanentDeleteAsync("drive", "item", "\"{item},1\"");
     }
 
     /// <summary>A seeded recycle-bin delete for <see cref="ThePermanentDeletePin_IgnoresTheRecycleBinDelete"/>. Never run.</summary>
