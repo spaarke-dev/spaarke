@@ -209,11 +209,6 @@ public sealed class WithWebHostBuilderRatchetTests
         ["tests/integration/data-mutation/ExternalAccess/SecureChildTransitionTests.cs"] = (2, "040"),
 
 
-        // Reason: deferred to task 032 (not FR-05): TheIdentityRoute_ReportsEachAttachmentSavedOnItsOwn_UnderTheAttachmentsOwnFileName
-        // builds the identity route's host with IdentityHost(..), a derived host of DocumentIdentityTestWebAppFactory, which has no shared
-        // mode until task 032 converts the Api.Documents identity classes. The class's save tests share one host (task 014).
-        // Citation: ADR-038 Amendment A1; spec FR-12.
-        ["tests/integration/data-mutation/OfficeVersionSave/OfficeAttachmentSaveNamingTests.cs"] = (1, "032"),
 
 
 
