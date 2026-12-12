@@ -272,7 +272,8 @@ describe('RECORD_TEMPLATES', () => {
         expect(c.toolbar).not.toContain('submitInvoice');
         expect(c.sectionActions?.invoices).toEqual(['submitInvoice']);
       }
-      for (const section of Object.keys(c.sectionActions ?? {})) expect([...c.left, ...c.right, ...(c.full ?? [])]).toContain(section);
+      for (const section of Object.keys(c.sectionActions ?? {}))
+        expect([...c.left, ...c.right, ...(c.full ?? [])]).toContain(section);
     }
     // D-53: only a project lists Contacts or Invite user.
     for (const [entity, c] of Object.entries(RECORD_TEMPLATES)) {
@@ -462,7 +463,9 @@ describe('the full-width row (RecordTemplateConfig.full)', () => {
       expect(labelsIn(full)).toEqual(['Events']);
       expect(within(full).getByTestId('record-section-tasksEvents')).toBeTruthy();
       // Must-not-fire pair: Events is in neither column, and Messages stays in the right one.
-      expect(within(within(dialog).getByTestId('record-template-left')).queryByTestId('record-section-tasksEvents')).toBeNull();
+      expect(
+        within(within(dialog).getByTestId('record-template-left')).queryByTestId('record-section-tasksEvents')
+      ).toBeNull();
       const right = within(dialog).getByTestId('record-template-right');
       expect(within(right).queryByTestId('record-section-tasksEvents')).toBeNull();
       expect(labelsIn(right)).toEqual(['Messages']);
@@ -527,7 +530,9 @@ describe('the full-width row (RecordTemplateConfig.full)', () => {
       },
     });
     const content = within(dialog).getByTestId('record-template-content');
-    expect(within(within(content).getByTestId('record-template-full')).getByTestId('record-section-tasksEvents')).toBeTruthy();
+    expect(
+      within(within(content).getByTestId('record-template-full')).getByTestId('record-section-tasksEvents')
+    ).toBeTruthy();
     // In the overview the section is not alone on a tab.
     expect(seen).toContainEqual({ id: 'tasksEvents', full: false });
 
