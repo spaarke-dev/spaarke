@@ -31,14 +31,31 @@ Command (both trees): `dotnet test tests/unit/Sprk.Bff.Api.Tests/ --no-build --f
 
 | Class | Tests before / after | Names identical | bff hosts before / after | Test-seconds before / after |
 |---|---|---|---|---|
-| PinnedMemoryEndpointsContractTests | 15 / 15 | yes | 15 / 1 | 105.6 / 7.1 |
-| WorkspaceLayoutEndpointContractTests | 23 / 23 | yes | 14 / 1 | 96.8 / 7.6 |
-| WorkspaceEndpointsContractTests | 34 / 34 | yes | 6 / 1 | 50.6 / 66.8 |
-| Wall (TRX start-finish, three classes) | 72 / 72 | | 35 / 3 | 134.5 / 96.8 |
+| PinnedMemoryEndpointsContractTests | 15 / 15 | yes | 15 / 1 | 105.6 / 5.5 |
+| WorkspaceLayoutEndpointContractTests | 23 / 23 | yes | 14 / 1 | 96.8 / 5.6 |
+| WorkspaceEndpointsContractTests | 34 / 34 | yes | 6 / 1 | 50.6 / 6.7 (65.7 before the rate-limiter fix, see below) |
+| Wall (TRX start-finish, three classes) | 72 / 72 | | 35 / 3 | 134.5 / 19.4 |
 
 Hosts: counted from the ledger `start` lines of kind `bff` per class (14/6/15 before — the budget today — and 1/1/1 after); `Compare-TestHostBudget.ps1` verdict PASS on both.
-WorkspaceEndpoints test-seconds rose only because of one test: `AiSummary_MissingEntityType_Returns400WithFieldError` took 57.8 s in the after run (the known real-HTTPS call
-from a test host to test.search.windows.net / test.openai.azure.com, #2460; not changed here). It is the same class of stall as the 14.7 s / 10.1 s tests before. Without it the class is ~9 s.
+The after column is the re-run after the review fix (F2/F4 below); the first conversion run had Workspace 66.8 s and wall 96.8 s.
+
+**Rate-limiter state on the shared host (review finding F2, fixed in the same commit as this note).** Every authenticated request of
+`WorkspaceEndpointsContractTests` carried the one fixed oid, so on the shared host they all fell in one per-user partition of the
+`ai-stream` limiter (sliding window 10/min, queue 2, keyed by oid; `RateLimitingModule`). The class sends 13 `ai-stream` requests (9 to
+`/api/workspace/ai/summary`, 4 to the matters/projects pre-fill routes); the old per-test hosts each had a fresh limiter and at most 7. The 11th
+request therefore queued for about a minute (`AiSummary_MissingEntityType_Returns400WithFieldError`, 57.8 s in the first run, 59.0 s when the
+committed fixture was re-run on this machine), and one more waiter would have got a 429. It is **not** the #2460 real-HTTPS stall: an empty
+`EntityType` is rejected in `WorkspaceAiEndpoints.ResolveSummaryTargets` before any Azure client is reached. Fix: in shared-host mode
+`WorkspaceTestFixture.EnableSharedHost` registers a reset that gives `FakeAuthHandler` a new oid for every test (`FakeCallerOid`, registered in the host
+only in shared-host mode; every other host has none and keeps the fixed `TestUserId`). The class then has a fresh partition per test (at most 7 requests each, the old per-host load). Re-run: the class is 34 tests,
+6.7 s, its slowest test is the first (host start-up, 5.5 s); the 59 s test is now below 1 s.
+Note on #2460: the guard merged to master as `cb044e4d0b` (after this branch's base) makes `AiSummary_ValidRequest` and `AiSummary_SupportedEntityTypes` take the
+fallback-200 path; they still pass.
+The oid is checked for assertions: no test of the three classes asserts the literal `TestUserId` or anything keyed by it (the caches are emptied per test,
+`FixtureSystemUserIdentityResolver` resolves any non-blank oid to the one systemuserid, layouts are owned by that systemuserid, not the oid). The tests that do assert it
+(`PermissionsEndpointCallerScopedTests`, `SecureRootCreateRouteTests`) are per-test hosts that never call `EnableSharedHost` and keep the fixed oid.
+`PinnedMemoryEndpointsContractTests` needs no such treatment: its `ai-context` policy is 60/min (queue 5) and the class sends 19 requests at most; and one test asserts the
+captured `UserId` equals the fixed `TestUserOid`, which a per-test oid would change. `WorkspaceLayoutEndpointContractTests` routes have no rate limiter.
 
 ## 4. Leak check (`Invoke-TestLeakCheck.ps1 -Class <three FQNs> -NoBuild`, on this branch)
 
@@ -73,3 +90,16 @@ Proposed host-budget rows: `notes/host-budget/033.md` (all three classes -> defa
 - `git diff --stat 057873fd8d -- src`: empty. No LFS corpus failures in these runs.
 - Build: `dotnet build tests/unit/Sprk.Bff.Api.Tests/` 0 warnings, 0 errors.
 - The leak-check was run once; the "each test alone" leg took ~40 min on the shared machine.
+
+## 9. Known limits (for the main session to file)
+
+- **K1, pre-existing vacuous test.** Seed S4 shows `WorkspaceEndpointsContractTests.GetPortfolio_CalledTwice_SecondResponseReturnsCachedData` passes with the portfolio cache read disabled
+(`PortfolioService.cs:160`), before and after this conversion: it asserts only that the two responses have equal `activeMatters` and `totalSpend`, which also holds without a cache. Not changed here.
+
+## 10. Re-run after the review fix (F2/F4)
+
+- Three classes: 72 passed, 0 failed; 3 bff hosts (ledger); 5.5 / 6.7 / 5.6 test-seconds, wall 19.4 s. Before the fix, the committed fixture: Workspace class 65.7 test-seconds, `AiSummary_MissingEntityType_Returns400WithFieldError` 59.0 s (the fixture file restored from HEAD, rebuilt, run, then my version put back).
+- Leak check on the three classes (`-NoBuild`): 72 compared, 72 passed in all three runs, 0 DIFFERENT. VERDICT: IDENTICAL, exit 0.
+- Folder run plus consumer classes (709 tests as in section 8): 709 passed, 0 failed. Consumer classes alone (72 class names): 663 passed, 0 failed.
+- Full `tests/Spaarke.ArchTests/`: 3396 passed, 0 failed. The whitespace format check (folder mode, `WorkspaceTestFixture.cs`): clean. Build 0 warnings, 0 errors.
+- Diff of `src/` against `057873fd8d`: empty.
