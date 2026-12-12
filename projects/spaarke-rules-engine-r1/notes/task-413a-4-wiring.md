@@ -12,7 +12,7 @@
   - **Affected Actions:** the distinct `sprk_sourceaction` of `sprk_event` rows that meet all of these: `sprk_source` is Engine (5), `createdby` is this app, `sprk_releaseid` is not the applied release, and the source Action is not null. The query is distinct and ordered. More than 5,000 Actions is refused with `rules.recalc.too_large` before any evaluation (413a decision 4).
   - Each Action goes through the evaluator seam. The resulting change set is computed (nothing on a Task is written) and stored with `requestedBy: null` (413a decision 5).
   - How the store's refusals are treated: `owner_unresolved` and `report_refused` are retried; `too_large`, `invalid` and `conflict` are poisoned.
-- **The evaluator seam:** `RecalculationEvaluator`, which is `NoEvaluator` in production. See section 3(a).
+- **The evaluator:** the shared `ActionPlanEvaluator` (uac-r2 2026-12-12 ruling (b), permanent for recalculation; 408 commit not covered). See section 3(a). `RecalculationEvaluator(actionId, releaseId, ct)` stays as the test seam; production (`Evaluator` null) resolves the evaluator in the job's scope and passes `FactCaller.ForBackgroundRun()`.
 - **Compute:** `RecalculationService.ComputeAsync(runId, release, inputs, unevaluated, ct)` is a new overload; the old one delegates to it unchanged. An Action that could not be evaluated is K3-checked:
   - a secure one is counted only in `SecureWaiting`, which is never stored (the F4-1 rule);
   - any other is counted in `ErrorCount` under the new code `rules.recalc.action_unevaluated`.
@@ -49,13 +49,20 @@
 | `ComputeAsync` overload + `ActionUnevaluated` | `ComputeAsync(inputs)` | Extended in place (the old overload delegates) | An unevaluated Action would be silently dropped, or a secure one counted in the stored error count (F4-1) |
 | `EngineTaskRow.CreatingVersionOf` | The two duplicate derivations | This is the fold itself (one owner) | Two copies drift |
 | DI lines | None | Only `RulesModule.Recalculation.cs` | The services and the job are unreachable |
+| `ActionPlanEvaluator` (+ `ActionEvaluationCodes`) | `EvaluateActionJobHandler` (evaluates for a right a job names, records, executes); `InteractiveRulesService` (right from the request; its seam answers Unavailable) | Neither derives the right from the server's own record, and both are tied to their recording and execution; the coordinator asked for ONE shared piece instead of a third copy | Recalculation evaluates no Action: every change set is all errors (FR-04) |
+| `RunRecorder.FindRunsOfActionAsync` (+ `FoundRun`, `MaxRunsOfAction`, `PayloadPrefixOf`) | `RunRecorder.ReadAsync` (one run by id) | Extended in place: it shares `ReadAsync`'s row parsing (`StoredOf`) and integrity check | The Action's runs cannot be found without already knowing the right, so a re-pointed link would read as "no run" and two runs naming different rights could not be seen |
 
 ## 3. Stopped on: owner or uac-r2 decisions and live steps (not improvised)
 
-a. **No server-side Action→right link, so the job cannot evaluate any Action in production.** Re-evaluation needs the right (`FactRequest.RightId`), and the `sprk_event` Action has no link to it (task 408 F1; IP 050 `sprk_regardingipright`, option 1, with 408b's lock). Following the 408/409a precedent (option B, fail closed), the evaluator seam is `NoEvaluator`: every affected Action is counted `action_unevaluated`.
-   - **Recommendation:** for recalculation, 408's **option C** fits. Trust the right of the Action's own intact `rules.evaluate` run (`RunRecorder.IsTrustedRunOf`). Every Action recalculation touches already has one, because its Tasks came from it, so option C's weakness for interactive (a fresh Action has no run yet) does not apply. Then extract one shared evaluator from `EvaluateActionJobHandler` and `InteractiveRulesService` rather than writing a third copy (F2).
-   - **Decision needed:** owner and uac-r2 choose option C now, or wait for option 1.
-   - **Consequence until then:** once this wiring deploys, every release import stores one change set made only of errors.
+a. **The Action→right source: RESOLVED by uac-r2 2026-12-12 ruling (b), permanent for recalculation; 408 commit not covered.** (Was: no server-side link, so `NoEvaluator` in production.) Built as the shared `Services/Rules/Evaluation/ActionPlanEvaluator.cs`:
+   - **Trusted right:** only the right on the Action's own intact evaluate run: pass `evaluate`, created and last modified by the app alone, not marked tampered, identity the Action's (`RunRecorder.IsTrustedRunOf`, plus row id = run id). The `sprk_regardingipright` column alone is never trusted.
+   - **Mismatch** (`rules.recalc.right_link_mismatch`): the trusted run's right is not the current link (changed or cleared), or the Action's intact evaluate runs name different rights. No write; recalculation never starts an evaluate run, so the Action is evaluated again only through the background path.
+   - **Fail closed** (`rules.recalc.right_run_untrusted`): ANY run row of the Action that is not the app's alone (person-created or person-modified, unreadable, naming another Action, marked tampered, or more than 50 rows) makes the Action unevaluated, even beside an intact run, because a run a person changed may have held the real right. No evaluate run: `rules.recalc.right_no_run`. Runs of another pass (the interactive commit's `interactive`, whose right came from a request; a docket build's) are not read for the right.
+   - **Other codes:** `action_not_found`, `action_incomplete`, `facts_unavailable`, `settings_unavailable`, `release_unavailable`, `release_changed` (the applied release is not the job's), `evaluation_fault` (the job's catch). Every one counts in `action_unevaluated` (a secure Action only as waiting); the job logs counts per code, never an id.
+   - **Evaluation:** as the evaluate job does it (type code and base date app-only, facts of the trusted right and family, applied release under the settings version in force, every rule in), as of the trusted run's own recorded as-of, so the diff isolates the release change from the passage of time. The caller passes the fact caller; only the job builds `ForBackgroundRun()` (`RulesBackgroundFactCallerTests` stays green).
+   - **Finding the runs:** the run row has no Action lookup, so `RunRecorder.FindRunsOfActionAsync` searches `sprk_payload` with BeginsWith `{"actionEventId":"<id>"` (the payload's first member; no leading wildcard) and job type RulesEvaluation, at most 51 rows. A Task's `sprk_runid` is NOT used: a close, a held-change accept or a recalculation apply overwrites it with its own run id.
+   - **Shared, not wired elsewhere:** `CheckRightAsync(actionId, requestedRightId, ct)` has the `ActionRightSource` shape (Matches / Mismatch / Unavailable) for 408 and 409a/409b. 408's production source stays `NoActionRightSource` and the 409a/409b seams are unchanged. `EvaluateActionJobHandler` and `InteractiveRulesService` keep their own evaluation lines (not touched here); moving them onto the shared evaluator is a follow-up for the coordinator to schedule.
+   - **Known limits (K-class, for the coordinator):** (K-a) a person who rewrites a genuine run's payload hides that run from the search; the row is no longer intact, but it is not found either. That needs a Write on the run row, and the result is only a stored proposal (apply has no caller). (K-b) `sprk_payload` is a large text column, so the search is not indexed; worst case is one search per affected Action (at most 5,000) per release import. **Live check (owner's go, not run here):** run the query shape on DEV to confirm that BeginsWith is accepted on the memo column and to see its cost. An indexed Action key on the run row would remove both limits, but that is a schema decision (owner).
 b. **K2 run state has no storage.** `sprk_rulesimulation.sprk_status` has Queued, Running, Completed, Failed and Cancelled, with no Applied or RolledBack. Refusing a re-apply after rollback needs either a schema change (a live SpaarkeMaster change) or a storage decision, for example derived-id outcome files or rows under the run.
    - **Decision needed:** owner and uac-r2.
    - **Not built:** apply and rollback therefore have NO caller. The K4 guard pins that until 413b.
@@ -83,6 +90,16 @@ f. **data-onboarding 040 / task 415.** Only Actions with engine rows are selecte
 | `dotnet list package --vulnerable` | no vulnerable packages |
 | Publish size (Release, zipped `Compress-Archive -CompressionLevel Optimal`; base 7e77716050 vs head b0ce96b226, both from `git archive` into a scratch folder, not a worktree) | 45,476,659 → 45,484,537 bytes (+7,878 B, about 0.01 MB); under 55 MB; no package change |
 
+**Ruling (b) follow-up (head c0fcc1bbab, base 6e891f5232):**
+
+| Gate | Result |
+|---|---|
+| `dotnet build src/server/api/Sprk.Bff.Api/` | 0 warnings, 0 errors |
+| Unit filter `Rules\|RecordCreation\|Undo\|ChangeSet\|Closure` | 4,710/4,710 passed (includes the 11 new `ActionPlanEvaluatorTests` and 3 new or changed job tests) |
+| Full ArchTests (no edits while running; includes `RulesBackgroundFactCallerTests`, `AcceptHeldChangeUnreachableGuardTests`, `RecalculationApplyUnreachableGuardTests`) | 3,442/3,442 |
+| `dotnet format whitespace --verify-no-changes` on the six changed .cs files | exit 0 |
+| Publish size (same method; base 6e891f5232 vs head c0fcc1bbab) | 45,478,566 → 45,488,662 bytes (+10,096 B, about 0.01 MB); under 55 MB; no package change; scratch folders deleted |
+
 The publish baseline is the branch point, not a fresh master build, because the brief keeps work to this worktree. The task's own delta is unaffected, and the total size is measured.
 
 ## 5. Seeding proofs (each mutation restored with `git checkout`)
@@ -96,5 +113,7 @@ The publish baseline is the branch point, not a fresh master build, because the 
 | S5 | `EngineTaskOrigin.OwnVersionOf` loses the empty-Action refusal | `TheKeptVariants_StillDiffer` | FAILED 1/1, restored |
 | S6 | Affected-Action query drops `createdby = app` | `TheAffectedActionsQuery_IsEngineRowsOfThisApp_UnderAnotherRelease` | FAILED 1/1, restored |
 | S7 | `ChangeSetStore` registered by type instead of by factory over the registered resolver | `TheRegistrations_UseTheRegisteredSingletonResolver` | FAILED 1/1, restored |
+| S8 | Ruling (b), the `IsTrustedRunOf` check: `ActionPlanEvaluator` drops the integrity checks (`!stored.IsIntact \|\| stored.IsMarkedTampered` and `!RunRecorder.IsTrustedRunOf(...)`) | `APersonModifiedRun_IsNotTrusted` | FAILED 1/1, restored (at c0fcc1bbab) |
+| S9 | Ruling (b), the mismatch check: the link comparison (`link is not { } linked \|\| linked != run.RightId`) removed | `APatchedLinkWithAnIntactRun_IsAMismatch` | FAILED 1/1, restored (at c0fcc1bbab) |
 
 After the run, `git status` showed only this notes file, and every mutated file was back at b0ce96b226.
