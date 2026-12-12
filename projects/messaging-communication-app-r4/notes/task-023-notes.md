@@ -153,3 +153,7 @@ Adversarial review (Opus, one full pass): no F1, no authorization regression, no
 - K: a stray queued IncomingMessaging job dead-letters as WrongQueue (untested, switch default); a reconcile job dead-letters as NoHandler.
 - K: an unmounted compose bar keeps uploads after a 503 message_not_saved (treated as may-have-sent); orphaned uploads only in that edge.
 - Stale prose left for follow-up: ADR-046:65, ParticipantReference.cs:6, .claude/**.
+
+## Publish size (main session, 2026-12-11)
+
+Fresh worktrees under C:\tmp\pubsize\r4-023 (removed afterwards through Remove-WorktreeSafe), dotnet publish -c Release framework-dependent, PDBs included, Compress-Archive Optimal. m = merge-base 2e9a5871db: 43.119 MB (45,213,938 B), 188 files. b = b4f9ee4767: 42.846 MB (44,926,922 B), 185 files. Delta -0.274 MB. The 3 missing files are Azure.Communication.{Chat,Common,Identity}.dll. No vulnerable packages (dotnet list package --vulnerable --include-transitive).
