@@ -175,18 +175,12 @@ public sealed class WithWebHostBuilderRatchetTests
         // Citation: ADR-038 Amendment A1; spec FR-12.
         ["tests/integration/contract/Api/Mcp/Portfolio/GetPortfolioToolTests.cs"] = (1, "036"),
 
-        // Reason: CreateClientWithClaims varies the caller's tid claim per test (P2).
-        // Citation: ADR-038 Amendment A1; spec FR-12.
-        ["tests/integration/contract/Api/Memory/PinnedMemoryEndpointsContractTests.cs"] = (1, "033"),
 
 
 
 
 
 
-        // Reason: CreateSummaryReaderClient() swaps IAccessDataSource with a derived host per test (P3).
-        // Citation: ADR-038 Amendment A1; spec FR-12.
-        ["tests/integration/contract/Integration/Workspace/WorkspaceEndpointsContractTests.cs"] = (1, "033"),
 
         // Reason: SaveAVersionAsync(caller) swaps ICallerSystemUserResolver with a derived host per call (P3).
         // Citation: ADR-038 Amendment A1; spec FR-12.
