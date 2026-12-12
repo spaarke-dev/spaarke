@@ -1,0 +1,122 @@
+# Task 037b slice b2b: the family wizard's synchronous commit — state (2026-12-11)
+
+Rigor FULL. Branch `ip-r1/task-037` (worktree `C:\wt\ip037`), on top of the work branch merge `ba00b7ac06`. Slice b2b only: b2c (completion by someone other than the starter), b3 (the run's background job), b4 (the creating Action) and the engine path come later. Nothing deployed, no Dataverse writes, no schema change.
+
+## What b2b adds
+
+| Surface | File | What |
+|---|---|---|
+| `IpFamilyWizardService.CommitAsync(request, caller, traceId, ct)` | `Services/Ip/IpFamilyWizardService.cs` | The commit. Shape check, then (engine path refused), the ONE re-composition shared with the preview (`ReadAndComposeAsync`: the caller's reads, reference data as the application; members never taken back from the client), the walled-duplicate check, `BindAsync`, the Planned stage, the run row (`StartAsync`), the member creates (bounded parallel, 4), then the run's progress (`UpdateProgressAsync`, status set by the server). |
+| `POST /api/ip/family-wizard/commit` | `Api/Ip/IpFamilyWizardEndpoints.cs` | Replaces the 501. The caller is the request's bearer token and object id, never the body. 201 when this call created a member, else 200; whole-request refusals as they are (`ResultOf`). |
+| `IpFamilyWizardCommitResult` / `IpFamilyWizardCommitMember` / `IpWizardCommitCaller` | `Services/Ip/IpFamilyWizardContracts.cs` | Answer: `runId`, `familyId`, `jobState` (`links-pending`, `failed`, `completed`), `members[]` (`index`, `runKey`, `status` = `created` / `already-created` / `refused` / `planned`, `rightId?`, `errorCode?`). No run-row content. |
+| `IpWizardBoundRun` | `Services/Ip/IpWizardRunBinding.cs` | K4: the bound run (run id, family, basis, action, inputs hash, caller id, row exists). Created only by `IpWizardRunBinding.BindRunAsync` (IL pin). |
+| `IpWizardRunInputs.InputsHash.Canonical` | `Services/Ip/IpWizardRunToken.cs` | K4: THE one factory. `Canonical.Of(...)` returns the canonical inputs JSON and its `InputsHash` together; `InputsHash` and `Canonical` have private constructors, so nothing else can make a hash (compile-time). `HashOf` / `CanonicalJson` are gone. |
+| `IpWizardRunWriter.StartAsync(BoundRun, Canonical, memberCount, ct)` | `Services/Ip/IpWizardRunWriter.cs` | The only start the commit can call; refuses (ArgumentException) when the factory's hash is not the bound hash. The raw start is renamed `StartRowAsync` and pinned to the writer's own type. |
+| `IpWizardCallerGate.CheckCallerAsync` | `Services/Ip/IpWizardCallerGate.cs` | Same seven checks; also returns the caller's systemuser id read at check 5, so the bound run carries the gate's caller. `CheckAsync` is unchanged for its callers. |
+| `IpWizardMemberWriter` + `IpWizardMemberFacts` | `Services/Ip/IpWizardMemberWriter.cs` | One member create through `RecordCreationService` as the caller (`RecordCreationPrincipal.ForCaller`, mapping `RecordCreationMapping.ForCaller` with the member's purpose), closed body key set, typed Planned stage, run key (`sprk_filingbatchid` + `sprk_wizardmemberkey`), no owner and no party columns. Facts mapped to columns; outcome Created / AlreadyExists / Refused / Faulted. |
+
+### Existing run rows (uac-r2 b1+b2a pass 2)
+
+- Completed: nothing written; every member `already-created`, `jobState` `completed`.
+- Another person's run: the one generic refusal (`IpWizardCallerGate.Refusal`), nothing written. Completion by someone else is b2c.
+- The answer never carries `InputsJson`, `MembersJson`, `RequestedBy` or `StatusReason` (tested on the serialised answer).
+
+### Idempotency (no check-then-create)
+
+- A member is created whenever the re-composition says Ready (or cannot-evaluate-yet). A second create of the same run key fails on Dataverse's alternate key (`sprk_ipright_wizardrun`); `RecordCreationService` rethrows that duplicate for `sprk_ipright`, and the writer maps it (412 or `IsAlternateKeyDuplicate`) to AlreadyExists. The rights are then re-read AS THE CALLER (`RunRightsAsCallerAsync`) for the right ids.
+- On a retry the re-composition sees this run's own rights and reports them `already-created` without a create.
+- The run row: the run id's alternate key binds a second start to the first row (Existing).
+- Two concurrent submits of one run: each member once. The run row's row version decides the progress write; the loser answers `jobState` `failed` (re-drivable), and the next retry answers `links-pending` with every member `already-created`. Known limit K-b2b-1 (below).
+
+### Facts (decided 2026-12-11)
+
+| Fact | Column | Kind | Applies to |
+|---|---|---|---|
+| `entitySize` | `sprk_entitysize` | choice | every IP type except trademark |
+| `markForm` | `sprk_markform` | choice | trademark |
+| `kindOfMark` | `sprk_kindofmark` | choice | trademark |
+| `register` | `sprk_register` | text (≤ 50) | trademark |
+
+- Choices are matched against the option-set metadata (`MetadataService.GetMetadataAsync("sprk_ipright")`, app-only, cached), ignoring case, by label, by code (label lower-cased, every non-alphanumeric run one hyphen: `3D shape` → `3d-shape`) or by the numeric value. Read only when a member has facts.
+- An unknown value, an ambiguous match, a register over 50 characters or an unknown fact name refuses THAT member: `ip_classification_undecided`. A fact that does not apply to the IP type refuses that member: `ip_filingtype_iptype_mismatch`. Both were on the allow-list; no new code was added.
+
+### `sprk_name`
+
+Set by the server as `"{filing type code} {office code}"`, plus `" {n}"` for a member ordinal above 1 (`IpWizardMemberWriter.NameOf`). Non-sensitive (reference codes only: no title, claim or party). It is NOT set for a member whose purpose's mapping profile copies into `sprk_name` (mapping is fill-only, so the profile fills it); a profile that cannot be read is treated as not naming it.
+
+### Progress and the b3 seam
+
+- After the creates: `Completing` + `linksPending` (`jobState` `links-pending`) when no member faulted, else `Failed` with reason `member_create_failed` (`jobState` `failed`; the run stays re-drivable). Attempts go up by one. Written only through `UpdateProgressAsync` (the writer re-reads the row; Completed is final).
+- `RunCompletionJobSeam(runId)` is the named seam for the b3 job (ADR-004); b2b submits no job.
+
+### Engine path
+
+A caller naming an engine run or intent is refused with the generic refusal before any read (`TODO(task 037b engine path)` in `CommitAsync`). The endpoint never sets them.
+
+### Whole-request refusals
+
+- Shape: 400 `ip_wizard_request_invalid`.
+- Gate, token, run binding, another person's run, engine path: the one 403 (`sdap.access.deny.insufficient_rights`, the record filter's detail).
+- An unknown office and a walled duplicate: one identical 400 (`InvalidOfficeRefusal`), all or nothing.
+- Run start or stage read unavailable: 503 / 500 with nothing written.
+
+## Final per-member `errorCode` set
+
+Per-member codes come only from `DecisionRecordWriter.IpFamilyWizardStorableRefusalCodes`; anything else (pipeline refusals, faults, `fault:<type>`) maps to `ip_check_failed` (`MemberErrorCodeOf`). Codes the commit can emit: the preview's member codes on that list (duplicate open / possible duplicate / identity duplicate, filing type ambiguous / invalid at office / generic shadowed, IP type mismatch, parent missing / not allowed / second parent, required link / fact missing, link type not applicable / target incomplete / self link, single class / design exceeded, number collision / invalid / setting unusable / unavailable / undecided, identity undecided / invalid, classification undecided, link undecided, outside number invalid, record not found), the two fact codes above, and `ip_check_failed`. No new code.
+
+## Access and guard changes (for uac-r2)
+
+1. `AllowedBindCallers` = { `IpFamilyWizardService.CommitAsync(IpFamilyWizardRequest, IpWizardCommitCaller, string, CancellationToken)` }.
+2. `IpWizardRunWriter.StartAsync` is now `(IpWizardBoundRun, IpWizardRunInputs.InputsHash.Canonical, int, CancellationToken)`; pin callers { `CommitAsync` }, must reference.
+3. The raw start `StartRowAsync(IpWizardRunStart, CancellationToken)`: pinned, no callers outside the writer's own type (the writer tests call it directly).
+4. `IpWizardBoundRun..ctor`: pinned to `IpWizardRunBinding.BindRunAsync`, must reference. New must-fire controls: `ForeignRawStart`, `ForeignBoundRun` (plus `ForeignStart` on the new signature).
+5. `UpdateProgressAsync`: callers { `CommitAsync` }, must reference.
+6. `InputsHash` and `Canonical` can be made only by `Canonical.Of` (private constructors; compile-time). `StartAsync` throws when the factory's hash is not the bound one.
+7. `BindRunAsync` takes the caller id from the gate (`CheckCallerAsync`, check 5). An unresolved or empty caller id is refused at the gate stage (`caller_unresolved`).
+8. Member creates run as the caller through `RecordCreationService` (caller checks, then the app-only write) with the closed body set; the only new application read is the fact option-set metadata.
+9. The run token is never stored: not in the run row (inputs JSON holds no token), not in a member body, not in logs (`RunReference` only). Tested.
+10. Route ledger entry for `IpFamilyWizardEndpoints.cs` updated (the commit's gate and bind before any write).
+11. Run-row ownership for non-secure families is PENDING the new IP owner-team task (uac-r2 ruling 2026-12-11: all non-secure IP rows owned by a memberless IP owner team with Read Basic, its own task). b2b keeps `ResolveOwnerAsync(ForChild(row))`; no role or resolver change; Spaarke Basic User untouched.
+
+### Live checks for the deploy step (owner)
+
+- A caller without the right-create privilege: commit → the one 403, no run row.
+- A commit naming a matter the caller cannot append to: the one 403.
+- A retry after a timeout: 200, every member `already-created`, one run row.
+- A non-secure family: the starter can read the run row (blocked until the IP owner-team task lands, item 11).
+
+## Known limits
+
+- K-b2b-1: two concurrent submits of one run: the loser of the row-version race answers `failed` although the run is `Completing`; a retry answers `links-pending`. No data effect (every member exactly once).
+
+## Tests
+
+| Path (KEEP) | What |
+|---|---|
+| `tests/integration/data-mutation/Ip/IpFamilyWizardCommitTests.cs` (14) | new run (row first, Planned body, K4 row hash = bind hash, starter = gate caller); token never stored; retry → `already-created`, no second member; partial failure → Failed + re-drive creates only the missing member; two concurrent submits → each member once; completed run writes nothing; another person's run → generic refusal; answer carries no row content; gate refuses before any write; no token / engine path → generic refusal; walled duplicate = unknown office; facts refuse that member only; run-key duplicate classification (direct, and AlreadyExists without a fault). |
+| `tests/unit/domain/Ip/IpWizardMemberFactsTests.cs` (16) | label / code / value, case-insensitive; trademark facts; unknown value; register too long; fact not applicable; codes on the allow-list; option code form. |
+| `tests/integration/contract/Api/Ip/IpFamilyWizardEndpointsContractTests.cs` | the 501 test replaced: commit 403 = the gate refusal's body, nothing written; 201 / 200 / refusal-as-is and the answer's shape (`ResultOf`); 401 on both routes (existing). |
+| `tests/integration/auth/Ip/IpWizardRunBindingTests.cs` | the bound run carries run id, family, basis, action, gate caller, row exists, and the bind's own hash instance. |
+| `tests/Spaarke.ArchTests/IpWizardRunBindingGuardTests.cs` | pins 1–5 above; must-fire controls `ForeignStart`, `ForeignRawStart`, `ForeignBoundRun`. |
+
+Counts: the filtered wizard suites (`IpFamilyWizard*`, `IpWizard*`) 207 → 209 passed, 0 failed (commit + facts alone: 30 / 30). ArchTests (full run, after the pin changes): 3548 passed, 0 failed (baseline 3546; +2 must-fire control cases).
+
+### Mutations (each applied alone, rebuilt, the filtered suites run, then restored)
+
+| Mutation | Caught by |
+|---|---|
+| M1 the "another person's run" check dropped | `Commit_OfAnotherPersonsRun_IsTheGenericRefusal_AndNeverReturnsRunRowContent` |
+| M2 the completed-run guard dropped | `Commit_OfACompletedRun_WritesNothing_AndAnswersAlreadyCreated` (mutated as an impossible status; `if (false)` does not compile under warnings-as-errors) |
+| M3 the run-key duplicate not recognised (`IsRunKeyTaken` → false) | first run: SURVIVED (the commit's re-read of the run's rights as the caller reports the member `already-created` anyway, so the answer is the same). Two tests added; re-run: caught by `TheRunKeysDuplicate_IsRecognisedOnlyAsTheAlternateKeysAnswer` and `Commit_AMemberRefusedByTheRunKey_IsAlreadyCreated_WithoutAFault_InTheWritersOwnAnswer` |
+| M4 an unknown choice value skipped instead of refused | `AnUnknownChoiceValue_Refuses_ClassificationUndecided` (2 cases), `Commit_AnUnknownOrInapplicableFact_RefusesThatMemberOnly_WithAStableCode` |
+| F3-b-1 the gate's privilege list without `prvCreatesprk_ipright` | `IpWizardRunBindingTests.BindAsync_AGateFailureWithAValidToken_GetsTheGateAnswer_BeforeTheTokenIsRead_NothingWritten` (case "no prvCreatesprk_ipright"), alone |
+| F3-b-2 the matter check asked of the family id instead of the matter | 26 binding tests, e.g. every `BindAsync_AHandleTheServerDoesNotKnowForThisRun_…` case, `BindAsync_AValidTokenForTheSameInputs_IsBindable_AndAgainOnRetry`, `BindAsync_AnOpenConfirmGatedEngineIntentOfThisFamily_IsBindable` (the test world grants AppendTo on the matter only)
+
+## §11 answers
+
+- **`IpWizardMemberWriter`**. Existing: `RecordCreationService` (the create pipeline) and the 037a commit seam. Extension: it is a thin pinned wrapper over `RecordCreationService`, not a second write path; it adds only the wizard's fixed body, fact mapping and the run-key duplicate classification, which the generic pipeline must not know. Cost of doing nothing: the commit would build Web API bodies and classify duplicates inline, and the fact-to-column rule would have no one owner to test.
+- **`IpWizardBoundRun`**. Existing: `IpWizardBindResult`. Extension: it is carried on that result (`Run`); a separate type is needed because only the binding may create it (K4). Cost of doing nothing: `StartAsync` would take a raw run id, action and JSON, which is the K4 finding.
+- **`InputsHash.Canonical`**. Existing: `IpWizardRunInputs.HashOf` / `CanonicalJson`, now removed and replaced by it. Cost of doing nothing: the row's JSON and the bound hash could come from two calls (K4).
+- **`IpWizardCommitCaller`, commit result records**. Existing: the preview's records. Extension: the commit's answer has a different shape (run, members' outcomes). Cost of doing nothing: no typed contract for the rules engine (406/603 build against it).
+- **DI**: one scoped registration (`IpWizardMemberWriter`) in `IpModule`.
+- **Publish-size delta**: not measured.

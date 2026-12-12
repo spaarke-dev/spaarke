@@ -55,6 +55,7 @@ public sealed class IpFamilyWizardCommitTests
         [("sprk_ipfamilies", Family)] = AccessRights.Read | AccessRights.Write | AccessRights.AppendTo,
         [("sprk_iprights", Pct)] = AccessRights.Read | AccessRights.AppendTo,
     };
+    private readonly Mock<Microsoft.Extensions.Logging.ILogger<IpWizardMemberWriter>> _writerLog = new();
     private readonly List<Entity> _runs = [];
     private readonly List<string> _events = [];
     private readonly object _gate = new();
@@ -79,7 +80,9 @@ public sealed class IpFamilyWizardCommitTests
         _app.Setup(a => a.RetrieveAsync("systemuser", It.IsAny<Guid>(), It.IsAny<string[]>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync((string _, Guid id, string[] _, CancellationToken _) => new Entity("systemuser", id)
             {
-                ["isdisabled"] = false, ["accessmode"] = new OptionSetValue(0), ["sprk_isexternal"] = false,
+                ["isdisabled"] = false,
+                ["accessmode"] = new OptionSetValue(0),
+                ["sprk_isexternal"] = false,
             });
         _app.Setup(a => a.RetrieveMultipleAsync(It.IsAny<QueryExpression>(), It.IsAny<CancellationToken>()))
             .Returns((QueryExpression q, CancellationToken ct) => q.EntityName switch
@@ -165,6 +168,10 @@ public sealed class IpFamilyWizardCommitTests
         && p.StatusCode == g.StatusCode && p.ProblemDetails.Detail == g.ProblemDetails.Detail && p.ProblemDetails.Title == g.ProblemDetails.Title
         && Equals(p.ProblemDetails.Extensions["reasonCode"], g.ProblemDetails.Extensions["reasonCode"]);
 
+    private int WriterLogged(Microsoft.Extensions.Logging.LogLevel level, string text) =>
+        _writerLog.Invocations.Count(i => i.Method.Name == "Log" && (Microsoft.Extensions.Logging.LogLevel)i.Arguments[0] == level
+                                          && i.Arguments[2]?.ToString()?.Contains(text, StringComparison.Ordinal) == true);
+
     private void NothingWritten()
     {
         _runs.Should().BeEmpty("no run row");
@@ -228,13 +235,15 @@ public sealed class IpFamilyWizardCommitTests
     }
 
     /// <summary>The create pipeline over the caller's right table, with the run key's alternate key (filing batch + member key) enforced.</summary>
-    private sealed class FakeMembers(IpFamilyWizardCommitTests t) : IpWizardMemberWriter(null!, null!, t._probe.Object, null!, NullLogger<IpWizardMemberWriter>.Instance)
+    private sealed class FakeMembers(IpFamilyWizardCommitTests t) : IpWizardMemberWriter(null!, null!, t._probe.Object, null!, t._writerLog.Object)
     {
         public List<JsonElement> Bodies { get; } = [];
 
         public HashSet<string> Failing { get; } = new(StringComparer.Ordinal);
 
         public TimeSpan Delay { get; set; } = TimeSpan.Zero;
+
+        public Action? BeforeCreate { get; set; }
 
         internal override async Task<RecordCreationOutcome> CreateThroughPipelineAsync(RecordCreationRequest request, IpWizardCommitCaller caller, CancellationToken ct)
         {
@@ -245,6 +254,8 @@ public sealed class IpFamilyWizardCommitTests
             var key = body.GetProperty("sprk_wizardmemberkey").GetString()!;
             lock (t._gate)
             {
+                BeforeCreate?.Invoke();
+                BeforeCreate = null;
                 Bodies.Add(body.Clone());
                 if (Failing.Contains(key))
                     return new RecordCreationOutcome { Refusal = new RecordCreationRefusal(RecordCreationRefusalKind.Unavailable, "dataverse_unavailable", "down") };
@@ -398,6 +409,38 @@ public sealed class IpFamilyWizardCommitTests
         _runs.Should().ContainSingle("the run id's key binds the second start to the first row");
     }
 
+    [Fact]
+    public void TheRunKeysDuplicate_IsRecognisedOnlyAsTheAlternateKeysAnswer()
+    {
+        // The member writer's AlreadyExists: Dataverse's 412 on the run key (or the SDK's duplicate-key fault), nothing else.
+        IpWizardMemberWriter.IsRunKeyTaken(new HttpRequestException("dup", null, HttpStatusCode.PreconditionFailed)).Should().BeTrue();
+        IpWizardMemberWriter.IsRunKeyTaken(new HttpRequestException("down", null, HttpStatusCode.ServiceUnavailable)).Should().BeFalse();
+        IpWizardMemberWriter.IsRunKeyTaken(new InvalidOperationException("other")).Should().BeFalse();
+    }
+
+    [Fact]
+    public async Task Commit_AMemberRefusedByTheRunKey_IsAlreadyCreated_WithoutAFault_InTheWritersOwnAnswer()
+    {
+        var (request, _, preview) = await PreviewedAsync(new IpFamilyWizardMemberRequest("XA"));
+        var member = preview.Members[0];
+        // Another request of this run created the member between this request's composition and its create.
+        _members.BeforeCreate = () => _user.Add("sprk_iprights", new JsonObject
+        {
+            ["sprk_iprightid"] = Guid.NewGuid().ToString(),
+            ["_sprk_familyid_value"] = Family.ToString(),
+            ["sprk_filingbatchid"] = preview.RunId,
+            ["sprk_wizardmemberkey"] = member.MemberKey,
+            ["sprk_lifecycle"] = 659490000L,
+        });
+
+        var result = await CommitAsync(request);
+
+        WriterLogged(Microsoft.Extensions.Logging.LogLevel.Information, "already created by this run").Should().Be(1, "the run key's duplicate is AlreadyExists");
+        WriterLogged(Microsoft.Extensions.Logging.LogLevel.Warning, "member not created").Should().Be(0, "not a fault");
+        result.Members.Single().Status.Should().Be(IpWizardCommitMemberStatus.AlreadyCreated);
+        result.JobState.Should().Be(IpWizardJobState.LinksPending);
+    }
+
     // =====================================================================================
     // Existing rows (uac-r2 b1+b2a pass 2)
     // =====================================================================================
@@ -488,9 +531,12 @@ public sealed class IpFamilyWizardCommitTests
         var hidden = Guid.NewGuid();
         _user.Add("sprk_iprights", new JsonObject
         {
-            ["sprk_iprightid"] = hidden.ToString(), ["_sprk_familyid_value"] = Family.ToString(),
-            ["_sprk_filingtypeid_value"] = member.FilingTypeId.ToString(), ["_sprk_officeid_value"] = member.OfficeId.ToString(),
-            ["_sprk_parentrightid_value"] = member.ParentRightId?.ToString(), ["sprk_lifecycle"] = 659490001L,
+            ["sprk_iprightid"] = hidden.ToString(),
+            ["_sprk_familyid_value"] = Family.ToString(),
+            ["_sprk_filingtypeid_value"] = member.FilingTypeId.ToString(),
+            ["_sprk_officeid_value"] = member.OfficeId.ToString(),
+            ["_sprk_parentrightid_value"] = member.ParentRightId?.ToString(),
+            ["sprk_lifecycle"] = 659490001L,
         });
         _user.Hidden.Add(hidden);
 

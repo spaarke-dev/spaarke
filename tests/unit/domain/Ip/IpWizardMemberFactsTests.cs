@@ -46,7 +46,9 @@ public sealed class IpWizardMemberFactsTests
         code.Should().BeNull();
         columns.Should().BeEquivalentTo(new Dictionary<string, object>
         {
-            ["sprk_markform"] = 100000003, ["sprk_kindofmark"] = 100000001, ["sprk_register"] = "Principal",
+            ["sprk_markform"] = 100000003,
+            ["sprk_kindofmark"] = 100000001,
+            ["sprk_register"] = "Principal",
         });
     }
 
