@@ -47,6 +47,12 @@ public sealed class Issue3615_PlaybookRunFailureCategoryTests
     [InlineData(PlaybookRunReasonCodes.RunLimit, PlaybookFailureCategories.Transient)]
     [InlineData(PlaybookRunReasonCodes.AuthUnavailable, PlaybookFailureCategories.Access)]
     [InlineData(PlaybookRunReasonCodes.AuthExpired, PlaybookFailureCategories.Access)]
+    [InlineData(NodeErrorCodes.QueryNoRunUser, PlaybookFailureCategories.Access)]          // #4179
+    [InlineData(NodeErrorCodes.QueryNoReadAccess, PlaybookFailureCategories.Access)]
+    [InlineData(NodeErrorCodes.QueryIdentityRefused, PlaybookFailureCategories.Access)]
+    [InlineData(NodeErrorCodes.MembershipNoRunUser, PlaybookFailureCategories.Access)]
+    [InlineData("playbook_node_failed:query_dataverse.no_read_access", PlaybookFailureCategories.Access)]
+    [InlineData("query_dataverse.query_failed", PlaybookFailureCategories.Unknown)]
     [InlineData("EVIDENCE_REQUIRED", PlaybookFailureCategories.Input)]
     [InlineData(ToolErrorCodes.RateLimitExceeded, PlaybookFailureCategories.Transient)]
     [InlineData(ToolErrorCodes.DependencyUnavailable, PlaybookFailureCategories.Transient)]

@@ -1152,11 +1152,15 @@ public class PlaybookOrchestrationService : IPlaybookOrchestrationService
             // Wait for all nodes in batch to complete
             var results = await Task.WhenAll(batchTasks);
 
-            // Check for failures in this batch (a node the starter's stop kept from starting is not a failure)
+            // Check for failures in this batch (a node the starter's stop kept from starting is not a failure). When several
+            // nodes failed, the run carries a real failure before a user's lack of read access (#4179): a scheduler counts a
+            // no-read-access run as skipped, so that code must never hide another node's fault.
             var failedNode = batch.Zip(results, (node, result) => new { node, result })
                 .Where(x => x.result is not null)
                 .Select(x => new { x.node, result = x.result! })
-                .FirstOrDefault(x => !x.result.Success);
+                .Where(x => !x.result.Success)
+                .OrderBy(x => x.result.ErrorCode == NodeErrorCodes.QueryNoReadAccess ? 1 : 0)
+                .FirstOrDefault();
 
             if (failedNode != null)
             {
@@ -1223,7 +1227,11 @@ public class PlaybookOrchestrationService : IPlaybookOrchestrationService
         {
             try
             {
-                return await ExecuteNodeAsync(context, node, graph, writer, cancellationToken);
+                // #4179: a node's 429 reaches this retry only while a retry is left; the last attempt's 429 is a failed node
+                // (RATE_LIMIT_EXCEEDED), never an exception out of the batch. The retry runs the whole node again, so an
+                // executor that rethrows a 429 must not have performed a side effect yet (INodeExecutor remarks).
+                return await ExecuteNodeAsync(
+                    context, node, graph, writer, cancellationToken, rethrowRateLimit: retryCount < MaxRateLimitRetries);
             }
             catch (HttpRequestException ex) when (IsRateLimitError(ex) && retryCount < MaxRateLimitRetries)
             {
@@ -1350,7 +1358,8 @@ public class PlaybookOrchestrationService : IPlaybookOrchestrationService
         PlaybookNodeDto node,
         ExecutionGraph graph,
         ChannelWriter<PlaybookStreamEvent> writer,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        bool rethrowRateLimit = false)
     {
         _logger.LogDebug("Executing node {NodeId}: {NodeName}", node.Id, node.Name);
 
@@ -1794,6 +1803,12 @@ public class PlaybookOrchestrationService : IPlaybookOrchestrationService
             EmitNodeCompleted("cancelled"); // R6 Pillar 6c (FR-37 / task 063)
             throw;
         }
+        catch (HttpRequestException ex) when (rethrowRateLimit && IsRateLimitError(ex))
+        {
+            // #4179: throttled (429). Left to ExecuteNodeWithRetryAsync, which runs the node again from the same run context
+            // (so as the same user) after its back-off. Before this, every node exception was caught here and the retry never ran.
+            throw;
+        }
         catch (Exception ex)
         {
             _logger.LogError(ex, "Node {NodeName} threw exception", node.Name);
@@ -1802,12 +1817,14 @@ public class PlaybookOrchestrationService : IPlaybookOrchestrationService
             // message, never a secret value.
             var nodeError = ProblemDetailsHelper.Explain("The node threw an unexpected error.", ex);
 
-            // Create error output to store
+            // #4179: a 429 that outlasted the rate-limit retries is throttling (transient), not an internal fault.
             var errorOutput = NodeOutput.Error(
                 node.Id,
                 node.OutputVariable,
                 nodeError,
-                NodeErrorCodes.InternalError);
+                ex is HttpRequestException throttled && IsRateLimitError(throttled)
+                    ? ToolErrorCodes.RateLimitExceeded
+                    : NodeErrorCodes.InternalError);
 
             runContext.StoreNodeOutput(errorOutput);
 

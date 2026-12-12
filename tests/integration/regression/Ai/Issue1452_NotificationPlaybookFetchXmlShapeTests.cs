@@ -133,11 +133,12 @@ public class Issue1452_NotificationPlaybookFetchXmlShapeTests
             .ReturnsAsync(new Entity("usersettings") { ["timezonecode"] = 85 });
         entities.Setup(e => e.RetrieveMultipleAsync(It.IsAny<QueryExpression>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(new EntityCollection(new List<Entity> { new("timezonedefinition") { ["standardname"] = "GMT Standard Time" } }));
-        var fetches = new List<string>();
-        entities.Setup(e => e.RetrieveMultipleAsync(It.IsAny<FetchExpression>(), It.IsAny<CancellationToken>()))
-            .Callback<FetchExpression, CancellationToken>((f, _) => fetches.Add(f.Query))
-            .ReturnsAsync(new EntityCollection());
-        var executor = new QueryDataverseNodeExecutor(Engine, entities.Object, NullLogger<QueryDataverseNodeExecutor>.Instance);
+        entities.Setup(e => e.GetEntitySetNameAsync("sprk_event", It.IsAny<CancellationToken>())).ReturnsAsync("sprk_events");
+        // #4179: the node's query runs as the run's user, through the impersonated read.
+        var query = new RecordingFetchXmlQuery();
+        var fetches = query.Calls;
+        var executor = new QueryDataverseNodeExecutor(
+            Engine, entities.Object, query, SeededEntityMetadata.ScopeFactory(), NullLogger<QueryDataverseNodeExecutor>.Instance);
         var a = Guid.NewGuid().ToString();
         var b = Guid.NewGuid().ToString();
 
