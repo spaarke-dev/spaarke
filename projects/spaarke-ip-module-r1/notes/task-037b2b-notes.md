@@ -51,7 +51,7 @@ Set by the server as `"{filing type code} {office code}"`, plus `" {n}"` for a m
 
 ### Engine path
 
-A caller naming an engine run or intent is refused with the generic refusal before any read (`TODO(task 037b engine path)` in `CommitAsync`). The endpoint never sets them.
+Wired (2026-12-11 later; `notes/task-037b-engine-notes.md`, "Wiring (done)"): the engine path binds through `BindAsync` under the engine's derived wizard run id, with the members composed from the engine's proposal as the preview composes them. With no `IEngineRunConfirmation` registered yet (406), every engine-path commit is the generic refusal. `IpWizardCommitCaller` no longer carries engine ids.
 
 ### Whole-request refusals
 

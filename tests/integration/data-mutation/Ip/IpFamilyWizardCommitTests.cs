@@ -35,7 +35,7 @@ namespace Sprk.Bff.Api.Tests.Integration.DataMutation.Ip;
 /// questions) and the create pipeline (<see cref="IpWizardMemberWriter.CreateThroughPipelineAsync"/>: an in-memory right table with the
 /// run key's alternate key enforced). KEEP path: tests/integration/data-mutation (ADR-038, write paths and retries).
 /// </summary>
-public sealed class IpFamilyWizardCommitTests
+public sealed partial class IpFamilyWizardCommitTests
 {
     private const string CallerToken = "caller-bearer-token";
     private const string Action = "pct-national-phase";
@@ -62,6 +62,9 @@ public sealed class IpFamilyWizardCommitTests
     private readonly IpWizardRunTokenProtector _tokens = new(new EphemeralDataProtectionProvider(), TimeProvider.System);
     private readonly FakeMembers _members;
     private int _version = 1;
+
+    /// <summary>The rules engine's run question (task 037b engine path); NotKnown for everything unless a test sets it.</summary>
+    private IEngineRunConfirmation _engine = new UnavailableEngineRunConfirmation();
 
     public IpFamilyWizardCommitTests()
     {
@@ -137,7 +140,7 @@ public sealed class IpFamilyWizardCommitTests
     {
         var gate = new OpenWallGate(this);
         var runs = new IpWizardRunWriter(_app.Object, new RecordOwnershipResolverDouble(), TimeProvider.System, NullLogger<IpWizardRunWriter>.Instance);
-        var binding = new IpWizardRunBinding(gate, _tokens, new UnavailableEngineRunConfirmation(), runs, NullLogger<IpWizardRunBinding>.Instance);
+        var binding = new IpWizardRunBinding(gate, _tokens, _engine, runs, NullLogger<IpWizardRunBinding>.Instance);
         var mappings = new Mock<IFieldMappingDataverseService>();
         mappings.Setup(m => m.GetFieldMappingProfilesForPurposeWithRulesAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<string>(), true, It.IsAny<CancellationToken>()))
             .ReturnsAsync([]);
@@ -621,15 +624,16 @@ public sealed class IpFamilyWizardCommitTests
     }
 
     [Fact]
-    public async Task Commit_WithoutARunToken_OrWithAnEngineRun_IsTheGenericRefusal_NothingWritten()
+    public async Task Commit_WithoutARunToken_OrWithAnEngineRunTheEngineDoesNotKnow_IsTheGenericRefusal_NothingWritten()
     {
         var (request, _, _) = await PreviewedAsync();
 
         var noToken = await CommitAsync(request with { RunToken = null });
-        var engine = await CommitAsync(request, Caller with { EngineRunId = Guid.NewGuid(), EngineIntentId = Guid.NewGuid() });
+        var engine = await CommitAsync(new IpFamilyWizardRequest(null, null, null, RunId: Guid.NewGuid().ToString("D"), FamilyId: Family,
+            IntentId: Guid.NewGuid()));
 
         noToken.Failure.Should().Match<IResult?>(r => IsGateRefusal(r));
-        engine.Failure.Should().Match<IResult?>(r => IsGateRefusal(r), "the engine path is a later slice");
+        engine.Failure.Should().Match<IResult?>(r => IsGateRefusal(r), "an engine run the engine does not confirm binds nothing");
         NothingWritten();
     }
 

@@ -8,17 +8,27 @@ namespace Sprk.Bff.Api.Services.Ip;
 /// <param name="Subject">What the run writes, for the gate.</param>
 /// <param name="Action">The wizard action code.</param>
 /// <param name="InputsHash">The inputs hash the server re-derived from its own re-composition (<see cref="IpWizardRunInputs.InputsHash.Canonical.Of"/>,
-/// the only way to make one), never from the request.</param>
+/// the only way to make one), never from the request. <see langword="null"/> on the engine path, whose hash comes from
+/// <see cref="EngineCompose"/> after the engine answered; a token request without one is refused.</param>
 /// <param name="RunToken">The browser wizard's run token, issued by the preview.</param>
-/// <param name="EngineRunId">A rules-engine run id (the Decide lane).</param>
+/// <param name="EngineRunId">A rules-engine run id (the Decide lane). On the engine path <paramref name="Subject"/> names only the family (the
+/// basis right, approvers and action come from the engine's proposal through <see cref="EngineCompose"/>).</param>
 /// <param name="EngineIntentId">The engine run's Confirm-gated intent; required with <paramref name="EngineRunId"/>.</param>
 /// <remarks>Printed (<c>ToString</c>, so any log or exception message that formats the request) with both tokens redacted (uac-r2 b2a review K4).</remarks>
 internal sealed record IpWizardBindRequest(
-    string? CallerToken, IpWizardGateSubject Subject, string Action, IpWizardRunInputs.InputsHash InputsHash, string? RunToken, Guid? EngineRunId,
+    string? CallerToken, IpWizardGateSubject Subject, string Action, IpWizardRunInputs.InputsHash? InputsHash, string? RunToken, Guid? EngineRunId,
     Guid? EngineIntentId)
 {
     /// <summary>What a printed request shows in place of a token.</summary>
     internal const string Redacted = "[redacted]";
+
+    /// <summary>
+    /// Task 037b engine path ("stricter form", uac-r2 2026-12-11, item 5): the commit's composition of the members from the engine's proposal,
+    /// exactly as the preview composes them. The binding calls it only after the family-scope gate passed and the engine answered Known for
+    /// this run, family and intent; <see langword="null"/> (any failure: a read, an office not valid for its filing type, a basis outside the
+    /// family, an action not allowed for the basis) refuses.
+    /// </summary>
+    internal IpWizardEngineCompose? EngineCompose { get; init; }
 
     private bool PrintMembers(StringBuilder builder)
     {
@@ -32,6 +42,15 @@ internal sealed record IpWizardBindRequest(
         return true;
     }
 }
+
+/// <summary>
+/// Task 037b engine path: what the commit composed from the engine's proposal, for the binding to gate and bind: the full gate's subject (the
+/// proposal's basis right, the family, the approvers), the wizard action and the inputs hash of that one composition.
+/// </summary>
+internal sealed record IpWizardEngineComposed(IpWizardGateSubject Subject, string Action, IpWizardRunInputs.InputsHash InputsHash);
+
+/// <summary>Task 037b engine path: the commit's composition of an engine proposal (<see cref="IpWizardBindRequest.EngineCompose"/>).</summary>
+internal delegate Task<IpWizardEngineComposed?> IpWizardEngineCompose(EngineRunConfirmationResult.Known known, CancellationToken ct);
 
 /// <summary>Where a refusal was decided: for the server log and tests only, never in a response (the response is one refusal).</summary>
 internal enum IpWizardBindStage
@@ -107,8 +126,10 @@ internal sealed class IpWizardBoundRun
 /// <remarks>
 /// <para><b>Order.</b> (1) The caller gate (<see cref="IpWizardCallerGate"/>), fresh, for whoever calls, BEFORE anything is unprotected or
 /// looked up; a gate failure is answered as the gate's (stage <see cref="IpWizardBindStage.Gate"/>) even with a valid token. (2) The handle:
-/// an engine run id with its intent goes to <see cref="IEngineRunConfirmation.VerifyAsync"/> (Known for this run, family, intent, basis
-/// right and wizard action, or refused; uac-r2 b2a review F4); otherwise the run token is unprotected (<see cref="IpWizardRunTokenProtector.TryRead"/>: tampered, expired, other version or
+/// an engine run id with its intent (task 037b stricter form: the gate in (1) is the family-scope one) goes to
+/// <see cref="IEngineRunConfirmation.VerifyAsync"/> (Known for this run, family and intent, with the derived wizard run id and a non-empty
+/// proposal on the run's right), then the commit composes the proposal (<see cref="IpWizardBindRequest.EngineCompose"/>) and the FULL gate runs
+/// fresh on that composition's subject; only the derived id binds; otherwise the run token is unprotected (<see cref="IpWizardRunTokenProtector.TryRead"/>: tampered, expired, other version or
 /// purpose refuse) and its family, basis right, action and inputs hash must equal the server's own; a request with neither (a raw GUID), or
 /// with both, refuses. (3) Only then, with a verified id, the run row is looked up as the application (<see cref="IpWizardRunWriter.FindAsync"/>);
 /// a row bound to another family, basis, action or inputs refuses (<see cref="IpWizardRunWriter.Matches"/>); never the person.</para>
@@ -146,7 +167,12 @@ internal sealed class IpWizardRunBinding
     {
         ArgumentNullException.ThrowIfNull(request);
 
-        var (gate, callerId) = await _gate.CheckCallerAsync(request.CallerToken, request.Subject, ct).ConfigureAwait(false);
+        // Task 037b engine path: the engine's answer names the basis right and the proposal, so only the family-scope checks can run before it
+        // is asked; BindRunAsync then runs the full gate fresh on the subject composed from the proposal, before anything is bound.
+        var engine = request.EngineRunId is not null || request.EngineIntentId is not null;
+        var (gate, callerId) = engine
+            ? await _gate.CheckFamilyScopeAsync(request.CallerToken, request.Subject.FamilyId, ct).ConfigureAwait(false)
+            : await _gate.CheckCallerAsync(request.CallerToken, request.Subject, ct).ConfigureAwait(false);
         if (!gate.Passed)
             return IpWizardBindResult.Refused(IpWizardBindStage.Gate, gate.ReasonCode);
         if (callerId is not { } caller || caller == Guid.Empty)
@@ -174,6 +200,8 @@ internal sealed class IpWizardRunBinding
     private async Task<IpWizardBindResult> BindRunAsync(IpWizardBindRequest request, Guid callerId, CancellationToken ct)
     {
         var subject = request.Subject;
+        var action = request.Action;
+        var inputsHash = request.InputsHash;
         Guid runId;
         var hasToken = !string.IsNullOrWhiteSpace(request.RunToken);
         var hasEngine = request.EngineRunId is not null || request.EngineIntentId is not null;
@@ -184,18 +212,48 @@ internal sealed class IpWizardRunBinding
         {
             if (request.EngineRunId is not { } engineRun || engineRun == Guid.Empty || request.EngineIntentId is not { } intent || intent == Guid.Empty)
                 return IpWizardBindResult.Refused(IpWizardBindStage.Run, "engine_handle_incomplete");
+            if (request.EngineCompose is not { } compose)
+                return IpWizardBindResult.Refused(IpWizardBindStage.Run, "engine_compose_missing");
             var answer = await _engine.VerifyAsync(engineRun, subject.FamilyId, intent, ct).ConfigureAwait(false);
-            // F4 (uac-r2 b2a review): the engine's run must be about THIS basis right and THIS wizard action too, not only this family and
-            // intent; the action is the one the intent proposes (the engine's answer), so a first bind with no run row still binds the
-            // action. The wizard request carries no action-event id, so the engine's ActionEventId has nothing to be compared with here.
+            // F4 (uac-r2 b2a review) and the stricter form (uac-r2 2026-12-11): the engine's answer must be about THIS run, family and intent;
+            // the wizard run id is the engine's derivation for (run, intent) and never the engine run id; the proposal's basis right is the
+            // run's right; the proposal names at least one member; the action is one the wizard knows. The wizard request carries no
+            // action-event id, so the engine's ActionEventId has nothing to be compared with here.
             if (answer is not EngineRunConfirmationResult.Known known
-                || known.RunId != engineRun || known.FamilyId != subject.FamilyId || known.IntentId != intent
-                || known.RightId != subject.BasisRightId || !string.Equals(known.WizardAction, request.Action, StringComparison.Ordinal))
+                || known.RunId != engineRun || known.FamilyId != subject.FamilyId || known.IntentId != intent)
             {
                 return IpWizardBindResult.Refused(IpWizardBindStage.Run, "engine_run_not_known");
             }
 
-            runId = engineRun;
+            if (known.WizardRunId != EngineWizardRunId.Derive(engineRun, intent) || known.WizardRunId == engineRun)
+                return IpWizardBindResult.Refused(IpWizardBindStage.Run, "engine_wizard_run_not_derived");
+            if (known.Proposal is not { } proposal || proposal.BasisRightId != known.RightId || known.RightId == Guid.Empty)
+                return IpWizardBindResult.Refused(IpWizardBindStage.Run, "engine_proposal_basis_mismatch");
+            if (proposal.Members.IsDefaultOrEmpty)
+                return IpWizardBindResult.Refused(IpWizardBindStage.Run, "engine_proposal_empty");
+            if (!IpWizardActionMap.TryGet(known.WizardAction, out _))
+                return IpWizardBindResult.Refused(IpWizardBindStage.Run, "engine_action_unknown");
+
+            // Item 5: the members composed from the proposal exactly as the preview composes them (the commit's callback), then the FULL gate,
+            // fresh, as the same caller, on the subject that composition names (basis right, approvers), before anything is bound.
+            if (await compose(known, ct).ConfigureAwait(false) is not { } composed)
+                return IpWizardBindResult.Refused(IpWizardBindStage.Run, "engine_proposal_not_composable");
+            if (composed.Subject.FamilyId != subject.FamilyId || composed.Subject.BasisRightId != known.RightId
+                || !string.Equals(composed.Action, known.WizardAction, StringComparison.Ordinal))
+            {
+                return IpWizardBindResult.Refused(IpWizardBindStage.Run, "engine_composition_mismatch");
+            }
+
+            var (full, fullCaller) = await _gate.CheckCallerAsync(request.CallerToken, composed.Subject, ct).ConfigureAwait(false);
+            if (!full.Passed)
+                return IpWizardBindResult.Refused(IpWizardBindStage.Gate, full.ReasonCode);
+            if (fullCaller != callerId)
+                return IpWizardBindResult.Refused(IpWizardBindStage.Gate, "caller_changed");
+
+            runId = known.WizardRunId;
+            subject = composed.Subject;
+            action = composed.Action;
+            inputsHash = composed.InputsHash;
         }
         else
         {
@@ -207,7 +265,9 @@ internal sealed class IpWizardRunBinding
                 return IpWizardBindResult.Refused(IpWizardBindStage.Run, "token_binding_mismatch");
             }
 
-            if (!string.Equals(token.InputsHash, request.InputsHash.Value, StringComparison.Ordinal))
+            if (inputsHash is null)
+                return IpWizardBindResult.Refused(IpWizardBindStage.Run, "inputs_missing");
+            if (!string.Equals(token.InputsHash, inputsHash.Value, StringComparison.Ordinal))
                 return IpWizardBindResult.Refused(IpWizardBindStage.Run, "inputs_drift");
 
             runId = token.RunId;
@@ -215,14 +275,14 @@ internal sealed class IpWizardRunBinding
 
         // Only a verified id reaches the run table (b1 review K1): a row's existence proves nothing by itself.
         var row = await _runs.FindAsync(runId, ct).ConfigureAwait(false);
-        if (row is not null && !IpWizardRunWriter.Matches(row, subject.FamilyId, subject.BasisRightId, request.Action, request.InputsHash.Value))
+        if (row is not null && !IpWizardRunWriter.Matches(row, subject.FamilyId, subject.BasisRightId, action, inputsHash!.Value))
             return IpWizardBindResult.Refused(IpWizardBindStage.Run, "run_row_bound_elsewhere");
 
         _logger.LogInformation("[IP-WIZARD] run bindable | Run: {RunRef} | FamilyId: {FamilyId} | RowExists: {RowExists}",
             IpWizardRunTokenProtector.RunReference(runId), subject.FamilyId, row is not null);
         return new IpWizardBindResult(true, runId, row is not null, IpWizardBindStage.None, "bindable")
         {
-            Run = new IpWizardBoundRun(runId, subject.FamilyId, subject.BasisRightId, request.Action, request.InputsHash, callerId, row is not null),
+            Run = new IpWizardBoundRun(runId, subject.FamilyId, subject.BasisRightId, action, inputsHash!, callerId, row is not null),
         };
     }
 }

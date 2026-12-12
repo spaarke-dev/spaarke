@@ -228,22 +228,18 @@ public sealed record IpWizardNotice(string Code, string Detail);
 
 /// <summary>
 /// Who commits (task 037b b2b), from the server's own request context, never from a request body: the endpoint builds it from the
-/// authenticated request. The engine path (Decide lane, "stricter form") is a later slice: <see cref="IpFamilyWizardService.CommitAsync"/>
-/// refuses a caller that names an engine run until then.
+/// authenticated request. The engine path's run and intent are in the request body (<see cref="IpFamilyWizardRequest.IsEnginePath"/>),
+/// never here.
 /// </summary>
 /// <param name="BearerToken">The caller's bearer token: the caller gate and every create check ask Dataverse as the caller.</param>
 /// <param name="ObjectId">The caller's Entra object id, when known.</param>
-/// <param name="EngineRunId">A rules engine run id (the engine path; not served by b2b).</param>
-/// <param name="EngineIntentId">The engine run's Confirm-gated intent (the engine path; not served by b2b).</param>
 /// <remarks>Printed with the token redacted.</remarks>
-internal sealed record IpWizardCommitCaller(string? BearerToken, Guid? ObjectId, Guid? EngineRunId = null, Guid? EngineIntentId = null)
+internal sealed record IpWizardCommitCaller(string? BearerToken, Guid? ObjectId)
 {
     private bool PrintMembers(System.Text.StringBuilder builder)
     {
         builder.Append("BearerToken = ").Append(BearerToken is null ? "null" : IpWizardBindRequest.Redacted)
-            .Append(", ObjectId = ").Append(ObjectId)
-            .Append(", EngineRunId = ").Append(EngineRunId)
-            .Append(", EngineIntentId = ").Append(EngineIntentId);
+            .Append(", ObjectId = ").Append(ObjectId);
         return true;
     }
 }

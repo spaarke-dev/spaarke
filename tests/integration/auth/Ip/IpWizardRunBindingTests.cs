@@ -46,6 +46,10 @@ public sealed class IpWizardRunBindingTests
     private static readonly Guid OpenIntent = Guid.Parse("037b2a00-0000-4000-8000-0000000000c1");
     private static readonly Guid DecidedIntent = Guid.Parse("037b2a00-0000-4000-8000-0000000000c2");
     private static readonly Guid OtherIntent = Guid.Parse("037b2a00-0000-4000-8000-0000000000c3");
+    private static readonly Guid SecondOpenIntent = Guid.Parse("037b2a00-0000-4000-8000-0000000000c4");
+
+    /// <summary>A proposed member (task 037b engine path); the binding never reads its content, the commit's composition does.</summary>
+    private static readonly EngineWizardProposalMember ProposedMember = new("US", "X", "key|US");
     private static readonly IpWizardRunInputs.InputsHash InputsHash = HashFor("US");
     private static readonly IpWizardRunInputs.InputsHash OtherInputsHash = HashFor("EP");
     private static readonly Guid TeamId = Guid.Parse("037b2a00-0000-4000-8000-0000000000aa");
@@ -131,7 +135,25 @@ public sealed class IpWizardRunBindingTests
     private static IpWizardBindRequest ByToken(string? token, IpWizardRunInputs.InputsHash? hash = null) =>
         new(CallerToken, Subject(), Action, hash ?? InputsHash, token, null, null);
 
-    private static IpWizardBindRequest ByEngine(Guid run, Guid? intent) => new(CallerToken, Subject(), Action, InputsHash, null, run, intent);
+    /// <summary>The engine path's request (task 037b, stricter form): the family only, no action or hash; the commit's composition of the
+    /// proposal is <see cref="ComposeProposal"/>.</summary>
+    private IpWizardBindRequest ByEngine(Guid run, Guid? intent) =>
+        new(CallerToken, new IpWizardGateSubject(FamilyId, Guid.Empty, null, [], []), string.Empty, null, null, run, intent)
+        {
+            EngineCompose = ComposeProposal,
+        };
+
+    /// <summary>What the commit's composition answers (null: not composable); by default the subject of the proposal's basis right with its approver.</summary>
+    private Func<EngineRunConfirmationResult.Known, IpWizardEngineComposed?> _composed = known =>
+        new IpWizardEngineComposed(Subject() with { BasisRightId = known.Proposal.BasisRightId }, known.WizardAction, InputsHash);
+
+    private readonly List<EngineRunConfirmationResult.Known> _composedFor = [];
+
+    private Task<IpWizardEngineComposed?> ComposeProposal(EngineRunConfirmationResult.Known known, CancellationToken ct)
+    {
+        _composedFor.Add(known);
+        return Task.FromResult(_composed(known));
+    }
 
     private static Entity Person(Guid id, bool disabled = false, bool external = false) => new("systemuser", id)
     {
@@ -182,11 +204,45 @@ public sealed class IpWizardRunBindingTests
     [Fact]
     public async Task BindAsync_AnOpenConfirmGatedEngineIntentOfThisFamily_IsBindable()
     {
+        var derived = EngineWizardRunId.Derive(EngineRun, OpenIntent);
+
         var result = await Binding().BindAsync(ByEngine(EngineRun, OpenIntent), CancellationToken.None);
 
-        (result with { Run = null }).Should().Be(new IpWizardBindResult(true, EngineRun, false, IpWizardBindStage.None, "bindable"));
-        result.Run!.RunId.Should().Be(EngineRun);
+        // Task 037b engine path (stricter form item 1): the binding uses only the engine's derived wizard run id, never the engine run id.
+        (result with { Run = null }).Should().Be(new IpWizardBindResult(true, derived, false, IpWizardBindStage.None, "bindable"));
+        derived.Should().NotBe(EngineRun);
+        (result.Run!.RunId, result.Run.FamilyId, result.Run.BasisRightId, result.Run.Action, result.Run.CallerId)
+            .Should().Be((derived, FamilyId, BasisId, Action, CallerId), "the bound run is the composition's: proposal basis, engine action, gate caller");
+        result.Run.InputsHash.Should().BeSameAs(InputsHash, "the run's hash is the composition's");
         _engine.Asked.Should().ContainSingle().Which.Should().Be((EngineRun, FamilyId, OpenIntent));
+        _composedFor.Should().ContainSingle("the commit composes only after the engine answered Known");
+        NothingWasWritten();
+    }
+
+    [Fact]
+    public async Task BindAsync_TwoIntentsOfOneEngineRun_BindTwoDistinctDerivedRuns_NeitherTheEngineRun()
+    {
+        var one = await Binding().BindAsync(ByEngine(EngineRun, OpenIntent), CancellationToken.None);
+        var two = await Binding().BindAsync(ByEngine(EngineRun, SecondOpenIntent), CancellationToken.None);
+
+        one.Bindable.Should().BeTrue();
+        two.Bindable.Should().BeTrue();
+        one.RunId.Should().Be(EngineWizardRunId.Derive(EngineRun, OpenIntent)).And.NotBe(two.RunId).And.NotBe(EngineRun);
+        two.RunId.Should().Be(EngineWizardRunId.Derive(EngineRun, SecondOpenIntent)).And.NotBe(EngineRun);
+    }
+
+    [Fact]
+    public async Task BindAsync_OnTheEnginePath_TheFullGateRunsFresh_OnTheComposedSubject()
+    {
+        _rights[("sprk_iprights", OtherRightId)] = AccessRights.Read; // the proposal's basis right: Read but no AppendTo
+        _engine.RightId = OtherRightId;
+
+        var result = await Binding().BindAsync(ByEngine(EngineRun, OpenIntent), CancellationToken.None);
+
+        result.Bindable.Should().BeFalse();
+        result.RefusedAt.Should().Be(IpWizardBindStage.Gate, "the family-scope gate passed; the full gate on the composed subject refused");
+        _composedFor.Should().ContainSingle();
+        NothingWasWritten();
     }
 
     // =====================================================================================
@@ -201,6 +257,10 @@ public sealed class IpWizardRunBindingTests
         "another intent on the same run", "a decided intent", "an engine run with no intent", "a run row bound to another family",
         "a token protected under another purpose", "an engine run for another basis right", "an engine run whose intent proposes another action",
         "an engine answer naming another run", "an engine answer naming another family", "an engine answer naming another intent",
+        // Task 037b engine path (stricter form): the derived run id, the proposal and the composition.
+        "a wizard run id that is not the derivation", "the engine run id as the wizard run id", "a run right that is not the proposal's basis",
+        "an empty proposal", "a proposal the commit cannot compose", "a composition naming another action", "a composition on another family",
+        "an engine handle with no composition",
     };
 
     private IpWizardBindRequest RunCase(string because)
@@ -233,11 +293,37 @@ public sealed class IpWizardRunBindingTests
                 var payload = JsonSerializer.SerializeToUtf8Bytes(new IpWizardRunTokenPayload(1, RunId, FamilyId, BasisId, Action, InputsHash.Value));
                 return ByToken(System.Buffers.Text.Base64Url.EncodeToString(other.Protect(payload, _time.GetUtcNow().AddMinutes(5))));
             case "an engine run for another basis right":
+                // The run is about another right than the proposal's basis (an engine run's right the full gate would also refuse).
                 _engine.RightId = Guid.NewGuid();
+                _engine.Proposal = new EngineWizardProposal(BasisId, [ProposedMember]);
                 return ByEngine(EngineRun, OpenIntent);
             case "an engine run whose intent proposes another action":
-                _engine.WizardAction = "divisional";
+                // The engine path's action is the intent's (stricter form): one the wizard does not know refuses.
+                _engine.WizardAction = "not-a-wizard-action";
                 return ByEngine(EngineRun, OpenIntent);
+            case "a wizard run id that is not the derivation":
+                _engine.WizardRunId = Guid.NewGuid();
+                return ByEngine(EngineRun, OpenIntent);
+            case "the engine run id as the wizard run id":
+                _engine.WizardRunId = EngineRun;
+                return ByEngine(EngineRun, OpenIntent);
+            case "a run right that is not the proposal's basis":
+                _engine.Proposal = new EngineWizardProposal(OtherRightId, [ProposedMember]);
+                return ByEngine(EngineRun, OpenIntent);
+            case "an empty proposal":
+                _engine.Proposal = new EngineWizardProposal(BasisId, []);
+                return ByEngine(EngineRun, OpenIntent);
+            case "a proposal the commit cannot compose":
+                _composed = _ => null;
+                return ByEngine(EngineRun, OpenIntent);
+            case "a composition naming another action":
+                _composed = known => new IpWizardEngineComposed(Subject(), "divisional", InputsHash);
+                return ByEngine(EngineRun, OpenIntent);
+            case "a composition on another family":
+                _composed = known => new IpWizardEngineComposed(Subject() with { FamilyId = OtherFamilyId }, known.WizardAction, InputsHash);
+                return ByEngine(EngineRun, OpenIntent);
+            case "an engine handle with no composition":
+                return ByEngine(EngineRun, OpenIntent) with { EngineCompose = null };
             // uac-r2 pass 2 (F3-a): each comparison of the engine answer, on its own.
             case "an engine answer naming another run":
                 _engine.AnswerRunId = Guid.NewGuid();
@@ -506,15 +592,15 @@ public sealed class IpWizardRunBindingTests
         /// <summary>The wizard run id the engine derives (task 037b engine path); null answers the derivation of the asked run and intent.</summary>
         public Guid? WizardRunId { get; set; }
 
-        /// <summary>The intent's proposal (task 037b engine path); null answers an empty proposal on <see cref="RightId"/>.</summary>
+        /// <summary>The intent's proposal (task 037b engine path); null answers one member on <see cref="RightId"/>.</summary>
         public EngineWizardProposal? Proposal { get; set; }
 
         public Task<EngineRunConfirmationResult> VerifyAsync(Guid runId, Guid familyId, Guid intentId, CancellationToken ct)
         {
             Asked.Add((runId, familyId, intentId));
-            return Task.FromResult(runId == EngineRun && familyId == FamilyId && intentId == OpenIntent
+            return Task.FromResult(runId == EngineRun && familyId == FamilyId && (intentId == OpenIntent || intentId == SecondOpenIntent)
                 ? new EngineRunConfirmationResult.Known(AnswerRunId ?? runId, Guid.NewGuid(), RightId, AnswerFamilyId ?? familyId, AnswerIntentId ?? intentId, WizardAction,
-                    WizardRunId ?? EngineWizardRunId.Derive(runId, intentId), Proposal ?? new EngineWizardProposal(RightId, []))
+                    WizardRunId ?? EngineWizardRunId.Derive(runId, intentId), Proposal ?? new EngineWizardProposal(RightId, [ProposedMember]))
                 : EngineRunConfirmationResult.NotKnown);
         }
     }

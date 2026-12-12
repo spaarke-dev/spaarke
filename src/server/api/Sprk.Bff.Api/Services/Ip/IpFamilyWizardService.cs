@@ -9,6 +9,7 @@ using Sprk.Bff.Api.Api.Ip;
 using Sprk.Bff.Api.Infrastructure.Dataverse;
 using Sprk.Bff.Api.Services.Dataverse.FieldMapping;
 using Sprk.Bff.Api.Services.RecordCreation;
+using Sprk.Bff.Api.Services.Rules.Evaluation;
 
 namespace Sprk.Bff.Api.Services.Ip;
 
@@ -426,32 +427,55 @@ internal sealed class IpFamilyWizardService
                 IpLookupEndpoints.Problem(StatusCodes.Status400BadRequest, IpErrorCodes.WizardRequestInvalid, shape, traceId));
         }
 
-        // The engine path ("stricter form", uac-r2 2026-12-11) is a separate slice: until it lands, a caller naming an engine run gets the
-        // one generic refusal before any read. TODO(task 037b engine path): compose the members from the engine's stored proposal.
-        if (caller.EngineRunId is not null || caller.EngineIntentId is not null)
+        var clock = Stopwatch.StartNew();
+        var enginePath = request.IsEnginePath;
+        Composition composition;
+        IpWizardBindResult bind;
+        if (enginePath)
         {
-            _logger.LogWarning("[IP-WIZARD] commit refused: the engine path is not served yet | traceId: {TraceId}", traceId);
-            return IpFamilyWizardCommitResult.RefusedWith(IpWizardCallerGate.Refusal(traceId));
+            // Task 037b engine path ("stricter form", uac-r2 2026-12-11): the binding runs the family-scope gate, asks the engine, and only then
+            // calls back for the members composed from the engine's stored proposal (ComposeEngineProposalAsync), runs the full gate fresh on
+            // that composition's subject and binds under the engine's derived wizard run id. Every refusal is the one generic refusal.
+            Composition? engineComposition = null;
+            bind = await _binding.BindAsync(
+                new IpWizardBindRequest(caller.BearerToken, new IpWizardGateSubject(request.FamilyId!.Value, Guid.Empty, null, [], []), string.Empty,
+                    null, null, Guid.Parse(request.RunId!), request.IntentId)
+                {
+                    EngineCompose = async (known, token) =>
+                    {
+                        engineComposition = await ComposeEngineProposalAsync(request, known, traceId, token).ConfigureAwait(false);
+                        return engineComposition is { Failure: null, Basis: { } b, Action: { } a, Canonical: { } c, Members: { } m }
+                            ? new IpWizardEngineComposed(SubjectOf(b, null, m), a.Code, c.Hash)
+                            : null;
+                    },
+                }, ct).ConfigureAwait(false);
+            if (engineComposition is not { Failure: null } composedFromProposal || !bind.Bindable || bind.Run is null
+                || !ReferenceEquals(bind.Run.InputsHash, composedFromProposal.Canonical!.Hash))
+            {
+                _logger.LogWarning("[IP-WIZARD] commit refused (engine path) | FamilyId: {FamilyId} | Reason: {Reason} | traceId: {TraceId}",
+                    request.FamilyId, bind.Bindable ? "composition_not_bound" : bind.ReasonCode, traceId);
+                return IpFamilyWizardCommitResult.RefusedWith(IpWizardCallerGate.Refusal(traceId));
+            }
+
+            composition = composedFromProposal;
+        }
+        else
+        {
+            // (1)-(2) The family and the one re-composition, under a fresh id (the inputs hash does not depend on the run id).
+            composition = await ReadAndComposeAsync(request, traceId, ct).ConfigureAwait(false);
+            if (composition.Failure is not null)
+                return IpFamilyWizardCommitResult.RefusedWith(composition.Failure);
+
+            // (3)-(4) The caller gate, fresh, then the run-id rule; approvers from the re-composition (b2a review K2), never a run row.
+            bind = await _binding.BindAsync(new IpWizardBindRequest(caller.BearerToken,
+                SubjectOf(composition.Basis!, request.MatterId, composition.Members!), composition.Action!.Code, composition.Canonical!.Hash,
+                request.RunToken, null, null), ct).ConfigureAwait(false);
         }
 
-        var clock = Stopwatch.StartNew();
-
-        // (1)-(2) The family and the one re-composition, under a fresh id (the inputs hash does not depend on the run id).
-        var composition = await ReadAndComposeAsync(request, traceId, ct).ConfigureAwait(false);
-        if (composition.Failure is not null)
-            return IpFamilyWizardCommitResult.RefusedWith(composition.Failure);
         var action = composition.Action!;
         var basis = composition.Basis!;
         var inputs = composition.Inputs!;
-        var composed = composition.Members!;
-
-        // (3)-(4) The caller gate, fresh, then the run-id rule; approvers from the re-composition (b2a review K2), never a run row.
-        var subject = new IpWizardGateSubject(basis.FamilyId, basis.Id, request.MatterId,
-            composed.Where(m => m.ApprovedByUserId is not null).Select(m => m.ApprovedByUserId!.Value).Distinct().ToList(),
-            composed.Where(m => m.ApprovedByContactId is not null).Select(m => m.ApprovedByContactId!.Value).Distinct().ToList());
         var canonical = composition.Canonical!;
-        var bind = await _binding.BindAsync(new IpWizardBindRequest(caller.BearerToken, subject, action.Code, canonical.Hash, request.RunToken,
-            null, null), ct).ConfigureAwait(false);
         if (!bind.Bindable || bind.Run is not { } bound)
             return Refuse(basis, "not_bindable");
         var callerId = bound.CallerId;
@@ -459,14 +483,14 @@ internal sealed class IpFamilyWizardService
         var runId = bound.RunId.ToString("D");
         var members = Compose(inputs with { RunId = runId });
 
-        // (5) All or nothing, before any write.
+        // (5) All or nothing, before any write. On the engine path an invalid office and a walled duplicate are the one generic refusal.
         if (members.FirstOrDefault(m => m.OfficeId is null) is { } unknown)
-            return InvalidOffice(basis, unknown.Index, "office_unknown");
+            return enginePath ? Refuse(basis, "office_unknown") : InvalidOffice(basis, unknown.Index, "office_unknown");
         var walled = await WalledDuplicateAsync(basis.FamilyId, bound.RunId, inputs, members, traceId, ct).ConfigureAwait(false);
         if (walled.Failure is not null)
-            return IpFamilyWizardCommitResult.RefusedWith(walled.Failure);
+            return enginePath ? Refuse(basis, "walled_check_failed") : IpFamilyWizardCommitResult.RefusedWith(walled.Failure);
         if (walled.Value is { } walledIndex)
-            return InvalidOffice(basis, walledIndex, "walled_duplicate");
+            return enginePath ? Refuse(basis, "walled_duplicate") : InvalidOffice(basis, walledIndex, "walled_duplicate");
         var stage = await ReadPlannedStageAsync(basis.IpType, traceId, ct).ConfigureAwait(false);
         if (stage.Failure is not null)
             return IpFamilyWizardCommitResult.RefusedWith(stage.Failure);
@@ -614,6 +638,77 @@ internal sealed class IpFamilyWizardService
             _logger.LogWarning("[IP-WIZARD] commit refused before any write | FamilyId: {FamilyId} | Member: {Index} | Reason: {Reason} | traceId: {TraceId}",
                 b.FamilyId, index, reason, traceId);
             return IpFamilyWizardCommitResult.RefusedWith(InvalidOfficeRefusal(index, traceId));
+        }
+    }
+
+    /// <summary>The caller gate's subject of a composition: its family and basis right, the matter, and the approvers the composition carries
+    /// (b2a review K2: never a run row).</summary>
+    private static IpWizardGateSubject SubjectOf(WizardBasis basis, Guid? matterId, IReadOnlyList<IpFamilyWizardMemberPreview> composed) =>
+        new(basis.FamilyId, basis.Id, matterId,
+            composed.Where(m => m.ApprovedByUserId is not null).Select(m => m.ApprovedByUserId!.Value).Distinct().ToList(),
+            composed.Where(m => m.ApprovedByContactId is not null).Select(m => m.ApprovedByContactId!.Value).Distinct().ToList());
+
+    /// <summary>The refusal codes of a member whose office is not valid for the filing type the server chose (or that no filing type fits).</summary>
+    private static readonly IReadOnlySet<string> OfficeNotValidForFilingType = new HashSet<string>(StringComparer.Ordinal)
+    {
+        IpRefusalCodes.FilingTypeInvalidAtOffice, IpRefusalCodes.FilingTypeGenericShadowed, IpRefusalCodes.IpTypeMismatch,
+        IpRefusalCodes.MemberFilingTypeAmbiguous, IpErrorCodes.RecordNotFound,
+    };
+
+    /// <summary>
+    /// Task 037b engine path ("stricter form", uac-r2 2026-12-11, item 5): the members of an engine intent's proposal, composed EXACTLY as the
+    /// preview composes a request (<see cref="ReadAndComposeAsync"/>: the basis right as the caller, reference data as the application), from a
+    /// request the server builds: the proposal's basis right, the engine's wizard action, the proposal's offices in order, and the client's
+    /// approvals by member key (stricter form item 4). Any failure is a composition with a <see cref="Composition.Failure"/> (the binding then
+    /// refuses): a read, a basis right outside the family, an office not valid for its filing type, a filing type or member key other than the
+    /// proposal's, an approval for a key the proposal does not name. Called only from the binding, after the engine answered Known.
+    /// </summary>
+    private async Task<Composition> ComposeEngineProposalAsync(
+        IpFamilyWizardRequest request, EngineRunConfirmationResult.Known known, string traceId, CancellationToken ct)
+    {
+        var refused = new Composition(IpWizardCallerGate.Refusal(traceId));
+        var proposal = known.Proposal;
+        if (proposal.Members.IsDefaultOrEmpty || proposal.Members.Length > MaxMembers)
+            return Logged(refused, "proposal_size");
+
+        var approvals = (request.Approvals ?? []).ToDictionary(a => a.MemberKey!, StringComparer.Ordinal);
+        var proposedKeys = proposal.Members.Select(m => m.MemberKey).ToHashSet(StringComparer.Ordinal);
+        if (approvals.Keys.Any(k => !proposedKeys.Contains(k)))
+            return Logged(refused, "approval_for_unproposed_member");
+
+        var synthetic = new IpFamilyWizardRequest(proposal.BasisRightId, known.WizardAction, proposal.Members
+            .Select(m => new IpFamilyWizardMemberRequest(m.OfficeCode,
+                ApprovedByUserId: approvals.TryGetValue(m.MemberKey, out var a) ? a.ApprovedByUserId : null,
+                ApprovedOn: approvals.TryGetValue(m.MemberKey, out var on) ? on.ApprovedOn : null))
+            .ToList());
+        if (ShapeProblem(synthetic) is not null)
+            return Logged(refused, "proposal_shape");
+
+        var composition = await ReadAndComposeAsync(synthetic, traceId, ct).ConfigureAwait(false);
+        if (composition.Failure is not null)
+            return Logged(refused, "proposal_read_failed");
+        if (composition.Basis!.FamilyId != known.FamilyId)
+            return Logged(refused, "basis_outside_family");
+
+        var members = composition.Members!;
+        for (var i = 0; i < members.Count; i++)
+        {
+            var (member, proposed) = (members[i], proposal.Members[i]);
+            if (member.OfficeId is null || (member.ErrorCode is { } code && OfficeNotValidForFilingType.Contains(code))
+                || !string.Equals(member.FilingTypeCode, proposed.FilingTypeCode, StringComparison.Ordinal)
+                || !string.Equals(member.MemberKey, proposed.MemberKey, StringComparison.Ordinal))
+            {
+                return Logged(refused, "proposal_member_not_composable");
+            }
+        }
+
+        return composition;
+
+        Composition Logged(Composition answer, string reason)
+        {
+            _logger.LogWarning("[IP-WIZARD] engine proposal not composed | FamilyId: {FamilyId} | Reason: {Reason} | traceId: {TraceId}",
+                known.FamilyId, reason, traceId);
+            return answer;
         }
     }
 
