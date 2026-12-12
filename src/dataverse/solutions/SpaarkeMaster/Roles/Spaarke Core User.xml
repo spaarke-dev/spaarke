@@ -73,7 +73,6 @@
     <RolePrivilege name="prvAppendsprk_Matter" level="Deep" />
     <RolePrivilege name="prvAppendsprk_Memo" level="Deep" />
     <RolePrivilege name="prvAppendsprk_NavItem" level="Deep" />
-    <RolePrivilege name="prvAppendsprk_notificationoutbox" level="Deep" />
     <RolePrivilege name="prvAppendsprk_Project" level="Deep" />
     <RolePrivilege name="prvAppendsprk_Report" level="Deep" />
     <RolePrivilege name="prvAppendsprk_ReportCard" level="Deep" />
@@ -153,7 +152,6 @@
     <RolePrivilege name="prvAppendTosprk_MatterType_Ref" level="Global" />
     <RolePrivilege name="prvAppendTosprk_Memo" level="Deep" />
     <RolePrivilege name="prvAppendTosprk_NavItem" level="Deep" />
-    <RolePrivilege name="prvAppendTosprk_notificationoutbox" level="Deep" />
     <RolePrivilege name="prvAppendTosprk_Organization" level="Deep" />
     <RolePrivilege name="prvAppendTosprk_OrganizationType_Ref" level="Global" />
     <RolePrivilege name="prvAppendTosprk_PracticeArea_Ref" level="Global" />
@@ -273,7 +271,6 @@
     <RolePrivilege name="prvCreatesprk_Matter" level="Deep" />
     <RolePrivilege name="prvCreatesprk_Memo" level="Deep" />
     <RolePrivilege name="prvCreatesprk_NavItem" level="Deep" />
-    <RolePrivilege name="prvCreatesprk_notificationoutbox" level="Deep" />
     <RolePrivilege name="prvCreatesprk_Project" level="Deep" />
     <RolePrivilege name="prvCreatesprk_Report" level="Deep" />
     <RolePrivilege name="prvCreatesprk_ReportCard" level="Deep" />
@@ -340,7 +337,6 @@
     <RolePrivilege name="prvDeletesprk_Matter" level="Deep" />
     <RolePrivilege name="prvDeletesprk_Memo" level="Deep" />
     <RolePrivilege name="prvDeletesprk_NavItem" level="Deep" />
-    <RolePrivilege name="prvDeletesprk_notificationoutbox" level="Deep" />
     <RolePrivilege name="prvDeletesprk_Project" level="Deep" />
     <RolePrivilege name="prvDeletesprk_Report" level="Deep" />
     <RolePrivilege name="prvDeletesprk_ServiceRequest" level="Deep" />
@@ -556,7 +552,7 @@
     <RolePrivilege name="prvReadsprk_MatterType_Ref" level="Global" />
     <RolePrivilege name="prvReadsprk_Memo" level="Deep" />
     <RolePrivilege name="prvReadsprk_NavItem" level="Deep" />
-    <RolePrivilege name="prvReadsprk_notificationoutbox" level="Deep" />
+    <RolePrivilege name="prvReadsprk_notificationoutbox" level="Basic" />
     <RolePrivilege name="prvReadsprk_Organization" level="Deep" />
     <RolePrivilege name="prvReadsprk_OrganizationType_Ref" level="Global" />
     <RolePrivilege name="prvReadsprk_OutputTypes" level="Deep" />
@@ -666,7 +662,6 @@
     <RolePrivilege name="prvSharesprk_Matter" level="Deep" />
     <RolePrivilege name="prvSharesprk_Memo" level="Deep" />
     <RolePrivilege name="prvSharesprk_NavItem" level="Deep" />
-    <RolePrivilege name="prvSharesprk_notificationoutbox" level="Deep" />
     <RolePrivilege name="prvSharesprk_Project" level="Deep" />
     <RolePrivilege name="prvSharesprk_Report" level="Deep" />
     <RolePrivilege name="prvSharesprk_ServiceRequest" level="Deep" />
@@ -742,7 +737,6 @@
     <RolePrivilege name="prvWritesprk_Matter" level="Deep" />
     <RolePrivilege name="prvWritesprk_Memo" level="Deep" />
     <RolePrivilege name="prvWritesprk_NavItem" level="Deep" />
-    <RolePrivilege name="prvWritesprk_notificationoutbox" level="Deep" />
     <RolePrivilege name="prvWritesprk_Project" level="Deep" />
     <RolePrivilege name="prvWritesprk_Report" level="Deep" />
     <RolePrivilege name="prvWritesprk_ServiceRequest" level="Deep" />

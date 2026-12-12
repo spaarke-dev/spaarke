@@ -468,8 +468,10 @@ public class FeatureRolePrivilegeGuardTests
         // Assign task: AppendTo on the Task event type (the type rows are owned outside the users' business units).
         .. For("Decision actions (Console)", [Core, Console], "Global", Bff + "Services/Signals/Actions/DecisionActionExecutors.cs:1462-1463",
             "prvAppendTosprk_EventType_Ref"),
-        // Budget inquiry: a service request created as the caller (CheckCallerMayCreateAsync, then RecordCreationService), filed
-        // under the matter (the core AppendTo row above) and naming the outside firm when the caller picks one.
+        // Budget inquiry: a service request created as the caller through RecordCreationService (its step-5 Create/AppendTo
+        // checks as the caller), filed under the matter (the core AppendTo row above) and naming the outside firm when the caller
+        // picks one. DI-010 (#2484): the preflight asks the same checks without writing (RecordCreationService.DecideOnlyAsync,
+        // steps 1-10), so a caller without these privileges is refused before the decision is recorded.
         .. For("Decision actions (Console)", [Core, Console], "Basic",
             Bff + "Services/Signals/Actions/BudgetInquiryExecutor.cs:146,181,276-282; " + Bff + "Services/Dataverse/CallerWriteAuthorization.cs:63-90",
             "prvCreatesprk_ServiceRequest", "prvAppendsprk_ServiceRequest"),
@@ -728,6 +730,22 @@ public class FeatureRolePrivilegeGuardTests
             ],
             [],
             "tests/Spaarke.ArchTests/ProcessingJobRoleGuardTests.cs"),
+        // #4168: notification outbox rows are written by the BFF as the app only (removals gap NOTIFICATIONOUTBOX-4168), so no person
+        // role holds a write on the table, with no exception (Assign is also in the Assign rule above, which excepts AI Analysis Admin).
+        new("Notification outbox (sprk_notificationoutbox) Create, Write, Delete, Append, AppendTo, Assign and Share: no person role; "
+            + "the BFF writes the rows as the app (#4168)",
+            [
+                "prvCreatesprk_notificationoutbox", "prvWritesprk_notificationoutbox", "prvDeletesprk_notificationoutbox",
+                "prvAppendsprk_notificationoutbox", "prvAppendTosprk_notificationoutbox", "prvAssignsprk_notificationoutbox",
+                "prvSharesprk_notificationoutbox",
+            ],
+            [],
+            "src/server/api/Sprk.Bff.Api/Services/Notifications/OutboxService.cs"),
+        // #4168: OutboxService sets the recipient as the row's owner, and Dataverse refuses an owner with no Read on the table, so
+        // Spaarke Core User keeps Read, at Basic (MustNotExceed below). No other person role reads the table.
+        new("Notification outbox (sprk_notificationoutbox) Read: Spaarke Core User only, at Basic, so the recipient can own the row (#4168)",
+            ["prvReadsprk_notificationoutbox"], [Core],
+            "src/server/api/Sprk.Bff.Api/Services/Notifications/OutboxService.cs"),
     ];
 
     /// <summary>A rule that the named roles hold <paramref name="Privileges"/> at no more than <paramref name="MaxDepth"/> (a ceiling;
@@ -741,6 +759,11 @@ public class FeatureRolePrivilegeGuardTests
         new("Thread Read stays at Basic: record threads are read through the record's team, Direct threads are private by ownership and share",
             ["prvReadsprk_CommunicationThread"], "Basic", [Core, Basic],
             "docs/architecture/DATAVERSE-WRITE-PATH-ARCHITECTURE.md:180; " + Bff + "Services/Communication/CommunicationThreadReadService.cs:1260-1275"),
+        // #4168: Read Basic is required for the recipient to own the row; deeper would let a user read other users' notices.
+        new("Notification outbox Read stays at Basic: Read Basic is required for the recipient to own the row, and no one reads another "
+            + "user's notices (#4168)",
+            ["prvReadsprk_notificationoutbox"], "Basic", [Core],
+            Bff + "Services/Notifications/OutboxService.cs"),
     ];
 
     /// <summary>Each (role, privilege) of a rule's roles that is held deeper than the rule's ceiling (an unknown level counts as deeper).</summary>
@@ -1343,6 +1366,125 @@ public class FeatureRolePrivilegeGuardTests
         Assert.Single(ExceededDepth(new Dictionary<string, IReadOnlyDictionary<string, string>>(roles) { ["A"] = Privileges(("prvReadsprk_X", "Local")) }, [rule]));
     }
 
+    [Fact(DisplayName = "#4168 controls: Spaarke Core User holds Read on sprk_notificationoutbox at Basic and no write; Read deeper than Basic, any write, or Read on another person role fails the guard")]
+    public void NotificationOutboxCoreUserReadBasicOnly()
+    {
+        const string read = "prvReadsprk_notificationoutbox";
+        var real = PersonRoles(SolutionsDirectory);
+
+        // must-not-fire: the real files; Core User holds the Read the recipient needs to own the row, at Basic (the rules are not vacuous)
+        Assert.Equal("Basic", real[Core][read], ignoreCase: true);
+        Assert.Empty(ForbiddenHeld(real, MustNotHold));
+        Assert.Empty(ExceededDepth(real, MustNotExceed));
+
+        IReadOnlyDictionary<string, IReadOnlyDictionary<string, string>> Seed(string role, string privilege, string depth) =>
+            new Dictionary<string, IReadOnlyDictionary<string, string>>(real)
+            {
+                [role] = new Dictionary<string, string>(real[role], StringComparer.OrdinalIgnoreCase) { [privilege] = depth },
+            };
+
+        // must-fire: Read back at Local, Deep or Global
+        foreach (var depth in new[] { "Local", "Deep", "Global" })
+        {
+            var found = ExceededDepth(Seed(Core, read, depth), MustNotExceed);
+            Assert.Single(found);
+            Assert.StartsWith($"{Core}: {read} at {depth} exceeds Basic", found[0], StringComparison.Ordinal);
+        }
+
+        // must-fire: each write back on Core User, even at Basic
+        foreach (var verb in new[] { "Create", "Write", "Delete", "Append", "AppendTo", "Assign", "Share" })
+        {
+            var privilege = $"prv{verb}sprk_notificationoutbox";
+            Assert.Contains(ForbiddenHeld(Seed(Core, privilege, "Basic"), MustNotHold),
+                f => f.StartsWith($"{Core}: {privilege} at Basic — Notification outbox", StringComparison.Ordinal));
+        }
+
+        // must-fire: Read on another person role, even at Basic
+        var other = real.Keys.First(r => r != Core);
+        Assert.Contains(ForbiddenHeld(Seed(other, read, "Basic"), MustNotHold),
+            f => f.StartsWith($"{other}: {read} at Basic — Notification outbox", StringComparison.Ordinal));
+
+        // must-not-fire: Core User's Read at Basic, or absent
+        Assert.Empty(ExceededDepth(Seed(Core, read, "Basic"), MustNotExceed));
+        var withoutRead = new Dictionary<string, IReadOnlyDictionary<string, string>>(real)
+        {
+            [Core] = real[Core].Where(p => !string.Equals(p.Key, read, StringComparison.OrdinalIgnoreCase))
+                .ToDictionary(p => p.Key, p => p.Value, StringComparer.OrdinalIgnoreCase),
+        };
+        Assert.Empty(ForbiddenHeld(withoutRead, MustNotHold));
+        Assert.Empty(ExceededDepth(withoutRead, MustNotExceed));
+    }
+
+    private const string NotificationOutboxGap = "NOTIFICATIONOUTBOX-4168";
+    private const string NotificationOutboxRead = "prvReadsprk_notificationoutbox";
+
+    /// <summary>#4168: the expectations files that must carry Spaarke Core User's <c>prvReadsprk_notificationoutbox</c> present at Basic
+    /// (Read Basic is required for the recipient to own the row; the managed stage-and-upgrade lowers a live Deep to it). While the gap
+    /// is pending, every file NEWER than the release it was raised against; once it has left the pending list, the newest file.</summary>
+    internal static List<string> NotificationOutboxReadExpectationProblems(
+        IReadOnlyList<ExpectationsRelease> releases, IReadOnlyDictionary<string, Version> pendingGaps)
+    {
+        List<ExpectationsRelease> checkedReleases = pendingGaps.TryGetValue(NotificationOutboxGap, out var raised)
+            ? releases.Where(r => r.Version > raised).ToList()
+            : releases.MaxBy(r => r.Version) is { } newest ? [newest] : [];
+
+        var problems = new List<string>();
+        foreach (var release in checkedReleases.OrderBy(r => r.Version))
+        {
+            if (!release.Roles.TryGetValue(Core, out var e)) problems.Add($"{release.Version}: {Core}: no entry in the expectations file");
+            else if (!e.Present.TryGetValue(NotificationOutboxRead, out var depth))
+                problems.Add($"{release.Version}: {Core}: {NotificationOutboxRead} is not in the present list; it must be present at Basic (#4168)");
+            else if (!string.Equals(depth, "Basic", StringComparison.OrdinalIgnoreCase))
+                problems.Add($"{release.Version}: {Core}: {NotificationOutboxRead} is expected at {depth}; it must be present at Basic (#4168)");
+        }
+
+        return problems;
+    }
+
+    [Fact(DisplayName = "#4168: every expectations file newer than the gap's release (or, once the gap has left the pending list, the newest) carries Core User's Read on sprk_notificationoutbox present at Basic")]
+    public void NotificationOutboxReadBasicIsInTheReleaseExpectations()
+    {
+        Assert.Empty(NotificationOutboxReadExpectationProblems(LoadAllExpectations(ExpectationsDirectory), PendingNextReleaseRemovalGaps));
+    }
+
+    [Fact(DisplayName = "#4168 controls: a newer expectations file with Core User's outbox Read at Deep, missing, or no Core User entry fails; Basic, and files not newer than the gap's release, do not; once the gap leaves the pending list the newest file is checked")]
+    public void NotificationOutboxReadExpectationFires()
+    {
+        static ExpectationsRelease Release(string version, string? readDepth, bool withCore = true)
+        {
+            var present = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase) { ["prvReadsprk_Matter"] = "Deep" };
+            if (readDepth is not null) present[NotificationOutboxRead] = readDepth;
+            var roles = new Dictionary<string, RoleExpectation>(StringComparer.Ordinal)
+            {
+                [Basic] = new(new HashSet<string>(StringComparer.OrdinalIgnoreCase), new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)),
+            };
+            if (withCore) roles[Core] = new(new HashSet<string>(StringComparer.OrdinalIgnoreCase), present);
+            return new ExpectationsRelease(Version.Parse(version), roles);
+        }
+
+        var pending = new Dictionary<string, Version>(StringComparer.Ordinal) { [NotificationOutboxGap] = new Version(1, 3, 8, 0) };
+        var left = new Dictionary<string, Version>(StringComparer.Ordinal);
+        var raisedAgainst = Release("1.3.8.0", "Deep"); // the release the gap was raised against: not checked
+
+        // must-fire (pending): a newer file with Read at Deep, without Read, without a Core User entry
+        var deep = NotificationOutboxReadExpectationProblems([raisedAgainst, Release("1.3.9.0", "Deep")], pending);
+        Assert.Equal(new[] { $"1.3.9.0: {Core}: {NotificationOutboxRead} is expected at Deep; it must be present at Basic (#4168)" }, deep);
+        var missing = NotificationOutboxReadExpectationProblems([raisedAgainst, Release("1.3.9.0", null)], pending);
+        Assert.Equal(new[] { $"1.3.9.0: {Core}: {NotificationOutboxRead} is not in the present list; it must be present at Basic (#4168)" }, missing);
+        Assert.Single(NotificationOutboxReadExpectationProblems([raisedAgainst, Release("1.3.9.0", null, withCore: false)], pending));
+        // must-fire (pending): every newer file is checked, not only the newest
+        Assert.Single(NotificationOutboxReadExpectationProblems([raisedAgainst, Release("1.3.9.0", "Local"), Release("1.4.0.0", "Basic")], pending));
+
+        // must-not-fire (pending): no newer file yet; a newer file at Basic (any casing)
+        Assert.Empty(NotificationOutboxReadExpectationProblems([raisedAgainst], pending));
+        Assert.Empty(NotificationOutboxReadExpectationProblems([raisedAgainst, Release("1.3.9.0", "basic")], pending));
+
+        // once the gap has left the pending list: the newest file is checked, older ones are not
+        Assert.Single(NotificationOutboxReadExpectationProblems([Release("1.3.9.0", "Basic"), Release("1.4.0.0", "Deep")], left)); // must-fire
+        Assert.Single(NotificationOutboxReadExpectationProblems([Release("1.3.9.0", "Basic"), Release("1.4.0.0", null)], left));   // must-fire
+        Assert.Empty(NotificationOutboxReadExpectationProblems([Release("1.3.9.0", "Deep"), Release("1.4.0.0", "Basic")], left));  // must-not-fire
+    }
+
     [Fact(DisplayName = "046b fix round 3 K: a must-not-hold rule with a vacuous Only (empty, or overlapping Except) is reported; Only unset or naming one other role is not; Only limits a rule to the roles it names")]
     public void MustNotHoldRejectsAVacuousOnly()
     {
@@ -1620,6 +1762,8 @@ public class FeatureRolePrivilegeGuardTests
         // Owner-ruled, ontology D-160/D-162 and D-204, reaffirmed 2026-11-05 (designated cleanup role).
         (OntologyAdmin, "prvDeletesprk_BudgetRevision", "Deep"),
         (OntologyAdmin, "prvWritesprk_BudgetRevision", "Deep"),
+        // sprk_notificationoutbox (see #4168, uac-r2 ruling): Spaarke Core User holds no write on it; OutboxService writes it app-only.
+        // Core User keeps prvReadsprk_notificationoutbox at Basic: Read Basic is required for the recipient to own the row.
     ];
 
     /// <summary>The gap of the config's removals for this section (<c>scripts/Set-FeatureRolePrivileges.ps1 -Remove -Gap ISS028</c>).</summary>
@@ -2143,14 +2287,16 @@ public class FeatureRolePrivilegeGuardTests
         var changes = LoadRuledChanges(RuledChangesPath);
         // R1 (046b), the 80 of R3 (046c: Basic User is read-only on Spaarke tables), the 5 of ISS028 (correction rows: native write
         // hardening), the 38 of ASSIGN-3245 (#3245: person roles' Assign with no product use, owner 2026-11-26), the 8 of
-        // APPONLY-AI-4013 (#4013: Basic and Core User's Reads on the app-only AI tables) and the 6 of PROCESSINGJOB-4025 (#4025:
-        // Office Add In User's non-Read privileges on sprk_processingjob)
-        Assert.Equal(138, removals.Count);
+        // APPONLY-AI-4013 (#4013: Basic and Core User's Reads on the app-only AI tables), the 6 of PROCESSINGJOB-4025 (#4025:
+        // Office Add In User's non-Read privileges on sprk_processingjob) and the 6 of NOTIFICATIONOUTBOX-4168 (#4168: Core User's
+        // non-Read privileges on sprk_notificationoutbox; its Read stays, at Basic)
+        Assert.Equal(144, removals.Count);
         Assert.Equal(80, removals.Count(r => r.Gap == "R3" && r.Role == Basic));
         Assert.Equal(5, removals.Count(r => r.Gap == WriterOnlyRemovalGap));
         Assert.Equal(38, removals.Count(r => r.Gap == "ASSIGN-3245"));
         Assert.Equal(8, removals.Count(r => r.Gap == "APPONLY-AI-4013"));
         Assert.Equal(6, removals.Count(r => r.Gap == "PROCESSINGJOB-4025"));
+        Assert.Equal(6, removals.Count(r => r.Gap == "NOTIFICATIONOUTBOX-4168"));
         var personRoles = PersonRoles(SolutionsDirectory);
         var roles = LoadRoles(RolesDirectory, removals.Select(r => r.Role));
 
@@ -2291,17 +2437,20 @@ public class FeatureRolePrivilegeGuardTests
     /// <summary>Removal gaps that no expectations file carries yet, each with the newest expectations version it was raised against. The
     /// next release's role-privilege expectations file must carry their entries (managed stage-and-upgrade); then the gap leaves this list.
     /// ISS028 (correction rows: native write hardening, raised against 1.3.1.0) is carried by 1.3.2.0 and left the list; ASSIGN-3245
-    /// (#3245, raised against 1.3.3.0) is carried by 1.3.4.0 and left it. Pending now: APPONLY-AI-4013 (#4013) and PROCESSINGJOB-4025
-    /// (#4025), both raised against 1.3.8.0.</summary>
+    /// (#3245, raised against 1.3.3.0) is carried by 1.3.4.0 and left it. APPONLY-AI-4013 (#4013: Basic and Core User's Reads on the
+    /// app-only AI run and chat tables) and PROCESSINGJOB-4025 (#4025: Office Add In User's Create, Write, Delete, Share, Append and
+    /// AppendTo on sprk_processingjob), both raised against 1.3.8.0, are carried by 1.3.9.0 and left it. Pending now: NOTIFICATIONOUTBOX-4168
+    /// (#4168), raised against 1.3.9.0 (owner 2026-12-12: it rides the release after 1.3.9.0).</summary>
     internal static readonly IReadOnlyDictionary<string, Version> PendingNextReleaseRemovalGaps =
         new Dictionary<string, Version>(StringComparer.Ordinal)
         {
-            // #4013 (uac-r2 2026-12-09): Basic and Core User's Reads on the app-only AI run and chat tables, raised against 1.3.8.0. The
-            // next release's expectations file carries each entry in its role's absent list.
-            ["APPONLY-AI-4013"] = new Version(1, 3, 8, 0),
-            // #4025 (uac-r2 2026-12-09): Office Add In User's Create, Write, Delete, Share, Append and AppendTo on sprk_processingjob,
-            // raised against 1.3.8.0. The next release's expectations file carries each entry in its role's absent list.
-            ["PROCESSINGJOB-4025"] = new Version(1, 3, 8, 0),
+            // #4168, raised against 1.3.9.0. The shipping release's expectations file carries, for Spaarke Core User:
+            //   present: prvReadsprk_notificationoutbox at Basic (Read Basic is required for the recipient to own the row);
+            //   absent:  prvCreatesprk_notificationoutbox, prvWritesprk_notificationoutbox, prvDeletesprk_notificationoutbox,
+            //            prvAppendsprk_notificationoutbox, prvAppendTosprk_notificationoutbox, prvSharesprk_notificationoutbox.
+            // Read Deep is lowered to Basic by the release's managed stage-and-upgrade import, which resets role depths (-Remove cannot
+            // lower a depth); on DEV (unmanaged) Read is lowered to Basic by hand with the owner's go, then -Verify runs.
+            ["NOTIFICATIONOUTBOX-4168"] = new Version(1, 3, 9, 0),
         };
 
     /// <summary>Change gaps that no expectations file carries yet, each with the newest expectations version it was raised against; the same
@@ -2478,9 +2627,9 @@ public class FeatureRolePrivilegeGuardTests
 
         // The pending gaps (the next release's expectations file takes them) are left out here, and held by their own ratchet, which
         // fails once a newer expectations file than the one a gap was raised against leaves the gap's entries out.
-        // ISS028 left the list when 1.3.2.0 carried it; ASSIGN-3245 (#3245) left it when 1.3.4.0 carried it. APPONLY-AI-4013 (#4013)
-        // and PROCESSINGJOB-4025 (#4025) wait for the release after 1.3.8.0.
-        Assert.Equal(new[] { "APPONLY-AI-4013", "PROCESSINGJOB-4025" }, PendingNextReleaseRemovalGaps.Keys.Order(StringComparer.Ordinal).ToArray());
+        // ISS028 left the list when 1.3.2.0 carried it; ASSIGN-3245 (#3245) left it when 1.3.4.0 carried it; APPONLY-AI-4013 (#4013)
+        // and PROCESSINGJOB-4025 (#4025) left it when 1.3.9.0 carried them. NOTIFICATIONOUTBOX-4168 (#4168) waits for the release after 1.3.9.0.
+        Assert.Equal(new[] { "NOTIFICATIONOUTBOX-4168" }, PendingNextReleaseRemovalGaps.Keys.Order(StringComparer.Ordinal).ToArray());
         var pendingProblems = PendingRemovalProblems(allRemovals, PendingNextReleaseRemovalGaps, LoadAllExpectations(ExpectationsDirectory));
         Assert.True(pendingProblems.Count == 0, "Pending removal gaps:\n  " + string.Join("\n  ", pendingProblems));
         var removals = allRemovals.Where(r => !PendingNextReleaseRemovalGaps.ContainsKey(r.Gap)).ToList();
@@ -2535,7 +2684,8 @@ public class FeatureRolePrivilegeGuardTests
         var changes = LoadRuledChanges(RuledChangesPath);
         var allReleases = LoadAllExpectations(ExpectationsDirectory);
 
-        // must-not-fire: the real files and list (APPONLY-AI-4013 and PROCESSINGJOB-4025 are pending, raised against the newest file)
+        // must-not-fire: the real files and list (NOTIFICATIONOUTBOX-4168 is pending, raised against the newest file, 1.3.9.0; 1.3.9.0
+        // carries APPONLY-AI-4013 and PROCESSINGJOB-4025)
         Assert.Empty(PendingRemovalProblems(allRemovals, PendingNextReleaseRemovalGaps, allReleases));
 
         // The controls below replay ISS028's history, whatever gaps are pending now: raised against 1.3.1.0, before

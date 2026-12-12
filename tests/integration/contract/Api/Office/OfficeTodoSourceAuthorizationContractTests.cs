@@ -15,6 +15,7 @@ using Spaarke.Dataverse;
 using Sprk.Bff.Api.Infrastructure.ExternalAccess;
 using Sprk.Bff.Api.Models.Office;
 using Sprk.Bff.Api.Services.Dataverse;
+using Sprk.Bff.Api.Tests.TestInfrastructure.SharedHost;
 using Xunit;
 using EntityReference = Microsoft.Xrm.Sdk.EntityReference;
 
@@ -51,7 +52,16 @@ namespace Sprk.Bff.Api.Tests.Api.Office;
 /// rather than modifying it.</para>
 /// </remarks>
 public class OfficeTodoSourceAuthorizationContractTests
+    : SharedHostTest<TodoSourceAccessSharedHost>, IClassFixture<TodoSourceAccessSharedHost>
 {
+    // bff-test-host-sharing-r1 task 022: one host for the class (TodoSourceAccessSharedHost). The fixture empties the grants, the
+    // probe log and the create capture and restores its switches before every test, so each test arranges on the fixture as it did
+    // on a host of its own.
+    public OfficeTodoSourceAuthorizationContractTests(TodoSourceAccessSharedHost fixture)
+        : base(fixture)
+    {
+    }
+
     private static readonly Guid MatterId = Guid.Parse("11111111-1111-1111-1111-111111111111");
     private static readonly Guid DocumentId = Guid.Parse("22222222-2222-2222-2222-222222222222");
     private static readonly Guid CommunicationId = Guid.Parse("33333333-3333-3333-3333-333333333333");
@@ -67,7 +77,7 @@ public class OfficeTodoSourceAuthorizationContractTests
         // Arrange — Word's shape: a readable Matter, but a sprk_document the caller has no rights on.
         // This is finding F3's headline case: a To Do hung off a document the caller cannot read, which
         // FR-26 inheritance then surfaces to that document's members.
-        using var factory = new TodoSourceAccessTestWebAppFactory();
+        var factory = Fixture;
         factory.GrantRead("sprk_matters", MatterId);
         // sprk_documents(DocumentId) deliberately NOT granted.
         using var client = factory.CreateClient();
@@ -92,7 +102,7 @@ public class OfficeTodoSourceAuthorizationContractTests
     {
         // Arrange — Outlook's shape: the communication carrier is the counterpart of the document carrier
         // and was added by the same task (035); gating one and not the other would be the gap.
-        using var factory = new TodoSourceAccessTestWebAppFactory();
+        var factory = Fixture;
         factory.GrantRead("sprk_matters", MatterId);
         using var client = factory.CreateClient();
 
@@ -115,7 +125,7 @@ public class OfficeTodoSourceAuthorizationContractTests
     {
         // Arrange — the regarding record is the id the core-ancestor stamp is derived from, so it is also
         // the id whose parent matter/project would otherwise be copied onto a row the caller owns.
-        using var factory = new TodoSourceAccessTestWebAppFactory();
+        var factory = Fixture;
         // Nothing granted at all.
         using var client = factory.CreateClient();
 
@@ -137,7 +147,7 @@ public class OfficeTodoSourceAuthorizationContractTests
     {
         // Arrange — the fourth id. Easiest one to forget, because it is an assignment rather than a
         // regarding; it is still a caller-supplied record id written onto the row.
-        using var factory = new TodoSourceAccessTestWebAppFactory();
+        var factory = Fixture;
         factory.GrantRead("sprk_matters", MatterId);
         // contacts(ContactId) deliberately NOT granted.
         using var client = factory.CreateClient();
@@ -170,7 +180,7 @@ public class OfficeTodoSourceAuthorizationContractTests
         var existingInvoiceId = Guid.Parse("55555555-5555-5555-5555-555555555555");
         var absentInvoiceId = Guid.Parse("66666666-6666-6666-6666-666666666666");
 
-        using var factory = new TodoSourceAccessTestWebAppFactory();
+        var factory = Fixture;
         factory.RowExists("sprk_invoice", existingInvoiceId); // app-only-readable; caller granted NOTHING
         using var client = factory.CreateClient();
 
@@ -211,7 +221,7 @@ public class OfficeTodoSourceAuthorizationContractTests
     public async Task Post_Todo_WhenEverySourceIsReadable_StillCreatesTheTodo_WithResolverFieldsStamped()
     {
         // Arrange — the Word pane's real request shape, with the caller holding Read on all four ids.
-        using var factory = new TodoSourceAccessTestWebAppFactory();
+        var factory = Fixture;
         factory.GrantRead("sprk_matters", MatterId);
         factory.GrantRead("sprk_documents", DocumentId);
         factory.GrantRead("contacts", ContactId);
@@ -245,7 +255,7 @@ public class OfficeTodoSourceAuthorizationContractTests
         // Arrange — a standalone To Do names no record, so the service reads nothing and there is nothing
         // to authorize. The gate must not turn "no source" into a refusal (the same fail-open-where-
         // nothing-is-read posture QuickCreateSourceAccessFilter takes).
-        using var factory = new TodoSourceAccessTestWebAppFactory();
+        var factory = Fixture;
         using var client = factory.CreateClient();
 
         // Act
@@ -277,7 +287,8 @@ public class OfficeTodoSourceAuthorizationContractTests
     [Fact]
     public async Task Post_Todo_WhenTheCallerLacksCreateOnSprkTodo_IsRefusedWithInsufficientPrivilege_AndCreatesNoRow()
     {
-        using var factory = new TodoSourceAccessTestWebAppFactory { HoldsCreateTodo = false };
+        var factory = Fixture;
+        factory.HoldsCreateTodo = false;
         factory.GrantRead("sprk_matters", MatterId); // every SOURCE is readable — only the table privilege is missing
         using var client = factory.CreateClient();
 
@@ -301,7 +312,8 @@ public class OfficeTodoSourceAuthorizationContractTests
     [Fact]
     public async Task Post_StandaloneTodo_WhenTheCallerLacksCreateOnSprkTodo_IsRefused_AndCreatesNoRow()
     {
-        using var factory = new TodoSourceAccessTestWebAppFactory { HoldsCreateTodo = false };
+        var factory = Fixture;
+        factory.HoldsCreateTodo = false;
         using var client = factory.CreateClient();
 
         var response = await client.PostAsJsonAsync("/api/office/todo", new CreateTodoRequest { Name = "Standalone" });
@@ -314,10 +326,8 @@ public class OfficeTodoSourceAuthorizationContractTests
     [Fact]
     public async Task Post_Todo_WhenThePrivilegeCheckThrows_FailsClosed_AndCreatesNoRow()
     {
-        using var factory = new TodoSourceAccessTestWebAppFactory
-        {
-            PrivilegeFault = new HttpRequestException("RetrieveUserSetOfPrivilegesByNames unavailable"),
-        };
+        var factory = Fixture;
+        factory.PrivilegeFault = new HttpRequestException("RetrieveUserSetOfPrivilegesByNames unavailable");
         using var client = factory.CreateClient();
 
         var response = await client.PostAsJsonAsync("/api/office/todo", new CreateTodoRequest { Name = "Fault" });
@@ -332,7 +342,8 @@ public class OfficeTodoSourceAuthorizationContractTests
     {
         // The source refusal keeps its own single answer (the oracle-closing one); the privilege half runs only after
         // every source passed, so it cannot be used to tell an unreadable source from a readable one.
-        using var factory = new TodoSourceAccessTestWebAppFactory { HoldsCreateTodo = false };
+        var factory = Fixture;
+        factory.HoldsCreateTodo = false;
         using var client = factory.CreateClient();
 
         var response = await client.PostAsJsonAsync("/api/office/todo", new CreateTodoRequest
@@ -356,7 +367,7 @@ public class OfficeTodoSourceAuthorizationContractTests
     public async Task Post_Todo_ProbesAllFourCallerSuppliedIds_NotASubset()
     {
         // Arrange
-        using var factory = new TodoSourceAccessTestWebAppFactory();
+        var factory = Fixture;
         factory.GrantRead("sprk_invoices", MatterId); // reused id, invoice regarding
         factory.GrantRead("sprk_documents", DocumentId);
         factory.GrantRead("sprk_communications", CommunicationId);
@@ -401,16 +412,65 @@ public class OfficeTodoSourceAuthorizationContractTests
 /// Layers a grant-table <see cref="CallerRecordAccessProbe"/> and an entity-capturing
 /// <see cref="IDataverseService"/> over the shared <see cref="OfficeTestWebAppFactory"/>.
 /// </summary>
-public sealed class TodoSourceAccessTestWebAppFactory : OfficeTestWebAppFactory
+/// <remarks>
+/// <para><b>Two modes</b> (bff-test-host-sharing-r1 task 022). <c>new TodoSourceAccessTestWebAppFactory()</c> is one host per test
+/// (unchanged). The protected constructor taking a <see cref="SharedHostFixture"/> is the <b>shared-host mode</b>: one host for
+/// every test of a class that takes <see cref="TodoSourceAccessSharedHost"/> as its class fixture and derives from
+/// <c>SharedHostTest&lt;TFixture&gt;</c>.</para>
+/// <para><b>Reset before every test</b> in shared mode (<see cref="SharedHostFixture.BeginTest"/>): the grants, the
+/// existing-row set, the probe log, the privilege-question log and the generic-create list emptied;
+/// <see cref="HoldsCreateTodo"/> back to true and <see cref="PrivilegeFault"/> to none; a fresh <see cref="RecordCreation"/>;
+/// and, through the base factory, the ownership double, the distributed cache and the memory cache. The probe is registered once
+/// and reads those switches when it is called.</para>
+/// </remarks>
+public class TodoSourceAccessTestWebAppFactory : OfficeTestWebAppFactory, ISharedHostFixture
 {
     private readonly HashSet<(string EntitySet, Guid Id)> _readable = new();
     private readonly HashSet<(string LogicalName, Guid Id)> _existingRows = new();
 
+    // Shared-host mode only: hands every test its own RecordCreation behind the one pair of registered services.
+    private readonly TodoRecordCreationForwarder? _recordCreations;
+
+    public TodoSourceAccessTestWebAppFactory()
+    {
+        SharedHost = new SharedHostFixture(GetType());
+    }
+
+    /// <summary>
+    /// Shared-host mode (see the class remarks): <paramref name="sharedHost"/> is the registry the reset registers with. Call it
+    /// from a derived class that is the class fixture (<see cref="TodoSourceAccessSharedHost"/>).
+    /// </summary>
+    protected TodoSourceAccessTestWebAppFactory(SharedHostFixture sharedHost)
+    {
+        SharedHost = sharedHost;
+        _recordCreations = new TodoRecordCreationForwarder();
+        EnableSharedHost(sharedHost);
+        sharedHost.Register(ResetForNextTest);
+    }
+
+    /// <summary>The reset registry and overlap guard; used only in the shared-host mode.</summary>
+    public SharedHostFixture SharedHost { get; }
+
+    /// <summary>Shared-host mode: what one test leaves behind on the host's doubles, undone (runs at every <c>BeginTest</c>).</summary>
+    private void ResetForNextTest()
+    {
+        // In place: the probe holds these very collections.
+        _readable.Clear();
+        _existingRows.Clear();
+        Probed.Clear();
+        PrivilegeQuestions.Clear();
+        GenericCreates.Clear();
+        HoldsCreateTodo = true;
+        PrivilegeFault = null;
+        RecordCreation = _recordCreations!.UseNew();
+    }
+
     /// <summary>
     /// Field mapping task 030a: the To Do is created by <c>RecordCreationService</c> as the caller; this host scripts the caller's
-    /// Dataverse for it and captures its one app-only create (<see cref="OfficeTodoRecordCreationHost"/>).
+    /// Dataverse for it and captures its one app-only create (<see cref="OfficeTodoRecordCreationHost"/>). In shared-host mode
+    /// every test gets a fresh one.
     /// </summary>
-    public OfficeTodoRecordCreationHost RecordCreation { get; } = new();
+    public OfficeTodoRecordCreationHost RecordCreation { get; private set; } = new();
 
     /// <summary>
     /// Every created row, in order — the proof a row was (not) written. Since task 030a, the service's app-only create, viewed
@@ -501,8 +561,16 @@ public sealed class TodoSourceAccessTestWebAppFactory : OfficeTestWebAppFactory
             services.RemoveAll<CallerRecordAccessProbe>();
             services.AddSingleton<CallerRecordAccessProbe>(probe);
 
-            // Task 030a: the caller's Dataverse and the service's app-only writer.
-            RecordCreation.Register(services);
+            // Task 030a: the caller's Dataverse and the service's app-only writer (in shared-host mode, forwarding to the
+            // current test's).
+            if (_recordCreations is null)
+            {
+                RecordCreation.Register(services);
+            }
+            else
+            {
+                _recordCreations.Register(services);
+            }
         });
     }
 
@@ -555,5 +623,17 @@ public sealed class TodoSourceAccessTestWebAppFactory : OfficeTestWebAppFactory
                 ? Spaarke.Dataverse.AccessRights.Read
                 : Spaarke.Dataverse.AccessRights.None);
         }
+    }
+}
+
+/// <summary>
+/// bff-test-host-sharing-r1 task 022: <see cref="TodoSourceAccessTestWebAppFactory"/> in its shared-host mode, as a class fixture (xUnit
+/// needs a fixture type with one public constructor). A class that takes it derives from <c>SharedHostTest&lt;TFixture&gt;</c>.
+/// </summary>
+public sealed class TodoSourceAccessSharedHost : TodoSourceAccessTestWebAppFactory
+{
+    public TodoSourceAccessSharedHost()
+        : base(new SharedHostFixture(typeof(TodoSourceAccessSharedHost)))
+    {
     }
 }

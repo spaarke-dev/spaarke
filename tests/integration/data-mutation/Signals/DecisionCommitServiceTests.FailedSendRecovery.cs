@@ -196,6 +196,56 @@ public sealed partial class DecisionCommitServiceTests
         rig.Resolution(Primary).Should().Be(SignalWriter.ResolutionActed);
     }
 
+    /// <summary>DI-010 K1: the two refusals the real inquiry executor's RESUME preflight gives when the caller may no longer file the
+    /// communication (<see cref="BudgetInquiryExecutor.SendOnlyPreflightAsync"/>): the uniform not-found, and a check that could not run.</summary>
+    private static DecisionActionOutcome ResumePreflightRefusal(bool checkFaulted) =>
+        BudgetInquiryActionExecutor.ToResumeOutcome(checkFaulted
+            ? new BudgetInquiryResult(BudgetInquiryOutcome.CreateFailed, Error: "The inquiry could not be checked, so it was not sent.")
+            : BudgetInquiryExecutor.RefusalResult(
+                new Sprk.Bff.Api.Services.RecordCreation.RecordCreationRefusal(
+                    Sprk.Bff.Api.Services.RecordCreation.RecordCreationRefusalKind.NotFoundOrDenied,
+                    Sprk.Bff.Api.Services.RecordCreation.RecordCreationRefusal.NotFoundCode, "no AppendTo on the matter"),
+                "corr"));
+
+    [Theory]
+    [InlineData(false, DecisionSendFailure.Unknown)]
+    [InlineData(true, DecisionSendFailure.Unknown)]
+    [InlineData(false, DecisionSendFailure.NotSent)]
+    public async Task AResumedInquiryRefusedByItsSendOnlyPreflight_SendsNothing_AndRecordWithoutSendingStillFinishesIt_DI010K1(
+        bool checkFaulted, DecisionSendFailure failure)
+    {
+        var rig = new Rig();
+        rig.Executors["send-budget-inquiry"].Result = InquiryFailed(failure);
+        var review = PathBReview();
+        await rig.CommitAsync(review);
+        rig.Executors["send-budget-inquiry"].Result = null;
+
+        // Send again: the resume's preflight refuses (the caller lost AppendTo, or the check could not run). Nothing runs.
+        rig.Executors["send-budget-inquiry"].Refusal = ResumePreflightRefusal(checkFaulted);
+        var refused = await rig.CommitAsync(review with
+        {
+            Retry = true,
+            SendChoice = failure == DecisionSendFailure.Unknown ? DecisionReview.SendAgain : null,
+        });
+
+        refused.Status.Should().Be(checkFaulted ? DecisionCommitStatus.Unavailable : DecisionCommitStatus.Refused);
+        refused.ReasonCode.Should().Be(checkFaulted ? DecisionCommitReasons.StepFailed : DecisionActionReasons.InvalidState);
+        Count(rig, "execute:send-budget-inquiry").Should().Be(1, "the refused resume sends nothing");
+        rig.Records.Should().BeEmpty();
+
+        // The stored failure was put back, so the person can still record the decision without sending. That path never asks
+        // the inquiry's preflight (the step does not run), so the refusal above cannot block it.
+        var preflights = Count(rig, "preflight:send-budget-inquiry");
+        var recorded = await rig.CommitAsync(review with { Retry = true, SendChoice = DecisionReview.RecordWithoutSending });
+
+        recorded.Status.Should().Be(DecisionCommitStatus.Recorded, recorded.Detail);
+        Count(rig, "preflight:send-budget-inquiry").Should().Be(preflights);
+        Count(rig, "execute:send-budget-inquiry").Should().Be(1, "nothing is sent");
+        Count(rig, "execute:revise-budget").Should().Be(1, "the landed revision is not written again");
+        recorded.Steps.Should().Contain(s => s.Code == "send-budget-inquiry" && s.Status == DecisionCommitService.NotSentByChoiceStatus);
+        rig.Records.Should().ContainSingle();
+    }
+
     [Fact]
     public async Task ASendChoice_WhereNoneIsNeeded_IsRefused_AndDoesNothing()
     {

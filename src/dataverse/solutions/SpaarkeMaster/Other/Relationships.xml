@@ -675,6 +675,7 @@
   <EntityRelationship Name="sprk_document_ContainerName_n1" />
   <EntityRelationship Name="sprk_document_CurrentVersionId_fileversion" />
   <EntityRelationship Name="sprk_document_Email_email" />
+  <EntityRelationship Name="sprk_document_event_sourcedocument" />
   <EntityRelationship Name="sprk_document_Invoice_n1" />
   <EntityRelationship Name="sprk_document_ParentDocument" />
   <EntityRelationship Name="sprk_document_processingjob_outputdocument" />
@@ -726,6 +727,7 @@
   <EntityRelationship Name="sprk_event_RegardingServiceRequest_sprk_servicerequest" />
   <EntityRelationship Name="sprk_event_RegardingWorkAssignment_n1" />
   <EntityRelationship Name="sprk_event_RescheduledBy_n1" />
+  <EntityRelationship Name="sprk_event_sourceaction" />
   <EntityRelationship Name="sprk_event_ToDoAssigned_n1" />
   <EntityRelationship Name="sprk_eventlog_Event_n1" />
   <EntityRelationship Name="sprk_externalidentifier_issuingorg_organization" />

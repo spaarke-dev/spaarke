@@ -37,7 +37,8 @@
 // HISTORICAL — PRE-WAVE-G-2.5 STATE (2026-08-19 and earlier; resolved, kept
 // for context only): at task 123 authoring time, infrastructure/bicep/
 // customer.bicep (the template the manifest's `customer` key names) deployed ONLY Key Vault + Storage +
-// Service Bus + Cosmos + membership-topic + optional ACS + optional SignalR.
+// Service Bus + Cosmos + membership-topic + optional ACS (since retired, messaging-communication-app-r4
+// task 024) + optional SignalR.
 // It did NOT deploy a UAMI, App Service, or Azure OpenAI resource —
 // `userAssignedIdentityResourceId` was a pass-through parameter with no
 // resource binding it. BicepDeployOutputs could not be populated for

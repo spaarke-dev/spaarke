@@ -5,10 +5,6 @@ using System.Security.Claims;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using FluentAssertions;
-using Microsoft.AspNetCore.Mvc.Testing;
-using Microsoft.AspNetCore.TestHost;
-using Microsoft.Extensions.DependencyInjection;
-using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Xrm.Sdk;
 using Moq;
 using Spaarke.Dataverse;
@@ -17,9 +13,9 @@ using Sprk.Bff.Api.Infrastructure.Dataverse;
 using Sprk.Bff.Api.Infrastructure.ExternalAccess;
 using Sprk.Bff.Api.Models.Office;
 using Sprk.Bff.Api.Services.Ai.Context;
-using Sprk.Bff.Api.Services.Ai.Membership;
 using Sprk.Bff.Api.Services.Office;
 using Sprk.Bff.Api.Tests.TestInfrastructure;
+using Sprk.Bff.Api.Tests.TestInfrastructure.SharedHost;
 using Xunit;
 using EntityReference = Microsoft.Xrm.Sdk.EntityReference;
 
@@ -39,7 +35,26 @@ namespace Sprk.Bff.Api.Tests.Api.Office;
 /// </remarks>
 [Trait("status", "task-018b-field-mapping")]
 public class OfficeQuickCreateAdapterContractTests
+    : SharedHostTest<OfficeQuickCreateMakersContactHost>, IClassFixture<OfficeQuickCreateMakersContactHost>
 {
+    // bff-test-host-sharing-r1 task 021: one host for the class. The fixture starts every test from the defaults a new quick-create
+    // factory had (fresh mocks and caller doubles, the default privileges, a fresh ownership double, empty caches) and with the
+    // maker's linked contact left to the host's own identity service until a test calls WithMakersContact.
+    public OfficeQuickCreateAdapterContractTests(OfficeQuickCreateMakersContactHost fixture)
+        : base(fixture)
+    {
+    }
+
+    /// <summary>
+    /// A test that builds a second host (before: a second <c>new OfficeQuickCreateTestWebAppFactory()</c>) starts it from the defaults
+    /// again: the documented end/begin pair of the shared host, run mid-test (as <c>OfficeEmailReSaveFailClosedTests.ResetSharedHost</c>).
+    /// </summary>
+    private void ResetSharedHost()
+    {
+        Fixture.SharedHost.EndTest();
+        Fixture.SharedHost.BeginTest(GetType().FullName);
+    }
+
     private static readonly Guid CallerId = OfficeQuickCreateWorld.FieldsCaller;
     private static readonly Guid BusinessUnitId = OfficeQuickCreateWorld.FieldsBusinessUnit;
     private static readonly Guid MatterTypeId = OfficeQuickCreateWorld.FieldsMatterType;
@@ -65,7 +80,7 @@ public class OfficeQuickCreateAdapterContractTests
     [MemberData(nameof(MatterAndProject))]
     public async Task Post_WithANamedContactTheCallerCannotAppendTo_Returns403AssigneeInaccessible_InTheFiltersShape_WritesNothing_NeverNotFound(string type)
     {
-        using var factory = new OfficeQuickCreateTestWebAppFactory();
+        var factory = Fixture;
         ArrangeResolvedCaller(factory);
         ArrangeContactRead(factory, ChosenContact); // the route's Read gate passes: the refusal is the service's AppendTo
         factory.CallerDataverse.NoAppendTo.Add(("contact", ChosenContact));
@@ -90,7 +105,8 @@ public class OfficeQuickCreateAdapterContractTests
 
         // The same refusal, the other way in: a contact the caller cannot READ is the route filter's. The two bodies are identical
         // but for the per-request ids — one shape for the pane to key on.
-        using var gated = new OfficeQuickCreateTestWebAppFactory();
+        ResetSharedHost();
+        var gated = Fixture;
         ArrangeResolvedCaller(gated);
         gated.AccessProbe
             .Setup(p => p.GetCallerRightsAsync(It.IsAny<string>(), "contacts", ChosenContact, It.IsAny<CancellationToken>()))
@@ -114,7 +130,7 @@ public class OfficeQuickCreateAdapterContractTests
     [MemberData(nameof(MatterAndProject))]
     public async Task Post_WithAReadableAppendableNamedContact_Returns201_AndWritesTheAssignedToBind(string type)
     {
-        using var factory = new OfficeQuickCreateTestWebAppFactory();
+        var factory = Fixture;
         ArrangeResolvedCaller(factory);
         ArrangeContactRead(factory, ChosenContact);
         var created = CaptureCreate(factory, type);
@@ -140,10 +156,10 @@ public class OfficeQuickCreateAdapterContractTests
     [MemberData(nameof(MatterAndProject))]
     public async Task Post_WhenTheCallerCannotAppendToTheMakersContact_DropsTheDefault_Returns201_WarnsDefaultDropped_AndWritesOnce(string type)
     {
-        using var factory = new OfficeQuickCreateTestWebAppFactory();
+        var factory = Fixture;
         ArrangeResolvedCaller(factory);
         factory.CallerDataverse.NoAppendTo.Add(("contact", MakersContact));
-        using var host = WithMakersContact(factory, MakersContact);
+        var host = WithMakersContact(factory, MakersContact);
         var created = CaptureCreate(factory, type);
 
         var response = await host.CreateClient().PostAsJsonAsync(
@@ -165,9 +181,9 @@ public class OfficeQuickCreateAdapterContractTests
     [MemberData(nameof(MatterAndProject))]
     public async Task Post_WhenTheCallerCanUseTheMakersContact_WritesItAsTheDefault_WithoutAWarning(string type)
     {
-        using var factory = new OfficeQuickCreateTestWebAppFactory();
+        var factory = Fixture;
         ArrangeResolvedCaller(factory);
-        using var host = WithMakersContact(factory, MakersContact);
+        var host = WithMakersContact(factory, MakersContact);
         var created = CaptureCreate(factory, type);
 
         var response = await host.CreateClient().PostAsJsonAsync(
@@ -183,9 +199,9 @@ public class OfficeQuickCreateAdapterContractTests
     [MemberData(nameof(MatterAndProject))]
     public async Task Post_WhenTheMakerHasNoLinkedContact_LeavesAssignedToBlank_WithoutAWarning(string type)
     {
-        using var factory = new OfficeQuickCreateTestWebAppFactory();
+        var factory = Fixture;
         ArrangeResolvedCaller(factory);
-        using var host = WithMakersContact(factory, contactId: null);
+        var host = WithMakersContact(factory, contactId: null);
         var created = CaptureCreate(factory, type);
 
         var response = await host.CreateClient().PostAsJsonAsync(
@@ -201,7 +217,7 @@ public class OfficeQuickCreateAdapterContractTests
     [Fact]
     public async Task Post_Matter_NameOnly_CarriesTheNoMatterTypeWarning()
     {
-        using var factory = new OfficeQuickCreateTestWebAppFactory();
+        var factory = Fixture;
         ArrangeResolvedCaller(factory);
         CaptureCreate(factory, "matter");
 
@@ -217,7 +233,7 @@ public class OfficeQuickCreateAdapterContractTests
     {
         // The service names the type by its bind key in navigation casing (sprk_MatterType@odata.bind): the adapter's
         // "was it written" test must be case-insensitive and see through the bind suffix.
-        using var factory = new OfficeQuickCreateTestWebAppFactory();
+        var factory = Fixture;
         ArrangeResolvedCaller(factory);
         ArrangeSourceRead(factory, new Entity("sprk_project", SourceProjectId)
         {
@@ -245,7 +261,7 @@ public class OfficeQuickCreateAdapterContractTests
     [Fact]
     public async Task Post_Matter_WithAnUnknownRequestedType_GetsOnlyTheReferenceDropWarning_TheNoTypeWarningIsSuppressed()
     {
-        using var factory = new OfficeQuickCreateTestWebAppFactory();
+        var factory = Fixture;
         ArrangeResolvedCaller(factory);
         factory.CallerDataverse.Missing.Add(("sprk_mattertype_ref", MatterTypeId));
         var created = CaptureCreate(factory, "matter");
@@ -276,7 +292,7 @@ public class OfficeQuickCreateAdapterContractTests
     public async Task Post_WhenWhoAmIFails_MapsNoTokenTo500CallerRightsUnverifiable_AndNoUserTo403_WritingNothing(
         string type, string whoAmIFailure, int whoAmIStatus, HttpStatusCode expected, string errorCode)
     {
-        using var factory = new OfficeQuickCreateTestWebAppFactory();
+        var factory = Fixture;
         ArrangeResolvedCaller(factory);
         factory.CallerDataverse.WhoAmIFailure = DataverseUserResponse.Fail(whoAmIStatus, whoAmIFailure, "WhoAmI failed.");
         var created = CaptureCreate(factory, type);
@@ -331,7 +347,7 @@ public class OfficeQuickCreateAdapterContractTests
     public async Task Post_Project_FromARecordWhosePairCannotBeDerived_Returns403Undetermined_AndWritesNothing(
         bool catalogFaults, string ending)
     {
-        using var factory = new OfficeQuickCreateTestWebAppFactory();
+        var factory = Fixture;
         ArrangeResolvedCaller(factory);
         ArrangeSourceRead(factory, new Entity("sprk_project", SourceProjectId));
         var catalog = factory.Entities.Setup(e => e.RetrieveMultipleAsync(
@@ -369,9 +385,9 @@ public class OfficeQuickCreateAdapterContractTests
     [MemberData(nameof(MatterAndProject))]
     public async Task GetDefaults_ThePrefill_IsTheContactTheCreateAssigns_AndNoneWithoutALink(string type)
     {
-        using var factory = new OfficeQuickCreateTestWebAppFactory();
+        var factory = Fixture;
         ArrangeResolvedCaller(factory);
-        using var host = WithMakersContact(factory, MakersContact);
+        var host = WithMakersContact(factory, MakersContact);
         factory.Entities
             .Setup(e => e.RetrieveAsync("contact", MakersContact, It.IsAny<string[]>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(new Entity("contact", MakersContact) { ["fullname"] = "Maker Person" });
@@ -389,9 +405,10 @@ public class OfficeQuickCreateAdapterContractTests
         prefill.Name.Should().Be("Maker Person");
         prefill.Email.Should().BeNull();
 
-        using var unlinkedFactory = new OfficeQuickCreateTestWebAppFactory();
+        ResetSharedHost();
+        var unlinkedFactory = Fixture;
         ArrangeResolvedCaller(unlinkedFactory);
-        using var unlinked = WithMakersContact(unlinkedFactory, contactId: null);
+        var unlinked = WithMakersContact(unlinkedFactory, contactId: null);
         var unlinkedCreate = CaptureCreate(unlinkedFactory, type);
         var unlinkedClient = unlinked.CreateClient();
 
@@ -406,9 +423,9 @@ public class OfficeQuickCreateAdapterContractTests
     [Fact]
     public async Task GetDefaults_WhenTheContactCannotBeRead_GivesNoPrefill_NeverThrows()
     {
-        using var factory = new OfficeQuickCreateTestWebAppFactory();
+        var factory = Fixture;
         ArrangeResolvedCaller(factory);
-        using var host = WithMakersContact(factory, MakersContact);
+        var host = WithMakersContact(factory, MakersContact);
         factory.Entities
             .Setup(e => e.RetrieveAsync("contact", MakersContact, It.IsAny<string[]>(), It.IsAny<CancellationToken>()))
             .ThrowsAsync(new TimeoutException("dataverse slow"));
@@ -462,16 +479,9 @@ public class OfficeQuickCreateAdapterContractTests
             .ReturnsAsync(source.WithGate());
     }
 
-    /// <summary>A host whose identity service gives every user <paramref name="contactId"/> as their linked contact (null = none).</summary>
-    private static WebApplicationFactory<Program> WithMakersContact(OfficeQuickCreateTestWebAppFactory factory, Guid? contactId)
-    {
-        var identity = IdentityNormalizationFixtures.WithContact(contactId);
-        return factory.WithWebHostBuilder(builder => builder.ConfigureTestServices(services =>
-        {
-            services.RemoveAll<IIdentityNormalizationService>();
-            services.AddSingleton(identity.Object);
-        }));
-    }
+    /// <summary>The host, whose identity service gives every user <paramref name="contactId"/> as their linked contact (null = none) for the rest of the test.</summary>
+    private static OfficeQuickCreateMakersContactHost WithMakersContact(OfficeQuickCreateMakersContactHost factory, Guid? contactId)
+        => factory.WithMakersContact(contactId);
 
     /// <summary>The service's step-11 write, and the created row's number read-back (any id: the service picks it).</summary>
     private static RecordCreationWriteCapture CaptureCreate(OfficeQuickCreateTestWebAppFactory factory, string type)

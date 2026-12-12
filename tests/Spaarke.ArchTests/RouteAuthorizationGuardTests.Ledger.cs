@@ -223,8 +223,6 @@ public partial class RouteAuthorizationGuardTests
             + "AS the caller, no id, no app-only read."),
         new GovernedFile("Api/CommunicationDraftEndpoints.cs", Scope.RouteLevelGate,
             "the email composer's AI draft over caller-supplied text."),
-        new GovernedFile("Api/AcsEventGridEndpoints.cs", Scope.RouteLevelGate,
-            "the ACS Event Grid ingress — anonymous, with an OPTIONAL shared secret (task-167 UNOWNED-NEW, assigned to 161)."),
 
         // ---- Compose: the eight files the /api/compose aggregator binds ----
         // Reasons ported from the integration branch's guard (task 166's rewrites), in this structure's shape.
@@ -1393,7 +1391,8 @@ public partial class RouteAuthorizationGuardTests
     // POST /api/rules/releases and GET /api/rules/releases/current under the /api/rules group (GroupGated: the /api/rules group of RulesEndpoints.cs, a pinned aggregator; each route carries
     // RequireAuthorization("SystemAdmin")). Classified by GovernedFiles and credited by AdminOnlyRoutes below. The other 29 Rules*Endpoints.cs
     // files are empty stubs (no route) and join the census only when their task registers one.
-    private const int ExpectedEndpointFileCount = 163;
+    // 163 -> 162: Api/AcsEventGridEndpoints.cs deleted with the ACS removal (messaging-communication-app-r4 task 023).
+    private const int ExpectedEndpointFileCount = 162;
 
     // =============================================================================================
     // THE CREDITED ALLOW-LIST — the only attachment forms Rule A credits as a per-resource decision
@@ -1914,8 +1913,6 @@ public partial class RouteAuthorizationGuardTests
             WebhookSignatureControl(), RateLimitControl("webhook-graph")),
         PublicRoute("POST /api/communications/incoming-webhook", "Graph mail-notification webhook",
             WebhookSignatureControl(), RateLimitControl("webhook-graph")),
-        PublicRoute("POST /api/communications/acs/eventgrid", "Pending 161 (the shared secret is optional)",
-            RateLimitControl("webhook-graph")),
     };
 
     // =============================================================================================
@@ -2883,29 +2880,32 @@ public partial class RouteAuthorizationGuardTests
         // Scoped, AnalysisServicesModule.cs:1439; _activeRuns is an instance field, PlaybookOrchestrationService.cs:64). Cancel stays a
         // Permanent CallerScopedOnly waiver: it is the starter's only. Behaviour: PlaybookRunReadAccessTests, PlaybookRunPersistenceTests.
         // Task 062 (uac-r2 review, 2026-12-10): the sprk_onbehalfofuser person reads as the starter does (full scope, never cancel);
+        // task 063f: on a run no person started, full scope only when its stored onBehalfOfScope is full (else status only), and only
+        // while the user is enabled (K-a); the lookup is bounded and caught (K-b). uac-r2 F1/F2: an administrator who is also that person
+        // reads as an administrator; a No Access entry on the run's subject at read time drops the person to status (bounded, caught).
         // PlaybookRunOnBehalfOfTests.
         new HandlerDecision("GET /api/ai/playbooks/runs/{runId:guid}", "GetRunStatus", "GetOwnedRunAsync",
             new[] { "PlaybookOrchestrationService.GetRunStatusAsync" },
             "The request's own in-memory run, else the durable sprk_playbookrun row (app-only) at Status scope "
             + "(PlaybookOrchestrationService.cs:485, ReadOwnedStoredRunAsync :695 with the request's principal), returned only when "
-            + "PlaybookRunRecordStore.DecideReadAsync (PlaybookRunRecordStore.cs:634) grants this caller: the starter (token oid equals "
-            + "sprk_triggeredby's), or the sprk_onbehalfofuser person (full scope, never cancel), a caller passing the SystemAdmin policy, "
+            + "PlaybookRunRecordStore.DecideReadAsync (PlaybookRunRecordStore.cs:662) grants this caller: the starter (token oid equals "
+            + "sprk_triggeredby's), or the sprk_onbehalfofuser person (full scope, or status only on a no-starter run whose stored onBehalfOfScope is not full or whose subject a No Access entry now walls them off; an enabled user only; never cancel), a caller passing the SystemAdmin policy, "
             + "or, for a run no person started (sprk_triggersource not Person "
-            + "and no sprk_triggeredby), a caller whose own Read on the run's first document (IAiAuthorizationService, :771) or its "
-            + "matter/project/work assignment/invoice (AuthorizationService.GetCallerRecordAccessAsync, :784) passes, one check per read, "
+            + "and no sprk_triggeredby), a caller whose own Read on the run's first document (IAiAuthorizationService, :823) or its "
+            + "matter/project/work assignment/invoice (AuthorizationService.GetCallerRecordAccessAsync, :836) passes, one check per read, "
             + "bounded, a fault refusing; that reader's status leaves out the free-text errorMessage. Anyone else, and an unknown id, get "
             + "the same 404 (PlaybookRunEndpoints.cs:252)."),
         new HandlerDecision("GET /api/ai/playbooks/runs/{runId:guid}/stream", "StreamRunStatus", "GetOwnedRunAsync",
             new[] { "PlaybookOrchestrationService.GetRunStatusAsync" },
             "Reads through GetRunStatusAsync (PlaybookRunEndpoints.cs:287), as GET .../runs/{runId}: the request's own in-memory run, "
-            + "else the durable row by PlaybookRunRecordStore.DecideReadAsync (PlaybookRunRecordStore.cs:634) at Status scope (the starter, "
-            + "or the sprk_onbehalfofuser person (full scope, never cancel), a SystemAdmin, a subject reader of a no-starter run). A caller it "
+            + "else the durable row by PlaybookRunRecordStore.DecideReadAsync (PlaybookRunRecordStore.cs:662) at Status scope (the starter, "
+            + "or the sprk_onbehalfofuser person (full scope, or status only on a no-starter run whose stored onBehalfOfScope is not full or whose subject a No Access entry now walls them off; an enabled user only; never cancel), a SystemAdmin, a subject reader of a no-starter run). A caller it "
             + "refuses, and an unknown id, get the same 404 (PlaybookRunEndpoints.cs:290); a running run streams metrics only."),
         new HandlerDecision("GET /api/ai/playbooks/runs/{runId:guid}/detail", "GetRunDetail", "GetOwnedRunAsync",
             new[] { "PlaybookOrchestrationService.GetRunDetailAsync" },
             "The request's own in-memory run, else the durable row at Full scope (PlaybookOrchestrationService.cs:571), returned only "
-            + "when PlaybookRunRecordStore.DecideReadAsync (PlaybookRunRecordStore.cs:634) grants the starter, or the sprk_onbehalfofuser "
-            + "person (full scope, never cancel), or a SystemAdmin; a "
+            + "when PlaybookRunRecordStore.DecideReadAsync (PlaybookRunRecordStore.cs:662) grants the starter, or the sprk_onbehalfofuser "
+            + "person (full scope, or status only on a no-starter run whose stored onBehalfOfScope is not full or whose subject a No Access entry now walls them off; an enabled user only; never cancel), or a SystemAdmin; a "
             + "document or record reader of a run no person started gets the status route, never the detail. A caller it refuses, "
             + "and an unknown id, get the same 404 (PlaybookRunEndpoints.cs:477)."),
     };
@@ -2951,8 +2951,8 @@ public partial class RouteAuthorizationGuardTests
             // seam is the store read that always applies it (both overloads; the three-argument one reads at Full scope).
             ["GetOwnedRunAsync"] = ("Services/Ai/PlaybookRuns/PlaybookRunRecordStore.cs",
                 "The run row's one read decision (FR-15): PlaybookRunRecordStore.GetOwnedRunAsync returns the app-only row only when "
-                + "DecideReadAsync (PlaybookRunRecordStore.cs:634) grants the request's principal: its starter, or the sprk_onbehalfofuser "
-                + "person (full scope, never cancel), a SystemAdmin, or, at Status scope for a run no person "
+                + "DecideReadAsync (PlaybookRunRecordStore.cs:662) grants the request's principal: its starter, or the sprk_onbehalfofuser "
+                + "person (full scope, or status only on a no-starter run whose stored onBehalfOfScope is not full or whose subject a No Access entry now walls them off; an enabled user only; never cancel), a SystemAdmin, or, at Status scope for a run no person "
                 + "started, a caller whose own Read on its first document (IAiAuthorizationService) or record (AuthorizationService) "
                 + "passes; otherwise null, the unknown-run answer."),
         };
@@ -3580,12 +3580,6 @@ public partial class RouteAuthorizationGuardTests
         // CommunicationRecordAuthorizationFilter), POST /api/compose/active-document (166 r1, HandlerDecision) and
         // refresh-profile (166 r1 re-keyed it to {documentId:guid} behind DocumentAuthorizationFilter("write")). None is
         // UNOWNED-NEW any more (ExpectedUnownedNewCount = 0).
-        Pending("POST /api/communications/acs/eventgrid", "161", Gap.NoDecision,
-            "[medium] ANONYMOUS, and no MANDATORY authenticity control. The ?sig= shared secret is enforced "
-            + "only when configured (AcsEventGridIngressService.cs:68-69); the mandatory topic allow-list "
-            + "(:121-141) checks a topic string the caller writes in the body. Anyone who knows the ACS topic id "
-            + "can enqueue forged chat events. Its only control until then: RequireRateLimiting(\"webhook-graph\") at "
-            + "AcsEventGridEndpoints.cs:32 (600/min per IP)."),
         Pending("GET /api/ai/chat/context-mappings/analysis/{analysisId}", "164", Gap.NoDecision,
             "[medium] Refuted by ACCIDENT, not by a decision: the app-only Retrieve asks for attributes that do "
             + "not exist (AnalysisChatContextResolver.cs:267-277). AiAuthorizationFilter does not decide here. "

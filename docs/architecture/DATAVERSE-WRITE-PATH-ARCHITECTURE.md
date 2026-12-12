@@ -1,7 +1,7 @@
 # Dataverse Write-Path Architecture — Invariants Live on the Server
 
 > **Status**: Accepted — 2026-09-25
-> **Last Reviewed**: 2026-11-08 (field-mapping-server-write-path-r1 task 060: the per-table ownership matrix beside I-6 and the outbox / gate-record exceptions, against the BFF code; not a full-document review)
+> **Last Reviewed**: 2026-12-11 (DI-010, #2484: the §4.1 paragraph on `RecordCreationService.DecideOnlyAsync`, the one no-write "would this create be refused" question; not a full-document review). Previously 2026-11-08 (field-mapping-server-write-path-r1 task 060: the per-table ownership matrix beside I-6 and the outbox / gate-record exceptions, against the BFF code; not a full-document review)
 > **Decision**: [ADR-002](../adr/ADR-002-no-heavy-plugins.md) review of 2026-09-25 (root CLAUDE.md §6.5 Path C + clarification; owner-approved)
 > **Concise rules**: [`.claude/adr/ADR-002-thin-plugins.md`](../../.claude/adr/ADR-002-thin-plugins.md) · [`.claude/constraints/plugins.md`](../../.claude/constraints/plugins.md)
 > **Scope**: How Spaarke guarantees rules that records must satisfy when saved, without Dataverse plugins, across every write path (Code Pages, PCF, Office add-ins, import, integrations, and writes outside the product).
@@ -96,6 +96,8 @@ The one thing only a plugin does — reject/mutate *any* client's write synchron
 | Container | `RecordContainerResolver` | Master — UAC-r2 tasks 075/076 (record-keyed, server-resolved). |
 | Membership junction | BFF events + `MembershipReconciliationJob` | Master — ADR-034 (L1 + L4 reference implementation). |
 | Change signal (L3) | Generic "Dataverse change → BFF worker" channel | **Does not exist.** Today the BFF only polls (`RecordSyncJob` `modifiedon` watermark, nightly sweeps). |
+
+**Asking whether a create would be refused (DI-010, #2484).** `RecordCreationService.DecideOnlyAsync` is the one way to ask, without writing, whether a create would be refused. It runs the same argument checks, table refusal and steps 1–10 that `CreateAsync` runs, and returns the same refusal (a check that faults refuses, never passes) or `null`. Steps 11 and 12 never run, nothing is written, and the request's access window stays open for the real create. A preflight that must refuse before its own first write (the budget inquiry's, before the decision is recorded) calls it with the request the create will send. A preflight never re-implements the create's checks, because a hand-written copy drifts looser than the create.
 
 ### 4.2 Field mapping — from three engines to one
 
@@ -308,7 +310,7 @@ A contact is never an ownership parent. A row departs from S only through a regi
   - With no readable, active user owner, nothing is written (fail closed).
   - Filing the communication re-owns the record to the team; the shares are revoked only after the new owner is read back.
 
-The other ownership exceptions outside the registry stay as `RecordOwnerAssignmentCensusTests` lists them (Waived): the Direct thread, the ACS thread-key row and the Office processing-job row.
+The other ownership exceptions outside the registry stay as `RecordOwnerAssignmentCensusTests` lists them (Waived): the Direct thread and the Office processing-job row (the ACS thread-key row left the census when ACS was removed, messaging-communication-app-r4 task 023).
 
 ---
 

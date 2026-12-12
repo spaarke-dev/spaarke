@@ -59,9 +59,9 @@ namespace Sprk.Bff.Api.Services.Communication;
 /// </para>
 /// <para>
 /// <b>Reference, not binary (FR-14):</b> the binary lives in SPE (the store). The materializer returns a
-/// <see cref="MessageAttachmentReference"/> — the ACS message carries only this reference (rendered later
-/// as a file card in the timeline, task 060). No <c>Azure.Communication.*</c> type is referenced here and
-/// no binary is ever written back onto an ACS message (NFR-04: server-side only).
+/// <see cref="MessageAttachmentReference"/> — the message carries only this reference (rendered later
+/// as a file card in the timeline, task 060). No channel-provider type is referenced here and
+/// no binary is ever written back onto a message (NFR-04: server-side only).
 /// </para>
 /// <para>
 /// <b>Policy enforcement (CHAT-ATTACHMENT-POLICY.md — binding):</b> the policy gate runs FIRST, before any

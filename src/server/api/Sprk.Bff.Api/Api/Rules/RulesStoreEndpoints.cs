@@ -158,7 +158,8 @@ public static partial class RulesEndpoints
         ReleaseImportErrors.EffectiveFromInvalid => StatusCodes.Status400BadRequest,
         ReleaseImportErrors.BundleTooLarge => StatusCodes.Status413PayloadTooLarge,
         ReleaseImportErrors.ManifestInvalid or ReleaseImportErrors.BundleUnreadable or ReleaseImportErrors.BundleMismatch
-            or ReleaseImportErrors.ContentInvalid or ReleaseImportErrors.BundleQuarantined => StatusCodes.Status422UnprocessableEntity,
+            or ReleaseImportErrors.ContentInvalid or ReleaseImportErrors.BundleQuarantined
+            or ReleaseImportErrors.HeldChangeUnsafe => StatusCodes.Status422UnprocessableEntity, // HeldChangeUnsafe: temporary, until 413c
         ReleaseImportErrors.ContentConflict or ReleaseImportErrors.Retired or ReleaseImportErrors.Superseded or ReleaseImportErrors.OwnerUnresolved
             or ReleaseImportErrors.ConcurrentChange => StatusCodes.Status409Conflict,
         ReleaseImportErrors.StoreUnavailable or ReleaseImportErrors.FileStoreNotConfigured => StatusCodes.Status503ServiceUnavailable,
