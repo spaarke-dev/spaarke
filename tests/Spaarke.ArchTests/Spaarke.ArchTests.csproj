@@ -44,6 +44,14 @@
     <ProjectReference Include="..\..\src\server\shared\Spaarke.Rules\Spaarke.Rules.csproj" />
   </ItemGroup>
 
+  <!-- BffEdgeColumnsToolTests: tools/BffEdgeColumns (the tool Deploy-BffApi.ps1 runs on the publish folder to read
+       RecordFamilyEdges.All out of the BFF build) is compiled in as source, not referenced as a project: the tool must not
+       reference the BFF, and this project is its test. Linked, so there is ONE definition of the code the deploy runs.
+       Program.cs (only Main) is excluded: a test project has its own entry point. -->
+  <ItemGroup>
+    <Compile Include="..\..\tools\BffEdgeColumns\*.cs" Exclude="..\..\tools\BffEdgeColumns\Program.cs" Link="BffEdgeColumnsTool\%(Filename)%(Extension)" />
+  </ItemGroup>
+
   <!-- The one shared test-host helper the booted BFF needs (task 167 f2-v2): every WebApplicationFactory<Program>
        stubs its TokenCredential (TestHostCredentialGuardTests). Linked, not copied, so there is ONE definition. -->
   <ItemGroup>
