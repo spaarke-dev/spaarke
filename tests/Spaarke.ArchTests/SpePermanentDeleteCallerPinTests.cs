@@ -1,6 +1,8 @@
 using Sprk.Bff.Api.Infrastructure.Graph;
 using Sprk.Bff.Api.Services.Office;
 using Xunit;
+using GraphDriveItem = Microsoft.Graph.Drives.Item.Items.Item.DriveItemItemRequestBuilder;
+using GraphDriveItemPermanentDelete = Microsoft.Graph.Drives.Item.Items.Item.PermanentDelete.PermanentDeleteRequestBuilder;
 
 namespace Spaarke.ArchTests;
 
@@ -72,15 +74,86 @@ public class SpePermanentDeleteCallerPinTests
         Assert.NotEmpty(CallersOf(references, typeof(SpeFileStore), nameof(SpeFileStore.DeleteFileAsync)));
     }
 
+    // ── Fix round 1 (item 9): the Graph hop under DriveItemOperations ─────────────────────────────────────────────────────────
+
+    [Fact(DisplayName = "Task 162: only DriveItemOperations.PermanentDeleteFileAsync sends Graph's driveItem permanentDelete")]
+    public void OnlyThePermanentDeleteFileHopSendsGraphsPermanentDelete()
+    {
+        // The pinned chain ends at DriveItemOperations.PermanentDeleteFileAsync; this pins the Graph request under it, so no other
+        // BFF code can send POST /drives/{d}/items/{i}/permanentDelete through the SDK and bypass the chain. Every driveItem
+        // permanentDelete builder of the SDK (any Drives path) counts, not only the one the hop uses.
+        Assert.True(IsDriveItemPermanentDeletePost(typeof(GraphDriveItemPermanentDelete).GetMethod(nameof(GraphDriveItemPermanentDelete.PostAsync))!),
+            "the predicate no longer recognises the SDK's driveItem permanentDelete builder — the guard would be vacuous.");
+
+        var references = IlCallScan.MethodReferences(typeof(SpeFileStore).Assembly.GetTypes()).ToList();
+        var callers = CallersOf(references, IsDriveItemPermanentDeletePost);
+
+        Assert.True(callers.Contains((typeof(DriveItemOperations), nameof(DriveItemOperations.PermanentDeleteFileAsync))),
+            "the IL scan did not see DriveItemOperations.PermanentDeleteFileAsync send the permanentDelete — the guard would be vacuous.");
+
+        var others = callers
+            .Where(c => c != (typeof(DriveItemOperations), nameof(DriveItemOperations.PermanentDeleteFileAsync)))
+            .Select(c => $"{c.Type.FullName}.{c.Method}")
+            .ToList();
+        Assert.True(others.Count == 0,
+            $"Graph's driveItem permanentDelete is sent from [{string.Join(", ", others)}]. Task 162 (#4105): a permanent SPE delete "
+            + "cannot be undone, so only DriveItemOperations.PermanentDeleteFileAsync (behind the ownership guard, reached only from the "
+            + "Office save's own-upload removal) may send it. Route the new caller through that path, or review it (UAC) and widen this pin.");
+    }
+
+    [Fact(DisplayName = "Task 162: the Graph permanentDelete pin fires on a sender it does not allow")]
+    public void TheGraphPermanentDeletePin_SeesASenderItDoesNotAllow()
+    {
+        // Must fire: the seeded send below is visible to the same scan and is not the allowed hop.
+        var references = IlCallScan.MethodReferences(new[] { typeof(GraphPermanentDeleteSeed) }).ToList();
+
+        Assert.Equal(
+            new[] { (typeof(SpePermanentDeleteCallerPinTests), "GraphPermanentDeleteSeed.Seed") },
+            CallersOf(references, IsDriveItemPermanentDeletePost));
+    }
+
+    [Fact(DisplayName = "Task 162: the Graph permanentDelete pin does not fire on the driveItem DELETE (recycle bin)")]
+    public void TheGraphPermanentDeletePin_IgnoresTheDriveItemDelete()
+    {
+        // Must not fire: Graph's ordinary driveItem DELETE (to the recycle bin) is not a permanentDelete send.
+        var references = IlCallScan.MethodReferences(new[] { typeof(GraphRecycleBinDeleteSeed) }).ToList();
+
+        Assert.Empty(CallersOf(references, IsDriveItemPermanentDeletePost));
+        Assert.NotEmpty(CallersOf(references, t => t.DeclaringType == typeof(GraphDriveItem) && t.Name == nameof(GraphDriveItem.DeleteAsync)));
+    }
+
+    /// <summary>The Graph SDK's driveItem <c>permanentDelete</c> send: <c>PostAsync</c> on a <c>PermanentDeleteRequestBuilder</c> under <c>Microsoft.Graph.Drives</c>.</summary>
+    private static bool IsDriveItemPermanentDeletePost(System.Reflection.MethodBase target) =>
+        target.Name == "PostAsync"
+        && target.DeclaringType is { Name: "PermanentDeleteRequestBuilder", Namespace: { } ns }
+        && ns.StartsWith("Microsoft.Graph.Drives.", StringComparison.Ordinal);
+
     private static List<(Type Type, string Method)> CallersOf(
         IEnumerable<(Type Caller, System.Reflection.MethodBase CallerMethod, System.Reflection.MethodBase Target)> references,
         Type owner,
         string member) =>
+        CallersOf(references, t => t.DeclaringType == owner && t.Name == member);
+
+    private static List<(Type Type, string Method)> CallersOf(
+        IEnumerable<(Type Caller, System.Reflection.MethodBase CallerMethod, System.Reflection.MethodBase Target)> references,
+        Func<System.Reflection.MethodBase, bool> isTarget) =>
         references
-            .Where(r => r.Target.DeclaringType == owner && r.Target.Name == member)
+            .Where(r => isTarget(r.Target))
             .Select(r => (IlCallScan.Outermost(r.Caller), IlCallScan.SourceMethodName(r.Caller, r.CallerMethod)))
             .Distinct()
             .ToList();
+
+    /// <summary>A seeded disallowed Graph permanentDelete send for <see cref="TheGraphPermanentDeletePin_SeesASenderItDoesNotAllow"/>. Never run.</summary>
+    private static class GraphPermanentDeleteSeed
+    {
+        internal static Task Seed(Microsoft.Graph.GraphServiceClient graph) => graph.Drives["drive"].Items["item"].PermanentDelete.PostAsync();
+    }
+
+    /// <summary>A seeded driveItem DELETE for <see cref="TheGraphPermanentDeletePin_IgnoresTheDriveItemDelete"/>. Never run.</summary>
+    private static class GraphRecycleBinDeleteSeed
+    {
+        internal static Task Seed(Microsoft.Graph.GraphServiceClient graph) => graph.Drives["drive"].Items["item"].DeleteAsync();
+    }
 
     /// <summary>A seeded disallowed caller for <see cref="ThePermanentDeletePin_SeesACallerItDoesNotAllow"/>. Never run.</summary>
     private static class PermanentDeleteSeed
