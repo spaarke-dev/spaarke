@@ -2177,6 +2177,34 @@ Second part: rules-engine plans to put the `sprk_event` engine columns (`EngineE
 **Related**: #4173, #4174, ISS-079 / #3940
 
 ---
+### ISS-086 — Two packaged PCF controls ship as development builds and their source is deleted
+
+| Field | Value |
+|---|---|
+| **Status** | Open |
+| **Urgency** | next-round |
+| **Filed** | 2026-12-11 |
+| **Source** | Independent review of SpaarkeMaster 1.3.9.0 PR #4173 (K2); the refresh found the source deleted |
+| **GitHub Issue** | https://github.com/spaarke-dev/spaarke/issues/4180 |
+
+**Description**
+
+SpaarkeMaster packages `sprk_Spaarke.Controls.EventFormController` and `sprk_Spaarke.Controls.RegardingLink` as development builds, which breaks the `build:prod` rule. Their source was deleted in `ded4e037c2` (2026-03-15), so no release can rebuild them, and every release ships them unchanged to the stamps.
+
+**Entry-points**
+
+- `src/dataverse/solutions/SpaarkeMaster/Controls/sprk_Spaarke.Controls.{EventFormController,RegardingLink}/`
+- `git show ded4e037c2 --stat`
+
+**Suggested fix**: owner decision.
+- (a) Restore the source from `ded4e037c2^`, rebuild with `build:prod` and bump the version.
+- (b) Retire both controls: take them off the forms, then drop them from the package, so a managed upgrade deletes them from the stamps.
+
+**Estimated effort**: half a day for (a); (b) depends on the forms
+**Blockers**: owner decision
+**Related**: #4173
+
+---
 ## Resolved
 
 ### ISS-029 — New stamps lack the invoice-family (#2799) and message-access field locks; H7b does not check them (#2859)
