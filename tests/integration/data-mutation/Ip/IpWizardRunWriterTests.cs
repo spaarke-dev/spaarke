@@ -56,7 +56,7 @@ public sealed class IpWizardRunWriterTests
     [Fact]
     public async Task ANewRun_IsWritten_Started_OwnedThroughTheResolverAsTheFamilysChild_WithTheServersHash()
     {
-        var result = await Writer().StartAsync(Start(), CancellationToken.None);
+        var result = await Writer().StartRowAsync(Start(), CancellationToken.None);
 
         result.Outcome.Should().Be(IpWizardRunStartOutcome.Created);
         var row = _world.Rows.Should().ContainSingle().Subject;
@@ -84,9 +84,9 @@ public sealed class IpWizardRunWriterTests
     [Fact]
     public async Task TheSameRun_FromAnotherPerson_FindsTheRow_AndWritesNothing_TheRowBindsToTheFamilyNotThePerson()
     {
-        await Writer().StartAsync(Start(by: UserA), CancellationToken.None);
+        await Writer().StartRowAsync(Start(by: UserA), CancellationToken.None);
 
-        var again = await Writer().StartAsync(Start(by: UserB), CancellationToken.None);
+        var again = await Writer().StartRowAsync(Start(by: UserB), CancellationToken.None);
 
         again.Outcome.Should().Be(IpWizardRunStartOutcome.Existing);
         again.Run!.RequestedBy.Should().Be(UserA, "the starter stays the requester; a completer is recorded only by progress");
@@ -110,10 +110,10 @@ public sealed class IpWizardRunWriterTests
     public async Task TheSameRunId_WithAnythingElse_IsNotBindable_NoRowReturned_NothingWritten(string because)
     {
         var start = NotTheRowsOwn(because);
-        await Writer().StartAsync(Start(), CancellationToken.None);
+        await Writer().StartRowAsync(Start(), CancellationToken.None);
         var before = _world.Snapshot();
 
-        var result = await Writer().StartAsync(start, CancellationToken.None);
+        var result = await Writer().StartRowAsync(start, CancellationToken.None);
 
         result.Outcome.Should().Be(IpWizardRunStartOutcome.NotBindable, because);
         result.Run.Should().BeNull("the caller learns nothing about the row the id holds");
@@ -129,7 +129,7 @@ public sealed class IpWizardRunWriterTests
     {
         var basis = because == "a right of another family" ? OtherBasisId : Guid.Parse("037b1000-0000-4000-8000-0000000000b8");
 
-        var result = await Writer().StartAsync(Start(basis: basis), CancellationToken.None);
+        var result = await Writer().StartRowAsync(Start(basis: basis), CancellationToken.None);
 
         result.Outcome.Should().Be(IpWizardRunStartOutcome.NotBindable, because);
         result.Run.Should().BeNull();
@@ -144,7 +144,7 @@ public sealed class IpWizardRunWriterTests
     {
         _resolver.TeamId = null;
 
-        var result = await Writer().StartAsync(Start(), CancellationToken.None);
+        var result = await Writer().StartRowAsync(Start(), CancellationToken.None);
 
         result.Outcome.Should().Be(IpWizardRunStartOutcome.OwnerRefused);
         result.OwnerRefusalCode.Should().Be(_resolver.RefusalCode);
@@ -160,7 +160,7 @@ public sealed class IpWizardRunWriterTests
         // The other request's row lands between this writer's read and its create (the platform's key refuses the second create).
         _world.BeforeCreate = () => _world.Put(RowFor(sameFamily ? FamilyId : OtherFamilyId));
 
-        var result = await Writer().StartAsync(Start(), CancellationToken.None);
+        var result = await Writer().StartRowAsync(Start(), CancellationToken.None);
 
         result.Outcome.Should().Be(expected);
         _world.Rows.Should().ContainSingle();
@@ -193,7 +193,7 @@ public sealed class IpWizardRunWriterTests
     public async Task AMalformedStart_IsRefused_BeforeAnyReadOrWrite(string because)
     {
         var start = Malformed(because);
-        var act = () => Writer().StartAsync(start, CancellationToken.None);
+        var act = () => Writer().StartRowAsync(start, CancellationToken.None);
 
         await act.Should().ThrowAsync<ArgumentException>(because);
         _world.Reads.Should().Be(0);
@@ -204,8 +204,8 @@ public sealed class IpWizardRunWriterTests
     [Fact]
     public async Task TheLogs_CarryIdsAndCodesOnly_NeverTheInputs()
     {
-        await Writer().StartAsync(Start(), CancellationToken.None);
-        await Writer().StartAsync(Start(family: OtherFamilyId), CancellationToken.None);
+        await Writer().StartRowAsync(Start(), CancellationToken.None);
+        await Writer().StartRowAsync(Start(family: OtherFamilyId), CancellationToken.None);
 
         _log.Messages.Should().NotBeEmpty().And.OnlyContain(m => !m.Contains(Marker, StringComparison.Ordinal) && !m.Contains(RunId.ToString("D"), StringComparison.OrdinalIgnoreCase) && !m.Contains("\"DE\"", StringComparison.Ordinal));
     }
@@ -217,7 +217,7 @@ public sealed class IpWizardRunWriterTests
     [Fact]
     public async Task Progress_IsWrittenOnTheRowAsRead_AndACompletionStampsTheCompleterAndTheTime()
     {
-        var run = (await Writer().StartAsync(Start(), CancellationToken.None)).Run!;
+        var run = (await Writer().StartRowAsync(Start(), CancellationToken.None)).Run!;
         const string members = """[{"index":0,"rightId":"037b1000-0000-4000-8000-0000000000c1","status":"created","linksPending":false}]""";
 
         await Writer().UpdateProgressAsync(run, new IpWizardRunProgress(IpWizardRunStatus.Completed, 1, members, false, 1, CompletedBy: UserB), CancellationToken.None);
@@ -234,7 +234,7 @@ public sealed class IpWizardRunWriterTests
     [Fact]
     public async Task Progress_OnAStaleRead_WritesNothing()
     {
-        var run = (await Writer().StartAsync(Start(), CancellationToken.None)).Run!;
+        var run = (await Writer().StartRowAsync(Start(), CancellationToken.None)).Run!;
         await Writer().UpdateProgressAsync(run, new IpWizardRunProgress(IpWizardRunStatus.Completing, 1, null, true, 1), CancellationToken.None);
         var before = _world.Snapshot();
 
@@ -247,7 +247,7 @@ public sealed class IpWizardRunWriterTests
     [Fact]
     public async Task ACompletedRun_IsFinal()
     {
-        var run = (await Writer().StartAsync(Start(), CancellationToken.None)).Run!;
+        var run = (await Writer().StartRowAsync(Start(), CancellationToken.None)).Run!;
         await Writer().UpdateProgressAsync(run, new IpWizardRunProgress(IpWizardRunStatus.Completed, 1, null, false, 1), CancellationToken.None);
         var completed = (await Writer().FindAsync(RunId, CancellationToken.None))!;
 
@@ -261,7 +261,7 @@ public sealed class IpWizardRunWriterTests
     public async Task AStalledCompletingRun_CanBeRetriedByAThirdPerson_AndNoCompleterIsStampedBeforeCompleted()
     {
         // uac-r2 pass 2 (F4-a): B's progress on a Completing run stamps nothing; a third person C may then retry the stalled run.
-        var run = (await Writer().StartAsync(Start(), CancellationToken.None)).Run!;
+        var run = (await Writer().StartRowAsync(Start(), CancellationToken.None)).Run!;
         await Writer().UpdateProgressAsync(run, new IpWizardRunProgress(IpWizardRunStatus.Completing, 0, null, true, 1, CompletedBy: UserB), CancellationToken.None);
         _world.LastUpdate.Should().NotContainKey("sprk_completedbyid", "a completer is stamped only at Completed");
         var held = (await Writer().FindAsync(RunId, CancellationToken.None))!;
@@ -275,7 +275,7 @@ public sealed class IpWizardRunWriterTests
     [Fact]
     public async Task TheStarterCompletingTheirOwnRun_StampsNoCompleter()
     {
-        var run = (await Writer().StartAsync(Start(by: UserA), CancellationToken.None)).Run!;
+        var run = (await Writer().StartRowAsync(Start(by: UserA), CancellationToken.None)).Run!;
 
         await Writer().UpdateProgressAsync(run, new IpWizardRunProgress(IpWizardRunStatus.Completed, 0, null, false, 1, CompletedBy: UserA), CancellationToken.None);
 
@@ -287,7 +287,7 @@ public sealed class IpWizardRunWriterTests
     public async Task AForgedRowSayingNotCompleted_CannotReopenACompletedRun()
     {
         // uac-r2 pass 2 (K1): the writer decides from its own read of the row, never from the row it is handed.
-        var run = (await Writer().StartAsync(Start(), CancellationToken.None)).Run!;
+        var run = (await Writer().StartRowAsync(Start(), CancellationToken.None)).Run!;
         await Writer().UpdateProgressAsync(run, new IpWizardRunProgress(IpWizardRunStatus.Completed, 0, null, false, 1), CancellationToken.None);
         var completed = (await Writer().FindAsync(RunId, CancellationToken.None))!;
         var forged = completed with { Status = IpWizardRunStatus.Completing };
@@ -318,7 +318,7 @@ public sealed class IpWizardRunWriterTests
     public async Task MalformedProgress_IsRefused_NothingWritten(string because)
     {
         var progress = MalformedProgress(because);
-        var run = (await Writer().StartAsync(Start(), CancellationToken.None)).Run!;
+        var run = (await Writer().StartRowAsync(Start(), CancellationToken.None)).Run!;
         var before = _world.Snapshot();
 
         var act = () => Writer().UpdateProgressAsync(run, progress, CancellationToken.None);

@@ -14,6 +14,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
 using Moq;
 using Spaarke.Dataverse;
+using Sprk.Bff.Api.Api.Ip;
 using Sprk.Bff.Api.Infrastructure.Dataverse;
 using Sprk.Bff.Api.Infrastructure.ExternalAccess;
 using Sprk.Bff.Api.Services.Ip;
@@ -28,7 +29,7 @@ namespace Sprk.Bff.Api.Tests.Contract.Api.Ip;
 /// spaarke-ip-module-r1 task 036 (FR-19, NFR-02): the family wizard's routes and preview service. The preview runs on the REAL seeded
 /// reference data behind a fake of the caller's Dataverse client (<see cref="IpWizardDataverse"/>, the module boundary ADR-038 allows to
 /// mock) and a mock of the mapping-profile read; the hosted cases run the production routes through <see cref="CustomWebAppFactory"/>:
-/// 401 without a token, the shape filter's 400, the family filter's 403, and the commit's 501 until task 037.
+/// 401 without a token, the shape filter's 400, the family filter's 403 (the commit's gate refusal is the same body), and the commit's 201/200 answer (task 037b b2b).
 /// </summary>
 /// <remarks>
 /// Scope (one justification line, per the task's test-scope criterion): the stated contract (no write, the 20-office timing, the run id,
@@ -78,7 +79,7 @@ public class IpFamilyWizardEndpointsContractTests
     }
 
     // =====================================================================================
-    // The routes as hosted: 401, 400, 403, 501, 200
+    // The routes as hosted: 401, 400, 403, 200; the commit's 201/200
     // =====================================================================================
 
     [Theory]
@@ -140,19 +141,44 @@ public class IpFamilyWizardEndpointsContractTests
     }
 
     [Fact]
-    public async Task TheCommit_Is501UntilTask037_AndWritesNothing()
+    public async Task TheCommit_ForACallerWhoCannotReadTheFamily_IsTheUniform403_TheGateRefusalsBody_AndWritesNothing()
     {
+        // Task 037b b2b: the route filter's 403 and the commit's own gate refusal (IpWizardCallerGate.Refusal) are one answer.
         var user = Scenario();
         var probe = new CallerRecordAccessProbeDouble();
-        probe.Answer("sprk_ipfamilies", Family, AccessRights.Read);
+        probe.Answer("sprk_ipfamilies", Family, AccessRights.None);
 
         var response = await HostedClient(user, probe).PostAsJsonAsync("/api/ip/family-wizard/commit", Body("pct-national-phase", "US"));
 
-        response.StatusCode.Should().Be((HttpStatusCode)StatusCodes.Status501NotImplemented);
+        response.StatusCode.Should().Be(HttpStatusCode.Forbidden);
         var problem = await response.Content.ReadFromJsonAsync<JsonElement>();
-        problem.GetProperty("errorCode").GetString().Should().Be(IpErrorCodes.WizardCommitNotAvailable);
-        problem.GetProperty("title").GetString().Should().Be("Not implemented");
+        var gate = (IStatusCodeHttpResult)IpWizardCallerGate.Refusal("trace");
+        gate.StatusCode.Should().Be(StatusCodes.Status403Forbidden);
+        var gateBody = JsonSerializer.SerializeToElement(((IValueHttpResult)IpWizardCallerGate.Refusal("trace")).Value);
+        problem.GetProperty("detail").GetString().Should().Be(gateBody.GetProperty("detail").GetString());
+        problem.GetProperty("title").GetString().Should().Be(gateBody.GetProperty("title").GetString());
         user.Writes.Should().BeEmpty();
+    }
+
+    [Fact]
+    public void TheCommitsAnswer_Is201WhenThisCallCreatedAMember_200OtherwiseAndForAnAlreadyCreatedRun_AndARefusalAsItIs()
+    {
+        var run = Guid.NewGuid().ToString("D");
+        var created = new IpFamilyWizardCommitResult(run, Family, IpWizardJobState.LinksPending,
+            [new(0, run + "|k", IpWizardCommitMemberStatus.Created, Guid.NewGuid(), null), new(1, run + "|j", IpWizardCommitMemberStatus.Refused, null, IpErrorCodes.CheckFailed)]);
+        var planned = created with { Members = [new(0, run + "|k", IpWizardCommitMemberStatus.Planned, Guid.NewGuid(), "ip_required_fact_missing")] };
+        var again = created with { JobState = IpWizardJobState.Completed, Members = [new(0, run + "|k", IpWizardCommitMemberStatus.AlreadyCreated, Guid.NewGuid(), null)] };
+
+        IpFamilyWizardEndpoints.ResultOf(created).Should().BeAssignableTo<IStatusCodeHttpResult>().Which.StatusCode.Should().Be(StatusCodes.Status201Created);
+        IpFamilyWizardEndpoints.ResultOf(planned).Should().BeAssignableTo<IStatusCodeHttpResult>().Which.StatusCode.Should().Be(StatusCodes.Status201Created);
+        IpFamilyWizardEndpoints.ResultOf(again).Should().BeOfType<Ok<IpFamilyWizardCommitResult>>();
+        var refusal = IpWizardCallerGate.Refusal("trace");
+        IpFamilyWizardEndpoints.ResultOf(IpFamilyWizardCommitResult.RefusedWith(refusal)).Should().BeSameAs(refusal);
+
+        // The body: runId, familyId, jobState and members (index, runKey, status, rightId, errorCode); never the failure or run row content.
+        var body = JsonSerializer.SerializeToElement(created, new JsonSerializerOptions(JsonSerializerDefaults.Web));
+        body.EnumerateObject().Select(p => p.Name).Should().BeEquivalentTo("runId", "familyId", "jobState", "members");
+        body.GetProperty("members")[0].EnumerateObject().Select(p => p.Name).Should().BeEquivalentTo("index", "runKey", "status", "rightId", "errorCode");
     }
 
     [Fact]
@@ -439,7 +465,8 @@ public class IpFamilyWizardEndpointsContractTests
     }
 
     private static IpFamilyWizardService Service(IDataverseUserClient user, IFieldMappingDataverseService mappings, IIpEngineTasksPreview? engine = null) =>
-        new(user, ((IpWizardDataverse)user).AsApp(), mappings, engine ?? new NoEngineTasksPreview(), RunTokens, NullLogger<IpFamilyWizardService>.Instance);
+        new(user, ((IpWizardDataverse)user).AsApp(), mappings, engine ?? new NoEngineTasksPreview(), RunTokens, null!, null!, null!,
+            NullLogger<IpFamilyWizardService>.Instance);
 
     /// <summary>One run-token protector over one in-memory key ring for the class (task 037b b2a).</summary>
     private static readonly IpWizardRunTokenProtector RunTokens =

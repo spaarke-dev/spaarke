@@ -37,10 +37,10 @@ public sealed class IpWizardRunInputsTests
 
     private static string Hash(
         IpFamilyWizardRequest request, IpFamilyWizardMemberPreview member, Guid? family = null, string action = "pct-national-phase", Guid? basis = null) =>
-        IpWizardRunInputs.HashOf(family ?? Family, basis ?? Basis, action, request, [member]).Value;
+        IpWizardRunInputs.InputsHash.Canonical.Of(family ?? Family, basis ?? Basis, action, request, [member]).Hash.Value;
 
     private static string Hash(IpFamilyWizardRequest request, params IpFamilyWizardMemberPreview[] members) =>
-        IpWizardRunInputs.HashOf(Family, Basis, "pct-national-phase", request, members).Value;
+        IpWizardRunInputs.InputsHash.Canonical.Of(Family, Basis, "pct-national-phase", request, members).Hash.Value;
 
     [Fact]
     public void HashOf_TheSameInputs_IsTheSame_AndIsTheRunWritersHashOfTheCanonicalJson()
@@ -48,7 +48,7 @@ public sealed class IpWizardRunInputsTests
         var hash = Hash(Request(), Composed());
 
         hash.Should().Be(Hash(Request(), Composed())).And.HaveLength(64);
-        hash.Should().Be(IpWizardRunWriter.InputsHashOf(IpWizardRunInputs.CanonicalJson(Family, Basis, "pct-national-phase", Request(), [Composed()])),
+        hash.Should().Be(IpWizardRunWriter.InputsHashOf(IpWizardRunInputs.InputsHash.Canonical.Of(Family, Basis, "pct-national-phase", Request(), [Composed()]).Json),
             "the token, the commit and the run row compare one hash");
     }
 

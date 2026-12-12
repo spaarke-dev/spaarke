@@ -43,13 +43,16 @@ public class IpWizardRunBindingGuardTests
     private const string Preview = "Sprk.Bff.Api.Services.Ip.IpFamilyWizardService";
 
     internal static readonly MemberSig VerifyAsync = Sig(Confirmation, nameof(IEngineRunConfirmation.VerifyAsync), Guid, Guid, Guid, Ct);
-    internal static readonly MemberSig BindRunAsync = Sig(Binding, "BindRunAsync", BindRequest, Ct);
+    internal static readonly MemberSig BindRunAsync = Sig(Binding, "BindRunAsync", BindRequest, Guid, Ct);
     internal static readonly MemberSig BindAsync = Sig(Binding, "BindAsync", BindRequest, Ct);
     internal static readonly MemberSig PreviewAsync = Sig(Preview, "PreviewAsync", "Sprk.Bff.Api.Services.Ip.IpFamilyWizardRequest", "System.String", Ct);
     internal static readonly MemberSig TryRead = Sig(Protector, "TryRead", "System.String");
     internal static readonly MemberSig Issue = Sig(Protector, "Issue", "Sprk.Bff.Api.Services.Ip.IpWizardRunTokenPayload");
     internal static readonly MemberSig FindAsync = Sig(Writer, "FindAsync", Guid, Ct);
-    internal static readonly MemberSig StartAsync = Sig(Writer, "StartAsync", "Sprk.Bff.Api.Services.Ip.IpWizardRunStart", Ct);
+    internal static readonly MemberSig StartAsync = Sig(Writer, "StartAsync", "Sprk.Bff.Api.Services.Ip.IpWizardBoundRun", "Sprk.Bff.Api.Services.Ip.IpWizardRunInputs/InputsHash/Canonical", "System.Int32", Ct);
+    internal static readonly MemberSig StartRowAsync = Sig(Writer, "StartRowAsync", "Sprk.Bff.Api.Services.Ip.IpWizardRunStart", Ct);
+    internal static readonly MemberSig BoundRunCtor = Sig("Sprk.Bff.Api.Services.Ip.IpWizardBoundRun", ".ctor", Guid, Guid, Guid, "System.String", "Sprk.Bff.Api.Services.Ip.IpWizardRunInputs/InputsHash", Guid, "System.Boolean");
+    internal static readonly MemberSig CommitAsync = Sig(Preview, "CommitAsync", "Sprk.Bff.Api.Services.Ip.IpFamilyWizardRequest", "Sprk.Bff.Api.Services.Ip.IpWizardCommitCaller", "System.String", Ct);
     internal static readonly MemberSig UpdateProgressAsync = Sig(Writer, "UpdateProgressAsync", "Sprk.Bff.Api.Services.Ip.IpWizardRunRow", "Sprk.Bff.Api.Services.Ip.IpWizardRunProgress", Ct);
 
     /// <summary>One pinned member: the methods allowed to reference it, whether each of them must (a rename check), and a type whose own
@@ -64,10 +67,15 @@ public class IpWizardRunBindingGuardTests
         new(TryRead, new HashSet<MemberSig> { PreviewAsync, BindRunAsync }, CallersMustReference: true),
         new(Issue, new HashSet<MemberSig> { PreviewAsync }, CallersMustReference: true),
         new(FindAsync, new HashSet<MemberSig> { BindRunAsync }, CallersMustReference: true, OwnType: Writer),
-        new(StartAsync, new HashSet<MemberSig> { BindRunAsync }, CallersMustReference: false, OwnType: Writer),
-        // uac-r2 pass 2 (K1): the run row's progress is written only by the writer itself and the commit path (b2b adds it; b2c and the
-        // run job are added with uac-r2's sign-off). The writer decides from its own read of the row, never from the row it is handed.
-        new(UpdateProgressAsync, new HashSet<MemberSig>(), CallersMustReference: false, OwnType: Writer),
+        // Task 037b b2b (uac-r2 b1+b2a pass 2, K4): a run is started only by the family wizard's commit, with a bound run and the one
+        // factory's canonical inputs; the raw start (id, action, JSON) is the writer's own (no BFF caller), and a bound run is minted only by
+        // the binding after its gate.
+        new(StartAsync, new HashSet<MemberSig> { CommitAsync }, CallersMustReference: true, OwnType: Writer),
+        new(StartRowAsync, new HashSet<MemberSig>(), CallersMustReference: false, OwnType: Writer),
+        new(BoundRunCtor, new HashSet<MemberSig> { BindRunAsync }, CallersMustReference: true),
+        // uac-r2 pass 2 (K1): the run row's progress is written only by the writer itself and the commit path (b2b, uac-r2 b1+b2a pass 2); b2c
+        // and the run job are added with uac-r2's sign-off. The writer decides from its own read of the row, never from the row it is handed.
+        new(UpdateProgressAsync, new HashSet<MemberSig> { CommitAsync }, CallersMustReference: true, OwnType: Writer),
     ];
 
     /// <summary><see cref="Pins"/> plus <c>VerifyAsync</c> of every type of <paramref name="module"/> that implements the engine question
@@ -81,8 +89,9 @@ public class IpWizardRunBindingGuardTests
             .Select(m => new Pin(SigOf(m), new HashSet<MemberSig> { BindRunAsync }, CallersMustReference: false)),
     ];
 
-    /// <summary>The methods (full signature) allowed to reference <see cref="BindAsync"/>: the family wizard's commit and completion. Empty in b2a.</summary>
-    internal static readonly IReadOnlySet<MemberSig> AllowedBindCallers = new HashSet<MemberSig>();
+    /// <summary>The methods (full signature) allowed to reference <see cref="BindAsync"/>: the family wizard's commit and completion.</summary>
+    /// <remarks>Task 037b b2b (uac-r2 b1+b2a pass 2): the commit, which binds before any write. b2c adds the completion with uac-r2's sign-off.</remarks>
+    internal static readonly IReadOnlySet<MemberSig> AllowedBindCallers = new HashSet<MemberSig> { CommitAsync };
 
     private static ModuleDefinition Bff() => ModuleDefinition.ReadModule(typeof(Program).Assembly.Location);
 
@@ -170,6 +179,8 @@ public class IpWizardRunBindingGuardTests
     [InlineData(nameof(IpWizardRunBindingGuardControlFixtures.ForeignIssue), "Issue")]
     [InlineData(nameof(IpWizardRunBindingGuardControlFixtures.ForeignFind), "FindAsync")]
     [InlineData(nameof(IpWizardRunBindingGuardControlFixtures.ForeignStart), "StartAsync")]
+    [InlineData(nameof(IpWizardRunBindingGuardControlFixtures.ForeignRawStart), "StartRowAsync")]
+    [InlineData(nameof(IpWizardRunBindingGuardControlFixtures.ForeignBoundRun), ".ctor")]
     [InlineData(nameof(IpWizardRunBindingGuardControlFixtures.ForeignProgress), "UpdateProgressAsync")]
     public void FiresOnAHandleTouchedOutsideItsPins(string fixture, string target)
     {
@@ -317,7 +328,13 @@ internal static class IpWizardRunBindingGuardControlFixtures
 
     internal static Task<IpWizardRunRow?> ForeignFind(IpWizardRunWriter runs) => runs.FindAsync(System.Guid.Empty, CancellationToken.None);
 
-    internal static Task<IpWizardRunStartResult> ForeignStart(IpWizardRunWriter runs, IpWizardRunStart start) => runs.StartAsync(start, CancellationToken.None);
+    internal static Task<IpWizardRunStartResult> ForeignStart(IpWizardRunWriter runs, IpWizardBoundRun run, IpWizardRunInputs.InputsHash.Canonical inputs) =>
+        runs.StartAsync(run, inputs, 1, CancellationToken.None);
+
+    internal static Task<IpWizardRunStartResult> ForeignRawStart(IpWizardRunWriter runs, IpWizardRunStart start) => runs.StartRowAsync(start, CancellationToken.None);
+
+    internal static IpWizardBoundRun ForeignBoundRun(IpWizardRunInputs.InputsHash hash) =>
+        new(System.Guid.Empty, System.Guid.Empty, System.Guid.Empty, "paris-filing", hash, System.Guid.Empty, false);
 
     internal static Task ForeignProgress(IpWizardRunWriter runs, IpWizardRunRow run, IpWizardRunProgress progress) => runs.UpdateProgressAsync(run, progress, CancellationToken.None);
 

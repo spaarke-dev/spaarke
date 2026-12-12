@@ -119,7 +119,7 @@ public sealed class IpWizardRunBindingTests
         var composed = new IpFamilyWizardMemberPreview(0, office, Guid.NewGuid(), IpWizardMemberStatus.Ready, null, null, Guid.NewGuid(), "X", BasisId,
             "national-phase", "key|" + office, "run|key|" + office, null, false, false, false, null, null, [], [], [], [], new Dictionary<string, string>(),
             ApproverId, null, null, null, []);
-        return IpWizardRunInputs.HashOf(FamilyId, BasisId, Action, request, [composed]);
+        return IpWizardRunInputs.InputsHash.Canonical.Of(FamilyId, BasisId, Action, request, [composed]).Hash;
     }
 
     private string Token(Guid? runId = null, Guid? family = null, Guid? basis = null, string action = Action, string? hash = null) =>
@@ -158,8 +158,12 @@ public sealed class IpWizardRunBindingTests
         var first = await Binding().BindAsync(ByToken(token), CancellationToken.None);
         var retry = await Binding().BindAsync(ByToken(token), CancellationToken.None);
 
-        first.Should().Be(new IpWizardBindResult(true, RunId, false, IpWizardBindStage.None, "bindable"));
-        retry.Should().Be(first, "a retry after a timeout binds the same run");
+        (first with { Run = null }).Should().Be(new IpWizardBindResult(true, RunId, false, IpWizardBindStage.None, "bindable"));
+        first.Run.Should().NotBeNull();
+        (first.Run!.RunId, first.Run.FamilyId, first.Run.BasisRightId, first.Run.Action, first.Run.CallerId, first.Run.RowExists)
+            .Should().Be((RunId, FamilyId, BasisId, Action, CallerId, false), "task 037b b2b (K4): the bound run carries what the gate and handle checked");
+        first.Run.InputsHash.Should().BeSameAs(InputsHash);
+        (retry with { Run = null }).Should().Be(first with { Run = null }, "a retry after a timeout binds the same run");
         NothingWasWritten();
     }
 
@@ -180,7 +184,8 @@ public sealed class IpWizardRunBindingTests
     {
         var result = await Binding().BindAsync(ByEngine(EngineRun, OpenIntent), CancellationToken.None);
 
-        result.Should().Be(new IpWizardBindResult(true, EngineRun, false, IpWizardBindStage.None, "bindable"));
+        (result with { Run = null }).Should().Be(new IpWizardBindResult(true, EngineRun, false, IpWizardBindStage.None, "bindable"));
+        result.Run!.RunId.Should().Be(EngineRun);
         _engine.Asked.Should().ContainSingle().Which.Should().Be((EngineRun, FamilyId, OpenIntent));
     }
 

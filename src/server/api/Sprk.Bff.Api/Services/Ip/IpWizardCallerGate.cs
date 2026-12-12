@@ -105,31 +105,42 @@ internal class IpWizardCallerGate
             RecordRouteAccessAuthorizationFilter.InsufficientRightsReasonCode, RecordRouteAccessAuthorizationFilter.InsufficientRightsDetail, traceId);
 
     /// <summary>Runs every check for the caller of <paramref name="callerToken"/>. Never throws, except the caller's own cancellation.</summary>
-    internal async Task<IpWizardGateResult> CheckAsync(string? callerToken, IpWizardGateSubject subject, CancellationToken ct)
+    internal async Task<IpWizardGateResult> CheckAsync(string? callerToken, IpWizardGateSubject subject, CancellationToken ct) =>
+        (await CheckCallerAsync(callerToken, subject, ct).ConfigureAwait(false)).Result;
+
+    /// <summary>
+    /// <see cref="CheckAsync"/>, with the caller's systemuser id the gate resolved under the caller's token (check 5) when it passed; <c>null</c>
+    /// on a refusal. Task 037b (b2b): the run's starter comes only from here, never from a request. The result itself is unchanged (no
+    /// caller on <see cref="IpWizardGateResult"/>), so a pass is still <see cref="IpWizardGateResult.Pass"/>.
+    /// </summary>
+    internal async Task<(IpWizardGateResult Result, Guid? CallerId)> CheckCallerAsync(string? callerToken, IpWizardGateSubject subject, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(subject);
         IpWizardGateResult result;
+        var resolved = new System.Runtime.CompilerServices.StrongBox<Guid>(Guid.Empty);
         try
         {
-            result = await DecideAsync(callerToken, subject, ct).ConfigureAwait(false);
+            result = await DecideAsync(callerToken, subject, resolved, ct).ConfigureAwait(false);
         }
         catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
         {
             _logger.LogWarning(ex, "[IP-WIZARD] caller gate faulted | FamilyId: {FamilyId} | BasisRightId: {BasisRightId}",
                 subject.FamilyId, subject.BasisRightId);
-            return IpWizardGateResult.Refuse("fault:" + ex.GetType().Name);
+            return (IpWizardGateResult.Refuse("fault:" + ex.GetType().Name), null);
         }
 
         if (!result.Passed)
         {
             _logger.LogWarning("[IP-WIZARD] caller gate refused | FamilyId: {FamilyId} | BasisRightId: {BasisRightId} | Reason: {Reason}",
                 subject.FamilyId, subject.BasisRightId, result.ReasonCode);
+            return (result, null);
         }
 
-        return result;
+        return (result, resolved.Value == Guid.Empty ? null : resolved.Value);
     }
 
-    private async Task<IpWizardGateResult> DecideAsync(string? callerToken, IpWizardGateSubject subject, CancellationToken ct)
+    private async Task<IpWizardGateResult> DecideAsync(
+        string? callerToken, IpWizardGateSubject subject, System.Runtime.CompilerServices.StrongBox<Guid> resolved, CancellationToken ct)
     {
         if (string.IsNullOrWhiteSpace(callerToken) || subject.FamilyId == Guid.Empty || subject.BasisRightId == Guid.Empty)
             return IpWizardGateResult.Refuse("subject_or_caller_missing");
@@ -160,6 +171,7 @@ internal class IpWizardCallerGate
         // 5. The caller is an enabled, internal person.
         if (await _probe.GetCallerSystemUserIdAsync(callerToken, ct).ConfigureAwait(false) is not { } caller || caller == Guid.Empty)
             return IpWizardGateResult.Refuse("caller_unresolved");
+        resolved.Value = caller;
         if (await EligibilityAsync(caller, ct).ConfigureAwait(false) != InternalShareEndpoints.ShareEligibility.Eligible)
             return IpWizardGateResult.Refuse("caller_not_eligible");
 

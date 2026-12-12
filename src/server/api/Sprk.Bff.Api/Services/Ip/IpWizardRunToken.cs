@@ -10,7 +10,7 @@ namespace Sprk.Bff.Api.Services.Ip;
 /// <summary>
 /// spaarke-ip-module-r1 task 037b (slice b2a; uac-r2 2026-12-11, run token item 3): THE inputs hash of a family wizard run, derived on the
 /// server. The preview puts it in the run token; the commit re-derives it from its own re-composition and compares; the run row stores the
-/// hash of the same canonical JSON (<see cref="IpWizardRunWriter.InputsHashOf"/>), so one function feeds all three.
+/// same canonical JSON and hash (<see cref="InputsHash.Canonical.Of"/>, the one factory), so one function feeds all three.
 /// </summary>
 /// <remarks>
 /// <para><b>What goes in (uac-r2 b1 review K2).</b> Only values the server re-composes from the request: the family and basis right, the action,
@@ -22,8 +22,8 @@ namespace Sprk.Bff.Api.Services.Ip;
 /// </remarks>
 internal static class IpWizardRunInputs
 {
-    /// <summary>The canonical inputs JSON (the run row's <c>sprk_inputs</c>).</summary>
-    internal static string CanonicalJson(
+    /// <summary>The canonical inputs JSON (the run row's <c>sprk_inputs</c>). Private: only <see cref="InputsHash.Canonical.Of"/> makes it, with its hash.</summary>
+    private static string CanonicalJson(
         Guid familyId, Guid basisRightId, string action, IpFamilyWizardRequest request, IReadOnlyList<IpFamilyWizardMemberPreview> composed)
     {
         ArgumentNullException.ThrowIfNull(request);
@@ -78,14 +78,10 @@ internal static class IpWizardRunInputs
         return Encoding.UTF8.GetString(buffer.ToArray());
     }
 
-    /// <summary>The inputs hash: <see cref="IpWizardRunWriter.InputsHashOf"/> of <see cref="CanonicalJson"/>.</summary>
-    internal static InputsHash HashOf(
-        Guid familyId, Guid basisRightId, string action, IpFamilyWizardRequest request, IReadOnlyList<IpFamilyWizardMemberPreview> composed) =>
-        InputsHash.Of(familyId, basisRightId, action, request, composed);
-
     /// <summary>
-    /// An inputs hash the server derived (uac-r2 b2a review K3): its only constructor is private and its only factory is <see cref="HashOf"/>
-    /// over the server's own re-composition, so the run binding (<see cref="IpWizardBindRequest.InputsHash"/>) cannot be handed a free string.
+    /// An inputs hash the server derived (uac-r2 b2a review K3): its only constructor is private and the only code that calls it is
+    /// <see cref="Canonical.Of"/>, which makes the canonical JSON and its hash together (uac-r2 pass 2, K4), so the run binding
+    /// (<see cref="IpWizardBindRequest.InputsHash"/>) and the run writer cannot be handed a free string or a hash of other JSON.
     /// </summary>
     internal sealed class InputsHash
     {
@@ -94,12 +90,39 @@ internal static class IpWizardRunInputs
         /// <summary>The hash as the run token and the run row hold it (64 lower-case hex characters).</summary>
         internal string Value { get; }
 
-        internal static InputsHash Of(
-            Guid familyId, Guid basisRightId, string action, IpFamilyWizardRequest request, IReadOnlyList<IpFamilyWizardMemberPreview> composed) =>
-            new(IpWizardRunWriter.InputsHashOf(CanonicalJson(familyId, basisRightId, action, request, composed)));
-
         /// <summary>The hash's value (it is no secret: a hash of request-derived values).</summary>
         public override string ToString() => Value;
+
+        /// <summary>
+        /// Task 037b (b2b; uac-r2 b1+b2a pass 2, K4): THE canonical inputs of a run and their hash, made together by the ONE factory
+        /// <see cref="Of"/> over the server's own re-composition. <see cref="IpWizardRunWriter.StartAsync"/> takes only this (with a bound run),
+        /// so the row's <c>sprk_inputs</c> and <c>sprk_inputshash</c> are always this JSON and its hash, and the hash equals the one bound.
+        /// </summary>
+        internal sealed class Canonical
+        {
+            private Canonical(string json, InputsHash hash)
+            {
+                Json = json;
+                Hash = hash;
+            }
+
+            /// <summary>The canonical inputs JSON (ids, codes, dates and member facts only).</summary>
+            internal string Json { get; }
+
+            /// <summary><see cref="IpWizardRunWriter.InputsHashOf"/> of <see cref="Json"/>.</summary>
+            internal InputsHash Hash { get; }
+
+            /// <summary>The ONE factory: the canonical JSON of the request as the server re-composed it, and its hash.</summary>
+            internal static Canonical Of(
+                Guid familyId, Guid basisRightId, string action, IpFamilyWizardRequest request, IReadOnlyList<IpFamilyWizardMemberPreview> composed)
+            {
+                var json = CanonicalJson(familyId, basisRightId, action, request, composed);
+                return new Canonical(json, new InputsHash(IpWizardRunWriter.InputsHashOf(json)));
+            }
+
+            /// <summary>Printed as the hash only: the JSON holds member facts and approvers.</summary>
+            public override string ToString() => Hash.Value;
+        }
     }
 
     private static void WriteId(Utf8JsonWriter json, string name, Guid? id)
@@ -135,7 +158,7 @@ internal sealed record IpWizardIssuedRunToken(string Token, DateTimeOffset Expir
 /// <param name="FamilyId">The basis right's family.</param>
 /// <param name="BasisRightId">The basis right.</param>
 /// <param name="Action">The wizard action code.</param>
-/// <param name="InputsHash">The inputs hash (<see cref="IpWizardRunInputs.HashOf"/>).</param>
+/// <param name="InputsHash">The inputs hash (<see cref="IpWizardRunInputs.InputsHash.Canonical.Of"/>).</param>
 internal sealed record IpWizardRunTokenPayload(byte Version, Guid RunId, Guid FamilyId, Guid BasisRightId, string Action, string InputsHash);
 
 /// <summary>

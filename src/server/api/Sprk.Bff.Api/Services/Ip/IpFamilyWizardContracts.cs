@@ -203,3 +203,81 @@ public sealed record IpWizardTaskPreview(string Code, string Name, DateOnly? Due
 
 /// <summary>A preview-level warning: a stable code and words.</summary>
 public sealed record IpWizardNotice(string Code, string Detail);
+
+// ── Task 037b (slice b2b): the synchronous commit ───────────────────────────────────────────────────────────────────────
+
+/// <summary>
+/// Who commits (task 037b b2b), from the server's own request context, never from a request body: the endpoint builds it from the
+/// authenticated request. The engine path (Decide lane, "stricter form") is a later slice: <see cref="IpFamilyWizardService.CommitAsync"/>
+/// refuses a caller that names an engine run until then.
+/// </summary>
+/// <param name="BearerToken">The caller's bearer token: the caller gate and every create check ask Dataverse as the caller.</param>
+/// <param name="ObjectId">The caller's Entra object id, when known.</param>
+/// <param name="EngineRunId">A rules engine run id (the engine path; not served by b2b).</param>
+/// <param name="EngineIntentId">The engine run's Confirm-gated intent (the engine path; not served by b2b).</param>
+/// <remarks>Printed with the token redacted.</remarks>
+internal sealed record IpWizardCommitCaller(string? BearerToken, Guid? ObjectId, Guid? EngineRunId = null, Guid? EngineIntentId = null)
+{
+    private bool PrintMembers(System.Text.StringBuilder builder)
+    {
+        builder.Append("BearerToken = ").Append(BearerToken is null ? "null" : IpWizardBindRequest.Redacted)
+            .Append(", ObjectId = ").Append(ObjectId)
+            .Append(", EngineRunId = ").Append(EngineRunId)
+            .Append(", EngineIntentId = ").Append(EngineIntentId);
+        return true;
+    }
+}
+
+/// <summary>A committed member's status (<see cref="IpFamilyWizardCommitMember.Status"/>).</summary>
+public static class IpWizardCommitMemberStatus
+{
+    /// <summary>Created by this call (Planned stage); the run's job links it.</summary>
+    public const string Created = "created";
+
+    /// <summary>This run created it earlier, or a concurrent request of this run did: nothing was written for it by this call.</summary>
+    public const string AlreadyCreated = "already-created";
+
+    /// <summary>Not written; <c>errorCode</c> says why.</summary>
+    public const string Refused = "refused";
+
+    /// <summary>Created by this call, and it cannot be evaluated yet (a required fact or link is missing; <c>errorCode</c> names it).</summary>
+    public const string Planned = "planned";
+}
+
+/// <summary>What the run's background job does next (<see cref="IpFamilyWizardCommitResult.JobState"/>).</summary>
+public static class IpWizardJobState
+{
+    /// <summary>Every creatable member exists; the links, the Decision Record and the creating Actions are being completed (the wizard shows
+    /// "being completed"). Task 037b b3 picks the run up from its row.</summary>
+    public const string LinksPending = "links-pending";
+
+    /// <summary>A member create failed: the run is Failed and a retry of the same commit (same run token) re-drives it.</summary>
+    public const string Failed = "failed";
+
+    /// <summary>The run is complete: nothing more happens.</summary>
+    public const string Completed = "completed";
+}
+
+/// <summary>The commit's answer (task 037b b2b). Ids, codes and statuses only: never the run row's inputs, members, requester or reason.</summary>
+/// <param name="RunId">The bound run id.</param>
+/// <param name="FamilyId">The family every member joined.</param>
+/// <param name="JobState">One of <see cref="IpWizardJobState"/>.</param>
+/// <param name="Members">One entry per requested member, in request order.</param>
+public sealed record IpFamilyWizardCommitResult(string RunId, Guid FamilyId, string JobState, IReadOnlyList<IpFamilyWizardCommitMember> Members)
+{
+    /// <summary>The whole-request refusal (never serialized): the caller gate's one 403, a 400, or a read's own failure. Nothing was written.</summary>
+    internal IResult? Failure { get; init; }
+
+    /// <summary>Whether this call created at least one member (the route's 201 rather than 200).</summary>
+    internal bool CreatedAny => Members.Any(m => m.Status is IpWizardCommitMemberStatus.Created or IpWizardCommitMemberStatus.Planned);
+
+    internal static IpFamilyWizardCommitResult RefusedWith(IResult failure) => new(string.Empty, Guid.Empty, string.Empty, []) { Failure = failure };
+}
+
+/// <summary>One committed member.</summary>
+/// <param name="Index">Its position in the request (0-based).</param>
+/// <param name="RunKey">Run id + member key, when the member has one.</param>
+/// <param name="Status">One of <see cref="IpWizardCommitMemberStatus"/>.</param>
+/// <param name="RightId">The right, for created, planned and already-created (an already-created right only when the caller can read it).</param>
+/// <param name="ErrorCode">For refused and planned: a code of the wizard's storable list (task 037b b2b notes), else <c>null</c>.</param>
+public sealed record IpFamilyWizardCommitMember(int Index, string? RunKey, string Status, Guid? RightId, string? ErrorCode);

@@ -108,8 +108,28 @@ internal sealed class IpWizardRunWriter
     /// <see cref="IpWizardRunStartOutcome.NotBindable"/> otherwise, with nothing written. Reads and writes as the application: call it
     /// only after the commit's caller checks.
     /// </summary>
+    /// <exception cref="ArgumentException">The start is malformed, or <paramref name="inputs"/> is not the inputs <paramref name="run"/> was
+    /// bound with (another hash).</exception>
+    /// <remarks>Task 037b (b2b; uac-r2 b1+b2a pass 2, K4): THE start. It takes only a run the binding bound (<see cref="IpWizardBoundRun"/>,
+    /// minted by <see cref="IpWizardRunBinding"/> after its gate) and the ONE factory's canonical inputs with their hash
+    /// (<see cref="IpWizardRunInputs.InputsHash.Canonical.Of"/>), never a raw run id, action or JSON; the row's hash is therefore the bind's.
+    /// The starter is the caller the gate resolved.</remarks>
+    internal Task<IpWizardRunStartResult> StartAsync(
+        IpWizardBoundRun run, IpWizardRunInputs.InputsHash.Canonical inputs, int memberCount, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(run);
+        ArgumentNullException.ThrowIfNull(inputs);
+        if (!string.Equals(inputs.Hash.Value, run.InputsHash.Value, StringComparison.Ordinal))
+            throw new ArgumentException("The inputs are not the inputs the run was bound with.", nameof(inputs));
+        return StartRowAsync(new IpWizardRunStart(run.RunId, run.FamilyId, run.BasisRightId, run.Action, run.CallerId, inputs.Json, memberCount), ct);
+    }
+
+    /// <summary>
+    /// <see cref="StartAsync"/>'s body over its validated shape. Referenced only by this writer (pinned by <c>IpWizardRunBindingGuardTests</c>):
+    /// no BFF code starts a run from a raw id, action or JSON. The writer's own tests drive it directly.
+    /// </summary>
     /// <exception cref="ArgumentException">The start is malformed (an empty id, an unknown action, inputs that are not a JSON object).</exception>
-    internal async Task<IpWizardRunStartResult> StartAsync(IpWizardRunStart start, CancellationToken ct)
+    internal async Task<IpWizardRunStartResult> StartRowAsync(IpWizardRunStart start, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(start);
         Validate(start);

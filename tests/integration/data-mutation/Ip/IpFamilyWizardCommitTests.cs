@@ -1,0 +1,517 @@
+using System.Data;
+using System.Net;
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using FluentAssertions;
+using Microsoft.AspNetCore.DataProtection;
+using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Http.HttpResults;
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Xrm.Sdk;
+using Microsoft.Xrm.Sdk.Query;
+using Moq;
+using Spaarke.Core.Auth;
+using Spaarke.Dataverse;
+using Spaarke.Dataverse.Ip;
+using Sprk.Bff.Api.Api.Ip;
+using Sprk.Bff.Api.Infrastructure.ExternalAccess;
+using Sprk.Bff.Api.Services.Ai.Nodes;
+using Sprk.Bff.Api.Services.Dataverse.FieldMapping;
+using Sprk.Bff.Api.Services.Ip;
+using Sprk.Bff.Api.Services.RecordCreation;
+using Sprk.Bff.Api.Services.Rules.Evaluation;
+using Sprk.Bff.Api.Tests.Shared.Ip;
+using Sprk.Bff.Api.Tests.TestInfrastructure;
+using Xunit;
+
+namespace Sprk.Bff.Api.Tests.Integration.DataMutation.Ip;
+
+/// <summary>
+/// spaarke-ip-module-r1 task 037b (slice b2b): the family wizard's synchronous commit (<see cref="IpFamilyWizardService.CommitAsync"/>) over the
+/// real preview composition, caller gate, run binding, run token and run writer. Module boundaries: the caller's Dataverse
+/// (<see cref="IpWizardDataverse"/>), the application's Dataverse (an in-memory run table with its run-id key and row version, the family's
+/// rights as the application sees them, the Planned stage), Dataverse's answers for the caller (<see cref="CallerRecordAccessProbe"/>'s virtual
+/// questions) and the create pipeline (<see cref="IpWizardMemberWriter.CreateThroughPipelineAsync"/>: an in-memory right table with the
+/// run key's alternate key enforced). KEEP path: tests/integration/data-mutation (ADR-038, write paths and retries).
+/// </summary>
+public sealed class IpFamilyWizardCommitTests
+{
+    private const string CallerToken = "caller-bearer-token";
+    private const string Action = "pct-national-phase";
+    private static readonly Guid Family = Guid.Parse("037b2b00-0000-4000-8000-0000000000f1");
+    private static readonly Guid Pct = Guid.Parse("037b2b00-0000-4000-8000-0000000000b0");
+    private static readonly Guid CallerId = Guid.Parse("037b2b00-0000-4000-8000-00000000000a");
+    private static readonly Guid OtherUser = Guid.Parse("037b2b00-0000-4000-8000-00000000000b");
+    private static readonly Guid StageId = Guid.Parse("037b2b00-0000-4000-8000-0000000000c0");
+
+    private readonly IpWizardDataverse _user = IpWizardDataverse.WithSeed("XA", "XB", "XC");
+    private readonly IGenericEntityService _reference;
+    private readonly Mock<IGenericEntityService> _app = new(MockBehavior.Loose);
+    private readonly Mock<CallerRecordAccessProbe> _probe;
+    private readonly Mock<NotificationRecipientAccess> _recipients = NotificationRecipientAccessDoubles.Answering(NotificationRecipientDecision.Allowed);
+    private readonly Dictionary<(string Set, Guid Id), AccessRights> _rights = new()
+    {
+        [("sprk_ipfamilies", Family)] = AccessRights.Read | AccessRights.Write | AccessRights.AppendTo,
+        [("sprk_iprights", Pct)] = AccessRights.Read | AccessRights.AppendTo,
+    };
+    private readonly List<Entity> _runs = [];
+    private readonly List<string> _events = [];
+    private readonly object _gate = new();
+    private readonly IpWizardRunTokenProtector _tokens = new(new EphemeralDataProtectionProvider(), TimeProvider.System);
+    private readonly FakeMembers _members;
+    private int _version = 1;
+
+    public IpFamilyWizardCommitTests()
+    {
+        _user.AddRight(Family, "WO-PAT-PCT", "WO", lifecycle: 659490001, id: Pct);
+        _reference = _user.AsApp();
+        _members = new FakeMembers(this);
+
+        _probe = new Mock<CallerRecordAccessProbe>(MockBehavior.Loose, new HttpClient(), new ConfigurationBuilder().Build(),
+            NullLogger<CallerRecordAccessProbe>.Instance, null!, null!);
+        _probe.Setup(p => p.GetCallerRightsAsync(It.IsAny<string?>(), It.IsAny<string>(), It.IsAny<Guid>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync((string? token, string set, Guid id, CancellationToken _) =>
+                token == CallerToken && _rights.TryGetValue((set, id), out var r) ? r : AccessRights.None);
+        _probe.Setup(p => p.CallerHoldsPrivilegeAsync(CallerToken, It.IsAny<string>(), It.IsAny<CancellationToken>())).ReturnsAsync(true);
+        _probe.Setup(p => p.GetCallerSystemUserIdAsync(CallerToken, It.IsAny<CancellationToken>())).ReturnsAsync(CallerId);
+
+        _app.Setup(a => a.RetrieveAsync("systemuser", It.IsAny<Guid>(), It.IsAny<string[]>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync((string _, Guid id, string[] _, CancellationToken _) => new Entity("systemuser", id)
+            {
+                ["isdisabled"] = false, ["accessmode"] = new OptionSetValue(0), ["sprk_isexternal"] = false,
+            });
+        _app.Setup(a => a.RetrieveMultipleAsync(It.IsAny<QueryExpression>(), It.IsAny<CancellationToken>()))
+            .Returns((QueryExpression q, CancellationToken ct) => q.EntityName switch
+            {
+                "sprk_ipwizardrun" => Task.FromResult(RunsOf(q)),
+                "sprk_ipright" => Task.FromResult(RightsAsTheApp(q)),
+                "sprk_ipstage_ref" => Task.FromResult(new EntityCollection([new Entity("sprk_ipstage_ref", StageId)
+                {
+                    ["sprk_iptype"] = 659490000L, ["sprk_lifecycle"] = 659490000L, ["sprk_order"] = 1L,
+                }])),
+                _ => _reference.RetrieveMultipleAsync(q, ct),
+            });
+        _app.Setup(a => a.CreateAsync(It.IsAny<Entity>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync((Entity row, CancellationToken _) =>
+            {
+                lock (_gate)
+                {
+                    if (_runs.Any(r => (string)r["sprk_runid"] == (string)row["sprk_runid"]))
+                        throw new InvalidOperationException("A record with matching key values already exists (0x80060892).");
+                    var stored = new Entity(row.LogicalName, Guid.NewGuid()) { RowVersion = (++_version).ToString(System.Globalization.CultureInfo.InvariantCulture) };
+                    foreach (var (k, v) in row.Attributes)
+                        stored[k] = v;
+                    stored["sprk_createdbyperson"] ??= new EntityReference("systemuser", CallerId);
+                    _runs.Add(stored);
+                    _events.Add("run-created");
+                    return stored.Id;
+                }
+            });
+        _app.Setup(a => a.UpdateIfRowVersionMatchesAsync("sprk_ipwizardrun", It.IsAny<Guid>(), It.IsAny<string>(),
+                It.IsAny<Dictionary<string, object>>(), It.IsAny<CancellationToken>()))
+            .Returns((string _, Guid id, string version, Dictionary<string, object> fields, CancellationToken _) =>
+            {
+                lock (_gate)
+                {
+                    var row = _runs.Single(r => r.Id == id);
+                    if (row.RowVersion != version)
+                        throw new DBConcurrencyException("ConcurrencyVersionMismatch (0x80060882)");
+                    foreach (var (k, v) in fields)
+                        row[k] = v is DBNull ? null : v;
+                    row.RowVersion = (++_version).ToString(System.Globalization.CultureInfo.InvariantCulture);
+                    _events.Add("run-progress");
+                    return Task.CompletedTask;
+                }
+            });
+    }
+
+    // =====================================================================================
+    // Harness
+    // =====================================================================================
+
+    private IpFamilyWizardService Service()
+    {
+        var gate = new OpenWallGate(this);
+        var runs = new IpWizardRunWriter(_app.Object, new RecordOwnershipResolverDouble(), TimeProvider.System, NullLogger<IpWizardRunWriter>.Instance);
+        var binding = new IpWizardRunBinding(gate, _tokens, new UnavailableEngineRunConfirmation(), runs, NullLogger<IpWizardRunBinding>.Instance);
+        var mappings = new Mock<IFieldMappingDataverseService>();
+        mappings.Setup(m => m.GetFieldMappingProfilesForPurposeWithRulesAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<string>(), true, It.IsAny<CancellationToken>()))
+            .ReturnsAsync([]);
+        return new IpFamilyWizardService(_user, _app.Object, mappings.Object, new NoEngineTasksPreview(), _tokens, binding, runs, _members,
+            NullLogger<IpFamilyWizardService>.Instance);
+    }
+
+    private static IpFamilyWizardRequest Request(string? token, params IpFamilyWizardMemberRequest[] members) =>
+        new(Pct, Action, members.Length > 0 ? members : [new IpFamilyWizardMemberRequest("XA"), new IpFamilyWizardMemberRequest("XB")], RunToken: token);
+
+    private static readonly IpWizardCommitCaller Caller = new(CallerToken, Guid.NewGuid());
+
+    private async Task<(IpFamilyWizardRequest Request, string Token, IpFamilyWizardPreview Preview)> PreviewedAsync(params IpFamilyWizardMemberRequest[] members)
+    {
+        var preview = (await Service().PreviewAsync(Request(null, members), "t-preview", default)).Should().BeOfType<Ok<IpFamilyWizardPreview>>().Subject.Value!;
+        return (Request(preview.RunToken, members), preview.RunToken, preview);
+    }
+
+    private Task<IpFamilyWizardCommitResult> CommitAsync(IpFamilyWizardRequest request, IpWizardCommitCaller? caller = null) =>
+        Service().CommitAsync(request, caller ?? Caller, "t-commit", default);
+
+    private List<JsonObject> RunRights(string runId) =>
+        [.. _user.Rows("sprk_iprights").Where(r => r["sprk_filingbatchid"]?.GetValue<string>() == runId)];
+
+    private void NothingWritten()
+    {
+        _runs.Should().BeEmpty("no run row");
+        _members.Bodies.Should().BeEmpty("no member right");
+        _user.Writes.Should().BeEmpty();
+    }
+
+    private EntityCollection RunsOf(QueryExpression q)
+    {
+        var runId = (string)q.Criteria.Conditions.Single(c => c.AttributeName == "sprk_runid").Values.Single();
+        lock (_gate)
+        {
+            var found = new EntityCollection();
+            foreach (var r in _runs.Where(r => (string)r["sprk_runid"] == runId))
+            {
+                var copy = new Entity(r.LogicalName, r.Id) { RowVersion = r.RowVersion };
+                foreach (var (k, v) in r.Attributes)
+                    copy[k] = v;
+                found.Entities.Add(copy);
+            }
+
+            return found;
+        }
+    }
+
+    /// <summary>The family's rights as the application reads them (hidden rows included): Equal conditions on id, family.</summary>
+    private EntityCollection RightsAsTheApp(QueryExpression q)
+    {
+        static string KeyOf(string column) => column switch
+        {
+            "sprk_iprightid" => "sprk_iprightid",
+            _ => "_" + column + "_value",
+        };
+
+        var found = new EntityCollection();
+        List<JsonObject> rows;
+        lock (_gate)
+            rows = [.. _user.Rows("sprk_iprights")];
+        foreach (var row in rows.Where(r => q.Criteria.Conditions.All(c => r[KeyOf(c.AttributeName)]?.ToString() == Convert.ToString(c.Values.Single()))))
+        {
+            var e = new Entity("sprk_ipright", Guid.Parse(row["sprk_iprightid"]!.GetValue<string>()));
+            foreach (var column in new[] { "sprk_parentrightid", "sprk_officeid", "sprk_filingtypeid" })
+            {
+                if (row["_" + column + "_value"]?.GetValue<string>() is { } id)
+                    e[column] = new EntityReference("x", Guid.Parse(id));
+            }
+
+            e["sprk_lifecycle"] = row["sprk_lifecycle"]?.GetValue<long>();
+            e["sprk_filingbatchid"] = row["sprk_filingbatchid"]?.GetValue<string>();
+            found.Entities.Add(e);
+        }
+
+        return found;
+    }
+
+    private sealed class OpenWallGate(IpFamilyWizardCommitTests t) : IpWizardCallerGate(
+        t._probe.Object, null!, t._recipients.Object, t._app.Object, NullLogger<IpWizardCallerGate>.Instance)
+    {
+        internal override Task<SecureShareWallDecision> CallerWallAsync(Guid callerId, Guid familyId, CancellationToken ct) =>
+            Task.FromResult(new SecureShareWallDecision(SecureShareWallOutcome.NotWalled, []));
+    }
+
+    /// <summary>The create pipeline over the caller's right table, with the run key's alternate key (filing batch + member key) enforced.</summary>
+    private sealed class FakeMembers(IpFamilyWizardCommitTests t) : IpWizardMemberWriter(null!, null!, null!, null!, NullLogger<IpWizardMemberWriter>.Instance)
+    {
+        public List<JsonElement> Bodies { get; } = [];
+
+        public HashSet<string> Failing { get; } = new(StringComparer.Ordinal);
+
+        public TimeSpan Delay { get; set; } = TimeSpan.Zero;
+
+        internal override async Task<RecordCreationOutcome> CreateThroughPipelineAsync(RecordCreationRequest request, IpWizardCommitCaller caller, CancellationToken ct)
+        {
+            if (Delay > TimeSpan.Zero)
+                await Task.Delay(Delay, ct);
+            var body = ((RecordCreationPayload.WebApi)request.Payload).Body;
+            var batch = body.GetProperty("sprk_filingbatchid").GetString()!;
+            var key = body.GetProperty("sprk_wizardmemberkey").GetString()!;
+            lock (t._gate)
+            {
+                Bodies.Add(body.Clone());
+                if (Failing.Contains(key))
+                    return new RecordCreationOutcome { Refusal = new RecordCreationRefusal(RecordCreationRefusalKind.Unavailable, "dataverse_unavailable", "down") };
+                if (t._user.Rows("sprk_iprights").Any(r => r["sprk_filingbatchid"]?.GetValue<string>() == batch && r["sprk_wizardmemberkey"]?.GetValue<string>() == key))
+                    throw new HttpRequestException("A record with matching key values already exists.", null, HttpStatusCode.PreconditionFailed);
+                t._events.Add("member-created");
+                var id = Guid.NewGuid();
+                t._user.Add("sprk_iprights", new JsonObject
+                {
+                    ["sprk_iprightid"] = id.ToString(),
+                    ["_sprk_familyid_value"] = Family.ToString(),
+                    ["_sprk_filingtypeid_value"] = IdIn(body, "sprk_FilingTypeId@odata.bind"),
+                    ["_sprk_officeid_value"] = IdIn(body, "sprk_OfficeId@odata.bind"),
+                    ["_sprk_parentrightid_value"] = body.TryGetProperty("sprk_ParentRightId@odata.bind", out _) ? IdIn(body, "sprk_ParentRightId@odata.bind") : null,
+                    ["sprk_iptype"] = 659490000,
+                    ["sprk_lifecycle"] = 659490000L,
+                    ["sprk_filingbatchid"] = batch,
+                    ["sprk_wizardmemberkey"] = key,
+                });
+                return new RecordCreationOutcome { CreatedId = id };
+            }
+        }
+
+        internal override Task<IReadOnlyDictionary<string, IReadOnlyList<(int Value, string Label)>>> ReadFactOptionsAsync(CancellationToken ct) =>
+            Task.FromResult<IReadOnlyDictionary<string, IReadOnlyList<(int Value, string Label)>>>(new Dictionary<string, IReadOnlyList<(int Value, string Label)>>
+            {
+                ["sprk_entitysize"] = [(100000000, "Large"), (100000001, "Small"), (100000002, "Micro")],
+                ["sprk_markform"] = [(100000000, "Word"), (100000003, "3D shape")],
+                ["sprk_kindofmark"] = [(100000000, "Individual")],
+            });
+
+        private static string IdIn(JsonElement body, string bind)
+        {
+            var text = body.GetProperty(bind).GetString()!;
+            return text[(text.IndexOf('(') + 1)..text.IndexOf(')')];
+        }
+    }
+
+    // =====================================================================================
+    // Must not fire: a new run, and its retries
+    // =====================================================================================
+
+    [Fact]
+    public async Task Commit_ANewRun_WritesTheRunRowFirst_ThenEachMemberPlanned_AndAnswersCreatedWithLinksPending()
+    {
+        var (request, token, preview) = await PreviewedAsync();
+
+        var result = await CommitAsync(request);
+
+        result.Failure.Should().BeNull();
+        result.RunId.Should().Be(preview.RunId);
+        result.FamilyId.Should().Be(Family);
+        result.JobState.Should().Be(IpWizardJobState.LinksPending);
+        result.Members.Select(m => (m.Index, m.Status)).Should().Equal((0, IpWizardCommitMemberStatus.Created), (1, IpWizardCommitMemberStatus.Created));
+        result.Members.Should().OnlyContain(m => m.RightId != null && m.RunKey!.StartsWith(preview.RunId + "|", StringComparison.Ordinal));
+        result.CreatedAny.Should().BeTrue("201");
+        _events.First().Should().Be("run-created", "the run row is the audit anchor, written before any member right (uac-r2 037b condition 1)");
+        RunRights(preview.RunId).Should().HaveCount(2);
+
+        var run = _runs.Should().ContainSingle().Subject;
+        ((OptionSetValue)run["sprk_status"]).Value.Should().Be((int)IpWizardRunStatus.Completing);
+        run["sprk_linkspending"].Should().Be(true);
+        ((EntityReference)run["sprk_createdbyperson"]).Id.Should().Be(CallerId, "the starter is the caller the gate resolved");
+        // K4: the row's hash is the hash the run was bound with (the token's, re-derived by the server).
+        run["sprk_inputshash"].Should().Be(_tokens.TryRead(token)!.InputsHash);
+        IpWizardRunWriter.InputsHashOf((string)run["sprk_inputs"]).Should().Be((string)run["sprk_inputshash"]);
+    }
+
+    [Fact]
+    public async Task Commit_TheMemberBody_IsTheServersOwn_PlannedStage_NoOwnerOrPartyColumn_AndTheTokenIsNeverStored()
+    {
+        var (request, token, _) = await PreviewedAsync(new IpFamilyWizardMemberRequest("XA", new Dictionary<string, string?> { ["entitySize"] = "small" }));
+
+        await CommitAsync(request);
+
+        var body = _members.Bodies.Should().ContainSingle().Subject;
+        body.EnumerateObject().Select(p => p.Name).Should().BeSubsetOf(IpWizardMemberWriter.BodyKeys);
+        body.GetProperty("sprk_StageId@odata.bind").GetString().Should().Be($"/sprk_ipstage_refs({StageId:D})", "every member is created Planned");
+        body.GetProperty("sprk_entitysize").GetInt32().Should().Be(100000001, "the fact's label maps to its option value");
+        body.GetProperty("sprk_name").GetString().Should().NotBeNullOrWhiteSpace("no mapping profile names it, so the server does");
+        body.EnumerateObject().Should().NotContain(p => p.Name.StartsWith("ownerid", StringComparison.Ordinal) || p.Name.Contains("Inventor", StringComparison.Ordinal)
+                                                         || p.Name.Contains("Ownership", StringComparison.Ordinal));
+        // The run token is a handle, never stored (uac-r2 run token item 2).
+        body.GetRawText().Should().NotContain(token);
+        _runs.SelectMany(r => r.Attributes.Values).OfType<string>().Should().NotContain(v => v.Contains(token, StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task Commit_RetriedWithTheSameToken_AnswersAlreadyCreated_AndCreatesNoSecondMember()
+    {
+        var (request, _, preview) = await PreviewedAsync();
+        await CommitAsync(request);
+        var bodies = _members.Bodies.Count;
+
+        var retry = await CommitAsync(request);
+
+        retry.Failure.Should().BeNull();
+        retry.Members.Should().OnlyContain(m => m.Status == IpWizardCommitMemberStatus.AlreadyCreated && m.RightId != null);
+        retry.CreatedAny.Should().BeFalse("200");
+        _members.Bodies.Should().HaveCount(bodies, "no create was attempted for a member this run already created");
+        RunRights(preview.RunId).Should().HaveCount(2);
+        _runs.Should().ContainSingle();
+    }
+
+    [Fact]
+    public async Task Commit_APartialFailure_LeavesTheRunFailedAndRedrivable_AndTheRetryCreatesOnlyTheMissingMember()
+    {
+        var (request, _, preview) = await PreviewedAsync();
+        var failingKey = preview.Members[1].MemberKey!;
+        _members.Failing.Add(failingKey);
+
+        var first = await CommitAsync(request);
+
+        first.JobState.Should().Be(IpWizardJobState.Failed);
+        first.Members.Select(m => m.Status).Should().Equal(IpWizardCommitMemberStatus.Created, IpWizardCommitMemberStatus.Refused);
+        first.Members[1].ErrorCode.Should().Be(IpErrorCodes.CheckFailed, "a fault code is not on the stable list");
+        var run = _runs.Single();
+        ((OptionSetValue)run["sprk_status"]).Value.Should().Be((int)IpWizardRunStatus.Failed);
+        run["sprk_statusreason"].Should().Be(IpFamilyWizardService.MemberCreateFailedReason);
+
+        _members.Failing.Clear();
+        _members.Bodies.Clear();
+        var retry = await CommitAsync(request);
+
+        retry.JobState.Should().Be(IpWizardJobState.LinksPending);
+        retry.Members.Select(m => m.Status).Should().Equal(IpWizardCommitMemberStatus.AlreadyCreated, IpWizardCommitMemberStatus.Created);
+        _members.Bodies.Should().ContainSingle().Which.GetProperty("sprk_wizardmemberkey").GetString().Should().Be(failingKey);
+        RunRights(preview.RunId).Should().HaveCount(2);
+        ((OptionSetValue)_runs.Single()["sprk_status"]).Value.Should().Be((int)IpWizardRunStatus.Completing);
+    }
+
+    [Fact]
+    public async Task Commit_TwoConcurrentSubmitsOfOneRun_CreateEachMemberOnce_NoCheckThenCreate()
+    {
+        var (request, _, preview) = await PreviewedAsync(
+            new IpFamilyWizardMemberRequest("XA"), new IpFamilyWizardMemberRequest("XB"), new IpFamilyWizardMemberRequest("XC"));
+        _members.Delay = TimeSpan.FromMilliseconds(30);
+
+        var results = await Task.WhenAll(CommitAsync(request), CommitAsync(request));
+
+        RunRights(preview.RunId).GroupBy(r => r["sprk_wizardmemberkey"]!.GetValue<string>()).Should().HaveCount(3).And.OnlyContain(g => g.Count() == 1);
+        results.Should().OnlyContain(r => r.Failure == null && r.JobState == IpWizardJobState.LinksPending);
+        results.SelectMany(r => r.Members).Should().OnlyContain(m => m.Status == IpWizardCommitMemberStatus.Created || m.Status == IpWizardCommitMemberStatus.AlreadyCreated);
+        _runs.Should().ContainSingle("the run id's key binds the second start to the first row");
+    }
+
+    // =====================================================================================
+    // Existing rows (uac-r2 b1+b2a pass 2)
+    // =====================================================================================
+
+    [Fact]
+    public async Task Commit_OfACompletedRun_WritesNothing_AndAnswersAlreadyCreated()
+    {
+        var (request, _, _) = await PreviewedAsync();
+        await CommitAsync(request);
+        _runs.Single()["sprk_status"] = new OptionSetValue((int)IpWizardRunStatus.Completed);
+        _events.Clear();
+        _members.Bodies.Clear();
+
+        var again = await CommitAsync(request);
+
+        again.JobState.Should().Be(IpWizardJobState.Completed);
+        again.Members.Should().OnlyContain(m => m.Status == IpWizardCommitMemberStatus.AlreadyCreated);
+        _events.Should().BeEmpty("a completed run is final: no member and no progress write");
+        _members.Bodies.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task Commit_OfAnotherPersonsRun_IsTheGenericRefusal_AndNeverReturnsRunRowContent()
+    {
+        var (request, _, _) = await PreviewedAsync();
+        await CommitAsync(request);
+        _runs.Single()["sprk_createdbyperson"] = new EntityReference("systemuser", OtherUser);
+        _runs.Single()["sprk_status"] = new OptionSetValue((int)IpWizardRunStatus.Failed);
+        _events.Clear();
+        _members.Bodies.Clear();
+
+        var result = await CommitAsync(request);
+
+        result.Failure.Should().BeEquivalentTo(IpWizardCallerGate.Refusal("t-commit"), "completing another person's run is b2c; until then the one refusal");
+        _events.Should().BeEmpty();
+        _members.Bodies.Should().BeEmpty();
+        var json = JsonSerializer.Serialize(result);
+        json.Should().NotContain(OtherUser.ToString()).And.NotContain("inputs").And.NotContain("members\":[{\"index\":0,\"memberKey");
+    }
+
+    [Fact]
+    public async Task Commit_TheAnswer_NeverCarriesTheRunRowsInputsMembersRequesterOrReason()
+    {
+        var (request, _, _) = await PreviewedAsync();
+
+        var result = await CommitAsync(request);
+
+        var json = JsonSerializer.SerializeToElement(result, new JsonSerializerOptions(JsonSerializerDefaults.Web));
+        json.EnumerateObject().Select(p => p.Name).Should().BeEquivalentTo("runId", "familyId", "jobState", "members");
+        json.GetRawText().Should().NotContain(CallerId.ToString()).And.NotContain("sprk_");
+    }
+
+    // =====================================================================================
+    // Must fire: refused before any write
+    // =====================================================================================
+
+    [Fact]
+    public async Task Commit_ACallerWithoutWriteOnTheFamily_IsRefusedAtTheGate_BeforeAnyWrite()
+    {
+        var (request, _, _) = await PreviewedAsync();
+        _rights[("sprk_ipfamilies", Family)] = AccessRights.Read;
+
+        var result = await CommitAsync(request);
+
+        result.Failure.Should().BeEquivalentTo(IpWizardCallerGate.Refusal("t-commit"));
+        NothingWritten();
+    }
+
+    [Fact]
+    public async Task Commit_WithoutARunToken_OrWithAnEngineRun_IsTheGenericRefusal_NothingWritten()
+    {
+        var (request, _, _) = await PreviewedAsync();
+
+        var noToken = await CommitAsync(request with { RunToken = null });
+        var engine = await CommitAsync(request, Caller with { EngineRunId = Guid.NewGuid(), EngineIntentId = Guid.NewGuid() });
+
+        noToken.Failure.Should().BeEquivalentTo(IpWizardCallerGate.Refusal("t-commit"));
+        engine.Failure.Should().BeEquivalentTo(IpWizardCallerGate.Refusal("t-commit"), "the engine path is a later slice");
+        NothingWritten();
+    }
+
+    [Fact]
+    public async Task Commit_AWalledDuplicate_IsRefusedExactlyAsAnUnknownOffice_AllOrNothing()
+    {
+        var (walledRequest, _, preview) = await PreviewedAsync(new IpFamilyWizardMemberRequest("XA"));
+        // An open right of the family at the member's parent, office and filing type that the caller cannot read.
+        var member = preview.Members[0];
+        var hidden = Guid.NewGuid();
+        _user.Add("sprk_iprights", new JsonObject
+        {
+            ["sprk_iprightid"] = hidden.ToString(), ["_sprk_familyid_value"] = Family.ToString(),
+            ["_sprk_filingtypeid_value"] = member.FilingTypeId.ToString(), ["_sprk_officeid_value"] = member.OfficeId.ToString(),
+            ["_sprk_parentrightid_value"] = member.ParentRightId?.ToString(), ["sprk_lifecycle"] = 659490001L,
+        });
+        _user.Hidden.Add(hidden);
+
+        var walled = await CommitAsync(walledRequest);
+        var (unknownRequest, _, _) = await PreviewedAsync(new IpFamilyWizardMemberRequest("ZZ"));
+        var unknown = await CommitAsync(unknownRequest);
+
+        var w = walled.Failure.Should().BeOfType<ProblemHttpResult>().Subject;
+        var u = unknown.Failure.Should().BeOfType<ProblemHttpResult>().Subject;
+        w.StatusCode.Should().Be(u.StatusCode);
+        w.ProblemDetails.Detail.Should().Be(u.ProblemDetails.Detail);
+        w.ProblemDetails.Extensions["errorCode"].Should().Be(u.ProblemDetails.Extensions["errorCode"]);
+        NothingWritten();
+    }
+
+    // =====================================================================================
+    // Facts
+    // =====================================================================================
+
+    [Fact]
+    public async Task Commit_AnUnknownOrInapplicableFact_RefusesThatMemberOnly_WithAStableCode()
+    {
+        var (request, _, _) = await PreviewedAsync(
+            new IpFamilyWizardMemberRequest("XA", new Dictionary<string, string?> { ["entitySize"] = "huge" }),
+            new IpFamilyWizardMemberRequest("XB", new Dictionary<string, string?> { ["markForm"] = "word" }),
+            new IpFamilyWizardMemberRequest("XC"));
+
+        var result = await CommitAsync(request);
+
+        result.Members.Select(m => (m.Status, m.ErrorCode)).Should().Equal(
+            (IpWizardCommitMemberStatus.Refused, IpRefusalCodes.ClassificationUndecided),
+            (IpWizardCommitMemberStatus.Refused, IpRefusalCodes.IpTypeMismatch),
+            (IpWizardCommitMemberStatus.Created, (string?)null));
+        result.Members.Select(m => m.ErrorCode).Where(c => c != null)
+            .Should().OnlyContain(c => Sprk.Bff.Api.Services.Signals.DecisionRecordWriter.IpFamilyWizardStorableRefusalCodes.Contains(c!));
+    }
+}

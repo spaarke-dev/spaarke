@@ -105,7 +105,7 @@ public class IpFamilyWizardWalledItemsTests
             .ReturnsAsync([]);
         var service = new IpFamilyWizardService(user, user.AsApp(), mappings.Object, new NoEngineTasksPreview(),
             new IpWizardRunTokenProtector(new Microsoft.AspNetCore.DataProtection.EphemeralDataProtectionProvider(), TimeProvider.System),
-            NullLogger<IpFamilyWizardService>.Instance);
+            null!, null!, null!, NullLogger<IpFamilyWizardService>.Instance);
         var result = await service.PreviewAsync(new IpFamilyWizardRequest(Pct, "pct-national-phase",
             offices.Select(o => new IpFamilyWizardMemberRequest(o)).ToList(), "5b1e0a36-0000-4000-8000-0000000000a0"), "trace-036", default);
         user.Writes.Should().BeEmpty();

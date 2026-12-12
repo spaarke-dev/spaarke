@@ -41,6 +41,9 @@ public static class IpModule
         services.AddSingleton<Sprk.Bff.Api.Services.Ip.IpWizardRunTokenProtector>();
         services.AddScoped<Sprk.Bff.Api.Services.Ip.IpWizardCallerGate>();
         services.AddScoped<Sprk.Bff.Api.Services.Ip.IpWizardRunBinding>();
+        // Task 037b (b2b): THE writer of the wizard's member rights (scoped: it creates as the request's caller through RecordCreationService).
+        // Justification (CLAUDE.md section 11) in its remarks and notes/task-037b2b-notes.md.
+        services.AddScoped<Sprk.Bff.Api.Services.Ip.IpWizardMemberWriter>();
 
         return services;
     }

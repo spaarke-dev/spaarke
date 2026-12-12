@@ -7,8 +7,8 @@ namespace Sprk.Bff.Api.Services.Ip;
 /// <param name="CallerToken">The request's bearer token (the gate asks Dataverse as the caller).</param>
 /// <param name="Subject">What the run writes, for the gate.</param>
 /// <param name="Action">The wizard action code.</param>
-/// <param name="InputsHash">The inputs hash the server re-derived from its own re-composition (<see cref="IpWizardRunInputs.HashOf"/>, the only
-/// way to make one), never from the request.</param>
+/// <param name="InputsHash">The inputs hash the server re-derived from its own re-composition (<see cref="IpWizardRunInputs.InputsHash.Canonical.Of"/>,
+/// the only way to make one), never from the request.</param>
 /// <param name="RunToken">The browser wizard's run token, issued by the preview.</param>
 /// <param name="EngineRunId">A rules-engine run id (the Decide lane).</param>
 /// <param name="EngineIntentId">The engine run's Confirm-gated intent; required with <paramref name="EngineRunId"/>.</param>
@@ -47,7 +47,57 @@ internal enum IpWizardBindStage
 /// </summary>
 internal sealed record IpWizardBindResult(bool Bindable, Guid RunId, bool RunRowExists, IpWizardBindStage RefusedAt, string ReasonCode)
 {
+    /// <summary>On a bind, THE bound run (task 037b b2b, K4): the only thing <see cref="IpWizardRunWriter.StartAsync"/> starts or resumes.
+    /// <c>null</c> on a refusal.</summary>
+    internal IpWizardBoundRun? Run { get; init; }
+
     internal static IpWizardBindResult Refused(IpWizardBindStage stage, string reasonCode) => new(false, Guid.Empty, false, stage, reasonCode);
+}
+
+/// <summary>
+/// Task 037b (b2b; uac-r2 b1+b2a pass 2, K4): a run the binding bound. Minted only by <see cref="IpWizardRunBinding"/> (its constructor is
+/// referenced only by <c>BindRunAsync</c>, pinned by <c>IpWizardRunBindingGuardTests</c>), after the caller gate passed fresh and the run
+/// handle was verified, so <see cref="IpWizardRunWriter.StartAsync"/> never takes a raw run id, action or inputs.
+/// </summary>
+/// <remarks>A class, not a record: no <c>with</c> copy can change a bound value. Printed with ids and codes only.</remarks>
+internal sealed class IpWizardBoundRun
+{
+    /// <summary>Only <c>IpWizardRunBinding.BindRunAsync</c> calls this (IL pin); tests build one directly.</summary>
+    internal IpWizardBoundRun(
+        Guid runId, Guid familyId, Guid basisRightId, string action, IpWizardRunInputs.InputsHash inputsHash, Guid callerId, bool rowExists)
+    {
+        RunId = runId;
+        FamilyId = familyId;
+        BasisRightId = basisRightId;
+        Action = action;
+        InputsHash = inputsHash;
+        CallerId = callerId;
+        RowExists = rowExists;
+    }
+
+    /// <summary>The verified run id (the token's, or the engine's).</summary>
+    internal Guid RunId { get; }
+
+    /// <summary>The family the gate checked.</summary>
+    internal Guid FamilyId { get; }
+
+    /// <summary>The basis right the gate checked.</summary>
+    internal Guid BasisRightId { get; }
+
+    /// <summary>The wizard action code.</summary>
+    internal string Action { get; }
+
+    /// <summary>The inputs hash the handle was compared with (the server's re-composition).</summary>
+    internal IpWizardRunInputs.InputsHash InputsHash { get; }
+
+    /// <summary>The caller's systemuser id, resolved by the gate under the caller's token (the run's starter).</summary>
+    internal Guid CallerId { get; }
+
+    /// <summary>Whether the run's row existed when the binding read it.</summary>
+    internal bool RowExists { get; }
+
+    public override string ToString() =>
+        $"IpWizardBoundRun {{ Run = {IpWizardRunTokenProtector.RunReference(RunId)}, FamilyId = {FamilyId}, Action = {Action}, RowExists = {RowExists} }}";
 }
 
 /// <summary>
@@ -96,14 +146,16 @@ internal sealed class IpWizardRunBinding
     {
         ArgumentNullException.ThrowIfNull(request);
 
-        var gate = await _gate.CheckAsync(request.CallerToken, request.Subject, ct).ConfigureAwait(false);
+        var (gate, callerId) = await _gate.CheckCallerAsync(request.CallerToken, request.Subject, ct).ConfigureAwait(false);
         if (!gate.Passed)
             return IpWizardBindResult.Refused(IpWizardBindStage.Gate, gate.ReasonCode);
+        if (callerId is not { } caller || caller == Guid.Empty)
+            return IpWizardBindResult.Refused(IpWizardBindStage.Gate, "caller_unresolved");
 
         IpWizardBindResult result;
         try
         {
-            result = await BindRunAsync(request, ct).ConfigureAwait(false);
+            result = await BindRunAsync(request, caller, ct).ConfigureAwait(false);
         }
         catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
         {
@@ -119,7 +171,7 @@ internal sealed class IpWizardRunBinding
         return result;
     }
 
-    private async Task<IpWizardBindResult> BindRunAsync(IpWizardBindRequest request, CancellationToken ct)
+    private async Task<IpWizardBindResult> BindRunAsync(IpWizardBindRequest request, Guid callerId, CancellationToken ct)
     {
         var subject = request.Subject;
         Guid runId;
@@ -168,6 +220,9 @@ internal sealed class IpWizardRunBinding
 
         _logger.LogInformation("[IP-WIZARD] run bindable | Run: {RunRef} | FamilyId: {FamilyId} | RowExists: {RowExists}",
             IpWizardRunTokenProtector.RunReference(runId), subject.FamilyId, row is not null);
-        return new IpWizardBindResult(true, runId, row is not null, IpWizardBindStage.None, "bindable");
+        return new IpWizardBindResult(true, runId, row is not null, IpWizardBindStage.None, "bindable")
+        {
+            Run = new IpWizardBoundRun(runId, subject.FamilyId, subject.BasisRightId, request.Action, request.InputsHash, callerId, row is not null),
+        };
     }
 }
