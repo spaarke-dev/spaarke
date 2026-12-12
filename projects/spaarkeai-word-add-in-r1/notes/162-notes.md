@@ -420,4 +420,4 @@ Finding, fail-closed and not a leak: the document is an INTERMEDIATE for stamped
 - **B.** In the test world only, with production as new: `ReturnsBoundItemIds = false` makes both (iii) cases pass the check, so the field-secured item id carries the trust, not the link. Un-scoping the switch (dropping `!row.CreatedBySave`) makes (ii) pass the check: the switch re-adds S, so the test could not see the real link. 3 failed, 51 passed.
 - Restored afterwards, and the timestamps were touched.
 
-**Observed, not changed** (resolver; out of scope; `RecordContainerResolver.DocumentPointer.cs` is not to be edited): with no `sprk_graphitemidbound` on the row (not backfilled, and the backfill flag off), a row re-pointed to an item in a NON-secure drive passes the interim pointer rule, even though the row links a secure record. Rows the create writes always carry the bound id (`DataverseServiceClientImpl.cs:527`), so a copy saved by this path is covered.
+**Resolver (out of scope here):** rows created before the item-id backfill rely on the backfill-complete setting (task 171). Rows this path creates always carry the bound id (`DataverseServiceClientImpl.cs:527`).
