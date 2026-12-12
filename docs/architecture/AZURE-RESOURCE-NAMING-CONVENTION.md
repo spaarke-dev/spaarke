@@ -242,7 +242,7 @@ as amended, its own **subscription**. Patterns below are taken from the deployin
 | Cosmos DB | `spaarke-{customerId}-{env}-cosmos` | `spaarke-acme-prod-cosmos` | `var cosmosAccountName` (capped 44) |
 | Azure OpenAI · AI Search · Document Intelligence · Redis · App Insights · Log Analytics | `sprk-{customerId}-{env}-{openai\|search\|docintel\|redis\|insights\|logs}` | `sprk-acme-prod-openai` | `var openAiName` / `searchServiceName` / `docIntelligenceName` / `redisCacheName` / `appInsightsName` / `logAnalyticsName` |
 | App Service Plan · BFF App Service | `sprk-{customerId}-{env}-{plan\|api}` | `sprk-acme-prod-api` | `module appServicePlan` → `planName`, `module bffApi` → `appServiceName` |
-| SignalR · ACS (only when enabled) | `sprk-{customerId}-{env}-{signalr\|acs}` | `sprk-acme-prod-signalr` | `var signalrName` / `acsResourceName` |
+| SignalR (only when enabled) | `sprk-{customerId}-{env}-signalr` | `sprk-acme-prod-signalr` | `var signalrName` |
 
 > ⚠️ **Corrected 2026-09-29 (task 124).** This table previously gave `rg-spaarke-prod-{customer}` — env
 > BEFORE customer — which is the reverse of what the Bicep deploys, and omitted `{env}` from the other
