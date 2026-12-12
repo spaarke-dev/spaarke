@@ -377,7 +377,7 @@ Note: no screen creates a Procedure yet (079 step 10). Until one does, the first
 
 
 
-## AR. Financials layout, accruals and reload on save (task 206, PR #4122): LIVE on dev 2026-12-11 22:30Z. READY TO TEST
+## AR. Financials layout, accruals and reload on save (task 206, PR #4122): LIVE on dev 2026-12-11 22:30Z. PASSED 2026-12-12 (owner: Total Incurred Spend updates without Refresh)
 Hard-refresh the browser first (Ctrl+Shift+R).
 - [ ] Open a matter (MAT-000113 has pending invoices). The Financials section shows, in order: Total Spend to Date, Pending Spend, Pending Invoice Count, Accrued Spend, Total Incurred Spend, then the budget fields and the timeline. The footer shows 1.0.3.
 - [ ] Directly below it, an "Accruals" section holds Accrued Spend and Accrued Reporting Date, both editable.

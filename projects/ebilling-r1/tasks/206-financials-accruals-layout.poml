@@ -2,7 +2,7 @@
 <task id="206" project="ebilling-r1">
   <metadata>
     <title>Financials section shows pending count, accruals and Total Incurred Spend; accrual fields editable on the form</title>
-    <status>not-started</status>
+    <status>completed</status>
     <phase>follow-up</phase>
     <tags>dataverse, testing</tags>
     <rigor>STANDARD</rigor>
@@ -44,4 +44,6 @@
       <file>.claude/skills/dataverse-deploy/SKILL.md</file>
     </files>
   </knowledge>
+  <notes>Completed 2026-12-12. Merged cdd276e1bd (PR #4122, 2026-12-11 22:58Z). SpaarkeMaster carries sprk_accruedspend, sprk_accruedreportingdate and the sprk_totalincurredspend formula on Matter and Project. Set-EbillingFinancialsSection.ps1 lays out the Financials section (pending count, Accrued Spend, Total Incurred Spend), adds the editable Accruals section with a hidden modifiedon cell, and binds RecordSection reloadOnChange to modifiedon (RecordSection 1.0.3; the owner chose reload on save after review finding F4). Live on dev 2026-12-11 22:30Z: forms applied, -Verify pass, second dry run ALREADY PLACED. Owner browser check AR passed 2026-12-12: Total Incurred Spend updates after saving an accrual without Refresh. Review fixes: uniqueid dropped from the plain accrual controls; help-text line breaks. Out of scope, filed: ISS-073 #4169 (a dev PCF import leaves the stored customcontrol row at its old version; the new bundle loads anyway).
+rework: fix-round-2 task 206</notes>
 </task>
