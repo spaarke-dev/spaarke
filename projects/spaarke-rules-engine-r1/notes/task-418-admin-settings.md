@@ -293,7 +293,7 @@ All local; no DEV/Azure call; no push.
 - **Seeding.** Reverting `DocketingAdminMarker.cs` to the inheriting check: the 4 team-only and 4 fault cases fail. Dropping the
   `systemuserroles` join from the query: 4 grant unit tests and the 4 team-only auth cases fail.
 
-### A.1: generic delete of a policy or a policy version: HELD, a guard fights it (stopped and reported)
+### A.1: generic delete of a policy or a policy version: refused (held, then applied after uac-r2 approved the guard split, 2026-12-12)
 
 - **Paths.** `WriterOnlyTablesDeleteGuardTests` (ArchTests) scans every BFF member that sends a delete through `IDataverseUserClient.DeleteAsync`,
   `IGenericEntityService.DeleteAsync` or `DataverseWebApiClient.DeleteAsync`: the only one whose table a caller, a model or a playbook chooses is
@@ -369,10 +369,26 @@ Findings so far (file:line, branch t418):
   **delta +208,813 bytes (+0.21 MB)**, 188 files both sides. No package added.
 - CVE: no vulnerable packages.
 
-### Why A.1 was held, not dropped
+### Why A.1 was held, not dropped (resolved: applied 2026-12-12)
 
 The uac-r2 condition (A.1: no generic path deletes a policy or a policy version) was built and passed its own tests. It was held because the
 coordinator's instruction was to stop and report if a guard fought it, and `WriterOnlyTablesDeleteGuardTests` does: it pins the delete refusal
 to `CreatedOnlyByItsWriter`. The condition is still open. The change is ready as `notes/patches/task-418-a1-generic-delete-refusal.patch`,
 together with the proposed guard amendment above. Today the chat delete tool, the one generic path, still deletes these tables as the caller,
 within the caller's own Dataverse Delete privilege.
+
+### A.1 applied with the guard split (uac-r2 approval, 2026-12-12)
+
+- The held change is applied as it was (the patch file is removed; the change is in the commit). `RefuseWriterOnlyTableDelete` reads
+  `RecordTableRule.GenericDeleteRefused` (`CreatedOnlyByItsWriter || GenericDeleteOnlyRefused`); the update refusal still reads
+  `CreatedOnlyByItsWriter`.
+- **Guard split** (`tests/Spaarke.ArchTests/WriterOnlyTablesDeleteGuardTests.cs`): for every registry row the delete refusal equals
+  `GenericDeleteRefused` and the update refusal equals `CreatedOnlyByItsWriter`; `GenericDeleteRefused` reads `CreatedOnlyByItsWriter`, so
+  refused on update implies refused on delete; the tables refused on delete only are the explicit `DeleteOnlyRefusedTables` list (sprk_policy,
+  sprk_policyversion, each with its reason). `DeleteSplitProblems` is the checker. Its control fires on a table refused on update but not on
+  delete, a listed table not in the registry, a listed table whose delete is not refused, and an unlisted delete-only table, and stays quiet on
+  the current registry. The delete-flag read is checked on the IL (hand-written list found, flag read not).
+- **Seeding.** Making `GenericDeleteRefused` ignore `CreatedOnlyByItsWriter`: the split test, its control and the one-list test fail (3).
+  Removing the delete-only flag from `sprk_policyversion`: the split test and its control fail (2). Restored: 5 of 5 pass.
+- **Gates.** Format verify on the changed C# files: clean. Focused set (DocketingAdminRoleGrant, Auth.Rules, PolicyRuleColumns, the chat delete
+  tool, RecordTableRules, SecureChildOwnershipAiToolTests, WriterOnly): 1,786 passed, 0 failed. FULL ArchTests: 3,422 passed, 0 failed.
