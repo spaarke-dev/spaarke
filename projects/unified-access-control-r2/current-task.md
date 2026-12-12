@@ -2,7 +2,7 @@
 
 > **Format:** CURRENT state only; rewrite at each checkpoint, keep ≤ 10 KB. Standing rules: project `CLAUDE.md`. Every ruling: `notes/decisions.md`. Private details: `~/.claude/projects/c--code-files-spaarke-wt-unified-access-control-r2/private-*.md`.
 
-> **Last Updated**: 2026-12-12 ~00:30Z (uac-r2). OWNER QUESTIONS OPEN: (1) deploy go for 79 b2414faad9; (2) 418 Docketing admin role depth on sprk_rulesimulation, Basic (recommended) vs Organization; (3) later: remove 2 expired person-created DEV outbox rows (#4168).
+> **Last Updated**: 2026-12-12 (uac-r2). OWNER QUESTION OPEN: deploy go for 79 b2414faad9. Docketing role depth = Organization (owner, in rules session); expired outbox rows left (owner). 1.3.9.0 RELEASE-WINDOW HOLD on SpaarkeMaster/roles/role-config merges until provisioning-r1 says the publish is done.
 
 ## Quick Recovery (READ THIS FIRST)
 
