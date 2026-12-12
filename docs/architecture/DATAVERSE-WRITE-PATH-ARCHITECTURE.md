@@ -301,7 +301,7 @@ A contact is never an ownership parent. A row departs from S only through a regi
 **Assessed exceptions (task 060, spec FR-26).**
 - **Notification outbox (`sprk_notificationoutbox`): keep.** The table is not in the registry, so it has no row above. Each row is owned by the user it is for (`OutboxService.WriteAsync`).
   - The owner is the per-user delivery key, not a filing. The BFF reads and dismisses only the caller's own rows, app-only, keyed by the caller's systemuserid, and the routes take no target-user parameter (`NotificationsEndpoints`).
-  - No Spaarke role holds any privilege on the table, so owning a row gives no direct Dataverse access.
+  - Spaarke Core User and Spaarke Basic User hold Read on the table at Basic and nothing else; no person role holds Read above Basic or any write (#4168, #4177; `FeatureRolePrivilegeGuardTests`). Dataverse refuses an owner with no Read on the table (0x80040299), so every role that receives notices needs it. At Basic it reaches only the user's own rows; the BFF writes and dismisses them as the app.
   - A row is filed under nothing (its regarding is plain text), so record-first has no record to follow. A team owner would only remove the key.
 - **`DecisionRecordWriter` communication-owner case: keep.**
   - The record carries the communication's subject, privilege flag and fact snapshot. Its owner and readers follow the communication's own: the communication's owner, plus Read shares to its internal sharees. So the record shows no one more than the communication does.
