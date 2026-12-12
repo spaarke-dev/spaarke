@@ -261,6 +261,33 @@ public sealed class OfficeCopyOfSecureCanonicalPlacementTests
         world.DeletedItemIds.Should().BeEmpty();
     }
 
+    // ── Must fire (fix round 1, item 8): the caller's rights on a SECURE canonical found only after the upload cannot be read ──
+    // (The non-secure and secure-status-undecided branches of this case follow uac-r2's K2 split, fix round 1 item 12.)
+
+    [Fact]
+    public async Task NoCanonicalBeforeTheUpload_ASecureOneAfterIt_TheCallersRightsCannotBeRead_IsRefusedRetryable_NoRow_OwnUploadRemoved()
+    {
+        var world = NewWorld(realHash: false, claimed: false); // the stand-in hash: found only after the upload
+        var (canonicalId, canonicalItemId) = world.SeedDocument(CanonicalDrive, CanonicalFileName, Content);
+        world.EmailFiling.SetCallerRights(canonicalId, null); // no answer: an OBO or transport fault
+        SecureWhenTheCanonicalIsAParent(canonicalId);
+
+        var refused = await PostAsync(OfficeVersionSaveWorld.NewDocumentSave(CopyFileName, Content));
+
+        var text = await refused.Content.ReadAsStringAsync();
+        refused.IsSuccessStatusCode.Should().BeFalse(text);
+        var body = JsonNode.Parse(text)!;
+        body["errorCode"]!.GetValue<string>().Should().Be("OFFICE_014");
+        body["retryable"]!.GetValue<bool>().Should().BeTrue("undecided: a retry may succeed");
+        text.Should().NotContainEquivalentOf("secure");
+        text.Should().NotContain(canonicalId.ToString()).And.NotContain(CanonicalDrive);
+        world.DocumentCreates.Should().Be(0, "no document row");
+        world.FinalizationPayloads.Should().BeEmpty();
+        var upload = world.UploadedItems.Should().ContainSingle().Subject;
+        world.DeletedItemIds.Should().Equal(new[] { upload.ItemId }, "only this request's own upload is removed");
+        world.SpeItems.Should().ContainKey(canonicalItemId, "the canonical's file is untouched");
+    }
+
     // ── Must fire: a secure canonical found only after the upload, not in its secure container → own upload removed, OFFICE_014 ─
 
     [Fact]
