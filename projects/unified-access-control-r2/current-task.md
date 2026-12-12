@@ -19,7 +19,7 @@
 3. **Delete the 5 orphan dev work assignments** (425fa95a, 4dbaa0c7, 778e74d1, c725d730, 8a39fc23 — names in decisions.md) and their children: 1 event, 1 communication thread, 1 communication, 2 signals; grant rows (13 assignedaccess, 7 externalrecordaccess) via the grant lifecycle/R4. Owner rule 2026-12-12: deleting cascades to children (#4187). Fixes #4183 cause (2).
 
 ## Agents running
-- #4179 implementer (C:/wtqdv, branch fix/query-dataverse-node-caller-identity): pass-2 fixes (batch error path + continue-on-error, alert bicep rule, IL allow-list, small items) → then a SCOPED check → push + PR (neutral wording; private memo private-querydataverse-node-2026-12-12.md). A live long-query batch probe on dev after deploy.
+- #4179: PR #4196 open (186f0ae134, 2 passes + scoped check done). After merge it rides a candidate; a live long-query batch probe on dev after that deploy.
 - IP 038 code pass 1 (Opus) on C:/wt/ip038 9bdc9e1e5c..33261008f7.
 
 ## Reviews queued / waiting on peers
