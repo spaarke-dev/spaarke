@@ -1,6 +1,6 @@
 # Task 038 — IP owner team: design note (for uac-r2, before coding)
 
-Status: design only, revised 2026-12-11 for uac-r2 pass 1. No code and no live writes yet. Base: `work/spaarke-ip-module-r1` at 5797f264c4; the run writer and run table are read from `ip-r1/task-037`.
+Status: design only, revised 2026-12-11 for uac-r2 passes 1 and 2. No code and no live writes yet. Base: `work/spaarke-ip-module-r1` at 5797f264c4; the run writer and run table are read from `ip-r1/task-037`.
 Inputs: `tasks/038-ip-owner-team.poml` (the uac-r2 rulings are binding) and `notes/task-038-probe-evidence-2026-12-11.md`.
 Line numbers are for this base unless a branch is named. `Resolver` = `src/server/api/Sprk.Bff.Api/Services/Dataverse/RecordOwnershipResolver.cs`; other BFF paths are relative to `src/server/api/Sprk.Bff.Api/`.
 
@@ -17,6 +17,19 @@ Line numbers are for this base unless a branch is named. `Resolver` = `src/serve
 | F4-7 the reconciler | §5a (new), §7 F5 |
 | K1–K5 | §10 (new); K5 also §4 |
 
+## Pass 2 changes
+
+| Finding | Where answered |
+|---|---|
+| F4-6 enforced mechanically: the census cannot see the un-wall over a runtime table name | §4 (what the census catches, corrected), §7 `UnwallRootTypeGuardTests` (new), §10 K4 |
+| IP User's `isinherited` | §2 (value and effect), §3 `-Verify`, §8 step 1 read-back, §10 K2 (with the BFF direct-privilege check) |
+| §8 step 3: the Q1' condition, the reader's roles, `owningbusinessunit`, K6 | §8 step 3, §10 K6 (new) |
+| Per-pass cache key | §4 Identity, §7 F7 (new) |
+| `-Verify` across role copies | §3, §7 Pester |
+| Admin onboarding (F1-2) | §6 step 1; the docs and the filter comment are changed in a separate commit |
+| `RestrictedContentOwnerRoleGuardTests` declared set | §7 ArchTest pins |
+| Q6's remedy; missing roles caught at check time | §11 Q6, §10 K8 (new) |
+
 ## 1. The IP table set
 
 The set is every user-owned IP table that the BFF creates, plus `sprk_ipwizardrun`. The reference tables (`*_ref`) are organisation-owned and the write path refuses to create them (`RecordTableRules.Ip.cs:210-262`), so they are left out. The number settings rows are environment variables, not IP tables.
@@ -32,7 +45,7 @@ The set is every user-owned IP table that the BFF creates, plus `sprk_ipwizardru
 | `sprk_iprenewal` | none yet (task 063 will create rows through `CreateAsync`) | the right, plus the stamp | :5245-5247 |
 | `sprk_ipwizardrun` | `IpWizardRunWriter.StartRowAsync` (037 branch :172-180) | `ForChild(row)`: the family stamp; the basis right is a citation | :5245-5247 |
 
-The set's owner is also re-derived on Repair (`RecordCreationService.cs:1915`), a right's family move (`IpKeyFieldChange.cs:732`, `ReparentAsync`), the reconciler (`ForExistingRowAsync`) and the children's un-wall cascade (task 031). These end at the two ordinary exits. **One path does not:** a family root's own un-wall. Today the un-wall endpoint takes a matter, project or work assignment (`Api/ExternalAccess/UnsecureProjectEndpoint.cs:18`) and sets the root's new owner to a user: the request's nominee, configuration, or the caller (:583-586). When 031 adds the family, its owner must be the resolver's IP answer (§10 K4).
+The set's owner is also re-derived on Repair (`RecordCreationService.cs:1915`), a right's family move (`IpKeyFieldChange.cs:732`, `ReparentAsync`), the reconciler (`ForExistingRowAsync`) and the children's un-wall cascade (task 031). These end at the two ordinary exits. **One path does not:** a family root's own un-wall. Today the un-wall endpoint takes a matter, project or work assignment (`Api/ExternalAccess/UnsecureProjectEndpoint.cs:18`) and sets the root's new owner to a user: the request's nominee, configuration, or the caller (:581-588, written at :643-651). When 031 adds the family, its owner must be the resolver's IP answer (§10 K4).
 
 Today every non-secure answer for this set is a business unit's default team. That team holds no IP privilege, so Dataverse refuses it with 0x80040299 (probe, 2026-12-11). Secure answers go to Secure Record Owners (`ResolveNamedSecureOwnerTeamAsync`, :6285), which the probe allowed.
 
@@ -55,6 +68,11 @@ Today every non-secure answer for this set is a business unit's default team. Th
 - Ownership must not change when people join or leave. The members' team carries role membership; the owner team carries ownership.
 
 **Why it reads correctly.** A team role's depth is measured from the team's unit. Members of "Spaarke IP Users", which sits in the top unit, hold IP User at Deep from there, so they reach IP rows in that unit and in every unit below it. A role held directly reaches from the holder's own unit, as Core User reaches matters. Walls (secure-if-any) stay the only partition inside a customer.
+
+**Members' privilege inheritance (`isinherited`).**
+- Value: **1**, "Direct User (Basic) access level and Team privileges". Neither the role XML (`src/dataverse/solutions/SpaarkeMaster/Roles/Spaarke IP User.xml` has no such element) nor the `-ApplyRoles` create (`scripts/Set-IpPartySchema.ps1:473` sends no such field) sets it, so the platform default applies. Microsoft Learn: the Role table reference gives `isinherited` a default of 1, and *Security roles and privileges* calls that "the default for new security roles". Not yet read live; §8 step 1 reads it.
+- Effect of 1: each member also holds IP User as if it were assigned to them directly. So a member can own an IP row and can create rows owned by themselves (K2).
+- The Deep reads above do not depend on it. Learn's access check (*How access to a record is determined*) applies the setting only to Basic-level privileges.
 
 ## 2a. Which unit owns the row (F4-3)
 
@@ -87,7 +105,8 @@ Dataverse puts a team-owned row in its owner team's unit. Microsoft Learn docume
   - "Spaarke IP Users" does not hold IP Record Owner, and the IP owner team holds no IP role;
   - **F1-1:** the IP owner team exists in the unit holding "Spaarke IP Users" and in no other unit;
   - **F1-1:** every "Spaarke IP Users" member is homed in that unit's subtree. A member homed below the top unit is a **warning**: they read everything, but in R1 their family and inventor creates refuse (Q6);
-  - **F1-2:** every direct IP Administrator holder is a member of "Spaarke IP Users", and nobody holds IP User directly (the script's rule, `scripts/Set-IpPartySchema.ps1:42`: IP User goes to the team only);
+  - **F1-2:** every direct IP Administrator holder is a member of "Spaarke IP Users", and nobody holds IP User directly (the script's rule, `scripts/Set-IpPartySchema.ps1:42`: IP User goes to the team only). **Across every copy:** each role is created in the root, and Dataverse copies it into every unit (DEV has 8 IP Administrator copies, `notes/task-027-notes.md:33`). The holders are read over `roles?$filter=_parentrootroleid_value eq <root>` plus the root, then each copy's `systemuserroles_association`, as `Test-RoleCopies` reads team holders (`scripts/Set-IpPartySchema.ps1:442-455`). A check over the root role alone would miss every holder of a unit's copy;
+  - **`isinherited`** on the IP User root role and on every copy is 1, the value K2 and the §5 census are written for (§2). Any other value, or a copy that differs from the root, fails and goes to uac-r2. The read copies `Get-RoleState` and the drift report in `scripts/Set-CustomerOwnerTeams.ps1:841-852` and :878-893, with the expected value 1 instead of 0;
   - no default team holds an IP role (existing; K1 depends on it).
 - **F1-2 choice: require administrators to be members, and verify it**, instead of the warning count, for three reasons:
   - The team is the one designed path to IP rows (DEF-3), and it also carries the inventor-data profile that an administrator needs.
@@ -122,7 +141,10 @@ Dataverse puts a team-owned row in its owner team's unit. Microsoft Learn docume
 
 **Identity.** A new `Infrastructure/Dataverse/IpRecordOwnerTeam.cs` holds the two config keys, the default names and `IdentifyAsync`.
 - It delegates to a name-parameterised internal overload of `RestrictedContentOwnerTeam.IdentifyAsync`, which copies the shape, not the team.
-- Caching is per pass only (ISS-010 D1).
+- Caching is per pass only (ISS-010 D1), and **keyed on (team name, unit)**.
+  - The pass cache keeps restricted-content outcomes keyed by unit alone (`RestrictedContentByAnswerBusinessUnit` and `RestrictedContentByCustomerBusinessUnit`, Resolver :452-457, used at :6246-6279). Reusing those keys would hand an IP row the restricted-content team, or the reverse, within one pass.
+  - Only the walk's answer (answer unit → customer top unit) is shared between the two rules.
+  - IP outcomes stay out of `RestrictedContentOwnerTeams` (:461-462), which the reconciler reports as restricted-content outcomes (`Services/Access/SecureChildReconciler.cs:2537`).
 - The extra reads per IP create are the walk, the members' team, the owner team and its members. They are measured in 047.
 
 **Caller pins:** a new IL-based ArchTest `IpOwnerRuleCallerGuardTests`, like `RulesChangeSetOwnerCallerGuardTests` on the rules-engine branch.
@@ -134,7 +156,14 @@ Dataverse puts a team-owned row in its owner team's unit. Microsoft Learn docume
 - `RecordCreationService` (Routed);
 - `IpWizardRunWriter` (Routed);
 - `IpKeyFieldChange` (Unscanned, re-file);
-- the family root's un-wall owner write (031). It must be Routed through the resolver, and an unlisted write fails the build.
+- the family root's un-wall owner write (031), Routed through the resolver.
+
+**What the census catches, and what it does not (F4-6).**
+- The create census counts only creates whose table is a literal or a `const` (`tests/Spaarke.ArchTests/RecordOwnerAssignmentCensusTests.cs:19-27`). A table name held in a variable is a listed known limit (:117).
+- The owner-write census counts each member that writes an owner key, per file and member (:569-576).
+- So a new create of a listed table, or a new owner-writing member anywhere in the server, fails the build.
+- **A widened member does not.** The un-wall writes the owner of `root.LogicalName`, a runtime value (`UnsecureProjectEndpoint.cs:581-588`, written at :643-651). That member is already listed once, as `Root` (census :835-837). Adding the family to the root types it accepts changes no count.
+- §7's `UnwallRootTypeGuardTests` closes that gap.
 
 The existing `RecordOwnerAssignmentCensusTests` entries for the IP children keep their place, and their reasons name the IP rule. The family and the inventor are not added to `ChildTables`, because `SecureFamilyConsistencyTests` ties that list to the lineage.
 
@@ -160,6 +189,7 @@ DEV holds no IP families or rights (probe: zero rows before and after). Task 038
    - the business-unit tree, and the unit of "Spaarke IP Users";
    - **the `sprk_containerid` of that unit**, the container an ordinary family's documents will use, and of each test user's home unit;
    - the home units of the test users, the team's members and the direct IP Administrator holders (F1-1, F1-2). A user homed in the root is refused, as for restricted content;
+   - **the direct holders of any IP Administrator copy who are not "Spaarke IP Users" members** (F1-2): a read-only list, run and sent to the owner before 038 lands, so each is added to the team before the new `-Verify` check fails on them. The onboarding notes already say "assign directly AND add to the team";
    - the IP-set row census.
 2. `Set-CustomerOwnerTeams.ps1`: dry run, then `-Apply`, then `-Verify`, for **the unit holding "Spaarke IP Users" only** (F1-1), never DEV's sibling test units.
 3. After 037's run schema apply:
@@ -195,6 +225,7 @@ All of this is tracked on #4128, next to task 067's `-ApplyRoles` step.
 | F4 | The default team is never returned and never read (no `isdefault = true` team query), on each non-secure path | see the path list below |
 | F5 | Reconciler (§5a): unresolved team on a user-owned row; an IP row owned by "Spaarke IP Users" in the answer unit; a user-owned IP row in the answer unit | Reported, not moved |
 | F6 | K5: `ReparentAsync` with the table name in other casing or with spaces | The IP rule applies |
+| F7 | One pass, one unit that holds both a restricted-content owner team and an IP owner team, one row of each kind, in both orders | Two different teams, each row its own rule's team (the cache keys do not cross, §4) |
 
 The F4 paths are:
 - (a) family create, no parent, acting user;
@@ -228,13 +259,20 @@ The onboarding import writer is another project's. Tell that session it must ask
 - The rest of the guard: Read Basic only, and the set is disjoint from the other owner sets.
 - Every IP table in `SecureChildLineage` is in `secure-record-owner-role.json`, `sprk_ipinventor` excepted (Q2).
 - `IpOwnerRuleCallerGuardTests` and `IpOwnerRuleCensusTests` (§4).
+- **`UnwallRootTypeGuardTests` (new, F4-6).**
+  - Asserts: (the logical names of the root types the wall, un-wall and grant endpoints accept) ∩ `IpOwnerTables` = ∅. The accepted types are `SecureRecordRoot.All` (`Api/ExternalAccess/SecureRecordRoot.cs:79`) and `ExternalGrantRoot.LogicalNameFor` over every `ExternalGrantRootType` (`Infrastructure/ExternalAccess/ExternalGrantRoot.cs:8`, :63).
+  - Must-fire control: the same check over that list with `sprk_ipfamily` added reports it.
+  - Task 031 changes the test on purpose when it adds the family. From then on, the test requires the un-wall owner of an IP-set root to come from the resolver (a caller pin like `IpOwnerRuleCallerGuardTests`), never from the user nominee path.
+- `RestrictedContentOwnerRoleGuardTests` (update): `Declared` (`tests/Spaarke.ArchTests/RestrictedContentOwnerRoleGuardTests.cs:127`) gains the IP role file. The guard requires `$DeclaredRoleFiles` to equal its declared set (`scripts/Set-CustomerOwnerTeams.ps1:206-212`), so adding the file to the script alone fails the build.
 
 **Pester:**
 - `tests/scripts/Set-CustomerOwnerTeams.Tests.ps1`:
   - the file is in `$DeclaredRoleFiles`, and its shape is fixed;
   - `-Verify` reports a member as drift and exits 1;
   - IP placement goes through `Test-IpOwnerTeamPlacement`.
-- The `Set-IpPartySchema -Verify` additions (§3, §5), against mocked reads. Each check has a must-fire and a must-not-fire case.
+- The `Set-IpPartySchema -Verify` additions (§3, §5), against mocked reads. Each check has a must-fire and a must-not-fire case. Among them:
+  - role copies: must-fire for a non-member holding a **child-unit** IP Administrator copy, and for a user holding a child-unit IP User copy; must-not-fire for a member holding a child-unit IP Administrator copy;
+  - `isinherited`: must-fire for a root value other than 1, and for a copy that differs from the root.
 
 Two uac-r2 passes, because the change touches auth.
 
@@ -246,17 +284,22 @@ Two uac-r2 passes, because the change touches auth.
    - the real IP owner team with the real Read-Basic-only role: allowed;
    - Secure Record Owners: allowed.
 
-   After the run: zero leftover rows, the throwaway team deleted, and a read-back showing that the role holds exactly Read Basic on the 10 tables and that the team has zero members. If Dataverse allows an owner without Read, stop and report to uac-r2 (POML escalation).
+   After the run: zero leftover rows, the throwaway team deleted, and a read-back showing that the role holds exactly Read Basic on the 10 tables and that the team has zero members. The read-back also gives `isinherited` on the IP User root role and each copy (expected 1, §2). If Dataverse allows an owner without Read, stop and report to uac-r2 (POML escalation).
 2. **BFF smoke**, after the 047 deploy, as a test user homed in the IP top unit and a member of "Spaarke IP Users":
    - a non-secure family, a right and a wizard run, created through the BFF, are owned by the IP owner team;
    - **a document uploaded to the family** lands in the family's unit's container, the same one a matter in that unit uses, and the user reads it back;
    - **a memo on the right** is owned by the default team of the family's unit, and the user reads it back;
    - a walled family's children are owned by Secure Record Owners (once 031 is live);
    - with the team made unusable in a probe unit, a create is refused with the new code.
-3. **Native reads as users (F3-4)**, through the Web API with each user's own token:
-   - a "Spaarke IP Users" member reads the family and the right, and reads no run (privilege refused, or zero rows);
-   - a member homed below the top unit, if DEV has one, reads the family and the right; their family create through the BFF is refused with the new code (the R1 limit, Q6);
-   - a Core User outside the team reads no family, right or run.
+3. **Native reads as users (F3-4, the Q1' condition)**, through the Web API with each user's own token.
+   - **The readers.** Each holds no IP role directly and is not a System Administrator or System Customizer, so a read proves the team path. Each reader's direct roles and team memberships are read back into the evidence.
+   - **Create:** a member homed in the IP top unit creates a family and a right through the BFF. The family's `owningbusinessunit` reads back as the creator's home unit, the IP top unit: under §2a C that is the record-first unit, the unit whose default team the family would have had. (For a creator homed in the top unit, A gives the same unit; N3 and the sub-unit refusal below are what tell A and C apart.)
+   - **Another member, also homed in the IP top unit,** reads that family and right, and reads no run (privilege refused, or zero rows).
+   - **A member homed below the top unit,** if DEV has one:
+     - reads the family and the right;
+     - reads **no** memo, event or document row filed on them, step 2's memo included: zero rows or privilege refused (K6). If the reader does read one, the evidence names the grant that reached it;
+     - their family create through the BFF is refused with the new code (the R1 limit, Q6).
+   - A Core User outside the team reads no family, right or run.
 4. The evidence is recorded in `notes/task-038-notes.md` and sent to uac-r2. Ids stay in the private shared notes; this public repo names areas only.
 
 ## 9. Component justification (CLAUDE.md §11)
@@ -272,15 +315,34 @@ Two uac-r2 passes, because the change touches auth.
 ## 10. Known limits
 
 - **K1:** "IP writer" in the caller guard means the census entries' writers. A question that names no table gets the ordinary answer, a default team. Dataverse refuses that owner only while no default team holds an IP role, which `Set-IpPartySchema -Verify` checks (`scripts/Set-IpPartySchema.ps1:42-43`).
-- **K2:** native and Web API creates by IP users still produce user-owned rows. IP User holds Create at Deep (`scripts/Set-IpPartySchema.ps1:36`), and ribbon hides are UX only.
+- **K2 (holds while IP User's `isinherited` is 1, §2):** native and Web API creates by IP users still produce user-owned rows. With 1, each member holds IP User's Create (Deep, `scripts/Set-IpPartySchema.ps1:36`) as if it were assigned directly, so a member can own a row. Ribbon hides are UX only.
   - Correction: Repair re-owns a user-owned IP row. It keeps only team-owned rows, and a root whose secure flag is not an explicit false (`RecordCreationService.cs:1852-1858`).
   - Detection: the §5 census (on demand) and the §5a report (where it is reached).
-  - A scheduled alert is Q7.
+  - A scheduled alert is DEF-25 (#4184).
+  - **Would `isinherited` 0 close it?** Mostly, and 038 does not propose it.
+    - With 0, a member cannot own an IP row: through a team-only role, ownership needs Read at Global (Learn, *Update a record Owner*), and IP User's Read is Deep. Direct IP Administrator holders still can.
+    - Native creates by members would then be owned by "Spaarke IP Users". Repair keeps team-owned rows (`RecordCreationService.cs:1855-1856`), so it would not correct them; the census and the §5a report still find them.
+    - **BFF check:** no as-caller IP check relies on a member holding IP User directly at Basic.
+      - IP creates are app-only, after an as-caller check that the caller holds Create (and Append) (`RetrieveUserSetOfPrivilegesByNames`, `Services/Dataverse/CallerWriteAuthorization.cs:96-125`).
+      - Edits and the close are writes and `RetrievePrincipalAccess` as the caller (`Services/Ip/IpStageChange.cs:328-330`) on team-owned rows reached through Deep, which the setting does not affect.
+      - The IP code makes no create as the caller. The administrator gate reads a direct role, which no team passes on.
+    - Open point: Learn does not say whether `RetrieveUserSetOfPrivilegesByNames` still reports a team-only role's privileges. If it does not, every BFF IP create by a member would refuse at that check. So 0 needs a DEV probe before anyone proposes it.
 - **K3:** between a native member add and the next check (`-Verify`, H13, or the next IP create, which then refuses), the member reads every IP row that the team owns in its unit, run rows included. This is the same window as the restricted-content precedent.
 - **K4, entry conditions for task 031:**
   - Creates under a walled family are refused for every child except `sprk_ipright` (`RecordCreationService.cs:1783-1791`: a Secure answer is allowed only on a reparentable child).
-  - A family's un-wall owner is the resolver's IP answer, never the endpoint's user nominee (`UnsecureProjectEndpoint.cs:583-586`). It is listed in the census (§4) and covered by F4 (l).
+  - A family's un-wall owner is the resolver's IP answer, never the endpoint's user nominee (`UnsecureProjectEndpoint.cs:581-588`). `UnwallRootTypeGuardTests` (§7) fails the build when 031 adds the family to the accepted root types, and 031 turns it into the resolver pin. F4 (l) covers the behaviour. The census alone does not see it (§4).
 - **K5:** the IP set is matched case-insensitively and trimmed (§4 point 1). The user path's request cache is passed unchanged (§4 point 2).
+- **K6:** a member homed below the IP top unit reads IP rows but **not** the memos, events and document rows filed on them.
+  - The IP rows reach them through the members' team, whose Deep runs down from the top unit.
+  - The non-IP rows take the default team of the family's unit (§4 point 3). Under §2a C, in R1, that unit is always the IP top unit, because only users homed there can create a family (Q6).
+  - The reader's memo, event and document privileges (Spaarke Core User, Deep, however held) are anchored at their own unit and reach down, not up.
+  - **Still true under option C.** The rows belong to the family's unit's default team, not to the reader's unit's. Option A gave the same result through the top unit's default team. The same reader cannot read a matter in the top unit at all; IP is the one place they see a record but not its activities.
+  - It ends for families created in a sub-unit once Q6's remedy gives that unit a team. §8 step 3 reads it.
+- **K7** is the POML's (no one reads run rows natively).
+- **K8:** a missing role is caught at check time, not at create, as for restricted content (`RestrictedContentOwnerTeam` checks no role either).
+  - The resolver checks the IP owner team's identity and members, not its role. A team without "IP Record Owner" is still answered, and Dataverse refuses the create (0x80040299). The BFF reports that as a retryable 5xx that never succeeds.
+  - "Spaarke IP Users" without IP User leaves its members unable to read IP rows, and the caller check refuses their creates.
+  - `Set-CustomerOwnerTeams -Verify`, H13 and `Set-IpPartySchema -Verify` catch both.
 
 ## 11. Open questions
 
@@ -289,7 +351,11 @@ Two uac-r2 passes, because the change touches auth.
   - accept this, and home IP users in the top unit (the Model 1 shape);
   - ask provisioning-r1 to support IP owner teams in units below the top unit. H7c handles only the root's direct child today.
 
-  Recommendation: accept for R1.
+  Recommendation: accept for R1. Still open with the owner.
+
+  The remedy, if chosen, needs more than a team in the sub-unit:
+  - §3's `-Verify` relaxed from "in the unit holding Spaarke IP Users and in no other unit" to "in no unit outside the members' subtree";
+  - H7c support for units below the root's direct child (`CustomerOwnerTeamsProcedure.cs:21`).
 - **Q7 (uac-r2):** scheduled detection of user-owned IP rows (K2) would need the reconciliation job's ordinary listing to include IP families. Add it in 038, or file it?
 
 ## Answers to the pass-0 questions (uac-r2, 2026-12-11)
