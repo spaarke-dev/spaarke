@@ -1,5 +1,9 @@
 # Spaarke MCP r3 — create, view and update records from Copilot
 
+> **Portfolio**: [Project #4221](https://github.com/spaarke-dev/spaarke/issues/4221) · Epic: [#421](https://github.com/spaarke-dev/spaarke/issues/421) · [Portfolio board view](https://github.com/users/spaarke-dev/projects/2)
+> **Branch:** `work/spaarkeai-mcp-bff-api-r3` · **Worktree:** `C:/code_files/spaarke-wt-spaarkeai-mcp-bff-api-r3`
+> **Builds on:** `spaarkeai-mcp-bff-api-r1` and `-r2` (the MCP server in the BFF and its Ask tools).
+
 > **Last Updated**: 2026-12-12
 >
 > **Status**: In Progress
