@@ -84,6 +84,7 @@ internal static class WatchEvaluator
             DueDate = result.Due,
             RollReason = result.Reason is { } reason ? RuleExplainer.ExplainRollReason(PlanRollReason.From(reason)) : null,
             Reminders = watch.Reminders,
+            Assignees = watch.Assignees,
         });
         plan.UsedCalendar(result.Calendar);
         plan.AddAll(outcomes);

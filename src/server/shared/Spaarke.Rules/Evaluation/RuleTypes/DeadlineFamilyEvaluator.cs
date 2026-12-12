@@ -281,6 +281,7 @@ internal static class DeadlineFamilyEvaluator
         RollReason = result.Reason is { } reason ? RuleExplainer.ExplainRollReason(PlanRollReason.From(reason)) : null,
         FinalDueDate = finalDue,
         Reminders = member.Reminders,
+        Assignees = member.Assignees,
     };
 
     private static CloseTaskIntent CloseIntent(RuleRun run, OpenBlock block, string memberKey, IReadOnlyList<string> taskTypes, ContentCompletionOutcome outcome, ContentGate gate) => new()

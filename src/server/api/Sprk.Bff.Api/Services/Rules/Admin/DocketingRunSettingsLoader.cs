@@ -3,6 +3,7 @@ using System.Text.Json.Nodes;
 using Spaarke.Rules.Model;
 using Spaarke.Rules.Plans;
 using Sprk.Bff.Api.Services.Rules.Evaluation;
+using Sprk.Bff.Api.Services.Rules.Execution;
 using Sprk.Bff.Api.Services.Rules.Execution.Core;
 
 namespace Sprk.Bff.Api.Services.Rules.Admin;
@@ -100,7 +101,7 @@ public sealed class DocketingRunSettingsLoader
     }
 
     /// <summary>
-    /// The gate snapshot of a stored settings body: its <c>gateOverrides</c>. The body was checked when it was saved; one that does not read
+    /// The gate snapshot of a stored settings body: its <c>gateOverrides</c>, and (task 421) its Task assignee overrides (<see cref="AssigneesOf"/>). The body was checked when it was saved; one that does not read
     /// now (changed outside the settings service) throws <see cref="DocketingSettingsUnavailableException"/>, never an empty snapshot.
     /// </summary>
     internal static GateSettings GatesOf(string? body)
@@ -149,9 +150,72 @@ public sealed class DocketingRunSettingsLoader
             }
         }
 
-        return byRule.Count == 0 && byRuleAndKind.Count == 0
+        var assignees = AssigneesOf(settings);
+        return byRule.Count == 0 && byRuleAndKind.Count == 0 && assignees.IsEmpty
             ? GateSettings.None
-            : new GateSettings { ByRuleKey = byRule, ByRuleKeyAndKind = byRuleAndKind };
+            : new GateSettings { ByRuleKey = byRule, ByRuleKeyAndKind = byRuleAndKind, Assignees = assignees };
+    }
+
+    /// <summary>
+    /// Task 421: the Task assignee overrides of a stored settings body (<c>taskAssignment.overrides</c>; absent: none). Each entry names
+    /// exactly one of a Task type or a rule key and a slot map of role CODES. The codes are kept as text: one the closed map does not know
+    /// leaves its slot blank with a warning at create time (uac-r2 condition 2). An entry that does not read structurally (changed outside
+    /// the settings service) throws <see cref="DocketingSettingsUnavailableException"/>, never an empty snapshot (fail closed, as gates).
+    /// </summary>
+    internal static TaskAssigneeSettings AssigneesOf(JsonObject settings)
+    {
+        ArgumentNullException.ThrowIfNull(settings);
+        if (!settings.TryGetPropertyValue("taskAssignment", out var section) || section is null)
+        {
+            return TaskAssigneeSettings.None;
+        }
+
+        if (section is not JsonObject assignment || assignment["overrides"] is not JsonArray overrides)
+        {
+            throw new DocketingSettingsUnavailableException("task-assignment-unreadable");
+        }
+
+        var byType = new Dictionary<string, TaskAssigneeCodes>(StringComparer.Ordinal);
+        var byRule = new Dictionary<string, TaskAssigneeCodes>(StringComparer.Ordinal);
+        foreach (var node in overrides)
+        {
+            if (node is not JsonObject entry || entry["assignees"] is not JsonObject map
+                || !SlotsOnly(map) || CodesOf(map) is not { } codes)
+            {
+                throw new DocketingSettingsUnavailableException("task-assignment-unreadable");
+            }
+
+            var taskType = DocketingSettingsValidator.Text(entry["taskType"]);
+            var ruleKey = DocketingSettingsValidator.Text(entry["ruleKey"]);
+            var target = (taskType, ruleKey) switch
+            {
+                ({ Length: > 0 }, null) => byType,
+                (null, { Length: > 0 }) => byRule,
+                _ => throw new DocketingSettingsUnavailableException("task-assignment-unreadable"),
+            };
+
+            // The validator refuses a repeated key at save; a body that repeats one anyway is not guessed between.
+            if (!target.TryAdd(taskType ?? ruleKey!, codes))
+            {
+                throw new DocketingSettingsUnavailableException("task-assignment-unreadable");
+            }
+        }
+
+        return byType.Count == 0 && byRule.Count == 0
+            ? TaskAssigneeSettings.None
+            : new TaskAssigneeSettings { ByTaskType = byType, ByRuleKey = byRule };
+    }
+
+    /// <summary>The settings slot names (rule schema <c>$defs/taskAssignees</c>).</summary>
+    private static readonly string[] SlotNames = ["assignedTo", "assignedTo1", "assignedTo2"];
+
+    private static bool SlotsOnly(JsonObject map) => map.Count > 0 && map.All(p => SlotNames.Contains(p.Key, StringComparer.Ordinal) && p.Value is JsonValue);
+
+    private static TaskAssigneeCodes? CodesOf(JsonObject map)
+    {
+        string? Slot(string name) => map.TryGetPropertyValue(name, out var value) ? DocketingSettingsValidator.Text(value) ?? "" : null;
+        var codes = new TaskAssigneeCodes(Slot("assignedTo"), Slot("assignedTo1"), Slot("assignedTo2"));
+        return codes is { AssignedTo: "" } or { AssignedTo1: "" } or { AssignedTo2: "" } ? null : codes;
     }
 
     /// <summary>

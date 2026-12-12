@@ -25,4 +25,7 @@ public sealed record RuleWatch
     public string? LapseAction { get; init; }
 
     public string? Reminders { get; init; }
+
+    /// <summary>Task 421: which role fills each of the watch Task's assignee slots (never the lapse Action's). Absent: the rule maps no slot.</summary>
+    public RuleTaskAssignees? Assignees { get; init; }
 }

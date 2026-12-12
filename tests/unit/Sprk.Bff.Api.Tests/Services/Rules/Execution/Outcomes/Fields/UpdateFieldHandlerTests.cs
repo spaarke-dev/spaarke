@@ -117,6 +117,7 @@ public sealed partial class UpdateFieldHandlerTests
         world.Creator.Creates.Single().Confirmation.Should().Be(EngineConfirmationState.Pending);
         world.Creator.Creates.Single().SourceActionId.Should().Be(Action);
         world.Creator.Creates.Single().IsTask.Should().BeTrue("task 404: a HeldFieldChange Task follows Assigned To (owner 2026-12-10)");
+        world.Creator.Creates.Single().AssigneeRoles.Should().BeNull("task 421 K4: a HeldFieldChange keeps task 404's Assigned To only, no role map");
     }
 
     [Fact]

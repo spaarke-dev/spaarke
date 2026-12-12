@@ -155,6 +155,25 @@ public sealed class WatchEvaluatorTests
         Assert.Null(lapse.DueDate);
     }
 
+    [Fact(DisplayName = "Task 421: the watch's assignee roles ride on the watch Task, never on the lapse system Action")]
+    public void Assignees_RideOnTheTaskOnly()
+    {
+        var rule = Watch();
+        rule["watch"]!["assignees"] = JsonNode.Parse("{\"assignedTo\":\"assignedToInternal\",\"assignedTo2\":\"assignedParalegal1\"}");
+
+        var item = Assert.IsType<CreateTaskIntent>(Assert.Single(Evaluator.Evaluate(TriggerContext(rule)).Intents));
+        Assert.Equal(RuleAssigneeRole.AssignedToInternal, item.Assignees!.AssignedTo);
+        Assert.Null(item.Assignees.AssignedTo1);
+        Assert.Equal(RuleAssigneeRole.AssignedParalegal1, item.Assignees.AssignedTo2);
+
+        var regarding = new ActionRegarding { BlockId = OpenWatch().BlockId, MemberKey = "watch", Outcome = ContentCompletionOutcome.Missed };
+        var lapsePlan = Later(Action("SYS.TASK.MISSED", new LocalDate(2027, 3, 3), "action-0003", regarding: regarding), rule);
+        var lapse = Assert.Single(lapsePlan.Intents.OfType<CreateTaskIntent>());
+        Assert.Equal(PlanEventKind.SystemAction, lapse.EventKind);
+        Assert.Null(lapse.Assignees);
+        lapsePlan.Validate();
+    }
+
     [Fact(DisplayName = "Watch: with no lapse Action the lapse only closes the item")]
     public void Lapse_WithoutLapseAction_OnlyCloses()
     {

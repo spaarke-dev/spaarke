@@ -48,7 +48,7 @@ public static class ParametersCycleScheduleLoader
             cycle, pointer, "periodKind", "granularity", "base", "firstTermNumber", "firstPeriod", "period", "instalments", "until", "grace",
             "windowOpenBefore", "graceAndWindowFrom", "endOfMonth", "roll", "startStageCodes", "accumulatedAtGrant", "termsPerBlock", "feeDependsOn",
             "inheritPaidTermsFromParent", "paidOtherChannelBeforeServiceStart", "appliesWhenCycleDate", "dueTaskType", "instructionTaskType",
-            "instructionLead", "instructionCloseMode", "class", "gate", "closeMode", "decisionFlow", "reminders");
+            "instructionLead", "instructionCloseMode", "class", "gate", "closeMode", "decisionFlow", "reminders", "assignees");
 
         var periodKind = reader.Enum<ParametersCyclePeriodKind>(cycle, pointer, "periodKind");
         var granularity = reader.Enum<ParametersCycleGranularity>(cycle, pointer, "granularity");
@@ -116,6 +116,7 @@ public static class ParametersCycleScheduleLoader
         }
 
         var reminders = reader.OptionalString(cycle, pointer, "reminders", ContentPatterns.HyphenCode, 1, 64);
+        var assignees = ReadAssignees(reader, cycle, pointer);
 
         return new ParametersCycleSchedule(
             periodKind, granularity, baseDate, firstTerm, firstPeriod, period, instalments, until, grace, windowOpenBefore, endOfMonth, roll, stages,
@@ -123,7 +124,35 @@ public static class ParametersCycleScheduleLoader
             instructionCloseMode, taskClass, gate, closeMode, decisionFlow, reminders)
         {
             GraceAndWindowFrom = graceAndWindowFrom,
+            Assignees = assignees,
         };
+    }
+
+    /// <summary>
+    /// Task 421: the optional slot-to-role map (rule schema <c>$defs/taskAssignees</c>): a closed object of the three slots, each a role code
+    /// of the closed set, at least one slot. An unknown slot or role code is an error, as anywhere else in a rule.
+    /// </summary>
+    private static RuleTaskAssignees? ReadAssignees(ContentReader reader, JsonElement cycle, string pointer)
+    {
+        var path = ContentReader.Child(pointer, "assignees");
+        if (!cycle.TryGetProperty("assignees", out var element) || !reader.IsObject(element, path))
+        {
+            return null;
+        }
+
+        reader.Closed(element, path, "assignedTo", "assignedTo1", "assignedTo2");
+        var assignees = new RuleTaskAssignees
+        {
+            AssignedTo = reader.OptionalEnum<RuleAssigneeRole>(element, path, "assignedTo"),
+            AssignedTo1 = reader.OptionalEnum<RuleAssigneeRole>(element, path, "assignedTo1"),
+            AssignedTo2 = reader.OptionalEnum<RuleAssigneeRole>(element, path, "assignedTo2"),
+        };
+        if (!ContentReader.Has(element, "assignedTo") && !ContentReader.Has(element, "assignedTo1") && !ContentReader.Has(element, "assignedTo2"))
+        {
+            reader.Error("CYCLE-ASSIGNEES-EMPTY", path, "an assignee map names at least one slot; leave it out to map none");
+        }
+
+        return assignees;
     }
 
     private static ParametersPeriod? Period(ContentReader reader, JsonElement parent, string pointer, string name, bool required)

@@ -123,6 +123,20 @@ internal sealed partial class RuleChecker
         {
             ReminderSet(member.Reminders, Child(pointer, "reminders"));
         }
+
+        CheckAssignees(member.Assignees, Child(pointer, "assignees"));
+    }
+
+    /// <summary>
+    /// Task 421: an assignee map names at least one slot (schema minProperties). The role codes themselves are a closed set the loader
+    /// already enforces (an unknown code, or a law-firm role, does not load: RV001). The cycle's map is checked by its loader.
+    /// </summary>
+    private void CheckAssignees(RuleTaskAssignees? assignees, string pointer)
+    {
+        if (assignees is { IsEmpty: true })
+        {
+            Error(DiagnosticCodes.LimitViolation, pointer, "an assignee map names at least one slot (assignedTo, assignedTo1, assignedTo2); leave it out to map none");
+        }
     }
 
     /// <summary>A decision close takes a decision flow, and only a decision close does.</summary>
@@ -245,6 +259,8 @@ internal sealed partial class RuleChecker
         {
             ReminderSet(watch.Reminders, "/watch/reminders");
         }
+
+        CheckAssignees(watch.Assignees, "/watch/assignees");
     }
 
     /// <summary>

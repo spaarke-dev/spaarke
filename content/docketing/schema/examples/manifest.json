@@ -54,6 +54,12 @@
       "expect": "valid",
       "reason": "Synthetic: all 13 operators, all six anchor kinds, all four activations, all three roll modes"
     },
+    {
+      "file": "rule.valid.synthetic-task-assignees.json",
+      "schema": "rule",
+      "expect": "valid",
+      "reason": "Synthetic (task 421): a cycle whose due and instruction Tasks map all three assignee slots to role codes"
+    },
 
     {
       "file": "rule.invalid.reserved-plus-business-days.json",
@@ -158,6 +164,22 @@
       "failingKeyword": "const",
       "failingPath": "/outcomes/2/type",
       "reason": "FieldDerivation carries UpdateField only"
+    },
+    {
+      "file": "rule.invalid.assignee-law-firm-role.json",
+      "schema": "rule",
+      "expect": "invalid",
+      "failingKeyword": "enum",
+      "failingPath": "/watch/assignees/assignedTo",
+      "reason": "task 421: an assignee role is one of the six closed contact role codes; a law firm (an organization), a column or a contact id is not"
+    },
+    {
+      "file": "rule.invalid.assignees-empty.json",
+      "schema": "rule",
+      "expect": "invalid",
+      "failingKeyword": "minProperties",
+      "failingPath": "/members/0/assignees",
+      "reason": "task 421: an assignee map names at least one slot; leave it out to map none"
     },
 
     {
@@ -286,6 +308,20 @@
       "failingKeyword": "additionalProperties",
       "failingPath": "",
       "reason": "an unknown top-level key is an error, never ignored"
+    },
+    {
+      "file": "settings.valid.task-assignment.json",
+      "schema": "settings",
+      "expect": "valid",
+      "reason": "task 421: Task assignee overrides by Task type and by rule key, role codes only"
+    },
+    {
+      "file": "settings.invalid.assignee-column.json",
+      "schema": "settings",
+      "expect": "invalid",
+      "failingKeyword": "enum",
+      "failingPath": "/taskAssignment/overrides/0/assignees/assignedTo",
+      "reason": "task 421: settings name a role code, never a column or a contact"
     },
     {
       "file": "settings.invalid.wrong-type.json",
