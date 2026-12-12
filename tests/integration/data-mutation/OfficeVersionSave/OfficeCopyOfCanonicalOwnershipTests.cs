@@ -114,10 +114,15 @@ public class OfficeCopyOfCanonicalOwnershipTests
                 ? RecordOwnerResolution.Owned(SecureTeam) with { IsSecureOwner = true }
                 : null;
 
-        var response = await Fixture.CreateClient().PostAsJsonAsync(
-            "/api/office/save", OfficeVersionSaveWorld.NewDocumentSave(FileName, Content));
+        var save = OfficeVersionSaveWorld.NewDocumentSave(FileName, Content);
+        var response = await Fixture.CreateClient().PostAsJsonAsync("/api/office/save", save);
 
-        (await response.Content.ReadAsStringAsync()).Should().Contain(OfficeErrorCodes.DataverseError);
+        var text = await response.Content.ReadAsStringAsync();
+        text.Should().Contain(OfficeErrorCodes.DataverseError);
+        // Task 162 fix round 1 (item 10e): not retryable (the destination cannot be made secure), and the answer names no record.
+        System.Text.Json.Nodes.JsonNode.Parse(text)!["retryable"]!.GetValue<bool>().Should().BeFalse();
+        text.Should().NotContain(canonicalId.ToString()).And.NotContain(save.TargetEntity!.EntityId.ToString())
+            .And.NotContain(SecureTeam.ToString());
         world.DocumentCreates.Should().Be(0, "no document row");
         world.Documents.Should().ContainSingle().Which.Key.Should().Be(canonicalId);
         world.DeletedItemIds.Should().ContainSingle().Which.Should().NotBe(canonicalItemId,

@@ -902,7 +902,8 @@ internal class OfficeService : IOfficeService, IOfficeSubmissionEmailSave
             // its target row).
             Guid? preAssignedDocumentId = null;
             // Task 162 (#4105): a Document create's stamp result, computed once here and reused by the Document arm below (no
-            // second stamp); null for every other save, and for content the arm itself refuses or cannot decode.
+            // second decode or stamp); null for every other save and for content that is absent or not Base64. A Corrupt package
+            // has a result here (Outcome Corrupt), which the arm refuses after its job row.
             OfficeDocumentStamp.StampResult? documentCreateStamp = null;
             // Task 162: the canonical this create's bytes copy, found BEFORE the upload and readable by the caller; null when there
             // is none, the caller may not read it (the copy is then an independent document), or the bytes were stamped.
@@ -1155,38 +1156,27 @@ internal class OfficeService : IOfficeService, IOfficeSubmissionEmailSave
                 {
                     // Task 162 (#4105; uac-r2 2026-12-11, option (a)): the secure owner comes with a canonical the caller may Read
                     // (checked before the upload). The copy stays filed to the pick and is STORED in the canonical ROW's own
-                    // container, read server-side and accepted only as a secure record's own; with a communication C as well,
-                    // C's secure container (task 161) must be the same one. Anything else refuses before any write.
+                    // container, read server-side and accepted only as a secure record's own. Anything else refuses before any
+                    // write.
+                    //
+                    // Fix round 1 (item 10c): a copy WITH a communication C as well is refused outright. It is not reachable:
+                    // a canonical is looked up only for a Document save, and a Document save resolves no communication
+                    // (OfficeDocumentPersistence.ResolveEmailCommunicationAsync answers none for it), so there is no tested
+                    // path on which to choose between C's secure container and the canonical's. Refused before any write.
+                    if (emailCommunicationId is { } copyCommunication && copyCommunication != Guid.Empty)
+                    {
+                        _logger.LogWarning(
+                            "Office save refused: the copy of canonical {CanonicalId} has a secure owner and also a communication "
+                            + "{CommunicationId} (not expected for a Document save); nothing was saved.",
+                            canonical, copyCommunication);
+                        return SecureCopyPlacementRefusal();
+                    }
+
                     var (canonicalContainerId, canonicalPlacementRefusal) = await ResolveCanonicalSecureContainerAsync(
                         request, createdDocumentOwner, canonical, cancellationToken);
                     if (canonicalPlacementRefusal is not null)
                     {
                         return canonicalPlacementRefusal;
-                    }
-
-                    if (emailCommunicationId is { } copyCommunication && copyCommunication != Guid.Empty)
-                    {
-                        if (await CallerReadOfCommunicationRefusalAsync(emailCommunicationId, httpContext, cancellationToken)
-                            is { } copyReadRefusal)
-                        {
-                            return copyReadRefusal;
-                        }
-
-                        var (communicationContainerId, communicationRefusal) = await ResolveSecureOwnerContainerAsync(
-                            request, createdDocumentOwner, emailCommunicationId, cancellationToken);
-                        if (communicationRefusal is not null)
-                        {
-                            return communicationRefusal;
-                        }
-
-                        if (!IsSameContainer(communicationContainerId, canonicalContainerId))
-                        {
-                            _logger.LogWarning(
-                                "Office save refused: the copy of canonical {CanonicalId} has a secure owner, and the secure "
-                                + "containers of the canonical and of communication {CommunicationId} differ; nothing was saved.",
-                                canonical, copyCommunication);
-                            return SecureCopyPlacementRefusal();
-                        }
                     }
 
                     derivedContainerId = canonicalContainerId!;
@@ -1477,7 +1467,11 @@ internal class OfficeService : IOfficeService, IOfficeSubmissionEmailSave
                         // Decode base64 document content
                         if (!string.IsNullOrEmpty(request.Document.ContentBase64))
                         {
-                            var bytes = Convert.FromBase64String(request.Document.ContentBase64);
+                            // Task 162 fix round 1 (item 10a): a create already decoded and stamped its content before the owner
+                            // question; only the other saves decode here.
+                            var bytes = documentCreateStamp is null
+                                ? Convert.FromBase64String(request.Document.ContentBase64)
+                                : documentCreateStamp.Bytes;
 
                             // ══ FR-02 (task 014) — STAMP THE IDENTITY INTO THE UPLOADED BYTES ════════════════
                             // The user's OPEN document in Word is never touched: the stamp goes into the copy
@@ -2558,7 +2552,7 @@ internal class OfficeService : IOfficeService, IOfficeSubmissionEmailSave
 
     /// <summary>Task 162 (rule 4): the upload's drive is <paramref name="canonicalId"/>'s own verified secure container.</summary>
     private async Task<bool> IsCanonicalsSecureContainerAsync(Guid canonicalId, string driveId, CancellationToken cancellationToken)
-        => IsSameContainer(await CanonicalsSecureContainerOrNullAsync(canonicalId, cancellationToken), driveId);
+        => RecordContainerResolver.IsSameContainerId(await CanonicalsSecureContainerOrNullAsync(canonicalId, cancellationToken), driveId);
 
     /// <summary>
     /// Task 162: the canonical row's own drive when a secure record claims it AND the row's pointer is one it may use (the version
@@ -2602,14 +2596,6 @@ internal class OfficeService : IOfficeService, IOfficeSubmissionEmailSave
             return null;
         }
     }
-
-    /// <summary>
-    /// Task 162: two container ids name the same container (trimmed, exact), the comparison
-    /// <see cref="RecordContainerResolver"/> makes; a blank one never matches.
-    /// </summary>
-    internal static bool IsSameContainer(string? left, string? right)
-        => !string.IsNullOrWhiteSpace(left) && !string.IsNullOrWhiteSpace(right)
-           && string.Equals(left.Trim(), right.Trim(), StringComparison.Ordinal);
 
     /// <summary>
     /// Task 162 (rule 5, amended 2026-12-11): removes THIS request's own upload of content that matches a canonical whose copy

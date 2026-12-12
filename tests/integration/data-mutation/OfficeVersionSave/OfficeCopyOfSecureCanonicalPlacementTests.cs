@@ -138,18 +138,20 @@ public sealed class OfficeCopyOfSecureCanonicalPlacementTests
     }
 
     /// <summary>
-    /// The third case (a communication C whose secure container is not the canonical's). Not reachable through the route: copies are
-    /// Document saves, which resolve no communication (<c>OfficeDocumentPersistence.ResolveEmailCommunicationAsync</c>). The
-    /// comparison the placement refuses on is pinned here; the refusal it leads to is the one the two cases above assert.
+    /// The comparison the post-upload guard makes between the canonical's verified secure container and the upload's drive
+    /// (fix round 1, item 10b: <see cref="Sprk.Bff.Api.Infrastructure.Dataverse.RecordContainerResolver.IsSameContainerId"/>, the
+    /// resolver's own, replacing a local copy): trimmed and exact; a blank or missing container never matches. (A copy with a
+    /// communication C as well is refused outright, item 10c: not reachable through the route, so it has no route test.)
     /// </summary>
     [Theory]
-    [InlineData("b!c-secure", "b!canonical-secure", false)]
+    [InlineData("b!other-secure", "b!canonical-secure", false)]
     [InlineData("", "b!canonical-secure", false)]
     [InlineData(null, "b!canonical-secure", false)]
+    [InlineData("b!canonical-secure", "", false)]
     [InlineData(" b!same ", "b!same", true)]
-    public void CAndTheCanonical_DisagreeingSecureContainers_AreNotTheSameContainer(string? communication, string canonical, bool same)
+    public void TheCanonicalsContainerAndTheUploadsDrive_AreComparedTrimmedAndExact(string? canonicalContainer, string uploadDrive, bool same)
     {
-        OfficeService.IsSameContainer(communication, canonical).Should().Be(same);
+        Sprk.Bff.Api.Infrastructure.Dataverse.RecordContainerResolver.IsSameContainerId(canonicalContainer, uploadDrive).Should().Be(same);
     }
 
     // ── Must fire: a caller who may not read the canonical gets an independent document that reveals nothing ─────────────────
