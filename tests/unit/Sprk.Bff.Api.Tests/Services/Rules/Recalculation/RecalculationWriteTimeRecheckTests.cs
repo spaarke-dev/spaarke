@@ -483,6 +483,143 @@ public class RecalculationWriteTimeRecheckTests
         DatesOf(world, task).Run.Should().Be(EvaluationV1.ToString("D"));
     }
 
+    // ── uac-r2 pass 2 on 413a-3 ──
+
+    [Fact]
+    public async Task Pass2F1_MustFire_ATaskTheBffCreatedForAPerson_IsNotSelected_CountedAndNeverWritten()
+    {
+        var world = await DocketAsync();
+        var forPerson = DuplicateOf(world, world.TaskOf("m1").Id);
+        world.Rows[forPerson][EngineEventColumns.MemberKey] = "m2";
+        world.Rows[forPerson][EngineEventColumns.IntentKey] = W.TaskIntent("m2", 1, Due).IntentId;
+        // createdby is the app and createdonbehalfby is empty, as for an Office quick-create; the person is in sprk_createdbyperson.
+        world.Rows[forPerson][RecordCreatorPersonColumn.LogicalName] = new EntityReference("systemuser", W.Person);
+
+        var set = await world.ComputeAsync(RunA, V2Of("m1", "m2"), W.Release2);
+        var applied = await world.Service().ApplyAsync(set, null, CancellationToken.None);
+
+        set.Items.Should().NotContain(i => i.TaskId == forPerson);
+        set.NotSelectedCount.Should().Be(1);
+        world.Updates.Should().NotContain(u => u.Id == forPerson);
+        applied.Items.Should().OnlyContain(i => i.TaskId == world.TaskOf("m1").Id, "control: the engine's own Task is still moved");
+    }
+
+    [Fact]
+    public async Task Pass2F1_MustFire_ATaskMarkedCreatedForAPersonAfterCompute_IsRefusedByApply_AndNotClaimed()
+    {
+        var world = await DocketAsync();
+        var task = world.TaskOf("m1").Id;
+        var set = await world.ComputeAsync(RunA, V2(), W.Release2);
+        world.Rows[task][RecordCreatorPersonColumn.LogicalName] = new EntityReference("systemuser", W.Person);
+
+        var applied = await world.Service().ApplyAsync(set, null, CancellationToken.None);
+
+        applied.Items.Should().HaveCount(2).And.OnlyContain(i => i.State == RecalculationItemState.Refused && i.Code == EngineEventWriter.NotEngineTaskCode);
+        applied.Claims.Should().BeEmpty();
+        world.Updates.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task Pass2F1_MustFire_ATaskRePointedAndCompletedAfterCompute_IsRefusedForItsKey_AndNotClaimed()
+    {
+        var world = await DocketAsync();
+        var task = world.TaskOf("m1").Id;
+        var set = await world.ComputeAsync(RunA, V2(), W.Release2);
+        ChangeKey(world, task, "source Action");
+        MakeNotOpenWork(world, task, "completed");
+
+        var applied = await world.Service().ApplyAsync(set, null, CancellationToken.None);
+
+        applied.Items.Should().HaveCount(2).And.OnlyContain(i => i.State == RecalculationItemState.Refused && i.Code == EngineEventWriter.MatchKeyChangedCode);
+        applied.Claims.Should().BeEmpty("never a claim for an Action the row no longer belongs to");
+        world.EngineRows.Should().NotContain(r => ClaimOnlyRow.Is(r));
+    }
+
+    [Theory]
+    [MemberData(nameof(SecureShapes))]
+    public async Task Pass2F4_MustFire_AnOpenHeldChangeOfATaskThatBecameSecure_IsNotListedOrCounted(string shape)
+    {
+        var world = await DocketAsync();
+        var task = world.TaskOf("m1").Id;
+        var set = await world.ComputeAsync(RunA, V2(), W.Release2);
+        world.PersonEdits(task, EngineEventColumns.FinalDueDate, new DateOnly(2027, 6, 20));
+        (await world.Service().ApplyAsync(set, null, CancellationToken.None)).Items.Should().Contain(i => i.State == RecalculationItemState.Held);
+        MakeSecure(world, task, shape);
+
+        var rolledBack = await world.Rollback().RollbackAsync(set, RollbackRun, null, CancellationToken.None);
+
+        rolledBack.OpenHeldChangeIds.Should().BeEmpty("a secure Task's held change id would tell a reader the Task exists");
+        rolledBack.Items.Should().OnlyContain(i => i.State == RecalculationItemState.HeldSecureWaiting);
+    }
+
+    [Fact]
+    public async Task Pass2K1_MustFire_AnActionThatBecameSecureAfterCompute_IsWrittenNothingAndClaimedNothing()
+    {
+        var world = await DocketAsync();
+        var set = await world.ComputeAsync(RunA, V2(), W.Release2);
+        MakeSecure(world, W.Action, "Restricted");
+        var rows = world.EngineRows.Count;
+
+        var applied = await world.Service().ApplyAsync(set, null, CancellationToken.None);
+
+        applied.Items.Should().HaveCount(2).And.OnlyContain(i => i.State == RecalculationItemState.HeldSecureWaiting);
+        applied.Claims.Should().BeEmpty();
+        world.Updates.Should().BeEmpty();
+        world.EngineRows.Should().HaveCount(rows);
+    }
+
+    [Fact]
+    public async Task Pass2K1_MustFire_AnActionThatBecameSecureAfterApply_IsNotRolledBack()
+    {
+        var world = await DocketAsync();
+        var set = await world.ComputeAsync(RunA, V2(), W.Release2);
+        await world.Service().ApplyAsync(set, null, CancellationToken.None);
+        MakeSecure(world, W.Action, "Restricted");
+        var updates = world.Updates.Count;
+
+        var rolledBack = await world.Rollback().RollbackAsync(set, RollbackRun, null, CancellationToken.None);
+
+        rolledBack.Items.Should().HaveCount(2).And.OnlyContain(i => i.State == RecalculationItemState.HeldSecureWaiting);
+        world.Updates.Should().HaveCount(updates);
+    }
+
+    [Fact]
+    public async Task Pass2K1_MustFire_ATaskThatBecameSecureDuringAConflict_IsNotWrittenOnTheRetry()
+    {
+        var world = await DocketAsync();
+        var task = world.TaskOf("m1").Id;
+        var set = await world.ComputeAsync(RunA, V2(), W.Release2);
+        world.BeforeUpdate = id =>
+        {
+            world.BeforeUpdate = null;
+            MakeSecure(world, id, "Restricted");
+            world.Rows[id].RowVersion = "90000"; // changed under the write
+        };
+
+        var applied = await world.Service().ApplyAsync(set, null, CancellationToken.None);
+
+        applied.Items.Should().HaveCount(2).And.OnlyContain(i => i.State == RecalculationItemState.HeldSecureWaiting,
+            "the retried item and every later item of the Task wait");
+        world.Updates.Should().BeEmpty();
+        DatesOf(world, task).Should().Be((new DateOnly(2027, 3, 1), new DateOnly(2027, 6, 1), EvaluationV1.ToString("D")));
+    }
+
+    [Fact]
+    public async Task Pass2_MustFire_AClaimOnlyRowGivenAMemberKeyNatively_IsNotTakenForATask()
+    {
+        var world = await DocketAsync();
+        var task = world.TaskOf("m1").Id;
+        var set = await world.ComputeAsync(RunA, V2(), W.Release2);
+        MakeNotOpenWork(world, task, "completed");
+        var claim = (await world.Service().ApplyAsync(set, null, CancellationToken.None)).Claims.Single().ClaimEventId!.Value;
+        world.Rows[claim][EngineEventColumns.MemberKey] = "m1"; // a native PATCH: the claim row already carries m1's CreateTask intent key
+
+        var again = await world.ComputeAsync(RunB, V2(), W.Release2);
+
+        again.Items.Should().NotContain(i => i.TaskId == claim);
+        again.ErrorCount.Should().Be(0, "the claim row is not a second Task for m1");
+    }
+
     [Fact]
     public void TheNewCodes_FitTheErrorCodeColumn()
     {

@@ -73,8 +73,17 @@ internal sealed class RollbackService
         foreach (var actionId in changeSet.Items.Where(i => i.Kind == ChangeSetItemKind.Changed).Select(i => i.Key.SourceActionId).Distinct())
             heldByTheRun[actionId] = await HeldChangesOfRunAsync(actionId, changeSet.RunId, app, ct).ConfigureAwait(false);
 
+        var secureActions = await RecalculationService.SecureSourceActionsAsync(_fields, changeSet.Items.Where(i => i.Kind == ChangeSetItemKind.Changed), ct)
+            .ConfigureAwait(false);
         foreach (var task in changeSet.Items.Where(i => i.Kind == ChangeSetItemKind.Changed).GroupBy(i => i.TaskId!.Value))
         {
+            // uac-r2 pass 2 K1: an Action that became secure since the apply: its Tasks are written nothing.
+            if (secureActions.Contains(task.First().Key.SourceActionId))
+            {
+                outcomes.AddRange(RecalculationService.Waiting(task));
+                continue;
+            }
+
             // uac-r2 pass 1 F1-2: a Task that became secure or Restricted since compute is written nothing: every item of it waits for 413c.
             if (await RecalculationService.HeldSecureNowAsync(_fields, task, ct).ConfigureAwait(false) is { } waiting)
             {
@@ -82,8 +91,16 @@ internal sealed class RollbackService
                 continue;
             }
 
+            var secureNow = false;
             foreach (var item in task)
             {
+                // uac-r2 pass 2 K1: once the Task is found secure mid-way (a conflict retry or the hold path), nothing more is written to it.
+                if (secureNow)
+                {
+                    outcomes.Add(new RecalculationItemOutcome(task.Key, item.Column!, RecalculationItemState.HeldSecureWaiting, UpdateFieldHandler.HeldSecureWaitingCode));
+                    continue;
+                }
+
                 if (item.Before is not { } before)
                 {
                     _logger.LogInformation("[RULES-RECALC] rollback {RunId}: Task {TaskId} is not rolled back: its before-value was empty ({Code}).",
@@ -107,14 +124,21 @@ internal sealed class RollbackService
                         : outcome with { Code = RecalculationCodes.RollbackNotApplied, HeldChangeId = heldHere.Id };
                 }
 
+                secureNow = outcome.State == RecalculationItemState.HeldSecureWaiting;
                 outcomes.Add(outcome);
             }
         }
 
-        var result = new RecalculationWriteResult(null, outcomes, [])
+        // uac-r2 pass 2 F4: an open held change whose Task is now secure, Restricted or undecidable is not listed or counted (its id would tell a
+        // reader the secure Task exists); it waits with the Task for 413c.
+        var open = new List<Guid>();
+        foreach (var held in heldByTheRun.Values.SelectMany(h => h).Where(h => h.Open).DistinctBy(h => h.Id))
         {
-            OpenHeldChangeIds = heldByTheRun.Values.SelectMany(h => h).Where(h => h.Open).Select(h => h.Id).Distinct().ToList(),
-        };
+            if ((await _fields.HeldSecureAsync(held.TaskId, ct).ConfigureAwait(false)).Reason is null)
+                open.Add(held.Id);
+        }
+
+        var result = new RecalculationWriteResult(null, outcomes, []) { OpenHeldChangeIds = open };
         _logger.LogInformation(
             "[RULES-RECALC] rollback {RunId} of run {ChangeSetRun}: {Written} restored, {Held} held, {Waiting} held secure, {Empty} empty before-value, {Superseded} superseded or not applied, {Other} not written, {OpenHeld} held changes of the run still open.",
             rollbackRunId, changeSet.RunId, result.Count(RecalculationItemState.Written), result.Count(RecalculationItemState.Held),
@@ -138,10 +162,14 @@ internal sealed class RollbackService
     {
         var query = new QueryExpression(EngineEventColumns.Table)
         {
-            ColumnSet = new ColumnSet(EngineEventColumns.IntentKey, EventStateColumns.StateCode,
-                Evaluation.RunRecorder.CreatedByColumn, Evaluation.RunRecorder.CreatedOnBehalfByColumn),
+            ColumnSet = new ColumnSet([EngineEventColumns.IntentKey, EventStateColumns.StateCode, .. EngineTaskRow.CreatorColumns]),
             TopCount = RecalculationChangeSet.MaxItems,
         };
+        // uac-r2 pass 2 K2: the creator filter is in the query, before TopCount, so rows a person made cannot crowd the app's out of the page;
+        // the same check is asked again of each row below.
+        query.Criteria.AddCondition(Evaluation.RunRecorder.CreatedByColumn, ConditionOperator.Equal, app);
+        query.Criteria.AddCondition(Evaluation.RunRecorder.CreatedOnBehalfByColumn, ConditionOperator.Null);
+        query.Criteria.AddCondition(RecordCreatorPersonColumn.LogicalName, ConditionOperator.Null);
         query.Criteria.AddCondition(EngineEventColumns.SourceAction, ConditionOperator.Equal, sourceActionId);
         query.Criteria.AddCondition(EngineEventColumns.RunId, ConditionOperator.Equal, runId.ToString("D"));
         query.Criteria.AddCondition(CreateTaskHandler.TypeCodeColumn, ConditionOperator.Equal, HeldFieldChange.TypeCode);

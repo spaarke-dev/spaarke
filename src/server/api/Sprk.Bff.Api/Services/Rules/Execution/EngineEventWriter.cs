@@ -528,11 +528,13 @@ internal sealed class EngineEventWriter
     }
 
     /// <summary>The refusal code when the row no longer meets what the caller decided on (task 413a-3 F1-1..F1-3), or <see langword="null"/>.</summary>
+    /// <remarks>
+    /// Order (uac-r2 pass 2 F1): the row's identity first (matching key, then engine Task), open work after. Recalculation claims a Task refused
+    /// only as not open work, so a row that is BOTH re-pointed and completed must be refused for its key, never claimed for an Action it no
+    /// longer belongs to.
+    /// </remarks>
     private static string? RefusalOfCallerExpectations(EngineRunRoute route, EngineEventUpdate update, Entity row, Guid app)
     {
-        if (update.RequireOpenWork && !EngineTaskRow.IsOpenWork(row))
-            return NotOpenWorkCode;
-
         if (update.ExpectedMatch is { } match
             && (row.GetAttributeValue<EntityReference>(EngineEventColumns.SourceAction)?.Id != match.SourceActionId
                 || !string.Equals(row.GetAttributeValue<string>(EngineEventColumns.MemberKey), match.MemberKey, StringComparison.Ordinal)))
@@ -543,6 +545,9 @@ internal sealed class EngineEventWriter
         // uac-r2 K3 ruling: the row must still be a plan's Task of that Action (its intent key) that this application created.
         if (update.ExpectedMatch is { } selected && (!EngineTaskRow.IsCreateTaskRowOf(row, selected.SourceActionId) || !EngineTaskRow.IsAppCreated(row, app)))
             return NotEngineTaskCode;
+
+        if (update.RequireOpenWork && !EngineTaskRow.IsOpenWork(row))
+            return NotOpenWorkCode;
 
         if (update.ExpectedRunId is { } expectedRun)
         {
@@ -568,7 +573,9 @@ internal sealed class EngineEventWriter
                 EventStateColumns.StateCode, EventStateColumns.StatusCode, EngineEventColumns.ConfirmationState,
                 EngineEventColumns.SourceAction, EngineEventColumns.MemberKey, EngineEventColumns.RunId,
                 // uac-r2 K3 ruling: the selection re-read (IsCreateTaskRowOf, IsAppCreated).
-                EngineEventColumns.IntentKey, Evaluation.RunRecorder.CreatedByColumn, Evaluation.RunRecorder.CreatedOnBehalfByColumn),
+                // uac-r2 pass 2 F1: and sprk_createdbyperson (a row the BFF created FOR a person is not an engine row).
+                EngineEventColumns.IntentKey, Evaluation.RunRecorder.CreatedByColumn, Evaluation.RunRecorder.CreatedOnBehalfByColumn,
+                RecordCreatorPersonColumn.LogicalName, Outcomes.Events.CreateTaskHandler.TypeCodeColumn),
             TopCount = 1,
             NoLock = false,
         };

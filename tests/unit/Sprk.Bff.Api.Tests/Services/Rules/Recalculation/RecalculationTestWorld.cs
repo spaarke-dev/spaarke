@@ -70,6 +70,7 @@ internal sealed class RecalculationWorld
                 It.IsAny<Dictionary<string, object>>(), It.IsAny<CancellationToken>()))
             .Returns<string, Guid, string, Dictionary<string, object>, CancellationToken>((_, id, version, fields, _) =>
             {
+                BeforeUpdate?.Invoke(id);
                 var row = Rows[id];
                 if (row.RowVersion != version)
                     throw new DBConcurrencyException("the row changed");
@@ -81,6 +82,9 @@ internal sealed class RecalculationWorld
                 return Task.CompletedTask;
             });
     }
+
+    /// <summary>Runs inside the conditional update, before its version check: a test changes the row there to force a conflict.</summary>
+    public Action<Guid>? BeforeUpdate { get; set; }
 
     /// <summary>Every <c>sprk_event</c> row by id: the Actions, the Tasks, the held changes and the claim-only rows.</summary>
     public Dictionary<Guid, Entity> Rows { get; } = new();

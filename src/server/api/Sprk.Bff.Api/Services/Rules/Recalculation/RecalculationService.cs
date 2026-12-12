@@ -292,8 +292,17 @@ internal sealed class RecalculationService
         var derivation = $"Recalculation run {changeSet.RunId:D}";
         var outcomes = new List<RecalculationItemOutcome>();
         var claims = new List<RecalculationClaimOutcome>();
+        var secureActions = await SecureSourceActionsAsync(_fields, changeSet.Items, ct).ConfigureAwait(false);
         foreach (var task in changeSet.Items.Where(i => i.Kind == ChangeSetItemKind.Changed).GroupBy(i => i.TaskId!.Value))
         {
+            // uac-r2 pass 2 K1: an Action that became secure since compute (compute asks the Action, so apply asks it again): its Tasks are
+            // written nothing and claimed nothing, every item waiting for 413c.
+            if (secureActions.Contains(task.First().Key.SourceActionId))
+            {
+                outcomes.AddRange(Waiting(task));
+                continue;
+            }
+
             // uac-r2 pass 1 F1-2: a Task that became secure or Restricted since compute is written nothing and gets no claim (as compute treats a
             // secure Task): every item of it waits for 413c.
             if (await HeldSecureNowAsync(_fields, task, ct).ConfigureAwait(false) is { } waiting)
@@ -305,6 +314,13 @@ internal sealed class RecalculationService
             var mine = new List<RecalculationItemOutcome>();
             foreach (var item in task)
             {
+                // uac-r2 pass 2 K1: once the Task is found secure mid-way (a conflict retry or the hold path), nothing more is written to it.
+                if (mine.Any(o => o.State == RecalculationItemState.HeldSecureWaiting))
+                {
+                    mine.Add(new RecalculationItemOutcome(task.Key, item.Column!, RecalculationItemState.HeldSecureWaiting, UpdateFieldHandler.HeldSecureWaitingCode));
+                    continue;
+                }
+
                 mine.Add(await WriteAsync(_fields, route, item, value: item.After!.Value, expected: item.Before, item.NewStamp(changeSet.ReleaseId),
                     derivation, correlationId, expectedRunId: null, ct).ConfigureAwait(false));
             }
@@ -319,7 +335,7 @@ internal sealed class RecalculationService
         }
 
         // D10: a Task whose dates do not move under the new version gets its new-version claim only.
-        foreach (var item in changeSet.Items.Where(i => i.Kind == ChangeSetItemKind.ClaimOnly))
+        foreach (var item in changeSet.Items.Where(i => i.Kind == ChangeSetItemKind.ClaimOnly && !secureActions.Contains(i.Key.SourceActionId)))
             claims.Add(await ClaimAsync(route, item, changeSet.ReleaseId, correlationId, ct).ConfigureAwait(false));
 
         _logger.LogInformation(
@@ -340,8 +356,28 @@ internal sealed class RecalculationService
     {
         if ((await fields.HeldSecureAsync(task.Key, ct).ConfigureAwait(false)).Reason is null)
             return null;
-        return task.Select(i => new RecalculationItemOutcome(task.Key, i.Column!, RecalculationItemState.HeldSecureWaiting, UpdateFieldHandler.HeldSecureWaitingCode))
+        return Waiting(task);
+    }
+
+    /// <summary>Every item of <paramref name="task"/> as <see cref="RecalculationItemState.HeldSecureWaiting"/> (nothing written to it).</summary>
+    internal static IReadOnlyList<RecalculationItemOutcome> Waiting(IGrouping<Guid, ChangeSetItem> task) =>
+        task.Select(i => new RecalculationItemOutcome(task.Key, i.Column!, RecalculationItemState.HeldSecureWaiting, UpdateFieldHandler.HeldSecureWaitingCode))
             .ToList();
+
+    /// <summary>
+    /// uac-r2 pass 2 K1, shared by apply and rollback: the source Actions of <paramref name="items"/> that the K3 check
+    /// (<see cref="UpdateFieldHandler.HeldSecureAsync"/>) now finds secure, Restricted or undecidable, asked once per Action, as compute asks it.
+    /// </summary>
+    internal static async Task<IReadOnlySet<Guid>> SecureSourceActionsAsync(UpdateFieldHandler fields, IEnumerable<ChangeSetItem> items, CancellationToken ct)
+    {
+        var secure = new HashSet<Guid>();
+        foreach (var actionId in items.Select(i => i.Key.SourceActionId).Distinct())
+        {
+            if ((await fields.HeldSecureAsync(actionId, ct).ConfigureAwait(false)).Reason is not null)
+                secure.Add(actionId);
+        }
+
+        return secure;
     }
 
     /// <summary>
@@ -384,6 +420,9 @@ internal sealed class RecalculationService
                 case FieldWriteOutcome.Refused:
                     return new RecalculationItemOutcome(taskId, column, RecalculationItemState.Refused, result.Code);
                 case FieldWriteOutcome.Conflict when attempt < MaxWriteAttempts:
+                    // uac-r2 pass 2 K1: the row changed under the write; it may have become secure, so the K3 check is asked again first.
+                    if ((await fields.HeldSecureAsync(taskId, ct).ConfigureAwait(false)).Reason is not null)
+                        return new RecalculationItemOutcome(taskId, column, RecalculationItemState.HeldSecureWaiting, UpdateFieldHandler.HeldSecureWaitingCode);
                     continue;
                 default:
                     return new RecalculationItemOutcome(taskId, column, RecalculationItemState.Conflict, RecalculationCodes.StillChanging);
@@ -588,7 +627,8 @@ internal sealed class RecalculationService
                 EventStateColumns.DueDate,
                 EngineEventColumns.FinalDueDate, EngineEventColumns.BaseDate,
                 // uac-r2 K3 ruling: who created the row, and whether it is a typed (Task) row, for the selection and the not-selected count.
-                Evaluation.RunRecorder.CreatedByColumn, Evaluation.RunRecorder.CreatedOnBehalfByColumn, CreateTaskHandler.TypeCodeColumn),
+                Evaluation.RunRecorder.CreatedByColumn, Evaluation.RunRecorder.CreatedOnBehalfByColumn, RecordCreatorPersonColumn.LogicalName,
+                CreateTaskHandler.TypeCodeColumn),
             TopCount = RecalculationChangeSet.MaxItems + 1,
         };
         query.Criteria.AddCondition(EngineEventColumns.SourceAction, ConditionOperator.Equal, actionId);
