@@ -42,7 +42,8 @@ name: CI Standalone Checks
 #                                                                 apply script: dry run, -Apply, -Remove, exit codes).
 #   owner-teams-script-tests (new)                                 Pester controls for Set-CustomerOwnerTeams.ps1 (the
 #                                                                 Secure Record unit refusal, the owner-decision
-#                                                                 dry-run exit code).
+#                                                                 dry-run exit code), and the NativeCreate ribbon,
+#                                                                 ThemeSwitch ribbon and solution-publish scripts.
 #   agent-guard-tests       (new)                                  Must-fire/must-not-fire controls for the agent
 #                                                                 hooks (scripts/quality/*.py) and
 #                                                                 Remove-WorktreeSafe.ps1. Windows: junctions.
@@ -69,6 +70,9 @@ name: CI Standalone Checks
 
 on:
   pull_request:
+    # ready_for_review: draft PRs skip the heavy jobs below (cost, 2026-12-09), so marking a PR
+    # ready must start a run. The other three are GitHub's default types.
+    types: [opened, synchronize, reopened, ready_for_review]
     branches: [master]
     # Same docs-only exclusions sdap-ci.yml used. Safe here because this workflow is not a
     # required check: a skipped run can never leave a required status pending.
@@ -114,12 +118,33 @@ env:
 
 jobs:
   # --------------------------------------------------------------------------
+  # start-delay (2026-12-09, Actions cost): on pull_request events the jobs below wait
+  # PR_START_DELAY_SECONDS. A newer push to the PR cancels this run (concurrency group)
+  # while it is still only this cheap sleeping job, instead of after the expensive jobs
+  # have run for many minutes. Push to master and workflow_dispatch start at once. Same
+  # delay as ci-router.yml's classify job.
+  # --------------------------------------------------------------------------
+  start-delay:
+    name: Start delay
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      PR_START_DELAY_SECONDS: 300
+    steps:
+      - name: Wait (pull requests only)
+        if: github.event_name == 'pull_request'
+        shell: bash
+        run: sleep "$PR_START_DELAY_SECONDS"
+
+  # --------------------------------------------------------------------------
   # Dependencies audit — moved verbatim from sdap-ci.yml's Code Quality job, plus one
   # fail-closed fix: the legacy step passed whenever the output lacked the "vulnerable
   # packages" phrase, so a `dotnet list` that errored out (e.g. a restore failure) read as
   # clean. Here a non-zero exit is a failure.
   # --------------------------------------------------------------------------
   dependency-audit:
+    needs: start-delay
+    if: github.event.pull_request.draft != true  # draft PRs skip this job (cost); it runs when the PR is marked ready
     name: Dependencies audit (dotnet, transitive)
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -196,6 +221,8 @@ jobs:
   # downloads it (`package: ./artifacts/api`).
   # --------------------------------------------------------------------------
   release-build:
+    needs: start-delay
+    if: github.event.pull_request.draft != true  # draft PRs skip this job (cost); it runs when the PR is marked ready
     name: Release build + BFF publish
     runs-on: ubuntu-latest
     timeout-minutes: 30
@@ -259,6 +286,8 @@ jobs:
   # so a red here still blocks nothing; it shows red and, on master, raises an alert.
   # --------------------------------------------------------------------------
   compose-client-gate:
+    needs: start-delay
+    if: github.event.pull_request.draft != true  # draft PRs skip this job (cost); it runs when the PR is marked ready
     name: Compose Client Gate (Save-Contract Suite)
     runs-on: ubuntu-latest
     timeout-minutes: 20
@@ -330,6 +359,8 @@ jobs:
   # The Prettier + ESLint half is NOT copied: Tier 2's `lint` job runs the same two commands.
   # --------------------------------------------------------------------------
   client-typecheck:
+    needs: start-delay
+    if: github.event.pull_request.draft != true  # draft PRs skip this job (cost); it runs when the PR is marked ready
     name: Client typecheck (shared libs + AI.Widgets)
     runs-on: ubuntu-latest
     timeout-minutes: 20
@@ -428,6 +459,8 @@ jobs:
   # pcf-eslint: the PCF ESLint step of sdap-ci's Client Quality job, same command.
   # --------------------------------------------------------------------------
   pcf-eslint:
+    needs: start-delay
+    if: github.event.pull_request.draft != true  # draft PRs skip this job (cost); it runs when the PR is marked ready
     name: PCF ESLint
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -457,6 +490,8 @@ jobs:
   # scripts/ci/summarize-mutation-report.py (the mutation-nightly verdict). Fake gh, no network.
   # --------------------------------------------------------------------------
   verdict-script-tests:
+    needs: start-delay
+    if: github.event.pull_request.draft != true  # draft PRs skip this job (cost); it runs when the PR is marked ready
     name: CI verdict script tests (Pester + unittest)
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -477,8 +512,9 @@ jobs:
           if ($r.FailedCount -gt 0 -or $r.TotalCount -eq 0) { exit 1 }
 
       # The mutation-nightly verdict (scripts/ci/summarize-mutation-report.py): only mutants on changed lines count,
-      # an unreadable diff fails closed (#1821). Temp git repos, no network.
-      - name: Mutation summary controls (unittest)
+      # an unreadable diff fails closed (#1821). Temp git repos, no network. Also the fix-status column of the
+      # pinned dashboard (scripts/ci/render-issues-dashboard.py, #1820): pure functions, no network.
+      - name: scripts/ci controls (unittest)
         run: python3 -m unittest discover -s scripts/ci/tests -v
 
   # --------------------------------------------------------------------------
@@ -495,6 +531,8 @@ jobs:
   # Check-TaskStatusDrift.Tests.ps1 (ebilling-r1 ISS-047 / iss015): the task-completion drift gate scripts/check-task-status-drift.ps1 and its id grammar, run in a child pwsh over a temp repo; no network.
   # --------------------------------------------------------------------------
   ontology-script-tests:
+    needs: start-delay
+    if: github.event.pull_request.draft != true  # draft PRs skip this job (cost); it runs when the PR is marked ready
     name: Ontology script tests (Pester)
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -535,8 +573,15 @@ jobs:
   # Assign/Share/Unshare/Reparent or a Delete that is not RemoveLink, over the same kind of mock.
   # Also scripts/Migrate-DirectMessagesToOwnerTeam.ps1 (field-mapping-server-write-path-r1 task 054c): the field-security
   # precondition, the Stamp pair rule, the Move assign invariant and the Direct team checks, over the same kind of mock.
+  # Also three ribbon and publish script suites that no job ran before (2026-12-08): tests/scripts/Test-NativeCreateSurfaces.Tests.ps1
+  # (field-mapping-server-write-path-r1: the generator output and the surface config agree for every NativeCreate table),
+  # tests/scripts/Set-ThemeSwitchRibbon.Tests.ps1 and tests/scripts/Publish-SolutionComponents.Tests.ps1 (theme and record-modal r3).
+  # All three read checked-in files only and talk to nothing: fixtures under infrastructure/dataverse/ribbon, the SpaarkeMaster
+  # ribbons and Solution.xml, the web resource scripts, RecordTableRules.cs and theme r3's command-bar standard (hence those sparse paths).
   # --------------------------------------------------------------------------
   owner-teams-script-tests:
+    needs: start-delay
+    if: github.event.pull_request.draft != true  # draft PRs skip this job (cost); it runs when the PR is marked ready
     name: Owner teams script tests (Pester)
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -548,13 +593,20 @@ jobs:
             scripts
             config
             tests/scripts
+            infrastructure/dataverse/ribbon
+            src/dataverse/solutions/SpaarkeMaster/Entities
+            src/dataverse/solutions/SpaarkeMaster/WebResources
+            src/dataverse/solutions/SpaarkeMaster/Other
+            src/client/webresources/js
+            src/server/api/Sprk.Bff.Api/Services/RecordCreation
+            projects/spaarke-mda-darkmode-theme-r3/notes/ribbon-review
 
       - name: Pester
         shell: pwsh
         run: |
           Install-Module Pester -RequiredVersion 5.7.1 -Scope CurrentUser -Force -SkipPublisherCheck
           Import-Module Pester -RequiredVersion 5.7.1
-          $r = Invoke-Pester -Path tests/scripts/Set-CustomerOwnerTeams.Tests.ps1, tests/scripts/Set-ExternalCollaboratorRole.Tests.ps1, tests/scripts/Set-AccessMarkerFieldSecurity.Tests.ps1, tests/scripts/Set-ThreadFlagFieldSecurity.Tests.ps1, tests/scripts/Set-PrivateContextSchema.Tests.ps1, tests/scripts/Set-DocumentFilingMarkerSchema.Tests.ps1, tests/scripts/Migrate-DirectMessagesToOwnerTeam.Tests.ps1 -Output Detailed -PassThru
+          $r = Invoke-Pester -Path tests/scripts/Set-CustomerOwnerTeams.Tests.ps1, tests/scripts/Set-ExternalCollaboratorRole.Tests.ps1, tests/scripts/Set-AccessMarkerFieldSecurity.Tests.ps1, tests/scripts/Set-ThreadFlagFieldSecurity.Tests.ps1, tests/scripts/Set-PrivateContextSchema.Tests.ps1, tests/scripts/Set-DocumentFilingMarkerSchema.Tests.ps1, tests/scripts/Migrate-DirectMessagesToOwnerTeam.Tests.ps1, tests/scripts/Test-NativeCreateSurfaces.Tests.ps1, tests/scripts/Set-ThemeSwitchRibbon.Tests.ps1, tests/scripts/Publish-SolutionComponents.Tests.ps1 -Output Detailed -PassThru
           if ($r.FailedCount -gt 0 -or $r.TotalCount -eq 0) { exit 1 }
 
   # --------------------------------------------------------------------------
@@ -563,6 +615,8 @@ jobs:
   # about NTFS junctions. Added after the 2026-10-13 incident (FAILURE-MODES G-20).
   # --------------------------------------------------------------------------
   agent-guard-tests:
+    needs: start-delay
+    if: github.event.pull_request.draft != true  # draft PRs skip this job (cost); it runs when the PR is marked ready
     name: Agent guard tests (hooks + safe worktree removal)
     runs-on: windows-latest
     timeout-minutes: 15
@@ -591,7 +645,7 @@ jobs:
         shell: pwsh
         run: python -m unittest discover -s scripts/quality/tests -v
 
-      # Remove-WorktreeSafe / Clean-AgentWorktrees (G-20, G-25) and the external SPA deploy-ref guard (G-28).
+      # Remove-WorktreeSafe / Clean-AgentWorktrees (G-20, G-25), Clean-DevMachine and the external SPA deploy-ref guard (G-28).
       - name: Script guards (Pester)
         shell: pwsh
         run: |
@@ -599,7 +653,7 @@ jobs:
           # installed the newest; Pester 6.2.0 fails these files at load on at least one dev machine.)
           Install-Module Pester -RequiredVersion 5.7.1 -Scope CurrentUser -Force -SkipPublisherCheck
           Import-Module Pester -RequiredVersion 5.7.1
-          $r = Invoke-Pester -Path tests/scripts/Remove-WorktreeSafe.Tests.ps1, tests/scripts/Clean-AgentWorktrees.Tests.ps1, tests/scripts/Assert-SpaDeployRef.Tests.ps1 -Output Detailed -PassThru
+          $r = Invoke-Pester -Path tests/scripts/Remove-WorktreeSafe.Tests.ps1, tests/scripts/Clean-AgentWorktrees.Tests.ps1, tests/scripts/Clean-DevMachine.Tests.ps1, tests/scripts/Assert-SpaDeployRef.Tests.ps1 -Output Detailed -PassThru
           if ($r.FailedCount -gt 0 -or $r.TotalCount -eq 0) { exit 1 }
 
   # --------------------------------------------------------------------------
@@ -611,6 +665,8 @@ jobs:
   # fails if any .docx under src/accelerators is still a pointer after the pull.
   # --------------------------------------------------------------------------
   accelerator-tests:
+    needs: start-delay
+    if: github.event.pull_request.draft != true  # draft PRs skip this job (cost); it runs when the PR is marked ready
     name: Accelerator tests (build + engines)
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -618,9 +674,11 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v6
         with:
+          # tests/fixtures/check-quote-parity: the quote-check cases shared with the BFF's C# port
           sparse-checkout: |
             src/accelerators
             scripts/quality
+            tests/fixtures/check-quote-parity
 
       - name: Pull the accelerator LFS files
         shell: bash
@@ -664,6 +722,8 @@ jobs:
   # step is continue-on-error and warns, so a missing permission is not a red check.
   # --------------------------------------------------------------------------
   trivy-fs:
+    needs: start-delay
+    if: github.event.pull_request.draft != true  # draft PRs skip this job (cost); it runs when the PR is marked ready
     name: Trivy filesystem scan (SARIF)
     runs-on: ubuntu-latest
     timeout-minutes: 20
@@ -708,7 +768,7 @@ jobs:
   summary:
     name: Summary
     needs: [dependency-audit, release-build, compose-client-gate, client-typecheck, pcf-eslint, verdict-script-tests, ontology-script-tests, owner-teams-script-tests, agent-guard-tests, accelerator-tests, trivy-fs]
-    if: always()
+    if: (always()) && github.event.pull_request.draft != true
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:

@@ -1,0 +1,85 @@
+{
+  "schemaVersion": "1.0",
+  "domain": "Docketing",
+  "ruleKey": "EP-PAT-L3970-T2",
+  "version": 1,
+  "title": "Pay Claims Fees Pursuant to Rules 161(1) and 162 (migrated legacy rule 3970)",
+  "description": "Draft - not counsel-verified. Migrated by task 203 from the legacy rules listed in migratedFrom; codes are proposals and every roll is new content.",
+  "ruleType": "DeadlineFamily",
+  "assurance": "migrated-draft",
+  "migratedFrom": [
+    3970
+  ],
+  "migrationConfidence": "medium",
+  "gaps": [
+    "MG-08",
+    "MG-11",
+    "MS-15"
+  ],
+  "effective": {
+    "from": "1900-01-01"
+  },
+  "governingDate": {
+    "kind": "actionBaseDate"
+  },
+  "scope": {
+    "offices": [
+      "EP"
+    ],
+    "ipTypes": [
+      "PATENT"
+    ]
+  },
+  "match": {
+    "trigger": "ACTION.COMMUNICATION_PURSUANT_TO_RULES_161_1_AND_162_EPO_FORM_1226B_RECEIVED",
+    "tests": [
+      {
+        "attr": "asset.filingType.code",
+        "test": "in",
+        "values": [
+          "EP-PAT-EPCT"
+        ]
+      }
+    ]
+  },
+  "hitPolicy": "Unique",
+  "slot": "EP-PAT-L3970-T2",
+  "members": [
+    {
+      "key": "due",
+      "taskType": "TASK.PAY_CLAIMS_FEES_PURSUANT_TO_RULES_161_1_AND_162",
+      "class": "Mandatory",
+      "closureGroup": "MAIN",
+      "closeMode": "confirm",
+      "activation": {
+        "on": "trigger"
+      },
+      "gate": "Auto",
+      "formula": [
+        {
+          "op": "anchor",
+          "kind": "actionBaseDate"
+        },
+        {
+          "op": "plus",
+          "period": "P6M"
+        },
+        {
+          "op": "roll",
+          "mode": "forward",
+          "calendar": "EPO"
+        }
+      ],
+      "terminal": true
+    }
+  ],
+  "closureGroups": [
+    {
+      "code": "MAIN",
+      "policy": "each",
+      "closeGate": "Confirm",
+      "inferred": true
+    }
+  ],
+  "sources": []
+}

@@ -1,0 +1,715 @@
+{
+  "schemaVersion": "1.0",
+  "calendarId": "WIPO",
+  "office": "WO",
+  "kind": "office",
+  "timeZone": "Europe/Zurich",
+  "calendarVersion": "2026.1",
+  "description": "Draft, not counsel-verified. WIPO International Bureau non-working days 2015-2028 other than Saturdays and Sundays, as the IB lists them yearly 'for the purposes of computing time limits under PCT Rule 80.5' in the PCT Newsletter (the IB only, not national or regional Offices). recordedAt is the end of the month of the cited issue (the issue's release day was not read). 2015-01-01 and 2015-01-02 appear in the issue of January 2015. 2027 holds only 1 January 2027 (PCT Newsletter 11/2026) as published; the 2027 annual list (December 2026 issue) is not yet read. 2027 and 2028 Good Friday and Easter Monday are provisional (non-working in every year 2015-2026); other 2027-2028 days (Ascension, Whit Monday, Jeune genevois, Swiss National Day, year-end days) are unknown and not listed (gap). Intra-year amendments were checked for 2015 only. Hague (Rule 26(2)) and Madrid (Rule 32(2)(v)) notices of IB non-working days are separate lists and are not used here.",
+  "assurance": "authored-draft",
+  "coverage": {
+    "from": "2015-01-01",
+    "to": "2028-12-31"
+  },
+  "weekendDays": [
+    "SATURDAY",
+    "SUNDAY"
+  ],
+  "sources": [
+    {
+      "id": "PCT-NL-2015-01",
+      "title": "PCT Newsletter No. 01/2015 (January 2015): non-working days at the IB in 2015",
+      "url": "https://www.wipo.int/documents/d/pct-system/newsletters-en-2015-pct_news_2015_1.pdf",
+      "publishedOn": "2015-01-31"
+    },
+    {
+      "id": "PCT-NL-2015-12",
+      "title": "PCT Newsletter No. 12/2015 (December 2015): non-working days at the IB in 2016",
+      "url": "https://www.wipo.int/documents/d/pct-system/newsletters-en-2015-pct_news_2015_12.pdf",
+      "publishedOn": "2015-12-31"
+    },
+    {
+      "id": "PCT-NL-2016-11",
+      "title": "PCT Newsletter No. 11/2016 (November 2016): non-working days at the IB in 2017",
+      "url": "https://www.wipo.int/documents/d/pct-system/newsletters-en-2016-pct_news_2016_11.pdf",
+      "publishedOn": "2016-11-30"
+    },
+    {
+      "id": "PCT-NL-2017-12",
+      "title": "PCT Newsletter No. 12/2017 (December 2017): non-working days at the IB in 2018",
+      "url": "https://www.wipo.int/documents/d/pct-system/newsletters-en-2017-pct_news_2017_12.pdf",
+      "publishedOn": "2017-12-31"
+    },
+    {
+      "id": "PCT-NL-2018-12",
+      "title": "PCT Newsletter No. 12/2018 (December 2018): non-working days at the IB in 2019",
+      "url": "https://www.wipo.int/documents/d/pct-system/newsletters-en-2018-pct_news_2018_12.pdf",
+      "publishedOn": "2018-12-31"
+    },
+    {
+      "id": "PCT-NL-2019-12",
+      "title": "PCT Newsletter No. 12/2019 (December 2019): non-working days at the IB in 2020",
+      "url": "https://www.wipo.int/documents/d/pct-system/newsletters-en-2019-pct_news_2019_12.pdf",
+      "publishedOn": "2019-12-31"
+    },
+    {
+      "id": "PCT-NL-2020-12",
+      "title": "PCT Newsletter No. 12/2020 (December 2020): non-working days at the IB in 2021",
+      "url": "https://www.wipo.int/documents/d/pct-system/newsletters-en-2020-pct_news_2020_12.pdf",
+      "publishedOn": "2020-12-31"
+    },
+    {
+      "id": "PCT-NL-2021-12",
+      "title": "PCT Newsletter No. 12/2021 (December 2021): non-working days at the IB in 2022",
+      "url": "https://www.wipo.int/documents/d/pct-system/newsletters-en-2021-pct_news_2021_12.pdf",
+      "publishedOn": "2021-12-31"
+    },
+    {
+      "id": "PCT-NL-2022-12",
+      "title": "PCT Newsletter No. 12/2022 (December 2022): non-working days at the IB in 2023",
+      "url": "https://www.wipo.int/documents/d/pct-system/newsletters-en-2022-pct_news_2022_12.pdf",
+      "publishedOn": "2022-12-31"
+    },
+    {
+      "id": "PCT-NL-2023-12",
+      "title": "PCT Newsletter No. 12/2023 (December 2023): non-working days at the IB in 2024",
+      "url": "https://www.wipo.int/documents/d/pct-system/newsletters-en-2023-pct_news_2023_12.pdf",
+      "publishedOn": "2023-12-31"
+    },
+    {
+      "id": "PCT-NL-2024-12",
+      "title": "PCT Newsletter No. 12/2024 (December 2024): non-working days at the IB in 2025",
+      "url": "https://www.wipo.int/documents/d/pct-system/newsletters-en-2024-pct_news_2024_12.pdf",
+      "publishedOn": "2024-12-31"
+    },
+    {
+      "id": "PCT-NL-2025-12",
+      "title": "PCT Newsletter No. 12/2025 (December 2025): non-working days at the IB in 2026",
+      "url": "https://www.wipo.int/documents/d/pct-system/newsletters-en-2025-pct_news_2025_12.pdf",
+      "publishedOn": "2025-12-31"
+    },
+    {
+      "id": "PCT-NL-2026-11",
+      "title": "PCT Newsletter No. 11/2026 (November 2026): non-working days at the IB at the end of 2026 and 1 January 2027",
+      "url": "https://www.wipo.int/documents/d/pct-system/newsletters-en-2026-pct-news-2026-11.pdf",
+      "publishedOn": "2026-11-30"
+    },
+    {
+      "id": "PCT-NL-2015-02",
+      "title": "PCT Newsletter No. 02/2015 (February 2015): change in one of the non-working days at the IB (24 September replaced by 23 September 2015)",
+      "url": "https://www.wipo.int/documents/d/pct-system/newsletters-en-2015-pct_news_2015_2.pdf",
+      "publishedOn": "2015-02-28"
+    },
+    {
+      "id": "WIPO-HOLIDAYS-PAGE",
+      "title": "WIPO - Official Holidays (closing days 2026: corroborates PCT Newsletter 12/2025)",
+      "url": "https://www.wipo.int/contact/en/holidays.html"
+    }
+  ],
+  "closedDays": [
+    {
+      "date": "2015-01-01",
+      "label": "WIPO International Bureau non-working day",
+      "sourceRef": "PCT-NL-2015-01",
+      "recordedAt": "2015-01-31T00:00:00Z"
+    },
+    {
+      "date": "2015-01-02",
+      "label": "WIPO International Bureau non-working day",
+      "sourceRef": "PCT-NL-2015-01",
+      "recordedAt": "2015-01-31T00:00:00Z"
+    },
+    {
+      "date": "2015-04-03",
+      "label": "WIPO International Bureau non-working day",
+      "sourceRef": "PCT-NL-2015-01",
+      "recordedAt": "2015-01-31T00:00:00Z"
+    },
+    {
+      "date": "2015-04-06",
+      "label": "WIPO International Bureau non-working day",
+      "sourceRef": "PCT-NL-2015-01",
+      "recordedAt": "2015-01-31T00:00:00Z"
+    },
+    {
+      "date": "2015-05-25",
+      "label": "WIPO International Bureau non-working day",
+      "sourceRef": "PCT-NL-2015-01",
+      "recordedAt": "2015-01-31T00:00:00Z"
+    },
+    {
+      "date": "2015-09-10",
+      "label": "WIPO International Bureau non-working day",
+      "sourceRef": "PCT-NL-2015-01",
+      "recordedAt": "2015-01-31T00:00:00Z"
+    },
+    {
+      "date": "2015-09-23",
+      "label": "WIPO International Bureau non-working day (replaces 24 September 2015)",
+      "sourceRef": "PCT-NL-2015-02",
+      "recordedAt": "2015-02-28T00:00:00Z"
+    },
+    {
+      "date": "2015-12-24",
+      "label": "WIPO International Bureau non-working day",
+      "sourceRef": "PCT-NL-2015-01",
+      "recordedAt": "2015-01-31T00:00:00Z"
+    },
+    {
+      "date": "2015-12-25",
+      "label": "WIPO International Bureau non-working day",
+      "sourceRef": "PCT-NL-2015-01",
+      "recordedAt": "2015-01-31T00:00:00Z"
+    },
+    {
+      "date": "2015-12-31",
+      "label": "WIPO International Bureau non-working day",
+      "sourceRef": "PCT-NL-2015-01",
+      "recordedAt": "2015-01-31T00:00:00Z"
+    },
+    {
+      "date": "2016-01-01",
+      "label": "WIPO International Bureau non-working day",
+      "sourceRef": "PCT-NL-2015-12",
+      "recordedAt": "2015-12-31T00:00:00Z"
+    },
+    {
+      "date": "2016-03-25",
+      "label": "WIPO International Bureau non-working day",
+      "sourceRef": "PCT-NL-2015-12",
+      "recordedAt": "2015-12-31T00:00:00Z"
+    },
+    {
+      "date": "2016-03-28",
+      "label": "WIPO International Bureau non-working day",
+      "sourceRef": "PCT-NL-2015-12",
+      "recordedAt": "2015-12-31T00:00:00Z"
+    },
+    {
+      "date": "2016-05-05",
+      "label": "WIPO International Bureau non-working day",
+      "sourceRef": "PCT-NL-2015-12",
+      "recordedAt": "2015-12-31T00:00:00Z"
+    },
+    {
+      "date": "2016-05-16",
+      "label": "WIPO International Bureau non-working day",
+      "sourceRef": "PCT-NL-2015-12",
+      "recordedAt": "2015-12-31T00:00:00Z"
+    },
+    {
+      "date": "2016-09-08",
+      "label": "WIPO International Bureau non-working day",
+      "sourceRef": "PCT-NL-2015-12",
+      "recordedAt": "2015-12-31T00:00:00Z"
+    },
+    {
+      "date": "2016-12-26",
+      "label": "WIPO International Bureau non-working day",
+      "sourceRef": "PCT-NL-2015-12",
+      "recordedAt": "2015-12-31T00:00:00Z"
+    },
+    {
+      "date": "2016-12-30",
+      "label": "WIPO International Bureau non-working day",
+      "sourceRef": "PCT-NL-2015-12",
+      "recordedAt": "2015-12-31T00:00:00Z"
+    },
+    {
+      "date": "2017-01-02",
+      "label": "WIPO International Bureau non-working day",
+      "sourceRef": "PCT-NL-2016-11",
+      "recordedAt": "2016-11-30T00:00:00Z"
+    },
+    {
+      "date": "2017-04-14",
+      "label": "WIPO International Bureau non-working day",
+      "sourceRef": "PCT-NL-2016-11",
+      "recordedAt": "2016-11-30T00:00:00Z"
+    },
+    {
+      "date": "2017-04-17",
+      "label": "WIPO International Bureau non-working day",
+      "sourceRef": "PCT-NL-2016-11",
+      "recordedAt": "2016-11-30T00:00:00Z"
+    },
+    {
+      "date": "2017-05-25",
+      "label": "WIPO International Bureau non-working day",
+      "sourceRef": "PCT-NL-2016-11",
+      "recordedAt": "2016-11-30T00:00:00Z"
+    },
+    {
+      "date": "2017-06-05",
+      "label": "WIPO International Bureau non-working day",
+      "sourceRef": "PCT-NL-2016-11",
+      "recordedAt": "2016-11-30T00:00:00Z"
+    },
+    {
+      "date": "2017-09-07",
+      "label": "WIPO International Bureau non-working day",
+      "sourceRef": "PCT-NL-2016-11",
+      "recordedAt": "2016-11-30T00:00:00Z"
+    },
+    {
+      "date": "2017-12-25",
+      "label": "WIPO International Bureau non-working day",
+      "sourceRef": "PCT-NL-2016-11",
+      "recordedAt": "2016-11-30T00:00:00Z"
+    },
+    {
+      "date": "2017-12-29",
+      "label": "WIPO International Bureau non-working day",
+      "sourceRef": "PCT-NL-2016-11",
+      "recordedAt": "2016-11-30T00:00:00Z"
+    },
+    {
+      "date": "2018-01-01",
+      "label": "WIPO International Bureau non-working day",
+      "sourceRef": "PCT-NL-2017-12",
+      "recordedAt": "2017-12-31T00:00:00Z"
+    },
+    {
+      "date": "2018-03-30",
+      "label": "WIPO International Bureau non-working day",
+      "sourceRef": "PCT-NL-2017-12",
+      "recordedAt": "2017-12-31T00:00:00Z"
+    },
+    {
+      "date": "2018-04-02",
+      "label": "WIPO International Bureau non-working day",
+      "sourceRef": "PCT-NL-2017-12",
+      "recordedAt": "2017-12-31T00:00:00Z"
+    },
+    {
+      "date": "2018-05-10",
+      "label": "WIPO International Bureau non-working day",
+      "sourceRef": "PCT-NL-2017-12",
+      "recordedAt": "2017-12-31T00:00:00Z"
+    },
+    {
+      "date": "2018-05-21",
+      "label": "WIPO International Bureau non-working day",
+      "sourceRef": "PCT-NL-2017-12",
+      "recordedAt": "2017-12-31T00:00:00Z"
+    },
+    {
+      "date": "2018-09-06",
+      "label": "WIPO International Bureau non-working day",
+      "sourceRef": "PCT-NL-2017-12",
+      "recordedAt": "2017-12-31T00:00:00Z"
+    },
+    {
+      "date": "2018-12-25",
+      "label": "WIPO International Bureau non-working day",
+      "sourceRef": "PCT-NL-2017-12",
+      "recordedAt": "2017-12-31T00:00:00Z"
+    },
+    {
+      "date": "2018-12-31",
+      "label": "WIPO International Bureau non-working day",
+      "sourceRef": "PCT-NL-2017-12",
+      "recordedAt": "2017-12-31T00:00:00Z"
+    },
+    {
+      "date": "2019-01-01",
+      "label": "WIPO International Bureau non-working day",
+      "sourceRef": "PCT-NL-2018-12",
+      "recordedAt": "2018-12-31T00:00:00Z"
+    },
+    {
+      "date": "2019-04-19",
+      "label": "WIPO International Bureau non-working day",
+      "sourceRef": "PCT-NL-2018-12",
+      "recordedAt": "2018-12-31T00:00:00Z"
+    },
+    {
+      "date": "2019-04-22",
+      "label": "WIPO International Bureau non-working day",
+      "sourceRef": "PCT-NL-2018-12",
+      "recordedAt": "2018-12-31T00:00:00Z"
+    },
+    {
+      "date": "2019-05-30",
+      "label": "WIPO International Bureau non-working day",
+      "sourceRef": "PCT-NL-2018-12",
+      "recordedAt": "2018-12-31T00:00:00Z"
+    },
+    {
+      "date": "2019-06-10",
+      "label": "WIPO International Bureau non-working day",
+      "sourceRef": "PCT-NL-2018-12",
+      "recordedAt": "2018-12-31T00:00:00Z"
+    },
+    {
+      "date": "2019-09-05",
+      "label": "WIPO International Bureau non-working day",
+      "sourceRef": "PCT-NL-2018-12",
+      "recordedAt": "2018-12-31T00:00:00Z"
+    },
+    {
+      "date": "2019-12-25",
+      "label": "WIPO International Bureau non-working day",
+      "sourceRef": "PCT-NL-2018-12",
+      "recordedAt": "2018-12-31T00:00:00Z"
+    },
+    {
+      "date": "2019-12-31",
+      "label": "WIPO International Bureau non-working day",
+      "sourceRef": "PCT-NL-2018-12",
+      "recordedAt": "2018-12-31T00:00:00Z"
+    },
+    {
+      "date": "2020-01-01",
+      "label": "WIPO International Bureau non-working day",
+      "sourceRef": "PCT-NL-2019-12",
+      "recordedAt": "2019-12-31T00:00:00Z"
+    },
+    {
+      "date": "2020-04-10",
+      "label": "WIPO International Bureau non-working day",
+      "sourceRef": "PCT-NL-2019-12",
+      "recordedAt": "2019-12-31T00:00:00Z"
+    },
+    {
+      "date": "2020-04-13",
+      "label": "WIPO International Bureau non-working day",
+      "sourceRef": "PCT-NL-2019-12",
+      "recordedAt": "2019-12-31T00:00:00Z"
+    },
+    {
+      "date": "2020-06-01",
+      "label": "WIPO International Bureau non-working day",
+      "sourceRef": "PCT-NL-2019-12",
+      "recordedAt": "2019-12-31T00:00:00Z"
+    },
+    {
+      "date": "2020-12-25",
+      "label": "WIPO International Bureau non-working day",
+      "sourceRef": "PCT-NL-2019-12",
+      "recordedAt": "2019-12-31T00:00:00Z"
+    },
+    {
+      "date": "2020-12-31",
+      "label": "WIPO International Bureau non-working day",
+      "sourceRef": "PCT-NL-2019-12",
+      "recordedAt": "2019-12-31T00:00:00Z"
+    },
+    {
+      "date": "2021-01-01",
+      "label": "WIPO International Bureau non-working day",
+      "sourceRef": "PCT-NL-2020-12",
+      "recordedAt": "2020-12-31T00:00:00Z"
+    },
+    {
+      "date": "2021-04-02",
+      "label": "WIPO International Bureau non-working day",
+      "sourceRef": "PCT-NL-2020-12",
+      "recordedAt": "2020-12-31T00:00:00Z"
+    },
+    {
+      "date": "2021-04-05",
+      "label": "WIPO International Bureau non-working day",
+      "sourceRef": "PCT-NL-2020-12",
+      "recordedAt": "2020-12-31T00:00:00Z"
+    },
+    {
+      "date": "2021-05-13",
+      "label": "WIPO International Bureau non-working day",
+      "sourceRef": "PCT-NL-2020-12",
+      "recordedAt": "2020-12-31T00:00:00Z"
+    },
+    {
+      "date": "2021-05-24",
+      "label": "WIPO International Bureau non-working day",
+      "sourceRef": "PCT-NL-2020-12",
+      "recordedAt": "2020-12-31T00:00:00Z"
+    },
+    {
+      "date": "2021-09-09",
+      "label": "WIPO International Bureau non-working day",
+      "sourceRef": "PCT-NL-2020-12",
+      "recordedAt": "2020-12-31T00:00:00Z"
+    },
+    {
+      "date": "2021-12-24",
+      "label": "WIPO International Bureau non-working day",
+      "sourceRef": "PCT-NL-2020-12",
+      "recordedAt": "2020-12-31T00:00:00Z"
+    },
+    {
+      "date": "2021-12-31",
+      "label": "WIPO International Bureau non-working day",
+      "sourceRef": "PCT-NL-2020-12",
+      "recordedAt": "2020-12-31T00:00:00Z"
+    },
+    {
+      "date": "2022-01-03",
+      "label": "WIPO International Bureau non-working day",
+      "sourceRef": "PCT-NL-2021-12",
+      "recordedAt": "2021-12-31T00:00:00Z"
+    },
+    {
+      "date": "2022-04-15",
+      "label": "WIPO International Bureau non-working day",
+      "sourceRef": "PCT-NL-2021-12",
+      "recordedAt": "2021-12-31T00:00:00Z"
+    },
+    {
+      "date": "2022-04-18",
+      "label": "WIPO International Bureau non-working day",
+      "sourceRef": "PCT-NL-2021-12",
+      "recordedAt": "2021-12-31T00:00:00Z"
+    },
+    {
+      "date": "2022-05-26",
+      "label": "WIPO International Bureau non-working day",
+      "sourceRef": "PCT-NL-2021-12",
+      "recordedAt": "2021-12-31T00:00:00Z"
+    },
+    {
+      "date": "2022-06-06",
+      "label": "WIPO International Bureau non-working day",
+      "sourceRef": "PCT-NL-2021-12",
+      "recordedAt": "2021-12-31T00:00:00Z"
+    },
+    {
+      "date": "2022-09-08",
+      "label": "WIPO International Bureau non-working day",
+      "sourceRef": "PCT-NL-2021-12",
+      "recordedAt": "2021-12-31T00:00:00Z"
+    },
+    {
+      "date": "2022-12-26",
+      "label": "WIPO International Bureau non-working day",
+      "sourceRef": "PCT-NL-2021-12",
+      "recordedAt": "2021-12-31T00:00:00Z"
+    },
+    {
+      "date": "2022-12-30",
+      "label": "WIPO International Bureau non-working day",
+      "sourceRef": "PCT-NL-2021-12",
+      "recordedAt": "2021-12-31T00:00:00Z"
+    },
+    {
+      "date": "2023-01-02",
+      "label": "WIPO International Bureau non-working day",
+      "sourceRef": "PCT-NL-2022-12",
+      "recordedAt": "2022-12-31T00:00:00Z"
+    },
+    {
+      "date": "2023-04-07",
+      "label": "WIPO International Bureau non-working day",
+      "sourceRef": "PCT-NL-2022-12",
+      "recordedAt": "2022-12-31T00:00:00Z"
+    },
+    {
+      "date": "2023-04-10",
+      "label": "WIPO International Bureau non-working day",
+      "sourceRef": "PCT-NL-2022-12",
+      "recordedAt": "2022-12-31T00:00:00Z"
+    },
+    {
+      "date": "2023-05-18",
+      "label": "WIPO International Bureau non-working day",
+      "sourceRef": "PCT-NL-2022-12",
+      "recordedAt": "2022-12-31T00:00:00Z"
+    },
+    {
+      "date": "2023-05-29",
+      "label": "WIPO International Bureau non-working day",
+      "sourceRef": "PCT-NL-2022-12",
+      "recordedAt": "2022-12-31T00:00:00Z"
+    },
+    {
+      "date": "2023-12-25",
+      "label": "WIPO International Bureau non-working day",
+      "sourceRef": "PCT-NL-2022-12",
+      "recordedAt": "2022-12-31T00:00:00Z"
+    },
+    {
+      "date": "2023-12-29",
+      "label": "WIPO International Bureau non-working day",
+      "sourceRef": "PCT-NL-2022-12",
+      "recordedAt": "2022-12-31T00:00:00Z"
+    },
+    {
+      "date": "2024-01-01",
+      "label": "WIPO International Bureau non-working day",
+      "sourceRef": "PCT-NL-2023-12",
+      "recordedAt": "2023-12-31T00:00:00Z"
+    },
+    {
+      "date": "2024-03-29",
+      "label": "WIPO International Bureau non-working day",
+      "sourceRef": "PCT-NL-2023-12",
+      "recordedAt": "2023-12-31T00:00:00Z"
+    },
+    {
+      "date": "2024-04-01",
+      "label": "WIPO International Bureau non-working day",
+      "sourceRef": "PCT-NL-2023-12",
+      "recordedAt": "2023-12-31T00:00:00Z"
+    },
+    {
+      "date": "2024-05-09",
+      "label": "WIPO International Bureau non-working day",
+      "sourceRef": "PCT-NL-2023-12",
+      "recordedAt": "2023-12-31T00:00:00Z"
+    },
+    {
+      "date": "2024-08-01",
+      "label": "WIPO International Bureau non-working day",
+      "sourceRef": "PCT-NL-2023-12",
+      "recordedAt": "2023-12-31T00:00:00Z"
+    },
+    {
+      "date": "2024-09-05",
+      "label": "WIPO International Bureau non-working day",
+      "sourceRef": "PCT-NL-2023-12",
+      "recordedAt": "2023-12-31T00:00:00Z"
+    },
+    {
+      "date": "2024-12-25",
+      "label": "WIPO International Bureau non-working day",
+      "sourceRef": "PCT-NL-2023-12",
+      "recordedAt": "2023-12-31T00:00:00Z"
+    },
+    {
+      "date": "2024-12-31",
+      "label": "WIPO International Bureau non-working day",
+      "sourceRef": "PCT-NL-2023-12",
+      "recordedAt": "2023-12-31T00:00:00Z"
+    },
+    {
+      "date": "2025-01-01",
+      "label": "WIPO International Bureau non-working day",
+      "sourceRef": "PCT-NL-2024-12",
+      "recordedAt": "2024-12-31T00:00:00Z"
+    },
+    {
+      "date": "2025-04-18",
+      "label": "WIPO International Bureau non-working day",
+      "sourceRef": "PCT-NL-2024-12",
+      "recordedAt": "2024-12-31T00:00:00Z"
+    },
+    {
+      "date": "2025-04-21",
+      "label": "WIPO International Bureau non-working day",
+      "sourceRef": "PCT-NL-2024-12",
+      "recordedAt": "2024-12-31T00:00:00Z"
+    },
+    {
+      "date": "2025-05-29",
+      "label": "WIPO International Bureau non-working day",
+      "sourceRef": "PCT-NL-2024-12",
+      "recordedAt": "2024-12-31T00:00:00Z"
+    },
+    {
+      "date": "2025-06-09",
+      "label": "WIPO International Bureau non-working day",
+      "sourceRef": "PCT-NL-2024-12",
+      "recordedAt": "2024-12-31T00:00:00Z"
+    },
+    {
+      "date": "2025-08-01",
+      "label": "WIPO International Bureau non-working day",
+      "sourceRef": "PCT-NL-2024-12",
+      "recordedAt": "2024-12-31T00:00:00Z"
+    },
+    {
+      "date": "2025-12-25",
+      "label": "WIPO International Bureau non-working day",
+      "sourceRef": "PCT-NL-2024-12",
+      "recordedAt": "2024-12-31T00:00:00Z"
+    },
+    {
+      "date": "2025-12-31",
+      "label": "WIPO International Bureau non-working day",
+      "sourceRef": "PCT-NL-2024-12",
+      "recordedAt": "2024-12-31T00:00:00Z"
+    },
+    {
+      "date": "2026-01-01",
+      "label": "WIPO International Bureau non-working day",
+      "sourceRef": "PCT-NL-2025-12",
+      "recordedAt": "2025-12-31T00:00:00Z"
+    },
+    {
+      "date": "2026-04-03",
+      "label": "WIPO International Bureau non-working day",
+      "sourceRef": "PCT-NL-2025-12",
+      "recordedAt": "2025-12-31T00:00:00Z"
+    },
+    {
+      "date": "2026-04-06",
+      "label": "WIPO International Bureau non-working day",
+      "sourceRef": "PCT-NL-2025-12",
+      "recordedAt": "2025-12-31T00:00:00Z"
+    },
+    {
+      "date": "2026-05-14",
+      "label": "WIPO International Bureau non-working day",
+      "sourceRef": "PCT-NL-2025-12",
+      "recordedAt": "2025-12-31T00:00:00Z"
+    },
+    {
+      "date": "2026-05-25",
+      "label": "WIPO International Bureau non-working day",
+      "sourceRef": "PCT-NL-2025-12",
+      "recordedAt": "2025-12-31T00:00:00Z"
+    },
+    {
+      "date": "2026-07-31",
+      "label": "WIPO International Bureau non-working day",
+      "sourceRef": "PCT-NL-2025-12",
+      "recordedAt": "2025-12-31T00:00:00Z"
+    },
+    {
+      "date": "2026-12-25",
+      "label": "WIPO International Bureau non-working day",
+      "sourceRef": "PCT-NL-2025-12",
+      "recordedAt": "2025-12-31T00:00:00Z"
+    },
+    {
+      "date": "2026-12-31",
+      "label": "WIPO International Bureau non-working day",
+      "sourceRef": "PCT-NL-2025-12",
+      "recordedAt": "2025-12-31T00:00:00Z"
+    },
+    {
+      "date": "2027-01-01",
+      "label": "WIPO International Bureau non-working day",
+      "sourceRef": "PCT-NL-2026-11",
+      "recordedAt": "2026-11-30T00:00:00Z"
+    },
+    {
+      "date": "2027-03-26",
+      "label": "WIPO International Bureau non-working day: Good Friday (provisional: listed every year 2015-2026; the 2027 list is not yet published)",
+      "sourceRef": "PCT-NL-2025-12",
+      "recordedAt": "2026-12-08T00:00:00Z",
+      "provisional": true
+    },
+    {
+      "date": "2027-03-29",
+      "label": "WIPO International Bureau non-working day: Easter Monday (provisional: listed every year 2015-2026; the 2027 list is not yet published)",
+      "sourceRef": "PCT-NL-2025-12",
+      "recordedAt": "2026-12-08T00:00:00Z",
+      "provisional": true
+    },
+    {
+      "date": "2028-04-14",
+      "label": "WIPO International Bureau non-working day: Good Friday (provisional: listed every year 2015-2026; the 2028 list is not yet published)",
+      "sourceRef": "PCT-NL-2025-12",
+      "recordedAt": "2026-12-08T00:00:00Z",
+      "provisional": true
+    },
+    {
+      "date": "2028-04-17",
+      "label": "WIPO International Bureau non-working day: Easter Monday (provisional: listed every year 2015-2026; the 2028 list is not yet published)",
+      "sourceRef": "PCT-NL-2025-12",
+      "recordedAt": "2026-12-08T00:00:00Z",
+      "provisional": true
+    }
+  ]
+}

@@ -825,6 +825,25 @@ public class CommunicationRecordAuthorizationContractTests : IClassFixture<Commu
         AssertNothingSent();
     }
 
+    /// <summary>
+    /// messaging-communication-app-r4 task 004: a Message now uses its named documents (it copies them to every reader of the
+    /// message), so the filter's attachment check is the gate for Message sends too: the same 403, and the service never runs.
+    /// </summary>
+    [Fact]
+    public async Task Send_AMessageNamingAnAttachmentTheCallerCannotRead_Is403_AndNothingIsSentOrRead()
+    {
+        var denied = Guid.NewGuid();
+        await _host.SeedAttachmentAsync(denied, "b!drive-161", "item-denied"); // it exists — the caller just cannot read it
+        _host.Access.GrantDocument(denied, AccessRights.None);
+
+        var response = await _host.SendAsync(Request(HttpMethod.Post, "/api/communications/send",
+            SendBody(type: "Message", attachments: new[] { denied.ToString() })));
+
+        response.StatusCode.Should().Be(HttpStatusCode.Forbidden);
+        await ShouldCarryReasonCode(response, CommunicationRecordAuthorizationFilter.SendDenyReasonCode);
+        AssertNothingSent();
+    }
+
     [Fact]
     public async Task Send_AThreadTheCallerCannotSee_Is403ForAMessage_AndAnUnknownThreadGetsTheSameAnswer()
     {

@@ -91,6 +91,14 @@ public static class H13Rejections
     /// <summary>Task 230b: <c>InterStepState.bffAppRegId</c> (H3's output) is missing — the keyless proof's token audience.</summary>
     public const string MissingBffAppRegId = "h13-missing-bff-app-reg-id";
 
+    /// <summary>
+    /// P3 review D2: a handler H13 depends on (DagAdvancer.HandlerDependencies["H13"]) has no CompletedPhase on the run — a
+    /// resume re-dispatches H13 without the DAG's readiness check, so a run that failed at H13 before a deploy added a new
+    /// dependency (H11c, H11b, H7c) could otherwise complete without it. A skipped handler records a CompletedPhase too, so
+    /// it counts as done. Resumable; the diagnostic names the missing handler ids.
+    /// </summary>
+    public const string DependenciesIncomplete = "h13-dependencies-incomplete";
+
     // ---- Secure-record isolation census (task 260, ISS-014) ----
 
     /// <summary>

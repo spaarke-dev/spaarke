@@ -11,8 +11,8 @@ namespace Spaarke.ArchTests;
 /// </summary>
 /// <remarks>
 /// <para><b>The creators (C1-C7), named.</b>
-/// C1 <c>MessagingIngestor</c> (<c>sprk_communication</c>, always unfiled: the named exception
-/// <c>UnfiledCommunicationKeepsCreator</c>); C2 <c>IncomingCommunicationProcessor</c> communication and C5
+/// C1 (the chat ingestor, <c>MessagingIngestor</c>) was removed with ACS (messaging-communication-app-r4 task 023, ADR-046 A1); its
+/// number is kept so the others stay stable. C2 <c>IncomingCommunicationProcessor</c> communication and C5
 /// <c>EmailUploadCaptureService</c> communication (association evaluated first, owner from <c>ResolveOwnerAsync</c>, the
 /// filing and the FR-26 stamps from <c>IncomingAssociationResolver</c>); C3 / C4 the processor's attachment rows and archived
 /// .eml (the communication's resolved owner carried through <c>ApplyOwner</c>, never re-resolved); C6 no document-seam
@@ -21,13 +21,13 @@ namespace Spaarke.ArchTests;
 /// <c>MessageAttachmentMaterializer</c> (owner resolved before the upload, applied to both rows).</para>
 /// <para><b>What is pinned.</b> (1) The files that create the three tables are exactly the inventory, with the ingestors' own
 /// create counts. (2) Each creator's owner calls, in order, and the only places <c>ownerid</c> is written. (3) The unfiled
-/// exception is the ingestor path's alone: C1 can name no owner and no filing, and the unified service still refuses an
+/// exception stays the email ingestors' alone (the chat ingestor was removed), and the unified service still refuses an
 /// unfiled create on an <c>OwnershipException</c> table. (4) Attachment rows take their owner from the resolver and from
 /// nothing else. (5) No inbound principal: <c>RequestedBy</c> is never fed by a message field. (6) The client's one document
 /// create stages the parent link and the association on the entity it creates, so a caller that sets them on the create
 /// request has them in the create. (7) fm task 054 piece 3: the creators still create with today's owner, and after a join the only
-/// owner change is <c>DirectMessageOwnerStep</c> (the Direct owner rule's one writer): the chat ingestor calls its two join
-/// members once each, in order, names no Assign and does not read the Direct team, and no file but the chat ingestor and the outbound
+/// owner change is <c>DirectMessageOwnerStep</c> (the Direct owner rule's one writer): the outbound send calls its two join
+/// members (pinned by DirectMessageOwnerStepGuardTests), and no file but the outbound
 /// send calls them.</para>
 /// <para><b>What is not pinned here.</b> How many creates the outbound <c>CommunicationService</c> makes (the census owns
 /// counts there), the satellites the ingestors call after the create (threads, participants, review logs: the census), and the
@@ -44,7 +44,6 @@ public class InboundIngestionCreatorsGuardTests
     private const string Communication = "src/server/api/Sprk.Bff.Api/Services/Communication/";
     private const string Email = "src/server/api/Sprk.Bff.Api/Services/Email/";
 
-    internal const string MessagingIngestorFile = Communication + "Channels/MessagingIngestor.cs";
     internal const string IncomingProcessorFile = Communication + "IncomingCommunicationProcessor.cs";
     internal const string UploadCaptureFile = Communication + "EmailUploadCaptureService.cs";
     internal const string ChatAttachmentFile = Communication + "MessageAttachmentMaterializer.cs";
@@ -71,7 +70,7 @@ public class InboundIngestionCreatorsGuardTests
     /// <summary>The files (repo-relative) that may construct a <c>sprk_communication</c> row anywhere in src/server.</summary>
     internal static readonly IReadOnlySet<string> CommunicationCreators = new HashSet<string>(StringComparer.Ordinal)
     {
-        MessagingIngestorFile, IncomingProcessorFile, UploadCaptureFile, OutboundFile,
+        IncomingProcessorFile, UploadCaptureFile, OutboundFile,
     };
 
     /// <summary>The files that may construct a <c>sprk_communicationattachment</c> row anywhere in src/server.</summary>
@@ -97,12 +96,13 @@ public class InboundIngestionCreatorsGuardTests
     /// <summary>The ingestors' own create shapes and how many of each the file holds: table literals and create calls.</summary>
     internal static readonly (string File, string What, Regex Shape, int Count)[] IngestorCreateCounts =
     [
-        (MessagingIngestorFile, "sprk_communication rows", CommunicationLiteral, 1),
-        (MessagingIngestorFile, "generic creates", GenericCreateCall, 1),
         (IncomingProcessorFile, "sprk_communication rows", CommunicationLiteral, 1),
         (IncomingProcessorFile, "sprk_document rows", DocumentLiteral, 2),
         (IncomingProcessorFile, "sprk_communicationattachment rows", AttachmentRowLiteral, 1),
-        (IncomingProcessorFile, "generic creates", GenericCreateCall, 3),
+        // Task 158 round 5a: the attachment row's create, and the call into the create-filing helper (CreateEmailDocumentAsync),
+        // which makes the two document creates (attachment and .eml) through the app-only service itself: the processor hands it
+        // no create (round 4b handed it a plain create, which made this 3).
+        (IncomingProcessorFile, "generic creates", GenericCreateCall, 2),
         (IncomingProcessorFile, "race-proof creates", RaceProofCall, 1),
         (UploadCaptureFile, "sprk_communication rows", CommunicationLiteral, 1),
         (UploadCaptureFile, "generic creates", GenericCreateCall, 0),
@@ -125,17 +125,6 @@ public class InboundIngestionCreatorsGuardTests
         RegexOptions.Compiled);
     private static readonly Regex RequestedByName = new(@"\bRequestedBy\b", RegexOptions.Compiled);
     private static readonly Regex RequestedByAssignment = new(@"\bRequestedBy\s*=(?!=)", RegexOptions.Compiled);
-
-    /// <summary>What an always-unfiled message row must not name: an owner, an owner resolution, a filing or a thread lookup.</summary>
-    private static readonly (Regex Pattern, string Why)[] AlwaysUnfiledForbidden =
-    [
-        (new Regex(@"""ownerid""|owningteam|owninguser|\bOwningTeamId\b", RegexOptions.Compiled), "an owner"),
-        (new Regex(@"\bRecordOwnerResolution\b|\bResolveOwnerAsync\b|\bReparentAsync\b|\bIRecordOwnershipResolver\b", RegexOptions.Compiled),
-            "an owner resolution (a filed message is the thread resolver's)"),
-        (new Regex(@"""sprk_regarding\w*""|""sprk_(?:matter|project|workassignment|servicerequest)""|""sprk_communicationthread""", RegexOptions.Compiled),
-            "a filing or thread column"),
-        (new Regex(@"\bEntityReference\b", RegexOptions.Compiled), "a lookup (the row names no record at create)"),
-    ];
 
     // ── Rules (source text in, violations out; the controls feed the same functions) ───────────────────────────────────
 
@@ -181,96 +170,18 @@ public class InboundIngestionCreatorsGuardTests
         return violations;
     }
 
-    /// <summary>C1: the chat ingestor creates an UNFILED row and keeps its creator; it can name no owner and no filing.</summary>
-    internal static IReadOnlyList<string> AlwaysUnfiledViolations(string code)
-    {
-        var violations = new List<string>();
-        foreach (var (pattern, why) in AlwaysUnfiledForbidden)
-        {
-            if (pattern.IsMatch(code))
-            {
-                violations.Add($"MessagingIngestor names {why}. It is the named exception UnfiledCommunicationKeepsCreator: the row is created "
-                    + "unfiled and keeps its creator, and a record thread files it later (ThreadResolver -> ReparentAsync). To file or own a "
-                    + "message at create, resolve the owner with IRecordOwnershipResolver as IncomingCommunicationProcessor does, and move this rule.");
-            }
-        }
-
-        if (!code.Contains("ResolveAndAssignAsync(", StringComparison.Ordinal))
-        {
-            violations.Add("MessagingIngestor no longer asks the thread resolver to file the message (ResolveAndAssignAsync), which is how the "
-                + "unfiled row gets its owner and stamp when a record thread claims it.");
-        }
-
-        return violations;
-    }
-
-    /// <summary>The members of <c>DirectMessageOwnerStep</c> the chat ingestor may call (fm task 054 piece 3a).</summary>
-    private static readonly IReadOnlySet<string> DirectOwnerStepJoinMembers = new HashSet<string>(StringComparer.Ordinal)
-    {
-        "GrantAtJoinAsync", "OwnDirectAfterContentAsync",
-    };
-
-    private static readonly Regex DirectOwnerStepMemberCall = new(@"_directMessageOwnerStep\s*\.\s*(\w+)", RegexOptions.Compiled);
-
     /// <summary>A call of the Direct owner step's join members through any receiver (the step file declares them, never calls them with a dot).</summary>
     private static readonly Regex DirectOwnerStepJoinCall = new(
         @"\.\s*(?:GrantAtJoinAsync|OwnDirectAfterContentAsync|GrantThenOwnDirectAsync)\s*\(", RegexOptions.Compiled);
 
-    /// <summary>What an ingestor must not name to change an owner or to read the Direct team itself: the step does both.</summary>
-    private static readonly (Regex Pattern, string Why)[] DirectOwnerIngestorForbidden =
-    [
-        (new Regex(@"\.\s*AssignAsync\b|\bAssignRequest\b", RegexOptions.Compiled), "an Assign (an owner change outside the step)"),
-        (new Regex(@"\bDirectMessageOwnerTeam\b", RegexOptions.Compiled), "the Direct message owner team lookup (the step reads it)"),
-        (new Regex(@"\bWriteDirectTeamOwnerAsync\b", RegexOptions.Compiled), "the step's owner write"),
-    ];
-
-    /// <summary>
-    /// Piece 3a, C1: the chat ingestor creates the row with today's owner (the rules above), and after the join the ONLY owner change is
-    /// <c>DirectMessageOwnerStep</c>: the grant at the join, then the owner part once the participant rows and the enrichment exist,
-    /// each called once, in that order, after the thread resolver's join; no other member of the step, no Assign and no read of the
-    /// Direct team in this file.
-    /// </summary>
-    internal static IReadOnlyList<string> DirectOwnerAfterJoinViolations(string code)
-    {
-        var violations = new List<string>(InOrder("MessagingIngestor", code,
-            "ResolveAndAssignAsync(", "_directMessageOwnerStep.GrantAtJoinAsync(", "_directMessageOwnerStep.OwnDirectAfterContentAsync("));
-
-        foreach (var member in DirectOwnerStepJoinMembers.Order(StringComparer.Ordinal))
-        {
-            var calls = Regex.Matches(code, @"_directMessageOwnerStep\s*\.\s*" + member + @"\s*\(").Count;
-            if (calls != 1)
-                violations.Add($"MessagingIngestor calls {member} {calls} times; the Direct owner step runs once at the join and once after the content rows exist.");
-        }
-
-        foreach (Match call in DirectOwnerStepMemberCall.Matches(code))
-        {
-            if (!DirectOwnerStepJoinMembers.Contains(call.Groups[1].Value))
-            {
-                violations.Add($"MessagingIngestor calls the Direct owner step's {call.Groups[1].Value}; after the join it may call only "
-                    + string.Join(" and ", DirectOwnerStepJoinMembers.Order(StringComparer.Ordinal)) + ".");
-            }
-        }
-
-        foreach (var (pattern, why) in DirectOwnerIngestorForbidden)
-        {
-            if (pattern.IsMatch(code))
-            {
-                violations.Add($"MessagingIngestor names {why}. After the join the only owner change is DirectMessageOwnerStep "
-                    + "(fm task 054 piece 3a); the ingestor creates the row with today's owner and calls the step.");
-            }
-        }
-
-        return violations;
-    }
-
-    /// <summary>The files (repo-relative) that may call the Direct owner step's join members: the chat ingestor and the outbound send.</summary>
+    /// <summary>The files (repo-relative) that may call the Direct owner step's join members: the outbound send (the chat ingestor was removed with ACS, r4 task 023).</summary>
     internal static readonly IReadOnlySet<string> DirectOwnerStepCallers = new HashSet<string>(StringComparer.Ordinal)
     {
-        MessagingIngestorFile, OutboundFile,
+        OutboundFile,
     };
 
     /// <summary>
-    /// The Direct owner step is called from exactly the inventory's chat ingestor and the outbound send. The email ingestors (C2, C5) and
+    /// The Direct owner step is called from exactly the outbound send. The email ingestors (C2, C5) and
     /// the attachment materializer (C7) create their rows with today's owner and move none of them to the Direct team.
     /// </summary>
     internal static IReadOnlyList<string> DirectOwnerStepCallerViolations(IEnumerable<(string Path, string Code)> files)
@@ -280,7 +191,7 @@ public class InboundIngestionCreatorsGuardTests
         var violations = new List<string>();
         foreach (var extra in found.Except(DirectOwnerStepCallers, StringComparer.Ordinal).Order(StringComparer.Ordinal))
         {
-            violations.Add($"{extra} calls the Direct owner step. Only the chat ingestor and the outbound send move a message to the Direct team "
+            violations.Add($"{extra} calls the Direct owner step. Only the outbound send moves a message to the Direct team "
                 + "after a join; another caller is a new owner path: list it with its reason in the census and DirectMessageOwnerStepGuardTests.");
         }
 
@@ -338,7 +249,7 @@ public class InboundIngestionCreatorsGuardTests
     internal static IReadOnlyList<string> CarriedOwnerViolations(string code)
     {
         var violations = new List<string>();
-        violations.AddRange(InOrder("IncomingCommunicationProcessor", code, "ApplyOwner(attachmentDoc, owner)", "CreateAsync(attachmentDoc,"));
+        violations.AddRange(InOrder("IncomingCommunicationProcessor", code, "ApplyOwner(attachmentDoc, owner)", "CreateEmailDocumentAsync(scope, attachmentDoc,"));
         violations.AddRange(InOrder("IncomingCommunicationProcessor", code, "ApplyOwner(attachmentRecord, owner)", "CreateAsync(attachmentRecord,"));
         violations.AddRange(InOrder("IncomingCommunicationProcessor", code, "ApplyOwner(document, owner)", "return document;"));
         if (!Regex.IsMatch(code, @"ArchivedEmlDocument\(\s*message\s*,[^;]*\bowner\)\s*;"))
@@ -442,7 +353,7 @@ public class InboundIngestionCreatorsGuardTests
     }
 
     internal static string Read(string repoRelative) =>
-        File.ReadAllText(Path.Combine(SourceScan.RepoRoot, repoRelative.Replace('/', Path.DirectorySeparatorChar)))
+        SourceScan.ReadText(Path.Combine(SourceScan.RepoRoot, repoRelative.Replace('/', Path.DirectorySeparatorChar)))
             .Replace("\r\n", "\n", StringComparison.Ordinal);
 
     internal static string CodeOf(string source) => SourceScan.CodeText(source.Split('\n'));
@@ -451,7 +362,7 @@ public class InboundIngestionCreatorsGuardTests
 
     private static readonly Lazy<IReadOnlyList<(string Path, string Code)>> AllServerFiles = new(() =>
         SourceScan.ServerSourceFiles()
-            .Select(f => (Path: SourceScan.Relative(f).Replace('\\', '/'), Code: CodeOf(File.ReadAllText(f).Replace("\r\n", "\n", StringComparison.Ordinal))))
+            .Select(f => (Path: SourceScan.Relative(f).Replace('\\', '/'), Code: CodeOf(SourceScan.ReadText(f).Replace("\r\n", "\n", StringComparison.Ordinal))))
             .ToList());
 
     /// <summary>Every server source file with its repo-relative path and comment-stripped code (read once per test run).</summary>
@@ -459,11 +370,6 @@ public class InboundIngestionCreatorsGuardTests
 
     private static IReadOnlyList<string> RulesFor(string file, string code) => file switch
     {
-        MessagingIngestorFile =>
-        [
-            .. CreateCountViolations(file, code), .. AlwaysUnfiledViolations(code), .. DirectOwnerAfterJoinViolations(code),
-            .. PrincipalViolations(file, code),
-        ],
         IncomingProcessorFile =>
         [
             .. CreateCountViolations(file, code), .. EmailIngestorOwnerViolations("IncomingCommunicationProcessor", code),
@@ -476,7 +382,7 @@ public class InboundIngestionCreatorsGuardTests
     };
 
     private static readonly string[] Ingestors =
-        [MessagingIngestorFile, IncomingProcessorFile, UploadCaptureFile, ChatAttachmentFile];
+        [IncomingProcessorFile, UploadCaptureFile, ChatAttachmentFile];
 
     // ── The guard, against the real source ─────────────────────────────────────────────────────────────────────────────
 
@@ -618,18 +524,6 @@ public class InboundIngestionCreatorsGuardTests
 
     public static TheoryData<string, string, string, string> MustFire => new()
     {
-        // C1: the chat ingestor can name no owner and no filing.
-        { MessagingIngestorFile, "[CommunicationInternalOnlyFloor.InternalOnlyField] = true,", "[CommunicationInternalOnlyFloor.InternalOnlyField] = true, [\"ownerid\"] = Guid.Empty,", "names an owner" },
-        { MessagingIngestorFile, "if (message.Cc.Count > 0)", "communication[\"sprk_regardingmatter\"] = Guid.Empty; if (message.Cc.Count > 0)", "filing or thread column" },
-        { MessagingIngestorFile, "if (message.Cc.Count > 0)", "var r = await ResolveOwnerAsync(null!, ct); if (message.Cc.Count > 0)", "owner resolution" },
-        { MessagingIngestorFile, "return await _genericEntityService.CreateAsync(communication, ct);", "var other = await _genericEntityService.CreateAsync(communication, ct); return await _genericEntityService.CreateAsync(communication, ct);", "holds 2 generic creates" },
-        { MessagingIngestorFile, "var assignment = await _threadResolver.ResolveAndAssignAsync(", "var assignment = await _threadResolver.Other(", "ResolveAndAssignAsync" },
-        // C1, fm 054 piece 3a: after the join the only owner change is the Direct owner step, called once at the join and once after the content.
-        { MessagingIngestorFile, "await _directMessageOwnerStep.OwnDirectAfterContentAsync(directJoin, cancellationToken);", "await _genericEntityService.AssignAsync(\"sprk_communication\", communicationId, null!, cancellationToken);", "names an Assign" },
-        { MessagingIngestorFile, "await _directMessageOwnerStep.OwnDirectAfterContentAsync(directJoin, cancellationToken);", "await _genericEntityService.AssignAsync(\"sprk_communication\", communicationId, null!, cancellationToken);", "_directMessageOwnerStep.OwnDirectAfterContentAsync(" },
-        { MessagingIngestorFile, "await _directMessageOwnerStep.OwnDirectAfterContentAsync(directJoin, cancellationToken);", "await _directMessageOwnerStep.WriteDirectTeamOwnerAsync(directJoin, cancellationToken);", "calls the Direct owner step's WriteDirectTeamOwnerAsync" },
-        { MessagingIngestorFile, "directJoin = await _directMessageOwnerStep.GrantAtJoinAsync(communicationId, assignment, cancellationToken);", "directJoin = await _directMessageOwnerStep.GrantAtJoinAsync(communicationId, assignment, cancellationToken); directJoin = await _directMessageOwnerStep.GrantAtJoinAsync(communicationId, assignment, cancellationToken);", "calls GrantAtJoinAsync 2 times" },
-        { MessagingIngestorFile, "if (message.Cc.Count > 0)", "var team = typeof(DirectMessageOwnerTeam); if (message.Cc.Count > 0)", "Direct message owner team lookup" },
         // C2: the mailbox path asks the owner classes in order and writes only the resolver's team.
         { IncomingProcessorFile, "_ownership.ResolveOwnerAsync(ownershipContext, ct)", "_ownership.Guess(ownershipContext, ct)", "ResolveOwnerAsync" },
         { IncomingProcessorFile, "_associationResolver.OwnershipContextForNewRecordAsync(decision, ct)", "_associationResolver.Other(decision, ct)", "OwnershipContextForNewRecordAsync" },
@@ -640,6 +534,8 @@ public class InboundIngestionCreatorsGuardTests
         { IncomingProcessorFile, "ApplyOwner(attachmentRecord, owner); // task 146 — owned like its communication", "// dropped", "ApplyOwner(attachmentRecord, owner)" },
         { IncomingProcessorFile, "ApplyOwner(attachmentDoc, owner); // task 146 — owned like its communication", "var again = await _ownership.ResolveOwnerAsync(null!, ct); ApplyOwner(attachmentDoc, again);", "calls ResolveOwnerAsync 2 times" },
         { IncomingProcessorFile, "ApplyOwner(document, owner); // task 146 — owned like its communication", "// dropped", "ApplyOwner(document, owner)" },
+        // Task 158 round 4b: the attachment document is created through the create-filing helper, not a plain create.
+        { IncomingProcessorFile, "attachmentDocumentId = await CreateEmailDocumentAsync(scope, attachmentDoc, communicationId, ct);", "attachmentDocumentId = await _genericEntityService.CreateAsync(attachmentDoc, ct);", "CreateEmailDocumentAsync(scope, attachmentDoc," },
         { IncomingProcessorFile, "await ArchiveEmlAsync(message, mailboxEmail, communicationId, owner, ct);", "await ArchiveEmlAsync(message, mailboxEmail, communicationId, default!, ct);", "archives the .eml without" },
         // Principal: an inbound sender never becomes a requester.
         { IncomingProcessorFile, "communication[\"sprk_cc\"] = string.Join(\"; \", ccRecipients);", "communication[\"sprk_cc\"] = string.Join(\"; \", ccRecipients); var q = new Ctx { RequestedBy = Requester.Of(message.From) };", "names RequestedBy" },
@@ -673,14 +569,10 @@ public class InboundIngestionCreatorsGuardTests
     public static TheoryData<string, string, string> MustNotFire => new()
     {
         // A comment that names every forbidden token is not code.
-        { MessagingIngestorFile, "public sealed class MessagingIngestor", "// \"ownerid\" ResolveOwnerAsync ReparentAsync sprk_regardingmatter EntityReference RecordOwnerResolution\npublic sealed class MessagingIngestor" },
         { IncomingProcessorFile, "public sealed class IncomingCommunicationProcessor", "// ResolveOwnerAsync(x) \"ownerid\" RequestedBy\npublic sealed class IncomingCommunicationProcessor" },
-        // The Direct owner step's shapes named in a comment are not calls (fm 054 piece 3a).
-        { MessagingIngestorFile, "public sealed class MessagingIngestor", "// x.AssignAsync(a) new AssignRequest DirectMessageOwnerTeam WriteDirectTeamOwnerAsync _directMessageOwnerStep.Other(\npublic sealed class MessagingIngestor" },
         { UploadCaptureFile, "public sealed class EmailUploadCaptureService", "// \"ownerid\" = ResolveOwnerAsync( owner RequestedBy\npublic sealed class EmailUploadCaptureService" },
         { ChatAttachmentFile, "public sealed class MessageAttachmentMaterializer", "// \"ownerid\" RequestedBy\npublic sealed class MessageAttachmentMaterializer" },
         // A whitespace-only change (blank lines before the class) changes nothing the rules read, and does not tie a control to log wording.
-        { MessagingIngestorFile, "public sealed class MessagingIngestor", "\n\n   \n\npublic sealed class MessagingIngestor" },
         { IncomingProcessorFile, "public sealed class IncomingCommunicationProcessor", "\n\n   \n\npublic sealed class IncomingCommunicationProcessor" },
         { UploadCaptureFile, "public sealed class EmailUploadCaptureService", "\n\n   \n\npublic sealed class EmailUploadCaptureService" },
         { ChatAttachmentFile, "public sealed class MessageAttachmentMaterializer", "\n\n   \n\npublic sealed class MessageAttachmentMaterializer" },
@@ -703,7 +595,7 @@ public class InboundIngestionCreatorsGuardTests
     public void ClosedSetCreateCounts_FireOnAnExtraCreate()
     {
         var source = Read(IncomingProcessorFile);
-        var from = "var documentId = await _genericEntityService.CreateAsync(document, ct);";
+        var from = "var documentId = await CreateEmailDocumentAsync(scope, document, communicationId, ct);";
         Assert.True(source.Contains(from, StringComparison.Ordinal), "control is vacuous");
         var mutated = source.Replace(from, from + " var extra = await _genericEntityService.CreateAsync(document, ct);", StringComparison.Ordinal);
 
@@ -714,7 +606,7 @@ public class InboundIngestionCreatorsGuardTests
     // ── fm 054 piece 3a: the Direct owner step is the only owner change after a join ───────────────────────────────────────
 
     [Fact]
-    public void TheDirectOwnerStep_IsCalledOnlyByTheChatIngestorAndTheSend()
+    public void TheDirectOwnerStep_IsCalledOnlyByTheSend()
     {
         var violations = DirectOwnerStepCallerViolations(ServerFiles());
         Assert.True(violations.Count == 0, "The callers of the Direct owner step drifted from the inventory (fm task 054 piece 3a):\n" + string.Join("\n", violations));
@@ -738,12 +630,13 @@ public class InboundIngestionCreatorsGuardTests
     [Fact]
     public void DirectOwnerStepCallers_FireWhenAnInventoryCallerStopsCalling()
     {
-        var files = ServerFiles().Select(f => f.Path == MessagingIngestorFile
+        var files = ServerFiles().Select(f => f.Path == OutboundFile
             ? (f.Path, f.Code.Replace(".OwnDirectAfterContentAsync(", ".Other(", StringComparison.Ordinal)
-                .Replace(".GrantAtJoinAsync(", ".Other(", StringComparison.Ordinal))
+                .Replace(".GrantAtJoinAsync(", ".Other(", StringComparison.Ordinal)
+                .Replace(".GrantThenOwnDirectAsync(", ".Other(", StringComparison.Ordinal))
             : f).ToList();
 
-        Assert.Contains(DirectOwnerStepCallerViolations(files), v => v.Contains(MessagingIngestorFile, StringComparison.Ordinal) && v.Contains("no longer calls", StringComparison.Ordinal));
+        Assert.Contains(DirectOwnerStepCallerViolations(files), v => v.Contains(OutboundFile, StringComparison.Ordinal) && v.Contains("no longer calls", StringComparison.Ordinal));
     }
 
     [Theory]

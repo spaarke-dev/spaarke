@@ -899,6 +899,7 @@ public sealed partial class InvoiceAdjustmentServiceTests
         job.JobType.Should().Be("InvoiceIndexing");
         job.SubjectId.Should().Be(w.InvoiceId.ToString());
         job.IdempotencyKey.Should().Be($"invoice-index-{w.InvoiceId:N}-a{command.AdjustmentId:N}");
+        w.Queue.RollupSent.Should().ContainSingle().Which.IdempotencyKey.Should().Be($"invoice-rollup-{w.InvoiceId:N}-a{command.AdjustmentId:N}");
 
         var removed = await service.RemoveAsync(new RemoveAdjustmentCommand(w.InvoiceId, added.Adjustment!.LineId, Remover), CancellationToken.None);
 
@@ -906,11 +907,19 @@ public sealed partial class InvoiceAdjustmentServiceTests
         w.Queue.Sent.Select(j => j.IdempotencyKey).Should().Equal(
             $"invoice-index-{w.InvoiceId:N}-a{command.AdjustmentId:N}", $"invoice-index-{w.InvoiceId:N}-r{added.Adjustment.LineId:N}");
 
+        // Task 203: the removal also schedules the parent roll-up, under the removal's own key (r{lineId}), and the roll-ups are never sent at once.
+        w.Queue.RollupSent.Select(j => j.IdempotencyKey).Should().Equal(
+            $"invoice-rollup-{w.InvoiceId:N}-a{command.AdjustmentId:N}", $"invoice-rollup-{w.InvoiceId:N}-r{added.Adjustment.LineId:N}");
+        w.Queue.RollupSent[1].JobType.Should().Be("InvoiceParentRollup");
+        w.Queue.RollupSent[1].SubjectId.Should().Be(w.InvoiceId.ToString());
+        w.Queue.RollupSentImmediately.Should().BeEmpty();
+
         // A queue outage is logged, not raised.
         w.Queue.Fault = new InvalidOperationException("service bus down");
         var faulted = await service.AddAsync(Add(w, "fixed", 50m), CancellationToken.None);
         faulted.Status.Should().Be(AdjustmentStatus.Applied);
         w.Queue.Sent.Should().HaveCount(2, "nothing more was queued, and the add still answered Applied");
+        w.Queue.RollupSent.Should().HaveCount(2, "the faulted roll-up schedule is best effort too");
     }
 
     [Fact]

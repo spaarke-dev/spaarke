@@ -118,7 +118,7 @@ internal sealed class TaskScanRecord
 ///   <item>Overdue events → "Overdue: {event name}" (regarding: <c>sprk_event</c>)</item>
 ///   <item>Budget &gt;85% utilization → "Budget Alert: {matter name}" (regarding: <c>sprk_matter</c>)</item>
 ///   <item>Deadline within 14 days → "Deadline: {event name} (due {date})" (regarding: <c>sprk_event</c>)</item>
-///   <item>Pending invoices → "Invoice Pending: {invoice name}" (regarding: <c>sprk_invoice</c>)</item>
+///   <item>Invoices under review → "Invoice Pending: {invoice name}" (regarding: <c>sprk_invoice</c>), one per eligible approver, only with eBilling on (ebilling-r1 EB-D-278)</item>
 ///   <item>Assigned tasks → "Assigned: {task subject}" (standalone, no regarding)</item>
 /// </list>
 ///
@@ -129,7 +129,7 @@ internal sealed class TaskScanRecord
 /// enforces ADR-024 (one specific lookup + 4 resolver fields, set atomically).</para>
 ///
 /// <para><strong>Idempotency</strong>: Before creating a to-do, the service queries
-/// <c>sprk_todo</c> for an existing record with the same name and not Dismissed.
+/// <c>sprk_todo</c> for an existing record with the same name, in any status (Rule 4: the same invoice and assignee).
 /// If a match is found the item is skipped.</para>
 ///
 /// <para><strong>Error handling</strong>: Each candidate is wrapped in its own try/catch.
@@ -780,66 +780,275 @@ public sealed class TodoGenerationService : IScheduledJob
     // Rule 4: Pending invoices
     // ──────────────────────────────────────────────────────────────────────────
 
+    /// <summary>The title every Rule 4 to-do starts with; the Rule 4 dedup also keys on it.</summary>
+    internal const string PendingInvoiceTitlePrefix = "Invoice Pending: ";
+
+    /// <summary>Invoices per approver read (one portion query and one N:N query per batch).</summary>
+    internal const int ApproverReadBatchSize = 100;
+
     /// <summary>
-    /// Scans for pending invoice records and creates "Invoice Pending: {invoice name}"
-    /// <c>sprk_todo</c> records regarding each invoice.
+    /// Rule 4: for every invoice under review, an "Invoice Pending: {invoice name}" <c>sprk_todo</c> regarding the invoice
+    /// for each person who can approve it (ebilling-r1 EB-D-278, agreed with unified-access-control-r2 2026-12-08).
     /// </summary>
+    /// <remarks>
+    /// <para><b>eBilling switch first.</b> With <c>Ebilling:Enabled</c> off (or the options absent) the rule reads nothing
+    /// and creates nothing (ADR-018: the same flag in endpoints and background work).</para>
+    /// <para><b>Who each to-do is for.</b> The eligible approvers stored on the invoice's Pending approval portion (the N:N
+    /// <see cref="Finance.EligibleApproverResolver.EligibleRelationship"/>, the set the "Invoices to review" view lists and
+    /// <c>EligibleApproverRefreshJob</c> keeps current), read app-only at generation time through the resolver's batched
+    /// <see cref="Finance.EligibleApproverResolver.ReadStoredForPendingPortionsAsync"/>: one to-do per approver, the
+    /// approver as the supplied assignee. Only contacts in that set are named, and naming one grants nothing: the to-do's
+    /// owner and the assignee's sight of it come from the invoice family, as for every generated to-do. With no stored
+    /// approver the invoice gets one to-do with the default assignee (<see cref="AssignedToDefaults"/>, unchanged).</para>
+    /// <para><b>Dedup</b> by (invoice, assignee) in any status (<see cref="TodoExistsAsync(Guid, Guid?, CancellationToken)"/>),
+    /// never by title: two invoices with the same name each get theirs, and a dismissed one is not re-created.</para>
+    /// <para>A failed approver read counts that batch's invoices as failed and creates nothing for them (no fallback to
+    /// the default person, who would then hold a stray to-do); the next run retries them.</para>
+    /// <para><b>After review (task 202b).</b> Before creating, the rule closes the open Rule 4 to-dos of invoices that
+    /// have left In Review (<see cref="CloseSettledInvoiceTodosAsync"/>), so the approvers who did not act are not left
+    /// holding them. It runs first so this run's new to-dos are never candidates.</para>
+    /// </remarks>
     private async Task<(int Created, int Skipped, int Failed)> ProcessPendingInvoicesAsync(
         CancellationToken ct)
     {
+        if (_serviceProvider.GetService<Microsoft.Extensions.Options.IOptions<Sprk.Bff.Api.Configuration.EbillingOptions>>()?.Value is not { Enabled: true })
+        {
+            _logger.LogInformation("TodoGeneration Rule 4: skipped, eBilling is off; no invoice is read");
+            return (0, 0, 0);
+        }
+
         var created = 0;
         var skipped = 0;
-        var failed = 0;
+        var (closed, failed) = await CloseSettledInvoiceTodosAsync(ct);
+        if (closed > 0)
+            _logger.LogInformation("TodoGeneration Rule 4: closed {Count} to-do(s) of invoices no longer in review", closed);
 
-        _logger.LogDebug("TodoGeneration Rule 4: scanning for pending invoices");
+        _logger.LogDebug("TodoGeneration Rule 4: scanning invoices under review");
 
-        IEnumerable<InvoiceScanRecord> invoices;
+        IReadOnlyList<InvoiceScanRecord> invoices;
         try
         {
-            invoices = await QueryPendingInvoicesAsync(ct);
+            invoices = (await QueryPendingInvoicesAsync(ct)).ToList();
         }
         catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
         {
-            _logger.LogError(ex, "TodoGeneration Rule 4: failed to query pending invoices");
-            return (0, 0, 1);
+            _logger.LogError(ex, "TodoGeneration Rule 4: failed to query invoices under review");
+            return (0, 0, failed + 1);
         }
 
-        foreach (var invoice in invoices)
+        for (var start = 0; start < invoices.Count; start += ApproverReadBatchSize)
         {
-            var todoTitle = $"Invoice Pending: {invoice.Name}";
+            var batch = invoices.Skip(start).Take(ApproverReadBatchSize).ToList();
+            IReadOnlyDictionary<Guid, IReadOnlyList<Guid>> approvers;
             try
             {
-                if (await TodoExistsAsync(todoTitle, ct))
-                {
-                    _logger.LogDebug(
-                        "TodoGeneration Rule 4: skipping existing to-do '{Title}'", todoTitle);
-                    skipped++;
-                    continue;
-                }
-
-                await CreateTodoAsync(
-                    name: todoTitle,
-                    regardingEntityName: "sprk_invoice",
-                    regardingId: invoice.Id,
-                    regardingDisplayName: invoice.Name,
-                    ct: ct);
-
-                _logger.LogInformation(
-                    "TodoGeneration Rule 4: created to-do '{Title}' for invoice {InvoiceId}",
-                    todoTitle, invoice.Id);
-                created++;
+                // The one reader of "who is an approver" (uac-r2 review of #3942): the resolver's batched read of the
+                // stored set, which throws on a fault or a cut-off result rather than returning part of it.
+                approvers = await Finance.EligibleApproverResolver.ReadStoredForPendingPortionsAsync(
+                    _dataverse!, batch.Select(i => i.Id).ToList(), ct);
             }
             catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
             {
-                _logger.LogError(
-                    ex,
-                    "TodoGeneration Rule 4: failed creating to-do '{Title}' for invoice {InvoiceId}",
-                    todoTitle, invoice.Id);
-                failed++;
+                _logger.LogError(ex, "TodoGeneration Rule 4: failed to read the eligible approvers of {Count} invoice(s); none of them is handled this run", batch.Count);
+                failed += batch.Count;
+                continue;
+            }
+
+            foreach (var invoice in batch)
+            {
+                var title = PendingInvoiceTitlePrefix + invoice.Name;
+                IReadOnlyList<Guid?> assignees = approvers.TryGetValue(invoice.Id, out var set) && set.Count > 0
+                    ? set.Select(id => (Guid?)id).ToList()
+                    : [null];
+
+                foreach (var assignee in assignees)
+                {
+                    try
+                    {
+                        if (await TodoExistsAsync(invoice.Id, assignee, ct))
+                        {
+                            skipped++;
+                            continue;
+                        }
+
+                        await CreateTodoAsync(
+                            name: title,
+                            regardingEntityName: "sprk_invoice",
+                            regardingId: invoice.Id,
+                            regardingDisplayName: invoice.Name,
+                            assignedToContactId: assignee,
+                            ct: ct);
+
+                        _logger.LogInformation(
+                            "TodoGeneration Rule 4: created a to-do for invoice {InvoiceId} (approver {ContactId})",
+                            invoice.Id, assignee);
+                        created++;
+                    }
+                    catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+                    {
+                        _logger.LogError(
+                            ex,
+                            "TodoGeneration Rule 4: failed creating a to-do for invoice {InvoiceId} (approver {ContactId})",
+                            invoice.Id, assignee);
+                        failed++;
+                    }
+                }
             }
         }
 
         return (created, skipped, failed);
+    }
+
+    /// <summary>
+    /// The statuscode Rule 4 closes a settled invoice's to-dos with (task 202b; the owner's product call, recorded in the PR).
+    /// Its statecode is Inactive.
+    /// </summary>
+    internal const int SettledInvoiceTodoStatusCode = StatusCodeCompleted;
+
+    /// <summary>The person a to-do was made by (task 152); Rule 4 never writes it, so a row with one is someone's own.</summary>
+    internal const string FieldTodoCreatedByPerson = "sprk_createdbyperson";
+
+    /// <summary>
+    /// Task 202b (owner "Yes, close them" 2026-12-08; scope agreed with unified-access-control-r2 the same day): closes every
+    /// open Rule 4 to-do whose invoice was read and is no longer Active / In Review (approved, sent to AP, or closed), except a
+    /// Superseded invoice, which can still be reopened (see <see cref="ReadSettledInvoicesAsync"/>).
+    /// </summary>
+    /// <remarks>
+    /// <para><b>Which rows.</b> <c>sprk_todo</c> with statecode Active, a regarding invoice, a name starting
+    /// <see cref="PendingInvoiceTitlePrefix"/>, NO <see cref="FieldTodoCreatedByPerson"/>, and <c>createdby</c> = the identity this
+    /// job runs as (<see cref="IGenericEntityService.GetCurrentIdentityIdAsync"/>, read once per run): Rule 4's shape. A person-made
+    /// "Invoice Pending: …" to-do is never touched: one made through the BFF carries its maker in the person column, one made in
+    /// the native form has the person as <c>createdby</c> (uac-r2 gate on #3958). If the identity cannot be read, nothing is
+    /// closed this run. No assignee condition: the approver set may have changed since the to-do was made.</para>
+    /// <para><b>The write.</b> An Update of statecode and statuscode only, as system work: no owner, regarding or person
+    /// column, so nobody's access changes.</para>
+    /// <para><b>Fail closed.</b> The invoices are read in batches of <see cref="ApproverReadBatchSize"/> by one unpaged
+    /// query; a faulted or cut-off read closes nothing for that batch and counts its invoices as failed. An invoice the read
+    /// does not return (deleted, or not readable) closes nothing. A failed update counts one failure; the run goes on.</para>
+    /// </remarks>
+    private async Task<(int Closed, int Failed)> CloseSettledInvoiceTodosAsync(CancellationToken ct)
+    {
+        var regardingInvoice = TodoRegardingBuilder.RegardingLookupByEntity["sprk_invoice"];
+
+        // The identity Dataverse stamps in createdby of every row this job creates (Rule 4's to-dos are created app-only).
+        Guid jobIdentity;
+        try
+        {
+            jobIdentity = await _dataverse!.GetCurrentIdentityIdAsync(ct);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+        {
+            _logger.LogError(ex, "TodoGeneration Rule 4: could not read the job's own identity; no to-do is closed this run");
+            return (0, 1);
+        }
+
+        if (jobIdentity == Guid.Empty)
+        {
+            _logger.LogError("TodoGeneration Rule 4: the job's own identity came back empty; no to-do is closed this run");
+            return (0, 1);
+        }
+
+        IReadOnlyList<(Guid TodoId, Guid InvoiceId)> open;
+        try
+        {
+            open = await ReadAllPagesAsync("Rule 4 close", QueryPages(
+                () =>
+                {
+                    var query = new QueryExpression(EntityTodo)
+                    {
+                        ColumnSet = new ColumnSet("sprk_todoid", regardingInvoice),
+                    };
+                    query.Criteria.AddCondition("statecode", ConditionOperator.Equal, StateCodeActive);
+                    query.Criteria.AddCondition(FieldTodoName, ConditionOperator.BeginsWith, PendingInvoiceTitlePrefix);
+                    query.Criteria.AddCondition(regardingInvoice, ConditionOperator.NotNull);
+                    query.Criteria.AddCondition(FieldTodoCreatedByPerson, ConditionOperator.Null);
+                    query.Criteria.AddCondition("createdby", ConditionOperator.Equal, jobIdentity);
+                    query.AddOrder("createdon", OrderType.Ascending);
+                    query.AddOrder("sprk_todoid", OrderType.Ascending);
+                    return query;
+                },
+                e => (e.Id, e.GetAttributeValue<EntityReference>(regardingInvoice)?.Id ?? Guid.Empty)), ct);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+        {
+            _logger.LogError(ex, "TodoGeneration Rule 4: failed to read the open to-dos of invoices; none is closed this run");
+            return (0, 1);
+        }
+
+        var byInvoice = open.Where(t => t.InvoiceId != Guid.Empty).GroupBy(t => t.InvoiceId).ToList();
+        var closed = 0;
+        var failed = 0;
+
+        for (var start = 0; start < byInvoice.Count; start += ApproverReadBatchSize)
+        {
+            var batch = byInvoice.Skip(start).Take(ApproverReadBatchSize).ToList();
+            IReadOnlySet<Guid> settled;
+            try
+            {
+                settled = await ReadSettledInvoicesAsync(batch.Select(g => g.Key).ToList(), ct);
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+            {
+                _logger.LogError(ex, "TodoGeneration Rule 4: failed to read the status of {Count} invoice(s); none of their to-dos is closed this run", batch.Count);
+                failed += batch.Count;
+                continue;
+            }
+
+            foreach (var invoice in batch.Where(g => settled.Contains(g.Key)))
+            {
+                foreach (var (todoId, _) in invoice)
+                {
+                    try
+                    {
+                        await _dataverse!.UpdateAsync(EntityTodo, todoId, new Dictionary<string, object>
+                        {
+                            ["statecode"] = new OptionSetValue(StateCodeInactive),
+                            ["statuscode"] = new OptionSetValue(SettledInvoiceTodoStatusCode),
+                        }, ct);
+                        closed++;
+                    }
+                    catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+                    {
+                        _logger.LogError(ex, "TodoGeneration Rule 4: failed closing to-do {TodoId} of invoice {InvoiceId}", todoId, invoice.Key);
+                        failed++;
+                    }
+                }
+            }
+        }
+
+        return (closed, failed);
+    }
+
+    /// <summary>
+    /// The invoices among <paramref name="invoiceIds"/> that were read and are no longer Active / In Review. One unpaged
+    /// read; a result that says more rows follow throws rather than answering from part of them. A row without both status
+    /// values is not counted as settled.
+    /// </summary>
+    /// <remarks>
+    /// <b>Superseded is not settled</b> (202b review F1): it is the one status that can go back to In Review (the supersede undo,
+    /// <c>SubmissionCommitGate.ReopenSupersededAsync</c>, possibly days later), and the Rule 4 dedup counts a closed to-do as
+    /// existing, so closing them would leave a reopened invoice with no to-do for anyone. A superseded invoice's to-dos stay open,
+    /// as they did before this step.
+    /// </remarks>
+    private async Task<IReadOnlySet<Guid>> ReadSettledInvoicesAsync(IReadOnlyCollection<Guid> invoiceIds, CancellationToken ct)
+    {
+        var query = new QueryExpression("sprk_invoice")
+        {
+            ColumnSet = new ColumnSet("sprk_invoiceid", "statecode", "statuscode"),
+        };
+        query.Criteria.AddCondition("sprk_invoiceid", ConditionOperator.In, invoiceIds.Cast<object>().ToArray());
+
+        var result = await _dataverse!.RetrieveMultipleAsync(query, ct);
+        if (result.MoreRecords)
+            throw new InvalidOperationException($"The status read of {invoiceIds.Count} invoice(s) came back cut off.");
+
+        return result.Entities
+            .Where(e => e.GetAttributeValue<OptionSetValue>("statecode")?.Value is { } state
+                && e.GetAttributeValue<OptionSetValue>("statuscode")?.Value is { } status
+                && !(state == Finance.InvoiceStatusCodes.StateActive && status == Finance.InvoiceStatusCodes.InReview)
+                && status != Finance.InvoiceStatusCodes.Superseded)
+            .Select(e => e.Id)
+            .ToHashSet();
     }
 
     // ──────────────────────────────────────────────────────────────────────────
@@ -940,6 +1149,33 @@ public sealed class TodoGenerationService : IScheduledJob
         // Task 097 review F6: NO status condition — a same-titled To Do in ANY status (Open, In Progress, Completed,
         // Dismissed, or any status added later) counts as existing, so a dismissed To Do is never regenerated.
         query.Criteria.AddCondition("sprk_name", ConditionOperator.Equal, title);
+
+        var results = await _dataverse!.RetrieveMultipleAsync(query, ct);
+        return results.Entities.Count > 0;
+    }
+
+    /// <summary>
+    /// Rule 4's dedup (ebilling-r1 EB-D-278): <c>true</c> if a Rule 4 to-do (title starting
+    /// <see cref="PendingInvoiceTitlePrefix"/>) regarding <paramref name="invoiceId"/> already exists in ANY status, assigned
+    /// to <paramref name="assignedToContactId"/>; with no assignee (the default-person fallback), any Rule 4 to-do regarding
+    /// the invoice counts. The title is not the key: two invoices with the same name each get their own to-do.
+    /// </summary>
+    /// <remarks>No status condition, as for the title overload (task 097 F6): a dismissed to-do is never re-created.</remarks>
+    internal async Task<bool> TodoExistsAsync(Guid invoiceId, Guid? assignedToContactId, CancellationToken ct)
+    {
+        var query = new QueryExpression(EntityTodo)
+        {
+            ColumnSet = new ColumnSet("sprk_todoid"),
+            TopCount = 1,
+            NoLock = true
+        };
+
+        query.Criteria.AddCondition(TodoRegardingBuilder.RegardingLookupByEntity["sprk_invoice"], ConditionOperator.Equal, invoiceId);
+        query.Criteria.AddCondition(FieldTodoName, ConditionOperator.BeginsWith, PendingInvoiceTitlePrefix);
+        if (assignedToContactId is { } contactId)
+        {
+            query.Criteria.AddCondition(AssignedToDefaults.AssignedToAttribute, ConditionOperator.Equal, contactId);
+        }
 
         var results = await _dataverse!.RetrieveMultipleAsync(query, ct);
         return results.Entities.Count > 0;
@@ -1125,13 +1361,10 @@ public sealed class TodoGenerationService : IScheduledJob
     }
 
     /// <summary>
-    /// Queries pending invoice records (sprk_invoice where status is Active and statuscode eq 1 / Pending).
+    /// Queries invoices under review: <c>sprk_invoice</c> where statecode is Active and statuscode is In Review
+    /// (<see cref="Finance.InvoiceStatusCodes.InReview"/>; ebilling-r1 D-41 gave value 1 that name).
     /// </summary>
-    /// <remarks>
-    /// Uses QueryExpression via ServiceClient to query:
-    ///   sprk_invoice where statecode eq 0 and statuscode eq 1
-    /// Explicit column selection per ADR-002.
-    /// </remarks>
+    /// <remarks>Explicit column selection per ADR-002.</remarks>
     private async Task<IEnumerable<InvoiceScanRecord>> QueryPendingInvoicesAsync(CancellationToken ct)
     {
         // _dataverse is lazily resolved (nullable field) but these private query helpers only run after
@@ -1148,8 +1381,8 @@ public sealed class TodoGenerationService : IScheduledJob
                 {
                     ColumnSet = new ColumnSet("sprk_invoiceid", "sprk_name"),
                 };
-                query.Criteria.AddCondition("statecode", ConditionOperator.Equal, 0);  // Active
-                query.Criteria.AddCondition("statuscode", ConditionOperator.Equal, 1); // Pending
+                query.Criteria.AddCondition("statecode", ConditionOperator.Equal, Finance.InvoiceStatusCodes.StateActive);
+                query.Criteria.AddCondition("statuscode", ConditionOperator.Equal, Finance.InvoiceStatusCodes.InReview);
                 query.AddOrder("createdon", OrderType.Ascending);
                 query.AddOrder("sprk_invoiceid", OrderType.Ascending);
                 return query;

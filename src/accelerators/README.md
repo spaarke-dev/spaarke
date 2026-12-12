@@ -5,7 +5,7 @@ Practice accelerators for Microsoft 365 Copilot Cowork and the Word legal plugin
 
 ```
 core/
-  engines/            Python run in the Cowork sandbox (stdlib + lxml only)
+  engines/            Python run in the Cowork sandbox (stdlib + lxml only), except render_word_playbook.py
     probe.py            what the sandbox can run
     segment_clauses.py  section map + unique paragraph keys
     playbook_parse.py   Markdown playbook -> JSON; closed topic ids
@@ -17,14 +17,17 @@ core/
     review_visuals.py   review dashboard (static HTML + SVG) and audit pack (.xlsx) from review.json + plan
     library_grid.py     documents x topics grid (.xlsx) and heatmap (HTML); quotes checked against the text
     markup_reader.py    tracked changes + comments (.docx) or [-…-]/[+…+] text markup -> change list with anchors
+    render_word_playbook.py  four-column and readable (table-free) Word playbooks; needs python-docx, so the
+                        build imports it and other callers use its CLI (--help); not shipped in the skills
     tests/              unittest on generated fixtures (must-fire + must-not-fire)
   schemas/            edit-plan, review-result, legal-playbook, key-term-columns, markup-changes (JSON Schema)
   shared-references/  guardrails, standards protocol, playbook format, key-term columns (copied into the skills whose accelerator.yaml lists them)
   skills/spaarke-accelerator-setup/
 practices/nda/
-  accelerator.yaml    what the build assembles
+  accelerator.yaml    what the build assembles; its top-level `standard:` declares the one mutual NDA standard
   topics.yaml         topic catalogue: the join key
-  positions/          the one Spaarke NDA standard (Spaarke NDA – Mutual v1.2): the library playbook and the skills' baseline
+  positions/          the NDA playbooks: the declared mutual standard (library playbook and the skills' baseline-mutual.md)
+                      and the one-sided Receiving and Disclosing baselines (baseline-receiving.md, baseline-disclosing.md)
   samples/            sample customer playbook
   skills/spaarke-nda-review/
   agent/              Agent Builder instructions (the recipe's text)
@@ -44,7 +47,6 @@ build/
   Build-Package.ps1      entry point for the individual-base package (runs the nda build first)
   build_package.py       Documents/ tree + two zips; package_docs.py writes its Word documents
   gates.py               lint rules for skills, plugins and packages (tests in build/tests)
-  render_word_playbook.py  four-column and readable (table-free) playbooks
   out/                   generated (git-ignored)
 ```
 
@@ -100,6 +102,7 @@ Release gates (build/gates.py, tests in build/tests):
   playbooks) must give every non-retired topic model language, or say `Model language: n/a` on purpose. With
   `status: release` in accelerator.yaml a gap fails the build; with the other statuses it prints a WARNING with the topic ids.
 - **Verbatim wording.** `playbook_parse.py <playbook> --topics ... --check-plan edit-plan.json` fails (exit 4) when a whole
-  clause (a find `*` replacement, or an inserted full sentence) written for a topic with model language leaves that
-  wording out (design rule 5.7-14). Party role names adapted to the agreement's defined terms are `warnings`; a whole
+  clause (a find `*` replacement, or an inserted full sentence) written for a topic with model language is not made
+  of that wording's sentences, word for word and in order (design rule 5.7-14). Party role names adapted to the
+  agreement's defined terms, part of the model language and a swapped state are `warnings`; a whole
   clause with no or an unknown topic is `unchecked`; with `--profile`, house-position topics are `skipped`.

@@ -114,7 +114,7 @@ public class ServiceBusClientGuardTests
                 continue;
             }
 
-            var lines = File.ReadAllLines(file);
+            var lines = SourceScan.ReadLines(file);
             for (var i = 0; i < lines.Length; i++)
             {
                 var code = SourceScan.StripLineComment(lines[i]);
@@ -168,7 +168,7 @@ public class ServiceBusClientGuardTests
                 continue;
             }
 
-            var lines = File.ReadAllLines(file);
+            var lines = SourceScan.ReadLines(file);
             for (var i = 0; i < lines.Length; i++)
             {
                 var code = SourceScan.StripLineComment(lines[i]);
@@ -219,7 +219,7 @@ public class ServiceBusClientGuardTests
     public void Factory_SupportsBothNamespaceAndConnectionStringPaths()
     {
         var path = Path.Combine(SourceScan.RepoRoot, FactoryRelativePath);
-        var code = SourceScan.CodeText(File.ReadAllLines(path));
+        var code = SourceScan.CodeText(SourceScan.ReadLines(path));
 
         Assert.Contains("new ServiceBusClient(options.FullyQualifiedNamespace, credential)", code, StringComparison.Ordinal);
         Assert.Contains("new ServiceBusClient(options.ConnectionString)", code, StringComparison.Ordinal);
@@ -241,7 +241,7 @@ public class ServiceBusClientGuardTests
     public void Factory_NeverConstructsItsOwnCredential()
     {
         var path = Path.Combine(SourceScan.RepoRoot, FactoryRelativePath);
-        var code = SourceScan.CodeText(File.ReadAllLines(path));
+        var code = SourceScan.CodeText(SourceScan.ReadLines(path));
 
         Assert.DoesNotContain("new DefaultAzureCredential", code, StringComparison.Ordinal);
         Assert.DoesNotContain("new ManagedIdentityCredential", code, StringComparison.Ordinal);

@@ -1,0 +1,80 @@
+{
+  "schemaVersion": "1.0",
+  "domain": "Docketing",
+  "ruleKey": "EP-PAT-L4025",
+  "version": 1,
+  "title": "Check for Application Filing Receipt (migrated legacy rule 4025)",
+  "description": "Draft - not counsel-verified. Migrated by task 203 from the legacy rules listed in migratedFrom; codes are proposals and every roll is new content.",
+  "ruleType": "DeadlineFamily",
+  "assurance": "migrated-draft",
+  "migratedFrom": [4025],
+  "migrationConfidence": "medium",
+  "gaps": ["MG-07", "MG-08", "MG-09", "MS-07", "MS-15"],
+  "effective": {
+    "from": "1900-01-01"
+  },
+  "governingDate": {
+    "kind": "assetDate",
+    "fact": "asset.dates.filing"
+  },
+  "scope": {
+    "offices": ["EP"],
+    "ipTypes": ["PATENT"]
+  },
+  "match": {
+    "trigger": "ASSET.FILING.RECORDED",
+    "tests": [
+      {
+        "attr": "asset.filingType.code",
+        "test": "in",
+        "values": ["EP-PAT-DIV"]
+      },
+      {
+        "attr": "asset.filingType.code",
+        "test": "in",
+        "values": ["EP-PAT-DIV"]
+      }
+    ]
+  },
+  "hitPolicy": "Unique",
+  "slot": "EP-PAT-L4025",
+  "members": [
+    {
+      "key": "due",
+      "taskType": "TASK.CHECK_FOR_APPLICATION_FILING_RECEIPT",
+      "class": "Recommended",
+      "closureGroup": "MAIN",
+      "closeMode": "confirm",
+      "activation": {
+        "on": "trigger"
+      },
+      "gate": "Auto",
+      "formula": [
+        {
+          "op": "anchor",
+          "kind": "assetDate",
+          "fact": "asset.dates.filing"
+        },
+        {
+          "op": "plus",
+          "period": "P21D"
+        },
+        {
+          "op": "roll",
+          "mode": "forward",
+          "calendar": "EPO"
+        }
+      ],
+      "terminal": true
+    }
+  ],
+  "closureGroups": [
+    {
+      "code": "MAIN",
+      "policy": "each",
+      "closeGate": "Confirm",
+      "inferred": true
+    }
+  ],
+  "sources": []
+}

@@ -1,0 +1,103 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task id="001" project="spaarke-ai-platform-consolidation-r1">
+  <metadata>
+    <title>Rebase PR #3213 and merge it with PR #3665</title>
+    <phase>0b Docs pair</phase>
+    <gate>blocked: owner approves PR #3665</gate>
+    <status>completed</status>
+    <rigor>STANDARD</rigor>
+    <rigor-reason>Docs and ADR text only; no code. ADR amendment wording needs review, so not MINIMAL.</rigor-reason>
+    <model-tier>sonnet</model-tier>
+    <model-tier-reason>Mechanical rebase and conflict resolution against settled decisions; no design judgment beyond the decided two-host wording.</model-tier-reason>
+    <effort>high</effort>
+    <parallel-group>none</parallel-group>
+    <parallel-safe>false</parallel-safe>
+    <parallel-reason>touches .claude/ — main-session-only (permission boundary)</parallel-reason>
+    <deps>none</deps>
+    <tags>docs, adr</tags>
+    <estimated-effort>2-3 hours</estimated-effort>
+  </metadata>
+
+  <prompt>Rebase PR #3213 (branch docs/playbook-architecture, the ADR-039 amendment "only the node-graph engine is frozen") onto master, resolve its conflicts with PR #3665 (the Spaarke AI platform model), add the decided two-durable-host sentence to the ADR-039 amendment, and merge both PRs in order once the owner has approved #3665 and given a go for each merge.</prompt>
+  <role>SPAARKE platform developer. Follow ADRs strictly. Experienced with the repo's ADR twin layout (.claude/adr concise + docs/adr full) and the ai-procedure-maintenance checklists.</role>
+  <goal>PR #3665 and PR #3213 are merged to master in that order; ADR-039 (both twins) names both durable hosts per design §5.6; Test-InstructionPaths and the markdown link check pass on master.</goal>
+
+  <context>
+    <background>Design §2.1 D: the two open docs PRs both rewrite docs/architecture/SPAARKE-AI-ARCHITECTURE-AND-COMPONENT-DESIGN.md; #3213 also changes ADR-039, CAPABILITY-INDEX and FAILURE-MODES. Phase 1's docs task (015) edits the same architecture doc, so this pair lands first. Spec ADR tension ADR-039 is Path B: name both durable hosts (BFF runner, Durable Task in the rules engine project), landing together with #3213 (notes/decisions.md#durable-host).</background>
+    <relevant-files>
+      <file role="modify">.claude/adr/ADR-039-grounded-execution-closed-catalogs.md</file>
+      <file role="modify">docs/adr/ADR-039-grounded-execution-closed-catalogs.md</file>
+      <file role="modify">.claude/adr/INDEX.md</file>
+      <file role="modify">.claude/patterns/CAPABILITY-INDEX.md</file>
+      <file role="modify">.claude/FAILURE-MODES.md</file>
+      <file role="modify">.claude/patterns/ai/node-executor-authoring.md</file>
+      <file role="modify">docs/architecture/SPAARKE-AI-ARCHITECTURE-AND-COMPONENT-DESIGN.md</file>
+      <file role="modify">docs/architecture/SPAARKE-AI-PLATFORM-MODEL.md</file>
+      <file role="modify">docs/architecture/ai-architecture-playbook-runtime.md</file>
+      <file role="modify">docs/architecture/playbook-architecture.md</file>
+      <file role="canonical-reference">projects/spaarke-ai-platform-consolidation-r1/design.md</file>
+    </relevant-files>
+    <dependencies>
+      <dependency task="owner" status="met">Owner approval of PR #3665 and a go per merge</dependency>
+    </dependencies>
+  </context>
+
+  <constraints>
+    <constraint source="ADR-039">Scope: the ADR-039 amendment text only. It states that only the node-graph engine is frozen and names both durable hosts (BFF runner for light durable work; Durable Task for the rest) without restating the routing rule, which lives in ADR-052 (task 060).</constraint>
+    <constraint source="project">Scope: both PRs. Merge only on the owner's explicit go for each PR; never enable auto-merge; never skip hooks; never git stash.</constraint>
+    <constraint source="project">Scope: .claude/ edits. Follow ai-procedure-maintenance (twin ADR files stay in step; INDEX and CAPABILITY-INDEX rows updated together).</constraint>
+  </constraints>
+
+  <knowledge>
+    <files>
+      <file>.claude/skills/ai-procedure-maintenance/SKILL.md</file>
+      <file>.claude/adr/ADR-039-grounded-execution-closed-catalogs.md</file>
+      <file>.claude/adr/ADR-052-workload-placement.md</file>
+      <file>projects/spaarke-ai-platform-consolidation-r1/design.md</file>
+      <file>projects/spaarke-ai-platform-consolidation-r1/notes/decisions.md</file>
+      <file>.claude/skills/conflict-check/SKILL.md</file>
+    </files>
+  </knowledge>
+
+  <steps mode="prescriptive">
+    <step order="1">Confirm the owner has approved #3665 (gh pr view 3665 --json reviewDecision) and given a go to merge; if not, stop.</step>
+    <step order="2">Merge #3665 first (CI green, owner go). Then check out #3213's branch in a temporary worktree and rebase it onto the new master; resolve conflicts in the architecture doc, CAPABILITY-INDEX and FAILURE-MODES by keeping #3665's platform-model text and #3213's frozen-engine correction.</step>
+    <step order="3">Add the two-durable-host sentence to both ADR-039 twins, linking ADR-052 for the routing rule.</step>
+    <step order="4">Run pwsh scripts/quality/Test-InstructionPaths.ps1 and pwsh scripts/validate-markdown-links.ps1 on the changed files; fix every failure.</step>
+    <step order="5">Push the rebased branch; wait until every check is COMPLETED and green; merge #3213 on the owner's go.</step>
+    <step order="6">Run tests and verify all pass (Test-InstructionPaths on master).</step>
+    <step order="7">Update TASK-INDEX.md: change this task's status cell to `✅ [done]`.</step>
+    <step order="8">If any deviations from plan, document in projects/spaarke-ai-platform-consolidation-r1/notes/</step>
+  </steps>
+
+  <escalation>
+    <trigger>If the rebase conflict needs a content decision (the two PRs disagree on what the platform model says, not just on wording or layout), STOP and ask the owner rather than choosing.</trigger>
+    <trigger>If #3213's author session is still active on the branch, coordinate with it before rebasing.</trigger>
+  </escalation>
+
+  <tools>
+    <tool name="gh">PR state, checks and merge</tool>
+    <tool name="terminal">Rebase in a temporary worktree; run the doc checks</tool>
+  </tools>
+
+  <outputs>
+    <output type="docs">.claude/adr/ADR-039-grounded-execution-closed-catalogs.md</output>
+    <output type="docs">docs/adr/ADR-039-grounded-execution-closed-catalogs.md</output>
+    <output type="docs">docs/architecture/SPAARKE-AI-ARCHITECTURE-AND-COMPONENT-DESIGN.md</output>
+  </outputs>
+
+  <acceptance-criteria>
+    <criterion testable="true">Given the owner's go, PR #3665 is merged before PR #3213, and both show MERGED.</criterion>
+    <criterion testable="true">Both ADR-039 twins name the BFF runner and Durable Task as the two durable hosts and link ADR-052 for the routing rule.</criterion>
+    <criterion testable="true">Test-InstructionPaths.ps1 and validate-markdown-links.ps1 report no failures for the changed files.</criterion>
+    <criterion testable="true">Negative: without the owner's approval of #3665, nothing is merged and the task stays open.</criterion>
+    <criterion testable="true">Cover the stated contract plus the edge cases named above; anything beyond needs a one-line justification in task notes.</criterion>
+  </acceptance-criteria>
+
+  <notes>Spec: ADR Tensions (ADR-039, Path B); design §2.1 D, §5.6. Sparse checkouts break pre-commit hooks: disable sparse checkout in the temp worktree before committing. Remove the temp worktree only with scripts/worktree/Remove-WorktreeSafe.ps1.</notes>
+
+  <execution>
+    <skill>.claude/skills/task-execute/SKILL.md</skill>
+    <protocol>Before starting, load all files listed in &lt;knowledge&gt;&lt;files&gt;. Follow task-execute for the pre-execution checklist.</protocol>
+  </execution>
+</task>

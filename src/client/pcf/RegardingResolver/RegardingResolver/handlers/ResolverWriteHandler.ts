@@ -108,7 +108,11 @@ export interface IResolverWriteContext {
    * Used for every host table the BFF re-files (`isBffChildRefileTable`); without it such a host's write is REFUSED
    * (never sent through `webApi.updateRecord`, which would leave the owner wrong). Other hosts keep `webApi.updateRecord`.
    */
-  refileThroughBff?: (hostEntity: string, hostRecordId: string, payload: Record<string, unknown>) => Promise<void>;
+  refileThroughBff?: (
+    hostEntity: string,
+    hostRecordId: string,
+    payload: Record<string, unknown>
+  ) => Promise<{ documentsStillFiling?: true } | void>;
   /**
    * v1.6.0 (task 147 r1, owner round 28 item 2): whether a project / matter / work assignment is SECURE — `true`, `false`,
    * or `null` when it cannot be read. On a NEW (unsaved) host the selection rides the form's own save, which runs as the
@@ -140,7 +144,10 @@ const PARTY_TABLES = new Set(['contact', 'sprk_organization', 'account']);
  * BFF re-file route at all (its owner would not follow the move), are REFUSED — never sent through `webApi.updateRecord`.
  * Live hosts (spaarkedev1, 2026-10-04, read-only): the to-do, event and report card main forms — all three routed.
  */
-async function writeSavedHost(ctx: IResolverWriteContext, payload: Record<string, unknown>): Promise<void> {
+async function writeSavedHost(
+  ctx: IResolverWriteContext,
+  payload: Record<string, unknown>
+): Promise<{ documentsStillFiling?: true }> {
   const hostId = (ctx.hostRecordId as string).replace(/[{}]/g, '');
   if (isBffChildRefileTable(ctx.hostEntity)) {
     if (!ctx.refileThroughBff) {
@@ -148,8 +155,9 @@ async function writeSavedHost(ctx: IResolverWriteContext, payload: Record<string
         `The ${ctx.hostEntity} was not re-filed: this control is not connected to the Spaarke service, which must save it.`
       );
     }
-    await ctx.refileThroughBff(ctx.hostEntity, hostId, payload);
-    return;
+    // Task 158 fix round 3 (item 4): a 409 refile_unfinished comes back as saved, with documents still being filed.
+    const outcome = await ctx.refileThroughBff(ctx.hostEntity, hostId, payload);
+    return outcome?.documentsStillFiling === true ? { documentsStillFiling: true } : {};
   }
   if (isOwnershipChildTable(ctx.hostEntity)) {
     throw new Error(
@@ -158,6 +166,7 @@ async function writeSavedHost(ctx: IResolverWriteContext, payload: Record<string
     );
   }
   await ctx.webApi.updateRecord(ctx.hostEntity, hostId, payload);
+  return {};
 }
 
 /**
@@ -272,6 +281,11 @@ export interface IResolverWriteResult {
    * clears.
    */
   clearLookups?: string[];
+  /**
+   * spaarkeai-word-add-in-r1 task 158 fix round 3 (item 4): the write WAS saved, but some of the email's documents are not
+   * filed with it yet (the BFF's 409 `refile_unfinished`, which is no refusal); the server's alignment pass finishes them.
+   */
+  documentsStillFiling?: boolean;
   /** Error message if any step failed. */
   error?: string;
 }
@@ -437,9 +451,10 @@ export async function applyRegardingSelection(
       return { success: false, catalogEntry, ancestorStatus: built.ancestor.status, error: refusal };
     }
   }
+  let written: { documentsStillFiling?: true } = {};
   if (hasHostGuid) {
     try {
-      await writeSavedHost(ctx, payload);
+      written = await writeSavedHost(ctx, payload);
     } catch (err) {
       return {
         success: false,
@@ -471,6 +486,7 @@ export async function applyRegardingSelection(
     ancestorStatus: built.ancestor.status,
     unstampable: built.unstampable,
     clearLookups,
+    ...(written.documentsStillFiling === true ? { documentsStillFiling: true } : {}),
   };
 }
 
@@ -557,11 +573,12 @@ export async function clearRegarding(
   const clearLookups = nulledLookupColumns(payload, navProps);
 
   const hasHostGuid = Boolean(ctx.hostRecordId && cleanGuid(ctx.hostRecordId).length === 36);
+  let written: { documentsStillFiling?: true } = {};
   if (hasHostGuid) {
     try {
       // v1.6.0 (task 147 r1): a clear is a re-file OUT of the parent — through the BFF (F3 on a move out of a secure
       // record, the owner re-derived).
-      await writeSavedHost(ctx, payload);
+      written = await writeSavedHost(ctx, payload);
     } catch (err) {
       return {
         success: false,
@@ -572,5 +589,11 @@ export async function clearRegarding(
     }
   }
 
-  return { success: true, payload, ancestorStamps: [], clearLookups };
+  return {
+    success: true,
+    payload,
+    ancestorStamps: [],
+    clearLookups,
+    ...(written.documentsStillFiling === true ? { documentsStillFiling: true } : {}),
+  };
 }

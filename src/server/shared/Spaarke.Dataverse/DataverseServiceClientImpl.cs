@@ -41,6 +41,21 @@ public class DataverseServiceClientImpl : IDataverseService, IDisposable
     private ServiceClient _serviceClient => _lazyServiceClient.Value;
 
     /// <summary>
+    /// Whether <c>sprk_modifiedbyperson</c> exists in this environment, learned from the faults that say it does not (GitHub #3677):
+    /// the BFF can be deployed before <c>scripts/Set-DocumentModifiedByPersonSchema.ps1</c> runs. Process-wide by default; a test
+    /// hands its own (with a fake clock).
+    /// </summary>
+    internal DocumentModifierPersonAvailability ModifierColumn { get; init; } = DocumentModifierPersonAvailability.Shared;
+
+    /// <summary>
+    /// A test seam for the document reads and writes that name <c>sprk_modifiedbyperson</c>: the organization service they call
+    /// instead of the lazy <see cref="ServiceClient"/> (which needs a live connection). Null in production.
+    /// </summary>
+    internal IOrganizationServiceAsync2? OrganizationServiceOverride { get; init; }
+
+    private IOrganizationServiceAsync2 DocumentCalls => OrganizationServiceOverride ?? _serviceClient;
+
+    /// <summary>
     /// Exposes the underlying ServiceClient for direct SDK operations (QueryExpression, UpsertRequest, etc.)
     /// Used by domain services (e.g., FetchService) that need generic entity operations
     /// beyond what IDataverseService provides. Triggers the lazy connect on first access.
@@ -319,6 +334,9 @@ public class DataverseServiceClientImpl : IDataverseService, IDisposable
         // field-mapping-server-write-path-r1 task 030b (FR-18): the association, in this one write, never a follow-up update.
         StageDocumentAssociation(document, request);
 
+        // spaarkeai-word-add-in-r1 task 155a: the rest of an email's filing (its sprk_related{type} records), in this same write.
+        StageDocumentRelatedFiling(document, request);
+
         // field-mapping-server-write-path-r1 task 034: an attachment's parent link, in this same write.
         StageDocumentParent(document, request);
 
@@ -328,10 +346,27 @@ public class DataverseServiceClientImpl : IDataverseService, IDisposable
         // spaarke-intake-pipeline-r1 task 015: the request an intake output is filed on and its standard stamp, in this same write.
         StageDocumentIntakeFields(document, request);
 
+        // spaarkeai-word-add-in-r1 task 155g: an email document's classification (its archive flag or its source type), in this
+        // same write.
+        StageDocumentEmailClassification(document, request);
+
         document["statuscode"] = new OptionSetValue(1); // Draft
         document["statecode"] = new OptionSetValue(0);  // Active
 
-        var documentId = await _serviceClient.CreateAsync(document, ct);
+        // GitHub #3677: a document created on a person's behalf is also last changed by that person ("Modified by" is not empty on a
+        // row that was only ever created). Same person as sprk_createdbyperson; a writer that acts for nobody stamps neither. Retried
+        // once without the column when the environment does not have it yet (DocumentModifierPersonAvailability).
+        var documentId = await ModifierColumn.RunAsync(
+            includeModifierPerson =>
+            {
+                if (includeModifierPerson)
+                    DocumentModifierPersonColumn.StampIfKnown(document, request.CreatedByPersonId);
+                else
+                    document.Attributes.Remove(DocumentModifierPersonColumn.LogicalName);
+                return DocumentCalls.CreateAsync(document, ct);
+            },
+            _logger,
+            usesColumn: request.CreatedByPersonId is { } creator && creator != Guid.Empty);
         _logger.LogInformation("Document created with ID: {DocumentId}", documentId);
         return documentId.ToString();
     }
@@ -406,6 +441,49 @@ public class DataverseServiceClientImpl : IDataverseService, IDisposable
     }
 
     /// <summary>
+    /// Stages <see cref="CreateDocumentRequest.RelatedFiling"/> onto the document <see cref="CreateDocumentAsync"/> creates, each as
+    /// <c>[column] = EntityReference(target table, id)</c>, so an email document takes its communication's whole filing in the ONE
+    /// create write (spaarkeai-word-add-in-r1 task 155a). No related filing writes nothing. Pure (no I/O), as
+    /// <see cref="StageDocumentAssociation"/> is.
+    /// </summary>
+    /// <exception cref="InvalidOperationException">A bind with an empty record id, on a column that is not one of
+    /// <see cref="EmailDocumentFilingMap.RelatedFields"/> with its verified target, named twice, or already held by
+    /// <see cref="CreateDocumentRequest.Association"/> (refused before any write).</exception>
+    internal static void StageDocumentRelatedFiling(Entity document, CreateDocumentRequest request)
+    {
+        ArgumentNullException.ThrowIfNull(document);
+        ArgumentNullException.ThrowIfNull(request);
+
+        if (request.RelatedFiling is not { Count: > 0 } binds)
+            return;
+
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        if (request.Association is { } association)
+            seen.Add(association.Field.LogicalName);
+
+        foreach (var bind in binds)
+        {
+            if (bind.RecordId == Guid.Empty)
+                throw new InvalidOperationException("A document's related filing is created with the id of each record it is filed to (task 155a).");
+
+            if (!EmailDocumentFilingMap.IsRelatedField(bind.Field))
+            {
+                throw new InvalidOperationException(
+                    $"'{bind.Field.LogicalName}' -> '{bind.Field.TargetEntityLogicalName}' is not a related filing column; "
+                    + "a create's related filing is set through EmailDocumentFilingMap.TryApply (task 155a).");
+            }
+
+            if (!seen.Add(bind.Field.LogicalName))
+            {
+                throw new InvalidOperationException(
+                    $"'{bind.Field.LogicalName}' is named twice in a document's create (its association or its related filing; task 155a).");
+            }
+
+            document[bind.Field.LogicalName] = new EntityReference(bind.Field.TargetEntityLogicalName, bind.RecordId);
+        }
+    }
+
+    /// <summary>
     /// Stages <see cref="CreateDocumentRequest.ParentDocumentLookup"/> onto the document <see cref="CreateDocumentAsync"/> creates,
     /// as <c>sprk_parentdocument = EntityReference(sprk_document, id)</c> (field-mapping-server-write-path-r1 task 034). No parent
     /// writes nothing. Pure (no I/O), as <see cref="StageDocumentAssociation"/> is.
@@ -475,6 +553,29 @@ public class DataverseServiceClientImpl : IDataverseService, IDisposable
         if (!string.IsNullOrWhiteSpace(request.SourceStandard))
             document[SourceStandardColumn] = request.SourceStandard;
     }
+
+    /// <summary>
+    /// Stages <see cref="CreateDocumentRequest.IsEmailArchive"/> (<c>sprk_isemailarchive</c>) and
+    /// <see cref="CreateDocumentRequest.SourceType"/> (<c>sprk_sourcetype</c>, a choice) onto the document
+    /// <see cref="CreateDocumentAsync"/> creates, so an email document is classified in the ONE create write
+    /// (spaarkeai-word-add-in-r1 task 155g). Unset values write nothing. Pure (no I/O), as
+    /// <see cref="StageDocumentIntakeFields"/> is.
+    /// </summary>
+    internal static void StageDocumentEmailClassification(Entity document, CreateDocumentRequest request)
+    {
+        ArgumentNullException.ThrowIfNull(document);
+        ArgumentNullException.ThrowIfNull(request);
+
+        if (request.IsEmailArchive is { } isEmailArchive)
+            document[DocumentIsEmailArchiveColumn] = isEmailArchive;
+
+        if (request.SourceType is { } sourceType)
+            document[DocumentSourceTypeColumn] = new OptionSetValue(sourceType);
+    }
+
+    // Task 155g (spaarkeai-word-add-in-r1): an email document's classification columns. The SDK writes by LOGICAL name.
+    private const string DocumentIsEmailArchiveColumn = "sprk_isemailarchive";
+    private const string DocumentSourceTypeColumn = "sprk_sourcetype";
 
     // Task 015 (spaarke-intake-pipeline-r1): sprk_document.sprk_relatedservicerequest → sprk_servicerequest (DocumentLinkFields) and
     // the standard stamp (scripts/Add-IntakeSourceStandardColumns.ps1). The SDK writes by LOGICAL name.
@@ -569,21 +670,56 @@ public class DataverseServiceClientImpl : IDataverseService, IDisposable
             return Array.Empty<DocumentEntity>();
         }
 
-        // One query for the page instead of one Retrieve per result (#3500). Only the columns a search result shows; no
-        // statecode filter, so an inactive document reads the same as through GetDocumentAsync.
+        // A fault that says sprk_modifiedbyperson does not exist (BFF deployed before the schema script) is retried once without the
+        // column, so the page still gets its names, sizes and summaries; any other fault propagates.
+        var results = await ModifierColumn.RunAsync(
+            includeModifierPerson => DocumentCalls.RetrieveMultipleAsync(BuildDocumentSearchDetailsQuery(ids, includeModifierPerson), ct),
+            _logger);
+        return results.Entities.Select(MapToDocumentEntity).ToList();
+    }
+
+    /// <summary>
+    /// The query of <see cref="GetDocumentSearchDetailsAsync"/>: one query for the page instead of one Retrieve per result
+    /// (#3500). Only the columns a search result shows; no statecode filter, so an inactive document reads the same as through
+    /// <see cref="GetDocumentAsync"/>. Internal and pure (InternalsVisibleTo the BFF tests): the column set is pinned without a
+    /// Dataverse connection.
+    /// </summary>
+    internal static QueryExpression BuildDocumentSearchDetailsQuery(IReadOnlyCollection<object> ids, bool includeModifierPerson = true)
+    {
         var query = new QueryExpression("sprk_document")
         {
-            // Not createdby / modifiedby: the BFF writes documents app-only, so those hold its application user, not a person
-            // (GitHub #3677).
+            // "Created by" is sprk_createdbyperson, never createdby: the BFF writes documents app-only, so createdby holds its
+            // application user, not a person (GitHub #3677). "Modified by" is modifiedby when that user is a person, else
+            // sprk_modifiedbyperson (see AddModifierLink / ModifierName); never modifiedonbehalfby / createdonbehalfby.
             ColumnSet = new ColumnSet(
-                "sprk_documentname", "createdon", "modifiedon",
+                "sprk_documentname", "createdon", "modifiedon", RecordCreatorPersonColumn.LogicalName,
+                "modifiedby",
                 "sprk_filesize", "sprk_filesummary", "sprk_filetldr", "sprk_graphdriveid", "sprk_graphitemid"),
-            TopCount = ids.Length,
+            TopCount = ids.Count,
         };
-        query.Criteria.Conditions.Add(new ConditionExpression("sprk_documentid", ConditionOperator.In, ids));
+        // Left out while the column does not exist in the environment (DocumentModifierPersonAvailability).
+        if (includeModifierPerson)
+            query.ColumnSet.AddColumn(DocumentModifierPersonColumn.LogicalName);
+        AddModifierLink(query);
+        query.Criteria.Conditions.Add(new ConditionExpression("sprk_documentid", ConditionOperator.In, ids.ToArray()));
+        return query;
+    }
 
-        var results = await _serviceClient.RetrieveMultipleAsync(query, ct);
-        return results.Entities.Select(MapToDocumentEntity).ToList();
+    /// <summary>The alias of the <c>modifiedby</c> user link of <see cref="AddModifierLink"/>.</summary>
+    internal const string ModifierLinkAlias = "modifier";
+
+    /// <summary>
+    /// Joins the <c>modifiedby</c> user (left outer) so the SAME round trip says whether that user is a person: an application
+    /// user has an <c>applicationid</c>, a person has none (GitHub #3677). Dataverse omits a null column from the row, so
+    /// <c>systemuserid</c> is selected too — it is how <see cref="ModifierName"/> tells "joined, applicationid empty" (a person)
+    /// from "no link row".
+    /// </summary>
+    internal static void AddModifierLink(QueryExpression query)
+    {
+        var link = query.AddLink("systemuser", "modifiedby", "systemuserid", JoinOperator.LeftOuter);
+        link.EntityAlias = ModifierLinkAlias;
+        // accessmode: SYSTEM and the other non-interactive accounts have no applicationid either (SystemUserPerson).
+        link.Columns = new ColumnSet("systemuserid", "applicationid", "accessmode", "fullname");
     }
 
     public async Task<AnalysisEntity?> GetAnalysisAsync(string id, CancellationToken ct = default)
@@ -1386,7 +1522,22 @@ public class DataverseServiceClientImpl : IDataverseService, IDisposable
         if (request.SearchIndexCompletedOn.HasValue)
             document["sprk_searchindexcompletedon"] = request.SearchIndexCompletedOn.Value;
 
-        await _serviceClient.UpdateAsync(document, ct);
+        // GitHub #3677: the person whose change this is (modifiedby is the BFF application user for these app-only writes).
+        // Only a caller that writes a change a person made sets it; a system write leaves it null and the column untouched.
+        // Retried once without the column when the environment does not have it yet (DocumentModifierPersonAvailability), so the
+        // rest of the update still lands.
+        await ModifierColumn.RunAsync(
+            async includeModifierPerson =>
+            {
+                if (includeModifierPerson)
+                    DocumentModifierPersonColumn.StampIfKnown(document, request.ModifiedByPersonId);
+                else
+                    document.Attributes.Remove(DocumentModifierPersonColumn.LogicalName);
+                await DocumentCalls.UpdateAsync(document, ct);
+                return true;
+            },
+            _logger,
+            usesColumn: request.ModifiedByPersonId is { } modifier && modifier != Guid.Empty);
         _logger.LogInformation("Document updated: {DocumentId} ({FieldCount} fields)", id, document.Attributes.Count);
     }
 
@@ -1559,9 +1710,11 @@ public class DataverseServiceClientImpl : IDataverseService, IDisposable
     {
         _logger.LogDebug("Querying documents by {EntityDisplayName}: {LookupValue}", entityDisplayName, lookupValue);
 
-        var query = BuildDocumentsByLookupQuery(lookupField, lookupValue, excludeDocumentId, limit);
-
-        var results = await _serviceClient.RetrieveMultipleAsync(query, ct);
+        // Retried once without sprk_modifiedbyperson when the environment does not have it yet (DocumentModifierPersonAvailability).
+        var results = await ModifierColumn.RunAsync(
+            includeModifierPerson => DocumentCalls.RetrieveMultipleAsync(
+                BuildDocumentsByLookupQuery(lookupField, lookupValue, excludeDocumentId, limit, includeModifierPerson), ct),
+            _logger);
 
         _logger.LogDebug("Found {Count} documents for {EntityDisplayName} {LookupValue}",
             results.Entities.Count, entityDisplayName, lookupValue);
@@ -1575,7 +1728,8 @@ public class DataverseServiceClientImpl : IDataverseService, IDisposable
     /// keeps the same rows every time; GitHub #3206), at most <paramref name="limit"/> rows. Internal and pure (InternalsVisibleTo the BFF
     /// tests): the order and the cut are pinned without a Dataverse connection.
     /// </summary>
-    internal static QueryExpression BuildDocumentsByLookupQuery(string lookupField, Guid lookupValue, Guid? excludeDocumentId, int limit)
+    internal static QueryExpression BuildDocumentsByLookupQuery(
+        string lookupField, Guid lookupValue, Guid? excludeDocumentId, int limit, bool includeModifierPerson = true)
     {
         ArgumentOutOfRangeException.ThrowIfLessThan(limit, 1);
         ArgumentOutOfRangeException.ThrowIfGreaterThan(limit, IDocumentDataverseService.DocumentsByRecordMaxLimit);
@@ -1588,6 +1742,8 @@ public class DataverseServiceClientImpl : IDataverseService, IDisposable
                 "sprk_graphitemid", "sprk_graphdriveid", "sprk_filepath",
                 "sprk_matter", "sprk_project", "sprk_invoice",
                 "sprk_emailconversationindex", "sprk_isemailarchive", "sprk_parentdocument",
+                // "Created by" and "Modified by" of an associated-only search row (GitHub #3677).
+                RecordCreatorPersonColumn.LogicalName, "modifiedby",
                 "statuscode", "statecode", "createdon", "modifiedon"),
             TopCount = limit,
             Criteria = new FilterExpression
@@ -1598,6 +1754,10 @@ public class DataverseServiceClientImpl : IDataverseService, IDisposable
                 }
             }
         };
+        // Left out while the column does not exist in the environment (DocumentModifierPersonAvailability).
+        if (includeModifierPerson)
+            query.ColumnSet.AddColumn(DocumentModifierPersonColumn.LogicalName);
+        AddModifierLink(query);
 
         if (excludeDocumentId.HasValue)
         {
@@ -2186,6 +2346,14 @@ public class DataverseServiceClientImpl : IDataverseService, IDisposable
             CreatedOn = entity.GetAttributeValue<DateTime>("createdon"),
             ModifiedOn = entity.GetAttributeValue<DateTime>("modifiedon"),
 
+            // GitHub #3677: the person who created the document, never createdby (the BFF's application user on most rows).
+            // Null when the column is empty or was not selected.
+            CreatedBy = CreatorPersonName(entity),
+
+            // GitHub #3677: the modifiedby user when that user is a person, else the stamped modifier person, else null — never
+            // the application user. Null when the columns were not selected.
+            ModifiedBy = ModifierName(entity),
+
             // Document Profile fields (task 021 / FR-07). GetAttributeValue<T> returns default(T) for
             // any column not in the caller's ColumnSet, so this is safe to populate unconditionally
             // across every caller of MapToDocumentEntity (list paths included) — callers that didn't
@@ -2224,6 +2392,55 @@ public class DataverseServiceClientImpl : IDataverseService, IDisposable
             SearchIndexQueuedOn = entity.Contains("sprk_searchindexqueuedon") ? entity.GetAttributeValue<DateTime>("sprk_searchindexqueuedon") : null,
             SearchIndexCompletedOn = entity.Contains("sprk_searchindexcompletedon") ? entity.GetAttributeValue<DateTime>("sprk_searchindexcompletedon") : null
         };
+    }
+
+    /// <summary>
+    /// The display name of the person in <see cref="RecordCreatorPersonColumn.LogicalName"/>: the SDK's formatted value for the
+    /// lookup, else the reference's own name. Null when the column is empty, was not selected, or the reference carries no name;
+    /// never falls back to <c>createdby</c> (GitHub #3677).
+    /// </summary>
+    private static string? CreatorPersonName(Entity entity) => LookupName(entity, RecordCreatorPersonColumn.LogicalName);
+
+    /// <summary>
+    /// The display name of a lookup: the SDK's formatted value, else the reference's own name. Null when the column is empty, was
+    /// not selected, or the reference carries no name.
+    /// </summary>
+    private static string? LookupName(Entity entity, string column)
+    {
+        var name = entity.FormattedValues.TryGetValue(column, out var formatted)
+            ? formatted
+            : entity.GetAttributeValue<EntityReference>(column)?.Name;
+        return string.IsNullOrWhiteSpace(name) ? null : name;
+    }
+
+    /// <summary>
+    /// "Modified by" of a document row (GitHub #3677, owner decision 2026-12-07): (a) the <c>modifiedby</c> user's name when that
+    /// user is a PERSON — the link of <see cref="AddModifierLink"/> matched a user with no <c>applicationid</c> — because a person's
+    /// direct edit (a form, a client write) is then the latest change; (b) otherwise the stamped
+    /// <see cref="DocumentModifierPersonColumn.LogicalName"/> person's name; (c) otherwise null. Never the application user: a
+    /// <c>modifiedby</c> that is an application user, or a row read without the link, falls through to (b).
+    /// </summary>
+    private static string? ModifierName(Entity entity)
+    {
+        var linked = entity.Contains(ModifierLinkAlias + ".systemuserid");
+        var hasApplicationId = entity.Contains(ModifierLinkAlias + ".applicationid");
+        var accessMode = entity.GetAttributeValue<AliasedValue>(ModifierLinkAlias + ".accessmode")?.Value switch
+        {
+            OptionSetValue option => option.Value,
+            int number => number,
+            _ => (int?)null,
+        };
+        // A person is a user with no applicationid AND an interactive access mode: SYSTEM / INTEGRATION and the other non-interactive
+        // service accounts have no applicationid either (SystemUserPerson, owner rule 2026-10-13). A disabled person still shows.
+        if (linked && SystemUserPerson.IsPerson(hasApplicationId, accessMode))
+        {
+            var person = LookupName(entity, "modifiedby")
+                         ?? (entity.GetAttributeValue<AliasedValue>(ModifierLinkAlias + ".fullname")?.Value as string);
+            if (!string.IsNullOrWhiteSpace(person))
+                return person;
+        }
+
+        return LookupName(entity, DocumentModifierPersonColumn.LogicalName);
     }
 
     // ========================================

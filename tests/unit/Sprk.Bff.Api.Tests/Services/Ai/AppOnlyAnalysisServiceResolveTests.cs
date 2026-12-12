@@ -1,4 +1,4 @@
-using System.Reflection;
+using System.Text.Json;
 using FluentAssertions;
 using Microsoft.Extensions.Logging;
 using Moq;
@@ -6,257 +6,155 @@ using Spaarke.Dataverse;
 using Sprk.Bff.Api.Infrastructure.Graph;
 using Sprk.Bff.Api.Models.Ai;
 using Sprk.Bff.Api.Services.Ai;
+using Sprk.Bff.Api.Services.Ai.LinearConsumers;
 using Sprk.Bff.Api.Services.Ai.PublicContracts;
 using Xunit;
 
 namespace Sprk.Bff.Api.Tests.Services.Ai;
 
 /// <summary>
-/// Unit tests for <see cref="AppOnlyAnalysisService"/> playbook resolution after the
-/// FR-P3-01 hard cutover (spaarke-ai-architecture-redesign-r1 task 040).
-///
-/// <para>
-/// The FR-1R-05 graceful-degrade fallback GUIDs (<c>FallbackDocumentProfilePlaybookId</c> /
-/// <c>FallbackEmailAnalysisPlaybookId</c>) were DELETED. Both well-known playbook names
-/// ("Document Profile", "Email Analysis") now resolve exclusively through
-/// <see cref="IConsumerRoutingService.ResolveAsync"/> against the <c>sprk_playbookconsumer</c>
-/// Binding table; a null routing result is a hard <see cref="InvalidOperationException"/>
-/// (single routing surface per ADR-039 / NFR-08 — no shims, no fallback).
-/// </para>
-///
-/// <para>
-/// These tests target the private <c>ResolvePlaybookAsync</c> method via reflection — the
-/// single resolution point in the service (both <c>AnalyzeDocumentAsync</c> and
-/// <c>ExecutePlaybookAnalysisAsync</c> delegate to it). Reflection is the pre-existing seam
-/// (kept from the 028d suite) because the public methods drag in the full
-/// Dataverse/SPE/text-extraction pipeline.
-/// </para>
+/// How <see cref="AppOnlyAnalysisService"/> resolves what to run, after spaarke-ai-platform-consolidation-r1 task 066 (FR-28).
 /// </summary>
+/// <remarks>
+/// <para>Before task 066 the service resolved a playbook by name (<c>ResolvePlaybookAsync</c>: "Document Profile" and "Email
+/// Analysis" through the <c>sprk_playbookconsumer</c> Binding table, other names by <c>IPlaybookService.GetByNameAsync</c>) and ran
+/// it on the node engine or as a tool sequence whenever the name was not the default or the AI seams were absent. That fallback
+/// and its resolver are deleted. Resolution is now one step: the default name selects the "Document Profiler" Action through the
+/// <see cref="ConsumerTypes.DocumentProfile"/> Binding (<see cref="IActionResolver"/>; still the single routing surface of
+/// FR-P3-01). Any other name, and absent seams, fail stably before anything is read, downloaded or written.</para>
+/// <para>Recorded-input parity for the default name is in <c>tests/integration/seam/Ai/EngineCallers/ProfileFallbackParityTests</c>.
+/// Substitution at the module boundary only (Dataverse, SPE, text extraction, the direct-Action resolver and runner).</para>
+/// </remarks>
 public class AppOnlyAnalysisServiceResolveTests
 {
-    private const string EmailAnalysisPlaybookName = "Email Analysis";
-    private const string DocumentProfilePlaybookName = "Document Profile";
+    private const string Drive = "drive-066";
 
-    private readonly Mock<IPlaybookLookupService> _playbookLookupMock = new();
-    private readonly Mock<IPlaybookService> _playbookServiceMock = new();
-    private readonly Mock<IConsumerRoutingService> _consumerRoutingMock = new();
+    private readonly Mock<IDocumentDataverseService> _documents = new();
+    private readonly Mock<ISpeFileOperations> _spe = new();
+    private readonly Mock<ITextExtractor> _extractor = new();
+    private readonly Mock<IActionResolver> _resolver = new();
+    private readonly Mock<IActionRunner> _runner = new();
 
-    private AppOnlyAnalysisService CreateSut()
+    private AppOnlyAnalysisService CreateSut(bool resolver = true, bool runner = true) => new(
+        documentService: _documents.Object,
+        speFileOperations: _spe.Object,
+        textExtractor: _extractor.Object,
+        logger: Mock.Of<ILogger<AppOnlyAnalysisService>>(),
+        containerResolver: TestRecordContainerResolver.ForBusinessUnitContainers(Drive),
+        actionResolver: resolver ? _resolver.Object : null,
+        actionRunner: runner ? _runner.Object : null);
+
+    private Guid ProfileableDocument()
     {
-        return new AppOnlyAnalysisService(
-            documentService: Mock.Of<IDocumentDataverseService>(),
-            analysisService: Mock.Of<IAnalysisDataverseService>(),
-            speFileOperations: Mock.Of<ISpeFileOperations>(),
-            textExtractor: Mock.Of<ITextExtractor>(),
-            playbookService: _playbookServiceMock.Object,
-            playbookLookup: _playbookLookupMock.Object,
-            consumerRouting: _consumerRoutingMock.Object,
-            scopeResolver: Mock.Of<IScopeResolverService>(),
-            toolHandlerRegistry: Mock.Of<IToolHandlerRegistry>(),
-            nodeService: Mock.Of<INodeService>(),
-            playbookOrchestrator: Mock.Of<IPlaybookOrchestrationService>(),
-            logger: Mock.Of<ILogger<AppOnlyAnalysisService>>(), ownership: new Sprk.Bff.Api.Tests.TestInfrastructure.RecordOwnershipResolverDouble(),
-            containerResolver: TestRecordContainerResolver.ForBusinessUnitContainers());
-    }
-
-    private static async Task<PlaybookResponse> InvokeResolvePlaybookAsync(
-        AppOnlyAnalysisService sut,
-        string playbookName,
-        CancellationToken ct = default)
-    {
-        var method = typeof(AppOnlyAnalysisService).GetMethod(
-            "ResolvePlaybookAsync",
-            BindingFlags.NonPublic | BindingFlags.Instance);
-        method.Should().NotBeNull("ResolvePlaybookAsync is the single resolution point and " +
-            "MUST remain a private method on AppOnlyAnalysisService");
-        try
-        {
-            return await (Task<PlaybookResponse>)method!.Invoke(sut, new object?[] { playbookName, ct })!;
-        }
-        catch (TargetInvocationException tie) when (tie.InnerException is not null)
-        {
-            // Unwrap so tests can assert on the service's own exception type.
-            throw tie.InnerException;
-        }
-    }
-
-    private void SetupRouting(string consumerType, Guid? result)
-    {
-        _consumerRoutingMock
-            .Setup(c => c.ResolveAsync(
-                consumerType,
-                It.IsAny<string?>(),
-                It.IsAny<IRoutingContext?>(),
-                It.IsAny<string?>(),
-                It.IsAny<CancellationToken>()))
-            .ReturnsAsync(result);
-    }
-
-    private void SetupLookup(Guid playbookId, string name)
-    {
-        _playbookLookupMock
-            .Setup(p => p.GetByIdAsync(playbookId.ToString(), It.IsAny<CancellationToken>()))
-            .ReturnsAsync(new PlaybookResponse
+        var documentId = Guid.NewGuid();
+        _documents.Setup(x => x.GetDocumentAsync(documentId.ToString(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new DocumentEntity
             {
-                Id = playbookId,
-                Name = name,
-                PlaybookCode = string.Empty,
-                IsActive = true,
+                Id = documentId.ToString(),
+                Name = "synthetic.pdf",
+                FileName = "synthetic.pdf",
+                GraphDriveId = Drive,
+                GraphItemId = $"item-{documentId:N}",
+                Status = DocumentStatus.Active,
             });
+        _extractor.Setup(x => x.IsSupported(It.IsAny<string>())).Returns(true);
+        _spe.Setup(x => x.DownloadFileAsync(Drive, It.IsAny<string>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(() => new MemoryStream("synthetic"u8.ToArray()));
+        _extractor.Setup(x => x.ExtractAsync(It.IsAny<Stream>(), It.IsAny<string>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new TextExtractionResult { Success = true, Text = "SYNTHETIC TEXT" });
+        _resolver.Setup(r => r.ResolveAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new AnalysisAction { Id = Guid.NewGuid(), Name = "Document Profiler", SystemPrompt = "profile", OutputSchemaJson = "{\"type\":\"object\"}" });
+        _runner.Setup(r => r.RunAsync(It.IsAny<AnalysisAction>(), It.IsAny<DocumentText>(), It.IsAny<LinearRunContext>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(JsonDocument.Parse("{\"sprk_filesummary\":\"A summary\"}").RootElement.Clone());
+        return documentId;
     }
 
-    // ─── (a) FR-P3-01 happy path — routing table resolves → routed GUID used ────────────────
-
-    [Fact]
-    public async Task ResolvePlaybook_EmailAnalysis_RoutingResolves_UsesRoutedGuid()
+    private void VerifyNothingWasTouched()
     {
-        var routedGuid = Guid.Parse("aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee");
-        SetupRouting(ConsumerTypes.EmailAnalysis, routedGuid);
-        SetupLookup(routedGuid, EmailAnalysisPlaybookName);
-
-        var sut = CreateSut();
-
-        var result = await InvokeResolvePlaybookAsync(sut, EmailAnalysisPlaybookName);
-
-        result.Id.Should().Be(routedGuid,
-            "FR-P3-01 — the Binding-routed GUID MUST be forwarded to IPlaybookLookupService");
-        _consumerRoutingMock.Verify(
-            c => c.ResolveAsync(
-                ConsumerTypes.EmailAnalysis,
-                It.IsAny<string?>(),
-                It.IsAny<IRoutingContext?>(),
-                It.IsAny<string?>(),
-                It.IsAny<CancellationToken>()),
-            Times.Once,
-            "consumer type MUST be the ConsumerTypes.EmailAnalysis constant " +
-            "(compile-time typo defense, code-review S-5), NOT a literal string");
-        _playbookLookupMock.Verify(
-            p => p.GetByIdAsync(routedGuid.ToString(), It.IsAny<CancellationToken>()),
-            Times.Once,
-            "the routed GUID is materialized via the existing IPlaybookLookupService " +
-            "(single-cache discipline; no duplicate cache layer)");
-        _playbookServiceMock.Verify(
-            p => p.GetByNameAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()),
-            Times.Never,
-            "well-known names MUST NOT fall through to the legacy by-name path");
+        _documents.VerifyNoOtherCalls();
+        _spe.VerifyNoOtherCalls();
+        _resolver.VerifyNoOtherCalls();
+        _runner.VerifyNoOtherCalls();
     }
 
-    [Fact]
-    public async Task ResolvePlaybook_DocumentProfile_RoutingResolves_UsesRoutedGuid()
+    // ─── The default name: the Document Profile Binding selects the Action ──────────────────────────────────────────────────
+
+    [Theory(DisplayName = "066: no name, or 'Document Profile', resolves the Action through ConsumerTypes.DocumentProfile and profiles the document")]
+    [InlineData(null)]
+    [InlineData(AppOnlyAnalysisService.DefaultPlaybookName)]
+    public async Task DefaultName_ResolvesTheDocumentProfileBinding(string? playbookName)
     {
-        // FR-P3-01: Document Profile now routes through the Binding table too — the FR-1R-05
-        // "no ConsumerTypes entry yet" carve-out (which read a hardcoded fallback GUID) is gone.
-        var routedGuid = Guid.Parse("18cf3cc8-02ec-f011-8406-7c1e520aa4df");
-        SetupRouting(ConsumerTypes.DocumentProfile, routedGuid);
-        SetupLookup(routedGuid, DocumentProfilePlaybookName);
+        var documentId = ProfileableDocument();
 
-        var sut = CreateSut();
+        var result = await CreateSut().AnalyzeDocumentAsync(documentId, playbookName);
 
-        var result = await InvokeResolvePlaybookAsync(sut, DocumentProfilePlaybookName);
-
-        result.Id.Should().Be(routedGuid,
-            "FR-P3-01 — 'Document Profile' resolves via ResolveAsync(ConsumerTypes.DocumentProfile), " +
-            "not via a hardcoded stable-ID const");
-        _consumerRoutingMock.Verify(
-            c => c.ResolveAsync(
-                ConsumerTypes.DocumentProfile,
-                It.IsAny<string?>(),
-                It.IsAny<IRoutingContext?>(),
-                It.IsAny<string?>(),
-                It.IsAny<CancellationToken>()),
+        result.IsSuccess.Should().BeTrue();
+        _resolver.Verify(r => r.ResolveAsync(ConsumerTypes.DocumentProfile, It.IsAny<CancellationToken>()), Times.Once,
+            "the consumer type is the ConsumerTypes constant (compile-time typo defense), never a literal");
+        _runner.Verify(r => r.RunAsync(It.IsAny<AnalysisAction>(), It.IsAny<DocumentText>(), It.IsAny<LinearRunContext>(), It.IsAny<CancellationToken>()),
             Times.Once);
-        _playbookLookupMock.Verify(
-            p => p.GetByIdAsync(routedGuid.ToString(), It.IsAny<CancellationToken>()),
+        _documents.Verify(x => x.UpdateDocumentFieldsAsync(documentId.ToString(), It.IsAny<Dictionary<string, object?>>(), It.IsAny<CancellationToken>()),
             Times.Once);
     }
 
-    // ─── (b) FR-P3-01 hard cutover — routing null → InvalidOperationException ───────────────
-
-    [Fact]
-    public async Task ResolvePlaybook_EmailAnalysis_RoutingReturnsNull_ThrowsInvalidOperation()
+    [Fact(DisplayName = "066: a missing Document Profile Binding is a failed profile (the resolver's hard error), stamped Failed; no fallback")]
+    public async Task DefaultName_MissingBinding_FailsWithoutAFallback()
     {
-        SetupRouting(ConsumerTypes.EmailAnalysis, null);
+        var documentId = ProfileableDocument();
+        _resolver.Setup(r => r.ResolveAsync(ConsumerTypes.DocumentProfile, It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new InvalidOperationException("No enabled sprk_playbookconsumer row resolves consumerType 'document-profile'"));
 
-        var sut = CreateSut();
+        var result = await CreateSut().AnalyzeDocumentAsync(documentId);
 
-        var act = () => InvokeResolvePlaybookAsync(sut, EmailAnalysisPlaybookName);
-
-        var ex = await act.Should().ThrowAsync<InvalidOperationException>(
-            "FR-P3-01 hard cutover — a missing Binding row is a hard error, not a graceful " +
-            "degrade to a hardcoded GUID");
-        ex.Which.Message.Should().Contain("email-analysis")
-            .And.Contain("sprk_playbookconsumer");
-        _playbookLookupMock.Verify(
-            p => p.GetByIdAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()),
-            Times.Never,
-            "no playbook lookup may occur when routing does not resolve — the fallback GUID is gone");
+        result.IsSuccess.Should().BeFalse();
+        result.ErrorMessage.Should().Contain("sprk_playbookconsumer").And.Contain("document-profile");
+        _runner.VerifyNoOtherCalls();
+        _documents.Verify(x => x.UpdateDocumentAsync(documentId.ToString(), It.Is<UpdateDocumentRequest>(r => r.SummaryStatus == 100000004), It.IsAny<CancellationToken>()),
+            Times.AtLeastOnce, "the document is stamped Failed, as before");
+        _documents.Verify(x => x.UpdateDocumentFieldsAsync(It.IsAny<string>(), It.IsAny<Dictionary<string, object?>>(), It.IsAny<CancellationToken>()), Times.Never);
     }
 
-    [Fact]
-    public async Task ResolvePlaybook_DocumentProfile_RoutingReturnsNull_ThrowsInvalidOperation()
+    // ─── Any other name: a stable failure, nothing touched ──────────────────────────────────────────────────────────────────
+
+    [Theory(DisplayName = "066 negative: a non-default name returns the stable failure before any read, download, resolution or write")]
+    [InlineData("Email Analysis")]
+    [InlineData("Risk Scan")]
+    [InlineData("Custom Playbook For Tests")]
+    [InlineData("document profile")]
+    [InlineData(" Document Profile")]
+    [InlineData("")]
+    public async Task NonDefaultName_FailsStably_AndTouchesNothing(string playbookName)
     {
-        SetupRouting(ConsumerTypes.DocumentProfile, null);
+        var documentId = ProfileableDocument();
 
-        var sut = CreateSut();
+        var result = await CreateSut().AnalyzeDocumentAsync(documentId, playbookName);
 
-        var act = () => InvokeResolvePlaybookAsync(sut, DocumentProfilePlaybookName);
-
-        var ex = await act.Should().ThrowAsync<InvalidOperationException>();
-        ex.Which.Message.Should().Contain("document-profile")
-            .And.Contain("sprk_playbookconsumer");
-        _playbookLookupMock.Verify(
-            p => p.GetByIdAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()),
-            Times.Never);
+        result.IsSuccess.Should().BeFalse();
+        result.DocumentId.Should().Be(documentId);
+        result.ErrorMessage.Should().Be(AppOnlyAnalysisService.UnsupportedPlaybookError);
+        result.AnalysisId.Should().BeNull();
+        VerifyNothingWasTouched();
     }
 
-    // ─── (c) Defensive edge — Guid.Empty from routing treated as no-match ───────────────────
-
-    [Fact]
-    public async Task ResolvePlaybook_EmailAnalysis_RoutingReturnsEmptyGuid_ThrowsInvalidOperation()
+    [Theory(DisplayName = "066 negative: absent direct-Action seams return the stable failure before anything is touched")]
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    public async Task AbsentSeams_FailStably_AndTouchNothing(bool resolver, bool runner)
     {
-        SetupRouting(ConsumerTypes.EmailAnalysis, Guid.Empty);
+        var documentId = ProfileableDocument();
 
-        var sut = CreateSut();
+        var result = await CreateSut(resolver, runner).AnalyzeDocumentAsync(documentId);
 
-        var act = () => InvokeResolvePlaybookAsync(sut, EmailAnalysisPlaybookName);
-
-        await act.Should().ThrowAsync<InvalidOperationException>(
-            "Guid.Empty is a no-match sentinel and MUST be treated like null (hard error)");
+        result.IsSuccess.Should().BeFalse();
+        result.ErrorMessage.Should().Be(AppOnlyAnalysisService.ProfilingSeamsAbsentError);
+        VerifyNothingWasTouched();
     }
 
-    // ─── (d) Custom playbook name → legacy by-name path (unchanged) ─────────────────────────
-
-    [Fact]
-    public async Task ResolvePlaybook_CustomName_UsesLegacyByNamePath()
+    [Fact(DisplayName = "066: both stable failures read as permanent to AppOnlyDocumentAnalysisJobHandler ('not supported'), so a job is not retried")]
+    public void StableFailures_ArePermanentForTheJobHandler()
     {
-        // Custom playbook names (test fixtures, future custom playbooks) still resolve via
-        // the legacy IPlaybookService.GetByNameAsync path during the FR-03 deprecation window.
-        const string customName = "Custom Playbook For Tests";
-        var customGuid = Guid.Parse("12345678-1234-1234-1234-123456789abc");
-        _playbookServiceMock
-            .Setup(p => p.GetByNameAsync(customName, It.IsAny<CancellationToken>()))
-            .ReturnsAsync(new PlaybookResponse
-            {
-                Id = customGuid,
-                Name = customName,
-                PlaybookCode = string.Empty,
-                IsActive = true,
-            });
-
-        var sut = CreateSut();
-
-        var result = await InvokeResolvePlaybookAsync(sut, customName);
-
-        result.Id.Should().Be(customGuid,
-            "FR-03 — custom names fall through to the legacy IPlaybookService.GetByNameAsync path");
-        _consumerRoutingMock.Verify(
-            c => c.ResolveAsync(
-                It.IsAny<string>(),
-                It.IsAny<string?>(),
-                It.IsAny<IRoutingContext?>(),
-                It.IsAny<string?>(),
-                It.IsAny<CancellationToken>()),
-            Times.Never,
-            "the routing service is consulted ONLY for well-known names mapped to ConsumerTypes constants");
+        AppOnlyAnalysisService.UnsupportedPlaybookError.Should().Contain("not supported");
+        AppOnlyAnalysisService.ProfilingSeamsAbsentError.Should().Contain("not supported");
     }
 }

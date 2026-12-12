@@ -29,7 +29,10 @@ namespace Spaarke.ArchTests;
 /// name, its default team and that team's roles; no association written), and hold no write shape; any other occurrence there,
 /// a different member, a write shape or the method's removal fails.</para>
 /// <para><b>Part 2.</b> <c>DecisionAccessWindow.Open(</c> is called from <c>Services/Signals/DecisionCommitService.cs</c> and
-/// nowhere else (the window is one commit's; a second opener could keep answers across work the design did not audit).</para>
+/// nowhere else (the window is one commit's; a second opener could keep answers across work the design did not audit). The one
+/// audited second opener, <c>DecisionAccessWindow.OpenForCreate(</c> (create-latency item 2, uac-r2 conditions 2026-12-07), is
+/// called from <c>Api/ChildRecordEndpoints.cs</c> only; its window is closed before the create's write
+/// (<see cref="PostCreateNoCallerAccessGuardTests"/> part 3), and the files it reaches are the ones part 1 already scans.</para>
 /// <para><b>Limits.</b> A name match, not a type-resolved one: a role edit through a type whose name carries none of the banned
 /// words, or reached through a class outside the scanned files, is not seen.</para>
 /// <para><b>Known limit K (uac-r2 access review, 2026-11-26, item 2).</b> Privilege answers live for the whole commit, but this
@@ -123,7 +126,7 @@ public class DecisionAccessWindowGuardTests
         {
             var bffRelative = BffRelative(file);
             LookupPins.TryGetValue(bffRelative, out var lookupMethod);
-            var result = Scan(SourceScan.Relative(file).Replace('\\', '/'), File.ReadAllText(file), Path.GetFileName(file) == PinnedFile, lookupMethod);
+            var result = Scan(SourceScan.Relative(file).Replace('\\', '/'), SourceScan.ReadText(file), Path.GetFileName(file) == PinnedFile, lookupMethod);
             problems.AddRange(result.Problems);
             pinnedSeen |= result.PinnedMethodFound;
             if (result.LookupMethodFound)
@@ -219,7 +222,7 @@ public class DecisionAccessWindowGuardTests
         foreach (var file in SourceScan.ServerSourceFiles())
         {
             var relative = SourceScan.Relative(file).Replace('\\', '/');
-            var calls = OpenCalls(File.ReadAllText(file));
+            var calls = OpenCalls(SourceScan.ReadText(file));
             if (calls == 0)
                 continue;
             if (relative == OpenerFile)
@@ -234,6 +237,50 @@ public class DecisionAccessWindowGuardTests
         Assert.True(problems.Count == 0,
             "The access window is one decision commit's; only DecisionCommitService opens it (ISS-010 C):\n  " + string.Join("\n  ", problems));
     }
+
+    /// <summary>
+    /// Create-latency item 2 (2026-12-07, uac-r2 conditions): the SECOND opener, <c>DecisionAccessWindow.OpenForCreate(</c>, is
+    /// called from <c>Api/ChildRecordEndpoints.cs</c> (one record create) and nowhere else.
+    /// </summary>
+    [Fact(DisplayName = "Create-latency item 2: DecisionAccessWindow.OpenForCreate is called from ChildRecordEndpoints.cs and nowhere else")]
+    public void OnlyTheChildRecordCreate_OpensACreateAccessWindow()
+    {
+        var problems = new List<string>();
+        var seen = false;
+        foreach (var file in SourceScan.ServerSourceFiles())
+        {
+            var relative = SourceScan.Relative(file).Replace('\\', '/');
+            var calls = OpenCalls(SourceScan.ReadText(file), CreateOpener);
+            if (calls == 0)
+                continue;
+            if (relative == CreateOpenerFile && calls == 1)
+                seen = true;
+            else
+                problems.Add($"{relative}: {calls} call(s) of DecisionAccessWindow.{CreateOpener}");
+        }
+
+        if (!seen)
+            problems.Add($"{CreateOpenerFile}: does not open the create's access window exactly once: the scan lost its signal");
+
+        Assert.True(problems.Count == 0,
+            "The create access window is one route create's; only ChildRecordEndpoints opens it (create-latency item 2):\n  "
+            + string.Join("\n  ", problems));
+    }
+
+    [Fact(DisplayName = "Create-latency item 2: second opener guard (must fire / must not fire)")]
+    public void CreateOpenerScan_Controls()
+    {
+        Assert.Equal(1, OpenCalls("class C { async Task M(HttpContext h) { return DecisionAccessWindow.OpenForCreate(h, id, logger); } }", CreateOpener));
+        Assert.Equal(1, OpenCalls("class C { void M(HttpContext h) { var w = Sprk.Bff.Api.Services.Signals.DecisionAccessWindow\n .OpenForCreate (h, id); } }", CreateOpener));
+
+        Assert.Equal(0, OpenCalls("class C { /// <see cref=\"DecisionAccessWindow.OpenForCreate\"/>\n void M() { } }", CreateOpener));
+        Assert.Equal(0, OpenCalls("class C { void M() { var s = \"DecisionAccessWindow.OpenForCreate(h)\"; } }", CreateOpener));
+        Assert.Equal(0, OpenCalls("class C { void M(HttpContext h) { var w = DecisionAccessWindow.Open(h, id); } }", CreateOpener));
+        Assert.Equal(0, OpenCalls("class C { void M(HttpContext h) { var w = DecisionAccessWindow.OpenForCreate(h, id); } }")); // the commit opener's scan does not count the create opener
+    }
+
+    private const string CreateOpener = "OpenForCreate";
+    private const string CreateOpenerFile = "src/server/api/Sprk.Bff.Api/Api/ChildRecordEndpoints.cs";
 
     [Fact(DisplayName = "ISS-010 C opener guard (must fire / must not fire)")]
     public void OpenerScan_Controls()
@@ -428,9 +475,10 @@ public class DecisionAccessWindowGuardTests
     };
 
     /// <summary>The number of <c>DecisionAccessWindow.Open(</c> calls in <paramref name="source"/> (Roslyn: comments and strings are not calls).</summary>
-    internal static int OpenCalls(string source) =>
+    internal static int OpenCalls(string source, string opener = "Open") =>
         CSharpSyntaxTree.ParseText(source).GetRoot().DescendantNodes().OfType<InvocationExpressionSyntax>().Count(call =>
-            call.Expression is MemberAccessExpressionSyntax { Name.Identifier.ValueText: "Open" } member
+            call.Expression is MemberAccessExpressionSyntax member
+            && member.Name.Identifier.ValueText == opener
             && member.Expression switch
             {
                 IdentifierNameSyntax id => id.Identifier.ValueText == "DecisionAccessWindow",

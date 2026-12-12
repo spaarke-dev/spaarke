@@ -232,6 +232,14 @@ public static class AppConfigSeedScopes
     /// see that class's file header for the documented scope decision).
     /// </summary>
     public const string ChartDefinition = "chart-definition";
+
+    /// <summary>
+    /// The Docketing settings policy (<c>sprk_policy</c> <c>DK-SETTINGS</c>, <c>sprk_domain</c> = Docketing, plus its version 1,
+    /// spaarke-rules-engine-r1 task 304): the body is <c>content/docketing/settings/default-settings.json</c>. Seeded by
+    /// <see cref="DataverseWebApiDocketingSettingsSeeder"/>: created only where the stamp has no current version, owned by the
+    /// restricted-content owner team, read back; an existing tenant's settings are never overwritten.
+    /// </summary>
+    public const string DocketingSettings = "docketing-settings";
 }
 
 /// <summary>

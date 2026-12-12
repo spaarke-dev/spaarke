@@ -1,6 +1,7 @@
 # Spaarke Authentication and Authorization Architecture
 
 > **Status**: DRAFT for owner review (2026-10-09). Independently trace-checked 2026-10-09 (`projects/spaarke-auth-system-of-record-r1/working/x08-architecture-trace-check.md`: 236 statements, 26 corrected). On sign-off this document becomes the canonical description of how Spaarke authenticates and authorizes every user and service, and the source from which ADR-028, `.claude/patterns/auth/*` and `.claude/constraints/auth.md` are re-derived.
+> **Last Reviewed**: 2026-10-09 (full trace check; later edits are dated in the line below and in the sections they touch, e.g. the `/api/config` note for #3894 on 2026-12-10)
 > **Describes**: what the code does at `master` @ `8a9ecaac1`, re-checked against `master` @ `231c5ab2b` on 2026-10-09 (§0.3). §5.3, §5.8 and §8.2 were brought up to ADR-028 A9 and the code at `master` @ `1792b1b18a` on 2026-12-04 (#2534); the other sections still describe the 2026-10-09 baseline.
 > **Verification companion**: [`projects/spaarke-auth-system-of-record-r1/auth-system-of-record.md`](https://github.com/spaarke-dev/spaarke/blob/b9f2ba7250/projects/spaarke-auth-system-of-record-r1/auth-system-of-record.md) (the "record") — every statement here traces to a section of the record, its evidence files (`working/a01`–`a09`, `x01`–`x07`) or a cited `path:line`. The record and the `projects/spaarke-auth-system-of-record-r1/…` files this document names are on branch `work/spaarke-auth-system-of-record-r1` (commit `b9f2ba7250`), not on master.
 > **Governing ADRs**: [ADR-028](../../.claude/adr/ADR-028-spaarke-auth-architecture.md) (auth architecture — partly stale, §7.3), ADR-034 (membership), ADR-008 (endpoint filters).
@@ -79,7 +80,7 @@ flowchart LR
   SPE[("SharePoint Embedded")]
   GR[("Microsoft Graph")]
   AZ[("Azure data planes<br/>OpenAI · Search · Cosmos · Blob · Redis · SB · KV")]
-  ACS[("Azure Communication Services")]
+  ACS[("Azure Communication Services (removed, r4 task 023)")]
   L2["Provisioning control plane (L2)<br/>REST API + Worker"]
 
   U1 & U2 --> S1 & S2 & S3 & S4 & S6
@@ -150,7 +151,7 @@ Per stamp unless stated. Concrete dev ids are in the record §8.
 | **CIAM Graph provisioner** | Entra app in the CIAM tenant | Creates CIAM user accounts (`CiamUserProvisioningService`) | Certificate from Key Vault (`ciam-graph-provisioner-cert`) |
 | **Power BI service principal** | Entra app | Reporting App-Owns-Data embed tokens | Client secret (`PowerBi:ClientSecret`, allow-listed) |
 | **GitHub Actions deploy app** | Entra app | CI/CD deploys | OIDC FICs (`repo:spaarke-dev/spaarke:…`) |
-| **ACS identities** | ACS-native users (not Entra) | One BFF service chat user per process; per-participant users mapped from `systemuser`/`contact.sprk_communicationuserid` | ACS user access tokens minted server-side |
+| **ACS identities (removed, messaging-communication-app-r4 task 023)** | ACS-native users (not Entra) | One BFF service chat user per process; per-participant users mapped from `systemuser`/`contact.sprk_communicationuserid` | ACS user access tokens minted server-side |
 | **Webhook / API-key callers** | Shared-secret callers | Graph change notifications, Event Grid, consent callback, RAG bulk enqueue | HMAC or API key (§4.10) |
 
 ### 2.4 Token claims the BFF relies on
@@ -242,7 +243,7 @@ PCFs read the same four env vars through `getEnvironmentVariable(context.webAPI,
 | `DataverseImpersonation` | `DV/DataverseImpersonation.cs:64-124` | Adds `MSCRMCallerID = systemuserid` to an app-only request; `Guid.Empty` throws; one header per request | — |
 | `CiamGraphClientFactory` | `BFF/Infrastructure/Graph/CiamGraphClientFactory.cs:66-145` | App-only Graph in the CIAM tenant with the provisioner certificate | `Ciam:GraphProvisioner:*` |
 | `ReportingEmbedService` | `BFF/Api/Reporting/ReportingEmbedService.cs:33-191` | Power BI SP token (client secret), embed tokens cached per caller | `PowerBi:*` |
-| ACS identity | `BFF/Services/Communication/Acs/AcsIdentityService.cs:52-126`; `AcsServiceChatCredential.cs:41-88` | Creates ACS users through the UAMI; mints chat tokens server-side; never returned to clients | `Communication:Acs:*` |
+| ACS identity (code removed, r4 task 023; paths historical) | `BFF/Services/Communication/Acs/AcsIdentityService.cs:52-126`; `AcsServiceChatCredential.cs:41-88` | Creates ACS users through the UAMI; mints chat tokens server-side; never returned to clients | `Communication:Acs:*` |
 | `AgentTokenService` | `BFF/Api/Agent/AgentTokenService.cs` | OBO for the Copilot agent with a Redis cache — **registered, no caller** (dormant) | `AgentToken:*` |
 | Credential guard tests | `CredentialGuardTests.cs:66-169`; `CredentialCensusTests.cs:72-136` | No `.WithClientSecret(` outside an allow-list; confidential-client census | — |
 
@@ -320,7 +321,7 @@ sequenceDiagram
 Notes:
 - **Authority** is always `https://login.microsoftonline.com/{tenant}`. On a Dataverse host an unresolved tenant throws `tenant_unresolved` instead of falling back to `/organizations` (`LIB/config.ts:134-140`).
 - **Scope** is `api://{sprk_BffApiAppId}/user_impersonation`; the MSAL client is `sprk_MsalClientId`.
-- Before MSAL, SpaarkeAi and LegalWorkspace call two anonymous endpoints: `GET /api/config` (public bundle from `PublicConfig:*`) and `GET /api/config/client` (`msalClientId = AzureAd:ClientId`, authority, scope) — `BFF/Api/ConfigEndpoints.cs:60-167`.
+- SpaarkeAi and LegalWorkspace call two anonymous endpoints: `GET /api/config/client` (`msalClientId = AzureAd:ClientId`, authority, scope) before MSAL when they need it, and `GET /api/config` (public bundle from `PublicConfig:*`, feature flags), which they start in the background without awaiting it (#3894) — `BFF/Api/ConfigEndpoints.cs:60-167`.
 - Popup-hosted pages set `requireSilentOnly: true`.
 - `logout()` does not invalidate the server-side OBO caches.
 - That Dataverse honours the session cookie from a web-resource iframe for the env-var read is ⚠ Unproven (D7).
@@ -566,7 +567,7 @@ Plus SPE Admin container-type operations (Graph refuses app-only for them). On t
 | Azure SignalR | **Shared access key** | `SignalRDeliveryService.cs:244-258` |
 | Bing Search | Key only | a06 Flow J |
 | Azure OpenAI | Key if `AzureOpenAI:ApiKey` is set (ADR-028 E-2: dev only), else UAMI | `AiModule.cs:124-138` |
-| ACS | UAMI for the identity client; ACS-native chat tokens per participant, minted server-side, never returned to a client | `AcsIdentityService.cs:52-126`; `AcsServiceChatCredential.cs:41-88` |
+| ACS (removed, r4 task 023) | UAMI for the identity client; ACS-native chat tokens per participant, minted server-side, never returned to a client | `AcsIdentityService.cs:52-126`; `AcsServiceChatCredential.cs:41-88` |
 
 #### 4.9.7 Per-user-type effects
 

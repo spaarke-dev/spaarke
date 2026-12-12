@@ -1,0 +1,90 @@
+{
+  "schemaVersion": "1.0",
+  "domain": "Docketing",
+  "ruleKey": "MULTI-TM-L1260",
+  "version": 1,
+  "title": "Non-Use Grace Period (migrated legacy rule 1260)",
+  "description": "Draft - not counsel-verified. Migrated by task 203 from the legacy rules listed in migratedFrom; codes are proposals and every roll is new content.",
+  "ruleType": "DeadlineFamily",
+  "assurance": "migrated-draft",
+  "migratedFrom": [
+    1260
+  ],
+  "migrationConfidence": "low",
+  "gaps": [
+    "MG-02",
+    "MG-03",
+    "MG-07",
+    "MG-08",
+    "MS-07",
+    "MS-15"
+  ],
+  "effective": {
+    "from": "1900-01-01"
+  },
+  "governingDate": {
+    "kind": "assetDate",
+    "fact": "asset.dates.registration"
+  },
+  "scope": {
+    "offices": [
+      "GZ",
+      "WE"
+    ],
+    "ipTypes": [
+      "TRADEMARK"
+    ]
+  },
+  "match": {
+    "trigger": "ASSET.REGISTRATION.RECORDED",
+    "tests": [
+      {
+        "attr": "asset.filingType.code",
+        "test": "in",
+        "values": [
+          "XX-TM-APP"
+        ]
+      }
+    ]
+  },
+  "hitPolicy": "Unique",
+  "slot": "MULTI-TM-L1260",
+  "members": [
+    {
+      "key": "due",
+      "taskType": "TASK.NON_USE_GRACE_PERIOD",
+      "class": "Mandatory",
+      "closureGroup": "MAIN",
+      "closeMode": "confirm",
+      "activation": {
+        "on": "trigger"
+      },
+      "gate": "Auto",
+      "formula": [
+        {
+          "op": "anchor",
+          "kind": "assetDate",
+          "fact": "asset.dates.registration"
+        },
+        {
+          "op": "plus",
+          "period": "P2Y"
+        },
+        {
+          "op": "roll",
+          "mode": "none"
+        }
+      ],
+      "terminal": true
+    }
+  ],
+  "closureGroups": [
+    {
+      "code": "MAIN",
+      "policy": "each",
+      "closeGate": "Confirm",
+      "inferred": true
+    }
+  ],
+  "sources": []
+}

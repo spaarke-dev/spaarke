@@ -119,7 +119,9 @@ public sealed record SearchResult
     public DateTimeOffset? UpdatedAt { get; init; }
 
     /// <summary>
-    /// Name of user who created the document (from Dataverse post-search lookup).
+    /// Name of the person who created the document (Dataverse <c>sprk_createdbyperson</c>, read after the search). Empty when that
+    /// is empty, and never the BFF's application user from <c>createdby</c>. Withheld from a caller who is not an internal
+    /// systemuser (GitHub #3677).
     /// </summary>
     [JsonPropertyName("createdBy")]
     public string? CreatedBy { get; init; }
@@ -132,8 +134,12 @@ public sealed record SearchResult
     public DateTimeOffset? ModifiedAt { get; init; }
 
     /// <summary>
-    /// Name of user who last modified the document (from Dataverse <c>_modifiedby_value</c> formatted-value lookup via post-search enrichment).
-    /// Mirrors <see cref="CreatedBy"/>. Per FR-BFF-01; consumed by the Documents PCF list view "Modified by" column.
+    /// Name of the person who last changed the document, read after the search (GitHub #3677): the <c>modifiedby</c> user when
+    /// that user is a person (a form edit or a client write), otherwise the person in <c>sprk_modifiedbyperson</c> (stamped by the
+    /// BFF on changes a person made), otherwise empty. Never the BFF's application user. Known limit: a person's form edit followed
+    /// by a system write shows the earlier stamped person (or none) — no plugin runs on form edits. Withheld, like
+    /// <see cref="CreatedBy"/>, from a caller who is not an internal systemuser. Consumed by the Documents PCF list view
+    /// "Modified by" column (FR-BFF-01).
     /// </summary>
     [JsonPropertyName("modifiedBy")]
     public string? ModifiedBy { get; init; }

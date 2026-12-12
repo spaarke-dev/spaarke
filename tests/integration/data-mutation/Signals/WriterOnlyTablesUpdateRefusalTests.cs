@@ -35,7 +35,7 @@ public class WriterOnlyTablesUpdateRefusalTests
     // Strict: any call (a read or a write) the refusal should have prevented fails the test with the call named.
     private readonly Mock<IFieldMappingDataverseService> _writes = new(MockBehavior.Strict);
 
-    public static TheoryData<string> WriterOnlyTables => new() { "sprk_signal", "sprk_decisionrecord", "sprk_budgetrevision", "sprk_invoicecorrection" };
+    public static TheoryData<string> WriterOnlyTables => new() { "sprk_signal", "sprk_decisionrecord", "sprk_budgetrevision", "sprk_invoicecorrection", "sprk_notificationoutbox", "sprk_processingjob" };
 
     // ── The Update Record node ───────────────────────────────────────────────────────────────────────────────────
 
@@ -72,7 +72,7 @@ public class WriterOnlyTablesUpdateRefusalTests
     public static TheoryData<string, string> EveryTableAndSource()
     {
         var data = new TheoryData<string, string>();
-        foreach (var table in new[] { "sprk_signal", "sprk_decisionrecord", "sprk_budgetrevision", "sprk_invoicecorrection" })
+        foreach (var table in new[] { "sprk_signal", "sprk_decisionrecord", "sprk_budgetrevision", "sprk_invoicecorrection", "sprk_notificationoutbox", "sprk_processingjob" })
         {
             data.Add(table, "configuration-app-only");
             data.Add(table, "configuration-as-person");
@@ -116,7 +116,7 @@ public class WriterOnlyTablesUpdateRefusalTests
     public static TheoryData<string, ConcurrencyMode, bool> EveryTableModeAndIdentity()
     {
         var data = new TheoryData<string, ConcurrencyMode, bool>();
-        foreach (var table in new[] { "sprk_signal", "sprk_decisionrecord", "sprk_budgetrevision", "sprk_invoicecorrection" })
+        foreach (var table in new[] { "sprk_signal", "sprk_decisionrecord", "sprk_budgetrevision", "sprk_invoicecorrection", "sprk_notificationoutbox", "sprk_processingjob" })
         {
             foreach (var mode in new[] { ConcurrencyMode.None, ConcurrencyMode.Optimistic })
             {

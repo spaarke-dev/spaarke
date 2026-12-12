@@ -4,10 +4,6 @@ using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using FluentAssertions;
-using Microsoft.AspNetCore.Mvc.Testing;
-using Microsoft.AspNetCore.TestHost;
-using Microsoft.Extensions.DependencyInjection;
-using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using Moq;
@@ -19,6 +15,7 @@ using Sprk.Bff.Api.Services.Communication.Engine;
 using Sprk.Bff.Api.Services.Communication.Engine.Rungs;
 using Sprk.Bff.Api.Tests.Api.Office;
 using Sprk.Bff.Api.Tests.TestInfrastructure;
+using Sprk.Bff.Api.Tests.TestInfrastructure.SharedHost;
 using Xunit;
 using DataverseEntity = Microsoft.Xrm.Sdk.Entity;
 
@@ -40,7 +37,17 @@ namespace Sprk.Bff.Api.Tests.Integration.DataMutation.OfficeVersionSave;
 /// </remarks>
 [Trait("status", "task-141-word-add-in-r1")]
 public class OfficeEmailAttachmentsAddReviewTests
+    : SharedHostTest<OfficeVersionSaveOptionalSwapsHost>, IClassFixture<OfficeVersionSaveOptionalSwapsHost>
 {
+    // bff-test-host-sharing-r1 task 011: one host for the class; each test takes a fresh world (Fixture.UseNewWorld()), and the
+    // fixture empties the distributed cache between tests, so the IdempotencyFilter replays nothing an earlier test cached. The one
+    // test that runs the real capture sets Fixture.EmailCapture (the capture service alone: the filing stays the production one,
+    // as in the old per-test host) and Fixture.Communications (WithRealCapture), and asserts the capture ran.
+    public OfficeEmailAttachmentsAddReviewTests(OfficeVersionSaveOptionalSwapsHost fixture)
+        : base(fixture)
+    {
+    }
+
     private const string RfcId = "<CAF0-141-review@mail.example.com>";
     private const string OtherRfcId = "<CAF0-141-other-email@mail.example.com>";
     private const string A = "Settlement terms.pdf";
@@ -56,9 +63,8 @@ public class OfficeEmailAttachmentsAddReviewTests
     [Fact]
     public async Task Add_WhoseRequestDescribesAnotherEmail_Is403_AndWritesNothing()
     {
-        var world = new OfficeVersionSaveWorld();
-        using var factory = new OfficeVersionSaveTestWebAppFactory(world);
-        var client = factory.CreateClient();
+        var world = Fixture.UseNewWorld();
+        var client = Fixture.CreateClient();
         var emlId = await FirstSaveWithChildren(client, world, A);
         var jobsBefore = world.Jobs.Count;
         var updatesBefore = world.DocumentUpdates.Count + world.GenericUpdates.Count;
@@ -76,9 +82,8 @@ public class OfficeEmailAttachmentsAddReviewTests
     [Fact]
     public async Task Add_ToAMailboxCapturedEml_MatchesThroughItsOwnCommunication_AndRefusesAnotherEmail()
     {
-        var world = new OfficeVersionSaveWorld();
-        using var factory = new OfficeVersionSaveTestWebAppFactory(world);
-        var client = factory.CreateClient();
+        var world = Fixture.UseNewWorld();
+        var client = Fixture.CreateClient();
         var emlId = await FirstSaveWithChildren(client, world, A);
         // A mailbox-captured archive stores no message id of its own; its communication carries the RFC Message-ID.
         var communicationId = Guid.NewGuid();
@@ -98,12 +103,12 @@ public class OfficeEmailAttachmentsAddReviewTests
     [Fact]
     public async Task Add_LinksTheChildrenToTheEmlRowsOwnCommunication_AndRunsNoCapture()
     {
-        var world = new OfficeVersionSaveWorld();
+        var world = Fixture.UseNewWorld();
         var captured = new List<Guid>();
         var rowCommunication = Guid.NewGuid();
         var laterCommunication = Guid.NewGuid();
-        using var factory = WithRealCapture(world, captured, rowCommunication, laterCommunication);
-        var client = factory.CreateClient();
+        WithRealCapture(captured, rowCommunication, laterCommunication);
+        var client = Fixture.CreateClient();
         var emlId = await FirstSaveWithChildren(client, world, A);
         world.Documents[emlId].RelatedCommunicationId.Should().Be(rowCommunication, "precondition: the first save linked it");
         captured.Should().ContainSingle("precondition: the harness sees the first save's capture");
@@ -120,9 +125,8 @@ public class OfficeEmailAttachmentsAddReviewTests
     [Fact]
     public async Task Add_WhenTheRecordsContainerIsNotTheEmls_Is403_AndWritesNothing()
     {
-        var world = new OfficeVersionSaveWorld();
-        using var factory = new OfficeVersionSaveTestWebAppFactory(world);
-        var client = factory.CreateClient();
+        var world = Fixture.UseNewWorld();
+        var client = Fixture.CreateClient();
         var emlId = await FirstSaveWithChildren(client, world, A);
         var jobsBefore = world.Jobs.Count;
         world.Documents[emlId].DriveId.Should().NotBe("drive-secure-141", "precondition");
@@ -140,9 +144,8 @@ public class OfficeEmailAttachmentsAddReviewTests
     [Fact]
     public async Task Add_NamingAnAttachmentNoSaveCreates_ReportsItNotSaveable_NeverNothingToAdd()
     {
-        var world = new OfficeVersionSaveWorld();
-        using var factory = new OfficeVersionSaveTestWebAppFactory(world);
-        var client = factory.CreateClient();
+        var world = Fixture.UseNewWorld();
+        var client = Fixture.CreateClient();
         var emlId = await FirstSaveWithChildren(client, world, A);
         var jobsBefore = world.Jobs.Count;
 
@@ -221,12 +224,11 @@ public class OfficeEmailAttachmentsAddReviewTests
     };
 
     /// <summary>
-    /// The world's host with the REAL email capture over a communication double: each capture creates a communication, the
-    /// first <paramref name="first"/>, every later one <paramref name="later"/>, recorded in <paramref name="captured"/>. The
+    /// Gives the shared host the REAL email capture over a communication double (the fixture's slots): each capture creates a
+    /// communication, the first <paramref name="first"/>, every later one <paramref name="later"/>, recorded in <paramref name="captured"/>. The
     /// Message-ID lookup also answers <paramref name="later"/>, so a child linked from the request would show it.
     /// </summary>
-    private static WebApplicationFactory<Program> WithRealCapture(
-        OfficeVersionSaveWorld world, List<Guid> captured, Guid first, Guid later)
+    private void WithRealCapture(List<Guid> captured, Guid first, Guid later)
     {
         var communications = new Mock<IDataverseService>();
         communications
@@ -252,15 +254,11 @@ public class OfficeEmailAttachmentsAddReviewTests
                 NullLogger<AssociationStatusMapper>.Instance),
             CoreAncestorResolverFixtures.Inert(), ownership, NullLogger<IncomingAssociationResolver>.Instance);
 
-        return new OfficeVersionSaveTestWebAppFactory(world).WithWebHostBuilder(b => b.ConfigureTestServices(services =>
-        {
-            services.RemoveAll<EmailUploadCaptureService>();
-            services.AddSingleton(new EmailUploadCaptureService(
+        Fixture.EmailCapture.Set(new OfficeVersionSaveOptionalSwapsHost.EmailCaptureArrangement(
+            new EmailUploadCaptureService(
                 communications.Object, resolver, Mock.Of<ICommunicationEnrichmentService>(), ownership,
-                NullLogger<EmailUploadCaptureService>.Instance));
-            services.RemoveAll<ICommunicationDataverseService>();
-            services.AddSingleton<ICommunicationDataverseService>(communications.Object);
-        }));
+                NullLogger<EmailUploadCaptureService>.Instance)));
+        Fixture.Communications.Set(communications.Object);
     }
 
     private static async Task<JsonElement> Body(HttpResponseMessage response) =>

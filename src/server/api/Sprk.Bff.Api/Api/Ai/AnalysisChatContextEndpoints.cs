@@ -42,7 +42,7 @@ public static class AnalysisChatContextEndpoints
             .WithDescription(
                 "Returns the full chat context for an analysis record: default playbook, available playbooks, " +
                 "inline action chips derived from sprk_playbookcapabilities, knowledge sources, commands, " +
-                "search guidance, scope metadata, and analysis metadata. " +
+                "and analysis metadata. " +
                 "Results are Redis-cached for 30 minutes (cache key: chat-context:{tenantId}:{analysisId}). " +
                 "Returns 404 when the analysis record cannot be resolved. " +
                 "Optional query parameters: entityType, entityId for entity-scoped context (ADR-013).")

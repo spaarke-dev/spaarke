@@ -1,0 +1,81 @@
+{
+  "schemaVersion": "1.0",
+  "id": "NTC-PAT-MISSING-001",
+  "synthetic": true,
+  "channel": "pdfText",
+  "document": {
+    "fileName": "notice-pat-missing-001.pdf",
+    "text": "United States Patent and Trademark Office\nNotice to File Missing Parts\nMail Date: July 10, 2026\nApplication No.: 18/200,001\nExaminer: Philippa Strand-Keogh    Art Unit: 1719\nApplicant: Brindlecombe Instruments Ltd\nAttorney Docket No.: BRX-2295\n\nNotice\n\nThe application as filed lacks the following items: a substitute specification and the surcharge.\n\nApplicant must supply the missing items within TWO MONTHS of the mailing date of this notice. The period can be extended under the fee schedule. If the items are not supplied the application will be treated as abandoned.\n\nPlease reply to: Commissioner for Patents, Office of Correspondence."
+  },
+  "label": {
+    "kind": "positive",
+    "actionTypeCode": "US.PAT.MISSINGPARTS.MAILED",
+    "ipType": "PATENT",
+    "office": "US",
+    "recognition": {
+      "expected": "titlePhrase",
+      "signals": [
+        {
+          "kind": "titlePhrase",
+          "value": "Notice to File Missing Parts",
+          "span": {
+            "part": "document",
+            "start": 42,
+            "end": 70,
+            "text": "Notice to File Missing Parts"
+          }
+        }
+      ]
+    },
+    "baseDate": {
+      "kind": "mailDate",
+      "value": "2026-07-10",
+      "span": {
+        "part": "document",
+        "start": 82,
+        "end": 95,
+        "text": "July 10, 2026"
+      }
+    },
+    "fields": [
+      {
+        "name": "responsePeriod",
+        "value": "P2M",
+        "span": {
+          "part": "document",
+          "start": 399,
+          "end": 409,
+          "text": "TWO MONTHS"
+        }
+      },
+      {
+        "name": "missingItems",
+        "value": [
+          "SUBSTITUTE_SPEC",
+          "SURCHARGE"
+        ],
+        "span": {
+          "part": "document",
+          "start": 305,
+          "end": 349,
+          "text": "a substitute specification and the surcharge"
+        }
+      }
+    ],
+    "assetMatch": {
+      "numberKind": "applicationNumber",
+      "normalised": "18200001",
+      "span": {
+        "part": "document",
+        "start": 113,
+        "end": 123,
+        "text": "18/200,001"
+      },
+      "fixtureRightId": "5b1c2d3e-0000-4000-8000-000000000112"
+    },
+    "variant": [
+      "clean-pdf",
+      "fixture-number"
+    ]
+  }
+}

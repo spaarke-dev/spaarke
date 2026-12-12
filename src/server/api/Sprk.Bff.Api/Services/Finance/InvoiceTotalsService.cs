@@ -125,12 +125,12 @@ public sealed class InvoiceTotalsService : IInvoiceTotalsService
             if (lines.Count > 0 && billedTotal != calculation.FeesTotal + calculation.ExpensesTotal)
             {
                 // I-1 uses the stored billed total. A difference (e.g. a firm-side discount that is not a line) is legitimate input, but it
-                // is the one thing that would make the approved total surprising, so it is logged for support.
+                // is the one thing that would make the approved total surprising, so it is logged for support. ADR-015: the log carries the
+                // invoice id and line count only, never the amounts; support reads the two totals on the invoice record.
                 _logger.LogWarning(
-                    "Invoice {InvoiceId} billed total {Billed} differs from fees + expenses {LinesTotal}; the approved total is based on the billed total",
+                    "Invoice {InvoiceId} billed total differs from the sum of its {LineCount} lines' fees and expenses; the approved total is based on the billed total",
                     invoiceId,
-                    billedTotal!.Value.ToString("0.00", CultureInfo.InvariantCulture),
-                    (calculation.FeesTotal + calculation.ExpensesTotal).ToString("0.00", CultureInfo.InvariantCulture));
+                    lines.Count);
             }
 
             try

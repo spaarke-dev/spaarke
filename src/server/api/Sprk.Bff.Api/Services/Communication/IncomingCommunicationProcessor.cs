@@ -360,8 +360,14 @@ public sealed class IncomingCommunicationProcessor
         // surface shows ONE email, not the archive document + this communication as two rows. The reverse order
         // (capture-then-upload) is linked from OfficeDocumentPersistence when the document is created. Idempotent
         // (single-valued lookup) + non-fatal (NFR-04, contract-first onto the existing sprk_relatedcommunication lookup).
-        await CrossPathLink.FindAndLinkArchiveDocumentsAsync(
-            _genericEntityService, message.InternetMessageId, communicationId, _logger, ct);
+        // Task 155d: a linked archive of a Resolved C (and its children) is handed to task 158's filing machinery.
+        var linkedArchiveIds = new List<Guid>();
+        using (var linkScope = _scopeFactory.CreateScope())
+        {
+            await CrossPathLink.FindAndLinkArchiveDocumentsAsync(
+                _genericEntityService, message.InternetMessageId, communicationId, _logger, ct,
+                linkScope.ServiceProvider.GetService<EmailDocumentFilingMirror>(), linkedArchiveIds);
+        }
 
         _logger.LogInformation(
             "Created sprk_communication record | CommunicationId: {CommunicationId}, " +
@@ -370,6 +376,17 @@ public sealed class IncomingCommunicationProcessor
 
         // ── Steps 4.5 and 4.6 (with 4.6b) ──
         await FileAndThreadNewRecordAsync(communicationId, envelope, graphMessageId, decision, filingFields, inquiryReply, ct);
+
+        // Task 155d (decision b): the link above ran before step 4.5, so a capture that keeps its creator had no status then and
+        // its archives got no filing entry. Now that C's status is known, the archives that link step linked are handed over
+        // again (a Resolved C gets the entries; anything else writes nothing). Idempotent and never fails the processing.
+        if (linkedArchiveIds.Count > 0)
+        {
+            using var handOverScope = _scopeFactory.CreateScope();
+            await CrossPathLink.HandOverLinkedArchivesAsync(
+                _genericEntityService, handOverScope.ServiceProvider.GetService<EmailDocumentFilingMirror>(), communicationId,
+                linkedArchiveIds, _logger, ct);
+        }
 
         // ── Step 4.7: Participant index (task 050 / FR-08 / ADR-048) — best-effort, non-fatal + idempotent ──
         // Write one sprk_communicationparticipant row per (message × person/address × role {From,To,Cc}) so the
@@ -826,8 +843,9 @@ public sealed class IncomingCommunicationProcessor
         // ── Step 4.5: Apply the association evaluated in step 3.7 (non-fatal) ──
         // Only for an email that kept its creator (E1): one owned from its filing was created WITH the filing (task 146
         // r2 — written separately, a failed write left a secure team's email filed under nothing, which nobody can see).
-        // The row was created with the owner this decision resolved, so this writes only the association fields, status
-        // and provenance — no reparent re-derivation is needed.
+        // The row was created filed to nothing, so the decision writes the regarding pair onto an empty row: a pair move, which
+        // the email-document mirror routes through RecordOwnershipResolver.ReparentAsync (task 158 part 3f): the owner is
+        // re-decided from the new primary record and the step after a re-file runs (ApplyToNewRecordAsync).
         if (filingFields is null)
         {
             try
@@ -836,20 +854,21 @@ public sealed class IncomingCommunicationProcessor
             }
             catch (Exception ex)
             {
-                // Association resolution failure is non-fatal
-                _logger.LogWarning(
+                // Non-fatal: the email exists. Task 158 fix round 2 (item 7): logged at Error, because a refused or failed owner
+                // move leaves a new email unfiled or owned by its creator rather than by its primary record's unit. Ids only:
+                // the communication's.
+                _logger.LogError(
                     ex,
-                    "Association resolution failed (non-fatal) | CommunicationId: {CommunicationId}, " +
-                    "GraphMessageId: {GraphMessageId}",
-                    communicationId, graphMessageId);
+                    "Association of new communication {CommunicationId} failed (non-fatal); it is not filed as decided.",
+                    communicationId);
             }
         }
 
         // ── Step 4.6: Thread resolution (task 040 / FR-06) — best-effort, non-fatal (NFR-02) ──
         // Runs AFTER association (4.5) so the resolver can anchor a new thread to the message's resolved
         // regarding (ADR-024 reuse). Reuses the SAME In-Reply-To/References ancestry the ThreadContinuityRung
-        // walks (email strategy) to join the parent's thread or create a new one. Same shared seam the chat
-        // inbound path (MessagingIngestor) and the outbound send path (CommunicationService) call. A resolver
+        // walks (email strategy) to join the parent's thread or create a new one. Same shared seam the
+        // outbound send path (CommunicationService) calls. A resolver
         // failure MUST NOT fail capture — the record already exists (without sprk_communicationthread).
         await ResolveThreadAndShareabilityAsync(communicationId, envelope, graphMessageId, ct, keepInternalOnly: inquiryReply);
     }
@@ -897,7 +916,7 @@ public sealed class IncomingCommunicationProcessor
         // thread key strategy finds it) is explicitly shareable. A reply to an internal-only, unflagged or unreadable
         // parent, a Private thread, or an unresolved thread keeps it internal-only. Partners then see the email through the
         // record it is filed to (the external read filters by regarding record and access), not by default.
-        // Cancellation is caught here, like MessagingIngestor does (fix round 5): the row exists, so it stays internal-only
+        // Cancellation is caught here (fix round 5): the row exists, so it stays internal-only
         // (true) and processing completes. Letting it escape made the retry dedup on the Graph message id and return early,
         // and nothing would ever lower the row.
         if (resolvedThreadId is not null && keepInternalOnly)
@@ -1363,9 +1382,10 @@ public sealed class IncomingCommunicationProcessor
                         [Spaarke.Dataverse.DocumentPointerBinding.BoundItemIdColumn] = fileHandle.Id, // Task 171 round 72 (F4): the field-secured copy the pointer check compares — same write, same value.
                         ["sprk_graphdriveid"] = driveId,
                     };
-                    ApplyOwner(attachmentDoc, owner); // task 146 — owned like its communication
+                    ApplyOwner(attachmentDoc, owner); // task 146 — owned like its communication (kept when it is not filed below)
 
-                    attachmentDocumentId = await _genericEntityService.CreateAsync(attachmentDoc, ct);
+                    // Task 158 round 4b: created through the round-4a helper, filed like C when C is a Resolved email.
+                    attachmentDocumentId = await CreateEmailDocumentAsync(scope, attachmentDoc, communicationId, ct);
 
                     _logger.LogInformation(
                         "Created sprk_document for inbound attachment | DocumentId: {DocumentId}, FileName: {FileName}, CommunicationId: {CommunicationId}",
@@ -1527,7 +1547,7 @@ public sealed class IncomingCommunicationProcessor
     /// Archives the incoming email as a .eml file in SPE and creates a sprk_document record.
     /// Follows the same pattern as CommunicationService.ArchiveToSpeAsync.
     /// </summary>
-    private async Task ArchiveEmlAsync(
+    internal async Task ArchiveEmlAsync(
         Message message, string mailboxEmail, Guid communicationId,
         Sprk.Bff.Api.Services.Dataverse.RecordOwnerResolution owner, CancellationToken ct)
     {
@@ -1567,7 +1587,8 @@ public sealed class IncomingCommunicationProcessor
         // Create sprk_document record linking to the archived file
         var document = ArchivedEmlDocument(message, emlResult.FileName, communicationId, fileHandle?.Id, driveId, owner);
 
-        var documentId = await _genericEntityService.CreateAsync(document, ct);
+        // Task 158 round 4b: created through the round-4a helper, filed like C when C is a Resolved email.
+        var documentId = await CreateEmailDocumentAsync(scope, document, communicationId, ct);
 
         _logger.LogInformation(
             "Created sprk_document record for archived .eml | DocumentId: {DocumentId}, " +
@@ -1591,6 +1612,27 @@ public sealed class IncomingCommunicationProcessor
             }
             await EnqueueRagIndexingAsync(driveId, fileHandle.Id, documentId, emlResult.FileName, communicationId, parentEntity, ct);
         }
+    }
+
+    /// <summary>
+    /// spaarkeai-word-add-in-r1 task 158 round 4b (uac-r2 create-path conditions 1-6, Q1/Q2): an inbound email document — an
+    /// attachment (step 5) or the archived <c>.eml</c> (step 6) — is created through THE create-time helper
+    /// (<see cref="EmailDocumentFilingMirror.CreateFiling"/>), which reads C as steps 4 and 4.5 left it: a Resolved email's
+    /// document is created filed like it (filing, the resolver's owner for the document and its Access Permission in the one
+    /// create); otherwise it is created as built (owned like C), and an undecidable filing marks C for the retry. App-only, no
+    /// person. Never throws for the filing; only the create itself can.
+    /// </summary>
+    private async Task<Guid> CreateEmailDocumentAsync(
+        IServiceScope scope, DataverseEntity document, Guid communicationId, CancellationToken ct)
+    {
+        var filing = new EmailDocumentFilingMirror.CreateFiling(
+            _ownership, scope.ServiceProvider.GetRequiredService<Sprk.Bff.Api.Services.Dataverse.CoreAncestorResolver>(),
+            _genericEntityService, _logger,
+            scope.ServiceProvider.GetService<Sprk.Bff.Api.Services.Access.SecureChildShareSynchronizer>(), // round 5b item 6
+            scope.ServiceProvider.GetService<EmailDocumentFilingMirror>()); // round 6 item 1: un-file after an un-confirm
+        var result = await filing.CreateAsync(
+            document, communicationId, current: null, requestedBy: null, ct).ConfigureAwait(false);
+        return result.DocumentId;
     }
 
     /// <summary>

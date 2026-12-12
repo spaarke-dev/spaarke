@@ -1,0 +1,32 @@
+{
+  "schemaVersion": "1.0",
+  "id": "NTC-NEG-LOOK-001",
+  "synthetic": true,
+  "channel": "email",
+  "email": {
+    "from": "Global Mark Registry Services <billing@global-mark-registry.example>",
+    "to": [
+      "docketing@ashgrove-whitlow.example"
+    ],
+    "sentAt": "2026-07-31T16:09:00Z",
+    "subject": "Final notice: trademark registration maintenance invoice",
+    "body": "Dear trademark owner,\n\nOur records show that your mark is due for a registry maintenance fee. Pay the amount shown in the attached invoice within 10 days to avoid removal of your listing from our private directory. This is a commercial offer and not a notice from any government office.\n\nInvoice reference: 5,700,111."
+  },
+  "label": {
+    "kind": "negative",
+    "negativeCategory": "office-lookalike",
+    "route": "ignore",
+    "routeReason": "Solicitation imitating an office notice, or a non-docketable office administrative message.",
+    "lookAlikeOf": "US.TM.POSTREG.OA.ISSUED",
+    "assetMatch": {
+      "numberKind": "registrationNumber",
+      "normalised": "5700111",
+      "span": {
+        "part": "email.body",
+        "start": 307,
+        "end": 316,
+        "text": "5,700,111"
+      }
+    }
+  }
+}

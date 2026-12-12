@@ -1,0 +1,123 @@
+{
+  "schemaVersion": "1.0",
+  "signalMapId": "JP-PAT",
+  "description": "Draft - not counsel-verified. JPO notices recognised by title, in Japanese and in the English wording associates use (task 512). The JPO site could not be read in the research pass, so every entry is an unverified known term (G512-02). Target Action types are the task 203 draft Actions, copied to catalog/MULTI-PAT.json and catalog/JP-PAT.json unchanged (G512-01). The decision to grant and the order to amend procedures have no JP catalog Action (G512-04). Every entry is capped at yellow.",
+  "assurance": "authored-draft",
+  "gaps": ["G512-01", "G512-02", "G512-04", "G512-08"],
+  "entries": [
+    {
+      "id": "JP-PAT-0001",
+      "source": "OFFICE_JP",
+      "signalKind": "titlePhrase",
+      "precedence": "titlePhrase",
+      "matchMode": "phrase",
+      "value": "拒絶理由通知書",
+      "scope": {
+        "offices": ["JP"],
+        "ipTypes": ["PATENT"]
+      },
+      "effective": {
+        "from": "1900-01-01"
+      },
+      "actionTypeCode": "ACTION.NOTIFICATION_OF_REASONS_FOR_REJECTION_RECEIVED",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "fixtures": ["email/JP/email-signals-jp/EML-JP-001", "email/JP/email-signals-jp/EML-JP-002"]
+    },
+    {
+      "id": "JP-PAT-0002",
+      "source": "OFFICE_JP",
+      "signalKind": "titlePhrase",
+      "precedence": "titlePhrase",
+      "matchMode": "phrase",
+      "value": "Notice of Reasons for Refusal",
+      "scope": {
+        "offices": ["JP"],
+        "ipTypes": ["PATENT"]
+      },
+      "effective": {
+        "from": "1900-01-01"
+      },
+      "actionTypeCode": "ACTION.NOTIFICATION_OF_REASONS_FOR_REJECTION_RECEIVED",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "fixtures": ["email/JP/email-signals-jp/EML-JP-003", "email/JP/email-signals-jp/EML-JP-004"]
+    },
+    {
+      "id": "JP-PAT-0003",
+      "source": "OFFICE_JP",
+      "signalKind": "titlePhrase",
+      "precedence": "titlePhrase",
+      "matchMode": "phrase",
+      "value": "Notification of Reasons for Refusal",
+      "scope": {
+        "offices": ["JP"],
+        "ipTypes": ["PATENT"]
+      },
+      "effective": {
+        "from": "1900-01-01"
+      },
+      "actionTypeCode": "ACTION.NOTIFICATION_OF_REASONS_FOR_REJECTION_RECEIVED",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "fixtures": ["email/JP/email-signals-jp/EML-JP-005"]
+    },
+    {
+      "id": "JP-PAT-0004",
+      "source": "OFFICE_JP",
+      "signalKind": "titlePhrase",
+      "precedence": "titlePhrase",
+      "matchMode": "phrase",
+      "value": "拒絶査定",
+      "scope": {
+        "offices": ["JP"],
+        "ipTypes": ["PATENT"]
+      },
+      "effective": {
+        "from": "1900-01-01"
+      },
+      "actionTypeCode": "ACTION.DECISION_OF_FINAL_REJECTION_RECEIVED",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "fixtures": ["email/JP/email-signals-jp/EML-JP-006"]
+    },
+    {
+      "id": "JP-PAT-0005",
+      "source": "OFFICE_JP",
+      "signalKind": "titlePhrase",
+      "precedence": "titlePhrase",
+      "matchMode": "phrase",
+      "value": "Decision of Refusal",
+      "scope": {
+        "offices": ["JP"],
+        "ipTypes": ["PATENT"]
+      },
+      "effective": {
+        "from": "1900-01-01"
+      },
+      "actionTypeCode": "ACTION.DECISION_OF_FINAL_REJECTION_RECEIVED",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "fixtures": ["email/JP/email-signals-jp/EML-JP-007"]
+    },
+    {
+      "id": "JP-PAT-0006",
+      "source": "OFFICE_JP",
+      "signalKind": "titlePhrase",
+      "precedence": "titlePhrase",
+      "matchMode": "phrase",
+      "value": "取消理由通知書",
+      "scope": {
+        "offices": ["JP"],
+        "ipTypes": ["PATENT"]
+      },
+      "effective": {
+        "from": "1900-01-01"
+      },
+      "actionTypeCode": "ACTION.NOTICE_OF_GROUNDS_FOR_CANCELLATION_RECEIVED",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "fixtures": ["email/JP/email-signals-jp/EML-JP-008"]
+    }
+  ]
+}

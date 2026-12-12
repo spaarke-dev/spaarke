@@ -63,9 +63,11 @@ internal sealed partial class RecordCreationService
     /// (<see cref="RecordTableRule.WriterOnlyColumns"/>). A Procedure Version is created, owned and changed by <c>ProcedureService</c>, so
     /// registering it must not make Repair read, map into or re-own it: it stays exactly what it was before the entry, a table this service
     /// does not create (<see cref="RecordRepairReason.TableUnsupported"/>, neutral wording; not "append-only", which it is not).
+    /// spaarke-ai-platform-consolidation-r1 task 062 (uac-r2 review): and <c>sprk_playbookrun</c>, registered only for its two writer-only person
+    /// columns; a run row is created, owned and changed by <c>PlaybookRunRecordStore</c> alone.
     /// </summary>
     internal static readonly IReadOnlySet<string> NotCreatedHereTables =
-        new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "sprk_procedureversion" };
+        new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "sprk_procedureversion", "sprk_playbookrun" };
 
     /// <summary>
     /// Task 052b (owner 2026-11-08): the chat create's <c>task</c> and <c>account</c> are registered for the create only. Repair

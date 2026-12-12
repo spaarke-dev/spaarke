@@ -1,4 +1,4 @@
-﻿<?xml version="1.0" encoding="utf-8"?>
+<?xml version="1.0" encoding="utf-8"?>
 <EntityRelationships xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
   <EntityRelationship Name="business_unit_sprk_agreement" />
   <EntityRelationship Name="business_unit_sprk_aichatcontextmap" />
@@ -675,6 +675,7 @@
   <EntityRelationship Name="sprk_document_ContainerName_n1" />
   <EntityRelationship Name="sprk_document_CurrentVersionId_fileversion" />
   <EntityRelationship Name="sprk_document_Email_email" />
+  <EntityRelationship Name="sprk_document_event_sourcedocument" />
   <EntityRelationship Name="sprk_document_Invoice_n1" />
   <EntityRelationship Name="sprk_document_ParentDocument" />
   <EntityRelationship Name="sprk_document_processingjob_outputdocument" />
@@ -726,6 +727,7 @@
   <EntityRelationship Name="sprk_event_RegardingServiceRequest_sprk_servicerequest" />
   <EntityRelationship Name="sprk_event_RegardingWorkAssignment_n1" />
   <EntityRelationship Name="sprk_event_RescheduledBy_n1" />
+  <EntityRelationship Name="sprk_event_sourceaction" />
   <EntityRelationship Name="sprk_event_ToDoAssigned_n1" />
   <EntityRelationship Name="sprk_eventlog_Event_n1" />
   <EntityRelationship Name="sprk_externalidentifier_issuingorg_organization" />
@@ -1012,6 +1014,7 @@
   <EntityRelationship Name="sprk_storedfile_procedureversion_procedureversion" />
   <EntityRelationship Name="sprk_storedfile_sourcecommunication_communication" />
   <EntityRelationship Name="sprk_storedfile_sourcedocument_document" />
+  <EntityRelationship Name="sprk_systemuser_playbookrun_onbehalfofuser" />
   <EntityRelationship Name="sprk_systemuser_PrimaryContact_contact" />
   <EntityRelationship Name="sprk_systemuser_PrimaryWorkOffice_sprk_workoffice" />
   <EntityRelationship Name="sprk_systemuser_rr_reviewedby" />
@@ -1301,4 +1304,19 @@
   <EntityRelationship Name="user_sprk_workassignment" />
   <EntityRelationship Name="user_sprk_workoffice" />
   <EntityRelationship Name="user_sprk_workspacelayout" />
+  <EntityRelationship Name="business_unit_sprk_rulesimulation" />
+  <EntityRelationship Name="owner_sprk_rulesimulation" />
+  <EntityRelationship Name="lk_sprk_rulesimulation_createdby" />
+  <EntityRelationship Name="lk_sprk_rulesimulation_modifiedby" />
+  <EntityRelationship Name="sprk_systemuser_ruleset_appliedby" />
+  <EntityRelationship Name="sprk_systemuser_sprk_rulesimulation_createdbyperson" />
+  <EntityRelationship Name="user_sprk_rulesimulation" />
+  <EntityRelationship Name="team_sprk_rulesimulation" />
+  <EntityRelationship Name="sprk_rulesimulation_processingjob" />
+  <EntityRelationship Name="sprk_rulesimulation_releasefrom" />
+  <EntityRelationship Name="sprk_rulesimulation_releaseto" />
+  <EntityRelationship Name="sprk_storedfile_ruleset_ruleset" />
+  <EntityRelationship Name="sprk_rulesimulation_settingsversion" />
+  <EntityRelationship Name="sprk_rulesimulation_reportfile" />
+  <EntityRelationship Name="sprk_storedfile_rulesimulation_rulesimulation" />
 </EntityRelationships>

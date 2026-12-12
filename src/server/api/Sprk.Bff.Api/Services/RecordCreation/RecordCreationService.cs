@@ -94,6 +94,7 @@ internal sealed partial class RecordCreationService
     private readonly IServiceScopeFactory _scopes;
     private readonly IMembershipEventPublisher _membership;
     private readonly ILogger<RecordCreationService> _logger;
+    private readonly Sprk.Bff.Api.Telemetry.CommunicationTelemetry? _telemetry;
 
     public RecordCreationService(
         IRecordOwnershipResolver ownership,
@@ -104,8 +105,10 @@ internal sealed partial class RecordCreationService
         SecureChildShareSynchronizer shares,
         IServiceScopeFactory scopes,
         IMembershipEventPublisher membership,
-        ILogger<RecordCreationService> logger)
+        ILogger<RecordCreationService> logger,
+        Sprk.Bff.Api.Telemetry.CommunicationTelemetry? telemetry = null)
     {
+        _telemetry = telemetry;
         _ownership = ownership ?? throw new ArgumentNullException(nameof(ownership));
         _appOnly = appOnly ?? throw new ArgumentNullException(nameof(appOnly));
         _entities = entities ?? throw new ArgumentNullException(nameof(entities));
@@ -144,73 +147,21 @@ internal sealed partial class RecordCreationService
     internal async Task<RecordCreationOutcome> CreateAsync(
         RecordCreationRequest request, RecordCreationPrincipal principal, CancellationToken ct)
     {
-        ArgumentNullException.ThrowIfNull(request);
-        ArgumentNullException.ThrowIfNull(principal);
-        ArgumentException.ThrowIfNullOrWhiteSpace(request.Table);
-        ArgumentNullException.ThrowIfNull(request.Payload);
+        var started = Begin(request, principal, CreateRoute);
+        if (started.Refused is { } unsupported)
+            return unsupported;
 
-        if (principal is RecordCreationPrincipal.SystemPrincipal && request.Payload is not RecordCreationPayload.Mapped)
-        {
-            throw new ArgumentException(
-                "A system create passes a mapped item: a Web API payload is mapped as the caller, and a system principal has none.",
-                nameof(request));
-        }
-
-        if (principal is RecordCreationPrincipal.SystemPrincipal && request.Mapping is not null)
-        {
-            throw new ArgumentException(
-                "Field mapping is applied to a caller's create only: the merged row is mapped and checked as the caller.",
-                nameof(request));
-        }
-
-        // Task 018a: references and post-mapping defaults are judged as the caller (step 2's reference pass, step 5).
-        if (principal is RecordCreationPrincipal.SystemPrincipal
-            && (request.ReferenceLookupColumns is { Count: > 0 } || request.PostMappingDefaults is { Count: > 0 }))
-        {
-            throw new ArgumentException(
-                "References and post-mapping defaults are a caller's create only: each is checked as the caller.",
-                nameof(request));
-        }
-
-        var table = request.Table.Trim().ToLowerInvariant();
-        var correlationId = string.IsNullOrWhiteSpace(request.CorrelationId) ? Guid.NewGuid().ToString("N") : request.CorrelationId;
-        var trace = new StepTrace(table, correlationId, _logger);
-        var noun = NounOf(table);
-
-        // Task 042c fix round 4 (owner decision 2026-11-04, ontology D-204): a table whose rows are created only by its own writer
-        // is refused here, with the words of a table this service does not create, before anything is read, mapped, checked or
-        // written, whoever asks (the caller or the system principal). ebilling-r1 task 164a-1: and a table whose generic create
-        // alone is refused (GenericCreateRefused covers both; an invoice line's update and delete are not refused).
-        var rule = TableRules(table);
-        if (rule is null or { GenericCreateRefused: true })
-        {
-            return trace.Refused(new RecordCreationRefusal(RecordCreationRefusalKind.Invalid,
-                RecordCreationRefusal.TableUnsupportedCode, $"'{request.Table}' records are not created here."));
-        }
-
-        ValidateReferenceLookupColumns(table, rule, request);
-        ValidateRouteAuthorizedLookups(table, request, principal);
-        ValidateSecureFromCreation(table, request, principal);
-        var defaults = PostMappingDefaultValues(table, rule, request);
-
+        var (table, rule, noun, correlationId, trace) = (started.Table, started.Rule!, started.Noun, started.CorrelationId, started.Trace);
         Decision decision;
         try
         {
-            decision = await DecideAsync(table, rule, request, principal, defaults, noun, trace, ct).ConfigureAwait(false);
+            decision = await DecideFailClosedAsync(started, request, principal, ct).ConfigureAwait(false);
         }
-        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        finally
         {
-            throw;
-        }
-        catch (Exception ex)
-        {
-            // NFR-01: a check that faulted is never a pass. The fault's text stays in the log.
-            _logger.LogError(ex,
-                "[RECORD-CREATE] create of {Table} refused: a check before the create faulted at {Step} (correlationId={CorrelationId})",
-                table, trace.Current, correlationId);
-            return trace.Refused(new RecordCreationRefusal(RecordCreationRefusalKind.Unavailable,
-                RecordCreationRefusal.CheckFailedCode,
-                $"A check before the {noun} was created could not be completed, so it was not created."));
+            // Create-latency item 2: the route's access window answers the checks above only. It is closed here, before the one
+            // write, so nothing after the write is answered from it (ArchTest PostCreateNoCallerAccessGuardTests).
+            request.AccessWindowClosedAtWrite?.Close();
         }
 
         if (decision.Refusal is { } refused)
@@ -231,8 +182,22 @@ internal sealed partial class RecordCreationService
                 await _appOnly.UpdateRecordFieldsAsync(table, id, decision.Fields!, ct).ConfigureAwait(false);
                 break;
             }
-            catch (Exception ex) when (retriesTheNumber && IsAlternateKeyDuplicate(ex))
+            catch (Exception ex) when ((retriesTheNumber || request.EngineRoute is { IsKnown: true }) && IsAlternateKeyDuplicate(ex))
             {
+                // Rules-engine task 402: for an engine create the duplicate is the intent key (another create holds the claim) or the
+                // event number. Read which; a held claim is the answer, anything else is the number's, as before.
+                if (request.EngineRoute is { IsKnown: true } && await EngineClaimHeldTracedAsync(decision.Item!, trace, ct).ConfigureAwait(false))
+                {
+                    return trace.Refused(new RecordCreationRefusal(RecordCreationRefusalKind.Conflict, EngineClaimHeldCode,
+                        $"The {noun} was not created: the engine has already created it."));
+                }
+
+                if (!retriesTheNumber)
+                {
+                    trace.Record(RecordCreationStep.Create, RecordCreationStepState.Failed, "the app-only create faulted");
+                    throw;
+                }
+
                 if (attempt >= MaxNumberAttempts)
                 {
                     _logger.LogError(ex,
@@ -288,6 +253,148 @@ internal sealed partial class RecordCreationService
         { IsolatedCompletion = isolatedCompletion };
     }
 
+    /// <summary>
+    /// DI-010 (#2484): the refusal <see cref="CreateAsync"/> would give <paramref name="request"/> as <paramref name="principal"/>,
+    /// or <see langword="null"/> when it would go on to the create — WITHOUT writing anything. The same argument checks, table
+    /// refusal and steps 1 to 10 (<see cref="DecideAsync"/>, which writes nothing); steps 11 and 12 never run. A check that faults
+    /// refuses exactly as the create does (<see cref="RecordCreationRefusalKind.Unavailable"/>,
+    /// <see cref="RecordCreationRefusal.CheckFailedCode"/>), never a pass. For a caller that must refuse before its own first
+    /// write and create later (the budget inquiry's preflight): its answer is the create's, not a hand-written copy.
+    /// </summary>
+    /// <remarks>The request's <see cref="RecordCreationRequest.AccessWindowClosedAtWrite"/> is left open: it is the real create's
+    /// to close before its write. Its steps are timed under the route <c>{table}-decide</c>, never as a create.</remarks>
+    /// <exception cref="ArgumentException">As <see cref="CreateAsync"/>.</exception>
+    internal async Task<RecordCreationRefusal?> DecideOnlyAsync(
+        RecordCreationRequest request, RecordCreationPrincipal principal, CancellationToken ct)
+    {
+        var started = Begin(request, principal, DecideRoute);
+        if (started.Refused is { } unsupported)
+            return unsupported.Refusal;
+
+        var decision = await DecideFailClosedAsync(started, request, principal, ct).ConfigureAwait(false);
+        return decision.Refusal is { } refused ? started.Trace.Refused(refused).Refusal : null;
+    }
+
+    /// <summary>Task 004 (FR-08), DI-010: the step-timing route suffix of a create, and of a decide-only run.</summary>
+    private const string CreateRoute = "create";
+
+    private const string DecideRoute = "decide";
+
+    /// <summary>DI-010 (#2484): what <see cref="Begin"/> settled for <see cref="CreateAsync"/> and <see cref="DecideOnlyAsync"/>.</summary>
+    /// <param name="Refused">The table refusal (nothing read); <c>Rule</c> is then <see langword="null"/>.</param>
+    private sealed record Prologue(
+        string Table, RecordTableRule? Rule, string Noun, string CorrelationId, StepTrace Trace,
+        IReadOnlyDictionary<string, PostMappingDefault> Defaults, RecordCreationOutcome? Refused);
+
+    /// <summary>
+    /// DI-010 (#2484): the argument checks, the table refusal and the request's own validation, shared by
+    /// <see cref="CreateAsync"/> and <see cref="DecideOnlyAsync"/> (one copy). Reads and writes nothing.
+    /// </summary>
+    private Prologue Begin(RecordCreationRequest request, RecordCreationPrincipal principal, string route)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        ArgumentNullException.ThrowIfNull(principal);
+        ArgumentException.ThrowIfNullOrWhiteSpace(request.Table);
+        ArgumentNullException.ThrowIfNull(request.Payload);
+
+        if (principal is RecordCreationPrincipal.SystemPrincipal && request.Payload is not RecordCreationPayload.Mapped)
+        {
+            throw new ArgumentException(
+                "A system create passes a mapped item: a Web API payload is mapped as the caller, and a system principal has none.",
+                nameof(request));
+        }
+
+        if (principal is RecordCreationPrincipal.SystemPrincipal && request.Mapping is not null)
+        {
+            throw new ArgumentException(
+                "Field mapping is applied to a caller's create only: the merged row is mapped and checked as the caller.",
+                nameof(request));
+        }
+
+        // Task 018a: references and post-mapping defaults are judged as the caller (step 2's reference pass, step 5).
+        if (principal is RecordCreationPrincipal.SystemPrincipal
+            && (request.ReferenceLookupColumns is { Count: > 0 } || request.PostMappingDefaults is { Count: > 0 }))
+        {
+            throw new ArgumentException(
+                "References and post-mapping defaults are a caller's create only: each is checked as the caller.",
+                nameof(request));
+        }
+
+        var table = request.Table.Trim().ToLowerInvariant();
+        var correlationId = string.IsNullOrWhiteSpace(request.CorrelationId) ? Guid.NewGuid().ToString("N") : request.CorrelationId;
+        var rule = TableRules(table);
+        // Task 004 (FR-08): the step-timing route is the table's name, from the closed set of tables with a rule ("other" for any
+        // other name, which is refused below before a step is recorded), so the tag never carries free text. DI-010: suffixed
+        // "-create", or "-decide" for a decide-only run (a closed pair), so a decision is never counted as a create.
+        var trace = new StepTrace(table, correlationId, _logger, _telemetry, (rule is null ? "other" : table) + "-" + route)
+        {
+            DecideOnly = route == DecideRoute,
+        };
+        var noun = NounOf(table);
+
+        // Task 042c fix round 4 (owner decision 2026-11-04, ontology D-204): a table whose rows are created only by its own writer
+        // is refused here, with the words of a table this service does not create, before anything is read, mapped, checked or
+        // written, whoever asks (the caller or the system principal). ebilling-r1 task 164a-1: and a table whose generic create
+        // alone is refused (GenericCreateRefused covers both; an invoice line's update and delete are not refused).
+        if (rule is null or { GenericCreateRefused: true })
+        {
+            return new Prologue(table, null, noun, correlationId, trace, NoPostMappingDefaults,
+                trace.Refused(new RecordCreationRefusal(RecordCreationRefusalKind.Invalid,
+                    RecordCreationRefusal.TableUnsupportedCode, $"'{request.Table}' records are not created here.")));
+        }
+
+        ValidateReferenceLookupColumns(table, rule, request);
+        ValidateRouteAuthorizedLookups(table, request, principal);
+        ValidateSecureFromCreation(table, request, principal);
+        ValidateEngineRoute(table, request, principal); // rules-engine task 402: the engine route (RecordCreationService.EngineRoute.cs)
+        var defaults = PostMappingDefaultValues(table, rule, request);
+        return new Prologue(table, rule, noun, correlationId, trace, defaults, null);
+    }
+
+    private static readonly IReadOnlyDictionary<string, PostMappingDefault> NoPostMappingDefaults =
+        new Dictionary<string, PostMappingDefault>();
+
+    /// <summary>
+    /// Steps 1 to 10 (<see cref="DecideAsync"/>), failing closed (NFR-01): a check that faulted is the
+    /// <see cref="RecordCreationRefusal.CheckFailedCode"/> refusal, never a pass. Only the caller's own cancellation propagates.
+    /// DI-010 (#2484): shared by <see cref="CreateAsync"/> and <see cref="DecideOnlyAsync"/>.
+    /// </summary>
+    private async Task<Decision> DecideFailClosedAsync(
+        Prologue started, RecordCreationRequest request, RecordCreationPrincipal principal, CancellationToken ct)
+    {
+        var (table, trace) = (started.Table, started.Trace);
+        try
+        {
+            return await DecideAsync(table, started.Rule!, request, principal, started.Defaults, started.Noun, trace, ct)
+                .ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            // NFR-01: a check that faulted is never a pass. The fault's text stays in the log. DI-010: a decide-only run says so
+            // (nothing was about to be created); the create's own line is unchanged.
+            if (trace.DecideOnly)
+            {
+                _logger.LogError(ex,
+                    "[RECORD-CREATE] decide-only check of {Table} refused: a check before the create faulted at {Step} (correlationId={CorrelationId})",
+                    table, trace.Current, started.CorrelationId);
+            }
+            else
+            {
+                _logger.LogError(ex,
+                    "[RECORD-CREATE] create of {Table} refused: a check before the create faulted at {Step} (correlationId={CorrelationId})",
+                    table, trace.Current, started.CorrelationId);
+            }
+
+            return Decision.Refuse(new RecordCreationRefusal(RecordCreationRefusalKind.Unavailable,
+                RecordCreationRefusal.CheckFailedCode,
+                $"A check before the {started.Noun} was created could not be completed, so it was not created."));
+        }
+    }
+
     /// <summary>What steps 1 to 10 decided: a refusal, or the fields to create and the facts step 12 needs.</summary>
     private sealed record Decision
     {
@@ -339,9 +446,19 @@ internal sealed partial class RecordCreationService
                     {
                         if (Sprk.Bff.Api.Api.ChildRecordEndpoints.IsUnresolvedCaller(whoFailure))
                         {
-                            _logger.LogWarning(
-                                "[RECORD-CREATE] create of {Table} refused: the caller has no Dataverse identity ({ErrorCode})",
-                                table, whoFailure.ErrorCode);
+                            if (trace.DecideOnly)
+                            {
+                                _logger.LogWarning(
+                                    "[RECORD-CREATE] decide-only check of {Table} refused: the caller has no Dataverse identity ({ErrorCode})",
+                                    table, whoFailure.ErrorCode);
+                            }
+                            else
+                            {
+                                _logger.LogWarning(
+                                    "[RECORD-CREATE] create of {Table} refused: the caller has no Dataverse identity ({ErrorCode})",
+                                    table, whoFailure.ErrorCode);
+                            }
+
                             return Decision.Refuse(new RecordCreationRefusal(RecordCreationRefusalKind.PrincipalUnresolved,
                                 Sprk.Bff.Api.Api.ChildRecordEndpoints.CallerUnresolvedReasonCode,
                                 $"You could not be identified in Dataverse, so the {noun} was not created.")
@@ -429,8 +546,12 @@ internal sealed partial class RecordCreationService
 
             // ebilling-r1 task 165d fix round (EB-D-207): and a column only the table's typed writer sets (RecordTableRule.WriterOnlyColumns:
             // the invoice's AP export claim) - an invoice must not be created already claimed. Asked here as it is for a caller (below).
-            if (RecordTableRules.RefuseWriterOnlyColumns(table, item.Columns) is { } systemWriterOnly)
+            // Rules-engine task 402 (uac-r2 C2/C3): a known engine route's sprk_event create is not asked about the engine's own stamps
+            // (and only those); every other create is, and no create but the engine's names the origin Engine (Q-305-1).
+            if (RecordTableRules.RefuseWriterOnlyColumns(table, WriterOnlyColumnsAsked(table, request, item.Columns)) is { } systemWriterOnly)
                 return Decision.Refuse(WriterOnlyColumnRefusal(noun, systemWriterOnly));
+            if (EngineOriginRefusal(table, request, item, noun) is { } systemEngineOrigin)
+                return Decision.Refuse(systemEngineOrigin);
 
             if (InheritedAccessPermission.RefuseAppOnlyWrite(table, item.Columns) is
                 { RefusalCode: InheritedAccessPermission.AppOnlyDocumentWriteReasonCode } appOnlyRefusal)
@@ -484,6 +605,8 @@ internal sealed partial class RecordCreationService
             // owns, with the creator person (the G5 core's first check, the same words).
             if (CallerBlockedColumnRefusal(rule, noun, item.Columns, request.ServerSetLookupColumns) is { } blockedColumn)
                 return Decision.Refuse(blockedColumn);
+            if (EngineOriginRefusal(table, request, item, noun) is { } callerEngineOrigin) // rules-engine task 402, Q-305-1
+                return Decision.Refuse(callerEngineOrigin);
 
             // Task 018a (K-3): the references the request names — optional values the caller chose — are asked alone, as the
             // caller; one the caller may not use is dropped with a warning (FR-08's mapped-value path), never refused. Before
@@ -2483,18 +2606,91 @@ internal sealed partial class RecordCreationService
     /// subjects to the reconciliation job; it runs the same inline full pass as the other case, so an external subject is
     /// granted and invited in the request. A send that is merely slow and then succeeds is not a failure and runs nothing
     /// inline.</remarks>
+    /// <remarks>Create-latency design 2026-12-07, item 4 (uac-r2 conditions): before the maker's inline grant, one app-only read of
+    /// the maker's effective rights on the new row (<see cref="MakerHoldsTheShareRightsAsync"/>). The inline grant is skipped
+    /// only when the maker already holds every right of the exact share the pass writes
+    /// (<see cref="AssignedAccessMaterializer.CollaborateMask"/>) AND the full pass was queued; the queued pass then writes the
+    /// share and the ledger as before. Any other answer (unknown, faulted, refused, a right missing) grants inline, as before;
+    /// when the rights are held but the queue is down, the maker's grant runs inline after the failed send, then the unchanged
+    /// inline full pass.</remarks>
     private async Task GrantAssignedAccessAsync(string table, Guid id, RecordTableRule rule, Decision decision, string correlationId)
     {
-        if (await MakersForPersonContactAsync(table, id, rule, decision).ConfigureAwait(false) is { } makersContact)
+        var makersContact = await MakersForPersonContactAsync(table, id, rule, decision).ConfigureAwait(false);
+        AccessRights? makersRights = null;
+        if (makersContact is { } contactToGrant)
         {
-            await AssignedAccessMaterializer.RunAfterWriteAsync(
-                _scopes, table, id, writtenColumns: null, decision.GrantorOid, _logger, CancellationToken.None,
-                onlySubject: new AssignedSubject(AssignedSubjectKind.Contact, makersContact)).ConfigureAwait(false);
+            makersRights = await MakerHoldsTheShareRightsAsync(table, id, decision.MakerSystemUserId!.Value).ConfigureAwait(false);
+            if (makersRights is null)
+                await GrantMakerInlineAsync(table, id, contactToGrant, decision).ConfigureAwait(false);
         }
 
         var queued = await QueueAssignedAccessGrantAsync(table, id, decision.GrantorOid, correlationId).ConfigureAwait(false);
+        if (makersContact is { } heldContact && makersRights is { } held)
+        {
+            if (queued.Queued)
+            {
+                _logger.LogInformation(
+                    "[ASSIGNED-ACCESS] MakerGrantSkipped {Table} {Id}: maker {MakerSystemUserId} already holds {Rights} on the new " +
+                    "row; the queued pass writes the share (correlationId={CorrelationId}).",
+                    table, id, decision.MakerSystemUserId, held, correlationId);
+            }
+            else
+            {
+                await GrantMakerInlineAsync(table, id, heldContact, decision).ConfigureAwait(false);
+            }
+        }
+
         if (!queued.Queued)
             await RunFullPassNotQueuedAsync(table, id, decision.GrantorOid, correlationId, queued.SendFailure).ConfigureAwait(false);
+    }
+
+    /// <summary>The maker's own subject, granted in the request (task 049 fix round 1, UAC-r2 ruling).</summary>
+    private Task GrantMakerInlineAsync(string table, Guid id, Guid makersContact, Decision decision) =>
+        AssignedAccessMaterializer.RunAfterWriteAsync(
+            _scopes, table, id, writtenColumns: null, decision.GrantorOid, _logger, CancellationToken.None,
+            onlySubject: new AssignedSubject(AssignedSubjectKind.Contact, makersContact));
+
+    /// <summary>
+    /// How long the create waits for the maker's rights on the new row (<see cref="MakerHoldsTheShareRightsAsync"/>). The read
+    /// fails closed: when it outlasts this, the maker is granted in the request, so a slow read costs at most this much on top
+    /// of the grant it could have skipped.
+    /// </summary>
+    internal static readonly TimeSpan MakerRightsReadTimeout = TimeSpan.FromSeconds(2);
+
+    /// <summary>
+    /// Create-latency item 4: the maker's effective rights on the new row (one app-only
+    /// <see cref="IDataverseRecordShareService.GetPrincipalRightsOrUnknownAsync"/>), returned only when they include every right
+    /// of <see cref="AssignedAccessMaterializer.CollaborateMask"/>; otherwise <see langword="null"/>. Fails closed to
+    /// <see langword="null"/> (the inline grant runs): no root type, no service in this host, an unknown answer, a refusal
+    /// (answered as no rights), a missing right, a fault, or a read that outlasts <see cref="MakerRightsReadTimeout"/>.
+    /// </summary>
+    private async Task<AccessRights?> MakerHoldsTheShareRightsAsync(string table, Guid id, Guid maker)
+    {
+        if (!AssignedAccessMaterializer.TryParseRootLogicalName(table, out var rootType))
+            return null;
+
+        try
+        {
+            using var scope = _scopes.CreateScope();
+            if (scope.ServiceProvider.GetService<IDataverseRecordShareService>() is not { } shares)
+                return null;
+
+            using var timeout = new CancellationTokenSource(MakerRightsReadTimeout);
+            var entitySet = ExternalGrantRoot.BindFor(rootType).EntitySet;
+            if (await shares.GetPrincipalRightsOrUnknownAsync(maker, entitySet, id, timeout.Token).ConfigureAwait(false) is not { } rights)
+                return null;
+
+            var mask = AssignedAccessMaterializer.CollaborateMask;
+            var share = new RecordShareRights(RecordShareLevels.RightsCsvForMask(mask), mask);
+            return RecordShareLevels.Intersect(share, rights).AccessRightsMask == mask ? rights : null;
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(
+                "[ASSIGNED-ACCESS] The maker's rights on {Table} {Id} could not be read ({ExceptionType}); the maker is granted " +
+                "in the request.", table, id, ex.GetType().Name);
+            return null;
+        }
     }
 
     /// <summary>
@@ -2647,7 +2843,8 @@ internal sealed partial class RecordCreationService
     /// milliseconds since the previous step was recorded (the first: since the pipeline began), and the total so far — the
     /// split task 021 read from the gaps between these lines, now on the line itself.
     /// </summary>
-    private sealed class StepTrace(string table, string correlationId, ILogger logger)
+    private sealed class StepTrace(
+        string table, string correlationId, ILogger logger, Sprk.Bff.Api.Telemetry.CommunicationTelemetry? telemetry, string route)
     {
         private readonly List<RecordCreationStepRecord> _steps = [];
         private readonly System.Diagnostics.Stopwatch _clock = System.Diagnostics.Stopwatch.StartNew();
@@ -2658,6 +2855,10 @@ internal sealed partial class RecordCreationService
 
         /// <summary>The step running now (for the fault log).</summary>
         public RecordCreationStep? Current { get; private set; }
+
+        /// <summary>DI-010 (#2484): a <see cref="DecideOnlyAsync"/> run, whose refusal and fault lines say it was a decision
+        /// (nothing was about to be created), never "create of".</summary>
+        public bool DecideOnly { get; init; }
 
         public void Begin(RecordCreationStep step) => Current = step;
 
@@ -2671,6 +2872,9 @@ internal sealed partial class RecordCreationService
             var now = _clock.Elapsed;
             var stepMs = (long)(now - _lastRecorded).TotalMilliseconds;
             _lastRecorded = now;
+            // Task 004 (FR-08): the same step time as the log line, as a histogram (route, step, outcome = the step's state).
+            // RecordStepDuration swallows a faulted listener: timing never changes the create.
+            telemetry?.RecordStepDuration(route, record.Step.ToString(), record.State.ToString(), stepMs);
             logger.Log(record.State is RecordCreationStepState.Refused or RecordCreationStepState.Failed ? LogLevel.Warning : LogLevel.Debug,
                 "[RECORD-CREATE] {Table} step {Step}: {State} {Note} (correlationId={CorrelationId}, stepMs={StepMs}, totalMs={TotalMs})",
                 table, record.Step, record.State, record.Note, correlationId, stepMs, (long)now.TotalMilliseconds);
@@ -2680,8 +2884,17 @@ internal sealed partial class RecordCreationService
         {
             if (Current is { } step && (_steps.Count == 0 || _steps[^1].Step != step))
                 Add(new RecordCreationStepRecord(step, RecordCreationStepState.Refused, refusal.Code));
-            logger.LogWarning("[RECORD-CREATE] create of {Table} refused at {Step}: {Kind} {Code} (correlationId={CorrelationId})",
-                table, Current, refusal.Kind, refusal.Code, correlationId);
+            if (DecideOnly)
+            {
+                logger.LogWarning("[RECORD-CREATE] decide-only check of {Table} refused at {Step}: {Kind} {Code} (correlationId={CorrelationId})",
+                    table, Current, refusal.Kind, refusal.Code, correlationId);
+            }
+            else
+            {
+                logger.LogWarning("[RECORD-CREATE] create of {Table} refused at {Step}: {Kind} {Code} (correlationId={CorrelationId})",
+                    table, Current, refusal.Kind, refusal.Code, correlationId);
+            }
+
             return Outcome(refusal, []);
         }
 
@@ -2792,6 +3005,18 @@ internal sealed record RecordCreationRequest(string Table, RecordCreationPayload
     public CallerMetadataReadMemo.RequestScope? MetadataReads { get; init; }
 
     /// <summary>
+    /// Create-latency design 2026-12-07, item 2: the access window the child-records route opened for THIS create
+    /// (<see cref="Sprk.Bff.Api.Services.Signals.DecisionAccessWindow.OpenForCreate"/>), which <see cref="RecordCreationService.CreateAsync"/>
+    /// closes when its checks end, before the one write (step 11), so no post-write step is answered from it. <see langword="null"/>
+    /// for every other create, and inside a decision commit (the commit's window is the commit's to step and close).
+    /// </summary>
+    /// <remarks>Component justification (CLAUDE.md §11). Existing: <see cref="MetadataReads"/> (the route hands the service a
+    /// request-scoped store the same way). Extension: the window is the existing type; this only names it to the service, which has
+    /// no <c>HttpContext</c>. Cost of doing nothing: the route could only close the window after the create returned, so step 12
+    /// would run with it open (uac-r2 condition: it must stop answering at the write).</remarks>
+    internal Sprk.Bff.Api.Services.Signals.DecisionAccessWindow? AccessWindowClosedAtWrite { get; init; }
+
+    /// <summary>
     /// DI-183 (#3356): the id the new row is created with, chosen by the caller BEFORE the create is sent, so a create that
     /// faults or times out after Dataverse committed it can still be named (the SDK honours a supplied primary id, as
     /// <c>revise-budget</c>'s revision id does). <see langword="null"/> (every other caller): the service generates a fresh id,
@@ -2805,6 +3030,15 @@ internal sealed record RecordCreationRequest(string Table, RecordCreationPayload
     /// id instead of a second create path; no other call site changes. Cost of doing nothing: a budget inquiry whose create
     /// timed out after the row landed cannot name the service request, so the failure claims nothing was created.</remarks>
     public FreshRecordId? PreChosenId { get; init; }
+
+    /// <summary>
+    /// spaarke-rules-engine-r1 task 402 (uac-r2 C2/C3): the engine run this create belongs to, set ONLY by <c>EngineEventWriter</c>
+    /// (ArchTest <c>EngineEventWriterCallerGuardTests</c>). A known route lifts the writer-only refusal of the engine's stamp columns, and
+    /// of the origin Engine, for the system principal's <c>sprk_event</c> create, and turns a duplicate intent key into
+    /// <see cref="RecordCreationService.EngineClaimHeldCode"/>; nothing else (<c>RecordCreationService.EngineRoute.cs</c>).
+    /// <see langword="null"/> (every other create): exactly as before.
+    /// </summary>
+    internal Sprk.Bff.Api.Services.Rules.Execution.EngineRunRoute? EngineRoute { get; init; }
 
     /// <summary>
     /// ISS-010 part D1 (#3184): the HTTP request's business-unit and team configuration answers (<see cref="RecordOwnerLookupCache"/>:

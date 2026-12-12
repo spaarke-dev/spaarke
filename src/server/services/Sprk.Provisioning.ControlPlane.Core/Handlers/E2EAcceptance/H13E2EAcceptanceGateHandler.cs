@@ -124,6 +124,7 @@ using Sprk.Provisioning.ControlPlane.Enqueue;
 using Sprk.Provisioning.ControlPlane.Handlers.AppConfigSeed;
 using Sprk.Provisioning.ControlPlane.Handlers.SolutionImport;
 using Sprk.Provisioning.ControlPlane.Models;
+using Sprk.Provisioning.ControlPlane.Reconciler;
 using Sprk.Provisioning.ControlPlane.Registry;
 using Sprk.Provisioning.ControlPlane.Repositories;
 
@@ -353,6 +354,23 @@ public sealed class H13E2EAcceptanceGateHandler : IProvisioningHandler
                     envelope.RunId, idempotencyKey);
             }
             return new HandlerResult.Success(idempotencyKey);
+        }
+
+        // P3 review D2: every handler H13 depends on must have completed (a skip records a CompletedPhase as well). A resume
+        // re-dispatches H13 without the DAG's readiness check, so a run that failed at H13 before a deploy added a
+        // dependency (H11c, H11b, H7c) would otherwise complete without it. Checked after the idempotency short-circuit,
+        // so a completed run stays a no-op.
+        var completedPhases = run.CompletedPhases.Select(cp => cp.Phase).ToHashSet(StringComparer.Ordinal);
+        var missingDependencies = DagAdvancer.HandlerDependencies[HandlerIdentifier]
+            .Where(dependency => !completedPhases.Contains(dependency))
+            .ToList();
+        if (missingDependencies.Count > 0)
+        {
+            return await FailAsync(run, etag, FailureClass.Resumable, H13Rejections.DependenciesIncomplete,
+                $"H13 needs {string.Join(", ", missingDependencies)} to complete first; the run has no CompletedPhase for " +
+                "them, so acceptance did not run. Resuming re-dispatches H13 alone (not the missing handler), so it is refused " +
+                "again: cancel this run and start a new (upgrade) run, whose DAG runs the missing handler(s) before H13.",
+                cancellationToken).ConfigureAwait(false);
         }
 
         // Task 230b: H3's output — the keyless proof's token audience (api://{bffAppRegId}). Checked after the

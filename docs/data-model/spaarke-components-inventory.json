@@ -4,12 +4,12 @@
     "publisher": "Spaarke",
     "publisherId": "6aeef721-ba73-f011-b4cb-6045bdd6a665",
     "publisherPrefix": "sprk",
-    "timestamp": "2026-10-14T10:50:48Z",
-    "totalSolutions": 74,
-    "includedSolutions": 70,
+    "timestamp": "2026-12-11T14:14:52Z",
+    "totalSolutions": 82,
+    "includedSolutions": 78,
     "excludedSolutions": 4,
-    "totalComponents": 2886,
-    "distinctComponents": 1901,
+    "totalComponents": 3170,
+    "distinctComponents": 2014,
     "excludePatterns": "Test$|Temp|SCRATCH|MasterTest|TestSpaarke"
   },
   "solutions": [
@@ -19,6 +19,13 @@
       "version": "1.3.0.1",
       "isManaged": false,
       "solutionId": "8521249d-04d2-f011-8543-000d3a1a9353"
+    },
+    {
+      "uniqueName": "IpRibbons",
+      "friendlyName": "IP Ribbons",
+      "version": "1.0.0.0",
+      "isManaged": false,
+      "solutionId": "d2155792-e2f4-f111-a5ed-00224829aef9"
     },
     {
       "uniqueName": "RegistrationRequestRibbons",
@@ -42,6 +49,20 @@
       "solutionId": "68fa7e27-2dc9-40a3-8d0a-12dcb91f6fc6"
     },
     {
+      "uniqueName": "SpaarkeFormWizardHost",
+      "friendlyName": "Spaarke Form Wizard Host",
+      "version": "1.0.1",
+      "isManaged": false,
+      "solutionId": "7b6fdc37-e97a-4484-b73a-1627b539c205"
+    },
+    {
+      "uniqueName": "RuleSetRibbons",
+      "friendlyName": "Rule Set Ribbons",
+      "version": "1.0.0.0",
+      "isManaged": false,
+      "solutionId": "de06c07d-3a89-45b5-b49b-182810f19f18"
+    },
+    {
       "uniqueName": "SpaarkeGridCustomizerSolution",
       "friendlyName": "Spaarke Grid Customizer Solution",
       "version": "1.1.1",
@@ -58,9 +79,16 @@
     {
       "uniqueName": "CommunicationConversationPanelSolution",
       "friendlyName": "Communication Conversation Panel Solution",
-      "version": "1.18.2",
+      "version": "1.18.16",
       "isManaged": false,
       "solutionId": "79fef26b-244c-4168-bcfd-2f65f6c93155"
+    },
+    {
+      "uniqueName": "BillingExportRibbons",
+      "friendlyName": "Billing Export Ribbons",
+      "version": "1.0.0.0",
+      "isManaged": false,
+      "solutionId": "54d1a1cd-6996-409a-b4b0-33b2e4ff06bb"
     },
     {
       "uniqueName": "SpaarkePlaybookBuilderHost",
@@ -86,9 +114,16 @@
     {
       "uniqueName": "CommunicationMessageActionsSolution",
       "friendlyName": "Communication Message Actions Solution",
-      "version": "1.0.5",
+      "version": "1.0.13",
       "isManaged": false,
       "solutionId": "ed51e98c-ca13-402d-8244-41acbac019d3"
+    },
+    {
+      "uniqueName": "ServiceRequestRibbons",
+      "friendlyName": "Service Request Ribbons",
+      "version": "1.0.0.0",
+      "isManaged": false,
+      "solutionId": "3f581120-8a64-4eba-b2cd-5073dec8d288"
     },
     {
       "uniqueName": "AnalysisWorkspaceSolution",
@@ -100,7 +135,7 @@
     {
       "uniqueName": "CommunicationTimelineSolution",
       "friendlyName": "Communication Timeline Solution",
-      "version": "1.0.4",
+      "version": "1.0.13",
       "isManaged": false,
       "solutionId": "409c5546-abc5-48ed-a807-5f5c09a3b4ff"
     },
@@ -128,9 +163,16 @@
     {
       "uniqueName": "ScopeConfigEditorSolution",
       "friendlyName": "Scope Config Editor Solution",
-      "version": "1.3.0",
+      "version": "1.3.4",
       "isManaged": false,
       "solutionId": "838b4cbb-3f82-47e9-86a9-6520bc608cc7"
+    },
+    {
+      "uniqueName": "SpaarkeThemeSwitchRibbons",
+      "friendlyName": "Spaarke Theme Switch Ribbons",
+      "version": "1.0.0.0",
+      "isManaged": false,
+      "solutionId": "47327151-4b77-400f-92ec-6681c4e041bc"
     },
     {
       "uniqueName": "ThemeMenuRibbons",
@@ -156,7 +198,7 @@
     {
       "uniqueName": "CommunicationConnectionsSolution",
       "friendlyName": "Communication Connections Solution",
-      "version": "1.7.2",
+      "version": "1.8.1",
       "isManaged": false,
       "solutionId": "e36daf9d-cb52-44e3-9e71-78488d27305c"
     },
@@ -266,6 +308,13 @@
       "solutionId": "7576f7ed-c72e-f111-88b5-7c1e525abd8b"
     },
     {
+      "uniqueName": "SpaarkeProjectMatterLinkRibbons",
+      "friendlyName": "Spaarke Project Matter Link Ribbons",
+      "version": "1.0.0.0",
+      "isManaged": false,
+      "solutionId": "68ef2f70-a2d5-f111-84e8-7c1e5269f3f9"
+    },
+    {
       "uniqueName": "CommunicationRibbons",
       "friendlyName": "Communication Ribbons",
       "version": "1.0.0",
@@ -310,7 +359,7 @@
     {
       "uniqueName": "SpaarkeMaster",
       "friendlyName": "Spaarke Master",
-      "version": "1.2.3.1",
+      "version": "1.3.7.0",
       "isManaged": false,
       "solutionId": "678e07b0-2c9f-f111-aaad-7ced8ddc4a05"
     },
@@ -336,9 +385,16 @@
       "solutionId": "fbfef485-e2a8-4b04-a795-7fa607402903"
     },
     {
+      "uniqueName": "BillingEventRibbons",
+      "friendlyName": "Billing Event Ribbons",
+      "version": "1.0.0.0",
+      "isManaged": false,
+      "solutionId": "9897de34-4cb0-4f9f-8cc9-8bf40f9cf70b"
+    },
+    {
       "uniqueName": "SpaarkeDocumentRelationshipViewer",
       "friendlyName": "Spaarke Document Relationship Viewer",
-      "version": "1.0.38",
+      "version": "1.0.43",
       "isManaged": false,
       "solutionId": "6e676d7a-f337-4e83-92ad-8e2a3492e78c"
     },
@@ -350,6 +406,13 @@
       "solutionId": "4da598c2-d905-4411-b7ca-8f0875f387ff"
     },
     {
+      "uniqueName": "RecordSectionPcf",
+      "friendlyName": "Spaarke Record Section PCF",
+      "version": "1.0.1.0",
+      "isManaged": false,
+      "solutionId": "1639f209-171f-4709-9d34-8f160a20fdfb"
+    },
+    {
       "uniqueName": "NoAccessEntryRibbons",
       "friendlyName": "No Access Entry Ribbons",
       "version": "1.0.0.0",
@@ -359,28 +422,28 @@
     {
       "uniqueName": "SpaarkeRelatedDocumentCount",
       "friendlyName": "Spaarke Related Document Count",
-      "version": "1.21.6",
+      "version": "1.21.13",
       "isManaged": false,
       "solutionId": "728875d9-f6b1-4e7c-8e37-a35c5891af17"
     },
     {
       "uniqueName": "VisualHostSolution",
       "friendlyName": "Visual Host Solution",
-      "version": "1.4.40",
+      "version": "1.4.45",
       "isManaged": false,
       "solutionId": "530ec3c6-4e5c-4e1c-b42b-a5f67a8fb925"
     },
     {
       "uniqueName": "TrackingFieldTrioSolution",
       "friendlyName": "Tracking Field Trio Solution",
-      "version": "1.0.47",
+      "version": "1.0.74",
       "isManaged": false,
       "solutionId": "df7d9f81-22cd-4962-966a-a81697c885a8"
     },
     {
       "uniqueName": "RegardingResolverSolution",
       "friendlyName": "Regarding Resolver Solution",
-      "version": "1.6.2",
+      "version": "1.6.13",
       "isManaged": false,
       "solutionId": "91915a56-c8d4-4762-9b7c-a8e02b6d3d0e"
     },
@@ -390,13 +453,6 @@
       "version": "1.0.1",
       "isManaged": false,
       "solutionId": "1fcb07f8-2023-48bb-a597-ae1e65bdc952"
-    },
-    {
-      "uniqueName": "MatterHeaderPcf",
-      "friendlyName": "Matter Header PCF",
-      "version": "1.0.22.0",
-      "isManaged": false,
-      "solutionId": "f5890fb3-8cb7-42a2-8d16-afdbc7af3856"
     },
     {
       "uniqueName": "SpaarkeEventCalendarFilter",
@@ -422,14 +478,14 @@
     {
       "uniqueName": "UpdateRelatedButtonSolution",
       "friendlyName": "Update Related Button Solution",
-      "version": "1.0.1",
+      "version": "1.0.4",
       "isManaged": false,
       "solutionId": "410198d3-b1a8-47cb-9d8c-bd2066a72d2f"
     },
     {
       "uniqueName": "RecordHeaderPcf",
       "friendlyName": "Spaarke Record Header PCF",
-      "version": "1.1.12.0",
+      "version": "1.1.17.0",
       "isManaged": false,
       "solutionId": "0eed7291-6ba7-44c3-8db1-c8a730897a2d"
     },
@@ -443,7 +499,7 @@
     {
       "uniqueName": "CommunicationActionsSolution",
       "friendlyName": "Communication Actions Solution",
-      "version": "1.3.19",
+      "version": "1.3.34",
       "isManaged": false,
       "solutionId": "12002970-ea95-423f-8066-d19a9eae98d9"
     },
@@ -457,14 +513,14 @@
     {
       "uniqueName": "CommunicationTimelineRegardingSolution",
       "friendlyName": "Communication Timeline Regarding Solution",
-      "version": "1.0.3",
+      "version": "1.0.11",
       "isManaged": false,
       "solutionId": "adad5bbe-1242-46ff-86e6-d8dd94e29251"
     },
     {
       "uniqueName": "SpaarkeSemanticSearch",
       "friendlyName": "Spaarke Semantic Search",
-      "version": "1.1.85",
+      "version": "1.1.101",
       "isManaged": false,
       "solutionId": "3b31f082-4468-4b55-824e-e1269c920088"
     },
@@ -478,14 +534,14 @@
     {
       "uniqueName": "SpaarkeSpeDocumentViewer",
       "friendlyName": "Spaarke SPE Document Viewer",
-      "version": "1.0.29",
+      "version": "1.0.34",
       "isManaged": false,
       "solutionId": "57e8d662-1e3c-452f-8012-f0979621d2a7"
     },
     {
       "uniqueName": "CommunicationAttachmentsSolution",
       "friendlyName": "Communication Attachments Solution",
-      "version": "1.3.3",
+      "version": "1.3.10",
       "isManaged": false,
       "solutionId": "1905976c-7874-4093-ba1c-f0d04cf1b88a"
     },
@@ -529,11 +585,11 @@
     },
     {
       "typeName": "Attribute",
-      "count": 492
+      "count": 510
     },
     {
       "typeName": "CanvasApp",
-      "count": 8
+      "count": 2
     },
     {
       "typeName": "Chart",
@@ -541,47 +597,47 @@
     },
     {
       "typeName": "ComponentType_10072",
-      "count": 3
+      "count": 4
     },
     {
       "typeName": "ComponentType_10075",
-      "count": 69
+      "count": 70
     },
     {
       "typeName": "ComponentType_10136",
-      "count": 1
+      "count": 2
     },
     {
       "typeName": "ComponentType_10137",
-      "count": 2
+      "count": 4
     },
     {
       "typeName": "ComponentType_10138",
-      "count": 1
-    },
-    {
-      "typeName": "ComponentType_10139",
-      "count": 6
-    },
-    {
-      "typeName": "ComponentType_10141",
-      "count": 181
-    },
-    {
-      "typeName": "ComponentType_10188",
       "count": 2
     },
     {
+      "typeName": "ComponentType_10139",
+      "count": 7
+    },
+    {
+      "typeName": "ComponentType_10141",
+      "count": 215
+    },
+    {
+      "typeName": "ComponentType_10188",
+      "count": 4
+    },
+    {
       "typeName": "ComponentType_10189",
-      "count": 26
+      "count": 52
     },
     {
       "typeName": "ComponentType_10198",
-      "count": 1
+      "count": 2
     },
     {
       "typeName": "ComponentType_10200",
-      "count": 1
+      "count": 2
     },
     {
       "typeName": "ComponentType_10302",
@@ -593,15 +649,15 @@
     },
     {
       "typeName": "ComponentType_10314",
-      "count": 488
+      "count": 506
     },
     {
       "typeName": "ComponentType_10788",
-      "count": 1
+      "count": 2
     },
     {
       "typeName": "ComponentType_14",
-      "count": 15
+      "count": 17
     },
     {
       "typeName": "ComponentType_50",
@@ -609,15 +665,15 @@
     },
     {
       "typeName": "ComponentType_70",
-      "count": 10
+      "count": 16
     },
     {
       "typeName": "CustomControl",
-      "count": 59
+      "count": 54
     },
     {
       "typeName": "Entity",
-      "count": 465
+      "count": 609
     },
     {
       "typeName": "EntityRelationship",
@@ -633,11 +689,11 @@
     },
     {
       "typeName": "OptionSet",
-      "count": 77
+      "count": 88
     },
     {
       "typeName": "Role",
-      "count": 31
+      "count": 36
     },
     {
       "typeName": "SavedQuery",
@@ -653,7 +709,7 @@
     },
     {
       "typeName": "WebResource",
-      "count": 594
+      "count": 613
     }
   ],
   "distinctComponents": [
@@ -733,6 +789,13 @@
       "ObjectId": "02ac9b39-91fa-4022-ae73-bcd895485355",
       "RootBehavior": null,
       "InSolutions": "SPRKDOCINTELLIGENCE"
+    },
+    {
+      "ComponentType": 2,
+      "ComponentTypeName": "Attribute",
+      "ObjectId": "039c0734-1cb8-4004-82b1-4ea0e16ef940",
+      "RootBehavior": null,
+      "InSolutions": "SpaarkeMaster"
     },
     {
       "ComponentType": 2,
@@ -1521,6 +1584,13 @@
     {
       "ComponentType": 2,
       "ComponentTypeName": "Attribute",
+      "ObjectId": "4a45ce14-04c8-f111-a05c-0022482913fc",
+      "RootBehavior": null,
+      "InSolutions": "SpaarkeMaster,SpaarkeCore"
+    },
+    {
+      "ComponentType": 2,
+      "ComponentTypeName": "Attribute",
       "ObjectId": "4b02ed7f-89be-f111-aaaf-0022482913fc",
       "RootBehavior": null,
       "InSolutions": "SpaarkeMaster,SpaarkeCore"
@@ -1605,6 +1675,13 @@
     {
       "ComponentType": 2,
       "ComponentTypeName": "Attribute",
+      "ObjectId": "505fd41c-04c8-f111-a05c-3833c5e9614d",
+      "RootBehavior": null,
+      "InSolutions": "SpaarkeMaster,SpaarkeCore"
+    },
+    {
+      "ComponentType": 2,
+      "ComponentTypeName": "Attribute",
       "ObjectId": "5075d394-63a2-f011-bbd3-6045bdeb2c34",
       "RootBehavior": 0,
       "InSolutions": "spaarke_core"
@@ -1656,7 +1733,14 @@
       "ComponentTypeName": "Attribute",
       "ObjectId": "5440e7bc-c19c-f111-b8de-7ced8ddc4a05",
       "RootBehavior": null,
-      "InSolutions": "SpaarkeMaster"
+      "InSolutions": "SpaarkeMaster,SpaarkeCore"
+    },
+    {
+      "ComponentType": 2,
+      "ComponentTypeName": "Attribute",
+      "ObjectId": "5470cb2e-7ad2-f111-a05b-002248359bb2",
+      "RootBehavior": null,
+      "InSolutions": "SpaarkeMaster,SpaarkeCore"
     },
     {
       "ComponentType": 2,
@@ -1874,6 +1958,13 @@
       "ObjectId": "6770acd9-4481-f111-ab0f-70a8a590c51c",
       "RootBehavior": null,
       "InSolutions": "SpaarkeMaster"
+    },
+    {
+      "ComponentType": 2,
+      "ComponentTypeName": "Attribute",
+      "ObjectId": "67f46c57-7ad2-f111-a05b-002248359bb2",
+      "RootBehavior": null,
+      "InSolutions": "SpaarkeMaster,SpaarkeCore"
     },
     {
       "ComponentType": 2,
@@ -2501,6 +2592,13 @@
     {
       "ComponentType": 2,
       "ComponentTypeName": "Attribute",
+      "ObjectId": "99116f00-04c8-f111-a05c-0022482913fc",
+      "RootBehavior": null,
+      "InSolutions": "SpaarkeMaster,SpaarkeCore"
+    },
+    {
+      "ComponentType": 2,
+      "ComponentTypeName": "Attribute",
       "ObjectId": "994a4706-f7e4-f011-8406-7c1e520aa4df",
       "RootBehavior": null,
       "InSolutions": "SPRKDOCINTELLIGENCE"
@@ -2907,6 +3005,13 @@
     {
       "ComponentType": 2,
       "ComponentTypeName": "Attribute",
+      "ObjectId": "befdb226-04c8-f111-a05c-7c1e52154cae",
+      "RootBehavior": null,
+      "InSolutions": "SpaarkeMaster,SpaarkeCore"
+    },
+    {
+      "ComponentType": 2,
+      "ComponentTypeName": "Attribute",
       "ObjectId": "bfd684e9-3301-f111-8407-7ced8d1dc988",
       "RootBehavior": 0,
       "InSolutions": "SPRKDOCINTELLIGENCE"
@@ -2959,6 +3064,13 @@
       "ObjectId": "c24a4706-f7e4-f011-8406-7c1e520aa4df",
       "RootBehavior": null,
       "InSolutions": "SPRKDOCINTELLIGENCE"
+    },
+    {
+      "ComponentType": 2,
+      "ComponentTypeName": "Attribute",
+      "ObjectId": "c3643df8-03c8-f111-a05a-7c1e520a989f",
+      "RootBehavior": null,
+      "InSolutions": "SpaarkeMaster,SpaarkeCore"
     },
     {
       "ComponentType": 2,
@@ -3572,6 +3684,13 @@
     {
       "ComponentType": 2,
       "ComponentTypeName": "Attribute",
+      "ObjectId": "f6ebfd4b-7ad2-f111-a05b-00224829aef9",
+      "RootBehavior": null,
+      "InSolutions": "SpaarkeMaster,SpaarkeCore"
+    },
+    {
+      "ComponentType": 2,
+      "ComponentTypeName": "Attribute",
       "ObjectId": "f6f424e7-38bd-4c1a-8c16-300f47ec3e81",
       "RootBehavior": null,
       "InSolutions": "SPRKDOCINTELLIGENCE"
@@ -3684,28 +3803,7 @@
     {
       "ComponentType": 300,
       "ComponentTypeName": "CanvasApp",
-      "ObjectId": "1118454c-4886-4788-9028-3c645dfef97f",
-      "RootBehavior": 0,
-      "InSolutions": "SPRKDOCINTELLIGENCE,SpaarkeCore"
-    },
-    {
-      "ComponentType": 300,
-      "ComponentTypeName": "CanvasApp",
       "ObjectId": "80ee5f36-d1ad-4c3f-a241-d6ef1770c62b",
-      "RootBehavior": 0,
-      "InSolutions": "SPRKDOCINTELLIGENCE,SpaarkeCore"
-    },
-    {
-      "ComponentType": 300,
-      "ComponentTypeName": "CanvasApp",
-      "ObjectId": "cb8dcd7e-517c-4e0e-aaac-90d978d65522",
-      "RootBehavior": 0,
-      "InSolutions": "SPRKDOCINTELLIGENCE,SpaarkeCore"
-    },
-    {
-      "ComponentType": 300,
-      "ComponentTypeName": "CanvasApp",
-      "ObjectId": "f077022c-96c4-48ba-9bdd-b6af4b035a1e",
       "RootBehavior": 0,
       "InSolutions": "SPRKDOCINTELLIGENCE,SpaarkeCore"
     },
@@ -3736,6 +3834,13 @@
       "ObjectId": "42ac24db-9454-f111-a825-7c1e520aa4df",
       "RootBehavior": 0,
       "InSolutions": "SpaarkeCore"
+    },
+    {
+      "ComponentType": 10072,
+      "ComponentTypeName": "ComponentType_10072",
+      "ObjectId": "ed5d8a1f-6aee-f111-84ea-00224829aef9",
+      "RootBehavior": 0,
+      "InSolutions": "SpaarkeMaster"
     },
     {
       "ComponentType": 10075,
@@ -3864,39 +3969,46 @@
       "InSolutions": "SpaarkeMaster"
     },
     {
+      "ComponentType": 10075,
+      "ComponentTypeName": "ComponentType_10075",
+      "ObjectId": "fd858e3e-9fed-f111-a5eb-000d3a565537",
+      "RootBehavior": 0,
+      "InSolutions": "SpaarkeMaster"
+    },
+    {
       "ComponentType": 10136,
       "ComponentTypeName": "ComponentType_10136",
       "ObjectId": "147065e8-bd88-41c4-8fce-b46ef68370a0",
       "RootBehavior": 0,
-      "InSolutions": "SpaarkeCore"
+      "InSolutions": "SpaarkeMaster,SpaarkeCore"
     },
     {
       "ComponentType": 10137,
       "ComponentTypeName": "ComponentType_10137",
       "ObjectId": "cd1e8215-f41a-4988-b887-a83e7691af99",
       "RootBehavior": 0,
-      "InSolutions": "SpaarkeCore"
+      "InSolutions": "SpaarkeMaster,SpaarkeCore"
     },
     {
       "ComponentType": 10137,
       "ComponentTypeName": "ComponentType_10137",
       "ObjectId": "e080370b-7b9d-44b4-9e71-f3874a9591ff",
       "RootBehavior": 0,
-      "InSolutions": "SpaarkeCore"
+      "InSolutions": "SpaarkeMaster,SpaarkeCore"
     },
     {
       "ComponentType": 10138,
       "ComponentTypeName": "ComponentType_10138",
       "ObjectId": "2af9757f-d90b-49e9-a8c5-971164ec85f1",
       "RootBehavior": 0,
-      "InSolutions": "SpaarkeCore"
+      "InSolutions": "SpaarkeMaster,SpaarkeCore"
     },
     {
       "ComponentType": 10139,
       "ComponentTypeName": "ComponentType_10139",
       "ObjectId": "56fe91c7-78ce-42e1-8378-d014d21571ae",
       "RootBehavior": 0,
-      "InSolutions": "SpaarkeCore"
+      "InSolutions": "SpaarkeMaster,SpaarkeCore"
     },
     {
       "ComponentType": 10139,
@@ -3964,6 +4076,13 @@
     {
       "ComponentType": 10141,
       "ComponentTypeName": "ComponentType_10141",
+      "ObjectId": "0555187f-f7cc-f111-a05b-000d3a1b61ae",
+      "RootBehavior": 0,
+      "InSolutions": "SpaarkeMaster"
+    },
+    {
+      "ComponentType": 10141,
+      "ComponentTypeName": "ComponentType_10141",
       "ObjectId": "05a01db4-086c-f111-ab0d-7c1e525950bd",
       "RootBehavior": 0,
       "InSolutions": "SpaarkeMaster,SpaarkeAdmin"
@@ -4001,7 +4120,14 @@
       "ComponentTypeName": "ComponentType_10141",
       "ObjectId": "0a2f794c-ac56-4dac-a524-2d1d619d82b9",
       "RootBehavior": 0,
-      "InSolutions": "SpaarkeCore"
+      "InSolutions": "SpaarkeMaster,SpaarkeCore"
+    },
+    {
+      "ComponentType": 10141,
+      "ComponentTypeName": "ComponentType_10141",
+      "ObjectId": "0a55187f-f7cc-f111-a05b-000d3a1b61ae",
+      "RootBehavior": 0,
+      "InSolutions": "SpaarkeMaster"
     },
     {
       "ComponentType": 10141,
@@ -4016,6 +4142,13 @@
       "ObjectId": "0ba01db4-086c-f111-ab0d-7c1e525950bd",
       "RootBehavior": 0,
       "InSolutions": "SpaarkeMaster,SpaarkeAdmin"
+    },
+    {
+      "ComponentType": 10141,
+      "ComponentTypeName": "ComponentType_10141",
+      "ObjectId": "0e55187f-f7cc-f111-a05b-000d3a1b61ae",
+      "RootBehavior": 0,
+      "InSolutions": "SpaarkeMaster"
     },
     {
       "ComponentType": 10141,
@@ -4036,7 +4169,7 @@
       "ComponentTypeName": "ComponentType_10141",
       "ObjectId": "3dc320ec-cc74-4967-ac97-9d9367eff19d",
       "RootBehavior": 0,
-      "InSolutions": "SpaarkeCore"
+      "InSolutions": "SpaarkeMaster,SpaarkeCore"
     },
     {
       "ComponentType": 10141,
@@ -4064,7 +4197,7 @@
       "ComponentTypeName": "ComponentType_10141",
       "ObjectId": "50c7d992-9be5-4ddd-9e67-61207e4c3761",
       "RootBehavior": 0,
-      "InSolutions": "SpaarkeCore"
+      "InSolutions": "SpaarkeMaster,SpaarkeCore"
     },
     {
       "ComponentType": 10141,
@@ -4253,7 +4386,7 @@
       "ComponentTypeName": "ComponentType_10141",
       "ObjectId": "9983e954-1b60-465d-a53d-444c1b02402e",
       "RootBehavior": 0,
-      "InSolutions": "SpaarkeCore"
+      "InSolutions": "SpaarkeMaster,SpaarkeCore"
     },
     {
       "ComponentType": 10141,
@@ -4280,6 +4413,13 @@
       "ComponentType": 10141,
       "ComponentTypeName": "ComponentType_10141",
       "ObjectId": "9ce12155-2256-f111-a825-7c1e527e3bde",
+      "RootBehavior": 0,
+      "InSolutions": "SpaarkeMaster"
+    },
+    {
+      "ComponentType": 10141,
+      "ComponentTypeName": "ComponentType_10141",
+      "ObjectId": "9cf8c736-5fc9-f111-a05a-7c1e527d3367",
       "RootBehavior": 0,
       "InSolutions": "SpaarkeMaster"
     },
@@ -4342,6 +4482,13 @@
     {
       "ComponentType": 10141,
       "ComponentTypeName": "ComponentType_10141",
+      "ObjectId": "a50aae8e-aef4-f111-a5eb-7ced8d1a7efb",
+      "RootBehavior": 0,
+      "InSolutions": "SpaarkeMaster"
+    },
+    {
+      "ComponentType": 10141,
+      "ComponentTypeName": "ComponentType_10141",
       "ObjectId": "a5776a08-f3c3-f111-a05a-000d3a17f940",
       "RootBehavior": 0,
       "InSolutions": "SpaarkeMaster"
@@ -4393,7 +4540,7 @@
       "ComponentTypeName": "ComponentType_10141",
       "ObjectId": "a9f54e2e-47c7-44ef-acea-ee8daab0435e",
       "RootBehavior": 0,
-      "InSolutions": "SpaarkeCore"
+      "InSolutions": "SpaarkeMaster,SpaarkeCore"
     },
     {
       "ComponentType": 10141,
@@ -4489,6 +4636,13 @@
     {
       "ComponentType": 10141,
       "ComponentTypeName": "ComponentType_10141",
+      "ObjectId": "b70aae8e-aef4-f111-a5eb-7ced8d1a7efb",
+      "RootBehavior": 0,
+      "InSolutions": "SpaarkeMaster"
+    },
+    {
+      "ComponentType": 10141,
+      "ComponentTypeName": "ComponentType_10141",
       "ObjectId": "b7e12155-2256-f111-a825-7c1e527e3bde",
       "RootBehavior": 0,
       "InSolutions": "SpaarkeMaster"
@@ -4517,6 +4671,13 @@
     {
       "ComponentType": 10141,
       "ComponentTypeName": "ComponentType_10141",
+      "ObjectId": "bb0aae8e-aef4-f111-a5eb-7ced8d1a7efb",
+      "RootBehavior": 0,
+      "InSolutions": "SpaarkeMaster"
+    },
+    {
+      "ComponentType": 10141,
+      "ComponentTypeName": "ComponentType_10141",
       "ObjectId": "bbe12155-2256-f111-a825-7c1e527e3bde",
       "RootBehavior": 0,
       "InSolutions": "SpaarkeMaster"
@@ -4539,6 +4700,13 @@
       "ComponentType": 10141,
       "ComponentTypeName": "ComponentType_10141",
       "ObjectId": "bee12155-2256-f111-a825-7c1e527e3bde",
+      "RootBehavior": 0,
+      "InSolutions": "SpaarkeMaster"
+    },
+    {
+      "ComponentType": 10141,
+      "ComponentTypeName": "ComponentType_10141",
+      "ObjectId": "bf0aae8e-aef4-f111-a5eb-7ced8d1a7efb",
       "RootBehavior": 0,
       "InSolutions": "SpaarkeMaster"
     },
@@ -4587,6 +4755,13 @@
     {
       "ComponentType": 10141,
       "ComponentTypeName": "ComponentType_10141",
+      "ObjectId": "c30aae8e-aef4-f111-a5eb-7ced8d1a7efb",
+      "RootBehavior": 0,
+      "InSolutions": "SpaarkeMaster"
+    },
+    {
+      "ComponentType": 10141,
+      "ComponentTypeName": "ComponentType_10141",
       "ObjectId": "c3a91dc4-d090-f111-b8dc-7c1e527d3367",
       "RootBehavior": 0,
       "InSolutions": "SpaarkeMaster"
@@ -4629,6 +4804,13 @@
     {
       "ComponentType": 10141,
       "ComponentTypeName": "ComponentType_10141",
+      "ObjectId": "c70aae8e-aef4-f111-a5eb-7ced8d1a7efb",
+      "RootBehavior": 0,
+      "InSolutions": "SpaarkeMaster"
+    },
+    {
+      "ComponentType": 10141,
+      "ComponentTypeName": "ComponentType_10141",
       "ObjectId": "c7e12155-2256-f111-a825-7c1e527e3bde",
       "RootBehavior": 0,
       "InSolutions": "SpaarkeMaster"
@@ -4651,6 +4833,13 @@
       "ComponentType": 10141,
       "ComponentTypeName": "ComponentType_10141",
       "ObjectId": "cae12155-2256-f111-a825-7c1e527e3bde",
+      "RootBehavior": 0,
+      "InSolutions": "SpaarkeMaster"
+    },
+    {
+      "ComponentType": 10141,
+      "ComponentTypeName": "ComponentType_10141",
+      "ObjectId": "cb0aae8e-aef4-f111-a5eb-7ced8d1a7efb",
       "RootBehavior": 0,
       "InSolutions": "SpaarkeMaster"
     },
@@ -4692,9 +4881,16 @@
     {
       "ComponentType": 10141,
       "ComponentTypeName": "ComponentType_10141",
+      "ObjectId": "d10aae8e-aef4-f111-a5eb-7ced8d1a7efb",
+      "RootBehavior": 0,
+      "InSolutions": "SpaarkeMaster"
+    },
+    {
+      "ComponentType": 10141,
+      "ComponentTypeName": "ComponentType_10141",
       "ObjectId": "d1deae25-7716-4d05-937b-174f7e906997",
       "RootBehavior": 0,
-      "InSolutions": "SpaarkeCore"
+      "InSolutions": "SpaarkeMaster,SpaarkeCore"
     },
     {
       "ComponentType": 10141,
@@ -4755,6 +4951,13 @@
     {
       "ComponentType": 10141,
       "ComponentTypeName": "ComponentType_10141",
+      "ObjectId": "d60aae8e-aef4-f111-a5eb-7ced8d1a7efb",
+      "RootBehavior": 0,
+      "InSolutions": "SpaarkeMaster"
+    },
+    {
+      "ComponentType": 10141,
+      "ComponentTypeName": "ComponentType_10141",
       "ObjectId": "d6cb461d-f2c3-f111-a05a-000d3a17f940",
       "RootBehavior": 0,
       "InSolutions": "SpaarkeMaster"
@@ -4797,7 +5000,49 @@
     {
       "ComponentType": 10141,
       "ComponentTypeName": "ComponentType_10141",
+      "ObjectId": "da0aae8e-aef4-f111-a5eb-7ced8d1a7efb",
+      "RootBehavior": 0,
+      "InSolutions": "SpaarkeMaster"
+    },
+    {
+      "ComponentType": 10141,
+      "ComponentTypeName": "ComponentType_10141",
       "ObjectId": "dacb461d-f2c3-f111-a05a-000d3a17f940",
+      "RootBehavior": 0,
+      "InSolutions": "SpaarkeMaster"
+    },
+    {
+      "ComponentType": 10141,
+      "ComponentTypeName": "ComponentType_10141",
+      "ObjectId": "df0aae8e-aef4-f111-a5eb-7ced8d1a7efb",
+      "RootBehavior": 0,
+      "InSolutions": "SpaarkeMaster"
+    },
+    {
+      "ComponentType": 10141,
+      "ComponentTypeName": "ComponentType_10141",
+      "ObjectId": "e20aae8e-aef4-f111-a5eb-7ced8d1a7efb",
+      "RootBehavior": 0,
+      "InSolutions": "SpaarkeMaster"
+    },
+    {
+      "ComponentType": 10141,
+      "ComponentTypeName": "ComponentType_10141",
+      "ObjectId": "e21f90dd-d3d7-f111-84e8-7c1e527d3367",
+      "RootBehavior": 0,
+      "InSolutions": "SpaarkeMaster"
+    },
+    {
+      "ComponentType": 10141,
+      "ComponentTypeName": "ComponentType_10141",
+      "ObjectId": "e60aae8e-aef4-f111-a5eb-7ced8d1a7efb",
+      "RootBehavior": 0,
+      "InSolutions": "SpaarkeMaster"
+    },
+    {
+      "ComponentType": 10141,
+      "ComponentTypeName": "ComponentType_10141",
+      "ObjectId": "e61f90dd-d3d7-f111-84e8-7c1e527d3367",
       "RootBehavior": 0,
       "InSolutions": "SpaarkeMaster"
     },
@@ -4811,7 +5056,21 @@
     {
       "ComponentType": 10141,
       "ComponentTypeName": "ComponentType_10141",
+      "ObjectId": "e81f90dd-d3d7-f111-84e8-7c1e527d3367",
+      "RootBehavior": 0,
+      "InSolutions": "SpaarkeMaster"
+    },
+    {
+      "ComponentType": 10141,
+      "ComponentTypeName": "ComponentType_10141",
       "ObjectId": "eae52725-2098-f111-b8dd-70a8a542fad5",
+      "RootBehavior": 0,
+      "InSolutions": "SpaarkeMaster"
+    },
+    {
+      "ComponentType": 10141,
+      "ComponentTypeName": "ComponentType_10141",
+      "ObjectId": "ec0aae8e-aef4-f111-a5eb-7ced8d1a7efb",
       "RootBehavior": 0,
       "InSolutions": "SpaarkeMaster"
     },
@@ -4832,6 +5091,13 @@
     {
       "ComponentType": 10141,
       "ComponentTypeName": "ComponentType_10141",
+      "ObjectId": "ef0aae8e-aef4-f111-a5eb-7ced8d1a7efb",
+      "RootBehavior": 0,
+      "InSolutions": "SpaarkeMaster"
+    },
+    {
+      "ComponentType": 10141,
+      "ComponentTypeName": "ComponentType_10141",
       "ObjectId": "ef9f1db4-086c-f111-ab0d-7c1e525950bd",
       "RootBehavior": 0,
       "InSolutions": "SpaarkeMaster,SpaarkeAdmin"
@@ -4848,7 +5114,7 @@
       "ComponentTypeName": "ComponentType_10141",
       "ObjectId": "f0c9ad98-eaa0-4c2c-85ba-5d612fbc6dfe",
       "RootBehavior": 0,
-      "InSolutions": "SpaarkeCore"
+      "InSolutions": "SpaarkeMaster,SpaarkeCore"
     },
     {
       "ComponentType": 10141,
@@ -4875,6 +5141,13 @@
       "ComponentType": 10141,
       "ComponentTypeName": "ComponentType_10141",
       "ObjectId": "f3b8f26c-3597-f111-b8dc-000d3a1f0067",
+      "RootBehavior": 0,
+      "InSolutions": "SpaarkeMaster"
+    },
+    {
+      "ComponentType": 10141,
+      "ComponentTypeName": "ComponentType_10141",
+      "ObjectId": "f454187f-f7cc-f111-a05b-000d3a1b61ae",
       "RootBehavior": 0,
       "InSolutions": "SpaarkeMaster"
     },
@@ -4909,9 +5182,23 @@
     {
       "ComponentType": 10141,
       "ComponentTypeName": "ComponentType_10141",
+      "ObjectId": "f71cea0b-2dc7-f111-a05c-000d3a1f0067",
+      "RootBehavior": 0,
+      "InSolutions": "SpaarkeMaster"
+    },
+    {
+      "ComponentType": 10141,
+      "ComponentTypeName": "ComponentType_10141",
       "ObjectId": "f79f1db4-086c-f111-ab0d-7c1e525950bd",
       "RootBehavior": 0,
       "InSolutions": "SpaarkeMaster,SpaarkeAdmin"
+    },
+    {
+      "ComponentType": 10141,
+      "ComponentTypeName": "ComponentType_10141",
+      "ObjectId": "f854187f-f7cc-f111-a05b-000d3a1b61ae",
+      "RootBehavior": 0,
+      "InSolutions": "SpaarkeMaster"
     },
     {
       "ComponentType": 10141,
@@ -4951,6 +5238,13 @@
     {
       "ComponentType": 10141,
       "ComponentTypeName": "ComponentType_10141",
+      "ObjectId": "fc54187f-f7cc-f111-a05b-000d3a1b61ae",
+      "RootBehavior": 0,
+      "InSolutions": "SpaarkeMaster"
+    },
+    {
+      "ComponentType": 10141,
+      "ComponentTypeName": "ComponentType_10141",
       "ObjectId": "fc9f1db4-086c-f111-ab0d-7c1e525950bd",
       "RootBehavior": 0,
       "InSolutions": "SpaarkeMaster,SpaarkeAdmin"
@@ -4961,6 +5255,13 @@
       "ObjectId": "fd9f1db4-086c-f111-ab0d-7c1e525950bd",
       "RootBehavior": 0,
       "InSolutions": "SpaarkeMaster,SpaarkeAdmin"
+    },
+    {
+      "ComponentType": 10141,
+      "ComponentTypeName": "ComponentType_10141",
+      "ObjectId": "fe54187f-f7cc-f111-a05b-000d3a1b61ae",
+      "RootBehavior": 0,
+      "InSolutions": "SpaarkeMaster"
     },
     {
       "ComponentType": 10141,
@@ -4981,210 +5282,210 @@
       "ComponentTypeName": "ComponentType_10188",
       "ObjectId": "58073451-7250-f111-bec7-7c1e520aa4df",
       "RootBehavior": 0,
-      "InSolutions": "SpaarkeCore"
+      "InSolutions": "SpaarkeMaster,SpaarkeCore"
     },
     {
       "ComponentType": 10188,
       "ComponentTypeName": "ComponentType_10188",
       "ObjectId": "bbdfe487-9454-f111-a825-7ced8d1dc988",
       "RootBehavior": 0,
-      "InSolutions": "SpaarkeCore"
+      "InSolutions": "SpaarkeMaster,SpaarkeCore"
     },
     {
       "ComponentType": 10189,
       "ComponentTypeName": "ComponentType_10189",
       "ObjectId": "0b81d72c-f22e-4869-b7f4-ea97930abdb3",
       "RootBehavior": 0,
-      "InSolutions": "SpaarkeCore"
+      "InSolutions": "SpaarkeMaster,SpaarkeCore"
     },
     {
       "ComponentType": 10189,
       "ComponentTypeName": "ComponentType_10189",
       "ObjectId": "1d0949b3-6a2f-49e0-9dd0-e28cd518dce2",
       "RootBehavior": 0,
-      "InSolutions": "SpaarkeCore"
+      "InSolutions": "SpaarkeMaster,SpaarkeCore"
     },
     {
       "ComponentType": 10189,
       "ComponentTypeName": "ComponentType_10189",
       "ObjectId": "1f9f43da-68f7-49e6-9fea-2949baa3aed5",
       "RootBehavior": 0,
-      "InSolutions": "SpaarkeCore"
+      "InSolutions": "SpaarkeMaster,SpaarkeCore"
     },
     {
       "ComponentType": 10189,
       "ComponentTypeName": "ComponentType_10189",
       "ObjectId": "32dd77e3-57bc-4280-b746-b7af48dab3a1",
       "RootBehavior": 0,
-      "InSolutions": "SpaarkeCore"
+      "InSolutions": "SpaarkeMaster,SpaarkeCore"
     },
     {
       "ComponentType": 10189,
       "ComponentTypeName": "ComponentType_10189",
       "ObjectId": "39fddd13-f163-4d83-a2c5-0657c3c6bd81",
       "RootBehavior": 0,
-      "InSolutions": "SpaarkeCore"
+      "InSolutions": "SpaarkeMaster,SpaarkeCore"
     },
     {
       "ComponentType": 10189,
       "ComponentTypeName": "ComponentType_10189",
       "ObjectId": "42f73c93-e6a6-4686-9e2b-bcf95bf80e53",
       "RootBehavior": 0,
-      "InSolutions": "SpaarkeCore"
+      "InSolutions": "SpaarkeMaster,SpaarkeCore"
     },
     {
       "ComponentType": 10189,
       "ComponentTypeName": "ComponentType_10189",
       "ObjectId": "4d1fb854-aab8-4596-aaa5-f5561604a847",
       "RootBehavior": 0,
-      "InSolutions": "SpaarkeCore"
+      "InSolutions": "SpaarkeMaster,SpaarkeCore"
     },
     {
       "ComponentType": 10189,
       "ComponentTypeName": "ComponentType_10189",
       "ObjectId": "50416466-5767-4f60-a55e-a734b36466ff",
       "RootBehavior": 0,
-      "InSolutions": "SpaarkeCore"
+      "InSolutions": "SpaarkeMaster,SpaarkeCore"
     },
     {
       "ComponentType": 10189,
       "ComponentTypeName": "ComponentType_10189",
       "ObjectId": "515975d2-0699-4d28-99a0-4d79c7bbdd3a",
       "RootBehavior": 0,
-      "InSolutions": "SpaarkeCore"
+      "InSolutions": "SpaarkeMaster,SpaarkeCore"
     },
     {
       "ComponentType": 10189,
       "ComponentTypeName": "ComponentType_10189",
       "ObjectId": "547abfc4-c1cf-4966-b731-498054f3bc1b",
       "RootBehavior": 0,
-      "InSolutions": "SpaarkeCore"
+      "InSolutions": "SpaarkeMaster,SpaarkeCore"
     },
     {
       "ComponentType": 10189,
       "ComponentTypeName": "ComponentType_10189",
       "ObjectId": "5c2f11f5-5c7d-4e94-b8c8-823ee5ed3cd3",
       "RootBehavior": 0,
-      "InSolutions": "SpaarkeCore"
+      "InSolutions": "SpaarkeMaster,SpaarkeCore"
     },
     {
       "ComponentType": 10189,
       "ComponentTypeName": "ComponentType_10189",
       "ObjectId": "6bd784a0-7586-4ae7-9daa-ae2d56b5ab26",
       "RootBehavior": 0,
-      "InSolutions": "SpaarkeCore"
+      "InSolutions": "SpaarkeMaster,SpaarkeCore"
     },
     {
       "ComponentType": 10189,
       "ComponentTypeName": "ComponentType_10189",
       "ObjectId": "7f58dc1c-2754-42ca-955f-45df7cf3d6f8",
       "RootBehavior": 0,
-      "InSolutions": "SpaarkeCore"
+      "InSolutions": "SpaarkeMaster,SpaarkeCore"
     },
     {
       "ComponentType": 10189,
       "ComponentTypeName": "ComponentType_10189",
       "ObjectId": "91d7d16f-a038-47a1-a705-49e5a3a03f95",
       "RootBehavior": 0,
-      "InSolutions": "SpaarkeCore"
+      "InSolutions": "SpaarkeMaster,SpaarkeCore"
     },
     {
       "ComponentType": 10189,
       "ComponentTypeName": "ComponentType_10189",
       "ObjectId": "9fe9b0d2-8d5c-4d61-b891-bfa0c9a95032",
       "RootBehavior": 0,
-      "InSolutions": "SpaarkeCore"
+      "InSolutions": "SpaarkeMaster,SpaarkeCore"
     },
     {
       "ComponentType": 10189,
       "ComponentTypeName": "ComponentType_10189",
       "ObjectId": "a2f3dbdb-92bb-48fd-8028-c02d89ae78a6",
       "RootBehavior": 0,
-      "InSolutions": "SpaarkeCore"
+      "InSolutions": "SpaarkeMaster,SpaarkeCore"
     },
     {
       "ComponentType": 10189,
       "ComponentTypeName": "ComponentType_10189",
       "ObjectId": "a39a80b2-8b9c-4b5c-af9a-a565f6c1fe90",
       "RootBehavior": 0,
-      "InSolutions": "SpaarkeCore"
+      "InSolutions": "SpaarkeMaster,SpaarkeCore"
     },
     {
       "ComponentType": 10189,
       "ComponentTypeName": "ComponentType_10189",
       "ObjectId": "a5b1fed0-12bd-4aef-871f-b1cc52e6cd3d",
       "RootBehavior": 0,
-      "InSolutions": "SpaarkeCore"
+      "InSolutions": "SpaarkeMaster,SpaarkeCore"
     },
     {
       "ComponentType": 10189,
       "ComponentTypeName": "ComponentType_10189",
       "ObjectId": "b1f39cb9-8415-4575-ab16-9c7582d92a41",
       "RootBehavior": 0,
-      "InSolutions": "SpaarkeCore"
+      "InSolutions": "SpaarkeMaster,SpaarkeCore"
     },
     {
       "ComponentType": 10189,
       "ComponentTypeName": "ComponentType_10189",
       "ObjectId": "b4f5f3f4-644a-4abc-a2db-e0bc8aa6e062",
       "RootBehavior": 0,
-      "InSolutions": "SpaarkeCore"
+      "InSolutions": "SpaarkeMaster,SpaarkeCore"
     },
     {
       "ComponentType": 10189,
       "ComponentTypeName": "ComponentType_10189",
       "ObjectId": "b6a8edb9-e17b-422c-8c9b-1aa5354a34b9",
       "RootBehavior": 0,
-      "InSolutions": "SpaarkeCore"
+      "InSolutions": "SpaarkeMaster,SpaarkeCore"
     },
     {
       "ComponentType": 10189,
       "ComponentTypeName": "ComponentType_10189",
       "ObjectId": "be590260-8160-4ff0-9ae2-fc72f650af46",
       "RootBehavior": 0,
-      "InSolutions": "SpaarkeCore"
+      "InSolutions": "SpaarkeMaster,SpaarkeCore"
     },
     {
       "ComponentType": 10189,
       "ComponentTypeName": "ComponentType_10189",
       "ObjectId": "d08bdd89-6a7d-443e-a67f-1b133845a85d",
       "RootBehavior": 0,
-      "InSolutions": "SpaarkeCore"
+      "InSolutions": "SpaarkeMaster,SpaarkeCore"
     },
     {
       "ComponentType": 10189,
       "ComponentTypeName": "ComponentType_10189",
       "ObjectId": "d3ca420f-c69e-40d1-abf7-f6a16e9ce80d",
       "RootBehavior": 0,
-      "InSolutions": "SpaarkeCore"
+      "InSolutions": "SpaarkeMaster,SpaarkeCore"
     },
     {
       "ComponentType": 10189,
       "ComponentTypeName": "ComponentType_10189",
       "ObjectId": "dcb7daf4-0ad6-4bdc-9cba-f9eff129f808",
       "RootBehavior": 0,
-      "InSolutions": "SpaarkeCore"
+      "InSolutions": "SpaarkeMaster,SpaarkeCore"
     },
     {
       "ComponentType": 10189,
       "ComponentTypeName": "ComponentType_10189",
       "ObjectId": "f8b3ca1a-e271-4074-b2cd-bc68d4b383b3",
       "RootBehavior": 0,
-      "InSolutions": "SpaarkeCore"
+      "InSolutions": "SpaarkeMaster,SpaarkeCore"
     },
     {
       "ComponentType": 10198,
       "ComponentTypeName": "ComponentType_10198",
       "ObjectId": "c4994b80-7250-f111-bec7-7c1e520aa4df",
       "RootBehavior": 0,
-      "InSolutions": "SpaarkeCore"
+      "InSolutions": "SpaarkeMaster,SpaarkeCore"
     },
     {
       "ComponentType": 10200,
       "ComponentTypeName": "ComponentType_10200",
       "ObjectId": "1e61478a-9454-f111-a825-7c1e520aa4df",
       "RootBehavior": 0,
-      "InSolutions": "SpaarkeCore"
+      "InSolutions": "SpaarkeMaster,SpaarkeCore"
     },
     {
       "ComponentType": 10302,
@@ -5595,6 +5896,13 @@
     {
       "ComponentType": 10314,
       "ComponentTypeName": "ComponentType_10314",
+      "ObjectId": "04f10adb-4cf4-f111-a5ee-00224829aef9",
+      "RootBehavior": 0,
+      "InSolutions": "SpaarkeMaster"
+    },
+    {
+      "ComponentType": 10314,
+      "ComponentTypeName": "ComponentType_10314",
       "ObjectId": "04fcc655-5d9d-f011-bbd3-7c1e5217cd7c",
       "RootBehavior": 0,
       "InSolutions": "spaarke_core"
@@ -5840,6 +6148,13 @@
     {
       "ComponentType": 10314,
       "ComponentTypeName": "ComponentType_10314",
+      "ObjectId": "16807d1a-3acb-f111-a05d-0022482913fc",
+      "RootBehavior": 0,
+      "InSolutions": "SpaarkeMaster"
+    },
+    {
+      "ComponentType": 10314,
+      "ComponentTypeName": "ComponentType_10314",
       "ObjectId": "173ffc71-26fe-f011-8407-7c1e520aa4df",
       "RootBehavior": 0,
       "InSolutions": "SPRKDOCINTELLIGENCE"
@@ -6067,6 +6382,13 @@
       "ObjectId": "2b346de1-4308-f111-8406-7c1e525abd8b",
       "RootBehavior": 0,
       "InSolutions": "SPRKDOCINTELLIGENCE"
+    },
+    {
+      "ComponentType": 10314,
+      "ComponentTypeName": "ComponentType_10314",
+      "ObjectId": "2dabc00b-8dd7-f111-84e8-3833c5eb8024",
+      "RootBehavior": 0,
+      "InSolutions": "SpaarkeMaster"
     },
     {
       "ComponentType": 10314,
@@ -6424,6 +6746,13 @@
       "ObjectId": "47579c0d-0f10-f111-8342-7ced8d1dc988",
       "RootBehavior": 0,
       "InSolutions": "SPRKDOCINTELLIGENCE"
+    },
+    {
+      "ComponentType": 10314,
+      "ComponentTypeName": "ComponentType_10314",
+      "ObjectId": "47815886-3bcb-f111-a05d-0022482913fc",
+      "RootBehavior": 0,
+      "InSolutions": "SpaarkeMaster"
     },
     {
       "ComponentType": 10314,
@@ -6813,6 +7142,13 @@
     {
       "ComponentType": 10314,
       "ComponentTypeName": "ComponentType_10314",
+      "ObjectId": "675cddbd-f9e8-f111-84ea-002248359bb2",
+      "RootBehavior": 0,
+      "InSolutions": "SpaarkeMaster"
+    },
+    {
+      "ComponentType": 10314,
+      "ComponentTypeName": "ComponentType_10314",
       "ObjectId": "67d450f8-4108-f111-8407-7ced8d1dc988",
       "RootBehavior": 0,
       "InSolutions": "SPRKDOCINTELLIGENCE"
@@ -6876,6 +7212,13 @@
     {
       "ComponentType": 10314,
       "ComponentTypeName": "ComponentType_10314",
+      "ObjectId": "6ccda458-fae8-f111-84ea-002248359bb2",
+      "RootBehavior": 0,
+      "InSolutions": "SpaarkeMaster"
+    },
+    {
+      "ComponentType": 10314,
+      "ComponentTypeName": "ComponentType_10314",
       "ObjectId": "6de72f15-27fe-f011-8407-7c1e520aa4df",
       "RootBehavior": 0,
       "InSolutions": "SPRKDOCINTELLIGENCE"
@@ -6907,6 +7250,13 @@
       "ObjectId": "6e72c278-b621-f111-88b5-7c1e520aa4df",
       "RootBehavior": 0,
       "InSolutions": "SPRKDOCINTELLIGENCE"
+    },
+    {
+      "ComponentType": 10314,
+      "ComponentTypeName": "ComponentType_10314",
+      "ObjectId": "6ea0c04f-68df-f111-84e8-000d3a9c9c16",
+      "RootBehavior": 0,
+      "InSolutions": "SpaarkeMaster"
     },
     {
       "ComponentType": 10314,
@@ -7044,6 +7394,13 @@
     {
       "ComponentType": 10314,
       "ComponentTypeName": "ComponentType_10314",
+      "ObjectId": "73a44e95-56f4-f111-a5ee-00224829aef9",
+      "RootBehavior": 0,
+      "InSolutions": "SpaarkeMaster"
+    },
+    {
+      "ComponentType": 10314,
+      "ComponentTypeName": "ComponentType_10314",
       "ObjectId": "73d55904-1220-f111-88b3-7ced8d1dc988",
       "RootBehavior": 0,
       "InSolutions": "SPRKDOCINTELLIGENCE"
@@ -7138,6 +7495,13 @@
       "ObjectId": "7843e7bb-1b10-f111-8342-7c1e520aa4df",
       "RootBehavior": 0,
       "InSolutions": "SPRKDOCINTELLIGENCE"
+    },
+    {
+      "ComponentType": 10314,
+      "ComponentTypeName": "ComponentType_10314",
+      "ObjectId": "7898f843-3bcb-f111-a05b-7c1e520a989f",
+      "RootBehavior": 0,
+      "InSolutions": "SpaarkeMaster"
     },
     {
       "ComponentType": 10314,
@@ -7527,6 +7891,13 @@
     {
       "ComponentType": 10314,
       "ComponentTypeName": "ComponentType_10314",
+      "ObjectId": "95edfb61-3bcb-f111-a05b-7c1e520a989f",
+      "RootBehavior": 0,
+      "InSolutions": "SpaarkeMaster"
+    },
+    {
+      "ComponentType": 10314,
+      "ComponentTypeName": "ComponentType_10314",
       "ObjectId": "962e7d44-e22d-f111-88b5-7c1e520aa4df",
       "RootBehavior": 0,
       "InSolutions": "SpaarkeCore"
@@ -7689,13 +8060,6 @@
       "ComponentType": 10314,
       "ComponentTypeName": "ComponentType_10314",
       "ObjectId": "a2cdd9a1-eee4-f011-8406-7ced8d1dc988",
-      "RootBehavior": 0,
-      "InSolutions": "SPRKDOCINTELLIGENCE"
-    },
-    {
-      "ComponentType": 10314,
-      "ComponentTypeName": "ComponentType_10314",
-      "ObjectId": "a32ae5a7-3908-f111-8407-7c1e520aa4df",
       "RootBehavior": 0,
       "InSolutions": "SPRKDOCINTELLIGENCE"
     },
@@ -8115,6 +8479,13 @@
     {
       "ComponentType": 10314,
       "ComponentTypeName": "ComponentType_10314",
+      "ObjectId": "bae1ee2d-21ef-f111-a5ed-00224820fd20",
+      "RootBehavior": 0,
+      "InSolutions": "SpaarkeMaster"
+    },
+    {
+      "ComponentType": 10314,
+      "ComponentTypeName": "ComponentType_10314",
       "ObjectId": "bb47307e-d6fe-f011-8407-7c1e520aa4df",
       "RootBehavior": 0,
       "InSolutions": "SPRKDOCINTELLIGENCE"
@@ -8181,6 +8552,13 @@
       "ObjectId": "bed12268-c502-f111-8407-7ced8d1dc988",
       "RootBehavior": 0,
       "InSolutions": "SPRKDOCINTELLIGENCE"
+    },
+    {
+      "ComponentType": 10314,
+      "ComponentTypeName": "ComponentType_10314",
+      "ObjectId": "bf84873a-fae8-f111-84ea-002248359bb2",
+      "RootBehavior": 0,
+      "InSolutions": "SpaarkeMaster"
     },
     {
       "ComponentType": 10314,
@@ -8283,6 +8661,13 @@
     {
       "ComponentType": 10314,
       "ComponentTypeName": "ComponentType_10314",
+      "ObjectId": "c6894f78-3bcb-f111-a05b-7c1e520a989f",
+      "RootBehavior": 0,
+      "InSolutions": "SpaarkeMaster"
+    },
+    {
+      "ComponentType": 10314,
+      "ComponentTypeName": "ComponentType_10314",
       "ObjectId": "c70b8763-ae0e-f111-8342-7c1e520aa4df",
       "RootBehavior": 0,
       "InSolutions": "SPRKDOCINTELLIGENCE"
@@ -8312,6 +8697,13 @@
       "ComponentType": 10314,
       "ComponentTypeName": "ComponentType_10314",
       "ObjectId": "c941a567-a1a0-f111-aaac-000d3a99d1d7",
+      "RootBehavior": 0,
+      "InSolutions": "SpaarkeMaster"
+    },
+    {
+      "ComponentType": 10314,
+      "ComponentTypeName": "ComponentType_10314",
+      "ObjectId": "c988b400-4df4-f111-a5ee-002248359bb2",
       "RootBehavior": 0,
       "InSolutions": "SpaarkeMaster"
     },
@@ -8444,6 +8836,13 @@
     {
       "ComponentType": 10314,
       "ComponentTypeName": "ComponentType_10314",
+      "ObjectId": "d6661324-3acb-f111-a05d-0022482913fc",
+      "RootBehavior": 0,
+      "InSolutions": "SpaarkeMaster"
+    },
+    {
+      "ComponentType": 10314,
+      "ComponentTypeName": "ComponentType_10314",
       "ObjectId": "d6901cdc-2505-f111-8407-7ced8d1dc1f8",
       "RootBehavior": 0,
       "InSolutions": "SPRKDOCINTELLIGENCE"
@@ -8475,6 +8874,13 @@
       "ObjectId": "d992b367-3e08-f111-8407-7ced8d1dc988",
       "RootBehavior": 0,
       "InSolutions": "SPRKDOCINTELLIGENCE"
+    },
+    {
+      "ComponentType": 10314,
+      "ComponentTypeName": "ComponentType_10314",
+      "ObjectId": "da778295-6ac9-f111-a05c-3833c5e9614d",
+      "RootBehavior": 0,
+      "InSolutions": "SpaarkeMaster"
     },
     {
       "ComponentType": 10314,
@@ -8724,6 +9130,13 @@
     {
       "ComponentType": 10314,
       "ComponentTypeName": "ComponentType_10314",
+      "ObjectId": "eacaf753-3bcb-f111-a05d-3833c5e9614d",
+      "RootBehavior": 0,
+      "InSolutions": "SpaarkeMaster"
+    },
+    {
+      "ComponentType": 10314,
+      "ComponentTypeName": "ComponentType_10314",
       "ObjectId": "eb67c9bb-3e08-f111-8407-7c1e520aa4df",
       "RootBehavior": 0,
       "InSolutions": "SPRKDOCINTELLIGENCE"
@@ -8732,6 +9145,13 @@
       "ComponentType": 10314,
       "ComponentTypeName": "ComponentType_10314",
       "ObjectId": "eb7b5eff-4fc6-f111-a05c-7c1e52154cae",
+      "RootBehavior": 0,
+      "InSolutions": "SpaarkeMaster"
+    },
+    {
+      "ComponentType": 10314,
+      "ComponentTypeName": "ComponentType_10314",
+      "ObjectId": "ebac8693-3bcb-f111-a05d-0022482913fc",
       "RootBehavior": 0,
       "InSolutions": "SpaarkeMaster"
     },
@@ -8839,6 +9259,13 @@
       "ObjectId": "f75f5f2f-0bfb-f011-8406-7c1e525abd8b",
       "RootBehavior": 0,
       "InSolutions": "SPRKDOCINTELLIGENCE"
+    },
+    {
+      "ComponentType": 10314,
+      "ComponentTypeName": "ComponentType_10314",
+      "ObjectId": "f77be1e6-56f4-f111-a5ee-7ced8dda31f8",
+      "RootBehavior": 0,
+      "InSolutions": "SpaarkeMaster"
     },
     {
       "ComponentType": 10314,
@@ -8957,7 +9384,7 @@
       "ComponentTypeName": "ComponentType_10788",
       "ObjectId": "f9f10973-9454-f111-a825-7c1e525abd8b",
       "RootBehavior": 0,
-      "InSolutions": "SpaarkeCore"
+      "InSolutions": "SpaarkeMaster,SpaarkeCore"
     },
     {
       "ComponentType": 14,
@@ -9000,6 +9427,13 @@
       "ObjectId": "50a288b1-f908-f111-8406-7c1e525abd8b",
       "RootBehavior": 0,
       "InSolutions": "SPRKDOCINTELLIGENCE"
+    },
+    {
+      "ComponentType": 14,
+      "ComponentTypeName": "ComponentType_14",
+      "ObjectId": "7cfec728-04c8-f111-a05c-3833c5e9614d",
+      "RootBehavior": null,
+      "InSolutions": "SpaarkeMaster,SpaarkeCore"
     },
     {
       "ComponentType": 14,
@@ -9074,6 +9508,20 @@
     {
       "ComponentType": 70,
       "ComponentTypeName": "ComponentType_70",
+      "ObjectId": "2cbcc84c-10f4-f111-a5ee-00224820fd20",
+      "RootBehavior": 0,
+      "InSolutions": "SpaarkeMaster"
+    },
+    {
+      "ComponentType": 70,
+      "ComponentTypeName": "ComponentType_70",
+      "ObjectId": "3cfbae46-10f4-f111-a5ee-00224820fd20",
+      "RootBehavior": 0,
+      "InSolutions": "SpaarkeMaster"
+    },
+    {
+      "ComponentType": 70,
+      "ComponentTypeName": "ComponentType_70",
       "ObjectId": "42e542c8-47bf-f111-aaaf-0022482913fc",
       "RootBehavior": 0,
       "InSolutions": "SpaarkeMaster,SpaarkeCore"
@@ -9095,9 +9543,23 @@
     {
       "ComponentType": 70,
       "ComponentTypeName": "ComponentType_70",
+      "ObjectId": "60b9344e-f253-49cd-af1a-4be2cf52c3a1",
+      "RootBehavior": 0,
+      "InSolutions": "SpaarkeMaster"
+    },
+    {
+      "ComponentType": 70,
+      "ComponentTypeName": "ComponentType_70",
       "ObjectId": "917b64c5-47bf-f111-a05b-3833c5e9614d",
       "RootBehavior": 0,
       "InSolutions": "SpaarkeMaster,SpaarkeCore"
+    },
+    {
+      "ComponentType": 70,
+      "ComponentTypeName": "ComponentType_70",
+      "ObjectId": "ab28458b-2b8d-4662-bc08-81ba96f62389",
+      "RootBehavior": 0,
+      "InSolutions": "SpaarkeMaster"
     },
     {
       "ComponentType": 70,
@@ -9109,16 +9571,16 @@
     {
       "ComponentType": 70,
       "ComponentTypeName": "ComponentType_70",
-      "ObjectId": "f4be217b-b38f-f111-b8db-7ced8ddc4a05",
+      "ObjectId": "ec323a05-f95c-4308-aac5-6d899032691e",
       "RootBehavior": 0,
       "InSolutions": "SpaarkeMaster"
     },
     {
-      "ComponentType": 66,
-      "ComponentTypeName": "CustomControl",
-      "ObjectId": "0ceec858-928e-439b-8c8b-a9b2013c7c29",
+      "ComponentType": 70,
+      "ComponentTypeName": "ComponentType_70",
+      "ObjectId": "f4be217b-b38f-f111-b8db-7ced8ddc4a05",
       "RootBehavior": 0,
-      "InSolutions": "SpaarkeEventCalendarFilter"
+      "InSolutions": "SpaarkeMaster,SpaarkeCore"
     },
     {
       "ComponentType": 66,
@@ -9158,13 +9620,6 @@
     {
       "ComponentType": 66,
       "ComponentTypeName": "CustomControl",
-      "ObjectId": "286d7717-5ec3-47eb-87ce-c022cec09f2d",
-      "RootBehavior": 0,
-      "InSolutions": "AnalysisWorkspaceSolution"
-    },
-    {
-      "ComponentType": 66,
-      "ComponentTypeName": "CustomControl",
       "ObjectId": "3a27b127-de67-4b79-820d-4314bd7f2b6b",
       "RootBehavior": 0,
       "InSolutions": "ScopeConfigEditorSolution,SpaarkeCore"
@@ -9175,13 +9630,6 @@
       "ObjectId": "49b0cecd-705a-4c45-84f6-1014b075139d",
       "RootBehavior": 0,
       "InSolutions": "SpaarkeMaster,SpaarkeCore,SpaarkeSpeDocumentViewer"
-    },
-    {
-      "ComponentType": 66,
-      "ComponentTypeName": "CustomControl",
-      "ObjectId": "50550022-d775-405a-ae5d-a17826bf2567",
-      "RootBehavior": 0,
-      "InSolutions": "SpaarkeMaster,MatterHeaderPcf"
     },
     {
       "ComponentType": 66,
@@ -9203,13 +9651,6 @@
       "ObjectId": "69e63415-7604-4c81-863f-a5bed6363507",
       "RootBehavior": 0,
       "InSolutions": "SpaarkeMaster,SpaarkeCore,SpaarkeRelatedDocumentCount"
-    },
-    {
-      "ComponentType": 66,
-      "ComponentTypeName": "CustomControl",
-      "ObjectId": "6aa7c56d-e47c-4220-9d49-548629546906",
-      "RootBehavior": 0,
-      "InSolutions": "SpaarkeLegalWorkspace"
     },
     {
       "ComponentType": 66,
@@ -9277,9 +9718,9 @@
     {
       "ComponentType": 66,
       "ComponentTypeName": "CustomControl",
-      "ObjectId": "bac653dd-ea07-4401-93ee-6d5654d11d0f",
+      "ObjectId": "c723ce17-7b08-41e9-b594-38ef481876ea",
       "RootBehavior": 0,
-      "InSolutions": "DueDatesWidget"
+      "InSolutions": "RecordSectionPcf"
     },
     {
       "ComponentType": 66,
@@ -9291,9 +9732,9 @@
     {
       "ComponentType": 66,
       "ComponentTypeName": "CustomControl",
-      "ObjectId": "d8aac645-3e55-4300-8510-4c4504c46d5e",
+      "ObjectId": "d607ce64-78c6-4dbe-80e9-db5e98348c6b",
       "RootBehavior": 0,
-      "InSolutions": "FieldMappingAdminSolution"
+      "InSolutions": "SpaarkeFormWizardHost"
     },
     {
       "ComponentType": 66,
@@ -9327,8 +9768,8 @@
       "ComponentType": 1,
       "ComponentTypeName": "Entity",
       "ObjectId": "000d827c-d0a8-41db-84ae-78e7d1cd5062",
-      "RootBehavior": 0,
-      "InSolutions": "spaarke_insights,SpaarkeMaster,SpaarkeAdmin"
+      "RootBehavior": 2,
+      "InSolutions": "SpaarkeThemeSwitchRibbons,spaarke_insights,SpaarkeMaster,SpaarkeAdmin"
     },
     {
       "ComponentType": 1,
@@ -9341,50 +9782,57 @@
       "ComponentType": 1,
       "ComponentTypeName": "Entity",
       "ObjectId": "01f28ece-4f15-f111-8342-7c1e52485b5e",
-      "RootBehavior": 0,
-      "InSolutions": "SpaarkeMaster,SpaarkeCore"
+      "RootBehavior": 2,
+      "InSolutions": "SpaarkeThemeSwitchRibbons,SpaarkeMaster,SpaarkeCore"
     },
     {
       "ComponentType": 1,
       "ComponentTypeName": "Entity",
       "ObjectId": "02744d1f-b7da-f011-8406-7ced8d20eaa6",
-      "RootBehavior": 0,
-      "InSolutions": "SPRKDOCINTELLIGENCE,SpaarkeMaster,SpaarkeAdmin,SpaarkeCore"
+      "RootBehavior": 2,
+      "InSolutions": "SpaarkeThemeSwitchRibbons,SPRKDOCINTELLIGENCE,SpaarkeMaster,SpaarkeAdmin,SpaarkeCore"
     },
     {
       "ComponentType": 1,
       "ComponentTypeName": "Entity",
       "ObjectId": "0423bf48-4c72-f011-b4cb-7c1e52671ad0",
       "RootBehavior": 0,
-      "InSolutions": "SPRKMAINDEV1250801,spaarke_core,SPRKDOCINTELLIGENCE,SpaarkeMaster,SpaarkeCore"
+      "InSolutions": "SPRKMAINDEV1250801,SpaarkeThemeSwitchRibbons,spaarke_core,SPRKDOCINTELLIGENCE,SpaarkeMaster,SpaarkeCore"
     },
     {
       "ComponentType": 1,
       "ComponentTypeName": "Entity",
       "ObjectId": "08219a5e-a40c-f111-8341-6045bded546b",
       "RootBehavior": 2,
-      "InSolutions": "ThemeMenuRibbons,SPRKDOCINTELLIGENCE,SpaarkeMaster,SpaarkeCore"
+      "InSolutions": "SpaarkeThemeSwitchRibbons,ThemeMenuRibbons,SPRKDOCINTELLIGENCE,SpaarkeMaster,SpaarkeCore"
     },
     {
       "ComponentType": 1,
       "ComponentTypeName": "Entity",
       "ObjectId": "0abe8ad9-cf90-4e5e-9ed7-0309dc1c0c7e",
-      "RootBehavior": 0,
-      "InSolutions": "SpaarkeMaster"
+      "RootBehavior": 2,
+      "InSolutions": "SpaarkeThemeSwitchRibbons,SpaarkeMaster"
     },
     {
       "ComponentType": 1,
       "ComponentTypeName": "Entity",
       "ObjectId": "0c747d77-a762-f111-ab0c-70a8a58ae145",
-      "RootBehavior": 0,
-      "InSolutions": "SpaarkeMaster,SpaarkeAdmin"
+      "RootBehavior": 2,
+      "InSolutions": "SpaarkeThemeSwitchRibbons,SpaarkeMaster,SpaarkeAdmin"
     },
     {
       "ComponentType": 1,
       "ComponentTypeName": "Entity",
       "ObjectId": "0ee7806f-bc73-f011-b4cb-7c1e52004e03",
       "RootBehavior": 1,
-      "InSolutions": "SpaarkeAccessRibbons,SPRKMAINDEV1250801,ThemeMenuRibbons,OntologyPlatformSolution,spaarke_core,SPRKDOCINTELLIGENCE,ProjectRibbons,SpaarkeMaster,SpaarkeCore"
+      "InSolutions": "SpaarkeAccessRibbons,SPRKMAINDEV1250801,SpaarkeThemeSwitchRibbons,ThemeMenuRibbons,OntologyPlatformSolution,spaarke_core,SpaarkeProjectMatterLinkRibbons,SPRKDOCINTELLIGENCE,ProjectRibbons,SpaarkeMaster,SpaarkeCore"
+    },
+    {
+      "ComponentType": 1,
+      "ComponentTypeName": "Entity",
+      "ObjectId": "15d21f62-07f3-f111-a5ed-7ced8dda31f8",
+      "RootBehavior": 1,
+      "InSolutions": "IpRibbons,SpaarkeMaster"
     },
     {
       "ComponentType": 1,
@@ -9398,28 +9846,28 @@
       "ComponentTypeName": "Entity",
       "ObjectId": "1a83c1ab-4b72-f011-b4cb-7c1e52671ad0",
       "RootBehavior": 1,
-      "InSolutions": "SpaarkeAccessRibbons,SPRKMAINDEV1250801,MatterRibbons,OntologyPlatformSolution,spaarke_insights,spaarke_core,MatterMainFormFix,SPRKDOCINTELLIGENCE,SpaarkeMaster,SpaarkeCore"
+      "InSolutions": "SpaarkeAccessRibbons,SPRKMAINDEV1250801,MatterRibbons,SpaarkeThemeSwitchRibbons,OntologyPlatformSolution,spaarke_insights,spaarke_core,SpaarkeProjectMatterLinkRibbons,MatterMainFormFix,SPRKDOCINTELLIGENCE,SpaarkeMaster,SpaarkeCore"
     },
     {
       "ComponentType": 1,
       "ComponentTypeName": "Entity",
       "ObjectId": "1b615dac-df78-f011-b4cc-7c1e52004e03",
-      "RootBehavior": 0,
-      "InSolutions": "spaarke_core,SPRKDOCINTELLIGENCE,SpaarkeMaster,SpaarkeCore"
+      "RootBehavior": 2,
+      "InSolutions": "SpaarkeThemeSwitchRibbons,spaarke_core,SPRKDOCINTELLIGENCE,SpaarkeMaster,SpaarkeCore"
     },
     {
       "ComponentType": 1,
       "ComponentTypeName": "Entity",
       "ObjectId": "1e6b01e0-a6be-f111-aaaf-0022482913fc",
-      "RootBehavior": 0,
-      "InSolutions": "OntologyPlatformSolution,SpaarkeMaster"
+      "RootBehavior": 2,
+      "InSolutions": "SpaarkeThemeSwitchRibbons,OntologyPlatformSolution,SpaarkeMaster"
     },
     {
       "ComponentType": 1,
       "ComponentTypeName": "Entity",
       "ObjectId": "1f35233a-10d7-f011-8406-7c1e520aa4df",
       "RootBehavior": 2,
-      "InSolutions": "SPRKDOCINTELLIGENCE,SpaarkeMaster,SpaarkeAdmin,SpaarkeCore"
+      "InSolutions": "SpaarkeThemeSwitchRibbons,SPRKDOCINTELLIGENCE,SpaarkeMaster,SpaarkeAdmin,SpaarkeCore"
     },
     {
       "ComponentType": 1,
@@ -9432,22 +9880,22 @@
       "ComponentType": 1,
       "ComponentTypeName": "Entity",
       "ObjectId": "20c7b96a-de62-4824-b28f-b2f710bf910b",
-      "RootBehavior": 0,
-      "InSolutions": "SpaarkeMaster"
+      "RootBehavior": 2,
+      "InSolutions": "SpaarkeThemeSwitchRibbons,SpaarkeMaster"
     },
     {
       "ComponentType": 1,
       "ComponentTypeName": "Entity",
       "ObjectId": "239fd8ce-de78-f011-b4cc-7c1e52004e03",
       "RootBehavior": 2,
-      "InSolutions": "SPRKDOCINTELLIGENCE,SpaarkeMaster,SpaarkeAdmin,SpaarkeCore"
+      "InSolutions": "SpaarkeThemeSwitchRibbons,SPRKDOCINTELLIGENCE,SpaarkeMaster,SpaarkeAdmin,SpaarkeCore"
     },
     {
       "ComponentType": 1,
       "ComponentTypeName": "Entity",
       "ObjectId": "24bd5e58-a40c-f111-8341-6045bded546b",
-      "RootBehavior": 0,
-      "InSolutions": "SPRKDOCINTELLIGENCE,SpaarkeMaster,SpaarkeAdmin,SpaarkeCore"
+      "RootBehavior": 2,
+      "InSolutions": "SpaarkeThemeSwitchRibbons,SPRKDOCINTELLIGENCE,SpaarkeMaster,SpaarkeAdmin,SpaarkeCore"
     },
     {
       "ComponentType": 1,
@@ -9460,8 +9908,8 @@
       "ComponentType": 1,
       "ComponentTypeName": "Entity",
       "ObjectId": "25e6ba0e-df78-f011-b4cc-7c1e52004e03",
-      "RootBehavior": 0,
-      "InSolutions": "spaarke_core,SpaarkeMaster,SpaarkeCore"
+      "RootBehavior": 2,
+      "InSolutions": "SpaarkeThemeSwitchRibbons,spaarke_core,SpaarkeMaster,SpaarkeCore"
     },
     {
       "ComponentType": 1,
@@ -9475,21 +9923,21 @@
       "ComponentTypeName": "Entity",
       "ObjectId": "2a2d3761-3bda-f011-8406-6045bdee44c4",
       "RootBehavior": 2,
-      "InSolutions": "SPRKDOCINTELLIGENCE,SpaarkeMaster,SpaarkeAdmin,SpaarkeCore"
+      "InSolutions": "SpaarkeThemeSwitchRibbons,SPRKDOCINTELLIGENCE,SpaarkeMaster,SpaarkeAdmin,SpaarkeCore"
     },
     {
       "ComponentType": 1,
       "ComponentTypeName": "Entity",
       "ObjectId": "2a38a640-82dd-f011-8406-000d3a1ead71",
-      "RootBehavior": 0,
-      "InSolutions": "SPRKDOCINTELLIGENCE,SpaarkeMaster,SpaarkeCore"
+      "RootBehavior": 2,
+      "InSolutions": "SpaarkeThemeSwitchRibbons,SPRKDOCINTELLIGENCE,SpaarkeMaster,SpaarkeCore"
     },
     {
       "ComponentType": 1,
       "ComponentTypeName": "Entity",
       "ObjectId": "2a990b5f-75ed-f011-8406-7ced8d1dc988",
       "RootBehavior": 2,
-      "InSolutions": "SPRKDOCINTELLIGENCE,SpaarkeMaster,SpaarkeAdmin,SpaarkeCore"
+      "InSolutions": "SpaarkeThemeSwitchRibbons,SPRKDOCINTELLIGENCE,SpaarkeMaster,SpaarkeAdmin,SpaarkeCore"
     },
     {
       "ComponentType": 1,
@@ -9502,43 +9950,71 @@
       "ComponentType": 1,
       "ComponentTypeName": "Entity",
       "ObjectId": "2c0f3a1b-1300-f111-8406-7c1e520a42cd",
-      "RootBehavior": 0,
-      "InSolutions": "SPRKDOCINTELLIGENCE,SpaarkeMaster,SpaarkeCore"
+      "RootBehavior": 2,
+      "InSolutions": "SpaarkeThemeSwitchRibbons,SPRKDOCINTELLIGENCE,SpaarkeMaster,SpaarkeCore"
     },
     {
       "ComponentType": 1,
       "ComponentTypeName": "Entity",
       "ObjectId": "2d7a4e46-6a01-40bc-849b-242200d1bd29",
-      "RootBehavior": 0,
-      "InSolutions": "SpaarkeMaster"
+      "RootBehavior": 2,
+      "InSolutions": "BillingExportRibbons,SpaarkeThemeSwitchRibbons,SpaarkeMaster"
     },
     {
       "ComponentType": 1,
       "ComponentTypeName": "Entity",
       "ObjectId": "31350ece-b6da-f011-8406-6045bdee44c4",
       "RootBehavior": 2,
-      "InSolutions": "SPRKDOCINTELLIGENCE,SpaarkeMaster,SpaarkeAdmin,SpaarkeCore"
+      "InSolutions": "SpaarkeThemeSwitchRibbons,SPRKDOCINTELLIGENCE,SpaarkeMaster,SpaarkeAdmin,SpaarkeCore"
     },
     {
       "ComponentType": 1,
       "ComponentTypeName": "Entity",
       "ObjectId": "35405a31-495f-f111-ab0c-7c1e521545d7",
+      "RootBehavior": 2,
+      "InSolutions": "SpaarkeThemeSwitchRibbons,SpaarkeMaster"
+    },
+    {
+      "ComponentType": 1,
+      "ComponentTypeName": "Entity",
+      "ObjectId": "359955d1-16f3-f111-a5ed-002248359bb2",
       "RootBehavior": 0,
       "InSolutions": "SpaarkeMaster"
+    },
+    {
+      "ComponentType": 1,
+      "ComponentTypeName": "Entity",
+      "ObjectId": "36387b8e-52f3-f111-a5ed-002248359bb2",
+      "RootBehavior": 0,
+      "InSolutions": "SpaarkeMaster"
+    },
+    {
+      "ComponentType": 1,
+      "ComponentTypeName": "Entity",
+      "ObjectId": "37041d7c-07f3-f111-a5ed-00224820fd20",
+      "RootBehavior": 1,
+      "InSolutions": "IpRibbons,SpaarkeMaster"
     },
     {
       "ComponentType": 1,
       "ComponentTypeName": "Entity",
       "ObjectId": "37058d23-aa79-f011-b4cb-7c1e5249480b",
       "RootBehavior": 2,
-      "InSolutions": "SPRKDOCINTELLIGENCE,SpaarkeMaster,SpaarkeAdmin,SpaarkeCore"
+      "InSolutions": "SpaarkeThemeSwitchRibbons,SPRKDOCINTELLIGENCE,SpaarkeMaster,SpaarkeAdmin,SpaarkeCore"
+    },
+    {
+      "ComponentType": 1,
+      "ComponentTypeName": "Entity",
+      "ObjectId": "3a2b08ee-caf2-f111-a5ed-00224829aef9",
+      "RootBehavior": 0,
+      "InSolutions": "SpaarkeMaster"
     },
     {
       "ComponentType": 1,
       "ComponentTypeName": "Entity",
       "ObjectId": "3c257efb-1788-4379-a224-1d132e23b2c7",
-      "RootBehavior": 0,
-      "InSolutions": "SpaarkeMaster"
+      "RootBehavior": 2,
+      "InSolutions": "SpaarkeThemeSwitchRibbons,SpaarkeMaster"
     },
     {
       "ComponentType": 1,
@@ -9550,23 +10026,30 @@
     {
       "ComponentType": 1,
       "ComponentTypeName": "Entity",
+      "ObjectId": "3d9789fd-cbf2-f111-a5ed-002248359bb2",
+      "RootBehavior": 0,
+      "InSolutions": "SpaarkeMaster"
+    },
+    {
+      "ComponentType": 1,
+      "ComponentTypeName": "Entity",
       "ObjectId": "41b42127-12d7-f011-8406-7ced8d1dc1f8",
       "RootBehavior": 2,
-      "InSolutions": "SPRKDOCINTELLIGENCE,SpaarkeMaster,SpaarkeAdmin,SpaarkeCore"
+      "InSolutions": "SpaarkeThemeSwitchRibbons,SPRKDOCINTELLIGENCE,SpaarkeMaster,SpaarkeAdmin,SpaarkeCore"
     },
     {
       "ComponentType": 1,
       "ComponentTypeName": "Entity",
       "ObjectId": "420aa43a-82dd-f011-8406-000d3a1ead71",
-      "RootBehavior": 1,
-      "InSolutions": "OntologyPlatformSolution,SpaarkeMaster"
+      "RootBehavior": 2,
+      "InSolutions": "SpaarkeThemeSwitchRibbons,OntologyPlatformSolution,SpaarkeMaster"
     },
     {
       "ComponentType": 1,
       "ComponentTypeName": "Entity",
       "ObjectId": "444917bb-4f15-f111-8342-7c1e52485b5e",
-      "RootBehavior": 0,
-      "InSolutions": "SPRKDOCINTELLIGENCE,SpaarkeMaster,SpaarkeAdmin,SpaarkeCore"
+      "RootBehavior": 2,
+      "InSolutions": "SpaarkeThemeSwitchRibbons,SPRKDOCINTELLIGENCE,SpaarkeMaster,SpaarkeAdmin,SpaarkeCore"
     },
     {
       "ComponentType": 1,
@@ -9579,15 +10062,15 @@
       "ComponentType": 1,
       "ComponentTypeName": "Entity",
       "ObjectId": "46d79fa1-8879-f011-b4cb-6045bdef5f79",
-      "RootBehavior": 0,
-      "InSolutions": "SpaarkeMaster"
+      "RootBehavior": 2,
+      "InSolutions": "SpaarkeThemeSwitchRibbons,SpaarkeMaster"
     },
     {
       "ComponentType": 1,
       "ComponentTypeName": "Entity",
       "ObjectId": "46ee2792-9795-4f83-a296-02a8735d56ae",
-      "RootBehavior": 0,
-      "InSolutions": "SpaarkeMaster"
+      "RootBehavior": 2,
+      "InSolutions": "RuleSetRibbons,SpaarkeMaster"
     },
     {
       "ComponentType": 1,
@@ -9600,15 +10083,15 @@
       "ComponentType": 1,
       "ComponentTypeName": "Entity",
       "ObjectId": "495b4d36-a40c-f111-8341-6045bded546b",
-      "RootBehavior": 0,
-      "InSolutions": "SPRKDOCINTELLIGENCE,SpaarkeMaster,SpaarkeCore"
+      "RootBehavior": 2,
+      "InSolutions": "SpaarkeThemeSwitchRibbons,SPRKDOCINTELLIGENCE,SpaarkeMaster,SpaarkeCore"
     },
     {
       "ComponentType": 1,
       "ComponentTypeName": "Entity",
       "ObjectId": "4a61c6b4-f882-f011-b4cc-7c1e52004e03",
       "RootBehavior": 1,
-      "InSolutions": "SpaarkeSecureChildRibbons,SPRKMAINDEV1250801,ThemeMenuRibbons,OntologyPlatformSolution,SPRKDOCINTELLIGENCE,SpaarkeMaster,SpaarkeCore"
+      "InSolutions": "SpaarkeSecureChildRibbons,SPRKMAINDEV1250801,SpaarkeThemeSwitchRibbons,ThemeMenuRibbons,OntologyPlatformSolution,SPRKDOCINTELLIGENCE,SpaarkeMaster,SpaarkeCore"
     },
     {
       "ComponentType": 1,
@@ -9621,71 +10104,85 @@
       "ComponentType": 1,
       "ComponentTypeName": "Entity",
       "ObjectId": "4c7d6c02-495f-f111-a825-70a8a59455f4",
-      "RootBehavior": 0,
-      "InSolutions": "SpaarkeMaster"
+      "RootBehavior": 2,
+      "InSolutions": "SpaarkeThemeSwitchRibbons,SpaarkeMaster"
     },
     {
       "ComponentType": 1,
       "ComponentTypeName": "Entity",
       "ObjectId": "4d6d9df3-a6be-f111-a05b-3833c5e9614d",
-      "RootBehavior": 0,
-      "InSolutions": "OntologyPlatformSolution,SpaarkeMaster"
+      "RootBehavior": 2,
+      "InSolutions": "SpaarkeThemeSwitchRibbons,OntologyPlatformSolution,SpaarkeMaster"
     },
     {
       "ComponentType": 1,
       "ComponentTypeName": "Entity",
       "ObjectId": "4d7cd2f3-1200-f111-8406-7c1e520a42cd",
-      "RootBehavior": 0,
-      "InSolutions": "SPRKDOCINTELLIGENCE,SpaarkeMaster,SpaarkeCore"
+      "RootBehavior": 2,
+      "InSolutions": "SpaarkeThemeSwitchRibbons,SPRKDOCINTELLIGENCE,SpaarkeMaster,SpaarkeCore"
     },
     {
       "ComponentType": 1,
       "ComponentTypeName": "Entity",
       "ObjectId": "516098fa-b6da-f011-8406-6045bdee44c4",
-      "RootBehavior": 0,
-      "InSolutions": "SPRKDOCINTELLIGENCE,SpaarkeMaster,SpaarkeCore"
+      "RootBehavior": 2,
+      "InSolutions": "SpaarkeThemeSwitchRibbons,SPRKDOCINTELLIGENCE,SpaarkeMaster,SpaarkeCore"
     },
     {
       "ComponentType": 1,
       "ComponentTypeName": "Entity",
       "ObjectId": "533db2e5-aa79-f011-b4cb-7c1e5249480b",
       "RootBehavior": 1,
-      "InSolutions": "SpaarkeSecureChildRibbons,KPIRibbons,SPRKDOCINTELLIGENCE,SpaarkeMaster,SpaarkeCore"
+      "InSolutions": "SpaarkeSecureChildRibbons,SpaarkeThemeSwitchRibbons,KPIRibbons,SPRKDOCINTELLIGENCE,SpaarkeMaster,SpaarkeCore"
     },
     {
       "ComponentType": 1,
       "ComponentTypeName": "Entity",
       "ObjectId": "542b5ef7-a979-f011-b4cb-7c1e5249480b",
       "RootBehavior": 1,
-      "InSolutions": "SpaarkeSecureChildRibbons,SPRKMAINDEV1250801,OntologyPlatformSolution,spaarke_core,SPRKDOCINTELLIGENCE,OfficeAddIn,SpaarkeMaster,SpaarkeCore,AnalysisRibbons,DocumentRibbons"
+      "InSolutions": "SpaarkeSecureChildRibbons,SPRKMAINDEV1250801,SpaarkeThemeSwitchRibbons,OntologyPlatformSolution,spaarke_core,SPRKDOCINTELLIGENCE,OfficeAddIn,SpaarkeMaster,SpaarkeCore,AnalysisRibbons,DocumentRibbons"
+    },
+    {
+      "ComponentType": 1,
+      "ComponentTypeName": "Entity",
+      "ObjectId": "556fe2bf-7f8e-f111-b8db-0022481f24dd",
+      "RootBehavior": 0,
+      "InSolutions": "SpaarkeMaster"
     },
     {
       "ComponentType": 1,
       "ComponentTypeName": "Entity",
       "ObjectId": "55d627f9-0dd7-f011-8543-7c1e525abd8b",
       "RootBehavior": 2,
-      "InSolutions": "AnalysisRibbons2,spaarke_insights,SPRKDOCINTELLIGENCE,SpaarkeMaster,SpaarkeCore,AnalysisRibbons"
+      "InSolutions": "SpaarkeThemeSwitchRibbons,AnalysisRibbons2,spaarke_insights,SPRKDOCINTELLIGENCE,SpaarkeMaster,SpaarkeCore,AnalysisRibbons"
     },
     {
       "ComponentType": 1,
       "ComponentTypeName": "Entity",
       "ObjectId": "5604ff03-10d7-f011-8543-7ced8d1dc988",
       "RootBehavior": 2,
-      "InSolutions": "SPRKDOCINTELLIGENCE,SpaarkeMaster,SpaarkeAdmin,SpaarkeCore"
+      "InSolutions": "SpaarkeThemeSwitchRibbons,SPRKDOCINTELLIGENCE,SpaarkeMaster,SpaarkeAdmin,SpaarkeCore"
+    },
+    {
+      "ComponentType": 1,
+      "ComponentTypeName": "Entity",
+      "ObjectId": "5605e7e9-16f3-f111-a5ed-7ced8dda31f8",
+      "RootBehavior": 1,
+      "InSolutions": "IpRibbons,SpaarkeMaster"
     },
     {
       "ComponentType": 1,
       "ComponentTypeName": "Entity",
       "ObjectId": "5668952d-a40c-f111-8341-6045bded546b",
-      "RootBehavior": 0,
-      "InSolutions": "SPRKDOCINTELLIGENCE,SpaarkeMaster,SpaarkeCore"
+      "RootBehavior": 2,
+      "InSolutions": "SpaarkeThemeSwitchRibbons,SPRKDOCINTELLIGENCE,SpaarkeMaster,SpaarkeCore"
     },
     {
       "ComponentType": 1,
       "ComponentTypeName": "Entity",
       "ObjectId": "582f430e-4c72-f011-b4cb-7c1e52671ad0",
       "RootBehavior": 2,
-      "InSolutions": "SPRKDOCINTELLIGENCE,SpaarkeMaster,SpaarkeAdmin,SpaarkeCore"
+      "InSolutions": "SpaarkeThemeSwitchRibbons,SPRKDOCINTELLIGENCE,SpaarkeMaster,SpaarkeAdmin,SpaarkeCore"
     },
     {
       "ComponentType": 1,
@@ -9699,14 +10196,14 @@
       "ComponentTypeName": "Entity",
       "ObjectId": "5b183623-82dd-f011-8406-000d3a1ead71",
       "RootBehavior": 1,
-      "InSolutions": "SpaarkeSecureChildRibbons,SPRKDOCINTELLIGENCE,SpaarkeMaster,SpaarkeCore"
+      "InSolutions": "SpaarkeSecureChildRibbons,SpaarkeThemeSwitchRibbons,SPRKDOCINTELLIGENCE,SpaarkeMaster,SpaarkeCore,BillingEventRibbons"
     },
     {
       "ComponentType": 1,
       "ComponentTypeName": "Entity",
       "ObjectId": "5ba9de92-bc19-4af8-b8af-628aa8c4a20c",
-      "RootBehavior": 0,
-      "InSolutions": "SpaarkeMaster"
+      "RootBehavior": 2,
+      "InSolutions": "SpaarkeThemeSwitchRibbons,SpaarkeMaster"
     },
     {
       "ComponentType": 1,
@@ -9726,8 +10223,8 @@
       "ComponentType": 1,
       "ComponentTypeName": "Entity",
       "ObjectId": "5f07a385-6083-f111-8075-7c1e52187426",
-      "RootBehavior": 0,
-      "InSolutions": "SpaarkeMaster"
+      "RootBehavior": 2,
+      "InSolutions": "SpaarkeThemeSwitchRibbons,SpaarkeMaster"
     },
     {
       "ComponentType": 1,
@@ -9735,6 +10232,13 @@
       "ObjectId": "5f5c80bb-9147-4aad-a644-5b67757302cc",
       "RootBehavior": 2,
       "InSolutions": "SPRKDOCINTELLIGENCE"
+    },
+    {
+      "ComponentType": 1,
+      "ComponentTypeName": "Entity",
+      "ObjectId": "603e7c83-3843-409b-b2f3-522d5572350a",
+      "RootBehavior": 0,
+      "InSolutions": "SpaarkeMaster"
     },
     {
       "ComponentType": 1,
@@ -9748,21 +10252,21 @@
       "ComponentTypeName": "Entity",
       "ObjectId": "608861bc-50a4-4c5f-a02c-21fe1943e2cf",
       "RootBehavior": 2,
-      "InSolutions": "SPRKMAINDEV1250801,spaarke_core,SPRKDOCINTELLIGENCE,ContactRibbons,SpaarkeMaster,SpaarkeCore"
+      "InSolutions": "SPRKMAINDEV1250801,SpaarkeThemeSwitchRibbons,spaarke_core,SPRKDOCINTELLIGENCE,ContactRibbons,SpaarkeMaster,SpaarkeCore"
     },
     {
       "ComponentType": 1,
       "ComponentTypeName": "Entity",
       "ObjectId": "638e7043-0573-f111-ab0e-000d3a164278",
-      "RootBehavior": 0,
-      "InSolutions": "SpaarkeMaster"
+      "RootBehavior": 2,
+      "InSolutions": "SpaarkeThemeSwitchRibbons,SpaarkeMaster"
     },
     {
       "ComponentType": 1,
       "ComponentTypeName": "Entity",
       "ObjectId": "651fcfc0-b321-f111-88b4-0022482e2890",
-      "RootBehavior": 0,
-      "InSolutions": "SpaarkeMaster,SpaarkeCore"
+      "RootBehavior": 2,
+      "InSolutions": "SpaarkeThemeSwitchRibbons,SpaarkeMaster,SpaarkeCore"
     },
     {
       "ComponentType": 1,
@@ -9790,28 +10294,28 @@
       "ComponentTypeName": "Entity",
       "ObjectId": "6c517946-12d7-f011-8406-7c1e520aa4df",
       "RootBehavior": 2,
-      "InSolutions": "SPRKDOCINTELLIGENCE,SpaarkeMaster,SpaarkeAdmin,SpaarkeCore"
+      "InSolutions": "SpaarkeThemeSwitchRibbons,SPRKDOCINTELLIGENCE,SpaarkeMaster,SpaarkeAdmin,SpaarkeCore"
     },
     {
       "ComponentType": 1,
       "ComponentTypeName": "Entity",
       "ObjectId": "70816501-edb9-4740-a16c-6a5efbc05d84",
       "RootBehavior": 2,
-      "InSolutions": "SPRKMAINDEV1250801,spaarke_core,SPRKDOCINTELLIGENCE,SpaarkeMaster,SpaarkeCore"
+      "InSolutions": "SPRKMAINDEV1250801,SpaarkeThemeSwitchRibbons,spaarke_core,SPRKDOCINTELLIGENCE,SpaarkeMaster,SpaarkeCore"
     },
     {
       "ComponentType": 1,
       "ComponentTypeName": "Entity",
       "ObjectId": "73642a00-1300-f111-8406-7c1e520a42cd",
-      "RootBehavior": 0,
-      "InSolutions": "SPRKDOCINTELLIGENCE,SpaarkeMaster,SpaarkeCore"
+      "RootBehavior": 2,
+      "InSolutions": "SpaarkeThemeSwitchRibbons,SPRKDOCINTELLIGENCE,SpaarkeMaster,SpaarkeCore"
     },
     {
       "ComponentType": 1,
       "ComponentTypeName": "Entity",
       "ObjectId": "746d2ead-0fd7-f011-8543-7ced8d1dc988",
       "RootBehavior": 2,
-      "InSolutions": "spaarke_insights,SPRKDOCINTELLIGENCE,SpaarkeMaster,SpaarkeAdmin,SpaarkeCore"
+      "InSolutions": "SpaarkeThemeSwitchRibbons,spaarke_insights,SPRKDOCINTELLIGENCE,SpaarkeMaster,SpaarkeAdmin,SpaarkeCore"
     },
     {
       "ComponentType": 1,
@@ -9825,7 +10329,7 @@
       "ComponentTypeName": "Entity",
       "ObjectId": "784e2797-5931-f111-88b5-7c1e520aa4df",
       "RootBehavior": 1,
-      "InSolutions": "RegistrationRequestRibbons,SpaarkeMaster"
+      "InSolutions": "RegistrationRequestRibbons,SpaarkeThemeSwitchRibbons,SpaarkeMaster"
     },
     {
       "ComponentType": 1,
@@ -9839,28 +10343,28 @@
       "ComponentTypeName": "Entity",
       "ObjectId": "793a641e-3ef0-f011-8406-000d3a8bd35d",
       "RootBehavior": 2,
-      "InSolutions": "SPRKDOCINTELLIGENCE,OfficeAddIn,SpaarkeMaster,SpaarkeAdmin,SpaarkeCore"
+      "InSolutions": "SpaarkeThemeSwitchRibbons,SPRKDOCINTELLIGENCE,OfficeAddIn,SpaarkeMaster,SpaarkeAdmin,SpaarkeCore"
     },
     {
       "ComponentType": 1,
       "ComponentTypeName": "Entity",
       "ObjectId": "7b0765a4-76ed-f011-8406-7c1e520aa4df",
       "RootBehavior": 2,
-      "InSolutions": "SPRKDOCINTELLIGENCE,SpaarkeMaster,SpaarkeAdmin,SpaarkeCore"
+      "InSolutions": "SpaarkeThemeSwitchRibbons,SPRKDOCINTELLIGENCE,SpaarkeMaster,SpaarkeAdmin,SpaarkeCore"
     },
     {
       "ComponentType": 1,
       "ComponentTypeName": "Entity",
       "ObjectId": "7b43ba55-82dd-f011-8406-000d3a1ead71",
-      "RootBehavior": 0,
-      "InSolutions": "SPRKDOCINTELLIGENCE,SpaarkeMaster,SpaarkeCore"
+      "RootBehavior": 2,
+      "InSolutions": "SpaarkeThemeSwitchRibbons,SPRKDOCINTELLIGENCE,SpaarkeMaster,SpaarkeCore"
     },
     {
       "ComponentType": 1,
       "ComponentTypeName": "Entity",
       "ObjectId": "7bf841a8-f882-f011-b4cc-7c1e52004e03",
       "RootBehavior": 1,
-      "InSolutions": "SpaarkeAccessRibbons,ThemeMenuRibbons,OntologyPlatformSolution,WorkAssignmentRibbons,SPRKDOCINTELLIGENCE,SpaarkeMaster,SpaarkeCore"
+      "InSolutions": "SpaarkeAccessRibbons,SpaarkeThemeSwitchRibbons,ThemeMenuRibbons,OntologyPlatformSolution,WorkAssignmentRibbons,SPRKDOCINTELLIGENCE,SpaarkeMaster,SpaarkeCore"
     },
     {
       "ComponentType": 1,
@@ -9874,14 +10378,21 @@
       "ComponentTypeName": "Entity",
       "ObjectId": "7ca0d06a-a40c-f111-8341-6045bded546b",
       "RootBehavior": 1,
-      "InSolutions": "SpaarkeSecureChildRibbons,ThemeMenuRibbons,OntologyPlatformSolution,CommunicationRibbons,SPRKDOCINTELLIGENCE,SpaarkeMaster,SpaarkeCore"
+      "InSolutions": "SpaarkeSecureChildRibbons,SpaarkeThemeSwitchRibbons,ThemeMenuRibbons,OntologyPlatformSolution,CommunicationRibbons,SPRKDOCINTELLIGENCE,SpaarkeMaster,SpaarkeCore"
     },
     {
       "ComponentType": 1,
       "ComponentTypeName": "Entity",
       "ObjectId": "7e0fe64c-82dd-f011-8406-000d3a1ead71",
+      "RootBehavior": 2,
+      "InSolutions": "SpaarkeThemeSwitchRibbons,SPRKDOCINTELLIGENCE,SpaarkeMaster,SpaarkeCore"
+    },
+    {
+      "ComponentType": 1,
+      "ComponentTypeName": "Entity",
+      "ObjectId": "7f0b3e67-098b-447f-bd0f-3563558e658e",
       "RootBehavior": 0,
-      "InSolutions": "SPRKDOCINTELLIGENCE,SpaarkeMaster,SpaarkeCore"
+      "InSolutions": "SpaarkeMaster"
     },
     {
       "ComponentType": 1,
@@ -9894,8 +10405,8 @@
       "ComponentType": 1,
       "ComponentTypeName": "Entity",
       "ObjectId": "8293a90f-a7be-f111-aaaf-0022482913fc",
-      "RootBehavior": 0,
-      "InSolutions": "OntologyPlatformSolution,SpaarkeMaster"
+      "RootBehavior": 2,
+      "InSolutions": "SpaarkeThemeSwitchRibbons,OntologyPlatformSolution,SpaarkeMaster"
     },
     {
       "ComponentType": 1,
@@ -9907,23 +10418,37 @@
     {
       "ComponentType": 1,
       "ComponentTypeName": "Entity",
-      "ObjectId": "85c03477-a40c-f111-8341-6045bded546b",
+      "ObjectId": "833b2907-47f3-f111-a5ed-7ced8dda31f8",
       "RootBehavior": 0,
-      "InSolutions": "SPRKDOCINTELLIGENCE,SpaarkeMaster,SpaarkeCore"
+      "InSolutions": "SpaarkeMaster"
+    },
+    {
+      "ComponentType": 1,
+      "ComponentTypeName": "Entity",
+      "ObjectId": "84c62c2d-3985-492a-88e0-7f27de0381c8",
+      "RootBehavior": 0,
+      "InSolutions": "SpaarkeMaster"
+    },
+    {
+      "ComponentType": 1,
+      "ComponentTypeName": "Entity",
+      "ObjectId": "85c03477-a40c-f111-8341-6045bded546b",
+      "RootBehavior": 2,
+      "InSolutions": "SpaarkeThemeSwitchRibbons,SPRKDOCINTELLIGENCE,SpaarkeMaster,SpaarkeCore"
     },
     {
       "ComponentType": 1,
       "ComponentTypeName": "Entity",
       "ObjectId": "8c9a860d-12d7-f011-8406-7ced8d1dc1f8",
       "RootBehavior": 2,
-      "InSolutions": "ThemeMenuRibbons,AnalysisPlaybookRibbon,SPRKDOCINTELLIGENCE,SpaarkeMaster,SpaarkeAdmin,SpaarkeCore,AnalysisRibbons"
+      "InSolutions": "SpaarkeThemeSwitchRibbons,ThemeMenuRibbons,AnalysisPlaybookRibbon,SPRKDOCINTELLIGENCE,SpaarkeMaster,SpaarkeAdmin,SpaarkeCore,AnalysisRibbons"
     },
     {
       "ComponentType": 1,
       "ComponentTypeName": "Entity",
       "ObjectId": "9005c287-30f6-4966-ab07-4a43179ff817",
-      "RootBehavior": 0,
-      "InSolutions": "SpaarkeMaster"
+      "RootBehavior": 2,
+      "InSolutions": "SpaarkeThemeSwitchRibbons,SpaarkeMaster"
     },
     {
       "ComponentType": 1,
@@ -9944,14 +10469,14 @@
       "ComponentTypeName": "Entity",
       "ObjectId": "959db543-ab79-f011-b4cb-7c1e5249480b",
       "RootBehavior": 2,
-      "InSolutions": "SPRKDOCINTELLIGENCE,SpaarkeMaster,SpaarkeAdmin,SpaarkeCore"
+      "InSolutions": "SpaarkeThemeSwitchRibbons,SPRKDOCINTELLIGENCE,SpaarkeMaster,SpaarkeAdmin,SpaarkeCore"
     },
     {
       "ComponentType": 1,
       "ComponentTypeName": "Entity",
       "ObjectId": "95ae88b3-cc0c-45ac-a2db-655dceec238b",
       "RootBehavior": 1,
-      "InSolutions": "SPRKMAINDEV1250801,spaarke_core,SPRKDOCINTELLIGENCE,SpaarkeMaster,SpaarkeCore,EmailRibbons"
+      "InSolutions": "SPRKMAINDEV1250801,SpaarkeThemeSwitchRibbons,spaarke_core,SPRKDOCINTELLIGENCE,SpaarkeMaster,SpaarkeCore,EmailRibbons"
     },
     {
       "ComponentType": 1,
@@ -9972,7 +10497,14 @@
       "ComponentTypeName": "Entity",
       "ObjectId": "99726d6d-3bda-f011-8406-6045bdee44c4",
       "RootBehavior": 2,
-      "InSolutions": "SPRKDOCINTELLIGENCE,SpaarkeMaster,SpaarkeAdmin,SpaarkeCore"
+      "InSolutions": "SpaarkeThemeSwitchRibbons,SPRKDOCINTELLIGENCE,SpaarkeMaster,SpaarkeAdmin,SpaarkeCore"
+    },
+    {
+      "ComponentType": 1,
+      "ComponentTypeName": "Entity",
+      "ObjectId": "99931bf3-17f3-f111-a5ed-7ced8dda31f8",
+      "RootBehavior": 1,
+      "InSolutions": "IpRibbons,SpaarkeMaster"
     },
     {
       "ComponentType": 1,
@@ -9986,7 +10518,21 @@
       "ComponentTypeName": "Entity",
       "ObjectId": "9b66450e-4265-f111-ab0c-7ced8ddc4cc6",
       "RootBehavior": 2,
-      "InSolutions": "spaarke_insights,SpaarkeMaster,SpaarkeAdmin"
+      "InSolutions": "SpaarkeThemeSwitchRibbons,spaarke_insights,SpaarkeMaster,SpaarkeAdmin"
+    },
+    {
+      "ComponentType": 1,
+      "ComponentTypeName": "Entity",
+      "ObjectId": "9c4a7b7c-2d14-41a8-aea2-288108e968b6",
+      "RootBehavior": 0,
+      "InSolutions": "SpaarkeMaster"
+    },
+    {
+      "ComponentType": 1,
+      "ComponentTypeName": "Entity",
+      "ObjectId": "9e819dd6-95f4-f111-a5ed-000d3a9c9c16",
+      "RootBehavior": 0,
+      "InSolutions": "SpaarkeMaster"
     },
     {
       "ComponentType": 1,
@@ -10007,28 +10553,28 @@
       "ComponentTypeName": "Entity",
       "ObjectId": "a6c21fd6-ce62-f111-ab0c-000d3a4d8152",
       "RootBehavior": 1,
-      "InSolutions": "SpaarkeSecureChildRibbons,TodoRibbons,OntologyPlatformSolution,SpaarkeMaster,SpaarkeCore"
+      "InSolutions": "SpaarkeSecureChildRibbons,SpaarkeThemeSwitchRibbons,TodoRibbons,OntologyPlatformSolution,SpaarkeMaster,SpaarkeCore"
     },
     {
       "ComponentType": 1,
       "ComponentTypeName": "Entity",
       "ObjectId": "a6f82a46-a40c-f111-8341-6045bded546b",
-      "RootBehavior": 0,
-      "InSolutions": "SpaarkeMaster"
+      "RootBehavior": 2,
+      "InSolutions": "SpaarkeThemeSwitchRibbons,SpaarkeMaster"
     },
     {
       "ComponentType": 1,
       "ComponentTypeName": "Entity",
       "ObjectId": "a71a5e18-10d7-f011-8543-7ced8d1dc988",
       "RootBehavior": 2,
-      "InSolutions": "SPRKDOCINTELLIGENCE,SpaarkeMaster,SpaarkeAdmin,SpaarkeCore"
+      "InSolutions": "SpaarkeThemeSwitchRibbons,SPRKDOCINTELLIGENCE,SpaarkeMaster,SpaarkeAdmin,SpaarkeCore"
     },
     {
       "ComponentType": 1,
       "ComponentTypeName": "Entity",
       "ObjectId": "a8e14894-4c7f-4c14-ac86-4c639b7996ab",
-      "RootBehavior": 0,
-      "InSolutions": "SpaarkeMaster"
+      "RootBehavior": 2,
+      "InSolutions": "SpaarkeThemeSwitchRibbons,SpaarkeMaster"
     },
     {
       "ComponentType": 1,
@@ -10042,7 +10588,7 @@
       "ComponentTypeName": "Entity",
       "ObjectId": "ab34f7a4-4b72-f011-b4cb-7c1e52671ad0",
       "RootBehavior": 0,
-      "InSolutions": "SPRKMAINDEV1250801,spaarke_core,SPRKDOCINTELLIGENCE,SpaarkeMaster,SpaarkeCore"
+      "InSolutions": "SPRKMAINDEV1250801,SpaarkeThemeSwitchRibbons,spaarke_core,SPRKDOCINTELLIGENCE,SpaarkeMaster,SpaarkeCore"
     },
     {
       "ComponentType": 1,
@@ -10068,65 +10614,93 @@
     {
       "ComponentType": 1,
       "ComponentTypeName": "Entity",
-      "ObjectId": "b1b5379f-8a79-f011-b4cb-6045bdef5f79",
-      "RootBehavior": 0,
-      "InSolutions": "SPRKMAINDEV1250801,OntologyPlatformSolution,spaarke_core,SPRKDOCINTELLIGENCE,SpaarkeMaster,SpaarkeCore"
-    },
-    {
-      "ComponentType": 1,
-      "ComponentTypeName": "Entity",
-      "ObjectId": "b3ed0c70-a979-f011-b4cb-7c1e5249480b",
-      "RootBehavior": 2,
-      "InSolutions": "ThemeMenuRibbons,SPRKDOCINTELLIGENCE,SpaarkeMaster,SpaarkeAdmin,SpaarkeCore"
-    },
-    {
-      "ComponentType": 1,
-      "ComponentTypeName": "Entity",
-      "ObjectId": "b42d6bfc-a30c-f111-8341-6045bded546b",
-      "RootBehavior": 0,
-      "InSolutions": "SPRKDOCINTELLIGENCE,SpaarkeMaster,SpaarkeCore"
-    },
-    {
-      "ComponentType": 1,
-      "ComponentTypeName": "Entity",
-      "ObjectId": "b99cb768-76ed-f011-8406-7c1e525abd8b",
-      "RootBehavior": 2,
-      "InSolutions": "SPRKDOCINTELLIGENCE,SpaarkeMaster,SpaarkeAdmin,SpaarkeCore"
-    },
-    {
-      "ComponentType": 1,
-      "ComponentTypeName": "Entity",
-      "ObjectId": "bc2d51fa-f87b-f011-b4cb-7c1e52fd8e45",
-      "RootBehavior": 1,
-      "InSolutions": "SpaarkeSecureChildRibbons,SPRKDOCINTELLIGENCE,SpaarkeMaster,SpaarkeCore"
-    },
-    {
-      "ComponentType": 1,
-      "ComponentTypeName": "Entity",
-      "ObjectId": "bcec1e86-76ed-f011-8406-7c1e520aa4df",
-      "RootBehavior": 2,
-      "InSolutions": "SPRKDOCINTELLIGENCE,SpaarkeMaster,SpaarkeAdmin,SpaarkeCore"
-    },
-    {
-      "ComponentType": 1,
-      "ComponentTypeName": "Entity",
-      "ObjectId": "bdac6fa9-22f8-f011-8406-7c1e521ab6b0",
-      "RootBehavior": 2,
-      "InSolutions": "ThemeMenuRibbons,SPRKDOCINTELLIGENCE,SpaarkeMaster,SpaarkeCore"
-    },
-    {
-      "ComponentType": 1,
-      "ComponentTypeName": "Entity",
-      "ObjectId": "bee28a29-ee31-f111-88b5-7c1e520aa4df",
+      "ObjectId": "ad3a202b-47f3-f111-a5ed-7ced8dda31f8",
       "RootBehavior": 0,
       "InSolutions": "SpaarkeMaster"
     },
     {
       "ComponentType": 1,
       "ComponentTypeName": "Entity",
+      "ObjectId": "b1b5379f-8a79-f011-b4cb-6045bdef5f79",
+      "RootBehavior": 0,
+      "InSolutions": "SPRKMAINDEV1250801,SpaarkeThemeSwitchRibbons,OntologyPlatformSolution,spaarke_core,SPRKDOCINTELLIGENCE,SpaarkeMaster,SpaarkeCore"
+    },
+    {
+      "ComponentType": 1,
+      "ComponentTypeName": "Entity",
+      "ObjectId": "b3ed0c70-a979-f011-b4cb-7c1e5249480b",
+      "RootBehavior": 2,
+      "InSolutions": "SpaarkeThemeSwitchRibbons,ThemeMenuRibbons,SPRKDOCINTELLIGENCE,SpaarkeMaster,SpaarkeAdmin,SpaarkeCore"
+    },
+    {
+      "ComponentType": 1,
+      "ComponentTypeName": "Entity",
+      "ObjectId": "b42d6bfc-a30c-f111-8341-6045bded546b",
+      "RootBehavior": 2,
+      "InSolutions": "SpaarkeThemeSwitchRibbons,SPRKDOCINTELLIGENCE,SpaarkeMaster,SpaarkeCore"
+    },
+    {
+      "ComponentType": 1,
+      "ComponentTypeName": "Entity",
+      "ObjectId": "b43b83c9-17f3-f111-a5ed-00224820fd20",
+      "RootBehavior": 1,
+      "InSolutions": "IpRibbons,SpaarkeMaster"
+    },
+    {
+      "ComponentType": 1,
+      "ComponentTypeName": "Entity",
+      "ObjectId": "b725fd9c-10f4-f111-a5ee-002248359bb2",
+      "RootBehavior": 0,
+      "InSolutions": "SpaarkeMaster"
+    },
+    {
+      "ComponentType": 1,
+      "ComponentTypeName": "Entity",
+      "ObjectId": "b99cb768-76ed-f011-8406-7c1e525abd8b",
+      "RootBehavior": 2,
+      "InSolutions": "SpaarkeThemeSwitchRibbons,SPRKDOCINTELLIGENCE,SpaarkeMaster,SpaarkeAdmin,SpaarkeCore"
+    },
+    {
+      "ComponentType": 1,
+      "ComponentTypeName": "Entity",
+      "ObjectId": "bbc754c7-8799-f111-b8dd-7ced8ddc8fc9",
+      "RootBehavior": 0,
+      "InSolutions": "SpaarkeMaster"
+    },
+    {
+      "ComponentType": 1,
+      "ComponentTypeName": "Entity",
+      "ObjectId": "bc2d51fa-f87b-f011-b4cb-7c1e52fd8e45",
+      "RootBehavior": 1,
+      "InSolutions": "SpaarkeSecureChildRibbons,SpaarkeThemeSwitchRibbons,SPRKDOCINTELLIGENCE,SpaarkeMaster,SpaarkeCore"
+    },
+    {
+      "ComponentType": 1,
+      "ComponentTypeName": "Entity",
+      "ObjectId": "bcec1e86-76ed-f011-8406-7c1e520aa4df",
+      "RootBehavior": 2,
+      "InSolutions": "SpaarkeThemeSwitchRibbons,SPRKDOCINTELLIGENCE,SpaarkeMaster,SpaarkeAdmin,SpaarkeCore"
+    },
+    {
+      "ComponentType": 1,
+      "ComponentTypeName": "Entity",
+      "ObjectId": "bdac6fa9-22f8-f011-8406-7c1e521ab6b0",
+      "RootBehavior": 2,
+      "InSolutions": "SpaarkeThemeSwitchRibbons,ThemeMenuRibbons,SPRKDOCINTELLIGENCE,SpaarkeMaster,SpaarkeCore"
+    },
+    {
+      "ComponentType": 1,
+      "ComponentTypeName": "Entity",
+      "ObjectId": "bee28a29-ee31-f111-88b5-7c1e520aa4df",
+      "RootBehavior": 2,
+      "InSolutions": "SpaarkeThemeSwitchRibbons,SpaarkeMaster"
+    },
+    {
+      "ComponentType": 1,
+      "ComponentTypeName": "Entity",
       "ObjectId": "c82c1de5-1200-f111-8406-7c1e520a42cd",
       "RootBehavior": 2,
-      "InSolutions": "OrganizationRibbons,SPRKDOCINTELLIGENCE,SpaarkeMaster,SpaarkeCore"
+      "InSolutions": "SpaarkeThemeSwitchRibbons,OrganizationRibbons,SPRKDOCINTELLIGENCE,SpaarkeMaster,SpaarkeCore"
     },
     {
       "ComponentType": 1,
@@ -10139,43 +10713,57 @@
       "ComponentType": 1,
       "ComponentTypeName": "Entity",
       "ObjectId": "ccaec584-22f8-f011-8406-7c1e521ab6b0",
-      "RootBehavior": 0,
-      "InSolutions": "SPRKDOCINTELLIGENCE,SpaarkeMaster,SpaarkeCore"
+      "RootBehavior": 2,
+      "InSolutions": "SpaarkeThemeSwitchRibbons,SPRKDOCINTELLIGENCE,SpaarkeMaster,SpaarkeCore"
     },
     {
       "ComponentType": 1,
       "ComponentTypeName": "Entity",
       "ObjectId": "cd9a5359-4b72-f011-b4cb-7c1e52671ad0",
       "RootBehavior": 0,
-      "InSolutions": "SPRKMAINDEV1250801,spaarke_core,SPRKDOCINTELLIGENCE,SpaarkeMaster,SpaarkeCore"
+      "InSolutions": "SPRKMAINDEV1250801,SpaarkeThemeSwitchRibbons,spaarke_core,SPRKDOCINTELLIGENCE,SpaarkeMaster,SpaarkeCore"
     },
     {
       "ComponentType": 1,
       "ComponentTypeName": "Entity",
       "ObjectId": "cf442379-8879-f011-b4cc-7c1e52004e03",
       "RootBehavior": 0,
-      "InSolutions": "SPRKMAINDEV1250801,spaarke_core,SPRKDOCINTELLIGENCE,SpaarkeMaster,SpaarkeCore"
+      "InSolutions": "SPRKMAINDEV1250801,SpaarkeThemeSwitchRibbons,spaarke_core,SPRKDOCINTELLIGENCE,SpaarkeMaster,SpaarkeCore"
     },
     {
       "ComponentType": 1,
       "ComponentTypeName": "Entity",
       "ObjectId": "d18ee8e4-8610-f111-8341-7ced8d1fe195",
-      "RootBehavior": 0,
-      "InSolutions": "SPRKDOCINTELLIGENCE,SpaarkeMaster,SpaarkeCore"
+      "RootBehavior": 2,
+      "InSolutions": "SpaarkeThemeSwitchRibbons,SPRKDOCINTELLIGENCE,SpaarkeMaster,SpaarkeCore"
+    },
+    {
+      "ComponentType": 1,
+      "ComponentTypeName": "Entity",
+      "ObjectId": "d1a573e1-17f3-f111-a5ed-00224820fd20",
+      "RootBehavior": 1,
+      "InSolutions": "IpRibbons,SpaarkeMaster"
     },
     {
       "ComponentType": 1,
       "ComponentTypeName": "Entity",
       "ObjectId": "d20416e9-f87b-f011-b4cb-7c1e52fd8e45",
       "RootBehavior": 1,
-      "InSolutions": "SpaarkeSecureChildRibbons,SPRKDOCINTELLIGENCE,SpaarkeMaster,SpaarkeCore"
+      "InSolutions": "SpaarkeSecureChildRibbons,SpaarkeThemeSwitchRibbons,SPRKDOCINTELLIGENCE,SpaarkeMaster,SpaarkeCore"
+    },
+    {
+      "ComponentType": 1,
+      "ComponentTypeName": "Entity",
+      "ObjectId": "d2d7dad6-cbf2-f111-a5ed-00224829aef9",
+      "RootBehavior": 0,
+      "InSolutions": "SpaarkeMaster"
     },
     {
       "ComponentType": 1,
       "ComponentTypeName": "Entity",
       "ObjectId": "d5088d47-d3db-f011-8406-6045bda71116",
-      "RootBehavior": 0,
-      "InSolutions": "spaarke_core,ChatContextMapRibbon,SPRKDOCINTELLIGENCE,SpaarkeMaster,SpaarkeAdmin,SpaarkeCore"
+      "RootBehavior": 2,
+      "InSolutions": "SpaarkeThemeSwitchRibbons,spaarke_core,ChatContextMapRibbon,SPRKDOCINTELLIGENCE,SpaarkeMaster,SpaarkeAdmin,SpaarkeCore"
     },
     {
       "ComponentType": 1,
@@ -10188,78 +10776,92 @@
       "ComponentType": 1,
       "ComponentTypeName": "Entity",
       "ObjectId": "d986d323-ab79-f011-b4cb-7c1e5249480b",
-      "RootBehavior": 0,
-      "InSolutions": "SPRKDOCINTELLIGENCE,SpaarkeMaster,SpaarkeCore,FieldMappingAdminSolution"
+      "RootBehavior": 2,
+      "InSolutions": "SpaarkeThemeSwitchRibbons,SPRKDOCINTELLIGENCE,SpaarkeMaster,SpaarkeCore,FieldMappingAdminSolution"
     },
     {
       "ComponentType": 1,
       "ComponentTypeName": "Entity",
       "ObjectId": "db26ab3b-3ef0-f011-8406-000d3a8bd35d",
-      "RootBehavior": 0,
-      "InSolutions": "SPRKDOCINTELLIGENCE,SpaarkeMaster,SpaarkeCore"
+      "RootBehavior": 2,
+      "InSolutions": "SpaarkeThemeSwitchRibbons,SPRKDOCINTELLIGENCE,SpaarkeMaster,SpaarkeCore"
     },
     {
       "ComponentType": 1,
       "ComponentTypeName": "Entity",
       "ObjectId": "dbd2c6b3-75ed-f011-8406-7c1e520aa4df",
       "RootBehavior": 2,
-      "InSolutions": "SPRKDOCINTELLIGENCE,SpaarkeMaster,SpaarkeAdmin,SpaarkeCore"
+      "InSolutions": "SpaarkeThemeSwitchRibbons,SPRKDOCINTELLIGENCE,SpaarkeMaster,SpaarkeAdmin,SpaarkeCore"
     },
     {
       "ComponentType": 1,
       "ComponentTypeName": "Entity",
       "ObjectId": "dcb1a16a-6417-4f24-a09e-f724b6d4433c",
-      "RootBehavior": 0,
-      "InSolutions": "OntologyPlatformSolution,SpaarkeMaster"
+      "RootBehavior": 2,
+      "InSolutions": "SpaarkeThemeSwitchRibbons,OntologyPlatformSolution,SpaarkeMaster"
+    },
+    {
+      "ComponentType": 1,
+      "ComponentTypeName": "Entity",
+      "ObjectId": "ddb4bfe5-7567-4fdd-a2c2-061408e3fd3e",
+      "RootBehavior": 2,
+      "InSolutions": "SpaarkeThemeSwitchRibbons,SpaarkeMaster"
     },
     {
       "ComponentType": 1,
       "ComponentTypeName": "Entity",
       "ObjectId": "e1352d7d-a40c-f111-8341-6045bded546b",
-      "RootBehavior": 0,
-      "InSolutions": "SpaarkeMaster,SpaarkeAdmin"
+      "RootBehavior": 2,
+      "InSolutions": "SpaarkeThemeSwitchRibbons,SpaarkeMaster,SpaarkeAdmin"
     },
     {
       "ComponentType": 1,
       "ComponentTypeName": "Entity",
       "ObjectId": "e3fb23dc-f87b-f011-b4cb-7c1e52fd8e45",
-      "RootBehavior": 0,
-      "InSolutions": "SPRKDOCINTELLIGENCE,SpaarkeMaster,SpaarkeCore"
+      "RootBehavior": 2,
+      "InSolutions": "SpaarkeThemeSwitchRibbons,SPRKDOCINTELLIGENCE,SpaarkeMaster,SpaarkeCore"
     },
     {
       "ComponentType": 1,
       "ComponentTypeName": "Entity",
-      "ObjectId": "e4835075-aa79-f011-b4cb-7c1e5249480b",
-      "RootBehavior": 0,
-      "InSolutions": "SPRKDOCINTELLIGENCE,SpaarkeMaster,SpaarkeCore"
-    },
-    {
-      "ComponentType": 1,
-      "ComponentTypeName": "Entity",
-      "ObjectId": "e78e4dbf-1a92-4735-8c89-6365c63913cd",
+      "ObjectId": "e4371cf8-4711-4f0f-a762-3969af67fa4e",
       "RootBehavior": 0,
       "InSolutions": "SpaarkeMaster"
     },
     {
       "ComponentType": 1,
       "ComponentTypeName": "Entity",
+      "ObjectId": "e4835075-aa79-f011-b4cb-7c1e5249480b",
+      "RootBehavior": 2,
+      "InSolutions": "SpaarkeThemeSwitchRibbons,SPRKDOCINTELLIGENCE,SpaarkeMaster,SpaarkeCore"
+    },
+    {
+      "ComponentType": 1,
+      "ComponentTypeName": "Entity",
+      "ObjectId": "e78e4dbf-1a92-4735-8c89-6365c63913cd",
+      "RootBehavior": 2,
+      "InSolutions": "SpaarkeThemeSwitchRibbons,SpaarkeMaster"
+    },
+    {
+      "ComponentType": 1,
+      "ComponentTypeName": "Entity",
       "ObjectId": "e9004c81-4c72-f011-b4cb-7c1e52671ad0",
       "RootBehavior": 2,
-      "InSolutions": "SPRKDOCINTELLIGENCE,OfficeAddIn,SpaarkeMaster,SpaarkeCore"
+      "InSolutions": "SpaarkeThemeSwitchRibbons,SPRKDOCINTELLIGENCE,OfficeAddIn,SpaarkeMaster,SpaarkeCore"
     },
     {
       "ComponentType": 1,
       "ComponentTypeName": "Entity",
       "ObjectId": "eacaeaf5-1168-f111-ab0e-7c1e52152367",
       "RootBehavior": 2,
-      "InSolutions": "OntologyPlatformSolution,SpaarkeMaster,SpaarkeCore"
+      "InSolutions": "ServiceRequestRibbons,SpaarkeThemeSwitchRibbons,OntologyPlatformSolution,SpaarkeMaster,SpaarkeCore"
     },
     {
       "ComponentType": 1,
       "ComponentTypeName": "Entity",
       "ObjectId": "eaf5c2a1-75ed-f011-8406-7c1e520aa4df",
-      "RootBehavior": 0,
-      "InSolutions": "SpaarkeMaster,SpaarkeAdmin,SpaarkeCore"
+      "RootBehavior": 2,
+      "InSolutions": "SpaarkeThemeSwitchRibbons,SpaarkeMaster,SpaarkeAdmin,SpaarkeCore"
     },
     {
       "ComponentType": 1,
@@ -10293,13 +10895,20 @@
       "ComponentType": 1,
       "ComponentTypeName": "Entity",
       "ObjectId": "f0cfb8aa-7f8e-f111-b8db-0022481f24dd",
-      "RootBehavior": 0,
-      "InSolutions": "SpaarkeMaster"
+      "RootBehavior": 2,
+      "InSolutions": "SpaarkeThemeSwitchRibbons,SpaarkeMaster"
     },
     {
       "ComponentType": 1,
       "ComponentTypeName": "Entity",
       "ObjectId": "f17bd1cf-8610-f111-8341-7ced8d1fe195",
+      "RootBehavior": 2,
+      "InSolutions": "SpaarkeThemeSwitchRibbons,SpaarkeMaster,SpaarkeCore"
+    },
+    {
+      "ComponentType": 1,
+      "ComponentTypeName": "Entity",
+      "ObjectId": "f1e3c4b5-95f4-f111-a5ed-002248359bb2",
       "RootBehavior": 0,
       "InSolutions": "SpaarkeMaster"
     },
@@ -10308,21 +10917,21 @@
       "ComponentTypeName": "Entity",
       "ObjectId": "f1f78724-c273-f011-b4cb-7c1e52671ad0",
       "RootBehavior": 1,
-      "InSolutions": "SpaarkeSecureChildRibbons,SPRKMAINDEV1250801,ThemeMenuRibbons,OntologyPlatformSolution,EventRibbons,SPRKDOCINTELLIGENCE,SpaarkeMaster,SpaarkeCore"
+      "InSolutions": "SpaarkeSecureChildRibbons,SPRKMAINDEV1250801,SpaarkeThemeSwitchRibbons,ThemeMenuRibbons,OntologyPlatformSolution,EventRibbons,SPRKDOCINTELLIGENCE,SpaarkeMaster,SpaarkeCore"
     },
     {
       "ComponentType": 1,
       "ComponentTypeName": "Entity",
       "ObjectId": "f250bdf4-f5e4-f011-8406-7ced8d1dc988",
       "RootBehavior": 2,
-      "InSolutions": "SPRKDOCINTELLIGENCE,SpaarkeMaster,SpaarkeCore"
+      "InSolutions": "SpaarkeThemeSwitchRibbons,SPRKDOCINTELLIGENCE,SpaarkeMaster,SpaarkeCore"
     },
     {
       "ComponentType": 1,
       "ComponentTypeName": "Entity",
       "ObjectId": "f6c51803-a7be-f111-aaaf-0022482913fc",
-      "RootBehavior": 0,
-      "InSolutions": "OntologyPlatformSolution,SpaarkeMaster"
+      "RootBehavior": 2,
+      "InSolutions": "SpaarkeThemeSwitchRibbons,OntologyPlatformSolution,SpaarkeMaster"
     },
     {
       "ComponentType": 1,
@@ -10335,8 +10944,8 @@
       "ComponentType": 1,
       "ComponentTypeName": "Entity",
       "ObjectId": "f9bfd18a-4b72-f011-b4cb-7c1e52671ad0",
-      "RootBehavior": 0,
-      "InSolutions": "SPRKDOCINTELLIGENCE,SpaarkeMaster,SpaarkeCore"
+      "RootBehavior": 2,
+      "InSolutions": "SpaarkeThemeSwitchRibbons,SPRKDOCINTELLIGENCE,SpaarkeMaster,SpaarkeCore"
     },
     {
       "ComponentType": 1,
@@ -10349,22 +10958,22 @@
       "ComponentType": 1,
       "ComponentTypeName": "Entity",
       "ObjectId": "fbeb1369-b820-f111-88b4-000d3a160e7c",
-      "RootBehavior": 0,
-      "InSolutions": "SPRKDOCINTELLIGENCE,SpaarkeMaster,SpaarkeCore"
+      "RootBehavior": 2,
+      "InSolutions": "SpaarkeThemeSwitchRibbons,SPRKDOCINTELLIGENCE,SpaarkeMaster,SpaarkeCore"
     },
     {
       "ComponentType": 1,
       "ComponentTypeName": "Entity",
       "ObjectId": "fe8dfd27-4b72-f011-b4cb-7c1e52671ad0",
       "RootBehavior": 2,
-      "InSolutions": "SPRKDOCINTELLIGENCE,SpaarkeMaster,SpaarkeAdmin,SpaarkeCore"
+      "InSolutions": "SpaarkeThemeSwitchRibbons,SPRKDOCINTELLIGENCE,SpaarkeMaster,SpaarkeAdmin,SpaarkeCore"
     },
     {
       "ComponentType": 1,
       "ComponentTypeName": "Entity",
       "ObjectId": "ff4a4d25-b7da-f011-8406-7ced8d20eaa6",
-      "RootBehavior": 0,
-      "InSolutions": "SPRKDOCINTELLIGENCE,SpaarkeMaster,SpaarkeCore"
+      "RootBehavior": 2,
+      "InSolutions": "SpaarkeThemeSwitchRibbons,SPRKDOCINTELLIGENCE,SpaarkeMaster,SpaarkeCore"
     },
     {
       "ComponentType": 10,
@@ -11083,9 +11692,37 @@
     {
       "ComponentType": 9,
       "ComponentTypeName": "OptionSet",
+      "ObjectId": "02125059-07f3-f111-a5ed-002248359bb2",
+      "RootBehavior": 0,
+      "InSolutions": "SpaarkeMaster"
+    },
+    {
+      "ComponentType": 9,
+      "ComponentTypeName": "OptionSet",
+      "ObjectId": "0337efea-caf2-f111-a5eb-3833c5ebb518",
+      "RootBehavior": 0,
+      "InSolutions": "SpaarkeMaster"
+    },
+    {
+      "ComponentType": 9,
+      "ComponentTypeName": "OptionSet",
+      "ObjectId": "0ea92a8f-8dcd-f111-a05d-3833c5e9614d",
+      "RootBehavior": 0,
+      "InSolutions": "SpaarkeMaster"
+    },
+    {
+      "ComponentType": 9,
+      "ComponentTypeName": "OptionSet",
       "ObjectId": "0f111359-75ed-f011-8406-7ced8d1dc988",
       "RootBehavior": 0,
       "InSolutions": "SpaarkeMaster,SpaarkeCore"
+    },
+    {
+      "ComponentType": 9,
+      "ComponentTypeName": "OptionSet",
+      "ObjectId": "14a92a8f-8dcd-f111-a05d-3833c5e9614d",
+      "RootBehavior": 0,
+      "InSolutions": "SpaarkeMaster"
     },
     {
       "ComponentType": 9,
@@ -11132,7 +11769,21 @@
     {
       "ComponentType": 9,
       "ComponentTypeName": "OptionSet",
+      "ObjectId": "4278935f-07f3-f111-a5ed-002248359bb2",
+      "RootBehavior": 0,
+      "InSolutions": "SpaarkeMaster"
+    },
+    {
+      "ComponentType": 9,
+      "ComponentTypeName": "OptionSet",
       "ObjectId": "434f81df-cf71-f111-ab0d-70a8a590c51c",
+      "RootBehavior": 0,
+      "InSolutions": "SpaarkeMaster"
+    },
+    {
+      "ComponentType": 9,
+      "ComponentTypeName": "OptionSet",
+      "ObjectId": "4563d5e5-caf2-f111-a5ed-002248359bb2",
       "RootBehavior": 0,
       "InSolutions": "SpaarkeMaster"
     },
@@ -11149,6 +11800,13 @@
       "ObjectId": "4a4d2ab5-8408-f111-8407-7c1e520aa4df",
       "RootBehavior": 0,
       "InSolutions": "SPRKDOCINTELLIGENCE,SpaarkeMaster,SpaarkeCore"
+    },
+    {
+      "ComponentType": 9,
+      "ComponentTypeName": "OptionSet",
+      "ObjectId": "4e85d292-8dcd-f111-a05d-0022482913fc",
+      "RootBehavior": 0,
+      "InSolutions": "SpaarkeMaster"
     },
     {
       "ComponentType": 9,
@@ -11202,6 +11860,13 @@
     {
       "ComponentType": 9,
       "ComponentTypeName": "OptionSet",
+      "ObjectId": "7b7aa71f-1cce-f111-a05b-7c1e520a989f",
+      "RootBehavior": 0,
+      "InSolutions": "SpaarkeMaster"
+    },
+    {
+      "ComponentType": 9,
+      "ComponentTypeName": "OptionSet",
       "ObjectId": "7eb3266a-9907-f111-8407-7ced8d1dc988",
       "RootBehavior": 0,
       "InSolutions": "SpaarkeMaster,SpaarkeCore"
@@ -11231,6 +11896,27 @@
       "ComponentType": 9,
       "ComponentTypeName": "OptionSet",
       "ObjectId": "8b607108-c19c-f111-b8de-70a8a590c51c",
+      "RootBehavior": 0,
+      "InSolutions": "SpaarkeMaster"
+    },
+    {
+      "ComponentType": 9,
+      "ComponentTypeName": "OptionSet",
+      "ObjectId": "8b926395-8dcd-f111-a05d-3833c5e9614d",
+      "RootBehavior": 0,
+      "InSolutions": "SpaarkeMaster"
+    },
+    {
+      "ComponentType": 9,
+      "ComponentTypeName": "OptionSet",
+      "ObjectId": "90926395-8dcd-f111-a05d-3833c5e9614d",
+      "RootBehavior": 0,
+      "InSolutions": "SpaarkeMaster"
+    },
+    {
+      "ComponentType": 9,
+      "ComponentTypeName": "OptionSet",
+      "ObjectId": "a07dbe36-3bcb-f111-a05d-0022482913fc",
       "RootBehavior": 0,
       "InSolutions": "SpaarkeMaster"
     },
@@ -11314,13 +12000,6 @@
     {
       "ComponentType": 9,
       "ComponentTypeName": "OptionSet",
-      "ObjectId": "dfeedd70-9907-f111-8407-7ced8d1dc988",
-      "RootBehavior": 0,
-      "InSolutions": "SpaarkeMaster,SpaarkeCore"
-    },
-    {
-      "ComponentType": 9,
-      "ComponentTypeName": "OptionSet",
       "ObjectId": "e5eedd70-9907-f111-8407-7ced8d1dc988",
       "RootBehavior": 0,
       "InSolutions": "SpaarkeMaster,SpaarkeCore"
@@ -11342,6 +12021,13 @@
     {
       "ComponentType": 9,
       "ComponentTypeName": "OptionSet",
+      "ObjectId": "f037b6e0-caf2-f111-a5ed-00224829aef9",
+      "RootBehavior": 0,
+      "InSolutions": "SpaarkeMaster"
+    },
+    {
+      "ComponentType": 9,
+      "ComponentTypeName": "OptionSet",
       "ObjectId": "f22a80ee-6213-f111-8343-7c1e520aa4df",
       "RootBehavior": 0,
       "InSolutions": "SPRKDOCINTELLIGENCE,SpaarkeMaster,SpaarkeCore"
@@ -11352,6 +12038,13 @@
       "ObjectId": "f997daa1-96ff-f011-8406-7c1e525abd8b",
       "RootBehavior": 0,
       "InSolutions": "SPRKDOCINTELLIGENCE,SpaarkeMaster,SpaarkeCore"
+    },
+    {
+      "ComponentType": 9,
+      "ComponentTypeName": "OptionSet",
+      "ObjectId": "f9d24ce9-caf2-f111-a5ed-7ced8ddb6f85",
+      "RootBehavior": 0,
+      "InSolutions": "SpaarkeMaster"
     },
     {
       "ComponentType": 20,
@@ -11398,6 +12091,13 @@
     {
       "ComponentType": 20,
       "ComponentTypeName": "Role",
+      "ObjectId": "49a3a33f-a5e3-4a5f-8e00-b8d92e5626fa",
+      "RootBehavior": 0,
+      "InSolutions": "SpaarkeMaster"
+    },
+    {
+      "ComponentType": 20,
+      "ComponentTypeName": "Role",
       "ObjectId": "51c924e2-bdbe-f111-a05b-3833c5e9614d",
       "RootBehavior": 0,
       "InSolutions": "SpaarkeMaster"
@@ -11419,6 +12119,20 @@
     {
       "ComponentType": 20,
       "ComponentTypeName": "Role",
+      "ObjectId": "810926e0-a97c-44ea-9891-e80dadef73f0",
+      "RootBehavior": 0,
+      "InSolutions": "SpaarkeMaster"
+    },
+    {
+      "ComponentType": 20,
+      "ComponentTypeName": "Role",
+      "ObjectId": "9a226331-2a32-4523-9250-6ca94ae02d35",
+      "RootBehavior": 0,
+      "InSolutions": "SpaarkeMaster"
+    },
+    {
+      "ComponentType": 20,
+      "ComponentTypeName": "Role",
       "ObjectId": "9af584ac-2ce4-f011-8406-7ced8d1dc988",
       "RootBehavior": 0,
       "InSolutions": "SpaarkeSecurityRoles,SPRKDOCINTELLIGENCE,SpaarkeMaster,SpaarkeCore"
@@ -11429,6 +12143,20 @@
       "ObjectId": "9e6af7ee-ddf6-f011-8406-7c1e520aa4df",
       "RootBehavior": 0,
       "InSolutions": "SpaarkeSecurityRoles,OfficeAddIn,SpaarkeMaster,SpaarkeCore"
+    },
+    {
+      "ComponentType": 20,
+      "ComponentTypeName": "Role",
+      "ObjectId": "a1d8bbef-8a68-4347-818d-8862cf87c755",
+      "RootBehavior": 0,
+      "InSolutions": "SpaarkeMaster"
+    },
+    {
+      "ComponentType": 20,
+      "ComponentTypeName": "Role",
+      "ObjectId": "a8308e87-b0e0-4cd1-9c66-3672e9bdad16",
+      "RootBehavior": 0,
+      "InSolutions": "SpaarkeMaster"
     },
     {
       "ComponentType": 20,
@@ -12364,6 +13092,13 @@
     {
       "ComponentType": 61,
       "ComponentTypeName": "WebResource",
+      "ObjectId": "070bcb25-7939-4e93-a916-bcbdaa2e2042",
+      "RootBehavior": 0,
+      "InSolutions": "SpaarkeMaster"
+    },
+    {
+      "ComponentType": 61,
+      "ComponentTypeName": "WebResource",
       "ObjectId": "09cfe2a7-c00b-f111-8342-7ced8d1dc988",
       "RootBehavior": 0,
       "InSolutions": "SpaarkeFeatures,SpaarkeMaster"
@@ -12434,6 +13169,13 @@
     {
       "ComponentType": 61,
       "ComponentTypeName": "WebResource",
+      "ObjectId": "134a0301-08f1-f111-a5ed-00224829aef9",
+      "RootBehavior": 0,
+      "InSolutions": "SpaarkeMaster"
+    },
+    {
+      "ComponentType": 61,
+      "ComponentTypeName": "WebResource",
       "ObjectId": "14c667f4-5a40-4570-9037-2e611c22de31",
       "RootBehavior": 0,
       "InSolutions": "SetRegardingWebResources,SpaarkeMaster,FieldMappingPushUpdate"
@@ -12469,7 +13211,21 @@
     {
       "ComponentType": 61,
       "ComponentTypeName": "WebResource",
+      "ObjectId": "1d7029cc-c57b-4cb1-a682-5c37334ff941",
+      "RootBehavior": 0,
+      "InSolutions": "spaarke_core,SpaarkeMaster"
+    },
+    {
+      "ComponentType": 61,
+      "ComponentTypeName": "WebResource",
       "ObjectId": "1e191e05-cc96-f111-b8dc-7ced8ddc4a05",
+      "RootBehavior": 0,
+      "InSolutions": "SpaarkeMaster"
+    },
+    {
+      "ComponentType": 61,
+      "ComponentTypeName": "WebResource",
+      "ObjectId": "1f56e2d1-7ada-4491-ba7a-0f86652c0a0a",
       "RootBehavior": 0,
       "InSolutions": "SpaarkeMaster"
     },
@@ -12609,6 +13365,13 @@
     {
       "ComponentType": 61,
       "ComponentTypeName": "WebResource",
+      "ObjectId": "41fa8be8-091c-415b-8905-daab8258ca5b",
+      "RootBehavior": 0,
+      "InSolutions": "SpaarkeMaster"
+    },
+    {
+      "ComponentType": 61,
+      "ComponentTypeName": "WebResource",
       "ObjectId": "429ee5d1-9024-f111-88b4-7c1e525abd8b",
       "RootBehavior": 0,
       "InSolutions": "SpaarkeFeatures,SpaarkeMaster,SpaarkeCore"
@@ -12710,13 +13473,6 @@
       "ObjectId": "4e76179c-c00b-f111-8342-7c1e520aa4df",
       "RootBehavior": 0,
       "InSolutions": "SpaarkeFeatures,SpaarkeMaster"
-    },
-    {
-      "ComponentType": 61,
-      "ComponentTypeName": "WebResource",
-      "ObjectId": "4f3e4c08-e910-4304-80b6-e46b6ade2aed",
-      "RootBehavior": 0,
-      "InSolutions": "SPRKDOCINTELLIGENCE"
     },
     {
       "ComponentType": 61,
@@ -12847,6 +13603,13 @@
     {
       "ComponentType": 61,
       "ComponentTypeName": "WebResource",
+      "ObjectId": "63efd448-94f4-f111-a5ed-002248359bb2",
+      "RootBehavior": 0,
+      "InSolutions": "SpaarkeMaster"
+    },
+    {
+      "ComponentType": 61,
+      "ComponentTypeName": "WebResource",
       "ObjectId": "64dffe9a-c00b-f111-8342-7ced8d1dc988",
       "RootBehavior": 0,
       "InSolutions": "SpaarkeFeatures,SpaarkeMaster"
@@ -12913,6 +13676,13 @@
       "ObjectId": "6fdffe9a-c00b-f111-8342-7ced8d1dc988",
       "RootBehavior": 0,
       "InSolutions": "SpaarkeFeatures,SpaarkeMaster"
+    },
+    {
+      "ComponentType": 61,
+      "ComponentTypeName": "WebResource",
+      "ObjectId": "7029759d-f9ef-f111-a5ed-00224829aef9",
+      "RootBehavior": 0,
+      "InSolutions": "SpaarkeMaster"
     },
     {
       "ComponentType": 61,
@@ -12987,9 +13757,9 @@
     {
       "ComponentType": 61,
       "ComponentTypeName": "WebResource",
-      "ObjectId": "803a95f8-8208-f111-8407-7c1e520aa4df",
+      "ObjectId": "7c105261-b8da-f111-84e8-00224820fd20",
       "RootBehavior": 0,
-      "InSolutions": "SpaarkeFeatures,SPRKDOCINTELLIGENCE,SpaarkeMaster"
+      "InSolutions": "spaarke_core,SpaarkeMaster"
     },
     {
       "ComponentType": 61,
@@ -13011,6 +13781,13 @@
       "ObjectId": "8329ddcf-9e5e-f111-ab0c-7c1e521b425f",
       "RootBehavior": 0,
       "InSolutions": "SpaarkeFeatures,spaarke_core,SpaarkeMaster"
+    },
+    {
+      "ComponentType": 61,
+      "ComponentTypeName": "WebResource",
+      "ObjectId": "837ac16f-8bd7-f111-84e8-7ced8dda31f8",
+      "RootBehavior": 0,
+      "InSolutions": "SpaarkeMaster"
     },
     {
       "ComponentType": 61,
@@ -13239,6 +14016,13 @@
     {
       "ComponentType": 61,
       "ComponentTypeName": "WebResource",
+      "ObjectId": "9cc5997a-e3f4-f111-a5ed-00224820fd20",
+      "RootBehavior": 0,
+      "InSolutions": "spaarke_core"
+    },
+    {
+      "ComponentType": 61,
+      "ComponentTypeName": "WebResource",
       "ObjectId": "9d0dfca0-c00b-f111-8342-7ced8d1dc988",
       "RootBehavior": 0,
       "InSolutions": "SpaarkeFeatures,SpaarkeMaster"
@@ -13281,9 +14065,23 @@
     {
       "ComponentType": 61,
       "ComponentTypeName": "WebResource",
+      "ObjectId": "a20517ef-dd2a-4461-822b-f80c1d735e69",
+      "RootBehavior": 0,
+      "InSolutions": "SpaarkeMaster"
+    },
+    {
+      "ComponentType": 61,
+      "ComponentTypeName": "WebResource",
       "ObjectId": "a293c794-c00b-f111-8342-7c1e520aa4df",
       "RootBehavior": 0,
       "InSolutions": "SpaarkeFeatures,SpaarkeMaster"
+    },
+    {
+      "ComponentType": 61,
+      "ComponentTypeName": "WebResource",
+      "ObjectId": "a2aaf030-7c25-4296-9651-9632606dc97b",
+      "RootBehavior": 0,
+      "InSolutions": "SpaarkeMaster"
     },
     {
       "ComponentType": 61,
@@ -13470,6 +14268,13 @@
     {
       "ComponentType": 61,
       "ComponentTypeName": "WebResource",
+      "ObjectId": "b471fcc0-133b-43b1-9a42-87f0c15b991f",
+      "RootBehavior": 0,
+      "InSolutions": "SpaarkeMaster"
+    },
+    {
+      "ComponentType": 61,
+      "ComponentTypeName": "WebResource",
       "ObjectId": "b54a859a-3c85-f111-8076-70a8a590c51c",
       "RootBehavior": 0,
       "InSolutions": "SpaarkeMaster"
@@ -13548,6 +14353,13 @@
       "ComponentType": 61,
       "ComponentTypeName": "WebResource",
       "ObjectId": "c5ae4b21-4b97-f111-b8dc-7ced8ddc4cc6",
+      "RootBehavior": 0,
+      "InSolutions": "SpaarkeMaster"
+    },
+    {
+      "ComponentType": 61,
+      "ComponentTypeName": "WebResource",
+      "ObjectId": "c60eb53e-76e8-f111-84e8-7ced8d1d8f6b",
       "RootBehavior": 0,
       "InSolutions": "SpaarkeMaster"
     },
@@ -13645,6 +14457,20 @@
     {
       "ComponentType": 61,
       "ComponentTypeName": "WebResource",
+      "ObjectId": "d0a43c00-05ed-f111-84ea-002248359bb2",
+      "RootBehavior": 0,
+      "InSolutions": "spaarke_core,SpaarkeMaster"
+    },
+    {
+      "ComponentType": 61,
+      "ComponentTypeName": "WebResource",
+      "ObjectId": "d1f2a11a-59e8-f111-84ea-7ced8dda31f8",
+      "RootBehavior": 0,
+      "InSolutions": "SpaarkeMaster"
+    },
+    {
+      "ComponentType": 61,
+      "ComponentTypeName": "WebResource",
       "ObjectId": "d44cc18e-c00b-f111-8342-7ced8d1dc988",
       "RootBehavior": 0,
       "InSolutions": "SpaarkeFeatures,SPRKDOCINTELLIGENCE,SpaarkeMaster,SpaarkeCore"
@@ -13729,6 +14555,13 @@
     {
       "ComponentType": 61,
       "ComponentTypeName": "WebResource",
+      "ObjectId": "dca43c00-05ed-f111-84ea-002248359bb2",
+      "RootBehavior": 0,
+      "InSolutions": "SpaarkeMaster"
+    },
+    {
+      "ComponentType": 61,
+      "ComponentTypeName": "WebResource",
       "ObjectId": "dca53823-6e24-f111-88b5-7c1e520aa4df",
       "RootBehavior": 0,
       "InSolutions": "SpaarkeFeatures,SpaarkeMaster,SpaarkeCore"
@@ -13785,6 +14618,13 @@
     {
       "ComponentType": 61,
       "ComponentTypeName": "WebResource",
+      "ObjectId": "e25d400b-e2f4-f111-a5ed-00224820fd20",
+      "RootBehavior": 0,
+      "InSolutions": "SpaarkeMaster"
+    },
+    {
+      "ComponentType": 61,
+      "ComponentTypeName": "WebResource",
       "ObjectId": "e3d9af6c-48c1-f111-a05a-7ced8d20291d",
       "RootBehavior": 0,
       "InSolutions": "SpaarkeMaster"
@@ -13802,6 +14642,13 @@
       "ObjectId": "e434728e-c00b-f111-8342-7c1e520aa4df",
       "RootBehavior": 0,
       "InSolutions": "SpaarkeFeatures,SpaarkeMaster"
+    },
+    {
+      "ComponentType": 61,
+      "ComponentTypeName": "WebResource",
+      "ObjectId": "e4bd6ade-2589-4f64-a6dc-1cf3cc7c0813",
+      "RootBehavior": 0,
+      "InSolutions": "SpaarkeMaster"
     },
     {
       "ComponentType": 61,
@@ -13865,13 +14712,6 @@
       "ObjectId": "ee5d27d0-9024-f111-88b6-7c1e520aa4df",
       "RootBehavior": 0,
       "InSolutions": "SpaarkeFeatures,SpaarkeMaster,SpaarkeCore"
-    },
-    {
-      "ComponentType": 61,
-      "ComponentTypeName": "WebResource",
-      "ObjectId": "eeb797e2-5259-4fab-ae79-7f466d617f0d",
-      "RootBehavior": 0,
-      "InSolutions": "SPRKDOCINTELLIGENCE"
     },
     {
       "ComponentType": 61,
@@ -13942,6 +14782,13 @@
       "ObjectId": "fa061455-9424-f111-88b4-7c1e525abd8b",
       "RootBehavior": 0,
       "InSolutions": "SpaarkeFeatures,spaarke_core,SpaarkeMaster"
+    },
+    {
+      "ComponentType": 61,
+      "ComponentTypeName": "WebResource",
+      "ObjectId": "fac66699-a7cd-4f87-aa06-7a2efa1b8b06",
+      "RootBehavior": 0,
+      "InSolutions": "spaarke_core,SpaarkeMaster"
     },
     {
       "ComponentType": 61,

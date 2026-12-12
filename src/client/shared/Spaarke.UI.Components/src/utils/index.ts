@@ -1,5 +1,6 @@
 export * from './conversationPanelLaunch';
 export * from './dateLocal';
+export * from './codePageBootstrap';
 export * from './ensureNavigatorSidePane';
 export * from './guid';
 export * from './launchAssociation';
@@ -17,6 +18,7 @@ export * from './safeRegister';
 export * from './adaptEmailColoursForDark';
 export * from './sanitizeEmailHtml';
 export * from './themeStorage';
+export * from './pcfThemeHost';
 export * from './xrmContext';
 export * from './xrmProvider';
 export * from './relationshipColors';

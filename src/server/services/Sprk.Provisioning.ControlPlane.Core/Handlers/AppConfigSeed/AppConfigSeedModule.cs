@@ -11,7 +11,7 @@
 //     disk-path options (PwshExecutable, ScriptsDirectory, ManifestPath,
 //     SeederTimeout, *ScriptFileName): nothing read them but H12b's manifest
 //     hash, which now comes from H12a's ISeedManifestReader (embedded).
-//   - Register the ten IAppConfigSeeder instances (T186 L54 added the
+//   - Register the eleven IAppConfigSeeder instances (T186 L54 added the
 //     record-type seeder, registered first). Task 151 (Wave G-5)
 //     ported two of the four from PowerShellAppConfigSeeder shell-outs to
 //     direct Dataverse Web API calls: DataverseWebApiDataGridSeeder +
@@ -65,7 +65,7 @@ using Sprk.Provisioning.ControlPlane.Handlers.AiSeedChain;
 namespace Sprk.Provisioning.ControlPlane.Handlers.AppConfigSeed;
 
 /// <summary>
-/// DI registration for the H12b app-config seed handler + its ten
+/// DI registration for the H12b app-config seed handler + its eleven
 /// per-scope <see cref="IAppConfigSeeder"/> dependencies. Composed behind a
 /// single <see cref="AddH12bAppConfigSeedHandler"/> extension method to
 /// minimize Program.cs edit surface (one new line) + avoid merge-conflict
@@ -78,7 +78,7 @@ public static class AppConfigSeedModule
     public const string ConfigSection = "AppConfigSeed";
 
     /// <summary>
-    /// Registers <see cref="H12bAppConfigSeedHandler"/> + its ten
+    /// Registers <see cref="H12bAppConfigSeedHandler"/> + its eleven
     /// <see cref="IAppConfigSeeder"/> dependencies with the DI container.
     /// </summary>
     /// <param name="services">Service collection.</param>
@@ -104,7 +104,7 @@ public static class AppConfigSeedModule
             }, "AppConfigSeed options failed validation — see inner exception (Validate throws).")
             .ValidateOnStart();
 
-        // Ten seeder registrations — kept explicit (rather than reflection
+        // Eleven seeder registrations — kept explicit (rather than reflection
         // / attribute-scanning) so the compile-time diff is visible: a new
         // scope is a new line here + a new AppConfigSeedScopes const.
         //
@@ -262,6 +262,16 @@ public static class AppConfigSeedModule
             httpClient: sp.GetRequiredService<IHttpClientFactory>().CreateClient(DataverseWebApiChartDefSeeder.HttpClientName),
             options: sp.GetRequiredService<IOptions<AppConfigSeedOptions>>(),
             logger: sp.GetRequiredService<ILogger<DataverseWebApiChartDefSeeder>>()));
+
+        // (5) Docketing settings — spaarke-rules-engine-r1 task 304 (FR-15). The DK-SETTINGS policy (domain Docketing) and its version 1,
+        // the body being content/docketing/settings/default-settings.json; created only where the stamp has no current version, owned by
+        // the restricted-content owner team H7c recorded, read back. Registered LAST so no existing scope's order moves. Independent of
+        // the other scopes (its own rows; it needs the Docketing options of the schema script, which the SpaarkeMaster solution carries).
+        services.AddHttpClient(DataverseWebApiDocketingSettingsSeeder.HttpClientName);
+        services.AddScoped<IAppConfigSeeder>(sp => new DataverseWebApiDocketingSettingsSeeder(
+            httpClient: sp.GetRequiredService<IHttpClientFactory>().CreateClient(DataverseWebApiDocketingSettingsSeeder.HttpClientName),
+            options: sp.GetRequiredService<IOptions<AppConfigSeedOptions>>(),
+            logger: sp.GetRequiredService<ILogger<DataverseWebApiDocketingSettingsSeeder>>()));
 
         // The seed-manifest reader H12b hashes for its idempotency key — H12a's (task 253: the embedded manifest).
         // TryAdd: the Worker registers it for H12a first; this keeps the module self-contained without a duplicate.

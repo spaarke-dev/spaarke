@@ -1,0 +1,86 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task id="023" project="bff-performance-r1">
+  <metadata>
+    <title>Refuse an unapproved sender before downloading the send's attachments</title>
+    <phase>2 Send tail</phase>
+    <gate>after 022 (live on dev candidate 77)</gate>
+    <status>completed</status>
+    <rigor>FULL</rigor>
+    <rigor-reason>Modifies BFF .cs on the send path (bff-api) and adds tests</rigor-reason>
+    <model-tier>sonnet</model-tier>
+    <model-tier-reason>One ordering change in one method with the existing checks as the reference</model-tier-reason>
+    <effort>high</effort>
+    <parallel-group>serial</parallel-group>
+    <parallel-safe>false</parallel-safe>
+    <deps>022</deps>
+    <tags>bff-api, backend, testing, unit-test</tags>
+    <estimated-effort>1-2 hours</estimated-effort>
+  </metadata>
+
+  <prompt>In the shared-mailbox email send, check the sender and the daily send limit before downloading the attachments, so a refused sender is answered at once instead of after every attachment is downloaded.</prompt>
+  <role>SPAARKE platform developer on the BFF communication send path. Follow ADRs strictly.</role>
+  <goal>A shared-mailbox email send whose From mailbox is not an approved sender (INVALID_SENDER / NO_DEFAULT_SENDER, 400), or whose sender account has reached its daily limit (DAILY_SEND_LIMIT_REACHED, 429), is refused before any attachment is read; every other outcome is unchanged.</goal>
+
+  <context>
+    <background>Found live on dev 2026-12-11 (owner's test send, `notes/deploy-log.md` § "Candidate 77 — live send check"): the first try used a From mailbox that is not a send-enabled account; the BFF downloaded all three attachments (6.8 s) and only then refused it with INVALID_SENDER. Owner: "these need to be fixed". Code (this branch): `CommunicationService.SendAsync` shared-mailbox path, `CommunicationService.cs` ~:2664-2730: Step 1 `ValidateRequest`, Step 1b `DownloadAndBuildAttachmentsAsync` (TimeSendStage "attachments-download"), Step 2 `_senderValidator.Resolve(request.FromMailbox)` (synchronous, config-backed), Step 2b daily limit via `_accountService.GetSendAccountByEmailAsync` (cached; a lookup fault logs and proceeds). Move Steps 2 and 2b above Step 1b, unchanged in content. User mode (`SendAsUserAsync`) and the Message branch do not use the approved-sender validator; leave them alone.</background>
+    <relevant-files>
+      <file role="modify">src/server/api/Sprk.Bff.Api/Services/Communication/CommunicationService.cs</file>
+      <file role="modify">tests/unit/Sprk.Bff.Api.Tests/Services/Communication/CommunicationServiceTests.cs (region "Sender Resolution Errors": grandfathered file; extend the existing tests there, no new file)</file>
+      <file role="canonical-reference">the existing SendAsync_WithInvalidSender_ThrowsInvalidSenderError test and the attachment-download setup already used in CommunicationServiceTests.cs or CommunicationPostSendTests.cs</file>
+    </relevant-files>
+  </context>
+
+  <constraints>
+    <constraint source="project">Only reorder: the sender check and the daily-limit check move before the attachment download in the shared-mailbox email path of SendAsync. Their messages, codes, status codes, log lines and the limit-lookup fault handling stay exactly as they are. ValidateRequest stays first.</constraint>
+    <constraint source="project">Do not move the record preparation (Step 2c), the reply-parent check (Step 2d) or anything after them. Do not change user mode, the Message branch, server sends' own paths, or the attachment download itself.</constraint>
+    <constraint source="project">No new endpoint, job type, package, column, DI registration or test file (NFR-05; tests/CLAUDE.md grandfathered file rule).</constraint>
+    <constraint source="project">Public repo: commit messages, notes and comments describe behaviour (NFR-08). No closing keywords.</constraint>
+    <constraint source="root CLAUDE.md §10">Measure the BFF publish-size delta against a fresh master build (short paths, Compress-Archive, matching file counts) and record it in the task notes.</constraint>
+    <constraint source="project">Work and commit on the current branch in this worktree; no checkout/switch, no stash, no push, no writes to dev/Azure/Dataverse/GitHub.</constraint>
+  </constraints>
+
+  <knowledge>
+    <files>
+      <file>src/server/api/Sprk.Bff.Api/CLAUDE.md</file>
+      <file>.claude/constraints/api.md</file>
+      <file>.claude/constraints/testing.md</file>
+      <file>docs/adr/ADR-038-testing-strategy.md</file>
+      <file>tests/CLAUDE.md</file>
+      <file>projects/bff-performance-r1/notes/deploy-log.md</file>
+    </files>
+  </knowledge>
+
+  <steps mode="directional">
+    <step order="1">Read SendAsync's shared-mailbox path and the existing sender and daily-limit tests.</step>
+    <step order="2">Write the tests first and confirm the two "no attachment read" tests fail before the change.</step>
+    <step order="3">Move the sender check and the daily-limit check above the attachment download.</step>
+    <step order="4">Build the BFF (0 warnings); run CommunicationService, CommunicationPostSend, Communication and the ArchTests; measure publish size.</step>
+    <step order="5">Write projects/bff-performance-r1/notes/task-023-notes.md; set this task's TASK-INDEX.md row to `✅ [done]` and this POML's status to completed; commit.</step>
+  </steps>
+
+  <escalation>
+    <trigger>If any existing test asserts that an attachment refusal wins over a sender refusal, or another caller depends on the current order, STOP and report it rather than changing that test.</trigger>
+  </escalation>
+
+  <outputs>
+    <output type="code">src/server/api/Sprk.Bff.Api/Services/Communication/CommunicationService.cs</output>
+    <output type="test">tests/unit/Sprk.Bff.Api.Tests/Services/Communication/CommunicationServiceTests.cs</output>
+    <output type="docs">projects/bff-performance-r1/notes/task-023-notes.md</output>
+  </outputs>
+
+  <acceptance-criteria>
+    <criterion testable="true">A shared-mailbox email with attachments and an unapproved From mailbox is refused with INVALID_SENDER (400) and no attachment document is read or downloaded.</criterion>
+    <criterion testable="true">A shared-mailbox email with attachments whose sender account is at its daily limit is refused with DAILY_SEND_LIMIT_REACHED (429) and no attachment is read.</criterion>
+    <criterion testable="true">An approved sender with attachments sends exactly as before (existing send and post-send tests pass unchanged).</criterion>
+    <criterion testable="true">Negative: user-mode sends still skip the approved-sender validator (existing test passes); a daily-limit lookup fault still proceeds with the send.</criterion>
+    <criterion testable="true">BFF builds with 0 warnings; publish-size delta recorded.</criterion>
+    <criterion testable="true">Test scope: the two refusals before any attachment read; anything beyond that needs a one-line justification in task notes.</criterion>
+  </acceptance-criteria>
+
+  <execution>
+    <skill>.claude/skills/task-execute/SKILL.md</skill>
+    <protocol>Before starting, load all files listed in &lt;knowledge&gt;&lt;files&gt;. Follow task-execute for the pre-execution checklist.</protocol>
+  </execution>
+  <notes>Done 2026-12-11. Sender and daily-limit checks now run before the attachment download in the shared-mailbox email send; two tests fail before and pass after; publish-size delta -14 bytes (185 files both sides). Details and the out-of-scope user-mode finding: notes/task-023-notes.md.
+rework: none task 023</notes>
+</task>

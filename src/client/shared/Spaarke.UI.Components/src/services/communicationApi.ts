@@ -67,7 +67,7 @@ export type CommunicationBodyFormat = 'html' | 'text';
  * Channel to send on. Matches BFF `CommunicationType` (string form via
  * JsonStringEnumConverter — see `Sprk.Bff.Api/Services/Communication/Models/CommunicationType.cs`).
  * Defaults to `'email'` when omitted (BFF default `CommunicationType.Email`).
- * `'message'` = ACS Chat (`CommunicationType.Message` = 100000004; task 062).
+ * `'message'` = the Spaarke-native Message channel (`CommunicationType.Message` = 100000004; task 062; no ACS transport since r4 task 023).
  */
 export type CommunicationChannelType = 'email' | 'message';
 
@@ -108,7 +108,7 @@ export interface ICommunicationPrivateContext {
 export interface SendCommunicationOptions {
   /**
    * Recipient email addresses. Required (≥ 1) when `communicationType` is
-   * `'email'` (default). Not required for `'message'` — ACS Chat addresses by
+   * `'email'` (default). Not required for `'message'` — a Message addresses by
    * thread, not by recipient list (the BFF's `MessagingChannelSender` does
    * not read `to`); omit or pass `[]`.
    */
@@ -119,8 +119,8 @@ export interface SendCommunicationOptions {
   bcc?: string[];
   /**
    * Subject line. Required when `communicationType` is `'email'` (default).
-   * Optional for `'message'` (ACS Chat has no subject concept — the BFF
-   * defaults an internal topic when creating a new ACS thread).
+   * Optional for `'message'` (a Message has no subject concept — the BFF
+   * defaults an internal topic when it creates a new thread).
    */
   subject?: string;
   /**
@@ -134,8 +134,8 @@ export interface SendCommunicationOptions {
   /** Body content format. Default `'html'`. */
   bodyFormat?: CommunicationBodyFormat;
   /**
-   * Channel to send on. Default `'email'`. Set to `'message'` to send an ACS
-   * Chat message (task 062) — dispatches server-side by `sprk_communicationtype`,
+   * Channel to send on. Default `'email'`. Set to `'message'` to send a Spaarke
+   * Message (task 062) — dispatches server-side by `sprk_communicationtype`,
    * NOT a second send contract.
    */
   communicationType?: CommunicationChannelType;
@@ -145,7 +145,7 @@ export interface SendCommunicationOptions {
    * BFF binds it to `Guid?`, so braces/composite keys are rejected at
    * deserialization with a 400). Honored on BOTH branches:
    *   - `'message'` (task 062, FR-12): stamps the sent message's thread lookup
-   *     directly (Dataverse grouping only; NOT ACS-thread session reuse — R2).
+   *     directly (Dataverse grouping only; NOT thread-session reuse — R2).
    *   - `'email'` (R3 task 005/020, **FR-19**): pins the sent email to this
    *     thread, bypassing the server find-or-create — the same send path
    *     (`AssignExplicitThreadAsync`), NOT a new branch (ADR-045).
@@ -203,9 +203,41 @@ export interface SendCommunicationOptions {
   fromMailbox?: string;
 }
 
-/** Successful send result. Extra BFF fields are discarded. */
-export interface SendCommunicationResult {
-  /** GUID of the created `sprk_communication` record. */
+/**
+ * One named document a Message was sent WITHOUT (messaging-communication-app-r4 task 004, FR-07). The message itself was
+ * sent; the composer shows the file as "not attached" and keeps it so the user can send it again.
+ */
+export interface IAttachmentNotAttached {
+  /** The `sprk_document` id the request named in `attachmentDocumentIds`. */
+  documentId: string;
+  fileName: string;
+  /**
+   * Why: `ATTACHMENT_NOT_STORED`, `ATTACHMENT_DOWNLOAD_FAILED`, or a code the attachment store
+   * refused with (for example `ATTACHMENT_UPLOAD_FAILED`, `ATTACHMENT_TOO_LARGE`). An unknown code still means "not attached".
+   */
+  reason: string;
+}
+
+/**
+ * Successful result of a Message send. Other BFF fields are discarded.
+ *
+ * `communicationId` is absent only if a 2xx Message response carries none. The server no longer produces that: since r4
+ * task 022 a failed record create fails the send with a 503 (`sdap.communication.message_not_saved`), nothing is sent and the
+ * caller keeps the draft. The client still tolerates it (a sent message, not a failure) so it never invites a duplicate resend.
+ */
+export interface SendMessageResult {
+  /** GUID of the created `sprk_communication` record; absent when the message was sent without a record. */
+  communicationId?: string;
+  /**
+   * Message sends only: the named documents the message was sent without. Absent (not empty) when every file was
+   * attached, for every email send, and for a send with no attachment.
+   */
+  attachmentsNotAttached?: IAttachmentNotAttached[];
+}
+
+/** Successful send result (Email, or any send whose type is not known to be a Message). Other BFF fields are discarded. */
+export interface SendCommunicationResult extends SendMessageResult {
+  /** GUID of the created `sprk_communication` record. An Email send without one is an error, so it is always present. */
   communicationId: string;
 }
 
@@ -424,13 +456,21 @@ function resolveUrl(base: string | undefined): string {
  * console.log('Communication ID:', result.communicationId);
  * ```
  */
+export function sendCommunication(
+  opts: SendCommunicationOptions & { communicationType: 'message' },
+  client: ICommunicationApiClientOptions
+): Promise<SendMessageResult>;
+export function sendCommunication(
+  opts: SendCommunicationOptions,
+  client: ICommunicationApiClientOptions
+): Promise<SendCommunicationResult>;
 export async function sendCommunication(
   opts: SendCommunicationOptions,
   client: ICommunicationApiClientOptions
-): Promise<SendCommunicationResult> {
+): Promise<SendMessageResult> {
   const isMessage = opts.communicationType === 'message';
 
-  // Email (default) keeps its original required-field contract exactly. Message (ACS Chat) only
+  // Email (default) keeps its original required-field contract exactly. Message only
   // requires a body — `to`/`subject` are email concepts the BFF's messaging send path does not
   // read (see SendCommunicationOptions.to/.subject docs; task 062).
   if (!isMessage) {
@@ -441,7 +481,9 @@ export async function sendCommunication(
       throw new Error('sendCommunication: subject is required.');
     }
   }
-  if (typeof opts.body !== 'string' || (isMessage && !opts.body.trim())) {
+  // A Message with attachments may have no text (FR-08: an attachment-only message); one with neither is refused.
+  const hasAttachments = (opts.attachmentDocumentIds?.length ?? 0) > 0;
+  if (typeof opts.body !== 'string' || (isMessage && !opts.body.trim() && !hasAttachments)) {
     throw new Error('sendCommunication: body is required.');
   }
   if (!client.authenticatedFetch) {
@@ -521,9 +563,36 @@ export async function sendCommunication(
 
   const id = (payload['communicationId'] as string | undefined) ?? (payload['CommunicationId'] as string | undefined);
 
-  if (!id) {
+  // An Email without an id is an error (the caller cannot know whether it went out). A Message without one is a sent
+  // message the server did not record (2xx, `communicationId: null`): return it, so the caller shows "sent" (and the
+  // files as not attached) instead of a failure that invites a duplicate resend.
+  if (!id && !isMessage) {
     throw new Error('sendCommunication: response did not include communicationId.');
   }
 
-  return { communicationId: id };
+  const notAttached = parseNotAttached(payload['attachmentsNotAttached'] ?? payload['AttachmentsNotAttached']);
+  return {
+    ...(id ? { communicationId: id } : {}),
+    ...(notAttached ? { attachmentsNotAttached: notAttached } : {}),
+  };
+}
+
+/** The `attachmentsNotAttached` entries of a send response; anything malformed is skipped, an empty list is absent. */
+function parseNotAttached(raw: unknown): IAttachmentNotAttached[] | undefined {
+  if (!Array.isArray(raw)) return undefined;
+  const out: IAttachmentNotAttached[] = [];
+  for (const entry of raw) {
+    if (!entry || typeof entry !== 'object') continue;
+    const e = entry as Record<string, unknown>;
+    const documentId = e['documentId'] ?? e['DocumentId'];
+    if (typeof documentId !== 'string' || !documentId) continue;
+    const fileName = e['fileName'] ?? e['FileName'];
+    const reason = e['reason'] ?? e['Reason'];
+    out.push({
+      documentId,
+      fileName: typeof fileName === 'string' ? fileName : '',
+      reason: typeof reason === 'string' ? reason : '',
+    });
+  }
+  return out.length > 0 ? out : undefined;
 }

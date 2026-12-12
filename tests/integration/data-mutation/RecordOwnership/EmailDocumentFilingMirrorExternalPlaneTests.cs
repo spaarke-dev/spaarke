@@ -75,7 +75,7 @@ public sealed class EmailDocumentFilingMirrorExternalPlaneTests : IClassFixture<
         _world.EmailCommunication(("sprk_regardingproject", ProjectRef(Project)));
         var communication = new EntityReference("sprk_communication", CommunicationId);
         _world.EmlArchive(("sprk_project", ProjectRef(Project)));
-        _world.Document(Attachment, ("sprk_relatedcommunication", communication), ("sprk_project", ProjectRef(Project)));
+        _world.Document(Attachment, EmailAttachmentSource, ("sprk_relatedcommunication", communication), ("sprk_project", ProjectRef(Project)));
         _world.Document(SavedAttachment, ("sprk_parentdocument", new EntityReference("sprk_document", Eml)), ("sprk_project", ProjectRef(Project)));
         _world.Stamps
             .Add("sprk_project", Project, ("sprk_accesspermission", new OptionSetValue(Standard)))
@@ -242,7 +242,7 @@ public sealed class EmailDocumentFilingMirrorExternalPlaneTests : IClassFixture<
         (await MatterListAsync(NewMatter)).Should().BeEmpty("a Restricted communication hides its documents on the new record's list");
         var narrowing = await NarrowAsync(email.Values);
         foreach (var document in email.Values)
-            narrowing.ReasonFor(Guid.Parse(document)).Should().Be(DocumentNarrowingReason.CommunicationHidden);
+            narrowing.ReasonFor(Guid.Parse(document)).Should().Be(DocumentNarrowingReason.CommunicationRestricted);
     }
 
     [Fact]
@@ -507,7 +507,7 @@ public sealed class EmailDocumentFilingMirrorExternalPlaneTests : IClassFixture<
         {
             if (communicationRestricted)
                 narrowing.ReasonFor(Guid.Parse(document)).Should().Be(
-                    DocumentNarrowingReason.CommunicationHidden, "a Restricted communication hides its documents from every external contact");
+                    DocumentNarrowingReason.CommunicationRestricted, "a Restricted communication hides its documents from every external contact");
             else
                 narrowing.IsVisible(Guid.Parse(document)).Should().BeTrue("a Standard communication on an Open thread hides nothing");
         }

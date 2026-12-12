@@ -310,6 +310,39 @@
       <LogicalName>Sprk.Provisioning.ControlPlane.Handlers.SecureRecordSetup.SecureRecordOwnerRole.json</LogicalName>
     </EmbeddedResource>
 
+    <!-- H7b: config/external-collaborator-role.json is THE definition of the External Collaborators unit and the
+         "Spaarke External Collaborator" role, the file scripts/Set-ExternalCollaboratorRole.ps1 reads. Linked from the
+         repository root (never copied), so H7b and the script grant exactly the same privileges
+         (ExternalCollaboratorRoleDefinitionTests.TheEmbeddedDefinition_IsTheRepositoryFile). -->
+    <EmbeddedResource Include="..\..\..\..\config\external-collaborator-role.json"
+                       Link="Handlers\SecureRecordSetup\external-collaborator-role.json">
+      <LogicalName>Sprk.Provisioning.ControlPlane.Handlers.SecureRecordSetup.ExternalCollaboratorRole.json</LogicalName>
+    </EmbeddedResource>
+
+    <!-- H7b S31 (rules-engine-r1 Q-700-1, owner 2026-12-10): config/product-content-owner-role.json is THE definition of the
+         memberless "Spaarke Product Content Owners" team in the root business unit and its "Product Content Owner" role, the
+         file scripts/rules/Deploy-RulesProductContentOwnerTeam.ps1 and the BFF's ProductContentOwnerRoleGuardTests read.
+         Linked from the repository root (never copied); ProductContentOwnerRoleDefinitionTests pins the embedded bytes to the
+         repository file. -->
+    <EmbeddedResource Include="..\..\..\..\config\product-content-owner-role.json"
+                       Link="Handlers\SecureRecordSetup\product-content-owner-role.json">
+      <LogicalName>Sprk.Provisioning.ControlPlane.Handlers.SecureRecordSetup.ProductContentOwnerRole.json</LogicalName>
+    </EmbeddedResource>
+
+    <!-- P3 (H11c): config/billing-admin-role-grants.json is THE definition of the Billing Administrator role's grants, the
+         Core User O-6 Reads and the D-185 sprk_ruleset Read strip — the file scripts/ebilling/Deploy-EbillingBillingAdminRole.ps1
+         reads. config/bff-required-ancestors.json names the commits a deployed BFF must contain (uac-r2 ruling 5; the
+         publish workflow reads it too). Both linked from the repository root (never copied); BillingAdminRoleEmbeddedFilesTests
+         checks the embedded bytes equal the repository files. -->
+    <EmbeddedResource Include="..\..\..\..\config\billing-admin-role-grants.json"
+                       Link="Handlers\BillingAdminRole\billing-admin-role-grants.json">
+      <LogicalName>Sprk.Provisioning.ControlPlane.Handlers.BillingAdminRole.BillingAdminRoleGrants.json</LogicalName>
+    </EmbeddedResource>
+    <EmbeddedResource Include="..\..\..\..\config\bff-required-ancestors.json"
+                       Link="Handlers\BillingAdminRole\bff-required-ancestors.json">
+      <LogicalName>Sprk.Provisioning.ControlPlane.Handlers.BillingAdminRole.BffRequiredAncestors.json</LogicalName>
+    </EmbeddedResource>
+
     <!-- #2429 (H7c): the declared customer owner roles, config/restricted-content-owner-role.json and
          config/customer-configuration-owner-role.json — the files scripts/Set-CustomerOwnerTeams.ps1 reads. Linked from the
          repository root (never copied), so H7c and the script grant exactly the same Read-at-Basic sets
@@ -476,6 +509,13 @@
     <EmbeddedResource Include="..\..\..\..\config\intake-approval.policies.json"
                        Link="Handlers\AppConfigSeed\Policies\intake-approval.policies.json">
       <LogicalName>Sprk.Provisioning.ControlPlane.Handlers.AppConfigSeed.Policies.intake-approval.policies.json</LogicalName>
+    </EmbeddedResource>
+
+    <!-- spaarke-rules-engine-r1 task 304: the default docketing settings (version 1 of the DK-SETTINGS policy), the file of
+         task 303 and the rules content CI; seeded by DataverseWebApiDocketingSettingsSeeder (H12b, scope "docketing-settings"). -->
+    <EmbeddedResource Include="..\..\..\..\content\docketing\settings\default-settings.json"
+                       Link="Handlers\AppConfigSeed\DocketingSettings\default-settings.json">
+      <LogicalName>Sprk.Provisioning.ControlPlane.Handlers.AppConfigSeed.DocketingSettings.default-settings.json</LogicalName>
     </EmbeddedResource>
 
     <!-- ISS-039: the Tier 1 product-configuration reference tables (event types,

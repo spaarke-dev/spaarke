@@ -3,7 +3,9 @@
  * chat session (spaarke-intake-pipeline-r1 task 022, FR-14; note `notes/022-console-door.md` decision 12).
  *
  * One click opens a confirm dialog ("Submit for legal review": the file's name and a request-type Dropdown,
- * "Let Spaarke classify" by default or "NDA review"); Submit calls `POST /api/intake/requests`
+ * "NDA review" by default, or "Let Spaarke classify", which sends no type and lets the run infer it; owner
+ * decision 2026-12-10; a file that is not a Word .docx defaults to "Let Spaarke classify" with "NDA review"
+ * disabled, since NDA review reads .docx only); Submit calls `POST /api/intake/requests`
  * (`intakeSubmitService.ts`) and the action then shows the request it created (`MessageBar` intent="success",
  * "Request {number} submitted", with a link to the request) or, per the route's stable `errorCode`, why not.
  *
@@ -49,23 +51,28 @@ import {
   Option,
   Text,
   makeStyles,
+  shorthands,
   tokens,
 } from '@fluentui/react-components';
-import { SendRegular } from '@fluentui/react-icons';
+import { ArrowRightRegular } from '@fluentui/react-icons';
 import type { AuthenticatedFetchFn } from '@spaarke/auth';
 import { buildRecordUrl } from '@spaarke/ui-components';
 import {
   INTAKE_ERROR,
   NDA_REQUEST_TYPE,
+  isNdaReviewableFileName,
   newIdempotencyKey,
   submitIntakeRequest,
   type IntakeSubmitSuccess,
 } from '../../services/intakeSubmitService';
 
-/** The request-type choices: the value is what the Dropdown holds; the type is what the route receives (null = let the run classify). */
+/**
+ * The request-type choices, the default first: the value is what the Dropdown holds; the type is what the route receives (null = let
+ * the run classify and infer the type).
+ */
 const REQUEST_TYPES = [
-  { value: 'classify', label: 'Let Spaarke classify', requestType: null },
   { value: 'nda', label: 'NDA review', requestType: NDA_REQUEST_TYPE },
+  { value: 'classify', label: 'Let Spaarke classify', requestType: null },
 ] as const;
 
 /** What each refusal of the route says (one MessageBar per code). Nothing here names a file or an id. */
@@ -80,6 +87,8 @@ export const INTAKE_ERROR_MESSAGES: Readonly<Record<string, string>> = {
   [INTAKE_ERROR.ownerUnresolved]: 'The owning team could not be determined. Nothing was submitted. Contact your administrator.',
   [INTAKE_ERROR.unavailable]: 'The request could not be submitted right now. Try again.',
   [INTAKE_ERROR.disabled]: 'Submitting requests from the Console is not available right now.',
+  [INTAKE_ERROR.notReviewable]:
+    "Only Word (.docx) NDAs can be reviewed. Choose 'Let Spaarke classify' to send it to the legal team.",
 };
 
 /** The refusals after which the request already exists server-side: the click's key is kept so a retry resumes it. */
@@ -120,6 +129,32 @@ const useStyles = makeStyles({
     display: 'flex',
     justifyContent: 'flex-start',
   },
+  // The same card as the suggested next-step actions under the conversation (ConsumerChips.tsx chip), so "Submit as a request" reads
+  // as one of them (owner, 2026-12-09 A1). Tokens only (ADR-021).
+  action: {
+    borderRadius: tokens.borderRadiusMedium,
+    backgroundColor: tokens.colorNeutralBackground1,
+    color: tokens.colorBrandForeground2,
+    border: `1px solid ${tokens.colorBrandStroke2}`,
+    padding: `${tokens.spacingVerticalSNudge} ${tokens.spacingHorizontalM}`,
+    fontWeight: tokens.fontWeightRegular,
+    boxShadow: tokens.shadow2,
+    ':hover': {
+      backgroundColor: tokens.colorBrandBackground2Hover,
+      color: tokens.colorBrandForeground2Hover,
+      boxShadow: tokens.shadow4,
+    },
+    ':hover:active': {
+      backgroundColor: tokens.colorBrandBackground2Pressed,
+      color: tokens.colorBrandForeground2Pressed,
+    },
+    ':disabled': {
+      backgroundColor: tokens.colorNeutralBackgroundDisabled,
+      color: tokens.colorNeutralForegroundDisabled,
+      boxShadow: 'none',
+      ...shorthands.borderColor(tokens.colorNeutralStrokeDisabled),
+    },
+  },
   content: {
     display: 'flex',
     flexDirection: 'column',
@@ -157,7 +192,7 @@ export function SubmitAsRequestAction(props: SubmitAsRequestActionProps): React.
   const styles = useStyles();
 
   const [open, setOpen] = React.useState(false);
-  const [choice, setChoice] = React.useState<(typeof REQUEST_TYPES)[number]['value']>('classify');
+  const [choice, setChoice] = React.useState<(typeof REQUEST_TYPES)[number]['value']>('nda');
   const [inFlight, setInFlight] = React.useState(false);
   const [error, setError] = React.useState<string | null>(null);
   const [submitted, setSubmitted] = React.useState<IntakeSubmitSuccess | null>(null);
@@ -169,6 +204,11 @@ export function SubmitAsRequestAction(props: SubmitAsRequestActionProps): React.
   const pending = React.useRef<PendingClick | null>(null);
   // Synchronous guard: two quick presses before the disabled state paints are still one click.
   const sending = React.useRef(false);
+
+  // NDA review reads Word (.docx) files only: any other file is offered "Let Spaarke classify" (preselected) and NDA review is
+  // disabled for it. With no file name the choice is left to the server, which refuses with INTAKE_NOT_REVIEWABLE.
+  const ndaAllowed = fileName == null || isNdaReviewableFileName(fileName);
+  const effectiveChoice: (typeof REQUEST_TYPES)[number]['value'] = !ndaAllowed && choice === 'nda' ? 'classify' : choice;
 
   const handleOpen = React.useCallback(() => {
     if (!pending.current?.resumable) pending.current = null; // a new click, unless the last one left a request to resume
@@ -186,7 +226,7 @@ export function SubmitAsRequestAction(props: SubmitAsRequestActionProps): React.
 
   const handleSubmit = React.useCallback(async () => {
     if (sending.current || !sessionId || !sessionFileId) return;
-    const requestType = REQUEST_TYPES.find(t => t.value === choice)?.requestType ?? null;
+    const requestType = REQUEST_TYPES.find(t => t.value === effectiveChoice)?.requestType ?? null;
     // The same click keeps its key across a transient failure; a changed type is another click.
     if (!pending.current || pending.current.requestType !== requestType) {
       pending.current = { key: newIdempotencyKey(), requestType, resumable: false };
@@ -233,7 +273,7 @@ export function SubmitAsRequestAction(props: SubmitAsRequestActionProps): React.
       sending.current = false;
       setInFlight(false);
     }
-  }, [authenticatedFetch, bffBaseUrl, choice, sessionFileId, sessionId]);
+  }, [authenticatedFetch, bffBaseUrl, effectiveChoice, sessionFileId, sessionId]);
 
   if (!sessionId || !sessionFileId) return null;
 
@@ -253,9 +293,12 @@ export function SubmitAsRequestAction(props: SubmitAsRequestActionProps): React.
     <div className={styles.root} data-testid="submit-as-request-action">
       <div className={styles.row}>
         <Button
-          appearance="subtle"
-          icon={<SendRegular />}
-          iconPosition="before"
+          className={styles.action}
+          appearance="secondary"
+          size="small"
+          shape="rounded"
+          icon={<ArrowRightRegular />}
+          iconPosition="after"
           onClick={handleOpen}
           disabled={inFlight}
           data-testid="submit-as-request-button"
@@ -294,18 +337,18 @@ export function SubmitAsRequestAction(props: SubmitAsRequestActionProps): React.
               ) : null}
               <Field label="Request type">
                 <Dropdown
-                  value={REQUEST_TYPES.find(t => t.value === choice)?.label}
-                  selectedOptions={[choice]}
+                  value={REQUEST_TYPES.find(t => t.value === effectiveChoice)?.label}
+                  selectedOptions={[effectiveChoice]}
                   disabled={inFlight || typeLocked}
                   inlinePopup
                   onOptionSelect={(_event, data) => {
                     const next = REQUEST_TYPES.find(t => t.value === data.optionValue);
-                    if (next) setChoice(next.value);
+                    if (next && (next.value !== 'nda' || ndaAllowed)) setChoice(next.value);
                   }}
                   data-testid="submit-as-request-type"
                 >
                   {REQUEST_TYPES.map(t => (
-                    <Option key={t.value} value={t.value}>
+                    <Option key={t.value} value={t.value} disabled={t.value === 'nda' && !ndaAllowed}>
                       {t.label}
                     </Option>
                   ))}

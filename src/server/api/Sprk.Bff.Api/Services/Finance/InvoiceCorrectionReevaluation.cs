@@ -340,7 +340,7 @@ public sealed class InvoiceCorrectionReevaluation
         // Task 152 (FR-43): the correction is followed through - its findings, status, Signals and totals are final - so the invoice's index
         // document is rebuilt. The change is the submission row version the final write replaced (or, on a repeat that wrote nothing, the version it
         // found): the write is conditional on it, so each followed-through correction has its own key. Best effort; never fails the correction.
-        await InvoiceIndexingJobHandler.TryEnqueueAsync(
+        await InvoiceChangeJobs.TryEnqueueAsync(
             _jobs, _logger, applied.InvoiceId, $"c{submissionVersion.ToString(CultureInfo.InvariantCulture)}").ConfigureAwait(false);
     }
 

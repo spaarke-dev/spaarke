@@ -280,7 +280,7 @@ public sealed partial class DataverseWebApiPolicySeederTests
 
     [Theory]
     [InlineData(100000000, "100000000 (Billing)")]
-    [InlineData(100000002, "100000002 (Docketing, reserved)")]
+    [InlineData(100000002, "100000002 (Docketing)")]
     [InlineData(7, "7 (not a known sprk_policydomain value)")]
     [InlineData("100000001", "\"100000001\" (a JSON String")]
     public async Task ExistingRowOfAnotherRuleDomain_FailsBeforeAnyWrite_NamingTheCodeAndTheDomain(object domain, string expectedDomain)
@@ -1189,7 +1189,7 @@ public sealed partial class DataverseWebApiPolicySeederTests
         order.Should().ContainSingle(s => s == AppConfigSeedScopes.Policies);
         AppConfigSeedScopes.Policies.Should().Be("policies");
         order.IndexOf(AppConfigSeedScopes.Policies).Should().Be(order.IndexOf(AppConfigSeedScopes.Worklist) + 1);
-        order.Should().HaveCount(13, "#2960 added the external-record-invoices, -events and external-invoice-files scopes");
+        order.Should().HaveCount(14, "#2960 added the external-record-invoices, -events and external-invoice-files scopes; rules-engine task 304 added docketing-settings");
         order.Should().OnlyHaveUniqueItems();
     }
 

@@ -5,7 +5,7 @@
     "_generator": {
       "name": "bicep",
       "version": "0.46.1.21595",
-      "templateHash": "10228908818546409602"
+      "templateHash": "14636510221107575293"
     }
   },
   "parameters": {
@@ -151,27 +151,6 @@
         "description": "SignalR SKU (ignored when signalrEnabled=false). Default Free_F1 for scaffold + dev; production customers requiring realtime bump to Standard_S1 (~$48/mo/unit per notes/pricing-research-2026-08-12.md)."
       }
     },
-    "deployAcsMessaging": {
-      "type": "bool",
-      "defaultValue": false,
-      "metadata": {
-        "description": "Deploy the per-boundary ACS resource + Event Grid system topic/subscription (messaging). Default false — existing customer provisioning is unchanged until messaging is enabled for the boundary."
-      }
-    },
-    "acsDataLocation": {
-      "type": "string",
-      "defaultValue": "UnitedStates",
-      "metadata": {
-        "description": "ACS data location for this boundary. IMMUTABLE at create time (design §8.7 / D-01) — residency is achieved by a separate ACS resource per boundary. Choose deliberately at onboarding."
-      }
-    },
-    "acsWebhookEndpointUrl": {
-      "type": "string",
-      "defaultValue": "",
-      "metadata": {
-        "description": "BFF inbound webhook URL the Event Grid chat-event subscription delivers to (task 030 ingress). Required when deployAcsMessaging is true."
-      }
-    },
     "appServiceSku": {
       "type": "string",
       "defaultValue": "S1",
@@ -282,7 +261,6 @@
     "baseName": "[format('sprk{0}{1}', parameters('customerId'), parameters('environmentName'))]",
     "storageAccountName": "[take(toLower(replace(format('{0}sa', variables('baseName')), '-', '')), 24)]",
     "serviceBusName": "[format('spaarke-{0}-{1}-sbus', parameters('customerId'), parameters('environmentName'))]",
-    "acsResourceName": "[format('sprk-{0}-{1}-acs', parameters('customerId'), parameters('environmentName'))]",
     "cosmosAccountName": "[take(format('spaarke-{0}-{1}-cosmos', parameters('customerId'), parameters('environmentName')), 44)]",
     "signalrName": "[format('sprk-{0}-{1}-signalr', parameters('customerId'), parameters('environmentName'))]",
     "openAiName": "[format('sprk-{0}-{1}-openai', parameters('customerId'), parameters('environmentName'))]",
@@ -294,12 +272,10 @@
     "ebillingStorageAccountName": "[take(toLower(replace(format('{0}bill', variables('baseName')), '-', '')), 24)]",
     "contentUnderstandingName": "[format('sprk-{0}-{1}-cu', parameters('customerId'), parameters('environmentName'))]",
     "redisCacheName": "[format('sprk-{0}-{1}-redis', parameters('customerId'), parameters('environmentName'))]",
-    "acsDeadLetterContainerName": "acs-eventgrid-deadletter",
     "bffBlobContainerNames": [
       "ai-chunks"
     ],
-    "baseStorageContainers": "[union(parameters('storageContainers'), variables('bffBlobContainerNames'))]",
-    "effectiveStorageContainers": "[if(parameters('deployAcsMessaging'), union(variables('baseStorageContainers'), createArray(variables('acsDeadLetterContainerName'))), variables('baseStorageContainers'))]",
+    "effectiveStorageContainers": "[union(parameters('storageContainers'), variables('bffBlobContainerNames'))]",
     "ebillingBlobSoftDeleteRetentionDays": 30
   },
   "resources": [
@@ -2913,7 +2889,7 @@
             "_generator": {
               "name": "bicep",
               "version": "0.46.1.21595",
-              "templateHash": "15638523227508516644"
+              "templateHash": "5355078021300162605"
             }
           },
           "parameters": {
@@ -2935,11 +2911,12 @@
               "defaultValue": [
                 "procedures",
                 "invoice-files",
-                "billing-exports"
+                "billing-exports",
+                "rules-files"
               ],
               "minLength": 1,
               "metadata": {
-                "description": "The file-store containers (model 4.2): Procedure sources, invoice PDFs and supporting files, export files. One role assignment per container, at container scope."
+                "description": "The file-store containers (model 4.2): Procedure sources, invoice PDFs and supporting files, export files, and the rules engine release bundles and simulation reports (rules-files; spaarke-rules-engine-r1 tasks 210 and 303, reviewed by ebilling-r1). One role assignment per container, at container scope."
               }
             },
             "enableMalwareScanning": {
@@ -3636,237 +3613,6 @@
       "dependsOn": [
         "[subscriptionResourceId('Microsoft.Resources/resourceGroups', variables('resourceGroupName'))]",
         "[extensionResourceId(format('/subscriptions/{0}/resourceGroups/{1}', subscription().subscriptionId, variables('resourceGroupName')), 'Microsoft.Resources/deployments', format('serviceBus-{0}', variables('baseName')))]"
-      ]
-    },
-    {
-      "condition": "[parameters('deployAcsMessaging')]",
-      "type": "Microsoft.Resources/deployments",
-      "apiVersion": "2025-04-01",
-      "name": "[format('acs-{0}', variables('baseName'))]",
-      "resourceGroup": "[variables('resourceGroupName')]",
-      "properties": {
-        "expressionEvaluationOptions": {
-          "scope": "inner"
-        },
-        "mode": "Incremental",
-        "parameters": {
-          "acsResourceName": {
-            "value": "[variables('acsResourceName')]"
-          },
-          "acsDataLocation": {
-            "value": "[parameters('acsDataLocation')]"
-          },
-          "webhookEndpointUrl": {
-            "value": "[parameters('acsWebhookEndpointUrl')]"
-          },
-          "deadLetterStorageAccountResourceId": {
-            "value": "[reference(extensionResourceId(format('/subscriptions/{0}/resourceGroups/{1}', subscription().subscriptionId, variables('resourceGroupName')), 'Microsoft.Resources/deployments', format('storage-{0}', variables('baseName'))), '2025-04-01').outputs.storageAccountId.value]"
-          },
-          "deadLetterContainerName": {
-            "value": "[variables('acsDeadLetterContainerName')]"
-          },
-          "tags": {
-            "value": "[parameters('tags')]"
-          }
-        },
-        "template": {
-          "$schema": "https://schema.management.azure.com/schemas/2019-04-01/deploymentTemplate.json#",
-          "contentVersion": "1.0.0.0",
-          "metadata": {
-            "_generator": {
-              "name": "bicep",
-              "version": "0.46.1.21595",
-              "templateHash": "8577218084247725591"
-            }
-          },
-          "parameters": {
-            "acsResourceName": {
-              "type": "string",
-              "metadata": {
-                "description": "Name of the per-boundary ACS resource (e.g. sprk-{customerId}-acs)."
-              }
-            },
-            "acsDataLocation": {
-              "type": "string",
-              "defaultValue": "UnitedStates",
-              "metadata": {
-                "description": "ACS data location. IMMUTABLE at create time (D-01) — the residency mechanism. e.g. UnitedStates, Europe, Australia, UK."
-              }
-            },
-            "resourceLocation": {
-              "type": "string",
-              "defaultValue": "global",
-              "metadata": {
-                "description": "Control-plane location for the ACS resource and Event Grid system topic (ACS + system topic are always global)."
-              }
-            },
-            "webhookEndpointUrl": {
-              "type": "string",
-              "metadata": {
-                "description": "BFF inbound webhook URL the Event Grid subscription delivers chat events to (task 030 ingress)."
-              }
-            },
-            "includedEventTypes": {
-              "type": "array",
-              "defaultValue": [
-                "Microsoft.Communication.ChatMessageReceivedInThread",
-                "Microsoft.Communication.ChatMessageEditedInThread",
-                "Microsoft.Communication.ChatMessageDeletedInThread",
-                "Microsoft.Communication.ParticipantAddedToThread",
-                "Microsoft.Communication.ParticipantRemovedFromThread"
-              ],
-              "metadata": {
-                "description": "ACS chat event types subscribed from day one (design §8.3)."
-              }
-            },
-            "deadLetterStorageAccountResourceId": {
-              "type": "string",
-              "metadata": {
-                "description": "Resource id of the Storage account used for Event Grid dead-lettering (reuses the customer Storage account)."
-              }
-            },
-            "deadLetterContainerName": {
-              "type": "string",
-              "defaultValue": "acs-eventgrid-deadletter",
-              "metadata": {
-                "description": "Blob container that receives dead-lettered Event Grid events."
-              }
-            },
-            "systemTopicName": {
-              "type": "string",
-              "defaultValue": "[format('{0}-egt', parameters('acsResourceName'))]",
-              "metadata": {
-                "description": "Name of the Event Grid system topic on the ACS resource."
-              }
-            },
-            "eventSubscriptionName": {
-              "type": "string",
-              "defaultValue": "chat-events-to-bff",
-              "metadata": {
-                "description": "Name of the event subscription (chat events -> BFF webhook)."
-              }
-            },
-            "tags": {
-              "type": "object",
-              "defaultValue": {},
-              "metadata": {
-                "description": "Tags applied to all resources."
-              }
-            }
-          },
-          "variables": {
-            "storageBlobDataContributorRoleId": "ba92f5b4-2d11-453d-a403-e96b0029c9fe"
-          },
-          "resources": [
-            {
-              "type": "Microsoft.Communication/communicationServices",
-              "apiVersion": "2023-04-01",
-              "name": "[parameters('acsResourceName')]",
-              "location": "[parameters('resourceLocation')]",
-              "tags": "[parameters('tags')]",
-              "properties": {
-                "dataLocation": "[parameters('acsDataLocation')]"
-              }
-            },
-            {
-              "type": "Microsoft.EventGrid/systemTopics",
-              "apiVersion": "2023-12-15-preview",
-              "name": "[parameters('systemTopicName')]",
-              "location": "[parameters('resourceLocation')]",
-              "tags": "[parameters('tags')]",
-              "identity": {
-                "type": "SystemAssigned"
-              },
-              "properties": {
-                "source": "[resourceId('Microsoft.Communication/communicationServices', parameters('acsResourceName'))]",
-                "topicType": "Microsoft.Communication.CommunicationServices"
-              },
-              "dependsOn": [
-                "[resourceId('Microsoft.Communication/communicationServices', parameters('acsResourceName'))]"
-              ]
-            },
-            {
-              "type": "Microsoft.Authorization/roleAssignments",
-              "apiVersion": "2022-04-01",
-              "scope": "[resourceId('Microsoft.Storage/storageAccounts/blobServices/containers', last(split(parameters('deadLetterStorageAccountResourceId'), '/')), 'default', parameters('deadLetterContainerName'))]",
-              "name": "[guid(resourceId('Microsoft.Storage/storageAccounts/blobServices/containers', last(split(parameters('deadLetterStorageAccountResourceId'), '/')), 'default', parameters('deadLetterContainerName')), resourceId('Microsoft.EventGrid/systemTopics', parameters('systemTopicName')), variables('storageBlobDataContributorRoleId'))]",
-              "properties": {
-                "roleDefinitionId": "[subscriptionResourceId('Microsoft.Authorization/roleDefinitions', variables('storageBlobDataContributorRoleId'))]",
-                "principalId": "[reference(resourceId('Microsoft.EventGrid/systemTopics', parameters('systemTopicName')), '2023-12-15-preview', 'full').identity.principalId]",
-                "principalType": "ServicePrincipal",
-                "description": "Event Grid system topic writes dead-lettered ACS chat events (keyless, task 244)"
-              },
-              "dependsOn": [
-                "[resourceId('Microsoft.EventGrid/systemTopics', parameters('systemTopicName'))]"
-              ]
-            },
-            {
-              "type": "Microsoft.EventGrid/systemTopics/eventSubscriptions",
-              "apiVersion": "2023-12-15-preview",
-              "name": "[format('{0}/{1}', parameters('systemTopicName'), parameters('eventSubscriptionName'))]",
-              "properties": {
-                "destination": {
-                  "endpointType": "WebHook",
-                  "properties": {
-                    "endpointUrl": "[parameters('webhookEndpointUrl')]",
-                    "maxEventsPerBatch": 1,
-                    "preferredBatchSizeInKilobytes": 64
-                  }
-                },
-                "filter": {
-                  "includedEventTypes": "[parameters('includedEventTypes')]"
-                },
-                "deadLetterWithResourceIdentity": {
-                  "identity": {
-                    "type": "SystemAssigned"
-                  },
-                  "deadLetterDestination": {
-                    "endpointType": "StorageBlob",
-                    "properties": {
-                      "resourceId": "[parameters('deadLetterStorageAccountResourceId')]",
-                      "blobContainerName": "[parameters('deadLetterContainerName')]"
-                    }
-                  }
-                },
-                "retryPolicy": {
-                  "maxDeliveryAttempts": 30,
-                  "eventTimeToLiveInMinutes": 1440
-                },
-                "eventDeliverySchema": "EventGridSchema"
-              },
-              "dependsOn": [
-                "[resourceId('Microsoft.EventGrid/systemTopics', parameters('systemTopicName'))]",
-                "[extensionResourceId(resourceId('Microsoft.Storage/storageAccounts/blobServices/containers', last(split(parameters('deadLetterStorageAccountResourceId'), '/')), 'default', parameters('deadLetterContainerName')), 'Microsoft.Authorization/roleAssignments', guid(resourceId('Microsoft.Storage/storageAccounts/blobServices/containers', last(split(parameters('deadLetterStorageAccountResourceId'), '/')), 'default', parameters('deadLetterContainerName')), resourceId('Microsoft.EventGrid/systemTopics', parameters('systemTopicName')), variables('storageBlobDataContributorRoleId')))]"
-              ]
-            }
-          ],
-          "outputs": {
-            "acsResourceId": {
-              "type": "string",
-              "value": "[resourceId('Microsoft.Communication/communicationServices', parameters('acsResourceName'))]"
-            },
-            "acsHostName": {
-              "type": "string",
-              "value": "[reference(resourceId('Microsoft.Communication/communicationServices', parameters('acsResourceName')), '2023-04-01').hostName]"
-            },
-            "acsDataLocation": {
-              "type": "string",
-              "value": "[parameters('acsDataLocation')]"
-            },
-            "systemTopicName": {
-              "type": "string",
-              "value": "[parameters('systemTopicName')]"
-            },
-            "eventSubscriptionName": {
-              "type": "string",
-              "value": "[parameters('eventSubscriptionName')]"
-            }
-          }
-        }
-      },
-      "dependsOn": [
-        "[subscriptionResourceId('Microsoft.Resources/resourceGroups', variables('resourceGroupName'))]",
-        "[extensionResourceId(format('/subscriptions/{0}/resourceGroups/{1}', subscription().subscriptionId, variables('resourceGroupName')), 'Microsoft.Resources/deployments', format('storage-{0}', variables('baseName')))]"
       ]
     },
     {
@@ -6039,30 +5785,6 @@
     "membershipReconSubscriptionName": {
       "type": "string",
       "value": "[reference(extensionResourceId(format('/subscriptions/{0}/resourceGroups/{1}', subscription().subscriptionId, variables('resourceGroupName')), 'Microsoft.Resources/deployments', format('membershipTopic-{0}', variables('baseName'))), '2025-04-01').outputs.subscriptionName.value]"
-    },
-    "acsMessagingDeployed": {
-      "type": "bool",
-      "value": "[parameters('deployAcsMessaging')]"
-    },
-    "acsResourceId": {
-      "type": "string",
-      "value": "[if(parameters('deployAcsMessaging'), reference(extensionResourceId(format('/subscriptions/{0}/resourceGroups/{1}', subscription().subscriptionId, variables('resourceGroupName')), 'Microsoft.Resources/deployments', format('acs-{0}', variables('baseName'))), '2025-04-01').outputs.acsResourceId.value, '')]"
-    },
-    "acsHostName": {
-      "type": "string",
-      "value": "[if(parameters('deployAcsMessaging'), reference(extensionResourceId(format('/subscriptions/{0}/resourceGroups/{1}', subscription().subscriptionId, variables('resourceGroupName')), 'Microsoft.Resources/deployments', format('acs-{0}', variables('baseName'))), '2025-04-01').outputs.acsHostName.value, '')]"
-    },
-    "acsDataLocation": {
-      "type": "string",
-      "value": "[if(parameters('deployAcsMessaging'), reference(extensionResourceId(format('/subscriptions/{0}/resourceGroups/{1}', subscription().subscriptionId, variables('resourceGroupName')), 'Microsoft.Resources/deployments', format('acs-{0}', variables('baseName'))), '2025-04-01').outputs.acsDataLocation.value, '')]"
-    },
-    "acsSystemTopicName": {
-      "type": "string",
-      "value": "[if(parameters('deployAcsMessaging'), reference(extensionResourceId(format('/subscriptions/{0}/resourceGroups/{1}', subscription().subscriptionId, variables('resourceGroupName')), 'Microsoft.Resources/deployments', format('acs-{0}', variables('baseName'))), '2025-04-01').outputs.systemTopicName.value, '')]"
-    },
-    "acsEventSubscriptionName": {
-      "type": "string",
-      "value": "[if(parameters('deployAcsMessaging'), reference(extensionResourceId(format('/subscriptions/{0}/resourceGroups/{1}', subscription().subscriptionId, variables('resourceGroupName')), 'Microsoft.Resources/deployments', format('acs-{0}', variables('baseName'))), '2025-04-01').outputs.eventSubscriptionName.value, '')]"
     },
     "signalrEnabled": {
       "type": "bool",

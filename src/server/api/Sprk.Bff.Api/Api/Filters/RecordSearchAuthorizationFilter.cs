@@ -595,7 +595,8 @@ public sealed class RecordSearchAuthorizationFilter : IEndpointFilter
         var response = await search(request, cancellationToken);
 
         response = await AuthorizeRowsAsync(
-            response, callerObjectId, callerToken, authorizationService, logger, cancellationToken);
+            response, callerObjectId, callerToken, authorizationService,
+            SemanticSearchAuthorizationFilter.ClockOf(httpContext), logger, cancellationToken);
 
         return RecordSearchAccess.SearchAllowed(response);
     }
@@ -640,9 +641,13 @@ public sealed class RecordSearchAuthorizationFilter : IEndpointFilter
     /// <b>Known limitation (task 077 follow-up F-4).</b> Rows are authorized after the index ranks them,
     /// so a caller entitled to few records can have their matches ranked below the fetched page and
     /// receive a short page that is indistinguishable from "nothing matched". Document search announces
-    /// that with a <c>PARTIAL_RESULTS</c> warning; <see cref="RecordSearchMetadata"/> has no warnings
-    /// channel, and adding one is a response-contract change that does not belong inside a security fix.
-    /// Recorded rather than silently accepted.
+    /// that with a <c>PARTIAL_RESULTS</c> warning; record search still does not (only the case below is announced).
+    /// </para>
+    /// <para>
+    /// <b>One time limit, and "could not check" is announced (GitHub #3701).</b> The page's checks share
+    /// <see cref="SemanticSearchAuthorizationFilter.DocumentIdsCheckTimeLimit"/>. There is no batch read of records, so they stay
+    /// sequential under that one deadline. A record whose check ran out of time or got no answer (it faulted) is withheld (fail
+    /// closed) and the response carries <c>ACCESS_CHECK_UNAVAILABLE</c>, so an empty or short page is not read as "nothing matched".
     /// </para>
     /// </remarks>
     private static async Task<RecordSearchResponse> AuthorizeRowsAsync(
@@ -650,6 +655,7 @@ public sealed class RecordSearchAuthorizationFilter : IEndpointFilter
         string callerObjectId,
         string callerToken,
         AuthorizationService authorizationService,
+        TimeProvider clock,
         ILogger logger,
         CancellationToken cancellationToken)
     {
@@ -668,6 +674,12 @@ public sealed class RecordSearchAuthorizationFilter : IEndpointFilter
         var checksSpent = 0;
         var unresolvable = 0;
         var budgetExhausted = false;
+
+        // GitHub #3701: all the page's checks share one time limit. Once it passes, no further check starts; a row whose decision
+        // is already known is still served or dropped by it, and every other row is withheld as unanswered.
+        var checksStarted = clock.GetTimestamp();
+        var outOfTime = false;
+        var unansweredRows = 0;
 
         foreach (var row in response.Results)
         {
@@ -689,12 +701,35 @@ public sealed class RecordSearchAuthorizationFilter : IEndpointFilter
                     break;
                 }
 
+                if (outOfTime)
+                {
+                    unansweredRows++;
+                    continue;
+                }
+
                 checksSpent++;
 
-                var snapshot = await authorizationService.GetCallerRecordAccessAsync(
-                    callerObjectId, entitySetName, recordId, callerToken, cancellationToken);
+                // A check that throws is "no answer", as for the document search: the row is withheld and announced, not a 500.
+                var (inTime, snapshot) = await SemanticSearchAuthorizationFilter.ReadOrNoAnswerAsync(
+                    token => authorizationService.GetCallerRecordAccessAsync(
+                        callerObjectId, entitySetName, recordId, callerToken, token),
+                    SemanticSearchAuthorizationFilter.DocumentIdsCheckTimeLimit - clock.GetElapsedTime(checksStarted),
+                    clock, logger, cancellationToken);
+
+                if (!inTime || snapshot is null)
+                {
+                    outOfTime = true;
+                    unansweredRows++;
+                    continue;
+                }
 
                 readable = snapshot.AccessRights.HasFlag(AccessRights.Read);
+                if (!readable && SemanticSearchAuthorizationFilter.IsUnanswered(snapshot))
+                {
+                    // The read faulted: no answer about this record. Withheld, announced, and not looked at again for a repeat row.
+                    unansweredRows++;
+                }
+
                 decisions[key] = readable;
             }
 
@@ -709,8 +744,25 @@ public sealed class RecordSearchAuthorizationFilter : IEndpointFilter
         {
             logger.LogInformation(
                 "Record search authorization dropped {Dropped} of {Total} rows the caller cannot read "
-                + "({Checks} record checks, {Unresolvable} unresolvable rows, budgetExhausted={Budget})",
-                dropped, response.Results.Count, checksSpent, unresolvable, budgetExhausted);
+                + "({Checks} record checks, {Unresolvable} unresolvable rows, budgetExhausted={Budget}, outOfTime={OutOfTime}, "
+                + "unanswered={Unanswered})",
+                dropped, response.Results.Count, checksSpent, unresolvable, budgetExhausted, outOfTime, unansweredRows);
+        }
+
+        // GitHub #3701: rows withheld without an answer are announced, so a short or empty page is not read as "nothing matched".
+        // Still fail closed: those rows are not served.
+        var warnings = response.Metadata.Warnings;
+        if (unansweredRows > 0)
+        {
+            warnings =
+            [
+                .. warnings ?? [],
+                new SearchWarning
+                {
+                    Code = SearchWarningCode.AccessCheckUnavailable,
+                    Message = "Some results were withheld because record access could not be checked right now. Try again.",
+                },
+            ];
         }
 
         return response with
@@ -718,6 +770,7 @@ public sealed class RecordSearchAuthorizationFilter : IEndpointFilter
             Results = permitted,
             Metadata = response.Metadata with
             {
+                Warnings = warnings,
                 // The count of rows in THIS response. Leaving the pre-filter total would report how many
                 // records exist beyond what was returned — a smaller leak than the records themselves,
                 // but the same kind, and on this route the count alone reveals how many matters match a

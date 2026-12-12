@@ -20,7 +20,12 @@ public static class JobProcessingModule
         ILoggingBuilder logging)
     {
         // Job submission (unified entry point)
-        services.AddSingleton<Sprk.Bff.Api.Services.Jobs.JobSubmissionService>();
+        // By factory so the container uses the shared-sender-cache constructor (the (options, logger, client) overload exists for
+        // unit tests and would otherwise be ambiguous with it).
+        services.AddSingleton(sp => new Sprk.Bff.Api.Services.Jobs.JobSubmissionService(
+            sp.GetRequiredService<IOptions<ServiceBusOptions>>(),
+            sp.GetRequiredService<ILogger<Sprk.Bff.Api.Services.Jobs.JobSubmissionService>>(),
+            sp.GetRequiredService<Sprk.Bff.Api.Infrastructure.Auth.ServiceBusSenderCache>()));
 
         // Job handlers — split by feature gate.
         // Handlers that depend on AI/RAG services (IFileIndexingService, IOpenAiClient, SearchIndexClient)
@@ -94,7 +99,8 @@ public static class JobProcessingModule
 
         // Task 022 (FR-14): the Console door. The run start is shared with the Front Door (IntakeRunStarter; it takes the plain ILogger, so a
         // factory), the submit service is the internal door's one writer of request, document and run (also for tasks 041 and 044), and the
-        // Console's Return releases the outputs through the same code as the Front Door's (IntakeDoorReturnBase) with no message. All
+        // Console's Return releases the outputs through the same code as the Front Door's (IntakeDoorReturnBase), then sends the submitter
+        // one bell through NotificationService (owner 2026-12-10; already an unconditional singleton, AnalysisServicesModule B1). All
         // unconditional (the route maps unconditionally); the door ships off: IntakePipeline:Doors:Console (ADR-032).
         services.AddScoped(sp => new Sprk.Bff.Api.Services.Intake.IntakeRunStarter(
             sp.GetRequiredService<Sprk.Bff.Api.Services.Intake.IntakeRunStore>(),
@@ -148,6 +154,10 @@ public static class JobProcessingModule
         services.AddSingleton(sp => Sprk.Bff.Api.Infrastructure.Auth.ServiceBusClientFactory.Create(
             sp.GetRequiredService<IOptions<ServiceBusOptions>>().Value,
             sp.GetRequiredService<Azure.Core.TokenCredential>()));
+
+        // One shared sender (AMQP link) per queue/topic for every send site on that client, so a send reuses a link instead of
+        // opening one (~300 ms on dev). The container disposes it at host shutdown, before the client it wraps.
+        services.AddSingleton<Sprk.Bff.Api.Infrastructure.Auth.ServiceBusSenderCache>();
 
         // Registered as a singleton FIRST, then handed to the hosted-service and health-check
         // pipelines, so all three share ONE instance. AddHostedService<T>() alone registers only

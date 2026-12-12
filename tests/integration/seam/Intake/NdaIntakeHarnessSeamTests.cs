@@ -108,7 +108,7 @@ public sealed class NdaIntakeHarnessSeamTests
         analysis.GetAttributeValue<EntityReference>("ownerid").Id.Should().Be(IntakeRunTestBed.RunOwnerTeamId);
         var table = ClauseTable(bed, outputs);
         table["standard"]!["stamp"]!.GetValue<string>().Should().Be(NdaBed.Stamp);
-        table["standard"]!["version"]!.GetValue<string>().Should().Be("1.2");
+        table["standard"]!["version"]!.GetValue<string>().Should().Be("1.3");
         table["editsPlanned"]!.GetValue<int>().Should().Be(bed.PlanEdits.Count);
         table["editsApplied"]!.GetValue<int>().Should().Be(bed.PlanEdits.Count);
         table["rows"]!.AsArray().Select(r => r!["status"]!.GetValue<string>()).Should().OnlyContain(s => s == "applied");
@@ -2193,7 +2193,9 @@ internal sealed class NdaBed
                 entity,
                 name => name is "sprk_matter" or "sprk_project" or "sprk_workassignment" || (DocumentIsSecurable && name == IntakeRunStore.DocumentEntity),
                 KnownEntities.Contains)));
+        registry.Setup(r => r.GetSecurableContainerOwnersAsync(It.IsAny<CancellationToken>())).ReturnsAsync(TestEntityCatalog.EverySecurableTableOwnsAContainer);
         return registry.Object;
+
     }
 
     /// <summary>

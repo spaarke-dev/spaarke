@@ -45,7 +45,7 @@ on:
         type: string
         default: 'true'
       run-adr-compliance:
-        description: 'Run full NetArchTest ADR suite'
+        description: 'Run full NetArchTest ADR suite (ci-router.yml passes false: Tier 1 arch-tests runs the same suite, blocking)'
         required: false
         type: string
         default: 'true'
@@ -264,18 +264,28 @@ jobs:
   # was 303 tests but 4,171 of the shard's 6,645 test-seconds (63%): each test boots
   # its own host. The Office gate splits the same namespace into its own leg.
   # nightly-health.yml mirrors the split (TestShardFilterSyncGuardTests).
+  # 2026-12-11 (bff-test-host-sharing-r1 task 019): office-version-save gets its own 16-min
+  # cap (matrix `timeout` key) after its classes moved to one host per class; see the shard.
+  # 2026-12-11 (bff-test-host-sharing-r1 task 029): api-office gets a 21-min cap the same way
+  # after Phase 2; see the shard.
   #
   # Each shard writes its own verdict; `full-unit-tests` (below) aggregates them,
   # so the PR comment keeps one line and a cancelled or crashed shard reads as a
   # failure, never as green.
   # ============================================================================
+  # RUNNER: ubuntu-latest since 2026-12-09 (was windows-latest). Actions minutes are billed
+  # since the repo went private, and a Windows minute costs roughly twice a Linux one; these
+  # six shards were ~9,000 Windows minutes a day. The same filters already run on
+  # ubuntu-latest every night (nightly-health.yml flake-hunt-run / coverage-shard), and
+  # every step here is pwsh or dotnet, both cross-platform.
   full-unit-tests-shard:
     name: Full Unit Tests (Debug) / ${{ matrix.shard }}
-    runs-on: windows-latest
+    runs-on: ubuntu-latest
     if: ${{ inputs.run-unit-tests != 'false' }}
     continue-on-error: true
     # Runaway guard: expected ~18 min per shard (~13-14 min of tests + ~4.5 min setup).
-    timeout-minutes: 40
+    # A shard may set its own cap with a `timeout` key in its matrix entry (FR-15, below).
+    timeout-minutes: ${{ matrix.timeout || 40 }}
     strategy:
       fail-fast: false
       matrix:
@@ -287,10 +297,20 @@ jobs:
         include:
           - shard: api-office
             filter: 'FullyQualifiedName~Sprk.Bff.Api.Tests.Api.Office.'
+            # 2026-12-11 (bff-test-host-sharing-r1 task 029, FR-15): 40 -> 21 min. After Phase 2
+            # (Api.Office one host per class) the job took 6.4-10.4 min in 10 master runs
+            # (48854127296..48886067717, 2026-12-11 19:13-22:09Z), down from 12.7-23.6 min in 12
+            # runs before it (48791497319..48843823657, 13:23-18:17Z). Cap = ~2x the slowest run.
+            timeout: 21
           - shard: api-insights-integration
             filter: '(FullyQualifiedName~Sprk.Bff.Api.Tests.Api.Insights.|FullyQualifiedName~Sprk.Bff.Api.Tests.Integration.)&FullyQualifiedName!~Sprk.Bff.Api.Tests.Integration.DataMutation.OfficeVersionSave.'
           - shard: office-version-save
             filter: 'FullyQualifiedName~Sprk.Bff.Api.Tests.Integration.DataMutation.OfficeVersionSave.'
+            # 2026-12-11 (bff-test-host-sharing-r1 task 019, FR-15): 40 -> 16 min. After Phase 1
+            # (one host per class) the job took 4.6 and 6.2 min on master (runs 48671166655,
+            # 48675090960) and 7.6 min on PR #4104's run, down from 13.4-18.1 min (runs
+            # 48479451348..48576252514, 2026-12-10). Cap = ~2x the slowest run, rounded up.
+            timeout: 16
           - shard: api-ai-finance-external
             filter: 'FullyQualifiedName~Sprk.Bff.Api.Tests.Api.Ai.|FullyQualifiedName~Sprk.Bff.Api.Tests.Api.Finance.|FullyQualifiedName~Sprk.Bff.Api.Tests.Api.ExternalAccess.'
           - shard: api-seam
@@ -917,7 +937,10 @@ jobs:
             comment += fmt('Format (dotnet format)',       process.env.FORMAT_RESULT,     process.env.FORMAT_OUTPUT)     + '\n';
             comment += fmt('Lint (ESLint + Prettier)',     process.env.LINT_RESULT,       process.env.LINT_OUTPUT)       + '\n';
             comment += fmt('Full Unit Tests (Debug)',      process.env.UNIT_RESULT,       process.env.UNIT_OUTPUT)       + '\n';
-            comment += fmt('ADR Compliance (NetArchTest)', process.env.ADR_RESULT,        process.env.ADR_OUTPUT)        + '\n';
+            // ci-router.yml no longer runs adr-compliance (R4, 2026-12-09): the same full suite runs blocking in Tier 1.
+            comment += (process.env.ADR_RESULT === 'skipped'
+              ? '- ⏭️ **ADR Compliance (NetArchTest)**: runs once, in Tier 1 `Arch Tests (full suite, blocking)`'
+              : fmt('ADR Compliance (NetArchTest)', process.env.ADR_RESULT, process.env.ADR_OUTPUT)) + '\n';
             comment += fmt('Markdown Link Validator',      process.env.MARKDOWN_RESULT,   process.env.MARKDOWN_OUTPUT)   + '\n';
             comment += fmt('Last Reviewed Stamp',          process.env.LASTREVIEW_RESULT, process.env.LASTREVIEW_OUTPUT) + '\n';
             comment += fmt('Plugin Size (ADR-002)',        process.env.PLUGIN_RESULT,     process.env.PLUGIN_OUTPUT)     + '\n';

@@ -134,7 +134,7 @@ Judge cohesion, not line count. A large, cohesive, single-responsibility file is
 |---|---|
 | Build the BFF | `dotnet build src/server/api/Sprk.Bff.Api/` |
 | Run tests | `dotnet test` |
-| Format C# | `dotnet format` |
+| Format C# | `dotnet format whitespace . --folder --include <files>` (what CI checks; a hook refuses workspace mode — FAILURE-MODES G-26) |
 | PCF production build | `npm run build:prod` (not `npm run build` — FAILURE-MODES AP-1) |
 | Node install in `src/solutions/*` | `npm install --legacy-peer-deps --no-audit --no-fund` (not `npm ci`; most lock files are stale) |
 
@@ -147,7 +147,7 @@ Full reference: `docs/procedures/testing-and-code-quality.md`.
 | BFF API | `src/server/api/Sprk.Bff.Api/Program.cs` |
 | PCF controls | `src/client/pcf/{Control}/control/index.ts` |
 | Code pages | `src/solutions/{Page}/src/main.tsx` |
-| Dataverse write path (no plugins) | `src/server/api/Sprk.Bff.Api/Services/Dataverse/CoreAncestorResolver.cs` |
+| Dataverse write path (no plugins) | `src/server/api/Sprk.Bff.Api/Services/RecordCreation/RecordCreationService.cs` (create pipeline: mapping, owner, stamp; tables in `RecordTableRules.cs`) |
 | AI pipeline | `src/server/api/Sprk.Bff.Api/Services/Ai/AnalysisOrchestrationService.cs` |
 | Shared UI | `src/client/shared/Spaarke.UI.Components/src/index.ts` |
 | Auth | `src/server/api/Sprk.Bff.Api/Infrastructure/Graph/GraphClientFactory.cs` |
@@ -176,7 +176,7 @@ For Microsoft and AI platform topics where training data may be stale (Azure AI 
 ## 16. Hooks and permissions
 
 Configured in `.claude/settings.json`:
-- `PostToolUse` on Edit/Write runs `scripts/quality/post-edit-lint.sh`, which returns lint findings to the agent as `additionalContext` (advisory, best-effort within its 4-second linter timeout); `Stop` runs `scripts/quality/task-quality-gate.sh`, which sends Claude back once (exit 2) when the build, a changed file's typecheck or the ArchTests fail.
+- `PostToolUse` on Edit/Write runs `scripts/quality/post-edit-lint.sh`, which runs in the background (`async`) and returns lint findings to the agent as `additionalContext` on the next turn (advisory; each linter capped at 60 s, at most 2 at once); `Stop` runs `scripts/quality/task-quality-gate.sh`, which sends Claude back once (exit 2) when the build, a changed file's typecheck or the ArchTests fail.
 - `SessionStart` with the `compact` matcher runs `.claude/hooks/reinject-project-state.ps1`, which re-injects the current project's `current-task.md` and its standing-directive and gotcha sections after compaction. It finds the project from the `work/<project>` branch or the `spaarke-wt-<project>` worktree folder. `scripts/quality/context-checkpoint.py` (PostToolUse, UserPromptSubmit, PreCompact, SessionStart `compact`) gives the §5 prompt and re-injects a git-state snapshot; it never blocks compaction.
 - `SessionStart` with the `startup|resume` matcher runs `scripts/quality/quality-alert-banner.py`, which shows the open `quality-alert` issues (failing nightly checks, opened and auto-closed by `.github/actions/quality-alert`). It reads a cache and refreshes it in the background, so it never waits on the network. The same matcher runs `scripts/quality/runaway-processes.py banner`, which shows processes that sessions left running (spinning orphans, idle leftovers) with the owning session or worktree; stop one only on the user's yes, with its `kill` command, which rescans first (FAILURE-MODES G-26).
 - `PreToolUse` on Agent/Task/Workflow runs `scripts/quality/require-agent-model.py`, which denies an agent launch that names no model (the session then chooses one). On Bash/PowerShell, `scripts/quality/guard-worktree-links.py` denies a junction or symlink into another worktree and a recursive delete or `git worktree remove` of a worktree root: remove worktrees only with `scripts/worktree/Remove-WorktreeSafe.ps1`, because `git worktree remove` follows junctions into the worktree they point at, and the hook sees literal paths only, not loops (FAILURE-MODES G-20). `env` and top-level keys set concurrency caps, the workflow size guideline and the auto-compact window (`.claude/constraints/agent-cost.md`).
@@ -206,7 +206,7 @@ When about to do the thing on the left, read the document on the right first. �
 | Provision or deploy a customer environment | `docs/guides/SPAARKE-CUSTOMER-DEPLOYMENT-GUIDE.md`, `/provision-environment`, and §9's Key Vault rule |
 | Build, upload or remove a Copilot package, agent, skill or connector in the dev tenant | `.claude/constraints/copilot-tenant.md` (rules R1–R8). 🔒 Register row before upload; the owner makes every admin-portal change |
 | Create a new code page, or add the Navigator side pane to an entity | `docs/architecture/SPAARKE-SIDE-PANE-NAVIGATION.md`. Registering the Navigator (`ensureNavigatorSidePane()`) is a standard code-page build step |
-| Touch field mapping or set-regarding | `docs/architecture/SPAARKE-FIELD-MAPPING-FRAMEWORK.md` |
+| Touch field mapping or set-regarding | `docs/architecture/SPAARKE-FIELD-MAPPING-FRAMEWORK.md`; makers: `docs/guides/FIELD-MAPPING-ADMIN-GUIDE.md`. 🔒 Mapping runs only on the server, fill-only; no client `createRecord` of a registry table (`noClientRegistryCreate.test.ts`) |
 | Build or configure a data grid | `docs/architecture/SPAARKE-DATAGRID-FRAMEWORK-ARCHITECTURE.md` |
 | Touch Calendar components | `src/client/shared/Spaarke.Events.Components/README.md`. 🔒 Keep `src/solutions/CalendarSidePane/` working (unused now, may return) |
 | Change chat attachment limits | `docs/standards/CHAT-ATTACHMENT-POLICY.md` |

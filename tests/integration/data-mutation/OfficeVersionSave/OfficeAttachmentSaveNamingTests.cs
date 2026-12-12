@@ -15,6 +15,7 @@ using Sprk.Bff.Api.Models.Office;
 using Sprk.Bff.Api.Tests.Api.Documents;
 using Sprk.Bff.Api.Tests.Api.Office;
 using Sprk.Bff.Api.Tests.Services.Documents;
+using Sprk.Bff.Api.Tests.TestInfrastructure.SharedHost;
 using Xunit;
 
 namespace Sprk.Bff.Api.Tests.Integration.DataMutation.OfficeVersionSave;
@@ -33,7 +34,15 @@ namespace Sprk.Bff.Api.Tests.Integration.DataMutation.OfficeVersionSave;
 /// </remarks>
 [Trait("status", "task-143-word-add-in-r1")]
 public class OfficeAttachmentSaveNamingTests
+    : SharedHostTest<OfficeVersionSaveSharedHost>, IClassFixture<OfficeVersionSaveSharedHost>
 {
+    // bff-test-host-sharing-r1 task 014: one host for the class; each test takes a fresh world (Fixture.UseNewWorld()), and the
+    // fixture empties the caches and the ownership double between tests, so a test reads nothing an earlier one wrote.
+    public OfficeAttachmentSaveNamingTests(OfficeVersionSaveSharedHost fixture)
+        : base(fixture)
+    {
+    }
+
     /// <summary>Where a matter-targeted save lands in this fixture (<c>EmailProcessing:DefaultContainerId</c>).</summary>
     private const string SaveContainer = "b!test-office-save-drive";
 
@@ -51,9 +60,8 @@ public class OfficeAttachmentSaveNamingTests
     [Fact]
     public async Task TwoAttachmentOnlySaves_OfDifferentBytes_WithTheSameFileName_InOneContainer_BothSucceed_UnderDistinctStoredNames()
     {
-        var world = new OfficeVersionSaveWorld();
-        using var factory = new OfficeVersionSaveTestWebAppFactory(world);
-        var client = factory.CreateClient();
+        var world = Fixture.UseNewWorld();
+        var client = Fixture.CreateClient();
 
         var first = await client.PostAsJsonAsync("/api/office/save", AttachmentOnly("Exhibit A.pdf", FirstBytes));
         var second = await client.PostAsJsonAsync("/api/office/save", AttachmentOnly("Exhibit A.pdf", SecondBytes));
@@ -79,11 +87,10 @@ public class OfficeAttachmentSaveNamingTests
     [Fact]
     public async Task AttachmentSave_ToARecord_UnderAnExistingDocumentsName_IsStoredUnderItsOwnSuffixedName_AndLeavesThatFileIntact()
     {
-        var world = new OfficeVersionSaveWorld();
+        var world = Fixture.UseNewWorld();
         var (_, existingItemId) = world.SeedDocument(SaveContainer, "Exhibit A.pdf", FirstBytes);
-        using var factory = new OfficeVersionSaveTestWebAppFactory(world);
 
-        var response = await factory.CreateClient().PostAsJsonAsync(
+        var response = await Fixture.CreateClient().PostAsJsonAsync(
             "/api/office/save",
             AttachmentOnly("Exhibit A.pdf", SecondBytes) with
             {
@@ -99,10 +106,9 @@ public class OfficeAttachmentSaveNamingTests
     [Fact]
     public async Task AttachmentSave_WhoseNameTheSanitizerChanges_IsShownUnderItsOriginalName_AndStoredSanitizedAndSuffixed()
     {
-        var world = new OfficeVersionSaveWorld();
-        using var factory = new OfficeVersionSaveTestWebAppFactory(world);
+        var world = Fixture.UseNewWorld();
 
-        var response = await factory.CreateClient().PostAsJsonAsync(
+        var response = await Fixture.CreateClient().PostAsJsonAsync(
             "/api/office/save", AttachmentOnly("Q3: results/final.pdf", FirstBytes));
 
         response.StatusCode.Should().Be(HttpStatusCode.Accepted);
@@ -119,17 +125,14 @@ public class OfficeAttachmentSaveNamingTests
         // Task 141's name rule (EmailAttachmentAddPlanner.SavedNamesOf: documentname or filename, case-insensitive) is what the
         // pane marks an attachment saved by. The stored name now carries a suffix, so the document name must be the attachment's
         // own file name; that also covers a name the sanitizer changed, which before this was never reported under its own name.
-        var world = new OfficeVersionSaveWorld();
-        using (var factory = new OfficeVersionSaveTestWebAppFactory(world))
-        {
-            var client = factory.CreateClient();
-            (await client.PostAsJsonAsync("/api/office/save", AttachmentOnly("Exhibit A.pdf", FirstBytes)))
-                .StatusCode.Should().Be(HttpStatusCode.Accepted);
-            (await client.PostAsJsonAsync("/api/office/save", AttachmentOnly("Exhibit A.pdf", SecondBytes)))
-                .StatusCode.Should().Be(HttpStatusCode.Accepted);
-            (await client.PostAsJsonAsync("/api/office/save", AttachmentOnly("Q3: results.pdf", FirstBytes.Reverse().ToArray())))
-                .StatusCode.Should().Be(HttpStatusCode.Accepted);
-        }
+        var world = Fixture.UseNewWorld();
+        var client = Fixture.CreateClient();
+        (await client.PostAsJsonAsync("/api/office/save", AttachmentOnly("Exhibit A.pdf", FirstBytes)))
+            .StatusCode.Should().Be(HttpStatusCode.Accepted);
+        (await client.PostAsJsonAsync("/api/office/save", AttachmentOnly("Exhibit A.pdf", SecondBytes)))
+            .StatusCode.Should().Be(HttpStatusCode.Accepted);
+        (await client.PostAsJsonAsync("/api/office/save", AttachmentOnly("Q3: results.pdf", FirstBytes.Reverse().ToArray())))
+            .StatusCode.Should().Be(HttpStatusCode.Accepted);
 
         // The rows the saves wrote, as the standalone lookup reads them (sprk_documentname, sprk_filename).
         var standalone = world.Documents.Values.Select(row =>
@@ -143,6 +146,8 @@ public class OfficeAttachmentSaveNamingTests
         }).ToList();
         standalone.Should().HaveCount(3);
 
+        // A host of its own until task 032 (ratchet entry owned by 032): the identity route runs on DocumentIdentityTestWebAppFactory
+        // (a strict IGenericEntityService and its own access source, not the save world), which has no shared mode yet.
         using var identity = IdentityHost(standalone);
         var names = await SavedAttachmentNames(identity);
 
@@ -157,10 +162,9 @@ public class OfficeAttachmentSaveNamingTests
     {
         // A name the user typed is never changed (owner decision B2): a Document save is stored under its sanitized file name
         // exactly and shown under its title, as task 020 left it.
-        var world = new OfficeVersionSaveWorld();
-        using var factory = new OfficeVersionSaveTestWebAppFactory(world);
+        var world = Fixture.UseNewWorld();
 
-        var response = await factory.CreateClient().PostAsJsonAsync(
+        var response = await Fixture.CreateClient().PostAsJsonAsync(
             "/api/office/save", OfficeVersionSaveWorld.NewDocumentSave("Brief.docx", FirstBytes, title: "Acme Brief"));
 
         response.StatusCode.Should().Be(HttpStatusCode.Accepted);

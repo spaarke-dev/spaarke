@@ -1,0 +1,190 @@
+{
+  "about": "Task 066 parity recording (NFR-06). Synthetic documents only (ADR-015). \u0027observed\u0027 was captured from AppOnlyAnalysisService before the profile engine fallback was deleted.",
+  "recordedFrom": "origin/master ce25bdb14e (AppOnlyAnalysisService before task 066)",
+  "cases": [
+    {
+      "name": "agreement-no-name",
+      "input": {
+        "playbookName": null,
+        "fileName": "synthetic-mutual-agreement.pdf",
+        "extractedText": "SYNTHETIC MUTUAL AGREEMENT. Party A and Party B agree to keep each other\u0027s information confidential for two years.",
+        "actionOutput": {
+          "sprk_filesummary": "A synthetic two-party confidentiality agreement with a two-year term.",
+          "sprk_filetldr": "Two parties agree to confidentiality for two years.",
+          "sprk_filekeywords": "confidentiality, mutual, two years",
+          "sprk_documenttype": "agreement",
+          "sprk_extractorganization": "Party A, Party B",
+          "sprk_extractpeople": "Signer One"
+        }
+      },
+      "observed": {
+        "isSuccess": true,
+        "errorMessage": null,
+        "resultDocumentIdMatches": true,
+        "profileUpdateIsNull": true,
+        "analysisIdIsNull": true,
+        "statusStamps": [
+          100000001,
+          100000002,
+          100000002
+        ],
+        "fieldWrites": [
+          {
+            "sprk_documenttype": "option:100000007",
+            "sprk_extractorganization": "Party A, Party B",
+            "sprk_extractpeople": "Signer One",
+            "sprk_filekeywords": "confidentiality, mutual, two years",
+            "sprk_filesummary": "A synthetic two-party confidentiality agreement with a two-year term.",
+            "sprk_filetldr": "Two parties agree to confidentiality for two years.",
+            "sprk_filetype": "PDF"
+          }
+        ],
+        "resolvedConsumerTypes": [
+          "document-profile"
+        ],
+        "actionRuns": [
+          {
+            "consumerType": "document-profile",
+            "documentIdMatches": true,
+            "fileName": "synthetic-mutual-agreement.pdf",
+            "extractedTextChars": 114,
+            "graphDriveId": "drive-066"
+          }
+        ],
+        "analysisRowWrites": 0
+      }
+    },
+    {
+      "name": "memo-explicit-default-name",
+      "input": {
+        "playbookName": "Document Profile",
+        "fileName": "synthetic-office-memo.docx",
+        "extractedText": "SYNTHETIC MEMO. The office will close early on Friday.",
+        "actionOutput": {
+          "sprk_filesummary": "A synthetic office memo about an early close.",
+          "sprk_filetldr": "Office closes early Friday.",
+          "sprk_documenttype": "memo",
+          "sprk_filetype": "model-named computed column, skipped by the mapper",
+          "notAProfileColumn": "dropped by the mapper"
+        }
+      },
+      "observed": {
+        "isSuccess": true,
+        "errorMessage": null,
+        "resultDocumentIdMatches": true,
+        "profileUpdateIsNull": true,
+        "analysisIdIsNull": true,
+        "statusStamps": [
+          100000001,
+          100000002,
+          100000002
+        ],
+        "fieldWrites": [
+          {
+            "sprk_documenttype": "option:100000005",
+            "sprk_filesummary": "A synthetic office memo about an early close.",
+            "sprk_filetldr": "Office closes early Friday.",
+            "sprk_filetype": "DOCX"
+          }
+        ],
+        "resolvedConsumerTypes": [
+          "document-profile"
+        ],
+        "actionRuns": [
+          {
+            "consumerType": "document-profile",
+            "documentIdMatches": true,
+            "fileName": "synthetic-office-memo.docx",
+            "extractedTextChars": 54,
+            "graphDriveId": "drive-066"
+          }
+        ],
+        "analysisRowWrites": 0
+      }
+    },
+    {
+      "name": "note-unmappable-output",
+      "input": {
+        "playbookName": "Document Profile",
+        "fileName": "synthetic-note.txt",
+        "extractedText": "SYNTHETIC NOTE. Nothing of note.",
+        "actionOutput": {
+          "unknownKey": "no profile column",
+          "anotherUnknownKey": "still none"
+        }
+      },
+      "observed": {
+        "isSuccess": false,
+        "errorMessage": "action produced no mappable profile fields",
+        "resultDocumentIdMatches": true,
+        "profileUpdateIsNull": true,
+        "analysisIdIsNull": true,
+        "statusStamps": [
+          100000001,
+          100000004,
+          100000004
+        ],
+        "fieldWrites": [],
+        "resolvedConsumerTypes": [
+          "document-profile"
+        ],
+        "actionRuns": [
+          {
+            "consumerType": "document-profile",
+            "documentIdMatches": true,
+            "fileName": "synthetic-note.txt",
+            "extractedTextChars": 32,
+            "graphDriveId": "drive-066"
+          }
+        ],
+        "analysisRowWrites": 0
+      }
+    },
+    {
+      "name": "invoice-unknown-document-type",
+      "input": {
+        "playbookName": null,
+        "fileName": "synthetic-invoice.pdf",
+        "extractedText": "SYNTHETIC INVOICE 0001. Amount due: 100.",
+        "actionOutput": {
+          "sprk_filesummary": "A synthetic invoice for 100.",
+          "sprk_documenttype": "not-a-known-type",
+          "sprk_filekeywords": "invoice, amount due"
+        }
+      },
+      "observed": {
+        "isSuccess": true,
+        "errorMessage": null,
+        "resultDocumentIdMatches": true,
+        "profileUpdateIsNull": true,
+        "analysisIdIsNull": true,
+        "statusStamps": [
+          100000001,
+          100000002,
+          100000002
+        ],
+        "fieldWrites": [
+          {
+            "sprk_documenttype": "option:100000009",
+            "sprk_filekeywords": "invoice, amount due",
+            "sprk_filesummary": "A synthetic invoice for 100.",
+            "sprk_filetype": "PDF"
+          }
+        ],
+        "resolvedConsumerTypes": [
+          "document-profile"
+        ],
+        "actionRuns": [
+          {
+            "consumerType": "document-profile",
+            "documentIdMatches": true,
+            "fileName": "synthetic-invoice.pdf",
+            "extractedTextChars": 40,
+            "graphDriveId": "drive-066"
+          }
+        ],
+        "analysisRowWrites": 0
+      }
+    }
+  ]
+}

@@ -71,6 +71,7 @@ using Sprk.Provisioning.ControlPlane.Handlers;
 using Sprk.Provisioning.ControlPlane.Handlers.AppConfigSeed;
 using Sprk.Provisioning.ControlPlane.Handlers.E2EAcceptance;
 using Sprk.Provisioning.ControlPlane.Models;
+using Sprk.Provisioning.ControlPlane.Reconciler;
 using Sprk.Provisioning.ControlPlane.Registry;
 using Sprk.Provisioning.ControlPlane.Repositories;
 using Xunit;
@@ -111,7 +112,7 @@ public sealed class H13E2EAcceptanceGateHandlerTests
         repo.LastWrittenRun!.Status.Should().Be(RunStatus.Completed);
         repo.LastWrittenRun.CurrentPhase.Should().Be("H13");
         repo.LastWrittenRun.CompletedOn.Should().NotBeNull();
-        repo.LastWrittenRun.CompletedPhases.Should().ContainSingle().Which.Phase.Should().Be("H13");
+        repo.LastWrittenRun.CompletedPhases.Should().ContainSingle(p => p.Phase == "H13");
 
         repo.LastWrittenRun.GateStates.Should().ContainKey(H13Gates.ExtendedValidationVerified);
         repo.LastWrittenRun.GateStates.Should().ContainKey(H13Gates.StampKeylessVerified);
@@ -376,6 +377,59 @@ public sealed class H13E2EAcceptanceGateHandlerTests
         final.GateStates[markerKey].VerifierHandler.Should().Be("system:handler-succeeded");
         final.GateStates[markerKey].VerifiedAt.Should().NotBeNull();
         final.GateStates.Values.Should().NotContain(g => g.Status == GateState.Pending, "nothing is owed on a Completed run");
+    }
+
+    // ---------- P3 review D2: a resumed H13 still needs every dependency ----------
+
+    [Theory]
+    [InlineData("H11c")]
+    [InlineData("H11b")]
+    [InlineData("H7c")]
+    public async Task D2_ResumedAfterADeployAddedADependency_TheMissingHandler_IsRefused_NeverCompleted(string missing)
+    {
+        // A run that failed at H13 before the deploy that added the dependency: H14 done, the new handler never ran,
+        // and the operator resumes (which re-dispatches H13 without the DAG's readiness check).
+        var run = BuildRun();
+        foreach (var phase in run.CompletedPhases.Where(p => p.Phase == missing).ToList()) { run.CompletedPhases.Remove(phase); }
+        run.Status = RunStatus.Running;
+        run.CurrentPhase = "H13";
+        var repo = new FakeRepository(run, etag: "etag-d2");
+        var handler = BuildHandler(repo, out var seams);
+
+        var result = await handler.HandleAsync(BuildEnvelope(), CancellationToken.None);
+
+        var failure = result.Should().BeOfType<HandlerResult.Failure>().Subject;
+        failure.Class.Should().Be(FailureClass.Resumable);
+        failure.RejectionCode.Should().Be(H13Rejections.DependenciesIncomplete);
+        failure.Diagnostic.Should().Contain(missing);
+        repo.LastWrittenRun!.Status.Should().Be(RunStatus.Failed);
+        repo.LastWrittenRun.CompletedPhases.Should().NotContain(p => p.Phase == "H13");
+        seams.Validator.CallCount.Should().Be(0);
+        seams.Registry.CallCount.Should().Be(0);
+    }
+
+    [Fact]
+    public async Task D2_EveryDependencyComplete_IncludingASkipCompletion_Proceeds()
+    {
+        // H11c skipped (eBilling not deployed): its skip records a CompletedPhase like any completion.
+        var run = BuildRun();
+        foreach (var phase in run.CompletedPhases.Where(p => p.Phase == "H11c").ToList()) { run.CompletedPhases.Remove(phase); }
+        run.CompletedPhases.Add(new CompletedPhase
+        {
+            Phase = "H11c",
+            StartedAt = DateTimeOffset.UtcNow,
+            CompletedAt = DateTimeOffset.UtcNow,
+            IdempotencyKey = $"billing-admin-role-{CustomerId}",
+            JobId = RunId,
+        });
+        var repo = new FakeRepository(run, etag: "etag-d2-skip");
+        var handler = BuildHandler(repo, out var seams);
+
+        var result = await handler.HandleAsync(BuildEnvelope(), CancellationToken.None);
+
+        result.Should().BeOfType<HandlerResult.Success>();
+        repo.LastWrittenRun!.Status.Should().Be(RunStatus.Completed);
+        seams.Validator.CallCount.Should().Be(1);
     }
 
     // ---------- AC-4 extended validate script infra fault ----------
@@ -1975,6 +2029,18 @@ public sealed class H13E2EAcceptanceGateHandlerTests
         // H2a outputs (task 266) — T7 reads the writer setting against the client id, T3 the writer's Graph roles.
         run.InterStepState.OntologyWriterClientId = OntologyWriterClientId;
         run.InterStepState.OntologyWriterObjectId = OntologyWriterObjectId;
+        // P3 review D2: every handler H13 depends on has completed (a skip records a CompletedPhase too).
+        foreach (var dependency in DagAdvancer.HandlerDependencies["H13"])
+        {
+            run.CompletedPhases.Add(new CompletedPhase
+            {
+                Phase = dependency,
+                StartedAt = DateTimeOffset.UtcNow,
+                CompletedAt = DateTimeOffset.UtcNow,
+                IdempotencyKey = $"{dependency}-{CustomerId}",
+                JobId = RunId,
+            });
+        }
         return run;
     }
 

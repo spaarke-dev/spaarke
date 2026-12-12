@@ -300,8 +300,20 @@ internal static partial class RecordTableRules
             SearchIndexed = true,
             // #2515 (owner, 2026-11-02): EVT-{SEQNUM:6}, set on the attribute in SpaarkeMaster Entities/sprk_Event/Entity.xml, as the
             // budget's (task 167, D-193). The platform fills it; no code sets it, and a field-mapping rule may not either.
-            MappingProtectedColumns = Columns("sprk_eventnumber"),
+            // spaarke-rules-engine-r1 task 305 (FR-14): nor the origin, nor the engine's stamps (below).
+            MappingProtectedColumns = Columns([
+                "sprk_eventnumber",
+                Sprk.Bff.Api.Services.Rules.Execution.EngineEventColumns.Source,
+                .. Sprk.Bff.Api.Services.Rules.Execution.EngineEventColumns.WriterOnly]),
             AutonumberColumn = "sprk_eventnumber",
+            // spaarke-rules-engine-r1 task 305 (FR-14; uac-r2 U1-U2 mechanism, the sprk_invoice precedent): the rule key, version, release,
+            // content hash, run, block, claim, intake and outcome stamps are written only by the engine route (EngineEventWriter), so every
+            // generic writer is refused a payload naming one, whoever it writes as. A person may still edit every other column of an
+            // engine-created Task; its stamps stay as the engine wrote them.
+            WriterOnlyColumns = Columns([.. Sprk.Bff.Api.Services.Rules.Execution.EngineEventColumns.WriterOnly]),
+            // Task 305: the origin (sprk_source; Engine = 5 is the engine route's) is set at create and fixed after it on every BFF update
+            // path, so no update makes a person's Task an engine one or the reverse.
+            FixedAfterCreateColumns = Columns(Sprk.Bff.Api.Services.Rules.Execution.EngineEventColumns.Source),
             ForPerson = new ForPersonLookup(AssignedToDefaults.AssignedToAttribute, "contact"),
             ServerDefaults =
             [
@@ -399,6 +411,30 @@ internal static partial class RecordTableRules
             Kind = RecordTableKind.Child,
             MappingProtectedColumns = Columns(Sprk.Bff.Api.Services.Finance.Procedures.ProcedureEntity.VersionPublishedOnColumn),
             WriterOnlyColumns = Columns(Sprk.Bff.Api.Services.Finance.Procedures.ProcedureEntity.VersionPublishedOnColumn),
+            GenericCreateOnlyRefused = true,
+        },
+        // spaarke-ai-platform-consolidation-r1 task 062, uac-r2 review (2026-12-10): the columns the run row's read decision reads
+        // (PlaybookRunRecordStore.DecideReadAsync, FR-15). The two person columns, the starter (sprk_triggeredby) and the person the run acts
+        // on behalf of (sprk_onbehalfofuser), each let that person read the run's full output. At uac-r2's direction (2026-12-10) also the
+        // inputs of the unattended branch: the trigger source (a flip from Person to System would move a person's run into it) and the input
+        // context and regarding pair (re-pointing them picks whose document or record access reaches the run's status). Only
+        // PlaybookRunRecordStore writes them, and it reaches Dataverse through IGenericEntityService, which asks no refusal. So every generic
+        // writer that asks InheritedAccessPermission.RefuseAppOnlyWrite (the Update Record node, a playbook's output mapping, the field-mapping
+        // push) is refused a payload naming any of them, for every identity. Registered for those six columns only (the 165d / DEF-061
+        // mechanism); every other column of the table is as it was. Run rows are created only by the store, so the generic create is refused
+        // (GenericCreateOnlyRefused: before the entry it was record_creation.table_unsupported, an unregistered table), and Repair and the
+        // repair pass do not touch it (RecordCreationService.NotCreatedHereTables).
+        new RecordTableRule
+        {
+            Table = "sprk_playbookrun",
+            Kind = RecordTableKind.Child,
+            WriterOnlyColumns = Columns(
+                Sprk.Bff.Api.Services.Ai.PlaybookRuns.PlaybookRunRecordStore.TriggeredByColumn,
+                Sprk.Bff.Api.Services.Ai.PlaybookRuns.PlaybookRunRecordStore.OnBehalfOfColumn,
+                Sprk.Bff.Api.Services.Ai.PlaybookRuns.PlaybookRunRecordStore.TriggerSourceColumn,
+                Sprk.Bff.Api.Services.Ai.PlaybookRuns.PlaybookRunRecordStore.InputContextColumn,
+                Sprk.Bff.Api.Services.Ai.PlaybookRuns.PlaybookRunRecordStore.RegardingEntityTypeColumn,
+                Sprk.Bff.Api.Services.Ai.PlaybookRuns.PlaybookRunRecordStore.RegardingRecordIdColumn),
             GenericCreateOnlyRefused = true,
         },
 
@@ -519,6 +555,36 @@ internal static partial class RecordTableRules
             MappingExclusion = OntologyContentIsNotMapped,
             CreatedOnlyByItsWriter = true,
         },
+
+        // ── The job and run record: written only by its typed writers (uac-r2 access review of spaarke-rules-engine-r1 task 401) ──────────
+        // A sprk_processingjob row is an Office job (types 0-6), an intake run (7), an onboarding stage run (8) or a rules run (9). Each has a
+        // typed writer that sends its rows through IGenericEntityService / IProcessingJobService (OfficeJobStatusService, the Office workers,
+        // IntakeRunStore, RunRecorder, OnboardingStageRunCreator), none of which asks a generic refusal. The generic update paths take the
+        // table and id from caller, model or playbook configuration, and a system-started playbook run (PlaybookSchedulerJob, AppOnlyAnalysisService,
+        // InsightsOrchestrator) reaches them app-only; an app-only write there resets modifiedby to the BFF user, which would defeat the rules run
+        // row's identity check (RunRecorder.IntegrityOf: created and last modified by the BFF app user). So every generic create, update and delete
+        // of the table is refused (CreatedOnlyByItsWriter), for every identity. Nothing else about the table is declared: it is not mapped, owned or
+        // repaired here (the repair pass skips a writer-only table).
+        new RecordTableRule
+        {
+            Table = "sprk_processingjob",
+            Kind = RecordTableKind.Child,
+            CreatedOnlyByItsWriter = true,
+        },
+
+        // ── The notification outbox: written only by OutboxService (see #4168) ──────────────────────────────────────────
+        // A sprk_notificationoutbox row is a pending notice the delivery drain pushes to its owner. Its one writer is OutboxService, which
+        // creates (WriteAsync) and dismisses (DismissAsync) through IGenericEntityService, the BFF's app-only connection, and asks no generic
+        // refusal. Before this entry the table was unregistered and per-user (OwnedChildWrite.PerUserTables), so the chat create tool posted a
+        // caller's row as the caller: any user could forge a notice to anyone. So every generic create, update and delete of the table is
+        // refused (CreatedOnlyByItsWriter), for every identity. Nothing else about the table is declared: it is not mapped, owned or repaired
+        // here (the repair pass skips a writer-only table).
+        new RecordTableRule
+        {
+            Table = "sprk_notificationoutbox",
+            Kind = RecordTableKind.Child,
+            CreatedOnlyByItsWriter = true,
+        },
     ];
 
     private static readonly IReadOnlyDictionary<string, RecordTableRule> ByTable =
@@ -610,8 +676,9 @@ internal static partial class RecordTableRules
     /// <summary>
     /// The column-level counterpart of <see cref="RefuseWriterOnlyTableUpdate"/> (ebilling-r1 task 165d, EB-D-207; unified-access-control-r2
     /// U1-U2, approved 2026-11-07): a payload naming a column of <see cref="RecordTableRule.WriterOnlyColumns"/> on <paramref name="table"/> is
-    /// refused whole, or <c>null</c> when it names none. Asked ONLY from <c>InheritedAccessPermission.RefuseAppOnlyWrite</c>, which the generic
-    /// writers already ask, so none carries a check of its own. Pure: it reads nothing, answers the same for any record and identity, and
+    /// refused whole, or <c>null</c> when it names none. Asked from <c>InheritedAccessPermission.RefuseAppOnlyWrite</c>, which the generic
+    /// writers already ask, and directly from the reviewed writers that write AS the person (the exact list is pinned by
+    /// <c>BillingExportClaimWriterOnlyGuardTests.DirectColumnAskers</c>). Pure: it reads nothing, answers the same for any record and identity, and
     /// matches the table trimmed and in any case. A key is matched in any form a writer sends (<c>col</c>, <c>col@odata.bind</c>,
     /// <c>_col_value</c>, any case).
     /// </summary>

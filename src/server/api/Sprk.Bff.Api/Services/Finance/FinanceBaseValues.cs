@@ -133,6 +133,10 @@ public static class FinanceBaseValues
     /// adds it to its authorable columns, so the evaluator never asks <see cref="Needs"/> / <see cref="ValueOf"/> about it.</summary>
     public const string PendingSpendColumn = "sprk_pendingspend";
 
+    /// <summary>The parent column that stores the number of invoices counted in Pending Spend (whole number; ebilling-r1 task 205,
+    /// EB-D-280). Written only by <see cref="FinanceRollupService"/>, in the same PATCH as <see cref="PendingSpendColumn"/>.</summary>
+    public const string PendingInvoiceCountColumn = "sprk_pendinginvoicecount";
+
     /// <summary>The invoice <c>statuscode</c> values whose amount is PENDING spend (D-104): In Review. Pending spend is kept apart
     /// from actual spend (<see cref="CountedInvoiceStatuses"/>, D-103), so the two sets never overlap. A pending invoice that is
     /// HELD (see <see cref="HeldSubmissionConditions"/>) is left out of the sum.</summary>
@@ -305,15 +309,32 @@ public static class FinanceBaseValues
     public static async Task<IReadOnlyDictionary<Guid, decimal>> ReadPendingSpendAsync(
         IGenericEntityService entities, string parentEntity, IReadOnlyCollection<Guid> parentIds, CancellationToken ct, ILogger? logger = null)
     {
+        var pending = await ReadPendingAsync(entities, parentEntity, parentIds, ct, logger).ConfigureAwait(false);
+        return pending.ToDictionary(p => p.Key, p => p.Value.Amount);
+    }
+
+    /// <summary>One parent's pending figures (ebilling-r1 task 205): <see cref="Amount"/> is the Pending Spend (D-104) and
+    /// <see cref="InvoiceCount"/> the number of invoices that make it up (In Review and not held), both from the same rows.</summary>
+    public readonly record struct PendingSpendReading(decimal Amount, int InvoiceCount);
+
+    /// <summary>
+    /// The pending figures of <paramref name="parentIds"/> (ebilling-r1 task 205, EB-D-280): the same pass as
+    /// <see cref="ReadPendingSpendAsync"/> (which wraps this), returning the sum AND the number of open invoices behind it, so the
+    /// two cannot disagree. A parent with no open invoice reads <c>(0, 0)</c>, never null. Same remarks and failure behaviour as
+    /// <see cref="ReadPendingSpendAsync"/>: call it only with an application identity.
+    /// </summary>
+    public static async Task<IReadOnlyDictionary<Guid, PendingSpendReading>> ReadPendingAsync(
+        IGenericEntityService entities, string parentEntity, IReadOnlyCollection<Guid> parentIds, CancellationToken ct, ILogger? logger = null)
+    {
         ArgumentNullException.ThrowIfNull(entities);
         ArgumentNullException.ThrowIfNull(parentIds);
-        var result = new Dictionary<Guid, decimal>(parentIds.Count);
+        var result = new Dictionary<Guid, PendingSpendReading>(parentIds.Count);
         var unlinked = 0;
         foreach (var chunk in parentIds.Distinct().Chunk(ParentChunkSize))
         {
             foreach (var id in chunk)
             {
-                result[id] = 0m;
+                result[id] = default;
             }
 
             // Read 1: the snapshot of the In Review invoices. Read 2: their linked submissions, the hold decided in memory (InvoiceBlockedHold).
@@ -340,11 +361,17 @@ public static class FinanceBaseValues
                 }
             }
 
+            var lookup = ParentLookup(parentEntity);
+            var openCount = open
+                .Select(r => r.GetAttributeValue<EntityReference>(lookup)?.Id)
+                .Where(parent => parent is { } id && id != Guid.Empty)
+                .GroupBy(parent => parent!.Value)
+                .ToDictionary(g => g.Key, g => g.Count());
             foreach (var (parent, amount) in SumSpendByParent(parentEntity, open))
             {
-                if (result.ContainsKey(parent))
+                if (result.TryGetValue(parent, out var current))
                 {
-                    result[parent] += amount;
+                    result[parent] = new PendingSpendReading(current.Amount + amount, current.InvoiceCount + openCount.GetValueOrDefault(parent));
                 }
             }
         }
@@ -364,7 +391,7 @@ public static class FinanceBaseValues
     /// The COUNTED invoices of <paramref name="parentIds"/> (task 165b-4, EB-D-208; ontology-r1 option (b)): the parents' invoices whose status is
     /// one of <see cref="CountedInvoiceStatuses"/> AND that have their approve Decision Record (<see cref="InvoiceApproveRecord"/>: writer-created,
     /// under the approval's own key). Every spend reader sums or buckets these rows (<see cref="ReadAsync"/>, <see cref="FinanceRollupService"/>,
-    /// the finance tool), so the readers cannot disagree. Each row carries the parent lookup, the two <see cref="SpendAmountColumns"/> and
+    /// the finance tool, and since task 198 <see cref="FinanceSummaryService"/>), so the readers cannot disagree. Each row carries the parent lookup, the two <see cref="SpendAmountColumns"/> and
     /// <paramref name="extraColumns"/>.
     /// </summary>
     /// <remarks>

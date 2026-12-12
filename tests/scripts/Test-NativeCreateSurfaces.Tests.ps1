@@ -123,7 +123,7 @@ Describe 'Test-NativeCreateSurfaces -InputJson' {
     It 'passes (exit 0) when every table is closed' {
         $r = Invoke-Verify (New-ClosedCapture)
         $r.Exit | Should -Be 0
-        $r.Out | Should -Match 'PASS \(23 tables\)'
+        $r.Out | Should -Match 'PASS \(26 tables\)'
     }
 
     It 'fails and names the table when an Assign button is still shown' {
@@ -132,7 +132,7 @@ Describe 'Test-NativeCreateSurfaces -InputJson' {
         $r = Invoke-Verify $c
         $r.Exit | Should -Be 1
         $r.Out | Should -Match 'FAIL sprk_todo: Assign still shown: Mscrm.HomepageGrid.sprk_todo.Assign'
-        $r.Out | Should -Match 'NOT MET - 1 of 23 table\(s\): sprk_todo'
+        $r.Out | Should -Match 'NOT MET - 1 of 26 table\(s\): sprk_todo'
     }
 
     It 'fails and names the table when its subgrid New rule passes no table (the shipped defect)' {
@@ -141,7 +141,7 @@ Describe 'Test-NativeCreateSurfaces -InputJson' {
         $r = Invoke-Verify $c
         $r.Exit | Should -Be 1
         $r.Out | Should -Match 'FAIL sprk_todo: the subgrid New rule sprk.SecureChild.sprk_todo.NativeNewAllowed.EnableRule passes no table'
-        $r.Out | Should -Match 'NOT MET - 1 of 23 table\(s\): sprk_todo'
+        $r.Out | Should -Match 'NOT MET - 1 of 26 table\(s\): sprk_todo'
     }
 
     It 'fails and names the table when its subgrid New rule is missing or was not observed' {
@@ -185,7 +185,7 @@ Describe 'Test-NativeCreateSurfaces -InputJson' {
         $r = Invoke-Verify $c
         $r.Exit | Should -Be 1
         $r.Out | Should -Match 'FAIL sprk_event: .*Spaarke.Event.AddMemo.Button'
-        $r.Out | Should -Match 'NOT MET - 1 of 23 table\(s\): sprk_event'
+        $r.Out | Should -Match 'NOT MET - 1 of 26 table\(s\): sprk_event'
     }
 
     It 'MUST FIRE: fails and names the KPI assessment table when "Add KPI Assessment" is still on its ribbon (task 066)' {
@@ -194,7 +194,7 @@ Describe 'Test-NativeCreateSurfaces -InputJson' {
         $r = Invoke-Verify $c
         $r.Exit | Should -Be 1
         $r.Out | Should -Match 'FAIL sprk_kpiassessment: a retired Spaarke button is still shown: sprk.matter.subgrid.kpi.AddKpiButton'
-        $r.Out | Should -Match 'NOT MET - 1 of 23 table\(s\): sprk_kpiassessment'
+        $r.Out | Should -Match 'NOT MET - 1 of 26 table\(s\): sprk_kpiassessment'
     }
 
     It 'MUST NOT FIRE: passes the KPI assessment table without the button, and ignores that id on a table that does not retire it (task 066)' {
@@ -203,7 +203,7 @@ Describe 'Test-NativeCreateSurfaces -InputJson' {
         $c.tables['sprk_matter'].present += 'sprk.matter.subgrid.kpi.AddKpiButton'
         $r = Invoke-Verify $c
         $r.Exit | Should -Be 0
-        $r.Out | Should -Match 'PASS \(23 tables\)'
+        $r.Out | Should -Match 'PASS \(26 tables\)'
     }
 
     It 'fails a report card whose form New is not the wizard launcher' {
@@ -278,7 +278,7 @@ Describe 'Test-NativeCreateSurfaces -InputJson: label and position of the genera
         $c.tables['sprk_todo'].placement['sprk.NativeCreate.sprk_todo.Form.New'].group | Should -Be 'Mscrm.Form.sprk_todo.MainTab.ModernClient'
         $r = Invoke-Verify $c
         $r.Exit | Should -Be 0
-        $r.Out | Should -Match 'PASS \(23 tables\)'
+        $r.Out | Should -Match 'PASS \(26 tables\)'
     }
 
     It 'MUST NOT FIRE: accepts any form Sequence from 18 to 99 and any grid Sequence from 0 to 9, and does not judge a wizard grid button it does not own' {
@@ -303,7 +303,7 @@ Describe 'Test-NativeCreateSurfaces -InputJson: label and position of the genera
         $r = Invoke-Verify $c
         $r.Exit | Should -Be 1
         $r.Out | Should -Match "FAIL sprk_todo: sprk.NativeCreate.sprk_todo.Form.New LabelText is '\+New To Do': a text '\+' repeats the \+ icon"
-        $r.Out | Should -Match 'NOT MET - 1 of 23 table\(s\): sprk_todo'
+        $r.Out | Should -Match 'NOT MET - 1 of 26 table\(s\): sprk_todo'
     }
 
     It 'MUST FIRE: fails when the Alt is "+New {label}", or the grid button label has a "+"' {
@@ -724,7 +724,7 @@ Describe 'Merge-NativeCreateRibbon' {
         }
         $r = Invoke-Verify $c
         $r.Exit | Should -Be 0
-        $r.Out | Should -Match 'PASS \(23 tables\)'
+        $r.Out | Should -Match 'PASS \(26 tables\)'
     }
 
     It 'NEGATIVE CONTROL (#3643): -Verify FAILS the output of the earlier generator (label "+New", MainTab.Actions at Sequence 1) and names every redirected table' {
@@ -741,7 +741,7 @@ Describe 'Merge-NativeCreateRibbon' {
             $r.Out | Should -Match "(FAIL) $($e.table): .*sprk.NativeCreate.$($e.table).Form.New LabelText is '\+New $([regex]::Escape($e.label))'"
             $r.Out | Should -Match "$($e.table): .*sprk.NativeCreate.$($e.table).Form.New is in group 'Mscrm.Form.$($e.table).MainTab.Actions'"
         }
-        $r.Out | Should -Match "NOT MET - $($redirected.Count) of 23 table\(s\)"
+        $r.Out | Should -Match "NOT MET - $($redirected.Count) of 26 table\(s\)"
     }
 
     It 'NEGATIVE CONTROL (2026-12-06): -Verify FAILS the output of the generator before the owner decision (form New in MainTab.Save at Sequence 11) and names every redirected table' {
@@ -756,7 +756,7 @@ Describe 'Merge-NativeCreateRibbon' {
         foreach ($e in $redirected) {
             $r.Out | Should -Match "FAIL $($e.table): .*sprk.NativeCreate.$($e.table).Form.New is in group 'Mscrm.Form.$($e.table).MainTab.Save' \(expected Mscrm.Form.$($e.table).MainTab.ModernClient: directly after Refresh\)"
         }
-        $r.Out | Should -Match "NOT MET - $($redirected.Count) of 23 table\(s\)"
+        $r.Out | Should -Match "NOT MET - $($redirected.Count) of 26 table\(s\)"
     }
 
     It 'NEGATIVE CONTROL (#3643): the label alone, and the position alone, are each enough to fail -Verify' {

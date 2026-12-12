@@ -188,6 +188,11 @@ jobs:
       flakes_found: ${{ steps.analyze.outputs.flakes_found }}
       flake_summary: ${{ steps.analyze.outputs.flake_summary }}
       incomplete: ${{ steps.analyze.outputs.incomplete }}
+      # Tests that FAILED in every run that executed them (2026-12-09). A flake is
+      # pass-in-one/fail-in-another; a test that fails every time is not a flake and was
+      # reported nowhere. Read by the `nightly-health/unit-tests` alert.
+      failures_found: ${{ steps.analyze.outputs.failures_found }}
+      failure_summary: ${{ steps.analyze.outputs.failure_summary }}
     steps:
       - name: Download TRX artifacts
         continue-on-error: true
@@ -252,6 +257,23 @@ jobs:
               if passed > 0 and failed > 0:
                   flakes.append({"name": test, "runs": results})
 
+          # Consistent failures: failed in every run that executed the test (NotRun legs,
+          # e.g. a timed-out shard, are ignored here; `incomplete` reports those).
+          consistent = []
+          for test in sorted(all_tests):
+              results = [runs[r].get(test, "NotRun") for r in runs]
+              ran = [x for x in results if x != "NotRun"]
+              if ran and all(x == "Failed" for x in ran):
+                  consistent.append({"name": test, "runs": results})
+          failure_lines = []
+          if consistent:
+              failure_lines.append(f"{len(consistent)} unit test(s) failed in every run that executed them:")
+              for f in consistent[:30]:
+                  failure_lines.append(f"- `{f['name']}` runs={'/'.join(f['runs'])}")
+              if len(consistent) > 30:
+                  failure_lines.append(f"...and {len(consistent) - 30} more")
+          failure_summary = "\n".join(failure_lines)
+
           summary_lines = []
           if incomplete:
               summary_lines.append(
@@ -275,6 +297,8 @@ jobs:
               f.write(f"flakes_found={len(flakes)}\n")
               f.write(f"incomplete={1 if incomplete else 0}\n")
               f.write(f"flake_summary<<{delimiter}\n{summary}\n{delimiter}\n")
+              f.write(f"failures_found={len(consistent)}\n")
+              f.write(f"failure_summary<<{delimiter}\n{failure_summary}\n{delimiter}\n")
           PY
 
   # -------------------------------------------------------------------------
@@ -645,6 +669,11 @@ jobs:
         env:
           SHARD: ${{ matrix.shard }}
           SHARD_FILTER: ${{ matrix.filter }}
+          # The BFF host ledger (tests/unit/Sprk.Bff.Api.Tests/TestInfrastructure/TestHostStartLedger.cs) rides on
+          # this existing run: it appends one line per host the tests start, no extra test run. One file per shard;
+          # the `host-budget` job compares them with tests/unit/Sprk.Bff.Api.Tests/host-budget.json.
+          # Unused by the other-projects leg (no Sprk.Bff.Api.Tests assembly there).
+          SPRK_TEST_HOST_LEDGER: ${{ runner.temp }}/host-ledger-${{ matrix.shard }}.tsv
         run: |
           set -uo pipefail
           # coverage observation NEVER blocks even on test failures
@@ -657,13 +686,18 @@ jobs:
             # widen the grep below if its coverage should be counted.
             grep -oE 'tests\\[^"]+\.csproj' Spaarke.sln | tr '\\' '/' | grep -v '/Sprk\.Bff\.Api\.Tests/' > test-projects.txt
             cat test-projects.txt
+            # Record each project with failures for the `nightly-health/unit-tests` alert
+            # (2026-12-09): this leg swallows failures so coverage is always measured, which
+            # left them reported nowhere at night. The file is created empty first, so its
+            # presence proves the leg ran and an empty file means every project passed.
+            : > coverage-results/failed-test-projects.txt
             while IFS= read -r proj; do
               dotnet test "$proj" \
                 -c Release --no-build \
                 --collect:"XPlat Code Coverage" \
                 --settings config/coverlet.runsettings \
                 --results-directory coverage-results/ \
-                || echo "Tests had failures in $proj (coverage observation continues)"
+                || { echo "Tests had failures in $proj (coverage observation continues)"; echo "$proj" >> coverage-results/failed-test-projects.txt; }
             done < test-projects.txt
           else
             dotnet test tests/unit/Sprk.Bff.Api.Tests/ \
@@ -686,6 +720,16 @@ jobs:
         with:
           name: nightly-coverage-shard-${{ matrix.shard }}
           path: coverage-results/
+          retention-days: 14
+
+      # The shard's host ledger, for the `host-budget` job (a few hundred KB; absent for other-projects).
+      - name: Upload host ledger
+        if: always() && matrix.shard != 'other-projects'
+        uses: actions/upload-artifact@v4
+        with:
+          name: nightly-host-ledger-${{ matrix.shard }}
+          path: ${{ runner.temp }}/host-ledger-${{ matrix.shard }}.tsv
+          if-no-files-found: ignore
           retention-days: 14
 
   coverage-observation:
@@ -763,6 +807,64 @@ jobs:
           name: nightly-coverage
           path: coverage-results/
           retention-days: 30
+
+  # -------------------------------------------------------------------------
+  # host-budget: compares the BFF host ledger the coverage shards wrote with the checked-in budget
+  # (bff-test-host-sharing-r1, FR-13). A test class that starts more BFF hosts than its row in
+  # tests/unit/Sprk.Bff.Api.Tests/host-budget.json (default 1) fails this job and raises the
+  # nightly-health/host-budget alert. NO test run and NO build here: it only reads the ledgers the
+  # coverage-shard job already collected, so the nightly cost is a checkout and a few seconds of
+  # PowerShell. Not run per PR (PR CI cost is unchanged). The same job runs the Pester tests of the comparison
+  # script and of Invoke-TestLeakCheck.ps1 (fake dotnet, no build), because the PR-side Pester job
+  # (ci-standalone-checks.yml) does not list them.
+  # -------------------------------------------------------------------------
+  host-budget:
+    name: Test host budget
+    needs: coverage-shard
+    # Compare whatever the shards left: a shard that failed its tests still wrote its ledger.
+    if: always() && needs.coverage-shard.result != 'skipped' && github.event.schedule != '0 7 * * 1' && !inputs.duplication_sweep_only
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout (script, budget and tests only)
+        uses: actions/checkout@v6
+        with:
+          sparse-checkout: |
+            /scripts/quality/Compare-TestHostBudget.ps1
+            /tests/scripts/Compare-TestHostBudget.Tests.ps1
+            /scripts/quality/Invoke-TestLeakCheck.ps1
+            /tests/scripts/Invoke-TestLeakCheck.Tests.ps1
+            /tests/unit/Sprk.Bff.Api.Tests/host-budget.json
+            /tests/unit/Sprk.Bff.Api.Tests/TestInfrastructure/TestHostStartLedger.cs
+          sparse-checkout-cone-mode: false
+
+      - name: Download host ledgers
+        continue-on-error: true  # nothing downloaded is judged by the comparison below (exit 2), not here
+        uses: actions/download-artifact@v4
+        with:
+          pattern: nightly-host-ledger-*
+          merge-multiple: true  # each file is named for its shard, so none collide
+          path: host-ledgers
+
+      - name: Compare host counts with the budget
+        shell: pwsh
+        run: |
+          # -MinLedgerFiles = the Sprk.Bff.Api.Tests shards of coverage-shard (every shard except
+          # other-projects). KEEP IN SYNC with that matrix; a shard that left no ledger fails here.
+          ./scripts/quality/Compare-TestHostBudget.ps1 `
+            -LedgerPath 'host-ledgers/host-ledger-*.tsv' `
+            -MinLedgerFiles 6 `
+            -SummaryPath $env:GITHUB_STEP_SUMMARY
+          exit $LASTEXITCODE
+
+      - name: Comparison and leak-check script tests (Pester)
+        if: always()
+        shell: pwsh
+        run: |
+          Install-Module Pester -MinimumVersion 5.5.0 -MaximumVersion 5.99.99 -Scope CurrentUser -Force -SkipPublisherCheck
+          Import-Module Pester -MinimumVersion 5.5.0 -MaximumVersion 5.99.99
+          $r = Invoke-Pester -Path tests/scripts/Compare-TestHostBudget.Tests.ps1, tests/scripts/Invoke-TestLeakCheck.Tests.ps1 -Output Detailed -PassThru
+          if ($r.FailedCount -gt 0 -or $r.TotalCount -eq 0) { exit 1 }
 
   # -------------------------------------------------------------------------
   # trivy-fs: Tier 3 — full filesystem vulnerability scan.
@@ -1183,7 +1285,7 @@ jobs:
   # -------------------------------------------------------------------------
   alerts:
     name: Alert ${{ matrix.check }}
-    needs: [flake-hunt-run, flake-hunt, bundle-size, vuln-scan, full-integration, coverage-shard, coverage-observation, trivy-fs, dep-audit, graph-app-role-parity]
+    needs: [flake-hunt-run, flake-hunt, bundle-size, vuln-scan, full-integration, coverage-shard, coverage-observation, host-budget, trivy-fs, dep-audit, graph-app-role-parity]
     if: always() && github.event.schedule != '0 7 * * 1' && !inputs.duplication_sweep_only
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -1196,6 +1298,12 @@ jobs:
         include:
           - check: nightly-health/flake-hunt
             jobs: flake-hunt-run flake-hunt
+          # Unit tests that fail every time (2026-12-09, review of #3993). flake-hunt reports only
+          # pass/fail flips, so a consistently failing test was reported nowhere at night:
+          # Sprk.Bff.Api.Tests from the flake-hunt analysis, every other test project from the
+          # coverage `other-projects` leg. Complements master-ci-alert's tier2-master alert.
+          - check: nightly-health/unit-tests
+            jobs: flake-hunt
           - check: nightly-health/bundle-size
             jobs: bundle-size
           - check: nightly-health/vuln-scan
@@ -1204,6 +1312,10 @@ jobs:
             jobs: full-integration
           - check: nightly-health/coverage-observation
             jobs: coverage-shard coverage-observation
+          # A test class started more BFF hosts than tests/unit/Sprk.Bff.Api.Tests/host-budget.json allows
+          # (bff-test-host-sharing-r1). The job's own output names the classes.
+          - check: nightly-health/host-budget
+            jobs: host-budget
           - check: nightly-health/trivy-fs
             jobs: trivy-fs
           - check: nightly-health/dep-audit
@@ -1225,6 +1337,16 @@ jobs:
             /.github/actions/
             /knowledge/REFRESH-LOG.md
           sparse-checkout-cone-mode: false
+
+      # nightly-health/unit-tests reads the other-projects coverage leg's list of failing
+      # test projects. A missing artifact is judged in the decide step (failing, not a pass).
+      - name: Download other-projects test verdict
+        if: matrix.check == 'nightly-health/unit-tests'
+        continue-on-error: true
+        uses: actions/download-artifact@v4
+        with:
+          name: nightly-coverage-shard-other-projects
+          path: other-projects-verdict
 
       - name: Decide status
         id: decide
@@ -1263,6 +1385,27 @@ jobs:
               status=failing
               body="$(jq -r '.["flake-hunt"].outputs.flake_summary // ""' <<<"$NEEDS_JSON")"
               summary+=$'\n'"${body}"$'\n'
+            fi
+          fi
+
+          if [ "$CHECK" = "nightly-health/unit-tests" ]; then
+            failures="$(jq -r '.["flake-hunt"].outputs.failures_found // ""' <<<"$NEEDS_JSON")"
+            if [ -z "$failures" ]; then
+              status=failing
+              summary+="- The flake-hunt analysis produced no failure count (no TRX, or the job did not reach its analysis step), so Sprk.Bff.Api.Tests has no verdict tonight."$'\n'
+            elif [ "$failures" != "0" ]; then
+              status=failing
+              body="$(jq -r '.["flake-hunt"].outputs.failure_summary // ""' <<<"$NEEDS_JSON")"
+              summary+=$'\n'"${body}"$'\n'
+            fi
+            verdict=other-projects-verdict/failed-test-projects.txt
+            if [ ! -f "$verdict" ]; then
+              status=failing
+              summary+="- The coverage \`other-projects\` leg left no verdict file, so the test projects other than Sprk.Bff.Api.Tests have no result tonight."$'\n'
+            elif [ -s "$verdict" ]; then
+              status=failing
+              summary+="- Test project(s) with failing tests (coverage \`other-projects\` leg; its TRX/coverage artifact has the detail):"$'\n'
+              while IFS= read -r p; do summary+="  - \`${p}\`"$'\n'; done < "$verdict"
             fi
           fi
 
@@ -1348,7 +1491,7 @@ jobs:
   # It alerts only when a new cluster is at or above the
   # floor (>= MIN_TOKENS tokens AND >= MIN_LINES lines) and its two files sit in
   # different top-level areas. Area = first 4 path segments under src/client/ and
-  # src/server/ (src/client/pcf/MatterHeader, src/server/api/Sprk.Bff.Api), else the
+  # src/server/ (src/client/pcf/RecordHeader, src/server/api/Sprk.Bff.Api), else the
   # first 3 (src/solutions/SpaarkeAi). The full report (jscpd defaults 50 tokens /
   # 5 lines) is the jscpd-report artifact. Tune the floor only after four weekly
   # reports (OQ-8).

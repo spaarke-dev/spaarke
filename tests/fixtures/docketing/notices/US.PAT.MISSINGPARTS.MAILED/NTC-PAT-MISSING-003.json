@@ -1,0 +1,84 @@
+{
+  "schemaVersion": "1.0",
+  "id": "NTC-PAT-MISSING-003",
+  "synthetic": true,
+  "channel": "email",
+  "email": {
+    "from": "Linnea Arkwright-Sosa <linnea@pcd-ip.example>",
+    "to": [
+      "docketing@pcd-ip.example"
+    ],
+    "sentAt": "2026-07-02T12:43:00Z",
+    "subject": "FW: Notice to File Missing Parts - Application 18/705,841",
+    "body": "FYI\n\nForwarding for docketing, please process.\n\nLinnea Arkwright-Sosa\nPennywhistle Cray & Dunmore PC\n\n---------- Forwarded message ----------\nFrom: USPTO Patent Center Notices <no-reply@notices.uspto.example>\nDate: July 2, 2026\nSubject: Official communication\n\nUnited States Patent and Trademark Office\nNotice to File Missing Parts\nMail Date: July 2, 2026\nApplication No.: 18/705,841\nExaminer: Tavish Ormerod    Art Unit: 1993\nApplicant: Marrowby Optics Ltd\nAttorney Docket No.: TSM-6431\n\nNotice\n\nThe application as filed lacks the following items: a sequence listing in the required format.\n\nApplicant must supply the missing items within TWO MONTHS of the mailing date of this notice. The period can be extended under the fee schedule. If the items are not supplied the application will be treated as abandoned.\n\nPlease reply to: Commissioner for Patents, Office of Correspondence."
+  },
+  "label": {
+    "kind": "positive",
+    "actionTypeCode": "US.PAT.MISSINGPARTS.MAILED",
+    "ipType": "PATENT",
+    "office": "US",
+    "recognition": {
+      "expected": "titlePhrase",
+      "signals": [
+        {
+          "kind": "titlePhrase",
+          "value": "Notice to File Missing Parts",
+          "span": {
+            "part": "email.subject",
+            "start": 4,
+            "end": 32,
+            "text": "Notice to File Missing Parts"
+          }
+        }
+      ]
+    },
+    "baseDate": {
+      "kind": "mailDate",
+      "value": "2026-07-02",
+      "span": {
+        "part": "email.body",
+        "start": 343,
+        "end": 355,
+        "text": "July 2, 2026"
+      }
+    },
+    "fields": [
+      {
+        "name": "responsePeriod",
+        "value": "P2M",
+        "span": {
+          "part": "email.body",
+          "start": 640,
+          "end": 650,
+          "text": "TWO MONTHS"
+        }
+      },
+      {
+        "name": "missingItems",
+        "value": [
+          "SEQUENCE_LISTING"
+        ],
+        "span": {
+          "part": "email.body",
+          "start": 549,
+          "end": 590,
+          "text": "a sequence listing in the required format"
+        }
+      }
+    ],
+    "assetMatch": {
+      "numberKind": "applicationNumber",
+      "normalised": "18705841",
+      "span": {
+        "part": "email.subject",
+        "start": 47,
+        "end": 57,
+        "text": "18/705,841"
+      }
+    },
+    "variant": [
+      "forwarded-paste",
+      "title-only"
+    ]
+  }
+}

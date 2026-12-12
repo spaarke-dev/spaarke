@@ -2,6 +2,8 @@
 
 > **Version**: 1.0
 > **Date**: 2026-06-10
+> **Last Reviewed**: 2026-12-10
+> **Reviewed By**: field-mapping-server-write-path-r1 DI-017 (#2556): the regarding-lookup rows and the FR-13 section, checked against `TodoRegardingBuilder` and `TodoRegardingUpdateBuilder.ts` (12 lookups). Other sections were not re-reviewed.
 > **Project**: smart-todo-decoupling-r3 (PR #373, squash-merged to master `e328beaf`)
 > **Status**: Implementation Complete
 > **Supersedes**: [`event-to-do-architecture.md`](event-to-do-architecture.md) — the event-coupled model retired.
@@ -31,7 +33,7 @@ R3 was a **pre-release hard cut**: the previous event-coupled model (`sprk_event
 |---|---|
 | **Identity / core** | `sprk_todoid` (PK), `sprk_name` (NOT NULL), `sprk_description`, `sprk_notes`, `sprk_assignedto`, `sprk_duedate`, `sprk_completedon` |
 | **Prioritization** | `sprk_priorityscore`, `sprk_effortscore`, `sprk_todocolumn` (Today / Tomorrow / Future), `sprk_todopinned` |
-| **11 regarding lookups** (FR-13 mutual-exclusivity) | `sprk_regardinganalysis`, `sprk_regardingbudget`, `sprk_regardingcommunication`, `sprk_regardingcontact`, `sprk_regardingdocument`, `sprk_regardingevent`, `sprk_regardinginvoice`, `sprk_regardingmatter`, `sprk_regardingorganization`, `sprk_regardingproject`, `sprk_regardingworkassignment` |
+| **12 regarding lookups** (FR-13 mutual-exclusivity) | `sprk_regardinganalysis`, `sprk_regardingbudget`, `sprk_regardingcommunication`, `sprk_regardingcontact`, `sprk_regardingdocument`, `sprk_regardingevent`, `sprk_regardinginvoice`, `sprk_regardingmatter`, `sprk_regardingorganization`, `sprk_regardingproject`, `sprk_regardingreportcard`, `sprk_regardingworkassignment`. Server and client builders list the same 12 (`TodoRegardingBuilder.RegardingLookupByEntity`, `TodoRegardingUpdateBuilder.ts`); report card since DI-017 (#2556) |
 | **4 resolver fields** (ADR-024 atomic-write) | `sprk_regardingrecordtype` (FK → `sprk_recordtype_ref`), `sprk_regardingrecordid`, `sprk_regardingrecordname`, `sprk_regardingrecordurl` |
 | **Graph sync state** (scaffolded, gated off) | `sprk_graphtodolistid`, `sprk_graphtodotaskid`, `sprk_lastsyncedutc`, `sprk_syncerror`, `sprk_synchash` |
 | **Statuscode (FR-24)** | `1` Open / `659490001` In Progress / `2` Completed / `659490002` Dismissed |
@@ -106,11 +108,11 @@ Null-Object implementations live at `src/server/api/Sprk.Bff.Api/Services/Todo/`
 
 ## Multi-Entity Resolution (ADR-024)
 
-`sprk_todo` follows the same regarding shape as `sprk_communication` (canonical reference): **11 specific lookups + 4 resolver fields**. Mutual exclusivity (FR-13) enforced at the service layer:
+`sprk_todo` follows the same regarding shape as `sprk_communication` (canonical reference): **12 specific lookups + 4 resolver fields**. Mutual exclusivity (FR-13) enforced at the service layer:
 
 ```
 TodoRegardingUpdateBuilder.applyResolverFields(todo, regardingType, regardingId, regardingName)
-  → clears all 11 sprk_regarding* lookups
+  → clears all 12 sprk_regarding* lookups
   → sets the appropriate sprk_regarding<Type>
   → atomically populates sprk_regardingrecordtype, sprk_regardingrecordid,
     sprk_regardingrecordname, sprk_regardingrecordurl

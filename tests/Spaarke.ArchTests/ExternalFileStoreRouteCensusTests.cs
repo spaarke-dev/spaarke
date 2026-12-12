@@ -149,6 +149,16 @@ public sealed class ExternalFileStoreRouteCensusTests
             "Maps the workforce Stored File routes (MapStoredFileEndpoints, /api/finance/files); the route check below proves none is a Ciam route."),
         ["Sprk.Bff.Api.Infrastructure.DI.FinanceModule"] = new(Reach.NotOnAnExternalRoute,
             "DI registration of the file store and its consumers."),
+
+        // spaarke-rules-engine-r1 task 210 (FR-13; ebilling-r1 reviewed): the rules release import and store. They keep a release's bundle and
+        // manifest as Stored Files of purpose Rules release bundle (parent sprk_ruleset, container rules-files). Reached only by the two
+        // /api/rules/releases routes, behind the SystemAdmin policy (Admin or SystemAdmin app role), never by a Ciam token.
+        ["Sprk.Bff.Api.Services.Rules.Store.ReleaseImporter"] = new(Reach.NotOnAnExternalRoute,
+            "POST /api/rules/releases (SystemAdmin): writes the release's bundle and manifest through StoredFileService.CreateForAppAsync (purpose Rules "
+            + "release bundle, parent the release's sprk_ruleset row, acting user the approving administrator); lists and serves no other Stored File."),
+        ["Sprk.Bff.Api.Services.Rules.Store.RuleStore"] = new(Reach.NotOnAnExternalRoute,
+            "Reads the release's bundle and manifest back (OpenForProcessingAsync, by the two deterministic file ids of the applied release) for the "
+            + "load check and the compiled index; reached by the import and the rules engine, never by an external route."),
     };
 
     private static bool IsFileStoreOwn(Type outermost) =>

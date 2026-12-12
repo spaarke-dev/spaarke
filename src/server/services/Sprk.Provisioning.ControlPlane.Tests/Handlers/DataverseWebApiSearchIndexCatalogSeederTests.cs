@@ -473,7 +473,7 @@ public sealed partial class DataverseWebApiSearchIndexCatalogSeederTests
         order.Should().ContainSingle(s => s == AppConfigSeedScopes.SearchIndexCatalog);
         AppConfigSeedScopes.SearchIndexCatalog.Should().Be("search-index-catalog");
         order.IndexOf(AppConfigSeedScopes.SearchIndexCatalog).Should().Be(order.IndexOf(AppConfigSeedScopes.FieldMapping) + 1);
-        order.Should().HaveCount(13, "#2960 added the external-record-invoices, -events and external-invoice-files scopes");
+        order.Should().HaveCount(14, "#2960 added the external-record-invoices, -events and external-invoice-files scopes; rules-engine task 304 added docketing-settings");
     }
 
     // ======================= helpers =======================

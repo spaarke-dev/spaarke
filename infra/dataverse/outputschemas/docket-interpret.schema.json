@@ -1,0 +1,82 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "actionTypeCode",
+    "actionTypeQuote",
+    "confidence",
+    "baseDateKind",
+    "baseDateValue",
+    "baseDateQuote",
+    "assetNumberKind",
+    "assetNumberNormalised",
+    "assetNumberQuote",
+    "facts"
+  ],
+  "properties": {
+    "actionTypeCode": {
+      "type": "string",
+      "description": "Exactly one code copied from the candidates in the Input, or the word NONE when the item is not an office communication recording one of the candidate events. Never a code that is not in the candidates."
+    },
+    "actionTypeQuote": {
+      "type": "string",
+      "description": "The shortest passage, copied character for character from one part of the item, that shows which event the item records (its title or operative sentence). Empty when actionTypeCode is NONE."
+    },
+    "confidence": {
+      "type": "number",
+      "description": "Your probability, from 0 to 1, that actionTypeCode is right. For NONE, your probability that NONE is right."
+    },
+    "baseDateKind": {
+      "type": "string",
+      "enum": ["mailDate", "notificationDate", "documentDate", "transactionDate", "NONE"],
+      "description": "Which of the office's own dates the base date is: mailDate (mailing date), notificationDate (issue or notification date), documentDate (date printed on the document itself) or transactionDate (date of the office transaction the item reports). NONE when actionTypeCode is NONE or no office date is stated."
+    },
+    "baseDateValue": {
+      "type": "string",
+      "description": "The office's own date for this communication as yyyy-MM-dd, restating a date the item prints. Never the date an email was sent or forwarded, never a response due date, never computed. Empty when NONE, when the date is not stated, or when day and month cannot be told apart."
+    },
+    "baseDateQuote": {
+      "type": "string",
+      "description": "Passage copied exactly from one part of the item that states the base date. Empty when baseDateValue is empty."
+    },
+    "assetNumberKind": {
+      "type": "string",
+      "description": "The kind of office number assetNumberNormalised is, using a kind name from numberKinds in the Input when supplied (for example applicationNumber or serialNumber). NONE when there is no number."
+    },
+    "assetNumberNormalised": {
+      "type": "string",
+      "description": "The office number of the right this communication is about, without spaces, slashes or commas. Not the number of a parent, related, priority or earlier application. Empty when NONE or when the item does not make clear which number it is about."
+    },
+    "assetNumberQuote": {
+      "type": "string",
+      "description": "Passage copied exactly from one part of the item that states the number, as printed. Empty when assetNumberNormalised is empty."
+    },
+    "facts": {
+      "type": "array",
+      "description": "The facts the chosen candidate declares and the item states, one entry per fact. Empty for NONE and when the item states none. Never a fact the candidate does not declare, never a placeholder.",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["name", "values", "quote"],
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "The fact name, copied from the chosen candidate facts."
+          },
+          "values": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The fact value or values normalised by the fact type: date yyyy-MM-dd, period P3M or P30D, integer digits, boolean true or false, code or codeList values from the fact vocabulary. One entry for a single value."
+          },
+          "quote": {
+            "type": "string",
+            "description": "Passage copied exactly from one part of the item that states the value. Never empty for a returned fact."
+          }
+        }
+      }
+    }
+  }
+}

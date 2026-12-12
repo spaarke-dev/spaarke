@@ -21,7 +21,9 @@ namespace Sprk.Bff.Api.Services.Workspace;
 /// </para>
 /// <para>
 /// The service maps an entity type and entity ID to an <see cref="AiSummaryResponse"/>
-/// containing analysis text, suggested actions, and confidence score.
+/// containing analysis text, suggested actions, and confidence score. When the playbook cannot
+/// produce an analysis the response is canned template text and carries
+/// <see cref="AiSummaryResponse.IsFallback"/> = <c>true</c>, so a caller can tell it from a real summary.
 /// </para>
 /// <para>
 /// Supported entity types:
@@ -118,7 +120,10 @@ public sealed class WorkspaceAiService
     /// <param name="userId">Entra ID object ID of the authenticated user (for audit logging).</param>
     /// <param name="httpContext">HTTP context for OBO authentication in playbook execution.</param>
     /// <param name="ct">Cancellation token.</param>
-    /// <returns>AI summary response with analysis text and suggested actions.</returns>
+    /// <returns>
+    /// AI summary response with analysis text and suggested actions. <see cref="AiSummaryResponse.IsFallback"/>
+    /// is <c>true</c> when the text is the template fallback rather than a playbook analysis.
+    /// </returns>
     /// <exception cref="KeyNotFoundException">
     /// Thrown when the referenced entity is not found in Dataverse.
     /// </exception>
@@ -469,7 +474,8 @@ public sealed class WorkspaceAiService
     }
 
     /// <summary>
-    /// Builds a fallback response when the playbook is unavailable or fails.
+    /// Builds a fallback response when the playbook is unavailable or fails. The text is canned, not an
+    /// analysis of the record, so the response is marked <see cref="AiSummaryResponse.IsFallback"/>.
     /// </summary>
     private static AiSummaryResponse BuildFallbackResponse(AiSummaryRequest request)
     {
@@ -520,6 +526,7 @@ public sealed class WorkspaceAiService
             Analysis: analysis,
             SuggestedActions: actions,
             Confidence: conf,
-            GeneratedAt: DateTimeOffset.UtcNow);
+            GeneratedAt: DateTimeOffset.UtcNow,
+            IsFallback: true);
     }
 }

@@ -8,7 +8,7 @@
 
 | Repo | Commit SHA (2026-05-14) | Notes |
 |---|---|---|
-| [`Azure-Samples/azureai-samples`](https://github.com/Azure-Samples/azureai-samples) | `b6c2a8ff97fd0944df048ba06d14532aad38506c` | Broad Azure AI samples; primary source for Foundry-relevant subdirectories. |
+| [`Azure-Samples/azureai-samples`](https://github.com/Azure-Samples/azureai-samples) | `3e77be89e1fe33fc86f72add291db14092d1a39e` | Broad Azure AI samples; primary source for Foundry-relevant subdirectories. |
 | [`Azure-Samples/ai-foundry-agents-samples`](https://github.com/Azure-Samples/ai-foundry-agents-samples) | `3bf268ec1d9e2cd847da31e4022e3b6e9a8df606` | **Replacement for the directive's `Azure-Samples/azure-ai-foundry`** (404 on 2026-05-14). Foundry Agent Service-specific MCP and mem0 examples. |
 | [`Azure/ai-foundry-isv-mcp-agent`](https://github.com/Azure/ai-foundry-isv-mcp-agent) | `2679db006942e6de7d1599169355aa6836070fbb` | ISV-pattern Foundry agent with MCP integration + YAML-configured approval modes (closest current sample to a HITL primitive). |
 
@@ -30,7 +30,8 @@ foundry-agent-service/
 │   ├── overview.md                                             snapshot — Foundry Agent Service overview
 │   ├── workflows.md                                            snapshot — workflow runtime (UI-first builder)
 │   ├── hosted-agents.md                                        snapshot — Hosted Agents (durable orchestration model)
-│   └── GAP-memory.md                                           gap report — memory tool doc not published
+│   ├── memory-concepts.md                                      Foundry memory concept page (added 2026-12-11)
+│   └── GAP-memory.md                                           RESOLVED 2026-12-11 (pointer to memory-concepts.md)
 └── samples/
     ├── mcp-tool-binding/
     │   ├── README.md                                           (from upstream)
@@ -49,15 +50,15 @@ foundry-agent-service/
 ## File-by-file provenance
 
 ### `docs/overview.md`
-- **Source**: https://learn.microsoft.com/en-us/azure/ai-foundry/agents/overview (redirects to canonical `/azure/foundry/agents/overview`)
+- **Source**: https://learn.microsoft.com/en-us/azure/foundry/agents/overview (redirects to canonical `/azure/foundry/agents/overview`)
 - **Demonstrates**: Foundry Agent Service product surface — three agent types (Prompt, Workflow, Hosted), tools surface, MCP server connections, enterprise capabilities, A2A protocol (preview) for agent-to-agent.
 
 ### `docs/workflows.md`
-- **Source**: https://learn.microsoft.com/en-us/azure/ai-foundry/agents/workflows (404) → canonical `/azure/foundry/agents/concepts/workflow`
+- **Source**: https://learn.microsoft.com/en-us/azure/foundry/agents/concepts/workflow (404) → canonical `/azure/foundry/agents/concepts/workflow`
 - **Demonstrates**: Workflow runtime is UI-first (Foundry portal visual builder). YAML export edited in VS Code. Node types: Agent, Logic (if/else, go to, for each), Data transformation, Basic chat. HITL pattern as a built-in template. Power Fx for expressions. Hosted agents are NOT supported in the workflow designer — for code-based orchestration, use Microsoft Agent Framework workflows.
 
 ### `docs/hosted-agents.md`
-- **Source**: https://learn.microsoft.com/en-us/azure/ai-foundry/agents/durable-orchestration (404) → canonical `/azure/foundry/agents/concepts/hosted-agents` (the durable-orchestration concept page no longer exists separately; durable execution is now part of the Hosted Agents preview surface)
+- **Source**: https://learn.microsoft.com/en-us/azure/foundry/agents/concepts/hosted-agents (404) → canonical `/azure/foundry/agents/concepts/hosted-agents` (the durable-orchestration concept page no longer exists separately; durable execution is now part of the Hosted Agents preview surface)
 - **Demonstrates**: Per-session VM-isolated sandboxes with `$HOME` and `/files` persistence. 4 protocols (Responses, Invocations, Activity, A2A). Session lifecycle: active → idle (15 min) → resumed with state restored. Per-agent Entra identity.
 
 ### `docs/GAP-memory.md`
@@ -73,7 +74,7 @@ foundry-agent-service/
 - **Demonstrates**: ISV-pattern Foundry agent wrapper with **YAML-driven approval modes** — `Approval_Mode: always | never | prompt`. This is the closest current sample to a HITL primitive in Foundry Agent Service. The template includes two real ISV MCP integrations (Snowflake Cortex, MongoDB Atlas) showing per-server allowed-tools scoping and per-server auth tokens. The agent code uses the same `McpTool` / `SubmitToolApprovalAction` / `ToolApproval` flow as the canonical sample.
 
 ### `samples/semantic-kernel-mcp/`
-- **Source**: `Azure-Samples/azureai-samples` at `b6c2a8ff97`, path `scenarios/Agents/samples/semantic-kernel-mcp/`
+- **Source**: `Azure-Samples/azureai-samples` at `3e77be89e1`, path `scenarios/Agents/samples/semantic-kernel-mcp/`
 - **Demonstrates**: Alternative pattern — attaching an MCP server as a **Semantic Kernel plugin** to an `AzureAIAgent` rather than as a native `McpTool`. Two flavors: SSE-based (`MCPSsePlugin`) and stdio-based (`MCPStdioPlugin`). Useful when the team is already invested in Semantic Kernel agent abstractions and wants MCP tools to participate in SK's plugin discovery.
 
 ## Gaps
@@ -90,3 +91,13 @@ foundry-agent-service/
 - **Dead URL fixes**: 3 of 4 directive-listed Microsoft Learn URLs returned 404 on 2026-05-14 due to the `ai-foundry` → `foundry` URL rebrand. Canonical paths are now under `/azure/foundry/agents/`. The fetcher captured the redirects and recorded canonical URLs in each `docs/*.md` frontmatter.
 - **Dead repo fix**: `Azure-Samples/azure-ai-foundry` (directive) → use `Azure-Samples/ai-foundry-agents-samples` instead.
 - **Next refresh focus**: Foundry workflow YAML samples (if Microsoft publishes a Python equivalent), A2A composition samples, memory tool concept doc.
+
+---
+
+## Refresh 2026-12-11
+
+Re-checked 2026-12-11. `Azure-Samples/azureai-samples` -> `3e77be89e1fe33fc86f72add291db14092d1a39e` (curated sample files identical apart from Step 2.6 edits); `Azure-Samples/ai-foundry-agents-samples` HEAD unchanged (`3bf268ec`). Outcome: **substantive**.
+
+- **`Azure/ai-foundry-isv-mcp-agent` (`2679db00` -> `179913fb`): upstream now contains only a README/licence stub - the `ai_foundry_agent/` sample was removed.** `samples/mcp-approval-gate/` is therefore the only remaining copy; keep as provenance, do not expect upstream updates.
+- Docs: `overview.md`, `hosted-agents.md`, `workflows.md` re-fetched (URL tree `ai-foundry/` -> `foundry/`; hosted-agents / workflow canonical pages updated 2026-12-10 / 2026-11-09).
+- **GAP resolved:** Foundry memory docs are published. `docs/memory-concepts.md` added (concept page); `docs/GAP-memory.md` rewritten as RESOLVED (kept filename for existing references). The how-to page (`how-to/memory-usage`, ~70 KB) is referenced, not snapshotted.

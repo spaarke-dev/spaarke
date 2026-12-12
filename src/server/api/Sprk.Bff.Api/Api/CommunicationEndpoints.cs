@@ -150,6 +150,10 @@ public static class CommunicationEndpoints
         // creator, E1), the core-ancestor re-stamp, and SecureChildReconciler.AfterRefileAsync (its mirror, and 148's pass over
         // what is filed under it when it moved under, out of or between secure records — and, spaarkeai-word-add-in-r1 task
         // 129, the email's thread following the filing).
+        // spaarkeai-word-add-in-r1 task 158 part 3b (owner ruling 2, uac-r2 conditions a-e): or the association status ALONE (the
+        // review panel's Confirm and Undo; a body whose only property is sprk_associationstatus, a defined value or null). Still
+        // the caller's own PATCH (OwnedChildWrite.PlainUpdateAsync), the email-document mirror around it as the person; 200 with
+        // the count of documents left behind. The status beside anything else stays the shape's 400.
         group.MapPatch("/{id:guid}/filing", (
                 Guid id,
                 [Microsoft.AspNetCore.Mvc.FromBody] System.Text.Json.JsonElement body,
@@ -169,8 +173,12 @@ public static class CommunicationEndpoints
             .WithName("RefileCommunication")
             .WithDescription("Re-file a communication: its regarding lookups and regarding fields only, as the caller (Write on " +
                 "the communication, AppendTo on every record it is moved under, F3 on a move out of a secure record); the " +
-                "owner follows the records it is filed under, and so do the records filed under it")
+                "owner follows the records it is filed under, and so do the records filed under it. Or change its association " +
+                "status alone (a body whose only property is sprk_associationstatus: a defined option value or null), as the " +
+                "caller's own update; Resolved files the email's documents with it, and the 200 body counts those the caller " +
+                "could not write (documentsLeftBehind)")
             .Produces(StatusCodes.Status204NoContent)
+            .Produces<ChildRecordEndpoints.CommunicationStatusChanged>(StatusCodes.Status200OK)
             .Produces<ProblemDetails>(StatusCodes.Status400BadRequest)
             .Produces<ProblemDetails>(StatusCodes.Status403Forbidden)
             .Produces<ProblemDetails>(StatusCodes.Status404NotFound)
@@ -225,7 +233,7 @@ public static class CommunicationEndpoints
         // GET /threads/{threadId}/messages — the polling timeline's thread-read (task 050 / FR-11). Returns the
         // caller's READABLE sprk_communication rows in the thread, impersonated (Dataverse row-level security) +
         // the shared internal-only/privilege filter (task 042). Optional ?since=<iso> for incremental polls;
-        // ?top=<n> pages. NO ACS call (Dataverse is the record). "No visible messages" returns an empty 200 (never
+        // ?top=<n> pages. No channel-provider call (Dataverse is the record). "No visible messages" returns an empty 200 (never
         // 404) so a private thread's existence is not leaked (NFR-06).
         group.MapGet("/threads/{threadId:guid}/messages", GetThreadMessagesAsync)
             .AddEndpointFilter<CommunicationAuthorizationFilter>()
@@ -559,6 +567,20 @@ public static class CommunicationEndpoints
         HttpContext context,
         CancellationToken ct)
     {
+        // bff-performance-r1 task 021 (FR-01): an interactive email returns once it is sent, recorded, threaded and its attachment rows
+        // exist; the archive, enrichment, participant index and communication-arrived run in the CommunicationPostSend job (or inline
+        // when the job cannot be queued). A Message takes its own path and is not deferred.
+        // Task 010 (FR-06): the send's owner questions in this request read the business-unit and team configuration once each.
+        if (request.CommunicationType == CommunicationType.Email)
+        {
+            request = request with
+            {
+                DeferPostSend = true,
+                ResolveThreadInline = true,
+                OwnerConfigurationReads = Sprk.Bff.Api.Services.Dataverse.RecordOwnerLookupCache.ForRequest(context),
+            };
+        }
+
         var response = await communicationService.SendAsync(request, context, ct);
         return TypedResults.Ok(response);
     }

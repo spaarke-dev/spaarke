@@ -246,7 +246,7 @@ public class ExternalDataService
     // of record; the deprecated second status column is neither read nor written here. The SPA wire names (sprk_name / sprk_status on
     // ExternalEventDto) are unchanged; only the Dataverse side is mapped here.
     internal const string EventNameColumn = "sprk_eventname";
-    internal const string EventStatusColumn = "statuscode";
+    internal const string EventStatusColumn = EventStateColumns.StatusCode;
 
     /// <summary>
     /// The statuses an external caller may create an event in (review F9): Draft or Open — both Active. Any other value
@@ -389,9 +389,16 @@ public class ExternalDataService
     /// <summary>
     /// One <c>sprk_eventtype_ref</c> row (R4 task 014b, FR-35): its id, name, whether an event of it needs a due date
     /// (<c>sprk_requiredduedate</c>), and whether the row is ACTIVE (only an active row can be picked; an existing event keeps a
-    /// type that was later deactivated, uac-r2 Q3).
+    /// type that was later deactivated, uac-r2 Q3). <paramref name="IsCatalog"/>: the rules catalog manages the row
+    /// (<c>sprk_catalogkind</c> set; rules engine Q-301-1): never offered to a person, so never creatable here.
     /// </summary>
-    public sealed record EventTypeOption(Guid Id, string Name, bool RequiresDueDate, bool IsActive);
+    public sealed record EventTypeOption(Guid Id, string Name, bool RequiresDueDate, bool IsActive, bool IsCatalog = false);
+
+    /// <summary>
+    /// <c>sprk_eventtype_ref.sprk_catalogkind</c> (rules engine task 301): set on a row the rules catalog sync manages (Action type
+    /// or Task type), blank on a hand-maintained row. Rules engine Q-301-1 (owner): a catalog row is never offered to a person.
+    /// </summary>
+    internal const string EventTypeCatalogKindColumn = "sprk_catalogkind";
 
     private sealed class EventTypeRow
     {
@@ -399,6 +406,7 @@ public class ExternalDataService
         [JsonPropertyName("sprk_name")] public string? Name { get; set; }
         [JsonPropertyName("sprk_requiredduedate")] public bool? RequiresDueDate { get; set; }
         [JsonPropertyName("statecode")] public int? StateCode { get; set; }
+        [JsonPropertyName(EventTypeCatalogKindColumn)] public int? CatalogKind { get; set; }
     }
 
     private sealed class ContactRow
@@ -2294,6 +2302,34 @@ public class ExternalDataService
         return $"sprk_events?$filter={filter}&$select={EventSelect()}";
     }
 
+    /// <summary>An event's current <c>statuscode</c>, from ONE row read.</summary>
+    /// <param name="Status">The status; null when it is not a readable number.</param>
+    public readonly record struct EventStatusRead(int? Status);
+
+    /// <summary>
+    /// #3933: the CURRENT status of one event, ONE app-only read of that column only, for the event PATCH's move to Completed (the
+    /// completion's date and event log are recorded only on the transition). It applies none of the lists' rules: the route has
+    /// already checked the caller's read and edit rights on the row (G5), and the value only decides the side effects, never the
+    /// answer's body. Null when the row does not exist (the uniform 404); a read that FAILS throws, so the route answers 503 and
+    /// nothing is written.
+    /// </summary>
+    /// <remarks><c>virtual</c> per ADR-038 section 4 (substitution seam).</remarks>
+    /// <exception cref="DataverseUnavailableException">The read could not be completed.</exception>
+    public virtual async Task<EventStatusRead?> GetEventStatusAsync(Guid eventId, CancellationToken ct = default)
+    {
+        if (eventId == Guid.Empty)
+            throw new ArgumentException("Event id must be a non-empty GUID.", nameof(eventId));
+
+        var row = await GetSingleOrThrowAsync<Dictionary<string, JsonElement>>(
+            $"{GetApiUrl()}/sprk_events({eventId})?$select={EventStateColumns.StatusCode}", ct);
+        if (row is null) return null;
+
+        return new EventStatusRead(row.TryGetValue(EventStateColumns.StatusCode, out var status)
+                                   && status.ValueKind == JsonValueKind.Number && status.TryGetInt32(out var code)
+            ? code
+            : null);
+    }
+
     /// <summary>The events read shared by the lists and the single read: page, withhold, hide, follow the invoice chain.</summary>
     private async Task<ExternalCollectionResponse<ExternalEventDto>> ReadEventRowsAsync(
         string url, CallerPrincipal caller, string scope, CancellationToken ct)
@@ -3625,16 +3661,29 @@ public class ExternalDataService
     }
 
     /// <summary>
-    /// Every <c>sprk_eventtype_ref</c> row, active and inactive (R4 task 014b, FR-35): the creatable set is the active ones
-    /// (<see cref="CreatableEventTypes"/>), and a PATCH that clears a due date asks the event's own type, which may since have
-    /// been deactivated (uac-r2 Q3). One paged app-only read through this service's own client.
+    /// The rows <see cref="GetEventTypesAsync"/> reads (rules engine Q-301-1): every hand-maintained row (no catalog kind), and a
+    /// catalog row only when it requires a due date. The rules catalog adds about 1,600 rows that are never offered to a person,
+    /// so they are not paged through, held against the 5,000-row cap, or asked AppendTo on every list. The one thing a catalog
+    /// row can still decide here is the PATCH's due-date rule (the event's own type, uac-r2 Q3), and only a row that requires a
+    /// due date can refuse that PATCH, so those rows are read and <see cref="CreatableEventTypes"/> leaves them out.
+    /// </summary>
+    internal const string EventTypesReadFilter =
+        EventTypeCatalogKindColumn + " eq null or sprk_requiredduedate eq true";
+
+    /// <summary>
+    /// The hand-maintained <c>sprk_eventtype_ref</c> rows, active and inactive (R4 task 014b, FR-35), plus any rules catalog row
+    /// that requires a due date (<see cref="EventTypesReadFilter"/>, rules engine Q-301-1): the creatable set is the active
+    /// hand-maintained ones (<see cref="CreatableEventTypes"/>), and a PATCH that clears a due date asks the event's own type, which
+    /// may since have been deactivated (uac-r2 Q3). One paged app-only read through this service's own client.
     /// </summary>
     /// <exception cref="DataverseUnavailableException">The read did not complete (any failed or capped page): the type set is
     /// never guessed from part of it.</exception>
     // `virtual` per ADR-038 section 4 (substitution seam).
     public virtual async Task<IReadOnlyList<EventTypeOption>> GetEventTypesAsync(CancellationToken ct = default)
     {
-        var url = $"{GetApiUrl()}/{EventTypeRef.EntitySet}?$select=sprk_eventtype_refid,sprk_name,sprk_requiredduedate,statecode"
+        var url = $"{GetApiUrl()}/{EventTypeRef.EntitySet}?$select=sprk_eventtype_refid,sprk_name,sprk_requiredduedate,statecode,"
+                  + EventTypeCatalogKindColumn
+                  + "&$filter=" + EventTypesReadFilter
                   + "&$orderby=sprk_name asc,sprk_eventtype_refid asc";
         var read = await GetCollectionAsync<EventTypeRow>(url, ct);
         if (read.Truncated)
@@ -3643,7 +3692,7 @@ public class ExternalDataService
         return read.Rows
             .Where(r => Guid.TryParse(r.Id, out _))
             .Select(r => new EventTypeOption(
-                Guid.Parse(r.Id!), r.Name ?? "", r.RequiresDueDate == true, r.StateCode == 0))
+                Guid.Parse(r.Id!), r.Name ?? "", r.RequiresDueDate == true, r.StateCode == 0, IsCatalog: r.CatalogKind is not null))
             .ToList();
     }
 
@@ -3662,14 +3711,16 @@ public class ExternalDataService
     }
 
     /// <summary>
-    /// THE creatable event-type set (R4 task 014b, owner Q-1, uac-r2 Q3): the ACTIVE rows of <paramref name="types"/>, narrowed
-    /// to <paramref name="allowed"/> when one is configured, and — for a caller whose access Dataverse decides — to the rows
-    /// <paramref name="appendTo"/> answers <see langword="true"/> (an unanswered row is left out). A contact passes
-    /// <see langword="null"/>: every active row (an event type confers no access). Ordered as read. Pure.
+    /// THE creatable event-type set (R4 task 014b, owner Q-1, uac-r2 Q3): the ACTIVE rows of <paramref name="types"/> that the
+    /// rules catalog does not manage (rules engine Q-301-1: a catalog row is never offered, and so never creatable, even when
+    /// configuration allows it), narrowed to <paramref name="allowed"/> when one is configured, and — for a caller whose access
+    /// Dataverse decides — to the rows <paramref name="appendTo"/> answers <see langword="true"/> (an unanswered row is left out).
+    /// A contact passes <see langword="null"/>: every active row (an event type confers no access). Ordered as read. Pure.
     /// </summary>
     internal static IReadOnlyList<EventTypeOption> CreatableEventTypes(
         IReadOnlyList<EventTypeOption> types, IReadOnlySet<Guid>? allowed, IReadOnlyDictionary<Guid, bool?>? appendTo) =>
         types.Where(t => t.IsActive
+                         && !t.IsCatalog
                          && (allowed is null || allowed.Contains(t.Id))
                          && (appendTo is null || (appendTo.TryGetValue(t.Id, out var holds) && holds == true)))
             .ToList();
@@ -3791,8 +3842,15 @@ public class ExternalDataService
     /// <c>sprk_issecure</c> or the event type (S-4) (uac-r2 2026-11-16, condition 3). The assignee is never emitted HERE: the
     /// route adds the internal reassign's columns (R4 task 014c, <c>ExternalProjectDataEndpoints.BuildEventUpdateWithReassign</c>)
     /// only after its own checks. Pure; the route has validated each value first, and anything out of shape throws here.
+    /// <para><b>#3933 (ADR-002, one owner per invariant).</b> The status and the due date are written by their one owner,
+    /// <see cref="EventStateColumns"/>, as on every internal route: a due date brings its reschedule stamps
+    /// (<c>sprk_rescheduleddate</c>, and <c>sprk_rescheduledby</c> = <paramref name="rescheduledByContactId"/> when it is a contact),
+    /// and a status brings its paired <c>statecode</c>. A move to Completed carries no completion date HERE: whether it is a
+    /// transition needs the event's current status, which only the route reads, so the route adds the date through the same owner
+    /// (<see cref="EventStateColumns.AddStatus"/>) and writes the completion's event log after the write.</para>
     /// </summary>
-    internal static Dictionary<string, object?> BuildEventUpdatePayload(UpdateExternalEventRequest request)
+    internal static Dictionary<string, object?> BuildEventUpdatePayload(
+        UpdateExternalEventRequest request, DateTimeOffset now, Guid? rescheduledByContactId = null)
     {
         ArgumentNullException.ThrowIfNull(request);
         if (request.EventTypeIdSent)
@@ -3807,9 +3865,8 @@ public class ExternalDataService
         }
 
         if (request.DueDateSent)
-            body["sprk_duedate"] = request.SprkDuedate is null
-                ? null
-                : DataverseDateOnly.Format(DataverseDateOnly.Parse(request.SprkDuedate));
+            EventStateColumns.AddDueDate(body,
+                request.SprkDuedate is null ? null : DataverseDateOnly.Parse(request.SprkDuedate), rescheduledByContactId, now);
 
         if (request.PrioritySent)
         {
@@ -3829,8 +3886,7 @@ public class ExternalDataService
         {
             if (request.SprkStatus is not { } status || !EventStatusCode.IsDefined(status))
                 throw new ArgumentOutOfRangeException(nameof(request), request.SprkStatus, "sprk_status must be a sprk_event statuscode.");
-            body[EventStatusColumn] = status;
-            body["statecode"] = EventStatusCode.GetStateCode(status);
+            EventStateColumns.AddStatus(body, status);
         }
 
         return body;
@@ -3844,8 +3900,12 @@ public class ExternalDataService
     /// </summary>
     internal static readonly IReadOnlySet<string> EventUpdateColumns = new HashSet<string>(StringComparer.Ordinal)
     {
-        EventNameColumn, "sprk_duedate", EventPriorityColumn, EventDescriptionColumn, EventStatusColumn, "statecode",
+        EventNameColumn, EventStateColumns.DueDate, EventPriorityColumn, EventDescriptionColumn, EventStateColumns.StatusCode,
+        EventStateColumns.StateCode,
         "sprk_AssignedTo@odata.bind", "sprk_reassigneddate", "sprk_ReassignedBy@odata.bind",
+        // #3933: the owner's stamps of the two invariants — the completion date of a move to Completed, and the reschedule
+        // stamps of a due-date change. Audit and date columns only: no ownership, access or type column.
+        EventStateColumns.CompletedDate, EventStateColumns.RescheduledDate, EventStateColumns.RescheduledByBind,
     };
 
     /// <summary>

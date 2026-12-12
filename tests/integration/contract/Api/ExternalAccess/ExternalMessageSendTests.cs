@@ -421,9 +421,9 @@ public class ExternalMessageSendTests
         dto.SprkBodyformat.Should().Be(PlainText);
         dto.SprkDirection.Should().Be(Incoming);
 
-        // Filed in the record's thread by the existing message-thread step (no ACS id → the record's default thread).
+        // Filed in the record's thread by the existing message-thread step (no channel key → the record's default thread).
         _threads.Verify(t => t.ResolveAndAssignAsync(
-            It.Is<ThreadResolutionRequest>(r => r.ChannelType == CommunicationType.Message && r.AcsThreadId == null),
+            It.Is<ThreadResolutionRequest>(r => r.ChannelType == CommunicationType.Message && !r.CreateWhenNoChannelKey),
             It.IsAny<CancellationToken>()), Times.Once);
         ShouldHaveSentNothing();
 
@@ -1509,5 +1509,6 @@ public class ExternalMessageSendTests
         seen.Should().NotBeNull();
         seen!.RequireOpenDefaultThread.Should().BeTrue(
             "D8: the post must not be filed into a Private default thread the author cannot read back");
+        seen.CreateWhenNoChannelKey.Should().BeFalse("r4 task 022: only an internal unfiled send creates a thread with no channel key");
     }
 }

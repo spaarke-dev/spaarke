@@ -23,8 +23,29 @@ namespace Sprk.Bff.Api.Services.Communication;
 /// <param name="CreateThreadPrivate">The one fact not on the row: a thread this email creates is created Private (task 176, D-216).</param>
 /// <param name="SenderSystemUserId">The sending systemuser the request resolved (the row's <c>sprk_sentby</c> as written). The archive
 /// bell goes to it when the row names no sender (ontology-r1 condition b). Null when the send resolved none.</param>
+/// <param name="ArchiveAttachments">bff-performance-r1 task 020: the send asked for the archive (<c>ArchiveToSpe</c>), so its
+/// attachments are archived as their own documents after the .eml, as inline; false (the D-217 auto-archive of a filed send, and
+/// every payload queued before this member existed) archives the .eml alone.</param>
+/// <param name="ThreadId">Task 020: the thread the send named (respond into a thread), so the thread step, when the row has no
+/// thread yet, stamps that thread as the inline step does instead of finding or creating one. Null: find-or-create.</param>
+/// <param name="SentAttachments">Task 020 review fix (owner decision #archive-pin): the documents the send attached, in send order,
+/// each with the file version it sent. The archive embeds (and copies) exactly these versions; the attachment rows are never read
+/// to choose them. Null (every payload queued before this member existed, and a send with none) archives no attachment.</param>
 public sealed record CommunicationPostSendPayload(
-    Guid CommunicationId, Guid? RequestedByObjectId, bool Archive, bool Enrich, bool CreateThreadPrivate, Guid? SenderSystemUserId = null);
+    Guid CommunicationId, Guid? RequestedByObjectId, bool Archive, bool Enrich, bool CreateThreadPrivate, Guid? SenderSystemUserId = null,
+    bool ArchiveAttachments = false, Guid? ThreadId = null, IReadOnlyList<CommunicationPostSendAttachment>? SentAttachments = null);
+
+/// <summary>
+/// One attachment a send transmitted (task 020 review fix, owner decision #archive-pin): the <c>sprk_document</c> it was read from and
+/// the SharePoint Embedded file version that was read (the Graph driveItem version id). Ids only (ADR-004). A null
+/// <paramref name="VersionId"/> means the send could not tell which version it read; the job then raises the archive bell instead of
+/// archiving bytes that may differ.
+/// </summary>
+/// <param name="DriveItemId">Issue #4044: the SharePoint Embedded drive item the document row pointed at when the send read the file.
+/// Version ids are labels ("1.0"), not unique across files, so the job re-reads the recorded version only while the row still points at
+/// this item; otherwise it refuses (409, the same permanent refusal as an unreadable version: the archive bell at once, no retry).
+/// Null (a job queued before this member existed) is an unverifiable pin and is refused the same way: never version-only matching.</param>
+public sealed record CommunicationPostSendAttachment(string DocumentId, string? VersionId, string? DriveItemId = null);
 
 /// <summary>Event ids of <see cref="CommunicationPostSendJobHandler"/>.</summary>
 public static class CommunicationPostSendEvents
@@ -56,8 +77,9 @@ public static class CommunicationPostSendEvents
 /// <summary>
 /// ISS-010 part E (#3184): the ADR-004 <see cref="IJobHandler"/> that runs a deferred send's post-send work off the request
 /// (<see cref="SendCommunicationRequest.DeferPostSend"/>): thread → .eml archive → enrichment (with the archive id) → participant index
-/// → communication-arrived, today's order. The send, the <c>sprk_communication</c> create, the Internet-Message-Id stamp and the archive
-/// opt-in read already ran in the request.
+/// → communication-arrived, today's order. The send, the <c>sprk_communication</c> create, the Internet-Message-Id stamp, the attachment
+/// rows and the archive opt-in read already ran in the request; for an interactive send (<c>POST /api/communications/send</c>,
+/// bff-performance-r1 task 021) the thread step did too, so this job finds the row threaded and skips it.
 /// </summary>
 /// <remarks>
 /// <para><b>Once per communication.</b> A completion entry under <c>comm-postsend:{id:N}</c> (set after a successful run) and a processing
@@ -69,7 +91,9 @@ public static class CommunicationPostSendEvents
 /// the participant indexer is idempotent per (role, address); communication-arrived runs once per <c>:arrived</c> marker (known limit:
 /// a crash between the emit and the mark can repeat one outbox row; the bell inside is deduplicated per thread).</para>
 /// <para><b>Outcomes.</b> Success: done, or the row is gone (nothing to fix). Poisoned: an unreadable payload, and an archive fault no
-/// retry can fix (the owner refusal 409, <c>ARCHIVE_NOT_CONFIGURED</c>). Failure, redelivered (1/2/4/8 minutes, five deliveries,
+/// retry can fix (a 409 refusal other than <c>archive_in_progress</c>: the owner refusal, a sent attachment whose recorded version or
+/// drive item can no longer be read or verified; and <c>ARCHIVE_NOT_CONFIGURED</c>, <c>ATTACHMENT_NOT_FOUND</c>,
+/// <c>ATTACHMENT_MISSING_SPE_REF</c>). Failure, redelivered (1/2/4/8 minutes, five deliveries,
 /// <see cref="JobContract.MaxDeliveryCount"/>) then dead-lettered: a refused lock, a failed row read, any other archive fault. A
 /// non-final archive failure skips enrichment for that delivery (RAG indexing needs the document); the participant index and arrived
 /// still run. On the final delivery, or when poisoned, enrichment runs without a document (the inline behaviour after a failed archive)
@@ -106,6 +130,10 @@ public class CommunicationPostSendJobHandler : IJobHandler
     private readonly NotificationService _notifications;
     private readonly CallerRecordAccessProbe _probe;
     private readonly CommunicationArrivedProducer? _arrived;
+    private readonly Sprk.Bff.Api.Telemetry.CommunicationTelemetry? _telemetry;
+
+    /// <summary>The <c>route</c> tag of the job's stage timings (bff-performance-r1 task 004, FR-08).</summary>
+    internal const string StageRoute = "communication-post-send";
     private readonly ILogger<CommunicationPostSendJobHandler> _logger;
 
     public CommunicationPostSendJobHandler(
@@ -116,7 +144,8 @@ public class CommunicationPostSendJobHandler : IJobHandler
         NotificationService notifications,
         CallerRecordAccessProbe probe,
         ILogger<CommunicationPostSendJobHandler> logger,
-        CommunicationArrivedProducer? arrived = null)
+        CommunicationArrivedProducer? arrived = null,
+        Sprk.Bff.Api.Telemetry.CommunicationTelemetry? telemetry = null)
     {
         _communication = communication ?? throw new ArgumentNullException(nameof(communication));
         _entities = entities ?? throw new ArgumentNullException(nameof(entities));
@@ -126,6 +155,7 @@ public class CommunicationPostSendJobHandler : IJobHandler
         _probe = probe ?? throw new ArgumentNullException(nameof(probe));
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
         _arrived = arrived;
+        _telemetry = telemetry;
     }
 
     public string JobType => JobTypeName;
@@ -255,6 +285,11 @@ public class CommunicationPostSendJobHandler : IJobHandler
 
         state.Row = row;
 
+        // bff-performance-r1 task 010 (FR-06): ONE business-unit and team configuration cache for this run (thread, archive, attachment
+        // documents, share sync, enrichment rows, participant index), under the request rule: only a found answer is kept, so a "not
+        // found", an ambiguous name or a refusal is read again by the next question. Dropped when the run ends; a redelivery has its own.
+        var ownerLookups = Sprk.Bff.Api.Services.Dataverse.RecordOwnerLookupCache.ForJobRun();
+
         if (row is null)
         {
             // The row was deleted after the send: nothing to thread, archive or index.
@@ -268,7 +303,7 @@ public class CommunicationPostSendJobHandler : IJobHandler
         var threadStep = "skipped";
         if (row.GetAttributeValue<EntityReference>("sprk_communicationthread") is null)
         {
-            await _communication.ResolveOutboundThreadAsync(id, new SendCommunicationRequest
+            await TimeStage("thread", () => _communication.ResolveOutboundThreadAsync(id, new SendCommunicationRequest
             {
                 To = CommunicationService.SplitRecipients(row.GetAttributeValue<string>("sprk_to")),
                 Subject = row.GetAttributeValue<string>("sprk_subject") ?? string.Empty,
@@ -276,11 +311,15 @@ public class CommunicationPostSendJobHandler : IJobHandler
                 CommunicationType = CommunicationType.Email,
                 InReplyToMessageId = row.GetAttributeValue<string>("sprk_inreplyto"),
                 CreateThreadPrivate = payload.CreateThreadPrivate,
-            }, job.CorrelationId, ct).ConfigureAwait(false);
+                ThreadId = payload.ThreadId,
+            }, job.CorrelationId, ct, ownerLookups)).ConfigureAwait(false);
             threadStep = "resolved";
         }
 
-        // 2. Archive.
+        // 2. Archive, as the send's inline archive (task 020): the .eml embeds the attachments sent (the payload's documents and
+        //    versions, in send order; a recorded version that cannot be read is a 409 that bells at once), and the attachments become
+        //    their own documents only when the send asked for the archive (ArchiveToSpe). The requester is the sender's object id
+        //    alone, the shape both inline paths pass (RecordRequester.OfCaller / OfObjectId).
         Guid? archivedDocumentId = null;
         var archiveStep = payload.Archive ? "failed" : "not-requested";
         JobOutcome? archiveFailure = null;
@@ -288,14 +327,17 @@ public class CommunicationPostSendJobHandler : IJobHandler
         {
             try
             {
-                var result = await _communication.ArchiveExistingAsync(
+                var result = await TimeStage("archive", () => _communication.ArchiveExistingAsync(
                     id, ct, Sprk.Bff.Api.Services.Dataverse.RecordRequester.Of(objectId: payload.RequestedByObjectId),
-                    archiveLockOwner: job.JobId.ToString("N", CultureInfo.InvariantCulture)).ConfigureAwait(false);
+                    archiveLockOwner: job.JobId.ToString("N", CultureInfo.InvariantCulture),
+                    archiveSentAttachments: payload.ArchiveAttachments,
+                    sentAttachments: payload.SentAttachments ?? [],
+                    ownerLookups: ownerLookups)).ConfigureAwait(false);
                 archivedDocumentId = result.ArchiveDocumentId;
                 archiveStep = result.AlreadyArchived ? "already-archived" : "archived";
                 state.ArchiveCompleted = true;
             }
-            catch (SdapProblemException ex) when ((ex.StatusCode == 409 && ex.Code != CommunicationService.ArchiveInProgressCode) || ex.Code == "ARCHIVE_NOT_CONFIGURED")
+            catch (SdapProblemException ex) when ((ex.StatusCode == 409 && ex.Code != CommunicationService.ArchiveInProgressCode) || ex.Code is "ARCHIVE_NOT_CONFIGURED" or "ATTACHMENT_NOT_FOUND" or "ATTACHMENT_MISSING_SPE_REF")
             {
                 LogArchiveFailedFinal(job, id, ex.GetType().Name, ex.Code);
                 archiveFailure = JobOutcome.Poisoned(job.JobId, JobType, $"{ex.GetType().Name} {ex.Code}", job.Attempt, stopwatch.Elapsed);
@@ -322,24 +364,25 @@ public class CommunicationPostSendJobHandler : IJobHandler
         // 3. Enrichment, with the archive id. A failure that will be retried skips it (RAG indexing needs the document); a final or
         //    poisoned one runs it without a document, as the inline path does after a failed archive.
         var willRetryArchive = archiveFailure is { Status: JobStatus.Failed } && !job.IsFinalDelivery;
-        var enrichStep = payload.Enrich ? (willRetryArchive ? "deferred" : await EnrichOnceAsync(job, id, archivedDocumentId, ct).ConfigureAwait(false)) : "not-requested";
+        var enrichStep = payload.Enrich ? (willRetryArchive ? "deferred" : await TimeStage("enrichment", () => EnrichOnceAsync(job, id, archivedDocumentId, ownerLookups, ct)).ConfigureAwait(false)) : "not-requested";
 
         // 4. Participant index (idempotent per role and address).
-        await _communication.WriteParticipantIndexAsync(
+        await TimeStage("participant-index", () => _communication.WriteParticipantIndexAsync(
             id,
             row.GetAttributeValue<string>("sprk_from"),
             null,
             CommunicationService.SplitRecipients(row.GetAttributeValue<string>("sprk_to")),
             CommunicationService.SplitRecipients(row.GetAttributeValue<string>("sprk_cc")),
             CommunicationService.SplitRecipients(row.GetAttributeValue<string>("sprk_bcc")),
-            ct).ConfigureAwait(false);
+            ct,
+            ownerLookups)).ConfigureAwait(false);
 
         // 5. communication-arrived, once.
         var arrivedKey = ArrivedKeyFor(id);
         var arrivedStep = "already-emitted";
         if (!await _idempotency.IsEventProcessedAsync(arrivedKey, ct).ConfigureAwait(false))
         {
-            await EmitArrivedAsync(id, ct).ConfigureAwait(false);
+            await TimeStage("arrived", () => EmitArrivedAsync(id, ct)).ConfigureAwait(false);
             await _idempotency.MarkEventAsProcessedAsync(arrivedKey, MarkerRetention, CancellationToken.None).ConfigureAwait(false);
             arrivedStep = "emitted";
         }
@@ -358,6 +401,15 @@ public class CommunicationPostSendJobHandler : IJobHandler
             "{EnrichStep}, arrived {ArrivedStep}.", job.JobId, id, threadStep, archiveStep, enrichStep, arrivedStep);
         return JobOutcome.Success(job.JobId, JobType, stopwatch.Elapsed);
     }
+
+    /// <summary>Times one stage of the job (bff-performance-r1 task 004, FR-08): runs <paramref name="work"/> unchanged and records its
+    /// duration with route <see cref="StageRoute"/>; the result and exceptions are the work's own.</summary>
+    private Task<T> TimeStage<T>(string stage, Func<Task<T>> work) =>
+        Sprk.Bff.Api.Telemetry.CommunicationTelemetry.TimeStepAsync(_telemetry, StageRoute, stage, work);
+
+    /// <inheritdoc cref="TimeStage{T}"/>
+    private Task TimeStage(string stage, Func<Task> work) =>
+        Sprk.Bff.Api.Telemetry.CommunicationTelemetry.TimeStepAsync(_telemetry, StageRoute, stage, work);
 
     /// <summary>An archive fault a retry may fix: a Warning before the final delivery, the <see cref="CommunicationPostSendEvents.ArchiveFailedFinal"/>
     /// Error on it.</summary>
@@ -381,7 +433,8 @@ public class CommunicationPostSendJobHandler : IJobHandler
     /// <summary>Enrichment, at most once: skipped after its marker, and when a <c>sprk_emailreviewlog</c> row already names the
     /// communication (durable; field-mapping-r1 Q6). The marker is written after <see cref="ICommunicationEnrichmentService.EnrichAsync"/>
     /// returns; a fault there is logged and not marked.</summary>
-    private async Task<string> EnrichOnceAsync(JobContract job, Guid id, Guid? archivedDocumentId, CancellationToken ct)
+    private async Task<string> EnrichOnceAsync(
+        JobContract job, Guid id, Guid? archivedDocumentId, Sprk.Bff.Api.Services.Dataverse.RecordOwnerLookupCache ownerLookups, CancellationToken ct)
     {
         var enrichedKey = EnrichedKeyFor(id);
         if (await _idempotency.IsEventProcessedAsync(enrichedKey, ct).ConfigureAwait(false))
@@ -397,7 +450,7 @@ public class CommunicationPostSendJobHandler : IJobHandler
             }
 
             var (message, _) = await _communication.ReconstructEnvelopeAsync(id, ct).ConfigureAwait(false);
-            await _enrichment.EnrichAsync(id, CommunicationDirection.Outgoing, message, archivedDocumentId, ct).ConfigureAwait(false);
+            await _enrichment.EnrichAsync(id, CommunicationDirection.Outgoing, message, archivedDocumentId, ownerLookups, ct).ConfigureAwait(false);
         }
         catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
         {

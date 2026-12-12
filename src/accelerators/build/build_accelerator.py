@@ -61,6 +61,134 @@ def write(path, text):
         f.write(text)
 
 
+# ---------- the declared standard ----------
+# accelerator.yaml may declare its standard once, as a top-level `standard: { source: <path> }` (path relative to
+# src/accelerators). Every other entry names it with the token STANDARD_TOKEN (`from: standard`, `source: standard`),
+# so moving the accelerator to a new standard is a one-line change. Other services compare their own copy with the
+# file this key names.
+STANDARD_TOKEN = "standard"
+
+
+def accelerator_text(practice_dir):
+    """The text of practices/<practice>/accelerator.yaml (the standard guard reads its comments too)."""
+    with open(os.path.join(practice_dir, "accelerator.yaml"), encoding="utf-8") as f:
+        return f.read()
+
+
+def standard_source(acc):
+    """The declared standard's path (relative to src/accelerators), or None when the accelerator declares none."""
+    std = acc.get("standard")
+    if std is None:
+        return None
+    if not isinstance(std, dict) or not isinstance(std.get("source"), str) or not std["source"].strip():
+        raise GateFailure("accelerator.yaml: standard must be { source: <path relative to src/accelerators> }")
+    return std["source"]
+
+
+def resolve_source(acc, src):
+    """A source path from accelerator.yaml, with the STANDARD_TOKEN resolved to the declared standard."""
+    if src != STANDARD_TOKEN:
+        return src
+    declared = standard_source(acc)
+    if declared is None:
+        raise GateFailure(f"accelerator.yaml names '{STANDARD_TOKEN}' but declares no top-level "
+                          "standard: { source: <path> }")
+    return declared
+
+
+def resolve_standard(acc):
+    """A copy of accelerator.yaml's content with every `from: standard` (skills) and `source: standard` (playbooks)
+    replaced by the declared standard's path."""
+    out = dict(acc)
+    out["skills"] = []
+    for spec in acc.get("skills", []):
+        spec = dict(spec)
+        for kind in ("references", "assets"):
+            if kind in spec:
+                spec[kind] = [{**item, "from": resolve_source(acc, item["from"])} if isinstance(item, dict) else
+                              resolve_source(acc, item) for item in spec[kind]]
+        out["skills"].append(spec)
+    if "playbooks" in acc:
+        out["playbooks"] = [{**pb, "source": resolve_source(acc, pb["source"])} for pb in acc["playbooks"]]
+    return out
+
+
+def playbook_side(path):
+    """The Side of a Markdown playbook's header line, lower case, or None."""
+    with open(path, encoding="utf-8-sig") as f:
+        for line in f:
+            m = re.search(r"(?:^|\|)\s*Side:\s*([A-Za-z-]+)", line)
+            if m and line.lower().lstrip().startswith("version:"):
+                return m.group(1).lower()
+    return None
+
+
+def _sources(acc):
+    """Every source path accelerator.yaml names, as written: skills' references and assets, and playbooks."""
+    for spec in acc.get("skills", []) or []:
+        for kind in ("references", "assets"):
+            for item in spec.get(kind, []) or []:
+                yield item.get("from") if isinstance(item, dict) else item
+    for pb in acc.get("playbooks", []) or []:
+        if isinstance(pb, dict):
+            yield pb.get("source")
+
+
+def _names_stem(text, stem):
+    """True when text names the playbook stem: 'Spaarke NDA – Mutual v1.3' but not 'Spaarke NDA – Mutual v1.30' or
+    'v1.3.1' (another version); a following '.md' still counts."""
+    return re.search(re.escape(stem.lower()) + r"(?!\d|\.\d)", text.lower()) is not None
+
+
+def standard_problems(practice_dir, acc, text):
+    """The standard guard: accelerator.yaml names no mutual playbook other than the declared standard, so the declared
+    file is the only mutual standard the build can ship. Checked two ways: the text (comments included) names no other
+    mutual playbook of the practice's positions/ folder, and no source the build resolves (skills' references and
+    assets, playbooks) is a mutual playbook other than the declared one, however the YAML spells it (escapes such as
+    \\u2013 included). One-sided playbooks (receiving, disclosing) may be named freely. Returns a list of messages."""
+    declared = standard_source(acc)
+    if declared is None:
+        return []
+    problems = []
+    if not os.path.isfile(os.path.join(ROOT, declared)):
+        problems.append(f"the declared standard {declared!r} does not exist")
+    elif playbook_side(os.path.join(ROOT, declared)) != "mutual":
+        problems.append(f"the declared standard {declared!r} is not a mutual playbook")
+    positions = os.path.join(practice_dir, "positions")
+    declared_abs = os.path.normcase(os.path.abspath(os.path.join(ROOT, declared)))
+    named = set()  # basenames already reported, so a file is reported once
+    for name in sorted(os.listdir(positions)) if os.path.isdir(positions) else []:
+        path = os.path.join(positions, name)
+        if not name.endswith(".md") or os.path.normcase(os.path.abspath(path)) == declared_abs:
+            continue
+        if playbook_side(path) == "mutual" and _names_stem(text, os.path.splitext(name)[0]):
+            named.add(name)
+            problems.append(f"accelerator.yaml names the mutual playbook {name!r}, which is not the declared "
+                            f"standard ({declared!r}); name the standard only through '{STANDARD_TOKEN}'")
+    for src in _sources(acc):
+        if not isinstance(src, str) or src == STANDARD_TOKEN or not src.lower().endswith(".md"):
+            continue
+        path = os.path.join(ROOT, src)
+        if (os.path.isfile(path) and os.path.normcase(os.path.abspath(path)) != declared_abs
+                and playbook_side(path) == "mutual" and os.path.basename(path) not in named):
+            named.add(os.path.basename(path))
+            problems.append(f"accelerator.yaml ships the mutual playbook {src!r}, which is not the declared "
+                            f"standard ({declared!r}); name the standard only through '{STANDARD_TOKEN}'")
+    return problems
+
+
+def standard_name(practice):
+    """The declared standard's name as the package shows it (its title, with its version), or None."""
+    practice_dir = os.path.join(ROOT, "practices", practice)
+    declared = standard_source(yaml.safe_load(accelerator_text(practice_dir)))
+    if declared is None:
+        return None
+    with open(os.path.join(practice_dir, "topics.yaml"), encoding="utf-8") as f:
+        sides = {t["id"]: set(t.get("sides", [])) for t in yaml.safe_load(f)["topics"] if t.get("status") != "retired"}
+    with open(os.path.join(ROOT, declared), encoding="utf-8") as f:
+        return render_word_playbook.word_name(playbook_parse.parse(f.read(), sides))
+
+
 # ---------- generated references ----------
 def generate_topic_files(practice_dir, gen_dir):
     with open(os.path.join(practice_dir, "topics.yaml"), encoding="utf-8") as f:
@@ -259,15 +387,20 @@ def copilot_guard(package, product=False, register=None):
         return False, [f"guard not found: {COPILOT_GUARD}"]
     args = [sys.executable, "-B", COPILOT_GUARD, "--root", REPO, "--package", package]
     args += (["--product"] if product else []) + (["--register", register] if register else [])
-    p = subprocess.run(args, capture_output=True, text=True, encoding="utf-8",
-                       env=dict(os.environ, PYTHONDONTWRITEBYTECODE="1"))
+    p = subprocess.run(args, capture_output=True, text=True, encoding="utf-8", errors="replace", env=child_env())
     return p.returncode == 0, [ln for ln in (p.stdout + p.stderr).strip().splitlines() if ln.strip()]
+
+
+def child_env():
+    """The environment of a child Python run: no __pycache__ in assembled skills, and UTF-8 output whatever the
+    console's code page (a cp437 or cp1252 console otherwise made the child write bytes the build cannot decode)."""
+    return dict(os.environ, PYTHONDONTWRITEBYTECODE="1", PYTHONIOENCODING="utf-8")
 
 
 def run_py(args, label):
     log(f"  - {label}")
-    env = dict(os.environ, PYTHONDONTWRITEBYTECODE="1")  # never leave __pycache__ in assembled skills
-    p = subprocess.run([sys.executable, "-B", *args], capture_output=True, text=True, encoding="utf-8", env=env)
+    p = subprocess.run([sys.executable, "-B", *args], capture_output=True, text=True, encoding="utf-8",
+                       errors="replace", env=child_env())
     tail = (p.stdout + p.stderr).strip().splitlines()[-6:]
     if p.returncode != 0:
         raise GateFailure(f"{label} failed:\n    " + "\n    ".join(tail))
@@ -284,8 +417,8 @@ def main(argv=None):
                     help="the plugin zip is going to the tenant: fail unless the Copilot registration guard passes")
     a = ap.parse_args(argv)
     practice_dir = os.path.join(ROOT, "practices", a.practice)
-    with open(os.path.join(practice_dir, "accelerator.yaml"), encoding="utf-8") as f:
-        acc = yaml.safe_load(f)
+    text = accelerator_text(practice_dir)
+    acc = yaml.safe_load(text)
     out = os.path.join(a.out, a.practice)
     gen, t0 = os.path.join(out, "generated"), os.path.join(out, "t0")
     for d in (gen, t0):
@@ -295,6 +428,13 @@ def main(argv=None):
         bad_status = gates.status_problem(acc.get("status"), f"practices/{a.practice}/accelerator.yaml")
         if bad_status:
             raise GateFailure(bad_status)
+        bad_standard = standard_problems(practice_dir, acc, text)
+        if bad_standard:
+            raise GateFailure("standard: " + "; ".join(bad_standard))
+        if standard_source(acc):
+            results["standard"] = standard_source(acc)
+            log(f"  standard: {standard_source(acc)}")
+        acc = resolve_standard(acc)
         manifest_version(str(acc["version"]))  # an unmappable version fails before anything is built
         log(f"[1/8] topic catalogue ({a.practice})")
         cat = generate_topic_files(practice_dir, gen)
@@ -306,7 +446,8 @@ def main(argv=None):
         os.makedirs(wp_dir, exist_ok=True)
         rendered = []
         for pb in acc.get("playbooks", []):
-            text = open(os.path.join(ROOT, pb["source"]), encoding="utf-8").read()
+            with open(os.path.join(ROOT, pb["source"]), encoding="utf-8") as f:
+                text = f.read()
             try:
                 parsed = playbook_parse.parse(text, topic_sides)
             except playbook_parse.FormatError as ex:

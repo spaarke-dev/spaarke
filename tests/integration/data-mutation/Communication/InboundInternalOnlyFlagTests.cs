@@ -25,8 +25,8 @@ namespace Sprk.Bff.Api.Tests.Services.Communication;
 
 /// <summary>
 /// Task 065 fix round 3, item 4 (owner decision 2026-10-14): received communications follow the same rule as sent ones.
-/// The three inbound writers (<see cref="MessagingIngestor"/>, <see cref="EmailUploadCaptureService"/>,
-/// <see cref="IncomingCommunicationProcessor"/>) write <c>sprk_isinternalonly</c> explicitly. Each creates the row
+/// The inbound writers (<see cref="EmailUploadCaptureService"/>,
+/// <see cref="IncomingCommunicationProcessor"/>; the ACS MessagingIngestor was removed in r4 task 023) write <c>sprk_isinternalonly</c> explicitly. Each creates the row
 /// <c>true</c> (its thread is unknown at create) and lowers it to <c>false</c> only once the thread is confirmed Open (and,
 /// for the mailbox email, the parent it replies to is explicitly shareable). A Private thread, a thread with no privacy
 /// value, an unreadable thread and an internal-only parent all keep it <c>true</c>.
@@ -77,151 +77,8 @@ public class InboundInternalOnlyFlagTests
             g => g.UpdateAsync("sprk_communication", It.IsAny<Guid>(), It.IsAny<Dictionary<string, object>>(), It.IsAny<CancellationToken>()),
             Times.Never);
 
-    // ═════════════════════════════════════════════════════════════════════════════════════════
-    // Writer 1: MessagingIngestor (inbound ACS chat)
-    // ═════════════════════════════════════════════════════════════════════════════════════════
-
-    private static ChannelIngestRequest ChatRequest(string? inReplyTo = null) => new()
-    {
-        Message = new NormalizedMessage
-        {
-            Direction = CommunicationDirection.Incoming,
-            From = "8:acs:sender-mri",
-            To = new[] { "8:acs:recipient-mri" },
-            Subject = "Kickoff",
-            BodyText = "hello there",
-            InReplyTo = inReplyTo,
-            SentAt = DateTimeOffset.Parse("2026-07-16T12:00:00Z"),
-        },
-        ProviderMessageId = "1700000000123",
-        ProviderThreadId = "19:acs:thread@thread.v2",
-        CorrelationId = "corr-065",
-    };
-
-    private static (MessagingIngestor Sut, Mock<IGenericEntityService> Entities, List<DataverseEntity> Created) ChatSut(
-        string? privacy, bool resolverReturnsThread = true, bool withResolver = true,
-        Mock<ICommunicationEnrichmentService>? enrichment = null)
-    {
-        var created = new List<DataverseEntity>();
-        var entities = new Mock<IGenericEntityService>();
-        entities.Setup(g => g.CreateAsync(It.IsAny<DataverseEntity>(), It.IsAny<CancellationToken>()))
-            .Callback<DataverseEntity, CancellationToken>((e, _) => created.Add(e))
-            .ReturnsAsync(CommId);
-        if (privacy is not null)
-            ThreadReads(entities, privacy);
-
-        var resolver = new Mock<IThreadResolver>();
-        resolver.Setup(r => r.ResolveAndAssignAsync(It.IsAny<ThreadResolutionRequest>(), It.IsAny<CancellationToken>()))
-            .ReturnsAsync(resolverReturnsThread ? ThreadAssignment.NoGrant(ThreadId) : null);
-
-        var sut = new MessagingIngestor(
-            entities.Object, (enrichment ?? new Mock<ICommunicationEnrichmentService>()).Object, NullLogger<MessagingIngestor>.Instance,
-            withResolver ? resolver.Object : null);
-        return (sut, entities, created);
-    }
-
-    [Fact]
-    public async Task MessagingIngestor_WritesInternalOnlyTrueOnTheCreate_BecauseItsThreadIsUnknownThen()
-    {
-        var (sut, _, created) = ChatSut("open");
-
-        await sut.IngestAsync(ChatRequest());
-
-        created.Should().ContainSingle().Which.GetAttributeValue<bool?>("sprk_isinternalonly").Should().BeTrue();
-    }
-
-    [Fact]
-    public async Task MessagingIngestor_MessageJoiningAnOpenThread_IsLoweredToNotInternalOnly()
-    {
-        var (sut, entities, _) = ChatSut("open");
-
-        var result = await sut.IngestAsync(ChatRequest());
-
-        result.CommunicationId.Should().Be(CommId);
-        VerifyLowered(entities);
-    }
-
-    [Theory]
-    [InlineData("private")]
-    [InlineData("novalue")]
-    [InlineData("nullrow")]
-    [InlineData("throws")]
-    public async Task MessagingIngestor_MessageJoiningAPrivateNoValueOrUnreadableThread_StaysInternalOnly(string privacy)
-    {
-        var (sut, entities, _) = ChatSut(privacy);
-
-        var result = await sut.IngestAsync(ChatRequest());
-
-        result.CommunicationId.Should().Be(CommId, "the persist is never failed by the floor");
-        VerifyNeverLowered(entities);
-    }
-
-    [Theory]
-    [InlineData("no resolved thread")]
-    [InlineData("no resolver")]
-    public async Task MessagingIngestor_MessageWithNoResolvedThread_StaysInternalOnly(string case_)
-    {
-        var (sut, entities, _) = ChatSut(
-            "open", resolverReturnsThread: case_ != "no resolved thread", withResolver: case_ != "no resolver");
-
-        await sut.IngestAsync(ChatRequest());
-
-        VerifyNeverLowered(entities);
-    }
-
-    [Fact]
-    public async Task MessagingIngestor_MessageWithAParentItCannotResolve_StaysInternalOnly()
-    {
-        // The ACS normalizer never sets InReplyTo; a value there is a parent this writer has no lookup for, so it fails closed.
-        var (sut, entities, _) = ChatSut("open");
-
-        await sut.IngestAsync(ChatRequest(inReplyTo: "parent-message"));
-
-        VerifyNeverLowered(entities);
-    }
-
-    [Fact]
-    public async Task MessagingIngestor_WhenLoweringFaults_StillReturnsThePersistedIdAndStaysInternalOnly()
-    {
-        var (sut, entities, _) = ChatSut("open");
-        entities.Setup(g => g.UpdateAsync("sprk_communication", CommId, It.IsAny<Dictionary<string, object>>(), It.IsAny<CancellationToken>()))
-            .ThrowsAsync(new InvalidOperationException("dataverse unavailable"));
-
-        var result = await sut.IngestAsync(ChatRequest());
-
-        result.CommunicationId.Should().Be(CommId);
-    }
-
-    [Theory]
-    [InlineData("thread read")]
-    [InlineData("update")]
-    public async Task MessagingIngestor_WhenCancelledWhileLowering_RowStaysInternalOnly_AndProcessingCompletes(string where)
-    {
-        // Fix round 4 (K2): the row already exists. Cancellation escaping here let a retry create a DUPLICATE row; it must be
-        // caught like the other post-create steps, leaving the row internal-only and the later steps run.
-        var enrichment = new Mock<ICommunicationEnrichmentService>();
-        var (sut, entities, created) = ChatSut("open", enrichment: enrichment);
-        if (where == "thread read")
-        {
-            entities.Setup(g => g.RetrieveAsync(
-                    "sprk_communicationthread", ThreadId, It.IsAny<string[]>(), It.IsAny<CancellationToken>()))
-                .ThrowsAsync(new OperationCanceledException());
-        }
-        else
-        {
-            entities.Setup(g => g.UpdateAsync("sprk_communication", CommId, It.IsAny<Dictionary<string, object>>(), It.IsAny<CancellationToken>()))
-                .ThrowsAsync(new OperationCanceledException());
-        }
-
-        var result = await sut.IngestAsync(ChatRequest());
-
-        result.CommunicationId.Should().Be(CommId);
-        created.Should().ContainSingle("a retry must not be needed, so no second row");
-        created[0].GetAttributeValue<bool?>("sprk_isinternalonly").Should().BeTrue();
-        enrichment.Verify(
-            e => e.EnrichAsync(CommId, It.IsAny<CommunicationDirection>(), It.IsAny<NormalizedMessage>(), It.IsAny<Guid?>(), It.IsAny<CancellationToken>()),
-            Times.Once, "processing continues past the cancelled lowering");
-    }
+    // The former writer 1 (MessagingIngestor, inbound ACS chat) was removed with ACS (messaging-communication-app-r4 task 023). The
+    // internal-only floor stays tested on the two surviving inbound writers below and on the floor helper itself.
 
     [Fact]
     public async Task CommunicationInternalOnlyFloor_LowerWhenSafe_PropagatesCancellation_NotSwallowedAsAFault()

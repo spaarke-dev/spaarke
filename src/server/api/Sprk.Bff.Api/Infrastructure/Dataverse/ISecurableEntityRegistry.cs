@@ -30,6 +30,25 @@ public interface ISecurableEntityRegistry
     Task<IReadOnlySet<string>> GetSecurableEntitiesAsync(CancellationToken ct = default);
 
     /// <summary>
+    /// The subset of <see cref="GetSecurableEntitiesAsync"/> whose table also carries the container column
+    /// (<c>sprk_containerid</c>), i.e. the securable tables a record of which can own a container. From the same
+    /// catalog lookup.
+    /// </summary>
+    /// <remarks>
+    /// #3980: a securable table without the column (<c>sprk_ipfamily</c>, <c>sprk_ipright</c>) cannot own a container,
+    /// and a query that names the column on it faults. Callers ask this set before naming the column. A secure record
+    /// on such a table has no container of its own, so the resolver refuses it exactly as it refuses a secure record
+    /// whose container is not yet set; it never falls back to a shared container.
+    /// </remarks>
+    /// <exception cref="Exception">
+    /// Propagates metadata-retrieval failures, and THROWS when securable tables exist but none carries the container
+    /// column (an answer indistinguishable from a failed query: every secure root owns a container). An empty set
+    /// read as "no table can own a container" would let the reverse lookup answer "no secure record owns this
+    /// container" for every container.
+    /// </exception>
+    Task<IReadOnlySet<string>> GetSecurableContainerOwnersAsync(CancellationToken ct = default);
+
+    /// <summary>
     /// Classify <paramref name="entityLogicalName"/> in ONE catalog lookup: not an entity at all, a real
     /// entity that cannot be secure, or a real entity carrying <c>sprk_issecure</c>. Case-insensitive and
     /// trimmed. An entity SET name (<c>sprk_projects</c>), a friendly alias (<c>project</c>) or a misspelling

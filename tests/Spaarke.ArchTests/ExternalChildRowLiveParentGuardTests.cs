@@ -174,7 +174,7 @@ public class ExternalChildRowLiveParentGuardTests
         foreach (var file in SourceScan.ServerSourceFiles())
         {
             var relative = Path.GetRelativePath(SourceScan.RepoRoot, file).Replace('\\', '/');
-            var code = SourceScan.CodeText(File.ReadAllLines(file));
+            var code = SourceScan.CodeText(SourceScan.ReadLines(file));
             sawRuleFile |= string.Equals(relative, RuleFile, StringComparison.OrdinalIgnoreCase);
             if (!string.Equals(relative, RuleFile, StringComparison.OrdinalIgnoreCase))
                 ofCalls += ChildRowRootsOf.Matches(code).Count;

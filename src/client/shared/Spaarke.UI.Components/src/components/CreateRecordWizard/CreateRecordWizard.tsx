@@ -537,6 +537,13 @@ export const CreateRecordWizard: React.FC<ICreateRecordWizardProps> = ({
             onChange={setEmail}
             composeHandlers={config.emailComposeHandlers}
             onSearchRecipients={searchUsers}
+            // #3897: the files added in step 1 are offered as attachments; the entity's onFinish attaches the chosen ones
+            // as the documents it creates from them (`attachWizardFilesToEmail`).
+            wizardFiles={fileStateRef.current.uploadedFiles.map(f => ({
+              id: f.id,
+              name: f.name,
+              sizeBytes: f.sizeBytes,
+            }))}
           />
         ),
       },

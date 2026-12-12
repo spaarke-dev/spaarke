@@ -66,9 +66,11 @@ public class DocumentContainerRelocatorTests
     internal static readonly string Creator = TestRecordContainerResolver.PointerWorldCreatorObjectId.ToString("D");
     internal static readonly string BffApplication = TestRecordContainerResolver.PointerWorldBffApplicationId.ToString("D");
 
-    internal static World Environment()
+    internal static World Environment(
+        Func<IGenericEntityService, IGenericEntityService>? entitySeam = null,
+        Func<Sprk.Bff.Api.Infrastructure.Graph.ISpeFileOperations, Sprk.Bff.Api.Infrastructure.Graph.ISpeFileOperations>? itemReaderSeam = null)
     {
-        var world = new World { ArchiveContainerId = ArchiveContainer };
+        var world = new World { ArchiveContainerId = ArchiveContainer, EntitySeam = entitySeam, ItemReaderSeam = itemReaderSeam };
         world.BusinessUnits[CustomerA] = (Root, CustomerAContainer);
         world.BusinessUnits[CustomerA1] = (CustomerA, CustomerA1Container);
         world.BusinessUnits[CustomerB] = (Root, CustomerBContainer);
@@ -275,9 +277,9 @@ public class DocumentContainerRelocatorTests
         /// <summary>A relocator over this rig's world, SPE facade and indexing — with another lock store, access source, clock or logger.</summary>
         public DocumentContainerRelocator NewRelocator(
             Sprk.Bff.Api.Services.Jobs.IIdempotencyService? locks = null, IAccessDataSource? access = null, TimeProvider? time = null,
-            ILogger<DocumentContainerRelocator>? logger = null)
+            ILogger<DocumentContainerRelocator>? logger = null, Spaarke.Dataverse.DocumentModifierPersonAvailability? modifierColumn = null)
             => new(Resolver, World.EntityService!, Spe.Object, Indexing, locks ?? Locks, access ?? Access,
-                logger ?? NullLogger<DocumentContainerRelocator>.Instance, Configuration, time, Attribution, JobServices);
+                logger ?? NullLogger<DocumentContainerRelocator>.Instance, Configuration, time, Attribution, JobServices, modifierColumn);
 
         /// <summary>
         /// #2159 fix round: the jobs the relocator queued (a release retry), on a <see cref="JobSubmissionService"/> that
@@ -568,6 +570,291 @@ public class DocumentContainerRelocatorTests
         stamp.Fields["sprk_hasfile"].Should().Be(true, "'has a file' and 'points at a file' are written together");
         stamp.Fields["sprk_filepath"].Should().Be("https://contoso/brief.docx", "the web URL is read from Graph, not taken from the client");
         stamp.Fields.Should().NotContainKey(Ledger, "a first attach owes nothing");
+    }
+
+    // ── GitHub #3677: attaching the file is the caller's change — "Modified by" is stamped with the caller's systemuser ──────────
+
+    private static readonly Guid AttachingPerson = Guid.Parse("3677aaaa-0000-4000-8000-0000000000a9");
+
+    private static World AttachableWorld()
+    {
+        var world = Environment();
+        world.Rows[("sprk_document", DocumentId)] = Doc();
+        world.Items[(CustomerA1Container, Item)] = new SpeItemCreator("brief.docx", Creator, null, 10, null, "https://contoso/brief.docx");
+        return world;
+    }
+
+    [Fact]
+    public async Task Attach_ForAKnownCaller_StampsThatPersonAsTheModifier_InTheSameUpdate()
+    {
+        var world = AttachableWorld();
+        var rig = new Rig(world);
+
+        var result = await rig.Relocator.AttachFileAsync(DocumentId, Creator, CustomerA1Container, Item, callerSystemUserId: AttachingPerson);
+
+        result.Outcome.Should().Be(PointerAttachOutcome.Attached);
+        var stamp = world.Updates.Should().ContainSingle().Subject;
+        stamp.Fields[Spaarke.Dataverse.DocumentModifierPersonColumn.LogicalName]
+            .Should().Be(new EntityReference("systemuser", AttachingPerson));
+        stamp.Fields["sprk_graphitemid"].Should().Be(Item);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task PostDocumentFileRoute_ResolvesTheCaller_AndStampsThemOnlyWhenTheyResolve(bool callerResolves)
+    {
+        var world = AttachableWorld();
+        var rig = new Rig(world);
+        var resolver = new Mock<Sprk.Bff.Api.Services.Ai.Context.ICallerSystemUserResolver>();
+        resolver.Setup(r => r.ResolveAsync(It.IsAny<System.Security.Claims.ClaimsPrincipal?>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(callerResolves
+                ? Sprk.Bff.Api.Services.Ai.Context.CallerSystemUserResolution.Resolved(AttachingPerson.ToString("D"))
+                : Sprk.Bff.Api.Services.Ai.Context.CallerSystemUserResolution.Unresolved("no-matching-systemuser"));
+        var context = new Microsoft.AspNetCore.Http.DefaultHttpContext
+        {
+            User = new System.Security.Claims.ClaimsPrincipal(new System.Security.Claims.ClaimsIdentity(
+                [new System.Security.Claims.Claim("oid", Creator)], "test")),
+        };
+
+        var bells = new BellRecorder();
+        await Sprk.Bff.Api.Api.DataverseDocumentsEndpoints.AttachDocumentFileAsync(
+            DocumentId.ToString("D"), new Sprk.Bff.Api.Api.AttachDocumentFileRequest(CustomerA1Container, Item),
+            rig.Relocator, Mock.Of<IRelocatedFileIndexing>(), bells.Idempotency.Object, bells.Notifications,
+            NullLogger<Program>.Instance, context, CancellationToken.None, resolver.Object);
+
+        var fields = world.Updates.Should().ContainSingle().Subject.Fields;
+        if (callerResolves)
+        {
+            fields[Spaarke.Dataverse.DocumentModifierPersonColumn.LogicalName].Should().Be(new EntityReference("systemuser", AttachingPerson));
+        }
+        else
+        {
+            fields.Should().NotContainKey(Spaarke.Dataverse.DocumentModifierPersonColumn.LogicalName, "an unresolved caller records nobody");
+        }
+    }
+
+    // ── bff-performance-r1 FR-02: a successful attach queues the app-only index of the file, with the document id ──────────
+
+    private const string AttachTenant = "03000000-0000-4000-8000-0000000000a1";
+
+    private static Task<Microsoft.AspNetCore.Http.IResult> PostDocumentFileAsync(
+        Rig rig, Mock<IRelocatedFileIndexing> enqueuer, string caller, BellRecorder? bells = null)
+    {
+        var context = new Microsoft.AspNetCore.Http.DefaultHttpContext
+        {
+            User = new System.Security.Claims.ClaimsPrincipal(new System.Security.Claims.ClaimsIdentity(
+                [new System.Security.Claims.Claim("oid", caller), new System.Security.Claims.Claim("tid", AttachTenant)], "test")),
+        };
+        bells ??= new BellRecorder();
+        return Sprk.Bff.Api.Api.DataverseDocumentsEndpoints.AttachDocumentFileAsync(
+            DocumentId.ToString("D"), new Sprk.Bff.Api.Api.AttachDocumentFileRequest(CustomerA1Container, Item),
+            rig.Relocator, enqueuer.Object, bells.Idempotency.Object, bells.Notifications, NullLogger<Program>.Instance, context,
+            CancellationToken.None);
+    }
+
+    private static readonly Guid UploaderSystemUser = Guid.Parse("03000000-0000-4000-8000-0000000000f1");
+
+    /// <summary>
+    /// The index-failed bell's two boundaries (decision #enqueue-fail): the marker store, and Dataverse under the real
+    /// <see cref="Sprk.Bff.Api.Services.NotificationService"/> (the uploader's systemuser lookup and the appnotification create).
+    /// <see cref="Steps"/> records the marker writes and the creates, in order.
+    /// </summary>
+    internal sealed class BellRecorder
+    {
+        public BellRecorder(bool alreadyBelled = false)
+        {
+            Idempotency.Setup(i => i.IsEventProcessedAsync(It.IsAny<string>(), It.IsAny<CancellationToken>())).ReturnsAsync(alreadyBelled);
+            Idempotency.Setup(i => i.MarkEventAsProcessedAsync(It.IsAny<string>(), It.IsAny<TimeSpan?>(), It.IsAny<CancellationToken>()))
+                .Callback((string key, TimeSpan? _, CancellationToken _) => Steps.Add($"mark:{key}"))
+                .Returns(Task.CompletedTask);
+            Entities.Setup(e => e.RetrieveMultipleAsync(It.IsAny<Microsoft.Xrm.Sdk.Query.QueryExpression>(), It.IsAny<CancellationToken>()))
+                .ReturnsAsync(new EntityCollection([new Entity("systemuser", UploaderSystemUser)]));
+            Entities.Setup(e => e.CreateAsync(It.IsAny<Entity>(), It.IsAny<CancellationToken>()))
+                .Callback((Entity e, CancellationToken _) => { Created.Add(e); Steps.Add($"create:{e.LogicalName}"); })
+                .ReturnsAsync(Guid.NewGuid());
+            Notifications = new Sprk.Bff.Api.Services.NotificationService(
+                Entities.Object, NullLogger<Sprk.Bff.Api.Services.NotificationService>.Instance);
+        }
+
+        public Mock<IIdempotencyService> Idempotency { get; } = new();
+        public Mock<IGenericEntityService> Entities { get; } = new();
+        public Sprk.Bff.Api.Services.NotificationService Notifications { get; }
+        public List<string> Steps { get; } = new();
+        public List<Entity> Created { get; } = new();
+    }
+
+    /// <summary>The steps of exactly one index-failed bell for <see cref="DocumentId"/>: the job's marker, then the create.</summary>
+    private static string[] OneIndexFailedBell() =>
+        [$"mark:{Sprk.Bff.Api.Services.Jobs.Handlers.RagIndexingJobHandler.IndexFailedBellKeyFor(DocumentId.ToString("D"))}", "create:appnotification"];
+
+    [Fact]
+    public async Task PostDocumentFileRoute_ASuccessfulAttach_QueuesOneAppOnlyIndex_WithTheDocumentAndTheUploader()
+    {
+        var rig = new Rig(AttachableWorld());
+        var indexing = new Mock<IRelocatedFileIndexing>();
+        indexing.Setup(e => e.IndexBffUploadedDocumentAsync(It.IsAny<UploadedDocumentIndexRequest>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(RelocatedFileIndexOutcome.Done("index job enqueued"));
+
+        var result = await PostDocumentFileAsync(rig, indexing, Creator);
+
+        result.Should().BeOfType<Microsoft.AspNetCore.Http.HttpResults.Ok<Sprk.Bff.Api.Api.AttachDocumentFileResponse>>();
+        indexing.Verify(e => e.IndexBffUploadedDocumentAsync(
+            It.Is<UploadedDocumentIndexRequest>(r =>
+                r.DocumentId == DocumentId.ToString("D")
+                && r.DriveId == CustomerA1Container && r.ItemId == Item
+                && r.FileName == "brief.docx" && r.FileSizeBytes == 10
+                && r.CallerTenantId == AttachTenant
+                && r.UploaderObjectId == Creator
+                && r.FirstIndex
+                && r.Source == Sprk.Bff.Api.Api.DataverseDocumentsEndpoints.AttachIndexingSource),
+            It.IsAny<CancellationToken>()), Times.Once);
+        indexing.VerifyNoOtherCalls();
+    }
+
+    /// <summary>Task 030 review K1: a same-file replay (the file is already attached) queues nothing and bells nobody.</summary>
+    [Fact]
+    public async Task PostDocumentFileRoute_ASameFileReplay_QueuesNothing()
+    {
+        var world = Environment();
+        world.Rows[("sprk_document", DocumentId)] = Doc(drive: CustomerA1Container, item: Item);
+        var rig = new Rig(world);
+        var indexing = new Mock<IRelocatedFileIndexing>();
+        var bells = new BellRecorder();
+
+        var result = await PostDocumentFileAsync(rig, indexing, Creator, bells);
+
+        result.Should().BeOfType<Microsoft.AspNetCore.Http.HttpResults.Ok<Sprk.Bff.Api.Api.AttachDocumentFileResponse>>()
+            .Which.Value!.AlreadyAttached.Should().BeTrue();
+        indexing.VerifyNoOtherCalls();
+        bells.Steps.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task PostDocumentFileRoute_ARefusedAttach_QueuesNothing()
+    {
+        var rig = new Rig(AttachableWorld());
+        var enqueuer = new Mock<IRelocatedFileIndexing>();
+
+        var result = await PostDocumentFileAsync(rig, enqueuer, OtherPersonObjectId.ToString("D"));
+
+        result.Should().BeOfType<Microsoft.AspNetCore.Http.HttpResults.ProblemHttpResult>()
+            .Which.StatusCode.Should().Be(403, "only the document's creator may attach its file");
+        enqueuer.VerifyNoOtherCalls();
+    }
+
+    /// <summary>
+    /// Decision #enqueue-fail: an enqueue that throws, or that answers "not queued" (the facade's own report of a Service Bus fault),
+    /// does not fail the attach, and the uploader gets the index-failed bell at once, under the job's marker (set first).
+    /// </summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task PostDocumentFileRoute_AnEnqueueFault_DoesNotFailTheAttach_AndBellsTheUploader(bool throws)
+    {
+        var world = AttachableWorld();
+        var rig = new Rig(world);
+        var enqueuer = new Mock<IRelocatedFileIndexing>();
+        var setup = enqueuer.Setup(e => e.IndexBffUploadedDocumentAsync(It.IsAny<UploadedDocumentIndexRequest>(), It.IsAny<CancellationToken>()));
+        if (throws)
+            setup.ThrowsAsync(new InvalidOperationException("Service Bus unavailable"));
+        else
+            setup.ReturnsAsync(RelocatedFileIndexOutcome.Pending("ServiceBusException"));
+        var bells = new BellRecorder();
+
+        var result = await PostDocumentFileAsync(rig, enqueuer, Creator, bells);
+
+        result.Should().BeOfType<Microsoft.AspNetCore.Http.HttpResults.Ok<Sprk.Bff.Api.Api.AttachDocumentFileResponse>>();
+        world.Updates.Should().ContainSingle().Which.Fields["sprk_graphitemid"].Should().Be(Item, "the pointer stays stamped");
+        bells.Steps.Should().Equal(OneIndexFailedBell(), "one bell, its marker set before the create");
+        var bell = bells.Created.Single();
+        bell.GetAttributeValue<EntityReference>("ownerid").Id.Should().Be(UploaderSystemUser);
+        bell.GetAttributeValue<string>("title").Should().Be(Sprk.Bff.Api.Services.Jobs.Handlers.RagIndexingJobHandler.IndexFailedBellTitle);
+        bell.GetAttributeValue<string>("data").Should().Contain("\"kind\":\"document-index-failed\"");
+    }
+
+    /// <summary>
+    /// Decision #enqueue-fail: a queue that does not answer (a Service Bus outage the SDK keeps retrying) holds the attach no longer
+    /// than the route's bound; the attach still succeeds and the uploader gets the bell.
+    /// </summary>
+    [Fact]
+    public async Task PostDocumentFileRoute_AnEnqueueThatDoesNotAnswer_TimesOut_AndBellsTheUploader()
+    {
+        var world = AttachableWorld();
+        var rig = new Rig(world);
+        var enqueuer = new Mock<IRelocatedFileIndexing>();
+        enqueuer.Setup(e => e.IndexBffUploadedDocumentAsync(It.IsAny<UploadedDocumentIndexRequest>(), It.IsAny<CancellationToken>()))
+            .Returns(new TaskCompletionSource<RelocatedFileIndexOutcome>().Task); // never answers, ignores cancellation
+        var bells = new BellRecorder();
+        var clock = System.Diagnostics.Stopwatch.StartNew();
+
+        var result = await PostDocumentFileAsync(rig, enqueuer, Creator, bells);
+
+        clock.Stop();
+        result.Should().BeOfType<Microsoft.AspNetCore.Http.HttpResults.Ok<Sprk.Bff.Api.Api.AttachDocumentFileResponse>>();
+        clock.Elapsed.Should().BeLessThan(Sprk.Bff.Api.Api.DataverseDocumentsEndpoints.AttachIndexEnqueueTimeout + TimeSpan.FromSeconds(10),
+            "the attach waits for the queue only up to its bound");
+        bells.Steps.Should().Equal(OneIndexFailedBell());
+    }
+
+    /// <summary>Decision #enqueue-fail: the bell already went for this document (its marker is set), so an enqueue fault adds none.</summary>
+    [Fact]
+    public async Task PostDocumentFileRoute_AnEnqueueFault_AfterTheDocumentWasBelled_SendsNoSecondBell()
+    {
+        var rig = new Rig(AttachableWorld());
+        var enqueuer = new Mock<IRelocatedFileIndexing>();
+        enqueuer.Setup(e => e.IndexBffUploadedDocumentAsync(It.IsAny<UploadedDocumentIndexRequest>(), It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new InvalidOperationException("Service Bus unavailable"));
+        var bells = new BellRecorder(alreadyBelled: true);
+
+        var result = await PostDocumentFileAsync(rig, enqueuer, Creator, bells);
+
+        result.Should().BeOfType<Microsoft.AspNetCore.Http.HttpResults.Ok<Sprk.Bff.Api.Api.AttachDocumentFileResponse>>();
+        bells.Steps.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task Attach_ForAnUnresolvedCaller_StampsNoModifier()
+    {
+        var world = AttachableWorld();
+        var rig = new Rig(world);
+
+        var result = await rig.Relocator.AttachFileAsync(DocumentId, Creator, CustomerA1Container, Item);
+
+        result.Outcome.Should().Be(PointerAttachOutcome.Attached);
+        world.Updates.Should().ContainSingle().Which.Fields.Should().NotContainKey(Spaarke.Dataverse.DocumentModifierPersonColumn.LogicalName);
+    }
+
+    [Fact]
+    public async Task Attach_WhenTheEnvironmentLacksTheModifierColumn_StillAttachesTheFile_WithoutIt()
+    {
+        var world = AttachableWorld();
+        world.UpdateFaultFor = fields => fields.ContainsKey(Spaarke.Dataverse.DocumentModifierPersonColumn.LogicalName)
+            ? new InvalidOperationException(
+                "Failed to update sprk_document record: 'sprk_Document' entity doesn't contain attribute with Name = 'sprk_modifiedbyperson' and NameMapping = 'Logical'.")
+            : null;
+        var rig = new Rig(world);
+        var relocator = rig.NewRelocator(modifierColumn: new Spaarke.Dataverse.DocumentModifierPersonAvailability());
+
+        var result = await relocator.AttachFileAsync(DocumentId, Creator, CustomerA1Container, Item, callerSystemUserId: AttachingPerson);
+
+        result.Outcome.Should().Be(PointerAttachOutcome.Attached);
+        var stamp = world.Updates.Should().ContainSingle("the first write faulted and recorded nothing; the retry is the only one that landed").Subject;
+        stamp.Fields["sprk_graphitemid"].Should().Be(Item);
+        stamp.Fields.Should().NotContainKey(Spaarke.Dataverse.DocumentModifierPersonColumn.LogicalName);
+    }
+
+    [Fact]
+    public async Task Attach_WhenTheWriteFailsForAnotherReason_TheFaultPropagates()
+    {
+        var world = AttachableWorld();
+        world.UpdateFaultFor = _ => new InvalidOperationException("Failed to update sprk_document record: a plugin refused the write.");
+        var rig = new Rig(world);
+        var relocator = rig.NewRelocator(modifierColumn: new Spaarke.Dataverse.DocumentModifierPersonAvailability());
+
+        var act = () => relocator.AttachFileAsync(DocumentId, Creator, CustomerA1Container, Item, callerSystemUserId: AttachingPerson);
+
+        await act.Should().ThrowAsync<InvalidOperationException>().WithMessage("*refused the write*");
     }
 
     // ── Task 171 attach fix: an APP-ONLY upload is attached only for the person the BFF uploaded it for ──────────────

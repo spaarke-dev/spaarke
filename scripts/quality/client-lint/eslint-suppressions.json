@@ -267,7 +267,7 @@
   },
   "src/client/shared/Spaarke.AI.Widgets/src/widgets/workspace/ReconciliationWorkspaceWidget.tsx": {
     "@typescript-eslint/no-unnecessary-condition": {
-      "count": 4
+      "count": 1
     }
   },
   "src/client/shared/Spaarke.AI.Widgets/src/widgets/workspace/RedlineViewerWidget.tsx": {
@@ -341,9 +341,6 @@
   "src/client/shared/Spaarke.Communication.Components/src/components/EmailWorkspace/EmailWorkspace.tsx": {
     "@typescript-eslint/no-unnecessary-condition": {
       "count": 1
-    },
-    "no-restricted-syntax": {
-      "count": 1
     }
   },
   "src/client/shared/Spaarke.Communication.Components/src/components/EmailWorkspace/useEmailWorkspaceRecord.ts": {
@@ -407,11 +404,6 @@
     },
     "no-restricted-syntax": {
       "count": 1
-    }
-  },
-  "src/client/shared/Spaarke.Communication.Components/src/logic/connections/ConnectionsWriteHandler.ts": {
-    "@typescript-eslint/no-unnecessary-condition": {
-      "count": 2
     }
   },
   "src/client/shared/Spaarke.Communication.Components/src/logic/connections/provenance.ts": {
@@ -1188,11 +1180,6 @@
       "count": 1
     }
   },
-  "src/client/shared/Spaarke.UI.Components/src/components/HeaderToolbar/HeaderToolbar.tsx": {
-    "@typescript-eslint/no-deprecated": {
-      "count": 2
-    }
-  },
   "src/client/shared/Spaarke.UI.Components/src/components/InlineAiToolbar/InlineAiToolbar.tsx": {
     "@typescript-eslint/no-deprecated": {
       "count": 3
@@ -1567,9 +1554,6 @@
     }
   },
   "src/client/shared/Spaarke.UI.Components/src/components/WorkspaceShell/wizardLaunchers.ts": {
-    "@typescript-eslint/no-unnecessary-condition": {
-      "count": 1
-    },
     "no-restricted-syntax": {
       "count": 1
     }
@@ -1940,7 +1924,7 @@
       "count": 3
     },
     "no-restricted-syntax": {
-      "count": 3
+      "count": 2
     }
   },
   "src/solutions/DocumentUploadWizard/src/components/AssociateToStep.tsx": {
@@ -2011,10 +1995,7 @@
   },
   "src/solutions/DocumentUploadWizard/src/services/uploadOrchestrator.ts": {
     "@typescript-eslint/no-unnecessary-condition": {
-      "count": 9
-    },
-    "no-restricted-syntax": {
-      "count": 1
+      "count": 8
     }
   },
   "src/solutions/InvoiceReview/src/components/InvoiceReviewPage.tsx": {
@@ -2096,11 +2077,6 @@
   },
   "src/solutions/LegalWorkspace/src/components/WorkspaceLoadingStates.tsx": {
     "no-restricted-syntax": {
-      "count": 2
-    }
-  },
-  "src/solutions/LegalWorkspace/src/config/publicConfig.ts": {
-    "@typescript-eslint/no-unnecessary-condition": {
       "count": 2
     }
   },
@@ -2585,11 +2561,6 @@
     },
     "no-restricted-syntax": {
       "count": 1
-    }
-  },
-  "src/solutions/SpaarkeAi/src/config/publicConfig.ts": {
-    "@typescript-eslint/no-unnecessary-condition": {
-      "count": 2
     }
   },
   "src/solutions/SpaarkeAi/src/hooks/useAuthProbe.ts": {

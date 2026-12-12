@@ -322,6 +322,7 @@ public sealed class AccessBatchReadTests
         // eviction ran between the early document's read and that write would be undone by storing the early answer, so
         // an answer older than MaxBatchMissAgeToCache is returned to this request but never stored.
         await using var world = await CacheWorld.StartAsync();
+        world.Source.Streams = false; // a source that answers only when its whole batch ends: the age rule is for it (#3699)
         var early = Documents[0];
         var late = Documents[1];
         world.Dataverse.RpaDelayFor[late] = CachedAccessDataSource.MaxBatchMissAgeToCache + TimeSpan.FromSeconds(2);
@@ -342,6 +343,58 @@ public sealed class AccessBatchReadTests
         {
             (await world.EntryAsync(late)).Should().NotBeNull("an answer read as the batch ended is stored, as by the single read");
         }
+    }
+
+    [Fact]
+    public async Task CachedBatch_AStreamingSourceReportsAnEarlyRead_SoItIsStored_EvenThoughTheBatchEndsMuchLater()
+    {
+        // #3699 (second review, F2): the mirror of the test above with the PRODUCTION source, which reports each document's
+        // answer as its own read completes. The early answer is stored because it was reported fresh; were it only stored when the
+        // whole batch ended it would be older than MaxBatchMissAgeToCache by then and be dropped.
+        await using var world = await CacheWorld.StartAsync();
+        world.Source.Streams.Should().BeTrue("this test is about the production source's own reports");
+        var early = Documents[0];
+        var late = Documents[1];
+        world.Dataverse.RpaDelayFor[late] = CachedAccessDataSource.MaxBatchMissAgeToCache + TimeSpan.FromSeconds(2);
+
+        var snapshots = (await world.Cached.GetUserAccessManyAsync(Oid, new[] { early, late }, CallerToken))!;
+        var batchEnded = DateTimeOffset.UtcNow;
+
+        (batchEnded - snapshots[0].CachedAt).Should().BeGreaterThan(CachedAccessDataSource.MaxBatchMissAgeToCache,
+            "the early read finished well before the batch ended (the instrument's precondition)");
+        snapshots[0].AccessRights.Should().Be(AccessRights.Read | AccessRights.Write);
+        (await world.EntryAsync(early)).Should().NotBeNull("an answer reported as its own read completed is stored, however long the rest of the batch takes");
+    }
+
+    [Fact]
+    public async Task CachedBatch_CancelledAfterOneReadCompleted_HasReportedAndStoredThatAnswer_AndOnlyThat()
+    {
+        // #3699 (second review, F2): production streaming, end to end. One document answers at once, the other is still being
+        // read when the caller stops waiting. What had arrived is reported through onAnswered and kept in the cache, so the
+        // next request reads only the document that did not arrive.
+        await using var world = await CacheWorld.StartAsync();
+        var answered = Documents[0];
+        var pending = Documents[1];
+        world.Dataverse.RpaDelayFor[pending] = TimeSpan.FromSeconds(60);
+        var reported = new ConcurrentBag<int>();
+        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+
+        var batch = world.Cached.GetUserAccessManyAsync(
+            Oid, new[] { answered, pending }, CallerToken, (index, _) => reported.Add(index), cts.Token);
+        var deadline = DateTimeOffset.UtcNow + TimeSpan.FromSeconds(20);
+        while (!reported.Contains(0) && DateTimeOffset.UtcNow < deadline)
+        {
+            await Task.Delay(10);
+        }
+
+        reported.Should().Contain(0, "the completed read is reported before the batch ends");
+        cts.Cancel();
+        var act = async () => await batch;
+        await act.Should().ThrowAsync<OperationCanceledException>("the caller stopped waiting");
+
+        reported.Should().BeEquivalentTo(new[] { 0 }, "the document still being read was never reported");
+        (await world.EntryAsync(answered)).Should().NotBeNull("the answer that had arrived is stored although the batch was cut short");
+        (await world.EntryAsync(pending)).Should().BeNull("a read that never answered stores nothing");
     }
 
     // ═════════════════════════════════════════════════════════════════════════════════════════════════════════
@@ -655,6 +708,61 @@ public sealed class AccessBatchReadTests
         batch.ReasonCode.Should().Be(expectedCode);
     }
 
+    // Mutation alert #1821: every batch scenario above runs with a narrowing that shows every document, so the batch
+    // path's early return on a root deny (InternalPlaneDocumentNarrowing.AuthorizeDocumentsAsync) could be dropped,
+    // inverted or forced without any of them failing. These three tell "root deny", "hidden by the narrowing" and "no
+    // documents" apart on the batch path.
+
+    [Fact]
+    public async Task Narrowing_RootGrantsAllowEveryDocument_ButTheNarrowingHidesOne_TheBatchAnswerIsTheHiddenDenial()
+    {
+        var ids = Documents.Take(3).Select(Guid.Parse).ToList();
+        var source = new ScriptedSource();
+        var narrowing = new HidingNarrowing(hidden: ids[1]);
+
+        var result = await InternalPlaneDocumentNarrowing.AuthorizeDocumentsAsync(
+            narrowing.Request(), Service(source), Oid, ids, "read", CallerToken, "test", null, CancellationToken.None);
+
+        result.IsAllowed.Should().BeFalse("a document the narrowing hides is never served, whatever the root grants say");
+        result.ReasonCode.Should().Be(InternalPlaneDocumentNarrowing.HiddenReasonCode);
+        result.RuleName.Should().Be(InternalPlaneDocumentNarrowing.HiddenRuleName);
+        source.BatchCalls.Should().Be(1, "the root grants are read as one batch");
+        narrowing.Calls.Should().Be(1, "an allowed batch goes on to the narrowing");
+    }
+
+    [Fact]
+    public async Task Narrowing_ARootDenyOnTheBatchPath_IsAnsweredAsIs_WithoutAskingTheNarrowing()
+    {
+        var ids = Documents.Take(3).Select(Guid.Parse).ToList();
+        var source = new ScriptedSource();
+        source.Rights[Documents[1]] = AccessRights.None;
+        // This narrowing would hide the very document the root grants deny: had it been asked, the answer would be its
+        // hidden denial instead of the root deny.
+        var narrowing = new HidingNarrowing(hidden: ids[1]);
+
+        var result = await InternalPlaneDocumentNarrowing.AuthorizeDocumentsAsync(
+            narrowing.Request(), Service(source), Oid, ids, "read", CallerToken, "test", null, CancellationToken.None);
+
+        result.IsAllowed.Should().BeFalse();
+        result.ReasonCode.Should().Be($"deny:{Documents[1]}", "the first root deny is the answer, unchanged");
+        narrowing.Calls.Should().Be(0, "a request the root grants deny never reads the narrowing");
+    }
+
+    [Fact]
+    public async Task Narrowing_NoDocumentsOnTheBatchPath_IsAllowed_WithoutAskingTheNarrowing()
+    {
+        var narrowing = new HidingNarrowing(hidden: Guid.Parse(Documents[0]));
+
+        var result = await InternalPlaneDocumentNarrowing.AuthorizeDocumentsAsync(
+            narrowing.Request(), Service(new ScriptedSource()), Oid, Array.Empty<Guid>(), "read", CallerToken, "test", null,
+            CancellationToken.None);
+
+        result.Should().NotBeNull("an empty list is answered, never left without an answer");
+        result.IsAllowed.Should().BeTrue();
+        result.ReasonCode.Should().Be("sdap.access.allow.no_documents");
+        narrowing.Calls.Should().Be(0);
+    }
+
     // ═════════════════════════════════════════════════════════════════════════════════════════════════════════
     // SemanticSearchAuthorizationFilter — the scope=documentIds pre-check, end to end over the production stack
     // ═════════════════════════════════════════════════════════════════════════════════════════════════════════
@@ -753,6 +861,32 @@ public sealed class AccessBatchReadTests
         services.AddSingleton<InternalRouteDocumentNarrowing>((ids, _) => Task.FromResult(
             DocumentNarrowingResult.NotNarrowed(ids.Select(id => new DocumentNarrowingRow(id, default, Guid.Empty, Guid.Empty)))));
         return new DefaultHttpContext { RequestServices = services.BuildServiceProvider() };
+    }
+
+    /// <summary>
+    /// A narrowing that hides one document and shows every other id it is asked about, counting its calls. The request's
+    /// caller cannot be classified (no resolver), so the narrowing applies (fail closed), as in
+    /// <see cref="RequestShowingEveryDocument"/>.
+    /// </summary>
+    private sealed class HidingNarrowing(Guid hidden)
+    {
+        private int _calls;
+
+        public int Calls => Volatile.Read(ref _calls);
+
+        public HttpContext Request()
+        {
+            var services = new ServiceCollection();
+            services.AddSingleton<InternalRouteDocumentNarrowing>((ids, _) =>
+            {
+                Interlocked.Increment(ref _calls);
+                var decided = ids.Distinct().ToDictionary(
+                    id => new DocumentNarrowingRow(id, default, Guid.Empty, Guid.Empty),
+                    id => id == hidden ? DocumentNarrowingReason.OwnRestricted : DocumentNarrowingReason.Visible);
+                return Task.FromResult(new DocumentNarrowingResult(decided, faulted: false));
+            });
+            return new DefaultHttpContext { RequestServices = services.BuildServiceProvider() };
+        }
     }
 
     /// <summary>Allows a document whose snapshot has Read and denies one without; the reason names the document.</summary>
@@ -987,6 +1121,32 @@ public sealed class AccessBatchReadTests
         {
             Interlocked.Increment(ref _batchCalls);
             return GetUserAccessManyAsync(userId, resourceIds, userAccessToken, ct);
+        }
+
+        /// <summary>
+        /// False makes this a source that answers only when its WHOLE batch ends (it reports every answer then, as the interface's
+        /// default does), True (the default) is the production source, which reports each answer as its read completes (GitHub #3699).
+        /// </summary>
+        public bool Streams { get; set; } = true;
+
+        /// <summary>The streaming entry the cache decorator asks (#3699): counted as the same one batch.</summary>
+        async Task<IReadOnlyList<AccessSnapshot>?> IAccessDataSource.GetUserAccessManyAsync(
+            string userId, IReadOnlyList<string> resourceIds, string? userAccessToken,
+            Action<int, AccessSnapshot>? onAnswered, CancellationToken ct)
+        {
+            Interlocked.Increment(ref _batchCalls);
+            if (Streams)
+            {
+                return await GetUserAccessManyAsync(userId, resourceIds, userAccessToken, onAnswered, ct);
+            }
+
+            var reply = (await GetUserAccessManyAsync(userId, resourceIds, userAccessToken, ct))!;
+            for (var i = 0; i < reply.Count; i++)
+            {
+                onAnswered?.Invoke(i, reply[i]);
+            }
+
+            return reply;
         }
     }
 

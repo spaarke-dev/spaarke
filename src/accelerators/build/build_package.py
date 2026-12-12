@@ -49,20 +49,26 @@ class GateFailure(Exception):
 
 def accelerator(practice):
     """practices/<practice>/accelerator.yaml: its version stamps the practice's skills, its status sets the gates.
-    A status outside gates.STATUSES fails the build."""
-    with open(os.path.join(ROOT, "practices", practice, "accelerator.yaml"), encoding="utf-8") as f:
-        acc = yaml.safe_load(f)
+    A status outside gates.STATUSES fails the build. The 'standard' token is resolved to the declared standard."""
+    practice_dir = os.path.join(ROOT, "practices", practice)
+    text = ba.accelerator_text(practice_dir)
+    acc = yaml.safe_load(text)
     bad = gates.status_problem(acc.get("status"), f"practices/{practice}/accelerator.yaml")
     if bad:
         raise GateFailure(bad)
-    return acc
+    try:
+        bad = ba.standard_problems(practice_dir, acc, text)
+        if bad:
+            raise GateFailure("standard: " + "; ".join(bad))
+        return ba.resolve_standard(acc)
+    except ba.GateFailure as ex:
+        raise GateFailure(str(ex)) from None
 
 
 def package_version():
     """The package's version (zip names, Read me) is its skills' version: one accelerator.yaml version, shared by every
     practice in the package. Practices with different versions fail the build (the package would show two)."""
-    with open(os.path.join(ROOT, "practices", PACKAGE_PRACTICES[0], "accelerator.yaml"), encoding="utf-8") as f:
-        return str(yaml.safe_load(f)["version"])
+    return str(yaml.safe_load(ba.accelerator_text(os.path.join(ROOT, "practices", PACKAGE_PRACTICES[0])))["version"])
 
 
 # history: 0.3 house positions in the profile apply to NDA reviews; 0.2 skills renamed to spaarke-* (Copilot rule R3)
@@ -77,22 +83,34 @@ NDA_SKILLS = ("spaarke-nda-review", "spaarke-nda-library-review", "spaarke-accel
 # the library playbooks of the package: practice (topics catalogue), Type folder under Cowork/Playbooks, master file
 # method_inside: the Word copy starts with the review method (non-contract only; gap #36, test G-5). A contract
 # playbook never gets it: Word's Review contract takes one file and imports the surrounding text as guidelines.
-PLAYBOOKS = [
-    {"practice": "nda", "folder": "NDA", "require_side": True, "method_inside": False,
-     "source": os.path.join(ROOT, "practices", "nda", "positions", "Spaarke NDA – Mutual v1.2.md")},
-    {"practice": "legal-hold", "folder": "Legal Hold Notice", "require_side": False, "method_inside": True,
-     "source": os.path.join(ROOT, "practices", "legal-hold", "positions",
-                            "Spaarke Legal Hold Notice – Employee Custodians v1.0.md")},
-]
+# standard: the practice's one standard (the agent recipe's knowledge file); NDA's is the file nda's accelerator.yaml
+# declares, and the other non-sample playbooks there (the one-sided baselines) ship beside it.
+LEGAL_HOLD_PLAYBOOK = os.path.join(ROOT, "practices", "legal-hold", "positions",
+                                   "Spaarke Legal Hold Notice – Employee Custodians v1.0.md")
+
+
+def playbooks():
+    """The package's library playbooks, read from the accelerators when called (the NDA standard first)."""
+    acc = accelerator("nda")
+    declared = ba.standard_source(acc)
+    if declared is None:
+        raise GateFailure("practices/nda/accelerator.yaml declares no standard: { source: <path> }")
+    nda = [{"practice": "nda", "folder": "NDA", "require_side": True, "method_inside": False,
+            "source": os.path.join(ROOT, declared), "standard": True}]
+    nda += [{"practice": "nda", "folder": "NDA", "require_side": True, "method_inside": False,
+             "source": os.path.join(ROOT, pb["source"]), "standard": False}
+            for pb in acc.get("playbooks", []) if not pb.get("sample") and pb["source"] != declared]
+    return nda + [{"practice": "legal-hold", "folder": "Legal Hold Notice", "require_side": False,
+                   "method_inside": True, "source": LEGAL_HOLD_PLAYBOOK, "standard": True}]
 START_HERE = {
     "readme": "Spaarke – Read me first.docx",
     "instruction": "Spaarke – Custom instruction.txt",
 }
 # nda-build inputs: the package is stale when any of them is newer than the nda build's manifest
 NDA_INPUT_GLOBS = [("core/engines", ".py"), ("core/shared-references", None), ("core/schemas", None),
-                   ("core/skills", None), ("practices/nda/skills", None)]
-NDA_INPUT_FILES = ["practices/nda/topics.yaml", "practices/nda/accelerator.yaml", "practices/nda/onboarding.md",
-                   "practices/nda/positions/Spaarke NDA – Mutual v1.2.md"]  # also the skills' baseline-mutual.md
+                   ("core/skills", None), ("practices/nda/skills", None),
+                   ("practices/nda/positions", ".md")]  # the declared standard and the one-sided baselines
+NDA_INPUT_FILES = ["practices/nda/topics.yaml", "practices/nda/accelerator.yaml", "practices/nda/onboarding.md"]
 
 
 def log(msg):
@@ -140,9 +158,12 @@ def check_one_version():
 
 
 def recipe_text(key):
-    """An agent recipe's instructions as the user copies them: {{version}} replaced by the practice's version."""
+    """An agent recipe's instructions as the user copies them: {{version}} replaced by the practice's version and
+    {{standard}} by its declared standard's name."""
     text = read(os.path.join(ROOT, docs.AGENTS[key]["instructions"])).rstrip("\n") + "\n"
-    return text.replace(gates.VERSION_TOKEN, str(accelerator(key)["version"]))
+    text = text.replace(gates.VERSION_TOKEN, str(accelerator(key)["version"]))
+    name = ba.standard_name(key)
+    return text.replace(docs.STANDARD_TOKEN, name) if name else text
 
 
 def render_playbook(spec, work, lk):
@@ -204,9 +225,14 @@ def build_individual_base(out, nda_skills, work):
     os.makedirs(skills_dir)
 
     log("[1/5] library playbooks: validate, render (four-column, readable), copy the master")
-    stems = {}
-    for spec in PLAYBOOKS:
-        stems[spec["practice"]], _ = render_playbook(spec, work, lk)
+    stems, side_stems = {}, []
+    for spec in playbooks():
+        stem, _ = render_playbook(spec, work, lk)
+        if spec["standard"]:
+            stems[spec["practice"]] = stem
+        else:
+            side_stems.append((spec["folder"], stem))
+    stems["sides"] = side_stems
 
     log("[2/5] skills: nda build output + spaarke-legal-hold-review")
     nda_dirs = []
@@ -248,6 +274,21 @@ def build_individual_base(out, nda_skills, work):
     return root, stems
 
 
+TEST_FOLDERS = {"NDA batch": 16, "One-way NDAs": 2}  # kit Inbox folder -> how many agreements it must hold
+
+
+def copy_kit_folder(src_dir, dest, count):
+    """Copy every .docx and .pdf of one kit folder; fail unless there are exactly `count` of them."""
+    names = sorted(f for f in os.listdir(src_dir) if f.lower().endswith((".docx", ".pdf"))) \
+        if os.path.isdir(src_dir) else []
+    if len(names) != count:
+        raise GateFailure(f"test documents: {src_dir} holds {len(names)} agreements, expected {count}")
+    os.makedirs(dest)
+    for name in names:
+        shutil.copy2(os.path.join(src_dir, name), os.path.join(dest, name))
+    return names
+
+
 def build_test_documents(out, kit, method_md):
     pkg = os.path.join(out, "package")
     parent = os.path.join(pkg, "test-documents")
@@ -261,8 +302,6 @@ def build_test_documents(out, kit, method_md):
     lk = os.path.join(kit, "kit", "Legal Knowledge")
     for src, name in ((os.path.join(lk, "Matters", "Brightwater Systems", "Brightwater Mutual NDA.docx"),
                        "Brightwater Mutual NDA.docx"),
-                      (os.path.join(lk, "Inbox", "NDA batch", "b01 - Kestrel Mutual Non-Disclosure Agreement.docx"),
-                       "b01 - Kestrel Mutual Non-Disclosure Agreement.docx"),
                       # Word round 2, R-1 and R-2: reference documents (a precedent and a policy)
                       (os.path.join(lk, "Precedents", "NDA", "Acme Mutual NDA (model form).docx"),
                        os.path.join("References", "Acme Mutual NDA (model form).docx")),
@@ -272,6 +311,10 @@ def build_test_documents(out, kit, method_md):
         if not os.path.isfile(src):
             raise GateFailure(f"test document source missing: {src}")
         shutil.copy2(src, os.path.join(top, name))
+    # whole kit folders: the library review runs on all 16 batch NDAs (b14-b16 are PDFs), and the one-way NDAs
+    # (one where Acme receives, one where it discloses) are reviewed against the side baselines
+    for folder in TEST_FOLDERS:
+        copy_kit_folder(os.path.join(lk, "Inbox", folder), os.path.join(top, folder), TEST_FOLDERS[folder])
     # the Harbor Point drafts: the kit script's own writers (it is imported, not run, so its answer key and
     # user-steps files in the repo are not rewritten); KIT_OUT keeps anything it would write out of the repo
     kit_src = os.path.join(kit, "kit-src")
@@ -343,6 +386,9 @@ def expected_package_files(stems):
              f"{k}/Legal Hold Notice/{lh}.docx", f"{k}/Legal Hold Notice/{lh} (agent knowledge).docx",
              f"{k}/Legal Hold Notice/Playbook master/{lh}.md",
              f"{k}/Review method/{METHOD_DOCX}"]
+    for folder, stem in stems.get("sides", []):  # the one-sided baselines beside the standard
+        files += [f"{k}/{folder}/{stem}.docx", f"{k}/{folder}/{stem} (agent knowledge).docx",
+                  f"{k}/{folder}/Playbook master/{stem}.md"]
     files += [f"{k}/Start here/{n}" for n in
               (START_HERE["readme"], START_HERE["instruction"], *(a["file"] for a in docs.AGENTS.values()))]
     files += [f"Cowork/Skills/{s}/SKILL.md" for s in (*NDA_SKILLS, "spaarke-legal-hold-review")]

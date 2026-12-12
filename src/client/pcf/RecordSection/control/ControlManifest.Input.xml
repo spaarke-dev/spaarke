@@ -1,0 +1,74 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<manifest>
+  <!-- NOTE: no attribute VALUE in this file may contain an apostrophe.
+       `pac solution import` rejects the solution with noAposStringType.
+       Apostrophes inside XML comments are fine. -->
+  <control namespace="Spaarke.Records" constructor="RecordSection" version="1.0.3"
+           display-name-key="Spaarke Record Section"
+           description-key="Read-only titled section of stored values for any Dataverse form, laid out by the layoutJson property. Optional collapse, Refresh button and toolbar slots. Entity and record are self-detected from the form context."
+           control-type="virtual">
+
+    <!-- Bound field: any SingleLine.Text field on the host table. Required only so
+         the control appears in the form designer Add component gallery; its value
+         is never read. -->
+    <property name="boundField" display-name-key="Bound field"
+              description-key="Any SingleLine.Text field on the host table. The control replaces this field with the section. The value itself is not used."
+              of-type="SingleLine.Text" usage="bound" required="true" />
+
+    <property name="title" display-name-key="Section title"
+              description-key="Title shown in the section toolbar. Defaults to the layoutJson title."
+              of-type="SingleLine.Text" usage="input" required="false" />
+
+    <!-- RecordSectionConfiguration v1.0. Multiple, not SingleLine.Text: the
+         classic form designer caps SingleLine.Text at 100 characters. -->
+    <property name="layoutJson" display-name-key="Layout JSON"
+              description-key="RecordSectionConfiguration v1.0 JSON with title, columns and the ordered field list. Every field is read-only. An invalid value shows a short message in place of the fields."
+              of-type="Multiple" usage="input" required="false" />
+
+    <!-- See projects/ebilling-r1/notes/200-record-section-pcf.md section 3.1. -->
+    <property name="collapsible" display-name-key="Collapsible"
+              description-key="When enabled, the title becomes a button that shows or hides the fields. Place the control as the only content of a section with its label hidden to make that section collapsible."
+              of-type="TwoOptions" usage="input" required="false" default-value="false" />
+    <property name="initiallyCollapsed" display-name-key="Start collapsed"
+              description-key="Starting state when the user has no stored choice. Used only when Collapsible is enabled."
+              of-type="TwoOptions" usage="input" required="false" default-value="false" />
+    <property name="sectionKey" display-name-key="Section key"
+              description-key="Identifies this control instance in the stored collapse choice (per user and table). Defaults to the title. Set it when two instances on one form share a title."
+              of-type="SingleLine.Text" usage="input" required="false" />
+    <property name="refreshApiPath" display-name-key="Refresh API path"
+              description-key="BFF route the Refresh button calls with POST, for example /api/finance/{entityPath}/{entityId}/recalculate. Leave blank for no Refresh button."
+              of-type="SingleLine.Text" usage="input" required="false" />
+    <property name="refreshEntityPathMap" display-name-key="Refresh entity path map"
+              description-key="JSON object mapping a table logical name to the route segment for {entityPath}, for example sprk_matter to matters. An unmapped table uses its logical name."
+              of-type="Multiple" usage="input" required="false" />
+    <property name="refreshOnSubgrids" display-name-key="Refresh on subgrid change"
+              description-key="Comma-separated subgrid control names. When the row count of one changes, Refresh runs after 2 seconds. Requires Refresh API path."
+              of-type="SingleLine.Text" usage="input" required="false" />
+    <!-- Optional bound property (ebilling-r1 task 206). Not required, so existing placements are unaffected. -->
+    <property name="reloadOnChange" display-name-key="Reload on change"
+              description-key="Re-read the section when this column changes. Bind it to Modified On to refresh the figures after each save. The control only watches the value and never writes it."
+              of-type="DateAndTime.DateAndTime" usage="bound" required="false" />
+    <property name="showAiSummary" display-name-key="Show AI summary"
+              description-key="Show the AI summary button when the table has the summary column."
+              of-type="TwoOptions" usage="input" required="false" default-value="true" />
+    <property name="showTodos" display-name-key="Show to-dos"
+              description-key="Show the related to-dos button."
+              of-type="TwoOptions" usage="input" required="false" default-value="true" />
+    <property name="showNotepad" display-name-key="Show Notepad"
+              description-key="Show the Notepad button."
+              of-type="TwoOptions" usage="input" required="false" default-value="true" />
+
+    <resources>
+      <code path="index.ts" order="1"/>
+      <!-- Platform-provided libraries (not bundled) per ADR-022 -->
+      <platform-library name="React" version="16.14.0" />
+      <platform-library name="Fluent" version="9.46.2" />
+    </resources>
+
+    <feature-usage>
+      <uses-feature name="WebAPI" required="true" />
+      <uses-feature name="Utility" required="true" />
+      <uses-feature name="Navigation" required="true" />
+    </feature-usage>
+  </control>
+</manifest>

@@ -106,6 +106,36 @@ class TestCatalogues(unittest.TestCase):
                 needed |= set(load(name).get("party_sides") or [])
         self.assertEqual(needed - enum, set(), "add these sides to legal-playbook.schema.json")
 
+    @staticmethod
+    def side_enum_gap(playbook_schema, plan_schema):
+        """Sides one schema allows and the other does not, as text (empty when the two lists match)."""
+        a = set(playbook_schema["properties"]["meta"]["properties"]["side"]["enum"])
+        b = set(plan_schema["properties"]["review_basis"]["properties"]["side"]["enum"])
+        out = []
+        if a - b:
+            out.append(f"edit-plan.schema.json review_basis.side lacks {sorted(a - b)}")
+        if b - a:
+            out.append(f"legal-playbook.schema.json meta.side lacks {sorted(b - a)}")
+        return out
+
+    def test_edit_plan_side_matches_the_playbook_side(self):
+        """A review's side is a playbook's side: edit-plan.schema.json review_basis.side and legal-playbook.schema.json
+        meta.side list the same values (contracts-r2 task 010, 2026-12-08: the plan schema had only the NDA three)."""
+        import copy
+        import json
+        schemas = {}
+        for name in ("legal-playbook", "edit-plan"):
+            with open(os.path.join(ROOT, "core", "schemas", f"{name}.schema.json"), encoding="utf-8") as f:
+                schemas[name] = json.load(f)
+        self.assertEqual(self.side_enum_gap(schemas["legal-playbook"], schemas["edit-plan"]), [])
+        # Must fire: a side missing from either list is reported.
+        narrow = copy.deepcopy(schemas["edit-plan"])
+        narrow["properties"]["review_basis"]["properties"]["side"]["enum"] = ["mutual", "disclosing", "receiving"]
+        self.assertIn("review_basis.side lacks", "\n".join(self.side_enum_gap(schemas["legal-playbook"], narrow)))
+        extra = copy.deepcopy(schemas["edit-plan"])
+        extra["properties"]["review_basis"]["properties"]["side"]["enum"].append("lessor")
+        self.assertIn("meta.side lacks ['lessor']", "\n".join(self.side_enum_gap(schemas["legal-playbook"], extra)))
+
     def test_position_seeds_parse_and_cover_their_side(self):
         """Each contract type ships one test seed (positions/baseline-<side>.md) that parses against its catalogue,
         covers every topic for its side, and says it is not attorney-approved."""

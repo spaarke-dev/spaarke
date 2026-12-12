@@ -111,6 +111,12 @@ export interface WorklistData {
   set: WorklistRouteSetName;
   Decide: WorklistGroupData[];
   Do: WorklistGroupData[];
+  /**
+   * The route's `waiting` member (owner 2026-12-11): open Decide items the caller cannot act on now (someone else holds the claim, or
+   * the caller cannot claim it), taken out of `Decide` by the server, so the lane and its counts list only what the caller can decide.
+   * Each keeps its core record and `claim`, for a record's own page to say who holds it. Absent when the route sends none.
+   */
+  waiting?: WorklistGroupData[];
 }
 
 /** One incoming reply to an inquiry, as `GET /api/v1/inquiries/for-todo/{todoId}` returns it (newest first). */
@@ -415,6 +421,8 @@ export function parseWorklistResponse(
     }
   }
   if (!seenDecide || !seenDo) throw unreadable();
+  const waiting = parseGroups(body.waiting, 'Decide');
+  if (waiting.length > 0) data.waiting = waiting;
   return data;
 }
 

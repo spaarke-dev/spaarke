@@ -1,0 +1,1 @@
+Start from the earliest date of related assets linked as PCT_PARENT

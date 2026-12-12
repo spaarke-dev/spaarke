@@ -134,7 +134,10 @@ internal sealed record RecordFamilyChildren(
 /// its core record first (<see cref="RecordOwnershipContext.ForExistingRowAsync"/>), mapped to the edge that holds it, the stamp
 /// row first; then its subject; (b) a work assignment follows <see cref="SecureRootInheritance.TypedLookupsOf"/>, a project its
 /// regarding pair; (c) every other row ranks the Filing columns it holds by <see cref="RecordOwnershipContext.InPrimaryOrder"/>
-/// (the parents <see cref="RecordOwnershipContext.OrderedParentsOf"/> keeps) and takes the first. A message's thread column
+/// (the parents <see cref="RecordOwnershipContext.OrderedParentsOf"/> keeps) and takes the first. A communication of any type
+/// ranks its subject first (<see cref="RecordOwnershipContext.SubjectColumnOf(Entity)"/>: its primary record, the regarding lookup
+/// whose id is its <c>sprk_regardingrecordid</c>, #3866), the rule that decides its owner; a primary that files nothing (a person,
+/// an organization) leaves the lineage order. A message's thread column
 /// ranks at its place in that order (<see cref="RecordThreadFiling.QuestionWithThreadFiling"/>), when the thread files
 /// something: a Direct thread, or one regarding nothing, files nothing (<see cref="RecordThreadFiling.ParentsOf"/>), so the
 /// next column decides. ForExistingRowAsync itself is not called: its reads are app-only.</para>
@@ -163,6 +166,11 @@ internal sealed class RecordFamilyReader
 
     /// <summary>Parent ids per batched child query (keeps the OData URL short).</summary>
     internal const int ParentIdsPerQuery = 50;
+
+    /// <summary>How many of one read's Dataverse queries run at once (#3862): a level's first pages are fetched concurrently.
+    /// Bounded so one read cannot flood Dataverse's per-user request limits; the rows are still consumed one query after
+    /// another, in the sequential order.</summary>
+    internal const int MaxConcurrentEdgeQueries = 8;
 
     /// <summary>The Data Protection purpose of the continuation.</summary>
     internal const string ContinuationPurpose = "Sprk.Bff.Api.Services.Dataverse.RecordFamilyReader.Continuation.v1";
@@ -511,6 +519,14 @@ internal sealed class RecordFamilyReader
         /// <summary>Tables the caller holds no Read privilege on, met this read: asked once, then read as no rows.</summary>
         private readonly HashSet<string> _noReadPrivilege = new(StringComparer.Ordinal);
 
+        /// <summary>Guards <see cref="_noReadPrivilege"/>: a level's first pages are fetched concurrently (#3862).</summary>
+        private readonly object _noReadPrivilegeGate = new();
+
+        private int _queries;
+
+        /// <summary>The slots of the read's queries (#3862): the level's prefetched first pages and the walk's own queries share them.</summary>
+        private readonly SemaphoreSlim _queryGate = new(MaxConcurrentEdgeQueries);
+
         /// <summary>Every thread row read this call (as the caller), or null for one the caller cannot read.</summary>
         private readonly Dictionary<Guid, Node?> _threads = new();
         private Dictionary<Guid, string>? _recordTypes;
@@ -539,7 +555,7 @@ internal sealed class RecordFamilyReader
         /// <summary>A readable record lies past the depth cap. The cap ends that branch only; the walk of the others goes on.</summary>
         private bool DepthCapped { get; set; }
 
-        public int Queries { get; private set; }
+        public int Queries => Volatile.Read(ref _queries);
 
         private bool Full => Sequence.Count >= Wanted;
 
@@ -671,6 +687,9 @@ internal sealed class RecordFamilyReader
         {
             var next = new List<Node>();
             var byKey = frontier.ToDictionary(n => n.Key);
+
+            // The level's (edge, chunk) work items, in the order the rows are consumed.
+            var items = new List<(Edge Edge, string Set, Guid[] Chunk)>();
             foreach (var edge in _listedEdges)
             {
                 if (onlyChildTable is not null && !string.Equals(edge.ChildTable, onlyChildTable, StringComparison.Ordinal))
@@ -681,7 +700,23 @@ internal sealed class RecordFamilyReader
                     continue;
 
                 foreach (var chunk in parentIds.Chunk(ParentIdsPerQuery))
+                    items.Add((edge, set, chunk));
+            }
+
+            // #3862: the first page of every work item is fetched up front, at most MaxConcurrentEdgeQueries at once; the rows
+            // are then consumed strictly in work-item order, so the members, their sequence, the truncation and the stop point are
+            // exactly those of the one-query-after-another walk. Only the waiting overlaps. The first page's size comes from the
+            // budget at launch; the budget only shrinks as rows are listed, so this over-fetches at worst, and the rows past the
+            // budget are cut by `handle` / Full exactly as before. The queries are built here, on the walk's own thread
+            // (SelectFor keeps a cache); the fetches themselves touch no walk state but QueryAsync's guarded fields.
+            using var levelCts = CancellationTokenSource.CreateLinkedTokenSource(_ct);
+            var launchedNeed = probe ? 1 : Wanted - Sequence.Count;
+            var firstPages = items.Select(i => StartFirstPage(i.Edge, i.Set, i.Chunk, launchedNeed, levelCts.Token)).ToArray();
+            try
+            {
+                for (var index = 0; index < items.Count; index++)
                 {
+                    var (edge, set, chunk) = items[index];
                     var stopped = await ForEachChildAsync(edge, set, chunk, probe ? () => 1 : () => Wanted - Sequence.Count, async child =>
                     {
                         if (await PrimaryOfAsync(child).ConfigureAwait(false) is not { } primary
@@ -708,14 +743,53 @@ internal sealed class RecordFamilyReader
                         if (Emit(child) && enqueued.Add(child.Key))
                             next.Add(child);
                         return Full;
-                    }).ConfigureAwait(false);
+                    }, firstPages[index]).ConfigureAwait(false);
 
                     if (stopped)
                         return null;
                 }
             }
+            finally
+            {
+                // A stop, a fault or a cancellation leaves fetches in flight: cancel them, and wait them out so none is left
+                // running (or faulted unobserved) past the read. The fault that matters, the first in work-item order, was
+                // already thrown above when its turn came.
+                levelCts.Cancel();
+                try
+                {
+                    await Task.WhenAll(firstPages.Select(p => p.Rows)).ConfigureAwait(false);
+                }
+                catch
+                {
+                    // Observed here only; see above.
+                }
+            }
 
             return next;
+        }
+
+        /// <summary>A work item's first page, started: the query it asked and the rows it will answer.</summary>
+        private sealed record FirstPage(int Top, Task<IReadOnlyList<Dictionary<string, JsonElement>>> Rows);
+
+        private FirstPage StartFirstPage(Edge edge, string set, Guid[] parentIds, int needed, CancellationToken ct)
+        {
+            var top = Math.Min(MaxRowsPerQuery, Math.Max(needed, 1) + 1);
+            var query = ChildPageQuery(edge, ChildFilter(edge, parentIds), after: null, top);
+            return new FirstPage(top, QueryAsync(edge.ChildTable, set, query, ct));
+        }
+
+        private static string ChildFilter(Edge edge, Guid[] parentIds) =>
+            edge.EdgeKind == EdgeKind.Pair
+                // The pair's id is TEXT: match the 8-hex-digit fragment every spelling carries, then parse each row's pair
+                // exactly (SecureRootInheritance's child-direction rule) — PrimaryOfAsync keeps only an exact id of the right type.
+                ? "(" + string.Join(" or ", parentIds.Select(p => $"contains({RecordFamilyEdges.PairIdColumn},'{p.ToString("N")[..8]}')")) + ")"
+                : "(" + string.Join(" or ", parentIds.Select(p => $"{LookupValue(edge.LookupColumn)} eq {p:D}")) + ")";
+
+        private string ChildPageQuery(Edge edge, string filter, Guid? after, int top)
+        {
+            var idColumn = edge.ChildTable + "id";
+            var page = after is { } last ? $"{filter} and {idColumn} gt {last:D}" : filter;
+            return $"$select={string.Join(',', SelectFor(edge.ChildTable))}&$filter={page}&$orderby={idColumn} asc&$top={top}";
         }
 
         /// <summary>
@@ -725,27 +799,32 @@ internal sealed class RecordFamilyReader
         /// keyed by id (<c>{table}id gt</c> the last id read) and sized at <see cref="MaxRowsPerQuery"/>, until a page comes back short,
         /// so no row is ever out of reach (a skipped row costs a read, never the walk). True when the walk must stop.
         /// </summary>
-        private async Task<bool> ForEachChildAsync(Edge edge, string set, Guid[] parentIds, Func<int> needed, Func<Node, Task<bool>> handle)
+        private async Task<bool> ForEachChildAsync(
+            Edge edge, string set, Guid[] parentIds, Func<int> needed, Func<Node, Task<bool>> handle, FirstPage? firstPage = null)
         {
-            var filter = edge.EdgeKind == EdgeKind.Pair
-                // The pair's id is TEXT: match the 8-hex-digit fragment every spelling carries, then parse each row's pair
-                // exactly (SecureRootInheritance's child-direction rule) — PrimaryOfAsync keeps only an exact id of the right type.
-                ? "(" + string.Join(" or ", parentIds.Select(p => $"contains({RecordFamilyEdges.PairIdColumn},'{p.ToString("N")[..8]}')")) + ")"
-                : "(" + string.Join(" or ", parentIds.Select(p => $"{LookupValue(edge.LookupColumn)} eq {p:D}")) + ")";
+            var filter = ChildFilter(edge, parentIds);
             var idColumn = edge.ChildTable + "id";
             Guid? after = null;
             while (true)
             {
                 // Only the first request is sized to what is needed: the rows after it are read to the end of the edge, because
                 // PrimaryOfAsync skips every row filed under another parent, and a small page of skipped rows would cost a
-                // sequential query each.
-                var top = after is null ? Math.Min(MaxRowsPerQuery, Math.Max(needed(), 1) + 1) : MaxRowsPerQuery;
-                var page = after is { } last ? $"{filter} and {idColumn} gt {last:D}" : filter;
-                var rows = await QueryAsync(
-                    edge.ChildTable,
-                    set,
-                    $"$select={string.Join(',', SelectFor(edge.ChildTable))}&$filter={page}&$orderby={idColumn} asc&$top={top}")
-                    .ConfigureAwait(false);
+                // sequential query each. A first page already started (ExpandAsync's prefetch) is awaited here, in turn; its
+                // size was set at launch, never smaller than `needed()` now, and the rows it adds past the budget are never read
+                // past the stop.
+                int top;
+                IReadOnlyList<Dictionary<string, JsonElement>> rows;
+                if (after is null && firstPage is not null)
+                {
+                    top = firstPage.Top;
+                    rows = await firstPage.Rows.ConfigureAwait(false);
+                }
+                else
+                {
+                    top = after is null ? Math.Min(MaxRowsPerQuery, Math.Max(needed(), 1) + 1) : MaxRowsPerQuery;
+                    rows = await QueryAsync(edge.ChildTable, set, ChildPageQuery(edge, filter, after, top), _ct).ConfigureAwait(false);
+                }
+
                 foreach (var row in rows)
                 {
                     if (ToNode(edge.ChildTable, row) is { } child && await handle(child).ConfigureAwait(false))
@@ -906,24 +985,50 @@ internal sealed class RecordFamilyReader
         /// once per read): Dataverse's 403 naming <c>prvRead{table}</c> depends only on the caller's own roles. Every other
         /// refusal, the impersonation privilege's included (ADR-028), and every other fault propagates.
         /// </summary>
-        private async Task<IReadOnlyList<Dictionary<string, JsonElement>>> QueryAsync(string table, string set, string query)
-        {
-            if (_noReadPrivilege.Contains(table))
-                return Array.Empty<Dictionary<string, JsonElement>>();
+        private Task<IReadOnlyList<Dictionary<string, JsonElement>>> QueryAsync(string table, string set, string query) =>
+            QueryAsync(table, set, query, _ct);
 
-            Queries++;
+        /// <summary>
+        /// Safe to call concurrently (a level's first pages, #3862): two queries on one table may both meet the 403, both read as
+        /// no rows, and the table is logged once.
+        /// </summary>
+        private async Task<IReadOnlyList<Dictionary<string, JsonElement>>> QueryAsync(string table, string set, string query, CancellationToken ct)
+        {
+            lock (_noReadPrivilegeGate)
+            {
+                if (_noReadPrivilege.Contains(table))
+                    return Array.Empty<Dictionary<string, JsonElement>>();
+            }
+
             try
             {
-                return await _reader._query.QueryAsync(set, query, _caller.SystemUserId, _ct).ConfigureAwait(false);
+                // Every query of the read takes a slot, the walk's own as well as the prefetched pages: at most
+                // MaxConcurrentEdgeQueries are in flight at once.
+                await _queryGate.WaitAsync(ct).ConfigureAwait(false);
+                try
+                {
+                    Interlocked.Increment(ref _queries);
+                    return await _reader._query.QueryAsync(set, query, _caller.SystemUserId, ct).ConfigureAwait(false);
+                }
+                finally
+                {
+                    _queryGate.Release();
+                }
             }
             catch (DataverseForbiddenException ex) when (ex.IsMissingReadPrivilegeOn(table))
             {
-                _noReadPrivilege.Add(table);
-                // The record-type catalog holds no per-user data: losing it drops every project from the family, so it is a
-                // warning. Any other table is the caller's own role, which is information. Table names only.
-                _reader._logger.Log(
-                    table == RecordTypeTable ? LogLevel.Warning : LogLevel.Information,
-                    "[RECORD-FAMILY] The caller holds no Read privilege on {Table}; it is read as no rows.", table);
+                bool first;
+                lock (_noReadPrivilegeGate)
+                    first = _noReadPrivilege.Add(table);
+                if (first)
+                {
+                    // The record-type catalog holds no per-user data: losing it drops every project from the family, so it is a
+                    // warning. Any other table is the caller's own role, which is information. Table names only.
+                    _reader._logger.Log(
+                        table == RecordTypeTable ? LogLevel.Warning : LogLevel.Information,
+                        "[RECORD-FAMILY] The caller holds no Read privilege on {Table}; it is read as no rows.", table);
+                }
+
                 return Array.Empty<Dictionary<string, JsonElement>>();
             }
         }
@@ -954,8 +1059,11 @@ internal sealed class RecordFamilyReader
                 }
             }
 
-            if (TodoRegardingBuilder.RegardingLookupsByHostTable.ContainsKey(table))
-                columns.Add(RecordFamilyEdges.PairIdColumn); // the subject (SubjectColumnOf)
+            // The subject (SubjectColumnOf): a host table of the regarding builder, and (#3866, task 158 part 3f) a communication
+            // of any type — its primary record decides where it is listed, as it decides its owner. Read with the row it ranks,
+            // so no further query is made for it.
+            if (TodoRegardingBuilder.RegardingLookupsByHostTable.ContainsKey(table) || RecordThreadFiling.AppliesTo(table))
+                columns.Add(RecordFamilyEdges.PairIdColumn);
             if (RecordOwnershipContext.CorePairTables.Contains(table))
             {
                 columns.Add(LookupValue(CoreRecordTypeColumn));

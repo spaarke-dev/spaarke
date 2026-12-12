@@ -4,7 +4,7 @@
     <title>Deploy the host and launch routing to dev and verify</title>
     <phase>6 Record launches in SprkModal</phase>
     <gate>blocked: needs 003 pass verdict (notes/spikes/spike-a-form-host.md)</gate>
-    <status>not-started</status>
+    <status>completed</status>
     <rigor>STANDARD</rigor>
     <rigor-reason>Deployment and verification phase with explicit ADR constraints; no new code</rigor-reason>
     <model-tier>sonnet</model-tier>

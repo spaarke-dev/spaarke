@@ -1155,6 +1155,166 @@
       "privilege": "prvWritesprk_invoicecorrection",
       "expectedDepth": "Deep",
       "feature": "Correction rows: native write hardening (ebilling-r1 iss028, EB-D-249)"
+    },
+    {
+      "gap": "APPONLY-AI-4013",
+      "role": "Spaarke Basic User",
+      "table": "sprk_aichatmessage",
+      "privilege": "prvReadsprk_AIChatMessage",
+      "expectedDepth": "Deep",
+      "feature": "AI run and chat rows: read and written only by the app, no client reads them (#4013, uac-r2 2026-12-09)"
+    },
+    {
+      "gap": "APPONLY-AI-4013",
+      "role": "Spaarke Basic User",
+      "table": "sprk_aichatsummary",
+      "privilege": "prvReadsprk_AIChatSummary",
+      "expectedDepth": "Deep",
+      "feature": "AI run and chat rows: read and written only by the app, no client reads them (#4013, uac-r2 2026-12-09)"
+    },
+    {
+      "gap": "APPONLY-AI-4013",
+      "role": "Spaarke Basic User",
+      "table": "sprk_playbooknoderun",
+      "privilege": "prvReadsprk_playbooknoderun",
+      "expectedDepth": "Global",
+      "feature": "AI run and chat rows: read and written only by the app, no client reads them (#4013, uac-r2 2026-12-09)"
+    },
+    {
+      "gap": "APPONLY-AI-4013",
+      "role": "Spaarke Basic User",
+      "table": "sprk_playbookrun",
+      "privilege": "prvReadsprk_playbookrun",
+      "expectedDepth": "Global",
+      "feature": "AI run and chat rows: read and written only by the app, no client reads them (#4013, uac-r2 2026-12-09)"
+    },
+    {
+      "gap": "APPONLY-AI-4013",
+      "role": "Spaarke Core User",
+      "table": "sprk_aichatmessage",
+      "privilege": "prvReadsprk_AIChatMessage",
+      "expectedDepth": "Deep",
+      "feature": "AI run and chat rows: read and written only by the app, no client reads them (#4013, uac-r2 2026-12-09)"
+    },
+    {
+      "gap": "APPONLY-AI-4013",
+      "role": "Spaarke Core User",
+      "table": "sprk_aichatsummary",
+      "privilege": "prvReadsprk_AIChatSummary",
+      "expectedDepth": "Deep",
+      "feature": "AI run and chat rows: read and written only by the app, no client reads them (#4013, uac-r2 2026-12-09)"
+    },
+    {
+      "gap": "APPONLY-AI-4013",
+      "role": "Spaarke Core User",
+      "table": "sprk_playbooknoderun",
+      "privilege": "prvReadsprk_playbooknoderun",
+      "expectedDepth": "Global",
+      "feature": "AI run and chat rows: read and written only by the app, no client reads them (#4013, uac-r2 2026-12-09)"
+    },
+    {
+      "gap": "APPONLY-AI-4013",
+      "role": "Spaarke Core User",
+      "table": "sprk_playbookrun",
+      "privilege": "prvReadsprk_playbookrun",
+      "expectedDepth": "Global",
+      "feature": "AI run and chat rows: read and written only by the app, no client reads them (#4013, uac-r2 2026-12-09)"
+    },
+    {
+      "gap": "PROCESSINGJOB-4025",
+      "role": "Spaarke Office Add In User",
+      "table": "sprk_processingjob",
+      "privilege": "prvAppendsprk_ProcessingJob",
+      "expectedDepth": "Basic",
+      "feature": "Processing job rows: written only by the app, end users keep Read (#4025, uac-r2 2026-12-09)"
+    },
+    {
+      "gap": "PROCESSINGJOB-4025",
+      "role": "Spaarke Office Add In User",
+      "table": "sprk_processingjob",
+      "privilege": "prvAppendTosprk_ProcessingJob",
+      "expectedDepth": "Basic",
+      "feature": "Processing job rows: written only by the app, end users keep Read (#4025, uac-r2 2026-12-09)"
+    },
+    {
+      "gap": "PROCESSINGJOB-4025",
+      "role": "Spaarke Office Add In User",
+      "table": "sprk_processingjob",
+      "privilege": "prvCreatesprk_ProcessingJob",
+      "expectedDepth": "Basic",
+      "feature": "Processing job rows: written only by the app, end users keep Read (#4025, uac-r2 2026-12-09)"
+    },
+    {
+      "gap": "PROCESSINGJOB-4025",
+      "role": "Spaarke Office Add In User",
+      "table": "sprk_processingjob",
+      "privilege": "prvDeletesprk_ProcessingJob",
+      "expectedDepth": "Basic",
+      "feature": "Processing job rows: written only by the app, end users keep Read (#4025, uac-r2 2026-12-09)"
+    },
+    {
+      "gap": "PROCESSINGJOB-4025",
+      "role": "Spaarke Office Add In User",
+      "table": "sprk_processingjob",
+      "privilege": "prvSharesprk_ProcessingJob",
+      "expectedDepth": "Basic",
+      "feature": "Processing job rows: written only by the app, end users keep Read (#4025, uac-r2 2026-12-09)"
+    },
+    {
+      "gap": "PROCESSINGJOB-4025",
+      "role": "Spaarke Office Add In User",
+      "table": "sprk_processingjob",
+      "privilege": "prvWritesprk_ProcessingJob",
+      "expectedDepth": "Basic",
+      "feature": "Processing job rows: written only by the app, end users keep Read (#4025, uac-r2 2026-12-09)"
+    },
+    {
+      "gap": "NOTIFICATIONOUTBOX-4168",
+      "role": "Spaarke Core User",
+      "table": "sprk_notificationoutbox",
+      "privilege": "prvAppendsprk_notificationoutbox",
+      "expectedDepth": "Deep",
+      "feature": "Notification outbox rows: written only by the app (#4168). The shipping release's expectations file carries, for Spaarke Core User: prvReadsprk_notificationoutbox PRESENT at Basic (Read Basic is required for the recipient to own the row), and prvCreatesprk_notificationoutbox, prvWritesprk_notificationoutbox, prvDeletesprk_notificationoutbox, prvAppendsprk_notificationoutbox, prvAppendTosprk_notificationoutbox and prvSharesprk_notificationoutbox ABSENT. Read Deep is lowered to Basic by the release's managed stage-and-upgrade import, which resets role depths; on DEV (unmanaged) Read is lowered to Basic by hand with the owner's go, then -Verify runs."
+    },
+    {
+      "gap": "NOTIFICATIONOUTBOX-4168",
+      "role": "Spaarke Core User",
+      "table": "sprk_notificationoutbox",
+      "privilege": "prvAppendTosprk_notificationoutbox",
+      "expectedDepth": "Deep",
+      "feature": "Notification outbox rows: written only by the app (#4168). The shipping release's expectations file carries, for Spaarke Core User: prvReadsprk_notificationoutbox PRESENT at Basic (Read Basic is required for the recipient to own the row), and prvCreatesprk_notificationoutbox, prvWritesprk_notificationoutbox, prvDeletesprk_notificationoutbox, prvAppendsprk_notificationoutbox, prvAppendTosprk_notificationoutbox and prvSharesprk_notificationoutbox ABSENT. Read Deep is lowered to Basic by the release's managed stage-and-upgrade import, which resets role depths; on DEV (unmanaged) Read is lowered to Basic by hand with the owner's go, then -Verify runs."
+    },
+    {
+      "gap": "NOTIFICATIONOUTBOX-4168",
+      "role": "Spaarke Core User",
+      "table": "sprk_notificationoutbox",
+      "privilege": "prvCreatesprk_notificationoutbox",
+      "expectedDepth": "Deep",
+      "feature": "Notification outbox rows: written only by the app (#4168). The shipping release's expectations file carries, for Spaarke Core User: prvReadsprk_notificationoutbox PRESENT at Basic (Read Basic is required for the recipient to own the row), and prvCreatesprk_notificationoutbox, prvWritesprk_notificationoutbox, prvDeletesprk_notificationoutbox, prvAppendsprk_notificationoutbox, prvAppendTosprk_notificationoutbox and prvSharesprk_notificationoutbox ABSENT. Read Deep is lowered to Basic by the release's managed stage-and-upgrade import, which resets role depths; on DEV (unmanaged) Read is lowered to Basic by hand with the owner's go, then -Verify runs."
+    },
+    {
+      "gap": "NOTIFICATIONOUTBOX-4168",
+      "role": "Spaarke Core User",
+      "table": "sprk_notificationoutbox",
+      "privilege": "prvDeletesprk_notificationoutbox",
+      "expectedDepth": "Deep",
+      "feature": "Notification outbox rows: written only by the app (#4168). The shipping release's expectations file carries, for Spaarke Core User: prvReadsprk_notificationoutbox PRESENT at Basic (Read Basic is required for the recipient to own the row), and prvCreatesprk_notificationoutbox, prvWritesprk_notificationoutbox, prvDeletesprk_notificationoutbox, prvAppendsprk_notificationoutbox, prvAppendTosprk_notificationoutbox and prvSharesprk_notificationoutbox ABSENT. Read Deep is lowered to Basic by the release's managed stage-and-upgrade import, which resets role depths; on DEV (unmanaged) Read is lowered to Basic by hand with the owner's go, then -Verify runs."
+    },
+    {
+      "gap": "NOTIFICATIONOUTBOX-4168",
+      "role": "Spaarke Core User",
+      "table": "sprk_notificationoutbox",
+      "privilege": "prvSharesprk_notificationoutbox",
+      "expectedDepth": "Deep",
+      "feature": "Notification outbox rows: written only by the app (#4168). The shipping release's expectations file carries, for Spaarke Core User: prvReadsprk_notificationoutbox PRESENT at Basic (Read Basic is required for the recipient to own the row), and prvCreatesprk_notificationoutbox, prvWritesprk_notificationoutbox, prvDeletesprk_notificationoutbox, prvAppendsprk_notificationoutbox, prvAppendTosprk_notificationoutbox and prvSharesprk_notificationoutbox ABSENT. Read Deep is lowered to Basic by the release's managed stage-and-upgrade import, which resets role depths; on DEV (unmanaged) Read is lowered to Basic by hand with the owner's go, then -Verify runs."
+    },
+    {
+      "gap": "NOTIFICATIONOUTBOX-4168",
+      "role": "Spaarke Core User",
+      "table": "sprk_notificationoutbox",
+      "privilege": "prvWritesprk_notificationoutbox",
+      "expectedDepth": "Deep",
+      "feature": "Notification outbox rows: written only by the app (#4168). The shipping release's expectations file carries, for Spaarke Core User: prvReadsprk_notificationoutbox PRESENT at Basic (Read Basic is required for the recipient to own the row), and prvCreatesprk_notificationoutbox, prvWritesprk_notificationoutbox, prvDeletesprk_notificationoutbox, prvAppendsprk_notificationoutbox, prvAppendTosprk_notificationoutbox and prvSharesprk_notificationoutbox ABSENT. Read Deep is lowered to Basic by the release's managed stage-and-upgrade import, which resets role depths; on DEV (unmanaged) Read is lowered to Basic by hand with the owner's go, then -Verify runs."
     }
   ]
 }

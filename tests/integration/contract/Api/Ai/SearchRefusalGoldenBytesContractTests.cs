@@ -101,6 +101,9 @@ public sealed class SearchRefusalGoldenBytesContractTests
         NoTenant,
         NoOid,
         NoToken,
+
+        /// <summary>oid + tid + bearer token, and every access read throws (Dataverse not answering): "could not check", never a denial (#3699).</summary>
+        AccessFaults,
     }
 
     private static string Json(string scope, string? entityType = null, string? entityId = null, IEnumerable<string>? documentIds = null)
@@ -161,6 +164,9 @@ public sealed class SearchRefusalGoldenBytesContractTests
             400, "Invalid Document Ids", "documentIds must be GUIDs. Invalid: a, b, c, d, e (+2 more)", "INVALID_DOCUMENT_IDS"),
         new("NoReadableDocuments", Documents, Json("documentIds", documentIds: [DocumentId]), Who.Full, 403, "Forbidden",
             "You do not have access to any of the requested documents.", "NO_READABLE_DOCUMENTS"),
+        // #3699: a request-phase check that could not run is "could not check" (503), never a denial. Fixed text; no mention of timeouts.
+        new("AccessCheckUnavailable", Documents, Json("entity", "matter", ParentId), Who.AccessFaults, 503, "Service Unavailable",
+            "We couldn't confirm your access to this record right now. Try again in a moment.", "ACCESS_CHECK_UNAVAILABLE"),
 
         // ── POST /api/ai/search/count ─────────────────────────────────────────────────────────────────────────────
         new("ScopeAllNotPermitted", Count, Json("all"), Who.Full, 403, "Forbidden",
@@ -220,6 +226,10 @@ public sealed class SearchRefusalGoldenBytesContractTests
     {
         var golden = Table[int.Parse(index)];
         await using var host = await GoldenHost.StartAsync();
+        if (golden.Caller == Who.AccessFaults)
+        {
+            host.Access.ThrowOnEveryCall = new HttpRequestException("dataverse unreachable");
+        }
 
         using var response = await host.PostAsync(golden.Route, golden.Body, golden.Caller);
         var raw = await response.Content.ReadAsStringAsync();
@@ -354,6 +364,8 @@ public sealed class SearchRefusalGoldenBytesContractTests
 
         public int IndexCalls => Volatile.Read(ref _indexCalls);
 
+        public PlaybookRouteAuthorizationContractTests.RecordingAccessDataSource Access { get; } = new();
+
         /// <summary>Runs inside the document index call, with the request's own context (lets a test change the request mid-flight).</summary>
         public Action<HttpContext>? OnSearch { get; set; }
 
@@ -382,7 +394,7 @@ public sealed class SearchRefusalGoldenBytesContractTests
 
             // Nobody holds any right: every access question the refusals reach is answered "none".
             var world = new AppOnlyDocumentWorld();
-            builder.Services.AddSingleton<IAccessDataSource>(new PlaybookRouteAuthorizationContractTests.RecordingAccessDataSource());
+            builder.Services.AddSingleton<IAccessDataSource>(Access);
             builder.Services.AddScoped<IAuthorizationRule, OperationAccessRule>();
             builder.Services.AddScoped<AuthorizationService>();
             builder.Services.AddStatedNarrowingCaller(() => NarrowingCallerMode.Internal, () => world);
