@@ -34,8 +34,8 @@ internal static class CompletionCodes
     internal const string NoTaskType = "rules.completion.no_task_type";
 
     /// <summary>
-    /// uac-r2 409a K3: the Task's link to its source Action is not the engine's (<see cref="EngineTaskOrigin"/>: the Task or the Action was not
-    /// created by this application, the Action is not engine-stamped, or the Task's intent key is not a CreateTask intent of that Action).
+    /// uac-r2 409a K3: the Task's link to its source Action is not the engine's (<see cref="EngineTaskOrigin"/>: the Task was not created by this
+    /// application, its intent key is not a CreateTask intent of that Action, or the Action does not exist).
     /// </summary>
     internal const string StampMismatch = "rules.completion.stamp_mismatch";
 
@@ -203,7 +203,7 @@ internal sealed class CompletionActionEnqueuer
             return new CompletionRecordResult(CompletionRecordState.Refused, CompletionCodes.NoSourceAction);
 
         // uac-r2 409a K3: the stamps are writer-only on BFF paths only, so the link to the Action is re-derived from what a person cannot set
-        // natively (the creators and the intent key) before anything is filed under that Action.
+        // natively (the Task's creator and its intent key) before anything is filed under that Action.
         var app = await _dataverse.GetCurrentIdentityIdAsync(ct).ConfigureAwait(false);
         if (await EngineTaskOrigin.RefusalAsync(_dataverse, task, parent, app, ct).ConfigureAwait(false) is { } refusal)
         {

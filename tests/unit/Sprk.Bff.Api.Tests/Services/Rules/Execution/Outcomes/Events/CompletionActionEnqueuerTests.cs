@@ -172,12 +172,22 @@ public sealed class CompletionActionEnqueuerTests
         _submitted.Should().BeEmpty();
     }
 
-    [Theory(DisplayName = "409a K3: a Task whose source Action was created by a person, on someone's behalf, or is not engine-stamped is refused stamp_mismatch")]
+    [Fact(DisplayName = "409a K3: a Task whose source Action does not exist is refused stamp_mismatch; nothing claimed")]
+    public async Task ATaskWhoseSourceActionIsGone_IsRefused()
+    {
+        _rows.TryRemove(SourceAction, out _);
+
+        var result = await Enqueuer().RecordAsync(Completed(RenewalTask, period: 2), EventOutcomeTestData.Catalog(), "corr-403", CancellationToken.None);
+
+        result.Should().Be(new CompletionRecordResult(CompletionRecordState.Refused, CompletionCodes.StampMismatch));
+        _claims.Rows.Should().BeEmpty();
+    }
+
+    [Theory(DisplayName = "409a K3 must-NOT-fire (coordinator correction): a Task under a person-recorded source Action records its completion Action")]
     [InlineData("person")]
     [InlineData("on-behalf")]
     [InlineData("not-engine")]
-    [InlineData("missing")]
-    public async Task ATaskWhoseSourceActionIsNotTheEngines_IsRefused(string how)
+    public async Task ATaskUnderAPersonRecordedAction_IsRecorded(string how)
     {
         switch (how)
         {
@@ -187,18 +197,15 @@ public sealed class CompletionActionEnqueuerTests
             case "on-behalf":
                 _rows[SourceAction]["createdonbehalfby"] = new EntityReference("systemuser", Person);
                 break;
-            case "not-engine":
-                _rows[SourceAction] = new Entity(EngineEventColumns.Table, SourceAction) { [EngineTaskOrigin.CreatedByColumn] = new EntityReference("systemuser", App) };
-                break;
             default:
-                _rows.TryRemove(SourceAction, out _);
+                _rows[SourceAction] = new Entity(EngineEventColumns.Table, SourceAction) { [EngineTaskOrigin.CreatedByColumn] = new EntityReference("systemuser", Person) };
                 break;
         }
 
         var result = await Enqueuer().RecordAsync(Completed(RenewalTask, period: 2), EventOutcomeTestData.Catalog(), "corr-403", CancellationToken.None);
 
-        result.Should().Be(new CompletionRecordResult(CompletionRecordState.Refused, CompletionCodes.StampMismatch));
-        _claims.Rows.Should().BeEmpty();
+        result.State.Should().Be(CompletionRecordState.Enqueued);
+        _claims.Rows.Should().ContainSingle().Which.Value.Create.SourceActionId.Should().Be(SourceAction);
     }
 
     [Theory(DisplayName = "409a K3: a stamped Task the application did not create, or whose intent key is not its own member's, is refused stamp_mismatch")]

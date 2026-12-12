@@ -56,8 +56,8 @@ internal static class ClosureCodes
     internal const string NotFound = "rules.closure.not_found";
 
     /// <summary>
-    /// uac-r2 409a K3: the Task's link to its source Action is not the engine's (<c>EngineTaskOrigin</c>): the Task or its Action was not created by
-    /// this application, the Action is not engine-stamped, or the Task's intent key is not a CreateTask intent of that Action. Nothing is written.
+    /// uac-r2 409a K3: the Task's link to its source Action is not the engine's (<c>EngineTaskOrigin</c>): the Task was not created by this
+    /// application, its intent key is not a CreateTask intent of that Action, or the Action does not exist. Nothing is written.
     /// </summary>
     internal const string StampMismatch = "rules.closure.stamp_mismatch";
 

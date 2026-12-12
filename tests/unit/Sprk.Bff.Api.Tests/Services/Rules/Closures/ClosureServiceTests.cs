@@ -423,12 +423,22 @@ public sealed class ClosureServiceTests
         NothingWritten();
     }
 
-    [Theory(DisplayName = "409a K3 must-fire: a Task whose source Action a person created (or on someone's behalf, or not engine-stamped, or gone) is 422 stamp_mismatch; nothing written")]
+    [Fact(DisplayName = "409a K3 must-fire: a Task whose source Action does not exist (or cannot be read app-only) is 422 stamp_mismatch; nothing written")]
+    public async Task TaskWhoseSourceActionIsGone_Is422()
+    {
+        _rig.Rows.TryRemove(ClosureTestRig.SourceAction, out _);
+
+        var result = await CloseAsync(ClosureTestRig.TaskA);
+
+        result.Refusal!.ErrorCode.Should().Be(ClosureCodes.StampMismatch);
+        NothingWritten();
+    }
+
+    [Theory(DisplayName = "409a K3 must-NOT-fire (coordinator correction): a Task under a person-recorded source Action (a person's create, on someone's behalf, not engine-stamped) still closes with its block")]
     [InlineData("person")]
     [InlineData("on-behalf")]
     [InlineData("not-engine")]
-    [InlineData("missing")]
-    public async Task TaskWhoseSourceActionIsNotTheEngines_Is422(string how)
+    public async Task TaskUnderAPersonRecordedAction_StillCloses(string how)
     {
         var action = _rig.Rows[ClosureTestRig.SourceAction];
         switch (how)
@@ -439,18 +449,18 @@ public sealed class ClosureServiceTests
             case "on-behalf":
                 action[EngineTaskOrigin.CreatedOnBehalfByColumn] = new EntityReference("systemuser", ClosureTestRig.Forger);
                 break;
-            case "not-engine":
-                action.Attributes.Remove(EngineEventColumns.Source);
-                break;
             default:
-                _rig.Rows.TryRemove(ClosureTestRig.SourceAction, out _);
+                action.Attributes.Remove(EngineEventColumns.Source);
                 break;
         }
 
         var result = await CloseAsync(ClosureTestRig.TaskA);
 
-        result.Refusal!.ErrorCode.Should().Be(ClosureCodes.StampMismatch);
-        NothingWritten();
+        result.Refusal.Should().BeNull();
+        result.Value!.SiblingsClosed.Should().Be(1);
+        result.Value.Completion.Should().Be(nameof(CompletionRecordState.Enqueued), "the enqueue asks the same rule and records the completion too");
+        _rig.Status(ClosureTestRig.TaskA).Should().Be(EventStatusCode.Completed);
+        _rig.Status(ClosureTestRig.SiblingB).Should().Be(EventStatusCode.Closed);
     }
 
     [Theory(DisplayName = "409a K3 must-fire: a stamped Task a person created, or whose intent key is not its member's under its Action, is 422 stamp_mismatch")]

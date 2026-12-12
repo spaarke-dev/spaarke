@@ -30,7 +30,7 @@ namespace Sprk.Bff.Api.Services.Rules.Closures;
 /// <see cref="ClosureCodes.CompletionNotEnqueued"/>.</para>
 /// <para><b>Stamps a person can forge natively (uac-r2 409a K3).</b> The engine stamp columns are writer-only on BFF paths only, not
 /// field-secured. So before (3) the Task's link to its source Action is re-derived from what a person cannot set (<see cref="EngineTaskOrigin"/>:
-/// the creators and the intent key; 422 <see cref="ClosureCodes.StampMismatch"/>), and in (6) a sibling is closed only when the stored block
+/// the Task's creator and its intent key; 422 <see cref="ClosureCodes.StampMismatch"/>), and in (6) a sibling is closed only when the stored block
 /// plan of the Task's run names it (a run that is not trusted: 422 <see cref="ClosureCodes.BlockPlanUntrusted"/>; no plan: the Task alone,
 /// <see cref="ClosureCodes.BlockPlanUnavailable"/>; a row the plan does not name: left open, <see cref="ClosureCodes.SiblingNotInPlan"/>).</para>
 /// <para><b>Identity.</b> The caller's rights are asked as the caller (the route filter, and <see cref="ClosureCaller.CanWrite"/> per sibling).
@@ -137,8 +137,8 @@ internal sealed class ClosureService
             return ClosureResult.Refused(StatusCodes.Status422UnprocessableEntity, ClosureCodes.NoSourceAction, "The Task names no source Action.");
 
         // uac-r2 409a K3: the stamps are writer-only on BFF paths only (not field-secured), so before anything acts on the source Action the link
-        // is re-derived from what a person cannot set natively: the Task and the Action created by this application, the Action engine-stamped,
-        // and the Task's intent key a CreateTask intent of that Action (EngineTaskOrigin).
+        // is re-derived from what a person cannot set natively: the Task created by this application and its intent key a CreateTask intent of that Action,
+        // which must exist (EngineTaskOrigin; a person-recorded Action is a valid source).
         var app = await _dataverse.GetCurrentIdentityIdAsync(ct).ConfigureAwait(false);
         if (await EngineTaskOrigin.RefusalAsync(_dataverse, task, action, app, ct).ConfigureAwait(false) is { } stampRefusal)
         {

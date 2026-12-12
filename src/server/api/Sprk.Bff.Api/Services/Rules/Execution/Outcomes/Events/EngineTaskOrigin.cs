@@ -12,19 +12,24 @@ namespace Sprk.Bff.Api.Services.Rules.Execution.Outcomes.Events;
 /// not field-secured, so a person with native Write on a row can re-point <c>sprk_sourceaction</c> or change <c>sprk_blockid</c>.
 /// </summary>
 /// <remarks>
-/// <para><b>What is trusted.</b> <c>createdby</c> (Dataverse sets it; a person cannot) and <c>sprk_intentkey</c>, set at create as the
+/// <para><b>What is trusted.</b> The Task's own columns only (the source Action's creator and stamps are not asked; see (3)): <c>createdby</c> (Dataverse sets it; a person cannot) and <c>sprk_intentkey</c>, set at create as the
 /// executor's alternate-key claim. The intent key of a Task the executor created is the CreateTask intent id of (source Action, rule key,
 /// rule version, member key) (<see cref="IntentId.Compute(string, string, int, IntentKind, string)"/>), so a Task re-pointed at another
 /// Action, or given another member key, no longer matches its own key.</para>
 /// <para><b>The check.</b> (1) The Task was created by this application's own identity, never on behalf of anyone. (2) Its intent key is a
 /// CreateTask intent id of its source Action, its rule key and its member key, for its stamped rule version or an earlier one (the key is the
 /// creating version's and is never rewritten; a recalculation may stamp a later version: the same derivation as the recalculation's
-/// <c>IsCreateTaskRow</c>, task 413a-3). (3) The source Action row is engine-stamped (<see cref="EngineEventColumns.IsEngineStamped"/>) and was
-/// created by this application's identity (the <c>RunRecorder.IntegrityOf</c> creator rule). Anything else, or a column that could not be
-/// read, fails (fail closed).</para>
-/// <para><b>Known limit (until the next SpaarkeMaster after 1.3.9.0 field-secures the non-key stamp columns).</b> A row already within a
-/// person's native Write reach can still be mis-stamped (its rule key, its dates); after this check that is an integrity issue of rows the
-/// person could already write, not an escalation to rows they could not.</para>
+/// <c>IsCreateTaskRow</c>, task 413a-3). (3) The source Action row exists and is readable app-only. Its creator and its stamps are NOT
+/// required (coordinator correction, 2026-12-11): source Actions include Actions a person records (FR-07, FR-19: docketed office actions,
+/// confirm closures), and the intent key already binds the Task to the Action id it was created for. Anything else, or a column that could
+/// not be read, fails (fail closed).</para>
+/// <para><b>Known limits (until the next SpaarkeMaster after 1.3.9.0 field-secures the stamp columns).</b> <c>sprk_intentkey</c> is not
+/// field-secured either, and the CreateTask intent id is computable, so a person with native Write on an app-created Task could re-point it
+/// AND set a matching intent key. <c>createdby</c> cannot be forged, so only engine-created Tasks within that person's Write reach are
+/// exposed; after this check that is an integrity issue of rows the person could already write, not an escalation to rows they could not.</para>
+/// <para><b>Fold-in.</b> <see cref="IsCreatedBy"/>, <see cref="IsCreateTaskRowOf"/> and <see cref="MaxRuleVersion"/> are the same predicates as
+/// task 413a-3's <c>EngineTaskRow.IsAppCreated</c>, <c>IsCreateTaskRowOf</c> and <c>MaxRuleVersion</c> (branch t413a3, not merged): when both
+/// branches meet, these fold into <c>EngineTaskRow</c> and <see cref="RefusalAsync"/> calls it.</para>
 /// <para><b>Component justification (CLAUDE.md section 11).</b> (1) Existing: <see cref="EngineEventColumns.IsEngineStamped"/> (the
 /// writer-only stamps, which a native write can set) and <c>RunRecorder.IntegrityOf</c> (the run row's writer). (2) Extension: neither ties a
 /// Task to its Action; this composes them with the intent key derivation the executor uses. It lives beside
@@ -49,20 +54,12 @@ internal static class EngineTaskOrigin
         EngineEventColumns.MemberKey, EngineEventColumns.IntentKey, EngineEventColumns.SourceAction, CreatedByColumn, CreatedOnBehalfByColumn,
     ];
 
-    private static readonly string[] ActionColumns =
-    [
-        EngineEventColumns.Source, EngineEventColumns.RuleKey, EngineEventColumns.RuleVersion, EngineEventColumns.ReleaseId, EngineEventColumns.ContentHash,
-        CreatedByColumn, CreatedOnBehalfByColumn,
-    ];
-
     /// <summary>Why a Task's link to its source Action is not the engine's (a fixed word for the log, never content).</summary>
     internal static class Reasons
     {
         internal const string TaskCreator = "task_creator";
         internal const string TaskIntent = "task_intent";
         internal const string ActionMissing = "action_missing";
-        internal const string ActionNotEngine = "action_not_engine";
-        internal const string ActionCreator = "action_creator";
     }
 
     /// <summary>True when <paramref name="row"/> was created by <paramref name="app"/> itself, never on behalf of anyone. Fail closed.</summary>
@@ -121,7 +118,8 @@ internal static class EngineTaskOrigin
     /// <summary>
     /// Null when <paramref name="task"/>'s link to <paramref name="action"/> is the engine's (see the class remarks); otherwise why not
     /// (<see cref="Reasons"/>). <paramref name="app"/> is this application's own identity (<see cref="IGenericEntityService.GetCurrentIdentityIdAsync"/>).
-    /// Reads the Action row app-only; a fault is thrown (the caller fails closed).
+    /// Reads the Action row app-only, for its existence only (a person-recorded Action is a valid source); a fault is thrown (the caller fails
+    /// closed).
     /// </summary>
     internal static async Task<string?> RefusalAsync(IGenericEntityService dataverse, Entity task, Guid action, Guid app, CancellationToken ct)
     {
@@ -132,13 +130,9 @@ internal static class EngineTaskOrigin
         if (!IsCreateTaskRowOf(task, action))
             return Reasons.TaskIntent;
 
-        var query = new QueryExpression(EngineEventColumns.Table) { ColumnSet = new ColumnSet(ActionColumns), TopCount = 1 };
+        var query = new QueryExpression(EngineEventColumns.Table) { ColumnSet = new ColumnSet($"{EngineEventColumns.Table}id"), TopCount = 1 };
         query.Criteria.AddCondition($"{EngineEventColumns.Table}id", ConditionOperator.Equal, action);
-        var row = (await dataverse.RetrieveMultipleAsync(query, ct).ConfigureAwait(false)).Entities.FirstOrDefault();
-        if (row is null)
-            return Reasons.ActionMissing;
-        if (!EngineEventColumns.IsEngineStamped(row))
-            return Reasons.ActionNotEngine;
-        return IsCreatedBy(row, app) ? null : Reasons.ActionCreator;
+        var exists = (await dataverse.RetrieveMultipleAsync(query, ct).ConfigureAwait(false)).Entities.Count > 0;
+        return exists ? null : Reasons.ActionMissing;
     }
 }
