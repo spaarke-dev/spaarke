@@ -123,6 +123,21 @@ public sealed class OfficeEmailFilingFacts
             return _callerRights.TryGetValue(recordId, out var rights) ? rights : DefaultCallerRights;
     }
 
+    /// <summary>The systemuser the probe double's own exchange (<c>GetCallerSystemUserIdAsync</c>) names when it succeeds.</summary>
+    public static Guid CallerSystemUserId { get; } = Guid.Parse("16200000-0000-4000-8000-0000000000c1");
+
+    /// <summary>
+    /// Task 162 fix round 1 (item 11): the caller's token cannot be exchanged (<c>GetCallerSystemUserIdAsync</c> answers null, as the
+    /// real probe does for a failed OBO exchange or WhoAmI). Off by default: the exchange succeeds.
+    /// </summary>
+    public bool CallerTokenExchangeFails { get; set; }
+
+    /// <summary>
+    /// Task 162 fix round 1 (C-2): called with each record id <c>GetCallerRightsForRecordsOrUnknownAsync</c> is asked about, before it
+    /// answers; the double then honours a cancelled token, as the real probe rethrows the caller's own cancellation per record.
+    /// </summary>
+    public Action<Guid>? OnCallerRightsRead { get; set; }
+
     /// <summary>
     /// C as an app-only read answers it: the seeded row, else the default (an unfiled email, no status). A new object each call, so a
     /// caller that stages onto it changes nothing held here.

@@ -948,8 +948,19 @@ public class OfficeTestWebAppFactory : WebApplicationFactory<Program>
                         EmailFiling.CallerRightsOf(recordId) ?? AccessRights.None);
                 probe.Setup(p => p.GetCallerRightsForRecordsOrUnknownAsync(
                         It.IsAny<string?>(), It.IsAny<IReadOnlyList<(string EntitySet, Guid RecordId)>>(), It.IsAny<CancellationToken>()))
-                    .ReturnsAsync((string? _, IReadOnlyList<(string EntitySet, Guid RecordId)> targets, CancellationToken _) =>
-                        (IReadOnlyList<AccessRights?>)targets.Select(t => EmailFiling.CallerRightsOf(t.RecordId)).ToArray());
+                    .ReturnsAsync((string? _, IReadOnlyList<(string EntitySet, Guid RecordId)> targets, CancellationToken ct) =>
+                    {
+                        // Task 162 fix round 1 (C-2): a test may act as a record is asked about (the caller disconnecting); a
+                        // cancelled request is then rethrown, as the real probe does per record.
+                        foreach (var target in targets)
+                            EmailFiling.OnCallerRightsRead?.Invoke(target.RecordId);
+                        ct.ThrowIfCancellationRequested();
+                        return (IReadOnlyList<AccessRights?>)targets.Select(t => EmailFiling.CallerRightsOf(t.RecordId)).ToArray();
+                    });
+                // Task 162 fix round 1 (item 11): the probe's own token exchange (OBO + WhoAmI). Succeeds unless a test says otherwise
+                // (OfficeEmailFilingFacts.CallerTokenExchangeFails).
+                probe.Setup(p => p.GetCallerSystemUserIdAsync(It.IsAny<string?>(), It.IsAny<CancellationToken>()))
+                    .ReturnsAsync(() => EmailFiling.CallerTokenExchangeFails ? (Guid?)null : OfficeEmailFilingFacts.CallerSystemUserId);
                 return probe.Object;
             });
         });
@@ -1396,6 +1407,19 @@ public sealed class OfficeVersionSaveWorld
 
         /// <summary>Task 155e (F3): the row's <c>sprk_accessinheritance</c> record, written in the create.</summary>
         public string? AccessInheritanceRecord { get; set; }
+
+        /// <summary>
+        /// Task 162 gate F1: the row was written by a save's <c>CreateDocumentAsync</c>, not seeded by a test. The test-world switch
+        /// <see cref="OfficeVersionSaveWorld.SecureContainerRowsBelongToTheirRecord"/> applies to SEEDED rows only, so a row the save
+        /// creates is read with exactly the links its create wrote.
+        /// </summary>
+        public bool CreatedBySave { get; set; }
+
+        /// <summary>
+        /// Task 162 gate F1: the row's field-secured copy of its item id (<c>sprk_graphitemidbound</c>), written by the create with the
+        /// SPE pointer (<c>DocumentPointerBinding</c>). Null on seeded rows (read with no copy, as a row not yet backfilled).
+        /// </summary>
+        public string? BoundItemId { get; set; }
     }
 
     public sealed class SpeItem
@@ -1404,6 +1428,16 @@ public sealed class OfficeVersionSaveWorld
         public required string Id { get; init; }
         public required string Name { get; init; }
         public List<byte[]> Versions { get; } = new();
+
+        /// <summary>
+        /// Task 162 gate pass 1 (K3): changes to the item that are not content (a rename, a property write). Each moves the item's
+        /// eTag, as SharePoint's does, but not its content hash.
+        /// </summary>
+        public int MetadataRevisions { get; set; }
+
+        /// <summary>The item's CURRENT eTag: moves with every version and every metadata revision.</summary>
+        public string ETag => $"\"{{{Id}}},{Versions.Count + MetadataRevisions}\"";
+
         public string WebUrl => $"https://contoso.sharepoint.com/contentstorage/{DriveId}/{Uri.EscapeDataString(Name)}";
     }
 
@@ -1430,6 +1464,46 @@ public sealed class OfficeVersionSaveWorld
 
     /// <summary>Stand-in for SPE's quickXorHash: equal bytes → equal hash.</summary>
     public static string Hash(byte[] bytes) => Convert.ToBase64String(System.Security.Cryptography.SHA256.HashData(bytes));
+
+    /// <summary>
+    /// Task 162 (#4105): when set, the items' live hash (and a seeded row's) is SPE's REAL <c>quickXorHash</c>
+    /// (<see cref="Sprk.Bff.Api.Services.Documents.SpeQuickXorHash"/>), the value the save computes before its upload, so the
+    /// lookups before and after the upload find the same canonical. Off by default: every other test keeps <see cref="Hash"/>.
+    /// </summary>
+    public bool UsesSpeQuickXorHash { get; set; }
+
+    /// <summary>The content hash this world stores and serves: <see cref="Hash"/>, or the real one under <see cref="UsesSpeQuickXorHash"/>.</summary>
+    public string ContentHash(byte[] bytes) =>
+        UsesSpeQuickXorHash ? Sprk.Bff.Api.Services.Documents.SpeQuickXorHash.Compute(bytes) : Hash(bytes);
+
+    /// <summary>
+    /// Task 162: when set, <c>RecordContainerResolver.ResolveOwningRecordAsync</c>'s claimant probes are answered from
+    /// <see cref="SecureRecords"/> (each a secure record claiming its container; no non-secure claimant). Off by default: those
+    /// probes answer empty, as before.
+    /// </summary>
+    public bool AnswersSecureContainerClaimants { get; set; }
+
+    /// <summary>
+    /// Task 162 fix round 1 (item 1): under <see cref="AnswersSecureContainerClaimants"/>, a document row stored in a
+    /// <see cref="SecureRecords"/> container reads with that record's link column set (it belongs to the record), so the
+    /// document-pointer check's container half holds. On by default; a test turns it off for a row that does not belong.
+    /// </summary>
+    public bool SecureContainerRowsBelongToTheirRecord { get; set; } = true;
+
+    /// <summary>
+    /// Task 162 gate F1: a document row is read with its field-secured item-id copy (<see cref="DocumentRow.BoundItemId"/>) when it
+    /// has one. On by default; a seeding proof turns it off to show which test depends on the copy.
+    /// </summary>
+    public bool ReturnsBoundItemIds { get; set; } = true;
+
+    /// <summary>Task 162 gate F1 round (K4): called with the item id when a permanent delete answers 412, before it throws.</summary>
+    public Action<string>? OnPermanentDeletePreconditionFailed { get; set; }
+
+    /// <summary>Task 162: every canonical lookup by content hash (the content dedup's query), in order, by the hash asked.</summary>
+    public List<string> CanonicalHashQueries { get; } = new();
+
+    /// <summary>Task 162 fix round 1 (item 4): every canonical lookup by content hash throws, as a Dataverse fault does. Off by default.</summary>
+    public bool FailCanonicalHashLookups { get; set; }
 
     /// <summary>Seeds an existing Spaarke document: an SPE item with ONE version, and its row.</summary>
     public (Guid DocumentId, string ItemId) SeedDocument(
@@ -1460,7 +1534,7 @@ public sealed class OfficeVersionSaveWorld
             FileName = fileName,
             FileSize = bytes.Length,
             FilePath = item.WebUrl,
-            CanonicalHash = linkedHash ?? Hash(bytes),
+            CanonicalHash = linkedHash ?? ContentHash(bytes),
             CanonicalDocumentId = linkedToCanonical,
             DocumentName = documentName,
             MatterId = matterId,
@@ -1715,6 +1789,22 @@ public sealed class OfficeVersionSaveWorld
                     // Task 155e (F3): the rest of the row's filing as its create wrote it: an attachments add copies it.
                     foreach (var (column, record) in row.OtherFilingLinks)
                         document[column] = record;
+                    // Task 162 fix round 1 (item 1): a row stored in a secure record's claimed container belongs to that record
+                    // (its own link column), as a row the BFF placed there does, so the pointer check's container half holds.
+                    // Task 162 gate F1 (uac-r2 condition 3): SEEDED rows only. A row the save created reads with the links its create
+                    // wrote, so a test sees the real link.
+                    if (AnswersSecureContainerClaimants && SecureContainerRowsBelongToTheirRecord && !row.CreatedBySave
+                        && row.DriveId is { } rowDrive)
+                    {
+                        foreach (var ((secureEntity, secureId), secureContainer) in SecureRecords)
+                        {
+                            if (string.Equals(secureContainer, rowDrive, StringComparison.Ordinal) && !document.Contains(secureEntity))
+                                document[secureEntity] = new Microsoft.Xrm.Sdk.EntityReference(secureEntity, secureId);
+                        }
+                    }
+                    // Task 162 gate F1: the field-secured copy of the item id, when the row has one (the pointer check compares it).
+                    if (row.BoundItemId is { } boundItemId && ReturnsBoundItemIds)
+                        document[Spaarke.Dataverse.DocumentPointerBinding.BoundItemIdColumn] = boundItemId;
                     if (row.OwningTeamId is { } owningTeamId)
                         document["ownerid"] = new Microsoft.Xrm.Sdk.EntityReference("team", owningTeamId);
                     if (row.AccessPermission is { } accessPermission)
@@ -1824,7 +1914,11 @@ public sealed class OfficeVersionSaveWorld
                 Documents[id].DriveId = pointer.DriveId;
                 Documents[id].ItemId = pointer.ItemId;
                 Documents[id].FilePath = pointer.WebUrl;
+                // Task 162 gate F1: the create writes the field-secured copy of the item id with the pointer, as Dataverse stores it.
+                Documents[id].BoundItemId = pointer.ItemId;
             }
+
+            Documents[id].CreatedBySave = true;
             // Task 055: the SAVER holds rights on the document they just created. In real Dataverse that is
             // simply true — the row is created in their business unit and their role grants Read/Write on
             // sprk_document. This world granted rights ONLY through SeedDocument, so every save-created
@@ -2175,6 +2269,12 @@ public sealed class OfficeVersionSaveWorld
     public bool FailDocumentReferenceLookup { get; set; }
 
     /// <summary>
+    /// Task 162 fix round 1 (item 7): <c>sprk_document</c> columns in which a row names EVERY item (a row that references the item
+    /// through that column only). Answered by the item-reference read (see <see cref="RetrieveMultiple"/>).
+    /// </summary>
+    public HashSet<string> DocumentRowsReferenceEveryItemBy { get; } = new(StringComparer.Ordinal);
+
+    /// <summary>
     /// The three query shapes the save path issues; every other query answers empty, exactly as this fixture
     /// always did. Seeded rows are active.
     /// <list type="bullet">
@@ -2187,7 +2287,8 @@ public sealed class OfficeVersionSaveWorld
     /// whose <c>sprk_graphdriveid</c> AND <c>sprk_filename</c> both equal the collision's, top 1.</item>
     /// </list>
     /// </summary>
-    internal Microsoft.Xrm.Sdk.EntityCollection RetrieveMultiple(Microsoft.Xrm.Sdk.Query.QueryExpression query)
+    internal Microsoft.Xrm.Sdk.EntityCollection RetrieveMultiple(
+        Microsoft.Xrm.Sdk.Query.QueryExpression query, CancellationToken cancellationToken = default)
     {
         var result = new Microsoft.Xrm.Sdk.EntityCollection();
         if (string.Equals(query.EntityName, "businessunit", StringComparison.Ordinal))
@@ -2198,6 +2299,39 @@ public sealed class OfficeVersionSaveWorld
             // Task 161 (A): the Secure Record owner team in the opted-in Secure unit, if the test set one.
             if (SecureRecordOwnerTeamId is { } secureTeam)
                 result.Entities.Add(new Microsoft.Xrm.Sdk.Entity("team", secureTeam));
+            return result;
+        }
+        if (AnswersSecureContainerClaimants
+            && query.Criteria.Conditions.Any(c =>
+                c.AttributeName == "sprk_containerid" && c.Operator == Microsoft.Xrm.Sdk.Query.ConditionOperator.Like))
+        {
+            // Task 162: the resolver's claimant probes. Pass 1 (sprk_issecure = true) finds the secure records of this table with
+            // their containers (the resolver compares the container itself); pass 2 (co-mingling) finds no non-secure claimant.
+            if (query.Criteria.Conditions.Any(c =>
+                    c.AttributeName == "sprk_issecure" && c.Operator == Microsoft.Xrm.Sdk.Query.ConditionOperator.Equal))
+            {
+                foreach (var ((entity, id), container) in SecureRecords)
+                {
+                    if (string.Equals(entity, query.EntityName, StringComparison.OrdinalIgnoreCase) && !string.IsNullOrWhiteSpace(container))
+                        result.Entities.Add(new Microsoft.Xrm.Sdk.Entity(entity, id) { ["sprk_containerid"] = container });
+                }
+            }
+
+            return result;
+        }
+        if (string.Equals(query.EntityName, "sprk_communicationattachment", StringComparison.Ordinal)
+            && query.Criteria.Conditions.FirstOrDefault(c =>
+                c.AttributeName == "sprk_graphitemid" && c.Operator == Microsoft.Xrm.Sdk.Query.ConditionOperator.Equal)
+                is { Values: [string referencedItemId] })
+        {
+            // Task 162: the upload-removal reference check on attachment rows.
+            lock (_gate)
+                AttachmentReferenceQueries.Add(referencedItemId);
+            cancellationToken.ThrowIfCancellationRequested();
+            if (FailAttachmentReferenceLookup)
+                throw new InvalidOperationException("Test: the sprk_communicationattachment item-reference lookup failed.");
+            if (AttachmentRowsReferenceEveryItem)
+                result.Entities.Add(new Microsoft.Xrm.Sdk.Entity("sprk_communicationattachment", Guid.NewGuid()));
             return result;
         }
         if (!string.Equals(query.EntityName, DocumentEntityName, StringComparison.Ordinal))
@@ -2234,6 +2368,10 @@ public sealed class OfficeVersionSaveWorld
             c.AttributeName == "sprk_graphitemid" && c.Operator == Microsoft.Xrm.Sdk.Query.ConditionOperator.Equal);
         if (itemCondition is not null && conditions.All(c => c.AttributeName != "sprk_canonicalhash"))
         {
+            // Task 162 fix round 1: the test's hook (the request aborted, the item reclaimed), then the token, as Dataverse honours it.
+            if (itemCondition.Values is [string recheckedItemId])
+                OnUploadReferenceRecheck?.Invoke(recheckedItemId);
+            cancellationToken.ThrowIfCancellationRequested();
             if (FailDocumentReferenceLookup)
                 throw new InvalidOperationException("Test: the sprk_document file-reference lookup failed.");
 
@@ -2245,6 +2383,20 @@ public sealed class OfficeVersionSaveWorld
                                  string.Equals(r.ItemId, itemId, StringComparison.OrdinalIgnoreCase)))
                     {
                         result.Entities.Add(new Microsoft.Xrm.Sdk.Entity(DocumentEntityName, row.Id));
+                    }
+
+                    // Task 162 fix round 1 (item 7): a row that names every item in ONE other column only. It matches an OR read
+                    // with a condition on that column, and an AND read only when every condition is on that column.
+                    foreach (var column in DocumentRowsReferenceEveryItemBy)
+                    {
+                        bool OnThisColumn(Microsoft.Xrm.Sdk.Query.ConditionExpression c) =>
+                            c.AttributeName == column && c.Operator == Microsoft.Xrm.Sdk.Query.ConditionOperator.Equal
+                            && c.Values is [string value] && string.Equals(value, itemId, StringComparison.OrdinalIgnoreCase);
+                        var matches = query.Criteria.FilterOperator == Microsoft.Xrm.Sdk.Query.LogicalOperator.Or
+                            ? conditions.Any(OnThisColumn)
+                            : conditions.All(OnThisColumn);
+                        if (matches)
+                            result.Entities.Add(new Microsoft.Xrm.Sdk.Entity(DocumentEntityName, Guid.NewGuid()));
                     }
                 }
             }
@@ -2264,6 +2416,9 @@ public sealed class OfficeVersionSaveWorld
 
         lock (_gate)
         {
+            CanonicalHashQueries.Add(hash);
+            if (FailCanonicalHashLookups)
+                throw new InvalidOperationException("Test: the canonical lookup by content hash failed.");
             var canonical = Documents.Values.FirstOrDefault(r =>
                 string.Equals(r.CanonicalHash, hash, StringComparison.Ordinal) && r.CanonicalDocumentId is null);
             if (canonical is not null)
@@ -2374,6 +2529,8 @@ public sealed class OfficeVersionSaveWorld
                 var newItem = new SpeItem { DriveId = driveId, Id = $"item-{Guid.NewGuid():N}", Name = renamed };
                 newItem.Versions.Add(bytes);
                 SpeItems[newItem.Id] = newItem;
+                UploadedItems.Add((driveId, newItem.Id));
+                UploadedETags.Add(newItem.ETag);
                 return Handle(newItem, bytes.Length);
             }
 
@@ -2382,6 +2539,8 @@ public sealed class OfficeVersionSaveWorld
             if (existing is null)
                 SpeItems[item.Id] = item;
             item.Versions.Add(bytes);
+            UploadedItems.Add((driveId, item.Id));
+            UploadedETags.Add(item.ETag);
             return Handle(item, bytes.Length);
         }
     }
@@ -2414,11 +2573,22 @@ public sealed class OfficeVersionSaveWorld
         }
     }
 
+    /// <summary>Task 162 gate F1 round (K4): an item's current metadata (its eTag moves with content and metadata changes).</summary>
+    internal FileHandleDto? CurrentMetadata(string driveId, string itemId)
+    {
+        lock (_gate)
+        {
+            return SpeItems.TryGetValue(itemId, out var item) && string.Equals(item.DriveId, driveId, StringComparison.Ordinal)
+                ? Handle(item, item.Versions[^1].Length)
+                : null;
+        }
+    }
+
     internal string? LiveHash(string itemId)
     {
         lock (_gate)
         {
-            return SpeItems.TryGetValue(itemId, out var item) ? Hash(item.Versions[^1]) : null;
+            return SpeItems.TryGetValue(itemId, out var item) ? ContentHash(item.Versions[^1]) : null;
         }
     }
 
@@ -2444,14 +2614,80 @@ public sealed class OfficeVersionSaveWorld
         }
     }
 
-    internal bool Delete(string itemId)
+    internal bool Delete(string itemId, CancellationToken cancellationToken = default)
     {
+        cancellationToken.ThrowIfCancellationRequested();
         lock (_gate)
         {
+            if (FailRecycleDeletes)
+                throw new InvalidOperationException("Test: Failed to delete file: Graph refused the delete (status 403).");
+            DeletedItemIds.Add(itemId);
+            RecycledItemIds.Add(itemId);
+            return SpeItems.Remove(itemId);
+        }
+    }
+
+    /// <summary>Task 162: items removed by the recycle-bin delete (<c>SpeFileStore.DeleteFileAsync</c>); also in <see cref="DeletedItemIds"/>.</summary>
+    public List<string> RecycledItemIds { get; } = new();
+
+    /// <summary>Task 162 fix round 1 (item 2): when set, the recycle-bin delete throws (Graph refused it).</summary>
+    public bool FailRecycleDeletes { get; set; }
+
+    /// <summary>
+    /// Task 162 fix round 1 (items 2, 6): called with the item id when the <c>sprk_document</c> item-reference read is asked
+    /// (the first step of the own-upload removal), before it answers: a test aborts the request here, or reclaims the item.
+    /// </summary>
+    public Action<string>? OnUploadReferenceRecheck { get; set; }
+
+    /// <summary>
+    /// Task 162: items removed by the permanent delete (<c>SpeFileStore.PermanentDeleteAsync</c>), as the (drive, item) the call
+    /// named; also in <see cref="DeletedItemIds"/>, which holds every removal of either kind.
+    /// </summary>
+    public List<(string DriveId, string ItemId)> PermanentlyDeletedItems { get; } = new();
+
+    /// <summary>Task 162: when set, the permanent delete throws (Graph refused it, or the action is not supported).</summary>
+    public bool FailPermanentDeletes { get; set; }
+
+    /// <summary>Task 162: every (drive, item) a create upload returned, in order.</summary>
+    public List<(string DriveId, string ItemId)> UploadedItems { get; } = new();
+
+    /// <summary>Task 162 gate pass 1 (K3): the eTag each create upload returned, in the order of <see cref="UploadedItems"/>.</summary>
+    public List<string> UploadedETags { get; } = new();
+
+    /// <summary>Task 162 gate pass 1 (K3): the <c>If-Match</c> each permanent delete was sent with, in order.</summary>
+    public List<string> PermanentDeleteIfMatches { get; } = new();
+
+    /// <summary>
+    /// Task 162 (K3 in gate pass 1): the permanent delete, conditional on <paramref name="ifMatch"/> as Graph's is: an item whose
+    /// eTag moved since answers 412 (the facade's <see cref="EtagPreconditionFailedException"/>) and is not deleted.
+    /// </summary>
+    internal bool PermanentDelete(string driveId, string itemId, string ifMatch, CancellationToken cancellationToken = default)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        lock (_gate)
+        {
+            PermanentDeleteIfMatches.Add(ifMatch);
+            if (FailPermanentDeletes)
+                throw new InvalidOperationException("Test: Failed to permanently delete the item (status 403).");
+            if (SpeItems.TryGetValue(itemId, out var current) && !string.Equals(current.ETag, ifMatch, StringComparison.Ordinal))
+            {
+                OnPermanentDeletePreconditionFailed?.Invoke(itemId);
+                throw new EtagPreconditionFailedException(itemId, ifMatch);
+            }
+            PermanentlyDeletedItems.Add((driveId, itemId));
             DeletedItemIds.Add(itemId);
             return SpeItems.Remove(itemId);
         }
     }
+
+    /// <summary>Task 162: when set, every <c>sprk_communicationattachment</c> item-reference read finds a row (the item is referenced).</summary>
+    public bool AttachmentRowsReferenceEveryItem { get; set; }
+
+    /// <summary>Task 162: when set, the <c>sprk_communicationattachment</c> item-reference read throws.</summary>
+    public bool FailAttachmentReferenceLookup { get; set; }
+
+    /// <summary>Task 162: the item ids the <c>sprk_communicationattachment</c> item-reference read was asked about.</summary>
+    public List<string> AttachmentReferenceQueries { get; } = new();
 
     private static FileHandleDto Handle(SpeItem item, long size) => new(
         Id: item.Id,
@@ -2460,7 +2696,7 @@ public sealed class OfficeVersionSaveWorld
         Size: size,
         CreatedDateTime: DateTimeOffset.UtcNow,
         LastModifiedDateTime: DateTimeOffset.UtcNow,
-        ETag: $"\"{{{item.Id}}},{item.Versions.Count}\"",
+        ETag: item.ETag,
         IsFolder: false,
         WebUrl: item.WebUrl);
 
@@ -2744,7 +2980,7 @@ public class OfficeVersionSaveTestWebAppFactory : OfficeTestWebAppFactory, IShar
             // as before), so the editable LINK a byte-identical "Save as new document" writes is observable.
             dataverse
                 .Setup(d => d.RetrieveMultipleAsync(It.IsAny<Microsoft.Xrm.Sdk.Query.QueryExpression>(), It.IsAny<CancellationToken>()))
-                .ReturnsAsync((Microsoft.Xrm.Sdk.Query.QueryExpression query, CancellationToken _) => World.RetrieveMultiple(query));
+                .ReturnsAsync((Microsoft.Xrm.Sdk.Query.QueryExpression query, CancellationToken ct) => World.RetrieveMultiple(query, ct));
             // Task 080 review (F1): the secure-record read RecordContainerResolver makes. Null for anything the world
             // has not registered as secure — the loose mock's previous answer, so no other test changes.
             dataverse
@@ -2821,7 +3057,15 @@ public class OfficeVersionSaveTestWebAppFactory : OfficeTestWebAppFactory, IShar
             spe.Setup(s => s.DownloadFileAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<CancellationToken>()))
                 .ReturnsAsync((string _, string itemId, CancellationToken _) => World.Download(itemId));
             spe.Setup(s => s.DeleteFileAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<CancellationToken>()))
-                .ReturnsAsync((string _, string itemId, CancellationToken _) => World.Delete(itemId));
+                .ReturnsAsync((string _, string itemId, CancellationToken ct) => World.Delete(itemId, ct));
+            // Task 162: the permanent delete of the save's own upload (World.FailPermanentDeletes makes it throw; gate pass 1 K3: a
+            // moved eTag answers 412).
+            spe.Setup(s => s.PermanentDeleteAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<string>(), It.IsAny<CancellationToken>()))
+                .Returns((string driveId, string itemId, string ifMatch, CancellationToken ct) =>
+                    Task.FromResult(World.PermanentDelete(driveId, itemId, ifMatch, ct)));
+            // Task 162 gate F1 round (K4): the item's CURRENT metadata (its eTag), app-only and uncached; null for an unknown item.
+            spe.Setup(s => s.GetFileMetadataUncachedAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<CancellationToken>()))
+                .ReturnsAsync((string driveId, string itemId, CancellationToken _) => World.CurrentMetadata(driveId, itemId));
             services.RemoveAll<SpeFileStore>();
             services.AddScoped(_ => spe.Object);
 

@@ -217,6 +217,63 @@ public class DriveItemOperations
         }
     }
 
+    /// <summary>
+    /// spaarkeai-word-add-in-r1 task 162 (#4105): permanently deletes a drive item — the driveItem <c>permanentDelete</c> action
+    /// (<c>POST /drives/{driveId}/items/{itemId}/permanentDelete</c>), which skips the container's recycle bin. <c>true</c> when
+    /// Graph accepted it, <c>false</c> when the item was not found; any other Graph error throws. App-only through the ownership
+    /// guard, exactly as <see cref="DeleteFileAsync"/>. Ids only in the log.
+    /// Task 162 gate pass 1 (K3): always conditional. <paramref name="ifMatch"/> (the eTag the caller's own upload returned) is sent
+    /// as <c>If-Match</c>, so Graph deletes the item only if it has not changed since; a changed item answers 412, which throws
+    /// <see cref="EtagPreconditionFailedException"/> and deletes nothing. A blank tag is refused before any request.
+    /// </summary>
+    public async Task<bool> PermanentDeleteFileAsync(
+        string driveId,
+        string itemId,
+        string ifMatch,
+        CancellationToken ct = default)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(ifMatch);
+
+        var activity = Activity.Current;
+        activity?.SetTag("operation", "PermanentDeleteFile");
+        activity?.SetTag("driveId", driveId);
+        activity?.SetTag("itemId", itemId);
+
+        // Ownership outside the try: a refusal is a 404 spe_container_not_owned, never a silent result (task 227d).
+        var graphClient = await _ownership.ForOwnedContainerAsync(driveId, ct);
+
+        try
+        {
+            await graphClient.Drives[driveId].Items[itemId].PermanentDelete
+                .PostAsync(requestConfiguration => requestConfiguration.Headers.Add("If-Match", ifMatch), cancellationToken: ct);
+
+            if (_metadataCache != null)
+            {
+                await _metadataCache.InvalidateFileMetadataAsync(driveId, itemId);
+                await _metadataCache.InvalidateFolderListingAsync(driveId, null);
+            }
+
+            return true;
+        }
+        catch (ODataError ex) when (ex.ResponseStatusCode == (int)System.Net.HttpStatusCode.NotFound)
+        {
+            _logger.LogWarning("Permanent delete: item {ItemId} not found in drive {DriveId}", itemId, driveId);
+            return false;
+        }
+        catch (ODataError ex) when (ex.ResponseStatusCode == (int)System.Net.HttpStatusCode.PreconditionFailed)
+        {
+            // K3: the item changed after the caller's upload; nothing was deleted.
+            _logger.LogWarning("Permanent delete of item {ItemId} in drive {DriveId} refused: the item changed (If-Match)", itemId, driveId);
+            throw new EtagPreconditionFailedException(itemId, ifMatch, ex);
+        }
+        catch (ODataError ex)
+        {
+            _logger.LogWarning("Permanent delete of item {ItemId} in drive {DriveId} refused by Graph (status {Status})",
+                itemId, driveId, ex.ResponseStatusCode);
+            throw new InvalidOperationException($"Failed to permanently delete the item (status {ex.ResponseStatusCode}).", ex);
+        }
+    }
+
     public async Task<FileHandleDto?> GetFileMetadataAsync(
         string driveId,
         string itemId,
