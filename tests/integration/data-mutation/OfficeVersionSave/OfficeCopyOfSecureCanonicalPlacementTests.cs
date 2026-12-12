@@ -439,10 +439,18 @@ public sealed class OfficeCopyOfSecureCanonicalPlacementTests
 
     // ── Must fire: a referenced upload, or one whose references cannot be read, is never deleted at all ──────────────────────
 
+    /// <remarks>Fix round 1 (item 7): a row per <c>sprk_document</c> column that holds a drive item id
+    /// (<see cref="OfficeDocumentPersistence.DocumentItemReferenceColumns"/>); a document naming the upload in any ONE of them
+    /// keeps it, so the read ORs them.</remarks>
     [Theory]
     [InlineData("an attachment row references it")]
     [InlineData("the attachment read fails")]
     [InlineData("the document read fails")]
+    [InlineData("a document names it in sprk_graphitemid")]
+    [InlineData("a document names it in sprk_graphitemidbound")]
+    [InlineData("a document names it in sprk_driveitemid")]
+    [InlineData("a document names it in spk_fileviewerid")]
+    [InlineData("a document names it in sprk_parentgraphitemid")]
     public async Task AnUploadThatIsReferenced_OrWhoseReferencesCannotBeRead_IsNeverDeleted(string why)
     {
         var world = NewWorld(realHash: false, claimed: false);
@@ -451,6 +459,9 @@ public sealed class OfficeCopyOfSecureCanonicalPlacementTests
         world.AttachmentRowsReferenceEveryItem = why == "an attachment row references it";
         world.FailAttachmentReferenceLookup = why == "the attachment read fails";
         world.FailDocumentReferenceLookup = why == "the document read fails";
+        const string NamedIn = "a document names it in ";
+        if (why.StartsWith(NamedIn))
+            world.DocumentRowsReferenceEveryItemBy.Add(why[NamedIn.Length..]);
 
         var refused = await PostAsync(OfficeVersionSaveWorld.NewDocumentSave(CopyFileName, Content));
 
@@ -459,7 +470,7 @@ public sealed class OfficeCopyOfSecureCanonicalPlacementTests
         world.DeletedItemIds.Should().BeEmpty(why);
         world.PermanentlyDeletedItems.Should().BeEmpty(why);
         world.SpeItems.Should().ContainKey(upload.ItemId, "the item is kept");
-        if (why != "the document read fails")
+        if (why.Contains("attachment"))
         {
             world.AttachmentReferenceQueries.Should().Equal(new[] { upload.ItemId }, "attachment rows were asked about this item");
         }

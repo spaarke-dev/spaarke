@@ -2208,6 +2208,12 @@ public sealed class OfficeVersionSaveWorld
     public bool FailDocumentReferenceLookup { get; set; }
 
     /// <summary>
+    /// Task 162 fix round 1 (item 7): <c>sprk_document</c> columns in which a row names EVERY item (a row that references the item
+    /// through that column only). Answered by the item-reference read (see <see cref="RetrieveMultiple"/>).
+    /// </summary>
+    public HashSet<string> DocumentRowsReferenceEveryItemBy { get; } = new(StringComparer.Ordinal);
+
+    /// <summary>
     /// The three query shapes the save path issues; every other query answers empty, exactly as this fixture
     /// always did. Seeded rows are active.
     /// <list type="bullet">
@@ -2316,6 +2322,20 @@ public sealed class OfficeVersionSaveWorld
                                  string.Equals(r.ItemId, itemId, StringComparison.OrdinalIgnoreCase)))
                     {
                         result.Entities.Add(new Microsoft.Xrm.Sdk.Entity(DocumentEntityName, row.Id));
+                    }
+
+                    // Task 162 fix round 1 (item 7): a row that names every item in ONE other column only. It matches an OR read
+                    // with a condition on that column, and an AND read only when every condition is on that column.
+                    foreach (var column in DocumentRowsReferenceEveryItemBy)
+                    {
+                        bool OnThisColumn(Microsoft.Xrm.Sdk.Query.ConditionExpression c) =>
+                            c.AttributeName == column && c.Operator == Microsoft.Xrm.Sdk.Query.ConditionOperator.Equal
+                            && c.Values is [string value] && string.Equals(value, itemId, StringComparison.OrdinalIgnoreCase);
+                        var matches = query.Criteria.FilterOperator == Microsoft.Xrm.Sdk.Query.LogicalOperator.Or
+                            ? conditions.Any(OnThisColumn)
+                            : conditions.All(OnThisColumn);
+                        if (matches)
+                            result.Entities.Add(new Microsoft.Xrm.Sdk.Entity(DocumentEntityName, Guid.NewGuid()));
                     }
                 }
             }

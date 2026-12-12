@@ -43,6 +43,23 @@ public class OfficeDocumentPersistence
     private const string CommunicationAttachmentIdAttribute = "sprk_communicationattachmentid";
 
     /// <summary>
+    /// Task 162 fix round 1 (item 7): every <c>sprk_document</c> column that holds a drive item id, so a row naming the upload in
+    /// ANY of them keeps it (the own-upload removal's reference re-check). Each is proven from code:
+    /// <c>sprk_graphitemid</c> (the pointer); <c>sprk_graphitemidbound</c> (<c>DocumentPointerBinding.BoundItemIdColumn</c>, the
+    /// field-secured copy of the pointer); <c>sprk_driveitemid</c> and <c>spk_fileviewerid</c> (the legacy copies of the item id
+    /// <c>DocumentContainerRelocator.ReKeyedOwnColumns</c> re-keys); <c>sprk_parentgraphitemid</c> (a child attachment document's
+    /// parent item, written by <c>UploadFinalizationWorker</c> through <c>CreateDocumentRequest.ParentGraphItemId</c>).
+    /// </summary>
+    internal static readonly string[] DocumentItemReferenceColumns =
+    [
+        GraphItemIdAttribute,
+        DocumentPointerBinding.BoundItemIdColumn,
+        "sprk_driveitemid",
+        "spk_fileviewerid",
+        "sprk_parentgraphitemid",
+    ];
+
+    /// <summary>
     /// Task 055: the FOUR direct association slots, in task 012's shipped precedence order. Closed set —
     /// `notes/026-slot-scope-decision.md` §1: the Office save path writes ONLY this family, never any of the
     /// twelve `sprk_related*` columns, so a collision target filed by this add-in is always found here.
@@ -622,19 +639,58 @@ public class OfficeDocumentPersistence
 
     /// <summary>
     /// spaarkeai-word-add-in-r1 task 162 (#4105): may THIS request's own upload be deleted for good? <c>true</c> ONLY when
-    /// successful reads show that no row references the drive item: no <c>sprk_document</c>
-    /// (<see cref="IsUploadUnreferencedAsync"/>) and no <c>sprk_communicationattachment</c> (whose <c>sprk_graphitemid</c> holds
-    /// an attachment's own item). A version row (<c>sprk_fileversion</c>) carries no drive-item column; it reaches a file only
-    /// through its <c>sprk_document</c>, which the first read covers. Fail-safe: a failed read answers <c>false</c>, and nothing is
-    /// deleted. Ids only in the log.
+    /// successful reads show that no row references the drive item: no <c>sprk_document</c> names it in any
+    /// <see cref="DocumentItemReferenceColumns"/> column (fix round 1, item 7: one read, the columns ORed, any state), and no
+    /// <c>sprk_communicationattachment</c> (whose <c>sprk_graphitemid</c> holds an attachment's own item). A version row
+    /// (<c>sprk_fileversion</c>) carries no drive-item column; it reaches a file only through its <c>sprk_document</c>, which the
+    /// first read covers. Fail-safe: a failed read answers <c>false</c>, and nothing is deleted. Ids only in the log.
+    /// (The dedup cleanup keeps <see cref="IsUploadUnreferencedAsync"/>, the pointer column only, unchanged.)
     /// </summary>
     public async Task<bool> IsUploadUnreferencedByAnyRowAsync(
         string itemId,
         Guid canonicalDocumentId,
         CancellationToken cancellationToken)
     {
-        if (!await IsUploadUnreferencedAsync(itemId, canonicalDocumentId, cancellationToken))
+        if (_genericEntityService is null || string.IsNullOrWhiteSpace(itemId))
         {
+            _logger.LogWarning(
+                "Upload removal skipped for drive item {ItemId}: no reference lookup is available, so it cannot be proven " +
+                "unreferenced (fail-safe; the item is kept).",
+                itemId);
+            return false;
+        }
+
+        EntityCollection referencingDocuments;
+        try
+        {
+            var query = new QueryExpression(DocumentLogicalName)
+            {
+                ColumnSet = new ColumnSet(DocumentIdAttribute),
+                TopCount = 1,
+                Criteria = new FilterExpression(LogicalOperator.Or),
+            };
+            foreach (var column in DocumentItemReferenceColumns)
+            {
+                query.Criteria.AddCondition(column, ConditionOperator.Equal, itemId);
+            }
+
+            referencingDocuments = await _genericEntityService.RetrieveMultipleAsync(query, cancellationToken);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            _logger.LogWarning(ex,
+                "Upload removal skipped for drive item {ItemId}: the document-reference lookup failed, so it cannot be proven " +
+                "unreferenced (fail-safe; the item is kept).",
+                itemId);
+            return false;
+        }
+
+        if (referencingDocuments.Entities.Count > 0)
+        {
+            var referencingId = referencingDocuments.Entities[0].Id;
+            _logger.LogWarning(
+                "Upload removal skipped: drive item {ItemId} is referenced by sprk_document {DocumentId} ({Owner}); the item is kept.",
+                itemId, referencingId, referencingId == canonicalDocumentId ? "the canonical" : "another document");
             return false;
         }
 
