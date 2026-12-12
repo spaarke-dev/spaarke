@@ -148,114 +148,19 @@
       "reason": "baseline 2026-12-09, converted in task 033"
     },
     {
-      "class": "Sprk.Bff.Api.Tests.Api.Office.CommunicationsEndpointsContractTests",
-      "maxHosts": 3,
-      "reason": "baseline 2026-12-09, converted in task 025"
-    },
-    {
-      "class": "Sprk.Bff.Api.Tests.Api.Office.OfficeEndpointAuthorizationContractTests",
-      "maxHosts": 6,
-      "reason": "baseline 2026-12-09, converted in task 025"
-    },
-    {
-      "class": "Sprk.Bff.Api.Tests.Api.Office.OfficeEndpointsContractTests",
-      "maxHosts": 2,
-      "reason": "baseline 2026-12-09, converted in task 010"
-    },
-    {
-      "class": "Sprk.Bff.Api.Tests.Api.Office.OfficeEntitySearchAuthorizationContractTests",
-      "maxHosts": 14,
-      "reason": "baseline 2026-12-09, converted in task 024"
-    },
-    {
       "class": "Sprk.Bff.Api.Tests.Api.Office.OfficeGenerateProfileContractTests",
       "maxHosts": 2,
-      "reason": "baseline 2026-12-09, converted in task 025"
+      "reason": "keeps its own host (FR-05), task 025: Post_GenerateProfile_WhenTheAiFacadeIsUnavailable_Returns503_NeverA202 needs a host with IDocumentProfileAi unregistered (the AI-gate-off deployment shape)"
     },
     {
       "class": "Sprk.Bff.Api.Tests.Api.Office.OfficeInvoiceTargetRefusalContractTests",
-      "maxHosts": 17,
-      "reason": "baseline 2026-12-09, converted in task 021"
-    },
-    {
-      "class": "Sprk.Bff.Api.Tests.Api.Office.OfficeMatterTypeLookupContractTests",
-      "maxHosts": 7,
-      "reason": "baseline 2026-12-09, converted in task 024"
-    },
-    {
-      "class": "Sprk.Bff.Api.Tests.Api.Office.OfficeQuickCreateAdapterContractTests",
-      "maxHosts": 27,
-      "reason": "baseline 2026-12-09, converted in task 021"
-    },
-    {
-      "class": "Sprk.Bff.Api.Tests.Api.Office.OfficeQuickCreateContractTests",
-      "maxHosts": 35,
-      "reason": "baseline 2026-12-09, converted in task 020"
-    },
-    {
-      "class": "Sprk.Bff.Api.Tests.Api.Office.OfficeQuickCreateFieldsContractTests",
-      "maxHosts": 18,
-      "reason": "baseline 2026-12-09, converted in task 021"
-    },
-    {
-      "class": "Sprk.Bff.Api.Tests.Api.Office.OfficeQuickCreateMembershipPublishTests",
       "maxHosts": 2,
-      "reason": "baseline 2026-12-09, converted in task 020"
-    },
-    {
-      "class": "Sprk.Bff.Api.Tests.Api.Office.OfficeQuickCreateProjectContractTests",
-      "maxHosts": 17,
-      "reason": "baseline 2026-12-09, converted in task 021"
-    },
-    {
-      "class": "Sprk.Bff.Api.Tests.Api.Office.OfficeSaveAddInWireContractTests",
-      "maxHosts": 5,
-      "reason": "baseline 2026-12-09, converted in task 023"
-    },
-    {
-      "class": "Sprk.Bff.Api.Tests.Api.Office.OfficeSaveDocumentStampContractTests",
-      "maxHosts": 9,
-      "reason": "baseline 2026-12-09, converted in task 023"
-    },
-    {
-      "class": "Sprk.Bff.Api.Tests.Api.Office.OfficeSaveNoTargetContainerContractTests",
-      "maxHosts": 16,
-      "reason": "baseline 2026-12-09, converted in task 024"
-    },
-    {
-      "class": "Sprk.Bff.Api.Tests.Api.Office.OfficeSaveSpineIdempotencyContractTests",
-      "maxHosts": 11,
-      "reason": "baseline 2026-12-09, converted in task 023"
-    },
-    {
-      "class": "Sprk.Bff.Api.Tests.Api.Office.OfficeSubmissionEmailSaveContractTests",
-      "maxHosts": 10,
-      "reason": "baseline 2026-12-09, converted in task 023"
+      "reason": "task 021: one host per harness (save leg and quick-create leg wire IGenericEntityService and the record-access probe to different doubles, each leg asserts its own); not FR-05, not a deferral"
     },
     {
       "class": "Sprk.Bff.Api.Tests.Api.Office.OfficeTestHostHermeticityTests",
       "maxHosts": 2,
-      "reason": "baseline 2026-12-09, converted in task 025"
-    },
-    {
-      "class": "Sprk.Bff.Api.Tests.Api.Office.OfficeTodoCreateThroughServiceContractTests",
-      "maxHosts": 23,
-      "reason": "baseline 2026-12-09, converted in task 022"
-    },
-    {
-      "class": "Sprk.Bff.Api.Tests.Api.Office.OfficeTodoRegardingContractTests",
-      "maxHosts": 15,
-      "reason": "baseline 2026-12-09, converted in task 022"
-    },
-    {
-      "class": "Sprk.Bff.Api.Tests.Api.Office.OfficeTodoSourceAuthorizationContractTests",
-      "maxHosts": 12,
-      "reason": "baseline 2026-12-09, converted in task 022"
-    },
-    {
-      "class": "Sprk.Bff.Api.Tests.Api.Office.OfficeVersionSaveContractTests",
-      "maxHosts": 13,
-      "reason": "baseline 2026-12-09, converted in task 023"
+      "reason": "keeps its own host (FR-05), task 025: OfficeVersionSaveTestWebAppFactory_InheritsTheFakeGraphClientFactory asserts what that factory's own host binds"
     },
     {
       "class": "Sprk.Bff.Api.Tests.Auth.Mcp.McpCallerPathTests",

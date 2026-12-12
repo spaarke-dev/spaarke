@@ -998,7 +998,7 @@ public sealed partial class SignalReadRouteTests : IClassFixture<SignalReadRoute
         var refiled = world.AppCommunication(secureOwned: true,
             ("sprk_regardingmatter", "sprk_matter", m), ("sprk_regardingproject", "sprk_project", secureProject));
         var cased = world.Signal(Decide, core: (MatterType, m), evidence:
-            $"[{{\"ref\":\"sprk_communication:{refiled:D}\",\"Text\":\"{WitnessSubject}\",\"SOURCE\":\"{WitnessSender}\",\"asOf\":\"2026-10-05T09:15:00Z\"}}]");
+            $"[{{\"ref\":\"sprk_communication:{refiled:D}\",\"Text\":\"{WitnessSubject}\",\"SOURCE\":\"{WitnessSender}\",\"asOf\":\"2026-10-05T09:15:00Z\",\"clause\":\"all[0]\"}}]");
         world.AppSignal(cased, m, secureOwned: false);
         var colliding = world.Signal(Decide, core: (MatterType, m), evidence:
             $"[{{\"ref\":\"sprk_communication:{refiled:D}\",\"text\":\"a\",\"Text\":\"{WitnessSubject}\"}}]");
@@ -1062,6 +1062,43 @@ public sealed partial class SignalReadRouteTests : IClassFixture<SignalReadRoute
     }
 
     [Fact]
+    public async Task D142_AContextLineWithoutAClause_WhoseRowTheCallerCannotRead_IsLeftOut_AndAClauseLineStaysWithheld()
+    {
+        // A context line (a sprk_document ref with a label and no clause) the caller cannot read is absent from the response: no ref,
+        // no text. A line with a clause keeps the withheld shape (D-142). The readable context lines keep their label and ref, in order.
+        var world = new World { SecureTeamExists = false };
+        var m = world.Matter(readers: [Alice]);
+        var readable = world.Record("sprk_document", readers: [Alice]);
+        var unreadable = world.Record("sprk_document", readers: [Bob]);
+        var later = world.Record("sprk_document", readers: [Alice]);
+        var hiddenWitness = world.AppCommunication(secureOwned: false, ("sprk_regardingmatter", "sprk_matter", m));
+        world.OnlyReadableBy(hiddenWitness, Bob);
+        var evidence = JsonSerializer.Serialize(new object[]
+        {
+            new { kind = "document", @ref = $"sprk_document:{readable:D}", tier = "Fact", text = "External Redline" },
+            new { kind = "document", @ref = $"sprk_document:{unreadable:D}", tier = "Fact", text = "Clean copy" },
+            new { kind = "communication", @ref = $"sprk_communication:{hiddenWitness:D}", tier = "Fact", text = WitnessSubject, source = WitnessSender, clause = "all[0]" },
+            new { kind = "document", @ref = $"sprk_document:{later:D}", tier = "Fact", text = "Submitted document" },
+        });
+        var s = world.Signal(Decide, core: (MatterType, m), evidence: evidence);
+
+        var body = await OkAsync(world, Alice);
+        var raw = AllItems(body).Single(i => i.GetProperty("signalId").GetGuid() == s).GetProperty("evidenceRefs").GetString()!;
+        raw.Should().NotContain(unreadable.ToString("D")).And.NotContain("Clean copy").And.NotContain(WitnessSubject).And.NotContain(WitnessSender);
+        var lines = EvidenceOf(body, s);
+        lines.Should().HaveCount(3, "the unreadable context line is not in the evidence array at all");
+        lines[0].GetProperty("text").GetString().Should().Be("External Redline");
+        lines[0].GetProperty("ref").GetString().Should().Be($"sprk_document:{readable:D}");
+        lines[0].TryGetProperty("withheld", out _).Should().BeFalse();
+        lines[1].GetProperty("withheld").GetBoolean().Should().BeTrue("a line with a clause keeps the D-142 withheld shape");
+        lines[1].GetProperty("ref").GetString().Should().Be($"sprk_communication:{hiddenWitness:D}");
+        lines[1].GetProperty("clause").GetString().Should().Be("all[0]");
+        lines[1].TryGetProperty("text", out _).Should().BeFalse();
+        lines[2].GetProperty("text").GetString().Should().Be("Submitted document");
+        lines[2].GetProperty("ref").GetString().Should().Be($"sprk_document:{later:D}");
+    }
+
+    [Fact]
     public async Task D142_AnUnfiledPrivatelyOwnedWitness_IsWithheld_FromACallerWhoCannotReadIt()
     {
         // No Secure team in this environment: every family is ordinary, so only the caller's own read decides.
@@ -1108,7 +1145,7 @@ public sealed partial class SignalReadRouteTests : IClassFixture<SignalReadRoute
         // A witness in another table whose read succeeds: still withheld, because a fault withholds every detail on the page.
         var document = world.Record("sprk_document", readers: [Alice]);
         var onDocument = world.Signal(Decide, core: (MatterType, m),
-            evidence: JsonSerializer.Serialize(new[] { new { @ref = $"sprk_document:{document:D}", text = "Engagement letter" } }));
+            evidence: JsonSerializer.Serialize(new[] { new { @ref = $"sprk_document:{document:D}", text = "Engagement letter", clause = "all[0]" } }));
         world.FaultingTables.Add("sprk_communication");
         _factory.Logs.Warnings.Clear();
 
@@ -1132,7 +1169,7 @@ public sealed partial class SignalReadRouteTests : IClassFixture<SignalReadRoute
         var plain = world.Signal(Decide, core: (MatterType, m));
         var document = world.Record("sprk_document", readers: [Alice]);
         var onDocument = world.Signal(Decide, core: (MatterType, m),
-            evidence: JsonSerializer.Serialize(new[] { new { @ref = $"sprk_document:{document:D}", text = "Engagement letter" } }));
+            evidence: JsonSerializer.Serialize(new[] { new { @ref = $"sprk_document:{document:D}", text = "Engagement letter", clause = "all[0]" } }));
         world.TableDenied[Alice] = ["sprk_communication"];
         _factory.Logs.Warnings.Clear();
 
@@ -1157,7 +1194,7 @@ public sealed partial class SignalReadRouteTests : IClassFixture<SignalReadRoute
         var plain = world.Signal(Decide, core: (MatterType, m));
         var document = world.Record("sprk_document", readers: [Alice]);
         var onDocument = world.Signal(Decide, core: (MatterType, m),
-            evidence: JsonSerializer.Serialize(new[] { new { @ref = $"sprk_document:{document:D}", text = "Engagement letter" } }));
+            evidence: JsonSerializer.Serialize(new[] { new { @ref = $"sprk_document:{document:D}", text = "Engagement letter", clause = "all[0]" } }));
         world.ThrowingTables.Add("sprk_document");
         _factory.Logs.Warnings.Clear();
 
@@ -1180,7 +1217,7 @@ public sealed partial class SignalReadRouteTests : IClassFixture<SignalReadRoute
         var s = world.Signal(Decide, core: (MatterType, m), evidence: EvidenceQuoting(witness));
         var document = world.Record("sprk_document", readers: [Alice]);
         var onDocument = world.Signal(Decide, core: (MatterType, m),
-            evidence: JsonSerializer.Serialize(new[] { new { @ref = $"sprk_document:{document:D}", text = "Engagement letter" } }));
+            evidence: JsonSerializer.Serialize(new[] { new { @ref = $"sprk_document:{document:D}", text = "Engagement letter", clause = "all[0]" } }));
         world.UnauthorizedTables.Add("sprk_communication");
         _factory.Logs.Warnings.Clear();
 

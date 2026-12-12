@@ -199,6 +199,7 @@ public class WorkProductEnvelopePersistenceContractTests
     [InlineData("sprk_budgetrevision")]
     [InlineData("sprk_invoicecorrection")]
     [InlineData("sprk_processingjob")]
+    [InlineData("sprk_notificationoutbox")]
     public async Task PersistAsync_ARegistryRowTargetingATableOnlyItsWriterChanges_IsRefused_AndNothingIsWritten(string table)
     {
         var events = new List<string>();

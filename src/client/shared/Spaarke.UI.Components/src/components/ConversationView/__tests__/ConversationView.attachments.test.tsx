@@ -538,13 +538,43 @@ describe('ConversationView attach menu — send outcomes (FR-07) and discard (FR
 // Review fix round 1 (task 010)
 // ---------------------------------------------------------------------------
 
-describe('ConversationView attach menu — a Message the server sent but did not record', () => {
+describe('ConversationView attach menu — a Message whose record could not be saved (503, nothing sent)', () => {
+  it('shows the server wording, keeps the draft and the file, discards nothing and lets the user send again', async () => {
+    const { fetchMock, sends } = buildFetch(() =>
+      problem(
+        503,
+        'sdap.communication.message_not_saved',
+        'The message could not be saved, so it was not sent. Try again.'
+      )
+    );
+    const upload = buildUpload();
+    renderBar({ authenticatedFetch: asFetch(fetchMock), onUploadLocalAttachment: upload.onUploadLocalAttachment });
+    await pickFiles(fileOf('Upload.pdf', PDF));
+    await waitFor(() => expect(sendButton()).toBeEnabled());
+    await userEvent.type(screen.getByRole('textbox', { name: 'Message' }), 'keep me');
+
+    await userEvent.click(sendButton());
+    await waitFor(() => expect(sends).toHaveLength(1));
+
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'The message could not be saved, so it was not sent. Try again.'
+    );
+    expect(screen.queryByText(/sendCommunication failed/)).toBeNull();
+    expect(screen.getByRole('textbox', { name: 'Message' })).toHaveValue('keep me');
+    expect(screen.getByText('Upload.pdf')).toBeInTheDocument();
+    await flush();
+    expect(upload.discards[0]).not.toHaveBeenCalled();
+    expect(sendButton()).toBeEnabled();
+  });
+});
+
+describe('ConversationView attach menu — a 2xx Message response with no record id (defensive; the server no longer sends one)', () => {
   it('shows "sent, not attached" (not a failure) when the 2xx has no communicationId, and keeps the file and its upload', async () => {
     const { fetchMock, sends } = buildFetch(() =>
       ok({
         communicationId: null,
         attachmentCount: 0,
-        attachmentsNotAttached: [{ documentId: 'doc-1', fileName: 'Upload.pdf', reason: 'MESSAGE_NOT_RECORDED' }],
+        attachmentsNotAttached: [{ documentId: 'doc-1', fileName: 'Upload.pdf', reason: 'ATTACHMENT_NOT_STORED' }],
       })
     );
     const upload = buildUpload();

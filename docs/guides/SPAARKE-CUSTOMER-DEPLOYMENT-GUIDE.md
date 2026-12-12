@@ -331,7 +331,7 @@ security scripts ship in SpaarkeMaster or run as before (§7.11 S26/S27), and PR
 and (when enabled) SignalR have local (key/SAS) auth disabled, Storage has shared-key access disabled, and Redis has access keys
 disabled (T242). The BFF reaches every one with the stamp UAMI; L2 holds Search roles for H2b and the H13 probe. The
 template emits no key or connection-string output. Not keyless by design: App Insights ingestion (connection string)
-and the ACS resource (its local-auth setting is unverified on the pinned API; the BFF already uses its identity).
+is the one exception (no ACS resource is deployed: Spaarke Messages use the native channel, ADR-046 amendment).
 
 **Proved on every run (T230b)** — H13 refuses `Ready` unless both halves hold:
 - **The keyless proof**: H13 calls the stamp BFF's `POST /api/platform/keyless-proof` as the L2 Worker identity (token

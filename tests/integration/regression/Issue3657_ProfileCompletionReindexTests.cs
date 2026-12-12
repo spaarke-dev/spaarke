@@ -87,6 +87,8 @@ public sealed class Issue3657_ProfileCompletionReindexTests
 
     // ── fixtures ────────────────────────────────────────────────────────────────────────────────────────────────────
 
+    // The document's first index has completed (the order this re-index exists for: the upload's index ran before the profile). A
+    // document with no completed index queues no re-index (GitHub #3667); that order is pinned in Issue3667_ProfileReindexDoubleIndexTests.
     private static DocumentEntity Document(long? size = 2048, string? mime = "application/pdf", string fileName = FileName) => new()
     {
         Id = DocumentId.ToString(),
@@ -97,6 +99,7 @@ public sealed class Issue3657_ProfileCompletionReindexTests
         GraphDriveId = Drive,
         GraphItemId = Item,
         Status = DocumentStatus.Active,
+        SearchIndexCompletedOn = new DateTime(2026, 12, 11, 14, 17, 10, DateTimeKind.Utc),
     };
 
     private void DocumentRowIs(DocumentEntity? row) =>

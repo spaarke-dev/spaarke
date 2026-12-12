@@ -22,9 +22,9 @@ namespace Sprk.Bff.Api.Services.Communication;
 /// create the <c>sprk_communicationthread</c> lookup + regarding are not yet stamped (resolvers run afterward)
 /// and — decisively — the <c>sprk_communicationparticipant</c> junction that
 /// <see cref="CommunicationFanOutTargetingService"/> reads is still EMPTY, so fan-out would return zero and the
-/// signal would silently reach no one. Each of the five persist orchestrators therefore calls this producer
-/// AFTER its participant-index step (email: <c>IncomingCommunicationProcessor</c> step 4.7; messaging:
-/// <c>MessagingIngestor</c>; outbound: <c>CommunicationService.Send{Message,,AsUser}Async</c> after
+/// signal would silently reach no one. Each persist orchestrator therefore calls this producer
+/// AFTER its participant-index step (email: <c>IncomingCommunicationProcessor</c> step 4.7;
+/// outbound: <c>CommunicationService.Send{Message,,AsUser}Async</c> after
 /// <c>WriteParticipantIndexAsync</c>). See <c>notes/024-communication-arrived-producer-notes.md</c>.
 /// </para>
 /// <para>

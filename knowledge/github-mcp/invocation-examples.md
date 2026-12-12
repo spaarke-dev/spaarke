@@ -1,8 +1,8 @@
 # GitHub MCP — Invocation Examples
 
 **Source:** `github/github-mcp-server` `pkg/github/__toolsnaps__/*.snap` (JSON-Schema tool definitions) and `README.md` (parameter descriptions)
-**Commit:** `39d86b80af711a3277ffab08fa7d3068b3652913`
-**Captured:** 2026-05-14
+**Commit:** `4a307cb0dcac677c66d1df04b346a3745bcceefb` (schemas re-checked 2026-12-11; originally captured 2026-05-14 at `39d86b80af711a3277ffab08fa7d3068b3652913`)
+**Captured:** 2026-05-14; refreshed 2026-12-11 (new optional `fields` parameter on the three tools below)
 
 These examples are derived directly from the tool definitions in the repo's `__toolsnaps__` directory (input-schema JSON) and the README parameter docs. They show realistic invocations for the three tools the directive calls out: `search_code`, `search_issues`, and `get_file_contents`.
 
@@ -15,7 +15,7 @@ The arguments shown below are the JSON object passed as `arguments` in an MCP `t
 **Description (from snapshot):** "Fast and precise code search across ALL GitHub repositories using GitHub's native search engine. Best for finding exact symbols, functions, classes, or specific code patterns."
 
 **Required parameters:** `query` (string).
-**Optional parameters:** `order` (`asc` | `desc`), `sort` (`indexed` only), `page` (min 1), `perPage` (1–100).
+**Optional parameters:** `order` (`asc` | `desc`), `sort` (`indexed` only), `page` (min 1), `perPage` (1–100). Also `fields` (array, subset of `name`, `path`, `sha`, `repository`, `text_matches`; omit to return all - dropping `repository` and `text_matches` shrinks the response most) - added upstream after the 2026-05-14 capture.
 **Required OAuth scope:** `repo`.
 
 The `query` field accepts GitHub's code-search syntax. The schema's own example list:
@@ -80,7 +80,7 @@ Spaarke-relevant invocations (the orgs reflect the trusted-org list in the direc
 **Description (from snapshot):** "Search for issues in GitHub repositories using issues search syntax already scoped to `is:issue`."
 
 **Required parameters:** `query` (string).
-**Optional parameters:** `owner` + `repo` (scope to a single repo); `order` (`asc` | `desc`); `sort` (`comments`, `reactions`, `reactions-+1`, `reactions--1`, `reactions-smile`, `reactions-thinking_face`, `reactions-heart`, `reactions-tada`, `interactions`, `created`, `updated`); `page` (min 1); `perPage` (1–100).
+**Optional parameters:** `owner` + `repo` (scope to a single repo); `order` (`asc` | `desc`); `sort` (`comments`, `reactions`, `reactions-+1`, `reactions--1`, `reactions-smile`, `reactions-thinking_face`, `reactions-heart`, `reactions-tada`, `interactions`, `created`, `updated`); `page` (min 1); `perPage` (1–100). Also `fields` (array of issue-result fields such as `number`, `title`, `state`, `html_url`, `labels`; omit to return all - dropping `body`, `reactions` and `labels` shrinks the response most) - added upstream after the 2026-05-14 capture.
 **Required OAuth scope:** `repo`.
 
 The server prepends `is:issue` automatically — write the rest of the query in GitHub's issue-search syntax.
@@ -135,7 +135,7 @@ The server prepends `is:issue` automatically — write the rest of the query in 
 **Description (from snapshot):** "Get the contents of a file or directory from a GitHub repository."
 
 **Required parameters:** `owner`, `repo`.
-**Optional parameters:** `path` (default `/`), `ref` (e.g. `refs/heads/main`, `refs/tags/v1.0.0`, `refs/pull/123/head`), `sha` (commit SHA — takes precedence over `ref`).
+**Optional parameters:** `path` (default `/`), `ref` (e.g. `refs/heads/main`, `refs/tags/v1.0.0`, `refs/pull/123/head`), `sha` (commit SHA — takes precedence over `ref`). Also `fields` (array, subset of `type`, `name`, `path`, `size`, `sha`, `url`, `git_url`, `html_url`, `download_url`; applies only when `path` is a directory) - added upstream after the 2026-05-14 capture.
 **Required OAuth scope:** `repo` (read-only tools work on public repos even without scopes — see `docs/scope-filtering.md`).
 
 ```json

@@ -4,8 +4,8 @@ namespace Sprk.Bff.Api.Services.Communication.Models;
 /// Identifies a Spaarke messaging participant by its Dataverse identity record — either a
 /// <c>systemuser</c> (internal Entra user) or a <c>contact</c> (external party). Both entities
 /// carry the <c>sprk_communicationuserid</c> column (task 005) that maps the identity to its ACS
-/// <c>communicationUserId</c> (MRI). Used by <see cref="Acs.IAcsIdentityService.EnsureIdentityAsync"/>
-/// as the durable key for the <c>communicationUserId ↔ Dataverse</c> mapping (FR-03).
+/// <c>communicationUserId</c> (MRI), a history column since ACS was removed (ADR-046 A1, r4 task 023). The participant reference stays as the durable
+/// Dataverse identity key of a message participant (ADR-046 A1).
 /// </summary>
 public sealed record ParticipantReference
 {

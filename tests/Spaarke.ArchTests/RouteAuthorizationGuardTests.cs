@@ -5076,7 +5076,8 @@ public partial class RouteAuthorizationGuardTests
         Assert.Contains(WebhookSignatureControl(), ActualControls(byKey["POST /api/communications/incoming-webhook"]).Controls);
         Assert.Contains(DevelopmentOnlyControl(), ActualControls(byKey["POST /api/office/save-debug"]).Controls);
         // 16 -> 15 at the task-167 integration (2026-10-05): task 166 deleted GET /healthz/dataverse/doc/{id}.
-        Assert.Equal(15, ExplicitlyAnonymousRoutes.Count);
+        // 15 -> 14 (2026-12-11): POST /api/communications/acs/eventgrid deleted with the ACS removal (messaging-communication-app-r4 task 023).
+        Assert.Equal(14, ExplicitlyAnonymousRoutes.Count);
     }
 
     [Fact(DisplayName = "Task 167 f2-v1 controls: a removed, swapped, unpinned, doubled or unseen anonymous-route control fails; the pinned shapes pass")]

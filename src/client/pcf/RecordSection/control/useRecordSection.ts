@@ -392,3 +392,33 @@ export function useSectionRefresh(options: IUseSectionRefreshOptions): ISectionR
 
   return enabled ? { busy, dirty, message, refresh } : null;
 }
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Reload on change (task 206)
+// ─────────────────────────────────────────────────────────────────────────────
+
+/**
+ * Calls `onChange` when the bound `reloadOnChange` stamp (see `toReloadStamp`) changes from one non-null value to
+ * another. The host passes its reload-counter bump, so the re-read is the same silent in-place read a successful Refresh
+ * does; this hook fetches nothing itself.
+ *
+ *  - the first value seen (mount, or the first value after a record change) is only remembered: no double fetch on load;
+ *  - an unchanged value (updateView runs often) does nothing;
+ *  - `null` / absent (property not bound, or a transient empty value) does nothing and keeps the last value, so a gap
+ *    does not turn the next real value into a "first" one;
+ *  - a different record resets the baseline, so opening another record never reads as a change.
+ */
+export function useReloadOnChange(stamp: number | null | undefined, recordId: string, onChange: () => void): void {
+  const lastRef = React.useRef<{ recordId: string; stamp: number | null }>({ recordId, stamp: null });
+  React.useEffect(() => {
+    const last = lastRef.current;
+    if (last.recordId !== recordId) {
+      lastRef.current = { recordId, stamp: typeof stamp === 'number' ? stamp : null };
+      return undefined;
+    }
+    if (typeof stamp !== 'number') return undefined;
+    lastRef.current = { recordId, stamp };
+    if (last.stamp !== null && last.stamp !== stamp) onChange();
+    return undefined;
+  }, [stamp, recordId, onChange]);
+}

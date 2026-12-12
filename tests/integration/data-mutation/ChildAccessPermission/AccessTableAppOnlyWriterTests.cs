@@ -486,7 +486,7 @@ public class AccessTableAppOnlyWriterTests
         [
             SecureRootInheritance.RecordTypeRefEntity,
             Sprk.Bff.Api.Services.Communication.CommunicationFanOutTargetingService.ParticipantEntity,
-            Sprk.Bff.Api.Services.Communication.Membership.MembershipReconciler.ChannelRefEntity,
+            "sprk_communicationchannelref", // history table (ADR-046 A1): no writer or reader constant remains after r4 task 023; it must still be refused
             // #2253 fix round 4 (K-4).
             DataverseAllowedIndexesProvider.CatalogEntity,
             Sprk.Bff.Api.Services.Ai.Membership.MembershipJunctionUpdater.JunctionEntityLogicalName,
