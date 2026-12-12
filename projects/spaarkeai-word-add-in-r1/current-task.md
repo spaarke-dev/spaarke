@@ -38,7 +38,7 @@
 
 ## Dev BFF
 - **Live:** candidate 78 (master `a8eaba0ae6`, LIVE 2026-12-11 17:51Z; uac-r2 GATE PASS: 0 5xx, jobs normal). It includes #3987 (task 155). Our signed-in probe gave /healthz 200 and /api/office/search/matter-types 200. #4112 (161) is not in it.
-- #4112 (161, b2414faad9) is in candidate 79 (master b2414faad9; adds #4124 #4137 #4127 #4132 #4112 #4123 over 78). uac-r2 BEFORE received 2026-12-11 (announced only, owner go in their session). Awaiting LIVE, then our signed-in probe. WritesEnabled is OFF.
+- #4112 (161, b2414faad9) is in candidate 79 (master b2414faad9; adds #4124 #4137 #4127 #4132 #4112 #4123 over 78). LIVE since 2026-12-12 01:45:36Z (uac-r2 LIVE notice, hashes verified). Our signed-in probe 01:47Z: /healthz 200, /api/office/search/matter-types 200. #4112 (task 161) is on dev. Awaiting uac-r2 GATE. WritesEnabled is OFF.
 - **Procedure for each uac-r2 notice:**
   - On BEFORE: check the range for Office/Communication/Spaarke.Dataverse changes and reply.
   - On LIVE + GATE: run the signed-in probe (token `az account get-access-token --resource api://1e40baad-e065-4aea-a8d4-4b7ab273458c`), then record it here and reply.
