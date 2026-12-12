@@ -23,6 +23,9 @@
 ## task-010
 **2026-12-08, owner**: "Wire it via chat". Task 010 wires the Console picker click as a chat turn through `ConversationPane`'s `pendingOutboundMessage` seam (posted to `/messages`); the dormant leg is kept, not deleted. Context: no server code emits `playbook_options` today (found 2026-12-07), so the picker has no live trigger until something emits candidates; adding an emitter is not in 010's scope.
 
+## task-051
+**2026-12-12, owner**: "Close 051, go to 052". The record-lookup pair (#3664 "Find records") is not converged. The Assistant has no record lookup of its own: it finds matters, projects and invoices through the generic `dataverse.search_data` (Dataverse Search API v2 as the user, any search-enabled table, keyword, top 25) or structurally through `dataverse.read_query`. Copilot's `spaarke_find_records` uses the records index (`RecordSearchAuthorizationFilter.SearchRecordsAsCallerAsync` → `IRecordSearchService`, hybrid keyword + vector, matters/projects/invoices only). These are two search engines, not two copies of one component (unlike 050, where both paths read one index), so "same ids in the same order" cannot hold and the generic tool keeps Dataverse Search. The FR-08 baseline had no entry for the handler. Rejected alternative: route `search_data` queries scoped only to matters/projects/invoices through the shared method after task 044 fills dev's records index.
+
 ## reuse
 - **2026-12-07, owner**: run arguments extend the run-start parameters and `sprk_inputcontextjson` (declared per workflow, versioned, references only); "on behalf of" is a separate server-set column; intake maps its request into it ("Yes, adopt it").
 - **2026-12-07, owner**: index retry through `RagIndexingJobHandler` plus an `IScheduledJob` sweep like `DeletedDocumentIndexSweepJob`; `ScheduledRagIndexingService` not extended.

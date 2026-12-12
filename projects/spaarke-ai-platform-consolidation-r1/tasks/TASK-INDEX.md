@@ -31,7 +31,7 @@
 | 043 | Indexing failures retried; catch-up sweep job | 4 D6 | ✅ [done] | none | Group C |
 | 044 | Deploy Phase 4; enable RecordSync and catch-up in dev | 4 D6 | 🔲 [open] | 040, 041, 042, 043 | — (deploy, uac-r2) |
 | 050 | Converge document search on one component | 5 Pairs | ✅ [done] (#4148, 2026-12-11; FR-08 entry stays for SearchDocuments, see notes) | 021 | Group D (serial) |
-| 051 | Converge record lookup on one component | 5 Pairs | 🔲 [open] | 021, 050 | Group D (serial) |
+| 051 | Converge record lookup on one component | 5 Pairs | 🚫 [cancelled] (2026-12-12, owner: different engines, not a duplicate; see decisions.md#task-051) | 021, 050 | Group D (serial) |
 | 052 | Converge briefing on one component | 5 Pairs | 🔲 [open] | 021, 051 | Group D (serial) |
 | 053 | Deploy Phase 5 to dev and verify parity | 5 Pairs | 🔲 [open] | 050, 051, 052 | — (deploy, uac-r2) |
 | 060 | ADR-052 amendment: two durable hosts and the routing rule | 6 Durable | ✅ [done] | none | — (main session) |
