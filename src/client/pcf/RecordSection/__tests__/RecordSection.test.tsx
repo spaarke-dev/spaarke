@@ -65,6 +65,7 @@ import { SECTION_NOT_CONFIGURED_TEXT } from '../control/recordSectionConfig';
 import { resetSectionAuthForTests } from '../control/authInit';
 import { resolveSectionEntityContext } from '../control/entityContext';
 import { CONTROL_VERSION } from '../control/version';
+import { TIMELINE_STACK_COLORS } from '../control/TimelineFieldCell';
 
 interface IRecordSectionHostPropsLike {
   section?: { reloadOnChange?: number | null };
@@ -1101,5 +1102,132 @@ describe('source guard', () => {
     expect(source).not.toMatch(/pcf\/RecordHeader|\.\.\/RecordHeader/);
     expect(source).not.toMatch(/useRecordHeaderFields|useHeaderFormMetadata|HeaderFieldCell/);
     expect(source).not.toMatch(/\.setValue\(|updateRecord|onSave=/);
+  });
+});
+
+// ── Stacked timeline (task 207) ─────────────────────────────────────────────
+
+describe('stacked timeline (layout series and a record-based series)', () => {
+  const STACKED_LAYOUT = JSON.stringify({
+    _version: '1.0',
+    fields: [
+      {
+        name: 'sprk_history',
+        renderer: 'timeline',
+        span: 3,
+        timeline: {
+          series: [
+            { key: 'spend', label: 'Approved' },
+            { key: 'pending', label: 'Pending' },
+          ],
+          fieldSeries: [{ label: 'Accrued', valueField: 'sprk_accrued', dateField: 'sprk_accrueddate' }],
+          emptyText: 'No spend in the last 12 months',
+        },
+      },
+    ],
+  });
+
+  const T1 = Date.UTC(2026, 11, 11, 9, 0, 0);
+  const T2 = Date.UTC(2026, 11, 11, 9, 5, 0);
+
+  function renderStacked(stamp?: number) {
+    const element = (value: number | undefined): React.ReactElement => (
+      <RecordSectionHost
+        entityName={ENTITY}
+        recordId={RECORD_ID}
+        layoutJson={STACKED_LAYOUT}
+        section={value === undefined ? undefined : { reloadOnChange: value }}
+        userId={USER_ID}
+        webApi={webApi}
+      />
+    );
+    const view = render(element(stamp));
+    return { ...view, setStamp: (value: number) => view.rerender(element(value)) };
+  }
+
+  const stacks = () =>
+    screen.getAllByTestId('visuals-stack').map(s => [s.getAttribute('data-label'), s.getAttribute('data-values')]);
+  const legend = () => screen.getAllByTestId('visuals-stack-series').map(s => s.getAttribute('data-label'));
+
+  it('stacks approved 100, pending 50 and an accrual of 25 dated that month into one bar of three segments', async () => {
+    record.sprk_history = JSON.stringify([
+      { month: '2026-11', spend: 100, pending: 50 },
+      { month: '2026-12', spend: 0, pending: 0 },
+    ]);
+    record.sprk_accrued = 25;
+    record.sprk_accrueddate = '2026-11-30';
+    renderStacked();
+
+    const chart = await screen.findByTestId('visuals-stacked-bar-chart');
+    expect(chart.closest('[data-testid="visuals-chart-theme-bridge"]')).not.toBeNull();
+    expect(legend()).toEqual(['Approved', 'Pending', 'Accrued']);
+    expect(stacks()).toEqual([
+      ['2026-11', '100|50|25'],
+      ['2026-12', '0|0|0'],
+    ]);
+    expect(retrieveRecord).toHaveBeenCalledWith(ENTITY, RECORD_ID, '?$select=sprk_history,sprk_accrued,sprk_accrueddate');
+  });
+
+  it('draws an old-shape value (spend only, no accrual) as one series', async () => {
+    record.sprk_history = JSON.stringify([{ month: '2026-11', spend: 100 }]);
+    record.sprk_accrued = null;
+    record.sprk_accrueddate = null;
+    renderStacked();
+
+    await screen.findByTestId('visuals-stacked-bar-chart');
+    expect(legend()).toEqual(['Approved']);
+    expect(stacks()).toEqual([['2026-11', '100']]);
+  });
+
+  it('keeps each series colour by layout position when an earlier series has nothing to show', async () => {
+    record.sprk_history = JSON.stringify([{ month: '2026-11', spend: 0, pending: 50 }]);
+    renderStacked();
+
+    await screen.findByTestId('visuals-stacked-bar-chart');
+    const pending = screen.getAllByTestId('visuals-stack-series')[0];
+    expect(pending.getAttribute('data-label')).toBe('Pending');
+    expect(pending.getAttribute('data-color')).toBe(TIMELINE_STACK_COLORS[1]);
+  });
+
+  it.each([
+    ['every month 0', JSON.stringify([{ month: '2026-11', spend: 0, pending: 0 }]), 25, '2025-01-15'],
+    ['an accrual dated outside the months', JSON.stringify([{ month: '2026-11', spend: 0 }]), 25, '2025-01-15'],
+    ['an accrual with no date', JSON.stringify([{ month: '2026-11', spend: 0 }]), 25, null],
+    ['no stored value', null, null, null],
+  ])('shows the one-line empty text, not an empty chart, for %s', async (_name, stored, accrued, date) => {
+    record.sprk_history = stored;
+    record.sprk_accrued = accrued;
+    record.sprk_accrueddate = date;
+    renderStacked();
+
+    expect(await screen.findByText('No spend in the last 12 months')).toBeInTheDocument();
+    expect(screen.queryByTestId('visuals-stacked-bar-chart')).toBeNull();
+  });
+
+  it('shows a changed accrual after the form saves (reload on change), with no roll-up', async () => {
+    record.sprk_history = JSON.stringify([{ month: '2026-11', spend: 100, pending: 0 }]);
+    record.sprk_accrued = 25;
+    record.sprk_accrueddate = '2026-11-30';
+    const view = renderStacked(T1);
+    await screen.findByTestId('visuals-stacked-bar-chart');
+    expect(stacks()).toEqual([['2026-11', '100|25']]);
+
+    record.sprk_accrued = 40;
+    view.setStamp(T2);
+
+    await waitFor(() => expect(stacks()).toEqual([['2026-11', '100|40']]));
+    expect(mockAuthenticatedFetch).not.toHaveBeenCalled();
+  });
+});
+
+describe('single-series timeline with nothing to plot (task 207)', () => {
+  it('shows "No timeline" rather than a chart of empty bars when every value is 0', async () => {
+    record.sprk_history = JSON.stringify([
+      { week: 'W1', hours: 0 },
+      { week: 'W2', hours: 0 },
+    ]);
+    renderHost(undefined);
+    expect(await screen.findByText('No timeline')).toBeInTheDocument();
+    expect(screen.queryByTestId('visuals-bar-chart')).toBeNull();
   });
 });

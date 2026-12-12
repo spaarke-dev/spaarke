@@ -53,7 +53,41 @@ export const RECORD_SECTION_RENDERERS: readonly RecordSectionRenderer[] = [
 export interface RecordSectionTimelineConfig {
   readonly labelKey?: string;
   readonly valueKey?: string;
+  /**
+   * Stacked series read from each stored row (ebilling-r1 task 207), bottom of
+   * the stack first. With one or more, the cell draws a stacked chart with a
+   * legend and `valueKey` is not used. A row without a series key reads 0.
+   */
+  readonly series?: readonly RecordSectionTimelineSeries[];
+  /**
+   * Stacked series taken from the record itself, not the stored rows (task
+   * 207): one value placed in the month of a date column, for a figure that is
+   * entered by hand. Drawn on top of `series`; needs `series`.
+   */
+  readonly fieldSeries?: readonly RecordSectionTimelineFieldSeries[];
+  /** Text shown when there is nothing to plot. Default {@link NO_TIMELINE_TEXT_DEFAULT}. */
+  readonly emptyText?: string;
 }
+
+/** A stacked series from the stored rows: the row key and its legend text. */
+export interface RecordSectionTimelineSeries {
+  readonly key: string;
+  readonly label: string;
+}
+
+/**
+ * A stacked series from the record: `valueField` (a number column) placed in
+ * the bar whose label is the "yyyy-MM" month of `dateField` (a date column).
+ * No value, a value of 0, no date, or a month with no bar: not drawn.
+ */
+export interface RecordSectionTimelineFieldSeries {
+  readonly label: string;
+  readonly valueField: string;
+  readonly dateField: string;
+}
+
+/** Default text of a timeline cell with nothing to plot. */
+export const NO_TIMELINE_TEXT_DEFAULT = 'No timeline';
 
 export interface RecordSectionFieldConfig {
   /** Attribute logical name. For a lookup, the lookup attribute (not `_x_value`). */
@@ -195,6 +229,63 @@ function nonBlank(value: unknown): string | undefined {
 }
 
 /**
+ * The usable part of a `timeline` override (task 207). A `series` or
+ * `fieldSeries` entry without non-blank string keys is dropped with a warning;
+ * `fieldSeries` without `series` is dropped (there is no stack to add it to);
+ * a non-string `emptyText` is ignored. The rest of the layout still applies.
+ */
+function sanitizeTimeline(
+  fieldName: string,
+  raw: Record<string, unknown>,
+  warnings: string[]
+): RecordSectionTimelineConfig {
+  const out: {
+    labelKey?: string;
+    valueKey?: string;
+    series?: RecordSectionTimelineSeries[];
+    fieldSeries?: RecordSectionTimelineFieldSeries[];
+    emptyText?: string;
+  } = {};
+  if (typeof raw.labelKey === 'string') out.labelKey = raw.labelKey;
+  if (typeof raw.valueKey === 'string') out.valueKey = raw.valueKey;
+  if (nonBlank(raw.emptyText)) out.emptyText = nonBlank(raw.emptyText);
+
+  const listOf = (key: 'series' | 'fieldSeries', required: readonly string[]): Record<string, string>[] => {
+    const value = raw[key];
+    if (value === undefined) return [];
+    if (!Array.isArray(value)) {
+      warnings.push(`fields "${fieldName}": timeline.${key} is not an array; ignored`);
+      return [];
+    }
+    const kept: Record<string, string>[] = [];
+    value.forEach((entry: unknown, index: number) => {
+      const ok =
+        isPlainObject(entry) && required.every(name => nonBlank((entry as Record<string, unknown>)[name]) !== undefined);
+      if (!ok) {
+        warnings.push(`fields "${fieldName}": timeline.${key}[${index}] needs ${required.join(', ')}; ignored`);
+        return;
+      }
+      const record: Record<string, string> = {};
+      required.forEach(name => (record[name] = nonBlank((entry as Record<string, unknown>)[name]) as string));
+      kept.push(record);
+    });
+    return kept;
+  };
+
+  const series = listOf('series', ['key', 'label']);
+  const fieldSeries = listOf('fieldSeries', ['label', 'valueField', 'dateField']);
+  if (series.length > 0) {
+    out.series = series.map(s => ({ key: s.key, label: s.label }));
+    if (fieldSeries.length > 0) {
+      out.fieldSeries = fieldSeries.map(s => ({ label: s.label, valueField: s.valueField, dateField: s.dateField }));
+    }
+  } else if (fieldSeries.length > 0) {
+    warnings.push(`fields "${fieldName}": timeline.fieldSeries needs timeline.series; ignored`);
+  }
+  return out;
+}
+
+/**
  * Resolve a valid configuration against entity metadata. `metadata` may be
  * `null` (metadata failed to load): labels then fall back to the logical name
  * and renderers to `text` unless the layout names one.
@@ -232,7 +323,10 @@ export function resolveRecordSection(
       }
     }
 
-    const timeline = renderer === 'timeline' && isPlainObject(field.timeline) ? field.timeline : undefined;
+    const timeline =
+      renderer === 'timeline' && isPlainObject(field.timeline)
+        ? sanitizeTimeline(field.name, field.timeline as Record<string, unknown>, warnings)
+        : undefined;
     return {
       name: field.name,
       label: nonBlank(field.label) ?? nonBlank(attribute?.displayName) ?? field.name,
@@ -261,6 +355,13 @@ export function buildSectionSelect(fields: readonly ResolvedSectionField[], extr
     }
   };
   fields.forEach(f => push(f.renderer === 'lookup' ? `_${f.name}_value` : f.name));
+  // A timeline's record-based series (task 207) read their value and date columns too.
+  fields.forEach(f =>
+    f.timeline?.fieldSeries?.forEach(s => {
+      push(s.valueField);
+      push(s.dateField);
+    })
+  );
   if (extra) push(extra);
   return out;
 }

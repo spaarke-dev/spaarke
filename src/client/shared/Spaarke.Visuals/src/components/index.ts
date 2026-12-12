@@ -33,6 +33,7 @@ export * from './HorizontalStackedBar';
 export * from './LineChart';
 export * from './MetricCardMatrix';
 export * from './MiniTable';
+export * from './StackedBarChart';
 export * from './StatusDistributionBar';
 
 // VisualMetricCard is re-exported explicitly (NOT `export *`) to avoid the
