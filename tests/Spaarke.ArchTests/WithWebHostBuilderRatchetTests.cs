@@ -130,21 +130,9 @@ public sealed class WithWebHostBuilderRatchetTests
         // Citation: ADR-038 Amendment A1; spec FR-12.
         ["tests/integration/contract/Api/ContentUnderstandingHostContractTests.cs"] = (2, "036"),
 
-        // Reason: ExternalCaller(..) builds a derived host with the stated narrowing caller for each test (P3).
-        // Citation: ADR-038 Amendment A1; spec FR-12.
-        ["tests/integration/contract/Api/Documents/DocumentEmailIdentityContractTests.cs"] = (1, "031"),
 
-        // Reason: Host(..) builds a derived host with a per-test IDataverseService mock (P3).
-        // Citation: ADR-038 Amendment A1; spec FR-12.
-        ["tests/integration/contract/Api/Documents/DocumentEmailIdentitySavedAttachmentsBatchTests.cs"] = (1, "031"),
 
-        // Reason: Host(..) builds a derived host with a per-test IDataverseService mock (P3).
-        // Citation: ADR-038 Amendment A1; spec FR-12.
-        ["tests/integration/contract/Api/Documents/DocumentEmailIdentitySavedAttachmentsContractTests.cs"] = (1, "031"),
 
-        // Reason: Host(..) builds a derived host with a per-test IDataverseService mock and narrowing world (P3).
-        // Citation: ADR-038 Amendment A1; spec FR-12.
-        ["tests/integration/contract/Api/Documents/DocumentEmailIdentityStandaloneAttachmentsContractTests.cs"] = (1, "031"),
 
 
 
