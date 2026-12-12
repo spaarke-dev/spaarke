@@ -275,3 +275,20 @@ ip-module-r1 commit `4a44456647` on `ip-r1/task-037` (local; uac-r2 review next)
 - The two transient codes leave the CreateFamilyMembers intent pending and re-triable on the next evaluate.
 - Every other code refuses the member: the intent is recorded refused with the IP code verbatim, and shown as needing a change.
 - A code outside the list is treated as `ip_check_failed`, matching IP's own collapse.
+## 19. 406 engine-path contract names (ip-module-r1, 2026-12-12)
+
+Source: `Sprk.Bff.Api/Services/Rules/Evaluation/IEngineRunConfirmation.cs` on `ip-r1/task-037` (local; uac-r2 review pending). The names are settled unless that review changes them; ip-module-r1 will tell us if it does.
+
+**Types:**
+- `VerifyAsync(runId, familyId, intentId, ct)`: unchanged.
+- `Known(Guid RunId, Guid ActionEventId, Guid RightId, Guid FamilyId, Guid IntentId, string WizardAction, Guid WizardRunId, EngineWizardProposal Proposal)`.
+- `EngineWizardProposal(Guid BasisRightId, ImmutableArray<EngineWizardProposalMember> Members)`.
+- `EngineWizardProposalMember(string OfficeCode, string FilingTypeCode, string MemberKey)`.
+- `EngineWizardRunId.Derive(Guid engineRunId, Guid intentId)`: a v5 GUID under the fixed `EngineWizardRunId.Namespace`. 406 fills `WizardRunId` with this helper.
+
+**Binding rules (IP side):**
+- The BFF refuses unless `WizardRunId == Derive(runId, intentId)` and `RightId == Proposal.BasisRightId`.
+- Members are composed only from `Proposal`, which 406 reads app-only from the STORED intent, never from the client.
+- The engine-path request carries only runId, familyId and intentId (plus approvers). Anything else is a 400.
+
+**For 406:** `Known` is answered only for a run row that passes `RunRecorder.IntegrityOf` and the plan hash (§17). `WizardAction` comes from the stored intent's `wizardAction` enum.
