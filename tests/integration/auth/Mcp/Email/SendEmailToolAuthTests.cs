@@ -63,6 +63,9 @@ public sealed class SendEmailToolAuthTests : IClassFixture<CommunicationRecordAu
     [Fact]
     public async Task ToolsList_AsTheModelSeesIt_HasComposeAndNotSend_AndSendIsAppOnly()
     {
+        // Keeps its own host: the assertion is the tool catalog THE HOST registers at start-up (the production assembly scan behind the
+        // MCP route and its A10 JwtBearer scheme). That is McpProgramHostFactory, a different host from this class's communication
+        // contract host (CommunicationRecordAuthorizationHost, which maps no MCP route); the two cannot be one host.
         using var factory = new McpProgramHostFactory();
         using var client = factory.CreateClient();
         using var request = new HttpRequestMessage(HttpMethod.Post, McpEndpoints.LegalOperationsRoute)

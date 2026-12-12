@@ -87,14 +87,7 @@ public sealed class WithWebHostBuilderRatchetTests
     /// </summary>
     private static readonly Dictionary<string, (int Sites, string Owner)> Baseline = new(StringComparer.Ordinal)
     {
-        // Reason: the test swaps IWorkforcePrincipalResolver with a derived host to make the binder fault (P2).
-        // Citation: ADR-038 Amendment A1; spec FR-12.
-        ["tests/integration/auth/ExternalAccess/BinderFaultStatusTests.cs"] = (1, "035"),
 
-        // Reason: the test swaps IWorkforcePrincipalResolver and adds a claims transformation with a derived host (P2).
-        // Not named in task 035's file list; assigned to 035 here (same folder and shape as BinderFaultStatusTests).
-        // Citation: ADR-038 Amendment A1; spec FR-12.
-        ["tests/integration/auth/ExternalAccess/LicensedFirstSignInHintTests.cs"] = (1, "035"),
 
         // Reason: RealBffHost() builds a host with Mcp:Enabled=true for each test that calls it (P3).
         // Citation: ADR-038 Amendment A1; spec FR-12.
@@ -220,27 +213,14 @@ public sealed class WithWebHostBuilderRatchetTests
         // Citation: ADR-038 Amendment A1; spec FR-12.
         ["tests/integration/regression/Issue2756_RateLimitRejectionLogTests.cs"] = (1, "042"),
 
-        // Reason: CreateClient(logs, ..) adds a per-test capturing logger provider with a derived host (log capture, P3).
-        // Citation: ADR-038 Amendment A1; spec FR-12.
-        ["tests/integration/regression/Issue2762_AuthFailureLogTests.cs"] = (1, "035"),
 
-        // Reason: the test adds a per-test capturing logger provider with a derived host (log capture, P2).
-        // Citation: ADR-038 Amendment A1; spec FR-12.
-        ["tests/integration/regression/Issue3232_BriefingAppliesSavedPreferencesTests.cs"] = (1, "035"),
 
-        // Reason: the test adds a per-test capturing logger provider with a derived host (log capture, P2). Not named in task
-        // 035's file list; assigned to 035 here (Integration.Regression namespace).
-        // Citation: ADR-038 Amendment A1; spec FR-12.
-        ["tests/integration/regression/Issue3313_ExternalAccessLogHygieneTests.cs"] = (1, "035"),
 
         // Reason: BriefingAsync(..) sets the content root with a derived host; a measurement run by Mcp.Conformance.Host, not an
         // xUnit test. Not named in task 042's file list; assigned to 042 here (Regression namespace), which keeps or converts it.
         // Citation: ADR-038 Amendment A1; spec FR-12.
         ["tests/integration/regression/Mcp/McpSizeMeasurement.cs"] = (1, "042"),
 
-        // Reason: CreateClient(logs) adds a per-test capturing logger provider with a derived host (log capture, P3).
-        // Citation: ADR-038 Amendment A1; spec FR-12.
-        ["tests/integration/regression/PreAuthTokenClaimLoggingRetirementTests.cs"] = (1, "035"),
 
         // Reason: the test turns on ValidateScopes with a derived host to prove the DI graph (start-up validation; FR-05/FR-07).
         // Citation: ADR-038 Amendment A1; spec FR-12.
