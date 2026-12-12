@@ -178,9 +178,6 @@ public sealed class WithWebHostBuilderRatchetTests
         // Citation: ADR-038 Amendment A1; spec FR-12.
         ["tests/integration/contract/Integration/Workspace/WorkspaceEndpointsContractTests.cs"] = (1, "033"),
 
-        // Reason: SaveAVersionAsync(caller) swaps ICallerSystemUserResolver with a derived host per call (P3).
-        // Citation: ADR-038 Amendment A1; spec FR-12.
-        ["tests/integration/data-mutation/DocumentModifiedByPerson/DocumentModifierPersonToleranceTests.cs"] = (1, "034"),
 
         // Reason: OfficeHost(..) builds a derived quick-create host with per-test doubles and logs (P3).
         // Citation: ADR-038 Amendment A1; spec FR-12.
