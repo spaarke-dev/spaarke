@@ -678,6 +678,93 @@ public sealed class ClosureServiceTests
         _rig.RunReads.Should().Be(0);
     }
 
+    // ── uac-r2 ruling on lone members' close mode: the CycleSchedule's close mode and class at the Task's own version ──
+
+    private static readonly Guid Renewal = Guid.Parse("40900000-0000-4000-8000-0000000000ab");
+
+    [Theory(DisplayName = "409a lone member must-fire: a Decision-mode CycleSchedule Task is refused decision_member (as a block decision member), single and bulk; nothing written")]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task DecisionModeLoneMember_IsRefused(bool bulk)
+    {
+        _rig.Rows[Renewal] = ClosureTestRig.RenewalTask(Renewal);
+        _rig.LoneRules[(EventOutcomeTestData.RuleKey, 3, ClosureTestRig.RenewalMember)] = new ClosureLoneRule(ContentCloseMode.Decision, ContentTaskClass.Recommended);
+
+        var result = await CloseAsync(Renewal, bulk: bulk);
+
+        result.Refusal!.ErrorCode.Should().Be(ClosureCodes.DecisionMember);
+        NothingWritten();
+    }
+
+    [Theory(DisplayName = "409a lone member must-fire: a Mandatory CycleSchedule Task closed any way but Completed is refused needs_confirm (as a block member); nothing written")]
+    [InlineData("NotApplicable")] // the renewal Task type's other catalog outcome (an outcome outside the catalog is refused first, 400)
+    public async Task MandatoryLoneMember_NotCompleted_IsRefused(string outcome)
+    {
+        _rig.Rows[Renewal] = ClosureTestRig.RenewalTask(Renewal);
+        _rig.LoneRules[(EventOutcomeTestData.RuleKey, 3, ClosureTestRig.RenewalMember)] = new ClosureLoneRule(ContentCloseMode.Quick, ContentTaskClass.Mandatory);
+
+        var result = await CloseAsync(Renewal, ClosureTestRig.Request(outcome));
+
+        result.Refusal!.ErrorCode.Should().Be(ClosureCodes.NeedsConfirm);
+        NothingWritten();
+    }
+
+    [Fact(DisplayName = "409a lone member must-not-fire: a Mandatory CycleSchedule Task closed as Completed closes alone")]
+    public async Task MandatoryLoneMember_Completed_Closes()
+    {
+        _rig.Rows[Renewal] = ClosureTestRig.RenewalTask(Renewal);
+        _rig.LoneRules[(EventOutcomeTestData.RuleKey, 3, ClosureTestRig.RenewalMember)] = new ClosureLoneRule(ContentCloseMode.Quick, ContentTaskClass.Mandatory);
+
+        var result = await CloseAsync(Renewal);
+
+        result.Refusal.Should().BeNull();
+        _rig.Status(Renewal).Should().Be(EventStatusCode.Completed);
+    }
+
+    [Fact(DisplayName = "409a lone member must-fire: no answer from the release (no CycleSchedule entry for the member) is 422 member_unknown; nothing written")]
+    public async Task LoneMemberWithNoReleaseAnswer_Is422()
+    {
+        _rig.Rows[Renewal] = ClosureTestRig.RenewalTask(Renewal);
+        _rig.LoneRules.Clear();
+
+        var result = await CloseAsync(Renewal);
+
+        result.Refusal!.Status.Should().Be(StatusCodes.Status422UnprocessableEntity);
+        result.Refusal.ErrorCode.Should().Be(ClosureCodes.MemberUnknown);
+        NothingWritten();
+    }
+
+    [Fact(DisplayName = "409a lone member: held versions that disagree answer at the Task's OWN version (its intent key's), never the stamped later one")]
+    public async Task DisagreeingVersions_UseTheTasksOwnVersion()
+    {
+        // Created at version 3 (its intent key), restamped to 4 by a recalculation; the release holds both, v3 Quick and v4 Decision.
+        _rig.Rows[Renewal] = ClosureTestRig.RenewalTask(Renewal);
+        _rig.Rows[Renewal][EngineEventColumns.RuleVersion] = "4";
+        _rig.RulesHeld.Add((EventOutcomeTestData.RuleKey, 4));
+        _rig.LoneRules[(EventOutcomeTestData.RuleKey, 4, ClosureTestRig.RenewalMember)] = new ClosureLoneRule(ContentCloseMode.Decision, ContentTaskClass.Recommended);
+
+        var result = await CloseAsync(Renewal);
+
+        result.Refusal.Should().BeNull("version 3, the Task's own, is Quick");
+        _rig.Status(Renewal).Should().Be(EventStatusCode.Completed);
+    }
+
+    [Fact(DisplayName = "409a lone member must-fire: when the Task's own version is not held (only a later one is), the close is 422 member_unknown")]
+    public async Task OwnVersionNotHeld_Is422()
+    {
+        _rig.Rows[Renewal] = ClosureTestRig.RenewalTask(Renewal);
+        _rig.Rows[Renewal][EngineEventColumns.RuleVersion] = "4";
+        _rig.RulesHeld.Clear();
+        _rig.RulesHeld.Add((EventOutcomeTestData.RuleKey, 4));
+        _rig.LoneRules.Clear();
+        _rig.LoneRules[(EventOutcomeTestData.RuleKey, 4, ClosureTestRig.RenewalMember)] = new ClosureLoneRule(ContentCloseMode.Quick, ContentTaskClass.Recommended);
+
+        var result = await CloseAsync(Renewal);
+
+        result.Refusal!.ErrorCode.Should().Be(ClosureCodes.MemberUnknown);
+        NothingWritten();
+    }
+
     // ── uac-r2 pass 1, F2: dates and faults ──
 
     [Fact(DisplayName = "409a F2: a completion date before 1900-01-01 or before the Task was created is 400; the creation day's local eve is accepted")]

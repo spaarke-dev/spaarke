@@ -61,6 +61,35 @@ public sealed class ClosureReleaseTests
         }
     }
 
+    [Fact(DisplayName = "409a lone member: the committed release's CycleSchedule Tasks resolve to the rule's close mode and class at that exact version; anything else is null")]
+    public async Task CommittedRelease_ResolvesCycleScheduleTasks()
+    {
+        var rig = new RulesStoreRig();
+        (await rig.ImportAsync()).Outcome.Should().Be(ReleaseImportOutcome.Applied);
+        var load = await rig.Store.LoadCurrentAsync(EvaluateActionJobHandler.TenantKey, EvaluateActionJobHandler.UnversionedSettings, CancellationToken.None);
+        var content = load.Index!.Content;
+        var release = ClosureRelease.From(content);
+
+        var cycles = content.Rules.Select(r => r.Document).Where(d => d.Cycle is not null).ToList();
+        cycles.Should().NotBeEmpty("the committed release has CycleSchedule rules");
+        foreach (var rule in cycles)
+        {
+            var cycle = rule.Cycle!;
+            release.FindLoneMember(rule.RuleKey, rule.Version, "period:3/due").Should().Be(new ClosureLoneRule(cycle.CloseMode, cycle.Class));
+            release.FindLoneMember(rule.RuleKey, rule.Version, "period:3/grace")
+                .Should().Be(cycle.Grace is { AsTier: true } ? new ClosureLoneRule(cycle.CloseMode, cycle.Class) : null);
+            release.FindLoneMember(rule.RuleKey, rule.Version, "period:3/instruction")
+                .Should().Be(cycle.InstructionTaskType is not null ? new ClosureLoneRule(cycle.InstructionCloseMode!.Value, cycle.Class) : null);
+            release.FindLoneMember(rule.RuleKey, rule.Version + 1000, "period:3/due").Should().BeNull("only the Task's own version answers");
+            release.FindLoneMember(rule.RuleKey, rule.Version, "period:x/due").Should().BeNull();
+            release.FindLoneMember(rule.RuleKey, rule.Version, "period:3/other").Should().BeNull();
+            release.FindLoneMember(rule.RuleKey, rule.Version, "due").Should().BeNull();
+        }
+
+        var block = content.Rules.Select(r => r.Document).First(d => d.Members is { Count: > 0 } && d.Cycle is null);
+        release.FindLoneMember(block.RuleKey, block.Version, "period:3/due").Should().BeNull("a rule that is not a CycleSchedule has no lone Tasks");
+    }
+
     [Fact(DisplayName = "409a lone member: a release built without a membership answer never says 'not a block member' (fail closed)")]
     public void ReleaseWithoutMembership_NeverSaysNotABlockMember()
     {
@@ -71,5 +100,6 @@ public sealed class ClosureReleaseTests
 
         release.BlockMembership("r", 1, "known").Should().Be(ReleaseMembership.BlockMember);
         release.BlockMembership("r", 1, "period:1/due").Should().Be(ReleaseMembership.RuleUnknown);
+        release.FindLoneMember("r", 1, "period:1/due").Should().BeNull("no lone-member answer means none (fail closed)");
     }
 }

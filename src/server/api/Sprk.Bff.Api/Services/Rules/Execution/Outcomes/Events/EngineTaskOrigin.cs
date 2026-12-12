@@ -131,6 +131,33 @@ internal static class EngineTaskOrigin
     }
 
     /// <summary>
+    /// The rule version <paramref name="task"/>'s intent key binds: the version, from its stamped one down to 1, whose CreateTask intent id of
+    /// (<paramref name="action"/>, rule key, member key) is its intent key (the creating version; a recalculation may stamp a later one). Null
+    /// when there is none (the same conditions as <see cref="IsCreateTaskRowOf"/>, which is true exactly when this is not null).
+    /// </summary>
+    internal static int? OwnVersionOf(Entity task, Guid action)
+    {
+        ArgumentNullException.ThrowIfNull(task);
+        if (!IsCreateTaskRowOf(task, action)
+            || !int.TryParse(task.GetAttributeValue<string>(EngineEventColumns.RuleVersion), NumberStyles.None, CultureInfo.InvariantCulture, out var stamped))
+        {
+            return null;
+        }
+
+        var intentKey = task.GetAttributeValue<string>(EngineEventColumns.IntentKey);
+        var ruleKey = task.GetAttributeValue<string>(EngineEventColumns.RuleKey)!;
+        var memberKey = task.GetAttributeValue<string>(EngineEventColumns.MemberKey)!;
+        var source = action.ToString("D", CultureInfo.InvariantCulture);
+        for (var v = stamped; v >= 1; v--)
+        {
+            if (string.Equals(intentKey, IntentId.Compute(source, ruleKey, v, IntentKind.CreateTask, memberKey), StringComparison.Ordinal))
+                return v;
+        }
+
+        return null;
+    }
+
+    /// <summary>
     /// Null when <paramref name="task"/>'s link to <paramref name="action"/> is the engine's (see the class remarks); otherwise why not
     /// (<see cref="Reasons"/>). <paramref name="app"/> is this application's own identity (<see cref="IGenericEntityService.GetCurrentIdentityIdAsync"/>).
     /// Reads the Action row app-only, for its existence only (a person-recorded Action is a valid source); a fault is thrown (the caller fails

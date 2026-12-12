@@ -204,6 +204,28 @@ internal sealed class ClosureService
                 return ClosureResult.Refused(StatusCodes.Status422UnprocessableEntity, ClosureCodes.BlockMismatch,
                     "The Task's block marking is incomplete, so how it closes is not known.");
             }
+
+            // uac-r2 ruling on lone members' close mode: the CycleSchedule's close mode and class for this member key, at the Task's OWN rule
+            // version (the one its intent key binds; held versions may disagree). No answer is the block path's member_unknown (fail closed);
+            // a decision Task and a mandatory Task's non-Completed outcome are refused with the block members' own codes (design 8.7).
+            if (EngineTaskOrigin.OwnVersionOf(task, action) is not { } ownVersion
+                || release.FindLoneMember(loneRule, ownVersion, memberKey) is not { } lone)
+            {
+                return ClosureResult.Refused(StatusCodes.Status422UnprocessableEntity, ClosureCodes.MemberUnknown,
+                    "The Task's rule member is not in the applied release, so how it closes is not known.");
+            }
+
+            if (lone.CloseMode == ContentCloseMode.Decision)
+            {
+                return ClosureResult.Refused(StatusCodes.Status400BadRequest, ClosureCodes.DecisionMember,
+                    bulk ? "A decision task cannot be closed in bulk; open it in the decision flow." : "A decision task cannot be quick-closed; open it in the decision flow.");
+            }
+
+            if (lone.Class == ContentTaskClass.Mandatory && outcome != ContentCompletionOutcome.Completed)
+            {
+                return ClosureResult.Refused(StatusCodes.Status400BadRequest, ClosureCodes.NeedsConfirm,
+                    "A mandatory task can be quick-closed only as Completed; other outcomes need a confirmation.");
+            }
         }
 
         if (blockId is not null && memberKey is not null)

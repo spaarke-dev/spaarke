@@ -149,11 +149,15 @@ internal enum ReleaseMembership
     NotBlockMember,
 }
 
+/// <summary>What a close needs to know about a lone member (a CycleSchedule Task): its close mode and its class.</summary>
+internal sealed record ClosureLoneRule(ContentCloseMode CloseMode, ContentTaskClass Class);
+
 /// <summary>The applied release as a close reads it: the catalog (outcomes per Task type) and the rule members.</summary>
 internal sealed class ClosureRelease
 {
     private readonly Func<string, int, string, ClosureMemberRule?> _member;
     private readonly Func<string, int, string, ReleaseMembership> _membership;
+    private readonly Func<string, int, string, ClosureLoneRule?> _lone;
 
     /// <param name="catalog">The release's catalog.</param>
     /// <param name="member">The member rule of (rule key, version, member key), or null.</param>
@@ -161,13 +165,25 @@ internal sealed class ClosureRelease
     /// The release's block membership of (rule key, version, member key). When omitted, a key <paramref name="member"/> resolves is a block
     /// member and anything else is <see cref="ReleaseMembership.RuleUnknown"/>: it never answers "not a block member" (fail closed).
     /// </param>
-    public ClosureRelease(CatalogSet catalog, Func<string, int, string, ClosureMemberRule?> member, Func<string, int, string, ReleaseMembership>? membership = null)
+    /// <param name="lone">The lone-member rule of (rule key, version, member key), or null. When omitted, there is never one (fail closed).</param>
+    public ClosureRelease(
+        CatalogSet catalog, Func<string, int, string, ClosureMemberRule?> member, Func<string, int, string, ReleaseMembership>? membership = null,
+        Func<string, int, string, ClosureLoneRule?>? lone = null)
     {
         Catalog = catalog ?? throw new ArgumentNullException(nameof(catalog));
         _member = member ?? throw new ArgumentNullException(nameof(member));
         _membership = membership ?? ((ruleKey, version, memberKey) =>
             _member(ruleKey, version, memberKey) is null ? ReleaseMembership.RuleUnknown : ReleaseMembership.BlockMember);
+        _lone = lone ?? ((_, _, _) => null);
     }
+
+    /// <summary>
+    /// uac-r2 ruling on lone members' close mode (409a): the close mode and class of lone member <paramref name="memberKey"/> of the CycleSchedule
+    /// rule <paramref name="ruleKey"/> at exactly <paramref name="version"/> (the Task's OWN version, the one its intent key binds; held versions
+    /// may disagree, so no other version answers). Null when the release does not hold that version, the rule is not a CycleSchedule, or the
+    /// key is not one of its Tasks (a close fails closed).
+    /// </summary>
+    public ClosureLoneRule? FindLoneMember(string ruleKey, int version, string memberKey) => _lone(ruleKey, version, memberKey);
 
     /// <summary>The release's catalog.</summary>
     public CatalogSet Catalog { get; }
@@ -200,7 +216,39 @@ internal sealed class ClosureRelease
             if (versions.Any(r => r.Members?.Any(m => string.Equals(m.Key, memberKey, StringComparison.Ordinal)) == true))
                 return ReleaseMembership.BlockMember;
             return versions.Any(r => r.Version == version) ? ReleaseMembership.NotBlockMember : ReleaseMembership.RuleUnknown;
+        },
+        (ruleKey, version, memberKey) =>
+        {
+            var rule = rules.FirstOrDefault(r => string.Equals(r.RuleKey, ruleKey, StringComparison.Ordinal) && r.Version == version);
+            return rule?.Cycle is { } cycle ? CycleLoneRule(cycle, memberKey) : null;
         });
+    }
+
+    /// <summary>
+    /// The close mode and class a CycleSchedule gives its Task <paramref name="memberKey"/>, as <c>CycleScheduleEvaluator</c> plans it:
+    /// <c>period:{n}/due</c> and <c>period:{n}/grace</c> (only when grace is a tier) take <c>closeMode</c>; <c>period:{n}/instruction</c>
+    /// (only when the rule declares an instruction Task) takes <c>instructionCloseMode</c>; every Task takes the rule's <c>class</c>. Anything
+    /// else is null.
+    /// </summary>
+    internal static ClosureLoneRule? CycleLoneRule(ParametersCycleSchedule cycle, string memberKey)
+    {
+        ArgumentNullException.ThrowIfNull(cycle);
+        const string Prefix = "period:";
+        var slash = memberKey.IndexOf('/', StringComparison.Ordinal);
+        if (!memberKey.StartsWith(Prefix, StringComparison.Ordinal) || slash <= Prefix.Length
+            || !int.TryParse(memberKey.AsSpan(Prefix.Length, slash - Prefix.Length), System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out _))
+        {
+            return null;
+        }
+
+        ContentCloseMode? mode = memberKey[(slash + 1)..] switch
+        {
+            "due" => cycle.CloseMode,
+            "grace" when cycle.Grace is { AsTier: true } => cycle.CloseMode,
+            "instruction" when cycle.InstructionTaskType is not null => cycle.InstructionCloseMode,
+            _ => null,
+        };
+        return mode is { } closeMode ? new ClosureLoneRule(closeMode, cycle.Class) : null;
     }
 }
 

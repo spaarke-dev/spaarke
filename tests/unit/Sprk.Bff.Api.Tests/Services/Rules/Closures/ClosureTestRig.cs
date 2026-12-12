@@ -119,6 +119,12 @@ internal sealed class ClosureTestRig
     /// <summary>The rules (key, version) the small release holds; a member key no version of the rule lists is not a block member of it.</summary>
     public HashSet<(string RuleKey, int Version)> RulesHeld { get; } = [(EventOutcomeTestData.RuleKey, 3)];
 
+    /// <summary>The CycleSchedule lone members the small release holds: (rule key, version, member key) to close mode and class.</summary>
+    public Dictionary<(string RuleKey, int Version, string Member), ClosureLoneRule> LoneRules { get; } = new()
+    {
+        [(EventOutcomeTestData.RuleKey, 3, RenewalMember)] = new ClosureLoneRule(ContentCloseMode.Quick, ContentTaskClass.Recommended),
+    };
+
     /// <summary>When set, the release's membership answer is replaced (seeding: a release that is never asked).</summary>
     public Func<string, int, string, ReleaseMembership>? MembershipOverride { get; set; }
 
@@ -181,7 +187,7 @@ internal sealed class ClosureTestRig
 
     public ClosureRelease Release() =>
         new(EventOutcomeTestData.Catalog(), (key, version, member) => Members.TryGetValue((key, version, member), out var rule) ? rule : null,
-            MembershipOverride ?? Membership);
+            MembershipOverride ?? Membership, (key, version, member) => LoneRules.TryGetValue((key, version, member), out var lone) ? lone : null);
 
     /// <summary>The release's definition as <see cref="ClosureRelease.From"/> applies it: a member of any held version, else the rule at that version.</summary>
     private ReleaseMembership Membership(string ruleKey, int version, string memberKey) =>
