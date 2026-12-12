@@ -540,8 +540,11 @@ public sealed partial class EvaluateActionJobHandler : IJobHandler
         return await CompleteAsync(job, recorder, state, status, stopwatch, ct).ConfigureAwait(false);
     }
 
-    /// <summary>The plan stored on the run when it is there, reads as a plan and hashes to the stored <see cref="RulesRunState.PlanHash"/>; otherwise null.</summary>
-    private static OutcomePlan? StoredPlanOf(RulesRunState state)
+    /// <summary>
+    /// The plan stored on the run when it is there, reads as a plan and hashes to the stored <see cref="RulesRunState.PlanHash"/>; otherwise null.
+    /// Internal for the closure's block check (uac-r2 409a K3), which reads the same plan the same way.
+    /// </summary>
+    internal static OutcomePlan? StoredPlanOf(RulesRunState state)
     {
         if (!state.PlanStored || state.Plan is not { } stored || state.PlanHash is not { } storedHash
             || !PlanJson.TryParse(stored.GetRawText(), out var plan, out _) || plan is null)

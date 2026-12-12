@@ -54,6 +54,21 @@ internal static class ClosureCodes
     internal const string WriteRefused = "rules.closure.write_refused";
     internal const string NotConfigured = "rules.closure.not_configured";
     internal const string NotFound = "rules.closure.not_found";
+
+    /// <summary>
+    /// uac-r2 409a K3: the Task's link to its source Action is not the engine's (<c>EngineTaskOrigin</c>): the Task or its Action was not created by
+    /// this application, the Action is not engine-stamped, or the Task's intent key is not a CreateTask intent of that Action. Nothing is written.
+    /// </summary>
+    internal const string StampMismatch = "rules.closure.stamp_mismatch";
+
+    /// <summary>uac-r2 409a K3: the run row holding the block's plan is not this application's work, not this Action's and right's run, or its plan does not match its hash. Nothing is written.</summary>
+    internal const string BlockPlanUntrusted = "rules.closure.block_plan_untrusted";
+
+    /// <summary>uac-r2 409a K3 (a 200's <see cref="TaskCloseResponse.SiblingsNotClosedCode"/>): the block's plan is not stored on the Task's run (or the run does not plan this Task), so only the Task was closed.</summary>
+    internal const string BlockPlanUnavailable = "rules.closure.block_plan_unavailable";
+
+    /// <summary>uac-r2 409a K3 (a 200's <see cref="TaskCloseResponse.SiblingsNotClosedCode"/>): a row marked as a sibling is not a member the stored plan names, so it was not closed.</summary>
+    internal const string SiblingNotInPlan = "rules.closure.sibling_not_in_plan";
 }
 
 /// <summary>A quick close of one Task (<c>POST /api/rules/tasks/{id}/close</c>).</summary>
@@ -77,8 +92,11 @@ public sealed record TaskBulkCloseItem(Guid? TaskId, string? Outcome, Guid? Righ
 /// <param name="Completion">The completion Action's state (<c>Enqueued</c>, <c>AlreadyRecorded</c>, <c>NothingToRecord</c>).</param>
 /// <param name="CompletionActionId">The completion Action's row, when one is recorded or holds the key.</param>
 /// <param name="Repeated">True when the Task was already closed with this outcome: nothing was written, the enqueue ran again.</param>
+/// <param name="SiblingsNotClosed">uac-r2 409a K3: rows marked as the Task's siblings that the close left open because the engine's stored block plan does not name them, or is not available.</param>
+/// <param name="SiblingsNotClosedCode">Why (<see cref="ClosureCodes.BlockPlanUnavailable"/> or <see cref="ClosureCodes.SiblingNotInPlan"/>); null when none was left open.</param>
 public sealed record TaskCloseResponse(
-    Guid TaskId, string Outcome, string Status, int SiblingsClosed, int SiblingsAwaitingConfirmation, string Completion, Guid? CompletionActionId, bool Repeated);
+    Guid TaskId, string Outcome, string Status, int SiblingsClosed, int SiblingsAwaitingConfirmation, string Completion, Guid? CompletionActionId, bool Repeated,
+    int SiblingsNotClosed = 0, string? SiblingsNotClosedCode = null);
 
 /// <summary>One item's answer in a bulk close.</summary>
 /// <param name="TaskId">The Task the item named.</param>

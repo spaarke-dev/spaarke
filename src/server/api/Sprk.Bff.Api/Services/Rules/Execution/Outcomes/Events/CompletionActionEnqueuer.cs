@@ -33,8 +33,14 @@ internal static class CompletionCodes
     /// <summary>The completed Task has no type code (the column is not writer-only, so a person can clear it).</summary>
     internal const string NoTaskType = "rules.completion.no_task_type";
 
+    /// <summary>
+    /// uac-r2 409a K3: the Task's link to its source Action is not the engine's (<see cref="EngineTaskOrigin"/>: the Task or the Action was not
+    /// created by this application, the Action is not engine-stamped, or the Task's intent key is not a CreateTask intent of that Action).
+    /// </summary>
+    internal const string StampMismatch = "rules.completion.stamp_mismatch";
+
     /// <summary>Every code, for the length test.</summary>
-    internal static readonly IReadOnlyList<string> All = [TaskNotFound, NotEngineTask, NoSourceAction, RecordsNothing, NoTaskType];
+    internal static readonly IReadOnlyList<string> All = [TaskNotFound, NotEngineTask, NoSourceAction, RecordsNothing, NoTaskType, StampMismatch];
 }
 
 /// <summary>
@@ -196,6 +202,16 @@ internal sealed class CompletionActionEnqueuer
         if (sourceAction is not { } parent || parent == Guid.Empty)
             return new CompletionRecordResult(CompletionRecordState.Refused, CompletionCodes.NoSourceAction);
 
+        // uac-r2 409a K3: the stamps are writer-only on BFF paths only, so the link to the Action is re-derived from what a person cannot set
+        // natively (the creators and the intent key) before anything is filed under that Action.
+        var app = await _dataverse.GetCurrentIdentityIdAsync(ct).ConfigureAwait(false);
+        if (await EngineTaskOrigin.RefusalAsync(_dataverse, task, parent, app, ct).ConfigureAwait(false) is { } refusal)
+        {
+            _logger.LogWarning("[RULES-COMPLETION] Task {TaskId}: its link to its source Action is not the engine's ({Reason}); nothing recorded.",
+                outcome.TaskEventId, refusal);
+            return new CompletionRecordResult(CompletionRecordState.Refused, CompletionCodes.StampMismatch);
+        }
+
         var key = outcome.Period is { } period ? CompletionActionKey.For(outcome.RightId, action.TypeCode, period) : action.ActionId;
         var route = new EngineRunRoute(EngineRunKind.Evaluation, CompletionActionKey.RunIdFor(key, outcome.TaskEventId.ToString("D")));
         var stamp = new EngineEventStamp(
@@ -247,10 +263,7 @@ internal sealed class CompletionActionEnqueuer
     {
         var query = new QueryExpression(EngineEventColumns.Table)
         {
-            ColumnSet = new ColumnSet(
-                EngineEventColumns.Source, EngineEventColumns.RuleKey, EngineEventColumns.RuleVersion, EngineEventColumns.ReleaseId,
-                EngineEventColumns.ContentHash, EngineEventColumns.BlockId, EngineEventColumns.MemberKey, EngineEventColumns.SourceAction,
-                CreateTaskHandler.TypeCodeColumn),
+            ColumnSet = new ColumnSet([.. EngineTaskOrigin.TaskColumns, EngineEventColumns.BlockId, CreateTaskHandler.TypeCodeColumn]),
             TopCount = 1,
         };
         query.Criteria.AddCondition($"{EngineEventColumns.Table}id", ConditionOperator.Equal, taskId);
