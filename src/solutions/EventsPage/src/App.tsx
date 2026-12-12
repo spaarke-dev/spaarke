@@ -197,10 +197,16 @@ export const App: React.FC = () => {
     return ctx;
   }, []);
 
+  // spaarke-mda-darkmode-theme-r3 FR-19: the Light/Dark toggle shows at full page only. The sitemap entry
+  // carries no launch data, so `mode` is null and there is no parent record. A drill-through dialog
+  // (`mode=dialog`), an embedded host (`mode=embedded`) and any parent-scoped run hide it.
+  const isFullPage = DRILL_THROUGH_PARAMS.mode === null && parentContext === undefined;
+
   return (
     <DataGridPageShell
       configId={EVENT_CONFIG_ID}
       parentContext={parentContext}
+      showThemeToggle={isFullPage}
       sidePaneFilter={IS_DIALOG_MODE ? undefined : {
         paneId: CALENDAR_PANE_ID,
         translator: calendarPaneTranslator,

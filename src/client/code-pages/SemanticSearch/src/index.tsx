@@ -42,6 +42,13 @@ const initialScope = appParams.scope ?? '';
 const initialEntityId = appParams.entityId ?? '';
 const initialSavedSearchId = appParams.savedSearchId ?? '';
 
+// FR-19 (spaarke-mda-darkmode-theme-r3): the Light/Dark toggle shows at full page only. The sitemap entry carries no
+// launch data. Every in-app launcher (the Console search tool, the SemanticSearchControl PCF) opens this page in a
+// dialog with a `data` envelope, so any envelope or any parsed launch parameter hides the toggle.
+const isFullPage =
+  !new URLSearchParams(window.location.search).has('data') &&
+  Object.values(appParams).every(value => value === undefined);
+
 // ---------------------------------------------------------------------------
 // Theme detection (ADR-026 4-level priority)
 // ---------------------------------------------------------------------------
@@ -57,7 +64,7 @@ let isDark = isDarkTheme(themeParams);
 // Set body background to match detected theme — prevents white flash in dark mode
 // Uses the theme object's actual colorNeutralBackground1 value (a resolved hex/rgb string),
 // NOT tokens.* (which are CSS variable references that only work inside FluentProvider).
-const _bodyBg = (theme as Record<string, string>).colorNeutralBackground1;
+const _bodyBg = theme.colorNeutralBackground1;
 if (_bodyBg) {
   document.body.style.backgroundColor = _bodyBg;
 }
@@ -82,6 +89,7 @@ function renderApp(): void {
         initialSavedSearchId={initialSavedSearchId}
         isDark={isDark}
         urlParams={appParams}
+        showThemeToggle={isFullPage}
       />
     </FluentProvider>
   );
@@ -106,7 +114,7 @@ initializeAuth()
 setupThemeListener(() => {
   theme = detectTheme(themeParams);
   isDark = isDarkTheme(themeParams);
-  const _updatedBg = (theme as Record<string, string>).colorNeutralBackground1;
+  const _updatedBg = theme.colorNeutralBackground1;
   if (_updatedBg) {
     document.body.style.backgroundColor = _updatedBg;
   }

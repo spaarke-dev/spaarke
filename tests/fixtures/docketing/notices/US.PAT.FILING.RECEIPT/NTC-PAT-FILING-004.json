@@ -1,0 +1,89 @@
+{
+  "schemaVersion": "1.0",
+  "id": "NTC-PAT-FILING-004",
+  "synthetic": true,
+  "channel": "pdfText",
+  "document": {
+    "fileName": "notice-pat-filing-004.pdf",
+    "text": "United States Patent and Trademark Office\nApplication Filing Receipt\nReceipt Date: 11/09/2026\nApplication No.: 19 / 546,818\nExarniner: Isolde Brannock    Art Unit: 3020\nApp1icant: Corvane Hydrology Systems Inc.\nAttorney Docl<et No.: FVB-0269\n\nReceipt is acknowledged. Filing date: 10/26/2026. Entity status recorded: small entity. Total claims as filed: 16. Review tl1e data and notify the office of any discrepancy.\n\nPlease reply to: Commissioner for Patents, Office of Correspondence."
+  },
+  "label": {
+    "kind": "positive",
+    "actionTypeCode": "US.PAT.FILING.RECEIPT",
+    "ipType": "PATENT",
+    "office": "US",
+    "recognition": {
+      "expected": "titlePhrase",
+      "signals": [
+        {
+          "kind": "titlePhrase",
+          "value": "Application Filing Receipt",
+          "span": {
+            "part": "document",
+            "start": 42,
+            "end": 68,
+            "text": "Application Filing Receipt"
+          }
+        }
+      ]
+    },
+    "baseDate": {
+      "kind": "mailDate",
+      "value": "2026-11-09",
+      "span": {
+        "part": "document",
+        "start": 83,
+        "end": 93,
+        "text": "11/09/2026"
+      }
+    },
+    "fields": [
+      {
+        "name": "filingDate",
+        "value": "2026-10-26",
+        "span": {
+          "part": "document",
+          "start": 281,
+          "end": 291,
+          "text": "10/26/2026"
+        }
+      },
+      {
+        "name": "entitySize",
+        "value": "SMALL",
+        "span": {
+          "part": "document",
+          "start": 317,
+          "end": 329,
+          "text": "small entity"
+        }
+      },
+      {
+        "name": "claimsCount",
+        "value": 16,
+        "span": {
+          "part": "document",
+          "start": 354,
+          "end": 356,
+          "text": "16"
+        }
+      }
+    ],
+    "assetMatch": {
+      "numberKind": "applicationNumber",
+      "normalised": "19546818",
+      "span": {
+        "part": "document",
+        "start": 111,
+        "end": 123,
+        "text": "19 / 546,818"
+      }
+    },
+    "variant": [
+      "pdf-ocr-noise",
+      "numeric-date",
+      "number-spaced-slash",
+      "title-only"
+    ]
+  }
+}

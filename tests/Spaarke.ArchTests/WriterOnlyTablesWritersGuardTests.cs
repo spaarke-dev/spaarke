@@ -6,14 +6,15 @@ namespace Spaarke.ArchTests;
 
 /// <summary>
 /// field-mapping-server-write-path-r1 task 042c fix round 4 (owner decision 2026-11-04, ontology D-204): a Signal, a Decision
-/// Record and a Budget Revision are created only by their writers, and the general create refuses those tables
+/// Record, a Budget Revision and (ISS-028, EB-D-248) a correction row are created only by their writers, and the general create refuses those tables
 /// (<see cref="RecordTableRule.CreatedOnlyByItsWriter"/>). So the writers themselves must never reach the general create: if one
 /// did, the refusal would stop it. This guard names each writer and proves none of them depends on the general create.
 /// </summary>
 /// <remarks>
 /// <para><b>The writers, named.</b> <c>SignalWriter</c> (Signals), <c>DecisionRecordWriter</c> (Decision Records),
 /// <c>ReviseBudgetExecutor</c> (the decision action executor that creates a Budget Revision) and
-/// <c>OntologyWriterDataverseClient</c> (the writer identity the Budget Revision is created with).</para>
+/// <c>OntologyWriterDataverseClient</c> (the writer identity the Budget Revision is created with), and <c>InvoiceCorrectionService</c> and
+/// <c>InvoiceLineDecisionService</c> (the correction rows).</para>
 /// <para><b>The general create.</b> <c>RecordCreationService</c> and its request, the in-process child-records route
 /// (<c>ChildRecordEndpoints</c>, and <c>DecisionRouteCores</c> whose <c>CreateChildAsync</c> calls it), and the chat
 /// <c>dataverse.create_record</c> tool (<c>DataverseCreateRecordHandler</c>).</para>
@@ -39,6 +40,9 @@ public class WriterOnlyTablesWritersGuardTests
         "Sprk.Bff.Api.Services.Signals.DecisionRecordWriter",
         "Sprk.Bff.Api.Services.Signals.Actions.ReviseBudgetExecutor",
         "Sprk.Bff.Api.Services.Signals.OntologyWriterDataverseClient",
+        // ebilling-r1 ISS-028 (EB-D-248): the two services that write correction rows (and their note); sprk_invoicecorrection is writer-only.
+        "Sprk.Bff.Api.Services.Finance.InvoiceCorrectionService",
+        "Sprk.Bff.Api.Services.Finance.InvoiceLineDecisionService",
     ];
 
     /// <summary>The general create, by full type name (a dependency on any of these is a route into it).</summary>
@@ -67,6 +71,8 @@ public class WriterOnlyTablesWritersGuardTests
         "Sprk.Bff.Api.Services.Dataverse.IDataverseUpdateHandler",
         "Sprk.Bff.Api.Api.FieldMappings.FieldMappingEndpoints",
         "Sprk.Bff.Api.Services.Ai.TopicRegistryWorkProductPersister",
+        // The re-file core (OwnedChildWrite.RefileAsync) asks the same refusal; a writer calling it would be refused.
+        "Sprk.Bff.Api.Services.Dataverse.OwnedChildWrite",
     ];
 
     /// <summary>The writers whose own updates of the three tables the update refusal must leave alone: the writers above, and
@@ -83,7 +89,27 @@ public class WriterOnlyTablesWritersGuardTests
         ("src/server/api/Sprk.Bff.Api/Services/Signals/SignalWriter.cs", null),
         ("src/server/api/Sprk.Bff.Api/Services/Signals/DecisionRecordWriter.cs", null),
         ("src/server/api/Sprk.Bff.Api/Services/Signals/OntologyWriterDataverseClient.cs", null),
+        ("src/server/api/Sprk.Bff.Api/Services/Finance/InvoiceCorrectionService.cs", null),
+        ("src/server/api/Sprk.Bff.Api/Services/Finance/InvoiceLineDecisionService.cs", null),
         ("src/server/api/Sprk.Bff.Api/Services/Signals/Actions/DecisionActionExecutors.cs", "ReviseBudgetExecutor"),
+    ];
+
+    /// <summary>
+    /// The typed writers of <c>sprk_processingjob</c>, which is writer-only (uac-r2 access review of spaarke-rules-engine-r1 task 401): the Office
+    /// job store and its workers (through <c>IProcessingJobService</c>), the intake run store (job type 7) and the rules run recorder (job type 9)
+    /// (through <c>IGenericEntityService</c>). The onboarding stage-run creator (job type 8, spaarke-data-onboarding-r1, not on this branch yet)
+    /// writes through <c>IGenericEntityService</c> too; add it here when that branch merges. None may reach a generic create or update path: the
+    /// refusal would stop its writes. <c>OfficeService</c> is not listed: it names <c>RecordCreationService</c> for the quick create of a matter,
+    /// project or to do, and writes its job only through <c>OfficeJobStatusService</c>.
+    /// </summary>
+    internal static readonly string[] ProcessingJobWriters =
+    [
+        "Sprk.Bff.Api.Services.Office.OfficeJobStatusService",
+        "Sprk.Bff.Api.Services.Intake.IntakeRunStore",
+        "Sprk.Bff.Api.Services.Rules.Evaluation.RunRecorder",
+        "Sprk.Bff.Api.Workers.Office.IndexingWorkerHostedService",
+        "Sprk.Bff.Api.Workers.Office.ProfileSummaryWorker",
+        "Sprk.Bff.Api.Workers.Office.UploadFinalizationWorker",
     ];
 
     private static readonly string[] GeneralCreateNames =
@@ -148,7 +174,7 @@ public class WriterOnlyTablesWritersGuardTests
         return hits;
     }
 
-    [Fact(DisplayName = "042c fix round 4 (D-204): SignalWriter, DecisionRecordWriter, ReviseBudgetExecutor and the writer identity never depend on the general create (IL)")]
+    [Fact(DisplayName = "042c fix round 4 (D-204): the writers of the writer-only tables never depend on the general create (IL)")]
     public void TheWriters_NeverDependOnTheGeneralCreate_IL()
     {
         var bff = typeof(RecordCreationService).Assembly;
@@ -159,8 +185,8 @@ public class WriterOnlyTablesWritersGuardTests
 
         var found = WritersThatDependOnTheGeneralCreate(bff, Writers);
         Assert.True(found.Count == 0,
-            "A Signal, Decision Record or Budget Revision is created only by its writer, and the general create refuses those "
-            + "tables (RecordTableRule.CreatedOnlyByItsWriter; owner decision D-204), so a writer may not reach it: "
+            "A writer-only table (see RecordTableRule.CreatedOnlyByItsWriter) is created only by its writer, and the general create refuses it, "
+            + "so a writer may not reach it (owner decision D-204): "
             + string.Join(", ", found));
     }
 
@@ -175,8 +201,8 @@ public class WriterOnlyTablesWritersGuardTests
 
         var found = WritersThatDependOnAny(bff, UpdatingWriters, GeneralUpdate);
         Assert.True(found.Count == 0,
-            "A Signal, Decision Record or Budget Revision is changed only by its writer, and the generic update paths refuse those "
-            + "tables (RecordTableRules.RefuseWriterOnlyTableUpdate; owner decision D-204), so a writer may not reach one: "
+            "A writer-only table is changed only by its writer, and the generic update paths refuse it "
+            + "(RecordTableRules.RefuseWriterOnlyTableUpdate; owner decision D-204), so a writer may not reach one: "
             + string.Join(", ", found));
     }
 
@@ -188,6 +214,56 @@ public class WriterOnlyTablesWritersGuardTests
         Assert.Equal([typeof(WriterGuardSeededUpdateFixture).FullName!],
             WritersThatDependOnAny(tests,
                 [typeof(WriterGuardSeededUpdateFixture).FullName!, typeof(WriterGuardCleanFixture).FullName!], GeneralUpdate));
+    }
+
+    [Fact(DisplayName = "401 access review (must not fire): the typed writers of sprk_processingjob never depend on a generic create or update path, and the table they write is the writer-only one")]
+    public void TheProcessingJobWriters_NeverDependOnAGenericPath_AndWriteTheWriterOnlyTable()
+    {
+        var bff = typeof(RecordCreationService).Assembly;
+
+        // Non-vacuity: every writer is a type of the BFF, and each writes the table the registry refuses to every generic path.
+        foreach (var writer in ProcessingJobWriters)
+            Assert.True(bff.GetType(writer) is not null, $"{writer} is not a type of the BFF: the guard lost its signal.");
+        foreach (var table in new[]
+        {
+            Sprk.Bff.Api.Services.Intake.IntakeRunStore.RunEntity,
+            Sprk.Bff.Api.Services.Rules.Evaluation.RunRecorder.RunEntity,
+            Sprk.Bff.Api.Api.ExternalAccess.WorkforceRoleCeilingGate.ProcessingJobTable,
+        })
+        {
+            Assert.Equal("sprk_processingjob", table);
+            Assert.NotNull(RecordTableRules.RefuseWriterOnlyTableUpdate(table));
+            Assert.NotNull(RecordTableRules.RefuseWriterOnlyTableDelete(table));
+            Assert.True(RecordTableRules.Find(table)!.GenericCreateRefused);
+        }
+
+        var found = WritersThatDependOnAny(bff, ProcessingJobWriters, [.. GeneralCreate, .. GeneralUpdate]);
+        Assert.True(found.Count == 0,
+            "sprk_processingjob is writer-only (RecordTableRule.CreatedOnlyByItsWriter): its typed writers write through IProcessingJobService or "
+            + "IGenericEntityService, which ask no generic refusal. One that reached a generic path would be refused: "
+            + string.Join(", ", found));
+    }
+
+    /// <summary>The one writer of <c>sprk_notificationoutbox</c>, which is writer-only (see #4168): it creates and dismisses rows through
+    /// <c>IGenericEntityService</c>, the app-only connection, which asks no generic refusal.</summary>
+    internal static readonly string[] NotificationOutboxWriters = ["Sprk.Bff.Api.Services.Notifications.OutboxService"];
+
+    [Fact(DisplayName = "#4168 (must not fire): the notification outbox's writer never depends on a generic create or update path, and the table it writes is writer-only")]
+    public void TheNotificationOutboxWriter_NeverDependsOnAGenericPath_AndWritesTheWriterOnlyTable()
+    {
+        var bff = typeof(RecordCreationService).Assembly;
+
+        // Non-vacuity: the writer is a type of the BFF, and the registry refuses its table to every generic path.
+        foreach (var writer in NotificationOutboxWriters)
+            Assert.True(bff.GetType(writer) is not null, $"{writer} is not a type of the BFF: the guard lost its signal.");
+        Assert.NotNull(RecordTableRules.RefuseWriterOnlyTableUpdate("sprk_notificationoutbox"));
+        Assert.NotNull(RecordTableRules.RefuseWriterOnlyTableDelete("sprk_notificationoutbox"));
+        Assert.True(RecordTableRules.Find("sprk_notificationoutbox")!.GenericCreateRefused);
+
+        var found = WritersThatDependOnAny(bff, NotificationOutboxWriters, [.. GeneralCreate, .. GeneralUpdate]);
+        Assert.True(found.Count == 0,
+            "sprk_notificationoutbox is writer-only (RecordTableRule.CreatedOnlyByItsWriter): OutboxService writes it through IGenericEntityService, "
+            + "which asks no generic refusal. A writer that reached a generic path would be refused: " + string.Join(", ", found));
     }
 
     [Fact(DisplayName = "042c fix round 4 (D-204): the writers' source never names the general create")]
@@ -265,7 +341,7 @@ internal sealed class WriterGuardSeededUpdateFixture
 
     internal async Task WriteAsync() =>
         await ((Sprk.Bff.Api.Services.Dataverse.IDataverseUpdateHandler)_handler).UpdateAsync(
-            "sprk_signal", Guid.Empty, new Dictionary<string, object?>(), Sprk.Bff.Api.Services.Ai.ConcurrencyMode.None, 1, CancellationToken.None);
+            "sprk_signal", Guid.Empty, new Dictionary<string, object?>(), Sprk.Bff.Api.Services.Dataverse.ConcurrencyMode.None, 1, CancellationToken.None);
 }
 
 /// <summary>Must-not-fire fixture: an async writer that never names the general create.</summary>

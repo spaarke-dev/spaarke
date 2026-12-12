@@ -7,7 +7,7 @@ namespace Sprk.Bff.Api.Telemetry;
 /// </summary>
 /// <param name="TenantId">AAD tenant id ('tid' claim) — the per-tenant rollup dimension.</param>
 /// <param name="UserId">AAD user object id ('oid' claim) — the per-user drill-down dimension. Null for service-to-service calls.</param>
-/// <param name="EntryPath">Which of the closed entry paths initiated the work — one of <see cref="AiMeteringContext.EntryPathText"/> / <see cref="AiMeteringContext.EntryPathClick"/> / <see cref="AiMeteringContext.EntryPathEvent"/> / <see cref="AiMeteringContext.EntryPathCoded"/>.</param>
+/// <param name="EntryPath">Which of the closed entry paths initiated the work — one of <see cref="AiMeteringContext.EntryPathText"/> / <see cref="AiMeteringContext.EntryPathClick"/> / <see cref="AiMeteringContext.EntryPathEvent"/> / <see cref="AiMeteringContext.EntryPathCoded"/> / <see cref="AiMeteringContext.EntryPathRequest"/> (<see cref="AiMeteringContext.EntryPathBackground"/> is never a scope: it labels a fact recorded with none).</param>
 public sealed record AiMeteringScope(string? TenantId, string? UserId, string EntryPath);
 
 /// <summary>
@@ -30,8 +30,11 @@ public sealed record AiMeteringScope(string? TenantId, string? UserId, string En
 /// </para>
 /// <para>
 /// <b>Usage</b>: entry seams call <c>using var _ = AiMeteringContext.Begin(tenantId, userId, entryPath);</c>
-/// after auth-context extraction. Downstream metering emitters read <see cref="Current"/> and
-/// omit dimensions when no scope is set (never throw — metering must not break execution).
+/// after auth-context extraction. Every authenticated request already runs under a default
+/// <see cref="EntryPathRequest"/> scope (<c>AuditEnrichmentMiddleware</c>, #3557), so a seam only
+/// sharpens the entry path. Downstream metering emitters read <see cref="Current"/> and omit the
+/// identity dimensions when no scope is set; the token counter then labels the fact
+/// <see cref="EntryPathBackground"/> (never throw — metering must not break execution).
 /// AsyncLocal flows through awaits within the request; the scope is restored on dispose.
 /// </para>
 /// </remarks>
@@ -48,6 +51,21 @@ public static class AiMeteringContext
 
     /// <summary>Coded composite workflows — e.g. the daily-briefing narrate composite (FR-P0-06).</summary>
     public const string EntryPathCoded = "coded";
+
+    /// <summary>
+    /// A signed-in request with no seam of its own (#3557) — e.g. the proactive Assistant suggestions or an
+    /// Office or Analysis route. <c>AuditEnrichmentMiddleware</c> opens it for every authenticated request
+    /// from the caller's own token, so a seam above (text / click / event / coded) still wins as the inner scope.
+    /// </summary>
+    public const string EntryPathRequest = "request";
+
+    /// <summary>
+    /// Work that runs under no request and no seam (#3557) — queue and scheduled jobs, e.g. the background
+    /// email classification and the app-only document profile. Applied by the emitter when no scope is set;
+    /// it carries no tenant, because a job carries none and the stamp's configured tenant is not the
+    /// customer's in every deployment model.
+    /// </summary>
+    public const string EntryPathBackground = "background";
 
     private static readonly AsyncLocal<AiMeteringScope?> Scope = new();
 

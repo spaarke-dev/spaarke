@@ -1,0 +1,15 @@
+{
+  "version": 1,
+  "tables": {
+    "sprk_matter": [
+      { "kind": "set", "bar": "Form", "row": "fx-add-icon", "control": "sprk.Fx.Matter.AddTodo.Button", "attributes": { "Image16by16": "$webresource:sprk_/icons/apps/microsoft-to-do.svg", "Image32by32": "$webresource:sprk_/icons/apps/microsoft-to-do.svg", "ModernImage": "$webresource:sprk_/icons/apps/microsoft-to-do.svg" }, "ownedBy": "smart-todo", "agreement": "https://github.com/spaarke-dev/spaarke/issues/3000#issuecomment-1" },
+      {
+        "kind": "group", "bar": "Form", "row": "fx-add-group",
+        "menu": { "id": "sprk.CommandBar.sprk_matter.Form.Create", "label": "Create", "icon": "Add", "location": "Mscrm.Form.sprk_matter.MainTab.Actions.Controls._children", "sequence": "2" },
+        "members": ["sprk.Fx.Matter.AddTodo.Button", "sprk.Wizard.Matter.CreateEvent.Button"],
+        "ownedBy": "wizard ribbon family, smart-todo", "agreement": "https://github.com/spaarke-dev/spaarke/issues/3000#issuecomment-1"
+      },
+      { "kind": "add", "bar": "Form", "row": "fx-add", "fragment": "infrastructure/dataverse/ribbon/ThemeSwitch/fixtures/command-bar/add-fragment.xml", "customActions": ["sprk.Fx.Matter.AddTodo.CustomAction"], "ownedBy": "smart-todo", "agreement": "https://github.com/spaarke-dev/spaarke/issues/3000#issuecomment-1" }
+    ]
+  }
+}

@@ -9,7 +9,10 @@
  *   - SURVIVING SIGN-IN. `AuthGuard` captures `pathname + search` (customer and record included) before the sign-in
  *     redirect and restores it afterwards (`captureReturnTo` / `consumeReturnTo`), so this component simply sees the
  *     restored URL. Inside Teams the account gate never runs, so the Teams sub-page id (captured to the same key by
- *     `captureTeamsDeepLink`) is restored here, and ONLY when it carries a record link (anything else is left alone).
+ *     `captureTeamsDeepLink`) is restored here, and ONLY when it carries a record link or is an old `/project/{GUID}` link
+ *     (which redirects to the record view; anything else is left alone).
+ *   - THE PROJECT ROUTE. On `/project/{id}` this component does nothing: `ProjectLinkRedirect` owns that URL and replaces
+ *     it with `/?record=project:{id}`, so a stray `record` parameter on it never opens its own record first.
  *
  * What it does: parse `record` (`record-targets.ts`: exact token, GUID id, one parameter; anything else is ignored and the
  * URL is left as it is), hand the target to the shared opener (once per link), and drop `record` from the address bar so a
@@ -22,7 +25,13 @@ import * as React from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { consumeReturnToWhere } from '../../auth/msal-auth';
 import { useOpenRecord } from './RecordOpener';
-import { parseRecordLink, searchOfPath, withoutRecordParam } from './record-targets';
+import {
+  isProjectLinkPath,
+  isProjectRoutePath,
+  parseRecordLink,
+  searchOfPath,
+  withoutRecordParam,
+} from './record-targets';
 
 export const RecordDeepLink: React.FC<{ teamsHost?: boolean }> = ({ teamsHost = false }) => {
   const location = useLocation();
@@ -39,11 +48,16 @@ export const RecordDeepLink: React.FC<{ teamsHost?: boolean }> = ({ teamsHost = 
   // Teams: the account gate (and so its restore) never runs here; restore a captured record link ourselves.
   React.useEffect(() => {
     if (!teamsHost) return;
-    const target = consumeReturnToWhere(path => parseRecordLink(searchOfPath(path)) !== null);
+    const target = consumeReturnToWhere(
+      path => parseRecordLink(searchOfPath(path)) !== null || isProjectLinkPath(path)
+    );
     if (target) navigate(target, { replace: true });
   }, [teamsHost, navigate]);
 
   React.useEffect(() => {
+    // `/project/{id}` is the redirect's URL: it replaces itself with `/?record=project:{id}`, so a stray `record` on it
+    // (which is replaced, never added to) must not open its own record first.
+    if (isProjectRoutePath(location.pathname)) return;
     const target = parseRecordLink(location.search);
     if (!target) {
       openedRef.current = null; // the link is gone (stripped, or navigated away): a later link may open again

@@ -11,6 +11,13 @@
 // this file and customer.json disagree (task 247; before it, H0 checked a model the template
 // no longer deployed, in the wrong region, and an outdated gpt-4o version).
 //
+// EBILLING (Content Understanding): ContentUnderstandingDeployments is the C# mirror of
+// modules/content-understanding.bicep's `deployments` default, and DefaultContentUnderstandingLocation of
+// customer.bicep's `contentUnderstandingLocation` default. Read by H0 azure-openai-tpm-headroom when the run
+// sets ebillingEnabled=true (DataZoneStandard quota in that region, the same US data-zone SKU as the OpenAI deployments). Kept apart from Deployments: H12c writes
+// runtime-reference rows for the OpenAI account only. ArmTemplateInspectorTests
+// .ContentUnderstandingDeployments_MatchTheCompiledCustomerTemplate is the lockstep test.
+//
 // DEPLOYMENT NAME vs MODEL (task 247, owner 2026-10-06): the BFF addresses deployments by NAME
 // (gpt-4o, gpt-4o-mini, text-embedding-3-large — hard-coded across its AI code). gpt-4o-mini
 // 2024-07-18 is Deprecating (Azure blocks new deployments), so the `gpt-4o-mini` deployment runs
@@ -116,7 +123,32 @@ public static class PinnedModelCatalog
         .ToArray();
 
     /// <summary>Requested TPM per Azure quota name — the summed capacity of the deployments that draw on it.</summary>
-    public static readonly IReadOnlyDictionary<string, int> RequestedTpmByQuotaName = Deployments
+    public static readonly IReadOnlyDictionary<string, int> RequestedTpmByQuotaName = SumByQuotaName(Deployments);
+
+    /// <summary>
+    /// customer.bicep's <c>contentUnderstandingLocation</c> default — the region of an eBilling stamp's Content
+    /// Understanding account and its model deployments. No intake key overrides it (H2a does not send the parameter).
+    /// </summary>
+    public const string DefaultContentUnderstandingLocation = "westus";
+
+    /// <summary>
+    /// The Content Understanding account's model deployments, in content-understanding.bicep order (eBilling stamps
+    /// only). Quota names are Azure's DataZoneStandard usage names (<c>OpenAI.DataZoneStandard.gpt-5.2</c>; owner 2026-12-01: US data zone, as the stamp OpenAI deployments;
+    /// ebilling-r1 notes/003-model-deployments.md §2 read the dev account's GlobalStandard names; the stamp deliberately differs).
+    /// </summary>
+    public static readonly IReadOnlyList<PinnedDeployment> ContentUnderstandingDeployments = new[]
+    {
+        new PinnedDeployment("gpt-5.2", "gpt-5.2", "2025-12-11", "DataZoneStandard", 100,
+            "OpenAI.DataZoneStandard.gpt-5.2", ModelCapability.Chat),
+        new PinnedDeployment("text-embedding-3-large", "text-embedding-3-large", "1", "DataZoneStandard", 50,
+            "OpenAI.DataZoneStandard.text-embedding-3-large", ModelCapability.Embedding),
+    };
+
+    /// <summary>Requested TPM per Azure quota name for <see cref="ContentUnderstandingDeployments"/>.</summary>
+    public static readonly IReadOnlyDictionary<string, int> ContentUnderstandingRequestedTpmByQuotaName =
+        SumByQuotaName(ContentUnderstandingDeployments);
+
+    private static IReadOnlyDictionary<string, int> SumByQuotaName(IEnumerable<PinnedDeployment> deployments) => deployments
         .GroupBy(d => d.QuotaName, StringComparer.OrdinalIgnoreCase)
         .ToDictionary(g => g.Key, g => g.Sum(d => d.Capacity), StringComparer.OrdinalIgnoreCase);
 }

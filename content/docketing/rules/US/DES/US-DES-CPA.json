@@ -1,0 +1,214 @@
+{
+  "schemaVersion": "1.0",
+  "domain": "Docketing",
+  "ruleKey": "US-DES-CPA",
+  "version": 1,
+  "title": "US design final rejection: file a continued prosecution application (option)",
+  "description": "Draft - not counsel-verified. Promoted by task 208 from the legacy rules listed in migratedFrom (task 203 draft US-DES-L870); codes are proposals and every roll is new content. A design application cannot use a request for continued examination (37 CFR 1.114(e), so US-PAT-RCE excludes designs, G205-07); its counterpart is the continued prosecution application of 37 CFR 1.53(d), which must be filed before the application is abandoned, i.e. within the period for reply to the final rejection: 3 months, extendable under 37 CFR 1.136(a) to the 6-month bar of 35 U.S.C. 133. The legacy draft's per-extension Task types are folded into one Task type with tier members, as in US-PAT-RCE. Runs beside the final-rejection response and appeal blocks of US/PAT (owner question Q-205-1); an after-final reply does not close it (as G205-10). An international design application (Hague designation of the US) cannot be continued as a CPA (37 CFR 1.53(d)(1)(i)) and is excluded (G208-02).",
+  "ruleType": "DeadlineFamily",
+  "assurance": "migrated-draft",
+  "migratedFrom": [870, 871, 872, 873, 874],
+  "migrationConfidence": "low",
+  "gaps": ["MG-08", "MG-12", "MS-15", "G208-01", "G208-02"],
+  "effective": {
+    "from": "1900-01-01"
+  },
+  "governingDate": {
+    "kind": "actionBaseDate"
+  },
+  "scope": {
+    "offices": ["US"],
+    "ipTypes": ["DESIGN"]
+  },
+  "match": {
+    "trigger": "US.PAT.OA.FINAL.MAILED",
+    "tests": [
+      {
+        "attr": "asset.filingType.code",
+        "test": "in",
+        "values": ["US-DES-APP", "US-DES-CON", "US-DES-DIV"]
+      }
+    ]
+  },
+  "hitPolicy": "Unique",
+  "slot": "US-DES-CPA",
+  "members": [
+    {
+      "key": "ssp",
+      "taskType": "DES.CPA.FILE",
+      "class": "Mandatory",
+      "closureGroup": "CPA",
+      "closeMode": "confirm",
+      "activation": {
+        "on": "trigger"
+      },
+      "gate": "Auto",
+      "formula": [
+        {
+          "op": "anchor",
+          "kind": "actionBaseDate"
+        },
+        {
+          "op": "plus",
+          "period": "P3M"
+        },
+        {
+          "op": "roll",
+          "mode": "forward",
+          "calendar": "USPTO"
+        }
+      ],
+      "finalDueMember": "bar"
+    },
+    {
+      "key": "ext1",
+      "taskType": "DES.CPA.FILE",
+      "class": "Recommended",
+      "closureGroup": "CPA",
+      "closeMode": "confirm",
+      "activation": {
+        "on": "trigger"
+      },
+      "gate": "Auto",
+      "formula": [
+        {
+          "op": "anchor",
+          "kind": "actionBaseDate"
+        },
+        {
+          "op": "plus",
+          "period": "P4M"
+        },
+        {
+          "op": "roll",
+          "mode": "forward",
+          "calendar": "USPTO"
+        }
+      ],
+      "finalDueMember": "bar"
+    },
+    {
+      "key": "ext2",
+      "taskType": "DES.CPA.FILE",
+      "class": "Recommended",
+      "closureGroup": "CPA",
+      "closeMode": "confirm",
+      "activation": {
+        "on": "trigger"
+      },
+      "gate": "Auto",
+      "formula": [
+        {
+          "op": "anchor",
+          "kind": "actionBaseDate"
+        },
+        {
+          "op": "plus",
+          "period": "P5M"
+        },
+        {
+          "op": "roll",
+          "mode": "forward",
+          "calendar": "USPTO"
+        }
+      ],
+      "finalDueMember": "bar"
+    },
+    {
+      "key": "bar",
+      "taskType": "DES.CPA.FILE",
+      "class": "Mandatory",
+      "closureGroup": "CPA",
+      "closeMode": "confirm",
+      "activation": {
+        "on": "trigger"
+      },
+      "gate": "Auto",
+      "formula": [
+        {
+          "op": "anchor",
+          "kind": "actionBaseDate"
+        },
+        {
+          "op": "plus",
+          "period": "P6M"
+        },
+        {
+          "op": "roll",
+          "mode": "forward",
+          "calendar": "USPTO"
+        }
+      ],
+      "terminal": true
+    }
+  ],
+  "closureGroups": [
+    {
+      "code": "CPA",
+      "policy": "firstCompletes",
+      "closeGate": "Confirm",
+      "closingActions": [
+        {
+          "actionTypeCode": "US.DES.CPA.FILED",
+          "closeOutcome": "Completed",
+          "target": "allOpen"
+        },
+        {
+          "actionTypeCode": "US.PAT.APPEAL.NOTICE.FILED",
+          "closeOutcome": "NotApplicable",
+          "target": "allOpen"
+        },
+        {
+          "actionTypeCode": "US.PAT.NOA.MAILED",
+          "closeOutcome": "NotApplicable",
+          "target": "allOpen"
+        },
+        {
+          "actionTypeCode": "US.PAT.ABANDONED.NOTICE",
+          "closeOutcome": "NotApplicable",
+          "target": "allOpen"
+        }
+      ],
+      "inferred": true
+    }
+  ],
+  "sources": [
+    {
+      "authorityCode": "37CFR1.53",
+      "part": "general",
+      "locator": "37 CFR 1.53(d)(1)"
+    },
+    {
+      "authorityCode": "37CFR1.53",
+      "part": "exception",
+      "locator": "37 CFR 1.53(d)(1)(i)"
+    },
+    {
+      "authorityCode": "37CFR1.114",
+      "part": "exception",
+      "locator": "37 CFR 1.114(e)"
+    },
+    {
+      "authorityCode": "35USC133",
+      "part": "offset",
+      "member": "bar",
+      "locator": "35 U.S.C. 133"
+    },
+    {
+      "authorityCode": "37CFR1.134",
+      "part": "offset",
+      "member": "ssp",
+      "locator": "37 CFR 1.134"
+    },
+    {
+      "authorityCode": "37CFR1.136",
+      "part": "extension",
+      "locator": "37 CFR 1.136(a)"
+    },
+    {
+      "authorityCode": "MPEP-201.06D",
+      "part": "general",
+      "locator": "MPEP 201.06(d)"
+    }
+  ]
+}

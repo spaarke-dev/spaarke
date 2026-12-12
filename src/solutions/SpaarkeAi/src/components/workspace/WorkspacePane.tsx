@@ -34,6 +34,7 @@ import {
   PaneHeader,
   createXrmDataService,
   createXrmNavigationService,
+  createXrmEmailComposeHandlers,
   searchUsersAndContacts,
   ANALYSIS_REGARDING_TARGETS,
   resolveAnalysisFilePreview,
@@ -390,8 +391,13 @@ export function deriveEmailActiveItemFromPatch(
  * Owns the WorkspaceTabManager instance and drives React state from it.
  * Delegates tab bar rendering and active widget display to
  * WorkspaceTabManagerComponent.
+ *
+ * `headerAccessory` (spaarke-mda-darkmode-theme-r3, owner 2026-12-06) renders in the header,
+ * left of the ⋮ menu; the Console passes its Light/Dark toggle there at full page.
  */
-export function WorkspacePane(): React.JSX.Element {
+export function WorkspacePane({
+  headerAccessory,
+}: { headerAccessory?: React.ReactNode } = {}): React.JSX.Element {
   const styles = useStyles();
   const dispatch = useDispatchPaneEvent();
 
@@ -447,6 +453,11 @@ export function WorkspacePane(): React.JSX.Element {
   const analysisWizardSearchUsers = React.useCallback(
     (query: string) => searchUsersAndContacts(analysisWizardDataService, query),
     [analysisWizardDataService]
+  );
+  // Send Email step composer handlers (task 182, D-219): recipient pane, record lookup, upload, templates, AI draft.
+  const analysisWizardEmailComposeHandlers = React.useMemo(
+    () => createXrmEmailComposeHandlers({ authenticatedFetch, bffBaseUrl }),
+    [authenticatedFetch, bffBaseUrl]
   );
 
   // SPE container resolver for the Analysis wizard's file upload (UAT #7 fix,
@@ -2164,6 +2175,7 @@ export function WorkspacePane(): React.JSX.Element {
               navigationService: analysisWizardNavigationService,
               searchUsers: analysisWizardSearchUsers,
               searchAssignees: analysisWizardSearchUsers,
+              emailComposeHandlers: analysisWizardEmailComposeHandlers,
               resolveSpeContainerId: resolveAnalysisSpeContainerId,
               authenticatedFetch,
               bffBaseUrl,
@@ -2606,13 +2618,18 @@ export function WorkspacePane(): React.JSX.Element {
       onCollapse={paneCollapse ? handleHeaderCollapse : undefined}
       expanded={isWorkspaceExpanded}
       rightSlot={
-        isComposeLaunchMode ? undefined : (
-          <WorkspacePaneMenu
-            tabs={tabs}
-            activeTabId={activeTabId}
-            onTabSelect={handleTabChange}
-            onTabClose={handleTabClose}
-          />
+        isComposeLaunchMode ? (
+          headerAccessory
+        ) : (
+          <>
+            {headerAccessory}
+            <WorkspacePaneMenu
+              tabs={tabs}
+              activeTabId={activeTabId}
+              onTabSelect={handleTabChange}
+              onTabClose={handleTabClose}
+            />
+          </>
         )
       }
     />
@@ -2669,6 +2686,7 @@ export function WorkspacePane(): React.JSX.Element {
               navigationService: analysisWizardNavigationService,
               searchUsers: analysisWizardSearchUsers,
               searchAssignees: analysisWizardSearchUsers,
+              emailComposeHandlers: analysisWizardEmailComposeHandlers,
               resolveSpeContainerId: resolveAnalysisSpeContainerId,
               authenticatedFetch,
               bffBaseUrl,

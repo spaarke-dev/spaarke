@@ -96,6 +96,16 @@ public class OperationAccessPolicyCompletenessTests
         @"(?:Has|Get)RequiredRights\s*\(\s*(?:[A-Za-z0-9_.]+\s*,\s*)?([A-Z]\w*)\s*\)",
         RegexOptions.Compiled);
 
+    /// <summary>
+    /// <c>AddXxxAuthorizationFilter(SomeType.SomeConst, …)</c> — a constant the filter call names through its declaring type, declared
+    /// in another file. Resolved against the const declarations of the whole tree (over-collecting is the safe direction, as for the
+    /// same-file mechanisms). Added when the events route moved onto <c>EventsCapability.AttachRegardingOperation</c> (task 006) and
+    /// the scan stopped reaching <c>event.attach_regarding</c>.
+    /// </summary>
+    private static readonly Regex FilterQualifiedConstPattern = new(
+        @"Add\w*(?:Authorization|Access)Filter\s*(?:<[^>()]*>)?\s*\(\s*[A-Za-z0-9_]+\.([A-Z]\w*)\s*,",
+        RegexOptions.Compiled);
+
     private static readonly Regex RequirementLiteralPattern = new(
         @"ResourceAccessRequirement\s*\(\s*""([^""]+)""",
         RegexOptions.Compiled);
@@ -155,6 +165,10 @@ public class OperationAccessPolicyCompletenessTests
     [InlineData("finance.link_invoice")] // task 130 (owner G5): Operation = "…" initialiser, confirm's document check
     [InlineData("finance.submit_invoice")] // ebilling-r1 task 044: Operation = "…" initialiser in InvoiceSubmissionEndpoints' resolver
     [InlineData("ebilling.invoice.decide")] // ebilling-r1 task 100: literal in AddFinanceAuthorizationFilter("…") (InvoiceLineReviewEndpoints' decide routes)
+    [InlineData("ebilling.record.override")] // ebilling-r1 task 089b; since 084g the Operation = "…" initializer in ProcedureAssignmentEndpoints.RecordWriteCheck
+    [InlineData("ebilling.invoice.assign_firm")] // ebilling-r1 task 095d-1b: literal in AddFinanceAuthorizationFilter("…") (InvoiceApprovalEndpoints' Set firm)
+    [InlineData("ebilling.record.assign_firm")] // ebilling-r1 task 095g: Operation = "…" initializer in CoreRecordFirmEndpoints.ResolveAssignTargets (add / replace)
+    [InlineData("ebilling.record.remove_firm")] // ebilling-r1 task 095g: Operation = "…" initializer in CoreRecordFirmEndpoints.ResolveAssignTargets (clear)
     [InlineData("event.attach_regarding")] // task 159: literal in AddRecordRouteAccessAuthorizationFilter("…") (EventEndpoints POST /)
     [InlineData("entity.associate_document")]
     [InlineData("memory.pin_matter")] // task 166: HasRequiredRights(rights, PinMatterOperation) const indirection
@@ -250,7 +264,11 @@ public class OperationAccessPolicyCompletenessTests
     [InlineData("finance.link_invoice", AccessRights.Write | AccessRights.Append)] // task 130, owner G5: the document HOLDS the lookup
     [InlineData("finance.submit_invoice", AccessRights.Read | AccessRights.AppendTo)] // ebilling-r1 task 044: rows are attached TO the core record
     [InlineData("ebilling.invoice.decide", AccessRights.Write)] // ebilling-r1 task 100, D-77: deciding a line is a Write on its invoice
-    [InlineData("event.attach_regarding", AccessRights.AppendTo)] // task 159: the regarding record is attached TO
+    [InlineData("ebilling.record.override", AccessRights.Write | AccessRights.AppendTo)] // ebilling-r1 task 089b: an override changes the record and its row is attached TO it
+    [InlineData("ebilling.invoice.assign_firm", AccessRights.Write | AccessRights.Append)] // ebilling-r1 task 095d-1b: setting the firm is a Write on the invoice, plus Append because the invoice holds the firm lookup (uac-r2 #2822 F4); the firm is asked separately
+    [InlineData("ebilling.record.assign_firm", AccessRights.Read | AccessRights.Write | AccessRights.Append)] // ebilling-r1 task 095g (uac-r2 R1): the record HOLDS the firm lookup; Read because the answer describes the record's firms
+    [InlineData("ebilling.record.remove_firm", AccessRights.Read | AccessRights.Write)] // ebilling-r1 task 095g: a clear sets nothing to attach; Read as for the add
+    [InlineData("event.attach_regarding", AccessRights.Read | AccessRights.AppendTo)] // task 159: the regarding record is attached TO; #3181 (D-3181): Read as well, the create copies its name and number
     [InlineData("entity.associate_document", AccessRights.AppendTo)]
     [InlineData("memory.pin_matter", AccessRights.AppendTo)] // task 166: a matter pin ATTACHES content to the matter
     public void RegressionA3A20_Operation_ResolvesWithLeastPrivilegeRights(
@@ -278,6 +296,9 @@ public class OperationAccessPolicyCompletenessTests
     [InlineData("finance.link_invoice")] // task 130, owner G5
     [InlineData("finance.submit_invoice")] // ebilling-r1 task 044
     [InlineData("ebilling.invoice.decide")] // ebilling-r1 task 100
+    [InlineData("ebilling.invoice.assign_firm")] // ebilling-r1 task 095d-1b
+    [InlineData("ebilling.record.assign_firm")] // ebilling-r1 task 095g
+    [InlineData("ebilling.record.remove_firm")] // ebilling-r1 task 095g
     [InlineData("event.attach_regarding")] // task 159
     [InlineData("entity.associate_document")]
     [InlineData("memory.pin_matter")] // task 166
@@ -329,6 +350,9 @@ public class OperationAccessPolicyCompletenessTests
 
         var results = new List<CallSite>();
 
+        // Every source file's code (comment lines removed), read once: the qualified-const pattern below resolves a
+        // constant declared in ANOTHER file, so the tree-wide const lookup has to exist before the per-file pass.
+        var sources = new List<(string Name, string Code)>();
         foreach (var file in Directory.EnumerateFiles(apiRoot, "*.cs", SearchOption.AllDirectories))
         {
             // Skip build output — obj/ contains generated copies that would double-count.
@@ -340,9 +364,24 @@ public class OperationAccessPolicyCompletenessTests
                 continue;
             }
 
-            var codeLines = File.ReadAllLines(file).Where(IsCodeLine).ToArray();
-            var code = string.Join('\n', codeLines);
-            var name = Path.GetFileName(file);
+            sources.Add((Path.GetFileName(file), string.Join('\n', File.ReadAllLines(file).Where(IsCodeLine))));
+        }
+
+        var constsInTree = sources
+            .SelectMany(s => ConstDeclarationPattern.Matches(s.Code).Select(m => (Name: m.Groups[1].Value, Literal: m.Groups[2].Value)))
+            .ToLookup(c => c.Name, c => c.Literal, StringComparer.Ordinal);
+
+        foreach (var (name, code) in sources)
+        {
+            // #3181 / task 006: the events route names its operation through a constant another file declares
+            // (EventsCapability.AttachRegardingOperation), which none of the same-file mechanisms below can see.
+            foreach (Match m in FilterQualifiedConstPattern.Matches(code))
+            {
+                foreach (var literal in constsInTree[m.Groups[1].Value])
+                {
+                    results.Add(new CallSite(literal, name));
+                }
+            }
 
             foreach (var pattern in new[]
                      {

@@ -1,0 +1,12 @@
+Outcome plan for the Action US.PAT.OA.NONFINAL.MAILED (Action id action-0001)
+As of: 8 Dec 2026
+Release: none (not from a release bundle)
+Engine version: 1.0.0
+Calendars: none
+Assurance: draft - not counsel-verified (no outcome was decided, so no rule version is named)
+
+Outcomes: none
+
+Reasons nothing was decided (2):
+  1. Missing fact (rule US-PAT-ISSUE-FEE, member fee): Cannot evaluate: asset.filingDate is missing. Missing: asset.filingDate. No outcome is created for it.
+  2. Rule conflict (rule US-PAT-OA-NONFINAL): Two Unique rules matched the slot. No outcome is created for it.

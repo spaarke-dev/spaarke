@@ -1,0 +1,81 @@
+{
+  "schemaVersion": "1.0",
+  "id": "NTC-PAT-NOA-004",
+  "synthetic": true,
+  "channel": "pdfText",
+  "document": {
+    "fileName": "notice-pat-noa-004.pdf",
+    "text": "United States Patent and Trademark Offlce\nNotice of Allowance and Fee(s) Due\nDate Mailed: 04/16/2026\nApplication No.: 17 / 884,977\nExarniner: Isolde Brannock    Art Unit: 3005\nApp1icant: Corvane Hydrology Systems Inc.\nAttorney Docket No.: HPM-4921\n\nAllowed claims: 1-20. The application is in condition for issue once tl1e issue fee is received. Payment is due three (3) months from the date this notice was mailed, and the period is not extendable.\n\nPlease reply to: Commissioner for Patents, Office of Correspondence."
+  },
+  "label": {
+    "kind": "positive",
+    "actionTypeCode": "US.PAT.NOA.MAILED",
+    "ipType": "PATENT",
+    "office": "US",
+    "recognition": {
+      "expected": "titlePhrase",
+      "signals": [
+        {
+          "kind": "titlePhrase",
+          "value": "Notice of Allowance and Fee(s) Due",
+          "span": {
+            "part": "document",
+            "start": 42,
+            "end": 76,
+            "text": "Notice of Allowance and Fee(s) Due"
+          }
+        }
+      ]
+    },
+    "baseDate": {
+      "kind": "mailDate",
+      "value": "2026-04-16",
+      "span": {
+        "part": "document",
+        "start": 90,
+        "end": 100,
+        "text": "04/16/2026"
+      }
+    },
+    "fields": [
+      {
+        "name": "issueFeePeriod",
+        "value": "P3M",
+        "span": {
+          "part": "document",
+          "start": 361,
+          "end": 377,
+          "text": "three (3) months"
+        }
+      },
+      {
+        "name": "allowedClaims",
+        "value": [
+          "1-20"
+        ],
+        "span": {
+          "part": "document",
+          "start": 265,
+          "end": 269,
+          "text": "1-20"
+        }
+      }
+    ],
+    "assetMatch": {
+      "numberKind": "applicationNumber",
+      "normalised": "17884977",
+      "span": {
+        "part": "document",
+        "start": 118,
+        "end": 130,
+        "text": "17 / 884,977"
+      }
+    },
+    "variant": [
+      "pdf-ocr-noise",
+      "numeric-date",
+      "number-spaced-slash",
+      "title-only"
+    ]
+  }
+}

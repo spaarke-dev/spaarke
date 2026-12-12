@@ -199,6 +199,16 @@ public class DocumentFileAttachContractTests
             builder.Services.AddSingleton(Mock.Of<IRecordOwnershipResolver>(MockBehavior.Strict));
             builder.Services.AddSingleton(Mock.Of<IGenericEntityService>(MockBehavior.Strict));
 
+            // bff-performance-r1 task 030: a first attach queues the file's index through the indexing facade (here: queued), and
+            // would bell the uploader if it could not (the marker store and the bell are never reached when it queues).
+            var indexing = new Mock<Sprk.Bff.Api.Services.Ai.PublicContracts.IRelocatedFileIndexing>();
+            indexing.Setup(i => i.IndexBffUploadedDocumentAsync(
+                    It.IsAny<Sprk.Bff.Api.Services.Ai.PublicContracts.UploadedDocumentIndexRequest>(), It.IsAny<CancellationToken>()))
+                .ReturnsAsync(Sprk.Bff.Api.Services.Ai.PublicContracts.RelocatedFileIndexOutcome.Done("index job enqueued"));
+            builder.Services.AddSingleton(indexing.Object);
+            builder.Services.AddSingleton(Mock.Of<Sprk.Bff.Api.Services.Jobs.IIdempotencyService>(MockBehavior.Strict));
+            builder.Services.AddSingleton<Sprk.Bff.Api.Services.NotificationService>();
+
             builder.WebHost.UseTestServer();
             _app = builder.Build();
             _app.UseRouting();

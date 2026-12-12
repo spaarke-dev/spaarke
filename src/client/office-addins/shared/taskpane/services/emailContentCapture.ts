@@ -89,6 +89,18 @@ export interface CapturedAttachment {
   isInline: boolean;
 }
 
+/**
+ * Task 145: one ticked attachment as `email.selectedAttachments` names it (`SelectedAttachment` on the server). An email
+ * save names it by `attachmentId` (the id its `email.attachments` use, valid only within that request) and `fileName`; an add
+ * to an already-saved `.eml` carries no attachment bytes, so it names it by `fileName` and, when the name appears more than
+ * once in the email, `contentSha256` (lower-case hex SHA-256 of the decoded bytes).
+ */
+export interface SelectedAttachmentRef {
+  attachmentId?: string;
+  fileName: string;
+  contentSha256?: string;
+}
+
 /** Why an attachment was left out of the saved email. `unreadable` happens only to an UNTICKED attachment. */
 export type SkippedAttachmentReason = 'too-large' | 'cloud-link' | 'unreadable';
 
@@ -114,6 +126,13 @@ export interface EmailContentCapture {
    * list as "all", an empty one as "none" — `UploadFinalizationWorker.ProcessEmailAttachmentsAsync`).
    */
   selectedAttachmentFileNames: string[] | undefined;
+  /**
+   * Task 145: the same selection by identity — one entry per ticked attachment that was sent, with the id and file name its
+   * `attachments` entry carries — so two attachments of one name are told apart. `undefined` exactly when
+   * {@link selectedAttachmentFileNames} is. Optional so a hand-built capture (a test double) may omit it: the request then
+   * carries names only, as before task 145.
+   */
+  selectedAttachments?: SelectedAttachmentRef[] | undefined;
   /** Attachments that were not sent, each with its reason. Empty when the whole email was sent. */
   skipped: SkippedAttachment[];
 }
@@ -151,6 +170,22 @@ function utf8ToBase64(text: string): string {
     binary += String.fromCharCode(bytes[i] ?? 0);
   }
   return btoa(binary);
+}
+
+/**
+ * Task 145: the lower-case hex SHA-256 of the bytes a base64 string decodes to — the same bytes an attachment's
+ * `contentBase64` sends, which the server compares with the `.eml`'s MIME parts to tell two same-name attachments apart.
+ */
+export async function sha256HexOfBase64(base64: string): Promise<string> {
+  const binary = atob(base64);
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i++) {
+    bytes[i] = binary.charCodeAt(i);
+  }
+  const digest = await crypto.subtle.digest('SHA-256', bytes);
+  return Array.from(new Uint8Array(digest))
+    .map(b => b.toString(16).padStart(2, '0'))
+    .join('');
 }
 
 /** Length of the base64 of `bytes` bytes. */
@@ -356,6 +391,12 @@ export async function captureEmailContent(
     attachments: sent.map(s => s.attachment),
     selectedAttachmentFileNames:
       attachments.length > 0 ? sent.filter(s => s.ticked).map(s => s.attachment.fileName) : undefined,
+    selectedAttachments:
+      attachments.length > 0
+        ? sent
+            .filter(s => s.ticked)
+            .map(s => ({ attachmentId: s.attachment.attachmentId, fileName: s.attachment.fileName }))
+        : undefined,
     skipped,
   };
 }

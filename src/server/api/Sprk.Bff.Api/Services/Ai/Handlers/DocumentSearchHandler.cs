@@ -2,7 +2,10 @@ using System.Diagnostics;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using System.Text.RegularExpressions;
+using Sprk.Bff.Api.Api.Filters;
 using Sprk.Bff.Api.Models.Ai;
+using Sprk.Bff.Api.Models.Ai.SemanticSearch;
 using Sprk.Bff.Api.Services.Ai.PublicContracts;
 
 namespace Sprk.Bff.Api.Services.Ai.Handlers;
@@ -28,12 +31,13 @@ namespace Sprk.Bff.Api.Services.Ai.Handlers;
 /// <see cref="ChatInvocationContext.KnowledgeScope"/> carries
 /// <c>RagKnowledgeSourceIds</c>. Emits an <c>output_pane</c> <c>SearchResults</c> widget
 /// alongside the text response (preserves the pre-R6 Gap-1 fix behavior).</item>
-/// <item><c>method = "SearchDiscovery"</c> — broad discovery search across all indexed
-/// documents for the tenant (not knowledge-scoped). When the playbook supplies a
-/// <c>ParentEntityType</c>/<c>ParentEntityId</c> on its knowledge scope, discovery is
-/// constrained to the parent entity boundary; otherwise it is tenant-wide. Uses a lower
-/// <c>MinScore</c> threshold (0.5) to cast a wider net, and truncates excerpts to 300
-/// chars for preview. Also emits an <c>output_pane</c> <c>SearchResults</c> widget with
+/// <item><c>method = "SearchDiscovery"</c> — broad discovery search across the documents the caller may open (not
+/// knowledge-scoped), through the component Copilot's <c>spaarke_search_documents</c> uses: consolidation-r1 task 050
+/// (FR-23, #3664) switched it to <see cref="SemanticSearchAuthorizationFilter.SearchDocumentsAsCallerAsync(HttpContext?, SemanticSearchRequest?, CancellationToken)"/>
+/// (CAPABILITY-INDEX row 43) after a parity test on recorded inputs passed. A matter, project or invoice host is
+/// <c>scope=entity</c> (the caller's Read on the host is checked first); any other host, or none, is <c>scope=all</c>
+/// (each row authorized against its parent record). Hits are documents, not chunks; excerpts are the index highlight,
+/// truncated to 300 chars. Also emits an <c>output_pane</c> <c>SearchResults</c> widget with
 /// <c>isDiscovery=true</c>.</item>
 /// </list>
 /// <para>
@@ -46,24 +50,26 @@ namespace Sprk.Bff.Api.Services.Ai.Handlers;
 /// </para>
 /// <para>
 /// <strong>Capability gate</strong>: NOT set. Per Wave 8 design, both DocumentSearch and
-/// DocumentDiscovery should be available to ALL playbooks with a working
-/// <see cref="IRagService"/> registration — mirroring the legacy hardcoded behavior where
-/// the only gate was the presence of <see cref="IRagService"/>. The corresponding
+/// DocumentDiscovery should be available to ALL playbooks — mirroring the legacy hardcoded behavior where the only
+/// gate was a working search registration (<see cref="IRagService"/> for SearchDocuments; the semantic search
+/// component for SearchDiscovery since task 050). The corresponding
 /// <c>sprk_requiredcapability</c> column is null/empty (always-available per Wave 7b
 /// filter semantics).
 /// </para>
 /// <para>
-/// <strong>Dependencies</strong>: <see cref="IRagService"/> and <see cref="IRetrievalAccessTrim"/>. Resolved via
+/// <strong>Dependencies</strong>: <see cref="IRagService"/> (SearchDocuments only), <see cref="IRetrievalAccessTrim"/> and
+/// <see cref="IHttpContextAccessor"/> (SearchDiscovery runs as the request's caller). Resolved via
 /// constructor injection (auto-discovered by <c>ToolFrameworkExtensions.AddToolHandlersFromAssembly</c>).
 /// </para>
 /// <para>
 /// <strong>Access trim (unified-access-control-r2 task 176, #1511)</strong>: every row passes through
 /// <see cref="IRetrievalAccessTrim"/> before it reaches the text, the citations or the widget, so a caller sees only
 /// documents they can Read. The caller is <see cref="ChatInvocationContext.UserId"/> on the chat path and
-/// <see cref="ToolExecutionContext.CallerObjectId"/> (the run principal) on the playbook path; without one, no rows
-/// are returned and the result says so. SearchDocuments searches the tenant (never bound to the host; the trim is the
-/// access control). SearchDiscovery binds to the host only for matter, project and invoice hosts; any other host, or
-/// none (task 164 drops it), gets the trimmed tenant search. Retrieval never returns an untrimmed tenant-wide page.
+/// <see cref="ToolExecutionContext.CallerObjectId"/> (the run principal) on the playbook path; without one, or when it is
+/// not the request's principal, no rows are returned and the result says so (both methods). SearchDocuments searches the
+/// tenant (never bound to the host; the trim is the access control). SearchDiscovery's whole access decision is the
+/// shared as-caller method's (task 050): a refusal comes back as a <see cref="ToolResult"/> error carrying the method's
+/// <c>ReasonCode</c>. Retrieval never returns an untrimmed tenant-wide page.
 /// </para>
 /// <para>
 /// <strong>Invocation contexts</strong>: <see cref="InvocationContextKind.Both"/>. Playbook
@@ -80,7 +86,8 @@ namespace Sprk.Bff.Api.Services.Ai.Handlers;
 /// <item><strong>ADR-013</strong>: lives under <c>Services/Ai/Handlers/</c>; CRUD-side code
 /// never injects this handler.</item>
 /// <item><strong>ADR-014</strong>: <see cref="ToolInvocationContextBase.TenantId"/> is
-/// validated on both paths and passed to <see cref="IRagService"/> as a required filter so
+/// validated on both paths; SearchDocuments passes it to <see cref="IRagService"/> as a required filter, and
+/// SearchDiscovery searches the tenant of the caller's token (the shared method's <c>tid</c> rule), so
 /// cross-tenant leakage is impossible. <see cref="ChatInvocationContext.KnowledgeScope"/>
 /// adds an optional playbook-level filter on top of the tenant filter
 /// (SearchDocuments uses RagKnowledgeSourceIds; SearchDiscovery uses ParentEntity scoping).</item>
@@ -107,21 +114,35 @@ public sealed class DocumentSearchHandler : IToolHandler
     private const int DefaultDocumentsTopK = 5;
     private const int DefaultDiscoveryTopK = 10;
     private const int MaxTopK = 20;
-    private const float DiscoveryMinScore = 0.5f;
     private const int DiscoveryExcerptCap = 300;
+
+    /// <summary>The longest discovery query: the document search route's <c>[StringLength(1000)]</c> on <see cref="SemanticSearchRequest.Query"/>.</summary>
+    internal const int MaxDiscoveryQueryLength = 1000;
+
+    /// <summary>Appended when the shared method marked the page <c>PARTIAL_RESULTS</c>.</summary>
+    private const string PartialResultsNote =
+        "Some matching documents may be missing because their access could not be confirmed or they are filed under records you cannot open.";
+
+    private static readonly string? CheckFailedMessage =
+        new RetrievalTrimResult<object>(Array.Empty<object>(), RetrievalTrimOutcome.CheckFailed, 0).WithheldMessage;
+
+    private static readonly Regex HighlightMarkup = new("<[^>]+>", RegexOptions.Compiled | RegexOptions.CultureInvariant);
     private const int DocumentsExcerptCap = 400;
 
     private readonly IRagService _ragService;
     private readonly IRetrievalAccessTrim _accessTrim;
+    private readonly IHttpContextAccessor _httpContextAccessor;
     private readonly ILogger<DocumentSearchHandler> _logger;
 
     public DocumentSearchHandler(
         IRagService ragService,
         IRetrievalAccessTrim accessTrim,
+        IHttpContextAccessor httpContextAccessor,
         ILogger<DocumentSearchHandler> logger)
     {
         _ragService = ragService ?? throw new ArgumentNullException(nameof(ragService));
         _accessTrim = accessTrim ?? throw new ArgumentNullException(nameof(accessTrim));
+        _httpContextAccessor = httpContextAccessor ?? throw new ArgumentNullException(nameof(httpContextAccessor));
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
     }
 
@@ -363,7 +384,7 @@ public sealed class DocumentSearchHandler : IToolHandler
         // discovery if the configuration discriminator is missing/unknown, matching the
         // less-destructive default convention used by KnowledgeRetrievalHandler).
         return await ExecuteSearchDiscoveryAsync(
-            tenantId, query!, topK ?? DefaultDiscoveryTopK, parentEntityType, parentEntityId, callerObjectId, tool,
+            query!, topK ?? DefaultDiscoveryTopK, parentEntityType, parentEntityId, callerObjectId, tool,
             emitWidget, startedAt, stopwatch, correlationLogId, cancellationToken);
     }
 
@@ -406,7 +427,8 @@ public sealed class DocumentSearchHandler : IToolHandler
 
         if (trim.Withheld)
         {
-            return BuildWithheldResult(MethodSearchDocuments, trim, tool, startedAt, correlationLogId, stopwatch);
+            return BuildWithheldResult(
+                MethodSearchDocuments, query, emitWidget, trim.Outcome, trim.WithheldMessage, tool, startedAt, correlationLogId, stopwatch);
         }
 
         if (response.Results.Count == 0)
@@ -447,11 +469,13 @@ public sealed class DocumentSearchHandler : IToolHandler
             // frontend; output_pane → adapter SSE emission).
             var widgetItems = response.Results.Select((r, i) => (object)new
             {
+                id = r.Id,
+                title = r.DocumentName,
                 chunkId = r.Id,
                 documentId = r.DocumentId,
                 documentName = r.DocumentName,
                 knowledgeSourceName = r.KnowledgeSourceName,
-                score = r.Score,
+                score = RagRelevance.Of(r),
                 chunkIndex = r.ChunkIndex,
                 chunkCount = r.ChunkCount,
                 excerpt = r.Content.Length > DocumentsExcerptCap
@@ -499,11 +523,18 @@ public sealed class DocumentSearchHandler : IToolHandler
     }
 
     // ─────────────────────────────────────────────────────────────────────────────
-    // SearchDiscovery — broad, tenant-wide (or parent-entity scoped)
+    // SearchDiscovery — broad, tenant-wide (or parent-entity scoped), as the caller
     // ─────────────────────────────────────────────────────────────────────────────
 
+    /// <summary>
+    /// SearchDiscovery through the component Copilot's <c>spaarke_search_documents</c> uses (consolidation-r1 task 050, FR-23, #3664;
+    /// CAPABILITY-INDEX row 43): <see cref="SemanticSearchAuthorizationFilter.SearchDocumentsAsCallerAsync(HttpContext?, SemanticSearchRequest?, CancellationToken)"/>
+    /// with the request's own <see cref="HttpContext"/>. The method makes the whole access decision (tenant, caller, token, the host's
+    /// Read for <c>scope=entity</c>, the per-row parent check for <c>scope=all</c>, the readable-document trim, pointer stripping) and
+    /// fails closed; this handler copies none of it and only maps the answer (ADR-028). The declared caller must still be the request's
+    /// principal (<see cref="IRetrievalAccessTrim.CanEvaluate"/>), as before: a run without one gets the withheld result and no search.
+    /// </summary>
     private async Task<ToolResult> ExecuteSearchDiscoveryAsync(
-        string tenantId,
         string query,
         int topK,
         string? parentEntityType,
@@ -516,46 +547,89 @@ public sealed class DocumentSearchHandler : IToolHandler
         string correlationLogId,
         CancellationToken cancellationToken)
     {
-        var clampedTopK = Math.Clamp(topK, 1, MaxTopK);
-        var (scopeType, scopeId) = CanonicalParentScope(parentEntityType, parentEntityId);
-
-        var options = new RagSearchOptions
+        var text = query.Trim();
+        if (text.Length > MaxDiscoveryQueryLength)
         {
-            TenantId = tenantId,
-            TopK = clampedTopK,
-            MinScore = DiscoveryMinScore, // wider net for discovery
-            UseSemanticRanking = true,
-            UseVectorSearch = true,
-            UseKeywordSearch = true,
-            // Entity scope: when host context is present, constrain discovery to the parent
-            // entity boundary; otherwise discovery searches the tenant, and the access trim below keeps
-            // only what the caller can read (task 176 goal 4: never an untrimmed tenant-wide page).
-            ParentEntityType = scopeType,
-            ParentEntityId = scopeId
+            stopwatch.Stop();
+            return ToolResult.Error(
+                HandlerId, tool.Id, tool.Name,
+                $"query is too long: send at most {MaxDiscoveryQueryLength} characters.",
+                ToolErrorCodes.ValidationFailed,
+                new ToolExecutionMetadata { StartedAt = startedAt, CompletedAt = DateTimeOffset.UtcNow });
+        }
+
+        // The declared caller (the chat user, or the playbook's run principal) must be the principal on this request: the shared
+        // method runs as that principal, so a run with no caller, or another one, is withheld here exactly as the trim withheld it.
+        if (!_accessTrim.CanEvaluate(callerObjectId))
+        {
+            var noCaller = await _accessTrim.TrimAsync(
+                Array.Empty<SearchResult>(), r => r.DocumentId, callerObjectId, cancellationToken);
+            stopwatch.Stop();
+            return BuildWithheldResult(
+                MethodSearchDiscovery, text, emitWidget, noCaller.Outcome, noCaller.WithheldMessage, tool, startedAt, correlationLogId, stopwatch);
+        }
+
+        // matter / project / invoice host → scope=entity (the host's Read is checked first); any other host, or none → scope=all.
+        var (scopeType, scopeId) = CanonicalParentScope(parentEntityType, parentEntityId);
+        var request = new SemanticSearchRequest
+        {
+            Query = text,
+            Scope = scopeType is null ? SearchScope.All : SearchScope.Entity,
+            EntityType = scopeType,
+            EntityId = scopeId,
+            Options = new SearchOptions { Limit = Math.Clamp(topK, 1, MaxTopK) },
         };
 
-        var (response, trim) = await _accessTrim.SearchReadableAsync(
-            _ragService, query, options, callerObjectId, cancellationToken);
+        var access = await SemanticSearchAuthorizationFilter.SearchDocumentsAsCallerAsync(
+            _httpContextAccessor.HttpContext, request, cancellationToken);
 
         stopwatch.Stop();
 
-        if (trim.Withheld)
+        if (access.Outcome == SemanticSearchAccessOutcome.AccessCheckUnavailable)
         {
-            return BuildWithheldResult(MethodSearchDiscovery, trim, tool, startedAt, correlationLogId, stopwatch);
+            return BuildWithheldResult(
+                MethodSearchDiscovery, text, emitWidget, RetrievalTrimOutcome.CheckFailed, CheckFailedMessage, tool, startedAt, correlationLogId, stopwatch);
         }
 
-        if (response.Results.Count == 0)
+        if (access is not { Outcome: SemanticSearchAccessOutcome.Allowed, Response: { } response })
+        {
+            // ADR-015: the outcome and the reason code only.
+            _logger.LogWarning(
+                "DocumentSearchHandler ({Correlation}) SearchDiscovery refused: {Outcome} {ReasonCode} in {Duration}ms",
+                correlationLogId, access.Outcome, access.ReasonCode, stopwatch.ElapsedMilliseconds);
+
+            return ToolResult.Error(
+                HandlerId, tool.Id, tool.Name,
+                access.Detail ?? "Document discovery was refused.",
+                access.ReasonCode,
+                new ToolExecutionMetadata { StartedAt = startedAt, CompletedAt = DateTimeOffset.UtcNow });
+        }
+
+        // GitHub #3496: rows withheld because document access could not be checked are never reported as "nothing matched".
+        if (response.Metadata.Warnings?.Any(w => w.Code == SearchWarningCode.AccessCheckUnavailable) == true)
+        {
+            return BuildWithheldResult(
+                MethodSearchDiscovery, text, emitWidget, RetrievalTrimOutcome.CheckFailed, CheckFailedMessage, tool, startedAt, correlationLogId, stopwatch);
+        }
+
+        var warnings = response.Metadata.Warnings?.Select(w => w.Code).Distinct(StringComparer.Ordinal).ToArray();
+        var partial = warnings?.Contains(SearchWarningCode.PartialResults) == true;
+        var results = response.Results;
+
+        if (results.Count == 0)
         {
             _logger.LogInformation(
-                "DocumentSearchHandler ({Correlation}) SearchDiscovery empty in {Duration}ms",
-                correlationLogId, stopwatch.ElapsedMilliseconds);
+                "DocumentSearchHandler ({Correlation}) SearchDiscovery empty partial={Partial} in {Duration}ms",
+                correlationLogId, partial, stopwatch.ElapsedMilliseconds);
 
             return ToolResult.Ok(
                 HandlerId, tool.Id, tool.Name,
                 data: new DocumentSearchPayload
                 {
                     Method = MethodSearchDiscovery,
-                    Message = "No documents discovered matching the given query.",
+                    Message = partial
+                        ? "No documents you can open were discovered for the given query. " + PartialResultsNote
+                        : "No documents discovered matching the given query.",
                     ResultCount = 0
                 },
                 summary: "No documents discovered.",
@@ -563,18 +637,13 @@ public sealed class DocumentSearchHandler : IToolHandler
                 execution: new ToolExecutionMetadata { StartedAt = startedAt, CompletedAt = DateTimeOffset.UtcNow });
         }
 
-        // Discovery truncates content for preview (matches legacy DocumentSearch chat-tools behavior).
-        var previews = response.Results
-            .Select(r => r.Content.Length > DiscoveryExcerptCap
-                ? r.Content[..DiscoveryExcerptCap] + "..."
-                : r.Content)
-            .ToArray();
+        var previews = results.Select(DiscoveryPreview).ToArray();
+        var formatted = FormatSearchDiscoveryText(text, results, previews, partial);
 
-        var formatted = FormatSearchDiscoveryText(query, response, previews);
-
-        var citations = response.Results.Select((r, i) => new ToolResultCitation(
-            ChunkId: r.Id,
-            SourceName: r.DocumentName,
+        // One citation per document: the hit is a document (not a chunk), so its id is the citation's key.
+        var citations = results.Select((r, i) => new ToolResultCitation(
+            ChunkId: r.DocumentId ?? string.Empty,
+            SourceName: r.Name ?? string.Empty,
             PageNumber: null,
             Excerpt: previews[i])).ToArray();
 
@@ -585,15 +654,15 @@ public sealed class DocumentSearchHandler : IToolHandler
 
         if (emitWidget)
         {
-            var widgetItems = response.Results.Select((r, i) => (object)new
+            var widgetItems = results.Select((r, i) => (object)new
             {
-                chunkId = r.Id,
+                id = r.DocumentId,
+                title = r.Name,
                 documentId = r.DocumentId,
-                documentName = r.DocumentName,
-                knowledgeSourceName = r.KnowledgeSourceName,
-                score = r.Score,
-                chunkIndex = r.ChunkIndex,
-                chunkCount = r.ChunkCount,
+                documentName = r.Name,
+                parentEntityType = r.ParentEntityType,
+                parentEntityName = r.ParentEntityName,
+                score = r.CombinedScore,
                 excerpt = previews[i],
                 citationMarker = $"[{i + 1}]"
             }).ToArray();
@@ -601,27 +670,30 @@ public sealed class DocumentSearchHandler : IToolHandler
             metadata[ToolResultMetadataKeys.Widget] = new ToolResultWidget(
                 PaneType: "output_pane",
                 WidgetType: "SearchResults",
-                Data: new { query, results = widgetItems, isDiscovery = true });
+                Data: warnings is { Length: > 0 }
+                    ? new { query = text, results = widgetItems, isDiscovery = true, warnings }
+                    : new { query = text, results = widgetItems, isDiscovery = true });
         }
 
         _logger.LogInformation(
-            "DocumentSearchHandler ({Correlation}) SearchDiscovery ok resultCount={ResultCount} in {Duration}ms",
-            correlationLogId, response.Results.Count, stopwatch.ElapsedMilliseconds);
+            "DocumentSearchHandler ({Correlation}) SearchDiscovery ok resultCount={ResultCount} partial={Partial} in {Duration}ms",
+            correlationLogId, results.Count, partial, stopwatch.ElapsedMilliseconds);
 
         _logger.LogDebug(
             "DocumentSearchHandler ({Correlation}) SearchDiscovery queryLen={QueryLen}",
-            correlationLogId, query.Length);
+            correlationLogId, text.Length);
 
+        // No index total: inside a readable parent it still counts documents the caller cannot open (#1533), so the count is the rows shown.
         return ToolResult.Ok(
             HandlerId, tool.Id, tool.Name,
             data: new DocumentSearchPayload
             {
                 Method = MethodSearchDiscovery,
                 Content = formatted,
-                ResultCount = response.Results.Count,
-                TotalCount = response.TotalCount
+                ResultCount = results.Count,
+                TotalCount = results.Count
             },
-            summary: $"Discovery search found {response.Results.Count} document(s).",
+            summary: $"Discovery search found {results.Count} document(s).",
             confidence: 1.0,
             execution: new ToolExecutionMetadata
             {
@@ -717,7 +789,7 @@ public sealed class DocumentSearchHandler : IToolHandler
         {
             var r = response.Results[i];
             var marker = $"[{i + 1}]";
-            sb.AppendLine($"Source {marker}: {r.DocumentName} (Relevance: {r.Score:P0})");
+            sb.AppendLine($"Source {marker}: {r.DocumentName} (Relevance: {RagRelevance.Of(r):P0})");
             if (!string.IsNullOrWhiteSpace(r.KnowledgeSourceName))
             {
                 sb.AppendLine($"    Knowledge Source: {r.KnowledgeSourceName}");
@@ -730,27 +802,49 @@ public sealed class DocumentSearchHandler : IToolHandler
         return sb.ToString().TrimEnd();
     }
 
-    private static string FormatSearchDiscoveryText(string query, RagSearchResponse response, IReadOnlyList<string> previews)
+    private static string FormatSearchDiscoveryText(
+        string query, IReadOnlyList<SearchResult> results, IReadOnlyList<string> previews, bool partial)
     {
         var sb = new StringBuilder();
-        sb.AppendLine($"Discovery search found {response.Results.Count} document(s) for: \"{query}\"");
+        sb.AppendLine($"Discovery search found {results.Count} document(s) for: \"{query}\"");
+        if (partial)
+        {
+            sb.AppendLine(PartialResultsNote);
+        }
+
         sb.AppendLine();
 
-        for (var i = 0; i < response.Results.Count; i++)
+        for (var i = 0; i < results.Count; i++)
         {
-            var r = response.Results[i];
+            var r = results[i];
             var marker = $"[{i + 1}]";
-            sb.AppendLine($"Source {marker}: {r.DocumentName} (Score: {r.Score:F2})");
-            if (!string.IsNullOrWhiteSpace(r.KnowledgeSourceName))
+            sb.AppendLine($"Source {marker}: {r.Name} (Score: {r.CombinedScore:F2})");
+            if (!string.IsNullOrWhiteSpace(r.ParentEntityName))
             {
-                sb.AppendLine($"    Collection: {r.KnowledgeSourceName}");
+                sb.AppendLine($"    Filed under: {r.ParentEntityType} {r.ParentEntityName}");
             }
-            sb.AppendLine($"    Chunk: {r.ChunkIndex + 1}/{r.ChunkCount}, ID: {r.Id}");
-            sb.AppendLine($"    {previews[i]}");
+            sb.AppendLine($"    Document ID: {r.DocumentId}");
+            if (previews[i].Length > 0)
+            {
+                sb.AppendLine($"    {previews[i]}");
+            }
             sb.AppendLine();
         }
 
         return sb.ToString().TrimEnd();
+    }
+
+    /// <summary>
+    /// A discovery hit's preview: the index's first highlight (markup removed), else the document's TL;DR, else its summary;
+    /// at most <see cref="DiscoveryExcerptCap"/> characters.
+    /// </summary>
+    private static string DiscoveryPreview(SearchResult result)
+    {
+        var text = result.Highlights?.FirstOrDefault(h => !string.IsNullOrWhiteSpace(h)) is { } highlight
+            ? HighlightMarkup.Replace(highlight, string.Empty)
+            : result.Tldr ?? result.Summary ?? string.Empty;
+        text = text.Trim();
+        return text.Length > DiscoveryExcerptCap ? text[..DiscoveryExcerptCap] + "..." : text;
     }
 
     // ─────────────────────────────────────────────────────────────────────────────
@@ -797,11 +891,16 @@ public sealed class DocumentSearchHandler : IToolHandler
 
     /// <summary>
     /// The result when the access check could not run (no verified caller, or the check failed): no rows, no citations,
-    /// no widget, and a message that says why. ADR-015: the log line carries the outcome only.
+    /// and a message that says why. When the check failed on the chat path, the Search Results widget is also attached,
+    /// with no rows and the <c>ACCESS_CHECK_UNAVAILABLE</c> warning, so the tab says "could not confirm access" instead
+    /// of showing nothing. With no verified caller there is no widget. ADR-015: the log line carries the outcome only.
     /// </summary>
     private ToolResult BuildWithheldResult(
         string method,
-        RetrievalTrimResult<RagSearchResult> trim,
+        string query,
+        bool emitWidget,
+        RetrievalTrimOutcome outcome,
+        string? withheldMessage,
         AnalysisTool tool,
         DateTimeOffset startedAt,
         string correlationLogId,
@@ -809,19 +908,40 @@ public sealed class DocumentSearchHandler : IToolHandler
     {
         _logger.LogWarning(
             "DocumentSearchHandler ({Correlation}) {Method} withheld all rows: {Outcome} in {Duration}ms",
-            correlationLogId, method, trim.Outcome, stopwatch.ElapsedMilliseconds);
+            correlationLogId, method, outcome, stopwatch.ElapsedMilliseconds);
 
-        return ToolResult.Ok(
+        var result = ToolResult.Ok(
             HandlerId, tool.Id, tool.Name,
             data: new DocumentSearchPayload
             {
                 Method = method,
-                Message = trim.WithheldMessage,
+                Message = withheldMessage,
                 ResultCount = 0
             },
-            summary: trim.WithheldMessage,
+            summary: withheldMessage,
             confidence: 0.0,
             execution: new ToolExecutionMetadata { StartedAt = startedAt, CompletedAt = DateTimeOffset.UtcNow });
+
+        if (!emitWidget || outcome != RetrievalTrimOutcome.CheckFailed)
+        {
+            return result;
+        }
+
+        var warnings = new[] { SearchWarningCode.AccessCheckUnavailable };
+        object widgetData = string.Equals(method, MethodSearchDiscovery, StringComparison.Ordinal)
+            ? new { query, results = Array.Empty<object>(), warnings, isDiscovery = true }
+            : new { query, results = Array.Empty<object>(), warnings };
+
+        return result with
+        {
+            Metadata = new Dictionary<string, object?>
+            {
+                [ToolResultMetadataKeys.Widget] = new ToolResultWidget(
+                    PaneType: "output_pane",
+                    WidgetType: "SearchResults",
+                    Data: widgetData)
+            }
+        };
     }
 
     // ─────────────────────────────────────────────────────────────────────────────

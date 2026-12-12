@@ -1,0 +1,199 @@
+{
+  "schemaVersion": "1.0",
+  "catalogId": "US-PAT",
+  "description": "Schema example only - INVALID on purpose: a milestone Action type names the asset date it records (FR-04).",
+  "assurance": "authored-draft",
+  "actionTypes": [
+    {
+      "code": "US.PAT.OA.NONFINAL.MAILED",
+      "label": "Non-final Office action mailed",
+      "kind": "office",
+      "scope": {
+        "offices": [
+          "US"
+        ],
+        "ipTypes": [
+          "PATENT"
+        ]
+      },
+      "facts": [
+        {
+          "name": "mailDate",
+          "type": "date",
+          "required": true
+        },
+        {
+          "name": "shortenedPeriod",
+          "type": "period",
+          "required": false
+        }
+      ]
+    },
+    {
+      "code": "US.PAT.OA.RESPONSE.FILED",
+      "label": "Response to Office action filed",
+      "kind": "filing",
+      "scope": {
+        "offices": [
+          "US"
+        ],
+        "ipTypes": [
+          "PATENT"
+        ]
+      }
+    },
+    {
+      "code": "US.PAT.EXTENSION.FILED",
+      "label": "Extension of time filed",
+      "kind": "filing",
+      "scope": {
+        "offices": [
+          "US"
+        ],
+        "ipTypes": [
+          "PATENT"
+        ]
+      },
+      "facts": [
+        {
+          "name": "months",
+          "type": "integer",
+          "required": true
+        }
+      ]
+    },
+    {
+      "code": "US.PAT.GRANTED",
+      "label": "Patent granted",
+      "kind": "milestone",
+      "scope": {
+        "offices": [
+          "US"
+        ],
+        "ipTypes": [
+          "PATENT"
+        ]
+      },
+      "facts": [
+        {
+          "name": "patentNumber",
+          "type": "code",
+          "required": true
+        }
+      ]
+    },
+    {
+      "code": "US.PAT.MAINT_FEE.PAID",
+      "label": "Maintenance fee paid",
+      "kind": "completion",
+      "scope": {
+        "offices": [
+          "US"
+        ],
+        "ipTypes": [
+          "PATENT"
+        ]
+      },
+      "facts": [
+        {
+          "name": "termNumber",
+          "type": "integer",
+          "required": true
+        }
+      ]
+    },
+    {
+      "code": "SYS.TASK.MISSED",
+      "label": "Task missed",
+      "kind": "system",
+      "scope": {
+        "offices": [
+          "ANY"
+        ],
+        "ipTypes": [
+          "PATENT",
+          "UTILITY_MODEL",
+          "DESIGN",
+          "TRADEMARK",
+          "SPC"
+        ]
+      }
+    }
+  ],
+  "taskTypes": [
+    {
+      "code": "PAT.RESP.OA",
+      "label": "Respond to Office action",
+      "category": "response",
+      "completionOutcomes": [
+        {
+          "outcome": "Completed",
+          "completionAction": "US.PAT.OA.RESPONSE.FILED"
+        },
+        {
+          "outcome": "Extended",
+          "completionAction": "US.PAT.EXTENSION.FILED"
+        },
+        {
+          "outcome": "Abandoned"
+        },
+        {
+          "outcome": "NotApplicable"
+        }
+      ]
+    },
+    {
+      "code": "PAT.MAINT.FEE",
+      "label": "Pay maintenance fee",
+      "category": "maintenance",
+      "completionOutcomes": [
+        {
+          "outcome": "Completed",
+          "completionAction": "US.PAT.MAINT_FEE.PAID"
+        },
+        {
+          "outcome": "Abandoned"
+        },
+        {
+          "outcome": "NotApplicable"
+        }
+      ]
+    },
+    {
+      "code": "PAT.REPORT.CLIENT",
+      "label": "Report to client",
+      "category": "report",
+      "completionOutcomes": [
+        {
+          "outcome": "Completed"
+        },
+        {
+          "outcome": "Waived"
+        }
+      ]
+    }
+  ],
+  "referenceCodes": {
+    "referenceRelease": "ip-ref-2027.1",
+    "stages": [
+      {
+        "code": "PENDING",
+        "label": "Pending"
+      },
+      {
+        "code": "GRANTED",
+        "label": "Granted"
+      }
+    ],
+    "closedReasons": [
+      {
+        "code": "ABANDONED",
+        "label": "Abandoned"
+      },
+      {
+        "code": "EXPIRED",
+        "label": "Expired"
+      }
+    ]
+  }
+}

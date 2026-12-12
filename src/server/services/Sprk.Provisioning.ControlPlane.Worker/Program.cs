@@ -22,8 +22,9 @@
 //   Service Bus fleet queue.
 //
 // HANDLER REGISTRATIONS PRESERVED (task 100 folder-move / DS-3 § 7 timing):
-//   All 20 IProvisioningHandler registrations (H0, H0.5, H1, H2a, H2b, H3,
-//   H4, H5, H6, H7, H8, H10, H11, H12a, H12b, H12c, H13, H14) + their
+//   All 24 IProvisioningHandler registrations (HandlerIds.Dispatchable: H0,
+//   H0.5, H1, H2a, H2b, H3, H4, H4b, H5, H6, H7, H7b, H7c, H8, H9, H10, H11,
+//   H11b, H11c, H12a, H12b, H12c, H13, H14) + their
 //   collaborator seams + the reconciler + crash-recovery + customer-run
 //   guard + rollback module registrations moved verbatim from the pre-split
 //   Sprk.Provisioning.ControlPlane/Program.cs. Every ADR-tension citation +
@@ -47,14 +48,17 @@ using Sprk.Provisioning.ControlPlane.Handlers.AiSeedChain;
 using Sprk.Provisioning.ControlPlane.Handlers.AppConfigSeed;
 using Sprk.Provisioning.ControlPlane.Handlers.BffDeploy;
 using Sprk.Provisioning.ControlPlane.Handlers.BicepInfraDeploy;
+using Sprk.Provisioning.ControlPlane.Handlers.BillingAdminRole;
 using Sprk.Provisioning.ControlPlane.Handlers.BulkAppSettings;
 using Sprk.Provisioning.ControlPlane.Handlers.ConsentCapture;
 using Sprk.Provisioning.ControlPlane.Handlers.Credentials;
+using Sprk.Provisioning.ControlPlane.Handlers.CustomerOwnerTeams;
 using Sprk.Provisioning.ControlPlane.Handlers.DataverseAppUserGraphParity;
 using Sprk.Provisioning.ControlPlane.Handlers.DataverseEnvCreation;
 using Sprk.Provisioning.ControlPlane.Handlers.E2EAcceptance;
 using Sprk.Provisioning.ControlPlane.Handlers.EntraAppReg;
 using Sprk.Provisioning.ControlPlane.Handlers.EnvVarValues;
+using Sprk.Provisioning.ControlPlane.Handlers.GuestExternalFlag;
 using Sprk.Provisioning.ControlPlane.Handlers.IntegrationWiring;
 using Sprk.Provisioning.ControlPlane.Handlers.KvSecretsPopulation;
 using Sprk.Provisioning.ControlPlane.Handlers.RuntimeReferences;
@@ -63,12 +67,12 @@ using Sprk.Provisioning.ControlPlane.Handlers.SolutionImport;
 using Sprk.Provisioning.ControlPlane.Handlers.SpeContainer;
 using Sprk.Provisioning.ControlPlane.Handlers.SubscriptionReadiness;
 using Sprk.Provisioning.ControlPlane.Handlers.UserProvisioning;
+using Sprk.Provisioning.ControlPlane.Infrastructure.Http;
 using Sprk.Provisioning.ControlPlane.Modules;
 using Sprk.Provisioning.ControlPlane.Reconciler;
 using Sprk.Provisioning.ControlPlane.Registry;
 using Sprk.Provisioning.ControlPlane.Rollback;
 using Sprk.Provisioning.ControlPlane.Worker.Dispatch;
-using Sprk.Provisioning.ControlPlane.Infrastructure.Http;
 
 var builder = WebApplication.CreateBuilder(args);
 
@@ -556,13 +560,16 @@ builder.Services.AddScoped<H4KvSecretsPopulationHandler>();
 builder.Services.Configure<BulkAppSettingsOptions>(
     builder.Configuration.GetSection(nameof(BulkAppSettingsOptions)));
 builder.Services.AddSingleton<IPerEnvSettingsManifest, FilePerEnvSettingsManifest>();
-builder.Services.AddSingleton<IAppServiceSettingsWriter>(sp =>
+builder.Services.AddSingleton(sp =>
 {
     var credential = sp.GetRequiredService<TokenCredential>();
     var armClient = new Azure.ResourceManager.ArmClient(credential);
     var logger = sp.GetRequiredService<ILogger<ArmAppServiceSettingsWriter>>();
     return new ArmAppServiceSettingsWriter(armClient, logger);
 });
+builder.Services.AddSingleton<IAppServiceSettingsWriter>(sp => sp.GetRequiredService<ArmAppServiceSettingsWriter>());
+// P2-C: the read side of the same instance — H11b reads back the external-access switches it merges (no second writer).
+builder.Services.AddSingleton<IAppServiceSettingsReader>(sp => sp.GetRequiredService<ArmAppServiceSettingsWriter>());
 builder.Services.AddHttpClient<IHealthzProbe, HttpHealthzProbe>();
 builder.Services.AddHttpClient<IContainerLogFetcher, KuduContainerLogFetcher>();
 builder.Services.AddScoped<H4bBulkAppSettingsHandler>();
@@ -595,6 +602,13 @@ builder.Services.AddSingleton<ISeedManifestReader, EmbeddedSeedManifestReader>()
 builder.Services.AddTransient<TransientHttpRetryHandler>();
 builder.Services.AddHttpClient<ISeedManifestRunner, DataverseWebApiSeedWriter>()
     .AddHttpMessageHandler<TransientHttpRetryHandler>();
+// L56 / W2: the AI content set (fixed primary keys, create-if-missing), run by H12a before the manifest writer.
+builder.Services.AddHttpClient<IAiContentSeeder, DataverseWebApiAiContentSeeder>()
+    .AddHttpMessageHandler<TransientHttpRetryHandler>();
+// eBilling (#1915): the Content Understanding defaults + invoice analyzers on an eBilling stamp, as the L2 identity (the
+// shared UAMI-pinned TokenCredential, which holds Content Understanding Contributor on the account). Retries its own
+// 429/503 like Deploy-Analyzers.ps1, so no TransientHttpRetryHandler.
+builder.Services.AddHttpClient<IContentUnderstandingAnalyzerDeployer, RestApiContentUnderstandingAnalyzerDeployer>();
 builder.Services.AddScoped<H12aAiSeedChainHandler>();
 
 // Task 071: H12b app-config seed handler + four IAppConfigSeeder registrations.
@@ -727,6 +741,8 @@ builder.Services.AddScoped<IEnvVarValuesWriter, DataverseWebApiEnvVarValuesWrite
 builder.Services.AddScoped<H7DataverseEnvVarValuesHandler>();
 // T256: H7b Secure Record setup — signs in exactly as H7 (EnvVarValuesOptions + the FR-39 factory above).
 builder.Services.AddH7bSecureRecordSetupHandler();
+// #2429: H7c customer owner teams — H7b's Dataverse seam and identity (registered on the line above).
+builder.Services.AddH7cCustomerOwnerTeamsHandler();
 
 // Task 214 (H8-B rewrite, 2026-08-30): H8 SPE-container-CREATION handler
 // (H8-B semantics — container-TYPE creation retired to operator prereq per
@@ -838,6 +854,10 @@ builder.Services.AddHttpClient<IEnvironmentSecurityGroupClient, GraphRestEnviron
 builder.Services.AddHttpClient<IDataverseGuestUserWriter, DataverseWebApiGuestUserWriter>()
     .AddHttpMessageHandler<TransientHttpRetryHandler>();
 builder.Services.AddScoped<H11UserProvisioningHandler>();
+// P2 B: H11b — the Model 1 guest external flag (after H11; same identity; H11's timeouts).
+builder.Services.AddH11bGuestExternalFlagHandler();
+// P3: H11c — the Billing Administrator role step (after H9, H7b, H11b; H7b's Dataverse identity, H11b's flagged-user list).
+builder.Services.AddH11cBillingAdminRoleHandler();
 
 // Task 072 (Batch 3F): H12c runtime references handler + ONE collaborator
 // seam (IModelDeploymentReferenceWriter = DataverseWebApiModelDeployment

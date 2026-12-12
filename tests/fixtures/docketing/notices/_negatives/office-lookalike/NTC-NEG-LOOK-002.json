@@ -1,0 +1,32 @@
+{
+  "schemaVersion": "1.0",
+  "id": "NTC-NEG-LOOK-002",
+  "synthetic": true,
+  "channel": "email",
+  "email": {
+    "from": "Patent Renewal Bureau Ltd <accounts@patent-renewal-bureau.example>",
+    "to": [
+      "docketing@pcd-ip.example"
+    ],
+    "sentAt": "2026-09-09T14:01:00Z",
+    "subject": "Patent annuity due - immediate payment required",
+    "body": "Notice of payment due for patent 11,802,222. Our bureau offers to arrange payment of the maintenance fee for a service charge of three times the official fee. Reply with your card details by the end of the week. This message is not from a patent office."
+  },
+  "label": {
+    "kind": "negative",
+    "negativeCategory": "office-lookalike",
+    "route": "ignore",
+    "routeReason": "Solicitation imitating an office notice, or a non-docketable office administrative message.",
+    "lookAlikeOf": "US.PAT.MAINTFEE.REMINDER.MAILED",
+    "assetMatch": {
+      "numberKind": "patentNumber",
+      "normalised": "11802222",
+      "span": {
+        "part": "email.body",
+        "start": 33,
+        "end": 43,
+        "text": "11,802,222"
+      }
+    }
+  }
+}

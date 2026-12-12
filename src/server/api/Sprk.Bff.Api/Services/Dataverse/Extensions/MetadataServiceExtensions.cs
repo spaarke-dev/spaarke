@@ -46,6 +46,15 @@ public static class MetadataServiceExtensions
         // UNCONDITIONAL (ADR-032): every dependency is unconditional, so there is no flag and no Null-Object; its dry-run
         // mode is configuration (CoreAncestorStampReconciliationJob.WritesEnabledConfigKey), not an `if` here.
         services.AddScheduledJob<CoreAncestorStampReconciliationJob>(CoreAncestorStampReconciliationJob.DefaultCronSchedule);
+
+        // field-mapping-server-write-path-r1 task 069 (#3396): the weekly REPORT-ONLY scan for regarding pairs that name a deleted
+        // record, on the tables the storage resolver walks (its table list comes from RecordContainerResolver itself). Here, beside
+        // the stamp job, because this is the unconditional home of the resolver-integrity jobs and AddScheduledJob is not
+        // idempotent. Registered enabled on the host but OFF by default: DanglingRegardingPairReport:Enabled (default false) is
+        // read at the start of every run, so turning it on needs no restart, and off it reads nothing. It writes nothing to
+        // Dataverse. Placement and §11 answers: the job's header.
+        services.AddOptions<DanglingRegardingPairReportOptions>().BindConfiguration(DanglingRegardingPairReportOptions.SectionName);
+        services.AddScheduledJob<DanglingRegardingPairReportJob>(DanglingRegardingPairReportJob.DefaultCronSchedule);
         return services;
     }
 

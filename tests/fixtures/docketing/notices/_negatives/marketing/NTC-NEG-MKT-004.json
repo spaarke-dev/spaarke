@@ -1,0 +1,21 @@
+{
+  "schemaVersion": "1.0",
+  "id": "NTC-NEG-MKT-004",
+  "synthetic": true,
+  "channel": "email",
+  "email": {
+    "from": "Marketing <news@vendor4.example>",
+    "to": [
+      "docketing@ashgrove-whitlow.example"
+    ],
+    "sentAt": "2026-03-02T07:12:00Z",
+    "subject": "Newsletter: IP news roundup for the quarter",
+    "body": "In this issue: fee changes at several offices, a summary of recent appeal decisions on patent eligibility, and an interview with a trademark attorney about brand protection in a hybrid market. Read the full issue online."
+  },
+  "label": {
+    "kind": "negative",
+    "negativeCategory": "marketing",
+    "route": "ignore",
+    "routeReason": "Vendor or event marketing; not an office or associate communication."
+  }
+}

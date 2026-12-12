@@ -14,7 +14,11 @@ import { MailRegular, OpenRegular, SaveRegular } from '@fluentui/react-icons';
 // The SAME compose engine the Spaarke email page mounts (`EmailComposerSlot` → `SendEmailPage` → `EmailComposer`),
 // through its pane wrapper `SendEmailPane` (ADR-045). Resolved by an exact webpack/jest alias to the shared
 // source — see webpack.config.js; types from `shared/types/spaarke-send-email-pane.d.ts`.
-import { SendEmailPane, describeSendFailure } from '@spaarke/ui-components/send-email-pane';
+import {
+  SendEmailPane,
+  createBffEmailComposeHandlers,
+  describeSendFailure,
+} from '@spaarke/ui-components/send-email-pane';
 import { useAnnounce } from '../../hooks/useAnnounce';
 import { openRecord } from '../../services/openRecordLauncher';
 import type { SendEmailRelatedRecordInput } from '../../services/sendEmailService';
@@ -161,6 +165,15 @@ export const EmailView: React.FC<EmailViewProps> = ({
         },
       }),
     [getAccessToken, clearTokenCache, announce, resetComposer]
+  );
+
+  // Template picker + AI sparkle (ontology task 189, #3806; D-220): the SAME BFF routes every host uses —
+  // `GET /api/communications/templates` (read as the user), `POST .../template/render`, `POST .../draft` — over the
+  // pane's own authenticated fetch (ADR-028: the token never reaches the shared code). Built once per fetch/BFF URL.
+  // A failure in any of them is reported by the composer itself; the send-outcome banner only follows the send route.
+  const composeHandlers = useMemo(
+    () => createBffEmailComposeHandlers({ authenticatedFetch, bffBaseUrl }),
+    [authenticatedFetch, bffBaseUrl]
   );
 
   const handleSearchRecipients = useCallback(
@@ -311,7 +324,8 @@ export const EmailView: React.FC<EmailViewProps> = ({
             mode="compose"
             sendMode="user"
             {...(fromMailbox ? { fromMailbox } : {})}
-            // The server's outbound `.eml` archive is not part of this flow (and is off by default server-side).
+            // This flow does not ask for the outbound `.eml` archive; the server still archives the email when it is filed to a
+            // record (D-217).
             archiveToSpe={false}
             // Only the open document is attached; no add-file / link-document / record-search affordances.
             attachmentSources={NO_ADDITIONAL_ATTACHMENT_SOURCES}
@@ -321,6 +335,9 @@ export const EmailView: React.FC<EmailViewProps> = ({
             initialAttachments={prefill.attachments}
             associations={prefill.associations}
             onSearchRecipients={handleSearchRecipients}
+            onListEmailTemplates={composeHandlers.onListEmailTemplates}
+            onRenderEmailTemplate={composeHandlers.onRenderEmailTemplate}
+            onDraftWithAi={composeHandlers.onDraftWithAi}
             authenticatedFetch={authenticatedFetch}
             bffBaseUrl={bffBaseUrl}
             onSent={handleSent}

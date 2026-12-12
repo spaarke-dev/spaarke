@@ -73,15 +73,52 @@ public static class PerEnvSourceCatalog
         Output("from-h2a-output:content_safety_endpoint", HandlerIds.H2a, nameof(InterStepState.ContentSafetyEndpoint), r => r.InterStepState.ContentSafetyEndpoint),
         // T186 follow-up: SessionFileStore:BlobEndpoint — the stamp's chat session-file store; container defaults to ai-chunks.
         Output("from-h2a-output:storage_blob_endpoint", HandlerIds.H2a, nameof(InterStepState.StorageBlobEndpoint), r => r.InterStepState.StorageBlobEndpoint),
+        // Task 266 (#2605): Ontology__Writer__ManagedIdentityClientId — the BFF Signal / Decision Record writer's own UAMI.
+        Output("from-h2a-output:ontology_writer_client_id", HandlerIds.H2a, nameof(InterStepState.OntologyWriterClientId), r => r.InterStepState.OntologyWriterClientId),
         // T258 (204e-F6): the stamp BFF's own public URL, PublicConfig__BffUrl — derived from H2a's App Service name
         // with the one derivation H9 records as BffApiUrl (StampBffUrl), so H4b needs nothing from H9 (which runs after it).
         new("from-h2a-output:bff_url", "bff_url", HandlerIds.H2a,
             $"InterStepState.{nameof(InterStepState.AppServiceName)} ({HandlerIds.H2a} output) as https://{{name}}.azurewebsites.net",
             r => string.IsNullOrWhiteSpace(r.InterStepState.AppServiceName) ? null : StampBffUrl.Production(r.InterStepState.AppServiceName)),
+        // ISS-022 (plan D36): keyless SignalR on a stamp — read by `required: false` entries, so a stamp whose SignalR
+        // is not deployed (no host name) writes neither setting and the BFF keeps its Null-Object delivery service.
+        new("from-h2a-output:signalr_msi_connection_string", "signalr_msi_connection_string", HandlerIds.H2a,
+            $"InterStepState.{nameof(InterStepState.SignalRHostName)} + InterStepState.{nameof(InterStepState.MiClientId)} ({HandlerIds.H2a} outputs) as a managed-identity connection string",
+            r => StampSignalRConnection.ManagedIdentityConnectionString(r.InterStepState.SignalRHostName, r.InterStepState.MiClientId)),
+        new("from-h2a-output:signalr_enabled", "signalr_enabled", HandlerIds.H2a,
+            $"InterStepState.{nameof(InterStepState.SignalRHostName)} ({HandlerIds.H2a} output) — \"true\" when SignalR was deployed",
+            r => StampSignalRConnection.EnabledValue(r.InterStepState.SignalRHostName)),
+        // eBilling (#2232 / #1915): every eBilling source resolves ONLY when H2a deployed eBilling (InterStepState.EbillingDeployed)
+        // and is null otherwise; the manifest entries are `required: false`, so a stamp without eBilling writes none of them
+        // (the ISS-022 SignalR pattern) and the BFF keeps Ebilling:Enabled at its default false. On an eBilling stamp H4b
+        // writes them only after its step (5b) has set up the Content Understanding defaults and analyzers in the same run.
+        new("from-h2a-output:ebilling_file_store_blob_endpoint", "ebilling_file_store_blob_endpoint", HandlerIds.H2a,
+            $"InterStepState.{nameof(InterStepState.EbillingFileStoreBlobEndpoint)} ({HandlerIds.H2a} output), only when eBilling was deployed",
+            r => EbillingSettings.WhenDeployed(r, r.InterStepState.EbillingFileStoreBlobEndpoint)),
+        new("from-h2a-output:content_understanding_endpoint", "content_understanding_endpoint", HandlerIds.H2a,
+            $"InterStepState.{nameof(InterStepState.ContentUnderstandingEndpoint)} ({HandlerIds.H2a} output), only when eBilling was deployed",
+            r => EbillingSettings.WhenDeployed(r, r.InterStepState.ContentUnderstandingEndpoint)),
+        new("from-h2a-output:ebilling_enabled", "ebilling_enabled", HandlerIds.H2a,
+            $"InterStepState.{nameof(InterStepState.EbillingDeployed)} ({HandlerIds.H2a} output) — \"true\" when eBilling was deployed",
+            r => EbillingSettings.WhenDeployed(r, "true")),
+        // HARD RULE: the reconcile job deletes blobs (DEF-044 open) — an eBilling stamp gets "false", never "true".
+        new("from-h2a-output:ebilling_stored_file_reconcile_enabled", "ebilling_stored_file_reconcile_enabled", HandlerIds.H2a,
+            $"InterStepState.{nameof(InterStepState.EbillingDeployed)} ({HandlerIds.H2a} output) — always \"false\" when eBilling was deployed (DEF-044)",
+            r => EbillingSettings.WhenDeployed(r, "false")),
+        // EB-D-164: production stamps scan (customer.bicep enables Defender when environmentName == 'prod'); absent = scanning on
+        // in the BFF. Only a non-prod eBilling stamp, which has no scanning, is told "false".
+        new("from-h2a-output:ebilling_malware_scanning_enabled", "ebilling_malware_scanning_enabled", HandlerIds.H2a,
+            $"InterStepState.{nameof(InterStepState.EbillingDeployed)} ({HandlerIds.H2a} output) + intake '{IntakeParameterCatalog.EnvironmentName}' — \"false\" only on a non-prod eBilling stamp",
+            r => EbillingSettings.WhenDeployed(r, EbillingSettings.IsProduction(r) ? null : "false")),
         Output("from-h3-output:bff_app_client_id", HandlerIds.H3, nameof(InterStepState.BffAppRegId), r => r.InterStepState.BffAppRegId),
         // T245b: the Dataverse environment URL — a plain app setting (it was a KV secret H4 could never
         // write: H5 runs after H4). H4b ← H5 in the DAG.
         Output("from-h5-output:dataverse_env_url", HandlerIds.H5, nameof(InterStepState.DataverseEnvUrl), r => r.InterStepState.DataverseEnvUrl),
+        // eBilling (#2232): Finance__FileStore__TenantId is the environment's Dataverse ORGANIZATION id (H5's WhoAmI answer) — never
+        // the Entra tenant. Only when eBilling was deployed (H2a output); H5 fails an eBilling stamp whose WhoAmI carried none.
+        new("from-h5-output:ebilling_file_store_tenant_id", "ebilling_file_store_tenant_id", HandlerIds.H5,
+            $"InterStepState.{nameof(InterStepState.DataverseOrganizationId)} ({HandlerIds.H5} output), only when InterStepState.{nameof(InterStepState.EbillingDeployed)} ({HandlerIds.H2a} output)",
+            r => EbillingSettings.WhenDeployed(r, r.InterStepState.DataverseOrganizationId)),
         // T227c (G18): the customer's SPE container — a plain setting (EmailProcessing__DefaultContainerId,
         // Communication__ArchiveContainerId). It was a KV secret nothing could write (H8 runs after H4). H4b ← H8.
         Output("from-h8-output:spe_container_id", HandlerIds.H8, nameof(InterStepState.SpeContainerId), r => r.InterStepState.SpeContainerId),
@@ -107,8 +144,8 @@ public static class PerEnvSourceCatalog
             r => CustomerWorkforceTenantsRule.ParseStored(
                 r.Parameters.NonSecret.TryGetValue(IntakeParameterCatalog.CustomerWorkforceTenantIds, out var v) ? v : null)),
         // T186 follow-up (AiSearch allow-list): the indexes H2b built and verified on the stamp's own search service —
-        // a LIST source (indexed entry AiSearch__AllowedIndexes). The BFF prefers sprk_aisearchindex rows (seeded by
-        // H12b, #2429) and falls back to this list. H4b ← H2b in the DAG.
+        // a LIST source (indexed entry AiSearch__AllowedIndexes). The BFF allows this list plus the active
+        // sprk_aisearchindex rows (seeded by H12b, #3515). H4b ← H2b in the DAG.
         new("from-h2b-output:ai_search_index_names", "ai_search_index_names", HandlerIds.H2b,
             $"InterStepState.{nameof(InterStepState.AiSearchIndexNames)} ({HandlerIds.H2b} output)",
             _ => null,
@@ -150,4 +187,15 @@ public static class PerEnvSourceCatalog
             r => r.Parameters.NonSecret.TryGetValue(intakeKey, out var v) ? v?.Trim() : null);
 
     private static string KeyOf(string expression) => expression[(expression.IndexOf(':') + 1)..];
+
+    /// <summary>The eBilling sources' gate: a value only on a run whose H2a deployed eBilling.</summary>
+    private static class EbillingSettings
+    {
+        public static string? WhenDeployed(ProvisioningRun run, string? value)
+            => run.InterStepState.EbillingDeployed == true && !string.IsNullOrWhiteSpace(value) ? value : null;
+
+        // The same test customer.bicep applies to enableMalwareScanning (environmentName == 'prod').
+        public static bool IsProduction(ProvisioningRun run)
+            => string.Equals(IntakeParameterCatalog.ResolveEnvironmentName(run.Parameters.NonSecret), "prod", StringComparison.Ordinal);
+    }
 }

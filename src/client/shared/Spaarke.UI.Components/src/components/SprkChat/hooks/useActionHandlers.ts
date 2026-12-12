@@ -468,7 +468,8 @@ function gateFailureOutcome(
   // message). Surfacing it lets the user (and, via the server-persisted transcript
   // message, the next turn's model) understand and correct the failure instead of
   // seeing a generic code.
-  const detail = problem && typeof problem.detail === 'string' && problem.detail.length > 0 ? problem.detail : undefined;
+  const detail =
+    problem && typeof problem.detail === 'string' && problem.detail.length > 0 ? problem.detail : undefined;
   return {
     success: false,
     errorCode,

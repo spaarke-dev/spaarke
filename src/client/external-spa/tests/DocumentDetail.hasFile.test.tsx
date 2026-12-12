@@ -3,10 +3,10 @@
  * Download only for a document that has a file. The BFF derives `hasFile` on the documents-module row; `false` hides the
  * File section (the document stays shown, with its fields), and a row without the member (an older BFF) keeps Download.
  *
- * Same harness as DocumentDownload.test.tsx: the real widget body, RecordDetailModal, RecordDetailFields and Fluent v9; only
+ * Same harness as DocumentDownload.test.tsx: the real widget body, RecordTemplateModal (R4 task 005), RecordDetailFields
+ * and Fluent v9; only
  * the network seam, the shared grid and the browser-only helpers are substituted.
  */
-import * as React from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { FluentProvider, webLightTheme } from '@fluentui/react-components';
@@ -28,7 +28,7 @@ vi.mock('@spaarke/ui-components/utils/themeStorage', () => ({
 }));
 vi.mock('../src/services/gridDataverseClient', () => ({ gridDataverseClient: {} }));
 
-// The shared grid, as in RecordDetailModal.test.tsx: reports its rows and opens one through `onRecordOpen`.
+// The shared grid, as in RecordTemplateSections.test.tsx: reports its rows and opens one through `onRecordOpen`.
 vi.mock('../src/widgets/ExternalDataGrid', async () => {
   const R = await import('react');
   return {
@@ -75,6 +75,17 @@ import DocumentsWidgetBody from '../src/widgets/DocumentsWidget';
 // ---------------------------------------------------------------------------
 
 const SLOW = { timeout: 10000 };
+
+/**
+ * The record bar's Download button. The bar is the labelled variant, so the button is named by its text ("Download"); the
+ * longer "Download Contract.pdf" is its accessible description.
+ */
+const downloadButton = async (dialog: HTMLElement): Promise<HTMLElement> =>
+  within(await within(dialog).findByTestId('record-command-bar', undefined, SLOW)).findByRole(
+    'button',
+    { name: 'Download' },
+    SLOW
+  );
 const guid = (n: number): string => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
 
 const DOCUMENTS_GRID = '3af4102c-1092-f111-b8dc-7ced8ddc4a05';
@@ -153,7 +164,7 @@ describe('document detail Download by hasFile', () => {
 
       const dialog = await openDocumentDetail();
 
-      expect(await within(dialog).findByRole('button', { name: 'Download Contract.pdf' }, SLOW)).toBeTruthy();
+      expect(await downloadButton(dialog)).toBeTruthy();
     },
     SLOW.timeout
   );
@@ -165,7 +176,7 @@ describe('document detail Download by hasFile', () => {
 
       const dialog = await openDocumentDetail();
 
-      expect(await within(dialog).findByRole('button', { name: 'Download Contract.pdf' }, SLOW)).toBeTruthy();
+      expect(await downloadButton(dialog)).toBeTruthy();
     },
     SLOW.timeout
   );

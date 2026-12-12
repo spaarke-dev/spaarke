@@ -45,6 +45,8 @@ import type {
     ExtractedEntities,
 } from "@spaarke/ui-components/hooks/useAiSummary";
 
+import { thinScrollbarStyle } from "@spaarke/ui-components/theme/scrollbar";
+
 import type { IUploadedFile } from "../types";
 
 // ---------------------------------------------------------------------------
@@ -94,6 +96,7 @@ const useStyles = makeStyles({
         flex: 1,
         minHeight: 0,
         overflowY: "auto",
+        ...thinScrollbarStyle,
     },
     header: {
         display: "flex",

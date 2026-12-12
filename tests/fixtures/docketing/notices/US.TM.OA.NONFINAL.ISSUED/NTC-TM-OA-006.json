@@ -1,0 +1,117 @@
+{
+  "schemaVersion": "1.0",
+  "id": "NTC-TM-OA-006",
+  "synthetic": true,
+  "channel": "emailWithAttachment",
+  "email": {
+    "from": "USPTO Trademark Notices <no-reply@tmnotices.uspto.example>",
+    "to": [
+      "docketing@ashgrove-whitlow.example"
+    ],
+    "sentAt": "2026-03-10T18:11:00Z",
+    "subject": "Trademark Office Action - Serial 97/698646",
+    "body": "Please find attached the official communication for serial 97/698646.\nThe full text is in the attached PDF. No further action has been taken on our side.\n\nDocket system notice, do not reply."
+  },
+  "attachments": [
+    {
+      "fileName": "communication-006.pdf",
+      "contentType": "application/pdf",
+      "textSource": "pdfText",
+      "text": "United States Patent and Trademark Office\nTrademark Office Action\nSerial Number: 97/698646\nMark: PLINTHORPE\nIssue Date: 9 Mar 2026\nApplicant: Ardenwick Foods Technology LLC\nAttorney Docket No.: MRB-6388\n\nThis is a nonfinal action. Issues raised: a disclaimer of descriptive wording is required; the mark is merely descriptive under Section 2(e)(1); the specimen does not show the mark in use in commerce. The applicant must respond within 3 months from the date of issue, and may request a single extension for a fee. If no response is received the application will be abandoned.\n\nGoods and services: Class 35: online retail store services featuring kitchenware.\n\nA prior pending application, serial 97/693,019, is also mentioned in the file.\n\nTrademark examining attorneys communicate by electronic mail; replies are filed through the electronic system."
+    }
+  ],
+  "label": {
+    "kind": "positive",
+    "actionTypeCode": "US.TM.OA.NONFINAL.ISSUED",
+    "ipType": "TRADEMARK",
+    "office": "US",
+    "recognition": {
+      "expected": "titlePhrase",
+      "signals": [
+        {
+          "kind": "titlePhrase",
+          "value": "Trademark Office Action",
+          "span": {
+            "part": "email.subject",
+            "start": 0,
+            "end": 23,
+            "text": "Trademark Office Action"
+          }
+        }
+      ]
+    },
+    "baseDate": {
+      "kind": "notificationDate",
+      "value": "2026-03-09",
+      "span": {
+        "part": "attachment.0",
+        "start": 120,
+        "end": 130,
+        "text": "9 Mar 2026"
+      }
+    },
+    "fields": [
+      {
+        "name": "responsePeriod",
+        "value": "P3M",
+        "span": {
+          "part": "attachment.0",
+          "start": 439,
+          "end": 447,
+          "text": "3 months"
+        }
+      },
+      {
+        "name": "refusalGrounds",
+        "value": [
+          "DISCLAIMER_REQUIRED",
+          "DESCRIPTIVE_2E1",
+          "SPECIMEN_REFUSAL"
+        ],
+        "span": {
+          "part": "attachment.0",
+          "start": 246,
+          "end": 403,
+          "text": "a disclaimer of descriptive wording is required; the mark is merely descriptive under Section 2(e)(1); the specimen does not show the mark in use in commerce"
+        }
+      },
+      {
+        "name": "markText",
+        "value": "PLINTHORPE",
+        "span": {
+          "part": "attachment.0",
+          "start": 97,
+          "end": 107,
+          "text": "PLINTHORPE"
+        }
+      }
+    ],
+    "assetMatch": {
+      "numberKind": "serialNumber",
+      "normalised": "97698646",
+      "span": {
+        "part": "email.subject",
+        "start": 33,
+        "end": 42,
+        "text": "97/698646"
+      },
+      "distractors": [
+        {
+          "numberKind": "serialNumber",
+          "normalised": "97693019",
+          "span": {
+            "part": "attachment.0",
+            "start": 700,
+            "end": 710,
+            "text": "97/693,019"
+          }
+        }
+      ]
+    },
+    "variant": [
+      "multi-number",
+      "day-month-date",
+      "attachment"
+    ]
+  }
+}

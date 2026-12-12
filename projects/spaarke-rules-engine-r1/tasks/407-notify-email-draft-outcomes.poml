@@ -1,0 +1,126 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task id="407" project="spaarke-rules-engine-r1">
+  <metadata>
+    <title>Notify and Email-draft outcomes</title>
+    <phase>1 Phase 1 execution (workstream D)</phase>
+    <gate>startable after 402</gate>
+    <status>not-started</status>
+    <rigor>FULL</rigor>
+    <rigor-reason>Tags include bff-api; new outcome handlers that must never send external email.</rigor-reason>
+    <model-tier>sonnet</model-tier>
+    <model-tier-reason>Two thin handlers over existing seams with explicit references (OutboxService and the Communication draft capability).</model-tier-reason>
+    <effort>high</effort>
+    <parallel-group>W10a</parallel-group>
+    <parallel-safe>true</parallel-safe>
+    <deps>402</deps>
+    <tags>bff-api</tags>
+    <estimated-effort>3-5 hours</estimated-effort>
+  </metadata>
+
+  <prompt>Implement two outcome handlers. Notify goes through the notification outbox (Services/Notifications/OutboxService.cs, ADR-047). EmailDraft creates an email draft for a person to review and send through the existing Communication draft capability. R1 never sends external email.</prompt>
+  <role>SPAARKE platform developer. Follow ADRs strictly. Expert in ASP.NET Core Minimal APIs, .NET 10, Dataverse write paths and background jobs.</role>
+  <goal>Services/Rules/Execution/Outcomes/Notify/ holds the Notify and EmailDraft handlers; RulesModule.NotifyOutcomes.cs registers them; tests cover the criteria below, including that send is never called.</goal>
+
+  <context>
+    <background>FR-18. Notice rules have no effect without these. Drafts only (D-DK-08); recipients resolve from roles on the record. Write the outbox row before any SignalR ping (ADR-047).</background>
+    <relevant-files>
+      <file role="new">src/server/api/Sprk.Bff.Api/Services/Rules/Execution/Outcomes/Notify/ (NotifyHandler, EmailDraftHandler, RecipientResolver)</file>
+      <file role="modify">src/server/api/Sprk.Bff.Api/Infrastructure/DI/RulesModule.NotifyOutcomes.cs</file>
+      <file role="new">tests/unit/Sprk.Bff.Api.Tests/Services/Rules/Execution/Outcomes/Notify/</file>
+      <file role="canonical-reference">src/server/api/Sprk.Bff.Api/Services/Notifications/OutboxService.cs</file>
+      <file role="canonical-reference">the Communication engine&apos;s draft creation (Grep CreateDraft in Services/Communication/)</file>
+    </relevant-files>
+    <dependencies>
+      <dependency task="402" status="pending">IOutcomeHandler and the closed registry.</dependency>
+    </dependencies>
+  </context>
+
+  <constraints>
+    <constraint source="task 402">Handler must be idempotent on the intent id. Until a kind has a handler its intents are HELD (HeldNoHandler), not failed (Q-402-3).</constraint>
+    <constraint source="uac-r2 absent-record rules">Scope: every engine output and every stored engine row about a right (uac-r2 rules added to §3c, 2026-12-08; binding text: IP notes/engine-identity-uac-r2-conditions-2026-12.md, commit 93c8509542; uac-r2 reviews at its gate). (1) A record the reader cannot access is absent everywhere: no total, page count, rank gap, &quot;N more&quot; or summary text counts it; notifications and digests are built per recipient after trimming. Required test: an outsider&apos;s result equals an insider&apos;s result minus the walled items, with nothing that counts them. (2) Stored outputs inherit the source record&apos;s access: anything stored about a walled record (deadline, alert, fact row) is a child of that record, owned through RecordOwnershipResolver (Secure Record team when the source is secure); sprk_createdbyperson only when a person started the chain. An output combining several records is trimmed per reader at read time and never stored as one combined row.</constraint>
+    <constraint source="uac-r2 engine identity conditions">Scope: engine identity and walled families (OQ-2, owner + unified-access-control-r2, 2026-12-08; binding text: IP notes/engine-identity-uac-r2-conditions-2026-12.md, commit 9162533f56). Request path: the BFF checks the signed-in user&apos;s access on every right/family read or written, then writes app-only as the BFF managed identity with the user as RequestedBy (no OBO to Dataverse, ADR-028; PersonBearingWriters census entry). Batch reads (docket build, impact preview) filter per right: an unreadable right is omitted entirely, never returned with nulled facts. Background path (copy SignalReevaluationJob / TodoGenerationService): app-only BFF MI; a PersonLessWriters census entry with its reason per creating path; owners only from RecordOwnershipResolver at write time (never chosen, carried or cached across a run); &quot;Rules engine&quot; is an actor code plus stamps (rule key, release, run id), never a systemuser/app user/contact/team/person row; queue messages carry ids only and the job reloads the record; no new Dataverse privilege or app user. Walled families: background fact reads may see walled rights but results flow only into writes on the same family; anything emitted outside the family (docket views, impact previews, release/simulation reports, notifications, provider instructions, Decision Records) carries no walled content to people outside the wall (owner decision U-22, 2026-12-08, IP commit 23c4aa427a: a walled item is left out entirely for anyone outside the wall, no aggregate count; otherwise walled records are evaluated like any other record unless a user switches the scope off or to monitor only). uac-r2 must-fire tests: a user without access to right X sees nothing of X in a preview or batch read; a walled family&apos;s renewal Task is owned by the Secure team. IP task 031 (family secure-root plumbing) lands before any engine write.</constraint>
+    <constraint source="task 106">Scope: email drafts. An EmailDraft intent has gate Draft or Manual by construction (OutcomePlan.Validate refuses Auto or Confirm); never send automatically.</constraint>
+    <constraint source="bff-extensions">Scope: this task&apos;s PR and notes. State the Placement Justification (the BFF, design section 16.3: execution needs the Dataverse write path, OBO and app identities, the ADR-004 and ADR-036 job infrastructure and the U-01 seams, all of which live in the BFF; pure logic stays in Spaarke.Rules), citing .claude/constraints/bff-extensions.md. Record the publish-size delta measured against a fresh master build (&gt;= +5 MB needs written justification, &gt;= 55 MB total triggers an architecture review, &gt;= 60 MB is a hard stop) and the dotnet list package --vulnerable scan (no new HIGH CVE). Run /conflict-check before the PR.</constraint>
+    <constraint source="ADR-010">Scope: DI registrations. Register only in this task&apos;s own src/server/api/Sprk.Bff.Api/Infrastructure/DI/RulesModule.N.cs (the stub task 210 created). Do not edit another area&apos;s RulesModule.* file. Concrete registrations, no new abstractions without a second implementation.</constraint>
+    <constraint source="ADR-002">Scope: every write to sprk_event or any Dataverse table. Writes go through the server-side write path that task 305 extends. No plugins, no plugin-backed Custom APIs, one owner per invariant (docs/architecture/DATAVERSE-WRITE-PATH-ARCHITECTURE.md).</constraint>
+    <constraint source="ADR-015">Scope: logs, errors, job payloads, diagnostics. Ids only (canonical GUIDs per ADR-044); never rule text, document text, email bodies or fact values containing client data.</constraint>
+    <constraint source="ADR-038">Scope: tests this task adds. Unit tests in tests/unit/Sprk.Bff.Api.Tests/Services/Rules/N/; auth tests in tests/integration/auth/Rules/ (ADR-038 KEEP paths, docs/adr/ADR-038-testing-strategy.md). Never under tests/unit/domain/**.</constraint>
+    <constraint source="ADR-047">Scope: Notify. Write the notification outbox row before any SignalR ping; one outbox item per intent, deduped by the intent key.</constraint>
+    <constraint source="project">Scope: EmailDraft. Drafts only; the handler never calls send. Recipients resolve from roles on the record; an unresolved role yields a diagnostic and no draft.</constraint>
+    <constraint source="project">Scope: logs. No template text in logs.</constraint>
+  </constraints>
+
+  <knowledge>
+    <files>
+      <file>.claude/adr/ADR-002-thin-plugins.md</file>
+      <file>.claude/adr/ADR-010-di-minimalism.md</file>
+      <file>.claude/adr/ADR-015-ai-data-governance.md</file>
+      <file>.claude/adr/ADR-044-dataverse-guid-canonicalization.md</file>
+      <file>.claude/constraints/bff-extensions.md</file>
+      <file>.claude/constraints/api.md</file>
+      <file>.claude/constraints/data.md</file>
+      <file>.claude/constraints/testing.md</file>
+      <file>.claude/patterns/CAPABILITY-INDEX.md</file>
+      <file>.claude/patterns/testing/unit-test-structure.md</file>
+      <file>src/server/api/Sprk.Bff.Api/CLAUDE.md</file>
+      <file>docs/adr/ADR-038-testing-strategy.md</file>
+      <file>docs/standards/TEST-ARCHITECTURE.md</file>
+      <file>docs/architecture/DATAVERSE-WRITE-PATH-ARCHITECTURE.md</file>
+      <file>projects/spaarke-rules-engine-r1/spec.md</file>
+      <file>projects/spaarke-rules-engine-r1/design.md</file>
+      <file>projects/spaarke-rules-engine-r1/CLAUDE.md</file>
+      <file>projects/spaarke-rules-engine-r1/notes/task-briefs.md</file>
+      <file>.claude/adr/ADR-047-notification-action-spine.md</file>
+      <file>.claude/adr/ADR-045-communication-architecture.md</file>
+    </files>
+  </knowledge>
+
+  <steps mode="directional">
+    <step order="1">Read OutboxService and the Communication draft creation; confirm a draft-only capability exists.</step>
+    <step order="2">Write the recipient resolver (roles on the record).</step>
+    <step order="3">Write the Notify handler through the outbox with a dedupe key.</step>
+    <step order="4">Write the EmailDraft handler through the Communication draft capability; never call send.</step>
+    <step order="5">Register in RulesModule.NotifyOutcomes.cs only; write the tests (the test asserts send was never called).</step>
+    <step order="6">Run the verify commands: dotnet build src/server/api/Sprk.Bff.Api/, dotnet test tests/unit/Sprk.Bff.Api.Tests --filter FullyQualifiedName~Rules, and the ArchTests. All must exit 0. Record the publish-size delta (fresh master build) and the dotnet list package --vulnerable result in the task notes.</step>
+    <step order="7">Run /conflict-check, then update TASK-INDEX.md: change this task's status cell to ✅ [done] (the bracketed ASCII token is mandatory), then run pwsh scripts/check-task-status-drift.ps1.</step>
+    <step order="8">If any deviation from the plan, document it in projects/spaarke-rules-engine-r1/notes/ (restate the Placement Justification there).</step>
+  </steps>
+
+  <escalation>
+    <trigger>If no draft-only capability exists in the Communication engine, STOP and escalate. Do not send.</trigger>
+  </escalation>
+
+  <justification>
+    <existing>The outbox and the communication drafts, both reused.</existing>
+    <extension>Yes, through thin handlers.</extension>
+    <cost-of-doing-nothing>Notice rules have no effect (FR-18).</cost-of-doing-nothing>
+  </justification>
+
+  <tools>
+    <tool name="dotnet">Build and test .NET projects</tool>
+    <tool name="terminal">Run shell commands (PowerShell or Git Bash; never python heredocs)</tool>
+  </tools>
+
+  <outputs>
+    <output type="code">src/server/api/Sprk.Bff.Api/Services/Rules/Execution/Outcomes/Notify/</output>
+    <output type="code">src/server/api/Sprk.Bff.Api/Infrastructure/DI/RulesModule.NotifyOutcomes.cs</output>
+    <output type="test">tests/unit/Sprk.Bff.Api.Tests/Services/Rules/Execution/Outcomes/Notify/</output>
+    <output type="docs">projects/spaarke-rules-engine-r1/notes/ (task notes: Placement Justification, publish-size delta, CVE scan)</output>
+  </outputs>
+
+  <acceptance-criteria>
+    <criterion testable="true">A Notify intent creates one outbox item.</criterion>
+    <criterion testable="true">A retry creates no second item.</criterion>
+    <criterion testable="true">An EmailDraft intent creates a draft and sends nothing (the test asserts that send was never called).</criterion>
+    <criterion testable="true">Negative: an unresolved recipient role produces a diagnostic and no draft.</criterion>
+    <criterion testable="true">Verify (BFF-COMMON): dotnet build src/server/api/Sprk.Bff.Api/ exits 0; dotnet test tests/unit/Sprk.Bff.Api.Tests --filter FullyQualifiedName~Rules exits 0; the ArchTests are green; the task notes record the publish-size delta (fresh master build, under 60 MB total, under +5 MB or justified) and a clean dotnet list package --vulnerable scan.</criterion>
+    <criterion testable="true">The PR description states the Placement Justification (citing .claude/constraints/bff-extensions.md) and /conflict-check was run with no unresolved overlap.</criterion>
+  </acceptance-criteria>
+
+  <notes>Source brief: projects/spaarke-rules-engine-r1/notes/task-briefs.md section 407. Spec: projects/spaarke-rules-engine-r1/spec.md (FR/NFR cited in the background). All judgment is already made in the brief; do not widen scope.</notes>
+
+  <execution>
+    <skill>.claude/skills/task-execute/SKILL.md</skill>
+    <protocol>Before starting, load all files listed in &lt;knowledge&gt;&lt;files&gt;. Follow task-execute for the pre-execution checklist.</protocol>
+  </execution>
+</task>

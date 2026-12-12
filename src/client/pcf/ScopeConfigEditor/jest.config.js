@@ -16,6 +16,10 @@ module.exports = {
         "\\.(css|less|scss|sass)$": "identity-obj-proxy",
         // Mock CodeMirror modules (DOM-heavy, not suitable for unit tests)
         "@codemirror/(.*)": "<rootDir>/__mocks__/codemirrorMock.js",
+        // The shared validator is import-free, so jest runs its source: the library's dist is ESM,
+        // which this runner does not transform (#3094).
+        "^@spaarke/ui-components/dist/utils/openAiSchemaValidator$":
+            "<rootDir>/../../shared/Spaarke.UI.Components/src/utils/openAiSchemaValidator.ts",
     },
     setupFilesAfterEnv: ["<rootDir>/jest.setup.ts"],
     transform: {

@@ -1,0 +1,88 @@
+{
+  "schemaVersion": "1.0",
+  "domain": "Docketing",
+  "ruleKey": "ANY-DES-L2110",
+  "version": 1,
+  "title": "Request for Reconsideration - 60 Day Due Date (migrated legacy rule 2110)",
+  "description": "Draft - not counsel-verified. Migrated by task 203 from the legacy rules listed in migratedFrom; codes are proposals and every roll is new content.",
+  "ruleType": "DeadlineFamily",
+  "assurance": "migrated-draft",
+  "migratedFrom": [
+    2110
+  ],
+  "migrationConfidence": "low",
+  "gaps": [
+    "MG-02",
+    "MG-03",
+    "MG-08",
+    "MG-09",
+    "MG-10",
+    "MS-15"
+  ],
+  "effective": {
+    "from": "1900-01-01"
+  },
+  "governingDate": {
+    "kind": "actionBaseDate"
+  },
+  "scope": {
+    "offices": [
+      "ANY"
+    ],
+    "ipTypes": [
+      "DESIGN"
+    ]
+  },
+  "match": {
+    "trigger": "ACTION.NOTICE_OF_REFUSAL_60_DAY_DUE_DATE",
+    "tests": [
+      {
+        "attr": "asset.filingType.code",
+        "test": "in",
+        "values": [
+          "XX-DES-APP",
+          "XX-DES-DIV"
+        ]
+      }
+    ]
+  },
+  "hitPolicy": "Unique",
+  "slot": "ANY-DES-L2110",
+  "members": [
+    {
+      "key": "due",
+      "taskType": "TASK.REQUEST_FOR_RECONSIDERATION_60_DAY_DUE_DATE",
+      "class": "Recommended",
+      "closureGroup": "MAIN",
+      "closeMode": "confirm",
+      "activation": {
+        "on": "trigger"
+      },
+      "gate": "Auto",
+      "formula": [
+        {
+          "op": "anchor",
+          "kind": "actionBaseDate"
+        },
+        {
+          "op": "plus",
+          "period": "P60D"
+        },
+        {
+          "op": "roll",
+          "mode": "none"
+        }
+      ],
+      "terminal": true
+    }
+  ],
+  "closureGroups": [
+    {
+      "code": "MAIN",
+      "policy": "each",
+      "closeGate": "Confirm",
+      "inferred": true
+    }
+  ],
+  "sources": []
+}

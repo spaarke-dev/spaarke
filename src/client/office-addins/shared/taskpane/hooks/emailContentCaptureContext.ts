@@ -22,7 +22,12 @@ import type { EmailContentCapture } from '../services/emailContentCapture';
  */
 export type CaptureEmailContent = (
   attachments: readonly AttachmentInfo[],
-  selectedIds: ReadonlySet<string>
+  selectedIds: ReadonlySet<string>,
+  /**
+   * Task 145: `reportSkipped: false` — the caller reports what was left out itself (an add's hashing read), so the provider
+   * must not also show it in its own "not saved" banner. Absent: the provider reports it, as for every email save.
+   */
+  options?: { reportSkipped?: boolean }
 ) => Promise<EmailContentCapture>;
 
 export const EmailContentCaptureContext = createContext<CaptureEmailContent | undefined>(undefined);

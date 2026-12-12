@@ -2,6 +2,7 @@ using System.Collections.Concurrent;
 using System.Text.Json;
 using Microsoft.AspNetCore.Http;
 using Sprk.Bff.Api.Models.Ai;
+using Sprk.Bff.Api.Services.Ai.PublicContracts;
 
 namespace Sprk.Bff.Api.Services.Ai;
 
@@ -119,6 +120,9 @@ public class PlaybookRunContext
     /// </summary>
     public Guid? UserId { get; init; }
 
+    /// <summary>Task 061: the run's validated arguments (<see cref="PlaybookRunRequest.Arguments"/>), for the run record only.</summary>
+    public PublicContracts.RunArguments? Arguments { get; init; }
+
     /// <summary>
     /// The Entra object id (<c>oid</c>) of the HTTP caller who started this run, recorded by
     /// <see cref="PlaybookOrchestrationService.ExecuteAsync"/>; <c>null</c> for an app-only (scheduler) run.
@@ -137,6 +141,12 @@ public class PlaybookRunContext
     /// run with no user refuses to write instead of writing app-only by accident.
     /// </summary>
     public PlaybookRunStartedBy StartedBy { get; init; } = PlaybookRunStartedBy.Person;
+
+    /// <summary>
+    /// FR-14 (spaarke-ai-platform-consolidation-r1 task 030): why the run started, written on its run row. <see cref="PlaybookRuns.PlaybookRunTriggerSource.Person"/>
+    /// for a person's run; the background entry's own source (schedule, app-only, system) for a <see cref="PlaybookRunStartedBy.System"/> run.
+    /// </summary>
+    public PlaybookRuns.PlaybookRunTriggerSource TriggerSource { get; init; } = PlaybookRuns.PlaybookRunTriggerSource.Person;
 
     /// <summary>
     /// User-specific preferences for notification delivery (e.g., quiet hours, channel opt-outs).
@@ -212,12 +222,56 @@ public class PlaybookRunContext
     /// <summary>
     /// Marks the run as failed.
     /// </summary>
-    public void MarkFailed(string error)
+    /// <param name="error">The failure text the run routes return (already redacted by the caller).</param>
+    /// <param name="failureCode">
+    /// Stable code for the durable run record's <c>sprk_errorcode</c> (FR-13, task 005), e.g.
+    /// <c>playbook_node_failed</c>. Not part of any response body.
+    /// </param>
+    public void MarkFailed(string error, string failureCode = "playbook_run_failed")
     {
         State = PlaybookRunState.Failed;
         ErrorMessage = error;
+        FailureCode = failureCode;
         CompletedAt = DateTimeOffset.UtcNow;
     }
+
+    /// <summary>
+    /// Stable failure code of a <see cref="PlaybookRunState.Failed"/> run, written to the durable run record
+    /// (FR-13, task 005). <c>null</c> unless the run failed. Not part of any response body.
+    /// </summary>
+    public string? FailureCode { get; private set; }
+
+    // ── Durable run record bookkeeping (spaarkeai-mcp-bff-api-r2 task 005, FR-13) ─────────────────────
+    // Owned by PlaybookOrchestrationService; never part of a response body.
+
+    /// <summary>The run's <c>sprk_playbookrun</c> row has not been written yet.</summary>
+    internal const int RunRecordNotWritten = 0;
+
+    /// <summary>The run's <c>sprk_playbookrun</c> row exists; later writes update it.</summary>
+    internal const int RunRecordWritten = 1;
+
+    /// <summary>Creating the row failed; the run's later record writes are skipped.</summary>
+    internal const int RunRecordUnavailable = 2;
+
+    private int _runRecordState;
+    private int _nodeSequence;
+
+    /// <summary>
+    /// The starting request's trace id, captured when the run starts (the same id the run's failure event carries).
+    /// Captured, not read later: a run can outlive its request, and a pooled <see cref="HttpContext"/> must not be
+    /// read after the request ends. <c>null</c> for an app-only run.
+    /// </summary>
+    internal string? CorrelationId { get; init; }
+
+    /// <summary>Where the run's durable record stands (one of the <c>RunRecord*</c> constants).</summary>
+    internal int RunRecordState
+    {
+        get => Volatile.Read(ref _runRecordState);
+        set => Volatile.Write(ref _runRecordState, value);
+    }
+
+    /// <summary>The next node start sequence of this run (1, 2, 3, …), thread-safe for parallel batches.</summary>
+    internal int NextNodeSequence() => Interlocked.Increment(ref _nodeSequence);
 
     /// <summary>
     /// Marks the run as cancelled.
@@ -310,7 +364,9 @@ public class PlaybookRunContext
             ErrorMessage = ErrorMessage,
             Metrics = GetMetrics(totalNodes),
             Outputs = NodeOutputs,
-            StartedByOid = StartedByOid
+            StartedByOid = StartedByOid,
+            FailureCode = State == PlaybookRunState.Failed ? FailureCode : null,
+            FailureCategory = State == PlaybookRunState.Failed ? PlaybookFailureCategories.FromCode(FailureCode) : null
         };
     }
 

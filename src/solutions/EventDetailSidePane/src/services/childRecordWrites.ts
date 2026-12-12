@@ -12,38 +12,16 @@
  *   "re-files go through the existing families"; round 36: that route takes only the filing — every other field stays
  *   the caller's own Xrm.WebApi update).
  *
- * The pane did not bootstrap MSAL before; it does so lazily, on the first such write (`initAuth` coalesces a duplicate
- * init for the same client id).
+ * The pane did not bootstrap MSAL before; it does so lazily, on the first such write (`@spaarke/auth`'s
+ * `ensureAuthFromRuntimeConfig`).
  */
 
-import { authenticatedFetch, initAuth, resolveRuntimeConfig } from '@spaarke/auth';
+import { authenticatedFetch, ensureAuthFromRuntimeConfig } from '@spaarke/auth';
 import { createChildRecordViaBff, updateChildRecordViaBff } from '@spaarke/ui-components';
-
-let bffBaseUrlPromise: Promise<string> | null = null;
-
-function ensureBffBaseUrl(): Promise<string> {
-  if (!bffBaseUrlPromise) {
-    bffBaseUrlPromise = (async () => {
-      const config = await resolveRuntimeConfig();
-      await initAuth({
-        clientId: config.msalClientId,
-        bffBaseUrl: config.bffBaseUrl,
-        bffApiScope: config.bffOAuthScope,
-        tenantId: config.tenantId || undefined,
-        proactiveRefresh: true,
-      });
-      return config.bffBaseUrl;
-    })();
-    bffBaseUrlPromise.catch(() => {
-      bffBaseUrlPromise = null;
-    });
-  }
-  return bffBaseUrlPromise;
-}
 
 /** Creates a child record (to-do, memo) through the BFF (G5) and returns its id. Rejects with the server's message. */
 export async function createChildThroughBff(table: string, payload: Record<string, unknown>): Promise<string> {
-  const bffBaseUrl = await ensureBffBaseUrl();
+  const bffBaseUrl = await ensureAuthFromRuntimeConfig();
   return createChildRecordViaBff(authenticatedFetch, bffBaseUrl, table, payload);
 }
 
@@ -57,6 +35,6 @@ export function childCreateFailure(err: unknown, noun: string): string {
 
 /** Re-files the event (its filing keys only — see `isFilingKey`) through the BFF. Rejects with the server's message. */
 export async function refileEventThroughBff(eventId: string, payload: Record<string, unknown>): Promise<void> {
-  const bffBaseUrl = await ensureBffBaseUrl();
+  const bffBaseUrl = await ensureAuthFromRuntimeConfig();
   await updateChildRecordViaBff(authenticatedFetch, bffBaseUrl, 'sprk_event', eventId, payload);
 }

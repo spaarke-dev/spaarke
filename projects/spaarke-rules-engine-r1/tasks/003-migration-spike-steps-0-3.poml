@@ -1,0 +1,119 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task id="003" project="spaarke-rules-engine-r1">
+  <metadata>
+    <title>Migration spike steps 0-3: freeze, normalise, classify, vocabulary</title>
+    <phase>0 Spikes and sizing (FR-40)</phase>
+    <gate>startable</gate>
+    <status>completed</status>
+    <rigor>FULL</rigor>
+    <rigor-reason>New C# code that reads sensitive legacy data, with a guard (code implementation, new project and files, more than 6 steps).</rigor-reason>
+    <model-tier>sonnet</model-tier>
+    <model-tier-reason>Mechanical reading with strict self-checks and a named csproj precedent; the judgment comes in task 004 (brief: sonnet/xhigh).</model-tier-reason>
+    <effort>xhigh</effort>
+    <parallel-group>W01a</parallel-group>
+    <parallel-safe>true</parallel-safe>
+    <deps>none</deps>
+    <tags>migration, backend</tags>
+    <estimated-effort>8-10 hours</estimated-effort>
+  </metadata>
+
+  <prompt>Build the spike migration console tool `Spaarke.Rules.Migration` that reads the decoded legacy tables in place and performs plan steps 0 to 3: freeze (hash manifest), normalise (typed model), classify (jurisdiction, IP type, stage, rule kind) and vocabulary (candidate catalog codes). Includes the `ForbiddenTables` guard (FR-11, FR-40).</prompt>
+  <role>SPAARKE .NET developer. Expert in C# console tools, deterministic report generation and defensive handling of sensitive data. Follow the Spaarke.Scheduling csproj conventions.</role>
+  <goal>A net10.0 console project `src/server/tools/Spaarke.Rules.Migration` with `Program.cs`, `Input/LegacyTableReader.cs`, `Input/ForbiddenTables.cs`, `Normalise/`, `Classify/` and `Vocabulary/`, and an xUnit project `tests/unit/Spaarke.Rules.Migration.Tests/`. Running `dotnet run --project src/server/tools/Spaarke.Rules.Migration -- freeze classify vocabulary` writes `content/docketing/migration/reports/freeze-manifest.json`, `classification.json`, `vocabulary.json` and `counts.md`, and `notes/migration-spike.md` has the steps 0-3 section. The tool reads `C:\code_files\spaarke-rules-legacy-data\legacy-json\` in place; there is no copy step. Neither project is added to `Spaarke.sln` (task 203 does that).</goal>
+
+  <context>
+    <background>Spec FR-11, FR-40; legacy review section 4 steps 0-3 and its table descriptions; `notes/legacy-ip-rules-inventory.md`. There is no migration tool in the repo today (Grep `Rules.Migration` returns nothing). Tasks 004, 005 and 006 extend this tool.</background>
+    <relevant-files>
+      <file role="new">src/server/tools/Spaarke.Rules.Migration/Spaarke.Rules.Migration.csproj, Program.cs, Input/LegacyTableReader.cs, Input/ForbiddenTables.cs, Normalise/, Classify/, Vocabulary/</file>
+      <file role="new">tests/unit/Spaarke.Rules.Migration.Tests/ (xUnit; includes the ForbiddenTables must-fire and must-not-fire tests)</file>
+      <file role="output">content/docketing/migration/reports/freeze-manifest.json, classification.json, vocabulary.json, counts.md</file>
+      <file role="output">projects/spaarke-rules-engine-r1/notes/migration-spike.md (steps 0-3 section)</file>
+      <file role="canonical-reference">src/server/shared/Spaarke.Scheduling/Spaarke.Scheduling.csproj (csproj conventions; no src/server/tools/* precedent exists)</file>
+      <file role="canonical-reference">projects/spaarke-rules-engine-r1/notes/review-legacy-rules-2026-12.md sections 2-4</file>
+      <file role="canonical-reference">projects/spaarke-rules-engine-r1/notes/legacy-ip-rules-inventory.md</file>
+    </relevant-files>
+    <dependencies>
+      <dependency task="none" status="complete">Independent: no task dependencies.</dependency>
+    </dependencies>
+  </context>
+
+  <constraints>
+    <constraint source="project (owner directive, spec A1)">Scope: every file under `content/docketing/**`. Every migrated or Helios-derived artifact carries `assurance: "migrated-draft"` or `"helios-draft"` and renders as "draft - not counsel-verified". Nothing is ever labelled `verified` in R1.</constraint>
+    <constraint source="project (design section 12.1)">Scope: rule content. A closure group inferred by migration ships in `confirm` mode until a reviewer marks it reviewed.</constraint>
+    <constraint source="project (owner directive, project CLAUDE.md section 6)">Scope: every reader of legacy data. Raw legacy data stays outside the repo at `C:\code_files\spaarke-rules-legacy-data\legacy-json\`; only generated draft rule JSON and reports go into the repo. Never open, read, list the contents of or load any file whose name starts with `tblAppToken`, `tblUserInfo` or `Sessions`, including the `*_dss_tracking.json` files present in that folder.</constraint>
+    <constraint source="ADR-015">Scope: content, fixtures and reports. No client names, matter numbers or personal data.</constraint>
+    <constraint source="project (design section 6.7)">Scope: all rule content. Identity is by code, never by label: catalog codes, office document codes and form numbers.</constraint>
+    <constraint source="project (owner directive)">Scope: `Program.cs` arguments. The legacy folder path is a command-line argument defaulting to `C:\code_files\spaarke-rules-legacy-data\legacy-json\`. Nothing from the folder is copied into the repo.</constraint>
+    <constraint source="project (enforcement ladder, root CLAUDE.md section 16)">Scope: `Input/ForbiddenTables.cs`. It refuses any file whose name starts with `tblAppToken`, `tblUserInfo` or `Sessions` (case-insensitive) BEFORE opening it, and the tool exits non-zero if asked to read one. It ships with must-fire and must-not-fire tests.</constraint>
+    <constraint source="project (owner directive)">Scope: `LegacyTableReader`. The tool enumerates only an explicit allow-list of rule tables; it never globs the folder and reads everything.</constraint>
+    <constraint source="ADR-038">Scope: tests. Tests go in `tests/unit/Spaarke.Rules.Migration.Tests/`, never under `tests/unit/domain/**`.</constraint>
+    <constraint source="ADR-029 (root CLAUDE.md section 10)">Scope: both csproj files. Add no new package unless an escalation approves it; neither project goes into `Spaarke.sln` in this task.</constraint>
+  </constraints>
+
+  <knowledge>
+    <files>
+      <file>projects/spaarke-rules-engine-r1/CLAUDE.md</file>
+      <file>projects/spaarke-rules-engine-r1/spec.md</file>
+      <file>projects/spaarke-rules-engine-r1/design.md</file>
+      <file>.claude/constraints/testing.md</file>
+      <file>.claude/patterns/testing/unit-test-structure.md</file>
+      <file>.claude/patterns/testing/mocking-patterns.md</file>
+      <file>docs/adr/ADR-038-testing-strategy.md</file>
+      <file>projects/spaarke-rules-engine-r1/notes/review-legacy-rules-2026-12.md</file>
+      <file>projects/spaarke-rules-engine-r1/notes/legacy-ip-rules-inventory.md</file>
+      <file>src/server/shared/CLAUDE.md</file>
+      <file>.claude/adr/ADR-029-bff-publish-hygiene.md</file>
+    </files>
+  </knowledge>
+
+  <steps mode="directional">
+    <step order="1" mode="prescriptive">Write `ForbiddenTables` and its must-fire and must-not-fire tests FIRST.</step>
+    <step order="2">Write the allow-listed reader and the freeze manifest (SHA-256 per file, row counts).</step>
+    <step order="3">Normalise into typed records (rules, outcomes, links).</step>
+    <step order="4">Classify by jurisdiction, IP type, stage and rule kind.</step>
+    <step order="5">Extract the vocabulary (subjects, event codes, document codes) as candidate catalog codes.</step>
+    <step order="6" mode="prescriptive">Self-check the counts: 3,415 rules, and per-table row counts equal to the freeze manifest.</step>
+    <step order="7">Write the reports and the steps 0-3 section of `notes/migration-spike.md`.</step>
+    <step order="8">Update TASK-INDEX.md: change this task status cell to `✅ [done]`. The bracketed ASCII token is mandatory; the emoji alone is not greppable. Then run `pwsh scripts/check-task-status-drift.ps1`.</step>
+    <step order="9">If anything deviated from the plan, document it in `projects/spaarke-rules-engine-r1/notes/` (task notes file).</step>
+  </steps>
+
+  <escalation>
+    <trigger>If the rule count differs from 3,415, STOP and escalate to the owner.</trigger>
+    <trigger>If a needed table is missing from the legacy folder, STOP and escalate.</trigger>
+    <trigger>If any step would require reading a forbidden table (tblAppToken*, tblUserInfo*, Sessions*), STOP; never read it.</trigger>
+  </escalation>
+
+  <justification>
+    <existing>There is no migration tool in the repo (Grep `Rules.Migration` returns nothing). Nearest neighbour: none; csproj conventions only from `Spaarke.Scheduling`.</existing>
+    <extension>No host to extend. It must stay outside the BFF and the pure core because it reads raw legacy data.</extension>
+    <cost-of-doing-nothing>Without it FR-11 and the Phase 0 migration spike cannot run, and tasks 004 to 006 and 203 have no input.</cost-of-doing-nothing>
+  </justification>
+
+  <outputs>
+    <output type="code">src/server/tools/Spaarke.Rules.Migration/</output>
+    <output type="test">tests/unit/Spaarke.Rules.Migration.Tests/</output>
+    <output type="report">content/docketing/migration/reports/freeze-manifest.json, classification.json, vocabulary.json, counts.md</output>
+    <output type="docs">projects/spaarke-rules-engine-r1/notes/migration-spike.md</output>
+  </outputs>
+
+  <acceptance-criteria>
+    <criterion testable="true">`dotnet run --project src/server/tools/Spaarke.Rules.Migration -- freeze classify vocabulary` exits 0 and writes the four reports.</criterion>
+    <criterion testable="true">`counts.md` shows 3,415 rules, and every table row count matches `freeze-manifest.json`.</criterion>
+    <criterion testable="true">Running twice produces byte-identical reports.</criterion>
+    <criterion testable="true">A unit test proves `ForbiddenTables` rejects `tblAppToken.json`, `tblUserInfo_dss_tracking.json` and `Sessions_dss_tracking.json` (must-fire) and accepts an allow-listed rule table (must-not-fire).</criterion>
+    <criterion testable="true">Negative: the tool exits non-zero when pointed at a forbidden file name.</criterion>
+    <criterion testable="true">Negative: no file under `content/docketing/migration/` contains a raw legacy row, only aggregates, codes and ids.</criterion>
+    <criterion testable="true">Negative: neither project appears in `Spaarke.sln`.</criterion>
+    <criterion testable="true">`dotnet build` of the tool and `dotnet test tests/unit/Spaarke.Rules.Migration.Tests` exit 0.</criterion>
+  </acceptance-criteria>
+
+  <notes>Legacy-data rules are binding: never open tblAppToken*, tblUserInfo* or Sessions* files, including the _dss_tracking variants.
+Completed 2026-12-08. Tool src/server/tools/Spaarke.Rules.Migration (38 allow-listed tables, 54,418 rows; 3,415 rules); 107 tests pass; four reports in content/docketing/migration/reports; two runs byte-identical; all 149 review comparisons match after three reading corrections (52 = all outcome labels; 16 and 15 = operator and value pairs; 24 = distinct dangling values), recorded in notes/migration-spike.md. Open items: ADR-038 KEEP-path Path A exception for tests/unit/Spaarke.Rules.Migration.Tests (owner; same as spec U-17); read vocabulary.json once for client names before it is shared. Not committed here: the main session commits, sets the TASK-INDEX cell to done and runs scripts/check-task-status-drift.ps1.
+rework: none task 003</notes>
+
+  <execution>
+    <skill>.claude/skills/task-execute/SKILL.md</skill>
+    <protocol>Before starting, load all files listed in &lt;knowledge&gt;&lt;files&gt;. Follow task-execute for the pre-execution checklist.</protocol>
+  </execution>
+</task>

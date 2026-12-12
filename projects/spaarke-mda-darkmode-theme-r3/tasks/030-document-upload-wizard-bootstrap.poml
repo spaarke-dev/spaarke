@@ -1,0 +1,150 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task id="030" project="spaarke-mda-darkmode-theme-r3">
+  <metadata>
+    <title>DocumentUploadWizard on useWizardPageBootstrap; drop spaarke_theme and launch-time theme guesses</title>
+    <phase>3 Surfaces that bypass the module</phase>
+    <gate>blocked: needs 012, 020</gate>
+    <status>completed</status>
+    <rigor>FULL</rigor>
+    <rigor-reason>Modifies .tsx/.html/.js code in a code page and two ribbon scripts</rigor-reason>
+    <model-tier>sonnet</model-tier>
+    <model-tier-reason>Single code page moved onto an existing shared hook with explicit references (the Create*Wizard main.tsx files)</model-tier-reason>
+    <effort>high</effort>
+    <parallel-group>C</parallel-group>
+    <parallel-safe>true</parallel-safe>
+    <deps>012, 020</deps>
+    <tags>frontend, fluent-ui, react, typescript</tags>
+    <estimated-effort>2-3 hours</estimated-effort>
+  </metadata>
+
+  <prompt>Make the DocumentUploadWizard code page resolve and follow the theme through `useWizardPageBootstrap`, remove its inline theme-guessing script, and remove the `theme=` launch parameter and its detection from the ribbon scripts that open it, including the wrong `spaarke_theme` key (spec FR-14).</prompt>
+  <role>SPAARKE platform developer. Follow ADRs strictly. Expert in React 18 code pages, Fluent UI v9 and Dataverse ribbon scripts.</role>
+  <goal>The wizard renders the stored theme at open and follows a change while open; `index.html` has no theme script; `sprk_wizard_commands.js` and `sprk_subgrid_commands.js` send no `theme=` and contain no theme detection; `spaarke_theme` appears nowhere in source.</goal>
+
+  <context>
+    <background>F7: the page decides its theme once, before React mounts, from (1) a `theme=` launch parameter, (2) `Xrm getCurrentTheme()`, (3) parent-frame luminance; it never reads `spaarke-theme` and never listens. The launcher `sprk_wizard_commands.js:136-148` `getTheme()` reads `spaarke_theme` (underscore — the wrong key, project CLAUDE.md §6) and falls back to body luminance; `sprk_subgrid_commands.js:349-364` and `:501-515` guess from luminance too. All other wizard pages already use `useWizardPageBootstrap` (`src/solutions/CreateEventWizard/src/main.tsx` is the reference), which resolves through `themeStorage` and, after task 011, sets `color-scheme`.</background>
+    <relevant-files>
+      <file role="modify">src/solutions/DocumentUploadWizard/src/main.tsx (resolveTheme :56-59, render :108-116)</file>
+      <file role="modify">src/solutions/DocumentUploadWizard/index.html (inline detectTheme script :13-67)</file>
+      <file role="modify">src/client/webresources/js/sprk_wizard_commands.js (getTheme :132-148; openDocumentUploadWizard `&amp;theme=` :321)</file>
+      <file role="modify">src/dataverse/solutions/SpaarkeMaster/WebResources/sprk_wizard_commands (extensionless mirror)</file>
+      <file role="modify">src/solutions/DocumentUploadWizard/sprk_subgrid_commands.js (theme detection and `&amp;theme=` in openDocumentUploadDialog :349-364 and Spaarke_UploadDocumentsStandalone :500-515)</file>
+      <file role="modify">src/dataverse/solutions/SpaarkeMaster/WebResources/sprk_subgrid_commands (extensionless mirror)</file>
+      <file role="canonical-reference">src/solutions/CreateEventWizard/src/main.tsx (page on useWizardPageBootstrap)</file>
+      <file role="canonical-reference">src/client/shared/Spaarke.UI.Components/src/utils/useWizardPageBootstrap.ts (:101-110 theme state and listener)</file>
+      <file role="canonical-reference">src/client/shared/Spaarke.Auth/src/initAuth.ts (:45-49 duplicate init coalesces onto the existing provider)</file>
+    </relevant-files>
+    <dependencies>
+      <dependency task="012" status="pending">Thin scrollbars in AddFilesStep/SummaryStep of this solution (same package; build after it).</dependency>
+      <dependency task="020" status="pending">Stored-choice-only resolution in `resolveCodePageTheme`.</dependency>
+    </dependencies>
+  </context>
+
+  <constraints>
+    <constraint source="project">The page's FluentProvider takes its theme from `useWizardPageBootstrap('DocumentUploadWizard').theme` inside a small root component in `main.tsx`; no other theme source remains in `src/solutions/DocumentUploadWizard/**` (no `data-theme` read, no `getCurrentTheme`, no luminance).</constraint>
+    <constraint source="ADR-028">Do not change the page's auth sequence in `main.tsx` (resolveRuntimeConfig, window globals, initAuth with its tenant fallback) — `DocumentUploadWizardDialog.tsx:239` reads `window.__SPAARKE_BFF_BASE_URL__` set there. The hook's own `initAuth` call coalesces onto the provider main.tsx created (initAuth.ts:45-49).</constraint>
+    <constraint source="ADR-006">In `sprk_wizard_commands.js` and `sprk_subgrid_commands.js` remove only the theme detection and the `theme=` parameter; every other envelope field and the open call stay identical. Update each extensionless SpaarkeMaster mirror to equal its source (`WebResourceMirrorParityGuardTests`).</constraint>
+    <constraint source="ADR-021">No changed file contains `prefers-color-scheme`, `spaarke_theme`, a luminance calculation or a hex/rgb colour.</constraint>
+    <constraint source="project">Do not touch `AddFilesStep.tsx` or `SummaryStep.tsx` (task 012 owns them) or `launchParams.ts` (the in-app host shares its envelope contract; a `theme` key it ignores needs no change).</constraint>
+  </constraints>
+
+  <knowledge>
+    <files>
+      <file>.claude/adr/ADR-021-fluent-design-system.md</file>
+      <file>.claude/adr/ADR-006-pcf-over-webresources.md</file>
+      <file>.claude/adr/ADR-012-shared-components.md</file>
+      <file>.claude/adr/ADR-028-spaarke-auth-architecture.md</file>
+      <file>.claude/adr/ADR-050-canonical-modal-shell.md</file>
+      <file>.claude/constraints/theme-consistency.md</file>
+      <file>.claude/constraints/pcf.md</file>
+      <file>.claude/patterns/pcf/control-initialization.md</file>
+      <file>.claude/patterns/pcf/theme-management.md</file>
+      <file>.claude/patterns/ui/fluent-v9-theming.md</file>
+      <file>src/client/pcf/CLAUDE.md</file>
+      <file>docs/guides/PCF-DEPLOYMENT-GUIDE.md</file>
+      <file>.claude/skills/ui-test/SKILL.md</file>
+      <file>.claude/skills/code-page-deploy/SKILL.md</file>
+      <file>projects/spaarke-mda-darkmode-theme-r3/spec.md (FR-14, FR-06)</file>
+    </files>
+    <patterns>
+      <pattern name="Wizard page bootstrap" location="src/solutions/CreateEventWizard/src/main.tsx">Mirror its root component: call the hook, render FluentProvider with `theme` and full height. Visual result unchanged except the theme now matches the stored choice.</pattern>
+    </patterns>
+  </knowledge>
+
+  <steps mode="directional">
+    <step order="1">Read `CreateEventWizard/src/main.tsx` and `useWizardPageBootstrap.ts` (after task 011). In `DocumentUploadWizard/src/main.tsx` add a root component that calls the hook and renders `FluentProvider theme={theme}` around the existing `App`; delete `resolveTheme` and the `webLightTheme`/`webDarkTheme` imports; update the header comment.</step>
+    <step order="2">Delete the inline theme `script` block from `index.html` (keep the style block and root div).</step>
+    <step order="3">`sprk_wizard_commands.js`: delete `getTheme()` and the `"&amp;theme=" + getTheme()` segment; confirm with grep that nothing else calls `getTheme`. Copy to the mirror.</step>
+    <step order="4">`sprk_subgrid_commands.js`: delete both theme-detection blocks and their `theme` envelope segments. Copy to the mirror.</step>
+    <step order="5">Run `npm run build` and `npx jest` in `src/solutions/DocumentUploadWizard` (install with `npm install --legacy-peer-deps --no-audit --no-fund` if needed), and `dotnet test tests/Spaarke.ArchTests --filter WebResourceMirrorParity`. Grep `src/` for `spaarke_theme` (include extensionless mirrors): zero hits.</step>
+    <step order="6">Update TASK-INDEX.md: change this task's status cell to `✅ [done]` — the bracketed ASCII token is mandatory, the emoji alone is not greppable (Step 5 status token table + FAILURE-MODES G-16)</step>
+    <step order="7">Record deviations and the rebuild list in `projects/spaarke-mda-darkmode-theme-r3/notes/`.</step>
+  </steps>
+
+  <escalation>
+    <trigger>If adopting `useWizardPageBootstrap` would create a second MSAL provider, change the scopes or tenant used, or require removing main.tsx's auth sequence, STOP and escalate (auth is security-sensitive, root CLAUDE.md §6) rather than adapting the auth code.</trigger>
+    <trigger>If another launcher (outside the two scripts listed) is found passing `theme=` to `sprk_documentuploadwizard`, STOP and list it rather than editing a file outside this task.</trigger>
+  </escalation>
+
+  <ui-tests>
+    <test name="Opens in the stored theme (FR-14)">
+      <url>https://{org}.crm.dynamics.com/main.aspx?appid={app-id}&amp;pagetype=entityrecord&amp;etn=sprk_matter&amp;id={matter-id}</url>
+      <steps>
+        <step>With Spaarke set to Dark, run the Matter form's Upload Documents command</step>
+        <step>Verify the wizard body renders dark; check the console for JavaScript errors</step>
+        <step>Repeat from the Documents subgrid "+" and the standalone upload command</step>
+      </steps>
+      <expected>Dark wizard body in all three launches; no errors (the platform dialog frame stays light — known limit)</expected>
+    </test>
+    <test name="Follows a change while open">
+      <steps>
+        <step>Open the wizard; in another tab switch the theme with a ThemeToggle</step>
+      </steps>
+      <expected>The open wizard re-renders in the new theme without a reload</expected>
+    </test>
+    <test name="Dark Mode Compliance (ADR-021)">
+      <steps>
+        <step>With OS dark and Spaarke Light, open the wizard; then with OS light and Spaarke Dark</step>
+        <step>Verify background and text colours, native scrollbars and inputs follow Spaarke, not the OS</step>
+      </steps>
+      <expected>All colours from Fluent v9 tokens; the OS setting has no effect</expected>
+    </test>
+  </ui-tests>
+
+  <tools>
+    <tool name="npm">Build and test the DocumentUploadWizard code page</tool>
+    <tool name="dotnet">Mirror ArchTest</tool>
+    <tool name="terminal">grep</tool>
+  </tools>
+
+  <outputs>
+    <output type="code">src/solutions/DocumentUploadWizard/src/main.tsx</output>
+    <output type="code">src/solutions/DocumentUploadWizard/index.html</output>
+    <output type="code">src/client/webresources/js/sprk_wizard_commands.js</output>
+    <output type="code">src/dataverse/solutions/SpaarkeMaster/WebResources/sprk_wizard_commands</output>
+    <output type="code">src/solutions/DocumentUploadWizard/sprk_subgrid_commands.js</output>
+    <output type="code">src/dataverse/solutions/SpaarkeMaster/WebResources/sprk_subgrid_commands</output>
+  </outputs>
+
+  <acceptance-criteria>
+    <criterion testable="true">Given stored `dark`, the page's first render uses `webDarkTheme`; given stored `light`, `auto` or none, `webLightTheme` — whatever `theme=` the launch URL carries.</criterion>
+    <criterion testable="true">A `spaarke-theme-change` event (or cross-tab `storage` change) while the page is open re-renders it in the new theme.</criterion>
+    <criterion testable="true">`index.html` contains no `script` element that reads or sets a theme, and no `data-theme` attribute is read anywhere in `src/solutions/DocumentUploadWizard/src`.</criterion>
+    <criterion testable="true">`spaarke_theme` appears nowhere under `src/` (including the extensionless SpaarkeMaster mirrors).</criterion>
+    <criterion testable="true">Negative: `sprk_wizard_commands.js` and `sprk_subgrid_commands.js` contain no `theme=` segment, no `getTheme` and no luminance code; every other envelope field (`parentEntityType`, `parentEntityId`, `parentEntityName`, `containerId` where present) is byte-identical to before.</criterion>
+    <criterion testable="true">The auth sequence in `main.tsx` is unchanged (diff shows only theme lines and the root component).</criterion>
+    <criterion testable="true">Both mirrors equal their sources; `WebResourceMirrorParityGuardTests` passes.</criterion>
+    <criterion testable="true">`npm run build` and the existing `npx jest` suite of DocumentUploadWizard pass.</criterion>
+  </acceptance-criteria>
+
+  <notes>
+    - `color-scheme` on the page root comes from `useWizardPageBootstrap` once task 011 is merged (W1, before this W3 task).
+    - Rebuild and deploy for task 045: the `sprk_documentuploadwizard` code page, and the `sprk_wizard_commands` and `sprk_subgrid_commands` web resources.
+    - Spec refs: FR-14, FR-06, FR-10; F7.
+  </notes>
+
+  <execution>
+    <skill>.claude/skills/task-execute/SKILL.md</skill>
+    <protocol>Before starting, load all files listed in &lt;knowledge&gt;&lt;files&gt;. Follow task-execute for the pre-execution checklist.</protocol>
+  </execution>
+</task>

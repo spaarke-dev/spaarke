@@ -1,0 +1,99 @@
+{
+  "schemaVersion": 1,
+  "description": "THE definition of the grants of the 'Spaarke Billing Administrator' role (ebilling-r1 tasks 120 and 121: D-76, D-108, D-185, EB-D-162, EB-D-220; uac-r2 e876f5b6ff, clarified ca894866e3), of the O-6 Read that Spaarke Core User gets per environment, and of the Read on sprk_ruleset that Core and Basic User lose (D-185). Read by scripts/ebilling/Deploy-EbillingBillingAdminRole.ps1 (-WhatIf, plain, -Verify), which fails closed when this file is missing, unparsable or lacks a field; pinned to the role source (src/dataverse/solutions/SpaarkeMaster/Roles/Spaarke Billing Administrator.xml) by tests/Spaarke.ArchTests/BillingAdminRoleGrantsFileGuardTests.cs, RuleSetRolePrivilegeGuardTests.cs and ProcedureRolePrivilegeGuardTests.cs, which read it. Kept plain so a C# provisioning step can embed it from the repository root (never copied), as Sprk.Provisioning.ControlPlane.Core.csproj embeds config/secure-record-owner-role.json. Do not copy it anywhere else.",
+  "howToExtend": [
+    "Change a grant here, in the role source XML and in nothing else: the script and the ArchTests read this file, and BillingAdminRoleGrantsFileGuardTests fails until the role source matches.",
+    "'adminVerbs' apply to every 'adminTables' entry at the same depth. Read is Deep (EB-D-162); the markers are Basic (uac-r2 review of task 120: Global Create / Write would let a billing admin write past RuleSetService, ADR-002). Never Delete, Assign or Share.",
+    "'procedureGrants' is the whole list on the Procedure tables. A new grant there needs uac-r2's written agreement, cited in its 'reason'.",
+    "'coreUser' grants are applied per environment by the script (and later by provisioning), behind the placement check, NEVER by the role source: a role file ships with every SpaarkeMaster release import and would reach environments uac-r2 condition 6 excludes.",
+    "Depths are Basic, Local, Deep or Global; verbs are Create, Read, Write, Delete, Append, AppendTo, Assign or Share."
+  ],
+  "role": {
+    "id": "810926e0-a97c-44ea-9891-e80dadef73f0",
+    "name": "Spaarke Billing Administrator",
+    "description": "Spaarke billing administrator (ebilling-r1 D-76, D-108, D-185): reviews, edits, drafts and publishes billing rule sets; the only Spaarke role that reads rule sets. Assign it to users directly, never to a team."
+  },
+  "adminTables": [
+    {
+      "logicalName": "sprk_ruleset",
+      "schemaName": "sprk_ruleset",
+      "reason": "Rule sets: Write is the billing-admin marker (D-76, D-108; BillingAdminAuthorization)."
+    },
+    {
+      "logicalName": "sprk_policy",
+      "schemaName": "sprk_Policy",
+      "reason": "Schema name as the live privilege names spell it (BillingAdminAuthorization)."
+    },
+    {
+      "logicalName": "sprk_policyversion",
+      "schemaName": "sprk_PolicyVersion",
+      "reason": "Schema name as the live privilege names spell it (BillingAdminAuthorization)."
+    }
+  ],
+  "adminVerbs": [
+    { "verb": "Create", "depth": "Basic", "reason": "Marker (uac-r2: held at Basic)." },
+    { "verb": "Read", "depth": "Deep", "reason": "Owner EB-D-162 (2026-10-27): Deep, not Global." },
+    { "verb": "Write", "depth": "Basic", "reason": "Marker (uac-r2: held at Basic)." },
+    { "verb": "Append", "depth": "Basic", "reason": "Marker (uac-r2: held at Basic)." },
+    { "verb": "AppendTo", "depth": "Basic", "reason": "Marker (uac-r2: held at Basic)." }
+  ],
+  "procedureGrants": [
+    { "table": "sprk_procedure", "verb": "Create", "depth": "Global", "reason": "Task 121, D-76: uac-r2 e876f5b6ff." },
+    { "table": "sprk_procedure", "verb": "Read", "depth": "Global", "reason": "Task 121, D-76: uac-r2 e876f5b6ff." },
+    { "table": "sprk_procedure", "verb": "Write", "depth": "Global", "reason": "Task 121, D-76: uac-r2 e876f5b6ff." },
+    {
+      "table": "sprk_procedureversion",
+      "verb": "Read",
+      "depth": "Global",
+      "reason": "Task 121, D-76: uac-r2 e876f5b6ff."
+    },
+    {
+      "table": "sprk_procedureassignment",
+      "verb": "Read",
+      "depth": "Deep",
+      "reason": "Task 084f, EB-D-220 (uac-r2 agreed 2026-11-12); kept by uac-r2 condition 3 as clarified in ca894866e3."
+    }
+  ],
+  "coreUser": {
+    "roleName": "Spaarke Core User",
+    "appliedBy": "Per environment only, by scripts/ebilling/Deploy-EbillingBillingAdminRole.ps1 step 4b (later by provisioning), never by the role source (task 121, O-6; uac-r2 condition 1, condition 6).",
+    "grants": [
+      {
+        "table": "sprk_procedure",
+        "verb": "Read",
+        "depth": "Global",
+        "reason": "O-6 (uac-r2 e876f5b6ff, condition 1)."
+      },
+      {
+        "table": "sprk_procedureversion",
+        "verb": "Read",
+        "depth": "Global",
+        "reason": "O-6 (uac-r2 e876f5b6ff, condition 1)."
+      }
+    ]
+  },
+  "ruleSetReadStrip": {
+    "roles": ["Spaarke Core User", "Spaarke Basic User"],
+    "privilegeName": "prvReadsprk_ruleset",
+    "sourceDepth": "Deep",
+    "reason": "D-185 (#2285): only billing roles read rule sets. 'sourceDepth' is the depth the role source showed before task 120; the script removes the Read only when it is held at that depth."
+  },
+  "placementCheckTables": [
+    { "logicalName": "sprk_procedure", "kind": "procedure" },
+    { "logicalName": "sprk_procedureversion", "kind": "procedure" },
+    { "logicalName": "sprk_procedureassignment", "kind": "procedure" },
+    { "logicalName": "sprk_storedfile", "kind": "storedFile" }
+  ],
+  "platformDefaults": [
+    "prvReadPluginAssembly",
+    "prvReadPluginType",
+    "prvReadSdkMessage",
+    "prvReadSdkMessageProcessingStep",
+    "prvReadSdkMessageProcessingStepImage",
+    "prvCreateSharePointData",
+    "prvReadSharePointData",
+    "prvWriteSharePointData",
+    "prvReadSharePointDocument"
+  ],
+  "platformDefaultsReason": "What Dataverse puts on every role it creates or extends (plugin-metadata reads at create; AddPrivilegesRole re-injects the SharePoint four): docs/guides/SECURE-PROJECT-ENVIRONMENT-SETUP.md section 5.4. Allowed beyond the grants above, not required."
+}

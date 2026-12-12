@@ -31,7 +31,9 @@
 //                               WorkforceHome scheme (chosen by scheme, never by iss) is resolved by ResolveHomeAsync
 //                               on (tid, oid) ONLY — stored link on the secured systemuser pair, else the WorkforceHome
 //                               contact, else 403 registration_required. It never reaches (a) or (b): a home oid is
-//                               never compared with systemuser.azureactivedirectoryobjectid. Read-only.
+//                               never compared with systemuser.azureactivedirectoryobjectid. Read-only. #3154: a caller
+//                               resolved through the stored link also carries the WorkforceHome contact bound to the same
+//                               (tid, oid), whose grants join the systemuser's composed rights; precedence is unchanged.
 //
 // Broker-only (ADR-028 A2 NFR-02): this resolver reads CLAIMS from the already-validated workforce
 // token and queries Dataverse APP-ONLY. It MUST NOT exchange the caller token downstream (no OBO) and MUST NOT
@@ -391,7 +393,8 @@ public sealed class WorkforcePrincipalResolver : IWorkforcePrincipalResolver
         switch (link.Outcome)
         {
             case HomeLinkOutcome.Enabled:
-                return await ResolveLinkedHomeSystemUserAsync(link.SystemUserId!.Value, home, oidText, tidText, ct)
+                return await ResolveLinkedHomeSystemUserAsync(
+                        link.SystemUserId!.Value, home, homeTenant, homeOid, oidText, tidText, ct)
                     .ConfigureAwait(false);
 
             case HomeLinkOutcome.Disabled:
@@ -455,9 +458,14 @@ public sealed class WorkforcePrincipalResolver : IWorkforcePrincipalResolver
     /// A home principal's enabled linked systemuser: its derived contact is read exactly as on the Spaarke-tenant branch
     /// (an unreadable contact is flagged, task 132), but the inline link (<see cref="TryLinkSystemUserAsync"/>) and the
     /// <c>membership-currentuser</c> cache are NOT used — both are keyed by the Spaarke-tenant oid and the inline link writes.
+    /// <para>#3154 (R4 D-40, owner ruling "Yes, union"): the WorkforceHome contact bound to the same (tid, oid) — the pair
+    /// <see cref="ContactBindingDecision.DecideHomeLink"/> just matched on the systemuser's SECURED columns — is read too, and
+    /// carried as <see cref="WorkforcePrincipal.LinkedHomeContactId"/> so its record grants join the composed rights. The
+    /// caller still resolves as the systemuser (precedence unchanged). See <see cref="ReadLinkedHomeContactAsync"/>.</para>
     /// </summary>
     private async Task<WorkforcePrincipalResolution> ResolveLinkedHomeSystemUserAsync(
-        Guid systemUserId, ClaimsPrincipal home, string oidText, string tidText, CancellationToken ct)
+        Guid systemUserId, ClaimsPrincipal home, Guid homeTenant, Guid homeOid, string oidText, string tidText,
+        CancellationToken ct)
     {
         Guid? derivedContactId = null;
         var contactUnreadable = false;
@@ -480,14 +488,127 @@ public sealed class WorkforcePrincipalResolver : IWorkforcePrincipalResolver
                 systemUserId);
         }
 
+        var linked = await ReadLinkedHomeContactAsync(
+                systemUserId, homeTenant, homeOid, tidText, oidText, ct)
+            .ConfigureAwait(false);
+
         _logger.LogInformation(
             "[WF-AUTH] Resolved home tid={HomeTenant} oid={HomeOid} to linked systemuser {SystemUserId} " +
-            "(derivedContact: {HasContact}, contactUnreadable: {ContactUnreadable})",
-            tidText, oidText, systemUserId, derivedContactId is not null, contactUnreadable);
+            "(derivedContact: {HasContact}, contactUnreadable: {ContactUnreadable}, linkedHomeContact: {LinkedHomeContact}, " +
+            "vetoOnlyLinkedContact: {VetoOnlyLinkedContact})",
+            tidText, oidText, systemUserId, derivedContactId is not null, contactUnreadable, linked.GrantContactId,
+            linked.VetoOnlyContactId);
 
         return WorkforcePrincipalResolution.ForSystemUser(
-            systemUserId, derivedContactId, oidText, tidText, ExtractTokenEmail(home), contactUnreadable: contactUnreadable);
+            systemUserId, derivedContactId, oidText, tidText, ExtractTokenEmail(home), contactUnreadable: contactUnreadable,
+            linkedHomeContactId: linked.GrantContactId, linkedHomeContactUnreadable: linked.Unreadable,
+            linkedHomeVetoOnlyContactId: linked.VetoOnlyContactId);
     }
+
+    /// <summary>
+    /// #3154 round 3: what one linked WorkforceHome contact lookup means for a home-linked systemuser's composition.
+    /// <see cref="GrantContactId"/>: the active linked contact, whose grants join (and who is a veto subject);
+    /// <see cref="VetoOnlyContactId"/>: an inactive one, or one removed with a proven marker — no grants, still a veto subject;
+    /// <see cref="Unreadable"/>: unknown (secure candidates are removed whole). At most one of the three is set.
+    /// </summary>
+    internal readonly record struct LinkedHomeContact(
+        Guid? GrantContactId, Guid? VetoOnlyContactId, bool Unreadable, string? DenyCode)
+    {
+        /// <summary>The lookup threw: unknown.</summary>
+        public static LinkedHomeContact Threw => new(null, null, true, null);
+    }
+
+    /// <summary>
+    /// #3154 round 3: the ONE reading of a linked-contact lookup, shared by the resolver, the assign-task gate and the grant
+    /// notifier (so all three compose the same principal). Over <see cref="ContactBindingDecision.DecideHomeContact"/>: a clean
+    /// match links the contact; <see cref="IsUnreadableHomeContactDecision"/> is unknown; an inactive or (proven) removed
+    /// contact is a veto-only subject (<see cref="ContactBindingDecision.MatchHomeContact"/>, the same match); anything else
+    /// (no contact) is none.
+    /// </summary>
+    internal static LinkedHomeContact DecideLinkedHomeContact(ContactLookup lookup, Guid homeTenant, Guid homeOid)
+    {
+        var decision = ContactBindingDecision.DecideHomeContact(lookup, homeTenant, homeOid);
+        if (decision is { Action: BindingAction.ResolveByOid, ContactId: { } contactId } && contactId != Guid.Empty)
+        {
+            return new LinkedHomeContact(contactId, null, false, null);
+        }
+
+        if (IsUnreadableHomeContactDecision(decision))
+        {
+            return new LinkedHomeContact(null, null, true, decision!.DenyCode);
+        }
+
+        if (decision?.DenyCode is ContactBindingDecision.DenyContactInactive or ContactBindingDecision.DenyContactRemoved
+            && ContactBindingDecision.MatchHomeContact(lookup, homeTenant, homeOid) is { } row && row.ContactId != Guid.Empty)
+        {
+            return new LinkedHomeContact(null, row.ContactId, false, decision.DenyCode);
+        }
+
+        return new LinkedHomeContact(null, null, false, decision?.DenyCode);
+    }
+
+    /// <summary>
+    /// #3154 (R4 D-40, owner ruling "Yes, union", 2026-12-03): the WorkforceHome contact whose record grants join a home-linked
+    /// systemuser's composed rights (ADR-028 A5's "∪ contact grants" term) — the contact on plane WorkforceHome bound to the
+    /// stored link's (tid, oid). The existing reader and decision: <see cref="IContactIdentityStore.FindHomeContactsAsync"/>
+    /// (filtered on the field-secured binding and home directory) and <see cref="ContactBindingDecision.DecideHomeContact"/>
+    /// (re-checks plane, directory and the BINDING on every row — a key mirror or an email never matches; a removed, inactive
+    /// or ambiguous contact resolves to nothing). Read-only.
+    /// <para>Never a broader grant: anything but a clean match adds nothing, and never a deny of the systemuser's own
+    /// access on a non-secure record. But a lookup that did not end in a clean read (<see cref="IsUnreadableHomeContactDecision"/>,
+    /// or a throw) is reported as UNREADABLE, not "no link" (#3154 review round 2): the composition then removes the secure
+    /// candidates whole, as a wall naming that unknown contact could. An inactive or (proven) removed contact adds nothing
+    /// but stays a veto subject (#3154 round 3; <see cref="DecideLinkedHomeContact"/>). Only the caller's own cancellation
+    /// propagates.</para>
+    /// </summary>
+    private async Task<LinkedHomeContact> ReadLinkedHomeContactAsync(
+        Guid systemUserId, Guid homeTenant, Guid homeOid, string tidText, string oidText, CancellationToken ct)
+    {
+        LinkedHomeContact linked;
+        try
+        {
+            var lookup = await _binder.Store.FindHomeContactsAsync(homeTenant, homeOid, ct).ConfigureAwait(false);
+            linked = DecideLinkedHomeContact(lookup, homeTenant, homeOid);
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex,
+                "[WF-AUTH] Linked WorkforceHome contact read threw for systemuser {SystemUserId} (home tid={HomeTenant} " +
+                "oid={HomeOid}): its grants add nothing, and its walls are unknown — secure records fail closed (#3154).",
+                systemUserId, tidText, oidText);
+            return LinkedHomeContact.Threw;
+        }
+
+        if (linked.GrantContactId is null && linked.DenyCode is not null)
+        {
+            _logger.LogWarning(
+                "[WF-AUTH] Linked WorkforceHome contact for systemuser {SystemUserId} (home tid={HomeTenant} oid={HomeOid}) " +
+                "not used ({DenyCode}): its grants add nothing{Detail} (#3154).",
+                systemUserId, tidText, oidText, linked.DenyCode,
+                linked.Unreadable
+                    ? "; the lookup did not read cleanly, so secure records fail closed"
+                    : linked.VetoOnlyContactId is not null ? "; walls naming it still bind" : string.Empty);
+        }
+
+        return linked;
+    }
+
+    /// <summary>
+    /// #3154 review round 2: whether a home-contact decision means the lookup did NOT read cleanly — a failed read, a missing
+    /// column, or an ambiguous match — as opposed to a clean "none", or a removed or inactive contact. Round 3: a removal whose
+    /// marker is not proven (<see cref="BindingDecision.RemovedMarkerUnproven"/>) is unknown too — an unreadable marker
+    /// says nothing about which contact the walls name. Shared by the resolver and the assign-task gate so both treat the same answers as unknown.
+    /// </summary>
+    internal static bool IsUnreadableHomeContactDecision(BindingDecision? decision) =>
+        decision is { Action: not BindingAction.ResolveByOid }
+        && (decision.DenyCode is ContactBindingDecision.DenyContactLookupFailed
+                or ContactBindingDecision.DenyBindingColumnMissing
+                or ContactBindingDecision.DenyContactOidAmbiguous
+            || decision is { DenyCode: ContactBindingDecision.DenyContactRemoved, RemovedMarkerUnproven: true });
 
     private enum SystemUserLookupKind { None, Enabled, Disabled }
 

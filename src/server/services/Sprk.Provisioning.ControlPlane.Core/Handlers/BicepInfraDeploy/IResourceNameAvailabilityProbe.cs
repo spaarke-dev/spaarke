@@ -45,6 +45,18 @@ public interface IResourceNameAvailabilityProbe
     Task<ResourceNameAvailabilityResult> CheckAvailabilityAsync(
         ResourceNameAvailabilityRequest request,
         CancellationToken cancellationToken);
+
+    /// <summary>
+    /// True when the named resource exists at its expected ID in <paramref name="resourceGroupName"/> (ARM GET 200);
+    /// false on 404. Any other ARM error propagates. The same read <see cref="CheckAvailabilityAsync"/> uses to recognise
+    /// the stamp's own names — exposed so H2a can tell, on an upgrade run, that the stamp already has its eBilling
+    /// Content Understanding account (§11: extends this probe rather than adding a second ARM reader).
+    /// </summary>
+    Task<bool> ExistsInResourceGroupAsync(
+        string subscriptionId,
+        string resourceGroupName,
+        ResourceNameCheckEntry entry,
+        CancellationToken cancellationToken);
 }
 
 /// <summary>
@@ -106,6 +118,14 @@ public enum ResourceNameKind
     /// list so the probe's "unknown kind" branch never fires in production.
     /// </summary>
     KeyVault = 3,
+
+    /// <summary>
+    /// Cognitive Services account custom subdomain — Microsoft.CognitiveServices/accounts
+    /// (globally unique in Azure; checked with checkDomainAvailability). Used for the
+    /// eBilling Content Understanding account <c>sprk-{customerId}-{env}-cu</c>, whose
+    /// subdomain equals its account name.
+    /// </summary>
+    CognitiveServicesSubdomain = 4,
 }
 
 /// <summary>Result of one <see cref="IResourceNameAvailabilityProbe.CheckAvailabilityAsync"/> invocation.</summary>

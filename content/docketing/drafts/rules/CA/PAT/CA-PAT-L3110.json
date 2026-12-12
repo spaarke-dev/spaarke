@@ -1,0 +1,85 @@
+{
+  "schemaVersion": "1.0",
+  "domain": "Docketing",
+  "ruleKey": "CA-PAT-L3110",
+  "version": 1,
+  "title": "File Response to Notification of Non-Compliance (migrated legacy rule 3110)",
+  "description": "Draft - not counsel-verified. Migrated by task 203 from the legacy rules listed in migratedFrom; codes are proposals and every roll is new content.",
+  "ruleType": "DeadlineFamily",
+  "assurance": "migrated-draft",
+  "migratedFrom": [
+    3110
+  ],
+  "migrationConfidence": "low",
+  "gaps": [
+    "MG-01",
+    "MG-03",
+    "MG-08"
+  ],
+  "effective": {
+    "from": "2019-10-30"
+  },
+  "governingDate": {
+    "kind": "actionBaseDate"
+  },
+  "scope": {
+    "offices": [
+      "CA"
+    ],
+    "ipTypes": [
+      "PATENT"
+    ]
+  },
+  "match": {
+    "trigger": "ACTION.NOTIFICATION_OF_NON_COMPLIANCE_RECEIVED",
+    "tests": [
+      {
+        "attr": "asset.filingType.code",
+        "test": "in",
+        "values": [
+          "XX-PAT-APP",
+          "XX-PAT-DIV"
+        ]
+      }
+    ]
+  },
+  "hitPolicy": "Unique",
+  "slot": "CA-PAT-L3110",
+  "members": [
+    {
+      "key": "due",
+      "taskType": "TASK.FILE_RESPONSE_TO_NOTIFICATION_OF_NON_COMPLIANCE",
+      "class": "Mandatory",
+      "closureGroup": "MAIN",
+      "closeMode": "confirm",
+      "activation": {
+        "on": "trigger"
+      },
+      "gate": "Auto",
+      "formula": [
+        {
+          "op": "anchor",
+          "kind": "actionBaseDate"
+        },
+        {
+          "op": "plus",
+          "period": "P2M"
+        },
+        {
+          "op": "roll",
+          "mode": "none"
+        }
+      ],
+      "terminal": true
+    }
+  ],
+  "closureGroups": [
+    {
+      "code": "MAIN",
+      "policy": "each",
+      "closeGate": "Confirm",
+      "inferred": true
+    }
+  ],
+  "sources": []
+}

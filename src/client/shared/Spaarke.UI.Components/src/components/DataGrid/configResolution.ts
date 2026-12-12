@@ -191,6 +191,57 @@ export function parseLayoutColumns(layoutXml: string | undefined): {
   }
 }
 
+/** A Dataverse logical-name shape: letters, digits, underscore; not starting with a digit. */
+const LOGICAL_NAME = /^[a-z_][a-z0-9_]*$/i;
+
+/**
+ * The attribute logical names the grid needs entity metadata for: every layoutXml
+ * column, every column the config record declares, and every attribute a filter
+ * chip is pinned to (allowlist / explicit).
+ *
+ * Passed to `IDataverseClient.retrieveEntityMetadata(entityName, attributeNames)`.
+ * `Xrm.Utility.getEntityMetadata` returns an EMPTY `Attributes` collection when it
+ * is called without an attribute list (verified live, ISS-067), which leaves every
+ * column on the default renderer (raw status codes, ISO date strings) and every
+ * option-set chip without options. Returns `undefined` when nothing is declared,
+ * so the caller falls back to the argument-less call.
+ *
+ * Only primary-entity logical names are returned: link-entity aliased columns
+ * (`alias.attr`), `_x_value` lookup keys (mapped to `x`) and anything that is not a
+ * logical-name shape are dropped or normalised, so `getEntityMetadata` is never asked
+ * for a name it may reject.
+ *
+ * Pure; order-stable; de-duplicated.
+ */
+export function collectRequestedAttributeNames(
+  layoutXml: string | undefined,
+  configRecord: DataGridConfiguration | null | undefined
+): string[] | undefined {
+  const names = new Set<string>();
+  const add = (raw: unknown): void => {
+    if (typeof raw !== 'string') return;
+    let name = raw.trim();
+    // A link-entity column ("alias.sprk_name") belongs to another entity: not an attribute of the primary one.
+    if (name.length === 0 || name.includes('.')) return;
+    // A Web API lookup key ("_x_value") is the attribute "x" (layoutXml does not normally carry it; row keys do).
+    const lookupKey = /^_(.+)_value$/.exec(name);
+    if (lookupKey) name = lookupKey[1];
+    if (!LOGICAL_NAME.test(name)) return;
+    names.add(name);
+  };
+
+  for (const col of parseLayoutColumns(layoutXml).columns) add(col.name);
+  for (const name of Object.keys(configRecord?.columns ?? {})) add(name);
+  const chips = configRecord?.filterChips;
+  for (const name of chips?.allowlist ?? []) add(name);
+  for (const chip of chips?.explicit ?? []) {
+    // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition -- configjson is parsed record JSON: a null entry must be skipped, not throw
+    add(chip?.field);
+  }
+
+  return names.size > 0 ? [...names] : undefined;
+}
+
 // ─────────────────────────────────────────────────────────────────────────────
 // Renderer derivation from attribute type — used when configjson does not override
 // ─────────────────────────────────────────────────────────────────────────────
@@ -327,7 +378,9 @@ function buildResolvedColumn(
   const isPrimaryName =
     layoutCol.name === entityMetadata.primaryNameAttribute || attrMeta?.isPrimaryName === true || layoutCol.isFirstCell;
 
-  const derivedRenderer = isPrimaryName ? 'link' : rendererFromAttributeType(attrMeta?.attributeType, attrMeta?.format, attrMeta?.dateTimeBehavior);
+  const derivedRenderer = isPrimaryName
+    ? 'link'
+    : rendererFromAttributeType(attrMeta?.attributeType, attrMeta?.format, attrMeta?.dateTimeBehavior);
 
   return {
     name: layoutCol.name,

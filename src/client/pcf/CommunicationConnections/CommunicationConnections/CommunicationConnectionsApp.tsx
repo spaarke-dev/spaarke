@@ -39,11 +39,15 @@ import {
   ToolbarButton,
   Tooltip,
 } from '@fluentui/react-components';
+import { regardingRowStyles } from '@spaarke/ui-components/dist/theme/regardingRowStyles';
 import { ArrowClockwiseRegular, Dismiss24Regular, Search20Regular } from '@fluentui/react-icons';
 import {
   TODO_REGARDING_CATALOG,
   cleanGuid,
-  resolveRecordDisplayNameFieldName,
+  readSameOriginRecordTarget,
+  resolveRegardingPairTable,
+  type IRetrieveRecordWebApi,
+  resolveRegardingRecordTarget,
   type IPolymorphicWebApi,
   OOB_MODAL_SIZES,
   getXrm,
@@ -55,18 +59,25 @@ import {
   deriveConnections,
   mergeFiledConnections,
   groupConnectionsByAction,
-  connectionTarget,
   COMMUNICATION_REGARDING_FIELDS,
+  candidateDisplayKey,
+  entityLabel,
+  looksLikeGuid,
+  resolveCandidateDisplayValues,
+  type CandidateDisplayLookup,
+  type CandidateDisplayValue,
   type Connection,
   applyRegardingSelection,
   advanceAssociationStatus,
+  leftBehindNotice,
+  STILL_FILING_WARNING,
   persistOverrideReason,
   unlinkRegarding,
   type IResolverWriteContext,
   type IRegardingSelection,
 } from '@spaarke/communication-components/logic/connections';
 import { ConnectionsEditor } from './ConnectionsEditor';
-import { refileThroughBff } from './bffWrites';
+import { refileThroughBff, associationStatusThroughBff } from './bffWrites';
 import { resolveTitle } from './title';
 
 const useStyles = makeStyles({
@@ -89,12 +100,10 @@ const useStyles = makeStyles({
   // Row 1 = OOB-styled uppercase title (non-clickable) + refresh + lookup; Row 2 =
   // 1fr:2fr Regarding Number (Link) / Regarding Name (Text) grid with OOB field labels.
   //
-  // Path-A OOB-parity exception to ADR-021 (documented, owner-approved): the `title`,
-  // `fieldLabel`, and `recordName` styles use hardcoded Segoe/px/#hex literals COPIED
-  // VERBATIM from RegardingResolverApp so both cards match the Dataverse OOB
-  // section-header + field-label spec exactly (Segoe UI 14px/600/#242424 title;
-  // 12px/400/#616161 labels). Semantic tokens are the visual target elsewhere; here
-  // OOB parity is. Mirrors the RegardingResolver styles-block exception note.
+  // OOB-parity typography: the `title` style copies the Segoe/px values from
+  // RegardingResolverApp so both cards match the Dataverse OOB section header;
+  // `fieldLabel` / `recordName` come from the shared regardingRowStyles. Colours are
+  // Fluent tokens so they follow the theme in light and dark (ADR-021).
   card: {
     display: 'flex',
     flexDirection: 'column',
@@ -113,15 +122,14 @@ const useStyles = makeStyles({
     minHeight: '32px',
   },
   // Row-1 title — Dataverse OOB section-header parity (copied verbatim from
-  // RegardingResolverApp `title`: Segoe UI 14px / weight 600 / #242424 / padding
-  // '2px 0px 4px' / uppercase / letterSpacing 0). Documented Path-A exception to
-  // ADR-021. This row is NOT clickable (task 131 reverts the W11 B11-4 header-opens-modal).
+  // RegardingResolverApp `title`: Segoe UI 14px / weight 600 / primary text colour token /
+  // padding '2px 0px 4px' / uppercase / letterSpacing 0). This row is NOT clickable (task 131 reverts the W11 B11-4 header-opens-modal).
   title: {
     fontFamily:
       '"Segoe UI", "Segoe UI Web (West European)", -apple-system, BlinkMacSystemFont, Roboto, "Helvetica Neue", sans-serif',
     fontSize: '14px',
     fontWeight: 600,
-    color: '#242424',
+    color: tokens.colorNeutralForeground1,
     padding: '2px 0px 4px',
     letterSpacing: 0,
     textTransform: 'uppercase',
@@ -155,51 +163,13 @@ const useStyles = makeStyles({
   },
   // Row-2 — 1fr:2fr grid (RegardingResolver parity). Number cell left (1/3),
   // Name cell right (2/3). Empty cells hide entirely (no em-dash).
-  row2: {
-    display: 'grid',
-    gridTemplateColumns: '1fr 2fr',
-    gap: tokens.spacingHorizontalS,
-    padding: `${tokens.spacingVerticalXS} ${tokens.spacingHorizontalXS}`,
-    minHeight: '24px',
-    alignItems: 'start',
-  },
-  numberCell: {
-    display: 'flex',
-    flexDirection: 'column',
-    gap: tokens.spacingVerticalXXS,
-    minWidth: 0,
-  },
-  nameCell: {
-    display: 'flex',
-    flexDirection: 'column',
-    gap: tokens.spacingVerticalXXS,
-    minWidth: 0,
-  },
-  // Row-2 field label — OOB-parity (12px / 400 / #616161 / Segoe), copied verbatim
-  // from RegardingResolverApp `fieldLabel`. Documented Path-A exception to ADR-021.
-  fieldLabel: {
-    fontFamily:
-      '"Segoe UI", "Segoe UI Web (West European)", -apple-system, BlinkMacSystemFont, Roboto, "Helvetica Neue", sans-serif',
-    fontSize: '12px',
-    fontWeight: 400,
-    color: '#616161',
-    lineHeight: '16px',
-  },
-  recordNumber: {
-    fontWeight: tokens.fontWeightSemibold,
-  },
-  // Row-2 record-name value — plain text (NOT a Link). Segoe UI 14px / 400 / #242424,
-  // ellipsis on overflow. Copied verbatim from RegardingResolverApp `recordName`.
-  recordName: {
-    fontFamily:
-      '"Segoe UI", "Segoe UI Web (West European)", -apple-system, BlinkMacSystemFont, Roboto, "Helvetica Neue", sans-serif',
-    fontSize: '14px',
-    fontWeight: 400,
-    color: '#242424',
-    overflow: 'hidden',
-    textOverflow: 'ellipsis',
-    whiteSpace: 'nowrap',
-  },
+  // Row-2 grid + OOB-parity label/value text: shared with the sibling control (#2967).
+  row2: { ...regardingRowStyles.row2 },
+  numberCell: { ...regardingRowStyles.numberCell },
+  nameCell: { ...regardingRowStyles.nameCell },
+  fieldLabel: { ...regardingRowStyles.fieldLabel },
+  recordNumber: { ...regardingRowStyles.recordNumber },
+  recordName: { ...regardingRowStyles.recordName },
   // Wizard-standard modal footprint (~80vw × 80vh) so the review grid has room.
   // Flex column so the DialogBody fills the full surface height (B11-6) — the
   // content region grows and the footer pins to the bottom (no empty gap below).
@@ -226,29 +196,6 @@ const useStyles = makeStyles({
     paddingTop: tokens.spacingVerticalM,
   },
 });
-
-// Fallback primary-name field per entity, used ONLY when the `sprk_recordtype_ref`
-// catalog has no `sprk_recorddisplaynamefield` row (resolveRecordDisplayNameFieldName
-// returns null). The catalog is authoritative (SRFR-052); this map just guarantees
-// the common targets never fall back to a raw GUID. OOB entities are certain;
-// sprk_* entries follow the platform naming convention (a wrong guess simply 400s
-// on $select and degrades to the GUID — no worse than before).
-const PRIMARY_NAME_FALLBACK: Record<string, string> = {
-  contact: 'fullname',
-  account: 'name',
-  sprk_matter: 'sprk_mattername',
-  sprk_organization: 'sprk_name',
-  sprk_project: 'sprk_name',
-  sprk_invoice: 'sprk_name',
-  sprk_event: 'sprk_name',
-  sprk_servicerequest: 'sprk_name',
-  sprk_workassignment: 'sprk_name',
-};
-
-/** Stable key for the resolved-display-name map: entity + normalized GUID. */
-function displayNameKey(entity: string, id: string): string {
-  return `${entity}:${cleanGuid(id)}`;
-}
 
 /** A regarding lookup that is actually populated on the communication (a filed association). */
 export interface IFiledAssociation {
@@ -326,37 +273,35 @@ async function handleRefreshInternal(): Promise<void> {
 }
 
 /**
- * Resolve the entity + id the Row-2 record-number Link should open (the primary
- * regarding record). Primary source is the denormalized `sprk_regardingrecordurl`
- * (parse `etn` + `id`, mirroring RegardingResolver's buildRecordUrl round-trip);
- * fallback matches a filed association by the primary record name. Returns null
- * when no target can be resolved. Never throws.
+ * Resolve the entity + id the Row-2 record-number Link should open (the primary regarding record) when nothing is
+ * filed yet, from the denormalized columns of the row:
+ *   1. the stored `sprk_regardingrecordurl` when it is a same-origin record URL (relative, or absolute on the current
+ *      origin) that names the row's regarding pair (`sprk_regardingrecordid`) or when no pair is known;
+ *   2. otherwise the row's PAIR: the record id plus the table of its record type (one `sprk_recordtype_ref` read).
+ * There is no name-based guess: once anything is filed the click uses the primary filed association instead, and a
+ * name match could pick a different record that shares the name.
+ * Returns null when no target can be resolved (the click then does not navigate). Never throws.
  */
-function resolvePrimaryOpenTarget(
-  url: string | null,
-  filed: IFiledAssociation[],
-  primaryName: string | null
-): { entityName: string; entityId: string } | null {
-  if (typeof url === 'string' && url.length > 0) {
-    try {
-      const parsed = new URL(url);
-      const etn = parsed.searchParams.get('etn');
-      const id = parsed.searchParams.get('id');
-      if (etn && id) {
-        const cleanId = cleanGuid(id);
-        if (cleanId.length > 0) return { entityName: etn, entityId: cleanId };
-      }
-    } catch {
-      /* malformed URL — fall through to the filed-association fallback */
-    }
-  }
-  if (primaryName) {
-    const hit = filed.find(f => f.recordName === primaryName);
-    if (hit?.entityType && hit?.recordId) {
-      return { entityName: hit.entityType, entityId: cleanGuid(hit.recordId) };
-    }
-  }
-  return null;
+async function resolvePrimaryOpenTarget(
+  denorm: IPrimaryDenorm,
+  webApi: IRetrieveRecordWebApi
+): Promise<{ entityName: string; entityId: string } | null> {
+  const pairId = cleanGuid(denorm.pairId);
+  const fromUrl = readSameOriginRecordTarget(denorm.url);
+  if (fromUrl && (!pairId || fromUrl.entityId === pairId)) return fromUrl;
+  const pairTable = pairId ? await resolveRegardingPairTable(webApi, denorm.pairTypeId) : null;
+  return resolveRegardingRecordTarget(denorm.url, pairTable, pairId);
+}
+
+/** The denormalized regarding columns of the host row the number link reads. */
+interface IPrimaryDenorm {
+  number: string | null;
+  name: string | null;
+  url: string | null;
+  /** `sprk_regardingrecordid` (the pair's record id) */
+  pairId: string | null;
+  /** `_sprk_regardingrecordtype_value` (the pair's record type row) */
+  pairTypeId: string | null;
 }
 
 export interface ICommunicationConnectionsAppProps {
@@ -385,60 +330,6 @@ export const CommunicationConnectionsApp: React.FC<ICommunicationConnectionsAppP
 
   const provenance = React.useMemo(() => parseProvenance(provenanceRaw), [provenanceRaw]);
 
-  // Resolve friendly display names for the suggested targets. The Association
-  // Engine writes only the target GUID into the provenance JSON (no `targetName`),
-  // so without this the review slots render a raw GUID. We resolve the per-entity
-  // display-name field from the `sprk_recordtype_ref` catalog (the same SRFR-052
-  // mechanism the write path uses) and read that field off each target record.
-  // Best-effort: any failure leaves the slot on its GUID fallback (S-nonfatal).
-  const [displayNames, setDisplayNames] = React.useState<ReadonlyMap<string, string>>(new Map());
-
-  React.useEffect(() => {
-    if (!provenance) return;
-    let cancelled = false;
-    const api = context.webAPI as unknown as IPolymorphicWebApi;
-
-    // Unique (entity, id) pairs that still need a name (engine supplied none).
-    const seen = new Set<string>();
-    const pairs: { entity: string; id: string; key: string }[] = [];
-    for (const c of provenance.candidates) {
-      if (!c.targetEntity || !c.targetId || c.targetName) continue;
-      const key = displayNameKey(c.targetEntity, c.targetId);
-      if (seen.has(key)) continue;
-      seen.add(key);
-      pairs.push({ entity: c.targetEntity, id: cleanGuid(c.targetId), key });
-    }
-    if (pairs.length === 0) return;
-
-    void (async () => {
-      const next = new Map<string, string>();
-      await Promise.all(
-        pairs.map(async ({ entity, id, key }) => {
-          try {
-            const field = (await resolveRecordDisplayNameFieldName(api, entity)) ?? PRIMARY_NAME_FALLBACK[entity];
-            if (!field) return;
-            const rec = await context.webAPI.retrieveRecord(entity, id, `?$select=${field}`);
-            const name = rec?.[field];
-            if (typeof name === 'string' && name.trim().length > 0) next.set(key, name.trim());
-          } catch (err) {
-            console.warn(`[CommunicationConnections] display-name resolve failed for ${entity} ${id}:`, err);
-          }
-        })
-      );
-      if (!cancelled && next.size > 0) setDisplayNames(next);
-    })();
-
-    return () => {
-      cancelled = true;
-    };
-  }, [provenance, context.webAPI]);
-
-  /** Look up a resolved friendly name for a target, or undefined to use the fallback. */
-  const resolveDisplayName = React.useCallback(
-    (entity: string, id: string): string | undefined => displayNames.get(displayNameKey(entity, id)),
-    [displayNames]
-  );
-
   // Host record GUID is stable for the lifetime of a review surface (the record
   // always exists) — capture once (S5).
   const hostRecordId = React.useMemo(() => getHostRecordId(), []);
@@ -460,6 +351,8 @@ export const CommunicationConnectionsApp: React.FC<ICommunicationConnectionsAppP
       // v1.7.0 (UAC-r2 task 147 r1, owner round 28 item 1): a regarding write moves the communication into or out of a
       // record, so its owner follows — it is re-filed through the BFF, never written through context.webAPI.
       refileThroughBff,
+      // v1.8.0 (task 158 part 3c, owner ruling 2): the association status is changed through the same BFF route, alone.
+      associationStatusThroughBff,
     }),
     [context.webAPI, hostEntity, hostRecordId]
   );
@@ -474,14 +367,12 @@ export const CommunicationConnectionsApp: React.FC<ICommunicationConnectionsAppP
   // `reloadKey` bump after each successful write.
   const [modalOpen, setModalOpen] = React.useState(false);
   const [reloadKey, setReloadKey] = React.useState(0);
-  const [primaryDenorm, setPrimaryDenorm] = React.useState<{
-    number: string | null;
-    name: string | null;
-    url: string | null;
-  }>({
+  const [primaryDenorm, setPrimaryDenorm] = React.useState<IPrimaryDenorm>({
     number: null,
     name: null,
     url: null,
+    pairId: null,
+    pairTypeId: null,
   });
   const [filedAssociations, setFiledAssociations] = React.useState<IFiledAssociation[]>([]);
 
@@ -502,6 +393,9 @@ export const CommunicationConnectionsApp: React.FC<ICommunicationConnectionsAppP
           // same synchronous outbound enrichment as number/name — the denorm fields are
           // the reliable source (provenance is a no-op for outbound).
           url: (rec['sprk_regardingrecordurl'] as string) ?? null,
+          // The pair the URL is derived from (read with the same WITHOUT-$select retrieve).
+          pairId: (rec['sprk_regardingrecordid'] as string) ?? null,
+          pairTypeId: (rec['_sprk_regardingrecordtype_value'] as string) ?? null,
         });
         // Use the COMMUNICATION regarding field names (sprk_regardingperson for Contact, …),
         // not the sprk_todo TODO_REGARDING_CATALOG names.
@@ -529,6 +423,48 @@ export const CommunicationConnectionsApp: React.FC<ICommunicationConnectionsAppP
     // after the form is already open), not only on our own writes (reloadKey).
   }, [hostRecordId, context.webAPI, reloadKey, provenanceRaw, status]);
 
+  // Display values for the suggested and filed targets. Candidate names are resolved through the reader's own access;
+  // provenance tokens are not a source of display values. The shared resolver reads the catalog-nominated name and
+  // number columns through context.webAPI, one read per table; a record the reader cannot read comes back null and its
+  // row shows the record type only (no name, no number).
+  const [displayValues, setDisplayValues] = React.useState<ReadonlyMap<string, CandidateDisplayValue | null>>(
+    new Map()
+  );
+
+  React.useEffect(() => {
+    const targets = [
+      ...(provenance?.candidates ?? []).map(c => ({ entity: c.targetEntity, id: c.targetId })),
+      ...filedAssociations.map(f => ({ entity: f.entityType, id: f.recordId })),
+    ].filter(t => !!t.entity && !!t.id);
+    if (targets.length === 0) return;
+    let cancelled = false;
+    void resolveCandidateDisplayValues(context.webAPI as unknown as IPolymorphicWebApi, targets).then(values => {
+      if (!cancelled) setDisplayValues(values);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [provenance, filedAssociations, context.webAPI]);
+
+  /** A target's display values: a value (readable), null (not readable) or undefined (not resolved yet). */
+  const resolveDisplay = React.useCallback<CandidateDisplayLookup>(
+    (entity, id) => displayValues.get(candidateDisplayKey(entity, id)),
+    [displayValues]
+  );
+
+  /**
+   * The selection a confirm writes. The record name is the one the reader can read, or empty: provenance stores ids, not
+   * display values, so the connection's `targetName` is the target id and must never be written as the regarding name.
+   */
+  const selectionFor = React.useCallback(
+    (entityType: string, recordId: string): IRegardingSelection => ({
+      entityType,
+      recordId,
+      recordName: resolveDisplay(entityType, recordId)?.name ?? '',
+    }),
+    [resolveDisplay]
+  );
+
   // Full review slot set (used to decide when to advance status to Resolved).
   const reviewSlots = React.useMemo<Connection[]>(() => {
     if (!provenance) return [];
@@ -539,6 +475,9 @@ export const CommunicationConnectionsApp: React.FC<ICommunicationConnectionsAppP
   const [primaryField, setPrimaryField] = React.useState<string | null>(null);
   const [busy, setBusy] = React.useState(false);
   const [error, setError] = React.useState<string | null>(null);
+  // Task 158 fix round 1 (finding 3): the Confirm's left-behind count and its "still being filed" warning.
+  const [notice, setNotice] = React.useState<string | null>(null);
+  const [warning, setWarning] = React.useState<string | null>(null);
 
   // ── Card source of truth: the PRIMARY FILED ASSOCIATION (task 132 / UAT R5) ──
   // The on-form card sources its Regarding Number + Name from the primary FILED
@@ -571,23 +510,52 @@ export const CommunicationConnectionsApp: React.FC<ICommunicationConnectionsAppP
   // association's provenance-derived reference number, falling back to the denorm
   // number (correct for outbound). Both fall back to the denorm fields when nothing
   // is filed yet.
+  // Names are resolved through the reader's own access: a GUID-looking value (the id fallback of a lookup read without
+  // its formatted value, or of a name the reader could not read) is no name. Then the written denormalised name — only
+  // when it belongs to this record (the row's pair names it, or names nothing) — else the record type.
+  const primaryFiledDisplay = primaryFiled ? resolveDisplay(primaryFiled.entity, primaryFiled.targetId) : undefined;
+  const isName = (value: string | null | undefined): value is string =>
+    typeof value === 'string' && value.trim().length > 0 && !looksLikeGuid(value);
+  const denormNameForPrimary =
+    primaryFiled &&
+    isName(primaryDenorm.name) &&
+    (!primaryDenorm.pairId || cleanGuid(primaryDenorm.pairId) === cleanGuid(primaryFiled.targetId))
+      ? primaryDenorm.name
+      : undefined;
   const cardName = primaryFiled
-    ? (resolveDisplayName(primaryFiled.entity, primaryFiled.targetId) ?? primaryFiled.targetName)
+    ? ([primaryFiledDisplay?.name, primaryFiled.targetName].find(isName) ??
+      denormNameForPrimary ??
+      entityLabel(primaryFiled.entity))
     : primaryDenorm.name;
-  const cardNumber = primaryFiled ? (primaryFiled.recordNumber ?? primaryDenorm.number) : primaryDenorm.number;
+  const cardNumber = primaryFiled
+    ? (primaryFiledDisplay?.recordNumber ?? primaryFiled.recordNumber ?? primaryDenorm.number)
+    : primaryDenorm.number;
 
   // Override-reason dialog state.
   const [overrideConn, setOverrideConn] = React.useState<Connection | null>(null);
   const [overrideReason, setOverrideReason] = React.useState('');
 
-  /** Advance status to Resolved when every review slot is now confirmed. */
+  /**
+   * Advance status to Resolved when every review slot is now confirmed. Answers whether the slots stand confirmed: false
+   * when the BFF refused the status (the error is shown). Task 158 fix round 1 (finding 3): the documents the reviewer
+   * could not change are counted, and a 409 `refile_unfinished` (saved, some documents still being filed) is no refusal —
+   * the same copy as the review panel.
+   */
   const maybeAdvanceStatus = React.useCallback(
-    async (nextConfirmed: Set<string>): Promise<void> => {
-      if (reviewSlots.length === 0) return;
+    async (nextConfirmed: Set<string>): Promise<boolean> => {
+      if (reviewSlots.length === 0) return true;
       const allConfirmed = reviewSlots.every(c => nextConfirmed.has(c.field));
-      if (!allConfirmed) return;
+      if (!allConfirmed) return true;
       const res = await advanceAssociationStatus(writeCtx);
-      if (!res.success) setError(res.error ?? 'Could not update the association status.');
+      if (!res.success) {
+        setError(res.error ?? 'Could not update the association status.');
+        return false;
+      }
+      if (typeof res.documentsLeftBehind === 'number' && res.documentsLeftBehind > 0) {
+        setNotice(leftBehindNotice(res.documentsLeftBehind));
+      }
+      if (res.documentsStillFiling) setWarning(`Confirmed. ${STILL_FILING_WARNING}`);
+      return true;
     },
     [reviewSlots, writeCtx]
   );
@@ -596,15 +564,27 @@ export const CommunicationConnectionsApp: React.FC<ICommunicationConnectionsAppP
     async (field: string, selection: IRegardingSelection): Promise<void> => {
       setBusy(true);
       setError(null);
+      setNotice(null);
+      setWarning(null);
       try {
         const res = await applyRegardingSelection(writeCtx, selection);
         if (!res.success) {
           setError(res.error ?? 'Could not file this connection.');
           return;
         }
+        // Task 158 fix round 3 (item 4): the filing write's 409 refile_unfinished is no refusal — the filing was saved.
+        if (res.documentsStillFiling) setWarning(`Confirmed. ${STILL_FILING_WARNING}`);
         const next = new Set(confirmedFields).add(field);
         setConfirmedFields(next);
-        await maybeAdvanceStatus(next);
+        if (!(await maybeAdvanceStatus(next))) {
+          // Fix round 1 (finding 3): a refused status leaves the slot unconfirmed.
+          setConfirmedFields(confirmedFields);
+          // Task 158 fix round 3 (item 3): the filing just written stands, so the form and the panel re-read it (as the
+          // review panel's onAssociationsChanged does).
+          await refreshForm();
+          setReloadKey(k => k + 1);
+          return;
+        }
         await refreshForm();
         setReloadKey(k => k + 1);
       } catch (err) {
@@ -618,16 +598,13 @@ export const CommunicationConnectionsApp: React.FC<ICommunicationConnectionsAppP
 
   const handleConfirm = React.useCallback(
     (conn: Connection, chosen?: { targetEntity: string; targetId: string; targetName?: string }): void => {
-      const selection: IRegardingSelection = chosen
-        ? {
-            entityType: chosen.targetEntity,
-            recordId: chosen.targetId,
-            recordName: chosen.targetName ?? chosen.targetId,
-          }
-        : connectionTarget(conn);
+      // The name the reader can read (never one recorded in the provenance); empty otherwise, never the id.
+      const selection = chosen
+        ? selectionFor(chosen.targetEntity, chosen.targetId)
+        : selectionFor(conn.entity, conn.targetId);
       void fileSelection(conn.field, selection);
     },
-    [fileSelection]
+    [fileSelection, selectionFor]
   );
 
   const handleAcceptAll = React.useCallback(
@@ -635,6 +612,8 @@ export const CommunicationConnectionsApp: React.FC<ICommunicationConnectionsAppP
       void (async () => {
         setBusy(true);
         setError(null);
+        setNotice(null);
+        setWarning(null);
         const next = new Set(confirmedFields);
         // Writes are additive (all typed lookups survive), but the denormalized
         // primary follows the LAST write. `conns` arrive in SLOT_META priority
@@ -644,17 +623,26 @@ export const CommunicationConnectionsApp: React.FC<ICommunicationConnectionsAppP
         const ordered = [...conns].reverse();
         try {
           for (const conn of ordered) {
-            const res = await applyRegardingSelection(writeCtx, connectionTarget(conn));
+            const res = await applyRegardingSelection(writeCtx, selectionFor(conn.entity, conn.targetId));
             if (!res.success) {
               setError(res.error ?? `Could not file ${conn.slotLabel}.`);
               // Persist the successes so far so the UI reflects reality (W1).
               setConfirmedFields(next);
               return;
             }
+            // Task 158 fix round 3 (item 4): the filing write's 409 refile_unfinished is no refusal — it was saved.
+            if (res.documentsStillFiling) setWarning(`Confirmed. ${STILL_FILING_WARNING}`);
             next.add(conn.field);
           }
           setConfirmedFields(next);
-          await maybeAdvanceStatus(next);
+          if (!(await maybeAdvanceStatus(next))) {
+            // Fix round 1 (finding 3): a refused status leaves the slots unconfirmed.
+            setConfirmedFields(confirmedFields);
+            // Task 158 fix round 3 (item 3): the filings just written stand, so the form and the panel re-read them.
+            await refreshForm();
+            setReloadKey(k => k + 1);
+            return;
+          }
           await refreshForm();
           setReloadKey(k => k + 1);
         } catch (err) {
@@ -665,7 +653,7 @@ export const CommunicationConnectionsApp: React.FC<ICommunicationConnectionsAppP
         }
       })();
     },
-    [writeCtx, confirmedFields, maybeAdvanceStatus]
+    [writeCtx, confirmedFields, maybeAdvanceStatus, selectionFor]
   );
 
   const handleLinkAnother = React.useCallback(
@@ -750,9 +738,9 @@ export const CommunicationConnectionsApp: React.FC<ICommunicationConnectionsAppP
       // (already-confirmed) target is idempotent for its typed lookup and points
       // the denorm fields at it — additive, so sibling associations are untouched.
       setPrimaryField(conn.field);
-      void fileSelection(conn.field, connectionTarget(conn));
+      void fileSelection(conn.field, selectionFor(conn.entity, conn.targetId));
     },
-    [fileSelection]
+    [fileSelection, selectionFor]
   );
 
   const handleChange = React.useCallback((conn: Connection): void => {
@@ -768,12 +756,15 @@ export const CommunicationConnectionsApp: React.FC<ICommunicationConnectionsAppP
       void (async () => {
         setBusy(true);
         setError(null);
+        setWarning(null);
         try {
           const res = await unlinkRegarding(writeCtx, conn.entity);
           if (!res.success) {
             setError(res.error ?? 'Could not unlink this connection.');
             return;
           }
+          // Task 158 fix round 3 (item 4): the unlink's 409 refile_unfinished is no refusal — the unlink was saved.
+          if (res.documentsStillFiling) setWarning(`Unlinked. ${STILL_FILING_WARNING}`);
           setConfirmedFields(prev => {
             const nextSet = new Set(prev);
             nextSet.delete(conn.field);
@@ -822,40 +813,42 @@ export const CommunicationConnectionsApp: React.FC<ICommunicationConnectionsAppP
     (e: React.MouseEvent) => {
       e.preventDefault();
       // Prefer the primary FILED association's entity + id (the reliable target that
-      // matches the Number/Name now shown on the card); fall back to the denorm URL
-      // round-trip only when nothing is filed yet.
-      const target = primaryFiled
-        ? { entityName: primaryFiled.entity, entityId: cleanGuid(primaryFiled.targetId) }
-        : resolvePrimaryOpenTarget(primaryDenorm.url, filedAssociations, primaryDenorm.name);
-      if (!target) {
-        console.warn('[CommunicationConnections] Cannot open regarding record — no target resolved.');
-        return;
-      }
-      // Shared cross-frame walker (task 081 / C-8).
-      const xrm = getXrm('navigation');
-      if (typeof xrm?.Navigation?.navigateTo !== 'function') {
-        console.warn('[CommunicationConnections] Xrm.Navigation.navigateTo unavailable; cannot open record.');
-        return;
-      }
-      try {
-        // `record` OOB size (85%×85%) — record-modal-selection.md invariant;
-        // was an ad-hoc 80%×80% literal.
-        const result = xrm.Navigation.navigateTo(
-          { pageType: 'entityrecord', entityName: target.entityName, entityId: target.entityId },
-          { target: 2, width: OOB_MODAL_SIZES.record.width, height: OOB_MODAL_SIZES.record.height }
-        );
-        if (result && typeof result.catch === 'function') {
-          result.catch((err: unknown) => console.warn('[CommunicationConnections] navigateTo rejected:', err));
+      // matches the Number/Name now shown on the card); fall back to the row's denormalized
+      // URL / pair only when nothing is filed yet.
+      void (async () => {
+        const target = primaryFiled
+          ? { entityName: primaryFiled.entity, entityId: cleanGuid(primaryFiled.targetId) }
+          : await resolvePrimaryOpenTarget(primaryDenorm, context.webAPI as unknown as IRetrieveRecordWebApi);
+        if (!target) {
+          console.warn('[CommunicationConnections] Cannot open regarding record — no target resolved.');
+          return;
         }
-      } catch (err) {
-        console.warn('[CommunicationConnections] navigateTo threw:', err);
-      }
+        // Shared cross-frame walker (task 081 / C-8).
+        const xrm = getXrm('navigation');
+        if (typeof xrm?.Navigation?.navigateTo !== 'function') {
+          console.warn('[CommunicationConnections] Xrm.Navigation.navigateTo unavailable; cannot open record.');
+          return;
+        }
+        try {
+          // `record` OOB size (85%×85%) — record-modal-selection.md invariant;
+          // was an ad-hoc 80%×80% literal.
+          const result = xrm.Navigation.navigateTo(
+            { pageType: 'entityrecord', entityName: target.entityName, entityId: target.entityId },
+            { target: 2, width: OOB_MODAL_SIZES.record.width, height: OOB_MODAL_SIZES.record.height }
+          );
+          if (result && typeof result.catch === 'function') {
+            result.catch((err: unknown) => console.warn('[CommunicationConnections] navigateTo rejected:', err));
+          }
+        } catch (err) {
+          console.warn('[CommunicationConnections] navigateTo threw:', err);
+        }
+      })();
     },
-    [primaryFiled, primaryDenorm.url, primaryDenorm.name, filedAssociations]
+    [primaryFiled, primaryDenorm, context.webAPI]
   );
 
   const hasNumber = typeof cardNumber === 'string' && cardNumber.trim().length > 0;
-  const hasName = typeof cardName === 'string' && cardName.trim().length > 0;
+  const hasName = typeof cardName === 'string' && cardName.trim().length > 0 && !looksLikeGuid(cardName);
 
   return (
     <div className={s.root}>
@@ -863,6 +856,20 @@ export const CommunicationConnectionsApp: React.FC<ICommunicationConnectionsAppP
         <div className={s.errorWrap}>
           <MessageBar intent="error">
             <MessageBarBody>{error}</MessageBarBody>
+          </MessageBar>
+        </div>
+      )}
+      {warning && (
+        <div className={s.errorWrap}>
+          <MessageBar intent="warning" data-testid="cc-still-filing-warning">
+            <MessageBarBody>{warning}</MessageBarBody>
+          </MessageBar>
+        </div>
+      )}
+      {notice && (
+        <div className={s.errorWrap}>
+          <MessageBar intent="info" data-testid="cc-left-behind-notice">
+            <MessageBarBody>{notice}</MessageBarBody>
           </MessageBar>
         </div>
       )}
@@ -957,7 +964,7 @@ export const CommunicationConnectionsApp: React.FC<ICommunicationConnectionsAppP
                 busy={busy}
                 confirmedFields={confirmedFields}
                 primaryField={primaryField ?? undefined}
-                resolveDisplayName={resolveDisplayName}
+                resolveDisplay={resolveDisplay}
                 filedAssociations={filedAssociations}
                 onConfirm={handleConfirm}
                 onAcceptAll={handleAcceptAll}

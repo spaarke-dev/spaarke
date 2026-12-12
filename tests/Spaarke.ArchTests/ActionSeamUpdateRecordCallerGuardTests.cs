@@ -44,7 +44,7 @@ public class ActionSeamUpdateRecordCallerGuardTests
         foreach (var file in SourceScan.ServerSourceFiles())
         {
             var relative = SourceScan.Relative(file).Replace('\\', '/');
-            var calls = SeamUpdateCalls(File.ReadAllText(file));
+            var calls = SeamUpdateCalls(SourceScan.ReadText(file));
             if (calls == 0)
                 continue;
 
@@ -116,7 +116,7 @@ public class ActionSeamUpdateRecordCallerGuardTests
         foreach (var file in SourceScan.ServerSourceFiles())
         {
             var relative = SourceScan.Relative(file).Replace('\\', '/');
-            var claims = ConfirmedProposalClaims(File.ReadAllText(file));
+            var claims = ConfirmedProposalClaims(SourceScan.ReadText(file));
             if (claims == 0)
                 continue;
 

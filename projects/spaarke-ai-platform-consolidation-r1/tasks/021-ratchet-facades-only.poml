@@ -1,0 +1,102 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task id="021" project="spaarke-ai-platform-consolidation-r1">
+  <metadata>
+    <title>Ratchet: MCP tools and Assistant handlers call facades only</title>
+    <phase>2 Ratchets</phase>
+    <gate>startable</gate>
+    <status>completed</status>
+    <rigor>STANDARD</rigor>
+    <rigor-reason>Tags testing, unit-test; adds one test-only .cs file in tests/Spaarke.ArchTests, no production code.</rigor-reason>
+    <model-tier>sonnet</model-tier>
+    <model-tier-reason>Test authoring with canonical references (ADR013_ComposeFacadeTests, NavPropDiscoveryRatchetTests); baseline is today's violations.</model-tier-reason>
+    <effort>high</effort>
+    <parallel-group>A</parallel-group>
+    <parallel-safe>true</parallel-safe>
+    <deps>none</deps>
+    <tags>testing, unit-test</tags>
+  </metadata>
+
+  <prompt>Add a blocking ArchTest ratchet that fails when an MCP tool or an Assistant tool handler depends on an AI-internal type instead of a `Services/Ai/PublicContracts/` facade. Today's violations form a named, shrink-only baseline with reasons; 050–052 shrink it.</prompt>
+  <role>SPAARKE platform developer. Follow ADRs strictly. Expert in NetArchTest / IL dependency scans and the ADR-013 facade boundary.</role>
+  <goal>`tests/Spaarke.ArchTests/McpAndAssistantFacadesOnlyRatchetTests.cs` passes on the branch and fires on a planted violation and on a stale baseline entry.</goal>
+
+  <context>
+    <background>FR-08, issue #3664 (guard part). Scope: (1) types in `Sprk.Bff.Api/Api/Mcp/**`; (2) Assistant tool handlers = types implementing `IToolHandler` or `IStreamingAnalysisToolHandler` (today `Services/Ai/Handlers/**`, `Services/Ai/Tools/**`). Violation: a dependency (constructor parameter, field or IL call site) on a `Sprk.Bff.Api.Services.Ai.*` type outside `...Services.Ai.PublicContracts.*`, except a short named allow-list of the handler framework's own types (`IToolHandler`, its context and result types). Likely baseline (#3664): `IRagService` in `DocumentSearchHandler`, `KnowledgeRetrievalHandler`, `RecallSessionFileHandler`, `Tools/DocumentClassifierHandler`; briefing in `DailyBriefingOverviewHandler`, `GridOverviewHandler`.</background>
+    <relevant-files>
+      <file role="new">tests/Spaarke.ArchTests/McpAndAssistantFacadesOnlyRatchetTests.cs</file>
+      <file role="canonical-reference">tests/Spaarke.ArchTests/ADR013_ComposeFacadeTests.cs</file>
+      <file role="canonical-reference">tests/Spaarke.ArchTests/NavPropDiscoveryRatchetTests.cs</file>
+      <file role="canonical-reference">src/server/api/Sprk.Bff.Api/Services/Ai/IToolHandler.cs</file>
+    </relevant-files>
+  </context>
+
+  <constraints>
+    <constraint source="ADR-013">Scope: the two type sets above. Their only AI surface is `Services/Ai/PublicContracts/`; any other `Services.Ai.*` dependency is a violation unless allow-listed or baselined.</constraint>
+    <constraint source="project">Scope: baseline and allow-list. Exact type names, each with a reason (≥ 20 chars); baseline reasons name the remover (050/051/052, or mcp-r2). A new violation fails and is never added; a stale entry fails.</constraint>
+    <constraint source="project">Scope: test project. The guard lives in `tests/Spaarke.ArchTests` (blocking tier) with must-fire and must-not-fire controls. No production code changes.</constraint>
+    <constraint source="project">Scope: coordination (project CLAUDE.md §4). mcp-r2 (owns `Api/Mcp/**`) and intake-r1 are told before merge; record replies in task notes for 070 to log.</constraint>
+  </constraints>
+
+  <knowledge>
+    <files>
+      <file>.claude/constraints/testing.md</file>
+      <file>.claude/patterns/testing/unit-test-structure.md</file>
+      <file>.claude/patterns/testing/mocking-patterns.md</file>
+      <file>docs/adr/ADR-038-testing-strategy.md</file>
+      <file>.claude/adr/ADR-013-ai-architecture.md</file>
+      <file>projects/spaarke-ai-platform-consolidation-r1/notes/reuse-scan.md</file>
+    </files>
+    <patterns>
+      <pattern name="Forbidden AI types for a scope" location="tests/Spaarke.ArchTests/ADR013_ComposeFacadeTests.cs">Forbidden list plus scope with a fixture control.</pattern>
+      <pattern name="Shrink-only ratchet" location="tests/Spaarke.ArchTests/NavPropDiscoveryRatchetTests.cs">Baseline with reasons, stale-entry failure.</pattern>
+      <pattern name="Public contracts facade" location=".claude/patterns/ai/public-contracts-facade.md">What counts as a facade.</pattern>
+    </patterns>
+  </knowledge>
+
+  <steps mode="directional">
+    <step order="1">Enumerate both type sets and their non-facade `Services.Ai.*` dependencies; write the census to notes.</step>
+    <step order="2">Fix the minimal allow-list and the baseline (today's violations with reasons).</step>
+    <step order="3">Write the test: drift fact, reason fact, must-fire control (a fixture `IToolHandler` and a fixture `Api.Mcp`-namespace type each using a non-facade AI type), stale-entry control.</step>
+    <step order="4">Seeding proof: remove one baseline entry, confirm the guard fails naming it, restore; record in notes.</step>
+    <step order="5">Notify mcp-r2 and intake-r1; record replies in notes.</step>
+    <step order="6">Run tests: `dotnet test tests/Spaarke.ArchTests`; all pass.</step>
+    <step order="7">Update TASK-INDEX.md: change this task's status cell to `✅ [done]`.</step>
+    <step order="8">If any deviations from plan, document in projects/spaarke-ai-platform-consolidation-r1/notes/</step>
+  </steps>
+
+  <escalation>
+    <trigger>If the baseline exceeds about 30 entries, or the allow-list would need a whole `Services.Ai` sub-namespace, STOP and escalate (root CLAUDE.md §6) with the census: the rule's scope needs an owner decision.</trigger>
+    <trigger>If the guard turns mcp-r2's open branch red, STOP and agree the order; do not widen the baseline.</trigger>
+  </escalation>
+
+  <justification>
+    <existing>CAPABILITY-INDEX row 17 (another module uses AI through facades) states the rule; no row for its guard. notes/reuse-scan.md row 9: extend the ratchet pattern. ADR013_AiBoundaryTests covers CRUD code; ADR013_ComposeFacadeTests covers Compose only.</existing>
+    <extension>No: each existing guard has a different fixed scope; widening one would mix unrelated baselines.</extension>
+    <cost-of-doing-nothing>MCP tools and Assistant handlers keep adding direct AI-internal dependencies, so the #3664 pairs return after Phase 5 with no build failure.</cost-of-doing-nothing>
+  </justification>
+
+  <tools>
+    <tool name="dotnet">Run tests/Spaarke.ArchTests</tool>
+  </tools>
+
+  <outputs>
+    <output type="test">tests/Spaarke.ArchTests/McpAndAssistantFacadesOnlyRatchetTests.cs</output>
+    <output type="docs">projects/spaarke-ai-platform-consolidation-r1/notes/021-facades-only-census.md</output>
+  </outputs>
+
+  <acceptance-criteria>
+    <criterion testable="true">The ratchet passes on the branch; every baseline and allow-list entry has a reason; the census is in task notes.</criterion>
+    <criterion testable="true">Must-fire: a fixture `IToolHandler` and a fixture `Api.Mcp` type depending on a non-facade `Services.Ai` type are each reported by name.</criterion>
+    <criterion testable="true">Must-not-fire: a fixture handler using only `PublicContracts` and allow-listed framework types is not reported.</criterion>
+    <criterion testable="true">Negative: a stale baseline entry fails; an entry with a short reason fails.</criterion>
+    <criterion testable="true">The seeding proof and the notice to mcp-r2 and intake-r1 are recorded in task notes before merge.</criterion>
+    <criterion testable="true">Cover the stated contract plus the edge cases named above; anything beyond needs a one-line justification in task notes.</criterion>
+  </acceptance-criteria>
+
+  <notes>Spec FR-08, FR-23, NFR-05. Keep the baseline as data in the test file so 050–052 edit one place.</notes>
+
+  <execution>
+    <skill>.claude/skills/task-execute/SKILL.md</skill>
+    <protocol>Before starting, load all files listed in &lt;knowledge&gt;&lt;files&gt;. Follow task-execute for the pre-execution checklist.</protocol>
+  </execution>
+</task>

@@ -1,6 +1,6 @@
 ---
-source: https://learn.microsoft.com/en-us/sharepoint/dev/embedded/concepts/app-concepts/containers
-fetched: 2026-05-14
+source: https://learn.microsoft.com/en-us/sharepoint/dev/embedded/plan/app-tenant-architecture
+fetched: 2026-12-11
 refreshed: 2026-08-26
 refreshed-by: sdap-SPE-admin-app-r2 (task 061), per knowledge/REFRESH-PROCEDURE.md
 refresh-scope: >
@@ -11,54 +11,237 @@ refresh-scope: >
   about storage consumption reporting. Original 2026-05-14 app-architecture snapshot retained below
   unchanged — it was not found stale.
 note: Original URL 404'd; captured equivalent app-architecture page that documents container, container type, and owning-application concepts, plus the containertypes creation page (see learn-containertypes.md).
-fallback_url: https://learn.microsoft.com/en-us/sharepoint/dev/embedded/development/app-architecture
+fallback_url: https://learn.microsoft.com/en-us/sharepoint/dev/embedded/plan/app-tenant-architecture
+refreshed-2: 2026-12-11
+refreshed-2-by: Claude Code (quality-alert triage, #4116), per knowledge/REFRESH-PROCEDURE.md
+refresh-2-scope: >
+  The upstream stand-in page moved to plan/app-tenant-architecture; the snapshot was re-fetched and replaced on 2026-12-11; the Spaarke-verified 2026-08 sections that follow the snapshot were retained unchanged.
 ---
 
-# App Architecture | Microsoft Learn
+# Understand app and tenant architecture | Microsoft Learn
 
-> ## 🔄 2026-08-26 refresh summary
->
-> This page (an app-architecture concept page, substituted in 2026-05-14 for a 404'd containers/ URL)
-> covers container *concepts*. It did not previously cover container *lifecycle features* — archival,
-> the item recycle bin, or the URL field — which is what `sdap-SPE-admin-app-r2` needed and is added
-> below. Jump to:
->
-> - [Container archival — GA Feb 2026](#container-archival--ga-february-2026-documentation-only)
-> - [Per-container item recycle bin — GA v1.0](#per-container-item-recycle-bin--ga-v10)
-> - [The container URL field — VERIFIED, and it is not what the docs suggest](#-the-container-url-field--verified-2026-08-24-and-graphs-documented-shape-does-not-hold-up)
-> - [Storage consumption reporting — VERIFIED partitioned by operation](#-storage-consumption-reporting--verified-2026-08-23-through-2026-08-24)
+> **2026-12-11 re-fetch:** the original 2026-05-14 snapshot came from `development/app-architecture` (an equivalent-concept stand-in for a 404'd `containers/` URL). That page is now `plan/app-tenant-architecture` ("Understand app and tenant architecture", updated 2026-07-27) and is the new source. The container, container type and owning-application concepts are covered there; the dated container archival, item recycle bin, container URL and storage-reporting sections after the first horizontal rule were retained unchanged.
 
-All files and documents in SharePoint Embedded are stored in containers, with all containers and container content created and stored within a Microsoft 365 Tenant. All containers and container content are created, managed, and interacted via the SharePoint Embedded application using Microsoft Graph.
+**Applies to:** Architect
 
-## SharePoint Embedded application
+Use this article to map the core SharePoint Embedded architecture before you choose an app model or create a container type.
 
-A Microsoft Entra ID application registration. As an owning or guest application to a container type, it has access to containers of that container type.
+SharePoint Embedded is API-only storage built on Microsoft 365. Your application provides the user experience. Files and documents are stored in containers and accessed through Microsoft Graph.
 
-## Owning tenant and consuming tenant
+## Architecture at a glance
 
-SharePoint Embedded introduces the concepts of owning tenant and consuming tenant. Owning tenant is a Microsoft Entra ID tenant where a container type is created. This is often also the tenant where your SharePoint Embedded application is registered. Consuming tenant is a Microsoft Entra ID tenant where a container type is used. Only a consuming tenant may have containers of such container type. All container and content created via the application is stored within the consuming tenant's Microsoft 365 tenant boundary.
+SharePoint Embedded separates three concepts:
 
-The same Microsoft Entra ID tenant can be both owning and consuming tenant of a given container type in the SharePoint Embedded ecosystem.
+- The application that calls Microsoft Graph.
+- The container type that defines application access, behavior, and billing accountability.
+- The containers and files that live inside a Microsoft 365 tenant boundary.
 
-## Container, container type, and owning application
+SharePoint Embedded stores all files and documents in containers.
 
-A container is the basic storage unit in SharePoint Embedded. Also, a container defines a security and compliance boundary.
+Applications create containers and container content within a Microsoft 365 tenant.
 
-A container type is a SharePoint Embedded resource that defines the relationship, access privileges, and billing accountability between an application and a set of containers. Also, the container type defines behaviors on the set of containers. Learn more about [container types](https://learn.microsoft.com/en-us/sharepoint/dev/embedded/getting-started/containertypes).
+Applications create, manage, and interact with containers and container content through Microsoft Graph.
 
-The container type is represented on each container as an immutable property and is used across the entire SharePoint Embedded ecosystem. Each container type is strongly coupled with one SharePoint Embedded application, which is referred to as the owning application. The owning application developer (the owning tenant) is responsible for creating and managing their container types. SharePoint Embedded mandates a 1:1 relationship between owning application and container type.
+*(image not included in this snapshot: Diagram of the SharePoint Embedded architecture. A SharePoint Embedded application calls Microsoft Graph, which connects to storage inside a Microsoft 365 tenant. Inside the tenant, a container type groups a stack of containers, and each container holds files and documents.)*
 
-## Access Model
+*Figure 1: The application calls Microsoft Graph, and Graph reads and writes files in containers that live inside the Microsoft 365 tenant boundary.*
 
-An application's access to containers and container content is determined by a set of permissions configured between the application and the container type it attempts to access. This set of permission is determined at container Type creation time for owning application. The SharePoint Embedded ecosystem allows applications to access containers of container types it doesn't own.
+## Developer tenant and consuming tenant
 
-When multiple applications are deployed in a tenancy (for example, two apps developed by ISVs and an LOB app), each application can access only the stack of containers of the container type they own. When two apps share access to the same container type, both apps can access the same stack of containers.
+SharePoint Embedded uses two tenant roles.
 
-### Example
+| Tenant role | Meaning | Typical responsibility |
+| --- | --- | --- |
+| Developer tenant | The Microsoft Entra ID tenant where a container type is created. | Own the Microsoft Entra ID app registration and manage the container type. |
+| Consuming tenant | The Microsoft Entra ID tenant where a container type is used. | Host containers and content for users of the application. |
 
-Contoso is an ISV and built a human resource management application on SharePoint Embedded. The application is registered and deployed in Fabrikam, an auditing firm. Fabrikam also developed an LOB auditing application on SharePoint Embedded that is used internally.
+The same Microsoft Entra ID tenant can be both the developer tenant and the consuming tenant for a given container type.
 
-In this scenario, both the human resource management application developed by Contoso and the auditing application developed by Fabrikam have their own container type. Contoso is the owning tenant of the human resource management application; and the application is the owning app for its container Type. Likewise, Fabrikam is the owning tenant the auditing application; and the application is the owning app for its container type. In addition, Fabrikam is the consuming tenant for both applications.
+For example, an enterprise line-of-business (LOB) app can be owned by the enterprise tenant and used in that same tenant.
+
+An independent software vendor (ISV) app can be owned by the ISV tenant and used in many different customer tenants.
+
+> **Important**
+Containers and content are stored in the consuming tenant. They don't move into the developer tenant just because the app is owned there.
+
+## App ownership
+
+A SharePoint Embedded application is a Microsoft Entra ID application registration.
+
+As an owning or guest application to a container type, the app has access to containers of that container type.
+
+SharePoint Embedded requires a 1:1 relationship between an owning application and a container type.
+
+This means:
+
+- One owning app owns only one container type.
+- A container type is owned by exactly one app.
+- The owning app developer is responsible for creating and managing that container type.
+- The owning app defines the access controls for guest apps to containers of that type.
+
+> **Note**
+Other applications can be granted access to the same container type, but the container type still has only one owning application.
+
+## Container types
+
+A container type is a SharePoint Embedded resource.
+
+It defines the relationship, access privileges, and billing accountability between an application and a set of containers.
+
+It also defines selected behaviors for all containers of that type.
+
+Each container includes its container type as an immutable property.
+
+Use a container type to answer these architecture questions:
+
+- Which app owns this family of containers?
+- Which tenant is accountable for billing?
+- Which behavior settings apply to all containers of this type?
+
+For more detail, see [Understand container types and containers](https://learn.microsoft.com/en-us/sharepoint/dev/embedded/plan/container-types-containers).
+
+## Container type registration resource
+
+A container type registration is also a SharePoint Embedded resource.
+
+It represents the installation of a container type in a specific consuming tenant. It also defines selected behaviors for all containers of that type in that specific consuming tenant.
+
+Use a container type registration to answer these architecture questions:
+
+- Which apps can access containers of this type in a consuming tenant?
+- Which tenant can create containers of this type?
+- Which behavior settings apply to all containers of this type in a consuming tenant?
+
+For more detail, see [Understand container types and containers](https://learn.microsoft.com/en-us/sharepoint/dev/embedded/plan/container-types-containers).
+
+## Containers
+
+A container is the basic storage unit in SharePoint Embedded.
+
+A container also defines a security and compliance boundary.
+
+Applications can create many containers for a container type inside each consuming tenant.
+
+Each container provides a place to store files. You can think of it as similar to an API-only document library in SharePoint Online, with differences specific to SharePoint Embedded.
+
+Containers can store many files and multiple terabytes of content, subject to SharePoint Embedded limits.
+
+For current limits, see [Understand limits and calling patterns](https://learn.microsoft.com/en-us/sharepoint/dev/embedded/plan/limits-calling-patterns).
+
+## Where files live
+
+When a consuming tenant uses a SharePoint Embedded app, SharePoint Embedded creates a storage partition in that Microsoft 365 tenant.
+
+The partition doesn't have a SharePoint Online user experience.
+
+Documents in the partition are accessible through APIs and through app-provided content experiences.
+
+Files remain inside the consumer's Microsoft 365 tenant boundary.
+
+The consuming tenant's Microsoft 365 settings apply to app documents, including supported Microsoft Purview security and compliance policies.
+
+For governance planning, see [Plan security, compliance, and governance](https://learn.microsoft.com/en-us/sharepoint/dev/embedded/plan/security-compliance-governance).
+
+## Container type registrations
+
+An owning app can't interact with containers in a consuming tenant until the container type is registered in that consuming tenant.
+
+The owning application performs container type registration.
+
+The registration specifies the permissions that the owning app and guest apps have on containers of that container type in the consuming tenant.
+
+For full registration requirements, see [Register file storage container type application permissions](https://learn.microsoft.com/en-us/sharepoint/dev/embedded/build/register-application-permissions).
+
+## Access relationships
+
+An application's access to containers and content is determined by permissions configured during container type registration.
+
+The owning application receives permissions for its container type when the container type is created. However, it can only interact with containers of its container type after registration in a consuming tenant.
+
+The following diagram shows the dedicated pattern. Three applications are deployed in one tenant: two independent software vendor (ISV) apps (App 1 and App 2) and one line-of-business (LOB) app (App 3). Each app owns a separate container type and can access only the stack of containers for the container type it owns.
+
+*(image not included in this snapshot: Diagram of the dedicated access pattern. Three applications (App 1, App 2, and App 3) each own a separate container type, and each app can access only its own stack of containers. No app can reach another app's containers.)*
+
+*Figure 2: Dedicated access. Each application owns one container type and reaches only its own containers.*
+
+SharePoint Embedded also allows applications to access containers of container types they don't own when those permissions are granted in the container type registration.
+
+The next diagram shows the shared pattern. App 1 and App 2 both have access to the same container type, so both apps can access the same stack of containers.
+
+*(image not included in this snapshot: Diagram of the shared access pattern. App 1 and App 2 both connect to a single container type and its stack of containers. App 1 owns the container type, and App 2 is granted guest access to the same container type.)*
+
+*Figure 3: Shared access. One app owns the container type, and another app is granted access to the same containers.*
+
+Plan the access model with both application permissions and user container permissions.
+
+For full details, see [Plan authentication and permissions](https://learn.microsoft.com/en-us/sharepoint/dev/embedded/plan/authentication-permissions).
+
+## Common architecture patterns
+
+### Enterprise LOB app
+
+In an enterprise LOB app:
+
+- The enterprise tenant usually owns the app registration.
+- The enterprise tenant creates the container type.
+- The same enterprise tenant consumes the app.
+- Containers and files are stored in the enterprise tenant.
+- Enterprise admins manage billing, compliance, and tenant settings.
+
+Use this model when the app is built for internal use in one organization.
+
+### ISV multitenant app
+
+In an ISV app:
+
+- The ISV tenant owns the app registration.
+- The ISV tenant creates the container type.
+- Customer tenants consume the app.
+- Containers and files are stored in each customer tenant.
+- Customer tenant settings apply to that customer's content.
+
+Use this model when one app is used by multiple customer tenants.
+
+The following diagram shows a worked example. Contoso is an ISV that built a human-resources app on SharePoint Embedded and deployed it into Fabrikam, an auditing firm. Fabrikam also built its own LOB auditing app. Each app has its own container type: Contoso owns the HR app and its container type, and Fabrikam owns the auditing app and its container type. Fabrikam is the consuming tenant for both apps, so both stacks of containers are stored in Fabrikam's Microsoft 365 tenant. Fabrikam owns all the data stored in its Microsoft 365 tenant, including the HR App data.
+
+*(image not included in this snapshot: Diagram of a worked ISV example. Contoso's HR application and its container type sit in the Contoso owning tenant. Both Contoso's HR app and Fabrikam's LOB auditing app operate in the Fabrikam consuming tenant, where each app's container stack is stored separately.)*
+
+*Figure 4: An ISV app (Contoso) and an LOB app (Fabrikam) each own a container type, and both store their containers in the same consuming tenant (Fabrikam).*
+
+For model selection, see [Choose an app model: single-tenant or multitenant](https://learn.microsoft.com/en-us/sharepoint/dev/embedded/plan/choose-app-model).
+
+## Planning checklist
+
+- Identify the developer tenant.
+- Identify each consuming tenant.
+- Confirm where the Microsoft Entra ID app registration lives.
+- Confirm which app registration owns the container type.
+- Decide whether other guest apps need access.
+- Decide where containers are created.
+- Confirm that content must remain in the consuming tenant.
+- Plan container type registration for each consuming tenant.
+- Plan billing for the container type.
+- Plan authentication and admin consent.
+- Plan security and compliance responsibilities.
+
+## Next steps
+
+Choose the app model that matches your tenant and customer relationship: [Choose an app model: single-tenant or multitenant](https://learn.microsoft.com/en-us/sharepoint/dev/embedded/plan/choose-app-model).
+
+---
+
+## Feedback
+
+ Was this page helpful?
+         No
+
+ Need help with this topic?
+
+ Want to try using Ask Learn to clarify or guide you through this topic?
+
+---
+
+-   Last updated on  2026-07-15
 
 ---
 

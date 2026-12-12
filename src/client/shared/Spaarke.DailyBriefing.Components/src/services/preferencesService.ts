@@ -1,6 +1,6 @@
 /**
  * Preferences Service — fetch and save Daily Digest user preferences
- * from sprk_userpreference via Xrm.WebApi.
+ * from sprk_userpreferences via Xrm.WebApi.
  *
  * Opt-out model: all channels are enabled by default. Only overrides
  * (disabled channels, parameter customizations) are stored.
@@ -25,10 +25,10 @@ import type { IResult } from '../types/notifications';
 // ---------------------------------------------------------------------------
 
 const PREFERENCE_SELECT = [
-  'sprk_userpreferenceid',
+  'sprk_userpreferencesid',
   'sprk_preferencetype',
   'sprk_preferencevalue',
-  '_sprk_user_value',
+  '_sprk_userid_value',
   'createdon',
   'modifiedon',
 ].join(',');
@@ -49,11 +49,11 @@ export async function fetchDigestPreferences(
   webApi: IWebApi,
   userId: string
 ): Promise<IResult<{ preferences: DailyDigestPreferences; recordId: string | undefined }>> {
-  const filter = `_sprk_user_value eq ${userId} and sprk_preferencetype eq ${PREFERENCE_TYPE_DAILY_DIGEST}`;
+  const filter = `_sprk_userid_value eq ${userId} and sprk_preferencetype eq ${PREFERENCE_TYPE_DAILY_DIGEST}`;
   const query = `?$select=${PREFERENCE_SELECT}&$filter=${filter}&$top=1`;
 
   return tryCatch(async () => {
-    const result = await webApi.retrieveMultipleRecords('sprk_userpreference', query, 1);
+    const result = await webApi.retrieveMultipleRecords('sprk_userpreferences', query, 1);
 
     if (result.entities.length === 0) {
       return {
@@ -63,7 +63,7 @@ export async function fetchDigestPreferences(
     }
 
     const record = result.entities[0];
-    const recordId = record['sprk_userpreferenceid'] as string;
+    const recordId = record['sprk_userpreferencesid'] as string;
     const rawValue = record['sprk_preferencevalue'] as string | undefined;
 
     if (!rawValue) {
@@ -96,7 +96,7 @@ export async function fetchDigestPreferences(
  * @param webApi - Xrm.WebApi reference
  * @param userId - The current user's systemuser GUID
  * @param preferences - The preferences to save
- * @param existingRecordId - Optional existing sprk_userpreferenceid for update
+ * @param existingRecordId - Optional existing sprk_userpreferencesid for update
  * @returns IResult<string> — the preference record ID
  */
 export async function saveDigestPreferences(
@@ -110,7 +110,7 @@ export async function saveDigestPreferences(
   // Update existing record
   if (existingRecordId) {
     return tryCatch(async () => {
-      await webApi.updateRecord('sprk_userpreference', existingRecordId, {
+      await webApi.updateRecord('sprk_userpreferences', existingRecordId, {
         sprk_preferencevalue: jsonValue,
       });
       return existingRecordId;
@@ -121,7 +121,7 @@ export async function saveDigestPreferences(
   const existing = await fetchDigestPreferences(webApi, userId);
   if (existing.success && existing.data.recordId) {
     return tryCatch(async () => {
-      await webApi.updateRecord('sprk_userpreference', existing.data.recordId!, {
+      await webApi.updateRecord('sprk_userpreferences', existing.data.recordId!, {
         sprk_preferencevalue: jsonValue,
       });
       return existing.data.recordId!;
@@ -133,9 +133,9 @@ export async function saveDigestPreferences(
     const record: WebApiEntity = {
       sprk_preferencetype: PREFERENCE_TYPE_DAILY_DIGEST,
       sprk_preferencevalue: jsonValue,
-      'sprk_User@odata.bind': `/systemusers(${userId})`,
+      'sprk_UserId@odata.bind': `/systemusers(${userId})`,
     };
-    const result = await webApi.createRecord('sprk_userpreference', record);
+    const result = await webApi.createRecord('sprk_userpreferences', record);
     return result.id;
   }, 'PREFERENCES_CREATE_ERROR');
 }

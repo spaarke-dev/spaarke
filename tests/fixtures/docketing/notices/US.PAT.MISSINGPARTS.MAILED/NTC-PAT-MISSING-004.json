@@ -1,0 +1,81 @@
+{
+  "schemaVersion": "1.0",
+  "id": "NTC-PAT-MISSING-004",
+  "synthetic": true,
+  "channel": "pdfText",
+  "document": {
+    "fileName": "notice-pat-missing-004.pdf",
+    "text": "United States Patent and Trademark Offlce\nNotice to File Missing Parts\nMail Date: 08/07/2026\nApplication No.: 17 / 501,406\nExarniner: Philippa Strand-Keogh    Art Unit: 2158\nApp1icant: Corvane Hydrology Systems Inc.\nAttorney Docl<et No.: HPM-8253\n\nThe filing of this application is incomplete. Still required: an executed oath or declaration. A reply is due 2 months from tl1e date this notice was mailed; later submissions need paid extensions.\n\nPlease reply to: Commissioner for Patents, Office of Correspondence."
+  },
+  "label": {
+    "kind": "positive",
+    "actionTypeCode": "US.PAT.MISSINGPARTS.MAILED",
+    "ipType": "PATENT",
+    "office": "US",
+    "recognition": {
+      "expected": "titlePhrase",
+      "signals": [
+        {
+          "kind": "titlePhrase",
+          "value": "Notice to File Missing Parts",
+          "span": {
+            "part": "document",
+            "start": 42,
+            "end": 70,
+            "text": "Notice to File Missing Parts"
+          }
+        }
+      ]
+    },
+    "baseDate": {
+      "kind": "mailDate",
+      "value": "2026-08-07",
+      "span": {
+        "part": "document",
+        "start": 82,
+        "end": 92,
+        "text": "08/07/2026"
+      }
+    },
+    "fields": [
+      {
+        "name": "responsePeriod",
+        "value": "P2M",
+        "span": {
+          "part": "document",
+          "start": 358,
+          "end": 366,
+          "text": "2 months"
+        }
+      },
+      {
+        "name": "missingItems",
+        "value": [
+          "OATH_DECLARATION"
+        ],
+        "span": {
+          "part": "document",
+          "start": 310,
+          "end": 341,
+          "text": "an executed oath or declaration"
+        }
+      }
+    ],
+    "assetMatch": {
+      "numberKind": "applicationNumber",
+      "normalised": "17501406",
+      "span": {
+        "part": "document",
+        "start": 110,
+        "end": 122,
+        "text": "17 / 501,406"
+      }
+    },
+    "variant": [
+      "pdf-ocr-noise",
+      "numeric-date",
+      "number-spaced-slash",
+      "title-only"
+    ]
+  }
+}

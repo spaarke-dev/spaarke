@@ -1,6 +1,7 @@
 import * as React from 'react';
 import { Button, Spinner, makeStyles, tokens } from '@fluentui/react-components';
 import { SprkModal, type SprkModalBodyScroll } from '../SprkModal';
+import { useFocusAfterBusy } from './useFocusAfterBusy';
 
 /**
  * FormModal — thin `SprkModal` config for light-edit forms (spec FR-09; design
@@ -11,7 +12,9 @@ import { SprkModal, type SprkModalBodyScroll } from '../SprkModal';
  * supplies only the fields — this preset owns NO Dialog/header/footer of its
  * own. `submitDisabled` (validation) and `busy` (in-flight submit: both
  * buttons disabled + spinner on Save, mirroring `ConfirmModal.busy`) were
- * added in the P3 consolidation so real forms fit the literal preset.
+ * added in the P3 consolidation so real forms fit the literal preset. When `busy`
+ * clears and the form stays open, keyboard focus goes back to Save (or Cancel) if
+ * it was lost while the pressed button was disabled (ISS-058, `useFocusAfterBusy`).
  */
 const useStyles = makeStyles({
   formBody: { display: 'flex', flexDirection: 'column', gap: tokens.spacingVerticalL },
@@ -70,6 +73,9 @@ export const FormModal: React.FC<FormModalProps> = ({
   children,
 }) => {
   const styles = useStyles();
+  const submitRef = React.useRef<HTMLButtonElement>(null);
+  const cancelRef = React.useRef<HTMLButtonElement>(null);
+  useFocusAfterBusy(open, busy, submitRef, cancelRef);
   return (
     <SprkModal
       open={open}
@@ -80,12 +86,13 @@ export const FormModal: React.FC<FormModalProps> = ({
       uiScale={uiScale}
       bodyScroll={bodyScroll}
       footerStart={
-        <Button appearance="secondary" onClick={onClose} disabled={busy}>
+        <Button ref={cancelRef} appearance="secondary" onClick={onClose} disabled={busy}>
           {cancelLabel}
         </Button>
       }
       footer={
         <Button
+          ref={submitRef}
           appearance="primary"
           onClick={onSubmit}
           disabled={busy || submitDisabled}

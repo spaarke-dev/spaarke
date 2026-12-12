@@ -1,5 +1,5 @@
 /**
- * DeleteOwn — the one confirm-then-delete flow shared by the documents, to-do and event lists
+ * DeleteOwn — the one confirm-then-delete flow shared by the documents and event lists
  * (spaarke-SPA-external-access-platform-r3 task 054, FR-26).
  *
  *   const del = useDeleteOwn({ noun: 'document', remove: item => deleteOwnDocument(item.id), onRemoved: ... });
@@ -8,7 +8,10 @@
  *   <DeleteFailureNotice del={del} />                           // why a delete did not happen
  *
  * The confirmation is the shared `ConfirmModal` (`@spaarke/ui-components`): no light-dismiss, Cancel on the left,
- * a destructive Confirm that is busy while the call is in flight. Cancel and the x do nothing but close it.
+ * a destructive Confirm that is busy while the call is in flight. Cancel and the x do nothing but close it. Esc does nothing
+ * (the modal standard: an alert dialog ignores Esc, and the key never reaches a record dialog behind it). Focus returns to
+ * the control that asked when it closes (task 004, FR-03), or to the record dialog when that control is gone: the shared
+ * SprkModal does both (#2707).
  *
  * On success the row is removed through `onRemoved` (no refetch: the server answered 204, which is the end state). On a
  * failure the dialog closes, the ROW STAYS, and the failure is shown (`deleteFailureOf`): a 403 as an error, never as a
@@ -63,6 +66,8 @@ export function useDeleteOwn<T>({ noun, remove, onRemoved }: UseDeleteOwnArgs<T>
     };
   }, []);
 
+  // Focus returns to the control that asked when the confirmation closes: SprkModal does it (#2707), also when that
+  // control is gone (the record dialog it sat in) or was an item of the phone "More actions" menu (that menu's button).
   const ask = React.useCallback((item: T, label: string) => {
     if (inFlight.current) return;
     setFailure(null);

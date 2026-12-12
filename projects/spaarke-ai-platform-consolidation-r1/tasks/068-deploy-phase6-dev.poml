@@ -1,0 +1,104 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task id="068" project="spaarke-ai-platform-consolidation-r1">
+  <metadata>
+    <title>Deploy Phase 6 to dev and verify</title>
+    <phase>6 Durable</phase>
+    <gate>after 063–066; owner go per SHA via uac-r2</gate>
+    <status>not-started</status>
+    <rigor>STANDARD</rigor>
+    <rigor-reason>Phase 6 deployment with explicit constraints; no code is written.</rigor-reason>
+    <model-tier>sonnet</model-tier>
+    <model-tier-reason>Ordered deployment and smoke steps with a fixed procedure.</model-tier-reason>
+    <effort>medium</effort>
+    <parallel-group>none</parallel-group>
+    <parallel-safe>false</parallel-safe>
+    <parallel-reason>Deployment: ordered, needs the owner's go per SHA</parallel-reason>
+    <deps>063,064,065,066</deps>
+    <tags>deploy, azure, bff-api</tags>
+  </metadata>
+
+  <prompt>Deploy Phase 6 (061–066) to dev through the uac-r2 session with the owner's go per SHA, create the "on behalf of" column on dev with the owner's go, and verify intake, scheduled runs, run arguments, pre-fill and profile on dev.</prompt>
+  <role>SPAARKE platform developer. Follow ADRs strictly. Expert in dev deployment hand-offs and post-deploy smoke checks.</role>
+  <goal>Phase 6 runs on dev; the column exists; each smoke check passes and is recorded with the SHA in notes/phase6-dev-deploy.md, ready for the 067 measurement.</goal>
+
+  <context>
+    <background>FR-24 to FR-28. Dev deploys and dev setting changes go through uac-r2 with the owner's go per SHA; Dataverse column creation on dev needs the owner's go (CLAUDE.md §5). No production action. 067 measures the runner's volume cap on this deployment.</background>
+    <relevant-files>
+      <file role="canonical-reference">scripts/dataverse/Add-PlaybookRunColumns.ps1</file>
+      <file role="canonical-reference">scripts/check-dataverse-columns.ps1</file>
+      <file role="canonical-reference">scripts/Deploy-BffApi.ps1 (run by uac-r2 only)</file>
+      <file role="canonical-reference">src/server/api/Sprk.Bff.Api/Api/Admin/IntakeRunsAdminEndpoints.cs (run inspection)</file>
+    </relevant-files>
+    <dependencies>
+      <dependency task="063" status="pending">Runner core</dependency>
+      <dependency task="064" status="pending">Scheduled runs on the runner (or the owner's #1507 decision)</dependency>
+      <dependency task="065" status="pending">Pre-fill off the node engine</dependency>
+      <dependency task="066" status="pending">Profile engine fallback removed; seed sets reconciled</dependency>
+    </dependencies>
+  </context>
+
+  <constraints>
+    <constraint source="project">Scope: every dev deploy and dev setting change. Requested from uac-r2 with the merged SHA; runs only after the owner's go for that SHA; this session never deploys directly (CLAUDE.md §5).</constraint>
+    <constraint source="project">Scope: the 062 column. Created on dev only after the owner's go; the session does not sign in or handle credentials.</constraint>
+    <constraint source="project">Scope: seed sets. 066's seed changes reach dev only through the existing seed scripts, with customer-provisioning-orchestration-r1's agreement recorded.</constraint>
+    <constraint source="ADR-052">Scope: placement. No Durable Task or Functions package ships in the BFF; the runner runs in the BFF as amended (060).</constraint>
+    <constraint source="project">No production action of any kind.</constraint>
+    <constraint source="ADR-015">Scope: notes. Identifiers, counts and timings only.</constraint>
+  </constraints>
+
+  <knowledge>
+    <files>
+      <file>.claude/skills/bff-deploy/SKILL.md</file>
+      <file>.claude/skills/dataverse-deploy/SKILL.md</file>
+      <file>docs/guides/PCF-DEPLOYMENT-GUIDE.md</file>
+      <file>.claude/constraints/azure-deployment.md</file>
+      <file>.claude/constraints/api.md</file>
+      <file>.claude/patterns/api/endpoint-definition.md</file>
+      <file>.claude/patterns/api/endpoint-filters.md</file>
+      <file>src/server/api/Sprk.Bff.Api/CLAUDE.md</file>
+      <file>docs/guides/DATAVERSE-HOW-TO-CREATE-UPDATE-SCHEMA.md</file>
+      <file>.claude/adr/ADR-052-workload-placement.md</file>
+    </files>
+  </knowledge>
+
+  <steps mode="prescriptive">
+    <step order="1">Confirm 061–066 are merged; record the master SHA and the BFF publish size.</step>
+    <step order="2">Ask the owner for the go to create the 062 column on dev; after the go, apply it and verify with scripts/check-dataverse-columns.ps1.</step>
+    <step order="3">Send uac-r2 the SHA and deploy request; wait for the owner's go and uac-r2's confirmation.</step>
+    <step order="4">Smoke: submit one NDA intake request on dev; it reaches the approval wait and completes as before, with a run row.</step>
+    <step order="5">Smoke: a due scheduled playbook runs on the runner and writes a row with the schedule owner as "on behalf of" (skip if 064 closed on the #1507 decision; record why).</step>
+    <step order="6">Smoke: a run start with a missing required argument is refused before any step; a valid start runs.</step>
+    <step order="7">Smoke: matter pre-fill and document profile return results without the node engine.</step>
+    <step order="8">Write notes/phase6-dev-deploy.md with SHA, publish size, go records and smoke results.</step>
+    <step order="9">Update tasks/TASK-INDEX.md: change this task's status cell to `✅ [done]`.</step>
+    <step order="10">Record deviations in projects/spaarke-ai-platform-consolidation-r1/notes/.</step>
+  </steps>
+
+  <escalation>
+    <trigger>If the owner's go for the SHA or the column is not given, STOP and wait; do not deploy by another route.</trigger>
+    <trigger>If any smoke check fails, STOP and escalate; do not hot-fix on dev.</trigger>
+    <trigger>If an intake run on dev behaves differently from before the deploy, STOP and tell intake-r1 and the owner.</trigger>
+  </escalation>
+
+  <tools><tool name="terminal">pwsh scripts (column check)</tool></tools>
+
+  <outputs>
+    <output type="docs">projects/spaarke-ai-platform-consolidation-r1/notes/phase6-dev-deploy.md</output>
+  </outputs>
+
+  <acceptance-criteria>
+    <criterion testable="true">notes/phase6-dev-deploy.md records the deployed SHA, the owner's go for the deploy and for the column, the column check result and the publish size (≤ 60 MB).</criterion>
+    <criterion testable="true">Smoke: an NDA intake run completes on dev through the runner core with a run row.</criterion>
+    <criterion testable="true">Smoke: a scheduled run writes a row with "on behalf of" set, or the skip is recorded with the #1507 decision.</criterion>
+    <criterion testable="true">Smoke: a start with a missing required argument is refused before any step.</criterion>
+    <criterion testable="true">Smoke: pre-fill and profile succeed on dev without the node engine.</criterion>
+    <criterion testable="true">Negative: no deploy, column or setting change happened without a recorded owner go.</criterion>
+  </acceptance-criteria>
+
+  <notes>spec.md FR-24 to FR-28; plan.md §6 dev checks. The volume measurement is 067's, on this deployment.</notes>
+
+  <execution>
+    <skill>.claude/skills/task-execute/SKILL.md</skill>
+    <protocol>Before starting, load all files listed in &lt;knowledge&gt;&lt;files&gt;. Follow task-execute for the pre-execution checklist.</protocol>
+  </execution>
+</task>

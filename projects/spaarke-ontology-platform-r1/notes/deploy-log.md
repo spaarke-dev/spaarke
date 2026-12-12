@@ -1,5 +1,344 @@
 # Deploy log (spaarke-ontology-platform-r1)
 
+## 2026-12-01 05:03Z — Tasks 242 + 243 budget inquiry run on dev BFF `a2ae130777`: 243 PASS, 242 fail-closed as designed (positive case still to run)
+
+- **Run:** the owner sent a budget inquiry from the Console Decide lane on MAT-34929-0040 (Signal raised 02:15Z by zz- test data). Recipients: To one internal user; Cc one outside address, which the owner added. `POST /api/v1/signals/{id}/decision` returned 200 (13.3 s). The email arrived.
+- **243 (Internet-Message-Id): PASS.**
+  - sendMail (/me) returned 202 at 05:03:46.0Z.
+  - The first Sent Items lookup (+0.2 s) missed and the second (+1.3 s) hit: "found in Sent Items after 2 lookups". The id was stamped on the outgoing `sprk_communication`.
+  - Added wait about 1.3 s, under the 3 s cap. No "not found in Sent Items" and no "tag refused".
+  - Not exercised: shared-mailbox mode, which an inquiry cannot reach.
+- **242 (footer label): fail-closed, correct under D-181.**
+  - One Warning: "the record's name is left out of the footer … recipient not confirmed internal". That is caused by the outside Cc.
+  - The footer and `sprk_regardingrecordname` hold the subject.
+  - No "secure flag not confirmed" and no "record is secure".
+  - The positive case ("{name} ({number})" with internal-only recipients) still has to be run. The item stays open by design (until the budget is revised or the variance approved), so the same item can be reused.
+- **Also written:** the .eml was archived to SPE and RAG-indexed; it was saved as a Document and as a Message.
+- **Noise:** a Key Vault 401 at 05:03:45.1Z looks like the SDK's normal first challenge, not a failure.
+
+## 2026-11-29 14:06Z — Wizard code pages (task 239 "Generate with AI") to dev from master `e8ed55895f`
+
+- **Owner go:** "Yes deploy them now" (2026-11-29, ontology session), for `sprk_createprojectwizard`, `sprk_creatematterwizard` and `sprk_summarizefileswizard`.
+- **Source and build:** fresh detached worktree `C:\wtdepwiz` at master `e8ed55895f` (contains 239 `ebdcdbb249`). Built `Spaarke.Auth`, then `Spaarke.UI.Components`, then each page with a clean `dist/` (Vite single-file). Only these three `dist/` folders existed, so the script skipped every other page.
+- **D-126 clobber check:**
+  - Live copies were last modified 2026-11-27 ~21:20Z, in field-mapping-r1's bulk-import window.
+  - User-facing string literals were compared. Create Matter and Summarize Files: no live string missing from the build.
+  - Create Project: one live-only string, "Couldn't get a response from the Spaarke server. Check your network connection." Master removed it on 2026-11-25 (#3145, task 220 email-composer wording). So live was older master code, and the check passed.
+  - `sprk_wizard_commands` (always sent by the script) was byte-identical to live.
+  - Live was re-read just before the write and equalled the snapshot.
+- **Write:** `Deploy-WizardCodePages.ps1` 14:06:20–14:06:40Z. Each page was updated by id, then one `PublishXml` named only those four ids. No `PublishAllXml`, no solution import, no other Dataverse write.
+- **Read-back:** the API content and the served `/WebResources/…` both equal the build SHA-256:
+  - `sprk_creatematterwizard` `ee21900e6396` → **`5718e96441df`**
+  - `sprk_createprojectwizard` `a9c5d4f7300e` → **`5a70b36412ee`**
+  - `sprk_summarizefileswizard` `229f1b4b60e9` → **`2d257e8f3457`**
+  - `sprk_wizard_commands` `2b99bcaaf27e` (unchanged)
+- **Rollback:** pre-deploy copies are in the session scratchpad (`wizsnap/`).
+- **ui-test (owner's Chrome, own tab; nothing saved):**
+  - Standalone Create Project → Skip → Skip → Enter Info, with name "zz-185 …" → "Generate with AI": **PASS**, a two-paragraph description streamed into Project Description. The wizard was then cancelled.
+  - Standalone Create Matter → Enter Info: the "Generate with AI" button is present (disabled until a name is entered), as in the Console. Not run; the matter path is unchanged and passed in the Console check (entry below).
+  - Summarize Files: not clicked through.
+- **Cleanup:** `C:\wtdepwiz` was removed with `Remove-WorktreeSafe.ps1 -Force`.
+
+## 2026-11-30 19:40Z — DR-1248 deleted on dev (test data orphan)
+
+- **Owner go:** "Yes to all" (2026-11-30, ontology session).
+- **Why:** the 15:30Z budget inquiry run's clean-up deleted the inquiry service request after the communications gate's Decision Record DR-1248 named it as core. uac-r2's secure-child reconciliation then refused it on every run (fail-closed) and reported each run failed. It was the only orphan among the Decision Records whose core is a service request. Gap filed as DI-187 #3427.
+- **Done:** DELETE `sprk_decisionrecords(DR-1248)` returned 204; a GET by id returned 404. uac-r2 told.
+- **Confirmed:** uac-r2's gate on dev BFF `78c2de884c` (2026-11-30 ~22:16Z) reports secure-child reconciliation `success=True` again.
+- **Lesson for clean-ups:** never delete a core record that a Decision Record references without removing that Decision Record in the same approved step (DI-187 option 3).
+
+## 2026-11-30 15:30Z — Task 160 (internal case) + task 214 budget inquiry run on dev BFF `fe9df633b4`: 214 PASS, 160 footer FAIL
+
+- **Owner go:** "Budget inquiry run" and "we need to do both" (the 176 clean-up and the run), recipient the owner (2026-11-30, ontology session).
+- **176 clean-up:** the half-done 2026-11-13 decision's budget revision (prior and new amount equal, so the budget did not change) and its service request were deleted (204, then 404). Nothing referenced either.
+- **Item:** the Signal re-evaluation job was triggered through `POST /api/admin/jobs/signal-reevaluation/trigger` (202, 15:26:18Z). It raised a new "Fee or scope change, no budget revision" Signal on the 176 test matter from the existing zz- communication at 15:26:20Z.
+- **Run (Console, owner signed in):** Send budget inquiry taken, Revise budget and Approve variance skipped; recorded 15:30:34Z as DR-1247 (Judgement, Authorized). The Signal stays Acknowledged (open), as designed.
+  - Written: one service request, one outgoing `sprk_communication` (internal-only, `sprk_regardingservicerequest` + `sprk_regardingmatter`, Private thread, plain text), the .eml archived on the matter (SPE upload + RAG index). The communications gate wrote DR-1248 (Denied, confidence below threshold: no review task) for the outgoing email.
+  - Graph: `POST /me/sendMail` 202, then `GET /me/mailFolders/sentitems/messages` **200** (was 400): **task 214 PASS** on dev. The lookup ran 0.2 s after the send and found nothing, so no Internet-Message-Id was stored: **DI-184 #3414**.
+- **Task 160 checks (internal recipient only):** the composer has no Send, no From row and no Internal/External tags; subject and body are templated; Next is disabled until To has a recipient; To was not pre-filled (no outside-firm contact resolved for the matter). The body carries the app link only. **The footer names the subject**, "…regarding Budget inquiry: {number} {name}", not "{name} ({number})" (owner's screenshot): **DI-185 #3415**. External and mixed cases not run (one internal recipient). Reply correlation not tested (no reply sent).
+- **Wizard display:** evidence row "as of 11/11/2026 · tested: all[0]"; skipped steps shown done after recording; summary collapses paragraphs: **DI-186 #3416**.
+- **Cleanup:** the .eml document row, the outgoing communication, its thread, the inquiry service request and the zz- inbound communication were deleted (204, then 404). The Decision Records stay (append-only). The SPE .eml file and its search-index chunk remain. The Signal closes as ConditionCleared at the next nightly run (its communication is gone).
+
+## 2026-11-30 04:21Z — Task 240/241 no-regression decision + mcp-r1 ISS-010 timing on dev BFF `5d7286a9bb`: PASS
+
+- **Owner go:** "Yes, run it" (2026-11-29 local, ontology session), for one zz- test decision. Dev BFF `5d7286a9bb` (carries #3354 task 240 `3c3f710624`, #3372 task 241 `134627f542`, #3362 `3a072be4ed`) was deployed by uac-r2 on the owner's go, live 03:53Z.
+- **Run:** same shape as 2026-11-29 14:02Z. Console Decide lane, POL-MATTER-NOBUDGET Work Item on the non-secure test matter "Test New Matter via Workspace" (CMRCL-482295). One commit with Create budget (1,000 USD) + Assign Task (email notification off) + Add To Do (`zz-241 To Do`) + Assign Work (`zz-241 …`), recorded as a judgement.
+- **Result:** `POST /api/v1/signals/{signalId}/decision` returned 200 in **13,990 ms** server-side (request in 04:21:33.338Z; the client saw 14.18 s). For comparison: 14,285 ms at 14:02Z on `5fb5cfb389`, 15.4 s on 11-27, 26.9 s before Part C. Operation id `13c064bde969258d8ba7e4664eb79b16`.
+  - Dependencies: HTTP 74 (RetrievePrincipalAccess 25, of which 5 were the known 400s, DI-131 #2405; EntityDefinitions 26; WhoAmI 1; other 22). WCF 55. AAD GetToken 57 (in-process). Redis 46.
+  - No exceptions. The only Warning was the per-request token line.
+  - All 4 steps Done, nothing in PossiblyWritten. All 4 children were owned by the matter's team. The Decision Record was written (04:21:46Z), and the Signal was resolved (04:21:47Z).
+  - Tasks 240 and 241: the normal path is unchanged on dev. Their refusal and fault paths cannot be triggered deliberately on dev; route and executor tests cover them.
+- **Cleanup:** the budget, Task event, `zz-241` To Do and `zz-241` work assignment were deleted (204) and confirmed gone (404). The Decision Record stays (append-only). The fetch timing hook went with the closed tab.
+- **Before the run (read-only):** no decision commits on the new build between 03:53Z and 04:02Z.
+
+## 2026-11-29 14:02Z — mcp-r1 ISS-010 Part C timing rerun on the live dev BFF (last known `5fb5cfb389`): PASS
+
+- **Owner go:** "Yes run it" (2026-11-29, ontology session), for the zz- test data.
+- **Run:** same shape as 2026-11-27 20:41Z. Console Decide lane, a POL-MATTER-NOBUDGET Work Item on the non-secure test matter "Test New Matter via Workspace". One commit with Create budget + Assign Task (email notification off) + Add To Do + Assign Work, recorded as a judgement.
+- **Result:** `POST /api/v1/signals/{signalId}/decision` returned 200 in **14,285 ms** server-side (request in at 14:02:23.758Z; the client saw 14.46 s). For comparison, 11-27 was 15.4 s and the pre-Part C baseline was 26.9 s. Operation id `0565b0dd8a5a9e82b8b1e14ebc09a6eb`.
+  - Dependencies: HTTP 76 (RetrievePrincipalAccess 25, of which 5 were the known 400s, DI-131 #2405; EntityDefinitions 30; WhoAmI 1; other 20). WCF 54. AAD GetToken 54 (in-process). Redis 46.
+  - No exceptions. The only Warning was the per-request token line.
+  - All 4 children were team-owned. The Decision Record was written (14:02:37Z), and the Signal was resolved (Acted) and linked.
+- **Cleanup:** the budget, Task event, `zz-240` To Do and `zz-240` work assignment were deleted (204) and confirmed gone (404). The Decision Record stays (append-only). The fetch timing hook was removed and the tab closed. mcp-r1 confirmed it meets the 15 s target.
+- **Not checked:** the BFF dll version was not re-read for this run.
+
+## 2026-11-29 04:12–04:25Z — Task 237 re-check and task 239 server check on dev BFF `5fb5cfb389`: PASS
+
+- **Build:** uac-r2 deployed `5fb5cfb389` (live 03:34:05Z; GATE PASS 04:06Z). It contains 237 `bf7d6a969f` and 239 `ebdcdbb249`.
+- **Owner go:** "Yes run check" (2026-11-27), for the 237 re-check. The 239 check is read-only: the wizards were cancelled and nothing was saved.
+- **237 data:** two test To Dos on the open outbound inquiry used for 234: `zz-237 Record the outcome (test)` (the derived outcome id with the notes hint) and `zz-237 ordinary To Do (test)`.
+- **237 route** (`PATCH /api/v1/child-records/sprk_todo/{id}`, as the owner's signed-in Console session, in our own Chrome tab):
+  - Outcome To Do with `{"statecode":"1","statuscode":"2"}` (strings): **409 `inquiry.disposition_required`**. On 11-27 this same body returned 204 and completed the To Do.
+  - `{"statuscode":"659490002"}`, `{"statecode":"garbage"}`, raw `{"statecode":1.0,"statuscode":2}` and raw `{"statecode":1e0,"statuscode":2}`: all **409**, with the same reason code.
+  - Ordinary To Do with string values: 204, and it read back Completed (must-not-fire).
+  - The outcome To Do read back still open. The inquiry is still open with an empty disposition.
+- **237 cleanup:** both To Dos were deleted (204) and confirmed gone (404). The fetch hook was removed and the tab closed; the token stayed in the page.
+- **239 (Console in-app wizards):**
+  - Create New Project → Enter Info: "Generate with AI" sits beside Project Description and is disabled until a name is entered. With the name `zz-239 …` it streamed a project description into the field, which stays editable. PASS.
+  - Create New Matter → Enter Info: "Generate with AI" still streams a matter description (must-not-fire). PASS.
+  - Both wizards were cancelled. No project or matter was created; checked by query.
+- **Not checked:** the AI error path ("Create Matter keeps text on failure"), because an AI failure can't be forced on dev. Jest covers it. The code-page hosts (`sprk_createprojectwizard`, `sprk_creatematterwizard`, `sprk_summarizefileswizard`) are not yet deployed with 239; that needs the owner's go.
+
+## 2026-11-28 22:57Z — `sprk_documentrelationshipviewer` (task 238 follow-up #3346) to dev from master `486146eb53`
+
+- **Owner go:** "Yes after merge" (2026-11-28, ontology session), to redeploy the viewer after #3346 merged.
+- **Source:** the same detached worktree `C:\wtdep238`, moved to master `486146eb53` (contains #3346 `1b76950bef`; #3347 was still open, and it is a type-import-only change). Rebuilt `Spaarke.UI.Components`, then the viewer.
+- **D-126 clobber check:** live content was our own 21:02:55Z deploy (`c1553977625c`). Nothing else changed it in between.
+- **Deploy:** `Deploy-WebResourceInline.ps1` (PATCH by id + `PublishXml` of that web resource only). **Read-back:** the API content and the served page both equal the build `c753500826c1`.
+- **ui-test:** focus PASS on the RelatedDocumentCount host (notes/task-185-notes.md). No tenant-wide publish was run, and no other component was touched.
+
+## 2026-11-28 21:02–21:05Z — task 238 client set to dev from master `ebdcdbb249`
+
+- **Owner go:** "Yes deploy after merge" (2026-11-28, ontology session), for Smart To Do, the Document Relationship Viewer and the SemanticSearchControl, CommunicationActions and TrackingFieldTrio PCFs once #3338 merged.
+- **Source:** fresh detached worktree `C:\wtdep238` at master `ebdcdbb249` (contains 238 `3fc8f33bbd` and 239 `ebdcdbb249`). Shared builds: `Spaarke.Auth` → `Spaarke.UI.Components`; `Spaarke.SmartTodo.Components` and `Spaarke.Communication.Components` installed. `Spaarke.SdapClient` no longer exists (folded into ui-components by #3071), so it is gone from the build order.
+- **D-126 clobber check:**
+  - `sprk_smarttodo` was last modified 2026-11-27 21:58Z by our own task 234 deploy from master `c55b9812d8`, which is an ancestor of this build. No live string was missing from the build.
+  - `sprk_documentrelationshipviewer` was last modified 2026-11-27 21:20Z, in field-mapping-r1's bulk import window. Six live strings are missing from the build, and each was removed on master on 11-24 or 11-25 (#3071, #3093/#3132, #3145, task 028). So live was older master code, and the check passed.
+  - The PCFs on dev were SpaarkeSemanticSearch 1.1.93, CommunicationActionsSolution 1.3.27 and TrackingFieldTrioSolution 1.0.68. Master had the same versions, except that SemanticSearchControl's manifests already read 1.1.94 while its `pack.ps1` read 1.1.93.
+- **Code pages** (PATCH by id + `PublishXml` naming only that web resource):
+  - `Deploy-SmartTodo.ps1` (21:02:39Z) and `Deploy-WebResourceInline.ps1` for the viewer (21:02:55Z).
+  - **Read-back:** the API content and the served `/WebResources/…` both equal the build SHA-256: Smart To Do `25a04769be4c`, viewer `c1553977625c`.
+  - Markers: "New To Do" is in Smart To Do, and "Could not add" is in both pages.
+- **PCFs:**
+  - Built with `build:prod` (`Invoke-PcfBuildProd.ps1`: Succeeded ×3), packed, and imported with `Import-SolutionScoped.ps1` (no `--publish-changes`; scoped publish only).
+  - Versions: SpaarkeSemanticSearch **1.1.94**, CommunicationActionsSolution **1.3.28**, TrackingFieldTrioSolution **1.0.69**.
+  - **Read-back:** the solution versions are new, each importjob progress is 100, and the served `cc_…/bundle.js` matches each build (`fa1f2cec4b78`, `8bfcb11b0c2b`, `b4e246060c39`).
+  - The scoped publish also republished the web resources these solutions contain (1, 2 and 2).
+  - Versions and bundles are recorded to master in chore PR #3342 (auto-merge on).
+- **No tenant-wide publish was run.** The BFF was not touched. The Console had already auto-deployed both `3fc8f33bbd` and `ebdcdbb249` (`deploy-spaarke-ai.yml` success).
+- **Not deployed:**
+  - The wizard code pages (`sprk_createprojectwizard`, `sprk_creatematterwizard`, `sprk_summarizefileswizard`) that bundle 239's `CreateProjectStep` were not in the go.
+  - 239's server part reaches dev with uac-r2's next dev BFF build. uac-r2 cleared it for the candidate (2026-11-28); it waits for #3329 and the owner's exact-SHA go in uac-r2's session.
+- **ui-tests:** PASS for the label and the recipient notice. Focus failed in the RelatedDocumentCount host, and fix #3346 + redeploy then PASSED (entry above).
+
+## 2026-11-27 21:58Z — `sprk_smarttodo` (task 234 client message) to dev from master `c55b9812d8`
+
+- **Owner go:** "Yes deploy" (2026-11-27, main session chat), for the SmartTodo + LegalWorkspace code pages carrying #3293's client change.
+- **Source:** fresh detached worktree `C:\wtst234` at origin/master `c55b9812d8` (contains #3293 `e140b01761`). Clean Vite build; `Spaarke.UI.Components` needed its own `npm install` (Rollup could not resolve `dompurify` from the aliased shared source otherwise).
+- **D-126 clobber check:** live `sprk_smarttodo` was last modified 21:20:05Z by a bulk solution import (every web resource modified around 21:20Z; field-mapping-r1's import + Publish All window). Live had 5 user-facing strings the build lacks; each was removed from master on 2026-11-24/25 (#3071 sdap-client fold, task 028 field-mapping client, #3145 email-composer wording). So live was older master code, not newer work; check passed.
+- **Deploy:** `scripts/Deploy-SmartTodo.ps1` 21:58:02–21:58:24Z; PATCH by id + `PublishXml` of that web resource only. API content and served `/WebResources/sprk_smarttodo` both equal the build byte for byte (1,698,162 B).
+- **LegalWorkspace:** has no standalone web resource; it ships inside the Console (`sprk_spaarkeai`). The Console auto-deploy ran on `49eece4926` (19:56Z) and `c55b9812d8` (21:28Z run, `sprk_spaarkeai` modified 21:33:34Z, after the bulk import); both contain #3293. Nothing to deploy.
+- **Not checked by hand:** completing an outcome To Do in the SmartTodo page in a browser (needs an open inquiry with an outcome To Do; none exists on dev now).
+
+## 2026-11-27 21:01Z — Task 234 dev check on dev BFF `af8a5547ef` (d9595dd98e + uac-r2 spike tools): PASS, plus one live bypass that task 237 fixes
+
+- **Owner go:** "Merge, check after" (2026-11-27). Run as the owner's signed-in Console session, after uac-r2's LIVE notice.
+- **Data:** dev had no open inquiry outcome To Do (none of the 4 open outbound inquiries has a reply yet). I created two test To Dos on the matter of one open outbound inquiry:
+  - `zz-234 Record the outcome (test)`, with the derived v5 id and the notes hint, the shape the reply handler creates;
+  - `zz-234 ordinary To Do (test)`.
+- **Route** (`PATCH /api/v1/child-records/sprk_todo/{id}`):
+  - Outcome To Do, `{"statecode":1,"statuscode":659490002}`: **409 `inquiry.disposition_required`**, with the user-facing detail. Nothing saved.
+  - Ordinary To Do, same body: 204, and it read back Dismissed.
+  - **Bypass, live:** the outcome To Do with `{"statecode":"1","statuscode":"2"}` (strings) returned **204** and read back **Completed while the inquiry was still open**. Dataverse accepts string values, and `ClosesTodo` on this build reads only JSON numbers. This is uac-r2's note on #3293. **Task 237 (PR #3308) fixes it.** The row was reopened for the next step.
+- **Chat** (Assistant, `dataverse.update_record`):
+  - Completing the outcome To Do: the tool prepared the update and the confirm card was shown. After Confirm: "The update was NOT written: record the outcome on the inquiry first … Nothing was saved (inquiry.disposition_required)". Read back: still open.
+  - Completing the ordinary To Do: written, and read back Completed.
+- **Inquiry:** still open, disposition empty.
+- **Cleanup:** both test To Dos were deleted (204) and confirmed gone (404). The fetch hook used for the route call was removed and the tab was closed. The token was used only inside the page and never read out.
+- **Not done here (done 21:58Z, entry above):** the SmartTodo and LegalWorkspace code pages carrying #3293's client message. The Console auto-deployed from `e140b01761`.
+
+## 2026-11-27 20:41Z — mcp-r1 #3272 (ISS-010 Part C) live decision check on dev BFF `d9595dd98e`: PASS
+
+- **Owner go:** "Yes, run it" (2026-11-27, typed in the main session's chat). Dev BFF `d9595dd98e` was deployed by uac-r2 on the owner's go, live about 20:19Z. It carries #3270, #3277, #3278, #3292, #3293, #3295 and #3272.
+- **Run:** Console Decide lane, POL-MATTER-NOBUDGET Work Item on a non-secure test matter. Actions: Create budget + Assign Task (email notification off) + Add To Do + Assign Work, recorded as a judgement. The two secure matters' items are not in the owner's worklist (the owner is not a family member), so the secure inline share (#3270) was not exercised.
+- **Result:** `POST /api/v1/signals/{signalId}/decision` returned 200 in **15.4 s** server-side (the 4-action baseline before Part C was 26.9 s, #3184).
+  - Dependencies: HTTP 78 (RetrievePrincipalAccess 25, of which 5 were the known 400s, DI-131 #2405; RetrieveUserSetOfPrivilegesByNames 11; EntityDefinitions 28). WCF 66. AAD GetToken 68 (in-process). Redis 46.
+  - No exceptions. No Warning naming `Signals:DecisionAccessWindow:Enabled`. The only Warning was the per-request token line.
+  - All 4 children were owned by the matter's team. The Decision Record was written and the Signal was resolved and linked.
+- **Cleanup:** the budget, Task event, `zz-3272` To Do and `zz-3272` work assignment were deleted (204) and confirmed gone (404). The Decision Record stays (append-only). Results were sent to mcp-r1.
+
+## 2026-11-26 ~13:02Z — `sprk_communicationreconciliation` redeployed to dev from master `6a2a569ac9`
+
+- **Owner go:** "Yes redeploy the reconciliation" (2026-11-26, typed in the main session's chat).
+- **Why:** live was our 2026-11-24 build `a2a1ab60009c` from `57a68b06c5`. About 60 master commits since then touch the page or the libraries it bundles, including task 140's communication-components fixes, #3071 (sdap-client folded into ui-components) and #3058.
+- **Source and build:** implementer agent (Sonnet) in a fresh detached worktree `C:\wtdep-recon` at origin/master `6a2a569ac9`. Libraries were built in the order Auth, UI.Components, Communication.Components (`@spaarke/sdap-client` no longer exists). The page was built with caches cleared: vite built 3,636 modules into `dist/sprk_communicationreconciliation.html`.
+- **D-126 clobber check:** acorn parse of the inline script; string literals and template quasis compared, 9,365 in live against 9,374 in the build. **Live-only: 0.** Build-only: 9, of which the user-facing ones are "Open invoice", "work assignment", " column options, filtered", and the error tail "… because of how the record you chose is set up. Submitting it again will not help until that is fixed. Contact the team".
+- **Write:** live was re-read just before the write and equalled the snapshot. PATCH by id returned 204, then one `PublishXml` naming only that id returned 204. No `PublishAllXml`, no solution import, and no other Dataverse write.
+- **Result:**
+  - Live `a2a1ab60009c` (1,578,908 B) → **`a6735d597819`** (1,584,859 B), modifiedon 13:02:09Z.
+  - The API content and the served `/WebResources/` content both equal the build. The main session re-read it independently: `a6735d597819`, "Open invoice" present, "Link Invoice" absent.
+- **Rollback:** the pre-deploy content was saved as `live.html` in the session scratchpad.
+- **Cleanup:** `C:\wtdep-recon` was removed with `Remove-WorktreeSafe.ps1 -Force`. The force was needed only because `npm install` had rewritten the page's `package-lock.json`.
+- **Not done:** no UI click-through. The page opens from the Email Review sitemap entry.
+
+## 2026-11-26 ~03:15Z — #3199 (D-227 finding first) live in the Console on dev (read-only check)
+
+- The owner asked for a LegalWorkspace deploy. None was needed: LegalWorkspace has no web resource of its own (`sprk_corporateworkspace` was retired) and is compiled into the Console bundle `sprk_spaarkeai`. `deploy-spaarke-ai.yml` republished the bundle from master for `14f45b7412` (#3199, run started 02:51:37Z) and again for `5577cace71` (02:58:13Z); both succeeded. Nothing was deployed by hand.
+- **Console Worklist PASS** (Claude in Chrome, fresh tab, new bundle): each Decide row now leads with the finding ("Submission integrity") and puts the subject under it ("Invoice INV-123456.7"). At 02:36Z, before the merge, the subject came first.
+- **Not yet verified:**
+  - The DecisionWizard's first step heading (FoundStep) was not opened.
+  - The MCP widget's DecideLane ships with the next dev BFF; its SHA was sent to uac-r2.
+
+## 2026-11-26 02:30–03:00Z — read-only checks on dev BFF `1e64e94168` (uac-r2, live 01:56:50Z, 30-min gate PASS 02:27Z; rollback `aa933c09e6`)
+
+- Main session; nothing written. This build adds #3161 `75e01f35f1`, #3164 `ef1dc4f2c9` (task 224) and #3167 `feef9a9c72` (task 223). Tasks 209, 217, 221 and 222 were already on dev.
+- **Nightly re-evaluation, 02:30Z** (ScheduledJob, attempt 1): Succeeded in 43.7 s. 164 items, policiesEvaluated 6, policyFailures 0, written 2, unchanged 154, noDatedEvidence 8, evidenceRedacted 0, closed 0, anomalies 0.
+- **Task 224 PASS:** this is the first run with the redaction cursor live. There was no deleted-policy bound Warning, so the pass finished inside the bound and the cursor was cleared as designed; the run did not fail.
+- **Tasks 209 and 217 PASS:**
+  - Neither changed read failed or fell back: no truncation failure, no "falls back to the full sweep" Warning.
+  - Every Dataverse SDK call in the run (Organization.svc, 25% sampled, n=129) took p50 84 ms, p95 246 ms, max 915 ms.
+  - Limit: the SDK telemetry does not name the query, so the join (209) and the LIKE read (217) are bounded by the whole-run figures above rather than timed one by one.
+- **Task 223 PASS (no user-visible change):**
+  - Console Worklist (Claude in Chrome, new tab) loaded with the same lanes: Decide 36 / 8 / 0 / 28.
+  - `GET /api/v1/signals/worklist` returned 200 with 88 Work Items.
+  - The Ontology admin Rules and Classification tabs loaded.
+- **Task 222 and #3161 timings** (`GET` under the main session's own token, curl from the workstation, one fresh TLS connection per call):
+  - Worklist, 10 reads: cold 3.14 s, warm 1.22–1.74 s. App Insights 7-day server-side baseline: p50 1.99 s, p95 3.45 s.
+  - `decision-plan`, 9 reads on approveOrRebudget items: 1.02–1.98 s. 7-day server-side baseline: p50 0.87 s, p95 1.32 s. The client figures include network and TLS.
+  - Plan reads on billing "Submission integrity" items return 422 `plan_missing`. This is expected: billing items carry no work type and open the invoice review instead.
+  - Worklist requests are sampled at 25% in App Insights, so single browser loads often do not appear. That is why these timings were taken directly.
+- **Warnings at 02:30Z, both pre-existing:**
+  - "no core-ancestor stamp" rose from 55 to 82. This is more `sprk_todo`, `sprk_event` and `sprk_communication` rows plus 2 `sprk_invoice`; nothing new in kind.
+  - SECURE-CENSUS rose from 3 to 15. The cause is a demo account created 2026-11-25 20:44Z, before the deploy. uac-r2 confirmed it is known, the owner chose to keep it as is on dev, and it is an accepted dev artifact. Details were passed privately.
+- **Still open:** 214 (needs an email sent from the app on dev, owner), #2650 timing.
+
+## 2026-11-25 18:15Z — manual signal re-evaluation on dev (owner "Yes, run it"; task 218 dev check)
+
+- Dev BFF `a1b7db1def` (uac-r2 deploy, live 15:58:53Z; 30-min gate passed 16:29Z). Also checked on it: task 210 (rule wizard column display names; "How this was determined" reads "created on") and task 211 (Assign to lookup lists emails) PASS in the Console, nothing saved.
+- `POST /api/admin/jobs/signal-reevaluation/trigger` 18:15:51Z → 202, ManualAdmin run, correlation `22f148d417dd41dca112a4ce22f04ac2`; Succeeded 18:16:48Z (55.7 s).
+- Result: policiesEvaluated 6, hits 163, written 1, reraised 5, closed 119, unchanged 149, noDatedEvidence 8; refused, accessDenied, policyFailures, anomalies, evidenceRedacted all 0.
+- Closures by policy (SignalWriter traces, resolution 100000002): POL-MATTER-NOBUDGET 114 (the orphaned NOBUDGET Signals expected at the 2026-11-26 nightly closed now), POL-TASK-OVERDUE 4, POL-TODO-OVERDUE 1; 6 created.
+- **Task 218 PASS:** the manual run's logs reach App Insights: SignalWriter 125, SignalReevaluationJob 2, ScheduledJobHost 9 traces in 18:15:51–18:16:48Z.
+- Still open: 214 (needs a send from the app), 209 and 217 timing (nightly 02:30Z).
+
+## 2026-11-25 05:40Z — manual signal-reevaluation run 7f929ff2 (mcp-r1, owner go in their session): Failed refused=39, cause found
+
+mcp-r1 switched POL-MATTER-NOBUDGET On (04:51:17Z) and triggered the job once (04:51:23–04:54:01Z): hits 316, reraised 147, unchanged 122, noDatedEvidence 8, refused 39, written 0. Cause (read-only investigation, verified): 154 `sprk_matter` rows were deleted 04:52:22–04:56:39Z from the owner's account (interactive, not a BFF identity; owner confirmed 2026-11-25 the deletion was intended) while the run wrote; the 39 refusals are matters deleted before the run reached them (38 owner_refused: parent unresolved; 1 write_failed). Fail-closed as designed (D-38), not a regression in ef0c566d2c (only DecisionCommitService changed). After the deletes: 144 open NOBUDGET Signals, of which 30 on existing matters and 114 with the matter lookup cleared by the delete cascade (expected to close ConditionCleared at the next nightly: check the 02:30Z heartbeat). No secure-child item. The run's logs were missing: filed DI-175 #3125 (manual trigger inherits the request trace; rate-limited sampler drops it).
+
+## 2026-11-25 05:00Z — POL-MATTER-NOBUDGET switched back On (read-only check)
+
+Owner chose to switch it back On for mcp-r1's task 042 live E2E. Read back at 05:00Z: `sprk_enabled` true, statecode Active, modified 04:51:17Z from the owner's account (already On when the main session went to switch it, so the main session wrote nothing). Its Work Items return at the next re-evaluation (02:30Z nightly or an owner-approved `POST /api/admin/jobs/{jobId}/trigger`). Also checked 04:42Z dev BFF ef0c566d2c (uac-r2): healthz 200, no Signals/ontology errors; `RoutingConsumerTypeHealthCheck` AI catalog drift is pre-existing since 2026-11-23 12:29Z, not ontology.
+
+## 2026-11-25 04:10Z — read-only check: nightly close of the switched-off POL-MATTER-NOBUDGET (spaarkedev1)
+
+- Main session, Web API GETs only (az CLI token; nothing written). Dev BFF at the time: `20129e985c` (contains task 204's paged policy read; not yet 208-210).
+- **Result: PASS.** The rule (Off since 2026-11-24 02:58:50Z, statecode Active) has **0** open Signals (183 before). **183** Signals closed with resolution type PolicyRetired, all at 02:30:39-02:30:40Z 2026-11-25, each with `resolvedon` = `sprk_lastevaluated` (D-120). No other policy's Signal was closed PolicyRetired. One other resolution tonight: an "Open task coming due" Do item, Condition Cleared at 02:30:05Z (normal). Billing items untouched. 135 open Signals remain on other policies.
+- App Insights 02:29-03:06Z: no warning or error from the Signals job (no "could not be read" / truncation errors), so the paged policy read ran clean.
+- Switching the rule On again would re-raise them (D-32).
+
+## 2026-11-24 22:02Z — dev write: #3063 re-check after task 207 (dev BFF `20129e985c`, live 21:36:18Z by uac-r2 on owner go)
+
+- **Owner go:** "Yes, run it" (2026-11-24, chat), answering whether to run the #3063 reproduction now.
+- **What was written** (Console Worklist, product path, Claude in Chrome): POL-MATTER-NOBUDGET item on "New Matter Created in Word Add-in 10-3-2026" (rule is Off; the item would have closed at tonight's pass). Create budget skipped; Assign Task to the same contact as the 14:40Z and 15:21Z runs, email notification on; no next steps. Result: task `3f2c3db8-51e7-4147-9fd8-7e1c24988075` (team-owned), Decision Record `e7aa6ab6-52e8-f111-84ea-00224829aef9`, the item closed (183 left for the rule).
+- **Result: PASS.** The commit showed the new task 207 sentence: "The task was assigned, but no email was sent: the assignee's user account is set up for administration only and cannot use the app." No email activity created since 22:02Z (read back). Nothing else written.
+
+## 2026-11-24 15:21Z — dev write: one Assign Task decision to reproduce #3063 (DI-171)
+
+- **Owner go:** "Yes, reproduce it" (2026-11-24, chat), answering whether to run one Assign Task decision on dev with the reason captured.
+- **What was written** (Console Worklist, product path): POL-MATTER-NOBUDGET item on "Commercial matter" (rule is Off; the item would have closed at tonight's pass). Create budget skipped; Assign Task to the same contact as the 14:40Z run (picked by its email in the lookup), email notification on; no next steps. Result: task `887c91df-b9a5-47ae-b308-81582a6cdbf8` (team-owned), Decision Record `0c88e1b7-1ae8-f111-84ea-002248359bb2`, the item closed (184 left for the rule). Same warning as before: "The task was assigned, but no email was sent: the assignee does not have access to this record." No email sent; nothing else written.
+- **Reason captured** (App Insights, operation `6d9b3d8e525c69eea462b213f8e11b0c`): `RetrievePrincipalAccess` for the assignee's linked user on the new task, asked app-only AS that user (impersonated), answered **403** with an access-denied code, read as rights `None`; gate line: "[ASSIGN-TASK-NOTIFY] … no email, the user cannot read the task." The same question asked without impersonation answers Read (mcp-r1, earlier). The user is Administrative access mode, unlicensed, no roles of its own; its only role comes through its BU team.
+- **Main session did not** run the impersonated call itself (blocked by this session's permission rules; not worked around).
+
+## 2026-11-24 ~05:35Z — check: task 206 on dev (dev BFF `0362599b94`, deployed by uac-r2 on owner go, live ~05:21Z)
+
+- Main session, Claude in Chrome, read-only (nothing clicked beyond tabs; nothing saved). Console Worklist and Ontology admin → Rules load on the new build; all 6 rules listed with their lane, On/Off, version, open items and action rate; POL-MATTER-NOBUDGET still Off (187 open until the nightly pass).
+- Not exercisable on dev without test data: no stored plan on dev is refused, so the new DecisionPlanRefused log and `ontology.decisionplan.refused` count on the admin path cannot fire; the three authoring sentences (PlanMalformed, UnknownAction, nextSteps misplacement) are unreachable from the wizard, which builds plans from its own choices (only a direct `POST /authoring/validate` reaches them). Both are covered by 206's unit tests; no further dev check planned.
+
+## 2026-11-24 ~03:20Z — check: task 203 wording on dev (dev BFF `996928732e`, deployed by uac-r2 on owner go)
+
+- Main session, Claude in Chrome, read-only (wizards opened and cancelled; nothing saved or recorded). All task 203 strings PASS: table display names in the rule wizard; "Choose at least one action."; "where the budget is active"; Assign Task "the person you choose"; Worklist summary names two lanes only. Gap outside scope filed: DI-169 #3040 (column logical names).
+- 206 (#3035) is not in this build. 205 measurement on dev waits for an owner go (an 18-item row decision closes real items).
+
+## 2026-11-24 02:58Z — live change: POL-MATTER-NOBUDGET switched Off on dev (spaarkedev1)
+
+- **Owner go:** "Switch it off" (2026-11-24, chat), answering how to clear the Worklist (192 items, 186 of them this rule: one per test matter with no budget); owner added "and then we can switch it back on if we want to run this particular rule".
+- **How:** Console → Ontology admin → Rules → POL-MATTER-NOBUDGET → On/Off switch to Off (the product path; no direct Dataverse write). Read back: `sprk_enabled` false, statecode Active, modified 02:58:50Z.
+- **Effect:** 187 open Signals of the rule stay open until the next nightly `SignalReevaluationJob` pass (02:30 UTC 2026-11-25), which closes them as PolicyRetired (D-170). The 6 BILL-SYSTEM-SUBMISSION Decide items and the Do-lane items are untouched.
+- **Switching back On** (Ontology policy, D-32) re-raises an item for every matter that still has no budget at the next pass.
+- **Next:** main session checks the open count after 02:30 UTC 2026-11-25 (expect 0 for this rule).
+
+## 2026-11-24 ~00:20–00:58Z — task 202 follow-up: five more code pages to dev (spaarkedev1), master `33d7c6a6ad` (record family: `56c8acc0e9`)
+
+- **Owner go:** "Yes deploy; we also need to address communication reconciliation being on master" (2026-11-23, chat; answering whether to deploy the other code pages that bundle the changed SprkModal from task 202).
+- **Source:** detached worktree `C:\wtdep202b` at `33d7c6a6ad` (contains 202 and its follow-up). Shared libs built in the pcf-deploy order (Auth, SdapClient, UI.Components); each page built with `rm -rf dist node_modules/.vite .vite`, `npm install --legacy-peer-deps`, `npm run build`.
+- **No tenant-wide publish.** PATCH of the web resource content by id, then one `PublishXml` naming only those four ids. No BFF, PCF, data, schema, role or Azure change; no other record written.
+- **Deployed (4), D-126 clobber check passed for each.** Method: live content snapshotted, every string literal (JS parsed with acorn, not a regex) compared with the build; live re-read just before the PATCH and its SHA-256 equalled the snapshot. Read-back: API content and served `/WebResources/…` SHA-256 equal the build for all four.
+  - `sprk_createinvoicewizard`: live `1b573c092174` → **`bed61a230ffd`**. Live-only strings 0 (build adds the corrected-invoice flow: "Correction note", "Submit corrected invoice", …).
+  - `sprk_findsimilar`: live `8badde617b75` → **`a04b8ee5c512`**. Live-only 0.
+  - `sprk_speadmin`: live `4131a3d6708e` → **`d2ddf7e3b714`**. Live-only 0.
+  - `sprk_alldocuments`: live `97ceebf58461` → **`9ad51a1240bd`**. Live-only 0.
+- **`sprk_recordfamily` deployed in a second pass** (master had moved to `56c8acc0e9`, which contains `4d24082a95` and the 202 follow-up `738648c7fb`; fresh worktree `C:\wtdep202c`, libs and page rebuilt). The first pass stopped on one live-only string: "This update includes the Assigned To fields. Changing them can change who has access to a record." Master reworded it on purpose in `4d24082a95` (2026-11-08, field-mapping 032b-1 review) to "…On records where these fields grant access, changing them can change who has access."; the coordinator confirmed the wording and told me to accept that one string only. The re-run clobber check had no other live-only string. Live re-read before the PATCH equalled the snapshot. Live `bd4e6b52222b` → **`08eff62f8456`**; API content and served `/WebResources/…` SHA-256 equal the build. `PublishXml` named that one id.
+- **NOT deployed, investigated only: `sprk_communicationreconciliation`.** Live `990d4a367670`, last modified 2026-10-14T03:00:14Z; master build `a2a1ab60009c`, 50,454 bytes larger. Live-only strings (7 literals, each found in master history): "Link Invoice" (removed by `f10ded91cc`, 2026-11-03, ebilling-r1 task 118; the PCF side by `450fb52753`), the three "[CommunicationConnections] Nav-prop discovery …" lines and the "Verify the Host Entity input matches…" text (consolidated into the shared PolymorphicResolver by `bf5a1975ea`, 2026-11-18, #2911), "DataGrid configuration could not be resolved." (`6a907a5cd4`, 2026-11-22, #2971), and the React key prefix `fg-` (`9d08576e63`, 2026-11-23, #3000). The build adds 85 user-facing strings (the Submit Invoice flow). Live is a pre-2026-10-14 build never redeployed; nothing in live is outside master.
+- **`sprk_communicationreconciliation` deployed in a third pass (~01:05–01:13Z).** Owner go: "Yes, deploy it" (2026-11-23, chat, relayed by the main session; it answered whether to deploy communication reconciliation from master given that live is a 2026-10-14 build and master replaces "Link Invoice" with "Submit Invoice"). Source: fresh detached worktree `C:\wtdep202d` at master `57a68b06c5` (libs built in order Auth, SdapClient, UI.Components, Communication.Components; page built with caches cleared). Live `990d4a367670` (modified 2026-10-14T03:00:14Z) → **`a2a1ab60009c`** (1,528,454 → 1,578,908 bytes). D-126 clobber check (acorn string literals, live vs build) found exactly the 7 accepted live-only literals and no other: "Link Invoice" (`f10ded91cc`); the three "[CommunicationConnections] Nav-prop discovery …" messages and "Verify the Host Entity input matches a real logical name…" (`bf5a1975ea`); "DataGrid configuration could not be resolved." (`6a907a5cd4`); the `fg-` key prefix (`9d08576e63`). Live re-read just before the PATCH still `990d4a367670`. PATCH by id (204), then one `PublishXml` naming only that id (204). Read-back: API content and served `/WebResources/sprk_communicationreconciliation` SHA-256 both equal the build (`a2a1ab60009cb805…`). No other Dataverse write.
+- **Cleanup:** `C:\wtdep202b` and `C:\wtdep202c` removed with `Remove-WorktreeSafe.ps1`; `C:\wtdep202d` removed the same way after the third pass.
+- **Main-session check (owner's Chrome, 2026-11-24 ~01:20Z):** all six served `/WebResources/` contents equal the builds above (createinvoicewizard, findsimilar, speadmin, alldocuments, recordfamily with the new access wording, communicationreconciliation with "Submit Invoice" and no "Link Invoice"). Email Review (sitemap) opens the reconciliation page with the new bundle and lists the Needs Review rows; no console error after load (tracking began after load). Nothing clicked or saved.
+
+## 2026-11-23 ~20:40–21:55Z — task 202 (SprkModal focus return) to dev (spaarkedev1), master `9d08576e63`
+
+- **Owner go:** "yes await CI and task 202 check and deploy" (2026-11-23, chat).
+- **Source:** detached worktree `C:\wtdep202` at `9d08576e63` (contains 202 `6311cd0a69` and follow-up `738648c7fb`). Shared libs built in the pcf-deploy order; builds one at a time, caches cleared.
+- **Console:** auto-deploys; not part of this job.
+- **State after the session restart:** the first run was stopped before any import. Dev still held the previous deploy's versions and every code page its 16:03Z content, except `sprk_communicationconversationpage.html`: someone else deployed it at 20:52Z, and its live content is byte-identical to the fresh build of master (it already carries 202), so it was not redeployed.
+- **No tenant-wide publish.** PCFs via `Import-SolutionScoped.ps1` (no `--publish-changes`); code pages by `Deploy-WizardCodePages.ps1` (only the 8 wizard dists present, the rest skip) and by PATCH plus `PublishXml` naming only the four ids. No BFF, data, schema, role or Azure change.
+- **PCFs** (versions on master verified, not bumped again; every dev old version was a master version, so nothing clobbered). Each: `Invoke-PcfBuildProd.ps1` judged by output, fresh `out/` copied into Solution, `pack.ps1`, solution version equals ZIP `<Version>`, importjob progress 100, served `cc_…/bundle.js` SHA-256 equals the build:
+  - CommunicationActionsSolution 1.3.25 → **1.3.26** (`5310a7ec4bf0`).
+  - CommunicationConversationPanelSolution 1.18.6 → **1.18.7** (`65a1d0413902`).
+  - SpaarkeSemanticSearch 1.1.92 → **1.1.93** (`e23de03b9ff4`).
+  - TrackingFieldTrioSolution 1.0.67 → **1.0.68** (`63406a99c0dc`); its build writes `out/controls/` directly (no control subfolder).
+  - SpaarkeRelatedDocumentCount 1.21.7 → **1.21.8** (`9458360af37c`).
+  - CommunicationAttachmentsSolution 1.3.4 → **1.3.5** (`3cc2ca86b092`).
+- **Other PCFs that import `@spaarke/ui-components`** (built, compared with dev's served bundle; none deployed, none bumped, none bundles SprkModal): identical to dev: RecordHeader, RegardingResolver, ScopeConfigEditor, CommunicationConnections. Differ from dev for reasons unrelated to 202 (no SprkModal in the bundle): CommunicationTimeline, CommunicationTimelineRegarding, MatterHeader, DocumentRelationshipViewer, CommunicationMessageActions, UpdateRelatedButton. VisualHost does not build on master (TS error in `Spaarke.Visuals/src/components/LineChart.tsx(9,88)`, not caused by 202); it imports only `cleanGuid` and `themeStorage` from ui-components, so it carries no SprkModal.
+- **Code pages (12 deployed + 1 already current), D-126 clobber check passed for each** (no live user-facing string missing from the build; live re-read just before deploy equalled the snapshot). Read-back: API content and served `/WebResources/…` SHA-256 equal the build for all 13.
+  - `Deploy-WizardCodePages.ps1`: create matter (`8a10008bcd83`), project (`16374a3b424d`), event (`972384bf780c`), todo (`fec6fb953803`), work assignment (`02a824e900b5`), report card (`0b0b550c68bb`) wizards; `sprk_summarizefileswizard` (`7d6598ea4e50`); `sprk_documentuploadwizard` (`bf9a86137d46`) (+ unchanged `sprk_wizard_commands`).
+  - PATCH by id + `PublishXml` of those four ids: `sprk_smarttodo` (`616c3c0aefa0`), `sprk_emailpage` (`a6656b5cc434`), `sprk_dailyupdate` (`161faab4eb7e`), `sprk_documentrelationshipviewer` (`1634ad42b86a`).
+  - Already current, not redeployed: `sprk_communicationconversationpage.html` (`b079135d939a`).
+- **Not deployed, and now carrying changed SprkModal code on dev (needs an owner decision; not in the 13):** `sprk_createinvoicewizard`, `sprk_communicationreconciliation` (also differs from live by ~50 KB and lacks the live string "Link Invoice", so check before any deploy), `sprk_findsimilar`, `sprk_recordfamily`, `sprk_speadmin`, `sprk_alldocuments`. Built, no SprkModal in the bundle: `sprk_communicationspage.html`, `sprk_eventdetailsidepane.html`, `sprk_semanticsearch`. Not on dev: RuleReview, InvoiceReview, CommunicationPage.
+- **Bundle record:** chore PR #3021 commits the six rebuilt Solution `bundle.js` files (not merged).
+- **Dev focus checks:** main session.
+
+## 2026-11-23 ~15:31–16:04Z — tasks 199 + 200 (lookup focus return) to dev (spaarkedev1), master `973d72b67e`
+
+- **Owner go:** "Wait for 200 - continue working on 200" (2026-11-23, answering "deploy 199's controls now or with 200's").
+- **Source:** detached worktree `C:\wtdep200` at `973d72b67e` (contains 199 `1e6ee676d7` and 200). Shared libs built in the pcf-deploy order; builds one at a time, caches cleared.
+- **Console:** `deploy-spaarke-ai.yml` succeeded for `973d72b67e` (14:55Z push); not touched by hand.
+- **No tenant-wide publish.** PCFs via `Import-SolutionScoped.ps1` (no `--publish-changes`); code pages published by `PublishXml` naming only those web resources. No BFF, data, schema, role or Azure change.
+- **PCFs** (`Invoke-PcfBuildProd.ps1` judged by output; fresh `out/` copied into Solution before `pack.ps1`; every dev old version was a master version, so nothing clobbered). All importjob progress 100; served `cc_…/bundle.js` SHA-256 equals the build:
+  - CommunicationActionsSolution 1.3.23 → **1.3.25** (`d2c1717ae1dd`); one transient DNS failure before import, version re-checked, retried.
+  - TrackingFieldTrioSolution 1.0.65 → **1.0.67** (`f61111983284`).
+  - SpaarkeSemanticSearch 1.1.90 → **1.1.92** (`27f118fb0135`).
+  - RecordHeaderPcf 1.1.12.0 → **1.1.13.0** (`afadcc8f81c3`).
+  - RegardingResolverSolution 1.6.4 → **1.6.5** (`6a0aeb09276a`).
+  - CommunicationConversationPanelSolution 1.18.5 → **1.18.6** (`f11e2f6e6180`).
+- **Code pages (13), D-126 clobber check passed for each** (no live user-facing string missing from the build, except DailyBriefing's "Critical today", removed on purpose by task 062 `94ab2967d4`). Read-back: API content and served `/WebResources/…` equal the build SHA-256 for all 13.
+  - `Deploy-WizardCodePages.ps1`: create matter, project, event, todo, work assignment, report card wizards; `sprk_summarizefileswizard`; `sprk_documentuploadwizard` (+ unchanged `sprk_wizard_commands`).
+  - PATCH by id + `PublishXml` of those ids: `sprk_smarttodo`, `sprk_emailpage`, `sprk_dailyupdate` (live copy dated 2026-10-10, so it also brings ~6 weeks of master changes the Console already runs), `sprk_communicationconversationpage.html`, `sprk_documentrelationshipviewer`.
+  - Not deployed: built but not carrying the changed modules (`sprk_createinvoicewizard`, `sprk_communicationspage.html`, `sprk_communicationreconciliation`, `sprk_findsimilar`, `sprk_recordfamily`, `sprk_eventdetailsidepane.html`, `sprk_speadmin`, `sprk_alldocuments`, `sprk_semanticsearch`); not on dev, not created (RuleReview, InvoiceReview, CommunicationPage).
+- **Bundle record:** chore PR #2995 commits the six rebuilt Solution `bundle.js` files (auto-merge, squash).
+- **Not fixed by this deploy:** the nine triggers outside `@spaarke/ui-components` (DI-163 #2985).
+- **Dev focus checks:** see `notes/task-185-notes.md` (main session, 2026-11-23).
+
+## 2026-11-07 — ACME upgraded to SpaarkeMaster 1.3.0.0 (owner go given directly in this session)
+
+- **Publish:** SpaarkeMaster 1.3.0.0 published from master `d53d67f604` (`publish-dataverse-solutions-manifest.yml`; dry run first, then publish). The store's `latest` is now 1.3.0.0. ebilling confirmed its pending field-security lock targets 1.3.0.1.
+- **Import:** customer-provisioning cannot act on a relayed go, so ontology ran it. `Import-SpaarkeMasterPackage.ps1 -WhatIf` planned a staged upgrade 1.2.3.1 → 1.3.0.0 (managed); the real run completed in ~49 min, and the read-back shows only SpaarkeMaster 1.3.0.0 managed. Components that 1.3.0.0 removed had no data on ACME (checked by customer-provisioning beforehand).
+- **Post-checks:** `Test-RolePrivilegeExpectations.ps1` against `spaarkemaster-1.3.0.0.json` passed for all 7 Spaarke roles. The second ontology writer field-security profile now exists, and the stamp's writer identity was added to it (read back). The service roles' holders are application users only. No role was added to the default team (#2618). `/healthz` returned 200.
+
+## 2026-11-06 — ACME: ontology writer identity provisioned (#2605); dev UAT test data for 160/161
+
+- **ACME (owner go given directly in this session; customer-provisioning could not apply it from theirs):** created the stamp's ontology writer identity, attached it to the BFF App Service (production and staging), set the writer app setting on both, and created its Dataverse application user in the customer business unit with the ontology service role and the writer field-security profile. Every step was read back; the role's holders are application users only. The BFF restarted; `/healthz` returned 200 afterwards.
+- **Pending on ACME:** the second writer profile does not exist until SpaarkeMaster 1.3.0.0 (upgrade awaiting the owner in customer-provisioning's session). Customer-provisioning's #2605 step adds it, and its bicep adopts the identity. Identifiers are in customer-provisioning's ACME run log, not here.
+- **Dev test data (UAT round 3, owner asked):** two `zz-` inbound communications classified as a fee or scope change, on MAT-34929-0040 (no budget) and REAL-2026-123456.01 (has a budget). The nightly evaluator (02:30Z) raises the "Fee or scope change, no budget revision" items; delete both rows after the owner's 160/161 checks.
+
 ## Task 111 - WizardShell consumer regression and deploy (2026-10-08)
 
 Environment: **spaarkedev1** (https://spaarkedev1.crm.dynamics.com) only. Owner approval D-71 (2026-10-08). BFF and other environments untouched.
@@ -500,3 +839,71 @@ Criterion 89 (blank the writer client id, expect the writer-failure alert to fir
   - **Baseline on `e56a3a51d4` (2026-10-27..29):** worklist 1; decision-plan 0; `POST …/decision` averaged **28 WhoAmI (max 35), 179 Dataverse calls, 22.4 s** across 2 commits. 170 targets that commit path.
   - **Not exercised:** no decision commit since the deploy. A commit would act on the owner's open UAT items. The commit-side check (at most 2 WhoAmI per commit, plus the wall time) and the `BUD-` number on a new budget wait for the owner's next commit. Then query App Insights for `POST /api/v1/signals/{id}/decision` after 02:23:53Z.
 
+
+## 2026-11-10 — task 176 on dev: Console `26d135bc8f` and BFF `755987b385` (mcp-r1 spike carrying master)
+- **Master:** docs→master #2660 merged as `26d135bc8f`. It carries task 176 (#2655, D-216) and F-R3-1 (#2606). Field-mapping #2659 is NOT in it (master was at `c2fa55aa99`); uac 198 is not on master.
+- **Console:** `deploy-spaarke-ai.yml` succeeded at 14:41Z from `26d135bc8f` (`Spaarke.Communication.Components` reply mapping). The owner needs a hard reload.
+- **BFF:** the D-126 ancestor check against master FAILED. Live was `6fbb3a7642`, which is mcp-r1's `spike/spaarkeai-mcp-phase0`, not on master.
+  - The owner chose to preserve the spike, so mcp-r1 merged master into it as `755987b385` (clean; BFF 0 warnings; ArchTests 2114/2114). The owner gave the per-SHA go in uac-r2's session, and mcp-r1 deployed with /bff-deploy (4 critical files hash-verified).
+  - Ontology read-back: the DLL reads `1.0.0+755987b3851058381da0703b7e1f529e8dfe3215`; `26d135bc8f` is an ancestor of it; `/healthz` returns 200.
+  - The owner gave the 176 deploy go in the ontology session (2026-11-10).
+- **Smoke:** a live inquiry send needs the owner (UAT). After one Budget inquiry from Revise budget, verify by query: the communication carries `sprk_regardingservicerequest` + `sprk_regardingmatter` + `sprk_isinternalonly` = true; its thread is Private; an .eml Document is archived on the matter.
+
+## 2026-11-16 ~13:40–13:42Z — tasks 194 + 195: Email documents lookup and Summary on dev (master `04f5c943f9`)
+- **Owner go:** "Yes proceed" (2026-11-16, ontology session).
+- **Source:** detached worktree `C:\wtdep195` at master `04f5c943f9`, which contains 194 `e476e9b61b` and 195 `04f5c943f9`. Caches were cleared before building.
+  - Build order: `Spaarke.SdapClient` → `Spaarke.Auth` → `Spaarke.UI.Components`.
+  - Then each PCF with `build:prod`, judged by its output ("[build] Succeeded").
+  - Then the DRV code page: `rm -rf out; npm run build; build-webresource.ps1`.
+  - The builds ran one at a time.
+- **D-126 clobber check (before any write):**
+  - Live SpaarkeSemanticSearch was 1.1.86 and SpaarkeRelatedDocumentCount 1.21.6, both older than master (1.1.87 / 1.21.7).
+  - Live `sprk_documentrelationshipviewer` was last modified 2026-11-15 14:49Z, by the 185 deploy. Its user-facing strings are a subset of the master build's. The three that looked live-only ("(no summary available)", "Compose email", "Generating combined summary…") are in master source and in the build.
+- **Markers in the built bundles:**
+  - SemanticSearchControl: `yieldToFrameSidePane`, `summary-tldr`, `TL;DR`.
+  - DRV: `sidePaneFrameSignal`, `summary-tldr`, `TL;DR`.
+  - RelatedDocumentCount: `yieldToFrameSidePane` only. It does not import `DocumentEmailWizard`, so it carries 194 only.
+- **PCFs:** packed and imported with `Import-SolutionScoped.ps1` (no `--publish-changes`; scoped publish only).
+  - SpaarkeSemanticSearch 1.1.86 → **1.1.87**, importjob progress 100.
+  - SpaarkeRelatedDocumentCount 1.21.6 → **1.21.7**, importjob progress 100.
+  - **Read-back:** the served `cc_…/bundle.js` SHA-256 matches each build (`13a0a742d443`, `b84a19216b0c`).
+  - **Main-session check:** solution versions and modifiedon (13:40–13:42Z) confirmed by query.
+- **Code page:** `sprk_documentrelationshipviewer` was deployed by PATCH (base64) by id, then PublishXml naming only that web resource id.
+  - **Read-back:** the API content and the served `/WebResources/…` both match the build SHA-256 (`b0a8741ee9fc`).
+- **Bundle drift:** the SemanticSearchControl bundle committed by 194 differs from the deployed build. It is recorded to master in chore PR #2868. RelatedDocumentCount's committed bundle equals the deployed one apart from line endings.
+- **No tenant-wide publish was run.** The BFF and Console were not touched, and no other code page or PCF was deployed.
+  - The Console auto-deployed `04f5c943f9` from master separately (`deploy-spaarke-ai.yml`).
+  - 195's BFF part (template render) reaches dev only with uac-r2's next dev BFF build.
+- **ui-tests for 194 and 195:** owner checks on dev, hard reload first. Results: pending.
+
+## 2026-11-15 ~14:48–14:52Z — task 185: create-wizard lookup and composer set on dev (master `acc96e1927`)
+- **Owner go:** "Yes proceed" (2026-11-14, ontology session).
+- **Source:** detached worktree `C:\wtdep185` at master `acc96e1927`, which contains 178–184, 186–188 and 192. Caches were cleared, and every host was rebuilt from that tree (shared libs: `Spaarke.SdapClient` → `Spaarke.UI.Components`; `Spaarke.Communication.Components` installed for CommunicationActions).
+- **D-126 clobber check (before deploy):**
+  - Each live page was downloaded and its user-facing strings were compared with the master build. No live string was missing from the build, except the text of the retired old email step (removed by 182/183/184) and one dead "File upload skipped -- no SPE container configured" warning (removed by 184).
+  - Two pages had changed on 2026-11-14:
+    - `sprk_creatematterwizard` (13:17Z) was master at 182.
+    - `sprk_createinvoicewizard` (08:45Z) was ebilling, and its strings are all in master.
+  - `sprk_wizard_commands` was byte-identical. Each PCF on dev was one version behind master, and every one of those versions came from master.
+- **Console:** `deploy-spaarke-ai.yml` succeeded for `f7174f6fc1` (22:38Z 2026-11-14). `acc96e1927` (#2830) did not touch the Console paths.
+- **Code pages:**
+  - Deployed by `Deploy-WizardCodePages.ps1` (only built pages; PublishXml of those web resources only): `sprk_creatematterwizard`, `sprk_createprojectwizard`, `sprk_createeventwizard`, `sprk_createtodowizard`, `sprk_createworkassignmentwizard`, `sprk_createinvoicewizard`, `sprk_createreportcardwizard`, `sprk_summarizefileswizard`, `sprk_documentuploadwizard`, and `sprk_wizard_commands` (unchanged).
+  - Deployed by the same PATCH + PublishXml-by-id step: `sprk_smarttodo`, `sprk_speadmin` and `sprk_documentrelationshipviewer`.
+  - **Read-back:** all 13 served contents match the build SHA-256.
+- **PCFs:**
+  - Built with `build:prod` from master, packed, then imported with `Import-SolutionScoped.ps1` (no `--publish-changes`; scoped publish only). Versions: SpaarkeSemanticSearch **1.1.86**, CommunicationActionsSolution **1.3.22**, TrackingFieldTrioSolution **1.0.64**.
+  - **Read-back:** the solution versions are new, and the served `cc_…/bundle.js` SHA-256 matches each build (`eb20159bcd31`, `1a93a37e2b0b`, `f3f1698ab6ef`). `customcontrols.version` still reads the old value; pcf-deploy documents that as harmless.
+  - The master-committed bundles were older than master's own shared lib (they lacked `composeOnlyShowsFrom` and the 183 wording), so the rebuilt bundles are what was deployed. They are recorded back to master in a chore PR.
+- **No tenant-wide publish was run.**
+- **Not deployed (not on dev, so there was nothing to update):**
+  - CommunicationPage (`sprk_communicationpage`, task 188). The live `sprk_communicationspage.html` is a different page ("All Communications").
+  - RuleReview (`sprk_rulereviewpage.html`, task 187).
+  - Creating either page is not in task 185's scope.
+- **ui-tests 179–183:** owner checks on dev, hard reload first. Results: pending (see `notes/task-185-notes.md`).
+
+## 2026-12-04 — Task 160 dev check (UAT round 5), no deploy by ontology
+
+- **Builds:** dev BFF `29a17262f6` (items 1, 4-7) and `ace5b6e053` (items 2-3, deployed by uac-r2 14:08Z). The Console was current from master.
+- **Recipient cases, all PASS:** internal only → app link, footer "{name} ({number})"; external only (the shared intake mailbox, neither a licensed user nor a contact) → one portal line, no app line; mixed To → both lines, labelled. With any external recipient the footer names the approved subject (label internal-only by design, uac-r2 F1 / task 190).
+- **Reply resolves the inquiry:** PASS (item 4, no manual Cc, #3625 / DI-195).
+- **Test data:** zz-195, zz-197, zz-198 deleted and confirmed by query. Detail: `notes/uat-v4-log.md` round 5.

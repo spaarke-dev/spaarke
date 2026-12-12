@@ -1,0 +1,130 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://schemas.spaarke.com/docketing/1.0/parameters.schema.json",
+  "title": "Spaarke docketing parameter set, schema v1 (draft)",
+  "description": "One parameter set (parameters/{JUR}-{AREA}.json or a treaty set). Parameters are separate, dated data (OpenFisca style, design 6.1): periods per office or Contracting Party (PCT 30/31, Madrid 12/18, Hague 6/12 months), and reminder sets. They change without a rule-text edit. A formula step reads a period parameter with {op: plus, param: CODE}; the value is resolved for the right's office (the specific office wins over ANY) and the version effective on the rule's governing date. Closed: additionalProperties:false everywhere.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schemaVersion", "parameterSetId", "assurance", "sources"],
+  "anyOf": [{ "required": ["parameters"] }, { "required": ["reminderSets"] }],
+  "properties": {
+    "schemaVersion": { "$ref": "rule.schema.json#/$defs/schemaVersion" },
+    "parameterSetId": { "$ref": "rule.schema.json#/$defs/hyphenCode" },
+    "description": { "$ref": "rule.schema.json#/$defs/longDisplayText" },
+    "assurance": { "$ref": "rule.schema.json#/$defs/assurance" },
+    "migratedFrom": { "$ref": "rule.schema.json#/$defs/migratedFrom" },
+    "heliosFrom": { "$ref": "rule.schema.json#/$defs/heliosFrom" },
+    "gaps": { "$ref": "rule.schema.json#/$defs/gapIds" },
+    "sources": {
+      "type": "array",
+      "maxItems": 100,
+      "items": { "$ref": "rule.schema.json#/$defs/sourceCitation" },
+      "description": "Authorities for the values. May be empty only on migrated or Helios drafts."
+    },
+    "parameters": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 500,
+      "items": { "$ref": "#/$defs/parameter" }
+    },
+    "reminderSets": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 100,
+      "items": { "$ref": "#/$defs/reminderSet" }
+    }
+  },
+  "allOf": [
+    {
+      "if": { "properties": { "assurance": { "const": "migrated-draft" } }, "required": ["assurance"] },
+      "then": { "required": ["migratedFrom"] }
+    },
+    {
+      "if": { "properties": { "assurance": { "const": "helios-draft" } }, "required": ["assurance"] },
+      "then": { "required": ["heliosFrom"] }
+    },
+    {
+      "if": { "properties": { "assurance": { "const": "authored-draft" } }, "required": ["assurance"] },
+      "then": { "properties": { "sources": { "minItems": 1 } } }
+    }
+  ],
+  "$defs": {
+    "parameterValue": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["office", "effectiveFrom", "value"],
+      "properties": {
+        "office": { "$ref": "rule.schema.json#/$defs/officeOrAny", "description": "Office or Contracting Party; ANY is the default for offices not listed." },
+        "effectiveFrom": { "$ref": "rule.schema.json#/$defs/date" },
+        "effectiveTo": { "$ref": "rule.schema.json#/$defs/date" },
+        "value": { "type": ["string", "integer", "boolean"] },
+        "source": { "type": "string", "pattern": "^[A-Z0-9][A-Z0-9._-]*$", "maxLength": 64, "description": "authorityCode of an entry in sources." },
+        "provisional": { "const": true }
+      },
+      "description": "One dated value for one office. Windows for the same office do not overlap (loader check)."
+    },
+    "parameter": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["code", "valueType", "values"],
+      "properties": {
+        "code": { "$ref": "rule.schema.json#/$defs/paramCode" },
+        "valueType": { "enum": ["period", "integer", "date", "boolean", "code"] },
+        "description": { "$ref": "rule.schema.json#/$defs/longDisplayText" },
+        "values": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 1000,
+          "items": { "$ref": "#/$defs/parameterValue" }
+        }
+      },
+      "allOf": [
+        {
+          "if": { "properties": { "valueType": { "const": "period" } }, "required": ["valueType"] },
+          "then": { "properties": { "values": { "items": { "properties": { "value": { "$ref": "rule.schema.json#/$defs/period" } } } } } }
+        },
+        {
+          "if": { "properties": { "valueType": { "const": "integer" } }, "required": ["valueType"] },
+          "then": { "properties": { "values": { "items": { "properties": { "value": { "type": "integer" } } } } } }
+        },
+        {
+          "if": { "properties": { "valueType": { "const": "date" } }, "required": ["valueType"] },
+          "then": { "properties": { "values": { "items": { "properties": { "value": { "$ref": "rule.schema.json#/$defs/date" } } } } } }
+        },
+        {
+          "if": { "properties": { "valueType": { "const": "boolean" } }, "required": ["valueType"] },
+          "then": { "properties": { "values": { "items": { "properties": { "value": { "type": "boolean" } } } } } }
+        },
+        {
+          "if": { "properties": { "valueType": { "const": "code" } }, "required": ["valueType"] },
+          "then": { "properties": { "values": { "items": { "properties": { "value": { "$ref": "rule.schema.json#/$defs/code" } } } } } }
+        }
+      ]
+    },
+    "reminder": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["before", "delivery", "recipientRole"],
+      "properties": {
+        "before": { "$ref": "rule.schema.json#/$defs/period", "description": "Offset before the Task's due date." },
+        "delivery": { "enum": ["inApp", "email", "digest"] },
+        "recipientRole": { "$ref": "rule.schema.json#/$defs/code" }
+      }
+    },
+    "reminderSet": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["code", "reminders"],
+      "properties": {
+        "code": { "$ref": "rule.schema.json#/$defs/reminderSetCode" },
+        "reminders": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 10,
+          "items": { "$ref": "#/$defs/reminder" }
+        }
+      },
+      "description": "Rule-default reminder templates (design 8.3), resolved rule, then profile overlay, then task override. Not materialized as rows."
+    }
+  }
+}

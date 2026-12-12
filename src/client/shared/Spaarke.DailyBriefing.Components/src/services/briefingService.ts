@@ -19,7 +19,7 @@
  *   `authenticatedFetch` is now imported from the canonical `@spaarke/auth`
  *   entry point per ADR-028 (task 015 added `@spaarke/auth` as a peer dep on
  *   the package). Consumers still go through their host's auth-initializer
- *   factory before any call here fires (`main.tsx`'s `bootstrapAuth()` for the
+ *   factory before any call here fires (`main.tsx`'s `bootstrapCodePageAuth()` from `@spaarke/ui-components` for the
  *   standalone code page, the SpaarkeAi embed's bootstrap for the widget).
  *
  *   `ChannelFetchResult` is now imported intra-package from

@@ -1,0 +1,213 @@
+{
+  "schemaVersion": "1.0",
+  "domain": "Docketing",
+  "ruleKey": "US-PAT-RCE",
+  "version": 1,
+  "title": "US final rejection: file a request for continued examination (option)",
+  "description": "Draft - not counsel-verified. Promoted by task 205 from the legacy rules listed in migratedFrom (task 203 draft US-PAT-L95); codes are proposals and every roll is new content. Runs beside the final-rejection response block (owner question Q-205-1). Design applications are dropped: 37 CFR 1.114(e) excludes them (G205-07). An after-final reply does not close this block (G205-10).",
+  "ruleType": "DeadlineFamily",
+  "assurance": "migrated-draft",
+  "migratedFrom": [95, 97, 98, 99, 501, 547, 794],
+  "migrationConfidence": "low",
+  "gaps": ["MG-08", "MG-12", "MS-15", "G205-07", "G205-09", "G205-10"],
+  "effective": {
+    "from": "1900-01-01"
+  },
+  "governingDate": {
+    "kind": "actionBaseDate"
+  },
+  "scope": {
+    "offices": ["US"],
+    "ipTypes": ["PATENT"]
+  },
+  "match": {
+    "trigger": "US.PAT.OA.FINAL.MAILED",
+    "tests": [
+      {
+        "attr": "asset.filingType.code",
+        "test": "in",
+        "values": [
+          "US-PAT-UTIL",
+          "US-PAT-CON",
+          "US-PAT-CIP",
+          "US-PAT-DIV",
+          "US-PAT-BYP",
+          "US-PAT-NS",
+          "US-PAT-RE",
+          "US-PAT-PLANT"
+        ]
+      }
+    ]
+  },
+  "hitPolicy": "Unique",
+  "slot": "US-PAT-RCE",
+  "members": [
+    {
+      "key": "ssp",
+      "taskType": "PAT.RCE.FILE",
+      "class": "Mandatory",
+      "closureGroup": "RCE",
+      "closeMode": "confirm",
+      "activation": {
+        "on": "trigger"
+      },
+      "gate": "Auto",
+      "formula": [
+        {
+          "op": "anchor",
+          "kind": "actionBaseDate"
+        },
+        {
+          "op": "plus",
+          "period": "P3M"
+        },
+        {
+          "op": "roll",
+          "mode": "forward",
+          "calendar": "USPTO"
+        }
+      ],
+      "finalDueMember": "bar"
+    },
+    {
+      "key": "ext1",
+      "taskType": "PAT.RCE.FILE",
+      "class": "Recommended",
+      "closureGroup": "RCE",
+      "closeMode": "confirm",
+      "activation": {
+        "on": "trigger"
+      },
+      "gate": "Auto",
+      "formula": [
+        {
+          "op": "anchor",
+          "kind": "actionBaseDate"
+        },
+        {
+          "op": "plus",
+          "period": "P4M"
+        },
+        {
+          "op": "roll",
+          "mode": "forward",
+          "calendar": "USPTO"
+        }
+      ],
+      "finalDueMember": "bar"
+    },
+    {
+      "key": "ext2",
+      "taskType": "PAT.RCE.FILE",
+      "class": "Recommended",
+      "closureGroup": "RCE",
+      "closeMode": "confirm",
+      "activation": {
+        "on": "trigger"
+      },
+      "gate": "Auto",
+      "formula": [
+        {
+          "op": "anchor",
+          "kind": "actionBaseDate"
+        },
+        {
+          "op": "plus",
+          "period": "P5M"
+        },
+        {
+          "op": "roll",
+          "mode": "forward",
+          "calendar": "USPTO"
+        }
+      ],
+      "finalDueMember": "bar"
+    },
+    {
+      "key": "bar",
+      "taskType": "PAT.RCE.FILE",
+      "class": "Mandatory",
+      "closureGroup": "RCE",
+      "closeMode": "confirm",
+      "activation": {
+        "on": "trigger"
+      },
+      "gate": "Auto",
+      "formula": [
+        {
+          "op": "anchor",
+          "kind": "actionBaseDate"
+        },
+        {
+          "op": "plus",
+          "period": "P6M"
+        },
+        {
+          "op": "roll",
+          "mode": "forward",
+          "calendar": "USPTO"
+        }
+      ],
+      "terminal": true
+    }
+  ],
+  "closureGroups": [
+    {
+      "code": "RCE",
+      "policy": "firstCompletes",
+      "closeGate": "Confirm",
+      "closingActions": [
+        {
+          "actionTypeCode": "US.PAT.RCE.FILED",
+          "closeOutcome": "Completed",
+          "target": "allOpen"
+        },
+        {
+          "actionTypeCode": "US.PAT.APPEAL.NOTICE.FILED",
+          "closeOutcome": "NotApplicable",
+          "target": "allOpen"
+        },
+        {
+          "actionTypeCode": "US.PAT.NOA.MAILED",
+          "closeOutcome": "NotApplicable",
+          "target": "allOpen"
+        },
+        {
+          "actionTypeCode": "US.PAT.ABANDONED.NOTICE",
+          "closeOutcome": "NotApplicable",
+          "target": "allOpen"
+        }
+      ],
+      "inferred": true
+    }
+  ],
+  "sources": [
+    {
+      "authorityCode": "37CFR1.114",
+      "part": "general",
+      "locator": "37 CFR 1.114"
+    },
+    {
+      "authorityCode": "35USC133",
+      "part": "offset",
+      "member": "bar",
+      "locator": "35 U.S.C. 133"
+    },
+    {
+      "authorityCode": "37CFR1.134",
+      "part": "offset",
+      "member": "ssp",
+      "locator": "37 CFR 1.134"
+    },
+    {
+      "authorityCode": "37CFR1.136",
+      "part": "extension",
+      "locator": "37 CFR 1.136(a)"
+    },
+    {
+      "authorityCode": "MPEP-706.07H",
+      "part": "general",
+      "locator": "MPEP 706.07(h)"
+    }
+  ]
+}

@@ -127,7 +127,7 @@ public class ServerSendMarkerTests
         var transport = new Transport();
         var factory = new Mock<IGraphClientFactory>();
         factory.Setup(f => f.ForApp()).Returns(new GraphServiceClient(new HttpClient(transport)));
-        var sender = new EmailChannelSender(factory.Object, NullLogger<EmailChannelSender>.Instance);
+        var sender = new EmailChannelSender(factory.Object, NullLogger<EmailChannelSender>.Instance, InstantTimeProvider.Instance);
 
         await sender.SendAsync(new ChannelSendRequest
         {

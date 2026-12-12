@@ -13,6 +13,7 @@
 // Only the boundaries are faked: the Teams JS handshake, the NAA bridge (a window.nestedAppAuthBridge that answers like a
 // host), and the browser's window.open. Everything else is the real library.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { warmHeavyImportsBeforeAll } from './warmHeavyImports';
 import { PublicClientApplication } from '@azure/msal-browser';
 
 vi.setConfig({ testTimeout: 60000 });
@@ -94,6 +95,9 @@ const errorCodeOf = (e: unknown) => (e as { errorCode?: string } | null)?.errorC
 // ---------------------------------------------------------------------------------------------------------------
 // F1: the stale interaction lock
 // ---------------------------------------------------------------------------------------------------------------
+
+// The cold load of Fluent and the icon set, under a 180 s hook budget instead of the first test's 30/60 s (#2964).
+warmHeavyImportsBeforeAll();
 
 describe('a stale msal interaction lock at Teams page load (real msal-browser)', () => {
   const cfg = { clientId: HOME_CLIENT_ID, tenantId: TID, bffScope: SCOPE };

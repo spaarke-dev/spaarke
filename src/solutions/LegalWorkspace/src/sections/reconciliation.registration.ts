@@ -41,6 +41,7 @@ import {
   RECONCILIATION_VIEWS,
   buildResolveReview,
   bffRefile,
+  bffAssociationStatus,
   resolveRegarding,
   type EmailWorkspaceWebApi,
 } from "@spaarke/communication-components";
@@ -63,7 +64,13 @@ const ReconciliationSectionMount: React.FC = () => {
     // UAC-r2 task 147 r1 (owner round 28 item 1): regarding writes re-file through the BFF.
     () =>
       webApi
-        ? buildResolveReview(webApi, handleAssociationsChanged, bffRefile(authenticatedFetch, getBffBaseUrl()))
+        ? buildResolveReview(
+            webApi,
+            handleAssociationsChanged,
+            bffRefile(authenticatedFetch, getBffBaseUrl()),
+            // Task 158 part 3c: the Confirm and Undo status changes, through the same route and fetch.
+            bffAssociationStatus(authenticatedFetch, getBffBaseUrl()),
+          )
         : undefined,
     [webApi, handleAssociationsChanged],
   );

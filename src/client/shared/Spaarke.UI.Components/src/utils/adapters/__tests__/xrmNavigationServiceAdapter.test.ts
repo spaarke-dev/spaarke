@@ -71,7 +71,9 @@ describe('xrmNavigationServiceAdapter.openLookup filters', () => {
   it('passes filters straight through to Xrm.Utility.lookupObjects', async () => {
     const lookupObjects = jest.fn().mockResolvedValue([]);
     (window as { Xrm?: unknown }).Xrm = { WebApi: {}, Utility: { lookupObjects } };
-    const filters = [{ entityLogicalName: 'systemuser', filterXml: '<filter><condition attribute="a" operator="null" /></filter>' }];
+    const filters = [
+      { entityLogicalName: 'systemuser', filterXml: '<filter><condition attribute="a" operator="null" /></filter>' },
+    ];
 
     await createXrmNavigationService().openLookup({ entityType: 'systemuser', filters });
 
@@ -85,5 +87,25 @@ describe('xrmNavigationServiceAdapter.openLookup filters', () => {
     await createXrmNavigationService().openLookup({ entityType: 'contact' });
 
     expect(lookupObjects.mock.calls[0][0]).not.toHaveProperty('filters');
+  });
+
+  it('must fire: passes disableMru: true through to lookupObjects', async () => {
+    const lookupObjects = jest.fn().mockResolvedValue([]);
+    (window as { Xrm?: unknown }).Xrm = { WebApi: {}, Utility: { lookupObjects } };
+
+    await createXrmNavigationService().openLookup({ entityType: 'sprk_organization', disableMru: true });
+
+    expect(lookupObjects.mock.calls[0][0]).toHaveProperty('disableMru', true);
+  });
+
+  it('must not fire: sends no disableMru key when it is not set or false', async () => {
+    const lookupObjects = jest.fn().mockResolvedValue([]);
+    (window as { Xrm?: unknown }).Xrm = { WebApi: {}, Utility: { lookupObjects } };
+
+    await createXrmNavigationService().openLookup({ entityType: 'contact' });
+    await createXrmNavigationService().openLookup({ entityType: 'contact', disableMru: false });
+
+    expect(lookupObjects.mock.calls[0][0]).not.toHaveProperty('disableMru');
+    expect(lookupObjects.mock.calls[1][0]).not.toHaveProperty('disableMru');
   });
 });

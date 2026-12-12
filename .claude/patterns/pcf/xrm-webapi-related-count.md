@@ -2,14 +2,14 @@
 
 > **Last Reviewed**: 2026-07-04
 > **Reviewed By**: record-header-and-notepad-r1 UAT (v1.0.11 → v1.0.17)
-> **Status**: Verified — deployed to `MatterHeaderPcf` v1.0.17 with a `sprk_todo` badge and a `sprk_memo` badge, both showing accurate live counts.
+> **Status**: Verified — deployed to `MatterHeaderPcf` v1.0.17 with a `sprk_todo` badge and a `sprk_memo` badge, both showing accurate live counts. (`MatterHeaderPcf` was retired 2026-12-07, #3095; the `RecordHeader` PCF carries the badges now.)
 
 ## When
 
 You have a PCF (or any host-context surface) that needs to display a count of related records as a badge overlay on an icon — the "17 new to-dos" / "3 memos" / "5 attachments" pattern. Count fetched via `Xrm.WebApi` (host-context surface, ADR-028 boundary — no BFF).
 
 Typical uses:
-- Toolbar-icon counters on the Record Header PCF (`MatterHeaderPcf` today; generalized to one configurable control per `projects/record-header-and-notepad-r2/design.md` — there is no per-entity `ProjectHeaderPcf` / `InvoiceHeaderPcf`)
+- Toolbar-icon counters on the `RecordHeader` PCF (the one configurable control per `projects/record-header-and-notepad-r2/design.md` — there is no per-entity `ProjectHeaderPcf` / `InvoiceHeaderPcf`)
 - Any icon that says "look here — there are N things"
 
 ## Read These Files

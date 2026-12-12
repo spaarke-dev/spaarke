@@ -186,6 +186,5 @@ describe('apiBase', () => {
         expect(response.json).toHaveBeenCalledTimes(1);
       });
     });
-
   });
 });

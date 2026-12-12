@@ -8,7 +8,7 @@
 Building a full navigation page or side pane hosted in a Dataverse Model-Driven App, deployed as a single self-contained HTML web resource. Use PCF instead if the UI is embedded in a form (field, subgrid, tab).
 
 ## Read These Files
-1. `src/solutions/EventsPage/vite.config.ts` — canonical Vite config: `viteSingleFile`, `assetsInlineLimit`, `manualChunks: undefined`
+1. `src/solutions/vite.wizard.shared.ts` — the shared code-page Vite factory (`createCodePageViteConfig`): `viteSingleFile`, `assetsInlineLimit`, `manualChunks: undefined`; `src/solutions/EventsPage/vite.config.ts` shows a page calling it (#3052)
 2. `src/solutions/EventsPage/src/main.tsx` — React 18 `createRoot` entry point
 3. `src/solutions/EventsPage/src/App.tsx` — `FluentProvider` + theme wiring skeleton
 4. `src/solutions/EventsPage/src/providers/ThemeProvider.ts` — `resolveTheme()` + `setupThemeListener()` (copy for new pages)
@@ -22,7 +22,7 @@ Building a full navigation page or side pane hosted in a Dataverse Model-Driven 
 - **ADR-026**: Single self-contained HTML output required; no code splitting, no separate asset files
 
 ## Key Rules
-- `viteSingleFile()` + `assetsInlineLimit: 100000000` + `manualChunks: undefined` are all mandatory for single-file output
+- `viteSingleFile()` + `assetsInlineLimit: 100000000` + `manualChunks: undefined` are all mandatory for single-file output; build through `createCodePageViteConfig` (which sets them) rather than copying a standalone config
 - Never use React Router — client-side routing has no meaning inside Dataverse
 - Always guard Xrm access: `const xrm = getXrm(); if (!xrm) return;` — code also runs in dev server
 - BFF-calling pages MUST call `await initAuth({...})` from `@spaarke/auth` before `createRoot`; consume tokens via `useAuth()` (React) or `authenticatedFetch` (non-React). NEVER use module-level `getMsalClientId()` calls or add `accessToken: string` props (v2 contract per ADR-028)

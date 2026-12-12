@@ -386,7 +386,7 @@ export function FindSimilarApp(props: IFindSimilarAppProps) {
         // Path A: use existing document ID directly
         documentId = selectedRecord.id;
       } else if (selectedFile) {
-        // Path B: upload file to BFF, get temp documentId
+        // Path B: upload file to BFF, get an upload id (held for this user for an hour)
         const formData = new FormData();
         formData.append("file", selectedFile);
 

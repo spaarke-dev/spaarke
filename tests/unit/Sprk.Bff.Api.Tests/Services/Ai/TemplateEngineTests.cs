@@ -23,6 +23,30 @@ public class TemplateEngineTests
         _engine = new TemplateEngine(_loggerMock.Object);
     }
 
+    #region ConvertJsonElement numbers (#3432)
+
+    [Fact]
+    public void ConvertJsonElement_SixteenDigitInteger_RendersInFull()
+    {
+        using var doc = System.Text.Json.JsonDocument.Parse("{\"accountNumber\":1234567890123456}");
+        var context = (Dictionary<string, object?>)TemplateEngine.ConvertJsonElement(doc.RootElement)!;
+
+        context["accountNumber"].Should().BeOfType<long>().Which.Should().Be(1234567890123456L);
+        _engine.Render("Acct {{accountNumber}}", context).Should().Be("Acct 1234567890123456");
+    }
+
+    [Fact]
+    public void ConvertJsonElement_FractionalNumber_StillRendersAsBefore()
+    {
+        using var doc = System.Text.Json.JsonDocument.Parse("{\"rate\":1500.25}");
+        var context = (Dictionary<string, object?>)TemplateEngine.ConvertJsonElement(doc.RootElement)!;
+
+        context["rate"].Should().BeOfType<double>().Which.Should().Be(1500.25);
+        _engine.Render("{{rate}}", context).Should().Be("1500.25");
+    }
+
+    #endregion
+
     #region Simple Variable Substitution
 
     [Fact]

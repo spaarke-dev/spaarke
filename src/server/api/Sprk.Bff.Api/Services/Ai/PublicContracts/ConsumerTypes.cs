@@ -402,10 +402,113 @@ public static class ConsumerTypes
 
     /// <summary>
     /// <see cref="IInvoiceAi.DraftFirmNoticeAsync"/> — firm-notice prose drafting (spec
-    /// <c>INVOICE-FIRM-NOTICE@v1</c>, FR-50). Binding + Action seeded by ebilling-r1 task 131, which also adds
-    /// this constant to <see cref="All"/>.
+    /// <c>INVOICE-FIRM-NOTICE@v1</c>, FR-50). Action <c>invoice-firm-notice</c> + Binding mirrored by ebilling-r1 task 131
+    /// (<c>infra/dataverse/actions/invoice-firm-notice.action.json</c>, <c>sprk_playbookconsumer-rows.json</c>; live seeding
+    /// is task 136's deploy order, with the BFF); this constant is in <see cref="All"/> from the same change.
     /// </summary>
     public const string InvoiceFirmNotice = "invoice-firm-notice";
+
+    // ── Agreements / NDA (ai-advanced-capabilities-agreements-r1 + -nda-r1; constants added by spaarke-intake-pipeline-r1 task 005) ──
+    // Their Binding rows were seeded earlier (sprk_playbookconsumer-rows.json), but with no constant here
+    // RoutingConsumerTypeHealthCheck reported each as an Unhealthy row-without-constant on /healthz/catalog. The
+    // chat/Compose clients dispatch by these strings; the constants only make the closed catalog (ADR-039) match the rows.
+
+    /// <summary>
+    /// Reasoning-tier agreement classifier (Action <c>agreement-classify</c>, Binding row in
+    /// <c>infra/dataverse/sprk_playbookconsumer-rows.json</c>). Dispatched deterministically by the
+    /// client's review-intent gate; routing behaviour unchanged by this constant.
+    /// </summary>
+    public const string AgreementClassify = "agreement-classify";
+
+    /// <summary>
+    /// Whole-document advisory NDA review. The consumer type stays <c>nda-review</c> although the bound
+    /// Action was generalised to <c>agreement-review</c> (the asymmetry is intentional; see the row's
+    /// <c>$comment-agreements-r1-002</c>).
+    /// </summary>
+    public const string NdaReview = "nda-review";
+
+    /// <summary>
+    /// Plain-language explainer of the firm NDA standard (Action <c>nda-standard-summary</c>, Binding row in
+    /// <c>infra/dataverse/sprk_playbookconsumer-rows.json</c>).
+    /// </summary>
+    public const string NdaStandardSummary = "nda-standard-summary";
+
+    // ── Intake pipeline (spaarke-intake-pipeline-r1 task 012, FR-08) ──
+
+    /// <summary>
+    /// Intake harness selection. <c>IntakeHarnessRegistry</c> resolves this consumer type with
+    /// <c>consumerCode</c> = the request type and a <see cref="RoutingContext"/> carrying
+    /// <see cref="RoutingContext.RequestType"/> (and <see cref="RoutingContext.DocumentType"/> when
+    /// classified); the matched row's <see cref="Binding.ConsumerCode"/> is the harness key. One
+    /// row per harness in <c>infra/dataverse/sprk_playbookconsumer-rows.json</c> (first: <c>nda</c>).
+    /// Never chat/loop-projected (no tool description, no chips, no event bindings).
+    /// </summary>
+    public const string IntakeHarness = "intake-harness";
+
+    /// <summary>
+    /// App-only NDA edit plan (Action <c>agreement-edit-plan</c>, Binding row in
+    /// <c>infra/dataverse/sprk_playbookconsumer-rows.json</c>; spaarke-intake-pipeline-r1 task 004, FR-02).
+    /// Reached only through <see cref="IAgreementAi.BuildEditPlanAsync"/> (never chat/loop-projected: the Binding
+    /// carries no tool description). The model writes topic-keyed edits against the pinned NDA standard; the facade
+    /// completes and validates the plan. <c>agreement-review</c>'s closed output contract is not involved.
+    /// </summary>
+    public const string AgreementEditPlan = "agreement-edit-plan";
+
+    /// <summary>
+    /// App-only rewrite of the NDA edits that were refused (Action <c>agreement-edit-replan</c>, Binding row in
+    /// <c>infra/dataverse/sprk_playbookconsumer-rows.json</c>; spaarke-intake-pipeline-r1 task 015b, FR-09f). One call per run,
+    /// reached only through <see cref="IAgreementAi.ReplanRefusedEditsAsync"/> (never chat/loop-projected: the Binding carries no
+    /// tool description). Returns at most one replacement per refused edit, on the same topic; the facade pre-checks each one by exact match.
+    /// </summary>
+    public const string AgreementEditReplan = "agreement-edit-replan";
+
+    // ── Assistant surface launches + Compose click-path edits (constants added by fix/ai-catalog-boot-drift) ──
+    // Their Binding rows were seeded earlier (live on spaarkedev1; list-tasks and the two compose-* rows are also in
+    // sprk_playbookconsumer-rows.json), but with no constant here RoutingConsumerTypeHealthCheck reported each as an
+    // Unhealthy row-without-constant at every boot. The clients dispatch by these strings; the constants only make the
+    // closed catalog (ADR-039) match the rows. Routing behaviour unchanged.
+
+    /// <summary>
+    /// "My Tasks" view (spaarkeai-assistant-enhancements-r1 task 050). Action <c>list-tasks</c>, Binding row in
+    /// <c>infra/dataverse/sprk_playbookconsumer-rows.json</c> with the <c>surface_launch</c> disposition: the client
+    /// (<c>surfaceLaunchRegistry.ts</c>) opens the My Tasks workspace grid tab. Read-only; routing behaviour unchanged
+    /// by this constant.
+    /// </summary>
+    public const string ListTasks = "list-tasks";
+
+    /// <summary>
+    /// Personal To Do creation (spaarkeai-assistant-enhancements-r1 task 002, FR-A1/FR-A2). Action
+    /// <c>CREATE-TODO@v1</c>, Binding live on spaarkedev1 (dev export
+    /// <c>scripts/seed-data/ai-content/sprk_playbookconsumer.json</c>) with the <c>surface_launch</c> disposition:
+    /// the client (<c>surfaceLaunchRegistry.ts</c> / <c>launchSurface.ts</c>) opens the <c>sprk_todo</c> form, which
+    /// owns the write. Routing behaviour unchanged by this constant.
+    /// </summary>
+    public const string CreateTodo = "create-todo";
+
+    /// <summary>
+    /// Project creation (spaarkeai-assistant-enhancements-r1, UAT1 2026-07-18; mirror of <see cref="CreateMatter"/>).
+    /// Action <c>CREATE-PROJECT@v1</c> (<c>scripts/Author-CreateProjectCapability.ps1</c>), Binding live on spaarkedev1
+    /// (dev export <c>scripts/seed-data/ai-content/sprk_playbookconsumer.json</c>) with the <c>surface_launch</c>
+    /// disposition: the drafted proposal pre-seeds the Create Project wizard, which owns the write. Routing behaviour
+    /// unchanged by this constant.
+    /// </summary>
+    public const string CreateProject = "create-project";
+
+    /// <summary>
+    /// Compose toolbar "Make more concise" (ai-advanced-capabilities-nda-r1, Contextual AI Tool Library phase 3).
+    /// Action <c>compose-make-concise</c>, Binding row in <c>infra/dataverse/sprk_playbookconsumer-rows.json</c> with
+    /// the <c>compose</c> disposition (a pending track-change on the selected clause). Dispatched by the Compose
+    /// click-path; routing behaviour unchanged by this constant.
+    /// </summary>
+    public const string ComposeMakeConcise = "compose-make-concise";
+
+    /// <summary>
+    /// Compose toolbar "Describe a change" (ai-advanced-capabilities-nda-r1, Contextual AI Tool Library phase 3).
+    /// Action <c>compose-rewrite-instruction</c>, Binding row in <c>infra/dataverse/sprk_playbookconsumer-rows.json</c>
+    /// with the <c>compose</c> disposition; takes the selection plus a free-text instruction. Dispatched by the Compose
+    /// click-path; routing behaviour unchanged by this constant.
+    /// </summary>
+    public const string ComposeRewriteInstruction = "compose-rewrite-instruction";
 
     /// <summary>
     /// Read-only list of all consumer-type constants. Intended for startup
@@ -445,5 +548,17 @@ public static class ConsumerTypes
         InvoiceLineCode,
         InvoiceCodeSetMatch,
         BillingRuleDraft,
+        InvoiceFirmNotice,
+        AgreementClassify,
+        NdaReview,
+        NdaStandardSummary,
+        IntakeHarness,
+        AgreementEditPlan,
+        AgreementEditReplan,
+        ListTasks,
+        CreateTodo,
+        CreateProject,
+        ComposeMakeConcise,
+        ComposeRewriteInstruction,
     };
 }

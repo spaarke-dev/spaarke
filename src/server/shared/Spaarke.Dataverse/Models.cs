@@ -112,11 +112,144 @@ public class CreateDocumentRequest
     /// </summary>
     [JsonIgnore]
     public bool RestrictedBySubmission { get; set; }
+
+    /// <summary>
+    /// The record the new document is filed to (its association lookup), written IN the create
+    /// (field-mapping-server-write-path-r1 task 030b, FR-18, word gaps G1/G2). Set only through
+    /// <see cref="DocumentAssociationMap.TryApply(CreateDocumentRequest, string?, Guid?)"/>; null files the document nowhere.
+    /// </summary>
+    /// <remarks>
+    /// <para><b>Why in the create.</b> A document has no stamp column of its own: its root (write-path invariant I-1) is read
+    /// from this lookup, and its owner (I-6) is decided over it. Written in a follow-up update, a document existed, however
+    /// briefly, filed nowhere, and stayed so when that update failed.</para>
+    /// <para>🔒 <b>Never bound from a request body</b> (<see cref="JsonIgnoreAttribute"/>), for the same reason as
+    /// <see cref="OwningTeamId"/>: <c>POST /api/v1/documents</c> binds this class directly, and a client-chosen association would
+    /// file a document to a record whose AppendTo nobody checked.</para>
+    /// <para>The setter is internal: outside this assembly the association is set only through
+    /// <see cref="DocumentAssociationMap.TryApply(CreateDocumentRequest, string?, Guid?)"/>, and the create's stager refuses a
+    /// column that is not one of the map's.</para>
+    /// </remarks>
+    [JsonIgnore]
+    public DocumentAssociationBind? Association { get; internal set; }
+
+    /// <summary>
+    /// The records of an email's filing that go in the <c>sprk_related{type}</c> columns, written IN the create beside
+    /// <see cref="Association"/> (spaarkeai-word-add-in-r1 task 155a): an email document created after its communication C exists
+    /// takes C's WHOLE filing in one write, the governing record in <see cref="Association"/> and every other record here. Null
+    /// writes nothing.
+    /// </summary>
+    /// <remarks>
+    /// <para>Set only through <see cref="EmailDocumentFilingMap.TryApply(CreateDocumentRequest, IReadOnlyDictionary{string, Microsoft.Xrm.Sdk.EntityReference?})"/>
+    /// over the plan <c>EmailDocumentFilingMirror.CreateFiling</c> decided: the column choice is the mapping's, never a second table.
+    /// The create's stager refuses a column that is not one of <see cref="EmailDocumentFilingMap.RelatedFields"/> with its verified
+    /// target, an empty id, a column twice, and a column <see cref="Association"/> already holds.</para>
+    /// <para>🔒 <b>Never bound from a request body</b> (<see cref="JsonIgnoreAttribute"/>), for the same reason as
+    /// <see cref="Association"/>: <c>POST /api/v1/documents</c> binds this class directly, and a client-chosen filing would file a
+    /// document to records whose AppendTo nobody checked. The setter is internal.</para>
+    /// </remarks>
+    [JsonIgnore]
+    public IReadOnlyList<DocumentAssociationBind>? RelatedFiling { get; internal set; }
+
+    /// <summary>
+    /// The document this one belongs to (an email attachment's email document), written as <c>sprk_parentdocument</c> IN the
+    /// create (field-mapping-server-write-path-r1 task 034). An attachment carries its parent link in the create; null for
+    /// every caller that has no parent document.
+    /// </summary>
+    /// <remarks>
+    /// 🔒 <b>Never bound from a request body</b> (<see cref="JsonIgnoreAttribute"/>), for the same reason as
+    /// <see cref="OwningTeamId"/>: <c>POST /api/v1/documents</c> binds this class directly, and a client-chosen parent would
+    /// attach a document to one the caller cannot see.
+    /// </remarks>
+    [JsonIgnore]
+    public Guid? ParentDocumentLookup { get; set; }
+
+    /// <summary>
+    /// The SharePoint Embedded file the new document points at, written IN the create (field-mapping-server-write-path-r1
+    /// task 030b): <c>sprk_graphdriveid</c>, <c>sprk_graphitemid</c> with its field-secured copy
+    /// (<see cref="DocumentPointerBinding.BoundItemIdColumn"/>, same write, same value), and <c>sprk_filepath</c> when known.
+    /// The Office creates set it: their upload runs before the create, so the pointer is final when the row is written.
+    /// Null for every other caller.
+    /// </summary>
+    /// <remarks>
+    /// 🔒 <b>Never bound from a request body</b> (<see cref="JsonIgnoreAttribute"/>), for the same reason as
+    /// <see cref="OwningTeamId"/>: <c>POST /api/v1/documents</c> binds this class directly, and only the server places a file.
+    /// </remarks>
+    [JsonIgnore]
+    public DocumentFilePointer? FilePointer { get; set; }
+
+    /// <summary>
+    /// The <c>sprk_servicerequest</c> the new document is filed on, written as <c>sprk_relatedservicerequest</c> IN the create
+    /// (spaarke-intake-pipeline-r1 task 015: the NDA harness files its outputs on the request they answer). Null for every other
+    /// caller.
+    /// </summary>
+    /// <remarks>
+    /// <para>A dedicated property rather than an entry of <see cref="DocumentAssociationMap"/>: the map is the closed set of
+    /// association types a CALLER may name (it is kept in lockstep with the access filter), and no caller names a service request.
+    /// The intake harness sets this from the run it is persisting, never from input.</para>
+    /// <para>🔒 <b>Never bound from a request body</b> (<see cref="JsonIgnoreAttribute"/>), for the same reason as
+    /// <see cref="OwningTeamId"/>: <c>POST /api/v1/documents</c> binds this class directly, and a client-chosen link would file a
+    /// document on a request the caller cannot see.</para>
+    /// </remarks>
+    [JsonIgnore]
+    public Guid? RelatedServiceRequestId { get; set; }
+
+    /// <summary>
+    /// The standard the document was produced against, for example "Spaarke NDA – Mutual v1.3", written as
+    /// <c>sprk_sourcestandard</c> IN the create (spaarke-intake-pipeline-r1 task 015, NFR-09: every output records the pinned
+    /// standard version). Null writes nothing. 🔒 Never bound from a request body, as <see cref="OwningTeamId"/>.
+    /// </summary>
+    [JsonIgnore]
+    public string? SourceStandard { get; set; }
+
+    /// <summary>
+    /// The document's <c>sprk_sourcetype</c> option value, written IN the create (spaarkeai-word-add-in-r1 task 155g). The Office
+    /// save sets Email Attachment (659490004) for an attachment saved on its own, so the document is an email document of its
+    /// communication from its first write (<c>EmailDocumentClassifier</c>) and follows a later re-file of it. Null writes nothing.
+    /// </summary>
+    /// <remarks>
+    /// <para><b>Why in the create.</b> Written in a follow-up update, a failed update left the document hand-linked
+    /// (<c>LinkedOnly</c>): it stayed on its record when its communication was later re-filed to a secure one.</para>
+    /// <para>🔒 <b>Never bound from a request body</b> (<see cref="JsonIgnoreAttribute"/>), for the same reason as
+    /// <see cref="OwningTeamId"/>: <c>POST /api/v1/documents</c> binds this class directly, and a client-chosen email
+    /// classification would decide whether a document moves with a communication.</para>
+    /// </remarks>
+    [JsonIgnore]
+    public int? SourceType { get; set; }
+
+    /// <summary>
+    /// The document's <c>sprk_isemailarchive</c> flag, written IN the create (spaarkeai-word-add-in-r1 task 155g). The Office save
+    /// sets it for an email's <c>.eml</c>, so the document is its communication's archive from its first write. Null writes nothing.
+    /// </summary>
+    /// <remarks>
+    /// <para><b>Why in the create.</b> Written in a follow-up update, a failed update left the <c>.eml</c> hand-linked
+    /// (<c>LinkedOnly</c>): it stayed on its record when its communication was later re-filed to a secure one.</para>
+    /// <para>🔒 <b>Never bound from a request body</b> (<see cref="JsonIgnoreAttribute"/>), for the same reason as
+    /// <see cref="OwningTeamId"/>: <c>POST /api/v1/documents</c> binds this class directly, and the archive flag is a BFF-owned
+    /// column (the archive link sweep turns it into a communication link).</para>
+    /// </remarks>
+    [JsonIgnore]
+    public bool? IsEmailArchive { get; set; }
 }
 
 /// <summary>
-/// The ONE place that maps a caller-supplied association type onto an
-/// <see cref="UpdateDocumentRequest"/>'s lookup field.
+/// The SharePoint Embedded file a <see cref="CreateDocumentRequest"/> points its new document at (task 030b).
+/// </summary>
+/// <param name="DriveId">The container's drive id (<c>sprk_graphdriveid</c>).</param>
+/// <param name="ItemId">The drive item id (<c>sprk_graphitemid</c> and its bound copy).</param>
+/// <param name="WebUrl">The item's web URL (<c>sprk_filepath</c>); null writes nothing.</param>
+public sealed record DocumentFilePointer(string DriveId, string ItemId, string? WebUrl);
+
+/// <summary>
+/// One <c>sprk_document</c> association lookup and the record it points at, as a create writes it (task 030b):
+/// <c>document[Field.LogicalName] = EntityReference(Field.TargetEntityLogicalName, RecordId)</c>.
+/// </summary>
+/// <param name="Field">The lookup, always an entry of <see cref="DocumentLinkFields.All"/>.</param>
+/// <param name="RecordId">The record the document is filed to.</param>
+public sealed record DocumentAssociationBind(DocumentLinkField Field, Guid RecordId);
+
+/// <summary>
+/// The ONE place that maps a caller-supplied association type onto a document's lookup field: an
+/// <see cref="UpdateDocumentRequest"/>'s, or (task 030b) the association a <see cref="CreateDocumentRequest"/> is created with.
 /// </summary>
 /// <remarks>
 /// <para>Created 2026-09-03 (unified-access-control-r2 item 7). It replaces <b>four</b> hand-written
@@ -149,7 +282,7 @@ public static class DocumentAssociationMap
 {
     /// <summary>
     /// Every association spelling a caller may send, mapped to the entity's logical name. The ONE alias table:
-    /// <see cref="TryApply"/> resolves through it, and so does record ownership (task 080), which needs the
+    /// <see cref="TryApply(UpdateDocumentRequest, string?, Guid?)"/> resolves through it, and so does record ownership (task 080), which needs the
     /// target's logical name to read its business unit. Two tables would drift exactly the way the four
     /// switches this class replaced did.
     /// </summary>
@@ -245,6 +378,370 @@ public static class DocumentAssociationMap
             default:
                 return false;
         }
+    }
+
+    /// <summary>
+    /// The association column a create writes for each logical name, the same column
+    /// <see cref="TryApply(UpdateDocumentRequest, string?, Guid?)"/>'s property is written to
+    /// (<c>DataverseServiceClientImpl.UpdateDocumentAsync</c>). Event, To Do and contact are in the <c>sprk_related*</c> family.
+    /// </summary>
+    private static readonly IReadOnlyDictionary<string, string> AssociationColumnByLogicalName =
+        new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+        {
+            ["sprk_matter"] = "sprk_matter",
+            ["sprk_project"] = "sprk_project",
+            ["sprk_invoice"] = "sprk_invoice",
+            ["sprk_workassignment"] = "sprk_workassignment",
+            ["sprk_event"] = "sprk_relatedevent",
+            ["sprk_todo"] = "sprk_relatedtodo",
+            ["contact"] = "sprk_relatedcontact",
+        };
+
+    /// <summary>
+    /// Field-mapping-server-write-path-r1 task 030b (FR-18): put the association on the CREATE, so the document is filed
+    /// from its first write. Same spellings and same columns as the update overload; the column is the
+    /// <see cref="DocumentLinkFields.All"/> entry, so its target table is the verified one.
+    /// </summary>
+    /// <returns>As the update overload: <see langword="false"/> when the type has no <c>sprk_document</c> column or the id
+    /// is empty, and nothing is set.</returns>
+    public static bool TryApply(CreateDocumentRequest request, string? entityTypeOrAlias, Guid? recordId)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+
+        if (!TryResolveAssociationField(entityTypeOrAlias, recordId, out var field))
+            return false;
+
+        request.Association = new DocumentAssociationBind(field, recordId!.Value);
+        return true;
+    }
+
+    /// <summary>
+    /// Ontology task 177 A3 (D-218, uac-r2 Option A): the raw-row form of the create's association — the same choice of column
+    /// and verified target as <see cref="TryApply(CreateDocumentRequest, string?, Guid?)"/>, staged onto a <c>sprk_document</c>
+    /// <see cref="Microsoft.Xrm.Sdk.Entity"/> as <c>[column] = EntityReference(target table, id)</c>, exactly as
+    /// <c>DataverseServiceClientImpl.StageDocumentAssociation</c> writes it. For a create that builds its row itself because
+    /// its columns are not on <see cref="CreateDocumentRequest"/> (the archived outgoing <c>.eml</c>). It sets the link and
+    /// touches nothing else; this map stays the only thing that chooses the field and its target.
+    /// </summary>
+    /// <returns>As the request overloads: <see langword="false"/> when the type has no <c>sprk_document</c> column or the id is
+    /// empty, and nothing is set.</returns>
+    /// <exception cref="ArgumentException"><paramref name="document"/> is not a <c>sprk_document</c> row.</exception>
+    public static bool TryApply(Microsoft.Xrm.Sdk.Entity document, string? entityTypeOrAlias, Guid? recordId)
+    {
+        ArgumentNullException.ThrowIfNull(document);
+        if (!string.Equals(document.LogicalName, "sprk_document", StringComparison.Ordinal))
+            throw new ArgumentException("A document association is staged only onto a sprk_document row.", nameof(document));
+
+        if (!TryResolveAssociationField(entityTypeOrAlias, recordId, out var field))
+            return false;
+
+        document[field.LogicalName] = new Microsoft.Xrm.Sdk.EntityReference(field.TargetEntityLogicalName, recordId!.Value);
+        return true;
+    }
+
+    /// <summary>The one choice both create forms make: the <see cref="DocumentLinkFields.All"/> entry of the association column
+    /// for <paramref name="entityTypeOrAlias"/>, or <see langword="false"/> when the type has none or the id is empty.</summary>
+    private static bool TryResolveAssociationField(string? entityTypeOrAlias, Guid? recordId, out DocumentLinkField field)
+    {
+        field = null!;
+        if (!recordId.HasValue || recordId.Value == Guid.Empty)
+            return false;
+
+        if (AssociationFieldFor(entityTypeOrAlias) is not { } resolved)
+            return false;
+
+        field = resolved;
+        return true;
+    }
+
+    /// <summary>
+    /// The association column a create writes for <paramref name="entityTypeOrAlias"/> (its <see cref="DocumentLinkFields.All"/>
+    /// entry), or <see langword="null"/> when the type has none: THE choice <see cref="TryApply(Microsoft.Xrm.Sdk.Entity, string?, Guid?)"/>
+    /// makes, asked without writing. <c>EmailDocumentFilingMap.GoverningOf</c> asks it so the email documents' direct
+    /// slot follows D-218's archive link without a second table list (spaarkeai-word-add-in-r1 task 154).
+    /// </summary>
+    public static DocumentLinkField? AssociationFieldFor(string? entityTypeOrAlias) =>
+        ToLogicalName(entityTypeOrAlias) is { } logicalName
+        && AssociationColumnByLogicalName.TryGetValue(logicalName, out var column)
+            ? DocumentLinkFields.All.Single(f => string.Equals(f.LogicalName, column, StringComparison.Ordinal))
+            : null;
+
+    /// <summary>
+    /// Whether <paramref name="field"/> is one of the association columns a create may write, with its verified target: an
+    /// <see cref="AssociationColumnByLogicalName"/> column, as its <see cref="DocumentLinkFields.All"/> entry names it. The
+    /// create's stager (<c>DataverseServiceClientImpl.StageDocumentAssociation</c>) refuses any other.
+    /// </summary>
+    internal static bool IsAssociationField(DocumentLinkField field) =>
+        field is not null
+        && AssociationColumnByLogicalName.Values.Contains(field.LogicalName, StringComparer.Ordinal)
+        && DocumentLinkFields.All.Contains(field);
+}
+
+/// <summary>
+/// THE mapping from an email communication's filing to its email documents' record lookups (spaarkeai-word-add-in-r1 task 154,
+/// invariant E-1: every email document of a communication that FOLLOWS it carries the communication's filing — uac-r2 gate F1:
+/// a document follows when every record it is filed to, through any of its filing links (not only the <see cref="OwnedColumns"/>),
+/// is one the communication was filed to before the move; one filed on its own elsewhere is never written by the mirror).
+/// Option A (owner 2026-12-05; supersedes the 2026-12-04 related-only rule): the communication's GOVERNING record (<c>GoverningOf</c>: the record
+/// D-218's archive link links — the first of its records, primary first and then in <c>RegardingFieldMap.All</c> order, that
+/// <see cref="DocumentAssociationMap"/> maps) goes to the column that map gives it. That is the DIRECT lookup of its table
+/// (<c>sprk_matter</c>, <c>sprk_project</c>, <c>sprk_invoice</c>, <c>sprk_workassignment</c>) for those four tables; for an
+/// event or a contact it is a related column, and then nothing goes direct. Every other record goes to its table's
+/// <c>sprk_related{type}</c> column. That is the shape every create path already writes, so the readers that follow only the
+/// direct lookup (form subgrids, the external record lists, Matter search, the graph) keep showing the document. One mapping,
+/// read by the email documents' create-time filing (<c>EmailDocumentFilingMirror.CreateFiling</c>, which keeps D-218's direct
+/// link), the re-file mirror (<c>EmailDocumentFilingMirror</c>), the no-caller re-file's K1 check (<c>DocumentRefileCore</c>) and
+/// task 158's alignment pass; never a copy, so none of them can disagree about which record is direct.
+/// </summary>
+/// <remarks>
+/// <para><b>Owned columns.</b> The four <see cref="DirectFields"/> and the eight <see cref="RelatedFields"/>: each is set to the
+/// record the communication's filing puts there, or cleared when it puts none (a stale direct or related value the mirror owns).
+/// Every other document column is never touched: <c>sprk_relatedcommunication</c> and <c>sprk_parentdocument</c> (what makes the
+/// row an email document), <c>sprk_email</c>, <c>sprk_relatedagreement</c>, <c>sprk_relatedtodo</c> and
+/// <c>sprk_relatedvendororg</c> (no regarding column of a communication derives them).</para>
+/// <para><b>Not derivable.</b> A communication filed to a budget, report card, analysis or account has no document column for that
+/// record (<c>sprk_document</c> has none), so that record is not mirrored.</para>
+/// <para>Component Justification (CLAUDE.md §11): (1) Existing — <see cref="DocumentAssociationMap"/> chooses ONE column per type
+/// for a caller's association, the direct family first; <see cref="DocumentLinkFields"/> lists the columns with no choice.
+/// (2) Extension — this is the communication-side view over the same verified <see cref="DocumentLinkFields.All"/> entries
+/// (no column is named twice): it places a whole filing (a governing record and its other records), which a single association does not
+/// have. (3) Cost of doing nothing — the mirror, the archive create and task 158 would each pick columns of their own, and an
+/// email document could carry a filing that differs between them.</para>
+/// </remarks>
+public static class EmailDocumentFilingMap
+{
+    /// <summary>Target table → the <c>sprk_related{type}</c> column a record of that table is written to when it is not the
+    /// governing record.</summary>
+    private static readonly IReadOnlyDictionary<string, string> RelatedColumnByTable =
+        new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+        {
+            ["sprk_matter"] = "sprk_relatedmatter",
+            ["sprk_project"] = "sprk_relatedproject",
+            ["sprk_invoice"] = "sprk_relatedinvoice",
+            ["sprk_servicerequest"] = "sprk_relatedservicerequest",
+            ["sprk_workassignment"] = "sprk_relatedworkassignment",
+            ["sprk_event"] = "sprk_relatedevent",
+            ["sprk_organization"] = "sprk_relatedorganization",
+            ["contact"] = "sprk_relatedcontact",
+        };
+
+    /// <summary>Target table → the direct column the communication's GOVERNING record of that table is written to.</summary>
+    private static readonly IReadOnlyDictionary<string, string> DirectColumnByTable =
+        new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+        {
+            ["sprk_matter"] = "sprk_matter",
+            ["sprk_project"] = "sprk_project",
+            ["sprk_invoice"] = "sprk_invoice",
+            ["sprk_workassignment"] = "sprk_workassignment",
+        };
+
+    /// <summary>The eight related columns the mapping sets or clears, as their <see cref="DocumentLinkFields.All"/> entries.</summary>
+    public static readonly IReadOnlyList<DocumentLinkField> RelatedFields = RelatedColumnByTable.Values
+        .Select(column => DocumentLinkFields.All.Single(f => string.Equals(f.LogicalName, column, StringComparison.Ordinal)))
+        .ToArray();
+
+    /// <summary>The four direct columns the mapping sets (the governing record only) or clears, as their
+    /// <see cref="DocumentLinkFields.All"/> entries.</summary>
+    public static readonly IReadOnlyList<DocumentLinkField> DirectFields = DirectColumnByTable.Values
+        .Select(column => DocumentLinkFields.All.Single(f => string.Equals(f.LogicalName, column, StringComparison.Ordinal)))
+        .ToArray();
+
+    /// <summary>Every column the mapping writes (<see cref="RelatedFields"/> then <see cref="DirectFields"/>), logical names.</summary>
+    public static readonly IReadOnlyList<string> OwnedColumns =
+        RelatedFields.Concat(DirectFields).Select(f => f.LogicalName).ToArray();
+
+    /// <summary>The related column a record of <paramref name="targetTable"/> is written to; <see langword="null"/> when the
+    /// table has no document column (not derivable).</summary>
+    public static DocumentLinkField? RelatedFieldFor(string? targetTable) =>
+        !string.IsNullOrWhiteSpace(targetTable) && RelatedColumnByTable.TryGetValue(targetTable.Trim(), out var column)
+            ? RelatedFields.Single(f => string.Equals(f.LogicalName, column, StringComparison.Ordinal))
+            : null;
+
+    /// <summary>The direct column of <paramref name="targetTable"/>, which only the GOVERNING record takes; <see langword="null"/>
+    /// when the table has none (a record of it never goes direct).</summary>
+    public static DocumentLinkField? DirectFieldFor(string? targetTable) =>
+        !string.IsNullOrWhiteSpace(targetTable) && DirectColumnByTable.TryGetValue(targetTable.Trim(), out var column)
+            ? DirectFields.Single(f => string.Equals(f.LogicalName, column, StringComparison.Ordinal))
+            : null;
+
+    /// <summary>Whether <paramref name="field"/> is one of the eight <see cref="RelatedFields"/>, with its verified target (the
+    /// create's stager of <see cref="CreateDocumentRequest.RelatedFiling"/> refuses any other).</summary>
+    internal static bool IsRelatedField(DocumentLinkField field) =>
+        field is not null && RelatedFields.Contains(field);
+
+    /// <summary>
+    /// Spaarkeai-word-add-in-r1 task 155a: puts an email's filing, as <see cref="TargetsFor(IReadOnlyList{Microsoft.Xrm.Sdk.EntityReference}, string?)"/>
+    /// (or the create helper's plan columns) place it, onto <paramref name="request"/> so the create writes it in ONE write: a
+    /// DIRECT column's record becomes <see cref="CreateDocumentRequest.Association"/> (replacing any the caller set), every
+    /// <c>sprk_related{type}</c> column's record goes to <see cref="CreateDocumentRequest.RelatedFiling"/>. Entries that are
+    /// <see langword="null"/> are skipped (the mapping clears those columns on an update; a create writes only what the filing names).
+    /// The caller passes the plan's record lookups only (the plan also carries the Access Permission, which is staged by
+    /// <see cref="CreateDocumentRequest.AccessPermission"/>).
+    /// </summary>
+    /// <returns><see langword="false"/> and nothing set when a record is named for a column the mapping does not own, with the
+    /// wrong target table or an empty id, or the targets name two direct columns; <see langword="true"/> otherwise (also when
+    /// there is nothing to set).</returns>
+    public static bool TryApply(
+        CreateDocumentRequest request, IReadOnlyDictionary<string, Microsoft.Xrm.Sdk.EntityReference?> targets)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        ArgumentNullException.ThrowIfNull(targets);
+
+        DocumentAssociationBind? direct = null;
+        var related = new List<DocumentAssociationBind>();
+        foreach (var (column, target) in targets)
+        {
+            if (target is null)
+                continue;
+
+            if (!OwnedColumns.Contains(column, StringComparer.OrdinalIgnoreCase))
+                return false;
+
+            var field = DocumentLinkFields.All.Single(f => string.Equals(f.LogicalName, column, StringComparison.OrdinalIgnoreCase));
+            if (target.Id == Guid.Empty
+                || !string.Equals(target.LogicalName, field.TargetEntityLogicalName, StringComparison.OrdinalIgnoreCase))
+            {
+                return false;
+            }
+
+            var bind = new DocumentAssociationBind(field, target.Id);
+            if (IsDirectColumn(column))
+            {
+                if (direct is not null)
+                    return false;
+                direct = bind;
+            }
+            else
+            {
+                related.Add(bind);
+            }
+        }
+
+        if (direct is not null)
+            request.Association = direct;
+        if (related.Count > 0)
+            request.RelatedFiling = related;
+        return true;
+    }
+
+    /// <summary>Whether <paramref name="column"/> is one of the four direct columns (set only to the governing record).</summary>
+    public static bool IsDirectColumn(string? column) =>
+        column is not null && DirectColumnByTable.Values.Contains(column.Trim(), StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>The communication column that names its primary record: the regarding pair's id, stored as text.</summary>
+    public const string RegardingRecordIdColumn = "sprk_regardingrecordid";
+
+    /// <summary>
+    /// THE one reading of a communication's filing, shared by every consumer (the archive create, the re-file mirror and the
+    /// no-caller re-file core's own read): the record each of its OWN typed regarding lookups names, in the order of
+    /// <paramref name="regardingFields"/> (<c>RegardingFieldMap.All</c>), each as a reference to the table that map names. A lookup
+    /// that is empty is left out. Never the thread's filing (R6).
+    /// </summary>
+    /// <param name="communication">The <c>sprk_communication</c> row as read, with its regarding lookups.</param>
+    /// <param name="regardingFields">Table → regarding lookup, in priority order: <c>RegardingFieldMap.All</c>.</param>
+    public static IReadOnlyList<Microsoft.Xrm.Sdk.EntityReference> FilingOf(
+        Microsoft.Xrm.Sdk.Entity communication, IReadOnlyList<(string EntityLogicalName, string RegardingField)> regardingFields)
+    {
+        ArgumentNullException.ThrowIfNull(communication);
+        ArgumentNullException.ThrowIfNull(regardingFields);
+        return regardingFields
+            .Select(m => (m.EntityLogicalName, Id: communication.GetAttributeValue<Microsoft.Xrm.Sdk.EntityReference>(m.RegardingField)?.Id ?? Guid.Empty))
+            .Where(r => r.Id != Guid.Empty)
+            .Select(r => new Microsoft.Xrm.Sdk.EntityReference(r.EntityLogicalName, r.Id))
+            .ToArray();
+    }
+
+    /// <summary>
+    /// <paramref name="communication"/>'s governing record as its row stores it: <see cref="GoverningOf(IReadOnlyList{Microsoft.Xrm.Sdk.EntityReference}, string?)"/>
+    /// over <see cref="FilingOf"/> and its <see cref="RegardingRecordIdColumn"/>. Read from the row as the server read it, never
+    /// from a request (uac-r2 condition 1).
+    /// </summary>
+    public static Microsoft.Xrm.Sdk.EntityReference? GoverningOf(
+        Microsoft.Xrm.Sdk.Entity communication, IReadOnlyList<(string EntityLogicalName, string RegardingField)> regardingFields) =>
+        GoverningOf(FilingOf(communication, regardingFields), communication.GetAttributeValue<string>(RegardingRecordIdColumn));
+
+    /// <summary>
+    /// <paramref name="communication"/>'s targets as its row stores them: <see cref="TargetsFor(IReadOnlyList{Microsoft.Xrm.Sdk.EntityReference}, string?)"/>
+    /// over <see cref="FilingOf"/> and its <see cref="RegardingRecordIdColumn"/>.
+    /// </summary>
+    public static IReadOnlyDictionary<string, Microsoft.Xrm.Sdk.EntityReference?> TargetsFor(
+        Microsoft.Xrm.Sdk.Entity communication, IReadOnlyList<(string EntityLogicalName, string RegardingField)> regardingFields) =>
+        TargetsFor(FilingOf(communication, regardingFields), communication.GetAttributeValue<string>(RegardingRecordIdColumn));
+
+    /// <summary>
+    /// THE choice of the communication's GOVERNING record, made as D-218's archive link (ontology task 177 A3,
+    /// <c>CommunicationService.StageArchiveRecordLink</c>, now <c>EmailDocumentFilingMirror.CreateFiling</c>) made it: walk the records primary first (the one of
+    /// <paramref name="filing"/> whose id is <paramref name="pairId"/>, its <c>sprk_regardingrecordid</c>), then in
+    /// <c>RegardingFieldMap.All</c> order, and stop at the first one <see cref="DocumentAssociationMap"/> maps
+    /// (<see cref="DocumentAssociationMap.AssociationFieldFor"/>). A primary that map does not cover (a service request, a budget,
+    /// an organization) falls through to the next mapped record. The governing record goes to the column that map gives it
+    /// (<see cref="TargetsFor(IReadOnlyList{Microsoft.Xrm.Sdk.EntityReference}, string?)"/>): its table's DIRECT column for a
+    /// matter, project, invoice or work assignment; for an event or a contact a related column, and then NOTHING goes direct.
+    /// <see langword="null"/> when no record is mapped. The archive create, the re-file mirror and the no-caller re-file's K1
+    /// check all ask this one function, so they cannot disagree.
+    /// </summary>
+    /// <param name="filing">The communication's records IN <c>RegardingFieldMap.All</c> ORDER (<see cref="FilingOf"/>), each an
+    /// <see cref="Microsoft.Xrm.Sdk.EntityReference"/> whose <see cref="Microsoft.Xrm.Sdk.EntityReference.LogicalName"/> is the
+    /// record's table.</param>
+    /// <param name="pairId">The communication's <c>sprk_regardingrecordid</c> as stored (text); a value naming no record of the
+    /// filing names no primary.</param>
+    public static Microsoft.Xrm.Sdk.EntityReference? GoverningOf(
+        IReadOnlyList<Microsoft.Xrm.Sdk.EntityReference> filing, string? pairId)
+    {
+        ArgumentNullException.ThrowIfNull(filing);
+        var records = filing.Where(r => r is not null && r.Id != Guid.Empty).ToArray();
+        var primaryFirst = Guid.TryParse(pairId?.Trim(), out var pair) && pair != Guid.Empty
+            ? records.Where(r => r.Id == pair).Concat(records)
+            : records;
+
+        return primaryFirst.FirstOrDefault(r => DocumentAssociationMap.AssociationFieldFor(r.LogicalName) is not null);
+    }
+
+    /// <summary>The direct column <paramref name="governing"/> goes to: the column <see cref="DocumentAssociationMap"/> gives its
+    /// table when that column is a direct one (a matter, project, invoice or work assignment); <see langword="null"/> otherwise
+    /// (no governing record, or an event or a contact, whose mapped column is related: nothing goes direct).</summary>
+    public static DocumentLinkField? DirectFieldOfGoverning(Microsoft.Xrm.Sdk.EntityReference? governing) =>
+        governing is not null
+        && DocumentAssociationMap.AssociationFieldFor(governing.LogicalName) is { } mapped
+        && IsDirectColumn(mapped.LogicalName)
+            ? DirectFieldFor(governing.LogicalName)
+            : null;
+
+    /// <summary>
+    /// What every email document of a communication filed to <paramref name="filing"/> holds in each owned column: its governing
+    /// record (<see cref="GoverningOf(IReadOnlyList{Microsoft.Xrm.Sdk.EntityReference}, string?)"/>) in the direct column of its
+    /// table when <see cref="DocumentAssociationMap"/> maps it to one (<see cref="DirectFieldOfGoverning"/>), every other record —
+    /// and a governing event or contact — in its table's related column, and <see langword="null"/> in every owned column the
+    /// filing puts nothing in (cleared). Records of a table with no document column are left out. The filing names at most one
+    /// record per table (one regarding column each); should it name two, the first wins.
+    /// </summary>
+    /// <param name="filing">The communication's records IN <c>RegardingFieldMap.All</c> ORDER (<see cref="FilingOf"/>).</param>
+    /// <param name="pairId">The communication's <c>sprk_regardingrecordid</c> as stored (text).</param>
+    public static IReadOnlyDictionary<string, Microsoft.Xrm.Sdk.EntityReference?> TargetsFor(
+        IReadOnlyList<Microsoft.Xrm.Sdk.EntityReference> filing, string? pairId)
+    {
+        ArgumentNullException.ThrowIfNull(filing);
+        var governing = GoverningOf(filing, pairId);
+        var direct = DirectFieldOfGoverning(governing);
+        var targets = new Dictionary<string, Microsoft.Xrm.Sdk.EntityReference?>(StringComparer.OrdinalIgnoreCase);
+        foreach (var column in OwnedColumns)
+            targets[column] = null;
+
+        foreach (var record in filing)
+        {
+            if (record is null || record.Id == Guid.Empty)
+                continue;
+
+            var isGoverning = governing is not null && governing.Id == record.Id
+                && string.Equals(governing.LogicalName, record.LogicalName, StringComparison.OrdinalIgnoreCase);
+            if (((isGoverning ? direct : null) ?? RelatedFieldFor(record.LogicalName)) is not { } field)
+                continue;
+
+            if (targets[field.LogicalName] is null)
+                targets[field.LogicalName] = new Microsoft.Xrm.Sdk.EntityReference(field.TargetEntityLogicalName, record.Id);
+        }
+
+        return targets;
     }
 }
 
@@ -606,6 +1103,18 @@ public class UpdateDocumentRequest
     /// During dual-write transition, set alongside the legacy <see cref="SearchIndexed"/> = true.
     /// </summary>
     public DateTime? SearchIndexCompletedOn { get; set; }
+
+    /// <summary>
+    /// The PERSON whose change this update records, written as <see cref="DocumentModifierPersonColumn.LogicalName"/>
+    /// (<c>sprk_modifiedbyperson</c>): the BFF writes documents app-only, so <c>modifiedby</c> is usually its application user.
+    /// Set only by a caller that writes a change a person made (the document PUT route, an Office version save, check-in);
+    /// <c>null</c> — the default, and what every system write (indexing stamps, AI profile writes, finalization) leaves —
+    /// writes nothing, so the column keeps the last PERSON's stamp. 🔒 Never bound from a request body
+    /// (<see cref="JsonIgnoreAttribute"/>): <c>PUT /api/v1/documents/{id}</c> binds this class directly, and a client must not
+    /// name who modified a document.
+    /// </summary>
+    [JsonIgnore]
+    public Guid? ModifiedByPersonId { get; set; }
 }
 
 /// <summary>
@@ -627,10 +1136,20 @@ public class DocumentEntity
     public DateTime CreatedOn { get; set; }
     public DateTime ModifiedOn { get; set; }
 
-    /// <summary>Created by user display name. Maps to _createdby_value@OData.Community.Display.V1.FormattedValue.</summary>
+    /// <summary>
+    /// The display name of the person who created the document, from <c>sprk_createdbyperson</c> (GitHub #3677). Not
+    /// <c>createdby</c>: the BFF creates documents app-only, so that column holds its application user. Null when the column is
+    /// empty or was not read.
+    /// </summary>
     public string? CreatedBy { get; set; }
 
-    /// <summary>Last-modified by user display name. Maps to _modifiedby_value@OData.Community.Display.V1.FormattedValue.</summary>
+    /// <summary>
+    /// The display name of the person who last changed the document (GitHub #3677): the <c>modifiedby</c> user when that user is a
+    /// person (a form edit or a client write is then the latest change), otherwise the person in
+    /// <see cref="DocumentModifierPersonColumn.LogicalName"/> (<c>sprk_modifiedbyperson</c>, stamped by the BFF on changes a person
+    /// made). Never the application user; null when neither names a person or the columns were not read. Known limit: a person's
+    /// form edit followed by a system write shows the earlier BFF-stamped person (or none) — no plugin runs on form edits (ADR-002).
+    /// </summary>
     public string? ModifiedBy { get; set; }
 
     // Document Profile fields (populated by AI)
@@ -812,6 +1331,55 @@ public record LookupNavigationMetadata
 }
 
 /// <summary>
+/// One column of a table as its metadata declares it (<see cref="IGenericEntityService.GetColumnMetadataAsync"/>). A
+/// <c>null</c> flag is one the metadata did not state; a reader treats it as unknown and fails closed.
+/// </summary>
+/// <param name="LogicalName">The column's logical name.</param>
+/// <param name="AttributeType">The SDK <c>AttributeTypeCode</c> name (<c>String</c>, <c>Money</c>, <c>Lookup</c>, ...), the same
+/// names as the Web API's <c>AttributeType</c>; <c>null</c> when the metadata gives none.</param>
+/// <param name="IsValidForUpdate">Whether an update may set the column.</param>
+/// <param name="IsSecured">Whether the column is field-secured (column security).</param>
+/// <param name="MaxLength">A text or memo column's maximum length in characters; <c>null</c> for any other column.</param>
+/// <param name="MinValue">A number or Money column's smallest value; <c>null</c> for any other column, or when not stated.</param>
+/// <param name="MaxValue">A number or Money column's largest value; <c>null</c> for any other column, or when not stated.</param>
+/// <param name="Targets">A lookup column's target tables (logical names); <c>null</c> for any other column, or when not stated.</param>
+/// <param name="OptionValues">A choice column's option values (choice, multi-select choice, state, status); <c>null</c> for any
+/// other column, or when not stated.</param>
+/// <param name="ColumnNumber">The column's number in the table (<c>AttributeMetadata.ColumnNumber</c>), the number an update
+/// audit's <c>attributemask</c> lists for a changed column; <c>null</c> when not stated (field-mapping-server-write-path-r1
+/// task 052d: the repair pass's core-pair report decides from it whether an update changed a pair column).</param>
+/// <param name="IsAuditEnabled">Whether the column's changes are audited (<c>AttributeMetadata.IsAuditEnabled</c>); <c>null</c> when
+/// not stated, which a reader treats as "not audited" (fail closed): the core-pair report reads no change history of a column
+/// that is not audited and would otherwise report "no change".</param>
+public sealed record ColumnMetadata(
+    string LogicalName, string? AttributeType, bool? IsValidForUpdate, bool? IsSecured, int? MaxLength,
+    decimal? MinValue = null, decimal? MaxValue = null, IReadOnlyList<string>? Targets = null,
+    IReadOnlyList<int>? OptionValues = null, int? ColumnNumber = null, bool? IsAuditEnabled = null);
+
+/// <summary>
+/// A table's audit facts as its metadata declares them (<see cref="IGenericEntityService.GetTableAuditMetadataAsync"/>). A
+/// <c>null</c> is a fact the metadata did not state; a reader treats it as unknown and fails closed.
+/// </summary>
+/// <param name="ObjectTypeCode">The table's numeric object type code, the value an <c>audit</c> row's <c>objecttypecode</c> is
+/// filtered by (a custom table's code differs per environment, so it is read, never written into code).</param>
+/// <param name="IsAuditEnabled">Whether auditing is on for the table itself.</param>
+public sealed record TableAuditMetadata(int? ObjectTypeCode, bool? IsAuditEnabled);
+
+/// <summary>
+/// A one-to-many relationship of a table along which an Assign (an <c>ownerid</c> write) cascades to the child rows
+/// (<see cref="IGenericEntityService.GetAssignCascadesAsync"/>).
+/// </summary>
+/// <param name="SchemaName">The relationship's schema name.</param>
+/// <param name="ReferencingEntity">The child table (logical name).</param>
+/// <param name="Assign">The relationship's Assign cascade as its metadata states it (<c>Cascade</c>, <c>Active</c>,
+/// <c>UserOwned</c>, ...); <c>null</c> when the metadata does not state it.</param>
+/// <param name="ReferencingAttribute">The child table's lookup column that holds the parent (logical name), from the same
+/// metadata read; <c>null</c> when the metadata does not state it. Field-mapping-server-write-path-r1 task 052f: Repair reads a
+/// row's children along this column, and a relationship without it is read as unknown, never as "no children".</param>
+public sealed record AssignCascadeRelationship(
+    string SchemaName, string ReferencingEntity, string? Assign, string? ReferencingAttribute = null);
+
+/// <summary>
 /// Analysis entity model (sprk_analysis)
 /// </summary>
 public class AnalysisEntity
@@ -842,6 +1410,45 @@ public class AnalysisEntity
 /// "regarding = document" path in FR-D9.
 /// </summary>
 public sealed record AnalysisRegardingTarget(string EntityLogicalName, Guid RecordId, string? RecordName);
+
+/// <summary>
+/// The full set of a <c>sprk_analysis</c> create (<see cref="IAnalysisDataverseService.CreateAnalysisAsync(AnalysisCreateRequest, System.Threading.CancellationToken)"/>):
+/// the positional overload's fields, plus the members a server-side writer with a deterministic id needs (spaarke-intake-pipeline-r1
+/// task 015). The positional overload is this request with only its own fields set, so its callers' behaviour is unchanged.
+/// </summary>
+public sealed record AnalysisCreateRequest
+{
+    /// <summary>
+    /// The primary key to create the row with; null lets Dataverse mint it (every positional caller). A writer that must create
+    /// each record once across redeliveries passes a deterministic id and looks the row up before it creates.
+    /// </summary>
+    public Guid? Id { get; init; }
+
+    /// <summary>The source document (<c>sprk_documentid</c>), as the positional overload's <c>documentId</c>.</summary>
+    public Guid? DocumentId { get; init; }
+
+    public string? Name { get; init; }
+
+    public Guid? PlaybookId { get; init; }
+
+    /// <summary>A matter / project regarding target, as the positional overload's <c>regarding</c>.</summary>
+    public AnalysisRegardingTarget? Regarding { get; init; }
+
+    /// <summary>
+    /// The service request the analysis is regarding (task 015): the ADR-024 regarding field set written on
+    /// <c>sprk_regardingservicerequest</c> (the entity-specific lookup plus the denormalized record id, name, number and record
+    /// type), as <see cref="Regarding"/> writes it for a matter or project. Not set together with <see cref="Regarding"/>.
+    /// </summary>
+    public Guid? RegardingServiceRequestId { get; init; }
+
+    /// <summary>The owning team, resolved by the BFF's <c>IRecordOwnershipResolver</c>. Required (task 146).</summary>
+    public Guid? OwningTeamId { get; init; }
+
+    public Guid? CreatedByPersonId { get; init; }
+
+    /// <summary>The standard the analysis was produced against (<c>sprk_sourcestandard</c>, task 015); null writes nothing.</summary>
+    public string? SourceStandard { get; init; }
+}
 
 /// <summary>
 /// Analysis Action entity model (sprk_analysisaction)
@@ -896,6 +1503,14 @@ public class AnalysisOutputEntity
     /// </summary>
     [JsonIgnore]
     public Guid? CreatedByPersonId { get; set; }
+
+    /// <summary>
+    /// The primary key a NEW output is created with (spaarke-intake-pipeline-r1 task 015: a deterministic id, so a redelivered
+    /// writer creates it once); null lets Dataverse mint it, as before. Separate from <see cref="Id"/>, which is the read model's
+    /// key and never decides a create. Never bound from a body.
+    /// </summary>
+    [JsonIgnore]
+    public Guid? FixedId { get; set; }
 }
 
 // ═══════════════════════════════════════════════════════════════════════════════════════
@@ -999,93 +1614,6 @@ public class EventEntity
     /// <summary>Modified date/time</summary>
     public DateTime ModifiedOn { get; set; }
 }
-
-/// <summary>
-/// Request model for creating a new Event
-/// </summary>
-public class CreateEventRequest
-{
-    /// <summary>Event name (required)</summary>
-    public required string Name { get; set; }
-
-    /// <summary>Description</summary>
-    public string? Description { get; set; }
-
-    /// <summary>Event Type ID</summary>
-    public Guid? EventTypeId { get; set; }
-
-    /// <summary>Base date (sprk_basedate) — a calendar date, written as yyyy-MM-dd (task 098).</summary>
-    public DateOnly? BaseDate { get; set; }
-
-    /// <summary>Due date (sprk_duedate) — a calendar date, written as yyyy-MM-dd (task 098).</summary>
-    public DateOnly? DueDate { get; set; }
-
-    /// <summary>Priority (sprk_priority) — live <see cref="EventPriority"/> value: Low 100000000 … Urgent 100000003.</summary>
-    public int? Priority { get; set; }
-
-    // ── The ADR-024 regarding write set (unified-access-control-r2 task 159, #1098). Every value is RESOLVED BY
-    //    THE BFF (this library cannot reach CoreAncestorResolver or the record-type catalog) and passed here as
-    //    plain values; DataverseWebApiService.BuildCreateEventPayload only shapes them. Set all of them together
-    //    with RegardingRecordType/RegardingRecordId, or none.
-
-    /// <summary>Regarding record type (the API's 0-7 <see cref="Spaarke.Dataverse.RegardingRecordType"/>; names the typed lookup).</summary>
-    public int? RegardingRecordType { get; set; }
-
-    /// <summary>Regarding record ID.</summary>
-    public Guid? RegardingRecordId { get; set; }
-
-    /// <summary>Regarding record display name (server-resolved for matter/project, otherwise the request's).</summary>
-    public string? RegardingRecordName { get; set; }
-
-    /// <summary>The regarding record's entity SET, from live metadata — the same set the caller's AppendTo was asked of.</summary>
-    public string? RegardingEntitySetName { get; set; }
-
-    /// <summary>The <c>sprk_recordtype_ref</c> row for the regarding type, or null when the environment has none.</summary>
-    public Guid? RegardingRecordTypeRefId { get; set; }
-
-    /// <summary><c>sprk_regardingrecordurl</c> — the relative model-driven record URL.</summary>
-    public string? RegardingRecordUrl { get; set; }
-
-    /// <summary><c>sprk_regardingrecordnumber</c> — the business-key number (matter/project), or null.</summary>
-    public string? RegardingRecordNumber { get; set; }
-
-    /// <summary>The FR-26 core-ancestor stamps to bind besides the target's own lookup (lookup attribute, entity set, id).</summary>
-    public IReadOnlyList<(string LookupAttribute, string EntitySetName, Guid RecordId)>? RegardingCoreStamps { get; set; }
-
-    /// <summary>
-    /// <c>sprk_accesspermission</c> the event takes from the records it is filed under (unified-access-control-r2 task 173,
-    /// owner round 81), resolved by the BFF's <c>CoreAncestorResolver</c>; null writes nothing (a parentless event keeps
-    /// the user's own value). Display only: no access decision reads a child's value.
-    /// </summary>
-    public int? AccessPermission { get; set; }
-
-    /// <summary>
-    /// The team that will own the new <c>sprk_event</c> (unified-access-control-r2 task 146, write-path invariants
-    /// I-2/I-6): resolved by the BFF's <c>IRecordOwnershipResolver</c> from the regarding record — the named Secure team
-    /// when that record is secure. REQUIRED by <c>DataverseWebApiService.BuildCreateEventPayload</c>, which refuses a
-    /// payload without it (its <c>CreateEventAsync</c> was deleted in field-mapping-server-write-path-r1 task 031): the write is app-only, so an unset owner would make the BFF application user own the event in the
-    /// root business unit, where any root-BU user with ordinary depth reads it. Same shape as
-    /// <see cref="CreateDocumentRequest.OwningTeamId"/>, and for the same reason never bound from a request body.
-    /// </summary>
-    [JsonIgnore]
-    public Guid? OwningTeamId { get; set; }
-
-    /// <summary>
-    /// The PERSON who asked for the event (task 146 c1-r1, owner round 13 item 9), bound as
-    /// <see cref="RecordCreatorPersonColumn.NavigationProperty"/>: the create is app-only. Never bound from a request body.
-    /// </summary>
-    [JsonIgnore]
-    public Guid? CreatedByPersonId { get; set; }
-
-    /// <summary>
-    /// The person the event is FOR (<c>sprk_assignedto</c>, a contact lookup). unified-access-control-r2 task 152 /
-    /// owner decision S1: a BFF-created event is app-only, so its Created By is the application user and cannot say
-    /// who it is for — the BFF writes the acting user's LINKED contact here when the request names no one.
-    /// </summary>
-    public Guid? AssignedToContactId { get; set; }
-
-}
-
 
 /// <summary>
 /// Event Log action constants
@@ -1220,6 +1748,28 @@ public static class EventStatusCode
 
         return "Unknown";
     }
+}
+
+/// <summary>
+/// The <c>sprk_eventtype_ref</c> rows the BFF writes or compares by id: reference data shared across environments.
+/// </summary>
+/// <remarks>
+/// <para>ONE definition for Signals' <c>assign-task</c> (ontology task 159, D-178) and the external event create and lists
+/// (spaarke-SPA-external-access-platform-r4 task 008; uac-r2 review 2026-11-13, condition B), so the two cannot name
+/// different rows. Verified on spaarkedev1 2026-10-22.</para>
+/// <para>The AI task node, the Daily Briefing collector and the workspace portfolio service read it from here too (#2809);
+/// none keeps its own copy of the id.</para>
+/// </remarks>
+public static class EventTypeRef
+{
+    /// <summary>The entity SET name of <c>sprk_eventtype_ref</c> (live metadata "Collection Name").</summary>
+    public const string EntitySet = "sprk_eventtype_refs";
+
+    /// <summary>The Task row of <c>sprk_eventtype_ref</c>.</summary>
+    public const string TaskId = "124f5fc9-98ff-f011-8406-7c1e525abd8b";
+
+    /// <summary>The Task row id as a <see cref="Guid"/>.</summary>
+    public static readonly Guid Task = new(TaskId);
 }
 
 /// <summary>

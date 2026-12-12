@@ -2,6 +2,7 @@
 
 > **Version**: 1.2
 > **Date**: December 30, 2025
+> **Last Reviewed**: 2026-12-12
 > **Purpose**: Comprehensive guide to the Spaarke repository structure for developers and AI coding agents
 
 ---
@@ -89,7 +90,6 @@ spaarke/
 |---------|---------|
 | `AIMetadataExtractor/` | AI-powered document metadata extraction |
 | `SpeFileViewer/` | Document preview and Office Online editing |
-| `ThemeEnforcer/` | Dark mode theme enforcement |
 | `UniversalDatasetGrid/` | Generic dataset grid control |
 | `UniversalQuickCreate/` | Form-embedded document upload (legacy; see DocumentUploadWizard Code Page) |
 
@@ -362,7 +362,6 @@ Before submitting code:
 | File | Purpose | Gitignored? |
 |------|---------|-------------|
 | `Spaarke.sln` | .NET solution | No |
-| `Directory.Packages.props` | Central package management | No |
 | `Directory.Build.props` | Shared build properties | No |
 | `config/*.local.json` | Local secrets/config | Yes |
 | `.env` files | Environment variables | Yes |

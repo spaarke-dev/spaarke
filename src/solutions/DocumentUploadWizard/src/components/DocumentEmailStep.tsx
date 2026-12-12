@@ -29,12 +29,14 @@ import {
     EmailComposer,
     createXrmEmailComposeHandlers,
     describeSendFailure,
+    plainTextToHtml,
 } from "@spaarke/ui-components/components/EmailComposer";
 import type { IWizardContext, IEmailComposerHandle } from "@spaarke/ui-components/components/EmailComposer";
 import type { ILookupItem } from "@spaarke/ui-components/types/LookupTypes";
 import type { ICommunicationAssociation } from "@spaarke/ui-components/services/communicationApi";
 import type { AuthenticatedFetchFn } from "@spaarke/ui-components/services/EntityCreationService";
 import { getXrm } from "@spaarke/ui-components/utils/xrmContext";
+import { formatEntityTypeLabel } from "../entityLabel";
 
 // ---------------------------------------------------------------------------
 // Props
@@ -93,7 +95,7 @@ function buildDefaultBody(
     parentEntityType: string
 ): string {
     const entityLabel = parentEntityName || "the document record";
-    const entityTypeLabel = formatEntityTypeLabel(parentEntityType);
+    const entityTypeLabel = formatEntityTypeLabel(parentEntityType, "record");
 
     const fileList = uploadedFileNames.length > 0
         ? uploadedFileNames.map((name) => `  - ${name}`).join("\n")
@@ -109,13 +111,6 @@ function buildDefaultBody(
         "---",
         "This email was sent from the Spaarke Document Upload Wizard.",
     ].join("\n");
-}
-
-/** Converts a Dataverse logical name like "sprk_matter" into a label like "Matter". */
-function formatEntityTypeLabel(entityType: string): string {
-    if (!entityType) return "record";
-    const stripped = entityType.replace(/^[a-z]+_/, "");
-    return stripped.charAt(0).toUpperCase() + stripped.slice(1);
 }
 
 // ---------------------------------------------------------------------------
@@ -208,8 +203,9 @@ export function DocumentEmailStep({
         () => buildDefaultSubject(parentEntityName),
         [parentEntityName]
     );
+    // The composer opens in rich text (task 197): the plain-text default is converted with the shared helper.
     const defaultBody = useMemo(
-        () => buildDefaultBody(uploadedFileNames, parentEntityName, parentEntityType),
+        () => plainTextToHtml(buildDefaultBody(uploadedFileNames, parentEntityName, parentEntityType)),
         [uploadedFileNames, parentEntityName, parentEntityType]
     );
 
@@ -305,7 +301,7 @@ export function DocumentEmailStep({
                 bffBaseUrl={bffBaseUrl}
                 initialSubject={defaultSubject}
                 initialBody={defaultBody}
-                initialBodyFormat="PlainText"
+                initialBodyFormat="HTML"
                 associations={associations}
                 wizardContext={wizardContext}
                 // Fixed to the shared mailbox → plain Send button, no From switcher.

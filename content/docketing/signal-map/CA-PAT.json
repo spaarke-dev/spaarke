@@ -1,0 +1,55 @@
+{
+  "schemaVersion": "1.0",
+  "signalMapId": "CA-PAT",
+  "description": "Draft - not counsel-verified. CIPO requisitions recognised by title (task 512). Subsection 86(2) of the Patent Rules describes the requisition but fixes no printed title, so both entries are unverified known wording (G512-02). A first and a later requisition share the title, and the later-report Action is not chosen (G512-06). The Action is the task 203 draft Action, copied to catalog/MULTI-PAT.json unchanged (G512-01). The final action, the notice of allowance and the abandonment and reinstatement notices have no catalog Action (G512-04). Every entry is capped at yellow.",
+  "assurance": "authored-draft",
+  "gaps": ["G512-01", "G512-02", "G512-04", "G512-06", "G512-08"],
+  "entries": [
+    {
+      "id": "CA-PAT-0001",
+      "source": "OFFICE_CA",
+      "signalKind": "titlePhrase",
+      "precedence": "titlePhrase",
+      "matchMode": "phrase",
+      "value": "Requisition by the Examiner in accordance with subsection 86(2) of the Patent Rules",
+      "scope": {
+        "offices": ["CA"],
+        "ipTypes": ["PATENT"]
+      },
+      "effective": {
+        "from": "1900-01-01"
+      },
+      "actionTypeCode": "ACTION.RECEIPT_OF_FIRST_EXAMINERS_REPORT",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "fixtures": [
+        "email/CA/email-signals-ca/EML-CA-001",
+        "email/CA/email-signals-ca/EML-CA-002",
+        "email/CA/email-signals-ca/EML-CA-003"
+      ]
+    },
+    {
+      "id": "CA-PAT-0002",
+      "source": "OFFICE_CA",
+      "signalKind": "titlePhrase",
+      "precedence": "titlePhrase",
+      "matchMode": "phrase",
+      "value": "Requisition by the Examiner",
+      "scope": {
+        "offices": ["CA"],
+        "ipTypes": ["PATENT"]
+      },
+      "effective": {
+        "from": "1900-01-01"
+      },
+      "actionTypeCode": "ACTION.RECEIPT_OF_FIRST_EXAMINERS_REPORT",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "fixtures": [
+        "email/CA/email-signals-ca/EML-CA-004",
+        "email/CA/email-signals-ca/EML-CA-005",
+        "email/CA/email-signals-ca/EML-CA-006"
+      ]
+    }
+  ]
+}

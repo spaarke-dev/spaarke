@@ -45,7 +45,7 @@ public class ContactCreateAroundRemovalGuardTests
         foreach (var file in SourceScan.ServerSourceFiles())
         {
             var path = SourceScan.Relative(file).Replace('\\', '/');
-            var result = Scan(path, File.ReadAllText(file));
+            var result = Scan(path, SourceScan.ReadText(file));
             violations.AddRange(result.Violations);
             guardedUses += result.GuardedUses;
         }
@@ -198,7 +198,7 @@ public class ContactCreateAroundRemovalGuardTests
     {
         var files = SourceScan.ServerSourceFiles()
             .Select(f => (Path: SourceScan.Relative(f).Replace('\\', '/'),
-                Root: CSharpSyntaxTree.ParseText(File.ReadAllText(f), new CSharpParseOptions(LanguageVersion.Latest)).GetRoot()))
+                Root: CSharpSyntaxTree.ParseText(SourceScan.ReadText(f), new CSharpParseOptions(LanguageVersion.Latest)).GetRoot()))
             .ToList();
         var names = files.SelectMany(f => ContactCreateOwnerPolicyGuardTests.ContactConstantNames(f.Root)).Distinct().ToList();
 
@@ -227,7 +227,7 @@ public class ContactCreateAroundRemovalGuardTests
     {
         var callers = SourceScan.ServerSourceFiles()
             .SelectMany(f => StoreSeamCallers(SourceScan.Relative(f).Replace('\\', '/'),
-                CSharpSyntaxTree.ParseText(File.ReadAllText(f), new CSharpParseOptions(LanguageVersion.Latest)).GetRoot()))
+                CSharpSyntaxTree.ParseText(SourceScan.ReadText(f), new CSharpParseOptions(LanguageVersion.Latest)).GetRoot()))
             .ToList();
 
         // The store create's own callers are pinned by TheStoreCreate_IsCalledOnlyInsideTheGuardedCreate.

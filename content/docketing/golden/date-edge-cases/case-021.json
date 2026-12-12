@@ -1,0 +1,66 @@
+{
+  "schemaVersion": "golden-case-v1",
+  "id": "case-021",
+  "title": "US action with differing mail date and electronic notification date: the period runs from the date on the action",
+  "category": "notification",
+  "origin": {
+    "kind": "research-3.3",
+    "item": "21"
+  },
+  "jurisdiction": "US",
+  "assurance": "authored-draft",
+  "status": "active",
+  "phase": 1,
+  "description": "eNotificationDate is a distractor input and must not be used as the anchor.",
+  "operatorChain": [
+    {
+      "op": "anchor",
+      "from": "mailDate"
+    },
+    {
+      "op": "plus",
+      "period": "P3M"
+    },
+    {
+      "op": "roll",
+      "mode": "forward",
+      "calendar": "FIX-USPTO"
+    }
+  ],
+  "inputs": {
+    "dates": {
+      "mailDate": "2027-03-15",
+      "eNotificationDate": "2027-03-17"
+    },
+    "calendarKnownAt": "2026-12-08T00:00:00Z"
+  },
+  "calendarRefs": [
+    "FIX-USPTO"
+  ],
+  "expected": {
+    "computed": "2027-06-15",
+    "rolled": "2027-06-15"
+  },
+  "source": [
+    {
+      "kind": "office-practice",
+      "citation": "MPEP 710.01(a) (statutory period computed by calendar date from the date on the action)",
+      "evidence": "S",
+      "url": "https://www.uspto.gov/web/offices/pac/mpep/s710.html"
+    },
+    {
+      "kind": "office-practice",
+      "citation": "MPEP 710.02(e) (extended due date computed from the date on the action; Nov 30 -> Feb 28/29 -> Mar 30)",
+      "evidence": "V",
+      "url": "https://www.uspto.gov/web/offices/pac/mpep/s710.html",
+      "note": "Research section 3.1 [V], via the bitlaw.com MPEP copy."
+    },
+    {
+      "kind": "statute",
+      "citation": "35 U.S.C. 21(b); 37 CFR 1.7(a)",
+      "evidence": "K",
+      "url": "https://www.law.cornell.edu/uscode/text/35/21",
+      "note": "Saturday, Sunday or Federal holiday within the District of Columbia: next succeeding business day."
+    }
+  ]
+}

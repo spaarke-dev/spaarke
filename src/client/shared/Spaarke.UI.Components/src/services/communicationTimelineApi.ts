@@ -40,6 +40,7 @@ import {
   sendCommunication,
   type SendCommunicationOptions,
   type SendCommunicationResult,
+  type SendMessageResult,
   type ICommunicationApiClientOptions,
 } from './communicationApi';
 
@@ -71,6 +72,13 @@ export interface IThreadAttachmentRefDto {
  * second query, no directory lookup, no access gate) — see the BFF doc
  * comment on `ThreadMessageDto` in `CommunicationThreadReadModels.cs`.
  */
+export interface IThreadMessagePrivateContextDto {
+  entityType: string;
+  id: string;
+  /** The record's name, resolved as the viewer. */
+  name: string;
+}
+
 export interface IThreadMessageDto {
   messageId: string;
   body: string | null;
@@ -104,6 +112,11 @@ export interface IThreadMessageDto {
   /** `sprk_isprivate` (FR-21) — display-only privacy marker; never gates (impersonation enforces private-thread visibility server-side). */
   isPrivate: boolean;
   attachments: IThreadAttachmentRefDto[];
+  /**
+   * The record this message is privately "about" (fm task 056). Null when the message has no reference, or when the
+   * viewer cannot read the record (the server resolves it as the viewer). Absent on servers that predate task 056.
+   */
+  privateContext?: IThreadMessagePrivateContextDto | null;
 }
 
 /**
@@ -231,6 +244,11 @@ export interface IReadThreadOptions {
   since?: string;
   /** Page size. Server default 100, cap 200. */
   top?: number;
+  /**
+   * Narrow the read to the messages that are privately about this record (fm task 056). Sent as
+   * `about={entityType}:{id}`. Used by the record's "Private · you and …" entries.
+   */
+  about?: { entityType: string; id: string };
 }
 
 export async function readThread(
@@ -248,6 +266,7 @@ export async function readThread(
   const params = new URLSearchParams();
   if (options.since) params.set('since', options.since);
   if (options.top) params.set('top', String(options.top));
+  if (options.about) params.set('about', `${options.about.entityType}:${options.about.id}`);
 
   const url = resolveThreadUrl(client.bffBaseUrl, threadId, 'messages', params);
   const response = await client.authenticatedFetch(url, { method: 'GET' });
@@ -360,11 +379,26 @@ export async function readByRegarding(
  * still calls `sendTimelineMessage` without those fields, so its replies remain
  * Email-typed/unthreaded by default — extending the timeline's own reply UX to
  * default to a threaded Message send is a follow-up, not part of this closure.
+ *
+ * Attachments (messaging-communication-app-r4 task 010): a Message send may carry `attachmentDocumentIds` (the
+ * `sprk_document` ids) and an attachment-only message (empty `body`) is allowed. The result's `attachmentsNotAttached`
+ * lists the files the message was sent without (FR-07); the caller must show them and keep their uploads. A refusal
+ * before anything is sent (for example `ATTACHMENT_TOO_LARGE`, `ATTACHMENT_SOURCE_PROTECTED`) throws
+ * {@link SendCommunicationError} and sends and writes nothing. A Message the server sent but did not record returns
+ * without a `communicationId` (type {@link SendMessageResult}, selected by `communicationType: 'message'`).
  */
+export function sendTimelineMessage(
+  options: SendCommunicationOptions & { communicationType: 'message' },
+  client: ICommunicationApiClientOptions
+): Promise<SendMessageResult>;
+export function sendTimelineMessage(
+  options: SendCommunicationOptions,
+  client: ICommunicationApiClientOptions
+): Promise<SendCommunicationResult>;
 export async function sendTimelineMessage(
   options: SendCommunicationOptions,
   client: ICommunicationApiClientOptions
-): Promise<SendCommunicationResult> {
+): Promise<SendMessageResult> {
   return sendCommunication(options, client);
 }
 

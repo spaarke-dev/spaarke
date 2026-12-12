@@ -1,0 +1,120 @@
+# MSA key-term columns: the default column list for a key-term compare across master services or supply
+# agreements (Phase 1 row 25, D-A13). Format: core/shared-references/key-term-columns.md.
+# Status: TEST list, not attorney-approved. Written 2026-12-05.
+# A column shared with another practice keeps the same id, label, type and values there.
+practice: msa
+version: '0.1.0'
+status: mvp-test
+columns:
+  - id: counterparty
+    label: Counterparty
+    capture: The other party's legal name and entity type as the preamble gives it; note a different name in the signature block.
+    type: text
+  - id: effective-date
+    label: Effective date
+    capture: The effective date as written; note a blank or a date that depends on signature.
+    type: date
+  - id: order-precedence
+    label: Order of precedence
+    capture: Which document prevails when an order form or statement of work conflicts with the MSA, and whether supplier terms incorporated by a URL or click-through apply.
+    type: text
+    topic: msa.structure-precedence
+  - id: term
+    label: Term
+    capture: The initial term; add how it renews (automatically or by agreement), the renewal length and the notice needed to stop renewal.
+    type: duration
+    topic: msa.term-renewal
+  - id: termination-convenience
+    label: Termination for convenience
+    capture: Which party may terminate for convenience, on how much notice, any fee for doing so, and any transition period.
+    type: text
+    topic: msa.termination-convenience
+  - id: payment-terms
+    label: Payment terms
+    capture: Days from a correct invoice to payment; add whether disputed amounts may be withheld, the late-interest rate and any right to suspend.
+    type: duration
+    topic: msa.fees-payment
+  - id: price-changes
+    label: Price changes
+    capture: When and by how much the supplier may raise prices (a percentage cap or an index), including during a committed term, and the notice it must give.
+    type: text
+    topic: msa.price-changes
+  - id: warranty-period
+    label: Warranty period
+    capture: How long the performance warranty lasts and its standard; add the remedy for a breach of it (re-performance, refund) and any disclaimer of all warranties.
+    type: duration
+    topic: msa.warranties
+  - id: liability-cap
+    label: Liability cap
+    capture: The general cap, as a fixed sum or a formula such as fees paid in the last 12 months; add whether it is mutual.
+    type: amount
+    topic: msa.liability-cap
+  - id: liability-carve-outs
+    label: Outside the cap
+    capture: The claims outside the cap or the exclusion of indirect loss (such as indemnities, confidentiality, data breach, gross negligence or fraud), and any loss excluded that should not be (such as loss of data).
+    type: text
+    topic: msa.liability-exclusions
+  - id: ip-indemnity
+    label: IP indemnity
+    capture: What the supplier's infringement indemnity covers (all IP rights or only some, which territories), its main exclusions, and whether it is capped.
+    type: text
+    topic: msa.indemnity-ip
+  - id: ip-ownership
+    label: Deliverables ownership
+    capture: Who owns the deliverables, or the licence the customer gets to them; add the licence to supplier pre-existing materials and any supplier right to reuse deliverables that hold customer confidential information.
+    type: choice
+    values:
+      - Customer owns
+      - Perpetual licence to the customer
+      - Licence for the term only
+      - Supplier owns with no licence
+    topic: msa.ip-ownership
+  - id: confidentiality-period
+    label: Confidentiality period
+    capture: How long confidentiality lasts after disclosure or termination; add any longer period for trade secrets and whether it binds both parties.
+    type: duration
+    topic: msa.confidentiality
+  - id: data-use
+    label: Own use of customer data
+    capture: The widest purpose for which the supplier may use customer data for itself; add whether that use is limited to aggregated or de-identified data, and whether a data processing agreement applies.
+    type: choice
+    values:
+      - No own use
+      - Service or product improvement
+      - AI or model training
+      - Any purpose
+    topic: msa.data-protection
+  - id: breach-notice
+    label: Breach notice
+    capture: The time to notify the customer of a security breach affecting its data; add what starts the clock (awareness or confirmation).
+    type: duration
+  - id: insurance
+    label: Insurance
+    capture: The insurance the supplier must carry, by type and amount.
+    type: text
+    topic: msa.insurance
+  - id: audit
+    label: Audit rights
+    capture: What the customer may audit, how often, on what notice, whether audit reports replace on-site audits, and any audit right the supplier has over the customer.
+    type: text
+    topic: msa.audit
+  - id: subcontracting
+    label: Subcontracting
+    capture: Whether the supplier may subcontract freely, with notice or only with consent, and whether it stays responsible for its subcontractors.
+    type: text
+    topic: msa.subcontracting
+  - id: assignment
+    label: Assignment
+    capture: When a party may assign without consent (affiliates, successors, change of control) and the consent standard otherwise.
+    type: text
+    topic: msa.assignment
+  - id: non-solicit
+    label: Non-solicitation
+    capture: Who may not solicit or hire whose staff, for how long, any fee, any general-advertising exception, and any exclusivity or non-compete binding the customer.
+    type: text
+    topic: msa.restrictive-covenants
+  - id: governing-law
+    label: Governing law and forum
+    capture: The governing law, and the forum (courts, exclusive or not, or arbitration and its seat).
+    type: text
+    topic: msa.governing-law-disputes

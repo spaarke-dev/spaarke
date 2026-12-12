@@ -14,7 +14,7 @@
  * `@spaarke/auth` at runtime: the fetch is injected precisely so it need not (see
  * `communicationApi.ts`; `EmailComposer.smoketest.test.tsx` enforces it for the composer), and
  * consumer test suites map `@spaarke/auth` to stubs that would not carry these guards. Same reason
- * `@spaarke/sdap-client`'s `httpStatusOfThrown` is structural.
+ * the SDAP client's `httpStatusOfThrown` (`services/sdap`) is structural.
  *
  * Structural (by `name` + fields), never `instanceof`: a class from a second bundled copy of
  * `@spaarke/auth` fails `instanceof` silently.
@@ -55,7 +55,11 @@ export function problemOf(err: unknown): IThrownProblemDetails | null {
   return typeof problem === 'object' && problem !== null ? (problem as IThrownProblemDetails) : null;
 }
 
-/** True for `AuthError` (the exhausted-401 / no-token path) or an `ApiError` with status 401. */
+/**
+ * True for `AuthError` (the exhausted-401 / no-token path) or an `ApiError` with status 401 — but not
+ * for the `not_initialized` `AuthError` (called before `initAuth()`; a page defect, not a sign-in), #3491.
+ */
 export function isAuthFailure(err: unknown): boolean {
+  if (hasName(err, 'AuthError') && (err as { code?: unknown }).code === 'not_initialized') return false;
   return hasName(err, 'AuthError') || isApiError(err, 401);
 }

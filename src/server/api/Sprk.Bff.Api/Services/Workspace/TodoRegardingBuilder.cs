@@ -29,12 +29,12 @@ namespace Sprk.Bff.Api.Services.Workspace;
 /// </para>
 ///
 /// <para>
-/// <c>sprk_todo</c> has 11 entity-specific regarding lookups
+/// <c>sprk_todo</c> has 12 entity-specific regarding lookups
 /// (<c>sprk_regardingmatter</c>, <c>sprk_regardingproject</c>, <c>sprk_regardingevent</c>,
 /// <c>sprk_regardingcommunication</c>, <c>sprk_regardingworkassignment</c>,
 /// <c>sprk_regardinginvoice</c>, <c>sprk_regardingbudget</c>, <c>sprk_regardinganalysis</c>,
 /// <c>sprk_regardingorganization</c>, <c>sprk_regardingcontact</c>,
-/// <c>sprk_regardingdocument</c>) and 4 denormalized resolver fields
+/// <c>sprk_regardingdocument</c>, <c>sprk_regardingreportcard</c>) and 4 denormalized resolver fields
 /// (<c>sprk_regardingrecordtype</c>, <c>sprk_regardingrecordid</c>,
 /// <c>sprk_regardingrecordname</c>, <c>sprk_regardingrecordurl</c>).
 /// </para>
@@ -67,8 +67,9 @@ internal sealed class TodoRegardingBuilder
     /// <c>sprk_todo</c> specific lookup attribute.
     /// </summary>
     /// <remarks>
-    /// Mirrors the 11-entity contract from
-    /// <c>src/solutions/SpaarkeCore/entities/sprk_todo/entity-schema.md</c>.
+    /// Mirrors the 12-entity contract of the client builder (<c>TodoRegardingUpdateBuilder.ts</c>) and
+    /// <c>src/solutions/SpaarkeCore/entities/sprk_todo/entity-schema.md</c>. A regarding target here is the to-do's
+    /// SUBJECT (<c>RecordOwnershipContext.SubjectColumnOf</c>), which the owner question puts first.
     /// </remarks>
     internal static readonly IReadOnlyDictionary<string, string> RegardingLookupByEntity =
         new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
@@ -84,10 +85,14 @@ internal sealed class TodoRegardingBuilder
             ["sprk_organization"] = "sprk_regardingorganization",
             ["contact"] = "sprk_regardingcontact",
             ["sprk_document"] = "sprk_regardingdocument",
+            // field-mapping-server-write-path-r1 DI-017 (#2556, owner 2026-12-10): a to-do filed under a report card names it
+            // as its subject, as the client builder already writes it, so the to-do takes the report card's owner (design 15.6)
+            // and the mutual-exclusion guard sees a set report-card lookup.
+            ["sprk_reportcard"] = "sprk_regardingreportcard",
         };
 
     /// <summary>
-    /// All 11 specific regarding lookup attribute names on <c>sprk_todo</c>.
+    /// All 12 specific regarding lookup attribute names on <c>sprk_todo</c>.
     /// Used for the multi-lookup guard.
     /// </summary>
     internal static readonly IReadOnlySet<string> AllRegardingLookups =
@@ -134,6 +139,7 @@ internal sealed class TodoRegardingBuilder
     internal const string FieldRegardingRecordId = "sprk_regardingrecordid";
     internal const string FieldRegardingRecordName = "sprk_regardingrecordname";
     internal const string FieldRegardingRecordUrl = "sprk_regardingrecordurl";
+    internal const string FieldRegardingRecordNumber = "sprk_regardingrecordnumber";
 
     // ─────────────────────────────────────────────────────────────────────────
     // Dependencies
@@ -181,6 +187,8 @@ internal sealed class TodoRegardingBuilder
     /// <param name="regardingId">Parent record GUID.</param>
     /// <param name="regardingDisplayName">Parent display name (for <c>sprk_regardingrecordname</c>).</param>
     /// <param name="ct">Cancellation token.</param>
+    /// <param name="regardingRecordNumber">The parent's reference number, when the caller already holds it (045c). Written to
+    /// <c>sprk_regardingrecordnumber</c> beside the id, name and url; when null or blank no number column is written.</param>
     /// <exception cref="ArgumentNullException">Any required argument is null.</exception>
     /// <exception cref="ArgumentException">
     /// Empty <paramref name="regardingId"/>, a <paramref name="regardingEntityName"/> the host table has no lookup for,
@@ -195,17 +203,18 @@ internal sealed class TodoRegardingBuilder
         string regardingEntityName,
         Guid regardingId,
         string regardingDisplayName,
+        string? regardingRecordNumber = null,
         CancellationToken ct = default)
     {
         // 1) Specific lookup + 2) resolver fields (4), populated atomically.
         await ApplyLookupAndPairAsync(
-            todoEntity, nameof(todoEntity), regardingEntityName, regardingId, regardingDisplayName, ct);
+            todoEntity, nameof(todoEntity), regardingEntityName, regardingId, regardingDisplayName, regardingRecordNumber, ct);
 
         // 3) FR-26 core-ancestor stamp — LAST, so it can never be overwritten by steps 1–2, and so the
         //    ADR-024 mutual-exclusion guard above (which fires on an ALREADY-SET lookup) does not mistake
         //    an ancestor stamp for a competing user choice. A CORE target stamps only itself and is
         //    skipped here as already bound by step 1; a CHILD target (event / communication / invoice /
-        //    analysis / document — 5 of the 11 supported parents) additionally carries its own core
+        //    analysis / document / report card — 6 of the 12 supported parents) additionally carries its own core
         //    ancestor onto this to-do. Without it, a to-do filed under a communication is invisible to
         //    every principal whose access comes from that communication's matter.
         var stamp = await _coreAncestors
@@ -259,7 +268,7 @@ internal sealed class TodoRegardingBuilder
                 nameof(host));
         }
 
-        await ApplyLookupAndPairAsync(host!, nameof(host), regardingEntityName, regardingId, regardingDisplayName, ct)
+        await ApplyLookupAndPairAsync(host!, nameof(host), regardingEntityName, regardingId, regardingDisplayName, null, ct)
             .ConfigureAwait(false);
     }
 
@@ -273,6 +282,7 @@ internal sealed class TodoRegardingBuilder
         string regardingEntityName,
         Guid regardingId,
         string? regardingDisplayName,
+        string? regardingRecordNumber,
         CancellationToken ct)
     {
         if (host is null)
@@ -317,7 +327,7 @@ internal sealed class TodoRegardingBuilder
         };
 
         // 2) Resolver fields (4) — populated atomically
-        await ApplyResolverPairAsync(host, regardingEntityName, regardingId, regardingDisplayName, ct);
+        await ApplyResolverPairAsync(host, regardingEntityName, regardingId, regardingDisplayName, regardingRecordNumber, ct);
     }
 
     /// <summary>
@@ -339,6 +349,7 @@ internal sealed class TodoRegardingBuilder
         string regardingEntityName,
         Guid regardingId,
         string? regardingDisplayName,
+        string? regardingRecordNumber = null,
         CancellationToken ct = default)
     {
         ArgumentNullException.ThrowIfNull(host);
@@ -347,6 +358,11 @@ internal sealed class TodoRegardingBuilder
         host[FieldRegardingRecordId] = cleanId;
         host[FieldRegardingRecordName] = regardingDisplayName ?? string.Empty;
         host[FieldRegardingRecordUrl] = BuildRecordUrl(regardingEntityName, cleanId);
+
+        // The reference number is written only when the caller already holds it (045c): the builder reads no record itself, so an
+        // unknown number leaves the column unset, never empty and never guessed.
+        if (!string.IsNullOrWhiteSpace(regardingRecordNumber))
+            host[FieldRegardingRecordNumber] = regardingRecordNumber.Trim();
 
         var recordTypeRef = await ResolveRecordTypeRefAsync(regardingEntityName, ct);
         if (recordTypeRef.HasValue)

@@ -4,6 +4,7 @@
  * mode-selection logic is testable without Xrm/auth/webAPI — mirrors `composerPrefill.ts`'s
  * extraction rationale in `CommunicationActions`. Task 062 / FR-12.
  */
+import { THREAD_PRIVACY_PRIVATE } from '@spaarke/communication-components/logic/pcf-host';
 
 /** `sprk_communicationtype` choice int for the Message (ACS Chat) channel — task 002/051. */
 export const COMMUNICATION_TYPE_MESSAGE = 100000004;
@@ -44,9 +45,6 @@ export function resolveMessageTarget(
 
   return { mode: 'unsupported' };
 }
-
-/** `sprk_communicationthread.sprk_privacystate` choice int for Private (Open = 100000000). */
-export const THREAD_PRIVACY_PRIVATE = 100000001;
 
 export interface IInternalOnlySeed {
   /** The target thread is KNOWN Private: the compose box shows "Internal Only" on and disabled. */

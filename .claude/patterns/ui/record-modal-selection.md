@@ -1,6 +1,6 @@
 # Record Modal Selection Pattern
 
-> **Last Reviewed**: 2026-10-07 (ADR-050 amendment D-26: BrowseModal, in-app launch rule) · prior 2026-07-01 (R2 FR-16)
+> **Last Reviewed**: 2026-12-08 (ADR-006 revision 2.4: form-level wizard host, record launches) · prior 2026-11-30 (external-access R4 FR-34: Xrm-free surface case) · 2026-10-07 (ADR-050 amendment D-26: BrowseModal, in-app launch rule) · 2026-07-01 (R2 FR-16)
 > **Status**: Current
 
 ## When
@@ -22,7 +22,9 @@ Use whenever a task opens a record, document, form, wizard, confirm, or preview 
 ## Key Rules
 - **Layout 1 (canonical)** — entity record row-click → `Xrm.Navigation.navigateTo({pageType:"entityrecord", entityName, entityId, formId?}, {target:2, position:1, width:{value:85,unit:'%'}, height:{value:85,unit:'%'}})`. **85% × 85% for every entity — do NOT vary per-entity** (R2 FR-20 binding). The Spaarke DataGrid framework's `defaultRecordOpen` emits exactly this shape.
 - **Layout 2 (justified exception)** — browse across records OR content-shaped surface (e.g., document preview) → `BrowseModal` / `PreviewModal` (the `SprkModal` family) + proprietary Fluent v9 content. Dimensions are content-driven; **do NOT resize to Layout 1's 85% × 85%**. Reference case: `RichFilePreviewDialog`.
+- **No Xrm (external SPA, any surface outside Dataverse)** — Layout 1 is not available; a record opens in `SprkModal` size `lg` (Layout 2 family) with the record template's own content. Do NOT emulate `navigateTo` or iframe a Dataverse form. Reference: `src/client/external-spa/src/components/record/RecordTemplateModal.tsx`.
 - **Do NOT iframe-embed OOB `main.aspx`** — Microsoft docs (2025-05-07) state: "Displaying a form within an IFrame embedded in another form is not supported". Retired in R2 FR-14.
 - **Do NOT rebuild "1 of N + prev/next" chrome per surface** — use `BrowseModal` (`nav` + `onBeforeNavigate`); `RecordNavigationModalShell` is only the dirty-check protocol behind `onBeforeNavigate`, never a nested envelope (ADR-050, amended 2026-10-07).
-- **Launch in-app from Spaarke React surfaces**; `navigateTo` only from hostless ribbon scripts (its white platform chrome can't be themed). Wizards use `WizardShell`; yes/no confirms use `ConfirmModal`.
+- **Launch in-app from Spaarke React surfaces**; wizards use `WizardShell`; yes/no confirms use `ConfirmModal`.
+- **Record launches (ribbon "+ New", VisualHost "+") on a main form**: in-app through the form-level wizard host when the form carries it — the script calls `window.top.__sprkInAppWizardOpener.open(name, data)` and falls back to `navigateTo` on `not-handled`, a missing opener or any error (ADR-006 revision 2.4; host `src/client/pcf/FormWizardHost/`, seam `wizardLaunchers.ts`). `navigateTo` (white platform chrome, not themeable) remains the hostless fallback. Home-grid "+ New" behaviour: decided in spaarke-mda-darkmode-theme-r3 task 063.
 - **Do NOT launch OOB `navigateTo` from inside a Fluent v9 Dialog** — close the Fluent dialog first, then escalate.

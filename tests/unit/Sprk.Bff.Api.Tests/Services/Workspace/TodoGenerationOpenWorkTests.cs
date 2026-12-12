@@ -39,6 +39,9 @@ public class TodoGenerationOpenWorkTests
             .ReturnsAsync(Guid.NewGuid());
         _dataverse.Setup(d => d.RetrieveMultipleAsync(It.Is<QueryExpression>(q => q.EntityName != "sprk_event"), It.IsAny<CancellationToken>()))
             .ReturnsAsync(new EntityCollection());
+        // ebilling-r1 202b: Rule 4's close step reads the job's own identity (WhoAmI) once per run; a real connection answers it.
+        _dataverse.Setup(d => d.GetCurrentIdentityIdAsync(It.IsAny<CancellationToken>()))
+            .ReturnsAsync(Guid.Parse("eeeeeeee-0000-0000-0000-00000000000e"));
         _dataverse.Setup(d => d.RetrieveAsync(It.IsAny<string>(), It.IsAny<Guid>(), It.IsAny<string[]>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync((string entity, Guid id, string[] _, CancellationToken _) => new Entity(entity, id));
         StoreEventsForRules1And3(overdue: null, upcoming: null);
@@ -139,7 +142,10 @@ public class TodoGenerationOpenWorkTests
     {
         var overdue = Enumerable.Range(1, 150).Select(i => new EventEntity
         {
-            Id = Guid.NewGuid(), Name = $"Overdue {i:000}", StatusCode = EventStatusCode.Open, DueDate = DateOnly.FromDateTime(DateTime.UtcNow.Date.AddDays(-2)),
+            Id = Guid.NewGuid(),
+            Name = $"Overdue {i:000}",
+            StatusCode = EventStatusCode.Open,
+            DueDate = DateOnly.FromDateTime(DateTime.UtcNow.Date.AddDays(-2)),
         }).ToArray();
         StoreManyEventsForRules1And3(overdue, Array.Empty<EventEntity>());
 
@@ -154,7 +160,10 @@ public class TodoGenerationOpenWorkTests
     {
         var upcoming = Enumerable.Range(1, 150).Select(i => new EventEntity
         {
-            Id = Guid.NewGuid(), Name = $"Hearing {i:000}", StatusCode = EventStatusCode.Open, DueDate = DateOnly.FromDateTime(DateTime.UtcNow.Date.AddDays(3)),
+            Id = Guid.NewGuid(),
+            Name = $"Hearing {i:000}",
+            StatusCode = EventStatusCode.Open,
+            DueDate = DateOnly.FromDateTime(DateTime.UtcNow.Date.AddDays(3)),
         }).ToArray();
         StoreManyEventsForRules1And3(Array.Empty<EventEntity>(), upcoming);
 
@@ -169,7 +178,8 @@ public class TodoGenerationOpenWorkTests
     {
         StoreRows("sprk_matter", Enumerable.Range(1, 150).Select(i => new Entity("sprk_matter", Guid.NewGuid())
         {
-            ["sprk_name"] = $"Matter {i:000}", ["sprk_utilizationpercent"] = 120m,
+            ["sprk_name"] = $"Matter {i:000}",
+            ["sprk_utilizationpercent"] = 120m,
         }).ToArray());
 
         await CreateService().RunGenerationPassAsync(CancellationToken.None);
@@ -271,7 +281,10 @@ public class TodoGenerationOpenWorkTests
     {
         StoreEventsForRules1And3(overdue: new EventEntity
         {
-            Id = EventId, Name = "Filing", StatusCode = status, DueDate = DateOnly.FromDateTime(DateTime.UtcNow.Date.AddDays(-3)),
+            Id = EventId,
+            Name = "Filing",
+            StatusCode = status,
+            DueDate = DateOnly.FromDateTime(DateTime.UtcNow.Date.AddDays(-3)),
         }, upcoming: null);
 
         await CreateService(eventSourced: true).RunGenerationPassAsync(CancellationToken.None);
@@ -285,7 +298,10 @@ public class TodoGenerationOpenWorkTests
     {
         StoreEventsForRules1And3(overdue: null, upcoming: new EventEntity
         {
-            Id = EventId, Name = "Hearing", StatusCode = status, DueDate = DateOnly.FromDateTime(DateTime.UtcNow.Date.AddDays(4)),
+            Id = EventId,
+            Name = "Hearing",
+            StatusCode = status,
+            DueDate = DateOnly.FromDateTime(DateTime.UtcNow.Date.AddDays(4)),
         });
 
         await CreateService(eventSourced: true).RunGenerationPassAsync(CancellationToken.None);
@@ -444,6 +460,8 @@ public class TodoGenerationOpenWorkTests
         services.AddSingleton(_events.Object);
         services.AddSingleton(_comm.Object);
         services.AddSingleton<Sprk.Bff.Api.Services.Dataverse.IRecordOwnershipResolver>(_ownership);
+        // Rule 4 runs only with eBilling on (ebilling-r1 EB-D-278); its paging tests below need it.
+        services.AddSingleton(Options.Create(new Sprk.Bff.Api.Configuration.EbillingOptions { Enabled = true }));
         var svc = new TodoGenerationService(
             services.BuildServiceProvider(),
             _logger,

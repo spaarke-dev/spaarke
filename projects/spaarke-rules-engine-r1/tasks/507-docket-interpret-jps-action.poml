@@ -1,0 +1,102 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task id="507" project="spaarke-rules-engine-r1">
+  <metadata>
+    <title>DOCKET-INTERPRET JPS Action and Binding definitions</title>
+    <phase>2 Auto docketing from email and documents</phase>
+    <gate>Dataverse rows deployed in 710, not here</gate>
+    <status>completed</status>
+    <rigor>STANDARD</rigor>
+    <rigor-reason>Content definition (JPS JSON) validated by jps-validate; no BFF code or live change; the brief sets STANDARD.</rigor-reason>
+    <model-tier>sonnet</model-tier>
+    <model-tier-reason>Well-specified authoring with two skills (jps-action-create, jps-validate) and a guide to follow; no open-ended judgment.</model-tier-reason>
+    <effort>high</effort>
+    <parallel-group>W08c</parallel-group>
+    <parallel-safe>true</parallel-safe>
+    <deps>013, 209</deps>
+    <tags>ai, azure-openai</tags>
+  </metadata>
+
+  <prompt>Author the JPS Action DOCKET-INTERPRET and its Binding. Given a notice's extracted fields and text, the Action proposes an Action code from the closed catalog list that is passed in the prompt at runtime, with grounding quotes and a confidence. The output is structured, and the instruction forbids inventing codes or dates.</prompt>
+  <role>SPAARKE platform developer. Follow ADRs strictly. Expert in the JPS (JSON Prompt Schema) playbook system and prompt design for grounded structured output.</role>
+  <goal>The DOCKET-INTERPRET Action JSON and its Binding JSON exist at the location the JPS authoring guide prescribes, validated by jps-validate, with an output schema that requires a quote for every field and examples that include at least 3 positives and 2 negatives; no catalog code is hard-coded in the instruction.</goal>
+
+  <context>
+    <background>FR-33 (AI signal interpreter). This is the AI layer for signals the deterministic map (209) leaves unresolved; the interpreter facade is task 508. The Dataverse rows for the Action and Binding are deployed in task 710, not here. Find existing Action definitions with Glob (for example *.jps.json) and follow their folder and naming.</background>
+    <relevant-files>
+      <file role="new">The DOCKET-INTERPRET Action JSON and Binding JSON, in the folder the JPS authoring guide prescribes (locate existing Action definitions with Glob first)</file>
+      <file role="new">The Action's example files (positives and negatives), beside the Action</file>
+      <file role="canonical-reference">docs/guides/JPS-AUTHORING-GUIDE.md</file>
+      <file role="canonical-reference">.claude/skills/jps-action-create/SKILL.md</file>
+      <file role="canonical-reference">.claude/skills/jps-validate/SKILL.md</file>
+      <file role="canonical-reference">.claude/catalogs/ (AI scope and model catalog)</file>
+    </relevant-files>
+    <dependencies>
+      <dependency task="013" status="pending">Task 013: Extraction probe (D-DK-17).</dependency>
+      <dependency task="209" status="pending">Task 209: US signal map and catalog curation with fixtures.</dependency>
+    </dependencies>
+  </context>
+
+  <constraints>
+    <constraint source="task 115">Scope: signal resolution input/output. Build a SignalMap/SignalInput per channel and lower trust by channel (an email never earns green). SignalResolution is the shared result: show IsAmbiguous and AlternativeEntryIds on the review card; Unresolved goes to the red queue and the unmapped-signals list. Build one SignalMapResolver per content release (thread-safe); do not rebuild per request. Tie-break order and owner questions Q-115-1..6 are in notes/task-115-signal-map-resolver.md.</constraint>
+    <constraint source="task 013">Scope: the JPS Action. Start from tests/eval/docketing-extraction/docket-extract.jps.json (prompt v1). Do not ship p2: it was tuned on the probe corpus and its numbers are optimistic. The model's self-reported confidence was 1.0 on every prediction including wrong ones: do not use it; use the token probability (logprob) of the chosen code.</constraint>
+    <constraint source="ADR-013">The closed list of valid Action codes is passed to the Action as an input at runtime and never hard-coded in the instruction or examples' expected enum. Scope: the Action instruction and schema.</constraint>
+    <constraint source="project">The output schema requires a verbatim quote for every proposed field and a confidence; the instruction forbids inventing codes or dates. Scope: the Action output schema.</constraint>
+    <constraint source="project">Do not create or update Dataverse rows; deployment is task 710. Scope: this task.</constraint>
+  </constraints>
+
+  <knowledge>
+    <files>
+      <file>docs/guides/JPS-AUTHORING-GUIDE.md</file>
+      <file>.claude/skills/jps-action-create/SKILL.md</file>
+      <file>.claude/skills/jps-validate/SKILL.md</file>
+      <file>.claude/catalogs/scope-model-index.json</file>
+    </files>
+  </knowledge>
+
+  <steps mode="prescriptive">
+    <step order="1">Read docs/guides/JPS-AUTHORING-GUIDE.md and the .claude/catalogs/ scope and model catalog; use Glob to find existing Action definitions and note their folder and naming.</step>
+    <step order="2">Run the jps-action-create skill to author DOCKET-INTERPRET: input = extracted fields, notice text and the closed list of catalog codes; output = proposed code, grounding quote per field, confidence.</step>
+    <step order="3">Author the Binding for the Action, following an existing Binding definition.</step>
+    <step order="4">Write examples: at least 3 positives (including a USPTO non-final rejection notice) and at least 2 negatives (including an associate report that must give no office code).</step>
+    <step order="5">Run the jps-validate skill and fix every finding until it passes.</step>
+    <step order="6">Confirm by search that no catalog code string is hard-coded in the instruction text.</step>
+    <step order="7">Update TASK-INDEX.md: change this task's status cell to `✅ [done]` - the bracketed ASCII token is mandatory, the emoji alone is not greppable; then run pwsh scripts/check-task-status-drift.ps1.</step>
+    <step order="8">If anything deviated from the plan, document it in projects/spaarke-rules-engine-r1/notes/ (task notes file).</step>
+  </steps>
+
+  <escalation>
+    <trigger>If JPS cannot express a closed enum that is passed at runtime, STOP and escalate per CLAUDE.md section 6 with the limitation found.</trigger>
+  </escalation>
+
+  <justification>
+    <existing>The JPS Action catalog.</existing>
+    <extension>A new Action within the existing catalog; no new framework.</extension>
+    <cost-of-doing-nothing>There is no AI layer for unresolved signals (FR-33), so those signals stay manual.</cost-of-doing-nothing>
+  </justification>
+
+  <tools>
+    <tool name="terminal">Run the jps-validate skill</tool>
+  </tools>
+
+  <outputs>
+    <output type="code">The DOCKET-INTERPRET Action JSON and Binding JSON (path recorded in the task notes)</output>
+    <output type="test">The Action example files (positives and negatives)</output>
+  </outputs>
+
+  <acceptance-criteria>
+    <criterion testable="true">jps-validate passes for the Action and the Binding.</criterion>
+    <criterion testable="true">The examples include at least 3 positives and at least 2 negatives, and an associate-report negative yields no office code.</criterion>
+    <criterion testable="true">The output schema requires a quote for every field.</criterion>
+    <criterion testable="true">No catalog code is hard-coded in the instruction.</criterion>
+    <criterion testable="true">Negative: no Dataverse row was created or changed by this task.</criterion>
+  </acceptance-criteria>
+
+  <notes>Brief section 507. Rows are deployed in task 710. Record the folder the Action was placed in.
+Done: Action in infra/dataverse/actions/ (docket-interpret.action.json + .examples.json, schema in infra/dataverse/outputschemas/), Binding staged in notes/jps/docket-interpret-binding-row-pending-seed.json (not in the live mirror); 120 scripted jps-validate/acceptance checks pass and the JPS renders through PromptSchemaRenderer; runtime closed enum is input data plus a facade post-check (see notes/task-507-docket-interpret-jps-action.md); no Dataverse row touched.
+rework: none task 507</notes>
+
+  <execution>
+    <skill>.claude/skills/task-execute/SKILL.md</skill>
+    <protocol>Before starting, load all files listed in &lt;knowledge&gt;&lt;files&gt;. Follow task-execute for the pre-execution checklist.</protocol>
+  </execution>
+</task>

@@ -1,0 +1,92 @@
+{
+  "schemaVersion": "1.0",
+  "id": "NTC-TM-SUSP-003",
+  "synthetic": true,
+  "channel": "email",
+  "email": {
+    "from": "Linnea Arkwright-Sosa <linnea@pcd-ip.example>",
+    "to": [
+      "docketing@pcd-ip.example"
+    ],
+    "sentAt": "2026-10-28T16:39:00Z",
+    "subject": "FW: Notice of Suspension - Serial 97/581,172",
+    "body": "FYI\n\nForwarding for docketing, please process.\n\nLinnea Arkwright-Sosa\nPennywhistle Cray & Dunmore PC\n\n---------- Forwarded message ----------\nFrom: USPTO Trademark Notices <no-reply@tmnotices.uspto.example>\nDate: October 28, 2026\nSubject: Official communication\n\nUnited States Patent and Trademark Office\nNotice of Suspension\nSerial Number: 97/581,172\nMark: OTTERSHAW\nIssue Date: October 27, 2026\nApplicant: Oakhallow Robotics Corporation\nAttorney Docket No.: HPM-6154\n\nSuspension Notice\n\nAction on this application is suspended pending a pending request to divide the application. No response is required to this notice. The examining attorney will check the status of the matter at intervals of 6 months and the applicant should inform the office of any change.\n\nGoods and services: Class 3: non-medicated skin care preparations.\n\nTrademark examining attorneys communicate by electronic mail; replies are filed through the electronic system."
+  },
+  "label": {
+    "kind": "positive",
+    "actionTypeCode": "US.TM.SUSPENSION.NOTICE",
+    "ipType": "TRADEMARK",
+    "office": "US",
+    "recognition": {
+      "expected": "titlePhrase",
+      "signals": [
+        {
+          "kind": "titlePhrase",
+          "value": "Notice of Suspension",
+          "span": {
+            "part": "email.subject",
+            "start": 4,
+            "end": 24,
+            "text": "Notice of Suspension"
+          }
+        }
+      ]
+    },
+    "baseDate": {
+      "kind": "notificationDate",
+      "value": "2026-10-27",
+      "span": {
+        "part": "email.body",
+        "start": 380,
+        "end": 396,
+        "text": "October 27, 2026"
+      }
+    },
+    "fields": [
+      {
+        "name": "suspensionReason",
+        "value": "REQUEST_TO_DIVIDE",
+        "span": {
+          "part": "email.body",
+          "start": 537,
+          "end": 580,
+          "text": "a pending request to divide the application"
+        }
+      },
+      {
+        "name": "statusCheckPeriod",
+        "value": "P6M",
+        "span": {
+          "part": "email.body",
+          "start": 697,
+          "end": 705,
+          "text": "6 months"
+        }
+      },
+      {
+        "name": "markText",
+        "value": "OTTERSHAW",
+        "span": {
+          "part": "email.body",
+          "start": 358,
+          "end": 367,
+          "text": "OTTERSHAW"
+        }
+      }
+    ],
+    "assetMatch": {
+      "numberKind": "serialNumber",
+      "normalised": "97581172",
+      "span": {
+        "part": "email.subject",
+        "start": 34,
+        "end": 44,
+        "text": "97/581,172"
+      }
+    },
+    "variant": [
+      "forwarded-paste",
+      "title-only"
+    ]
+  }
+}

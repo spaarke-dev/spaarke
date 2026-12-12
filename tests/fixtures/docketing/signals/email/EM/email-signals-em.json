@@ -1,0 +1,541 @@
+{
+  "schemaVersion": "1.0",
+  "synthetic": true,
+  "channel": "email",
+  "jurisdiction": "EM",
+  "feed": "signals read from an email or a PDF text layer (draft, not counsel-verified; task 512)",
+  "shapeNote": "Synthetic signals as the document detector hands them to the map: a form number or a title, with the source, each optional. No client data.",
+  "cases": [
+    {
+      "id": "EML-EM-001",
+      "ipType": "TRADEMARK",
+      "signal": {
+        "formNumber": "B201A",
+        "source": "EUIPO"
+      },
+      "asOf": "2026-09-30",
+      "expect": {
+        "actionTypeCode": "ACTION.RECEIPT_OF_NOTICE_OF_OPPOSITION_RECEIVED",
+        "baseDate": "documentDate",
+        "confidence": "Exact"
+      }
+    },
+    {
+      "id": "EML-EM-002",
+      "ipType": "TRADEMARK",
+      "signal": {
+        "formNumber": "  B201A  ",
+        "source": "EUIPO"
+      },
+      "asOf": "2026-09-30",
+      "expect": {
+        "actionTypeCode": "ACTION.RECEIPT_OF_NOTICE_OF_OPPOSITION_RECEIVED",
+        "baseDate": "documentDate",
+        "confidence": "Exact"
+      },
+      "note": "folded or padded variant of the same signal"
+    },
+    {
+      "id": "EML-EM-003",
+      "ipType": "TRADEMARK",
+      "signal": {
+        "formNumber": "B206A",
+        "source": "EUIPO"
+      },
+      "asOf": "2026-09-30",
+      "expect": {
+        "actionTypeCode": "ACTION.DECISION_OF_OPPOSITION",
+        "baseDate": "documentDate",
+        "confidence": "Exact"
+      }
+    },
+    {
+      "id": "EML-EM-004",
+      "ipType": "TRADEMARK",
+      "signal": {
+        "formNumber": "  B206A  ",
+        "source": "EUIPO"
+      },
+      "asOf": "2026-09-30",
+      "expect": {
+        "actionTypeCode": "ACTION.DECISION_OF_OPPOSITION",
+        "baseDate": "documentDate",
+        "confidence": "Exact"
+      },
+      "note": "folded or padded variant of the same signal"
+    },
+    {
+      "id": "EML-EM-005",
+      "ipType": "TRADEMARK",
+      "signal": {
+        "formNumber": "B206B",
+        "source": "EUIPO"
+      },
+      "asOf": "2026-09-30",
+      "expect": {
+        "actionTypeCode": "ACTION.DECISION_OF_OPPOSITION",
+        "baseDate": "documentDate",
+        "confidence": "Exact"
+      }
+    },
+    {
+      "id": "EML-EM-006",
+      "ipType": "TRADEMARK",
+      "signal": {
+        "formNumber": "B211",
+        "source": "EUIPO"
+      },
+      "asOf": "2026-09-30",
+      "expect": {
+        "actionTypeCode": "ACTION.NOTIFICATION_OF_ADMISSIBILITY",
+        "baseDate": "documentDate",
+        "confidence": "Exact"
+      }
+    },
+    {
+      "id": "EML-EM-007",
+      "ipType": "TRADEMARK",
+      "signal": {
+        "formNumber": "B212",
+        "source": "EUIPO"
+      },
+      "asOf": "2026-09-30",
+      "expect": {
+        "actionTypeCode": "ACTION.NOTIFICATION_OF_ADMISSIBILITY",
+        "baseDate": "documentDate",
+        "confidence": "Exact"
+      }
+    },
+    {
+      "id": "EML-EM-008",
+      "ipType": "TRADEMARK",
+      "signal": {
+        "formNumber": "B214A",
+        "source": "EUIPO"
+      },
+      "asOf": "2026-09-30",
+      "expect": {
+        "actionTypeCode": "ACTION.NOTIFICATION_OF_ADMISSIBILITY_EXTENDED_PERIOD_GRANTED",
+        "baseDate": "documentDate",
+        "confidence": "Exact"
+      }
+    },
+    {
+      "id": "EML-EM-009",
+      "ipType": "TRADEMARK",
+      "signal": {
+        "formNumber": "B214B",
+        "source": "EUIPO"
+      },
+      "asOf": "2026-09-30",
+      "expect": {
+        "actionTypeCode": "ACTION.NOTIFICATION_OF_ADMISSIBILITY_EXTENDED_PERIOD_GRANTED",
+        "baseDate": "documentDate",
+        "confidence": "Exact"
+      }
+    },
+    {
+      "id": "EML-EM-010",
+      "ipType": "TRADEMARK",
+      "signal": {
+        "formNumber": "L103",
+        "source": "EUIPO"
+      },
+      "asOf": "2026-09-30",
+      "expect": {
+        "actionTypeCode": "ACTION.NOTICE_OF_REFUSAL_RECEIVED",
+        "baseDate": "documentDate",
+        "confidence": "Exact"
+      }
+    },
+    {
+      "id": "EML-EM-011",
+      "ipType": "TRADEMARK",
+      "signal": {
+        "formNumber": "L104",
+        "source": "EUIPO"
+      },
+      "asOf": "2026-09-30",
+      "expect": {
+        "actionTypeCode": "ACTION.NOTICE_OF_DEFICIENCY_RECEIVED",
+        "baseDate": "documentDate",
+        "confidence": "Exact"
+      }
+    },
+    {
+      "id": "EML-EM-012",
+      "ipType": "TRADEMARK",
+      "signal": {
+        "formNumber": "L108",
+        "source": "EUIPO"
+      },
+      "asOf": "2026-09-30",
+      "expect": {
+        "actionTypeCode": "ACTION.REQUIREMENT_TO_AMEND_CLASSIFICATION_RECEIVED",
+        "baseDate": "documentDate",
+        "confidence": "Exact"
+      }
+    },
+    {
+      "id": "EML-EM-013",
+      "ipType": "TRADEMARK",
+      "signal": {
+        "formNumber": "L108B",
+        "source": "EUIPO"
+      },
+      "asOf": "2026-09-30",
+      "expect": {
+        "actionTypeCode": "ACTION.NOTICE_OF_REFUSAL_RECEIVED",
+        "baseDate": "documentDate",
+        "confidence": "Exact"
+      }
+    },
+    {
+      "id": "EML-EM-014",
+      "ipType": "TRADEMARK",
+      "signal": {
+        "formNumber": "L109",
+        "source": "EUIPO"
+      },
+      "asOf": "2026-09-30",
+      "expect": {
+        "actionTypeCode": "ACTION.SEARCH_REPORT_RECEIVED",
+        "baseDate": "documentDate",
+        "confidence": "Exact"
+      }
+    },
+    {
+      "id": "EML-EM-015",
+      "ipType": "TRADEMARK",
+      "signal": {
+        "formNumber": "L10F",
+        "source": "EUIPO"
+      },
+      "asOf": "2026-09-30",
+      "expect": {
+        "actionTypeCode": "ACTION.RECEIPT_OF_APPLICATION_RECEIVED",
+        "baseDate": "documentDate",
+        "confidence": "Exact"
+      }
+    },
+    {
+      "id": "EML-EM-016",
+      "ipType": "TRADEMARK",
+      "signal": {
+        "formNumber": "L110",
+        "source": "EUIPO"
+      },
+      "asOf": "2026-09-30",
+      "expect": {
+        "actionTypeCode": "ACTION.EXAMINATION_REPORT_RECEIVED",
+        "baseDate": "documentDate",
+        "confidence": "Exact"
+      }
+    },
+    {
+      "id": "EML-EM-017",
+      "ipType": "TRADEMARK",
+      "signal": {
+        "formNumber": "L112",
+        "source": "EUIPO"
+      },
+      "asOf": "2026-09-30",
+      "expect": {
+        "actionTypeCode": "ACTION.NOTICE_OF_REFUSAL_RECEIVED",
+        "baseDate": "documentDate",
+        "confidence": "Exact"
+      }
+    },
+    {
+      "id": "EML-EM-018",
+      "ipType": "TRADEMARK",
+      "signal": {
+        "formNumber": "L115",
+        "source": "EUIPO"
+      },
+      "asOf": "2026-09-30",
+      "expect": {
+        "actionTypeCode": "ACTION.EXAMINATION_REPORT_RECEIVED",
+        "baseDate": "documentDate",
+        "confidence": "Exact"
+      }
+    },
+    {
+      "id": "EML-EM-019",
+      "ipType": "TRADEMARK",
+      "signal": {
+        "formNumber": "L117",
+        "source": "EUIPO"
+      },
+      "asOf": "2026-09-30",
+      "expect": {
+        "actionTypeCode": "ACTION.NOTICE_OF_DEFICIENCY_RECEIVED",
+        "baseDate": "documentDate",
+        "confidence": "Exact"
+      }
+    },
+    {
+      "id": "EML-EM-020",
+      "ipType": "TRADEMARK",
+      "signal": {
+        "formNumber": "L118",
+        "source": "EUIPO"
+      },
+      "asOf": "2026-09-30",
+      "expect": {
+        "actionTypeCode": "ACTION.NOTICE_OF_REFUSAL_RECEIVED",
+        "baseDate": "documentDate",
+        "confidence": "Exact"
+      }
+    },
+    {
+      "id": "EML-EM-021",
+      "ipType": "TRADEMARK",
+      "signal": {
+        "formNumber": "L124",
+        "source": "EUIPO"
+      },
+      "asOf": "2026-09-30",
+      "expect": {
+        "actionTypeCode": "ACTION.NOTIFICATION_OF_ACCEPTANCE_EUTM_FORM_NO_L124",
+        "baseDate": "documentDate",
+        "confidence": "Exact"
+      }
+    },
+    {
+      "id": "EML-EM-022",
+      "ipType": "TRADEMARK",
+      "signal": {
+        "formNumber": "L140",
+        "source": "EUIPO"
+      },
+      "asOf": "2026-09-30",
+      "expect": {
+        "actionTypeCode": "ACTION.NOTICE_OF_DEFICIENCY_RECEIVED",
+        "baseDate": "documentDate",
+        "confidence": "Exact"
+      }
+    },
+    {
+      "id": "EML-EM-023",
+      "ipType": "TRADEMARK",
+      "signal": {
+        "formNumber": "L141",
+        "source": "EUIPO"
+      },
+      "asOf": "2026-09-30",
+      "expect": {
+        "actionTypeCode": "ACTION.NOTICE_OF_DEFICIENCY_RECEIVED",
+        "baseDate": "documentDate",
+        "confidence": "Exact"
+      }
+    },
+    {
+      "id": "EML-EM-024",
+      "ipType": "TRADEMARK",
+      "signal": {
+        "formNumber": "L142",
+        "source": "EUIPO"
+      },
+      "asOf": "2026-09-30",
+      "expect": {
+        "actionTypeCode": "ACTION.NOTICE_OF_DEFICIENCY_RECEIVED",
+        "baseDate": "documentDate",
+        "confidence": "Exact"
+      }
+    },
+    {
+      "id": "EML-EM-025",
+      "ipType": "TRADEMARK",
+      "signal": {
+        "formNumber": "L167",
+        "source": "EUIPO"
+      },
+      "asOf": "2026-09-30",
+      "expect": {
+        "actionTypeCode": "ACTION.CONFIRMATION_OF_RESTRICTED_GOODS_AND_SERVICES",
+        "baseDate": "documentDate",
+        "confidence": "Exact"
+      }
+    },
+    {
+      "id": "EML-EM-026",
+      "ipType": "TRADEMARK",
+      "signal": {
+        "formNumber": "L303",
+        "source": "EUIPO"
+      },
+      "asOf": "2026-09-30",
+      "expect": {
+        "actionTypeCode": "ACTION.NOTICE_OF_DEFICIENCY_RECEIVED",
+        "baseDate": "documentDate",
+        "confidence": "Exact"
+      }
+    },
+    {
+      "id": "EML-EM-027",
+      "ipType": "TRADEMARK",
+      "signal": {
+        "formNumber": "L304",
+        "source": "EUIPO"
+      },
+      "asOf": "2026-09-30",
+      "expect": {
+        "actionTypeCode": "ACTION.COVER_LETTER_FOR_REGISTRATION_CERTIFICATE_EUTM_FORM_NO_L304",
+        "baseDate": "documentDate",
+        "confidence": "Exact"
+      }
+    },
+    {
+      "id": "EML-EM-028",
+      "ipType": "TRADEMARK",
+      "signal": {
+        "formNumber": "L607A",
+        "source": "EUIPO"
+      },
+      "asOf": "2026-09-30",
+      "expect": {
+        "actionTypeCode": "ACTION.NOTICE_OF_RENEWAL_RECEIVED",
+        "baseDate": "documentDate",
+        "confidence": "Exact"
+      }
+    },
+    {
+      "id": "EML-EM-029",
+      "ipType": "TRADEMARK",
+      "signal": {
+        "formNumber": "L607B",
+        "source": "EUIPO"
+      },
+      "asOf": "2026-09-30",
+      "expect": {
+        "actionTypeCode": "ACTION.NOTICE_OF_RENEWAL_RECEIVED",
+        "baseDate": "documentDate",
+        "confidence": "Exact"
+      }
+    },
+    {
+      "id": "EML-EM-030",
+      "ipType": "TRADEMARK",
+      "signal": {
+        "formNumber": "L608A",
+        "source": "EUIPO"
+      },
+      "asOf": "2026-09-30",
+      "expect": {
+        "actionTypeCode": "ACTION.NOTICE_OF_RENEWAL_RECEIVED",
+        "baseDate": "documentDate",
+        "confidence": "Exact"
+      }
+    },
+    {
+      "id": "EML-EM-031",
+      "ipType": "TRADEMARK",
+      "signal": {
+        "formNumber": "L608B",
+        "source": "EUIPO"
+      },
+      "asOf": "2026-09-30",
+      "expect": {
+        "actionTypeCode": "ACTION.NOTICE_OF_RENEWAL_RECEIVED",
+        "baseDate": "documentDate",
+        "confidence": "Exact"
+      }
+    },
+    {
+      "id": "EML-EM-032",
+      "ipType": "TRADEMARK",
+      "signal": {
+        "formNumber": "LSU01",
+        "source": "EUIPO"
+      },
+      "asOf": "2026-09-30",
+      "expect": {
+        "actionTypeCode": "ACTION.INFORMATION_TO_PROPRIETORS_OF_EARLIER_APPLICATIONS_REGISTRATIONS_RECEIVED",
+        "baseDate": "documentDate",
+        "confidence": "Exact"
+      }
+    },
+    {
+      "id": "EML-EM-033",
+      "ipType": "TRADEMARK",
+      "signal": {
+        "formNumber": "M106",
+        "source": "EUIPO"
+      },
+      "asOf": "2026-09-30",
+      "expect": {
+        "actionTypeCode": "ACTION.NOTICE_OF_DEFICIENCY_RECEIVED",
+        "baseDate": "documentDate",
+        "confidence": "Exact"
+      }
+    },
+    {
+      "id": "EML-EM-034",
+      "ipType": "TRADEMARK",
+      "signal": {
+        "formNumber": "R415A",
+        "source": "EUIPO"
+      },
+      "asOf": "2026-09-30",
+      "expect": {
+        "actionTypeCode": "ACTION.NOTICE_OF_DEFICIENCY_RECEIVED",
+        "baseDate": "documentDate",
+        "confidence": "Exact"
+      }
+    },
+    {
+      "id": "EML-EM-035",
+      "ipType": "TRADEMARK",
+      "signal": {
+        "formNumber": "R415B",
+        "source": "EUIPO"
+      },
+      "asOf": "2026-09-30",
+      "expect": {
+        "actionTypeCode": "ACTION.NOTICE_OF_DEFICIENCY_RECEIVED",
+        "baseDate": "documentDate",
+        "confidence": "Exact"
+      }
+    },
+    {
+      "id": "EML-EM-036",
+      "ipType": "TRADEMARK",
+      "signal": {
+        "formNumber": "L999",
+        "source": "EUIPO"
+      },
+      "asOf": "2026-09-30",
+      "expect": {
+        "actionTypeCode": null,
+        "reason": "not a known EUIPO letter number"
+      }
+    },
+    {
+      "id": "EML-EM-037",
+      "ipType": "TRADEMARK",
+      "signal": {
+        "title": "Notification of the admissibility of the opposition and the commencement of the adversarial part of the procedure",
+        "source": "EUIPO"
+      },
+      "asOf": "2026-09-30",
+      "expect": {
+        "actionTypeCode": null,
+        "reason": "named in the EUIPO Guidelines but no code is known and no catalog Action opens the opposition period (G512-04)"
+      }
+    },
+    {
+      "id": "EML-EM-038",
+      "ipType": "TRADEMARK",
+      "signal": {
+        "title": "Certificate",
+        "source": "EUIPO"
+      },
+      "asOf": "2026-09-30",
+      "expect": {
+        "actionTypeCode": null,
+        "reason": "the legacy value 'Certificate' is a word, not a code (G512-10)"
+      }
+    }
+  ]
+}

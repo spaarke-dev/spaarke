@@ -186,6 +186,7 @@ public sealed class AssignedAccessReconciliationJob : IScheduledJob
         var wouldRevoke = 0;
         var denyListUnreadable = 0;
         var inviteDeferred = 0;
+        var flagsUnreadable = 0;
         var candidates = 0;
         var truncated = false;
         var rotating = false;
@@ -377,6 +378,10 @@ public sealed class AssignedAccessReconciliationJob : IScheduledJob
                 if (outcome.Status is AssignedAccessStatus.NotFound or AssignedAccessStatus.NoRegistry)
                     continue;
 
+                // #3391: counted by cause, so a root held back for unreadable flags is told apart from a failed write.
+                if (outcome.Status == AssignedAccessStatus.FlagsUnreadable)
+                    flagsUnreadable++;
+
                 if (!outcome.Complete && !incompleteRoots.Contains(id))
                     incompleteRoots.Add(id); // once per root, even when the Restricted rule above also left it incomplete
             }
@@ -403,6 +408,14 @@ public sealed class AssignedAccessReconciliationJob : IScheduledJob
         {
             status = StatusError;
             problems.Add($"{incompleteRoots.Count} root(s) could not be fully materialized; see the per-root errors.");
+        }
+
+        if (flagsUnreadable > 0)
+        {
+            // #3391: the roots are already incomplete (the run is red); this names the cause. Each is named in its own
+            // [ASSIGNED-ACCESS] warning or error line.
+            problems.Add($"FLAGS-UNREADABLE: the access flags of {flagsUnreadable} root(s) (their own, or folded from a " +
+                         "secure parent) could not be read, so nothing was written for them (fail closed).");
         }
 
         if (denyListUnreadable > 0)
@@ -459,7 +472,7 @@ public sealed class AssignedAccessReconciliationJob : IScheduledJob
         _logger.LogInformation(
             "[ASSIGNED-ACCESS-RECON] heartbeat status={Status} candidates={Candidates} materialized={Materialized} " +
             "writes={Writes} wouldRevoke={WouldRevoke} revokeOnChange={RevokeOnChange} incomplete={Incomplete} " +
-            "denyListUnreadable={DenyListUnreadable} inviteDeferred={InviteDeferred} " +
+            "flagsUnreadable={FlagsUnreadable} denyListUnreadable={DenyListUnreadable} inviteDeferred={InviteDeferred} " +
             "truncated={Truncated} rotating={Rotating} cacheTenantConfigured={CacheTenant} " +
             "rootlessFound={RootlessFound} rootlessRevoked={RootlessRevoked} rootlessRecordExists={RootlessRecordExists} " +
             "rootlessKeyUnparseable={RootlessKeyUnparseable} rootlessUnresolved={RootlessUnresolved} " +
@@ -467,8 +480,8 @@ public sealed class AssignedAccessReconciliationJob : IScheduledJob
             "restrictedCandidates={RestrictedCandidates} externalSharesRemoved={ExternalSharesRemoved} " +
             "noInternalReader={NoInternalReader} ownerIsExternal={OwnerIsExternal} durationMs={DurationMs} " +
             "attempt={Attempt} correlationId={CorrelationId}",
-            status, candidates, materialized, writes, wouldRevoke, revokeOnChange, incompleteRoots.Count, denyListUnreadable,
-            inviteDeferred,
+            status, candidates, materialized, writes, wouldRevoke, revokeOnChange, incompleteRoots.Count, flagsUnreadable,
+            denyListUnreadable, inviteDeferred,
             truncated, rotating,
             tenant is not null,
             rootless.Found, rootless.Revoked, rootless.RecordExists, rootless.KeyUnparseable, rootless.Unresolved,
@@ -495,6 +508,7 @@ public sealed class AssignedAccessReconciliationJob : IScheduledJob
                     cacheTenantConfigured = tenant is not null,
                     incompleteRoots = incompleteRoots.Take(MaxSampledRoots).ToArray(),
                     incompleteTotal = incompleteRoots.Count,
+                    flagsUnreadable,
                     denyListUnreadable,
                     inviteDeferred,
                     rootlessLedger = rootless.ToReport(),

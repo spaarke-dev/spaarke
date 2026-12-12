@@ -4,6 +4,7 @@ using System.Text;
 using FluentAssertions;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.Caching.Distributed;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using Microsoft.Graph;
@@ -60,10 +61,16 @@ public class CommunicationServiceTests
             .Setup(f => f.ForApp())
             .Returns(CreateMockGraphClient());
 
+        // Issue #2033: a send as user needs the caller's enabled systemuser; every caller here resolves to one.
+        var communicationDataverse = new Mock<ICommunicationDataverseService>();
+        communicationDataverse
+            .Setup(c => c.QuerySystemUserByAzureAdOidAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(EnabledSenderSystemUserId);
+
         _sut = new CommunicationService(
             CommunicationChannelTestFactory.CreateDispatcher(_graphClientFactoryMock.Object),
             senderValidator,
-            Mock.Of<ICommunicationDataverseService>(),
+            communicationDataverse.Object,
             Mock.Of<IGenericEntityService>(),
             Mock.Of<IDocumentDataverseService>(),
             null!, // CommunicationAccountService — not tested here
@@ -133,7 +140,10 @@ public class CommunicationServiceTests
     /// <summary>
     /// Creates a CommunicationService with a custom options configuration (e.g., no senders).
     /// </summary>
-    private CommunicationService CreateServiceWithOptions(CommunicationOptions options)
+    private CommunicationService CreateServiceWithOptions(
+        CommunicationOptions options,
+        ICommunicationDataverseService? communicationDataverse = null,
+        IGenericEntityService? genericEntityService = null)
     {
         var accountService = new CommunicationAccountService(
             Mock.Of<IDataverseService>(),
@@ -148,8 +158,8 @@ public class CommunicationServiceTests
         return new CommunicationService(
             CommunicationChannelTestFactory.CreateDispatcher(_graphClientFactoryMock.Object),
             senderValidator,
-            Mock.Of<ICommunicationDataverseService>(),
-            Mock.Of<IGenericEntityService>(),
+            communicationDataverse ?? Mock.Of<ICommunicationDataverseService>(),
+            genericEntityService ?? Mock.Of<IGenericEntityService>(),
             Mock.Of<IDocumentDataverseService>(),
             null!, // CommunicationAccountService — not tested here
             null!, // JobSubmissionService — not tested here
@@ -280,6 +290,119 @@ public class CommunicationServiceTests
         ex.Which.StatusCode.Should().Be(400);
     }
 
+    // bff-performance-r1 task 023: a refused sender (or a sender at its daily limit) is answered before any attachment is read.
+    // The probes are the first two things the attachment download touches: the scope it opens and the document row it loads.
+    private (CommunicationService Sut, Mock<IServiceScopeFactory> Scopes, Mock<IDocumentDataverseService> Documents) CreateServiceWithAttachmentProbes(
+        CommunicationAccountService accountService)
+    {
+        var options = CreateDefaultOptions();
+        var senderValidator = new ApprovedSenderValidator(
+            Options.Create(options),
+            accountService,
+            Mock.Of<IDistributedCache>(),
+            Mock.Of<ILogger<ApprovedSenderValidator>>());
+        var scopes = new Mock<IServiceScopeFactory>();
+        scopes.Setup(f => f.CreateScope()).Throws(new InvalidOperationException("attachment download reached"));
+        var documents = new Mock<IDocumentDataverseService>();
+
+        var sut = new CommunicationService(
+            CommunicationChannelTestFactory.CreateDispatcher(_graphClientFactoryMock.Object),
+            senderValidator,
+            Mock.Of<ICommunicationDataverseService>(),
+            Mock.Of<IGenericEntityService>(),
+            documents.Object,
+            accountService,
+            null!, // JobSubmissionService — not reached
+            Mock.Of<ICommunicationEnrichmentService>(),
+            Options.Create(options),
+            Sprk.Bff.Api.Tests.TestInfrastructure.CoreAncestorResolverFixtures.Inert(),
+            new Sprk.Bff.Api.Tests.TestInfrastructure.RecordOwnershipResolverDouble(),
+            _loggerMock.Object,
+            scopeFactory: scopes.Object);
+        return (sut, scopes, documents);
+    }
+
+    private static CommunicationAccountService CreateAccountService(Mock<IDataverseService> dataverse) => new(
+        dataverse.Object,
+        dataverse.Object,
+        Mock.Of<IDistributedCache>(),
+        Mock.Of<ILogger<CommunicationAccountService>>());
+
+    [Fact]
+    public async Task SendAsync_WithInvalidSenderAndAttachments_RefusesBeforeReadingAnyAttachment()
+    {
+        // Arrange — an unapproved From mailbox on a send that names attachments
+        var (sut, scopes, documents) = CreateServiceWithAttachmentProbes(CreateAccountService(new Mock<IDataverseService>()));
+        var request = CreateValidRequest(fromMailbox: "unauthorized@evil.com") with
+        {
+            AttachmentDocumentIds = new[] { Guid.NewGuid().ToString(), Guid.NewGuid().ToString() }
+        };
+
+        // Act
+        var act = () => sut.SendAsync(request);
+
+        // Assert — refused as an invalid sender; nothing was downloaded
+        var ex = await act.Should().ThrowAsync<SdapProblemException>();
+        ex.Which.Code.Should().Be("INVALID_SENDER");
+        ex.Which.StatusCode.Should().Be(400);
+        scopes.Verify(f => f.CreateScope(), Times.Never, "the attachment download opens a scope first");
+        documents.Verify(d => d.GetDocumentAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()), Times.Never);
+    }
+
+    [Fact]
+    public async Task SendAsync_WithSenderAtDailyLimitAndAttachments_RefusesBeforeReadingAnyAttachment()
+    {
+        // Arrange — the approved default sender has sent its whole daily allowance
+        var account = new Microsoft.Xrm.Sdk.Entity("sprk_communicationaccount") { Id = Guid.NewGuid() };
+        account["sprk_emailaddress"] = "noreply@contoso.com";
+        account["sprk_name"] = "Contoso Notifications";
+        account["sprk_sendenabled"] = true;
+        account["sprk_isdefaultsender"] = true;
+        account["sprk_sendstoday"] = 5;
+        account["sprk_dailysendlimit"] = 5;
+        var dataverse = new Mock<IDataverseService>();
+        dataverse
+            .Setup(d => d.QueryCommunicationAccountsAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new[] { account });
+        var (sut, scopes, documents) = CreateServiceWithAttachmentProbes(CreateAccountService(dataverse));
+        var request = CreateValidRequest(fromMailbox: "noreply@contoso.com") with
+        {
+            AttachmentDocumentIds = new[] { Guid.NewGuid().ToString() }
+        };
+
+        // Act
+        var act = () => sut.SendAsync(request);
+
+        // Assert — refused at the limit; nothing was downloaded
+        var ex = await act.Should().ThrowAsync<SdapProblemException>();
+        ex.Which.Code.Should().Be("DAILY_SEND_LIMIT_REACHED");
+        ex.Which.StatusCode.Should().Be(429);
+        scopes.Verify(f => f.CreateScope(), Times.Never, "the attachment download opens a scope first");
+        documents.Verify(d => d.GetDocumentAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()), Times.Never);
+    }
+
+    [Fact]
+    public async Task SendAsync_UserModeCallerNotEnabledWithAttachments_RefusesBeforeReadingAnyAttachment()
+    {
+        // Arrange — a send-as-user email with attachments whose caller has no enabled Dataverse user (the sender read answers null)
+        var (sut, scopes, documents) = CreateServiceWithAttachmentProbes(CreateAccountService(new Mock<IDataverseService>()));
+        var request = CreateValidRequest() with
+        {
+            SendMode = SendMode.User,
+            AttachmentDocumentIds = new[] { Guid.NewGuid().ToString() }
+        };
+
+        // Act
+        var act = () => sut.SendAsync(request, CreateMockHttpContext(oid: SenderOid));
+
+        // Assert — refused as a disabled sender; nothing was downloaded
+        var ex = await act.Should().ThrowAsync<SdapProblemException>();
+        ex.Which.Code.Should().Be("sdap.communication.sender_disabled");
+        ex.Which.StatusCode.Should().Be(403);
+        scopes.Verify(f => f.CreateScope(), Times.Never, "the attachment download opens a scope first");
+        documents.Verify(d => d.GetDocumentAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()), Times.Never);
+    }
+
     #endregion
 
     #region Graph Client Errors
@@ -365,7 +488,7 @@ public class CommunicationServiceTests
 
     #region Phase 7: Individual Send (User Mode)
 
-    private static HttpContext CreateMockHttpContext(string email = "user@contoso.com", string? oid = null)
+    private static HttpContext CreateMockHttpContext(string email = "user@contoso.com", string? oid = SenderOid)
     {
         var claims = new List<Claim>
         {
@@ -615,6 +738,122 @@ public class CommunicationServiceTests
         var ex = await act.Should().ThrowAsync<SdapProblemException>();
         ex.Which.Code.Should().Be("GRAPH_SEND_FAILED");
         ex.Which.Title.Should().Be("Email Send Failed");
+    }
+
+    #endregion
+
+    #region Issue #2033: a send-as-user email needs the caller's ENABLED Dataverse user (fail closed)
+
+    // Owner decision: a user disabled in Dataverse but still active in Entra is REFUSED, not allowed-and-recorded. The read is
+    // the existing oid -> systemuserid resolution, which excludes a disabled user (#1576), so "no enabled systemuser" refuses.
+
+    private const string SenderOid = "20330000-0000-0000-0000-000000000001";
+    private static readonly Guid EnabledSenderSystemUserId = Guid.Parse("20330000-0000-0000-0000-000000000002");
+
+    private static SendCommunicationRequest UserModeEmail() => CreateValidRequest() with { SendMode = SendMode.User };
+
+    private (CommunicationService Service, Mock<ICommunicationDataverseService> Comm, Mock<IGenericEntityService> Writes) UserModeService(
+        Action<Mock<ICommunicationDataverseService>> configureSenderRead)
+    {
+        _graphClientFactoryMock
+            .Setup(f => f.ForUserAsync(It.IsAny<HttpContext>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(CreateMockGraphClient());
+
+        var comm = new Mock<ICommunicationDataverseService>();
+        configureSenderRead(comm);
+        var writes = new Mock<IGenericEntityService>();
+        return (CreateServiceWithOptions(CreateDefaultOptions(), comm.Object, writes.Object), comm, writes);
+    }
+
+    private void AssertNothingSentOrWritten(Mock<ICommunicationDataverseService> comm, Mock<IGenericEntityService> writes)
+    {
+        _graphClientFactoryMock.Verify(
+            f => f.ForUserAsync(It.IsAny<HttpContext>(), It.IsAny<CancellationToken>()), Times.Never, "no mail is sent");
+        _graphClientFactoryMock.Verify(f => f.ForApp(), Times.Never, "no mail is sent");
+        writes.Invocations.Should().BeEmpty("no record is read for, or written by, a refused send");
+        comm.Invocations.Where(i => i.Method.Name != nameof(ICommunicationDataverseService.QuerySystemUserByAzureAdOidAsync))
+            .Should().BeEmpty("the sender read is the only Dataverse call before the refusal");
+    }
+
+    [Fact]
+    public async Task SendAsync_UserMode_CallerDisabledInDataverse_Refuses403AndSendsAndWritesNothing()
+    {
+        // The existing resolution answers null for a disabled systemuser (isdisabled = false filter).
+        var (service, comm, writes) = UserModeService(c => c
+            .Setup(x => x.QuerySystemUserByAzureAdOidAsync(SenderOid, It.IsAny<CancellationToken>()))
+            .ReturnsAsync((Guid?)null));
+
+        var act = () => service.SendAsync(UserModeEmail(), CreateMockHttpContext(oid: SenderOid));
+
+        var ex = await act.Should().ThrowAsync<SdapProblemException>();
+        ex.Which.StatusCode.Should().Be(403);
+        ex.Which.Code.Should().Be("sdap.communication.sender_disabled");
+        AssertNothingSentOrWritten(comm, writes);
+    }
+
+    [Fact]
+    public async Task SendAsync_UserMode_SenderReadFaults_Refuses503AndSendsAndWritesNothing()
+    {
+        var (service, comm, writes) = UserModeService(c => c
+            .Setup(x => x.QuerySystemUserByAzureAdOidAsync(SenderOid, It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new InvalidOperationException("dataverse unavailable")));
+
+        var act = () => service.SendAsync(UserModeEmail(), CreateMockHttpContext(oid: SenderOid));
+
+        var ex = await act.Should().ThrowAsync<SdapProblemException>();
+        ex.Which.StatusCode.Should().Be(503);
+        ex.Which.Code.Should().Be("sdap.communication.sender_status_unavailable");
+        AssertNothingSentOrWritten(comm, writes);
+    }
+
+    [Fact]
+    public async Task SendAsync_UserMode_CallerWithoutObjectId_Refuses401AndSendsAndWritesNothing()
+    {
+        // No oid: the sender's Dataverse user cannot be read, so it cannot be confirmed enabled (CallerResolution: null is 401).
+        var (service, comm, writes) = UserModeService(_ => { });
+
+        var act = () => service.SendAsync(UserModeEmail(), CreateMockHttpContext(oid: null));
+
+        var ex = await act.Should().ThrowAsync<SdapProblemException>();
+        ex.Which.StatusCode.Should().Be(401);
+        ex.Which.Code.Should().Be("sdap.communication.sender_unidentified");
+        AssertNothingSentOrWritten(comm, writes);
+        comm.Invocations.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task SendAsync_UserMode_CallerEnabled_SendsAsBeforeAndStampsSentBy()
+    {
+        // Must-not-fire: an enabled caller sends, and the record names them in sprk_sentby.
+        var (service, _, writes) = UserModeService(c => c
+            .Setup(x => x.QuerySystemUserByAzureAdOidAsync(SenderOid, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(EnabledSenderSystemUserId));
+        Microsoft.Xrm.Sdk.Entity? created = null;
+        writes.Setup(w => w.CreateAsync(It.IsAny<Microsoft.Xrm.Sdk.Entity>(), It.IsAny<CancellationToken>()))
+            .Callback<Microsoft.Xrm.Sdk.Entity, CancellationToken>((e, _) => created = e)
+            .ReturnsAsync(Guid.NewGuid());
+
+        var response = await service.SendAsync(UserModeEmail(), CreateMockHttpContext(oid: SenderOid));
+
+        response.Status.Should().Be(CommunicationStatus.Send);
+        _graphClientFactoryMock.Verify(
+            f => f.ForUserAsync(It.IsAny<HttpContext>(), It.IsAny<CancellationToken>()), Times.Once);
+        created.Should().NotBeNull();
+        created!.GetAttributeValue<Microsoft.Xrm.Sdk.EntityReference>("sprk_sentby")!.Id.Should().Be(EnabledSenderSystemUserId);
+    }
+
+    [Fact]
+    public async Task SendAsync_SharedMailbox_CallerDisabledInDataverse_IsUnchanged()
+    {
+        // Out of scope by decision: a shared-mailbox send is not the caller sending as themselves. It still goes out, unstamped.
+        var (service, _, _) = UserModeService(c => c
+            .Setup(x => x.QuerySystemUserByAzureAdOidAsync(SenderOid, It.IsAny<CancellationToken>()))
+            .ReturnsAsync((Guid?)null));
+
+        var response = await service.SendAsync(CreateValidRequest(), CreateMockHttpContext(oid: SenderOid));
+
+        response.Status.Should().Be(CommunicationStatus.Send);
+        _graphClientFactoryMock.Verify(f => f.ForApp(), Times.AtLeastOnce);
     }
 
     #endregion

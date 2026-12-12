@@ -36,9 +36,19 @@ public interface IAnalysisDataverseService
     Task<Guid> CreateAnalysisAsync(Guid? documentId, string? name = null, Guid? playbookId = null, AnalysisRegardingTarget? regarding = null, Guid? owningTeamId = null, Guid? createdByPersonId = null, CancellationToken ct = default);
 
     /// <summary>
+    /// The same create from a request (spaarke-intake-pipeline-r1 task 015), with the same rules: an anchor (a document, a
+    /// regarding target or a regarding service request) and a resolved owning team are required, and both refuse before any
+    /// write. Adds a caller-fixed primary key (<see cref="AnalysisCreateRequest.Id"/>), the service-request regarding set
+    /// (<see cref="AnalysisCreateRequest.RegardingServiceRequestId"/>) and the standard stamp. The positional overload is this
+    /// call with only its own fields set.
+    /// </summary>
+    Task<Guid> CreateAnalysisAsync(AnalysisCreateRequest request, CancellationToken ct = default);
+
+    /// <summary>
     /// Creates an <c>sprk_analysisoutput</c> row. <see cref="AnalysisOutputEntity.OwningTeamId"/> is REQUIRED (task 146):
     /// an analysis output carries the analysis's content, so it is owned like its analysis — a create without an owner
-    /// throws <see cref="InvalidOperationException"/> before any write.
+    /// throws <see cref="InvalidOperationException"/> before any write. <see cref="AnalysisOutputEntity.FixedId"/>, when set, is the
+    /// new row's primary key (task 015).
     /// </summary>
     Task<Guid> CreateAnalysisOutputAsync(AnalysisOutputEntity output, CancellationToken ct = default);
 

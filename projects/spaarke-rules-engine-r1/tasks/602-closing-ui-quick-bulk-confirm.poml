@@ -1,0 +1,129 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task id="602" project="spaarke-rules-engine-r1">
+  <metadata>
+    <title>Closing UI: quick, bulk and confirm</title>
+    <phase>1 Official-rule spine</phase>
+    <gate>startable after 409</gate>
+    <status>not-started</status>
+    <rigor>FULL</rigor>
+    <rigor-reason>New shared user-facing components in the shared UI library; production code, so FULL.</rigor-reason>
+    <model-tier>sonnet</model-tier>
+    <model-tier-reason>Wraps existing Task action components against the 409 endpoints; well specified.</model-tier-reason>
+    <effort>high</effort>
+    <parallel-group>W12b</parallel-group>
+    <parallel-safe>false</parallel-safe>
+    <deps>409</deps>
+    <tags>frontend, react, fluent-ui</tags>
+  </metadata>
+
+  <prompt>Add shared components for closing Tasks: quick close with an outcome picker limited to the Task type's outcomes, bulk quick close with per-item results, and confirm for Confirm-gated items. The timeline (601) and the review queue use them.</prompt>
+  <role>SPAARKE platform developer. Follow ADRs strictly. Expert in React, Fluent UI v9 and the Spaarke shared component library.</role>
+  <goal>DocketClosing components (quick close, bulk quick close, confirm) exist under Spaarke.UI.Components, are exported from src/index.ts, and component tests show the outcome picker lists only valid outcomes, bulk results show per-item success and failure with reasons, confirm shows the created Task, and every control is keyboard accessible.</goal>
+
+  <context>
+    <background>FR-19 and NFR-13. Without them there is no outcome-based closing. The data comes from the 409 closure endpoints (quick, bulk quick, confirm). The existing generic Task action components (Grep TaskAction in Spaarke.UI.Components) have no outcome codes, so these components wrap them where possible. Visual direction: a Fluent v9 Dropdown for outcomes inside a compact action bar (mirror the existing Task action components), a results list with Fluent Badge success and danger intents for bulk results.</background>
+    <relevant-files>
+      <file role="new">src/client/shared/Spaarke.UI.Components/src/components/DocketClosing/* (QuickCloseButton, BulkQuickClose, ConfirmClose, index.ts, tests)</file>
+      <file role="modify">src/client/shared/Spaarke.UI.Components/src/index.ts (append the DocketClosing export lines only)</file>
+      <file role="canonical-reference">The existing Task action components in src/client/shared/Spaarke.UI.Components/src/components/ (Grep TaskAction)</file>
+      <file role="canonical-reference">The task 409 closure endpoints (Api/Rules/RulesClosureEndpoints.cs or the path in the 409 outputs)</file>
+    </relevant-files>
+    <dependencies>
+      <dependency task="409" status="pending">Task 409: Closure endpoints: quick, bulk quick, confirm.</dependency>
+    </dependencies>
+  </context>
+
+  <constraints>
+    <constraint source="project">The outcome picker lists only the outcomes valid for the Task type (from the server, never hard-coded). Bulk results show each failure with its reason. Scope: DocketClosing components.</constraint>
+    <constraint source="ADR-022">React version tension: PCF uses React 16/17 and code pages React 19; if the tension appears use the per-import cast workaround (.claude/constraints/react-versioning.md) and record it. Scope: shared component imports.</constraint>
+  </constraints>
+
+  <knowledge>
+    <files>
+      <file>.claude/patterns/ui/fluent-v9-react-version-boundaries.md</file>
+    </files>
+  </knowledge>
+
+  <steps mode="directional">
+    <step order="1">Read the 409 closure endpoints and Grep TaskAction in Spaarke.UI.Components; decide which existing components can be wrapped and record it.</step>
+    <step order="2">Build the quick close component with an outcome picker limited to the Task type's outcomes.</step>
+    <step order="3">Build the bulk quick close component that posts the selection and renders per-item results (succeeded and failed with reason).</step>
+    <step order="4">Build the confirm component for Confirm-gated items that shows the created Task.</step>
+    <step order="5">Export all from src/index.ts; write component tests for each acceptance case including keyboard use.</step>
+    <step order="6">Run npm install --legacy-peer-deps --no-audit --no-fund, then the package build and tests; fix until green.</step>
+    <step order="7">Update TASK-INDEX.md: change this task's status cell to `✅ [done]` - the bracketed ASCII token is mandatory, the emoji alone is not greppable; then run pwsh scripts/check-task-status-drift.ps1.</step>
+    <step order="8">If anything deviated from the plan, document it in projects/spaarke-rules-engine-r1/notes/ (task notes file).</step>
+  </steps>
+
+  <escalation>
+    <trigger>If the React version tension (PCF React 16/17 vs code page React 19) causes TS2786 errors, apply the per-import cast workaround and record it in the task notes; escalate if it cannot be contained.</trigger>
+  </escalation>
+
+  <justification>
+    <existing>The generic Task actions in Spaarke.UI.Components.</existing>
+    <extension>They have no outcome codes, so these components wrap them where possible and add outcome selection.</extension>
+    <cost-of-doing-nothing>There is no outcome-based closing (FR-19).</cost-of-doing-nothing>
+  </justification>
+
+  <ui-tests>
+    <test name="Quick close">
+      <url>https://{org}.crm.dynamics.com/main.aspx?appid={spaarke-console-app-id}</url>
+      <steps>
+        <step>Open a Task with outcomes</step>
+        <step>Open quick close</step>
+        <step>Pick an outcome and submit</step>
+      </steps>
+      <expected>The Task closes with the chosen outcome and only valid outcomes were listed</expected>
+    </test>
+    <test name="Bulk close">
+      <url>https://{org}.crm.dynamics.com/main.aspx?appid={spaarke-console-app-id}</url>
+      <steps>
+        <step>Select three Tasks (one set to fail)</step>
+        <step>Run bulk quick close</step>
+      </steps>
+      <expected>Two succeed and one fails with its reason shown</expected>
+    </test>
+    <test name="Confirm a gated item">
+      <url>https://{org}.crm.dynamics.com/main.aspx?appid={spaarke-console-app-id}</url>
+      <steps>
+        <step>Open a Confirm-gated item</step>
+        <step>Confirm</step>
+      </steps>
+      <expected>The created Task is shown</expected>
+    </test>
+    <test name="Console and dark-mode compliance (ADR-021)">
+      <steps>
+        <step>Open the surface and check the browser console for errors</step>
+        <step>Switch the host theme to dark mode</step>
+        <step>Verify background and text colours adapt (no white panels, no black text on dark) and icons use currentColor</step>
+        <step>Resize to 1280x720 and 1440x900 and confirm no clipped controls or horizontal scroll</step>
+      </steps>
+      <expected>No console errors; every colour comes from Fluent UI v9 semantic tokens (ADR-021); layout holds at the floor and baseline resolutions</expected>
+    </test>
+  </ui-tests>
+
+  <tools>
+  </tools>
+
+  <outputs>
+    <output type="code">src/client/shared/Spaarke.UI.Components/src/components/DocketClosing/*</output>
+    <output type="code">src/client/shared/Spaarke.UI.Components/src/index.ts (export lines)</output>
+    <output type="test">Component tests under the DocketClosing folder</output>
+  </outputs>
+
+  <acceptance-criteria>
+    <criterion testable="true">The outcome picker lists only valid outcomes for the Task type.</criterion>
+    <criterion testable="true">Bulk with one failure shows 2 succeeded and 1 failed with its reason.</criterion>
+    <criterion testable="true">Confirm shows the created Task.</criterion>
+    <criterion testable="true">Every control is keyboard accessible.</criterion>
+    <criterion testable="true">Negative: a failed closure call does not show success and shows the reason.</criterion>
+    <criterion testable="true">The build and tests pass.</criterion>
+  </acceptance-criteria>
+
+  <notes>Brief section 602. Shares src/index.ts with task 601 (one export block each); whichever lands second rebases.</notes>
+
+  <execution>
+    <skill>.claude/skills/task-execute/SKILL.md</skill>
+    <protocol>Before starting, load all files listed in &lt;knowledge&gt;&lt;files&gt;. Follow task-execute for the pre-execution checklist.</protocol>
+  </execution>
+</task>

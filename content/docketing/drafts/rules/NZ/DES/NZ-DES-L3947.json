@@ -1,0 +1,86 @@
+{
+  "schemaVersion": "1.0",
+  "domain": "Docketing",
+  "ruleKey": "NZ-DES-L3947",
+  "version": 1,
+  "title": "Deferred Publication Period Expires (migrated legacy rule 3947)",
+  "description": "Draft - not counsel-verified. Migrated by task 203 from the legacy rules listed in migratedFrom; codes are proposals and every roll is new content.",
+  "ruleType": "DeadlineFamily",
+  "assurance": "migrated-draft",
+  "migratedFrom": [
+    3947
+  ],
+  "migrationConfidence": "low",
+  "gaps": [
+    "MG-01",
+    "MG-03",
+    "MG-08",
+    "MS-15"
+  ],
+  "effective": {
+    "from": "1900-01-01"
+  },
+  "governingDate": {
+    "kind": "actionBaseDate"
+  },
+  "scope": {
+    "offices": [
+      "NZ"
+    ],
+    "ipTypes": [
+      "DESIGN"
+    ]
+  },
+  "match": {
+    "trigger": "ACTION.DEFERMENT_OF_PUBLICATION_REQUESTED_15_MO",
+    "tests": [
+      {
+        "attr": "asset.filingType.code",
+        "test": "in",
+        "values": [
+          "XX-DES-APP"
+        ]
+      }
+    ]
+  },
+  "hitPolicy": "Unique",
+  "slot": "NZ-DES-L3947",
+  "members": [
+    {
+      "key": "due",
+      "taskType": "TASK.DEFERRED_PUBLICATION_PERIOD_EXPIRES",
+      "class": "Mandatory",
+      "closureGroup": "MAIN",
+      "closeMode": "confirm",
+      "activation": {
+        "on": "trigger"
+      },
+      "gate": "Auto",
+      "formula": [
+        {
+          "op": "anchor",
+          "kind": "assetDate",
+          "fact": "asset.dates.filing"
+        },
+        {
+          "op": "plus",
+          "period": "P1Y3M"
+        },
+        {
+          "op": "roll",
+          "mode": "none"
+        }
+      ],
+      "terminal": true
+    }
+  ],
+  "closureGroups": [
+    {
+      "code": "MAIN",
+      "policy": "each",
+      "closeGate": "Confirm",
+      "inferred": true
+    }
+  ],
+  "sources": []
+}

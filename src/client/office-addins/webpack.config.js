@@ -94,11 +94,13 @@ const ENV_CONFIG = {
  * 1.1.3 (task 133): the Outlook read ribbon gains "Submit Invoice" (opens the pane with `?action=submitInvoice`).
  * 1.1.4 (task 133, owner UAT 2026-11-03): "Submit Invoice" and "Create To Do" leave the Outlook read ribbon; both are
  *   tabs of the pane (Invoice, To Do) that "Save to Spaarke" opens.
+ * 1.1.5 (task 147, owner 2026-12-01): `Mailbox.SharedFolder` (Delegated), so the Outlook group appears on emails in
+ *   a shared mailbox or a delegate's shared folder. Assign the add-in to the people who open the mailbox, never to it.
  */
 const UNIFIED_PACKAGE = {
   APP_ID: process.env.ADDIN_APP_ID || 'e68f3cb1-3702-4a58-8c02-972e7d1667eb',
   TEST_APP_ID: process.env.ADDIN_TEST_APP_ID || 'b490de25-d155-44cd-8825-6e125102dd84',
-  VERSION: '1.1.4',
+  VERSION: '1.1.5',
 };
 
 /** Reads the `<Id>` of a live XML add-in manifest — the id its `alternates.hide` entry must name. */
@@ -218,7 +220,12 @@ module.exports = async (env, options) => {
     },
     output: {
       path: path.resolve(__dirname, 'dist'),
-      filename: '[name].bundle.js',
+      // Task 152: a production build names every script by its content, so a deploy changes a file's URL exactly when
+      // its bytes change and a client can never pair a new page with an old chunk. Everything built goes under `js/`
+      // (and `css/` below) so staticwebapp.config.json can mark just that folder as cacheable forever (`/js/*`); files
+      // outside it keep fixed names (pages, manifests, icons) and are served `no-cache`. `[name]` is the entry name,
+      // the split-chunk name (`vendors`) or the numeric chunk id. Dev builds keep stable names for HMR.
+      filename: mode === 'production' ? 'js/[name].[contenthash:12].js' : 'js/[name].js',
       clean: true,
     },
     resolve: {
@@ -248,7 +255,7 @@ module.exports = async (env, options) => {
         // (`EmailComposer`), through its pane wrapper `SendEmailPane` (ADR-045: every send UX goes
         // through a thin wrapper over the one engine). Exact ($) match to the WRAPPER FILE only —
         // never the `@spaarke/ui-components` barrel, which would pull in the library's Xrm-bound
-        // components (the ADR-012 Path A reason this package does not consume the barrel). The
+        // components (why this package takes ui-components only through exact-path aliases). The
         // wrapper's import closure (22 files) has no Xrm/host dependency; its third-party imports
         // (react, Fluent v9, lexical) resolve from THIS package's node_modules — see the first rule
         // under `module.rules`.
@@ -265,6 +272,12 @@ module.exports = async (env, options) => {
         '@spaarke/ui-components/lookup-field$': path.resolve(
           __dirname,
           '../shared/Spaarke.UI.Components/src/components/LookupField/LookupField.tsx'
+        ),
+        // #3102: the Microsoft To Do mark on the "To Do" tab is the shared icon (host-agnostic: Fluent tokens + an inline
+        // SVG, no Xrm), not a local copy. Exact ($) match to the icon FILE, never the barrel.
+        '@spaarke/ui-components/microsoft-todo-icon$': path.resolve(
+          __dirname,
+          '../shared/Spaarke.UI.Components/src/icons/MicrosoftToDoIcon.tsx'
         ),
       },
     },
@@ -455,7 +468,9 @@ module.exports = async (env, options) => {
       ...(mode === 'production'
         ? [
             new MiniCssExtractPlugin({
-              filename: '[name].css',
+              // Task 152: content-hashed, under `css/` (see output.filename).
+              filename: 'css/[name].[contenthash:12].css',
+              chunkFilename: 'css/[id].[contenthash:12].css',
             }),
           ]
         : []),

@@ -25,12 +25,13 @@ import {
   MessageBarActions,
 } from "@fluentui/react-components";
 import { ChatRegular, ChatAddRegular, DismissRegular, ArrowClockwiseRegular } from "@fluentui/react-icons";
-import { PaneHeader, SprkChat, createConsumerDispatcher, RichFilePreviewDialog, createXrmNavigationService, createXrmDataService, searchUsersAndContacts, launchSurface, resolveSurfaceLaunch, launchSummarizeFilesWizard, SendEmailDialog } from "@spaarke/ui-components";
+import { PaneHeader, SprkChat, createConsumerDispatcher, RichFilePreviewDialog, createXrmNavigationService, createXrmDataService, searchUsersAndContacts, launchSurface, resolveSurfaceLaunch, launchSummarizeFilesWizard, SendEmailDialog, createXrmEmailComposeHandlers, plainTextToHtml } from "@spaarke/ui-components";
+import { getXrm, openInDesktopApp, OPEN_IN_DESKTOP_FAILED_MESSAGE } from "@spaarke/ui-components";
 import { WelcomeStartCards } from "./WelcomeStartCards";
 import { QuickStartModal } from "./QuickStartModal";
 import { MemoryDialog } from "./MemoryDialog";
 import { useAiSession, useDispatchPaneEvent, usePaneEvent, clearExecutionTraceBuffer } from "@spaarke/ai-widgets";
-import type { WorkspacePaneEvent } from "@spaarke/ai-widgets";
+import type { WorkspacePaneEvent, IChatSession } from "@spaarke/ai-widgets";
 // task 033 (FR-17 wizard→review auto-run bridge): the typed compose-seed shape the wizard hand-off
 // listener narrows `widget_load{widgetType:'compose'}` payloads to (composeSessionId / analysisId /
 // subDomain / autoRunReview — declared additively on the SAME seed every compose door already uses).
@@ -43,7 +44,6 @@ import type {
   ResolvedLookup,
   ConsumerChip,
 } from "@spaarke/ui-components";
-import type { IChatSession } from "@spaarke/ai-context";
 import { WelcomePanel } from "../WelcomePanel";
 // Compose three-pane coordination — ASSISTANT leg (task 104 / E2E-R5). Typed
 // receivers for Flow 2 (compose_selection_offer) + Flow 4 (compose_context_offer).
@@ -105,6 +105,7 @@ import { useEmailPerItemCards } from "./EmailPerItemCards";
 // task 026 (FR-11) — document per-item action cards (Summarize/Draft response/Draft memo), wired
 // to the task-022 perItemCards contract; each card arms the one-shot documentId seam below.
 import { useDocumentPerItemCards } from "./DocumentPerItemCards";
+import { SubmitAsRequestAction, selectSubmitTarget, type ChatUploadedFile } from "./SubmitAsRequestAction";
 // task 041 (FR-14) — the deterministic card-vs-chip follow-on resolver (reads task-022
 // perItemCards + task-040 getWidgetInteractionPattern; NO message text, NO keyword heuristic)
 // plus the stack-collapse wrapper for multiple simultaneous proactive card slots.
@@ -452,6 +453,8 @@ export function ConversationPane(): React.JSX.Element {
   const handleSessionFileUploaded = React.useCallback(
     ({ sessionFileId, fileName }: { sessionFileId: string; fileName: string }): void => {
       activeSourceDocRef.current = { sessionFileId, fileName };
+      // task 022: remember it as a chat upload of THIS session (the "Submit as a request" action is offered for these only).
+      if (chatSessionIdRef.current) setChatUploadedFile({ sessionId: chatSessionIdRef.current, sessionFileId, fileName });
       // #2 double-classify fix: record the chat-promoted id by filename so the Compose auto-load's
       // `registerComposeActiveDocument` reuses it instead of re-uploading (+ re-classifying) the file.
       if (fileName) promotedFileIdsByNameRef.current.set(fileName, sessionFileId);
@@ -686,6 +689,8 @@ export function ConversationPane(): React.JSX.Element {
     namedIntent: RevisionIntent | null;
   } | null>(null);
   const [sourceDocReadyToken, setSourceDocReadyToken] = React.useState(0);
+  // task 022: the latest file the user uploaded INTO THE CHAT of a session; set ONLY by handleSessionFileUploaded (never by a Compose-opened document).
+  const [chatUploadedFile, setChatUploadedFile] = React.useState<ChatUploadedFile | null>(null);
   // task 021 — the SAME race-safe buffer, for a natural-language "review this document" (agreement
   // review-intent) that arrives BEFORE the upload's registration has back-filled
   // `activeSourceDocRef.sessionFileId`. Reuses the SAME `sourceDocReadyToken` bump (a generic
@@ -915,6 +920,15 @@ export function ConversationPane(): React.JSX.Element {
   const handleSearchRecipients = React.useCallback(
     (query: string) => searchUsersAndContacts(emailLookupDataService, query),
     [emailLookupDataService]
+  );
+  // D-219 Q3 (task 186) + Q1 (task 193): the Send Email dialog shows the compose template picker, the AI-draft
+  // sparkle, the side-pane To/Cc/Bcc buttons and the Related-to picker only when the host passes these handlers
+  // (EmailComposer hides each otherwise). The same
+  // Xrm-backed factory the per-item cards (EmailPerItemCards) and EmailWorkspaceWidget use; one
+  // instance for this pane's dialog.
+  const emailComposeHandlers = React.useMemo(
+    () => createXrmEmailComposeHandlers({ authenticatedFetch, bffBaseUrl }),
+    [authenticatedFetch, bffBaseUrl]
   );
   // task 025 (FR-09/FR-10) — email per-item ACTION CARDS (Reply/Reply All/Forward/Summarize the
   // thread), keyed to the active-item conduit's email handle (`generalizedActiveItem`, task 001/012).
@@ -1840,7 +1854,10 @@ export function ConversationPane(): React.JSX.Element {
           setEmailSeed({
             initialSubject:
               draft && typeof draft.subject === "string" ? draft.subject : undefined,
-            initialBody: draft && typeof draft.body === "string" ? draft.body : undefined,
+            // The drafted correspondence is plain text; the composer opens in rich text (task 197),
+            // so seed the one shared plain-text -> HTML conversion (line breaks kept, escaped once).
+            initialBody:
+              draft && typeof draft.body === "string" ? plainTextToHtml(draft.body) : undefined,
             initialTo: draft ? toDisplayList(draft.recipients_suggestion) : undefined,
           });
           return;
@@ -1947,6 +1964,32 @@ export function ConversationPane(): React.JSX.Element {
       return null; // non-fatal — the modal shows its own "preview not available" fallback
     }
   }, [savedPreview?.documentId, bffBaseUrl, authenticatedFetch]);
+
+  // "Open file" / "Download" in that preview (ISS-004): the Office app for Word / Excel / PowerPoint, otherwise a
+  // download through the BFF — the same behaviour as every other surface. The dialog is modal, so a failure is
+  // shown with the platform error dialog (an inline bar would sit behind it).
+  const openSavedFileInDesktop = React.useCallback((): void => {
+    const docId = savedPreview?.documentId;
+    if (!docId || !bffBaseUrl) return;
+    void (async () => {
+      try {
+        const response = await authenticatedFetch(`${bffBaseUrl}/api/documents/${encodeURIComponent(docId)}/open-links`, {
+          method: "GET",
+        });
+        const links = (await response.json()) as { desktopUrl?: string | null; fileName?: string | null };
+        await openInDesktopApp({
+          bffBaseUrl,
+          documentId: docId,
+          links,
+          fetch: authenticatedFetch,
+          fallbackFileName: savedPreview.fileName ?? undefined,
+        });
+      } catch (err) {
+        console.error("[ConversationPane] Open in desktop failed:", err);
+        void getXrm("openErrorDialog")?.Navigation?.openErrorDialog?.({ message: OPEN_IN_DESKTOP_FAILED_MESSAGE });
+      }
+    })();
+  }, [savedPreview?.documentId, savedPreview?.fileName, bffBaseUrl, authenticatedFetch]);
 
   // FR-13 Step 1: publish `dispatchComposeAction` into the cross-pane Compose
   // action bridge so the inline AI toolbar (workspace pane, ComposeAiToolbar's
@@ -2220,12 +2263,12 @@ export function ConversationPane(): React.JSX.Element {
     acceptChips: chips.acceptChips,
   });
   const playbook = usePlaybookSelection({ setPlaybookId, toLoading, reset, dispatch });
+  // #3650: a picker click runs the playbook as a chat turn through the SAME `pendingOutboundMessage`
+  // host→send seam `LOCAL_CHIP.emailSummarize` uses; SprkChat POSTs it to /api/ai/chat/sessions/{id}/messages.
   const playbookOptions = usePlaybookOptions({
-    bffBaseUrl,
-    authenticatedFetch,
     chatSessionId,
     inject: injection.inject,
-    getLastSentMessage: eventBatch.getLastSentMessage,
+    sendChatTurn: setPendingOutboundMessage,
   });
   // task 043 / FR-G1: the SNS cards' "More" affordance opens the SAME
   // existing library modal the `/playbooks` hard slash + playbook_options
@@ -2596,6 +2639,7 @@ export function ConversationPane(): React.JSX.Element {
       resetEventBatch();
       // Wave 3: a fresh session has no active source document and no cached uploads.
       activeSourceDocRef.current = null;
+      setChatUploadedFile(null);
       activeDocUploadCacheRef.current.clear();
       activeDocUploadInFlightRef.current.clear();
       // #2 double-classify fix: the cross-path promoted-id registry is session-scoped.
@@ -3054,6 +3098,7 @@ export function ConversationPane(): React.JSX.Element {
     [agendaFollowOnArmed, openLayoutIds, handleSurfaceLaunch]
   );
 
+  const submitTarget = selectSubmitTarget(chatUploadedFile, chatSessionId);
   const transcriptFooter = React.useMemo(
     () => (
       <>
@@ -3098,6 +3143,8 @@ export function ConversationPane(): React.JSX.Element {
             ...agendaFollowOnSlots,
           ]}
         />
+        {/* spaarke-intake-pipeline-r1 task 022 (FR-14): Submit as a request, offered ONLY for the current session's chat upload (never a Compose-opened document); a local action beside (not inside) the frozen document cards. */}
+        {submitTarget ? <SubmitAsRequestAction key={submitTarget.sessionFileId} authenticatedFetch={authenticatedFetch} bffBaseUrl={bffBaseUrl} sessionId={submitTarget.sessionId} sessionFileId={submitTarget.sessionFileId} fileName={submitTarget.fileName} /> : null}
         {reviseChipsPending ? (
           <ComposeDocActionChips onAction={handleDocAction} />
         ) : (
@@ -3127,6 +3174,9 @@ export function ConversationPane(): React.JSX.Element {
       emailPerItemCards.cardSlot,
       documentPerItemCards.cardSlot,
       activeItemFollowOnType,
+      submitTarget,
+      authenticatedFetch,
+      bffBaseUrl,
       reviseChipsPending,
       handleDocAction,
       chips.consumerChipsSlot,
@@ -3591,10 +3641,18 @@ export function ConversationPane(): React.JSX.Element {
         initialTo={emailSeed?.initialTo}
         initialSubject={emailSeed?.initialSubject}
         initialBody={emailSeed?.initialBody}
-        initialBodyFormat="PlainText"
+        initialBodyFormat="HTML"
         onSearchRecipients={handleSearchRecipients}
         authenticatedFetch={authenticatedFetch}
         bffBaseUrl={bffBaseUrl}
+        onListEmailTemplates={emailComposeHandlers.onListEmailTemplates}
+        onRenderEmailTemplate={emailComposeHandlers.onRenderEmailTemplate}
+        onDraftWithAi={emailComposeHandlers.onDraftWithAi}
+        onUploadLocalAttachment={emailComposeHandlers.onUploadLocalAttachment}
+        onLookupRecipients={emailComposeHandlers.onLookupRecipients}
+        recordLookupCatalog={emailComposeHandlers.recordLookupCatalog}
+        onLookupRecord={emailComposeHandlers.onLookupRecord}
+        onAddRelationship={emailComposeHandlers.onAddRelationship}
         onSent={() => setEmailSeed(null)}
       />
 
@@ -3617,7 +3675,7 @@ export function ConversationPane(): React.JSX.Element {
           documentName={savedPreview.fileName ?? "Document"}
           onClose={() => setPreviewOpen(false)}
           fetchPreviewUrl={fetchSavedPreviewUrl}
-          onOpenFile={() => undefined}
+          onOpenFile={openSavedFileInDesktop}
           onEmailDocument={() => undefined}
           onCopyLink={() => undefined}
           onOpenRecord={() => {

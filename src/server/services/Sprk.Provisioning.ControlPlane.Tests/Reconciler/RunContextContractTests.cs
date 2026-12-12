@@ -78,10 +78,13 @@ public sealed class RunContextContractTests
         ["SolutionImport"] = HandlerIds.H6,
         ["EnvVarValues"] = HandlerIds.H7,
         ["SecureRecordSetup"] = HandlerIds.H7b,
+        ["CustomerOwnerTeams"] = HandlerIds.H7c,   // #2429 (H7c)
         ["SpeContainer"] = HandlerIds.H8,
         ["BffDeploy"] = HandlerIds.H9,
         ["DataverseAppUserGraphParity"] = HandlerIds.H10,
         ["UserProvisioning"] = HandlerIds.H11,
+        ["GuestExternalFlag"] = HandlerIds.H11b,   // P2 B (H11b)
+        ["BillingAdminRole"] = HandlerIds.H11c,    // P3 (H11c)
         ["AiSeedChain"] = HandlerIds.H12a,
         ["AppConfigSeed"] = HandlerIds.H12b,
         ["RuntimeReferences"] = HandlerIds.H12c,

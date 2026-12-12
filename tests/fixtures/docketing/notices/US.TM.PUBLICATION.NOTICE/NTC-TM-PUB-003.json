@@ -1,0 +1,92 @@
+{
+  "schemaVersion": "1.0",
+  "id": "NTC-TM-PUB-003",
+  "synthetic": true,
+  "channel": "email",
+  "email": {
+    "from": "Marguerite Delacroix-Hume <marguerite@ashgrove-whitlow.example>",
+    "to": [
+      "docketing@ashgrove-whitlow.example"
+    ],
+    "sentAt": "2026-02-06T10:06:00Z",
+    "subject": "FW: Notice of Publication Under 12(a) - Serial 97/407,745",
+    "body": "FYI\n\nForwarding for docketing, please process.\n\nMarguerite Delacroix-Hume\nAshgrove Whitlow LLP\n\n---------- Forwarded message ----------\nFrom: USPTO Trademark Notices <no-reply@tmnotices.uspto.example>\nDate: February 6, 2026\nSubject: Official communication\n\nUnited States Patent and Trademark Office\nNotice of Publication Under 12(a)\nSerial Number: 97/407,745\nMark: CALDERWICK\nNotice Date: February 3, 2026\nApplicant: Tessellate Marine Holdings Inc.\nAttorney Docket No.: MRB-3490\n\nNotice of Publication\n\nThe mark in the above application will be published in the Official Gazette on February 17, 2026. Any party who believes it will be damaged by registration may file a notice of opposition within thirty (30) days of the publication date.\n\nGoods and services: Class 35: online retail store services featuring kitchenware.\n\nTrademark examining attorneys communicate by electronic mail; replies are filed through the electronic system."
+  },
+  "label": {
+    "kind": "positive",
+    "actionTypeCode": "US.TM.PUBLICATION.NOTICE",
+    "ipType": "TRADEMARK",
+    "office": "US",
+    "recognition": {
+      "expected": "titlePhrase",
+      "signals": [
+        {
+          "kind": "titlePhrase",
+          "value": "Notice of Publication Under 12(a)",
+          "span": {
+            "part": "email.subject",
+            "start": 4,
+            "end": 37,
+            "text": "Notice of Publication Under 12(a)"
+          }
+        }
+      ]
+    },
+    "baseDate": {
+      "kind": "notificationDate",
+      "value": "2026-02-03",
+      "span": {
+        "part": "email.body",
+        "start": 389,
+        "end": 405,
+        "text": "February 3, 2026"
+      }
+    },
+    "fields": [
+      {
+        "name": "publicationDate",
+        "value": "2026-02-17",
+        "span": {
+          "part": "email.body",
+          "start": 582,
+          "end": 599,
+          "text": "February 17, 2026"
+        }
+      },
+      {
+        "name": "oppositionPeriod",
+        "value": "P30D",
+        "span": {
+          "part": "email.body",
+          "start": 698,
+          "end": 714,
+          "text": "thirty (30) days"
+        }
+      },
+      {
+        "name": "markText",
+        "value": "CALDERWICK",
+        "span": {
+          "part": "email.body",
+          "start": 365,
+          "end": 375,
+          "text": "CALDERWICK"
+        }
+      }
+    ],
+    "assetMatch": {
+      "numberKind": "serialNumber",
+      "normalised": "97407745",
+      "span": {
+        "part": "email.subject",
+        "start": 47,
+        "end": 57,
+        "text": "97/407,745"
+      }
+    },
+    "variant": [
+      "forwarded-paste",
+      "title-only"
+    ]
+  }
+}

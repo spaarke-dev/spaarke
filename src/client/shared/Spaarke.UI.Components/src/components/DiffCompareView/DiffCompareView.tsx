@@ -20,6 +20,7 @@
 import * as React from 'react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { makeStyles, tokens, Button, Textarea, Tooltip, mergeClasses, shorthands } from '@fluentui/react-components';
+import { thinScrollbarStyle } from '../../theme/scrollbar';
 import {
   CheckmarkRegular,
   DismissRegular,
@@ -73,6 +74,7 @@ const useStyles = makeStyles({
   content: {
     flex: 1,
     overflow: 'auto',
+    ...thinScrollbarStyle,
     maxHeight: '500px',
   },
 

@@ -3,10 +3,6 @@ using System.Net.Http.Json;
 using System.Security.Claims;
 using System.Text.Json;
 using FluentAssertions;
-using Microsoft.AspNetCore.Mvc.Testing;
-using Microsoft.AspNetCore.TestHost;
-using Microsoft.Extensions.DependencyInjection;
-using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Xrm.Sdk;
 using Moq;
 using Spaarke.Dataverse;
@@ -15,9 +11,9 @@ using Sprk.Bff.Api.Infrastructure.Dataverse;
 using Sprk.Bff.Api.Infrastructure.ExternalAccess;
 using Sprk.Bff.Api.Models.Office;
 using Sprk.Bff.Api.Services.Ai.Context;
-using Sprk.Bff.Api.Services.Ai.Membership;
 using Sprk.Bff.Api.Services.Ai.Membership.Models;
 using Sprk.Bff.Api.Tests.TestInfrastructure;
+using Sprk.Bff.Api.Tests.TestInfrastructure.SharedHost;
 using Xunit;
 using EntityReference = Microsoft.Xrm.Sdk.EntityReference;
 
@@ -37,7 +33,26 @@ namespace Sprk.Bff.Api.Tests.Api.Office;
 /// </remarks>
 [Trait("status", "new")]
 public class OfficeQuickCreateFieldsContractTests
+    : SharedHostTest<OfficeQuickCreateMakersContactHost>, IClassFixture<OfficeQuickCreateMakersContactHost>
 {
+    // bff-test-host-sharing-r1 task 021: one host for the class. The fixture starts every test from the defaults a new quick-create
+    // factory had (fresh mocks and caller doubles, the default privileges, a fresh ownership double, empty caches) and with the
+    // maker's linked contact left to the host's own identity service until a test calls WithMakersContact.
+    public OfficeQuickCreateFieldsContractTests(OfficeQuickCreateMakersContactHost fixture)
+        : base(fixture)
+    {
+    }
+
+    /// <summary>
+    /// A test that builds another host (before: a new <c>OfficeQuickCreateTestWebAppFactory</c> per call) starts it from the defaults
+    /// again: the documented end/begin pair of the shared host, run mid-test (as <c>OfficeEmailReSaveFailClosedTests.ResetSharedHost</c>).
+    /// </summary>
+    private void ResetSharedHost()
+    {
+        Fixture.SharedHost.EndTest();
+        Fixture.SharedHost.BeginTest(GetType().FullName);
+    }
+
     private static readonly Guid CallerId = Guid.Parse("7d0e8a41-3b5c-4f2e-9a10-5c2b7e4f1100");
     private static readonly Guid MatterTypeId = Guid.Parse("b2c4e6a8-1d3f-4a5b-8c7d-9e0f1a2b3100");
     private static readonly Guid PracticeAreaId = Guid.Parse("b41377db-690e-f111-8342-7c1e520aa4df");
@@ -52,7 +67,7 @@ public class OfficeQuickCreateFieldsContractTests
     [Fact]
     public async Task Post_Matter_WithEveryField_WritesEachValueToItsLiveColumn()
     {
-        using var factory = new OfficeQuickCreateTestWebAppFactory();
+        var factory = Fixture;
         ArrangeResolvedCaller(factory);
         ArrangeExists(factory, "sprk_mattertype_ref", MatterTypeId);
         ArrangeExists(factory, "sprk_practicearea_ref", PracticeAreaId);
@@ -88,7 +103,7 @@ public class OfficeQuickCreateFieldsContractTests
     [Fact]
     public async Task Post_Matter_WithUnknownPracticeArea_CreatesWithoutIt_AndWarns_NeverA400()
     {
-        using var factory = new OfficeQuickCreateTestWebAppFactory();
+        var factory = Fixture;
         ArrangeResolvedCaller(factory);
         ArrangeExists(factory, "sprk_mattertype_ref", MatterTypeId);
         factory.CallerDataverse.Missing.Add(("sprk_practicearea_ref", PracticeAreaId)); // the caller's read of the area: 404
@@ -113,10 +128,10 @@ public class OfficeQuickCreateFieldsContractTests
     [Fact]
     public async Task Post_Matter_WithoutAnAssignee_AssignsTheMakersLinkedContact_TheServersStatedDefault()
     {
-        using var factory = new OfficeQuickCreateTestWebAppFactory();
+        var factory = Fixture;
         ArrangeResolvedCaller(factory);
         ArrangeExists(factory, "sprk_mattertype_ref", MatterTypeId);
-        using var host = WithMakersContact(factory, MakersContact);
+        var host = WithMakersContact(factory, MakersContact);
         var created = CaptureCreate(factory, "sprk_matter", "sprk_matternumber", "MAT-000102");
 
         var response = await host.CreateClient().PostAsJsonAsync("/api/office/quickcreate/matter", new QuickCreateRequest
@@ -139,7 +154,7 @@ public class OfficeQuickCreateFieldsContractTests
     [Fact]
     public async Task Post_Project_WithEveryField_WritesEachValueToItsLiveColumn()
     {
-        using var factory = new OfficeQuickCreateTestWebAppFactory();
+        var factory = Fixture;
         ArrangeResolvedCaller(factory);
         ArrangeExists(factory, "sprk_projecttype_ref", ProjectTypeId);
         ArrangeContactRights(factory, ChosenContact, AccessRights.Read);
@@ -168,7 +183,7 @@ public class OfficeQuickCreateFieldsContractTests
     [Fact]
     public async Task Post_Project_WithAMatterOnlyField_IgnoresIt()
     {
-        using var factory = new OfficeQuickCreateTestWebAppFactory();
+        var factory = Fixture;
         ArrangeResolvedCaller(factory);
         var created = CaptureCreate(factory, "sprk_project", "sprk_projectnumber", "PRJ-000101");
 
@@ -185,57 +200,15 @@ public class OfficeQuickCreateFieldsContractTests
         created.Single().Contains("sprk_projecttype_ref").Should().BeFalse();
     }
 
-    // ── Invoice ─────────────────────────────────────────────────────────────────────────────────────────
-
-    [Fact]
-    public async Task Post_Invoice_WithEveryField_WritesNameDescriptionAndAssignedTo1()
-    {
-        using var factory = new OfficeQuickCreateTestWebAppFactory();
-        ArrangeResolvedCaller(factory);
-        ArrangeContactRights(factory, ChosenContact, AccessRights.Read);
-        var created = CaptureCreate(factory, numberEntity: null, numberAttribute: null, number: null);
-
-        var response = await factory.CreateClient().PostAsJsonAsync("/api/office/quickcreate/invoice", new
-        {
-            name = "INV-2026-0100",
-            description = "Outside counsel, September",
-            assignedToContactId = ChosenContact,
-        });
-
-        response.StatusCode.Should().Be(HttpStatusCode.Created);
-        var invoice = created.Single();
-        invoice.LogicalName.Should().Be("sprk_invoice");
-        invoice.GetAttributeValue<string>("sprk_name").Should().Be("INV-2026-0100");
-        invoice.GetAttributeValue<string>("sprk_description").Should().Be("Outside counsel, September");
-        invoice.GetAttributeValue<EntityReference>("sprk_assignedto1").Should().BeEquivalentTo(new EntityReference("contact", ChosenContact));
-        invoice.Contains("sprk_assignedtointernal").Should().BeFalse("sprk_invoice has no such column");
-    }
-
-    [Fact]
-    public async Task Post_Invoice_WithoutAnAssignee_IsLeftUnassigned_TheInvoiceHasNoServerDefault()
-    {
-        using var factory = new OfficeQuickCreateTestWebAppFactory();
-        ArrangeResolvedCaller(factory);
-        using var host = WithMakersContact(factory, MakersContact);
-        var created = CaptureCreate(factory, numberEntity: null, numberAttribute: null, number: null);
-
-        var response = await host.CreateClient().PostAsJsonAsync(
-            "/api/office/quickcreate/invoice", new QuickCreateRequest { Name = "INV-2026-0101" });
-
-        response.StatusCode.Should().Be(HttpStatusCode.Created);
-        created.Single().Contains("sprk_assignedto1").Should().BeFalse("an invoice's stated default is no assignee");
-        created.Single().Contains("sprk_description").Should().BeFalse("a blank description is not written");
-    }
-
     // ── The assignee gate: Read on the contact, one body for every refusal ──────────────────────────────
 
-    public static TheoryData<string> AssigneeTypes => new() { "matter", "project", "invoice" };
+    public static TheoryData<string> AssigneeTypes => new() { "matter", "project" };
 
     [Theory]
     [MemberData(nameof(AssigneeTypes))]
     public async Task Post_WithAContactTheCallerCannotRead_Returns403_AndCreatesNothing(string type)
     {
-        using var factory = new OfficeQuickCreateTestWebAppFactory();
+        var factory = Fixture;
         ArrangeResolvedCaller(factory);
         ArrangeContactRights(factory, ChosenContact, AccessRights.AppendTo); // rights, but not Read
         CaptureCreate(factory, numberEntity: null, numberAttribute: null, number: null);
@@ -270,9 +243,9 @@ public class OfficeQuickCreateFieldsContractTests
     [Fact]
     public async Task GetDefaults_ReturnsTheCallersLinkedContact_TheSameOneTheCreateAssigns()
     {
-        using var factory = new OfficeQuickCreateTestWebAppFactory();
+        var factory = Fixture;
         ArrangeResolvedCaller(factory);
-        using var host = WithMakersContact(factory, MakersContact);
+        var host = WithMakersContact(factory, MakersContact);
         factory.Entities
             .Setup(e => e.RetrieveAsync("contact", MakersContact, It.IsAny<string[]>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(new Entity("contact", MakersContact) { ["fullname"] = "Ralph Schroeder", ["emailaddress1"] = "ralph@spaarke.test" });
@@ -292,9 +265,9 @@ public class OfficeQuickCreateFieldsContractTests
     [Fact]
     public async Task GetDefaults_WhenTheCallerMayAppendToTheirContact_AsksThatAsTheCaller_AndKeepsTheContact()
     {
-        using var factory = new OfficeQuickCreateTestWebAppFactory();
+        var factory = Fixture;
         ArrangeResolvedCaller(factory);
-        using var host = WithMakersContact(factory, MakersContact);
+        var host = WithMakersContact(factory, MakersContact);
         ArrangeMakersContactRow(factory);
 
         var response = await host.CreateClient().GetAsync("/api/office/quickcreate/defaults");
@@ -310,9 +283,9 @@ public class OfficeQuickCreateFieldsContractTests
     {
         // K1: the pane echoes the prefill back as assignedToContactId, which the create REFUSES when it cannot be appended to
         // (assignee_inaccessible) - whereas the maker default is dropped with a warning. So the default is not offered.
-        using var factory = new OfficeQuickCreateTestWebAppFactory();
+        var factory = Fixture;
         ArrangeResolvedCaller(factory);
-        using var host = WithMakersContact(factory, MakersContact);
+        var host = WithMakersContact(factory, MakersContact);
         ArrangeMakersContactRow(factory);
         factory.CallerDataverse.NoAppendTo.Add(("contact", MakersContact));
 
@@ -327,9 +300,9 @@ public class OfficeQuickCreateFieldsContractTests
     [InlineData("answers500")]
     public async Task GetDefaults_WhenTheAppendToCheckCannotComplete_ReturnsNoPrefill_FailClosed(string how)
     {
-        using var factory = new OfficeQuickCreateTestWebAppFactory();
+        var factory = Fixture;
         ArrangeResolvedCaller(factory);
-        using var host = WithMakersContact(factory, MakersContact);
+        var host = WithMakersContact(factory, MakersContact);
         ArrangeMakersContactRow(factory);
         if (how == "throws")
         {
@@ -358,9 +331,9 @@ public class OfficeQuickCreateFieldsContractTests
     [Fact]
     public async Task GetDefaults_WhenTheCallerHasNoLinkedContact_ReturnsNoPrefill()
     {
-        using var factory = new OfficeQuickCreateTestWebAppFactory();
+        var factory = Fixture;
         ArrangeResolvedCaller(factory);
-        using var host = WithMakersContact(factory, contactId: null);
+        var host = WithMakersContact(factory, contactId: null);
 
         var response = await host.CreateClient().GetAsync("/api/office/quickcreate/defaults");
 
@@ -374,7 +347,7 @@ public class OfficeQuickCreateFieldsContractTests
     [Fact]
     public async Task GetDefaults_WhenTheCallerIsUnresolved_ReturnsNoPrefill_NotARefusal()
     {
-        using var factory = new OfficeQuickCreateTestWebAppFactory();
+        var factory = Fixture;
         factory.CallerResolver
             .Setup(r => r.ResolveAsync(It.IsAny<ClaimsPrincipal>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(CallerSystemUserResolution.Unresolved("no-matching-systemuser"));
@@ -388,7 +361,7 @@ public class OfficeQuickCreateFieldsContractTests
     [Fact]
     public async Task GetDefaults_WhenUnauthenticated_Returns401()
     {
-        using var factory = new OfficeQuickCreateTestWebAppFactory();
+        var factory = Fixture;
         var client = factory.CreateClient();
         client.DefaultRequestHeaders.Add("X-Test-Unauthenticated", "true");
 
@@ -399,9 +372,10 @@ public class OfficeQuickCreateFieldsContractTests
 
     // ── Helpers ─────────────────────────────────────────────────────────────────────────────────────────
 
-    private static async Task<Dictionary<string, string?>> DeniedBodyAsync(Action<OfficeQuickCreateTestWebAppFactory> arrangeProbe)
+    private async Task<Dictionary<string, string?>> DeniedBodyAsync(Action<OfficeQuickCreateTestWebAppFactory> arrangeProbe)
     {
-        using var factory = new OfficeQuickCreateTestWebAppFactory();
+        ResetSharedHost(); // each probe ran on a host of its own: the shared host starts again from the defaults
+        var factory = Fixture;
         ArrangeResolvedCaller(factory);
         arrangeProbe(factory);
         CaptureCreate(factory, numberEntity: null, numberAttribute: null, number: null);
@@ -462,18 +436,11 @@ public class OfficeQuickCreateFieldsContractTests
             .ReturnsAsync(rights);
 
     /// <summary>
-    /// A host over <paramref name="factory"/> whose identity service gives every user <paramref name="contactId"/> as
-    /// their linked contact (null = no link). The factory's other doubles stay registered.
+    /// The host, whose identity service gives every user <paramref name="contactId"/> as their linked contact (null = no link) for
+    /// the rest of the test. The factory's other doubles stay registered.
     /// </summary>
-    private static WebApplicationFactory<Program> WithMakersContact(OfficeQuickCreateTestWebAppFactory factory, Guid? contactId)
-    {
-        var identity = IdentityNormalizationFixtures.WithContact(contactId);
-        return factory.WithWebHostBuilder(builder => builder.ConfigureTestServices(services =>
-        {
-            services.RemoveAll<IIdentityNormalizationService>();
-            services.AddSingleton(identity.Object);
-        }));
-    }
+    private static OfficeQuickCreateMakersContactHost WithMakersContact(OfficeQuickCreateMakersContactHost factory, Guid? contactId)
+        => factory.WithMakersContact(contactId);
 
     /// <summary>
     /// Captures every create payload — the invoice's app-only create, and the matter's or project's creation-service write

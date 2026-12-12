@@ -1,0 +1,82 @@
+{
+  "schemaVersion": "1.0",
+  "id": "NTC-PAT-FILING-005",
+  "synthetic": true,
+  "channel": "email",
+  "email": {
+    "from": "Ysolde Fairweather <ysolde@quillon.example>",
+    "to": [
+      "docketing@tavistock-rune.example"
+    ],
+    "sentAt": "2026-06-15T11:19:00Z",
+    "subject": "FW: letter from the patent office",
+    "body": "Hello,\n\nWe received the letter below on June 15, 2026 and we are not sure what it means for us. Can you tell us what has to happen and by when?\n\nThanks,\nYsolde Fairweather\n\n---------- Forwarded letter ----------\n\nUnited States Patent and Trademark Office\nOffice Communication\nReceipt Date: June 10, 2026\nApplication No.: 18/812,243\nExaminer: Wystan Pell    Art Unit: 1690\nApplicant: Quillon Drift Analytics Inc.\nAttorney Docket No.: QDA-4836\n\nThe office confirms it has received the new application and has given it a filing date of May 25, 2026. It has recorded the applicant as a micro entity and counts 19 claims. The data should be checked.\n\nPlease reply to: Commissioner for Patents, Office of Correspondence."
+  },
+  "label": {
+    "kind": "positive",
+    "actionTypeCode": "US.PAT.FILING.RECEIPT",
+    "ipType": "PATENT",
+    "office": "US",
+    "recognition": {
+      "expected": "interpreter",
+      "signals": []
+    },
+    "baseDate": {
+      "kind": "mailDate",
+      "value": "2026-06-10",
+      "span": {
+        "part": "email.body",
+        "start": 290,
+        "end": 303,
+        "text": "June 10, 2026"
+      }
+    },
+    "fields": [
+      {
+        "name": "filingDate",
+        "value": "2026-05-25",
+        "span": {
+          "part": "email.body",
+          "start": 533,
+          "end": 545,
+          "text": "May 25, 2026"
+        }
+      },
+      {
+        "name": "entitySize",
+        "value": "MICRO",
+        "span": {
+          "part": "email.body",
+          "start": 582,
+          "end": 594,
+          "text": "micro entity"
+        }
+      },
+      {
+        "name": "claimsCount",
+        "value": 19,
+        "span": {
+          "part": "email.body",
+          "start": 606,
+          "end": 608,
+          "text": "19"
+        }
+      }
+    ],
+    "assetMatch": {
+      "numberKind": "applicationNumber",
+      "normalised": "18812243",
+      "span": {
+        "part": "email.body",
+        "start": 321,
+        "end": 331,
+        "text": "18/812,243"
+      }
+    },
+    "variant": [
+      "interpreter-only",
+      "forwarded-by-client",
+      "no-code-no-title"
+    ]
+  }
+}

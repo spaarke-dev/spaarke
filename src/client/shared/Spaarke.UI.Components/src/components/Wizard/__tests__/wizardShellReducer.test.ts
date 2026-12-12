@@ -138,3 +138,57 @@ describe('wizardShellReducer — dynamic steps', () => {
     expect(wizardShellReducer(s0, { type: 'REMOVE_DYNAMIC_STEP', stepId: 'zzz' })).toBe(s0);
   });
 });
+
+describe('wizardShellReducer — dynamic steps and reset (DI-155)', () => {
+  const statics = [cfg('a'), cfg('b'), cfg('c')];
+  const withFollowOn = () => {
+    const s0 = buildInitialShellState(statics);
+    return wizardShellReducer(s0, { type: 'ADD_DYNAMIC_STEP', config: cfg('follow') });
+  };
+
+  it('RESET after a dynamic step was added gives back exactly the static steps, on the first step', () => {
+    const s = wizardShellReducer(withFollowOn(), { type: 'RESET', steps: statics });
+    expect(ids(s)).toEqual(['a', 'b', 'c']);
+    expect(s.currentStepIndex).toBe(0);
+    expect(statuses(s)).toEqual(['active', 'pending', 'pending']);
+  });
+
+  it('RESET also forgets skipped marks', () => {
+    let s = wizardShellReducer(buildInitialShellState(statics), { type: 'SKIP_STEP' });
+    expect(statuses(s)[0]).toBe('skipped');
+    s = wizardShellReducer(s, { type: 'RESET', steps: statics });
+    expect(statuses(s)).toEqual(['active', 'pending', 'pending']);
+  });
+
+  it('must-not-fire: GO_TO_STEP without a reset keeps the dynamic steps', () => {
+    const s = wizardShellReducer(withFollowOn(), { type: 'GO_TO_STEP', stepIndex: 1 });
+    expect(ids(s)).toEqual(['a', 'b', 'c', 'follow']);
+    expect(s.currentStepIndex).toBe(1);
+  });
+});
+
+describe('settledSkipped (a replay of a step decided as skipped, DI-186)', () => {
+  const steps = [cfg('a'), { ...cfg('b'), settledSkipped: true }, cfg('c'), cfg('d')];
+
+  it('opening on a later step shows the flagged step skipped, not completed', () => {
+    expect(statuses(buildInitialShellState(steps, 'd'))).toEqual(['completed', 'skipped', 'completed', 'active']);
+  });
+
+  it('visiting the flagged step and leaving it keeps it skipped', () => {
+    let s = buildInitialShellState(steps, 'd');
+    s = wizardShellReducer(s, { type: 'GO_TO_STEP', stepIndex: 1 });
+    expect(statuses(s)[1]).toBe('active');
+    s = wizardShellReducer(s, { type: 'NEXT_STEP' });
+    expect(statuses(s)).toEqual(['completed', 'skipped', 'active', 'pending']);
+  });
+
+  it('survives RESET, and must-not-fire: a step without the flag is completed as before', () => {
+    const s = wizardShellReducer(buildInitialShellState(steps), { type: 'RESET', steps, initialStepId: 'c' });
+    expect(statuses(s)).toEqual(['completed', 'skipped', 'active', 'pending']);
+    expect(statuses(buildInitialShellState([cfg('a'), cfg('b'), cfg('c')], 'c'))).toEqual([
+      'completed',
+      'completed',
+      'active',
+    ]);
+  });
+});

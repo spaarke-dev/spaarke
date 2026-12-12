@@ -1,0 +1,78 @@
+{
+  "schemaVersion": "1.0",
+  "id": "NTC-TM-ABN-008",
+  "synthetic": true,
+  "channel": "pdfText",
+  "document": {
+    "fileName": "notice-tm-abn-008.pdf",
+    "text": "United States Patent and Trademark Office\nTrademark Correspondence\nSerial Number: 97/312,302\nMark: PLINTHORPE\nIssue Date: 10/23/2026\nApplicant: Sablecrest Diagnostics Inc.\nAttorney Docket No.: HPM-6617\n\nThe trademark application has been closed because no reply was filed to the office's earlier letter of 04/30/2026 (failure to respond to the office action). The applicant can petition to revive it within two months of 10/23/2026.\n\nGoods and services: Class 25: knitted outerwear and headwear.\n\n[scan quality: reduced; page 1 of 1]\n\nTrademark examining attorneys communicate by electronic mail; replies are filed through the electronic system."
+  },
+  "label": {
+    "kind": "positive",
+    "actionTypeCode": "US.TM.ABANDONED.NOTICE",
+    "ipType": "TRADEMARK",
+    "office": "US",
+    "recognition": {
+      "expected": "interpreter",
+      "signals": []
+    },
+    "baseDate": {
+      "kind": "notificationDate",
+      "value": "2026-10-23",
+      "span": {
+        "part": "document",
+        "start": 122,
+        "end": 132,
+        "text": "10/23/2026"
+      }
+    },
+    "fields": [
+      {
+        "name": "referencedActionDate",
+        "value": "2026-04-30",
+        "span": {
+          "part": "document",
+          "start": 306,
+          "end": 316,
+          "text": "04/30/2026"
+        }
+      },
+      {
+        "name": "abandonmentReason",
+        "value": "NO_REPLY",
+        "span": {
+          "part": "document",
+          "start": 318,
+          "end": 357,
+          "text": "failure to respond to the office action"
+        }
+      },
+      {
+        "name": "markText",
+        "value": "PLINTHORPE",
+        "span": {
+          "part": "document",
+          "start": 99,
+          "end": 109,
+          "text": "PLINTHORPE"
+        }
+      }
+    ],
+    "assetMatch": {
+      "numberKind": "serialNumber",
+      "normalised": "97312302",
+      "span": {
+        "part": "document",
+        "start": 82,
+        "end": 92,
+        "text": "97/312,302"
+      }
+    },
+    "variant": [
+      "interpreter-only",
+      "scan-pdf",
+      "numeric-date",
+      "no-code-no-title"
+    ]
+  }
+}

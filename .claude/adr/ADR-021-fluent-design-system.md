@@ -2,7 +2,7 @@
 
 > **Status**: Accepted (Revised 2026-02-23, Updated 2026-02-23)
 > **Domain**: UI/UX Design System
-> **Last Updated**: 2026-02-23
+> **Last Updated**: 2026-12-08 (theme table: stock Fluent, revision 1.4 of the full ADR)
 
 ---
 
@@ -183,9 +183,9 @@ const useStyles = makeStyles({
 
 | Mode | Theme | PCF | Code Page |
 |------|-------|-----|-----------|
-| Light | `webLightTheme` / `spaarkeLight` | ✅ | ✅ |
-| Dark | `webDarkTheme` / `spaarkeDark` | ✅ | ✅ |
-| High Contrast | `teamsHighContrastTheme` | ✅ | ✅ |
+| Light | `webLightTheme` (stock Fluent) | ✅ | ✅ |
+| Dark | `webDarkTheme` (stock Fluent) | ✅ | ✅ |
+| High Contrast | `teamsHighContrastTheme`: existing use only (platform high-contrast context, Office add-ins); not offered by the theme switch | ✅ | ✅ |
 
 ---
 

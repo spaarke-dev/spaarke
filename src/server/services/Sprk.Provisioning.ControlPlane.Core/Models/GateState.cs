@@ -96,4 +96,28 @@ public sealed class GateEntry
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     [Newtonsoft.Json.JsonConverter(typeof(NewtonsoftJsonElementConverter))]
     public JsonElement? Evidence { get; set; }
+
+    /// <summary>
+    /// Set ONLY on a handler-failure marker (written by <see cref="ProvisioningRun.RecordFailureGate"/>): the id of the
+    /// handler whose failure this entry records. A real operator/manual gate (admin-consent, B2B consent, plan approval,
+    /// the T6 / upgrade-compat gates ...) never carries it. When that handler later succeeds,
+    /// <see cref="ProvisioningRun.MarkPhaseSucceeded"/> moves every still-Pending marker with this id to
+    /// <see cref="GateState.Cleared"/> (ISS-035), so a recovered run does not keep showing failures as owed.
+    /// Null on every other gate and on runs persisted before ISS-035 (those markers are left as they were).
+    /// </summary>
+    [JsonPropertyName("failureOfHandler")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? FailureOfHandler { get; set; }
+
+    /// <summary>
+    /// UTC time an operator last advanced THIS gate (<c>POST /api/runs/{id}/gates/{gateId}/advance</c>, set by
+    /// <c>RunControlService.AdvanceGateAsync</c> while the gate is <see cref="GateState.Pending"/>). A handler that writes
+    /// the gate Pending again writes a new entry, so the mark never outlives the gate it was given for. Most gates ignore
+    /// it (their verifier re-checks its own condition); a gate whose approval IS the operator's advance reads it — H11b's
+    /// <c>h11b-other-tenant-guests-review</c> — because a re-dispatch of the verifier alone (a crash recovery, or the
+    /// advance of a different gate) is not that approval. Null until advanced.
+    /// </summary>
+    [JsonPropertyName("advanceRequestedAt")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public DateTimeOffset? AdvanceRequestedAt { get; set; }
 }

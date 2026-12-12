@@ -1,9 +1,48 @@
 ﻿<?xml version="1.0" encoding="utf-8"?>
 <RibbonDiffXml xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
   <CustomActions>
+    <HideCustomAction HideActionId="sprk.AccessChecker.OpenDialog.email.Button.Hide" Location="AccessChecker.OpenDialog.email.Button" />
     <CustomAction Id="sprk.Email.ArchiveEmail.CustomAction" Location="Mscrm.Form.email.MainTab.ExportData.Controls._children" Sequence="10">
       <CommandUIDefinition>
         <Button Id="sprk.Email.ArchiveEmail.Button" Command="sprk.Email.ArchiveEmail.Command" Alt="$LocLabels:sprk.Email.ArchiveEmail.Button.Alt" LabelText="$LocLabels:sprk.Email.ArchiveEmail.Button.LabelText" ToolTipTitle="$LocLabels:sprk.Email.ArchiveEmail.Button.ToolTipTitle" ToolTipDescription="$LocLabels:sprk.Email.ArchiveEmail.Button.ToolTipDescription" TemplateAlias="o1" Image16by16="/_imgs/ribbon/FileSave_16.png" Image32by32="/_imgs/ribbon/FileSave_32.png" ModernImage="Save" />
+      </CommandUIDefinition>
+    </CustomAction>
+    <HideCustomAction HideActionId="sprk.Mscrm.Form.email.AddToQueue.Hide" Location="Mscrm.Form.email.AddToQueue" />
+    <HideCustomAction HideActionId="sprk.Mscrm.Form.email.QueueItemDetail.Hide" Location="Mscrm.Form.email.QueueItemDetail" />
+    <HideCustomAction HideActionId="sprk.Mscrm.Form.email.SendSelected.Hide" Location="Mscrm.Form.email.SendSelected" />
+    <HideCustomAction HideActionId="sprk.Mscrm.HomepageGrid.email.Charts.Hide" Location="Mscrm.HomepageGrid.email.Charts" />
+    <HideCustomAction HideActionId="sprk.Mscrm.HomepageGrid.email.Flows.RefreshCommandBar.Flows.Hide" Location="Mscrm.HomepageGrid.email.Flows.RefreshCommandBar.Flows" />
+    <HideCustomAction HideActionId="sprk.Mscrm.HomepageGrid.email.Flows.RefreshCommandBar.Hide" Location="Mscrm.HomepageGrid.email.Flows.RefreshCommandBar" />
+    <HideCustomAction HideActionId="sprk.Mscrm.HomepageGrid.email.Send.Hide" Location="Mscrm.HomepageGrid.email.Send" />
+    <HideCustomAction HideActionId="sprk.Mscrm.SubGrid.email.Charts.Hide" Location="Mscrm.SubGrid.email.Charts" />
+    <HideCustomAction HideActionId="sprk.Mscrm.SubGrid.email.Flows.RefreshCommandBar.Hide" Location="Mscrm.SubGrid.email.Flows.RefreshCommandBar" />
+    <HideCustomAction HideActionId="sprk.Mscrm.SubGrid.email.SendSelected.Hide" Location="Mscrm.SubGrid.email.SendSelected" />
+    <CustomAction Id="sprk.ThemeSwitch.email.Form.CustomAction" Location="Mscrm.Form.email.MainTab.ExportData.Controls._children" Sequence="1000">
+      <CommandUIDefinition>
+        <FlyoutAnchor Id="sprk.ThemeSwitch.email.Form.Flyout" Sequence="1000" Command="sprk.ThemeSwitch.email.Command" LabelText="$LocLabels:sprk.ThemeSwitch.email.Flyout.Label" Alt="$LocLabels:sprk.ThemeSwitch.email.Flyout.Label" ToolTipTitle="$LocLabels:sprk.ThemeSwitch.email.Flyout.Label" ToolTipDescription="$LocLabels:sprk.ThemeSwitch.email.Flyout.ToolTipDescription" Image16by16="$webresource:sprk_ThemeMenu16.svg" Image32by32="$webresource:sprk_ThemeMenu32.svg" ModernImage="$webresource:sprk_ThemeMenu16.svg" PopulateDynamically="false" TemplateAlias="o1">
+          <Menu Id="sprk.ThemeSwitch.email.Form.Menu">
+            <MenuSection Id="sprk.ThemeSwitch.email.Form.Section" Title="$LocLabels:sprk.ThemeSwitch.email.Section.Title" Sequence="10" DisplayMode="Menu16">
+              <Controls Id="sprk.ThemeSwitch.email.Form.Controls">
+                <Button Id="sprk.ThemeSwitch.email.Form.Light" Command="sprk.ThemeSwitch.email.SetLight" LabelText="$LocLabels:sprk.ThemeSwitch.email.Light.Label" Alt="$LocLabels:sprk.ThemeSwitch.email.Light.Label" ToolTipTitle="$LocLabels:sprk.ThemeSwitch.email.Light.Label" ToolTipDescription="$LocLabels:sprk.ThemeSwitch.email.Light.ToolTipDescription" Image16by16="$webresource:sprk_ThemeLight16.svg" ModernImage="$webresource:sprk_ThemeLight16.svg" Sequence="20" />
+                <Button Id="sprk.ThemeSwitch.email.Form.Dark" Command="sprk.ThemeSwitch.email.SetDark" LabelText="$LocLabels:sprk.ThemeSwitch.email.Dark.Label" Alt="$LocLabels:sprk.ThemeSwitch.email.Dark.Label" ToolTipTitle="$LocLabels:sprk.ThemeSwitch.email.Dark.Label" ToolTipDescription="$LocLabels:sprk.ThemeSwitch.email.Dark.ToolTipDescription" Image16by16="$webresource:sprk_ThemeDark16.svg" ModernImage="$webresource:sprk_ThemeDark16.svg" Sequence="30" />
+              </Controls>
+            </MenuSection>
+          </Menu>
+        </FlyoutAnchor>
+      </CommandUIDefinition>
+    </CustomAction>
+    <CustomAction Id="sprk.ThemeSwitch.email.Grid.CustomAction" Location="Mscrm.HomepageGrid.email.MainTab.ExportData.Controls._children" Sequence="1000">
+      <CommandUIDefinition>
+        <FlyoutAnchor Id="sprk.ThemeSwitch.email.Grid.Flyout" Sequence="1000" Command="sprk.ThemeSwitch.email.Command" LabelText="$LocLabels:sprk.ThemeSwitch.email.Flyout.Label" Alt="$LocLabels:sprk.ThemeSwitch.email.Flyout.Label" ToolTipTitle="$LocLabels:sprk.ThemeSwitch.email.Flyout.Label" ToolTipDescription="$LocLabels:sprk.ThemeSwitch.email.Flyout.ToolTipDescription" Image16by16="$webresource:sprk_ThemeMenu16.svg" Image32by32="$webresource:sprk_ThemeMenu32.svg" ModernImage="$webresource:sprk_ThemeMenu16.svg" PopulateDynamically="false" TemplateAlias="o1">
+          <Menu Id="sprk.ThemeSwitch.email.Grid.Menu">
+            <MenuSection Id="sprk.ThemeSwitch.email.Grid.Section" Title="$LocLabels:sprk.ThemeSwitch.email.Section.Title" Sequence="10" DisplayMode="Menu16">
+              <Controls Id="sprk.ThemeSwitch.email.Grid.Controls">
+                <Button Id="sprk.ThemeSwitch.email.Grid.Light" Command="sprk.ThemeSwitch.email.SetLight" LabelText="$LocLabels:sprk.ThemeSwitch.email.Light.Label" Alt="$LocLabels:sprk.ThemeSwitch.email.Light.Label" ToolTipTitle="$LocLabels:sprk.ThemeSwitch.email.Light.Label" ToolTipDescription="$LocLabels:sprk.ThemeSwitch.email.Light.ToolTipDescription" Image16by16="$webresource:sprk_ThemeLight16.svg" ModernImage="$webresource:sprk_ThemeLight16.svg" Sequence="20" />
+                <Button Id="sprk.ThemeSwitch.email.Grid.Dark" Command="sprk.ThemeSwitch.email.SetDark" LabelText="$LocLabels:sprk.ThemeSwitch.email.Dark.Label" Alt="$LocLabels:sprk.ThemeSwitch.email.Dark.Label" ToolTipTitle="$LocLabels:sprk.ThemeSwitch.email.Dark.Label" ToolTipDescription="$LocLabels:sprk.ThemeSwitch.email.Dark.ToolTipDescription" Image16by16="$webresource:sprk_ThemeDark16.svg" ModernImage="$webresource:sprk_ThemeDark16.svg" Sequence="30" />
+              </Controls>
+            </MenuSection>
+          </Menu>
+        </FlyoutAnchor>
       </CommandUIDefinition>
     </CustomAction>
   </CustomActions>
@@ -22,6 +61,33 @@
       </DisplayRules>
       <Actions>
         <JavaScriptFunction Library="$webresource:sprk_emailactions.js" FunctionName="Spaarke.Email.saveToDocument">
+          <CrmParameter Value="PrimaryControl" />
+        </JavaScriptFunction>
+      </Actions>
+    </CommandDefinition>
+    <CommandDefinition Id="sprk.ThemeSwitch.email.Command">
+      <EnableRules>
+        <EnableRule Id="sprk.ThemeSwitch.email.EnableRule" />
+      </EnableRules>
+      <DisplayRules />
+      <Actions />
+    </CommandDefinition>
+    <CommandDefinition Id="sprk.ThemeSwitch.email.SetDark">
+      <EnableRules />
+      <DisplayRules />
+      <Actions>
+        <JavaScriptFunction Library="$webresource:sprk_ThemeMenu.js" FunctionName="Spaarke.Theme.setTheme">
+          <StringParameter Value="dark" />
+          <CrmParameter Value="PrimaryControl" />
+        </JavaScriptFunction>
+      </Actions>
+    </CommandDefinition>
+    <CommandDefinition Id="sprk.ThemeSwitch.email.SetLight">
+      <EnableRules />
+      <DisplayRules />
+      <Actions>
+        <JavaScriptFunction Library="$webresource:sprk_ThemeMenu.js" FunctionName="Spaarke.Theme.setTheme">
+          <StringParameter Value="light" />
           <CrmParameter Value="PrimaryControl" />
         </JavaScriptFunction>
       </Actions>
@@ -48,6 +114,9 @@
           <CrmParameter Value="PrimaryControl" />
         </CustomRule>
       </EnableRule>
+      <EnableRule Id="sprk.ThemeSwitch.email.EnableRule">
+        <CustomRule FunctionName="Spaarke.Theme.isEnabled" Library="$webresource:sprk_ThemeMenu.js" Default="true" />
+      </EnableRule>
     </EnableRules>
   </RuleDefinitions>
   <LocLabels>
@@ -69,6 +138,41 @@
     <LocLabel Id="sprk.Email.ArchiveEmail.Button.ToolTipTitle">
       <Titles>
         <Title description="Archive Email to SDAP" languagecode="1033" />
+      </Titles>
+    </LocLabel>
+    <LocLabel Id="sprk.ThemeSwitch.email.Dark.Label">
+      <Titles>
+        <Title description="Dark" languagecode="1033" />
+      </Titles>
+    </LocLabel>
+    <LocLabel Id="sprk.ThemeSwitch.email.Dark.ToolTipDescription">
+      <Titles>
+        <Title description="Dark background with light text" languagecode="1033" />
+      </Titles>
+    </LocLabel>
+    <LocLabel Id="sprk.ThemeSwitch.email.Flyout.Label">
+      <Titles>
+        <Title description="Dark Mode" languagecode="1033" />
+      </Titles>
+    </LocLabel>
+    <LocLabel Id="sprk.ThemeSwitch.email.Flyout.ToolTipDescription">
+      <Titles>
+        <Title description="Choose your preferred color theme" languagecode="1033" />
+      </Titles>
+    </LocLabel>
+    <LocLabel Id="sprk.ThemeSwitch.email.Light.Label">
+      <Titles>
+        <Title description="Light" languagecode="1033" />
+      </Titles>
+    </LocLabel>
+    <LocLabel Id="sprk.ThemeSwitch.email.Light.ToolTipDescription">
+      <Titles>
+        <Title description="Light background with dark text" languagecode="1033" />
+      </Titles>
+    </LocLabel>
+    <LocLabel Id="sprk.ThemeSwitch.email.Section.Title">
+      <Titles>
+        <Title description="Color Theme" languagecode="1033" />
       </Titles>
     </LocLabel>
   </LocLabels>

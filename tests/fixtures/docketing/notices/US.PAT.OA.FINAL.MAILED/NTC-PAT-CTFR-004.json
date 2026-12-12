@@ -1,0 +1,92 @@
+{
+  "schemaVersion": "1.0",
+  "id": "NTC-PAT-CTFR-004",
+  "synthetic": true,
+  "channel": "pdfText",
+  "document": {
+    "fileName": "notice-pat-ctfr-004.pdf",
+    "text": "United States Patent and Trademark Office\nFinal Rejection\nMail Date: 03/26/2026\nApplication No.: 16 / 675,589\nExarniner: Casimir Dunleavy    Art Unit: 2786\nApplicant: Ardenwick Foods Technology LLC\nAttorney Docl<et No.: MRB-0843\n\nThe amendments filed in response to tl1e earlier action did not overcome the rejections, and claims 1 through 18 and 24 remain rejected. Because new grounds were not needed to address the amendments, this action is final.\n\nThe shortened statutory period ends three (3) months from the mailing date. Paid extensions cannot carry the reply past SIX MONTHS from that date.\n\nPlease reply to: Commissioner for Patents, Office of Correspondence."
+  },
+  "label": {
+    "kind": "positive",
+    "actionTypeCode": "US.PAT.OA.FINAL.MAILED",
+    "ipType": "PATENT",
+    "office": "US",
+    "recognition": {
+      "expected": "titlePhrase",
+      "signals": [
+        {
+          "kind": "titlePhrase",
+          "value": "Final Rejection",
+          "span": {
+            "part": "document",
+            "start": 42,
+            "end": 57,
+            "text": "Final Rejection"
+          }
+        }
+      ]
+    },
+    "baseDate": {
+      "kind": "mailDate",
+      "value": "2026-03-26",
+      "span": {
+        "part": "document",
+        "start": 69,
+        "end": 79,
+        "text": "03/26/2026"
+      }
+    },
+    "fields": [
+      {
+        "name": "responsePeriod",
+        "value": "P3M",
+        "span": {
+          "part": "document",
+          "start": 489,
+          "end": 505,
+          "text": "three (3) months"
+        }
+      },
+      {
+        "name": "statutoryMax",
+        "value": "P6M",
+        "span": {
+          "part": "document",
+          "start": 573,
+          "end": 583,
+          "text": "SIX MONTHS"
+        }
+      },
+      {
+        "name": "claimsRejected",
+        "value": [
+          "1-18",
+          "24"
+        ],
+        "span": {
+          "part": "document",
+          "start": 330,
+          "end": 349,
+          "text": "1 through 18 and 24"
+        }
+      }
+    ],
+    "assetMatch": {
+      "numberKind": "applicationNumber",
+      "normalised": "16675589",
+      "span": {
+        "part": "document",
+        "start": 97,
+        "end": 109,
+        "text": "16 / 675,589"
+      }
+    },
+    "variant": [
+      "pdf-ocr-noise",
+      "numeric-date",
+      "number-spaced-slash",
+      "title-only"
+    ]
+  }
+}

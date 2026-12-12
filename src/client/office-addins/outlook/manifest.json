@@ -31,6 +31,10 @@
         {
           "name": "MailboxItem.ReadWrite.User",
           "type": "Delegated"
+        },
+        {
+          "name": "Mailbox.SharedFolder",
+          "type": "Delegated"
         }
       ]
     }

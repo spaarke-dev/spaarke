@@ -1,0 +1,66 @@
+{
+  "schemaVersion": "1.0",
+  "signalMapId": "AU-PAT",
+  "description": "Draft - not counsel-verified. IP Australia patent notices recognised by title (task 512). The Patent Manual names these documents but prints no titles, so every entry is an unverified known term (G512-02). A first and a later examination report share the title (G512-06). The Actions are the task 203 draft Actions, copied to catalog/MULTI-PAT.json unchanged (G512-01). The notice of lapse and the notice of acceptance as a letter (not its publication) have no catalog Action (G512-04). Every entry is capped at yellow.",
+  "assurance": "authored-draft",
+  "gaps": ["G512-01", "G512-02", "G512-04", "G512-06", "G512-08"],
+  "entries": [
+    {
+      "id": "AU-PAT-0001",
+      "source": "OFFICE_AU",
+      "signalKind": "titlePhrase",
+      "precedence": "titlePhrase",
+      "matchMode": "phrase",
+      "value": "Direction to Request Examination",
+      "scope": {
+        "offices": ["AU"],
+        "ipTypes": ["PATENT"]
+      },
+      "effective": {
+        "from": "1900-01-01"
+      },
+      "actionTypeCode": "ACTION.DIRECTION_TO_REQUEST_EXAMINATION_RECEIVED",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "fixtures": ["email/AU/email-signals-au/EML-AU-001", "email/AU/email-signals-au/EML-AU-002"]
+    },
+    {
+      "id": "AU-PAT-0002",
+      "source": "OFFICE_AU",
+      "signalKind": "titlePhrase",
+      "precedence": "titlePhrase",
+      "matchMode": "phrase",
+      "value": "Notice of Acceptance",
+      "scope": {
+        "offices": ["AU"],
+        "ipTypes": ["PATENT"]
+      },
+      "effective": {
+        "from": "1900-01-01"
+      },
+      "actionTypeCode": "ACTION.PUBLICATION_OF_NOTICE_OF_ACCEPTANCE_RECEIVED",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "fixtures": ["email/AU/email-signals-au/EML-AU-003", "email/AU/email-signals-au/EML-AU-004"]
+    },
+    {
+      "id": "AU-PAT-0003",
+      "source": "OFFICE_AU",
+      "signalKind": "titlePhrase",
+      "precedence": "titlePhrase",
+      "matchMode": "phrase",
+      "value": "Examination Report",
+      "scope": {
+        "offices": ["AU"],
+        "ipTypes": ["PATENT"]
+      },
+      "effective": {
+        "from": "1900-01-01"
+      },
+      "actionTypeCode": "ACTION.RECEIPT_OF_FIRST_EXAMINERS_REPORT",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "fixtures": ["email/AU/email-signals-au/EML-AU-005", "email/AU/email-signals-au/EML-AU-006"]
+    }
+  ]
+}

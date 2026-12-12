@@ -314,6 +314,7 @@ public class SpeWriteSinkContainerProvenanceGuardTests
     //   Services/Communication/IncomingCommunicationProcessor.cs:921   UploadSmallAsync               record
     //   Services/Communication/IncomingCommunicationProcessor.cs:1093  UploadSmallAsync               record
     //   Services/Communication/MessageAttachmentMaterializer.cs        UploadSmallAsync               record
+    //   Services/Communication/MessageAttachmentMaterializer.cs        DeleteFileAsync                record  <-- #3924
     //          (file was DELETED 2026-08-28 and RESTORED 2026-08-29 — see the entry in AllowList for why
     //           the "Dead" classification it was deleted under did not hold)
     //   Services/Compose/ComposeService.cs:442                    ReplaceFileContentAsUserAsync       CLIENT
@@ -322,7 +323,7 @@ public class SpeWriteSinkContainerProvenanceGuardTests
     //   Services/Compose/ComposeService.cs:1515                   ReplaceFileContentAsUserAsync       CLIENT
     //   Services/DocumentCheckoutService.cs :: DeleteAsync (best-effort)  DeleteFileAsync          record
     //   Services/DocumentCheckoutService.cs :: DeleteFileOrRefuseAsync    DeleteFileAsync          record  <-- task 032
-    //   Services/Email/EmailAttachmentProcessor.cs:232            UploadSmallAsync                    DEAD
+    //   (Services/Email/EmailAttachmentProcessor.cs:232           — SINK DELETED, field-mapping-server-write-path-r1: was DEAD)
     //   Services/Office/OfficeStorageUploader.cs:54               UploadSmallAsync                    CLIENT  <-- NEW
     //   Services/Office/OfficeStorageUploader.cs:86               DeleteFileAsync                     record
     //   (Services/Workspace/MatterPreFillService.cs:334           — SINK RETIRED 2026-10-06, task 227f: in-memory only)
@@ -699,6 +700,40 @@ public class SpeWriteSinkContainerProvenanceGuardTests
             + "previously archived to the shared container unconditionally, which is the defect task 075 "
             + "closed (ADR-003; ADR-045)."),
 
+        // ── ADDED 2026-12-01 by spaarke-intake-pipeline-r1 task 015 (owner decision 2026-12-01 item 3) — a NEW site. ──
+        // Traced backwards (review hardening, same task): target.OutputDriveId <- the target the harness's "target" step recorded
+        // on the run's own step result (a row only the BFF writes; never read back from a staging blob), re-checked against the
+        // request's content item at every read <- DecideOutputDriveAsync: the drive on the submitted draft's own sprk_document
+        // row (IntakeContentTextReader.LocateSourceAsync, pointer-checked), accepted only when RecordContainerResolver.
+        // ResolveForRecordAsync for the draft ("sprk_document") and for the request ("sprk_servicerequest") resolve to that same
+        // drive (or the request answers Unresolved / container_ancestor_unverifiable). Persist decides it again and holds on any
+        // difference. The ids are the run's (rows the door created), never a value from a client.
+        new SinkSite("Services/Intake/Harnesses/Nda/NdaIntakeHarness.cs", "UploadSmallAsync", 1,
+            Provenance.ServerDerivedRecord, "",
+            "target.OutputDriveId <- the submitted draft's sprk_document drive, agreed by RecordContainerResolver.ResolveForRecordAsync "
+            + "for the draft and for the run's request (re-decided at Persist)",
+            "The NDA harness files its three outputs (redline, external redline, clean copy) into the container the draft already "
+            + "lives in, app-only, as the run's background job (ADR-004; ADR-007), so an output is never readable by anyone the draft "
+            + "was not. A secure draft, a draft or request container that differs, a FailClosed or any refused decision holds the "
+            + "run before anything is filed (ADR-003 fail-closed). ConflictBehavior.Replace at a run-and-role path, so a "
+            + "redelivered Persist replaces its own item instead of adding a second (FR-07b)."),
+
+        // ── ADDED 2026-12-05 by spaarke-intake-pipeline-r1 task 022 (Console door, note 022-console-door.md decision 2) — a NEW site. ──
+        // Traced backwards: containerId <- IntakeRequestSubmitService.SubmitAsync's decision.ContainerId <-
+        // RecordContainerResolver.ResolveForRecordAsync("sprk_servicerequest", requestId), the request the caller's own
+        // submit just created (its deterministic id; never a value from the body, which carries only a session id and a
+        // session file id). Accepted only for ContainerDecisionOutcome.ResolvedFallback with a non-empty container: a secure
+        // request (ResolvedSecure), FailClosed, Unresolved, any 4xx refusal of the resolver or an empty container is refused
+        // (422 INTAKE_CONTAINER_REFUSED) BEFORE the upload.
+        new SinkSite("Services/Intake/IntakeRequestSubmitService.cs", "UploadSmallAsync", 1,
+            Provenance.ServerDerivedRecord, "",
+            "decision.ContainerId <- RecordContainerResolver.ResolveForRecordAsync(\"sprk_servicerequest\", the request this submit created)",
+            "The Console door files the one document a signed-in person submitted onto the request it created, app-only, in the "
+            + "request's own decided container (ADR-007; ADR-002: the BFF is the only writer). Only a non-secure, non-empty "
+            + "decision is used; every other decision refuses before a byte is written (ADR-003 fail-closed). The path is flat and "
+            + "carries the request id (intake-{requestId}_{file}), ConflictBehavior.Replace, so a retry of the same click replaces "
+            + "its own item and nothing else's."),
+
         // ── ADDED 2026-10-06 by spaarkeai-word-add-in-r1 task 097 (owner option A) — a NEW site. ──
         // Traced backwards: driveId <- ResolveCommunicationContentContainerAsync(speScope, communicationId) <-
         // CommunicationContainerResolver.ResolveContainerAsync(communicationId, _options.ArchiveContainerId) — the SAME
@@ -915,35 +950,9 @@ public class SpeWriteSinkContainerProvenanceGuardTests
         // ebilling-r1 task 092 deleted InvoiceSubmissionService's UploadSmallAsync and DeleteFileAsync sites (task 044): the submitted
         // invoice PDF is staged in the Finance file store (a Stored File, procedure-and-file-model 9.1), never an SPE document.
 
-        new SinkSite("Services/Finance/RateCardImportService.cs", "UploadSmallAsync", 1,
-            Provenance.ServerDerivedConfig, "",
-            "_finance.CurrentValue.ProcedureLibraryContainerId (Finance:ProcedureLibraryContainerId)",
-            "ebilling-r1 task 078 (FR-29): the imported rate card workbook is stored in the internal-only Procedure Library "
-            + "container, whose drive id is read from FinanceOptions on the server and never from the request. No owning record "
-            + "exists at the moment of the write (the document row is created unlinked, DEF-015), so configuration is the only "
-            + "source; a missing value refuses the import with 503 before anything is written (ADR-003; ADR-028)."),
-
-        new SinkSite("Services/Finance/RateCardImportService.cs", "DeleteFileAsync", 1,
-            Provenance.ServerDerivedConfig, "",
-            "_finance.CurrentValue.ProcedureLibraryContainerId (Finance:ProcedureLibraryContainerId)",
-            "ebilling-r1 task 078 (FR-29): compensation only. It deletes the workbook this same call uploaded (the item id is the "
-            + "upload result, never client input) from the same server-configured Procedure Library drive when a later write in the "
-            + "import fails, so a failed import leaves no file behind (ADR-003; ADR-028)."),
-
-        new SinkSite("Services/Finance/RuleSetService.cs", "UploadSmallAsync", 1,
-            Provenance.ServerDerivedConfig, "",
-            "_finance.CurrentValue.ProcedureLibraryContainerId (Finance:ProcedureLibraryContainerId)",
-            "ebilling-r1 task 076 (FR-28): the source document of a rule set (guideline, rate card or internal procedure) is stored in "
-            + "the internal-only Procedure Library container, whose drive id is read from FinanceOptions on the server and never from "
-            + "the request. No owning record exists at the moment of the write (the document row is created unlinked, DEF-015), so "
-            + "configuration is the only source; a missing value refuses the create with 503 before anything is written (ADR-003; ADR-028)."),
-
-        new SinkSite("Services/Finance/RuleSetService.cs", "DeleteFileAsync", 1,
-            Provenance.ServerDerivedConfig, "",
-            "_finance.CurrentValue.ProcedureLibraryContainerId (Finance:ProcedureLibraryContainerId)",
-            "ebilling-r1 task 076 (FR-28): compensation only. It deletes the source document this same call uploaded (the item id is "
-            + "the upload result, never client input) from the same server-configured Procedure Library drive when a later write in the "
-            + "create fails, so a failed create leaves no file behind (ADR-003; ADR-028)."),
+        // ebilling-r1 task 116 deleted RateCardImportService's and RuleSetService's UploadSmallAsync and DeleteFileAsync sites (tasks 078,
+        // 076): a rate card workbook and a rule set source are the Procedure Version's Stored File (procedure-and-file-model 7.2, 12),
+        // never an SPE document; RuleSetService.CreateAsync, the uploaded rule set, is retired.
 
         new SinkSite("Api/Ai/ChatWordExportEndpoints.cs", "UploadSmallToStagingAsUserAsync", 1,
             Provenance.ServerDerivedConfig, "",
@@ -994,19 +1003,20 @@ public class SpeWriteSinkContainerProvenanceGuardTests
             + "trap being avoided rather than fallen into. Its upload also lands FLAT with the "
             + "communication id folded into a SANITIZED filename, so it can no longer mint folders."),
 
+        new SinkSite("Services/Communication/MessageAttachmentMaterializer.cs", "DeleteFileAsync", 1,
+            Provenance.ServerDerivedRecord, "",
+            "the (driveId, fileHandle.Id) THIS MaterializeAsync call just uploaded: the resolver-decided drive and "
+            + "the item id the upload returned",
+            "#3924 compensation (messaging-communication-app-r4): when the sprk_document or link-row create after "
+            + "the upload fails, the item this same call created is deleted, and only once no row points at it "
+            + "(the document was never created, or its delete succeeded). Best-effort, never the caller's own "
+            + "item (ADR-003; ADR-007); the OfficeStorageUploader cleanup above is the same shape."),
+
         // ---------------------------------------------------------------------------------------------
-        // Dead — expected to be deleted, not classified forever.
+        // Dead — expected to be deleted, not classified forever. None today: the last entry
+        // (Services/Email/EmailAttachmentProcessor.cs, its uncalled ProcessAttachmentsAsync upload) was
+        // deleted with that method by field-mapping-server-write-path-r1 (tasks 030b/034 cleanup).
         // ---------------------------------------------------------------------------------------------
-        new SinkSite("Services/Email/EmailAttachmentProcessor.cs", "UploadSmallAsync", 1,
-            Provenance.Dead, "083 (delete-rather-than-convert)",
-            "request.DriveId on ProcessAttachmentsRequest",
-            "EVIDENCE OF DEADNESS: IEmailAttachmentProcessor IS resolved in production, but only "
-            + "ShouldFilterAttachment is ever called (IncomingCommunicationProcessor.cs:901). "
-            + "ProcessAttachmentsAsync — the sole path to this sink, via the private "
-            + "ProcessSingleAttachmentAsync — has zero production callers; the inbound pipeline does its own "
-            + "upload through the task-075 resolver instead. A partially-live service with a dead write path "
-            + "is the hardest deadness to see, which is why the evidence is written down (ADR-003; "
-            + "ADR-045)."),
     };
 
     // =================================================================================================
@@ -1132,6 +1142,12 @@ public class SpeWriteSinkContainerProvenanceGuardTests
         new SinkName("DeleteColumnForConfigAsync", SinkKind.NotAContentWrite,
             "The container-type-config-scoped wrapper around DeleteColumnAsync; same reasoning — column "
             + "schema, no item, no bytes (ADR-007)."),
+
+        new SinkName("DeleteItemPermissionAsync", SinkKind.NotAContentWrite,
+            "DriveItemOperations' item-permission delete (uac-r2 task 191g): removes a SHARING permission from a drive "
+            + "item — the flagged-external Office-edit grant SpeContainerMembershipService made and recorded — and "
+            + "places, replaces or destroys no content anywhere (ADR-007). Governed by the container ownership guard "
+            + "and the grant's marker, not by container provenance."),
 
         new SinkName("DeleteSubscriptionAsync", SinkKind.NotAContentWrite,
             "Deletes a Graph CHANGE-NOTIFICATION subscription (graphClient.Subscriptions[id]) — a webhook "

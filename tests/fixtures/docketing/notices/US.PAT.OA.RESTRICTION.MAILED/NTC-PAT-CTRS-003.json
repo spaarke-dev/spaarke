@@ -1,0 +1,86 @@
+{
+  "schemaVersion": "1.0",
+  "id": "NTC-PAT-CTRS-003",
+  "synthetic": true,
+  "channel": "email",
+  "email": {
+    "from": "Linnea Arkwright-Sosa <linnea@pcd-ip.example>",
+    "to": [
+      "docketing@pcd-ip.example"
+    ],
+    "sentAt": "2026-06-19T12:47:00Z",
+    "subject": "FW: Requirement for Restriction/Election - Application 19/604,082",
+    "body": "FYI\n\nForwarding for docketing, please process.\n\nLinnea Arkwright-Sosa\nPennywhistle Cray & Dunmore PC\n\n---------- Forwarded message ----------\nFrom: USPTO Patent Center Notices <no-reply@notices.uspto.example>\nDate: June 19, 2026\nSubject: Official communication\n\nUnited States Patent and Trademark Office\nRequirement for Restriction/Election\nMail Date: June 17, 2026\nApplication No.: 19/604,082\nExaminer: Odette Marchbanks    Art Unit: 1905\nApplicant: Tessellate Marine Holdings Inc.\nAttorney Docket No.: FVB-7769\n\nRestriction Requirement\n\nThe claims are drawn to more than one patentably distinct invention: Group I (claims 1-8), Group II (claims 9-14) and Group III (claims 15-20).\n\nApplicant must elect one group for examination and may reply by telephone or in writing. A reply is due within two (2) months of the mailing date of this requirement. Extensions are available under the fee schedule.\n\nPlease reply to: Commissioner for Patents, Office of Correspondence."
+  },
+  "label": {
+    "kind": "positive",
+    "actionTypeCode": "US.PAT.OA.RESTRICTION.MAILED",
+    "ipType": "PATENT",
+    "office": "US",
+    "recognition": {
+      "expected": "titlePhrase",
+      "signals": [
+        {
+          "kind": "titlePhrase",
+          "value": "Requirement for Restriction/Election",
+          "span": {
+            "part": "email.subject",
+            "start": 4,
+            "end": 40,
+            "text": "Requirement for Restriction/Election"
+          }
+        }
+      ]
+    },
+    "baseDate": {
+      "kind": "mailDate",
+      "value": "2026-06-17",
+      "span": {
+        "part": "email.body",
+        "start": 352,
+        "end": 365,
+        "text": "June 17, 2026"
+      }
+    },
+    "fields": [
+      {
+        "name": "responsePeriod",
+        "value": "P2M",
+        "span": {
+          "part": "email.body",
+          "start": 795,
+          "end": 809,
+          "text": "two (2) months"
+        }
+      },
+      {
+        "name": "restrictionGroups",
+        "value": [
+          "I:1-8",
+          "II:9-14",
+          "III:15-20"
+        ],
+        "span": {
+          "part": "email.body",
+          "start": 608,
+          "end": 681,
+          "text": "Group I (claims 1-8), Group II (claims 9-14) and Group III (claims 15-20)"
+        }
+      }
+    ],
+    "assetMatch": {
+      "numberKind": "applicationNumber",
+      "normalised": "19604082",
+      "span": {
+        "part": "email.subject",
+        "start": 55,
+        "end": 65,
+        "text": "19/604,082"
+      }
+    },
+    "variant": [
+      "forwarded-paste",
+      "title-only"
+    ]
+  }
+}

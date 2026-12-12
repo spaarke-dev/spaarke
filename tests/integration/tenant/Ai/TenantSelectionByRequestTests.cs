@@ -167,15 +167,15 @@ public sealed class TenantSelectionByRequestTests
             httpContext, service.Object, NullLogger<Program>.Instance, CancellationToken.None);
 
         service.Verify(
-            s => s.IndexTemporaryContentAsync(
-                It.IsAny<Stream>(), It.IsAny<string>(), TenantB, It.IsAny<CancellationToken>()),
+            s => s.PrepareUploadedContentAsync(
+                It.IsAny<Stream>(), It.IsAny<string>(), TenantB, It.IsAny<string>(), It.IsAny<CancellationToken>()),
             Times.Never,
-            "content uploaded by a tenant-A caller must never be indexed into tenant B's search " +
-            "partition, however the caller spells the tenant in the request");
+            "content uploaded by a tenant-A caller must never be held for tenant B, however the " +
+            "caller spells the tenant in the request");
 
         service.Verify(
-            s => s.IndexTemporaryContentAsync(
-                It.IsAny<Stream>(), It.IsAny<string>(), TenantA, It.IsAny<CancellationToken>()),
+            s => s.PrepareUploadedContentAsync(
+                It.IsAny<Stream>(), It.IsAny<string>(), TenantA, It.IsAny<string>(), It.IsAny<CancellationToken>()),
             Times.Once,
             "and the upload must still succeed — into the caller's own tenant");
     }

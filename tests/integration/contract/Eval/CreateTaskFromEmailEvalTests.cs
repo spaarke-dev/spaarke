@@ -120,6 +120,75 @@ public class CreateTaskFromEmailEvalTests
     // structured-output family — the Action's declared tasks[] contract + worked example
     // -------------------------------------------------------------------------
 
+    /// <summary>
+    /// Issue #2776 — Azure OpenAI strict structured output 400s the whole call unless EVERY property of EVERY object is in
+    /// that object's <c>required</c> array (an optional value is a nullable type union instead). Returns one line per
+    /// object that breaks the rule; empty when the schema is strict-valid.
+    /// </summary>
+    internal static List<string> StrictRequiredViolations(JsonElement schema, string path = "$")
+    {
+        var violations = new List<string>();
+        if (schema.ValueKind != JsonValueKind.Object)
+        {
+            return violations;
+        }
+
+        if (schema.TryGetProperty("properties", out var props) && props.ValueKind == JsonValueKind.Object)
+        {
+            var required = schema.TryGetProperty("required", out var req) && req.ValueKind == JsonValueKind.Array
+                ? req.EnumerateArray().Select(e => e.GetString()).ToHashSet()
+                : new HashSet<string?>();
+            violations.AddRange(props.EnumerateObject()
+                .Where(p => !required.Contains(p.Name))
+                .Select(p => $"{path}: property '{p.Name}' is not in required"));
+
+            foreach (var p in props.EnumerateObject())
+            {
+                violations.AddRange(StrictRequiredViolations(p.Value, $"{path}.{p.Name}"));
+            }
+        }
+
+        if (schema.TryGetProperty("items", out var items))
+        {
+            violations.AddRange(StrictRequiredViolations(items, $"{path}[]"));
+        }
+
+        return violations;
+    }
+
+    [Fact]
+    public void Action_OutputSchema_IsStrictValid_EveryPropertyRequired_DueDateNullable()
+    {
+        var schema = LoadActionJson().GetProperty("outputSchema");
+
+        StrictRequiredViolations(schema).Should().BeEmpty(
+            "Azure OpenAI strict structured output 400s every call when a property is missing from its object's required array (#2776)");
+
+        var dueDateType = schema.GetProperty("properties").GetProperty("tasks").GetProperty("items")
+            .GetProperty("properties").GetProperty("dueDate").GetProperty("type");
+        dueDateType.ValueKind.Should().Be(JsonValueKind.Array, "dueDate is a required key that is null when no deadline is stated");
+        dueDateType.EnumerateArray().Select(e => e.GetString()).Should().BeEquivalentTo(new[] { "string", "null" });
+    }
+
+    [Fact]
+    public void StrictRequiredViolations_Control_FiresOnThePre2776Schema_AndNotOnAStrictOne()
+    {
+        // Must-fire control: the schema exactly as it shipped before #2776 (dueDate in properties, absent from required).
+        using var broken = JsonDocument.Parse("""
+            {"type":"object","required":["tasks"],"properties":{"tasks":{"type":"array","items":{"type":"object",
+              "required":["subject"],"properties":{"subject":{"type":"string"},"dueDate":{"type":"string"}}}}}}
+            """);
+        StrictRequiredViolations(broken.RootElement).Should().ContainSingle()
+            .Which.Should().Contain("'dueDate'");
+
+        // Must-not-fire control: the same shape with dueDate required and nullable.
+        using var strict = JsonDocument.Parse("""
+            {"type":"object","required":["tasks"],"properties":{"tasks":{"type":"array","items":{"type":"object",
+              "required":["subject","dueDate"],"properties":{"subject":{"type":"string"},"dueDate":{"type":["string","null"]}}}}}}
+            """);
+        StrictRequiredViolations(strict.RootElement).Should().BeEmpty();
+    }
+
     [Fact]
     public void Action_DeclaresTheTasksOutputContract_WithCitationShape()
     {

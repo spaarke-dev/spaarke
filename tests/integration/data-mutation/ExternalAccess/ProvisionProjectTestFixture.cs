@@ -197,6 +197,9 @@ public class ProvisionProjectTestFixture : WorkspaceTestFixture
     /// <summary>Task 114: records whose <c>sprk_accesspermission</c> reads Restricted (100000002).</summary>
     public HashSet<Guid> RestrictedRecords { get; } = new();
 
+    /// <summary>#3705: records whose <c>sprk_accesspermission</c> reads a value that is no known level (100000003).</summary>
+    public HashSet<Guid> UnknownAccessPermissionRecords { get; } = new();
+
     /// <summary>When false, a systemuser read by id throws (task 133: an unreadable createdby).</summary>
     public bool SystemUserByIdReadSucceeds { get; set; } = true;
 
@@ -818,6 +821,12 @@ public class ProvisionProjectTestFixture : WorkspaceTestFixture
     /// </summary>
     internal Func<Sprk.Bff.Api.Services.Documents.DocumentContainerRelocator>? RelocatorOverride { get; set; }
 
+    /// <summary>
+    /// Task 193 G2b: the grant revoke the secure-root inheritance is given, so a test can watch the grant PAIRED with an
+    /// inherited share end when the share is removed. <c>null</c> (the default): none, the share alone is removed.
+    /// </summary>
+    internal Func<Sprk.Bff.Api.Api.ExternalAccess.ExternalGrantRevocationService>? PairedGrantsOverride { get; set; }
+
     /// <summary>Owner decision 2026-10-29: every conditional (If-Match) root write, as sent: entity set, id, ETag.</summary>
     public ConcurrentBag<(string EntitySet, Guid Id, string ETag)> ConditionalRootWrites { get; } = new();
 
@@ -831,6 +840,7 @@ public class ProvisionProjectTestFixture : WorkspaceTestFixture
     public void Reset()
     {
         RelocatorOverride = null;
+        PairedGrantsOverride = null;
         ConditionalRootWrites.Clear();
         BeforeConditionalRootWrite = null;
         _records.Clear();
@@ -885,6 +895,7 @@ public class ProvisionProjectTestFixture : WorkspaceTestFixture
         SystemUsers[CallerSystemUserId] = (false, false);
         ExternalUsers.Clear();
         RestrictedRecords.Clear();
+        UnknownAccessPermissionRecords.Clear();
         SystemUserByIdReadSucceeds = true;
         SystemUserReadFailsFor = null;
         SystemUserReadFailsWith = null;
@@ -1016,7 +1027,9 @@ public class ProvisionProjectTestFixture : WorkspaceTestFixture
                 sp.GetRequiredService<ILogger<SecureRootInheritance>>(),
                 // Batch-4 integration: provisioning's owner-change eviction and Make Secure file relocation, as in the host.
                 sp.GetService<Sprk.Bff.Api.Services.Ai.Membership.IMembershipCacheInvalidator>(),
-                sp.GetRequiredService<Sprk.Bff.Api.Services.Documents.DocumentContainerRelocator>()));
+                sp.GetRequiredService<Sprk.Bff.Api.Services.Documents.DocumentContainerRelocator>(),
+                // Task 193 G2b: the grant revoke the test supplies (read when the scope builds the service); none by default.
+                pairedGrants: PairedGrantsOverride?.Invoke()));
 
             var client = new Mock<DataverseWebApiClient>(
                 ClientConfig(), NullLogger<DataverseWebApiClient>.Instance,
@@ -1603,6 +1616,8 @@ public class ProvisionProjectTestFixture : WorkspaceTestFixture
 
                     if (RestrictedRecords.Contains(seeded.Id))
                         row["sprk_accesspermission"] = 100000002;
+                    else if (UnknownAccessPermissionRecords.Contains(seeded.Id))
+                        row["sprk_accesspermission"] = 100000003;
 
                     if (seeded.LegacySecurityBuId is { } legacy)
                         row["_sprk_securitybu_value"] = legacy;

@@ -1,0 +1,113 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task id="111" project="spaarke-rules-engine-r1">
+  <metadata>
+    <title>Static analysis II: overlap, gap, cycles, field-write conflicts</title>
+    <phase>1 Phase 1 build - pure core Spaarke.Rules</phase>
+    <gate>startable after deps</gate>
+    <status>completed</status>
+    <rigor>FULL</rigor>
+    <rigor-reason>Creates new C# in a new shared project with more than 6 steps and determinism and legal-date correctness risk (task-create Step 3.5.5, "create service" trigger).</rigor-reason>
+    <model-tier>opus</model-tier>
+    <model-tier-reason>Judgment-heavy: legal-date or exact-analysis semantics where a wrong reading ships a wrong deadline (task-create Step 3.5.5b).</model-tier-reason>
+    <effort>high</effort>
+    <parallel-group>W05a</parallel-group>
+    <parallel-safe>true</parallel-safe>
+    <deps>105, 107</deps>
+    <tags>backend, unit-test</tags>
+    <estimated-effort>8-10 hours</estimated-effort>
+  </metadata>
+
+  <prompt>Add the second family of static-analysis checks: exact unique-policy overlap over the closed condition language, coverage gaps, completion-Action cycles, field-write conflicts (two rules write the same field on the same trigger) and unclosable closure groups.</prompt>
+  <role>SPAARKE platform developer. Expert in exact boolean-condition analysis and graph cycle detection. Follow ADRs strictly. Write pure, deterministic C# with NodaTime.</role>
+  <goal>`Analysis/Overlap*.cs`, `Gaps*.cs`, `Cycles*.cs` and `FieldWriteConflicts*.cs` exist with tests in `tests/unit/Spaarke.Rules.Tests/Analysis/Deep/`, each check with must-fire and must-not-fire fixtures.</goal>
+
+  <context>
+    <background>FR-08. Design 13.3. Overlap detection must be exact over the closed condition language, not sampled.</background>
+    <relevant-files>
+      <file role="new">src/server/shared/Spaarke.Rules/Analysis/Overlap*.cs, Gaps*.cs, Cycles*.cs, FieldWriteConflicts*.cs</file>
+      <file role="new">tests/unit/Spaarke.Rules.Tests/Analysis/Deep/</file>
+      <file role="canonical-reference">projects/spaarke-rules-engine-r1/design.md section 13.3</file>
+      <file role="canonical-reference">The completion-Action loop fixture from task 108 (`tests/unit/Spaarke.Rules.Tests/`)</file>
+      <file role="canonical-reference">src/server/shared/Spaarke.Rules/Analysis/AnalysisReport.cs (task 110 report shape)</file>
+    </relevant-files>
+    <dependencies>
+      <dependency task="105" status="pending">Validator.</dependency>
+      <dependency task="107" status="pending">Evaluator core and rule types.</dependency>
+      <dependency task="110" status="pending">Soft: shares AnalysisReport; coordinate if it has landed.</dependency>
+    </dependencies>
+  </context>
+
+  <constraints>
+    <constraint source="task 110">Scope: deep analysis. Add an SA2xx family appended to Analysis/AnalysisChecks.All (same registry style as SA101-SA149: stable id, severity, must-fire and must-not-fire cases, tests assert fields never message text, deterministic across cultures and input order). Own: a watch whose lapseAction equals its own trigger, and all cross-rule checks (loops, overlap, gaps between rules). Creation-time asset dates come from AnalysisSettings.CreationTimeDateFacts (owner question OQ-110-2).</constraint>
+    <constraint source="task 105">Scope: static analysis beyond the validator. Task 105 (Validation/, codes RV001-RV114 in DiagnosticCodes.cs) only checks that referenced members and groups exist. Yours: chained memberDate anchors (SV-21), exactly one terminal member per closure group, unclosable groups, loops, overlap and gaps between rules, unsatisfiable tests. Add codes in the same registry style (stable id, severity, summary, a must-fire and a must-not-fire case each; tests match code and pointer, never message text).</constraint>
+    <constraint source="project">Scope: overlap detection. Exact, not sampled: normalise conditions to a normal form and decide satisfiability of the conjunction over the closed condition language.</constraint>
+    <constraint source="project">Scope: every file under `src/server/shared/Spaarke.Rules/**`. Pure: no reference to the Dataverse SDK, `Spaarke.Dataverse`, ASP.NET, `HttpClient`, `System.IO.File`, `DateTime.Now`, `DateTimeOffset.UtcNow` or `Environment`. Time enters only as a NodaTime `LocalDate` or `Instant` argument. The purity ArchTest from task 100 enforces this (spec NFR-01, design 4.3).</constraint>
+    <constraint source="project">Scope: the same files. Dates are NodaTime `LocalDate` with an explicit office time zone. There is no `DateTime` arithmetic (FR-02).</constraint>
+    <constraint source="project">Scope: the same files. Determinism: the same inputs give byte-identical output, with no dictionary-order or culture dependence. Use `CultureInfo.InvariantCulture` and ordinal comparers (FR-01, FR-03).</constraint>
+    <constraint source="ADR-029">Scope: `Spaarke.Rules.csproj`. NodaTime is the only new package unless an escalation approves another.</constraint>
+    <constraint source="ADR-038">Scope: tests this task adds. Tests go in `tests/unit/Spaarke.Rules.Tests/{Area}/`. Never put them under `tests/unit/domain/**`, which compiles into `Sprk.Bff.Api.Tests.csproj` (project CLAUDE.md gotcha). Follow `docs/standards/TEST-ARCHITECTURE.md`.</constraint>
+    <constraint source="ADR-012">Scope: `src/server/shared/`. The new shared project is sanctioned by the ADR tension row 2 ("Spaarke.Rules shared project, Path C"). Do not add any other project to the shared set.</constraint>
+  </constraints>
+
+  <knowledge>
+    <files>
+      <file>projects/spaarke-rules-engine-r1/design.md</file>
+      <file>projects/spaarke-rules-engine-r1/spec.md</file>
+      <file>projects/spaarke-rules-engine-r1/CLAUDE.md</file>
+      <file>src/server/shared/CLAUDE.md</file>
+      <file>docs/standards/TEST-ARCHITECTURE.md</file>
+      <file>docs/adr/ADR-038-testing-strategy.md</file>
+      <file>.claude/adr/ADR-012-shared-components.md</file>
+      <file>.claude/adr/ADR-029-bff-publish-hygiene.md</file>
+    </files>
+  </knowledge>
+
+  <steps mode="directional">
+    <step order="1">Define the condition normal form.</step>
+    <step order="2">Implement overlap on top of it.</step>
+    <step order="3">Implement gaps, completion-Action cycles, field-write conflicts and unclosable closure groups, each with fixtures.</step>
+    <step order="4">Update TASK-INDEX.md: change this task's status cell to `✅ [done]`. The bracketed ASCII token is mandatory; the emoji alone is not greppable. Then run `pwsh scripts/check-task-status-drift.ps1`.</step>
+    <step order="5">If anything deviated from the plan, document it in projects/spaarke-rules-engine-r1/notes/ (task notes file).</step>
+  </steps>
+
+  <escalation>
+    <trigger>If exact overlap is intractable for some condition shape, STOP and propose a bounded approach rather than sampling.</trigger>
+    <trigger>If the task needs I/O, a clock or a Dataverse type inside the core, STOP and escalate per CLAUDE.md section 6.</trigger>
+    <trigger>If the task needs a package other than NodaTime, STOP and escalate.</trigger>
+    <trigger>If a golden or edge-case expectation looks legally wrong, record it in the task notes and escalate; never "fix" the expectation to match the code.</trigger>
+  </escalation>
+
+  <justification>
+    <existing>The Analysis area from task 110.</existing>
+    <extension>Not applicable: a new check family inside the existing Analysis area.</extension>
+    <cost-of-doing-nothing>FR-08 is incomplete without these checks.</cost-of-doing-nothing>
+  </justification>
+
+  <tools>
+    <tool name="dotnet">Build and test .NET projects</tool>
+    <tool name="terminal">Run shell commands (pwsh, git read-only)</tool>
+  </tools>
+
+  <outputs>
+    <output type="code">src/server/shared/Spaarke.Rules/Analysis/ (Overlap*, Gaps*, Cycles*, FieldWriteConflicts*)</output>
+    <output type="test">tests/unit/Spaarke.Rules.Tests/Analysis/Deep/</output>
+  </outputs>
+
+  <acceptance-criteria>
+    <criterion testable="true">Every check has must-fire and must-not-fire fixtures.</criterion>
+    <criterion testable="true">The task 108 completion-Action loop is reported as a cycle.</criterion>
+    <criterion testable="true">Negative: two Unique rules with disjoint jurisdictions are not reported as overlapping.</criterion>
+    <criterion testable="true">Negative: two rules that write the same field on different triggers are not reported as a field-write conflict.</criterion>
+    <criterion testable="true">A run over the task 004 drafts completes and its findings appear in the test output.</criterion>
+    <criterion testable="true">CORE-COMMON verify passes: `dotnet build src/server/shared/Spaarke.Rules` exits 0 with 0 warnings, `dotnet test tests/unit/Spaarke.Rules.Tests` exits 0, and the purity ArchTest is green.</criterion>
+  </acceptance-criteria>
+
+  <notes>If task 110 has not landed, define AnalysisReport minimally and reconcile when it lands (record in notes).
+2026-12-08 done (not committed; coordinator commits). SA2xx family: SA201-205 overlap/hit policy/versions, SA211/212/219 gaps (exact box subtraction, bounded at 4096 boxes -> SA219), SA221-223 cycles, SA231 field-write conflicts, SA241 unclosable closure group by Action scope. Overlap exact via per-fact value classes judged by RuleMatcher (read-only). Spike drafts: 0 deep findings (10 rules, 10 slots, none shared); no ratchet pin. Deep tests 93/93, Analysis 253/253, RulesPurity 13/13, build 0 warnings; full Rules suite 1929/1931 (2 failures in task 109's in-flight Evaluation tests). Decisions, hand-offs (108, 109, 200, 203) and owner questions OQ-111-1..3: notes/task-111-static-analysis-deep.md.
+rework: one in-task fix round (hull widened by never-matching rules; iterator purity) task 111</notes>
+
+  <execution>
+    <skill>.claude/skills/task-execute/SKILL.md</skill>
+    <protocol>Before starting, load all files listed in &lt;knowledge&gt;&lt;files&gt;. Follow task-execute for the pre-execution checklist.</protocol>
+  </execution>
+</task>

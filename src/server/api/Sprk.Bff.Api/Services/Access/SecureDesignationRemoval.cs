@@ -229,13 +229,21 @@ public sealed class SecureRemovalCaller
 {
     private readonly Func<CancellationToken, Task<Guid?>> _systemUserIdAsync;
     private readonly Func<SecuredRecordRef, CancellationToken, Task<AccessRights>> _rightsAsync;
+    private readonly Func<string, Guid, CancellationToken, Task<AccessRights>>? _recordRightsAsync;
 
+    /// <param name="systemUserIdAsync">Who the caller is.</param>
+    /// <param name="rightsAsync">The caller's rights on a secure root (F3).</param>
+    /// <param name="recordRightsAsync">spaarkeai-word-add-in-r1 task 154 (review M5): the caller's rights on ANY record, by
+    /// entity set and id, asked with the same credential. <c>null</c>: not answerable, and <see cref="RecordRightsAsync"/> faults
+    /// (a question that needs it fails closed).</param>
     public SecureRemovalCaller(
         Func<CancellationToken, Task<Guid?>> systemUserIdAsync,
-        Func<SecuredRecordRef, CancellationToken, Task<AccessRights>> rightsAsync)
+        Func<SecuredRecordRef, CancellationToken, Task<AccessRights>> rightsAsync,
+        Func<string, Guid, CancellationToken, Task<AccessRights>>? recordRightsAsync = null)
     {
         _systemUserIdAsync = systemUserIdAsync ?? throw new ArgumentNullException(nameof(systemUserIdAsync));
         _rightsAsync = rightsAsync ?? throw new ArgumentNullException(nameof(rightsAsync));
+        _recordRightsAsync = recordRightsAsync;
     }
 
     /// <summary>The caller's <c>systemuserid</c>; <c>null</c> when it cannot be established.</summary>
@@ -243,6 +251,17 @@ public sealed class SecureRemovalCaller
 
     /// <summary>The caller's rights on <paramref name="record"/>, as Dataverse reports them.</summary>
     public Task<AccessRights> RightsAsync(SecuredRecordRef record, CancellationToken ct) => _rightsAsync(record, ct);
+
+    /// <summary>
+    /// Task 154 (review M5): the caller's rights on the record <paramref name="recordId"/> of <paramref name="entitySet"/> (any
+    /// table, not only a secure root), as Dataverse reports them for this caller's own credential. Faults when this caller was
+    /// built without the seam: the question is then "could not be checked", never "allowed".
+    /// </summary>
+    public Task<AccessRights> RecordRightsAsync(string entitySet, Guid recordId, CancellationToken ct) =>
+        _recordRightsAsync is null
+            ? Task.FromException<AccessRights>(new InvalidOperationException(
+                "This caller was built without a record-rights seam, so its rights on the record cannot be read."))
+            : _recordRightsAsync(entitySet, recordId, ct);
 
     /// <summary>
     /// The caller of an HTTP request, through <see cref="CallerRecordAccessProbe"/> on their own bearer token — the same
@@ -270,7 +289,8 @@ public sealed class SecureRemovalCaller
         return new SecureRemovalCaller(
             ct => probe.GetCallerSystemUserIdAsync(token, ct),
             (record, ct) => probe.GetCallerRightsAsync(
-                token, SecureDesignationRemoval.EntitySetFor(record.EntityLogicalName), record.RecordId, ct));
+                token, SecureDesignationRemoval.EntitySetFor(record.EntityLogicalName), record.RecordId, ct),
+            (entitySet, recordId, ct) => probe.GetCallerRightsAsync(token, entitySet, recordId, ct));
     }
 
     /// <summary>
@@ -288,7 +308,11 @@ public sealed class SecureRemovalCaller
                 ? Task.FromException<AccessRights>(new InvalidOperationException(
                     "No record-access seam is registered, so the impersonated user's rights cannot be read."))
                 : access.GetPrincipalRightsAsync(
-                    systemUserId, SecureDesignationRemoval.EntitySetFor(record.EntityLogicalName), record.RecordId, ct));
+                    systemUserId, SecureDesignationRemoval.EntitySetFor(record.EntityLogicalName), record.RecordId, ct),
+            (entitySet, recordId, ct) => access is null
+                ? Task.FromException<AccessRights>(new InvalidOperationException(
+                    "No record-access seam is registered, so the impersonated user's rights cannot be read."))
+                : access.GetPrincipalRightsAsync(systemUserId, entitySet, recordId, ct));
 }
 
 /// <summary>How a <see cref="SecureDesignationRemoval"/> question was answered.</summary>

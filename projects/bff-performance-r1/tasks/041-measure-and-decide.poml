@@ -1,0 +1,87 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task id="041" project="bff-performance-r1">
+  <metadata>
+    <title>Re-measure on dev and apply the stop rules</title>
+    <phase>4 Deploy, measure, close</phase>
+    <gate>after 040</gate>
+    <status>completed</status>
+    <rigor>STANDARD</rigor>
+    <rigor-reason>Phase 4 verification against explicit targets; no code change</rigor-reason>
+    <model-tier>sonnet</model-tier>
+    <model-tier-reason>Same queries as task 001 against the new build</model-tier-reason>
+    <effort>high</effort>
+    <parallel-group>F</parallel-group>
+    <parallel-safe>false</parallel-safe>
+    <parallel-reason>Needs the deployed build from 040</parallel-reason>
+    <deps>040</deps>
+    <tags>azure, testing, documentation</tags>
+    <estimated-effort>2-3 hours (+ a 7-day re-read of route stats)</estimated-effort>
+  </metadata>
+
+  <prompt>Measure the Finish, the send and the poll on dev after the deploy, compare with notes/baseline-2026-12.md and the spec targets, and apply the stop rules to any open item.</prompt>
+  <role>SPAARKE platform developer. Expert in App Insights KQL.</role>
+  <goal>`projects/bff-performance-r1/notes/results-2026-12.md` reports each spec target as met / not met with numbers, the hand checks (timeline thread, archive bell, indexing bell), and a keep / drop decision per remaining item under the stop rules.</goal>
+
+  <context>
+    <background>Targets: Finish ≤ 15 s (≤ 20 s with attachments), send ≤ 6 s server, by-regarding not the top 7-day route. Stop rules (design §2.3): timebox 3 weeks; items saving &lt; 0.5 s per Finish and &lt; 10 server-min/week are dropped.</background>
+    <relevant-files>
+      <file role="canonical-reference">projects/bff-performance-r1/notes/baseline-2026-12.md</file>
+      <file role="output">projects/bff-performance-r1/notes/results-2026-12.md (project notes)</file>
+    </relevant-files>
+    <dependencies>
+      <dependency task="040" status="pending">Deployed build</dependency>
+    </dependencies>
+  </context>
+
+  <constraints>
+    <constraint source="project">Measurement in this task is read-only App Insights with the same KQL as task 001; Finish runs on dev are done by the owner or with the owner's OK.</constraint>
+    <constraint source="project">A target not met is reported with numbers, never re-scoped silently; a new fix needs the owner's OK with measured evidence (design §2.3).</constraint>
+  </constraints>
+
+  <knowledge>
+    <files>
+      <file>projects/bff-performance-r1/spec.md</file>
+      <file>projects/bff-performance-r1/design.md</file>
+      <file>projects/bff-performance-r1/notes/baseline-2026-12.md</file>
+    </files>
+    <patterns>
+      <pattern name="baseline queries" location="projects/bff-performance-r1/notes/baseline-2026-12.md">Reuse the exact KQL.</pattern>
+    </patterns>
+  </knowledge>
+
+  <steps mode="directional">
+    <step order="1">Get a post-deploy Finish without and with attachments (owner runs or approves).</step>
+    <step order="2">Run the baseline queries; compute deltas per target.</step>
+    <step order="3">Hand-check: a sent message appears on the timeline with its thread; force or find an archive and an indexing final failure and confirm one bell each (or record not observed).</step>
+    <step order="4">After 7 days, re-read the route table for by-regarding.</step>
+    <step order="5">Write notes/results-2026-12.md with met / not met and stop-rule decisions; file follow-ups via /project-defer-issue-tracking.</step>
+    <step order="6">Update TASK-INDEX.md: change this task's status cell to `✅ [done]`.</step>
+  </steps>
+
+  <escalation>
+    <trigger>If a target is missed by more than 20 %, STOP and bring the numbers and options to the owner before any new work.</trigger>
+  </escalation>
+
+  <tools>
+    <tool name="terminal">az monitor app-insights query (PowerShell)</tool>
+  </tools>
+
+  <outputs>
+    <output type="docs">projects/bff-performance-r1/notes/results-2026-12.md</output>
+  </outputs>
+
+  <acceptance-criteria>
+    <criterion testable="true">Each spec target is reported as met or not met with measured numbers and the query.</criterion>
+    <criterion testable="true">The hand checks are recorded (observed, or not observed with reason).</criterion>
+    <criterion testable="true">Each remaining item has a keep / drop decision under the stop rules; follow-ups are filed as issues with the project label.</criterion>
+    <criterion testable="true">Negative: no dev record is created without the owner's OK.</criterion>
+  </acceptance-criteria>
+
+  <execution>
+    <skill>.claude/skills/task-execute/SKILL.md</skill>
+    <protocol>Before starting, load all files listed in &lt;knowledge&gt;&lt;files&gt;. Follow task-execute for the pre-execution checklist.</protocol>
+  </execution>
+  <notes>
+    Completed 2026-12-10. Finish 10.5 s / 17.8 s on dev (targets met); send 5.5 s / 8.3 s server; all queued jobs completed on the first attempt. NFR-03 not met: the by-regarding load is CommunicationConversationPanel; owner extended P4 to it (task 035). Results: projects/bff-performance-r1/notes/results-2026-12.md.
+  </notes>
+</task>

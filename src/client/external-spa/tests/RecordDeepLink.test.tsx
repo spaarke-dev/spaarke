@@ -3,7 +3,8 @@
  *
  * What runs for real: `RecordDeepLink`, `RecordOpenerProvider`, react-router's location, the `record-targets` parser, the
  * return-to helpers in msal-auth (the same ones AuthGuard uses to carry a URL across the sign-in redirect), the task 041
- * backend-selection seam (`resolveBackendSelection`), and, for the denied case, the real `RecordDetailModal`. What is
+ * backend-selection seam (`resolveBackendSelection`), and, for the denied case, the real `RecordTemplateModal` (R4 task
+ * 005; was R3's `RecordDetailModal`). What is
  * substituted: the network seam (`bffApiCall`) and, outside the denied case, the detail view (a stub that records which
  * entity and id it was asked to show).
  *
@@ -31,34 +32,38 @@ vi.mock('../src/auth/bff-client', async () => {
 });
 
 // The detail view: a recording stub, or (h.real) the real modal for the denied-state case.
-vi.mock('../src/components/detail/RecordDetailModal', async () => {
-  const actual = await vi.importActual<typeof import('../src/components/detail/RecordDetailModal')>(
-    '../src/components/detail/RecordDetailModal'
+vi.mock('../src/components/record/RecordTemplateModal', async () => {
+  const actual = await vi.importActual<typeof import('../src/components/record/RecordTemplateModal')>(
+    '../src/components/record/RecordTemplateModal'
   );
-  type Props = React.ComponentProps<typeof actual.RecordDetailModal>;
-  const Stub = (props: Props): React.ReactElement => {
+  type Props = React.ComponentProps<typeof actual.RecordTemplateModal>;
+  const Stub = (props: Props): React.ReactElement | null => {
     React.useEffect(() => {
       h.stubMounts.count += 1;
     }, []);
-    const { onSettled } = props;
+    // Like the real modal: the opener keeps it mounted and closes it with open={false} (#2658), so a closed stub renders
+    // nothing and settles nothing, and a record shown in its place settles again (the real one settles per id).
+    const { onSettled, open } = props;
+    const id = props.recordIds[props.index];
     React.useEffect(() => {
-      if (h.settle.value) onSettled?.();
-    }, [onSettled]);
+      if (open && h.settle.value) onSettled?.();
+    }, [open, id, onSettled]);
+    if (!open) return null;
     return React.createElement(
       'div',
       {
         role: 'dialog',
         'aria-label': 'Record detail',
         'data-testid': 'detail',
-        'data-entity': props.entityName,
+        'data-entity': props.config.entity,
         'data-id': props.recordIds[props.index],
       },
       React.createElement('button', { onClick: props.onClose }, 'Close detail')
     );
   };
   return {
-    RecordDetailModal: (props: Props) =>
-      h.real.value ? React.createElement(actual.RecordDetailModal, props) : React.createElement(Stub, props),
+    RecordTemplateModal: (props: Props) =>
+      h.real.value ? React.createElement(actual.RecordTemplateModal, props) : React.createElement(Stub, props),
   };
 });
 
@@ -234,6 +239,36 @@ describe('RecordDeepLink', () => {
     await act(async () => new Promise(resolve => setTimeout(resolve, 100)));
     expect(screen.queryByTestId('detail')).toBeNull();
     expect(where()).toBe(url);
+  });
+
+  it.each([
+    ['a GUID', `/project/${ID}?customer=default&record=matter:${guid(7)}`],
+    ['a GUID and a trailing slash', `/project/${ID}/?record=matter:${guid(7)}`],
+    ['a segment that is not a GUID', `/project/abc?record=matter:${guid(7)}`],
+  ])(
+    'must-fire: on the /project/{id} route (%s) a stray `record` opens nothing and the URL is left to the redirect',
+    SLOW,
+    async (_label, url) => {
+      renderAt(url);
+      await act(async () => new Promise(resolve => setTimeout(resolve, 100)));
+      expect(screen.queryByTestId('detail')).toBeNull();
+      expect(h.stubMounts.count).toBe(0);
+      expect(where()).toBe(url);
+    }
+  );
+
+  it(
+    'must-not-fire: a route that only looks like it (`/projects/{x}`, `/project/{x}/y`) still opens a `record` link',
+    SLOW,
+    async () => {
+      renderAt(`/projects/abc?record=matter:${ID}`);
+      expect((await screen.findByTestId('detail')).getAttribute('data-id')).toBe(ID);
+    }
+  );
+
+  it('must-not-fire: `?record=` on `/` still opens', SLOW, async () => {
+    renderAt(`/?record=matter:${ID}`);
+    expect((await screen.findByTestId('detail')).getAttribute('data-id')).toBe(ID);
   });
 
   it('a plain visit (no link) opens nothing', SLOW, async () => {
@@ -428,6 +463,36 @@ describe('RecordDeepLink - across sign-in', () => {
     expect(screen.queryByTestId('detail')).toBeNull();
     expect(where()).toBe('/');
     expect(consumeReturnTo()).toBe('/project/abc'); // still there for its own owner
+  });
+
+  it.each([
+    ['without a query', `/project/${ID}`],
+    ['with a query', `/project/${ID}?customer=acme`],
+    ['with a trailing slash', `/project/${ID}/?customer=acme`],
+  ])(
+    'Teams: a captured old /project/{GUID} link %s is restored (the route redirects it to the record view)',
+    SLOW,
+    async (_label, captured) => {
+      captureTeamsDeepLink(captured);
+      renderAt('/', true);
+      await waitFor(() => expect(where()).toBe(captured));
+      expect(sessionStorage.length).toBe(0); // consumed once
+      // The deep link itself opens nothing on that route: the redirect owns it.
+      await act(async () => new Promise(resolve => setTimeout(resolve, 100)));
+      expect(screen.queryByTestId('detail')).toBeNull();
+    }
+  );
+
+  it.each([
+    ['a non-GUID id with a query', '/project/abc?customer=acme'],
+    ['a GUID deeper in the path', `/project/${ID}/extra`],
+    ['another route that carries a GUID', `/projects/${ID}`],
+  ])('Teams must-not-fire: %s is left alone', SLOW, async (_label, captured) => {
+    captureTeamsDeepLink(captured);
+    renderAt('/', true);
+    await act(async () => new Promise(resolve => setTimeout(resolve, 100)));
+    expect(where()).toBe('/');
+    expect(consumeReturnTo()).toBe(captured);
   });
 
   it('Teams: a captured record link with an invalid record is ignored', SLOW, async () => {

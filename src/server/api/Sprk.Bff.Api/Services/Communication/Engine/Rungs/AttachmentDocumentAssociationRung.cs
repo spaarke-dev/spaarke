@@ -215,9 +215,6 @@ public sealed class AttachmentDocumentAssociationRung : IAssociationRung
         foreach (var doc in documents)
         {
             var docId = doc.Id;
-            var docName = doc.GetAttributeValue<string>("sprk_filename")
-                          ?? doc.GetAttributeValue<string>("sprk_documentname")
-                          ?? docId.ToString("D");
 
             foreach (var (documentField, _, targetEntity) in DocumentLinkFields.All)
             {
@@ -228,9 +225,12 @@ public sealed class AttachmentDocumentAssociationRung : IAssociationRung
                 if (string.IsNullOrWhiteSpace(regardingField))
                     continue;
 
+                // Provenance stores ids, not display values: the document's file name is NOT written here, only the
+                // document id, the link field, the target entity and the target id (names are resolved for the
+                // reader at display time). The target id lets SuggestionCandidateAccess.Scrub drop this
+                // contributor wherever it appears when the caller cannot read that target.
                 var provenance =
-                    $"attachment-document:document={docId:D}:name=\"{RungProvenanceFormat.EscapeValue(docName)}\":" +
-                    $"link={documentField}:target={targetEntity}";
+                    $"attachment-document:document={docId:D}:link={documentField}:target={targetEntity}:targetid={link.Id:D}";
 
                 var match = new RungMatch
                 {

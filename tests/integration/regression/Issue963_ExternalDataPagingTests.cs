@@ -41,7 +41,8 @@ public sealed class Issue963_ExternalDataPagingTests : IDisposable
     /// <summary>The creator every external create stamps (R3 task 030, FR-25) — a contact principal.</summary>
     private static readonly CallerPrincipal Creator = new()
     {
-        Plane = CallerPrincipalPlane.CiamContact, ContactId = Guid.Parse("96300000-0000-0000-0000-0000000000c0"),
+        Plane = CallerPrincipalPlane.CiamContact,
+        ContactId = Guid.Parse("96300000-0000-0000-0000-0000000000c0"),
         ProjectAccess = new[] { CallerProjectAccess.FromLevel(Root, ExternalAccessLevel.ViewOnly) },
     };
 
@@ -54,7 +55,8 @@ public sealed class Issue963_ExternalDataPagingTests : IDisposable
         var configuration = new ConfigurationBuilder()
             .AddInMemoryCollection(new Dictionary<string, string?> { ["Dataverse:ServiceUrl"] = _dataverse.ServiceUrl })
             .Build();
-        _sut = new ExternalDataService(new HttpClient(), configuration, new FakeCredential(), _logger);
+        _sut = new ExternalDataService(new HttpClient(), configuration, new FakeCredential(), _logger,
+            visibility: Sprk.Bff.Api.Tests.TestInfrastructure.ExternalVisibilitySeams.AllVisible);
     }
 
     public void Dispose() => _dataverse.Dispose();
@@ -73,6 +75,9 @@ public sealed class Issue963_ExternalDataPagingTests : IDisposable
         _ => throw new ArgumentOutOfRangeException(nameof(read)),
     };
 
+    private static readonly string[] RootStampColumns =
+        { "_sprk_regardingproject_value", "_sprk_regardingmatter_value", "_sprk_regardingworkassignment_value" };
+
     /// <summary>Seeds <paramref name="count"/> children of <see cref="Root"/> for <paramref name="read"/>.</summary>
     private void Seed(string read, int count)
     {
@@ -82,22 +87,39 @@ public sealed class Issue963_ExternalDataPagingTests : IDisposable
             switch (read)
             {
                 case "documents":
-                    _dataverse.Add("sprk_documents", new JsonObject
+                    var document = new JsonObject
                     {
-                        ["sprk_documentid"] = id, ["sprk_documentname"] = $"Doc {i}", ["_sprk_project_value"] = Root.ToString(),
-                    });
+                        ["sprk_documentid"] = id,
+                        ["sprk_documentname"] = $"Doc {i}",
+                        ["_sprk_project_value"] = Root.ToString(),
+                    };
+                    // The Web API returns every selected root link, an unset one as an explicit null (task 130-0 fix round 3b).
+                    foreach (var column in ExternalDataService.DocumentRootLinks.SelectColumns.Concat(ExternalMultiRootRule.LiveParentSelect("sprk_document"))
+                                 .Concat(ExternalDocumentNarrowing.SelectColumns))
+                        document.TryAdd(column, null); // fix round 3c: and every live-parent lookup column; fix round 3d: and the narrowing columns
+                    _dataverse.Add("sprk_documents", document);
                     break;
                 case "todos":
-                    _dataverse.Add("sprk_todos", new JsonObject
+                    var todo = new JsonObject
                     {
-                        ["sprk_todoid"] = id, ["sprk_name"] = $"To-do {i}", ["_sprk_regardingproject_value"] = Root.ToString(),
-                    });
+                        ["sprk_todoid"] = id,
+                        ["sprk_name"] = $"To-do {i}",
+                        ["_sprk_regardingproject_value"] = Root.ToString(),
+                    };
+                    foreach (var column in ExternalMultiRootRule.LiveParentSelect("sprk_todo").Concat(RootStampColumns))
+                        todo.TryAdd(column, null); // fix round 3c: an unset selected lookup is an explicit null (3d: and the other root stamps)
+                    _dataverse.Add("sprk_todos", todo);
                     break;
                 case "events":
-                    _dataverse.Add("sprk_events", new JsonObject
+                    var calendarEvent = new JsonObject
                     {
-                        ["sprk_eventid"] = id, ["sprk_eventname"] = $"Event {i}", ["_sprk_regardingproject_value"] = Root.ToString(),
-                    });
+                        ["sprk_eventid"] = id,
+                        ["sprk_eventname"] = $"Event {i}",
+                        ["_sprk_regardingproject_value"] = Root.ToString(),
+                    };
+                    foreach (var column in ExternalMultiRootRule.LiveParentSelect("sprk_event").Concat(RootStampColumns))
+                        calendarEvent.TryAdd(column, null); // fix round 3c: an unset selected lookup is an explicit null (3d: and the other root stamps)
+                    _dataverse.Add("sprk_events", calendarEvent);
                     break;
                 case "contacts":
                     _dataverse.Add("sprk_externalrecordaccesses", new JsonObject { ["_sprk_contact_value"] = id });
@@ -128,7 +150,8 @@ public sealed class Issue963_ExternalDataPagingTests : IDisposable
         }
     }
 
-    private static string IdFor(int i) => $"00000000-0000-0000-0000-{i:D12}";
+    // uac-r2 191h: never the empty GUID (row 0 was), which no Dataverse row has and the external visibility predicate hides.
+    private static string IdFor(int i) => $"00000000-0000-0000-0963-{i:D12}";
 
     // ── Acceptance criteria ────────────────────────────────────────────────────────────────────────────────────
 
@@ -333,7 +356,9 @@ public sealed class Issue963_ExternalDataPagingTests : IDisposable
         foreach (var id in ids)
             _dataverse.Add("sprk_projects", new JsonObject
             {
-                ["sprk_projectid"] = id.ToString(), ["sprk_projectname"] = $"Project {id}", ["sprk_issecure"] = false,
+                ["sprk_projectid"] = id.ToString(),
+                ["sprk_projectname"] = $"Project {id}",
+                ["sprk_issecure"] = false,
             });
 
         var projects = await _sut.GetProjectsAsync(ids);
@@ -356,7 +381,8 @@ public sealed class Issue963_ExternalDataPagingTests : IDisposable
         var typeRef = Guid.Parse("ca68b3bb-8600-f111-8407-7c1e520aa4df");
         _dataverse.Add("sprk_recordtype_refs", new JsonObject
         {
-            ["sprk_recordtype_refid"] = typeRef.ToString(), ["sprk_recorddisplayname"] = "Project",
+            ["sprk_recordtype_refid"] = typeRef.ToString(),
+            ["sprk_recorddisplayname"] = "Project",
             ["sprk_recordlogicalname"] = "sprk_project",
         });
 
@@ -381,7 +407,8 @@ public sealed class Issue963_ExternalDataPagingTests : IDisposable
         var typeRef = Guid.Parse("ca68b3bb-8600-f111-8407-7c1e520aa4df");
         _dataverse.Add("sprk_recordtype_refs", new JsonObject
         {
-            ["sprk_recordtype_refid"] = typeRef.ToString(), ["sprk_recorddisplayname"] = "Project",
+            ["sprk_recordtype_refid"] = typeRef.ToString(),
+            ["sprk_recorddisplayname"] = "Project",
             ["sprk_recordlogicalname"] = "sprk_project",
         });
         _dataverse.FailRequest("sprk_recordtype_refs", requestNumber: 1);
@@ -403,6 +430,26 @@ public sealed class Issue963_ExternalDataPagingTests : IDisposable
     }
 
     /// <summary>
+    /// #1409: a root display-name read that FAILS is not "the root has no name": the to-do create is refused with a 503
+    /// (its own code, apart from the record-type one) and nothing is written — no empty sprk_regardingrecordname.
+    /// </summary>
+    [Fact]
+    public async Task AnExternalTodoCreate_WhoseRootNameReadFails_IsRefused_AndNothingIsPosted()
+    {
+        _dataverse.SingleReadStatus = 500;
+
+        var create = () => _sut.CreateTodoAsync(
+            ExternalDataService.TodoRootKind.Project, Root,
+            new Sprk.Bff.Api.Api.ExternalAccess.Dtos.CreateExternalTodoRequest { SprkName = "Review" },
+            owningTeamId: Guid.Parse("70000000-0000-0000-0000-000000000105"), callerContactId: null, creator: Creator);
+
+        var refused = await create.Should().ThrowAsync<Sprk.Bff.Api.Infrastructure.Exceptions.SdapProblemException>();
+        refused.Which.StatusCode.Should().Be(503);
+        refused.Which.Code.Should().Be("todo_root_unreadable");
+        _dataverse.Posted("sprk_todos").Should().BeEmpty("nothing is created when the root's name could not be read");
+    }
+
+    /// <summary>
     /// Only an ACTIVE record-type row is bound, like every sibling lookup of the table: a deactivated row for the same
     /// entity, served first, is never chosen.
     /// </summary>
@@ -413,11 +460,15 @@ public sealed class Issue963_ExternalDataPagingTests : IDisposable
         var active = Guid.Parse("ca68b3bb-8600-f111-8407-7c1e520aa4df");
         _dataverse.Add("sprk_recordtype_refs", new JsonObject
         {
-            ["sprk_recordtype_refid"] = inactive.ToString(), ["sprk_recordlogicalname"] = "sprk_project", ["statecode"] = 1,
+            ["sprk_recordtype_refid"] = inactive.ToString(),
+            ["sprk_recordlogicalname"] = "sprk_project",
+            ["statecode"] = 1,
         });
         _dataverse.Add("sprk_recordtype_refs", new JsonObject
         {
-            ["sprk_recordtype_refid"] = active.ToString(), ["sprk_recordlogicalname"] = "sprk_project", ["statecode"] = 0,
+            ["sprk_recordtype_refid"] = active.ToString(),
+            ["sprk_recordlogicalname"] = "sprk_project",
+            ["statecode"] = 0,
         });
 
         await _sut.CreateTodoAsync(
@@ -512,6 +563,9 @@ public sealed class Issue963_ExternalDataPagingTests : IDisposable
             rows.Add(row);
         }
 
+        /// <summary>When set, a single-record read by key (the root display-name read) answers this status.</summary>
+        public int? SingleReadStatus { get; set; }
+
         public void FailPage(string set, int page) => _failPages.Add((set, page));
 
         public void FailRequest(string set, int requestNumber) => _failRequests.Add((set, requestNumber));
@@ -538,7 +592,9 @@ public sealed class Issue963_ExternalDataPagingTests : IDisposable
 
             // A single record by key, e.g. sprk_projects(<id>) — the root display-name read of a to-do create.
             if (set.EndsWith(')'))
-                return Json(200, new JsonObject { ["sprk_projectname"] = "Project 105" });
+                return SingleReadStatus is { } failed
+                    ? Json(failed, new JsonObject())
+                    : Json(200, new JsonObject { ["sprk_projectname"] = "Project 105" });
 
             int requestNumber;
             lock (_gate)

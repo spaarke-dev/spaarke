@@ -279,7 +279,7 @@ $SecretExpiryDate = (Get-Date).AddMonths($SecretExpiryMonths).ToString("yyyy-MM-
 
 # Microsoft Graph API well-known IDs
 #
-# NOTE: these five IDs are DELEGATED scopes (OAuth2PermissionScopes) requested at app-registration
+# NOTE: these six IDs are DELEGATED scopes (OAuth2PermissionScopes) requested at app-registration
 # creation time — a DIFFERENT concern from the app-only APPLICATION roles the BFF identity holds.
 # Do NOT merge these with the application-role list. The canonical source of truth for the BFF's
 # expected Graph APPLICATION (app-only) roles is:
@@ -290,6 +290,7 @@ $GraphFileStorageContainerSelectedDelegated = "085ca537-6565-41c2-aca7-db852babc
 $GraphSitesReadWriteAll = "89fe6a52-be36-487e-b7d8-d061c450a026"   # Sites.ReadWrite.All (delegated)
 $GraphUserRead          = "e1fe6dd8-ba31-4d61-89e7-88639da4683d"   # User.Read (delegated)
 $GraphMailSend          = "e383f46e-2787-4529-855e-0e479a3ffac0"   # Mail.Send (delegated)
+$GraphMailReadWrite     = "024d486e-b451-40bb-833d-3e66d98c5c73"   # Mail.ReadWrite (delegated) -- threaded reply as the user: Graph createReply makes a draft (#3542)
 
 # Dynamics CRM API well-known ID
 $DynamicsCrmApiId = "00000007-0000-0000-c000-000000000000"
@@ -1583,7 +1584,7 @@ if (-not $SkipBffApi) {
             Write-Info "DRY RUN: Would create app '$BffApiDisplayName' with:"
             Write-Info "  - Platform: Web"
             Write-Info "  - Redirect URIs: https://$ProductionApiDomain/.auth/login/aad/callback"
-            Write-Info "  - Graph permissions: Files.ReadWrite.All, FileStorageContainer.Selected, Sites.ReadWrite.All, User.Read, Mail.Send (delegated)"
+            Write-Info "  - Graph permissions: Files.ReadWrite.All, FileStorageContainer.Selected, Sites.ReadWrite.All, User.Read, Mail.Send, Mail.ReadWrite (delegated)"
             Write-Info "  - Dynamics CRM permissions: user_impersonation (delegated)"
             Write-Info "  - Exposed API scope: user_impersonation"
             $BffApiAppId = "00000000-0000-0000-0000-000000000000"
@@ -1598,6 +1599,7 @@ if (-not $SkipBffApi) {
                         @{ id = $GraphSitesReadWriteAll; type = "Scope" }
                         @{ id = $GraphUserRead; type = "Scope" }
                         @{ id = $GraphMailSend; type = "Scope" }
+                        @{ id = $GraphMailReadWrite; type = "Scope" }
                     )
                 },
                 @{
@@ -1629,6 +1631,7 @@ if (-not $SkipBffApi) {
                             @{ id = $GraphSitesReadWriteAll; type = "Scope" }
                             @{ id = $GraphUserRead; type = "Scope" }
                             @{ id = $GraphMailSend; type = "Scope" }
+                            @{ id = $GraphMailReadWrite; type = "Scope" }
                         )
                     },
                     @{
@@ -1664,7 +1667,7 @@ if (-not $SkipBffApi) {
             # Add Graph permissions
             az ad app permission add --id $BffApiAppId `
                 --api $GraphApiId `
-                --api-permissions "$($GraphFilesReadWriteAll)=Scope $($GraphFileStorageContainerSelectedDelegated)=Scope $($GraphSitesReadWriteAll)=Scope $($GraphUserRead)=Scope $($GraphMailSend)=Scope" `
+                --api-permissions "$($GraphFilesReadWriteAll)=Scope $($GraphFileStorageContainerSelectedDelegated)=Scope $($GraphSitesReadWriteAll)=Scope $($GraphUserRead)=Scope $($GraphMailSend)=Scope $($GraphMailReadWrite)=Scope" `
                 --output none 2>&1
 
             # Add Dynamics CRM permission
@@ -2009,7 +2012,7 @@ if ($BffApiAppId) {
     Write-Host "    Application ID:  $BffApiAppId" -ForegroundColor White
     Write-Host "    App ID URI:      api://$BffApiAppId" -ForegroundColor White
     Write-Host "    Redirect URI:    https://$ProductionApiDomain/.auth/login/aad/callback" -ForegroundColor White
-    Write-Host "    Permissions:     Graph (Files.RW.All, Sites.RW.All, User.Read, Mail.Send)" -ForegroundColor White
+    Write-Host "    Permissions:     Graph (Files.RW.All, Sites.RW.All, User.Read, Mail.Send, Mail.ReadWrite)" -ForegroundColor White
     Write-Host "                     Dynamics CRM (user_impersonation)" -ForegroundColor White
     Write-Host "    Exposed Scope:   api://$BffApiAppId/user_impersonation" -ForegroundColor White
     Write-Host "    KV Secrets:      BFF-API-ClientSecret, BFF-API-ClientId, BFF-API-Audience, TenantId" -ForegroundColor White

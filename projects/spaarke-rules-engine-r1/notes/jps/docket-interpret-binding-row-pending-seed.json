@@ -1,0 +1,28 @@
+{
+  "$comment": "STAGED sprk_playbookconsumer (Binding) row for docket-interpret (spaarke-rules-engine-r1 task 507, FR-33). Deliberately NOT in infra/dataverse/sprk_playbookconsumer-rows.json: that mirror is a table -> mirror projection (\"Do NOT hand-author routing here that does not exist in a live table\", Seed-PlaybookConsumers.ps1). A live row without the ConsumerTypes constant trips RoutingConsumerTypeHealthCheck (ConstantsWithoutRows / rows without a constant -> Unhealthy at /healthz), and the reverse too, so the row and the constant ship in the same deploy step. Same precedent as create-matter-binding-row-pending-seed.json. Shape follows the email-triage row: a Linear AI Consumer reached only through its facade (IDocketSignalInterpreter), so every chat-loop / click-path column is null.",
+  "deploySequence": [
+    "1. Create the live sprk_analysisaction row for docket-interpret (it does not exist yet; Deploy-ActionMirrors.ps1 only updates an existing row and reports MISSING ROW otherwise): sprk_actioncode=docket-interpret, sprk_name/description from infra/dataverse/actions/docket-interpret.action.json, sprk_systemprompt = the JPS subset of that file ($schema, $version, instruction, output, examples, metadata; no $comment*, which Deploy-ActionMirrors.ps1 derives), sprk_outputschemajson = infra/dataverse/outputschemas/docket-interpret.schema.json, sprk_modeltier = 100000000 (Fast), sprk_temperature = 0. Then run Deploy-ActionMirrors.ps1 -Filter docket-interpret -DryRun to prove zero diff. Needs the owner OK for a live change (task 710).",
+    "2. Insert the row below into infra/dataverse/sprk_playbookconsumer-rows.json in consumerType-alphabetical order, and run scripts/dataverse/Seed-PlaybookConsumers.ps1 against the environment (its actionCode lookup resolves because step 1 landed the Action row).",
+    "3. In the SAME step add ConsumerTypes.DocketInterpret = \"docket-interpret\" to src/server/api/Sprk.Bff.Api/Services/Ai/PublicContracts/ConsumerTypes.cs and to ConsumerTypes.All (task 508 owns the code). Never deploy the constant without the live row, or the row without the constant.",
+    "4. Run scripts/dataverse/Seed-PlaybookConsumers.ps1 -DiffOnly: zero drift."
+  ],
+  "row": {
+    "consumerType": "docket-interpret",
+    "consumerCode": "default",
+    "environment": "*",
+    "name": "Docket Interpret (AI signal interpreter)",
+    "priority": 500,
+    "enabled": true,
+    "playbookName": null,
+    "actionCode": "docket-interpret",
+    "ucid": null,
+    "disposition": null,
+    "risk": null,
+    "captureMode": null,
+    "surfaces": null,
+    "chipTransitions": null,
+    "onEventBindings": null,
+    "matchConditions": null,
+    "toolDescription": null
+  }
+}

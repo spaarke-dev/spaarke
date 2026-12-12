@@ -373,15 +373,14 @@ public sealed partial class SecureChildOwnershipAiToolTests
     }
 
     /// <summary>
-    /// AC3's second half (design 15.6 "the same report card with the to-do's pair set is owned by X") does NOT hold on this
-    /// code, and this test pins why, as parity: a pair is the to-do's SUBJECT only when it names one of the server regarding
-    /// builder's targets (<c>TodoRegardingBuilder.RegardingLookupByEntity</c>, 11 tables), and <c>sprk_reportcard</c> is not
-    /// one of them (the client builder, TodoRegardingUpdateBuilder.ts, has it as its 12th). So the pair names no subject, the
-    /// lineage order decides, and the derived matter (Y) ranks first, for the create and for the reconciler alike. Task 042b
-    /// notes: open question and a proposed DI entry (found in passing); the map is outside OwnerQuestionOf / ForRow.
+    /// AC3's second half (design 15.6 "the same report card with the to-do's pair set is owned by X"), which holds since
+    /// DI-017 (#2556, owner 2026-12-10): a pair is the to-do's SUBJECT when it names one of the server regarding builder's
+    /// targets (<c>TodoRegardingBuilder.RegardingLookupByEntity</c>, 12 tables, now with <c>sprk_reportcard</c> as the client
+    /// builder has it). So the report card is asked first and its team (X) owns the to-do, for the create and for the
+    /// reconciler alike. Before DI-017 the pair named no subject and the derived matter (Y) ranked first.
     /// </summary>
     [Fact]
-    public async Task RouteCreate_AToDoWithItsPairNamingATeamOwnedReportCardInX_IsOwnedAsTheReconcilerOwnsTheWrittenRow()
+    public async Task RouteCreate_AToDoWithItsPairNamingATeamOwnedReportCardInX_IsOwnedByXsTeam_AsTheReconcilerOwnsTheWrittenRow()
     {
         var stamps = TheReportCardInXIsFiledUnderTheMatterInY();
 
@@ -400,9 +399,10 @@ public sealed partial class SecureChildOwnershipAiToolTests
             written, new ExistingRowReads(Mock.Of<IGenericEntityService>(), null, null), CancellationToken.None);
         var reconciler = await _world.Resolver().ResolveOwnerAsync(question.Context, CancellationToken.None);
 
-        RecordOwnershipContext.SubjectColumnOf(written).Should().BeNull("a report card is not a to-do regarding-builder target");
+        RecordOwnershipContext.SubjectColumnOf(written).Should().Be("sprk_regardingreportcard",
+            "a report card is a to-do regarding-builder target (DI-017)");
         Owner(fields).Should().Be(reconciler.OwningTeamId!.Value, "the create asks the reconciler's question");
-        Owner(fields).Should().Be(Directory.CustomerChildTeam, "Y: the pair names no subject, so the lineage order decides");
+        Owner(fields).Should().Be(Directory.ChildTeam, "X: the pair names the report card as the subject, which is asked first");
     }
 
     // ── 042b must not fire (AC12): a browser-sent stamp ─────────────────────────────────────────────────────────────────

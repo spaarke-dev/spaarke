@@ -155,7 +155,7 @@ public class ActivityCurrentDisposalGuardTests
 
     private static List<string> ScanTree()
         => SourceScan.ServerSourceFiles()
-            .SelectMany(f => ScanText(SourceScan.Relative(f), File.ReadAllText(f)))
+            .SelectMany(f => ScanText(SourceScan.Relative(f), SourceScan.ReadText(f)))
             .ToList();
 
     private static List<string> ScanText(string relativeFile, string rawText)
@@ -190,7 +190,7 @@ public class ActivityCurrentDisposalGuardTests
 
         foreach (var file in SourceScan.ServerSourceFiles())
         {
-            foreach (var rawLine in File.ReadAllLines(file))
+            foreach (var rawLine in SourceScan.ReadLines(file))
             {
                 var code = SourceScan.StripLineComment(rawLine);
                 if (AssignsAmbientActivity.IsMatch(code)

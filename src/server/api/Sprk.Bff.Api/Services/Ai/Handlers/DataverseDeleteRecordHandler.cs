@@ -47,13 +47,19 @@ public sealed partial class DataverseDeleteRecordHandler : IToolHandler
 
     private readonly IDataverseUserClient _dataverse;
     private readonly ILogger<DataverseDeleteRecordHandler> _logger;
+    private readonly IHttpContextAccessor? _requests;
 
+    /// <param name="requests">bff-performance-r1 task 011: the request whose table-metadata reads are shared
+    /// (<see cref="ChatToolMetadataReads"/>). Registered by AddToolFramework (AddHttpContextAccessor); optional so a test
+    /// composition keeps compiling — absent, each call keeps a memo of its own.</param>
     public DataverseDeleteRecordHandler(
         IDataverseUserClient dataverse,
-        ILogger<DataverseDeleteRecordHandler> logger)
+        ILogger<DataverseDeleteRecordHandler> logger,
+        IHttpContextAccessor? requests = null)
     {
         _dataverse = dataverse ?? throw new ArgumentNullException(nameof(dataverse));
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
+        _requests = requests;
     }
 
     /// <inheritdoc />
@@ -170,9 +176,10 @@ public sealed partial class DataverseDeleteRecordHandler : IToolHandler
         try
         {
             // Entity-set resolution under the USER's token (read-handler pattern): a table
-            // invisible to the user 404s here, BEFORE any delete is attempted.
-            var metaResponse = await _dataverse.GetAsync(
-                $"EntityDefinitions(LogicalName='{tablename}')?$select=EntitySetName",
+            // invisible to the user 404s here, BEFORE any delete is attempted. Task 011: asked once per request
+            // (ChatToolMetadataReads; the same path the describe and update tools read, so they share it).
+            var metaResponse = await ChatToolMetadataReads.For(_dataverse, _requests).GetAsync(
+                $"EntityDefinitions(LogicalName='{tablename}')?$select=EntitySetName,PrimaryIdAttribute",
                 cancellationToken).ConfigureAwait(false);
             if (!metaResponse.IsSuccess)
             {

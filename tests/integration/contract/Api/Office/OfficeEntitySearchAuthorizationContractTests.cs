@@ -5,6 +5,7 @@ using System.Security.Claims;
 using System.Text.Json;
 using Azure.Core;
 using FluentAssertions;
+using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
@@ -15,6 +16,7 @@ using Spaarke.Dataverse;
 using Sprk.Bff.Api.Models.Office;
 using Sprk.Bff.Api.Services.Ai.Context;
 using Sprk.Bff.Api.Services.Communication;
+using Sprk.Bff.Api.Tests.TestInfrastructure.SharedHost;
 using Xunit;
 
 namespace Sprk.Bff.Api.Tests.Api.Office;
@@ -53,13 +55,14 @@ namespace Sprk.Bff.Api.Tests.Api.Office;
 /// </para>
 /// </remarks>
 [Trait("status", "new")]
-public class OfficeEntitySearchAuthorizationContractTests : IClassFixture<OfficeTestWebAppFactory>
+public class OfficeEntitySearchAuthorizationContractTests
+    : SharedHostTest<OfficeEntitySearchHost>, IClassFixture<OfficeEntitySearchHost>
 {
-    private readonly OfficeTestWebAppFactory _factory;
-
-    public OfficeEntitySearchAuthorizationContractTests(OfficeTestWebAppFactory factory)
+    // bff-test-host-sharing-r1 task 024: one host for the class. Every request states its world and its caller first (ClientFor sets the
+    // two slots of the fixture); a request made without them fails loudly.
+    public OfficeEntitySearchAuthorizationContractTests(OfficeEntitySearchHost fixture)
+        : base(fixture)
     {
-        _factory = factory;
     }
 
     // ── The world. Two records per entity type: one the caller may read, one they may not. ──────────
@@ -193,8 +196,8 @@ public class OfficeEntitySearchAuthorizationContractTests : IClassFixture<Office
     {
         var dataverse = StubDataverse.WithFullWorld().Permitting(AllPermittedIds.ToArray());
 
-        using var scoped = BuildHost(dataverse, resolveCaller: false);
-        var response = await scoped.CreateClient().GetAsync("/api/office/search/entities?q=Ac&top=50");
+        var client = ClientFor(dataverse, resolveCaller: false);
+        var response = await client.GetAsync("/api/office/search/entities?q=Ac&top=50");
 
         response.StatusCode.Should().Be(
             HttpStatusCode.Forbidden,
@@ -225,8 +228,8 @@ public class OfficeEntitySearchAuthorizationContractTests : IClassFixture<Office
         // false statement.
         var dataverse = StubDataverse.ThatAlwaysFails();
 
-        using var scoped = BuildHost(dataverse, resolveCaller: true);
-        var response = await scoped.CreateClient().GetAsync("/api/office/search/entities?q=Ac&top=50");
+        var client = ClientFor(dataverse, resolveCaller: true);
+        var response = await client.GetAsync("/api/office/search/entities?q=Ac&top=50");
 
         response.StatusCode.Should().Be(HttpStatusCode.InternalServerError);
     }
@@ -315,8 +318,8 @@ public class OfficeEntitySearchAuthorizationContractTests : IClassFixture<Office
 
     private async Task<EntitySearchResponse> SearchAsync(StubDataverse dataverse, string queryString)
     {
-        using var scoped = BuildHost(dataverse, resolveCaller: true);
-        var response = await scoped.CreateClient().GetAsync("/api/office/search/entities" + queryString);
+        var client = ClientFor(dataverse, resolveCaller: true);
+        var response = await client.GetAsync("/api/office/search/entities" + queryString);
 
         response.StatusCode.Should().Be(HttpStatusCode.OK);
         var body = await response.Content.ReadFromJsonAsync<EntitySearchResponse>();
@@ -324,49 +327,12 @@ public class OfficeEntitySearchAuthorizationContractTests : IClassFixture<Office
         return body!;
     }
 
-    private Microsoft.AspNetCore.Mvc.Testing.WebApplicationFactory<Program> BuildHost(
-        StubDataverse dataverse, bool resolveCaller)
+    /// <summary>States this request's world and caller on the shared host, then returns a client of it.</summary>
+    private HttpClient ClientFor(StubDataverse dataverse, bool resolveCaller)
     {
-        return _factory.WithWebHostBuilder(builder =>
-        {
-            builder.ConfigureTestServices(services =>
-            {
-                services.RemoveAll<IImpersonatedCommunicationQuery>();
-                services.AddSingleton<IImpersonatedCommunicationQuery>(dataverse);
-
-                services.RemoveAll<ICallerSystemUserResolver>();
-                services.AddSingleton<ICallerSystemUserResolver>(
-                    new StubCallerSystemUserResolver(resolveCaller ? CallerSystemUserId : null));
-
-                // The app-only client the search used to run on. Strict: any entity-search call through
-                // it fails the test rather than quietly re-opening the enumeration.
-                services.RemoveAll<DataverseWebApiClient>();
-                services.AddSingleton(BuildForbiddenAppOnlyClient());
-            });
-        });
-    }
-
-    private static DataverseWebApiClient BuildForbiddenAppOnlyClient()
-    {
-        var mock = new Mock<DataverseWebApiClient>(
-            MockBehavior.Loose,
-            Mock.Of<IConfiguration>(c => c["Dataverse:ServiceUrl"] == "https://test.crm.dynamics.com"),
-            Mock.Of<ILogger<DataverseWebApiClient>>(),
-            new NoOpTokenCredential(),
-            (IConfidentialClientProvider)null!);
-
-        mock.Setup(c => c.QueryAsync<Dictionary<string, JsonElement>>(
-                It.IsIn("sprk_matters", "sprk_projects", "sprk_invoices", "accounts", "contacts"),
-                It.IsAny<string?>(),
-                It.IsAny<string?>(),
-                It.IsAny<int?>(),
-                It.IsAny<int?>(),
-                It.IsAny<CancellationToken>()))
-            .ThrowsAsync(new InvalidOperationException(
-                "The entity search must not issue an app-only query for a searchable entity set "
-                + "(finding F1). It must go through the impersonated seam."));
-
-        return mock.Object;
+        Fixture.ImpersonatedQuery.Set(dataverse);
+        Fixture.CallerResolver.Set(new StubCallerSystemUserResolver(resolveCaller ? CallerSystemUserId : null));
+        return Fixture.CreateClient();
     }
 
     /// <summary>
@@ -480,6 +446,79 @@ public class OfficeEntitySearchAuthorizationContractTests : IClassFixture<Office
             Task.FromResult(_systemUserId is { } id
                 ? CallerSystemUserResolution.Resolved(id.ToString("D"))
                 : CallerSystemUserResolution.Unresolved("no-matching-systemuser"));
+    }
+}
+
+/// <summary>
+/// bff-test-host-sharing-r1 task 024: ONE Office host per <see cref="OfficeEntitySearchAuthorizationContractTests"/> class, with the two
+/// seams the entity search reads through stated per request: the impersonated read (<see cref="ImpersonatedQuery"/>, standing in for
+/// Dataverse) and the caller→systemuser resolver (<see cref="CallerResolver"/>). It replaces the per-request
+/// <c>factory.WithWebHostBuilder(... ConfigureTestServices ...)</c> the class made for each search.
+/// </summary>
+/// <remarks>
+/// Both are strict <see cref="Slot{T}"/>s: a request made before the test states them throws <see cref="SlotNotSetException"/> instead of
+/// answering as the previous test's world. The app-only <see cref="DataverseWebApiClient"/> is a constant of the host (registered once, as
+/// the old per-request host registered it): strict, it fails the test if the entity search touches it. The caches and the ownership
+/// double are reset by the base shared mode (<see cref="OfficeTestWebAppFactory.EnableSharedHost"/>).
+/// </remarks>
+public sealed class OfficeEntitySearchHost : OfficeTestWebAppFactory, ISharedHostFixture
+{
+    public OfficeEntitySearchHost()
+    {
+        SharedHost = new SharedHostFixture(GetType());
+        EnableSharedHost(SharedHost);
+        ImpersonatedQuery = SharedHost.CreateSlot<IImpersonatedCommunicationQuery>();
+        CallerResolver = SharedHost.CreateSlot<ICallerSystemUserResolver>();
+    }
+
+    /// <summary>The reset registry and overlap guard for this fixture (<see cref="ISharedHostFixture"/>).</summary>
+    public SharedHostFixture SharedHost { get; }
+
+    /// <summary>The impersonated read the current test's request goes through (Dataverse's row-level trimming).</summary>
+    public Slot<IImpersonatedCommunicationQuery> ImpersonatedQuery { get; }
+
+    /// <summary>The caller→systemuser resolution the current test's request sees.</summary>
+    public Slot<ICallerSystemUserResolver> CallerResolver { get; }
+
+    protected override void ConfigureWebHost(IWebHostBuilder builder)
+    {
+        base.ConfigureWebHost(builder);
+        builder.ConfigureTestServices(services =>
+        {
+            services.RemoveAll<IImpersonatedCommunicationQuery>();
+            services.AddSingleton(ImpersonatedQuery.Proxy);
+
+            services.RemoveAll<ICallerSystemUserResolver>();
+            services.AddSingleton(CallerResolver.Proxy);
+
+            // The app-only client the search used to run on. Strict: any entity-search call through
+            // it fails the test rather than quietly re-opening the enumeration.
+            services.RemoveAll<DataverseWebApiClient>();
+            services.AddSingleton(BuildForbiddenAppOnlyClient());
+        });
+    }
+
+    private static DataverseWebApiClient BuildForbiddenAppOnlyClient()
+    {
+        var mock = new Mock<DataverseWebApiClient>(
+            MockBehavior.Loose,
+            Mock.Of<IConfiguration>(c => c["Dataverse:ServiceUrl"] == "https://test.crm.dynamics.com"),
+            Mock.Of<ILogger<DataverseWebApiClient>>(),
+            new NoOpTokenCredential(),
+            (IConfidentialClientProvider)null!);
+
+        mock.Setup(c => c.QueryAsync<Dictionary<string, JsonElement>>(
+                It.IsIn("sprk_matters", "sprk_projects", "sprk_invoices", "accounts", "contacts"),
+                It.IsAny<string?>(),
+                It.IsAny<string?>(),
+                It.IsAny<int?>(),
+                It.IsAny<int?>(),
+                It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new InvalidOperationException(
+                "The entity search must not issue an app-only query for a searchable entity set "
+                + "(finding F1). It must go through the impersonated seam."));
+
+        return mock.Object;
     }
 
     /// <summary>A <see cref="TokenCredential"/> that answers instantly and never touches the network.</summary>

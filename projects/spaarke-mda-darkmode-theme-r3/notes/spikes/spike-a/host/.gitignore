@@ -1,0 +1,8 @@
+# Spike A host: build and pack output stays local (never committed).
+node_modules/
+out/
+obj/
+bin/
+generated/
+Solution/Controls/
+*.log

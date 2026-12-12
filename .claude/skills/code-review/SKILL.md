@@ -87,6 +87,8 @@ ELIF user mentions "recent" or "last commit":
   SCOPE = git diff HEAD~1 --name-only
 ELIF reviewing a branch or PR:
   SCOPE = git diff $(git merge-base HEAD master) --name-only
+  (a merged PR's files: gh api --paginate repos/{owner}/{repo}/pulls/<n>/files, never
+   `gh pr view --json files`, which stops at 100 files — FAILURE-MODES G-29)
 ELSE:
   ASK user what to review
 
@@ -214,7 +216,7 @@ RUN automated linting before the manual review:
     - Catches null refs, async issues, naming conventions
     - Config: Directory.Build.props (TreatWarningsAsErrors=true, Nullable enabled)
 
-  Fix common issues: TypeScript -> npx eslint --fix {files};  C# -> dotnet format
+  Fix common issues: TypeScript -> npx eslint --fix {files};  C# -> dotnet format whitespace . --folder --include {files}
 
 FLAG: Critical (lint errors block merge) / Warning (lint warnings)
 ```
@@ -374,6 +376,7 @@ Extends Step 6.5 from the BFF to every new component: it enforces root CLAUDE.md
 
 3. VERIFY each of the three answers is concrete:
    a. <existing> cites a file:line found with Grep, OR shows the grep command and its "no matches" output.
+      It starts from .claude/patterns/CAPABILITY-INDEX.md: "CAPABILITY-INDEX row N" + file:line, or "CAPABILITY-INDEX: no row" + the Grep run.
       - "None" with no grep evidence -> WARNING (lazy answer)
       - "Similar to FooService but different in X" with no file:line -> SUGGESTION (sharpen)
    b. <extension> is a yes/no with a reason. Acceptable reasons include:

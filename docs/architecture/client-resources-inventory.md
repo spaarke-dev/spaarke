@@ -1,6 +1,7 @@
 # Client Resources Inventory — Definitive Reference
 
 > **Last Updated**: 2026-07-10 (added §0 orphaned-PCF determination — supersedes scattered "verify usage" rows below for those controls)
+> **Last Reviewed**: 2026-11-12 (the Power Pages deploy references only, repointed to the archived skill; the rest of the inventory was not re-reviewed)
 > **Purpose**: Single source of truth for "what client-side components do we have, what's their status, when were they last updated, and ARE THEY ACTUALLY USED on forms?"
 
 ---
@@ -44,7 +45,7 @@
 | JS Web Resources (`src/solutions/webresources/`) | **6** | — | 6 |
 | Office Add-ins | **2** (Outlook, Word) | — | 2 |
 | External SPA | **1** (secure-project-workspace) | — | 1 |
-| Special solutions (not Code Pages) | **3** (CopilotAgent, SpaarkeCore, EventCommands) | — | 3 |
+| Special solutions (not Code Pages) | **2** (SpaarkeCore, EventCommands; the legacy agent retired 2026-11-25) | — | 2 |
 | **Icons / static assets** | _excluded from this inventory_ | — | — |
 
 ---
@@ -70,7 +71,7 @@
 > Zero matches in `systemform.formxml`, `savedquery.layoutxml`, AND `customcontroldefaultconfig.controldescriptionxml`. These PCFs may still be used via:
 > - MDA app components / sitemap entries (not queried)
 > - Field-level customControl JSON overrides on attribute metadata (rare)
-> - Globally invoked by web resources (e.g., ThemeEnforcer via app load JS)
+> - Globally invoked by web resources
 > - Deployed but not yet bound to anything (parked)
 >
 > **Action**: confirm each per row. If unused, retire and move to archive.
@@ -83,7 +84,6 @@
 | ~~**EmailProcessingMonitor**~~ | `Spaarke` | 1.1.0 | — | 2026-05-13 | **Deleted from source 2026-09-25**; remove from environments/solution |
 | **ScopeConfigEditor** | `Sprk` | 1.2.7 | Possibly field-level (column override on `sprk_aichatscope`?) | 2026-03-30 | Specialized editor — confirm binding |
 | **SpaarkeGridCustomizer** | `Spaarke.Controls` | 1.1.1 | Customizer control of the sprk_event and sprk_analysis home grids (the regarding filing columns not editable: roots, pair, non-root regarding lookups, from `config/regarding-filing-columns.json`; unified-access-control-r2 task 168, owner rounds 25 and 38), set by `scripts/Set-SpaarkeGridCustomizerOnChildGrids.ps1` — live apply is a manual gate (dev holds v1.0.0, unset) | 2026-10-05 | Deploy v1.1.1, then run the script (task 168 note §12.5 as amended by §13) |
-| **ThemeEnforcer** | `Spaarke` | 1.0.0 | Likely invoked at app load (e.g., via webresource JS), not bound on a form | 2026-03-13 | Plausibly active globally |
 | **UniversalDatasetGrid** | `Spaarke.UI.Components` | 2.3.0 | Dataset PCF — expected on subgrids in forms, but zero matches | 2026-05-13 | Confirm whether deployed but unbound |
 | **UpdateRelatedButton** | `Spaarke.Controls` | 1.0.0 | Lookup field control — expected on a form, but zero matches | 2026-05-14 | Confirm binding
 
@@ -233,7 +233,6 @@
 | `sprk_kpiassessment_quickcreate.js` | 2026-03-23 | KPI assessment quick-create form |
 | `sprk_matter_kpi_refresh.js` | 2026-03-23 | Matter KPI refresh |
 | `sprk_subgrid_parent_rollup.js` | 2026-03-20 | Subgrid parent rollup |
-| `sprk_kpi_ribbon_actions.js` | 2026-02-13 | KPI ribbon actions |
 | `sprk_chartdefinition_form.js` | 2026-01-03 | Chart definition form script (oldest — verify still used) |
 
 ## 7. Office Add-ins (`src/client/office-addins/`)
@@ -250,17 +249,16 @@ Static Web App-deployed Microsoft 365 add-ins.
 
 | Folder | Type | Purpose |
 |---|---|---|
-| **CopilotAgent** | Declarative agent | `declarativeAgent.json` + `spaarke-api-plugin.json` + `spaarke-bff-openapi.yaml` + `cards/` + `appPackage/` — M365 Copilot declarative agent definition (NOT a React SPA) |
 | **SpaarkeCore** | Dataverse solution | `solution.xml`, `customizations.xml`, `entities/`, `security-roles/`, `environment-variables/` — core Dataverse schema solution (NOT a Code Page) |
-| **EventCommands** | Ribbon commands + dialogs | `EventRibbonDiffXml.xml` + `sprk_event_ribbon_commands.js` + `dialogs/` — event ribbon command bundle (not a Vite Code Page) |
+| **EventCommands** | Ribbon commands + dialogs | `sprk_event_ribbon_commands.js` + `dialogs/` — event ribbon command bundle (not a Vite Code Page); the form buttons are defined by `infrastructure/dataverse/ribbon/EventRibbons/event-status-commands.xml` |
 
 ## 9. External SPA (`src/client/external-spa/`)
 
 | App | Purpose | Build |
 |---|---|---|
-| **secure-project-workspace** (`@spaarke/secure-project-workspace`) | Power Pages Code Page SPA for external user access to secure projects | Vite (`vite.config.ts` + `powerpages.config.json`) |
+| **secure-project-workspace** (`@spaarke/secure-project-workspace`) | SPA for external user access to secure projects, hosted on Azure Static Web Apps | Vite (`vite.config.ts`) |
 
-Deployment via `power-page-deploy` skill (not `code-page-deploy`).
+Deployment via `.github/workflows/deploy-external-spa.yml` (manual `workflow_dispatch`; not `code-page-deploy`). The Power Pages Code Site deploy is retired (2026-11-12).
 
 ## 10. Shared libraries (NOT independently deployable — referenced by the above)
 

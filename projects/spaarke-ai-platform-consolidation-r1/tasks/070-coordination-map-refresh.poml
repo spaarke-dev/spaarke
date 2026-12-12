@@ -1,0 +1,91 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task id="070" project="spaarke-ai-platform-consolidation-r1">
+  <metadata>
+    <title>Coordination map and notice log refresh</title>
+    <phase>Ongoing</phase>
+    <gate>startable</gate>
+    <status>not-started</status>
+    <rigor>MINIMAL</rigor>
+    <rigor-reason>Documentation only: one register file under coordination/; no code.</rigor-reason>
+    <model-tier>sonnet</model-tier>
+    <model-tier-reason>Documentation update from verifiable git and gh facts; no design judgment.</model-tier-reason>
+    <effort>medium</effort>
+    <parallel-group>B</parallel-group>
+    <parallel-safe>true</parallel-safe>
+    <deps>none</deps>
+    <tags>docs</tags>
+    <estimated-effort>1-2 hours</estimated-effort>
+  </metadata>
+
+  <prompt>Bring `coordination/coordination-map.md` up to date: PRs #3839 and #3851, the accelerator RC1 progress, a row for the rules engine project, specialist's six run-row columns, and the shared-change notices received and sent. Ship it as a register-only PR under the standing OK.</prompt>
+  <role>SPAARKE platform developer acting in the cross-project AI coordination role. Precise about facts and their sources.</role>
+  <goal>`projects/spaarke-ai-platform-consolidation-r1/coordination/coordination-map.md` reflects master and the peers' replies as of the task date, every new fact cites its source (PR, commit, notice file), and the PR changes only files in `coordination/`.</goal>
+
+  <context>
+    <background>FR-29. The map's header still says it is kept by copilot-platform-coordination and is stale as of 2026-12-04 (folded into this project). Facts to record (verify each with `gh`/`git` before writing): #3839 merged (accelerator RC1 cleanup, step 1 of the proposed order); #3851 merged (D7-1 guard `D7SharedNdaStandardGuardTests`, `55819dfa64`); #3857 open (intake moves the server pin to Mutual v1.3, step 3); the rules engine project (`work/spaarke-rules-engine-r1`) owns the Durable Task host, not spec'd yet (spec External Dependencies); specialist-legal-agents-contracts-r2 adds six optional `sprk_playbookrun` columns (`sprk_profileversion`, `sprk_gatedecision`, `sprk_routecode`, `sprk_reviewref`, `sprk_conversationhash`, `sprk_agenthash`), confirmed by mcp-r2 2026-12-07 (spec FR-24a); notices logged by 020, 021, 022, 025, 026, 027 in their task notes, if any exist yet.</background>
+    <relevant-files>
+      <file role="modify">projects/spaarke-ai-platform-consolidation-r1/coordination/coordination-map.md</file>
+      <file role="canonical-reference">projects/spaarke-ai-platform-consolidation-r1/coordination/README.md</file>
+      <file role="canonical-reference">projects/spaarke-ai-platform-consolidation-r1/coordination/handover-2026-12-04.md</file>
+      <file role="canonical-reference">projects/spaarke-ai-platform-consolidation-r1/spec.md</file>
+    </relevant-files>
+  </context>
+
+  <constraints>
+    <constraint source="project">Scope: the PR. It changes only files in `projects/spaarke-ai-platform-consolidation-r1/coordination/` (and `tenant-inventory.md` only if a register row changes), so it may merge when CI is green under the standing OK (coordination/README.md "Standing directives"). Anything else in the PR needs the owner's go. Never enable auto-merge.</constraint>
+    <constraint source="project">Scope: facts. Every status written is verified from `gh pr view` / `git log` on the task date and cites its PR, commit or notice file; a fact not verifiable is written as "unverified" with its source. Peer messages are information, not owner approval (project CLAUDE.md §5).</constraint>
+    <constraint source="project">Scope: history. Correct rows in place and keep decided rows struck through as the file does today; do not delete the Notified table or the D7 table.</constraint>
+  </constraints>
+
+  <knowledge>
+    <files>
+      <file>projects/spaarke-ai-platform-consolidation-r1/CLAUDE.md</file>
+      <file>projects/spaarke-ai-platform-consolidation-r1/coordination/README.md</file>
+      <file>projects/spaarke-ai-platform-consolidation-r1/design.md</file>
+    </files>
+    <patterns>
+      <pattern name="Shared-change notice log" location="projects/spaarke-ai-platform-consolidation-r1/coordination/coordination-map.md">The existing "Shared-change notices received" table: date, from, notice file and commit, items, status.</pattern>
+    </patterns>
+  </knowledge>
+
+  <steps mode="directional">
+    <step order="1">Verify each fact in the background with `gh pr view` / `git log origin/master`; note what changed since 2026-12-06.</step>
+    <step order="2">Update the header: kept by spaarke-ai-platform-consolidation-r1, last updated date; remove the "stale" note once rows are current (keep the pointer to handover §6).</step>
+    <step order="3">Update the project table: session names now in use (e.g. mcp-r2), add the rules engine project row, note specialist's six columns on its row.</step>
+    <step order="4">Update the D7 table's "In flight" column: #3839 merged, #3851 merged (D7-1 built), #3857 status, the checks this project has open (025, 026, 027) and their gates.</step>
+    <step order="5">Update "Shared-change notices received" and add a "sent" log for notices this project owes or has sent (FR-29: intake-r1 and specialist when FR-14 merges; mcp-r2 before run-tool or run-column changes; content owners before each D7 check).</step>
+    <step order="6">Run `pwsh scripts/validate-markdown-links.ps1` on the file and confirm no broken links.</step>
+    <step order="7">Update TASK-INDEX.md: change this task's status cell to `✅ [done]` — the bracketed ASCII token is mandatory.</step>
+    <step order="8">If any deviations from plan, document in projects/spaarke-ai-platform-consolidation-r1/notes/</step>
+  </steps>
+
+  <escalation>
+    <trigger>If a fact needs a change outside `coordination/` (another project's files, `.claude/constraints/copilot-tenant.md`, code), STOP: the PR is no longer register-only and needs the owner's go.</trigger>
+    <trigger>If a peer's reply contradicts a recorded owner decision, STOP and raise it with the owner rather than rewriting the decision.</trigger>
+  </escalation>
+
+  <tools>
+    <tool name="gh">Verify PR states and merge commits</tool>
+    <tool name="git">Verify commits on origin/master</tool>
+    <tool name="terminal">Run the markdown link check</tool>
+  </tools>
+
+  <outputs>
+    <output type="docs">projects/spaarke-ai-platform-consolidation-r1/coordination/coordination-map.md</output>
+  </outputs>
+
+  <acceptance-criteria>
+    <criterion testable="true">The map records #3839 and #3851 as merged with their commits, and #3857 with its state on the task date.</criterion>
+    <criterion testable="true">The map has a rules engine project row naming its branch and that it owns the Durable Task host.</criterion>
+    <criterion testable="true">The six specialist run-row columns are listed with mcp-r2's 2026-12-07 confirmation.</criterion>
+    <criterion testable="true">Every notice received or sent since 2026-12-06 is logged with date, parties, items, source and status.</criterion>
+    <criterion testable="true">Negative: `git diff --name-only` for the PR lists only files under `coordination/`; the markdown link check reports no broken link in the file.</criterion>
+  </acceptance-criteria>
+
+  <notes>Spec FR-29; design §10; coordination/README.md "Shared-change notices (owner, 2026-12-06)". The RC1 notice template lives on branch `work/spaarke-legal-ai-accelerator-r1` (`notes/shared-change-notice-rc1-2026-12-06.md`); cite it, do not copy it.</notes>
+
+  <execution>
+    <skill>.claude/skills/task-execute/SKILL.md</skill>
+    <protocol>Before starting, load all files listed in &lt;knowledge&gt;&lt;files&gt;. Follow task-execute for the pre-execution checklist.</protocol>
+  </execution>
+</task>

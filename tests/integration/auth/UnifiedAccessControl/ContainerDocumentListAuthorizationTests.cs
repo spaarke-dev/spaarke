@@ -366,6 +366,8 @@ public class ContainerDocumentListAuthorizationTests
         // under test does not have.
         registry.Setup(r => r.GetSecurableEntitiesAsync(It.IsAny<CancellationToken>()))
             .Returns(Task.FromResult<IReadOnlySet<string>>(securable));
+        registry.Setup(r => r.GetSecurableContainerOwnersAsync(It.IsAny<CancellationToken>()))
+            .Returns(Task.FromResult<IReadOnlySet<string>>(securable));
 
         var entityService = new Mock<IGenericEntityService>();
 

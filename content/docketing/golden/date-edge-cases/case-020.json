@@ -1,0 +1,148 @@
+{
+  "schemaVersion": "golden-case-v1",
+  "id": "case-020",
+  "title": "EPO document received 8+ days after its date: period extended by the excess; exactly 7 days: none",
+  "category": "notification",
+  "origin": {
+    "kind": "research-3.3",
+    "item": "20"
+  },
+  "jurisdiction": "EP",
+  "assurance": "authored-draft",
+  "status": "active",
+  "phase": 1,
+  "description": "Shifting the start by the excess would give 1 Aug + 2 months = 1 Oct for the last variant; the rule extends the period's end: 30 Sep + 2 days = 2 Oct.",
+  "operatorChain": [
+    {
+      "op": "anchor",
+      "from": "documentDate"
+    },
+    {
+      "op": "plus",
+      "period": "P4M"
+    },
+    {
+      "op": "notificationFiction",
+      "kind": "EPO-7-DAY-EXCESS",
+      "documentDate": "documentDate",
+      "receivedDate": "receivedDate"
+    },
+    {
+      "op": "roll",
+      "mode": "forward",
+      "calendar": "FIX-EPO"
+    }
+  ],
+  "inputs": {
+    "dates": {
+      "documentDate": "2027-02-10",
+      "receivedDate": "2027-02-19"
+    },
+    "calendarKnownAt": "2026-12-08T00:00:00Z"
+  },
+  "calendarRefs": [
+    "FIX-EPO"
+  ],
+  "expected": {
+    "computed": "2027-06-12",
+    "rolled": "2027-06-14",
+    "rollReason": "2027-06-12 Saturday; 13 Sunday",
+    "trace": [
+      "anchor 2027-02-10",
+      "plus P4M -> 2027-06-10",
+      "received 9 days after the date: excess 2 days -> 2027-06-12",
+      "roll forward -> 2027-06-14"
+    ]
+  },
+  "variants": [
+    {
+      "key": "exactly-7-days",
+      "title": "Received exactly 7 days after: no extension",
+      "inputs": {
+        "dates": {
+          "documentDate": "2027-02-10",
+          "receivedDate": "2027-02-17"
+        },
+        "calendarKnownAt": "2026-12-08T00:00:00Z"
+      },
+      "expected": {
+        "computed": "2027-06-10",
+        "rolled": "2027-06-10"
+      }
+    },
+    {
+      "key": "8-days",
+      "title": "Received 8 days after: 1 day",
+      "inputs": {
+        "dates": {
+          "documentDate": "2027-02-10",
+          "receivedDate": "2027-02-18"
+        },
+        "calendarKnownAt": "2026-12-08T00:00:00Z"
+      },
+      "expected": {
+        "computed": "2027-06-11",
+        "rolled": "2027-06-11"
+      }
+    },
+    {
+      "key": "excess-added-to-end",
+      "title": "The excess is added to the end, not to the start (they differ at month end)",
+      "inputs": {
+        "dates": {
+          "documentDate": "2027-07-30",
+          "receivedDate": "2027-08-08"
+        },
+        "calendarKnownAt": "2026-12-08T00:00:00Z"
+      },
+      "operatorChain": [
+        {
+          "op": "anchor",
+          "from": "documentDate"
+        },
+        {
+          "op": "plus",
+          "period": "P2M"
+        },
+        {
+          "op": "notificationFiction",
+          "kind": "EPO-7-DAY-EXCESS",
+          "documentDate": "documentDate",
+          "receivedDate": "receivedDate"
+        },
+        {
+          "op": "roll",
+          "mode": "forward",
+          "calendar": "FIX-EPO"
+        }
+      ],
+      "expected": {
+        "computed": "2027-10-02",
+        "rolled": "2027-10-04",
+        "rollReason": "2027-10-02 Saturday; 3 Sunday"
+      }
+    }
+  ],
+  "source": [
+    {
+      "kind": "treaty",
+      "citation": "EPC Rules 126(2) and 127(2) as amended with effect from 1 November 2023 (document date; excess over 7 days extends the period); 10-day rule for documents dated before 1 November 2023",
+      "evidence": "S",
+      "url": "https://www.epo.org/en/legal/epc/2020/r126.html",
+      "note": "Research section 3.1 [S]."
+    },
+    {
+      "kind": "treaty",
+      "citation": "EPC Rule 131(2)-(5) (start the day after the event; same-numbered day, else last day of the month)",
+      "evidence": "K",
+      "url": "https://www.epo.org/en/legal/epc/2020/r131.html"
+    },
+    {
+      "kind": "treaty",
+      "citation": "EPC Rule 134(1) (closure of any EPO filing office extends to the first day all are open)",
+      "evidence": "V",
+      "url": "https://www.epo.org/en/legal/epc/2020/r134.html",
+      "note": "Research section 3.1 [V]."
+    }
+  ]
+}

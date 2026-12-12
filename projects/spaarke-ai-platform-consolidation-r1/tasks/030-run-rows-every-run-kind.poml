@@ -1,0 +1,128 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task id="030" project="spaarke-ai-platform-consolidation-r1">
+  <metadata>
+    <title>Every run kind writes a run row with its trigger source</title>
+    <phase>3 Run record</phase>
+    <gate>after 013; mcp-r2 agrees schema</gate>
+    <status>completed</status>
+    <rigor>FULL</rigor>
+    <rigor-reason>Tags include bff-api; modifies .cs files and the sprk_playbookrun solution schema</rigor-reason>
+    <model-tier>opus</model-tier>
+    <model-tier-reason>Cross-cutting change over 3+ writers plus a schema change agreed with another project; plan Risk Register R3</model-tier-reason>
+    <effort>high</effort>
+    <parallel-group>none</parallel-group>
+    <parallel-safe>false</parallel-safe>
+    <parallel-reason>Shares PlaybookOrchestrationService.cs and DetachedPlaybookRunner.cs with 013; also edits AppOnlyAnalysisService.cs, which 032 edits (rebase on 032)</parallel-reason>
+    <deps>013,032</deps>
+    <tags>bff-api, ai, dataverse, fields</tags>
+  </metadata>
+
+  <prompt>Make every AI run kind (Person, System, scheduled, detached, app-only) write its sprk_playbookrun row through PlaybookRunRecordStore with the run's trigger source (#3660). A write failure never fails the run.</prompt>
+  <role>SPAARKE platform developer. Follow ADRs strictly. Expert in the BFF run lifecycle and Dataverse solution XML.</role>
+  <goal>All run kinds write a row with a trigger source through the one writer; a per-kind switch can turn System-run writes off; the tests below pass.</goal>
+
+  <context>
+    <background>FR-14 (#3660), NFR-02, FR-05. PersistRunAsync returns early for non-Person runs (:756), so the scheduler's System runs (PlaybookSchedulerJob.cs:523) write nothing; AppOnlyAnalysisService has no writer. sprk_triggeredby is required (Entity.xml:1117). specialist-legal-agents-r1 later adds six optional columns through this writer (CLAUDE.md §4).</background>
+    <relevant-files>
+      <file role="modify">src/server/api/Sprk.Bff.Api/Services/Ai/PlaybookRuns/PlaybookRunRecordStore.cs (WriteRunAsync :114; PlaybookRunKind :583; TriggeredBy :624)</file>
+      <file role="modify">src/server/api/Sprk.Bff.Api/Services/Ai/PlaybookOrchestrationService.cs (PersistRunAsync :754-771; BuildRunRecord :857)</file>
+      <file role="modify">src/server/api/Sprk.Bff.Api/Services/Ai/PlaybookRuns/DetachedPlaybookRunner.cs (:750)</file>
+      <file role="modify">src/server/api/Sprk.Bff.Api/Services/Ai/AppOnlyAnalysisService.cs</file>
+      <file role="canonical-reference">src/server/api/Sprk.Bff.Api/Services/Ai/PlaybookSchedulerJob.cs</file>
+      <file role="modify">src/dataverse/solutions/SpaarkeMaster/Entities/sprk_playbookrun/Entity.xml (:1113)</file>
+      <file role="modify">scripts/dataverse/Add-PlaybookRunColumns.ps1</file>
+      <file role="canonical-reference">tests/integration/data-mutation/PlaybookRuns/PlaybookRunPersistenceTests.cs</file>
+      <file role="new">tests/integration/data-mutation/PlaybookRuns/PlaybookRunEveryKindTests.cs</file>
+    </relevant-files>
+    <dependencies>
+      <dependency task="013" status="pending">Cancel-as-caller changes to the same writers</dependency>
+    </dependencies>
+  </context>
+
+  <constraints>
+    <constraint source="project">Every row in this task is written through PlaybookRunRecordStore.WriteRunAsync; no second writer or store (FR-14).</constraint>
+    <constraint source="project">In every writer touched, a failed or timed-out write is caught and logged; the run's outcome never changes (NFR-02).</constraint>
+    <constraint source="project">mcp-r2 agrees the schema changes (sprk_triggeredby level, trigger-source column, any new PlaybookRunKind value) before the PR opens. After merge, notify intake-r1 and specialist-legal-agents-r1 and log it in coordination/coordination-map.md (CLAUDE.md §4).</constraint>
+    <constraint source="project">Do not add the specialist's six columns; keep PlaybookRunRecord init-only so they can be added without a signature change.</constraint>
+    <constraint source="ADR-017">New run kinds store PlaybookFailureCategories values in sprk_errorcode; no new category.</constraint>
+    <constraint source="ADR-015">New log lines carry identifiers, timings and outcome codes only.</constraint>
+    <constraint source="project">The implementer states the Placement Justification in the PR (`.claude/constraints/bff-extensions.md`) and verifies BFF publish size ≤ 60 MB with the per-task delta (`.claude/constraints/azure-deployment.md`).</constraint>
+    <constraint source="project">This task changes the solution XML and script only; dev column creation needs the owner's go (task 034).</constraint>
+    <constraint source="project">Scope: schema (mcp-r2 agreed 2026-12-08). Make sprk_triggeredby optional; add trigger source as sprk_triggersource, a local choice Person, Schedule, Intake, AppOnly, System, written on every row; a missing value reads as Person (no backfill). Keep PlaybookRunKind at Engine, Prompted, Coded.</constraint>
+    <constraint source="project">Scope: staleness (mcp-r2 watch 1). The #3178 read rule (StoredRunStaleness / AsTimedOutIfStale, 60 min) must not report a legitimate long System or app-only run as TimedOut: update modifiedon during long runs, or make the limit per trigger source.</constraint>
+    <constraint source="project">Scope: volume (mcp-r2 watch 2). The System-run switch defaults OFF until run-record retention (owner item A11 / #3179) is decided; turning it ON needs a reason stated in the PR.</constraint>
+    <constraint source="project">Scope: notice. Send mcp-r2 the PR number when it opens; it reviews the MCP-facing parts.</constraint>
+  </constraints>
+
+  <knowledge>
+    <files>
+      <file>.claude/constraints/api.md</file>
+      <file>.claude/constraints/ai.md</file>
+      <file>.claude/constraints/plugins.md</file>
+      <file>src/server/api/Sprk.Bff.Api/CLAUDE.md</file>
+      <file>.claude/skills/dataverse-create-schema/SKILL.md</file>
+      <file>.claude/skills/dataverse-deploy/SKILL.md</file>
+      <file>docs/guides/DATAVERSE-HOW-TO-CREATE-UPDATE-SCHEMA.md</file>
+      <file>.claude/adr/ADR-015-ai-data-governance.md</file>
+      <file>.claude/adr/ADR-017-job-status.md</file>
+    </files>
+    <patterns>
+      <pattern name="Fail-safe run write" location="src/server/api/Sprk.Bff.Api/Services/Ai/PlaybookOrchestrationService.cs">PersistRunAsync</pattern>
+    </patterns>
+  </knowledge>
+
+  <steps mode="prescriptive">
+    <step order="1">Confirm mcp-r2's agreement; if absent, stop (escalation).</step>
+    <step order="2">Set sprk_triggeredby RequiredLevel to none; add the trigger-source column to Entity.xml and Add-PlaybookRunColumns.ps1.</step>
+    <step order="3">Add TriggerSource to PlaybookRunRecord and WriteRunAsync; write sprk_triggeredby only when a user exists.</step>
+    <step order="4">Lift the Person-only gate for System runs behind a per-kind switch (a setting on an existing options class); set the trigger source in BuildRunRecord and DetachedPlaybookRunner.</step>
+    <step order="5">Add a fail-safe write for app-only analysis runs.</step>
+    <step order="6">Write PlaybookRunEveryKindTests.</step>
+    <step order="7">Run tests: the BFF test project and tests/Spaarke.ArchTests.</step>
+    <step order="8">Update tasks/TASK-INDEX.md: change this task's status cell to `✅ [done]`.</step>
+    <step order="9">Record deviations in projects/spaarke-ai-platform-consolidation-r1/notes/.</step>
+  </steps>
+
+  <escalation>
+    <trigger>If mcp-r2 has not agreed the schema change, STOP and escalate (root CLAUDE.md §6); do not open the PR.</trigger>
+    <trigger>If a run kind fits none of Engine, Prompted, Coded, STOP and get mcp-r2's agreement before adding an option value.</trigger>
+    <trigger>If an optional sprk_triggeredby changes what GetOwnedRunAsync, GetOwnedRunLinkAsync or GetOwnedCodedRunAsync return beyond "null for a row with no starter", STOP and escalate.</trigger>
+  </escalation>
+
+  <justification>
+    <existing>notes/reuse-scan.md row 4 (verdict: extend the one writer and PlaybookRunKind); CAPABILITY-INDEX: PlaybookRunRecordStore. No trigger-source column in Entity.xml (grep "trigger").</existing>
+    <extension>Yes for the writer and enum; the one new surface is a Dataverse column, since no column records why a run started.</extension>
+    <cost-of-doing-nothing>Scheduled and app-only runs leave no row, so they have no status read or failure category (#3660), and intake-r1 (D3) and the specialist agents have no writer.</cost-of-doing-nothing>
+  </justification>
+
+  <tools><tool name="dotnet">Build and test</tool></tools>
+
+  <outputs>
+    <output type="code">src/server/api/Sprk.Bff.Api/Services/Ai/PlaybookRuns/PlaybookRunRecordStore.cs</output>
+    <output type="code">src/server/api/Sprk.Bff.Api/Services/Ai/PlaybookOrchestrationService.cs</output>
+    <output type="code">src/server/api/Sprk.Bff.Api/Services/Ai/AppOnlyAnalysisService.cs</output>
+    <output type="schema">src/dataverse/solutions/SpaarkeMaster/Entities/sprk_playbookrun/Entity.xml</output>
+    <output type="test">tests/integration/data-mutation/PlaybookRuns/PlaybookRunEveryKindTests.cs</output>
+  </outputs>
+
+  <acceptance-criteria>
+    <criterion testable="true">Each run kind (Person engine, scheduler System engine, detached prompted/coded, app-only analysis) writes one row with run kind and trigger source.</criterion>
+    <criterion testable="true">A System run with no user writes a row with no sprk_triggeredby.</criterion>
+    <criterion testable="true">When WriteRunAsync throws or times out, the run completes with its own outcome.</criterion>
+    <criterion testable="true">With the System-run switch off, no row is written and the run succeeds.</criterion>
+    <criterion testable="true">A failed run of a new kind stores a PlaybookFailureCategories value; Issue3615_PlaybookRunFailureCategoryTests passes.</criterion>
+    <criterion testable="true">Negative: GetOwnedRunAsync returns null for a row with no sprk_triggeredby.</criterion>
+    <criterion testable="true">Entity.xml shows sprk_triggeredby RequiredLevel none and the trigger-source column, and none of the six specialist columns.</criterion>
+    <criterion testable="true">Cover the stated contract plus the edge cases named above; anything beyond needs a one-line justification in task notes.</criterion>
+    <criterion testable="true">A row written without a trigger source reads as Person; every new row carries sprk_triggersource.</criterion>
+    <criterion testable="true">A System run longer than 60 min that is still running does not read as TimedOut.</criterion>
+    <criterion testable="true">The System-run switch defaults OFF.</criterion>
+  </acceptance-criteria>
+
+  <notes>spec.md FR-14, NFR-02; plan.md R3. Bulk-upload measurement: task 034.</notes>
+
+  <execution>
+    <skill>.claude/skills/task-execute/SKILL.md</skill>
+    <protocol>Before starting, load all files listed in &lt;knowledge&gt;&lt;files&gt;. Follow task-execute for the pre-execution checklist.</protocol>
+  </execution>
+</task>

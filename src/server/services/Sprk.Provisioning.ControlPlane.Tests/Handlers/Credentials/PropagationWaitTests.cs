@@ -85,7 +85,12 @@ public sealed class PropagationWaitTests
         var credential = new ScriptedCredential(failures: int.MaxValue, () => failure);
         var clock = System.Diagnostics.Stopwatch.StartNew();
 
-        var act = () => AcquireAsync(credential, Budget(TimeSpan.FromMilliseconds(80)));
+        // A budget of 80 ms with a 5 ms interval failed on a loaded CI runner with ONE call (Tier 2 rest, PR #3402): the first
+        // exchange and its scheduling used the whole budget, so no retry was due. 500 ms with a 20 ms interval leaves room for
+        // several retries under load and still at most ~25 (< 100), well inside the 5 s bound.
+        var options = Budget(TimeSpan.FromMilliseconds(500));
+        options.EntraPropagationRetryInterval = TimeSpan.FromMilliseconds(20);
+        var act = () => AcquireAsync(credential, options);
 
         (await act.Should().ThrowAsync<AuthenticationFailedException>()).Which.Should().BeSameAs(failure);
         credential.Calls.Should().BeGreaterThan(1).And.BeLessThan(100, "bounded — never forever");

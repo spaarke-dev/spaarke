@@ -45,7 +45,11 @@ public class SubmissionRejectionRuleTests
 
     public static TheoryData<RuleType> NeverRejecting => new(NeverRejectingTypes);
 
-    public static TheoryData<RuleType> EveryBillingType => new(BillingRuleCatalogue.Types);
+    /// <summary>DEF-025 (#2108): EVERY billing type, the system type (D-125) included, so a system type added later cannot escape the catalogue checks
+    /// that loop over it. <see cref="BillingRuleCatalogue.Types"/> is the authorable list only; it stays the list for catalogue positions (FR-26).</summary>
+    private static readonly RuleType[] AllBillingTypes = Enum.GetValues<RuleType>().Where(RuleDomains.IsBilling).ToArray();
+
+    public static TheoryData<RuleType> EveryBillingType => new(AllBillingTypes);
 
     // ── Builders ─────────────────────────────────────────────────────────────────────────────────────────────────
 
@@ -455,7 +459,7 @@ public class SubmissionRejectionRuleTests
     public static TheoryData<RuleType, string> ListedReasons()
     {
         var data = new TheoryData<RuleType, string>();
-        foreach (var type in BillingRuleCatalogue.Types)
+        foreach (var type in AllBillingTypes)
         {
             foreach (var reason in BillingRuleCatalogue.RejectCapableReasons(type).Order(StringComparer.Ordinal))
             {
@@ -508,7 +512,7 @@ public class SubmissionRejectionRuleTests
     [Fact]
     public void TheAllowlist_IsEmptyForEveryTypeThatMayNotReject_AndNonEmptyForEveryTypeThatMay()
     {
-        foreach (var type in BillingRuleCatalogue.Types)
+        foreach (var type in AllBillingTypes)
         {
             if (BillingRuleCatalogue.IsConsequenceAllowed(type, Reject))
             {
@@ -841,7 +845,8 @@ public class SubmissionRejectionRuleTests
         // 071 round 2: a withheld Duplicate renders and stores only the withheld template and writes no tracking number anywhere.
         const string hiddenTrackingNumber = "INV-100.1";
         var rule = Version("CD-DUPLICATE", RuleType.Duplicate, template: BillingRuleDraftTranslator.Wording(RuleType.Duplicate).Template)
-            with { Consequence = Reject };
+            with
+        { Consequence = Reject };
         var request = Request(Fee(0));
         var acrossTheWall = Prior(hiddenTrackingNumber, "INV-100", 1, BillingPriorStatus.Active,
             new BillingPriorLine { Date = LineDate, TimekeeperId = Matched().TimekeeperId, Hours = 1.0m }) with
@@ -891,7 +896,8 @@ public class SubmissionRejectionRuleTests
     {
         // 071 round 2: the default Duplicate template is chosen by subject, so an invoice-level Duplicate is written with its wording.
         var rule = Version("CD-DUPLICATE", RuleType.Duplicate, """{"type":"Duplicate","matchFields":["firmInvoiceNumber"]}""",
-            template: BillingRuleDraftTranslator.Wording(RuleType.Duplicate).Template) with { Consequence = Reject };
+            template: BillingRuleDraftTranslator.Wording(RuleType.Duplicate).Template) with
+        { Consequence = Reject };
         var request = Request(Fee(0));
         var result = Evaluator().Evaluate(request, Loaded(rule) with { PriorSubmissions = [Prior("INV-100.1", "INV-100", 1)] });
 
@@ -1317,10 +1323,27 @@ public class SubmissionRejectionRuleTests
         }
     }
 
+    [Fact(DisplayName = "DEF-025: every billing type outside the authorable catalogue is a system type, and a system type flags only: never reject-eligible, no reject-capable reason, Flag its only consequence")]
+    public void EveryNonAuthorableBillingType_IsASystemType_ThatOnlyEverFlags()
+    {
+        var system = AllBillingTypes.Except(BillingRuleCatalogue.Types).ToList();
+
+        system.Should().NotBeEmpty("must-fire: the D-125 system type is a billing type outside the authorable list");
+        system.Should().OnlyContain(t => BillingRuleCatalogue.IsSystemType(t), "a billing type that cannot be authored must be a declared system type");
+        foreach (var type in system)
+        {
+            BillingRuleCatalogue.IsRejectEligible(type).Should().BeFalse(type.ToString());
+            BillingRuleCatalogue.RejectCapableReasons(type).Should().BeEmpty(type.ToString());
+            BillingRuleCatalogue.AllowedConsequences(type).Should().BeEquivalentTo([BillingConsequence.Flag], type.ToString());
+        }
+
+        BillingRuleCatalogue.Types.Should().OnlyContain(t => !BillingRuleCatalogue.IsSystemType(t), "must-not-fire: no authorable type is a system type");
+    }
+
     [Fact]
     public void EveryTypeThatMayReject_IsEligible_SoNothingCanBeStoredAsRejectThatTheRuleWouldIgnore()
     {
-        foreach (var type in BillingRuleCatalogue.Types)
+        foreach (var type in AllBillingTypes)
         {
             if (BillingRuleCatalogue.IsConsequenceAllowed(type, Reject))
             {
@@ -1350,7 +1373,7 @@ public class SubmissionRejectionRuleTests
         var cases = 0;
         var controlsThatReject = 0;
 
-        foreach (var type in BillingRuleCatalogue.Types)
+        foreach (var type in AllBillingTypes)
         {
             foreach (var subject in new[] { BillingSubject.ForInvoice(), BillingSubject.ForLine(0) })
             {

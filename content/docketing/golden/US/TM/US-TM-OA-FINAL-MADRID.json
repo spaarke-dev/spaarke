@@ -1,0 +1,50 @@
+{
+  "schemaVersion": "rule-golden-v1",
+  "ruleKey": "US-TM-OA-FINAL-MADRID",
+  "description": "Draft - not counsel-verified. Final Office action on a US Madrid extension of protection, Section 66(a) (task 207). Synthetic facts (no client data); expected dates computed by hand from the cited authority on the USPTO calendar and checked with an independent script, not with the engine.",
+  "asOf": "2026-12-08",
+  "calendarKnownAt": "2026-12-08T12:00:00Z",
+  "facts": {
+    "asset.office.st3Code": "US",
+    "asset.ipType": "TRADEMARK",
+    "asset.filingType.code": "XX-TM-MD"
+  },
+  "cases": [
+    {
+      "key": "madrid-final-six-months",
+      "title": "Final action on a Section 66(a) extension issued 2027-01-20: request for reconsideration or appeal by 2027-07-20 (Tuesday, no roll), no extension",
+      "source": "37 CFR 2.62(a), 2.63(b), 2.142(a); TMEP 711, 715.03",
+      "action": { "typeCode": "US.TM.OA.FINAL.ISSUED", "baseDate": "2027-01-20" },
+      "expect": {
+        "tasks": [
+          {
+            "member": "response",
+            "taskType": "TM.RESP.OA.MADRID",
+            "class": "Mandatory",
+            "computed": "2027-07-20",
+            "due": "2027-07-20"
+          }
+        ]
+      }
+    },
+    {
+      "key": "appeal-notice-completes",
+      "title": "A notice of appeal filed completes the block (a person confirms the close)",
+      "source": "37 CFR 2.142(a); rule US-TM-OA-FINAL-MADRID closing Action",
+      "action": { "typeCode": "US.TM.APPEAL.NOTICE.FILED", "baseDate": "2027-06-01" },
+      "openBlocks": [{ "blockId": "blk-tm-md-final-1", "ruleKey": "US-TM-OA-FINAL-MADRID", "ruleVersion": 1 }],
+      "expect": {
+        "tasks": [],
+        "closes": [{ "taskTypes": ["TM.RESP.OA.MADRID"], "outcome": "Completed", "gate": "Confirm" }]
+      }
+    },
+    {
+      "key": "neg-national-application",
+      "title": "Not applicable: a final action on a national application is not this rule's",
+      "source": "37 CFR 2.62(a); TMEP 711",
+      "action": { "typeCode": "US.TM.OA.FINAL.ISSUED", "baseDate": "2027-01-20" },
+      "facts": { "asset.filingType.code": "US-TM-APP" },
+      "expect": { "tasks": [] }
+    }
+  ]
+}

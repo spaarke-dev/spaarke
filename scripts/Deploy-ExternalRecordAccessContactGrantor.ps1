@@ -157,6 +157,8 @@ $headers = @{
     'OData-MaxVersion' = '4.0'
     'OData-Version'    = '4.0'
     'Content-Type'     = 'application/json; charset=utf-8'
+    # #2833: strongly consistent reads - attribute metadata (IsSecured) is cached per server; a plain read can be stale.
+    Consistency        = 'Strong'
 }
 function Invoke-DvGet([string]$Path) { Invoke-RestMethod -Uri "$Api/$Path" -Headers $headers -Method Get }
 # Counts every row a query matches, following @odata.nextLink past Dataverse's 5,000-row page (task 133 r1, verifier
@@ -194,6 +196,7 @@ function New-Label([string]$Text) {
 
 $IsDryRun = -not $Apply.IsPresent
 . (Join-Path $PSScriptRoot 'common/DataverseSolutionMembership.ps1')
+. (Join-Path $PSScriptRoot 'common/OntologyWriterUnit.ps1')
 . (Join-Path $PSScriptRoot 'common/GrantProvenanceBackfill.ps1')
 $gaps = [System.Collections.Generic.List[string]]::new()
 function Report([string]$State, [string]$What) {
@@ -320,7 +323,9 @@ foreach ($appId in $BffApplicationIds) {
     if (-not $u) { Report 'FAIL' "no application user for appId $appId in this environment"; continue }
     $bffUsers += $u
 }
-$defaultTeams = @((Invoke-DvGet 'teams?$select=teamid,name&$filter=isdefault eq true').value)
+# Task 267 (#2618) + OQ-1 (a) 2026-12-06: every default team but the reserved units' (the ontology writer unit's, H7b S24; the External Collaborators unit's) -- those must be in NO field-security profile.
+$defaultTeamSplit = Split-DvDefaultTeamsByOntologyWriterUnit -Api $Api -Headers $headers -DefaultTeams @((Invoke-DvGet 'teams?$select=teamid,name,_businessunitid_value&$filter=isdefault eq true').value)
+$defaultTeams = $defaultTeamSplit.ReaderTeams
 function Ensure-Member([string]$ProfileId, [string]$ProfileName, [string]$Nav, [string]$Set, $Id, [string]$Label) {
     if (-not $ProfileId) { Report $(if ($Verify) { 'MISSING' } else { 'WOULD' }) "$ProfileName member: $Label"; return }
     $key = if ($Set -eq 'teams') { 'teamid' } else { 'systemuserid' }
@@ -333,6 +338,10 @@ function Ensure-Member([string]$ProfileId, [string]$ProfileName, [string]$Nav, [
 }
 foreach ($u in $bffUsers) { Ensure-Member $writerId $WriterProfileName 'systemuserprofiles_association' 'systemusers' $u.systemuserid "app user '$($u.fullname)'" }
 foreach ($t in $defaultTeams) { Ensure-Member $readerId $ReaderProfileName 'teamprofiles_association' 'teams' $t.teamid "default team '$($t.name)'" }
+foreach ($t in @(Get-DvOntologyWriterUnitTeamsOnProfile -Api $Api -Headers $headers -ProfileId $readerId -WriterUnitTeams $defaultTeamSplit.WriterUnitTeams)) {
+    $ru = Get-DvReservedUnitOfTeam -Split $defaultTeamSplit -Team $t
+    Report 'FAIL' "default team '$($t.name)' of the '$($ru.Name)' business unit is on $ReaderProfileName -- $($ru.Reason); remove it from the profile by hand"
+}
 
 # The writer profile's membership IS the lock (task 133 r1, verifier finding 7): a human — or a team — added to it could
 # name any contact as a grant's issuer, and that contact could then revoke the grant from the external SPA. So every member that is not one of

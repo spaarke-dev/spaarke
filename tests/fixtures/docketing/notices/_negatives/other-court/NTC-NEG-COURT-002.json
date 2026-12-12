@@ -1,0 +1,32 @@
+{
+  "schemaVersion": "1.0",
+  "id": "NTC-NEG-COURT-002",
+  "synthetic": true,
+  "channel": "email",
+  "email": {
+    "from": "Court Notices <cmecf-noreply@ecf.westmarch-district.example>",
+    "to": [
+      "docketing@pcd-ip.example"
+    ],
+    "sentAt": "2026-07-29T08:07:00Z",
+    "subject": "Activity in Case 2:26-cv-01877: Order setting scheduling conference",
+    "body": "The court has set a scheduling conference for 2026-12-30 in the above-captioned case concerning an alleged infringement of Registration No. 6,642,321. Counsel must file a joint report seven days before the conference."
+  },
+  "label": {
+    "kind": "negative",
+    "negativeCategory": "other-court",
+    "route": "ignore",
+    "routeReason": "Court e-filing notice; handled by the court e-filing detector, not the office-notice signal map.",
+    "lookAlikeOf": "US.TM.POSTREG.OA.ISSUED",
+    "assetMatch": {
+      "numberKind": "registrationNumber",
+      "normalised": "6642321",
+      "span": {
+        "part": "email.body",
+        "start": 140,
+        "end": 149,
+        "text": "6,642,321"
+      }
+    }
+  }
+}

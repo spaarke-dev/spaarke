@@ -46,13 +46,31 @@ public sealed class NullVisualizationService : IVisualizationService
         throw new FeatureDisabledException(ErrorCode, DetailMessage);
     }
 
-    public Task<ContentUploadResult> IndexTemporaryContentAsync(
+    public Task<ContentUploadResult> PrepareUploadedContentAsync(
         Stream fileStream,
         string fileName,
         string tenantId,
+        string ownerUserId,
         CancellationToken cancellationToken = default)
     {
-        LogDisabled(nameof(IndexTemporaryContentAsync));
+        LogDisabled(nameof(PrepareUploadedContentAsync));
+        throw new FeatureDisabledException(ErrorCode, DetailMessage);
+    }
+
+    /// <summary>
+    /// No upload is ever held while the feature is off, so an id is never an upload; the route's document check then decides, and
+    /// the handler surfaces the disabled state as 503.
+    /// </summary>
+    public Task<bool> IsUploadHeldForAsync(Guid uploadId, string tenantId, string ownerUserId, CancellationToken cancellationToken = default) =>
+        Task.FromResult(false);
+
+    public Task<DocumentGraphResponse> GetRelatedToUploadAsync(
+        Guid uploadId,
+        string ownerUserId,
+        VisualizationOptions options,
+        CancellationToken cancellationToken = default)
+    {
+        LogDisabled(nameof(GetRelatedToUploadAsync));
         throw new FeatureDisabledException(ErrorCode, DetailMessage);
     }
 

@@ -4,7 +4,7 @@
     <title>Rewrite field-mapping docs, update registry rows I-3/I-5/I-6, root CLAUDE.md pointers and CHANGELOG (FR-28 docs)</title>
     <phase>6 W6 Standard, guards, docs, retirement</phase>
     <gate>040+053+060 complete</gate>
-    <status>not-started</status>
+    <status>completed</status>
     <rigor>MINIMAL</rigor>
     <rigor-reason>Documentation only; no code or tests changed.</rigor-reason>
     <model-tier>sonnet</model-tier>
@@ -91,7 +91,9 @@
     <criterion testable="true">Docs merged to the working branch with no conflict markers and all cross-links resolve.</criterion>
   </acceptance-criteria>
 
-  <notes>Spec FR-28 (docs). Parallel-safe false because the main session must apply the .claude/ and root CLAUDE.md edits.</notes>
+  <notes>Spec FR-28 (docs). Parallel-safe false because the main session must apply the .claude/ and root CLAUDE.md edits.
+    Completed 2026-12-08 in the main session (no sub-agent): branch commit, cherry-picked to PR #3917 (docs/fm-062-field-mapping-docs) for master. Deviation: I-5 and I-6 needed no edit, already current from tasks 041 and 060; I-3 set done and §4.1/§4.2 locations corrected instead. Step 4 grep: the remaining applyFieldMappings mentions under .claude/ are detectors or anti-pattern examples (correct); one dead file reference fixed in pcf-build-scaffold.md. Root CLAUDE.md +262 bytes, 0 new lines. No open PR touched the same files.
+    rework: none task 062</notes>
 
   <execution><skill>.claude/skills/task-execute/SKILL.md</skill></execution>
 </task>

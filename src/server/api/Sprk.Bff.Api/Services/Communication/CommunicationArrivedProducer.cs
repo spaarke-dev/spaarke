@@ -22,9 +22,9 @@ namespace Sprk.Bff.Api.Services.Communication;
 /// create the <c>sprk_communicationthread</c> lookup + regarding are not yet stamped (resolvers run afterward)
 /// and — decisively — the <c>sprk_communicationparticipant</c> junction that
 /// <see cref="CommunicationFanOutTargetingService"/> reads is still EMPTY, so fan-out would return zero and the
-/// signal would silently reach no one. Each of the five persist orchestrators therefore calls this producer
-/// AFTER its participant-index step (email: <c>IncomingCommunicationProcessor</c> step 4.7; messaging:
-/// <c>MessagingIngestor</c>; outbound: <c>CommunicationService.Send{Message,,AsUser}Async</c> after
+/// signal would silently reach no one. Each persist orchestrator therefore calls this producer
+/// AFTER its participant-index step (email: <c>IncomingCommunicationProcessor</c> step 4.7;
+/// outbound: <c>CommunicationService.Send{Message,,AsUser}Async</c> after
 /// <c>WriteParticipantIndexAsync</c>). See <c>notes/024-communication-arrived-producer-notes.md</c>.
 /// </para>
 /// <para>
@@ -102,9 +102,11 @@ public sealed class CommunicationArrivedProducer
     // Round-8.4 item 2: the thread carries the ADR-024 regarding lookups + name. Loading them lets the deep-link open
     // the REGARDING record (which hosts the conversation PCF) instead of falling back to the non-navigable
     // sprk_communicationthread record (that fallback was the source of the "Open" → generic MDA error), and lets the
-    // notification name the thread.
+    // notification name the thread. The lookups are the THREAD's (RegardingFieldMap.ThreadRegardingColumns), never
+    // AllRegardingFields: sprk_communicationthread has no sprk_regardingreportcard, so selecting it faulted the read and every
+    // arrival was treated as a private thread (DI-151).
     private static readonly string[] ThreadColumns =
-        new[] { ThreadPrivacyStateField, ThreadNameField }.Concat(RegardingFieldMap.AllRegardingFields).ToArray();
+        new[] { ThreadPrivacyStateField, ThreadNameField }.Concat(RegardingFieldMap.ThreadRegardingColumns).ToArray();
 
     private readonly IGenericEntityService _entityService;
     private readonly CommunicationFanOutTargetingService _targeting;
@@ -277,7 +279,15 @@ public sealed class CommunicationArrivedProducer
                     },
                     ct);
 
-                if (notify is { Success: false, Skipped: false })
+                if (notify is { Success: false, Error: CreateNotificationResult.RecipientAccessUnverified })
+                {
+                    // #1548: the bell is withheld because the recipient's access to the thread could not be checked. Still
+                    // non-fatal (the outbox row and the ping above already happened); ids only.
+                    _logger.LogWarning(
+                        "[communication-arrived] app-notification not created for recipient {Recipient} on thread {ThreadId}: {Error}",
+                        recipientSystemUserId, threadRef.Id, notify.Error);
+                }
+                else if (notify is { Success: false, Skipped: false })
                 {
                     _logger.LogDebug(
                         "[communication-arrived] app-notification not created for recipient {Recipient} on thread {ThreadId}: {Error}",

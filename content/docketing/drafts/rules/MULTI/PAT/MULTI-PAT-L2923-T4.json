@@ -1,0 +1,91 @@
+{
+  "schemaVersion": "1.0",
+  "domain": "Docketing",
+  "ruleKey": "MULTI-PAT-L2923-T4",
+  "version": 1,
+  "title": "File Request for Re-Establishment of Rights/Pay Fee under Article 122 EPC (migrated legacy rule 2923)",
+  "description": "Draft - not counsel-verified. Migrated by task 203 from the legacy rules listed in migratedFrom; codes are proposals and every roll is new content.",
+  "ruleType": "DeadlineFamily",
+  "assurance": "migrated-draft",
+  "migratedFrom": [
+    2923
+  ],
+  "migrationConfidence": "low",
+  "gaps": [
+    "MG-02",
+    "MG-03",
+    "MG-08",
+    "MG-11",
+    "MS-15"
+  ],
+  "effective": {
+    "from": "1900-01-01"
+  },
+  "governingDate": {
+    "kind": "actionBaseDate"
+  },
+  "scope": {
+    "offices": [
+      "EP",
+      "UP"
+    ],
+    "ipTypes": [
+      "PATENT"
+    ]
+  },
+  "match": {
+    "trigger": "ACTION.NOTING_OF_LOSS_OF_RIGHTS_PURSUANT_TO_RULE_112_1_EPC_EPO_FORM_2524",
+    "tests": [
+      {
+        "attr": "asset.filingType.code",
+        "test": "in",
+        "values": [
+          "EP-PAT-APP",
+          "EP-PAT-DIV",
+          "EP-PAT-EPCT",
+          "XX-PAT-APP",
+          "XX-PAT-NP"
+        ]
+      }
+    ]
+  },
+  "hitPolicy": "Unique",
+  "slot": "MULTI-PAT-L2923-T4",
+  "members": [
+    {
+      "key": "due",
+      "taskType": "TASK.FILE_REQUEST_FOR_RE_ESTABLISHMENT_OF_RIGHTS_PAY_FEE_UNDER_ARTICLE_122_EPC",
+      "class": "Mandatory",
+      "closureGroup": "MAIN",
+      "closeMode": "confirm",
+      "activation": {
+        "on": "trigger"
+      },
+      "gate": "Auto",
+      "formula": [
+        {
+          "op": "anchor",
+          "kind": "actionBaseDate"
+        },
+        {
+          "op": "plus",
+          "period": "P2M"
+        },
+        {
+          "op": "roll",
+          "mode": "none"
+        }
+      ],
+      "terminal": true
+    }
+  ],
+  "closureGroups": [
+    {
+      "code": "MAIN",
+      "policy": "each",
+      "closeGate": "Confirm",
+      "inferred": true
+    }
+  ],
+  "sources": []
+}

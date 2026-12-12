@@ -43,6 +43,7 @@ import {
   MessageBar,
   MessageBarBody,
 } from '@fluentui/react-components';
+import { thinScrollbarStyle } from '../../theme/scrollbar';
 import type {
   SliderOnChangeData,
   ComboboxProps,
@@ -59,8 +60,10 @@ import {
   DismissRegular,
   AddCircleRegular,
 } from '@fluentui/react-icons';
-import type { ITodoRecord, ITodoFieldUpdates, IContactOption } from './types';
+import type { ITodoRecord, ITodoFieldUpdates, IContactOption, ITodoSaveResult } from './types';
+import { INQUIRY_DISPOSITION_REQUIRED_REASON, INQUIRY_TODO_CLOSE_MESSAGE } from './types';
 import { computeTodoScoreBreakdown } from '../../utils/dateLocal';
+import { safeRegardingRecordUrl } from '../../utils/safeRegardingRecordUrl';
 
 // ---------------------------------------------------------------------------
 // statuscode + statecode constants (mirror task 009 customization)
@@ -73,6 +76,20 @@ const STATECODE_INACTIVE = 1;
 const STATUSCODE_COMPLETED = 2;
 /** statuscode = Dismissed (Inactive). */
 const STATUSCODE_DISMISSED = 659490002;
+
+/** The `reasonCode` of a failed save: from the host's result, or from a thrown BFF write error (`ChildRecordWriteError`). */
+function reasonCodeOf(failure: unknown): string | undefined {
+  if (typeof failure !== 'object' || failure === null) return undefined;
+  const code = (failure as { reasonCode?: unknown }).reasonCode;
+  return typeof code === 'string' ? code : undefined;
+}
+
+/** Plain words for a failed complete or dismiss: the inquiry refusal in its own words, else the host's text, else `fallback`. */
+function closeFailureMessage(failure: unknown, fallback: string): string {
+  if (reasonCodeOf(failure) === INQUIRY_DISPOSITION_REQUIRED_REASON) return INQUIRY_TODO_CLOSE_MESSAGE;
+  const error = typeof failure === 'object' && failure !== null ? (failure as ITodoSaveResult).error : undefined;
+  return typeof error === 'string' && error ? error : fallback;
+}
 
 /**
  * Entity set the `sprk_todo.sprk_assignedto` lookup targets (`contact`, live metadata,
@@ -111,6 +128,7 @@ const useStyles = makeStyles({
   content: {
     flex: '1 1 0',
     overflowY: 'auto',
+    ...thinScrollbarStyle,
     paddingTop: tokens.spacingVerticalS,
     paddingBottom: tokens.spacingVerticalS,
     paddingLeft: tokens.spacingHorizontalL,
@@ -315,7 +333,7 @@ export interface ITodoDetailProps {
    * Save a subset of `sprk_todo` fields. Single Web API `updateRecord` call.
    * Host implements via injected Web API client (no hardcoded URLs).
    */
-  onSaveTodo: (todoId: string, fields: ITodoFieldUpdates) => Promise<{ success: boolean; error?: string }>;
+  onSaveTodo: (todoId: string, fields: ITodoFieldUpdates) => Promise<ITodoSaveResult>;
   /**
    * Dismiss the to-do (sets statuscode = 659490002 / Dismissed, statecode = 1 / Inactive).
    * Replaces the legacy "Remove from To Do" path that toggled `sprk_event.sprk_todoflag`.
@@ -324,7 +342,7 @@ export interface ITodoDetailProps {
    * `deleteRecord("sprk_todo", id)` instead — the component is agnostic to the
    * persistence semantics, it just invokes this callback when the user clicks "Dismiss".
    */
-  onDismissTodo?: (todoId: string) => Promise<{ success: boolean; error?: string }>;
+  onDismissTodo?: (todoId: string) => Promise<ITodoSaveResult>;
   /** Close the side pane. */
   onClose?: () => void;
   /**
@@ -659,11 +677,11 @@ export const TodoDetail: React.FC<ITodoDetailProps> = React.memo(
       try {
         const result = await onDismissTodo(record.sprk_todoid);
         if (!result.success) {
-          setSaveError(result.error ?? 'Failed to dismiss');
+          setSaveError(closeFailureMessage(result, 'Failed to dismiss'));
           setIsDismissing(false);
         }
-      } catch {
-        setSaveError('Failed to dismiss — unexpected error');
+      } catch (err) {
+        setSaveError(closeFailureMessage({ reasonCode: reasonCodeOf(err) }, 'Failed to dismiss — unexpected error'));
         setIsDismissing(false);
       }
     }, [record, onDismissTodo]);
@@ -686,7 +704,7 @@ export const TodoDetail: React.FC<ITodoDetailProps> = React.memo(
         };
         const result = await onSaveTodo(record.sprk_todoid, updates);
         if (!result.success) {
-          setSaveError(result.error ?? 'Failed to complete');
+          setSaveError(closeFailureMessage(result, 'Failed to complete'));
           setIsCompleting(false);
           return;
         }
@@ -699,8 +717,10 @@ export const TodoDetail: React.FC<ITodoDetailProps> = React.memo(
           effort,
           assignedToId,
         };
-      } catch {
-        setSaveError('Failed to mark as completed — unexpected error');
+      } catch (err) {
+        setSaveError(
+          closeFailureMessage({ reasonCode: reasonCodeOf(err) }, 'Failed to mark as completed — unexpected error')
+        );
       } finally {
         setIsCompleting(false);
       }
@@ -715,15 +735,24 @@ export const TodoDetail: React.FC<ITodoDetailProps> = React.memo(
     //      Xrm-based path, supports only Matter + Project today.
     const handleOpenRegardingRecord = React.useCallback(() => {
       if (!record) return;
-      // Path 1: use sprk_regardingrecordurl (FR-13, ADR-024 resolver-field path)
-      if (record.sprk_regardingrecordurl && onOpenRegardingUrl) {
-        onOpenRegardingUrl(record.sprk_regardingrecordurl);
-        return;
+      const typeName = record['_sprk_regardingrecordtype_value@OData.Community.Display.V1.FormattedValue'] ?? '';
+      const pairEntityName = RECORD_TYPE_ENTITY_MAP[typeName];
+      // Path 1: the host is handed only a same-origin record URL: the stored value when it is one, else the
+      // URL built from the row's pair (FR-13, ADR-024 resolver-field path). Any other stored value is never passed on.
+      if (onOpenRegardingUrl) {
+        const safeUrl = safeRegardingRecordUrl(
+          record.sprk_regardingrecordurl,
+          pairEntityName,
+          record.sprk_regardingrecordid
+        );
+        if (safeUrl) {
+          onOpenRegardingUrl(safeUrl);
+          return;
+        }
       }
       // Path 2: legacy Xrm navigate fallback
       if (record.sprk_regardingrecordid && onOpenRegardingRecord) {
-        const typeName = record['_sprk_regardingrecordtype_value@OData.Community.Display.V1.FormattedValue'] ?? '';
-        const entityName = RECORD_TYPE_ENTITY_MAP[typeName];
+        const entityName = pairEntityName;
         if (!entityName) return;
         onOpenRegardingRecord(entityName, record.sprk_regardingrecordid);
       }

@@ -183,6 +183,107 @@ public sealed class CallerPrincipal
     public bool DataverseConfirmsWrites { get; init; }
 
     /// <summary>
+    /// #3154 (R4 D-40, owner ruling "Yes, union"): <c>true</c> when this workforce systemuser's A9-linked WorkforceHome
+    /// contact's grants open at least one project, matter or work assignment after every veto
+    /// (<see cref="AccessibleRecordSet.LinkedContactRecordIds"/> of the three compositions). The record-tab entitlement reads
+    /// it (<c>ModuleEntitlementResolver.IsGrantedWorkforceContact</c>), so the linked person sees the tabs those grants open.
+    /// Entitlement DATA only, never an access decision; <c>false</c> on every other caller.
+    /// </summary>
+    public bool LinkedContactGrantsOpenRecords { get; init; }
+
+    /// <summary>
+    /// #3154 review round 1 (F1): per root, the rights in <see cref="ProjectAccess"/>, <see cref="MatterAccess"/> and
+    /// <see cref="WorkAssignmentAccess"/> that ONLY the A9-linked WorkforceHome contact's grants give
+    /// (<see cref="AccessibleRecordSet.LinkedContactOnlyRights"/>) — not the systemuser's own term, not its derived contact's
+    /// grants. The workforce ceiling binds exactly these (<c>WorkforceRoleCeilingGate.BindLinkedContactTermAsync</c>, run by
+    /// the one <c>WorkforceCeilingEndpointFilter</c>): a route whose ceiling the Workforce role does not meet loses them, as
+    /// the contact signing in itself would be refused. Empty on every other caller.
+    /// </summary>
+    public IReadOnlyDictionary<(ExternalGrantRootType RootType, Guid RecordId), AccessRights> LinkedContactOnlyRights { get; init; }
+        = EmptyLinkedRights;
+
+    private static readonly IReadOnlyDictionary<(ExternalGrantRootType RootType, Guid RecordId), AccessRights> EmptyLinkedRights =
+        new Dictionary<(ExternalGrantRootType RootType, Guid RecordId), AccessRights>();
+
+    /// <summary>
+    /// #3154 review round 2: whether this systemuser carries anything that exists only through its A9-linked WorkforceHome
+    /// contact's grants — a linked-only right (<see cref="LinkedContactOnlyRights"/>, Read included) or the record tabs those
+    /// grants open (<see cref="LinkedContactGrantsOpenRecords"/>). The workforce ceiling binds exactly these, as it would bind
+    /// the contact signing in itself (<c>WorkforceRoleCeilingGate.BindLinkedContactTermAsync</c> and
+    /// <c>BindLinkedContactTermPerTableAsync</c>, run by the one <c>WorkforceCeilingEndpointFilter</c>).
+    /// </summary>
+    public bool HoldsLinkedContactTerm =>
+        SystemUserId is not null
+        && (LinkedContactGrantsOpenRecords || LinkedContactOnlyRights.Values.Any(rights => rights != AccessRights.None));
+
+    /// <summary>
+    /// #3154 review round 2: this principal without ANY right only the linked WorkforceHome contact's grants give
+    /// (<see cref="LinkedContactOnlyRights"/>, Read included) and without the record tabs those grants open — what a route
+    /// whose workforce ceiling the role does not meet may use, as the contact signing in itself would be refused there.
+    /// A record left with no right is dropped from its map. Every other property is copied unchanged —
+    /// <c>CallerPrincipalCopyTests</c> fails when a property is added and not copied. Returns this instance when there is
+    /// nothing to remove.
+    /// </summary>
+    internal CallerPrincipal WithoutLinkedContactOnlyRights() =>
+        WithoutLinkedContactOnlyRights(keepRootTypes: EmptyRootTypes, keepRecordTabs: false);
+
+    private static readonly IReadOnlySet<ExternalGrantRootType> EmptyRootTypes = new HashSet<ExternalGrantRootType>();
+
+    /// <summary>
+    /// #3154 review round 2 (owner decision A): the per-table form — the linked-only rights on the root types in
+    /// <paramref name="keepRootTypes"/> stay (the role can Read that root's table), every other linked-only right goes, Read
+    /// included; the record tabs the linked grants open stay only when <paramref name="keepRecordTabs"/>.
+    /// </summary>
+    internal CallerPrincipal WithoutLinkedContactOnlyRights(IReadOnlySet<ExternalGrantRootType> keepRootTypes, bool keepRecordTabs)
+    {
+        ArgumentNullException.ThrowIfNull(keepRootTypes);
+        if (!HoldsLinkedContactTerm)
+            return this;
+
+        var dropped = LinkedContactOnlyRights
+            .Where(kvp => kvp.Value != AccessRights.None && !keepRootTypes.Contains(kvp.Key.RootType))
+            .ToDictionary(kvp => kvp.Key, kvp => kvp.Value);
+        var tabs = LinkedContactGrantsOpenRecords && keepRecordTabs;
+        if (dropped.Count == 0 && tabs == LinkedContactGrantsOpenRecords)
+            return this;
+
+        AccessRights Narrow(ExternalGrantRootType rootType, Guid recordId, AccessRights rights) =>
+            dropped.TryGetValue((rootType, recordId), out var only) ? rights & ~only : rights;
+
+        IReadOnlyDictionary<Guid, AccessRights> NarrowMap(ExternalGrantRootType rootType, IReadOnlyDictionary<Guid, AccessRights> map) =>
+            map.Select(kvp => (kvp.Key, Rights: Narrow(rootType, kvp.Key, kvp.Value)))
+                .Where(e => !dropped.ContainsKey((rootType, e.Key)) || e.Rights != AccessRights.None)
+                .ToDictionary(e => e.Key, e => e.Rights);
+
+        return new CallerPrincipal
+        {
+            Plane = Plane,
+            ContactId = ContactId,
+            SystemUserId = SystemUserId,
+            ContactUnreadable = ContactUnreadable,
+            Email = Email,
+            Oid = Oid,
+            ProjectAccess = ProjectAccess
+                .Select(p => new CallerProjectAccess
+                {
+                    ProjectId = p.ProjectId,
+                    Rights = Narrow(ExternalGrantRootType.Project, p.ProjectId, p.Rights),
+                })
+                .Where(p => !dropped.ContainsKey((ExternalGrantRootType.Project, p.ProjectId)) || p.Rights != AccessRights.None)
+                .ToList(),
+            MatterAccess = NarrowMap(ExternalGrantRootType.Matter, MatterAccess),
+            WorkAssignmentAccess = NarrowMap(ExternalGrantRootType.WorkAssignment, WorkAssignmentAccess),
+            UndatedAccessTermEntityTypes = UndatedAccessTermEntityTypes,
+            DataverseConfirmsWrites = DataverseConfirmsWrites,
+            LinkedContactGrantsOpenRecords = tabs,
+            LinkedContactOnlyRights = LinkedContactOnlyRights
+                .Where(kvp => !dropped.ContainsKey(kvp.Key))
+                .ToDictionary(kvp => kvp.Key, kvp => kvp.Value),
+            TruncatedRootEntityTypes = TruncatedRootEntityTypes,
+        };
+    }
+
+    /// <summary>
     /// NFR-03 (task 036): the root entity types (logical names) whose accessible set is KNOWN INCOMPLETE — composition hit
     /// a ceiling with more records available (<see cref="AccessibleRecordSet.Capped"/>, the impersonated read's row cap or
     /// the membership walk's). A response listing records through this scope reports it (the module data fetch's
@@ -225,6 +326,36 @@ public sealed class CallerPrincipal
     /// </summary>
     public IEnumerable<CallerProjectAccess> ReadableProjects =>
         ProjectAccess.Where(p => p.Rights.HasFlag(AccessRights.Read));
+
+    /// <summary>
+    /// The matters and work assignments the caller may READ, each with its DISPLAY level — what /me lists as
+    /// <c>records</c> beside <see cref="ReadableProjects"/> (spaarke-SPA-external-access-platform-r4 task 008; uac-r2 review
+    /// 2026-11-13, condition A).
+    /// </summary>
+    /// <remarks>
+    /// <para><b>Source.</b> The principal's own <see cref="MatterAccess"/> / <see cref="WorkAssignmentAccess"/>, filtered to
+    /// Read — the same derived view as <see cref="AccessibleMatterIds"/> / <see cref="AccessibleWorkAssignmentIds"/>, and the
+    /// same dictionaries <see cref="GetMatterRights"/> / <see cref="GetWorkAssignmentRights"/> (and so the read routes'
+    /// <c>RightsForRoot</c>) read. A level is therefore emitted only for a record the read routes admit, and it is exactly
+    /// <see cref="ExternalAccessLevels.ToDisplayLevel"/> of the rights they decide on. A None key (or any entry without Read)
+    /// is not listed; a vetoed record is not in the map at all. No new read.</para>
+    /// <para>⚠️ <b>Display only.</b> For a <see cref="DataverseConfirmsWrites"/> caller the level is the composed READ view
+    /// (as for projects); every action stays server-checked.</para>
+    /// </remarks>
+    public IEnumerable<(ExternalGrantRootType RootType, Guid RecordId, ExternalAccessLevel Level)> ReadableRecordLevels =>
+        DisplayLevelsOf(ExternalGrantRootType.Matter, MatterAccess)
+            .Concat(DisplayLevelsOf(ExternalGrantRootType.WorkAssignment, WorkAssignmentAccess));
+
+    private static IEnumerable<(ExternalGrantRootType RootType, Guid RecordId, ExternalAccessLevel Level)> DisplayLevelsOf(
+        ExternalGrantRootType rootType, IReadOnlyDictionary<Guid, AccessRights> rights)
+    {
+        foreach (var (recordId, recordRights) in rights)
+        {
+            // Read first (task 136's view rule); ToDisplayLevel then cannot be null (Read alone is ViewOnly).
+            if (recordRights.HasFlag(AccessRights.Read) && ExternalAccessLevels.ToDisplayLevel(recordRights) is { } level)
+                yield return (rootType, recordId, level);
+        }
+    }
 
     /// <summary>All project ids the caller can READ (for list construction).</summary>
     public IEnumerable<Guid> GetAccessibleProjectIds() => ReadableProjects.Select(p => p.ProjectId);
@@ -335,6 +466,37 @@ public sealed class CallerPrincipalResolution
     /// <summary>Constructs a failure outcome carrying the ProblemDetails result to return.</summary>
     public static CallerPrincipalResolution Denied(IResult failure)
         => new() { Failure = failure ?? throw new ArgumentNullException(nameof(failure)) };
+
+    /// <summary>
+    /// The ProblemDetails detail of a <see cref="BinderFault"/> answer. Fixed text: no exception text, and nothing about
+    /// the caller (no tenant, oid, UPN or email).
+    /// </summary>
+    internal const string BinderFaultDetail =
+        "Your sign-in could not be completed because your account could not be checked right now. Try again in a moment.";
+
+    /// <summary>
+    /// R4 FR-28 (#2269): true for the three deny codes that mean the contact lookup, create or bind FAILED (Dataverse could
+    /// not answer), not that the caller was refused. ADR-028: an indeterminate access result is a retryable 503, never a
+    /// 403. Every other deny code is a real answer and keeps its own status.
+    /// </summary>
+    internal static bool IsBinderFault(string? denyCode) => denyCode is ContactBindingDecision.DenyContactLookupFailed
+        or ContactBindingDecision.DenyContactCreateFailed
+        or ContactBindingDecision.DenyContactBindFailed;
+
+    /// <summary>
+    /// The answer for an <see cref="IsBinderFault"/> code on BOTH planes: 503 ProblemDetails with the same deny code as
+    /// <c>reasonCode</c> (what the 403 carried before) and as <c>errorCode</c>, and <see cref="BinderFaultDetail"/>. The SPA
+    /// retries it (FR-28). Nothing was created or bound.
+    /// </summary>
+    internal static CallerPrincipalResolution BinderFault(string denyCode) => Denied(Results.Problem(
+        statusCode: StatusCodes.Status503ServiceUnavailable,
+        title: "Service Unavailable",
+        detail: BinderFaultDetail,
+        extensions: new Dictionary<string, object?>
+        {
+            ["reasonCode"] = denyCode,
+            ["errorCode"] = denyCode,
+        }));
 }
 
 /// <summary>
@@ -518,6 +680,12 @@ public sealed class CiamContactPrincipalStrategy : ICallerPrincipalStrategy
                 "[EXT-AUTH] Cannot resolve Dataverse Contact ({DenyCode}; oid present: {HasOid}, email present: {HasEmail})",
                 code, !string.IsNullOrEmpty(oid), !string.IsNullOrEmpty(email));
 
+            // R4 FR-28: a lookup/create/bind that FAILED is not a refusal: a retryable 503 with the same code.
+            if (CallerPrincipalResolution.IsBinderFault(code))
+            {
+                return CallerPrincipalResolution.BinderFault(code);
+            }
+
             // A person whose external access an administrator removed is answered exactly as one who is not invited; the
             // log line above (and the binder's) keeps the specific code for operators.
             var answer = code == ContactBindingDecision.DenyContactRemoved ? ContactBindingDecision.DenyContactNotInvited : code;
@@ -534,6 +702,10 @@ public sealed class CiamContactPrincipalStrategy : ICallerPrincipalStrategy
         // plane composition the workforce contact also uses. Nothing here reads a grant's level: the
         // evaluator decides which level counts (DirectAccessLevel on a Secure root) and which records
         // survive (deny list, then Restricted).
+        //
+        // #2851: the request's access memo is created HERE, single-threaded, before the three concurrent compositions
+        // start, so none of them is the first to touch HttpContext.Items (RequestAccessMemo.For).
+        RequestAccessMemo.For(httpContext);
         var principal = (await ComposeAsync(_accessibleSet, contactId, email, oid, httpContext.RequestAborted)
             .ConfigureAwait(false)).Principal;
 
@@ -558,14 +730,13 @@ public sealed class CiamContactPrincipalStrategy : ICallerPrincipalStrategy
     {
         ArgumentNullException.ThrowIfNull(accessibleSet);
 
-        var accessibleProjects = await accessibleSet
-            .ComposeForCiamContactAsync(contactId, AccessibleRecordSetService.ProjectEntity, ct)
-            .ConfigureAwait(false);
-        var accessibleMatters = await accessibleSet
-            .ComposeForCiamContactAsync(contactId, AccessibleRecordSetService.MatterEntity, ct)
-            .ConfigureAwait(false);
-        var accessibleWorkAssignments = await accessibleSet
-            .ComposeForCiamContactAsync(contactId, AccessibleRecordSetService.WorkAssignmentEntity, ct)
+        // #2845: the three compositions run CONCURRENTLY (started in this order), sharing the request's memo of the
+        // subject-level reads. Their results, and the first fault in project → matter → work-assignment order, are exactly
+        // what the sequential awaits gave (AwaitInOrderAsync).
+        var (accessibleProjects, accessibleMatters, accessibleWorkAssignments) = await AwaitInOrderAsync(
+                accessibleSet.ComposeForCiamContactAsync(contactId, AccessibleRecordSetService.ProjectEntity, ct),
+                accessibleSet.ComposeForCiamContactAsync(contactId, AccessibleRecordSetService.MatterEntity, ct),
+                accessibleSet.ComposeForCiamContactAsync(contactId, AccessibleRecordSetService.WorkAssignmentEntity, ct))
             .ConfigureAwait(false);
 
         // Per-record rights, straight from the evaluator — as WorkforcePrincipalStrategy does. Only entries
@@ -590,6 +761,30 @@ public sealed class CiamContactPrincipalStrategy : ICallerPrincipalStrategy
                 WorkAssignmentAccess = workAssignmentAccess,
             },
             accessibleProjects, accessibleMatters, accessibleWorkAssignments);
+    }
+
+    /// <summary>
+    /// #2845: the three per-type compositions, awaited as if one after another. All three are already running; this waits for
+    /// every one to finish (so none is left running past the request's authorization), then takes the results in
+    /// project → matter → work-assignment order — and so rethrows the FIRST of them to fault or be cancelled, in that order,
+    /// exactly as the sequential awaits did. A later composition's fault is observed (never an unobserved task exception).
+    /// </summary>
+    internal static async Task<(AccessibleRecordSet Projects, AccessibleRecordSet Matters, AccessibleRecordSet WorkAssignments)>
+        AwaitInOrderAsync(Task<AccessibleRecordSet> projects, Task<AccessibleRecordSet> matters, Task<AccessibleRecordSet> workAssignments)
+    {
+        try
+        {
+            await Task.WhenAll(projects, matters, workAssignments).ConfigureAwait(false);
+        }
+        catch
+        {
+            // Rethrown below, in order: the first faulted or cancelled task of project → matter → work assignment.
+        }
+
+        return (
+            await projects.ConfigureAwait(false),
+            await matters.ConfigureAwait(false),
+            await workAssignments.ConfigureAwait(false));
     }
 
     /// <summary>
@@ -697,15 +892,58 @@ public sealed class WorkforcePrincipalStrategy : ICallerPrincipalStrategy
     private readonly IWorkforcePrincipalResolver _resolver;
     private readonly IAccessibleRecordSetService _accessibleSet;
     private readonly ILogger<WorkforcePrincipalStrategy> _logger;
+    private readonly IContactIdentityStore? _identityStore;
 
+    /// <param name="identityStore">
+    /// The A9 licensed-user email read for the <c>registration_required</c> answer's <c>licensedUser</c> routing hint (R4
+    /// task 041, FR-25, #2192). Optional only so the strategy's existing unit constructions keep compiling: the host
+    /// always resolves it (the store is a registered singleton, <c>ExternalAccessModule</c>). Without it the hint is
+    /// <c>false</c>, which is the behaviour before FR-25 (the form shows and the registration POST decides).
+    /// </param>
     public WorkforcePrincipalStrategy(
         IWorkforcePrincipalResolver resolver,
         IAccessibleRecordSetService accessibleSet,
-        ILogger<WorkforcePrincipalStrategy> logger)
+        ILogger<WorkforcePrincipalStrategy> logger,
+        IContactIdentityStore? identityStore = null)
     {
         _resolver = resolver ?? throw new ArgumentNullException(nameof(resolver));
         _accessibleSet = accessibleSet ?? throw new ArgumentNullException(nameof(accessibleSet));
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
+        _identityStore = identityStore;
+    }
+
+    /// <summary>
+    /// R4 FR-25 (#2192): whether the caller's OWN home-token email belongs to an enabled licensed user, decided exactly as the
+    /// registration route decides its <c>licensed_user_link_required</c> refusal: the same email rule
+    /// (<see cref="Api.ExternalAccess.ExternalRegistrationEndpoints.TokenEmail"/>, the email claim only), the same read
+    /// (<see cref="IContactIdentityStore.FindEnabledSystemUsersByEmailAsync"/>) and the same decision
+    /// (<see cref="ContactBindingDecision.DecideLicensedUserEmail"/>). A ROUTING hint only: it tells the SPA to show the
+    /// "Link my account" step instead of the profile form. It grants nothing, chooses no link target and authorizes nothing;
+    /// the link route still proves the Spaarke-tenant guest server-side. No email, Unknown, NotLicensed or a failed read →
+    /// <c>false</c> (the form shows, and the registration POST answers as before). The log carries only the outcome.
+    /// Unlike the POST, the hint does not run the binder's column-readability probes first: in a mis-provisioned
+    /// environment a licensed user reaches the link step (whose route makes its own checks) rather than the POST's
+    /// "registration environment" refusal. Deliberate; the hint never grants.
+    /// </summary>
+    /// <param name="email">The caller's registration email (<see cref="Api.ExternalAccess.ExternalRegistrationEndpoints.TokenEmail"/>), or null.</param>
+    private async Task<bool> IsLicensedUserEmailAsync(string? email, CancellationToken ct)
+    {
+        if (_identityStore is null || email is null) return false;
+        try
+        {
+            var lookup = await _identityStore.FindEnabledSystemUsersByEmailAsync(email, ct).ConfigureAwait(false);
+            return ContactBindingDecision.DecideLicensedUserEmail(lookup, email) == LicensedUserEmailOutcome.LicensedUser;
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(
+                "[WF-AUTH] Licensed-user hint unavailable ({ExceptionType}); the registration form is shown", ex.GetType().Name);
+            return false;
+        }
     }
 
     /// <inheritdoc />
@@ -741,6 +979,15 @@ public sealed class WorkforcePrincipalStrategy : ICallerPrincipalStrategy
                         ? new ClaimsPrincipal(homeIdentity)
                         : httpContext.User;
                     var prefill = WorkforceCallerClaims.From(home);
+                    // R4 FR-27 (#2449): the prefill email is the one the registration route would use
+                    // (ExternalRegistrationEndpoints.TokenEmail: the email claim only, exactly one value), NOT
+                    // WorkforceCallerClaims.TokenEmail, whose preferred_username / upn fallback showed an address the
+                    // registration then refused. No usable email → null, and the SPA shows its email-missing screen
+                    // instead of a form that cannot succeed. The names stay as WorkforceCallerClaims reads them.
+                    var registrationEmail = Api.ExternalAccess.ExternalRegistrationEndpoints.TokenEmail(home);
+                    // R4 FR-25: the routing hint (see IsLicensedUserEmailAsync). Only the caller's own token email is read.
+                    var licensedUser = await IsLicensedUserEmailAsync(registrationEmail, httpContext.RequestAborted)
+                        .ConfigureAwait(false);
                     return CallerPrincipalResolution.Denied(Results.Problem(
                         statusCode: StatusCodes.Status403Forbidden,
                         title: "Forbidden",
@@ -750,7 +997,8 @@ public sealed class WorkforcePrincipalStrategy : ICallerPrincipalStrategy
                             ["reasonCode"] = resolution.DenyCode,
                             ["givenName"] = prefill.GivenName,
                             ["familyName"] = prefill.FamilyName,
-                            ["email"] = prefill.Email,
+                            ["email"] = registrationEmail,
+                            ["licensedUser"] = licensedUser,
                         }));
 
                 case WorkforceDenyReason.PrincipalNotResolved
@@ -787,6 +1035,13 @@ public sealed class WorkforcePrincipalStrategy : ICallerPrincipalStrategy
                     return CallerPrincipalResolution.Denied(ProblemDetailsHelper.Forbidden(
                         ContactBindingDecision.DenyContactNotInvited, WorkforceNotInvitedDetail));
 
+                case WorkforceDenyReason.PrincipalNotResolved
+                    when CallerPrincipalResolution.IsBinderFault(resolution.DenyCode):
+                    // R4 FR-28 (#2269): the contact lookup, create or bind FAILED; a retryable 503 with the same code,
+                    // never a 403 (ADR-028). Same answer as the CIAM plane.
+                    _logger.LogWarning("[WF-AUTH] Sign-in not completed (retryable): {DenyCode}", resolution.DenyCode);
+                    return CallerPrincipalResolution.BinderFault(resolution.DenyCode!);
+
                 case WorkforceDenyReason.PrincipalNotResolved:
                 default:
                     _logger.LogWarning("[WF-AUTH] Denying request: {DenyCode}", resolution.DenyCode);
@@ -796,6 +1051,10 @@ public sealed class WorkforcePrincipalStrategy : ICallerPrincipalStrategy
         }
 
         var principal = resolution.Principal!;
+
+        // #2851: the request's access memo is created HERE, single-threaded, before the three concurrent compositions
+        // start, so none of them is the first to touch HttpContext.Items (RequestAccessMemo.For).
+        RequestAccessMemo.For(httpContext);
         var composed = await ComposeAsync(
                 _accessibleSet, principal, WorkforcePrincipalResolver.ExtractTokenEmail(httpContext.User), httpContext.RequestAborted)
             .ConfigureAwait(false);
@@ -827,12 +1086,14 @@ public sealed class WorkforcePrincipalStrategy : ICallerPrincipalStrategy
         // type (project / matter / work assignment). This is what prevents a workforce caller from seeing
         // all records merely by authenticating (R2 NFR-08). Each set = membership/assignment ∪ own-contact
         // grants for that type.
-        var accessibleProjects = await accessibleSet
-            .ComposeAsync(principal, ProjectEntity, ct).ConfigureAwait(false);
-        var accessibleMatters = await accessibleSet
-            .ComposeAsync(principal, MatterEntity, ct).ConfigureAwait(false);
-        var accessibleWorkAssignments = await accessibleSet
-            .ComposeAsync(principal, WorkAssignmentEntity, ct).ConfigureAwait(false);
+        //
+        // #2845: concurrently, as the CIAM strategy does (CiamContactPrincipalStrategy.AwaitInOrderAsync): started in this
+        // order, results and the first fault taken in this order.
+        var (accessibleProjects, accessibleMatters, accessibleWorkAssignments) = await CiamContactPrincipalStrategy.AwaitInOrderAsync(
+                accessibleSet.ComposeAsync(principal, ProjectEntity, ct),
+                accessibleSet.ComposeAsync(principal, MatterEntity, ct),
+                accessibleSet.ComposeAsync(principal, WorkAssignmentEntity, ct))
+            .ConfigureAwait(false);
 
         // Per-record rights, straight from the evaluator — no stamp, no per-plane default. Only entries
         // carrying Read reach the principal (task 136 · C2); until then this copied every key, a None-rights
@@ -867,6 +1128,15 @@ public sealed class WorkforcePrincipalStrategy : ICallerPrincipalStrategy
             DataverseConfirmsWrites = accessibleProjects.Sources.ImpersonatedRootSet
                 || accessibleMatters.Sources.ImpersonatedRootSet
                 || accessibleWorkAssignments.Sources.ImpersonatedRootSet,
+            // #3154: the linked WorkforceHome contact's grants open a record (record tabs follow the composed rights).
+            LinkedContactGrantsOpenRecords = accessibleProjects.LinkedContactRecordIds.Count > 0
+                || accessibleMatters.LinkedContactRecordIds.Count > 0
+                || accessibleWorkAssignments.LinkedContactRecordIds.Count > 0,
+            // #3154 review round 1 (F1): which rights exist only through that contact's grants — the ones the workforce ceiling binds.
+            LinkedContactOnlyRights = LinkedOnly(ExternalGrantRootType.Project, accessibleProjects)
+                .Concat(LinkedOnly(ExternalGrantRootType.Matter, accessibleMatters))
+                .Concat(LinkedOnly(ExternalGrantRootType.WorkAssignment, accessibleWorkAssignments))
+                .ToDictionary(e => e.Key, e => e.Rights),
             // NFR-03 (task 036): a set known to be incomplete is carried to the responses that list through it.
             TruncatedRootEntityTypes = new[] { accessibleProjects, accessibleMatters, accessibleWorkAssignments }
                 .Where(set => set.Capped)
@@ -874,6 +1144,11 @@ public sealed class WorkforcePrincipalStrategy : ICallerPrincipalStrategy
                 .ToHashSet(StringComparer.OrdinalIgnoreCase),
         }, accessibleProjects, accessibleMatters, accessibleWorkAssignments);
     }
+
+    /// <summary>#3154 review round 1: a set's linked-contact-only rights, keyed by root type, for the principal.</summary>
+    private static IEnumerable<((ExternalGrantRootType RootType, Guid RecordId) Key, AccessRights Rights)> LinkedOnly(
+        ExternalGrantRootType rootType, AccessibleRecordSet set) =>
+        set.LinkedContactOnlyRights.Select(kvp => ((rootType, kvp.Key), kvp.Value));
 }
 
 /// <summary>

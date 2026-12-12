@@ -27,6 +27,9 @@ public sealed class InvoiceLifecycleIndexEnqueueTests
 
     private readonly Mock<IFieldMappingDataverseService> _records = new();
     private readonly List<JobContract> _sent = [];
+    private readonly List<JobContract> _rollups = [];
+    private readonly List<DateTimeOffset> _rollupEnqueueAt = [];
+    private readonly List<JobContract> _rollupsSentAtOnce = [];
     private Exception? _queueFault;
 
     private InvoiceLifecycleService CreateService()
@@ -43,7 +46,21 @@ public sealed class InvoiceLifecycleIndexEnqueueTests
                     throw fault;
                 }
 
-                _sent.Add(job);
+                // Task 203: a roll-up job is scheduled, never sent at once; one that arrives here is recorded apart.
+                (job.JobType == InvoiceParentRollupJobHandler.JobTypeName ? _rollupsSentAtOnce : _sent).Add(job);
+                return Task.CompletedTask;
+            });
+        // Task 203: a move also schedules the parent roll-up; _sent keeps the re-index jobs these tests are about.
+        jobs.Setup(j => j.ScheduleJobAsync(It.IsAny<JobContract>(), It.IsAny<DateTimeOffset>(), It.IsAny<CancellationToken>()))
+            .Returns((JobContract job, DateTimeOffset enqueueAt, CancellationToken _) =>
+            {
+                if (_queueFault is { } fault)
+                {
+                    throw fault;
+                }
+
+                _rollups.Add(job);
+                _rollupEnqueueAt.Add(enqueueAt);
                 return Task.CompletedTask;
             });
         return new InvoiceLifecycleService(_records.Object, NullLogger<InvoiceLifecycleService>.Instance, jobs.Object);
@@ -67,6 +84,7 @@ public sealed class InvoiceLifecycleIndexEnqueueTests
     public async Task Transition_QueuesTheReindex()
     {
         ReadsReturn(Row(InvoiceLifecycleStatus.InReview, 7));
+        var before = DateTimeOffset.UtcNow;
 
         var result = await CreateService().TransitionAsync(InvoiceId, InvoiceLifecycleStatus.Approved);
 
@@ -76,6 +94,15 @@ public sealed class InvoiceLifecycleIndexEnqueueTests
         job.SubjectId.Should().Be(InvoiceId.ToString());
         job.IdempotencyKey.Should().Be($"invoice-index-{InvoiceId:N}-v7");
         job.Payload!.RootElement.GetProperty("InvoiceId").GetGuid().Should().Be(InvoiceId);
+
+        // Task 203: the same move queues the invoice's parent roll-up under the same change.
+        var rollup = _rollups.Should().ContainSingle().Subject;
+        rollup.JobType.Should().Be(InvoiceParentRollupJobHandler.JobTypeName);
+        rollup.IdempotencyKey.Should().Be($"invoice-rollup-{InvoiceId:N}-v7");
+
+        // The approve record that makes the invoice count is written after this move, so the roll-up is scheduled ahead, not sent at once.
+        _rollupsSentAtOnce.Should().BeEmpty();
+        _rollupEnqueueAt.Should().ContainSingle().Which.Should().BeOnOrAfter(before + InvoiceParentRollupJobHandler.EnqueueDelay);
     }
 
     [Fact(DisplayName = "152 NFR-08: each lifecycle move of an invoice queues a job whose idempotency key differs from the previous one")]
@@ -128,6 +155,7 @@ public sealed class InvoiceLifecycleIndexEnqueueTests
         (await sut.TransitionAsync(InvoiceId, InvoiceLifecycleStatus.Approved)).Reason.Should().Be(InvoiceTransitionReasons.NotFound);
 
         _sent.Should().BeEmpty();
+        _rollups.Should().BeEmpty();
     }
 
     [Fact(DisplayName = "152: a lost write queues nothing (the invoice was deleted before the move landed)")]

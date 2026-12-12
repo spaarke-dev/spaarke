@@ -1,0 +1,29 @@
+{
+  "schemaVersion": "1.0",
+  "description": "Schema example only - INVALID on purpose: manual values win cannot be turned off (FR-26).",
+  "profile": "Standard",
+  "releaseApply": { "mode": "Approve", "impactReportRequired": true },
+  "ruleApplicability": { "entries": [], "excludedRuleKeys": [] },
+  "recordScope": { "exclusions": [] },
+  "fieldWriteControl": { "legalStatusFields": "Confirm", "otherFields": "Auto", "fields": [] },
+  "gateOverrides": [],
+  "manualValuesWin": false,
+  "recalculation": { "approvalRole": "DOCKETING_ADMINISTRATOR", "previewRequired": true },
+  "projection": { "horizon": "P20Y", "maxSteps": 200, "expectations": [] },
+  "reminders": {
+    "dispatchHorizon": "P6M",
+    "digestLowUrgency": true,
+    "defaultDelivery": "inApp",
+    "suppressedReminderSets": []
+  },
+  "killSwitches": {
+    "engine": true,
+    "missSweep": true,
+    "reminderSweep": true,
+    "usptoOdpPoller": false,
+    "usptoTsdrPoller": false,
+    "aiExtraction": false,
+    "aiInterpreter": false
+  },
+  "severityOverrides": {}
+}

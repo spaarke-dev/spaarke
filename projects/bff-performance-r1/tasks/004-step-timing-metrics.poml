@@ -1,0 +1,99 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task id="004" project="bff-performance-r1">
+  <metadata>
+    <title>Emit create and send step timings as metrics</title>
+    <phase>0 Baseline and guard</phase>
+    <gate>after 010 (last task changing CommunicationService.cs before this)</gate>
+    <status>completed</status>
+    <rigor>FULL</rigor>
+    <rigor-reason>Modifies .cs code in the BFF (tag bff-api)</rigor-reason>
+    <model-tier>sonnet</model-tier>
+    <model-tier-reason>Single pattern (existing Meter + histogram) applied at two named sites</model-tier-reason>
+    <effort>high</effort>
+    <parallel-group>D</parallel-group>
+    <parallel-safe>true</parallel-safe>
+    <deps>010</deps>
+    <tags>bff-api, backend, telemetry</tags>
+    <estimated-effort>3-4 hours</estimated-effort>
+  </metadata>
+
+  <prompt>Emit the record-create pipeline's step timings and the communication send's stage timings as histograms with route and step dimensions on an existing Telemetry Meter class, so step latency is visible in App Insights without a manual trace (spec FR-08).</prompt>
+  <role>SPAARKE platform developer. Follow ADRs strictly. Expert in System.Diagnostics.Metrics and the BFF's Telemetry classes.</role>
+  <goal>Create steps (fed from the existing `StepTrace`) and send stages (inline stages, and the queued tail's stages in the post-send job) record a duration histogram with `route` and `step` dimensions; a unit test proves each records a measurement.</goal>
+
+  <context>
+    <background>Spec FR-08; reuse-scan row 2: extend an existing Meter class (`Telemetry/CommunicationTelemetry.cs` for send stages; the nearest fitting class for create steps). `StepTrace` (RecordCreationService.cs ~:2729) is private and logs at Debug today. The nightly p95 alert that would read these is a follow-up (owner 2026-12-08), not this task.</background>
+    <relevant-files>
+      <file role="modify">src/server/api/Sprk.Bff.Api/Services/RecordCreation/RecordCreationService.cs</file>
+      <file role="modify">src/server/api/Sprk.Bff.Api/Services/Communication/CommunicationService.cs</file>
+      <file role="modify">src/server/api/Sprk.Bff.Api/Services/Communication/CommunicationPostSendJobHandler.cs</file>
+      <file role="modify">src/server/api/Sprk.Bff.Api/Telemetry/CommunicationTelemetry.cs</file>
+      <file role="canonical-reference">src/server/api/Sprk.Bff.Api/Telemetry/DocumentTelemetry.cs</file>
+    </relevant-files>
+    <dependencies>
+      <dependency task="010" status="pending">Last change to CommunicationService.cs before this task (file ownership)</dependency>
+    </dependencies>
+  </context>
+
+  <constraints>
+    <constraint source="ADR-010">Every instrument added in this task lives on an existing Meter class registered as today; no new DI registration, interface or Meter type unless no existing class fits (then add a §11 justification in task notes and the PR).</constraint>
+    <constraint source="project">Metric dimensions in this task are route and step names only: no record ids, user ids, names or subjects.</constraint>
+    <constraint source="project">Timing capture must not change control flow or add awaits; a failure to record never fails the request.</constraint>
+    <constraint source="project">Measure the BFF publish-size delta against a fresh master build (root CLAUDE.md §10) and state the Placement Justification (in BFF, existing Telemetry class) in the PR.</constraint>
+  </constraints>
+
+  <knowledge>
+    <files>
+      <file>src/server/api/Sprk.Bff.Api/CLAUDE.md</file>
+      <file>.claude/constraints/api.md</file>
+      <file>.claude/constraints/bff-extensions.md</file>
+      <file>.claude/adr/ADR-010-di-minimalism.md</file>
+      <file>projects/bff-performance-r1/notes/reuse-scan.md</file>
+    </files>
+    <patterns>
+      <pattern name="domain Meter with duration histograms" location="src/server/api/Sprk.Bff.Api/Telemetry/CommunicationTelemetry.cs">Meter + Histogram&lt;double&gt; per duration, tagged with low-cardinality dimensions.</pattern>
+    </patterns>
+  </knowledge>
+
+  <steps mode="directional">
+    <step order="1">Read StepTrace and the send's stage boundaries after task 021/010 (thread, archive, enrichment, participants run in the job now).</step>
+    <step order="2">Add a step-duration histogram on the fitting existing Meter class(es); feed it from StepTrace and from the send's inline stages and the job's stages.</step>
+    <step order="3">Unit-test that a create step and a send stage each record one measurement with the expected dimensions.</step>
+    <step order="4">Build the BFF; run the affected tests; measure the publish-size delta.</step>
+    <step order="5">Update TASK-INDEX.md: change this task's status cell to `✅ [done]`.</step>
+  </steps>
+
+  <escalation>
+    <trigger>If no existing Meter class fits the create pipeline's steps, STOP and propose the smallest option (with a §11 answer) to the owner rather than adding a Meter type.</trigger>
+  </escalation>
+
+  <tools>
+    <tool name="dotnet">Build and test</tool>
+  </tools>
+
+  <outputs>
+    <output type="code">src/server/api/Sprk.Bff.Api/Telemetry/CommunicationTelemetry.cs (and the create-side Telemetry class)</output>
+    <output type="code">src/server/api/Sprk.Bff.Api/Services/RecordCreation/RecordCreationService.cs</output>
+    <output type="test">tests/unit/Sprk.Bff.Api.Tests/Telemetry/ (step-timing tests)</output>
+  </outputs>
+
+  <acceptance-criteria>
+    <criterion testable="true">A matter create records one duration per pipeline step with route and step dimensions.</criterion>
+    <criterion testable="true">A send records durations for its inline stages; the post-send job records durations for its stages.</criterion>
+    <criterion testable="true">No dimension carries a record id, user id, name or subject.</criterion>
+    <criterion testable="true">Negative: a throwing metric listener does not fail the create or the send.</criterion>
+    <criterion testable="true">BFF builds; affected unit tests pass; publish-size delta reported.</criterion>
+    <criterion testable="true">Test scope: one test per instrumented path plus the negative case; anything beyond that needs a one-line justification in task notes.</criterion>
+  </acceptance-criteria>
+
+  <execution>
+    <skill>.claude/skills/task-execute/SKILL.md</skill>
+    <protocol>Before starting, load all files listed in &lt;knowledge&gt;&lt;files&gt;. Follow task-execute for the pre-execution checklist.</protocol>
+  </execution>
+
+  <notes>Completed 2026-12-09 on a parallel branch: `notes/task-004-notes.md`. One histogram `bff.step.duration` (ms; tags route, step,
+  outcome) on the existing CommunicationTelemetry Meter: create steps (route `{table}-create`, from StepTrace), send inline stages
+  (`communication-send`) and post-send job stages (`communication-post-send`). `TelemetryModule` now registers the communication meter
+  (it was never exported before). Open question for the owner: CommunicationTelemetry is the nearest, not an exact, fit for create
+  steps. TASK-INDEX is left to the coordinator. rework: none task 004</notes>
+</task>

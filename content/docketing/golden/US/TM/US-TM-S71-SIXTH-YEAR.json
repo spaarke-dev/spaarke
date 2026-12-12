@@ -1,0 +1,116 @@
+{
+  "schemaVersion": "rule-golden-v1",
+  "ruleKey": "US-TM-S71-SIXTH-YEAR",
+  "description": "Draft - not counsel-verified. Section 71 declaration of use between the fifth and sixth year for a US Madrid extension of protection, Section 66(a) (task 207). Synthetic facts (no client data); expected dates computed by hand from the cited authority on the USPTO calendar and checked with an independent script, not with the engine.",
+  "asOf": "2026-12-08",
+  "calendarKnownAt": "2026-12-08T12:00:00Z",
+  "facts": {
+    "asset.office.st3Code": "US",
+    "asset.ipType": "TRADEMARK",
+    "asset.filingType.code": "XX-TM-MD",
+    "asset.filingType.routeCode": "MADRID_DESIGNATION",
+    "asset.status.stageCode": "REGISTERED"
+  },
+  "cases": [
+    {
+      "key": "madrid-designation-s71",
+      "title": "Madrid designation of the US: certificate of extension of protection 2022-03-08; Section 71 declaration due 2028-03-08, grace to 2028-09-08",
+      "source": "15 U.S.C. 1141k(a)(1), (c); 37 CFR 7.36(b)(1), 7.39; TMEP 1613.04, 1613.05",
+      "action": { "typeCode": "ASSET.REGISTRATION.RECORDED", "baseDate": "2022-03-08" },
+      "facts": { "asset.dates.registration": "2022-03-08" },
+      "expect": {
+        "tasks": [
+          {
+            "member": "declaration",
+            "taskType": "TM.S71.SIXTH_YEAR",
+            "class": "Mandatory",
+            "computed": "2028-03-08",
+            "due": "2028-03-08",
+            "finalDue": "2028-09-08"
+          },
+          {
+            "member": "grace",
+            "taskType": "TM.S71.SIXTH_YEAR",
+            "class": "Mandatory",
+            "computed": "2028-09-08",
+            "due": "2028-09-08"
+          }
+        ]
+      }
+    },
+    {
+      "key": "leap-day-certificate",
+      "title": "Certificate of extension of protection of Thursday 2024-02-29: Section 71 declaration due Thursday 2030-02-28 (six years on, clamped to the short February); the 6-month grace counts from that date, so grace end Wednesday 2030-08-28 (not 2030-08-29) (review R4c-3)",
+      "source": "15 U.S.C. 1141k(a)(1), (c); 37 CFR 7.36(b)(1), 7.39; TMEP 1613.04, 1613.05",
+      "action": { "typeCode": "ASSET.REGISTRATION.RECORDED", "baseDate": "2024-02-29" },
+      "facts": { "asset.dates.registration": "2024-02-29" },
+      "expect": {
+        "tasks": [
+          {
+            "member": "declaration",
+            "taskType": "TM.S71.SIXTH_YEAR",
+            "class": "Mandatory",
+            "computed": "2030-02-28",
+            "due": "2030-02-28",
+            "finalDue": "2030-08-28"
+          },
+          {
+            "member": "grace",
+            "taskType": "TM.S71.SIXTH_YEAR",
+            "class": "Mandatory",
+            "computed": "2030-08-28",
+            "due": "2030-08-28"
+          }
+        ]
+      }
+    },
+    {
+      "key": "leap-day-certificate-roll",
+      "title": "Certificate of extension of protection of Saturday 2020-02-29: Section 71 declaration due Saturday 2026-02-28 (clamped) rolls to Monday 2026-03-02; grace end Friday 2026-08-28 (6 months from the unrolled sixth anniversary) (review R4c-3)",
+      "source": "15 U.S.C. 1141k(a)(1), (c); 37 CFR 7.36(b)(1), 7.39; 37 CFR 2.196; TMEP 1613.04, 1613.05",
+      "action": { "typeCode": "ASSET.REGISTRATION.RECORDED", "baseDate": "2020-02-29" },
+      "asOf": "2025-12-08",
+      "facts": { "asset.dates.registration": "2020-02-29" },
+      "expect": {
+        "tasks": [
+          {
+            "member": "declaration",
+            "taskType": "TM.S71.SIXTH_YEAR",
+            "class": "Mandatory",
+            "computed": "2026-02-28",
+            "due": "2026-03-02",
+            "finalDue": "2026-08-28"
+          },
+          {
+            "member": "grace",
+            "taskType": "TM.S71.SIXTH_YEAR",
+            "class": "Mandatory",
+            "computed": "2026-08-28",
+            "due": "2026-08-28"
+          }
+        ]
+      }
+    },
+    {
+      "key": "declaration-filed-completes",
+      "title": "The Section 71 declaration filed completes the block (a person confirms the close)",
+      "source": "37 CFR 7.36; rule US-TM-S71-SIXTH-YEAR closing Action",
+      "action": { "typeCode": "US.TM.S71.FILED", "baseDate": "2027-09-01" },
+      "facts": { "asset.dates.registration": "2022-03-08" },
+      "openBlocks": [{ "blockId": "blk-tm-s71-1", "ruleKey": "US-TM-S71-SIXTH-YEAR", "ruleVersion": 1 }],
+      "expect": {
+        "tasks": [],
+        "closes": [{ "taskTypes": ["TM.S71.SIXTH_YEAR"], "outcome": "Completed", "gate": "Confirm" }]
+      }
+    },
+    {
+      "key": "neg-national-registration",
+      "title": "Not applicable: a national registration files a Section 8 declaration, not Section 71",
+      "source": "15 U.S.C. 1058; 15 U.S.C. 1141k",
+      "action": { "typeCode": "ASSET.REGISTRATION.RECORDED", "baseDate": "2022-03-08" },
+      "facts": { "asset.filingType.code": "US-TM-APP", "asset.dates.registration": "2022-03-08" },
+      "omitFacts": ["asset.filingType.routeCode"],
+      "expect": { "tasks": [] }
+    }
+  ]
+}

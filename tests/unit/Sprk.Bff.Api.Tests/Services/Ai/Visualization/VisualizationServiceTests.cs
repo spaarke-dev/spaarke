@@ -62,6 +62,7 @@ public class VisualizationServiceTests
             _documentServiceMock.Object,
             _textExtractorMock.Object,
             _openAiClientMock.Object,
+            Mock.Of<Sprk.Bff.Api.Infrastructure.Cache.ITenantCache>(),
             _dataverseOptions,
             _loggerMock.Object);
     }

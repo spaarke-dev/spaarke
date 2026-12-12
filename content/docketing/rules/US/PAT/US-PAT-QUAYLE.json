@@ -1,0 +1,239 @@
+{
+  "schemaVersion": "1.0",
+  "domain": "Docketing",
+  "ruleKey": "US-PAT-QUAYLE",
+  "version": 1,
+  "title": "US ex parte Quayle action: response block",
+  "description": "Draft - not counsel-verified. Promoted by task 205 from the legacy rules listed in migratedFrom (task 203 draft US-PAT-L171); codes are proposals and every roll is new content. Two-month shortened period, extendable under 37 CFR 1.136(a) to the 6-month bar. The legacy test named reissue only (a taxonomy error) and repeated the 4-month tier; both corrected (G205-08). A Hague international design application designating the US (XX-DES-HD) is examined as a US design application (35 U.S.C. 389(b); 37 CFR 1.1061(a)), and an Office action on it sets a period for reply under 37 CFR 1.134 and 1.136 (for a notification of refusal, 37 CFR 1.1063(a)(5)), so it is listed (G208-08).",
+  "ruleType": "DeadlineFamily",
+  "assurance": "migrated-draft",
+  "migratedFrom": [171, 172, 173, 174, 175, 553, 577],
+  "migrationConfidence": "low",
+  "gaps": ["MG-08", "MG-12", "MS-15", "G205-08", "G205-09"],
+  "effective": {
+    "from": "1900-01-01"
+  },
+  "governingDate": {
+    "kind": "actionBaseDate"
+  },
+  "scope": {
+    "offices": ["US"],
+    "ipTypes": ["PATENT", "DESIGN"]
+  },
+  "match": {
+    "trigger": "US.PAT.OA.QUAYLE.MAILED",
+    "tests": [
+      {
+        "attr": "asset.filingType.code",
+        "test": "in",
+        "values": [
+          "US-PAT-UTIL",
+          "US-PAT-CON",
+          "US-PAT-CIP",
+          "US-PAT-DIV",
+          "US-PAT-BYP",
+          "US-PAT-NS",
+          "US-PAT-RE",
+          "US-PAT-PLANT",
+          "US-DES-APP",
+          "US-DES-CON",
+          "US-DES-DIV",
+          "XX-DES-HD"
+        ]
+      }
+    ]
+  },
+  "hitPolicy": "Unique",
+  "slot": "US-PAT-QUAYLE",
+  "members": [
+    {
+      "key": "ssp",
+      "taskType": "PAT.RESP.QUAYLE",
+      "class": "Mandatory",
+      "closureGroup": "RESPONSE",
+      "closeMode": "confirm",
+      "activation": {
+        "on": "trigger"
+      },
+      "gate": "Auto",
+      "formula": [
+        {
+          "op": "anchor",
+          "kind": "actionBaseDate"
+        },
+        {
+          "op": "plus",
+          "period": "P2M"
+        },
+        {
+          "op": "roll",
+          "mode": "forward",
+          "calendar": "USPTO"
+        }
+      ],
+      "finalDueMember": "bar"
+    },
+    {
+      "key": "ext1",
+      "taskType": "PAT.RESP.QUAYLE",
+      "class": "Recommended",
+      "closureGroup": "RESPONSE",
+      "closeMode": "confirm",
+      "activation": {
+        "on": "trigger"
+      },
+      "gate": "Auto",
+      "formula": [
+        {
+          "op": "anchor",
+          "kind": "actionBaseDate"
+        },
+        {
+          "op": "plus",
+          "period": "P3M"
+        },
+        {
+          "op": "roll",
+          "mode": "forward",
+          "calendar": "USPTO"
+        }
+      ],
+      "finalDueMember": "bar"
+    },
+    {
+      "key": "ext2",
+      "taskType": "PAT.RESP.QUAYLE",
+      "class": "Recommended",
+      "closureGroup": "RESPONSE",
+      "closeMode": "confirm",
+      "activation": {
+        "on": "trigger"
+      },
+      "gate": "Auto",
+      "formula": [
+        {
+          "op": "anchor",
+          "kind": "actionBaseDate"
+        },
+        {
+          "op": "plus",
+          "period": "P4M"
+        },
+        {
+          "op": "roll",
+          "mode": "forward",
+          "calendar": "USPTO"
+        }
+      ],
+      "finalDueMember": "bar"
+    },
+    {
+      "key": "ext3",
+      "taskType": "PAT.RESP.QUAYLE",
+      "class": "Recommended",
+      "closureGroup": "RESPONSE",
+      "closeMode": "confirm",
+      "activation": {
+        "on": "trigger"
+      },
+      "gate": "Auto",
+      "formula": [
+        {
+          "op": "anchor",
+          "kind": "actionBaseDate"
+        },
+        {
+          "op": "plus",
+          "period": "P5M"
+        },
+        {
+          "op": "roll",
+          "mode": "forward",
+          "calendar": "USPTO"
+        }
+      ],
+      "finalDueMember": "bar"
+    },
+    {
+      "key": "bar",
+      "taskType": "PAT.RESP.QUAYLE",
+      "class": "Mandatory",
+      "closureGroup": "RESPONSE",
+      "closeMode": "confirm",
+      "activation": {
+        "on": "trigger"
+      },
+      "gate": "Auto",
+      "formula": [
+        {
+          "op": "anchor",
+          "kind": "actionBaseDate"
+        },
+        {
+          "op": "plus",
+          "period": "P6M"
+        },
+        {
+          "op": "roll",
+          "mode": "forward",
+          "calendar": "USPTO"
+        }
+      ],
+      "terminal": true
+    }
+  ],
+  "closureGroups": [
+    {
+      "code": "RESPONSE",
+      "policy": "firstCompletes",
+      "closeGate": "Confirm",
+      "closingActions": [
+        {
+          "actionTypeCode": "US.PAT.QUAYLE.RESPONSE.FILED",
+          "closeOutcome": "Completed",
+          "target": "allOpen"
+        }
+      ],
+      "inferred": true
+    }
+  ],
+  "sources": [
+    {
+      "authorityCode": "MPEP-714.14",
+      "part": "trigger",
+      "locator": "MPEP 714.14"
+    },
+    {
+      "authorityCode": "MPEP-710.02B",
+      "part": "offset",
+      "member": "ssp",
+      "locator": "MPEP 710.02(b)"
+    },
+    {
+      "authorityCode": "35USC133",
+      "part": "offset",
+      "member": "bar",
+      "locator": "35 U.S.C. 133"
+    },
+    {
+      "authorityCode": "37CFR1.136",
+      "part": "extension",
+      "locator": "37 CFR 1.136(a)"
+    },
+    {
+      "authorityCode": "35USC389",
+      "part": "general",
+      "locator": "35 U.S.C. 389(b)"
+    },
+    {
+      "authorityCode": "37CFR1.1061",
+      "part": "general",
+      "locator": "37 CFR 1.1061(a)"
+    },
+    {
+      "authorityCode": "37CFR1.1063",
+      "part": "general",
+      "locator": "37 CFR 1.1063(a)(5)"
+    }
+  ]
+}

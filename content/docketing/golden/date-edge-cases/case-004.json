@@ -1,0 +1,224 @@
+{
+  "schemaVersion": "golden-case-v1",
+  "id": "case-004",
+  "title": "Tiers from one anchor, never chained: US SSP 3 months, extension tiers, 6-month bar from 30 November",
+  "category": "month-year-arithmetic",
+  "origin": {
+    "kind": "research-3.3",
+    "item": "4"
+  },
+  "jurisdiction": "US",
+  "assurance": "authored-draft",
+  "status": "active",
+  "phase": 1,
+  "description": "The 4-month tier is 30 March, not 28 March (which chaining from 28 Feb would give) and not computed from the rolled 1 March.",
+  "operatorChain": [
+    {
+      "op": "anchor",
+      "from": "actionBaseDate"
+    },
+    {
+      "op": "plus",
+      "period": "P4M"
+    },
+    {
+      "op": "roll",
+      "mode": "forward",
+      "calendar": "FIX-USPTO"
+    }
+  ],
+  "inputs": {
+    "dates": {
+      "actionBaseDate": "2026-11-30"
+    },
+    "calendarKnownAt": "2026-12-08T00:00:00Z"
+  },
+  "calendarRefs": [
+    "FIX-USPTO"
+  ],
+  "expected": {
+    "computed": "2027-03-30",
+    "rolled": "2027-03-30"
+  },
+  "variants": [
+    {
+      "key": "ssp-3m",
+      "title": "3-month SSP: 28 Feb (Sunday) rolls to 1 March",
+      "operatorChain": [
+        {
+          "op": "anchor",
+          "from": "actionBaseDate"
+        },
+        {
+          "op": "plus",
+          "period": "P3M"
+        },
+        {
+          "op": "roll",
+          "mode": "forward",
+          "calendar": "FIX-USPTO"
+        }
+      ],
+      "expected": {
+        "computed": "2027-02-28",
+        "rolled": "2027-03-01",
+        "rollReason": "2027-02-28 Sunday"
+      }
+    },
+    {
+      "key": "ext-5m",
+      "title": "5-month tier from the anchor",
+      "operatorChain": [
+        {
+          "op": "anchor",
+          "from": "actionBaseDate"
+        },
+        {
+          "op": "plus",
+          "period": "P5M"
+        },
+        {
+          "op": "roll",
+          "mode": "forward",
+          "calendar": "FIX-USPTO"
+        }
+      ],
+      "expected": {
+        "computed": "2027-04-30",
+        "rolled": "2027-04-30"
+      }
+    },
+    {
+      "key": "bar-6m",
+      "title": "6-month bar: 30 May (Sunday), 31 May Memorial Day, rolls to 1 June",
+      "operatorChain": [
+        {
+          "op": "anchor",
+          "from": "actionBaseDate"
+        },
+        {
+          "op": "plus",
+          "period": "P6M"
+        },
+        {
+          "op": "roll",
+          "mode": "forward",
+          "calendar": "FIX-USPTO"
+        }
+      ],
+      "expected": {
+        "computed": "2027-05-30",
+        "rolled": "2027-06-01",
+        "rollReason": "2027-05-30 Sunday; 2027-05-31 Memorial Day"
+      }
+    },
+    {
+      "key": "leap-ssp-3m",
+      "title": "Leap year: 30 Nov 2027 + 3 months = 29 Feb 2028",
+      "inputs": {
+        "dates": {
+          "actionBaseDate": "2027-11-30"
+        },
+        "calendarKnownAt": "2026-12-08T00:00:00Z"
+      },
+      "operatorChain": [
+        {
+          "op": "anchor",
+          "from": "actionBaseDate"
+        },
+        {
+          "op": "plus",
+          "period": "P3M"
+        },
+        {
+          "op": "roll",
+          "mode": "forward",
+          "calendar": "FIX-USPTO"
+        }
+      ],
+      "expected": {
+        "computed": "2028-02-29",
+        "rolled": "2028-02-29"
+      }
+    },
+    {
+      "key": "leap-ext-4m",
+      "title": "Leap year: 4-month tier = 30 March 2028",
+      "inputs": {
+        "dates": {
+          "actionBaseDate": "2027-11-30"
+        },
+        "calendarKnownAt": "2026-12-08T00:00:00Z"
+      },
+      "operatorChain": [
+        {
+          "op": "anchor",
+          "from": "actionBaseDate"
+        },
+        {
+          "op": "plus",
+          "period": "P4M"
+        },
+        {
+          "op": "roll",
+          "mode": "forward",
+          "calendar": "FIX-USPTO"
+        }
+      ],
+      "expected": {
+        "computed": "2028-03-30",
+        "rolled": "2028-03-30"
+      }
+    },
+    {
+      "key": "leap-bar-6m",
+      "title": "Leap year: 6-month bar = 30 May 2028",
+      "inputs": {
+        "dates": {
+          "actionBaseDate": "2027-11-30"
+        },
+        "calendarKnownAt": "2026-12-08T00:00:00Z"
+      },
+      "operatorChain": [
+        {
+          "op": "anchor",
+          "from": "actionBaseDate"
+        },
+        {
+          "op": "plus",
+          "period": "P6M"
+        },
+        {
+          "op": "roll",
+          "mode": "forward",
+          "calendar": "FIX-USPTO"
+        }
+      ],
+      "expected": {
+        "computed": "2028-05-30",
+        "rolled": "2028-05-30"
+      }
+    }
+  ],
+  "source": [
+    {
+      "kind": "office-practice",
+      "citation": "MPEP 710.02(e) (extended due date computed from the date on the action; Nov 30 -> Feb 28/29 -> Mar 30)",
+      "evidence": "V",
+      "url": "https://www.uspto.gov/web/offices/pac/mpep/s710.html",
+      "note": "Research section 3.1 [V], via the bitlaw.com MPEP copy."
+    },
+    {
+      "kind": "statute",
+      "citation": "35 U.S.C. 133 (6-month statutory maximum); 37 CFR 1.136(a)",
+      "evidence": "K"
+    },
+    {
+      "kind": "statute",
+      "citation": "35 U.S.C. 21(b); 37 CFR 1.7(a)",
+      "evidence": "K",
+      "url": "https://www.law.cornell.edu/uscode/text/35/21",
+      "note": "Saturday, Sunday or Federal holiday within the District of Columbia: next succeeding business day."
+    }
+  ]
+}

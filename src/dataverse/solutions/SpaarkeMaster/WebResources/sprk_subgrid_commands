@@ -346,22 +346,10 @@ function openDocumentUploadDialog(params, selectedControl) {
     const parentEntityName = params?.parentDisplayName ?? "";
     const containerId = params?.containerId ?? "";
 
-    // Detect Dataverse theme for the Code Page
-    var theme = "light";
-    try {
-        var bodyBg = window.getComputedStyle(document.body).backgroundColor;
-        var rgbMatch = bodyBg.match(/rgb\((\d+),\s*(\d+),\s*(\d+)\)/);
-        if (rgbMatch) {
-            var luminance = 0.299 * parseInt(rgbMatch[1]) + 0.587 * parseInt(rgbMatch[2]) + 0.114 * parseInt(rgbMatch[3]);
-            if (luminance < 128) theme = "dark";
-        }
-    } catch (_) { /* ignore */ }
-
     const dataString = "parentEntityType=" + parentEntityType +
         "&parentEntityId=" + parentEntityId +
         "&parentEntityName=" + parentEntityName +
-        "&containerId=" + containerId +
-        "&theme=" + theme;
+        "&containerId=" + containerId;
 
     const pageInput = {
         pageType: "webresource",
@@ -498,31 +486,14 @@ function Spaarke_ShowAddDocuments() {
  *   - CrmParameter: (none required)
  */
 function Spaarke_UploadDocumentsStandalone() {
-    // Detect current Dataverse theme
-    var theme = "light";
-    try {
-        var bodyBg = window.getComputedStyle(document.body).backgroundColor;
-        var rgbMatch = bodyBg.match(/rgb\((\d+),\s*(\d+),\s*(\d+)\)/);
-        if (rgbMatch) {
-            var luminance = 0.299 * parseInt(rgbMatch[1]) +
-                0.587 * parseInt(rgbMatch[2]) +
-                0.114 * parseInt(rgbMatch[3]);
-            if (luminance < 128) theme = "dark";
-        }
-    } catch (e) {
-        // Ignore theme detection failures
-    }
-
-    // Only pass theme — no parent context triggers standalone mode in the wizard.
+    // No `data` envelope: no parent context triggers standalone mode in the wizard. The page takes
+    // its theme from the stored `spaarke-theme` choice, not from a launch parameter (spec FR-14).
     // `wizard` OOB size (60%x70%, oobModalSizes.ts) — plain web resource, no
     // bundler, so this literal is kept in sync with that module manually.
-    var dataString = "theme=" + theme;
-
     Xrm.Navigation.navigateTo(
         {
             pageType: "webresource",
             webresourceName: "sprk_documentuploadwizard",
-            data: encodeURIComponent(dataString),
         },
         {
             target: 2,

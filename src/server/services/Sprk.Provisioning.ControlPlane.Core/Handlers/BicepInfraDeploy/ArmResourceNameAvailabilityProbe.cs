@@ -6,6 +6,8 @@
 // implementation. Uses:
 //   - Azure.ResourceManager.Storage: StorageExtensions.CheckStorageAccountNameAvailabilityAsync
 //   - Azure.ResourceManager.ServiceBus: ServiceBusExtensions.CheckServiceBusNamespaceNameAvailabilityAsync
+//   - Azure.ResourceManager.CognitiveServices: CognitiveServicesExtensions.CheckDomainAvailabilityAsync
+//     (custom subdomain of a Cognitive Services account — the eBilling `-cu` account)
 // Both hit the subscription-scope `/providers/Microsoft.*/checkNameAvailability`
 // endpoints — the ARM SDK returns a strongly-typed result with an
 // `IsNameAvailable` bool + `Message` string + `Reason` code, mapped 1:1 onto
@@ -30,7 +32,10 @@
 // -----------------------------------------------------------------------------
 
 using Azure;
+using Azure.Core;
 using Azure.ResourceManager;
+using Azure.ResourceManager.CognitiveServices;
+using Azure.ResourceManager.CognitiveServices.Models;
 using Azure.ResourceManager.Resources;
 using Azure.ResourceManager.ServiceBus;
 using Azure.ResourceManager.ServiceBus.Models;
@@ -84,7 +89,7 @@ public sealed class ArmResourceNameAvailabilityProbe : IResourceNameAvailability
             {
                 var conflict = await CheckOneAsync(subscription, entry, cancellationToken).ConfigureAwait(false);
                 if (conflict is not null
-                    && await ExistsInStampResourceGroupAsync(request, entry, cancellationToken).ConfigureAwait(false))
+                    && await ExistsInResourceGroupAsync(request.SubscriptionId, request.ResourceGroupName, entry, cancellationToken).ConfigureAwait(false))
                 {
                     _logger.LogInformation(
                         "H2a resource-name check: kind={Kind} name={Name} already belongs to this stamp's resource group {ResourceGroup} — not a collision",
@@ -122,8 +127,9 @@ public sealed class ArmResourceNameAvailabilityProbe : IResourceNameAvailability
     /// True when the named resource exists at its expected ID in the stamp's resource group (ARM GET 200);
     /// false on 404. Any other ARM error propagates to the caller's catch, which reports it as a conflict.
     /// </summary>
-    private async Task<bool> ExistsInStampResourceGroupAsync(
-        ResourceNameAvailabilityRequest request,
+    public async Task<bool> ExistsInResourceGroupAsync(
+        string subscriptionId,
+        string resourceGroupName,
         ResourceNameCheckEntry entry,
         CancellationToken cancellationToken)
     {
@@ -133,13 +139,20 @@ public sealed class ArmResourceNameAvailabilityProbe : IResourceNameAvailability
             {
                 case ResourceNameKind.StorageAccount:
                     await _armClient.GetStorageAccountResource(StorageAccountResource.CreateResourceIdentifier(
-                            request.SubscriptionId, request.ResourceGroupName, entry.RequestedName))
+                            subscriptionId, resourceGroupName, entry.RequestedName))
                         .GetAsync(cancellationToken: cancellationToken).ConfigureAwait(false);
                     return true;
 
                 case ResourceNameKind.ServiceBusNamespace:
                     await _armClient.GetServiceBusNamespaceResource(ServiceBusNamespaceResource.CreateResourceIdentifier(
-                            request.SubscriptionId, request.ResourceGroupName, entry.RequestedName))
+                            subscriptionId, resourceGroupName, entry.RequestedName))
+                        .GetAsync(cancellationToken).ConfigureAwait(false);
+                    return true;
+
+                case ResourceNameKind.CognitiveServicesSubdomain:
+                    // The account name equals its custom subdomain (customer.bicep / content-understanding.bicep).
+                    await _armClient.GetCognitiveServicesAccountResource(CognitiveServicesAccountResource.CreateResourceIdentifier(
+                            subscriptionId, resourceGroupName, entry.RequestedName))
                         .GetAsync(cancellationToken).ConfigureAwait(false);
                     return true;
 
@@ -190,6 +203,21 @@ public sealed class ArmResourceNameAvailabilityProbe : IResourceNameAvailability
                     var reason = value.Reason?.ToString() ?? "Unknown";
                     var message = value.Message ?? "(no message)";
                     return $"{reason}: {message}";
+                }
+
+            case ResourceNameKind.CognitiveServicesSubdomain:
+                {
+                    var content = new CognitiveServicesDomainAvailabilityContent(
+                        entry.RequestedName, new ResourceType("Microsoft.CognitiveServices/accounts"))
+                    {
+                        Kind = "AIServices",
+                    };
+                    var response = await subscription.CheckDomainAvailabilityAsync(content, cancellationToken)
+                        .ConfigureAwait(false);
+                    var value = response.Value;
+                    if (value.IsSubdomainAvailable == true) return null;
+                    var reason = string.IsNullOrWhiteSpace(value.Reason) ? "SubdomainUnavailable" : value.Reason;
+                    return $"SubdomainUnavailable: {reason}";
                 }
 
             case ResourceNameKind.KeyVault:

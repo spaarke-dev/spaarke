@@ -1,6 +1,6 @@
 # Field Mapping Admin Guide
 
-> **Last Updated**: 2026-07-09
+> **Last Updated**: 2026-12-08 (field-mapping-server-write-path-r1 task 062: how values are filled)
 > **Purpose**: How a maker authors field-mapping profiles and rules in the native Dataverse form — no code, no custom PCF — so fields auto-populate when a wizard creates a new Event, Invoice, Report Card, or other child record from a Matter or Project.
 > **Audience**: Admin / maker (no developer involvement required for authoring new mappings)
 
@@ -30,7 +30,17 @@ There is **no custom admin app or PCF control** for this. Profiles and rules are
 | Copy config | `sprk_sourcefield`, `sprk_targetfield`, `sprk_sourcefieldtype`, `sprk_targetfieldtype` |
 | Default config | `sprk_defaultvalue` (literal, ≤100 chars) |
 | Concat/Template config | `sprk_expression` (format string, ≤2000 chars) with `{sprk_field}` placeholders |
-| When mappings apply | **Creation time only** — the moment a wizard creates the child record. Existing records are refreshed only via the manual "Push Updates to Related Records" ribbon button (unchanged, separate mechanism). |
+| Sync Mode | `sprk_syncmode` (choice: One-time / Manual Refresh), a Copy rule's setting. **New rules default to One-time**, which the "Push field updates" action skips; set Manual Refresh for a field the push should update. |
+| When mappings apply | **At creation, on the server**: every create through Spaarke (wizards, the Console, Office) fills mapped fields the creator left empty. A record created natively (a model-driven form, quick create, import) is filled by the Repair pass within about 10 minutes. Existing records change only through "Push field updates" (Copy rules at Manual Refresh). See "How values are filled" below. |
+
+## How values are filled
+
+- **Fill-only.** A mapping fills a field only when the creator left it empty. A value the user or wizard entered is never overwritten at create.
+- **On the server.** Mapping runs in the Spaarke API when a record is created through Spaarke. There is no mapping in the browser and no preview.
+- **Native creates are filled later.** A record created outside Spaarke (a model-driven form, quick create, an import) gets its mapped fields from the Repair pass, which runs every 5 minutes, within about 10 minutes of the create. Until then those fields are empty.
+- **Existing records change only on a push.** "Push field updates" (Step 2a) re-applies Copy rules whose Sync Mode is Manual Refresh, overwriting the childs value. Default, Concat and Template rules are create-time only.
+- **Do not add a relationship mapping for a field a rule owns.** In the maker portal a table relationship has its own *Mappings*. Never map a column there that a field-mapping rule targets: a native form would fill it from the relationship, the Repair pass would then keep that value, and the field would have two owners that can disagree.
+- **Use a quick view when the child only needs to show the parents value.** A rule copies the value into the childs own field, which is right when the child needs its own copy (to filter, report or secure on it, or to keep it when the parent changes). To show the parents current value, add a quick view form of the parent to the childs form instead: it is always current and needs no rule and no push.
 
 ---
 
@@ -65,12 +75,28 @@ For each field you want to inherit, add one row to the `sprk_fieldmappingrule` s
 | **Source Field** (`sprk_sourcefield`) | Copy | Logical name on the **source** (parent) entity |
 | **Target Field** (`sprk_targetfield`) | Copy | Logical name on the **target** (child) entity |
 | **Source Field Type** / **Target Field Type** | Copy | Set to **Lookup** when either field is a lookup column (this drives `@odata.bind` binding for lookup-to-lookup copies); otherwise leave as the scalar type |
+| **Sync Mode** (`sprk_syncmode`) | Copy | **Set this on every Copy rule** — see the step below. A new rule defaults to **One-time** |
 | **Default Value** (`sprk_defaultvalue`) | Default | The literal string written to the target field |
 | **Expression** (`sprk_expression`) | Concat, Template | The format string — see the placeholder syntax below |
 
 5. Save each rule.
 
 **Expected output**: the subgrid lists one row per rule, with Mapping Type, Source Field / Target Field (or Default Value / Expression), Execution Order, and Is Active visible as columns.
+
+### Step 2a: Set Sync Mode on each Copy rule
+
+A Copy rule's **Sync Mode** says whether a push updates the field on existing records. A push runs from the record's Family view (the "Push Updates to Related Records" button opens it): its "Push field updates" action previews the changes, then applies them. Choose Sync Mode per rule:
+
+- **Manual Refresh** — for a field the parent may change later and the push should update on its existing children.
+- **One-time** — for a field copied only when the child record is created (the value is never refreshed by a push).
+
+**New rules default to One-time, so a push skips a new rule until you set it to Manual Refresh.** Three classes are decided by the system; leave them at One-time: Assigned-To columns are pushed only by "Update Assigned To" (the push with Assigned-To included), whatever their Sync Mode; display copies (for example an invoice's attorney and paralegal display columns) are never pushed; and filing columns (the lookup that files a child under its parent, or the regarding pair) stay One-time, because a push at Manual Refresh would re-file the child. Default, Concat and Template rules are create-time rules and are never pushed.
+
+The push preview lists each plain-data Copy rule it skipped because of One-time, by its target field, so you can see which rule did nothing. Set Sync Mode on the rule's form.
+
+`scripts/Set-FieldMappingRuleSyncMode.ps1` is an operator tool for an environment upgrade, not a per-rule fix: it sets **every** active Copy rule in the environment, across all profiles, to the value its class calls for (plain data to Manual Refresh), so it also overrides a plain-data rule you deliberately left at One-time. It needs PowerShell 7 and the operator's Azure CLI sign-in, is a dry run by default, writes only with `-Apply` (which re-reads each row it wrote), and `-Verify` checks every Copy rule and exits 1 while any is off its class. Run it with `-Apply` on a live environment only with the environment owner's OK.
+
+**Expected output**: each Copy rule you want pushed shows Sync Mode = Manual Refresh; the push preview no longer names it.
 
 ---
 
@@ -157,6 +183,22 @@ Every rule is `sprk_isactive = true`, and both the Matter → Event profile and 
 
 ---
 
+## Email subject and body from an analysis (filled when the email is sent)
+
+A profile from **Analysis** to **Communication** fills an email's subject and body when the email is sent, not when a record is created:
+- The email must be one a user sends, filed under exactly one analysis. The Analysis wizard's "Send email" step lets the user leave the subject and message empty for this.
+- Only an **empty** subject or body is filled. A value the user typed is never replaced.
+- The server reads the analysis as the sending user. If that user cannot read the analysis, nothing is filled; a mapped column they cannot read is not used.
+- If the subject or body is still empty after the fill, the email is not sent, and the wizard tells the user.
+
+To configure it, create a profile with Source Record Type **Analysis** and Target Record Type **Communication**. Add Copy rules whose Target Field is `sprk_subject` (Text) or `sprk_body` (Memo), for example `sprk_name` → `sprk_subject` and `sprk_description` → `sprk_body`.
+
+A mapped subject longer than 2,000 characters, or a body longer than 100,000, is not used.
+
+**Communication needs a `sprk_recordtype_ref` row.** Its values are: logical name `sprk_communication`, type code `COMM`, display-name field `sprk_name`, regarding field `sprk_regardingcommunication`, and no record-number field. Provisioning's record-type seeder creates it if it is missing, on every provisioning run, upgrade runs included. An environment gets the row only from a run made after the provisioning worker was redeployed with this seeder change. Until then, add the row by hand with those values before creating the profile. Dev got its row on 2026-11-25.
+
+---
+
 ## How this relates to "set regarding" (RegardingResolver)
 
 Field mapping only fires when the wizard already knows the **parent** record — that parent is the mapping's *source*. That linkage comes from the **RegardingResolver** control (the "set-regarding" picker), not from this framework:
@@ -226,11 +268,17 @@ A **Default** rule sets `"sprk_mapping_type": 1` + `"sprk_defaultvalue": "…"`.
 |---|---|---|
 | A new child record doesn't inherit any mapped fields | The profile isn't active | Open the profile, confirm `sprk_isactive` is checked. |
 | A new child record doesn't inherit any mapped fields | No `sprk_recordtype_ref` row exists for the source and/or target entity | Ask a developer to check the full `sprk_recordtype_ref` table (not a filtered query — a missing row won't show up in a search) and add the missing registry row if the entity is genuinely new. This happened for Report Card during initial seeding and required a developer-added registry row before a profile could reference it at all. |
+| Communication cannot be picked as a profile's Target Record Type | The environment has no `sprk_communication` row in `sprk_recordtype_ref` (no provisioning run since the worker got the seeder change) | Add the row with the values in "Email subject and body from an analysis", then create the profile. |
+| A push does not update a field I mapped | The rule's Sync Mode is One-time (the default for a new rule), so the push skips it; the push preview names the field | Set the rule's Sync Mode to Manual Refresh on its form (Step 2a). A filing or Assigned-To rule is not named here: see Step 2a for those classes. |
+| A push or Repair does not set a matter, project or other record link on some documents (an email file or an email attachment), but does on the others, with a warning that the rule "was skipped for an email document" | Expected (field-mapping-server-write-path-r1 task 080): an email document's record links follow its email, so a field-mapping rule never writes them. A document counts as an email document when it is an email archive, or has a related communication or a parent document. Its other fields are still mapped. A rule onto the parent document or related communication is never applied to any document | Nothing to fix. An email document's record links are set when it is created from its email, in its `sprk_related*` columns (matter into Related Matter, and so on). Re-filing the email communication to another matter, project or other owning record, or unfiling it, moves them too: every record the email is filed to, organizations and people included (word-add-in-r1 task 154). A change to only the email's organization or person does not move them at once: they follow with the next such re-file, or with the alignment pass once it ships (word-add-in-r1 task 158). Do not add or change a rule to set these links. |
 | A specific field doesn't inherit, but others on the same profile do | That rule is inactive, or its `sprk_executionorder`/config is wrong | Open the individual rule; confirm `sprk_isactive` is checked and the mapping-type-specific fields (Source/Target Field for Copy, Default Value for Default, Expression for Concat/Template) are populated. |
 | A lookup field is left blank on the new record, but the source clearly had a value | `sprk_sourcefieldtype` and/or `sprk_targetfieldtype` aren't set to **Lookup** | Edit the rule and set both field-type columns to Lookup — a Copy rule between two lookup fields needs the type flags set correctly for the engine to build the `@odata.bind` binding instead of attempting a plain scalar copy. |
 | A Copy rule targets a field that doesn't exist on the target entity | Field names copied from another target's rule set without checking the actual target schema (see the field-name divergence note above) | Verify the target entity's real logical field name before saving the rule; correct the Target Field value. |
 | A Concat/Template field is shorter than expected, missing a segment | One `{sprk_field}` placeholder didn't resolve (typo'd field name, or the parent record's value for that field was empty) | Re-check every placeholder in `sprk_expression` against the actual source entity's field names; check the source record actually has a value in that field. The engine omits unresolved tokens silently (with only a background warning) rather than erroring, so a typo won't be obvious from the output alone. |
 | A Concat/Template rule doesn't populate anything | The rule's target field is a lookup | Concat/Template can only write to text/memo targets; change the target field or switch the rule to Copy against a compatible scalar field. |
+| A field-secured value from the parent now shows on child records to people who cannot see it on the parent | Expected (owner 2026-11-26 and 2026-11-27): a mapped value from the record the child is filed under is copied whatever the source column's field security, and whether or not the person creating, sending or pushing can read it. This holds on create, on an email sent from an analysis (the analysis is the email's first association), on "Push Updates to Related Records" and on Repair. A push copies this way only for children filed under the source through a listed filing link, for example an event's Regarding Matter. Other related records it reaches keep the rule. The person must still be able to read the source record itself, or nothing is copied. Each such copy is logged by rule, source column and target column. A copied value is readable by whoever can read the target column. | To keep the copy restricted, field-secure the target column too, or remove the rule. |
+| A warning says a rule "reads an access-model column, so it copies only what you can read" (or, on Repair, that it "was not applied: it reads a field-secured access-model column") | The rule's source column grants or describes access or identity: an identity, external-invite, grant or secure-root column (the closed list in the field-mapping architecture doc). On create, send and push such a rule copies only what the person can read on the source, even from the record the child is filed under. Repair does not copy it when it is field-secured. | Expected. Do not map access-model columns; remove the rule or map a business column instead. |
+| A field-secured column is not copied, with a warning that "the column it would be copied from is field-secured" | On create: the mapping source is not the record the new child is filed under (an explicit source naming another record, or the same id in another table). On "Push Updates to Related Records": the children are related to the source through a lookup that is not a listed filing link. From any other source, a field-secured source column is never copied. A column whose field security cannot be told counts as secured, and a column the person cannot read copies nothing. | Expected. File the child under the source record, or map the value from an unsecured column. |
 | Fields were correct on creation but a later edit to the parent didn't cascade | Expected — mappings only apply at child-record **creation** time | Use the existing "Push Updates to Related Records" ribbon button on the parent to manually re-push mapped fields to already-existing children; this is a separate, unchanged mechanism from creation-time mapping. |
 | A **To Do** created via the cross-wizard "Add a To Do" follow-on (from an Invoice/Report Card wizard) didn't inherit mapped fields, but the standalone "Create New To Do" wizard works | Known scope gap — the follow-on path (`createTodoRegardingChild`) doesn't yet pass the auth/BFF dependencies the engine needs, so mapping is skipped (graceful no-op) there | Create the To Do via the standalone "+" To Do wizard if inheritance is required, or ask a developer to thread `authenticatedFetch`/`bffBaseUrl` through the follow-on call sites (documented in the architecture doc's Constraints). |
 
@@ -238,5 +286,5 @@ A **Default** rule sets `"sprk_mapping_type": 1` + `"sprk_defaultvalue": "…"`.
 
 ## Related
 
-- [`docs/architecture/SPAARKE-FIELD-MAPPING-FRAMEWORK.md`](../architecture/SPAARKE-FIELD-MAPPING-FRAMEWORK.md) — technical architecture: the full code + PCF component inventory, the two tables, the BFF contract, the client engine, the four mapping types' implementation, the creation-time-vs-update-time boundary, same-entity support, and how the set-regarding **RegardingResolver** control feeds this framework
+- [`docs/architecture/SPAARKE-FIELD-MAPPING-FRAMEWORK.md`](../architecture/SPAARKE-FIELD-MAPPING-FRAMEWORK.md) — technical architecture: the full code + PCF component inventory, the two tables, the BFF contract, the server engine (`CreateTimeFieldMapping`), the four mapping types' implementation, the creation-time-vs-update-time boundary, same-entity support, and how the set-regarding **RegardingResolver** control feeds this framework
 - **RegardingResolver** (the "set-regarding" PCF that supplies the parent/source) — see the architecture doc's "PCF Hosts & the Set-Regarding Resolver" section; **AssociationResolver** is retired (2026-07)

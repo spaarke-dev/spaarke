@@ -168,6 +168,57 @@ public sealed class H5DataverseEnvAdoptionHandlerTests
 
     // ---------- helpers ----------
 
+    // ---------- eBilling (#2232): the organization id for Finance__FileStore__TenantId ----------
+
+    private const string OrganizationId = "7a1c6d2e-0b3f-4c5d-9e8f-112233445566";
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Ebilling_TheWhoAmIOrganizationId_IsRecorded(bool? ebillingDeployed)
+    {
+        var run = BuildRun();
+        run.InterStepState.EbillingDeployed = ebillingDeployed;
+        var repo = new FakeRepository(run, "etag-org");
+        var probe = new SequencedProbe(new DataverseHealthProbeResult.Reachable(OrganizationId));
+
+        var result = await BuildHandler(repo, probe).HandleAsync(BuildEnvelope(), CancellationToken.None);
+
+        result.Should().BeOfType<HandlerResult.Success>();
+        repo.LastWrittenRun!.InterStepState.DataverseOrganizationId.Should().Be(OrganizationId);
+    }
+
+    [Fact]
+    public async Task Ebilling_NotDeployed_AnAnswerWithoutAnOrganizationId_IsStillAdopted()
+    {
+        var repo = new FakeRepository(BuildRun(), "etag-org-none");
+        var probe = new SequencedProbe(new DataverseHealthProbeResult.Reachable());
+
+        var result = await BuildHandler(repo, probe).HandleAsync(BuildEnvelope(), CancellationToken.None);
+
+        result.Should().BeOfType<HandlerResult.Success>();
+        repo.LastWrittenRun!.InterStepState.DataverseOrganizationId.Should().BeNull();
+    }
+
+    [Fact]
+    public async Task Ebilling_Deployed_AnAnswerWithoutAnOrganizationId_FailsResumable_NothingAdopted()
+    {
+        var run = BuildRun();
+        run.InterStepState.EbillingDeployed = true;
+        var repo = new FakeRepository(run, "etag-org-missing");
+        var probe = new SequencedProbe(new DataverseHealthProbeResult.Reachable());
+
+        var failure = (await BuildHandler(repo, probe).HandleAsync(BuildEnvelope(), CancellationToken.None))
+            .Should().BeOfType<HandlerResult.Failure>().Subject;
+
+        failure.Class.Should().Be(FailureClass.Resumable);
+        failure.RejectionCode.Should().Be(DataverseEnvAdoptionRejectionCodes.EnvHealthCheckFailed);
+        failure.Diagnostic.Should().Contain("OrganizationId");
+        repo.LastWrittenRun!.CompletedPhases.Should().NotContain(cp => cp.Phase == "H5");
+        repo.LastWrittenRun.InterStepState.DataverseEnvUrl.Should().BeNull();
+    }
+
     private static H5DataverseEnvAdoptionHandler BuildHandler(
         FakeRepository repo, IDataverseHealthProbe probe, TimeSpan? totalTimeout = null)
         => new(

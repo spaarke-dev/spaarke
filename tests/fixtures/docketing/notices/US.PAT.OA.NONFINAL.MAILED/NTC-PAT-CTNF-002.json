@@ -1,0 +1,114 @@
+{
+  "schemaVersion": "1.0",
+  "id": "NTC-PAT-CTNF-002",
+  "synthetic": true,
+  "channel": "emailWithAttachment",
+  "email": {
+    "from": "USPTO Patent Center Notices <no-reply@notices.uspto.example>",
+    "to": [
+      "docketing@pcd-ip.example"
+    ],
+    "sentAt": "2026-12-01T12:13:00Z",
+    "subject": "Non-Final Office Action - Application 16/430125",
+    "body": "Please find attached the official communication for application 16/430125.\nThe full text is in the attached PDF. No further action has been taken on our side.\n\nDocket system notice, do not reply."
+  },
+  "attachments": [
+    {
+      "fileName": "communication-002.pdf",
+      "contentType": "application/pdf",
+      "textSource": "pdfText",
+      "text": "United States Patent and Trademark Office\nNon-Final Office Action\nDocument Code: CTNF\nMail Date: 2026-12-01\nApplication No.: 16/430125\nExaminer: Tavish Ormerod    Art Unit: 2237\nApplicant: Marrowby Optics Ltd\nAttorney Docket No.: BRX-2854\n\nClaims 1-10 and 22 are rejected for the reasons given in the detailed action below. This action is not made final.\n\nApplicant is given THREE MONTHS from the date this action was mailed to file a complete reply. Extensions may be purchased under the fee schedule, but the reply cannot be filed later than six (6) months from the mailing date. A reply that leaves a ground of rejection unaddressed may be treated as non-responsive.\n\nPlease reply to: Commissioner for Patents, Office of Correspondence."
+    }
+  ],
+  "label": {
+    "kind": "positive",
+    "actionTypeCode": "US.PAT.OA.NONFINAL.MAILED",
+    "ipType": "PATENT",
+    "office": "US",
+    "recognition": {
+      "expected": "documentCode",
+      "signals": [
+        {
+          "kind": "ifwDocumentCode",
+          "value": "CTNF",
+          "span": {
+            "part": "attachment.0",
+            "start": 81,
+            "end": 85,
+            "text": "CTNF"
+          }
+        },
+        {
+          "kind": "titlePhrase",
+          "value": "Non-Final Office Action",
+          "span": {
+            "part": "email.subject",
+            "start": 0,
+            "end": 23,
+            "text": "Non-Final Office Action"
+          }
+        }
+      ]
+    },
+    "baseDate": {
+      "kind": "mailDate",
+      "value": "2026-12-01",
+      "span": {
+        "part": "attachment.0",
+        "start": 97,
+        "end": 107,
+        "text": "2026-12-01"
+      }
+    },
+    "fields": [
+      {
+        "name": "responsePeriod",
+        "value": "P3M",
+        "span": {
+          "part": "attachment.0",
+          "start": 375,
+          "end": 387,
+          "text": "THREE MONTHS"
+        }
+      },
+      {
+        "name": "statutoryMax",
+        "value": "P6M",
+        "span": {
+          "part": "attachment.0",
+          "start": 544,
+          "end": 558,
+          "text": "six (6) months"
+        }
+      },
+      {
+        "name": "claimsRejected",
+        "value": [
+          "1-10",
+          "22"
+        ],
+        "span": {
+          "part": "attachment.0",
+          "start": 247,
+          "end": 258,
+          "text": "1-10 and 22"
+        }
+      }
+    ],
+    "assetMatch": {
+      "numberKind": "applicationNumber",
+      "normalised": "16430125",
+      "span": {
+        "part": "email.subject",
+        "start": 38,
+        "end": 47,
+        "text": "16/430125"
+      }
+    },
+    "variant": [
+      "clean-attachment",
+      "iso-date",
+      "number-no-commas"
+    ]
+  }
+}

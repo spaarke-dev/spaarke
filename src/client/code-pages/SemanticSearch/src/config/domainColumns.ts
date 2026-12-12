@@ -43,13 +43,15 @@ function renderArray(value: unknown): string {
   return typeof value === 'string' ? value : '';
 }
 
-/** Format currency value. */
+/**
+ * Format an amount. A search result carries no ISO currency code, so this is the plain number (locale grouping, two
+ * decimals) with no symbol: never a guessed currency (#3046).
+ */
 function renderCurrency(value: unknown): string {
   if (typeof value !== 'number') return '';
   return new Intl.NumberFormat(undefined, {
-    style: 'currency',
-    currency: 'USD',
     minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
   }).format(value);
 }
 

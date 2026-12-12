@@ -382,7 +382,10 @@ public class Issue1086_OfficeBackgroundWorkRestartTests
     }
 
     private static AppOnlyDocumentAnalysisJobHandler NewHandler(IAppOnlyAnalysisService analysis, IIdempotencyService idempotency) =>
-        new(analysis, idempotency, new Mock<DocumentTelemetry>().Object, NullLogger<AppOnlyDocumentAnalysisJobHandler>.Instance);
+        new(analysis, idempotency, new Mock<DocumentTelemetry>().Object, NullLogger<AppOnlyDocumentAnalysisJobHandler>.Instance,
+            new Sprk.Bff.Api.Services.Office.OfficeJobStatusService(
+            Moq.Mock.Of<Spaarke.Dataverse.IProcessingJobService>(), Moq.Mock.Of<Sprk.Bff.Api.Services.Office.IJobStatusService>(), TimeProvider.System,
+            Microsoft.Extensions.Logging.Abstractions.NullLogger<Sprk.Bff.Api.Services.Office.OfficeJobStatusService>.Instance));
 
     private static Mock<IAppOnlyAnalysisService> SucceedingAnalysis()
     {
@@ -662,7 +665,7 @@ public class Issue1086_OfficeBackgroundWorkRestartTests
         var endedOnItsOwn = true;
         try
         {
-            await foreach (var chunk in stream.StreamAsync(jobId, lastEventId, deadline.Token))
+            await foreach (var chunk in stream.StreamAsync(jobId, lastEventId, static (status, _) => Task.FromResult(status), deadline.Token))
             {
                 text.Append(Encoding.UTF8.GetString(chunk));
             }

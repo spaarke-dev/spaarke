@@ -1,0 +1,120 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task id="051" project="spaarke-ai-platform-consolidation-r1">
+  <metadata>
+    <title>Converge record lookup on one component</title>
+    <phase>5 Pairs</phase>
+    <gate>after 050</gate>
+    <status>not-started</status>
+    <rigor>FULL</rigor>
+    <rigor-reason>Tags include bff-api; refactors a live Assistant tool handler (.cs).</rigor-reason>
+    <model-tier>opus</model-tier>
+    <model-tier-reason>Security-sensitive: the Assistant path applies external-caller hide seams the target must match before anything is removed.</model-tier-reason>
+    <effort>high</effort>
+    <parallel-group>D</parallel-group>
+    <parallel-safe>false</parallel-safe>
+    <parallel-reason>May share Assistant handler DI registration and the FR-08 baseline with 050/052; runs after 050.</parallel-reason>
+    <deps>021, 050</deps>
+    <tags>bff-api, ai, refactoring</tags>
+  </metadata>
+
+  <prompt>Make the Console Assistant's record lookup reach the component Copilot uses (the records index through `RecordSearchAuthorizationFilter.SearchRecordsAsCallerAsync`). Parity test on recorded inputs first; switch only when it passes; then delete the duplicate path and shrink the FR-08 baseline.</prompt>
+  <role>SPAARKE platform developer. Follow ADRs strictly. Expert in Dataverse Search, the records index and caller-scoped row authorization.</role>
+  <goal>For record types the records index serves (matters, projects, invoices), the Assistant finds records through `SearchRecordsAsCallerAsync` (CAPABILITY-INDEX rows 43/44); the parity test passed before the switch; the duplicate path is deleted; its FR-08 baseline entry is removed.</goal>
+
+  <context>
+    <background>FR-23, #3664 (pair "Find records": records index for Copilot, widgets, Word vs Dataverse search for the Assistant); design §6 Phase 5; NFR-06. Assistant: `DataverseSearchDataHandler` (`dataverse.search_data`, Dataverse Search API as the user via `IDataverseUserClient`; frozen GA-MCP name, see `DataverseToolNameFreezeTests`; hide-only seams `AppOnlyDocumentNarrowing`, `AppOnlyInvoiceFamilyHiding`, `AppOnlyExternalVisibility`, `ExternalCallerCommunicationGuard`). Copilot: `FindRecordsTool.cs:195` → `SearchRecordsAsCallerAsync` → `IRecordSearchService`. Index content comes from 012's one writer.</background>
+    <relevant-files>
+      <file role="modify">src/server/api/Sprk.Bff.Api/Services/Ai/Handlers/DataverseSearchDataHandler.cs</file>
+      <file role="modify">tests/unit/Sprk.Bff.Api.Tests/Services/Ai/Handlers/DataverseSearchDataHandlerTests.cs</file>
+      <file role="new">tests/integration/seam/Ai/Convergence/RecordLookupParityTests.cs</file>
+      <file role="canonical-reference">src/server/api/Sprk.Bff.Api/Api/Mcp/LegalOperations/Search/FindRecordsTool.cs</file>
+      <file role="canonical-reference">src/server/api/Sprk.Bff.Api/Api/Filters/RecordSearchAuthorizationFilter.cs</file>
+      <file role="canonical-reference">src/server/api/Sprk.Bff.Api/Services/Ai/Handlers/Dataverse/DataverseToolNames.cs</file>
+    </relevant-files>
+    <dependencies>
+      <dependency task="021" status="pending">FR-08 ratchet and baseline</dependency>
+      <dependency task="050" status="pending">Parity-test shape and folder; serial on shared files</dependency>
+    </dependencies>
+  </context>
+
+  <constraints>
+    <constraint source="project">Scope: this pair. The parity test passes before any production switch (NFR-06).</constraint>
+    <constraint source="ADR-028">Scope: the switched lookup. As the caller through `SearchRecordsAsCallerAsync`, fails closed, no app-only fallback; never call `IRecordSearchService` directly.</constraint>
+    <constraint source="ADR-039">Scope: `dataverse.search_data`. Frozen name and argument shape stay; tables the records index does not serve keep Dataverse Search.</constraint>
+    <constraint source="ADR-013">Scope: the handler. No AI-internal type beyond the shrinking FR-08 baseline.</constraint>
+    <constraint source="ADR-015">Scope: logs and fixtures. Query length, counts, timings; synthetic inputs.</constraint>
+    <constraint source="project">The implementer states the Placement Justification in the PR (`.claude/constraints/bff-extensions.md`) and verifies BFF publish size ≤ 60 MB with the per-task delta (`.claude/constraints/azure-deployment.md`).</constraint>
+    <constraint source="project">Scope: coordination. Tell mcp-r2 and uac-r2 (owner of the external-caller seams) before merge; check PR #1507 before touching `AnalysisServicesModule.cs`; run `/conflict-check`.</constraint>
+  </constraints>
+
+  <knowledge>
+    <files>
+      <file>.claude/constraints/api.md</file>
+      <file>.claude/constraints/ai.md</file>
+      <file>.claude/constraints/auth.md</file>
+      <file>src/server/api/Sprk.Bff.Api/CLAUDE.md</file>
+      <file>.claude/adr/ADR-013-ai-architecture.md</file>
+      <file>.claude/adr/ADR-028-spaarke-auth-architecture.md</file>
+      <file>.claude/adr/ADR-039-grounded-execution-closed-catalogs.md</file>
+      <file>.claude/adr/ADR-015-ai-data-governance.md</file>
+      <file>docs/adr/ADR-038-testing-strategy.md</file>
+      <file>.claude/patterns/CAPABILITY-INDEX.md</file>
+    </files>
+    <patterns>
+      <pattern name="Record search as caller" location="src/server/api/Sprk.Bff.Api/Api/Mcp/LegalOperations/Search/FindRecordsTool.cs">Validate input, call the as-caller method, map the outcome.</pattern>
+      <pattern name="Endpoint definition and filters" location=".claude/patterns/api/endpoint-filters.md">Where the access decision lives (see also api/endpoint-definition.md).</pattern>
+      <pattern name="Streaming endpoints" location=".claude/patterns/ai/streaming-endpoints.md">AI tag mapping.</pattern>
+    </patterns>
+  </knowledge>
+
+  <steps mode="directional">
+    <step order="1">List the Assistant tool rows and prompts that look up matters, projects or invoices; confirm they reach `DataverseSearchDataHandler`; record in notes.</step>
+    <step order="2">Record inputs: synthetic queries per record type, callers (internal, external, no access), today's ids from both paths.</step>
+    <step order="3">Write `RecordLookupParityTests` (ids, order, hidden/denied outcomes, external callers); it must pass before step 4.</step>
+    <step order="4">Switch: when every requested table is served by the records index, route through `SearchRecordsAsCallerAsync`; other tables stay on Dataverse Search.</step>
+    <step order="5">Delete the code the switch replaced and its dead tests; remove the FR-08 baseline entry.</step>
+    <step order="6">Run tests: parity, DataverseSearchDataHandlerTests, DataverseToolNameFreezeTests, regression/RecordSearch, tests/Spaarke.ArchTests.</step>
+    <step order="7">Update TASK-INDEX.md: change this task's status cell to `✅ [done]`.</step>
+    <step order="8">If any deviations from plan, document in projects/spaarke-ai-platform-consolidation-r1/notes/</step>
+  </steps>
+
+  <escalation>
+    <trigger>If the parity test differs for any caller (especially an external caller seeing a row the Assistant path hides), STOP and escalate with the diff.</trigger>
+    <trigger>If step 1 finds no Assistant record lookup other than the generic `search_data`, STOP and ask the owner whether step 4's routing is the intended convergence.</trigger>
+    <trigger>If the records index is not yet filled by 012's writer on dev, record it and ask before switching.</trigger>
+  </escalation>
+
+  <justification>
+    <existing>Target: CAPABILITY-INDEX rows 43/44. notes/reuse-scan.md: no parity-test row. Only new file: the parity test.</existing>
+    <extension>No: no test compares Dataverse Search with the records index for one caller.</extension>
+    <cost-of-doing-nothing>NFR-06 blocks the switch, so the Assistant and Copilot keep finding different records (#3664).</cost-of-doing-nothing>
+  </justification>
+
+  <tools>
+    <tool name="dotnet">Build and test Sprk.Bff.Api, Sprk.Bff.Api.Tests, Spaarke.ArchTests</tool>
+    <tool name="gh">PR #1507 check; notices</tool>
+  </tools>
+
+  <outputs>
+    <output type="code">src/server/api/Sprk.Bff.Api/Services/Ai/Handlers/DataverseSearchDataHandler.cs</output>
+    <output type="test">tests/integration/seam/Ai/Convergence/RecordLookupParityTests.cs</output>
+    <output type="docs">projects/spaarke-ai-platform-consolidation-r1/notes/051-record-lookup-parity.md</output>
+  </outputs>
+
+  <acceptance-criteria>
+    <criterion testable="true">The parity test passes on the recorded inputs before the switch commit; the run is recorded in notes.</criterion>
+    <criterion testable="true">For an internal caller and a query over matters, projects or invoices, the Assistant returns the same ids in the same order as `spaarke_find_records`.</criterion>
+    <criterion testable="true">Negative: an external caller gets no row the Assistant path hid before (communication family, invoice family, external visibility).</criterion>
+    <criterion testable="true">Negative: a caller without identity or token gets a fail-closed error, never app-only results.</criterion>
+    <criterion testable="true">A query over a table the index does not serve still returns Dataverse Search results; the tool name is unchanged.</criterion>
+    <criterion testable="true">The FR-08 baseline entry is removed and the ratchet passes.</criterion>
+    <criterion testable="true">Cover the stated contract plus the edge cases named above; anything beyond needs a one-line justification in task notes.</criterion>
+  </acceptance-criteria>
+
+  <notes>Spec FR-23, NFR-06; #3664. A parity gap caused by missing index data (012, 042) is a data issue, not a reason to keep both paths.</notes>
+
+  <execution>
+    <skill>.claude/skills/task-execute/SKILL.md</skill>
+    <protocol>Before starting, load all files listed in &lt;knowledge&gt;&lt;files&gt;. Follow task-execute for the pre-execution checklist.</protocol>
+  </execution>
+</task>

@@ -205,6 +205,20 @@ public class TrackingTokenRungTests
         matches.Should().ContainSingle().Which.Target!.Id.Should().Be(matterId);
     }
 
+    // The send path's muted footer (owner feedback 2026-12-03): the inline style does not hide the token from the rung.
+    [Fact]
+    public async Task Evaluate_TokenInTheMutedHtmlFooter_IsExtractedAndVerified()
+    {
+        var matterId = Guid.NewGuid();
+        var token = _signer.AddValid("sprk_matter", matterId);
+
+        var matches = await _rung.EvaluateAsync(
+            Body(html: $"<p>Reply.</p>\n<p style=\"{Sprk.Bff.Api.Services.Communication.CommunicationService.HtmlFooterStyle}\">This message is filed with Spaarke regarding Acme v Beta. Ref: {token}</p>"),
+            new AssociationContext(), CancellationToken.None);
+
+        matches.Should().ContainSingle().Which.Target!.Id.Should().Be(matterId);
+    }
+
     // ── Extra: verified token whose RecordType has no RegardingFieldMap entry → skipped (trigger #2) ──────
 
     [Fact]

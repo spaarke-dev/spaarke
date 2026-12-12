@@ -8,16 +8,23 @@
  * now resolve from the package's `../../types/todoScoringTypes`. Sibling cards
  * (`./PriorityScoreCard`, `./EffortScoreCard`) stay folder-local.
  *
+ * #3122 — the dialog frame (surface, title row, loading / error states, footer
+ * row), the Analysis card and the suggested-action rows are the shared
+ * `AISummaryDialogFrame` / `AISummaryAnalysisCard` / `AISuggestedActionsList`
+ * from `@spaarke/ui-components`, which the LegalWorkspace activity-feed dialog
+ * composes too. What stays here: the scoring grid, the to-do subtitle, the
+ * footer Close button and the scoring-action icons.
+ *
  * Layout:
- *   DialogTitle: SparkleRegular + "AI Summary" + subtitle + dismiss button
- *   DialogContent: scoring grid (PriorityScoreCard | EffortScoreCard), analysis
+ *   Title: SparkleRegular + "AI Summary" + subtitle + dismiss button
+ *   Content: scoring grid (PriorityScoreCard | EffortScoreCard), analysis
  *     card, suggested-actions list
- *   DialogActions: Close button
+ *   Actions: Close button
  *
  * Design constraints:
  *   - ALL colours from Fluent UI v9 semantic tokens — zero hardcoded hex/rgb
  *   - Icon-only buttons MUST have aria-label
- *   - Fluent v9 Dialog components only; @fluentui/react-icons only
+ *   - Fluent v9 components only; @fluentui/react-icons only
  *
  * Wire-up:
  *   The consuming component owns the scoring data hook and passes props. The
@@ -25,28 +32,8 @@
  */
 
 import * as React from 'react';
+import { Button, Text, makeStyles, tokens } from '@fluentui/react-components';
 import {
-  Dialog,
-  DialogSurface,
-  DialogBody,
-  DialogTitle,
-  DialogContent,
-  DialogActions,
-  Button,
-  Spinner,
-  Card,
-  CardHeader,
-  Text,
-  MessageBar,
-  MessageBarBody,
-  MessageBarActions,
-  makeStyles,
-  shorthands,
-  tokens,
-} from '@fluentui/react-components';
-import {
-  SparkleRegular,
-  DismissRegular,
   ArrowUpRegular,
   PersonSwapRegular,
   MoneyRegular,
@@ -54,6 +41,12 @@ import {
   FolderOpenRegular,
 } from '@fluentui/react-icons';
 import type { FluentIcon } from '@fluentui/react-icons';
+import {
+  AISummaryDialogFrame,
+  AISummaryAnalysisCard,
+  AISuggestedActionsList,
+  type IAISuggestedActionItem,
+} from '@spaarke/ui-components';
 import { PriorityScoreCard } from './PriorityScoreCard';
 import { EffortScoreCard } from './EffortScoreCard';
 import type {
@@ -101,31 +94,7 @@ function resolveActionIcon(iconKey: ITodoScoringAction['icon']): FluentIcon {
 // ---------------------------------------------------------------------------
 
 const useStyles = makeStyles({
-  // ── Dialog surface ─────────────────────────────────────────────────────────
-  dialogSurface: {
-    maxWidth: '640px',
-    width: '92vw',
-  },
-
-  // ── Title row ─────────────────────────────────────────────────────────────
-  titleRow: {
-    display: 'flex',
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: tokens.spacingHorizontalS,
-    flex: '1 1 0',
-    minWidth: 0,
-  },
-  titleIcon: {
-    color: tokens.colorBrandForeground1,
-    fontSize: '20px',
-    flexShrink: 0,
-  },
-  titleText: {
-    fontWeight: tokens.fontWeightSemibold,
-    color: tokens.colorNeutralForeground1,
-    flexShrink: 0,
-  },
+  // The to-do subtitle sits in the title row and truncates.
   titleSubtitle: {
     overflow: 'hidden',
     textOverflow: 'ellipsis',
@@ -133,27 +102,6 @@ const useStyles = makeStyles({
     color: tokens.colorNeutralForeground3,
     minWidth: 0,
     flex: '1 1 0',
-  },
-
-  // ── Content area ──────────────────────────────────────────────────────────
-  contentArea: {
-    display: 'flex',
-    flexDirection: 'column',
-    gap: tokens.spacingVerticalM,
-    paddingTop: tokens.spacingVerticalXS,
-    paddingBottom: tokens.spacingVerticalXS,
-  },
-
-  // ── Loading state ─────────────────────────────────────────────────────────
-  loadingContainer: {
-    display: 'flex',
-    flexDirection: 'column',
-    alignItems: 'center',
-    justifyContent: 'center',
-    paddingTop: tokens.spacingVerticalXXL,
-    paddingBottom: tokens.spacingVerticalXXL,
-    gap: tokens.spacingVerticalS,
-    minHeight: '200px',
   },
 
   // ── Scoring grid: 2-column, stacks on narrow ──────────────────────────────
@@ -166,105 +114,11 @@ const useStyles = makeStyles({
       gridTemplateColumns: '1fr',
     },
   },
-
-  // ── Analysis card ─────────────────────────────────────────────────────────
-  analysisCard: {
-    backgroundColor: tokens.colorNeutralBackground2,
-    ...shorthands.borderColor(tokens.colorNeutralStroke2),
-  },
-  analysisCardHeader: {
-    paddingBottom: tokens.spacingVerticalXS,
-  },
-  analysisText: {
-    color: tokens.colorNeutralForeground1,
-    lineHeight: tokens.lineHeightBase400,
-  },
-  mockDataNotice: {
-    display: 'block',
-    color: tokens.colorNeutralForeground4,
-    fontStyle: 'italic',
-    marginTop: tokens.spacingVerticalXS,
-  },
-
-  // ── Suggested actions section ─────────────────────────────────────────────
-  suggestedActionsSection: {
-    display: 'flex',
-    flexDirection: 'column',
-    gap: tokens.spacingVerticalXS,
-  },
-  suggestedActionsLabel: {
-    fontWeight: tokens.fontWeightSemibold,
-    color: tokens.colorNeutralForeground2,
-  },
-  actionsList: {
-    display: 'flex',
-    flexDirection: 'column',
-    gap: tokens.spacingVerticalXXS,
-    paddingLeft: '0px',
-    margin: '0px',
-    listStyleType: 'none',
-  },
-  actionItem: {
-    display: 'flex',
-    flexDirection: 'row',
-    alignItems: 'center',
-  },
-  actionButton: {
-    justifyContent: 'flex-start',
-    paddingLeft: tokens.spacingHorizontalS,
-    paddingRight: tokens.spacingHorizontalS,
-    color: tokens.colorBrandForeground1,
-    ':hover': {
-      backgroundColor: tokens.colorNeutralBackground2Hover,
-      color: tokens.colorBrandForeground2,
-    },
-  },
-
-  // ── Footer actions row ────────────────────────────────────────────────────
-  footerDivider: {
-    borderTopWidth: '1px',
-    borderTopStyle: 'solid',
-    borderTopColor: tokens.colorNeutralStroke2,
-    paddingTop: tokens.spacingVerticalS,
-    display: 'flex',
-    justifyContent: 'flex-end',
-  },
 });
 
 // ---------------------------------------------------------------------------
 // Sub-components
 // ---------------------------------------------------------------------------
-
-/** Single suggested action button */
-interface ISuggestedActionItemProps {
-  action: ITodoScoringAction;
-  onActionClick: (label: string) => void;
-}
-
-const SuggestedActionItem: React.FC<ISuggestedActionItemProps> = React.memo(({ action, onActionClick }) => {
-  const styles = useStyles();
-  const IconComponent = resolveActionIcon(action.icon);
-
-  const handleClick = React.useCallback(() => {
-    onActionClick(action.label);
-  }, [onActionClick, action.label]);
-
-  return (
-    <li className={styles.actionItem}>
-      <Button
-        appearance="subtle"
-        size="small"
-        icon={<IconComponent aria-hidden="true" />}
-        className={styles.actionButton}
-        onClick={handleClick}
-      >
-        {action.label}
-      </Button>
-    </li>
-  );
-});
-
-SuggestedActionItem.displayName = 'SuggestedActionItem';
 
 /** Result body: scoring grid + analysis + suggested actions */
 interface IResultBodyProps {
@@ -275,6 +129,16 @@ interface IResultBodyProps {
 const ResultBody: React.FC<IResultBodyProps> = ({ result, onActionClick }) => {
   const styles = useStyles();
 
+  // A scoring action has no id of its own: its label identifies it (and is its React key).
+  const actions = React.useMemo<IAISuggestedActionItem[]>(
+    () =>
+      result.suggestedActions.map(action => {
+        const ActionIcon = resolveActionIcon(action.icon);
+        return { id: action.label, label: action.label, icon: <ActionIcon aria-hidden="true" /> };
+      }),
+    [result.suggestedActions]
+  );
+
   return (
     <>
       {/* ── Scoring grid: Priority (left) + Effort (right) ── */}
@@ -284,38 +148,10 @@ const ResultBody: React.FC<IResultBodyProps> = ({ result, onActionClick }) => {
       </div>
 
       {/* ── Analysis card ── */}
-      <Card appearance="subtle" className={styles.analysisCard}>
-        <CardHeader
-          className={styles.analysisCardHeader}
-          header={
-            <Text size={200} weight="semibold" style={{ color: tokens.colorNeutralForeground2 }}>
-              Analysis
-            </Text>
-          }
-        />
-        <Text size={300} className={styles.analysisText}>
-          {result.analysis}
-        </Text>
-        {result.isMockData && (
-          <Text size={100} className={styles.mockDataNotice}>
-            Preview data — connect to BFF for live AI analysis
-          </Text>
-        )}
-      </Card>
+      <AISummaryAnalysisCard text={result.analysis} isMockData={result.isMockData} spacedNotice />
 
       {/* ── Suggested actions ── */}
-      {result.suggestedActions.length > 0 && (
-        <div className={styles.suggestedActionsSection}>
-          <Text size={200} className={styles.suggestedActionsLabel}>
-            Suggested actions
-          </Text>
-          <ul className={styles.actionsList} role="list" aria-label="Suggested actions">
-            {result.suggestedActions.map(action => (
-              <SuggestedActionItem key={action.label} action={action} onActionClick={onActionClick} />
-            ))}
-          </ul>
-        </div>
-      )}
+      <AISuggestedActionsList actions={actions} onActionClick={onActionClick} />
     </>
   );
 };
@@ -366,86 +202,28 @@ export const TodoAISummaryDialog: React.FC<ITodoAISummaryDialogProps> = ({
   }, []);
 
   return (
-    <Dialog
-      open={isOpen}
-      onOpenChange={(_event, data) => {
-        if (!data.open) {
-          onClose();
-        }
-      }}
+    <AISummaryDialogFrame
+      isOpen={isOpen}
+      size="wide"
+      isLoading={isLoading}
+      error={error}
+      onClose={onClose}
+      onRetry={onRetry}
+      titleAddon={
+        eventTitle && (
+          <Text size={200} className={styles.titleSubtitle} title={eventTitle}>
+            {eventTitle}
+          </Text>
+        )
+      }
+      footer={
+        <Button appearance="secondary" size="small" onClick={onClose} aria-label="Close AI Summary dialog">
+          Close
+        </Button>
+      }
     >
-      <DialogSurface className={styles.dialogSurface}>
-        <DialogBody>
-          {/* ── Title ─────────────────────────────────────────────────── */}
-          <DialogTitle
-            action={
-              <Button
-                appearance="subtle"
-                aria-label="Close AI Summary dialog"
-                size="small"
-                icon={<DismissRegular aria-hidden="true" />}
-                onClick={onClose}
-              />
-            }
-          >
-            <div className={styles.titleRow}>
-              <SparkleRegular className={styles.titleIcon} aria-hidden="true" />
-              <Text size={400} className={styles.titleText}>
-                AI Summary
-              </Text>
-              {eventTitle && (
-                <Text size={200} className={styles.titleSubtitle} title={eventTitle}>
-                  {eventTitle}
-                </Text>
-              )}
-            </div>
-          </DialogTitle>
-
-          {/* ── Content ───────────────────────────────────────────────── */}
-          <DialogContent>
-            <div className={styles.contentArea}>
-              {/* Loading state */}
-              {isLoading && (
-                <div className={styles.loadingContainer} aria-live="polite" aria-busy="true">
-                  <Spinner size="medium" />
-                  <Text size={200} style={{ color: tokens.colorNeutralForeground3 }}>
-                    Analyzing…
-                  </Text>
-                </div>
-              )}
-
-              {/* Error state */}
-              {!isLoading && error && (
-                <MessageBar intent="error" layout="multiline">
-                  <MessageBarBody>
-                    <Text size={200}>{error}</Text>
-                  </MessageBarBody>
-                  <MessageBarActions
-                    containerAction={
-                      <Button appearance="transparent" size="small" onClick={onRetry}>
-                        Retry
-                      </Button>
-                    }
-                  />
-                </MessageBar>
-              )}
-
-              {/* Result state */}
-              {!isLoading && !error && result && <ResultBody result={result} onActionClick={handleActionClick} />}
-            </div>
-          </DialogContent>
-
-          {/* ── Actions ───────────────────────────────────────────────── */}
-          <DialogActions>
-            <div className={styles.footerDivider}>
-              <Button appearance="secondary" size="small" onClick={onClose} aria-label="Close AI Summary dialog">
-                Close
-              </Button>
-            </div>
-          </DialogActions>
-        </DialogBody>
-      </DialogSurface>
-    </Dialog>
+      {result && <ResultBody result={result} onActionClick={handleActionClick} />}
+    </AISummaryDialogFrame>
   );
 };
 

@@ -1,0 +1,67 @@
+<?xml version="1.0" encoding="utf-8"?>
+<RibbonDiffXml xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
+  <CustomActions>
+    <CustomAction Id="sprk.Global.SidePaneManager.CustomAction" Location="Mscrm.GlobalTab.ApplicationCommon.Controls._children" Sequence="1">
+      <CommandUIDefinition>
+        <Button Id="sprk.Global.SidePaneManager.Button" Command="sprk.Global.SidePaneManager.Command" LabelText="" TemplateAlias="o1" />
+      </CommandUIDefinition>
+    </CustomAction>
+    <CustomAction Id="sprk.Global.SprkChat.OpenButton.CustomAction" Location="Mscrm.GlobalTab.MainTab.Actions.Controls._children" Sequence="500">
+      <CommandUIDefinition>
+        <Button Id="sprk.Global.SprkChat.OpenButton" Command="sprk.Global.SprkChat.Open.Command" LabelText="$LocLabels:sprk.SprkChat.Button.Label" Alt="$LocLabels:sprk.SprkChat.Button.Alt" ToolTipTitle="$LocLabels:sprk.SprkChat.Button.Label" ToolTipDescription="$LocLabels:sprk.SprkChat.Button.Tooltip" TemplateAlias="o1" Image16by16="/_imgs/ribbon/Chat_16.png" Image32by32="/_imgs/ribbon/Chat_32.png" ModernImage="Chat" />
+      </CommandUIDefinition>
+    </CustomAction>
+  </CustomActions>
+  <Templates>
+    <RibbonTemplates Id="Mscrm.Templates"></RibbonTemplates>
+  </Templates>
+  <CommandDefinitions>
+    <CommandDefinition Id="sprk.Global.SidePaneManager.Command">
+      <EnableRules>
+        <EnableRule Id="sprk.Global.SidePaneManager.EnableRule" />
+      </EnableRules>
+      <DisplayRules />
+      <Actions />
+    </CommandDefinition>
+    <CommandDefinition Id="sprk.Global.SprkChat.Open.Command">
+      <EnableRules>
+        <EnableRule Id="sprk.Global.SprkChat.Open.EnableRule" />
+      </EnableRules>
+      <DisplayRules />
+      <Actions>
+        <JavaScriptFunction Library="$webresource:sprk_openSprkChatPane" FunctionName="Spaarke.SprkChat.openPane">
+          <CrmParameter Value="PrimaryControl" />
+        </JavaScriptFunction>
+      </Actions>
+    </CommandDefinition>
+  </CommandDefinitions>
+  <RuleDefinitions>
+    <TabDisplayRules />
+    <DisplayRules />
+    <EnableRules>
+      <EnableRule Id="sprk.Global.SidePaneManager.EnableRule">
+        <CustomRule FunctionName="Spaarke.SidePaneManager.initialize" Library="$webresource:sprk_SidePaneManager" Default="false" />
+      </EnableRule>
+      <EnableRule Id="sprk.Global.SprkChat.Open.EnableRule">
+        <CustomRule Library="$webresource:sprk_openSprkChatPane" FunctionName="Spaarke.SprkChat.enable" Default="true"></CustomRule>
+      </EnableRule>
+    </EnableRules>
+  </RuleDefinitions>
+  <LocLabels>
+    <LocLabel Id="sprk.SprkChat.Button.Alt">
+      <Titles>
+        <Title languagecode="1033" description="Open SprkChat AI assistant" />
+      </Titles>
+    </LocLabel>
+    <LocLabel Id="sprk.SprkChat.Button.Label">
+      <Titles>
+        <Title languagecode="1033" description="SprkChat" />
+      </Titles>
+    </LocLabel>
+    <LocLabel Id="sprk.SprkChat.Button.Tooltip">
+      <Titles>
+        <Title languagecode="1033" description="Open or bring SprkChat AI assistant to focus. If SprkChat is not visible, it will be registered and opened." />
+      </Titles>
+    </LocLabel>
+  </LocLabels>
+</RibbonDiffXml>

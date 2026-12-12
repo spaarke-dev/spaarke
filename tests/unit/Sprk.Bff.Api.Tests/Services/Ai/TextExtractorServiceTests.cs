@@ -749,11 +749,11 @@ public class TextExtractorServiceTests
     {
         using var stream = CreateStream("content");
 
-        var result = await _service.ExtractAsync(stream, "file.xyz");
+        var result = await _service.ExtractAsync(stream, "file.zip");
 
         result.Success.Should().BeFalse();
         result.Method.Should().Be(TextExtractionMethod.NotSupported);
-        result.ErrorMessage.Should().Contain(".xyz");
+        result.ErrorMessage.Should().Contain(".zip");
     }
 
     [Fact]

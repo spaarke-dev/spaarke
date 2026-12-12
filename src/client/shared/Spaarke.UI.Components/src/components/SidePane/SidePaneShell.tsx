@@ -29,6 +29,7 @@
 
 import * as React from 'react';
 import { makeStyles, shorthands, tokens } from '@fluentui/react-components';
+import { thinScrollbarStyle } from '../../theme/scrollbar';
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Types
@@ -77,6 +78,7 @@ const useStyles = makeStyles({
     ...shorthands.gap('0'),
     flexGrow: 1,
     overflowY: 'auto',
+    ...thinScrollbarStyle,
   },
 });
 

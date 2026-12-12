@@ -219,7 +219,9 @@ describe.each([
 
   it('the footer override can replace the left side too', () => {
     renderWithProviders(
-      <WizardShell {...props({ embedded, footer: ctx => ({ start: <button onClick={ctx.close}>Close wizard</button> }) })} />
+      <WizardShell
+        {...props({ embedded, footer: ctx => ({ start: <button onClick={ctx.close}>Close wizard</button> }) })}
+      />
     );
     expect(screen.queryByRole('button', { name: /^cancel$/i })).toBeNull();
     expect(button('Close wizard')).toBeInTheDocument();
@@ -266,7 +268,11 @@ describe.each([
   it("showSkippedSteps: Skip marks the step 'skipped' (no tick); Next later turns it completed", () => {
     renderWithProviders(
       <WizardShell
-        {...props({ embedded, showSkippedSteps: true, steps: [step('a', { isSkippable: true }), step('b'), step('c')] })}
+        {...props({
+          embedded,
+          showSkippedSteps: true,
+          steps: [step('a', { isSkippable: true }), step('b'), step('c')],
+        })}
       />
     );
     fireEvent.click(button('Skip'));

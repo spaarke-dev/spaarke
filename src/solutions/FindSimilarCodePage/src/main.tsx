@@ -14,7 +14,7 @@
 
 import * as React from "react";
 import { createRoot } from "react-dom/client";
-import { FluentProvider, Spinner } from "@fluentui/react-components";
+import { FluentProvider, Spinner, tokens } from "@fluentui/react-components";
 import { resolveCodePageTheme, setupCodePageThemeListener } from "@spaarke/ui-components";
 import { resolveRuntimeConfig, initAuth, getAuthProvider, authenticatedFetch } from "@spaarke/auth";
 import { readHandoffFromUrl, handoffSeed as computeHandoffSeed } from "@spaarke/ui-components/services/surfaceHandoff";
@@ -99,7 +99,7 @@ bootstrap().catch((err) => {
   console.error("[FindSimilar] Bootstrap failed:", err);
   root.render(
     <FluentProvider theme={currentTheme} style={{ height: "100%" }}>
-      <div style={{ padding: 24, color: "red" }}>
+      <div style={{ padding: 24, color: tokens.colorPaletteRedForeground1 }}>
         Failed to initialize. Please close and try again.
       </div>
     </FluentProvider>

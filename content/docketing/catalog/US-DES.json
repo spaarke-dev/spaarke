@@ -1,0 +1,53 @@
+{
+  "schemaVersion": "1.0",
+  "catalogId": "US-DES",
+  "description": "Draft - not counsel-verified. US design patent Action and Task types used by the rules of rules/US/DES (task 208): the design grant milestone and the design term (35 U.S.C. 173; no maintenance fees, 37 CFR 1.362(b)), the continued prosecution application (CPA, 37 CFR 1.53(d)), and Hague international design applications designating the US (35 U.S.C. 381-390): the publication of the international registration, the information disclosure window of 37 CFR 1.97(b)(4) and the 12-month US refusal period. Design prosecution blocks shared with utility patents (Office actions, restriction, Quayle, appeal, allowance and issue fee, IDS at filing) use the US-PAT codes of catalog/US-PAT.json; the shared milestones are in catalog/GENERIC.json. Codes are proposals; labels are display text only.",
+  "assurance": "authored-draft",
+  "actionTypes": [
+    {
+      "code": "US.DES.GRANTED",
+      "label": "Design patent granted (grant date recorded)",
+      "kind": "milestone",
+      "scope": { "offices": ["US"], "ipTypes": ["DESIGN"] },
+      "recordsFact": "asset.dates.grant"
+    },
+    {
+      "code": "US.DES.CPA.FILED",
+      "label": "Continued prosecution application (CPA) filed",
+      "kind": "filing",
+      "scope": { "offices": ["US"], "ipTypes": ["DESIGN"] },
+      "migratedFrom": [870]
+    },
+    {
+      "code": "US.DES.HAGUE.IR.PUBLISHED",
+      "label": "International registration designating the United States published in the International Designs Bulletin",
+      "kind": "office",
+      "scope": { "offices": ["US"], "ipTypes": ["DESIGN"] },
+      "migratedFrom": [2123]
+    }
+  ],
+  "taskTypes": [
+    {
+      "code": "DES.CPA.FILE",
+      "label": "File continued prosecution application (CPA) in reply to the final rejection",
+      "category": "filing",
+      "completionOutcomes": [
+        { "outcome": "Completed", "completionAction": "US.DES.CPA.FILED" },
+        { "outcome": "NotApplicable" }
+      ],
+      "migratedFrom": [870, 871, 872, 873, 874]
+    },
+    {
+      "code": "DES.TERM.END",
+      "label": "Design patent term ends (no maintenance fees are due during the term)",
+      "category": "other",
+      "completionOutcomes": [{ "outcome": "Completed" }, { "outcome": "NotApplicable" }]
+    },
+    {
+      "code": "DES.HAGUE.REFUSAL_PERIOD.WATCH",
+      "label": "US refusal period for the Hague designation ends: check for a refusal or an allowance",
+      "category": "watch",
+      "completionOutcomes": [{ "outcome": "Completed" }, { "outcome": "NotApplicable" }]
+    }
+  ]
+}

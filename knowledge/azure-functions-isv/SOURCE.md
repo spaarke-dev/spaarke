@@ -32,3 +32,9 @@ This topic is a **reference-only** topic — no curated samples (yet). The READM
 ## Samples not curated (deliberate)
 
 No sample code copied; the README contains a canonical Bicep skeleton with all the load-bearing properties named. For runnable end-to-end samples, `Azure-Samples/functions-flex-consumption-samples` is the upstream reference (consider curating selectively in a future refresh if Spaarke needs deeper detail).
+
+---
+
+## Refresh 2026-12-11
+
+Re-checked 2026-12-11 (reference-only topic). All 8 listed Learn pages return 200 (Flex Consumption, event-driven scaling, managed identity, tenant Bicep and Architecture-guide pages updated 2026-11-16 .. 2026-12-03). Key README claims re-verified against the Flex Consumption page (still the recommended serverless plan; always-ready instances; VNet support). Outcome: **no change**.

@@ -5,6 +5,8 @@ using System.Xml.Linq;
 using Microsoft.Xrm.Sdk;
 using Microsoft.Xrm.Sdk.Query;
 using Spaarke.Dataverse;
+using Sprk.Bff.Api.Infrastructure.Dataverse;
+using Sprk.Bff.Api.Services.Dataverse;
 using Sprk.Bff.Api.Services.Finance;
 
 namespace Sprk.Bff.Api.Services.Signals;
@@ -63,6 +65,11 @@ public sealed record SignalEvaluation(
 {
     internal static SignalEvaluation Invalid { get; } =
         new(false, null, default, PredicateCompiler.DefaultQuietWindowDays, Array.Empty<SignalHit>());
+
+    /// <summary>Task 232 (D-230, #1767): the matter or project column a base-derived Threshold compared (spend, budget or utilization,
+    /// <see cref="FinanceBaseValues.IsDerived"/>), judged from the invoice and budget rows; null for every other rule. The job recalculates
+    /// the stored roll-up of each subject it raises such a Signal for, so the form shows the figure the Signal states.</summary>
+    public string? DerivedThresholdField { get; init; }
 }
 
 /// <summary>
@@ -104,14 +111,15 @@ public sealed class SignalEvaluator
     /// <summary>Days each Date Only relative bound is widened by before the per-item judgement (zones span UTC-12..UTC+14).</summary>
     internal const int DateOnlyWideningDays = 2;
 
-    /// <summary>The contact column naming who an item is FOR (D-25), on the Do-lane subjects that have one (verified live,
-    /// task 031: To Do, event and work assignment all carry <c>sprk_assignedto</c>).</summary>
+    /// <summary>The contact column naming who an item is FOR (D-25), on the Do-lane subjects that have one. To Do and event carry
+    /// <c>sprk_assignedto</c>; a work assignment's individual is its Assigned To Internal (D-129, task 227), read from
+    /// <see cref="OwnedChildWrite.ForPersonColumns"/> so the evaluator and the worklist's "mine" test cannot diverge.</summary>
     internal static readonly FrozenDictionary<string, string> AssigneeColumnBySubject =
         new Dictionary<string, string>(StringComparer.Ordinal)
         {
             ["sprk_todo"] = "sprk_assignedto",
             ["sprk_event"] = "sprk_assignedto",
-            ["sprk_workassignment"] = "sprk_assignedto",
+            ["sprk_workassignment"] = OwnedChildWrite.ForPersonColumns["sprk_workassignment"].Column,
         }.ToFrozenDictionary();
 
     /// <summary>The witness row's display text and source columns per related table (FR-48). A table not listed gives a
@@ -126,14 +134,20 @@ public sealed class SignalEvaluator
     private readonly PolicyVersionValidator _validator;
     private readonly IGenericEntityService _entities;
     private readonly SignalWriter _writer;
+    private readonly OntologyWriterDataverseClient _writerClient;
     private readonly ILogger<SignalEvaluator> _logger;
 
+    /// <param name="writerClient">Task 165b-4 (ontology-r1 Q2): the one writer-id source
+    /// (<see cref="OntologyWriterDataverseClient.GetWriterUserIdAsync"/>, cached WhoAmI), as <c>DecisionCommitService</c> takes it. Read only when a
+    /// policy reads spend and its candidates have counted invoices: counted spend keeps an invoice only when the writer created its approve record.</param>
     public SignalEvaluator(
-        PolicyVersionValidator validator, IGenericEntityService entities, SignalWriter writer, ILogger<SignalEvaluator> logger)
+        PolicyVersionValidator validator, IGenericEntityService entities, SignalWriter writer, OntologyWriterDataverseClient writerClient,
+        ILogger<SignalEvaluator> logger)
     {
         _validator = validator ?? throw new ArgumentNullException(nameof(validator));
         _entities = entities ?? throw new ArgumentNullException(nameof(entities));
         _writer = writer ?? throw new ArgumentNullException(nameof(writer));
+        _writerClient = writerClient ?? throw new ArgumentNullException(nameof(writerClient));
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
     }
 
@@ -202,7 +216,7 @@ public sealed class SignalEvaluator
             entity.AddFirst(new XElement("attribute", new XAttribute("name", column)));
         }
 
-        var rows = await RetrieveAllAsync(fetch, ct).ConfigureAwait(false);
+        var rows = await GuardRuleReadAsync(() => RetrieveAllAsync(fetch, ct), compiled).ConfigureAwait(false);
 
         var recipientDays = dateBounds.Count > 0 ? new DataverseRecipientDays(_entities, anchor) : null;
         var candidates = new List<Entity>();
@@ -223,15 +237,20 @@ public sealed class SignalEvaluator
         }
 
         // The candidates are the subjects the rule's scope selects (its 'when' and, for a triggered run, the one subject). Now the
-        // comparison: spend and budget per candidate from GROUPED aggregates (one query per base table per chunk of candidates,
-        // not one per subject), utilization in C#, then the operator and number the author declared.
+        // comparison: spend and budget per candidate from reads per chunk of candidates (never one per subject), utilization in C#,
+        // then the operator and number the author declared.
         var computed = new Dictionary<Guid, decimal>();
         var missing = new List<SignalMissingInput>();
         if (derived is not null)
         {
             var (needSpend, needBudget) = FinanceBaseValues.Needs(derived.Field);
+            // Task 165b-4: counted spend decides only from server-written sources (an invoice counts only with the writer's approve record).
+            // The writer id is a provider the reader calls lazily (round 2): only when the candidates have counted invoice rows. With none,
+            // spend is 0 and WhoAmI is not asked; with some, a fault or an empty id throws and this policy's truth is unknown this run. A
+            // policy that reads no spend never asks.
             var bases = await FinanceBaseValues.ReadAsync(
-                _entities, subject, candidates.Select(r => r.Id).ToList(), needSpend, needBudget, ct, _logger).ConfigureAwait(false);
+                _entities, subject, candidates.Select(r => r.Id).ToList(), needSpend, needBudget, _writerClient.GetWriterUserIdAsync, ct, _logger)
+                .ConfigureAwait(false);
             var judged = new List<Entity>(candidates.Count);
             foreach (var row in candidates)
             {
@@ -259,7 +278,8 @@ public sealed class SignalEvaluator
         }
 
         var clauses = ReadClauses(root);
-        var witnesses = await ReadWitnessesAsync(entity, clauses, candidates.Select(r => r.Id).ToList(), anchor, ct).ConfigureAwait(false);
+        var witnesses = await GuardRuleReadAsync(
+            () => ReadWitnessesAsync(entity, clauses, candidates.Select(r => r.Id).ToList(), anchor, ct), compiled).ConfigureAwait(false);
         var pinnedFacts = ReadPinnedFacts(clauses, anchor);
 
         var hits = new List<SignalHit>(candidates.Count);
@@ -312,7 +332,7 @@ public sealed class SignalEvaluator
                 CoreRefusalCause: refusalCause));
         }
 
-        return new SignalEvaluation(true, subject, anchor, compiled.QuietWindowDays, hits, missing);
+        return new SignalEvaluation(true, subject, anchor, compiled.QuietWindowDays, hits, missing) { DerivedThresholdField = derived?.Field };
     }
 
     // ── Base-derived Threshold (task 025b, D-122) ─────────────────────────────────────────────────────────────────
@@ -712,6 +732,52 @@ public sealed class SignalEvaluator
     private static bool IsLogicalName(string value) =>
         value.Length > 0 && char.IsAsciiLetterLower(value[0]) && value.All(c => char.IsAsciiLetterLower(c) || char.IsAsciiDigit(c) || c == '_');
 
+    /// <summary>The most characters of the Dataverse fault message carried as an unevaluable policy's reason.</summary>
+    internal const int MaxUnevaluableReasonLength = 300;
+
+    /// <summary>
+    /// ISS-064: runs one of the rule's own reads (the subject query, the witness queries). When it faults because the rule's subject or
+    /// related table, or a column the rule names, is not in this environment's schema, throws <see cref="SignalPolicyUnevaluableException"/>;
+    /// every other fault (including one naming a column the RULE does not own, such as a catalog display column or the due-date column)
+    /// propagates unchanged and fails the run.
+    /// </summary>
+    private static async Task<T> GuardRuleReadAsync<T>(Func<Task<T>> read, CompiledPredicate compiled)
+    {
+        try
+        {
+            return await read().ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException
+            && TryClassifyMissingSchema(ex, compiled.SubjectEntity, compiled.ReadColumns, out var reason))
+        {
+            throw new SignalPolicyUnevaluableException(reason, ex);
+        }
+    }
+
+    /// <summary>
+    /// ISS-064: whether <paramref name="ex"/> (or an exception it wraps) says a table or column the RULE names is not in this environment:
+    /// the subject table, a related (exists / notExists) table or any <paramref name="readColumns"/> entry, by
+    /// <see cref="DataverseSchemaFaults"/>. A timeout, a privilege refusal, a throttle or any fault about a table or column outside the
+    /// rule's read set is NOT one. <paramref name="reason"/> is the matching fault's message, capped.
+    /// </summary>
+    internal static bool TryClassifyMissingSchema(
+        Exception ex, string subjectEntity, IEnumerable<(string Entity, string Column)>? readColumns, out string reason)
+    {
+        var columns = (readColumns ?? Array.Empty<(string, string)>()).ToList();
+        var tables = columns.Select(c => c.Entity).Append(subjectEntity).Distinct(StringComparer.Ordinal).ToList();
+        if (tables.Any(t => DataverseSchemaFaults.IsMissingTableFault(ex, t))
+            || columns.Select(c => c.Column).Distinct(StringComparer.Ordinal).Any(c => DataverseSchemaFaults.IsMissingColumnFault(ex, c)))
+        {
+            var message = ex.Message ?? string.Empty;
+            for (var e = ex.InnerException; e is not null && message.Length == 0; e = e.InnerException) message = e.Message;
+            reason = message.Length <= MaxUnevaluableReasonLength ? message : message[..MaxUnevaluableReasonLength] + "...";
+            return true;
+        }
+
+        reason = string.Empty;
+        return false;
+    }
+
     /// <summary>Pages a FetchXML query to the end (paging cookie). More than <see cref="MaxPages"/> pages throws.</summary>
     private async Task<List<Entity>> RetrieveAllAsync(XDocument fetch, CancellationToken ct)
     {
@@ -760,4 +826,20 @@ public sealed class SignalEvaluator
         DateTime dateTime => DateTime.SpecifyKind(dateTime, DateTimeKind.Utc),
         _ => value,
     };
+}
+
+/// <summary>
+/// ISS-064: a policy's own read faulted because its subject or related table, or a column its rule names, is not in this environment's
+/// Dataverse schema, so it cannot be evaluated HERE. Thrown only by <see cref="SignalEvaluator"/>'s guarded rule reads; the job reports the
+/// policy as unevaluable instead of failing the run.
+/// </summary>
+internal sealed class SignalPolicyUnevaluableException : Exception
+{
+    public SignalPolicyUnevaluableException(string reason, Exception inner) : base(reason, inner)
+    {
+        Reason = reason;
+    }
+
+    /// <summary>The Dataverse fault's message, capped; names a table or column, never record data.</summary>
+    public string Reason { get; }
 }

@@ -5,11 +5,12 @@ namespace Sprk.Bff.Api.Services.Ai;
 /// </summary>
 /// <remarks>
 /// <para>
-/// Introduced for multi-container-multi-index-r1 Phase G (task 102). Replaces the static
-/// <c>AiSearchOptions.AllowedIndexes</c> array (curated in appsettings + App Service config)
-/// with a Dataverse-backed source of truth (the new <c>sprk_aisearchindex</c> catalog
-/// table). The default implementation,
-/// <see cref="DataverseAllowedIndexesProvider"/>, caches the active-row set in
+/// Introduced for multi-container-multi-index-r1 Phase G (task 102). The allowed set is the
+/// <c>AiSearchOptions.AllowedIndexes</c> array (appsettings + App Service config) plus the
+/// names of the active rows of the <c>sprk_aisearchindex</c> catalog table (#3515): a row
+/// adds an index and never narrows the settings list, because the rows are the Semantic
+/// Search picker's choice list, not the allow-list's limit. The default implementation,
+/// <see cref="DataverseAllowedIndexesProvider"/>, caches the set in
 /// <see cref="Microsoft.Extensions.Caching.Memory.IMemoryCache"/> with a 5-minute TTL.
 /// </para>
 /// <para>
@@ -23,13 +24,14 @@ namespace Sprk.Bff.Api.Services.Ai;
 public interface IAllowedIndexesProvider
 {
     /// <summary>
-    /// Returns <c>true</c> when <paramref name="indexName"/> matches an Active row in
-    /// <c>sprk_aisearchindex</c> (statecode = 0). Case-insensitive comparison.
+    /// Returns <c>true</c> when <paramref name="indexName"/> is in the appsettings
+    /// <see cref="Sprk.Bff.Api.Configuration.AiSearchOptions.AllowedIndexes"/> array OR matches an
+    /// Active row in <c>sprk_aisearchindex</c> (statecode = 0). Case-insensitive comparison.
     /// </summary>
     /// <remarks>
-    /// On a Dataverse fetch failure OR an empty active-row result, the implementation
-    /// falls back to the appsettings <see cref="Sprk.Bff.Api.Configuration.AiSearchOptions.AllowedIndexes"/>
-    /// array and emits a single WARNING log entry per cache TTL cycle (per Phase G spec §13 Q4).
+    /// On a Dataverse fetch failure OR an empty active-row result, the allowed set is the
+    /// appsettings array alone and the implementation emits a single WARNING log entry per
+    /// cache TTL cycle (per Phase G spec §13 Q4).
     /// </remarks>
     Task<bool> IsAllowedAsync(string indexName, CancellationToken ct);
 }

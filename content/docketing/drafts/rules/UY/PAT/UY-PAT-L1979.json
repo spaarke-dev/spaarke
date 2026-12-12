@@ -1,0 +1,74 @@
+{
+  "schemaVersion": "1.0",
+  "domain": "Docketing",
+  "ruleKey": "UY-PAT-L1979",
+  "version": 1,
+  "title": "Pay Grant Fees (migrated legacy rule 1979)",
+  "description": "Draft - not counsel-verified. Migrated by task 203 from the legacy rules listed in migratedFrom; codes are proposals and every roll is new content.",
+  "ruleType": "DeadlineFamily",
+  "assurance": "migrated-draft",
+  "migratedFrom": [1979],
+  "migrationConfidence": "low",
+  "gaps": ["MG-01", "MG-03", "MG-07", "MG-08", "MS-07", "MS-15"],
+  "effective": {
+    "from": "1900-01-01"
+  },
+  "governingDate": {
+    "kind": "assetDate",
+    "fact": "asset.dates.allowance"
+  },
+  "scope": {
+    "offices": ["UY"],
+    "ipTypes": ["PATENT"]
+  },
+  "match": {
+    "trigger": "ASSET.ALLOWANCE.RECORDED",
+    "tests": [
+      {
+        "attr": "asset.filingType.code",
+        "test": "in",
+        "values": ["XX-PAT-APP", "XX-PAT-NP"]
+      }
+    ]
+  },
+  "hitPolicy": "Unique",
+  "slot": "UY-PAT-L1979",
+  "members": [
+    {
+      "key": "due",
+      "taskType": "TASK.PAY_GRANT_FEES",
+      "class": "Mandatory",
+      "closureGroup": "MAIN",
+      "closeMode": "confirm",
+      "activation": {
+        "on": "trigger"
+      },
+      "gate": "Auto",
+      "formula": [
+        {
+          "op": "anchor",
+          "kind": "assetDate",
+          "fact": "asset.dates.allowance"
+        },
+        {
+          "op": "plus",
+          "period": "P60D"
+        },
+        {
+          "op": "roll",
+          "mode": "none"
+        }
+      ],
+      "terminal": true
+    }
+  ],
+  "closureGroups": [
+    {
+      "code": "MAIN",
+      "policy": "each",
+      "closeGate": "Confirm",
+      "inferred": true
+    }
+  ],
+  "sources": []
+}

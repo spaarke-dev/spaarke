@@ -1,0 +1,137 @@
+{
+  "schemaVersion": "1.0",
+  "domain": "Docketing",
+  "ruleKey": "EP-PAT-ORAL-PROC-F2310",
+  "version": 1,
+  "title": "EP oral proceedings (EPO Form 2310): hearing and preparation dates (migrated)",
+  "description": "Draft - not counsel-verified. Assembled by the migration spike (task 004) from the legacy rules listed in migratedFrom; codes are proposals and every roll is new content.",
+  "ruleType": "DeadlineFamily",
+  "assurance": "migrated-draft",
+  "migratedFrom": [
+    3918,
+    3921,
+    3922
+  ],
+  "migrationConfidence": "low",
+  "gaps": [
+    "MS-12",
+    "MS-13",
+    "MS-15",
+    "SV-01",
+    "SV-23"
+  ],
+  "effective": {
+    "from": "1900-01-01"
+  },
+  "governingDate": {
+    "kind": "actionBaseDate"
+  },
+  "scope": {
+    "offices": [
+      "EP"
+    ],
+    "ipTypes": [
+      "PATENT"
+    ]
+  },
+  "match": {
+    "trigger": "EP.PAT.ORAL_PROCEEDINGS.F2310.DATE_RECORDED",
+    "tests": []
+  },
+  "hitPolicy": "Unique",
+  "slot": "EP-PAT-ORAL-PROC-F2310",
+  "members": [
+    {
+      "key": "hearing",
+      "taskType": "PAT.ORAL_PROCEEDINGS.HEARING",
+      "class": "Mandatory",
+      "closureGroup": "HEARING",
+      "closeMode": "confirm",
+      "activation": {
+        "on": "trigger"
+      },
+      "gate": "Auto",
+      "formula": [
+        {
+          "op": "anchor",
+          "kind": "actionBaseDate"
+        },
+        {
+          "op": "roll",
+          "mode": "none"
+        }
+      ]
+    },
+    {
+      "key": "submissions",
+      "taskType": "PAT.ORAL_PROCEEDINGS.SUBMISSIONS",
+      "class": "Mandatory",
+      "closureGroup": "PREPARATION",
+      "closeMode": "confirm",
+      "activation": {
+        "on": "trigger"
+      },
+      "gate": "Auto",
+      "formula": [
+        {
+          "op": "anchor",
+          "kind": "memberDate",
+          "member": "hearing",
+          "date": "due",
+          "basis": "computed"
+        },
+        {
+          "op": "minus",
+          "period": "P2M"
+        },
+        {
+          "op": "roll",
+          "mode": "backward",
+          "calendar": "EPO"
+        }
+      ]
+    },
+    {
+      "key": "language",
+      "taskType": "PAT.ORAL_PROCEEDINGS.LANGUAGE",
+      "class": "Recommended",
+      "closureGroup": "PREPARATION",
+      "closeMode": "confirm",
+      "activation": {
+        "on": "trigger"
+      },
+      "gate": "Auto",
+      "formula": [
+        {
+          "op": "anchor",
+          "kind": "memberDate",
+          "member": "hearing",
+          "date": "due",
+          "basis": "computed"
+        },
+        {
+          "op": "minus",
+          "period": "P2M"
+        },
+        {
+          "op": "roll",
+          "mode": "backward",
+          "calendar": "EPO"
+        }
+      ]
+    }
+  ],
+  "closureGroups": [
+    {
+      "code": "HEARING",
+      "policy": "each",
+      "closeGate": "Confirm"
+    },
+    {
+      "code": "PREPARATION",
+      "policy": "each",
+      "closeGate": "Confirm"
+    }
+  ],
+  "sources": []
+}

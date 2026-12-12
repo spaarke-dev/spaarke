@@ -40,4 +40,30 @@ internal static class TestEntityCatalog
     /// <summary>Set-based convenience over <see cref="Classify(string?, Func{string, bool}, Func{string, bool})"/>.</summary>
     public static EntitySecurability Classify(string? name, IReadOnlySet<string> securable, IReadOnlySet<string> known)
         => Classify(name, securable.Contains, known.Contains);
+
+    /// <summary>
+    /// #3980: <see cref="ISecurableEntityRegistry.GetSecurableContainerOwnersAsync"/> for a double whose world states its
+    /// securable tables only through <c>ClassifyEntityAsync</c>: every securable table carries <c>sprk_containerid</c>, as
+    /// every secure root does. It answers membership only. Enumerating it (the reverse container lookup) throws, because
+    /// such a world never said which tables to scan; a test of the reverse lookup states its tables as a real set.
+    /// </summary>
+    public static IReadOnlySet<string> EverySecurableTableOwnsAContainer { get; } = new MembershipOnlySet();
+
+    private sealed class MembershipOnlySet : IReadOnlySet<string>
+    {
+        private static NotSupportedException NotListed() => new(
+            "This test world states its securable tables through ClassifyEntityAsync only, so it cannot list which tables own "
+            + "a container. Give the double a real set to test the reverse lookup.");
+
+        public bool Contains(string item) => true;
+        public int Count => throw NotListed();
+        public IEnumerator<string> GetEnumerator() => throw NotListed();
+        System.Collections.IEnumerator System.Collections.IEnumerable.GetEnumerator() => throw NotListed();
+        public bool IsProperSubsetOf(IEnumerable<string> other) => throw NotListed();
+        public bool IsProperSupersetOf(IEnumerable<string> other) => throw NotListed();
+        public bool IsSubsetOf(IEnumerable<string> other) => throw NotListed();
+        public bool IsSupersetOf(IEnumerable<string> other) => throw NotListed();
+        public bool Overlaps(IEnumerable<string> other) => throw NotListed();
+        public bool SetEquals(IEnumerable<string> other) => throw NotListed();
+    }
 }

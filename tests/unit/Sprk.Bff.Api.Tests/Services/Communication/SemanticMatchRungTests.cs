@@ -72,20 +72,25 @@ public class SemanticMatchRungTests
     }
 
     [Fact]
-    public async Task Evaluate_WritesMatchReasonsIntoProvenance()
+    public async Task Evaluate_ProvenanceStoresIdsNotDisplayValues_NoIndexMatchReasons()
     {
+        // The index's match reasons are captions/highlights of the candidate record's own name and description.
+        // Provenance stores ids, not display values, so they are not written; the candidate (Target) carries the
+        // entity + id and names are resolved for the reader at display time.
+        var matterId = Guid.NewGuid();
         _matcher.Setup(m => m.SearchAsync(It.IsAny<RecordSearchRequest>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(RungTestSupport.SearchResponse(
-                RungTestSupport.Hit(RecordEntityType.Matter, Guid.NewGuid(), 0.72, "Acme",
-                    "subject overlaps matter name", "sender is on the matter team")));
+                RungTestSupport.Hit(RecordEntityType.Matter, matterId, 0.72, "Acme Holdings Merger",
+                    "Name match: Acme Holdings Merger", "Description match: confidential merger terms")));
 
         var matches = await Build().EvaluateAsync(
             RungTestSupport.Envelope(), new AssociationContext(), CancellationToken.None);
 
         var match = matches.Should().ContainSingle().Subject;
-        match.Provenance.Should().Contain("subject overlaps matter name");
-        match.Provenance.Should().Contain("sender is on the matter team");
-        match.Provenance.Should().Contain("semantic:");
+        match.Target!.Id.Should().Be(matterId);
+        match.Provenance.Should().Be($"semantic:{RecordEntityType.Matter}:score=0.72:hybrid record-index match");
+        match.Provenance.Should().NotContain("Acme");
+        match.Provenance.Should().NotContain("confidential merger terms");
     }
 
     [Fact]

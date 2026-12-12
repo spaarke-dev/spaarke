@@ -1,0 +1,103 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task id="016" project="spaarke-rules-engine-r1">
+  <metadata>
+    <title>Volume measurements M2, M3, M6, M8</title>
+    <phase>0 Spikes and sizing (FR-40)</phase>
+    <gate>owner performance environment (A7); onboarding 003/004 results</gate>
+    <status>not-started</status>
+    <rigor>STANDARD</rigor>
+    <rigor-reason>Creates a new perf harness and note (check outputs); measurement only, run on an owner-designated environment.</rigor-reason>
+    <model-tier>sonnet</model-tier>
+    <model-tier-reason>Executes defined measurements and writes up results; reuses onboarding results where available; no design judgment (brief: sonnet/high).</model-tier-reason>
+    <effort>high</effort>
+    <parallel-group>gated</parallel-group>
+    <parallel-safe>false</parallel-safe>
+    <deps>015</deps>
+    <tags>dataverse, testing</tags>
+    <estimated-effort>10-14 hours</estimated-effort>
+  </metadata>
+
+  <prompt>On the owner performance environment, measure M2 (fact reads per second), M3 (`sprk_event` write throughput across write paths, batch sizes and parallelism, counting 429s), M6 (sweep queries over 100k-500k events) and M8 (elastic vs standard tables for the reminder delivery log and import staging) as defined in design section 15.1 (FR-40, NFR-03).</prompt>
+  <role>SPAARKE performance engineer. Expert in Dataverse service-protection limits, bulk message paths (ExecuteMultiple, CreateMultiple, UpsertMultiple) and rigorous benchmark write-ups.</role>
+  <goal>`tests/perf/docketing/` (harness, config, results) and `notes/volume-measurements.md` with M2, M3 (each path x batch size 100-1,000 x parallelism 1-32), M6 and M8 measured values and environment metadata (environment, date, capacity), a write-path and batch-size recommendation, and an M8 table-type recommendation that feeds task 306. Reuse the onboarding 003/004 results where they already measured the same thing.</goal>
+
+  <context>
+    <background>Spec FR-40, NFR-03; design section 15.1; onboarding tasks 003/004 notes; `scripts/check-dataverse-columns.ps1`. Dataverse service-protection limits via the `researcher` agent. The environment is the owner-designated perf environment (A7), never DEV and never a customer environment.</background>
+    <relevant-files>
+      <file role="new">tests/perf/docketing/ (BenchmarkDotNet or console harness, config, results)</file>
+      <file role="output">projects/spaarke-rules-engine-r1/notes/volume-measurements.md (M2/M3/M6/M8 sections)</file>
+      <file role="canonical-reference">projects/spaarke-rules-engine-r1/design.md section 15.1</file>
+      <file role="canonical-reference">projects/spaarke-data-onboarding-r1/notes/ (tasks 003/004 results; read only)</file>
+      <file role="canonical-reference">scripts/check-dataverse-columns.ps1</file>
+      <file role="canonical-reference">projects/spaarke-rules-engine-r1/notes/synthetic-portfolio.md (task 015)</file>
+    </relevant-files>
+    <dependencies>
+      <dependency task="015" status="pending">The synthetic Small portfolio to load.</dependency>
+      <dependency task="owner" status="pending">Owner-designated performance environment and OK (A7).</dependency>
+    </dependencies>
+  </context>
+
+  <constraints>
+    <constraint source="project (task brief)">Scope: every run. Run only against the owner-designated perf environment, never DEV and never a customer environment.</constraint>
+    <constraint source="project (owner directive)">Scope: loading data into the perf environment. It is a live change: owner OK before executing.</constraint>
+    <constraint source="project (task brief)">Scope: results. Each result records the environment, date and capacity.</constraint>
+    <constraint source="ADR-015">Scope: data. Synthetic data only (task 015 output).</constraint>
+    <constraint source="ADR-038">Scope: location. The harness is a perf tool under `tests/perf/docketing/`, not a KEEP-path test.</constraint>
+  </constraints>
+
+  <knowledge>
+    <files>
+      <file>projects/spaarke-rules-engine-r1/CLAUDE.md</file>
+      <file>projects/spaarke-rules-engine-r1/spec.md</file>
+      <file>projects/spaarke-rules-engine-r1/design.md</file>
+      <file>.claude/constraints/plugins.md</file>
+      <file>.claude/patterns/dataverse/plugin-structure.md</file>
+      <file>.claude/skills/dataverse-deploy/SKILL.md</file>
+      <file>.claude/constraints/testing.md</file>
+      <file>.claude/patterns/testing/unit-test-structure.md</file>
+      <file>.claude/patterns/testing/mocking-patterns.md</file>
+      <file>docs/adr/ADR-038-testing-strategy.md</file>
+      <file>.claude/agents/researcher.md</file>
+    </files>
+  </knowledge>
+
+  <steps mode="directional">
+    <step order="1" mode="prescriptive">Get the owner perf environment and the owner OK (live change).</step>
+    <step order="2">Load the Small profile, then run M2, M3, M6 and M8 (reuse onboarding results where they already measured the same thing).</step>
+    <step order="3">Write the results and recommendations: write path and batch size; elastic or standard for M8 (feeds task 306).</step>
+    <step order="4">Update TASK-INDEX.md: change this task status cell to `✅ [done]`. The bracketed ASCII token is mandatory; the emoji alone is not greppable. Then run `pwsh scripts/check-task-status-drift.ps1`.</step>
+    <step order="5">If anything deviated from the plan, document it in `projects/spaarke-rules-engine-r1/notes/` (task notes file).</step>
+  </steps>
+
+  <escalation>
+    <trigger>Live change: loading data into the perf environment needs owner OK before executing.</trigger>
+    <trigger>If no perf environment is available (A7), STOP and report blocked.</trigger>
+    <trigger>If the load needs a capacity add-on, STOP and escalate to the owner.</trigger>
+    <trigger>If 429s make M3 unbounded, STOP and escalate.</trigger>
+  </escalation>
+
+  <justification>
+    <existing>No docketing perf harness exists. Onboarding 003/004 measured bulk-load throughput (`projects/spaarke-data-onboarding-r1/notes/`); reuse its results rather than repeat them.</existing>
+    <extension>No: the onboarding harness is for load measurement; M2, M6 and M8 are engine-specific.</extension>
+    <cost-of-doing-nothing>Without it the write path, batch size and M8 table type (task 306) are guesses.</cost-of-doing-nothing>
+  </justification>
+
+  <outputs>
+    <output type="test">tests/perf/docketing/</output>
+    <output type="docs">projects/spaarke-rules-engine-r1/notes/volume-measurements.md</output>
+  </outputs>
+
+  <acceptance-criteria>
+    <criterion testable="true">The note has measured values for M2, M3 (each path x batch size x parallelism), M6 and M8, with environment metadata.</criterion>
+    <criterion testable="true">The note holds a write-path recommendation and an M8 table-type recommendation.</criterion>
+    <criterion testable="true">Negative: no run touched DEV or a customer environment.</criterion>
+    <criterion testable="true">Negative: no data was loaded without a recorded owner OK.</criterion>
+  </acceptance-criteria>
+
+  <notes>Not parallel-safe (shared perf environment).</notes>
+
+  <execution>
+    <skill>.claude/skills/task-execute/SKILL.md</skill>
+    <protocol>Before starting, load all files listed in &lt;knowledge&gt;&lt;files&gt;. Follow task-execute for the pre-execution checklist.</protocol>
+  </execution>
+</task>

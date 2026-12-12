@@ -14,6 +14,9 @@ namespace Sprk.Bff.Api.Services.Signals;
 /// no delay: AFTER step 6 (the Signal is Resolved Acted, the record written), so the trigger meets a closed Signal and leaves it
 /// alone; and on the failure path once a revision has landed but the Signal was not closed, so the condition is re-evaluated
 /// (the revision cleared it).</para>
+/// <para><b>Intake triage (spaarke-intake-pipeline-r1 task 016 review).</b> The same shape for <c>complete-triage</c>: the
+/// IntakeNeedsTriage re-evaluation that closes its non-resolving item is queued here, after step 6, and on the failure path once its
+/// stage write landed; the executor only writes.</para>
 /// <para><b>Suppression (034 hand-off).</b> After a commit resolves Signals as Dismissed, <c>SignalSuppressionService.ApplyAsync</c>
 /// runs for each affected (policy, core record) grain, or (policy, item) for a no-core item, keyed as 034 keys it.</para>
 /// <para><b>One pre-write read (task 142).</b> <see cref="SecureFamiliesAsync"/> hands the route the secure family of each Signal it
@@ -28,6 +31,8 @@ public class DecisionCommitFollowUps
 {
     private const string RevisionTable = "sprk_budgetrevision";
     private const string ReviseBudget = "revise-budget";
+    private const string IntakeRequestTable = "sprk_servicerequest";
+    private const string CompleteTriage = Actions.DecisionActionCatalog.CompleteTriageCode;
 
     private readonly SignalEvaluationTrigger _trigger;
     private readonly SignalSuppressionService _suppression;
@@ -98,6 +103,8 @@ public class DecisionCommitFollowUps
         var warnings = new List<string>();
         if (!await EnqueueRevisionsAsync(matterId, executed, ct).ConfigureAwait(false))
             warnings.Add("budget_revision_trigger_not_queued");
+        if (!await EnqueueTriageReevaluationsAsync(executed, ct).ConfigureAwait(false))
+            warnings.Add(IntakeTriageNotQueuedWarning);
 
         foreach (var (policyId, grain) in Grains(dismissed))
         {
@@ -129,9 +136,51 @@ public class DecisionCommitFollowUps
     }
 
     /// <summary>After a commit that failed before closing its Signal: the budget-revision trigger for any revision that landed,
-    /// so the condition the revision cleared is re-evaluated now. Never throws, except cancellation.</summary>
-    public virtual async Task AfterFailedCommitAsync(Guid? matterId, IReadOnlyList<DecisionCommitStep> executed, CancellationToken ct) =>
+    /// so the condition the revision cleared is re-evaluated now, and the intake triage re-evaluation for a complete-triage whose stage
+    /// write landed (a failed record still clears the item). Never throws, except cancellation.</summary>
+    public virtual async Task AfterFailedCommitAsync(Guid? matterId, IReadOnlyList<DecisionCommitStep> executed, CancellationToken ct)
+    {
         await EnqueueRevisionsAsync(matterId, executed, ct).ConfigureAwait(false);
+        await EnqueueTriageReevaluationsAsync(executed, ct).ConfigureAwait(false);
+    }
+
+    /// <summary>spaarke-intake-pipeline-r1 task 016 review: the commit warning of a completed triage whose re-evaluation was not queued (the
+    /// stage has moved; the nightly pass closes the item instead).</summary>
+    public const string IntakeTriageNotQueuedWarning = "intake_triage_reevaluation_not_queued";
+
+    /// <summary>The intake requests whose triage a commit's <c>complete-triage</c> step completed (its landed <c>sprk_servicerequest</c> write).</summary>
+    internal static IReadOnlyList<Guid> LandedTriages(IReadOnlyList<DecisionCommitStep> executed) =>
+        executed.Where(s => s.Code == CompleteTriage)
+            .SelectMany(s => s.Written)
+            .Where(w => w.Entity == IntakeRequestTable)
+            .Select(w => w.Id)
+            .Distinct()
+            .ToList();
+
+    /// <summary>
+    /// spaarke-intake-pipeline-r1 task 016 review finding 2: <c>complete-triage</c> moves its request out of Needs triage and resolves no
+    /// Signal (<c>ResolvesSignal</c> false), so its item is closed ConditionCleared by a re-evaluation. That trigger is queued HERE, as the
+    /// budget-revision one is: after step 6 linked the Signal to the record (a re-evaluation that ran earlier closed the Signal before the
+    /// link, left it unlinked and made the commit report <c>closed_during_review</c>), or after a failed commit whose stage write landed.
+    /// The key family is the one the run uses (<c>signal-eval-intake-needs-triage-{request}-{source}</c>), the source being the request
+    /// itself: the follow-up knows the landed write, not the Signal. A false is a delay, never a lost event (the nightly pass).
+    /// </summary>
+    private async Task<bool> EnqueueTriageReevaluationsAsync(IReadOnlyList<DecisionCommitStep> executed, CancellationToken ct)
+    {
+        var all = true;
+        foreach (var request in LandedTriages(executed))
+        {
+            if (!await _trigger.EnqueueAsync(SignalTriggerKind.IntakeNeedsTriage, IntakeRequestTable, request, request, ct: ct).ConfigureAwait(false))
+            {
+                _logger.LogWarning(DecisionCommitEvents.AfterRecordFailed,
+                    "Decision commit: the triage re-evaluation of intake request {RequestId} was not queued; the nightly pass will evaluate it.",
+                    request);
+                all = false;
+            }
+        }
+
+        return all;
+    }
 
     /// <summary>
     /// Ontology task 142 (child-record contract C9): BEFORE the commit's first write, the secure family of each Signal the decision

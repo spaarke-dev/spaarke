@@ -1,0 +1,144 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task id="506" project="spaarke-rules-engine-r1">
+  <metadata>
+    <title>Field extraction service</title>
+    <phase>2 Auto docketing from email and documents</phase>
+    <gate>D-DK-17 recorded (U-02)</gate>
+    <status>not-started</status>
+    <rigor>FULL</rigor>
+    <rigor-reason>New BFF AI facade and service that handles document content (ADR-015 data governance); production code, so FULL per the brief.</rigor-reason>
+    <model-tier>opus</model-tier>
+    <model-tier-reason>Grounded-extraction design over the engine D-DK-17 chose, with span verification and a data-governance boundary, needs judgment; the brief sets opus.</model-tier-reason>
+    <effort>high</effort>
+    <parallel-group>W08c</parallel-group>
+    <parallel-safe>true</parallel-safe>
+    <deps>013, 210</deps>
+    <tags>bff-api, ai, document-intelligence</tags>
+  </metadata>
+
+  <prompt>Implement the field extraction engine that D-DK-17 chose in task 013. It extracts docketing fields from notices and documents (dates, numbers, document codes, deadlines stated in the text), each with a source span, behind a PublicContracts facade IDocketExtractionAi with NullDocketExtractionAi as the kill switch. Any extracted value whose span cannot be verified in the source text is dropped.</prompt>
+  <role>SPAARKE platform developer. Follow ADRs strictly. Expert in ASP.NET Core, the Spaarke AI PublicContracts facade pattern, Azure OpenAI structured outputs and Azure Content Understanding.</role>
+  <goal>IDocketExtractionAi, DocketExtractionAi and NullDocketExtractionAi exist under Services/Ai/PublicContracts/, with the extraction service and span verifier under Services/Rules/Intake/Extraction/, registered in RulesModule.Extraction.cs behind a feature flag (flag off selects the Null implementation), and unit tests with a fake model prove span dropping, Null behaviour, log hygiene and flag-off behaviour.</goal>
+
+  <context>
+    <background>FR-32 (field extraction with grounding) and NFR-08/NFR-09 (AI data governance). Without extraction, documents cannot become candidates. D-DK-17 (Content Understanding vs JPS structured outputs) is decided by task 013 and recorded in notes/extraction-probe.md and design section 17; this task implements whichever engine was chosen. If Content Understanding was chosen, the Azure resource is created only after the owner approves it in task 710; this task codes against the SDK or REST contract and a fake.</background>
+    <relevant-files>
+      <file role="new">src/server/api/Sprk.Bff.Api/Services/Ai/PublicContracts/IDocketExtractionAi.cs</file>
+      <file role="new">src/server/api/Sprk.Bff.Api/Services/Ai/PublicContracts/DocketExtractionAi.cs</file>
+      <file role="new">src/server/api/Sprk.Bff.Api/Services/Ai/PublicContracts/NullDocketExtractionAi.cs</file>
+      <file role="new">src/server/api/Sprk.Bff.Api/Services/Rules/Intake/Extraction/*.cs</file>
+      <file role="modify">src/server/api/Sprk.Bff.Api/Infrastructure/DI/RulesModule.Extraction.cs (stub created by task 210)</file>
+      <file role="new">tests/unit/Sprk.Bff.Api.Tests/Services/Rules/Extraction/*.cs</file>
+      <file role="canonical-reference">src/server/api/Sprk.Bff.Api/Services/Ai/PublicContracts/BriefingAi.cs (facade to copy)</file>
+      <file role="canonical-reference">src/server/api/Sprk.Bff.Api/Services/Ai/PublicContracts/NullBriefingAi.cs (Null-Object to copy)</file>
+      <file role="canonical-reference">docs/guides/ai-guide-consumer-wiring.md</file>
+      <file role="canonical-reference">projects/spaarke-rules-engine-r1/notes/extraction-probe.md (task 013 results and the D-DK-17 decision)</file>
+    </relevant-files>
+    <dependencies>
+      <dependency task="013" status="pending">Task 013: Extraction probe (D-DK-17).</dependency>
+      <dependency task="210" status="pending">Task 210: Module and endpoint skeleton becomes a merge hotspot.</dependency>
+    </dependencies>
+  </context>
+
+  <constraints>
+    <constraint source="task 013">Scope: extraction engine. Probe result (notes/extraction-probe.md): JPS strict structured outputs over Azure OpenAI behind the existing AI facade, extracting the Action type's own fact list: one call when the signal map decided the type, classify-then-extract otherwise (type given: 98.3% field accuracy; model picks type: 91.6%). Content Understanding is not adopted for R1 (pending owner confirmation of D-DK-17 / U-02). Errors are mostly omissions (trademark mark name): treat a missing required fact as low confidence, never as a default. Every extracted value carries a verbatim quote checked against the source; OCR noise (e.g. "tl1e") makes the verbatim check reject correct values, so record the rejection reason. Reuse tests/eval/docketing-extraction/field-catalog.json and the prompt docket-extract.jps.json as the starting point.</constraint>
+    <constraint source="project">If Content Understanding was chosen, no Azure resource is created or provisioned by this task; it exists only after the owner approves it in task 710. Scope: Azure resources.</constraint>
+    <constraint source="project">Every extracted value must carry a verifiable span (start and end offsets into the source text); a value whose span is absent or does not match the source verbatim is dropped, never returned. Scope: DocketExtractionAi output.</constraint>
+    <constraint source="ADR-032">NullDocketExtractionAi returns a "no extraction" result and never throws; the flag-off path must construct and call only the Null implementation. Scope: DI registration and the facade.</constraint>
+    <constraint source="ADR-010">Hygiene (root CLAUDE.md section 10, .claude/constraints/bff-extensions.md). State the Placement Justification in the PR and the task notes, citing .claude/constraints/bff-extensions.md. Record the publish-size delta against a fresh master build: &gt;= +5 MB needs written justification, &gt;= 55 MB total triggers an architecture review, &gt;= 60 MB is a hard stop. Add no new HIGH CVE (dotnet list package --vulnerable). Run /conflict-check before the PR. Scope: files this task creates or edits under src/server/api/Sprk.Bff.Api/.</constraint>
+    <constraint source="ADR-010">DI. Registrations go only in this task's own Infrastructure/DI/RulesModule.{Area}.cs stub that task 210 created. Do not edit another area's RulesModule.* file. Scope: DI registrations.</constraint>
+    <constraint source="ADR-001">Endpoints are minimal API in this task's own Api/Rules/Rules{Area}Endpoints.cs, authorized through endpoint filters (ADR-008), errors as ProblemDetails with a stable errorCode (ADR-019); every endpoint requires auth (root CLAUDE.md section 9). Scope: any endpoint this task adds.</constraint>
+    <constraint source="ADR-044">Ids are canonical GUIDs. Logs carry ids only, never rule text, document text or facts containing client data (ADR-015). Scope: all logging and error messages this task writes.</constraint>
+    <constraint source="ADR-004">Queue work is an ADR-004 IJobHandler; schedules are ADR-036 IScheduledJob with RedisScheduledJobLease; no hand-rolled BackgroundService (ADR-052). Scope: any background work this task adds.</constraint>
+    <constraint source="ADR-002">Writes to sprk_event go only through the server-side write path that task 305 extends; no plugins; one owner per invariant (docs/architecture/DATAVERSE-WRITE-PATH-ARCHITECTURE.md). Scope: Dataverse writes.</constraint>
+    <constraint source="ADR-038">Tests go under tests/unit/Sprk.Bff.Api.Tests/Services/Rules/{Area}/ and, for auth, tests/integration/auth/Rules/ (ADR-038 KEEP paths). Scope: tests this task adds.</constraint>
+  </constraints>
+
+  <knowledge>
+    <files>
+      <file>.claude/skills/jps-validate/SKILL.md</file>
+      <file>.claude/patterns/ai/INDEX.md</file>
+      <file>.claude/constraints/bff-extensions.md</file>
+      <file>.claude/rules/bff-hygiene.md</file>
+      <file>.claude/patterns/CAPABILITY-INDEX.md</file>
+      <file>.claude/constraints/api.md</file>
+      <file>.claude/constraints/jobs.md</file>
+      <file>.claude/constraints/data.md</file>
+      <file>.claude/constraints/auth.md</file>
+      <file>.claude/constraints/testing.md</file>
+      <file>.claude/adr/ADR-001-minimal-api.md</file>
+      <file>.claude/adr/ADR-002-thin-plugins.md</file>
+      <file>.claude/adr/ADR-004-job-contract.md</file>
+      <file>.claude/adr/ADR-008-endpoint-filters.md</file>
+      <file>.claude/adr/ADR-010-di-minimalism.md</file>
+      <file>.claude/adr/ADR-015-ai-data-governance.md</file>
+      <file>.claude/adr/ADR-019-problemdetails.md</file>
+      <file>.claude/adr/ADR-044-dataverse-guid-canonicalization.md</file>
+      <file>docs/standards/TEST-ARCHITECTURE.md</file>
+      <file>docs/adr/ADR-038-testing-strategy.md</file>
+      <file>src/server/api/Sprk.Bff.Api/CLAUDE.md</file>
+      <file>projects/spaarke-rules-engine-r1/CLAUDE.md</file>
+      <file>projects/spaarke-rules-engine-r1/spec.md</file>
+      <file>projects/spaarke-rules-engine-r1/design.md</file>
+    </files>
+    <patterns>
+      <pattern name="PublicContracts facade" location="src/server/api/Sprk.Bff.Api/Services/Ai/PublicContracts/BriefingAi.cs">Interface + implementation + Null-Object trio with the flag deciding registration.</pattern>
+      <pattern name="Null-Object kill switch" location="src/server/api/Sprk.Bff.Api/Services/Ai/PublicContracts/NullBriefingAi.cs">Null implementation returns an empty result and never throws.</pattern>
+    </patterns>
+  </knowledge>
+
+  <steps mode="directional">
+    <step order="1">Read projects/spaarke-rules-engine-r1/notes/extraction-probe.md and confirm D-DK-17 is recorded (also design section 17). If it is not recorded, STOP (see escalation).</step>
+    <step order="2">Read BriefingAi.cs, NullBriefingAi.cs and docs/guides/ai-guide-consumer-wiring.md; mirror their structure exactly.</step>
+    <step order="3">Create IDocketExtractionAi: input is a reference to the notice or document text plus its document kind; output is a list of extracted fields (field name, value, source span, confidence), shaped by the 013 results. Create NullDocketExtractionAi returning the "no extraction" result.</step>
+    <step order="4">Implement DocketExtractionAi and the service under Services/Rules/Intake/Extraction/ using the engine D-DK-17 chose, with the model or analyzer pinned by configuration.</step>
+    <step order="5">Implement span verification: each extracted value must be found verbatim at its span in the source text; drop any field that fails. Return only verified fields.</step>
+    <step order="6">Register in RulesModule.Extraction.cs: an ADR-018 flag (named in the style of the sibling Rules flags and recorded in the task notes) selects DocketExtractionAi; flag off selects NullDocketExtractionAi.</step>
+    <step order="7">Write unit tests with a fake model: field with absent span is dropped; Null returns "no extraction" and never throws; a log-sink test shows no document text in any log line; a flag-off run resolves the Null implementation.</step>
+    <step order="8">Run dotnet build and the Rules tests; measure publish size against a fresh master build; run dotnet list package --vulnerable; run /conflict-check; record all in the task notes with the Placement Justification.</step>
+    <step order="9">Update TASK-INDEX.md: change this task's status cell to `✅ [done]` - the bracketed ASCII token is mandatory, the emoji alone is not greppable; then run pwsh scripts/check-task-status-drift.ps1.</step>
+    <step order="10">If anything deviated from the plan, document it in projects/spaarke-rules-engine-r1/notes/ (task notes file).</step>
+  </steps>
+
+  <escalation>
+    <trigger>If D-DK-17 is not recorded (U-02 unresolved), STOP and escalate per CLAUDE.md section 6; do not pick an engine.</trigger>
+    <trigger>If the Content Understanding SDK adds &gt;= +5 MB to the publish size, STOP and escalate with the measurement.</trigger>
+    <trigger>If the publish-size delta is &gt;= +5 MB, or the task needs a new package, STOP and escalate per CLAUDE.md section 6 with the measurement.</trigger>
+    <trigger>If /conflict-check reports overlap with an open PR, or the task needs to edit another area's RulesModule.* or Rules*Endpoints file or a file owned by another project (hot path, projects/INDEX.md), STOP and escalate.</trigger>
+    <trigger>If a change touches auth, secrets or tenant isolation beyond what this task names, STOP and escalate per CLAUDE.md section 6.</trigger>
+  </escalation>
+
+  <justification>
+    <existing>The AI PublicContracts facade pattern (BriefingAi) and ICommunicationTriageAi, which classifies communications and does not extract grounded fields.</existing>
+    <extension>A new facade that follows the PublicContracts pattern; ICommunicationTriageAi returns labels, not values with source spans, so it cannot be extended.</extension>
+    <cost-of-doing-nothing>Documents cannot become docketing candidates (FR-32), so Phase 2 auto docketing from documents does not exist.</cost-of-doing-nothing>
+  </justification>
+
+  <tools>
+    <tool name="az">Read-only checks of the pinned model or analyzer configuration (no resource creation)</tool>
+    <tool name="dotnet">Build and test the BFF and test projects</tool>
+    <tool name="terminal">Run shell commands (/conflict-check, dotnet list package --vulnerable)</tool>
+  </tools>
+
+  <outputs>
+    <output type="code">src/server/api/Sprk.Bff.Api/Services/Ai/PublicContracts/IDocketExtractionAi.cs, DocketExtractionAi.cs, NullDocketExtractionAi.cs</output>
+    <output type="code">src/server/api/Sprk.Bff.Api/Services/Rules/Intake/Extraction/*.cs</output>
+    <output type="test">tests/unit/Sprk.Bff.Api.Tests/Services/Rules/Extraction/*.cs</output>
+  </outputs>
+
+  <acceptance-criteria>
+    <criterion testable="true">On the fake model, a field whose span is absent from the source text is dropped and does not appear in the result.</criterion>
+    <criterion testable="true">The Null implementation returns "no extraction" and never throws, including on null or empty input.</criterion>
+    <criterion testable="true">Logs contain no document text (log sink test over every code path).</criterion>
+    <criterion testable="true">With the feature flag off, DI resolves NullDocketExtractionAi and DocketExtractionAi is never called.</criterion>
+    <criterion testable="true">BFF verify: dotnet build src/server/api/Sprk.Bff.Api/ exits 0; dotnet test tests/unit/Sprk.Bff.Api.Tests --filter FullyQualifiedName~Rules exits 0; the ArchTests are green.</criterion>
+    <criterion testable="true">The task notes record the Placement Justification, the publish-size delta against a fresh master build (below 60 MB total; a delta of +5 MB or more is justified in writing), the dotnet list package --vulnerable result (no new HIGH CVE) and the /conflict-check result.</criterion>
+  </acceptance-criteria>
+
+  <notes>Brief section 506. Facade names are fixed by the brief. The engine choice (CU vs JPS structured outputs) is read from the 013 notes, not decided here.</notes>
+
+  <execution>
+    <skill>.claude/skills/task-execute/SKILL.md</skill>
+    <protocol>Before starting, load all files listed in &lt;knowledge&gt;&lt;files&gt;. Follow task-execute for the pre-execution checklist.</protocol>
+  </execution>
+</task>

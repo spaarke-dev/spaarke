@@ -30,10 +30,46 @@ internal sealed class TenantCache : ITenantCache
     private readonly IDistributedCache _cache;
     private readonly ILogger<TenantCache> _logger;
 
+    /// <summary>
+    /// The Redis connection <see cref="TrySetIfAbsentAsync{T}"/> reserves through, or <c>null</c> when the cache is
+    /// in-process (Development/Testing in-memory mode, <c>CacheModule</c> branch (b)).
+    /// </summary>
+    private readonly StackExchange.Redis.IConnectionMultiplexer? _redis;
+
+    /// <summary>The <c>RedisCacheOptions.InstanceName</c> the Redis <see cref="IDistributedCache"/> prefixes keys with.</summary>
+    private readonly string? _instanceName;
+
+    private readonly TimeProvider _timeProvider;
+
+    /// <summary>
+    /// In-process mode only: makes <see cref="TrySetIfAbsentAsync{T}"/>'s read-then-write one step against every other
+    /// reservation in this process — all the atomicity a single-process in-memory cache needs.
+    /// </summary>
+    private readonly SemaphoreSlim _inProcessReservation = new(1, 1);
+
+    /// <summary>In-process mode (no Redis): <see cref="TrySetIfAbsentAsync{T}"/> is atomic within this process.</summary>
     public TenantCache(IDistributedCache cache, ILogger<TenantCache> logger)
+        : this(cache, logger, redis: null, instanceName: null, TimeProvider.System)
+    {
+    }
+
+    /// <summary>
+    /// Redis mode: <paramref name="cache"/> is the <c>StackExchangeRedisCache</c> over <paramref name="redis"/> with
+    /// <paramref name="instanceName"/> as its <c>InstanceName</c>, so <see cref="TrySetIfAbsentAsync{T}"/> writes the
+    /// key <see cref="GetAsync{T}"/> and <see cref="RemoveAsync"/> use. <c>null</c> <paramref name="redis"/> = in-process mode.
+    /// </summary>
+    internal TenantCache(
+        IDistributedCache cache,
+        ILogger<TenantCache> logger,
+        StackExchange.Redis.IConnectionMultiplexer? redis,
+        string? instanceName,
+        TimeProvider timeProvider)
     {
         _cache = cache ?? throw new ArgumentNullException(nameof(cache));
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
+        _redis = redis;
+        _instanceName = instanceName;
+        _timeProvider = timeProvider ?? throw new ArgumentNullException(nameof(timeProvider));
     }
 
     public async Task<T?> GetAsync<T>(
@@ -252,6 +288,155 @@ internal sealed class TenantCache : ITenantCache
 
         // Metrics emitted at IDistributedCache decorator layer (see GetAsync comment).
         await _cache.SetAsync(key, bytes, options, ct).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// The field names and "not set" value of <c>Microsoft.Extensions.Caching.StackExchangeRedis</c>'s entry layout:
+    /// every <see cref="IDistributedCache"/> entry is a Redis HASH of <c>absexp</c> (absolute expiry, UTC ticks),
+    /// <c>sldexp</c> (sliding window, ticks) and <c>data</c> (the bytes), with the key's own TTL set alongside.
+    /// <c>Issue3231_TenantCacheSetIfAbsentTests</c> proves the library's own read path reads what is written here.
+    /// </summary>
+    private const string RedisAbsoluteExpirationField = "absexp";
+    private const string RedisSlidingExpirationField = "sldexp";
+    private const string RedisDataField = "data";
+    private const long RedisNotPresent = -1;
+
+    /// <inheritdoc />
+    /// <remarks>
+    /// <para><b>Redis mode — design choice (#3231).</b> A plain <c>SET key value PX ttl NX</c> would write a Redis STRING,
+    /// but <c>StackExchangeRedisCache</c> keeps every entry as a HASH (see <see cref="RedisDataField"/>), so
+    /// <see cref="GetAsync{T}"/> on that key would fail with WRONGTYPE. Instead the entry is written in the library's own
+    /// hash layout inside one MULTI/EXEC transaction guarded by a <c>key does not exist</c> condition (WATCH): the
+    /// transaction commits only if the key was absent and untouched until EXEC, so of two racing callers exactly one
+    /// commits. The result is an ordinary entry under the SAME on-wire key (<see cref="OnWire"/> of
+    /// <see cref="BuildKey"/>), readable by <see cref="GetAsync{T}"/> and removable by <see cref="RemoveAsync"/> (a
+    /// <c>DEL</c>). A transaction rather than a Lua script: it needs no scripting permission on the managed cache and is
+    /// the same mechanism StackExchange.Redis's own <c>LockExtendAsync</c> uses. This write bypasses the
+    /// <see cref="IDistributedCache"/> metrics decorator; a fault still surfaces to the caller.</para>
+    /// <para><b>In-process mode.</b> A read-then-write of the <see cref="IDistributedCache"/> entry under a process-wide
+    /// semaphore: atomic against every other reservation in this process, which is all a single in-memory instance
+    /// (Development/Testing) has.</para>
+    /// </remarks>
+    public async Task<bool> TrySetIfAbsentAsync<T>(
+        string tenantId,
+        string resource,
+        string id,
+        int version,
+        T value,
+        TimeSpan ttl,
+        string cacheInstance = "default",
+        CancellationToken ct = default)
+    {
+        ValidateArguments(tenantId, resource, id, cacheInstance);
+        ArgumentOutOfRangeException.ThrowIfLessThanOrEqual(ttl, TimeSpan.Zero);
+        ct.ThrowIfCancellationRequested();
+
+        var key = BuildKey(tenantId, resource, id, version);
+        var bytes = JsonSerializer.SerializeToUtf8Bytes(value, SerializerOptions);
+
+        if (_redis is not null)
+        {
+            StackExchange.Redis.RedisKey wireKey = OnWire(_instanceName, key);
+            var absoluteExpiry = _timeProvider.GetUtcNow() + ttl;
+
+            var transaction = _redis.GetDatabase().CreateTransaction();
+            transaction.AddCondition(StackExchange.Redis.Condition.KeyNotExists(wireKey));
+            var write = transaction.HashSetAsync(wireKey,
+            [
+                new StackExchange.Redis.HashEntry(RedisAbsoluteExpirationField, absoluteExpiry.Ticks),
+                new StackExchange.Redis.HashEntry(RedisSlidingExpirationField, RedisNotPresent),
+                new StackExchange.Redis.HashEntry(RedisDataField, bytes),
+            ]);
+            var expire = transaction.KeyExpireAsync(wireKey, ttl);
+
+            if (!await transaction.ExecuteAsync().ConfigureAwait(false))
+            {
+                // The condition failed: the key was there (or was written by another caller before EXEC).
+                return false;
+            }
+
+            await write.ConfigureAwait(false);
+            await expire.ConfigureAwait(false);
+            return true;
+        }
+
+        await _inProcessReservation.WaitAsync(ct).ConfigureAwait(false);
+        try
+        {
+            var existing = await _cache.GetAsync(key, ct).ConfigureAwait(false);
+            if (existing is { Length: > 0 })
+            {
+                return false;
+            }
+
+            await _cache.SetAsync(key, bytes, new DistributedCacheEntryOptions { AbsoluteExpirationRelativeToNow = ttl }, ct)
+                .ConfigureAwait(false);
+            return true;
+        }
+        finally
+        {
+            _inProcessReservation.Release();
+        }
+    }
+
+    /// <inheritdoc />
+    /// <remarks>
+    /// <para><b>Redis mode (#3231).</b> One MULTI/EXEC transaction guarded by <c>Condition.HashEqual(key, "data", bytes)</c>
+    /// (WATCH plus HGET, compared by StackExchange.Redis), then <c>DEL</c>: it commits only if the entry's <see cref="RedisDataField"/>
+    /// still holds exactly the bytes <see cref="TrySetIfAbsentAsync{T}"/> writes for <paramref name="expected"/>, and was not changed
+    /// before EXEC. Same on-wire key (<see cref="OnWire"/> of <see cref="BuildKey"/>) and same serializer as the reservation. A
+    /// transaction rather than a Lua script, for the reason <see cref="TrySetIfAbsentAsync{T}"/> gives.</para>
+    /// <para><b>In-process mode.</b> A read, compare and remove under the same semaphore <see cref="TrySetIfAbsentAsync{T}"/> takes,
+    /// so no reservation can take the key between this call's read and its remove.</para>
+    /// </remarks>
+    public async Task<bool> RemoveIfValueAsync<T>(
+        string tenantId,
+        string resource,
+        string id,
+        int version,
+        T expected,
+        string cacheInstance = "default",
+        CancellationToken ct = default)
+    {
+        ValidateArguments(tenantId, resource, id, cacheInstance);
+        ct.ThrowIfCancellationRequested();
+
+        var key = BuildKey(tenantId, resource, id, version);
+        var bytes = JsonSerializer.SerializeToUtf8Bytes(expected, SerializerOptions);
+
+        if (_redis is not null)
+        {
+            StackExchange.Redis.RedisKey wireKey = OnWire(_instanceName, key);
+
+            var transaction = _redis.GetDatabase().CreateTransaction();
+            transaction.AddCondition(StackExchange.Redis.Condition.HashEqual(wireKey, RedisDataField, bytes));
+            var delete = transaction.KeyDeleteAsync(wireKey);
+
+            if (!await transaction.ExecuteAsync().ConfigureAwait(false))
+            {
+                // The condition failed: the entry is gone, or holds another holder's value.
+                return false;
+            }
+
+            return await delete.ConfigureAwait(false);
+        }
+
+        await _inProcessReservation.WaitAsync(ct).ConfigureAwait(false);
+        try
+        {
+            var existing = await _cache.GetAsync(key, ct).ConfigureAwait(false);
+            if (existing is not { Length: > 0 } || !existing.AsSpan().SequenceEqual(bytes))
+            {
+                return false;
+            }
+
+            await _cache.RemoveAsync(key, ct).ConfigureAwait(false);
+            return true;
+        }
+        finally
+        {
+            _inProcessReservation.Release();
+        }
     }
 
     /// <summary>

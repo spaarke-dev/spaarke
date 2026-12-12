@@ -1,0 +1,90 @@
+{
+  "schemaVersion": "rule-golden-v1",
+  "ruleKey": "US-PAT-APPEAL-REPLY-BRIEF",
+  "description": "Draft - not counsel-verified. Reply brief after the examiner's answer (legacy 117). Synthetic facts; dates computed by hand on the USPTO calendar (task 204) and checked independently.",
+  "asOf": "2026-12-08",
+  "calendarKnownAt": "2026-12-08T12:00:00Z",
+  "facts": {
+    "asset.office.st3Code": "US",
+    "asset.ipType": "PATENT",
+    "asset.filingType.code": "US-PAT-UTIL"
+  },
+  "cases": [
+    {
+      "key": "answer-mailed",
+      "title": "Two months, not extendable, rolled from Sunday",
+      "source": "37 CFR 41.41(a); MPEP 1207.05; rule US-PAT-APPEAL-REPLY-BRIEF",
+      "action": {
+        "typeCode": "US.PAT.APPEAL.EXAMINER_ANSWER.MAILED",
+        "baseDate": "2027-10-12"
+      },
+      "expect": {
+        "tasks": [
+          {
+            "member": "due",
+            "taskType": "PAT.APPEAL.REPLY_BRIEF.FILE",
+            "class": "Mandatory",
+            "computed": "2027-12-12",
+            "due": "2027-12-13"
+          }
+        ]
+      }
+    },
+    {
+      "key": "provisional-not-listed",
+      "title": "Negative: a provisional application is not in the filing-type list",
+      "source": "rule US-PAT-APPEAL-REPLY-BRIEF match tests",
+      "action": {
+        "typeCode": "US.PAT.APPEAL.EXAMINER_ANSWER.MAILED",
+        "baseDate": "2027-10-12"
+      },
+      "facts": {
+        "asset.filingType.code": "US-PAT-PROV"
+      },
+      "expect": {
+        "tasks": []
+      }
+    },
+    {
+      "key": "hague-designation",
+      "title": "Hague designation of the US (XX-DES-HD), examiner's answer mailed Friday 2027-07-09: reply brief due Thursday 9 September (no roll)",
+      "source": "37 CFR 41.41(a); 35 U.S.C. 385; 35 U.S.C. 389(b); 37 CFR 1.1061(a); rule US-PAT-APPEAL-REPLY-BRIEF (G208-08)",
+      "action": {
+        "typeCode": "US.PAT.APPEAL.EXAMINER_ANSWER.MAILED",
+        "baseDate": "2027-07-09"
+      },
+      "facts": {
+        "asset.ipType": "DESIGN",
+        "asset.filingType.code": "XX-DES-HD"
+      },
+      "expect": {
+        "tasks": [
+          {
+            "member": "due",
+            "taskType": "PAT.APPEAL.REPLY_BRIEF.FILE",
+            "class": "Mandatory",
+            "computed": "2027-09-09",
+            "due": "2027-09-09"
+          }
+        ]
+      }
+    },
+    {
+      "key": "neg-hague-designation-of-another-office",
+      "title": "Negative: a Hague designation of another office (EM) is out of the rule's US scope",
+      "source": "rule US-PAT-APPEAL-REPLY-BRIEF scope (offices US)",
+      "action": {
+        "typeCode": "US.PAT.APPEAL.EXAMINER_ANSWER.MAILED",
+        "baseDate": "2027-07-09"
+      },
+      "facts": {
+        "asset.ipType": "DESIGN",
+        "asset.filingType.code": "XX-DES-HD",
+        "asset.office.st3Code": "EM"
+      },
+      "expect": {
+        "tasks": []
+      }
+    }
+  ]
+}

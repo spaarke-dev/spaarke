@@ -22,14 +22,12 @@
  * ```typescript
  * import { useAuth } from "@spaarke/auth";
  * import {
- *   createBffDataService,
  *   createBffUploadService,
  *   createBffNavigationService,
  * } from "@spaarke/ui-components";
  *
  * const { authenticatedFetch, getAccessToken } = useAuth();
  *
- * const dataService = createBffDataService(authenticatedFetch, "https://spe-api-dev-67e2xz.azurewebsites.net");
  * const uploadService = createBffUploadService(
  *   authenticatedFetch,
  *   "https://spe-api-dev-67e2xz.azurewebsites.net",
@@ -44,10 +42,17 @@ export { createXrmDataService } from './xrmDataServiceAdapter';
 export { createXrmUploadService } from './xrmUploadServiceAdapter';
 export { createXrmNavigationService } from './xrmNavigationServiceAdapter';
 
+// IDataService → webApi shape (CreateRecordWizard, EntityCreationService), #2866
+export { createWebApiFromDataService } from './dataServiceWebApiAdapter';
+export type { IDataServiceWebApi } from './dataServiceWebApiAdapter';
+
 // BFF API adapters (Power Pages SPA context)
-export { createBffDataService } from './bffDataServiceAdapter';
-export type { AuthenticatedFetch } from './bffDataServiceAdapter';
-export type { ProjectFilingResult, IBffMappingSource, IBffCreateOptions } from './bffChildWriteAdapter';
+export type {
+  ProjectFilingResult,
+  IBffMappingSource,
+  IBffCreateOptions,
+  ICommunicationStatusChange,
+} from './bffChildWriteAdapter';
 export { createBffUploadService } from './bffUploadServiceAdapter';
 export type { GetBearerToken } from './bffUploadServiceAdapter';
 export { createBffNavigationService } from './bffNavigationServiceAdapter';
@@ -58,7 +63,11 @@ export {
   withBffChildWrites,
   routesChildWritesThroughBff,
   createChildRecordViaBff,
+  createRecordViaBffWithWarnings,
   updateChildRecordViaBff,
+  changeCommunicationStatusViaBff,
+  isRefileUnfinished,
+  REFILE_UNFINISHED_CODE,
   fileProjectUnderMatter,
   PROJECT_ALREADY_FILED_CODE,
   isBffChildCreateTable,

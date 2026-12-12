@@ -44,7 +44,12 @@ public class KnowPromotionPolicyDefinitionTests
     private static JsonObject Definition() =>
         JsonNode.Parse(File.ReadAllText(Path.Combine(RepoRoot(), "config", "know-promotion.policies.json")))!.AsObject();
 
-    private static JsonObject Policy() => Definition()["policies"]!.AsArray().Single()!.AsObject();
+    private static JsonArray Policies() => Definition()["policies"]!.AsArray();
+
+    /// <summary>The no-budget policy this class is about (task 063), selected by its code: the definition holds more than one
+    /// Know-promotion policy since POL-COMMIT-BUDGET joined it (ISS-071, #3755).</summary>
+    private static JsonObject Policy() =>
+        Policies().Select(p => p!.AsObject()).Single(p => p["code"]!.GetValue<string>() == "POL-MATTER-NOBUDGET");
 
     private static JsonObject Version() =>
         Policy()["versions"]!.AsArray().Select(v => v!.AsObject()).Single(v => (int)v["versionNumber"]! == (int)Policy()["currentVersion"]!);
@@ -58,14 +63,19 @@ public class KnowPromotionPolicyDefinitionTests
         node.ToJsonString(new JsonSerializerOptions { Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping });
 
     [Fact]
-    public void TheDefinition_HoldsExactlyTheOneKnowPromotionPolicy_InTheDecideLane_AndCarriesNoEnabledFlag()
+    public void TheDefinition_HoldsTheNoBudgetAndCommitBudgetPolicies_InTheDecideLane_AndCarriesNoEnabledFlag()
     {
         Definition()["kind"]!.GetValue<string>().Should().Be("know-promotion-policies");
-        Policy()["code"]!.GetValue<string>().Should().Be("POL-MATTER-NOBUDGET");
+        // POL-COMMIT-BUDGET joined the definition in ISS-071 (#3755); its own row is pinned in the control plane's PolicyDefinitionTests.
+        Policies().Select(p => p!["code"]!.GetValue<string>()).Should().Equal("POL-MATTER-NOBUDGET", "POL-COMMIT-BUDGET");
         Policy()["lane"]!.GetValue<string>().Should().Be("Decide", "the POML: it is a decision, not assigned work");
         Policy()["subjectType"]!.GetValue<string>().Should().Be("Matter");
-        // The script creates the policy with sprk_enabled = No and never changes it afterwards: the owner reviews first.
-        Policy().ContainsKey("enabled").Should().BeFalse();
+        foreach (var policy in Policies().Select(p => p!.AsObject()))
+        {
+            policy["lane"]!.GetValue<string>().Should().Be("Decide", "a know-promotion definition holds Decide-lane policies only");
+            // The script creates the policy with sprk_enabled = No and never changes it afterwards: the owner reviews first.
+            policy.ContainsKey("enabled").Should().BeFalse();
+        }
     }
 
     [Fact]
@@ -90,7 +100,8 @@ public class KnowPromotionPolicyDefinitionTests
         Compact(body).Should().NotContain("sprk_budgetrevision");
         // Negative criterion: no document-based Absence rule (documents are reference-mode data; deferred until documents are mirrored).
         Compact(body).Should().NotContain("sprk_document");
-        Definition()["policies"]!.AsArray().Should().ContainSingle("only the one budget rule is authored here");
+        foreach (var policy in Policies().Select(p => p!.AsObject()))
+            Compact(policy["versions"]!).Should().NotContain("sprk_document", $"no {policy["code"]} version may read documents either");
     }
 
     [Fact]

@@ -1,0 +1,26 @@
+{
+  "schemaVersion": "1.0",
+  "calendarId": "FIX-WIPO",
+  "office": "WO",
+  "kind": "office",
+  "timeZone": "Europe/Zurich",
+  "calendarVersion": "2026.1",
+  "description": "Golden-corpus fixture: weekends only. WIPO International Bureau closing days are NOT modelled (case-031 is unconfirmed for this reason); the coverage only states the range the corpus uses.",
+  "assurance": "authored-draft",
+  "coverage": {
+    "from": "2027-01-01",
+    "to": "2027-12-31"
+  },
+  "weekendDays": [
+    "SATURDAY",
+    "SUNDAY"
+  ],
+  "sources": [
+    {
+      "id": "WIPO-HAGUE",
+      "title": "WIPO Hague System (closing days not modelled in this fixture)",
+      "url": "https://www.wipo.int/hague/en/declarations/"
+    }
+  ],
+  "closedDays": []
+}

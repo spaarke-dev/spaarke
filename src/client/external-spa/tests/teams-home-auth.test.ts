@@ -15,6 +15,7 @@ import * as fs from 'node:fs';
 import * as path from 'node:path';
 import * as React from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { warmHeavyImportsBeforeAll } from './warmHeavyImports';
 
 vi.setConfig({ testTimeout: 60000 });
 
@@ -88,6 +89,7 @@ const h = vi.hoisted(() => ({
   notifyAppLoaded: vi.fn(),
   notifyFailure: vi.fn(),
   notifySuccess: vi.fn(),
+  registerOnThemeChangeHandler: vi.fn(),
   console: [] as string[],
 }));
 
@@ -185,7 +187,7 @@ vi.mock('@microsoft/teams-js', () => ({
     notifyAppLoaded: h.notifyAppLoaded,
     notifySuccess: h.notifySuccess,
     notifyFailure: h.notifyFailure,
-    registerOnThemeChangeHandler: vi.fn(),
+    registerOnThemeChangeHandler: h.registerOnThemeChangeHandler,
     FailedReason: { AuthFailed: 'AuthFailed', Timeout: 'Timeout', Other: 'Other' },
   },
   nestedAppAuth: { isNAAChannelRecommended: h.naaRecommended },
@@ -266,6 +268,7 @@ beforeEach(() => {
     h.naaRecommended,
     h.notifyAppLoaded,
     h.notifyFailure,
+    h.registerOnThemeChangeHandler,
   ]) {
     fn.mockReset();
   }
@@ -316,6 +319,9 @@ afterEach(() => {
 // ---------------------------------------------------------------------------------------------------------------
 // AC1: the BFF token - multitenant client, NAA, authority /{tid} on every request, then the popup
 // ---------------------------------------------------------------------------------------------------------------
+
+// The cold load of Fluent and the icon set, under a 180 s hook budget instead of the first test's 30/60 s (#2964).
+warmHeavyImportsBeforeAll();
 
 describe('Teams BFF token: multitenant client through NAA on authority /{tid} (AC1)', () => {
   const cfg = { clientId: HOME_CLIENT_ID, tenantId: TID, bffScope: CONTOSO_SCOPE };
@@ -1108,16 +1114,22 @@ describe('Teams bootstrap (main.tsx): the Teams context tid picks the backend', 
   // ----- review F2 (F): theme failure is not "not set up" -----
 
   describe('a theme failure is not a bootstrap failure (review F2)', () => {
-    function blockThemeStorage(): void {
+    // The theme module no longer throws on blocked storage (spaarke-mda-darkmode-theme-r3 task 023), so the
+    // failure that can still reach the adapter is Teams refusing the theme-change handler. Storage is blocked too,
+    // so both failures are present at once.
+    function breakThemeWiring(): void {
       const original = Storage.prototype.setItem;
       vi.spyOn(Storage.prototype, 'setItem').mockImplementation(function (this: Storage, key: string, value: string) {
         if (key === 'spaarke-theme') throw new Error('storage blocked');
         return original.call(this, key, value);
       });
+      h.registerOnThemeChangeHandler.mockImplementation(() => {
+        throw new Error('theme handler refused');
+      });
     }
 
-    it('a listed tenant whose theme cannot be stored still gets its backend and the app (not "not set up")', async () => {
-      blockThemeStorage();
+    it('a listed tenant whose theme cannot be applied still gets its backend and the app (not "not set up")', async () => {
+      breakThemeWiring();
       h.naa[HOME_CLIENT_ID] = { sso: async () => grant('naa', TID, JANE) };
       const { selection, rtl } = await boot();
       expect(await rtl.screen.findByTestId('app')).toBeTruthy();
@@ -1127,15 +1139,15 @@ describe('Teams bootstrap (main.tsx): the Teams context tid picks the backend', 
       expect(h.notifyFailure).not.toHaveBeenCalled();
     });
 
-    it('an unlisted tenant is still not set up when the theme is blocked (the tid read is unaffected)', async () => {
-      blockThemeStorage();
+    it('an unlisted tenant is still not set up when the theme wiring fails (the tid read is unaffected)', async () => {
+      breakThemeWiring();
       h.getContext.mockResolvedValue({ app: { theme: 'dark' }, user: { tenant: { id: UNLISTED_TID } } });
       const { rtl } = await boot();
       expect(await rtl.screen.findByText('Your organization is not set up for Spaarke')).toBeTruthy();
     });
 
     it('readTeamsPreAuthContext returns the tid when the theme wiring throws', async () => {
-      blockThemeStorage();
+      breakThemeWiring();
       const adapterMod = await import('../src/host/TeamsHostAdapter');
       await expect(adapterMod.readTeamsPreAuthContext()).resolves.toEqual({ tenantId: TID });
     });
@@ -1321,7 +1333,7 @@ describe('Registration in Teams (AC3): the 058 gate runs on the Teams home plane
 
   it('the silent step is the only attempt before the form: the popup decision is the single named switch point', async () => {
     const gateMod = await import('../src/components/auth/WorkforceHomeGate');
-    const prefill = { givenName: 'Jane', familyName: 'Doe', email: 'jane@contoso.test' };
+    const prefill = { givenName: 'Jane', familyName: 'Doe', email: 'jane@contoso.test', licensedUser: false };
     expect(gateMod.afterSilentLinkFailure(prefill)).toEqual({ kind: 'register', prefill });
     const src = fs.readFileSync(path.resolve(__dirname, '../src/components/auth/WorkforceHomeGate.tsx'), 'utf8');
     expect(src).not.toMatch(/acquireSpaarkeGuestToken\(\s*'popup'/); // the gate never opens the popup itself

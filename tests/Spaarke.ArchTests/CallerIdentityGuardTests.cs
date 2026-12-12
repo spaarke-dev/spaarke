@@ -98,7 +98,7 @@ public class CallerIdentityGuardTests
                 continue;
             }
 
-            var lines = File.ReadAllLines(file);
+            var lines = SourceScan.ReadLines(file);
             for (var i = 0; i < lines.Length; i++)
             {
                 var code = StripCommentRespectingStrings(lines[i]);
@@ -137,7 +137,7 @@ public class CallerIdentityGuardTests
         foreach (var file in SourceScan.ServerSourceFiles())
         {
             var rel = Relative(file);
-            var lines = File.ReadAllLines(file);
+            var lines = SourceScan.ReadLines(file);
 
             for (var i = 0; i < lines.Length; i++)
             {

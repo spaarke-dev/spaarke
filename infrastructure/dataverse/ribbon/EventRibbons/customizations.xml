@@ -113,7 +113,7 @@
               <DisplayRule Id="sprk.CreatePrivilege.sprk_document.DisplayRule" />
             </DisplayRules>
             <Actions>
-              <JavaScriptFunction Library="$webresource:sprk_wizard_commands.js"
+              <JavaScriptFunction Library="$webresource:sprk_wizard_commands"
                                   FunctionName="Spaarke.Commands.Wizards.openDocumentUploadWizard">
                 <CrmParameter Value="PrimaryControl" />
               </JavaScriptFunction>
@@ -129,7 +129,7 @@
               <DisplayRule Id="sprk.Wizard.Event.Form.DisplayRule" />
             </DisplayRules>
             <Actions>
-              <JavaScriptFunction Library="$webresource:sprk_wizard_commands.js"
+              <JavaScriptFunction Library="$webresource:sprk_wizard_commands"
                                   FunctionName="Spaarke.Commands.Wizards.openSummarizeFilesWizard">
                 <CrmParameter Value="PrimaryControl" />
               </JavaScriptFunction>
@@ -145,7 +145,7 @@
               <DisplayRule Id="sprk.Wizard.Event.Form.DisplayRule" />
             </DisplayRules>
             <Actions>
-              <JavaScriptFunction Library="$webresource:sprk_wizard_commands.js"
+              <JavaScriptFunction Library="$webresource:sprk_wizard_commands"
                                   FunctionName="Spaarke.Commands.Wizards.openFindSimilarDialog">
                 <CrmParameter Value="PrimaryControl" />
               </JavaScriptFunction>
@@ -162,7 +162,7 @@
               <DisplayRule Id="sprk.CreatePrivilege.sprk_analysis.DisplayRule" />
             </DisplayRules>
             <Actions>
-              <JavaScriptFunction Library="$webresource:sprk_wizard_commands.js"
+              <JavaScriptFunction Library="$webresource:sprk_wizard_commands"
                                   FunctionName="Spaarke.Commands.Wizards.openPlaybookLibrary">
                 <CrmParameter Value="PrimaryControl" />
               </JavaScriptFunction>

@@ -82,6 +82,8 @@ internal static class ComposeServiceCollaborators
 
         registry.Setup(r => r.GetSecurableEntitiesAsync(It.IsAny<CancellationToken>()))
             .ReturnsAsync(securableSet);
+        registry.Setup(r => r.GetSecurableContainerOwnersAsync(It.IsAny<CancellationToken>()))
+            .ReturnsAsync(securableSet);
 
         // Task 151: the resolver asks ONE question — "is this an entity, and can it be secure?" — and refuses a
         // name that is not an entity. Compose resolves the constant logical name sprk_matter, which the real

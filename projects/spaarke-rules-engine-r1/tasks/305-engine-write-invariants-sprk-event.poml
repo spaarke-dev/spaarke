@@ -1,0 +1,129 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task id="305" project="spaarke-rules-engine-r1">
+  <metadata>
+    <title>Engine write invariants on `sprk_event`</title>
+    <phase>1 Phase 1 build - data and schema</phase>
+    <gate>D-27/D-63 Path A agreed in 009</gate>
+    <status>completed</status>
+    <rigor>FULL</rigor>
+    <rigor-reason>Security fails closed on a shared write path with invariants and a deliberate exception; BFF and shared-code triggers (task-create Step 3.5.5).</rigor-reason>
+    <model-tier>opus</model-tier>
+    <model-tier-reason>Invariants where two owners would be a defect, and a deliberate Path A exception on `sprk_finalduedate` that must not weaken the user route (task-create Step 3.5.5b).</model-tier-reason>
+    <effort>high</effort>
+    <parallel-group>W03b</parallel-group>
+    <parallel-safe>true</parallel-safe>
+    <deps>300</deps>
+    <tags>bff-api, dataverse</tags>
+    <estimated-effort>10-14 hours</estimated-effort>
+  </metadata>
+
+  <prompt>Extend the server-side `sprk_event` write path with the engine invariants: the stamp columns (rule key, version, release, hash, run id, `sprk_source` = Engine) are writable only by the engine path; engine-created Tasks keep their stamps when users edit other fields; the D-27/D-63 Path A exception lets the engine set `sprk_finalduedate` through its route while the existing user route still refuses; and manual-value protection hooks for task 404.</prompt>
+  <role>SPAARKE platform developer. Expert in the Dataverse server-side write path and invariant ownership. Follow ADRs strictly.</role>
+  <goal>Stamp guards, a single-owner `EngineEventWriter` route (including the `sprk_finalduedate` exception) and the manual-value hook interface, with `EngineInvariantTests.cs` including seeding proofs.</goal>
+
+  <context>
+    <background>FR-14. ADR tension row 3 (Path A). Placement: BFF write path (ADR-002 Path B context; this is not bulk). The write path is shared with unified-access-control-r2 and field-mapping-server-write-path-r1.</background>
+    <relevant-files>
+      <file role="modify">src/server/api/Sprk.Bff.Api/Api/Events/EventDueAssigneeWrite.cs and the Services/Events/ write owner (identify it from DATAVERSE-WRITE-PATH-ARCHITECTURE.md)</file>
+      <file role="new">src/server/api/Sprk.Bff.Api/Services/Rules/Execution/EngineEventWriter.cs (the engine route; one owner)</file>
+      <file role="new">tests/unit/Sprk.Bff.Api.Tests/Services/Events/EngineInvariantTests.cs</file>
+      <file role="canonical-reference">docs/architecture/DATAVERSE-WRITE-PATH-ARCHITECTURE.md; src/server/api/Sprk.Bff.Api/Services/Dataverse/CoreAncestorResolver.cs; the ADR tension row 3 text in spec.md</file>
+    </relevant-files>
+    <dependencies>
+      <dependency task="300" status="pending">The stamp, source and intent columns on `sprk_event`.</dependency>
+    </dependencies>
+  </context>
+
+  <constraints>
+    <constraint source="task 302">Scope: policy-store reads and release rows. Use RuleDomains.AddDomainFilter / IsDomainRow (equality, fail closed) for every docketing read, ReleaseManifestRow.RuleSetIdFor for deterministic row ids (engine namespace, never billing&apos;s) and ReleaseManifestRow.TryReadContentHash (fails closed on null). The engine read identity must hold the read grant on the field-secured release columns. ArchTest ProcedureAssignmentWriterTests forbids sprk_procedureassignment writes outside Services/Finance/Procedures.</constraint>
+    <constraint source="uac-r2 review 2026-12-08">Scope: engine creates and the bulk path. Every sprk_event the engine creates is an owner-census child: list it as Routed, with the owner resolved over the matter (secure if any), or create it through RecordCreationService. Writer-only stamp columns must also be refused on data-onboarding's bulk path (their contract row 1). Expect a textual merge with #3907 in DataverseUpdateHandler, UpdateRecordActionCore, FieldMappingEndpoints and IncomingAssociationResolver. Send the diff to uac-r2 for review.</constraint>
+    <constraint source="ontology-r1 review 2026-12-08 (Q9b)">Scope: reminders and notifications. Engine reminders that read sprk_finalduedate run on the engine path only: never through the ontology notification playbooks or the due-soon step (D-73). AssignTaskNotifier skips only sprk_source Migration (4), so engine (5) Tasks with an assignee send the assign email; implement whatever the owner decides on U-21 and default to suppressing it for bulk engine runs (docket build, recalculation) until decided.</constraint>
+    <constraint source="ADR-002">Scope: every invariant. One owner per invariant and security fails closed: when ownership or the caller route is unknown the write is refused. No plugins.</constraint>
+    <constraint source="project">Scope: the user route. Do not weaken its refusal of `sprk_finalduedate`; the existing test stays green.</constraint>
+    <constraint source="task 010 D3/D5">Scope: generic writers. The playbook Update Record node (`Services/Ai/Nodes/UpdateRecordNodeExecutor.cs`) and `IActionSeam.UpdateRecordAsync` can write any unprotected `sprk_event` column today. Register every engine stamp column as `RecordTableRule.WriterOnlyColumns` (precedent: `sprk_invoice`) so they refuse it, with a negative test per generic writer. The four independent `sprk_event` create builders (notes/block-id-and-field-writes.md D5) must not be able to set stamp columns either. See notes/block-id-and-field-writes.md.</constraint>
+    <constraint source="task 300">Scope: writer-only list. Task 300 (scripts/rules/Deploy-RulesEventSchema.ps1, POML notes) names the stamp columns to register writer-only on `sprk_event`: sprk_rulekey, sprk_ruleversion, sprk_releaseid, sprk_contenthash, sprk_engineversion, sprk_calendarversion, sprk_sourceaction, sprk_runid, sprk_fieldprovenance, sprk_blockid, sprk_memberkey, sprk_closuregroup, sprk_familystatus, sprk_intentkey, sprk_candidateid, sprk_sourcedocument, sprk_confirmationstate. Decide and record who may write sprk_completionoutcome, sprk_intakechannel and sprk_confidenceband (engine and intake paths). sprk_source = 5 (Engine) is set only by the engine route.</constraint>
+    <constraint source="project">Scope: the write path. It is shared with unified-access-control-r2 and field-mapping-server-write-path-r1: run `/conflict-check` and edit only the invariants named here.</constraint>
+    <constraint source="bff-extensions.md">Scope: this task's PR and every file it creates or edits under `src/server/api/Sprk.Bff.Api/**`. Follow `.claude/constraints/bff-extensions.md` (root section 10). Restate the Placement Justification in the PR and task notes. Record the publish-size delta against a fresh master build: &gt;= +5 MB needs written justification, &gt;= 55 MB total triggers an architecture review, &gt;= 60 MB total is a hard stop (total must stay &lt;= 60 MB). No new HIGH CVE (`dotnet list package --vulnerable`). Run `/conflict-check` before the PR.</constraint>
+    <constraint source="ADR-010">Scope: DI. Registrations go only in this task's own `Infrastructure/DI/RulesModule.{Area}.cs`, the stub that task 210 created. Do not edit another area's `RulesModule.*` file.</constraint>
+    <constraint source="ADR-001">Scope: endpoints. Minimal API in this task's own `Api/Rules/Rules{Area}Endpoints.cs`, with authorization through endpoint filters (ADR-008) and errors as ProblemDetails (ADR-019). Every endpoint requires auth (root section 9).</constraint>
+    <constraint source="ADR-044">Scope: ids and logs. Ids are canonical GUIDs. Logs carry ids only, never rule text, document text or facts with client data (ADR-015).</constraint>
+    <constraint source="ADR-052">Scope: background work. Queue work is an ADR-004 `IJobHandler`; schedules are ADR-036 `IScheduledJob` with `RedisScheduledJobLease`. No hand-rolled `BackgroundService`.</constraint>
+    <constraint source="ADR-002">Scope: Dataverse writes. Writes to `sprk_event` go through the server-side write path that task 305 extends. No plugins; one owner per invariant (`docs/architecture/DATAVERSE-WRITE-PATH-ARCHITECTURE.md`).</constraint>
+    <constraint source="ADR-038">Scope: tests. Under `tests/unit/Sprk.Bff.Api.Tests/Services/Rules/{Area}/` and, for auth, `tests/integration/auth/Rules/` (ADR-038 KEEP paths).</constraint>
+  </constraints>
+
+  <knowledge>
+    <files>
+      <file>projects/spaarke-rules-engine-r1/design.md</file>
+      <file>projects/spaarke-rules-engine-r1/spec.md</file>
+      <file>projects/spaarke-rules-engine-r1/CLAUDE.md</file>
+      <file>.claude/constraints/bff-extensions.md</file>
+      <file>.claude/rules/bff-hygiene.md</file>
+      <file>.claude/patterns/CAPABILITY-INDEX.md</file>
+      <file>.claude/constraints/jobs.md</file>
+      <file>.claude/constraints/api.md</file>
+      <file>.claude/constraints/data.md</file>
+      <file>.claude/constraints/auth.md</file>
+      <file>docs/standards/TEST-ARCHITECTURE.md</file>
+      <file>docs/adr/ADR-038-testing-strategy.md</file>
+      <file>.claude/adr/ADR-010-di-minimalism.md</file>
+      <file>docs/architecture/DATAVERSE-WRITE-PATH-ARCHITECTURE.md</file>
+      <file>projects/spaarke-rules-engine-r1/notes/block-id-and-field-writes.md</file>
+    </files>
+  </knowledge>
+
+  <steps mode="directional">
+    <step order="1">(directional) Locate the single owner of each invariant.</step>
+    <step order="2">(prescriptive) Add a stamp guard and its tests, including a seeding proof.</step>
+    <step order="3">(prescriptive) Add the engine route for the final due date, keeping the user-route refusal test.</step>
+    <step order="4">(directional) Add the manual-value hook interface for task 404, then Run `/conflict-check` before the PR and record its result in the task notes.</step>
+    <step order="5">Update TASK-INDEX.md: change this task's status cell to `✅ [done]`. The bracketed ASCII token is mandatory; the emoji alone is not greppable. Then run `pwsh scripts/check-task-status-drift.ps1`.</step>
+    <step order="6">If anything deviated from the plan, document it in projects/spaarke-rules-engine-r1/notes/ (task notes file).</step>
+  </steps>
+
+  <escalation>
+    <trigger>If an invariant has two owners today, STOP and escalate.</trigger>
+    <trigger>If the Path A text in the spec ADR Tensions is not agreed in task 009, STOP and escalate.</trigger>
+    <trigger>If `/conflict-check` reports overlap on the shared write path, STOP and escalate.</trigger>
+    <trigger>If the publish-size delta is &gt;= +5 MB, or the task needs a new package, STOP and escalate.</trigger>
+    <trigger>If `/conflict-check` reports overlap with an open PR, STOP and escalate.</trigger>
+    <trigger>If the task needs to edit another area's `RulesModule.*` or `Rules*Endpoints` file, or a file owned by another project (hot path, `projects/INDEX.md`), STOP and ask.</trigger>
+    <trigger>If a change touches auth, secrets or tenant isolation beyond what the brief names, STOP and escalate (CLAUDE.md section 6).</trigger>
+  </escalation>
+
+  <justification>
+    <existing>The events write path.</existing>
+    <extension>Yes: extended with guards; one new writer class gives the engine route a single owner.</extension>
+    <cost-of-doing-nothing>Users could overwrite stamps and the engine could not set the final due date (FR-14).</cost-of-doing-nothing>
+  </justification>
+
+  <tools>
+    <tool name="dotnet">Build and test .NET projects</tool>
+    <tool name="terminal">Run shell commands (pwsh, git read-only)</tool>
+  </tools>
+
+  <outputs>
+    <output type="code">src/server/api/Sprk.Bff.Api/Api/Events/EventDueAssigneeWrite.cs and the Services/Events/ write owner</output>
+    <output type="code">src/server/api/Sprk.Bff.Api/Services/Rules/Execution/EngineEventWriter.cs</output>
+    <output type="test">tests/unit/Sprk.Bff.Api.Tests/Services/Events/EngineInvariantTests.cs</output>
+  </outputs>
+
+  <acceptance-criteria>
+    <criterion testable="true">Negative: a user-route update that changes `sprk_rulekey` is rejected.</criterion>
+    <criterion testable="true">An engine-route write sets the stamps.</criterion>
+    <criterion testable="true">Negative: a user-route update of `sprk_finalduedate` is still refused, and the existing test is green.</criterion>
+    <criterion testable="true">An engine-route update of `sprk_finalduedate` succeeds.</criterion>
+    <criterion testable="true">Negative: each guard test fails when its guard is removed (seeding proof recorded).</criterion>
+    <criterion testable="true">Negative: a write whose caller route cannot be determined is refused (fails closed).</criterion>
+    <criterion testable="true">BFF-COMMON verify passes: build exits 0, `dotnet test tests/unit/Sprk.Bff.Api.Tests --filter FullyQualifiedName~Rules` exits 0, the ArchTests are green; the task notes record the publish-size delta (total &lt;= 60 MB) and the CVE scan; the PR states the Placement Justification.</criterion>
+  </acceptance-criteria>
+
+  <notes>Auth-adjacent invariants: one full adversarial-verifier pass at least.
+    Completed 2026-12-09: engine stamps (20 columns) are RecordTableRule.WriterOnlyColumns + mapping-protected on sprk_event; sprk_source fixed after create; the confirmed-proposal path of UpdateRecordActionCore now asks the writer-only column check; new Services/Rules/Execution/ EngineEventColumns, EngineEventWriter (engine route: known route, complete stamp, engine-stamped Task, own rule key, row-version conditional write) and IEngineManualValueGuard (fail-closed default). No DI registration (hand-off 402/403). Tests: tests/integration/data-mutation/Rules/EngineInvariantTests.cs (88), seeding proofs M1-M8 in notes/task-305-engine-write-invariants.md. Review: 1 adversarial pass (opus), F-findings fixed; Q-305-1/2/3 escalated to the owner.
+    rework: fix-round-1 task 305</notes>
+
+  <execution>
+    <skill>.claude/skills/task-execute/SKILL.md</skill>
+    <protocol>Before starting, load all files listed in &lt;knowledge&gt;&lt;files&gt;. Follow task-execute for the pre-execution checklist.</protocol>
+  </execution>
+</task>

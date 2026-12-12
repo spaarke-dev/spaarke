@@ -1,4 +1,4 @@
-﻿<?xml version="1.0" encoding="utf-8"?>
+<?xml version="1.0" encoding="utf-8"?>
 <Entity xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
   <Name LocalizedName="Policy Version" OriginalName="Policy Version">sprk_PolicyVersion</Name>
   <EntityInfo>
@@ -819,6 +819,45 @@
             <Description description="JSON: ordered multi-action plan (D-16/D-18/D-19)." languagecode="1033" />
           </Descriptions>
         </attribute>
+        <attribute PhysicalName="sprk_FirmDescription">
+          <Type>ntext</Type>
+          <Name>sprk_firmdescription</Name>
+          <LogicalName>sprk_firmdescription</LogicalName>
+          <RequiredLevel>none</RequiredLevel>
+          <DisplayMask>ValidForAdvancedFind|ValidForForm|ValidForGrid</DisplayMask>
+          <ImeMode>auto</ImeMode>
+          <ValidForUpdateApi>1</ValidForUpdateApi>
+          <ValidForReadApi>1</ValidForReadApi>
+          <ValidForCreateApi>1</ValidForCreateApi>
+          <IsCustomField>1</IsCustomField>
+          <IsAuditEnabled>1</IsAuditEnabled>
+          <IsSecured>0</IsSecured>
+          <IntroducedVersion>1.2.3.1</IntroducedVersion>
+          <IsCustomizable>1</IsCustomizable>
+          <IsRenameable>1</IsRenameable>
+          <CanModifySearchSettings>1</CanModifySearchSettings>
+          <CanModifyRequirementLevelSettings>1</CanModifyRequirementLevelSettings>
+          <CanModifyAdditionalSettings>1</CanModifyAdditionalSettings>
+          <SourceType>0</SourceType>
+          <IsGlobalFilterEnabled>0</IsGlobalFilterEnabled>
+          <IsSortableEnabled>0</IsSortableEnabled>
+          <CanModifyGlobalFilterSettings>1</CanModifyGlobalFilterSettings>
+          <CanModifyIsSortableSettings>1</CanModifyIsSortableSettings>
+          <IsDataSourceSecret>0</IsDataSourceSecret>
+          <AutoNumberFormat></AutoNumberFormat>
+          <IsSearchable>0</IsSearchable>
+          <IsFilterable>0</IsFilterable>
+          <IsRetrievable>0</IsRetrievable>
+          <IsLocalizable>0</IsLocalizable>
+          <Format>textarea</Format>
+          <MaxLength>2000</MaxLength>
+          <displaynames>
+            <displayname description="Firm Description" languagecode="1033" />
+          </displaynames>
+          <Descriptions>
+            <Description description="The one sentence the firm reads when this rule flags an invoice line (130e-1). Copied onto the billing Signal it creates. At most 200 characters; no braces, markup or invisible characters; does not name the rule set or the rule. Fixed once the version is published." languagecode="1033" />
+          </Descriptions>
+        </attribute>
         <attribute PhysicalName="sprk_InForceFrom">
           <Type>datetime</Type>
           <Name>sprk_inforcefrom</Name>
@@ -1217,6 +1256,45 @@
             <Description description="Draft or Published. Only Published policy versions are loaded by the resolver (model 7.2). Optional, no default: existing rows stay empty (dev data is recreated, O-13)." languagecode="1033" />
           </Descriptions>
         </attribute>
+        <attribute PhysicalName="sprk_RejectionReason">
+          <Type>ntext</Type>
+          <Name>sprk_rejectionreason</Name>
+          <LogicalName>sprk_rejectionreason</LogicalName>
+          <RequiredLevel>none</RequiredLevel>
+          <DisplayMask>ValidForAdvancedFind|ValidForForm|ValidForGrid</DisplayMask>
+          <ImeMode>auto</ImeMode>
+          <ValidForUpdateApi>1</ValidForUpdateApi>
+          <ValidForReadApi>1</ValidForReadApi>
+          <ValidForCreateApi>1</ValidForCreateApi>
+          <IsCustomField>1</IsCustomField>
+          <IsAuditEnabled>1</IsAuditEnabled>
+          <IsSecured>0</IsSecured>
+          <IntroducedVersion>1.2.3.1</IntroducedVersion>
+          <IsCustomizable>1</IsCustomizable>
+          <IsRenameable>1</IsRenameable>
+          <CanModifySearchSettings>1</CanModifySearchSettings>
+          <CanModifyRequirementLevelSettings>1</CanModifyRequirementLevelSettings>
+          <CanModifyAdditionalSettings>1</CanModifyAdditionalSettings>
+          <SourceType>0</SourceType>
+          <IsGlobalFilterEnabled>0</IsGlobalFilterEnabled>
+          <IsSortableEnabled>0</IsSortableEnabled>
+          <CanModifyGlobalFilterSettings>1</CanModifyGlobalFilterSettings>
+          <CanModifyIsSortableSettings>1</CanModifyIsSortableSettings>
+          <IsDataSourceSecret>0</IsDataSourceSecret>
+          <AutoNumberFormat></AutoNumberFormat>
+          <IsSearchable>0</IsSearchable>
+          <IsFilterable>0</IsFilterable>
+          <IsRetrievable>0</IsRetrievable>
+          <IsLocalizable>0</IsLocalizable>
+          <Format>textarea</Format>
+          <MaxLength>2000</MaxLength>
+          <displaynames>
+            <displayname description="Rejection Reason" languagecode="1033" />
+          </displaynames>
+          <Descriptions>
+            <Description description="Why an admin rejected this drafted billing rule (1 to 2,000 characters). Written server-side only; admin-only, never shown to firms (D-113)." languagecode="1033" />
+          </Descriptions>
+        </attribute>
         <attribute PhysicalName="sprk_RuleBody">
           <Type>ntext</Type>
           <Name>sprk_rulebody</Name>
@@ -1296,6 +1374,11 @@
                   <label description="Threshold" languagecode="1033" />
                 </labels>
               </option>
+              <option value="100000022" IsHidden="0">
+                <labels>
+                  <label description="DocketingSettings" languagecode="1033" />
+                </labels>
+              </option>
               <option value="100000001" ExternalValue="" IsHidden="0">
                 <labels>
                   <label description="Switch" languagecode="1033" />
@@ -1306,74 +1389,74 @@
                   <label description="Existence" languagecode="1033" />
                 </labels>
               </option>
-              <option value="100000003" ExternalValue="" IsHidden="0">
+              <option value="100000003" IsHidden="0">
                 <labels>
                   <label description="ApprovedTimekeeper" languagecode="1033" />
                 </labels>
               </option>
-              <option value="100000004" ExternalValue="" IsHidden="0">
+              <option value="100000004" IsHidden="0">
                 <labels>
                   <label description="ApprovedRate" languagecode="1033" />
                 </labels>
               </option>
-              <option value="100000005" ExternalValue="" IsHidden="0">
+              <option value="100000005" IsHidden="0">
                 <labels>
                   <label description="TimeIncrement" languagecode="1033" />
                 </labels>
               </option>
-              <option value="100000006" ExternalValue="" IsHidden="0">
+              <option value="100000006" IsHidden="0">
                 <labels>
                   <label description="DailyHoursCap" languagecode="1033" />
                 </labels>
               </option>
-              <option value="100000007" ExternalValue="" IsHidden="0">
+              <option value="100000007" IsHidden="0">
                 <labels>
                   <label description="NonBillableActivity" languagecode="1033" />
                 </labels>
               </option>
-              <option value="100000008" ExternalValue="" IsHidden="0">
+              <option value="100000008" IsHidden="0">
                 <labels>
                   <label description="ExpenseRule" languagecode="1033" />
                 </labels>
               </option>
-              <option value="100000009" ExternalValue="" IsHidden="0">
+              <option value="100000009" IsHidden="0">
                 <labels>
                   <label description="InvoiceAge" languagecode="1033" />
                 </labels>
               </option>
-              <option value="100000010" ExternalValue="" IsHidden="0">
+              <option value="100000010" IsHidden="0">
                 <labels>
                   <label description="CoreRecordWindow" languagecode="1033" />
                 </labels>
               </option>
-              <option value="100000011" ExternalValue="" IsHidden="0">
+              <option value="100000011" IsHidden="0">
                 <labels>
                   <label description="Duplicate" languagecode="1033" />
                 </labels>
               </option>
-              <option value="100000012" ExternalValue="" IsHidden="0">
+              <option value="100000012" IsHidden="0">
                 <labels>
                   <label description="RequiredData" languagecode="1033" />
                 </labels>
               </option>
-              <option value="100000013" ExternalValue="" IsHidden="0">
+              <option value="100000013" IsHidden="0">
                 <labels>
                   <label description="AiObservation" languagecode="1033" />
                 </labels>
               </option>
-              <option value="100000014" ExternalValue="" IsHidden="0">
-                <labels>
-                  <label description="SubmissionIntegrity" languagecode="1033" />
-                </labels>
-              </option>
-              <option value="100000015" ExternalValue="" IsHidden="0">
+              <option value="100000015" IsHidden="0">
                 <labels>
                   <label description="AddedFee" languagecode="1033" />
                 </labels>
               </option>
-              <option value="100000016" ExternalValue="" IsHidden="0">
+              <option value="100000016" IsHidden="0">
                 <labels>
                   <label description="Discount" languagecode="1033" />
+                </labels>
+              </option>
+              <option value="100000014" IsHidden="0">
+                <labels>
+                  <label description="SubmissionIntegrity" languagecode="1033" />
                 </labels>
               </option>
             </options>

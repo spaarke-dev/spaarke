@@ -33,7 +33,10 @@ public class AppOnlyDocumentAnalysisJobHandlerTests
             _analysisServiceMock.Object,
             _idempotencyServiceMock.Object,
             _telemetryMock.Object,
-            _loggerMock.Object);
+            _loggerMock.Object,
+            new Sprk.Bff.Api.Services.Office.OfficeJobStatusService(
+            Moq.Mock.Of<Spaarke.Dataverse.IProcessingJobService>(), Moq.Mock.Of<Sprk.Bff.Api.Services.Office.IJobStatusService>(), TimeProvider.System,
+            Microsoft.Extensions.Logging.Abstractions.NullLogger<Sprk.Bff.Api.Services.Office.OfficeJobStatusService>.Instance));
     }
 
     #region Helper Methods
@@ -438,6 +441,22 @@ public class AppOnlyDocumentAnalysisJobHandlerTests
 
         // Assert
         result.Status.Should().Be(JobStatus.Poisoned);
+    }
+
+    [Fact(DisplayName = "066: a job naming a non-default playbook is poisoned with the service's stable failure, not retried")]
+    public async Task ProcessAsync_NonDefaultPlaybookName_StableFailure_ReturnsPoisonedOutcome()
+    {
+        // Task 066: the profile engine fallback is gone; the service refuses any name but "Document Profile".
+        var documentId = Guid.NewGuid();
+        var job = CreateJobContractWithPlaybook(documentId, "Email Analysis");
+        SetupSuccessfulIdempotencyFlow();
+        _analysisServiceMock
+            .Setup(x => x.AnalyzeDocumentAsync(documentId, "Email Analysis", It.IsAny<CancellationToken>()))
+            .ReturnsAsync(AppOnlyDocumentAnalysisResult.Failed(documentId, AppOnlyAnalysisService.UnsupportedPlaybookError));
+
+        var result = await _handler.ProcessAsync(job, CancellationToken.None);
+
+        result.Status.Should().Be(JobStatus.Poisoned, "retrying a refused name cannot succeed");
     }
 
     [Fact]

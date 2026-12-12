@@ -1,0 +1,32 @@
+{
+  "schemaVersion": "1.0",
+  "id": "NTC-NEG-ASSOC-006",
+  "synthetic": true,
+  "channel": "email",
+  "email": {
+    "from": "Teodora Vasconcelos-Prieto <teodora@lisboa-brandao.example>",
+    "to": [
+      "docketing@tavistock-rune.example"
+    ],
+    "sentAt": "2026-05-07T18:17:00Z",
+    "subject": "Our ref LB/4005: response filed in 19 / 768,032",
+    "body": "Dear colleagues,\n\nWe confirm that the reply to the examiner's report in the foreign counterpart was filed on 09/03/2026. The national office has acknowledged receipt. We expect the next communication in approximately four months and will report when it arrives.\n\nRelated US application: 19 / 768,032.\n\nKind regards,\nTeodora Vasconcelos-Prieto\nLisboa Brandao IP Associates"
+  },
+  "label": {
+    "kind": "negative",
+    "negativeCategory": "associate-report",
+    "route": "intake",
+    "routeReason": "Associate report of a filed response; belongs to the docketing intake harness (ip-report), not an office event.",
+    "lookAlikeOf": "US.PAT.OA.NONFINAL.MAILED",
+    "assetMatch": {
+      "numberKind": "applicationNumber",
+      "normalised": "19768032",
+      "span": {
+        "part": "email.subject",
+        "start": 35,
+        "end": 47,
+        "text": "19 / 768,032"
+      }
+    }
+  }
+}

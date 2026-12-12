@@ -1,0 +1,81 @@
+{
+  "schemaVersion": "1.0",
+  "id": "NTC-TM-OA-008",
+  "synthetic": true,
+  "channel": "pdfText",
+  "document": {
+    "fileName": "notice-tm-oa-008.pdf",
+    "text": "United States Patent and Trademark Office\nTrademark Correspondence\nSerial Number: 97/594,676\nMark: BRAMBLEFORD\nIssue Date: 10/01/2026\nApplicant: Corvane Hydrology Systems Inc.\nAttorney Docket No.: CVH-1937\n\nThe trademark examiner has reviewed the application and raises these problems: the identification of goods is indefinite; the mark is merely descriptive under Section 2(e)(1). The applicant must reply within THREE MONTHS of 10/01/2026 or the application will be treated as abandoned. This does not yet reject the application for good.\n\nGoods and services: Class 5: dietary supplements.\n\n[scan quality: reduced; page 1 of 1]\n\nTrademark examining attorneys communicate by electronic mail; replies are filed through the electronic system."
+  },
+  "label": {
+    "kind": "positive",
+    "actionTypeCode": "US.TM.OA.NONFINAL.ISSUED",
+    "ipType": "TRADEMARK",
+    "office": "US",
+    "recognition": {
+      "expected": "interpreter",
+      "signals": []
+    },
+    "baseDate": {
+      "kind": "notificationDate",
+      "value": "2026-10-01",
+      "span": {
+        "part": "document",
+        "start": 123,
+        "end": 133,
+        "text": "10/01/2026"
+      }
+    },
+    "fields": [
+      {
+        "name": "responsePeriod",
+        "value": "P3M",
+        "span": {
+          "part": "document",
+          "start": 415,
+          "end": 427,
+          "text": "THREE MONTHS"
+        }
+      },
+      {
+        "name": "refusalGrounds",
+        "value": [
+          "IDENTIFICATION_INDEFINITE",
+          "DESCRIPTIVE_2E1"
+        ],
+        "span": {
+          "part": "document",
+          "start": 286,
+          "end": 381,
+          "text": "the identification of goods is indefinite; the mark is merely descriptive under Section 2(e)(1)"
+        }
+      },
+      {
+        "name": "markText",
+        "value": "BRAMBLEFORD",
+        "span": {
+          "part": "document",
+          "start": 99,
+          "end": 110,
+          "text": "BRAMBLEFORD"
+        }
+      }
+    ],
+    "assetMatch": {
+      "numberKind": "serialNumber",
+      "normalised": "97594676",
+      "span": {
+        "part": "document",
+        "start": 82,
+        "end": 92,
+        "text": "97/594,676"
+      }
+    },
+    "variant": [
+      "interpreter-only",
+      "scan-pdf",
+      "numeric-date",
+      "no-code-no-title"
+    ]
+  }
+}

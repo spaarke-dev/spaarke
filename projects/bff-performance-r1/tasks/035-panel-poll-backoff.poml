@@ -1,0 +1,142 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task id="035" project="bff-performance-r1">
+  <metadata>
+    <title>Poll the Conversation Panel through the backed-off hook</title>
+    <phase>4 Deploy, measure, close</phase>
+    <gate>after 041 (owner decision #p4-panel)</gate>
+    <status>completed</status>
+    <rigor>FULL</rigor>
+    <rigor-reason>Modifies PCF .tsx code and a shared .ts hook (tags pcf, typescript)</rigor-reason>
+    <model-tier>sonnet</model-tier>
+    <model-tier-reason>Single PCF component and one optional hook option, with the hook as the canonical reference and explicit acceptance criteria</model-tier-reason>
+    <effort>high</effort>
+    <parallel-group>serial</parallel-group>
+    <parallel-safe>false</parallel-safe>
+    <deps>034</deps>
+    <tags>pcf, react, typescript, frontend, testing</tags>
+    <estimated-effort>2-3 hours</estimated-effort>
+  </metadata>
+
+  <prompt>Replace `CommunicationConversationPanel`'s fixed 5 s `setInterval` read of `by-regarding` with the shared `useRegardingPoll` hook (task 034), so the panel backs off to ~30 s when idle, polls not at all while hidden, under a Dataverse dialog or while its own conversation modal is open, and resumes at once (spec FR-04, NFR-03, NFR-04; owner decision `notes/decisions.md#p4-panel`).</prompt>
+  <role>SPAARKE platform developer. Follow ADRs strictly. Expert in React 16 PCF controls and the CommunicationTimeline hooks.</role>
+  <goal>The panel reads `by-regarding` only through `useRegardingPoll`; it renders the same preview as today from the raw read; its own modal pauses the poll; tests prove the wiring; the panel version is bumped to 1.18.14.</goal>
+
+  <context>
+    <background>Task 041 measured on dev that every `by-regarding` call comes from this panel (Matter, Project, Service Request and Work Assignment main forms), at a fixed 5 s, also on hidden tabs: `notes/results-2026-12.md` § P4 finding. The panel's read loop is the effect at `CommunicationConversationPanelApp.tsx` ~:214-239 (`POLL_INTERVAL_MS = 5000` at ~:41, `setInterval` at ~:235). The panel needs the RAW read (`IRegardingReadResultDto`) for `buildPreviewModel(result)`, `threadNames` and the new-thread baseline effect (~:190-212); `useRegardingPoll` today only hands back mapped groups (`onGroups`). The panel's own `ConversationModal` (state `modalOpen`, ~:128) is an in-page Fluent dialog: the hook's dialog-frame signal cannot see it, so it is passed as `paused`. The modal's `ConversationWorkspace` has its own reads and is out of scope.</background>
+    <relevant-files>
+      <file role="modify">src/client/shared/Spaarke.UI.Components/src/components/CommunicationTimeline/hooks/useRegardingPoll.ts</file>
+      <file role="modify">src/client/shared/Spaarke.UI.Components/src/components/CommunicationTimeline/__tests__/CommunicationTimeline.characterize.poll.test.ts</file>
+      <file role="modify">src/client/pcf/CommunicationConversationPanel/CommunicationConversationPanel/CommunicationConversationPanelApp.tsx</file>
+      <file role="modify">src/client/pcf/CommunicationConversationPanel/CommunicationConversationPanel/__tests__/uiComponentsShim.ts (only if the jest shim must expose the hook)</file>
+      <file role="new">src/client/pcf/CommunicationConversationPanel/CommunicationConversationPanel/__tests__/CommunicationConversationPanelApp.poll.test.tsx</file>
+      <file role="modify">src/client/pcf/CommunicationConversationPanel/CommunicationConversationPanel/ControlManifest.Input.xml (version)</file>
+      <file role="modify">src/client/pcf/CommunicationConversationPanel/CommunicationConversationPanel/index.ts (CONTROL_VERSION)</file>
+      <file role="modify">src/client/pcf/CommunicationConversationPanel/Solution/Controls/sprk_Spaarke.Controls.CommunicationConversationPanel/ControlManifest.xml (version)</file>
+      <file role="modify">src/client/pcf/CommunicationConversationPanel/Solution/solution.xml (Version)</file>
+      <file role="modify">src/client/pcf/CommunicationConversationPanel/Solution/pack.ps1 (version, if it names one)</file>
+      <file role="canonical-reference">src/client/shared/Spaarke.UI.Components/src/components/CommunicationTimeline/CommunicationTimeline.tsx (how regarding mode calls useRegardingPoll, incl. notifyUserAction)</file>
+    </relevant-files>
+    <dependencies>
+      <dependency task="034" status="completed">useRegardingPoll backs off, pauses and resumes</dependency>
+    </dependencies>
+  </context>
+
+  <justification>
+    <existing>CAPABILITY-INDEX: no poll row; `useRegardingPoll.ts` (task 034) is the one `by-regarding` poll with back-off; the panel's effect at CommunicationConversationPanelApp.tsx:214-239 is the duplicate being removed.</existing>
+    <extension>Yes: one optional `onResult` option on the existing hook; no new hook, export or component.</extension>
+    <cost-of-doing-nothing>Every open Matter, Project, Service Request or Work Assignment form keeps calling `by-regarding` every 5 s, also hidden and under dialogs (726 calls/hour per open form on dev), so NFR-03 cannot be met.</cost-of-doing-nothing>
+  </justification>
+
+  <constraints>
+    <constraint source="ADR-012">`useRegardingPoll` stays backward compatible: the only change is one OPTIONAL option `onResult?: (result: IRegardingReadResultDto) => void`, called with the raw read on every successful poll, before or after `onGroups`; existing callers compile and behave unchanged. No new hook, export or component.</constraint>
+    <constraint source="ADR-022">The panel is React 16.14: use only hooks already used by `useRegardingPoll`; import the hook from `@spaarke/ui-components` exactly as the panel already imports `readByRegarding`.</constraint>
+    <constraint source="project">The panel makes no `by-regarding` read outside `useRegardingPoll`: remove `POLL_INTERVAL_MS`, the `setInterval` effect and the direct `readByRegarding` call.</constraint>
+    <constraint source="project">The panel passes `entityType`/`id` from `regardingContext`, `enabled = authReady &amp;&amp; !!regardingContext`, `paused = modalOpen`, `onResult` → `setResult` + `setReadError(null)`, `onError` → the same `readError` message as today, and no-op `onLoading`/`onGroups`. Base interval stays the hook default (5000 ms).</constraint>
+    <constraint source="project">Rendered output is unchanged for the same read results: preview model, thread names, "New" thread flags, footer counter, error notice.</constraint>
+    <constraint source="project">Version 1.18.13 → 1.18.14 in every location listed in relevant-files (docs/guides/PCF-DEPLOYMENT-GUIDE.md version table). Do NOT run pack.ps1, build:prod into Solution/, or any deploy: the coordinator builds and deploys.</constraint>
+    <constraint source="project">No writes to dev, Azure, Dataverse or GitHub; no `git stash`; commit to the branch you are on.</constraint>
+  </constraints>
+
+  <knowledge>
+    <files>
+      <file>src/client/pcf/CLAUDE.md</file>
+      <file>src/client/shared/CLAUDE.md</file>
+      <file>.claude/constraints/pcf.md</file>
+      <file>.claude/constraints/testing.md</file>
+      <file>.claude/adr/ADR-012-shared-components.md</file>
+      <file>.claude/adr/ADR-021-fluent-design-system.md</file>
+      <file>docs/guides/PCF-DEPLOYMENT-GUIDE.md</file>
+      <file>.claude/patterns/pcf/control-initialization.md</file>
+      <file>.claude/patterns/pcf/theme-management.md</file>
+      <file>.claude/patterns/ui/fluent-v9-react-version-boundaries.md</file>
+      <file>.claude/skills/ui-test/SKILL.md</file>
+      <file>projects/bff-performance-r1/notes/task-034-notes.md</file>
+      <file>projects/bff-performance-r1/notes/results-2026-12.md</file>
+    </files>
+    <patterns>
+      <pattern name="poll characterization tests" location="src/client/shared/Spaarke.UI.Components/src/components/CommunicationTimeline/__tests__/CommunicationTimeline.characterize.poll.test.ts">Fake timers; extend with one `onResult` case.</pattern>
+      <pattern name="panel component tests" location="src/client/pcf/CommunicationConversationPanel/CommunicationConversationPanel/__tests__/useConversationPanelOpenRequest.test.tsx">Jest setup and shims for this PCF.</pattern>
+    </patterns>
+  </knowledge>
+
+  <steps mode="directional">
+    <step order="1">Read the panel App, its jest config/shims, and how CommunicationTimeline.tsx uses useRegardingPoll.</step>
+    <step order="2">Add the optional `onResult` option to useRegardingPoll; add one hook test (raw result delivered; existing tests unchanged).</step>
+    <step order="3">Replace the panel's read effect with useRegardingPoll per the constraints.</step>
+    <step order="4">Add panel tests: hook called with the record and enabled only when auth is ready and the context resolved; `paused` true while the modal is open and false after close; a raw result renders the preview; an error shows the existing notice.</step>
+    <step order="5">Bump the version to 1.18.14 in every listed location.</step>
+    <step order="6">Build the shared library, then the panel (`npm run build:prod` in the PCF folder, output not copied to Solution/); run the shared-library poll tests and the panel's tests; run client lint for both packages. Report the panel bundle size before and after.</step>
+    <step order="7">Write projects/bff-performance-r1/notes/task-035-notes.md; update TASK-INDEX.md: change this task's status cell to `✅ [done]`; commit.</step>
+  </steps>
+
+  <escalation>
+    <trigger>If `useRegardingPoll` cannot be imported into the panel the way `readByRegarding` is (the PCF's webpack stub or pcf-safe boundary rejects it, or the bundle grows by more than 50 KB), STOP and report instead of copying the hook into the PCF.</trigger>
+    <trigger>If keeping the rendered output unchanged requires changing `buildPreviewModel` or the hook's `onGroups` contract, STOP and report.</trigger>
+  </escalation>
+
+  <ui-tests>
+    <test name="panel-backs-off">
+      <steps><step>Open a matter in {org}; leave it idle 2 minutes; watch by-regarding calls.</step></steps>
+      <expected>Calls slow from every 5 s to about every 30 s after three unchanged reads.</expected>
+    </test>
+    <test name="panel-pauses-under-modal">
+      <steps><step>Open the panel's conversation modal; wait 1 minute; close it.</step></steps>
+      <expected>No panel by-regarding calls while the modal is open; one at once on close.</expected>
+    </test>
+    <test name="panel-pauses-hidden">
+      <steps><step>Switch to another browser tab for 1 minute; return.</step></steps>
+      <expected>No calls while hidden; one at once on return.</expected>
+    </test>
+    <test name="panel-new-message">
+      <steps><step>Send an email from the record; return focus.</step></steps>
+      <expected>The message shows in the preview within one poll; no console errors.</expected>
+    </test>
+  </ui-tests>
+
+  <tools>
+    <tool name="npm">Build and test @spaarke/ui-components and the panel PCF</tool>
+  </tools>
+
+  <outputs>
+    <output type="code">src/client/shared/Spaarke.UI.Components/src/components/CommunicationTimeline/hooks/useRegardingPoll.ts</output>
+    <output type="code">src/client/pcf/CommunicationConversationPanel/CommunicationConversationPanel/CommunicationConversationPanelApp.tsx</output>
+    <output type="test">src/client/pcf/CommunicationConversationPanel/CommunicationConversationPanel/__tests__/CommunicationConversationPanelApp.poll.test.tsx</output>
+    <output type="docs">projects/bff-performance-r1/notes/task-035-notes.md</output>
+  </outputs>
+
+  <acceptance-criteria>
+    <criterion testable="true">The panel source has no `setInterval`, no `POLL_INTERVAL_MS` and no direct `readByRegarding` call; its reads go through `useRegardingPoll`.</criterion>
+    <criterion testable="true">`useRegardingPoll` calls `onResult` with the raw read on each successful poll; without `onResult` its behaviour is unchanged and existing poll tests pass unmodified.</criterion>
+    <criterion testable="true">The panel passes `paused` true while its conversation modal is open and false after close.</criterion>
+    <criterion testable="true">The panel does not poll before auth is ready or without a resolved record (`enabled` false).</criterion>
+    <criterion testable="true">For the same read result, the panel renders the same preview, thread names, "New" flags and counter as before; a read error shows the same notice text.</criterion>
+    <criterion testable="true">Negative: no other `by-regarding` caller, PCF or code page is changed.</criterion>
+    <criterion testable="true">Version 1.18.14 in every listed location; `npm run build:prod` for the panel succeeds; client lint passes for both packages.</criterion>
+    <criterion testable="true">Test scope: the criteria above; anything beyond that needs a one-line justification in task notes.</criterion>
+  </acceptance-criteria>
+
+  <execution>
+    <skill>.claude/skills/task-execute/SKILL.md</skill>
+    <protocol>Before starting, load all files listed in &lt;knowledge&gt;&lt;files&gt;. Follow task-execute for the pre-execution checklist.</protocol>
+  </execution>
+</task>

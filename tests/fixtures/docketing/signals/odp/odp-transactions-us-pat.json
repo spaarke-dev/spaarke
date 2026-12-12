@@ -1,0 +1,265 @@
+{
+  "schemaVersion": "1.0",
+  "synthetic": true,
+  "channel": "odp",
+  "feed": "patent file wrapper transactions (eventDataBag)",
+  "shapeNote": "Synthetic. Shaped like the public USPTO API, written from the documented field names; not copied from a live response. The ODP and TSDR data dictionaries could not be retrieved when this was authored (task 209 notes), so field names and entry wording are unverified.",
+  "adapter": {
+    "code": "eventCode",
+    "codeKind": "transactionCode",
+    "date": "eventDate",
+    "office": "US",
+    "source": "USPTO_PATENTS"
+  },
+  "items": [
+    {
+      "id": "ODP-EVT-001",
+      "ipType": "PATENT",
+      "filingTypeCode": "US-PAT-UTIL",
+      "payload": {
+        "eventCode": "MCTNF",
+        "eventDescriptionText": "Mail Non-Final Rejection",
+        "eventDate": "2026-09-30"
+      },
+      "expect": { "actionTypeCode": "US.PAT.OA.NONFINAL.MAILED", "baseDate": "transactionDate", "confidence": "Exact" }
+    },
+    {
+      "id": "ODP-EVT-002",
+      "ipType": "PATENT",
+      "filingTypeCode": "US-PAT-UTIL",
+      "payload": { "eventCode": "MCTFR", "eventDescriptionText": "Mail Final Rejection", "eventDate": "2026-09-30" },
+      "expect": { "actionTypeCode": "US.PAT.OA.FINAL.MAILED", "baseDate": "transactionDate", "confidence": "Exact" }
+    },
+    {
+      "id": "ODP-EVT-003",
+      "ipType": "PATENT",
+      "filingTypeCode": "US-PAT-UTIL",
+      "payload": {
+        "eventCode": "MCTRS",
+        "eventDescriptionText": "Mail Restriction Requirement",
+        "eventDate": "2026-09-30"
+      },
+      "expect": {
+        "actionTypeCode": "US.PAT.OA.RESTRICTION.MAILED",
+        "baseDate": "transactionDate",
+        "confidence": "Exact"
+      }
+    },
+    {
+      "id": "ODP-EVT-004",
+      "ipType": "PATENT",
+      "filingTypeCode": "US-PAT-UTIL",
+      "payload": {
+        "eventCode": "MABN2",
+        "eventDescriptionText": "Mail Abandonment for Failure to Respond to Office Action",
+        "eventDate": "2026-09-30"
+      },
+      "expect": { "actionTypeCode": "US.PAT.ABANDONED.NOTICE", "baseDate": "transactionDate", "confidence": "Exact" }
+    },
+    {
+      "id": "ODP-EVT-005",
+      "ipType": "PATENT",
+      "filingTypeCode": "US-PAT-UTIL",
+      "payload": {
+        "eventCode": "APEA",
+        "eventDescriptionText": "Examiner's Answer to Appeal Brief",
+        "eventDate": "2026-09-30"
+      },
+      "expect": {
+        "actionTypeCode": "US.PAT.APPEAL.EXAMINER_ANSWER.MAILED",
+        "baseDate": "transactionDate",
+        "confidence": "Exact"
+      }
+    },
+    {
+      "id": "ODP-EVT-006",
+      "ipType": "PATENT",
+      "filingTypeCode": "US-PAT-UTIL",
+      "payload": { "eventCode": "A...", "eventDescriptionText": "Response after Non-Final", "eventDate": "2026-09-30" },
+      "expect": { "actionTypeCode": "US.PAT.OA.RESPONSE.FILED", "baseDate": "transactionDate", "confidence": "Exact" }
+    },
+    {
+      "id": "ODP-EVT-007",
+      "ipType": "PATENT",
+      "filingTypeCode": "US-PAT-UTIL",
+      "payload": { "eventCode": "A.NE", "eventDescriptionText": "Response after Final", "eventDate": "2026-09-30" },
+      "expect": {
+        "actionTypeCode": "US.PAT.OA.AFTER_FINAL.RESPONSE.FILED",
+        "baseDate": "transactionDate",
+        "confidence": "Exact"
+      }
+    },
+    {
+      "id": "ODP-EVT-008",
+      "ipType": "PATENT",
+      "filingTypeCode": "US-PAT-UTIL",
+      "payload": {
+        "eventCode": "ELC.",
+        "eventDescriptionText": "Response to Election / Restriction Filed",
+        "eventDate": "2026-09-30"
+      },
+      "expect": {
+        "actionTypeCode": "US.PAT.RESTRICTION.RESPONSE.FILED",
+        "baseDate": "transactionDate",
+        "confidence": "Exact"
+      }
+    },
+    {
+      "id": "ODP-EVT-009",
+      "ipType": "PATENT",
+      "filingTypeCode": "US-PAT-UTIL",
+      "payload": {
+        "eventCode": "A.QU",
+        "eventDescriptionText": "Response after Ex Parte Quayle Action",
+        "eventDate": "2026-09-30"
+      },
+      "expect": {
+        "actionTypeCode": "US.PAT.QUAYLE.RESPONSE.FILED",
+        "baseDate": "transactionDate",
+        "confidence": "Exact"
+      }
+    },
+    {
+      "id": "ODP-EVT-010",
+      "ipType": "PATENT",
+      "filingTypeCode": "US-PAT-UTIL",
+      "payload": {
+        "eventCode": "RCEX",
+        "eventDescriptionText": "Request for Continued Examination",
+        "eventDate": "2026-09-30"
+      },
+      "expect": { "actionTypeCode": "US.PAT.RCE.FILED", "baseDate": "transactionDate", "confidence": "Exact" }
+    },
+    {
+      "id": "ODP-EVT-011",
+      "ipType": "PATENT",
+      "filingTypeCode": "US-PAT-UTIL",
+      "payload": { "eventCode": "N/AP", "eventDescriptionText": "Notice of Appeal Filed", "eventDate": "2026-09-30" },
+      "expect": { "actionTypeCode": "US.PAT.APPEAL.NOTICE.FILED", "baseDate": "transactionDate", "confidence": "Exact" }
+    },
+    {
+      "id": "ODP-EVT-012",
+      "ipType": "PATENT",
+      "filingTypeCode": "US-PAT-UTIL",
+      "payload": { "eventCode": "AP.B", "eventDescriptionText": "Appeal Brief Filed", "eventDate": "2026-09-30" },
+      "expect": { "actionTypeCode": "US.PAT.APPEAL.BRIEF.FILED", "baseDate": "transactionDate", "confidence": "Exact" }
+    },
+    {
+      "id": "ODP-EVT-013",
+      "ipType": "PATENT",
+      "filingTypeCode": "US-PAT-UTIL",
+      "payload": { "eventCode": "APRB", "eventDescriptionText": "Reply Brief Filed", "eventDate": "2026-09-30" },
+      "expect": {
+        "actionTypeCode": "US.PAT.APPEAL.REPLY_BRIEF.FILED",
+        "baseDate": "transactionDate",
+        "confidence": "Exact"
+      }
+    },
+    {
+      "id": "ODP-EVT-014",
+      "ipType": "PATENT",
+      "filingTypeCode": "US-PAT-UTIL",
+      "payload": {
+        "eventCode": "IFEE",
+        "eventDescriptionText": "Issue Fee Payment Received",
+        "eventDate": "2026-09-30"
+      },
+      "expect": { "actionTypeCode": "US.PAT.ISSUE_FEE.PAID", "baseDate": "transactionDate", "confidence": "Exact" }
+    },
+    {
+      "id": "ODP-EVT-015",
+      "ipType": "PATENT",
+      "filingTypeCode": "US-PAT-UTIL",
+      "payload": { "eventCode": "CTNF", "eventDescriptionText": "Non-Final Rejection", "eventDate": "2026-09-30" },
+      "expect": {
+        "actionTypeCode": null,
+        "reason": "a counting event, not the mailing: the mailing event MCTNF is mapped, and mapping both would record two Office actions"
+      }
+    },
+    {
+      "id": "ODP-EVT-016",
+      "ipType": "PATENT",
+      "filingTypeCode": "US-PAT-UTIL",
+      "payload": { "eventCode": "CTFR", "eventDescriptionText": "Final Rejection", "eventDate": "2026-09-30" },
+      "expect": { "actionTypeCode": null, "reason": "a counting event, not the mailing (MCTFR is mapped)" }
+    },
+    {
+      "id": "ODP-EVT-017",
+      "ipType": "PATENT",
+      "filingTypeCode": "US-PAT-UTIL",
+      "payload": {
+        "eventCode": "CTRS",
+        "eventDescriptionText": "Restriction/Election Requirement",
+        "eventDate": "2026-09-30"
+      },
+      "expect": { "actionTypeCode": null, "reason": "a counting event, not the mailing (MCTRS is mapped)" }
+    },
+    {
+      "id": "ODP-EVT-018",
+      "ipType": "PATENT",
+      "filingTypeCode": "US-PAT-UTIL",
+      "payload": {
+        "eventCode": "MCTAV",
+        "eventDescriptionText": "Mail Advisory Action (PTOL - 303)",
+        "eventDate": "2026-09-30"
+      },
+      "expect": { "actionTypeCode": null, "reason": "no catalog Action for the advisory action (G209-08)" }
+    },
+    {
+      "id": "ODP-EVT-019",
+      "ipType": "PATENT",
+      "filingTypeCode": "US-PAT-UTIL",
+      "payload": {
+        "eventCode": "WPIR",
+        "eventDescriptionText": "Issue Notification Mailed",
+        "eventDate": "2026-09-30"
+      },
+      "expect": { "actionTypeCode": null, "reason": "no catalog Action for the issue notification (G209-08)" }
+    },
+    {
+      "id": "ODP-EVT-020",
+      "ipType": "PATENT",
+      "filingTypeCode": "US-PAT-UTIL",
+      "payload": {
+        "eventCode": "PGM/",
+        "eventDescriptionText": "Recordation of Patent Grant",
+        "eventDate": "2026-09-30"
+      },
+      "expect": {
+        "actionTypeCode": null,
+        "reason": "the grant date is recorded from the application metadata, not from an event whose date is unverified (G209-07)"
+      }
+    },
+    {
+      "id": "ODP-EVT-021",
+      "ipType": "PATENT",
+      "filingTypeCode": "US-PAT-UTIL",
+      "payload": { "eventCode": "FLRCPT.O", "eventDescriptionText": "Filing Receipt", "eventDate": "2026-09-30" },
+      "expect": { "actionTypeCode": null, "reason": "no catalog Action for the filing receipt (G209-01)" }
+    },
+    {
+      "id": "ODP-EVT-022",
+      "ipType": "PATENT",
+      "filingTypeCode": "US-PAT-UTIL",
+      "payload": { "eventCode": "371COMP", "eventDescriptionText": "371 Completion Date", "eventDate": "2026-09-30" },
+      "expect": {
+        "actionTypeCode": null,
+        "reason": "the 371 completion date is not the national-stage entry date the IDS rule counts from (G209-07)"
+      }
+    },
+    {
+      "id": "ODP-EVT-023",
+      "ipType": "PATENT",
+      "filingTypeCode": "US-PAT-UTIL",
+      "payload": {
+        "eventCode": "MN/=.",
+        "eventDescriptionText": "Mail Notice of Allowance",
+        "eventDate": "2026-09-30"
+      },
+      "expect": {
+        "actionTypeCode": null,
+        "reason": "a code with = cannot be written in a signal map (G209-06); the NOA document code and PTOL-85 are mapped"
+      }
+    }
+  ]
+}

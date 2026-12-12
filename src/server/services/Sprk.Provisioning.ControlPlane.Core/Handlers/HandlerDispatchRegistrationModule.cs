@@ -51,13 +51,16 @@ using Sprk.Provisioning.ControlPlane.Handlers.AiSeedChain;
 using Sprk.Provisioning.ControlPlane.Handlers.AppConfigSeed;
 using Sprk.Provisioning.ControlPlane.Handlers.BffDeploy;
 using Sprk.Provisioning.ControlPlane.Handlers.BicepInfraDeploy;
+using Sprk.Provisioning.ControlPlane.Handlers.BillingAdminRole;
 using Sprk.Provisioning.ControlPlane.Handlers.BulkAppSettings;
 using Sprk.Provisioning.ControlPlane.Handlers.ConsentCapture;
+using Sprk.Provisioning.ControlPlane.Handlers.CustomerOwnerTeams;
 using Sprk.Provisioning.ControlPlane.Handlers.DataverseAppUserGraphParity;
 using Sprk.Provisioning.ControlPlane.Handlers.DataverseEnvCreation;
 using Sprk.Provisioning.ControlPlane.Handlers.E2EAcceptance;
 using Sprk.Provisioning.ControlPlane.Handlers.EntraAppReg;
 using Sprk.Provisioning.ControlPlane.Handlers.EnvVarValues;
+using Sprk.Provisioning.ControlPlane.Handlers.GuestExternalFlag;
 using Sprk.Provisioning.ControlPlane.Handlers.IntegrationWiring;
 using Sprk.Provisioning.ControlPlane.Handlers.KvSecretsPopulation;
 using Sprk.Provisioning.ControlPlane.Handlers.Preflight;
@@ -122,6 +125,9 @@ public static class HandlerDispatchRegistrationModule
         // T256: H7b — the per-environment Secure Record setup (SecureRecordSetupModule registers the concrete type).
         services.AddKeyedScoped<IProvisioningHandler>(
             HandlerIds.H7b, (sp, _) => sp.GetRequiredService<H7bSecureRecordSetupHandler>());
+        // #2429: H7c — the customer owner teams (CustomerOwnerTeamsModule registers the concrete type).
+        services.AddKeyedScoped<IProvisioningHandler>(
+            HandlerIds.H7c, (sp, _) => sp.GetRequiredService<H7cCustomerOwnerTeamsHandler>());
         services.AddKeyedScoped<IProvisioningHandler>(
             HandlerIds.H8, (sp, _) => sp.GetRequiredService<H8SpeContainerHandler>());
         services.AddKeyedScoped<IProvisioningHandler>(
@@ -130,6 +136,12 @@ public static class HandlerDispatchRegistrationModule
             HandlerIds.H10, (sp, _) => sp.GetRequiredService<H10DataverseAppUserGraphParityHandler>());
         services.AddKeyedScoped<IProvisioningHandler>(
             HandlerIds.H11, (sp, _) => sp.GetRequiredService<H11UserProvisioningHandler>());
+        // P2 B: H11b — the Model 1 guest external flag (GuestExternalFlagModule registers the concrete type).
+        services.AddKeyedScoped<IProvisioningHandler>(
+            HandlerIds.H11b, (sp, _) => sp.GetRequiredService<H11bGuestExternalFlagHandler>());
+        // P3: H11c — the Billing Administrator role step (BillingAdminRoleModule registers the concrete type).
+        services.AddKeyedScoped<IProvisioningHandler>(
+            HandlerIds.H11c, (sp, _) => sp.GetRequiredService<H11cBillingAdminRoleHandler>());
         services.AddKeyedScoped<IProvisioningHandler>(
             HandlerIds.H12a, (sp, _) => sp.GetRequiredService<H12aAiSeedChainHandler>());
         services.AddKeyedScoped<IProvisioningHandler>(

@@ -1,0 +1,115 @@
+{
+  "schemaVersion": "1.0",
+  "id": "NTC-PAT-NOA-006",
+  "synthetic": true,
+  "channel": "emailWithAttachment",
+  "email": {
+    "from": "USPTO Patent Center Notices <no-reply@notices.uspto.example>",
+    "to": [
+      "docketing@pcd-ip.example"
+    ],
+    "sentAt": "2026-10-28T08:06:00Z",
+    "subject": "Notice of Allowability and Fees Due - Application 19/787885",
+    "body": "Please find attached the official communication for application 19/787885.\nThe full text is in the attached PDF. No further action has been taken on our side.\n\nDocket system notice, do not reply."
+  },
+  "attachments": [
+    {
+      "fileName": "communication-006.pdf",
+      "contentType": "application/pdf",
+      "textSource": "pdfText",
+      "text": "United States Patent and Trademark Office\nNotice of Allowability and Fees Due\nDocument Code: NOA\nDate Mailed: 28 Oct 2026\nApplication No.: 19/787885\nExaminer: Casimir Dunleavy    Art Unit: 1825\nApplicant: Lindenmoor Aerospace Components Ltd\nAttorney Docket No.: OKR-5272\n\nAllowed claims: 1-24. The application is in condition for issue once the issue fee is received. Payment is due THREE MONTHS from the date this notice was mailed, and the period is not extendable.\n\nEarlier application: 18/471,851.\n\nPlease reply to: Commissioner for Patents, Office of Correspondence."
+    }
+  ],
+  "label": {
+    "kind": "positive",
+    "actionTypeCode": "US.PAT.NOA.MAILED",
+    "ipType": "PATENT",
+    "office": "US",
+    "recognition": {
+      "expected": "documentCode",
+      "signals": [
+        {
+          "kind": "ifwDocumentCode",
+          "value": "NOA",
+          "span": {
+            "part": "attachment.0",
+            "start": 93,
+            "end": 96,
+            "text": "NOA"
+          }
+        },
+        {
+          "kind": "titlePhrase",
+          "value": "Notice of Allowability and Fees Due",
+          "span": {
+            "part": "email.subject",
+            "start": 0,
+            "end": 35,
+            "text": "Notice of Allowability and Fees Due"
+          }
+        }
+      ]
+    },
+    "baseDate": {
+      "kind": "mailDate",
+      "value": "2026-10-28",
+      "span": {
+        "part": "attachment.0",
+        "start": 110,
+        "end": 121,
+        "text": "28 Oct 2026"
+      }
+    },
+    "fields": [
+      {
+        "name": "issueFeePeriod",
+        "value": "P3M",
+        "span": {
+          "part": "attachment.0",
+          "start": 383,
+          "end": 395,
+          "text": "THREE MONTHS"
+        }
+      },
+      {
+        "name": "allowedClaims",
+        "value": [
+          "1-24"
+        ],
+        "span": {
+          "part": "attachment.0",
+          "start": 288,
+          "end": 292,
+          "text": "1-24"
+        }
+      }
+    ],
+    "assetMatch": {
+      "numberKind": "applicationNumber",
+      "normalised": "19787885",
+      "span": {
+        "part": "email.subject",
+        "start": 50,
+        "end": 59,
+        "text": "19/787885"
+      },
+      "distractors": [
+        {
+          "numberKind": "applicationNumber",
+          "normalised": "18471851",
+          "span": {
+            "part": "attachment.0",
+            "start": 490,
+            "end": 500,
+            "text": "18/471,851"
+          }
+        }
+      ]
+    },
+    "variant": [
+      "multi-number",
+      "day-month-date",
+      "attachment"
+    ]
+  }
+}

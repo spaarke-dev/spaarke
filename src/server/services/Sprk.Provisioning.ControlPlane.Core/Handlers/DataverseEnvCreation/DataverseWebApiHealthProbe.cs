@@ -149,7 +149,19 @@ public sealed class DataverseWebApiHealthProbe : IDataverseHealthProbe
         {
             if (response.StatusCode == HttpStatusCode.OK)
             {
-                return new DataverseHealthProbeResult.Reachable();
+                // The WhoAmI response carries the environment's organization id (eBilling: Finance__FileStore__TenantId).
+                // A body that cannot be read or parsed still means "reachable" — the id is then null.
+                string? organizationId = null;
+                try
+                {
+                    var body = await response.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);
+                    organizationId = ParseOrganizationId(body);
+                }
+                catch (Exception ex) when (ex is not OperationCanceledException)
+                {
+                    _logger.LogWarning(ex, "H5 WhoAmI body could not be read for env={EnvUrl}", environmentUrl);
+                }
+                return new DataverseHealthProbeResult.Reachable(organizationId);
             }
 
             // Retryable signals: 503 with replicating hint, 404 with env-preparing body.
@@ -185,6 +197,31 @@ public sealed class DataverseWebApiHealthProbe : IDataverseHealthProbe
         {
             response.Dispose();
         }
+    }
+
+    /// <summary>
+    /// The <c>OrganizationId</c> of a WhoAmI response body, as a "D"-format GUID; null when absent, not a GUID, the
+    /// empty GUID, or the body is not JSON.
+    /// </summary>
+    internal static string? ParseOrganizationId(string? body)
+    {
+        if (string.IsNullOrWhiteSpace(body)) return null;
+        try
+        {
+            using var doc = System.Text.Json.JsonDocument.Parse(body);
+            if (doc.RootElement.ValueKind == System.Text.Json.JsonValueKind.Object
+                && doc.RootElement.TryGetProperty("OrganizationId", out var id)
+                && id.ValueKind == System.Text.Json.JsonValueKind.String
+                && Guid.TryParse(id.GetString(), out var guid)
+                && guid != Guid.Empty)
+            {
+                return guid.ToString("D");
+            }
+        }
+        catch (System.Text.Json.JsonException)
+        {
+        }
+        return null;
     }
 
     private static string Truncate(string s, int max)

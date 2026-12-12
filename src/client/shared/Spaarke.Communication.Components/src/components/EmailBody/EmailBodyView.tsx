@@ -36,7 +36,12 @@ import {
   DocumentText16Regular,
   Open16Regular,
 } from '@fluentui/react-icons';
-import { sanitizeEmailHtml } from '@spaarke/ui-components';
+import {
+  sanitizeEmailHtml,
+  adaptEmailColoursForDark,
+  adaptEmlDocumentForDark,
+  useEmailDarkColours,
+} from '@spaarke/ui-components';
 import { authenticatedFetch as defaultAuthenticatedFetch } from '@spaarke/auth';
 import { buildReaderReferenceMap, resolveQuotedCitation, type QuotedCitationResolution } from '../../logic/citations';
 import { HighlightedText } from './HighlightedText';
@@ -419,6 +424,23 @@ export const EmailBodyView: React.FC<EmailBodyViewProps> = ({
 
   const [phase, setPhase] = React.useState<Phase>(initialPhase);
 
+  // Dark mode only (task 014): sender colours that would not read on the dark pane are adapted. `darkColours` is null in
+  // light mode, which leaves both outputs exactly as they were. Memoised on (html, theme) so a theme switch re-renders
+  // the body in the new theme without a reload.
+  const darkColours = useEmailDarkColours();
+  const emlHtml = phase.kind === 'eml' ? phase.html : null;
+  // `.eml` branch: adapt the server HTML and inject the colour-scheme meta + one style; the iframe stays `sandbox=""`.
+  const emlSrcDoc = React.useMemo(
+    () => (emlHtml === null ? '' : adaptEmlDocumentForDark(emlHtml, darkColours)),
+    [emlHtml, darkColours]
+  );
+  // Fallback branch: the sanitizer runs LAST, on the adapted HTML (NFR-03).
+  const isFallback = phase.kind === 'fallback';
+  const fallbackHtml = React.useMemo(
+    () => (isFallback ? sanitizeEmailHtml(adaptEmailColoursForDark(body ?? '', darkColours)) : ''),
+    [isFallback, body, darkColours]
+  );
+
   React.useEffect(() => {
     // Record-load failure short-circuits every other branch (host couldn't load
     // the record at all — nothing to render but the retry affordance).
@@ -502,7 +524,7 @@ export const EmailBodyView: React.FC<EmailBodyViewProps> = ({
           title="Email message"
           sandbox=""
           referrerPolicy="no-referrer"
-          srcDoc={phase.html}
+          srcDoc={emlSrcDoc}
           data-testid="email-body-iframe"
         />
         {folds}
@@ -511,7 +533,7 @@ export const EmailBodyView: React.FC<EmailBodyViewProps> = ({
   }
 
   // phase.kind === 'fallback' — client-sanitized `sprk_body` + "unavailable" note.
-  const safeHtml = sanitizeEmailHtml(body ?? '');
+  const safeHtml = fallbackHtml;
   return (
     <div className={s.root} data-testid="email-body-fallback">
       {citationBanner}

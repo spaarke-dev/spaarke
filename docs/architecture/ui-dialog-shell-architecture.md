@@ -8,7 +8,7 @@
 > **Reviewed By**: ai-procedure-refactoring-r2
 > **Status**: Verified (accurate)
 >
-> Verified against `src/client/shared/Spaarke.UI.Components/src/components/` — `WizardShell`, `CreateRecordWizard`, `PlaybookLibraryShell`, `SidePaneShell`, `WorkspaceShell`, and all listed `Create*Wizard` components exist. Service adapters (`createXrmDataService`, `createBffDataService`, `createXrmUploadService`, `createBffUploadService`) verified in `src/client/shared/Spaarke.UI.Components/src/utils/adapters/`. `parseDataParams.ts` verified in `src/utils/`. Code Page wrappers verified in `src/solutions/Create*Wizard/`.
+> Verified against `src/client/shared/Spaarke.UI.Components/src/components/` — `WizardShell`, `CreateRecordWizard`, `PlaybookLibraryShell`, `SidePaneShell`, `WorkspaceShell`, and all listed `Create*Wizard` components exist. Service adapters (`createXrmDataService`, `createXrmUploadService`, `createBffUploadService`) verified in `src/client/shared/Spaarke.UI.Components/src/utils/adapters/`. `parseDataParams.ts` verified in `src/utils/`. Code Page wrappers verified in `src/solutions/Create*Wizard/`.
 
 ---
 
@@ -73,7 +73,7 @@ Direct use of `Xrm.WebApi` or `window.Xrm` in shared components would make them 
 | Context | Data Adapter | Upload Adapter | Navigation Adapter |
 |---------|-------------|----------------|--------------------|
 | **Dataverse Code Page** | `createXrmDataService()` | `createXrmUploadService(bffBaseUrl)` | `createXrmNavigationService()` |
-| **Power Pages SPA** | `createBffDataService(authFetch, bffBaseUrl)` | `createBffUploadService(authFetch, bffBaseUrl)` | `createBffNavigationService(navigate)` |
+| **Power Pages SPA** | none: creates go through `createChildRecordViaBff` (`bffChildWriteAdapter`) | `createBffUploadService(authFetch, bffBaseUrl)` | `createBffNavigationService(navigate)` |
 | **Unit Tests** | `createMockDataService()` | `createMockUploadService()` | `createMockNavigationService()` |
 
 ---
@@ -105,7 +105,7 @@ WizardShell is a domain-free, reusable wizard dialog shell. It owns layout (side
 
 Every Code Page wrapper follows the same pattern (~30-50 lines):
 
-1. Resolve theme via `resolveCodePageTheme()` (4-level cascade: localStorage, URL flags, navbar DOM, system preference)
+1. Resolve theme via `resolveCodePageTheme()` (the stored Spaarke choice only; see `.claude/constraints/theme-consistency.md`)
 2. Parse URL parameters via `parseDataParams()` (handles both Xrm `data` envelope and raw query params)
 3. Create **Xrm service adapters** (IDataService, IUploadService, INavigationService)
 4. Mount shared wizard component with `embedded={true}` (so WizardShell skips its own Dialog overlay)
@@ -127,25 +127,31 @@ Key constraint: wrappers use React 18 `createRoot` (bundled). The shared compone
 
 ## Dark Mode Theme Persistence
 
+The theme rules themselves (Light/Dark only, the one resolution rule, sync, placement) are stated once in `.claude/constraints/theme-consistency.md`. This section records the design background.
+
 ### Decision
 
-Power Platform MDA dark mode is controlled via URL flag: `flags=themeOption%3Ddarkmode`. There is no API to set this programmatically on app load. The solution uses a **ribbon EnableRule side effect**: an enable rule fires on every entity grid load, checks the stored preference in localStorage against the current URL, and redirects if there is a mismatch.
+The model-driven app shell (header, navigation, form chrome) shows dark mode when the page URL carries the flag `flags=themeOption%3Ddarkmode`. **The flag is undocumented and unsupported by Microsoft**: the shell switch is best effort, and MDA dark mode itself is not a supported platform feature. There is no API to set it on app load, so the Spaarke choice is enforced by navigating the top window to a URL with or without the flag. `applyMdaTheme` in `@spaarke/ui-components` is the one implementation (the ribbon script `sprk_ThemeMenu.js` holds a parity-tested copy), and it acts only when the top window is a model-driven app (`/main.aspx`). The flag is never read to decide a theme.
 
-### Why Ribbon EnableRule?
+### Why a Ribbon EnableRule?
 
-There is no app-level `OnLoad` API that fires reliably on every page navigation in UCI. The ribbon EnableRule pattern fires on entity grid loads, which covers the majority of navigation scenarios. Known limitation: dashboards and non-entity pages don't trigger the ribbon, so theme may not enforce until navigating to an entity.
+There is no app-level `OnLoad` API that fires reliably on every page navigation in UCI. The Theme switch's enable rule (`Spaarke.Theme.isEnabled`) runs on every table view and main form that carries the switch, compares the stored choice with the URL flag, and redirects when they differ. Pages with no Spaarke command bar (dashboards, platform pages) do not enforce it until the user reaches a table, or a code page that syncs the theme (`useTheme` with Dataverse sync applies the choice to the shell).
 
-### Theme Cascade for Code Pages
+### Theme Resolution for Code Pages
 
-Code Pages do NOT use the ribbon-based mechanism. They resolve theme via `resolveCodePageTheme()` from `@spaarke/ui-components`:
-1. localStorage (`spaarke-theme` key) — user's explicit preference
-2. URL flags (`flags` param with `themeOption=dark|light`)
-3. Navbar DOM — reads Dataverse navbar background-color luminance
-4. Default: light (OS `prefers-color-scheme` is intentionally NOT consulted — ADR-021)
+Code pages do not use the ribbon mechanism. They resolve the theme with `resolveCodePageTheme()` or `useTheme()` from `@spaarke/ui-components`, from the stored choice (`localStorage['spaarke-theme']`) only: `dark` is dark, anything else or nothing is light. The URL flag, the navbar colour and the OS `prefers-color-scheme` are not inputs.
 
-### Adding Theme Menu to a New Entity
+### Adding the Theme switch to a Table
 
-Every main entity needs the Theme menu ribbon to ensure theme persistence works when users navigate to that entity. Add an entry to `infrastructure/dataverse/ribbon/ThemeMenuRibbons/Other/Customizations.xml` and update `Solution.xml` with a `<RootComponent>` entry. The ribbon structure adds a FlyoutAnchor with Auto/Light/Dark buttons, commands calling `Spaarke.Theme.setTheme()`, and an EnableRule calling `Spaarke.Theme.isEnabled()`.
+Every table in a Spaarke app's navigation carries the Light/Dark Theme switch on its own home-grid and main-form command bars, never on a sub-grid. There is one definition for all tables (`infrastructure/dataverse/ribbon/ThemeSwitch/`), merged into each table's own ribbon by `Set-ThemeSwitchRibbon.ps1`:
+
+1. Add the table's logical name (lower case, one line) to `theme-switch.tables.json`.
+2. Run the script with no switch: a dry run that validates the template, the table list and the command-bar standard, and writes nothing.
+3. Run `-Apply` on the owner's go. It records a before-list, exports each table's ribbon fresh, merges the template (a FlyoutAnchor with Light and Dark buttons calling `Spaarke.Theme.setTheme()`, and the `Spaarke.Theme.isEnabled()` enable rule), imports, publishes the touched tables only, and verifies.
+4. After the import the app's ribbon cache can still serve the old bar: run Command Checker > Regenerate ribbon metadata in the app (about 15 minutes), then clear the browser cache.
+5. Run `-Verify -BeforeList <WorkDir>/before.json`. It fails on a sub-grid switch, two switches on one bar, a missing switch, a leftover `sprk.ThemeMenu.*` node, or any command or control lost since the before-list.
+
+Never hand-write a per-table copy, and never use the retired `ThemeMenuRibbons` solution or `sprk.ThemeMenu.*` nodes. Detail: `infrastructure/dataverse/ribbon/ThemeSwitch/README.md`.
 
 ---
 
@@ -170,9 +176,9 @@ Workspace layouts are user-configurable and persisted in Dataverse (`sprk_sectio
 
 | Issue | Cause | Solution |
 |-------|-------|----------|
-| Theme doesn't persist to new entity | Entity missing ribbon customization | Add theme menu ribbon |
+| Theme doesn't persist on a table | Table not in the Theme switch list | Add it to `theme-switch.tables.json` and run `Set-ThemeSwitchRibbon.ps1` (dry run, `-Apply`, `-Verify`) |
 | Dark mode flickers on load | EnableRule not triggering | Verify EnableRule references `Spaarke.Theme.isEnabled` |
-| Code Page opens in wrong theme | localStorage not set | Check `resolveCodePageTheme()` cascade; verify `spaarke-theme` in localStorage |
+| Code Page opens in wrong theme | Stored choice not set, or the page resolves its own theme | Verify `spaarke-theme` in localStorage; the page must use `resolveCodePageTheme()` or `useTheme()` |
 | Wizard buttons missing on entity form | Ribbon solution not deployed | Import ribbon solution and publish `sprk_wizard_commands` |
 
 ---

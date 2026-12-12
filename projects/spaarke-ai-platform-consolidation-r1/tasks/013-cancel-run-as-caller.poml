@@ -1,0 +1,118 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task id="013" project="spaarke-ai-platform-consolidation-r1">
+  <metadata>
+    <title>Cancel a run as the caller from any instance</title>
+    <phase>1 Defects</phase>
+    <gate>startable</gate>
+    <status>completed</status>
+    <rigor>FULL</rigor>
+    <rigor-reason>Task tags include bff-api and api; adds a facade member and an owner check on a route</rigor-reason>
+    <model-tier>opus</model-tier>
+    <model-tier-reason>Cross-instance shared state plus an authorization check across facade, runner, orchestration service and endpoint</model-tier-reason>
+    <effort>high</effort>
+    <parallel-group>A</parallel-group>
+    <parallel-safe>true</parallel-safe>
+    <deps>none</deps>
+    <tags>bff-api, api, ai</tags>
+  </metadata>
+
+  <prompt>Let the person (or Copilot acting for them) who started a playbook run cancel it through IPlaybookRunAi and the REST route, from any BFF instance; cancel takes effect between steps and the run ends Cancelled.</prompt>
+  <role>SPAARKE platform developer. Follow ADRs strictly. Expert in ASP.NET Core Minimal APIs, endpoint authorization, background-runner concurrency and Dataverse.</role>
+  <goal>IPlaybookRunAi has a caller-scoped cancel member; DetachedPlaybookRunner honours a cancel recorded in shared state between steps; POST /api/ai/playbooks/runs/{runId}/cancel checks ownership (404 otherwise); the run row ends Cancelled; tests prove cross-instance cancel and the owner check.</goal>
+
+  <context>
+    <background>FR-04, #3658; spec "Cancel timing": between steps, a running AI call finishes and its result is dropped. PlaybookOrchestrationService.CancelAsync (:485) reads only _activeRuns (:64), an instance field of a Scoped service, so it finds only runs from the same request. DetachedPlaybookRunner (singleton, AnalysisServicesModule.cs:212) keeps live runs in a per-process _runs map (:115) and cancels only on its time limit (:666). The route (PlaybookRunEndpoints.cs:88, handler :365) has no owner check. IPlaybookRunAi (:273) has no cancel member. A detached run can last 50 minutes and holds one of the caller's three run slots.</background>
+    <relevant-files>
+      <file role="modify">src/server/api/Sprk.Bff.Api/Services/Ai/PublicContracts/IPlaybookRunAi.cs</file>
+      <file role="modify">src/server/api/Sprk.Bff.Api/Services/Ai/PlaybookRuns/DetachedPlaybookRunner.cs</file>
+      <file role="modify">src/server/api/Sprk.Bff.Api/Services/Ai/PlaybookRuns/PlaybookRunRecordStore.cs</file>
+      <file role="modify">src/server/api/Sprk.Bff.Api/Services/Ai/PlaybookOrchestrationService.cs</file>
+      <file role="modify">src/server/api/Sprk.Bff.Api/Api/Ai/PlaybookRunEndpoints.cs</file>
+      <file role="modify">tests/integration/auth/Ai/DetachedPlaybookRunnerTests.cs</file>
+      <file role="modify">tests/unit/Sprk.Bff.Api.Tests/Api/Ai/PlaybookRunEndpointsTests.cs</file>
+      <file role="canonical-reference">src/server/api/Sprk.Bff.Api/Services/Ai/PlaybookRuns/PlaybookRunRecordStore.cs (GetOwnedRunAsync :258)</file>
+      <file role="canonical-reference">src/server/api/Sprk.Bff.Api/Services/Ai/PlaybookRuns/DetachedPlaybookRunner.cs (ReadAsCallerAsync :775)</file>
+    </relevant-files>
+  </context>
+
+  <constraints>
+    <constraint source="ADR-013">The new IPlaybookRunAi member takes HttpContext and runId like ReadAsCallerAsync and resolves the caller itself.</constraint>
+    <constraint source="ADR-008">The cancel route returns 404 for a run the caller did not start (no existence leak), deciding via GetOwnedRunAsync or the live run's StartedByOid.</constraint>
+    <constraint source="ADR-009">Shared cancel state uses the sprk_playbookrun row or the existing IDistributedCache; no new store, package or table.</constraint>
+    <constraint source="ADR-052">No new runtime: the cancel check runs in DetachedPlaybookRunner's existing step loop.</constraint>
+    <constraint source="ADR-015">Cancel logs carry run id, phase and outcome code only.</constraint>
+    <constraint source="ADR-017">A cancelled run ends PlaybookRunPhase.Cancelled with a stable reason code; failures keep PlaybookFailureCategories (FR-05).</constraint>
+    <constraint source="project">IPlaybookRunAi is a shared contract used by mcp-r2: send the shared-change notice and wait for its reply before opening the PR (project CLAUDE.md §4). Tasks 030 and 061 edit these files later; keep changes minimal.</constraint>
+    <constraint source="project">The implementer states the Placement Justification in the PR (`.claude/constraints/bff-extensions.md`) and verifies BFF publish size ≤ 60 MB with the per-task delta (`.claude/constraints/azure-deployment.md`). Run /conflict-check first.</constraint>
+  </constraints>
+
+  <knowledge>
+    <files>
+      <file>.claude/constraints/api.md</file>
+      <file>.claude/patterns/api/endpoint-definition.md</file>
+      <file>.claude/patterns/api/endpoint-filters.md</file>
+      <file>src/server/api/Sprk.Bff.Api/CLAUDE.md</file>
+      <file>.claude/constraints/ai.md</file>
+      <file>.claude/patterns/ai/streaming-endpoints.md</file>
+      <file>.claude/patterns/ai/public-contracts-facade.md</file>
+      <file>.claude/patterns/caching/distributed-cache.md</file>
+      <file>.claude/adr/ADR-013-ai-architecture.md</file>
+      <file>.claude/adr/ADR-008-endpoint-filters.md</file>
+      <file>.claude/adr/ADR-009-redis-caching.md</file>
+      <file>.claude/adr/ADR-052-workload-placement.md</file>
+      <file>.claude/adr/ADR-017-job-status.md</file>
+      <file>docs/architecture/ai-architecture-playbook-runtime.md</file>
+      <file>docs/adr/ADR-038-testing-strategy.md</file>
+    </files>
+  </knowledge>
+
+  <steps mode="directional">
+    <step order="1">Add the cancel member to IPlaybookRunAi; implement it in DetachedPlaybookRunner: owner check, record the cancel in shared state, and cancel a live run on this instance directly.</step>
+    <step order="2">Check the shared cancel state between steps; on cancel drop the in-flight step's result, end Cancelled, release the slot, write the row.</step>
+    <step order="3">In PlaybookRunEndpoints.cs:365 check ownership, cancel detached runs through the facade, keep PlaybookOrchestrationService.CancelAsync for in-request streaming runs.</step>
+    <step order="4">Tests: cancel from a second runner instance sharing the store; non-owner 404; finished run returns Cancelled=false; row reads Cancelled.</step>
+    <step order="5">Run `dotnet test` for Sprk.Bff.Api.Tests and tests/Spaarke.ArchTests.</step>
+    <step order="6">Update tasks/TASK-INDEX.md: change this task's status cell to `✅ [done]`.</step>
+    <step order="7">Record deviations in projects/spaarke-ai-platform-consolidation-r1/notes/.</step>
+  </steps>
+
+  <escalation>
+    <trigger>If shared cancel state needs a new sprk_playbookrun column or choice value, STOP and escalate: mcp-r2 must agree and dev column changes need the owner's go.</trigger>
+    <trigger>If mcp-r2 asks for a different member shape or an MCP cancel tool, STOP and record it for the owner; add no MCP tool here.</trigger>
+  </escalation>
+
+  <justification>
+    <existing>notes/reuse-scan.md row 2 (extend IPlaybookRunAi and DetachedPlaybookRunner; owner check like GetOwnedRunAsync). CAPABILITY-INDEX row 51 (detached caller run). spec.md "New Components" row 1.</existing>
+    <extension>Yes, and this task extends: one member on the existing facade and runner; no new class or store.</extension>
+    <cost-of-doing-nothing>A user or Copilot cannot stop a 50-minute run that holds one of three run slots; a cancel on another instance returns false.</cost-of-doing-nothing>
+  </justification>
+
+  <tools>
+    <tool name="dotnet">Build and test the BFF and ArchTests</tool>
+  </tools>
+
+  <outputs>
+    <output type="code">src/server/api/Sprk.Bff.Api/Services/Ai/PublicContracts/IPlaybookRunAi.cs</output>
+    <output type="code">src/server/api/Sprk.Bff.Api/Services/Ai/PlaybookRuns/DetachedPlaybookRunner.cs</output>
+    <output type="code">src/server/api/Sprk.Bff.Api/Api/Ai/PlaybookRunEndpoints.cs</output>
+    <output type="test">tests/integration/auth/Ai/DetachedPlaybookRunnerTests.cs</output>
+    <output type="test">tests/unit/Sprk.Bff.Api.Tests/Api/Ai/PlaybookRunEndpointsTests.cs</output>
+  </outputs>
+
+  <acceptance-criteria>
+    <criterion testable="true">Given a run started on runner instance A, when its starter cancels through instance B (shared store, separate _runs), then A stops before the next step and the row shows Cancelled.</criterion>
+    <criterion testable="true">A step in flight at cancel has its result discarded and no further step starts.</criterion>
+    <criterion testable="true">Negative: a non-starter gets 404 from the route and not-found from the facade; the run continues.</criterion>
+    <criterion testable="true">Negative: cancelling a completed, failed or unknown run returns Cancelled=false or 404 and leaves the row unchanged.</criterion>
+    <criterion testable="true">After cancel the caller's running-run count drops by one.</criterion>
+    <criterion testable="true">Issue3615_PlaybookRunFailureCategoryTests and the touched test classes pass.</criterion>
+    <criterion testable="true">Cover the stated contract plus the edge cases named above; anything beyond needs a one-line justification in task notes.</criterion>
+  </acceptance-criteria>
+
+  <notes>spec.md FR-04. CancelAsync is at :485 (:477 is inside GetRunStatusAsync). Tasks 030 and 061 depend on this task.</notes>
+
+  <execution>
+    <skill>.claude/skills/task-execute/SKILL.md</skill>
+    <protocol>Before starting, load all files listed in &lt;knowledge&gt;&lt;files&gt;. Follow task-execute for the pre-execution checklist.</protocol>
+  </execution>
+</task>

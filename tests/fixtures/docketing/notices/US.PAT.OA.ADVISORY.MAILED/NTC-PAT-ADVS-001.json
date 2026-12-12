@@ -1,0 +1,88 @@
+{
+  "schemaVersion": "1.0",
+  "id": "NTC-PAT-ADVS-001",
+  "synthetic": true,
+  "channel": "pdfText",
+  "document": {
+    "fileName": "notice-pat-advs-001.pdf",
+    "text": "United States Patent and Trademark Office\nAdvisory Action\nDocument Code: ADVS\nMail Date: June 26, 2026\nApplication No.: 18/300,002\nExaminer: Tavish Ormerod    Art Unit: 2052\nApplicant: Brindlecombe Instruments Ltd\nAttorney Docket No.: QDA-4617\n\nAdvisory Action\n\nThe reply filed after the final rejection mailed May 29, 2026 has been considered. The proposed amendments will not be entered because they raise new issues requiring further search, and the rejections stand.\n\nThe period for reply to the final rejection continues to run from May 29, 2026; it is three (3) months from that date, extendable under the fee schedule.\n\nPlease reply to: Commissioner for Patents, Office of Correspondence."
+  },
+  "label": {
+    "kind": "positive",
+    "actionTypeCode": "US.PAT.OA.ADVISORY.MAILED",
+    "ipType": "PATENT",
+    "office": "US",
+    "recognition": {
+      "expected": "documentCode",
+      "signals": [
+        {
+          "kind": "ifwDocumentCode",
+          "value": "ADVS",
+          "span": {
+            "part": "document",
+            "start": 73,
+            "end": 77,
+            "text": "ADVS"
+          }
+        },
+        {
+          "kind": "titlePhrase",
+          "value": "Advisory Action",
+          "span": {
+            "part": "document",
+            "start": 42,
+            "end": 57,
+            "text": "Advisory Action"
+          }
+        }
+      ]
+    },
+    "baseDate": {
+      "kind": "mailDate",
+      "value": "2026-06-26",
+      "span": {
+        "part": "document",
+        "start": 89,
+        "end": 102,
+        "text": "June 26, 2026"
+      }
+    },
+    "fields": [
+      {
+        "name": "finalActionDate",
+        "value": "2026-05-29",
+        "span": {
+          "part": "document",
+          "start": 311,
+          "end": 323,
+          "text": "May 29, 2026"
+        }
+      },
+      {
+        "name": "responsePeriod",
+        "value": "P3M",
+        "span": {
+          "part": "document",
+          "start": 558,
+          "end": 574,
+          "text": "three (3) months"
+        }
+      }
+    ],
+    "assetMatch": {
+      "numberKind": "applicationNumber",
+      "normalised": "18300002",
+      "span": {
+        "part": "document",
+        "start": 120,
+        "end": 130,
+        "text": "18/300,002"
+      },
+      "fixtureRightId": "5b1c2d3e-0000-4000-8000-000000000113"
+    },
+    "variant": [
+      "clean-pdf",
+      "fixture-number"
+    ]
+  }
+}

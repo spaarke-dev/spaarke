@@ -29,7 +29,7 @@ public sealed partial class SecureChildOwnershipAiToolTests
     private Task<IResult> RefileCommunicationWithTrigger(
         Dictionary<string, object?> payload, IGenericEntityService entities, SignalEvaluationTrigger? trigger) =>
         CommunicationEndpoints.RefileCommunicationAsync(
-            FiledCommunication, Payload(payload), _user, _world.Resolver(), Restamper(), Children(), entities, trigger,
+            FiledCommunication, Payload(payload), _user, _world.Resolver(), Restamper(), Children(), GuardOverTheWorld(entities), trigger,
             HttpContextOfCaller(), NullLogger<Program>.Instance, CancellationToken.None);
 
     private static Dictionary<string, object?> FileUnderOrdinaryMatter() =>
@@ -214,6 +214,10 @@ public sealed partial class SecureChildOwnershipAiToolTests
         var result = await RefileCommunicationWithTrigger(FileUnderOrdinaryMatter(), entities.Object, trigger: null);
 
         Status(result).Should().Be(StatusCodes.Status204NoContent, Detail(result));
+        // fm task 056: without a trigger, the route's only app-only reads are the private-message guard's (its schema, its row).
+        entities.Verify(e => e.GetColumnMetadataAsync("sprk_communication", It.IsAny<CancellationToken>()), Times.AtLeastOnce());
+        entities.Verify(e => e.RetrieveMultipleAsync(
+            It.Is<Microsoft.Xrm.Sdk.Query.QueryExpression>(q => q.EntityName == "sprk_communication"), It.IsAny<CancellationToken>()), Times.Once);
         entities.VerifyNoOtherCalls();
     }
 
@@ -223,6 +227,13 @@ public sealed partial class SecureChildOwnershipAiToolTests
     /// Signal trigger the handler resolves for a re-filed communication (the trigger is left unregistered when null).</summary>
     private Task<Sprk.Bff.Api.Services.Ai.ToolResult> UpdateRecordWithTrigger(
         string table, Guid id, IGenericEntityService entities, SignalEvaluationTrigger? trigger,
+        params (string Column, JsonElement Value)[] item) =>
+        UpdateRecordThrough(_world.Resolver(), table, id, entities, trigger, item);
+
+    /// <summary><see cref="UpdateRecordWithTrigger"/> over <paramref name="ownership"/> (task 154: the mirror's answer stood in for).</summary>
+    private Task<Sprk.Bff.Api.Services.Ai.ToolResult> UpdateRecordThrough(
+        Sprk.Bff.Api.Services.Dataverse.IRecordOwnershipResolver ownership, string table, Guid id, IGenericEntityService entities,
+        SignalEvaluationTrigger? trigger,
         params (string Column, JsonElement Value)[] item)
     {
         var services = new ServiceCollection();
@@ -236,9 +247,10 @@ public sealed partial class SecureChildOwnershipAiToolTests
                 _user,
                 new Sprk.Bff.Api.Tests.Integration.DataMutation.CoreAncestorStamping.StampWorld().AfterWriteRestamp,
                 NullLogger<Sprk.Bff.Api.Services.Ai.Handlers.DataverseUpdateRecordHandler>.Instance,
-                _world.Resolver(),
+                ownership,
                 Sprk.Bff.Api.Tests.TestInfrastructure.SecureRootFilingGateFixtures.NothingSecure(),
-                scopes)
+                scopes,
+                appOnlyEntities: GuardReaderOverTheWorld())
             .ExecuteChatAsync(
                 BuildChatInvocationContext(
                     toolArgumentsJson: JsonSerializer.Serialize(new
@@ -384,7 +396,7 @@ public sealed partial class SecureChildOwnershipAiToolTests
 
     /// <summary>A caller context whose request services carry a live trigger and a classified communication, so any
     /// shared-core code that resolved them from the request (it must not) would enqueue.</summary>
-    private static HttpContext HttpContextWithSignalServices(IGenericEntityService entities, SignalEvaluationTrigger trigger)
+    private HttpContext HttpContextWithSignalServices(IGenericEntityService entities, SignalEvaluationTrigger trigger)
     {
         var services = new ServiceCollection();
         services.AddSingleton(entities);

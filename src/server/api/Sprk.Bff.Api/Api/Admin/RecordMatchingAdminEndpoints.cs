@@ -28,7 +28,7 @@ public static class RecordMatchingAdminEndpoints
         group.MapPost("/sync", TriggerBulkSync)
             .WithName("TriggerBulkSync")
             .WithSummary("Trigger bulk sync of Dataverse records to search index")
-            .WithDescription("Syncs all supported Dataverse record types (Matters, Projects, Invoices) to Azure AI Search index.")
+            .WithDescription("Syncs all supported Dataverse record types (Matters, Projects, Invoices, Contacts, Accounts) to Azure AI Search index, the same record types, fields and writer as the scheduled record sync job.")
             .Produces<IndexSyncResult>(StatusCodes.Status200OK)
             .ProducesProblem(401)
             .ProducesProblem(403)
@@ -150,7 +150,7 @@ public class BulkSyncRequest
 {
     /// <summary>
     /// Optional list of record types to sync. If null, syncs all supported types.
-    /// Valid values: "sprk_matter", "sprk_project", "sprk_invoice"
+    /// Valid values: "sprk_matter", "sprk_project", "sprk_invoice", "contact", "account"
     /// </summary>
     public IEnumerable<string>? RecordTypes { get; set; }
 }

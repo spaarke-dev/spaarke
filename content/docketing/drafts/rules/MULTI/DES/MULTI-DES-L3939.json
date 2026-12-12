@@ -1,0 +1,74 @@
+{
+  "schemaVersion": "1.0",
+  "domain": "Docketing",
+  "ruleKey": "MULTI-DES-L3939",
+  "version": 1,
+  "title": "Deferred Publication Period Expires (migrated legacy rule 3939)",
+  "description": "Draft - not counsel-verified. Migrated by task 203 from the legacy rules listed in migratedFrom; codes are proposals and every roll is new content.",
+  "ruleType": "DeadlineFamily",
+  "assurance": "migrated-draft",
+  "migratedFrom": [3939],
+  "migrationConfidence": "low",
+  "gaps": ["MG-02", "MG-03", "MG-08", "MG-17", "MS-15"],
+  "effective": {
+    "from": "1900-01-01"
+  },
+  "governingDate": {
+    "kind": "actionBaseDate"
+  },
+  "scope": {
+    "offices": ["CA", "CH", "CV", "CZ", "DE", "EM", "ES", "GE", "IE", "LR", "LT", "LV", "MD", "ME", "PT", "RO", "SK"],
+    "ipTypes": ["DESIGN"]
+  },
+  "match": {
+    "trigger": "ACTION.DEFERMENT_OF_PUBLICATION_REQUESTED_30_MO",
+    "tests": [
+      {
+        "attr": "asset.filingType.code",
+        "test": "in",
+        "values": ["EM-DES-RCD", "XX-DES-APP", "XX-DES-DIV"]
+      }
+    ]
+  },
+  "hitPolicy": "Unique",
+  "slot": "MULTI-DES-L3939",
+  "members": [
+    {
+      "key": "due",
+      "taskType": "TASK.DEFERRED_PUBLICATION_PERIOD_EXPIRES",
+      "class": "Mandatory",
+      "closureGroup": "MAIN",
+      "closeMode": "confirm",
+      "activation": {
+        "on": "trigger"
+      },
+      "gate": "Auto",
+      "formula": [
+        {
+          "op": "anchor",
+          "kind": "firstNonEmpty",
+          "fact": "asset.dates.earliestPriority",
+          "orElse": "asset.dates.filing"
+        },
+        {
+          "op": "plus",
+          "period": "P2Y6M"
+        },
+        {
+          "op": "roll",
+          "mode": "none"
+        }
+      ],
+      "terminal": true
+    }
+  ],
+  "closureGroups": [
+    {
+      "code": "MAIN",
+      "policy": "each",
+      "closeGate": "Confirm",
+      "inferred": true
+    }
+  ],
+  "sources": []
+}

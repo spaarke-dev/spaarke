@@ -135,4 +135,73 @@ public sealed class ArmResourceNameAvailabilityProbeTests
         result.Should().BeOfType<ResourceNameAvailabilityResult.AllAvailable>();
         handler.RequestedUris.Should().NotContain(u => u.AbsolutePath.Contains("/resourceGroups/", StringComparison.OrdinalIgnoreCase));
     }
+
+    // ---------- eBilling Content Understanding subdomain (checkDomainAvailability) ----------
+
+    private const string CuName = "sprk-acme-prod-cu";
+
+    private static readonly string CuId =
+        $"/subscriptions/{SubscriptionId}/resourceGroups/{ResourceGroup}/providers/Microsoft.CognitiveServices/accounts/{CuName}";
+
+    private static HttpResponseMessage RespondCu(HttpRequestMessage request, bool available, HttpStatusCode? ownGet)
+    {
+        var path = request.RequestUri!.AbsolutePath;
+        if (path.EndsWith("/providers/Microsoft.CognitiveServices/checkDomainAvailability", StringComparison.OrdinalIgnoreCase))
+        {
+            return ArmSdkTestFakes.JsonResponse(HttpStatusCode.OK, available
+                ? $$"""{"isSubdomainAvailable":true,"subdomainName":"{{CuName}}","type":"Microsoft.CognitiveServices/accounts"}"""
+                : $$"""{"isSubdomainAvailable":false,"reason":"Sub domain name '{{CuName}}' is already in use","subdomainName":"{{CuName}}","type":"Microsoft.CognitiveServices/accounts"}""");
+        }
+        if (path.Equals(CuId, StringComparison.OrdinalIgnoreCase))
+        {
+            if (ownGet != HttpStatusCode.OK)
+            {
+                return ArmSdkTestFakes.JsonResponse(ownGet ?? HttpStatusCode.NotFound,
+                    ArmSdkTestFakes.ArmErrorBody("ResourceNotFound", "not found"));
+            }
+            return ArmSdkTestFakes.JsonResponse(HttpStatusCode.OK,
+                $$"""{"id":"{{path}}","name":"{{CuName}}","type":"Microsoft.CognitiveServices/accounts","kind":"AIServices","location":"westus"}""");
+        }
+        throw new InvalidOperationException("unexpected request: " + path);
+    }
+
+    [Fact]
+    public async Task CuSubdomainTakenElsewhere_IsAConflict()
+    {
+        var handler = ArmSdkTestFakes.NewHandler(r => RespondCu(r, available: false, ownGet: HttpStatusCode.NotFound));
+
+        var result = await NewProbe(handler).CheckAvailabilityAsync(
+            Request(new ResourceNameCheckEntry(ResourceNameKind.CognitiveServicesSubdomain, CuName)), CancellationToken.None);
+
+        var conflict = result.Should().BeOfType<ResourceNameAvailabilityResult.Conflict>().Subject;
+        conflict.Kind.Should().Be(ResourceNameKind.CognitiveServicesSubdomain);
+        conflict.ConflictingName.Should().Be(CuName);
+        conflict.Reason.Should().StartWith("SubdomainUnavailable: ");
+        handler.RequestedUris.Should().Contain(u => u.AbsolutePath.EndsWith(
+            "/providers/Microsoft.CognitiveServices/checkDomainAvailability", StringComparison.OrdinalIgnoreCase));
+    }
+
+    [Fact]
+    public async Task CuSubdomainTakenByThisStamp_IsNotACollision()
+    {
+        var handler = ArmSdkTestFakes.NewHandler(r => RespondCu(r, available: false, ownGet: HttpStatusCode.OK));
+
+        var result = await NewProbe(handler).CheckAvailabilityAsync(
+            Request(new ResourceNameCheckEntry(ResourceNameKind.CognitiveServicesSubdomain, CuName)), CancellationToken.None);
+
+        result.Should().BeOfType<ResourceNameAvailabilityResult.AllAvailable>();
+        handler.RequestedUris.Should().Contain(u => u.AbsolutePath.Equals(CuId, StringComparison.OrdinalIgnoreCase));
+    }
+
+    [Fact]
+    public async Task CuSubdomainAvailable_IsAvailable()
+    {
+        var handler = ArmSdkTestFakes.NewHandler(r => RespondCu(r, available: true, ownGet: null));
+
+        var result = await NewProbe(handler).CheckAvailabilityAsync(
+            Request(new ResourceNameCheckEntry(ResourceNameKind.CognitiveServicesSubdomain, CuName)), CancellationToken.None);
+
+        result.Should().BeOfType<ResourceNameAvailabilityResult.AllAvailable>();
+        handler.RequestedUris.Should().NotContain(u => u.AbsolutePath.Contains("/resourceGroups/", StringComparison.OrdinalIgnoreCase));
+    }
 }

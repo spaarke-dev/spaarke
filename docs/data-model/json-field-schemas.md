@@ -19,7 +19,7 @@ Documents the JSON schema contracts for all Dataverse Multiline Text fields that
 
 | Entity | Field | Max Length | Service That Parses |
 |---|---|---|---|
-| `sprk_invoice` | `sprk_extractedjson` | 20,000 | `InvoiceExtractionJobHandler` |
+| `sprk_invoice` | `sprk_extractedjson` | 20,000 | none (legacy; its only writer, `InvoiceExtractionJobHandler`, was deleted by ebilling-r1 050b) |
 | `sprk_analysis` | `sprk_chathistory` | 1,048,576 | `AnalysisResultPersistence`, `WorkingDocumentService`, `SprkChat` component |
 | `sprk_analysis` | `sprk_workingdocument` | 100,000 | `WorkingDocumentTools`, `AnalysisOrchestrationService` |
 | `sprk_analysis` | `sprk_finaloutput` | 100,000 | `AnalysisOrchestrationService` |
@@ -43,7 +43,7 @@ Documents the JSON schema contracts for all Dataverse Multiline Text fields that
 ### 1. Invoice Extracted JSON (`sprk_invoice.sprk_extractedjson`)
 
 **Max Length**: 20,000 chars
-**Written by**: `InvoiceExtractionJobHandler` (AI extraction pipeline)
+**Written by**: nothing now. `InvoiceExtractionJobHandler` (the legacy AI extraction pipeline) was deleted by ebilling-r1 050b; the column is kept as legacy data
 **Read by**: Invoice review UI, BFF finance endpoints
 
 Stores the raw AI-extracted invoice data before human review. Schema:
@@ -256,17 +256,21 @@ Tool-specific configuration passed to the `IAiToolHandler` implementation:
 **Written by**: `FinanceRollupService.RecalculateAsync()`
 **Read by**: Financial dashboard charts, `RecalculateFinanceResponse.MonthlySpendTimeline`
 
-JSON array of monthly spend data points for trend visualization:
+JSON array of monthly spend data points for trend visualization, one row per month of the last 12, oldest first. The keys are `month` (`yyyy-MM`), `spend` (counted spend: Approved, Sent to AP, Paid, D-103) and, since ebilling-r1 task 207, `pending` (the open In Review invoices that make up Pending Spend, D-104, placed by invoice date):
 
 ```json
 [
-  { "period": "2025-10", "amount": 12500.00 },
-  { "period": "2025-11", "amount": 15000.00 },
-  { "period": "2025-12", "amount": 8750.00 },
-  { "period": "2026-01", "amount": 22000.00 },
-  { "period": "2026-02", "amount": 18500.00 }
+  { "month": "2025-12", "spend": 8750.00, "pending": 0 },
+  { "month": "2026-01", "spend": 22000.00, "pending": 1200.00 },
+  { "month": "2026-02", "spend": 18500.00, "pending": 450.00 }
 ]
 ```
+
+- A value written before task 207, or by a recalculation whose pending read failed, has no `pending` key (`{ "month", "spend" }`). Readers treat a missing `pending` as "not known", not as a value.
+- An open invoice with no invoice date, or one dated before the 12 months, counts in Pending Spend but is on no row.
+- Accrued spend is not stored here. It is entered by hand on the record (`sprk_accruedspend`, `sprk_accruedreportingdate`), so the RecordSection control adds it at render time.
+
+The RecordSection control's `timeline` renderer reads one series by default (`labelKey` `month`, `valueKey` `spend`). The Matter and Project layouts (written by `scripts/ebilling/Set-EbillingFinancialsSection.ps1`) set `timeline.series` to `spend` (Approved) and `pending` (Pending), and `timeline.fieldSeries` to Accrued Spend in the month of Accrued Reporting Date, which draws a stacked chart.
 
 ---
 

@@ -17,6 +17,22 @@ public enum SignalTriggerKind
 
     /// <summary>A communication was filed to a core record (association confirmed, D-48).</summary>
     AssociationConfirmed,
+
+    /// <summary>Task 228 (#1991, DI-101): an inquiry's disposition was recorded and its "Record the outcome" To Do completed. The
+    /// subject is that To Do; its open Do-lane Signal no longer holds. The one kind that evaluates the Do lane
+    /// (<see cref="SignalEvaluationTrigger.IncludesDoLane"/>).</summary>
+    InquiryDisposition,
+
+    /// <summary>spaarke-intake-pipeline-r1 task 017 (ontology-r1 condition (a)3): an intake run reached its Approve stage and moved its
+    /// request (<c>sprk_servicerequest</c>, the subject) to Awaiting approval. The intake approval policy may now hold; the source is the
+    /// run (<c>sprk_processingjob</c>). Decide lane only (<see cref="SignalEvaluationTrigger.IncludesDoLane"/> is false).</summary>
+    IntakeAwaitingApproval,
+
+    /// <summary>spaarke-intake-pipeline-r1 task 016: an intake request's Needs triage stage changed. Raised by the run when it moves the
+    /// request (<c>sprk_servicerequest</c>, the subject) to Needs triage (the source is the run), so the intake triage policy raises its
+    /// Work Item; and by the <c>complete-triage</c> commit follow-up after the request moved on to In review (the source is the request
+    /// itself: the follow-up knows the landed write, not the Signal), so the item closes ConditionCleared. Decide lane only (<see cref="SignalEvaluationTrigger.IncludesDoLane"/> is false).</summary>
+    IntakeNeedsTriage,
 }
 
 /// <summary>Stable <see cref="EventId"/>s for the event triggers (task 032). Kept beside the trigger, not in
@@ -82,10 +98,32 @@ public class SignalEvaluationTrigger
     }
 
     /// <summary>Queues an evaluation of the Decide-lane policies for one subject (<paramref name="subjectEntity"/>,
-    /// <paramref name="subjectId"/>). <paramref name="sourceId"/> is the record that raised it (the communication or the
-    /// revision) and only names the job. Returns whether the job was queued.</summary>
-    public virtual async Task<bool> EnqueueAsync(
-        SignalTriggerKind kind, string subjectEntity, Guid subjectId, Guid sourceId, string? correlationId = null, CancellationToken ct = default)
+    /// <paramref name="subjectId"/>); for <see cref="SignalTriggerKind.InquiryDisposition"/> (task 228) the Do-lane policies too, so the
+    /// completed inquiry To Do's Signal closes now (<see cref="IncludesDoLane"/>). <paramref name="sourceId"/> is the record that raised
+    /// it (the communication, the revision or the inquiry) and only names the job. Returns whether the job was queued.</summary>
+    public virtual Task<bool> EnqueueAsync(
+        SignalTriggerKind kind, string subjectEntity, Guid subjectId, Guid sourceId, string? correlationId = null, CancellationToken ct = default) =>
+        EnqueueCoreAsync(kind, subjectEntity, subjectId, sourceId, context: null, contextPolicyCode: null, correlationId, ct);
+
+    /// <summary>
+    /// spaarke-intake-pipeline-r1 (owner, 2026-12-11): <see cref="EnqueueAsync"/> with CONTEXT evidence lines the raiser already knows (the
+    /// intake approval's review outputs and submitted documents). The evaluation adds them to the subject's hit as context lines (no
+    /// clause: "context, not tested"), so they are written on the Signal it creates and NEVER decide whether the policy holds, re-raises or
+    /// closes (<see cref="SignalReevaluationJob.EvaluateSubjectAsync"/>). Lines a payload cannot carry are dropped, never failing the trigger.
+    /// </summary>
+    /// <remarks>§11: <i>Existing</i> - <see cref="EnqueueAsync"/> queues the same job; the evaluator's witness lines come only from
+    /// <c>exists</c> clauses. <i>Extension</i> - the payload record gains one optional member and the handler forwards it; a separate
+    /// method (not an optional parameter) keeps every existing caller and test double of <see cref="EnqueueAsync"/> unchanged.
+    /// <i>Cost of doing nothing</i> - the intake approval Work Item says "No evidence was recorded" and the attorney cannot open the review
+    /// they are approving.</remarks>
+    public virtual Task<bool> EnqueueWithContextAsync(
+        SignalTriggerKind kind, string subjectEntity, Guid subjectId, Guid sourceId, IReadOnlyList<SignalEvidenceRef> context,
+        string contextPolicyCode, string? correlationId = null, CancellationToken ct = default) =>
+        EnqueueCoreAsync(kind, subjectEntity, subjectId, sourceId, context, contextPolicyCode, correlationId, ct);
+
+    private async Task<bool> EnqueueCoreAsync(
+        SignalTriggerKind kind, string subjectEntity, Guid subjectId, Guid sourceId, IReadOnlyList<SignalEvidenceRef>? context,
+        string? contextPolicyCode, string? correlationId, CancellationToken ct)
     {
         try
         {
@@ -100,7 +138,10 @@ public class SignalEvaluationTrigger
                 SubjectId = subjectId.ToString("D", CultureInfo.InvariantCulture),
                 CorrelationId = string.IsNullOrWhiteSpace(correlationId) ? Guid.NewGuid().ToString("D") : correlationId,
                 IdempotencyKey = $"signal-eval-{kindName}-{subjectId:D}-{sourceId:D}",
-                Payload = JsonSerializer.SerializeToDocument(new TriggerPayload(kindName, subjectEntity, subjectId, sourceId)),
+                Payload = JsonSerializer.SerializeToDocument(new TriggerPayload(
+                    kindName, subjectEntity, subjectId, sourceId,
+                    context is { Count: > 0 } && !string.IsNullOrWhiteSpace(contextPolicyCode) ? context : null,
+                    context is { Count: > 0 } && !string.IsNullOrWhiteSpace(contextPolicyCode) ? contextPolicyCode.Trim() : null)),
             };
 
             using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
@@ -136,14 +177,34 @@ public class SignalEvaluationTrigger
         SignalTriggerKind.Classification => "classification",
         SignalTriggerKind.BudgetRevision => "budget-revision",
         SignalTriggerKind.AssociationConfirmed => "association-confirmed",
+        SignalTriggerKind.InquiryDisposition => "inquiry-disposition",
+        SignalTriggerKind.IntakeAwaitingApproval => "intake-awaiting-approval",
+        SignalTriggerKind.IntakeNeedsTriage => "intake-needs-triage",
         _ => throw new ArgumentOutOfRangeException(nameof(kind), kind, "Unknown trigger kind."),
     };
 
-    internal sealed record TriggerPayload(string Kind, string SubjectEntity, Guid SubjectId, Guid SourceId);
+    /// <summary>
+    /// Task 228 (#1991): whether a trigger of <paramref name="kindName"/> also evaluates the Do-lane policies about its subject. Only
+    /// <see cref="SignalTriggerKind.InquiryDisposition"/>: its subject is a To Do just completed by the disposition route, and its Do-lane
+    /// Signal is what must close (D-12's cadence is otherwise unchanged: every other trigger evaluates the Decide lane only).
+    /// </summary>
+    internal static bool IncludesDoLane(string kindName) =>
+        string.Equals(kindName, KindName(SignalTriggerKind.InquiryDisposition), StringComparison.Ordinal);
+
+    /// <param name="Context">The raiser's context evidence lines (<see cref="EnqueueWithContextAsync"/>); null, and not serialized, when none.</param>
+    /// <param name="ContextPolicyCode">The ONE policy the context lines belong to (a subject can hold several Decide-lane policies at once);
+    /// null, and not serialized, when there are no lines. Lines with no policy code are not applied to any policy.</param>
+    internal sealed record TriggerPayload(
+        string Kind, string SubjectEntity, Guid SubjectId, Guid SourceId,
+        [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+        IReadOnlyList<SignalEvidenceRef>? Context = null,
+        [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+        string? ContextPolicyCode = null);
 }
 
 /// <summary>
-/// The ADR-004 <see cref="IJobHandler"/> behind the three event triggers (task 032; D-12, D-48). It evaluates the Decide-lane
+/// The ADR-004 <see cref="IJobHandler"/> behind the event triggers (task 032; D-12, D-48; task 228's inquiry disposition, which also
+/// evaluates the Do lane, <see cref="SignalEvaluationTrigger.IncludesDoLane"/>). It evaluates the Decide-lane
 /// policies for ONE subject by calling <see cref="SignalReevaluationJob.EvaluateSubjectAsync"/> - the nightly job's own
 /// evaluate, plan and write path, so the episode-scoped key, the re-raise rule, secure-child ownership (D-33) and the
 /// "never close a Resolved Signal" rule apply exactly as nightly. It contains no evaluation logic of its own.
@@ -185,7 +246,10 @@ public sealed class SignalEvaluationTriggerHandler : IJobHandler
 
         try
         {
-            var result = await _job.EvaluateSubjectAsync(subjectEntity, subjectId, ct).ConfigureAwait(false);
+            var context = ReadContext(job, kind);
+            var result = await _job.EvaluateSubjectAsync(
+                subjectEntity, subjectId, ct, includeDoLane: SignalEvaluationTrigger.IncludesDoLane(kind),
+                contextEvidence: context?.Lines, contextPolicyCode: context?.PolicyCode).ConfigureAwait(false);
             if (result.NeedsRetry)
             {
                 _logger.LogError(SignalTriggerEvents.HandlerFailed,
@@ -241,6 +305,53 @@ public sealed class SignalEvaluationTriggerHandler : IJobHandler
                && subjectEntity.Length > 0
                && Guid.TryParse(Read(root, "subjectId"), out subjectId)
                && subjectId != Guid.Empty;
+    }
+
+    /// <summary>The most context lines one trigger carries onto a Signal (a run has a handful of documents; a bound, not a target).</summary>
+    internal const int MaxContextLines = 50;
+
+    /// <summary>The context lines of one trigger and the code of the one policy they belong to.</summary>
+    private sealed record TriggerContext(string PolicyCode, IReadOnlyList<SignalEvidenceRef> Lines);
+
+    private static readonly JsonSerializerOptions ContextJson = new() { PropertyNameCaseInsensitive = true };
+
+    /// <summary>
+    /// The payload's context evidence lines (<see cref="SignalEvaluationTrigger.EnqueueWithContextAsync"/>), or null when it carries none.
+    /// Each line is forced to a CONTEXT line (no clause, so it can never count as a tested witness) and a line without a kind, a ref or a
+    /// tier is dropped. A member that cannot be read is logged and ignored: missing evidence never fails or delays the evaluation.
+    /// </summary>
+    private TriggerContext? ReadContext(JobContract job, string kind)
+    {
+        if (job.Payload?.RootElement is not { ValueKind: JsonValueKind.Object } root) return null;
+        // Lines belong to ONE policy (the payload's contextPolicyCode): with no code they are applied to no policy.
+        if (Read(root, "contextPolicyCode") is not { } policyCode || string.IsNullOrWhiteSpace(policyCode)) return null;
+        foreach (var property in root.EnumerateObject())
+        {
+            if (!string.Equals(property.Name, "context", StringComparison.OrdinalIgnoreCase) || property.Value.ValueKind == JsonValueKind.Null)
+            {
+                continue;
+            }
+
+            try
+            {
+                var lines = property.Value.Deserialize<List<SignalEvidenceRef?>>(ContextJson) ?? [];
+                var kept = lines
+                    .Where(l => l is not null && !string.IsNullOrWhiteSpace(l.Kind) && !string.IsNullOrWhiteSpace(l.Ref) && !string.IsNullOrWhiteSpace(l.Tier))
+                    .Take(MaxContextLines)
+                    .Select(l => l! with { Clause = null })
+                    .ToList();
+                return kept.Count == 0 ? null : new TriggerContext(policyCode.Trim(), kept);
+            }
+            catch (Exception ex) when (ex is JsonException or NotSupportedException or ArgumentException)
+            {
+                _logger.LogWarning(
+                    "[SIGNAL-TRIGGER] job {JobId} ({Kind}) carries context evidence that cannot be read ({ExceptionType}); it is evaluated without it.",
+                    job.JobId, kind, ex.GetType().Name);
+                return null;
+            }
+        }
+
+        return null;
     }
 
     private static string? Read(JsonElement root, string name)

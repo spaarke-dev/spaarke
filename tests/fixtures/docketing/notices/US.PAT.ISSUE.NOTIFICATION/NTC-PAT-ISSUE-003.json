@@ -1,0 +1,84 @@
+{
+  "schemaVersion": "1.0",
+  "id": "NTC-PAT-ISSUE-003",
+  "synthetic": true,
+  "channel": "email",
+  "email": {
+    "from": "Odalys Pemberton-Ng <odalys@tavistock-rune.example>",
+    "to": [
+      "docketing@tavistock-rune.example"
+    ],
+    "sentAt": "2026-09-14T08:18:00Z",
+    "subject": "FW: Issue Notification - Application 16/422,843",
+    "body": "FYI\n\nForwarding for docketing, please process.\n\nOdalys Pemberton-Ng\nTavistock Rune IP Group\n\n---------- Forwarded message ----------\nFrom: USPTO Patent Center Notices <no-reply@notices.uspto.example>\nDate: September 14, 2026\nSubject: Official communication\n\nUnited States Patent and Trademark Office\nIssue Notification\nMail Date: September 9, 2026\nApplication No.: 16/422,843\nExaminer: Casimir Dunleavy    Art Unit: 2785\nApplicant: Lindenmoor Aerospace Components Ltd\nAttorney Docket No.: CVH-7543\n\nIssue Notification\n\nThe above-identified application will issue as United States Patent No. US 11,920,876 B2 on October 6, 2026.\n\nThe patentee should check the bibliographic data on the attached sheet and report any error promptly.\n\nPlease reply to: Commissioner for Patents, Office of Correspondence."
+  },
+  "label": {
+    "kind": "positive",
+    "actionTypeCode": "US.PAT.ISSUE.NOTIFICATION",
+    "ipType": "PATENT",
+    "office": "US",
+    "recognition": {
+      "expected": "titlePhrase",
+      "signals": [
+        {
+          "kind": "titlePhrase",
+          "value": "Issue Notification",
+          "span": {
+            "part": "email.subject",
+            "start": 4,
+            "end": 22,
+            "text": "Issue Notification"
+          }
+        }
+      ]
+    },
+    "baseDate": {
+      "kind": "mailDate",
+      "value": "2026-09-09",
+      "span": {
+        "part": "email.body",
+        "start": 330,
+        "end": 347,
+        "text": "September 9, 2026"
+      }
+    },
+    "fields": [
+      {
+        "name": "issueDate",
+        "value": "2026-10-06",
+        "span": {
+          "part": "email.body",
+          "start": 611,
+          "end": 626,
+          "text": "October 6, 2026"
+        }
+      }
+    ],
+    "assetMatch": {
+      "numberKind": "applicationNumber",
+      "normalised": "16422843",
+      "span": {
+        "part": "email.subject",
+        "start": 37,
+        "end": 47,
+        "text": "16/422,843"
+      },
+      "alternates": [
+        {
+          "numberKind": "patentNumber",
+          "normalised": "11920876",
+          "span": {
+            "part": "email.body",
+            "start": 591,
+            "end": 607,
+            "text": "US 11,920,876 B2"
+          }
+        }
+      ]
+    },
+    "variant": [
+      "forwarded-paste",
+      "title-only"
+    ]
+  }
+}

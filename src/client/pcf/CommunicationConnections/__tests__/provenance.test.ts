@@ -58,7 +58,8 @@ describe('deriveConnections', () => {
     const conns = deriveConnections(doc, false);
     expect(conns.map(c => c.slotLabel)).toEqual(['Matter', 'Organization', 'Contact']); // ordered
     expect(conns.every(c => c.status === 'suggested')).toBe(true);
-    expect(conns[0].targetName).toBe('Acme v. Beta');
+    // Provenance is not a source of display values: the slot is named by its id until the reader's own access names it.
+    expect(conns[0].targetName).toBe('mtr-1');
   });
 
   it('marks a slot ambiguous when two conflicting candidates share a field', () => {
@@ -117,10 +118,12 @@ describe('connectionTarget', () => {
       candidates: [mkCand('sprk_regardingmatter', 'sprk_matter', 'mtr-1', 'Matter A', 0.92)],
     });
     const [conn] = deriveConnections(doc, false);
+    // The recorded name is not read (provenance is not a source of display values); the id is the fallback name, and
+    // the write path reads the record's own name through the reader's access (applyResolverFields).
     expect(connectionTarget(conn)).toEqual({
       entityType: 'sprk_matter',
       recordId: 'mtr-1',
-      recordName: 'Matter A',
+      recordName: 'mtr-1',
     });
   });
 });

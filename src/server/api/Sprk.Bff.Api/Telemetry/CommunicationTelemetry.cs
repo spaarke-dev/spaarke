@@ -12,9 +12,19 @@ namespace Sprk.Bff.Api.Telemetry;
 /// - Metrics: communication.conversion.*, communication.webhook.*, communication.filter.*, communication.job.*
 /// - Dimensions: communication.trigger (manual/webhook/polling), communication.status (success/failed/filtered)
 ///
-/// Application Insights custom queries:
+/// Step timings (bff-performance-r1 task 004, spec FR-08): the histogram <c>bff.step.duration</c> (ms), tagged route / step / outcome, carries
+/// the record-create pipeline's steps (route "{table}-create"; "{table}-decide" for a decide-only run, DI-010), the email send's stages (route "communication-send") and the post-send job's
+/// stages (route "communication-post-send"). Component justification (root CLAUDE.md §11): Existing - this Meter, and no other class fits
+/// the create pipeline better (DocumentTelemetry is about downloads); Extension - one instrument here rather than a new Meter;
+/// Cost of doing nothing - step latency stays a Debug log line that is read by hand, with no per-step series to watch.
+///
+/// Application Insights custom queries. The Azure Monitor distro exports a histogram as ONE aggregated row per export interval
+/// (valueSum, valueCount, valueMin, valueMax), without buckets, so a percentile over <c>value</c> is a percentile of per-interval sums, not
+/// of durations: do not use <c>percentile(value, 95)</c> on <c>customMetrics</c>. Read the mean and the maximum instead; a true p95 needs
+/// a sink that keeps the buckets (Azure Monitor workspace / Prometheus) or the request traces.
+/// - Step mean and max: customMetrics | where name == "bff.step.duration" | summarize mean = sum(valueSum) / sum(valueCount), max = max(valueMax) by tostring(customDimensions.route), tostring(customDimensions.step)
 /// - Conversion success rate: customMetrics | where name startswith "communication.conversion" | summarize count() by customDimensions["communication.status"]
-/// - Webhook latency: customMetrics | where name == "communication.webhook.duration" | summarize avg(value), percentile(value, 95)
+/// - Webhook latency: customMetrics | where name == "communication.webhook.duration" | summarize mean = sum(valueSum) / sum(valueCount), max = max(valueMax)
 /// - Filter rule hits: customMetrics | where name == "communication.filter.matched" | summarize count() by customDimensions["communication.filter.action"]
 /// </summary>
 public class CommunicationTelemetry : IDisposable
@@ -69,8 +79,11 @@ public class CommunicationTelemetry : IDisposable
     private readonly Counter<long> _dlqRedriveSuccesses;
     private readonly Counter<long> _dlqRedriveFailures;
 
-    // Meter name for OpenTelemetry
-    private const string MeterName = "Sprk.Bff.Api.Communication";
+    // Step timings (bff-performance-r1 task 004, FR-08)
+    private readonly Histogram<double> _stepDuration;
+
+    /// <summary>Meter name registered in <c>TelemetryModule.AddMeter(...)</c>; without that registration the metrics are not exported.</summary>
+    public const string MeterName = "Sprk.Bff.Api.Communication";
 
     // Static ActivitySource for distributed tracing
     public static readonly ActivitySource ActivitySource = new(MeterName, "1.0.0");
@@ -78,6 +91,11 @@ public class CommunicationTelemetry : IDisposable
     public CommunicationTelemetry()
     {
         _meter = new Meter(MeterName, "1.0.0");
+
+        _stepDuration = _meter.CreateHistogram<double>(
+            name: StepDurationMetricName,
+            unit: "ms",
+            description: "Duration of one step of a hot route (record create steps, email send stages, post-send job stages), tagged route, step and outcome");
 
         // ═══════════════════════════════════════════════════════════════════════════
         // Conversion Metrics (Manual save endpoint)
@@ -619,6 +637,110 @@ public class CommunicationTelemetry : IDisposable
     {
         _ragJobsSkipped.Add(1,
             new KeyValuePair<string, object?>("communication.skip_reason", reason));
+    }
+
+    // ═══════════════════════════════════════════════════════════════════════════
+    // Step timings (bff-performance-r1 task 004, spec FR-08)
+    // ═══════════════════════════════════════════════════════════════════════════
+
+    /// <summary>This instance's Meter; a test listener filters on it so other instances' measurements are not mixed in.</summary>
+    internal Meter Meter => _meter;
+
+    /// <summary>The step-duration histogram (milliseconds). One instrument for every route, told apart by the <c>route</c> tag.</summary>
+    public const string StepDurationMetricName = "bff.step.duration";
+
+    /// <summary>Tag values for <c>outcome</c> of a timed send or job stage.</summary>
+    public const string OutcomeOk = "ok";
+
+    /// <inheritdoc cref="OutcomeOk"/>
+    /// <remarks>The work was cancelled (an <see cref="OperationCanceledException"/>): not a fault, so it is kept apart from <c>failed</c>.</remarks>
+    public const string OutcomeCancelled = "cancelled";
+
+    /// <inheritdoc cref="OutcomeOk"/>
+    public const string OutcomeFailed = "failed";
+
+    /// <summary>
+    /// Records one step's duration. The tags are the route, the step and the outcome, all fixed names (never a record id, a user, an
+    /// address, a subject or free text). A recording that throws (a faulted listener) is swallowed: timing never fails the request.
+    /// </summary>
+    public void RecordStepDuration(string route, string step, string outcome, double milliseconds)
+    {
+        try
+        {
+            _stepDuration.Record(
+                milliseconds,
+                new KeyValuePair<string, object?>("route", route),
+                new KeyValuePair<string, object?>("step", step),
+                new KeyValuePair<string, object?>("outcome", outcome));
+        }
+        catch (Exception)
+        {
+            // Telemetry is best-effort.
+        }
+    }
+
+    /// <summary>
+    /// Runs <paramref name="work"/> and records its duration (outcome <c>ok</c>; <c>cancelled</c> when it throws an <see cref="OperationCanceledException"/>; <c>failed</c> when it throws anything else). The result and any
+    /// exception are the work's own, unchanged (<c>throw;</c> keeps the stack). With no telemetry (<c>null</c>) it just runs the work.
+    /// </summary>
+    public static async Task<T> TimeStepAsync<T>(
+        CommunicationTelemetry? telemetry, string route, string step, Func<Task<T>> work)
+    {
+        if (telemetry is null)
+            return await work().ConfigureAwait(false);
+
+        var started = Stopwatch.GetTimestamp();
+        var outcome = OutcomeOk;
+        try
+        {
+            return await work().ConfigureAwait(false);
+        }
+        catch (OperationCanceledException)
+        {
+            outcome = OutcomeCancelled;
+            throw;
+        }
+        catch
+        {
+            outcome = OutcomeFailed;
+            throw;
+        }
+        finally
+        {
+            telemetry.RecordStepDuration(route, step, outcome, Stopwatch.GetElapsedTime(started).TotalMilliseconds);
+        }
+    }
+
+    /// <inheritdoc cref="TimeStepAsync{T}"/>
+    public static async Task TimeStepAsync(
+        CommunicationTelemetry? telemetry, string route, string step, Func<Task> work)
+    {
+        if (telemetry is null)
+        {
+            await work().ConfigureAwait(false);
+            return;
+        }
+
+        var started = Stopwatch.GetTimestamp();
+        var outcome = OutcomeOk;
+        try
+        {
+            await work().ConfigureAwait(false);
+        }
+        catch (OperationCanceledException)
+        {
+            outcome = OutcomeCancelled;
+            throw;
+        }
+        catch
+        {
+            outcome = OutcomeFailed;
+            throw;
+        }
+        finally
+        {
+            telemetry.RecordStepDuration(route, step, outcome, Stopwatch.GetElapsedTime(started).TotalMilliseconds);
+        }
     }
 
     // ═══════════════════════════════════════════════════════════════════════════

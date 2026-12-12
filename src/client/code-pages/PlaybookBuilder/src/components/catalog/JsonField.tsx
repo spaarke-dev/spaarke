@@ -2,8 +2,8 @@
  * JsonField — labeled monospace textarea for a JSON catalog column with
  * live authoring-time validation (FR-P4-04).
  *
- * The `validate` prop is one of the `schemaValidation.ts` validators (the
- * client twin of the server `OpenAiFunctionSchemaValidator`). Errors render
+ * The `validate` prop is one of the `@spaarke/ui-components` `openAiSchemaValidator` validators (the
+ * client copy of the server `OpenAiFunctionSchemaValidator`). Errors render
  * inline via Fluent `Field` validation state so a BA sees the problem at the
  * point of authoring — never at loop-projection time.
  *

@@ -202,11 +202,21 @@ public sealed class CommunicationEnrichmentService : ICommunicationEnrichmentSer
     }
 
     /// <inheritdoc/>
+    public Task EnrichAsync(
+        Guid communicationId,
+        CommunicationDirection direction,
+        NormalizedMessage message,
+        Guid? archivedDocumentId,
+        CancellationToken ct) =>
+        EnrichAsync(communicationId, direction, message, archivedDocumentId, ownerLookups: null, ct);
+
+    /// <inheritdoc/>
     public async Task EnrichAsync(
         Guid communicationId,
         CommunicationDirection direction,
         NormalizedMessage message,
         Guid? archivedDocumentId,
+        Sprk.Bff.Api.Services.Dataverse.RecordOwnerLookupCache? ownerLookups,
         CancellationToken ct)
     {
         _logger.LogInformation(
@@ -240,21 +250,21 @@ public sealed class CommunicationEnrichmentService : ICommunicationEnrichmentSer
         // already-produced triage output can ground the targeted field-value extraction (no second
         // classification). Reuses the hoisted triageResult; no re-derivation.
         await RunStepAsync("email-propose", communicationId,
-            () => RunEmailProposeAsync(communicationId, message, triageResult, ct));
+            () => RunEmailProposeAsync(communicationId, message, triageResult, ct, ownerLookups));
 
         // Job C create-task (task 040, FR-14): best-effort, non-fatal (NFR-04). Runs alongside email-propose
         // (also grounded in the hoisted triageResult, no second classification) — a distinct capability
         // (implied follow-up work vs a field-update proposal), so it is its own step/method, independent of
         // email-propose's allow-list gating.
         await RunStepAsync("email-create-task", communicationId,
-            () => RunEmailCreateTaskAsync(communicationId, message, triageResult, ct));
+            () => RunEmailCreateTaskAsync(communicationId, message, triageResult, ct, ownerLookups));
 
         // Attachment-grounded action extraction (task 041, FR-13): best-effort, non-fatal (NFR-04). Runs after
         // email-create-task; extracts an action stated ONLY in an attachment (grounded per-attachment on the
         // extracted attachment text, deterministically cost-gated to likely action-triggers), cited to the
         // attachment + a machine-verified page locator, and feeds the SAME Job C create leg (no forked create).
         await RunStepAsync("email-attachment-action", communicationId,
-            () => RunEmailAttachmentActionAsync(communicationId, message, triageResult, ct));
+            () => RunEmailAttachmentActionAsync(communicationId, message, triageResult, ct, ownerLookups));
 
         // Regarding-vs-related intent (task 042, FR-12): best-effort, non-fatal (NFR-04). Runs AFTER
         // email-triage so it can annotate the already-persisted sprk_triagesummary. Note the SUPPRESSION half
@@ -263,7 +273,7 @@ public sealed class CommunicationEnrichmentService : ICommunicationEnrichmentSer
         // half: the triage-summary cross-reference note + the gated "create new record" proposal (proposal-only,
         // human-confirmed; ADR-024 amended 2026-07-30 — one relationship, no related field).
         await RunStepAsync("email-regarding-intent", communicationId,
-            () => RunEmailRegardingIntentAsync(communicationId, message, ct));
+            () => RunEmailRegardingIntentAsync(communicationId, message, ct, ownerLookups));
 
         await RunStepAsync("assessment-event", communicationId,
             () => RunAssessmentEmissionAsync(communicationId, direction, message, triageResult, ct));
@@ -301,7 +311,7 @@ public sealed class CommunicationEnrichmentService : ICommunicationEnrichmentSer
     /// ALREADY enqueued at the archival site in BOTH paths
     /// (<c>CommunicationService.EnqueueDocumentAnalysisAsync</c> and
     /// <c>IncomingCommunicationProcessor.EnqueueDocumentAnalysisAsync</c>). Re-enqueuing here would be
-    /// redundant (idempotency key <c>DocAnalysis:{documentId}</c> would dedup it, but it adds noise).
+    /// redundant (idempotency key <c>AppOnlyDocumentAnalysisJobHandler.ProfileIdempotencyKey</c> would dedup it, but it adds noise).
     /// Centralizing analysis into this service is deferred to task 011 alongside the archival-site
     /// consolidation. For 010 this step is intentionally empty.
     /// </summary>
@@ -793,8 +803,8 @@ public sealed class CommunicationEnrichmentService : ICommunicationEnrichmentSer
     /// resolver files children under (<see cref="Sprk.Bff.Api.Services.Dataverse.RecordOwnershipContext.ParentsOf"/>,
     /// the resolver's own definition, read over every column: no per-table column list) — or when the row cannot be
     /// read at all (fail closed: an unknown filing is never routed). Task 146 r2. b2: also the row's
-    /// <c>versionnumber</c> at that read — the routed owner write is conditional on it; a row whose version cannot be
-    /// read is treated as unreadable (never routed).
+    /// version at that read (<see cref="VersionOf"/>) — the routed owner write is conditional on it; a row whose version
+    /// cannot be read is treated as unreadable (never routed).
     /// </summary>
     private async Task<(bool FiledOrUnreadable, long Version)> IsFiledOrUnreadableAsync(Guid communicationId, CancellationToken ct)
     {
@@ -806,11 +816,23 @@ public sealed class CommunicationEnrichmentService : ICommunicationEnrichmentSer
         query.Criteria.AddCondition("sprk_communicationid", ConditionOperator.Equal, communicationId);
 
         var row = (await _genericEntityService.RetrieveMultipleAsync(query, ct).ConfigureAwait(false)).Entities.FirstOrDefault();
-        if (row is null || row.GetAttributeValue<long?>("versionnumber") is not { } version)
+        if (row is null || VersionOf(row) is not { } version)
             return (true, 0);
 
         return (Sprk.Bff.Api.Services.Dataverse.RecordOwnershipContext.ParentsOf(row).Count > 0, version);
     }
+
+    /// <summary>
+    /// The version a row was read at: the <c>versionnumber</c> attribute when the read carries it, else <see cref="Entity.RowVersion"/>,
+    /// where the Dataverse ServiceClient returns it on a <c>ColumnSet(true)</c> read (#2919). <c>null</c> when neither is there, which
+    /// leaves the row unrouted (fail closed). The same reading as <c>DirectMessageOwnerStep.VersionOf</c>.
+    /// </summary>
+    private static long? VersionOf(Entity row) =>
+        row.GetAttributeValue<long?>("versionnumber")
+        ?? (long.TryParse(row.RowVersion, System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture,
+            out var version)
+            ? version
+            : null);
 
     /// <summary>Resolves a team NAME to its <c>teamid</c> via the SAME name-lookup read path
     /// <see cref="ResolveTriageCategoryIdAsync"/> uses (no new query mechanism). Null when no team matches.</summary>
@@ -867,7 +889,7 @@ public sealed class CommunicationEnrichmentService : ICommunicationEnrichmentSer
     /// </para>
     /// </remarks>
     private async Task RunEmailProposeAsync(
-        Guid communicationId, NormalizedMessage message, CommunicationTriageResult? triageResult, CancellationToken ct)
+        Guid communicationId, NormalizedMessage message, CommunicationTriageResult? triageResult, CancellationToken ct, Sprk.Bff.Api.Services.Dataverse.RecordOwnerLookupCache? ownerLookups = null)
     {
         try
         {
@@ -905,7 +927,7 @@ public sealed class CommunicationEnrichmentService : ICommunicationEnrichmentSer
             {
                 await ProposeForRecordAsync(
                     communicationId, entityLogicalName, recordId, message, triageResult,
-                    sourceText, privilegeFlagged, tenantId, ct).ConfigureAwait(false);
+                    sourceText, privilegeFlagged, tenantId, ct, ownerLookups).ConfigureAwait(false);
             }
         }
         catch (Exception ex)
@@ -932,7 +954,7 @@ public sealed class CommunicationEnrichmentService : ICommunicationEnrichmentSer
         string sourceText,
         bool privilegeFlagged,
         string tenantId,
-        CancellationToken ct)
+        CancellationToken ct, Sprk.Bff.Api.Services.Dataverse.RecordOwnerLookupCache? ownerLookups = null)
     {
         var allowList = await LoadEnabledAllowListAsync(entityLogicalName, ct).ConfigureAwait(false);
         if (allowList.Count == 0)
@@ -1028,7 +1050,7 @@ public sealed class CommunicationEnrichmentService : ICommunicationEnrichmentSer
 
             await StoreProposedRowAsync(
                 communicationId, entityLogicalName, recordId, allowRow, candidate,
-                oldValue, coercedValue, privilegeFlagged, ct).ConfigureAwait(false);
+                oldValue, coercedValue, privilegeFlagged, ct, ownerLookups).ConfigureAwait(false);
             storedCount++;
         }
 
@@ -1221,7 +1243,7 @@ public sealed class CommunicationEnrichmentService : ICommunicationEnrichmentSer
         string? oldValue,
         string coercedValue,
         bool privilegeFlagged,
-        CancellationToken ct)
+        CancellationToken ct, Sprk.Bff.Api.Services.Dataverse.RecordOwnerLookupCache? ownerLookups = null)
     {
         var suggestion = new
         {
@@ -1258,7 +1280,7 @@ public sealed class CommunicationEnrichmentService : ICommunicationEnrichmentSer
             ["sprk_aisuggestion"] = suggestionJson,
         };
 
-        await CreateReviewLogAsync(entity, communicationId, ct).ConfigureAwait(false);
+        await CreateReviewLogAsync(entity, communicationId, ct, ownerLookups).ConfigureAwait(false);
 
         _logger.LogInformation(
             "Enrichment[email-propose] stored Proposed row | CommunicationId: {CommunicationId}, TargetEntity: {Entity}, TargetField: {Field}, Confidence: {Confidence:F2}, PrivilegeFlagged: {PrivilegeFlagged}.",
@@ -1276,10 +1298,11 @@ public sealed class CommunicationEnrichmentService : ICommunicationEnrichmentSer
     /// runs inside a <see cref="RunStepAsync"/> step, whose non-fatal catch logs it and leaves the step without its row
     /// (enrichment is best-effort per step, FR-08).
     /// </summary>
-    private async Task<Guid> CreateReviewLogAsync(Entity entity, Guid communicationId, CancellationToken ct)
+    private async Task<Guid> CreateReviewLogAsync(Entity entity, Guid communicationId, CancellationToken ct, Sprk.Bff.Api.Services.Dataverse.RecordOwnerLookupCache? ownerLookups = null)
     {
+        // bff-performance-r1 task 010 (FR-06): the post-send job run's configuration cache, when the job passed one.
         var owner = await _ownership.ResolveOwnerAsync(
-            Sprk.Bff.Api.Services.Dataverse.RecordOwnershipContext.ContentOf("sprk_communication", communicationId),
+            Sprk.Bff.Api.Services.Dataverse.RecordOwnershipContext.ContentOf("sprk_communication", communicationId) with { LookupCache = ownerLookups },
             ct).ConfigureAwait(false);
         if (owner.IsRefused)
             throw new Sprk.Bff.Api.Services.Dataverse.RecordOwnerUnresolvedException("sprk_emailreviewlog", owner);
@@ -1333,7 +1356,7 @@ public sealed class CommunicationEnrichmentService : ICommunicationEnrichmentSer
     /// </para>
     /// </remarks>
     private async Task RunEmailCreateTaskAsync(
-        Guid communicationId, NormalizedMessage message, CommunicationTriageResult? triageResult, CancellationToken ct)
+        Guid communicationId, NormalizedMessage message, CommunicationTriageResult? triageResult, CancellationToken ct, Sprk.Bff.Api.Services.Dataverse.RecordOwnerLookupCache? ownerLookups = null)
     {
         try
         {
@@ -1415,7 +1438,7 @@ public sealed class CommunicationEnrichmentService : ICommunicationEnrichmentSer
                 }
 
                 var proposedRowId = await StoreCreateTaskProposedRowAsync(
-                    communicationId, entityLogicalName, recordId, sentinelField, candidate, ct).ConfigureAwait(false);
+                    communicationId, entityLogicalName, recordId, sentinelField, candidate, ct, ownerLookups).ConfigureAwait(false);
 
                 if (candidate.DueDate.HasValue)
                 {
@@ -1444,7 +1467,7 @@ public sealed class CommunicationEnrichmentService : ICommunicationEnrichmentSer
                 if (createResult.Success && createResult.TaskId != Guid.Empty)
                 {
                     await WriteCreateTaskAppliedRowAsync(
-                        communicationId, entityLogicalName, recordId, sentinelField, candidate, createResult.TaskId, ct)
+                        communicationId, entityLogicalName, recordId, sentinelField, candidate, createResult.TaskId, ct, ownerLookups)
                         .ConfigureAwait(false);
                     createdCount++;
                 }
@@ -1506,7 +1529,7 @@ public sealed class CommunicationEnrichmentService : ICommunicationEnrichmentSer
         Guid recordId,
         string sentinelField,
         TaskCandidate candidate,
-        CancellationToken ct)
+        CancellationToken ct, Sprk.Bff.Api.Services.Dataverse.RecordOwnerLookupCache? ownerLookups = null)
     {
         var suggestion = new
         {
@@ -1544,7 +1567,7 @@ public sealed class CommunicationEnrichmentService : ICommunicationEnrichmentSer
             ["sprk_aisuggestion"] = suggestionJson,
         };
 
-        var rowId = await CreateReviewLogAsync(entity, communicationId, ct).ConfigureAwait(false);
+        var rowId = await CreateReviewLogAsync(entity, communicationId, ct, ownerLookups).ConfigureAwait(false);
 
         _logger.LogInformation(
             "Enrichment[email-create-task] stored Proposed row | CommunicationId: {CommunicationId}, TargetEntity: {Entity}, Subject: {Subject}, DeadlineBearing: {DeadlineBearing}.",
@@ -1567,7 +1590,7 @@ public sealed class CommunicationEnrichmentService : ICommunicationEnrichmentSer
         string sentinelField,
         TaskCandidate candidate,
         Guid createdTaskId,
-        CancellationToken ct)
+        CancellationToken ct, Sprk.Bff.Api.Services.Dataverse.RecordOwnerLookupCache? ownerLookups = null)
     {
         var suggestion = new
         {
@@ -1600,7 +1623,7 @@ public sealed class CommunicationEnrichmentService : ICommunicationEnrichmentSer
             ["sprk_aisuggestion"] = suggestionJson,
         };
 
-        await CreateReviewLogAsync(entity, communicationId, ct).ConfigureAwait(false);
+        await CreateReviewLogAsync(entity, communicationId, ct, ownerLookups).ConfigureAwait(false);
 
         _logger.LogInformation(
             "Enrichment[email-create-task] created task {TaskId} and stored Applied row | CommunicationId: {CommunicationId}, Entity: {Entity}, Subject: {Subject}.",
@@ -1621,7 +1644,7 @@ public sealed class CommunicationEnrichmentService : ICommunicationEnrichmentSer
     /// non-fatal (NFR-04): any failure logs + degrades, never throws up the enrichment/capture path.
     /// </summary>
     private async Task RunEmailRegardingIntentAsync(
-        Guid communicationId, NormalizedMessage message, CancellationToken ct)
+        Guid communicationId, NormalizedMessage message, CancellationToken ct, Sprk.Bff.Api.Services.Dataverse.RecordOwnerLookupCache? ownerLookups = null)
     {
         try
         {
@@ -1645,7 +1668,7 @@ public sealed class CommunicationEnrichmentService : ICommunicationEnrichmentSer
                 return;
             }
 
-            await StoreRegardingIntentProposedRowAsync(communicationId, targetEntityMarker, sentinelField, intent, ct)
+            await StoreRegardingIntentProposedRowAsync(communicationId, targetEntityMarker, sentinelField, intent, ct, ownerLookups)
                 .ConfigureAwait(false);
 
             // Note the cross-reference in the triage summary (best-effort; the reference is informational, not
@@ -1691,7 +1714,7 @@ public sealed class CommunicationEnrichmentService : ICommunicationEnrichmentSer
         string targetEntityMarker,
         string sentinelField,
         NewRecordIntent intent,
-        CancellationToken ct)
+        CancellationToken ct, Sprk.Bff.Api.Services.Dataverse.RecordOwnerLookupCache? ownerLookups = null)
     {
         var suggestion = new
         {
@@ -1723,7 +1746,7 @@ public sealed class CommunicationEnrichmentService : ICommunicationEnrichmentSer
             ["sprk_aisuggestion"] = suggestionJson,
         };
 
-        await CreateReviewLogAsync(entity, communicationId, ct).ConfigureAwait(false);
+        await CreateReviewLogAsync(entity, communicationId, ct, ownerLookups).ConfigureAwait(false);
 
         _logger.LogInformation(
             "Enrichment[email-regarding-intent] stored Proposed row | CommunicationId: {CommunicationId}, ProposedType: {Type}, Referenced: [{Referenced}].",
@@ -1778,7 +1801,7 @@ public sealed class CommunicationEnrichmentService : ICommunicationEnrichmentSer
     /// create mechanism, or closed-catalog consumer type (§11).
     /// </summary>
     private async Task RunEmailAttachmentActionAsync(
-        Guid communicationId, NormalizedMessage message, CommunicationTriageResult? triageResult, CancellationToken ct)
+        Guid communicationId, NormalizedMessage message, CommunicationTriageResult? triageResult, CancellationToken ct, Sprk.Bff.Api.Services.Dataverse.RecordOwnerLookupCache? ownerLookups = null)
     {
         try
         {
@@ -1876,7 +1899,7 @@ public sealed class CommunicationEnrichmentService : ICommunicationEnrichmentSer
 
                     var locator = BuildAttachmentLocator(attachment.FileName, page);
                     await StoreAttachmentActionProposedRowAsync(
-                        communicationId, entityLogicalName, recordId, sentinelField, attachment, page, locator, candidate, ct)
+                        communicationId, entityLogicalName, recordId, sentinelField, attachment, page, locator, candidate, ct, ownerLookups)
                         .ConfigureAwait(false);
 
                     if (candidate.DueDate.HasValue)
@@ -1904,7 +1927,7 @@ public sealed class CommunicationEnrichmentService : ICommunicationEnrichmentSer
                     if (createResult.Success && createResult.TaskId != Guid.Empty)
                     {
                         await WriteAttachmentActionAppliedRowAsync(
-                            communicationId, entityLogicalName, recordId, sentinelField, attachment, page, locator, candidate, createResult.TaskId, ct)
+                            communicationId, entityLogicalName, recordId, sentinelField, attachment, page, locator, candidate, createResult.TaskId, ct, ownerLookups)
                             .ConfigureAwait(false);
                         createdCount++;
                     }
@@ -1971,7 +1994,7 @@ public sealed class CommunicationEnrichmentService : ICommunicationEnrichmentSer
         int? page,
         string locator,
         TaskCandidate candidate,
-        CancellationToken ct)
+        CancellationToken ct, Sprk.Bff.Api.Services.Dataverse.RecordOwnerLookupCache? ownerLookups = null)
     {
         var suggestion = new
         {
@@ -2012,7 +2035,7 @@ public sealed class CommunicationEnrichmentService : ICommunicationEnrichmentSer
             ["sprk_aisuggestion"] = suggestionJson,
         };
 
-        await CreateReviewLogAsync(entity, communicationId, ct).ConfigureAwait(false);
+        await CreateReviewLogAsync(entity, communicationId, ct, ownerLookups).ConfigureAwait(false);
 
         _logger.LogInformation(
             "Enrichment[email-attachment-action] stored Proposed row | CommunicationId: {CommunicationId}, TargetEntity: {Entity}, Subject: {Subject}, Locator: {Locator}, DeadlineBearing: {DeadlineBearing}.",
@@ -2032,7 +2055,7 @@ public sealed class CommunicationEnrichmentService : ICommunicationEnrichmentSer
         string locator,
         TaskCandidate candidate,
         Guid createdTaskId,
-        CancellationToken ct)
+        CancellationToken ct, Sprk.Bff.Api.Services.Dataverse.RecordOwnerLookupCache? ownerLookups = null)
     {
         var suggestion = new
         {
@@ -2068,7 +2091,7 @@ public sealed class CommunicationEnrichmentService : ICommunicationEnrichmentSer
             ["sprk_aisuggestion"] = suggestionJson,
         };
 
-        await CreateReviewLogAsync(entity, communicationId, ct).ConfigureAwait(false);
+        await CreateReviewLogAsync(entity, communicationId, ct, ownerLookups).ConfigureAwait(false);
 
         _logger.LogInformation(
             "Enrichment[email-attachment-action] created task {TaskId} and stored Applied row | CommunicationId: {CommunicationId}, Entity: {Entity}, Subject: {Subject}, Locator: {Locator}.",

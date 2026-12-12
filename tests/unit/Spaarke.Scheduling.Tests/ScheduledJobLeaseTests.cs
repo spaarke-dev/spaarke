@@ -273,11 +273,13 @@ public class ScheduledJobLeaseTests
         var time = new FakeTimeProvider(Start);
         var lease = new FakeDistributedLease(time);
         var attempts = new List<int>();
+        var limits = new List<int>();
         var job = new FakeScheduledJob("retry-job", (ctx, _) =>
         {
             lock (attempts)
             {
                 attempts.Add(ctx.Attempt);
+                limits.Add(ctx.MaxAttempts);
             }
 
             return ctx.Attempt == 1
@@ -291,6 +293,8 @@ public class ScheduledJobLeaseTests
             "the second attempt succeeds after the retry backoff");
 
         attempts.Should().Equal(1, 2);
+        limits.Should().Equal(new[] { new JobRetryPolicy().MaxAttempts, new JobRetryPolicy().MaxAttempts },
+            "each attempt carries the host's limit, so a job can tell a retried attempt from the last without the host's options");
         store.RunRecords.Single(r => r.RunId == run.RunId).Result!.Success.Should().BeTrue();
     }
 

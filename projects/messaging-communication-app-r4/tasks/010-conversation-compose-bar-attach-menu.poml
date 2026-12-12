@@ -1,0 +1,172 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task id="010" project="messaging-communication-app-r4">
+  <metadata>
+    <title>ConversationComposeBar attach menu reusing the email composer's attachment pieces</title>
+    <phase>2 Client (composer and hosts)</phase>
+    <gate>after 003 and 004 (needs the attachmentsNotAttached contract from notes/task-004-notes.md; 004 need not be merged)</gate>
+    <status>completed</status>
+    <rigor>FULL</rigor>
+    <rigor-reason>Modifies .tsx/.ts in the shared UI library (tags frontend, react, fluent-ui); implements new UI behaviour.</rigor-reason>
+    <model-tier>sonnet</model-tier>
+    <model-tier-reason>Single-component UI work with an explicit canonical implementation to reuse (EmailComposer AttachmentList, validateLocalAttachmentFile, uploadDiscard).</model-tier-reason>
+    <effort>high</effort>
+    <parallel-group>B</parallel-group>
+    <parallel-safe>true</parallel-safe>
+    <deps>003, 004</deps>
+    <tags>frontend, react, fluent-ui, typescript</tags>
+    <estimated-effort>1 day</estimated-effort>
+  </metadata>
+
+  <prompt>Add an attach menu ("From this computer", "Spaarke document") to ConversationComposeBar (ConversationView.tsx ~453-629) built on the email composer's AttachmentList, its document sources, validateLocalAttachmentFile and uploadDiscard — lifted into one shared hook if they are too tied to the email reducer, never copied. Send attachmentDocumentIds through sendTimelineMessage, handle attachmentsNotAttached, discard temporary uploads after a successful attach.</prompt>
+  <role>SPAARKE platform developer. Follow ADRs strictly. Expert in Fluent UI v9, React 16/17-compatible shared components and the EmailComposer attachment flow.</role>
+  <goal>The conversation composer offers attach only when the host supplies the matching handler; files and documents show as chips; Send carries their ids; each FR-07 outcome is shown; email composer tests stay green; no second copy of picker, gate or upload logic exists.</goal>
+
+  <context>
+    <background>spec.md FR-01, FR-02, FR-03, FR-04 (client), FR-07 (client), FR-08; NFR-06, NFR-07; design.md §4.3, §4.4. ConversationComposeBar is text-only today and sends {communicationType:'message', threadId, body} through sendTimelineMessage (services/communicationTimelineApi.ts:382). Email attach-on-compose (r3 task 042) is the pattern. Hosts wire the props in tasks 011–013; this task defines the props and stays host-agnostic.</background>
+    <relevant-files>
+      <file role="modify">src/client/shared/Spaarke.UI.Components/src/components/ConversationView/ConversationView.tsx</file>
+      <file role="modify">src/client/shared/Spaarke.UI.Components/src/components/ConversationView/ConversationView.types.ts</file>
+      <file role="modify">src/client/shared/Spaarke.UI.Components/src/services/communicationTimelineApi.ts</file>
+      <file role="modify">src/client/shared/Spaarke.UI.Components/src/components/EmailComposer/subcomponents/AttachmentList.tsx</file>
+      <file role="modify">src/client/shared/Spaarke.UI.Components/src/components/EmailComposer/EmailComposer.tsx</file>
+      <file role="new">src/client/shared/Spaarke.UI.Components/src/components/EmailComposer/useComposerAttachments.ts</file>
+      <file role="new">src/client/shared/Spaarke.UI.Components/src/components/ConversationView/__tests__/ConversationView.attachments.test.tsx</file>
+      <file role="canonical-reference">src/client/shared/Spaarke.UI.Components/src/components/EmailComposer/EmailComposer.reducer.ts</file>
+      <file role="canonical-reference">src/client/shared/Spaarke.UI.Components/src/components/EmailComposer/uploadDiscard.ts</file>
+      <file role="canonical-reference">src/client/shared/Spaarke.UI.Components/src/components/EmailComposer/EmailComposer.types.ts</file>
+      <file role="canonical-reference">src/client/shared/Spaarke.UI.Components/src/components/EmailComposer/__tests__/attachOnCompose.test.tsx</file>
+      <file role="canonical-reference">projects/messaging-communication-app-r3/notes/task-042-notes.md</file>
+    </relevant-files>
+    <dependencies>
+      <dependency task="003" status="pending">Widened Communication allow-list in validateLocalAttachmentFile.</dependency>
+      <dependency task="004" status="pending">attachmentsNotAttached response shape (notes/task-004-notes.md).</dependency>
+    </dependencies>
+  </context>
+
+  <constraints>
+    <constraint source="ADR-012">ConversationView stays host-agnostic: the attach menu renders only when the host passes an upload handler (same contract as EmailComposer's onUploadLocalAttachment → IUploadedLocalAttachment) and/or document sources; an option whose handler is absent is not shown; with neither, no attach control renders (this is the hide gate hosts use until the BFF caller is live, FR-11).</constraint>
+    <constraint source="project (FR-03, root CLAUDE.md §11)">No second copy of the picker, the file gate or the upload/discard logic. If AttachmentList and its state are too tied to the email reducer, lift state and picker into useComposerAttachments.ts and make BOTH EmailComposer and ConversationComposeBar use it; otherwise do not create that file. Every existing EmailComposer test passes unchanged.</constraint>
+    <constraint source="NFR-07 / ADR-012">All changes in @spaarke/ui-components stay React 16/17-compatible (no useId, useSyncExternalStore, useTransition or other React 18+ API), because the PCF CommunicationConversationPanel consumes them.</constraint>
+    <constraint source="ADR-021 / NFR-06">Fluent v9 components and semantic tokens only (no hard-coded colors); the menu and chips are keyboard-operable and work in dark and high-contrast.</constraint>
+    <constraint source="project">Limits: 5 attachments per message, 25 MB each, Communication allow-list via validateLocalAttachmentFile; a rejected or 6th file shows a role="alert" message and is never added or sent.</constraint>
+    <constraint source="project">Send is enabled with text or at least one ready attachment and disabled while any upload is in flight. After the response: files reported attached that were local uploads are discarded through uploadDiscard; files in attachmentsNotAttached are marked "not attached" and their uploads kept; existing Spaarke documents are never discarded or modified. A pre-flight refusal keeps every file and shows the error.</constraint>
+    <constraint source="NFR-04">No new BFF endpoint is called; send uses the existing sendTimelineMessage → POST /api/communications/send with attachmentDocumentIds.</constraint>
+  </constraints>
+
+  <knowledge>
+    <files>
+      <file>.claude/constraints/pcf.md</file>
+      <file>.claude/patterns/pcf/control-initialization.md</file>
+      <file>.claude/patterns/pcf/theme-management.md</file>
+      <file>src/client/pcf/CLAUDE.md</file>
+      <file>docs/guides/PCF-DEPLOYMENT-GUIDE.md</file>
+      <file>.claude/skills/ui-test/SKILL.md</file>
+      <file>.claude/skills/fluent-v9-component/SKILL.md</file>
+      <file>.claude/constraints/react-versioning.md</file>
+      <file>.claude/adr/ADR-012-shared-components.md</file>
+      <file>.claude/adr/ADR-021-fluent-design-system.md</file>
+      <file>docs/standards/CHAT-ATTACHMENT-POLICY.md</file>
+      <file>projects/messaging-communication-app-r4/notes/task-004-notes.md</file>
+      <file>projects/messaging-communication-app-r4/design.md</file>
+    </files>
+    <patterns>
+      <pattern name="Email attach-on-compose" location="src/client/shared/Spaarke.UI.Components/src/components/EmailComposer/subcomponents/AttachmentList.tsx">Visual anchor: mirror AttachmentList's chips (progress, remove, ready) and the email attach button's menu; same Fluent v9 Menu, MenuItem and tokens.</pattern>
+    </patterns>
+  </knowledge>
+
+  <steps mode="directional">
+    <step order="1">Read AttachmentList, the email reducer's attachment state, uploadDiscard and EmailComposer.tsx:850; decide reuse-as-is versus lift into useComposerAttachments.ts; record the decision and reason in notes/task-010-notes.md.</step>
+    <step order="2">Add the attach props to ConversationView.types.ts (upload handler, document sources, discard) mirroring EmailComposer.types.ts names; thread them to ConversationComposeBar.</step>
+    <step order="3">Build the attach menu and chips in ConversationComposeBar; extend sendTimelineMessage to send attachmentDocumentIds and return attachmentsNotAttached.</step>
+    <step order="4">Implement the FR-07 client states and FR-08 discard.</step>
+    <step order="5">Write ConversationView.attachments.test.tsx (behaviour tests) and run the whole Spaarke.UI.Components jest suite (EmailComposer and ConversationView folders green) and the library build.</step>
+    <step order="6">Update TASK-INDEX.md: change this task's status cell to `✅ [done]` — the bracketed ASCII token is mandatory, the emoji alone is not greppable (Step 5 status token table + FAILURE-MODES G-16)</step>
+    <step order="7">Record the final prop names in projects/messaging-communication-app-r4/notes/task-010-notes.md (tasks 011–013 wire them).</step>
+    <step order="8">Write a "Gate mechanism" section in notes/task-010-notes.md: how each host (workspace widget, PCF, code page) decides to pass the attach props only once the BFF caller (004) is live in its environment, default off. Candidates: (a) a capability field on the existing GET /api/config/client that a build containing 004 returns true (BFF change, needs a BFF task); (b) a per-host configuration value defaulting off, flipped per environment in task 030. Recommend one; it needs main-session confirmation (escalation below) before tasks 011–013 start.</step>
+  </steps>
+
+  <escalation>
+    <trigger>If reusing or lifting AttachmentList would change any EmailComposer behaviour or any EmailComposer test expectation, STOP and escalate (root CLAUDE.md §6) rather than editing the email tests or forking the component.</trigger>
+    <trigger>If the attachmentsNotAttached shape in notes/task-004-notes.md is missing or differs from task 004's code, STOP and escalate rather than guessing field names.</trigger>
+    <trigger>When the "Gate mechanism" section is written, escalate it to the main session for confirmation (the spec states the gate's behaviour, FR-11, but not its mechanism); do not implement host-side gating in this task.</trigger>
+  </escalation>
+
+  <justification>
+    <existing>reuse-scan.md rows "Local file gate" (EmailComposer.reducer.ts:58,80), "Attachment picker (local + documents)" (AttachmentList.tsx, EmailComposer.types.ts:576) and "Discard a temporary upload" (uploadDiscard.ts, EmailComposer.tsx:850); spec.md §11 row "Attach menu in ConversationComposeBar". CAPABILITY-INDEX: check for an EmailComposer row and cite it.</existing>
+    <extension>Yes: the composer reuses these pieces; useComposerAttachments.ts is created only if the state must be lifted so both composers share one implementation (an extension of the email code, not a fork).</extension>
+    <cost-of-doing-nothing>Users cannot attach files or documents to messages (owner request 2026-12-07); the BFF fix in 004 has no client caller.</cost-of-doing-nothing>
+  </justification>
+
+  <ui-tests>
+    <test name="Attach from computer">
+      <url>https://{org}.crm.dynamics.com/main.aspx?appid={app-id}&amp;pagetype=webresource&amp;webresourceName=sprk_communicationconversationpage</url>
+      <steps>
+        <step>Open a conversation in a host wired by task 011–013 with the gate on</step>
+        <step>Open the attach menu, choose "From this computer", pick a valid pdf</step>
+        <step>Verify a chip with progress then ready state appears; Send is disabled during upload</step>
+        <step>Check console for JavaScript errors</step>
+      </steps>
+      <expected>Ready chip; Send enabled after upload; no console errors</expected>
+    </test>
+    <test name="Rejections">
+      <steps>
+        <step>Pick a 26 MB file, then a .zip, then a 6th valid file</step>
+      </steps>
+      <expected>Each shows a role="alert" message and no chip is added</expected>
+    </test>
+    <test name="Attachment-only send and not-attached state">
+      <steps>
+        <step>Send with one attachment and no text</step>
+        <step>Simulate a response with that file in attachmentsNotAttached (dev tools or test stub)</step>
+      </steps>
+      <expected>The message posts; the file chip shows "not attached" and remains available to resend</expected>
+    </test>
+    <test name="Keyboard and accessibility">
+      <steps>
+        <step>Tab to the attach button, open the menu with Enter, choose an item with arrow keys, remove a chip with the keyboard</step>
+      </steps>
+      <expected>All actions are keyboard-operable with visible focus</expected>
+    </test>
+    <test name="Dark Mode Compliance (ADR-021)">
+      <steps>
+        <step>Switch to dark mode, then high contrast</step>
+        <step>Verify menu, chips and alerts adapt (no white backgrounds, no black text; icons use currentColor)</step>
+      </steps>
+      <expected>All colors use Fluent UI v9 semantic tokens per ADR-021</expected>
+    </test>
+  </ui-tests>
+
+  <tools>
+    <tool name="npm">npm test and npm run build in src/client/shared/Spaarke.UI.Components</tool>
+  </tools>
+
+  <outputs>
+    <output type="code">src/client/shared/Spaarke.UI.Components/src/components/ConversationView/ConversationView.tsx</output>
+    <output type="code">src/client/shared/Spaarke.UI.Components/src/components/ConversationView/ConversationView.types.ts</output>
+    <output type="code">src/client/shared/Spaarke.UI.Components/src/services/communicationTimelineApi.ts</output>
+    <output type="test">src/client/shared/Spaarke.UI.Components/src/components/ConversationView/__tests__/ConversationView.attachments.test.tsx</output>
+    <output type="docs">projects/messaging-communication-app-r4/notes/task-010-notes.md</output>
+  </outputs>
+
+  <acceptance-criteria>
+    <criterion testable="true">With an upload handler supplied, "From this computer" appears; a valid file shows a ready chip; with document sources supplied, "Spaarke document" appears and a picked document shows a chip and its id is in attachmentDocumentIds.</criterion>
+    <criterion testable="true">Negative: with neither handler supplied, no attach control renders; with only one supplied, only its option renders.</criterion>
+    <criterion testable="true">Negative: a 26 MB file and a disallowed type are rejected with a visible role="alert" message and never added or sent; a 6th file is refused.</criterion>
+    <criterion testable="true">Send is enabled with text or one ready attachment, disabled while an upload is in flight; an attachment-only message sends; an empty message with no attachments cannot be sent.</criterion>
+    <criterion testable="true">FR-07 client states: pre-flight refusal keeps all files and shows the error; full success clears the chips; a file in attachmentsNotAttached is marked "not attached" and its upload kept.</criterion>
+    <criterion testable="true">FR-08: after a success the temporary local upload is discarded through uploadDiscard; an existing Spaarke document is never discarded; a "not attached" upload is not discarded.</criterion>
+    <criterion testable="true">No second copy of validateLocalAttachmentFile, AttachmentList or the upload/discard logic exists (Grep shows one definition each); every existing EmailComposer test passes unchanged.</criterion>
+    <criterion testable="true">No React 18+ API is introduced in the changed files; the library build passes.</criterion>
+    <criterion testable="true">Test scope: cover the stated contract plus the edge cases named above. Anything beyond that needs a one-line justification in task notes.</criterion>
+  </acceptance-criteria>
+
+  <notes>The hosts' ui-tests run after tasks 011–013; this task's jest tests are the binding proof. PCF consumers deep-import through the shim in src/client/pcf/CommunicationConversationPanel/CommunicationConversationPanel/__tests__/uiComponentsShim.ts — keep new exports importable that way.
+
+COMPLETED 2026-12-08. Attach menu on ConversationView's compose bar (local file + Spaarke document picker + AttachmentList chips). The email composer's attach pipeline is lifted into the shared hook EmailComposer/useComposerAttachments.ts, which email and conversations both use (no fork). Send outcomes: a pre-flight refusal keeps the text and files; attachmentsNotAttached files stay marked "Not attached" and are resent on the next Send; a record-less Message (communicationId null) counts as sent with its files not attached; a full success clears the chips and discards the temporary uploads. Attachment-only sends allowed. Caps 150 files / 35 MB / 25 MB per file plus the communication allow-list (the POML's "5 attachments" is superseded). New optional ConversationViewProps onUploadLocalAttachment and onLookupRecord: options are hidden unless a host passes them. One adversarial review; fix round 1 fixed: record-less Message shown as failure, unmount mid-send deleting in-flight uploads (holdUploads), chips carried across threads (key on the compose bar; the text draft also resets), duplicate chip ids (module counter), a vacuous test, and a stale partial notice. jest: affected 99 suites 1355/1355; package 9035/9035 tests (5 suites fail on the known @spaarke/auth build gap); tsc 0 new errors; ESLint 0 errors. Side check filed #3930 (CommunicationMessageActions PCF ignores attachmentsNotAttached) and #3931 (TimelineComposeBox drops attachments silently, pre-existing). OPEN for 011-013: the gate mechanism (step 8), recommended a messageAttachments flag in GET /api/config featureFlags (default off); not decided. Not browser-tested (themes, PCF Menu): host tasks 011-013 run UI tests. Detail: notes/task-010-notes.md.
+rework: fix-round-1 task 010</notes>
+
+  <execution>
+    <skill>.claude/skills/task-execute/SKILL.md</skill>
+    <protocol>Before starting, load all files listed in &lt;knowledge&gt;&lt;files&gt;. Follow task-execute for the pre-execution checklist.</protocol>
+  </execution>
+</task>

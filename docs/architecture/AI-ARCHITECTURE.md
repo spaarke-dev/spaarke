@@ -297,7 +297,7 @@ When adding a new `INodeExecutor`:
 ### Cross-references
 
 - **Requirement**: spec.md FR-16 (typed schemas) + Invariant 5 (executor-as-schema-authority)
-- **ADRs**: [ADR-010 DI Minimalism](../adr/ADR-010-di-minimalism.md) (singleton schemas, zero DI deps), [ADR-013 BFF AI Architecture](../adr/ADR-013-bff-ai-architecture.md) (endpoint placement on BFF, not a separate AI microservice)
+- **ADRs**: [ADR-010 DI Minimalism](../adr/ADR-010-di-minimalism.md) (singleton schemas, zero DI deps), [ADR-013 BFF AI Architecture](../adr/ADR-013-ai-architecture.md) (endpoint placement on BFF, not a separate AI microservice)
 - **Pattern**: [`.claude/patterns/ai/node-executor-authoring.md`](../../.claude/patterns/ai/node-executor-authoring.md) — full executor authoring pointer
 - **Consumer (Wave 8 task 083)**: `src/client/code-pages/PlaybookBuilder/src/**` — canvas loads schemas at mount, caches in-memory for the session, renders typed forms per node configuration
 - **Design history**: [`projects/spaarke-ai-platform-unification-r7/notes/spikes/getconfigschema-design.md`](../../projects/spaarke-ai-platform-unification-r7/notes/spikes/getconfigschema-design.md)
@@ -312,7 +312,7 @@ When adding a new `INodeExecutor`:
 
 ## Scope Resolution
 
-> **Moved**: scope resolution methods, scope types, ownership prefixes, and `$choices` resolution detail have been moved. Runtime semantics (advisory-not-enforcing) live in [`ai-architecture-playbook-runtime.md`](ai-architecture-playbook-runtime.md) §6. Config-bag boundary (where scopes belong: Home D N:N relationships, not inline JSON) lives in [`ai-architecture-actions-nodes-scopes.md`](ai-architecture-actions-nodes-scopes.md). `$choices` schema reference lives in [`ai-guide-jps-authoring.md`](../guides/ai-guide-jps-authoring.md).
+> **Moved**: scope resolution methods, scope types, ownership prefixes, and `$choices` resolution detail have been moved. Runtime semantics (advisory-not-enforcing) live in [`ai-architecture-playbook-runtime.md`](ai-architecture-playbook-runtime.md) §6. Config-bag boundary (where scopes belong: Home D N:N relationships, not inline JSON) lives in [`ai-architecture-actions-nodes-scopes.md`](ai-architecture-actions-nodes-scopes.md). `$choices` schema reference lives in [`ai-guide-jps-authoring.md`](../guides/JPS-AUTHORING-GUIDE.md).
 
 ---
 
@@ -371,7 +371,7 @@ Located in `src/server/api/Sprk.Bff.Api/Services/Ai/PublicContracts/`:
 | `IConsumerRoutingService` | **The Binding-table catalog reader** — resolves `sprk_playbookconsumer` rows (full routing contract) for all three entry paths; boot-reconciled by `RoutingConsumerTypeHealthCheck` |
 | `IBriefingAi` | `IOpenAiClient.GetCompletionAsync` (narrative generation) |
 | `IInsightsAi` | Insights family Zone-A facade (frozen-engine cluster) |
-| `IInvoiceAi` | `IActionResolver` + `IActionRunner` for the Action-backed capabilities (`ClassifyAsync` = `invoice-classify`), plus legacy `IPlaybookService.GetByNameAsync` + `IOpenAiClient.GetStructuredCompletionAsync<T>` (extraction) + `IOpenAiClient.GenerateEmbeddingAsync` |
+| `IInvoiceAi` | `IActionResolver` + `IActionRunner` for the Action-backed capabilities (`ClassifyAsync` = `invoice-classify`), the Content Understanding reader (`ReadInvoiceAsync`) and `IOpenAiClient.GenerateEmbeddingAsync`. The legacy `GetPlaybookByNameAsync` / `GetStructuredCompletionAsync<T>` members were removed in ebilling-r1 task 050b |
 | `IRecordMatchingAi` | `IRecordSearchService.SearchAsync` |
 | `IWorkspacePrefillAi` | Matter/project prefill |
 | `IObservationMirror` | Insights observation mirroring |
@@ -395,7 +395,6 @@ Facade registrations live in `Infrastructure/DI/AnalysisServicesModule.cs`; ever
 | `Api/Ai/ChatEndpoints.cs` | Chat API surface (raw AI exposure to clients) |
 | `Api/Ai/PlaybookEndpoints.cs` | Playbook CRUD API — 10 handlers that wrap `IPlaybookService` 1:1; facade-wrapping would duplicate the surface |
 | `Api/Ai/AiPlaybookBuilderEndpoints.cs` | AI-internal builder for constructing playbooks |
-| `Api/Agent/AgentEndpoints.cs` | M365 Copilot agent gateway (playbook-discovery pattern) |
 | `Api/Filters/PlaybookAuthorizationFilter.cs` | ADR-008 authorization filter using `IPlaybookService.GetPlaybookAsync(Guid)` for ownership checks |
 
 ### AI-Coupled Handler Relocation (FR-E3)
@@ -407,6 +406,8 @@ Facade registrations live in `Infrastructure/DI/AnalysisServicesModule.cs`; ever
 - `EmailAnalysisJobHandler`
 - `ProfileSummaryJobHandler`
 - `EmbeddingMigrationService`
+
+`EmailAnalysisJobHandler` and `ProfileSummaryJobHandler` were later deleted (2026-11-25, spaarke-intake-pipeline-r1 task 005): nothing enqueued their job types. Email documents are profiled by `AppOnlyDocumentAnalysisJobHandler`, enqueued at the archival sites.
 
 Handlers with mixed AI + Dataverse coupling stay in `Services/Jobs/Handlers/` per the G1 reconciliation (AI-coupled = references `Sprk.Bff.Api.Services.Ai.*` AND does NOT require `Spaarke.Dataverse` / `Microsoft.Xrm.Sdk`).
 

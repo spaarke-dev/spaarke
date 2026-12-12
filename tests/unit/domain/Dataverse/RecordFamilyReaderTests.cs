@@ -9,6 +9,7 @@ using System.Net;
 using System.Net.Http;
 using FluentAssertions;
 using Microsoft.AspNetCore.DataProtection;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Xrm.Sdk;
 using Spaarke.Dataverse;
@@ -818,10 +819,187 @@ public class RecordFamilyReaderTests
         RecordFamilyReader.HasListedEdge(FamilyKind.Filing, null, Agreement).Should().BeFalse();
     }
 
+    // ── #3862: a level's first pages are fetched concurrently; the rows are consumed in the sequential order ──
+
+    /// <summary>A family with several tables below one matter, two levels deep, and over the cap when <paramref name="wide"/>.</summary>
+    private Guid ConcurrencyFamily(bool wide)
+    {
+        var matter = Record(Matter);
+        // 51 documents: the file-version edge below them has two chunks of parent ids.
+        var documents = Enumerable.Range(0, RecordFamilyReader.ParentIdsPerQuery + 1)
+            .Select(_ => Record(Document, ("sprk_matter", matter))).ToList();
+        foreach (var document in documents.Take(8))
+            Record(FileVersion, ("sprk_document", document));
+        Record(FileVersion, ("sprk_document", documents[^1]));
+        foreach (var _ in Enumerable.Range(0, wide ? 300 : 4))
+            Record(Agreement, ("sprk_regardingmatter", matter));
+        foreach (var _ in Enumerable.Range(0, wide ? 250 : 3))
+            Record(Policy, ("sprk_matter", matter));
+        foreach (var _ in Enumerable.Range(0, 3))
+            PairUnder(Record(Project), MatterType, matter);
+        return matter;
+    }
+
+    /// <summary>Each query waits a random, seeded 0-15 ms, so they finish in an order unlike the one they started in.</summary>
+    private void RandomDelays(int seed)
+    {
+        var random = new Random(seed);
+        _dv.BeforeAnswer = _ =>
+        {
+            int ms;
+            lock (random)
+                ms = random.Next(0, 16);
+            return Task.Delay(ms);
+        };
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ReadAsync_QueriesFinishingOutOfOrder_GiveTheMembersInTheSequentialOrder(bool wide)
+    {
+        var matter = ConcurrencyFamily(wide);
+        var inOrder = await ReadAsync(Matter, matter);
+
+        for (var seed = 1; seed <= 5; seed++)
+        {
+            RandomDelays(seed);
+            var delayed = await ReadAsync(Matter, matter);
+
+            delayed.Members.Select(m => m.Id).Should().Equal(inOrder.Members.Select(m => m.Id), $"seed {seed}");
+            delayed.Members.Select(m => (m.Depth, m.Parent, m.EdgeKind)).Should().Equal(inOrder.Members.Select(m => (m.Depth, m.Parent, m.EdgeKind)));
+            delayed.Truncated.Should().Be(inOrder.Truncated);
+            delayed.CountsByTable.Should().BeEquivalentTo(inOrder.CountsByTable);
+        }
+
+        if (!wide)
+            inOrder.Members.Select(m => m.Table).Distinct().Should().Contain(new[] { Document, Agreement, Policy, Project, FileVersion },
+            "the control: several edges and two levels are in play");
+        inOrder.Members.Select(m => m.Depth).Max().Should().Be(wide ? 1 : 2);
+    }
+
+    [Fact]
+    public async Task ReadAsync_WantedReachedMidLevel_GivesTheMembersAndTruncationOfTheSequentialWalk()
+    {
+        var matter = ConcurrencyFamily(wide: true);
+        var inOrder = await ReadAsync(Matter, matter);
+        RandomDelays(seed: 7);
+
+        var delayed = await ReadAsync(Matter, matter);
+
+        inOrder.Truncated.Should().BeTrue("the control: 500 members are not the whole family");
+        inOrder.Members.Should().HaveCount(RecordFamilyReader.MaxMembers);
+        delayed.Truncated.Should().BeTrue();
+        delayed.Members.Should().HaveCount(RecordFamilyReader.MaxMembers);
+        delayed.Members.Select(m => m.Id).Should().Equal(inOrder.Members.Select(m => m.Id));
+        delayed.CountsByTable.Should().BeEquivalentTo(inOrder.CountsByTable);
+        delayed.Continuation.Should().NotBeNullOrEmpty();
+
+        // The continuation resumes where the sequential walk stopped: no member twice, none dropped.
+        var rest = await ReadAsync(Matter, matter, continuation: delayed.Continuation);
+        var all = delayed.Members.Concat(rest.Members).Select(m => m.Id).ToList();
+        all.Should().OnlyHaveUniqueItems();
+        rest.Truncated.Should().BeFalse();
+    }
+
+    [Fact]
+    public async Task ReadAsync_AFamilyWithManyEdges_QueriesConcurrentlyButNeverBeyondTheBound()
+    {
+        var matter = ConcurrencyFamily(wide: false);
+        RecordFamilyEdges.Of(FamilyKind.Filing).Count(e => e.ParentTable == Matter && !RecordFamilyEdges.DetailTables.Contains(e.ChildTable))
+            .Should().BeGreaterThan(RecordFamilyReader.MaxConcurrentEdgeQueries, "the control: more work items than the bound");
+        _dv.BeforeAnswer = _ => Task.Delay(25);
+
+        await ReadAsync(Matter, matter);
+
+        _dv.PeakInFlight.Should().BeGreaterThan(1, "the level's queries overlap");
+        _dv.PeakInFlight.Should().BeLessThanOrEqualTo(RecordFamilyReader.MaxConcurrentEdgeQueries);
+    }
+
+    [Fact]
+    public async Task ReadAsync_TwoConcurrentQueriesOnATableTheCallerCannotRead_AreBothNoRows_AndTheTableIsLoggedOnce()
+    {
+        var matter = ConcurrencyFamily(wide: false);
+        var fileVersionSet = SecureChildLineage.Children[FileVersion].EntitySet;
+        _dv.NoReadPrivilegeOn(FileVersion, "sprk_FileVersion");
+        _dv.BeforeAnswer = _ => Task.Delay(20);
+        var logger = new CapturingLogger();
+
+        var read = await Reader(logger).ReadAsync(Caller, FamilyKind.Filing, Matter, matter, RecordFamilyDirection.Full, null, CancellationToken.None);
+
+        read.Outcome.Should().Be(RecordFamilyReadOutcome.Read);
+        read.Members.Select(m => m.Table).Should().NotContain(FileVersion);
+        read.Members.Should().Contain(m => m.Table == Document);
+        _dv.Calls.Count(c => c.EntitySet == fileVersionSet).Should().Be(2, "the control: both chunks were asked at once, both met the 403");
+        logger.Messages.Count(m => m.Contains(FileVersion, StringComparison.Ordinal)).Should().Be(1);
+    }
+
+    [Fact]
+    public async Task ReadAsync_AnEdgeFaultingOtherwiseThanOnReadPrivilege_FailsTheReadWithTheFirstFaultInWorkItemOrder()
+    {
+        var matter = ConcurrencyFamily(wide: false);
+        // Two edges fault; the one LATER in the sequential order faults FIRST (no wait), the earlier one after a wait.
+        var faulting = RecordFamilyEdges.Of(FamilyKind.Filing)
+            .Where(e => e.ParentTable == Matter && (e.ChildTable == Document || e.ChildTable == Agreement))
+            .Select(e => e.ChildTable).Distinct().ToArray();
+        faulting.Should().HaveCount(2);
+        _dv.Faults[faulting[0]] = new InvalidOperationException("first in order");
+        _dv.Faults[faulting[1]] = new InvalidOperationException("second in order");
+        _dv.BeforeAnswer = table => table == faulting[0] ? Task.Delay(60) : Task.CompletedTask;
+
+        var act = () => ReadAsync(Matter, matter);
+
+        (await act.Should().ThrowAsync<InvalidOperationException>()).WithMessage("first in order");
+    }
+
+    [Fact]
+    public async Task ReadAsync_AFaultOnOneEdge_FailsTheReadWithNoPartialAnswer()
+    {
+        var matter = ConcurrencyFamily(wide: false);
+        _dv.Faults[Policy] = new HttpRequestException("dataverse is down");
+        _dv.BeforeAnswer = _ => Task.Delay(5);
+
+        var act = () => ReadAsync(Matter, matter);
+
+        await act.Should().ThrowAsync<HttpRequestException>();
+    }
+
+    [Fact]
+    public async Task ReadAsync_CancelledMidLevel_CancelsTheOutstandingQueriesAndThrows()
+    {
+        var matter = ConcurrencyFamily(wide: false);
+        using var cts = new CancellationTokenSource();
+        _dv.BeforeAnswer = async table =>
+        {
+            if (table == Agreement)
+                cts.Cancel();
+            await Task.Delay(10);
+        };
+
+        var act = () => Reader().ReadAsync(Caller, FamilyKind.Filing, Matter, matter, RecordFamilyDirection.Full, null, cts.Token);
+
+        await act.Should().ThrowAsync<OperationCanceledException>();
+    }
+
     // ── Fixture ──
 
-    private RecordFamilyReader Reader() =>
-        new(_dv, _keys, NullLogger<RecordFamilyReader>.Instance);
+    private sealed class CapturingLogger : ILogger<RecordFamilyReader>
+    {
+        public List<string> Messages { get; } = new();
+
+        public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
+
+        public bool IsEnabled(LogLevel logLevel) => true;
+
+        public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception, Func<TState, Exception?, string> formatter)
+        {
+            lock (Messages)
+                Messages.Add(formatter(state, exception));
+        }
+    }
+
+    private RecordFamilyReader Reader(ILogger<RecordFamilyReader>? logger = null) =>
+        new(_dv, _keys, logger ?? NullLogger<RecordFamilyReader>.Instance);
 
     private Task<RecordFamilyRead> ReadAsync(
         string table, Guid id, string? continuation = null, RecordFamilyCaller? caller = null,
@@ -863,7 +1041,7 @@ public class RecordFamilyReaderTests
     /// table the caller holds no Read privilege on answers Dataverse's 403 for the whole query. An entity set that is not a
     /// family table's throws: the fake never answers "no rows" for a set it does not know.
     /// </summary>
-    private sealed class FakeCallerScopedDataverse : IImpersonatedCommunicationQuery
+    internal sealed class FakeCallerScopedDataverse : IImpersonatedCommunicationQuery
     {
         /// <summary>Every family table (the Filing edges' tables and the cores), by its entity set, and the record-type catalog.</summary>
         private static readonly IReadOnlyDictionary<string, string> TableBySet = RecordFamilyEdges.Of(FamilyKind.Filing)
@@ -910,12 +1088,45 @@ public class RecordFamilyReaderTests
 
         public void Set(Guid id, string column, object? value) => _rows.Single(r => r.Id == id).Values[column] = value;
 
-        public Task<IReadOnlyList<Dictionary<string, JsonElement>>> QueryAsync(
+        /// <summary>When set, every query awaits it (with the table) before it answers or throws: the way a test makes queries
+        /// overlap. Null keeps the fake fully synchronous.</summary>
+        public Func<string, Task>? BeforeAnswer { get; set; }
+
+        private int _inFlight;
+        private int _peakInFlight;
+
+        /// <summary>The most queries that were unanswered at once.</summary>
+        public int PeakInFlight => Volatile.Read(ref _peakInFlight);
+
+        public async Task<IReadOnlyList<Dictionary<string, JsonElement>>> QueryAsync(
             string entitySetName, string? odataQuery, Guid callerSystemUserId, CancellationToken ct)
         {
             if (callerSystemUserId == Guid.Empty)
                 throw new ArgumentException("an impersonated read needs the caller", nameof(callerSystemUserId));
-            Calls.Add((entitySetName, odataQuery ?? string.Empty, callerSystemUserId));
+            lock (Calls)
+                Calls.Add((entitySetName, odataQuery ?? string.Empty, callerSystemUserId));
+
+            var inFlight = Interlocked.Increment(ref _inFlight);
+            int peak;
+            while (inFlight > (peak = Volatile.Read(ref _peakInFlight)) && Interlocked.CompareExchange(ref _peakInFlight, inFlight, peak) != peak)
+            {
+            }
+
+            try
+            {
+                if (BeforeAnswer is not null && TableBySet.TryGetValue(entitySetName, out var queried))
+                    await BeforeAnswer(queried).ConfigureAwait(false);
+                ct.ThrowIfCancellationRequested();
+                return Answer(entitySetName, odataQuery);
+            }
+            finally
+            {
+                Interlocked.Decrement(ref _inFlight);
+            }
+        }
+
+        private IReadOnlyList<Dictionary<string, JsonElement>> Answer(string entitySetName, string? odataQuery)
+        {
 
             var options = (odataQuery ?? string.Empty).Split('&', StringSplitOptions.RemoveEmptyEntries)
                 .Select(p => p.Split('=', 2)).ToDictionary(p => p[0], p => p.Length > 1 ? p[1] : string.Empty);
@@ -947,8 +1158,7 @@ public class RecordFamilyReaderTests
                 rows = rows.Take(int.Parse(top, System.Globalization.CultureInfo.InvariantCulture));
 
             var select = options["$select"].Split(',');
-            IReadOnlyList<Dictionary<string, JsonElement>> result = rows.Select(r => ProjectRow(table, r.Id, r.Values, select)).ToList();
-            return Task.FromResult(result);
+            return rows.Select(r => ProjectRow(table, r.Id, r.Values, select)).ToList();
         }
 
         private bool Readable(Guid id, Guid bu) =>

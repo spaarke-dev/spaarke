@@ -1,0 +1,8 @@
+{
+  "version": 1,
+  "tables": {
+    "sprk_matter": [
+      { "kind": "set", "bar": "HomepageGrid", "row": "fx-set-relabel-icon-sequence", "control": "sprk.Matter.NewWizard.Grid.Button", "attributes": { "LabelText": "New Matter", "ModernImage": "Add", "Sequence": "1" }, "ownedBy": "wizard ribbon family", "agreement": "https://github.com/spaarke-dev/spaarke/issues/3000#issuecomment-1" }
+    ]
+  }
+}

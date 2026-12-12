@@ -1,0 +1,73 @@
+{
+  "schemaVersion": "1.0",
+  "id": "NTC-TM-POSTREG-007",
+  "synthetic": true,
+  "channel": "email",
+  "email": {
+    "from": "USPTO Trademark Notices <no-reply@tmnotices.uspto.example>",
+    "to": [
+      "docketing@ashgrove-whitlow.example"
+    ],
+    "sentAt": "2026-05-15T11:40:00Z",
+    "subject": "Post Registration Office Action - Registration 6,294,001",
+    "body": "A new communication has been issued for registration 6,294,001.\nType: Post Registration Office Action\nDate: 2026-05-15\nRespond to the post-registration action within 3 months.\n\nThis message was generated automatically. The official document is available in your account."
+  },
+  "label": {
+    "kind": "positive",
+    "actionTypeCode": "US.TM.POSTREG.OA.ISSUED",
+    "ipType": "TRADEMARK",
+    "office": "US",
+    "recognition": {
+      "expected": "titlePhrase",
+      "signals": [
+        {
+          "kind": "titlePhrase",
+          "value": "Post Registration Office Action",
+          "span": {
+            "part": "email.subject",
+            "start": 0,
+            "end": 31,
+            "text": "Post Registration Office Action"
+          }
+        }
+      ]
+    },
+    "baseDate": {
+      "kind": "notificationDate",
+      "value": "2026-05-15",
+      "span": {
+        "part": "email.body",
+        "start": 108,
+        "end": 118,
+        "text": "2026-05-15"
+      }
+    },
+    "fields": [
+      {
+        "name": "responsePeriod",
+        "value": "P3M",
+        "span": {
+          "part": "email.body",
+          "start": 166,
+          "end": 174,
+          "text": "3 months"
+        }
+      }
+    ],
+    "assetMatch": {
+      "numberKind": "registrationNumber",
+      "normalised": "6294001",
+      "span": {
+        "part": "email.subject",
+        "start": 47,
+        "end": 56,
+        "text": "6,294,001"
+      }
+    },
+    "variant": [
+      "notification-email",
+      "iso-date",
+      "number-gap-noise"
+    ]
+  }
+}

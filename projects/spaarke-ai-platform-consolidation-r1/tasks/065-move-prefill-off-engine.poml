@@ -1,0 +1,120 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task id="065" project="spaarke-ai-platform-consolidation-r1">
+  <metadata>
+    <title>Move pre-fill off the node engine</title>
+    <phase>6 Durable</phase>
+    <gate>after 020</gate>
+    <status>not-started</status>
+    <rigor>FULL</rigor>
+    <rigor-reason>Tags include bff-api; removes a node-engine fallback from two workspace services (.cs).</rigor-reason>
+    <model-tier>sonnet</model-tier>
+    <model-tier-reason>Single-component change with an explicit canonical reference: the Action path (`ExtractFieldsViaLinearAsync`) already sits beside the engine path being removed.</model-tier-reason>
+    <effort>high</effort>
+    <parallel-group>E</parallel-group>
+    <parallel-safe>true</parallel-safe>
+    <deps>020</deps>
+    <tags>bff-api, ai, refactoring</tags>
+  </metadata>
+
+  <prompt>Make matter and project pre-fill run only as a prompted Action in request (`IWorkspacePrefillAi.RunPrefillActionAsync`) and remove their node-engine fallback. Prove parity on recorded inputs first and confirm on dev that both pre-fill Bindings name an Action; then delete the fallback and shrink the FR-07 baseline.</prompt>
+  <role>SPAARKE platform developer. Follow ADRs strictly. Expert in the Linear AI Consumer path and the workspace pre-fill services.</role>
+  <goal>`MatterPreFillService` and `ProjectPreFillService` no longer call `ExecutePlaybookAsync`; a Binding with no Action returns a stable "not configured" pre-fill result instead of running the engine; the parity test passed before the removal; the FR-07 baseline no longer lists pre-fill.</goal>
+
+  <context>
+    <background>FR-28, NFR-06; design §4 (`PublicContracts/WorkspacePrefillAi.cs:40`, matter and project pre-fill) and §5.4 (prompted Action in request; the facade already calls `ActionRunner` at `:69`). Both services take the Action path when the `matter-pre-fill` / `project-pre-fill` Binding has `sprk_action` (`MatterPreFillService.cs:196-205`, `ProjectPreFillService.cs:182-185`) and otherwise fall through to `ExtractFieldsViaPlaybookAsync` (`:341`, `:306`), the engine path. Both seed sets already bind ACT-023/ACT-024 (`infra/dataverse/sprk_playbookconsumer-rows.json`, `scripts/seed-data/ai-content/sprk_playbookconsumer.json`). `WorkspaceAiService.cs:405` (AI summary) also calls `ExecutePlaybookAsync`; it is not pre-fill and moves in r2 (spec Out of Scope).</background>
+    <relevant-files>
+      <file role="modify">src/server/api/Sprk.Bff.Api/Services/Workspace/MatterPreFillService.cs</file>
+      <file role="modify">src/server/api/Sprk.Bff.Api/Services/Workspace/ProjectPreFillService.cs</file>
+      <file role="modify">tests/unit/Sprk.Bff.Api.Tests/Services/Workspace/MatterPreFillServiceTests.cs</file>
+      <file role="modify">tests/unit/Sprk.Bff.Api.Tests/Services/Workspace/ProjectPreFillServiceTests.cs</file>
+      <file role="new">tests/integration/seam/Ai/EngineCallers/PrefillParityTests.cs</file>
+      <file role="canonical-reference">src/server/api/Sprk.Bff.Api/Services/Ai/PublicContracts/WorkspacePrefillAi.cs</file>
+      <file role="canonical-reference">src/server/api/Sprk.Bff.Api/Services/Workspace/WorkspaceAiService.cs</file>
+    </relevant-files>
+    <dependencies>
+      <dependency task="020" status="pending">FR-07 node-engine caller ratchet with a named, reasoned baseline in tests/Spaarke.ArchTests</dependency>
+    </dependencies>
+  </context>
+
+  <constraints>
+    <constraint source="project">Scope: matter and project pre-fill. The parity test passes before the fallback is deleted (NFR-06); `WorkspaceAiService` and `IWorkspacePrefillAi.ExecutePlaybookAsync` stay unchanged.</constraint>
+    <constraint source="ADR-039">Scope: this change. No new node-engine capability; the Action path is the only pre-fill path afterwards.</constraint>
+    <constraint source="ADR-013">Scope: the two services. AI only through `IWorkspacePrefillAi`; no direct `IActionRunner` or orchestrator injection.</constraint>
+    <constraint source="ADR-015">Scope: logs and fixtures. Ids, lengths, timings, outcome codes; synthetic documents and recorded completion JSON.</constraint>
+    <constraint source="project">Scope: `PreFillResponse` / `ProjectPreFillResponse`. Contract and `ParseAiResponse` fallbacks unchanged; the 45-s cap on the Action path stays.</constraint>
+    <constraint source="project">The implementer states the Placement Justification in the PR (`.claude/constraints/bff-extensions.md`) and verifies BFF publish size ≤ 60 MB with the per-task delta (`.claude/constraints/azure-deployment.md`).</constraint>
+    <constraint source="project">Scope: coordination. Tell mcp-r2 and intake-r1 when the FR-07 baseline shrinks; check PR #1507 before touching `AnalysisServicesModule.cs`; run `/conflict-check`.</constraint>
+  </constraints>
+
+  <knowledge>
+    <files>
+      <file>.claude/constraints/api.md</file>
+      <file>.claude/constraints/ai.md</file>
+      <file>src/server/api/Sprk.Bff.Api/CLAUDE.md</file>
+      <file>.claude/adr/ADR-039-grounded-execution-closed-catalogs.md</file>
+      <file>.claude/adr/ADR-043-ai-capability-execution-spine.md</file>
+      <file>.claude/adr/ADR-013-ai-architecture.md</file>
+      <file>.claude/adr/ADR-015-ai-data-governance.md</file>
+      <file>docs/adr/ADR-038-testing-strategy.md</file>
+      <file>docs/architecture/ai-architecture-playbook-consumer-routing.md</file>
+    </files>
+    <patterns>
+      <pattern name="Linear Action path" location="src/server/api/Sprk.Bff.Api/Services/Workspace/MatterPreFillService.cs">`ExtractFieldsViaLinearAsync` (:216) is the path that stays.</pattern>
+      <pattern name="Public contracts facade" location=".claude/patterns/ai/public-contracts-facade.md">AI reached only through the facade.</pattern>
+      <pattern name="Endpoint definition and filters" location=".claude/patterns/api/endpoint-filters.md">API tag mapping (see also api/endpoint-definition.md).</pattern>
+      <pattern name="Streaming endpoints" location=".claude/patterns/ai/streaming-endpoints.md">AI tag mapping.</pattern>
+    </patterns>
+  </knowledge>
+
+  <steps mode="directional">
+    <step order="1">Dev check (read-only): the dev `matter-pre-fill` and `project-pre-fill` Bindings are enabled and have `sprk_action`; record in notes. Ask the owner to run it if this session has no dev read access.</step>
+    <step order="2">Record inputs: synthetic documents plus the completion JSON each path returned (direct schema, entity-extraction shape, partial JSON).</step>
+    <step order="3">Write `PrefillParityTests`: the same recorded inputs through both paths give equal responses; it must pass before step 4.</step>
+    <step order="4">Delete `ExtractFieldsViaPlaybookAsync` in both services; with no Action bound, return the empty result with a stable reason code and a warning log.</step>
+    <step order="5">Update both unit test classes; remove tests of the deleted path.</step>
+    <step order="6">Update the FR-07 baseline: if `WorkspacePrefillAi.cs` stays a caller only for `WorkspaceAiService`, rewrite its reason to name the AI summary (r2); otherwise remove it.</step>
+    <step order="7">Run tests: parity, both pre-fill test classes, tests/Spaarke.ArchTests.</step>
+    <step order="8">Update TASK-INDEX.md: change this task's status cell to `✅ [done]`.</step>
+    <step order="9">If any deviations from plan, document in projects/spaarke-ai-platform-consolidation-r1/notes/</step>
+  </steps>
+
+  <escalation>
+    <trigger>If the dev check finds a pre-fill Binding without `sprk_action`, STOP: fixing it is a dev data change that needs the owner's go via uac-r2.</trigger>
+    <trigger>If the parity test shows a field difference, STOP and escalate with the diff; do not delete the engine path.</trigger>
+    <trigger>If the removal seems to need `WorkspaceAiService` changes, STOP: the AI summary move is r2.</trigger>
+  </escalation>
+
+  <justification>
+    <existing>The Action path exists (`ExtractFieldsViaLinearAsync`). notes/reuse-scan.md: no parity-test row. Only new file: the parity test.</existing>
+    <extension>No: the pre-fill tests cover each path alone, never both on one input.</extension>
+    <cost-of-doing-nothing>NFR-06 blocks removing the engine path, so pre-fill keeps a node-engine caller and FR-28 cannot close.</cost-of-doing-nothing>
+  </justification>
+
+  <tools>
+    <tool name="dotnet">Build and test Sprk.Bff.Api, Sprk.Bff.Api.Tests, Spaarke.ArchTests</tool>
+    <tool name="terminal">Read-only dev query</tool>
+  </tools>
+
+  <outputs>
+    <output type="code">src/server/api/Sprk.Bff.Api/Services/Workspace/MatterPreFillService.cs</output>
+    <output type="code">src/server/api/Sprk.Bff.Api/Services/Workspace/ProjectPreFillService.cs</output>
+    <output type="test">tests/integration/seam/Ai/EngineCallers/PrefillParityTests.cs</output>
+    <output type="docs">projects/spaarke-ai-platform-consolidation-r1/notes/065-prefill-parity.md</output>
+  </outputs>
+
+  <acceptance-criteria>
+    <criterion testable="true">The parity test passes on the recorded inputs before the deletion commit; the run and the dev check are recorded in notes.</criterion>
+    <criterion testable="true">With a bound Action, matter and project pre-fill return the same response as before for the recorded inputs.</criterion>
+    <criterion testable="true">Negative: with no Action bound, pre-fill returns the empty result with a stable reason code and makes no node-engine call.</criterion>
+    <criterion testable="true">Negative: a file with no extractable text still returns the existing NO_TEXT empty result.</criterion>
+    <criterion testable="true">Neither pre-fill service references `ExecutePlaybookAsync`; the FR-07 ratchet passes with the updated baseline.</criterion>
+    <criterion testable="true">Cover the stated contract plus the edge cases named above; anything beyond needs a one-line justification in task notes.</criterion>
+  </acceptance-criteria>
+
+  <notes>Spec FR-28, NFR-06, Success Criterion 9; design §4, §5.4. #3659 (start-time validation) is 061's.</notes>
+
+  <execution>
+    <skill>.claude/skills/task-execute/SKILL.md</skill>
+    <protocol>Before starting, load all files listed in &lt;knowledge&gt;&lt;files&gt;. Follow task-execute for the pre-execution checklist.</protocol>
+  </execution>
+</task>

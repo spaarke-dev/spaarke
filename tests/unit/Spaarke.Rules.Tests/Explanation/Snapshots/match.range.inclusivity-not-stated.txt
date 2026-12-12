@@ -1,0 +1,1 @@
+asset.claimCount is from 3 (inclusivity not stated)

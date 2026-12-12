@@ -1,2 +1,2 @@
 export { HeaderToolbar } from './HeaderToolbar';
-export type { IHeaderToolbarProps, IHeaderToolbarSlot } from './types';
+export type { IHeaderToolbarProps, IHeaderToolbarSlot, IHeaderToolbarCollapse } from './types';

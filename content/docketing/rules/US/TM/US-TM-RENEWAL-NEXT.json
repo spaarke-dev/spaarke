@@ -1,0 +1,57 @@
+{
+  "schemaVersion": "1.0",
+  "domain": "Docketing",
+  "ruleKey": "US-TM-RENEWAL-NEXT",
+  "version": 1,
+  "title": "US registration: next Section 8 and 9 renewal after a renewal is filed",
+  "description": "Draft - not counsel-verified. Authored by task 207 beside US-TM-RENEWAL (spike draft from legacy rules 1033 and 1211; Q-109-9: a cycle rule must fire on the completion Action for the next period to be raised). Fires when a renewal is recorded as filed (the completion Action of the renewal Task, or the IP renewal-completion raise, contract 1.2.0 section 2.4) and plans the next period: the one after the right's last recorded period (renewal state, contract 1.3.0); nothing after an abandon. The next period is due at the end of the new ten-year term, which is the right's new current-term expiry: under 15 U.S.C. 1059(a) every ten-year period counts from the registration date, so the date is computed from the registration date and equals that expiry (task 207 notes, D207-1; IP OQ-3 open). Same cycle and slot as US-TM-RENEWAL: within the year before the end of the period, 6-month grace with surcharge (15 U.S.C. 1058(a)(2), 1059(a); 37 CFR 2.160(a), 2.182). Same start stages as US-TM-RENEWAL: from ACCEPTED_AWAITING_REGISTRATION or AWAITING_STATEMENT_OF_USE on, because a stage that still lags before REGISTERED must not drop the renewal (review R4c-2, as US-PAT-MAINT-FEE-NEXT). Grace end and window opening count from the computed due date (graceAndWindowFrom due), as US-TM-RENEWAL: the grace period runs 6 months after the end of the period (15 U.S.C. 1059(a); 37 CFR 2.182; review R4c-3).",
+  "ruleType": "CycleSchedule",
+  "assurance": "migrated-draft",
+  "migratedFrom": [1033, 1211],
+  "migrationConfidence": "medium",
+  "gaps": ["G207-11", "G207-12", "MS-07", "MS-15"],
+  "effective": { "from": "1999-10-30" },
+  "governingDate": { "kind": "cycleDate" },
+  "scope": { "offices": ["US"], "ipTypes": ["TRADEMARK"] },
+  "match": {
+    "trigger": "US.TM.RENEWAL.FILED",
+    "tests": [{ "attr": "asset.filingType.code", "test": "in", "values": ["US-TM-APP", "US-TM-DIV", "XX-TM-TRANS"] }]
+  },
+  "hitPolicy": "Unique",
+  "slot": "US-TM-RENEWAL",
+  "cycle": {
+    "periodKind": "RENEWAL_TERM",
+    "granularity": "right",
+    "base": { "kind": "assetDate", "fact": "asset.dates.registration" },
+    "firstTermNumber": 1,
+    "firstPeriod": "P10Y",
+    "period": "P10Y",
+    "until": { "kind": "count", "count": 100 },
+    "grace": { "period": "P6M", "asTier": false },
+    "graceAndWindowFrom": "due",
+    "windowOpenBefore": "P1Y",
+    "endOfMonth": false,
+    "roll": { "mode": "forward", "calendar": "USPTO" },
+    "startStageCodes": [
+      "ACCEPTED_AWAITING_REGISTRATION",
+      "AWAITING_STATEMENT_OF_USE",
+      "REGISTERED",
+      "IN_GRACE_PERIOD",
+      "UNDER_CANCELLATION"
+    ],
+    "feeDependsOn": ["classes"],
+    "dueTaskType": "TM.RENEWAL.S8S9",
+    "class": "Mandatory",
+    "gate": "Auto",
+    "closeMode": "confirm"
+  },
+  "sources": [
+    { "authorityCode": "15USC1058", "part": "offset", "locator": "15 U.S.C. 1058(a)(2)" },
+    { "authorityCode": "15USC1059", "part": "offset", "locator": "15 U.S.C. 1059(a)" },
+    { "authorityCode": "37CFR2.160", "part": "offset", "locator": "37 CFR 2.160(a)(2)" },
+    { "authorityCode": "37CFR2.160", "part": "extension", "locator": "37 CFR 2.160(a)(3)" },
+    { "authorityCode": "37CFR2.182", "part": "offset", "locator": "37 CFR 2.182" },
+    { "authorityCode": "37CFR2.196", "part": "extension", "locator": "37 CFR 2.196" },
+    { "authorityCode": "IP-CONTRACT-1.3.0", "part": "trigger", "locator": "IP fact contract section 3.4 (W4)" }
+  ]
+}

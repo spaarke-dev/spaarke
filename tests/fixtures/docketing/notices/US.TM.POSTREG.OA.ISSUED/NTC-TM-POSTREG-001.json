@@ -1,0 +1,88 @@
+{
+  "schemaVersion": "1.0",
+  "id": "NTC-TM-POSTREG-001",
+  "synthetic": true,
+  "channel": "pdfText",
+  "document": {
+    "fileName": "notice-tm-postreg-001.pdf",
+    "text": "United States Patent and Trademark Office\nPost Registration Office Action\nRegistration Number: 5,200,101\nMark: SUNDERLING\nIssue Date: August 20, 2026\nApplicant: Oakhallow Robotics Corporation\nAttorney Docket No.: TSM-7246\n\nPost Registration Office Action\n\nThe examining attorney has reviewed a combined Section 8 and 15 declaration for the registration identified above and has found it deficient. A response is due within 3 months of the issue date. If no response is filed the registration will be cancelled or will expire, as applicable.\n\nGoods and services: Class 30: roasted coffee and tea blends.\n\nTrademark examining attorneys communicate by electronic mail; replies are filed through the electronic system."
+  },
+  "label": {
+    "kind": "positive",
+    "actionTypeCode": "US.TM.POSTREG.OA.ISSUED",
+    "ipType": "TRADEMARK",
+    "office": "US",
+    "recognition": {
+      "expected": "titlePhrase",
+      "signals": [
+        {
+          "kind": "titlePhrase",
+          "value": "Post Registration Office Action",
+          "span": {
+            "part": "document",
+            "start": 42,
+            "end": 73,
+            "text": "Post Registration Office Action"
+          }
+        }
+      ]
+    },
+    "baseDate": {
+      "kind": "notificationDate",
+      "value": "2026-08-20",
+      "span": {
+        "part": "document",
+        "start": 134,
+        "end": 149,
+        "text": "August 20, 2026"
+      }
+    },
+    "fields": [
+      {
+        "name": "responsePeriod",
+        "value": "P3M",
+        "span": {
+          "part": "document",
+          "start": 423,
+          "end": 431,
+          "text": "3 months"
+        }
+      },
+      {
+        "name": "affectedFiling",
+        "value": "SECTION_8_15",
+        "span": {
+          "part": "document",
+          "start": 292,
+          "end": 331,
+          "text": "a combined Section 8 and 15 declaration"
+        }
+      },
+      {
+        "name": "markText",
+        "value": "SUNDERLING",
+        "span": {
+          "part": "document",
+          "start": 111,
+          "end": 121,
+          "text": "SUNDERLING"
+        }
+      }
+    ],
+    "assetMatch": {
+      "numberKind": "registrationNumber",
+      "normalised": "5200101",
+      "span": {
+        "part": "document",
+        "start": 95,
+        "end": 104,
+        "text": "5,200,101"
+      },
+      "fixtureRightId": "5b1c2d3e-0000-4000-8000-000000000150"
+    },
+    "variant": [
+      "clean-pdf",
+      "fixture-number"
+    ]
+  }
+}

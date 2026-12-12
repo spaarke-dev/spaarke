@@ -1,47 +1,48 @@
 # Fluent v9 Theming
 
-> **Last Reviewed**: 2026-05-26
+> **Last Reviewed**: 2026-12-08
 > **Status**: Current
+
+> **Rules**: [`.claude/constraints/theme-consistency.md`](../../constraints/theme-consistency.md) is the single theme rule statement: which theme a surface shows, where it comes from, and where the switch appears. This file covers theme construction (tokens, providers) only; if it seems to disagree, the constraint wins.
 
 ## When
 
-Choosing between platform-provided theme vs custom theme; designing a Spaarke brand-palette theme; adding dark-mode support; wiring `FluentProvider` for a new surface.
+Wiring `FluentProvider` for a new surface; styling with tokens; checking a surface in both themes.
 
 ## Read These Files
 
-1. `src/client/pcf/VisualHost/control/providers/ThemeProvider.ts` — Spaarke's reference theme-detection + FluentProvider wiring
-   <!-- Corrected 2026-09-01: was the DELETED UniversalDatasetGrid/control/providers/ThemeProvider.ts. -->
-2. `knowledge/fluent-ui-v9/samples/fluentui_react-v9/Theme/ThemeColors.stories.tsx` — full token grid
-3. Drill-down only if needed: `knowledge/fluent-ui-v9/docs/theming.md` (custom brand ramp, extending tokens), `knowledge/fluent-ui-v9/docs/community/birkelbach-standard-custom-theming.md` (tinycolor2 brand-variant generation)
+1. `src/client/shared/Spaarke.UI.Components/src/utils/themeStorage.ts` — the shared theme module (resolution, listeners, sync)
+2. `src/client/shared/Spaarke.UI.Components/src/hooks/useTheme.ts` (code pages) and `hooks/usePcfTheme.ts` (PCF React hosts)
+3. `knowledge/fluent-ui-v9/samples/fluentui_react-v9/Theme/ThemeColors.stories.tsx` — the full token grid
+4. Drill-down only if needed: `knowledge/fluent-ui-v9/docs/theming.md` (token reference)
 
 ## Constraints
 
-- **ADR-021**: Hard-coded colors forbidden. Dark mode required for any Spaarke surface that renders in MDA.
-- For PCF surfaces: MUST consume `context.fluentDesignLanguage.tokenTheme` so customer-tenant themes propagate.
-
-## Decision Table
-
-→ For the full surface-by-surface theme-source matrix, see [`fluent-v9-host-visual-fit.md`](./fluent-v9-host-visual-fit.md). That is the single source of truth; this pattern covers theme construction (tokens, brand ramps, custom themes) — `host-visual-fit.md` covers WHICH theme each surface should consume.
+- **ADR-021**: Fluent v9; colours from tokens only; the themes are stock `webLightTheme` and `webDarkTheme` (constraint T8).
 
 ## Key Rules
 
-- ❌ NEVER use `webLightTheme` directly in PCFs — always prefer `tokenTheme` from PCF context. Falling back to `webLightTheme` is fine ONLY when `fluentDesignLanguage` is unavailable.
-- ❌ NEVER use `teamsHighContrastTheme` or other hard-coded high-contrast themes. Windows High Contrast mode is handled automatically by Fluent v9.
-- ✅ Custom Spaarke brand theme: build via `createLightTheme(brandVariants)` + `createDarkTheme(brandVariants)`. Brand ramp lives in ONE place in `Spaarke.UI.Components` and is exported.
-- ✅ Dark-mode detection: `context.fluentDesignLanguage?.isDarkTheme` (PCF) or media query / Office bridge (other surfaces).
-- ✅ Token-name pattern: read tokens through the imported `tokens` object (`tokens.colorNeutralForeground1`). Never reference `var(--...)` directly — token names may change without notice.
+- ✅ Get the theme object from the shared module (`useTheme`, `usePcfTheme`, `PcfThemeHost`, `resolveCodePageTheme`); never build a theme or a brand palette per surface.
+- ✅ One `FluentProvider` at the surface root. Portals do not inherit it: see `fluent-v9-portal-gotcha.md`.
+- ✅ Read tokens through the imported `tokens` object (`tokens.colorNeutralForeground1`). Never reference `var(--...)` directly: token names may change without notice.
+- ✅ Check every new surface in both themes.
 
-## Code Pattern (PCF theme wiring)
+## Code Pattern (code page root)
 
 ```tsx
-// In control/index.ts
-public updateView(context: ComponentFramework.Context<IInputs>): React.ReactElement {
-  const theme = context.fluentDesignLanguage?.tokenTheme ?? webLightTheme; // ← platform first
-  return React.createElement(FluentProvider, { theme }, React.createElement(MyComponent, { ... }));
-}
+import { FluentProvider } from '@fluentui/react-components';
+import { useTheme } from '@spaarke/ui-components';
+
+export const App: React.FC = () => {
+  const { theme } = useTheme();
+  return <FluentProvider theme={theme}>{/* page */}</FluentProvider>;
+};
 ```
+
+PCF hosts: see [`../pcf/theme-management.md`](../pcf/theme-management.md).
 
 ## See Also
 
 - [`fluent-v9-portal-gotcha.md`](./fluent-v9-portal-gotcha.md) — portals don't inherit FluentProvider styles
-- [`../pcf/fluent-v9-modern-theming.md`](../pcf/fluent-v9-modern-theming.md) — the four PCF integration approaches
+- [`../pcf/fluent-v9-modern-theming.md`](../pcf/fluent-v9-modern-theming.md) — PCF integration approaches
+- [`fluent-v9-host-visual-fit.md`](./fluent-v9-host-visual-fit.md) — visual standards per host (input appearance, density); for the theme source, the constraint above wins

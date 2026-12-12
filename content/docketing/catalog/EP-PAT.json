@@ -1,0 +1,1160 @@
+{
+  "schemaVersion": "1.0",
+  "catalogId": "EP-PAT",
+  "description": "Draft - not counsel-verified. Action types the task 512 signal maps map to, copied unchanged (code, label, kind, scope, migratedFrom) from the task 203 draft catalog drafts/catalog/MIGRATED-PAT.json, so the maps validate against the release catalog (G512-01).  Codes and labels are legacy-derived proposals; identity is by code and labels are display only.",
+  "assurance": "migrated-draft",
+  "gaps": ["G512-01", "MG-08"],
+  "actionTypes": [
+    {
+      "code": "ACTION.ACKNOWLEDGEMENT_OF_RECEIPT_OF_DOCUMENTS_UNDER_RULE_25_EPO_1052",
+      "label": "Acknowledgement of Receipt of Documents Under Rule 25 [EPO 1052]",
+      "kind": "office",
+      "scope": {
+        "offices": ["EP"],
+        "ipTypes": ["PATENT"]
+      },
+      "migratedFrom": [3464]
+    },
+    {
+      "code": "ACTION.ACKNOWLEDGEMENT_OF_WITHDRAWAL_OF_THE_EUROPEAN_PATENT_APPLICATION",
+      "label": "Acknowledgement of Withdrawal of the European Patent Application",
+      "kind": "office",
+      "scope": {
+        "offices": ["EP"],
+        "ipTypes": ["PATENT"]
+      },
+      "migratedFrom": [3465]
+    },
+    {
+      "code": "ACTION.ANNEX_TO_EPO_FORM_2004_COMMUNICATION_PURSUANT_TO_RULE_71_3",
+      "label": "Annex to EPO Form 2004, Communication pursuant to Rule 71(3)",
+      "kind": "office",
+      "scope": {
+        "offices": ["EP"],
+        "ipTypes": ["PATENT"]
+      },
+      "migratedFrom": [3468]
+    },
+    {
+      "code": "ACTION.CANCELLATION_OF_COMMUNICATION_UNDER_RULE_112_1",
+      "label": "Cancellation of communication under Rule 112(1)",
+      "kind": "office",
+      "scope": {
+        "offices": ["EP"],
+        "ipTypes": ["PATENT"]
+      },
+      "migratedFrom": [3470]
+    },
+    {
+      "code": "ACTION.CANCELLATION_OF_PUBLISHED_SEARCH_REPORT",
+      "label": "Cancellation of Published Search Report",
+      "kind": "office",
+      "scope": {
+        "offices": ["EP"],
+        "ipTypes": ["PATENT"]
+      },
+      "migratedFrom": [3471]
+    },
+    {
+      "code": "ACTION.CANCELLATION_OF_THE_EUROPEAN_PATENT_BULLETIN_OF_THE_PUBLICATION_OF_THE_SEARCH_REPORT",
+      "label": "Cancellation of the European Patent Bulletin of the publication of the Search Report",
+      "kind": "office",
+      "scope": {
+        "offices": ["EP"],
+        "ipTypes": ["PATENT"]
+      },
+      "migratedFrom": [3472]
+    },
+    {
+      "code": "ACTION.COMMUNICATION_CONCERNING_CORRECTIONS_OF_THE_PATENT_SPECIFICATION_RECEIVED",
+      "label": "Communication concerning corrections of the Patent Specification Received",
+      "kind": "office",
+      "scope": {
+        "offices": ["EP"],
+        "ipTypes": ["PATENT"]
+      },
+      "migratedFrom": [2525]
+    },
+    {
+      "code": "ACTION.COMMUNICATION_CONCERNING_REQUEST_FOR_AMENDMENT_APPLICATION_2S",
+      "label": "Communication Concerning Request for Amendment/Application 2s",
+      "kind": "office",
+      "scope": {
+        "offices": ["EP"],
+        "ipTypes": ["PATENT"]
+      },
+      "migratedFrom": [3501]
+    },
+    {
+      "code": "ACTION.COMMUNICATION_CONCERNING_REQUEST_FOR_CORRECTION_UNDER_RULE_140",
+      "label": "Communication concerning request for correction under Rule 140",
+      "kind": "office",
+      "scope": {
+        "offices": ["EP"],
+        "ipTypes": ["PATENT"]
+      },
+      "migratedFrom": [3502]
+    },
+    {
+      "code": "ACTION.COMMUNICATION_CONCERNING_THE_PRIORITY_DOCUMENT",
+      "label": "Communication concerning the Priority Document",
+      "kind": "office",
+      "scope": {
+        "offices": ["EP"],
+        "ipTypes": ["PATENT"]
+      },
+      "migratedFrom": [3512, 3620]
+    },
+    {
+      "code": "ACTION.COMMUNICATION_CONCERNING_THE_PRIORITY_DOCUMENT_UNDER_RULE_53_1_EPC",
+      "label": "Communication concerning the Priority Document under Rule 53(1) EPC",
+      "kind": "office",
+      "scope": {
+        "offices": ["EP"],
+        "ipTypes": ["PATENT"]
+      },
+      "migratedFrom": [3621, 3622]
+    },
+    {
+      "code": "ACTION.COMMUNICATION_CONFIRMING_WITHDRAWAL_FROM_REPRESENTATION",
+      "label": "Communication confirming withdrawal from representation",
+      "kind": "office",
+      "scope": {
+        "offices": ["EP"],
+        "ipTypes": ["PATENT"]
+      },
+      "migratedFrom": [3478]
+    },
+    {
+      "code": "ACTION.COMMUNICATION_IN_RESPONSE_TO_A_REQUEST_TO_CORRECT_OR_AMEND_APPLICATION_DOCUMENTS",
+      "label": "Communication in Response to a Request to Correct or Amend Application Documents",
+      "kind": "office",
+      "scope": {
+        "offices": ["EP"],
+        "ipTypes": ["PATENT"]
+      },
+      "migratedFrom": [3504]
+    },
+    {
+      "code": "ACTION.COMMUNICATION_IN_RESPONSE_TO_CORRECT_OR_AMEND_APPLICATION_DOCUMENTS_RECEIVED",
+      "label": "Communication in Response to Correct or Amend Application Documents Received",
+      "kind": "office",
+      "scope": {
+        "offices": ["EP"],
+        "ipTypes": ["PATENT"]
+      },
+      "migratedFrom": [2529]
+    },
+    {
+      "code": "ACTION.COMMUNICATION_OF_EUROPEAN_PUBLICATION_UNDER_ARTICLE_67_3",
+      "label": "Communication of European publication Under Article 67(3)",
+      "kind": "office",
+      "scope": {
+        "offices": ["EP"],
+        "ipTypes": ["PATENT"]
+      },
+      "migratedFrom": [3506]
+    },
+    {
+      "code": "ACTION.COMMUNICATION_ON_INVALID_DESIGNATION_EXTENSION_OF_STATES",
+      "label": "Communication on Invalid Designation / Extension of States",
+      "kind": "office",
+      "scope": {
+        "offices": ["EP"],
+        "ipTypes": ["PATENT"]
+      },
+      "migratedFrom": [907]
+    },
+    {
+      "code": "ACTION.COMMUNICATION_PARTIAL_SEARCH_REPORT_EPO_FORM_1507_3",
+      "label": "Communication (partial search report) [EPO Form 1507.3]",
+      "kind": "office",
+      "scope": {
+        "offices": ["EP"],
+        "ipTypes": ["PATENT"]
+      },
+      "migratedFrom": [3475]
+    },
+    {
+      "code": "ACTION.COMMUNICATION_PURSUANT_TO_ARTICLE_105B_1_AND_RULE_95_2",
+      "label": "Communication pursuant to Article 105b(1) and Rule 95(2)",
+      "kind": "office",
+      "scope": {
+        "offices": ["EP"],
+        "ipTypes": ["PATENT"]
+      },
+      "migratedFrom": [3483, 3602]
+    },
+    {
+      "code": "ACTION.COMMUNICATION_PURSUANT_TO_RULE13BIS_4_PCT_AND_RULE_31_2",
+      "label": "Communication pursuant to Rule13bis.4 PCT and Rule 31(2)",
+      "kind": "office",
+      "scope": {
+        "offices": ["EP"],
+        "ipTypes": ["PATENT"]
+      },
+      "migratedFrom": [3498]
+    },
+    {
+      "code": "ACTION.COMMUNICATION_PURSUANT_TO_RULES_161_1_AND_162_EPO_FORM_1226A_RECEIVED",
+      "label": "Communication pursuant to Rules 161(1) and 162 [EPO Form 1226A] Received",
+      "kind": "office",
+      "scope": {
+        "offices": ["EP"],
+        "ipTypes": ["PATENT"]
+      },
+      "migratedFrom": [849, 1235, 3970]
+    },
+    {
+      "code": "ACTION.COMMUNICATION_PURSUANT_TO_RULES_161_1_AND_162_EPO_FORM_1226B_RECEIVED",
+      "label": "Communication pursuant to Rules 161(1) and 162 [EPO Form 1226B] Received",
+      "kind": "office",
+      "scope": {
+        "offices": ["EP"],
+        "ipTypes": ["PATENT"]
+      },
+      "migratedFrom": [3970, 3981, 3983]
+    },
+    {
+      "code": "ACTION.COMMUNICATION_PURSUANT_TO_RULES_161_1_AND_162_EPO_FORM_1226C_RECEIVED",
+      "label": "Communication pursuant to Rules 161(1) and 162 [EPO Form 1226C] Received",
+      "kind": "office",
+      "scope": {
+        "offices": ["EP"],
+        "ipTypes": ["PATENT"]
+      },
+      "migratedFrom": [3970, 3982, 3983]
+    },
+    {
+      "code": "ACTION.COMMUNICATION_PURSUANT_TO_RULES_161_2_AND_162_EPO_FORM_1226CC_RECEIVED",
+      "label": "Communication pursuant to Rules 161(2) and 162 [EPO Form 1226CC] Received",
+      "kind": "office",
+      "scope": {
+        "offices": ["EP"],
+        "ipTypes": ["PATENT"]
+      },
+      "migratedFrom": [4013, 4017]
+    },
+    {
+      "code": "ACTION.COMMUNICATION_PURSUANT_TO_RULES_56_2_3_OR_5",
+      "label": "Communication pursuant to Rules 56(2),(3) or (5)",
+      "kind": "office",
+      "scope": {
+        "offices": ["EP"],
+        "ipTypes": ["PATENT"]
+      },
+      "migratedFrom": [3495, 3609]
+    },
+    {
+      "code": "ACTION.COMMUNICATION_PURSUANT_TO_RULES_56_3_OR_5",
+      "label": "Communication pursuant to Rules 56(3) or (5)",
+      "kind": "office",
+      "scope": {
+        "offices": ["EP"],
+        "ipTypes": ["PATENT"]
+      },
+      "migratedFrom": [3535, 3610]
+    },
+    {
+      "code": "ACTION.COMMUNICATION_PURSUANT_TO_RULES_70_2_AND_70A_2_EPC",
+      "label": "Communication Pursuant to Rules 70(2) and 70a(2) EPC",
+      "kind": "office",
+      "scope": {
+        "offices": ["EP"],
+        "ipTypes": ["PATENT"]
+      },
+      "migratedFrom": [851, 3303]
+    },
+    {
+      "code": "ACTION.COMMUNICATION_PURSUANT_TO_RULE_114_2",
+      "label": "Communication pursuant to Rule 114(2)",
+      "kind": "office",
+      "scope": {
+        "offices": ["EP"],
+        "ipTypes": ["PATENT"]
+      },
+      "migratedFrom": [3485]
+    },
+    {
+      "code": "ACTION.COMMUNICATION_PURSUANT_TO_RULE_144_D",
+      "label": "Communication pursuant to Rule 144(d)",
+      "kind": "office",
+      "scope": {
+        "offices": ["EP"],
+        "ipTypes": ["PATENT"]
+      },
+      "migratedFrom": [3486]
+    },
+    {
+      "code": "ACTION.COMMUNICATION_PURSUANT_TO_RULE_159_1_A_AND_RULE_49_5_PCT",
+      "label": "Communication pursuant to Rule 159(1)(a) and Rule 49.5 PCT",
+      "kind": "office",
+      "scope": {
+        "offices": ["EP"],
+        "ipTypes": ["PATENT"]
+      },
+      "migratedFrom": [3487]
+    },
+    {
+      "code": "ACTION.COMMUNICATION_PURSUANT_TO_RULE_163_1_DEFICIENCIES_CONCERNING_DESIGNATION_OF_INVENTOR",
+      "label": "Communication pursuant to Rule 163(1) Deficiencies Concerning designation of inventor",
+      "kind": "office",
+      "scope": {
+        "offices": ["EP"],
+        "ipTypes": ["PATENT"]
+      },
+      "migratedFrom": [3488, 3601]
+    },
+    {
+      "code": "ACTION.COMMUNICATION_PURSUANT_TO_RULE_19_1",
+      "label": "Communication pursuant to Rule 19(1)",
+      "kind": "office",
+      "scope": {
+        "offices": ["EP"],
+        "ipTypes": ["PATENT"]
+      },
+      "migratedFrom": [3489, 3905]
+    },
+    {
+      "code": "ACTION.COMMUNICATION_PURSUANT_TO_RULE_43_1",
+      "label": "Communication pursuant to Rule 43(1)",
+      "kind": "office",
+      "scope": {
+        "offices": ["EP"],
+        "ipTypes": ["PATENT"]
+      },
+      "migratedFrom": [3491, 3607]
+    },
+    {
+      "code": "ACTION.COMMUNICATION_PURSUANT_TO_RULE_50_3",
+      "label": "Communication pursuant to Rule 50(3)",
+      "kind": "office",
+      "scope": {
+        "offices": ["EP"],
+        "ipTypes": ["PATENT"]
+      },
+      "migratedFrom": [3569, 3599]
+    },
+    {
+      "code": "ACTION.COMMUNICATION_PURSUANT_TO_RULE_55",
+      "label": "Communication pursuant to Rule 55",
+      "kind": "office",
+      "scope": {
+        "offices": ["EP"],
+        "ipTypes": ["PATENT"]
+      },
+      "migratedFrom": [3493, 3602]
+    },
+    {
+      "code": "ACTION.COMMUNICATION_REGARDING_OBSERVATIONS_BY_THIRD_PARTIES_UNDER_RULE_114_2_EPC",
+      "label": "Communication Regarding Observations by Third Parties under Rule 114(2) EPC",
+      "kind": "office",
+      "scope": {
+        "offices": ["EP"],
+        "ipTypes": ["PATENT"]
+      },
+      "migratedFrom": [908, 3708]
+    },
+    {
+      "code": "ACTION.COMMUNICATION_REGARDING_TRANSMISSION_OF_THE_EUROPEAN_SEARCH_REPORT_RULE_61_63",
+      "label": "Communication Regarding Transmission of the European Search Report - Rule 61/63",
+      "kind": "office",
+      "scope": {
+        "offices": ["EP"],
+        "ipTypes": ["PATENT"]
+      },
+      "migratedFrom": [900]
+    },
+    {
+      "code": "ACTION.COMMUNICATION_TO_FILE_A_TRANSLATION_OF_THE_EARLIER_APPLICATION_R_53_3_EPO_FORM_2532G",
+      "label": "Communication to file a translation of the earlier application R. 53(3) [EPO Form 2532G]",
+      "kind": "office",
+      "scope": {
+        "offices": ["EP"],
+        "ipTypes": ["PATENT"]
+      },
+      "migratedFrom": [1810, 3509]
+    },
+    {
+      "code": "ACTION.COMMUNICATION_TO_FILE_CORRECTED_DECLARATION_OF_PRIORITY_UNDER_RULE_52_EPC",
+      "label": "Communication to File Corrected Declaration of Priority under Rule 52 EPC",
+      "kind": "office",
+      "scope": {
+        "offices": ["EP"],
+        "ipTypes": ["PATENT"]
+      },
+      "migratedFrom": [888, 890]
+    },
+    {
+      "code": "ACTION.COMMUNICATION_TO_PROCEED_WITH_EXAMINATION_UNDER_RULE_70_2",
+      "label": "Communication to Proceed with Examination under Rule 70(2)",
+      "kind": "office",
+      "scope": {
+        "offices": ["EP"],
+        "ipTypes": ["PATENT"]
+      },
+      "migratedFrom": [3299, 3304]
+    },
+    {
+      "code": "ACTION.COMMUNICATION_TRANSMISSION_EUROPEAN_SEARCH_REPORT_EPO_FORM_1507N",
+      "label": "Communication (transmission European search report) [EPO Form 1507N]",
+      "kind": "office",
+      "scope": {
+        "offices": ["EP"],
+        "ipTypes": ["PATENT"]
+      },
+      "migratedFrom": [3500]
+    },
+    {
+      "code": "ACTION.COMMUNICATION_UNDER_ARTICLE_113_1_EPO_FORM_1103B_2017B",
+      "label": "Communication under Article 113(1) [EPO Form 1103B/2017B]",
+      "kind": "office",
+      "scope": {
+        "offices": ["EP"],
+        "ipTypes": ["PATENT"]
+      },
+      "migratedFrom": [1810]
+    },
+    {
+      "code": "ACTION.COMMUNICATION_UNDER_RULE_164_2_A",
+      "label": "Communication under Rule 164(2)(a)",
+      "kind": "office",
+      "scope": {
+        "offices": ["EP"],
+        "ipTypes": ["PATENT"]
+      },
+      "migratedFrom": [2874, 3537]
+    },
+    {
+      "code": "ACTION.COMM_CONCERNING_REQUEST_FOR_CORRECTION_OF_ERRORS_IN_DOCUMENTS_FILED_WITH_THE_EPO_EPO_27CA864B",
+      "label": "Comm. concerning request for correction of errors in documents filed with the EPO [EPO Form 2050AO]",
+      "kind": "office",
+      "scope": {
+        "offices": ["EP"],
+        "ipTypes": ["PATENT"]
+      },
+      "migratedFrom": [4057]
+    },
+    {
+      "code": "ACTION.COMM_PURSUANT_TO_ARTICLE_90_3_AND_RULE_60_EPC_DEFICIENCIES_CONCERNING_DESIGNATION_OF_INVENTOR",
+      "label": "Comm. pursuant to Article 90(3) and Rule 60 EPC - Deficiencies concerning designation of inventor",
+      "kind": "office",
+      "scope": {
+        "offices": ["EP"],
+        "ipTypes": ["PATENT"]
+      },
+      "migratedFrom": [3949, 3950, 3951]
+    },
+    {
+      "code": "ACTION.COMM_PURSUANT_TO_RULE_58_EPC_INVITATION_TO_SUBMIT_TRANSLATION_OF_APPLICATION_EPO_FORM_1093",
+      "label": "Comm Pursuant to Rule 58 EPC - Invitation to Submit Translation of Application [EPO Form 1093]",
+      "kind": "office",
+      "scope": {
+        "offices": ["EP"],
+        "ipTypes": ["PATENT"]
+      },
+      "migratedFrom": [898, 899]
+    },
+    {
+      "code": "ACTION.COMM_PURSUANT_TO_R_163_4_EPC_EXAMINATION_AS_TO_FORMAL_REQUIREMENTS_EPO_FORM_1050P",
+      "label": "Comm. Pursuant to R.163(4) EPC - Examination as to Formal Requirements [EPO Form 1050P]",
+      "kind": "office",
+      "scope": {
+        "offices": ["EP"],
+        "ipTypes": ["PATENT"]
+      },
+      "migratedFrom": [4069, 4070]
+    },
+    {
+      "code": "ACTION.COMM_REQ_TO_CORRECT_DOCUMENT_ERRORS_AFTER_PATENT_MAINTAINED_IN_AMENDED_FORM_EPO_FORM_2050BO",
+      "label": "Comm. - Req. to correct document errors after patent maintained in amended form [EPO Form 2050BO]",
+      "kind": "office",
+      "scope": {
+        "offices": ["EP"],
+        "ipTypes": ["PATENT"]
+      },
+      "migratedFrom": [4048]
+    },
+    {
+      "code": "ACTION.CONFIRMATION_RESTORATION_PRIORITY_RIGHT_R_49TER_1_PCT",
+      "label": "Confirmation Restoration Priority Right (R. 49ter.1 PCT)",
+      "kind": "office",
+      "scope": {
+        "offices": ["EP"],
+        "ipTypes": ["PATENT"]
+      },
+      "migratedFrom": [3546]
+    },
+    {
+      "code": "ACTION.CORRECTION_OF_A_DECISION_UNDER_RULE_140_2052",
+      "label": "Correction of a decision under Rule 140 [2052]",
+      "kind": "office",
+      "scope": {
+        "offices": ["EP"],
+        "ipTypes": ["PATENT"]
+      },
+      "migratedFrom": [3511]
+    },
+    {
+      "code": "ACTION.CORRECTION_OF_PUBLICATION_ERRORS_IN_THE_EUROPEAN_PATENT_SPECIFICATION",
+      "label": "Correction of publication errors in the European patent specification",
+      "kind": "office",
+      "scope": {
+        "offices": ["EP"],
+        "ipTypes": ["PATENT"]
+      },
+      "migratedFrom": [3515]
+    },
+    {
+      "code": "ACTION.CORRECTION_TO_THE_PUBLISHED_EUROPEAN_PATENT_APPLICATION",
+      "label": "Correction to the published European patent application",
+      "kind": "office",
+      "scope": {
+        "offices": ["EP"],
+        "ipTypes": ["PATENT"]
+      },
+      "migratedFrom": [3517]
+    },
+    {
+      "code": "ACTION.DECISION_ON_THE_REQUEST_FOR_FURTHER_PROCESSING_UNDER_RULE_135_3",
+      "label": "Decision on the request for further processing under Rule 135(3)",
+      "kind": "office",
+      "scope": {
+        "offices": ["EP"],
+        "ipTypes": ["PATENT"]
+      },
+      "migratedFrom": [3518]
+    },
+    {
+      "code": "ACTION.DECISION_REFUSING_REQ_FOR_CORR_OF_TEXT_OF_PATENT_MAINTAINED_IN_AMENDED_FORM_EPO_FORM_2053BO",
+      "label": "Decision refusing req. for corr. of text of patent maintained in amended form [EPO Form 2053BO]",
+      "kind": "office",
+      "scope": {
+        "offices": ["EP"],
+        "ipTypes": ["PATENT"]
+      },
+      "migratedFrom": [4053]
+    },
+    {
+      "code": "ACTION.DECISION_REVOKING_THE_EUROPEAN_PATENT_ART_101_2_EPC_EPO_FORM_2345",
+      "label": "Decision revoking the European Patent (Art. 101(2) EPC) [EPO Form 2345]",
+      "kind": "office",
+      "scope": {
+        "offices": ["EP"],
+        "ipTypes": ["PATENT"]
+      },
+      "migratedFrom": [4055]
+    },
+    {
+      "code": "ACTION.DECISION_REVOKING_THE_EUROPEAN_PATENT_ART_101_3_B_EPC_EPO_FORM_2331",
+      "label": "Decision revoking the European Patent (Art. 101(3)(b) EPC) [EPO Form 2331]",
+      "kind": "office",
+      "scope": {
+        "offices": ["EP"],
+        "ipTypes": ["PATENT"]
+      },
+      "migratedFrom": [4056]
+    },
+    {
+      "code": "ACTION.DECISION_REVOKING_THE_EUROPEAN_PATENT_R_82_2_AND_3_EPC_EPO_FORM_2333O",
+      "label": "Decision revoking the European patent (R. 82(2) and (3) EPC [EPO Form 2333O]",
+      "kind": "office",
+      "scope": {
+        "offices": ["EP"],
+        "ipTypes": ["PATENT"]
+      },
+      "migratedFrom": [4054]
+    },
+    {
+      "code": "ACTION.DECISION_TO_ALLOW_A_REQUEST_FOR_RESTORATION_OF_THE_RIGHT_OF_PRIORITY_R_49TER_2_PCT",
+      "label": "Decision to allow a request for restoration of the right of priority (R. 49ter.2 PCT)",
+      "kind": "office",
+      "scope": {
+        "offices": ["EP"],
+        "ipTypes": ["PATENT"]
+      },
+      "migratedFrom": [3521]
+    },
+    {
+      "code": "ACTION.DECISION_TO_ALLOW_FURTHER_PROCESSING_RECEIVED",
+      "label": "Decision to Allow Further Processing Received",
+      "kind": "office",
+      "scope": {
+        "offices": ["EP"],
+        "ipTypes": ["PATENT"]
+      },
+      "migratedFrom": [2521]
+    },
+    {
+      "code": "ACTION.DECISION_TO_ALLOW_THE_REQUEST_FOR_RE_ESTABLISHMENT_OF_RIGHTS",
+      "label": "Decision to allow the request for re-establishment of rights",
+      "kind": "office",
+      "scope": {
+        "offices": ["EP"],
+        "ipTypes": ["PATENT"]
+      },
+      "migratedFrom": [3540]
+    },
+    {
+      "code": "ACTION.DECISION_TO_ALLOW_THE_REQUEST_FOR_RE_ESTABLISHMENT_OF_RIGHTS_R_136_4",
+      "label": "Decision to allow the request for re-establishment of rights (R. 136(4))",
+      "kind": "office",
+      "scope": {
+        "offices": ["EP"],
+        "ipTypes": ["PATENT"]
+      },
+      "migratedFrom": [3539]
+    },
+    {
+      "code": "ACTION.DECISION_TO_REFUSE_APPLICATION",
+      "label": "decision to refuse application",
+      "kind": "office",
+      "scope": {
+        "offices": ["EP"],
+        "ipTypes": ["PATENT"]
+      },
+      "migratedFrom": [2458, 2460]
+    },
+    {
+      "code": "ACTION.DECISION_TO_REFUSE_EP_PATENT_APPLN_PURSUANT_TO_ART_90_5_AND_RULE_30_3_163_3_EPO_FORM_1088S",
+      "label": "Decision to refuse EP patent appln pursuant to Art. 90(5) and Rule 30(3), 163(3) [EPO Form 1088S]",
+      "kind": "office",
+      "scope": {
+        "offices": ["EP"],
+        "ipTypes": ["PATENT"]
+      },
+      "migratedFrom": [1810, 3523]
+    },
+    {
+      "code": "ACTION.DECISION_TO_REFUSE_EP_PATENT_APPLN_PURSUANT_TO_ART_90_5_OR_RULE_163_3_EPC_EPO_FORM_1095N",
+      "label": "Decision to Refuse EP Patent Appln Pursuant to Art. 90(5) or Rule 163(3) EPC [EPO Form 1095N]",
+      "kind": "office",
+      "scope": {
+        "offices": ["EP"],
+        "ipTypes": ["PATENT"]
+      },
+      "migratedFrom": [4045]
+    },
+    {
+      "code": "ACTION.DECISION_TO_REFUSE_EUROPEAN_PATENT_APPLICATION_PURSUANT_TO_ARTICLE_90_5_EPC_EPO_FORM_1088A",
+      "label": "Decision to refuse European patent application pursuant to Article 90(5) EPC [EPO Form 1088A]",
+      "kind": "office",
+      "scope": {
+        "offices": ["EP"],
+        "ipTypes": ["PATENT"]
+      },
+      "migratedFrom": [4044]
+    },
+    {
+      "code": "ACTION.DECISION_TO_REFUSE_EUROPEAN_PATENT_APPLICATION_PURSUANT_TO_ARTICLE_97_2_EPO_FORM_2007A",
+      "label": "Decision to refuse European patent application pursuant to Article 97(2) [EPO Form 2007A]",
+      "kind": "office",
+      "scope": {
+        "offices": ["EP"],
+        "ipTypes": ["PATENT"]
+      },
+      "migratedFrom": [4047]
+    },
+    {
+      "code": "ACTION.DECISION_TO_REFUSE_EUROPEAN_PATENT_APPLICATION_PURSUANT_TO_RULE_163_6_EPO_FORM_1088P",
+      "label": "Decision to refuse European patent application pursuant to Rule 163(6) [EPO Form 1088P]",
+      "kind": "office",
+      "scope": {
+        "offices": ["EP"],
+        "ipTypes": ["PATENT"]
+      },
+      "migratedFrom": [1810, 3525]
+    },
+    {
+      "code": "ACTION.DECISION_TO_REFUSE_THE_EUROPEAN_PATENT_APPLICATION_ART_97_2_EPC_EPO_FORM_2061",
+      "label": "Decision to refuse the European patent application (Art. 97(2) EPC) [EPO Form 2061]",
+      "kind": "office",
+      "scope": {
+        "offices": ["EP"],
+        "ipTypes": ["PATENT"]
+      },
+      "migratedFrom": [4046]
+    },
+    {
+      "code": "ACTION.DECISION_TO_REVOKE_THE_EP_PATENT_PURSUANT_TO_ARTICLE_105B_2_AND_RULE_95_1_EPC_EPO_FORM_2388V",
+      "label": "Decision to revoke the EP patent pursuant to Article 105b(2) and Rule 95(1) EPC [EPO Form 2388V]",
+      "kind": "office",
+      "scope": {
+        "offices": ["EP"],
+        "ipTypes": ["PATENT"]
+      },
+      "migratedFrom": [4049]
+    },
+    {
+      "code": "ACTION.DEC_PURSUANT_TO_RULE_56_4_6_DIVS_MISSING_PARTS_OF_THE_DESC_AND_OR_DRAWINGS_EPO_FORM_1108A",
+      "label": "Dec. pursuant to Rule 56(4)(6) (Divs) Missing parts of the desc. and or drawings [EPO Form 1108A]",
+      "kind": "office",
+      "scope": {
+        "offices": ["EP"],
+        "ipTypes": ["PATENT"]
+      },
+      "migratedFrom": [4031]
+    },
+    {
+      "code": "ACTION.DEC_PURSUANT_TO_RULE_56_4_6_MISSING_PARTS_OF_THE_DESC_AND_OR_DRAWINGS_EPO_FORM_1108N",
+      "label": "Dec. pursuant to Rule 56(4)(6) Missing parts of the desc. and or drawings [EPO Form 1108N]",
+      "kind": "office",
+      "scope": {
+        "offices": ["EP"],
+        "ipTypes": ["PATENT"]
+      },
+      "migratedFrom": [4039]
+    },
+    {
+      "code": "ACTION.DEFICIENCIES_CONCERNING_THE_REQUEST_FOR_ACCELERATED_PROSECUTION_PACE",
+      "label": "Deficiencies concerning the request for accelerated prosecution (PACE)",
+      "kind": "office",
+      "scope": {
+        "offices": ["EP"],
+        "ipTypes": ["PATENT"]
+      },
+      "migratedFrom": [3526]
+    },
+    {
+      "code": "ACTION.DOCUMENTS_DISCOVERED_AFTER_DISPATCH_OF_EUROPEAN_SEARCH_REPORT",
+      "label": "Documents Discovered After Dispatch of European Search Report",
+      "kind": "office",
+      "scope": {
+        "offices": ["EP"],
+        "ipTypes": ["PATENT"]
+      },
+      "migratedFrom": [909]
+    },
+    {
+      "code": "ACTION.INFORMATION_RELATING_TO_THE_FILING_OF_A_VOLUNTARY_DIVISIONAL_APPLICATION",
+      "label": "Information relating to the filing of a voluntary divisional application",
+      "kind": "office",
+      "scope": {
+        "offices": ["EP"],
+        "ipTypes": ["PATENT"]
+      },
+      "migratedFrom": [3530, 3614]
+    },
+    {
+      "code": "ACTION.INTERLOCUTORY_DECISION_IN_OPPOSITION_PROCEEDINGS_RECEIVED",
+      "label": "Interlocutory Decision in Opposition Proceedings Received",
+      "kind": "office",
+      "scope": {
+        "offices": ["EP"],
+        "ipTypes": ["PATENT"]
+      },
+      "migratedFrom": [2527]
+    },
+    {
+      "code": "ACTION.INVITATION_TO_CORRECT_DEFICIENCIES_R_135_1",
+      "label": "Invitation to Correct Deficiencies R. 135(1)",
+      "kind": "office",
+      "scope": {
+        "offices": ["EP"],
+        "ipTypes": ["PATENT"]
+      },
+      "migratedFrom": [3534, 3548]
+    },
+    {
+      "code": "ACTION.INVITATION_TO_FILE_CLAIMS_AND_PAY_FEE_UNDER_RULE_45_EPC",
+      "label": "Invitation to File Claims and Pay Fee under Rule 45 EPC",
+      "kind": "office",
+      "scope": {
+        "offices": ["EP"],
+        "ipTypes": ["PATENT"]
+      },
+      "migratedFrom": [893, 894]
+    },
+    {
+      "code": "ACTION.INVITATION_TO_FILE_OBSERVATIONS_PURSUANT_TO_RULE_49TER_1_D_AND_E_PCT",
+      "label": "Invitation to file observations pursuant to Rule 49ter.1(d) and (e) PCT",
+      "kind": "office",
+      "scope": {
+        "offices": ["EP"],
+        "ipTypes": ["PATENT"]
+      },
+      "migratedFrom": [3551, 3606]
+    },
+    {
+      "code": "ACTION.INVITATION_TO_FILE_TRANSLATIONS_OF_THE_CLAIMS_AS_COMMUNICATED_UNDER_RULE_71_3",
+      "label": "Invitation to file translations of the claims as communicated under Rule 71(3)",
+      "kind": "office",
+      "scope": {
+        "offices": ["EP"],
+        "ipTypes": ["PATENT"]
+      },
+      "migratedFrom": [3552, 3603]
+    },
+    {
+      "code": "ACTION.INVITATION_TO_GIVE_NOTICE_OF_APPOINTMENT_OF_A_PROFESSIONAL_REPRESENTATIVE",
+      "label": "Invitation to give notice of appointment of a professional representative",
+      "kind": "office",
+      "scope": {
+        "offices": ["EP"],
+        "ipTypes": ["PATENT"]
+      },
+      "migratedFrom": [3553, 3617]
+    },
+    {
+      "code": "ACTION.INVITATION_TO_PROVIDE_INFORMATION_ON_PRIOR_ART_PURSUANT_TO_ARTICLE_124_AND_RULE_141",
+      "label": "Invitation to provide information on prior art pursuant to Article 124 and Rule 141",
+      "kind": "office",
+      "scope": {
+        "offices": ["EP"],
+        "ipTypes": ["PATENT"]
+      },
+      "migratedFrom": [3556, 3618]
+    },
+    {
+      "code": "ACTION.INVITATION_TO_REMEDY_DEFICIENCIES_FOR_THE_ACCORDANCE_OF_THE_FILING_DATE_RECEIVED",
+      "label": "Invitation to Remedy Deficiencies for the Accordance of the Filing Date Received",
+      "kind": "office",
+      "scope": {
+        "offices": ["EP"],
+        "ipTypes": ["PATENT"]
+      },
+      "migratedFrom": [885, 886]
+    },
+    {
+      "code": "ACTION.INVITATION_TO_REMEDY_DEFICIENCIES_PURSUANT_TO_RULE_30_3_RULE_163_3_EPO_FORM_1128",
+      "label": "Invitation to remedy deficiencies pursuant to Rule 30(3)/Rule 163(3 [EPO Form 1128]",
+      "kind": "office",
+      "scope": {
+        "offices": ["EP"],
+        "ipTypes": ["PATENT"]
+      },
+      "migratedFrom": [912, 3557]
+    },
+    {
+      "code": "ACTION.INVITATION_TO_REMEDY_DEFICIENCIES_PURSUANT_TO_RULE_58_EPC_EPO_FORM_1059",
+      "label": "Invitation to remedy deficiencies pursuant to Rule 58 EPC [EPO Form 1059]",
+      "kind": "office",
+      "scope": {
+        "offices": ["EP"],
+        "ipTypes": ["PATENT"]
+      },
+      "migratedFrom": [3558, 4071]
+    },
+    {
+      "code": "ACTION.INVITATION_UNDER_ARTICLE_94_3_TO_FILE_OBSERVATIONS",
+      "label": "Invitation under Article 94(3) to file observations",
+      "kind": "office",
+      "scope": {
+        "offices": ["EP"],
+        "ipTypes": ["PATENT"]
+      },
+      "migratedFrom": [3559, 3619]
+    },
+    {
+      "code": "ACTION.INVIT_TO_REMEDY_DEFICIENCIES_IN_THE_APPLN_DOCS_R159_AND_R58_EPC_EPO_FORM_1050T",
+      "label": "Invit. to Remedy Deficiencies in the Appln. Docs. R159 and R58 EPC [EPO Form 1050T]",
+      "kind": "office",
+      "scope": {
+        "offices": ["EP"],
+        "ipTypes": ["PATENT"]
+      },
+      "migratedFrom": [4066, 4067]
+    },
+    {
+      "code": "ACTION.NOTICE_OF_DEFICIENCIES_CONCERNING_THE_DEPOSIT_OF_BIOLOGICAL_MATERIALS_UNDER_RULE_31_2",
+      "label": "Notice of Deficiencies Concerning the Deposit of Biological Materials under Rule 31(2)",
+      "kind": "office",
+      "scope": {
+        "offices": ["EP"],
+        "ipTypes": ["PATENT"]
+      },
+      "migratedFrom": [892, 2944]
+    },
+    {
+      "code": "ACTION.NOTIFICATION_OF_EUROPEAN_PUBLICATION_NUMBER_UNDER_ARTICLE_67_3",
+      "label": "Notification of European Publication Number under Article 67(3)",
+      "kind": "office",
+      "scope": {
+        "offices": ["EP"],
+        "ipTypes": ["PATENT"]
+      },
+      "migratedFrom": [3564]
+    },
+    {
+      "code": "ACTION.NOTIFICATION_OF_PUBLICATION_UNDER_OF_ARTICLE_67_3",
+      "label": "Notification of Publication Under of Article 67(3)",
+      "kind": "office",
+      "scope": {
+        "offices": ["EP"],
+        "ipTypes": ["PATENT"]
+      },
+      "migratedFrom": [3565]
+    },
+    {
+      "code": "ACTION.NOTING_OF_LOSS_OF_RIGHTS_PURSUANT_TO_RULE_112_1_EPC_EPO_FORM_1040",
+      "label": "Noting of loss of rights pursuant to Rule 112 (1) EPC [EPO Form 1040]",
+      "kind": "office",
+      "scope": {
+        "offices": ["EP"],
+        "ipTypes": ["PATENT"]
+      },
+      "migratedFrom": [2922]
+    },
+    {
+      "code": "ACTION.NOTING_OF_LOSS_OF_RIGHTS_PURSUANT_TO_RULE_112_1_EPC_EPO_FORM_1044",
+      "label": "Noting of loss of rights pursuant to Rule 112 (1) EPC [EPO Form 1044]",
+      "kind": "office",
+      "scope": {
+        "offices": ["EP"],
+        "ipTypes": ["PATENT"]
+      },
+      "migratedFrom": [2925]
+    },
+    {
+      "code": "ACTION.NOTING_OF_LOSS_OF_RIGHTS_PURSUANT_TO_RULE_112_1_EPC_EPO_FORM_1060",
+      "label": "Noting of loss of rights pursuant to Rule 112 (1) EPC [EPO Form 1060]",
+      "kind": "office",
+      "scope": {
+        "offices": ["EP"],
+        "ipTypes": ["PATENT"]
+      },
+      "migratedFrom": [1810, 2926]
+    },
+    {
+      "code": "ACTION.NOTING_OF_LOSS_OF_RIGHTS_PURSUANT_TO_RULE_112_1_EPC_EPO_FORM_1070P",
+      "label": "Noting of loss of rights pursuant to Rule 112 (1) EPC [EPO Form 1070P]",
+      "kind": "office",
+      "scope": {
+        "offices": ["EP"],
+        "ipTypes": ["PATENT"]
+      },
+      "migratedFrom": [1810, 3985]
+    },
+    {
+      "code": "ACTION.NOTING_OF_LOSS_OF_RIGHTS_PURSUANT_TO_RULE_112_1_EPC_EPO_FORM_1078",
+      "label": "Noting of loss of rights pursuant to Rule 112 (1) EPC [EPO Form 1078]",
+      "kind": "office",
+      "scope": {
+        "offices": ["EP"],
+        "ipTypes": ["PATENT"]
+      },
+      "migratedFrom": [903]
+    },
+    {
+      "code": "ACTION.NOTING_OF_LOSS_OF_RIGHTS_PURSUANT_TO_RULE_112_1_EPC_EPO_FORM_1087",
+      "label": "Noting of loss of rights pursuant to Rule 112 (1) EPC [EPO Form 1087]",
+      "kind": "office",
+      "scope": {
+        "offices": ["EP"],
+        "ipTypes": ["PATENT"]
+      },
+      "migratedFrom": [1810, 2929]
+    },
+    {
+      "code": "ACTION.NOTING_OF_LOSS_OF_RIGHTS_PURSUANT_TO_RULE_112_1_EPC_EPO_FORM_1091",
+      "label": "Noting of loss of rights pursuant to Rule 112 (1) EPC [EPO Form 1091]",
+      "kind": "office",
+      "scope": {
+        "offices": ["EP"],
+        "ipTypes": ["PATENT"]
+      },
+      "migratedFrom": [2931]
+    },
+    {
+      "code": "ACTION.NOTING_OF_LOSS_OF_RIGHTS_PURSUANT_TO_RULE_112_1_EPC_EPO_FORM_1096",
+      "label": "Noting of loss of rights pursuant to Rule 112 (1) EPC [EPO Form 1096]",
+      "kind": "office",
+      "scope": {
+        "offices": ["EP"],
+        "ipTypes": ["PATENT"]
+      },
+      "migratedFrom": [2934]
+    },
+    {
+      "code": "ACTION.NOTING_OF_LOSS_OF_RIGHTS_PURSUANT_TO_RULE_112_1_EPC_EPO_FORM_1099",
+      "label": "Noting of loss of rights pursuant to Rule 112 (1) EPC [EPO Form 1099]",
+      "kind": "office",
+      "scope": {
+        "offices": ["EP"],
+        "ipTypes": ["PATENT"]
+      },
+      "migratedFrom": [1810, 2936]
+    },
+    {
+      "code": "ACTION.NOTING_OF_LOSS_OF_RIGHTS_PURSUANT_TO_RULE_112_1_EPC_EPO_FORM_1100",
+      "label": "Noting of loss of rights pursuant to Rule 112 (1) EPC [EPO Form 1100]",
+      "kind": "office",
+      "scope": {
+        "offices": ["EP"],
+        "ipTypes": ["PATENT"]
+      },
+      "migratedFrom": [1810, 2937]
+    },
+    {
+      "code": "ACTION.NOTING_OF_LOSS_OF_RIGHTS_PURSUANT_TO_RULE_112_1_EPC_EPO_FORM_1229",
+      "label": "Noting of loss of rights pursuant to Rule 112 (1) EPC [EPO Form 1229]",
+      "kind": "office",
+      "scope": {
+        "offices": ["EP"],
+        "ipTypes": ["PATENT"]
+      },
+      "migratedFrom": [1810, 2940]
+    },
+    {
+      "code": "ACTION.NOTING_OF_LOSS_OF_RIGHTS_PURSUANT_TO_RULE_112_1_EPC_EPO_FORM_2384A",
+      "label": "Noting of loss of rights pursuant to Rule 112 (1) EPC [EPO Form 2384A]",
+      "kind": "office",
+      "scope": {
+        "offices": ["EP"],
+        "ipTypes": ["PATENT"]
+      },
+      "migratedFrom": [3908]
+    },
+    {
+      "code": "ACTION.NOTING_OF_LOSS_OF_RIGHTS_PURSUANT_TO_RULE_112_1_EPC_EPO_FORM_2561",
+      "label": "Noting of loss of rights pursuant to Rule 112 (1) EPC [EPO Form 2561]",
+      "kind": "office",
+      "scope": {
+        "offices": ["EP"],
+        "ipTypes": ["PATENT"]
+      },
+      "migratedFrom": [1810, 3573]
+    },
+    {
+      "code": "ACTION.RECTIFICATION_ART_109_1",
+      "label": "Rectification (Art. 109(1) )",
+      "kind": "office",
+      "scope": {
+        "offices": ["EP"],
+        "ipTypes": ["PATENT"]
+      },
+      "migratedFrom": [3581]
+    },
+    {
+      "code": "ACTION.RECTIFICATION_TO_THE_DESIGNATION_OF_THE_INVENTOR_UNDER_RULE_21",
+      "label": "Rectification to the designation of the Inventor under Rule 21",
+      "kind": "office",
+      "scope": {
+        "offices": ["EP"],
+        "ipTypes": ["PATENT"]
+      },
+      "migratedFrom": [3582]
+    },
+    {
+      "code": "ACTION.REFUSAL_OF_REQUEST_FOR_CORRECTION_AFTER_GRANT",
+      "label": "Refusal of request for correction after grant",
+      "kind": "office",
+      "scope": {
+        "offices": ["EP"],
+        "ipTypes": ["PATENT"]
+      },
+      "migratedFrom": [3583]
+    },
+    {
+      "code": "ACTION.REMINDER_TO_PAY_EXAM_AND_DES_FEES_RECEIVED_EPO_FORM_1081",
+      "label": "Reminder to Pay Exam and Des Fees Received [EPO Form 1081]..",
+      "kind": "office",
+      "scope": {
+        "offices": ["EP"],
+        "ipTypes": ["PATENT"]
+      },
+      "migratedFrom": [3990, 3991, 3992]
+    },
+    {
+      "code": "ACTION.REQUEST_FOR_RECTIFICATION_OF_THE_DESIGNATION_OF_INVENTOR",
+      "label": "Request for rectification of the designation of inventor",
+      "kind": "office",
+      "scope": {
+        "offices": ["EP"],
+        "ipTypes": ["PATENT"]
+      },
+      "migratedFrom": [3585]
+    },
+    {
+      "code": "ACTION.REQUEST_FOR_WRITTEN_EVIDENCE_RECEIVED",
+      "label": "Request for Written Evidence Received",
+      "kind": "office",
+      "scope": {
+        "offices": ["EP"],
+        "ipTypes": ["PATENT"]
+      },
+      "migratedFrom": [2469, 2470]
+    },
+    {
+      "code": "ACTION.REQUEST_TO_FILE_AUTHORISATION_R_152_1_TO_3_EPC_EPO_FORM_1115",
+      "label": "Request to File Authorisation R.152(1) to (3)EPC [EPO Form 1115]",
+      "kind": "office",
+      "scope": {
+        "offices": ["EP"],
+        "ipTypes": ["PATENT"]
+      },
+      "migratedFrom": [3586, 4072]
+    },
+    {
+      "code": "ACTION.REQUEST_TO_FILE_AUTHORISATION_R_58_R_152_1_TO_3_AND_R_163_5_EPC_EPO_FORM_1121",
+      "label": "Request to File Authorisation (R.58, R.152(1) to (3) and R.163(5)EPC [EPO Form 1121]",
+      "kind": "office",
+      "scope": {
+        "offices": ["EP"],
+        "ipTypes": ["PATENT"]
+      },
+      "migratedFrom": [4073, 4074]
+    },
+    {
+      "code": "ACTION.REQUEST_TO_NOTIFY_THE_APPT_OF_A_REP_PURSUANT_TO_RULE_58_OR_RULE_163_5_EPC_EPO_FORM_1122",
+      "label": "Request to Notify the Appt. of a Rep Pursuant to Rule 58 or Rule 163(5) EPC [EPO Form 1122]",
+      "kind": "office",
+      "scope": {
+        "offices": ["EP"],
+        "ipTypes": ["PATENT"]
+      },
+      "migratedFrom": [3543, 3600]
+    },
+    {
+      "code": "ACTION.REVISED_FORM_1200_FOR_ENTRY_INTO_NATIONAL_PHASE_1221",
+      "label": "Revised Form 1200 for Entry into National Phase [1221]",
+      "kind": "office",
+      "scope": {
+        "offices": ["EP"],
+        "ipTypes": ["PATENT"]
+      },
+      "migratedFrom": [3587]
+    },
+    {
+      "code": "ACTION.REVISED_REQUEST_FOR_GRANT_FORM",
+      "label": "Revised Request for Grant form",
+      "kind": "office",
+      "scope": {
+        "offices": ["EP"],
+        "ipTypes": ["PATENT"]
+      },
+      "migratedFrom": [3588]
+    },
+    {
+      "code": "ACTION.SUMMONS_TO_ATTEND_ORAL_PROCEEDINGS_RECEIVED_EPO_FORM_2911O_OR_2310Z",
+      "label": "Summons to attend Oral Proceedings Received [EPO Form 2911O or 2310Z]",
+      "kind": "office",
+      "scope": {
+        "offices": ["EP"],
+        "ipTypes": ["PATENT"]
+      },
+      "migratedFrom": [4035]
+    },
+    {
+      "code": "ACTION.SUMMONS_TO_ATTEND_ORAL_PROCEEDINGS_RECEIVED_EPO_FORM_3011_1_OR_3011_2",
+      "label": "Summons to attend Oral Proceedings Received [EPO Form 3011.1 or 3011.2]",
+      "kind": "office",
+      "scope": {
+        "offices": ["EP"],
+        "ipTypes": ["PATENT"]
+      },
+      "migratedFrom": [4038]
+    },
+    {
+      "code": "ACTION.SURRENDER_OF_THE_EUROPEAN_PATENT_EPO_FORM_2079",
+      "label": "Surrender of the European patent [EPO Form 2079]",
+      "kind": "office",
+      "scope": {
+        "offices": ["EP"],
+        "ipTypes": ["PATENT"]
+      },
+      "migratedFrom": [3591]
+    }
+  ],
+  "taskTypes": []
+}

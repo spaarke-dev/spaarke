@@ -1,7 +1,7 @@
 ---
 source: https://github.com/microsoft/fluentui/blob/master/apps/public-docsite-v9/src/Concepts/StylingComponents.mdx
-upstream_commit: 0aa62de59fe5845eeba40c9028d527fd93d88f27
-fetched: 2026-05-26
+upstream_commit: 986bf2cb33b915b776f95de1cc3f1db5158dd35a
+fetched: 2026-12-11
 summary: Griffel makeStyles + mergeClasses + shorthands. mergeClasses order (props last), anti-patterns, Griffel devtools, no CSS shorthand support.
 loadWhen: drill-down on Griffel internals OR debugging style-precedence issues. Routine styling covered by patterns/ui/fluent-v9-component-authoring.md.
 notes: |
@@ -11,7 +11,7 @@ notes: |
 
 # Styling components (Griffel / `makeStyles`)
 
-> If you need to build a custom component architecture (not just style existing components), see [building-custom-controls.md](./building-custom-controls.md).
+> If you need to build a custom component architecture (not just style existing components), see [building-custom-controls.md](https://github.com/microsoft/fluentui/blob/master/apps/public-docsite-v9/src/Concepts/BuildingCustomControls.mdx).
 
 ## Getting started
 

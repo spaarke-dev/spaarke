@@ -12,7 +12,10 @@
     "skipLibCheck": true,
     "outDir": "./out",
     "rootDir": "./src",
-    "typeRoots": ["./node_modules/@types"]
+    "typeRoots": ["./node_modules/@types"],
+    "paths": {
+      "@spaarke/ui-components/*": ["../../shared/Spaarke.UI.Components/dist/*"]
+    }
   },
   "include": ["src/**/*"],
   "exclude": [

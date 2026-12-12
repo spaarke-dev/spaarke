@@ -1,0 +1,88 @@
+{
+  "schemaVersion": "1.0",
+  "id": "NTC-PAT-ABN-001",
+  "synthetic": true,
+  "channel": "pdfText",
+  "document": {
+    "fileName": "notice-pat-abn-001.pdf",
+    "text": "United States Patent and Trademark Office\nNotice of Abandonment\nDocument Code: ABN5\nMail Date: April 7, 2026\nApplication No.: 18/300,002\nExaminer: Tavish Ormerod    Art Unit: 2767\nApplicant: Oakhallow Robotics Corporation\nAttorney Docket No.: TSM-7285\n\nNotice of Abandonment\n\nThis application is abandoned because of failure to reply in time to the Office action dated October 29, 2025. Unless a petition to revive is promptly filed, the application will not be revived.\n\nA petition to revive on the ground of unintentional delay should be filed without delay after the applicant learns of the abandonment.\n\nPlease reply to: Commissioner for Patents, Office of Correspondence."
+  },
+  "label": {
+    "kind": "positive",
+    "actionTypeCode": "US.PAT.ABANDONED.NOTICE",
+    "ipType": "PATENT",
+    "office": "US",
+    "recognition": {
+      "expected": "documentCode",
+      "signals": [
+        {
+          "kind": "ifwDocumentCode",
+          "value": "ABN5",
+          "span": {
+            "part": "document",
+            "start": 79,
+            "end": 83,
+            "text": "ABN5"
+          }
+        },
+        {
+          "kind": "titlePhrase",
+          "value": "Notice of Abandonment",
+          "span": {
+            "part": "document",
+            "start": 42,
+            "end": 63,
+            "text": "Notice of Abandonment"
+          }
+        }
+      ]
+    },
+    "baseDate": {
+      "kind": "mailDate",
+      "value": "2026-04-07",
+      "span": {
+        "part": "document",
+        "start": 95,
+        "end": 108,
+        "text": "April 7, 2026"
+      }
+    },
+    "fields": [
+      {
+        "name": "referencedActionDate",
+        "value": "2025-10-29",
+        "span": {
+          "part": "document",
+          "start": 369,
+          "end": 385,
+          "text": "October 29, 2025"
+        }
+      },
+      {
+        "name": "abandonmentReason",
+        "value": "NO_REPLY",
+        "span": {
+          "part": "document",
+          "start": 317,
+          "end": 362,
+          "text": "failure to reply in time to the Office action"
+        }
+      }
+    ],
+    "assetMatch": {
+      "numberKind": "applicationNumber",
+      "normalised": "18300002",
+      "span": {
+        "part": "document",
+        "start": 126,
+        "end": 136,
+        "text": "18/300,002"
+      },
+      "fixtureRightId": "5b1c2d3e-0000-4000-8000-000000000113"
+    },
+    "variant": [
+      "clean-pdf",
+      "fixture-number"
+    ]
+  }
+}

@@ -1,0 +1,143 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task id="603" project="spaarke-rules-engine-r1">
+  <metadata>
+    <title>Decision wizard flows (PCT national phase, pay-or-abandon)</title>
+    <phase>1 Official-rule spine</phase>
+    <gate>IP 043 overlap resolved first</gate>
+    <status>not-started</status>
+    <rigor>FULL</rigor>
+    <rigor-reason>New user-facing modal flows that commit real record changes through the server; production code, so FULL.</rigor-reason>
+    <model-tier>sonnet</model-tier>
+    <model-tier-reason>New flows on the existing DecisionWizard component against the 406 and 410 endpoints; xhigh effort for the preview and commit state handling.</model-tier-reason>
+    <effort>xhigh</effort>
+    <parallel-group>W14</parallel-group>
+    <parallel-safe>true</parallel-safe>
+    <deps>406, 410</deps>
+    <tags>frontend, react, fluent-ui</tags>
+  </metadata>
+
+  <prompt>Build the PCT national-phase and pay-or-abandon flows on the existing DecisionWizard component, inside the ADR-050 modal shell. PCT national phase: choose the countries, preview the change set (rights and Tasks), commit. Pay or abandon: choose, see the consequence, commit.</prompt>
+  <role>SPAARKE platform developer. Follow ADRs strictly. Expert in React, Fluent UI v9, the Spaarke DecisionWizard and the ADR-050 modal shell.</role>
+  <goal>DocketPctNationalPhase and DocketPayOrAbandon flows exist under DecisionWizard/flows/ with tests showing 20 countries preview 20 rights with Tasks, Commit disabled before the preview loads, selections kept after a commit error, the consequence text for pay-or-abandon, and the modal shell header, footer and focus trap.</goal>
+
+  <context>
+    <background>FR-19, NFR-13. Without them there are no guided decisions. The preview and commit endpoints are the 410 decision closures on the Decide lane, and 406 CreateFamilyMembers through the IP family wizard. Apply the 410 ownership agreement with spaarke-ip-module-r1 task 043: if IP owns the wizard UI, this task reduces to wiring the engine preview into IP's wizard. Visual direction: mirror the existing DecisionWizard flows and the ADR-050 shell (docs/standards/MODAL-DESIGN-SYSTEM.md): shell header, scrollable body with a Fluent table or checkbox list of countries, footer with Cancel and Commit.</background>
+    <relevant-files>
+      <file role="new">src/client/shared/Spaarke.UI.Components/src/components/DecisionWizard/flows/DocketPctNationalPhase*.tsx</file>
+      <file role="new">src/client/shared/Spaarke.UI.Components/src/components/DecisionWizard/flows/DocketPayOrAbandon*.tsx</file>
+      <file role="new">Tests beside the flows (DecisionWizard/__tests__/ or the folder convention there)</file>
+      <file role="canonical-reference">src/client/shared/Spaarke.UI.Components/src/components/DecisionWizard/DecisionWizard.tsx</file>
+      <file role="canonical-reference">src/client/shared/Spaarke.UI.Components/src/components/DecisionWizard/DecisionItemWizard.tsx</file>
+      <file role="canonical-reference">.claude/patterns/ui/modal-shell.md</file>
+      <file role="canonical-reference">The task 410 decision closure endpoints (path in the 410 outputs) and the 406 family preview</file>
+    </relevant-files>
+    <dependencies>
+      <dependency task="406" status="pending">Task 406: `CreateFamilyMembers` and `CreateRecord` via IP family wizard.</dependency>
+      <dependency task="410" status="pending">Task 410: Decision closures on the Decide lane (PCT national phase, pay-or-abandon).</dependency>
+    </dependencies>
+  </context>
+
+  <constraints>
+    <constraint source="uac-r2 absent-record rules">Scope: every engine output and every stored engine row about a right (uac-r2 rules added to §3c, 2026-12-08; binding text: IP notes/engine-identity-uac-r2-conditions-2026-12.md, commit 93c8509542; uac-r2 reviews at its gate). (1) A record the reader cannot access is absent everywhere: no total, page count, rank gap, &quot;N more&quot; or summary text counts it; notifications and digests are built per recipient after trimming. Required test: an outsider&apos;s result equals an insider&apos;s result minus the walled items, with nothing that counts them. (2) Stored outputs inherit the source record&apos;s access: anything stored about a walled record (deadline, alert, fact row) is a child of that record, owned through RecordOwnershipResolver (Secure Record team when the source is secure); sprk_createdbyperson only when a person started the chain. An output combining several records is trimmed per reader at read time and never stored as one combined row.</constraint>
+    <constraint source="uac-r2 engine identity conditions">Scope: engine identity and walled families (OQ-2, owner + unified-access-control-r2, 2026-12-08; binding text: IP notes/engine-identity-uac-r2-conditions-2026-12.md, commit 9162533f56). Request path: the BFF checks the signed-in user&apos;s access on every right/family read or written, then writes app-only as the BFF managed identity with the user as RequestedBy (no OBO to Dataverse, ADR-028; PersonBearingWriters census entry). Batch reads (docket build, impact preview) filter per right: an unreadable right is omitted entirely, never returned with nulled facts. Background path (copy SignalReevaluationJob / TodoGenerationService): app-only BFF MI; a PersonLessWriters census entry with its reason per creating path; owners only from RecordOwnershipResolver at write time (never chosen, carried or cached across a run); &quot;Rules engine&quot; is an actor code plus stamps (rule key, release, run id), never a systemuser/app user/contact/team/person row; queue messages carry ids only and the job reloads the record; no new Dataverse privilege or app user. Walled families: background fact reads may see walled rights but results flow only into writes on the same family; anything emitted outside the family (docket views, impact previews, release/simulation reports, notifications, provider instructions, Decision Records) carries no walled content to people outside the wall (owner decision U-22, 2026-12-08, IP commit 23c4aa427a: a walled item is left out entirely for anyone outside the wall, no aggregate count; otherwise walled records are evaluated like any other record unless a user switches the scope off or to monitor only). uac-r2 must-fire tests: a user without access to right X sees nothing of X in a preview or batch read; a walled family&apos;s renewal Task is owned by the Secure team. IP task 031 (family secure-root plumbing) lands before any engine write.</constraint>
+    <constraint source="IP fact contract 1.3.0">Scope: renewal decisions. Decision closures call IP W5 RecordIpRenewalDecision (contract 1.3.0 section 3.6) after writing the Decision Record entry: payload renewalId, decision PAY | ABANDON | HOLD, decisionRecordId, actorKind USER | STANDING_INSTRUCTION, actorId, reason (required for ABANDON), occurredAt; idempotencyKey = {renewalId}:{decision}:{decisionRecordId}. W5 is the only path for decision, outcome and pipeline fields; W3 refuses them. Errors: ip.renewal.notFound, ip.renewal.reasonRequired, ip.renewal.decisionClosed.</constraint>
+    <constraint source="spec U-18">Ownership split with spaarke-ip-module-r1, agreed 2026-12-08 (spec.md U-18; IP note ip-ownership-split-2026-12-08.md): the PCT national-phase wizard owns its screen and Decide lane but previews and commits rights through IP tasks 036 and 037 (one duplicate check); pay-or-abandon: the engine owns the decision closure on the instruction Task and its Decision Record entry, and applies the outcome through IP write W5 RecordIpRenewalDecision (fact contract 1.3.0, IP task 064), never W3 and never sprk_iprenewal directly. Scope: this task.</constraint>
+    <constraint source="ADR-050">The flows render inside the ADR-050 modal shell (header, footer, focus trap); no new wizard component is created. Scope: both flows.</constraint>
+    <constraint source="project">Commit is disabled until the preview has loaded; a commit error keeps the user's selections. Scope: both flows.</constraint>
+    <constraint source="project">If the 410 ownership agreement with IP 043 says IP owns the wizard UI, reduce this task to wiring the engine preview into IP's wizard and record that in the task notes. Scope: the extent of the build.</constraint>
+  </constraints>
+
+  <knowledge>
+    <files>
+      <file>.claude/patterns/ui/record-modal-selection.md</file>
+    </files>
+  </knowledge>
+
+  <steps mode="directional">
+    <step order="1">Read the 410 ownership agreement with IP 043 and resolve the overlap first; record the outcome in the task notes (see escalation).</step>
+    <step order="2">Read DecisionWizard.tsx, DecisionItemWizard.tsx, modal-shell.md and the 410 and 406 endpoints.</step>
+    <step order="3">Build DocketPctNationalPhase: choose countries, preview the change set (rights and Tasks) from the server, commit; Commit disabled until the preview loaded.</step>
+    <step order="4">Build DocketPayOrAbandon: choose, show the consequence text, commit.</step>
+    <step order="5">Test: 20 countries preview 20 rights with Tasks; Commit disabled before preview; a commit error keeps selections; consequence text; modal shell header, footer and focus trap.</step>
+    <step order="6">Run npm install --legacy-peer-deps --no-audit --no-fund, then the package build and tests; fix until green.</step>
+    <step order="7">Update TASK-INDEX.md: change this task's status cell to `✅ [done]` - the bracketed ASCII token is mandatory, the emoji alone is not greppable; then run pwsh scripts/check-task-status-drift.ps1.</step>
+    <step order="8">If anything deviated from the plan, document it in projects/spaarke-rules-engine-r1/notes/ (task notes file).</step>
+  </steps>
+
+  <escalation>
+    <trigger>If the IP 043 overlap is unresolved, STOP and escalate per CLAUDE.md section 6; do not build a second wizard UI.</trigger>
+  </escalation>
+
+  <justification>
+    <existing>DecisionWizard.</existing>
+    <extension>New flows on the existing component; no new wizard.</extension>
+    <cost-of-doing-nothing>There are no guided decisions for PCT national phase or pay-or-abandon (FR-19).</cost-of-doing-nothing>
+  </justification>
+
+  <ui-tests>
+    <test name="PCT flow with 3 countries">
+      <url>https://{org}.crm.dynamics.com/main.aspx?appid={spaarke-console-app-id}</url>
+      <steps>
+        <step>Open a PCT application Decision item</step>
+        <step>Start the national-phase flow</step>
+        <step>Choose 3 countries</step>
+        <step>Wait for the preview</step>
+        <step>Commit</step>
+      </steps>
+      <expected>The preview lists 3 rights and their Tasks and the commit creates them</expected>
+    </test>
+    <test name="Pay or abandon">
+      <url>https://{org}.crm.dynamics.com/main.aspx?appid={spaarke-console-app-id}</url>
+      <steps>
+        <step>Open a fee Task Decision item</step>
+        <step>Choose pay or abandon</step>
+        <step>Read the consequence text</step>
+        <step>Commit</step>
+      </steps>
+      <expected>The consequence text is shown before commit and the decision is recorded</expected>
+    </test>
+    <test name="Keyboard and focus">
+      <url>https://{org}.crm.dynamics.com/main.aspx?appid={spaarke-console-app-id}</url>
+      <steps>
+        <step>Open each flow</step>
+        <step>Tab through the modal</step>
+        <step>Press Escape</step>
+      </steps>
+      <expected>Focus stays trapped in the modal and returns to the opener on close</expected>
+    </test>
+    <test name="Console and dark-mode compliance (ADR-021)">
+      <steps>
+        <step>Open the surface and check the browser console for errors</step>
+        <step>Switch the host theme to dark mode</step>
+        <step>Verify background and text colours adapt (no white panels, no black text on dark) and icons use currentColor</step>
+        <step>Resize to 1280x720 and 1440x900 and confirm no clipped controls or horizontal scroll</step>
+      </steps>
+      <expected>No console errors; every colour comes from Fluent UI v9 semantic tokens (ADR-021); layout holds at the floor and baseline resolutions</expected>
+    </test>
+  </ui-tests>
+
+  <tools>
+  </tools>
+
+  <outputs>
+    <output type="code">src/client/shared/Spaarke.UI.Components/src/components/DecisionWizard/flows/DocketPctNationalPhase*.tsx and DocketPayOrAbandon*.tsx</output>
+    <output type="test">Tests for both flows</output>
+  </outputs>
+
+  <acceptance-criteria>
+    <criterion testable="true">Choosing 20 countries previews 20 rights with their Tasks.</criterion>
+    <criterion testable="true">Commit is disabled before the preview has loaded.</criterion>
+    <criterion testable="true">A commit error keeps the selections.</criterion>
+    <criterion testable="true">Pay or abandon shows the consequence text before commit.</criterion>
+    <criterion testable="true">The modal follows the modal shell (test covers header, footer and focus trap).</criterion>
+    <criterion testable="true">Negative: no new wizard component or second modal system was added.</criterion>
+    <criterion testable="true">The build and tests pass.</criterion>
+  </acceptance-criteria>
+
+  <notes>Brief section 603. Cross-project: spaarke-ip-module-r1 task 043.</notes>
+
+  <execution>
+    <skill>.claude/skills/task-execute/SKILL.md</skill>
+    <protocol>Before starting, load all files listed in &lt;knowledge&gt;&lt;files&gt;. Follow task-execute for the pre-execution checklist.</protocol>
+  </execution>
+</task>

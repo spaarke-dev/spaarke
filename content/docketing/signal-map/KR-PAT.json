@@ -1,0 +1,159 @@
+{
+  "schemaVersion": "1.0",
+  "signalMapId": "KR-PAT",
+  "description": "Draft - not counsel-verified. KIPO notices recognised by their Korean title as the KIPO examination guidelines name them (task 512). The guidelines carry no document codes. A final notice of reasons for refusal has the same title as the first, so the title is mapped to the preliminary Action and a person confirms (yellow, G512-06). Target Action types are the task 203 draft Actions, copied to catalog/KR-PAT.json and catalog/MULTI-PAT.json unchanged (G512-01). Every entry is capped at yellow.",
+  "assurance": "authored-draft",
+  "gaps": ["G512-01", "G512-04", "G512-06", "G512-08"],
+  "entries": [
+    {
+      "id": "KR-PAT-0001",
+      "source": "OFFICE_KR",
+      "signalKind": "titlePhrase",
+      "precedence": "titlePhrase",
+      "matchMode": "phrase",
+      "value": "의견제출통지서",
+      "scope": {
+        "offices": ["KR"],
+        "ipTypes": ["PATENT"]
+      },
+      "effective": {
+        "from": "1900-01-01"
+      },
+      "actionTypeCode": "ACTION.NOTICE_OF_PRELIMINARY_REJECTION_RECEIVED",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "fixtures": ["email/KR/email-signals-kr/EML-KR-001", "email/KR/email-signals-kr/EML-KR-002"],
+      "citation": {
+        "authorityCode": "KIPO-EXAM-GUIDE-5",
+        "part": "general",
+        "locator": "KIPO examination guidelines part 5 (procedure): 의견제출통지서",
+        "url": "https://www.kipo.go.kr/upload/mobile/exammanual/pdf/exammanual_05.pdf"
+      }
+    },
+    {
+      "id": "KR-PAT-0002",
+      "source": "OFFICE_KR",
+      "signalKind": "titlePhrase",
+      "precedence": "titlePhrase",
+      "matchMode": "phrase",
+      "value": "거절결정서",
+      "scope": {
+        "offices": ["KR"],
+        "ipTypes": ["PATENT"]
+      },
+      "effective": {
+        "from": "1900-01-01"
+      },
+      "actionTypeCode": "ACTION.NOTICE_OF_FINAL_REJECTION_RECEIVED",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "fixtures": ["email/KR/email-signals-kr/EML-KR-003", "email/KR/email-signals-kr/EML-KR-004"],
+      "citation": {
+        "authorityCode": "KIPO-EXAM-GUIDE-5",
+        "part": "general",
+        "locator": "KIPO examination guidelines part 5 (procedure): 거절결정서",
+        "url": "https://www.kipo.go.kr/upload/mobile/exammanual/pdf/exammanual_05.pdf"
+      }
+    },
+    {
+      "id": "KR-PAT-0003",
+      "source": "OFFICE_KR",
+      "signalKind": "titlePhrase",
+      "precedence": "titlePhrase",
+      "matchMode": "phrase",
+      "value": "특허거절결정서",
+      "scope": {
+        "offices": ["KR"],
+        "ipTypes": ["PATENT"]
+      },
+      "effective": {
+        "from": "1900-01-01"
+      },
+      "actionTypeCode": "ACTION.NOTICE_OF_FINAL_REJECTION_RECEIVED",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "fixtures": ["email/KR/email-signals-kr/EML-KR-005"],
+      "citation": {
+        "authorityCode": "KIPO-EXAM-GUIDE-5",
+        "part": "general",
+        "locator": "KIPO examination guidelines part 5 (procedure): 특허거절결정서",
+        "url": "https://www.kipo.go.kr/upload/mobile/exammanual/pdf/exammanual_05.pdf"
+      }
+    },
+    {
+      "id": "KR-PAT-0004",
+      "source": "OFFICE_KR",
+      "signalKind": "titlePhrase",
+      "precedence": "titlePhrase",
+      "matchMode": "phrase",
+      "value": "특허결정서",
+      "scope": {
+        "offices": ["KR"],
+        "ipTypes": ["PATENT"]
+      },
+      "effective": {
+        "from": "1900-01-01"
+      },
+      "actionTypeCode": "ACTION.DECISION_TO_GRANT_RECEIVED",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "fixtures": ["email/KR/email-signals-kr/EML-KR-006"],
+      "citation": {
+        "authorityCode": "KIPO-EXAM-GUIDE-5",
+        "part": "general",
+        "locator": "KIPO examination guidelines part 5 (procedure): 특허결정서",
+        "url": "https://www.kipo.go.kr/upload/mobile/exammanual/pdf/exammanual_05.pdf"
+      }
+    },
+    {
+      "id": "KR-PAT-0005",
+      "source": "OFFICE_KR",
+      "signalKind": "titlePhrase",
+      "precedence": "titlePhrase",
+      "matchMode": "phrase",
+      "value": "보정요구서",
+      "scope": {
+        "offices": ["KR"],
+        "ipTypes": ["PATENT"]
+      },
+      "effective": {
+        "from": "1900-01-01"
+      },
+      "actionTypeCode": "ACTION.INVITATION_TO_REMEDY_DEFICIENCIES_IN_APPLICATION_DOCUMENTS",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "fixtures": ["email/KR/email-signals-kr/EML-KR-007"],
+      "citation": {
+        "authorityCode": "KIPO-EXAM-GUIDE-5",
+        "part": "general",
+        "locator": "KIPO examination guidelines part 5 (procedure): 보정요구서",
+        "url": "https://www.kipo.go.kr/upload/mobile/exammanual/pdf/exammanual_05.pdf"
+      }
+    },
+    {
+      "id": "KR-PAT-0006",
+      "source": "OFFICE_KR",
+      "signalKind": "titlePhrase",
+      "precedence": "titlePhrase",
+      "matchMode": "phrase",
+      "value": "보완요구서",
+      "scope": {
+        "offices": ["KR"],
+        "ipTypes": ["PATENT"]
+      },
+      "effective": {
+        "from": "1900-01-01"
+      },
+      "actionTypeCode": "ACTION.INVITATION_TO_REMEDY_DEFICIENCIES_IN_APPLICATION_DOCUMENTS",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "fixtures": ["email/KR/email-signals-kr/EML-KR-008"],
+      "citation": {
+        "authorityCode": "KIPO-EXAM-GUIDE-5",
+        "part": "general",
+        "locator": "KIPO examination guidelines part 5 (procedure): 보완요구서",
+        "url": "https://www.kipo.go.kr/upload/mobile/exammanual/pdf/exammanual_05.pdf"
+      }
+    }
+  ]
+}

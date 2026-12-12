@@ -1,0 +1,21 @@
+{
+  "schemaVersion": "1.0",
+  "id": "NTC-NEG-COURT-004",
+  "synthetic": true,
+  "channel": "email",
+  "email": {
+    "from": "Court Notices <cmecf-noreply@ecf.westmarch-district.example>",
+    "to": [
+      "docketing@ashgrove-whitlow.example"
+    ],
+    "sentAt": "2026-08-28T16:19:00Z",
+    "subject": "Appeal docketed: Case No. 26-1042",
+    "body": "The court of appeals has docketed the appeal in the above matter. Briefing will follow the clerk's schedule. The panel will be assigned by random draw. The earlier judgment concerned a copyright licensing contract; first brief due 22 Apr 2026."
+  },
+  "label": {
+    "kind": "negative",
+    "negativeCategory": "other-court",
+    "route": "ignore",
+    "routeReason": "Court e-filing notice; handled by the court e-filing detector, not the office-notice signal map."
+  }
+}

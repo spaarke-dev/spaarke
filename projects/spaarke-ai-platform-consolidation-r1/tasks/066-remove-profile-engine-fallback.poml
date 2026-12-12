@@ -1,0 +1,124 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task id="066" project="spaarke-ai-platform-consolidation-r1">
+  <metadata>
+    <title>Remove the profile engine fallback; reconcile seed sets</title>
+    <phase>6 Durable</phase>
+    <gate>after 020 and 032; dev check</gate>
+    <status>completed</status>
+    <rigor>FULL</rigor>
+    <rigor-reason>Tags include bff-api; deletes a node-engine branch from AppOnlyAnalysisService.cs and adds a guard test.</rigor-reason>
+    <model-tier>sonnet</model-tier>
+    <model-tier-reason>Deletes a mostly dead branch beside an existing canonical path (`ProfileViaLinearActionAsync`), gated by an explicit dev check; the seed fix is a data edit with a clear issue (#3661).</model-tier-reason>
+    <effort>high</effort>
+    <parallel-group>E</parallel-group>
+    <parallel-safe>true</parallel-safe>
+    <deps>020, 032</deps>
+    <tags>bff-api, ai, refactoring</tags>
+  </metadata>
+
+  <prompt>After a read-only dev check that no Binding or job routes document profiling to a playbook other than "Document Profile", prove parity on recorded inputs, then delete the node-engine fallback in `AppOnlyAnalysisService` so profiling runs only on the direct-Action spine. Reconcile the two playbook seed sets (#3661) into one with unique PB ids, guarded by an ArchTest.</prompt>
+  <role>SPAARKE platform developer. Follow ADRs strictly. Expert in the app-only document-profile pipeline and the AI seed data.</role>
+  <goal>`AppOnlyAnalysisService` has no `ExecuteAppOnlyAsync` call and no playbook/node fallback after the direct-Action branch; a non-default name returns a stable failure; its FR-07 baseline entry is removed; one playbook seed set with unique ids, enforced by a blocking test.</goal>
+
+  <context>
+    <background>FR-28, #3661, NFR-06. Design §4: "Document Profile" already runs on `ActionRunner` (`AppOnlyAnalysisService.cs:641-650`); the engine branch (`:668-680` → `ExecuteNodeBasedAnalysisAsync`, call at `:921`) and the no-node tool path (`:682` on) run only for a non-default name or when the AI seams are absent. Producers: `AppOnlyDocumentAnalysisJobHandler.cs:87` (optional payload `PlaybookName`); `DocumentOperationsEndpoints.cs:641` and `ProfileSummaryWorker.cs:181` (default). 032 first deletes `AnalyzeDocumentFromStreamAsync` and `AnalyzeEmailAsync` here. Seeds: `scripts/seed-data/playbooks.json` (5 playbooks; `Deploy-Playbooks.ps1`; authoritative per `manifest.yaml:183`) and `scripts/seed-data/ai-content/sprk_analysisplaybook.json` (12; reuses PB-002/010/012; exported by `Export-AiContent.ps1`; embedded in `Sprk.Provisioning.ControlPlane.Core` for the H12a seed chain).</background>
+    <relevant-files>
+      <file role="modify">src/server/api/Sprk.Bff.Api/Services/Ai/AppOnlyAnalysisService.cs</file>
+      <file role="modify">tests/unit/Sprk.Bff.Api.Tests/Services/Ai/AppOnlyAnalysisServiceResolveTests.cs</file>
+      <file role="modify">scripts/seed-data/playbooks.json</file>
+      <file role="modify">scripts/seed-data/ai-content/sprk_analysisplaybook.json</file>
+      <file role="new">tests/integration/seam/Ai/EngineCallers/ProfileFallbackParityTests.cs</file>
+      <file role="new">tests/Spaarke.ArchTests/PlaybookSeedIdUniquenessTests.cs</file>
+      <file role="canonical-reference">src/server/api/Sprk.Bff.Api/Services/Ai/Jobs/AppOnlyDocumentAnalysisJobHandler.cs</file>
+      <file role="canonical-reference">scripts/seed-data/manifest.yaml</file>
+      <file role="canonical-reference">src/server/services/Sprk.Provisioning.ControlPlane.Core/Handlers/AiSeedChain/H12aAiSeedChainHandler.cs</file>
+    </relevant-files>
+    <dependencies>
+      <dependency task="020" status="pending">FR-07 ratchet and baseline</dependency>
+      <dependency task="032" status="pending">Dead stream/email methods removed from AppOnlyAnalysisService.cs first</dependency>
+    </dependencies>
+  </context>
+
+  <constraints>
+    <constraint source="project">Scope: the dev check gates the deletion. Read-only on dev, results in notes first; no dev data change without the owner's go via uac-r2.</constraint>
+    <constraint source="project">Scope: `ExecutePlaybookAnalysisAsync`. The parity test passes before the fallback is deleted (NFR-06); default-name output unchanged.</constraint>
+    <constraint source="ADR-039">Scope: this change. No node-engine capability added; one profiling path afterwards.</constraint>
+    <constraint source="ADR-015">Scope: logs, fixtures, notes. Ids, counts, outcome codes only.</constraint>
+    <constraint source="project">Scope: `scripts/seed-data/ai-content/**`. It seeds new customer stamps via the provisioning control plane; agree the change with customer-provisioning-orchestration-r1 before merge.</constraint>
+    <constraint source="project">The implementer states the Placement Justification in the PR (`.claude/constraints/bff-extensions.md`) and verifies BFF publish size ≤ 60 MB with the per-task delta (`.claude/constraints/azure-deployment.md`).</constraint>
+    <constraint source="project">Scope: coordination. Tell mcp-r2 and intake-r1 when the FR-07 baseline shrinks; check PR #1507 before touching `AnalysisServicesModule.cs`; run `/conflict-check`.</constraint>
+  </constraints>
+
+  <knowledge>
+    <files>
+      <file>.claude/constraints/api.md</file>
+      <file>.claude/constraints/ai.md</file>
+      <file>.claude/constraints/testing.md</file>
+      <file>src/server/api/Sprk.Bff.Api/CLAUDE.md</file>
+      <file>.claude/adr/ADR-039-grounded-execution-closed-catalogs.md</file>
+      <file>.claude/adr/ADR-043-ai-capability-execution-spine.md</file>
+      <file>.claude/adr/ADR-015-ai-data-governance.md</file>
+      <file>docs/adr/ADR-038-testing-strategy.md</file>
+      <file>scripts/seed-data/README.md</file>
+    </files>
+    <patterns>
+      <pattern name="Direct-Action profiling" location="src/server/api/Sprk.Bff.Api/Services/Ai/AppOnlyAnalysisService.cs">`ProfileViaLinearActionAsync` (:547) stays.</pattern>
+      <pattern name="Repo-file guard" location="tests/Spaarke.ArchTests/IntakeEngineTimeoutFloorAgreementTests.cs">ArchTest that reads repo files.</pattern>
+      <pattern name="Endpoint definition and filters" location=".claude/patterns/api/endpoint-filters.md">API tag mapping (see also api/endpoint-definition.md).</pattern>
+      <pattern name="Streaming endpoints" location=".claude/patterns/ai/streaming-endpoints.md">AI tag mapping.</pattern>
+    </patterns>
+  </knowledge>
+
+  <steps mode="directional">
+    <step order="1">Dev check (read-only): list `sprk_playbookconsumer` rows for `document-profile`; list app-only analysis jobs (`sprk_processingjob`, last 30 days) whose payload `PlaybookName` is set and not "Document Profile". Record both. Ask the owner to run them if this session lacks dev read access.</step>
+    <step order="2">Record inputs: synthetic documents with recorded Action output; capture today's result and profile fields for the default name.</step>
+    <step order="3">Write `ProfileFallbackParityTests`: default-name results equal the recording; a non-default name returns a stable failure with no `IPlaybookOrchestrationService` call.</step>
+    <step order="4">Delete everything in `ExecutePlaybookAnalysisAsync` after the direct-Action branch, `ExecuteNodeBasedAnalysisAsync`, the node-output extractors and unused constructor dependencies; absent AI seams return a stable failure. Remove the FR-07 baseline entry.</step>
+    <step order="5">Seeds: map both sets id by id in notes; keep `playbooks.json` as the source per `manifest.yaml`, give each playbook one unique PB id, and align the ai-content set with provisioning.</step>
+    <step order="6">Write `PlaybookSeedIdUniquenessTests` (blocking): fails when one PB id names two playbooks across the seed files. Seeding proof: plant a duplicate, confirm it fails, restore.</step>
+    <step order="7">Run tests: parity, AppOnlyAnalysisServiceResolveTests, tests/Spaarke.ArchTests, Sprk.Provisioning.ControlPlane.Tests.</step>
+    <step order="8">Update TASK-INDEX.md: change this task's status cell to `✅ [done]`.</step>
+    <step order="9">If any deviations from plan, document in projects/spaarke-ai-platform-consolidation-r1/notes/</step>
+  </steps>
+
+  <escalation>
+    <trigger>If the dev check finds a Binding or job routing profiling to another playbook name, STOP and escalate; do not delete the fallback.</trigger>
+    <trigger>If the seed sets disagree on what a PB id means and `manifest.yaml` does not settle it, STOP and ask the owner which set is authoritative.</trigger>
+    <trigger>If changing `ai-content/` would change what an existing customer stamp receives, STOP and agree it with customer-provisioning-orchestration-r1 first.</trigger>
+  </escalation>
+
+  <justification>
+    <existing>CAPABILITY-INDEX: no seed-id check row. notes/reuse-scan.md row 9 (ratchet pattern); nearest guard: `IntakeEngineTimeoutFloorAgreementTests`.</existing>
+    <extension>No: no existing test reads the playbook seed files; the guard is new, the pattern reused.</extension>
+    <cost-of-doing-nothing>Without the parity test NFR-06 blocks the deletion; without the guard the seed sets drift again and reuse PB ids (#3661), corrupting the node-engine inventory.</cost-of-doing-nothing>
+  </justification>
+
+  <tools>
+    <tool name="dotnet">Build and test Sprk.Bff.Api, Sprk.Bff.Api.Tests, Spaarke.ArchTests, provisioning tests</tool>
+    <tool name="terminal">Read-only dev queries</tool>
+  </tools>
+
+  <outputs>
+    <output type="code">src/server/api/Sprk.Bff.Api/Services/Ai/AppOnlyAnalysisService.cs</output>
+    <output type="data">scripts/seed-data/playbooks.json</output>
+    <output type="test">tests/integration/seam/Ai/EngineCallers/ProfileFallbackParityTests.cs</output>
+    <output type="test">tests/Spaarke.ArchTests/PlaybookSeedIdUniquenessTests.cs</output>
+    <output type="docs">projects/spaarke-ai-platform-consolidation-r1/notes/066-profile-fallback-and-seeds.md</output>
+  </outputs>
+
+  <acceptance-criteria>
+    <criterion testable="true">The dev check results are recorded before the deletion commit and show no non-default routing.</criterion>
+    <criterion testable="true">For the default name, the parity test shows unchanged profile fields and result on the recorded inputs.</criterion>
+    <criterion testable="true">Negative: a non-default name, or missing AI seams, returns a stable failed result and makes no node-engine call.</criterion>
+    <criterion testable="true">`AppOnlyAnalysisService.cs` has no `ExecuteAppOnlyAsync` call; the FR-07 baseline entry is removed and the ratchet passes.</criterion>
+    <criterion testable="true">`PlaybookSeedIdUniquenessTests` passes on the reconciled seeds and fails on a planted duplicate (seeding proof recorded).</criterion>
+    <criterion testable="true">Cover the stated contract plus the edge cases named above; anything beyond needs a one-line justification in task notes.</criterion>
+  </acceptance-criteria>
+
+  <notes>Spec FR-28, NFR-06; #3661; design §4, §5.4. Line numbers shift after 032; locate by method name.</notes>
+
+  <execution>
+    <skill>.claude/skills/task-execute/SKILL.md</skill>
+    <protocol>Before starting, load all files listed in &lt;knowledge&gt;&lt;files&gt;. Follow task-execute for the pre-execution checklist.</protocol>
+  </execution>
+</task>

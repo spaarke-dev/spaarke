@@ -81,6 +81,113 @@ def labels(issue):
     return ", ".join(f"`{n}`" for n in names[:4]) or ""
 
 
+# ---- triage status of an alert -------------------------------------------------------------------------------------
+# Who is fixing an open alert, read from what the triage process already writes on GitHub (docs/procedures/
+# ci-cd-workflow.md, "Quality alerts"): a claim comment carrying CLAIM_MARKER, then a fix PR that names the alert
+# ("#<n>" in its title, a fixes/closes/resolves "#<n>" in its body, or a branch fix/<n>-...). Only activity since the
+# alert last started failing counts: an alert that reopens is untriaged again until someone claims it.
+CLAIM_MARKER = "<!-- quality-alert-claim -->"
+REOPEN_MARKER = "Failing again (reopened)"
+TRIAGE_DUE_HOURS = 24      # an alert failing this long with no claim or PR is flagged
+PR_IDLE_HOURS = 48         # an open fix PR not updated for this long is flagged
+TRIAGE_TASK_DUE_HOURS = 36  # no claim on any open alert for this long: the daily triage may not be running
+FAILING = {"FAILURE", "CANCELLED", "TIMED_OUT", "ACTION_REQUIRED", "STARTUP_FAILURE", "ERROR"}
+PENDING = {"PENDING", "QUEUED", "IN_PROGRESS", "WAITING", "REQUESTED", "EXPECTED"}
+
+
+def episode_start(alert, comments):
+    """When the alert last started failing: opened, or its latest "Failing again (reopened)" comment."""
+    start = ts(alert["createdAt"])
+    for c in comments:
+        if REOPEN_MARKER in (c.get("body") or ""):
+            start = max(start, ts(c["createdAt"]))
+    return start
+
+
+def latest_claim(comments, since=None):
+    """(time, branch or "") of the newest claim comment at or after `since`, or None."""
+    best = None
+    for c in comments:
+        body = c.get("body") or ""
+        if CLAIM_MARKER not in body:
+            continue
+        at = ts(c["createdAt"])
+        if since is not None and at < since:
+            continue
+        if best is None or at > best[0]:
+            m = re.search(r"branch\s+`?([\w./-]+)", body)
+            best = (at, m.group(1).rstrip(".") if m else "")
+    return best
+
+
+def names_alert(pr, number):
+    n = re.escape(str(number))
+    if re.search(rf"(?<![\w#])#{n}(?!\d)", pr.get("title") or ""):
+        return True
+    if re.search(rf"\b(fix(?:e[sd])?|close[sd]?|resolve[sd]?)\b\s*:?\s+#{n}(?!\d)", pr.get("body") or "", re.I):
+        return True
+    return (pr.get("headRefName") or "").startswith(f"fix/{number}-")
+
+
+def checks_summary(rollup):
+    """'✅ checks pass' / '⏳ n pending' / '❌ n failing' from a PR's statusCheckRollup (None: unknown)."""
+    if rollup is None:
+        return "checks unknown"
+    failing = pending = 0
+    for c in rollup:
+        state = (c.get("conclusion") or c.get("state") or "").upper()
+        status = (c.get("status") or "").upper()
+        if state in FAILING:
+            failing += 1
+        elif state in PENDING or (status and status != "COMPLETED"):
+            pending += 1
+    if failing:
+        return f"❌ {failing} check(s) failing"
+    if pending:
+        return f"⏳ {pending} check(s) pending"
+    return "✅ checks pass" if rollup else "⏳ no checks yet"
+
+
+def hours(delta):
+    return int(delta.total_seconds() // 3600)
+
+
+def age_text(h):
+    return f"{h // 24}d" if h >= 48 else f"{h}h"
+
+
+def triage_status(alert, comments, open_prs, merged_prs, now):
+    """(status, fix PR cell) for one open alert. open_prs need checks: a 'rollup' key (list or None)."""
+    number = alert["number"]
+    start = episode_start(alert, comments)
+    mine_open = sorted((p for p in open_prs if names_alert(p, number)), key=lambda p: p["number"])
+    if mine_open:
+        cells, worst = [], ""
+        for p in mine_open:
+            summary = checks_summary(p.get("rollup"))
+            idle = hours(now - ts(p["updatedAt"]))
+            flag = f" ⚠️ idle {age_text(idle)}" if idle >= PR_IDLE_HOURS else ""
+            cells.append(f"[#{p['number']}]({p['url']}){' (draft)' if p.get('isDraft') else ''}: {summary}{flag}")
+            worst = worst or flag
+        return ("🔧 fix PR open" + (" ⚠️ stalled" if worst else ""), "<br>".join(cells))
+    mine_merged = [p for p in merged_prs if names_alert(p, number) and p.get("mergedAt") and ts(p["mergedAt"]) >= start]
+    if mine_merged:
+        p = max(mine_merged, key=lambda p: p["mergedAt"])
+        return (f"✅ fix merged {day(p['mergedAt'])}: waits for the check's next run", f"[#{p['number']}]({p['url']}) merged")
+    claim = latest_claim(comments, since=start)
+    if claim:
+        at, branch = claim
+        waited = hours(now - at)
+        where = f" (`{branch}`)" if branch else ""
+        if waited >= TRIAGE_DUE_HOURS:
+            return (f"⚠️ claimed {at.strftime('%m-%d %H:%M')}{where}, no PR after {age_text(waited)}", "")
+        return (f"🔍 claimed {at.strftime('%m-%d %H:%M')}{where}: being fixed", "")
+    failing = hours(now - start)
+    if failing >= TRIAGE_DUE_HOURS:
+        return (f"⚠️ untriaged for {age_text(failing)}", "")
+    return ("🆕 not triaged yet", "")
+
+
 def table(header, rows, empty):
     if not rows:
         return [empty]
@@ -112,13 +219,52 @@ def main():
     alerts = [i for i in open_issues if any(l["name"] == ALERT_LABEL for l in i["labels"])]
     md.append(f"## 🔴 Open quality alerts ({len(alerts)})")
     md.append("")
+    open_prs, merged_prs = [], []
+    if alerts:
+        pr_fields = "number,title,body,url,headRefName,updatedAt,isDraft"
+        open_prs = gh_json("pr", "list", "--state", "open", "--limit", str(LIST_LIMIT), "--json", pr_fields, default=None)
+        since14 = (NOW - timedelta(days=14)).strftime("%Y-%m-%d")
+        merged_prs = gh_json("pr", "list", "--state", "merged", "--search", f"merged:>={since14}", "--limit", "300",
+                             "--json", pr_fields + ",mergedAt", default=None)
+        if open_prs is None or merged_prs is None:
+            md.append("⚠️ Could not list pull requests: the fix status below may miss a fix PR.")
+            md.append("")
+            open_prs, merged_prs = open_prs or [], merged_prs or []
+        alert_numbers = [a["number"] for a in alerts]
+        for p in open_prs:
+            if any(names_alert(p, n) for n in alert_numbers):
+                view = gh_json("pr", "view", str(p["number"]), "--json", "statusCheckRollup", default=None)
+                p["rollup"] = view.get("statusCheckRollup") if view else None
     rows = []
+    newest_claim = None
     for i in sorted(alerts, key=lambda x: x["number"]):
         m = re.search(r"first-seen=(\d{4}-\d{2}-\d{2})", i.get("body") or "")
         since = m.group(1) if m else day(i["createdAt"])
-        rows.append([link(i), cell(i["title"].replace("🔴 Quality alert: ", "")), since, who(i), day(i["updatedAt"])])
-    md += table(["Alert", "Check", "Failing since", "Assignee", "Last updated"], rows,
+        view = gh_json("issue", "view", str(i["number"]), "--json", "comments", default=None)
+        if view is None:
+            status, fix = "⚠️ could not read the alert's comments", ""
+        else:
+            comments = view.get("comments") or []
+            status, fix = triage_status(i, comments, open_prs, merged_prs, NOW)
+            claim = latest_claim(comments)
+            if claim and (newest_claim is None or claim[0] > newest_claim):
+                newest_claim = claim[0]
+        rows.append([link(i), cell(i["title"].replace("🔴 Quality alert: ", "")), since, status, fix or "—",
+                     who(i), day(i["updatedAt"])])
+    md += table(["Alert", "Check", "Failing since", "Fix status", "Fix PR", "Assignee", "Last updated"], rows,
                 "✅ None open: every alerting check passed its last run.")
+    if alerts:
+        md.append("")
+        last = newest_claim.strftime("%Y-%m-%d %H:%M UTC") if newest_claim else "none on any open alert"
+        if newest_claim is None or hours(NOW - newest_claim) >= TRIAGE_TASK_DUE_HOURS:
+            md.append(f"⚠️ **No triage claim in {TRIAGE_TASK_DUE_HOURS}h+** (latest: {last}). "
+                      "Is the daily `quality-alert-triage` task running?")
+            md.append("")
+        md.append(f"_Latest triage claim: {last}. Fix status reads the alert's claim comment "
+                  "(`quality-alert-claim` marker) and the PRs that name it (`#n` in the title, fixes/closes `#n` "
+                  "in the body, or branch `fix/n-…`), counting only activity since the alert last started failing. "
+                  f"⚠️ marks an alert untriaged, or claimed with no PR, after {TRIAGE_DUE_HOURS}h, and a fix PR "
+                  f"idle for {PR_IDLE_HOURS}h._")
     md.append("")
 
     # 2. Nightly checks

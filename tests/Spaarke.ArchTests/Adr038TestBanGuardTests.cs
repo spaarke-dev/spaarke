@@ -104,7 +104,7 @@ public class Adr038TestBanGuardTests
                 continue;   // holds the control fixtures — see ThisGuardFileName
             }
 
-            var text = StripComments(File.ReadAllText(file));
+            var text = StripComments(SourceScan.ReadText(file));
 
             foreach (Match m in CtorNullCheckAct.Matches(text))
             {
@@ -144,7 +144,7 @@ public class Adr038TestBanGuardTests
     {
         var offenders = SourceScan.TestSourceFiles()
             .Where(f => !Path.GetFileName(f).Equals(ThisGuardFileName, StringComparison.Ordinal))
-            .Where(f => HttpMessageHandlerMock.IsMatch(StripComments(File.ReadAllText(f))))
+            .Where(f => HttpMessageHandlerMock.IsMatch(StripComments(SourceScan.ReadText(f))))
             .Select(f => SourceScan.Relative(f).Replace('\\', '/'))
             .Order()
             .ToList();
@@ -310,7 +310,7 @@ public class Adr038TestBanGuardTests
     private static List<string> TestFilesWhere(Func<string, bool> predicate)
         => SourceScan.TestSourceFiles()
             .Where(f => !Path.GetFileName(f).Equals(ThisGuardFileName, StringComparison.Ordinal))
-            .Where(f => predicate(StripComments(File.ReadAllText(f))))
+            .Where(f => predicate(StripComments(SourceScan.ReadText(f))))
             .Select(f => SourceScan.Relative(f).Replace('\\', '/'))
             .Order()
             .ToList();

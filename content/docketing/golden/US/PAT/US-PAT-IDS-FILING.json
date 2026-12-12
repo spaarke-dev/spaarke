@@ -1,0 +1,93 @@
+{
+  "schemaVersion": "rule-golden-v1",
+  "ruleKey": "US-PAT-IDS-FILING",
+  "description": "Draft - not counsel-verified. IDS window from the filing date (legacy 47). Synthetic facts; dates computed by hand on the USPTO calendar (task 204) and checked independently.",
+  "asOf": "2026-12-08",
+  "calendarKnownAt": "2026-12-08T12:00:00Z",
+  "facts": {
+    "asset.office.st3Code": "US",
+    "asset.ipType": "PATENT",
+    "asset.filingType.code": "US-PAT-UTIL"
+  },
+  "cases": [
+    {
+      "key": "filed",
+      "title": "Three months from the filing date",
+      "source": "37 CFR 1.97(b)(1); rule US-PAT-IDS-FILING",
+      "action": {
+        "typeCode": "ASSET.FILING.RECORDED",
+        "baseDate": "2027-01-29"
+      },
+      "facts": {
+        "asset.dates.filing": "2027-01-29"
+      },
+      "expect": {
+        "tasks": [
+          {
+            "member": "due",
+            "taskType": "PAT.IDS.FILE",
+            "class": "Mandatory",
+            "computed": "2027-04-29",
+            "due": "2027-04-29"
+          }
+        ]
+      }
+    },
+    {
+      "key": "filed-month-end",
+      "title": "Filed 30 Nov: three months clamp to 28 Feb 2027 (Sunday) and roll",
+      "source": "37 CFR 1.97(b)(1); 35 U.S.C. 21(b); rule US-PAT-IDS-FILING",
+      "action": {
+        "typeCode": "ASSET.FILING.RECORDED",
+        "baseDate": "2026-11-30"
+      },
+      "facts": {
+        "asset.dates.filing": "2026-11-30"
+      },
+      "expect": {
+        "tasks": [
+          {
+            "member": "due",
+            "taskType": "PAT.IDS.FILE",
+            "class": "Mandatory",
+            "computed": "2027-02-28",
+            "due": "2027-03-01"
+          }
+        ]
+      }
+    },
+    {
+      "key": "national-stage-excluded",
+      "title": "Negative: a national stage application uses US-PAT-IDS-NATIONAL-STAGE",
+      "source": "37 CFR 1.97(b)(2); rule US-PAT-IDS-FILING match tests",
+      "action": {
+        "typeCode": "ASSET.FILING.RECORDED",
+        "baseDate": "2027-01-29"
+      },
+      "facts": {
+        "asset.dates.filing": "2027-01-29",
+        "asset.filingType.code": "US-PAT-NS"
+      },
+      "expect": {
+        "tasks": []
+      }
+    },
+    {
+      "key": "pct-not-us",
+      "title": "Negative: a filing recorded on a PCT application is outside the US scope",
+      "source": "rule US-PAT-IDS-FILING scope (US)",
+      "action": {
+        "typeCode": "ASSET.FILING.RECORDED",
+        "baseDate": "2027-01-29"
+      },
+      "facts": {
+        "asset.dates.filing": "2027-01-29",
+        "asset.office.st3Code": "WO",
+        "asset.filingType.code": "WO-PAT-PCT"
+      },
+      "expect": {
+        "tasks": []
+      }
+    }
+  ]
+}

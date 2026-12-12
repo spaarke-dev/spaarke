@@ -1,0 +1,15 @@
+{
+  "engine": "ooxml_redline",
+  "report_version": 1,
+  "edits_total": 19,
+  "edits_applied": 18,
+  "refused": [
+    {
+      "edit": 2,
+      "code": "not_found"
+    }
+  ],
+  "bookmarks_refused": [],
+  "notes_total": 0,
+  "notes_refused": []
+}

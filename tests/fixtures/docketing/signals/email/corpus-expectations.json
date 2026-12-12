@@ -1,0 +1,62 @@
+{
+  "schemaVersion": "1.0",
+  "synthetic": true,
+  "channel": "email",
+  "purpose": "How the task 012 corpus Action types read against the release catalogs (task 209). The corpus codes are task 012 proposals and are not renamed (tests/eval/docketing-extraction reads them); this table translates them. A null catalogCode means the catalog has no such Action: the item must stay unresolved, and the test fails as soon as a catalog defines the code, so the map is not forgotten.",
+  "actionTypes": [
+    { "corpusCode": "US.PAT.ABANDONED.NOTICE", "catalogCode": "US.PAT.ABANDONED.NOTICE" },
+    {
+      "corpusCode": "US.PAT.FILING.RECEIPT",
+      "catalogCode": null,
+      "reason": "no catalog Action for the filing receipt; the receipt date is not the filing date (G209-01, G209-08)"
+    },
+    {
+      "corpusCode": "US.PAT.ISSUE.NOTIFICATION",
+      "catalogCode": null,
+      "reason": "no catalog Action for the issue notification (G209-08)"
+    },
+    {
+      "corpusCode": "US.PAT.MAINTFEE.REMINDER.MAILED",
+      "catalogCode": null,
+      "reason": "no catalog Action for the maintenance-fee reminder (G209-08)"
+    },
+    { "corpusCode": "US.PAT.MISSINGPARTS.MAILED", "catalogCode": "US.PAT.MISSINGPARTS.MAILED" },
+    { "corpusCode": "US.PAT.NOA.MAILED", "catalogCode": "US.PAT.NOA.MAILED" },
+    {
+      "corpusCode": "US.PAT.OA.ADVISORY.MAILED",
+      "catalogCode": null,
+      "reason": "no catalog Action for the advisory action (G209-08); the corpus code ADVS is probably CTAV"
+    },
+    { "corpusCode": "US.PAT.OA.FINAL.MAILED", "catalogCode": "US.PAT.OA.FINAL.MAILED" },
+    { "corpusCode": "US.PAT.OA.NONFINAL.MAILED", "catalogCode": "US.PAT.OA.NONFINAL.MAILED" },
+    { "corpusCode": "US.PAT.OA.RESTRICTION.MAILED", "catalogCode": "US.PAT.OA.RESTRICTION.MAILED" },
+    { "corpusCode": "US.TM.ABANDONED.NOTICE", "catalogCode": "US.TM.ABANDONED.NOTICE" },
+    { "corpusCode": "US.TM.NOA.ISSUED", "catalogCode": "US.TM.NOA.ISSUED" },
+    { "corpusCode": "US.TM.OA.FINAL.ISSUED", "catalogCode": "US.TM.OA.FINAL.ISSUED" },
+    { "corpusCode": "US.TM.OA.NONFINAL.ISSUED", "catalogCode": "US.TM.OA.ISSUED" },
+    {
+      "corpusCode": "US.TM.POSTREG.OA.ISSUED",
+      "catalogCode": null,
+      "reason": "no catalog Action for the post-registration Office action (G207-03, G209-08)"
+    },
+    { "corpusCode": "US.TM.PUBLICATION.NOTICE", "catalogCode": "US.TM.PUBLISHED" },
+    { "corpusCode": "US.TM.REGISTRATION.CERTIFICATE", "catalogCode": "ASSET.REGISTRATION.RECORDED" },
+    {
+      "corpusCode": "US.TM.SUSPENSION.NOTICE",
+      "catalogCode": null,
+      "reason": "no catalog Action for the suspension notice (G209-08)"
+    }
+  ],
+  "unresolvedTitles": [
+    { "title": "Final Office Action", "reason": "title shared by patent and trademark notices (G209-02)" },
+    { "title": "Notice of Abandonment", "reason": "title shared by patent and trademark notices (G209-02)" },
+    {
+      "title": "Notice of Publication",
+      "reason": "the notice date is not the publication date the opposition period counts from (G209-01)"
+    },
+    {
+      "title": "Notice of Publication Under 12(a)",
+      "reason": "the notice date is not the publication date the opposition period counts from (G209-01)"
+    }
+  ]
+}

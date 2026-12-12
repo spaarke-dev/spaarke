@@ -1,0 +1,120 @@
+{
+  "schemaVersion": "1.0",
+  "domain": "Docketing",
+  "ruleKey": "MULTI-TM-L1918",
+  "version": 1,
+  "title": "Opposition Period begins thru Registration (migrated legacy rule 1918)",
+  "description": "Draft - not counsel-verified. Migrated by task 203 from the legacy rules listed in migratedFrom; codes are proposals and every roll is new content.",
+  "ruleType": "DeadlineFamily",
+  "assurance": "migrated-draft",
+  "migratedFrom": [1918],
+  "migrationConfidence": "low",
+  "gaps": ["MG-02", "MG-03", "MG-07", "MG-08", "MG-10", "MS-07", "MS-15"],
+  "effective": {
+    "from": "1900-01-01"
+  },
+  "governingDate": {
+    "kind": "assetDate",
+    "fact": "asset.dates.publication"
+  },
+  "scope": {
+    "offices": [
+      "AM",
+      "AU",
+      "BD",
+      "BE",
+      "BM",
+      "CA",
+      "CR",
+      "CT",
+      "CV",
+      "CY",
+      "DK",
+      "DM",
+      "EE",
+      "ES",
+      "FI",
+      "FK",
+      "FR",
+      "GB",
+      "GH",
+      "GT",
+      "HT",
+      "IM",
+      "IS",
+      "JM",
+      "KR",
+      "LR",
+      "MA",
+      "MO",
+      "MU",
+      "MW",
+      "MY",
+      "NA",
+      "NG",
+      "NI",
+      "PA",
+      "PK",
+      "PT",
+      "RO",
+      "SC",
+      "SG",
+      "SV",
+      "TZ",
+      "ZM",
+      "ZW"
+    ],
+    "ipTypes": ["TRADEMARK"]
+  },
+  "match": {
+    "trigger": "ASSET.PUBLICATION.RECORDED",
+    "tests": [
+      {
+        "attr": "asset.filingType.routeCode",
+        "test": "in",
+        "values": ["NATIONAL"]
+      },
+      {
+        "attr": "asset.filingType.code",
+        "test": "in",
+        "values": ["XX-TM-APP", "XX-TM-DIV"]
+      }
+    ]
+  },
+  "hitPolicy": "Unique",
+  "slot": "MULTI-TM-L1918",
+  "members": [
+    {
+      "key": "due",
+      "taskType": "TASK.OPPOSITION_PERIOD_BEGINS_THRU_REGISTRATION",
+      "class": "Mandatory",
+      "closureGroup": "MAIN",
+      "closeMode": "confirm",
+      "activation": {
+        "on": "trigger"
+      },
+      "gate": "Auto",
+      "formula": [
+        {
+          "op": "anchor",
+          "kind": "assetDate",
+          "fact": "asset.dates.publication"
+        },
+        {
+          "op": "roll",
+          "mode": "none"
+        }
+      ],
+      "terminal": true
+    }
+  ],
+  "closureGroups": [
+    {
+      "code": "MAIN",
+      "policy": "each",
+      "closeGate": "Confirm",
+      "inferred": true
+    }
+  ],
+  "sources": []
+}

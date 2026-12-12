@@ -78,13 +78,13 @@ public sealed class BudgetInquiryComposerAndLinkTests
     {
         var users = new Users()
             .On($"sprk_matters({Matter:D})", new { _sprk_assignedlawfirm1_value = Firm.ToString("D") })
-            .On($"sprk_organizations({Firm:D})", new { _sprk_primarycontact1_value = Contact1.ToString("D"), _sprk_primarycontact2_value = Contact2.ToString("D") })
+            .On($"sprk_organizations({Firm:D})", new { sprk_organizationname = "Acme Law LLP", _sprk_primarycontact1_value = Contact1.ToString("D"), _sprk_primarycontact2_value = Contact2.ToString("D") })
             .On($"contacts({Contact1:D})", new { emailaddress1 = (string?)null, fullname = "No Mail" })
             .On($"contacts({Contact2:D})", new { emailaddress1 = "lead@firm.example", fullname = "Lead Counsel" });
 
         var recipient = await Access(users).ReadInquiryRecipientAsync(InquiryPlan(), Allowed(), CancellationToken.None);
 
-        recipient.Should().Be(new OutsideFirmContact(Contact2, "Lead Counsel", "lead@firm.example"));
+        recipient.Should().Be(new OutsideFirmContact(Contact2, "Lead Counsel", "lead@firm.example", Firm, "Acme Law LLP"));
         users.Gets.Should().OnlyContain(p => p.StartsWith("sprk_matters(") || p.StartsWith("sprk_organizations(") || p.StartsWith("contacts("),
             "every read is the caller's own, through the caller's client");
     }
@@ -140,6 +140,99 @@ public sealed class BudgetInquiryComposerAndLinkTests
         response.Actions[0].PrefillTo.Should().ContainSingle().Which.Should().Be(new DecisionRecipientDto(Contact2, "Lead Counsel", "lead@firm.example"));
         response.Actions[1].PrefillTo.Should().BeNull();
         DecisionPlanResponse.From(Guid.NewGuid(), DecisionLane.Decide, Guid.NewGuid(), plan).Actions[0].PrefillTo.Should().BeNull();
+    }
+
+    // =================================================================================================
+    // Addressee firm pre-fill (issue #3549, DI-194): the firm whose contact supplied the To pre-fill, and only then
+    // =================================================================================================
+
+    [Fact]
+    public async Task Firm_prefill_is_carried_on_the_inquiry_when_the_firms_contact_supplied_To()
+    {
+        var users = new Users()
+            .On($"sprk_matters({Matter:D})", new { _sprk_assignedlawfirm1_value = Firm.ToString("D") })
+            .On($"sprk_organizations({Firm:D})", new { sprk_organizationname = " Acme Law LLP ", _sprk_primarycontact1_value = Contact1.ToString("D") })
+            .On($"contacts({Contact1:D})", new { emailaddress1 = "lead@firm.example", fullname = "Lead Counsel" });
+
+        var recipient = await Access(users).ReadInquiryRecipientAsync(InquiryPlan(), Allowed(), CancellationToken.None);
+        var response = DecisionPlanResponse.From(Guid.NewGuid(), DecisionLane.Decide, Guid.NewGuid(), Plan("send-budget-inquiry"), inquiryRecipient: recipient);
+
+        response.Actions[0].PrefillTo.Should().ContainSingle();
+        response.Actions[0].PrefillFirm.Should().Be(new DecisionLookupPrefillDto(Firm, "Acme Law LLP"));
+        users.Gets.Count(g => g.StartsWith("sprk_organizations(")).Should().Be(1, "the firm name rides the request the contact resolver already makes");
+    }
+
+    [Fact]
+    public async Task Firm_prefill_is_none_when_the_firm_has_no_contact_with_an_email_address()
+    {
+        var users = new Users()
+            .On($"sprk_matters({Matter:D})", new { _sprk_assignedlawfirm1_value = Firm.ToString("D") })
+            .On($"sprk_organizations({Firm:D})", new { sprk_organizationname = "Acme Law LLP", _sprk_primarycontact1_value = Contact1.ToString("D") })
+            .On($"contacts({Contact1:D})", new { emailaddress1 = (string?)null, fullname = "No Mail" });
+
+        var recipient = await Access(users).ReadInquiryRecipientAsync(InquiryPlan(), Allowed(), CancellationToken.None);
+        var response = DecisionPlanResponse.From(Guid.NewGuid(), DecisionLane.Decide, Guid.NewGuid(), Plan("send-budget-inquiry"), inquiryRecipient: recipient);
+
+        response.Actions[0].PrefillTo.Should().BeNull();
+        response.Actions[0].PrefillFirm.Should().BeNull("no To pre-fill, no firm pre-fill");
+    }
+
+    [Fact]
+    public async Task Firm_prefill_is_none_when_the_matter_has_no_outside_firm()
+    {
+        var users = new Users().On($"sprk_matters({Matter:D})", new { _sprk_assignedlawfirm1_value = (string?)null });
+
+        var recipient = await Access(users).ReadInquiryRecipientAsync(InquiryPlan(), Allowed(), CancellationToken.None);
+        var response = DecisionPlanResponse.From(Guid.NewGuid(), DecisionLane.Decide, Guid.NewGuid(), Plan("send-budget-inquiry"), inquiryRecipient: recipient);
+
+        response.Actions[0].PrefillTo.Should().BeNull();
+        response.Actions[0].PrefillFirm.Should().BeNull();
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("")]
+    [InlineData("   ")]
+    public async Task Firm_prefill_is_none_when_the_firm_name_is_blank_but_To_is_still_prefilled(string? name)
+    {
+        var users = new Users()
+            .On($"sprk_matters({Matter:D})", new { _sprk_assignedlawfirm1_value = Firm.ToString("D") })
+            .On($"sprk_organizations({Firm:D})", new { sprk_organizationname = name, _sprk_primarycontact1_value = Contact1.ToString("D") })
+            .On($"contacts({Contact1:D})", new { emailaddress1 = "lead@firm.example", fullname = "Lead Counsel" });
+
+        var recipient = await Access(users).ReadInquiryRecipientAsync(InquiryPlan(), Allowed(), CancellationToken.None);
+        var response = DecisionPlanResponse.From(Guid.NewGuid(), DecisionLane.Decide, Guid.NewGuid(), Plan("send-budget-inquiry"), inquiryRecipient: recipient);
+
+        response.Actions[0].PrefillTo.Should().ContainSingle();
+        response.Actions[0].PrefillFirm.Should().BeNull();
+    }
+
+    [Fact]
+    public void Firm_prefill_is_never_carried_on_another_action()
+    {
+        var plan = Plan("send-budget-inquiry", "revise-budget");
+        var response = DecisionPlanResponse.From(Guid.NewGuid(), DecisionLane.Decide, Guid.NewGuid(), plan,
+            inquiryRecipient: new OutsideFirmContact(Contact2, "Lead Counsel", "lead@firm.example", Firm, "Acme Law LLP"));
+
+        response.Actions[0].PrefillFirm.Should().NotBeNull();
+        response.Actions[1].PrefillFirm.Should().BeNull();
+        var nextSteps = DecisionPlanResponse.From(Guid.NewGuid(), DecisionLane.Decide, Guid.NewGuid(),
+            new ResolvedDecisionPlan([], [DecisionActionCatalog.All.Single(a => a.Code == "send-budget-inquiry")], []),
+            inquiryRecipient: new OutsideFirmContact(Contact2, "Lead Counsel", "lead@firm.example", Firm, "Acme Law LLP"));
+        nextSteps.NextSteps.Should().ContainSingle().Which.PrefillFirm.Should().BeNull("a Next step never carries a pre-fill");
+    }
+
+    [Fact]
+    public void Firm_prefill_serializes_only_when_present()
+    {
+        var options = new JsonSerializerOptions(JsonSerializerDefaults.Web);
+        var plan = Plan("send-budget-inquiry");
+        var with = DecisionPlanResponse.From(Guid.NewGuid(), DecisionLane.Decide, Guid.NewGuid(), plan,
+            inquiryRecipient: new OutsideFirmContact(Contact2, "Lead Counsel", "lead@firm.example", Firm, "Acme Law LLP"));
+        var without = DecisionPlanResponse.From(Guid.NewGuid(), DecisionLane.Decide, Guid.NewGuid(), plan);
+
+        JsonSerializer.Serialize(with.Actions[0], options).Should().Contain($"\"prefillFirm\":{{\"id\":\"{Firm:D}\",\"name\":\"Acme Law LLP\"}}");
+        JsonSerializer.Serialize(without.Actions[0], options).Should().NotContain("prefillFirm");
     }
 
     // =================================================================================================
@@ -366,6 +459,7 @@ public sealed class BudgetInquiryComposerAndLinkTests
 
         facts.Verify(f => f.ResolveAsync(
             "sprk_matter", Matter, It.Is<IReadOnlyList<string>>(r => r.SequenceEqual(new[] { "counsel@firm.example", "second@firm.example" })),
+            It.Is<IReadOnlyList<string>>(r => r.SequenceEqual(new[] { "counsel@firm.example", "second@firm.example" })),
             It.IsAny<CancellationToken>()), Times.Once);
         send.To.Should().Equal("counsel@firm.example", "second@firm.example");
         send.Body.Should().Be($"Please explain.\n\nOpen this matter in Spaarke: {link}");
@@ -374,6 +468,59 @@ public sealed class BudgetInquiryComposerAndLinkTests
         send.Associations![0].EntityName.Should().Be("Acme v. Roe (MAT-000123)");
         send.Associations![1].EntityType.Should().Be("sprk_matter");
         send.Associations![1].EntityId.Should().Be(Matter);
+    }
+
+    [Fact]
+    public async Task PrepareAsync_chooses_the_link_on_To_only_and_the_label_over_To_Cc_and_Bcc_task190()
+    {
+        // D-222: a Bcc must not change the link (an "External recipients" line would reveal a hidden recipient), but the record's name
+        // goes to every recipient, so the label is decided over To, Cc and Bcc.
+        var facts = StubFacts(new InquiryEmailExtras("Acme v. Roe (MAT-000123)", ["Open this matter in Spaarke: https://org.example/m"]));
+        var sender = new InquiryEmailSender(null!, new HttpContextAccessor(), facts.Object);
+        var request = new BudgetInquiryRequest(Matter, ["counsel@firm.example"], "Budget inquiry: Acme", "Please explain.", true, Firm,
+            ["copy@firm.example"], ["hidden@firm.example"]);
+
+        var send = await sender.PrepareAsync(request, Guid.NewGuid(), CancellationToken.None);
+
+        facts.Verify(f => f.ResolveAsync(
+            "sprk_matter", Matter,
+            It.Is<IReadOnlyList<string>>(r => r.SequenceEqual(new[] { "counsel@firm.example" })),
+            It.Is<IReadOnlyList<string>>(r => r.SequenceEqual(new[] { "counsel@firm.example", "copy@firm.example", "hidden@firm.example" })),
+            It.IsAny<CancellationToken>()), Times.Once);
+        send.Cc.Should().Equal("copy@firm.example");
+        send.Bcc.Should().Equal("hidden@firm.example");
+        send.Body.Should().NotContain("hidden@firm.example");
+    }
+
+    [Theory]
+    [InlineData("cc")]
+    [InlineData("bcc")]
+    public async Task PrepareAsync_names_no_record_when_a_Cc_or_Bcc_recipient_is_not_confirmed_internal_task190(string externalLine)
+    {
+        // To is internal, so the old To-only decision would name the matter; the external Cc/Bcc receives the same footer and
+        // sprk_regardingrecordname, so it must not. The link lines are decided on To alone: no "External recipients" line appears.
+        var sender = new InquiryEmailSender(null!, new HttpContextAccessor(), Facts(internalAddresses: ["a@spaarke.example"]));
+        var request = new BudgetInquiryRequest(Matter, ["a@spaarke.example"], "Budget inquiry: Acme", "Please explain.", true, null,
+            externalLine == "cc" ? ["counsel@firm.example"] : null, externalLine == "bcc" ? ["counsel@firm.example"] : null);
+
+        var send = await sender.PrepareAsync(request, Guid.NewGuid(), CancellationToken.None);
+
+        send.Associations![0].EntityName.Should().Be("Budget inquiry: Acme", "the inquiry is named by its subject, not the matter");
+        send.Body.Should().Be($"Please explain.\n\nOpen this matter in Spaarke: {Env}/main.aspx?etn=sprk_matter&id={Matter:D}&pagetype=entityrecord");
+        send.Body.Should().NotContain("External recipients").And.NotContain("portal").And.NotContain("counsel@firm.example");
+    }
+
+    [Fact]
+    public async Task PrepareAsync_names_the_record_when_To_Cc_and_Bcc_are_all_confirmed_internal_task190()
+    {
+        var sender = new InquiryEmailSender(
+            null!, new HttpContextAccessor(), Facts(internalAddresses: ["a@spaarke.example", "b@spaarke.example", "c@spaarke.example"]));
+        var request = new BudgetInquiryRequest(Matter, ["a@spaarke.example"], "Budget inquiry: Acme", "Please explain.", true, null,
+            ["b@spaarke.example"], ["c@spaarke.example"]);
+
+        var send = await sender.PrepareAsync(request, Guid.NewGuid(), CancellationToken.None);
+
+        send.Associations![0].EntityName.Should().Be("Acme v. Roe (MAT-000123)");
     }
 
     [Fact]
@@ -558,7 +705,25 @@ public sealed class BudgetInquiryComposerAndLinkTests
 
         await facts.ResolveAsync("sprk_matter", Matter, ["a@spaarke.example"], CancellationToken.None);
 
-        requested.Should().ContainSingle().Which.Should().BeEquivalentTo("sprk_mattername", "sprk_matternumber", "sprk_accesspermission");
+        requested.Should().ContainSingle().Which.Should()
+            .BeEquivalentTo("sprk_mattername", "sprk_matternumber", "sprk_accesspermission", "sprk_issecure");
+    }
+
+    [Fact]
+    public async Task A_secure_matter_or_an_unconfirmed_secure_flag_has_no_label_fail_closed()
+    {
+        // uac-r2 review (DI-185 round 2): a secure matter at Standard is visible only to its secure family. Only a boolean false is named.
+        foreach (var secure in new object?[] { true, null, "false", "true", 0, 1, 0.0 })
+        {
+            var facts = Facts(internalAddresses: ["a@spaarke.example"], secure: () => secure);
+
+            (await facts.ResolveAsync("sprk_matter", Matter, ["a@spaarke.example"], CancellationToken.None)).RecordLabel
+                .Should().BeNull($"a sprk_issecure of {(secure ?? "null")} is not a positively non-secure matter");
+        }
+
+        (await Facts(internalAddresses: ["a@spaarke.example"], secure: () => false)
+            .ResolveAsync("sprk_matter", Matter, ["a@spaarke.example"], CancellationToken.None)).RecordLabel
+            .Should().Be("Acme v. Roe (MAT-000123)");
     }
 
     [Fact]
@@ -602,7 +767,7 @@ public sealed class BudgetInquiryComposerAndLinkTests
         string environmentUrl = Env, string? matterName = "Acme v. Roe", string? matterNumber = "MAT-000123", bool matterReadThrows = false,
         Warnings? log = null, Func<string, Task<SystemUserEmailLookup>>? classify = null, TimeSpan? readDeadline = null,
         int? accessPermission = Standard, string[]? flaggedExternal = null, Func<Guid, Task<bool>>? externality = null,
-        Action<string[]>? onMatterRead = null)
+        Action<string[]>? onMatterRead = null, Func<object?>? secure = null)
     {
         var appOnly = new Mock<IFieldMappingDataverseService>();
         var read = appOnly.Setup(a => a.RetrieveRecordFieldsAsync("sprk_matter", Matter, It.IsAny<string[]>(), It.IsAny<CancellationToken>()));
@@ -612,12 +777,16 @@ public sealed class BudgetInquiryComposerAndLinkTests
             read.Returns((string _, Guid _, string[] fields, CancellationToken _) =>
             {
                 onMatterRead?.Invoke(fields);
-                // As the real service answers: a key per requested field, the picklist as a long.
+                // As the real service answers: a key per requested field, and a picklist as a DOUBLE (DataverseWebApiService boxes every
+                // JSON number as one; DI-185 found this fake had been handing back a long, which the real reader never does).
+                // InquiryRecordFactsRealShapeTests runs the real reader.
                 return Task.FromResult(new Dictionary<string, object?>
                 {
                     ["sprk_mattername"] = matterName,
                     ["sprk_matternumber"] = matterNumber,
-                    ["sprk_accesspermission"] = accessPermission is { } i ? (long)i : null,
+                    ["sprk_accesspermission"] = accessPermission is { } i ? (double)i : null,
+                    // A two-option comes back as a bool (DataverseWebApiService.ConvertJsonElementToObject); null when never set or masked.
+                    ["sprk_issecure"] = secure is null ? false : secure(),
                 });
             });
 
@@ -663,7 +832,9 @@ public sealed class BudgetInquiryComposerAndLinkTests
         var facts = new Mock<InquiryRecordFacts>(
             Mock.Of<IFieldMappingDataverseService>(), Mock.Of<IContactIdentityStore>(), Mock.Of<ISystemUserIdentityResolver>(), customer, config,
             Options.Create(new DataverseOptions { EnvironmentUrl = Env }), NullLogger<InquiryRecordFacts>.Instance);
-        facts.Setup(f => f.ResolveAsync(It.IsAny<string>(), It.IsAny<Guid>(), It.IsAny<IReadOnlyList<string>>(), It.IsAny<CancellationToken>()))
+        // The sender asks with the link recipients AND the label audience (task 190), so the five-argument overload is the one it calls.
+        facts.Setup(f => f.ResolveAsync(
+                It.IsAny<string>(), It.IsAny<Guid>(), It.IsAny<IReadOnlyList<string>>(), It.IsAny<IReadOnlyList<string>>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(extras);
         return facts;
     }

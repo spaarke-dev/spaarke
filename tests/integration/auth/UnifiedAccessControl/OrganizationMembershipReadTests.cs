@@ -318,7 +318,10 @@ public class OrganizationMembershipReadTests
         var sut = RealEvaluator(RealParticipationService(dataverse, TimeSpan.FromMilliseconds(500)), denyList, standing.Object);
 
         // Control: the same world, healthy, keeps its access — so the empty set below is caused by the fault.
-        var healthy = await sut.ComposeAsync(ContactPrincipal(), AccessibleRecordSetService.ProjectEntity, CancellationToken.None);
+        // It runs on an evaluator with the default junction timeout: under the 500 ms one a slow CI runner timed
+        // the HEALTHY read out (fail closed, so the org grant was missing) and the control failed, not the code.
+        var control = RealEvaluator(RealParticipationService(dataverse), denyList, standing.Object);
+        var healthy = await control.ComposeAsync(ContactPrincipal(), AccessibleRecordSetService.ProjectEntity, CancellationToken.None);
         healthy.Contains(DirectProject).Should().BeTrue("control: a healthy junction leaves the direct grant standing");
         healthy.Contains(CurrentOrgProject).Should().BeTrue("control: and the org grant through a current membership");
 

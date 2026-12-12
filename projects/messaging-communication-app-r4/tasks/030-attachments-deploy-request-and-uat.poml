@@ -1,0 +1,146 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task id="030" project="messaging-communication-app-r4">
+  <metadata>
+    <title>Attachments: deploy request to unified-access-control-r2 and UAT on dev</title>
+    <phase>4 Deploy and UAT</phase>
+    <gate>after 004 MERGED (so #3880 is on master), 005, 011, 012, 013</gate>
+    <status>not-started</status>
+    <rigor>STANDARD</rigor>
+    <rigor-reason>Phase 4 deployment coordination and UAT; no code change in this project's session.</rigor-reason>
+    <model-tier>sonnet</model-tier>
+    <model-tier-reason>Coordination and scripted verification steps; deploys are run by another project.</model-tier-reason>
+    <effort>high</effort>
+    <parallel-group>none</parallel-group>
+    <parallel-safe>false</parallel-safe>
+    <parallel-reason>Deployment-touching and ordered: waits on uac-r2's deploy and the owner's PCF import; single task wave.</parallel-reason>
+    <deps>004, 005, 011, 012, 013</deps>
+    <tags>deploy, e2e-test, app-service, dataverse, pcf</tags>
+    <estimated-effort>0.5-1 day (elapsed time depends on uac-r2 and the owner)</estimated-effort>
+  </metadata>
+
+  <prompt>Request the dev deploys of the attachment work from unified-access-control-r2 (BFF from master, SpaarkeAi rebuild for the workspace widget, the conversation code page), hand the owner the PCF solution zip from task 012 to import, switch the attach gate on for dev by the confirmed mechanism once the BFF caller is live there, and run UAT for spec Success Criteria 1–5 on dev.</prompt>
+  <role>SPAARKE platform developer. Follow ADRs strictly. Release coordinator and UAT tester for Dataverse-hosted surfaces.</role>
+  <goal>Attachments are live on dev in all three hosts, verified by UAT evidence recorded in notes; nothing was deployed by this project's session.</goal>
+
+  <context>
+    <background>spec.md Success Criteria 1–5, FR-11 (gate on only where the BFF caller is live), NFR-08; CLAUDE.md §5: no deploys from this project's sessions; uac-r2 runs every dev deploy; the owner imports PCF zips; build @spaarke/ui-components first. The gate mechanism is in notes/task-010-notes.md.</background>
+    <relevant-files>
+      <file role="canonical-reference">projects/messaging-communication-app-r4/notes/task-010-notes.md</file>
+      <file role="canonical-reference">projects/messaging-communication-app-r4/notes/task-012-notes.md</file>
+      <file role="canonical-reference">docs/guides/COMMUNICATION-DEPLOYMENT-GUIDE.md</file>
+      <file role="canonical-reference">docs/guides/PCF-DEPLOYMENT-GUIDE.md</file>
+    </relevant-files>
+    <dependencies>
+      <dependency task="004" status="pending">BFF caller merged to master (after #3880).</dependency>
+      <dependency task="005" status="pending">Secure-source rule merged.</dependency>
+      <dependency task="011" status="pending">Workspace widget wiring merged.</dependency>
+      <dependency task="012" status="pending">PCF zip packed.</dependency>
+      <dependency task="013" status="pending">Code page wiring merged.</dependency>
+    </dependencies>
+  </context>
+
+  <constraints>
+    <constraint source="CLAUDE.md §5 / NFR-08">This session runs no deploy command (no /bff-deploy, Deploy-SpaarkeAi.ps1, code-page deploy, pac solution import); every deploy is requested from unified-access-control-r2 and the PCF zip is imported by the owner.</constraint>
+    <constraint source="project (FR-11)">The attach gate is switched on for dev only after the deployed BFF build is confirmed to contain task 004 (merge SHA verified); any gate change that is a live configuration change needs the owner's go in this project's session.</constraint>
+    <constraint source="NFR-01">UAT includes the negative access checks: a Direct-thread non-participant cannot open an attachment; a contact sees no attachments.</constraint>
+    <constraint source="project">UAT evidence (who, what, environment, result) is recorded in notes; a failing check becomes a defect filed with /project-defer-issue-tracking or a fix task, never silently accepted.</constraint>
+  </constraints>
+
+  <knowledge>
+    <files>
+      <file>.claude/skills/dataverse-deploy/SKILL.md</file>
+      <file>docs/guides/PCF-DEPLOYMENT-GUIDE.md</file>
+      <file>.claude/constraints/pcf.md</file>
+      <file>.claude/patterns/pcf/control-initialization.md</file>
+      <file>.claude/patterns/pcf/theme-management.md</file>
+      <file>src/client/pcf/CLAUDE.md</file>
+      <file>.claude/skills/ui-test/SKILL.md</file>
+      <file>.claude/skills/bff-deploy/SKILL.md</file>
+      <file>.claude/skills/pcf-deploy/SKILL.md</file>
+      <file>docs/guides/COMMUNICATION-DEPLOYMENT-GUIDE.md</file>
+      <file>.claude/skills/project-defer-issue-tracking/SKILL.md</file>
+      <file>projects/messaging-communication-app-r4/spec.md</file>
+    </files>
+    <patterns>
+      <pattern name="Deploy relay" location="projects/messaging-communication-app-r4/CLAUDE.md">Section 5: deploys go to unified-access-control-r2; the owner imports PCF zips.</pattern>
+    </patterns>
+  </knowledge>
+
+  <steps mode="prescriptive">
+    <step order="1">Confirm 004 (with #3880 before it), 005, 011 and 013 are on master; record the merge SHAs.</step>
+    <step order="2">Send the deploy request to unified-access-control-r2 (BFF, SpaarkeAi, conversation code page) with the SHAs; give the owner the PCF zip path and version from notes/task-012-notes.md.</step>
+    <step order="3">After uac-r2 reports the deploys, verify the deployed BFF contains 004 (version/SHA probe) and the PCF footer version.</step>
+    <step order="4">With the owner's go, switch the dev attach gate on by the confirmed mechanism.</step>
+    <step order="5">Run the UAT checks below in all three hosts; record evidence in notes/task-030-uat.md.</step>
+    <step order="6">Update TASK-INDEX.md: change this task's status cell to `✅ [done]` — the bracketed ASCII token is mandatory, the emoji alone is not greppable (Step 5 status token table + FAILURE-MODES G-16)</step>
+    <step order="7">File every UAT failure via /project-defer-issue-tracking or as a fix task, and document deviations in projects/messaging-communication-app-r4/notes/</step>
+  </steps>
+
+  <escalation>
+    <trigger>If any deploy would need to run from this session (uac-r2 unavailable, or asks this project to run it), STOP and escalate to the owner (CLAUDE.md §5) rather than running it.</trigger>
+    <trigger>If a UAT access check shows an attachment readable by someone who cannot read its message, STOP, switch the dev gate off with the owner's go, and escalate (NFR-01 breach).</trigger>
+  </escalation>
+
+  <ui-tests>
+    <test name="Attach and open in each host">
+      <url>https://{org}.crm.dynamics.com/main.aspx?appid={app-id}&amp;pagetype=webresource&amp;webresourceName=sprk_spaarkeai</url>
+      <steps>
+        <step>In the SpaarkeAI workspace widget, the record-form PCF modal and the conversation code page: attach a local file and an existing document, send</step>
+        <step>As the recipient, open both attachments</step>
+        <step>Check console for JavaScript errors in each host</step>
+      </steps>
+      <expected>Both attachments send and open in all three hosts; no console errors</expected>
+    </test>
+    <test name="Widened types and SprkChat unchanged">
+      <steps>
+        <step>Attach a png, an xlsx and a pptx in email compose and message compose</step>
+        <step>Attach a png in SprkChat</step>
+      </steps>
+      <expected>Email and message accept them; SprkChat refuses the png</expected>
+    </test>
+    <test name="Access negatives">
+      <steps>
+        <step>As a non-participant of a Direct thread, try to open its attachment via the document routes</step>
+        <step>As a contact in the external SPA, view the thread</step>
+      </steps>
+      <expected>Open is denied; the contact sees no attachments</expected>
+    </test>
+    <test name="Filing with #3880">
+      <steps>
+        <step>Send a message with an attachment on a Resolved record thread; open the record's documents list</step>
+      </steps>
+      <expected>The attachment appears on the record's documents</expected>
+    </test>
+    <test name="Dark Mode Compliance (ADR-021)">
+      <steps>
+        <step>Repeat the attach and open flow in dark mode in one host</step>
+      </steps>
+      <expected>All colors use Fluent UI v9 semantic tokens per ADR-021</expected>
+    </test>
+  </ui-tests>
+
+  <tools>
+    <tool name="terminal">git log origin/master for merge SHAs; read-only BFF version probe</tool>
+  </tools>
+
+  <outputs>
+    <output type="docs">projects/messaging-communication-app-r4/notes/task-030-uat.md</output>
+  </outputs>
+
+  <acceptance-criteria>
+    <criterion testable="true">The deploy request to uac-r2 and the PCF zip hand-over to the owner are recorded with SHAs and version.</criterion>
+    <criterion testable="true">The deployed dev BFF is verified to contain task 004 before the gate is switched on; the owner's go for the gate change is recorded.</criterion>
+    <criterion testable="true">UAT passes in all three hosts: local file and existing document attach, send and open (Success Criterion 1).</criterion>
+    <criterion testable="true">UAT: png, xlsx, pptx attach in email and message compose; SprkChat still refuses png (Success Criterion 5).</criterion>
+    <criterion testable="true">Negative UAT: a Direct-thread non-participant and a contact cannot open an attachment; a record-thread reader can (Success Criterion 3).</criterion>
+    <criterion testable="true">A Resolved message's attachment appears on its record's documents (Success Criterion 4).</criterion>
+    <criterion testable="true">No deploy command was run from this project's session.</criterion>
+  </acceptance-criteria>
+
+  <notes>#3881 can be closed with 004's PR; this task records the live evidence.</notes>
+
+  <execution>
+    <skill>.claude/skills/task-execute/SKILL.md</skill>
+    <protocol>Before starting, load all files listed in &lt;knowledge&gt;&lt;files&gt;. Follow task-execute for the pre-execution checklist.</protocol>
+  </execution>
+</task>

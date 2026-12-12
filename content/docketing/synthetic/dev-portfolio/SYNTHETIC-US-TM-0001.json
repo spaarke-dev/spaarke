@@ -1,0 +1,118 @@
+{
+  "_fixture": {
+    "id": "SYNTHETIC-US-TM-0001",
+    "covers": ["dev-synthetic-portfolio", "trademark", "us-application", "publication"],
+    "synthetic": true,
+    "description": "SYNTHETIC - NOT A REAL RIGHT. DEV smoke-test portfolio (Rules:Facts:SyntheticPortfolio). US trademark application, pending and published for opposition, one class on an intent-to-use basis. Every id, number and date is invented.",
+    "nullCases": [
+      "dates.earliestPriority is null: no priority claimed (no claimed priority link).",
+      "dates.grant, registration, designation, expiry and nextRenewal are null: a pending, unregistered application.",
+      "classes[0].firstUseDate and firstUseInCommerceDate are null: a 1(b) class has no use yet.",
+      "renewal is null: no renewal row (no renewal history, not a missing fact).",
+      "parent is null and parentChain is empty: no procedural parent.",
+      "entitySize and claimsCount are null: not applicable to trademarks."
+    ]
+  },
+  "contractVersion": "1.3.0",
+  "asOf": "2026-12-09T09:00:00Z",
+  "referenceRelease": "ip-ref-synthetic.1",
+  "rightId": "5e7e71c0-0000-4000-8000-000000000102",
+  "ipType": "TRADEMARK",
+  "filingType": {
+    "id": "5e7e71c0-0000-4000-8000-000000000a02",
+    "code": "US-TM-APP",
+    "routeCode": "NATIONAL",
+    "filingKindCode": "ORIGINAL",
+    "subtypeCode": null
+  },
+  "office": {
+    "id": "5e7e71c0-0000-4000-8000-000000000b01",
+    "st3Code": "US",
+    "kind": "NATIONAL",
+    "treaties": ["PCT", "PARIS", "MADRID", "HAGUE"],
+    "oneClassPerApplication": false,
+    "maxClassesPerApplication": null,
+    "oneDesignPerApplication": false
+  },
+  "status": {
+    "lifecycle": "PENDING",
+    "stageCode": "PUBLISHED",
+    "closedReasonCode": null,
+    "closedReasonContinued": null,
+    "st27State": "ACTIVE"
+  },
+  "dates": {
+    "filing": "2026-01-15",
+    "earliestPriority": null,
+    "publication": "2026-08-11",
+    "grant": null,
+    "registration": null,
+    "designation": null,
+    "expiry": null,
+    "nextRenewal": null
+  },
+  "entitySize": null,
+  "markForm": "WORD",
+  "kindOfMark": "INDIVIDUAL",
+  "language": "en",
+  "claimsCount": null,
+  "classes": [
+    {
+      "classId": "5e7e71c0-0000-4000-8000-000000000c11",
+      "niceClass": 9,
+      "niceEdition": "NCL-12",
+      "filingBasisCode": "US-1B",
+      "statusCode": "PENDING",
+      "firstUseDate": null,
+      "firstUseInCommerceDate": null
+    }
+  ],
+  "designItems": [],
+  "parent": null,
+  "parentChain": [],
+  "designations": [],
+  "links": [],
+  "parties": {
+    "currentOwnership": [
+      {
+        "ownershipId": "5e7e71c0-0000-4000-8000-000000000d02",
+        "role": "APPLICANT",
+        "partyKind": "ORGANIZATION",
+        "partyId": "5e7e71c0-0000-4000-8000-000000000e01",
+        "share": 1.0,
+        "fromDate": "2026-01-15",
+        "recordedAtOfficeDate": null,
+        "inherited": false
+      }
+    ],
+    "annuityProviderId": null
+  },
+  "family": {
+    "id": "5e7e71c0-0000-4000-8000-000000000202",
+    "firstFilingRightId": "5e7e71c0-0000-4000-8000-000000000102",
+    "earliestPriorityDate": "2026-01-15",
+    "clientId": "5e7e71c0-0000-4000-8000-000000000f01"
+  },
+  "numbers": {
+    "applicationNormalised": "SYNTHETIC-US-TM-0001",
+    "publicationNormalised": null,
+    "registrationNormalised": null,
+    "internationalNormalised": null,
+    "identityNumber": "SYNTHETIC-US-TM-0001",
+    "identityDiscriminator": "BASE"
+  },
+  "planning": {
+    "approvedByKind": null,
+    "approvedById": null,
+    "approvedOn": null,
+    "filingBatchId": null,
+    "targetFilingDate": null
+  },
+  "renewalInstruction": {
+    "code": "ASK",
+    "source": "DEFAULT",
+    "fromPeriod": null,
+    "serviceStartDate": null
+  },
+  "renewal": null
+}

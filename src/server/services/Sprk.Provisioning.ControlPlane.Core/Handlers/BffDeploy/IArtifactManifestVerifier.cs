@@ -96,9 +96,16 @@ public abstract record ArtifactManifestVerificationResult
 /// <param name="SizeBytes">Compressed artifact size in bytes, as measured by CI (NFR-01 cross-check).</param>
 /// <param name="ArtifactBlobName">Blob name of the deployable zip (e.g. <c>bff-api-2026.08.19-1.zip</c>).</param>
 /// <param name="Gates">Gate-name → status ("Passed"/"Failed"/"Skipped"), exactly as published.</param>
+/// <param name="RequiredAncestors">
+/// P3 (uac-r2 ruling 5): the manifest's <c>requiredAncestors</c> map — name → { sha, isAncestor }, computed by
+/// publish-bff-artifact.yml from config/bff-required-ancestors.json. Null when the manifest has none (a build published
+/// before P3) — never an error in H9: the step that needs a named commit (H11c) refuses at its own gate. A malformed entry
+/// is left out of the map (so it reads as missing, never as an ancestor).
+/// </param>
 public sealed record ArtifactManifest(
     string BuildId,
     string Sha,
     long SizeBytes,
     string ArtifactBlobName,
-    IReadOnlyDictionary<string, string> Gates);
+    IReadOnlyDictionary<string, string> Gates,
+    IReadOnlyDictionary<string, Models.BffRequiredAncestor>? RequiredAncestors = null);

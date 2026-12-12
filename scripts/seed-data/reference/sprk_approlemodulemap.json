@@ -1,0 +1,24 @@
+{
+  "table": "sprk_approlemodulemap",
+  "entitySet": "sprk_approlemodulemaps",
+  "primaryKey": "sprk_approlemodulemapid",
+  "columns": [
+    "sprk_approlename",
+    "sprk_modulecode",
+    "sprk_name"
+  ],
+  "rows": [
+    {
+      "sprk_approlemodulemapid": "1266e6ef-0695-f111-b8db-00224835447a",
+      "sprk_approlename": "FrontDoorUser",
+      "sprk_modulecode": "legal-front-door",
+      "sprk_name": "Front Door User"
+    },
+    {
+      "sprk_approlemodulemapid": "430ce20f-0795-f111-b8db-00224835447a",
+      "sprk_approlename": "FrontDoorUser",
+      "sprk_modulecode": "policy-library",
+      "sprk_name": "Front Door User Policy Library"
+    }
+  ]
+}

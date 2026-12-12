@@ -17,12 +17,14 @@ namespace Sprk.Bff.Api.Services.Finance.Files;
 public static class StoredFileRetention
 {
     /// <summary>
-    /// The invoice submission job's longest retry horizon: every delivery the broker makes (<see cref="JobContract.MaxDeliveryCount"/>)
-    /// may hold its per-submission lock for <see cref="InvoiceSubmissionProcessingJobHandler.LockDuration"/>. A staged blob younger than
-    /// this may still gain its row, so <c>Finance:FileStore:OrphanGraceMinutes</c> may not be shorter (start-up validation).
+    /// The invoice submission job's longest retry horizon: every delivery the processor makes (<see cref="JobContract.MaxDeliveryCount"/>)
+    /// may hold its per-submission lock for <see cref="InvoiceSubmissionProcessingJobHandler.LockDuration"/>, and the processor waits
+    /// <see cref="JobContract.RetryWindow"/> in all between them (ISS-025 back-off). A staged blob younger than this may still gain its
+    /// row, so <c>Finance:FileStore:OrphanGraceMinutes</c> may not be shorter (start-up validation).
     /// </summary>
     public static TimeSpan SubmissionRetryHorizon { get; } =
-        TimeSpan.FromTicks(InvoiceSubmissionProcessingJobHandler.LockDuration.Ticks * JobContract.MaxDeliveryCount);
+        TimeSpan.FromTicks(InvoiceSubmissionProcessingJobHandler.LockDuration.Ticks * JobContract.MaxDeliveryCount)
+        + JobContract.RetryWindow;
 }
 
 /// <summary>
@@ -168,7 +170,8 @@ public sealed class StoredFileReconcileJob : IScheduledJob
         {
             ColumnSet = new ColumnSet(
                 StoredFileSchema.IdColumn, StoredFileSchema.Purpose, StoredFileSchema.Status, StoredFileSchema.BlobPath, StoredFileSchema.CreatedOn,
-                StoredFileSchema.ProcedureVersionTable, StoredFileSchema.InvoiceTable, StoredFileSchema.BillingExportTable),
+                StoredFileSchema.ProcedureVersionTable, StoredFileSchema.InvoiceTable, StoredFileSchema.BillingExportTable,
+                StoredFileSchema.RuleSetTable, StoredFileSchema.RuleSimulationTable),
             PageInfo = new PagingInfo { Count = PageSize, PageNumber = 1 },
         };
         query.AddOrder(StoredFileSchema.IdColumn, OrderType.Ascending);
@@ -524,6 +527,8 @@ public sealed class StoredFileReconcileJob : IScheduledJob
     {
         StoredFileParentKind.ProcedureVersion => StoredFileSchema.ContainerOf(StoredFilePurpose.ProcedureSource),
         StoredFileParentKind.Invoice => StoredFileSchema.ContainerOf(StoredFilePurpose.InvoicePdf),
+        StoredFileParentKind.RuleSet => StoredFileSchema.ContainerOf(StoredFilePurpose.RulesReleaseBundle),
+        StoredFileParentKind.RuleSimulation => StoredFileSchema.ContainerOf(StoredFilePurpose.RulesSimulationReport),
         _ => StoredFileSchema.ContainerOf(StoredFilePurpose.ExportFile),
     };
 

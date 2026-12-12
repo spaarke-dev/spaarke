@@ -1,0 +1,21 @@
+{
+  "metadata": {
+    "purpose": "sprk_chartdefinition record for VisualHost 'PROJECT BUDGET'. Main forms reference this row by the static chartDefinitionId parameter, so it is seeded with the fixed recordId.",
+    "source": "Exported from spaarkedev1 on 2026-12-02 (customer-provisioning-orchestration-r1). Reporting lookups (sprk_reportingentity / sprk_reportingview) are omitted: VisualHost does not read them and their target rows are not provisioned.",
+    "version": "1.0"
+  },
+  "recordId": "09a588b8-9f1c-f111-88b3-7ced8d1dc988",
+  "record": {
+    "sprk_name": "PROJECT BUDGET",
+    "sprk_chartid": "09a588b8-9f1c-f111-88b3-7ced8d1dc988",
+    "sprk_colorsource": 100000002,
+    "sprk_createwizardenabled": true,
+    "sprk_createwizardkey": "invoice",
+    "sprk_drillthroughtarget": "sprk_invoicepage.html",
+    "sprk_entitylogicalname": "sprk_project",
+    "sprk_onclickaction": 100000004,
+    "sprk_optionsjson": "{\n  \"fieldPivot\": {\n    \"fields\": [\n      { \"field\": \"sprk_totalspendtodate\", \"label\": \"spent\" },\n      { \"field\": \"sprk_totalbudget\", \"label\": \"budget\" }\n    ]\n  },\n  \"valueFormat\": \"currency\",\n  \"colorSource\": \"valueThreshold\",\n  \"colorThresholds\": [\n    { \"range\": [0.00, 0.79], \"tokenSet\": \"success\" },\n    { \"range\": [0.80, 0.99], \"tokenSet\": \"warning\" },\n    { \"range\": [1.00, 9.99], \"tokenSet\": \"danger\" }\n  ],\n  \"aiSummaryField\": \"sprk_financialsummary\"\n}",
+    "sprk_valueformat": 1000005,
+    "sprk_visualtype": 100000012
+  }
+}

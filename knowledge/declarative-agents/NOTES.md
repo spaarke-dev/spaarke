@@ -78,6 +78,8 @@ _TODO: Document end-to-end. Anchored to current Teams Admin Center / Microsoft 3
 
 ## Manifest structure field by field (declarative agent v1.6 / v1.7)
 
+> ⚠️ REVIEW (2026-12-11 refresh): this section says "v1.6 / v1.7" and "v1.7 is the latest". The live Learn schema page is now **1.9** (`docs/declarative-agent-manifest.md`), which adds the top-level `agent_skills` property (Agent Skills standard) and a `Fabric` capability on top of 1.8. The curated samples still use v1.6. Senior-engineer review needed on which schema version Spaarke pins.
+
 _TODO: Walk the manifest root fields one at a time — `version`, `id`, `name`, `description`, `instructions`, `capabilities`, `conversation_starters`, `actions`, `behavior_overrides`, `disclaimer`, `sensitivity_label`, `worker_agents`, `user_overrides` — annotating which fields Spaarke uses, which we set programmatically vs. by hand, and which limits hit us in practice. See `docs/declarative-agent-manifest.md` for the canonical reference._
 
 - **`version` / `$schema`**: _TODO: which schema version is Spaarke standardizing on for the SPE-grounded agent? v1.6 is what the curated samples use; v1.7 is the latest per Microsoft Learn._

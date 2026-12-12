@@ -1,70 +1,83 @@
 ---
 source: https://learn.microsoft.com/en-us/microsoft-365/copilot/extensibility/work-iq
-fetched: 2026-05-14
-ms_date: 2026-04-02
-ms_updated_at: 2026-04-30
+fetched: 2026-12-11
+ms_date: 2026-11-19
+ms_updated_at: 2026-11-20
 ---
 
-# Work IQ overview
+# Work IQ overview | Microsoft Learn
 
-Work IQ is the intelligence layer that personalizes Microsoft 365 Copilot for users and organizations. Built atop leading foundation models from providers like OpenAI and Anthropic, it understands work context, relationships, and patterns so Copilot and agents can deliver faster, more accurate, and more secure responses than connector-only approaches.
+Work IQ is a workplace intelligence layer that enables agents to access and reason over organizational and business data, context, and tools. It continuously builds a semantic understanding across Microsoft 365 and external systems with built-in, permission-aware governance.
 
-Work IQ combines three integrated layers: *data*, *context*, and *skills / tools*. Together, these layers ground Copilot in organizational information and business signals so responses are relevant to how work actually happens.
+Combining chat, context, tools, and workspaces, Work IQ supports high-volume, multistep interactions and works across frameworks and runtimes through standard protocols. It provides the foundation for building agents, applications, and workflows that deliver faster, more intelligent, efficient outcomes.
 
-For users, Work IQ is integrated across Microsoft 365 Copilot experiences, including Copilot Chat and apps such as Word, Excel, PowerPoint, and Teams, as well as Dynamics 365 and Power Apps with Dataverse-enriched context.
+*(image not included in this snapshot: Diagram showing the Work IQ API with chat, context, tools, and workspaces components accessible via A2A, MCP, and REST protocols.)*
 
-When it comes to extensibility, you can both extend Work IQ with your business data and extend the agents you build with the intelligence of Work IQ. Furthermore, you can leverage Work IQ intelligence within your own development workflow with Work IQ CLI. This article explains the extensibility opportunities within each layer of Work IQ.
+Work IQ API endpoints include A2A, a remote MCP server, and a REST API. Usage is independent of Microsoft 365 Copilot licensing and available through usage-based billing. Enterprise governance and cost management controls are available in the [Microsoft 365 admin center](https://admin.microsoft.com/).
 
-## Data
+Connected enterprise sources participate in Work IQ Copilot, entity, and schema tools. For details, see [Copilot Connectors in Work IQ](https://learn.microsoft.com/en-us/microsoft-365/copilot/connectors/connectors-in-work-iq-apis).
 
-The data layer provides secure access to structured and unstructured information from Microsoft 365, Dynamics 365, Power Apps, and connected business systems. This layer gives Copilot a foundational understanding of work across people, groups, content, and communication.
+## Chat
 
-### Microsoft 365 tenant data
-
-Microsoft Graph data represents all the data from your Microsoft 365 tenant, including permission-based and information-protected content in SharePoint and OneDrive, including Word, Excel, PowerPoint and other file types, as well as Outlook emails, and Teams meetings and chats. It also includes metadata and signals that describe collaboration, communication, and activity patterns over time.
-
-### Dynamics 365 and Power Apps business data
-
-Work IQ also integrates Dynamics 365 and Power Apps data through Dataverse, which stores structured business datasets for those applications. This integration enables Copilot to reason across productivity data and systems-of-record data together, such as linking supplier issues discussed in a Teams call with downstream inventory and sales effects.
-
-### External business data from Copilot connectors
-
-Copilot connectors extend the foundation of your tenant data by ingesting data from non-Microsoft systems and line-of-business applications, including prebuilt and custom connectors. As a result, Copilot can reason over a broader business data estate within the tenant boundary.
-
-Federated connectors (early access preview) offer an alternative way to bring your organization's data into Microsoft 365 that skips traditional indexing. Instead of crawling and syncing content into Microsoft Graph, federated connectors use Model Context Protocol (MCP) to read data in real time, making live or sensitive data sources discoverable through Copilot without inclusion to the semantic index.
+Chat is optimized for conversational intelligence. Work IQ supports A2A for agent-to-agent collaboration and REST for web application interactions, enabling agents to delegate work, maintain continuity, and deliver fully processed, Copilot-quality responses.
 
 ## Context
 
-The context layer expands beyond baseline grounding with continuously evolving insights that improve response speed and relevance. Work IQ helps Copilot understand how people and organizations work, including skill profiles, important projects, collaboration frequency, workflow criticality, and communication velocity.
+Context is optimized by eliminating orchestration overhead. Work IQ assembles and grounds context internally across organizational and business data to provide agent-ready inputs, so agents don't need to stitch together raw signals or manage retrieval pipelines.
 
-### Memory and activity signals
+In addition to productivity data from Microsoft 365 applications, Work IQ also includes [business and workflow data](https://go.microsoft.com/fwlink/?LinkId=2379836) from Dynamics 365 and Power Platform, and data from connected enterprise systems through [Copilot Connectors](https://learn.microsoft.com/en-us/microsoft-365/copilot/connectors/connectors-in-work-iq-apis).
 
-Copilot memory captures explicit user actions (including custom instructions and saved memories) and implicit signals from user activity patterns.
+## Tools
 
-### Semantic index
+Tools are optimized for fast, composable actions. A compact set of generic tools and skills lets agents reason, retrieve data, and act across Microsoft 365 through a simplified, agent-friendly surface with centralized governance.
 
-With semantic indexing, Microsoft 365 Copilot maps your organization's data into an advanced lexical and semantic index to power search relevance and accuracy, while ensuring organizational boundaries and permission structures within your tenant are respected. The semantic index is a superset of content within Microsoft Graph and ingested content from Copilot connectors.
+The [Work IQ MCP](https://learn.microsoft.com/en-us/microsoft-copilot-studio/use-work-iq) collapses hundreds of operations into just 10 generic tools that provide direct access to Microsoft 365 data (mail, calendar, files, people, chat, and sites) and the ability to act on that data. These tools function as simple verbs (such as fetch, create, and update), while resource paths define what the agent is working with. This separation keeps the surface area small while remaining flexible and extensible as new data sources and scenarios emerge.
 
-### Business understanding with Dataverse intelligence
+A key capability of Work IQ allows agents to dynamically discover how data is structured at runtime. Instead of relying on predefined models or integrations, agents can understand what data exists, how it's organized, and how to interact with it as needed - turning every data source into a self-describing interface.
 
-Where Work IQ grounds Copilot in work productivity artifacts like files, meetings, and messages, Dataverse intelligence extends this foundation to structured business data, enabling agents to understand and act on your organization's systems of record.
+## Workspaces
 
-## Skills and tools
+Workspaces are optimized for long-running agent workflows. SharePoint Embedded working storage gives agents a persistent space within your Microsoft 365 tenant boundary to manage intermediate data and outputs - supporting reliable task progression, reuse of results, and seamless handoff across agents and experiences.
 
-The skills and tools layer puts Work IQ intelligence into operation. Skills provide task-specific instructions that help Copilot and agents complete specialized work with higher speed and precision. If skills describe what actions to take, tools execute those actions. Tools are the concrete integrations—MCP server tools, API plugins, and others services—that an agent calls to actually perform work.
+## Security, authorization, and governance
 
-### Copilot actions
+Work IQ centralizes control at a single point, combining simplified authorization with fine-grained policy enforcement. Instead of relying on hundreds of static OAuth scopes, the Work IQ MCP uses a small set of broad permissions to establish high-level access boundaries. A [Rego-based policy engine](https://www.openpolicyagent.org/docs/policy-language) enforces detailed, context-aware rules on every request. It evaluates factors like resource paths, request methods, user identity, and data content to control exactly what actions are allowed. Actions are user scoped, meaning every request runs in the context of a specific user and only accesses what that user is allowed to see or do.
 
-Copilot actions, implemented as plugins, enable declarative agents in Microsoft 365 Copilot to interact with MCP servers or REST APIs that have an OpenAPI description. With a plugin, users can ask a declarative agent to not only query for information, but to create, update, and delete data and objects within an external system. Anything the MCP server or REST API can do is accessible via natural language prompts.
+Work IQ embeds observability and governance directly into the platform. Every tool invocation is logged and evaluated, enabling auditability, usage analytics, rate limiting, and real-time compliance enforcement across agents and data sources.
 
-### Work IQ MCP tools
+Existing administrator controls in the Microsoft 365 admin center to allow or block Copilot Connectors also apply when Connectors are accessed through Work IQ APIs. For details on these controls, see [Manage sync connectors](https://learn.microsoft.com/en-us/microsoft-365/copilot/connectors/manage-connector) and [Manage federated connectors](https://learn.microsoft.com/en-us/microsoft-365/copilot/connectors/manage-federated-connectors).
 
-Microsoft Agent 365 offers a rich catalog of **Work IQ MCP** (preview) tools that enable agents to perform real-time actions within Microsoft 365 contexts, including mail, calendar, Teams, SharePoint, OneDrive, Word, Dataverse, and more. You can also build and publish custom MCP servers using the MCP Management Server, which supports connectors, Microsoft Graph APIs, Dataverse custom APIs, and arbitrary REST endpoints. You can easily add Work IQ MCP tools to your agents in Microsoft Copilot Studio and Microsoft Foundry. Agent 365 gives IT admins centralized control to manage which Work IQ MCP servers and other MCP servers are available to agents.
+## Access and pricing
 
-### Business skills
+Work IQ API access is independent of Microsoft 365 Copilot licensing and available through usage-based billing.
 
-Business skills with Dataverse intelligence (preview) are natural-language instructions that encode your organization's processes, policies, and domain knowledge in a format agents can interpret and execute. Each skill defines how to complete a specific type of work — the steps, required inputs, and business rules that apply. At runtime, agents discover and apply relevant skills to complete tasks according to your organization's processes. When multiple agents share the same skill, they follow the same logic, ensuring consistent behavior across your organization.
+- For Microsoft 365 Copilot licensed users, Work IQ is available in all Microsoft 365 Copilot experiences and agents. It is subject to usage-based billing for custom and third-party agents.
+- Users without a Microsoft 365 Copilot license are billed based on usage.
 
-### Work IQ CLI
+Work IQ cost is variable based on usage and can be managed in the [Microsoft 365 admin center](https://admin.microsoft.com/). To learn more, see [Licensing](https://aka.ms/WorkIQ/licensing).
 
-The Work IQ CLI (preview) exposes your Microsoft 365 data through the Model Context Protocol, allowing AI coding assistants in your development environment to access and reason over your workplace information. Running the CLI in MCP server mode means your AI assistant can automatically pull in relevant context as you work — for example, retrieving details from a meeting where a feature was discussed and using that context to inform code suggestions and jump-start the implementation.
+Work IQ API usage consumes Copilot Credits shared with other eligible services. For capacity planning and billing guidance, see [Manage shared Copilot Credits](https://learn.microsoft.com/en-us/plugins/cost-considerations#manage-shared-copilot-credits).
+
+## Related content
+
+- [Work IQ A2A quickstart](https://learn.microsoft.com/en-us/microsoft-365/copilot/extensibility/work-iq/a2a/quickstart)
+- [Microsoft Work IQ API overview](https://learn.microsoft.com/en-us/microsoft-365/copilot/extensibility/work-iq/api-overview)
+- [Work IQ REST API overview](https://learn.microsoft.com/en-us/microsoft-365/copilot/extensibility/work-iq/rest/overview)
+- [Microsoft Work IQ CLI](https://learn.microsoft.com/en-us/microsoft-365/copilot/extensibility/work-iq/cli)
+- [Microsoft Work IQ APIs Terms of Use](https://learn.microsoft.com/en-us/legal/work-iq-apis/terms-of-use?context=/microsoft-365/copilot/extensibility/context)
+- [Business Applications in Work IQ](https://go.microsoft.com/fwlink/?LinkId=2379836)
+
+---
+
+## Feedback
+
+ Was this page helpful?
+         No
+
+ Need help with this topic?
+
+ Want to try using Ask Learn to clarify or guide you through this topic?
+
+---
+
+-   Last updated on  2026-11-19

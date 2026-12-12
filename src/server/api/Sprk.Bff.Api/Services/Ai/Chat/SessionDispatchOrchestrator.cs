@@ -424,6 +424,9 @@ public class SessionDispatchOrchestrator
                                 : "{}",
                             UserId = null,
                             ActingUserEmail = request.ActingUserEmail,
+                            // Task 032b: the host record comes from the session the server holds, never from the
+                            // dispatch args, so a workflow cannot be pointed at another record by its caller or the model.
+                            HostRecord = ToCodedHostRecord(session.HostContext),
                         },
                         cancellationToken)
                     .ConfigureAwait(false);
@@ -755,9 +758,10 @@ public class SessionDispatchOrchestrator
     /// <see cref="OutputRouter"/> stores as the <c>SessionOutput</c> payload (ADR-040 store-before-render).
     /// A result that is already a <see cref="JsonElement"/> is cloned (detached from any caller-owned
     /// <c>JsonDocument</c> lifetime); anything else is serialized with the shared web options. A null
-    /// result is a coded-contract violation — fail loud, never store null.
+    /// result is a coded-contract violation — fail loud, never store null. Internal (task 032c): the detached Binding run
+    /// (<c>DetachedPlaybookRunner.StartBindingRunAsCallerAsync</c>) serializes its coded result the same way.
     /// </summary>
-    private static JsonElement SerializeWorkflowResult(object? result, string workflowClassRef)
+    internal static JsonElement SerializeWorkflowResult(object? result, string workflowClassRef)
     {
         if (result is null)
         {
@@ -775,6 +779,20 @@ public class SessionDispatchOrchestrator
         using var doc = JsonDocument.Parse(json);
         return doc.RootElement.Clone();
     }
+
+    /// <summary>
+    /// Task 032b: the coded leg's <see cref="CodedWorkflowContext.HostRecord"/>, from the session's server-held
+    /// <see cref="ChatHostContext"/>. Null when the session has no host, no entity type, or an id that is not a non-empty
+    /// GUID (a workflow that needs a host then refuses; one that does not is unaffected). The entity type is passed as the
+    /// session carries it (normalized); <see cref="CodedWorkflowHostRecord.IsEntityType"/> compares either form.
+    /// </summary>
+    internal static CodedWorkflowHostRecord? ToCodedHostRecord(ChatHostContext? hostContext) =>
+        hostContext is not null
+        && !string.IsNullOrWhiteSpace(hostContext.EntityType)
+        && Guid.TryParse(hostContext.EntityId, out var recordId)
+        && recordId != Guid.Empty
+            ? new CodedWorkflowHostRecord(hostContext.EntityType, recordId)
+            : null;
 
     /// <summary>
     /// Resolve the FILE-operand path (the shipped summarize behavior): the target-file resolution

@@ -7,31 +7,31 @@ using Sprk.Bff.Api.Configuration;
 namespace Sprk.Bff.Api.Services.Ai;
 
 /// <summary>
-/// Dataverse-backed implementation of <see cref="IAllowedIndexesProvider"/>. Reads the
-/// active rows of <c>sprk_aisearchindex</c> (statecode = 0), projects
-/// <c>sprk_searchindexname</c>, and caches the resulting <c>HashSet&lt;string&gt;</c> in
-/// <see cref="IMemoryCache"/> for 5 minutes.
+/// Dataverse-backed implementation of <see cref="IAllowedIndexesProvider"/>. The allowed set
+/// is the UNION of <see cref="AiSearchOptions.AllowedIndexes"/> and the
+/// <c>sprk_searchindexname</c> of the active rows of <c>sprk_aisearchindex</c>
+/// (statecode = 0), case-insensitive, cached in <see cref="IMemoryCache"/> for 5 minutes.
 /// </summary>
 /// <remarks>
 /// <para>
-/// multi-container-multi-index-r1 Phase G (task 102). Replaces the static
-/// <see cref="AiSearchOptions.AllowedIndexes"/> validator with a Dataverse query so the
-/// <c>sprk_aisearchindex</c> table becomes the single source of truth — adding a new
-/// index requires only creating a new catalog row (no App Service config update).
+/// multi-container-multi-index-r1 Phase G (task 102) added the catalog rows; #3515 made them
+/// additive. Adding an index needs only a new catalog row (no App Service config update),
+/// and a row never narrows the settings list: the rows are the Semantic Search picker's
+/// choice list, so a catalog that names only some indexes leaves every index in
+/// <see cref="AiSearchOptions.AllowedIndexes"/> allowed.
 /// </para>
 /// <para>
 /// <b>Cache strategy</b>: single key (<c>sprk_aisearchindex:active</c>), 5-minute absolute
-/// TTL. The cache stores the full active-names <see cref="HashSet{T}"/> (case-insensitive),
+/// TTL. The cache stores the full allowed-names <see cref="HashSet{T}"/> (case-insensitive),
 /// not per-index booleans, so a single Dataverse round-trip serves every
 /// <see cref="IsAllowedAsync"/> call within a TTL window.
 /// </para>
 /// <para>
 /// <b>Failure / empty handling</b> (per Phase G spec §13 Q4): when the Dataverse fetch
-/// throws OR returns zero rows, the provider falls back to
-/// <see cref="AiSearchOptions.AllowedIndexes"/> and emits a single WARNING log entry per
-/// TTL cycle (the fallback set is cached too, so the warning isn't spammed). This keeps
-/// the BFF operational when the catalog table is empty (e.g., before task 101 seeds it)
-/// or briefly unreachable.
+/// throws OR returns zero rows, the allowed set is <see cref="AiSearchOptions.AllowedIndexes"/>
+/// alone and a single WARNING log entry is emitted per TTL cycle (that set is cached too,
+/// so the warning isn't spammed). This keeps the BFF operational when the catalog table is
+/// empty or briefly unreachable.
 /// </para>
 /// <para>
 /// <b>Lifetime</b>: Singleton (matches <see cref="IMemoryCache"/>; provider holds no
@@ -119,10 +119,10 @@ public sealed class DataverseAllowedIndexesProvider : IAllowedIndexesProvider
     }
 
     /// <summary>
-    /// Loads the active-names set from Dataverse. On exception OR empty result, falls back
-    /// to the appsettings <see cref="AiSearchOptions.AllowedIndexes"/> array and emits a
-    /// single WARNING log entry (the result is cached for the TTL window so the warning
-    /// isn't spammed on every request).
+    /// Loads the allowed set: the appsettings <see cref="AiSearchOptions.AllowedIndexes"/>
+    /// plus the active catalog rows' names. On exception OR empty result, the set is the
+    /// appsettings list alone and a single WARNING log entry is emitted (the result is cached
+    /// for the TTL window so the warning isn't spammed on every request).
     /// </summary>
     private async Task<HashSet<string>> LoadAsync(CancellationToken ct)
     {
@@ -148,10 +148,14 @@ public sealed class DataverseAllowedIndexesProvider : IAllowedIndexesProvider
                 return BuildAppsettingsFallback();
             }
 
+            // #3515: the rows ADD to the settings list; they never narrow it.
+            var allowed = BuildAppsettingsFallback();
+            allowed.UnionWith(names);
             _logger.LogDebug(
-                "PhaseG.AllowedIndexes loaded {Count} active index names from Dataverse",
-                names.Count);
-            return names;
+                "PhaseG.AllowedIndexes loaded {Count} active index names from Dataverse; {AllowedCount} allowed with appsettings",
+                names.Count,
+                allowed.Count);
+            return allowed;
         }
         catch (Exception ex)
         {
@@ -163,9 +167,9 @@ public sealed class DataverseAllowedIndexesProvider : IAllowedIndexesProvider
     }
 
     /// <summary>
-    /// Builds the final-fallback set from <see cref="AiSearchOptions.AllowedIndexes"/>. The
-    /// returned set is the same instance type/comparer as the Dataverse-loaded set so
-    /// downstream <c>Contains</c> checks behave uniformly.
+    /// Builds a new case-insensitive set from <see cref="AiSearchOptions.AllowedIndexes"/>:
+    /// the whole allowed set when no catalog row is read, and the base the rows are added to
+    /// otherwise.
     /// </summary>
     private HashSet<string> BuildAppsettingsFallback()
     {

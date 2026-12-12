@@ -1,0 +1,50 @@
+{
+  "schemaVersion": "golden-case-v1",
+  "id": "case-048",
+  "title": "Reserved operator nextFixedDate",
+  "category": "operator-extension",
+  "origin": {
+    "kind": "review-legacy-r6",
+    "item": "R6(d)"
+  },
+  "jurisdiction": "GENERIC",
+  "assurance": "authored-draft",
+  "status": "reserved",
+  "statusReason": "nextFixedDate is reserved in schema v1 (FR-01).",
+  "phase": 1,
+  "operatorChain": [
+    {
+      "op": "anchor",
+      "from": "anchorDate"
+    },
+    {
+      "op": "nextFixedDate",
+      "month": 4,
+      "day": 1
+    }
+  ],
+  "inputs": {
+    "dates": {
+      "anchorDate": "2027-05-10"
+    },
+    "calendarKnownAt": "2026-12-08T00:00:00Z"
+  },
+  "calendarRefs": [],
+  "expected": {
+    "computed": "2028-04-01",
+    "rolled": "2028-04-01",
+    "note": "Expected value under the reserved operator (next 1 April strictly after the anchor)."
+  },
+  "source": [
+    {
+      "kind": "project-spec",
+      "citation": "spec.md FR-01 (operator set, reserved operators)",
+      "evidence": "spec"
+    },
+    {
+      "kind": "project-spec",
+      "citation": "notes/review-legacy-rules-2026-12.md section 3, change R6",
+      "evidence": "spec"
+    }
+  ]
+}

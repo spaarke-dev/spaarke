@@ -25,7 +25,9 @@
  * "no resolvable entity" (skip write; NO malformed row). This does not
  * foreclose custom-page/entitylist support for **pins/bookmarks** (FR-08,
  * task 051), which capture the current page explicitly on a user gesture
- * rather than via this passive poll.
+ * rather than via this passive poll — {@link deriveCapturedPage} is that wider
+ * derivation (entitylist by `viewId`, web-link fallback), shared with
+ * NavigatorPane's `bookmarkService`.
  *
  * The loop itself has NO dependency on pane visibility/collapse state — it is
  * a plain start/stop function, not a React hook, so the caller (the
@@ -85,7 +87,13 @@ const MS_PER_DAY = 24 * 60 * 60 * 1_000;
 interface PageContextInput {
   entityName?: string;
   entityId?: string;
+  /** Best-effort display name, when the host preloaded it (read by {@link deriveCapturedPage}). */
+  entityRecordName?: string;
   pageType?: 'entityrecord' | 'entitylist' | 'dashboard' | 'webresource' | 'custom';
+  /** `entitylist` pages: the selected view (read by {@link deriveCapturedPage}). */
+  viewId?: string;
+  /** `custom` (code) pages: the page's unique name (read by {@link deriveCapturedPage}). */
+  name?: string;
 }
 
 interface PageContextResult {
@@ -128,6 +136,27 @@ export interface NavigatorCaptureOptions {
 /** Returned by {@link startNavigatorCapture}; call to stop the poll and release the interval. */
 export type StopNavigatorCapture = () => void;
 
+/** A page that resolves to a logical `sprk_navitem` target — an `entityrecord` (by id) or an `entitylist` (by `viewId`). */
+export interface CapturedPageTarget {
+  kind: 'target';
+  targetLogicalName: string;
+  /** Normalized (no braces, lowercase) record id, or view id for an `entitylist` page. */
+  targetId: string;
+  /** {@link NavItemPageType}`.EntityRecord` or `.EntityList`. */
+  pageType: number;
+  displayName: string;
+}
+
+/** A page with no logical target (code/custom page, dashboard, webresource, ...) captured as its top-window URL. */
+export interface CapturedPageWeblink {
+  kind: 'weblink';
+  url: string;
+  displayName: string;
+}
+
+/** What {@link deriveCapturedPage} resolved the current page to. */
+export type CapturedPage = CapturedPageTarget | CapturedPageWeblink;
+
 // ---------------------------------------------------------------------------
 // Page-context derivation
 // ---------------------------------------------------------------------------
@@ -154,14 +183,137 @@ function derivePageFromXrm(xrm: XrmContext | undefined): DerivedCurrentPage | nu
   const input = pageContext?.input;
   if (!input) return null;
 
-  if (input.pageType !== 'entityrecord') return null; // entitylist/dashboard/custom/webresource
-  if (!input.entityName || !input.entityId) return null; // unsaved/new record — no id yet
+  // History scope is entityrecord only: entitylist/dashboard/custom/webresource, and an
+  // unsaved/new record with no id yet, are "not on a resolvable record".
+  const target = deriveTargetFromInput(input);
+  if (!target || target.pageType !== NavItemPageType.EntityRecord) return null;
 
   return {
-    entityLogicalName: input.entityName,
-    entityId: normalizeGuid(input.entityId),
-    pageType: NavItemPageType.EntityRecord,
+    entityLogicalName: target.targetLogicalName,
+    entityId: target.targetId,
+    pageType: target.pageType,
   };
+}
+
+/**
+ * Resolve a `getPageContext()` input to a logical target: an `entityrecord` with
+ * an entity name + id, or an `entitylist` with an entity name + `viewId`. Returns
+ * `null` for everything else (dashboard/custom/webresource, an `entityrecord`
+ * with no id yet, an `entitylist` with no selected view).
+ */
+function deriveTargetFromInput(input: PageContextInput): CapturedPageTarget | null {
+  if (input.pageType === 'entityrecord' && input.entityName && input.entityId) {
+    const label = input.entityRecordName?.trim();
+    return {
+      kind: 'target',
+      targetLogicalName: input.entityName,
+      targetId: normalizeGuid(input.entityId),
+      pageType: NavItemPageType.EntityRecord,
+      displayName: label && label.length > 0 ? label : formatEntityFallbackLabel(input.entityName),
+    };
+  }
+
+  if (input.pageType === 'entitylist' && input.entityName && input.viewId) {
+    return {
+      kind: 'target',
+      targetLogicalName: input.entityName,
+      targetId: normalizeGuid(input.viewId),
+      pageType: NavItemPageType.EntityList,
+      displayName: `${formatEntityFallbackLabel(input.entityName)} view`,
+    };
+  }
+
+  return null;
+}
+
+// ---------------------------------------------------------------------------
+// Explicit-gesture ("Pin this page") derivation — entityrecord, entitylist, web-link
+// ---------------------------------------------------------------------------
+
+/** Known MDA/Power Platform chrome suffixes appended to `document.title` — stripped so the name reads as just the page's own name. */
+const DOCUMENT_TITLE_SUFFIX = /\s*[-–]\s*(Microsoft Dynamics 365|Dynamics 365|Power Apps)\s*$/i;
+
+/** Cleans `document.title` of MDA chrome suffixes. Returns `null` for a blank/unusable title. */
+function cleanDocumentTitle(rawTitle: string): string | null {
+  const trimmed = rawTitle.trim();
+  if (!trimmed) return null;
+  const stripped = trimmed.replace(DOCUMENT_TITLE_SUFFIX, '').trim();
+  return stripped.length > 0 ? stripped : null;
+}
+
+/** `new URL(url).hostname`, falling back to the raw URL if that somehow throws. */
+function safeHostname(url: string): string {
+  try {
+    const host = new URL(url).hostname;
+    return host || url;
+  } catch {
+    return url;
+  }
+}
+
+/**
+ * The current page's TOP-WINDOW URL — a side pane runs in an iframe (ADR-006), so
+ * `window.location.href` would only ever be the pane's own `webresource` URL, never
+ * the host record/code-page URL the user wants to bookmark. Falls back to this
+ * frame's own URL if `window.top` is cross-origin-inaccessible (defensive only —
+ * the pane and its host are always same-origin in every real Dataverse deployment).
+ */
+function currentTopWindowUrl(): string {
+  try {
+    if (typeof window !== 'undefined' && window.top?.location.href) {
+      return window.top.location.href;
+    }
+    // eslint-disable-next-line no-restricted-syntax -- a cross-origin top window throws on access; the fallback below is the handling
+  } catch {
+    // Cross-origin access denied — fall back to this frame's own URL below.
+  }
+  return typeof window !== 'undefined' ? window.location.href : '';
+}
+
+/**
+ * Derive a MEANINGFUL display name for a web-link capture, in order:
+ *   (a) the custom page's `name` from `getPageContext().input`, when the current
+ *       page IS a custom page (`pageType === 'custom'`);
+ *   (b) `document.title`, cleaned of MDA chrome suffixes;
+ *   (c) the URL's hostname.
+ * Never throws.
+ */
+function deriveWeblinkName(input: PageContextInput | undefined, url: string): string {
+  const customPageName = input?.pageType === 'custom' ? input.name?.trim() : undefined;
+  if (customPageName) return customPageName;
+
+  const title = typeof document !== 'undefined' ? cleanDocumentTitle(document.title) : null;
+  if (title) return title;
+
+  return safeHostname(url);
+}
+
+/**
+ * Derive what an explicit "Pin this page" gesture should capture from a
+ * freshly-acquired `Xrm`'s `getPageContext()`. Wider than the passive history
+ * loop's {@link derivePageFromXrm} (which deliberately resolves `entityrecord`
+ * pages only — see the module docblock "Capture scope"):
+ *   - `entityrecord` with an entity name + id -> a `target` (the same
+ *     derivation the history loop uses);
+ *   - `entitylist` with an entity name + `viewId` -> a `target` keyed on the view;
+ *   - anything else (a code/custom page, dashboard, webresource, an unsaved
+ *     record, an `entitylist` with no selected view) -> a `weblink` of the
+ *     current top-window URL, named per {@link deriveWeblinkName};
+ *   - `null` only when even the top-window URL is unavailable.
+ *
+ * Additive: the history loop ({@link startNavigatorCapture}) never calls this, so
+ * what it captures is unchanged. Reads `getPageContext()` once and never caches `Xrm`.
+ */
+export function deriveCapturedPage(xrm: XrmContext | undefined): CapturedPage | null {
+  const utility = xrm?.Utility as (XrmUtility & XrmUtilityWithPageContext) | undefined;
+  const input = utility?.getPageContext?.().input;
+
+  const target = input ? deriveTargetFromInput(input) : null;
+  if (target) return target;
+
+  const url = currentTopWindowUrl();
+  if (!url) return null;
+  return { kind: 'weblink', url, displayName: deriveWeblinkName(input, url) };
 }
 
 /** Stable dedupe key for a derived page, or `null` for "not on a record". */
@@ -184,7 +336,7 @@ function keyOf(page: DerivedCurrentPage | null): string | null {
  * label so the write still succeeds (a slightly worse label is preferable to
  * a dropped history row).
  */
-async function resolveDisplayName(
+export async function resolveDisplayName(
   xrm: XrmContext | undefined,
   entityLogicalName: string,
   entityId: string
@@ -216,7 +368,7 @@ async function resolveDisplayName(
 }
 
 /** "sprk_matter" -> "Matter". Same shape as `contextService.ts`'s `getEntityDisplayName` fallback. */
-function formatEntityFallbackLabel(entityLogicalName: string): string {
+export function formatEntityFallbackLabel(entityLogicalName: string): string {
   const stripped = entityLogicalName.replace(/^[a-z]+_/, '');
   if (!stripped) return entityLogicalName;
   return stripped.charAt(0).toUpperCase() + stripped.slice(1);

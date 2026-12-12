@@ -36,7 +36,9 @@
  *   `notes/close-mechanism.md` (U-01 resolution).
  *
  * ADR-021: Fluent v9 semantic tokens only; zero hex/rgb literals.
- * React 18 (Notepad SPA); zero @spaarke/auth (NFR-05); zero BFF calls (NFR-07).
+ * React 18 (Notepad SPA). NFR-05 / NFR-07 ("zero @spaarke/auth", "zero BFF calls") hold for everything except the memo
+ * create, which goes through the BFF since UAC-r2 task 147 (`services/memoWrites.ts`, authenticated through
+ * `@spaarke/auth`'s `ensureAuthFromRuntimeConfig`).
  *
  * @see projects/record-header-and-notepad-r1/spec.md FR-14, FR-15, FR-16, FR-18
  * @see projects/record-header-and-notepad-r1/design.md §3.6

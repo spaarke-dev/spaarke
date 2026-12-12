@@ -39,6 +39,9 @@ public class WriterOnlyTablesDeleteGuardTests
     {
         (typeof(Sprk.Bff.Api.Api.Ai.AnalysisEndpoints), "CompensatePromoteAnalysisDeleteAsync",
             "Compensates a promote: removes the sprk_analysis row it just created (AnalysisEntityLogicalName)."),
+        (typeof(Sprk.Bff.Api.Services.Ai.PlaybookRuns.DetachedPlaybookRunner), "DeleteEmptyAnalysisAsync",
+            "Removes the sprk_analysis row (PlaybookRunResultsReader.AnalysisEntitySet) THIS playbook start just created, as the caller (the caller's OBO client, never app-only), "
+            + "when the start did not end Started and nothing will ever fill it (spaarkeai-mcp-bff-api-r2 task 037d, D-037-cleanup)."),
         (typeof(Sprk.Bff.Api.Api.Reporting.ReportingEndpoints), "CreateReport",
             "Rolls back the sprk_report row this create just wrote; a fixed table."),
         (typeof(Sprk.Bff.Api.Api.Reporting.ReportingEndpoints), "DeleteReport",
@@ -49,14 +52,32 @@ public class WriterOnlyTablesDeleteGuardTests
             "Removes a row of the route's own constant entity set (the SPE admin environment table)."),
         (typeof(Sprk.Bff.Api.Services.Access.SecureRootInheritance), "CompleteIsolatedCreateAsync",
             "Removes the work assignment or project this call was just handed after creating it into isolation; its table comes from the create path, which refuses the three tables."),
+        (typeof(Sprk.Bff.Api.Services.Communication.MessageAttachmentMaterializer), "CompensateAsync",
+            "Rolls back the sprk_document row THIS MaterializeAsync call just created when its link-row create fails; the table is the "
+            + "literal \"sprk_document\" (messaging-communication-app-r4, #3924)."),
+        (typeof(Sprk.Bff.Api.Services.Communication.MessageAttachmentMaterializer), "UndoAsync",
+            "Undoes one attachment THIS Message send stored when the send fails after its materialize step: the literal "
+            + "\"sprk_communicationattachment\" link row, then CompensateAsync's sprk_document (messaging-communication-app-r4, #4114)."),
+        (typeof(Sprk.Bff.Api.Services.Communication.CommunicationService), "UndoUnreadableMessageAsync",
+            "Removes the sprk_communication row THIS Message send just created, when it was filed under no record and joined no "
+            + "thread, so nobody could read it; the table is the literal \"sprk_communication\" (messaging-communication-app-r4, #4114)."),
+        (typeof(Sprk.Bff.Api.Services.Communication.ThreadResolver), "DeleteUnfiledDirectThreadAsync",
+            "Removes the Direct sprk_communicationthread THIS resolve call just created when filing the message into it failed; the "
+            + "table is the literal \"sprk_communicationthread\" (messaging-communication-app-r4, #4114)."),
         (typeof(Sprk.Bff.Api.Services.Ai.Membership.MembershipJunctionUpdater), "HandleAsync",
             "Removes rows of its own junction table (JunctionEntityLogicalName)."),
         (typeof(Sprk.Bff.Api.Services.Finance.Files.StoredFileReconcileJob), "DeleteRowAsync",
             "Removes a stored-file row (StoredFileSchema.Entity)."),
+        (typeof(Sprk.Bff.Api.Services.Finance.Files.StoredFileService), "RemoveOwnUploadAsync",
+            "Removes the stored-file row (StoredFileSchema.Entity) an upload just wrote, when it left its invoice over the file limit (ebilling-r1 task 123 fix round 2)."),
+        // ebilling-r1 task 117 (O-17): uac-r2 core-record-delete design §14 — "an assignment row left with no core lookup ... is removed by
+        // ebilling's O-17 sweep". uac-r2 to agree this entry in its review of the 117 hand-off.
+        (typeof(Sprk.Bff.Api.Services.Finance.Procedures.ProcedureAssignmentService), "DeleteOrphanAssignmentsAsync",
+            "Removes a sprk_procedureassignment row (AssignmentTable) left with every core lookup null, after a re-read (the O-17 sweep, task 117). "
+            + "ADR-002: no plugin cleans up after a core-record delete, so the BFF's scheduled sweep does; uac-r2 core-record-delete design §14 "
+            + "(projects/unified-access-control-r2/notes/core-record-delete-design.md) assigns this delete to ebilling's O-17 sweep."),
         (typeof(Sprk.Bff.Api.Services.Finance.RateCardImportService), "CompensateAsync",
             "Rolls back rate-card rows this import just created; the tables are the import's own."),
-        (typeof(Sprk.Bff.Api.Services.Finance.RuleSetService), "CompensateAsync",
-            "Rolls back policy and version rows this call just created; fixed finance tables."),
         (typeof(Sprk.Bff.Api.Services.Finance.RuleSetService), "CreateDraftRuleAsync",
             "Rolls back the rule rows it just created; fixed finance tables."),
         (typeof(Sprk.Bff.Api.Services.Finance.RuleSetService), "DeleteIfPresentAsync",
@@ -65,6 +86,10 @@ public class WriterOnlyTablesDeleteGuardTests
             "Rolls back the invoice submission row it just created (SubmissionEntity)."),
         (typeof(Sprk.Bff.Api.Services.Finance.Submission.SubmissionCommitGate), "DeleteIfPresentAsync",
             "Private helper whose callers pass the approval, line and invoice entities of the submission."),
+        // spaarke-rules-engine-r1 task 402: the executor's compensation releases the claim row THIS run created (re-read first: it must still hold
+        // the intent key and this run id). sprk_event is not a writer-only table; the table is the constant EngineEventColumns.Table.
+        (typeof(Sprk.Bff.Api.Services.Rules.Execution.EngineEventCreator), "ReleaseClaimAsync",
+            "Removes the sprk_event claim row (EngineEventColumns.Table) this engine run just created, after a re-read shows it still holds this intent key and run id."),
         (typeof(Sprk.Bff.Api.Services.Workspace.WorkspaceLayoutService), "DeleteLayoutAsync",
             "Removes a workspace layout row (EntityName); a fixed table."),
     };
@@ -119,8 +144,12 @@ public class WriterOnlyTablesDeleteGuardTests
             Assert.True((refused is not null) == rule.CreatedOnlyByItsWriter, $"{rule.Table}: the delete refusal disagrees with the registry flag.");
             Assert.True((refused is not null) == (RecordTableRules.RefuseWriterOnlyTableUpdate(rule.Table) is not null),
                 $"{rule.Table}: the delete refusal disagrees with the update refusal.");
-            Assert.True((refused is not null) == Sprk.Bff.Api.Services.Ai.Handlers.DataverseCreateRecordHandler.IsCreatedOnlyByItsWriter(rule.Table),
-                $"{rule.Table}: the delete refusal disagrees with the chat create tool's refusal.");
+            // ebilling-r1 task 164a-1 (uac-r2 Q6): the chat create refuses every table the delete refuses, and the create-only
+            // tables besides (RecordTableRule.GenericCreateRefused; an invoice line's delete is not refused).
+            var createRefused = Sprk.Bff.Api.Services.Ai.Handlers.DataverseCreateRecordHandler.IsCreatedOnlyByItsWriter(rule.Table);
+            Assert.True(createRefused == rule.GenericCreateRefused, $"{rule.Table}: the chat create tool's refusal disagrees with the registry.");
+            Assert.True(refused is null || createRefused,
+                $"{rule.Table}: the delete refusal is not matched by the chat create tool's refusal.");
             if (refused is not null)
             {
                 Assert.Equal("record_delete.changed_only_by_its_writer", refused.RefusalCode);

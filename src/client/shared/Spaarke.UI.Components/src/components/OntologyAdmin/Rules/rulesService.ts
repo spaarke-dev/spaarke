@@ -248,7 +248,12 @@ function isOutcomeUnknown(status: number | null, writes: boolean): boolean {
 }
 
 /** The text the admin reads for a failure. Never the raw problem JSON. */
-function messageFor(status: number | null, reasonCode: string | null, problem: Problem | null, writes: boolean): string {
+function messageFor(
+  status: number | null,
+  reasonCode: string | null,
+  problem: Problem | null,
+  writes: boolean
+): string {
   if (reasonCode === 'sdap.access.deny.caller_unresolved') {
     return 'Your sign-in could not be matched to a Dataverse user, so nothing was changed.';
   }
@@ -288,7 +293,12 @@ function failure(status: number | null, problem: Problem | null, writes: boolean
 }
 
 /** `writes` is true for the PUT / POST calls: a failure there may have come after the change was saved. */
-async function call<T>(fetch: ResponseFetchFn, url: string, init: RequestInit, writes = false): Promise<RulesResult<T>> {
+async function call<T>(
+  fetch: ResponseFetchFn,
+  url: string,
+  init: RequestInit,
+  writes = false
+): Promise<RulesResult<T>> {
   try {
     const response = await fetch(url, init);
     if (!response.ok) {

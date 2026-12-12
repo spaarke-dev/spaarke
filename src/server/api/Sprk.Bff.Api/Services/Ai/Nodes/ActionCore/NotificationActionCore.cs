@@ -52,7 +52,8 @@ internal sealed record NotificationActionInput(
 internal sealed record NotificationActionResult(
     Guid? NotificationId,
     bool Skipped,
-    string? SkipReason);
+    string? SkipReason,
+    bool RecipientAccessUnverified = false);
 
 /// <summary>
 /// Session-agnostic core that performs the appnotification idempotency check and create.
@@ -65,26 +66,82 @@ internal sealed class NotificationActionCore
     /// Dataverse <c>toasttype</c> option-set value for "Hidden" — the notification produces no visible toast.
     /// Hidden-toast notifications skip <c>data.actions[]</c> population (FR-18).
     /// </summary>
-    private const int ToastTypeHidden = 100_000_000;
+    private const int ToastTypeHidden = Sprk.Bff.Api.Services.AppNotificationOptions.ToastType.Hidden;
 
     private readonly IGenericEntityService _entityService;
+    private readonly Func<NotificationRecipientAccess>? _recipientAccess;
     private readonly ILogger _logger;
 
-    public NotificationActionCore(IGenericEntityService entityService, ILogger logger)
+    /// <param name="recipientAccess">#1548: the run's recipient check (<see cref="NotificationRecipientAccessLease.Get"/>), asked
+    /// only for a notification that names a regarding record. Every live write path (<c>ActionSeam</c>) passes it. <c>null</c>
+    /// only for <c>CreateNotificationNodeExecutor</c>: the notification playbooks it serves are retired (D-100) and its code is
+    /// deleted by #1507, so it is left unchecked rather than wired. No parameter default, so a caller must say which it is.</param>
+    public NotificationActionCore(
+        IGenericEntityService entityService,
+        Func<NotificationRecipientAccess>? recipientAccess,
+        ILogger logger)
     {
         _entityService = entityService;
+        _recipientAccess = recipientAccess;
         _logger = logger;
     }
 
     /// <summary>
-    /// Runs the idempotency check (skip-if-unread-duplicate by recipient + regarding + category) and,
-    /// when not a duplicate, builds + creates the appnotification. Returns a skipped result or the
-    /// created id.
+    /// Runs the recipient access check (#1548), then the idempotency check (skip-if-unread-duplicate by
+    /// recipient + regarding + category) and, when not a duplicate, builds + creates the appnotification.
+    /// Returns a skipped result or the created id.
     /// </summary>
     public async Task<NotificationActionResult> CreateAsync(
         NotificationActionInput input,
         CancellationToken cancellationToken)
     {
+        // #1548 (D-98): the regarding record is named to the recipient only when the recipient could read it (Dataverse Read
+        // for the recipient, no No Access entry on it or its governing record, and THE external visibility predicate for a
+        // recipient flagged external). Every live write through this core passes here. Fail closed: a refusal skips the
+        // notification (a settled answer, like a duplicate); a check that cannot be made writes nothing and is reported as
+        // unverified (RecipientAccessUnverified), so a caller can tell a fault from a refusal.
+        // A notification with NO regarding record is unchanged: it carries no record id or type to check, so nothing here
+        // names a record (a caller that puts a record's text in the title or body without a regarding record is outside this
+        // check).
+        if (input.RegardingId is { } regardingId && _recipientAccess is not null)
+        {
+            NotificationRecipientDecision decision;
+            try
+            {
+                decision = await _recipientAccess()
+                    .CheckAsync(input.RecipientId, input.RegardingType, regardingId, cancellationToken)
+                    .ConfigureAwait(false);
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
+            {
+                // The check itself never throws; this is the check not being resolvable at all.
+                _logger.LogWarning(
+                    "CreateNotification not written — the recipient access check for user {UserId}, regarding {RegardingId} could " +
+                    "not run ({ExceptionType}); fail closed",
+                    input.RecipientId,
+                    regardingId,
+                    ex.GetType().Name);
+                decision = NotificationRecipientDecision.Unverified;
+            }
+
+            if (decision == NotificationRecipientDecision.Refused)
+            {
+                return new NotificationActionResult(
+                    NotificationId: null,
+                    Skipped: true,
+                    SkipReason: NotificationRecipientAccess.SkipReason);
+            }
+
+            if (decision != NotificationRecipientDecision.Allowed)
+            {
+                return new NotificationActionResult(
+                    NotificationId: null,
+                    Skipped: false,
+                    SkipReason: null,
+                    RecipientAccessUnverified: true);
+            }
+        }
+
         // Idempotency check: query for existing unread notification with same user + regarding + category
         if (input.RegardingId.HasValue && !string.IsNullOrWhiteSpace(input.Category))
         {

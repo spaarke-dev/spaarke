@@ -196,9 +196,9 @@ export interface IChatSession {
  * and SourcePanel to render the correct widget. They are NOT chat tokens;
  * SprkChat routes them via the onPaneEvent callback rather than rendering them.
  *
- * Mirrors OutputPaneEvent | SourcePaneEvent | SourceHighlightEvent from
- * @spaarke/ai-outputs types/index.ts, but defined here as a loose shape so
- * the shared SprkChat library has no dependency on @spaarke/ai-outputs.
+ * The one pane-event definition (DEF-006, P-6). `@spaarke/ai-widgets` aliases
+ * it as `AiPaneEvent`; it lives here because this package cannot import
+ * ai-widgets (ai-widgets depends on ui-components).
  */
 export interface IAiPaneEvent {
   /** Discriminates the target pane and event semantics. */
@@ -1128,10 +1128,10 @@ export interface ISprkChatProps {
    * (chat-routing-redesign-r1 task 117b — FR-50).
    *
    * SprkChat threads this through to `SprkChatMessage` when rendering a structured
-   * playbook_options message. Implementations typically POST to
-   * `/api/ai/playbook-dispatch/execute` with `{ playbookId, sessionAttachmentIds,
-   * originalMessage, sessionId }` so the dispatcher executes the chosen playbook
-   * against the same session context.
+   * playbook_options message. Implementations typically queue a chat turn naming the
+   * chosen playbook (the host's `pendingOutboundMessage` seam), which SprkChat sends
+   * to `/api/ai/chat/sessions/{sessionId}/messages` like any other turn. The old
+   * playbook-dispatch click route was deleted (FR-P2-06).
    *
    * When the prop is omitted the candidate buttons render disabled.
    */

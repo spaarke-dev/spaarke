@@ -35,7 +35,7 @@ interface UseInfiniteScrollResult {
  * const { sentinelRef } = useInfiniteScroll({
  *   onLoadMore: () => loadNextPage(),
  *   isLoading: isLoadingMore,
- *   hasMore: results.length < totalCount
+ *   hasMore, // from useSemanticSearch: the server gave a next page start (not results.length < totalCount)
  * });
  *
  * return (

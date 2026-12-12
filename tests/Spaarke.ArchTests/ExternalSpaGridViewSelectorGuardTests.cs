@@ -260,8 +260,14 @@ public class ExternalSpaGridViewSelectorGuardTests
     /// <summary>The shared grid itself: a binding whose JSX mounts are checked.</summary>
     private static readonly HashSet<string> GridNames = new(StringComparer.Ordinal) { "DataGrid", "DataGridDefault" };
 
-    /// <summary>The shared shell that mounts the grid with the picker on and no way to switch it off.</summary>
-    private static readonly HashSet<string> ShellNames = new(StringComparer.Ordinal) { "DataGridPageShell", "DataGridPageShellDefault" };
+    /// <summary>
+    /// The shared shells that mount the grid with the picker on and no way to switch it off: DataGridPageShell, and
+    /// MatterDrillThroughPage, which wraps it for the Matter drill-through code pages (#3052).
+    /// </summary>
+    private static readonly HashSet<string> ShellNames = new(StringComparer.Ordinal)
+    {
+        "DataGridPageShell", "DataGridPageShellDefault", "MatterDrillThroughPage",
+    };
 
     // Names the shared UI library ANYWHERE — `@spaarke/ui-components/…`, `../../shared/Spaarke.UI.Components/…`,
     // or `../../node_modules/@spaarke/ui-components/…` (review round 2, S5).
@@ -771,7 +777,7 @@ public class ExternalSpaGridViewSelectorGuardTests
             }
             else if (ShellNames.Contains(exported))
             {
-                violations.Add($"{Where(index)}: imports DataGridPageShell (as '{local}'), which mounts the shared "
+                violations.Add($"{Where(index)}: imports {exported} (as '{local}'), which mounts the shared "
                                + "DataGrid with its default view selector and cannot switch it off. Mount "
                                + "ExternalDataGrid instead.");
             }
@@ -1041,34 +1047,34 @@ public class ExternalSpaGridViewSelectorGuardTests
                     case '<':
                         return Refuse("a bare JSX element as an attribute value");
                     case '/':
-                    {
-                        var j = i + 1;
-                        while (j < text.Length && char.IsWhiteSpace(text[j]))
                         {
-                            j++;
+                            var j = i + 1;
+                            while (j < text.Length && char.IsWhiteSpace(text[j]))
+                            {
+                                j++;
+                            }
+                            if (j < text.Length && text[j] == '>')
+                            {
+                                i = j - 1; // the self-closing `/>`; the next iteration ends the tag
+                                continue;
+                            }
+                            return Refuse("a comment or '/' between attributes");
                         }
-                        if (j < text.Length && text[j] == '>')
+                    case '"' or '\'':
                         {
-                            i = j - 1; // the self-closing `/>`; the next iteration ends the tag
+                            // A JSX attribute string: no escapes, ends at the same quote.
+                            var close = text.IndexOf(c, i + 1);
+                            if (close < 0)
+                            {
+                                return Refuse("an unterminated string attribute");
+                            }
+                            if (text.AsSpan(i + 1, close - i - 1).IndexOfAny(BraceOrAngle) >= 0)
+                            {
+                                return Refuse("a string attribute holding { } < or >");
+                            }
+                            i = close;
                             continue;
                         }
-                        return Refuse("a comment or '/' between attributes");
-                    }
-                    case '"' or '\'':
-                    {
-                        // A JSX attribute string: no escapes, ends at the same quote.
-                        var close = text.IndexOf(c, i + 1);
-                        if (close < 0)
-                        {
-                            return Refuse("an unterminated string attribute");
-                        }
-                        if (text.AsSpan(i + 1, close - i - 1).IndexOfAny(BraceOrAngle) >= 0)
-                        {
-                            return Refuse("a string attribute holding { } < or >");
-                        }
-                        i = close;
-                        continue;
-                    }
                     case '}':
                         return Refuse("an unbalanced }");
                 }
@@ -1092,33 +1098,33 @@ public class ExternalSpaGridViewSelectorGuardTests
                 switch (c)
                 {
                     case '"' or '\'' or '`':
-                    {
-                        // A JS string or template literal inside a prop expression: skip it, honouring escapes.
-                        var j = i + 1;
-                        var holdsBrace = false;
-                        while (j < text.Length && text[j] != c)
                         {
-                            if (text[j] == '\\')
+                            // A JS string or template literal inside a prop expression: skip it, honouring escapes.
+                            var j = i + 1;
+                            var holdsBrace = false;
+                            while (j < text.Length && text[j] != c)
                             {
+                                if (text[j] == '\\')
+                                {
+                                    j++;
+                                }
+                                else if (text[j] is '{' or '}')
+                                {
+                                    holdsBrace = true;
+                                }
                                 j++;
                             }
-                            else if (text[j] is '{' or '}')
+                            if (j >= text.Length)
                             {
-                                holdsBrace = true;
+                                return Refuse("an unterminated string inside a prop expression");
                             }
-                            j++;
+                            if (holdsBrace)
+                            {
+                                return Refuse("a string or template literal holding { or } inside a prop expression");
+                            }
+                            i = j;
+                            continue;
                         }
-                        if (j >= text.Length)
-                        {
-                            return Refuse("an unterminated string inside a prop expression");
-                        }
-                        if (holdsBrace)
-                        {
-                            return Refuse("a string or template literal holding { or } inside a prop expression");
-                        }
-                        i = j;
-                        continue;
-                    }
                     case '/':
                         return Refuse("a '/' (comment, regex, division or nested closing tag) inside a prop expression");
                     case '{':
@@ -2178,6 +2184,8 @@ public class ExternalSpaGridViewSelectorGuardTests
     {
         "src/client/shared/Spaarke.UI.Components/src/components/DataGrid/index.ts",
         "src/client/shared/Spaarke.UI.Components/src/components/DataGrid/DataGridPageShell.tsx",
+        // Wraps DataGridPageShell (picker on); refused for the external SPA through ShellNames (#3052).
+        "src/client/shared/Spaarke.UI.Components/src/components/DataGrid/MatterDrillThroughPage.tsx",
         "src/client/shared/Spaarke.UI.Components/src/components/index.ts",
         "src/client/shared/Spaarke.UI.Components/src/index.ts",
     };
@@ -2187,14 +2195,15 @@ public class ExternalSpaGridViewSelectorGuardTests
         RegexOptions.Compiled);
 
     private static readonly Regex GridOrShellToken = new(
-        @"(?<![\w$])(?:DataGrid|DataGridDefault|DataGridPageShell|DataGridPageShellDefault)(?![\w$])", RegexOptions.Compiled);
+        @"(?<![\w$])(?:DataGrid|DataGridDefault|DataGridPageShell|DataGridPageShellDefault|MatterDrillThroughPage)(?![\w$])", RegexOptions.Compiled);
 
     private static readonly Regex DefaultInClause = new(@"^(?:type\s+)?[\w$]+\s*(?:,|$)|(?<![\w$])default(?![\w$])", RegexOptions.Compiled);
 
     /// <summary>Shared-library paths (without extension) that ARE the grid, the shell, or a barrel above them.</summary>
     private static readonly string[] GridCarryingModules =
     [
-        "src/components/DataGrid/DataGrid", "src/components/DataGrid/DataGridPageShell", "src/components/DataGrid/index",
+        "src/components/DataGrid/DataGrid", "src/components/DataGrid/DataGridPageShell", "src/components/DataGrid/MatterDrillThroughPage",
+        "src/components/DataGrid/index",
         "src/components/DataGrid", "src/components/index", "src/components", "src/index", "src",
     ];
 
@@ -2486,6 +2495,8 @@ public class ExternalSpaGridViewSelectorGuardTests
     // E: the barrel's DataGridPageShellDefault alias, and a default import of the shell module
     [InlineData("E-shell-default-alias", "import { DataGridPageShellDefault } from '@spaarke/ui-components/components/DataGrid';", "DataGridPageShell")]
     [InlineData("E2-shell-default-import", "import Shell from '@spaarke/ui-components/components/DataGrid/DataGridPageShell';", "DataGridPageShell")]
+    // E3: the Matter drill-through page wraps the shell (#3052), so it is refused the same way
+    [InlineData("E3-matter-drill-through", "import { MatterDrillThroughPage } from '@spaarke/ui-components';", "MatterDrillThroughPage")]
     // F: a re-export from the shared library, and a two-step local re-export
     [InlineData("F-reexport", "export { DataGrid } from '@spaarke/ui-components/components/DataGrid';", "re-exports")]
     [InlineData("F2-reexport-star", "export * from '@spaarke/ui-components';", "re-exports")]
@@ -2997,7 +3008,7 @@ public class ExternalSpaGridViewSelectorGuardTests
         { "picked-view-honoured", "const pickedViewId = externalHost ? undefined : activeSavedQueryId;", "const pickedViewId = activeSavedQueryId;" },
         { "hook-not-called", "const externalHost = useDataGridExternalHost();", "const externalHost = false;" },
         { "raw-prop-read-again", "    externalViews,\n    className,\n  } = props;", "    externalViews,\n    className,\n  } = props;\n  const rawPicker = props.showViewSelector;" },
-        { "third-picker", "            ) : (\n              <span aria-hidden=\"true\" />", "            ) : (\n              <ViewSelector views={[]} activeViewId=\"\" onViewChange={() => undefined} />" },
+        { "third-picker", "              ) : (\n                <span aria-hidden=\"true\" />", "              ) : (\n                <ViewSelector views={[]} activeViewId=\"\" onViewChange={() => undefined} />" },
         { "third-list-call", "const entityName =", "void dataverseClient.retrieveSavedQueriesForEntity('x');\n        const entityName =" },
         { "second-resolve-source-call", "const entityName =", "void resolveSource(dataverseClient, configRecord, undefined);\n        const entityName =" },
         { "resolve-source-always-internal", "undefined, externalHost ? 'external' : 'internal');", "undefined, 'internal');" },

@@ -1,0 +1,84 @@
+{
+  "schemaVersion": "1.0",
+  "id": "NTC-PAT-CTFR-005",
+  "synthetic": true,
+  "channel": "email",
+  "email": {
+    "from": "Desmond Achterberg <desmond@sablecrest.example>",
+    "to": [
+      "docketing@ashgrove-whitlow.example"
+    ],
+    "sentAt": "2026-05-12T09:38:00Z",
+    "subject": "FW: letter from the patent office",
+    "body": "Hello,\n\nWe received the letter below on May 12, 2026 and we are not sure what it means for us. Can you tell us what has to happen and by when?\n\nThanks,\nDesmond Achterberg\n\n---------- Forwarded letter ----------\n\nUnited States Patent and Trademark Office\nOffice Communication\nMail Date: May 12, 2026\nApplication No.: 17/786,370\nExaminer: Wystan Pell    Art Unit: 3303\nApplicant: Sablecrest Diagnostics Inc.\nAttorney Docket No.: MRB-7173\n\nAfter considering the applicant's last reply, the examiner still refuses claims 1-5 and says this is the last action on the merits unless something changes. The applicant should answer within three (3) months of May 12, 2026; paid extensions end at SIX MONTHS from the same date.\n\nPlease reply to: Commissioner for Patents, Office of Correspondence."
+  },
+  "label": {
+    "kind": "positive",
+    "actionTypeCode": "US.PAT.OA.FINAL.MAILED",
+    "ipType": "PATENT",
+    "office": "US",
+    "recognition": {
+      "expected": "interpreter",
+      "signals": []
+    },
+    "baseDate": {
+      "kind": "mailDate",
+      "value": "2026-05-12",
+      "span": {
+        "part": "email.body",
+        "start": 286,
+        "end": 298,
+        "text": "May 12, 2026"
+      }
+    },
+    "fields": [
+      {
+        "name": "responsePeriod",
+        "value": "P3M",
+        "span": {
+          "part": "email.body",
+          "start": 629,
+          "end": 645,
+          "text": "three (3) months"
+        }
+      },
+      {
+        "name": "statutoryMax",
+        "value": "P6M",
+        "span": {
+          "part": "email.body",
+          "start": 686,
+          "end": 696,
+          "text": "SIX MONTHS"
+        }
+      },
+      {
+        "name": "claimsRejected",
+        "value": [
+          "1-5"
+        ],
+        "span": {
+          "part": "email.body",
+          "start": 517,
+          "end": 520,
+          "text": "1-5"
+        }
+      }
+    ],
+    "assetMatch": {
+      "numberKind": "applicationNumber",
+      "normalised": "17786370",
+      "span": {
+        "part": "email.body",
+        "start": 316,
+        "end": 326,
+        "text": "17/786,370"
+      }
+    },
+    "variant": [
+      "interpreter-only",
+      "forwarded-by-client",
+      "no-code-no-title"
+    ]
+  }
+}

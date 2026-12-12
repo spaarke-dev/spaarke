@@ -1,0 +1,103 @@
+{
+  "schemaVersion": "1.0",
+  "id": "NTC-PAT-ISSUE-002",
+  "synthetic": true,
+  "channel": "emailWithAttachment",
+  "email": {
+    "from": "USPTO Patent Center Notices <no-reply@notices.uspto.example>",
+    "to": [
+      "docketing@tavistock-rune.example"
+    ],
+    "sentAt": "2026-03-27T18:51:00Z",
+    "subject": "Notice of Issue Notification - Application 19/671777",
+    "body": "Please find attached the official communication for application 19/671777.\nThe full text is in the attached PDF. No further action has been taken on our side.\n\nDocket system notice, do not reply."
+  },
+  "attachments": [
+    {
+      "fileName": "communication-002.pdf",
+      "contentType": "application/pdf",
+      "textSource": "pdfText",
+      "text": "United States Patent and Trademark Office\nNotice of Issue Notification\nDocument Code: ISSUE.NTF\nMail Date: 2026-03-24\nApplication No.: 19/671777\nExaminer: Odette Marchbanks    Art Unit: 2532\nApplicant: Oakhallow Robotics Corporation\nAttorney Docket No.: CVH-4547\n\nThis application is scheduled to issue on 2026-04-14 with patent number 11,998,427. Corrections to the data on the issue sheet must be requested before the issue date.\n\nPlease reply to: Commissioner for Patents, Office of Correspondence."
+    }
+  ],
+  "label": {
+    "kind": "positive",
+    "actionTypeCode": "US.PAT.ISSUE.NOTIFICATION",
+    "ipType": "PATENT",
+    "office": "US",
+    "recognition": {
+      "expected": "documentCode",
+      "signals": [
+        {
+          "kind": "ifwDocumentCode",
+          "value": "ISSUE.NTF",
+          "span": {
+            "part": "attachment.0",
+            "start": 86,
+            "end": 95,
+            "text": "ISSUE.NTF"
+          }
+        },
+        {
+          "kind": "titlePhrase",
+          "value": "Notice of Issue Notification",
+          "span": {
+            "part": "email.subject",
+            "start": 0,
+            "end": 28,
+            "text": "Notice of Issue Notification"
+          }
+        }
+      ]
+    },
+    "baseDate": {
+      "kind": "mailDate",
+      "value": "2026-03-24",
+      "span": {
+        "part": "attachment.0",
+        "start": 107,
+        "end": 117,
+        "text": "2026-03-24"
+      }
+    },
+    "fields": [
+      {
+        "name": "issueDate",
+        "value": "2026-04-14",
+        "span": {
+          "part": "attachment.0",
+          "start": 306,
+          "end": 316,
+          "text": "2026-04-14"
+        }
+      }
+    ],
+    "assetMatch": {
+      "numberKind": "applicationNumber",
+      "normalised": "19671777",
+      "span": {
+        "part": "email.subject",
+        "start": 43,
+        "end": 52,
+        "text": "19/671777"
+      },
+      "alternates": [
+        {
+          "numberKind": "patentNumber",
+          "normalised": "11998427",
+          "span": {
+            "part": "attachment.0",
+            "start": 336,
+            "end": 346,
+            "text": "11,998,427"
+          }
+        }
+      ]
+    },
+    "variant": [
+      "clean-attachment",
+      "iso-date",
+      "number-no-commas"
+    ]
+  }
+}

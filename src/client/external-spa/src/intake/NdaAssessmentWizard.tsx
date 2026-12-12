@@ -7,18 +7,32 @@
  * document generation). Submits through `submitServiceRequest`; a failure leaves the wizard on its last step with every
  * answer intact and the server's message in the shell's error bar.
  *
- * Review path: the requester is told to add the counterparty's draft under Documents after submitting (task 054); no file
- * goes through this wizard. Fluent v9 tokens only (ADR-021).
+ * Review path (spaarke-intake-pipeline-r1 task 021c-6): two more steps appear once "Review the other party's NDA" is chosen -
+ * "Documents" (choose the files) and "Choose what Legal reviews". Opening the second one creates the request ONCE, uploads each
+ * file ONCE through the existing document route and classifies each file (at most 3 at a time); Finish posts the ticked files
+ * to the submit route (`useNdaReviewFlow`, `NdaReviewSteps`). The issue path is unchanged: one request on Finish. Fluent v9
+ * tokens only (ADR-021).
  */
 import * as React from 'react';
 import { MessageBar, MessageBarBody } from '@fluentui/react-components';
 import { WizardShell } from '@spaarke/ui-components/components/Wizard/WizardShell';
-import type { IWizardStepConfig } from '@spaarke/ui-components/components/Wizard/wizardShellTypes';
-import { INTAKE_REQUEST_TYPE, intakeErrorMessage, submitServiceRequest } from '../api/intake-client';
+import type { IWizardShellHandle, IWizardStepConfig } from '@spaarke/ui-components/components/Wizard/wizardShellTypes';
+import { needsAssertion } from '@spaarke/ui-components/components/DocumentSubjectPicker';
+import {
+  INTAKE_REQUEST_TYPE,
+  MAX_SUBJECT_DOCUMENTS,
+  intakeErrorMessage,
+  isIntakeDoorOff,
+  reviewErrorMessage,
+  submitForReview,
+  submitServiceRequest,
+} from '../api/intake-client';
 import { useOpenRecord } from '../components/detail/RecordOpener';
 import { addDaysIso, todayIso } from './intakeValidation';
 import { CheckboxRow, FormRows, RadioRow, ReviewList, SelectRow, TextRow, useTouched } from './intakeFormParts';
 import { intakeSuccessConfig } from './intakeSuccess';
+import { NdaDocumentsStep, NdaPickerStep } from './NdaReviewSteps';
+import { useNdaReviewFlow } from './useNdaReviewFlow';
 import type { IntakeWizardProps } from './intakeRegistry';
 import {
   NDA_ACTIONS,
@@ -41,10 +55,22 @@ import {
 
 const anyError = (errors: Record<string, string>, keys: readonly string[]): boolean => keys.some(k => k in errors);
 
+/** Step order once the review path adds its two steps (the shell inserts a dynamic step by this order). */
+const STEP_ORDER = ['counterparty', 'terms', 'timing', 'documents', 'picker'];
+const REVIEW_STEP_IDS = ['documents', 'picker'] as const;
+
 export const NdaAssessmentWizard: React.FC<IntakeWizardProps> = ({ open, onClose, onOpenServiceRequests }) => {
   const [form, setForm] = React.useState<NdaForm>(emptyNdaForm);
   const { shows, touch } = useTouched();
   const openRecord = useOpenRecord();
+  // The review path's request / upload / classify state. The form is read when the request is created, not before.
+  const formRef = React.useRef(form);
+  formRef.current = form;
+  const flow = useNdaReviewFlow(() => ({
+    requestType: INTAKE_REQUEST_TYPE.ndaAssessment,
+    title: ndaTitle(formRef.current),
+    answers: buildNdaAnswers(formRef.current, todayIso()),
+  }));
 
   const today = todayIso();
   const errors = validateNda(form, today);
@@ -64,6 +90,7 @@ export const NdaAssessmentWizard: React.FC<IntakeWizardProps> = ({ open, onClose
       throw new Error('Some answers need attention. Go back and check them.');
     }
     const title = ndaTitle(form);
+    if (isReview(form)) return finishReview(title);
     let requestId: string;
     try {
       const created = await submitServiceRequest({
@@ -87,17 +114,87 @@ export const NdaAssessmentWizard: React.FC<IntakeWizardProps> = ({ open, onClose
           Your request &ldquo;{title}&rdquo; has been created. You can follow its progress in{' '}
           <strong>Service Requests</strong>.
         </>,
-        isReview(form) ? (
-          <>
-            <strong>Next step:</strong> open the request and add the other party&rsquo;s draft under{' '}
-            <strong>Documents</strong>. Legal will start the review once the draft is there.
-          </>
-        ) : (
-          <>Legal will use your details to issue our standard NDA to {form.counterpartySignerName.trim()}.</>
-        ),
+        <>Legal will use your details to issue our standard NDA to {form.counterpartySignerName.trim()}.</>,
         <>Please don&rsquo;t share confidential information with {name} until the NDA is signed.</>,
       ],
     });
+  };
+
+  /** Review path Finish: the request and its files already exist, so post the ticked files. A door-off 409 still ends on the success screen. */
+  const finishReview = async (title: string) => {
+    const requestId = flow.requestId;
+    if (!requestId || flow.selected.length < 1 || flow.selected.length > MAX_SUBJECT_DOCUMENTS) {
+      throw new Error(`Choose between 1 and ${MAX_SUBJECT_DOCUMENTS} documents for Legal to review.`);
+    }
+    const assertions = flow.selected
+      .filter(id => flow.rows.some(r => r.documentId === id && needsAssertion(r)))
+      .map(id => ({ documentId: id, reason: flow.reasons[id] }));
+    let reviewStarted = true;
+    try {
+      await submitForReview(requestId, { subjectDocumentIds: flow.selected, assertions });
+    } catch (err) {
+      // The intake pipeline is switched off: the request and its files are filed, and Legal picks them up by hand.
+      if (!isIntakeDoorOff(err)) throw new Error(reviewErrorMessage(err));
+      reviewStarted = false;
+    }
+    const plural = flow.selected.length !== 1;
+    return intakeSuccessConfig({
+      heading: 'NDA request sent to Legal',
+      requestId,
+      onClose,
+      onOpenServiceRequests,
+      openRecord,
+      paragraphs: [
+        <>
+          Your request &ldquo;{title}&rdquo; has been created. You can follow its progress in{' '}
+          <strong>Service Requests</strong>.
+        </>,
+        reviewStarted ? (
+          <>
+            Legal has the document{plural ? 's' : ''} you chose and will review {plural ? 'them' : 'it'}.
+          </>
+        ) : (
+          <>Your documents are attached to the request, and Legal will pick it up from there.</>
+        ),
+        <>
+          Please don&rsquo;t share confidential information with {form.counterpartyName.trim()} until the NDA is signed.
+        </>,
+      ],
+    });
+  };
+
+  // The review path's two steps appear when "Review" is chosen and go when it is not. The shell fixes its steps when it mounts, so
+  // they are added through its handle; the same configs are also in `steps` below while chosen, so each render hands it fresh ones.
+  const syncReviewSteps = (wantsReview: boolean, handle: IWizardShellHandle): void => {
+    if (wantsReview) {
+      handle.addDynamicStep(documentsStep, STEP_ORDER);
+      handle.addDynamicStep(pickerStep, STEP_ORDER);
+    } else {
+      REVIEW_STEP_IDS.forEach(id => handle.removeDynamicStep(id));
+    }
+  };
+
+  // The request keeps the answers it was created with; tell the requester when they edit them afterwards.
+  const answersChanged =
+    flow.createdWith !== null &&
+    flow.createdWith !== JSON.stringify({ title: ndaTitle(form), answers: buildNdaAnswers(form, today) });
+
+  const documentsStep: IWizardStepConfig = {
+    id: 'documents',
+    label: 'Documents',
+    canAdvance: () => flow.files.length > 0,
+    renderContent: () => <NdaDocumentsStep flow={flow} />,
+  };
+
+  const pickerStep: IWizardStepConfig = {
+    id: 'picker',
+    label: 'Choose what Legal reviews',
+    canAdvance: () =>
+      flow.requestId !== null &&
+      flow.allSettled &&
+      flow.selected.length >= 1 &&
+      flow.selected.length <= MAX_SUBJECT_DOCUMENTS,
+    renderContent: () => <NdaPickerStep flow={flow} answersChanged={answersChanged} />,
   };
 
   const steps: IWizardStepConfig[] = [
@@ -105,14 +202,17 @@ export const NdaAssessmentWizard: React.FC<IntakeWizardProps> = ({ open, onClose
       id: 'counterparty',
       label: 'Counterparty',
       canAdvance: () => !anyError(errors, NDA_STEP_FIELDS.counterparty),
-      renderContent: () => (
+      renderContent: handle => (
         <FormRows>
           <RadioRow
             label="What do you need?"
             required
             options={NDA_ACTIONS}
             value={form.ndaAction}
-            onChange={v => set('ndaAction', v)}
+            onChange={v => {
+              set('ndaAction', v);
+              syncReviewSteps(v === 'review', handle);
+            }}
             {...row('ndaAction')}
           />
           <TextRow
@@ -181,8 +281,8 @@ export const NdaAssessmentWizard: React.FC<IntakeWizardProps> = ({ open, onClose
           {isReview(form) && (
             <MessageBar intent="info">
               <MessageBarBody>
-                After you submit, open the request and add the other party&rsquo;s draft under{' '}
-                <strong>Documents</strong>. Legal can&rsquo;t review it without the file.
+                You will add the other party&rsquo;s draft on the <strong>Documents</strong> step, then choose which
+                file Legal reviews. Legal can&rsquo;t review without the file.
               </MessageBarBody>
             </MessageBar>
           )}
@@ -281,6 +381,7 @@ export const NdaAssessmentWizard: React.FC<IntakeWizardProps> = ({ open, onClose
         </FormRows>
       ),
     },
+    ...(isReview(form) ? [documentsStep, pickerStep] : []),
   ];
 
   return (

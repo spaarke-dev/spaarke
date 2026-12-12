@@ -1,0 +1,117 @@
+{
+  "schemaVersion": "1.0",
+  "domain": "Docketing",
+  "ruleKey": "WO-DES-L2257",
+  "version": 1,
+  "title": "Pay 5th Year Renewal Fee (10 Yr. Term) (migrated legacy rule 2257)",
+  "description": "Draft - not counsel-verified. Migrated by task 203 from the legacy rules listed in migratedFrom; codes are proposals and every roll is new content.",
+  "ruleType": "DeadlineFamily",
+  "assurance": "migrated-draft",
+  "migratedFrom": [
+    2257
+  ],
+  "migrationConfidence": "low",
+  "gaps": [
+    "MG-03",
+    "MG-07",
+    "MG-08",
+    "MS-07",
+    "MS-15"
+  ],
+  "effective": {
+    "from": "1900-01-01"
+  },
+  "governingDate": {
+    "kind": "assetDate",
+    "fact": "asset.dates.grant"
+  },
+  "scope": {
+    "offices": [
+      "WO"
+    ],
+    "ipTypes": [
+      "DESIGN"
+    ]
+  },
+  "match": {
+    "trigger": "ASSET.GRANT.RECORDED",
+    "tests": [
+      {
+        "attr": "asset.filingType.code",
+        "test": "in",
+        "values": [
+          "WO-DES-IR"
+        ]
+      }
+    ]
+  },
+  "hitPolicy": "Unique",
+  "slot": "WO-DES-L2257",
+  "members": [
+    {
+      "key": "due",
+      "taskType": "TASK.PAY_5TH_YEAR_RENEWAL_FEE_10_YR_TERM",
+      "class": "Mandatory",
+      "closureGroup": "MAIN",
+      "closeMode": "confirm",
+      "activation": {
+        "on": "trigger"
+      },
+      "gate": "Auto",
+      "formula": [
+        {
+          "op": "anchor",
+          "kind": "assetDate",
+          "fact": "asset.dates.grant"
+        },
+        {
+          "op": "plus",
+          "period": "P5Y"
+        },
+        {
+          "op": "roll",
+          "mode": "forward",
+          "calendar": "WIPO"
+        }
+      ],
+      "finalDueMember": "bar"
+    },
+    {
+      "key": "bar",
+      "taskType": "TASK.PAY_5TH_YEAR_RENEWAL_FEE_10_YR_TERM",
+      "class": "Mandatory",
+      "closureGroup": "MAIN",
+      "closeMode": "confirm",
+      "activation": {
+        "on": "trigger"
+      },
+      "gate": "Auto",
+      "formula": [
+        {
+          "op": "anchor",
+          "kind": "assetDate",
+          "fact": "asset.dates.grant"
+        },
+        {
+          "op": "plus",
+          "period": "P5Y6M"
+        },
+        {
+          "op": "roll",
+          "mode": "forward",
+          "calendar": "WIPO"
+        }
+      ],
+      "terminal": true
+    }
+  ],
+  "closureGroups": [
+    {
+      "code": "MAIN",
+      "policy": "firstCompletes",
+      "closeGate": "Confirm",
+      "inferred": true
+    }
+  ],
+  "sources": []
+}

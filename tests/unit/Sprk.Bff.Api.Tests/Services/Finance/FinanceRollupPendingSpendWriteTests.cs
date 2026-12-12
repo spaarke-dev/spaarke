@@ -30,18 +30,37 @@ public class FinanceRollupPendingSpendWriteTests
             .Returns(Task.CompletedTask);
     }
 
-    private Task<bool> Write(Func<CancellationToken, Task<decimal>> readPending, CancellationToken ct = default) =>
-        FinanceRollupService.WriteRollupAsync(_writer.Object, _logger.Object, "sprk_matter", ParentId, Counted, readPending, ct);
+    /// <summary>The pending read answers <paramref name="readPending"/>'s amount with <paramref name="invoiceCount"/> invoices (task 205).</summary>
+    private Task<bool> Write(Func<CancellationToken, Task<decimal>> readPending, CancellationToken ct = default, int invoiceCount = 0) =>
+        FinanceRollupService.WriteRollupAsync(_writer.Object, _logger.Object, "sprk_matter", ParentId, Counted,
+            async token => new FinanceBaseValues.PendingSpendReading(await readPending(token), invoiceCount), ct);
 
     [Fact]
-    public async Task BothWrites_Succeed_CountedFirst_ThenPendingAlone()
+    public async Task BothWrites_Succeed_CountedFirst_ThenPendingAndItsCountTogether()
     {
-        var wrote = await Write(_ => Task.FromResult(42.5m));
+        var wrote = await Write(_ => Task.FromResult(42.5m), invoiceCount: 3);
 
         wrote.Should().BeTrue();
         _written.Should().HaveCount(2);
         _written[0].Should().BeSameAs(Counted);
-        _written[1].Should().ContainSingle().Which.Should().Be(new KeyValuePair<string, object?>("sprk_pendingspend", 42.5m));
+        _written[1].Should().BeEquivalentTo(new Dictionary<string, object?> { ["sprk_pendingspend"] = 42.5m, ["sprk_pendinginvoicecount"] = 3 },
+            "task 205: the pending value and its invoice count go in the one PATCH, so they cannot disagree");
+    }
+
+    [Fact]
+    public async Task APendingWriteFailure_NamingTheCountColumn_ReportsNotUpdated_AndTheCountedWriteIsKept()
+    {
+        // Task 205: an environment without sprk_pendinginvoicecount refuses the whole pending PATCH; it behaves like any failed pending write.
+        _writer
+            .Setup(w => w.UpdateExistingRecordFieldsAsync("sprk_matter", ParentId,
+                It.Is<Dictionary<string, object?>>(f => f.ContainsKey("sprk_pendinginvoicecount")), It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new HttpRequestException("Could not find a property named 'sprk_pendinginvoicecount'"));
+
+        var wrote = await Write(_ => Task.FromResult(42.5m), invoiceCount: 2);
+
+        wrote.Should().BeFalse();
+        _written.Should().ContainSingle().Which.Should().BeSameAs(Counted);
+        VerifyErrorLogged();
     }
 
     [Fact]
@@ -54,6 +73,7 @@ public class FinanceRollupPendingSpendWriteTests
         wrote.Should().BeTrue();
         _written.Should().HaveCount(2);
         _written[1]["sprk_pendingspend"].Should().Be(0m);
+        _written[1]["sprk_pendinginvoicecount"].Should().Be(0, "task 205: no pending invoice is a count of 0, never null or absent");
     }
 
     [Fact]

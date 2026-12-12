@@ -317,6 +317,13 @@ public sealed class ScheduledJobHost : BackgroundService
                 persistedRunId = await _store
                     .RecordRunStartAsync(jobId, context.Trigger, context.CorrelationId, scheduledFireUtc: null, cancellationToken)
                     .ConfigureAwait(false);
+
+                // One run, one id (#3400): the id the store recorded is the one the admin API returns, so the handler
+                // and every log line of the run carry it too. The host's own id stays only as the in-flight tracking key.
+                if (persistedRunId != Guid.Empty)
+                {
+                    context = context with { RunId = persistedRunId };
+                }
             }
             catch (Exception ex) when (ex is not OperationCanceledException)
             {
@@ -339,9 +346,25 @@ public sealed class ScheduledJobHost : BackgroundService
             "Manual admin trigger dispatched for job '{JobId}' runId={RunId} correlationId={CorrelationId}",
             jobId, persistedRunId, context.CorrelationId);
 
-        var task = Task.Run(
-            () => RunManualTriggerAsync(handler, context, persistedRunId, hold),
-            CancellationToken.None);
+        // The run is minutes long and outlives the trigger request. Task.Run captures the ambient Activity, so a run
+        // started under the request would inherit its trace; when the exporter's sampler drops that trace, every log
+        // line of the run goes with it (#3125). Start the task with no ambient Activity so the run is its own root,
+        // as a scheduled run is, and restore the request's Activity for the caller (same device as ExternalAccessAudit.Write).
+        // RunId/CorrelationId in each message keep the run correlated with the trigger. No Activity is started here:
+        // the scheduled path starts none either.
+        Task task;
+        var requestActivity = Activity.Current;
+        Activity.Current = null;
+        try
+        {
+            task = Task.Run(
+                () => RunManualTriggerAsync(handler, context, persistedRunId, hold),
+                CancellationToken.None);
+        }
+        finally
+        {
+            Activity.Current = requestActivity;
+        }
         _inFlight[runId] = task;
 
         // Untrack on completion regardless of outcome (same pattern as DispatchAndAdvance).
@@ -760,6 +783,13 @@ public sealed class ScheduledJobHost : BackgroundService
                 persistedRunId = await _store
                     .RecordRunStartAsync(jobId, context.Trigger, context.CorrelationId, scheduledFireUtc, stoppingToken)
                     .ConfigureAwait(false);
+
+                // One run, one id (#3400): carry the stored id into the handler and every log line. If persistence
+                // fails (below) the run has no stored record, so it keeps the host's own id - nothing to mismatch.
+                if (persistedRunId != Guid.Empty)
+                {
+                    context = context with { RunId = persistedRunId };
+                }
             }
             catch (Exception ex)
             {
@@ -846,8 +876,9 @@ public sealed class ScheduledJobHost : BackgroundService
                     "Dispatching {JobKind} '{JobId}' runId={RunId} correlationId={CorrelationId} attempt={Attempt}/{MaxAttempts}",
                     jobKind, jobId, context.RunId, context.CorrelationId, attempt, maxAttempts);
 
-                // Same run, same correlation id; the attempt number tells the job which retry this is (A1 rule 5).
-                var result = await handler.ExecuteAsync(context with { Attempt = attempt }, runToken).ConfigureAwait(false);
+                // Same run, same correlation id; the attempt number tells the job which retry this is (A1 rule 5), and the
+                // attempt limit whether a failure of this attempt is retried.
+                var result = await handler.ExecuteAsync(context with { Attempt = attempt, MaxAttempts = maxAttempts }, runToken).ConfigureAwait(false);
 
                 _logger.LogInformation(
                     "{JobKind} '{JobId}' completed runId={RunId} success={Success} processedItems={ProcessedItems} duration={DurationMs}ms attempt={Attempt}",
@@ -935,15 +966,15 @@ public sealed class ScheduledJobHost : BackgroundService
                 switch (grant.Status)
                 {
                     case ScheduledJobLeaseStatus.Granted:
-                    {
-                        var token = grant.Token ?? throw new InvalidOperationException(
-                            $"{_lease.GetType().Name} granted the lease for '{jobId}' without a holder token.");
-                        return new LeaseAcquisition(
-                            LeaseOutcome.Acquired,
-                            Hold: new ScheduledJobLeaseHold(
-                                _lease, jobId, token, _options.LeaseDuration, _options.MaxRunDuration,
-                                _timeProvider, _logger));
-                    }
+                        {
+                            var token = grant.Token ?? throw new InvalidOperationException(
+                                $"{_lease.GetType().Name} granted the lease for '{jobId}' without a holder token.");
+                            return new LeaseAcquisition(
+                                LeaseOutcome.Acquired,
+                                Hold: new ScheduledJobLeaseHold(
+                                    _lease, jobId, token, _options.LeaseDuration, _options.MaxRunDuration,
+                                    _timeProvider, _logger));
+                        }
 
                     case ScheduledJobLeaseStatus.OccurrenceAlreadyDispatched:
                         return new LeaseAcquisition(

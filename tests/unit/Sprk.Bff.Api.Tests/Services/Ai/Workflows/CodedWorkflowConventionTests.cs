@@ -114,6 +114,10 @@ public sealed class CodedWorkflowConventionTests
             new NullDailyBriefingNarrator(sp.GetRequiredService<ILogger<DailyBriefingNarrator>>()));
         services.AddScoped<DailyBriefingCollector>(sp =>
             new NullDailyBriefingCollector(sp.GetRequiredService<ILogger<DailyBriefingCollector>>()));
+        // Task 032b: the matter summary workflow's compound-OFF peer, as AnalysisServicesModule registers it.
+        services.AddTransient<Sprk.Bff.Api.Services.Ai.Workflows.MatterSummaryWorkflow>(sp =>
+            new Sprk.Bff.Api.Services.Ai.Workflows.NullMatterSummaryWorkflow(
+                sp.GetRequiredService<ILogger<Sprk.Bff.Api.Services.Ai.Workflows.MatterSummaryWorkflow>>()));
         services.AddCodedWorkflowsFromAssembly(typeof(DailyBriefingNarrator).Assembly);
 
         using var provider = services.BuildServiceProvider();
@@ -185,6 +189,12 @@ public sealed class CodedWorkflowConventionTests
                     entity, new Sprk.Bff.Api.Services.Ai.Membership.Models.PersonIdentity(user), Array.Empty<Guid>(),
                     new Dictionary<string, IReadOnlyList<Guid>>(), 0, DateTimeOffset.UtcNow.AddMinutes(5)));
         services.AddSingleton(resolver.Object);
+        // Task 032b: the registry resolves every scanned workflow, so the matter summary workflow's boundaries are present
+        // too (unused by these tests).
+        services.AddSingleton(Mock.Of<Sprk.Bff.Api.Infrastructure.Dataverse.IDataverseUserClient>());
+        services.AddSingleton(Mock.Of<Sprk.Bff.Api.Services.Ai.LinearConsumers.IActionRunner>());
+        services.AddSingleton(Mock.Of<Sprk.Bff.Api.Services.Finance.IFinanceSummaryService>());
+        services.AddSingleton(Mock.Of<Microsoft.AspNetCore.Http.IHttpContextAccessor>());
 
         services.AddCodedWorkflowsFromAssembly(typeof(DailyBriefingNarrator).Assembly);
         return services.BuildServiceProvider();

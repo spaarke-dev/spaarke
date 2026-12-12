@@ -55,7 +55,7 @@ public static class ObservationMirrorMapper
     /// <c>sprk_analysisstatus</c> picklist value for "Completed" (mirror rows are read-only
     /// and always complete on creation).
     /// </summary>
-    public const int AnalysisStatusCompleted = 2;
+    public const int AnalysisStatusCompleted = Sprk.Bff.Api.Services.Ai.WorkingDocumentService.AnalysisStatusCompleted;
 
     /// <summary>
     /// Maximum length of the <c>sprk_sessionid</c> field. SHA-256 hex is 64 chars; we

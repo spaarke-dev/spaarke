@@ -6,9 +6,12 @@ appliesTo: ["provision-environment", "provision customer", "new customer environ
 alwaysApply: false
 exemplar: none-too-volatile
 last-reviewed: 2026-08-18
+length-justification: One operator procedure for a live, gated customer provisioning run (prerequisites, intake, preflight, confirmation gate, execute and poll, manual gates, resume, handoff report, postmortem). Each step's checks are hard stops that guard live Azure, Entra and Dataverse changes, so they stay in the file an operator follows. The split into scripts plus a short skill is DRAFT PR #2536 (tracking #2537); until it lands, the Contents map below gives the route through the file.
 ---
 
 # Provision Environment
+
+> **Read this file in full** before a provisioning run: every step below runs on every run, and a hard stop skipped because it sat out of view is the failure this skill exists to prevent. Use the Contents map to return to a step during a run.
 
 > **Category**: Provisioning
 > **Last Reviewed**: 2026-08-18 (customer-provisioning-orchestration-r1 task 075)
@@ -27,6 +30,33 @@ Interactive Claude Code skill for provisioning a **new Spaarke customer environm
 - "provision customer {name}"
 - "new customer environment"
 - "new customer stamp"
+
+---
+
+## Contents
+
+| Section | What it covers |
+|---|---|
+| Quick Reference | L2 endpoints, audiences, handler catalog, cost envelope, report path |
+| Critical Rules | MUST / NEVER rules for every run |
+| Procedure: Step 0 | Prerequisites check (tools, operator identity, L2 role, Dataverse MCP, L2 deployment probe): hard stop |
+| Procedure: Step 0.5 | External prerequisites from `scripts/provisioning-prereqs/prereqs.yaml`: hard stop |
+| Procedure: Step 1 | Interactive intake (or batch intake) |
+| Procedure: Step 2 | Client-side dry run and preflight planning (no server writes) |
+| Procedure: Step 2.5 | Fresh-subscription deployment feasibility check |
+| Procedure: Step 3 | Confirmation gate (explicit "proceed" phrase) |
+| Procedure: Step 4 | Execute: the single `POST /api/runs`, then poll |
+| Procedure: Step 5 | Manual gate handling |
+| Resume | Resuming a failed or gated run |
+| Step 6 | Completion handoff: the `runs/{runId}.md` report template and the registry update, with its manual recovery |
+| Step 7 | Postmortem: `lessons-learned.md` (mandatory) |
+| Fallback Matrix | What to do when a tool or connector is unavailable |
+| Tool Matrix, Auth Flow, Dry-Run Mode | Reference for the tools, tokens and dry-run behaviour |
+| Troubleshooting, Failure Modes & Recovery | Known failures and their fixes |
+| Related Skills, Related Documentation, Tips for AI | Pointers |
+| Fresh-Sub Automation Gaps | Lessons from the 2026-08-22 fresh-subscription run |
+
+The `##` headings inside Step 6 and Step 7 (Handler outcomes, Sign-off and so on) belong to the report templates, not to this file's structure.
 
 ---
 
@@ -111,7 +141,7 @@ Assertions:
 
 #### 0c. L2 API reachability + Operator role
 
-> **ISH-10 rewrite (SESSION 16)**: earlier drafts of this step POSTed to `/api/runs` with `profile:"dev"` — but `dev` is NOT in the [`intake.schema.json`](../../scripts/provisioning-prereqs/intake.schema.json) profile enum (`spaarke-hosted-model2` / `customer-owned-model2` since task 225b). L2's model-binding would surface a 400 either way, so the probe technically "worked" — but the diagnostic path was wrong: a 400 could mean either "validation failure" (proving auth passed) OR "the probe payload is malformed and we're not actually testing auth." Worse, the probe was a mutating `POST` — even though L2 rejects the row before enqueue, POSTing a garbage payload to a mutation endpoint just to probe role assignment is bad hygiene. The rewrite uses a **read-only `GET`** against a Reader-safe endpoint. If `GET /api/runs/{fake-guid}?customerId=__role-probe__` returns anything OTHER than 403, the operator has at least Reader; a 403 proves the operator has NO role assignment at all.
+> **ISH-10 rewrite (SESSION 16)**: earlier drafts of this step POSTed to `/api/runs` with `profile:"dev"` — but `dev` is NOT in the [`intake.schema.json`](../../../scripts/provisioning-prereqs/intake.schema.json) profile enum (`spaarke-hosted-model2` / `customer-owned-model2` since task 225b). L2's model-binding would surface a 400 either way, so the probe technically "worked" — but the diagnostic path was wrong: a 400 could mean either "validation failure" (proving auth passed) OR "the probe payload is malformed and we're not actually testing auth." Worse, the probe was a mutating `POST` — even though L2 rejects the row before enqueue, POSTing a garbage payload to a mutation endpoint just to probe role assignment is bad hygiene. The rewrite uses a **read-only `GET`** against a Reader-safe endpoint. If `GET /api/runs/{fake-guid}?customerId=__role-probe__` returns anything OTHER than 403, the operator has at least Reader; a 403 proves the operator has NO role assignment at all.
 
 ```powershell
 # Acquire token — env is one of {dev, demo, prod}
@@ -273,7 +303,7 @@ If any FAIL: report the failure + resolution instructions + HARD STOP.
 
 ### Step 0.5: External Prerequisites Iteration (per `scripts/provisioning-prereqs/prereqs.yaml`) — HARD STOP on any failure
 
-Added by `customer-provisioning-orchestration-r1` task 203c per punch-list row A02. Reads the codified [`scripts/provisioning-prereqs/prereqs.yaml`](../../scripts/provisioning-prereqs/prereqs.yaml) manifest and iterates every prereq whose scope is checkable at operator invocation time (`once_per_tenant`, `once_per_subscription`, and — when `-Environment` is known from arg or batch intake — `once_per_env`). Customer-scoped prereqs (`once_per_customer`) defer to Step 2 preflight (server-side L2 H0 handler). This step iterates the manifest DYNAMICALLY — new prereqs added by future task 202 amendments are picked up automatically without a SKILL.md edit.
+Added by `customer-provisioning-orchestration-r1` task 203c per punch-list row A02. Reads the codified [`scripts/provisioning-prereqs/prereqs.yaml`](../../../scripts/provisioning-prereqs/prereqs.yaml) manifest and iterates every prereq whose scope is checkable at operator invocation time (`once_per_tenant`, `once_per_subscription`, and — when `-Environment` is known from arg or batch intake — `once_per_env`). Customer-scoped prereqs (`once_per_customer`) defer to Step 2 preflight (server-side L2 H0 handler). This step iterates the manifest DYNAMICALLY — new prereqs added by future task 202 amendments are picked up automatically without a SKILL.md edit.
 
 #### 0.5a. YAML parser + environment fail-fast
 
@@ -285,7 +315,7 @@ if (-not (Get-Module -ListAvailable -Name powershell-yaml)) {
 Import-Module powershell-yaml
 ```
 
-If the module is unavailable AND cannot be installed (offline / restricted-network operator), the operator MUST invoke each prereq check manually per [`docs/guides/PROVISIONING-PREREQUISITES.md`](../../docs/guides/PROVISIONING-PREREQUISITES.md) and pass `-SkipStep0_5` (or `"skipExternalPrereqs": true` in batch intake) to acknowledge the risk. Silent skip is FORBIDDEN.
+If the module is unavailable AND cannot be installed (offline / restricted-network operator), the operator MUST invoke each prereq check manually per [`docs/guides/PROVISIONING-PREREQUISITES.md`](../../../docs/guides/PROVISIONING-PREREQUISITES.md) and pass `-SkipStep0_5` (or `"skipExternalPrereqs": true` in batch intake) to acknowledge the risk. Silent skip is FORBIDDEN.
 
 **COMP-14 environment fail-fast (SESSION 16)** — Step 0.5b's substitution chain and its `$scopesToCheck += 'once_per_env'` branch both require a non-empty `$env`. When `$env` is null/empty, Step 0.5b silently degrades: `once_per_env` prereqs are skipped (invisible to the operator) and every `{env}` token substitutes to the empty string, producing malformed recipes that either fail with cryptic `az` parse errors OR — worse — false-PASS because the resulting name matches nothing.
 
@@ -540,7 +570,7 @@ Write-Host "  [ALL PASS] SPE topology verified — proceeding to Step 0.5d repor
 
 #### 0.5d. Report + HARD STOP
 
-Present results as a checklist. Any `Passed = $false` triggers HARD STOP with the id + name + recipe output (or exception message) + `consequence_of_absence` + `remediation` link pointing INTO [`docs/guides/PROVISIONING-PREREQUISITES.md`](../../docs/guides/PROVISIONING-PREREQUISITES.md) at the fragment matching the prereq id.
+Present results as a checklist. Any `Passed = $false` triggers HARD STOP with the id + name + recipe output (or exception message) + `consequence_of_absence` + `remediation` link pointing INTO [`docs/guides/PROVISIONING-PREREQUISITES.md`](../../../docs/guides/PROVISIONING-PREREQUISITES.md) at the fragment matching the prereq id.
 
 ```
 EXTERNAL PREREQUISITES (from scripts/provisioning-prereqs/prereqs.yaml)
@@ -565,7 +595,7 @@ Collect the 4 inputs the L2 REST API requires. If the operator passed `{customer
 
 #### 1.0 Batch mode (`--batch <path.json>`) — added by task 203c per punch-list row A03
 
-For automated / non-interactive invocations. Consumes a JSON intake file validated against [`scripts/provisioning-prereqs/intake.schema.json`](../../scripts/provisioning-prereqs/intake.schema.json) (JSON Schema Draft 2020-12), pre-fills every field in 1a-1f, and skips all interactive prompts.
+For automated / non-interactive invocations. Consumes a JSON intake file validated against [`scripts/provisioning-prereqs/intake.schema.json`](../../../scripts/provisioning-prereqs/intake.schema.json) (JSON Schema Draft 2020-12), pre-fills every field in 1a-1f, and skips all interactive prompts.
 
 ```powershell
 # Skill invoked with --batch flag: $BatchIntakeFile is the JSON path
@@ -616,7 +646,11 @@ if ($BatchIntakeFile) {
   $estimatedMonthlyUsd = $intake.estimatedMonthlyUsd  # T229 — REQUIRED: projected monthly Azure spend of the stamp (USD); Step 2 + Step 4.0 + H0 cost-envelope gate
   $openAiMonthlyLimitUsd = $intake.openAiMonthlyLimitUsd  # T254 — OPTIONAL: monthly OpenAI spend limit (USD); absent = no limit (Step 1b-quater)
   $solutionPackageType = $intake.solutionPackageType  # T218b — OPTIONAL: managed (default) | unmanaged on explicit instruction (Step 1b-quinquies)
+  $referenceDataPack = $intake.referenceDataPack  # D4 — OPTIONAL: legal-standard (default) | none (customer brings its own taxonomy) (Step 1b-quinquies-bis)
+  $customerStaffSystemUserIds = if ($null -ne $intake.customerStaffSystemUserIds) { @($intake.customerStaffSystemUserIds) } else { @() }   # P2 — OPTIONAL: systemuser ids of B2B guests who are the customer's own staff (H11b never writes or gates them); sent as nonSecretParameters.customerStaffSystemUserIds (Step 4.0)
   $secureRecordSetupDryRun = $intake.secureRecordSetupDryRun  # T256 — OPTIONAL: true = H7b dry run (plan only; the run stops at H7b); absent/false = apply (Step 1b-sexies)
+  $ebillingEnabled = $intake.ebillingEnabled    # #2232/#1915 — OPTIONAL bool: true = deploy the eBilling file store + Content Understanding and write the eBilling BFF settings (Model 1 only); absent/false = off
+  $buildId        = $intake.buildId             # ISS-036 — OPTIONAL: pin the BFF CI build H9 deploys (e.g. 2026.10.16-2); absent = latest.json. H9 refuses the run when it is not latest.json's buildId — set it on an upgrade that must not change the BFF
   $notes          = $intake.notes               # optional
   # T245c — operator intake H11 / H14 / H4 need (schema-required; POST /api/runs re-validates with the handlers' rules)
   $identityPreset              = $intake.identityPreset               # B2BGuest | NativeAccount (exact case); Model1 → B2BGuest only (T232)
@@ -659,7 +693,7 @@ if ($BatchIntakeFile) {
 
 **Semantics**: when `-BatchIntakeFile` is passed, sub-steps 1a-1e and 1e-bis are non-interactive (values already assigned from the validated JSON; a missing or invalid value is a HARD STOP — the schema refuses it, and 1e-bis re-checks it in case a fallback validator skipped a conditional rule). Sub-step 1f (environmentId auto-create via Dataverse MCP / `pac data create`) still runs when `intake.environmentId` was omitted or null. The `--batch` path also honors `intake.skipExternalPrereqs` as a batch-native `-SkipStep0_5` equivalent (see Step 0.5c) — recorded in Step 7 lessons-learned.md when set.
 
-Sample intake (see [`intake.schema.json`](../../scripts/provisioning-prereqs/intake.schema.json) `examples` block for full-fidelity sample):
+Sample intake (see [`intake.schema.json`](../../../scripts/provisioning-prereqs/intake.schema.json) `examples` block for full-fidelity sample):
 
 ```json
 {
@@ -763,6 +797,17 @@ Interactive-mode operators skip this section entirely — proceed to 1a.
     }
     $environmentId = $probe.rows[0].sprk_dataverseenvironmentid
     $script:IsUpgradeRun = $true
+    # ISS-031: the confirmation travels to L2 as intake upgradeOfProvisionedOn = the row's CURRENT sprk_provisionedon
+    # (every completed run rewrites it). POST /api/runs (REG-07) admits a run against an existing stamp only with it and
+    # leaves the Ready row as it is (H13 sets Ready again at the end); without it L2 answers 400
+    # registry-upgrade-not-acknowledged, naming the value to send. Read it through the Web API, not the MCP: the MCP may
+    # render the date in local time or without seconds, and L2 compares to the second. It is NOT `provisionedOn` — that key
+    # switches H0/H2a/H4/H4b to upgrade mode, which needs version inputs the skill does not send yet (ISS-038).
+    $dvUrl = $constants.name_templates.registryDvUrl.$environment
+    $dvToken = az account get-access-token --resource $dvUrl --query accessToken -o tsv
+    $row = Invoke-RestMethod -Uri "$dvUrl/api/data/v9.2/sprk_dataverseenvironments($environmentId)?`$select=sprk_provisionedon" `
+      -Headers @{ Authorization = "Bearer $dvToken"; "OData-Version" = "4.0" }
+    $script:UpgradeProvisionedOn = ([datetime]$row.sprk_provisionedon).ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ssZ', [cultureinfo]::InvariantCulture)
   } else {
     # Prior halt / quarantine / partial (placeholder exists, sprk_provisionedon still null) — recover
     Write-Host "customerId '$customerId' has a prior in-progress row (setupstatus=$($probe.rows[0].sprk_setupstatus)). See Fallback Matrix F1 recovery path."
@@ -770,7 +815,11 @@ Interactive-mode operators skip this section entirely — proceed to 1a.
   ```
 
   Fallback if Dataverse MCP disconnected: `pac data query --entity sprk_dataverseenvironment --filter "sprk_customerid eq '$customerId'"` OR raw Web API GET with operator's `az` token. See Fallback Matrix F1.
-- If reused (upgrade-mode) → per FR-34 §14A upgrade model; operator MUST confirm intent
+- If reused (upgrade-mode) → per FR-34 §14A upgrade model; operator MUST confirm intent. The confirmation is sent as
+  `upgradeOfProvisionedOn` (Step 4.0), and L2 admits the run against the Ready row as it is — never PATCH the row to
+  InProgress by hand (ISS-031). On 400 `registry-upgrade-provisioned-on-mismatch` the response names the row's exact
+  value: another run completed in between (it rewrites the value), so re-read it and confirm again. The handlers still
+  run in fresh-provision mode on an existing stamp, as every upgrade so far has (ISS-038).
 - If new → this is a fresh-provisioning run (proceed to Step 1f placeholder-create)
 
 #### 1a-bis. `displayName` (the customer's full name — also its Dataverse business unit)
@@ -881,6 +930,20 @@ environment that already holds the other type, so on an UPGRADE run send the typ
 ```powershell
 if (-not [string]::IsNullOrWhiteSpace("$solutionPackageType") -and "$solutionPackageType" -cnotin @('managed','unmanaged')) {
   Write-Error "❌ solutionPackageType must be managed or unmanaged (exact case), or omitted for managed."; exit 1
+}
+```
+
+#### 1b-quinquies-bis. `referenceDataPack` (OPTIONAL — data-setup plan D4, owner decision B)
+
+H12b seeds the standard legal starter taxonomy (matter, matter subtype, practice-area, project, document, contact and
+organization types) into the stamp. Existing rows (matched by id, code or name, active or inactive) are never touched, but
+a pack row the customer DELETED is created again on every run. On a fresh run do not ask: send `none` only when the owner
+says the customer brings its own taxonomy. On an UPGRADE run (Step 1a) ask the operator whether the customer owns its
+taxonomy; if yes, send `none` (in batch mode the intake's value decides; absent = `legal-standard`).
+
+```powershell
+if (-not [string]::IsNullOrWhiteSpace("$referenceDataPack") -and "$referenceDataPack" -cnotin @('legal-standard','none')) {
+  Write-Error "❌ referenceDataPack must be legal-standard or none (exact case), or omitted for legal-standard."; exit 1
 }
 ```
 
@@ -1553,8 +1616,9 @@ RUN PLAN
     H8        SPE root container in the model's container type (create or reuse; bound + marked; T227e)
     H9        BFF deploy to customer stamp (blue-green via staging slot; runs AFTER H4 + H4b so BFF boots with config in place — HANDLER-01 DAG fix SESSION 15)
     H11       user provisioning — identityPreset + users from Step 1e-bis (every run, both models)
+    H11b      guest external flag — classifies each B2B guest by comparing the Entra tenant ids of BOTH its domains (internalemailaddress + UPN) with customerWorkforceTenantIds; flags non-customer guests sprk_isexternal=true; ids in customerStaffSystemUserIds are customer staff (never written or gated). Field security on sprk_accesspermission is checked on every path; on a stamp not proven fresh the external-access switches need owner-go (step 8 whenever any guest holds the external flag). Resumable refusals: external-flag-graph-transient, external-flag-freshness-read-failed; intake refusal: external-flag-customer-staff-ids-invalid
     H12a      AI seed chain (playbooks + embeddings)
-    H12b      playbook consumers seed
+    H12b      app-config seed (incl. docketing-settings: Deferred, not failed, without the rules-engine policy-store schema)
     H12c      agents seed
     H13       acceptance gate (all traps clear + invariants pass + the stamp proved keyless + cost envelope)
     H14       Exchange mailbox roles scoped to the customer's group (T4)
@@ -1566,6 +1630,14 @@ RUN PLAN
     - Model 2 admin consent URL (H0.5) — customer admin clicks
     - Azure quota bump (if H1 hits soft cap) — operator opens support ticket; advance via /gates/{gateId}/advance once the condition is met — it re-runs the gate's verifier now (SKILL-07 fix; T186 L18)
     - SPE container replication wait (H8) — empirically near-instant per operator memory feedback_spe_container_timing; 25h fallback ceiling in the SKILL, rarely fires
+    - H11b guest review — h11b-guest-home-directory-unresolved (a guest's domains resolve to no directory, or to different ones) / h11b-guest-systemuser-missing — fix the guest, then advance; L2 re-classifies
+    - H11b customer staffer flagged external — h11b-customer-guest-flagged-external — a user listed in customerStaffSystemUserIds already has sprk_isexternal=true; correct the user or the list (a new run), then advance
+    - H11b other-directory guests review — h11b-other-tenant-guests-review — stamp not proven fresh: guests of a non-customer directory would be flagged; evidence lists directory ids + counts; if one is a customer directory start a new run with it in customerWorkforceTenantIds, else re-read the listed directories immediately before advancing, then advance (the advance approves the list as it stands at that moment; ISS-082 #3978)
+    - H11b access-marker field security — h11b-access-marker-field-security-unverified — §7.7 step 5: secure sprk_accesspermission on every carrying table, then advance
+    - H11b external-access switches owner-go — h11b-external-access-switches-owner-go — existing stamp: turn the switches on per §7.7 steps 5–8 (step 8 on both slots whenever any guest holds sprk_isexternal=true; #3943), then advance
+    - H11c BFF placement-job ancestry — h11c-bff-placement-job-ancestry — the deployed BFF does not provably contain #3786 (its manifest has no requiredAncestors entry, the entry is false, or the build SHA is not 40 hex). Advancing re-reads the same record, so: cancel this run, publish a BFF from a master commit that contains #3786, then start a new (upgrade) run, whose H9 records the map
+    - H11c placement switch off — h11c-placement-switch-off — ExternalAccess__FlaggedUserPlacement__WritesEnabled is not true on the production slot: turn it on per §7.7, then advance. H11c (Billing Administrator role) runs only when eBilling is deployed; otherwise its gate shows Cleared "skipped: eBilling not deployed" (or "skipped: Model 2"), which is not a pass. Its billing-admin-* refusals are Resumable; billing-admin-role-missing / billing-admin-role-mismatch mean import a SpaarkeMaster carrying the role (H6), then resume
+    - H13 dependencies incomplete — h13-dependencies-incomplete (refusal) — H13 was resumed while a step it depends on never completed (it names the ids). Resuming again re-sends only H13, so cancel the run and start a new (upgrade) run
 
   DESTRUCTIVE OPERATIONS: none in fresh-provisioning mode. Upgrade mode may
   overwrite Bicep-managed resources with drift; if this is an upgrade run,
@@ -1677,10 +1749,41 @@ if (-not [string]::IsNullOrWhiteSpace("$openAiMonthlyLimitUsd")) {
 if (-not [string]::IsNullOrWhiteSpace("$solutionPackageType")) {
   $runRequest.nonSecretParameters.solutionPackageType = "$solutionPackageType"
 }
+# D4 — the starter taxonomy pack (Step 1b-quinquies-bis): absent = legal-standard (L2 stores it); none = the customer's own.
+if (-not [string]::IsNullOrWhiteSpace("$referenceDataPack")) {
+  $runRequest.nonSecretParameters.referenceDataPack = "$referenceDataPack"
+}
+# ISS-031 — an UPGRADE run (Step 1a) sends the row's sprk_provisionedon as L2's existing-stamp acknowledgement. A fresh run
+# never sends it (L2 refuses it on a never-provisioned row). Never send it as `provisionedOn` (handler upgrade mode, ISS-038).
+if ($script:IsUpgradeRun) {
+  $runRequest.nonSecretParameters.upgradeOfProvisionedOn = "$script:UpgradeProvisionedOn"
+}
 # T256 — the H7b dry run (Step 1b-sexies): sent only when true; absent = apply. Exact lower case — L2 refuses anything
 # else with 400 secure_setup.dry_run_invalid.
 if ($secureRecordSetupDryRun -eq $true) {
   $runRequest.nonSecretParameters.secureRecordSetupDryRun = 'true'
+}
+# P2 — OPTIONAL customer staff (H11b): systemuser ids of B2B guests who are the customer's own staff; sent only when set.
+# JSON array of 1–500 distinct non-zero GUIDs; L2 refuses a bad list with 400 customer-staff-ids-invalid.
+if (@($customerStaffSystemUserIds).Count -gt 0) {
+  $runRequest.nonSecretParameters.customerStaffSystemUserIds = (ConvertTo-Json -InputObject @($customerStaffSystemUserIds) -Compress)
+}
+# #2232 / #1915 — eBilling (intake `ebillingEnabled`): sent as 'true' or 'false' when the intake sets it; absent = not sent.
+# Model 1 only (L2 refuses it for Model 2 with intake-ebilling-model2-unsupported). 'true' makes H2a deploy the eBilling file
+# store and the Content Understanding account, and H4b set up the CU defaults and invoice analyzers and then write the six
+# eBilling BFF settings (no setting is written if that setup fails). Send it on EVERY later upgrade run of an eBilling stamp:
+# H2a refuses an upgrade run that omits it when the stamp has its CU account (ebilling-flag-required-on-upgrade), because the
+# redeploy would strip the eBilling settings. An explicit 'false' on such a stamp is a deliberate turn-off: the settings go,
+# the Azure resources stay.
+if ($ebillingEnabled -eq $true) {
+  $runRequest.nonSecretParameters.ebillingEnabled = 'true'
+} elseif ($ebillingEnabled -eq $false) {
+  $runRequest.nonSecretParameters.ebillingEnabled = 'false'
+}
+# ISS-036 — the BFF build pin: sent only when the intake sets it; absent = H9 deploys latest.json's build. H9 is the
+# guard: it refuses the run (before any swap) when the value is not latest.json's own buildId.
+if (-not [string]::IsNullOrWhiteSpace("$buildId")) {
+  $runRequest.nonSecretParameters.buildId = "$buildId"
 }
 $body = $runRequest | ConvertTo-Json -Depth 5
 
@@ -2088,12 +2191,12 @@ $bffAppRegId        = $isv.bffAppRegId                 # H3 output — the custo
 $azureSubId         = $run.parameters.nonSecret.subscriptionId
 $deployedBffVersion = $isv.bffBuildId                  # H9 output — the build it deployed
 $cacheBustToken     = $runId                           # new per deploy / upgrade, stable across retries
-# sprk_solutionversion — ImportedSolutionSet (T218b): "SpaarkeMaster {version} ({managed|unmanaged})" from H6's
-# importedSolutions SpaarkeMaster entry ($null when absent or versionless).
+# sprk_solutionversion — ImportedSolutionSet (T218b; owner 2026-11-10): "SpaarkeMaster {Managed|Unmanaged} {version}"
+# from H6's importedSolutions SpaarkeMaster entry ($null when absent or versionless).
 $deployedSolutionVer = $null
 $pkg = @($isv.importedSolutions) | Where-Object { $_ -and "$($_.solutionUniqueName)".Trim() -ieq 'SpaarkeMaster' } | Select-Object -First 1
 if ($pkg -and -not [string]::IsNullOrWhiteSpace("$($pkg.version)")) {
-  $deployedSolutionVer = "SpaarkeMaster $("$($pkg.version)".Trim()) ($(if ($pkg.isManaged) { 'managed' } else { 'unmanaged' }))"
+  $deployedSolutionVer = "SpaarkeMaster $(if ($pkg.isManaged) { 'Managed' } else { 'Unmanaged' }) $("$($pkg.version)".Trim())"
 }
 
 # Step 1: lookup — resolve environmentId GUID. Prefer the value captured at Step 1f
@@ -2156,7 +2259,7 @@ if (-not $script:RegistryStale) {
   $fields = @{
     sprk_provisionedon            = $completedAtIso     # from run.CompletedOn
     sprk_bffversion               = $deployedBffVersion  # run.interStepState.bffBuildId (H9)
-    sprk_solutionversion          = $deployedSolutionVer # "SpaarkeMaster {version} ({type})" from run.interStepState.importedSolutions (H6, T218b)
+    sprk_solutionversion          = $deployedSolutionVer # "SpaarkeMaster {Managed|Unmanaged} {version}" from run.interStepState.importedSolutions (H6, T218b)
     sprk_azuresubscriptionid      = $azureSubId
     sprk_resourcegroupname        = $rgName
     sprk_appservicename           = $appServiceName
@@ -2418,7 +2521,10 @@ If manual recovery fails repeatedly, file a GitHub Issue with:
     [ ] Verify first user can sign in and load workspace
     [ ] Confirm cost drift alerts configured in Azure
     [ ] Update project #2 (portfolio board) with the new customer entry
-    [ ] Copilot agent gate (6f): auth config recorded, package rendered and sent to customer IT
+    [ ] Copilot agent gate (6f): Retired 2026-11-25 — skip; record "6f retired" (#3173)
+    [ ] Legal for Cowork (D-A13, #3737; guide §7.13): record it in runs/{runId}.md § Tenant settings as
+        planned | blocked | scoped-out | left-on-by-customer, with the Word policy "Legal Skills in M365 Copilot in Word" = on.
+        The click is the customer admin's (or the owner's in a Spaarke tenant), never the operator's.
 ```
 
 **Bucket B HIGH#10 SESSION 18**: When `$script:RegistryStale = $true`, replace the final summary above with the WARNING variant:
@@ -2455,7 +2561,8 @@ H7b creates unified-access-control-r2's secure-record configuration on every run
 - the `Secure Record` business unit, with no users and **no container**;
 - the named `Secure Record Owners` team;
 - the `Secure Record Owner` role inside that unit;
-- the BFF-managed field-security memberships and the identity-link memberships.
+- the BFF-managed field-security memberships and the identity-link memberships;
+- the memberless `Spaarke Product Content Owners` Owner team in the ROOT unit and its `Product Content Owner` role (Read at Basic on `config/product-content-owner-role.json`'s tables only), associated last (S31, rules-engine Q-700-1; the BFF's rules release importer owns Official release rows to it). A stamp without `sprk_ruleset` / `sprk_storedfile` refuses earlier at S5 (`secure_setup.privilege_name_mismatch`: import the SpaarkeMaster that carries them, H6, then resume). S31 never strips a team or role that already existed; drift (`secure_setup.product_content_*`) refuses, mostly as a manual gate. If H7b fails with a Dataverse fault after S31 created the team or role, a resume refuses `secure_setup.product_content_team_has_members` / `secure_setup.product_content_role_privileges_differ` until an administrator removes the creator membership (possibly L2's own application user) or the extra privileges; `scripts/rules/Deploy-RulesProductContentOwnerTeam.ps1 -EnvironmentUrl <url> -Verify` shows what is left. Rollback is manual and owner-gated: `projects/spaarke-rules-engine-r1/notes/handoff-provisioning-product-content-team.md` "Rollback".
 
 The operator verifies the result. Run the **§7 verification checklist** of
 [`docs/guides/SECURE-PROJECT-ENVIRONMENT-SETUP.md`](../../../docs/guides/SECURE-PROJECT-ENVIRONMENT-SETUP.md) against THIS
@@ -2465,7 +2572,9 @@ record each item's result in `runs/{runId}.md`. Any item not passing → report 
 creates each secure record's container when the record is made secure, and H7 has already linked the root business unit
 to H8's container.
 
-#### 6f. Per-customer Copilot agent (MANUAL GATE after Ready — T257; one delegated step per customer)
+#### 6f. Per-customer Copilot agent — Retired 2026-11-25 (do not run)
+
+> **Retired 2026-11-25.** The per-customer "Spaarke AI" Copilot agent was removed by spaarkeai-mcp-bff-api-r2 (tasks 001–002): the template workflow, the scripts/copilot-agent folder and the package are deleted, so step 5 cannot run. Skip this gate and record "6f retired" in the run. Copilot access is now the "Spaarke MCP" connector (`docs/guides/SPAARKE-COPILOT-CONNECTOR-RUNBOOK.md`). Removing the T257 control-plane plumbing (client pre-authorization, `sprk_copilotauthconfigid`) is tracked in #3173. The steps below are kept as history until #3173 closes.
 
 Each customer gets its own Microsoft Copilot agent. The customer's IT installs it in THEIR tenant; never install it in
 Spaarke's catalog. The full procedure, with the one-time platform setup, is
@@ -2508,7 +2617,7 @@ handoff, and continue.
 
 ### Step 7: Postmortem — write `lessons-learned.md` (MANDATORY) — added by task 203c per punch-list row A04
 
-Runs UNCONDITIONALLY after Step 6 (Completion Handoff) regardless of outcome — `Completed`, `Failed`, `Cancelled`, `Quarantined`, or manual-abort (no `Drifted` state — drift surfaces as `Failed` + upgrade-drift-detected rejection code). Written BEFORE the run folder is committed to git so the postmortem is captured with the same commit as the artifacts. Consumes the 203a-authored template at [`provisioning-runs/_templates/lessons-learned.md`](../../provisioning-runs/_templates/lessons-learned.md). Skipping this step silently regresses the two-level lessons process (in-flight direct-apply per root CLAUDE.md §7 wrap-up + this per-run postmortem).
+Runs UNCONDITIONALLY after Step 6 (Completion Handoff) regardless of outcome — `Completed`, `Failed`, `Cancelled`, `Quarantined`, or manual-abort (no `Drifted` state — drift surfaces as `Failed` + upgrade-drift-detected rejection code). Written BEFORE the run folder is committed to git so the postmortem is captured with the same commit as the artifacts. Consumes the 203a-authored template at [`provisioning-runs/_templates/lessons-learned.md`](../../../provisioning-runs/_templates/lessons-learned.md). Skipping this step silently regresses the two-level lessons process (in-flight direct-apply per root CLAUDE.md §7 wrap-up + this per-run postmortem).
 
 Trigger conditions (each writes a distinct postmortem):
 - `Completed` (H13 acceptance passed; sprk_setupstatus=Ready reached) — capture what worked + manual gates encountered + recommendations

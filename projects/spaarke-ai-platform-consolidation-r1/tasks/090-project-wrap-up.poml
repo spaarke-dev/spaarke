@@ -1,0 +1,95 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task id="090" project="spaarke-ai-platform-consolidation-r1">
+  <metadata>
+    <title>Project Wrap-up</title>
+    <phase>Wrap-up</phase>
+    <gate>after all other tasks are done, deferred or cancelled</gate>
+    <status>not-started</status>
+    <rigor>FULL</rigor>
+    <rigor-reason>Final quality gates (code-review, adr-check, test-diet, repo-cleanup) over the whole project.</rigor-reason>
+    <model-tier>sonnet</model-tier>
+    <model-tier-reason>Checklist-driven closure; judgment is limited to classifying review findings per task-execute Step 9.5.</model-tier-reason>
+    <effort>high</effort>
+    <parallel-group>none</parallel-group>
+    <parallel-safe>false</parallel-safe>
+    <parallel-reason>Runs last, alone; reads every other task's results.</parallel-reason>
+    <deps>001,010,011,012,013,015,016,020,021,022,025,026,027,030,031,032,033,034,040,041,042,043,044,050,051,052,053,060,061,062,063,064,065,066,067,068,070</deps>
+    <tags>docs</tags>
+    <estimated-effort>3-4 hours</estimated-effort>
+  </metadata>
+
+  <prompt>Close spaarke-ai-platform-consolidation-r1: run the final quality gates on all project code, clean the project folder, mark README and plan complete, record lessons learned, hand the coordination role on, and archive the project.</prompt>
+  <role>SPAARKE platform developer. Follow ADRs strictly. Experienced in project closure, code review and architectural compliance checks.</role>
+  <goal>All quality gates pass with no open F-class findings; README and plan show Complete; notes/lessons-learned.md written; every TASK-INDEX row is [done], [escalated], [cancelled] or [deferred]; the project is archived with /devops-project-archive.</goal>
+
+  <context>
+    <background>Mandatory wrap-up (task-create Step 3.7). This project also holds the cross-project AI coordination role (coordination/); before archiving, the owner names who takes it over, and the coordination map records the handover.</background>
+    <relevant-files>
+      <file role="modify">projects/spaarke-ai-platform-consolidation-r1/README.md</file>
+      <file role="modify">projects/spaarke-ai-platform-consolidation-r1/plan.md</file>
+      <file role="modify">projects/spaarke-ai-platform-consolidation-r1/tasks/TASK-INDEX.md</file>
+      <file role="modify">projects/spaarke-ai-platform-consolidation-r1/coordination/coordination-map.md</file>
+    </relevant-files>
+  </context>
+
+  <constraints>
+    <constraint source="project">Scope: the whole project. Every F-class finding from /code-review and /adr-check is fixed before the project is marked Complete.</constraint>
+    <constraint source="project">Scope: archive. Do not rename or move the project folder; /devops-project-archive writes .archived and closes Issue #3667.</constraint>
+    <constraint source="project">Scope: coordination. Do not archive while the coordination role has no named successor (owner decision).</constraint>
+    <constraint source="project">Scope: deferred work. Every deferred item has both a notes/defer-issues.md row and a GitHub issue.</constraint>
+  </constraints>
+
+  <knowledge>
+    <files>
+      <file>.claude/skills/code-review/SKILL.md</file>
+      <file>.claude/skills/adr-check/SKILL.md</file>
+      <file>.claude/skills/test-diet/SKILL.md</file>
+      <file>.claude/skills/repo-cleanup/SKILL.md</file>
+      <file>.claude/skills/devops-project-archive/SKILL.md</file>
+      <file>projects/spaarke-ai-platform-consolidation-r1/CLAUDE.md</file>
+    </files>
+  </knowledge>
+
+  <steps mode="directional">
+    <step order="1">Final quality gates: /code-review and /adr-check on all project code; classify findings per task-execute Step 9.5; fix every F-class finding.</step>
+    <step order="2">Run the project-close /test-diet gate (root CLAUDE.md §7).</step>
+    <step order="3">/repo-cleanup projects/spaarke-ai-platform-consolidation-r1; approve removal of notes/debug, notes/spikes, notes/drafts; archive notes/handoffs.</step>
+    <step order="4">README: Status Complete, Last Updated, Phase Complete, Progress 100%, Completed Date, Graduation Criteria checked, changelog entry. plan.md: Status Complete, milestones done.</step>
+    <step order="5">Append lessons to notes/lessons-learned.md, one per entry with a one-line summary.</step>
+    <step order="6">Record the coordination handover in coordination/coordination-map.md after the owner names a successor.</step>
+    <step order="7">Final verification: every task closed in TASK-INDEX.md; pwsh scripts/check-task-status-drift.ps1 clean.</step>
+    <step order="8">/devops-project-archive.</step>
+    <step order="9">Run tests and verify all pass.</step>
+    <step order="10">Update TASK-INDEX.md: change this task's status cell to `✅ [done]`.</step>
+    <step order="11">If any deviations from plan, document in projects/spaarke-ai-platform-consolidation-r1/notes/</step>
+  </steps>
+
+  <escalation>
+    <trigger>If any task is still open without an owner decision to defer or cancel it, STOP and ask the owner.</trigger>
+  </escalation>
+
+  <tools>
+    <tool name="dotnet">Build and test</tool>
+    <tool name="gh">Close the issue via devops-project-archive</tool>
+  </tools>
+
+  <outputs>
+    <output type="docs">projects/spaarke-ai-platform-consolidation-r1/notes/lessons-learned.md</output>
+    <output type="docs">projects/spaarke-ai-platform-consolidation-r1/README.md</output>
+  </outputs>
+
+  <acceptance-criteria>
+    <criterion testable="true">/code-review and /adr-check report no open F-class findings.</criterion>
+    <criterion testable="true">check-task-status-drift.ps1 reports no drift and no TASK-INDEX row is [open] or [wip].</criterion>
+    <criterion testable="true">projects/spaarke-ai-platform-consolidation-r1/.archived exists and Issue #3667 is closed.</criterion>
+    <criterion testable="true">Negative: with an open task and no owner decision, the project is not archived.</criterion>
+    <criterion testable="true">Cover the stated contract plus the edge cases named above; anything beyond needs a one-line justification in task notes.</criterion>
+  </acceptance-criteria>
+
+  <notes>task-create Step 3.7; root CLAUDE.md §7 (test-diet at project close).</notes>
+
+  <execution>
+    <skill>.claude/skills/task-execute/SKILL.md</skill>
+    <protocol>Before starting, load all files listed in &lt;knowledge&gt;&lt;files&gt;. Follow task-execute for the pre-execution checklist.</protocol>
+  </execution>
+</task>

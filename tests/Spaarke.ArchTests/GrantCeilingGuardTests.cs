@@ -31,7 +31,7 @@ public class GrantCeilingGuardTests
         Path.GetRelativePath(SourceScan.RepoRoot, fullPath).Replace('\\', '/');
 
     private static string CodeOf(string relativePath) =>
-        SourceScan.CodeText(File.ReadAllLines(Path.Combine(SourceScan.RepoRoot, relativePath)));
+        SourceScan.CodeText(SourceScan.ReadLines(Path.Combine(SourceScan.RepoRoot, relativePath)));
 
     /// <summary>An assignment or initializer of the grant's level column: <c>["sprk_accesslevel"] = …</c>.</summary>
     private static readonly Regex AccessLevelWrite = new(@"\[\s*""sprk_accesslevel""\s*\]\s*=(?!=)", RegexOptions.CultureInvariant);
@@ -40,7 +40,7 @@ public class GrantCeilingGuardTests
     public void OnlyTheCoreWritesTheGrantAccessLevel()
     {
         var writers = SourceScan.ServerSourceFiles()
-            .Where(f => AccessLevelWrite.IsMatch(SourceScan.CodeText(File.ReadAllLines(f))))
+            .Where(f => AccessLevelWrite.IsMatch(SourceScan.CodeText(SourceScan.ReadLines(f))))
             .Select(RelativePath)
             .OrderBy(p => p, StringComparer.Ordinal)
             .ToList();
@@ -77,7 +77,7 @@ public class GrantCeilingGuardTests
 
         foreach (var file in SourceScan.ServerSourceFiles())
         {
-            var code = SourceScan.CodeText(File.ReadAllLines(file));
+            var code = SourceScan.CodeText(SourceScan.ReadLines(file));
             foreach (Match call in Regex.Matches(code, @"\bCreateGrantAsync\s*\(", RegexOptions.CultureInvariant))
             {
                 // The declaration is the one occurrence preceded by its return type; everything else is a call.

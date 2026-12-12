@@ -12,8 +12,8 @@
 
   Realisation (Unified Interface): a ribbon Group does not render as a visual container in the UCI command bar, so the
   group is ONE FlyoutAnchor holding the commands as menu items - the FORM precedent is the "Dark Mode" flyout
-  (ThemeMenuRibbons/Other/Customizations.xml, sprk.ThemeMenu.Project.Form.CustomAction on
-  Mscrm.Form.sprk_project.MainTab.Actions.Controls._children). UCI HIDES a command whose enable rule is false, so the
+  (ThemeSwitch/theme-switch.template.xml, sprk.ThemeSwitch.{table}.Form.CustomAction on
+  Mscrm.Form.{table}.MainTab.Actions.Controls._children). UCI HIDES a command whose enable rule is false, so the
   flyout is hidden when none of its items is available (isAccessMenuVisible), and Update Access is hidden for a caller
   without Write (canUpdateAccess asks GET /api/v1/external-access/can-manage-access - the server's own verdict).
 
@@ -33,7 +33,7 @@
                       Alt="$LocLabels:sprk.Access.{{entity}}.Menu.LabelText"
                       ToolTipTitle="$LocLabels:sprk.Access.{{entity}}.Menu.LabelText"
                       ToolTipDescription="$LocLabels:sprk.Access.{{entity}}.Menu.ToolTipDescription"
-                      ModernImage="Permissions"
+                      ModernImage="Share"
                       PopulateDynamically="false"
                       TemplateAlias="o1">
           <Menu Id="sprk.Access.{{entity}}.Form.Menu">
@@ -55,7 +55,7 @@
                         Alt="$LocLabels:sprk.Access.{{entity}}.MakeSecure.LabelText"
                         ToolTipTitle="$LocLabels:sprk.Access.{{entity}}.MakeSecure.LabelText"
                         ToolTipDescription="$LocLabels:sprk.Access.{{entity}}.MakeSecure.LabelText"
-                        ModernImage="Permissions"
+                        ModernImage="$webresource:sprk_AccessLock.svg"
                         Sequence="20" />
                 <Button Id="sprk.Access.{{entity}}.Form.RemoveSecure"
                         Command="sprk.Access.{{entity}}.RemoveSecure.Command"

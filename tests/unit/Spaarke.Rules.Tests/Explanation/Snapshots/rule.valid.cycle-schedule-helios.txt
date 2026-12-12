@@ -1,0 +1,38 @@
+Rule MX-PAT-ANNUITY version 1
+Title: MX patent annuities (Helios seed)
+Release: 2027.Q1
+Assurance: draft - not counsel-verified (helios-draft: assembled from Helios seed data)
+Assembled from the Helios seed records hip_country:MX
+Open gaps that affect this rule: SV-09, SV-18
+Sources: none cited (this draft cites no authority)
+
+Rule type: CycleSchedule (a recurring obligation from an asset date: renewals, annuities, maintenance fees)
+Domain: Docketing
+Applies to: offices MX; IP types PATENT
+Effective: from 1 Jan 2000, with no end date
+This version is chosen by the cycle date of the period
+
+When this rule applies:
+  It applies when the Action MX.PAT.GRANTED is recorded, with no further conditions.
+
+Hit policy: Unique in the slot MX-PAT-ANNUITY: at most one rule of the slot may match, and more than one is a conflict that produces no outcomes
+
+Recurring obligation: annuities, one series for the right
+  Base date: the first date present of the asset date asset.dates.filing, else asset.parent.dates.filing
+  First due date: 1 year after the base date; the first term is number 1
+  Each later due date is 1 year after the previous period's unrolled due date
+  The series stops: at the last cycle date on or before the asset date asset.dates.expiry
+  Grace: 6 months after the due date, counted from the base date in one step (the due offset and this period applied together, so a due date clamped to a month end does not carry over), shown as the grace end date only
+  Payment opens 3 months before the due date, counted from the base date in one step (the due offset and this period applied together, so a due date clamped to a month end does not carry over)
+  Each due date moves to the last day of its month
+  Due date, grace end and instruction deadline roll forward to the next open day of the IMPI calendar (the payment opening is not rolled); the unrolled date drives the next cycle
+  The series starts only once the right is at one of the stages GRANTED
+  Terms that fell due before grant are payable together after grant: all earlier terms up to the grant date (due date offset 2 months)
+  Terms are payable together in blocks of 5
+  The fee depends on the number of claims (a label on the Task; fees are not computed)
+  Terms paid at the procedural parent count for this right
+  Terms due before the renewal service start date resolve to "paid by another channel"
+  It produces only the cycles whose unrolled due date is from 5 Nov 2020, with no end date
+  Due-date Task: type PAT.ANNUITY.PAY, Mandatory; gate Auto (applied without a person); close mode quick (one-click close)
+  Instruction Task: type PAT.ANNUITY.INSTRUCT, due 1 month before the unrolled due date; close mode decision (a guided decision, flow RENEWAL_PAY_OR_ABANDON)
+  Reminders: STD-ANNUITY

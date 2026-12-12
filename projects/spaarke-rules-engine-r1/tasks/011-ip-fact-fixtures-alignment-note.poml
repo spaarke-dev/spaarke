@@ -1,0 +1,97 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task id="011" project="spaarke-rules-engine-r1">
+  <metadata>
+    <title>IP fact fixtures (contract 1.2.0) and alignment note</title>
+    <phase>0 Spikes and sizing (FR-40)</phase>
+    <gate>startable</gate>
+    <status>completed</status>
+    <rigor>STANDARD</rigor>
+    <rigor-reason>Creates new fixture files (check outputs) with explicit acceptance; test content only.</rigor-reason>
+    <model-tier>sonnet</model-tier>
+    <model-tier-reason>Fixtures transcribed from a written contract plus a table-shaped note; no design judgment (brief: sonnet/high).</model-tier-reason>
+    <effort>high</effort>
+    <parallel-group>W01a</parallel-group>
+    <parallel-safe>true</parallel-safe>
+    <deps>none</deps>
+    <tags>testing</tags>
+    <estimated-effort>4-6 hours</estimated-effort>
+  </metadata>
+
+  <prompt>Turn the IP module fixtures into engine fact fixtures in IP fact contract 1.2.0 shape so the evaluator and executor can be tested before the IP module ships task 061, and write the alignment note (W1-W4 seams, OQ-1..OQ-9 and U-15 mapped to the tasks they affect, `IpRenewalCompletion`) (FR-03, FR-04, FR-40).</prompt>
+  <role>SPAARKE test-fixture engineer. Expert in reading a versioned data contract and writing synthetic fixtures that follow its null semantics.</role>
+  <goal>At least 5 files `content/docketing/golden/facts/*.json` with `contractVersion: "1.2.0"` covering a patent, a trademark, a design, a PCT family and a renewal-due case; `content/docketing/golden/facts/README.md`; and `notes/ip-contract-alignment.md` with the W1-W4 seams, an OQ table for OQ-1..OQ-9 and U-15 (question, affected tasks, owner) and the `IpRenewalCompletion` idempotency `{renewalId}:{outcomeKind}`.</goal>
+
+  <context>
+    <background>Spec FR-03, FR-04, FR-40; design section 5.3; the contract is `C:\code_files\spaarke-wt-spaarke-ip-module-r1\projects\spaarke-ip-module-r1\notes\ip-fact-contract-v1.md` sections 2-8 (version 1.2.0, adopted by U-16). IP fixtures: `tests/fixtures/ip-module/*.json` on master or on the IP branch. Tasks 107, 108, 109 and 400 test against these fixtures.</background>
+    <relevant-files>
+      <file role="output">content/docketing/golden/facts/*.json</file>
+      <file role="output">content/docketing/golden/facts/README.md</file>
+      <file role="output">projects/spaarke-rules-engine-r1/notes/ip-contract-alignment.md</file>
+      <file role="canonical-reference">C:\code_files\spaarke-wt-spaarke-ip-module-r1\projects\spaarke-ip-module-r1\notes\ip-fact-contract-v1.md (read only)</file>
+      <file role="canonical-reference">tests/fixtures/ip-module/*.json (read only)</file>
+    </relevant-files>
+    <dependencies>
+      <dependency task="none" status="complete">Independent: no task dependencies.</dependency>
+    </dependencies>
+  </context>
+
+  <constraints>
+    <constraint source="project (task brief)">Scope: the IP worktree and `tests/fixtures/ip-module/`. Read only: do not edit any file there.</constraint>
+    <constraint source="ADR-015">Scope: fixture content. All facts are synthetic: no real client, matter or personal data.</constraint>
+    <constraint source="project (IP fact contract)">Scope: null semantics. Follow the contract null rules; where the contract is silent, record the gap under U-15 in the note and do not invent a rule.</constraint>
+    <constraint source="project (spec FR-03)">Scope: every fixture. It carries `contractVersion: "1.2.0"`.</constraint>
+  </constraints>
+
+  <knowledge>
+    <files>
+      <file>projects/spaarke-rules-engine-r1/CLAUDE.md</file>
+      <file>projects/spaarke-rules-engine-r1/spec.md</file>
+      <file>projects/spaarke-rules-engine-r1/design.md</file>
+      <file>.claude/constraints/testing.md</file>
+      <file>.claude/patterns/testing/unit-test-structure.md</file>
+      <file>.claude/patterns/testing/mocking-patterns.md</file>
+      <file>docs/adr/ADR-038-testing-strategy.md</file>
+      <file>C:\code_files\spaarke-wt-spaarke-ip-module-r1\projects\spaarke-ip-module-r1\notes\ip-fact-contract-v1.md</file>
+    </files>
+  </knowledge>
+
+  <steps mode="directional">
+    <step order="1">Map the contract fields to engine fact names.</step>
+    <step order="2" mode="prescriptive">Write the fixtures with `contractVersion: "1.2.0"`.</step>
+    <step order="3">Write the alignment note with an OQ table (question, affected task ids, owner) covering OQ-1..OQ-9 and U-15, plus the W1-W4 seams and `IpRenewalCompletion`.</step>
+    <step order="4">Update TASK-INDEX.md: change this task status cell to `✅ [done]`. The bracketed ASCII token is mandatory; the emoji alone is not greppable. Then run `pwsh scripts/check-task-status-drift.ps1`.</step>
+    <step order="5">If anything deviated from the plan, document it in `projects/spaarke-rules-engine-r1/notes/` (task notes file).</step>
+  </steps>
+
+  <escalation>
+    <trigger>If the contract version on the IP branch is not 1.2.0, STOP and escalate.</trigger>
+    <trigger>If a required fact is missing from the contract, STOP, record it under U-15 and escalate.</trigger>
+  </escalation>
+
+  <outputs>
+    <output type="fixture">content/docketing/golden/facts/*.json</output>
+    <output type="docs">content/docketing/golden/facts/README.md</output>
+    <output type="docs">projects/spaarke-rules-engine-r1/notes/ip-contract-alignment.md</output>
+  </outputs>
+
+  <acceptance-criteria>
+    <criterion testable="true">At least 5 fixture files exist, each with `contractVersion: "1.2.0"`.</criterion>
+    <criterion testable="true">The fixtures cover the patent, trademark, design, PCT family and renewal-due cases.</criterion>
+    <criterion testable="true">The note has rows for OQ-1..OQ-9 and U-15, each with affected task ids.</criterion>
+    <criterion testable="true">Negative: no file outside this project paths changed (nothing in the IP worktree or under `tests/fixtures/ip-module/`).</criterion>
+    <criterion testable="true">Negative: no fixture holds real client or personal data.</criterion>
+  </acceptance-criteria>
+
+  <notes>Section 11 justification is n/a (fixtures and note).
+Completed 2026-12-08. Contract on the IP branch is 1.2.0 (commit e402f0ff05); contract 1.3.0 (W5) is pending and not modelled.
+Created: 11 fixtures in content/docketing/golden/facts/ (patent, trademark, design, PCT family x3, renewal-due x2, Madrid IR and designation, planned null-facts), README.md, and notes/ip-contract-alignment.md (W1-W5 seams, IpRenewalCompletion, OQ-1..OQ-9 and U-15 table, gaps G-1..G-8).
+Deviation: contract gap G-2 (the right's own renewal period / last paid state is not in 1.2.0) meets the second escalation trigger. Reported to the operator; fixtures follow the contract and carry no invented field. Every fixture carries one non-contract key, _fixture (documented in the README).
+Validation: scripted contract check over all 11 files passes; 11 must-fire mutation controls all fire (scripts kept in the session scratchpad, not in the repo).
+Out-of-scope defects filed: none. Contract and IP-fixture inconsistencies are listed in the alignment note section 6 for the IP owner.
+rework: none task 011</notes>
+
+  <execution>
+    <skill>.claude/skills/task-execute/SKILL.md</skill>
+    <protocol>Before starting, load all files listed in &lt;knowledge&gt;&lt;files&gt;. Follow task-execute for the pre-execution checklist.</protocol>
+  </execution>
+</task>

@@ -16,7 +16,6 @@
 | `DocumentIntelligence__OpenAiKey` | Azure OpenAI API key | (from Key Vault) |
 | `DocumentIntelligence__AiSearchEndpoint` | AI Search endpoint | `https://spaarke-search-dev.search.windows.net/` |
 | `DocumentIntelligence__AiSearchKey` | AI Search admin key | (from Key Vault) |
-| `EmailProcessing__AutoIndexToRag` | Auto-index email attachments | `true` |
 | `TENANT_ID` | Tenant ID for index filtering | `a221a95e-6abc-4434-aecc-e48338a1b2f2` |
 
 ### For PDF/DOCX Extraction (Optional but recommended)
@@ -67,7 +66,7 @@ Create an API endpoint and ribbon button to manually trigger RAG indexing:
 
 3. **Direct Relationships**: Now working in DocumentRelationshipViewer PCF.
 
-4. **Semantic Search**: Requires documents to be in AI Search index. Currently `AutoIndexToRag=true` was enabled for future documents.
+4. **Semantic Search**: Requires documents to be in AI Search index.
 
 ---
 

@@ -1,0 +1,85 @@
+{
+  "schemaVersion": "1.0",
+  "domain": "Docketing",
+  "ruleKey": "WO-PAT-L2907",
+  "version": 1,
+  "title": "Response to Notice of Transmittal of IA to the IB as Receiving Office and Invitation to Pay Fee (migrated legacy rule 2907)",
+  "description": "Draft - not counsel-verified. Migrated by task 203 from the legacy rules listed in migratedFrom; codes are proposals and every roll is new content.",
+  "ruleType": "DeadlineFamily",
+  "assurance": "migrated-draft",
+  "migratedFrom": [
+    2907
+  ],
+  "migrationConfidence": "low",
+  "gaps": [
+    "MG-03",
+    "MG-08",
+    "MS-15"
+  ],
+  "effective": {
+    "from": "1900-01-01"
+  },
+  "governingDate": {
+    "kind": "actionBaseDate"
+  },
+  "scope": {
+    "offices": [
+      "WO"
+    ],
+    "ipTypes": [
+      "PATENT"
+    ]
+  },
+  "match": {
+    "trigger": "ACTION.NOTICE_OF_TRANSMITTAL_OF_IA_TO_THE_IB_AS_RECEIVING_OFFICE_AND_INVITATION_TO_PAY_FEE_RECEIVED",
+    "tests": [
+      {
+        "attr": "asset.filingType.code",
+        "test": "in",
+        "values": [
+          "WO-PAT-PCT"
+        ]
+      }
+    ]
+  },
+  "hitPolicy": "Unique",
+  "slot": "WO-PAT-L2907",
+  "members": [
+    {
+      "key": "due",
+      "taskType": "TASK.RESPONSE_TO_NOTICE_OF_TRANSMITTAL_OF_IA_TO_THE_IB_AS_RECEIVING_OFFICE_AND_INVITATION_TO_PAY_FEE",
+      "class": "Mandatory",
+      "closureGroup": "MAIN",
+      "closeMode": "confirm",
+      "activation": {
+        "on": "trigger"
+      },
+      "gate": "Auto",
+      "formula": [
+        {
+          "op": "anchor",
+          "kind": "actionBaseDate"
+        },
+        {
+          "op": "plus",
+          "period": "P15D"
+        },
+        {
+          "op": "roll",
+          "mode": "forward",
+          "calendar": "WIPO"
+        }
+      ],
+      "terminal": true
+    }
+  ],
+  "closureGroups": [
+    {
+      "code": "MAIN",
+      "policy": "each",
+      "closeGate": "Confirm",
+      "inferred": true
+    }
+  ],
+  "sources": []
+}

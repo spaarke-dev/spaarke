@@ -33,7 +33,11 @@
 
 import * as React from 'react';
 import { FluentProvider, teamsHighContrastTheme, type Theme } from '@fluentui/react-components';
-import { resolveThemeWithUserPreference, setupThemeListener } from '@spaarke/ui-components/dist/utils/themeStorage';
+import {
+  getColorSchemeClassName,
+  resolveThemeWithUserPreference,
+  setupThemeListener,
+} from '@spaarke/ui-components/dist/utils/themeStorage';
 import { RecordHeaderView } from './RecordHeaderView';
 
 export interface IRecordHeaderHostProps {
@@ -113,7 +117,7 @@ export const RecordHeaderHost: React.FC<IRecordHeaderHostProps> = ({
   }, [context]);
 
   return (
-    <FluentProvider theme={theme} style={{ width: '100%' }}>
+    <FluentProvider theme={theme} className={getColorSchemeClassName()} style={{ width: '100%' }}>
       {/*
         Keyed on recordId: the 022 hook clears its pending buffers immediately
         on a recordId change but `values` lags one frame until the refetch

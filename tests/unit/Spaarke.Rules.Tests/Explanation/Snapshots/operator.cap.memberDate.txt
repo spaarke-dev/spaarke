@@ -1,0 +1,1 @@
+Cap the date so far at the computed (unrolled) due date of member bar (when it has no date, it is ignored)

@@ -1,0 +1,710 @@
+{
+  "$comment": "Examples for the docket-interpret Action (task 507): 4 positives and 3 negatives, all synthetic (ADR-015; adapted from tests/fixtures/docketing/notices, never customer data). `input` is the runtime Input the facade builds (see $comment-input-contract in docket-interpret.action.json); `output` is the expected structured result. The action file embeds exactly these inputs (as compact JSON strings) and outputs in its examples section; keep them identical. Every non-empty quote is a verbatim substring of exactly one input part; a negative returns NONE with every quote and value empty. The candidate lists are example input only. task 509 reuses this file as the seed of its precision set (associate-report and look-alike negatives stay in it).",
+  "examples": [
+    {
+      "id": "DI-POS-001",
+      "kind": "positive",
+      "note": "Non-final rejection of a US patent application, forwarded by a client as an email with no document code. The office date is the mail date in the pasted letter, not the date the email was sent or received. Both periods are restated, not computed.",
+      "source": "Adapted from synthetic corpus item NTC-PAT-CTNF-005 (tests/fixtures/docketing/notices).",
+      "input": {
+        "channel": "email",
+        "right": {
+          "office": "US",
+          "ipType": "PATENT",
+          "numberKind": "applicationNumber",
+          "number": "17/755,427",
+          "expectedNextCodes": ["US.PAT.OA.NONFINAL.MAILED", "US.PAT.NOA.MAILED"]
+        },
+        "candidates": [
+          {
+            "code": "US.PAT.OA.NONFINAL.MAILED",
+            "label": "Non-final Office action mailed",
+            "kind": "office",
+            "facts": [
+              {
+                "name": "responsePeriod",
+                "type": "period",
+                "required": false
+              },
+              {
+                "name": "statutoryMax",
+                "type": "period",
+                "required": false
+              }
+            ]
+          },
+          {
+            "code": "US.PAT.OA.FINAL.MAILED",
+            "label": "Final Office action mailed",
+            "kind": "office",
+            "facts": [
+              {
+                "name": "responsePeriod",
+                "type": "period",
+                "required": false
+              },
+              {
+                "name": "statutoryMax",
+                "type": "period",
+                "required": false
+              }
+            ]
+          },
+          {
+            "code": "US.PAT.OA.RESTRICTION.MAILED",
+            "label": "Restriction or election requirement mailed",
+            "kind": "office",
+            "facts": [
+              {
+                "name": "responsePeriod",
+                "type": "period",
+                "required": false
+              }
+            ]
+          }
+        ],
+        "extracted": {
+          "numbers": [
+            {
+              "text": "17/755,427",
+              "part": "email.body"
+            }
+          ],
+          "dates": [
+            {
+              "text": "January 21, 2026",
+              "part": "email.body"
+            },
+            {
+              "text": "January 19, 2026",
+              "part": "email.body"
+            }
+          ]
+        },
+        "meta": {
+          "sentAt": "2026-01-21T19:14:00Z"
+        },
+        "parts": [
+          {
+            "part": "email.subject",
+            "text": "FW: letter from the patent office"
+          },
+          {
+            "part": "email.body",
+            "text": "Hello,\n\nWe received the letter below on January 21, 2026 and we are not sure what it means for us. Can you tell us what has to happen and by when?\n\nThanks,\nA. Client\n\n---------- Forwarded letter ----------\n\nUnited States Patent and Trademark Office\nOffice Communication\nMail Date: January 19, 2026\nApplication No.: 17/755,427\nExaminer: P. Strand    Art Unit: 2939\nApplicant: Lindenmoor Aerospace Components Ltd\nAttorney Docket No.: BRX-7891\n\nThe examiner has reviewed the claims and does not find them patentable over earlier publications. Claims 1-6 are refused. This is not the examiner's last word: the applicant may amend the claims or argue. A reply is expected within three (3) months of January 19, 2026, and no later than six (6) months after that date even with paid extensions.\n\nPlease reply to: Commissioner for Patents, Office of Correspondence."
+          }
+        ]
+      },
+      "output": {
+        "actionTypeCode": "US.PAT.OA.NONFINAL.MAILED",
+        "actionTypeQuote": "This is not the examiner's last word: the applicant may amend the claims or argue.",
+        "confidence": 0.97,
+        "baseDateKind": "mailDate",
+        "baseDateValue": "2026-01-19",
+        "baseDateQuote": "Mail Date: January 19, 2026",
+        "assetNumberKind": "applicationNumber",
+        "assetNumberNormalised": "17755427",
+        "assetNumberQuote": "Application No.: 17/755,427",
+        "facts": [
+          {
+            "name": "responsePeriod",
+            "values": ["P3M"],
+            "quote": "within three (3) months of January 19, 2026"
+          },
+          {
+            "name": "statutoryMax",
+            "values": ["P6M"],
+            "quote": "no later than six (6) months after that date"
+          }
+        ]
+      }
+    },
+    {
+      "id": "DI-POS-002",
+      "kind": "positive",
+      "note": "Non-final office action on a US trademark application, as text of a PDF with no document code or standard title. The serial number and the issue date come from the header; the period is restated from the body. The mark text is not a declared fact, so it is not returned.",
+      "source": "Adapted from synthetic corpus item NTC-TM-OA-008.",
+      "input": {
+        "channel": "pdfText",
+        "right": {
+          "office": "US",
+          "ipType": "TRADEMARK",
+          "numberKind": "serialNumber",
+          "number": "97/594,676",
+          "expectedNextCodes": ["US.TM.OA.ISSUED"]
+        },
+        "candidates": [
+          {
+            "code": "US.TM.OA.ISSUED",
+            "label": "Office action issued",
+            "kind": "office",
+            "facts": [
+              {
+                "name": "responsePeriod",
+                "type": "period",
+                "required": false
+              }
+            ]
+          },
+          {
+            "code": "US.TM.OA.FINAL.ISSUED",
+            "label": "Final Office action issued",
+            "kind": "office",
+            "facts": [
+              {
+                "name": "responsePeriod",
+                "type": "period",
+                "required": false
+              }
+            ]
+          },
+          {
+            "code": "US.TM.PUBLISHED",
+            "label": "Published for opposition",
+            "kind": "office"
+          }
+        ],
+        "extracted": {
+          "numbers": [
+            {
+              "text": "97/594,676",
+              "part": "document"
+            }
+          ],
+          "dates": [
+            {
+              "text": "October 1, 2026",
+              "part": "document"
+            }
+          ]
+        },
+        "parts": [
+          {
+            "part": "document",
+            "text": "United States Patent and Trademark Office\nTrademark Correspondence\nSerial Number: 97/594,676\nMark: BRAMBLEFORD\nIssue Date: October 1, 2026\nApplicant: Corvane Hydrology Systems Inc.\nAttorney Docket No.: CVH-1937\n\nThe trademark examiner has reviewed the application and raises these problems: the identification of goods is indefinite; the mark is merely descriptive under Section 2(e)(1). The applicant must reply within THREE MONTHS of October 1, 2026 or the application will be treated as abandoned. This does not yet reject the application for good.\n\nGoods and services: Class 5: dietary supplements."
+          }
+        ]
+      },
+      "output": {
+        "actionTypeCode": "US.TM.OA.ISSUED",
+        "actionTypeQuote": "The trademark examiner has reviewed the application and raises these problems",
+        "confidence": 0.96,
+        "baseDateKind": "notificationDate",
+        "baseDateValue": "2026-10-01",
+        "baseDateQuote": "Issue Date: October 1, 2026",
+        "assetNumberKind": "serialNumber",
+        "assetNumberNormalised": "97594676",
+        "assetNumberQuote": "Serial Number: 97/594,676",
+        "facts": [
+          {
+            "name": "responsePeriod",
+            "values": ["P3M"],
+            "quote": "within THREE MONTHS of October 1, 2026"
+          }
+        ]
+      }
+    },
+    {
+      "id": "DI-POS-003",
+      "kind": "positive",
+      "note": "Notice of allowance forwarded in an email. The base date is the office mail date (August 12), not the date the email was sent (August 14). The text names a parent application; the number of this notice is the one the communication is about.",
+      "source": "Adapted from synthetic corpus item NTC-PAT-NOA-005.",
+      "input": {
+        "channel": "email",
+        "right": {
+          "office": "US",
+          "ipType": "PATENT",
+          "numberKind": "applicationNumber",
+          "number": "18/400,777",
+          "expectedNextCodes": ["US.PAT.NOA.MAILED"]
+        },
+        "candidates": [
+          {
+            "code": "US.PAT.NOA.MAILED",
+            "label": "Notice of allowance mailed",
+            "kind": "office",
+            "facts": [
+              {
+                "name": "issueFeePeriod",
+                "type": "period",
+                "required": false
+              }
+            ]
+          },
+          {
+            "code": "US.PAT.OA.NONFINAL.MAILED",
+            "label": "Non-final Office action mailed",
+            "kind": "office",
+            "facts": [
+              {
+                "name": "responsePeriod",
+                "type": "period",
+                "required": false
+              },
+              {
+                "name": "statutoryMax",
+                "type": "period",
+                "required": false
+              }
+            ]
+          },
+          {
+            "code": "US.PAT.OA.FINAL.MAILED",
+            "label": "Final Office action mailed",
+            "kind": "office",
+            "facts": [
+              {
+                "name": "responsePeriod",
+                "type": "period",
+                "required": false
+              },
+              {
+                "name": "statutoryMax",
+                "type": "period",
+                "required": false
+              }
+            ]
+          }
+        ],
+        "extracted": {
+          "numbers": [
+            {
+              "text": "18/400,777",
+              "part": "email.body"
+            },
+            {
+              "text": "16/200,555",
+              "part": "email.body"
+            }
+          ],
+          "dates": [
+            {
+              "text": "August 12, 2026",
+              "part": "email.body"
+            }
+          ]
+        },
+        "meta": {
+          "sentAt": "2026-08-14T09:02:00Z"
+        },
+        "parts": [
+          {
+            "part": "email.subject",
+            "text": "Notice from the Patent Office - please advise"
+          },
+          {
+            "part": "email.body",
+            "text": "Please see the letter below, which we received on August 14.\n\n---------- Forwarded letter ----------\n\nUnited States Patent and Trademark Office\nOffice Communication\nDate Mailed: August 12, 2026\nApplication No.: 18/400,777\nThis application is a continuation of 16/200,555.\nApplicant: Halvorsen Pellam Materials Co.\n\nThe examiner has accepted the application and will let it become a patent. Claims 1-20 are approved. The applicant has 3 months from August 12, 2026 to pay the fee to issue the patent; this deadline cannot be lengthened.\n\nPlease reply to: Commissioner for Patents, Office of Correspondence."
+          }
+        ]
+      },
+      "output": {
+        "actionTypeCode": "US.PAT.NOA.MAILED",
+        "actionTypeQuote": "The examiner has accepted the application and will let it become a patent.",
+        "confidence": 0.98,
+        "baseDateKind": "mailDate",
+        "baseDateValue": "2026-08-12",
+        "baseDateQuote": "Date Mailed: August 12, 2026",
+        "assetNumberKind": "applicationNumber",
+        "assetNumberNormalised": "18400777",
+        "assetNumberQuote": "Application No.: 18/400,777",
+        "facts": [
+          {
+            "name": "issueFeePeriod",
+            "values": ["P3M"],
+            "quote": "has 3 months from August 12, 2026 to pay the fee"
+          }
+        ]
+      }
+    },
+    {
+      "id": "DI-POS-004",
+      "kind": "positive",
+      "note": "Final rejection as OCR text with a numeric date (25 cannot be a month, so it is unambiguous) and an OCR error inside a quote, copied as printed. The prior expects a non-final action; the text decides.",
+      "source": "Written for this Action; modelled on the synthetic scan-noise items of the corpus.",
+      "input": {
+        "channel": "pdfText",
+        "right": {
+          "office": "US",
+          "ipType": "PATENT",
+          "numberKind": "applicationNumber",
+          "number": "16/488,825",
+          "expectedNextCodes": ["US.PAT.OA.NONFINAL.MAILED"]
+        },
+        "candidates": [
+          {
+            "code": "US.PAT.OA.FINAL.MAILED",
+            "label": "Final Office action mailed",
+            "kind": "office",
+            "facts": [
+              {
+                "name": "responsePeriod",
+                "type": "period",
+                "required": false
+              },
+              {
+                "name": "statutoryMax",
+                "type": "period",
+                "required": false
+              }
+            ]
+          },
+          {
+            "code": "US.PAT.OA.NONFINAL.MAILED",
+            "label": "Non-final Office action mailed",
+            "kind": "office",
+            "facts": [
+              {
+                "name": "responsePeriod",
+                "type": "period",
+                "required": false
+              },
+              {
+                "name": "statutoryMax",
+                "type": "period",
+                "required": false
+              }
+            ]
+          },
+          {
+            "code": "US.PAT.NOA.MAILED",
+            "label": "Notice of allowance mailed",
+            "kind": "office",
+            "facts": [
+              {
+                "name": "issueFeePeriod",
+                "type": "period",
+                "required": false
+              }
+            ]
+          }
+        ],
+        "extracted": {
+          "numbers": [
+            {
+              "text": "16/488,825",
+              "part": "document"
+            }
+          ],
+          "dates": [
+            {
+              "text": "03/25/2026",
+              "part": "document"
+            }
+          ]
+        },
+        "parts": [
+          {
+            "part": "document",
+            "text": "United States Patent and Trademark Office\nOffice Communication\nMail Date: 03/25/2026\nApplication No.: 16/488,825\nApplicant: Corvane Hydrology Systems Inc.\n\nThe examiner has reviewed the reply and the claims are still refused. This is the examiner's last action before appeal or continued examination. Claims 1-13 are refused. A reply is expected within THREE MONTHS of 03/25/2026, and no later than SIX MONTHS after that date even wlth paid extensions.\n\n[scan quality: reduced; page 1 of 1]"
+          }
+        ]
+      },
+      "output": {
+        "actionTypeCode": "US.PAT.OA.FINAL.MAILED",
+        "actionTypeQuote": "This is the examiner's last action before appeal or continued examination.",
+        "confidence": 0.95,
+        "baseDateKind": "mailDate",
+        "baseDateValue": "2026-03-25",
+        "baseDateQuote": "Mail Date: 03/25/2026",
+        "assetNumberKind": "applicationNumber",
+        "assetNumberNormalised": "16488825",
+        "assetNumberQuote": "Application No.: 16/488,825",
+        "facts": [
+          {
+            "name": "responsePeriod",
+            "values": ["P3M"],
+            "quote": "within THREE MONTHS of 03/25/2026"
+          },
+          {
+            "name": "statutoryMax",
+            "values": ["P6M"],
+            "quote": "no later than SIX MONTHS after that date even wlth paid extensions"
+          }
+        ]
+      }
+    },
+    {
+      "id": "DI-NEG-001",
+      "kind": "negative",
+      "note": "Report from a foreign associate that mentions a related US application number and a reply to the examiner of the foreign counterpart. It is not an office communication: no office code, no date, no number, no facts.",
+      "source": "Adapted from synthetic corpus item NTC-NEG-ASSOC-001.",
+      "input": {
+        "channel": "email",
+        "right": {
+          "office": "US",
+          "ipType": "PATENT",
+          "numberKind": "applicationNumber",
+          "number": "19/509,386",
+          "expectedNextCodes": ["US.PAT.OA.NONFINAL.MAILED"]
+        },
+        "candidates": [
+          {
+            "code": "US.PAT.OA.NONFINAL.MAILED",
+            "label": "Non-final Office action mailed",
+            "kind": "office",
+            "facts": [
+              {
+                "name": "responsePeriod",
+                "type": "period",
+                "required": false
+              },
+              {
+                "name": "statutoryMax",
+                "type": "period",
+                "required": false
+              }
+            ]
+          },
+          {
+            "code": "US.PAT.OA.FINAL.MAILED",
+            "label": "Final Office action mailed",
+            "kind": "office",
+            "facts": [
+              {
+                "name": "responsePeriod",
+                "type": "period",
+                "required": false
+              },
+              {
+                "name": "statutoryMax",
+                "type": "period",
+                "required": false
+              }
+            ]
+          },
+          {
+            "code": "US.PAT.OA.RESTRICTION.MAILED",
+            "label": "Restriction or election requirement mailed",
+            "kind": "office",
+            "facts": [
+              {
+                "name": "responsePeriod",
+                "type": "period",
+                "required": false
+              }
+            ]
+          }
+        ],
+        "extracted": {
+          "numbers": [
+            {
+              "text": "19/509,386",
+              "part": "email.subject"
+            }
+          ],
+          "dates": [
+            {
+              "text": "2026-07-28",
+              "part": "email.body"
+            }
+          ]
+        },
+        "meta": {
+          "sentAt": "2026-06-16T14:40:00Z"
+        },
+        "parts": [
+          {
+            "part": "email.subject",
+            "text": "Our ref LB/4000: response filed in 19/509,386"
+          },
+          {
+            "part": "email.body",
+            "text": "Dear colleagues,\n\nWe confirm that the reply to the examiner's report in the foreign counterpart was filed on 2026-07-28. The national office has acknowledged receipt. We expect the next communication in approximately four months and will report when it arrives.\n\nRelated US application: 19/509,386.\n\nKind regards,\nT. Prieto\nLisboa Associates"
+          }
+        ]
+      },
+      "output": {
+        "actionTypeCode": "NONE",
+        "actionTypeQuote": "",
+        "confidence": 0.97,
+        "baseDateKind": "NONE",
+        "baseDateValue": "",
+        "baseDateQuote": "",
+        "assetNumberKind": "NONE",
+        "assetNumberNormalised": "",
+        "assetNumberQuote": "",
+        "facts": []
+      }
+    },
+    {
+      "id": "DI-NEG-002",
+      "kind": "negative",
+      "note": "A commercial solicitation that imitates an office notice and carries a number that looks like a registration number. Nothing in it is an office communication.",
+      "source": "Adapted from synthetic corpus item NTC-NEG-LOOK-001.",
+      "input": {
+        "channel": "email",
+        "right": {
+          "office": "US",
+          "ipType": "TRADEMARK",
+          "numberKind": "registrationNumber",
+          "number": "5,700,111",
+          "expectedNextCodes": ["US.TM.PUBLISHED"]
+        },
+        "candidates": [
+          {
+            "code": "US.TM.OA.ISSUED",
+            "label": "Office action issued",
+            "kind": "office",
+            "facts": [
+              {
+                "name": "responsePeriod",
+                "type": "period",
+                "required": false
+              }
+            ]
+          },
+          {
+            "code": "US.TM.OA.FINAL.ISSUED",
+            "label": "Final Office action issued",
+            "kind": "office",
+            "facts": [
+              {
+                "name": "responsePeriod",
+                "type": "period",
+                "required": false
+              }
+            ]
+          },
+          {
+            "code": "US.TM.PUBLISHED",
+            "label": "Published for opposition",
+            "kind": "office"
+          }
+        ],
+        "extracted": {
+          "numbers": [
+            {
+              "text": "5,700,111",
+              "part": "email.body"
+            }
+          ],
+          "dates": []
+        },
+        "meta": {
+          "sentAt": "2026-07-31T16:09:00Z"
+        },
+        "parts": [
+          {
+            "part": "email.subject",
+            "text": "Final notice: trademark registration maintenance invoice"
+          },
+          {
+            "part": "email.body",
+            "text": "Dear trademark owner,\n\nOur records show that your mark is due for a registry maintenance fee. Pay the amount shown in the attached invoice within 10 days to avoid removal of your listing from our private directory. This is a commercial offer and not a notice from any government office.\n\nInvoice reference: 5,700,111."
+          }
+        ]
+      },
+      "output": {
+        "actionTypeCode": "NONE",
+        "actionTypeQuote": "",
+        "confidence": 0.98,
+        "baseDateKind": "NONE",
+        "baseDateValue": "",
+        "baseDateQuote": "",
+        "assetNumberKind": "NONE",
+        "assetNumberNormalised": "",
+        "assetNumberQuote": "",
+        "facts": []
+      }
+    },
+    {
+      "id": "DI-NEG-003",
+      "kind": "negative",
+      "note": "A client instruction that names an office action but contains no office text. The item asks for something to be filed; it does not record an office event.",
+      "source": "Written for this Action.",
+      "input": {
+        "channel": "email",
+        "right": {
+          "office": "US",
+          "ipType": "PATENT",
+          "numberKind": "applicationNumber",
+          "number": "17/755,427",
+          "expectedNextCodes": ["US.PAT.OA.NONFINAL.MAILED"]
+        },
+        "candidates": [
+          {
+            "code": "US.PAT.OA.NONFINAL.MAILED",
+            "label": "Non-final Office action mailed",
+            "kind": "office",
+            "facts": [
+              {
+                "name": "responsePeriod",
+                "type": "period",
+                "required": false
+              },
+              {
+                "name": "statutoryMax",
+                "type": "period",
+                "required": false
+              }
+            ]
+          },
+          {
+            "code": "US.PAT.OA.FINAL.MAILED",
+            "label": "Final Office action mailed",
+            "kind": "office",
+            "facts": [
+              {
+                "name": "responsePeriod",
+                "type": "period",
+                "required": false
+              },
+              {
+                "name": "statutoryMax",
+                "type": "period",
+                "required": false
+              }
+            ]
+          },
+          {
+            "code": "US.PAT.OA.RESTRICTION.MAILED",
+            "label": "Restriction or election requirement mailed",
+            "kind": "office",
+            "facts": [
+              {
+                "name": "responsePeriod",
+                "type": "period",
+                "required": false
+              }
+            ]
+          }
+        ],
+        "extracted": {
+          "numbers": [],
+          "dates": [
+            {
+              "text": "Friday",
+              "part": "email.body"
+            }
+          ]
+        },
+        "meta": {
+          "sentAt": "2026-02-03T10:15:00Z"
+        },
+        "parts": [
+          {
+            "part": "email.subject",
+            "text": "Please respond to the office action"
+          },
+          {
+            "part": "email.body",
+            "text": "Hi,\n\nPlease go ahead and file the response to the office action we discussed on the call, with the claim amendments we agreed. I would like it filed by Friday.\n\nThanks,\nA. Client"
+          }
+        ]
+      },
+      "output": {
+        "actionTypeCode": "NONE",
+        "actionTypeQuote": "",
+        "confidence": 0.96,
+        "baseDateKind": "NONE",
+        "baseDateValue": "",
+        "baseDateQuote": "",
+        "assetNumberKind": "NONE",
+        "assetNumberNormalised": "",
+        "assetNumberQuote": "",
+        "facts": []
+      }
+    }
+  ]
+}

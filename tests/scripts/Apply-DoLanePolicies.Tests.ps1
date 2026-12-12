@@ -652,6 +652,218 @@ exit $code
             $run.Output | Should -Match 'ParentChainLoops'
         }
     }
+
+    # #2300 (review of the H12b policies seed): sprk_policy is shared by the rule domains (sprk_domain). The script writes ontology
+    # policies only, by the rule of the BFF's RuleDomains.IsOntologyPolicy: empty or Ontology (100000001) is ours; Billing, Docketing,
+    # any other value or a value of another type is another domain's row, refused before ANY write. scripts/intake/Apply-IntakeApprovalPolicy.ps1
+    # runs this script, so it inherits the guard (checked below by running the wrapper itself).
+    Context 'rule domain: a policy row of another domain is never written' {
+        BeforeAll {
+            # Rows a clean apply left, then one of them made another domain's, with work an ontology row would get (a drift and a missing version).
+            $seeded = (Invoke-ApplyScript (New-Scenario) @{}).Db
+            $script:FirstPolicy = $script:DoLane.policies[0]
+            function New-DomainScenario($Domain) {
+                $s = Copy-Scenario $seeded
+                $row = $s.policies | Where-Object { $_.sprk_policyid -eq $script:FirstPolicy.policyId }
+                $row.sprk_domain = $Domain
+                $row.sprk_priority = 1
+                $s.versions = @($s.versions | Where-Object { $_.sprk_policyversionid -ne $script:FirstPolicy.versions[0].versionId })
+                $s
+            }
+        }
+
+        It 'must fire: <Label> is refused before any write, non-zero, naming the policy and the domain' -ForEach @(
+            @{ Label = 'Billing'; Domain = 100000000 }
+            @{ Label = 'Docketing'; Domain = 100000002 }
+            @{ Label = 'an unknown value'; Domain = 7 }
+            @{ Label = 'the Ontology value as text'; Domain = '100000001' }
+        ) {
+            $run = Invoke-ApplyScript (New-DomainScenario $Domain) @{}
+            $run.ExitCode | Should -Not -Be 0 -Because $run.Output
+            $run.Output | Should -Match 'DOMAIN FAIL'
+            $run.Output | Should -Match ([regex]::Escape($script:FirstPolicy.code))
+            $run.Output | Should -Match 'another rule domain'
+            $run.Output | Should -Match 'Nothing was written'
+            Get-Writes $run | Should -BeNullOrEmpty -Because 'another domain''s row is never patched, given versions, ended or re-pointed'
+        }
+
+        It 'must fire: -WhatIf refuses the same way' {
+            $run = Invoke-ApplyScript (New-DomainScenario 100000000) @{ WhatIf = $true }
+            $run.ExitCode | Should -Not -Be 0
+            $run.Output | Should -Match 'DOMAIN FAIL'
+        }
+
+        It 'must fire: -Verify reports it, exit 1, and never writes' {
+            $run = Invoke-ApplyScript (New-DomainScenario 100000000) @{ Verify = $true }
+            $run.ExitCode | Should -Be 1 -Because $run.Output
+            $run.Output | Should -Match 'OTHER RULE DOMAIN'
+            Get-Writes $run | Should -BeNullOrEmpty
+        }
+
+        It 'must fire: the intake wrapper inherits the guard' {
+            $s = Copy-Scenario $seeded
+            $intake = Read-Definition 'intake-approval.policies.json'
+            foreach ($p in $intake.policies) {
+                $s.options.sprk_subjecttype[$p.subjectType] = 1; $s.options.sprk_worktype[$p.workType] = 1; $s.options.sprk_severity[$p.severity] = 1
+                foreach ($v in $p.versions) { $s.options.sprk_ruletype[$v.ruleType] = 1 }
+            }
+            $s.policies = @($s.policies) + @(@{ sprk_policyid = $intake.policies[0].policyId; sprk_policycode = $intake.policies[0].code; sprk_domain = 100000000; statecode = 0 })
+            $run = Invoke-ApplyScript $s @{} -ScriptPath (Join-Path $script:RepoRoot 'scripts' 'intake' 'Apply-IntakeApprovalPolicy.ps1')
+            $run.ExitCode | Should -Not -Be 0 -Because $run.Output
+            $run.Output | Should -Match 'DOMAIN FAIL'
+            $run.Output | Should -Match ([regex]::Escape($intake.policies[0].code))
+            Get-Writes $run | Should -BeNullOrEmpty
+        }
+
+        It 'must not fire: an <Label> domain is ours, and the apply repairs the row' -ForEach @(
+            @{ Label = 'Ontology'; Domain = 100000001 }
+            @{ Label = 'empty'; Domain = $null }
+        ) {
+            $run = Invoke-ApplyScript (New-DomainScenario $Domain) @{}
+            $run.ExitCode | Should -Be 0 -Because $run.Output
+            $run.Output | Should -Not -Match 'DOMAIN FAIL'
+            @(Get-Creates $run 'sprk_policyversions').Count | Should -Be 1
+            @(Get-Writes $run | Where-Object { $_.Method -eq 'PATCH' -and $_.Uri -like "*sprk_policies($($script:FirstPolicy.policyId))" }).Count | Should -BeGreaterThan 0
+        }
+
+        It 'every policy read selects sprk_domain' {
+            $run = Invoke-ApplyScript (New-DomainScenario 100000001) @{}
+            @($run.Requests | Where-Object { $_.Method -eq 'GET' -and $_.Uri -match '/sprk_policies\?' }) | Should -Not -BeNullOrEmpty
+            $run.Requests | Where-Object { $_.Method -eq 'GET' -and $_.Uri -match '/sprk_policies\?' } | ForEach-Object { $_.Uri | Should -Match 'sprk_domain' }
+        }
+    }
+
+    # #2300 (review of the H12b policies seed): an administrator's change made through the product wins over the definition, by the rule
+    # of the control plane's PolicyComparison.AdministratorChangeOf (the H12b seed and the H13 check ask it too). A RETIRED policy
+    # (statecode not 0), or one whose sprk_currentversion names an active, open version of the same policy that the definition does not
+    # have (the product's publish: a new version, the old current one ended, the pointer moved), gets no write and is not drift. A pointer
+    # to a version that is absent, another policy's, inactive or ended is not a publish: it stays a failure, and is never re-pointed over.
+    Context 'an administrator''s change through the product wins over the definition' {
+        BeforeAll {
+            $script:Seeded = (Invoke-ApplyScript (New-Scenario) @{}).Db
+            $script:FirstPolicy = $script:DoLane.policies[0]
+            $script:AdminVersionId = '00000000-0000-4000-8000-0000000a0002'
+
+            function Get-FirstPolicyRow($s) { $s.policies | Where-Object { $_.sprk_policyid -eq $script:FirstPolicy.policyId } }
+
+            # The product's publish (OntologyAdminAuthoringService.PublishVersionAsync) on the first policy: v2 created, v1 ended, the
+            # pointer moved to v2. A managed column changed by the administrator too.
+            function New-PublishedScenario {
+                $s = Copy-Scenario $script:Seeded
+                $v1 = $s.versions | Where-Object { $_.sprk_policyversionid -eq $script:FirstPolicy.versions[0].versionId }
+                $v1.sprk_inforceto = '2026-12-01T00:00:00Z'
+                $s.versions = @($s.versions) + @(@{
+                        sprk_policyversionid = $script:AdminVersionId; _sprk_policy_value = $script:FirstPolicy.policyId; sprk_versionnumber = 2
+                        sprk_inforcefrom = '2026-12-01T00:00:00Z'; sprk_inforceto = $null; statecode = 0; _ownerid_value = $script:Ids.User
+                    })
+                $row = Get-FirstPolicyRow $s
+                $row._sprk_currentversion_value = $script:AdminVersionId
+                $row.sprk_priority = 1
+                $s
+            }
+
+            # The product's Retire (OntologyAdminRulesService) on the first policy, with work an active row would get (a drift and a missing version).
+            function New-RetiredScenario {
+                $s = Copy-Scenario $script:Seeded
+                $row = Get-FirstPolicyRow $s
+                $row.statecode = 1
+                $row.sprk_priority = 1
+                $s.versions = @($s.versions | Where-Object { $_.sprk_policyversionid -ne $script:FirstPolicy.versions[0].versionId })
+                $s
+            }
+        }
+
+        It 'must fire: a retired policy gets zero writes and a note, and the run passes' {
+            $run = Invoke-ApplyScript (New-RetiredScenario) @{}
+            $run.ExitCode | Should -Be 0 -Because $run.Output
+            Get-Writes $run | Should -BeNullOrEmpty -Because 'a retired policy is not re-patched, given versions or re-pointed'
+            $run.Output | Should -Match ([regex]::Escape("policy $($script:FirstPolicy.code) was retired by an administrator; left as is"))
+        }
+
+        It 'must fire: -WhatIf names the retired policy and plans no write for it' {
+            $run = Invoke-ApplyScript (New-RetiredScenario) @{ WhatIf = $true }
+            $run.ExitCode | Should -Be 0 -Because $run.Output
+            $run.Output | Should -Match 'retired by an administrator; left as is'
+            $run.Output | Should -Not -Match ([regex]::Escape("sprk_policy $($script:FirstPolicy.policyId)"))
+        }
+
+        It 'must fire: -Verify -RequireRows reports a retired policy as left as is, not drift, exit 0' {
+            $run = Invoke-ApplyScript (New-RetiredScenario) @{ Verify = $true; RequireRows = $true }
+            $run.ExitCode | Should -Be 0 -Because $run.Output
+            $run.Output | Should -Match 'retired by an administrator; left as is'
+            $run.Output | Should -Not -Match 'DRIFT|ABSENT'
+        }
+
+        It 'must fire: an administrator''s publish gets zero writes and a note (the pointer is not moved back to the ended version)' {
+            $run = Invoke-ApplyScript (New-PublishedScenario) @{}
+            $run.ExitCode | Should -Be 0 -Because $run.Output
+            Get-Writes $run | Should -BeNullOrEmpty -Because 'the published version stays current and the old one stays ended'
+            $run.Output | Should -Match ([regex]::Escape("policy $($script:FirstPolicy.code) runs version $($script:AdminVersionId), published by an administrator; left as is"))
+            (Get-FirstPolicyRow $run.Db)._sprk_currentversion_value | Should -Be $script:AdminVersionId
+        }
+
+        It 'must fire: -Verify reports an administrator''s publish as left as is, not drift, exit 0' {
+            $run = Invoke-ApplyScript (New-PublishedScenario) @{ Verify = $true; RequireRows = $true }
+            $run.ExitCode | Should -Be 0 -Because $run.Output
+            $run.Output | Should -Match 'published by an administrator; left as is'
+            $run.Output | Should -Not -Match 'DRIFT|ABSENT'
+        }
+
+        It 'must fire: after a publish the definition''s versions are still judged (an absent one fails, with no write)' {
+            $s = New-PublishedScenario
+            $s.versions = @($s.versions | Where-Object { $_.sprk_policyversionid -ne $script:FirstPolicy.versions[0].versionId })
+            $run = Invoke-ApplyScript $s @{}
+            $run.ExitCode | Should -Not -Be 0 -Because $run.Output
+            Get-Writes $run | Should -BeNullOrEmpty
+            $verify = Invoke-ApplyScript $s @{ Verify = $true; RequireRows = $true }
+            $verify.ExitCode | Should -Be 1 -Because $verify.Output
+        }
+
+        It 'must not fire: a pointer to <Label> is not an administrator''s publish: the apply refuses before any write, -Verify exits 1' -ForEach @(
+            @{ Label = 'a version that does not exist'; Case = 'absent' }
+            @{ Label = 'another policy''s version'; Case = 'foreign' }
+            @{ Label = 'an inactive version'; Case = 'inactive' }
+            @{ Label = 'an ended version'; Case = 'ended' }
+        ) {
+            $s = New-PublishedScenario
+            $pointed = $s.versions | Where-Object { $_.sprk_policyversionid -eq $script:AdminVersionId }
+            switch ($Case) {
+                'absent' { $s.versions = @($s.versions | Where-Object { $_.sprk_policyversionid -ne $script:AdminVersionId }) }
+                'foreign' { $pointed._sprk_policy_value = $script:DoLane.policies[1].policyId }
+                'inactive' { $pointed.statecode = 1 }
+                'ended' { $pointed.sprk_inforceto = '2026-12-15T00:00:00Z' }
+            }
+            $run = Invoke-ApplyScript $s @{}
+            $run.ExitCode | Should -Not -Be 0 -Because $run.Output
+            $run.Output | Should -Match ([regex]::Escape("sprk_currentversion names version $($script:AdminVersionId)"))
+            $run.Output | Should -Not -Match 'left as is'
+            Get-Writes $run | Should -BeNullOrEmpty -Because 'a broken pointer is never re-pointed over'
+
+            $verify = Invoke-ApplyScript $s @{ Verify = $true }
+            $verify.ExitCode | Should -Be 1 -Because $verify.Output
+            $verify.Output | Should -Match ([regex]::Escape("sprk_currentversion live='$($script:AdminVersionId)'"))
+        }
+
+        It 'must fire: the intake wrapper inherits the rule (a retired intake policy gets no write and a note)' {
+            $s = Copy-Scenario (New-Scenario)
+            $intake = Read-Definition 'intake-approval.policies.json'
+            foreach ($p in $intake.policies) {
+                $s.options.sprk_subjecttype[$p.subjectType] = 1; $s.options.sprk_worktype[$p.workType] = 1; $s.options.sprk_severity[$p.severity] = 1
+                foreach ($v in $p.versions) { $s.options.sprk_ruletype[$v.ruleType] = 1 }
+            }
+            $wrapper = Join-Path $script:RepoRoot 'scripts' 'intake' 'Apply-IntakeApprovalPolicy.ps1'
+            $seededIntake = Invoke-ApplyScript $s @{} -ScriptPath $wrapper
+            $seededIntake.ExitCode | Should -Be 0 -Because $seededIntake.Output
+            $retired = Copy-Scenario $seededIntake.Db
+            $row = $retired.policies | Where-Object { $_.sprk_policyid -eq $intake.policies[0].policyId }
+            $row.statecode = 1
+            $row.sprk_priority = 1
+            $run = Invoke-ApplyScript $retired @{} -ScriptPath $wrapper
+            $run.ExitCode | Should -Be 0 -Because $run.Output
+            Get-Writes $run | Should -BeNullOrEmpty
+            $run.Output | Should -Match ([regex]::Escape("policy $($intake.policies[0].code) was retired by an administrator; left as is"))
+        }
+    }
 }
 
 Describe 'The owner rule is the C# rule (task 171, D-197)' {

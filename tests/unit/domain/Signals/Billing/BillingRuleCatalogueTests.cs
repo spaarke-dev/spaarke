@@ -107,9 +107,9 @@ public class BillingRuleCatalogueTests
     // ── The closed set: 14 members, values, domain, catalogue position ─────────────────────────────────────────────
 
     [Fact]
-    public void RuleType_HasSeventeenMembers_ThreeOntologyThenElevenBillingInFr24OrderThenTheSystemTypeThenAddedFeeAndDiscount()
+    public void RuleType_HasEighteenMembers_ThreeOntologyThenElevenBillingInFr24OrderThenTheSystemTypeThenAddedFeeAndDiscountThenDocketingSettings()
     {
-        Enum.GetValues<RuleType>().Should().HaveCount(17);
+        Enum.GetValues<RuleType>().Should().HaveCount(18);
         Enum.GetValues<RuleType>().Where(RuleDomains.IsOntology)
             .Should().BeEquivalentTo(new[] { RuleType.Threshold, RuleType.Switch, RuleType.Existence });
         // D-125: the system type is a Billing member that is not in the (authorable) catalogue, with the next free option value.
@@ -120,6 +120,12 @@ public class BillingRuleCatalogueTests
         ((int)RuleType.AddedFee).Should().Be(100000015);
         ((int)RuleType.Discount).Should().Be(100000016);
         BillingRuleCatalogue.Types.Should().NotContain(RuleType.SubmissionIntegrity);
+        // spaarke-rules-engine-r1 task 302 (U-06, ontology-r1 review Q4): R1 adds only the Docketing system type 100000022;
+        // 100000017-100000021 are reserved for R2 and are NOT members.
+        Enum.GetValues<RuleType>().Where(t => RuleDomains.DomainOf(t) == RuleDomain.Docketing).Should().Equal(RuleType.DocketingSettings);
+        ((int)RuleType.DocketingSettings).Should().Be(100000022);
+        Enum.GetValues<RuleType>().Select(t => (int)t).Should().NotContain(v => v >= 100000017 && v <= 100000021);
+        BillingRuleCatalogue.Types.Should().NotContain(RuleType.DocketingSettings);
         BillingRuleCatalogue.Types.Select(t => t.ToString()).Should().Equal(
             "ApprovedTimekeeper", "ApprovedRate", "TimeIncrement", "DailyHoursCap", "NonBillableActivity", "ExpenseRule",
             "InvoiceAge", "CoreRecordWindow", "Duplicate", "RequiredData", "AiObservation", "AddedFee", "Discount");

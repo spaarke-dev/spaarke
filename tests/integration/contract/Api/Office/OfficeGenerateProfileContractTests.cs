@@ -17,6 +17,7 @@ using Sprk.Bff.Api.Configuration;
 using Sprk.Bff.Api.Services.Ai.Jobs;
 using Sprk.Bff.Api.Services.Ai.PublicContracts;
 using Sprk.Bff.Api.Services.Jobs;
+using Sprk.Bff.Api.Tests.TestInfrastructure.SharedHost;
 using Xunit;
 
 namespace Sprk.Bff.Api.Tests.Api.Office;
@@ -44,17 +45,20 @@ namespace Sprk.Bff.Api.Tests.Api.Office;
 /// registered: its presence is what says profiling is available. No <c>Mock&lt;HttpMessageHandler&gt;</c> (ADR-038 B1).
 /// </para>
 /// </remarks>
-public class OfficeGenerateProfileContractTests : IClassFixture<OfficeGenerateProfileTestWebAppFactory>
+public class OfficeGenerateProfileContractTests
+    : SharedHostTest<OfficeGenerateProfileSharedHost>, IClassFixture<OfficeGenerateProfileSharedHost>
 {
     private static readonly Guid DocumentId = Guid.Parse("3f6d9a2c-1b4e-4c7a-9d5f-8a2b1c3d4e5f");
     private const string RouteFor = "/api/office/documents/{0}/generate-profile";
 
-    private readonly OfficeGenerateProfileTestWebAppFactory _factory;
+    // bff-test-host-sharing-r1 task 025: one host for the class. The fixture's reset (run by SharedHostTest before every test)
+    // empties the grants, the queued jobs and the refusal, so no test starts on the previous one's.
+    private readonly OfficeGenerateProfileSharedHost _factory;
 
-    public OfficeGenerateProfileContractTests(OfficeGenerateProfileTestWebAppFactory factory)
+    public OfficeGenerateProfileContractTests(OfficeGenerateProfileSharedHost factory)
+        : base(factory)
     {
         _factory = factory;
-        _factory.Reset();
     }
 
     private static string RouteForDocument(Guid id) => string.Format(RouteFor, id);
@@ -211,6 +215,7 @@ public class OfficeGenerateProfileContractTests : IClassFixture<OfficeGeneratePr
     [Fact]
     public async Task Post_GenerateProfile_WhenTheAiFacadeIsUnavailable_Returns503_NeverA202()
     {
+        // Keeps its own host: the subject is a host with IDocumentProfileAi unregistered (the AI-gate-off deployment shape); a shared host that registers the facade cannot produce it.
         using var factory = new OfficeGenerateProfileFacadeUnavailableTestWebAppFactory();
         factory.GrantWrite(DocumentId);
         var client = factory.CreateClient();
@@ -271,7 +276,7 @@ public class OfficeGenerateProfileContractTests : IClassFixture<OfficeGeneratePr
 /// module boundaries doubled locally for the Generate Profile contract — configured entirely in THIS file,
 /// per the task's boundary ("configure your test class locally", do not modify shared fixture files).
 /// </summary>
-public sealed class OfficeGenerateProfileTestWebAppFactory : OfficeTestWebAppFactory
+public class OfficeGenerateProfileTestWebAppFactory : OfficeTestWebAppFactory
 {
     private readonly Dictionary<string, Spaarke.Dataverse.AccessRights> _grants = new(StringComparer.OrdinalIgnoreCase);
     private readonly List<JobContract> _queuedJobs = new();
@@ -288,8 +293,13 @@ public sealed class OfficeGenerateProfileTestWebAppFactory : OfficeTestWebAppFac
         _grants.Clear();
         _queuedJobs.Clear();
         _refuseNextSubmit = false;
+        OnSubmit = null;
         ProfileAi.Invocations.Clear();
     }
+
+    /// <summary>Runs at the start of each submit, before it records or refuses the job (task 137: a test makes a submit
+    /// throw something else, or changes the document while the send is in progress).</summary>
+    public Action<JobContract>? OnSubmit { get; set; }
 
     /// <summary>The next submit fails as a busy Service Bus namespace does.</summary>
     public void RefuseNextSubmit() => _refuseNextSubmit = true;
@@ -334,6 +344,8 @@ public sealed class OfficeGenerateProfileTestWebAppFactory : OfficeTestWebAppFac
                 .Setup(q => q.SubmitJobAsync(It.IsAny<JobContract>(), It.IsAny<CancellationToken>()))
                 .Returns((JobContract job, CancellationToken _) =>
                 {
+                    OnSubmit?.Invoke(job);
+
                     if (_refuseNextSubmit)
                     {
                         _refuseNextSubmit = false;
@@ -351,6 +363,28 @@ public sealed class OfficeGenerateProfileTestWebAppFactory : OfficeTestWebAppFac
             services.AddSingleton(queue.Object);
         });
     }
+}
+
+/// <summary>
+/// bff-test-host-sharing-r1 task 025: <see cref="OfficeGenerateProfileTestWebAppFactory"/> in its shared-host mode, as the class
+/// fixture of a test class that derives from <c>SharedHostTest&lt;TFixture&gt;</c> (copy <c>OfficeGenerateProfileContractTests</c>).
+/// </summary>
+/// <remarks>
+/// Reset before every test (<see cref="SharedHostFixture.BeginTest"/>): the base shared mode's (ownership double, distributed and
+/// memory caches) and <see cref="OfficeGenerateProfileTestWebAppFactory.Reset"/> (grants, queued jobs, refusal,
+/// recorded facade calls). Per-test identity needs no reset: <see cref="TestAuthHandler"/> reads it from each request.
+/// </remarks>
+public sealed class OfficeGenerateProfileSharedHost : OfficeGenerateProfileTestWebAppFactory, ISharedHostFixture
+{
+    public OfficeGenerateProfileSharedHost()
+    {
+        SharedHost = new SharedHostFixture(GetType());
+        EnableSharedHost(SharedHost);
+        SharedHost.Register(Reset);
+    }
+
+    /// <summary>The reset registry and overlap guard.</summary>
+    public SharedHostFixture SharedHost { get; }
 }
 
 /// <summary>

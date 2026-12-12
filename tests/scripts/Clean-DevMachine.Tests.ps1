@@ -1,0 +1,447 @@
+# tests/scripts/Clean-DevMachine.Tests.ps1
+# ---------------------------------------------------------------------------
+# Must-remove / must-keep controls for scripts/worktree/Clean-DevMachine.ps1 (2026-12-10: C: down to 22 GB; finished
+# worktrees and publish-size scratch folders removed by hand).
+#
+# Technique: a real temp git repo with a bare origin and one worktree per rule, plus a fake "C:\tmp" and a fake "C:\".
+# EVERY call passes -RepoRoot, -ScratchRoot and -DriveRoot into the fixture: the defaults are the real machine.
+# `gh` is a stand-in gh.ps1 first on PATH. Pester 5 (5.7.1 in CI).
+# Run: Invoke-Pester tests/scripts/Clean-DevMachine.Tests.ps1
+# ---------------------------------------------------------------------------
+
+BeforeAll {
+    $repoRoot = (Resolve-Path (Join-Path $PSScriptRoot '..' '..')).Path
+    $script:Script = Join-Path $repoRoot 'scripts/worktree/Clean-DevMachine.ps1'
+    $script:Pwsh = (Get-Process -Id $PID).Path
+
+    function Invoke-Git { param([string]$Dir, [string[]]$GitArgs)
+        $out = & git -C $Dir -c user.name=t -c user.email=t@example.com @GitArgs 2>&1
+        if ($LASTEXITCODE -ne 0) { throw "git $GitArgs failed: $out" }
+        return $out
+    }
+
+    function Add-File([string]$Path, [string]$Value = 'x') {
+        New-Item -ItemType Directory -Path (Split-Path -Parent $Path) -Force | Out-Null
+        Set-Content -LiteralPath $Path -Value $Value
+    }
+
+    function New-Worktree { param($f, [string]$Name, [switch]$OwnCommit, [switch]$Aged, [string]$Under)
+        $p = Join-Path ($Under ? $Under : $f.Wts) $Name
+        try {
+            if ($Aged) { $env:GIT_COMMITTER_DATE = $env:GIT_AUTHOR_DATE = '2020-01-01T00:00:00Z' }
+            Invoke-Git $f.Main @('worktree', 'add', '-q', '-b', "task/$Name", $p) | Out-Null
+            if ($OwnCommit) {
+                Add-File (Join-Path $p "$Name.txt")
+                Invoke-Git $p @('add', '-A') | Out-Null
+                Invoke-Git $p @('commit', '-q', '-m', "work $Name") | Out-Null
+            }
+        }
+        finally { Remove-Item Env:GIT_COMMITTER_DATE, Env:GIT_AUTHOR_DATE -ErrorAction SilentlyContinue }
+        return $p
+    }
+
+    function Start-Sleeper([string]$Cwd, [string]$Mention) {
+        $command = "Start-Sleep -Seconds 600 # $Mention"
+        $p = Start-Process -FilePath $script:Pwsh -ArgumentList '-NoProfile', '-NonInteractive', '-Command', "`"$command`"" `
+            -WorkingDirectory $Cwd -PassThru -WindowStyle Hidden
+        return $p
+    }
+
+    function New-Fixture {
+        $temp = $env:RUNNER_TEMP ? $env:RUNNER_TEMP : [IO.Path]::GetTempPath()
+        $root = Join-Path $temp ('cdm-' + [guid]::NewGuid().ToString('N').Substring(0, 8))
+        $f = @{ Root = $root; Main = "$root\main"; Wts = "$root\wts"; Tmp = "$root\tmp"; Drive = "$root\drive"
+                Victim = "$root\victim"; FakeGh = "$root\fakegh"; Sleepers = @() }
+        New-Item -ItemType Directory -Path $f.Main, $f.Wts, $f.Tmp, $f.Drive, $f.Victim, $f.FakeGh | Out-Null
+        Set-Content -LiteralPath "$($f.Victim)\precious.txt" -Value 'keep me'
+        Invoke-Git $f.Main @('init', '-q', '-b', 'master') | Out-Null
+        Set-Content -LiteralPath "$($f.Main)\.gitignore" -Value @(
+            'node_modules/', 'bin/', 'dist/', 'deploy/', '*.log', '.env', '.vscode/', 'shots/', '.claude/settings.local.json')
+        Invoke-Git $f.Main @('add', '-A') | Out-Null
+        Invoke-Git $f.Main @('commit', '-q', '-m', 'init') | Out-Null
+        Invoke-Git $f.Root @('init', '-q', '--bare', "$root\origin.git") | Out-Null
+        Invoke-Git $f.Main @('remote', 'add', 'origin', "$root\origin.git") | Out-Null
+        Invoke-Git $f.Main @('push', '-q', 'origin', 'master') | Out-Null
+        Add-File "$($f.Main)\.claude\settings.local.json" '{"a":1}'
+        # the stand-in answers `gh api repos/{owner}/{repo}/commits/<sha>/pulls`
+        Set-Content -LiteralPath "$($f.FakeGh)\gh.ps1" -Value @'
+$sha = ($args[1] -split '/')[-2]
+if ($env:FAKE_GH_MERGED -eq $sha) { '[{"merged_at":"2026-01-01T00:00:00Z"}]'; exit 0 }
+if ($env:FAKE_GH_OPEN -eq $sha) { '[{"merged_at":null}]'; exit 0 }
+exit 1
+'@
+        return $f
+    }
+
+    function Invoke-Clean { param($f, [int]$MinIdleDays = 0, [int]$ScratchMinIdleDays = 0, [switch]$WhatIf)
+        $a = @('-NoProfile', '-NonInteractive', '-File', $script:Script, '-RepoRoot', $f.Main, '-ScratchRoot', $f.Tmp,
+               '-DriveRoot', $f.Drive, '-MinIdleDays', "$MinIdleDays", '-ScratchMinIdleDays', "$ScratchMinIdleDays")
+        if ($WhatIf) { $a += '-WhatIf' }
+        $path = $env:PATH
+        try {
+            $env:PATH = "$($f.FakeGh);$path"
+            $out = & $script:Pwsh @a 2>&1 | Out-String -Width 4096
+            return @{ Code = $LASTEXITCODE; Out = $out }
+        }
+        finally { $env:PATH = $path }
+    }
+
+    function Test-Reported($r, [string]$Path, [string]$Reason) {
+        $r.Out | Should -Match ('kept: \w+ ' + [regex]::Escape($Path) + ' : ' + $Reason)
+        Test-Path -LiteralPath $Path | Should -BeTrue
+    }
+
+    function Remove-Fixture($f) {
+        foreach ($s in $f.Sleepers) { if (-not $s.HasExited) { $s.Kill(); $s.WaitForExit() } }
+        $env:FAKE_GH_MERGED = $env:FAKE_GH_OPEN = $null
+        # unlink every junction before the recursive cleanup
+        Get-ChildItem -LiteralPath $f.Root -Recurse -Force -Attributes ReparsePoint -ErrorAction SilentlyContinue |
+            ForEach-Object { [IO.Directory]::Delete($_.FullName, $false) }
+        Remove-Item -LiteralPath $f.Root -Recurse -Force -ErrorAction SilentlyContinue
+    }
+}
+
+Describe 'Clean-DevMachine.ps1 worktrees' {
+    BeforeAll {
+        $f = $script:F = New-Fixture
+
+        # must remove: on origin/master, holding only build output
+        $script:Done = New-Worktree $f 'done'
+        New-Item -ItemType Junction -Path "$($script:Done)\node_modules" -Target $f.Victim | Out-Null
+        Add-File "$($script:Done)\src\bin\x.dll"
+        Add-File "$($script:Done)\dist\logo.png"
+        Add-File "$($script:Done)\deploy\api-publish\x.dll"
+        Add-File "$($script:Done)\deploy\api-publish.zip"
+        Add-File "$($script:Done)\build.log"
+        Add-File "$($script:Done)\.claude\settings.local.json" '{"a":1}'
+        # must remove: not on master, but in a merged pull request
+        $script:Squashed = New-Worktree $f 'squashed' -OwnCommit
+        $env:FAKE_GH_MERGED = (Invoke-Git $script:Squashed @('rev-parse', 'HEAD')) | Select-Object -Last 1
+
+        $script:Unpushed = New-Worktree $f 'unpushed' -OwnCommit
+        $script:OpenPr = New-Worktree $f 'openpr' -OwnCommit
+        $env:FAKE_GH_OPEN = (Invoke-Git $script:OpenPr @('rev-parse', 'HEAD')) | Select-Object -Last 1
+        $script:Locked = New-Worktree $f 'locked'
+        Invoke-Git $f.Main @('worktree', 'lock', $script:Locked) | Out-Null
+        $script:Dirty = New-Worktree $f 'dirty'
+        Add-File "$($script:Dirty)\wip.txt"
+        $script:Local = @{}
+        foreach ($case in @(
+                @{ Name = 'env'; File = '.env' }
+                @{ Name = 'envindist'; File = 'dist\.env.production' }
+                @{ Name = 'media'; File = 'shots\screen.png' }
+                @{ Name = 'vscode'; File = '.vscode\settings.json' }
+                @{ Name = 'rollbackdir'; File = 'deploy\rollback\api.zip' }
+                @{ Name = 'otherlocal'; File = 'deploy\notes.txt' }
+                @{ Name = 'settings'; File = '.claude\settings.local.json' })) {
+            $p = New-Worktree $f $case.Name
+            Add-File (Join-Path $p $case.File) '{"changed":true}'
+            $script:Local[$case.Name] = $p
+        }
+        $p = New-Worktree $f 'rollbackzip'
+        Add-File "$p\deploy\api-publish-rollback.zip"
+        $script:Local['rollbackzip'] = $p
+        # detached, with a commit left behind that only this worktree's reflog holds
+        $script:Stranded = New-Worktree $f 'stranded'
+        Invoke-Git $script:Stranded @('checkout', '-q', '--detach') | Out-Null
+        Invoke-Git $script:Stranded @('commit', '-q', '--allow-empty', '-m', 'left behind') | Out-Null
+        Invoke-Git $script:Stranded @('checkout', '-q', '--detach', 'origin/master') | Out-Null
+        # must remove: detached on master, nothing left behind
+        $script:Detached = New-Worktree $f 'detached'
+        Invoke-Git $script:Detached @('checkout', '-q', '--detach') | Out-Null
+        # another worktree inside it
+        $script:Parent = New-Worktree $f 'parent'
+        New-Worktree $f 'child' -OwnCommit -Under "$($script:Parent)\dist" | Out-Null
+        $script:Busy = New-Worktree $f 'busy'
+        Add-File "$($script:Busy)\bin\tool.txt"
+        $f.Sleepers += Start-Sleeper -Cwd "$($script:Busy)\bin" -Mention 'cwd inside'
+
+        $script:Preview = Invoke-Clean $f -WhatIf
+        $script:DoneAfterPreview = Test-Path -LiteralPath "$($script:Done)\deploy\api-publish.zip"
+        $script:LinkAfterPreview = (Get-Item -LiteralPath "$($script:Done)\node_modules" -Force).LinkType
+        $script:R = Invoke-Clean $f
+    }
+    AfterAll { Remove-Fixture $script:F }
+
+    It '-WhatIf names the finished worktrees and changes nothing' {
+        $script:Preview.Code | Should -Be 0 -Because $script:Preview.Out
+        $script:Preview.Out | Should -Match ('would remove worktree: ' + [regex]::Escape($script:Done))
+        $script:Preview.Out | Should -Match ('would remove worktree: ' + [regex]::Escape($script:Squashed))
+        $script:Preview.Out | Should -Match 'would free '
+        $script:DoneAfterPreview | Should -BeTrue
+        $script:LinkAfterPreview | Should -Be 'Junction'
+    }
+
+    It 'removes a worktree that is on origin/master and holds only build output' {
+        $script:R.Code | Should -Be 0 -Because $script:R.Out
+        Test-Path -LiteralPath $script:Done | Should -BeFalse -Because $script:R.Out
+    }
+
+    It 'removes a worktree whose commit is in a merged pull request, and keeps its branch' {
+        Test-Path -LiteralPath $script:Squashed | Should -BeFalse -Because $script:R.Out
+        { Invoke-Git $script:F.Main @('rev-parse', '--verify', 'refs/heads/task/squashed') } | Should -Not -Throw
+    }
+
+    It 'keeps a detached worktree holding a commit no branch has, and removes one that does not' {
+        Test-Reported $script:R $script:Stranded 'detached, with 1 commit'
+        Test-Path -LiteralPath $script:Detached | Should -BeFalse -Because $script:R.Out
+    }
+
+    It 'keeps a worktree with another worktree inside it' {
+        Test-Reported $script:R $script:Parent 'another worktree is inside it'
+    }
+
+    It 'does not delete through the junction of a removed worktree' {
+        Test-Path -LiteralPath "$($script:F.Victim)\precious.txt" | Should -BeTrue
+    }
+
+    It 'keeps unmerged work: unpushed commit, and open pull request' {
+        Test-Reported $script:R $script:Unpushed 'not on origin/master; GitHub knows no pull request'
+        Test-Reported $script:R $script:OpenPr 'not on origin/master and in no merged pull request'
+    }
+
+    It 'keeps a locked worktree and a dirty one' {
+        Test-Reported $script:R $script:Locked 'locked'
+        Test-Reported $script:R $script:Dirty 'uncommitted changes'
+    }
+
+    It 'keeps and lists the ignored local file: <name>' -ForEach @(
+        @{ name = 'env'; listed = '\.env' }
+        @{ name = 'envindist'; listed = 'dist/\.env\.production' }
+        @{ name = 'media'; listed = 'shots/screen\.png' }
+        @{ name = 'vscode'; listed = '\.vscode/settings\.json' }
+        @{ name = 'rollbackdir'; listed = 'deploy/rollback/api\.zip' }
+        @{ name = 'otherlocal'; listed = 'deploy/notes\.txt' }
+        @{ name = 'settings'; listed = '\.claude/settings\.local\.json' }
+        @{ name = 'rollbackzip'; listed = 'deploy/api-publish-rollback\.zip' }) {
+        Test-Reported $script:R $script:Local[$name] "local ignored files \(1\): $listed"
+    }
+
+    It 'keeps a worktree a process is running in' {
+        Test-Reported $script:R $script:Busy 'in use by pwsh'
+    }
+
+    It 'never removes the main checkout' {
+        Test-Path -LiteralPath "$($script:F.Main)\.gitignore" | Should -BeTrue
+    }
+}
+
+Describe 'Clean-DevMachine.ps1 worktree idle window' {
+    BeforeAll {
+        $script:F = New-Fixture
+        $script:Old = New-Worktree $script:F 'old' -Aged
+        # the base commit is new, so only the aged copy of an aged commit counts as idle
+        $script:Fresh = New-Worktree $script:F 'fresh'
+        Invoke-Git $script:Old @('commit', '--allow-empty', '-q', '-m', 'noop') | Out-Null
+        try {
+            $env:GIT_COMMITTER_DATE = $env:GIT_AUTHOR_DATE = '2020-01-02T00:00:00Z'
+            Invoke-Git $script:Old @('commit', '--amend', '--allow-empty', '-q', '-m', 'old noop') | Out-Null
+        }
+        finally { Remove-Item Env:GIT_COMMITTER_DATE, Env:GIT_AUTHOR_DATE -ErrorAction SilentlyContinue }
+        Invoke-Git $script:F.Main @('push', '-q', 'origin', 'task/old:master') | Out-Null
+        $script:R = Invoke-Clean $script:F -MinIdleDays 14
+    }
+    AfterAll { Remove-Fixture $script:F }
+
+    It 'removes a worktree idle past 14 days and keeps one used today' {
+        $script:R.Code | Should -Be 0 -Because $script:R.Out
+        Test-Path -LiteralPath $script:Old | Should -BeFalse -Because $script:R.Out
+        Test-Reported $script:R $script:Fresh 'active 0 day'
+    }
+}
+
+Describe 'Clean-DevMachine.ps1 recent activity on an old commit' {
+    BeforeAll {
+        $script:F = New-Fixture
+        try {
+            $env:GIT_COMMITTER_DATE = $env:GIT_AUTHOR_DATE = '2020-01-02T00:00:00Z'
+            Invoke-Git $script:F.Main @('commit', '--amend', '--allow-empty', '-q', '-m', 'old init') | Out-Null
+        }
+        finally { Remove-Item Env:GIT_COMMITTER_DATE, Env:GIT_AUTHOR_DATE -ErrorAction SilentlyContinue }
+        Invoke-Git $script:F.Main @('push', '-q', '--force', 'origin', 'master') | Out-Null
+        # created today on a 2020 commit: only the reflog entry says it is in use
+        $script:Fresh = New-Worktree $script:F 'checkedout-today'
+        $script:R = Invoke-Clean $script:F -MinIdleDays 14
+    }
+    AfterAll { Remove-Fixture $script:F }
+
+    It 'keeps it' { Test-Reported $script:R $script:Fresh 'active 0 day' }
+}
+
+Describe 'Clean-DevMachine.ps1 failed removal' {
+    BeforeAll {
+        $script:F = New-Fixture
+        $script:Stuck = New-Worktree $script:F 'stuck'
+        $script:Denied = "$($script:Stuck)\node_modules\blocked"
+        New-Item -ItemType Directory -Path $script:Denied | Out-Null
+        $script:Sid = '*' + [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+        & icacls $script:Denied /deny "$($script:Sid):(RD)" | Out-Null
+        $script:R = Invoke-Clean $script:F
+    }
+    AfterAll {
+        & icacls $script:Denied /remove:d $script:Sid | Out-Null
+        Remove-Fixture $script:F
+    }
+
+    It 'exits 1 with a FAILED line carrying the refusal, and keeps the worktree' {
+        $script:R.Code | Should -Be 1 -Because $script:R.Out
+        $script:R.Out | Should -Match 'FAILED: worktree .*stuck : .*cannot enumerate'
+        Test-Path -LiteralPath $script:Stuck | Should -BeTrue
+    }
+
+    It 'never passes -Force to Remove-WorktreeSafe.ps1' {
+        Get-Content -LiteralPath $script:Script -Raw | Should -Not -Match "['`"]-Force"
+    }
+}
+
+Describe 'Clean-DevMachine.ps1 scratch folders' {
+    BeforeAll {
+        $f = $script:F = New-Fixture
+
+        # must remove
+        $script:Plain = "$($f.Tmp)\measure"
+        Add-File "$($script:Plain)\deep\er\file.dll"
+        (Get-Item -LiteralPath "$($script:Plain)\deep\er\file.dll").IsReadOnly = $true
+        New-Item -ItemType Junction -Path "$($script:Plain)\deep\link" -Target $f.Victim | Out-Null
+        $script:RootGone = foreach ($n in 'p097cb', 'w5m', 't239p', 'wt3933b-pub', 'wtrev-4019') {
+            Add-File "$($f.Drive)\$n\a.dll"; "$($f.Drive)\$n"
+        }
+
+        # must keep: names at the drive root that are not scratch names
+        $script:RootStays = foreach ($n in 'data-from-helios', 'temp', 'tests', 'Python313', 'local_storage', 'tmp_rv') {
+            Add-File "$($f.Drive)\$n\a.txt"; "$($f.Drive)\$n"
+        }
+        Add-File "$($f.Tmp)\loose.patch"
+        Add-File "$($f.Drive)\p1.txt"
+        # must keep: git data at depth
+        Add-File "$($f.Tmp)\haswt\inner\.git" 'gitdir: C:/elsewhere'
+        New-Item -ItemType Directory -Path "$($f.Tmp)\clone" | Out-Null
+        Invoke-Git "$($f.Tmp)\clone" @('init', '-q') | Out-Null
+        New-Item -ItemType Directory -Path "$($f.Tmp)\bare" | Out-Null
+        Invoke-Git "$($f.Tmp)\bare" @('init', '-q', '--bare', 'repo.git') | Out-Null
+        $script:Registered = New-Worktree $f 'inscratch' -OwnCommit -Under $f.Tmp
+        # must keep: backup / rollback names
+        $script:Named = foreach ($n in 'bff-dev-rollback', '118bak', 'ip-ribbons-backup-2026') {
+            Add-File "$($f.Tmp)\$n\a.txt"; "$($f.Tmp)\$n"
+        }
+        Add-File "$($f.Tmp)\release\rollback\api.zip"
+        Add-File "$($f.Tmp)\edit\bak\Service.cs"
+        # must keep: a tool install whose name looks like a scratch name
+        Add-File "$($f.Drive)\w64devkit\a.txt"
+        # must keep: a candidate that is itself a link
+        New-Item -ItemType Junction -Path "$($f.Tmp)\linked" -Target $f.Victim | Out-Null
+        # must keep: in use (current folder; command line)
+        Add-File "$($f.Tmp)\cwd\sub\a.txt"
+        Add-File "$($f.Tmp)\mentioned\a.txt"
+        $f.Sleepers += Start-Sleeper -Cwd "$($f.Tmp)\cwd\sub" -Mention 'cwd inside'
+        $f.Sleepers += Start-Sleeper -Cwd $f.Root -Mention "$($f.Tmp)\mentioned\a.txt"
+
+        $script:Preview = Invoke-Clean $f -WhatIf
+        $script:PlainAfterPreview = Test-Path -LiteralPath "$($script:Plain)\deep\er\file.dll"
+        $script:R = Invoke-Clean $f
+    }
+    AfterAll { Remove-Fixture $script:F }
+
+    It '-WhatIf names the idle folders and changes nothing' {
+        $script:Preview.Code | Should -Be 0 -Because $script:Preview.Out
+        $script:Preview.Out | Should -Match ('would remove scratch: ' + [regex]::Escape($script:Plain))
+        $script:PlainAfterPreview | Should -BeTrue
+    }
+
+    It 'deletes an idle scratch folder, read-only files included' {
+        $script:R.Code | Should -Be 0 -Because $script:R.Out
+        Test-Path -LiteralPath $script:Plain | Should -BeFalse -Because $script:R.Out
+    }
+
+    It 'never follows a link out of a deleted folder' {
+        Get-Content -LiteralPath "$($script:F.Victim)\precious.txt" | Should -Be 'keep me'
+    }
+
+    It 'deletes scratch-named folders at the drive root' {
+        foreach ($p in $script:RootGone) { Test-Path -LiteralPath $p | Should -BeFalse -Because "$p`n$($script:R.Out)" }
+    }
+
+    It 'never considers other drive-root folders or loose files' {
+        foreach ($p in $script:RootStays) { Test-Path -LiteralPath "$p\a.txt" | Should -BeTrue -Because $p }
+        Test-Path -LiteralPath "$($script:F.Tmp)\loose.patch" | Should -BeTrue
+        Test-Path -LiteralPath "$($script:F.Drive)\p1.txt" | Should -BeTrue
+    }
+
+    It 'keeps a folder holding git data: <name>' -ForEach @(@{ name = 'haswt' }, @{ name = 'clone' }, @{ name = 'bare' }) {
+        Test-Reported $script:R "$($script:F.Tmp)\$name" 'holds a git repository'
+    }
+
+    It 'keeps a registered worktree that lives in the scratch folder' {
+        Test-Reported $script:R $script:Registered 'holds a registered git worktree'
+    }
+
+    It 'keeps folders named like, or holding, a backup or rollback' {
+        foreach ($p in $script:Named) { Test-Reported $script:R $p 'named like a backup or rollback' }
+        Test-Reported $script:R "$($script:F.Tmp)\release" 'holds a backup or rollback folder'
+        Test-Reported $script:R "$($script:F.Tmp)\edit" 'holds a backup or rollback folder'
+        Test-Path -LiteralPath "$($script:F.Drive)\w64devkit\a.txt" | Should -BeTrue
+    }
+
+    It 'keeps a candidate that is a link' {
+        Test-Reported $script:R "$($script:F.Tmp)\linked" 'is a link'
+    }
+
+    It 'keeps folders a process is using' {
+        Test-Reported $script:R "$($script:F.Tmp)\cwd" 'in use by pwsh'
+        Test-Reported $script:R "$($script:F.Tmp)\mentioned" 'in use by pwsh'
+    }
+}
+
+Describe 'Clean-DevMachine.ps1 scratch idle window' {
+    BeforeAll {
+        $script:F = New-Fixture
+        $old = "$($script:F.Tmp)\old"
+        $script:Touched = "$($script:F.Tmp)\touched"
+        Add-File "$old\sub\a.txt"
+        Add-File "$($script:Touched)\sub\a.txt"
+        $then = [DateTime]::UtcNow.AddDays(-30)
+        foreach ($root in $old, $script:Touched) {
+            foreach ($i in @(Get-ChildItem -LiteralPath $root -Recurse -Force) + (Get-Item -LiteralPath $root)) {
+                $i.CreationTimeUtc = $then
+                $i.LastWriteTimeUtc = $then
+            }
+        }
+        # written long ago but created today (copied or extracted today)
+        $script:Copied = "$($script:F.Tmp)\copied"
+        Add-File "$($script:Copied)\a.txt"
+        (Get-Item -LiteralPath "$($script:Copied)\a.txt").LastWriteTimeUtc = $then
+        $dir = Get-Item -LiteralPath $script:Copied
+        $dir.CreationTimeUtc = $then
+        $dir.LastWriteTimeUtc = $then
+        # one old folder with one file written today, deep inside
+        (Get-Item -LiteralPath "$($script:Touched)\sub\a.txt").LastWriteTimeUtc = [DateTime]::UtcNow
+        $script:Old = $old
+        $script:R = Invoke-Clean $script:F -ScratchMinIdleDays 7
+    }
+    AfterAll { Remove-Fixture $script:F }
+
+    It 'deletes a folder idle past 7 days and keeps one with a recent file anywhere inside' {
+        $script:R.Code | Should -Be 0 -Because $script:R.Out
+        Test-Path -LiteralPath $script:Old | Should -BeFalse -Because $script:R.Out
+        Test-Reported $script:R $script:Touched 'written in the last 7 day'
+        Test-Reported $script:R $script:Copied 'written in the last 7 day'
+    }
+}
+
+Describe 'Clean-DevMachine.ps1 folder that vanishes during the run' {
+    BeforeAll {
+        $script:F = New-Fixture
+        Add-File "$($script:F.Drive)\p123\a.dll"
+        # both roots on one folder lists p123 twice: it is gone when its second turn comes, as when another session
+        # removes a folder while the run is in progress
+        $script:F.Tmp = $script:F.Drive
+        $script:R = Invoke-Clean $script:F
+    }
+    AfterAll { Remove-Fixture $script:F }
+
+    It 'reports it as already gone, not as a failure' {
+        $script:R.Code | Should -Be 0 -Because $script:R.Out
+        $script:R.Out | Should -Match 'kept: scratch .*p123 : already gone'
+        $script:R.Out | Should -Not -Match 'FAILED:'
+    }
+}

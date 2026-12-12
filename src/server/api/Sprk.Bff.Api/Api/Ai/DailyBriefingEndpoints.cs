@@ -110,45 +110,137 @@ public static class DailyBriefingEndpoints
         HttpContext httpContext,
         CancellationToken cancellationToken)
     {
+        // The route's rules live in RenderCoreAsync, shared with the MCP tool spaarke_get_briefing (RenderForCallerAsync). This handler
+        // only maps the answer: the 200 body, or the exact failure result the route has always returned.
+        // No preference reader: the Console sends the user's saved windows itself and drops the disabled channels itself, so the route's
+        // request and response bytes are exactly what the caller asked for.
+        var result = await RenderCoreAsync(request, loggerFactory, composite, entityService, httpContext, preferences: null, cancellationToken)
+            .ConfigureAwait(false);
+        return result.Briefing is not null ? TypedResults.Ok(result.Briefing) : result.Failure!;
+    }
+
+    /// <summary>
+    /// The rendered briefing of <c>POST /api/ai/daily-briefing/render</c> for a host that is not the route: the MCP tool
+    /// <c>spaarke_get_briefing</c> (spaarkeai-mcp-bff-api-r2 task 034, spec FR-09). It runs THE route's rules
+    /// (<see cref="RenderCoreAsync"/>: the caller's systemuserid from the token's oid, the same windows clamp, the same composite, so the
+    /// briefing is the one the Console shows the same user) and reads the services the route's handler is given from
+    /// <paramref name="httpContext"/>'s request services, so a caller outside <c>Services/Ai</c> names none of them (ADR-013).
+    /// <list type="bullet">
+    /// <item><b>No caller.</b> A null context, a principal with no authenticated identity, or no request services is
+    /// <see cref="DailyBriefingRenderOutcome.UserContextRequired"/> (401) before anything is read. Nothing falls back to app-only.</item>
+    /// <item><b>Any other failure</b> carries the outcome and the HTTP status the route answers for it; the exception text is never part
+    /// of the result (the route's own 503 detail for an unconfigured Binding is the route's, not this method's).</item>
+    /// <item>Only a cancellation of <paramref name="cancellationToken"/> propagates.</item>
+    /// </list>
+    /// <para><b>Saved preferences (issue #3232).</b> Unlike the route, this method applies the caller's saved Daily Digest preferences the way the
+    /// Console does, because a tool's caller has no Console to do it: a window <paramref name="request"/> leaves null is the saved window (the
+    /// Console's default when none is saved), a window it gives wins, and the channels the user disabled are dropped from
+    /// <c>channelNarratives</c>. The route (<see cref="HandleRender"/>) never does this.</para>
+    /// Pass the request's own context (<c>IHttpContextAccessor.HttpContext</c>) only: the principal and the services must come from the
+    /// same validated request.
+    /// </summary>
+    public static async Task<DailyBriefingRenderResult> RenderForCallerAsync(
+        HttpContext? httpContext,
+        RenderDailyBriefingRequest? request,
+        CancellationToken cancellationToken = default)
+    {
+        if (httpContext?.User is not { } user
+            || !user.Identities.Any(i => i.IsAuthenticated)
+            || httpContext.RequestServices is not { } services)
+        {
+            return DailyBriefingRenderResult.UserContextRequired;
+        }
+
+        return await RenderCoreAsync(
+            request,
+            services.GetRequiredService<ILoggerFactory>(),
+            services.GetRequiredService<Sprk.Bff.Api.Services.Ai.Narrators.DailyBriefingCompositeService>(),
+            services.GetRequiredService<Spaarke.Dataverse.IGenericEntityService>(),
+            httpContext,
+            services.GetRequiredService<Sprk.Bff.Api.Services.Ai.Narrators.DailyDigestPreferenceReader>(),
+            cancellationToken).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// THE rules of <c>POST /api/ai/daily-briefing/render</c> (the route and <see cref="RenderForCallerAsync"/> both run them): resolve the
+    /// caller's systemuserid, clamp the windows, render through the composite, and classify a failure. <see cref="DailyBriefingRenderResult.Failure"/>
+    /// is the exact result the route returns for it (status, title and detail unchanged). <paramref name="preferences"/> is null for the route
+    /// (nothing changes) and the reader for <see cref="RenderForCallerAsync"/> (saved windows and disabled channels apply, see there).
+    /// </summary>
+    private static async Task<DailyBriefingRenderResult> RenderCoreAsync(
+        RenderDailyBriefingRequest? request,
+        ILoggerFactory loggerFactory,
+        Sprk.Bff.Api.Services.Ai.Narrators.DailyBriefingCompositeService composite,
+        Spaarke.Dataverse.IGenericEntityService entityService,
+        HttpContext httpContext,
+        Sprk.Bff.Api.Services.Ai.Narrators.DailyDigestPreferenceReader? preferences,
+        CancellationToken cancellationToken)
+    {
         var logger = loggerFactory.CreateLogger("DailyBriefingEndpoints");
 
         var identity = await ResolveSystemUserIdAsync(entityService, httpContext, logger, "render", cancellationToken)
             .ConfigureAwait(false);
         if (identity.Failure is not null)
         {
-            return identity.Failure;
+            var identityOutcome = (identity.Failure as IStatusCodeHttpResult)?.StatusCode switch
+            {
+                StatusCodes.Status401Unauthorized => DailyBriefingRenderOutcome.UserContextRequired,
+                StatusCodes.Status403Forbidden => DailyBriefingRenderOutcome.NotADataverseUser,
+                _ => DailyBriefingRenderOutcome.IdentityLookupFailed,
+            };
+            return DailyBriefingRenderResult.Failed(
+                identityOutcome, (identity.Failure as IStatusCodeHttpResult)?.StatusCode ?? StatusCodes.Status500InternalServerError, identity.Failure);
         }
 
         // r5 settings-wiring (2026-07-09): the client passes the user's Display Parameters
         // (Due-soon window in days, Recency window in hours) so the collector's per-channel
         // windows reflect the user's saved preferences. Clamp to sane bounds; an absent body
         // (scheduled callers / older clients) falls back to the fixed defaults.
+        // A caller with no Console (the MCP tool) gets its saved Display Parameters here: read as the caller, never failing the briefing.
+        var saved = preferences is null
+            ? null
+            : await preferences.ReadAsync(identity.SystemUserId, cancellationToken).ConfigureAwait(false);
+        if (saved is not null)
+        {
+            request = new RenderDailyBriefingRequest
+            {
+                DueWithinDays = request?.DueWithinDays ?? saved.DueWithinDays,
+                RecencyHours = request?.RecencyHours ?? saved.RecencyHours,
+            };
+        }
+
         var windows = BuildWindowOptions(request);
 
         try
         {
             var response = await composite.RenderAsync(
                 identity.SystemUserId, GetTenantId(httpContext), windows, cancellationToken).ConfigureAwait(false);
-            return TypedResults.Ok(response);
+            return DailyBriefingRenderResult.Rendered(saved is null ? response : WithoutDisabledChannels(response, saved));
         }
         catch (FeatureDisabledException ex)
         {
             logger.LogDebug(
                 "Daily briefing render called while AI feature disabled. ErrorCode={ErrorCode}", ex.ErrorCode);
-            return ex.AsFeatureDisabled503();
+            return DailyBriefingRenderResult.Failed(
+                DailyBriefingRenderOutcome.Unavailable, StatusCodes.Status503ServiceUnavailable, ex.AsFeatureDisabled503());
         }
         catch (Sprk.Bff.Api.Services.Ai.Narrators.DailyBriefingDispatchUnconfiguredException ex)
         {
             logger.LogWarning(ex, "Daily briefing render dispatch unconfigured.");
-            return Results.Problem(statusCode: 503, title: "Service Unavailable", detail: ex.Message);
+            return DailyBriefingRenderResult.Failed(
+                DailyBriefingRenderOutcome.Unavailable,
+                StatusCodes.Status503ServiceUnavailable,
+                Results.Problem(statusCode: 503, title: "Service Unavailable", detail: ex.Message));
         }
         catch (OpenAiCircuitBrokenException ex)
         {
             logger.LogWarning(
                 "OpenAI circuit breaker open for daily briefing render. RetryAfter={RetryAfter}s",
                 ex.RetryAfter.TotalSeconds);
-            return ProblemDetailsHelper.AiUnavailable(
-                "AI briefing service is temporarily unavailable.", httpContext.TraceIdentifier);
+            return DailyBriefingRenderResult.Failed(
+                DailyBriefingRenderOutcome.Unavailable,
+                StatusCodes.Status503ServiceUnavailable,
+                ProblemDetailsHelper.AiUnavailable("AI briefing service is temporarily unavailable.", httpContext.TraceIdentifier));
         }
         catch (OperationCanceledException)
         {
@@ -157,10 +249,13 @@ public static class DailyBriefingEndpoints
         catch (Exception ex)
         {
             logger.LogError(ex, "Daily briefing render failed for systemuserid {SystemUserId}", identity.SystemUserId);
-            return Results.Problem(
-                statusCode: 500,
-                title: "Internal Server Error",
-                detail: "Failed to render daily briefing.");
+            return DailyBriefingRenderResult.Failed(
+                DailyBriefingRenderOutcome.Failed,
+                StatusCodes.Status500InternalServerError,
+                Results.Problem(
+                    statusCode: 500,
+                    title: "Internal Server Error",
+                    detail: "Failed to render daily briefing."));
         }
     }
 
@@ -340,6 +435,12 @@ public static class DailyBriefingEndpoints
             }
             return (lookup.Entities[0].GetAttributeValue<Guid>("systemuserid"), null);
         }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            // An aborted request or an exhausted tool budget is not a lookup failure: let the caller see the cancellation instead of
+            // logging an error and answering 500. (Every non-cancelled outcome below is unchanged.)
+            throw;
+        }
         catch (Exception ex)
         {
             logger.LogError(ex, "Daily briefing {Leg}: systemuser lookup failed for AAD oid {AadOid}", leg, aadOid);
@@ -408,6 +509,22 @@ public static class DailyBriefingEndpoints
         var recencyHours = ClampOrDefault(request.RecencyHours, 1, 744, def.RecencyHours);
         return new Sprk.Bff.Api.Services.Ai.Narrators.DailyBriefingCollector.BriefingWindowOptions(
             dueWithinDays, recencyHours);
+    }
+
+    /// <summary>
+    /// The briefing without the channels the user disabled, the Console's rule (<c>DailyBriefingApp</c>: a channel narrative whose category is in
+    /// <c>disabledChannels</c> is not shown). Only <c>channelNarratives</c> is filtered, as there; the summary and the failed-channel list are not.
+    /// </summary>
+    private static DailyBriefingNarrateResponse WithoutDisabledChannels(
+        DailyBriefingNarrateResponse response, Sprk.Bff.Api.Services.Ai.Narrators.DailyDigestPreferences saved)
+    {
+        if (saved.DisabledChannels.Count == 0)
+        {
+            return response;
+        }
+
+        var disabled = new HashSet<string>(saved.DisabledChannels, StringComparer.Ordinal);
+        return response with { ChannelNarratives = [.. response.ChannelNarratives.Where(c => !disabled.Contains(c.Category))] };
     }
 
     /// <summary>Clamp a nullable/optional value into [min,max]; null or ≤0 → <paramref name="fallback"/>.</summary>
@@ -1262,4 +1379,47 @@ public record NarrativeBulletReferenceDto
     /// </summary>
     [JsonPropertyName("mentioned")]
     public bool Mentioned { get; init; }
+}
+
+/// <summary>
+/// How a render of the caller's daily briefing ended (spaarkeai-mcp-bff-api-r2 task 034): the classification of the failures
+/// <c>POST /api/ai/daily-briefing/render</c> answers, for a host that does not return the route's HTTP result (the MCP tool).
+/// </summary>
+public enum DailyBriefingRenderOutcome
+{
+    /// <summary>The briefing was rendered.</summary>
+    Rendered,
+
+    /// <summary>There is no signed-in caller, or the token has no valid Entra object id (the route's 401).</summary>
+    UserContextRequired,
+
+    /// <summary>The token's oid is not an active Dataverse user in this environment (the route's 403).</summary>
+    NotADataverseUser,
+
+    /// <summary>The systemuser lookup faulted (the route's 500 "Failed to resolve caller identity").</summary>
+    IdentityLookupFailed,
+
+    /// <summary>The AI briefing is switched off, not configured or its provider is unavailable (the route's 503).</summary>
+    Unavailable,
+
+    /// <summary>Any other fault while rendering (the route's 500 "Failed to render daily briefing").</summary>
+    Failed,
+}
+
+/// <summary>
+/// The answer of the render rules of <c>POST /api/ai/daily-briefing/render</c>: the briefing, or how it failed with the exact HTTP result the
+/// route returns for that failure (<see cref="Failure"/>) and its status. A host that is not the route maps <see cref="Outcome"/> and
+/// <see cref="Status"/> and never reads <see cref="Failure"/>'s detail, which can carry exception text on the route's own 503.
+/// </summary>
+public sealed record DailyBriefingRenderResult(DailyBriefingRenderOutcome Outcome, DailyBriefingNarrateResponse? Briefing, int Status, IResult? Failure)
+{
+    /// <summary>No signed-in caller: nothing was read.</summary>
+    public static DailyBriefingRenderResult UserContextRequired { get; } =
+        new(DailyBriefingRenderOutcome.UserContextRequired, null, StatusCodes.Status401Unauthorized, null);
+
+    internal static DailyBriefingRenderResult Rendered(DailyBriefingNarrateResponse briefing) =>
+        new(DailyBriefingRenderOutcome.Rendered, briefing, StatusCodes.Status200OK, null);
+
+    internal static DailyBriefingRenderResult Failed(DailyBriefingRenderOutcome outcome, int status, IResult failure) =>
+        new(outcome, null, status, failure);
 }

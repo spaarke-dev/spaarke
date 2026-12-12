@@ -1,0 +1,1 @@
+asset.ipType is one of PATENT, DESIGN

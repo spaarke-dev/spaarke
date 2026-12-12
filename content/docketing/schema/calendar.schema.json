@@ -1,0 +1,126 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://schemas.spaarke.com/docketing/1.0/calendar.schema.json",
+  "title": "Spaarke docketing office calendar, schema v1 (draft)",
+  "description": "One office calendar (calendars/{ID}.json), shipped in the release bundle (design 6.4, FR-02). Bitemporal: each closed day carries the date it applies to and the instant it was recorded, so 'what would we have said on date X' ignores days recorded later. The time zone always comes from this file, never from the server. A union calendar (EPO: R.134(1) EPC) is closed on any day a member calendar is closed. Notification fictions are data here, referenced by the notificationFiction formula step and by signal-map base-date rules. Closed: additionalProperties:false everywhere. Public-holiday libraries are not a source: every closed day cites an office publication.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schemaVersion", "calendarId", "office", "kind", "timeZone", "calendarVersion", "assurance", "coverage", "weekendDays"],
+  "properties": {
+    "schemaVersion": { "$ref": "rule.schema.json#/$defs/schemaVersion" },
+    "calendarId": { "$ref": "rule.schema.json#/$defs/calendarId" },
+    "office": { "$ref": "rule.schema.json#/$defs/officeCode", "description": "ST.3 code of the office the calendar belongs to (US, EP, WO)." },
+    "kind": { "enum": ["office", "union"] },
+    "timeZone": {
+      "type": "string",
+      "pattern": "^(UTC|[A-Z][A-Za-z_]+(/[A-Z][A-Za-z0-9_+-]+){1,2})$",
+      "description": "IANA time zone of the office (America/New_York, Europe/Berlin). Deadlines are local dates in this zone (NFR-05)."
+    },
+    "calendarVersion": { "type": "string", "pattern": "^[0-9]{4}\\.[0-9]+$", "description": "Calendar release label stamped on outcomes (design 6.4), e.g. 2027.1." },
+    "description": { "$ref": "rule.schema.json#/$defs/longDisplayText" },
+    "assurance": { "$ref": "rule.schema.json#/$defs/assurance" },
+    "gaps": { "$ref": "rule.schema.json#/$defs/gapIds" },
+    "coverage": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["from", "to"],
+      "properties": {
+        "from": { "$ref": "rule.schema.json#/$defs/date" },
+        "to": { "$ref": "rule.schema.json#/$defs/date" }
+      },
+      "description": "Inclusive range the calendar is maintained for. A roll that leaves the range is 'cannot evaluate', never a guess."
+    },
+    "weekendDays": {
+      "type": "array",
+      "maxItems": 3,
+      "uniqueItems": true,
+      "items": { "enum": ["MONDAY", "TUESDAY", "WEDNESDAY", "THURSDAY", "FRIDAY", "SATURDAY", "SUNDAY"] },
+      "description": "Weekly non-working days. Explicit: no default weekend."
+    },
+    "members": {
+      "type": "array",
+      "minItems": 2,
+      "maxItems": 10,
+      "uniqueItems": true,
+      "items": { "$ref": "rule.schema.json#/$defs/calendarId" },
+      "description": "union only: the member calendars."
+    },
+    "sources": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 200,
+      "items": { "$ref": "#/$defs/calendarSource" }
+    },
+    "closedDays": {
+      "type": "array",
+      "maxItems": 2000,
+      "items": { "$ref": "#/$defs/closedDay" }
+    },
+    "notificationFictions": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 20,
+      "items": { "$ref": "#/$defs/notificationFiction" }
+    }
+  },
+  "allOf": [
+    {
+      "if": { "properties": { "kind": { "const": "union" } }, "required": ["kind"] },
+      "then": { "required": ["members"], "propertyNames": { "not": { "enum": ["closedDays"] } } },
+      "else": { "required": ["sources", "closedDays"], "propertyNames": { "not": { "enum": ["members"] } } }
+    }
+  ],
+  "$defs": {
+    "sourceId": { "type": "string", "pattern": "^[A-Z][A-Z0-9]*(-[A-Z0-9]+)*$", "maxLength": 64 },
+    "calendarSource": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "title", "url"],
+      "properties": {
+        "id": { "$ref": "#/$defs/sourceId" },
+        "title": { "$ref": "rule.schema.json#/$defs/displayText" },
+        "url": { "$ref": "rule.schema.json#/$defs/httpsUrl" },
+        "publishedOn": { "$ref": "rule.schema.json#/$defs/date" }
+      },
+      "description": "An office publication: holiday notice, closure notice, official gazette."
+    },
+    "closedDay": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["date", "sourceRef", "recordedAt"],
+      "properties": {
+        "date": { "$ref": "rule.schema.json#/$defs/date" },
+        "label": { "$ref": "rule.schema.json#/$defs/displayText", "description": "Display only (e.g. the holiday's name)." },
+        "sourceRef": { "$ref": "#/$defs/sourceId", "description": "Id of an entry in sources (loader check)." },
+        "recordedAt": { "$ref": "rule.schema.json#/$defs/timestamp", "description": "Record time: when the closure entered the calendar data. A lookup as of an earlier instant ignores it." },
+        "withdrawnAt": { "$ref": "rule.schema.json#/$defs/timestamp", "description": "Record time at which an announced closure was withdrawn." },
+        "provisional": { "const": true, "description": "Not yet published by the office (future years); expected from the statutory holiday list." }
+      }
+    },
+    "notificationFiction": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["code", "kind", "effectiveFrom", "sourceRef"],
+      "properties": {
+        "code": { "$ref": "rule.schema.json#/$defs/fictionCode" },
+        "kind": {
+          "enum": ["documentDatePlusDays", "documentDateWithExcessExtension"],
+          "description": "documentDatePlusDays: deemed notified a fixed number of days after the document date (EPO 10-day rule). documentDateWithExcessExtension: deemed notified on the document date, and the period is extended by the days receipt exceeded the threshold (EPO R.126(2) from 1 Nov 2023)."
+        },
+        "days": { "type": "integer", "minimum": 1, "maximum": 60 },
+        "thresholdDays": { "type": "integer", "minimum": 1, "maximum": 60 },
+        "effectiveFrom": { "$ref": "rule.schema.json#/$defs/date", "description": "Selected by the document date." },
+        "effectiveTo": { "$ref": "rule.schema.json#/$defs/date" },
+        "sourceRef": { "$ref": "#/$defs/sourceId" }
+      },
+      "allOf": [
+        {
+          "if": { "properties": { "kind": { "const": "documentDatePlusDays" } }, "required": ["kind"] },
+          "then": { "required": ["days"], "not": { "required": ["thresholdDays"] } },
+          "else": { "required": ["thresholdDays"], "not": { "required": ["days"] } }
+        }
+      ],
+      "description": "Several entries may share a code with disjoint effective windows."
+    }
+  }
+}

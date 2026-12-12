@@ -22,6 +22,7 @@
 
 import { isUrlOnConfiguredOrigin } from '@shared/taskpane/services/quickSaveHelpers';
 import { openFileUrl } from '@shared/taskpane/services/openRecordLauncher';
+import { readHostThemeKind } from '@shared/taskpane/services/hostThemeKind';
 
 /** Longest text sent to the dialog — the reopen path carries it in the URL (task 089). */
 export const DIALOG_MAX_CHARS = 400;
@@ -35,8 +36,24 @@ export const RESULT_CAP_MS = 2 * 60 * 1000;
 /** How long to wait for the page's `ready` before falling back to close-and-reopen. */
 export const READY_WAIT_MS = 3000;
 
-/** One size for every state, so an update in place never clips an error. */
-const DIALOG_SIZE = { height: 30, width: 35 } as const;
+/**
+ * One size for every state, so an update in place never clips an error. Percentages of the display (Office floors them
+ * at 250 px high / 150 px wide). Task 148 (owner 2026-12-02: "a very large outlook window opens; instead it should be a
+ * more compact dialog"): was 30 × 35; the page also keeps its content a compact centred block if a host opens it larger.
+ * Width stays at 30 so a 400-character error still fits above the Close button on a scaled 1280-wide display.
+ */
+export const DIALOG_SIZE = { height: 20, width: 20 } as const;
+// Owner live check 2026-12-02, after `displayInIframe` (below) made new Outlook show an in-window overlay: 25 × 30
+// was "still pretty big". 20 × 20 is about 400 × 215 px in a 2000 × 1080 Outlook window; Office floors the height at
+// 250 px. A long error (up to DIALOG_MAX_CHARS) on a small native-window host scrolls inside the page.
+
+/**
+ * Task 148 (owner live check 2026-12-02, new Outlook for Windows: "still looks like a way too big popup"): with the
+ * default native window, new Outlook opened the dialog at roughly two thirds of the screen's width although the
+ * deployed bundle asked for 30 %. `displayInIframe` asks web-based hosts (Outlook on the web, new Outlook) to show the
+ * dialog as an overlay inside the host window, sized against that window; hosts that do not support it ignore it.
+ */
+export const DIALOG_OPTIONS = { ...DIALOG_SIZE, displayInIframe: true, promptBeforeOpen: false } as const;
 
 const MESSAGE_RECEIVED = 'dialogMessageReceived';
 const EVENT_RECEIVED = 'dialogEventReceived';
@@ -204,11 +221,17 @@ export async function openQuickSaveDialog(deps: QuickSaveDialogDeps): Promise<Qu
     if (linkUrl) {
       params.set('linkUrl', linkUrl);
     }
+    // Task 148: the dialog page cannot read the Office theme itself, so the opener passes it. No theme known → no
+    // parameter, and the page follows `prefers-color-scheme`.
+    const theme = readHostThemeKind();
+    if (theme) {
+      params.set('theme', theme);
+    }
     const url = `${window.location.origin}${deps.pagePath}?${params.toString()}`;
 
     return new Promise(resolve => {
       try {
-        Office.context.ui.displayDialogAsync(url, { ...DIALOG_SIZE, promptBeforeOpen: false }, result => {
+        Office.context.ui.displayDialogAsync(url, { ...DIALOG_OPTIONS }, result => {
           const opened = String(result?.status) === 'succeeded' && result.value ? result.value : null;
           if (!opened) {
             resolve(false);

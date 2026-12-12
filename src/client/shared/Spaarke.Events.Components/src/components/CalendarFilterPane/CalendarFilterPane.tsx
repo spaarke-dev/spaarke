@@ -54,6 +54,7 @@ import {
   Label,
 } from '@fluentui/react-components';
 import { DismissRegular, ChevronLeftRegular, ChevronRightRegular } from '@fluentui/react-icons';
+import { toIsoDateString } from '../../utils/dateMath';
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Types
@@ -380,28 +381,6 @@ const useStyles = makeStyles({
 // ─────────────────────────────────────────────────────────────────────────────
 // Helper Functions
 // ─────────────────────────────────────────────────────────────────────────────
-
-/**
- * Convert Date to ISO date string (YYYY-MM-DD).
- *
- * R4 task 055 (B-6 Option B) fix: use LOCAL date components
- * (getFullYear/Month/Date) rather than `date.toISOString().split("T")[0]`.
- * The latter converts to UTC and causes off-by-one day bugs in any non-UTC
- * timezone. Example: a midnight-local Feb 3 Date in UTC+5 serializes to
- * `2026-02-02T19:00:00Z` via toISOString — wrong day. Using local
- * components is correct regardless of offset and keys all day-cell
- * membership checks (eventDateMap) symmetrically with the parent
- * record-form's date filter logic.
- *
- * Mirrors the equivalent helper in the workspace-widget `CalendarSection`
- * (R3 task 120 fix).
- */
-export function toIsoDateString(date: Date): string {
-  const y = date.getFullYear();
-  const m = String(date.getMonth() + 1).padStart(2, '0');
-  const d = String(date.getDate()).padStart(2, '0');
-  return `${y}-${m}-${d}`;
-}
 
 /**
  * Parse ISO date string to Date

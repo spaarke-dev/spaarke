@@ -60,6 +60,13 @@ namespace Sprk.Bff.Api.Services.Communication;
 /// DIRECT children (<c>sprk_parentdocument</c> → the archive, any state) of the linked archives (<c>childrenCovered</c>) and of
 /// the unmatched ones (<c>childrenOfUnmatched</c>), so the owner sees the whole unmatched footprint.</para>
 ///
+/// <para><b>Filing hand-over</b> (spaarkeai-word-add-in-r1 task 155d, #3879). After each link it writes (Apply only), the archive and
+/// its own children are handed to task 158's machinery (<see cref="CrossPathLink.HandOverToCommunicationFilingAsync"/>): the mirror's
+/// child stamp (<c>sprk_relatedcommunication</c> = C on every parent-only child of C's archives, other archives' children included)
+/// and the create helper's "unfiled at create" entry, which the */2 alignment job's retry files with C's filing while its write
+/// switch is on. This job writes no filing lookup itself. The report's <c>filing</c> counts what was handed over, by entry outcome
+/// (a legacy child with no source type is <c>documentNotAFollower</c>). A hand-over fault never fails the link.</para>
+///
 /// <para><b>Dry run by default.</b> The job writes only when <see cref="ApplyKey"/> is <c>true</c> (an App Service setting,
 /// <c>EmailArchiveLinkSweep__Apply</c>; absent or unparseable = dry run). A dry run reads, classifies and counts
 /// (<c>wouldLink</c>) and calls nothing that writes. The report is the run's <see cref="JobRunResult.ResultJson"/>, ids and
@@ -214,8 +221,11 @@ public sealed class EmailArchiveCommunicationLinkSweepJob : IScheduledJob
         {
             using var scope = _scopeFactory.CreateScope();
             var entityService = scope.ServiceProvider.GetRequiredService<IGenericEntityService>();
+            // Task 155d: the mirror a linked archive is handed to (Scoped, the registration CommunicationModule makes).
+            var filingMirror = apply ? scope.ServiceProvider.GetService<EmailDocumentFilingMirror>() : null;
 
-            await SweepAsync(entityService, apply, maxDocuments, report, problems, context, cancellationToken).ConfigureAwait(false);
+            await SweepAsync(entityService, filingMirror, apply, maxDocuments, report, problems, context, cancellationToken)
+                .ConfigureAwait(false);
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
@@ -278,7 +288,7 @@ public sealed class EmailArchiveCommunicationLinkSweepJob : IScheduledJob
     }
 
     private async Task SweepAsync(
-        IGenericEntityService entityService, bool apply, int maxDocuments, LinkReport report, List<string> problems,
+        IGenericEntityService entityService, EmailDocumentFilingMirror? filingMirror, bool apply, int maxDocuments, LinkReport report, List<string> problems,
         JobRunContext context, CancellationToken ct)
     {
         report.StartAfter = _cursor;
@@ -351,6 +361,9 @@ public sealed class EmailArchiveCommunicationLinkSweepJob : IScheduledJob
                         report.Linked++;
                         report.AddLinked(document.Id, communicationId);
                         covered.Add(document.Id);
+                        // Task 155d: the linked archive and its own children go to task 158's filing machinery (never fails the link).
+                        report.Filing.Add(await CrossPathLink.HandOverToCommunicationFilingAsync(
+                            entityService, filingMirror, communicationId, document.Id, _logger, ct).ConfigureAwait(false));
                         break;
                     case LinkOutcome.ChangedSinceRead:
                         report.ChangedSinceRead++;
@@ -684,6 +697,9 @@ public sealed class EmailArchiveCommunicationLinkSweepJob : IScheduledJob
         public CountedIds Ambiguous { get; } = new();
         public List<object> LinkedSample { get; } = [];
 
+        /// <summary>Task 155d: what the linked archives' hand-over to the filing machinery did (counts only).</summary>
+        public CrossPathLink.FilingHandover Filing { get; } = new();
+
         public void Unmatched(LinkReason reason, Guid documentId)
         {
             var list = reason switch
@@ -725,6 +741,13 @@ public sealed class EmailArchiveCommunicationLinkSweepJob : IScheduledJob
             childCountFailed = ChildCountFailed,
             communicationAlreadyArchived = CommunicationAlreadyArchived.ToJson(),
             alreadyArchivedCheckFailed = AlreadyArchivedCheckFailed,
+            filing = new
+            {
+                childrenStamped = Filing.ChildrenStamped,
+                faults = Filing.Faults,
+                entries = Enum.GetValues<EmailDocumentFilingMirror.CreateFiling.CreateEntryOutcome>().ToDictionary(
+                    o => JsonNamingPolicy.CamelCase.ConvertName(o.ToString()), o => Filing.Entries.GetValueOrDefault(o)),
+            },
             linkedListed = LinkedSample.Count,
             linkedDocuments = LinkedSample,
             unmatched = new

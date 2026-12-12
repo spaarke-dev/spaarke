@@ -1,0 +1,130 @@
+{
+  "schemaVersion": "1.0",
+  "domain": "Docketing",
+  "ruleKey": "US-PAT-PROV-12M",
+  "version": 1,
+  "title": "US provisional application: file the claiming application within 12 months",
+  "description": "Draft - not counsel-verified. Authored by task 205 from the cited authorities (no legacy rule). A nonprovisional or international application claiming the provisional must be filed within 12 months of its filing date (35 U.S.C. 119(e)(1)); a day the USPTO is closed moves the date (35 U.S.C. 119(e)(3)). The 14-month member is the restoration period of 37 CFR 1.78(b), which needs a petition.",
+  "ruleType": "DeadlineFamily",
+  "assurance": "authored-draft",
+  "gaps": ["G205-13"],
+  "effective": {
+    "from": "2013-12-18"
+  },
+  "governingDate": {
+    "kind": "assetDate",
+    "fact": "asset.dates.filing"
+  },
+  "scope": {
+    "offices": ["US"],
+    "ipTypes": ["PATENT"]
+  },
+  "match": {
+    "trigger": "ASSET.FILING.RECORDED",
+    "tests": [
+      {
+        "attr": "asset.filingType.code",
+        "test": "in",
+        "values": ["US-PAT-PROV"]
+      }
+    ]
+  },
+  "hitPolicy": "Unique",
+  "slot": "US-PAT-PROV-12M",
+  "members": [
+    {
+      "key": "file",
+      "taskType": "PAT.PROV.CLAIMING_FILE",
+      "class": "Mandatory",
+      "closureGroup": "CLAIMING",
+      "closeMode": "confirm",
+      "activation": {
+        "on": "trigger"
+      },
+      "gate": "Auto",
+      "formula": [
+        {
+          "op": "anchor",
+          "kind": "assetDate",
+          "fact": "asset.dates.filing"
+        },
+        {
+          "op": "plus",
+          "period": "P1Y"
+        },
+        {
+          "op": "roll",
+          "mode": "forward",
+          "calendar": "USPTO"
+        }
+      ],
+      "finalDueMember": "restore"
+    },
+    {
+      "key": "restore",
+      "taskType": "PAT.PROV.CLAIMING_FILE",
+      "class": "Recommended",
+      "closureGroup": "CLAIMING",
+      "closeMode": "confirm",
+      "activation": {
+        "on": "trigger"
+      },
+      "gate": "Auto",
+      "formula": [
+        {
+          "op": "anchor",
+          "kind": "assetDate",
+          "fact": "asset.dates.filing"
+        },
+        {
+          "op": "plus",
+          "period": "P1Y2M"
+        },
+        {
+          "op": "roll",
+          "mode": "forward",
+          "calendar": "USPTO"
+        }
+      ],
+      "terminal": true
+    }
+  ],
+  "closureGroups": [
+    {
+      "code": "CLAIMING",
+      "policy": "firstCompletes",
+      "closeGate": "Confirm",
+      "closingActions": [
+        {
+          "actionTypeCode": "US.PAT.PROV.CLAIMING_APPLICATION.FILED",
+          "closeOutcome": "Completed",
+          "target": "allOpen"
+        }
+      ]
+    }
+  ],
+  "sources": [
+    {
+      "authorityCode": "35USC119",
+      "part": "offset",
+      "member": "file",
+      "locator": "35 U.S.C. 119(e)(1)"
+    },
+    {
+      "authorityCode": "35USC119",
+      "part": "general",
+      "locator": "35 U.S.C. 119(e)(3)"
+    },
+    {
+      "authorityCode": "37CFR1.78",
+      "part": "exception",
+      "member": "restore",
+      "locator": "37 CFR 1.78(b)"
+    },
+    {
+      "authorityCode": "MPEP-211.01A",
+      "part": "general",
+      "locator": "MPEP 211.01(a)"
+    }
+  ]
+}

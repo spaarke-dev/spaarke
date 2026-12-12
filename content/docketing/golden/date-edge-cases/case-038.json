@@ -1,0 +1,54 @@
+{
+  "schemaVersion": "golden-case-v1",
+  "id": "case-038",
+  "title": "Two organization rules matching the same scope: rejected at publish, not resolved at run time",
+  "category": "time-and-system",
+  "origin": {
+    "kind": "research-3.3",
+    "item": "38"
+  },
+  "jurisdiction": "GENERIC",
+  "assurance": "authored-draft",
+  "status": "reserved",
+  "statusReason": "Organization rules are R2 (spec phasing); no v1 construct.",
+  "phase": 3,
+  "operatorChain": [
+    {
+      "op": "anchor",
+      "from": "actionBaseDate"
+    },
+    {
+      "op": "plus",
+      "period": "P1M"
+    },
+    {
+      "op": "roll",
+      "mode": "forward",
+      "calendar": "FIX-USPTO"
+    }
+  ],
+  "inputs": {
+    "dates": {
+      "actionBaseDate": "2027-03-15"
+    },
+    "calendarKnownAt": "2026-12-08T00:00:00Z",
+    "facts": {
+      "orgRules": "two org rules, same trigger and overlapping scope, hit policy Unique"
+    }
+  },
+  "calendarRefs": [
+    "FIX-USPTO"
+  ],
+  "expected": {
+    "computed": null,
+    "rolled": null,
+    "outcome": "rejectedAtPublish"
+  },
+  "source": [
+    {
+      "kind": "project-spec",
+      "citation": "spec.md FR-08 (overlap under declared hit policies); design.md section 5.4",
+      "evidence": "spec"
+    }
+  ]
+}

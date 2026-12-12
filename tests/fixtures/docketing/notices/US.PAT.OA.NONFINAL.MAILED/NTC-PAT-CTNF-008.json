@@ -1,0 +1,80 @@
+{
+  "schemaVersion": "1.0",
+  "id": "NTC-PAT-CTNF-008",
+  "synthetic": true,
+  "channel": "pdfText",
+  "document": {
+    "fileName": "notice-pat-ctnf-008.pdf",
+    "text": "United States Patent and Trademark Office\nOffice Communication\nMail Date: 03/25/2026\nApplication No.: 16/488,825\nExaminer: Casimir Dunleavy    Art Unit: 3344\nApplicant: Corvane Hydrology Systems Inc.\nAttorney Docket No.: OKR-3071\n\nThe examiner has reviewed the claims and does not find them patentable over earlier publications. Claims 1-13 are refused. This is not the examiner's last word: the applicant may amend the claims or argue. A reply is expected within THREE MONTHS of 03/25/2026, and no later than SIX MONTHS after that date even with paid extensions.\n\n[scan quality: reduced; page 1 of 1]\n\nPlease reply to: Commissioner for Patents, Office of Correspondence."
+  },
+  "label": {
+    "kind": "positive",
+    "actionTypeCode": "US.PAT.OA.NONFINAL.MAILED",
+    "ipType": "PATENT",
+    "office": "US",
+    "recognition": {
+      "expected": "interpreter",
+      "signals": []
+    },
+    "baseDate": {
+      "kind": "mailDate",
+      "value": "2026-03-25",
+      "span": {
+        "part": "document",
+        "start": 74,
+        "end": 84,
+        "text": "03/25/2026"
+      }
+    },
+    "fields": [
+      {
+        "name": "responsePeriod",
+        "value": "P3M",
+        "span": {
+          "part": "document",
+          "start": 464,
+          "end": 476,
+          "text": "THREE MONTHS"
+        }
+      },
+      {
+        "name": "statutoryMax",
+        "value": "P6M",
+        "span": {
+          "part": "document",
+          "start": 510,
+          "end": 520,
+          "text": "SIX MONTHS"
+        }
+      },
+      {
+        "name": "claimsRejected",
+        "value": [
+          "1-13"
+        ],
+        "span": {
+          "part": "document",
+          "start": 336,
+          "end": 340,
+          "text": "1-13"
+        }
+      }
+    ],
+    "assetMatch": {
+      "numberKind": "applicationNumber",
+      "normalised": "16488825",
+      "span": {
+        "part": "document",
+        "start": 102,
+        "end": 112,
+        "text": "16/488,825"
+      }
+    },
+    "variant": [
+      "interpreter-only",
+      "scan-pdf",
+      "numeric-date",
+      "no-code-no-title"
+    ]
+  }
+}

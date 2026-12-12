@@ -1,0 +1,116 @@
+{
+  "schemaVersion": "rule-golden-v1",
+  "ruleKey": "US-PAT-OATH-BEFORE-ISSUE-FEE",
+  "description": "Draft - not counsel-verified. Oath or declaration before the issue fee (legacy 105). Synthetic facts; dates computed by hand on the USPTO calendar (task 204) and checked independently.",
+  "asOf": "2026-12-08",
+  "calendarKnownAt": "2026-12-08T12:00:00Z",
+  "facts": {
+    "asset.office.st3Code": "US",
+    "asset.ipType": "PATENT",
+    "asset.filingType.code": "US-PAT-UTIL"
+  },
+  "cases": [
+    {
+      "key": "noa-mailed",
+      "title": "Due with the issue fee: 3 months from the notice of allowance, rolled over Juneteenth observed",
+      "source": "35 U.S.C. 115(f); 37 CFR 1.53(f)(3); rule US-PAT-OATH-BEFORE-ISSUE-FEE",
+      "action": {
+        "typeCode": "US.PAT.NOA.MAILED",
+        "baseDate": "2027-03-18"
+      },
+      "expect": {
+        "tasks": [
+          {
+            "member": "due",
+            "taskType": "PAT.OATH.CHECK",
+            "class": "Recommended",
+            "computed": "2027-06-18",
+            "due": "2027-06-21"
+          }
+        ]
+      }
+    },
+    {
+      "key": "oath-filed-closes",
+      "title": "The oath filed closes the check",
+      "source": "rule US-PAT-OATH-BEFORE-ISSUE-FEE closing Action",
+      "action": {
+        "typeCode": "US.PAT.OATH.FILED",
+        "baseDate": "2027-04-01"
+      },
+      "openBlocks": [
+        {
+          "blockId": "blk-oath-1",
+          "ruleKey": "US-PAT-OATH-BEFORE-ISSUE-FEE",
+          "ruleVersion": 1
+        }
+      ],
+      "expect": {
+        "tasks": [],
+        "closes": [
+          {
+            "taskTypes": ["PAT.OATH.CHECK"],
+            "outcome": "Completed",
+            "gate": "Confirm"
+          }
+        ]
+      }
+    },
+    {
+      "key": "provisional-not-listed",
+      "title": "Negative: a provisional application is not in the filing-type list",
+      "source": "rule US-PAT-OATH-BEFORE-ISSUE-FEE match tests",
+      "action": {
+        "typeCode": "US.PAT.NOA.MAILED",
+        "baseDate": "2027-03-18"
+      },
+      "facts": {
+        "asset.filingType.code": "US-PAT-PROV"
+      },
+      "expect": {
+        "tasks": []
+      }
+    },
+    {
+      "key": "hague-designation",
+      "title": "Hague designation of the US (XX-DES-HD), notice of allowance mailed Thursday 2027-08-05: oath check due with the issue fee, Friday 5 November (no roll)",
+      "source": "37 CFR 1.1067(b); 35 U.S.C. 389(b); rule US-PAT-OATH-BEFORE-ISSUE-FEE (G208-08; issue-fee period for Hague designations open, G208-10)",
+      "action": {
+        "typeCode": "US.PAT.NOA.MAILED",
+        "baseDate": "2027-08-05"
+      },
+      "facts": {
+        "asset.ipType": "DESIGN",
+        "asset.filingType.code": "XX-DES-HD"
+      },
+      "expect": {
+        "tasks": [
+          {
+            "member": "due",
+            "taskType": "PAT.OATH.CHECK",
+            "class": "Recommended",
+            "computed": "2027-11-05",
+            "due": "2027-11-05"
+          }
+        ]
+      }
+    },
+    {
+      "key": "neg-hague-designation-of-another-office",
+      "title": "Negative: a Hague designation of another office (EM) is out of the rule's US scope",
+      "source": "rule US-PAT-OATH-BEFORE-ISSUE-FEE scope (offices US)",
+      "action": {
+        "typeCode": "US.PAT.NOA.MAILED",
+        "baseDate": "2027-08-05"
+      },
+      "facts": {
+        "asset.ipType": "DESIGN",
+        "asset.filingType.code": "XX-DES-HD",
+        "asset.office.st3Code": "EM"
+      },
+      "expect": {
+        "tasks": []
+      }
+    }
+  ]
+}

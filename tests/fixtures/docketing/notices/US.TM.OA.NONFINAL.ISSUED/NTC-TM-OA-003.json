@@ -1,0 +1,94 @@
+{
+  "schemaVersion": "1.0",
+  "id": "NTC-TM-OA-003",
+  "synthetic": true,
+  "channel": "email",
+  "email": {
+    "from": "Odalys Pemberton-Ng <odalys@tavistock-rune.example>",
+    "to": [
+      "docketing@tavistock-rune.example"
+    ],
+    "sentAt": "2026-02-05T17:23:00Z",
+    "subject": "FW: Trademark Office Action - Serial 97/382,583",
+    "body": "FYI\n\nForwarding for docketing, please process.\n\nOdalys Pemberton-Ng\nTavistock Rune IP Group\n\n---------- Forwarded message ----------\nFrom: USPTO Trademark Notices <no-reply@tmnotices.uspto.example>\nDate: February 5, 2026\nSubject: Official communication\n\nUnited States Patent and Trademark Office\nTrademark Office Action\nSerial Number: 97/382,583\nMark: GLIMMERDALE\nIssue Date: February 4, 2026\nApplicant: Quillon Drift Analytics Inc.\nAttorney Docket No.: OKR-3977\n\nOffice Action\n\nThe examining attorney has reviewed the application. The following refusals and requirements apply: the mark is merely descriptive under Section 2(e)(1).\n\nResponse to this office action is required within three (3) months of the issue date above. One extension of three months is available for a fee. Failure to respond in time will result in the abandonment of the application.\n\nGoods and services: Class 5: dietary supplements.\n\nTrademark examining attorneys communicate by electronic mail; replies are filed through the electronic system."
+  },
+  "label": {
+    "kind": "positive",
+    "actionTypeCode": "US.TM.OA.NONFINAL.ISSUED",
+    "ipType": "TRADEMARK",
+    "office": "US",
+    "recognition": {
+      "expected": "titlePhrase",
+      "signals": [
+        {
+          "kind": "titlePhrase",
+          "value": "Trademark Office Action",
+          "span": {
+            "part": "email.subject",
+            "start": 4,
+            "end": 27,
+            "text": "Trademark Office Action"
+          }
+        }
+      ]
+    },
+    "baseDate": {
+      "kind": "notificationDate",
+      "value": "2026-02-04",
+      "span": {
+        "part": "email.body",
+        "start": 376,
+        "end": 392,
+        "text": "February 4, 2026"
+      }
+    },
+    "fields": [
+      {
+        "name": "responsePeriod",
+        "value": "P3M",
+        "span": {
+          "part": "email.body",
+          "start": 684,
+          "end": 700,
+          "text": "three (3) months"
+        }
+      },
+      {
+        "name": "refusalGrounds",
+        "value": [
+          "DESCRIPTIVE_2E1"
+        ],
+        "span": {
+          "part": "email.body",
+          "start": 579,
+          "end": 631,
+          "text": "the mark is merely descriptive under Section 2(e)(1)"
+        }
+      },
+      {
+        "name": "markText",
+        "value": "GLIMMERDALE",
+        "span": {
+          "part": "email.body",
+          "start": 352,
+          "end": 363,
+          "text": "GLIMMERDALE"
+        }
+      }
+    ],
+    "assetMatch": {
+      "numberKind": "serialNumber",
+      "normalised": "97382583",
+      "span": {
+        "part": "email.subject",
+        "start": 37,
+        "end": 47,
+        "text": "97/382,583"
+      }
+    },
+    "variant": [
+      "forwarded-paste",
+      "title-only"
+    ]
+  }
+}

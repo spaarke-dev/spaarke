@@ -20,6 +20,7 @@ import { CreateProjectWizard } from '../CreateProjectWizard';
 import { describeHeldBackForSecure } from '../provisioningService';
 import { ASSIGNED_ACCESS_SYNC_PATH } from '../../../services/assignedAccessSync';
 import { throwingAuthenticatedFetch } from '../../../__tests__/helpers/authenticatedFetchDouble';
+import { EMAIL_NOT_SENT_NO_SERVER, EMPTY_COMPOSED_EMAIL } from '../../EmailComposer/composeOnlySend';
 
 const mockShell: { config?: ICreateRecordWizardConfig } = {};
 jest.mock('../../CreateRecordWizard', () => ({
@@ -36,6 +37,8 @@ const BFF = 'https://bff.example.test';
 const mockCalls: string[] = [];
 /** The arguments of every `createDocumentRecords` call, so the parent bind of the project's files can be pinned. */
 const mockDocumentCalls: unknown[][] = [];
+/** Every call to the removed `indexUploadedFiles` (a sentinel on the double: the wizard must never call it, FR-02). */
+const mockIndexCalls: unknown[][] = [];
 /** Task 049 fix round 2: whether the project double reports it was created secure from creation. */
 const mockCreated = { securedAtCreate: false };
 
@@ -56,16 +59,30 @@ jest.mock('../projectService', () => ({
 
 jest.mock('../../../services/EntityCreationService', () => ({
   EntityCreationService: jest.fn().mockImplementation(() => ({
-    uploadFilesToSpe: jest.fn().mockImplementation(async (_e: string, _id: string, files: unknown[]) => {
-      mockCalls.push('upload');
-      return { uploadedFiles: files.map((_, i) => ({ id: `f${i}` })), errors: [] };
+    // One chain per file (bff-performance-r1 FR-03, task 033): upload, document and attach behind one call. It is
+    // logged as both steps so the "everything is added" lists stay as they were.
+    uploadAndCreateDocuments: jest
+      .fn()
+      .mockImplementation(
+        async (
+          _target: unknown,
+          files: unknown[],
+          link: { parentEntityName: string; parentEntityId: string; navigationProperty: string }
+        ) => {
+          mockCalls.push('upload');
+          mockDocumentCalls.push([link.parentEntityName, link.parentEntityId, link.navigationProperty]);
+          mockCalls.push('document-records');
+          return {
+            upload: { uploadedFiles: files.map((_, i) => ({ id: `f${i}` })), errors: [] },
+            documents: { warnings: [], createdDocumentIds: [] },
+            documentProfile: Promise.resolve(),
+          };
+        }
+      ),
+    indexUploadedFiles: jest.fn().mockImplementation(async (...args: unknown[]) => {
+      mockIndexCalls.push(args);
+      return [];
     }),
-    createDocumentRecords: jest.fn().mockImplementation(async (...args: unknown[]) => {
-      mockDocumentCalls.push(args);
-      mockCalls.push('document-records');
-      return { warnings: [], createdDocumentIds: [] };
-    }),
-    indexUploadedFiles: jest.fn().mockResolvedValue([]),
     sendEmail: jest.fn().mockImplementation(async () => {
       mockCalls.push('email');
       return { success: true };
@@ -129,21 +146,38 @@ const everything: IFinishContext = {
     emailTo: 'client@example.test',
     emailSubject: 'Hello',
     emailBody: 'Body',
+    // Task 182: the composed email the wizard sends through the composer's request path.
+    email: {
+      ...EMPTY_COMPOSED_EMAIL,
+      to: [{ email: 'client@example.test' }],
+      bcc: [{ email: 'records@example.test' }],
+      subject: 'Hello',
+      body: 'Body',
+    },
   } as unknown as IFollowOnState,
   association: null,
   selectedExistingRecord: null,
 };
 
+/** Task 182: the bodies the wizard posted to /api/communications/send. */
+const mockEmailRequests: Record<string, unknown>[] = [];
+
 const ADDS = ['work-assignment', 'event', 'upload', 'document-records', 'email'];
 
 /**
- * The host's authenticated fetch, told apart by route: the provisioning call answers `provisionResponse`; task 142's
- * Assigned-To sync (`syncAssignedAccess`, which a secure-requested project gets right after provisioning) is logged as
- * its own entry. The sync writes no content and nothing to storage — it is not one of the ADDS this suite holds back.
+ * The host's authenticated fetch, told apart by route: the provisioning call answers `provisionResponse`; an
+ * Assigned-To sync (`syncAssignedAccess`) would be logged as its own entry. Task 022: the wizard makes no such call any
+ * more (the server's create runs the Assigned * pass), so no expected sequence below contains it.
  */
 // authenticatedFetch THROWS ApiError for a non-2xx: the double turns a refused provision answer into that failure.
 const bffFetch = (provisionResponse: Response) =>
-  throwingAuthenticatedFetch(async (url: string) => {
+  throwingAuthenticatedFetch(async (url: string, init?: RequestInit) => {
+    // Task 182: the follow-on email goes through the composer's request path (POST /api/communications/send).
+    if (String(url).endsWith('/api/communications/send')) {
+      mockCalls.push('email');
+      mockEmailRequests.push(JSON.parse(String(init?.body)) as Record<string, unknown>);
+      return { ok: true, status: 200, json: async () => ({ communicationId: 'comm-1' }) } as unknown as Response;
+    }
     if (String(url).endsWith(ASSIGNED_ACCESS_SYNC_PATH)) {
       mockCalls.push('assigned-access-sync');
       return { ok: true, status: 200, json: async () => ({}) } as unknown as Response;
@@ -173,6 +207,7 @@ describe('CreateProjectWizard — a secure-requested project whose provisioning 
     mockShell.config = undefined;
     mockCalls.length = 0;
     mockDocumentCalls.length = 0;
+    mockIndexCalls.length = 0;
     mockCreated.securedAtCreate = false;
     consoleSpies = (['info', 'error', 'warn'] as const).map(m => jest.spyOn(console, m).mockImplementation(() => {}));
   });
@@ -189,7 +224,7 @@ describe('CreateProjectWizard — a secure-requested project whose provisioning 
 
     const success = await finish(true, authFetch);
 
-    expect(mockCalls).toEqual(['create-project', 'provision', 'assigned-access-sync']);
+    expect(mockCalls).toEqual(['create-project', 'provision']);
     expect(success.warnings).toContain(
       describeHeldBackForSecure(['the work assignment', 'the event', 'the files you attached', 'the email'])
     );
@@ -217,11 +252,43 @@ describe('CreateProjectWizard — a secure-requested project whose provisioning 
   it('secure not requested: provisioning is never called and everything is added', async () => {
     const authFetch = bffFetch(provisioned);
 
+    mockEmailRequests.length = 0;
     await finish(false, authFetch);
 
     expect(mockCalls).not.toContain('provision');
     expect(mockCalls).toEqual(expect.arrayContaining(['create-project', ...ADDS]));
+    // Task 182: the email went through the composer's request path, Bcc included, filed under the project.
+    expect(mockEmailRequests).toHaveLength(1);
+    expect(mockEmailRequests[0]).toEqual(
+      expect.objectContaining({
+        to: ['client@example.test'],
+        bcc: ['records@example.test'],
+        sendMode: 'SharedMailbox',
+        bodyFormat: 'PlainText',
+        associations: [expect.objectContaining({ entityType: 'sprk_project' })],
+      })
+    );
   });
+
+  it('secure not requested and no BFF: the composed email is not sent, and the success screen says so (task 182)', async () => {
+    const success = await finish(false, undefined);
+
+    expect(mockCalls).not.toContain('email');
+    expect(success.warnings).toContain(EMAIL_NOT_SENT_NO_SERVER);
+  });
+
+  it.each([true, false])(
+    'makes no client Assigned-To sync, and makes no index request for the files (task 022, bff-performance-r1 FR-02; secure: %s)',
+    async isSecure => {
+      const success = await finish(isSecure, bffFetch(provisioned));
+
+      expect(mockCalls).not.toContain('assigned-access-sync');
+      // FR-02: the server queues indexing when a file is attached; the wizard asks for none and adds no indexing warning.
+      expect(mockCalls).toContain('document-records');
+      expect(mockIndexCalls).toHaveLength(0);
+      expect((success.warnings ?? []).filter(w => /index/i.test(w))).toEqual([]);
+    }
+  );
 
   it('files the project documents under the parent column: sprk_projects / project id / nav prop sprk_Project (task 162)', async () => {
     // Live metadata (spaarkedev1): sprk_document.sprk_project -> nav prop `sprk_Project`, the column the Project form's
@@ -241,6 +308,7 @@ describe('CreateProjectWizard — a project created secure from creation (task 0
     mockShell.config = undefined;
     mockCalls.length = 0;
     mockDocumentCalls.length = 0;
+    mockIndexCalls.length = 0;
     mockCreated.securedAtCreate = false;
     consoleSpies = (['info', 'error', 'warn'] as const).map(m => jest.spyOn(console, m).mockImplementation(() => {}));
   });
@@ -264,7 +332,7 @@ describe('CreateProjectWizard — a project created secure from creation (task 0
 
     const success = await finish(true, authFetch);
 
-    expect(mockCalls).toEqual(['create-project', 'provision', 'assigned-access-sync']);
+    expect(mockCalls).toEqual(['create-project', 'provision']);
     expect(success.warnings).toContain(
       describeHeldBackForSecure(['the work assignment', 'the event', 'the files you attached', 'the email'])
     );
@@ -276,7 +344,7 @@ describe('CreateProjectWizard — a project created secure from creation (task 0
 
     await finish(true, authFetch);
 
-    expect(mockCalls).toEqual(['create-project', 'provision', 'assigned-access-sync']);
+    expect(mockCalls).toEqual(['create-project', 'provision']);
   });
 });
 

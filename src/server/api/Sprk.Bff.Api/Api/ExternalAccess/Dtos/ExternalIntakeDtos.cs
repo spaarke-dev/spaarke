@@ -31,3 +31,81 @@ public sealed class ExternalServiceRequestCreatedDto
     [JsonPropertyName("sprk_servicerequestid")]
     public required string SprkServicerequestid { get; init; }
 }
+
+/// <summary>
+/// The 200 body of <c>POST /api/v1/external/servicerequests/{id}/documents/{documentId}/classification</c> (spaarke-intake-pipeline-r1
+/// task 021c-4; the contract is notes/021c-design.md §8). Every field is always written, nulls included. Never the reasoning or any
+/// document text.
+/// </summary>
+public sealed class ExternalDocumentClassificationDto
+{
+    [JsonPropertyName("documentId")]
+    public required string DocumentId { get; init; }
+
+    /// <summary><c>classified</c>, <c>unreadable</c> or <c>unavailable</c>.</summary>
+    [JsonPropertyName("status")]
+    public required string Status { get; init; }
+
+    [JsonPropertyName("typeKey")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.Never)]
+    public string? TypeKey { get; init; }
+
+    [JsonPropertyName("typeLabel")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.Never)]
+    public string? TypeLabel { get; init; }
+
+    [JsonPropertyName("confidence")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.Never)]
+    public double? Confidence { get; init; }
+
+    [JsonPropertyName("matchesRequestType")]
+    public bool MatchesRequestType { get; init; }
+
+    [JsonPropertyName("suggested")]
+    public bool Suggested { get; init; }
+
+    /// <summary><c>classifier</c> or <c>profile</c>.</summary>
+    [JsonPropertyName("source")]
+    public required string Source { get; init; }
+
+    /// <summary>
+    /// Task 021 review: true when the file is a format the request type's harness can review (NDA: .docx only; a type with no such rule:
+    /// always true). A file that is not reviewable is never suggested, and submit refuses it (400 <c>EXT_INTAKE_SUBJECTS_INVALID</c>).
+    /// </summary>
+    [JsonPropertyName("reviewable")]
+    public bool Reviewable { get; init; }
+}
+
+/// <summary>
+/// The body of <c>POST /api/v1/external/servicerequests/{id}/submit</c> (spaarke-intake-pipeline-r1 task 021c-5; notes/021c-design.md §8):
+/// the documents the requester ticked for review, and optionally a note on a ticked document the classifier did not recognise. A CLOSED
+/// DTO: nothing else binds.
+/// </summary>
+public sealed class SubmitForReviewRequest
+{
+    /// <summary>1 to <c>IntakePipeline:MaxSubjectsPerRun</c> distinct ids of documents the caller uploaded to this request, in tick order.</summary>
+    [JsonPropertyName("subjectDocumentIds")]
+    public List<Guid>? SubjectDocumentIds { get; init; }
+
+    /// <summary>At most one per ticked document. Optional.</summary>
+    [JsonPropertyName("assertions")]
+    public List<SubjectAssertionRequest>? Assertions { get; init; }
+}
+
+/// <summary>The requester's note on one ticked document (design §8): why it is the request type's document. Never shown to another user.</summary>
+public sealed class SubjectAssertionRequest
+{
+    [JsonPropertyName("documentId")]
+    public Guid DocumentId { get; init; }
+
+    /// <summary>Optional, at most <see cref="Sprk.Bff.Api.Services.Intake.FrontDoorIntake.MaxAssertionReasonLength"/> (150) characters; a longer one is refused.</summary>
+    [JsonPropertyName("reason")]
+    public string? Reason { get; init; }
+}
+
+/// <summary>The 202 body of the submit route: the request's Front Door run.</summary>
+public sealed class SubmitForReviewAcceptedDto
+{
+    [JsonPropertyName("runId")]
+    public required string RunId { get; init; }
+}

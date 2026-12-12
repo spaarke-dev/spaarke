@@ -1,0 +1,31 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- Tests for the pure core Spaarke.Rules (spaarke-rules-engine-r1 task 100).
+       Lives beside Spaarke.Scheduling.Tests, never under tests/unit/domain/** (that folder compiles into
+       Sprk.Bff.Api.Tests; ADR-038). This folder is not an ADR-038 KEEP path: the Path A exception is an open owner
+       question (spec U-17); see projects/spaarke-rules-engine-r1/notes/task-100-scaffold.md.
+       Package versions match the sibling test projects (Spaarke.Scheduling.Tests), so the only new package is
+       NodaTime.Testing, pinned to the same version as NodaTime (it needs NodaTime >= its own version). -->
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.NET.Test.Sdk" Version="17.11.1" />
+    <PackageReference Include="xunit" Version="2.9.0" />
+    <PackageReference Include="xunit.runner.visualstudio" Version="2.8.2">
+      <PrivateAssets>all</PrivateAssets>
+      <IncludeAssets>runtime; build; native; contentfiles; analyzers; buildtransitive</IncludeAssets>
+    </PackageReference>
+    <!-- FakeClock for tests; same version as NodaTime in Spaarke.Rules.csproj. Tests only, never in a publish. -->
+    <PackageReference Include="NodaTime.Testing" Version="3.3.7" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\..\src\server\shared\Spaarke.Rules\Spaarke.Rules.csproj" />
+  </ItemGroup>
+
+</Project>

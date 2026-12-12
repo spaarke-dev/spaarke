@@ -275,6 +275,8 @@ describe('Path B review records once', () => {
     await waitFor(() => expect(bar).toHaveFocus());
     expect(maybeButton('Record decision')).toBeNull();
     expect(screen.queryByRole('textbox')).toBeNull();
+    // The finish screen lists the next step the decision created (owner 2026-12-05, "Yes, list them").
+    expect(screen.getByTestId('finish-next-steps')).toHaveTextContent('Next steps created: Add To Do.');
     await u.click(button('Next open item'));
     await screen.findByTestId('step-found');
     expect(screen.getByText('2 of 2')).toBeInTheDocument();
@@ -308,6 +310,69 @@ describe('Path B review records once', () => {
     await screen.findByTestId('status-bar');
     expect(service.commit).toHaveBeenCalledTimes(1);
     expect(maybeButton('Record decision')).toBeNull();
+  });
+
+  it('the last item recorded shows the finish screen: Done closes the wizard, no step content, no Back', async () => {
+    const u = user();
+    const { service, onClose } = setup([thresholdItem]);
+    service.commit.mockResolvedValueOnce(commitResult());
+    await thresholdToConfirm(u);
+    await u.click(button('Record decision'));
+    const finish = await screen.findByTestId('decision-finish');
+    // The other wizards' pattern: "<thing> recorded", and one sentence naming the item.
+    expect(screen.getByText('Decision recorded')).toBeInTheDocument();
+    expect(finish).toHaveTextContent(/^“.+” has been decided and closed\.$/);
+    expect(screen.queryByTestId('finish-next-steps')).toBeNull();
+    expect(screen.queryByTestId('wizard-success-warnings')).toBeNull();
+    expect(screen.queryByTestId('step-confirm')).toBeNull();
+    expect(maybeButton('Back')).toBeNull();
+    expect(maybeButton('Next open item')).toBeNull();
+    await u.click(screen.getByTestId('decision-done'));
+    expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
+  it('Review decision goes back to the read-only steps, which end in a primary Close; Back works there', async () => {
+    const u = user();
+    const { service, onClose } = setup([thresholdItem]);
+    service.commit.mockResolvedValueOnce(commitResult());
+    await thresholdToConfirm(u);
+    await u.click(button('Record decision'));
+    await screen.findByTestId('decision-finish');
+    await u.click(button('Review decision'));
+    await screen.findByTestId('step-confirm');
+    expect(screen.queryByTestId('decision-finish')).toBeNull();
+    expect(maybeButton('Record decision')).toBeNull();
+    await u.click(button('Back'));
+    expect(screen.queryByTestId('step-confirm')).toBeNull();
+    await u.click(screen.getByTestId('decision-done-close'));
+    expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
+  it('with another open item, the finish screen offers Next open item (primary), Review decision and Close; no Done', async () => {
+    const u = user();
+    const { service, onClose } = setup([thresholdItem, otherItem]);
+    service.commit.mockResolvedValueOnce(commitResult());
+    await thresholdToConfirm(u);
+    await u.click(button('Record decision'));
+    await screen.findByTestId('decision-finish');
+    expect(button('Next open item')).toBeInTheDocument();
+    expect(button('Review decision')).toBeInTheDocument();
+    expect(screen.queryByTestId('decision-done')).toBeNull();
+    await u.click(screen.getAllByRole('button', { name: /^close$/i }).find(b => b.textContent === 'Close')!);
+    expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
+  it('a dismissal ends on "Dismissal recorded" with the dismissal text', async () => {
+    const u = user();
+    const { service } = setup([pathBItem]);
+    service.commit.mockResolvedValueOnce(commitResult({ signals: [{ signalId: PATH_B_ID, state: 'Dismissed' }] }));
+    await pathBToDismissal(u);
+    enter(screen.getByRole('combobox', { name: /reason for dismissing/i }), 'already-approved-offline');
+    await u.click(button('Dismiss and record'));
+    const finish = await screen.findByTestId('decision-finish');
+    expect(screen.getByText('Dismissal recorded')).toBeInTheDocument();
+    expect(screen.queryByText('Decision recorded')).toBeNull();
+    expect(finish).toHaveTextContent(/” has been dismissed\.$/);
   });
 });
 
@@ -502,7 +567,9 @@ describe('Escape and the backdrop never close; closing asks when anything is unr
     await u.click(within(check).getByRole('button', { name: 'Keep deciding', hidden: true }));
     expect(onClose).not.toHaveBeenCalled();
     await waitFor(() => expect(screen.queryByText('Discard unrecorded choices?')).toBeNull());
-    expect(((await screen.findByRole('textbox', { name: /^To\b/, hidden: true })) as HTMLInputElement).value).toBe('typed');
+    expect(((await screen.findByRole('textbox', { name: /^To\b/, hidden: true })) as HTMLInputElement).value).toBe(
+      'typed'
+    );
 
     await u.click(screen.getByRole('button', { name: exact('Close'), hidden: true }));
     const again = await screen.findByRole('alertdialog', { hidden: true });
@@ -886,6 +953,83 @@ describe('a failed attempt pins the review (duplicate-write hazard)', () => {
     ]);
   });
 
+  it('task 191: a maybe-sent inquiry offers exactly Send again and Record without sending, on the same review', async () => {
+    const u = user();
+    const { service } = setup([thresholdItem]);
+    service.commit.mockRejectedValueOnce(
+      new DecisionCommitError(
+        failedOutcome({
+          sendChoiceRequired: true,
+          reasonCode: 'ontology.action.write_failed',
+          landed: [{ entity: 'sprk_servicerequest', id: 'sr-1' }],
+        })
+      )
+    );
+    await thresholdToConfirm(u);
+    await u.click(button('Record decision'));
+    const panel = await screen.findByTestId('commit-failure');
+    expect(panel).toHaveTextContent('Check Sent Items');
+
+    // Exactly the two choices: no plain retry.
+    expect(screen.queryByRole('button', { name: 'Retry recording' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Record decision' })).toBeNull();
+    expect(screen.getByTestId('record-without-sending')).toBeInTheDocument();
+    await u.click(screen.getByTestId('send-again'));
+    await screen.findByTestId('status-bar');
+
+    const [first, second] = service.commit.mock.calls.map(c => c[1] as DecisionReview);
+    expect(second.reviewId).toBe(first.reviewId);
+    expect(first.sendChoice).toBeUndefined();
+    expect(second).toMatchObject({ retry: true, sendChoice: 'send-again' });
+    expect(reviewShape(second)).toEqual(reviewShape(first));
+  });
+
+  it('task 191: a 409 replay that needs the choice (after no answer) is the failure, and Record without sending posts that choice', async () => {
+    const u = user();
+    const { service } = setup([thresholdItem]);
+    service.commit
+      .mockRejectedValueOnce(new DecisionCommitError(failedOutcome({ httpStatus: 0, resumable: false, landed: [] })))
+      .mockRejectedValueOnce(
+        new DecisionCommitError(
+          failedOutcome({
+            httpStatus: 409,
+            replayed: true,
+            sendChoiceRequired: true,
+            reasonCode: 'ontology.decision.send_choice_required',
+            landed: [{ entity: 'sprk_servicerequest', id: 'sr-1' }],
+          })
+        )
+      );
+    await thresholdToConfirm(u);
+    await u.click(button('Record decision'));
+    await screen.findByTestId('commit-failure');
+    await u.click(button('Try again'));
+    await waitFor(() =>
+      expect(screen.getByTestId('commit-failure')).toHaveTextContent('The decision was not recorded')
+    );
+    expect(screen.getByTestId('commit-failure')).not.toHaveTextContent('already being recorded');
+
+    await u.click(screen.getByTestId('record-without-sending'));
+    await screen.findByTestId('status-bar');
+    const reviews = service.commit.mock.calls.map(c => c[1] as DecisionReview);
+    expect(reviews).toHaveLength(3);
+    expect(new Set(reviews.map(r => r.reviewId)).size).toBe(1);
+    expect(reviews[2]).toMatchObject({ retry: true, sendChoice: 'record-without-sending' });
+  });
+
+  it('task 191: a resumable failure that needs no choice keeps the plain retry and sends no choice', async () => {
+    const u = user();
+    const { service } = setup([thresholdItem]);
+    service.commit.mockRejectedValueOnce(new DecisionCommitError(failedOutcome()));
+    await thresholdToConfirm(u);
+    await u.click(button('Record decision'));
+    await screen.findByTestId('commit-failure');
+    expect(screen.queryByTestId('send-again')).toBeNull();
+    await u.click(button('Retry recording'));
+    await screen.findByTestId('status-bar');
+    expect((service.commit.mock.calls[1][1] as DecisionReview).sendChoice).toBeUndefined();
+  });
+
   it('a Failed outcome with nothing landed also keeps the id (a new id would run landed steps again)', async () => {
     const u = user();
     const { service } = setup([thresholdItem]);
@@ -900,6 +1044,170 @@ describe('a failed attempt pins the review (duplicate-write hazard)', () => {
     const [first, second] = service.commit.mock.calls.map(c => c[1] as DecisionReview);
     expect(second.reviewId).toBe(first.reviewId);
     expect(second.retry).toBeUndefined();
+  });
+});
+
+describe('task 191 fix round 1: an unfinished review is resumed from the item (criterion 134)', () => {
+  /** A first wizard records the threshold item and fails after writes landed; the review it posted is what the route stored. */
+  async function storedReview(failure: DecisionCommitFailure): Promise<DecisionReview> {
+    const u = user();
+    const first = setup([thresholdItem]);
+    first.service.commit.mockRejectedValueOnce(new DecisionCommitError(failure));
+    await thresholdToConfirm(u);
+    await u.click(button('Record decision'));
+    await screen.findByTestId('commit-failure');
+    const posted = first.service.commit.mock.calls[0][1] as DecisionReview;
+    first.unmount();
+    return posted;
+  }
+
+  /** The wizard opened again on the item; the plan read returns the unfinished review. */
+  function reopen(
+    item: DecisionWizardItem,
+    review: DecisionReview,
+    failure: DecisionCommitFailure,
+    postedTo = THRESHOLD_ID
+  ) {
+    const id = item.row.signalId;
+    const service = makeService({
+      plans: {
+        ...plans,
+        [id]: {
+          ...approveFirstPlan,
+          signalId: id,
+          unfinished: {
+            reviewId: review.reviewId,
+            signalId: postedTo,
+            review,
+            failure: { ...failure, httpStatus: 409, replayed: true },
+          },
+        },
+      },
+    });
+    renderWizard({ service, loadItem: makeLoader([item]), itemIds: [id], startItemId: id });
+    return service;
+  }
+
+  const notSentInquiry = (): DecisionCommitFailure =>
+    failedOutcome({
+      landed: [{ entity: 'sprk_servicerequest', id: 'sr-1' }],
+      steps: [
+        {
+          key: 'action:send-budget-inquiry',
+          code: 'send-budget-inquiry',
+          phase: 4,
+          status: 'Failed',
+          written: [{ entity: 'sprk_servicerequest', id: 'sr-1' }],
+          possiblyWritten: [],
+        },
+      ],
+    });
+
+  it('fix round 2: a NotSent inquiry offers Record without sending beside Retry recording, and posts that choice', async () => {
+    const u = user();
+    const failure = notSentInquiry();
+    const posted = await storedReview(failure);
+
+    const service = reopen(thresholdItem, posted, failure);
+    await toConfirm(u);
+    expect(screen.getByTestId('locked-note')).toHaveTextContent(
+      'Record without sending records the decision without it'
+    );
+    expect(screen.getByTestId('retry-recording')).toBeInTheDocument();
+    expect(screen.queryByTestId('send-again')).toBeNull();
+    await u.click(screen.getByTestId('record-without-sending'));
+    await screen.findByTestId('status-bar');
+
+    expect(service.commit).toHaveBeenCalledTimes(1);
+    expect(service.commit.mock.calls[0][1]).toMatchObject({
+      reviewId: posted.reviewId,
+      retry: true,
+      sendChoice: 'record-without-sending',
+    });
+  });
+
+  it('fix round 2: opened from an "also resolve" item, the review is posted to its primary item', async () => {
+    const u = user();
+    const failure = failedOutcome();
+    const posted = await storedReview(failure);
+    const alsoItem: DecisionWizardItem = { ...thresholdItem, row: { ...thresholdItem.row, signalId: OTHER_ID } };
+
+    const service = reopen(alsoItem, posted, failure, THRESHOLD_ID);
+    await toConfirm(u);
+    await u.click(button('Retry recording'));
+    await screen.findByTestId('status-bar');
+
+    expect(service.commit).toHaveBeenCalledTimes(1);
+    expect(service.commit.mock.calls[0][0]).toBe(THRESHOLD_ID);
+    expect((service.commit.mock.calls[0][1] as DecisionReview).reviewId).toBe(posted.reviewId);
+  });
+
+  async function toConfirm(u: ReturnType<typeof user>) {
+    await loaded();
+    await next(u);
+    await next(u);
+    await u.click(button('Skip'));
+    await next(u);
+    await screen.findByTestId('step-confirm');
+  }
+
+  it('reopening resumes the same review (same id, retry, same content) and never posts a new review', async () => {
+    const u = user();
+    const failure = failedOutcome();
+    const posted = await storedReview(failure);
+
+    const service = reopen(thresholdItem, posted, failure);
+    await toConfirm(u);
+    expect(screen.getByTestId('locked-note')).toHaveTextContent('Retry recording finishes it without repeating');
+    expect(screen.getByTestId('locked-note')).toHaveTextContent('finish it later from this item');
+    await u.click(button('Retry recording'));
+    await screen.findByTestId('status-bar');
+
+    expect(service.commit).toHaveBeenCalledTimes(1);
+    const resumed = service.commit.mock.calls[0][1] as DecisionReview;
+    expect(resumed.reviewId).toBe(posted.reviewId);
+    expect(resumed.retry).toBe(true);
+    expect(reviewShape(resumed)).toEqual(reviewShape(posted));
+  });
+
+  it('an item the trigger closed meanwhile opens editable for the unfinished review, and the choice is offered', async () => {
+    const u = user();
+    const failure = failedOutcome({
+      sendChoiceRequired: true,
+      landed: [{ entity: 'sprk_servicerequest', id: 'sr-1' }],
+    });
+    const posted = await storedReview(failure);
+    const closed: DecisionWizardItem = {
+      ...thresholdItem,
+      resolution: {
+        resolutionType: 'ConditionCleared',
+        leftOpen: true,
+        note: 'Closed - how it closed was not recorded',
+      },
+    };
+
+    const service = reopen(closed, posted, failure);
+    await toConfirm(u);
+    expect(screen.getByTestId('locked-note')).toHaveTextContent('choose Send again or Record without sending');
+    await u.click(screen.getByTestId('record-without-sending'));
+    await screen.findByTestId('status-bar');
+
+    expect(service.commit).toHaveBeenCalledTimes(1);
+    expect(service.commit.mock.calls[0][1]).toMatchObject({
+      reviewId: posted.reviewId,
+      retry: true,
+      sendChoice: 'record-without-sending',
+    });
+  });
+
+  it('a plan with no unfinished review starts a new review as before (must not fire)', async () => {
+    const u = user();
+    const { service } = setup([thresholdItem]);
+    await thresholdToConfirm(u);
+    expect(screen.queryByTestId('locked-note')).toBeNull();
+    await u.click(button('Record decision'));
+    await screen.findByTestId('status-bar');
+    expect((service.commit.mock.calls[0][1] as DecisionReview).retry).toBeUndefined();
   });
 });
 
@@ -941,8 +1249,8 @@ describe('a pinned review is posted exactly as first sent', () => {
   }, 30000);
 });
 
-describe('recording lands on Confirm', () => {
-  it('after Record the closed item is on its Confirm step', async () => {
+describe('recording lands on the finish screen, and Review decision on Confirm', () => {
+  it('after Record the finish screen shows; Review decision puts the closed item on its Confirm step', async () => {
     const u = user();
     const { service } = setup([thresholdItem]);
     await thresholdToConfirm(u);
@@ -950,6 +1258,8 @@ describe('recording lands on Confirm', () => {
     const bar = await screen.findByTestId('status-bar');
     expect(service.commit).toHaveBeenCalledTimes(1);
     await waitFor(() => expect(bar).toHaveFocus());
+    await screen.findByTestId('decision-finish');
+    await u.click(button('Review decision'));
     const confirm = await screen.findByTestId('step-confirm');
     expect(within(confirm).getByTestId('offered-actions')).toHaveTextContent('Approve variance');
     expect(screen.queryByTestId('step-action-send-budget-inquiry')).toBeNull();
@@ -1015,8 +1325,17 @@ describe('what the route says it closed', () => {
     expect((service.commit.mock.calls[0][1] as DecisionReview).alsoResolve).toEqual([OTHER_ID]);
     // The other item was not closed: it is still counted, and the person is told.
     expect(bar).toHaveTextContent('1 other open item left');
-    expect(screen.getByTestId('record-warnings')).toHaveTextContent('An item could not be closed and was left open.');
-    expect(screen.getByTestId('record-warnings').textContent).not.toMatch(/signal_close_failed/);
+    // Warnings follow the other wizards: "with warnings" in the title and the sentence, the words in the warnings section.
+    expect(screen.getByText('Dismissal recorded with warnings')).toBeInTheDocument();
+    expect(screen.getByTestId('decision-finish')).toHaveTextContent('with warnings. See details below.');
+    const warnings = screen.getByTestId('wizard-success-warnings');
+    expect(warnings).toHaveTextContent('An item could not be closed and was left open.');
+    expect(warnings.textContent).not.toMatch(/signal_close_failed/);
+    // The Confirm step behind Review decision still shows them too.
+    await u.click(button('Review decision'));
+    expect(await screen.findByTestId('record-warnings')).toHaveTextContent(
+      'An item could not be closed and was left open.'
+    );
     expect(button('Next open item')).toBeInTheDocument();
   });
 
@@ -1029,7 +1348,10 @@ describe('what the route says it closed', () => {
     const bar = await screen.findByTestId('status-bar');
     expect(bar).toHaveAttribute('data-state', 'Open');
     expect(bar).toHaveTextContent('Inquiry sent, still open');
-    expect(screen.getByTestId('left-open')).toBeInTheDocument();
+    // The finish screen says the item stays open, and so does the Confirm step behind Review decision.
+    expect(await screen.findByTestId('decision-finish')).toHaveTextContent(/open/i);
+    await u.click(button('Review decision'));
+    expect(await screen.findByTestId('left-open')).toBeInTheDocument();
   });
 
   it('an item recorded here is no longer listed as another open item on the item that named it', async () => {

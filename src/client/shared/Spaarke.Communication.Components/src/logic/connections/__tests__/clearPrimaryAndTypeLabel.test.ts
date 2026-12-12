@@ -17,20 +17,25 @@ const GUID = '11111111-1111-1111-1111-111111111111';
 
 // UAC-r2 task 147 r1: a regarding write (clearing the primary moves the communication out of a record) is a re-file
 // through the BFF; `webApi.updateRecord` must never carry it. `refile` stands in for the BFF route. r1c (owner round 36):
-// that route takes ONLY the filing, so the association status is the caller's own `webApi` update, after it.
+// that route takes ONLY the filing, so the association status follows ALONE — task 158 part 3c: through the same BFF route
+// (`statusChange` stands in for it), never `webApi.updateRecord`.
 const webApiUpdate = jest.fn().mockResolvedValue({});
+const statusChange = jest.fn();
 function ctx(refile: jest.Mock) {
   return {
     webApi: { updateRecord: webApiUpdate },
     hostEntity: 'sprk_communication',
     hostRecordId: GUID,
     refileThroughBff: refile,
+    associationStatusThroughBff: statusChange,
   };
 }
 
 beforeEach(() => {
   webApiUpdate.mockReset();
   webApiUpdate.mockResolvedValue({});
+  statusChange.mockReset();
+  statusChange.mockResolvedValue({ documentsLeftBehind: 0 });
 });
 
 describe('clearPrimaryRegarding (item 2 — delete a confirmed denorm-only primary)', () => {
@@ -54,10 +59,43 @@ describe('clearPrimaryRegarding (item 2 — delete a confirmed denorm-only prima
       sprk_regardingrecordurl: null,
       'sprk_RegardingRecordType@odata.bind': null,
     });
-    // … and the status reset is the caller's own update, after it.
-    expect(webApiUpdate).toHaveBeenCalledTimes(1);
-    expect(webApiUpdate).toHaveBeenCalledWith('sprk_communication', GUID, { sprk_associationstatus: null });
-    expect(updateRecord.mock.invocationCallOrder[0]).toBeLessThan(webApiUpdate.mock.invocationCallOrder[0]);
+    // … and the status reset follows ALONE through the BFF (task 158 part 3c), after it; nothing through webApi.
+    expect(statusChange).toHaveBeenCalledTimes(1);
+    expect(statusChange).toHaveBeenCalledWith('sprk_communication', GUID, null);
+    expect(updateRecord.mock.invocationCallOrder[0]).toBeLessThan(statusChange.mock.invocationCallOrder[0]);
+    expect(webApiUpdate).not.toHaveBeenCalled();
+  });
+
+  it('task 158 part 3c: an Undo restores the prior status it is given (Suggested), not null', async () => {
+    const res = await clearPrimaryRegarding(
+      ctx(jest.fn().mockResolvedValue({})),
+      '',
+      jest.fn() as unknown as typeof fetch,
+      100000003
+    );
+
+    expect(res.success).toBe(true);
+    expect(statusChange).toHaveBeenCalledWith('sprk_communication', GUID, 100000003);
+    expect(webApiUpdate).not.toHaveBeenCalled();
+  });
+
+  it('task 158 fix 1 finding 4(a): REFUSES before ANY write when the BFF status change is not wired', async () => {
+    const refile = jest.fn().mockResolvedValue({});
+    const res = await clearPrimaryRegarding(
+      {
+        webApi: { updateRecord: webApiUpdate },
+        hostEntity: 'sprk_communication',
+        hostRecordId: GUID,
+        refileThroughBff: refile,
+      },
+      '',
+      jest.fn() as unknown as typeof fetch
+    );
+
+    expect(res.success).toBe(false);
+    expect(res.error).toContain('not connected to the Spaarke service');
+    expect(refile).not.toHaveBeenCalled();
+    expect(webApiUpdate).not.toHaveBeenCalled();
   });
 
   it('a refused re-file writes nothing — not even the status reset', async () => {
@@ -67,10 +105,11 @@ describe('clearPrimaryRegarding (item 2 — delete a confirmed denorm-only prima
     expect(res.success).toBe(false);
     expect(res.error).toBe('The communication does not exist or is not visible.');
     expect(webApiUpdate).not.toHaveBeenCalled();
+    expect(statusChange).not.toHaveBeenCalled();
   });
 
   it('reports the status reset failing after the filing was cleared', async () => {
-    webApiUpdate.mockRejectedValue(new Error('denied'));
+    statusChange.mockRejectedValue(new Error('denied'));
     const res = await clearPrimaryRegarding(
       ctx(jest.fn().mockResolvedValue({})),
       '',
@@ -78,7 +117,8 @@ describe('clearPrimaryRegarding (item 2 — delete a confirmed denorm-only prima
     );
 
     expect(res.success).toBe(false);
-    expect(res.error).toContain('the review status could not be reset: denied');
+    expect(res.error).toBe('The filing was cleared, but the review status was not reset: denied');
+    expect(res.filingClearedStatusNotReset).toBe(true);
   });
 
   it('REFUSES when the BFF re-file is not wired - nothing goes through webApi (fail closed)', async () => {
@@ -160,9 +200,9 @@ describe('derivePrimaryReview type label (item 1 — "Matter", not "Record")', (
   });
 });
 
-describe('candidate display name (item 3 — parse name from contributor provenance, not the GUID)', () => {
-  // Real provenance shape (spaarkedev1 2026-08-19): the flat candidate carries only a GUID
-  // targetId; the resolved name lives in the contributor's `name="…"` token.
+describe('candidate display values: provenance tokens are not a source of display values', () => {
+  // Provenance shape as stored: the flat candidate carries a GUID targetId and its contributors carry name/number
+  // tokens. Candidate names are resolved through the reader's own access, so none of these tokens is read.
   const prov = JSON.stringify({
     version: 1,
     direction: 'Incoming',
@@ -182,7 +222,7 @@ describe('candidate display name (item 3 — parse name from contributor provena
             rung: 'RecordNameMatch',
             confidence: 0.97,
             provenance:
-              'record-name-match:sprk_matter:where=subject:matched=number:name="Monte Rosa Biotechnology v Spaarke Inc":number="LITG-119896":reason="reference number in subject"',
+              'record-name-match:sprk_matter:where=subject:matched=number:name="Synthetic Matter Name":number="SYN-000001":reason="reference number in subject"',
           },
         ],
       },
@@ -198,7 +238,7 @@ describe('candidate display name (item 3 — parse name from contributor provena
           {
             rung: 'ContactNameMatch',
             confidence: 0.7,
-            provenance: 'contact-name-match:where=body:matched=fullname:name="Ralph Schroeder":reason="name in body"',
+            provenance: 'contact-name-match:where=body:matched=fullname:name="Synthetic Contact":reason="name in body"',
           },
         ],
       },
@@ -206,14 +246,19 @@ describe('candidate display name (item 3 — parse name from contributor provena
     signals: [],
   });
 
-  it('flattens the candidate name/number from the contributor provenance (never the raw GUID)', () => {
+  it('takes no name or number from the contributor tokens: each card is pending on its id', () => {
     const model = derivePrimaryReview(prov, 100000001 /* pending */, [], {});
     const matter = model.candidates.find(c => c.entity === 'sprk_matter');
     const contact = model.candidates.find(c => c.entity === 'contact');
-    expect(matter?.targetName).toBe('Monte Rosa Biotechnology v Spaarke Inc');
-    expect(matter?.recordNumber).toBe('LITG-119896');
-    expect(contact?.targetName).toBe('Ralph Schroeder');
-    // Never the GUID.
-    expect(model.candidates.some(c => c.targetName.includes('-f111-'))).toBe(false);
+    expect(matter).toMatchObject({ targetName: '86335ce3-4c18-f111-8343-7ced8d1dc988', access: 'pending' });
+    expect(matter?.recordNumber).toBeUndefined();
+    expect(contact).toMatchObject({ targetName: '8e9918a9-9021-f111-88b5-7c1e520aa4df', access: 'pending' });
+    const shown = JSON.stringify(model);
+    expect(shown).not.toContain('Synthetic Matter Name');
+    expect(shown).not.toContain('SYN-000001');
+    expect(shown).not.toContain('Synthetic Contact');
+    // The non-display facts still come through: the match reason and the confidence.
+    expect(matter?.matchReason).toBe('Matched reference in subject line');
+    expect(matter?.confidence).toBe(0.97);
   });
 });

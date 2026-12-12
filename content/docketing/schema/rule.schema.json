@@ -1,0 +1,1325 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://schemas.spaarke.com/docketing/1.0/rule.schema.json",
+  "title": "Spaarke docketing rule document, schema v1 (draft)",
+  "description": "One rule version as one canonical JSON document (design 6.1, spec FR-01). Closed: every object is additionalProperties:false and there is no expression language. Identity is by code, never by label (design 6.7). Optional fields have no defaults: an absent field means 'not declared', and optional booleans are const:true flags, so one meaning has one spelling (canonical hash, FR-01). The $defs marked 'Shared' are referenced by catalog, signal-map, calendar and parameters schemas. Rationale and open gaps: projects/spaarke-rules-engine-r1/notes/schema-v1.md.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schemaVersion",
+    "domain",
+    "ruleKey",
+    "version",
+    "title",
+    "ruleType",
+    "assurance",
+    "effective",
+    "governingDate",
+    "scope",
+    "match",
+    "hitPolicy",
+    "slot",
+    "sources"
+  ],
+  "properties": {
+    "schemaVersion": { "$ref": "#/$defs/schemaVersion" },
+    "domain": { "const": "Docketing" },
+    "ruleKey": { "$ref": "#/$defs/ruleKey" },
+    "version": {
+      "type": "integer",
+      "minimum": 1,
+      "description": "Integer version under the stable ruleKey. Published versions are immutable (design 7.1)."
+    },
+    "title": { "$ref": "#/$defs/displayText", "description": "Display only. Never read by evaluation." },
+    "description": { "$ref": "#/$defs/longDisplayText", "description": "Display only. Never read by evaluation." },
+    "ruleType": { "enum": ["DeadlineFamily", "Watch", "CycleSchedule", "FieldDerivation", "Notice"] },
+    "assurance": { "$ref": "#/$defs/assurance" },
+    "migratedFrom": { "$ref": "#/$defs/migratedFrom" },
+    "heliosFrom": { "$ref": "#/$defs/heliosFrom" },
+    "migrationConfidence": { "enum": ["high", "medium", "low"], "description": "FR-11 migration-confidence flag." },
+    "gaps": { "$ref": "#/$defs/gapIds" },
+    "effective": { "$ref": "#/$defs/effective" },
+    "governingDate": { "$ref": "#/$defs/governingDate" },
+    "scope": { "$ref": "#/$defs/scope" },
+    "match": { "$ref": "#/$defs/match" },
+    "hitPolicy": {
+      "enum": ["Unique", "Priority", "Collect"],
+      "description": "DMN hit-policy semantics for the output slot (design 6.1). Every rule in one slot declares the same policy (static analysis)."
+    },
+    "slot": { "$ref": "#/$defs/slotCode" },
+    "priority": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 1000,
+      "description": "Required for hitPolicy Priority, forbidden otherwise. Higher wins."
+    },
+    "members": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 20,
+      "items": { "$ref": "#/$defs/member" },
+      "description": "DeadlineFamily only. Each member is one Task (one sprk_event) of the block."
+    },
+    "closureGroups": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 10,
+      "items": { "$ref": "#/$defs/closureGroup" },
+      "description": "DeadlineFamily only. Each member names exactly one group (member.closureGroup)."
+    },
+    "blockClosingActions": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 10,
+      "items": { "$ref": "#/$defs/blockClosingAction" },
+      "description": "DeadlineFamily only. Actions that close every open member of the whole block (e.g. abandonment)."
+    },
+    "watch": { "$ref": "#/$defs/watch" },
+    "cycle": { "$ref": "#/$defs/cycle" },
+    "outcomes": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 20,
+      "items": { "$ref": "#/$defs/outcome" },
+      "description": "Typed intents from the closed outcome catalog (design 8.1), executed in declared order. Which types a rule type may use is restricted below."
+    },
+    "sources": {
+      "type": "array",
+      "maxItems": 20,
+      "items": { "$ref": "#/$defs/sourceCitation" },
+      "description": "Authority citations (design 7.2). May be empty only on migrated or Helios drafts; publish-time analysis requires them."
+    }
+  },
+  "allOf": [
+    {
+      "if": { "properties": { "hitPolicy": { "const": "Priority" } }, "required": ["hitPolicy"] },
+      "then": { "required": ["priority"] },
+      "else": { "not": { "required": ["priority"] } }
+    },
+    {
+      "if": { "properties": { "assurance": { "const": "migrated-draft" } }, "required": ["assurance"] },
+      "then": { "required": ["migratedFrom"] }
+    },
+    {
+      "if": { "properties": { "assurance": { "const": "helios-draft" } }, "required": ["assurance"] },
+      "then": { "required": ["heliosFrom"] }
+    },
+    {
+      "if": { "properties": { "assurance": { "const": "authored-draft" } }, "required": ["assurance"] },
+      "then": { "properties": { "sources": { "minItems": 1 } } }
+    },
+    {
+      "if": {
+        "properties": { "governingDate": { "properties": { "kind": { "const": "cycleDate" } }, "required": ["kind"] } },
+        "required": ["governingDate"]
+      },
+      "then": { "properties": { "ruleType": { "const": "CycleSchedule" } } }
+    },
+    {
+      "if": { "properties": { "ruleType": { "const": "DeadlineFamily" } }, "required": ["ruleType"] },
+      "then": {
+        "required": ["members", "closureGroups"],
+        "propertyNames": { "not": { "enum": ["watch", "cycle"] } },
+        "properties": {
+          "outcomes": {
+            "items": {
+              "properties": {
+                "type": {
+                  "enum": ["CreateEvent", "CloseEvent", "SupersedeEvent", "CreateRecord", "CreateFamilyMembers"]
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": { "properties": { "ruleType": { "const": "Watch" } }, "required": ["ruleType"] },
+      "then": {
+        "required": ["watch"],
+        "propertyNames": { "not": { "enum": ["members", "closureGroups", "blockClosingActions", "cycle"] } },
+        "properties": {
+          "outcomes": { "items": { "properties": { "type": { "enum": ["CreateEvent", "CloseEvent"] } } } }
+        }
+      }
+    },
+    {
+      "if": { "properties": { "ruleType": { "const": "CycleSchedule" } }, "required": ["ruleType"] },
+      "then": {
+        "required": ["cycle"],
+        "propertyNames": { "not": { "enum": ["members", "closureGroups", "blockClosingActions", "watch", "outcomes"] } }
+      }
+    },
+    {
+      "if": { "properties": { "ruleType": { "const": "FieldDerivation" } }, "required": ["ruleType"] },
+      "then": {
+        "required": ["outcomes"],
+        "propertyNames": { "not": { "enum": ["members", "closureGroups", "blockClosingActions", "watch", "cycle"] } },
+        "properties": {
+          "outcomes": { "items": { "properties": { "type": { "const": "UpdateField" } } } }
+        }
+      }
+    },
+    {
+      "if": { "properties": { "ruleType": { "const": "Notice" } }, "required": ["ruleType"] },
+      "then": {
+        "required": ["outcomes"],
+        "propertyNames": { "not": { "enum": ["members", "closureGroups", "blockClosingActions", "watch", "cycle"] } },
+        "properties": {
+          "outcomes": { "items": { "properties": { "type": { "enum": ["Notify", "Email"] } } } }
+        }
+      }
+    }
+  ],
+  "$defs": {
+    "schemaVersion": { "const": "1.0", "description": "Shared. Schema major.minor of every docketing content file." },
+    "date": {
+      "type": "string",
+      "pattern": "^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])$",
+      "description": "Shared. Office-local calendar date yyyy-MM-dd, no time, no zone. Validity of the day (e.g. Feb 30) is a loader check."
+    },
+    "timestamp": {
+      "type": "string",
+      "pattern": "^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])T([01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9]Z$",
+      "description": "Shared. UTC instant, ISO-8601 with Z, second precision."
+    },
+    "httpsUrl": { "type": "string", "pattern": "^https://[^\\s]+$", "maxLength": 500, "description": "Shared." },
+    "displayText": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 200,
+      "description": "Shared. A label: display only, never read by evaluation or matching."
+    },
+    "longDisplayText": { "type": "string", "minLength": 1, "maxLength": 2000, "description": "Shared. Display only." },
+    "period": {
+      "type": "string",
+      "pattern": "^P(?:[1-9][0-9]{0,2}Y(?:(?:[1-9]|1[01])M)?|(?:[1-9]|1[01])M|[1-9][0-9]{0,3}D)$",
+      "description": "Shared. Unsigned, non-zero, canonical period. Month-based: years and months (months 1-11 when years are present; 12 months is written P1Y), applied as ONE addition of 12*Y+M months, so P1Y6M equals 18 months. Day-based: days only (weeks are written as days). Month and day units never mix in one period (use shiftDays). One spelling per length keeps the content hash canonical (FR-01)."
+    },
+    "assurance": {
+      "enum": ["migrated-draft", "helios-draft", "authored-draft"],
+      "description": "Shared. Every artifact renders as 'draft - not counsel-verified'. 'verified' is deliberately absent in R1 (owner directive, spec A1); adding it is a schema change gated on the counsel workflow."
+    },
+    "migratedFrom": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 200,
+      "uniqueItems": true,
+      "items": { "type": "integer", "minimum": 1 },
+      "description": "Shared. Legacy rule ids (tblRuleDefination) this artifact was assembled from, for traceability."
+    },
+    "heliosFrom": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 50,
+      "uniqueItems": true,
+      "items": { "type": "string", "pattern": "^[a-z][a-z0-9_]*(:[A-Za-z0-9_.-]+)+$", "maxLength": 100 },
+      "description": "Shared. Helios seed references as table:key (e.g. hip_country:CN). Never a Helios engine output."
+    },
+    "gapIds": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 30,
+      "uniqueItems": true,
+      "items": { "type": "string", "pattern": "^[A-Z][A-Z0-9]*-?[0-9]{1,3}$" },
+      "description": "Shared. Open gap ids that affect this artifact (e.g. G11 from the legacy review, SV-07 from notes/schema-v1.md)."
+    },
+    "officeCode": {
+      "type": "string",
+      "pattern": "^[A-Z]{2}$",
+      "description": "Shared. WIPO ST.3 office code (US, EP, WO, EM)."
+    },
+    "officeOrAny": {
+      "type": "string",
+      "pattern": "^([A-Z]{2}|ANY)$",
+      "description": "Shared. ST.3 code, or ANY for an office-independent default."
+    },
+    "ipType": {
+      "enum": ["PATENT", "UTILITY_MODEL", "DESIGN", "TRADEMARK", "SPC"],
+      "description": "Shared. IP fact contract 1.2.0 section 1.1."
+    },
+    "code": {
+      "type": "string",
+      "pattern": "^[A-Z][A-Z0-9_]*$",
+      "maxLength": 64,
+      "description": "Shared. Plain upper-case code (stage, closed reason, role, relation, source)."
+    },
+    "dottedCode": {
+      "type": "string",
+      "pattern": "^[A-Z][A-Z0-9_]*(\\.[A-Z0-9][A-Z0-9_]*)+$",
+      "maxLength": 100,
+      "description": "Shared. Dotted upper-case code, at least two segments."
+    },
+    "actionTypeCode": {
+      "$ref": "#/$defs/dottedCode",
+      "description": "Shared. Action type code from the catalog (e.g. US.PAT.OA.NONFINAL.MAILED). Rules trigger only on these."
+    },
+    "taskTypeCode": {
+      "$ref": "#/$defs/dottedCode",
+      "description": "Shared. Task type code from the catalog (e.g. PAT.RESP.OA, TM.RENEWAL)."
+    },
+    "paramCode": {
+      "$ref": "#/$defs/dottedCode",
+      "description": "Shared. Parameter code resolved per office from a parameter set (e.g. HAGUE.REFUSAL_PERIOD)."
+    },
+    "fictionCode": {
+      "$ref": "#/$defs/dottedCode",
+      "description": "Shared. Notification-fiction code defined in a calendar file (e.g. EPO.R126)."
+    },
+    "hyphenCode": {
+      "type": "string",
+      "pattern": "^[A-Z][A-Z0-9]*(-[A-Z0-9]+)*$",
+      "maxLength": 64,
+      "description": "Shared. Hyphenated upper-case code (catalog ids, slots, templates, reminder sets)."
+    },
+    "ruleKey": {
+      "type": "string",
+      "pattern": "^[A-Z][A-Z0-9]*(-[A-Z0-9]+)+$",
+      "maxLength": 64,
+      "description": "Shared. Stable rule key across versions (e.g. US-PAT-OA-NONFINAL)."
+    },
+    "slotCode": {
+      "$ref": "#/$defs/hyphenCode",
+      "description": "Output slot the hit policy applies to (rules competing for the same output)."
+    },
+    "memberKey": {
+      "type": "string",
+      "pattern": "^[a-z][A-Za-z0-9]{0,31}$",
+      "description": "Shared. Member key inside a rule (ssp, ext1, bar, reportClient)."
+    },
+    "groupCode": {
+      "type": "string",
+      "pattern": "^[A-Z][A-Z0-9_]{0,31}$",
+      "description": "Closure-group code inside a rule (RESPONSE, REPORT)."
+    },
+    "calendarId": {
+      "type": "string",
+      "pattern": "^[A-Z][A-Z0-9_-]{1,31}$",
+      "description": "Shared. Calendar id (USPTO, EPO, EPO-MUNICH)."
+    },
+    "purposeKey": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9]*(-[a-z0-9]+)*$",
+      "maxLength": 64,
+      "description": "Field-mapping purpose key (design 8.6, D-DK-23)."
+    },
+    "factName": {
+      "type": "string",
+      "pattern": "^[a-z][A-Za-z0-9]{0,63}$",
+      "description": "Shared. Name of a fact an Action type declares (catalog) or a signal extracts."
+    },
+    "factPath": {
+      "type": "string",
+      "pattern": "^(asset|action|derived)(\\.[a-z][A-Za-z0-9]*)+$",
+      "maxLength": 120,
+      "description": "Shared. Path to a declared, typed attribute: asset.* (IP fact contract), action.* (the triggering Action and its declared facts) or derived.* (a named, unit-tested function in code). No task.* namespace: rules never read a Task's subject or status (FR-06, FR-08)."
+    },
+    "assetDateFact": {
+      "type": "string",
+      "pattern": "^asset(\\.[a-z][A-Za-z0-9]*)*\\.(dates\\.[a-z][A-Za-z0-9]*|[a-z][A-Za-z0-9]*Date)$",
+      "maxLength": 120,
+      "description": "Shared. A date-typed asset fact (asset.dates.filing, asset.parent.dates.filing, asset.family.earliestPriorityDate). Existence and type are validator checks against the fact contract."
+    },
+    "codeValue": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:/-]*$",
+      "maxLength": 64,
+      "description": "A literal compared in a match test. No spaces: labels and free text cannot be expressed (design 6.7)."
+    },
+    "gate": { "enum": ["Auto", "Confirm", "Draft", "Manual"], "description": "Shared. Gate class (design 8.1)." },
+    "completionOutcome": {
+      "enum": ["Completed", "Extended", "Waived", "Abandoned", "Missed", "NotApplicable"],
+      "description": "Shared. Task completion outcome (FR-07, design 5.2)."
+    },
+    "closeMode": {
+      "enum": ["quick", "confirm", "decision"],
+      "description": "Shared. Minimum close mode of a Task (design 8.7)."
+    },
+    "taskClass": {
+      "enum": ["Mandatory", "Recommended", "Optional"],
+      "description": "Classification fixed by the pack (FR-26)."
+    },
+    "decisionFlow": {
+      "$ref": "#/$defs/code",
+      "description": "Guided decision flow for a decision close (e.g. PCT_NATIONAL_PHASE, RENEWAL_PAY_OR_ABANDON)."
+    },
+    "reminderSetCode": {
+      "$ref": "#/$defs/hyphenCode",
+      "description": "Reminder-set code defined in a parameter set (design 8.3)."
+    },
+    "sourceCitation": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["authorityCode", "part", "locator"],
+      "properties": {
+        "authorityCode": {
+          "type": "string",
+          "pattern": "^[A-Z0-9][A-Z0-9._-]*$",
+          "maxLength": 64,
+          "description": "Authority document code (35USC133, MPEP-710.02E, EPC-R126)."
+        },
+        "edition": { "type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]*$", "maxLength": 32 },
+        "part": {
+          "enum": ["trigger", "offset", "extension", "exception", "general"],
+          "description": "Which rule part the passage supports (design 7.2)."
+        },
+        "member": { "$ref": "#/$defs/memberKey" },
+        "locator": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200,
+          "description": "Passage locator, e.g. '35 U.S.C. 133'."
+        },
+        "quote": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4000,
+          "description": "Verbatim passage. Publish checks it occurs literally in the stored source (design 7.2)."
+        },
+        "url": { "$ref": "#/$defs/httpsUrl" }
+      },
+      "description": "Shared. One authority citation."
+    },
+    "effective": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["from"],
+      "properties": {
+        "from": { "$ref": "#/$defs/date" },
+        "to": { "$ref": "#/$defs/date", "description": "Inclusive last day. Absent means open-ended." }
+      },
+      "description": "Shared. Effective window, matched against the governing date (design 7.1)."
+    },
+    "governingDate": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind"],
+      "properties": {
+        "kind": { "enum": ["actionBaseDate", "assetDate", "cycleDate"] },
+        "fact": { "$ref": "#/$defs/assetDateFact" }
+      },
+      "allOf": [
+        {
+          "if": { "properties": { "kind": { "const": "assetDate" } }, "required": ["kind"] },
+          "then": { "required": ["fact"] },
+          "else": { "not": { "required": ["fact"] } }
+        }
+      ],
+      "description": "Date that selects the rule version (legacy review R11, FR-03). cycleDate is CycleSchedule only."
+    },
+    "scope": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["offices", "ipTypes"],
+      "properties": {
+        "offices": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 200,
+          "uniqueItems": true,
+          "items": { "$ref": "#/$defs/officeOrAny" }
+        },
+        "ipTypes": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 5,
+          "uniqueItems": true,
+          "items": { "$ref": "#/$defs/ipType" }
+        }
+      },
+      "allOf": [
+        {
+          "if": { "properties": { "offices": { "contains": { "const": "ANY" } } }, "required": ["offices"] },
+          "then": { "properties": { "offices": { "maxItems": 1 } } }
+        }
+      ],
+      "description": "Index keys (FR-13). Finer applicability uses match tests."
+    },
+    "match": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["trigger", "tests"],
+      "properties": {
+        "trigger": { "$ref": "#/$defs/actionTypeCode" },
+        "tests": {
+          "type": "array",
+          "maxItems": 20,
+          "items": { "$ref": "#/$defs/test" },
+          "description": "Conjunction of unary tests. Empty means the trigger and scope alone decide."
+        }
+      }
+    },
+    "test": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["attr", "test"],
+      "properties": {
+        "attr": { "$ref": "#/$defs/factPath" },
+        "test": { "enum": ["in", "notIn", "bool", "range", "isNull"] },
+        "values": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 200,
+          "uniqueItems": true,
+          "items": { "oneOf": [{ "$ref": "#/$defs/codeValue" }, { "type": "integer" }] }
+        },
+        "matchesNull": {
+          "type": "boolean",
+          "description": "notIn only: whether a null (not applicable) fact matches (legacy G11)."
+        },
+        "value": { "type": "boolean" },
+        "min": { "oneOf": [{ "$ref": "#/$defs/date" }, { "type": "integer" }] },
+        "max": { "oneOf": [{ "$ref": "#/$defs/date" }, { "type": "integer" }] },
+        "minInclusive": { "type": "boolean" },
+        "maxInclusive": { "type": "boolean" }
+      },
+      "allOf": [
+        {
+          "if": { "properties": { "test": { "const": "in" } }, "required": ["test"] },
+          "then": { "required": ["values"], "propertyNames": { "enum": ["attr", "test", "values"] } }
+        },
+        {
+          "if": { "properties": { "test": { "const": "notIn" } }, "required": ["test"] },
+          "then": {
+            "required": ["values", "matchesNull"],
+            "propertyNames": { "enum": ["attr", "test", "values", "matchesNull"] }
+          }
+        },
+        {
+          "if": { "properties": { "test": { "enum": ["bool", "isNull"] } }, "required": ["test"] },
+          "then": { "required": ["value"], "propertyNames": { "enum": ["attr", "test", "value"] } }
+        },
+        {
+          "if": { "properties": { "test": { "const": "range" } }, "required": ["test"] },
+          "then": {
+            "propertyNames": { "enum": ["attr", "test", "min", "max", "minInclusive", "maxInclusive"] },
+            "anyOf": [{ "required": ["min"] }, { "required": ["max"] }],
+            "dependentRequired": {
+              "min": ["minInclusive"],
+              "max": ["maxInclusive"],
+              "minInclusive": ["min"],
+              "maxInclusive": ["max"]
+            }
+          }
+        }
+      ],
+      "description": "Unary test over one declared attribute (FR-01). Null semantics: in, bool and range never match a null fact; isNull tests it; notIn declares matchesNull. A missing (unknown) fact is 'cannot evaluate' (FR-03), never a match."
+    },
+    "dateRefKind": {
+      "enum": ["actionBaseDate", "assetDate", "firstNonEmpty", "memberDate", "linkDate", "ruleOutput"],
+      "description": "actionBaseDate: base date of the Action that activated the rule or member. assetDate: one asset date fact. firstNonEmpty: fact, else orElse (priority else filing). memberDate: a member of the same block (due or completion). linkDate: the date of the right's link of a link type (a related asset's date). ruleOutput: another rule's computed member date (org rules, R2)."
+    },
+    "dateRefRules": {
+      "allOf": [
+        {
+          "if": { "properties": { "kind": { "const": "actionBaseDate" } }, "required": ["kind"] },
+          "then": {
+            "propertyNames": {
+              "not": { "enum": ["fact", "orElse", "member", "date", "basis", "linkTypeCode", "select", "ruleKey"] }
+            }
+          }
+        },
+        {
+          "if": { "properties": { "kind": { "const": "assetDate" } }, "required": ["kind"] },
+          "then": {
+            "required": ["fact"],
+            "propertyNames": {
+              "not": { "enum": ["orElse", "member", "date", "basis", "linkTypeCode", "select", "ruleKey"] }
+            }
+          }
+        },
+        {
+          "if": { "properties": { "kind": { "const": "firstNonEmpty" } }, "required": ["kind"] },
+          "then": {
+            "required": ["fact", "orElse"],
+            "propertyNames": { "not": { "enum": ["member", "date", "basis", "linkTypeCode", "select", "ruleKey"] } }
+          }
+        },
+        {
+          "if": { "properties": { "kind": { "const": "memberDate" } }, "required": ["kind"] },
+          "then": {
+            "required": ["member", "date"],
+            "propertyNames": { "not": { "enum": ["fact", "orElse", "linkTypeCode", "select", "ruleKey"] } },
+            "if": { "properties": { "date": { "const": "due" } }, "required": ["date"] },
+            "then": { "required": ["basis"] },
+            "else": { "not": { "required": ["basis"] } }
+          }
+        },
+        {
+          "if": { "properties": { "kind": { "const": "linkDate" } }, "required": ["kind"] },
+          "then": {
+            "required": ["linkTypeCode", "select"],
+            "propertyNames": { "not": { "enum": ["fact", "orElse", "member", "date", "basis", "ruleKey"] } }
+          }
+        },
+        {
+          "if": { "properties": { "kind": { "const": "ruleOutput" } }, "required": ["kind"] },
+          "then": {
+            "required": ["ruleKey", "member", "basis"],
+            "propertyNames": { "not": { "enum": ["fact", "orElse", "date", "linkTypeCode", "select"] } }
+          }
+        }
+      ],
+      "description": "Per-kind required and forbidden reference fields, shared by the anchor step, earliestOf, latestOf, cap and the cycle base."
+    },
+    "step": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["op"],
+      "properties": {
+        "op": {
+          "enum": [
+            "anchor",
+            "plus",
+            "minus",
+            "shiftDays",
+            "endOfMonth",
+            "anniversary",
+            "earliestOf",
+            "latestOf",
+            "window",
+            "cap",
+            "roll",
+            "notificationFiction",
+            "graceAfter"
+          ],
+          "description": "Closed operator set (FR-01). Reserved in v1 and rejected: plusBusinessDays, nextFixedDate, statedPeriod; anchor kind actionFactDate."
+        },
+        "kind": { "$ref": "#/$defs/dateRefKind" },
+        "fact": { "$ref": "#/$defs/assetDateFact" },
+        "orElse": { "$ref": "#/$defs/assetDateFact" },
+        "member": { "$ref": "#/$defs/memberKey" },
+        "date": { "enum": ["due", "completion"] },
+        "basis": {
+          "enum": ["computed", "rolled"],
+          "description": "For a due date: the unrolled computed date or the rolled date. Never defaulted."
+        },
+        "linkTypeCode": { "$ref": "#/$defs/code" },
+        "select": { "enum": ["earliest", "latest"] },
+        "ruleKey": { "$ref": "#/$defs/ruleKey" },
+        "period": { "$ref": "#/$defs/period" },
+        "param": { "$ref": "#/$defs/paramCode" },
+        "sign": { "enum": ["plus", "minus"] },
+        "days": { "type": "integer", "minimum": -31, "maximum": 31, "not": { "const": 0 } },
+        "of": { "$ref": "#/$defs/assetDateFact" },
+        "strict": { "type": "boolean" },
+        "leapDay": { "enum": ["feb28", "mar1"] },
+        "whenNull": { "enum": ["ignore", "cannotEvaluate"] },
+        "edge": { "const": "open" },
+        "from": { "enum": ["anchor", "value"] },
+        "mode": { "enum": ["forward", "none", "backward"] },
+        "calendar": { "$ref": "#/$defs/calendarId" },
+        "fiction": { "$ref": "#/$defs/fictionCode" }
+      },
+      "allOf": [
+        {
+          "not": {
+            "properties": { "op": { "enum": ["plusBusinessDays", "nextFixedDate", "statedPeriod"] } },
+            "required": ["op"]
+          },
+          "description": "Reserved operators (legacy review R6 c, d, e): the name is held for a later minor version so it never means anything else."
+        },
+        {
+          "not": { "properties": { "kind": { "const": "actionFactDate" } }, "required": ["kind"] },
+          "description": "Reserved anchor kind (legacy review R6 f)."
+        },
+        { "$ref": "#/$defs/dateRefRules" },
+        {
+          "if": { "properties": { "op": { "const": "anchor" } }, "required": ["op"] },
+          "then": {
+            "required": ["kind"],
+            "propertyNames": {
+              "enum": ["op", "kind", "fact", "orElse", "member", "date", "basis", "linkTypeCode", "select", "ruleKey"]
+            }
+          }
+        },
+        {
+          "if": { "properties": { "op": { "enum": ["plus", "minus", "graceAfter"] } }, "required": ["op"] },
+          "then": {
+            "propertyNames": { "enum": ["op", "period", "param"] },
+            "oneOf": [{ "required": ["period"] }, { "required": ["param"] }]
+          }
+        },
+        {
+          "if": { "properties": { "op": { "const": "shiftDays" } }, "required": ["op"] },
+          "then": { "required": ["days"], "propertyNames": { "enum": ["op", "days"] } }
+        },
+        {
+          "if": { "properties": { "op": { "const": "endOfMonth" } }, "required": ["op"] },
+          "then": { "propertyNames": { "enum": ["op"] } }
+        },
+        {
+          "if": { "properties": { "op": { "const": "anniversary" } }, "required": ["op"] },
+          "then": {
+            "required": ["of", "strict", "leapDay"],
+            "propertyNames": { "enum": ["op", "of", "strict", "leapDay"] }
+          }
+        },
+        {
+          "if": { "properties": { "op": { "enum": ["earliestOf", "latestOf", "cap"] } }, "required": ["op"] },
+          "then": {
+            "required": ["kind", "whenNull"],
+            "propertyNames": {
+              "enum": [
+                "op",
+                "kind",
+                "fact",
+                "orElse",
+                "member",
+                "date",
+                "basis",
+                "linkTypeCode",
+                "select",
+                "ruleKey",
+                "period",
+                "param",
+                "sign",
+                "whenNull"
+              ]
+            },
+            "not": { "required": ["period", "param"] },
+            "dependentRequired": { "period": ["sign"], "param": ["sign"] },
+            "if": { "required": ["sign"] },
+            "then": { "anyOf": [{ "required": ["period"] }, { "required": ["param"] }] }
+          }
+        },
+        {
+          "if": { "properties": { "op": { "const": "window" } }, "required": ["op"] },
+          "then": {
+            "required": ["edge", "sign", "from"],
+            "propertyNames": { "enum": ["op", "edge", "period", "param", "sign", "from"] },
+            "oneOf": [{ "required": ["period"] }, { "required": ["param"] }]
+          }
+        },
+        {
+          "if": { "properties": { "op": { "const": "roll" } }, "required": ["op"] },
+          "then": {
+            "required": ["mode"],
+            "propertyNames": { "enum": ["op", "mode", "calendar"] },
+            "if": { "properties": { "mode": { "const": "none" } }, "required": ["mode"] },
+            "then": { "not": { "required": ["calendar"] } },
+            "else": { "required": ["calendar"] }
+          }
+        },
+        {
+          "if": { "properties": { "op": { "const": "notificationFiction" } }, "required": ["op"] },
+          "then": { "required": ["fiction", "calendar"], "propertyNames": { "enum": ["op", "fiction", "calendar"] } }
+        }
+      ],
+      "description": "One step of a date formula. Flat scalar fields only, so a formula sits at nesting depth 5 at most (FR-01)."
+    },
+    "formula": {
+      "type": "array",
+      "minItems": 2,
+      "maxItems": 12,
+      "prefixItems": [
+        {
+          "$ref": "#/$defs/step",
+          "properties": { "op": { "const": "anchor" } },
+          "description": "Every formula starts at its anchor."
+        }
+      ],
+      "items": {
+        "$ref": "#/$defs/step",
+        "not": { "properties": { "op": { "const": "anchor" } }, "required": ["op"] },
+        "description": "One anchor per formula: no chaining from a running value."
+      },
+      "allOf": [
+        {
+          "contains": { "properties": { "op": { "const": "roll" } }, "required": ["op"] },
+          "minContains": 1,
+          "maxContains": 1
+        },
+        {
+          "contains": { "properties": { "op": { "enum": ["plus", "minus"] } }, "required": ["op"] },
+          "minContains": 0,
+          "maxContains": 1
+        },
+        {
+          "contains": { "properties": { "op": { "const": "graceAfter" } }, "required": ["op"] },
+          "minContains": 0,
+          "maxContains": 1
+        },
+        {
+          "contains": { "properties": { "op": { "const": "window" } }, "required": ["op"] },
+          "minContains": 0,
+          "maxContains": 1
+        },
+        {
+          "contains": { "properties": { "op": { "const": "notificationFiction" } }, "required": ["op"] },
+          "minContains": 0,
+          "maxContains": 1
+        },
+        {
+          "contains": { "properties": { "op": { "const": "endOfMonth" } }, "required": ["op"] },
+          "minContains": 0,
+          "maxContains": 1
+        },
+        {
+          "contains": { "properties": { "op": { "const": "shiftDays" } }, "required": ["op"] },
+          "minContains": 0,
+          "maxContains": 1
+        }
+      ],
+      "description": "Flat ordered step list (design 6.1). Structural rules here: anchor first and only once; exactly one roll (explicit 'none' allowed); at most one plus/minus, so the offset is always from the anchor; at most one of each adjustment. Ordering rules the validator (task 105) enforces: notificationFiction (if any) directly after the anchor; plus/minus next; then shiftDays, endOfMonth, anniversary, graceAfter, window, earliestOf/latestOf/cap; roll last."
+    },
+    "activation": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["on"],
+      "properties": {
+        "on": { "enum": ["trigger", "action", "missed", "outcome"] },
+        "actionTypeCode": { "$ref": "#/$defs/actionTypeCode" },
+        "member": { "$ref": "#/$defs/memberKey" },
+        "outcome": { "$ref": "#/$defs/completionOutcome" }
+      },
+      "allOf": [
+        {
+          "if": { "properties": { "on": { "const": "trigger" } }, "required": ["on"] },
+          "then": { "propertyNames": { "enum": ["on"] } }
+        },
+        {
+          "if": { "properties": { "on": { "const": "action" } }, "required": ["on"] },
+          "then": { "required": ["actionTypeCode"], "propertyNames": { "enum": ["on", "actionTypeCode"] } }
+        },
+        {
+          "if": { "properties": { "on": { "const": "missed" } }, "required": ["on"] },
+          "then": { "required": ["member"], "propertyNames": { "enum": ["on", "member"] } }
+        },
+        {
+          "if": { "properties": { "on": { "const": "outcome" } }, "required": ["on"] },
+          "then": { "required": ["member", "outcome"], "propertyNames": { "enum": ["on", "member", "outcome"] } }
+        }
+      ],
+      "description": "When a member becomes live (FR-04): with the block on the rule's trigger; on a later Action of the block (a remedy anchored on a new Action); on Missed(member), i.e. the system TaskMissed Action for that member; or on Outcome(member, value) inside the same block (design 8.8)."
+    },
+    "member": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["key", "taskType", "class", "closureGroup", "closeMode", "activation", "gate", "formula"],
+      "properties": {
+        "key": { "$ref": "#/$defs/memberKey" },
+        "taskType": { "$ref": "#/$defs/taskTypeCode" },
+        "class": { "$ref": "#/$defs/taskClass" },
+        "closureGroup": {
+          "$ref": "#/$defs/groupCode",
+          "description": "Exactly one group per member, by construction."
+        },
+        "closeMode": { "$ref": "#/$defs/closeMode" },
+        "decisionFlow": { "$ref": "#/$defs/decisionFlow" },
+        "activation": { "$ref": "#/$defs/activation" },
+        "gate": { "$ref": "#/$defs/gate" },
+        "formula": { "$ref": "#/$defs/formula" },
+        "terminal": { "const": true, "description": "The statutory bar of its group. Absent means not terminal." },
+        "finalDueMember": {
+          "$ref": "#/$defs/memberKey",
+          "description": "Member whose date this Task shows as its final due date (sprk_finalduedate). Must be terminal in the same group (static check)."
+        },
+        "reminders": { "$ref": "#/$defs/reminderSetCode" }
+      },
+      "allOf": [
+        {
+          "if": { "properties": { "closeMode": { "const": "decision" } }, "required": ["closeMode"] },
+          "then": { "required": ["decisionFlow"] },
+          "else": { "not": { "required": ["decisionFlow"] } }
+        }
+      ]
+    },
+    "closingAction": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["actionTypeCode", "closeOutcome", "target"],
+      "properties": {
+        "actionTypeCode": { "$ref": "#/$defs/actionTypeCode" },
+        "closeOutcome": {
+          "enum": ["Completed", "NotApplicable", "Extended"],
+          "description": "Completed and Extended take the Action's base date as the completion date (legacy review R4, Helios R4)."
+        },
+        "target": {
+          "enum": ["allOpen", "earliestOpen"],
+          "description": "allOpen closes every open member of the group; earliestOpen closes the current tier only."
+        }
+      },
+      "allOf": [
+        {
+          "if": { "properties": { "closeOutcome": { "const": "Extended" } }, "required": ["closeOutcome"] },
+          "then": { "properties": { "target": { "const": "earliestOpen" } } }
+        }
+      ],
+      "description": "An Action that closes members of a group. Extended + earliestOpen is the 'extension filed' step: the current tier closes as Extended and the next tier becomes the working date (FR-05)."
+    },
+    "blockClosingAction": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["actionTypeCode", "closeOutcome"],
+      "properties": {
+        "actionTypeCode": { "$ref": "#/$defs/actionTypeCode" },
+        "closeOutcome": { "enum": ["Completed", "NotApplicable"] }
+      }
+    },
+    "closureGroup": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["code", "policy", "closeGate"],
+      "properties": {
+        "code": { "$ref": "#/$defs/groupCode" },
+        "policy": {
+          "enum": ["firstCompletes", "each", "closedByAction"],
+          "description": "firstCompletes: completing any member closes the rest as 'Closed by block'. each: members close on their own. closedByAction: members close only through closingActions (design 6.2)."
+        },
+        "closeGate": {
+          "enum": ["Auto", "Confirm"],
+          "description": "Gate on the automatic sibling and Action closes of this group."
+        },
+        "closingActions": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 10,
+          "items": { "$ref": "#/$defs/closingAction" }
+        },
+        "inferred": {
+          "const": true,
+          "description": "The group was inferred by migration from legacy label pairs (design 12.1)."
+        },
+        "reviewed": { "const": true, "description": "A reviewer has confirmed the inferred group." }
+      },
+      "allOf": [
+        {
+          "if": { "properties": { "policy": { "const": "closedByAction" } }, "required": ["policy"] },
+          "then": { "required": ["closingActions"] }
+        },
+        { "dependentRequired": { "reviewed": ["inferred"] } },
+        {
+          "if": { "required": ["inferred"], "not": { "required": ["reviewed"] } },
+          "then": { "properties": { "closeGate": { "const": "Confirm" } } },
+          "description": "An inferred, unreviewed closure group runs in confirm mode (design 12.1)."
+        }
+      ]
+    },
+    "watch": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["taskType", "class", "gate", "closeMode", "formula", "confirmingActions"],
+      "properties": {
+        "taskType": { "$ref": "#/$defs/taskTypeCode" },
+        "class": { "$ref": "#/$defs/taskClass" },
+        "gate": { "$ref": "#/$defs/gate" },
+        "closeMode": { "enum": ["quick", "confirm"] },
+        "formula": { "$ref": "#/$defs/formula", "description": "The lapses-on date." },
+        "confirmingActions": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 10,
+          "uniqueItems": true,
+          "items": { "$ref": "#/$defs/actionTypeCode" },
+          "description": "Actions that close the watch as 'confirmed'."
+        },
+        "lapseAction": {
+          "$ref": "#/$defs/actionTypeCode",
+          "description": "System Action recorded when the window lapses with no confirming Action. Absent: the watch closes as 'lapsed' and records nothing else."
+        },
+        "reminders": { "$ref": "#/$defs/reminderSetCode" }
+      },
+      "description": "Silent-close window (design 6.3): an 'expected by / lapses on' item that closes on a confirming Action or on lapse, and records which."
+    },
+    "rollSpec": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["mode"],
+      "properties": {
+        "mode": { "enum": ["forward", "none", "backward"] },
+        "calendar": { "$ref": "#/$defs/calendarId" }
+      },
+      "if": { "properties": { "mode": { "const": "none" } }, "required": ["mode"] },
+      "then": { "not": { "required": ["calendar"] } },
+      "else": { "required": ["calendar"] }
+    },
+    "cycleBase": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind"],
+      "properties": {
+        "kind": { "enum": ["actionBaseDate", "assetDate", "firstNonEmpty"] },
+        "fact": { "$ref": "#/$defs/assetDateFact" },
+        "orElse": { "$ref": "#/$defs/assetDateFact" },
+        "shiftDays": {
+          "type": "integer",
+          "minimum": -31,
+          "maximum": 31,
+          "not": { "const": 0 },
+          "description": "Helios 'Filing Date (-1 Day)' variants."
+        }
+      },
+      "allOf": [{ "$ref": "#/$defs/dateRefRules" }],
+      "description": "CycleSchedule parameter 1: base date, with first-non-empty and minus-one-day variants. The fixed month/day variant waits for the reserved nextFixedDate."
+    },
+    "cycle": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "periodKind",
+        "granularity",
+        "base",
+        "firstTermNumber",
+        "firstPeriod",
+        "until",
+        "endOfMonth",
+        "roll",
+        "dueTaskType",
+        "class",
+        "gate",
+        "closeMode"
+      ],
+      "properties": {
+        "periodKind": {
+          "enum": ["ANNUITY", "RENEWAL_TERM", "MAINTENANCE"],
+          "description": "IP fact contract W3 periodKind."
+        },
+        "granularity": {
+          "enum": ["right", "designItem", "class"],
+          "description": "One series per right, per design item or per trademark class (contract W3)."
+        },
+        "base": { "$ref": "#/$defs/cycleBase" },
+        "firstTermNumber": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 100,
+          "description": "Parameter 3: number of the first term."
+        },
+        "firstPeriod": {
+          "$ref": "#/$defs/period",
+          "description": "Parameter 2: base to the first due date (legacy G10: may differ from period)."
+        },
+        "period": {
+          "$ref": "#/$defs/period",
+          "description": "Parameter 4: recurrence. Each later due date is the previous period's UNROLLED due date plus this period (FR-04)."
+        },
+        "instalments": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 60,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["term", "offset"],
+            "properties": {
+              "term": { "type": "integer", "minimum": 0, "maximum": 100 },
+              "offset": { "$ref": "#/$defs/period" }
+            }
+          },
+          "description": "Irregular series as an explicit table: term number to offset from the base (legacy G10). Replaces period."
+        },
+        "until": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["kind"],
+          "properties": {
+            "kind": { "enum": ["count", "assetDate"] },
+            "count": { "type": "integer", "minimum": 1, "maximum": 100 },
+            "fact": { "$ref": "#/$defs/assetDateFact" }
+          },
+          "allOf": [
+            {
+              "if": { "properties": { "kind": { "const": "count" } }, "required": ["kind"] },
+              "then": { "required": ["count"], "propertyNames": { "enum": ["kind", "count"] } },
+              "else": { "required": ["fact"], "propertyNames": { "enum": ["kind", "fact"] } }
+            }
+          ],
+          "description": "Parameter 5 (legacy G6): stop after a count of terms, or at the last cycle date on or before an asset date (maximum term, expiry). Required: no unbounded series."
+        },
+        "grace": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["period", "asTier"],
+          "properties": {
+            "period": { "$ref": "#/$defs/period" },
+            "asTier": {
+              "type": "boolean",
+              "description": "true: the grace end is its own Task (a second tier); false: it is the period's grace end date only."
+            }
+          },
+          "description": "Parameter 6: grace after the unrolled due date."
+        },
+        "windowOpenBefore": {
+          "$ref": "#/$defs/period",
+          "description": "Parameter 7: earliest payable date, before the unrolled due date."
+        },
+        "graceAndWindowFrom": {
+          "enum": ["anchor", "due"],
+          "description": "Where the grace end and the window opening count from (review R4c-3). anchor (the default when absent): the base plus the due offset plus or minus the grace or window period in one step, so a due date clamped to a short month does not move them (maintenance fees, 37 CFR 1.362(e) anniversary). due: the computed (clamped, unrolled) due date plus or minus the period (trademarks, 15 USC 1059(a) 'after the end of' the period)."
+        },
+        "endOfMonth": {
+          "type": "boolean",
+          "description": "Parameter 8: move each due date to the last day of its month."
+        },
+        "roll": {
+          "$ref": "#/$defs/rollSpec",
+          "description": "Parameter 9: roll of due, grace end and window open. The unrolled date is kept and drives the next cycle."
+        },
+        "startStageCodes": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 10,
+          "uniqueItems": true,
+          "items": { "$ref": "#/$defs/code" },
+          "description": "Parameter 10: the series starts only once the right is at one of these stages (FILED, PUBLISHED, GRANTED, REGISTERED)."
+        },
+        "accumulatedAtGrant": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["mode", "dueOffset"],
+          "properties": {
+            "mode": {
+              "enum": ["toGrantDate", "grantDateOnly", "byTerms", "yearBeforeGrant"],
+              "description": "The four Helios modes."
+            },
+            "dueOffset": { "$ref": "#/$defs/period" },
+            "termCount": { "type": "integer", "minimum": 1, "maximum": 50 }
+          },
+          "if": { "properties": { "mode": { "const": "byTerms" } }, "required": ["mode"] },
+          "then": { "required": ["termCount"] },
+          "else": { "not": { "required": ["termCount"] } },
+          "description": "Parameter 11: terms that fell due before grant are payable together after grant."
+        },
+        "termsPerBlock": {
+          "type": "integer",
+          "minimum": 2,
+          "maximum": 20,
+          "description": "Parameter 12: several terms payable together (MX: 5)."
+        },
+        "feeDependsOn": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 5,
+          "uniqueItems": true,
+          "items": { "enum": ["claims", "designatedStates", "classes", "designs", "entitySize"] },
+          "description": "Parameter 13: the fee (not the date) depends on these facts. A label for the Task only; fees are out of scope."
+        },
+        "inheritPaidTermsFromParent": {
+          "const": true,
+          "description": "Parameter 14a: terms paid at the procedural parent (EP, WO) count for this right."
+        },
+        "paidOtherChannelBeforeServiceStart": {
+          "const": true,
+          "description": "Parameter 14b: terms due before the renewal service start date resolve to 'paid by another channel' (contract 1.2.0 renewalInstruction)."
+        },
+        "appliesWhenCycleDate": {
+          "type": "object",
+          "additionalProperties": false,
+          "minProperties": 1,
+          "properties": {
+            "from": { "$ref": "#/$defs/date" },
+            "to": { "$ref": "#/$defs/date" }
+          },
+          "description": "Legacy G8: this rule produces only cycles whose unrolled due date falls in this range (regime split on the cycle date)."
+        },
+        "dueTaskType": { "$ref": "#/$defs/taskTypeCode" },
+        "instructionTaskType": { "$ref": "#/$defs/taskTypeCode" },
+        "instructionLead": {
+          "$ref": "#/$defs/period",
+          "description": "Instruction deadline before the unrolled due date (contract W3 instructionDeadline)."
+        },
+        "instructionCloseMode": {
+          "$ref": "#/$defs/closeMode",
+          "description": "Close mode of the instruction Task. The pay-or-abandon decision is a decision close here (contract 1.2.0 section 3.4)."
+        },
+        "class": { "$ref": "#/$defs/taskClass" },
+        "gate": { "$ref": "#/$defs/gate" },
+        "closeMode": { "$ref": "#/$defs/closeMode", "description": "Close mode of the due-date Task." },
+        "decisionFlow": {
+          "$ref": "#/$defs/decisionFlow",
+          "description": "Required when either close mode is decision."
+        },
+        "reminders": { "$ref": "#/$defs/reminderSetCode" }
+      },
+      "allOf": [
+        { "oneOf": [{ "required": ["period"] }, { "required": ["instalments"] }] },
+        {
+          "dependentRequired": {
+            "instructionTaskType": ["instructionLead", "instructionCloseMode"],
+            "instructionLead": ["instructionTaskType"],
+            "instructionCloseMode": ["instructionTaskType"]
+          }
+        },
+        {
+          "if": {
+            "anyOf": [
+              { "properties": { "closeMode": { "const": "decision" } }, "required": ["closeMode"] },
+              {
+                "properties": { "instructionCloseMode": { "const": "decision" } },
+                "required": ["instructionCloseMode"]
+              }
+            ]
+          },
+          "then": { "required": ["decisionFlow"] },
+          "else": { "not": { "required": ["decisionFlow"] } }
+        }
+      ],
+      "description": "CycleSchedule (design 6.5, FR-04, Helios review 5.4 parameters 1-14). The full series is computed read-only on demand; only the next period is materialized. The current period is computable from the base as of a date with no completion history."
+    },
+    "outcome": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["type", "gate"],
+      "properties": {
+        "type": {
+          "enum": [
+            "CreateEvent",
+            "CloseEvent",
+            "SupersedeEvent",
+            "UpdateField",
+            "CreateRecord",
+            "CreateFamilyMembers",
+            "Notify",
+            "Email"
+          ],
+          "description": "R1 outcome catalog (design 8.1, FR-18). Reserved and rejected in v1: UpdateRecordFamily (R2), CalendarEntry (Phase 4), CreateTodo (Todo-rules domain)."
+        },
+        "gate": { "$ref": "#/$defs/gate" },
+        "eventKind": { "const": "SystemAction" },
+        "actionTypeCode": { "$ref": "#/$defs/actionTypeCode" },
+        "taskTypes": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 20,
+          "uniqueItems": true,
+          "items": { "$ref": "#/$defs/taskTypeCode" }
+        },
+        "closeOutcome": { "enum": ["Completed", "NotApplicable"] },
+        "field": {
+          "type": "string",
+          "pattern": "^asset(\\.[a-z][A-Za-z0-9]*)+$",
+          "maxLength": 120,
+          "description": "Allow-listed field (validator checks the allow-list, design 8.2)."
+        },
+        "valueKind": { "enum": ["code", "boolean", "integer", "date"] },
+        "value": { "type": ["string", "boolean", "integer"] },
+        "formula": { "$ref": "#/$defs/formula" },
+        "recordKind": { "$ref": "#/$defs/code" },
+        "filingTypeCode": { "$ref": "#/$defs/hyphenCode" },
+        "relation": { "$ref": "#/$defs/code" },
+        "purpose": { "$ref": "#/$defs/purposeKey" },
+        "memberSource": {
+          "$ref": "#/$defs/factPath",
+          "description": "Action fact listing the members (chosen offices, designations, designs). The rule never guesses the set (design 8.6)."
+        },
+        "memberKey": { "enum": ["office", "officeClass", "designation", "designNumber"] },
+        "filingTypeOverrides": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 50,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["office", "filingTypeCode"],
+            "properties": {
+              "office": { "$ref": "#/$defs/officeCode" },
+              "filingTypeCode": { "$ref": "#/$defs/hyphenCode" }
+            }
+          }
+        },
+        "template": { "$ref": "#/$defs/hyphenCode" },
+        "recipientRole": { "$ref": "#/$defs/code" },
+        "channel": { "enum": ["inApp", "digest"] },
+        "external": { "type": "boolean" }
+      },
+      "allOf": [
+        {
+          "not": {
+            "properties": { "type": { "enum": ["UpdateRecordFamily", "CalendarEntry", "CreateTodo"] } },
+            "required": ["type"]
+          },
+          "description": "Reserved outcome types."
+        },
+        {
+          "if": { "properties": { "type": { "const": "CreateEvent" } }, "required": ["type"] },
+          "then": {
+            "required": ["eventKind", "actionTypeCode"],
+            "propertyNames": { "enum": ["type", "gate", "eventKind", "actionTypeCode"] }
+          }
+        },
+        {
+          "if": { "properties": { "type": { "const": "CloseEvent" } }, "required": ["type"] },
+          "then": {
+            "required": ["taskTypes", "closeOutcome"],
+            "propertyNames": { "enum": ["type", "gate", "taskTypes", "closeOutcome"] }
+          }
+        },
+        {
+          "if": { "properties": { "type": { "const": "SupersedeEvent" } }, "required": ["type"] },
+          "then": { "required": ["taskTypes"], "propertyNames": { "enum": ["type", "gate", "taskTypes"] } }
+        },
+        {
+          "if": { "properties": { "type": { "const": "UpdateField" } }, "required": ["type"] },
+          "then": {
+            "required": ["field", "valueKind"],
+            "propertyNames": { "enum": ["type", "gate", "field", "valueKind", "value", "formula"] },
+            "allOf": [
+              {
+                "if": { "properties": { "valueKind": { "const": "date" } }, "required": ["valueKind"] },
+                "then": { "required": ["formula"], "not": { "required": ["value"] } },
+                "else": { "required": ["value"], "not": { "required": ["formula"] } }
+              },
+              {
+                "if": { "properties": { "valueKind": { "const": "code" } }, "required": ["valueKind"] },
+                "then": { "properties": { "value": { "$ref": "#/$defs/code" } } }
+              },
+              {
+                "if": { "properties": { "valueKind": { "const": "boolean" } }, "required": ["valueKind"] },
+                "then": { "properties": { "value": { "type": "boolean" } } }
+              },
+              {
+                "if": { "properties": { "valueKind": { "const": "integer" } }, "required": ["valueKind"] },
+                "then": { "properties": { "value": { "type": "integer" } } }
+              }
+            ]
+          }
+        },
+        {
+          "if": { "properties": { "type": { "const": "CreateRecord" } }, "required": ["type"] },
+          "then": {
+            "required": ["recordKind", "relation"],
+            "propertyNames": { "enum": ["type", "gate", "recordKind", "filingTypeCode", "relation"] },
+            "properties": { "gate": { "const": "Confirm" } }
+          }
+        },
+        {
+          "if": { "properties": { "type": { "const": "CreateFamilyMembers" } }, "required": ["type"] },
+          "then": {
+            "required": ["purpose", "memberSource", "memberKey", "filingTypeCode", "relation"],
+            "propertyNames": {
+              "enum": [
+                "type",
+                "gate",
+                "purpose",
+                "memberSource",
+                "memberKey",
+                "filingTypeCode",
+                "filingTypeOverrides",
+                "relation"
+              ]
+            },
+            "properties": { "gate": { "const": "Confirm" } }
+          }
+        },
+        {
+          "if": { "properties": { "type": { "const": "Notify" } }, "required": ["type"] },
+          "then": {
+            "required": ["template", "recipientRole", "channel"],
+            "propertyNames": { "enum": ["type", "gate", "template", "recipientRole", "channel"] }
+          }
+        },
+        {
+          "if": { "properties": { "type": { "const": "Email" } }, "required": ["type"] },
+          "then": {
+            "required": ["template", "recipientRole", "external"],
+            "propertyNames": { "enum": ["type", "gate", "template", "recipientRole", "external"] },
+            "properties": { "gate": { "const": "Draft" } }
+          },
+          "description": "R1: email is draft only (FR-18, D-DK-08)."
+        }
+      ],
+      "description": "One typed intent. DeadlineFamily members create their Tasks themselves; outcomes add the other intents."
+    }
+  }
+}

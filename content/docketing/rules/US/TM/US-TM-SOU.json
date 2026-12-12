@@ -1,0 +1,135 @@
+{
+  "schemaVersion": "1.0",
+  "domain": "Docketing",
+  "ruleKey": "US-TM-SOU",
+  "version": 1,
+  "title": "US notice of allowance: Statement of Use and its extensions",
+  "description": "Draft - not counsel-verified. Promoted by task 207 from legacy rules 595, 596, 597 and 3377 (task 203 draft US-TM-L595), corrected: the extension tiers are created with the block in the spike pattern, and the anchor is the notice of allowance Action (its issue date) rather than an allowance-date milestone. The Statement of Use is due 6 months from the issue date of the notice of allowance; it can be extended in 6-month steps, each requested and paid before the current period ends, up to five extensions, so never beyond 36 months from the notice (15 U.S.C. 1051(d), 37 CFR 2.88(a), 2.89). The first extension needs no showing of good cause; later ones do (37 CFR 2.89(b)). An extension filed closes the current tier as Extended; the Statement of Use filed closes the block. A request to divide after the notice keeps the same dates for the new application, which this rule cannot see (G207-06).",
+  "ruleType": "DeadlineFamily",
+  "assurance": "migrated-draft",
+  "migratedFrom": [595, 596, 597, 3377],
+  "migrationConfidence": "medium",
+  "gaps": ["G207-06", "MS-15"],
+  "effective": { "from": "1989-11-16" },
+  "governingDate": { "kind": "actionBaseDate" },
+  "scope": { "offices": ["US"], "ipTypes": ["TRADEMARK"] },
+  "match": {
+    "trigger": "US.TM.NOA.ISSUED",
+    "tests": [{ "attr": "asset.filingType.code", "test": "in", "values": ["US-TM-APP", "US-TM-DIV", "XX-TM-TRANS"] }]
+  },
+  "hitPolicy": "Unique",
+  "slot": "US-TM-SOU",
+  "members": [
+    {
+      "key": "sou",
+      "taskType": "TM.SOU",
+      "class": "Mandatory",
+      "closureGroup": "SOU",
+      "closeMode": "confirm",
+      "activation": { "on": "trigger" },
+      "gate": "Auto",
+      "formula": [
+        { "op": "anchor", "kind": "actionBaseDate" },
+        { "op": "plus", "period": "P6M" },
+        { "op": "roll", "mode": "forward", "calendar": "USPTO" }
+      ],
+      "finalDueMember": "bar"
+    },
+    {
+      "key": "ext1",
+      "taskType": "TM.SOU",
+      "class": "Recommended",
+      "closureGroup": "SOU",
+      "closeMode": "confirm",
+      "activation": { "on": "trigger" },
+      "gate": "Auto",
+      "formula": [
+        { "op": "anchor", "kind": "actionBaseDate" },
+        { "op": "plus", "period": "P1Y" },
+        { "op": "roll", "mode": "forward", "calendar": "USPTO" }
+      ],
+      "finalDueMember": "bar"
+    },
+    {
+      "key": "ext2",
+      "taskType": "TM.SOU",
+      "class": "Recommended",
+      "closureGroup": "SOU",
+      "closeMode": "confirm",
+      "activation": { "on": "trigger" },
+      "gate": "Auto",
+      "formula": [
+        { "op": "anchor", "kind": "actionBaseDate" },
+        { "op": "plus", "period": "P1Y6M" },
+        { "op": "roll", "mode": "forward", "calendar": "USPTO" }
+      ],
+      "finalDueMember": "bar"
+    },
+    {
+      "key": "ext3",
+      "taskType": "TM.SOU",
+      "class": "Recommended",
+      "closureGroup": "SOU",
+      "closeMode": "confirm",
+      "activation": { "on": "trigger" },
+      "gate": "Auto",
+      "formula": [
+        { "op": "anchor", "kind": "actionBaseDate" },
+        { "op": "plus", "period": "P2Y" },
+        { "op": "roll", "mode": "forward", "calendar": "USPTO" }
+      ],
+      "finalDueMember": "bar"
+    },
+    {
+      "key": "ext4",
+      "taskType": "TM.SOU",
+      "class": "Recommended",
+      "closureGroup": "SOU",
+      "closeMode": "confirm",
+      "activation": { "on": "trigger" },
+      "gate": "Auto",
+      "formula": [
+        { "op": "anchor", "kind": "actionBaseDate" },
+        { "op": "plus", "period": "P2Y6M" },
+        { "op": "roll", "mode": "forward", "calendar": "USPTO" }
+      ],
+      "finalDueMember": "bar"
+    },
+    {
+      "key": "bar",
+      "taskType": "TM.SOU",
+      "class": "Mandatory",
+      "closureGroup": "SOU",
+      "closeMode": "confirm",
+      "activation": { "on": "trigger" },
+      "gate": "Auto",
+      "formula": [
+        { "op": "anchor", "kind": "actionBaseDate" },
+        { "op": "plus", "period": "P3Y" },
+        { "op": "roll", "mode": "forward", "calendar": "USPTO" }
+      ],
+      "terminal": true
+    }
+  ],
+  "closureGroups": [
+    {
+      "code": "SOU",
+      "policy": "firstCompletes",
+      "closeGate": "Confirm",
+      "closingActions": [
+        { "actionTypeCode": "US.TM.SOU.FILED", "closeOutcome": "Completed", "target": "allOpen" },
+        { "actionTypeCode": "US.TM.SOU.EXTENSION.FILED", "closeOutcome": "Extended", "target": "earliestOpen" }
+      ],
+      "inferred": true
+    }
+  ],
+  "blockClosingActions": [{ "actionTypeCode": "US.TM.ABANDONED.NOTICE", "closeOutcome": "NotApplicable" }],
+  "sources": [
+    { "authorityCode": "15USC1051", "part": "offset", "member": "sou", "locator": "15 U.S.C. 1051(d)(1)" },
+    { "authorityCode": "15USC1051", "part": "extension", "member": "bar", "locator": "15 U.S.C. 1051(d)(2)" },
+    { "authorityCode": "37CFR2.88", "part": "offset", "member": "sou", "locator": "37 CFR 2.88(a)" },
+    { "authorityCode": "37CFR2.89", "part": "extension", "locator": "37 CFR 2.89(a)-(e)" },
+    { "authorityCode": "37CFR2.196", "part": "extension", "locator": "37 CFR 2.196" },
+    { "authorityCode": "TMEP-1108", "part": "general", "locator": "TMEP 1108, 1109" }
+  ]
+}

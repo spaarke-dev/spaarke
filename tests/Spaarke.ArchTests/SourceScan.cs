@@ -42,6 +42,35 @@ internal static class SourceScan
                         && !f.Contains($"{Path.DirectorySeparatorChar}bin{Path.DirectorySeparatorChar}", StringComparison.Ordinal));
     }
 
+    /// <summary>
+    /// The text of a file, as <see cref="File.ReadAllText(string)"/> returns it. Source files under <c>src/**</c> and
+    /// <c>tests/**</c> (not build output) are read once per test process and kept (bff-test-host-sharing-r1 design
+    /// §13, R3): about 70 guard classes each read the whole server tree, ~54 M characters a pass. Any other path is read
+    /// from disk every time. Kept in this process's memory only: nothing on disk, nothing shared between processes.
+    /// </summary>
+    internal static string ReadText(string path) =>
+        IsSnapshotSource(path, out var full) ? Texts.GetOrAdd(full, File.ReadAllText) : File.ReadAllText(path);
+
+    /// <summary>
+    /// The lines of a file, as <see cref="File.ReadAllLines(string)"/> returns them, from the same per-process snapshot
+    /// as <see cref="ReadText"/>. Each call gets its own array, so a caller that changes it cannot change another's.
+    /// </summary>
+    internal static string[] ReadLines(string path) =>
+        IsSnapshotSource(path, out var full) ? (string[])Lines.GetOrAdd(full, File.ReadAllLines).Clone() : File.ReadAllLines(path);
+
+    private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, string> Texts = new(StringComparer.Ordinal);
+    private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, string[]> Lines = new(StringComparer.Ordinal);
+
+    private static bool IsSnapshotSource(string path, out string full)
+    {
+        full = Path.GetFullPath(path);
+        return full.EndsWith(".cs", StringComparison.OrdinalIgnoreCase)
+               && (full.StartsWith(Path.Combine(RepoRoot, "src") + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase)
+                   || full.StartsWith(Path.Combine(RepoRoot, "tests") + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase))
+               && !full.Contains($"{Path.DirectorySeparatorChar}obj{Path.DirectorySeparatorChar}", StringComparison.Ordinal)
+               && !full.Contains($"{Path.DirectorySeparatorChar}bin{Path.DirectorySeparatorChar}", StringComparison.Ordinal);
+    }
+
     /// <summary>Removes a <c>//</c> (and therefore <c>///</c>) line comment.</summary>
     internal static string StripLineComment(string line)
     {

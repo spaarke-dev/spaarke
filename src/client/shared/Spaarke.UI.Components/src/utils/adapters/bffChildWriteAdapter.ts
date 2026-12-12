@@ -25,7 +25,7 @@
  */
 
 import type { IDataService } from '../../types/serviceInterfaces';
-import type { AuthenticatedFetch } from './bffDataServiceAdapter';
+import type { ResponseFetchFn } from '../fetchTypes';
 import { resolveRecordType, type IPolymorphicWebApi } from '../../services/PolymorphicResolverService';
 import { isApiError, problemOf } from '../thrownFetchError';
 
@@ -38,13 +38,14 @@ import { isApiError, problemOf } from '../thrownFetchError';
  * same route: the server decides the owner, applies field mapping (fill-only) and, for a project filed under a secure
  * record, creates it secure. The Matter and Project wizards move onto it in tasks 021 and 022.
  * Pinned to the server's `ChildRecordEndpoints.CreateTables` by `ChildRecordCreateTablesAgreementTests` (the server also
- * creates three ribbon-only tables this client set does not hold).
+ * creates two ribbon-only tables this client set does not hold).
+ * ebilling-r1 task 096b (EB-D-201): `sprk_invoice` is not a create table; invoices are created only by submission (the Create
+ * Invoice wizard and the Outlook Submit Invoice). Re-filing an invoice is unchanged (`REFILE_ROUTES`).
  */
 export const BFF_CHILD_CREATE_TABLES: ReadonlySet<string> = new Set([
   'sprk_todo',
   'sprk_event',
   'sprk_memo',
-  'sprk_invoice',
   'sprk_reportcard',
   'sprk_analysis',
   'sprk_document',
@@ -153,7 +154,9 @@ export const OWNERSHIP_CHILD_TABLES: ReadonlySet<string> = new Set([
   'sprk_kpiassessment',
   'sprk_memo',
   'sprk_policy',
+  'sprk_procedureassignment',
   'sprk_reportcard',
+  'sprk_ruleset',
   'sprk_spendsignal',
   'sprk_spendsnapshot',
   'sprk_todo',
@@ -231,7 +234,7 @@ async function failureOf(response: Response, fallback: string): Promise<ChildRec
  * record to copy mapped fields from ({@link IBffMappingSource}); it adds nothing to `payload`.
  */
 export async function createChildRecordViaBff(
-  authenticatedFetch: AuthenticatedFetch,
+  authenticatedFetch: ResponseFetchFn,
   bffBaseUrl: string,
   table: string,
   payload: Record<string, unknown>,
@@ -247,7 +250,7 @@ export async function createChildRecordViaBff(
  * read or determined, a mapped value that was not written) arrives in `warnings` too.
  */
 export async function createRecordViaBffWithWarnings(
-  authenticatedFetch: AuthenticatedFetch,
+  authenticatedFetch: ResponseFetchFn,
   bffBaseUrl: string,
   table: string,
   payload: Record<string, unknown>,
@@ -284,30 +287,123 @@ export async function createRecordViaBffWithWarnings(
 
 /**
  * Updates (re-files) a child record through the BFF: the caller's own update, with the owner re-derived when it changes
- * what the row is filed under. Rejects with a {@link ChildRecordWriteError} carrying the server's message — nothing was
- * written. For a {@link FILING_ONLY_REFILE_TABLES} table, `payload` must name only the filing (the server answers 400
- * otherwise); {@link withBffChildWrites} splits a mixed update for its callers.
+ * what the row is filed under. Rejects with a {@link ChildRecordWriteError} carrying the server's message and
+ * `reasonCode` — nothing was written — whether the injected fetch returns the non-2xx or throws it as an `ApiError`.
+ * For a {@link FILING_ONLY_REFILE_TABLES} table, `payload` must name only the filing (the server answers 400 otherwise);
+ * {@link withBffChildWrites} splits a mixed update for its callers.
  */
 export async function updateChildRecordViaBff(
-  authenticatedFetch: AuthenticatedFetch,
+  authenticatedFetch: ResponseFetchFn,
   bffBaseUrl: string,
   table: string,
   id: string,
   payload: Record<string, unknown>
-): Promise<void> {
+): Promise<ICommunicationStatusChange> {
+  const response = await patchThroughRefileRoute(authenticatedFetch, bffBaseUrl, table, id, payload);
+  // Task 158 fix round 1 (finding 4e): a communication's filing change that left some of the email's documents behind
+  // answers 200 with the count; every other success is a 204, which says nothing about them.
+  return { documentsLeftBehind: response.status === 200 ? await leftBehindOf(response) : null };
+}
+
+/**
+ * spaarkeai-word-add-in-r1 task 158 part 3c: what the BFF answers for a communication's association status change.
+ * `documentsLeftBehind` is the number of the email's documents the caller may not change, which therefore stayed where
+ * they were (0 when every one followed, or when nothing moved); `null` only when the answer did not say.
+ */
+export interface ICommunicationStatusChange {
+  documentsLeftBehind: number | null;
+  /**
+   * Task 158 fix round 1 (finding 2): the change WAS saved, but some of the email's documents are not filed with it yet
+   * (409 {@link REFILE_UNFINISHED_CODE}); the server's alignment pass finishes them. Absent on every other answer.
+   */
+  documentsStillFiling?: true;
+}
+
+/**
+ * The BFF's reason code for "the communication's change was saved, but some of its email documents are not filed with it
+ * yet" (409). Not a refusal: the change stands.
+ */
+export const REFILE_UNFINISHED_CODE = 'refile_unfinished';
+
+/**
+ * Whether `err` is the BFF's 409 {@link REFILE_UNFINISHED_CODE} (the change was saved), not a refusal. Read by shape (its
+ * `status` and `reasonCode`, as {@link ChildRecordWriteError} carries them), so a bundle holding two copies of this module
+ * still answers it.
+ */
+export function isRefileUnfinished(err: unknown): boolean {
+  if (typeof err !== 'object' || err === null) return false;
+  const { status, reasonCode } = err as { status?: unknown; reasonCode?: unknown };
+  return status === 409 && reasonCode === REFILE_UNFINISHED_CODE;
+}
+
+/**
+ * spaarkeai-word-add-in-r1 task 158 part 3c (owner ruling 2): changes a communication's association status ALONE through
+ * its filing route, `PATCH /api/communications/{id}/filing` with the body `{ "sprk_associationstatus": status }` (a defined
+ * option value, or `null`). The server makes it the caller's own update; Resolved files the email's documents with the
+ * communication, and the 200 body counts those the caller could not change ({@link ICommunicationStatusChange}). Task 158
+ * fix round 1 (finding 2): a 409 {@link REFILE_UNFINISHED_CODE} is no refusal — the status was saved and some of the
+ * email's documents are still being filed — so it resolves with `documentsStillFiling`. Rejects with a
+ * {@link ChildRecordWriteError} carrying the server's message and `reasonCode` — nothing was written — on a refusal (400,
+ * 403, 404, or any other 409), whether the injected fetch returns the non-2xx or throws it as an `ApiError`.
+ */
+export async function changeCommunicationStatusViaBff(
+  authenticatedFetch: ResponseFetchFn,
+  bffBaseUrl: string,
+  communicationId: string,
+  status: number | null
+): Promise<ICommunicationStatusChange> {
+  let response: Response;
+  try {
+    response = await patchThroughRefileRoute(authenticatedFetch, bffBaseUrl, 'sprk_communication', communicationId, {
+      sprk_associationstatus: status,
+    });
+  } catch (err) {
+    if (isRefileUnfinished(err)) return { documentsLeftBehind: null, documentsStillFiling: true };
+    throw err;
+  }
+  return { documentsLeftBehind: await leftBehindOf(response) };
+}
+
+/** The `documentsLeftBehind` count of a 200 body; `null` when the body does not say. */
+async function leftBehindOf(response: Response): Promise<number | null> {
+  const body = (await response.json().catch(() => null)) as Record<string, unknown> | null;
+  const left = body?.['documentsLeftBehind'];
+  return typeof left === 'number' && Number.isInteger(left) && left >= 0 ? left : null;
+}
+
+/** The one PATCH of a BFF re-file route ({@link REFILE_ROUTES}): the 2xx response, or the refusal as a {@link ChildRecordWriteError}. */
+async function patchThroughRefileRoute(
+  authenticatedFetch: ResponseFetchFn,
+  bffBaseUrl: string,
+  table: string,
+  id: string,
+  payload: Record<string, unknown>
+): Promise<Response> {
   const route = REFILE_ROUTES[(table ?? '').toLowerCase()];
   if (!route) {
     throw new ChildRecordWriteError(`'${table}' records are not re-filed through the BFF.`, 0);
   }
 
-  const response = await authenticatedFetch(joinUrl(bffBaseUrl, route(cleanId(id))), {
-    method: 'PATCH',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(payload ?? {}),
-  });
+  let response: Response;
+  try {
+    response = await authenticatedFetch(joinUrl(bffBaseUrl, route(cleanId(id))), {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload ?? {}),
+    });
+  } catch (err) {
+    // Ontology task 234 (F2-1): the fetch every Dataverse host injects (@spaarke/auth) THROWS an ApiError for a non-2xx
+    // instead of returning it. Answer it as the ChildRecordWriteError a returned non-2xx gives, so callers read one
+    // shape (reasonCode, status). Anything else (AuthError, a network failure) is rethrown unchanged.
+    if (isApiError(err)) {
+      throw new ChildRecordWriteError(err.message, err.status, reasonCodeOf(problemOf(err)));
+    }
+    throw err;
+  }
   if (!response.ok) {
     throw await failureOf(response, 'The record could not be updated');
   }
+  return response;
 }
 
 /**
@@ -330,7 +426,7 @@ export async function updateChildRecordViaBff(
  * otherwise ({@link ChildRecordWriteError}, or the error the host's fetch throws) — the caller shows them as a warning.
  */
 export async function fileProjectUnderMatter(
-  authenticatedFetch: AuthenticatedFetch | undefined,
+  authenticatedFetch: ResponseFetchFn | undefined,
   bffBaseUrl: string | undefined,
   recordTypes: IPolymorphicWebApi,
   projectId: string,
@@ -396,7 +492,7 @@ function reasonCodeOf(problem: Record<string, unknown> | null): string | undefin
  * a refusal there writes nothing at all — then every other column as the caller's own update through `inner`.
  */
 async function updateFilingThenRest(
-  authenticatedFetch: AuthenticatedFetch,
+  authenticatedFetch: ResponseFetchFn,
   bffBaseUrl: string,
   inner: IDataService,
   entityName: string,
@@ -434,7 +530,7 @@ export function routesChildWritesThroughBff(service: IDataService | undefined): 
  */
 export function withBffChildWrites(
   inner: IDataService,
-  authenticatedFetch: AuthenticatedFetch | undefined,
+  authenticatedFetch: ResponseFetchFn | undefined,
   bffBaseUrl: string | undefined
 ): IDataService {
   if (routesChildWritesThroughBff(inner)) {
@@ -467,7 +563,7 @@ export function withBffChildWrites(
           ? notConfigured(entityName)
           : FILING_ONLY_REFILE_TABLES.has((entityName ?? '').toLowerCase())
             ? updateFilingThenRest(authenticatedFetch!, bffBaseUrl!, inner, entityName, id, data)
-            : updateChildRecordViaBff(authenticatedFetch!, bffBaseUrl!, entityName, id, data),
+            : updateChildRecordViaBff(authenticatedFetch!, bffBaseUrl!, entityName, id, data).then(() => undefined),
     deleteRecord: (entityName, id) => inner.deleteRecord(entityName, id),
   };
   Object.defineProperty(service, BFF_CHILD_WRITES, { value: true, enumerable: false });

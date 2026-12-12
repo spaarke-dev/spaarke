@@ -139,16 +139,31 @@ public class RegistrationEmailInviteTests
         storedBody.Should().NotContain(invite.Code).And.NotContain("invite=");
         storedBody.Should().Be(sent.Body.Replace(encodedLink, RegistrationEmailService.RemovedInviteLinkText),
             "the stored body is the sent email with only the link replaced");
-        _enrichment.Verify(
-            e => e.EnrichAsync(It.IsAny<Guid>(), It.IsAny<CommunicationDirection>(), It.IsAny<NormalizedMessage>(),
-                It.IsAny<Guid?>(), It.IsAny<CancellationToken>()),
-            Times.Never);
+        // Either EnrichAsync overload (bff-performance-r1 task 010: the send calls the one that carries the owner lookups).
+        _enrichment.Invocations.Should().NotContain(i => i.Method.Name == nameof(ICommunicationEnrichmentService.EnrichAsync));
 
         // No log line carries the code or its hash.
         _log.Lines.Should().NotBeEmpty();
         _log.Lines.Should().NotContain(line => line.Contains(invite.Code, StringComparison.Ordinal)
             || line.Contains(invite.Stored, StringComparison.Ordinal)
             || line.Contains("invite=", StringComparison.Ordinal));
+    }
+
+    /// <summary>
+    /// UAC task 193 (F-final): the REAL mailer, through the real communication pipeline, writes no log line naming the
+    /// invitee's email (the recipient) — on both invite emails. MUTATION: putting the recipient back into either
+    /// "Sending CIAM …" log template fails its row.
+    /// </summary>
+    [Theory]
+    [InlineData("onboarding")]
+    [InlineData("existing-account")]
+    public async Task NoLogLine_NamesTheInviteeEmail(string email)
+    {
+        await Send(email, NewInvite().InviteUrl);
+
+        _log.Lines.Should().Contain(line => line.StartsWith("Sending CIAM", StringComparison.Ordinal),
+            "the mailer logs the send");
+        _log.Lines.Should().NotContain(line => line.Contains(Recipient, StringComparison.OrdinalIgnoreCase));
     }
 
     /// <summary>Provisioning R2 (owner round 98): the ExistingAccount email tells the person what to do with an account they don't recognise.</summary>

@@ -1,0 +1,73 @@
+{
+  "schemaVersion": "1.0",
+  "id": "NTC-TM-REG-007",
+  "synthetic": true,
+  "channel": "email",
+  "email": {
+    "from": "USPTO Trademark Notices <no-reply@tmnotices.uspto.example>",
+    "to": [
+      "docketing@pcd-ip.example"
+    ],
+    "sentAt": "2026-04-24T09:24:00Z",
+    "subject": "Registration Certificate - Serial 97675454",
+    "body": "A new communication has been issued for serial 97675454.\nType: Registration Certificate\nDate: 2026-04-21\nRegistered on 2026-04-21.\n\nThis message was generated automatically. The official document is available in your account."
+  },
+  "label": {
+    "kind": "positive",
+    "actionTypeCode": "US.TM.REGISTRATION.CERTIFICATE",
+    "ipType": "TRADEMARK",
+    "office": "US",
+    "recognition": {
+      "expected": "titlePhrase",
+      "signals": [
+        {
+          "kind": "titlePhrase",
+          "value": "Registration Certificate",
+          "span": {
+            "part": "email.subject",
+            "start": 0,
+            "end": 24,
+            "text": "Registration Certificate"
+          }
+        }
+      ]
+    },
+    "baseDate": {
+      "kind": "documentDate",
+      "value": "2026-04-21",
+      "span": {
+        "part": "email.body",
+        "start": 94,
+        "end": 104,
+        "text": "2026-04-21"
+      }
+    },
+    "fields": [
+      {
+        "name": "registrationDate",
+        "value": "2026-04-21",
+        "span": {
+          "part": "email.body",
+          "start": 119,
+          "end": 129,
+          "text": "2026-04-21"
+        }
+      }
+    ],
+    "assetMatch": {
+      "numberKind": "serialNumber",
+      "normalised": "97675454",
+      "span": {
+        "part": "email.subject",
+        "start": 34,
+        "end": 42,
+        "text": "97675454"
+      }
+    },
+    "variant": [
+      "notification-email",
+      "iso-date",
+      "number-gap-noise"
+    ]
+  }
+}

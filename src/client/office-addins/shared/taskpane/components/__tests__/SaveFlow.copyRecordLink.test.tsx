@@ -37,7 +37,7 @@ const MATTER = {
 /** What SPE returns as the webUrl of a saved .eml — the owner's O3 report. */
 const EML_PLACEHOLDER_URL = 'https://aka.ms/spe-openfilelocation';
 const DOCX_FILE_URL = 'https://contoso.sharepoint.com/contentstorage/x/Brief.docx';
-const RECORD_URL = `${ORG}/main.aspx?appname=${APP}&etn=sprk_document&id=${SAVED_ID}&pagetype=entityrecord&navbar=off`;
+const RECORD_URL = `${ORG}/main.aspx?appname=${APP}&etn=sprk_document&id=${SAVED_ID}&pagetype=entityrecord`;
 
 type FakeResponse = { ok: boolean; status: number; text: () => Promise<string>; json: () => Promise<unknown> };
 const json = (ok: boolean, status: number, body: unknown): FakeResponse => ({

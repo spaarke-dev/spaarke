@@ -1,0 +1,136 @@
+{
+  "schemaVersion": "1.0",
+  "synthetic": true,
+  "channel": "email",
+  "jurisdiction": "DE",
+  "feed": "signals read from an email or a PDF text layer (draft, not counsel-verified; task 512)",
+  "shapeNote": "Synthetic signals as the document detector hands them to the map: a form number or a title, with the source, each optional. No client data.",
+  "cases": [
+    {
+      "id": "EML-DE-001",
+      "ipType": "PATENT",
+      "signal": {
+        "title": "Zurückweisungsbeschluss",
+        "source": "OFFICE_DE"
+      },
+      "asOf": "2026-09-30",
+      "expect": {
+        "actionTypeCode": "ACTION.DECISION_OF_FINAL_REJECTION_RECEIVED",
+        "baseDate": "documentDate",
+        "confidence": "Exact"
+      }
+    },
+    {
+      "id": "EML-DE-002",
+      "ipType": "PATENT",
+      "signal": {
+        "title": "  ZURÜCKWEISUNGSBESCHLUSS  ",
+        "source": "OFFICE_DE"
+      },
+      "asOf": "2026-09-30",
+      "expect": {
+        "actionTypeCode": "ACTION.DECISION_OF_FINAL_REJECTION_RECEIVED",
+        "baseDate": "documentDate",
+        "confidence": "Exact"
+      },
+      "note": "folded or padded variant of the same signal"
+    },
+    {
+      "id": "EML-DE-003",
+      "ipType": "PATENT",
+      "signal": {
+        "title": "zurückweisungsbeschluss",
+        "source": "OFFICE_DE"
+      },
+      "asOf": "2026-09-30",
+      "expect": {
+        "actionTypeCode": "ACTION.DECISION_OF_FINAL_REJECTION_RECEIVED",
+        "baseDate": "documentDate",
+        "confidence": "Exact"
+      },
+      "note": "folded or padded variant of the same signal"
+    },
+    {
+      "id": "EML-DE-004",
+      "ipType": "PATENT",
+      "signal": {
+        "title": "\u00a0Z\u200burückweisungsbeschluss\u00a0",
+        "source": "OFFICE_DE"
+      },
+      "asOf": "2026-09-30",
+      "expect": {
+        "actionTypeCode": "ACTION.DECISION_OF_FINAL_REJECTION_RECEIVED",
+        "baseDate": "documentDate",
+        "confidence": "Exact"
+      },
+      "note": "folded or padded variant of the same signal"
+    },
+    {
+      "id": "EML-DE-005",
+      "ipType": "PATENT",
+      "signal": {
+        "title": "\nZURÜCKWEISUNGSBESCHLUSS ",
+        "source": "OFFICE_DE"
+      },
+      "asOf": "2026-09-30",
+      "expect": {
+        "actionTypeCode": "ACTION.DECISION_OF_FINAL_REJECTION_RECEIVED",
+        "baseDate": "documentDate",
+        "confidence": "Exact"
+      },
+      "note": "folded or padded variant of the same signal"
+    },
+    {
+      "id": "EML-DE-006",
+      "ipType": "PATENT",
+      "signal": {
+        "title": "Prüfungsbescheid",
+        "source": "OFFICE_DE"
+      },
+      "asOf": "2026-09-30",
+      "expect": {
+        "actionTypeCode": null,
+        "reason": "examination notice: no DE catalog Action (G512-04)"
+      }
+    },
+    {
+      "id": "EML-DE-007",
+      "ipType": "PATENT",
+      "signal": {
+        "title": "Erteilungsbeschluss",
+        "source": "OFFICE_DE"
+      },
+      "asOf": "2026-09-30",
+      "expect": {
+        "actionTypeCode": null,
+        "reason": "decision to grant: the grant Action's scope has no DE (G512-04)"
+      }
+    },
+    {
+      "id": "EML-DE-008",
+      "ipType": "PATENT",
+      "signal": {
+        "title": "Recherchebericht",
+        "source": "OFFICE_DE"
+      },
+      "asOf": "2026-09-30",
+      "expect": {
+        "actionTypeCode": null,
+        "reason": "search report: no DE catalog Action (G512-04)"
+      }
+    },
+    {
+      "id": "EML-DE-009",
+      "ipType": "PATENT",
+      "signal": {
+        "title": "Mängelbescheid",
+        "source": "OFFICE_DE"
+      },
+      "asOf": "2026-09-30",
+      "expect": {
+        "actionTypeCode": null,
+        "reason": "notice of deficiencies: the term is not confirmed and no DE Action exists (G512-04)"
+      }
+    }
+  ]
+}

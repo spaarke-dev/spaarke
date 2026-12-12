@@ -1,0 +1,15 @@
+﻿<?xml version="1.0" encoding="utf-8"?>
+<WebResource xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
+  <WebResourceId>{a2aaf030-7c25-4296-9651-9632606dc97b}</WebResourceId>
+  <Name>sprk_/icons/cmd/text-description.svg</Name>
+  <DisplayName>Text Description Icon</DisplayName>
+  <Description>Fluent UI icon: TextDescription20Regular - Summarize Files button on the Matter form command bar</Description>
+  <WebResourceType>11</WebResourceType>
+  <IntroducedVersion>1.0.0.0</IntroducedVersion>
+  <IsEnabledForMobileClient>1</IsEnabledForMobileClient>
+  <IsAvailableForMobileOffline>0</IsAvailableForMobileOffline>
+  <IsCustomizable>1</IsCustomizable>
+  <CanBeDeleted>1</CanBeDeleted>
+  <IsHidden>0</IsHidden>
+  <FileName>/WebResources/sprk_iconscmdtext-descriptionsvgA2AAF030-7C25-4296-9651-9632606DC97B</FileName>
+</WebResource>

@@ -13,7 +13,7 @@
           <cell name="sprk_eventname" width="150" />
           <cell name="sprk_eventtype_ref" width="104" />
           <cell name="sprk_description" width="106" />
-          <cell name="sprk_eventstatus" width="111" />
+          <cell name="statuscode" width="111" />
           <cell name="createdon" width="125" />
           <cell name="ownerid" width="100" />
           <cell name="sprk_regardingrecordname" width="150" />
@@ -34,7 +34,7 @@
           <attribute name="sprk_eventtype_ref" />
           <attribute name="ownerid" />
           <attribute name="sprk_description" />
-          <attribute name="sprk_eventstatus" />
+          <attribute name="statuscode" />
           <order attribute="createdon" descending="true" />
           <attribute name="sprk_regardingrecordtype" />
         </entity>

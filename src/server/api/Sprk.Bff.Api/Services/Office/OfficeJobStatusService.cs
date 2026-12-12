@@ -55,6 +55,18 @@ public class OfficeJobStatusService
     /// </summary>
     internal static readonly TimeSpan MaxSaveDuration = TimeSpan.FromMinutes(5);
 
+    /// <summary>
+    /// The longest a Generate Profile request can still be running (<see cref="JobType.AiProcessing"/>). It is a queued job, not
+    /// a request held open: the profile's own deliveries wait <see cref="Sprk.Bff.Api.Services.Jobs.JobContract.RetryWindow"/> (1 + 2 + 4 + 8 minutes) between
+    /// them before the last, plus the time they take, so five minutes read a profile that is still retrying as failed (#3136
+    /// review). Fifteen minutes of back-off plus a five-minute margin.
+    /// </summary>
+    internal static readonly TimeSpan MaxProfileDuration = Sprk.Bff.Api.Services.Jobs.JobContract.RetryWindow + TimeSpan.FromMinutes(5);
+
+    /// <summary>The age past which a non-terminal job of this kind is abandoned: <see cref="MaxProfileDuration"/> for a profile, <see cref="MaxSaveDuration"/> for the rest.</summary>
+    internal static TimeSpan MaxDurationFor(JobType jobType) =>
+        jobType == JobType.AiProcessing ? MaxProfileDuration : MaxSaveDuration;
+
     /// <summary><c>sprk_payload</c>'s maximum length. A longer value makes Dataverse refuse the create.</summary>
     internal const int PayloadMaxLength = 50_000;
 
@@ -218,8 +230,9 @@ public class OfficeJobStatusService
         try
         {
             var row = await _jobService.GetCallersProcessingJobByIdempotencyKeyAsync(idempotencyKey, callerObjectId, ct);
-            if (row is null)
+            if (row is null || IsIntakeRun(row))
             {
+                // An intake run is no Office save, so it is never an Office save's duplicate (FR-06b).
                 return null;
             }
 
@@ -262,6 +275,15 @@ public class OfficeJobStatusService
             return null;
         }
 
+        // FR-06b: one table, two record kinds. An intake run belongs to the intake status surface, so the Office read
+        // answers it as not found, whoever asks and whatever its creator (the Office ownership check would pass the
+        // submitter of the request, whose id the run records as its initiator).
+        if (IsIntakeRun(row))
+        {
+            _logger.LogDebug("Job {JobId} is an intake run, not an Office job; treating as not found", jobId);
+            return null;
+        }
+
         var job = ToEffectiveView(row, _time.GetUtcNow());
 
         if (userId is not null && !string.Equals(job.CreatedBy, userId, StringComparison.OrdinalIgnoreCase))
@@ -276,6 +298,13 @@ public class OfficeJobStatusService
     }
 
     /// <summary>
+    /// Whether a <c>sprk_processingjob</c> row is an intake pipeline run (<c>sprk_jobtype</c> = Intake run) rather than an
+    /// Office job. The Office reads exclude it (FR-06b); intake status reads select it.
+    /// </summary>
+    internal static bool IsIntakeRun(ProcessingJobRecord row) =>
+        row.JobType == (int)Sprk.Bff.Api.Models.ProcessingJobType.IntakeRun;
+
+    /// <summary>
     /// The job's effective state, from its row. ONE rule for both readers (notes §3).
     /// </summary>
     /// <remarks>
@@ -285,8 +314,9 @@ public class OfficeJobStatusService
     /// result artifact, because none was ever stored.</item>
     /// <item><b>The creator</b> is the OID the save authenticated (in the view). A row without one falls back to task
     /// 067's <c>sprk_initiatedby</c> join. A row with neither has no creator, and ownership checks refuse it.</item>
-    /// <item><b>Abandoned</b>: a non-terminal job older than <see cref="MaxSaveDuration"/> belongs to a request that no
-    /// longer exists. It reads as Failed and retryable, so the pane reaches a definite outcome and a retry runs.</item>
+    /// <item><b>Abandoned</b>: a non-terminal job older than <see cref="MaxDurationFor"/> (<see cref="MaxSaveDuration"/> for a save,
+    /// <see cref="MaxProfileDuration"/> for a Generate Profile request) belongs to a request that no longer exists. It reads as Failed and retryable, so the pane reaches a definite outcome and a retry runs. Its message
+    /// names the job's own kind (<see cref="AbandonedMessage"/>): a save, or a Generate Profile request.</item>
     /// </list>
     /// </remarks>
     internal static JobStatusResponse ToEffectiveView(ProcessingJobRecord row, DateTimeOffset now)
@@ -305,7 +335,12 @@ public class OfficeJobStatusService
             }
             : FromPipelineColumns(row, createdAt);
 
-        if (view.Status is JobStatus.Queued or JobStatus.Running && now - createdAt > MaxSaveDuration)
+        if (saved is not null)
+        {
+            view = WithAttachmentsAddOutcome(view, row);
+        }
+
+        if (view.Status is JobStatus.Queued or JobStatus.Running && now - createdAt > MaxDurationFor(view.JobType))
         {
             return view with
             {
@@ -314,13 +349,57 @@ public class OfficeJobStatusService
                 Error = new JobError
                 {
                     Code = "OFFICE_INTERNAL",
-                    Message = "This save did not finish. Check whether the document was saved, then try again.",
+                    Message = AbandonedMessage(view.JobType),
                     Retryable = true,
                 },
             };
         }
 
         return view;
+    }
+
+    /// <summary>
+    /// What an abandoned job's row says (issue #3136). A save's text is unchanged; a Generate Profile request (<see cref="JobType.AiProcessing"/>)
+    /// has no document to check, so it must not claim a save.
+    /// </summary>
+    internal static string AbandonedMessage(JobType jobType) => jobType == JobType.AiProcessing
+        ? "This profile request did not finish. Try again."
+        : "This save did not finish. Check whether the document was saved, then try again.";
+
+    /// <summary>
+    /// Task 141 review (F2): an attachments add's job (task 138 and 141) is recorded Completed by the SAVE when it queues the
+    /// worker (<see cref="EmailAttachmentAddPlanner.AttachmentsQueuedPhase"/>); the documents are created after that. The
+    /// save's view stays authoritative for the status (a later save under the same key must still see this job as performed,
+    /// never as a new attempt), but its PHASE reports the worker's outcome once the worker has recorded one: the stage
+    /// <see cref="EmailAttachmentAddPlanner.AttachmentsAddedPhase"/>, or, when the worker's row is Failed
+    /// (<see cref="EmailAttachmentAddPlanner.AttachmentsIncompletePhase"/>, or a failed finalization),
+    /// <see cref="EmailAttachmentAddPlanner.AttachmentsIncompletePhase"/> with the row's error. Until then the phase stays
+    /// <c>AttachmentsQueued</c>. Every other job is unchanged.
+    /// </summary>
+    private static JobStatusResponse WithAttachmentsAddOutcome(JobStatusResponse view, ProcessingJobRecord row)
+    {
+        if (!string.Equals(view.CurrentPhase, EmailAttachmentAddPlanner.AttachmentsQueuedPhase, StringComparison.Ordinal))
+        {
+            return view;
+        }
+
+        if (MapDataverseStatusToJobStatus(row.Status) == JobStatus.Failed)
+        {
+            return view with
+            {
+                CurrentPhase = EmailAttachmentAddPlanner.AttachmentsIncompletePhase,
+                Error = new JobError
+                {
+                    Code = row.ErrorCode ?? EmailAttachmentAddPlanner.AttachmentsNotCreatedErrorCode,
+                    Message = row.ErrorMessage ?? "Not every attachment was added.",
+                    Retryable = true,
+                },
+            };
+        }
+
+        return string.Equals(row.CurrentStage, EmailAttachmentAddPlanner.AttachmentsAddedPhase, StringComparison.Ordinal)
+            ? view with { CurrentPhase = EmailAttachmentAddPlanner.AttachmentsAddedPhase }
+            : view;
     }
 
     /// <summary>A row written before task 060: no save view, so the pipeline columns are all there is.</summary>
@@ -424,12 +503,21 @@ public class OfficeJobStatusService
     /// <b>Reconnect.</b> Every published event after <paramref name="lastEventId"/> is sent once; none at or before it is
     /// sent again. Redis pub/sub keeps no history, so the state between them arrives as the unnumbered snapshot.
     /// </para>
+    /// <para>
+    /// <b>What the caller may be told (task 143, owner A1).</b> Every status read from the job's row passes through
+    /// <paramref name="statusForCaller"/> before an event is formed from it, so a content-duplicate job's existing document
+    /// reaches the stream only when the status read would name it to this caller. Published updates are not passed through
+    /// it: only the finalization workers publish, and a content-duplicate job is never finalized.
+    /// </para>
     /// </remarks>
     public IAsyncEnumerable<byte[]> StreamAsync(
         Guid jobId,
         string? lastEventId,
+        Func<JobStatusResponse, CancellationToken, Task<JobStatusResponse>> statusForCaller,
         CancellationToken cancellationToken = default)
     {
+        ArgumentNullException.ThrowIfNull(statusForCaller);
+
         // Use Channel to produce events - avoids yield-inside-try-catch limitation
         var channel = System.Threading.Channels.Channel.CreateUnbounded<byte[]>(
             new System.Threading.Channels.UnboundedChannelOptions
@@ -439,7 +527,7 @@ public class OfficeJobStatusService
             });
 
         // Start the producer task
-        _ = ProduceJobStatusEventsAsync(jobId, lastEventId, channel.Writer, cancellationToken);
+        _ = ProduceJobStatusEventsAsync(jobId, lastEventId, statusForCaller, channel.Writer, cancellationToken);
 
         return channel.Reader.ReadAllAsync(cancellationToken);
     }
@@ -450,11 +538,19 @@ public class OfficeJobStatusService
     private async Task ProduceJobStatusEventsAsync(
         Guid jobId,
         string? lastEventId,
+        Func<JobStatusResponse, CancellationToken, Task<JobStatusResponse>> statusForCaller,
         System.Threading.Channels.ChannelWriter<byte[]> writer,
         CancellationToken cancellationToken)
     {
         using var subscriptionCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         Task? subscription = null;
+
+        // The job's row, as this caller may be told it (task 143). A fault in the decision ends the stream with the error
+        // event below, never with the unfiltered status.
+        async Task<JobStatusResponse?> ReadForCallerAsync() =>
+            await GetAsync(jobId, userId: null, cancellationToken) is { } status
+                ? await statusForCaller(status, cancellationToken)
+                : null;
 
         try
         {
@@ -491,7 +587,7 @@ public class OfficeJobStatusService
             await writer.WriteAsync(SseHelper.FormatConnected(jobId), cancellationToken);
 
             // The snapshot: the state pub/sub cannot replay. Unnumbered.
-            var currentStatus = await GetAsync(jobId, userId: null, cancellationToken);
+            var currentStatus = await ReadForCallerAsync();
             if (currentStatus is null)
             {
                 // Job not found - send error and close
@@ -625,7 +721,7 @@ public class OfficeJobStatusService
                 _logger.LogWarning(
                     "SSE stream: the subscription for job {JobId} ended without an outcome; polling instead",
                     jobId);
-                currentStatus = await GetAsync(jobId, userId: null, cancellationToken);
+                currentStatus = await ReadForCallerAsync();
                 if (currentStatus is null)
                 {
                     _logger.LogWarning("SSE stream: Job {JobId} was deleted during streaming", jobId);
@@ -672,7 +768,7 @@ public class OfficeJobStatusService
 
                     await Task.Delay(fallbackPollInterval, cancellationToken);
 
-                    currentStatus = await GetAsync(jobId, userId: null, cancellationToken);
+                    currentStatus = await ReadForCallerAsync();
                     if (currentStatus is null)
                     {
                         _logger.LogWarning("SSE stream: Job {JobId} was deleted during streaming", jobId);

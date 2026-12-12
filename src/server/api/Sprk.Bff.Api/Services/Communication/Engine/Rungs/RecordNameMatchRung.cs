@@ -246,7 +246,7 @@ public sealed class RecordNameMatchRung : IAssociationRung
     /// to <see cref="RungMatch"/>. A candidate qualifies when its NAME (normalized token subsequence, subject to
     /// the length/token guards) OR a reference NUMBER (normalized alphanumeric) appears — with confidence tiered
     /// by WHERE it matched (number &gt; subject &gt; body &gt; attachment). Provenance carries a parseable
-    /// where/matched/name/number/reason payload for the review UI. Dedups by (field, target) keeping the highest
+    /// where/matched/reason payload for the review UI (ids, not display values). Dedups by (field, target) keeping the highest
     /// confidence; returns the top N by confidence (so subject matches survive the cap over attachment noise).
     /// </summary>
     private IReadOnlyList<RungMatch> VerifyAndMap(
@@ -268,18 +268,16 @@ public sealed class RecordNameMatchRung : IAssociationRung
                 continue; // no exact name/number appearance — leave this candidate to the semantic rung
 
             var v = verified.Value;
-            var recordNumber = result.ReferenceNumbers is { Count: > 0 } ? result.ReferenceNumbers[0] : string.Empty;
             var reason = v.Kind == "number"
                 ? $"reference number in {v.Location}"
                 : $"name in {v.Location}";
 
-            // Parseable provenance for the CommunicationConnections review UI (match reason + record number).
-            // Escape the user-controlled name/number values so an embedded double-quote can't corrupt the
-            // quote-delimited mini-format the review UI parses (see RungProvenanceFormat).
+            // Parseable provenance for the CommunicationConnections review UI (where / what matched / reason).
+            // Provenance stores ids, not display values: the record's name and number are NOT written here — the
+            // candidate's targetEntity/targetId identify it, and names are resolved for the reader at display
+            // time. The reason is engine-generated (kind + location only).
             var provenance =
-                $"record-name-match:{result.RecordType}:where={v.Location}:matched={v.Kind}:" +
-                $"name=\"{RungProvenanceFormat.EscapeValue(result.RecordName)}\":" +
-                $"number=\"{RungProvenanceFormat.EscapeValue(recordNumber)}\":reason=\"{reason}\"";
+                $"record-name-match:{result.RecordType}:where={v.Location}:matched={v.Kind}:reason=\"{reason}\"";
 
             var match = new RungMatch
             {

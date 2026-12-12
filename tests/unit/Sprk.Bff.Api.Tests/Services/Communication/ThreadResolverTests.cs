@@ -17,7 +17,7 @@ namespace Sprk.Bff.Api.Tests.Services.Communication;
 /// <para>
 /// Tests for <see cref="ThreadResolver"/> — the shared, direction-symmetric, channel-agnostic thread
 /// find-or-create seam invoked by BOTH inbound capture (email = <c>IncomingCommunicationProcessor</c>,
-/// chat = <c>MessagingIngestor</c>) AND outbound send (<c>CommunicationService</c>).
+/// (the chat ingestor was removed with ACS, r4 task 023) AND outbound send (<c>CommunicationService</c>).
 /// </para>
 /// <para>
 /// <b>CHARACTERIZATION region</b> pins the R1 behavior that task 070 (FR-09) MUST preserve while editing
@@ -88,15 +88,13 @@ public class ThreadResolverTests
     private static ThreadResolutionRequest Request(
         CommunicationType channel = CommunicationType.Email,
         Guid? communicationId = null,
-        string? subject = null,
-        string? acsThreadId = null) =>
+        string? subject = null) =>
         new()
         {
             CommunicationId = communicationId ?? Guid.NewGuid(),
             ChannelType = channel,
             Direction = CommunicationDirection.Outgoing,
             Message = new NormalizedMessage { Direction = CommunicationDirection.Outgoing, Subject = subject },
-            AcsThreadId = acsThreadId,
         };
 
     /// <summary>Sets up the regarding read (columns include the denormalized regarding pointer).</summary>
@@ -297,7 +295,7 @@ public class ThreadResolverTests
     {
         // Tier 2: message with a resolved regarding but no groupable Tier-1 key → lazily create the ONE
         // per-record default thread, marked sprk_isdefaultthread, and join it.
-        var request = Request(CommunicationType.Message, acsThreadId: null); // Message + no ACS id → SKIP
+        var request = Request(CommunicationType.Message); // Message + no channel key → SKIP
         var matterId = Guid.NewGuid();
         var communication = new DataverseEntity("sprk_communication") { Id = request.CommunicationId };
         SetMessageRegarding(communication, "sprk_matter", matterId, "Acme v Widgets");
@@ -329,7 +327,7 @@ public class ThreadResolverTests
     {
         // Tier 2 idempotency: a SECOND orphan for the same record finds the existing default and JOINs it —
         // no duplicate default thread is created (ONE per record).
-        var request = Request(CommunicationType.Message, acsThreadId: null);
+        var request = Request(CommunicationType.Message);
         var matterId = Guid.NewGuid();
         var communication = new DataverseEntity("sprk_communication") { Id = request.CommunicationId };
         SetMessageRegarding(communication, "sprk_matter", matterId);
@@ -382,7 +380,7 @@ public class ThreadResolverTests
     {
         // #1629: a user marked their own thread as a default and set its pair (plain text) to matter X while its typed
         // lookup names their own matter A. A message filed under X must not be drawn into that thread.
-        var request = Request(CommunicationType.Message, acsThreadId: null);
+        var request = Request(CommunicationType.Message);
         var matterX = Guid.NewGuid();
         var matterA = Guid.NewGuid();
         var communication = new DataverseEntity("sprk_communication") { Id = request.CommunicationId };
@@ -411,7 +409,7 @@ public class ThreadResolverTests
     public async Task ResolveAndAssignThreadAsync_Tier2_JoinsTheDefaultWhoseTypedLookupRepeatsThePair()
     {
         // The legitimate per-record default (typed lookup + the same pair) is still found and joined.
-        var request = Request(CommunicationType.Message, acsThreadId: null);
+        var request = Request(CommunicationType.Message);
         var matterX = Guid.NewGuid();
         var communication = new DataverseEntity("sprk_communication") { Id = request.CommunicationId };
         SetMessageRegarding(communication, "sprk_matter", matterX);
@@ -433,7 +431,7 @@ public class ThreadResolverTests
     public async Task ResolveAndAssignThreadAsync_Tier2_NeverJoinsAnInactiveDefault_ItCreatesAnActiveOne()
     {
         // Task 129 behaviour review F3: a deactivated default is on no panel — a message joined to it would be hidden.
-        var request = Request(CommunicationType.Message, acsThreadId: null);
+        var request = Request(CommunicationType.Message);
         var matterX = Guid.NewGuid();
         var communication = new DataverseEntity("sprk_communication") { Id = request.CommunicationId };
         SetMessageRegarding(communication, "sprk_matter", matterX);
@@ -458,7 +456,7 @@ public class ThreadResolverTests
     {
         // #1629 F-B: a default thread with project P (and pair P) PLUS matter M, a matter the owner belongs to. ThreadAnchorOf
         // anchors it on M (matter outranks project), so P's messages must not join it; a default with only P is joined.
-        var request = Request(CommunicationType.Message, acsThreadId: null);
+        var request = Request(CommunicationType.Message);
         var projectP = Guid.NewGuid();
         var matterM = Guid.NewGuid();
         var communication = new DataverseEntity("sprk_communication") { Id = request.CommunicationId };
@@ -482,7 +480,7 @@ public class ThreadResolverTests
     [Fact]
     public async Task ResolveAndAssignAsync_Tier2_JoinsADefaultCarryingOnlyTheKeysLookup_AndGrantsTheMessagesOwnRegarding()
     {
-        var request = Request(CommunicationType.Message, acsThreadId: null);
+        var request = Request(CommunicationType.Message);
         var projectP = Guid.NewGuid();
         var communication = new DataverseEntity("sprk_communication") { Id = request.CommunicationId };
         SetMessageRegarding(communication, "sprk_project", projectP);
@@ -506,7 +504,7 @@ public class ThreadResolverTests
     [Fact]
     public async Task ResolveAndAssignAsync_Tier3Master_GrantsNobody()
     {
-        var request = Request(CommunicationType.Message, acsThreadId: null);
+        var request = Request(CommunicationType.Message);
         SetupRegardingRead(request.CommunicationId, new DataverseEntity("sprk_communication") { Id = request.CommunicationId });
         SetupOwnerRead(request.CommunicationId, Guid.NewGuid());
         var existingMaster = Guid.NewGuid();
@@ -612,7 +610,7 @@ public class ThreadResolverTests
     {
         // Tier 3: no groupable key AND no regarding → lazily create the ONE per-user master catch-all,
         // keyed on the owning user, so the message still lands somewhere non-null.
-        var request = Request(CommunicationType.Message, acsThreadId: null);
+        var request = Request(CommunicationType.Message);
         var ownerId = Guid.NewGuid();
         SetupRegardingRead(
             request.CommunicationId,
@@ -641,7 +639,7 @@ public class ThreadResolverTests
     {
         // Tier 3 idempotency: a SECOND no-regarding orphan for the same owner finds the existing master and
         // JOINs it — ONE master per owning user.
-        var request = Request(CommunicationType.Message, acsThreadId: null);
+        var request = Request(CommunicationType.Message);
         var ownerId = Guid.NewGuid();
         SetupRegardingRead(
             request.CommunicationId,
@@ -664,12 +662,12 @@ public class ThreadResolverTests
         // Never-null guarantee: both fall-through shapes (with-regarding → Tier 2, no-regarding → Tier 3)
         // resolve to a non-null thread.
         // With regarding → Tier 2.
-        var reqA = Request(CommunicationType.Message, acsThreadId: null);
+        var reqA = Request(CommunicationType.Message);
         var commA = new DataverseEntity("sprk_communication") { Id = reqA.CommunicationId };
         SetMessageRegarding(commA, "sprk_project", Guid.NewGuid());
         SetupRegardingRead(reqA.CommunicationId, commA);
         // No regarding → Tier 3.
-        var reqB = Request(CommunicationType.Message, acsThreadId: null);
+        var reqB = Request(CommunicationType.Message);
         SetupRegardingRead(reqB.CommunicationId, new DataverseEntity("sprk_communication") { Id = reqB.CommunicationId });
         SetupOwnerRead(reqB.CommunicationId, Guid.NewGuid());
         SetupNoExistingDefaultThread();
@@ -685,7 +683,7 @@ public class ThreadResolverTests
     {
         // NFR-02: a Tier-2/Tier-3 Dataverse failure is caught by the resolver's non-fatal swallow — the
         // send/capture path never sees the exception; the message simply persists without a thread.
-        var request = Request(CommunicationType.Message, acsThreadId: null);
+        var request = Request(CommunicationType.Message);
         var communication = new DataverseEntity("sprk_communication") { Id = request.CommunicationId };
         SetMessageRegarding(communication, "sprk_matter", Guid.NewGuid());
         SetupRegardingRead(request.CommunicationId, communication);
@@ -875,7 +873,7 @@ public class ThreadResolverTests
     public async Task ResolveAndAssignThreadAsync_WhenCreatingDefaultThread_StampsNameIsAutoDerivedTrue()
     {
         // Same Auto stamp on the Tier-2/3 ladder CREATE path (FindOrCreateDefaultThreadAsync).
-        var request = Request(CommunicationType.Message, acsThreadId: null);
+        var request = Request(CommunicationType.Message);
         var ownerId = Guid.NewGuid();
         SetupRegardingRead(
             request.CommunicationId, new DataverseEntity("sprk_communication") { Id = request.CommunicationId });
@@ -1145,9 +1143,23 @@ public class ThreadResolverTests
     private static readonly Microsoft.Extensions.Configuration.IConfiguration SecureNames =
         new Microsoft.Extensions.Configuration.ConfigurationBuilder().Build();
 
+    /// <summary>The strict share read the A1 pair-shape check asks (no shares unless a test sets them).</summary>
+    private readonly Mock<Sprk.Bff.Api.Services.Access.IDataverseRecordShareService> _shares = new();
+
+    public ThreadResolverTests()
+    {
+        _shares
+            .Setup(s => s.GetPrincipalAccessOrThrowAsync(It.IsAny<string>(), It.IsAny<Guid>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(Array.Empty<DataversePrincipalAccess>());
+        // A1: the thread's Direct-recipient read finds no stamped message unless a test sets one.
+        _entity
+            .Setup(e => e.RetrieveMultipleAsync(It.Is<QueryExpression>(q => IsDirectRecipientRead(q)), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new EntityCollection(new List<DataverseEntity>()));
+    }
+
     private ThreadResolver CreateFilingSut(bool withConfiguration = true, params IThreadKeyStrategy[] strategies) =>
         new(strategies, _entity.Object, _owners, NullLogger<ThreadResolver>.Instance, _grants.Object,
-            withConfiguration ? SecureNames : null);
+            withConfiguration ? SecureNames : null, recordShares: _shares.Object);
 
     /// <summary>R's primary name as Dataverse holds it (K2: the anchor's display name is read server-side).</summary>
     private void SetupRecordName(string entityType, Guid recordId, string name)
@@ -1389,6 +1401,250 @@ public class ThreadResolverTests
             Times.Never);
     }
 
+    // ─────────────────────────────────────────────────────────────────────────────
+    // A1 (owner decision 2026-11-11): rule 2 never anchors a Direct pair thread to a record
+    // ─────────────────────────────────────────────────────────────────────────────
+
+    private static readonly Guid PairOwner = Guid.NewGuid();
+    private static readonly Guid PairOther = Guid.NewGuid();
+
+    /// <summary>The thread's Direct-recipient read (A1 (b)): the thread's messages with a non-null <c>sprk_directrecipient</c>.</summary>
+    private static bool IsDirectRecipientRead(QueryExpression q) =>
+        q.EntityName == "sprk_communication"
+        && q.Criteria.Conditions.Any(c => c.AttributeName == "sprk_directrecipient" && c.Operator == ConditionOperator.NotNull);
+
+    /// <summary>A filed email in an open, active Direct thread whose only message it is; R's default thread is where rule 3 moves it.</summary>
+    private (Guid CommunicationId, Guid ThreadId, Guid Matter, Guid RecordThread, DataverseEntity Thread) ArrangeDirectThreadFiling(
+        Guid? userOwner = null, int threadType = ThreadTypeDirect)
+    {
+        var communicationId = Guid.NewGuid();
+        var threadId = Guid.NewGuid();
+        var matter = Guid.NewGuid();
+        SetupFiledEmail(communicationId, threadId, "sprk_matter", matter);
+        SetupRecordName("sprk_matter", matter, "PAT-444023");
+        var thread = OpenThread(threadId, threadType);
+        if (userOwner is { } owner)
+            thread["ownerid"] = new EntityReference("systemuser", owner);
+        SetupReconcileThreadRead(threadId, thread);
+        SetupThreadMessagesForFiling(threadId, Message(communicationId, "sprk_matter", matter));
+        SetupThreadRead(threadId, Thread(threadId, name: "RE: invoice", nameIsAutoDerived: true,
+            regardingType: "sprk_matter", regardingId: matter.ToString(), regardingName: "PAT-444023", threadType: ThreadTypeRecordAnchored));
+        var recordThread = SetupRecordsDefaultThread("sprk_matter", matter);
+        return (communicationId, threadId, matter, recordThread, thread);
+    }
+
+    private void SetupPairShares(params Guid[] readers) =>
+        _shares
+            .Setup(s => s.GetPrincipalAccessOrThrowAsync("sprk_communicationthread", It.IsAny<Guid>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(readers.Select(r => new DataversePrincipalAccess(DataversePrincipalRef.User(r), 1, DateTimeOffset.UtcNow)).ToList());
+
+    private void SetupStampedMessage(Guid threadId)
+    {
+        var stamped = new DataverseEntity("sprk_communication") { Id = Guid.NewGuid() };
+        stamped["sprk_directrecipient"] = new EntityReference("systemuser", PairOther);
+        _entity
+            .Setup(e => e.RetrieveMultipleAsync(It.Is<QueryExpression>(q => IsDirectRecipientRead(q)), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new EntityCollection(new List<DataverseEntity> { stamped }));
+    }
+
+    private ThreadResolver CreateA1Sut(CapturingLogger<ThreadResolver> log, bool withShares = true) =>
+        new(Array.Empty<IThreadKeyStrategy>(), _entity.Object, _owners, log, _grants.Object, SecureNames,
+            recordShares: withShares ? _shares.Object : null);
+
+    private static void ShouldLogNotAnchored(CapturingLogger<ThreadResolver> log, Guid threadId, string reason) =>
+        log.Entries.Should().ContainSingle(e => e.EventId.Id == 5413
+                                                && e.EventId.Name == ThreadResolver.DirectPairNotAnchoredEventCode
+                                                && Equals(e.Fields["Reason"], reason)
+                                                && Equals(e.Fields["ThreadId"], threadId));
+
+    [Fact]
+    public async Task ReconcileThreadForFiling_A1_StrictDirectPairThread_IsNotAnchored_OnlyTheEmailMoves_AndTheEventIsLogged()
+    {
+        var a = ArrangeDirectThreadFiling(userOwner: PairOwner);
+        SetupPairShares(PairOther);
+        var log = new CapturingLogger<ThreadResolver>();
+
+        await CreateA1Sut(log).ReconcileThreadForFilingAsync(a.CommunicationId, CancellationToken.None);
+
+        VerifyOnlyTheEmailMoved(a.CommunicationId, a.ThreadId, a.RecordThread, "sprk_matter", a.Matter);
+        ShouldLogNotAnchored(log, a.ThreadId, ThreadResolver.DirectPairNotAnchoredReason.StrictPair);
+    }
+
+    [Fact]
+    public async Task ReconcileThreadForFiling_A1_DirectThreadNotAStrictPair_ButHoldingAStampedMessage_IsNotAnchored()
+    {
+        // Two other readers: not a strict pair by shape — the stamped message alone decides.
+        var a = ArrangeDirectThreadFiling(userOwner: PairOwner);
+        SetupPairShares(PairOther, Guid.NewGuid());
+        SetupStampedMessage(a.ThreadId);
+        var log = new CapturingLogger<ThreadResolver>();
+
+        await CreateA1Sut(log).ReconcileThreadForFilingAsync(a.CommunicationId, CancellationToken.None);
+
+        VerifyOnlyTheEmailMoved(a.CommunicationId, a.ThreadId, a.RecordThread, "sprk_matter", a.Matter);
+        ShouldLogNotAnchored(log, a.ThreadId, ThreadResolver.DirectPairNotAnchoredReason.StampedMessage);
+    }
+
+    [Fact]
+    public async Task ReconcileThreadForFiling_A1_WhenThePairShapeReadFaults_TheDirectThreadIsNotAnchored()
+    {
+        var a = ArrangeDirectThreadFiling(userOwner: PairOwner);
+        _shares
+            .Setup(s => s.GetPrincipalAccessOrThrowAsync(It.IsAny<string>(), It.IsAny<Guid>(), It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new InvalidOperationException("simulated share read fault"));
+        var log = new CapturingLogger<ThreadResolver>();
+
+        var act = () => CreateA1Sut(log).ReconcileThreadForFilingAsync(a.CommunicationId, CancellationToken.None);
+
+        await act.Should().NotThrowAsync();
+        VerifyOnlyTheEmailMoved(a.CommunicationId, a.ThreadId, a.RecordThread, "sprk_matter", a.Matter);
+        ShouldLogNotAnchored(log, a.ThreadId, ThreadResolver.DirectPairNotAnchoredReason.ParticipantReadFault);
+    }
+
+    [Fact]
+    public async Task ReconcileThreadForFiling_A1_WhenTheMessageReadFaults_TheDirectThreadIsNotAnchored()
+    {
+        var a = ArrangeDirectThreadFiling(userOwner: PairOwner);
+        _entity
+            .Setup(e => e.RetrieveMultipleAsync(It.Is<QueryExpression>(q => IsDirectRecipientRead(q)), It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new InvalidOperationException("simulated message read fault"));
+        var log = new CapturingLogger<ThreadResolver>();
+
+        var act = () => CreateA1Sut(log).ReconcileThreadForFilingAsync(a.CommunicationId, CancellationToken.None);
+
+        await act.Should().NotThrowAsync();
+        VerifyOnlyTheEmailMoved(a.CommunicationId, a.ThreadId, a.RecordThread, "sprk_matter", a.Matter);
+        ShouldLogNotAnchored(log, a.ThreadId, ThreadResolver.DirectPairNotAnchoredReason.MessageReadFault);
+    }
+
+    /// <summary>Dataverse refusing a read because <paramref name="column"/> does not exist on sprk_communication.</summary>
+    private static Exception MissingColumnFault(string column, bool typed) => typed
+        ? new System.ServiceModel.FaultException<OrganizationServiceFault>(
+            new OrganizationServiceFault
+            {
+                ErrorCode = unchecked((int)0x80041103),
+                Message = $"'sprk_communication' entity doesn't contain attribute with Name = '{column}'.",
+            },
+            new System.ServiceModel.FaultReason($"'sprk_communication' entity doesn't contain attribute with Name = '{column}'."))
+        : new InvalidOperationException($"400: Could not find a property named '{column}' on type 'Microsoft.Dynamics.CRM.sprk_communication'.");
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ReconcileThreadForFiling_A1_WhereTheRecipientColumnDoesNotExist_AnOrdinaryDirectEmailThread_IsStillAnchored(bool typed)
+    {
+        // Must-not-fire: an environment without sprk_directrecipient. A column that does not exist holds no stamp, so the
+        // inbound email conversation's Direct thread follows its record as on an environment with the column.
+        var a = ArrangeDirectThreadFiling(userOwner: PairOwner);
+        _entity
+            .Setup(e => e.RetrieveMultipleAsync(It.Is<QueryExpression>(q => IsDirectRecipientRead(q)), It.IsAny<CancellationToken>()))
+            .ThrowsAsync(MissingColumnFault("sprk_directrecipient", typed));
+        var writes = new List<Dictionary<string, object>>();
+        _entity
+            .Setup(e => e.UpdateAsync("sprk_communicationthread", a.ThreadId, It.IsAny<Dictionary<string, object>>(), It.IsAny<CancellationToken>()))
+            .Callback<string, Guid, Dictionary<string, object>, CancellationToken>((_, _, d, _) => writes.Add(d))
+            .Returns(Task.CompletedTask);
+        var log = new CapturingLogger<ThreadResolver>();
+
+        await CreateA1Sut(log).ReconcileThreadForFilingAsync(a.CommunicationId, CancellationToken.None);
+
+        writes.Should().NotBeEmpty();
+        ((OptionSetValue)writes[0]["sprk_threadtype"]).Value.Should().Be(ThreadTypeRecordAnchored);
+        ((EntityReference)writes[0]["sprk_regardingmatter"]).Id.Should().Be(a.Matter);
+        VerifyAssigned(a.CommunicationId, a.RecordThread, Times.Never());
+        log.Entries.Should().NotContain(e => e.EventId.Id == 5413);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ReconcileThreadForFiling_A1_AMissingColumnFaultAboutAnotherColumn_StillDeclines(bool typed)
+    {
+        // Must-fire: only the recipient column's absence means "none stamped"; any other fault still fails closed.
+        var a = ArrangeDirectThreadFiling(userOwner: PairOwner);
+        _entity
+            .Setup(e => e.RetrieveMultipleAsync(It.Is<QueryExpression>(q => IsDirectRecipientRead(q)), It.IsAny<CancellationToken>()))
+            .ThrowsAsync(MissingColumnFault("sprk_somethingelse", typed));
+        var log = new CapturingLogger<ThreadResolver>();
+
+        await CreateA1Sut(log).ReconcileThreadForFilingAsync(a.CommunicationId, CancellationToken.None);
+
+        VerifyOnlyTheEmailMoved(a.CommunicationId, a.ThreadId, a.RecordThread, "sprk_matter", a.Matter);
+        ShouldLogNotAnchored(log, a.ThreadId, ThreadResolver.DirectPairNotAnchoredReason.MessageReadFault);
+    }
+
+    [Fact]
+    public async Task ReconcileThreadForFiling_A1_WhereTheRecipientColumnDoesNotExist_AStrictPairThread_IsStillNotAnchored()
+    {
+        // Must-fire: the strict-pair shape is read first and does not depend on the recipient column.
+        var a = ArrangeDirectThreadFiling(userOwner: PairOwner);
+        SetupPairShares(PairOther);
+        _entity
+            .Setup(e => e.RetrieveMultipleAsync(It.Is<QueryExpression>(q => IsDirectRecipientRead(q)), It.IsAny<CancellationToken>()))
+            .ThrowsAsync(MissingColumnFault("sprk_directrecipient", typed: true));
+        var log = new CapturingLogger<ThreadResolver>();
+
+        await CreateA1Sut(log).ReconcileThreadForFilingAsync(a.CommunicationId, CancellationToken.None);
+
+        VerifyOnlyTheEmailMoved(a.CommunicationId, a.ThreadId, a.RecordThread, "sprk_matter", a.Matter);
+        ShouldLogNotAnchored(log, a.ThreadId, ThreadResolver.DirectPairNotAnchoredReason.StrictPair);
+    }
+
+    [Fact]
+    public async Task ReconcileThreadForFiling_A1_WithNoShareReadWired_TheDirectThreadIsNotAnchored()
+    {
+        var a = ArrangeDirectThreadFiling(userOwner: PairOwner);
+        var log = new CapturingLogger<ThreadResolver>();
+
+        await CreateA1Sut(log, withShares: false).ReconcileThreadForFilingAsync(a.CommunicationId, CancellationToken.None);
+
+        VerifyOnlyTheEmailMoved(a.CommunicationId, a.ThreadId, a.RecordThread, "sprk_matter", a.Matter);
+        ShouldLogNotAnchored(log, a.ThreadId, ThreadResolver.DirectPairNotAnchoredReason.ShareReadUnavailable);
+    }
+
+    [Fact]
+    public async Task ReconcileThreadForFiling_A1_UserOwnedDirectEmailThread_WithNoSharesAndNoStampedMessage_IsStillAnchored()
+    {
+        // Must-not-fire: an inbound email conversation's Direct thread (owner clarification 2026-10-11) follows its record.
+        var a = ArrangeDirectThreadFiling(userOwner: PairOwner);
+        var writes = new List<Dictionary<string, object>>();
+        _entity
+            .Setup(e => e.UpdateAsync("sprk_communicationthread", a.ThreadId, It.IsAny<Dictionary<string, object>>(), It.IsAny<CancellationToken>()))
+            .Callback<string, Guid, Dictionary<string, object>, CancellationToken>((_, _, d, _) => writes.Add(d))
+            .Returns(Task.CompletedTask);
+        var log = new CapturingLogger<ThreadResolver>();
+
+        await CreateA1Sut(log).ReconcileThreadForFilingAsync(a.CommunicationId, CancellationToken.None);
+
+        writes.Should().NotBeEmpty();
+        ((OptionSetValue)writes[0]["sprk_threadtype"]).Value.Should().Be(ThreadTypeRecordAnchored);
+        VerifyAssigned(a.CommunicationId, a.RecordThread, Times.Never());
+        log.Entries.Should().NotContain(e => e.EventId.Id == 5413);
+    }
+
+    [Fact]
+    public async Task ReconcileThreadForFiling_A1_RecordAnchoredThread_IsUnaffected_EvenWithAStampedMessage()
+    {
+        // Must-not-fire: the guard asks only of a Direct-typed thread; a Record-Anchored one follows its filing as before.
+        var a = ArrangeDirectThreadFiling(userOwner: PairOwner, threadType: ThreadTypeRecordAnchored);
+        SetupPairShares(PairOther);
+        SetupStampedMessage(a.ThreadId);
+        var writes = new List<Dictionary<string, object>>();
+        _entity
+            .Setup(e => e.UpdateAsync("sprk_communicationthread", a.ThreadId, It.IsAny<Dictionary<string, object>>(), It.IsAny<CancellationToken>()))
+            .Callback<string, Guid, Dictionary<string, object>, CancellationToken>((_, _, d, _) => writes.Add(d))
+            .Returns(Task.CompletedTask);
+        var log = new CapturingLogger<ThreadResolver>();
+
+        await CreateA1Sut(log).ReconcileThreadForFilingAsync(a.CommunicationId, CancellationToken.None);
+
+        writes.Should().NotBeEmpty();
+        ((EntityReference)writes[0]["sprk_regardingmatter"]).Id.Should().Be(a.Matter);
+        _shares.Verify(s => s.GetPrincipalAccessOrThrowAsync(It.IsAny<string>(), It.IsAny<Guid>(), It.IsAny<CancellationToken>()), Times.Never);
+        _entity.Verify(e => e.RetrieveMultipleAsync(It.Is<QueryExpression>(q => IsDirectRecipientRead(q)), It.IsAny<CancellationToken>()), Times.Never);
+        log.Entries.Should().NotContain(e => e.EventId.Id == 5413);
+    }
+
     [Fact]
     public async Task ReconcileThreadForFiling_DirectThread_WhenTheRecordsOwnerIsRefused_LeavesTheThreadUntouched()
     {
@@ -1407,6 +1663,35 @@ public class ThreadResolverTests
         _entity.Verify(e => e.UpdateAsync("sprk_communication", communicationId, It.IsAny<Dictionary<string, object>>(), It.IsAny<CancellationToken>()),
             Times.Never);
         VerifyNoGrant();
+    }
+
+    [Fact]
+    public async Task ReconcileThreadForFiling_AnEmailWhoseStoredUrlNamesAnotherRecord_AnchorsTheThreadWithTheUrlOfItsOwnRecord()
+    {
+        // Task 045f (fix round 1): the url the thread takes is the one of the record the email's typed regarding names, never the
+        // email's stored text.
+        var communicationId = Guid.NewGuid();
+        var threadId = Guid.NewGuid();
+        var matter = Guid.NewGuid();
+        var oldProject = Guid.NewGuid();
+        var email = SetupFiledEmail(communicationId, threadId, "sprk_matter", matter);
+        email["sprk_regardingrecordurl"] = $"https://other.example/main.aspx?etn=sprk_project&id={oldProject:D}";
+        SetupRecordName("sprk_matter", matter, "PAT-444023");
+        SetupReconcileThreadRead(threadId, OpenThread(threadId, ThreadTypeRecordAnchored, regardingType: "sprk_project", regardingId: oldProject));
+        SetupThreadMessagesForFiling(threadId, Message(communicationId, "sprk_matter", matter));
+        SetupThreadRead(threadId, Thread(threadId, name: "Old project", nameIsAutoDerived: true,
+            regardingType: "sprk_matter", regardingId: matter.ToString(), regardingName: "PAT-444023", threadType: ThreadTypeRecordAnchored));
+        var writes = new List<Dictionary<string, object>>();
+        _entity
+            .Setup(e => e.UpdateAsync("sprk_communicationthread", threadId, It.IsAny<Dictionary<string, object>>(), It.IsAny<CancellationToken>()))
+            .Callback<string, Guid, Dictionary<string, object>, CancellationToken>((_, _, d, _) => writes.Add(d))
+            .Returns(Task.CompletedTask);
+
+        await CreateFilingSut().ReconcileThreadForFilingAsync(communicationId, CancellationToken.None);
+
+        writes.Should().NotBeEmpty();
+        writes[0]["sprk_regardingrecordurl"].Should().Be(
+            Spaarke.Dataverse.RegardingRecordType.BuildRecordUrl("sprk_matter", matter.ToString("D")));
     }
 
     [Fact]
@@ -1853,7 +2138,7 @@ public class ThreadResolverTests
     private async Task<(Guid? Joined, List<DataverseEntity> Created, Guid CreatedId, ThreadResolutionRequest Request)> ResolveRecordPostAsync(
         bool requireOpenDefaultThread, Guid matter, params DataverseEntity[] existingDefaults)
     {
-        var request = Request(CommunicationType.Message, acsThreadId: null) with { RequireOpenDefaultThread = requireOpenDefaultThread };
+        var request = Request(CommunicationType.Message) with { RequireOpenDefaultThread = requireOpenDefaultThread };
         var communication = new DataverseEntity("sprk_communication") { Id = request.CommunicationId };
         SetMessageRegarding(communication, "sprk_matter", matter, "Acme v Widgets");
         SetupRegardingRead(request.CommunicationId, communication);
@@ -1951,7 +2236,7 @@ public class ThreadResolverTests
     {
         var matter = Guid.NewGuid();
         QueryExpression? seen = null;
-        var request = Request(CommunicationType.Message, acsThreadId: null);
+        var request = Request(CommunicationType.Message);
         var communication = new DataverseEntity("sprk_communication") { Id = request.CommunicationId };
         SetMessageRegarding(communication, "sprk_matter", matter);
         SetupRegardingRead(request.CommunicationId, communication);
@@ -1982,7 +2267,8 @@ public class ThreadResolverTests
 
     private ThreadResolver CreateFilingSutWithScopes(
         Microsoft.Extensions.DependencyInjection.IServiceScopeFactory scopes, params IThreadKeyStrategy[] strategies) =>
-        new(strategies, _entity.Object, _owners, NullLogger<ThreadResolver>.Instance, _grants.Object, SecureNames, scopes);
+        new(strategies, _entity.Object, _owners, NullLogger<ThreadResolver>.Instance, _grants.Object, SecureNames, scopes,
+            _shares.Object);
 
     [Fact]
     public async Task ReconcileThreadForFiling_TheMoveToTheRecordsDefaultThread_RunsNoStepAfterARefile_2091()
@@ -2515,7 +2801,9 @@ public class ThreadResolverTests
 
         await CreateFilingSut().ReconcileThreadForFilingAsync(communicationId, CancellationToken.None);
 
-        scans.Should().ContainSingle().Which.Should().Match<QueryExpression>(q => IsThreadMessageScan(q, threadId));
+        // The A1 Direct-recipient read (a Direct thread's pair check) is its own query, not the scan.
+        scans.Where(q => !IsDirectRecipientRead(q)).Should().ContainSingle()
+            .Which.Should().Match<QueryExpression>(q => IsThreadMessageScan(q, threadId));
     }
 
     // ── The backfill sweep: an anchored thread gets its S6 owner (ReconcileAnchoredThreadOwnerAsync) ────────────────
@@ -2773,5 +3061,60 @@ public class ThreadResolverTests
 
         await act.Should().NotThrowAsync();
         outcome.Should().Be(ThreadOwnerReconcileOutcome.Failed);
+    }
+
+    /// <summary>
+    /// r4 task 022 (owner, 2026-12-10): with no channel key, the Message strategy CREATES only when the caller asks
+    /// (<see cref="ThreadResolutionRequest.CreateWhenNoChannelKey"/>: an unfiled send not routed to a pair); otherwise it SKIPS to the
+    /// fallback ladder (a message filed under a record joins that record's default thread). It reads nothing either way.
+    /// </summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task MessagingStrategy_WithNoChannelKey_CreatesOnlyWhenAsked_AndReadsNothing(bool createWhenNoChannelKey)
+    {
+        var entities = new Mock<IGenericEntityService>(MockBehavior.Strict);
+        var strategy = new MessagingThreadKeyStrategy();
+
+        var resolution = await strategy.ResolveAsync(
+            Request(CommunicationType.Message) with { CreateWhenNoChannelKey = createWhenNoChannelKey },
+            CancellationToken.None);
+
+        resolution.Should().Be(createWhenNoChannelKey ? ThreadKeyResolution.CreateNew : ThreadKeyResolution.Skip);
+        entities.Invocations.Should().BeEmpty();
+    }
+
+    /// <summary>
+    /// r4 task 022 (owner, 2026-12-11; uac-r2 F2): a Direct thread created for a named owner is owned by that systemuser, so the Direct
+    /// grant (owner + shares) reaches the sender; with no owner named it keeps its creator, as before. A record thread is never
+    /// given the named owner: its record's team owns it.
+    /// </summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ResolveAndAssignThreadAsync_DirectCreate_IsOwnedByTheNamedSystemUser_OnlyWhenOneIsNamed(bool ownerNamed)
+    {
+        var sender = Guid.NewGuid();
+        var request = Request(CommunicationType.Message, subject: null) with
+        {
+            DirectThreadOwnerSystemUserId = ownerNamed ? sender : null,
+        };
+        SetupRegardingRead(request.CommunicationId, new DataverseEntity("sprk_communication") { Id = request.CommunicationId });
+        SetupThreadCreateCapture(out var created);
+        var sut = CreateSut(new StubThreadKeyStrategy(CommunicationType.Message, ThreadKeyResolution.CreateNew));
+
+        await sut.ResolveAndAssignThreadAsync(request, CancellationToken.None);
+
+        var owner = created.Should().ContainSingle().Which.GetAttributeValue<EntityReference>("ownerid");
+        if (ownerNamed)
+        {
+            owner.Should().NotBeNull();
+            owner!.LogicalName.Should().Be("systemuser");
+            owner.Id.Should().Be(sender);
+        }
+        else
+        {
+            owner.Should().BeNull("a Direct thread created with no named owner keeps its creator");
+        }
     }
 }

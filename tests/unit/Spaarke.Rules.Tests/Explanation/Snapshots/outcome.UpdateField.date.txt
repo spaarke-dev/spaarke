@@ -1,0 +1,4 @@
+Set asset.dates.expiry to the date this formula gives; gate Confirm (a person confirms first)
+  1. Start from the asset date asset.dates.filing
+  2. Add 20 years to the anchor date
+  3. Do not roll the date: it stays as computed

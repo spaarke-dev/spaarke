@@ -2002,7 +2002,9 @@ public partial class ChildRecordContainerResolutionTests
     public async Task WorkAssignment_FiledUnderAnInvoiceOfItself_Is409_AndTheWalkEnds()
     {
         // A row pair the BFF refuses at write (InvoiceFamilyCoreRecordGuard.WorkAssignmentCycleCode) but the model-driven app
-        // can still store: WA.sprk_regardinginvoice -> I and I.sprk_regardingworkassignment -> WA.
+        // could store before the invoice-family lock (#2799: those lookups are now written only by the BFF application
+        // user, after the person's checks), so a row written then can still hold it: WA.sprk_regardinginvoice -> I and
+        // I.sprk_regardingworkassignment -> WA.
         var invoice = Guid.Parse("eb1112ec-0000-0000-0000-0000000000a1");
         var world = new World(securable: SecurableWithInvoice)
             .WithChild("sprk_workassignment", intermediate: ("sprk_regardinginvoice", invoice), isSecure: false)
@@ -2314,6 +2316,233 @@ public partial class ChildRecordContainerResolutionTests
             "retrying cannot place it; as 'transient' it is a retry loop that loses the message capture");
     }
 
+    // ============================================================================================
+    // Task 176 (D-216) — an email filed under a service request AND that request's own matter: the matched-root release
+    // ============================================================================================
+
+    /// <summary>A communication the budget inquiry sends: regarding the service request AND the matter, pair = the request.</summary>
+    private static World InquiryEmailWorld(Guid? matterOnTheEmail = null) => new World()
+        .WithCommunication(
+            regardingMatter: matterOnTheEmail,
+            intermediate: ("sprk_regardingservicerequest", ServiceRequestId),
+            pairId: ServiceRequestId.ToString())
+        .WithBusinessUnit(BusinessUnitContainer);
+
+    /// <summary>
+    /// F-176-1: the columns the release reads — the request entry's link columns, then its pair — pinned LITERALLY here (the
+    /// production list is derived from <c>ChildAncestorLinks</c>; a link added there must show up in this pin).
+    /// </summary>
+    private static readonly string[] ServiceRequestReleaseRead =
+    [
+        "sprk_regardingproject", "sprk_regardingmatter", "sprk_regardingworkassignment", "sprk_regardingcommunication",
+        "sprk_regardinginvoice", "sprk_regardingtodo", "sprk_regardingrecordid", "sprk_regardingrecordtype",
+    ];
+
+    /// <summary>
+    /// The request row as a real Retrieve returns it: ONLY the keys that hold a value (Dataverse omits a null attribute), so
+    /// "only the matter" is a row with the matter key and nothing else.
+    /// </summary>
+    private static Entity ServiceRequestRow(
+        Guid? regardingMatter,
+        (string Column, string Target, Guid Id)? otherLink = null,
+        string? pairId = null,
+        Guid? pairType = null)
+    {
+        var row = new Entity("sprk_servicerequest", ServiceRequestId);
+        if (regardingMatter is { } m) row["sprk_regardingmatter"] = new EntityReference("sprk_matter", m);
+        if (otherLink is { } o) row[o.Column] = new EntityReference(o.Target, o.Id);
+        if (pairId is not null) row["sprk_regardingrecordid"] = pairId;
+        if (pairType is { } t) row["sprk_regardingrecordtype"] = new EntityReference("sprk_recordtype_ref", t);
+        return row;
+    }
+
+    /// <summary>The release read the request ONCE, asking for exactly the eight derived columns.</summary>
+    private static void AssertReleaseReadTheEightColumns(World world)
+    {
+        world.Reads("sprk_servicerequest").Should().Be(1);
+        world.ColumnsRead("sprk_servicerequest").Should().BeEquivalentTo(ServiceRequestReleaseRead,
+            "the one read of the request carries every link column and the pair, so the sole-root rule sees them all");
+    }
+
+    [Theory(DisplayName = "Task 176 (must-fire): an email filed under a service request AND that request's OWN matter — the realistic row, only the matter key returned — resolves the MATTER's container; ordinary and secure")]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Communication_UnderAServiceRequest_AndThatRequestsOwnMatter_ResolvesTheMattersContainer(bool secure)
+    {
+        var world = InquiryEmailWorld(matterOnTheEmail: MatterId)
+            .WithRawRow(ServiceRequestRow(regardingMatter: MatterId))
+            .WithRoot("sprk_matter", MatterId, isSecure: secure, secure ? RootContainer : null);
+
+        var container = await world.CommunicationResolver().ResolveContainerAsync(CommunicationId, ArchiveContainer);
+
+        container.Should().Be(secure ? RootContainer : ArchiveContainer,
+            "the released service request adds no container of its own; the matter's resolution decides");
+        AssertReleaseReadTheEightColumns(world);
+        world.Reads("sprk_recordtype_ref").Should().Be(0, "an empty pair needs no type read");
+    }
+
+    [Fact(DisplayName = "Task 176 F-176-1 (must-fire): the request's pair names its matter with type MATTER — released, the secure matter's container")]
+    public async Task Communication_UnderAServiceRequest_WhosePairNamesItsMatter_IsReleased()
+    {
+        var world = InquiryEmailWorld(matterOnTheEmail: MatterId)
+            .WithRawRow(ServiceRequestRow(regardingMatter: MatterId, pairId: MatterId.ToString(), pairType: MatterTypeRef))
+            .WithRecordType(MatterTypeRef, "sprk_matter")
+            .WithRoot("sprk_matter", MatterId, isSecure: true, RootContainer);
+
+        var container = await world.CommunicationResolver().ResolveContainerAsync(CommunicationId, ArchiveContainer);
+
+        container.Should().Be(RootContainer);
+        AssertReleaseReadTheEightColumns(world);
+        world.Reads("sprk_recordtype_ref").Should().Be(1, "the pair's type is mapped through the existing type read");
+    }
+
+    public static TheoryData<string, string> OtherServiceRequestLinks => new()
+    {
+        { "sprk_regardingproject", "sprk_project" },
+        { "sprk_regardingworkassignment", "sprk_workassignment" },
+        { "sprk_regardingcommunication", "sprk_communication" },
+        { "sprk_regardinginvoice", "sprk_invoice" },
+        { "sprk_regardingtodo", "sprk_todo" },
+    };
+
+    [Theory(DisplayName = "Task 176 F-176-1 (must-not-fire): the request ALSO names another record — its matter is not its sole root, so it stays HELD (container_ancestor_unverifiable), never the non-secure matter's container")]
+    [MemberData(nameof(OtherServiceRequestLinks))]
+    public async Task Communication_UnderAServiceRequest_ThatAlsoNamesAnotherRecord_IsStillHeld(string column, string target)
+    {
+        // The danger: a NON-secure matter on both rows and a SECURE record on the request's other link. Released, the email
+        // went to the matter's (business-unit / archive) container and the secure record was never read.
+        var world = InquiryEmailWorld(matterOnTheEmail: MatterId)
+            .WithRawRow(ServiceRequestRow(regardingMatter: MatterId, otherLink: (column, target, ProjectId)))
+            .WithRoot("sprk_matter", MatterId, isSecure: false, containerId: null)
+            .WithRoot("sprk_project", ProjectId, isSecure: true, RootContainer);
+
+        var act = async () => await world.CommunicationResolver().ResolveContainerAsync(CommunicationId, ArchiveContainer);
+
+        var ex = (await act.Should().ThrowAsync<SdapProblemException>()).Which;
+        ex.Code.Should().Be(RecordContainerResolver.AncestorUnverifiableCode, $"{column} is set on the request");
+        AssertReleaseReadTheEightColumns(world);
+    }
+
+    public static TheoryData<string, Guid, string?> PairsThatAreNotTheSameMatter => new()
+    {
+        // Another id: held before any type read.
+        { "another-project", ProjectId, null },
+        { "another-matter", OtherMatterId, null },
+        // The matter's id, a type other than the matter.
+        { "matter-id-project-type", MatterId, "sprk_project" },
+    };
+
+    [Theory(DisplayName = "Task 176 F-176-1 (must-not-fire): the request's pair names another id, or the matter's id with a type other than the matter — HELD")]
+    [MemberData(nameof(PairsThatAreNotTheSameMatter))]
+    public async Task Communication_UnderAServiceRequest_WhosePairIsNotTheSameMatter_IsStillHeld(
+        string shape, Guid pairId, string? typeName)
+    {
+        var typeRef = pairId == ProjectId || typeName == "sprk_project" ? ProjectTypeRef : MatterTypeRef;
+        var world = InquiryEmailWorld(matterOnTheEmail: MatterId)
+            .WithRawRow(ServiceRequestRow(regardingMatter: MatterId, pairId: pairId.ToString(), pairType: typeRef))
+            .WithRecordType(ProjectTypeRef, "sprk_project")
+            .WithRecordType(MatterTypeRef, "sprk_matter")
+            .WithRoot("sprk_matter", MatterId, isSecure: false, containerId: null)
+            .WithRoot("sprk_matter", OtherMatterId, isSecure: true, RootContainer)
+            .WithRoot("sprk_project", ProjectId, isSecure: true, RootContainer);
+
+        var act = async () => await world.CommunicationResolver().ResolveContainerAsync(CommunicationId, ArchiveContainer);
+
+        var ex = (await act.Should().ThrowAsync<SdapProblemException>()).Which;
+        ex.Code.Should().Be(RecordContainerResolver.AncestorUnverifiableCode, $"pair shape '{shape}'");
+        AssertReleaseReadTheEightColumns(world);
+        world.Reads("sprk_recordtype_ref").Should().Be(typeName is null ? 0 : 1);
+    }
+
+    [Fact(DisplayName = "Task 176 F-176-1 (must-not-fire): the request's pair names its matter but its type cannot be read — HELD")]
+    public async Task Communication_UnderAServiceRequest_WhosePairTypeReadFaults_IsStillHeld()
+    {
+        var world = InquiryEmailWorld(matterOnTheEmail: MatterId)
+            .WithRawRow(ServiceRequestRow(regardingMatter: MatterId, pairId: MatterId.ToString(), pairType: MatterTypeRef))
+            .WithRecordTypeFault(MatterTypeRef, new TimeoutException("Dataverse did not answer"))
+            .WithRoot("sprk_matter", MatterId, isSecure: false, containerId: null);
+
+        var act = async () => await world.CommunicationResolver().ResolveContainerAsync(CommunicationId, ArchiveContainer);
+
+        var ex = (await act.Should().ThrowAsync<SdapProblemException>()).Which;
+        ex.Code.Should().Be(RecordContainerResolver.AncestorUnverifiableCode);
+        AssertReleaseReadTheEightColumns(world);
+        world.Reads("sprk_recordtype_ref").Should().Be(1);
+    }
+
+    [Fact(DisplayName = "Task 176 regression: secure matter + service request — the SECURE container when the request's matter matches, container_ancestor_unverifiable when it does not")]
+    public async Task Communication_UnderASecureMatter_AndAServiceRequest_IsSecureWhenMatched_UnverifiableOtherwise()
+    {
+        var matched = InquiryEmailWorld(matterOnTheEmail: MatterId)
+            .WithRawRow(ServiceRequestRow(regardingMatter: MatterId))
+            .WithRoot("sprk_matter", MatterId, isSecure: true, RootContainer);
+
+        (await matched.CommunicationResolver().ResolveContainerAsync(CommunicationId, ArchiveContainer))
+            .Should().Be(RootContainer);
+
+        var mismatched = InquiryEmailWorld(matterOnTheEmail: MatterId)
+            .WithRawRow(ServiceRequestRow(regardingMatter: OtherMatterId))
+            .WithRoot("sprk_matter", MatterId, isSecure: true, RootContainer)
+            .WithRoot("sprk_matter", OtherMatterId, isSecure: false, containerId: null);
+
+        var act = async () => await mismatched.CommunicationResolver().ResolveContainerAsync(CommunicationId, ArchiveContainer);
+
+        var ex = (await act.Should().ThrowAsync<SdapProblemException>()).Which;
+        ex.Code.Should().Be(RecordContainerResolver.AncestorUnverifiableCode);
+    }
+
+    public static TheoryData<string> UnmatchedServiceRequestReads => new()
+    {
+        // F-176-1: no "explicit-null" — a real Retrieve never returns a null-valued key, so no test relies on one.
+        "mismatch", "column-absent", "absent-in-row", "fault", "not-found", "null-row",
+    };
+
+    [Theory(DisplayName = "Task 176 (must-not-fire): the service request's matter not READ as the email's own matter keeps the request HELD — container_ancestor_unverifiable")]
+    [MemberData(nameof(UnmatchedServiceRequestReads))]
+    public async Task Communication_UnderAServiceRequest_WhoseMatterIsNotProvenTheSame_IsStillHeld(string read)
+    {
+        var world = InquiryEmailWorld(matterOnTheEmail: MatterId)
+            .WithRoot("sprk_matter", MatterId, isSecure: true, RootContainer)
+            .WithRoot("sprk_matter", OtherMatterId, isSecure: false, containerId: null);
+
+        world = read switch
+        {
+            "mismatch" => world.WithRawRow(ServiceRequestRow(regardingMatter: OtherMatterId)),
+            // The column is not in this environment: Dataverse faults the read (AttributeDoesNotExist).
+            "column-absent" => world.WithRootFault("sprk_servicerequest", ServiceRequestId,
+                new FaultException<OrganizationServiceFault>(
+                    new OrganizationServiceFault { ErrorCode = unchecked((int)0x80041103) },
+                    new FaultReason("'sprk_servicerequest' entity doesn't contain attribute"))),
+            // The SDK omits a null column: the row came back without the MATTER key — held (the matter must be present).
+            "absent-in-row" => world.WithRawRow(ServiceRequestRow(regardingMatter: null)),
+            "fault" => world.WithRootFault("sprk_servicerequest", ServiceRequestId,
+                new TimeoutException("Dataverse did not answer")),
+            "not-found" => world.WithRootFault("sprk_servicerequest", ServiceRequestId, NotFound()),
+            "null-row" => world.WithNullRoot("sprk_servicerequest", ServiceRequestId),
+            _ => throw new ArgumentOutOfRangeException(nameof(read)),
+        };
+
+        var act = async () => await world.CommunicationResolver().ResolveContainerAsync(CommunicationId, ArchiveContainer);
+
+        var ex = (await act.Should().ThrowAsync<SdapProblemException>()).Which;
+        ex.Code.Should().Be(RecordContainerResolver.AncestorUnverifiableCode, $"read '{read}' never proves the same matter");
+        AssertReleaseReadTheEightColumns(world);
+    }
+
+    [Fact(DisplayName = "Task 176 (must-not-fire): an email under a service request with NO matter on the email is held exactly as before — the request is never read")]
+    public async Task Communication_UnderAServiceRequest_WithNoMatterOnTheEmail_IsHeld_WithoutReadingTheRequest()
+    {
+        var world = InquiryEmailWorld(matterOnTheEmail: null)
+            .WithRawRow(ServiceRequestRow(regardingMatter: MatterId))
+            .WithRoot("sprk_matter", MatterId, isSecure: true, RootContainer);
+
+        var act = async () => await world.CommunicationResolver().ResolveContainerAsync(CommunicationId, ArchiveContainer);
+
+        var ex = (await act.Should().ThrowAsync<SdapProblemException>()).Which;
+        ex.Code.Should().Be(RecordContainerResolver.AncestorUnverifiableCode);
+        world.Reads("sprk_servicerequest").Should().Be(0);
+    }
+
     [Fact(DisplayName = "Task 155 f4: an email regarding a NON-secure work assignment under a SECURE matter routes to the MATTER's container (transitive)")]
     public async Task Communication_UnderANonSecureWorkAssignment_UnderASecureMatter_RoutesToTheMattersContainer()
     {
@@ -2445,7 +2674,9 @@ public partial class ChildRecordContainerResolutionTests
         // no type. Every ArchiveToSpe send regarding a person, organization or account lost its .eml (live d3516503).
         var written = await OutboundCommunicationRow.WriteAsync(partyEntity, ContactId);
 
-        written.GetAttributeValue<EntityReference>(typedColumn)?.Id.Should().Be(ContactId);
+        var typedParty = written.GetAttributeValue<EntityReference>(typedColumn);
+        typedParty.Should().NotBeNull($"the sender writes the typed {typedColumn}");
+        typedParty!.Id.Should().Be(ContactId);
         written.GetAttributeValue<string>("sprk_regardingrecordid").Should().Be(ContactId.ToString());
         written.Contains("sprk_regardingrecordtype").Should().BeFalse(
             "MapAssociationFieldsAsync never writes the pair's type — this IS the shape the resolver must place");
@@ -2618,6 +2849,47 @@ public partial class ChildRecordContainerResolutionTests
     // MACHINERY — an in-memory org
     // ============================================================================================
 
+    // #3980: a secure table without sprk_containerid (live: sprk_ipfamily, sprk_ipright; reached through ChildAncestorLinks
+    // once spaarke-ip-module-r1 task 030 lands). The walk must not name the column there (that read faults), and a SECURE
+    // record on such a table above a child still refuses: it has no container, and no shared one may stand in.
+    [Fact(DisplayName = "#3980: an event under a SECURE root whose table has no sprk_containerid is refused, without naming the column; the business unit is never read")]
+    public async Task Event_UnderASecureRootWithoutTheContainerColumn_IsRefused_WithoutNamingTheColumn()
+    {
+        var world = new World(noContainerColumn: ["sprk_workassignment"])
+            .WithChild("sprk_event", regardingWorkAssignment: WorkAssignmentId)
+            .WithRoot("sprk_workassignment", WorkAssignmentId, isSecure: true, containerId: null)
+            .WithBusinessUnit(BusinessUnitContainer);
+
+        var act = async () => await world.Resolver().ResolveForRecordAsync("sprk_event", ChildId, ArchiveContainer);
+
+        var ex = (await act.Should().ThrowAsync<SdapProblemException>()).Which;
+        ex.Code.Should().Be("secure_record_container_missing");
+        world.ColumnsRead("sprk_workassignment").Should().Contain("sprk_issecure").And.NotContain("sprk_containerid");
+        world.Reads("businessunit").Should().Be(0, "a shared container must never be in scope");
+    }
+
+    [Fact(DisplayName = "#3980: a securable INTERMEDIATE without sprk_containerid is read for its flag and links only; the secure root above it decides")]
+    public async Task Intermediate_WithoutTheContainerColumn_IsReadWithoutIt_AndTheSecureRootDecides()
+    {
+        var world = new World(
+                securable: ["sprk_project", "sprk_matter", "sprk_workassignment", "sprk_communication"],
+                noContainerColumn: ["sprk_communication"])
+            .WithChild("sprk_event", regardingProject: ProjectId,
+                intermediate: ("sprk_regardingcommunication", CommunicationId))
+            .WithRow("sprk_communication", CommunicationId,
+                lookups: [("sprk_regardingproject", "sprk_project", ProjectId)], isSecure: false)
+            .WithRoot("sprk_project", ProjectId, isSecure: true, RootContainer)
+            .WithBusinessUnit(BusinessUnitContainer);
+
+        var decision = await world.Resolver().ResolveForRecordAsync("sprk_event", ChildId);
+
+        decision.Outcome.Should().Be(ContainerDecisionOutcome.ResolvedSecure);
+        decision.ContainerId.Should().Be(RootContainer);
+        world.ColumnsRead("sprk_communication").Should().Contain(["sprk_issecure", "sprk_regardingproject"])
+            .And.NotContain("sprk_containerid");
+        world.Reads("businessunit").Should().Be(0);
+    }
+
     private sealed class World
     {
         private readonly HashSet<string> _securable;
@@ -2638,8 +2910,13 @@ public partial class ChildRecordContainerResolutionTests
 
         /// <param name="securable">Entities carrying sprk_issecure in this world.</param>
         /// <param name="unknown">Entities this world's org does NOT know (classified NotAnEntity).</param>
-        public World(string[]? securable = null, string[]? unknown = null)
+        private readonly HashSet<string> _noContainerColumn = new(StringComparer.Ordinal);
+
+        /// <param name="noContainerColumn">#3980: securable entities WITHOUT sprk_containerid (sprk_ipfamily, sprk_ipright live).
+        /// Naming the column on one faults, as Dataverse does.</param>
+        public World(string[]? securable = null, string[]? unknown = null, string[]? noContainerColumn = null)
         {
+            _noContainerColumn.UnionWith(noContainerColumn ?? []);
             _securable = new HashSet<string>(
                 securable ?? ["sprk_project", "sprk_matter", "sprk_workassignment"], StringComparer.Ordinal);
             _known.ExceptWith(unknown ?? []);
@@ -2649,6 +2926,11 @@ public partial class ChildRecordContainerResolutionTests
                 .Returns((string entity, Guid id, string[] columns, CancellationToken _) =>
                 {
                     var key = (entity, id);
+                    if (_noContainerColumn.Contains(entity) && columns is not null && columns.Contains("sprk_containerid"))
+                    {
+                        throw new InvalidOperationException($"'{entity}' entity doesn't contain attribute with Name = 'sprk_containerid'");
+                    }
+
                     return _rows.TryGetValue(key, out var row)
                         ? Task.FromResult(OnlyRequestedColumns(row(), columns))
                         : throw new InvalidOperationException($"Unmodelled read: {key.Item1} {key.Item2}");
@@ -2869,6 +3151,13 @@ public partial class ChildRecordContainerResolutionTests
             return this;
         }
 
+        /// <summary>Task 176: exactly <paramref name="row"/>, served for its own entity and id (null values kept as written).</summary>
+        public World WithRawRow(Entity row)
+        {
+            _rows[(row.LogicalName, row.Id)] = () => row;
+            return this;
+        }
+
         /// <summary>
         /// A communication whose regarding INVOICE is <see cref="ChildId"/> (the pair names it) and — task 156 — which
         /// carries the COPY of the invoice's root that IncomingAssociationResolver stamps (<paramref name="copyMatter"/> /
@@ -2950,6 +3239,8 @@ public partial class ChildRecordContainerResolutionTests
                         : TestEntityCatalog.Classify(entity, _securable, _known)));
             registry.Setup(r => r.GetSecurableEntitiesAsync(It.IsAny<CancellationToken>()))
                 .Returns(Task.FromResult<IReadOnlySet<string>>(_securable));
+            registry.Setup(r => r.GetSecurableContainerOwnersAsync(It.IsAny<CancellationToken>()))
+                .Returns(Task.FromResult<IReadOnlySet<string>>(_securable.Except(_noContainerColumn).ToHashSet(StringComparer.Ordinal)));
             return registry.Object;
         }
 

@@ -51,6 +51,18 @@ jobs:
 
       - uses: actions/checkout@v4
 
+      # Build only the commit the owner approved: the run must be dispatched from tag external-spa-<env>-<sha> (or
+      # external-spa-<env>-rollback-<sha>) on that commit. A branch builds whatever it holds when the run starts
+      # (2026-11-19: a later master SHA went out). FAILURE-MODES G-28; controls in tests/scripts/Assert-SpaDeployRef.Tests.ps1.
+      - name: Check the deploy ref
+        shell: pwsh
+        env:
+          TARGET: ${{ inputs.environment }}
+        run: |
+          ./scripts/quality/Assert-SpaDeployRef.ps1 -Ref $env:GITHUB_REF -Sha $env:GITHUB_SHA -Environment $env:TARGET
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          "Deploying ``$env:GITHUB_REF`` = ``$env:GITHUB_SHA`` to $env:TARGET" | Out-File -Append $env:GITHUB_STEP_SUMMARY
+
       - uses: actions/setup-node@v4
         with:
           node-version: "20"

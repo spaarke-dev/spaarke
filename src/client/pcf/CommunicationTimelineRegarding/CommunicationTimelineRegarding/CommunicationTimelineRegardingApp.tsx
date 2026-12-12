@@ -21,13 +21,24 @@
  */
 
 import * as React from 'react';
-import { makeStyles, tokens, Spinner, MessageBar, MessageBarBody, Text } from '@fluentui/react-components';
 import { authenticatedFetch } from '@spaarke/auth';
 import { CommunicationTimeline, type CommunicationTimelineProps, cleanGuid, getXrm } from '@spaarke/ui-components';
 import { IInputs } from './generated/ManifestTypes';
-import { initializeAuth, resolveDataverseUrl } from './authInit';
-import { resolveRegardingContext } from './hostContext';
+import {
+  usePcfAuthBootstrap,
+  createHostContext,
+  PcfShellFrame,
+  resolveRegardingContext,
+  type IHostFormPage,
+  type PcfShellNotice,
+  readPcfManifestSettings,
+} from '@spaarke/communication-components/logic/pcf-host';
 import { getMsalClientId, getBffApiAppId, getApiBaseUrl, getTenantId } from '../../shared/utils/environmentVariables';
+
+/** The environment-variable readers the shared auth bootstrap resolves its settings with. */
+const PCF_ENV = { getMsalClientId, getBffApiAppId, getApiBaseUrl, getTenantId };
+// getXrm is never passed as a value (the Xrm capability guard follows every getXrm value to its uses).
+const getClientUrl = (): unknown => getXrm('clientUrl')?.Utility?.getGlobalContext().getClientUrl();
 
 // React 16 type seam: the shared lib's .d.ts is emitted against newer React
 // types, whose FC return type is incompatible with React 16's JSX element
@@ -38,52 +49,13 @@ const CommunicationTimelineR16 = CommunicationTimeline as unknown as React.Compo
 
 const POLL_INTERVAL_MS = 5000;
 
-const useStyles = makeStyles({
-  root: { height: '100%', width: '100%', display: 'flex', flexDirection: 'column', minHeight: 0 },
-  notice: { paddingInline: tokens.spacingHorizontalM, paddingBlock: tokens.spacingVerticalXS },
-  content: { flex: 1, minHeight: 0, display: 'flex', flexDirection: 'column' },
-  footer: {
-    flexShrink: 0,
-    paddingTop: tokens.spacingVerticalXS,
-    paddingBottom: tokens.spacingVerticalXS,
-    paddingInline: tokens.spacingHorizontalM,
-    display: 'flex',
-    justifyContent: 'flex-end',
-  },
-  versionText: {
-    fontSize: tokens.fontSizeBase100,
-    color: tokens.colorNeutralForeground4,
-    whiteSpace: 'nowrap',
-  },
+// Host-form readers (#2866). getXrm stays in this file, so the capability guard follows every use.
+const hostPage = (): IHostFormPage | undefined => getXrm('page')?.Page as IHostFormPage | undefined;
+const { getHostRecordId, getHostEntityName } = createHostContext({
+  readEntityId: () => hostPage()?.data?.entity?.getId?.(),
+  readEntityName: () => hostPage()?.data?.entity?.getEntityName?.(),
+  cleanGuid,
 });
-
-function getHostRecordId(): string | undefined {
-  // Shared cross-frame walker (task 081 / C-8).
-  // `any` view: typed XrmContext does not declare the members used below.
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const xrm = getXrm('page') as any;
-  try {
-    const id = xrm?.Page?.data?.entity?.getId?.();
-    if (typeof id === 'string' && id.length > 0) return cleanGuid(id);
-  } catch {
-    /* ignore */
-  }
-  return undefined;
-}
-
-function getHostEntityName(): string | undefined {
-  // Shared cross-frame walker (task 081 / C-8).
-  // `any` view: typed XrmContext does not declare the members used below.
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const xrm = getXrm('page') as any;
-  try {
-    const name = xrm?.Page?.data?.entity?.getEntityName?.();
-    if (typeof name === 'string' && name.length > 0) return name;
-  } catch {
-    /* ignore */
-  }
-  return undefined;
-}
 
 export interface ICommunicationTimelineRegardingAppProps {
   context: ComponentFramework.Context<IInputs>;
@@ -94,90 +66,43 @@ export const CommunicationTimelineRegardingApp: React.FC<ICommunicationTimelineR
   context,
   version,
 }) => {
-  const s = useStyles();
-
-  const manifestClientAppId = (context.parameters.clientAppId?.raw ?? '').trim();
-  const manifestBffAppId = (context.parameters.bffAppId?.raw ?? '').trim();
-  const manifestApiBaseUrl = (context.parameters.apiBaseUrl?.raw ?? '').trim();
-  const showVersionFooter = context.parameters.showVersionFooter?.raw !== false;
+  const { showVersionFooter, ...manifestAuth } = readPcfManifestSettings(context.parameters);
 
   const hostEntityName = React.useMemo(() => getHostEntityName(), []);
   const hostRecordId = React.useMemo(() => getHostRecordId(), []);
   const webApi = context.webAPI;
 
-  const [authReady, setAuthReady] = React.useState(false);
-  const [authError, setAuthError] = React.useState<string | null>(null);
-  const [bffBaseUrl, setBffBaseUrl] = React.useState('');
-
   // Bootstrap @spaarke/auth once (identical pattern to CommunicationTimelineApp).
-  React.useEffect(() => {
-    let cancelled = false;
-    void (async () => {
-      try {
-        const clientAppId = manifestClientAppId || (await getMsalClientId(webApi));
-        const bffAppId = manifestBffAppId || (await getBffApiAppId(webApi));
-        const baseUrl = manifestApiBaseUrl || (await getApiBaseUrl(webApi));
-        if (!clientAppId || !bffAppId || !baseUrl) {
-          if (!cancelled) {
-            setAuthError(
-              'The communication timeline is not configured. Set the sprk_MsalClientId / sprk_BffApiAppId / ' +
-                'sprk_BffApiBaseUrl Dataverse environment variables (or the PCF Client App ID / BFF App ID / API URL inputs).'
-            );
-          }
-          return;
-        }
-        await initializeAuth(clientAppId, bffAppId, baseUrl, resolveDataverseUrl(), await getTenantId(webApi));
-        if (cancelled) return;
-        setBffBaseUrl(baseUrl);
-        setAuthReady(true);
-      } catch (err) {
-        if (!cancelled) setAuthError(err instanceof Error ? err.message : 'Authentication failed to initialize.');
-      }
-    })();
-    return () => {
-      cancelled = true;
-    };
-  }, [manifestClientAppId, manifestBffAppId, manifestApiBaseUrl, webApi]);
+  const { authReady, authError, bffBaseUrl } = usePcfAuthBootstrap({
+    controlLabel: 'The communication timeline is',
+    webApi,
+    ...manifestAuth,
+    env: PCF_ENV,
+    getClientUrl,
+  });
 
   const regardingContext = React.useMemo(
     () => resolveRegardingContext(hostEntityName, hostRecordId),
     [hostEntityName, hostRecordId]
   );
 
+  // The frame (loading / error / unavailable notice, version footer) is shared with the other PCFs (#3096).
+  let notice: PcfShellNotice | undefined;
   if (authError) {
-    return (
-      <div className={s.notice}>
-        <MessageBar intent="error">
-          <MessageBarBody>{authError}</MessageBarBody>
-        </MessageBar>
-      </div>
-    );
-  }
-
-  if (!authReady) {
-    return (
-      <div className={s.notice}>
-        <Spinner size="tiny" label="Loading conversations…" />
-      </div>
-    );
-  }
-
-  if (!regardingContext) {
-    return (
-      <div className={s.notice}>
-        <MessageBar intent="info">
-          <MessageBarBody>
-            Communication timeline unavailable — place this control on a supported record form (Matter, Project,
-            Invoice, Service Request, Work Assignment, Event, Budget, Analysis, Organization, Account, or Contact).
-          </MessageBarBody>
-        </MessageBar>
-      </div>
-    );
+    notice = { kind: 'error', message: authError };
+  } else if (!authReady) {
+    notice = { kind: 'loading', label: 'Loading conversations…' };
+  } else if (!regardingContext) {
+    notice = {
+      kind: 'info',
+      message:
+        'Communication timeline unavailable — place this control on a supported record form (Matter, Project, Invoice, Service Request, Work Assignment, Event, Budget, Analysis, Organization, Account, or Contact).',
+    };
   }
 
   return (
-    <div className={s.root}>
-      <div className={s.content}>
+    <PcfShellFrame notice={notice} version={showVersionFooter ? version : undefined} fillContent>
+      {regardingContext && (
         <CommunicationTimelineR16
           mode="regarding"
           entityType={regardingContext.entityType}
@@ -186,12 +111,7 @@ export const CommunicationTimelineRegardingApp: React.FC<ICommunicationTimelineR
           bffBaseUrl={bffBaseUrl}
           pollIntervalMs={POLL_INTERVAL_MS}
         />
-      </div>
-      {showVersionFooter && (
-        <div className={s.footer}>
-          <Text className={s.versionText}>v{version}</Text>
-        </div>
       )}
-    </div>
+    </PcfShellFrame>
   );
 };

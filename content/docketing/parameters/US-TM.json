@@ -1,0 +1,32 @@
+{
+  "schemaVersion": "1.0",
+  "parameterSetId": "US-TM",
+  "description": "Draft - not counsel-verified. US trademark Office action response periods, read by the rules of rules/US/TM (task 207) through {op: plus, param: CODE}. Applications under Sections 1 and 44: 3 months from the issue date for Office actions issued on or after 2022-12-03, extendable once by 3 months on request and fee (37 CFR 2.62(a)). Madrid extensions of protection under Section 66(a): 6 months, no extension (37 CFR 2.62(a), TMEP 711). Kept as dated parameters so a regime change is a new value, not a rule edit. Fee amounts are not held here (no rule reads them; fee calculation is out of scope).",
+  "assurance": "authored-draft",
+  "sources": [
+    { "authorityCode": "37CFR2.62", "part": "offset", "locator": "37 CFR 2.62(a)" },
+    { "authorityCode": "15USC1062", "part": "offset", "locator": "15 U.S.C. 1062(b)(1)" },
+    { "authorityCode": "TMEP-711", "part": "general", "locator": "TMEP 711" },
+    { "authorityCode": "TMEP-711.01", "part": "extension", "locator": "TMEP 711.01" }
+  ],
+  "parameters": [
+    {
+      "code": "US.TM.OA.RESPONSE_PERIOD",
+      "valueType": "period",
+      "description": "Response period for an Office action on an application under Section 1 or 44, from the issue date (37 CFR 2.62(a)(1)).",
+      "values": [{ "office": "US", "effectiveFrom": "2022-12-03", "value": "P3M", "source": "37CFR2.62" }]
+    },
+    {
+      "code": "US.TM.OA.EXTENDED_RESPONSE_PERIOD",
+      "valueType": "period",
+      "description": "Outer limit after one 3-month extension, requested and paid within the response period, from the issue date (37 CFR 2.62(a)(2)).",
+      "values": [{ "office": "US", "effectiveFrom": "2022-12-03", "value": "P6M", "source": "37CFR2.62" }]
+    },
+    {
+      "code": "US.TM.MADRID.OA.RESPONSE_PERIOD",
+      "valueType": "period",
+      "description": "Response period for an Office action on a Section 66(a) request for extension of protection, from the issue date; not extendable (37 CFR 2.62(a), TMEP 711).",
+      "values": [{ "office": "US", "effectiveFrom": "2003-11-02", "value": "P6M", "source": "37CFR2.62" }]
+    }
+  ]
+}

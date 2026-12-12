@@ -36,8 +36,8 @@ public class ConfigContractTests : IClassFixture<CustomWebAppFactory>
     [Fact]
     public async Task GetConfig_Anonymous_Returns200()
     {
-        // Anonymous — no Authorization header. External-spa + code-pages fetch this
-        // BEFORE MSAL init, so requiring a bearer token would break the bootstrap.
+        // Anonymous — no Authorization header. Code pages start this request
+        // before MSAL init (in the background, #3894), so it must not require a bearer token.
         var response = await _client.GetAsync("/api/config");
 
         response.StatusCode.Should().Be(HttpStatusCode.OK);

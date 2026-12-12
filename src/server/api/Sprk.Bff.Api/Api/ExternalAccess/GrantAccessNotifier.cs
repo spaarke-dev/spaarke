@@ -37,8 +37,8 @@ public enum GrantNotificationOutcome
 /// <c>appnotification</c> owned by the recipient, with the same record link (<c>/main.aspx?etn=…&amp;id=…&amp;pagetype=entityrecord</c>).
 /// Who a contact represents is the Assigned-To materializer's rule (task 142 over task 141): the users whose
 /// <c>sprk_primarycontact</c> names it, or who have no link and whose oid the contact's binding carries
-/// (<see cref="AssignedLinkCandidate.Represents"/>, read through <see cref="AssignedAccessStore.ReadLinkCandidatesAsync"/>
-/// and the status-first <see cref="IContactIdentityStore"/>) — the same users the read path gives the contact's grants to.
+/// (<see cref="ContactUserRepresentation"/>, task 193's one copy of that rule, over the status-first
+/// <see cref="IContactIdentityStore"/>) — the same users the read path gives the contact's grants to.
 /// Who is a person is <see cref="InternalShareEndpoints.ClassifyEligibility"/>, the one share-eligibility rule; whether a
 /// user is walled off a secure record is <see cref="SecureShareNoAccessGuard"/>, the check <c>/share-user</c> runs.</para>
 /// <para><b>Best effort.</b> Nothing here throws. A failed read or write is logged and answered
@@ -71,14 +71,22 @@ public sealed class GrantAccessNotifier
 
     private readonly NotificationService _notifications;
     private readonly DataverseWebApiClient _dataverse;
+
+    /// <summary>r3 task 079 (#2458): the stored home link of a WorkforceHome contact (<see cref="HomeLinkBarsExternalEmailAsync"/>).
+    /// Who a contact represents is read through <see cref="_representation"/> (task 193), over this same store.</summary>
     private readonly IContactIdentityStore _identities;
-    private readonly AssignedAccessStore _links;
     private readonly SecureShareNoAccessGuard _noAccessGuard;
-    private readonly ExternalParticipationService _participations;
     private readonly RegistrationEmailService _emails;
     private readonly CustomerIdentity _customer;
     private readonly IConfiguration _configuration;
     private readonly ILogger<GrantAccessNotifier> _logger;
+    private readonly ContactUserRepresentation _representation;
+
+    /// <summary>#3154 round 3 (F5): the read path's evaluator and the user-identity read, to compose the principal a
+    /// home-linked user's sign-in gets (<see cref="LinkedHomeUserPrincipal.ComposeAsync"/>) and ask whether the grant opens
+    /// the record through the linked term.</summary>
+    private readonly IAccessibleRecordSetService _accessibleSet;
+    private readonly Sprk.Bff.Api.Services.Ai.Membership.IIdentityNormalizationService _userIdentity;
 
     /// <summary>The bound on one external email send; <see cref="DefaultSendTimeout"/> unless a test shortens it.</summary>
     internal TimeSpan SendTimeout { get; init; } = DefaultSendTimeout;
@@ -93,18 +101,24 @@ public sealed class GrantAccessNotifier
         RegistrationEmailService emails,
         CustomerIdentity customer,
         IConfiguration configuration,
-        ILogger<GrantAccessNotifier> logger)
+        ILogger<GrantAccessNotifier> logger,
+        IAccessibleRecordSetService accessibleSet,
+        Sprk.Bff.Api.Services.Ai.Membership.IIdentityNormalizationService userIdentity)
     {
+        _accessibleSet = accessibleSet ?? throw new ArgumentNullException(nameof(accessibleSet));
+        _userIdentity = userIdentity ?? throw new ArgumentNullException(nameof(userIdentity));
         _notifications = notifications ?? throw new ArgumentNullException(nameof(notifications));
         _dataverse = dataverse ?? throw new ArgumentNullException(nameof(dataverse));
         _identities = identities ?? throw new ArgumentNullException(nameof(identities));
-        _links = links ?? throw new ArgumentNullException(nameof(links));
+        ArgumentNullException.ThrowIfNull(links);
         _noAccessGuard = noAccessGuard ?? throw new ArgumentNullException(nameof(noAccessGuard));
-        _participations = participations ?? throw new ArgumentNullException(nameof(participations));
+        ArgumentNullException.ThrowIfNull(participations);
         _emails = emails ?? throw new ArgumentNullException(nameof(emails));
         _customer = customer ?? throw new ArgumentNullException(nameof(customer));
         _configuration = configuration ?? throw new ArgumentNullException(nameof(configuration));
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
+        // Task 193: the ONE contact -> user rule, over the stores this class already holds (no new dependency).
+        _representation = new ContactUserRepresentation(identities, links, participations);
     }
 
     /// <summary>
@@ -116,92 +130,50 @@ public sealed class GrantAccessNotifier
     public async Task<GrantNotificationOutcome> NotifyContactGrantAsync(
         ExternalGrantRootType rootType, Guid rootId, Guid contactId, ExternalAccessLevel? level, ClaimsPrincipal caller)
     {
-        IReadOnlyList<AssignedLinkCandidate> candidates;
-        Guid? boundOid = null;
-        var oidResolvesHere = false;
-        ContactBindingRow? readContact = null;
+        // Task 193: the ONE contact -> user rule (ContactUserRepresentation): status-first — a contact read that failed is
+        // "could not tell", never "represents nobody"; an inactive (or missing) contact is nobody's (ADR-003); a binding
+        // column not provisioned here means no contact carries an oid, so only the link counts once the contact's state is
+        // read (DecideOnLink); a user with no link counts through the oid only where the binder's oid decision resolves it
+        // here alone. A contact grant reaches only a record that is not Restricted (the grant policy refuses it otherwise),
+        // so the external flag bars nobody here (rootIsRestricted: false); the person test is the share rule's.
+        ContactRepresentation representation;
         try
         {
-            // Status-first: a contact read that failed is "could not tell", never "represents nobody". A binding column
-            // not provisioned here means no contact carries an oid, so only the link counts.
-            var contact = await _identities.GetContactAsync(contactId, CancellationToken.None);
-            if (contact.Status == LookupStatus.Read)
-            {
-                // An inactive (or missing) contact is nobody's: it resolves for no one on the read path (ADR-003).
-                if (contact.Rows.FirstOrDefault(r => r.ContactId == contactId) is not { IsActive: true } row)
-                {
-                    _logger.LogInformation(
-                        "[GRANT-NOTIFY] Contact {ContactId} is not active; nobody is told about the grant on {RootType} {RootId}.",
-                        contactId, rootType, rootId);
-                    return GrantNotificationOutcome.NotApplicable;
-                }
-
-                readContact = row;
-                var raw = row.RawOid?.Trim();
-                boundOid = Guid.TryParse(raw, out var oid) && oid != Guid.Empty ? oid : null;
-            }
-            else if (contact.Status == LookupStatus.ColumnMissing)
-            {
-                // No binding column here, so no oid — but the contact must still be active. Read its state the read
-                // path's way (statecode only): inactive tells nobody; unreadable is a failure (could not tell).
-                switch (await _participations.ReadContactStateAsync(contactId, CancellationToken.None))
-                {
-                    case ContactRecordState.Active:
-                        break;
-                    case ContactRecordState.Inactive:
-                        _logger.LogInformation(
-                            "[GRANT-NOTIFY] Contact {ContactId} is not active; nobody is told about the grant on {RootType} {RootId}.",
-                            contactId, rootType, rootId);
-                        return GrantNotificationOutcome.NotApplicable;
-                    default:
-                        throw new InvalidOperationException($"Contact {contactId}'s state could not be read.");
-                }
-            }
-            else
-            {
-                throw new InvalidOperationException($"Contact {contactId}'s binding could not be read ({contact.Status}).");
-            }
-
-            candidates = await _links.ReadLinkCandidatesAsync(contactId, boundOid, CancellationToken.None)
-                         ?? Array.Empty<AssignedLinkCandidate>();
-
-            // A user with NO link is represented through the oid binding only where the READ path would resolve it:
-            // the binder's own oid decision (ContactBindingDecision.DecideBoundContact, as IdentityNormalizationService
-            // asks it) must answer "exactly one active contact carries the oid, and it is this one". Two contacts on
-            // the oid, or an inactive one, resolve to no contact there, so nobody is told here either.
-            if (boundOid is { } bound && candidates.Any(c => c.PrimaryContactId is null && c.Oid == bound))
-            {
-                var byOid = await _identities.FindContactsByOidAsync(bound, CancellationToken.None);
-                if (byOid.Status != LookupStatus.Read)
-                    throw new InvalidOperationException($"The contacts bound to oid {bound} could not be read ({byOid.Status}).");
-
-                var decision = ContactBindingDecision.DecideBoundContact(byOid);
-                oidResolvesHere = decision is { Action: BindingAction.ResolveByOid } && decision.ContactId == contactId;
-                if (!oidResolvesHere)
-                {
-                    _logger.LogInformation(
-                        "[GRANT-NOTIFY] Contact {ContactId}'s oid binding does not resolve to it alone ({DenyCode}); a user " +
-                        "known only by that oid is not told.", contactId, decision?.DenyCode ?? "no contact");
-                }
-            }
+            representation = await _representation.ResolveAsync(
+                contactId, rootIsRestricted: false, BindingColumnMissingPolicy.DecideOnLink, CancellationToken.None);
         }
         catch (Exception ex)
         {
-            _logger.LogWarning(ex,
-                "[GRANT-NOTIFY] Could not read who contact {ContactId} represents after a grant on {RootType} {RootId}; " +
-                "nobody was notified. The grant stands.", contactId, rootType, rootId);
-            return GrantNotificationOutcome.Failed;
+            representation = ContactRepresentation.Failed(ex, $"Contact {contactId}'s binding could not be read.");
         }
 
-        // A contact grant reaches only a record that is not Restricted (the grant policy refuses it otherwise), so the
-        // external flag bars nobody here; the person test is the share rule's.
-        // The link is honoured as it is (the read path's primary rule); the oid only where it resolves here alone.
-        var people = candidates
-            .Where(u => u.SystemUserId != Guid.Empty
-                        && u.Represents(contactId, oidResolvesHere ? boundOid : null)
-                        && InternalShareEndpoints.ClassifyEligibility(
-                               u.IsDisabled, u.AccessMode, u.ApplicationId, u.IsExternal, rootIsRestricted: false)
-                           == InternalShareEndpoints.ShareEligibility.Eligible)
+        switch (representation.Status)
+        {
+            case ContactRepresentationStatus.NotFound:
+            case ContactRepresentationStatus.Inactive:
+                _logger.LogInformation(
+                    "[GRANT-NOTIFY] Contact {ContactId} is not active; nobody is told about the grant on {RootType} {RootId}.",
+                    contactId, rootType, rootId);
+                return GrantNotificationOutcome.NotApplicable;
+            case ContactRepresentationStatus.Read:
+            case ContactRepresentationStatus.ColumnMissing:
+                break;
+            default:
+                _logger.LogWarning(representation.Fault,
+                    "[GRANT-NOTIFY] Could not read who contact {ContactId} represents after a grant on {RootType} {RootId}; " +
+                    "nobody was notified. The grant stands.", contactId, rootType, rootId);
+                return GrantNotificationOutcome.Failed;
+        }
+
+        if (representation.OidUnconfirmed is { } denyCode)
+        {
+            _logger.LogInformation(
+                "[GRANT-NOTIFY] Contact {ContactId}'s oid binding does not resolve to it alone ({DenyCode}); a user " +
+                "known only by that oid is not told.", contactId, denyCode);
+        }
+
+        var people = representation.Users
+            .Where(u => u.Eligibility == InternalShareEndpoints.ShareEligibility.Eligible)
             .Select(u => u.SystemUserId)
             .Distinct()
             .ToList();
@@ -210,8 +182,8 @@ public sealed class GrantAccessNotifier
         {
             // Task 036: a contact that no internal user can be said to represent (not by link, not by its oid, even where the
             // oid does not resolve to it alone) is an external contact. Nobody else is told, so the email is the only notice.
-            if (readContact is not null
-                && !candidates.Any(u => u.SystemUserId != Guid.Empty && u.Represents(contactId, boundOid)))
+            if (representation is { Status: ContactRepresentationStatus.Read, Contact: { } readContact }
+                && representation.Users.Count == 0 && representation.OidUnconfirmed is null)
             {
                 return await EmailExternalContactGrantAsync(rootType, rootId, readContact, caller);
             }
@@ -275,9 +247,13 @@ public sealed class GrantAccessNotifier
     /// (<see cref="IContactIdentityStore.ReadHomeTenantAsync"/>; the contact row carries none) and the bound oid.
     /// <list type="bullet">
     ///   <item>No licensed user carries the pair (<see cref="HomeLinkOutcome.NotLinked"/>): <c>null</c>, emailed as today.</item>
-    ///   <item>Exactly one enabled user carries it (<see cref="HomeLinkOutcome.Enabled"/>): that sign-in is the user's, whose
-    ///   own rights apply in the portal, so nobody is told about the contact grant: <see cref="GrantNotificationOutcome.NotApplicable"/>.
-    ///   Never routed to the internal notice either.</item>
+    ///   <item>Exactly one enabled user carries it (<see cref="HomeLinkOutcome.Enabled"/>): that sign-in is the user's, and
+    ///   since #3154 (owner ruling "Yes, union") this contact's grants join the user's rights there, so the grant opens the
+    ///   record for this person: <c>null</c>, emailed as an unlinked contact is. Never routed to the internal notice. Since
+    ///   review round 2 the user's own No Access entries are asked first (as for the internal notice, AsFlagged): walled,
+    ///   <see cref="GrantNotificationOutcome.NotApplicable"/>; not answerable, <see cref="GrantNotificationOutcome.Failed"/>.
+    ///   Since round 3 (F5) the composed principal of that sign-in is asked too (<see cref="LinkedTermOpensRecordAsync"/>):
+    ///   a veto that cuts the linked term (a wall naming the contact or its organization, secure or not) means no email.</item>
     ///   <item>Only disabled users carry it (<see cref="HomeLinkOutcome.Disabled"/>): the portal admits that sign-in nowhere:
     ///   <see cref="GrantNotificationOutcome.NotApplicable"/>.</item>
     ///   <item>Could not tell — no readable stored tenant, a missing column, an ambiguous or failed link read, a read that
@@ -312,11 +288,41 @@ public sealed class GrantAccessNotifier
                 case HomeLinkOutcome.NotLinked:
                     return null;
                 case HomeLinkOutcome.Enabled:
+                    // #3154 review round 2: the user's own No Access entries bind the union — on a secure record (or one
+                    // under a secure parent) a walled user is vetoed at read, so the email must not name the record; a check
+                    // that cannot be answered tells nobody (fail closed; the grant stands).
+                    if (link.SystemUserId is not { } linkedUser)
+                        return GrantNotificationOutcome.Failed;
+                    switch (await CheckWallAsync(ExternalGrantRoot.LogicalNameFor(rootType), rootType, rootId,
+                                linkedUser, "home-linked user"))
+                    {
+                        case WallCheck.Walled:
+                            return GrantNotificationOutcome.NotApplicable;
+                        case WallCheck.Unreadable:
+                            return GrantNotificationOutcome.Failed;
+                    }
+
+                    // #3154 round 3 (F5): the email says this grant opens the record, so it goes only when the read path would
+                    // open it THROUGH this contact's term. The principal that sign-in gets is composed (the read path's own
+                    // decision, every veto included: a wall naming the contact or its organization cuts the linked term on a
+                    // non-secure record too) and asked; not opened, no email; not answerable, Failed (the grant stands).
+                    switch (await LinkedTermOpensRecordAsync(
+                                rootType, rootId, contact.ContactId, linkedUser, homeTenant, homeOid, contact.Email))
+                    {
+                        case false:
+                            return GrantNotificationOutcome.NotApplicable;
+                        case null:
+                            return GrantNotificationOutcome.Failed;
+                    }
+
+                    // #3154 (R4 D-40, owner ruling "Yes, union"): that sign-in resolves as the user, and this contact's grants
+                    // join the user's rights there — so the grant does open the record for this person: emailed as today.
                     _logger.LogInformation(
                         "[GRANT-NOTIFY] WorkforceHome contact {ContactId}'s home sign-in resolves in the portal as user " +
-                        "{SystemUserId}, whose own rights apply there; no email for the grant on {RootType} {RootId}.",
+                        "{SystemUserId}, whose rights include this contact's grants (#3154); emailed for the grant on " +
+                        "{RootType} {RootId}.",
                         contact.ContactId, link.SystemUserId, rootType, rootId);
-                    return GrantNotificationOutcome.NotApplicable;
+                    return null;
                 case HomeLinkOutcome.Disabled:
                     _logger.LogInformation(
                         "[GRANT-NOTIFY] WorkforceHome contact {ContactId}'s home sign-in is linked to a disabled user, so the " +
@@ -337,6 +343,57 @@ public sealed class GrantAccessNotifier
                 "for the grant on {RootType} {RootId} (fail closed). The grant stands.",
                 contact.ContactId, ex.GetType().Name, rootType, rootId);
             return GrantNotificationOutcome.Failed;
+        }
+    }
+
+    /// <summary>
+    /// #3154 round 3 (F5): would the principal the portal composes for this home sign-in — resolved as
+    /// <paramref name="linkedUser"/>, through <see cref="LinkedHomeUserPrincipal.ComposeAsync"/> (the assign-task gate's
+    /// composition) — open the record through the linked contact's grant term, after every veto the read path applies
+    /// (<see cref="AccessibleRecordSet.LinkedContactRecordIds"/>)? <c>true</c>: yes; <c>false</c>: no, the email would name a
+    /// record this grant does not open; <c>null</c>: could not tell — the principal could not be composed, or the linked term
+    /// did not run (fail closed). Never throws.
+    /// </summary>
+    private async Task<bool?> LinkedTermOpensRecordAsync(
+        ExternalGrantRootType rootType, Guid rootId, Guid contactId, Guid linkedUser, Guid homeTenant, Guid homeOid, string? email)
+    {
+        try
+        {
+            var (composed, unverified) = await LinkedHomeUserPrincipal.ComposeAsync(
+                _identities, _userIdentity, _accessibleSet, linkedUser, homeTenant, homeOid, email, CancellationToken.None);
+            if (composed?.SetFor(ExternalGrantRoot.LogicalNameFor(rootType)) is not { } set)
+            {
+                _logger.LogWarning(
+                    "[GRANT-NOTIFY] The access of home-linked user {UserId} could not be composed ({Reason}); no email to contact " +
+                    "{ContactId} for the grant on {RootType} {RootId} (fail closed). The grant stands.",
+                    linkedUser, unverified ?? "no set for the record's table", contactId, rootType, rootId);
+                return null;
+            }
+
+            if (set.LinkedContactRecordIds.Contains(rootId))
+                return true;
+
+            if (!set.Sources.LinkedContactGrants)
+            {
+                _logger.LogWarning(
+                    "[GRANT-NOTIFY] The linked-contact term of home-linked user {UserId} did not run; whether the grant on " +
+                    "{RootType} {RootId} opens it through contact {ContactId} is unknown: no email (fail closed). The grant stands.",
+                    linkedUser, rootType, rootId, contactId);
+                return null;
+            }
+
+            _logger.LogInformation(
+                "[GRANT-NOTIFY] The grant on {RootType} {RootId} does not open it for home-linked user {UserId} through contact " +
+                "{ContactId} (a veto cuts the linked term); no email.", rootType, rootId, linkedUser, contactId);
+            return false;
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(
+                "[GRANT-NOTIFY] Composing the access of home-linked user {UserId} threw ({ExceptionType}); no email to contact " +
+                "{ContactId} for the grant on {RootType} {RootId} (fail closed). The grant stands.",
+                linkedUser, ex.GetType().Name, contactId, rootType, rootId);
+            return null;
         }
     }
 

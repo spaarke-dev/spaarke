@@ -1,0 +1,117 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task id="013" project="spaarke-rules-engine-r1">
+  <metadata>
+    <title>Extraction probe (D-DK-17)</title>
+    <phase>0 Spikes and sizing (FR-40)</phase>
+    <gate>CU arm needs an owner-approved resource</gate>
+    <status>completed</status>
+    <rigor>STANDARD</rigor>
+    <rigor-reason>Creates a new eval harness and note (check outputs) with explicit constraints; AI evaluation, no product surface.</rigor-reason>
+    <model-tier>opus</model-tier>
+    <model-tier-reason>AI evaluation design and judgment: comparing two extraction approaches and proposing thresholds (brief: opus/high).</model-tier-reason>
+    <effort>high</effort>
+    <parallel-group>W02b</parallel-group>
+    <parallel-safe>true</parallel-safe>
+    <deps>012</deps>
+    <tags>ai, azure-openai, document-intelligence</tags>
+    <estimated-effort>8-10 hours</estimated-effort>
+  </metadata>
+
+  <prompt>Compare Azure AI Content Understanding with JPS structured outputs over Azure OpenAI on the task 012 corpus. Measure field accuracy, span-grounding rate, cost per item and latency, and propose D-DK-17, the interpreter minimum sample and thresholds (U-11) and the U-02 status (FR-32, FR-40).</prompt>
+  <role>SPAARKE AI evaluation engineer. Expert in Azure OpenAI structured outputs, Azure AI Content Understanding and eval-harness design with synthetic data.</role>
+  <goal>A harness and results under `tests/eval/docketing-extraction/` (per-arm results JSON with per-field accuracy, span-grounding rate, cost per item and p50/p95 latency) and `notes/extraction-probe.md` proposing D-DK-17 with reasons, a U-11 minimum sample and thresholds, and a U-02 status. After the owner decides, `design.md` section 17 D-DK-17 is updated (the only design edit; the main session may apply it).</goal>
+
+  <context>
+    <background>Spec FR-32, FR-40; the 012 corpus; `notes/research-microsoft-platform-2026-12.md`. The JPS arm runs through a PublicContracts facade pattern (`Services/Ai/PublicContracts/BriefingAi.cs`) and `docs/guides/JPS-AUTHORING-GUIDE.md`. The Content Understanding (CU) arm needs an owner-approved resource.</background>
+    <relevant-files>
+      <file role="new">tests/eval/docketing-extraction/ (harness, config, results JSON)</file>
+      <file role="output">projects/spaarke-rules-engine-r1/notes/extraction-probe.md</file>
+      <file role="modify">projects/spaarke-rules-engine-r1/design.md section 17 D-DK-17 (only after the owner decides; main session applies)</file>
+      <file role="canonical-reference">src/server/api/Sprk.Bff.Api/Services/Ai/PublicContracts/BriefingAi.cs (facade shape)</file>
+      <file role="canonical-reference">docs/guides/JPS-AUTHORING-GUIDE.md</file>
+      <file role="canonical-reference">projects/spaarke-rules-engine-r1/notes/research-microsoft-platform-2026-12.md</file>
+      <file role="canonical-reference">tests/fixtures/docketing/notices/ (task 012 corpus)</file>
+    </relevant-files>
+    <dependencies>
+      <dependency task="012" status="pending">The labelled synthetic notice corpus under tests/fixtures/docketing/notices/.</dependency>
+    </dependencies>
+  </context>
+
+  <constraints>
+    <constraint source="ADR-013 / ADR-015">Scope: the harness and every run. Synthetic data only; no logging of document text outside the eval results files.</constraint>
+    <constraint source="project (task brief)">Scope: the CU arm. It runs only with an owner-approved resource; if none is approved, run the JPS arm only and state that in the note. Creating a CU resource needs owner OK.</constraint>
+    <constraint source="project (root CLAUDE.md section 15)">Scope: Content Understanding platform facts. Use the `researcher` agent, which checks `knowledge/` first.</constraint>
+    <constraint source="project (.claude/constraints/ai.md)">Scope: spend. Stay within the AI budget stated there; escalate before exceeding it.</constraint>
+    <constraint source="project (spec AI MUST NOT)">Scope: the note. AI never computes dates or chooses rules; the probe measures extraction only.</constraint>
+  </constraints>
+
+  <knowledge>
+    <files>
+      <file>projects/spaarke-rules-engine-r1/CLAUDE.md</file>
+      <file>projects/spaarke-rules-engine-r1/spec.md</file>
+      <file>projects/spaarke-rules-engine-r1/design.md</file>
+      <file>.claude/constraints/ai.md</file>
+      <file>.claude/patterns/ai/streaming-endpoints.md</file>
+      <file>.claude/patterns/ai/public-contracts-facade.md</file>
+      <file>.claude/adr/ADR-013-ai-architecture.md</file>
+      <file>.claude/adr/ADR-015-ai-data-governance.md</file>
+      <file>.claude/catalogs/</file>
+      <file>docs/guides/JPS-AUTHORING-GUIDE.md</file>
+      <file>.claude/agents/researcher.md</file>
+    </files>
+  </knowledge>
+
+  <steps mode="directional">
+    <step order="1">Build the harness under `tests/eval/docketing-extraction/`.</step>
+    <step order="2" mode="prescriptive">Run the JPS arm over the 012 corpus and save the results JSON.</step>
+    <step order="3" mode="prescriptive">Run the CU arm only with the recorded owner OK and an approved resource; otherwise skip it and record why.</step>
+    <step order="4">Analyse the results and propose D-DK-17, the U-11 minimum sample and thresholds, and the U-02 status in `notes/extraction-probe.md`.</step>
+    <step order="5">Update TASK-INDEX.md: change this task status cell to `✅ [done]`. The bracketed ASCII token is mandatory; the emoji alone is not greppable. Then run `pwsh scripts/check-task-status-drift.ps1`.</step>
+    <step order="6">If anything deviated from the plan, document it in `projects/spaarke-rules-engine-r1/notes/` (task notes file).</step>
+  </steps>
+
+  <escalation>
+    <trigger>Creating a Content Understanding resource: live change, needs owner OK before executing.</trigger>
+    <trigger>If spend would exceed the AI budget in `.claude/constraints/ai.md`, STOP and escalate.</trigger>
+    <trigger>If accuracy is so low on both arms that FR-32 is doubtful, STOP and escalate to the owner.</trigger>
+  </escalation>
+
+  <justification>
+    <existing>No eval harness for docketing extraction exists; `tests/eval/` is the repo eval location. Nearest neighbour for the facade shape: `Services/Ai/PublicContracts/BriefingAi.cs`.</existing>
+    <extension>No: this is a Phase 0 measurement harness, not product code, so there is nothing to extend.</extension>
+    <cost-of-doing-nothing>Without it D-DK-17, the U-11 sample size and the U-02 status are unmeasured, and task 506 and 509 start from guesses.</cost-of-doing-nothing>
+  </justification>
+
+  <outputs>
+    <output type="test">tests/eval/docketing-extraction/</output>
+    <output type="docs">projects/spaarke-rules-engine-r1/notes/extraction-probe.md</output>
+  </outputs>
+
+  <acceptance-criteria>
+    <criterion testable="true">A results JSON exists per arm run, with per-field accuracy, span-grounding rate, cost per item and p50/p95 latency.</criterion>
+    <criterion testable="true">The note proposes D-DK-17 with reasons, a U-11 minimum sample and thresholds, and a U-02 status.</criterion>
+    <criterion testable="true">If the CU arm did not run, the note says so and why.</criterion>
+    <criterion testable="true">Negative: no real data was used and no document text appears in any log.</criterion>
+    <criterion testable="true">Negative: no CU resource was created without a recorded owner OK.</criterion>
+  </acceptance-criteria>
+
+  <notes>Section 11 justification is n/a in the brief (eval harness); the justification above is derived from the brief and the repo layout.
+
+Completion (2026-12-08):
+- Harness and results are in tests/eval/docketing-extraction/: field-catalog, JPS prompt v1 and p2, probe-config, harness.py, scoring.py, an offline self-test with 39 checks, recordings, and results for 3 runs. The CU analyzer definition is generated but not deployed.
+- JPS arm, live, read-only, on the DEV gpt-4o-mini deployment (model gpt-4.1-mini). Spend is about $0.35 at list price.
+  - Given type: 98.3% field accuracy and 99.8% span grounding.
+  - Interpret: 91.6% (p2: 94.4%); Action type 144/144; negatives 38/40.
+  - Cost: $0.63–0.70 per 1,000 items. Latency p50/p95: about 1.9–2.0 s / 2.6–2.9 s.
+- CU arm not run: blocked on an owner-approved resource (U-02); none was created.
+- Proposals are in notes/extraction-probe.md: D-DK-17 = JPS structured outputs; U-02 resolved by it, pending the owner; U-11 = 95% Clopper-Pearson lower bound, R1 gate 299 pooled and 30 per type, auto-accept 598 per type (not 500), logprob-based thresholds.
+- Owner decision pending; the main session then updates design section 17 D-DK-17 and TASK-INDEX.md.
+- Review fixes: blank-valued facts no longer count as returned, and duplicate facts are now counted as extras. Both have checks that failed on the old scorer and pass on the new one.
+- No out-of-scope defects were filed.
+rework: fix-round-1 task 013</notes>
+
+  <execution>
+    <skill>.claude/skills/task-execute/SKILL.md</skill>
+    <protocol>Before starting, load all files listed in &lt;knowledge&gt;&lt;files&gt;. Follow task-execute for the pre-execution checklist.</protocol>
+  </execution>
+</task>

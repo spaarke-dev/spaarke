@@ -1,0 +1,27 @@
+Rule US-DES-HAGUE-REFUSAL-WINDOW version 1
+Title: Hague designation of the US: refusal window
+Release: 2027.Q1
+Assurance: draft - not counsel-verified (authored-draft: newly written)
+Sources: 1 authority cited
+  1. Geneva Act (1999) Art. 12(2); Common Regulations Rule 18(1) (HAGUE-GENEVA-ACT), supports the offset
+
+Rule type: Watch (an expected-by item that closes silently when nothing is wrong, or lapses)
+Domain: Docketing
+Applies to: offices US; IP types DESIGN
+Effective: from 13 May 2015, with no end date
+This version is chosen by the base date of the triggering Action
+
+When this rule applies:
+  It applies when the Action WO.DES.IR.PUBLISHED is recorded and all of these hold:
+    - asset.filingType.routeCode is one of HAGUE_DESIGNATION
+
+Hit policy: Unique in the slot US-DES-HAGUE-REFUSAL: at most one rule of the slot may match, and more than one is a conflict that produces no outcomes
+
+Watch: expects the Task type DES.HAGUE.REFUSAL.WATCH, Recommended; gate Auto (applied without a person)
+  Close mode: quick (one-click close)
+  It lapses on the date worked out like this:
+    1. Start from the base date of the triggering Action
+    2. Add the period parameter HAGUE.REFUSAL_PERIOD (set per office) to the anchor date
+    3. Do not roll the date: it stays as computed
+  It closes as confirmed when the Action WO.DES.GRANT_STATEMENT.RECEIVED is recorded.
+  If the window lapses with no confirming Action it closes as lapsed and records the system Action SYS.HAGUE.REFUSAL_PERIOD.LAPSED.

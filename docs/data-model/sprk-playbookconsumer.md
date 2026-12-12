@@ -47,7 +47,7 @@ Identity + resolution columns (Phase 1R originals):
 | `sprk_environment` | NVARCHAR(100) | `dev` \| `test` \| `prod` \| `*` (wildcard). Specific beats wildcard. |
 | `sprk_priority` | Int | Tiebreaker — **lowest wins**. Null → 500. Convention: named canonical rows 400, `default` alias 500, overrides 100, fallback 900. |
 | `sprk_enabled` | Boolean | `false` rows are invisible to every resolve path. Soft-disable without deletion. |
-| `sprk_matchconditions` | Memo (JSON) | Optional flat `{key: string \| string[]}` predicate against `IRoutingContext` (`mimeType`, `documentType`). Null/empty/`{}` always matches; malformed JSON **fails closed**; unknown keys fail the match (context doesn't expose them). |
+| `sprk_matchconditions` | Memo (JSON) | Optional flat `{key: string \| string[]}` predicate against `IRoutingContext` (`mimeType`, `documentType`, `requestType`). Null/empty/`{}` always matches; malformed JSON **fails closed**; unknown keys fail the match (context doesn't expose them). |
 | `sprk_playbook` | Lookup → `sprk_analysisplaybook` | Legacy frozen-engine target. Null on Action-target rows. |
 | `sprk_action` | Lookup → `sprk_analysisaction` | The execution-unit target (canonical). Null on pure-engine legacy rows. Rows with NEITHER target are admin errors — skipped by resolution. |
 
@@ -129,7 +129,7 @@ Membership in the closed platform event vocabulary (`document_uploaded`, `matter
 | Disposition | Shipped leg (2026-07-07) |
 |---|---|
 | `informational` | ✅ Rendered to the Assistant pane from the stored ledger entry (platform default; the terminal chunk renders FROM the store). |
-| `work_product` | ✅ `TopicRegistryWorkProductPersister` (task 047): persists the `work-product-envelope-v1` JSON to the host record field declared by the capability's `sprk_aitopicregistry` row (topic = ConsumerCode, e.g. `matter-summary` → `sprk_matter.sprk_mattersummary`). Store-first, idempotent single-field PATCH, user-OBO, loud failures. |
+| `work_product` | ✅ `TopicRegistryWorkProductPersister` (task 047): persists the `work-product-envelope-v1` JSON to the host record field declared by the capability's `sprk_aitopicregistry` row (topic = ConsumerCode, e.g. `matter-summary` → `sprk_matter.sprk_recordsummary`). Store-first, idempotent single-field PATCH, user-OBO, loud failures. |
 | `email` | ✅ `IEmailDispositionSender` leg (task 043): routes to the Communication (Email) service — Daily Briefing `email` row is the shipped instance (DRAFT-only posture for chat drafting). |
 | `overlay` | ⏳ Not yet dispatchable — `SessionDispatchOrchestrator` 422s `dispatch.disposition-not-supported`. |
 | `record` | ⏳ Not yet dispatchable (same 422). |
@@ -163,7 +163,7 @@ Membership in the closed platform event vocabulary (`document_uploaded`, `matter
 | `ai-summary` | default | — | — (→Informational) | — | — | legacy; playbook target |
 | `chat-classify` | default | UC-A-7 | Informational | None | assistant | |
 | `chat-summarize` | default | UC-A-1 | Informational | None | assistant | SUM-CHAT@v1 |
-| `chat-summarize` | matter-summary | UC-A-1 | **Work Product** | None | assistant | → `sprk_matter.sprk_mattersummary` (task 047) |
+| `chat-summarize` | matter-summary | UC-A-1 | **Work Product** | None | assistant | → `sprk_matter.sprk_recordsummary` (task 047) |
 | `compose-summarize` | default | — | — | — | — | legacy |
 | `create-task` | default | UC-H-1 | Informational | None | assistant | drafting capability; write bridges to `dataverse.create_record` |
 | `daily-briefing-narrate` | default | UC-D-1 | Informational | None | (all) | coded Action DAILY-BRIEFING@v1 |

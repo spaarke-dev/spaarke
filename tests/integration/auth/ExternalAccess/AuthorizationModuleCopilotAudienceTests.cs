@@ -1,21 +1,24 @@
 // spaarke-SPA-external-access-platform-r3 — ISS-001 (GitHub #1623)
 //
-// The default (workforce) JwtBearer scheme's Copilot-audience merge and its CopilotAuth sign-in-failure logging
-// (the OnAuthenticationFailed wrap) are applied ONCE PER OPTIONS INSTANCE:
-//   - every JwtBearerOptions("Bearer") instance gets the Copilot audience and the failure logging, not only the first
-//     instance built in the process (a second test host, or an instance rebuilt after a configuration reload);
-//   - configuring the SAME instance a second time adds nothing and does not wrap OnAuthenticationFailed again.
+// spaarkeai-mcp-bff-api-r2 (2026-12-01): the default (workforce) JwtBearer scheme NO LONGER accepts the retired Copilot
+// agent's audience. The AgentToken:CopilotAudience merge was removed from AuthorizationModule; the setting is ignored
+// even when still present in configuration, and a token whose only audience is that value is refused with 401.
+//
+// What this file still guards is the CopilotAuth sign-in-failure logging (the OnAuthenticationFailed wrap), which is
+// applied ONCE PER OPTIONS INSTANCE:
+//   - every JwtBearerOptions("Bearer") instance gets the failure logging, not only the first instance built in the
+//     process (a second test host, or an instance rebuilt after a configuration reload);
+//   - configuring the SAME instance a second time does not wrap OnAuthenticationFailed again.
 //
 // Two layers of test, both against the REAL registrations made by AuthorizationModule.AddAuthorizationModule:
 //   1. Instance level — the module's own PostConfigure<JwtBearerOptions>("Bearer") delegates are taken from the service
 //      collection and applied to hand-made options instances, so "first instance", "second instance" and "same instance
 //      again" are exact rather than inferred from host start order.
 //   2. Host level — two independent TestServer hosts in one process, and an options instance rebuilt on one host (the
-//      mechanical effect of a configuration reload: the options monitor drops its cached instance), with a Copilot
-//      token sent over HTTP. This is the symptom the issue describes (Copilot tokens answered 401).
+//      mechanical effect of a configuration reload: the options monitor drops its cached instance), with tokens sent
+//      over HTTP: a Copilot-audience token answers 401, the configured BFF audience answers 200.
 //
-// Unlike AuthorizationModuleCiamTests, the host harness here does NOT re-add the Copilot audience: the module is the
-// only thing that may put it there, which is exactly what is under test.
+// The host harness does NOT add the Copilot audience: if the module ever puts it back, the 401 assertions fail.
 //
 // The OnTokenValidated wraps made by the task 077 (A9) and task 010 (FR-23) delegates are separate, deliberately
 // unconditional registrations and are not part of this contract; nothing below asserts on them.
@@ -69,18 +72,15 @@ public sealed class AuthorizationModuleCopilotAudienceTests
     private static readonly IssuerValidator IssuerValidatorSentinel = (issuer, _, _) => issuer;
 
     // The audiences a default-scheme instance accepts after the module has configured it: what was already there
-    // (the plural list and the singular, which is folded into the plural), the Copilot audience, and the BFF app id in
-    // both forms (task 077). WorkforceBffAudience IS api://{clientId}, so the set has four members.
-    private static readonly string[] ExpectedAudiencesWithCopilot =
-        [WorkforceBffAudience, LegacySingularAudience, CopilotAudience, WorkforceBffClientId];
-
-    private static readonly string[] ExpectedAudiencesWithoutCopilot =
+    // (the plural list and the singular, which is folded into the plural) and the BFF app id in both forms (task 077).
+    // WorkforceBffAudience IS api://{clientId}, so the set has three members. The Copilot audience is NOT one of them.
+    private static readonly string[] ExpectedAudiences =
         [WorkforceBffAudience, LegacySingularAudience, WorkforceBffClientId];
 
     // ───────────────────────────── instance level ─────────────────────────────
 
     [Fact]
-    public void EveryOptionsInstance_GetsTheCopilotAudience_NotOnlyTheFirstInTheProcess()
+    public void EveryOptionsInstance_CopilotAudienceConfigured_CopilotAudienceIsNotAccepted()
     {
         var delegates = ModuleDefaultSchemePostConfigures(Configuration());
         var instances = Enumerable.Range(0, 3).Select(_ => NewOptions()).ToList();
@@ -93,9 +93,13 @@ public sealed class AuthorizationModuleCopilotAudienceTests
         foreach (var options in instances)
         {
             var parameters = options.TokenValidationParameters;
-            parameters.ValidAudiences.Should().BeEquivalentTo(ExpectedAudiencesWithCopilot);
-            parameters.ValidAudiences!.Count(a => string.Equals(a, CopilotAudience, StringComparison.OrdinalIgnoreCase))
-                .Should().Be(1, "the Copilot audience is added exactly once per instance");
+            parameters.ValidAudiences.Should().NotContain(
+                a => string.Equals(a, CopilotAudience, StringComparison.OrdinalIgnoreCase),
+                "AgentToken:CopilotAudience is ignored; the default scheme accepts only the configured AzureAd audience(s)");
+            parameters.ValidAudience.Should().NotBe(CopilotAudience);
+
+            // Positive control: the configured audiences (and the A9 bare-app-id form) are still valid.
+            parameters.ValidAudiences.Should().BeEquivalentTo(ExpectedAudiences);
 
             // Nothing but the audience list changes: the singular is folded in, issuers and validation flags are kept.
             parameters.ValidAudience.Should().BeNull();
@@ -107,25 +111,21 @@ public sealed class AuthorizationModuleCopilotAudienceTests
     }
 
     [Fact]
-    public void CopilotAudienceNotConfigured_NoInstanceGetsOne()
+    public void CopilotAudienceSetOrUnset_ResolvedAudiencesAreIdentical()
     {
-        // Control: the merge adds nothing when AgentToken:CopilotAudience is unset, on the first instance or any other.
-        var delegates = ModuleDefaultSchemePostConfigures(Configuration(copilotAudience: null));
-        var instances = Enumerable.Range(0, 2).Select(_ => NewOptions()).ToList();
+        // Control: setting AgentToken:CopilotAudience changes nothing about what the default scheme accepts.
+        var withSetting = NewOptions();
+        var withoutSetting = NewOptions();
 
-        foreach (var options in instances)
-        {
-            Apply(delegates, options);
-        }
+        Apply(ModuleDefaultSchemePostConfigures(Configuration()), withSetting);
+        Apply(ModuleDefaultSchemePostConfigures(Configuration(copilotAudience: null)), withoutSetting);
 
-        foreach (var options in instances)
-        {
-            options.TokenValidationParameters.ValidAudiences.Should().BeEquivalentTo(ExpectedAudiencesWithoutCopilot);
-        }
+        withSetting.TokenValidationParameters.ValidAudiences.Should().BeEquivalentTo(ExpectedAudiences);
+        withoutSetting.TokenValidationParameters.ValidAudiences.Should().BeEquivalentTo(ExpectedAudiences);
     }
 
     [Fact]
-    public async Task SameInstanceConfiguredTwice_OneCopilotAudienceEntry_AndFailureLoggingWrappedOnce()
+    public async Task SameInstanceConfiguredTwice_AudiencesUnchanged_AndFailureLoggingWrappedOnce()
     {
         var delegates = ModuleDefaultSchemePostConfigures(Configuration());
         var logs = new CapturingLoggerProvider();
@@ -148,8 +148,7 @@ public sealed class AuthorizationModuleCopilotAudienceTests
 
         var audiences = options.TokenValidationParameters.ValidAudiences!.ToList();
         audiences.Should().BeEquivalentTo(audiencesAfterFirstPass, "a second pass changes nothing");
-        audiences.Count(a => string.Equals(a, CopilotAudience, StringComparison.OrdinalIgnoreCase))
-            .Should().Be(1, "one Copilot audience entry, however many times the instance is configured");
+        audiences.Should().NotContain(a => string.Equals(a, CopilotAudience, StringComparison.OrdinalIgnoreCase));
 
         await FireAuthenticationFailedAsync(options, logs);
 
@@ -190,7 +189,7 @@ public sealed class AuthorizationModuleCopilotAudienceTests
     // ───────────────────────────── host level ─────────────────────────────
 
     [Fact]
-    public async Task TwoIndependentHostsInOneProcess_BothAcceptACopilotAudienceToken()
+    public async Task TwoIndependentHostsInOneProcess_CopilotAudienceTokenIsRefusedWith401_BffAudienceIsAccepted()
     {
         using var first = await StartHostAsync(new CapturingLoggerProvider());
         using var second = await StartHostAsync(new CapturingLoggerProvider());
@@ -199,16 +198,21 @@ public sealed class AuthorizationModuleCopilotAudienceTests
         {
             var audiences = host.Services.GetRequiredService<IOptionsMonitor<JwtBearerOptions>>()
                 .Get(JwtBearerDefaults.AuthenticationScheme).TokenValidationParameters.ValidAudiences!;
-            audiences.Count(a => string.Equals(a, CopilotAudience, StringComparison.OrdinalIgnoreCase)).Should().Be(1);
+            audiences.Should().NotContain(a => string.Equals(a, CopilotAudience, StringComparison.OrdinalIgnoreCase));
 
-            (await GetAsync(host, WorkforceRoute, Token(CopilotAudience))).Should().Be(HttpStatusCode.OK);
-            // Not widened: an audience nobody configured is still refused on every host.
+            // AgentToken:CopilotAudience is set in configuration (see Configuration()), yet a token whose only aud is
+            // that value is not accepted.
+            (await GetAsync(host, WorkforceRoute, Token(CopilotAudience))).Should().Be(HttpStatusCode.Unauthorized);
             (await GetAsync(host, WorkforceRoute, Token(UnrelatedAudience))).Should().Be(HttpStatusCode.Unauthorized);
+
+            // Positive control: the configured AzureAd audience is still valid, in both forms.
+            (await GetAsync(host, WorkforceRoute, Token(WorkforceBffAudience))).Should().Be(HttpStatusCode.OK);
+            (await GetAsync(host, WorkforceRoute, Token(WorkforceBffClientId))).Should().Be(HttpStatusCode.OK);
         }
     }
 
     [Fact]
-    public async Task OptionsInstanceRebuiltOnTheSameHost_StillAcceptsCopilotAudience_AndLogsFailuresOnce()
+    public async Task OptionsInstanceRebuiltOnTheSameHost_CopilotAudienceStillRefused_AndLogsFailuresOnce()
     {
         var logs = new CapturingLoggerProvider();
         using var host = await StartHostAsync(logs);
@@ -225,14 +229,14 @@ public sealed class AuthorizationModuleCopilotAudienceTests
         foreach (var options in new[] { original, rebuilt })
         {
             options.TokenValidationParameters.ValidAudiences!
-                .Count(a => string.Equals(a, CopilotAudience, StringComparison.OrdinalIgnoreCase))
-                .Should().Be(1);
+                .Should().NotContain(a => string.Equals(a, CopilotAudience, StringComparison.OrdinalIgnoreCase));
         }
 
-        (await GetAsync(host, WorkforceRoute, Token(CopilotAudience))).Should().Be(HttpStatusCode.OK);
+        (await GetAsync(host, WorkforceRoute, Token(WorkforceBffAudience))).Should().Be(HttpStatusCode.OK);
+        logs.Entries.Where(e => e.Category == CopilotAuthLogCategory).Should().BeEmpty("a valid token logs no failure");
 
         // The rebuilt instance carries the failure logging, once per failed request.
-        (await GetAsync(host, WorkforceRoute, Token(UnrelatedAudience))).Should().Be(HttpStatusCode.Unauthorized);
+        (await GetAsync(host, WorkforceRoute, Token(CopilotAudience))).Should().Be(HttpStatusCode.Unauthorized);
         logs.Entries.Where(e => e.Category == CopilotAuthLogCategory).Should().ContainSingle();
     }
 
@@ -351,7 +355,7 @@ public sealed class AuthorizationModuleCopilotAudienceTests
                     }
 
                     // Signing keys come from a local RSA key so no request reaches login.microsoftonline.com. The
-                    // audience is deliberately NOT touched here (see the header): the module alone supplies Copilot's.
+                    // audience is deliberately NOT touched here (see the header): nothing re-adds Copilot's.
                     services.PostConfigure<JwtBearerOptions>(JwtBearerDefaults.AuthenticationScheme, options =>
                     {
                         var metadata = new OpenIdConnectConfiguration { Issuer = WorkforceIssuerV2 };

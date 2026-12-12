@@ -38,7 +38,7 @@ import type { SaveTarget } from '../hooks/useSaveFlow';
  * about whether Spaarke already tracks this file, and a silent create there is how duplicate rows get
  * minted. Only an explicit, user-initiated choice creates.
  *
- * Thin view under `shared/taskpane/` (ADR-012 Path A — no `@spaarke/ui-components`, no Xrm). Fluent v9
+ * Thin view under `shared/taskpane/` (no `@spaarke/ui-components` barrel import, no Xrm). Fluent v9
  * semantic tokens only (ADR-021); inline, not a modal (the narrow pane — ADR-050 is not engaged).
  */
 

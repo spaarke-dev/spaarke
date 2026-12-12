@@ -1,0 +1,106 @@
+{
+  "schemaVersion": "rule-golden-v1",
+  "ruleKey": "US-TM-SOU",
+  "description": "Draft - not counsel-verified. US Statement of Use after a notice of allowance, with its extensions (task 207). Synthetic facts (no client data); expected dates computed by hand from the cited authority on the USPTO calendar and checked with an independent script, not with the engine.",
+  "asOf": "2026-12-08",
+  "calendarKnownAt": "2026-12-08T12:00:00Z",
+  "facts": {
+    "asset.office.st3Code": "US",
+    "asset.ipType": "TRADEMARK",
+    "asset.filingType.code": "US-TM-APP"
+  },
+  "cases": [
+    {
+      "key": "noa-issued-all-tiers",
+      "title": "Notice of allowance 2027-02-02: Statement of Use by 2027-08-02, each 6-month extension tier to 2029-08-02, and the 36-month bar on Saturday 2030-02-02 rolls to Monday 2030-02-04",
+      "source": "15 U.S.C. 1051(d)(1), (d)(2); 37 CFR 2.88(a), 2.89(a)-(e) (first 6-month extension, then up to four more, 36 months from the notice of allowance at most); 37 CFR 2.196; TMEP 1108, 1109",
+      "action": { "typeCode": "US.TM.NOA.ISSUED", "baseDate": "2027-02-02" },
+      "expect": {
+        "tasks": [
+          {
+            "member": "sou",
+            "taskType": "TM.SOU",
+            "class": "Mandatory",
+            "computed": "2027-08-02",
+            "due": "2027-08-02",
+            "finalDue": "2030-02-04"
+          },
+          {
+            "member": "ext1",
+            "taskType": "TM.SOU",
+            "class": "Recommended",
+            "computed": "2028-02-02",
+            "due": "2028-02-02",
+            "finalDue": "2030-02-04"
+          },
+          {
+            "member": "ext2",
+            "taskType": "TM.SOU",
+            "class": "Recommended",
+            "computed": "2028-08-02",
+            "due": "2028-08-02",
+            "finalDue": "2030-02-04"
+          },
+          {
+            "member": "ext3",
+            "taskType": "TM.SOU",
+            "class": "Recommended",
+            "computed": "2029-02-02",
+            "due": "2029-02-02",
+            "finalDue": "2030-02-04"
+          },
+          {
+            "member": "ext4",
+            "taskType": "TM.SOU",
+            "class": "Recommended",
+            "computed": "2029-08-02",
+            "due": "2029-08-02",
+            "finalDue": "2030-02-04"
+          },
+          { "member": "bar", "taskType": "TM.SOU", "class": "Mandatory", "computed": "2030-02-02", "due": "2030-02-04" }
+        ]
+      }
+    },
+    {
+      "key": "extension-filed-extends-earliest",
+      "title": "An extension request filed closes the earliest open tier as Extended",
+      "source": "37 CFR 2.89(a); TMEP 1108.01",
+      "action": { "typeCode": "US.TM.SOU.EXTENSION.FILED", "baseDate": "2027-07-20" },
+      "openBlocks": [{ "blockId": "blk-tm-sou-1", "ruleKey": "US-TM-SOU", "ruleVersion": 1 }],
+      "expect": {
+        "tasks": [],
+        "closes": [{ "taskTypes": ["TM.SOU"], "outcome": "Extended", "gate": "Confirm" }]
+      }
+    },
+    {
+      "key": "sou-filed-completes",
+      "title": "The Statement of Use filed completes the block",
+      "source": "37 CFR 2.88; rule US-TM-SOU closing Action",
+      "action": { "typeCode": "US.TM.SOU.FILED", "baseDate": "2028-01-10" },
+      "openBlocks": [{ "blockId": "blk-tm-sou-1", "ruleKey": "US-TM-SOU", "ruleVersion": 1 }],
+      "expect": {
+        "tasks": [],
+        "closes": [{ "taskTypes": ["TM.SOU"], "outcome": "Completed", "gate": "Confirm" }]
+      }
+    },
+    {
+      "key": "abandoned-not-applicable",
+      "title": "A notice of abandonment closes the open block as not applicable",
+      "source": "37 CFR 2.88(h); rule US-TM-SOU block closing Action",
+      "action": { "typeCode": "US.TM.ABANDONED.NOTICE", "baseDate": "2028-03-01" },
+      "openBlocks": [{ "blockId": "blk-tm-sou-1", "ruleKey": "US-TM-SOU", "ruleVersion": 1 }],
+      "expect": {
+        "tasks": [],
+        "closes": [{ "taskTypes": ["TM.SOU"], "outcome": "NotApplicable", "gate": "Confirm" }]
+      }
+    },
+    {
+      "key": "neg-madrid-no-sou",
+      "title": "Not applicable: a Section 66(a) extension of protection needs no Statement of Use and produces nothing",
+      "source": "15 U.S.C. 1141h(a)(3); TMEP 1904.09",
+      "action": { "typeCode": "US.TM.NOA.ISSUED", "baseDate": "2027-02-02" },
+      "facts": { "asset.filingType.code": "XX-TM-MD" },
+      "expect": { "tasks": [] }
+    }
+  ]
+}

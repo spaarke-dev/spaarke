@@ -116,6 +116,76 @@ public class OfficeJobEffectiveStateTests
         view.Error!.Retryable.Should().BeTrue();
     }
 
+    // Issue #3136: a Generate Profile request has a job row too, and an abandoned one must not claim a save.
+    [Theory]
+    [InlineData(JobStatus.Queued)]
+    [InlineData(JobStatus.Running)]
+    public void ToEffectiveView_ForAnAbandonedProfileJob_SaysItIsAProfileRequest_NotASave(JobStatus status)
+    {
+        var createdAt = Now - OfficeJobStatusService.MaxProfileDuration - TimeSpan.FromSeconds(1);
+        var row = Row(status: status == JobStatus.Queued ? 0 : 1,
+            View(status, "Profiling", createdAt) with { JobType = JobType.AiProcessing },
+            createdOn: createdAt.UtcDateTime);
+
+        var view = OfficeJobStatusService.ToEffectiveView(row, Now);
+
+        view.Status.Should().Be(JobStatus.Failed);
+        view.CurrentPhase.Should().Be(OfficeJobStatusService.AbandonedPhase);
+        view.Error!.Message.Should().Be("This profile request did not finish. Try again.");
+        view.Error.Message.Should().NotContainEquivalentOf("save");
+        view.Error.Retryable.Should().BeTrue();
+    }
+
+    // Issue #3136 review (S3): a profile job is queued and retried with back-off (1 + 2 + 4 + 8 minutes), so the save's five
+    // minutes would read a profile that is still being retried as failed.
+    [Fact]
+    public void ToEffectiveView_ForAProfileJobStillWithinItsRetryWindow_StaysRunning()
+    {
+        // Past a save's limit, within a profile's: must-not-fire.
+        var createdAt = Now - OfficeJobStatusService.MaxSaveDuration - TimeSpan.FromMinutes(5);
+        var row = Row(status: 1,
+            View(JobStatus.Running, "Profiling", createdAt) with { JobType = JobType.AiProcessing },
+            createdOn: createdAt.UtcDateTime);
+
+        var view = OfficeJobStatusService.ToEffectiveView(row, Now);
+
+        view.Status.Should().Be(JobStatus.Running, "the profile's retries have not run out");
+        view.CurrentPhase.Should().Be("Profiling");
+    }
+
+    [Fact]
+    public void ToEffectiveView_ForAProfileJobLimit_IsTheRetryWindowPlusAMargin_AndTheSavesIsFiveMinutes()
+    {
+        OfficeJobStatusService.MaxSaveDuration.Should().Be(TimeSpan.FromMinutes(5));
+        OfficeJobStatusService.MaxProfileDuration.Should().BeGreaterThan(Sprk.Bff.Api.Services.Jobs.JobContract.RetryWindow);
+        OfficeJobStatusService.MaxProfileDuration.Should().BeCloseTo(TimeSpan.FromMinutes(20), TimeSpan.FromMinutes(1));
+    }
+
+    [Fact]
+    public void ToEffectiveView_ForASaveJobBetweenTheTwoLimits_IsStillAbandoned()
+    {
+        // The save keeps exactly its five minutes even though a profile's limit is longer: must-fire.
+        var createdAt = Now - OfficeJobStatusService.MaxSaveDuration - TimeSpan.FromMinutes(5);
+        var row = Row(status: 1, View(JobStatus.Running, "FileUploaded", createdAt), createdOn: createdAt.UtcDateTime);
+
+        OfficeJobStatusService.ToEffectiveView(row, Now).Status.Should().Be(JobStatus.Failed);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void ToEffectiveView_ForAnAbandonedSave_KeepsItsExactText(bool withView)
+    {
+        var createdAt = Now - OfficeJobStatusService.MaxSaveDuration - TimeSpan.FromSeconds(1);
+        var row = Row(status: 1, withView ? View(JobStatus.Running, "FileUploaded", createdAt) : null,
+            createdOn: createdAt.UtcDateTime);
+
+        var view = OfficeJobStatusService.ToEffectiveView(row, Now);
+
+        view.Error!.Message.Should().Be("This save did not finish. Check whether the document was saved, then try again.");
+        view.Error.Code.Should().Be("OFFICE_INTERNAL");
+    }
+
     [Fact]
     public void ToEffectiveView_ForANonTerminalJobWithinASavesLifetime_StaysRunning()
     {

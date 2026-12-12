@@ -185,6 +185,7 @@ public class WorkspaceAiServiceTests
         result.Should().NotBeNull();
         // Empty engine stream → fallback path → non-empty analysis from BuildFallbackResponse.
         result.Analysis.Should().NotBeNullOrWhiteSpace();
+        result.IsFallback.Should().BeTrue("an empty engine stream yields the canned template, which must be flagged");
     }
 
     // ─── (c) FR-P3-01 — routing null yields the clean template fallback (no config) ──────
@@ -222,6 +223,7 @@ public class WorkspaceAiServiceTests
         result.Analysis.Should().NotBeNullOrWhiteSpace(
             "graceful-degrade — workspace AI tile MUST still render when the routing table " +
             "has no enabled row (BuildFallbackResponse contract)");
+        result.IsFallback.Should().BeTrue("routing null yields canned template text, which must be flagged");
         _playbookLookupMock.Verify(
             p => p.GetByIdAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()),
             Times.Never,
@@ -259,10 +261,56 @@ public class WorkspaceAiServiceTests
 
         result.Should().NotBeNull();
         result.Analysis.Should().NotBeNullOrWhiteSpace();
+        result.IsFallback.Should().BeTrue("a lookup failure yields canned template text, which must be flagged");
         _prefillAiMock.Verify(
             p => p.ExecutePlaybookAsync(It.IsAny<PlaybookRunRequest>(), It.IsAny<HttpContext>(), It.IsAny<CancellationToken>()),
             Times.Never,
             "lookup failure short-circuits before engine call — template fallback used");
+    }
+
+    // ─── (e) Run failure / success — IsFallback tells canned text from a real analysis ────
+
+    [Fact]
+    public async Task GenerateAiSummaryAsync_PlaybookRunFails_ReturnsFlaggedFallback()
+    {
+        ArrangeEventExists();
+        _prefillAiMock
+            .Setup(p => p.ExecutePlaybookAsync(
+                It.IsAny<PlaybookRunRequest>(), It.IsAny<HttpContext>(), It.IsAny<CancellationToken>()))
+            .Returns(() => StreamOf(PlaybookStreamEvent.RunFailed(Guid.NewGuid(), RoutedAiSummaryPlaybookGuid, "model unavailable")));
+
+        var result = await CreateSut().GenerateAiSummaryAsync(
+            new AiSummaryRequest("sprk_event", Guid.NewGuid(), Context: null), "user-1", NewHttpContext(), CancellationToken.None);
+
+        result.IsFallback.Should().BeTrue("a failed playbook run yields canned template text, which must be flagged");
+        result.Confidence.Should().BeApproximately(0.5, 0.0001, "the template confidence is not a model score");
+    }
+
+    [Fact]
+    public async Task GenerateAiSummaryAsync_PlaybookProducesAnalysis_IsNotFlaggedAsFallback()
+    {
+        ArrangeEventExists();
+        var output = new NodeOutput
+        {
+            NodeId = Guid.NewGuid(),
+            OutputVariable = "summary",
+            Success = true,
+            TextContent = "The invoice is 30 days overdue.",
+            Confidence = 0.82,
+            Metrics = new NodeExecutionMetrics()
+        };
+        _prefillAiMock
+            .Setup(p => p.ExecutePlaybookAsync(
+                It.IsAny<PlaybookRunRequest>(), It.IsAny<HttpContext>(), It.IsAny<CancellationToken>()))
+            .Returns(() => StreamOf(PlaybookStreamEvent.NodeCompleted(
+                Guid.NewGuid(), RoutedAiSummaryPlaybookGuid, output.NodeId, "summary", output)));
+
+        var result = await CreateSut().GenerateAiSummaryAsync(
+            new AiSummaryRequest("sprk_event", Guid.NewGuid(), Context: null), "user-1", NewHttpContext(), CancellationToken.None);
+
+        result.IsFallback.Should().BeFalse("a playbook-produced analysis is a real summary");
+        result.Analysis.Should().Be("The invoice is 30 days overdue.");
+        result.Confidence.Should().Be(0.82);
     }
 
     [Fact]
@@ -284,6 +332,24 @@ public class WorkspaceAiServiceTests
     }
 
     // ─── helpers ──────────────────────────────────────────────────────────────────────────
+
+    private void ArrangeEventExists() =>
+        _genericEntityServiceMock
+            .Setup(g => g.RetrieveAsync(
+                It.IsAny<string>(),
+                It.IsAny<Guid>(),
+                It.IsAny<string[]>(),
+                It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new Microsoft.Xrm.Sdk.Entity("sprk_event"));
+
+    private static async IAsyncEnumerable<PlaybookStreamEvent> StreamOf(params PlaybookStreamEvent[] events)
+    {
+        await Task.CompletedTask;
+        foreach (var evt in events)
+        {
+            yield return evt;
+        }
+    }
 
     private static async IAsyncEnumerable<PlaybookStreamEvent> EmptyEventStream()
     {

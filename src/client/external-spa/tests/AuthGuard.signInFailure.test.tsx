@@ -5,7 +5,6 @@
 // progress, so the SPA bounced between Entra and itself forever. These tests drive the real AuthGuard, the real
 // msal-auth event callback and the real failure screen; only `useMsal` is replaced, and the fake instance records every
 // loginRedirect.
-import * as React from 'react';
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';

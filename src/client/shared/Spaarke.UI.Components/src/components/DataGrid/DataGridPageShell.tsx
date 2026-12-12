@@ -31,6 +31,8 @@
  *    (via `sidePaneFilter`)
  *  - `XrmDataverseClient` instantiation (override via `dataverseClient` prop
  *    for non-MDA / mock hosts)
+ *  - An opt-in Light/Dark `ThemeToggle` (`showThemeToggle`, default off) in a
+ *    right-aligned strip above the grid, for full-page pages only
  *
  * What the shell does NOT handle (host concerns):
  *  - Side-pane LIFECYCLE (open/close/mutual exclusivity) — use
@@ -50,9 +52,10 @@
  */
 
 import * as React from 'react';
-import { FluentProvider, webLightTheme, type Theme } from '@fluentui/react-components';
+import { FluentProvider, makeStyles, tokens, webLightTheme, type Theme } from '@fluentui/react-components';
 
 import { DataGrid } from './DataGrid';
+import { ThemeToggle } from '../ThemeToggle';
 import type { DataGridProps } from './DataGrid';
 import type { HostFilterCondition } from './fetchXmlOverlay';
 import { useSidePaneFilter, type SidePaneFilterTranslator } from './sidePane';
@@ -193,6 +196,33 @@ function parseUrlAvailableViews(): string[] | undefined {
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
+// Styles — Fluent v9 tokens only (ADR-021)
+// ─────────────────────────────────────────────────────────────────────────────
+
+const useStyles = makeStyles({
+  // Only rendered when `showThemeToggle` is true: a column holding the strip and the grid.
+  page: {
+    display: 'flex',
+    flexDirection: 'column',
+    height: '100%',
+  },
+  // Slim right-aligned strip above the grid (mirrors the SpaarkeAi `scaleBar` strip).
+  themeStrip: {
+    display: 'flex',
+    justifyContent: 'flex-end',
+    alignItems: 'center',
+    flexShrink: 0,
+    paddingInline: tokens.spacingHorizontalS,
+    paddingBlock: tokens.spacingVerticalXXS,
+  },
+  gridArea: {
+    flexGrow: 1,
+    minHeight: 0,
+    overflow: 'hidden',
+  },
+});
+
+// ─────────────────────────────────────────────────────────────────────────────
 // Props
 // ─────────────────────────────────────────────────────────────────────────────
 
@@ -257,6 +287,16 @@ export interface DataGridPageShellProps extends Omit<
    * Code Pages outside MDA) MUST pass an explicit client.
    */
   dataverseClient?: DataGridProps['dataverseClient'];
+
+  /**
+   * Show the shared Light/Dark `ThemeToggle` in a right-aligned strip above the
+   * grid. Default `false`: no existing consumer changes.
+   *
+   * Pass `true` only when the page runs full page (opened from a sitemap).
+   * Leave it off for drill-through dialogs, form tabs and any other embedded
+   * run (spec FR-19: the switch never appears in embedded parts).
+   */
+  showThemeToggle?: boolean;
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -275,8 +315,11 @@ export const DataGridPageShell: React.FC<DataGridPageShellProps> = ({
   theme: explicitTheme,
   dataverseClient: explicitClient,
   availableViewsAllowlist: explicitAvailableViewsAllowlist,
+  showThemeToggle = false,
   ...dataGridProps
 }) => {
+  const styles = useStyles();
+
   // Inject the canonical CSS reset once (safety net for shells that don't
   // include it in their index.html).
   React.useEffect(() => {
@@ -336,16 +379,29 @@ export const DataGridPageShell: React.FC<DataGridPageShellProps> = ({
     return [...a, ...b];
   }, [sidePaneFilter, paneFilters, additionalHostFilters]);
 
+  const grid = (
+    <DataGrid
+      {...dataGridProps}
+      parentContext={parentContext}
+      hostFilters={hostFilters}
+      theme={resolvedTheme}
+      dataverseClient={dataverseClient}
+      availableViewsAllowlist={availableViewsAllowlist}
+    />
+  );
+
   return (
     <FluentProvider theme={resolvedTheme} applyStylesToPortals={true} style={{ height: '100%' }}>
-      <DataGrid
-        {...dataGridProps}
-        parentContext={parentContext}
-        hostFilters={hostFilters}
-        theme={resolvedTheme}
-        dataverseClient={dataverseClient}
-        availableViewsAllowlist={availableViewsAllowlist}
-      />
+      {showThemeToggle ? (
+        <div className={styles.page}>
+          <div className={styles.themeStrip} data-testid="datagrid-theme-strip">
+            <ThemeToggle />
+          </div>
+          <div className={styles.gridArea}>{grid}</div>
+        </div>
+      ) : (
+        grid
+      )}
     </FluentProvider>
   );
 };

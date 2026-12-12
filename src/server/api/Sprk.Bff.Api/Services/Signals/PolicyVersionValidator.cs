@@ -105,10 +105,12 @@ public sealed record PolicyVersionAuthoringResult(PolicyVersionValidationResult 
 /// shared reason vocabulary.</para>
 /// <para><b>ADR-013 compliance.</b> No AI-internal types; no dependency outside this validator's three
 /// collaborators (<see cref="RuleBodySchemaValidator"/>, <see cref="PredicateCompiler"/>, <see cref="ILogger{T}"/>).
-/// <see cref="TryPrepareForEvaluation"/> never logs or meters the rule body, the message template, or this
-/// validator's own error strings — only the policy version id, the policy code, and the bounded-cardinality
-/// reason tag (owner's no-silent-failure directive, 2026-10-04; mirrors <see cref="SignalWriter"/>'s own
-/// refusal-logging discipline).</para>
+/// <see cref="TryPrepareForEvaluation"/> never logs or meters the rule body as a whole or the message template. It logs the
+/// policy version id, the policy code, the bounded-cardinality reason tag and, since ISS-064, the compiler's or validator's
+/// refusal message capped at <see cref="MaxLoggedRefusalDetailLength"/> characters, which may quote a value from the rule body
+/// (a column, table, limit or threshold the rule names), but never the message template's text (a template-token refusal
+/// names only the fields the template reads) or record data (owner's no-silent-failure directive, 2026-10-04; refusal
+/// detail: owner decision 2026-12-05 on #3698, option a, #3689). Only the bounded reason tag is metered.</para>
 /// <para><b>Contract violations throw; authored content never does.</b> Exactly two caller bugs throw from
 /// <see cref="TryPrepareForEvaluation"/>, both BEFORE any validation so they are never logged or metered as an
 /// invalid policy: a null snapshot (<see cref="ArgumentNullException"/>) and a <c>subjectId</c> of
@@ -147,11 +149,12 @@ public sealed class PolicyVersionValidator
     /// the related-table filter columns remains the owner's call.</para>
     /// <para><b>Residual, derived Thresholds (accepted by the same re-signing, D-161).</b> A Threshold on <c>sprk_totalspendtodate</c>,
     /// <c>sprk_totalbudget</c> or <c>sprk_budgetutilizationpercent</c> records only the stored subject column in
-    /// <see cref="CompiledPredicate.ReadColumns"/>, but the evaluator decides it from org-wide grouped sums
-    /// (<c>FinanceBaseValues.BuildGroupedSpendFetchXml</c>) over <c>sprk_invoice.sprk_approvedtotal</c> and
+    /// <see cref="CompiledPredicate.ReadColumns"/>, but the evaluator decides it from org-wide sums
+    /// (<c>FinanceBaseValues.ReadCountedInvoicesAsync</c>, task 165b-4: the counted invoices that have their approve record) over <c>sprk_invoice.sprk_approvedtotal</c> and
     /// <c>sprk_invoice.sprk_totalamount</c> (the approved total, else the billed total: ebilling-r1 D-130),
-    /// <c>sprk_invoice.statuscode</c> (ebilling-r1 D-41 / D-103, ontology D-166; counted = Approved, Sent to AP, Paid) and <c>sprk_budget.sprk_totalbudget</c>. Those base columns are not on this list and
-    /// not covered by the live <c>IsSecured</c> test. Repeated dry runs with a moving threshold reveal the current sum, including
+    /// <c>sprk_invoice.statuscode</c> (ebilling-r1 D-41 / D-103, ontology D-166; counted = Approved, Sent to AP, Paid) and <c>sprk_budget.sprk_totalbudget</c>. Those base columns are not on this list;
+    /// <c>DerivedBaseColumnsFieldSecurityTests</c> and <c>SignalPredicateTests</c> guard their field security (two invoice totals are secured on
+    /// purpose for write integrity, EB-D-200, and every user still reads them). Repeated dry runs with a moving threshold reveal the current sum, including
     /// invoices the author cannot read (the stored roll-up on the subject already shows a possibly stale copy).</para>
     /// <para><b>Seed (2026-10-16), and nothing else.</b>
     /// <list type="bullet">
@@ -329,7 +332,9 @@ public sealed class PolicyVersionValidator
     /// the ONLY place the evaluator (task 031) may obtain a <see cref="CompiledPredicate"/>. On refusal: logs
     /// <see cref="OntologyWriterEvents.PolicyVersionInvalid"/> (carrying ONLY <paramref name="pv"/>'s
     /// <see cref="PolicyVersionSnapshot.PolicyVersionId"/> + <see cref="PolicyVersionSnapshot.PolicyCode"/> +
-    /// the bounded reason — never rule body, template, or error text), records
+    /// the bounded reason and, since ISS-064, the capped compiler/validator refusal message, which may quote a value from the rule
+    /// body but never the message template's text (a template-token refusal names only the fields the template reads) or
+    /// record data), records
     /// <see cref="OntologyWriterTelemetry.RecordPolicyInvalid"/>, sets <paramref name="compiled"/> to
     /// <c>null</c>, and returns <c>false</c> — never throws for anything about the policy version's content, so
     /// the caller's own loop over many policy versions is never aborted by one bad one (review finding #1,
@@ -376,6 +381,22 @@ public sealed class PolicyVersionValidator
         return Conclude(pv, result, candidate, out compiled);
     }
 
+    /// <summary>The most characters of the refusal message the evaluation-time log line carries (ISS-064).</summary>
+    internal const int MaxLoggedRefusalDetailLength = 300;
+
+    /// <summary>
+    /// ISS-064: the compiler's or validator's own refusal message (what a person needs to see WHICH rule fault it is, not just the
+    /// bounded reason code), joined and capped at <see cref="MaxLoggedRefusalDetailLength"/> characters. These messages describe the
+    /// rule's structure (a column or table the rule may not use, a limit or threshold it exceeded) and may quote that value from the rule
+    /// body; they never carry the message template's text (a template-token refusal names only the fields the template
+    /// reads), record data or a person's details (owner decision 2026-12-05 on #3698, option a; #3689).
+    /// </summary>
+    private static string RefusalDetail(PolicyVersionValidationResult result)
+    {
+        var joined = string.Join("; ", result.Errors ?? Array.Empty<string>());
+        return joined.Length <= MaxLoggedRefusalDetailLength ? joined : joined[..MaxLoggedRefusalDetailLength] + "...";
+    }
+
     /// <summary>
     /// The tail of <see cref="TryPrepareForEvaluation"/>, split out so the "validation passed but nothing was compiled" branch
     /// can be driven directly by a test (ebilling-r1 task 070 fix-round-1, K1). Success needs BOTH a valid result and a
@@ -403,8 +424,9 @@ public sealed class PolicyVersionValidator
         _logger.LogError(
             OntologyWriterEvents.PolicyVersionInvalid,
             "Policy version {PolicyVersionId} ({PolicyCode}) failed rule-body validation at evaluation time; " +
-            "producing no Signal for it and continuing with the other policies (reason={Reason}).",
-            pv.PolicyVersionId, pv.PolicyCode, result.Reason ?? OntologyWriterFailureReason.InternalError);
+            "producing no Signal for it and continuing with the other policies (reason={Reason}, detail={Detail}).",
+            pv.PolicyVersionId, pv.PolicyCode, result.Reason ?? OntologyWriterFailureReason.InternalError,
+            RefusalDetail(result));
         OntologyWriterTelemetry.RecordPolicyInvalid(result.Reason ?? OntologyWriterFailureReason.InternalError);
 
         compiled = null;
@@ -413,7 +435,8 @@ public sealed class PolicyVersionValidator
 
     /// <summary>
     /// The fail-closed billing gate (ebilling-r1 task 070, spec FR-24): the ONLY way to obtain a
-    /// <see cref="BillingRuleDefinition"/>. Mirrors <see cref="TryPrepareForEvaluation"/>: it runs the same save-time checks
+    /// <see cref="BillingRuleDefinition"/> for an evaluation. Its one sibling, <see cref="TryPrepareBillingRuleForRead"/>, is a display-only
+    /// entry over the same decision (no log, no meter; 084e), allowed only in the record read models (<c>BillingGateForReadCallerGuardTests</c>). Mirrors <see cref="TryPrepareForEvaluation"/>: it runs the same save-time checks
     /// as <see cref="ValidateForSave"/> for a billing type (length cap, the type's schema, the template against the type's
     /// fact-field set) and on refusal logs <see cref="OntologyWriterEvents.PolicyVersionInvalid"/> (id, code and bounded
     /// reason only; the message names it a billing policy version), meters <see cref="OntologyWriterTelemetry.RecordBillingRuleInvalid"/>
@@ -428,6 +451,55 @@ public sealed class PolicyVersionValidator
     {
         ArgumentNullException.ThrowIfNull(pv);
 
+        if (TryPrepareBillingRuleCore(pv, out definition, out var reason))
+        {
+            return true;
+        }
+
+        _logger.LogError(
+            OntologyWriterEvents.PolicyVersionInvalid,
+            "Billing policy version {PolicyVersionId} ({PolicyCode}) failed validation at the billing gate; it is not " +
+            "evaluated (reason={Reason}).",
+            pv.PolicyVersionId, pv.PolicyCode, reason);
+        // K3 (fix-round-1): its own instrument, so ontology.policy.invalid counts Ontology policies only.
+        OntologyWriterTelemetry.RecordBillingRuleInvalid(reason);
+
+        return false;
+    }
+
+    /// <summary>
+    /// ebilling-r1 084e fix round 1 (ontology-r1 design): the billing gate's decision for a READ-SIDE DISPLAY only, such as the "Outranked by X"
+    /// mark on a record's rules-in-force list. It refuses exactly what <see cref="TryPrepareBillingRule"/> refuses (one shared core), but a
+    /// refusal is at most a Debug log: no <see cref="OntologyWriterEvents.PolicyVersionInvalid"/> error and no <c>billing.rule.invalid</c>
+    /// meter, so a page view does not drive the gate's alerting. Its definition must NEVER feed an evaluation: an evaluation caller uses
+    /// <see cref="TryPrepareBillingRule"/>, whose refusals (FR-24) are always logged and metered.
+    /// </summary>
+    /// <exception cref="ArgumentNullException"><paramref name="pv"/> is null (a caller bug).</exception>
+    public bool TryPrepareBillingRuleForRead(PolicyVersionSnapshot pv, [NotNullWhen(true)] out BillingRuleDefinition? definition)
+    {
+        ArgumentNullException.ThrowIfNull(pv);
+
+        if (TryPrepareBillingRuleCore(pv, out definition, out var reason))
+        {
+            return true;
+        }
+
+        _logger.LogDebug(
+            OntologyWriterEvents.PolicyVersionInvalid,
+            "Billing policy version {PolicyVersionId} ({PolicyCode}) is refused by the billing gate; the read shows no precedence from it " +
+            "(reason={Reason}).",
+            pv.PolicyVersionId, pv.PolicyCode, reason);
+        return false;
+    }
+
+    /// <summary>
+    /// The billing gate's decision, shared by <see cref="TryPrepareBillingRule"/> and <see cref="TryPrepareBillingRuleForRead"/>: no log and no
+    /// meter (each caller does its own). On refusal <paramref name="definition"/> is null and <paramref name="reason"/> is the bounded reason.
+    /// Never throws for the row's content.
+    /// </summary>
+    private bool TryPrepareBillingRuleCore(
+        PolicyVersionSnapshot pv, [NotNullWhen(true)] out BillingRuleDefinition? definition, [NotNullWhen(false)] out string? reason)
+    {
         PolicyVersionValidationResult result;
         definition = null;
         try
@@ -461,18 +533,11 @@ public sealed class PolicyVersionValidator
 
         if (result.IsValid && definition is not null)
         {
+            reason = null;
             return true;
         }
 
-        var reason = result.Reason ?? OntologyWriterFailureReason.InternalError;
-        _logger.LogError(
-            OntologyWriterEvents.PolicyVersionInvalid,
-            "Billing policy version {PolicyVersionId} ({PolicyCode}) failed validation at the billing gate; it is not " +
-            "evaluated (reason={Reason}).",
-            pv.PolicyVersionId, pv.PolicyCode, reason);
-        // K3 (fix-round-1): its own instrument, so ontology.policy.invalid counts Ontology policies only.
-        OntologyWriterTelemetry.RecordBillingRuleInvalid(reason);
-
+        reason = result.Reason ?? OntologyWriterFailureReason.InternalError;
         definition = null;
         return false;
     }

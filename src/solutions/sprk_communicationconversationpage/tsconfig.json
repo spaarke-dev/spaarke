@@ -23,7 +23,9 @@
     /* Paths */
     "baseUrl": ".",
     "paths": {
-      "@/*": ["src/*"]
+      "@/*": ["src/*"],
+      "@spaarke/communication-components": ["../../client/shared/Spaarke.Communication.Components/src/index.ts"],
+      "@spaarke/communication-components/*": ["../../client/shared/Spaarke.Communication.Components/src/*"]
     }
   },
   "include": ["src"],

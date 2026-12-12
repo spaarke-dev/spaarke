@@ -64,16 +64,29 @@ const DISMISSAL_CODES = [
   'handled-outside-spaarke',
   'already-done-outside-spaarke',
 ];
-const OPTION_LABELS = ['Info', 'Warning', 'Critical', 'Ask outside counsel', 'Approve or rebudget', 'Chase a reply', 'Finish or reschedule', 'Coming due', 'Chase a response'];
+const OPTION_LABELS = [
+  'Info',
+  'Warning',
+  'Critical',
+  'Ask outside counsel',
+  'Approve or rebudget',
+  'Chase a reply',
+  'Finish or reschedule',
+  'Coming due',
+  'Chase a response',
+];
 const LIST_LITERAL = new RegExp(
-  [...ACTION_CODES, ...DISMISSAL_CODES, ...OPTION_LABELS].map(w => `['"\`]${w}['"\`]`).join('|') + '|\\b1000000\\d\\d\\b'
+  [...ACTION_CODES, ...DISMISSAL_CODES, ...OPTION_LABELS].map(w => `['"\`]${w}['"\`]`).join('|') +
+    '|\\b1000000\\d\\d\\b'
 );
 const DATAVERSE_NAME = /\bsprk_[a-z]+/;
 
 describe('RuleWizard sources', () => {
   it('finds the sources it guards', () => {
     expect(sources.length).toBeGreaterThan(12);
-    expect(sources.map(s => s.file)).toEqual(expect.arrayContaining(['RuleWizard.tsx', 'authoringService.ts', 'ruleDraft.ts']));
+    expect(sources.map(s => s.file)).toEqual(
+      expect.arrayContaining(['RuleWizard.tsx', 'authoringService.ts', 'ruleDraft.ts'])
+    );
   });
 
   it('contains no colour literal (tokens only, ADR-021)', () => {
@@ -101,7 +114,7 @@ describe('RuleWizard sources', () => {
     }
   });
 
-  it('names no Dataverse table or column: the column lists are the catalog\'s', () => {
+  it("names no Dataverse table or column: the column lists are the catalog's", () => {
     expect(DATAVERSE_NAME.test("field: 'sprk_matter'")).toBe(true);
     for (const { file, text } of sources) {
       expect({ file, hit: DATAVERSE_NAME.test(code(text)) }).toEqual({ file, hit: false });

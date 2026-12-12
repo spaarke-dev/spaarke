@@ -1,0 +1,80 @@
+{
+  "schemaVersion": "1.0",
+  "catalogId": "CN-PAT",
+  "description": "Draft - not counsel-verified. Action types the task 512 signal maps map to, copied unchanged (code, label, kind, scope, migratedFrom) from the task 203 draft catalog drafts/catalog/MIGRATED-PAT.json, so the maps validate against the release catalog (G512-01).  Codes and labels are legacy-derived proposals; identity is by code and labels are display only.",
+  "assurance": "migrated-draft",
+  "gaps": ["G512-01", "MG-08"],
+  "actionTypes": [
+    {
+      "code": "ACTION.ISSUANCE_OF_THE_NATIONAL_APPLICATION_NOTIFICATION",
+      "label": "Issuance of the National Application Notification",
+      "kind": "office",
+      "scope": {
+        "offices": ["CN"],
+        "ipTypes": ["PATENT"]
+      },
+      "migratedFrom": [3783, 3784]
+    },
+    {
+      "code": "ACTION.NOTICE_OF_ENTRY_TO_SUBSTANTIVE_EXAMINATION",
+      "label": "Notice of Entry to Substantive Examination",
+      "kind": "office",
+      "scope": {
+        "offices": ["CN"],
+        "ipTypes": ["PATENT", "UTILITY_MODEL", "DESIGN"]
+      },
+      "migratedFrom": [812, 813]
+    },
+    {
+      "code": "ACTION.NOTICE_OF_FIRST_OFFICE_ACTION_RECEIVED",
+      "label": "Notice of First Office Action Received",
+      "kind": "office",
+      "scope": {
+        "offices": ["CN"],
+        "ipTypes": ["PATENT", "UTILITY_MODEL", "DESIGN"]
+      },
+      "migratedFrom": [1399, 1400, 3753, 3754]
+    },
+    {
+      "code": "ACTION.NOTICE_OF_SECOND_AND_SUBSEQUENT_OFFICE_ACTION_RECEIVED",
+      "label": "Notice of Second and Subsequent Office Action Received",
+      "kind": "office",
+      "scope": {
+        "offices": ["CN"],
+        "ipTypes": ["PATENT", "UTILITY_MODEL", "DESIGN"]
+      },
+      "migratedFrom": [1401, 1402]
+    },
+    {
+      "code": "ACTION.NOTICE_TO_CORRECT_APPLICATION_RECEIVED",
+      "label": "Notice to Correct Application Received",
+      "kind": "office",
+      "scope": {
+        "offices": ["CN"],
+        "ipTypes": ["PATENT"]
+      },
+      "migratedFrom": [807, 2391]
+    },
+    {
+      "code": "ACTION.NOTIFICATION_OF_REEXAMINATION_RECEIVED",
+      "label": "Notification of Reexamination Received",
+      "kind": "office",
+      "scope": {
+        "offices": ["CN"],
+        "ipTypes": ["PATENT"]
+      },
+      "migratedFrom": [2406, 2407]
+    },
+    {
+      "code": "ACTION.NOTIFICATION_OF_TERMINATION_OF_PATENT_RIGHT",
+      "label": "Notification of Termination of Patent Right",
+      "kind": "office",
+      "scope": {
+        "offices": ["CN"],
+        "ipTypes": ["PATENT"]
+      },
+      "migratedFrom": [2398, 2399]
+    }
+  ],
+  "taskTypes": []
+}

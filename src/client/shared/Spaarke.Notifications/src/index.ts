@@ -12,6 +12,7 @@ export type {
 export {
   ACTIVE_NOTIFICATION_KINDS,
   RESERVED_NOTIFICATION_KINDS,
+  BELL_NOTIFICATION_KINDS,
   ALL_NOTIFICATION_KINDS,
   isKnownNotificationKind,
 } from './types';

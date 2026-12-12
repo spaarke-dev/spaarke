@@ -1,0 +1,80 @@
+{
+  "schemaVersion": "1.0",
+  "id": "NTC-TM-REG-008",
+  "synthetic": true,
+  "channel": "pdfText",
+  "document": {
+    "fileName": "notice-tm-reg-008.pdf",
+    "text": "United States Patent and Trademark Office\nTrademark Correspondence\nSerial Number: 97/354,476\nMark: OTTERSHAW\nRegistration Date: 06/15/2026\nApplicant: Corvane Hydrology Systems Inc.\nAttorney Docket No.: HPM-4434\n\nThe trademark office reports that the mark has been entered on the register on 06/15/2026 under number 6,977,486. Upkeep filings will fall due in later years.\n\nGoods and services: Class 42: software as a service for laboratory data.\n\n[scan quality: reduced; page 1 of 1]\n\nTrademark examining attorneys communicate by electronic mail; replies are filed through the electronic system."
+  },
+  "label": {
+    "kind": "positive",
+    "actionTypeCode": "US.TM.REGISTRATION.CERTIFICATE",
+    "ipType": "TRADEMARK",
+    "office": "US",
+    "recognition": {
+      "expected": "interpreter",
+      "signals": []
+    },
+    "baseDate": {
+      "kind": "documentDate",
+      "value": "2026-06-15",
+      "span": {
+        "part": "document",
+        "start": 128,
+        "end": 138,
+        "text": "06/15/2026"
+      }
+    },
+    "fields": [
+      {
+        "name": "registrationDate",
+        "value": "2026-06-15",
+        "span": {
+          "part": "document",
+          "start": 291,
+          "end": 301,
+          "text": "06/15/2026"
+        }
+      },
+      {
+        "name": "markText",
+        "value": "OTTERSHAW",
+        "span": {
+          "part": "document",
+          "start": 99,
+          "end": 108,
+          "text": "OTTERSHAW"
+        }
+      }
+    ],
+    "assetMatch": {
+      "numberKind": "serialNumber",
+      "normalised": "97354476",
+      "span": {
+        "part": "document",
+        "start": 82,
+        "end": 92,
+        "text": "97/354,476"
+      },
+      "alternates": [
+        {
+          "numberKind": "registrationNumber",
+          "normalised": "6977486",
+          "span": {
+            "part": "document",
+            "start": 315,
+            "end": 324,
+            "text": "6,977,486"
+          }
+        }
+      ]
+    },
+    "variant": [
+      "interpreter-only",
+      "scan-pdf",
+      "numeric-date",
+      "no-code-no-title"
+    ]
+  }
+}

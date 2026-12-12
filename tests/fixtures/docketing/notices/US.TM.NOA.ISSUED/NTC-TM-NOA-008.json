@@ -1,0 +1,68 @@
+{
+  "schemaVersion": "1.0",
+  "id": "NTC-TM-NOA-008",
+  "synthetic": true,
+  "channel": "pdfText",
+  "document": {
+    "fileName": "notice-tm-noa-008.pdf",
+    "text": "United States Patent and Trademark Office\nTrademark Correspondence\nSerial Number: 97/465,906\nMark: PLINTHORPE\nIssue Date: 03/17/2026\nApplicant: Tessellate Marine Holdings Inc.\nAttorney Docket No.: BRX-9579\n\nNobody opposed the application and the office has approved it, subject to proof that the mark is now in use. The applicant has 6 months from 03/17/2026 to file that proof or ask for more time.\n\nGoods and services: Class 9: downloadable software for fleet scheduling.\n\n[scan quality: reduced; page 1 of 1]\n\nTrademark examining attorneys communicate by electronic mail; replies are filed through the electronic system."
+  },
+  "label": {
+    "kind": "positive",
+    "actionTypeCode": "US.TM.NOA.ISSUED",
+    "ipType": "TRADEMARK",
+    "office": "US",
+    "recognition": {
+      "expected": "interpreter",
+      "signals": []
+    },
+    "baseDate": {
+      "kind": "notificationDate",
+      "value": "2026-03-17",
+      "span": {
+        "part": "document",
+        "start": 122,
+        "end": 132,
+        "text": "03/17/2026"
+      }
+    },
+    "fields": [
+      {
+        "name": "statementOfUsePeriod",
+        "value": "P6M",
+        "span": {
+          "part": "document",
+          "start": 334,
+          "end": 342,
+          "text": "6 months"
+        }
+      },
+      {
+        "name": "markText",
+        "value": "PLINTHORPE",
+        "span": {
+          "part": "document",
+          "start": 99,
+          "end": 109,
+          "text": "PLINTHORPE"
+        }
+      }
+    ],
+    "assetMatch": {
+      "numberKind": "serialNumber",
+      "normalised": "97465906",
+      "span": {
+        "part": "document",
+        "start": 82,
+        "end": 92,
+        "text": "97/465,906"
+      }
+    },
+    "variant": [
+      "interpreter-only",
+      "scan-pdf",
+      "numeric-date",
+      "no-code-no-title"
+    ]
+  }
+}

@@ -1,0 +1,565 @@
+{
+  "schemaVersion": "1.0",
+  "synthetic": true,
+  "channel": "odp",
+  "feed": "patent file wrapper documents (documentBag)",
+  "shapeNote": "Synthetic. Shaped like the public USPTO API, written from the documented field names; not copied from a live response. The ODP and TSDR data dictionaries could not be retrieved when this was authored (task 209 notes), so field names and entry wording are unverified.",
+  "adapter": {
+    "code": "documentCode",
+    "codeKind": "ifwDocumentCode",
+    "date": "officialDate (first 10 characters)",
+    "office": "US",
+    "source": "USPTO_PATENTS"
+  },
+  "items": [
+    {
+      "id": "ODP-DOC-001",
+      "ipType": "PATENT",
+      "filingTypeCode": "US-PAT-UTIL",
+      "payload": {
+        "documentIdentifier": "SYNDOC00001",
+        "documentCode": "CTNF",
+        "documentCodeDescriptionText": "Non-Final Rejection",
+        "officialDate": "2026-09-30T00:00:00.000-0500",
+        "directionCategory": "OUTGOING"
+      },
+      "expect": { "actionTypeCode": "US.PAT.OA.NONFINAL.MAILED", "baseDate": "mailDate", "confidence": "Exact" }
+    },
+    {
+      "id": "ODP-DOC-002",
+      "ipType": "PATENT",
+      "filingTypeCode": "US-PAT-UTIL",
+      "payload": {
+        "documentIdentifier": "SYNDOC00002",
+        "documentCode": "CTFR",
+        "documentCodeDescriptionText": "Final Rejection",
+        "officialDate": "2026-09-30T00:00:00.000-0500",
+        "directionCategory": "OUTGOING"
+      },
+      "expect": { "actionTypeCode": "US.PAT.OA.FINAL.MAILED", "baseDate": "mailDate", "confidence": "Exact" }
+    },
+    {
+      "id": "ODP-DOC-003",
+      "ipType": "PATENT",
+      "filingTypeCode": "US-PAT-UTIL",
+      "payload": {
+        "documentIdentifier": "SYNDOC00003",
+        "documentCode": "CTRS",
+        "documentCodeDescriptionText": "Restriction/Election Requirement",
+        "officialDate": "2026-09-30T00:00:00.000-0500",
+        "directionCategory": "OUTGOING"
+      },
+      "expect": { "actionTypeCode": "US.PAT.OA.RESTRICTION.MAILED", "baseDate": "mailDate", "confidence": "Exact" }
+    },
+    {
+      "id": "ODP-DOC-004",
+      "ipType": "PATENT",
+      "filingTypeCode": "US-PAT-UTIL",
+      "payload": {
+        "documentIdentifier": "SYNDOC00004",
+        "documentCode": "CTEQ",
+        "documentCodeDescriptionText": "CTEQ",
+        "officialDate": "2026-09-30T00:00:00.000-0500",
+        "directionCategory": "OUTGOING"
+      },
+      "expect": { "actionTypeCode": "US.PAT.OA.QUAYLE.MAILED", "baseDate": "mailDate", "confidence": "Exact" }
+    },
+    {
+      "id": "ODP-DOC-005",
+      "ipType": "PATENT",
+      "filingTypeCode": "US-PAT-UTIL",
+      "payload": {
+        "documentIdentifier": "SYNDOC00005",
+        "documentCode": "NOA",
+        "documentCodeDescriptionText": "NOA",
+        "officialDate": "2026-09-30T00:00:00.000-0500",
+        "directionCategory": "OUTGOING"
+      },
+      "expect": { "actionTypeCode": "US.PAT.NOA.MAILED", "baseDate": "mailDate", "confidence": "Exact" }
+    },
+    {
+      "id": "ODP-DOC-006",
+      "ipType": "PATENT",
+      "filingTypeCode": "US-PAT-UTIL",
+      "payload": {
+        "documentIdentifier": "SYNDOC00006",
+        "documentCode": "M905",
+        "documentCodeDescriptionText": "M905",
+        "officialDate": "2026-09-30T00:00:00.000-0500",
+        "directionCategory": "OUTGOING"
+      },
+      "expect": { "actionTypeCode": "US.PAT.371.FORMALITIES.MAILED", "baseDate": "mailDate", "confidence": "Exact" }
+    },
+    {
+      "id": "ODP-DOC-007",
+      "ipType": "PATENT",
+      "filingTypeCode": "US-PAT-UTIL",
+      "payload": {
+        "documentIdentifier": "SYNDOC00007",
+        "documentCode": "371.FEE.M923",
+        "documentCodeDescriptionText": "371.FEE.M923",
+        "officialDate": "2026-09-30T00:00:00.000-0500",
+        "directionCategory": "OUTGOING"
+      },
+      "expect": { "actionTypeCode": "US.PAT.371.FORMALITIES.MAILED", "baseDate": "mailDate", "confidence": "Exact" }
+    },
+    {
+      "id": "ODP-DOC-008",
+      "ipType": "PATENT",
+      "filingTypeCode": "US-PAT-UTIL",
+      "payload": {
+        "documentIdentifier": "SYNDOC00008",
+        "documentCode": "NTC.MISS.PRT",
+        "documentCodeDescriptionText": "NTC.MISS.PRT",
+        "officialDate": "2026-09-30T00:00:00.000-0500",
+        "directionCategory": "OUTGOING"
+      },
+      "expect": { "actionTypeCode": "US.PAT.MISSINGPARTS.MAILED", "baseDate": "mailDate", "confidence": "Exact" }
+    },
+    {
+      "id": "ODP-DOC-009",
+      "ipType": "PATENT",
+      "filingTypeCode": "US-PAT-UTIL",
+      "payload": {
+        "documentIdentifier": "SYNDOC00009",
+        "documentCode": "ABN5",
+        "documentCodeDescriptionText": "ABN5",
+        "officialDate": "2026-09-30T00:00:00.000-0500",
+        "directionCategory": "OUTGOING"
+      },
+      "expect": { "actionTypeCode": "US.PAT.ABANDONED.NOTICE", "baseDate": "mailDate", "confidence": "Exact" }
+    },
+    {
+      "id": "ODP-DOC-010",
+      "ipType": "PATENT",
+      "filingTypeCode": "US-PAT-UTIL",
+      "payload": {
+        "documentIdentifier": "SYNDOC00010",
+        "documentCode": "ABN",
+        "documentCodeDescriptionText": "ABN",
+        "officialDate": "2026-09-30T00:00:00.000-0500",
+        "directionCategory": "OUTGOING"
+      },
+      "expect": { "actionTypeCode": "US.PAT.ABANDONED.NOTICE", "baseDate": "mailDate", "confidence": "Exact" }
+    },
+    {
+      "id": "ODP-DOC-011",
+      "ipType": "PATENT",
+      "filingTypeCode": "US-PAT-UTIL",
+      "payload": {
+        "documentIdentifier": "SYNDOC00011",
+        "documentCode": "APEA",
+        "documentCodeDescriptionText": "Examiner's Answer to Appeal Brief",
+        "officialDate": "2026-09-30T00:00:00.000-0500",
+        "directionCategory": "OUTGOING"
+      },
+      "expect": {
+        "actionTypeCode": "US.PAT.APPEAL.EXAMINER_ANSWER.MAILED",
+        "baseDate": "mailDate",
+        "confidence": "Exact"
+      }
+    },
+    {
+      "id": "ODP-DOC-012",
+      "ipType": "PATENT",
+      "filingTypeCode": "US-PAT-UTIL",
+      "payload": {
+        "documentIdentifier": "SYNDOC00012",
+        "documentCode": "A...",
+        "documentCodeDescriptionText": "Amendment/Request for Reconsideration-After Non-Final Rejection",
+        "officialDate": "2026-10-14T00:00:00.000-0500",
+        "directionCategory": "INCOMING"
+      },
+      "expect": { "actionTypeCode": "US.PAT.OA.RESPONSE.FILED", "baseDate": "documentDate", "confidence": "Exact" }
+    },
+    {
+      "id": "ODP-DOC-013",
+      "ipType": "PATENT",
+      "filingTypeCode": "US-PAT-UTIL",
+      "payload": {
+        "documentIdentifier": "SYNDOC00013",
+        "documentCode": "A.NE",
+        "documentCodeDescriptionText": "Response After Final Action",
+        "officialDate": "2026-10-14T00:00:00.000-0500",
+        "directionCategory": "INCOMING"
+      },
+      "expect": {
+        "actionTypeCode": "US.PAT.OA.AFTER_FINAL.RESPONSE.FILED",
+        "baseDate": "documentDate",
+        "confidence": "Exact"
+      }
+    },
+    {
+      "id": "ODP-DOC-014",
+      "ipType": "PATENT",
+      "filingTypeCode": "US-PAT-UTIL",
+      "payload": {
+        "documentIdentifier": "SYNDOC00014",
+        "documentCode": "ELC.",
+        "documentCodeDescriptionText": "Response to Election / Restriction Filed",
+        "officialDate": "2026-10-14T00:00:00.000-0500",
+        "directionCategory": "INCOMING"
+      },
+      "expect": {
+        "actionTypeCode": "US.PAT.RESTRICTION.RESPONSE.FILED",
+        "baseDate": "documentDate",
+        "confidence": "Exact"
+      }
+    },
+    {
+      "id": "ODP-DOC-015",
+      "ipType": "PATENT",
+      "filingTypeCode": "US-PAT-UTIL",
+      "payload": {
+        "documentIdentifier": "SYNDOC00015",
+        "documentCode": "A.QU",
+        "documentCodeDescriptionText": "Response after Ex Parte Quayle Action",
+        "officialDate": "2026-10-14T00:00:00.000-0500",
+        "directionCategory": "INCOMING"
+      },
+      "expect": { "actionTypeCode": "US.PAT.QUAYLE.RESPONSE.FILED", "baseDate": "documentDate", "confidence": "Exact" }
+    },
+    {
+      "id": "ODP-DOC-016",
+      "ipType": "PATENT",
+      "filingTypeCode": "US-PAT-UTIL",
+      "payload": {
+        "documentIdentifier": "SYNDOC00016",
+        "documentCode": "PEFR",
+        "documentCodeDescriptionText": "Applicant Response to Pre-Exam Formalities Notice",
+        "officialDate": "2026-10-14T00:00:00.000-0500",
+        "directionCategory": "INCOMING"
+      },
+      "expect": {
+        "actionTypeCode": "US.PAT.MISSINGPARTS.RESPONSE.FILED",
+        "baseDate": "documentDate",
+        "confidence": "Exact"
+      }
+    },
+    {
+      "id": "ODP-DOC-017",
+      "ipType": "PATENT",
+      "filingTypeCode": "US-PAT-UTIL",
+      "payload": {
+        "documentIdentifier": "SYNDOC00017",
+        "documentCode": "RCEX",
+        "documentCodeDescriptionText": "RCE)",
+        "officialDate": "2026-10-14T00:00:00.000-0500",
+        "directionCategory": "INCOMING"
+      },
+      "expect": { "actionTypeCode": "US.PAT.RCE.FILED", "baseDate": "documentDate", "confidence": "Exact" }
+    },
+    {
+      "id": "ODP-DOC-018",
+      "ipType": "PATENT",
+      "filingTypeCode": "US-PAT-UTIL",
+      "payload": {
+        "documentIdentifier": "SYNDOC00018",
+        "documentCode": "N/AP",
+        "documentCodeDescriptionText": "Notice of Appeal Filed",
+        "officialDate": "2026-10-14T00:00:00.000-0500",
+        "directionCategory": "INCOMING"
+      },
+      "expect": { "actionTypeCode": "US.PAT.APPEAL.NOTICE.FILED", "baseDate": "documentDate", "confidence": "Exact" }
+    },
+    {
+      "id": "ODP-DOC-019",
+      "ipType": "PATENT",
+      "filingTypeCode": "US-PAT-UTIL",
+      "payload": {
+        "documentIdentifier": "SYNDOC00019",
+        "documentCode": "AP.B",
+        "documentCodeDescriptionText": "Appeal Brief Filed",
+        "officialDate": "2026-10-14T00:00:00.000-0500",
+        "directionCategory": "INCOMING"
+      },
+      "expect": { "actionTypeCode": "US.PAT.APPEAL.BRIEF.FILED", "baseDate": "documentDate", "confidence": "Exact" }
+    },
+    {
+      "id": "ODP-DOC-020",
+      "ipType": "PATENT",
+      "filingTypeCode": "US-PAT-UTIL",
+      "payload": {
+        "documentIdentifier": "SYNDOC00020",
+        "documentCode": "APRB",
+        "documentCodeDescriptionText": "Reply Brief Filed",
+        "officialDate": "2026-10-14T00:00:00.000-0500",
+        "directionCategory": "INCOMING"
+      },
+      "expect": {
+        "actionTypeCode": "US.PAT.APPEAL.REPLY_BRIEF.FILED",
+        "baseDate": "documentDate",
+        "confidence": "Exact"
+      }
+    },
+    {
+      "id": "ODP-DOC-021",
+      "ipType": "PATENT",
+      "filingTypeCode": "US-PAT-UTIL",
+      "payload": {
+        "documentIdentifier": "SYNDOC00021",
+        "documentCode": "IFEE",
+        "documentCodeDescriptionText": "PTO-85B)",
+        "officialDate": "2026-10-14T00:00:00.000-0500",
+        "directionCategory": "INCOMING"
+      },
+      "expect": { "actionTypeCode": "US.PAT.ISSUE_FEE.PAID", "baseDate": "documentDate", "confidence": "Exact" }
+    },
+    {
+      "id": "ODP-DOC-022",
+      "ipType": "PATENT",
+      "filingTypeCode": "US-PAT-UTIL",
+      "payload": {
+        "documentIdentifier": "SYNDOC00022",
+        "documentCode": "OATH",
+        "documentCodeDescriptionText": "Oath or Declaration filed",
+        "officialDate": "2026-10-14T00:00:00.000-0500",
+        "directionCategory": "INCOMING"
+      },
+      "expect": { "actionTypeCode": "US.PAT.OATH.FILED", "baseDate": "documentDate", "confidence": "Exact" }
+    },
+    {
+      "id": "ODP-DOC-023",
+      "ipType": "PATENT",
+      "filingTypeCode": "US-PAT-UTIL",
+      "payload": {
+        "documentIdentifier": "SYNDOC00023",
+        "documentCode": "IDS",
+        "documentCodeDescriptionText": "SB08)",
+        "officialDate": "2026-10-14T00:00:00.000-0500",
+        "directionCategory": "INCOMING"
+      },
+      "expect": { "actionTypeCode": "US.PAT.IDS.FILED", "baseDate": "documentDate", "confidence": "Exact" }
+    },
+    {
+      "id": "ODP-DOC-024",
+      "ipType": "PATENT",
+      "filingTypeCode": "US-PAT-UTIL",
+      "payload": {
+        "documentIdentifier": "SYNDOC00024",
+        "documentCode": "371P",
+        "documentCodeDescriptionText": "National Stage) Applications",
+        "officialDate": "2026-10-14T00:00:00.000-0500",
+        "directionCategory": "INCOMING"
+      },
+      "expect": { "actionTypeCode": "US.PAT.PCT_US_ENTRY.FILED", "baseDate": "documentDate", "confidence": "Exact" }
+    },
+    {
+      "id": "ODP-DOC-025",
+      "ipType": "DESIGN",
+      "filingTypeCode": "US-DES-APP",
+      "payload": {
+        "documentIdentifier": "SYNDOC00025",
+        "documentCode": "ACPA",
+        "documentCodeDescriptionText": "Amendment CPA)",
+        "officialDate": "2026-10-14T00:00:00.000-0500",
+        "directionCategory": "INCOMING"
+      },
+      "expect": { "actionTypeCode": "US.DES.CPA.FILED", "baseDate": "documentDate", "confidence": "Exact" }
+    },
+    {
+      "id": "ODP-DOC-026",
+      "ipType": "DESIGN",
+      "filingTypeCode": "US-DES-APP",
+      "payload": {
+        "documentIdentifier": "SYNDOC00026",
+        "documentCode": "DCPA",
+        "documentCodeDescriptionText": "DCPA)",
+        "officialDate": "2026-10-14T00:00:00.000-0500",
+        "directionCategory": "INCOMING"
+      },
+      "expect": { "actionTypeCode": "US.DES.CPA.FILED", "baseDate": "documentDate", "confidence": "Exact" }
+    },
+    {
+      "id": "ODP-DOC-027",
+      "ipType": "PATENT",
+      "filingTypeCode": "US-PAT-UTIL",
+      "payload": {
+        "documentIdentifier": "SYNDOC00027",
+        "documentCode": "CTAV",
+        "documentCodeDescriptionText": "Advisory Action (PTOL-303)",
+        "officialDate": "2026-09-30T00:00:00.000-0500",
+        "directionCategory": "OUTGOING"
+      },
+      "expect": { "actionTypeCode": null, "reason": "no catalog Action for the advisory action (G209-08)" }
+    },
+    {
+      "id": "ODP-DOC-028",
+      "ipType": "PATENT",
+      "filingTypeCode": "US-PAT-UTIL",
+      "payload": {
+        "documentIdentifier": "SYNDOC00028",
+        "documentCode": "ADVS",
+        "documentCodeDescriptionText": "Advisory Action",
+        "officialDate": "2026-09-30T00:00:00.000-0500",
+        "directionCategory": "OUTGOING"
+      },
+      "expect": {
+        "actionTypeCode": null,
+        "reason": "corpus code ADVS is not confirmed and has no catalog Action (G209-08)"
+      }
+    },
+    {
+      "id": "ODP-DOC-029",
+      "ipType": "PATENT",
+      "filingTypeCode": "US-PAT-UTIL",
+      "payload": {
+        "documentIdentifier": "SYNDOC00029",
+        "documentCode": "ISSUE.NTF",
+        "documentCodeDescriptionText": "Issue Notification",
+        "officialDate": "2026-09-30T00:00:00.000-0500",
+        "directionCategory": "OUTGOING"
+      },
+      "expect": { "actionTypeCode": null, "reason": "no catalog Action for the issue notification (G209-08)" }
+    },
+    {
+      "id": "ODP-DOC-030",
+      "ipType": "PATENT",
+      "filingTypeCode": "US-PAT-UTIL",
+      "payload": {
+        "documentIdentifier": "SYNDOC00030",
+        "documentCode": "APP.FILE.REC",
+        "documentCodeDescriptionText": "Filing Receipt",
+        "officialDate": "2026-09-30T00:00:00.000-0500",
+        "directionCategory": "OUTGOING"
+      },
+      "expect": {
+        "actionTypeCode": null,
+        "reason": "no catalog Action for the filing receipt; its date is not the filing date (G209-01)"
+      }
+    },
+    {
+      "id": "ODP-DOC-031",
+      "ipType": "PATENT",
+      "filingTypeCode": "US-PAT-UTIL",
+      "payload": {
+        "documentIdentifier": "SYNDOC00031",
+        "documentCode": "FLRCPT.O",
+        "documentCodeDescriptionText": "Filing Receipt",
+        "officialDate": "2026-09-30T00:00:00.000-0500",
+        "directionCategory": "OUTGOING"
+      },
+      "expect": { "actionTypeCode": null, "reason": "no catalog Action for the filing receipt (G209-01)" }
+    },
+    {
+      "id": "ODP-DOC-032",
+      "ipType": "PATENT",
+      "filingTypeCode": "US-PAT-UTIL",
+      "payload": {
+        "documentIdentifier": "SYNDOC00032",
+        "documentCode": "SA..",
+        "documentCodeDescriptionText": "Supplemental Response or Supplemental Amendment",
+        "officialDate": "2026-09-30T00:00:00.000-0500",
+        "directionCategory": "INCOMING"
+      },
+      "expect": {
+        "actionTypeCode": null,
+        "reason": "a supplemental amendment is not a complete reply; legal reading is a gap decision (G209-03)"
+      }
+    },
+    {
+      "id": "ODP-DOC-033",
+      "ipType": "PATENT",
+      "filingTypeCode": "US-PAT-UTIL",
+      "payload": {
+        "documentIdentifier": "SYNDOC00033",
+        "documentCode": "REQ.MIS.PARTS",
+        "documentCodeDescriptionText": "Certification and Request for Missing Parts",
+        "officialDate": "2026-09-30T00:00:00.000-0500",
+        "directionCategory": "INCOMING"
+      },
+      "expect": { "actionTypeCode": null, "reason": "not a reply to a missing-parts notice (G209-03)" }
+    },
+    {
+      "id": "ODP-DOC-034",
+      "ipType": "PATENT",
+      "filingTypeCode": "US-PAT-UTIL",
+      "payload": {
+        "documentIdentifier": "SYNDOC00034",
+        "documentCode": "PEFRREISS",
+        "documentCodeDescriptionText": "Response to Pre-Exam Reissue Notice",
+        "officialDate": "2026-09-30T00:00:00.000-0500",
+        "directionCategory": "INCOMING"
+      },
+      "expect": { "actionTypeCode": null, "reason": "a reissue notice is not a missing-parts notice (G209-03)" }
+    },
+    {
+      "id": "ODP-DOC-035",
+      "ipType": "PATENT",
+      "filingTypeCode": "US-PAT-UTIL",
+      "payload": {
+        "documentIdentifier": "SYNDOC00035",
+        "documentCode": "ANE.I",
+        "documentCodeDescriptionText": "unknown legacy code",
+        "officialDate": "2026-09-30T00:00:00.000-0500",
+        "directionCategory": "INCOMING"
+      },
+      "expect": { "actionTypeCode": null, "reason": "legacy code not in the published list (G209-03)" }
+    },
+    {
+      "id": "ODP-DOC-036",
+      "ipType": "PATENT",
+      "filingTypeCode": "US-PAT-UTIL",
+      "payload": {
+        "documentIdentifier": "SYNDOC00036",
+        "documentCode": "PET.OP",
+        "documentCodeDescriptionText": "Petition for review by the Office of Petitions",
+        "officialDate": "2026-09-30T00:00:00.000-0500",
+        "directionCategory": "INCOMING"
+      },
+      "expect": { "actionTypeCode": null, "reason": "does not say whether it withdraws a holding of abandonment" }
+    },
+    {
+      "id": "ODP-DOC-037",
+      "ipType": "PATENT",
+      "filingTypeCode": "US-PAT-UTIL",
+      "payload": {
+        "documentIdentifier": "SYNDOC00037",
+        "documentCode": "ctnf",
+        "documentCodeDescriptionText": "lower-case code",
+        "officialDate": "2026-09-30T00:00:00.000-0500",
+        "directionCategory": "OUTGOING"
+      },
+      "expect": { "actionTypeCode": null, "reason": "codes are case-sensitive" }
+    },
+    {
+      "id": "ODP-DOC-038",
+      "ipType": "PATENT",
+      "filingTypeCode": "US-PAT-UTIL",
+      "payload": {
+        "documentIdentifier": "SYNDOC00038",
+        "documentCode": "ACPA",
+        "documentCodeDescriptionText": "ACPA",
+        "officialDate": "2026-10-14T00:00:00.000-0500",
+        "directionCategory": "INCOMING"
+      },
+      "expect": { "actionTypeCode": null, "reason": "a CPA is a design filing; the entry is scoped to DESIGN" }
+    },
+    {
+      "id": "ODP-DOC-039",
+      "ipType": "DESIGN",
+      "filingTypeCode": "US-DES-APP",
+      "payload": {
+        "documentIdentifier": "SYNDOC00039",
+        "documentCode": "RCEX",
+        "documentCodeDescriptionText": "RCEX",
+        "officialDate": "2026-10-14T00:00:00.000-0500",
+        "directionCategory": "INCOMING"
+      },
+      "expect": { "actionTypeCode": null, "reason": "the catalog Action is scoped to PATENT" }
+    },
+    {
+      "id": "ODP-DOC-040",
+      "ipType": "DESIGN",
+      "filingTypeCode": "XX-DES-HD",
+      "payload": {
+        "documentIdentifier": "SYNDOC00040",
+        "documentCode": "CTNF",
+        "documentCodeDescriptionText": "Non-Final Rejection",
+        "officialDate": "2026-09-30T00:00:00.000-0500",
+        "directionCategory": "OUTGOING"
+      },
+      "expect": { "actionTypeCode": "US.PAT.OA.NONFINAL.MAILED", "baseDate": "mailDate", "confidence": "Exact" }
+    }
+  ]
+}

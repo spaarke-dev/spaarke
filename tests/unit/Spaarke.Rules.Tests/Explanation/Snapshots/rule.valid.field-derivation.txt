@@ -1,0 +1,26 @@
+Rule US-PAT-GRANT-FIELDS version 1
+Title: US utility patent granted: stage and expiry
+Release: 2027.Q1
+Assurance: draft - not counsel-verified (authored-draft: newly written)
+Sources: 1 authority cited
+  1. 35 U.S.C. 154(a)(2) (35USC154), supports the offset
+
+Rule type: FieldDerivation (writes allow-listed asset fields)
+Domain: Docketing
+Applies to: offices US; IP types PATENT
+Effective: from 8 Jun 1995, with no end date
+This version is chosen by the asset date asset.dates.filing
+
+When this rule applies:
+  It applies when the Action US.PAT.GRANTED is recorded and all of these hold:
+    - asset.filingType.subtypeCode is one of UTILITY
+    - asset.dates.filing is on or after 8 Jun 1995
+
+Hit policy: Collect in the slot US-PAT-GRANT-FIELDS: every matching rule of the slot contributes its outcomes
+
+Outcomes, in this order:
+  1. Set asset.status.stageCode to the code GRANTED; gate Confirm (a person confirms first)
+  2. Set asset.dates.expiry to the date this formula gives; gate Confirm (a person confirms first)
+      1. Start from the asset date asset.dates.filing
+      2. Add 20 years to the anchor date
+      3. Do not roll the date: it stays as computed

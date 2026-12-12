@@ -1,0 +1,1 @@
+Propose one related record for each office listed in the Action fact action.designatedOffices: purpose pct-national-entry, filing type XX-PAT-NP (office EP uses EP-PAT-RP), related as national-phase; gate Confirm (a person confirms first)

@@ -186,7 +186,9 @@ public class SpeFileStore : ISpeFileOperations
         => _driveItemOps.GetCurrentVersionIdAsUserAsync(ctx, driveId, itemId, ct);
 
     /// <inheritdoc />
-    public Task<string?> GetCurrentVersionIdAsync(
+    /// <remarks><c>virtual</c> (bff-performance-r1 task 020): the communication post-send archive reads the version a send recorded
+    /// through it, and its module-boundary test double substitutes it, as <see cref="DownloadFileVersionAsync"/> already is.</remarks>
+    public virtual Task<string?> GetCurrentVersionIdAsync(
         string driveId,
         string itemId,
         CancellationToken ct = default)

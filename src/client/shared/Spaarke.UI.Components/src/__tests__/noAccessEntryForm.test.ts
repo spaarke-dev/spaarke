@@ -13,6 +13,7 @@
  */
 import * as fs from 'fs';
 import * as path from 'path';
+import { declaredScriptVersion } from './helpers/scriptVersion';
 
 const SCRIPT = path.resolve(__dirname, '../../../../../solutions/webresources/sprk_noaccessentry_postsave.js');
 
@@ -148,7 +149,7 @@ function load(
   };
   inject(SCRIPT);
   const api = win.Spaarke.NoAccessEntry;
-  expect(api.Config.version).toBe('1.1.2'); // the real script ran
+  expect(api.Config.version).toBe(declaredScriptVersion(SCRIPT)); // the real script ran
   return { api, retrieveRecord, lookupObjects };
 }
 
@@ -522,7 +523,11 @@ describe('registration and the post-save notice', () => {
     const owned: string = api._summarize({
       removed: [{}],
       notEnforceable: [
-        { recordType: 'sprk_workassignment', recordId: 'dddddddd-1111-2222-3333-444444444444', mechanism: 'user-ownership' },
+        {
+          recordType: 'sprk_workassignment',
+          recordId: 'dddddddd-1111-2222-3333-444444444444',
+          mechanism: 'user-ownership',
+        },
       ],
     });
 

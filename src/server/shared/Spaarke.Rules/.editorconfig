@@ -1,0 +1,11 @@
+# Spaarke.Rules is pure and culture-free (spec NFR-01): the same input gives the same bytes on every host and under every
+# thread culture. Formatting or comparing without naming a culture reads the thread culture, so these rules are build errors here.
+# Enforced by: the compiler (this file), RulesPurityTests (references) and CanonicalJson/ContentHash culture tests (behaviour).
+# Rules, why: CA1305 a number, date or string formatted/parsed with the thread culture; CA1304 a culture-dependent overload
+# (ToLower, ToUpper) used without a culture; CA1310 a string comparison that defaults to the current culture; CA1309 an ordinal
+# comparison written as a culture-aware one.
+[*.cs]
+dotnet_diagnostic.CA1304.severity = error
+dotnet_diagnostic.CA1305.severity = error
+dotnet_diagnostic.CA1309.severity = error
+dotnet_diagnostic.CA1310.severity = error

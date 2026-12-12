@@ -1,0 +1,89 @@
+{
+  "schemaVersion": "golden-case-v1",
+  "id": "case-044",
+  "title": "Next cycle computed from the previous period's unrolled date",
+  "category": "operator-extension",
+  "origin": {
+    "kind": "fr-02-extension",
+    "item": "next cycle from the unrolled date"
+  },
+  "jurisdiction": "US",
+  "assurance": "authored-draft",
+  "status": "active",
+  "phase": 1,
+  "description": "previousPeriodRolled is a distractor: computing from it gives 2037-07-12 as the computed date.",
+  "operatorChain": [
+    {
+      "op": "anchor",
+      "from": "previousPeriodUnrolled"
+    },
+    {
+      "op": "plus",
+      "period": "P10Y"
+    },
+    {
+      "op": "roll",
+      "mode": "forward",
+      "calendar": "FIX-USPTO"
+    }
+  ],
+  "inputs": {
+    "dates": {
+      "registrationDate": "2017-07-11",
+      "previousPeriodUnrolled": "2027-07-11",
+      "previousPeriodRolled": "2027-07-12"
+    },
+    "calendarKnownAt": "2026-12-08T00:00:00Z"
+  },
+  "calendarRefs": [
+    "FIX-USPTO"
+  ],
+  "expected": {
+    "computed": "2037-07-11",
+    "rolled": "2037-07-13",
+    "rollReason": "2037-07-11 Saturday; 12 Sunday"
+  },
+  "variants": [
+    {
+      "key": "first-cycle",
+      "title": "First cycle from registration",
+      "operatorChain": [
+        {
+          "op": "anchor",
+          "from": "registrationDate"
+        },
+        {
+          "op": "plus",
+          "period": "P10Y"
+        },
+        {
+          "op": "roll",
+          "mode": "forward",
+          "calendar": "FIX-USPTO"
+        }
+      ],
+      "expected": {
+        "computed": "2027-07-11",
+        "rolled": "2027-07-12",
+        "rollReason": "Sunday"
+      }
+    }
+  ],
+  "source": [
+    {
+      "kind": "statute",
+      "citation": "15 U.S.C. 1059(a) (each successive 10-year period)",
+      "evidence": "K"
+    },
+    {
+      "kind": "project-spec",
+      "citation": "spec.md FR-02 (date library acceptance extensions)",
+      "evidence": "spec"
+    },
+    {
+      "kind": "project-spec",
+      "citation": "spec.md FR-04 (each period computed from the previous period's unrolled date)",
+      "evidence": "spec"
+    }
+  ]
+}

@@ -1,11 +1,15 @@
 /**
  * Spaarke Document Operations
- * Version: 1.28.2
+ * Version: 1.28.3
  * Description: Document checkout/checkin operations via BFF API with MSAL authentication
  *
  * ADR-006 Exception: Approved for ribbon button invocation
  *
  * Dependencies: MSAL.js (loaded from CDN)
+ *
+ * Changes in 1.28.3:
+ * - Open in desktop for a file with no desktop URL (the server returns one for only 6 MIME types, so e.g. .docm/.xlsm
+ *   reach this branch) downloads it, and refreshes the form when the open included a checkout (ISS-004).
  *
  * Changes in 1.28.2:
  * - Delete: a 409 is no longer always "checked out". The BFF refuses to delete a document that is
@@ -93,7 +97,7 @@ Spaarke.Document.Config = {
     },
 
     // Version
-    version: "1.28.2",
+    version: "1.28.4",
 
     // Document Status Codes (statuscode field values)
     statusCode: {
@@ -1632,10 +1636,16 @@ Spaarke.Document.openInDesktop = async function(primaryControl) {
                     }, 500);
                 }
             } else {
-                console.warn("[Spaarke.Document] No desktop URL available for document");
-                await Xrm.Navigation.openErrorDialog({
-                    message: "This document cannot be opened in a desktop application."
-                });
+                // No desktop URL: the enable rule allows 22 Office extensions, but the server returns a desktopUrl
+                // for only 6 MIME types (e.g. .docm / .xlsm get none). Download the file so the browser hands it to
+                // the user's default app — the same behaviour as every other surface (ISS-004).
+                console.log("[Spaarke.Document] No desktop URL for this file type; downloading instead");
+                await Spaarke.Document.downloadDocument(primaryControl);
+
+                // If we checked out, refresh the form to show updated status (as the desktop branch does)
+                if (didCheckout) {
+                    Spaarke.Document.refreshForm(formContext, docInfo.id);
+                }
             }
 
         } else {
@@ -1766,9 +1776,12 @@ Spaarke.Document.canDownload = function(primaryControl) {
 // =============================================================================
 
 /**
- * Refresh form and ribbon - called from ribbon button
- * Simple wrapper for form refresh with ribbon update
+ * Refresh form and ribbon - called from the form's Refresh button (the only Refresh on the Document form: the platform
+ * Refresh is hidden there, command-bar decision 14). A user who refreshes a form with unsaved edits wants them gone, not
+ * saved, so this asks first ("Discard and refresh" / "Cancel") and refreshes WITHOUT saving; refreshForm (refresh(true),
+ * used after check-in/check-out) is not used here.
  * @param {object} primaryControl - Form context
+ * @returns {Promise} Settles when the refresh is done or cancelled
  */
 Spaarke.Document.refreshDocument = function(primaryControl) {
     var formContext = primaryControl;
@@ -1777,14 +1790,36 @@ Spaarke.Document.refreshDocument = function(primaryControl) {
         var docInfo = Spaarke.Document.Utils.getDocumentInfo(formContext);
         console.log("[Spaarke.Document] Refresh requested for:", docInfo.id, docInfo.name);
 
-        // Clear checkout status cache to get fresh data
-        Spaarke.Document.clearCheckoutStatusCache(docInfo.id);
+        var dirty = false;
+        try {
+            dirty = !!(formContext.data && formContext.data.getIsDirty && formContext.data.getIsDirty());
+        } catch (e) {
+            dirty = false;
+        }
+        var proceed = dirty
+            ? Promise.resolve(Xrm.Navigation.openConfirmDialog({
+                title: "Unsaved changes",
+                text: "This document has unsaved changes. Refreshing discards them.",
+                confirmButtonLabel: "Discard and refresh",
+                cancelButtonLabel: "Cancel"
+            })).then(function(result) { return !!(result && result.confirmed); }, function() { return false; })
+            : Promise.resolve(true);
 
-        // Refresh form data and ribbon
-        Spaarke.Document.refreshForm(formContext, docInfo.id);
+        return proceed.then(function(go) {
+            if (!go) return;
+            // Clear checkout status cache to get fresh data
+            Spaarke.Document.clearCheckoutStatusCache(docInfo.id);
+            return Promise.resolve(formContext.data.refresh(false)).then(function() {
+                formContext.ui.refreshRibbon();
+            }, function(refreshError) {
+                console.warn("[Spaarke.Document] Refresh failed; reopening the record:", refreshError);
+                Xrm.Navigation.navigateTo({ pageType: "entityrecord", entityName: "sprk_document", entityId: docInfo.id });
+            });
+        });
 
     } catch (error) {
         console.error("[Spaarke.Document] Refresh error:", error);
+        return Promise.resolve();
     }
 };
 

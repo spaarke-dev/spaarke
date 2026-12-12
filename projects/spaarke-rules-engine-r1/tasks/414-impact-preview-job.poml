@@ -1,0 +1,141 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task id="414" project="spaarke-rules-engine-r1">
+  <metadata>
+    <title>Impact preview job</title>
+    <phase>1 Phase 1 execution (workstream D)</phase>
+    <gate>startable after 017, 303 and 413; D-DK-19 recorded (U-03)</gate>
+    <status>not-started</status>
+    <rigor>FULL</rigor>
+    <rigor-reason>Tags include bff-api and job; a long-running chunked, resumable job that must never write Tasks.</rigor-reason>
+    <model-tier>opus</model-tier>
+    <model-tier-reason>Chunked resumable evaluation at tenant scale with a 15-minute budget and a host-placement dependency (D-DK-19).</model-tier-reason>
+    <effort>high</effort>
+    <parallel-group>W12a</parallel-group>
+    <parallel-safe>true</parallel-safe>
+    <deps>017, 303, 413</deps>
+    <tags>bff-api, job</tags>
+    <estimated-effort>8-10 hours</estimated-effort>
+  </metadata>
+
+  <prompt>Add a job that evaluates a candidate release, or a rule disable, against the tenant&apos;s data without writing Tasks. It produces a report of the Tasks that would be created, changed or closed, by rule and by version. The report is stored in sprk_rulesimulation with a report file. It runs on the host chosen by D-DK-19 and must take 15 minutes or less over Mid (graduation criterion).</prompt>
+  <role>SPAARKE platform developer. Follow ADRs strictly. Expert in ASP.NET Core Minimal APIs, .NET 10, Dataverse write paths and background jobs.</role>
+  <goal>Services/Rules/ImpactPreview/ holds the job, the diff and the report writer; RulesModule.ImpactPreview.cs registers them; tests cover the criteria below.</goal>
+
+  <context>
+    <background>FR-24. Release changes are blind without it. It reuses the task 413 change-set model for the diff. The task 017 M7 results and design section 13.4 inform chunking. Trigger is admin-only through task 418&apos;s authorization.</background>
+    <relevant-files>
+      <file role="new">src/server/api/Sprk.Bff.Api/Services/Rules/ImpactPreview/ (ImpactPreviewJobHandler, ImpactDiff, ImpactReportWriter)</file>
+      <file role="modify">src/server/api/Sprk.Bff.Api/Infrastructure/DI/RulesModule.ImpactPreview.cs</file>
+      <file role="new">tests/unit/Sprk.Bff.Api.Tests/Services/Rules/ImpactPreview/</file>
+      <file role="canonical-reference">the task 413 change-set model (Services/Rules/Recalculation/ChangeSet)</file>
+      <file role="canonical-reference">projects/spaarke-rules-engine-r1/notes/ (task 017 M7 results and the D-DK-19 decision)</file>
+    </relevant-files>
+    <dependencies>
+      <dependency task="017" status="pending">M7 measurements and the D-DK-19 host decision.</dependency>
+      <dependency task="303" status="pending">sprk_rulesimulation.</dependency>
+      <dependency task="413" status="pending">Change-set model.</dependency>
+    </dependencies>
+  </context>
+
+  <constraints>
+    <constraint source="consolidation-r1 / ADR-052 amendment">ADR-052 amended 2026-12-08 (#4019, consolidation-r1): two durable hosts. The BFF durable runner is sequential only (no fan-out, no durable timers, under the volume cap); fan-out/fan-in, durable timers and high volume go to Durable Task in its own host, never in Sprk.Bff.Api; no third host (NoThirdDurableHostGuardTests). Single-step or batch ADR-004 work, including chunked job handlers, is not a durable workflow. D-DK-19 candidate (a) BFF chunked IJobHandler fan-out therefore qualifies ONLY if each chunk is an independent ADR-004 job (progress in the staging/run rows, no orchestrator, no fan-in step, no durable timer); any fan-in (for example assembling one impact-preview diff from chunk results inside a workflow) means candidate (b) Durable Task in its own host. Ruling a shape batch is stated with its reason in the 017 results; any exception to the routing rule is the decision of the owner. Run the three new guards (node-engine caller, PublicContracts facade, no third durable host) in the task quality gate.</constraint>
+    <constraint source="task 210">sprk_rulesimulation needs its own writer and its own owner-write census entry (210 censused only the release sprk_ruleset create in ReleaseImporter.cs).</constraint>
+    <constraint source="task 303">Scope: sprk_rulesimulation writes. Register it writer-only in RecordTableRules (GenericCreateRefused; all columns but sprk_name writer-only), CitationLookups, owner via ResolveOwnerAsync with no parents; sprk_settingsversion may name only an org-level policy version; the report file omits events in effectively secure matters (unknown counts as secure). Contract: docs/data-model/sprk_rulesimulation.md.</constraint>
+    <constraint source="uac-r2 absent-record rules">Scope: every engine output and every stored engine row about a right (uac-r2 rules added to §3c, 2026-12-08; binding text: IP notes/engine-identity-uac-r2-conditions-2026-12.md, commit 93c8509542; uac-r2 reviews at its gate). (1) A record the reader cannot access is absent everywhere: no total, page count, rank gap, &quot;N more&quot; or summary text counts it; notifications and digests are built per recipient after trimming. Required test: an outsider&apos;s result equals an insider&apos;s result minus the walled items, with nothing that counts them. (2) Stored outputs inherit the source record&apos;s access: anything stored about a walled record (deadline, alert, fact row) is a child of that record, owned through RecordOwnershipResolver (Secure Record team when the source is secure); sprk_createdbyperson only when a person started the chain. An output combining several records is trimmed per reader at read time and never stored as one combined row. Here: Impact preview: a single stored sprk_reportfile combining many rights conflicts with rule 2. Store per-right result rows (owned per rule 2) and render the report per reader at read time; if a downloadable file is kept, generate it per requester after trimming and do not store a shared copy. Escalate if the report must stay one shared stored file.</constraint>
+    <constraint source="uac-r2 engine identity conditions">Scope: engine identity and walled families (OQ-2, owner + unified-access-control-r2, 2026-12-08; binding text: IP notes/engine-identity-uac-r2-conditions-2026-12.md, commit 9162533f56). Request path: the BFF checks the signed-in user&apos;s access on every right/family read or written, then writes app-only as the BFF managed identity with the user as RequestedBy (no OBO to Dataverse, ADR-028; PersonBearingWriters census entry). Batch reads (docket build, impact preview) filter per right: an unreadable right is omitted entirely, never returned with nulled facts. Background path (copy SignalReevaluationJob / TodoGenerationService): app-only BFF MI; a PersonLessWriters census entry with its reason per creating path; owners only from RecordOwnershipResolver at write time (never chosen, carried or cached across a run); &quot;Rules engine&quot; is an actor code plus stamps (rule key, release, run id), never a systemuser/app user/contact/team/person row; queue messages carry ids only and the job reloads the record; no new Dataverse privilege or app user. Walled families: background fact reads may see walled rights but results flow only into writes on the same family; anything emitted outside the family (docket views, impact previews, release/simulation reports, notifications, provider instructions, Decision Records) carries no walled content to people outside the wall (owner decision U-22, 2026-12-08, IP commit 23c4aa427a: a walled item is left out entirely for anyone outside the wall, no aggregate count; otherwise walled records are evaluated like any other record unless a user switches the scope off or to monitor only). uac-r2 must-fire tests: a user without access to right X sees nothing of X in a preview or batch read; a walled family&apos;s renewal Task is owned by the Secure team. IP task 031 (family secure-root plumbing) lands before any engine write.</constraint>
+    <constraint source="uac-r2 review 2026-12-08 (condition b)">Scope: the simulation and impact report. The per-line report file (sprk_reportfile) leaves out every line whose matter is effectively secure (the shared isolation predicate; unknown counts as secure). Counts exclude such lines entirely, with no aggregate number (owner decision U-22, 2026-12-08). Add a seeding-proof test with a secure-matter event.</constraint>
+    <constraint source="bff-extensions">Scope: this task&apos;s PR and notes. State the Placement Justification (the BFF, design section 16.3: execution needs the Dataverse write path, OBO and app identities, the ADR-004 and ADR-036 job infrastructure and the U-01 seams, all of which live in the BFF; pure logic stays in Spaarke.Rules), citing .claude/constraints/bff-extensions.md. Record the publish-size delta measured against a fresh master build (&gt;= +5 MB needs written justification, &gt;= 55 MB total triggers an architecture review, &gt;= 60 MB is a hard stop) and the dotnet list package --vulnerable scan (no new HIGH CVE). Run /conflict-check before the PR.</constraint>
+    <constraint source="ADR-010">Scope: DI registrations. Register only in this task&apos;s own src/server/api/Sprk.Bff.Api/Infrastructure/DI/RulesModule.ImpactPreview.cs (the stub task 210 created). Do not edit another area&apos;s RulesModule.* file. Concrete registrations, no new abstractions without a second implementation.</constraint>
+    <constraint source="ADR-002">Scope: every write to sprk_event or any Dataverse table. Writes go through the server-side write path that task 305 extends. No plugins, no plugin-backed Custom APIs, one owner per invariant (docs/architecture/DATAVERSE-WRITE-PATH-ARCHITECTURE.md).</constraint>
+    <constraint source="ADR-015">Scope: logs, errors, job payloads, diagnostics. Ids only (canonical GUIDs per ADR-044); never rule text, document text, email bodies or fact values containing client data.</constraint>
+    <constraint source="ADR-038">Scope: tests this task adds. Unit tests in tests/unit/Sprk.Bff.Api.Tests/Services/Rules/ImpactPreview/; auth tests in tests/integration/auth/Rules/ (ADR-038 KEEP paths, docs/adr/ADR-038-testing-strategy.md). Never under tests/unit/domain/**.</constraint>
+    <constraint source="ADR-004">Scope: queue work. An IJobHandler with ids-only payload, deterministic idempotency key and CorrelationId; a retry reuses its run and creates nothing new.</constraint>
+    <constraint source="ADR-036">Scope: scheduled work. IScheduledJob registered with AddScheduledJob, RedisScheduledJobLease, injected clock, paged queries, per-unit claims. No hand-rolled BackgroundService (ADR-052).</constraint>
+    <constraint source="project">Scope: writes. The job never writes Tasks; a test asserts no sprk_event write occurs.</constraint>
+    <constraint source="project">Scope: execution. Chunked and resumable; a kill and resume completes with the same report hash.</constraint>
+    <constraint source="project">Scope: trigger. Admin-only, through the task 418 authorization; a non-admin trigger is refused.</constraint>
+    <constraint source="project">Scope: host. It targets the host chosen by D-DK-19; if that is a non-BFF host, placement changes and the task escalates.</constraint>
+  </constraints>
+
+  <knowledge>
+    <files>
+      <file>.claude/adr/ADR-002-thin-plugins.md</file>
+      <file>.claude/adr/ADR-010-di-minimalism.md</file>
+      <file>.claude/adr/ADR-015-ai-data-governance.md</file>
+      <file>.claude/adr/ADR-044-dataverse-guid-canonicalization.md</file>
+      <file>.claude/constraints/bff-extensions.md</file>
+      <file>.claude/constraints/api.md</file>
+      <file>.claude/constraints/data.md</file>
+      <file>.claude/constraints/testing.md</file>
+      <file>.claude/patterns/CAPABILITY-INDEX.md</file>
+      <file>.claude/patterns/testing/unit-test-structure.md</file>
+      <file>src/server/api/Sprk.Bff.Api/CLAUDE.md</file>
+      <file>docs/adr/ADR-038-testing-strategy.md</file>
+      <file>docs/standards/TEST-ARCHITECTURE.md</file>
+      <file>docs/architecture/DATAVERSE-WRITE-PATH-ARCHITECTURE.md</file>
+      <file>.claude/adr/ADR-004-job-contract.md</file>
+      <file>.claude/adr/ADR-017-job-status.md</file>
+      <file>.claude/adr/ADR-036-background-job-infrastructure.md</file>
+      <file>.claude/adr/ADR-052-workload-placement.md</file>
+      <file>.claude/constraints/jobs.md</file>
+      <file>.claude/patterns/api/background-workers.md</file>
+      <file>.claude/patterns/api/scheduled-jobs.md</file>
+      <file>projects/spaarke-rules-engine-r1/spec.md</file>
+      <file>projects/spaarke-rules-engine-r1/design.md</file>
+      <file>projects/spaarke-rules-engine-r1/CLAUDE.md</file>
+      <file>projects/spaarke-rules-engine-r1/notes/task-briefs.md</file>
+      <file>projects/spaarke-rules-engine-r1/notes/</file>
+    </files>
+  </knowledge>
+
+  <steps mode="directional">
+    <step order="1">Read the 017 notes (M7, D-DK-19) and the 413 model; confirm 017, 303 and 413 are merged.</step>
+    <step order="2">Enumerate the rights (paged).</step>
+    <step order="3">Evaluate old and new, then diff by rule and version.</step>
+    <step order="4">Write the report to sprk_rulesimulation with a report file.</step>
+    <step order="5">Write resume support (chunk checkpoints) and the admin-only trigger check.</step>
+    <step order="6">Write the tests, including a no-writes assertion and a kill-and-resume hash test.</step>
+    <step order="7">Run the verify commands: dotnet build src/server/api/Sprk.Bff.Api/, dotnet test tests/unit/Sprk.Bff.Api.Tests --filter FullyQualifiedName~Rules, and the ArchTests. All must exit 0. Record the publish-size delta (fresh master build) and the dotnet list package --vulnerable result in the task notes.</step>
+    <step order="8">Run /conflict-check, then update TASK-INDEX.md: change this task's status cell to ✅ [done] (the bracketed ASCII token is mandatory), then run pwsh scripts/check-task-status-drift.ps1.</step>
+    <step order="9">If any deviation from the plan, document it in projects/spaarke-rules-engine-r1/notes/ (restate the Placement Justification there).</step>
+  </steps>
+
+  <escalation>
+    <trigger>If D-DK-19 chose a non-BFF host, STOP and escalate: this task then targets that host and the placement changes.</trigger>
+    <trigger>If the M7 result already exceeds 15 minutes, STOP and escalate.</trigger>
+  </escalation>
+
+  <justification>
+    <existing>The 413 change sets, reused for the diff model.</existing>
+    <extension>Yes.</extension>
+    <cost-of-doing-nothing>Release changes are blind (FR-24).</cost-of-doing-nothing>
+  </justification>
+
+  <tools>
+    <tool name="dotnet">Build and test .NET projects</tool>
+    <tool name="terminal">Run shell commands (PowerShell or Git Bash; never python heredocs)</tool>
+  </tools>
+
+  <outputs>
+    <output type="code">src/server/api/Sprk.Bff.Api/Services/Rules/ImpactPreview/</output>
+    <output type="code">src/server/api/Sprk.Bff.Api/Infrastructure/DI/RulesModule.ImpactPreview.cs</output>
+    <output type="test">tests/unit/Sprk.Bff.Api.Tests/Services/Rules/ImpactPreview/</output>
+    <output type="docs">projects/spaarke-rules-engine-r1/notes/ (task notes: Placement Justification, publish-size delta, CVE scan)</output>
+  </outputs>
+
+  <acceptance-criteria>
+    <criterion testable="true">A preview over the fixture tenant lists the created, changed and closed counts by rule.</criterion>
+    <criterion testable="true">No sprk_event row is written: the test asserts no writes.</criterion>
+    <criterion testable="true">A kill and resume completes with the same report hash.</criterion>
+    <criterion testable="true">Negative: a non-admin trigger is refused.</criterion>
+    <criterion testable="true">Verify (BFF-COMMON): dotnet build src/server/api/Sprk.Bff.Api/ exits 0; dotnet test tests/unit/Sprk.Bff.Api.Tests --filter FullyQualifiedName~Rules exits 0; the ArchTests are green; the task notes record the publish-size delta (fresh master build, under 60 MB total, under +5 MB or justified) and a clean dotnet list package --vulnerable scan.</criterion>
+    <criterion testable="true">The PR description states the Placement Justification (citing .claude/constraints/bff-extensions.md) and /conflict-check was run with no unresolved overlap.</criterion>
+  </acceptance-criteria>
+
+  <notes>Source brief: projects/spaarke-rules-engine-r1/notes/task-briefs.md section 414. Spec: projects/spaarke-rules-engine-r1/spec.md (FR/NFR cited in the background). All judgment is already made in the brief; do not widen scope.</notes>
+
+  <execution>
+    <skill>.claude/skills/task-execute/SKILL.md</skill>
+    <protocol>Before starting, load all files listed in &lt;knowledge&gt;&lt;files&gt;. Follow task-execute for the pre-execution checklist.</protocol>
+  </execution>
+</task>

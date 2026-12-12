@@ -1,0 +1,31 @@
+{
+  "schemaVersion": 1,
+  "description": "The tables the 'Product Content Owner' role holds Read on, at User (Basic) depth, so that Dataverse accepts the memberless 'Spaarke Product Content Owners' team as the OWNER of Spaarke's own Official rules release rows: the sprk_ruleset release row and its sprk_storedfile bundle (purpose 100000005), both written app-only by the BFF's rules release importer (ReleaseImporter, POST /api/rules/releases). Owner decision 2026-12-10 (spaarke-rules-engine-r1 Q-700-1): Official rules releases are Spaarke product content and are owned in the ROOT business unit, which holds only Spaarke product data (owner round 136). The team is created ONCE per environment, in the root business unit, and holds this role's root copy only. Both tables are hard-deny tables, so the team has no members, ever, and the role grants nothing else: no business-unit depth reaches the rows, and the rules engine reads them app-only. The BFF identifies the team by its configured name (ProductContent:OwnerTeamName, default below), an Owner team, not a default team, exactly one in the root unit, no member of any kind, and refuses the import (record_owner_product_content_team_unresolved) otherwise; it never falls back to the root default team, the importing administrator or the application user. This file is the ONE list. scripts/rules/Deploy-RulesProductContentOwnerTeam.ps1 and ProductContentOwnerRoleGuardTests read it. Do not copy it anywhere else.",
+  "howToExtend": [
+    "The tables are exactly RecordOwnershipResolver.ProductContentTables. Add or remove a table there first (an owner ruling and a uac-r2 review), then here; ProductContentOwnerRoleGuardTests fails the build while the two differ.",
+    "'privilegeName' is the Read privilege's name from metadata (EntityDefinitions(LogicalName='x')/Privileges, PrivilegeType eq 'Read'). The casing follows the schema name. The script checks it against metadata and refuses a mismatch.",
+    "Then run once per environment: scripts/rules/Deploy-RulesProductContentOwnerTeam.ps1 -EnvironmentUrl <url> -PlanOnly, then -Apply (owner go), then -Verify.",
+    "Never add a depth, an access type, a member or another role here. The role grants Read at User (Basic) depth on these tables and nothing else; the team has no members and holds no other role."
+  ],
+  "teamName": "Spaarke Product Content Owners",
+  "roleName": "Product Content Owner",
+  "businessUnit": "root",
+  "access": "Read",
+  "depth": "Basic",
+  "tables": [
+    {
+      "logicalName": "sprk_ruleset",
+      "privilegeName": "prvReadsprk_ruleset",
+      "reason": "Q-700-1 (owner 2026-12-10): an Official Docketing release row (sprk_scope Official) is Spaarke product content, owned by this team in the root (ReleaseImporter.CreateRowAsync through RecordOwnershipContext.ForOfficialRulesRelease). Dataverse refuses an owner team whose roles lack Read on the table.",
+      "evidence": "Read-only, spaarkedev1, 2026-10-28 (config/restricted-content-owner-role.json): metadata names prvReadsprk_ruleset (Id=717306f0-6f28-42d0-83ca-5ce3a9fe8e42; the schema name is lower case). Read-only, spaarkedev1, 2026-12-09: no team named 'Spaarke Product Content Owners' exists in the root business unit 'Spaarke' (06fbf21c-1872-f011-b4cb-7c1e52671ad0); the 2026-12-09 DEV import was refused 409 record_owner_restricted_content_team_unresolved (AnswerIsRootBusinessUnit). No probe: a probe is a write, made only after the owner's go.",
+      "addedBy": "spaarke-rules-engine-r1 task 700 (Q-700-1)"
+    },
+    {
+      "logicalName": "sprk_storedfile",
+      "privilegeName": "prvReadsprk_StoredFile",
+      "reason": "Q-700-1: the release's verified bundle, a stored file of purpose RulesReleaseBundle (100000005) under the release row, is owned by the same team (StoredFileService.CreateOfficialRulesReleaseFileAsync, called only by ReleaseImporter).",
+      "evidence": "Read-only, spaarkedev1, 2026-10-28 (config/restricted-content-owner-role.json): metadata names prvReadsprk_StoredFile (Id=ef068f7b-6a82-4c37-bf25-95c0129e0b47). No probe (a write, after the owner's go).",
+      "addedBy": "spaarke-rules-engine-r1 task 700 (Q-700-1)"
+    }
+  ]
+}

@@ -1,0 +1,142 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task id="042" project="bff-test-host-sharing-r1">
+  <metadata>
+    <title>Regression, Eval, EndToEnd and Seam sites</title>
+    <phase>4 AccessControl, DataMutation, Auth, Regression, Seam, Eval</phase>
+    <gate>after the previous phase close-out (039) completes</gate>
+    <status>not-started</status>
+    <rigor>FULL</rigor>
+    <rigor-reason>Modifies test code under tests/** (root CLAUDE.md section 8: tests/** changes run FULL with code-review and adr-check)</rigor-reason>
+    <model-tier>sonnet</model-tier>
+    <model-tier-reason>Applies the pilot pattern (task 010) with an explicit canonical reference and a closed evidence checklist</model-tier-reason>
+    <effort>high</effort>
+    <parallel-group>G</parallel-group>
+    <parallel-safe>true</parallel-safe>
+    <deps>039</deps>
+    <tags>testing, integration-test, refactoring</tags>
+    <estimated-effort>3-4 hours</estimated-effort>
+  </metadata>
+
+  <prompt>Convert the Regression, Eval, EndToEnd, root-namespace and Seam classes (Issue1084_OfficeJobRecordDurabilityTests, Issue1086_OfficeBackgroundWorkRestartTests, Issue2158_RequestFirstSamplerTests, OfficeInvoiceLegsRouteRetirementTests, PredictMatterCostEvalHarnessTests, Phase1SmokeTest, RecordProcedureRepairSeamTests) to one host per class using the Phase 0 building blocks and the pilot pattern, with full equivalence evidence, in their own PR.</prompt>
+  <role>SPAARKE platform developer. Expert in xUnit fixtures, WebApplicationFactory&lt;Program&gt;, Moq and the BFF endpoint test fixtures.</role>
+  <goal>Each of Issue1084_OfficeJobRecordDurabilityTests, Issue1086_OfficeBackgroundWorkRestartTests, Issue2158_RequestFirstSamplerTests, OfficeInvoiceLegsRouteRetirementTests, PredictMatterCostEvalHarnessTests, Phase1SmokeTest, RecordProcedureRepairSeamTests starts at most one BFF host (except listed keeps-own-host tests), with test count, names and must-fire behaviour unchanged; PR open.</goal>
+
+  <context>
+    <background>AccessControl, DataMutation, Auth, Regression, Seam, Eval (spec Phase 4; design section 7). Ledger hosts per class: notes/baseline-2026-12-09.md. Issue1086 restarts background work (likely keeps its own host: start-up behaviour). Issue2158 has 2 zero-request hosts. PredictMatterCostEvalHarnessTests starts 15 hosts in 2 tests (theory rows, pattern P4: configuration per row → one host per distinct configuration, or keep with a reason). RecordProcedureRepairSeamTests is a Seam class with one WithWebHostBuilder site. Retirement tests (OfficeInvoiceLegsRouteRetirementTests) are never orphans and keep asserting the removed routes.</background>
+    <relevant-files>
+      <file role="modify">tests/integration/regression/Issue1084_OfficeJobRecordDurabilityTests.cs</file>
+      <file role="modify">tests/integration/regression/Issue1086_OfficeBackgroundWorkRestartTests.cs</file>
+      <file role="modify">tests/integration/regression/Issue2158_RequestFirstSamplerTests.cs</file>
+      <file role="modify">tests/integration/regression/OfficeInvoiceLegsRouteRetirementTests.cs</file>
+      <file role="modify">tests/unit/Sprk.Bff.Api.Tests/Eval/PredictMatterCostEvalHarnessTests.cs</file>
+      <file role="modify">tests/unit/Sprk.Bff.Api.Tests/EndToEnd/Phase1SmokeTest.cs</file>
+      <file role="modify">tests/integration/seam/Signals/RecordProcedureRepairSeamTests.cs</file>
+      <file role="modify">tests/integration/regression/Issue2756_RateLimitRejectionLogTests.cs</file>
+      <file role="modify">tests/integration/regression/Mcp/McpSizeMeasurement.cs (measurement run by Mcp.Conformance.Host, not an xUnit test: convert only if the measurement stays identical; otherwise lower nothing and record the reason)</file>
+      <file role="modify">tests/Spaarke.ArchTests/WithWebHostBuilderRatchetTests.cs</file>
+      <file role="canonical-reference">tests/integration/data-mutation/OfficeVersionSave/OfficeVersionSaveRevertTests.cs</file>
+      <file role="canonical-reference">tests/integration/contract/Api/Communication/CommunicationRecordAuthorizationHost.cs</file>
+    </relevant-files>
+    <dependencies>
+      <dependency task="039" status="pending">prerequisite</dependency>
+    </dependencies>
+  </context>
+
+  <constraints>
+    <constraint source="ADR-038">Every test class converted in this task stays an integration test through the real WebApplicationFactory&lt;Program&gt; pipeline, and its doubles stay at the module boundaries they use today (IDataverseService, Graph, SPE, Service Bus seams).</constraint>
+    <constraint source="project">No file under src/** is changed by this task (spec Out of Scope). A needed production seam is an escalation, not a change.</constraint>
+    <constraint source="ADR-038">No test in this task's classes is deleted, renamed, skipped or re-parameterised, and no assertion, [Theory] row or [Fact]/[Theory] attribute changes; only arrange code and fixtures change (NFR-02). An exception needs the owner's explicit OK in the PR.</constraint>
+    <constraint source="project">Every fixture added or changed in this task creates only in-memory TestServer hosts: no fixed port or UseUrls, no named Mutex/Semaphore/EventWaitHandle, no MemoryMappedFile, no fixed path under Path.GetTempPath() (NFR-01, FR-10).</constraint>
+    <constraint source="project">Every class converted in this task derives from SharedHostTest&lt;TFixture&gt; (FR-11) and sets every Slot&lt;T&gt; it calls in the test that calls it (FR-03).</constraint>
+    <constraint source="project">This task does not edit tests/unit/Sprk.Bff.Api.Tests/host-budget.json; it writes its proposed rows to projects/bff-test-host-sharing-r1/notes/host-budget/042.md. In the WithWebHostBuilder ratchet baseline it removes only the entries for files it converted and never removes the blank separator lines (conversion-procedure section 5).</constraint>
+    <constraint source="ADR-038">No Stopwatch, DateTime.UtcNow or Task.Delay is added to any test or fixture changed in this task (testing constraints section 2).</constraint>
+    <constraint source="ADR-038">Every file changed in this task stays at its current KEEP path; no test file is moved or deleted (ADR-038 Amendment A3).</constraint>
+    <constraint source="project">This task does not edit tests/integration/contract/Api/Office/OfficeEndpointsContractTests.cs (OfficeTestWebAppFactory, TestAuthHandler, OfficeVersionSaveWorld, OfficeVersionSaveTestWebAppFactory belong to 010 and 023); a needed change there is an escalation.</constraint>
+    <constraint source="project">This task does not edit tests/integration/contract/Api/Office/OfficeQuickCreateContractTests.cs (the quick-create factory belongs to 020); it consumes the factory's shared mode.</constraint>
+  </constraints>
+
+  <knowledge>
+    <files>
+      <file>.claude/constraints/testing.md</file>
+      <file>.claude/patterns/testing/unit-test-structure.md</file>
+      <file>.claude/patterns/testing/mocking-patterns.md</file>
+      <file>.claude/patterns/testing/integration-tests.md</file>
+      <file>docs/adr/ADR-038-testing-strategy.md</file>
+      <file>docs/standards/TEST-ARCHITECTURE.md</file>
+      <file>tests/CLAUDE.md</file>
+      <file>projects/bff-test-host-sharing-r1/CLAUDE.md</file>
+      <file>projects/bff-test-host-sharing-r1/spec.md</file>
+      <file>projects/bff-test-host-sharing-r1/notes/conversion-procedure.md</file>
+      <file>projects/bff-test-host-sharing-r1/design.md</file>
+      <file>projects/bff-test-host-sharing-r1/notes/baseline-2026-12-09.md</file>
+      <file>.claude/skills/conflict-check/SKILL.md</file>
+      <file>.claude/FAILURE-MODES.md</file>
+    </files>
+    <patterns>
+      <pattern name="one host per class with a fixture reset" location="tests/integration/contract/Api/Communication/CommunicationRecordAuthorizationHost.cs">Class fixture owns one host; Reset() (line 86) restores per-test state before each test.</pattern>
+      <pattern name="switchable double" location="tests/integration/Shared/Ai/SwitchableRetrievalAccessTrim.cs">Registered once, implementation swapped per test; Slot&lt;T&gt; generalises it and throws when unset.</pattern>
+      <pattern name="header-driven test identity" location="tests/integration/Sprk.Bff.Api.IntegrationTests/Admin/AdminJobsIntegrationFixture.cs">Test auth handler reads X-Test-Role (line 274/293) so one host serves every identity; copy the pattern, do not reference the file.</pattern>
+    </patterns>
+  </knowledge>
+
+  <steps mode="directional">
+    <step order="1">Read notes/conversion-procedure.md, the merged pilot PR diff (task 010) and every listed class; run conflict-check for the listed files; create this task's own worktree and branch from current master; if any listed file is an Office test file, announce the start in the coordinator's shared note.</step>
+    <step order="2">Collect the before-evidence for the listed classes (conversion-procedure section 1): TRX names/counts/test-seconds/wall, ledger host counts, and the failing-test lists of at least three seeded regressions on the base commit.</step>
+    <step order="3">Convert each listed class as the pilot did: its factory/fixture gets the shared mode (slots for per-test doubles, mocks reset with defaults re-applied, caches registered as resettables, identity through the fixture or a request header in the factory's existing test auth handler); classes take it as IClassFixture and derive from SharedHostTest; WithWebHostBuilder sites and Host(...)/Arrange(...) helpers become slot/identity calls; start-up-assertion tests keep their own host with a reason.</step>
+    <step order="4">Collect the after-evidence (sections 3 and 4): TRX, ledger, Invoke-TestLeakCheck.ps1 over every converted class, the same seeds on the conversion branch; compare.</step>
+    <step order="5">Remove this task's entries from the WithWebHostBuilder ratchet baseline; write notes/host-budget/042.md (class, hosts after, keeps-own-host tests with reasons).</step>
+    <step order="6">Run dotnet test tests/Spaarke.ArchTests/ and the full local run of the touched folders; fix only this task's files.</step>
+    <step order="7">Open the PR per conversion-procedure section 6; announce it in the shared note if Office files changed. Do not merge.</step>
+    <step order="8">Update tasks/TASK-INDEX.md in the project worktree: change this task's status cell to ✅ [done] (the bracketed ASCII token is mandatory) and set this POML's status to completed; run pwsh scripts/check-task-status-drift.ps1.</step>
+    <step order="9">If anything deviated from this POML, record it in projects/bff-test-host-sharing-r1/notes/ (task notes file).</step>
+  </steps>
+
+  <escalation>
+    <trigger>If converting any test needs a production (src/**) seam, STOP and escalate (root CLAUDE.md section 6) rather than adding it.</trigger>
+    <trigger>If a test could only be converted by deleting, weakening, renaming or changing an assertion, STOP: keep that test on its own host with a one-line comment, or escalate for the owner's OK; never change the assertion.</trigger>
+    <trigger>If the leak check (normal / reversed / each test alone) gives different results and the cause is not a missing reset in the fixture, STOP and escalate rather than adding ordering or retries.</trigger>
+    <trigger>If a seeded regression fails a different set of tests after the conversion than before, STOP and escalate; do not adjust the seed or the tests to make the lists match.</trigger>
+    <trigger>If this task needs a change in a file owned by another task (Office base factory 010/023, quick-create factory 020, host-budget.json), STOP and escalate; do not edit it.</trigger>
+  </escalation>
+
+  <tools>
+    <tool name="dotnet">Build and test Sprk.Bff.Api.Tests and Spaarke.ArchTests</tool>
+    <tool name="pwsh">Leak-check runner, drift check, POML lint</tool>
+    <tool name="gh">PR creation and CI run history</tool>
+    <tool name="terminal">git (no checkout/stash in the project worktree), ledger counting</tool>
+  </tools>
+
+  <outputs>
+    <output type="code">tests/integration/regression/Issue1084_OfficeJobRecordDurabilityTests.cs</output>
+    <output type="code">tests/integration/regression/Issue1086_OfficeBackgroundWorkRestartTests.cs</output>
+    <output type="code">tests/integration/regression/Issue2158_RequestFirstSamplerTests.cs</output>
+    <output type="code">tests/integration/regression/OfficeInvoiceLegsRouteRetirementTests.cs</output>
+    <output type="code">tests/unit/Sprk.Bff.Api.Tests/Eval/PredictMatterCostEvalHarnessTests.cs</output>
+    <output type="code">tests/unit/Sprk.Bff.Api.Tests/EndToEnd/Phase1SmokeTest.cs</output>
+    <output type="code">tests/integration/seam/Signals/RecordProcedureRepairSeamTests.cs</output>
+    <output type="code">tests/Spaarke.ArchTests/WithWebHostBuilderRatchetTests.cs</output>
+    <output type="docs">projects/bff-test-host-sharing-r1/notes/host-budget/042.md</output>
+    <output type="docs">PR on GitHub with the conversion evidence (conversion-procedure section 6)</output>
+  </outputs>
+
+  <acceptance-criteria>
+    <criterion testable="true">Given the TRX of this task's classes before and after the conversion, then the test count and the test names per class are unchanged (compare name lists, not only counts).</criterion>
+    <criterion testable="true">Given the host-start ledger (SPRK_TEST_HOST_LEDGER) after the conversion, then each converted class starts at most one bff host, except tests listed in notes/host-budget/042.md as keeping their own host, each with a one-line reason matching a // Keeps its own host: comment on the test.</criterion>
+    <criterion testable="true">Given Invoke-TestLeakCheck.ps1 run over every converted class, then the normal, reversed and each-test-alone runs give identical results (tests failing identically in all three because of the local Git LFS .docx corpus are listed, not counted as differences).</criterion>
+    <criterion testable="true">Given at least three seeded production regressions chosen from these classes' regression history, applied once to the base commit and once to the conversion branch, then each seed fails the same test names before and after, and the PR lists both lists per seed.</criterion>
+    <criterion testable="true">Negative: git diff master...HEAD shows no change under src/** and no seed patch; no assertion, test name, [Theory] row or test attribute changed in the converted classes.</criterion>
+    <criterion testable="true">Negative: SharedHostProcessLocalGuardTests and the SharedHostTest derivation guard are green (no new process-local resource; every class using a SharedHostFixture derives from SharedHostTest).</criterion>
+    <criterion testable="true">The WithWebHostBuilder ratchet entries for this task's converted files are removed, no other entry changes, and every test in tests/Spaarke.ArchTests passes.</criterion>
+    <criterion testable="true">Any tests/.reliability-registry.json entry for a converted test that the conversion made deterministic is deleted in this PR; no entry is added.</criterion>
+    <criterion testable="true">The full local run of the folders this task touched passes except Git LFS corpus tests that fail identically before and after; the CI shard containing them reports a green verdict on the PR (checked from the shard verdict, not only gh pr checks).</criterion>
+    <criterion testable="true">The PR is opened per conversion-procedure section 6 with every evidence section (numbers before/after per class and shard, leak check, must-fire lists, keeps-own-host list, ratchet entries removed, conflict-check result).</criterion>
+    <criterion testable="true">Test scope: the converted classes' existing tests and the behaviours they already assert; no new test method is added to these classes.</criterion>
+  </acceptance-criteria>
+
+  <notes>~40 hosts, rest and api-seam shards. Issue regression seeds re-introduce the named bugs.</notes>
+
+  <execution>
+    <skill>.claude/skills/task-execute/SKILL.md</skill>
+    <protocol>Before starting, load all files listed in &lt;knowledge&gt;&lt;files&gt;. Follow task-execute for the pre-execution checklist. Conversion tasks follow projects/bff-test-host-sharing-r1/notes/conversion-procedure.md.</protocol>
+  </execution>
+</task>

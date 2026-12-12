@@ -312,7 +312,8 @@ public sealed class SessionFileLazyReindexSeamTests
             Messages: Array.Empty<ChatMessage>(),
             HostContext: null,
             AdditionalDocumentIds: null,
-            UploadedFiles: files) { OwnerOid = TestSessionOwner.Oid };
+            UploadedFiles: files)
+        { OwnerOid = TestSessionOwner.Oid };
 
     private async Task<ToolResult> RecallAsync(
         string tenantId, ChatSession session, ChatSessionFile file, string query = "SECTION")
@@ -394,7 +395,7 @@ public sealed class SessionFileLazyReindexSeamTests
                         KnowledgeSourceName = d.FileName,
                         Score = 0.9,
                         ChunkIndex = d.ChunkIndex ?? 0,
-                        ChunkCount = d.ChunkCount,
+                        ChunkCount = d.ChunkCount ?? 0,
                     })
                     .ToList();
 

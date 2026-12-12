@@ -23,6 +23,11 @@ const samples: Array<[string, unknown]> = [
   ['ApiError from another bundle copy', foreignCopy(new ApiError('No.', 422, pd))],
   ['AuthError auth_exhausted', new AuthError('Authentication failed after all retry attempts', 'auth_exhausted')],
   ['AuthError from another bundle copy', foreignCopy(new AuthError('expired', 'auth_exhausted'))],
+  ['AuthError not_initialized', new AuthError('Auth not initialized.', 'not_initialized')],
+  [
+    'AuthError not_initialized from another bundle copy',
+    foreignCopy(new AuthError('Auth not initialized.', 'not_initialized')),
+  ],
   ['SdapHttpError-like', Object.assign(new Error('x'), { name: 'SdapHttpError', status: 404 })],
   ['TypeError (network)', new TypeError('Failed to fetch')],
   ['returned non-OK response object', { ok: false, status: 404 }],

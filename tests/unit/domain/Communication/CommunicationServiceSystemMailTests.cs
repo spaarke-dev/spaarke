@@ -102,10 +102,9 @@ public class CommunicationServiceSystemMailTests
     {
         await Sut().SendAsync(Request(systemMail: true));
 
-        _enrichment.Verify(
-            e => e.EnrichAsync(It.IsAny<Guid>(), It.IsAny<CommunicationDirection>(), It.IsAny<NormalizedMessage>(),
-                It.IsAny<Guid?>(), It.IsAny<CancellationToken>()),
-            Times.Never, "a secret-bearing body never reaches AI indexing, triage or proposals");
+        // Either EnrichAsync overload (bff-performance-r1 task 010: the send calls the one that carries the owner lookups).
+        _enrichment.Invocations.Should().NotContain(i => i.Method.Name == nameof(ICommunicationEnrichmentService.EnrichAsync),
+            "a secret-bearing body never reaches AI indexing, triage or proposals");
 
         _stored.Should().NotBeNull("the communication record is still written");
         _stored!.GetAttributeValue<string>("sprk_body").Should().Be(StoredBody).And.NotContain(Secret);
@@ -127,7 +126,7 @@ public class CommunicationServiceSystemMailTests
 
         _enrichment.Verify(
             e => e.EnrichAsync(It.IsAny<Guid>(), CommunicationDirection.Outgoing, It.IsAny<NormalizedMessage>(),
-                It.IsAny<Guid?>(), It.IsAny<CancellationToken>()),
+                It.IsAny<Guid?>(), It.IsAny<Sprk.Bff.Api.Services.Dataverse.RecordOwnerLookupCache?>(), It.IsAny<CancellationToken>()),
             Times.Once);
         _stored!.GetAttributeValue<string>("sprk_body").Should().Be(SentBody);
         _graph.SendMailBody().Prop("saveToSentItems").GetBoolean().Should().BeTrue();
@@ -194,7 +193,8 @@ public class CommunicationServiceSystemMailTests
 
             return new HttpResponseMessage(HttpStatusCode.OK)
             {
-                Content = new StringContent("""{"value":[]}""", System.Text.Encoding.UTF8, "application/json"),
+                // The sent message is already in Sent Items, so the one capture read finds it (task 243: a miss is repeated).
+                Content = new StringContent("""{"value":[{"internetMessageId":"<sent@example.test>"}]}""", System.Text.Encoding.UTF8, "application/json"),
             };
         }
     }

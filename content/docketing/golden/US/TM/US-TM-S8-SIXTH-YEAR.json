@@ -1,0 +1,201 @@
+{
+  "schemaVersion": "rule-golden-v1",
+  "ruleKey": "US-TM-S8-SIXTH-YEAR",
+  "description": "Draft - not counsel-verified. US Section 8 declaration between the fifth and sixth year after registration, with the optional Section 15 affidavit (task 207). Synthetic facts (no client data); expected dates computed by hand from the cited authority on the USPTO calendar and checked with an independent script, not with the engine.",
+  "asOf": "2026-12-08",
+  "calendarKnownAt": "2026-12-08T12:00:00Z",
+  "facts": {
+    "asset.office.st3Code": "US",
+    "asset.ipType": "TRADEMARK",
+    "asset.filingType.code": "US-TM-APP",
+    "asset.status.stageCode": "REGISTERED"
+  },
+  "cases": [
+    {
+      "key": "registered-2021-11-16",
+      "title": "Registered 2021-11-16: Section 8 due 2027-11-16, grace to 2028-05-16; Section 15 shown at 2027-11-16 (optional)",
+      "source": "15 U.S.C. 1058(a)(1), (c); 37 CFR 2.160(a)(1), (a)(3); 15 U.S.C. 1065; 37 CFR 2.167; TMEP 1604.04, 1605",
+      "action": { "typeCode": "ASSET.REGISTRATION.RECORDED", "baseDate": "2021-11-16" },
+      "facts": { "asset.dates.registration": "2021-11-16" },
+      "expect": {
+        "tasks": [
+          {
+            "member": "declaration",
+            "taskType": "TM.S8.SIXTH_YEAR",
+            "class": "Mandatory",
+            "computed": "2027-11-16",
+            "due": "2027-11-16",
+            "finalDue": "2028-05-16"
+          },
+          {
+            "member": "grace",
+            "taskType": "TM.S8.SIXTH_YEAR",
+            "class": "Mandatory",
+            "computed": "2028-05-16",
+            "due": "2028-05-16"
+          },
+          {
+            "member": "incontestability",
+            "taskType": "TM.S15.AFFIDAVIT",
+            "class": "Optional",
+            "computed": "2027-11-16",
+            "due": "2027-11-16"
+          }
+        ]
+      }
+    },
+    {
+      "key": "grace-end-roll",
+      "title": "Registered 2021-07-02: Section 8 due Friday 2027-07-02; grace end Sunday 2028-01-02 rolls to Monday 2028-01-03",
+      "source": "15 U.S.C. 1058(a)(1), (c); 37 CFR 2.160(a)(3), 2.196",
+      "action": { "typeCode": "ASSET.REGISTRATION.RECORDED", "baseDate": "2021-07-02" },
+      "facts": { "asset.dates.registration": "2021-07-02" },
+      "expect": {
+        "tasks": [
+          {
+            "member": "declaration",
+            "taskType": "TM.S8.SIXTH_YEAR",
+            "class": "Mandatory",
+            "computed": "2027-07-02",
+            "due": "2027-07-02",
+            "finalDue": "2028-01-03"
+          },
+          {
+            "member": "grace",
+            "taskType": "TM.S8.SIXTH_YEAR",
+            "class": "Mandatory",
+            "computed": "2028-01-02",
+            "due": "2028-01-03"
+          },
+          {
+            "member": "incontestability",
+            "taskType": "TM.S15.AFFIDAVIT",
+            "class": "Optional",
+            "computed": "2027-07-02",
+            "due": "2027-07-02"
+          }
+        ]
+      }
+    },
+    {
+      "key": "registration-date-from-the-milestone-action",
+      "title": "The registration date fact is not yet written: the milestone Action ASSET.REGISTRATION.RECORDED records it (its base date)",
+      "source": "catalog US-TM: ASSET.REGISTRATION.RECORDED records asset.dates.registration; 15 U.S.C. 1058(a)(1); 37 CFR 2.160",
+      "action": { "typeCode": "ASSET.REGISTRATION.RECORDED", "baseDate": "2021-11-16" },
+      "omitFacts": ["asset.dates.registration"],
+      "expect": {
+        "tasks": [
+          {
+            "member": "declaration",
+            "taskType": "TM.S8.SIXTH_YEAR",
+            "class": "Mandatory",
+            "computed": "2027-11-16",
+            "due": "2027-11-16",
+            "finalDue": "2028-05-16"
+          },
+          {
+            "member": "grace",
+            "taskType": "TM.S8.SIXTH_YEAR",
+            "class": "Mandatory",
+            "computed": "2028-05-16",
+            "due": "2028-05-16"
+          },
+          {
+            "member": "incontestability",
+            "taskType": "TM.S15.AFFIDAVIT",
+            "class": "Optional",
+            "computed": "2027-11-16",
+            "due": "2027-11-16"
+          }
+        ]
+      }
+    },
+    {
+      "key": "leap-day-registration",
+      "title": "Registered Thursday 2024-02-29: Section 8 due Thursday 2030-02-28 (six years on, clamped to the short February); the 6-month grace counts from that date, so grace end Wednesday 2030-08-28 (not 2030-08-29); Section 15 shown at 2030-02-28 (review R4c-3)",
+      "source": "15 U.S.C. 1058(a)(1), (c); 37 CFR 2.160(a)(1), (a)(3); 15 U.S.C. 1065; TMEP 1604.04, 1605",
+      "action": { "typeCode": "ASSET.REGISTRATION.RECORDED", "baseDate": "2024-02-29" },
+      "facts": { "asset.dates.registration": "2024-02-29" },
+      "expect": {
+        "tasks": [
+          {
+            "member": "declaration",
+            "taskType": "TM.S8.SIXTH_YEAR",
+            "class": "Mandatory",
+            "computed": "2030-02-28",
+            "due": "2030-02-28",
+            "finalDue": "2030-08-28"
+          },
+          {
+            "member": "grace",
+            "taskType": "TM.S8.SIXTH_YEAR",
+            "class": "Mandatory",
+            "computed": "2030-08-28",
+            "due": "2030-08-28"
+          },
+          {
+            "member": "incontestability",
+            "taskType": "TM.S15.AFFIDAVIT",
+            "class": "Optional",
+            "computed": "2030-02-28",
+            "due": "2030-02-28"
+          }
+        ]
+      }
+    },
+    {
+      "key": "leap-day-registration-roll",
+      "title": "Registered Saturday 2020-02-29: Section 8 due Saturday 2026-02-28 (clamped) rolls to Monday 2026-03-02; grace end Friday 2026-08-28 (6 months from the unrolled sixth anniversary, not 2026-08-29 rolled to 2026-08-31); Section 15 shown at the same date (review R4c-3)",
+      "source": "15 U.S.C. 1058(a)(1), (c); 37 CFR 2.160(a)(1), (a)(3); 37 CFR 2.196; TMEP 1604.04, 1605",
+      "action": { "typeCode": "ASSET.REGISTRATION.RECORDED", "baseDate": "2020-02-29" },
+      "asOf": "2025-12-08",
+      "facts": { "asset.dates.registration": "2020-02-29" },
+      "expect": {
+        "tasks": [
+          {
+            "member": "declaration",
+            "taskType": "TM.S8.SIXTH_YEAR",
+            "class": "Mandatory",
+            "computed": "2026-02-28",
+            "due": "2026-03-02",
+            "finalDue": "2026-08-28"
+          },
+          {
+            "member": "grace",
+            "taskType": "TM.S8.SIXTH_YEAR",
+            "class": "Mandatory",
+            "computed": "2026-08-28",
+            "due": "2026-08-28"
+          },
+          {
+            "member": "incontestability",
+            "taskType": "TM.S15.AFFIDAVIT",
+            "class": "Optional",
+            "computed": "2026-02-28",
+            "due": "2026-03-02"
+          }
+        ]
+      }
+    },
+    {
+      "key": "declaration-filed-completes",
+      "title": "The Section 8 declaration filed completes the declaration group",
+      "source": "37 CFR 2.160; rule US-TM-S8-SIXTH-YEAR closing Action",
+      "action": { "typeCode": "US.TM.S8.FILED", "baseDate": "2027-06-01" },
+      "facts": { "asset.dates.registration": "2021-11-16" },
+      "openBlocks": [{ "blockId": "blk-tm-s8-1", "ruleKey": "US-TM-S8-SIXTH-YEAR", "ruleVersion": 1 }],
+      "expect": {
+        "tasks": [],
+        "closes": [{ "taskTypes": ["TM.S8.SIXTH_YEAR"], "outcome": "Completed", "gate": "Confirm" }]
+      }
+    },
+    {
+      "key": "neg-madrid-extension",
+      "title": "Not applicable: a Section 66(a) extension of protection files Section 71 declarations, not Section 8 (US-TM-S71-SIXTH-YEAR)",
+      "source": "15 U.S.C. 1141k; 37 CFR 7.36",
+      "action": { "typeCode": "ASSET.REGISTRATION.RECORDED", "baseDate": "2021-11-16" },
+      "facts": { "asset.filingType.code": "XX-TM-MD", "asset.dates.registration": "2021-11-16" },
+      "expect": { "tasks": [] }
+    }
+  ]
+}

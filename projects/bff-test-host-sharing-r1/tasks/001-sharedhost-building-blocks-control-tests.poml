@@ -1,0 +1,123 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task id="001" project="bff-test-host-sharing-r1">
+  <metadata>
+    <title>SharedHost building blocks with control tests</title>
+    <phase>0 Building blocks and guards</phase>
+    <gate>startable</gate>
+    <status>completed</status>
+    <rigor>FULL</rigor>
+    <rigor-reason>Creates new C# test-infrastructure code under tests/** and new control tests (root CLAUDE.md section 8)</rigor-reason>
+    <model-tier>opus</model-tier>
+    <model-tier-reason>New pattern/abstraction authoring that every later conversion (~60 factories) builds on; design judgment on the reset contract and overlap guard</model-tier-reason>
+    <effort>high</effort>
+    <parallel-group>A</parallel-group>
+    <parallel-safe>true</parallel-safe>
+    <deps>none</deps>
+    <tags>testing, integration-test</tags>
+    <estimated-effort>3-4 hours</estimated-effort>
+  </metadata>
+
+  <prompt>Create the shared building blocks every conversion uses: the SharedHostFixture contract (BeginTest resets every registered resettable and marks the fixture in use; EndTest clears it), the SharedHostTest&lt;TFixture&gt; base, the overlap guard and Slot&lt;T&gt;, with control tests, and extend InMemoryTenantCache with a clear.</prompt>
+  <role>SPAARKE platform developer. Follow ADRs strictly. Expert in xUnit 2.9 fixtures and lifetimes, ASP.NET Core WebApplicationFactory&lt;Program&gt; and Moq.</role>
+  <goal>tests/unit/Sprk.Bff.Api.Tests/TestInfrastructure/SharedHost/ holds SharedHostFixture, SharedHostTest&lt;TFixture&gt;, Slot&lt;T&gt; and their control tests; InMemoryTenantCache has a clear the fixture can register; all pass.</goal>
+
+  <context>
+    <background>FR-01, FR-02, FR-03 and reuse scan rows 1-4 (notes/reuse-scan.md). About 20 per-file Reset() fixtures exist with no shared contract, no overlap guard and no throwing default; this is the one shared copy. Design section 4.3 and 4.5.</background>
+    <relevant-files>
+      <file role="new">tests/unit/Sprk.Bff.Api.Tests/TestInfrastructure/SharedHost/SharedHostFixture.cs</file>
+      <file role="new">tests/unit/Sprk.Bff.Api.Tests/TestInfrastructure/SharedHost/SharedHostTest.cs</file>
+      <file role="new">tests/unit/Sprk.Bff.Api.Tests/TestInfrastructure/SharedHost/Slot.cs</file>
+      <file role="new">tests/unit/Sprk.Bff.Api.Tests/TestInfrastructure/SharedHost/SharedHostControlTests.cs</file>
+      <file role="modify">tests/unit/Sprk.Bff.Api.Tests/Infrastructure/Cache/InMemoryTenantCache.cs</file>
+      <file role="canonical-reference">tests/integration/contract/Api/Communication/CommunicationRecordAuthorizationHost.cs</file>
+      <file role="canonical-reference">tests/integration/Shared/Ai/SwitchableRetrievalAccessTrim.cs</file>
+      <file role="canonical-reference">tests/unit/Sprk.Bff.Api.Tests/TestInfrastructure/TestHostRelease.cs</file>
+    </relevant-files>
+  </context>
+
+  <constraints>
+    <constraint source="ADR-038">The building blocks added in this task contain no Stopwatch, DateTime.UtcNow, Task.Delay or reflection into non-public members (B8).</constraint>
+    <constraint source="project">SharedHostFixture, SharedHostTest&lt;TFixture&gt; and Slot&lt;T&gt; create no process-local resource: no port, named OS object, memory-mapped file or fixed temp path (NFR-01).</constraint>
+    <constraint source="project">Slot&lt;T&gt; throws an exception whose message names typeof(T) when called with no implementation set; it never returns a default (FR-03).</constraint>
+    <constraint source="project">BeginTest() throws a named exception (message names the fixture type) when a previous test on the same fixture has not called EndTest() (FR-02).</constraint>
+    <constraint source="project">InMemoryTenantCache is extended (a clear method), not replaced; no new cache type is added (reuse scan row 4).</constraint>
+    <constraint source="project">No existing test, fixture or factory is converted in this task; no file under src/** changes.</constraint>
+  </constraints>
+
+  <knowledge>
+    <files>
+      <file>.claude/constraints/testing.md</file>
+      <file>.claude/patterns/testing/unit-test-structure.md</file>
+      <file>.claude/patterns/testing/mocking-patterns.md</file>
+      <file>.claude/patterns/testing/integration-tests.md</file>
+      <file>docs/adr/ADR-038-testing-strategy.md</file>
+      <file>docs/standards/TEST-ARCHITECTURE.md</file>
+      <file>tests/CLAUDE.md</file>
+      <file>projects/bff-test-host-sharing-r1/CLAUDE.md</file>
+      <file>projects/bff-test-host-sharing-r1/spec.md</file>
+      <file>projects/bff-test-host-sharing-r1/design.md</file>
+      <file>projects/bff-test-host-sharing-r1/notes/reuse-scan.md</file>
+      <file>.claude/patterns/CAPABILITY-INDEX.md</file>
+      <file>docs/standards/COMPONENT-COMPLEXITY.md</file>
+    </files>
+    <patterns>
+      <pattern name="one host per class with a fixture reset" location="tests/integration/contract/Api/Communication/CommunicationRecordAuthorizationHost.cs">Class fixture owns one host; Reset() (line 86) restores per-test state before each test.</pattern>
+      <pattern name="switchable double" location="tests/integration/Shared/Ai/SwitchableRetrievalAccessTrim.cs">Registered once, implementation swapped per test; Slot&lt;T&gt; generalises it and throws when unset.</pattern>
+    </patterns>
+  </knowledge>
+
+  <steps mode="directional">
+    <step order="1">Read the canonical references and design sections 4.3 and 4.5; decide the resettable registration shape (e.g. Register(IResettable) or Register(Action) on the fixture) and write it in the SharedHostFixture XML doc.</step>
+    <step order="2">Implement SharedHostFixture (contract or abstract base usable with any WebApplicationFactory&lt;Program&gt; subclass), the overlap guard, SharedHostTest&lt;TFixture&gt; (constructor calls BeginTest, Dispose calls EndTest) and Slot&lt;T&gt; (Set, forwards to the current implementation, throws a named error when unset, unset by BeginTest).</step>
+    <step order="3">Add a Clear (or equivalently named) method to InMemoryTenantCache that empties every entry, and show in a control test that a registered InMemoryTenantCache is cleared by BeginTest.</step>
+    <step order="4">Write SharedHostControlTests covering the acceptance criteria below, using a minimal in-test fixture (no full BFF host needed for the contract tests).</step>
+    <step order="5">Run dotnet build tests/unit/Sprk.Bff.Api.Tests/ and dotnet test --filter FullyQualifiedName~SharedHost; run dotnet test tests/Spaarke.ArchTests/.</step>
+    <step order="6">Update tasks/TASK-INDEX.md in the project worktree: change this task's status cell to ✅ [done] (the bracketed ASCII token is mandatory) and set this POML's status to completed; run pwsh scripts/check-task-status-drift.ps1.</step>
+    <step order="7">If anything deviated from this POML, record it in projects/bff-test-host-sharing-r1/notes/ (task notes file).</step>
+  </steps>
+
+  <escalation>
+    <trigger>If the contract cannot express a reset without reflecting into a factory's private members or changing a production type, STOP and escalate (B8; spec Out of Scope).</trigger>
+    <trigger>If code-review rules that control tests for test infrastructure must live under a KEEP path rather than beside the building blocks (TestHostReleaseTests precedent), STOP and escalate instead of moving them silently.</trigger>
+  </escalation>
+
+  <justification>
+    <existing>Reuse scan (notes/reuse-scan.md) rows 1-3: ~20 per-file Reset() fixtures (CommunicationRecordAuthorizationHost.cs:86, RouteSweepAuthorizationHarness.cs:76, AdminSurfaceHostFixture.cs:219, ...) and SwitchableRetrievalAccessTrim.cs:13; verdict 'no extendable base exists' and 'model Slot on SwitchableRetrievalAccessTrim, generalised'. CAPABILITY-INDEX: no row for a shared host fixture (Grep 'SharedHost|BeginTest|Slot&lt;' over tests/** found none).</existing>
+    <extension>No: every candidate is private to its file and SwitchableRetrievalAccessTrim is single-interface with a permit-all default; InMemoryTenantCache IS extended (clear) rather than replaced.</extension>
+    <cost-of-doing-nothing>Each of ~60 factory conversions would hand-roll reset and isolation; a missed reset or an unset double returning a default lets a test pass because of an earlier test, silently.</cost-of-doing-nothing>
+  </justification>
+
+  <tools>
+    <tool name="dotnet">Build and test Sprk.Bff.Api.Tests and Spaarke.ArchTests</tool>
+    <tool name="pwsh">Leak-check runner, drift check, POML lint</tool>
+    <tool name="gh">PR creation and CI run history</tool>
+    <tool name="terminal">git (no checkout/stash in the project worktree), ledger counting</tool>
+  </tools>
+
+  <outputs>
+    <output type="code">tests/unit/Sprk.Bff.Api.Tests/TestInfrastructure/SharedHost/SharedHostFixture.cs</output>
+    <output type="code">tests/unit/Sprk.Bff.Api.Tests/TestInfrastructure/SharedHost/SharedHostTest.cs</output>
+    <output type="code">tests/unit/Sprk.Bff.Api.Tests/TestInfrastructure/SharedHost/Slot.cs</output>
+    <output type="code">tests/unit/Sprk.Bff.Api.Tests/Infrastructure/Cache/InMemoryTenantCache.cs</output>
+    <output type="test">tests/unit/Sprk.Bff.Api.Tests/TestInfrastructure/SharedHost/SharedHostControlTests.cs</output>
+  </outputs>
+
+  <acceptance-criteria>
+    <criterion testable="true">Given a resettable registered with the fixture and changed by one test, when the next test begins, then the state is back to its initial value (FR-01 control).</criterion>
+    <criterion testable="true">Given a fixture with no resettables registered, when a test begins and ends, then no exception is thrown (FR-01).</criterion>
+    <criterion testable="true">Must-fire: given a test that calls BeginTest twice without EndTest on the same fixture, then BeginTest throws the named overlap error (FR-02).</criterion>
+    <criterion testable="true">Must-not-fire: given sequential tests that each begin and end, then the overlap guard never throws (FR-02).</criterion>
+    <criterion testable="true">Given an unset Slot&lt;T&gt;, when called, then it throws an error whose message names T; given a set slot, calls forward to the set implementation; given BeginTest, the slot is unset again (FR-03).</criterion>
+    <criterion testable="true">Given an InMemoryTenantCache registered as a resettable with an entry written, when BeginTest runs, then the entry is gone.</criterion>
+    <criterion testable="true">Negative: no file under src/** changes and no existing test changes (git diff).</criterion>
+    <criterion testable="true">dotnet build of Sprk.Bff.Api.Tests succeeds with no new warnings in the new files, and all Spaarke.ArchTests pass.</criterion>
+    <criterion testable="true">Test scope: the contract behaviours named in the criteria above (reset, empty registry, overlap must-fire and must-not-fire, slot unset/set/reset, tenant-cache clear); anything beyond needs a one-line justification in task notes.</criterion>
+  </acceptance-criteria>
+
+  <notes>Place SharedHostTest's Dispose so EndTest runs even when the test body throws. A SharedHostFixture usable as both IClassFixture and ICollectionFixture (Phase 5) avoids a second contract later. Record the API shape in the PR so 006/007 can document it.</notes>
+
+  <execution>
+    <skill>.claude/skills/task-execute/SKILL.md</skill>
+    <protocol>Before starting, load all files listed in &lt;knowledge&gt;&lt;files&gt;. Follow task-execute for the pre-execution checklist. Conversion tasks follow projects/bff-test-host-sharing-r1/notes/conversion-procedure.md.</protocol>
+  </execution>
+</task>

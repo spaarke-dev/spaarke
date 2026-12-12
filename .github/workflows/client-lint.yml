@@ -4,13 +4,18 @@
 # @spaarke/auth's AuthenticatedFetchFn (returns OkResponse since #1541): a `!res.ok` / status check after
 # it is dead code. Today's violations are recorded in scripts/quality/client-lint/eslint-suppressions.json
 # (ESLint bulk suppressions). It also enforces the catch policy (no empty / console-only / telemetry-only /
-# logger-only catch; a disable needs a reason) -- see the docs below. A NEW violation fails this check; so does a suppression that no longer occurs
+# logger-only catch; a disable needs a reason) -- see the docs below -- and, since #3808, no-floating-promises,
+# no-misused-promises (async JSX handlers allowed) and no-deprecated. A NEW violation fails this check; so does a suppression that no longer occurs
 # (run `node scripts/quality/client-lint/client-lint.mjs prune` and commit).
 #
 # Standalone on purpose: it changes no file of the CI router/tier1/tier2 set, so the CI shadow window's
 # verdict comparison is untouched. It runs on every PR (no path filter) so that it can be a required
 # check: owner approved 2026-10-10 adding "Client lint (type-aware ratchet)" to the master ruleset once
 # the CI shadow window has closed.
+#
+# It also runs the orphaned-test guard (#3927): a test file under src/ that no Jest/Vitest config selects fails
+# the check. That guard has its own path filter (`tests`) and needs no install, so a PR that adds a test outside
+# the linted packages is still checked.
 #
 # Config, runner, controls: scripts/quality/client-lint/. Docs: docs/procedures/testing-and-code-quality.md.
 
@@ -20,7 +25,7 @@ on:
   # Every PR, no `paths:` filter: this is meant to be a required check, and a path-filtered workflow
   # never reports on an unrelated PR, which would leave that PR waiting on it forever. The job always
   # runs; its `Decide whether to lint` step skips the lint steps when no client-lint path changed, and the check
-  # then reports success. Keep the filter list below and the push `paths:` list identical.
+  # then reports success. Keep the push `paths:` list identical to the `client` and `tests` filters below combined.
   pull_request:
   merge_group:   # if a merge queue is enabled, a required check must also report on the queue's commit
   push:
@@ -32,9 +37,24 @@ on:
       - 'src/solutions/SpaarkeAi/**'
       - 'src/solutions/LegalWorkspace/**'
       - 'src/solutions/Reporting/**'
+      - 'src/solutions/InvoiceFiles/**'
+      - 'src/solutions/InvoiceReview/**'
+      - 'src/solutions/CreateInvoiceWizard/**'
+      - 'src/solutions/RuleReview/**'
+      - 'src/solutions/RecordProcedures/**'
+      - 'src/solutions/_ebilling-shared/**'
       - 'src/client/code-pages/SemanticSearch/**'
+      - 'src/solutions/SpeAdminApp/**'
+      - 'src/client/code-pages/PlaybookBuilder/**'
       - 'scripts/quality/client-lint/**'
       - '.github/workflows/client-lint.yml'
+      # the `tests` filter below (orphaned-test guard, #3927)
+      - 'src/**/*.test.ts'
+      - 'src/**/*.test.tsx'
+      - 'src/**/*.spec.ts'
+      - 'src/**/*.spec.tsx'
+      - 'src/**/jest.config.*'
+      - 'src/**/vitest.config.*'
   workflow_dispatch:
 
 permissions:
@@ -66,7 +86,26 @@ jobs:
               - 'src/solutions/SpaarkeAi/**'
               - 'src/solutions/LegalWorkspace/**'
               - 'src/solutions/Reporting/**'
+              - 'src/solutions/InvoiceFiles/**'
+              - 'src/solutions/InvoiceReview/**'
+              - 'src/solutions/CreateInvoiceWizard/**'
+              - 'src/solutions/RuleReview/**'
+              - 'src/solutions/RecordProcedures/**'
+              - 'src/solutions/_ebilling-shared/**'
               - 'src/client/code-pages/SemanticSearch/**'
+              - 'src/solutions/SpeAdminApp/**'
+              - 'src/client/code-pages/PlaybookBuilder/**'
+              - 'scripts/quality/client-lint/**'
+              - '.github/workflows/client-lint.yml'
+            # Orphaned-test guard (#3927): any test file or runner config anywhere under src/, so a test
+            # added under a folder the lint does not cover (a PCF, office-addins, ...) is still checked.
+            tests:
+              - 'src/**/*.test.ts'
+              - 'src/**/*.test.tsx'
+              - 'src/**/*.spec.ts'
+              - 'src/**/*.spec.tsx'
+              - 'src/**/jest.config.*'
+              - 'src/**/vitest.config.*'
               - 'scripts/quality/client-lint/**'
               - '.github/workflows/client-lint.yml'
 
@@ -77,26 +116,39 @@ jobs:
         # A PR over 3,000 files is linted regardless, because `pulls.listFiles` (what paths-filter reads
         # on a PR) stops at 3,000 files, so a client file beyond the cap would be invisible (as ci-router).
         shell: bash
+        # `orphans` gates the orphaned-test guard the same way, on the `tests` filter; when the lint runs,
+        # its whole-repo `check` runs the guard itself.
         run: |
           client='${{ steps.filter.outputs.client }}'
+          tests='${{ steps.filter.outputs.tests }}'
           changed_files='${{ github.event.pull_request.changed_files }}'
           if [[ "${{ github.event_name }}" == "pull_request" && "$client" == "false" && "${changed_files:-0}" -le 3000 ]]; then
             echo "run=false" >> "$GITHUB_OUTPUT"
-            echo "::notice::No client-lint path changed; lint skipped and the check passes."
+            echo "::notice::No client-lint path changed; lint skipped."
           else
             echo "run=true" >> "$GITHUB_OUTPUT"
+          fi
+          if [[ "${{ github.event_name }}" == "pull_request" && "$tests" == "false" && "${changed_files:-0}" -le 3000 ]]; then
+            echo "orphans=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "orphans=true" >> "$GITHUB_OUTPUT"
           fi
 
       - name: Checkout
         # After the gate: on a PR, paths-filter reads the file list from the API and needs no checkout.
-        if: steps.gate.outputs.run == 'true'
+        if: steps.gate.outputs.run == 'true' || steps.gate.outputs.orphans == 'true'
         uses: actions/checkout@v6
 
       - name: Setup Node.js
-        if: steps.gate.outputs.run == 'true'
+        if: steps.gate.outputs.run == 'true' || steps.gate.outputs.orphans == 'true'
         uses: actions/setup-node@v4
         with:
           node-version: '20'
+
+      - name: Orphaned tests (test files no Jest/Vitest config selects)
+        # Only when the lint is skipped: the Ratchet step's whole-repo `check` runs the same guard. Needs no install.
+        if: steps.gate.outputs.run != 'true' && steps.gate.outputs.orphans == 'true'
+        run: node scripts/quality/client-lint/client-lint.mjs orphans
 
       - name: Cache npm
         if: steps.gate.outputs.run == 'true'
@@ -104,7 +156,7 @@ jobs:
         continue-on-error: true
         with:
           path: ~/.npm
-          key: ${{ runner.os }}-npm-client-lint-${{ hashFiles('src/client/shared/*/package-lock.json', 'src/solutions/SpaarkeAi/package-lock.json', 'src/solutions/LegalWorkspace/package-lock.json', 'src/solutions/Reporting/package-lock.json', 'src/client/code-pages/SemanticSearch/package-lock.json', 'scripts/quality/client-lint/package-lock.json') }}
+          key: ${{ runner.os }}-npm-client-lint-${{ hashFiles('src/client/shared/*/package-lock.json', 'src/solutions/SpaarkeAi/package-lock.json', 'src/solutions/LegalWorkspace/package-lock.json', 'src/solutions/Reporting/package-lock.json', 'src/solutions/InvoiceFiles/package-lock.json', 'src/solutions/InvoiceReview/package-lock.json', 'src/solutions/CreateInvoiceWizard/package-lock.json', 'src/solutions/RuleReview/package-lock.json', 'src/solutions/RecordProcedures/package-lock.json', 'src/solutions/DocumentUploadWizard/package-lock.json', 'src/solutions/SpeAdminApp/package-lock.json', 'src/client/code-pages/SemanticSearch/package-lock.json', 'src/client/code-pages/PlaybookBuilder/package-lock.json', 'scripts/quality/client-lint/package-lock.json') }}
           restore-keys: |
             ${{ runner.os }}-npm-client-lint-
 

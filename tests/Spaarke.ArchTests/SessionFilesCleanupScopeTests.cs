@@ -214,7 +214,7 @@ public class SessionFilesCleanupScopeTests
 
         Assert.True(file is not null, $"Expected source file not found: {relativePath}");
 
-        return SourceScan.CodeText(File.ReadAllLines(file!));
+        return SourceScan.CodeText(SourceScan.ReadLines(file!));
     }
 
     private static List<string> FindTokens(string codeText, IEnumerable<string> tokens)

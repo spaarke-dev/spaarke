@@ -1,6 +1,7 @@
 # Production Release Procedure
 
 > **Last Updated**: 2026-04-06
+> **Last Reviewed**: 2026-12-12
 > **Owner**: Platform Operations
 > **Scope**: Deploying Spaarke updates to existing production environments
 >
@@ -33,7 +34,7 @@ A production release deploys across three tracks:
 |-------|------|-------------|------|
 | **Track 1: Dataverse** | SpaarkeMaster solution (schema, web resources, PCFs, security roles, env vars, MDA app) | `pac solution export` → `pac solution import` | Every release |
 | **Track 2: Azure** | BFF API (.NET 10), Office Add-ins | `Deploy-BffApi.ps1`, `Deploy-OfficeAddins.ps1` | Every release (BFF); if changed (Add-ins) |
-| **Track 2.5: Reference Data** | Playbook definitions, chat context mappings, Copilot agent config | `Deploy-NotificationPlaybooks.ps1`, `Deploy-ChatContextMappings.ps1`, `Deploy-CopilotAgent.ps1` | Every release (idempotent upserts) |
+| **Track 2.5: Reference Data** | Playbook definitions, chat context mappings, model-driven app Copilot knowledge (entity descriptions, glossary, synonyms) | `Deploy-NotificationPlaybooks.ps1`, `Deploy-ChatContextMappings.ps1`, `Update-CopilotEntityDescriptions.ps1`, `Configure-CopilotKnowledge.ps1` | Every release (idempotent upserts) |
 | **Track 3: Infrastructure** | Azure resources (App Service, OpenAI, AI Search, Key Vault, Power BI) | `Deploy-Platform.ps1`, Bicep templates, `Deploy-ReportingReports.ps1` | Only when infra changes |
 
 **Track 1 assumption**: SpaarkeMaster in dev is production-ready — all web resources and PCF controls contain the latest built code artifacts. No code is built or uploaded during the release itself.
@@ -157,7 +158,6 @@ These are built from source code and uploaded to dev before export.
 | SemanticSearchControl | sprk_matter, sprk_project, sprk_invoice, sprk_workassignment main forms |
 | UpdateRelatedButton | Views |
 | ~~EmailProcessingMonitor~~ | Forms — **deleted 2026-09-25**; remove from forms/solution |
-| ThemeEnforcer | Forms |
 | RegardingLink | sprk_event views (dataset binding) |
 | SpaarkeGridCustomizer | sprk_event and sprk_analysis home grids, as their customizer control (v1.1.1+: the regarding filing columns — the four `sprk_regarding{core}` roots, the ADR-024 pair and the non-root `sprk_regarding*` lookups, from `config/regarding-filing-columns.json` — are not editable inline; set by `scripts/Set-SpaarkeGridCustomizerOnChildGrids.ps1`, unified-access-control-r2 task 168). The grid configuration names it, so it MUST ship with SpaarkeMaster |
 
@@ -500,8 +500,11 @@ Reference data scripts are idempotent (safe to re-run every release):
 .\scripts\Deploy-ChatContextMappings.ps1 `
     -DataverseUrl "https://myenv.crm.dynamics.com"
 
-# Copilot agent configuration (entity descriptions + glossary)
-.\scripts\Deploy-CopilotAgent.ps1 `
+# Model-driven app Copilot knowledge (entity descriptions; glossary + synonyms).
+# Not tied to the retired "Spaarke AI" agent: see docs/guides/COPILOT-KNOWLEDGE-CONFIGURATION-GUIDE.md
+.\scripts\Update-CopilotEntityDescriptions.ps1 `
+    -EnvironmentUrl "https://myenv.crm.dynamics.com"
+.\scripts\Configure-CopilotKnowledge.ps1 `
     -DataverseUrl "https://myenv.crm.dynamics.com"
 ```
 

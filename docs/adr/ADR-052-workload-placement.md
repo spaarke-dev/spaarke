@@ -4,7 +4,7 @@
 |-------|-------|
 | Status | **Accepted** (2026-09-13) — owner-approved direction 2026-09-12 (decisions D1–D7) and identity wording 2026-09-13; lands with `unified-access-control-r2` (PR #950) |
 | Date | 2026-09-12 |
-| Updated | 2026-09-13 (identity wording: ADR-028 A4 app-only row; app-registration-bound access named; ArchTest coverage of Functions projects stated exactly) · 2026-09-15 (Dataverse impersonation permitted under conditions — owner-accepted; §5 MUST NOT narrowed to the caller's token) |
+| Updated | 2026-09-13 (identity wording: ADR-028 A4 app-only row; app-registration-bound access named; ArchTest coverage of Functions projects stated exactly) · 2026-09-15 (Dataverse impersonation permitted under conditions — owner-accepted; §5 MUST NOT narrowed to the caller's token) · 2026-11-26 (detached caller run, accepted) · 2026-12-08 (§7: durable workflows, two hosts, one contract, routing by shape — owner decision 2026-12-06; `spaarke-ai-platform-consolidation-r1` task 060) |
 | Authors | Spaarke Engineering — `unified-access-control-r2` task 102 |
 | Supersedes | ADR-001's Azure Functions and Durable Functions provisions (ADR-001 Amendment A1); ADR-004's Durable Functions prohibition (ADR-004 Amendment A1) |
 | Amends | ADR-013 (placement pointers), ADR-036 (placement statement + runtime rules) |
@@ -13,6 +13,144 @@
 > **Single source of truth.** This ADR is the ONLY place the placement rule is stated in full. Every other
 > document states it by a one-line summary and a link here. `tests/Spaarke.ArchTests/WorkloadPlacementDocDriftTests.cs`
 > fails the build when a contradicting phrasing reappears outside a marked historical region.
+
+---
+
+## ✅ AMENDMENT 2026-12-08 — durable workflows: two hosts, one contract, routing by shape (§7)
+
+> **Path**: CLAUDE.md §6.5 **path B**. **Source**: owner decision 2026-12-06 ("two hosts, one contract"), recorded in
+> `projects/spaarke-ai-platform-consolidation-r1/notes/decisions.md#durable-host` and design §5.6; routing by shape
+> settled in that project's spec interview the same day (FR-26). Takes effect when the PR that carries it merges on the
+> owner's go, before or with the first runner PR (consolidation-r1 task 063).
+> **Scope**: §7 only. The placement decision, the signals, §5 and §6 are **unchanged**. Durable Task still runs in its
+> own host, never inside `Sprk.Bff.Api`.
+
+**Why.** §7 permitted Durable Task for multi-step orchestration and allowed a hand-rolled Service Bus + state machine
+only with a written reason. Intake's BFF runner is such a state machine: it runs NDA intake on dev today, with about
+450 tests, as ADR-004 job handlers. The owner decided that the BFF keeps the multi-step work it runs most efficiently,
+and that Durable Task takes the high-volume and complex work. This amendment is the written reason, and the rule that
+keeps two hosts from becoming two engines.
+
+**The rule.**
+- **One contract.** A multi-step durable workflow runs under the host-neutral durable-workflow contract (steps,
+  declared arguments, waits, cancel, results). Each workflow declares its host; moving it is configuration plus a
+  parity test, not a rewrite.
+- **Routing by shape.** A workflow runs on the **BFF durable runner** if its steps run one after another, with no
+  fan-out and no durable timers, and it stays under the volume cap ({cap: set by consolidation-r1 task 067}, from a dev
+  measurement). **Waits of any length are allowed**: a waiting run costs a stored row, so intake's attorney-approval
+  wait stays on the runner. **Anything else** (fan-out/fan-in, durable timers, volume above the cap) runs on
+  **Durable Task** in its own host. Steps that need BFF code still execute in the BFF as job handlers: Durable
+  orchestrates, the BFF executes.
+- **The BFF runner is frozen at the contract.** Arguments, cancel and the run record, nothing beyond. Its steps are
+  ADR-004 job handlers (job type 7 with `sprk_harnesskey`, ADR-036 path C); no document content in run payloads. A
+  workflow that needs fan-out, timers or a new kind of wait moves to Durable Task; the runner does not grow.
+- **One run record and one status API.** Both hosts write `sprk_playbookrun` through `PlaybookRunRecordStore`, with the
+  same failure categories and the same cancel. A caller cannot tell which host ran a workflow.
+- **No third host.** No other durable or multi-step workflow runtime inside `Sprk.Bff.Api`; a shrink-only ArchTest
+  stops new ones. Single-step or batch ADR-004 work (including chunked job handlers) is not a durable workflow, and the
+  §3 signals place it as before.
+
+**Unchanged.** Durable Task needs owner approval for any Durable Task Scheduler resource (§10) and a task hub per
+customer stamp (2026-09-28 amendment). No user token leaves its request (§5); the 2026-11-26 detached caller run is a
+separate exception and is not a durable workflow host.
+
+---
+
+## ✅ AMENDMENT 2026-11-26 (ACCEPTED) — a playbook run a user started may finish after its request (§3 B1, §5 MUST NOT)
+
+> **Path**: CLAUDE.md §6.5 **path B**. **Source**: owner decision D-030-run-model
+> (`projects/spaarkeai-mcp-bff-api-r2/notes/decisions.md`), 2026-11-26.
+> **Status**: **accepted.** The owner approved the approach (Option A) and gave security sign-off on 2026-11-26 (row 1a)
+> and 2026-11-30 (row 1b, D-032-adr052). The owner confirmed both rows on 2026-12-01, with the 50-minute revoke limit
+> and row 1b's shared-output limit. `unified-access-control-r2` reviewed the task 030 caller-path code, and on
+> 2026-12-01 this text. It lands with `spaarkeai-mcp-bff-api-r2` task 030 and takes effect when that merges.
+> **Scope**: one narrow exception to §5's token rule and to B1. The placement decision is **unchanged**, and so is
+> §6's impersonation.
+
+**Why.** Microsoft 365 Copilot (Chat and Cowork) expects an MCP tool call to answer in under 30 seconds
+(Microsoft's connector requirements). Spaarke's MCP host keeps no state between requests, so each tool call's request
+ends when the tool answers. A JPS playbook run takes minutes and acts as the user who started it: it reads
+documents and Dataverse through on-behalf-of (OBO) tokens exchanged from that user's request.
+
+The owner ruled that runs must finish inside Copilot, not be handed to the Spaarke Console. The rule before this
+amendment left three routes, and each fails:
+- **§6 impersonation:** it covers Dataverse only, not SharePoint Embedded document reads. It is not usable until
+  #988–#990 land, and it would need an engine change, which ADR-039 freezes.
+- **App-only:** ADR-028 A10 forbids it for a user's action. It would read data wider than the user may see.
+- **Cutting the run at the request's end:** this sends the user out of Copilot.
+
+**The exception: a detached caller run.** A JPS playbook run that a user started through an authenticated BFF request
+**MAY** continue in the same BFF process after that request has answered. It carries that user's own access token,
+so every read is still limited to what the user may see. Every one of these conditions must hold:
+
+1. **Which work.** Only a playbook run the user started. Any other kind of work needs a new row in this amendment,
+   with the owner's approval. The rows:
+
+   | Row | Work | Today | Added |
+   |---|---|---|---|
+   | 1a | A JPS engine run the user started | MCP `spaarke_run_playbook` | 2026-11-26 (D-030-run-model) |
+   | 1b | A Binding's composite capability the user started: a coded workflow, the ADR-039 2026-11-25 shape, acting on one record the caller may read and write | MCP `spaarke_get_matter_summary`, which generates a missing or expired matter summary | 2026-11-30 (owner, D-032-adr052; security sign-off "Yes option A") |
+
+   Both rows go through the same helper under the same seven conditions, caps and ArchTests. Row 1b is recorded on
+   the run record as a coded run that regards its record.
+   **Row 1b known limit (owner decisions D-032-internal, D-032-internal-gaps, D-032-finance-shared; owner rule 2026-12-01):** row 1b's output
+   is stored on the record, so it is shared, not caller-scoped. The matter summary is built from what the generating
+   user can see, including the matter's spend and documents narrower than the matter. Owner rule: anyone with Read on
+   the matter may read it, including content from any field or document related to it (so also a user without
+   `finance.read`). The external plane does not expose the column; nothing else limits who reads it. A future row whose output is stored on a record states its own rule for whose view the output may
+   carry.
+   **Both rows:** access is checked once, at start. A revoke during a run can take up to the 50-minute cap to apply
+   (the run's app-only SPE broker reads don't see it). The owner confirmed this on 2026-12-01.
+2. **One helper.** The run goes through the BFF's one shared detached-run helper, added by task 030.
+   - No other production code may build a detached `HttpContext` or copy the caller's `Authorization` header out
+     of a request.
+   - Existing code that does is the ratchet baseline:
+     - Compose's `ComposeProfileDispatcher` (#3224). It moves to the helper when next touched.
+     - `DecisionRouteCores` and `AssignTaskNotifier`. These scratch contexts carry no header.
+3. **Memory only.** The token lives only in that process's memory, on the detached context.
+   - It is never written to a store, a cache key, a queue, a log, telemetry, the run record or an exception message.
+   - The OBO tokens that MSAL derives stay in the caches they use today. That includes MSAL's own OBO cache, which
+     already holds refresh tokens today; this amendment adds no new store or lifetime to it.
+   - It is never handed to another host: no queue, job, Function or other process.
+4. **No leak into the original request.** The helper suppresses `ExecutionContext` flow before it detaches. Detaching
+   must not change the original request's `IHttpContextAccessor` (the defect in #3224).
+5. **Bounded.** The run is capped at **50 minutes**, and it ends when the app shuts down. The cap, not the token's
+   expiry, is what bounds the run.
+   - Token expiry is no guide: the caller's token may have only minutes left when the run starts.
+   - Delegated downstream tokens (Graph, Dataverse) are obtained at the start, while the request is still
+     authenticated.
+   - If a downstream token cannot be renewed during the run, the run ends as failed (`auth_expired`), possibly before
+     the cap. So does an expired assertion, or a consent or Conditional Access challenge. The run is never retried
+     app-only.
+   - Each user may have at most a small fixed number of detached runs in progress at once. A start beyond it is
+     refused with a clear reason. This limits how much exposure one user or one stolen token can build up.
+6. **Authorized first.** The run's authorization completes inside the original request, before the run starts
+   (ADR-028). The run acts only on the inputs that were authorized.
+7. **Visible.** The run's state is recorded on the run record, which the user can read. A run ended by the cap or by a
+   graceful shutdown is recorded as cancelled at once. A run lost to a crash, which leaves no final write, reads as
+   interrupted once the cap plus a margin has passed (about 60 minutes after it started); until then it reads as running.
+
+**Known limits (accepted):**
+- **Access is checked once, at start.** Access changes made during the run don't stop it: a removed share, a new No
+  Access entry or a newly set Restricted value. Reads that go through the BFF's app-only paths (the SharePoint
+  Embedded broker's document reads) still return data for up to the 50-minute cap. Dataverse reads made with the
+  user's token see such a change at once. Closing this gap would need an access recheck at each node in the engine,
+  and ADR-039 freezes the engine, so the cap is the bound.
+- **Which user.** Runs are keyed to the user's Entra object id alone. This holds because the MCP host accepts only
+  Spaarke-tenant tokens: `McpToolAuthorization.A10DenyReason` refuses any other `tid`, any issuer other than the exact
+  v2 issuer, and the home-directory (A9) and CIAM schemes. If the host ever accepts another tenant's tokens, runs must
+  be keyed on tenant plus object id (ADR-028 A9).
+
+**Not permitted under this exception:**
+- MSAL's long-running OBO sessions. They hold a refresh token that stays valid for up to 90 days, a larger exposure
+  than an access token that expires within the run's cap.
+- Any detached run started by a timer, a webhook or the system. Those stay app-only, or use §6 impersonation.
+
+**Enforced by:** ArchTests added with task 030, each with must-fire and must-not-fire controls:
+- In production code, a detached `HttpContext` may be built only in the shared helper and the baseline files above.
+- The caller's `Authorization` header may be read only in the token-acquisition (OBO) files and the shared helper. The
+  existing readers are a ratchet baseline.
+- At most **3 detached runs in progress per user** (`PlaybookRunLimits.MaxConcurrentRunsPerCaller`, per BFF instance; starts still being accepted count towards it). Enforced in the helper and tested there.
 
 ---
 
@@ -138,7 +276,7 @@ recorded in the Placement Justification (`.claude/constraints/bff-extensions.md`
 
 | # | Signal | Why |
 |---|---|---|
-| B1 | Needs the calling user's identity — OBO tokens, files the user wrote to SharePoint Embedded | Must run inside the user's request (`bff-extensions.md` Pattern 4) |
+| B1 | Needs the calling user's identity — OBO tokens, files the user wrote to SharePoint Embedded | Must run inside the user's request (`bff-extensions.md` Pattern 4). The one exception is a user-started playbook run (a JPS engine run or a Binding's composite capability), which may finish in the same BFF process under the 2026-11-26 amendment's conditions |
 | B2 | Uses a large share of BFF domain code | A Function cannot reference `Sprk.Bff.Api`; the code must first move to shared libraries |
 | B3 | Low volume, with the BFF's scale signal, identity and release cadence | Colocation is cheaper; Microsoft's partitioning guidance allows it |
 | B4 | Tied to a live request — streaming, chat, sub-500 ms responses | Latency coupling |
@@ -189,7 +327,10 @@ A workload moves out of the BFF when at least one F-signal is material **and** o
   that user outside the request is permitted only as §6's conditional impersonation (ADR-028 A5), which uses the
   host's own app-only identity and never the user's token. (Until 2026-09-15 this line read "run work that needs the
   calling user's identity outside the BFF request" — which, taken literally, forbade even a BFF job handler from
-  impersonating the user who started the work.)
+  impersonating the user who started the work.) **Exception (2026-11-26 amendment, row 1b added 2026-11-30):** a
+  playbook run that the user started (a JPS engine run, or a Binding's composite capability) may carry that user's
+  token, in the same process and through the shared detached-run helper only, under all seven of the amendment's
+  conditions.
 - **MUST NOT** add new Azure WebJobs.
 - **MUST NOT** add a new hand-rolled timer `BackgroundService` (§1).
 
@@ -218,6 +359,14 @@ hub keyed on `tenantId` cannot separate Model 1 customers, who all present Spaar
 Hand-rolled orchestration (Service Bus plus a state machine) remains permitted but needs a written reason in the
 Placement Justification.
 
+**Durable workflows: two hosts, one contract** (*amended 2026-12-08, see the amendment above*). A multi-step durable
+workflow runs under the host-neutral durable-workflow contract on one of two hosts, chosen by shape: the **BFF durable
+runner** when its steps run one after another with no fan-out and no durable timers and it stays under the volume cap
+({cap: set by consolidation-r1 task 067}) — waits of any length allowed — and **Durable Task** in its own host for
+everything else. The BFF runner is the written reason for its own state machine; its features are frozen at the
+contract (arguments, cancel, run record). Both hosts write one run record and answer one status and cancel API. No
+third durable or multi-step workflow runtime inside `Sprk.Bff.Api`.
+
 ### 8. Container Apps Jobs
 
 For heavy or long-running work that needs a custom runtime, OS tooling or execution beyond Functions limits —
@@ -231,6 +380,8 @@ including scheduled jobs. Identity, tenancy, deployment and observability rules 
 | A Dataverse change feed projected into AI Search, independent of any user request | F1, F2 | Azure Functions (Service Bus trigger) |
 | CPU-heavy processing of files the managed identity wrote | F2, F4 | Azure Functions — or the BFF while volume is low (tie-breaker) |
 | A multi-day provisioning run with manual gates | F5; fleet-scoped | Durable Task in the platform subscription |
+| An NDA intake: sequential steps and a wait for an attorney's approval, at moderate volume | Sequential, no fan-out, no timers, under the cap (§7, 2026-12-08) | The BFF durable runner |
+| Analysing a data room of hundreds of documents, then aggregating | Fan-out/fan-in (§7, 2026-12-08) | Durable Task; each document's AI step a BFF job |
 | Chat streaming | B1, B4 | BFF |
 
 The inventory of current workloads and their assessed placement lives in the evidence note, not here, so this ADR
@@ -289,12 +440,13 @@ does not go stale as the inventory changes.
 | `WorkloadPlacementGuardTests` — timer ratchet | No new hand-rolled timer `BackgroundService`; the allow-listed existing set may only shrink |
 | `WorkloadPlacementGuardTests` — host-neutrality | `IScheduledJob` implementations do not depend on `ScheduledJobHost`, `IBackgroundJobStore` or `ScheduledJobRegistry` |
 | `WorkloadPlacementGuardTests` — Functions projects | A project referencing the Functions worker SDK lives under `src/server/functions/`, does not reference `Sprk.Bff.Api`, uses no confidential-client, client-assertion, certificate-credential or OBO types, and impersonates only through the shared `Spaarke.Dataverse` helper |
+| `NoThirdDurableHostGuardTests` (2026-12-08 amendment) | No third durable runtime in the BFF: only intake's runner (`IntakeRunJobHandler` and its engine completion and timeout handlers) continues a run across job deliveries; the named baseline is empty and only shrinks. The BFF durable runner extraction (consolidation-r1 task 063) updates the allowed list in the same change |
 | Credential guards and I2/I3 tenant-isolation ArchTests | Cover Functions projects automatically, because they scan `src/server/**`. As of 2026-09-13, I4–I6 scan BFF and shared paths and are widened by the first Function's setup (§10) |
 | Placement Justification + `code-review` / `adr-check` | Host recorded with signals and costs; routing to ADR-052 / ADR-036 / ADR-004 |
 
 **Review checklist**
 - [ ] Host chosen with §3 signals and §4 costs recorded; tie-breaker applied where close
-- [ ] The caller's token never leaves the BFF request; any impersonation meets §6's conditions (BFF-initiated work, BFF-written requester field, shared helper)
+- [ ] The caller's token never leaves the BFF request, except a user-started playbook run (amendment rows 1a and 1b) through the shared detached-run helper under the 2026-11-26 amendment (same process, memory only, 50-minute cap); any impersonation meets §6's conditions (BFF-initiated work, BFF-written requester field, shared helper)
 - [ ] Scheduled work that must not run concurrently gets one dispatch per schedule (timer trigger or lease)
 - [ ] Handlers idempotent with an atomic per-unit claim; dead-letter queue monitored
 - [ ] For a Function: §6 guardrails met (Flex, tenancy row, managed identity app-only, impersonation only per §6's conditions, no secrets, sender validation, Bicep, Key Vault, telemetry, shared code only) and §10 approval obtained where required

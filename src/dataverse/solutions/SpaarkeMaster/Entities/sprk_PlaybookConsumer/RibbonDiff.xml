@@ -1,14 +1,111 @@
 ﻿<?xml version="1.0" encoding="utf-8"?>
 <RibbonDiffXml xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
-  <CustomActions />
+  <CustomActions>
+    <CustomAction Id="sprk.ThemeSwitch.sprk_playbookconsumer.Form.CustomAction" Location="Mscrm.Form.sprk_playbookconsumer.MainTab.ExportData.Controls._children" Sequence="1000">
+      <CommandUIDefinition>
+        <FlyoutAnchor Id="sprk.ThemeSwitch.sprk_playbookconsumer.Form.Flyout" Sequence="1000" Command="sprk.ThemeSwitch.sprk_playbookconsumer.Command" LabelText="$LocLabels:sprk.ThemeSwitch.sprk_playbookconsumer.Flyout.Label" Alt="$LocLabels:sprk.ThemeSwitch.sprk_playbookconsumer.Flyout.Label" ToolTipTitle="$LocLabels:sprk.ThemeSwitch.sprk_playbookconsumer.Flyout.Label" ToolTipDescription="$LocLabels:sprk.ThemeSwitch.sprk_playbookconsumer.Flyout.ToolTipDescription" Image16by16="$webresource:sprk_ThemeMenu16.svg" Image32by32="$webresource:sprk_ThemeMenu32.svg" ModernImage="$webresource:sprk_ThemeMenu16.svg" PopulateDynamically="false" TemplateAlias="o1">
+          <Menu Id="sprk.ThemeSwitch.sprk_playbookconsumer.Form.Menu">
+            <MenuSection Id="sprk.ThemeSwitch.sprk_playbookconsumer.Form.Section" Title="$LocLabels:sprk.ThemeSwitch.sprk_playbookconsumer.Section.Title" Sequence="10" DisplayMode="Menu16">
+              <Controls Id="sprk.ThemeSwitch.sprk_playbookconsumer.Form.Controls">
+                <Button Id="sprk.ThemeSwitch.sprk_playbookconsumer.Form.Light" Command="sprk.ThemeSwitch.sprk_playbookconsumer.SetLight" LabelText="$LocLabels:sprk.ThemeSwitch.sprk_playbookconsumer.Light.Label" Alt="$LocLabels:sprk.ThemeSwitch.sprk_playbookconsumer.Light.Label" ToolTipTitle="$LocLabels:sprk.ThemeSwitch.sprk_playbookconsumer.Light.Label" ToolTipDescription="$LocLabels:sprk.ThemeSwitch.sprk_playbookconsumer.Light.ToolTipDescription" Image16by16="$webresource:sprk_ThemeLight16.svg" ModernImage="$webresource:sprk_ThemeLight16.svg" Sequence="20" />
+                <Button Id="sprk.ThemeSwitch.sprk_playbookconsumer.Form.Dark" Command="sprk.ThemeSwitch.sprk_playbookconsumer.SetDark" LabelText="$LocLabels:sprk.ThemeSwitch.sprk_playbookconsumer.Dark.Label" Alt="$LocLabels:sprk.ThemeSwitch.sprk_playbookconsumer.Dark.Label" ToolTipTitle="$LocLabels:sprk.ThemeSwitch.sprk_playbookconsumer.Dark.Label" ToolTipDescription="$LocLabels:sprk.ThemeSwitch.sprk_playbookconsumer.Dark.ToolTipDescription" Image16by16="$webresource:sprk_ThemeDark16.svg" ModernImage="$webresource:sprk_ThemeDark16.svg" Sequence="30" />
+              </Controls>
+            </MenuSection>
+          </Menu>
+        </FlyoutAnchor>
+      </CommandUIDefinition>
+    </CustomAction>
+    <CustomAction Id="sprk.ThemeSwitch.sprk_playbookconsumer.Grid.CustomAction" Location="Mscrm.HomepageGrid.sprk_playbookconsumer.MainTab.ExportData.Controls._children" Sequence="1000">
+      <CommandUIDefinition>
+        <FlyoutAnchor Id="sprk.ThemeSwitch.sprk_playbookconsumer.Grid.Flyout" Sequence="1000" Command="sprk.ThemeSwitch.sprk_playbookconsumer.Command" LabelText="$LocLabels:sprk.ThemeSwitch.sprk_playbookconsumer.Flyout.Label" Alt="$LocLabels:sprk.ThemeSwitch.sprk_playbookconsumer.Flyout.Label" ToolTipTitle="$LocLabels:sprk.ThemeSwitch.sprk_playbookconsumer.Flyout.Label" ToolTipDescription="$LocLabels:sprk.ThemeSwitch.sprk_playbookconsumer.Flyout.ToolTipDescription" Image16by16="$webresource:sprk_ThemeMenu16.svg" Image32by32="$webresource:sprk_ThemeMenu32.svg" ModernImage="$webresource:sprk_ThemeMenu16.svg" PopulateDynamically="false" TemplateAlias="o1">
+          <Menu Id="sprk.ThemeSwitch.sprk_playbookconsumer.Grid.Menu">
+            <MenuSection Id="sprk.ThemeSwitch.sprk_playbookconsumer.Grid.Section" Title="$LocLabels:sprk.ThemeSwitch.sprk_playbookconsumer.Section.Title" Sequence="10" DisplayMode="Menu16">
+              <Controls Id="sprk.ThemeSwitch.sprk_playbookconsumer.Grid.Controls">
+                <Button Id="sprk.ThemeSwitch.sprk_playbookconsumer.Grid.Light" Command="sprk.ThemeSwitch.sprk_playbookconsumer.SetLight" LabelText="$LocLabels:sprk.ThemeSwitch.sprk_playbookconsumer.Light.Label" Alt="$LocLabels:sprk.ThemeSwitch.sprk_playbookconsumer.Light.Label" ToolTipTitle="$LocLabels:sprk.ThemeSwitch.sprk_playbookconsumer.Light.Label" ToolTipDescription="$LocLabels:sprk.ThemeSwitch.sprk_playbookconsumer.Light.ToolTipDescription" Image16by16="$webresource:sprk_ThemeLight16.svg" ModernImage="$webresource:sprk_ThemeLight16.svg" Sequence="20" />
+                <Button Id="sprk.ThemeSwitch.sprk_playbookconsumer.Grid.Dark" Command="sprk.ThemeSwitch.sprk_playbookconsumer.SetDark" LabelText="$LocLabels:sprk.ThemeSwitch.sprk_playbookconsumer.Dark.Label" Alt="$LocLabels:sprk.ThemeSwitch.sprk_playbookconsumer.Dark.Label" ToolTipTitle="$LocLabels:sprk.ThemeSwitch.sprk_playbookconsumer.Dark.Label" ToolTipDescription="$LocLabels:sprk.ThemeSwitch.sprk_playbookconsumer.Dark.ToolTipDescription" Image16by16="$webresource:sprk_ThemeDark16.svg" ModernImage="$webresource:sprk_ThemeDark16.svg" Sequence="30" />
+              </Controls>
+            </MenuSection>
+          </Menu>
+        </FlyoutAnchor>
+      </CommandUIDefinition>
+    </CustomAction>
+  </CustomActions>
   <Templates>
     <RibbonTemplates Id="Mscrm.Templates"></RibbonTemplates>
   </Templates>
-  <CommandDefinitions />
+  <CommandDefinitions>
+    <CommandDefinition Id="sprk.ThemeSwitch.sprk_playbookconsumer.Command">
+      <EnableRules>
+        <EnableRule Id="sprk.ThemeSwitch.sprk_playbookconsumer.EnableRule" />
+      </EnableRules>
+      <DisplayRules />
+      <Actions />
+    </CommandDefinition>
+    <CommandDefinition Id="sprk.ThemeSwitch.sprk_playbookconsumer.SetDark">
+      <EnableRules />
+      <DisplayRules />
+      <Actions>
+        <JavaScriptFunction Library="$webresource:sprk_ThemeMenu.js" FunctionName="Spaarke.Theme.setTheme">
+          <StringParameter Value="dark" />
+          <CrmParameter Value="PrimaryControl" />
+        </JavaScriptFunction>
+      </Actions>
+    </CommandDefinition>
+    <CommandDefinition Id="sprk.ThemeSwitch.sprk_playbookconsumer.SetLight">
+      <EnableRules />
+      <DisplayRules />
+      <Actions>
+        <JavaScriptFunction Library="$webresource:sprk_ThemeMenu.js" FunctionName="Spaarke.Theme.setTheme">
+          <StringParameter Value="light" />
+          <CrmParameter Value="PrimaryControl" />
+        </JavaScriptFunction>
+      </Actions>
+    </CommandDefinition>
+  </CommandDefinitions>
   <RuleDefinitions>
     <TabDisplayRules />
     <DisplayRules />
-    <EnableRules />
+    <EnableRules>
+      <EnableRule Id="sprk.ThemeSwitch.sprk_playbookconsumer.EnableRule">
+        <CustomRule FunctionName="Spaarke.Theme.isEnabled" Library="$webresource:sprk_ThemeMenu.js" Default="true" />
+      </EnableRule>
+    </EnableRules>
   </RuleDefinitions>
-  <LocLabels />
+  <LocLabels>
+    <LocLabel Id="sprk.ThemeSwitch.sprk_playbookconsumer.Dark.Label">
+      <Titles>
+        <Title description="Dark" languagecode="1033" />
+      </Titles>
+    </LocLabel>
+    <LocLabel Id="sprk.ThemeSwitch.sprk_playbookconsumer.Dark.ToolTipDescription">
+      <Titles>
+        <Title description="Dark background with light text" languagecode="1033" />
+      </Titles>
+    </LocLabel>
+    <LocLabel Id="sprk.ThemeSwitch.sprk_playbookconsumer.Flyout.Label">
+      <Titles>
+        <Title description="Dark Mode" languagecode="1033" />
+      </Titles>
+    </LocLabel>
+    <LocLabel Id="sprk.ThemeSwitch.sprk_playbookconsumer.Flyout.ToolTipDescription">
+      <Titles>
+        <Title description="Choose your preferred color theme" languagecode="1033" />
+      </Titles>
+    </LocLabel>
+    <LocLabel Id="sprk.ThemeSwitch.sprk_playbookconsumer.Light.Label">
+      <Titles>
+        <Title description="Light" languagecode="1033" />
+      </Titles>
+    </LocLabel>
+    <LocLabel Id="sprk.ThemeSwitch.sprk_playbookconsumer.Light.ToolTipDescription">
+      <Titles>
+        <Title description="Light background with dark text" languagecode="1033" />
+      </Titles>
+    </LocLabel>
+    <LocLabel Id="sprk.ThemeSwitch.sprk_playbookconsumer.Section.Title">
+      <Titles>
+        <Title description="Color Theme" languagecode="1033" />
+      </Titles>
+    </LocLabel>
+  </LocLabels>
 </RibbonDiffXml>

@@ -41,23 +41,23 @@ The key architectural decision is **context-agnosticism**: no component may refe
 | Types | `src/types/` | 15 type definition files: Dataset, Command, Configuration, FetchXml, Lookup, WebApiLike, etc. |
 | Hooks | `src/hooks/` | 19 shared hooks: `useDatasetMode`, `useVirtualization`, `useTheme`, `useSseStream`, `useAiSummary`, `useForceSimulation`, `useSlashCommands`, `useTwoPanelLayout`, etc. |
 | Services | `src/services/` | `EntityCreationService`, `FetchXmlService`, `ViewService`, `ConfigurationService`, `SprkChatBridge`, `FieldMappingService`, `PolymorphicResolverService`, `renderMarkdown` |
-| Utils | `src/utils/` | `xrmContext` (Xrm frame-walk), `themeDetection` (PCF theme bridging), `themeStorage` (localStorage + Dataverse sync), `parseDataParams`, `logger`, `lookupMatching`, `relationshipColors` |
+| Utils | `src/utils/` | `xrmContext` (Xrm frame-walk), `themeStorage` (the only theme module: stored choice, listeners, Dataverse sync), `parseDataParams`, `logger`, `lookupMatching`, `relationshipColors` |
 
 ## Data Flow
 
 ### Theming Flow (PCF Controls)
 
-1. PCF `updateView` receives platform `context` with `fluentDesignLanguage.tokenTheme`
-2. `detectTheme(context, themeMode)` resolves Fluent v9 Theme (Host, Spaarke brand, or Auto)
-3. `getEffectiveDarkMode(context)` checks: localStorage preference -> platform context -> navbar DOM -> default light
-4. Component renders inside `<FluentProvider theme={resolvedTheme}>`
+1. The PCF host calls `usePcfTheme(context)` (from `@spaarke/ui-components/dist/pcf-safe`)
+2. The theme comes only from the stored Spaarke choice (`localStorage['spaarke-theme']`): `'dark'` is dark, anything else or nothing is light; no platform, navbar or OS input
+3. The hook follows the same-tab `spaarke-theme-change` event and the cross-tab `storage` event, so a change applies without a reload
+4. Component renders inside `<FluentProvider theme={theme}>` with `colorScheme` set from `isDark`
 
 ### Theming Flow (Code Pages)
 
-1. `resolveCodePageTheme()` checks: localStorage -> URL flags -> navbar DOM -> default light
+1. `resolveCodePageTheme()` reads the stored Spaarke choice only (`'dark'` is dark, anything else light) and sets the root `color-scheme`
 2. `setupCodePageThemeListener(onChange)` subscribes to `storage` events and `spaarke-theme-change` custom events
-3. Theme changes persist to Dataverse via `syncThemeFromDataverse()` / `persistThemeToDataverse()` for cross-device sync
-4. `applyMdaTheme()` toggles the MDA dark mode URL flag and reloads the top-level frame
+3. `useTheme({ webApi, userId })` syncs with Dataverse on load (newer of Dataverse and local wins) and saves on change (`syncThemeFromDataverse()` / `persistThemeToDataverse()`)
+4. `applyMdaTheme()` sets the MDA dark-mode URL flag through `buildMdaThemeUrl()` and reloads the top window, only when it is a model-driven app (`/main.aspx`)
 
 ### Wizard Composition Flow
 

@@ -1,0 +1,58 @@
+{
+  "schemaVersion": "1.0",
+  "catalogId": "US-TM",
+  "description": "Test fixture (task 108). SYNTHETIC - not legal content. The renewal Task type with its completion Actions (design 8.8, FR-07), a milestone Action and the loop fixtures' Action types.",
+  "assurance": "authored-draft",
+  "actionTypes": [
+    {
+      "code": "US.TM.RENEWAL.FILED",
+      "label": "Renewal filed",
+      "kind": "completion",
+      "scope": { "offices": ["US"], "ipTypes": ["TRADEMARK"] }
+    },
+    {
+      "code": "US.TM.RENEWAL.LAPSE.INSTRUCTED",
+      "label": "Instructed to let the registration lapse",
+      "kind": "completion",
+      "scope": { "offices": ["US"], "ipTypes": ["TRADEMARK"] }
+    },
+    {
+      "code": "US.TM.REGISTERED",
+      "label": "Mark registered",
+      "kind": "milestone",
+      "scope": { "offices": ["US"], "ipTypes": ["TRADEMARK"] },
+      "recordsFact": "asset.dates.registration"
+    },
+    {
+      "code": "XX.LOOP.WINDOW.LAPSED",
+      "label": "Loop fixture: window lapsed",
+      "kind": "system",
+      "scope": { "offices": ["ANY"], "ipTypes": ["TRADEMARK"] }
+    },
+    {
+      "code": "XX.LOOP.EVENT.RECORDED",
+      "label": "Loop fixture: event recorded",
+      "kind": "system",
+      "scope": { "offices": ["ANY"], "ipTypes": ["TRADEMARK"] }
+    }
+  ],
+  "taskTypes": [
+    {
+      "code": "TM.RENEWAL",
+      "label": "File the renewal",
+      "category": "renewal",
+      "completionOutcomes": [
+        { "outcome": "Completed", "completionAction": "US.TM.RENEWAL.FILED" },
+        { "outcome": "Abandoned", "completionAction": "US.TM.RENEWAL.LAPSE.INSTRUCTED" },
+        { "outcome": "Waived" },
+        { "outcome": "NotApplicable" }
+      ]
+    },
+    {
+      "code": "XX.LOOP.WINDOW",
+      "label": "Loop fixture: window",
+      "category": "watch",
+      "completionOutcomes": [{ "outcome": "Completed" }]
+    }
+  ]
+}

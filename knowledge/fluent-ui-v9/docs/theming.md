@@ -1,7 +1,7 @@
 ---
 source: https://github.com/microsoft/fluentui/blob/master/apps/public-docsite-v9/src/Concepts/Theming.mdx
-upstream_commit: 0aa62de59fe5845eeba40c9028d527fd93d88f27
-fetched: 2026-05-26
+upstream_commit: 986bf2cb33b915b776f95de1cc3f1db5158dd35a
+fetched: 2026-12-11
 summary: Full theming reference — FluentProvider, tokens-not-CSS-vars rule, 5 built-in themes, custom brand ramps, overriding tokens, extending with new tokens.
 loadWhen: deep drill-down on theme construction OR designing a Spaarke brand theme. Routine theming work covered by patterns/ui/fluent-v9-theming.md.
 ---
@@ -113,6 +113,8 @@ export const customLightTheme: Theme = {
   colorNeutralForeground1: '#555', // overriden token
 };
 ```
+
+> **Added upstream (re-checked 2026-12-11):** theme serialization writes `<`, `>`, `{`, `}`, `;` and `\` in token names and values as CSS escapes, so a token cannot leave its declaration, the generated rule or the surrounding `<style>` tag. Other characters are kept, so values such as quoted font-family lists, `var(--custom-color, rgb(0 0 0))` and `oklch(from var(--custom-color) l c h / 0.5)` keep working.
 
 ### Extending theme with new tokens
 

@@ -1,0 +1,110 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task id="002" project="bff-test-host-sharing-r1">
+  <metadata>
+    <title>Reverse-order orderer and leak-check runner</title>
+    <phase>0 Building blocks and guards</phase>
+    <gate>startable</gate>
+    <status>completed</status>
+    <rigor>FULL</rigor>
+    <rigor-reason>Creates new C# test code under tests/** and a new script (root CLAUDE.md section 8)</rigor-reason>
+    <model-tier>sonnet</model-tier>
+    <model-tier-reason>Small, well-specified test-only orderer plus a runner script; no architectural judgment</model-tier-reason>
+    <effort>high</effort>
+    <parallel-group>A</parallel-group>
+    <parallel-safe>true</parallel-safe>
+    <deps>none</deps>
+    <tags>testing, integration-test</tags>
+    <estimated-effort>2-3 hours</estimated-effort>
+  </metadata>
+
+  <prompt>Add a test-only reverse-order ITestCaseOrderer that is inactive unless an environment variable selects it, and a runner script that runs given test classes normally, reversed and each test alone and reports whether the three outcomes are identical (FR-08).</prompt>
+  <role>SPAARKE platform developer. Follow ADRs strictly. Expert in xUnit 2.9 extensibility (ITestCaseOrderer) and PowerShell 7 scripting around dotnet test and TRX.</role>
+  <goal>ReverseOrderTestCaseOrderer and scripts/quality/Invoke-TestLeakCheck.ps1 exist; with the variable unset, test order is xUnit's default; the script prints an identical/different verdict with the differing tests.</goal>
+
+  <context>
+    <background>FR-08 and design section 4.5 (leak check). Reuse scan row 5: no ITestCaseOrderer exists in tests/**. The nightly reverse-order leg (task 043) reuses the same orderer.</background>
+    <relevant-files>
+      <file role="new">tests/unit/Sprk.Bff.Api.Tests/TestInfrastructure/SharedHost/ReverseOrderTestCaseOrderer.cs</file>
+      <file role="new">tests/unit/Sprk.Bff.Api.Tests/TestInfrastructure/SharedHost/ReverseOrderTestCaseOrdererTests.cs</file>
+      <file role="new">scripts/quality/Invoke-TestLeakCheck.ps1</file>
+      <file role="canonical-reference">tests/unit/Sprk.Bff.Api.Tests/TestInfrastructure/TestHostStartLedger.cs</file>
+    </relevant-files>
+  </context>
+
+  <constraints>
+    <constraint source="project">With the selecting environment variable unset, the orderer returns xUnit's default order (delegates to DefaultTestCaseOrderer), so normal runs and CI are unaffected.</constraint>
+    <constraint source="project">The orderer and the script create no process-local shared resource; the script writes only under a caller-given or per-run temp directory with a unique name (NFR-01).</constraint>
+    <constraint source="ADR-038">The orderer's control tests contain no Stopwatch, DateTime.UtcNow or Task.Delay.</constraint>
+    <constraint source="project">No existing test changes; no file under src/** changes.</constraint>
+  </constraints>
+
+  <knowledge>
+    <files>
+      <file>.claude/constraints/testing.md</file>
+      <file>.claude/patterns/testing/unit-test-structure.md</file>
+      <file>.claude/patterns/testing/mocking-patterns.md</file>
+      <file>.claude/patterns/testing/integration-tests.md</file>
+      <file>docs/adr/ADR-038-testing-strategy.md</file>
+      <file>docs/standards/TEST-ARCHITECTURE.md</file>
+      <file>tests/CLAUDE.md</file>
+      <file>projects/bff-test-host-sharing-r1/CLAUDE.md</file>
+      <file>projects/bff-test-host-sharing-r1/spec.md</file>
+      <file>projects/bff-test-host-sharing-r1/design.md</file>
+      <file>projects/bff-test-host-sharing-r1/notes/reuse-scan.md</file>
+      <file>.claude/FAILURE-MODES.md</file>
+    </files>
+    <patterns>
+      <pattern name="hosting-startup opt-in by environment variable" location="tests/unit/Sprk.Bff.Api.Tests/TestInfrastructure/TestHostStartLedger.cs">Inactive unless an environment variable is set; per process, shares nothing.</pattern>
+    </patterns>
+  </knowledge>
+
+  <steps mode="directional">
+    <step order="1">Implement ReverseOrderTestCaseOrderer and register it assembly-wide so it only reverses when the variable (e.g. SPRK_TEST_ORDER=reverse) is set; document the variable in the file header.</step>
+    <step order="2">Write ReverseOrderTestCaseOrdererTests: unset variable keeps default order; set variable reverses it.</step>
+    <step order="3">Write Invoke-TestLeakCheck.ps1 (parameters: class FQN list, optional project path; uses --no-build when asked): run 1 normal, run 2 reversed, run 3 each test alone (list tests from the TRX of run 1); compare per-test outcomes; print a table and exit non-zero on any difference. Put the procedure (when to run, how to read the output, LFS exclusions) in the script's comment-based help.</step>
+    <step order="4">Must-fire evidence (not committed): in a scratch copy, add two tests where the second passes only after the first wrote shared state; show the script reports a difference; delete the scratch tests. Record the output in task notes.</step>
+    <step order="5">Run dotnet test --filter FullyQualifiedName~ReverseOrder and the script against one existing class fixture class (e.g. CommunicationRecordAuthorizationContractTests) to show identical results.</step>
+    <step order="6">Update tasks/TASK-INDEX.md in the project worktree: change this task's status cell to ✅ [done] (the bracketed ASCII token is mandatory) and set this POML's status to completed; run pwsh scripts/check-task-status-drift.ps1.</step>
+    <step order="7">If anything deviated from this POML, record it in projects/bff-test-host-sharing-r1/notes/ (task notes file).</step>
+  </steps>
+
+  <escalation>
+    <trigger>If xUnit 2.9 cannot select an assembly-level orderer by environment variable without changing every test class, STOP and escalate with the options rather than editing test classes.</trigger>
+  </escalation>
+
+  <justification>
+    <existing>Reuse scan row 5 (notes/reuse-scan.md): Grep 'ITestCaseOrderer|ITestCollectionOrderer' over tests/** found none; no leak-check script under scripts/ (Glob scripts/**/*Leak*). CAPABILITY-INDEX: no row.</existing>
+    <extension>No: nothing exists to extend; the ledger's environment-variable opt-in pattern is reused.</extension>
+    <cost-of-doing-nothing>Without it there is no evidence that a shared host does not leak state between tests (FR-08 acceptance cannot be shown in any conversion PR).</cost-of-doing-nothing>
+  </justification>
+
+  <tools>
+    <tool name="dotnet">Build and test Sprk.Bff.Api.Tests and Spaarke.ArchTests</tool>
+    <tool name="pwsh">Leak-check runner, drift check, POML lint</tool>
+    <tool name="gh">PR creation and CI run history</tool>
+    <tool name="terminal">git (no checkout/stash in the project worktree), ledger counting</tool>
+  </tools>
+
+  <outputs>
+    <output type="code">tests/unit/Sprk.Bff.Api.Tests/TestInfrastructure/SharedHost/ReverseOrderTestCaseOrderer.cs</output>
+    <output type="test">tests/unit/Sprk.Bff.Api.Tests/TestInfrastructure/SharedHost/ReverseOrderTestCaseOrdererTests.cs</output>
+    <output type="code">scripts/quality/Invoke-TestLeakCheck.ps1</output>
+  </outputs>
+
+  <acceptance-criteria>
+    <criterion testable="true">Given the selecting variable unset, when the suite runs, then the order equals xUnit's default (control test).</criterion>
+    <criterion testable="true">Given the variable set, then the test cases of a class run in reverse of the default order (control test).</criterion>
+    <criterion testable="true">Must-fire: given a scratch pair of order-dependent tests, the script reports a difference and exits non-zero (output recorded in task notes; scratch tests not committed).</criterion>
+    <criterion testable="true">Must-not-fire: given an existing class-fixture class with independent tests, the script reports identical outcomes and exits 0.</criterion>
+    <criterion testable="true">Negative: with the variable unset, the full Sprk.Bff.Api.Tests run order and results are unchanged (no existing test edited; no src/** change).</criterion>
+    <criterion testable="true">The script's comment-based help states the three runs, how differences are reported, and that Git LFS corpus failures identical in all three runs are listed, not counted.</criterion>
+    <criterion testable="true">Test scope: the orderer's two modes (default, reversed); the script is verified by the recorded must-fire and must-not-fire runs; nothing beyond without a one-line justification.</criterion>
+  </acceptance-criteria>
+
+  <notes>Each-test-alone runs can be slow for large classes; the script may accept a -MaxTests guard but must default to all tests. Use a unique temp directory per run (no fixed path).</notes>
+
+  <execution>
+    <skill>.claude/skills/task-execute/SKILL.md</skill>
+    <protocol>Before starting, load all files listed in &lt;knowledge&gt;&lt;files&gt;. Follow task-execute for the pre-execution checklist. Conversion tasks follow projects/bff-test-host-sharing-r1/notes/conversion-procedure.md.</protocol>
+  </execution>
+</task>

@@ -1,0 +1,93 @@
+{
+  "schemaVersion": "1.0",
+  "id": "NTC-PAT-FILING-007",
+  "synthetic": true,
+  "channel": "email",
+  "email": {
+    "from": "USPTO Patent Center Notices <no-reply@notices.uspto.example>",
+    "to": [
+      "docketing@tavistock-rune.example"
+    ],
+    "sentAt": "2026-06-15T15:49:00Z",
+    "subject": "[FLRCPT.O] Application 19466594 - Application Filing Receipt",
+    "body": "A new communication has been issued for application 19466594.\nType: Application Filing Receipt\nDocument code: FLRCPT.O\nDate: 2026-06-15\nFiling date 2026-05-18; 24 claims.\n\nThis message was generated automatically. The official document is available in your account."
+  },
+  "label": {
+    "kind": "positive",
+    "actionTypeCode": "US.PAT.FILING.RECEIPT",
+    "ipType": "PATENT",
+    "office": "US",
+    "recognition": {
+      "expected": "documentCode",
+      "signals": [
+        {
+          "kind": "ifwDocumentCode",
+          "value": "FLRCPT.O",
+          "span": {
+            "part": "email.subject",
+            "start": 1,
+            "end": 9,
+            "text": "FLRCPT.O"
+          }
+        },
+        {
+          "kind": "titlePhrase",
+          "value": "Application Filing Receipt",
+          "span": {
+            "part": "email.subject",
+            "start": 34,
+            "end": 60,
+            "text": "Application Filing Receipt"
+          }
+        }
+      ]
+    },
+    "baseDate": {
+      "kind": "mailDate",
+      "value": "2026-06-15",
+      "span": {
+        "part": "email.body",
+        "start": 125,
+        "end": 135,
+        "text": "2026-06-15"
+      }
+    },
+    "fields": [
+      {
+        "name": "filingDate",
+        "value": "2026-05-18",
+        "span": {
+          "part": "email.body",
+          "start": 148,
+          "end": 158,
+          "text": "2026-05-18"
+        }
+      },
+      {
+        "name": "claimsCount",
+        "value": 24,
+        "span": {
+          "part": "email.body",
+          "start": 160,
+          "end": 162,
+          "text": "24"
+        }
+      }
+    ],
+    "assetMatch": {
+      "numberKind": "applicationNumber",
+      "normalised": "19466594",
+      "span": {
+        "part": "email.subject",
+        "start": 23,
+        "end": 31,
+        "text": "19466594"
+      }
+    },
+    "variant": [
+      "notification-email",
+      "iso-date",
+      "number-gap-noise"
+    ]
+  }
+}

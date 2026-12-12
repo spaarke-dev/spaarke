@@ -405,7 +405,8 @@ public class AiTelemetry : IDisposable
     /// <param name="outputTokens">Completion token count reported by the model.</param>
     /// <param name="source">"loop" (agent-turn streaming usage) or "executor" (prompted-executor completions).</param>
     /// <param name="model">Optional model/deployment name.</param>
-    /// <param name="entryPath">Optional entry path override; defaults to the ambient scope's.</param>
+    /// <param name="entryPath">Optional entry path override; defaults to the ambient scope's, or to
+    /// <see cref="AiMeteringContext.EntryPathBackground"/> when there is no scope and no explicit identity (#3557).</param>
     public void RecordMeteredTokens(
         string? tenantId,
         string? userId,
@@ -418,7 +419,10 @@ public class AiTelemetry : IDisposable
         var scope = AiMeteringContext.Current;
         tenantId ??= scope?.TenantId;
         userId ??= scope?.UserId;
-        entryPath ??= scope?.EntryPath;
+        // #3557: no scope and no explicit attribution means work under no request (a queue or scheduled job).
+        // Label it, so a background fact is not indistinguishable from a seam that forgot its scope.
+        entryPath ??= scope?.EntryPath
+            ?? (tenantId is null && userId is null ? AiMeteringContext.EntryPathBackground : null);
 
         if (inputTokens <= 0 && outputTokens <= 0)
         {

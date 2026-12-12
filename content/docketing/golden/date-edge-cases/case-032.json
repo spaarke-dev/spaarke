@@ -1,0 +1,134 @@
+{
+  "schemaVersion": "golden-case-v1",
+  "id": "case-032",
+  "title": "Hague deferment: 30 months from the earlier of filing or priority; shorter by declaration; not available when the US is designated",
+  "category": "extensions-grace-remedies",
+  "origin": {
+    "kind": "research-3.3",
+    "item": "32"
+  },
+  "jurisdiction": "WO",
+  "assurance": "authored-draft",
+  "status": "active",
+  "phase": 1,
+  "operatorChain": [
+    {
+      "op": "anchor",
+      "from": "priorityDate",
+      "as": "priority"
+    },
+    {
+      "op": "anchor",
+      "from": "filingDate",
+      "as": "filing"
+    },
+    {
+      "op": "earliestOf",
+      "refs": [
+        "priority",
+        "filing"
+      ]
+    },
+    {
+      "op": "plus",
+      "period": "P30M"
+    },
+    {
+      "op": "roll",
+      "mode": "none"
+    }
+  ],
+  "inputs": {
+    "dates": {
+      "priorityDate": "2025-03-10",
+      "filingDate": "2025-08-20"
+    },
+    "calendarKnownAt": "2026-12-08T00:00:00Z",
+    "facts": {
+      "designatesUS": false
+    }
+  },
+  "calendarRefs": [],
+  "expected": {
+    "computed": "2027-09-10",
+    "rolled": "2027-09-10",
+    "rollReason": "roll none (end of deferment is a publication date, not a time limit)"
+  },
+  "variants": [
+    {
+      "key": "declared-12m",
+      "title": "Designated party declared a 12-month maximum",
+      "inputs": {
+        "dates": {
+          "priorityDate": "2025-03-10",
+          "filingDate": "2025-08-20"
+        },
+        "calendarKnownAt": "2026-12-08T00:00:00Z",
+        "facts": {
+          "designatesUS": false,
+          "declaredMaximumDeferment": "P12M"
+        }
+      },
+      "operatorChain": [
+        {
+          "op": "anchor",
+          "from": "priorityDate",
+          "as": "priority"
+        },
+        {
+          "op": "anchor",
+          "from": "filingDate",
+          "as": "filing"
+        },
+        {
+          "op": "earliestOf",
+          "refs": [
+            "priority",
+            "filing"
+          ]
+        },
+        {
+          "op": "plus",
+          "period": "P12M"
+        },
+        {
+          "op": "roll",
+          "mode": "none"
+        }
+      ],
+      "expected": {
+        "computed": "2026-03-10",
+        "rolled": "2026-03-10",
+        "rollReason": "roll none"
+      }
+    },
+    {
+      "key": "us-designated",
+      "title": "US designated: deferment not available",
+      "inputs": {
+        "dates": {
+          "priorityDate": "2025-03-10",
+          "filingDate": "2025-08-20"
+        },
+        "calendarKnownAt": "2026-12-08T00:00:00Z",
+        "facts": {
+          "designatesUS": true
+        }
+      },
+      "expected": {
+        "computed": null,
+        "rolled": null,
+        "outcome": "notAvailable"
+      },
+      "status": "unconfirmed",
+      "statusReason": "The exact consequence (request disregarded vs designation withdrawn) under Rule 16 is not confirmed."
+    }
+  ],
+  "source": [
+    {
+      "kind": "treaty",
+      "citation": "Hague Agreement (1999 Act) Art. 11(1)-(2); Common Regulations Rule 16",
+      "evidence": "K"
+    }
+  ]
+}

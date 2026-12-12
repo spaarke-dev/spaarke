@@ -1,0 +1,123 @@
+{
+  "schemaVersion": "1.0",
+  "domain": "Docketing",
+  "ruleKey": "MULTI-DES-D3080",
+  "version": 1,
+  "title": "Derived asset date (migrated legacy rule 3080)",
+  "description": "Draft - not counsel-verified. Migrated by task 203 from the legacy rules listed in migratedFrom; codes are proposals and every roll is new content.",
+  "ruleType": "FieldDerivation",
+  "assurance": "migrated-draft",
+  "migratedFrom": [3080],
+  "migrationConfidence": "low",
+  "gaps": ["G9", "MG-02", "MG-03", "MG-04", "MG-07", "MG-08", "MG-17", "MS-07", "MS-15"],
+  "effective": {
+    "from": "1900-01-01"
+  },
+  "governingDate": {
+    "kind": "assetDate",
+    "fact": "asset.dates.grant"
+  },
+  "scope": {
+    "offices": [
+      "AG",
+      "AI",
+      "AO",
+      "AR",
+      "BB",
+      "BD",
+      "BH",
+      "BM",
+      "BN",
+      "BS",
+      "BT",
+      "BW",
+      "BY",
+      "BZ",
+      "CA",
+      "DJ",
+      "DM",
+      "EG",
+      "ET",
+      "GH",
+      "GM",
+      "GT",
+      "GY",
+      "GZ",
+      "KE",
+      "KG",
+      "KH",
+      "KP",
+      "KZ",
+      "LA",
+      "LC",
+      "LK",
+      "LR",
+      "LS",
+      "LY",
+      "MM",
+      "MW",
+      "NA",
+      "NI",
+      "NP",
+      "OA",
+      "PA",
+      "PG",
+      "PH",
+      "PY",
+      "RW",
+      "SD",
+      "SL",
+      "SY",
+      "TJ",
+      "TM",
+      "TN",
+      "TO",
+      "TT",
+      "UY",
+      "UZ",
+      "VN",
+      "WE",
+      "WS",
+      "ZM",
+      "ZN",
+      "ZW"
+    ],
+    "ipTypes": ["DESIGN"]
+  },
+  "match": {
+    "trigger": "ASSET.GRANT.RECORDED",
+    "tests": [
+      {
+        "attr": "asset.filingType.code",
+        "test": "in",
+        "values": ["XX-DES-APP", "XX-DES-DIV"]
+      }
+    ]
+  },
+  "hitPolicy": "Collect",
+  "slot": "MULTI-DES-D3080",
+  "outcomes": [
+    {
+      "type": "UpdateField",
+      "gate": "Confirm",
+      "field": "asset.dates.expiry",
+      "valueKind": "date",
+      "formula": [
+        {
+          "op": "anchor",
+          "kind": "assetDate",
+          "fact": "asset.dates.filing"
+        },
+        {
+          "op": "plus",
+          "period": "P15Y"
+        },
+        {
+          "op": "roll",
+          "mode": "none"
+        }
+      ]
+    }
+  ],
+  "sources": []
+}

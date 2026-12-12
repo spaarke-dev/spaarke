@@ -77,7 +77,11 @@ export function describeOpenItems(metrics: RuleMetrics, availability: RuleMetric
 }
 
 /** "62% (5 of 8)", or "Too few to judge" below the minimum, or "Could not be read". */
-export function describeActionRate(metrics: RuleMetrics, minimumJudged: number, availability: RuleMetricsAvailability): string {
+export function describeActionRate(
+  metrics: RuleMetrics,
+  minimumJudged: number,
+  availability: RuleMetricsAvailability
+): string {
   if (!availability.actionRate || metrics.actionRate === null) {
     return COULD_NOT_BE_READ;
   }
@@ -98,7 +102,11 @@ export function formatWhen(iso: string | null): string {
 }
 
 /** The newest Signal in the window, or "None in the last N days" (the window is part of the answer), or "Could not be read". */
-export function describeLastFired(metrics: RuleMetrics, availability: RuleMetricsAvailability, windowDays: number): string {
+export function describeLastFired(
+  metrics: RuleMetrics,
+  availability: RuleMetricsAvailability,
+  windowDays: number
+): string {
   if (!availability.lastFired) {
     return COULD_NOT_BE_READ;
   }

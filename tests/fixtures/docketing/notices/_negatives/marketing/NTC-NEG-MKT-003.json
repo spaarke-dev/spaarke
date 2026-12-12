@@ -1,0 +1,21 @@
+{
+  "schemaVersion": "1.0",
+  "id": "NTC-NEG-MKT-003",
+  "synthetic": true,
+  "channel": "email",
+  "email": {
+    "from": "Marketing <news@vendor3.example>",
+    "to": [
+      "docketing@tavistock-rune.example"
+    ],
+    "sentAt": "2026-09-09T12:51:00Z",
+    "subject": "Docketing software demo - see it in 20 minutes",
+    "body": "Hello,\n\nOur docketing platform automates deadlines for patents and trademarks. Book a 20-minute demo and receive a free checklist of 12 common docketing errors.\n\nThe Calendarium team"
+  },
+  "label": {
+    "kind": "negative",
+    "negativeCategory": "marketing",
+    "route": "ignore",
+    "routeReason": "Vendor or event marketing; not an office or associate communication."
+  }
+}

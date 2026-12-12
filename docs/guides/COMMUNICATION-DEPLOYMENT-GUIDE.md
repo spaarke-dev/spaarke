@@ -266,8 +266,6 @@ The Phase 5 demo cutover (sdap-bff-api-remediation-fix project) discovered that 
 | `EmailProcessing__EnableWebhook` | boolean |
 | `EmailProcessing__EnablePolling` | boolean |
 | `EmailProcessing__PollingIntervalMinutes` | e.g., `5` |
-| `EmailProcessing__AutoEnqueueAi` | boolean; recommend `false` initially |
-| `EmailProcessing__AutoIndexToRag` | boolean; recommend `false` initially — opt-in |
 | `EmailProcessing__DefaultContainerId` | Key Vault reference to SPE container ID — typically same as `Communication__ArchiveContainerId` |
 | `EmailProcessing__WebhookSigningKey` | Key Vault reference to `Email-WebhookSigningKey` |
 
@@ -676,6 +674,25 @@ az webapp log tail \
 4. Wait 60 seconds
 5. Verify communication record is created but NO document archive is created (archival skipped)
 
+#### Test Outbound Send (post-send work is queued)
+
+Since bff-performance-r1 (FR-01), `POST /api/communications/send` returns as soon as an email is sent and recorded. Before the
+response, the request creates the `sprk_communication` row, stamps its Internet-Message-Id, sets its thread, and creates the
+`sprk_communicationattachment` rows. The rest runs a few seconds later in the `CommunicationPostSend` background job (app-only, on the
+main jobs queue): the `.eml` archive, the attachment documents (only when **Archive to SharePoint** was asked for), enrichment, the
+participant index and the communication-arrived notification. The archived `.eml` holds exactly the attachment versions that were sent.
+
+1. Send an email with an attachment, filed to a matter, from the Console or the matter form
+2. The response shows `archivedDocumentId: null` and `archivalWarning: null`: the archive has been queued, not skipped (when the
+   sending account's **Archive Outgoing Opt In** is No, `archivalWarning` still says archival was skipped, as before)
+3. The email appears on the matter's timeline at once (its thread is set before the response)
+4. Within a minute, **Documents** shows the `.eml` (and, with **Archive to SharePoint**, one document per attachment)
+5. If the archive cannot be made after the job's retries, the sender gets one bell: "An email you sent was not saved to SharePoint"
+
+If the job cannot be queued within 2 seconds, the request runs the same work inline and the response carries `archivedDocumentId`
+and `archivalWarning` as before. Message sends, the bulk send route, the MCP send tool, system mail and server sends with in-memory
+attachments keep their post-send work inline.
+
 ---
 
 ## Phase 6: Server-Side Sync Retirement
@@ -748,6 +765,8 @@ GET https://spaarkedev1.api.crm.dynamics.com/api/data/v9.2/emails?$filter=create
 | `Mail.Send` | Application | Shared mailbox outbound email | Phase 1-2 |
 | `Mail.Read` | Application | Shared mailbox inbound monitoring | Phase 4-5 |
 | `Mail.Send` | Delegated | Individual user send (OBO) | Phase 3 |
+| `Mail.ReadWrite` | Application | Threaded reply from a shared mailbox (Graph `createReply` makes a draft); mark inbound mail as read | Intake status emails |
+| `Mail.ReadWrite` | Delegated | Threaded reply as the signed-in user (`createReply` draft in the user's mailbox) | User-mode replies |
 
 ### How to Grant Permissions
 
@@ -757,7 +776,7 @@ GET https://spaarkedev1.api.crm.dynamics.com/api/data/v9.2/emails?$filter=create
 2. Click **API Permissions** → **Add a permission** → **Microsoft Graph**
 3. For each permission:
    - Search for the permission (e.g., "Mail.Send")
-   - Select **Application permissions** (for `Mail.Send`/`Mail.Read` app-only) or **Delegated permissions** (for `Mail.Send` delegated)
+   - Select **Application permissions** (for `Mail.Send`/`Mail.Read`/`Mail.ReadWrite` app-only) or **Delegated permissions** (for `Mail.Send`/`Mail.ReadWrite` delegated)
    - Check the box and click **Add permissions**
 4. Click **Grant admin consent for [Tenant]** to grant consent
 
@@ -882,8 +901,10 @@ To grant the BFF API access to a new shared mailbox:
 | `Mail.Send` | Application | Send email from shared mailboxes on behalf of the app | Phase 1 (Phases 1-6) |
 | `Mail.Read` | Application | Monitor shared mailbox for inbound email processing | Phase 8 |
 | `Mail.Send` | Delegated | Send email as the signed-in user (send-as-self) | Phase 7 |
+| `Mail.ReadWrite` | Application | Threaded reply from a shared mailbox; mark inbound mail as read. Restricted by the same Application Access Policy | Intake status emails |
+| `Mail.ReadWrite` | Delegated | Threaded reply as the signed-in user (Graph `createReply` creates a draft first) | User-mode replies |
 
-**Phase 1-6**: Only `Mail.Send` (Application) is required. The Application Access Policy above restricts which mailboxes the app can use.
+**Phase 1-6**: Only `Mail.Send` (Application) is required for plain sends; threaded replies and intake status emails add `Mail.ReadWrite` (rows above). The Application Access Policy above restricts which mailboxes the app can use.
 
 **Phase 7**: Adds `Mail.Send` (Delegated) for user-context sending. This does NOT require an Application Access Policy because the user authenticates with their own credentials.
 

@@ -9,19 +9,17 @@
  * "Communication") or "{Entity} view". UAT feedback: Bookmarks should show the
  * real record name / view name, not the generic type. These helpers resolve
  * the authoritative name so `BookmarksTab.tsx` can upgrade (and self-heal via
- * `renameNavItem`) rows still showing a generic label, and so
- * `bookmarkService.pinCurrentPage` can name a record pin correctly at creation.
+ * `renameNavItem`) rows still showing a generic label.
  *
  * Best-effort by contract: every function returns `null` (never throws) on any
  * failure — missing privilege, network error, entity/view without a name,
  * `Xrm` not ready — so callers keep the existing generic label rather than
  * breaking. Host-context `Xrm.WebApi` only (project constraint; no BFF).
  *
- * Mirrors the metadata+retrieve pattern already used privately by
- * `navigatorCaptureService.resolveDisplayName` and
- * `bookmarkService.resolveRecordDisplayName`; consolidated here as the shared
- * source both the load-time enrichment and the pin-create path reuse
- * (CLAUDE.md §11).
+ * Mirrors the metadata+retrieve pattern of the exported
+ * `navigatorCaptureService.resolveDisplayName`, which the pin-create path
+ * (`bookmarkService.pinCurrentPage`) calls; this module serves the load-time
+ * enrichment.
  */
 
 import type { XrmContext, XrmUtility } from '@spaarke/ui-components';
@@ -29,7 +27,7 @@ import { cleanGuid, getXrm } from '@spaarke/ui-components';
 
 // `xrmContext.ts`'s `XrmUtility` (task 010) does not declare `getEntityMetadata`
 // — narrowed locally + cast at the boundary, mirroring the identical pattern in
-// navigatorCaptureService.ts / bookmarkService.ts (ADR-022 "keep the shared
+// navigatorCaptureService.ts (ADR-022 "keep the shared
 // surface slim").
 interface XrmUtilityWithEntityMetadata {
   getEntityMetadata?: (

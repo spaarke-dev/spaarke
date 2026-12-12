@@ -1,0 +1,82 @@
+{
+  "schemaVersion": "1.0",
+  "id": "NTC-TM-POSTREG-005",
+  "synthetic": true,
+  "channel": "email",
+  "email": {
+    "from": "Perpetua Okonkwo-Reyes <perpetua@tessellate.example>",
+    "to": [
+      "docketing@pcd-ip.example"
+    ],
+    "sentAt": "2026-01-21T07:58:00Z",
+    "subject": "FW: letter from the trademark office",
+    "body": "Hello,\n\nWe received the letter below on January 21, 2026 and we are not sure what it means for us. Can you tell us what has to happen and by when?\n\nThanks,\nPerpetua Okonkwo-Reyes\n\n---------- Forwarded letter ----------\n\nUnited States Patent and Trademark Office\nTrademark Correspondence\nRegistration Number: 6,822,535\nMark: ASHKETTLE\nIssue Date: January 19, 2026\nApplicant: Tessellate Marine Holdings Inc.\nAttorney Docket No.: HPM-0089\n\nThe office has looked at the owner's recent maintenance filing (a Section 8 declaration of use) and found a problem with it. The owner must fix it within three (3) months of January 19, 2026 or risk losing the registration.\n\nGoods and services: Class 35: online retail store services featuring kitchenware.\n\nTrademark examining attorneys communicate by electronic mail; replies are filed through the electronic system."
+  },
+  "label": {
+    "kind": "positive",
+    "actionTypeCode": "US.TM.POSTREG.OA.ISSUED",
+    "ipType": "TRADEMARK",
+    "office": "US",
+    "recognition": {
+      "expected": "interpreter",
+      "signals": []
+    },
+    "baseDate": {
+      "kind": "notificationDate",
+      "value": "2026-01-19",
+      "span": {
+        "part": "email.body",
+        "start": 346,
+        "end": 362,
+        "text": "January 19, 2026"
+      }
+    },
+    "fields": [
+      {
+        "name": "responsePeriod",
+        "value": "P3M",
+        "span": {
+          "part": "email.body",
+          "start": 591,
+          "end": 607,
+          "text": "three (3) months"
+        }
+      },
+      {
+        "name": "affectedFiling",
+        "value": "SECTION_8",
+        "span": {
+          "part": "email.body",
+          "start": 501,
+          "end": 531,
+          "text": "a Section 8 declaration of use"
+        }
+      },
+      {
+        "name": "markText",
+        "value": "ASHKETTLE",
+        "span": {
+          "part": "email.body",
+          "start": 324,
+          "end": 333,
+          "text": "ASHKETTLE"
+        }
+      }
+    ],
+    "assetMatch": {
+      "numberKind": "registrationNumber",
+      "normalised": "6822535",
+      "span": {
+        "part": "email.body",
+        "start": 308,
+        "end": 317,
+        "text": "6,822,535"
+      }
+    },
+    "variant": [
+      "interpreter-only",
+      "forwarded-by-client",
+      "no-code-no-title"
+    ]
+  }
+}

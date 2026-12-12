@@ -1,0 +1,503 @@
+using Microsoft.Xrm.Sdk;
+using Spaarke.Dataverse;
+using Sprk.Bff.Api.Infrastructure.Dataverse;
+using Sprk.Bff.Api.Infrastructure.Exceptions;
+using Sprk.Bff.Api.Infrastructure.ExternalAccess;
+using Sprk.Bff.Api.Infrastructure.Graph;
+using Sprk.Bff.Api.Models;
+using Sprk.Bff.Api.Services.Ai;
+using Sprk.Bff.Api.Services.Ai.Jobs;
+using Sprk.Bff.Api.Services.Ai.PublicContracts;
+using Sprk.Bff.Api.Services.Dataverse;
+using Sprk.Bff.Api.Services.Jobs;
+
+namespace Sprk.Bff.Api.Services.Intake;
+
+/// <summary>The signed-in person a door acts for: their Entra object id and tenant. The systemuser is resolved by the ownership resolver, never taken from a client.</summary>
+public sealed record IntakeSubmitCaller(string ObjectId, string TenantId);
+
+/// <summary>The one file a submission carries (the bytes the door read from its own store). Never logged.</summary>
+public sealed record IntakeSubmitFile(string FileName, byte[] Content, string? ContentType);
+
+/// <summary>
+/// One internal submission: a person turns one file into one request and one run. <see cref="SourceKey"/> names the file at its door (the
+/// Console: the session file id), so a repeat of the same <see cref="IdempotencyKey"/> for another file is told apart.
+/// </summary>
+/// <param name="Pass">The door's run pass (log label, pass key, enqueued marker).</param>
+/// <param name="Channel">The request's <see cref="IntakeChannels"/> value.</param>
+/// <param name="IdempotencyKey">The client's key for this one click; with the caller it names the request.</param>
+/// <param name="SourceKey">Names the file at its door; with the request it names the document.</param>
+/// <param name="RequestType">The <c>sprk_requesttype</c> option, or null to let the run classify.</param>
+public sealed record IntakeSubmission(
+    IntakeRunPass Pass, int Channel, IntakeSubmitCaller Caller, string IdempotencyKey, string SourceKey, int? RequestType, IntakeSubmitFile File);
+
+/// <summary>What <see cref="IntakeRequestSubmitService.SubmitAsync"/> did.</summary>
+public enum IntakeSubmitOutcome
+{
+    /// <summary>The request, its document and its run exist and the run is sent (or held for an administrator). See <see cref="IntakeSubmitResult.Created"/>.</summary>
+    Accepted,
+
+    /// <summary>The key was used before for another file, request type or door. Nothing was written by this call.</summary>
+    KeyReused,
+
+    /// <summary>The request has no usable storage container (secure, fail-closed, unresolved or empty). Decided before the upload.</summary>
+    ContainerRefused,
+
+    /// <summary>No owner team resolves for the caller (see <see cref="IntakeSubmitResult.RefusalCode"/>). Nothing was created for the refusal.</summary>
+    OwnerUnresolved,
+
+    /// <summary>A transient fault; the same submission (same key) can be retried and resumes from the first missing step.</summary>
+    Unavailable,
+
+    /// <summary>
+    /// The chosen request type's harness cannot review the file's format (NDA review: .docx only; the harness would hold the run with
+    /// <c>intake.nda.source_not_docx</c>). Decided from the file name before anything is created.
+    /// </summary>
+    NotReviewable,
+}
+
+/// <summary>The outcome and the ids the repeat of the same key returns.</summary>
+public sealed record IntakeSubmitResult(
+    IntakeSubmitOutcome Outcome, Guid RequestId, Guid DocumentId, Guid RunId, bool Created, string? RefusalCode = null)
+{
+    public static IntakeSubmitResult Of(IntakeSubmitOutcome outcome, Guid requestId, Guid documentId, Guid runId, string? code = null) =>
+        new(outcome, requestId, documentId, runId, Created: false, code);
+}
+
+/// <summary>
+/// The internal doors' submit (spaarke-intake-pipeline-r1 task 022, FR-14; reused by 041 Job B accept and 044 MCP submit): a signed-in
+/// person turns one file into one <c>sprk_servicerequest</c>, its <c>sprk_document</c> and one intake run, once per idempotency key.
+/// </summary>
+/// <remarks>
+/// <para><b>Idempotency by deterministic ids, not a cache lock (ADR-004, decision 3).</b> The request id is a name-based Guid of (tenant,
+/// caller, key); the document id of (request, source); the run id is <see cref="IntakeRunStore.RunIdFor"/>(request, pass). Each create
+/// sends its primary key, and a duplicate-key answer re-reads the row (the pattern of <see cref="IntakeRunStore.TryCreateRunAsync"/>), so the
+/// create IS the atomic claim. A retry resumes from the first missing step; a repeat returns the same ids and creates nothing. A repeat whose
+/// stored request does not match (another file, request type or channel) is <see cref="IntakeSubmitOutcome.KeyReused"/>.</para>
+/// <para><b>Order.</b> 1. Owner of the request: the acting user's business-unit default team through <see cref="IRecordOwnershipResolver"/>
+/// (the ordinary BFF rule for an acting user; the Front Door resolves from the requester's contact, which an internal user need not have).
+/// A refusal creates nothing. 2. The request (channel is written at open, below). 3. The request's container, decided BEFORE the upload:
+/// secure, fail-closed, unresolved or empty is refused (the NDA harness would hold the run with <c>output_container_refused</c>; task 015a).
+/// 4. The upload, app-only, at a path unique to this request and file (a retry replaces its own copy). 5. The document row (id, owner from
+/// the request, the person who asked, the pointer, filed on the request), then its file columns. 6. Best-effort index and profile
+/// (<see cref="PostUploadFollowUp"/>). 7. <see cref="IntakeRunStore.OpenRequestAsync"/> (channel, stage Submitted, the channel's send-email
+/// default: off for the Console). 8. The run (<see cref="IntakeRunStarter"/>, shared with the Front Door).</para>
+/// <para><b>Who asked.</b> <c>sprk_servicerequest</c> has no systemuser requester column (its <c>sprk_requestedby</c> is a contact, and the
+/// create-by-person column is on other tables only; adding one is a schema change). The person is recorded on the run
+/// (<c>sprk_initiatedby</c>) and the document (<c>sprk_createdbyperson</c>); the request itself records its owning team.</para>
+/// <para>Logs carry ids and codes only (ADR-015): never the file name or bytes.</para>
+/// <para>§11: <i>Existing</i> - <c>FrontDoorIntake</c> (run start, now <see cref="IntakeRunStarter"/>), the external upload's order
+/// (<c>ExternalProjectDataEndpoints.UploadDocumentForParent</c>) and <see cref="IntakeRunStore.OpenRequestAsync"/>. <i>Extension</i> - the
+/// external create binds the caller to a CIAM contact and its plane's gates, so an internal person cannot use it; the order is copied, the run
+/// start is shared. <i>Cost of doing nothing</i> - the Console door (FR-14) does not exist.</para>
+/// </remarks>
+public class IntakeRequestSubmitService
+{
+    private const string RequestEntity = IntakeRunStore.RequestEntity;
+    private const string RequestName = "sprk_name";
+    private const string RequestDirection = "sprk_direction";
+    private const int DirectionInbound = 100000000;
+    private const string HasFileColumn = "sprk_hasfile";
+    private const string RequestNumberColumn = "sprk_servicerequestnumber";
+    private const int MaxRequestNameLength = 200;
+    private const string DocumentSource = "ConsoleUpload";
+
+    private readonly IntakeRunStore _store;
+    private readonly IntakeRunStarter _starter;
+    private readonly IGenericEntityService _entities;
+    private readonly IRecordOwnershipResolver _ownership;
+    private readonly RecordContainerResolver _containers;
+    private readonly ISpeFileOperations _files;
+    private readonly IDocumentDataverseService _documents;
+    private readonly IRelocatedFileIndexing _indexing;
+    private readonly JobSubmissionService _jobs;
+    private readonly ILogger<IntakeRequestSubmitService> _logger;
+
+    public IntakeRequestSubmitService(
+        IntakeRunStore store,
+        IntakeRunStarter starter,
+        IGenericEntityService entities,
+        IRecordOwnershipResolver ownership,
+        RecordContainerResolver containers,
+        ISpeFileOperations files,
+        IDocumentDataverseService documents,
+        IRelocatedFileIndexing indexing,
+        JobSubmissionService jobs,
+        ILogger<IntakeRequestSubmitService> logger)
+    {
+        _store = store ?? throw new ArgumentNullException(nameof(store));
+        _starter = starter ?? throw new ArgumentNullException(nameof(starter));
+        _entities = entities ?? throw new ArgumentNullException(nameof(entities));
+        _ownership = ownership ?? throw new ArgumentNullException(nameof(ownership));
+        _containers = containers ?? throw new ArgumentNullException(nameof(containers));
+        _files = files ?? throw new ArgumentNullException(nameof(files));
+        _documents = documents ?? throw new ArgumentNullException(nameof(documents));
+        _indexing = indexing ?? throw new ArgumentNullException(nameof(indexing));
+        _jobs = jobs ?? throw new ArgumentNullException(nameof(jobs));
+        _logger = logger ?? throw new ArgumentNullException(nameof(logger));
+    }
+
+    /// <summary>The request id of (tenant, caller, key): the same click always names the same request.</summary>
+    public static Guid RequestIdFor(IntakeSubmitCaller caller, string idempotencyKey) =>
+        IntakeRunStore.NameGuid($"intake-request|{caller.TenantId.Trim().ToLowerInvariant()}|{caller.ObjectId.Trim().ToLowerInvariant()}|{idempotencyKey}");
+
+    /// <summary>The document id of (request, source): the same file of the same click always names the same document.</summary>
+    public static Guid DocumentIdFor(Guid requestId, string sourceKey) =>
+        IntakeRunStore.NameGuid($"intake-document|{requestId:N}|{sourceKey}");
+
+    /// <summary>Submits. Never throws except for the caller's cancellation: every fault is <see cref="IntakeSubmitOutcome.Unavailable"/>.</summary>
+    public virtual async Task<IntakeSubmitResult> SubmitAsync(IntakeSubmission submission, string? correlationId, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(submission);
+        var requestId = RequestIdFor(submission.Caller, submission.IdempotencyKey);
+        var documentId = DocumentIdFor(requestId, submission.SourceKey);
+        var runId = IntakeRunStore.RunIdFor(requestId, submission.Pass.PassKey);
+        IntakeSubmitResult Result(IntakeSubmitOutcome outcome, string? code = null, bool created = false) =>
+            new(outcome, requestId, documentId, runId, created, code);
+
+        // The acting user's owner answer (their team and their systemuser), asked at most once per submit.
+        RecordOwnerResolution? acting = null;
+        async Task<RecordOwnerResolution> ActingAsync() =>
+            acting ??= await _ownership.ResolveOwnerAsync(ActingUserQuestion(submission.Caller), ct).ConfigureAwait(false);
+
+        // The chosen type's harness must be able to review the file (the Front Door's submit rule, IntakeSubjectClassifier's file rule);
+        // refused before anything is created. An untyped submission is not refused here: its run triages a file it cannot review.
+        if (!IntakeSubjectClassifier.IsReviewableFileName(IntakeSubjectClassifier.RequestTypeToken(submission.RequestType), submission.File.FileName))
+        {
+            _logger.LogInformation("Submit: request {RequestId}: the file is not a format its request type can review; nothing created", requestId);
+            return Result(IntakeSubmitOutcome.NotReviewable);
+        }
+
+        try
+        {
+            // The request: read first (a repeat, or a retry that resumes), else create it.
+            var request = await _store.ReadRequestAsync(requestId, ct).ConfigureAwait(false);
+            var created = false;
+            if (request is null)
+            {
+                var ownerRefusal = await CreateRequestAsync(submission, requestId, await ActingAsync().ConfigureAwait(false), ct).ConfigureAwait(false);
+                if (ownerRefusal is not null)
+                {
+                    return Result(IntakeSubmitOutcome.OwnerUnresolved, ownerRefusal);
+                }
+
+                request = await _store.ReadRequestAsync(requestId, ct).ConfigureAwait(false);
+                if (request is null)
+                {
+                    return Result(IntakeSubmitOutcome.Unavailable);
+                }
+
+                created = true;
+            }
+
+            if (!await IsSameRequestTypeAsync(request, submission.RequestType, runId, ct).ConfigureAwait(false)
+                || (request.Channel is { } channel && channel != submission.Channel))
+            {
+                _logger.LogInformation("Submit: key of request {RequestId} was used for another request type or door", requestId);
+                return Result(IntakeSubmitOutcome.KeyReused);
+            }
+
+            // A repeat whose run exists: the same file is a repeat (resend only what is missing), another file is a reused key.
+            var existingRun = await _store.ReadRunAsync(runId, ct).ConfigureAwait(false);
+            if (existingRun is not null)
+            {
+                var repeat = await _starter.ResubmitAsync(
+                    submission.Pass, requestId, runId, existingRun, run => IsRunOf(run, documentId), CorrelationFor(correlationId, runId), ct)
+                    .ConfigureAwait(false);
+                return repeat.Outcome switch
+                {
+                    IntakeRunStartOutcome.Accepted => Result(IntakeSubmitOutcome.Accepted, created: created),
+                    IntakeRunStartOutcome.AlreadySubmitted => Result(IntakeSubmitOutcome.KeyReused),
+                    _ => Result(IntakeSubmitOutcome.Unavailable),
+                };
+            }
+
+            // The container is decided before any byte is written.
+            ContainerDecision decision;
+            try
+            {
+                decision = await _containers.ResolveForRecordAsync(RequestEntity, requestId, ct).ConfigureAwait(false);
+            }
+            catch (SdapProblemException problem) when (problem.StatusCode < 500)
+            {
+                // A fail-closed or unverifiable decision is the resolver's refusal (4xx), not a fault: no upload (a 5xx is a fault and retries).
+                _logger.LogWarning("Submit: request {RequestId}: its container was refused ({Code}); nothing uploaded", requestId, problem.Code);
+                return Result(IntakeSubmitOutcome.ContainerRefused, created: created);
+            }
+
+            if (decision.Outcome is not ContainerDecisionOutcome.ResolvedFallback || string.IsNullOrWhiteSpace(decision.ContainerId))
+            {
+                _logger.LogWarning("Submit: request {RequestId} has no usable container ({Outcome}); nothing uploaded", requestId, decision.Outcome);
+                return Result(IntakeSubmitOutcome.ContainerRefused, created: created);
+            }
+
+            // Another document already filed on the request is another file under this key.
+            if (await HasOtherDocumentAsync(requestId, documentId, ct).ConfigureAwait(false))
+            {
+                _logger.LogInformation("Submit: request {RequestId} already holds another document; the key was reused", requestId);
+                return Result(IntakeSubmitOutcome.KeyReused);
+            }
+
+            var documentRefusal = await EnsureDocumentAsync(submission, requestId, documentId, decision.ContainerId!, correlationId, ct).ConfigureAwait(false);
+            if (documentRefusal is not null)
+            {
+                return Result(IntakeSubmitOutcome.OwnerUnresolved, documentRefusal, created);
+            }
+
+            switch (await _store.OpenRequestAsync(requestId, submission.Channel, ct).ConfigureAwait(false))
+            {
+                case IntakeRequestOpenOutcome.Missing:
+                    return Result(IntakeSubmitOutcome.Unavailable, created: created);
+                case IntakeRequestOpenOutcome.Elsewhere:
+                    _logger.LogInformation("Submit: request {RequestId} is already in the intake pipeline elsewhere", requestId);
+                    return Result(IntakeSubmitOutcome.KeyReused);
+            }
+
+            // The run: the one document is the subject; a type the person chose is their assertion, otherwise the run classifies.
+            var asserted = submission.RequestType == FrontDoorIntake.NdaRequestType ? new List<Guid> { documentId } : null;
+            var seed = new IntakeRunSeed([documentId], Classifications: null, AssertedSubjectIds: asserted, AssertionReasons: null);
+            var started = await _starter.CreateAndSendAsync(
+                submission.Pass, requestId, [documentId], seed, initiatedBy: (await ActingAsync().ConfigureAwait(false)).CreatedByPerson,
+                run => IsRunOf(run, documentId), CorrelationFor(correlationId, runId), ct).ConfigureAwait(false);
+            return started.Outcome switch
+            {
+                IntakeRunStartOutcome.Accepted => Result(IntakeSubmitOutcome.Accepted, created: created),
+                IntakeRunStartOutcome.AlreadySubmitted => Result(IntakeSubmitOutcome.KeyReused),
+                IntakeRunStartOutcome.OwnerUnresolved => Result(IntakeSubmitOutcome.OwnerUnresolved, "record_owner_unresolved", created),
+                _ => Result(IntakeSubmitOutcome.Unavailable, created: created),
+            };
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            // Ids and the exception type only (ADR-015): the text can carry a row or a file name.
+            _logger.LogWarning("Submit: request {RequestId}: the submit faulted ({ExceptionType}); the same key can be retried", requestId, ex.GetType().Name);
+            return Result(IntakeSubmitOutcome.Unavailable);
+        }
+    }
+
+    /// <summary>
+    /// The request has the submission's type. Owner decision 2026-12-10: the run of an untyped submission writes the type it inferred onto
+    /// the request, so a repeat of that submission (no type) finds the type its own run inferred, and is still the same request. A TYPED
+    /// submission whose key's run inferred its type is another request type (the key was used untyped): never the same request.
+    /// </summary>
+    private async Task<bool> IsSameRequestTypeAsync(IntakeRequestSnapshot request, int? submitted, Guid runId, CancellationToken ct)
+    {
+        if (request.RequestType == submitted)
+        {
+            return submitted is null || (await _store.ReadRunAsync(runId, ct).ConfigureAwait(false))?.State.InferredRequestType is null;
+        }
+
+        if (submitted is not null || IntakeSubjectClassifier.RequestTypeToken(request.RequestType) is not { } token)
+        {
+            return false;
+        }
+
+        var run = await _store.ReadRunAsync(runId, ct).ConfigureAwait(false);
+        return run?.State.InferredRequestType == token;
+    }
+
+    private static string CorrelationFor(string? correlationId, Guid runId) =>
+        string.IsNullOrWhiteSpace(correlationId) ? runId.ToString("D") : correlationId;
+
+    private static bool IsRunOf(IntakeRunSnapshot run, Guid documentId) =>
+        run.State.SubjectDocumentIds is { Count: 1 } subjects && subjects[0] == documentId;
+
+    /// <summary>The caller's owner question: the acting user's business-unit default team, by Entra object id (the resolver finds the systemuser).</summary>
+    private static RecordOwnershipContext ActingUserQuestion(IntakeSubmitCaller caller) => new()
+    {
+        CallerObjectId = Guid.TryParse(caller.ObjectId, out var oid) ? oid : null,
+        WhenUnfiled = UnfiledOwnership.ActingUserTeam,
+        RequestedBy = RecordRequester.OfObjectId(caller.ObjectId),
+    };
+
+    /// <summary>
+    /// Creates the request with its primary key as the application, owned by the acting user's team. A duplicate-key answer (a concurrent twin of
+    /// the same click) is taken as ours: the row is re-read. Returns the owner refusal code, or null when the request exists.
+    /// </summary>
+    private async Task<string?> CreateRequestAsync(IntakeSubmission submission, Guid requestId, RecordOwnerResolution owner, CancellationToken ct)
+    {
+        if (!owner.IsOwned)
+        {
+            _logger.LogWarning("Submit: request {RequestId} not created: no owner resolved ({ReasonCode})", requestId, owner.RefusalCode);
+            return owner.RefusalCode ?? RecordOwnerRefusal.NoOwnerSource;
+        }
+
+        var row = new Entity(RequestEntity, requestId)
+        {
+            [RequestName] = RequestNameOf(submission.File.FileName),
+            [RequestDirection] = new OptionSetValue(DirectionInbound),
+            ["ownerid"] = new EntityReference("team", owner.OwningTeamId!.Value),
+        };
+        if (submission.RequestType is { } type)
+        {
+            row[IntakeRunStore.RequestType] = new OptionSetValue(type);
+        }
+
+        try
+        {
+            await _entities.CreateAsync(row, ct).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+        {
+            // A duplicate key means the same click created it first; anything else rethrows (the row is not there).
+            if (await _store.ReadRequestAsync(requestId, ct).ConfigureAwait(false) is null)
+            {
+                throw;
+            }
+
+            _logger.LogInformation("Submit: request {RequestId} was created by a concurrent twin ({ExceptionType})", requestId, ex.GetType().Name);
+        }
+
+        return null;
+    }
+
+    private static string RequestNameOf(string fileName)
+    {
+        var name = Path.GetFileNameWithoutExtension(fileName)?.Trim();
+        if (string.IsNullOrEmpty(name))
+        {
+            name = "Submitted document";
+        }
+
+        return name.Length <= MaxRequestNameLength ? name : name[..MaxRequestNameLength];
+    }
+
+    /// <summary>True when an active document other than <paramref name="documentId"/> is filed on the request.</summary>
+    private async Task<bool> HasOtherDocumentAsync(Guid requestId, Guid documentId, CancellationToken ct)
+    {
+        var query = new Microsoft.Xrm.Sdk.Query.QueryExpression(IntakeRunStore.DocumentEntity)
+        {
+            ColumnSet = new Microsoft.Xrm.Sdk.Query.ColumnSet(IntakeRunStore.DocumentRequest),
+            PageInfo = new Microsoft.Xrm.Sdk.Query.PagingInfo { Count = 5, PageNumber = 1 },
+        };
+        query.Criteria.AddCondition(IntakeRunStore.DocumentRequest, Microsoft.Xrm.Sdk.Query.ConditionOperator.Equal, requestId);
+        query.Criteria.AddCondition("statecode", Microsoft.Xrm.Sdk.Query.ConditionOperator.Equal, 0);
+        var found = await _entities.RetrieveMultipleAsync(query, ct).ConfigureAwait(false);
+        return found.Entities.Any(e => e.Id != documentId);
+    }
+
+    /// <summary>
+    /// The upload, the document row and its file columns; each step is skipped when a previous attempt already did it. Returns the owner refusal
+    /// code (nothing uploaded), or null.
+    /// </summary>
+    private async Task<string?> EnsureDocumentAsync(
+        IntakeSubmission submission, Guid requestId, Guid documentId, string containerId, string? correlationId, CancellationToken ct)
+    {
+        var file = submission.File;
+        var existing = await RetrieveOrNullAsync(IntakeRunStore.DocumentEntity, documentId, [IntakeRunStore.DocumentRequest, HasFileColumn], ct).ConfigureAwait(false);
+        if (existing is not null && existing.GetAttributeValue<EntityReference>(IntakeRunStore.DocumentRequest)?.Id != requestId)
+        {
+            throw new InvalidOperationException($"Document {documentId} exists but is not filed on request {requestId}.");
+        }
+
+        FileHandleDto? handle = null;
+        if (existing is null)
+        {
+            // The document's owner is the request's (ForRow: the row's table and the lookup it will hold, as the reconciler asks).
+            var owner = await _ownership.ResolveOwnerAsync(
+                RecordOwnershipContext.ForRow(
+                    IntakeRunStore.DocumentEntity,
+                    [new(IntakeRunStore.DocumentRequest, new RecordOwnershipParent(RequestEntity, requestId))],
+                    callerObjectId: Guid.TryParse(submission.Caller.ObjectId, out var oid) ? oid : null)
+                with
+                { RequestedBy = RecordRequester.OfObjectId(submission.Caller.ObjectId) }, ct).ConfigureAwait(false);
+            if (!owner.IsOwned)
+            {
+                _logger.LogWarning("Submit: request {RequestId}: no owner resolved for its document ({ReasonCode}); nothing uploaded", requestId, owner.RefusalCode);
+                return owner.RefusalCode ?? RecordOwnerRefusal.NoOwnerSource;
+            }
+
+            // A flat path (no folder segment), unique to this request and file: a retry replaces its own copy and nothing else's.
+            var uploadPath = SpeUploadPath.SanitizeFileName($"intake-{requestId:N}_{file.FileName}");
+            using (var stream = new MemoryStream(file.Content, writable: false))
+            {
+                handle = await _files.UploadSmallAsync(containerId, uploadPath, stream, ConflictBehavior.Replace, ct).ConfigureAwait(false)
+                    ?? throw new InvalidOperationException($"Request {requestId}: the upload returned no item.");
+            }
+
+            try
+            {
+                await _documents.CreateDocumentAsync(new CreateDocumentRequest
+                {
+                    Id = documentId,
+                    Name = file.FileName,
+                    ContainerId = containerId,
+                    OwningTeamId = owner.OwningTeamId,
+                    CreatedByPersonId = owner.CreatedByPerson,
+                    FilePointer = new DocumentFilePointer(containerId, handle.Id, handle.WebUrl),
+                    RelatedServiceRequestId = requestId,
+                }, ct).ConfigureAwait(false);
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+            {
+                // A duplicate key means a concurrent twin of the same click created the document first (as for the request): take it
+                // as ours when it is there and filed on this request; anything else rethrows (the row is not there, or is someone else's).
+                var twin = await RetrieveOrNullAsync(IntakeRunStore.DocumentEntity, documentId, [IntakeRunStore.DocumentRequest], ct).ConfigureAwait(false);
+                if (twin?.GetAttributeValue<EntityReference>(IntakeRunStore.DocumentRequest)?.Id != requestId)
+                {
+                    throw;
+                }
+
+                _logger.LogInformation("Submit: document {DocumentId} was created by a concurrent twin ({ExceptionType})", documentId, ex.GetType().Name);
+                handle = null; // the twin created it and owns the follow-up; this attempt only completes the file columns below
+            }
+        }
+        else if (existing.GetAttributeValue<bool?>(HasFileColumn) == true)
+        {
+            return null;
+        }
+
+        var extension = Path.GetExtension(file.FileName).TrimStart('.').ToLowerInvariant();
+        await _documents.UpdateDocumentAsync(documentId.ToString(), new UpdateDocumentRequest
+        {
+            FileName = file.FileName,
+            FileSize = file.Content.LongLength,
+            MimeType = file.ContentType,
+            FileType = extension.Length == 0 ? null : extension,
+            HasFile = true,
+        }, ct).ConfigureAwait(false);
+
+        if (handle is not null)
+        {
+            // Index and profile, best effort, only for the document THIS attempt created (decision 13).
+            await PostUploadFollowUp.QueueIndexingAndProfileAsync(
+                "ServiceRequest", requestId, documentId.ToString(),
+                new PostUploadFilePointers(containerId, handle.Id, file.FileName, file.Content.LongLength, handle.WebUrl),
+                file.ContentType, DocumentSource, "[INTAKE-SUBMIT]", _indexing, _jobs,
+                CorrelationFor(correlationId, documentId), _logger).ConfigureAwait(false);
+        }
+
+        return null;
+    }
+
+    private async Task<Entity?> RetrieveOrNullAsync(string entity, Guid id, string[] columns, CancellationToken ct)
+    {
+        try
+        {
+            return await _entities.RetrieveAsync(entity, id, columns, ct).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (RecordContainerResolver.IsRecordNotFoundInChain(ex))
+        {
+            return null;
+        }
+    }
+
+    /// <summary>The request number Dataverse assigned (null when none yet), for the success message. A fault is null: the number is a courtesy.</summary>
+    public virtual async Task<string?> ReadRequestNumberAsync(Guid requestId, CancellationToken ct)
+    {
+        try
+        {
+            var row = await _entities.RetrieveAsync(RequestEntity, requestId, [RequestNumberColumn], ct).ConfigureAwait(false);
+            return row.GetAttributeValue<string>(RequestNumberColumn)?.Trim();
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+        {
+            _logger.LogInformation("Submit: request {RequestId}: the request number could not be read ({ExceptionType})", requestId, ex.GetType().Name);
+            return null;
+        }
+    }
+}

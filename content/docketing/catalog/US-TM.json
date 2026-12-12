@@ -1,0 +1,275 @@
+{
+  "schemaVersion": "1.0",
+  "catalogId": "US-TM",
+  "description": "Draft - not counsel-verified. US trademark Action and Task types used by the rules of rules/US/TM (task 207): Office actions (applications under Sections 1 and 44, and Madrid Section 66(a) extensions), publication and the opposition period, the notice of allowance and the Statement of Use with its extensions, abandonment and revival, the Section 8 and Section 71 declarations, the Section 15 affidavit, the Section 8 and 9 renewal, and transformation of a cancelled Madrid extension. Codes are proposals; labels are display text only. The milestone ASSET.REGISTRATION.RECORDED that the renewal and declaration rules trigger on is in catalog/GENERIC.json.",
+  "assurance": "migrated-draft",
+  "gaps": ["MG-08"],
+  "actionTypes": [
+    {
+      "code": "US.TM.OA.ISSUED",
+      "label": "Trademark Office action issued",
+      "kind": "office",
+      "scope": { "offices": ["US"], "ipTypes": ["TRADEMARK"] },
+      "migratedFrom": [602, 3670, 3682, 3692, 3791]
+    },
+    {
+      "code": "US.TM.OA.FINAL.ISSUED",
+      "label": "Final trademark Office action issued",
+      "kind": "office",
+      "scope": { "offices": ["US"], "ipTypes": ["TRADEMARK"] },
+      "migratedFrom": [607]
+    },
+    {
+      "code": "US.TM.OA.RESPONSE.FILED",
+      "label": "Response to trademark Office action filed",
+      "kind": "filing",
+      "scope": { "offices": ["US"], "ipTypes": ["TRADEMARK"] }
+    },
+    {
+      "code": "US.TM.OA.EXTENSION.FILED",
+      "label": "Request to extend the time to respond to an Office action filed",
+      "kind": "filing",
+      "scope": { "offices": ["US"], "ipTypes": ["TRADEMARK"] }
+    },
+    {
+      "code": "US.TM.APPEAL.NOTICE.FILED",
+      "label": "Notice of appeal to the Trademark Trial and Appeal Board filed",
+      "kind": "filing",
+      "scope": { "offices": ["US"], "ipTypes": ["TRADEMARK"] }
+    },
+    {
+      "code": "US.TM.PUBLISHED",
+      "label": "Mark published for opposition in the Official Gazette",
+      "kind": "office",
+      "scope": { "offices": ["US"], "ipTypes": ["TRADEMARK"] },
+      "migratedFrom": [3179]
+    },
+    {
+      "code": "US.TM.NOA.ISSUED",
+      "label": "Notice of allowance issued",
+      "kind": "office",
+      "scope": { "offices": ["US"], "ipTypes": ["TRADEMARK"] },
+      "migratedFrom": [595, 596, 597, 3377]
+    },
+    {
+      "code": "US.TM.SOU.FILED",
+      "label": "Statement of Use filed",
+      "kind": "filing",
+      "scope": { "offices": ["US"], "ipTypes": ["TRADEMARK"] }
+    },
+    {
+      "code": "US.TM.SOU.EXTENSION.FILED",
+      "label": "Request for an extension of time to file a Statement of Use filed",
+      "kind": "filing",
+      "scope": { "offices": ["US"], "ipTypes": ["TRADEMARK"] }
+    },
+    {
+      "code": "US.TM.ABANDONED.NOTICE",
+      "label": "Notice of abandonment of a trademark application issued",
+      "kind": "office",
+      "scope": { "offices": ["US"], "ipTypes": ["TRADEMARK"] },
+      "migratedFrom": [626]
+    },
+    {
+      "code": "US.TM.REVIVAL.PETITION.FILED",
+      "label": "Petition to revive an abandoned trademark application filed",
+      "kind": "filing",
+      "scope": { "offices": ["US"], "ipTypes": ["TRADEMARK"] }
+    },
+    {
+      "code": "US.TM.S8.FILED",
+      "label": "Section 8 declaration of use (sixth year) filed",
+      "kind": "completion",
+      "scope": { "offices": ["US"], "ipTypes": ["TRADEMARK"] }
+    },
+    {
+      "code": "US.TM.S15.FILED",
+      "label": "Section 15 declaration of incontestability filed",
+      "kind": "completion",
+      "scope": { "offices": ["US"], "ipTypes": ["TRADEMARK"] }
+    },
+    {
+      "code": "US.TM.RENEWAL.FILED",
+      "label": "Section 8 and 9 renewal filed",
+      "kind": "completion",
+      "scope": { "offices": ["US"], "ipTypes": ["TRADEMARK"] }
+    },
+    {
+      "code": "US.TM.RENEWAL.LAPSE.INSTRUCTED",
+      "label": "Instructed to let the registration lapse at renewal",
+      "kind": "completion",
+      "scope": { "offices": ["US"], "ipTypes": ["TRADEMARK"] }
+    },
+    {
+      "code": "US.TM.S71.FILED",
+      "label": "Section 71 declaration of use (sixth year) filed",
+      "kind": "completion",
+      "scope": { "offices": ["US"], "ipTypes": ["TRADEMARK"] }
+    },
+    {
+      "code": "US.TM.S71.TENTH_YEAR.FILED",
+      "label": "Section 71 declaration of use (ten-year period) filed",
+      "kind": "completion",
+      "scope": { "offices": ["US"], "ipTypes": ["TRADEMARK"] }
+    },
+    {
+      "code": "US.TM.S71.LAPSE.INSTRUCTED",
+      "label": "Instructed not to file the ten-year Section 71 declaration",
+      "kind": "completion",
+      "scope": { "offices": ["US"], "ipTypes": ["TRADEMARK"] }
+    },
+    {
+      "code": "US.TM.MADRID.IR.CANCELLED",
+      "label": "International registration cancelled for the goods or services of the US extension of protection",
+      "kind": "office",
+      "scope": { "offices": ["US"], "ipTypes": ["TRADEMARK"] }
+    },
+    {
+      "code": "US.TM.TRANSFORMATION.FILED",
+      "label": "Application to transform the cancelled extension of protection filed",
+      "kind": "filing",
+      "scope": { "offices": ["US"], "ipTypes": ["TRADEMARK"] }
+    }
+  ],
+  "taskTypes": [
+    {
+      "code": "TM.RESP.OA",
+      "label": "Respond to trademark Office action",
+      "category": "response",
+      "completionOutcomes": [
+        { "outcome": "Completed", "completionAction": "US.TM.OA.RESPONSE.FILED" },
+        { "outcome": "Extended" },
+        { "outcome": "Abandoned" },
+        { "outcome": "NotApplicable" }
+      ],
+      "migratedFrom": [3670, 3682]
+    },
+    {
+      "code": "TM.RESP.OA.FINAL",
+      "label": "Respond to final trademark Office action or appeal",
+      "category": "response",
+      "completionOutcomes": [
+        { "outcome": "Completed", "completionAction": "US.TM.OA.RESPONSE.FILED" },
+        { "outcome": "Extended" },
+        { "outcome": "Abandoned" },
+        { "outcome": "NotApplicable" }
+      ],
+      "migratedFrom": [607]
+    },
+    {
+      "code": "TM.RESP.OA.MADRID",
+      "label": "Respond to Office action on a Madrid extension of protection",
+      "category": "response",
+      "completionOutcomes": [
+        { "outcome": "Completed", "completionAction": "US.TM.OA.RESPONSE.FILED" },
+        { "outcome": "Abandoned" },
+        { "outcome": "NotApplicable" }
+      ],
+      "migratedFrom": [3791]
+    },
+    {
+      "code": "TM.OPPOSITION.PERIOD.CHECK",
+      "label": "Opposition period ends: check for oppositions and extension requests",
+      "category": "review",
+      "completionOutcomes": [{ "outcome": "Completed" }, { "outcome": "NotApplicable" }],
+      "migratedFrom": [3179]
+    },
+    {
+      "code": "TM.SOU",
+      "label": "File Statement of Use or request an extension",
+      "category": "filing",
+      "completionOutcomes": [
+        { "outcome": "Completed", "completionAction": "US.TM.SOU.FILED" },
+        { "outcome": "Extended" },
+        { "outcome": "Abandoned" },
+        { "outcome": "NotApplicable" }
+      ],
+      "migratedFrom": [595, 596, 597, 3377]
+    },
+    {
+      "code": "TM.REVIVAL.PETITION",
+      "label": "Petition to revive abandoned trademark application",
+      "category": "filing",
+      "completionOutcomes": [
+        { "outcome": "Completed", "completionAction": "US.TM.REVIVAL.PETITION.FILED" },
+        { "outcome": "Waived" },
+        { "outcome": "NotApplicable" }
+      ],
+      "migratedFrom": [626]
+    },
+    {
+      "code": "TM.S8.SIXTH_YEAR",
+      "label": "File Section 8 declaration of use (between the fifth and sixth year)",
+      "category": "maintenance",
+      "completionOutcomes": [
+        { "outcome": "Completed", "completionAction": "US.TM.S8.FILED" },
+        { "outcome": "Abandoned" },
+        { "outcome": "NotApplicable" }
+      ],
+      "migratedFrom": [1187, 4005]
+    },
+    {
+      "code": "TM.S15.AFFIDAVIT",
+      "label": "Consider Section 15 declaration of incontestability",
+      "category": "filing",
+      "completionOutcomes": [
+        { "outcome": "Completed", "completionAction": "US.TM.S15.FILED" },
+        { "outcome": "Waived" },
+        { "outcome": "NotApplicable" }
+      ],
+      "migratedFrom": [1187]
+    },
+    {
+      "code": "TM.RENEWAL.S8S9",
+      "label": "File Section 8 declaration and Section 9 renewal",
+      "category": "renewal",
+      "completionOutcomes": [
+        { "outcome": "Completed", "completionAction": "US.TM.RENEWAL.FILED" },
+        { "outcome": "Abandoned", "completionAction": "US.TM.RENEWAL.LAPSE.INSTRUCTED" },
+        { "outcome": "NotApplicable" }
+      ]
+    },
+    {
+      "code": "TM.S71.SIXTH_YEAR",
+      "label": "File Section 71 declaration of use (between the fifth and sixth year)",
+      "category": "maintenance",
+      "completionOutcomes": [
+        { "outcome": "Completed", "completionAction": "US.TM.S71.FILED" },
+        { "outcome": "Abandoned" },
+        { "outcome": "NotApplicable" }
+      ],
+      "migratedFrom": [1234, 1869]
+    },
+    {
+      "code": "TM.S71.TENTH_YEAR",
+      "label": "File Section 71 declaration of use (ten-year period)",
+      "category": "maintenance",
+      "completionOutcomes": [
+        { "outcome": "Completed", "completionAction": "US.TM.S71.TENTH_YEAR.FILED" },
+        { "outcome": "Abandoned", "completionAction": "US.TM.S71.LAPSE.INSTRUCTED" },
+        { "outcome": "NotApplicable" }
+      ],
+      "migratedFrom": [1234, 1869]
+    },
+    {
+      "code": "TM.MADRID.TRANSFORMATION",
+      "label": "Consider transforming the cancelled extension of protection into a US application",
+      "category": "filing",
+      "completionOutcomes": [
+        { "outcome": "Completed", "completionAction": "US.TM.TRANSFORMATION.FILED" },
+        { "outcome": "Waived" },
+        { "outcome": "NotApplicable" }
+      ]
+    }
+  ],
+  "referenceCodes": {
+    "referenceRelease": "ip-ref-2027.1",
+    "stages": [
+      { "code": "ACCEPTED_AWAITING_REGISTRATION", "label": "Accepted, awaiting registration" },
+      { "code": "AWAITING_STATEMENT_OF_USE", "label": "Awaiting statement of use (US 1(b))" },
+      { "code": "REGISTERED", "label": "Registered" },
+      { "code": "IN_GRACE_PERIOD", "label": "In grace period" },
+      { "code": "UNDER_CANCELLATION", "label": "Under cancellation" }
+    ]
+  }
+}

@@ -6,7 +6,7 @@
  */
 import * as React from 'react';
 import { render } from '@testing-library/react';
-import { FluentProvider, webLightTheme } from '@fluentui/react-components';
+import { FluentProvider, webDarkTheme, webLightTheme } from '@fluentui/react-components';
 import { MessageBubble } from '../subcomponents/MessageBubble';
 import type { TimelineMessage } from '../../CommunicationTimeline/CommunicationTimeline.types';
 
@@ -102,4 +102,33 @@ describe('MessageBubble — class/id and paint-overflow CSS are dropped, and the
       expect(css).toMatch(/flex-shrink:\s*0/);
     }
   );
+});
+
+// Dark-mode email colours (spaarke-mda-darkmode-theme-r3 task 014). Dark is the stored Spaarke choice (`spaarke-theme`).
+describe('MessageBubble — email colours follow the theme (task 014)', () => {
+  const OUTLOOK =
+    '<p title="o" style="color:rgb(36,36,36);margin:0">Outlook text</p><script>window.__bubble = 1;</script>';
+  const renderBubble = (theme: typeof webLightTheme) =>
+    render(
+      <FluentProvider theme={theme}>
+        <MessageBubble message={message(OUTLOOK)} isOwn={false} />
+      </FluentProvider>
+    );
+
+  afterEach(() => {
+    window.localStorage.removeItem('spaarke-theme');
+  });
+
+  it('dark: renders the adapted body (the near-black colour is gone, the sanitizer still ran)', () => {
+    window.localStorage.setItem('spaarke-theme', 'dark');
+    const { container } = renderBubble(webDarkTheme);
+    expect(container.querySelector('[title="o"]')?.getAttribute('style')).toBe('margin:0');
+    expect(container.querySelector('script')).toBeNull();
+    expect((window as unknown as Record<string, unknown>).__bubble).toBeUndefined();
+  });
+
+  it('light: renders the body unchanged', () => {
+    const { container } = renderBubble(webLightTheme);
+    expect(container.querySelector('[title="o"]')?.getAttribute('style')).toBe('color:rgb(36,36,36);margin:0');
+  });
 });

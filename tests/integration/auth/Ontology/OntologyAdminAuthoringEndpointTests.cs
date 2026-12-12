@@ -224,13 +224,16 @@ public partial class OntologyAdminAuthoringEndpointTests : IClassFixture<Ontolog
             lane.GetProperty("dismissalReasons").EnumerateArray().Select(r => (r.GetProperty("value").GetString(), r.GetProperty("label").GetString()))
                 .Should().Equal(DecisionActionCatalog.DismissalReasons(which).Select(r => ((string?)r.Code, (string?)r.Label)));
             Options(lane.GetProperty("severities")).Should().Equal(OntologyAdminRulesService.SeverityLabels.OrderBy(kv => kv.Key).Select(kv => (kv.Key, kv.Value)));
-            Options(lane.GetProperty("workTypes")).Should().Equal(OntologyAdminRulesService.WorkTypeLabels.OrderBy(kv => kv.Key).Select(kv => (kv.Key, kv.Value)),
-                "the server has no lane mapping for work types, so each lane carries the full list");
+            // #3451: a reserved work type (Review intake requests) is not offered; every other option is unchanged.
+            Options(lane.GetProperty("workTypes")).Should().Equal(
+                OntologyAdminRulesService.WorkTypeLabels.Where(kv => !OntologyAdminRulesService.ReservedWorkTypePolicyCodes.ContainsKey(kv.Key))
+                    .OrderBy(kv => kv.Key).Select(kv => (kv.Key, kv.Value)),
+                "the server has no lane mapping for work types, so each lane carries the full list of the unreserved ones");
         }
 
         // Spot checks against the catalog's declared shape, so a test that only mirrors the source cannot hide a broken source.
         var decide = Actions(lanes[0].GetProperty("actions")).ToDictionary(a => a.Code);
-        decide.Keys.Should().Equal("send-budget-inquiry", "revise-budget", "approve-variance", "assign-task", "assign-work");
+        decide.Keys.Should().Equal("send-budget-inquiry", "revise-budget", "approve-variance", "approve-intake", "reject-intake", "complete-triage", "assign-task", "assign-work");
         decide["revise-budget"].Excludes.Should().Equal("approve-variance");
         decide["approve-variance"].Excludes.Should().Equal("revise-budget");
         var doActions = Actions(lanes[1].GetProperty("actions")).ToDictionary(a => a.Code);
@@ -250,8 +253,64 @@ public partial class OntologyAdminAuthoringEndpointTests : IClassFixture<Ontolog
         foreach (var lane in catalog.Lanes)
         {
             lane.Severities.Select(o => o.Value).Should().BeEquivalentTo(saveSeverities, $"{lane.Lane}: the severities the save accepts");
-            lane.WorkTypes.Select(o => o.Value).Should().BeEquivalentTo(SignalReadService.WorkTypeKeys.Keys, $"{lane.Lane}: the work types the save accepts");
+            // #3451: the save accepts a reserved work type only for its own policies, so the catalog offers the rest.
+            lane.WorkTypes.Select(o => o.Value).Should().BeEquivalentTo(
+                SignalReadService.WorkTypeKeys.Keys.Where(k => !OntologyAdminRulesService.ReservedWorkTypePolicyCodes.ContainsKey(k)),
+                $"{lane.Lane}: the work types the save accepts for any policy");
         }
+    }
+
+    [Fact]
+    public void Catalog_WorkTypes_HideReviewIntakeRequests_AndKeepEveryOtherOptionInOrder()
+    {
+        // Pinned to literals so a test that only mirrors the source cannot hide a change (#3451).
+        var catalog = OntologyAdminAuthoringService.BuildCatalog(Array.Empty<OntologyCatalogCategory>());
+
+        foreach (var lane in catalog.Lanes)
+        {
+            lane.WorkTypes.Select(o => (o.Value, o.Label)).Should().Equal(
+                [
+                    (100000000, "Ask outside counsel"),
+                    (100000001, "Approve or rebudget"),
+                    (100000002, "Chase a reply"),
+                    (100000003, "Finish or reschedule"),
+                    (100000004, "Coming due"),
+                    (100000005, "Chase a response"),
+                ],
+                $"{lane.Lane}: Review intake requests (100000006) is reserved and not offered");
+        }
+    }
+
+    // Task 210 (DI-169): the wizard shows a column by its display name and writes its logical name. The names come from the describer's
+    // table, which RuleBodyDescriberLabelTests pins to the solution source (Entity.xml) and to the allow-list.
+    [Fact]
+    public void Catalog_LabelsEveryColumnItOffers_ByItsDisplayName_AndKeepsTheLogicalNameAsTheValue()
+    {
+        var catalog = OntologyAdminAuthoringService.BuildCatalog(Array.Empty<OntologyCatalogCategory>());
+
+        foreach (var subject in catalog.Subjects)
+        {
+            foreach (var field in subject.DateOnlyFields.Concat(subject.ThresholdFields.Select(t => t.Field)).Concat(subject.AuthorableFields))
+            {
+                subject.FieldLabels.Should().ContainKey(field, $"{subject.Entity}.{field} is offered, so it is shown by a name");
+                subject.FieldLabels[field].Should().Be(RuleBodyDescriber.ColumnDisplayNames[(subject.Entity, field)]);
+            }
+
+            foreach (var join in subject.Joins)
+            {
+                foreach (var field in join.DateOnlyFields.Concat(join.AuthorableFields))
+                {
+                    join.FieldLabels.Should().ContainKey(field, $"{join.Related}.{field} is offered, so it is shown by a name");
+                    join.FieldLabels[field].Should().Be(RuleBodyDescriber.ColumnDisplayNames[(join.Related, field)]);
+                }
+            }
+        }
+
+        var matter = catalog.Subjects.Single(s => s.Entity == "sprk_matter");
+        matter.AuthorableFields.Should().Contain("createdon", "the value the wizard writes stays the logical name");
+        matter.FieldLabels["createdon"].Should().Be("Created On");
+        matter.FieldLabels["sprk_openeddate"].Should().Be("Opened Date");
+        matter.Joins.Single(j => j.Related == "sprk_communication").FieldLabels["sprk_receiveddate"].Should().Be("Received Date");
     }
 
     [Fact]
@@ -382,9 +441,86 @@ public partial class OntologyAdminAuthoringEndpointTests : IClassFixture<Ontolog
         var save = await Save(draft: draft);
 
         validate.GetProperty("valid").GetBoolean().Should().BeFalse();
-        ValidateErrors(validate)["decisionPlan"].Single().Should().Contain("action_not_allowed").And.Contain("Decide lane's catalog");
+        ValidateErrors(validate)["decisionPlan"].Single().Should().Be(
+            "This plan lists an action that can't be used in this rule's lane. Choose from the actions the wizard offers for the Decide lane.");
+        ValidateErrors(validate)["decisionPlan"].Single().Should().NotContain("action_not_allowed").And.NotContain("refused").And.NotContain("(");
         save.StatusCode.Should().Be(HttpStatusCode.BadRequest);
         (await Json(save)).GetProperty("errors").GetProperty("decisionPlan")[0].GetString().Should().Be(ValidateErrors(validate)["decisionPlan"].Single());
+        _fixture.World.Writes.Should().BeEmpty();
+    }
+
+    // #3034: each refusal names what is wrong; none carries an internal code or a reason code, and each is the same on save.
+    [Theory]
+    [InlineData("""{"actions":"assign-task"}""", "The decision plan can't be read. Choose its actions again in the wizard.")]
+    [InlineData("""{"nextSteps":[]}""", "The decision plan can't be read. Choose its actions again in the wizard.")]
+    [InlineData("{not json", "The decision plan can't be read. Choose its actions again in the wizard.")]
+    [InlineData("""{"actions":["no-such-action"]}""",
+        "This plan lists an action that doesn't exist. Choose from the actions the wizard offers for the Decide lane.")]
+    [InlineData("""{"actions":["send-budget-inquiry"],"nextSteps":["no-such-action"]}""",
+        "This plan lists an action that doesn't exist. Choose from the actions the wizard offers for the Decide lane.")]
+    [InlineData("""{"actions":["send-budget-inquiry"],"nextSteps":["assign-task"]}""",
+        "This plan lists a Next step that can't be used as one. Choose Next steps from the ones the wizard offers.")]
+    [InlineData("""{"actions":["mark-complete"]}""",
+        "This plan lists an action that can't be used in this rule's lane. Choose from the actions the wizard offers for the Decide lane.")]
+    // A bad action AND a bad Next step: the action is the one the lane sentence names.
+    [InlineData("""{"actions":["mark-complete"],"nextSteps":["assign-task"]}""",
+        "This plan lists an action that can't be used in this rule's lane. Choose from the actions the wizard offers for the Decide lane.")]
+    // A repeated top-level key: Resolve accepts it (the last value wins), so the sentence choice must not throw on it (503, not 400).
+    [InlineData("""{"actions":["mark-complete"],"actions":["mark-complete"]}""",
+        "This plan lists an action that can't be used in this rule's lane. Choose from the actions the wizard offers for the Decide lane.")]
+    [InlineData("""{"actions":["send-budget-inquiry"],"nextSteps":["assign-task"],"nextSteps":["assign-task"]}""",
+        "This plan lists a Next step that can't be used as one. Choose Next steps from the ones the wizard offers.")]
+    public async Task Validate_EachPlanRefusal_GetsItsOwnPlainSentence_AndNoInternalCode_3034(string plan, string sentence)
+    {
+        var validateResponse = await Validate(Draft(plan: plan));
+        validateResponse.StatusCode.Should().Be(HttpStatusCode.OK, "a refused plan is a 200 not-valid answer, never a fault (503)");
+        var validate = await Json(validateResponse);
+        var save = await Save(draft: Draft(plan: plan));
+
+        validate.GetProperty("valid").GetBoolean().Should().BeFalse();
+        var message = ValidateErrors(validate)["decisionPlan"].Single();
+        message.Should().Be(sentence);
+        message.Should().NotContain("plan_malformed").And.NotContain("unknown_action").And.NotContain("action_not_allowed").And.NotContain("refused");
+        (validate.TryGetProperty("reasonCode", out var code) ? code.ValueKind : JsonValueKind.Null).Should().Be(JsonValueKind.Null,
+            "the refusal reasons and API reason codes are unchanged: these sentences carry no code");
+        save.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+        (await Json(save)).GetProperty("errors").GetProperty("decisionPlan")[0].GetString().Should().Be(message);
+        _fixture.World.Writes.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task Validate_TheDuplicateSentence_IsTheSentenceTheClientFallbackShows_SoTheyNeverDisagree()
+    {
+        // authoringService.ts shows its own sentence when a 400 names only the reason code; it must be the server's, word for word.
+        var validate = await Json(await Validate(Draft(plan: """{"actions":["assign-work"],"nextSteps":["assign-work"]}""")));
+        var sentence = ValidateErrors(validate)["decisionPlan"].Single();
+
+        var dir = new DirectoryInfo(AppContext.BaseDirectory);
+        while (dir is not null && !Directory.Exists(Path.Combine(dir.FullName, "src", "client")))
+        {
+            dir = dir.Parent;
+        }
+
+        dir.Should().NotBeNull("the repository root is above the test output");
+        var client = await File.ReadAllTextAsync(Path.Combine(dir!.FullName, "src", "client", "shared", "Spaarke.UI.Components", "src",
+            "components", "OntologyAdmin", "RuleWizard", "authoringService.ts"));
+        client.Should().Contain($"message: '{sentence}'");
+    }
+
+    [Theory]
+    [InlineData("""{"actions":[]}""")]
+    [InlineData("")]
+    public async Task Validate_AnEmptyPlan_SaysChooseAtLeastOneAction_AndNoInternalCode_DI157(string plan)
+    {
+        var validate = await Json(await Validate(Draft(plan: plan)));
+        var save = await Save(draft: Draft(plan: plan));
+
+        validate.GetProperty("valid").GetBoolean().Should().BeFalse();
+        var message = ValidateErrors(validate)["decisionPlan"].Single();
+        message.Should().Be("Choose at least one action.");
+        message.Should().NotContain("plan_missing").And.NotContain("refused").And.NotContain("(");
+        save.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+        (await Json(save)).GetProperty("errors").GetProperty("decisionPlan")[0].GetString().Should().Be(message);
         _fixture.World.Writes.Should().BeEmpty();
     }
 
@@ -401,14 +537,15 @@ public partial class OntologyAdminAuthoringEndpointTests : IClassFixture<Ontolog
         validate.GetProperty("valid").GetBoolean().Should().BeFalse();
         validate.GetProperty("reasonCode").GetString().Should().Be("ontology.admin.duplicate_action");
         var message = ValidateErrors(validate)["decisionPlan"].Single();
-        message.Should().Contain("duplicate_action").And.Contain("never in both").And.NotContain("lane's catalog");
+        message.Should().Be("Each action can be listed only once: not twice in one list, and not in both Actions and Next steps.");
+        message.Should().NotContain("duplicate_action").And.NotContain("refused").And.NotContain("lane");
         save.StatusCode.Should().Be(HttpStatusCode.BadRequest);
         (await ReasonOf(save)).Should().Be("ontology.admin.duplicate_action");
         (await Json(save)).GetProperty("errors").GetProperty("decisionPlan")[0].GetString().Should().Be(message);
 
         // A code outside the lane keeps the catalog message and carries no code.
         var outside = await Json(await Validate(Draft(plan: """{"actions":["mark-complete"]}""")));
-        ValidateErrors(outside)["decisionPlan"].Single().Should().Contain("Decide lane's catalog");
+        ValidateErrors(outside)["decisionPlan"].Single().Should().Contain("for the Decide lane").And.NotContain("action_not_allowed");
         outside.GetProperty("reasonCode").ValueKind.Should().Be(JsonValueKind.Null);
         _fixture.World.Writes.Should().BeEmpty();
     }
@@ -633,8 +770,10 @@ public partial class OntologyAdminAuthoringEndpointTests : IClassFixture<Ontolog
 
     // ── Save a new rule (FR-10) ───────────────────────────────────────────────────────────────────────────────────
 
-    private async Task<HttpResponseMessage> Save(string code = "POL-NEW", object? draft = null, string lane = "Decide") =>
-        await _client.PostAsJsonAsync($"{Root}/policies", new { policyCode = code, name = "A new rule", lane, draft = draft ?? Draft() });
+    private async Task<HttpResponseMessage> Save(string code = "POL-NEW", object? draft = null, string lane = "Decide", int? workType = null) =>
+        await _client.PostAsJsonAsync($"{Root}/policies", new { policyCode = code, name = "A new rule", lane, workType, draft = draft ?? Draft() });
+
+    private const int ReviewIntakeWorkType = 100000006;
 
     [Fact]
     public async Task Save_AValidNewRule_AfterADryRun_SavesOffInTheOntologyDomain_WithItsFirstVersionCurrent_AsTheCaller()
@@ -718,6 +857,64 @@ public partial class OntologyAdminAuthoringEndpointTests : IClassFixture<Ontolog
 
         response.StatusCode.Should().Be(HttpStatusCode.Conflict);
         (await ReasonOf(response)).Should().Be("ontology.admin.policy_code_taken");
+        _fixture.World.Writes.Should().BeEmpty();
+    }
+
+    // #3451: the Decide work type "Review intake requests" is reserved for the intake policies.
+
+    [Theory]
+    [InlineData("POL-NEW")]
+    [InlineData("POL-INTAKE-APPROVALS")]
+    [InlineData("")]
+    public async Task Save_ReviewIntakeWorkType_ForAnyOtherCode_IsAWorkTypeFieldError_AndWritesNothing(string code)
+    {
+        (await DryRun(null, lane: "Decide")).StatusCode.Should().Be(HttpStatusCode.OK);
+
+        var response = await Save(code: code, workType: ReviewIntakeWorkType);
+
+        response.StatusCode.Should().Be(HttpStatusCode.BadRequest, await response.Content.ReadAsStringAsync());
+        var errors = (await Json(response)).GetProperty("errors");
+        errors.GetProperty("workType").EnumerateArray().Select(e => e.GetString()).Should().Equal("Review intake requests is reserved for the intake policies.");
+        _fixture.World.Writes.Should().BeEmpty();
+    }
+
+    [Theory]
+    [InlineData("POL-INTAKE-APPROVAL")]
+    [InlineData("POL-INTAKE-TRIAGE")]
+    [InlineData("pol-intake-triage")]
+    [InlineData("  Pol-Intake-Approval  ")]
+    public async Task Save_ReviewIntakeWorkType_ForAnIntakePolicyCode_IsAccepted_AndWritesTheWorkType(string code)
+    {
+        (await DryRun(null, lane: "Decide")).StatusCode.Should().Be(HttpStatusCode.OK);
+
+        var response = await Save(code: code, workType: ReviewIntakeWorkType);
+
+        response.StatusCode.Should().Be(HttpStatusCode.Created, await response.Content.ReadAsStringAsync());
+        _fixture.World.Writes[0].Json.GetProperty("sprk_worktype").GetInt32().Should().Be(ReviewIntakeWorkType);
+    }
+
+    [Theory]
+    [InlineData("POL-NEW", 100000000)]
+    [InlineData("POL-NEW", 100000005)]
+    [InlineData("POL-INTAKE-APPROVAL", 100000001)]
+    public async Task Save_AnyOtherWorkType_IsUnchanged_ForAnyCode(string code, int workType)
+    {
+        (await DryRun(null, lane: "Decide")).StatusCode.Should().Be(HttpStatusCode.OK);
+
+        var response = await Save(code: code, workType: workType);
+
+        response.StatusCode.Should().Be(HttpStatusCode.Created, await response.Content.ReadAsStringAsync());
+        _fixture.World.Writes[0].Json.GetProperty("sprk_worktype").GetInt32().Should().Be(workType);
+    }
+
+    [Fact]
+    public async Task Save_AnUnknownWorkType_KeepsItsExistingMessage()
+    {
+        var response = await Save(workType: 999);
+
+        response.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+        (await Json(response)).GetProperty("errors").GetProperty("workType").EnumerateArray().Select(e => e.GetString())
+            .Should().Equal("The work type is not one of the worklist's work types.");
         _fixture.World.Writes.Should().BeEmpty();
     }
 
@@ -1931,7 +2128,9 @@ public sealed class AuthoringWorld : IDataverseUserClient
                     value = Versions.Where(v => v.Value.PolicyId == policy)
                         .Select(v => new
                         {
-                            sprk_policyversionid = v.Key.ToString("D"), sprk_versionnumber = v.Value.Number, sprk_inforceto = v.Value.InForceTo,
+                            sprk_policyversionid = v.Key.ToString("D"),
+                            sprk_versionnumber = v.Value.Number,
+                            sprk_inforceto = v.Value.InForceTo,
                             versionnumber = v.Value.RowVersion,
                         })
                         .ToArray(),
@@ -2043,27 +2242,27 @@ public sealed class AuthoringWorld : IDataverseUserClient
             switch (absoluteApiPath)
             {
                 case "/api/data/v9.2/sprk_policies":
-                {
-                    var id = Guid.Parse(json.GetProperty("sprk_policyid").GetString()!);
-                    AddPolicy(id, json.GetProperty("sprk_policycode").GetString()!, json.GetProperty("sprk_lane").GetInt32(),
-                        json.GetProperty("sprk_enabled").GetBoolean(), json.GetProperty("sprk_domain").GetInt32(), current: null,
-                        matter: MatterOf(json));
-                    foreach (var v in json.GetProperty("sprk_policyversion_policy").EnumerateArray())
                     {
-                        AddVersion(Guid.Parse(v.GetProperty("sprk_policyversionid").GetString()!), id, v.GetProperty("sprk_versionnumber").GetInt32(), null);
+                        var id = Guid.Parse(json.GetProperty("sprk_policyid").GetString()!);
+                        AddPolicy(id, json.GetProperty("sprk_policycode").GetString()!, json.GetProperty("sprk_lane").GetInt32(),
+                            json.GetProperty("sprk_enabled").GetBoolean(), json.GetProperty("sprk_domain").GetInt32(), current: null,
+                            matter: MatterOf(json));
+                        foreach (var v in json.GetProperty("sprk_policyversion_policy").EnumerateArray())
+                        {
+                            AddVersion(Guid.Parse(v.GetProperty("sprk_policyversionid").GetString()!), id, v.GetProperty("sprk_versionnumber").GetInt32(), null);
+                        }
+
+                        Writes.Add(new Write("POST sprk_policies", json, null));
+                        return NoContent();
                     }
 
-                    Writes.Add(new Write("POST sprk_policies", json, null));
-                    return NoContent();
-                }
-
                 case "/api/data/v9.2/sprk_policyversions":
-                {
-                    var policy = Guid.Parse(Regex.Match(json.GetProperty("sprk_Policy@odata.bind").GetString()!, "[0-9a-f-]{36}").Value);
-                    AddVersion(Guid.Parse(json.GetProperty("sprk_policyversionid").GetString()!), policy, json.GetProperty("sprk_versionnumber").GetInt32(), null);
-                    Writes.Add(new Write("POST sprk_policyversions", json, null));
-                    return NoContent();
-                }
+                    {
+                        var policy = Guid.Parse(Regex.Match(json.GetProperty("sprk_Policy@odata.bind").GetString()!, "[0-9a-f-]{36}").Value);
+                        AddVersion(Guid.Parse(json.GetProperty("sprk_policyversionid").GetString()!), policy, json.GetProperty("sprk_versionnumber").GetInt32(), null);
+                        Writes.Add(new Write("POST sprk_policyversions", json, null));
+                        return NoContent();
+                    }
 
                 default:
                     throw new InvalidOperationException($"Unexpected create: {absoluteApiPath}");

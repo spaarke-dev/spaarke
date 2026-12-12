@@ -7,6 +7,7 @@
 
 import React, { useState, useCallback } from 'react';
 import { TabList, Tab, Badge, Text, Spinner, makeStyles, tokens } from '@fluentui/react-components';
+import { thinScrollbarStyle } from '../../theme/scrollbar';
 import { Play24Regular, BrainCircuit24Regular, Library24Regular, Wrench24Regular } from '@fluentui/react-icons';
 import { ScopeList } from './ScopeList';
 import type { IAction, ISkill, IKnowledge, ITool, ScopeTabId } from './types';
@@ -71,6 +72,7 @@ const useStyles = makeStyles({
   tabContent: {
     flex: 1,
     overflow: 'auto',
+    ...thinScrollbarStyle,
     paddingTop: tokens.spacingVerticalM,
     paddingBottom: tokens.spacingVerticalM,
     paddingLeft: tokens.spacingHorizontalL,

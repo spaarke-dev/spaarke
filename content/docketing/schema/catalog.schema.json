@@ -1,0 +1,170 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://schemas.spaarke.com/docketing/1.0/catalog.schema.json",
+  "title": "Spaarke docketing Action and Task type catalog, schema v1 (draft)",
+  "description": "One catalog file (catalog/GENERIC.json or catalog/{JUR}-{AREA}.json). Action type codes are what rules trigger on; Task type codes are what members create; labels are display only, firm-renamable and translatable (design 6.7, FR-06). Each Task type declares its completion outcomes and, per outcome that continues a chain, the completion Action it records (FR-07). Codes are unique across all catalog files of a release (loader check, task 102). Closed: additionalProperties:false everywhere.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schemaVersion", "catalogId", "assurance", "actionTypes", "taskTypes"],
+  "properties": {
+    "schemaVersion": { "$ref": "rule.schema.json#/$defs/schemaVersion" },
+    "catalogId": { "$ref": "rule.schema.json#/$defs/hyphenCode", "description": "GENERIC or {JUR}-{AREA}, e.g. US-PAT." },
+    "description": { "$ref": "rule.schema.json#/$defs/longDisplayText" },
+    "assurance": { "$ref": "rule.schema.json#/$defs/assurance" },
+    "gaps": { "$ref": "rule.schema.json#/$defs/gapIds" },
+    "actionTypes": {
+      "type": "array",
+      "maxItems": 2000,
+      "items": { "$ref": "#/$defs/actionType" }
+    },
+    "taskTypes": {
+      "type": "array",
+      "maxItems": 2000,
+      "items": { "$ref": "#/$defs/taskType" }
+    },
+    "referenceCodes": { "$ref": "#/$defs/referenceCodes" }
+  },
+  "$defs": {
+    "catalogScope": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["offices", "ipTypes"],
+      "properties": {
+        "offices": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 200,
+          "uniqueItems": true,
+          "items": { "$ref": "rule.schema.json#/$defs/officeOrAny" }
+        },
+        "ipTypes": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 5,
+          "uniqueItems": true,
+          "items": { "$ref": "rule.schema.json#/$defs/ipType" }
+        }
+      }
+    },
+    "declaredFact": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name", "type", "required"],
+      "properties": {
+        "name": { "$ref": "rule.schema.json#/$defs/factName" },
+        "type": { "enum": ["date", "period", "code", "codeList", "integer", "boolean"] },
+        "required": { "type": "boolean", "description": "Whether an Action of this type is incomplete without the fact (confirm close captures it, design 8.7)." }
+      },
+      "description": "A typed fact the Action carries (design 9.0 'facts to extract'; read by rules as action.facts.{name})."
+    },
+    "actionType": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["code", "label", "kind", "scope"],
+      "properties": {
+        "code": { "$ref": "rule.schema.json#/$defs/actionTypeCode" },
+        "label": { "$ref": "rule.schema.json#/$defs/displayText" },
+        "kind": {
+          "enum": ["office", "filing", "milestone", "completion", "instruction", "system"],
+          "description": "office: an office or third-party event. filing: something the firm filed. milestone: records a late-arriving asset date (FR-04). completion: recorded by a Task outcome (FR-07). instruction: a client instruction. system: engine-emitted (TaskMissed, RightDateReached)."
+        },
+        "scope": { "$ref": "#/$defs/catalogScope" },
+        "recordsFact": { "$ref": "rule.schema.json#/$defs/assetDateFact", "description": "milestone only: the asset date this Action records; anchors on that fact re-evaluate when it changes (FR-04)." },
+        "facts": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 20,
+          "items": { "$ref": "#/$defs/declaredFact" }
+        },
+        "migratedFrom": { "$ref": "rule.schema.json#/$defs/migratedFrom" }
+      },
+      "allOf": [
+        {
+          "if": { "properties": { "kind": { "const": "milestone" } }, "required": ["kind"] },
+          "then": { "required": ["recordsFact"] },
+          "else": { "not": { "required": ["recordsFact"] } }
+        }
+      ]
+    },
+    "completionOutcomeEntry": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["outcome"],
+      "properties": {
+        "outcome": { "$ref": "rule.schema.json#/$defs/completionOutcome" },
+        "completionAction": { "$ref": "rule.schema.json#/$defs/actionTypeCode", "description": "The Action this outcome records (FR-07). Absent: the outcome starts nothing." }
+      },
+      "allOf": [
+        {
+          "if": { "properties": { "outcome": { "enum": ["NotApplicable", "Missed"] } }, "required": ["outcome"] },
+          "then": { "not": { "required": ["completionAction"] } },
+          "description": "Not applicable records no completion Action (FR-07); a miss is always the system TaskMissed Action (design 8.3)."
+        }
+      ]
+    },
+    "taskType": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["code", "label", "category", "completionOutcomes"],
+      "properties": {
+        "code": { "$ref": "rule.schema.json#/$defs/taskTypeCode" },
+        "label": { "$ref": "rule.schema.json#/$defs/displayText" },
+        "category": {
+          "enum": ["response", "filing", "fee", "renewal", "annuity", "maintenance", "report", "review", "watch", "decision", "other"],
+          "description": "Drives static checks: renewal, annuity and maintenance Task types must declare a completion Action for Completed (FR-07)."
+        },
+        "completionOutcomes": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 6,
+          "items": { "$ref": "#/$defs/completionOutcomeEntry" },
+          "contains": { "properties": { "outcome": { "const": "Completed" } }, "required": ["outcome"] },
+          "description": "Outcomes the Task can be closed with. Completed is always present. Each outcome appears once (loader check)."
+        },
+        "migratedFrom": { "$ref": "rule.schema.json#/$defs/migratedFrom" }
+      },
+      "allOf": [
+        {
+          "if": { "properties": { "category": { "enum": ["renewal", "annuity", "maintenance"] } }, "required": ["category"] },
+          "then": {
+            "properties": {
+              "completionOutcomes": {
+                "contains": { "properties": { "outcome": { "const": "Completed" } }, "required": ["outcome", "completionAction"] }
+              }
+            }
+          }
+        }
+      ]
+    },
+    "referenceCodeEntry": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["code", "label"],
+      "properties": {
+        "code": { "$ref": "rule.schema.json#/$defs/code" },
+        "label": { "$ref": "rule.schema.json#/$defs/displayText" }
+      }
+    },
+    "referenceCodes": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["referenceRelease"],
+      "properties": {
+        "referenceRelease": { "type": "string", "pattern": "^[a-z][a-z0-9-]*-[0-9]{4}\\.[0-9]+$", "description": "IP reference-data release these codes were checked against (e.g. ip-ref-2027.1, contract 1.2.0 referenceRelease)." },
+        "stages": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 200,
+          "items": { "$ref": "#/$defs/referenceCodeEntry" }
+        },
+        "closedReasons": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 200,
+          "items": { "$ref": "#/$defs/referenceCodeEntry" }
+        }
+      },
+      "description": "IP stage and closed-reason codes the rules in this area use (IP OQ-9; static analysis checks them, task 110). A mirror of the IP module's reference rows, never an independent source of truth."
+    }
+  }
+}

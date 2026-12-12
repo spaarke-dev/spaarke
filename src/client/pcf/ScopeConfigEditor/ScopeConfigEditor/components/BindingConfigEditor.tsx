@@ -12,7 +12,8 @@
  *   sprk_tooldescription   → intent-surface text with authoring guidance
  *   anything else          → generic validated JSON editor
  *
- * Validation twins the server `OpenAiFunctionSchemaValidator` family — an
+ * Validation is the shared `@spaarke/ui-components` `openAiSchemaValidator` (the client copy of the
+ * server `OpenAiFunctionSchemaValidator` family; #3094) — an
  * invalid shape shows an inline error at the point of authoring (the G-P3
  * round-1 class of outage can no longer be typed into the form silently).
  *
@@ -25,7 +26,7 @@ import {
   validateChipTransitionsJson,
   validateMatchConditionsJson,
   validateOnEventBindingsJson,
-} from '../utils/openAiSchemaValidator';
+} from '@spaarke/ui-components/dist/utils/openAiSchemaValidator';
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Types

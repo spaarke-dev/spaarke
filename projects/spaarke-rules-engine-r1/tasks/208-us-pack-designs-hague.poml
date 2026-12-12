@@ -1,0 +1,112 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task id="208" project="spaarke-rules-engine-r1">
+  <metadata>
+    <title>US pack: designs and Hague into the US</title>
+    <phase>1 Phase 1 build - content, migration and release</phase>
+    <gate>startable after deps</gate>
+    <status>completed</status>
+    <rigor>FULL</rigor>
+    <rigor-reason>Authors legal content with more than 6 steps; a wrong deadline reading ships a wrong date (task-create Step 3.5.5).</rigor-reason>
+    <model-tier>opus</model-tier>
+    <model-tier-reason>Legal-content judgment: reading statutes and MPEP/TMEP provisions correctly, and recording unclear readings as gaps.</model-tier-reason>
+    <effort>high</effort>
+    <parallel-group>W05c</parallel-group>
+    <parallel-safe>true</parallel-safe>
+    <deps>107, 203, 204</deps>
+    <tags>migration, testing</tags>
+    <estimated-effort>8-12 hours</estimated-effort>
+  </metadata>
+
+  <prompt>Author the US design rules: the prosecution blocks that differ from utility, the 15-year term with no maintenance fees, and Hague designations into the US. Include golden cases. Design 6.6 lists the structural differences.</prompt>
+  <role>SPAARKE content engineer. Expert in US design patents and Hague designations.</role>
+  <goal>`content/docketing/rules/US/DES/*.json`, `catalog/US-DES.json` and `golden/US/DES/*.json` exist and are clean under the CLI.</goal>
+
+  <context>
+    <background>FR-12. Reference: design 6.6 and the drafts.</background>
+    <relevant-files>
+      <file role="new">content/docketing/rules/US/DES/*.json</file>
+      <file role="new">content/docketing/catalog/US-DES.json</file>
+      <file role="new">content/docketing/golden/US/DES/*.json</file>
+      <file role="canonical-reference">projects/spaarke-rules-engine-r1/design.md section 6.6; content/docketing/drafts/US/ (task 203)</file>
+    </relevant-files>
+    <dependencies>
+      <dependency task="107" status="pending">Evaluator core.</dependency>
+      <dependency task="203" status="pending">US drafts.</dependency>
+      <dependency task="204" status="pending">Office calendars.</dependency>
+    </dependencies>
+  </context>
+
+  <constraints>
+    <constraint source="task 206">Scope: US designs. Codes already defined by task 206 (catalog/US-PAT-MAINT.json): US.PAT.GRANTED (milestone, recordsFact asset.dates.grant), US.PAT.MAINT.FEE.PAID, US.PAT.MAINT.FEE.LAPSE_INSTRUCTED, PAT.MAINT.FEE, PAT.MAINT.FEE.DISCOUNTED: reference, never redefine. Designs owe no maintenance fee (the PAT-MAINT rules exclude them): author none.</constraint>
+    <constraint source="task 205">Scope: US designs. The US/PAT office action, issue fee, appeal, restriction and Quayle rules (task 205, content/docketing/rules/US/PAT) already include designs: do not duplicate them; author only design-specific rules. Milestones ASSET.FILING.RECORDED and ASSET.NATIONAL_PHASE_ENTRY.RECORDED live in catalog/US-PAT.json: reference, never redefine. Every rule needs a per-rule golden case (golden/{JUR}/{AREA}/{ruleKey}.json, rule-golden-v1). Notes: notes/task-205-us-pat-prosecution.md.</constraint>
+    <constraint source="IP filing-type subtype decision">Scope: rules for trademark and design filing types (IP owner decision 2026-12-08, commit 23c4aa427a). The filing-type subtype is empty for trademark and design types, so a trademark or design rule never matches on subtype: broad rules match on route or kind. A migrated rule that would need a trademark or design subtype is reported as a gap, not given an invented subtype.</constraint>
+    <constraint source="IP task 016">Scope: IP filing-type codes. The reference list is IP scripts/seed-data/reference/sprk_ipfilingtype_ref.json (IP commit ce84261759, 47 codes, hyphen style e.g. US-PAT-UTIL, EP-PAT-EPCT, WO-PAT-PCT, XX-PAT-VAL; the hyphen code is the key, upper snake case applies only to stage, closed-reason and link-type codes). Use it as Analysis IpReferenceCodes (filing types) and map every migrated or authored filingType to one of these codes; XX-TM-REREG and XX-DES-REREG are valid nowhere until IP seeds HK/SG offices. Stage, closed-reason and link-type lists (incl. MADRID_BASIC, TM_TRANSFORM_SOURCE, TM_CONVERSION_SOURCE, REREG_SOURCE) come later from IP task 017.</constraint>
+    <constraint source="task 112">Scope: assurance label. Assert against Explanation/AssuranceText.NotVerified, never a typed literal. The label is ASCII "draft - not counsel-verified" (hyphen, not em dash).</constraint>
+    <constraint source="ADR-015">Scope: every file under `content/docketing/**`. Every migrated or Helios-derived artifact carries `assurance: "migrated-draft"` or `"helios-draft"` and renders "draft - not counsel-verified". Nothing is ever labelled `verified` in R1 (owner directive, spec A1).</constraint>
+    <constraint source="project">Scope: rule content. A closure group inferred by migration ships in `confirm` mode until a reviewer marks it reviewed (design 12.1).</constraint>
+    <constraint source="project">Scope: every reader of legacy data. Raw legacy data stays outside the repo at `C:\code_files\spaarke-rules-legacy-data\legacy-json\`; only generated draft rule JSON and reports enter the repo. Never open, read, list the contents of, or load any file whose name starts with `tblAppToken`, `tblUserInfo` or `Sessions`, including the `*_dss_tracking.json` files in that folder.</constraint>
+    <constraint source="ADR-015">Scope: content, fixtures and reports. No client names, matter numbers or personal data.</constraint>
+    <constraint source="project">Scope: all identifiers. Identity is by code, never by label: catalog codes, office document codes and form numbers (design 6.7).</constraint>
+    <constraint source="project">Scope: files this task edits. Edit only the area files listed in Outputs. Do not touch `catalog/GENERIC.json` or any other area's files.</constraint>
+    <constraint source="project">Scope: golden cases. Each cites its source and rule key, and every rule has at least one.</constraint>
+  </constraints>
+
+  <knowledge>
+    <files>
+      <file>projects/spaarke-rules-engine-r1/design.md</file>
+      <file>projects/spaarke-rules-engine-r1/spec.md</file>
+      <file>projects/spaarke-rules-engine-r1/CLAUDE.md</file>
+      <file>projects/spaarke-rules-engine-r1/notes/review-legacy-rules-2026-12.md</file>
+      <file>projects/spaarke-rules-engine-r1/notes/review-helios-docketing-2026-12.md</file>
+      <file>projects/spaarke-rules-engine-r1/notes/discovery-2026-12-08.md</file>
+      <file>docs/adr/ADR-038-testing-strategy.md</file>
+    </files>
+  </knowledge>
+
+  <steps mode="directional">
+    <step order="1">Author the design rules and term.</step>
+    <step order="2">Author the Hague rules.</step>
+    <step order="3">Write golden cases.</step>
+    <step order="4">Run the CLI checks.</step>
+    <step order="5">Update TASK-INDEX.md: change this task's status cell to `✅ [done]`. The bracketed ASCII token is mandatory; the emoji alone is not greppable. Then run `pwsh scripts/check-task-status-drift.ps1`.</step>
+    <step order="6">If anything deviated from the plan, document it in projects/spaarke-rules-engine-r1/notes/ (task notes file).</step>
+  </steps>
+
+  <escalation>
+    <trigger>If a legal rule's correct reading is unclear, record it as a gap decision for the owner and do not guess.</trigger>
+    <trigger>If a coverage target cannot be met, STOP and escalate rather than lowering it.</trigger>
+    <trigger>If a legacy table needed for the task is missing from the legacy-data folder, STOP and escalate.</trigger>
+    <trigger>If a design-specific construct needs a new rule type, STOP and escalate.</trigger>
+  </escalation>
+
+  <justification>
+    <existing>The task 203 drafts.</existing>
+    <extension>Not applicable: content only (brief: section 11 n/a).</extension>
+    <cost-of-doing-nothing>No US design content without it (FR-12).</cost-of-doing-nothing>
+  </justification>
+
+  <tools>
+    <tool name="dotnet">Build and test .NET projects</tool>
+    <tool name="terminal">Run shell commands (pwsh, git read-only)</tool>
+  </tools>
+
+  <outputs>
+    <output type="content">content/docketing/rules/US/DES/*.json</output>
+    <output type="content">content/docketing/catalog/US-DES.json</output>
+    <output type="content">content/docketing/golden/US/DES/*.json</output>
+  </outputs>
+
+  <acceptance-criteria>
+    <criterion testable="true">The CLI checks are clean, and golden passes 100%.</criterion>
+    <criterion testable="true">Negative: a golden case proves that no maintenance-fee Task is created for a US design.</criterion>
+    <criterion testable="true">A Hague designation case is covered.</criterion>
+    <criterion testable="true">Negative: no rule is labelled `verified`.</criterion>
+  </acceptance-criteria>
+
+  <notes>This task is group W05c; it does not depend on 108/109. 2026-12-08 completed: 5 draft rules in rules/US/DES (CPA, TERM 15y/14y, Hague IDS, Hague refusal watch), catalog and parameters US-DES, 28 golden cases plus 2 design negatives in PAT-MAINT, shared ASSET milestones moved to GENERIC per dispatch; validate/analyze/golden clean (208/208); details notes/task-208-us-des-hague.md.</notes>
+
+  <execution>
+    <skill>.claude/skills/task-execute/SKILL.md</skill>
+    <protocol>Before starting, load all files listed in &lt;knowledge&gt;&lt;files&gt;. Follow task-execute for the pre-execution checklist.</protocol>
+  </execution>
+</task>

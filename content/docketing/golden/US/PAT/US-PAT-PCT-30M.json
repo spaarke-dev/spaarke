@@ -1,0 +1,104 @@
+{
+  "schemaVersion": "rule-golden-v1",
+  "ruleKey": "US-PAT-PCT-30M",
+  "description": "Draft - not counsel-verified. International application: US national stage or bypass continuation by 30 months (authored). Synthetic facts; dates computed by hand on the USPTO calendar (task 204) and checked independently.",
+  "asOf": "2026-12-08",
+  "calendarKnownAt": "2026-12-08T12:00:00Z",
+  "facts": {
+    "asset.office.st3Code": "WO",
+    "asset.ipType": "PATENT",
+    "asset.filingType.code": "WO-PAT-PCT"
+  },
+  "cases": [
+    {
+      "key": "priority-claimed",
+      "title": "Thirty months from the priority date",
+      "source": "35 U.S.C. 371(b); 37 CFR 1.495(b); MPEP 1893.01; rule US-PAT-PCT-30M",
+      "action": {
+        "typeCode": "ASSET.FILING.RECORDED",
+        "baseDate": "2026-01-12"
+      },
+      "facts": {
+        "asset.dates.filing": "2026-01-12",
+        "asset.dates.earliestPriority": "2025-01-15"
+      },
+      "expect": {
+        "tasks": [
+          {
+            "member": "enter",
+            "taskType": "PAT.PCT.US_ENTRY",
+            "class": "Mandatory",
+            "computed": "2027-07-15",
+            "due": "2027-07-15"
+          }
+        ]
+      }
+    },
+    {
+      "key": "no-priority",
+      "title": "No priority claimed: thirty months from the international filing date",
+      "source": "35 U.S.C. 371(b); PCT Art. 2(xi); rule US-PAT-PCT-30M",
+      "action": {
+        "typeCode": "ASSET.FILING.RECORDED",
+        "baseDate": "2026-01-12"
+      },
+      "facts": {
+        "asset.dates.filing": "2026-01-12",
+        "asset.dates.earliestPriority": null
+      },
+      "expect": {
+        "tasks": [
+          {
+            "member": "enter",
+            "taskType": "PAT.PCT.US_ENTRY",
+            "class": "Mandatory",
+            "computed": "2028-07-12",
+            "due": "2028-07-12"
+          }
+        ]
+      }
+    },
+    {
+      "key": "independence-day-roll",
+      "title": "Thirty months land on Sunday 4 Jul 2027, observed Monday 5 Jul: due Tuesday",
+      "source": "37 CFR 1.495(b); 35 U.S.C. 21(b); rule US-PAT-PCT-30M",
+      "action": {
+        "typeCode": "ASSET.FILING.RECORDED",
+        "baseDate": "2026-01-04"
+      },
+      "facts": {
+        "asset.dates.filing": "2026-01-04",
+        "asset.dates.earliestPriority": "2025-01-04"
+      },
+      "expect": {
+        "tasks": [
+          {
+            "member": "enter",
+            "taskType": "PAT.PCT.US_ENTRY",
+            "class": "Mandatory",
+            "computed": "2027-07-04",
+            "due": "2027-07-06"
+          }
+        ]
+      }
+    },
+    {
+      "key": "us-application-not-pct",
+      "title": "Negative: a US application is not an international application",
+      "source": "rule US-PAT-PCT-30M scope (WO)",
+      "action": {
+        "typeCode": "ASSET.FILING.RECORDED",
+        "baseDate": "2026-01-12"
+      },
+      "facts": {
+        "asset.office.st3Code": "US",
+        "asset.filingType.code": "US-PAT-UTIL",
+        "asset.dates.filing": "2026-01-12",
+        "asset.dates.earliestPriority": "2025-01-15"
+      },
+      "expect": {
+        "tasks": []
+      }
+    }
+  ]
+}

@@ -30,8 +30,18 @@ export const ACTIVE_NOTIFICATION_KINDS = ['suggestion', 'communication-assessed'
 /** Valid discriminator values reserved for future kinds — no envelope shape, no consumer yet. */
 export const RESERVED_NOTIFICATION_KINDS = ['job-complete', 'share', 'system-alert'] as const;
 
-/** The full closed taxonomy (active + reserved) this library version recognizes. */
-export const ALL_NOTIFICATION_KINDS = [...ACTIVE_NOTIFICATION_KINDS, ...RESERVED_NOTIFICATION_KINDS] as const;
+/**
+ * Kinds that name an appnotification bell (`NotificationService` writes the wire value into the bell's `data` JSON
+ * as `kind`). No envelope shape and no outbox row: they never arrive over SignalR or the poll fallback.
+ */
+export const BELL_NOTIFICATION_KINDS = ['document-index-failed'] as const;
+
+/** The full closed taxonomy (active + reserved + bell) this library version recognizes. */
+export const ALL_NOTIFICATION_KINDS = [
+  ...ACTIVE_NOTIFICATION_KINDS,
+  ...RESERVED_NOTIFICATION_KINDS,
+  ...BELL_NOTIFICATION_KINDS,
+] as const;
 
 /** The closed notification `kind` discriminator. Mirrors `NotificationKind` (C#). */
 export type NotificationKind = (typeof ALL_NOTIFICATION_KINDS)[number];

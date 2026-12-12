@@ -11,6 +11,8 @@ module.exports = {
   testMatch: ['**/__tests__/**/*.test.{ts,tsx}'],
   moduleNameMapper: {
     '\\.(css|less|scss|sass)$': 'identity-obj-proxy',
+    // @spaarke/auth's dist is ESM, and hostContext.ts reaches it through the shared pcf-host barrel (#3096).
+    '^@spaarke/auth$': '<rootDir>/../../shared/Spaarke.Auth/src/index.ts',
   },
   setupFilesAfterEnv: ['<rootDir>/jest.setup.ts'],
   transform: {

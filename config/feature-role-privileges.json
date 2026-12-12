@@ -59,9 +59,36 @@
       "role": "Spaarke Billing Administrator",
       "table": "sprk_procedure",
       "privilege": "prvReadsprk_procedure",
-      "depth": "Deep",
+      "depth": "Global",
+      "from": "Deep",
+      "feature": "Billing: Procedure override remove / preview (ebilling-r1 089e added it at Deep; ebilling-r1 task 121 raised it to Global with the D-76 Procedure grants, uac-r2 agreement e876f5b6ff)"
+    },
+    {
+      "gap": "G5",
+      "role": "Spaarke Billing Administrator",
+      "table": "sprk_procedure",
+      "privilege": "prvCreatesprk_procedure",
+      "depth": "Global",
       "from": "None",
-      "feature": "Billing: Procedure override remove / preview (ebilling-r1 089e adds the same line)"
+      "feature": "Billing: Procedure create (ebilling-r1 task 121, D-76, uac-r2 agreement e876f5b6ff)"
+    },
+    {
+      "gap": "G5",
+      "role": "Spaarke Billing Administrator",
+      "table": "sprk_procedure",
+      "privilege": "prvWritesprk_procedure",
+      "depth": "Global",
+      "from": "None",
+      "feature": "Billing: Procedure edit, publish and retire (ebilling-r1 task 121, D-76, uac-r2 agreement e876f5b6ff)"
+    },
+    {
+      "gap": "G5",
+      "role": "Spaarke Billing Administrator",
+      "table": "sprk_procedureversion",
+      "privilege": "prvReadsprk_procedureversion",
+      "depth": "Global",
+      "from": "Deep",
+      "feature": "Billing: Procedure version read (ebilling-r1 084f added it at Deep; task 121 raised it to Global, D-76, uac-r2 agreement e876f5b6ff)"
     },
     {
       "gap": "G6",
@@ -116,9 +143,331 @@
       "depth": "Global",
       "from": "None",
       "feature": "Document type on a practice area matrix row (model-driven form); Core User holds it before Basic User loses it (owner 2026-11-06, task 046c)"
+    },
+    {
+      "gap": "ISS-043",
+      "role": "Spaarke Core User",
+      "table": "sprk_contacttype_ref",
+      "privilege": "prvAppendTosprk_ContactType_Ref",
+      "depth": "Global",
+      "from": "None",
+      "feature": "Contact type on a contact or contact-organization row (model-driven form; demo dataset typed contacts); same as G17 (owner 2026-11-25, ISS-043 #3109)"
+    },
+    {
+      "gap": "ISS-042",
+      "role": "Spaarke Office Add In User",
+      "table": "sprk_eventtype_ref",
+      "privilege": "prvReadsprk_EventType_Ref",
+      "depth": "Global",
+      "from": "Deep",
+      "feature": "Event types readable on stamps (provisioning seeds them in the root unit; ISS-039). Office Add In User only: Core and Basic User get the same Read from config/product-configuration-read-role.json"
     }
   ],
   "removals": [
+    {
+      "gap": "ASSIGN-3245",
+      "role": "Spaarke Core User",
+      "table": "sprk_agreement",
+      "privilege": "prvAssignsprk_Agreement",
+      "expectedDepth": "Deep",
+      "feature": "No product use of the caller's Assign: the BFF sets owners as the app (D-11; #3245 audit, owner 2026-11-26)"
+    },
+    {
+      "gap": "ASSIGN-3245",
+      "role": "Spaarke Core User",
+      "table": "sprk_analysis",
+      "privilege": "prvAssignsprk_analysis",
+      "expectedDepth": "Deep",
+      "feature": "No product use of the caller's Assign: the BFF sets owners as the app (D-11; #3245 audit, owner 2026-11-26)"
+    },
+    {
+      "gap": "ASSIGN-3245",
+      "role": "Spaarke Core User",
+      "table": "sprk_billingexport",
+      "privilege": "prvAssignsprk_billingexport",
+      "expectedDepth": "Deep",
+      "feature": "No product use of the caller's Assign: the BFF sets owners as the app (D-11; #3245 audit, owner 2026-11-26)"
+    },
+    {
+      "gap": "ASSIGN-3245",
+      "role": "Spaarke Core User",
+      "table": "sprk_budget",
+      "privilege": "prvAssignsprk_Budget",
+      "expectedDepth": "Deep",
+      "feature": "No product use of the caller's Assign: the BFF sets owners as the app (D-11; #3245 audit, owner 2026-11-26)"
+    },
+    {
+      "gap": "ASSIGN-3245",
+      "role": "Spaarke Core User",
+      "table": "sprk_communication",
+      "privilege": "prvAssignsprk_Communication",
+      "expectedDepth": "Deep",
+      "feature": "No product use of the caller's Assign: the BFF sets owners as the app (D-11; #3245 audit, owner 2026-11-26)"
+    },
+    {
+      "gap": "ASSIGN-3245",
+      "role": "Spaarke Core User",
+      "table": "sprk_communicationaccount",
+      "privilege": "prvAssignsprk_CommunicationAccount",
+      "expectedDepth": "Basic",
+      "feature": "No product use of the caller's Assign: the BFF sets owners as the app (D-11; #3245 audit, owner 2026-11-26)"
+    },
+    {
+      "gap": "ASSIGN-3245",
+      "role": "Spaarke Core User",
+      "table": "sprk_communicationattachment",
+      "privilege": "prvAssignsprk_CommunicationAttachment",
+      "expectedDepth": "Basic",
+      "feature": "No product use of the caller's Assign: the BFF sets owners as the app (D-11; #3245 audit, owner 2026-11-26)"
+    },
+    {
+      "gap": "ASSIGN-3245",
+      "role": "Spaarke Core User",
+      "table": "sprk_communicationchannelref",
+      "privilege": "prvAssignsprk_CommunicationChannelRef",
+      "expectedDepth": "Basic",
+      "feature": "No product use of the caller's Assign: the BFF sets owners as the app (D-11; #3245 audit, owner 2026-11-26)"
+    },
+    {
+      "gap": "ASSIGN-3245",
+      "role": "Spaarke Core User",
+      "table": "sprk_communicationparticipant",
+      "privilege": "prvAssignsprk_CommunicationParticipant",
+      "expectedDepth": "Basic",
+      "feature": "No product use of the caller's Assign: the BFF sets owners as the app (D-11; #3245 audit, owner 2026-11-26)"
+    },
+    {
+      "gap": "ASSIGN-3245",
+      "role": "Spaarke Core User",
+      "table": "sprk_communicationthread",
+      "privilege": "prvAssignsprk_CommunicationThread",
+      "expectedDepth": "Basic",
+      "feature": "No product use of the caller's Assign: the BFF sets owners as the app (D-11; #3245 audit, owner 2026-11-26)"
+    },
+    {
+      "gap": "ASSIGN-3245",
+      "role": "Spaarke Core User",
+      "table": "sprk_document",
+      "privilege": "prvAssignsprk_Document",
+      "expectedDepth": "Deep",
+      "feature": "No product use of the caller's Assign: the BFF sets owners as the app (D-11; #3245 audit, owner 2026-11-26)"
+    },
+    {
+      "gap": "ASSIGN-3245",
+      "role": "Spaarke Core User",
+      "table": "sprk_externalidentifier",
+      "privilege": "prvAssignsprk_externalidentifier",
+      "expectedDepth": "Deep",
+      "feature": "No product use of the caller's Assign: the BFF sets owners as the app (D-11; #3245 audit, owner 2026-11-26)"
+    },
+    {
+      "gap": "ASSIGN-3245",
+      "role": "Spaarke Core User",
+      "table": "sprk_invoice",
+      "privilege": "prvAssignsprk_Invoice",
+      "expectedDepth": "Deep",
+      "feature": "No product use of the caller's Assign: the BFF sets owners as the app (D-11; #3245 audit, owner 2026-11-26)"
+    },
+    {
+      "gap": "ASSIGN-3245",
+      "role": "Spaarke Core User",
+      "table": "sprk_invoiceapproval",
+      "privilege": "prvAssignsprk_invoiceapproval",
+      "expectedDepth": "Deep",
+      "feature": "No product use of the caller's Assign: the BFF sets owners as the app (D-11; #3245 audit, owner 2026-11-26)"
+    },
+    {
+      "gap": "ASSIGN-3245",
+      "role": "Spaarke Core User",
+      "table": "sprk_invoicesubmission",
+      "privilege": "prvAssignsprk_invoicesubmission",
+      "expectedDepth": "Deep",
+      "feature": "No product use of the caller's Assign: the BFF sets owners as the app (D-11; #3245 audit, owner 2026-11-26)"
+    },
+    {
+      "gap": "ASSIGN-3245",
+      "role": "Spaarke Core User",
+      "table": "sprk_kpiassessment",
+      "privilege": "prvAssignsprk_KPIAssessment",
+      "expectedDepth": "Deep",
+      "feature": "No product use of the caller's Assign: the BFF sets owners as the app (D-11; #3245 audit, owner 2026-11-26)"
+    },
+    {
+      "gap": "ASSIGN-3245",
+      "role": "Spaarke Core User",
+      "table": "sprk_matter",
+      "privilege": "prvAssignsprk_Matter",
+      "expectedDepth": "Deep",
+      "feature": "No product use of the caller's Assign: the BFF sets owners as the app (D-11; #3245 audit, owner 2026-11-26)"
+    },
+    {
+      "gap": "ASSIGN-3245",
+      "role": "Spaarke Core User",
+      "table": "sprk_memo",
+      "privilege": "prvAssignsprk_Memo",
+      "expectedDepth": "Deep",
+      "feature": "No product use of the caller's Assign: the BFF sets owners as the app (D-11; #3245 audit, owner 2026-11-26)"
+    },
+    {
+      "gap": "ASSIGN-3245",
+      "role": "Spaarke Core User",
+      "table": "sprk_navitem",
+      "privilege": "prvAssignsprk_NavItem",
+      "expectedDepth": "Deep",
+      "feature": "No product use of the caller's Assign: the BFF sets owners as the app (D-11; #3245 audit, owner 2026-11-26)"
+    },
+    {
+      "gap": "ASSIGN-3245",
+      "role": "Spaarke Core User",
+      "table": "sprk_notificationoutbox",
+      "privilege": "prvAssignsprk_notificationoutbox",
+      "expectedDepth": "Deep",
+      "feature": "No product use of the caller's Assign: the BFF sets owners as the app (D-11; #3245 audit, owner 2026-11-26)"
+    },
+    {
+      "gap": "ASSIGN-3245",
+      "role": "Spaarke Core User",
+      "table": "sprk_project",
+      "privilege": "prvAssignsprk_Project",
+      "expectedDepth": "Deep",
+      "feature": "No product use of the caller's Assign: the BFF sets owners as the app (D-11; #3245 audit, owner 2026-11-26)"
+    },
+    {
+      "gap": "ASSIGN-3245",
+      "role": "Spaarke Core User",
+      "table": "sprk_report",
+      "privilege": "prvAssignsprk_Report",
+      "expectedDepth": "Deep",
+      "feature": "No product use of the caller's Assign: the BFF sets owners as the app (D-11; #3245 audit, owner 2026-11-26)"
+    },
+    {
+      "gap": "ASSIGN-3245",
+      "role": "Spaarke Core User",
+      "table": "sprk_servicerequest",
+      "privilege": "prvAssignsprk_ServiceRequest",
+      "expectedDepth": "Deep",
+      "feature": "No product use of the caller's Assign: the BFF sets owners as the app (D-11; #3245 audit, owner 2026-11-26)"
+    },
+    {
+      "gap": "ASSIGN-3245",
+      "role": "Spaarke Core User",
+      "table": "sprk_todo",
+      "privilege": "prvAssignsprk_Todo",
+      "expectedDepth": "Deep",
+      "feature": "No product use of the caller's Assign: the BFF sets owners as the app (D-11; #3245 audit, owner 2026-11-26)"
+    },
+    {
+      "gap": "ASSIGN-3245",
+      "role": "Spaarke Core User",
+      "table": "sprk_workassignment",
+      "privilege": "prvAssignsprk_WorkAssignment",
+      "expectedDepth": "Deep",
+      "feature": "No product use of the caller's Assign: the BFF sets owners as the app (D-11; #3245 audit, owner 2026-11-26)"
+    },
+    {
+      "gap": "ASSIGN-3245",
+      "role": "Spaarke Office Add In User",
+      "table": "sprk_attachmentartifact",
+      "privilege": "prvAssignsprk_AttachmentArtifact",
+      "expectedDepth": "Basic",
+      "feature": "No product use of the caller's Assign: the BFF sets owners as the app (D-11; #3245 audit, owner 2026-11-26)"
+    },
+    {
+      "gap": "ASSIGN-3245",
+      "role": "Spaarke Office Add In User",
+      "table": "sprk_emailartifact",
+      "privilege": "prvAssignsprk_EmailArtifact",
+      "expectedDepth": "Basic",
+      "feature": "No product use of the caller's Assign: the BFF sets owners as the app (D-11; #3245 audit, owner 2026-11-26)"
+    },
+    {
+      "gap": "ASSIGN-3245",
+      "role": "Spaarke Office Add In User",
+      "table": "sprk_event",
+      "privilege": "prvAssignsprk_Event",
+      "expectedDepth": "Deep",
+      "feature": "No product use of the caller's Assign: the BFF sets owners as the app (D-11; #3245 audit, owner 2026-11-26)"
+    },
+    {
+      "gap": "ASSIGN-3245",
+      "role": "Spaarke Office Add In User",
+      "table": "sprk_invoice",
+      "privilege": "prvAssignsprk_Invoice",
+      "expectedDepth": "Deep",
+      "feature": "No product use of the caller's Assign: the BFF sets owners as the app (D-11; #3245 audit, owner 2026-11-26)"
+    },
+    {
+      "gap": "ASSIGN-3245",
+      "role": "Spaarke Office Add In User",
+      "table": "sprk_matter",
+      "privilege": "prvAssignsprk_Matter",
+      "expectedDepth": "Deep",
+      "feature": "No product use of the caller's Assign: the BFF sets owners as the app (D-11; #3245 audit, owner 2026-11-26)"
+    },
+    {
+      "gap": "ASSIGN-3245",
+      "role": "Spaarke Office Add In User",
+      "table": "sprk_memo",
+      "privilege": "prvAssignsprk_Memo",
+      "expectedDepth": "Deep",
+      "feature": "No product use of the caller's Assign: the BFF sets owners as the app (D-11; #3245 audit, owner 2026-11-26)"
+    },
+    {
+      "gap": "ASSIGN-3245",
+      "role": "Spaarke Office Add In User",
+      "table": "sprk_processingjob",
+      "privilege": "prvAssignsprk_ProcessingJob",
+      "expectedDepth": "Basic",
+      "feature": "No product use of the caller's Assign: the BFF sets owners as the app (D-11; #3245 audit, owner 2026-11-26)"
+    },
+    {
+      "gap": "ASSIGN-3245",
+      "role": "Spaarke Office Add In User",
+      "table": "sprk_project",
+      "privilege": "prvAssignsprk_Project",
+      "expectedDepth": "Deep",
+      "feature": "No product use of the caller's Assign: the BFF sets owners as the app (D-11; #3245 audit, owner 2026-11-26)"
+    },
+    {
+      "gap": "ASSIGN-3245",
+      "role": "Spaarke Office Add In User",
+      "table": "sprk_workassignment",
+      "privilege": "prvAssignsprk_WorkAssignment",
+      "expectedDepth": "Deep",
+      "feature": "No product use of the caller's Assign: the BFF sets owners as the app (D-11; #3245 audit, owner 2026-11-26)"
+    },
+    {
+      "gap": "ASSIGN-3245",
+      "role": "Spaarke AI Analysis User",
+      "table": "sprk_analysis",
+      "privilege": "prvAssignsprk_analysis",
+      "expectedDepth": "Basic",
+      "feature": "No product use of the caller's Assign: the BFF sets owners as the app (D-11; #3245 audit, owner 2026-11-26)"
+    },
+    {
+      "gap": "ASSIGN-3245",
+      "role": "Spaarke AI Analysis User",
+      "table": "sprk_analysischatmessage",
+      "privilege": "prvAssignsprk_analysischatmessage",
+      "expectedDepth": "Basic",
+      "feature": "No product use of the caller's Assign: the BFF sets owners as the app (D-11; #3245 audit, owner 2026-11-26)"
+    },
+    {
+      "gap": "ASSIGN-3245",
+      "role": "Spaarke AI Analysis User",
+      "table": "sprk_analysisemailmetadata",
+      "privilege": "prvAssignsprk_analysisemailmetadata",
+      "expectedDepth": "Basic",
+      "feature": "No product use of the caller's Assign: the BFF sets owners as the app (D-11; #3245 audit, owner 2026-11-26)"
+    },
+    {
+      "gap": "ASSIGN-3245",
+      "role": "Spaarke AI Analysis User",
+      "table": "sprk_analysisworkingversion",
+      "privilege": "prvAssignsprk_analysisworkingversion",
+      "expectedDepth": "Basic",
+      "feature": "No product use of the caller's Assign: the BFF sets owners as the app (D-11; #3245 audit, owner 2026-11-26)"
+    },
     {
       "gap": "R1",
       "role": "Spaarke Ontology Administrator",
@@ -766,6 +1115,206 @@
       "privilege": "prvAppendTosprk_WorkAssignment",
       "expectedDepth": "Deep",
       "feature": "Basic User is read-only on Spaarke tables (owner 2026-11-06)"
+    },
+    {
+      "gap": "ISS028",
+      "role": "Spaarke Core User",
+      "table": "sprk_invoicecorrection",
+      "privilege": "prvAssignsprk_invoicecorrection",
+      "expectedDepth": "Deep",
+      "feature": "Correction rows: native write hardening (ebilling-r1 iss028, EB-D-249)"
+    },
+    {
+      "gap": "ISS028",
+      "role": "Spaarke Core User",
+      "table": "sprk_invoicecorrection",
+      "privilege": "prvCreatesprk_invoicecorrection",
+      "expectedDepth": "Deep",
+      "feature": "Correction rows: native write hardening (ebilling-r1 iss028, EB-D-249)"
+    },
+    {
+      "gap": "ISS028",
+      "role": "Spaarke Core User",
+      "table": "sprk_invoicecorrection",
+      "privilege": "prvDeletesprk_invoicecorrection",
+      "expectedDepth": "Deep",
+      "feature": "Correction rows: native write hardening (ebilling-r1 iss028, EB-D-249)"
+    },
+    {
+      "gap": "ISS028",
+      "role": "Spaarke Core User",
+      "table": "sprk_invoicecorrection",
+      "privilege": "prvSharesprk_invoicecorrection",
+      "expectedDepth": "Deep",
+      "feature": "Correction rows: native write hardening (ebilling-r1 iss028, EB-D-249)"
+    },
+    {
+      "gap": "ISS028",
+      "role": "Spaarke Core User",
+      "table": "sprk_invoicecorrection",
+      "privilege": "prvWritesprk_invoicecorrection",
+      "expectedDepth": "Deep",
+      "feature": "Correction rows: native write hardening (ebilling-r1 iss028, EB-D-249)"
+    },
+    {
+      "gap": "APPONLY-AI-4013",
+      "role": "Spaarke Basic User",
+      "table": "sprk_aichatmessage",
+      "privilege": "prvReadsprk_AIChatMessage",
+      "expectedDepth": "Deep",
+      "feature": "AI run and chat rows: read and written only by the app, no client reads them (#4013, uac-r2 2026-12-09)"
+    },
+    {
+      "gap": "APPONLY-AI-4013",
+      "role": "Spaarke Basic User",
+      "table": "sprk_aichatsummary",
+      "privilege": "prvReadsprk_AIChatSummary",
+      "expectedDepth": "Deep",
+      "feature": "AI run and chat rows: read and written only by the app, no client reads them (#4013, uac-r2 2026-12-09)"
+    },
+    {
+      "gap": "APPONLY-AI-4013",
+      "role": "Spaarke Basic User",
+      "table": "sprk_playbooknoderun",
+      "privilege": "prvReadsprk_playbooknoderun",
+      "expectedDepth": "Global",
+      "feature": "AI run and chat rows: read and written only by the app, no client reads them (#4013, uac-r2 2026-12-09)"
+    },
+    {
+      "gap": "APPONLY-AI-4013",
+      "role": "Spaarke Basic User",
+      "table": "sprk_playbookrun",
+      "privilege": "prvReadsprk_playbookrun",
+      "expectedDepth": "Global",
+      "feature": "AI run and chat rows: read and written only by the app, no client reads them (#4013, uac-r2 2026-12-09)"
+    },
+    {
+      "gap": "APPONLY-AI-4013",
+      "role": "Spaarke Core User",
+      "table": "sprk_aichatmessage",
+      "privilege": "prvReadsprk_AIChatMessage",
+      "expectedDepth": "Deep",
+      "feature": "AI run and chat rows: read and written only by the app, no client reads them (#4013, uac-r2 2026-12-09)"
+    },
+    {
+      "gap": "APPONLY-AI-4013",
+      "role": "Spaarke Core User",
+      "table": "sprk_aichatsummary",
+      "privilege": "prvReadsprk_AIChatSummary",
+      "expectedDepth": "Deep",
+      "feature": "AI run and chat rows: read and written only by the app, no client reads them (#4013, uac-r2 2026-12-09)"
+    },
+    {
+      "gap": "APPONLY-AI-4013",
+      "role": "Spaarke Core User",
+      "table": "sprk_playbooknoderun",
+      "privilege": "prvReadsprk_playbooknoderun",
+      "expectedDepth": "Global",
+      "feature": "AI run and chat rows: read and written only by the app, no client reads them (#4013, uac-r2 2026-12-09)"
+    },
+    {
+      "gap": "APPONLY-AI-4013",
+      "role": "Spaarke Core User",
+      "table": "sprk_playbookrun",
+      "privilege": "prvReadsprk_playbookrun",
+      "expectedDepth": "Global",
+      "feature": "AI run and chat rows: read and written only by the app, no client reads them (#4013, uac-r2 2026-12-09)"
+    },
+    {
+      "gap": "PROCESSINGJOB-4025",
+      "role": "Spaarke Office Add In User",
+      "table": "sprk_processingjob",
+      "privilege": "prvAppendsprk_ProcessingJob",
+      "expectedDepth": "Basic",
+      "feature": "Processing job rows: written only by the app, end users keep Read (#4025, uac-r2 2026-12-09)"
+    },
+    {
+      "gap": "PROCESSINGJOB-4025",
+      "role": "Spaarke Office Add In User",
+      "table": "sprk_processingjob",
+      "privilege": "prvAppendTosprk_ProcessingJob",
+      "expectedDepth": "Basic",
+      "feature": "Processing job rows: written only by the app, end users keep Read (#4025, uac-r2 2026-12-09)"
+    },
+    {
+      "gap": "PROCESSINGJOB-4025",
+      "role": "Spaarke Office Add In User",
+      "table": "sprk_processingjob",
+      "privilege": "prvCreatesprk_ProcessingJob",
+      "expectedDepth": "Basic",
+      "feature": "Processing job rows: written only by the app, end users keep Read (#4025, uac-r2 2026-12-09)"
+    },
+    {
+      "gap": "PROCESSINGJOB-4025",
+      "role": "Spaarke Office Add In User",
+      "table": "sprk_processingjob",
+      "privilege": "prvDeletesprk_ProcessingJob",
+      "expectedDepth": "Basic",
+      "feature": "Processing job rows: written only by the app, end users keep Read (#4025, uac-r2 2026-12-09)"
+    },
+    {
+      "gap": "PROCESSINGJOB-4025",
+      "role": "Spaarke Office Add In User",
+      "table": "sprk_processingjob",
+      "privilege": "prvSharesprk_ProcessingJob",
+      "expectedDepth": "Basic",
+      "feature": "Processing job rows: written only by the app, end users keep Read (#4025, uac-r2 2026-12-09)"
+    },
+    {
+      "gap": "PROCESSINGJOB-4025",
+      "role": "Spaarke Office Add In User",
+      "table": "sprk_processingjob",
+      "privilege": "prvWritesprk_ProcessingJob",
+      "expectedDepth": "Basic",
+      "feature": "Processing job rows: written only by the app, end users keep Read (#4025, uac-r2 2026-12-09)"
+    },
+    {
+      "gap": "NOTIFICATIONOUTBOX-4168",
+      "role": "Spaarke Core User",
+      "table": "sprk_notificationoutbox",
+      "privilege": "prvAppendsprk_notificationoutbox",
+      "expectedDepth": "Deep",
+      "feature": "Notification outbox rows: written only by the app (#4168). The shipping release's expectations file carries, for Spaarke Core User: prvReadsprk_notificationoutbox PRESENT at Basic (Read Basic is required for the recipient to own the row), and prvCreatesprk_notificationoutbox, prvWritesprk_notificationoutbox, prvDeletesprk_notificationoutbox, prvAppendsprk_notificationoutbox, prvAppendTosprk_notificationoutbox and prvSharesprk_notificationoutbox ABSENT. Read Deep is lowered to Basic by the release's managed stage-and-upgrade import, which resets role depths; on DEV (unmanaged) Read is lowered to Basic by hand with the owner's go, then -Verify runs."
+    },
+    {
+      "gap": "NOTIFICATIONOUTBOX-4168",
+      "role": "Spaarke Core User",
+      "table": "sprk_notificationoutbox",
+      "privilege": "prvAppendTosprk_notificationoutbox",
+      "expectedDepth": "Deep",
+      "feature": "Notification outbox rows: written only by the app (#4168). The shipping release's expectations file carries, for Spaarke Core User: prvReadsprk_notificationoutbox PRESENT at Basic (Read Basic is required for the recipient to own the row), and prvCreatesprk_notificationoutbox, prvWritesprk_notificationoutbox, prvDeletesprk_notificationoutbox, prvAppendsprk_notificationoutbox, prvAppendTosprk_notificationoutbox and prvSharesprk_notificationoutbox ABSENT. Read Deep is lowered to Basic by the release's managed stage-and-upgrade import, which resets role depths; on DEV (unmanaged) Read is lowered to Basic by hand with the owner's go, then -Verify runs."
+    },
+    {
+      "gap": "NOTIFICATIONOUTBOX-4168",
+      "role": "Spaarke Core User",
+      "table": "sprk_notificationoutbox",
+      "privilege": "prvCreatesprk_notificationoutbox",
+      "expectedDepth": "Deep",
+      "feature": "Notification outbox rows: written only by the app (#4168). The shipping release's expectations file carries, for Spaarke Core User: prvReadsprk_notificationoutbox PRESENT at Basic (Read Basic is required for the recipient to own the row), and prvCreatesprk_notificationoutbox, prvWritesprk_notificationoutbox, prvDeletesprk_notificationoutbox, prvAppendsprk_notificationoutbox, prvAppendTosprk_notificationoutbox and prvSharesprk_notificationoutbox ABSENT. Read Deep is lowered to Basic by the release's managed stage-and-upgrade import, which resets role depths; on DEV (unmanaged) Read is lowered to Basic by hand with the owner's go, then -Verify runs."
+    },
+    {
+      "gap": "NOTIFICATIONOUTBOX-4168",
+      "role": "Spaarke Core User",
+      "table": "sprk_notificationoutbox",
+      "privilege": "prvDeletesprk_notificationoutbox",
+      "expectedDepth": "Deep",
+      "feature": "Notification outbox rows: written only by the app (#4168). The shipping release's expectations file carries, for Spaarke Core User: prvReadsprk_notificationoutbox PRESENT at Basic (Read Basic is required for the recipient to own the row), and prvCreatesprk_notificationoutbox, prvWritesprk_notificationoutbox, prvDeletesprk_notificationoutbox, prvAppendsprk_notificationoutbox, prvAppendTosprk_notificationoutbox and prvSharesprk_notificationoutbox ABSENT. Read Deep is lowered to Basic by the release's managed stage-and-upgrade import, which resets role depths; on DEV (unmanaged) Read is lowered to Basic by hand with the owner's go, then -Verify runs."
+    },
+    {
+      "gap": "NOTIFICATIONOUTBOX-4168",
+      "role": "Spaarke Core User",
+      "table": "sprk_notificationoutbox",
+      "privilege": "prvSharesprk_notificationoutbox",
+      "expectedDepth": "Deep",
+      "feature": "Notification outbox rows: written only by the app (#4168). The shipping release's expectations file carries, for Spaarke Core User: prvReadsprk_notificationoutbox PRESENT at Basic (Read Basic is required for the recipient to own the row), and prvCreatesprk_notificationoutbox, prvWritesprk_notificationoutbox, prvDeletesprk_notificationoutbox, prvAppendsprk_notificationoutbox, prvAppendTosprk_notificationoutbox and prvSharesprk_notificationoutbox ABSENT. Read Deep is lowered to Basic by the release's managed stage-and-upgrade import, which resets role depths; on DEV (unmanaged) Read is lowered to Basic by hand with the owner's go, then -Verify runs."
+    },
+    {
+      "gap": "NOTIFICATIONOUTBOX-4168",
+      "role": "Spaarke Core User",
+      "table": "sprk_notificationoutbox",
+      "privilege": "prvWritesprk_notificationoutbox",
+      "expectedDepth": "Deep",
+      "feature": "Notification outbox rows: written only by the app (#4168). The shipping release's expectations file carries, for Spaarke Core User: prvReadsprk_notificationoutbox PRESENT at Basic (Read Basic is required for the recipient to own the row), and prvCreatesprk_notificationoutbox, prvWritesprk_notificationoutbox, prvDeletesprk_notificationoutbox, prvAppendsprk_notificationoutbox, prvAppendTosprk_notificationoutbox and prvSharesprk_notificationoutbox ABSENT. Read Deep is lowered to Basic by the release's managed stage-and-upgrade import, which resets role depths; on DEV (unmanaged) Read is lowered to Basic by hand with the owner's go, then -Verify runs."
     }
   ]
 }

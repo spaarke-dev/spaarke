@@ -1,0 +1,60 @@
+{
+  "ok": true,
+  "checks": [
+    {
+      "name": "plan",
+      "ok": true,
+      "detail": "plan matches the contract"
+    },
+    {
+      "name": "refusals",
+      "ok": true,
+      "detail": "0 edit(s) and 0 bookmark(s) refused; the edits are listed for the attorney; 0 note(s) refused"
+    },
+    {
+      "name": "package",
+      "ok": true,
+      "detail": "all outputs open and are consistent"
+    },
+    {
+      "name": "untracked_edits",
+      "ok": true,
+      "detail": "every change in the redline is a tracked change"
+    },
+    {
+      "name": "existing_revisions",
+      "ok": true,
+      "detail": "2 original revision(s) untouched"
+    },
+    {
+      "name": "revision_text",
+      "ok": true,
+      "detail": "insertions 18/18, deletions 12/12; unexpected insertions []; missing deletions []; other new revisions []"
+    },
+    {
+      "name": "comments",
+      "ok": true,
+      "detail": "new comments 15/15, text match True; dangling references []; unanchored comments []; by-hand comments 1 expected: all anchored"
+    },
+    {
+      "name": "summary",
+      "ok": true,
+      "detail": "summary present, linked and legible"
+    },
+    {
+      "name": "clean",
+      "ok": true,
+      "detail": "clean copy is the redline with every change accepted"
+    },
+    {
+      "name": "external",
+      "ok": true,
+      "detail": "external redline: revisions only"
+    },
+    {
+      "name": "residue",
+      "ok": true,
+      "detail": "no new placeholders"
+    }
+  ]
+}

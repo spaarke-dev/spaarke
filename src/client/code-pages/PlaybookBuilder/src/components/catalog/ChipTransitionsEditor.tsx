@@ -26,7 +26,7 @@ import {
 } from '@fluentui/react-components';
 import { Add16Regular, Delete16Regular } from '@fluentui/react-icons';
 import type { BindingRow, ChipTransition } from '../../types/catalog';
-import { validateChipTransitionsJson } from '../../services/schemaValidation';
+import { validateChipTransitionsJson } from '@spaarke/ui-components/utils/openAiSchemaValidator';
 
 const useStyles = makeStyles({
   root: {

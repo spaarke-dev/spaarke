@@ -1,0 +1,83 @@
+{
+  "schemaVersion": "1.0",
+  "domain": "Docketing",
+  "ruleKey": "CL-TM-C2293",
+  "version": 1,
+  "title": "Provide Proof of Payment (migrated cycle, legacy rule 2293)",
+  "description": "Draft - not counsel-verified. Migrated by task 203 from the legacy rules listed in migratedFrom; codes are proposals and every roll is new content.",
+  "ruleType": "CycleSchedule",
+  "assurance": "migrated-draft",
+  "migratedFrom": [
+    2293,
+    2294
+  ],
+  "migrationConfidence": "low",
+  "gaps": [
+    "MG-01",
+    "MG-03",
+    "MG-07",
+    "MG-08",
+    "MS-07",
+    "MS-09",
+    "MS-15"
+  ],
+  "effective": {
+    "from": "1900-01-01"
+  },
+  "governingDate": {
+    "kind": "cycleDate"
+  },
+  "scope": {
+    "offices": [
+      "CL"
+    ],
+    "ipTypes": [
+      "TRADEMARK"
+    ]
+  },
+  "match": {
+    "trigger": "ASSET.REGISTRATION.RECORDED",
+    "tests": [
+      {
+        "attr": "asset.filingType.routeCode",
+        "test": "in",
+        "values": [
+          "NATIONAL"
+        ]
+      },
+      {
+        "attr": "asset.filingType.code",
+        "test": "in",
+        "values": [
+          "XX-TM-APP"
+        ]
+      }
+    ]
+  },
+  "hitPolicy": "Unique",
+  "slot": "CL-TM-C2293",
+  "cycle": {
+    "periodKind": "RENEWAL_TERM",
+    "granularity": "right",
+    "base": {
+      "kind": "assetDate",
+      "fact": "asset.dates.registration"
+    },
+    "firstTermNumber": 1,
+    "firstPeriod": "P10Y6M",
+    "period": "P10Y",
+    "until": {
+      "kind": "count",
+      "count": 100
+    },
+    "endOfMonth": false,
+    "roll": {
+      "mode": "none"
+    },
+    "dueTaskType": "TASK.PROVIDE_PROOF_OF_PAYMENT",
+    "class": "Mandatory",
+    "gate": "Auto",
+    "closeMode": "confirm"
+  },
+  "sources": []
+}

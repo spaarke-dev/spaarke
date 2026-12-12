@@ -23,7 +23,7 @@ namespace Sprk.Bff.Api.Tests.Services.Workspace;
 ///   <item>A single item failure does not block processing of remaining items</item>
 ///   <item>Created to-dos are <c>sprk_todo</c> records with the expected name/status/owner shape</item>
 ///   <item>When a regarding parent exists, all four resolver fields are populated atomically (ADR-024)</item>
-///   <item>When standalone, all 11 specific regarding lookups + 4 resolver fields are null</item>
+///   <item>When standalone, all 12 specific regarding lookups + 4 resolver fields are null</item>
 /// </list>
 /// </remarks>
 [Trait("status", "repaired")]
@@ -397,7 +397,7 @@ public class TodoGenerationServiceTests
         // Act — standalone (Rule 5)
         await service.CreateTodoAsync("Assigned: Standalone task", ct: CancellationToken.None);
 
-        // Assert — none of the 11 specific regarding lookups present
+        // Assert — none of the 12 specific regarding lookups present
         capturedEntity.Should().NotBeNull();
         foreach (var lookup in TodoRegardingBuilder.AllRegardingLookups)
         {

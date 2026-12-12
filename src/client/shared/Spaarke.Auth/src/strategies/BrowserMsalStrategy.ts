@@ -1,7 +1,8 @@
 import type { AccountInfo, AuthenticationResult, Configuration, PublicClientApplication } from '@azure/msal-browser';
 import type { IAuthConfig, TokenResult } from '../types';
 import type { AuthStrategy } from './AuthStrategy';
-import { normalizeTenant, sameTenant, tenantFromAuthority } from '../tenant';
+import { isDataverseHost, normalizeTenant, sameTenant, tenantFromAuthority } from '../tenant';
+import { resolveRedirectUri } from '../redirectPage';
 import { dataverseUserObjectId, normalizeObjectId } from '../dataverseUser';
 
 /** Buffer (ms) before token expiry to consider it stale. Matches config.TOKEN_EXPIRY_BUFFER_MS. */
@@ -388,8 +389,21 @@ export class BrowserMsalStrategy implements AuthStrategy {
       this._initPromise = (async () => {
         try {
           // Dynamic import keeps MSAL out of the bundle if a non-browser strategy is used
-          const { PublicClientApplication: PCA } = await import('@azure/msal-browser');
-          const instance = new PCA(this._msalConfig);
+          const msalModule = await import('@azure/msal-browser');
+          const PCA = msalModule.PublicClientApplication;
+          // #3691: inside Dataverse the org root is not a usable redirect page (it navigates and drops the response);
+          // use the redirect page for the msal-browser major version this bundle carries.
+          const configuredRedirect = this._msalConfig.auth.redirectUri ?? '';
+          const redirectUri = resolveRedirectUri(
+            configuredRedirect,
+            (msalModule as { version?: unknown }).version,
+            isDataverseHost(),
+            typeof window !== 'undefined' ? window.location.origin : ''
+          );
+          if (redirectUri !== configuredRedirect) {
+            console.info('[BrowserMsalStrategy] redirect page:', redirectUri);
+          }
+          const instance = new PCA({ ...this._msalConfig, auth: { ...this._msalConfig.auth, redirectUri } });
           await instance.initialize();
           await instance.handleRedirectPromise();
           this._instance = instance;

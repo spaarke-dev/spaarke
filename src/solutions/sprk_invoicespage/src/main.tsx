@@ -3,9 +3,12 @@
  *
  * **Task 035 hardening (2026-06-04)**: migrated to `<DataGridPageShell>` from
  * `@spaarke/ui-components`. The shell handles FluentProvider + theme listener
- * + box-sizing reset + `XrmDataverseClient` instantiation. Page-specific code
- * shrinks to: configId, parentContext parsing (Xrm.Page fallback retained),
- * and onBack. See `docs/guides/DATAGRID-CODE-PAGE-HOST-CONTRACT.md`.
+ * + box-sizing reset + `XrmDataverseClient` instantiation.
+ *
+ * **#3052**: the page body (parse the Matter id from the URL or the host form,
+ * pass it as `parentContext`, close on back) is `<MatterDrillThroughPage>` in
+ * `@spaarke/ui-components`, shared with `sprk_kpiassessmentspage`. This file is
+ * the grid config id and the mount. See `docs/guides/DATAGRID-CODE-PAGE-HOST-CONTRACT.md`.
  *
  * The configjson's `behavior.parentContextFilter` (attribute=sprk_matter,
  * parentContextKey=matterId, operator=eq) overlays the FetchXML at runtime
@@ -13,84 +16,19 @@
  */
 import * as React from "react";
 import { createRoot } from "react-dom/client";
-import {
-  DataGridPageShell,
-  cleanGuid,
-  getHostFormRecordId,
-  type DataGridParentContext,
-} from "@spaarke/ui-components";
+import { MatterDrillThroughPage } from "@spaarke/ui-components";
 
 const CONFIG_ID = "d021827b-9b5e-f111-ab0c-7c1e521545d7";
-
-/**
- * Parse matterId from URL with multi-fallback Xrm.Page lookup.
- *
- * VisualHost CardChrome opens this page via `Xrm.Navigation.navigateTo({
- *   pageType: 'webresource', webresourceName, data: '<form-encoded string>'
- * })` — the `data` envelope is a URL-encoded form string (NOT JSON) with keys
- * `entityName`, `filterField`, `filterValue`, `viewId`, `mode`. The Matter
- * record id arrives as `filterValue` inside that envelope.
- *
- * Also tolerates direct-launch URLs (`?matterId=…`), a JSON envelope for
- * legacy callers, and falls back to the active parent Matter form's record id
- * via `Xrm.Page` / `Xrm.Utility.getPageContext` when neither URL path resolves.
- */
-function parseMatterId(): string {
-  const params = new URLSearchParams(window.location.search);
-  let id = params.get("matterId") ?? params.get("filterValue") ?? "";
-  if (!id) {
-    const raw = params.get("data");
-    if (raw) {
-      const inner = new URLSearchParams(raw);
-      id = inner.get("filterValue") ?? inner.get("matterId") ?? "";
-      if (!id) {
-        try {
-          const obj = JSON.parse(raw) as { matterId?: string };
-          if (obj?.matterId) id = obj.matterId;
-        } catch {
-          /* graceful */
-        }
-      }
-    }
-  }
-  if (!id) {
-    // The hosting form's record id via the shared Xrm walk (task 081 round 4):
-    // legacy Xrm.Page id first, then getPageContext().input.entityId — the same
-    // order this page's former parent -> top loop used.
-    id = getHostFormRecordId() ?? "";
-  }
-  // eslint-disable-next-line no-console
-  console.info("[sprk_invoicespage] parseMatterId resolved to:", id);
-  return cleanGuid(id);
-}
-
-function buildParentContext(): DataGridParentContext | undefined {
-  const matterId = parseMatterId();
-  if (!matterId) return undefined;
-  return {
-    entityType: "sprk_matter",
-    id: matterId,
-    name: "",
-    matterId, // also expose under the configjson's parentContextKey
-  } as DataGridParentContext;
-}
-
-const App: React.FC = () => (
-  <DataGridPageShell
-    configId={CONFIG_ID}
-    parentContext={buildParentContext()}
-    onBack={() => window.close()}
-  />
-);
+const LOG_LABEL = "sprk_invoicespage";
 
 const root = document.getElementById("root");
 if (root) {
   createRoot(root).render(
     <React.StrictMode>
-      <App />
+      <MatterDrillThroughPage configId={CONFIG_ID} logLabel={LOG_LABEL} />
     </React.StrictMode>
   );
 } else {
   // eslint-disable-next-line no-console
-  console.error("[sprk_invoicespage] Root element not found");
+  console.error(`[${LOG_LABEL}] Root element not found`);
 }

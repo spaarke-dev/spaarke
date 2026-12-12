@@ -1,14 +1,125 @@
 ﻿<?xml version="1.0" encoding="utf-8"?>
 <RibbonDiffXml xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
-  <CustomActions />
+  <CustomActions>
+    <HideCustomAction HideActionId="sprk.AccessChecker.OpenDialog.sprk_decisionrecord.Button.Hide" Location="AccessChecker.OpenDialog.sprk_decisionrecord.Button" />
+    <HideCustomAction HideActionId="sprk.Mscrm.Form.sprk_decisionrecord.AddToQueue.Hide" Location="Mscrm.Form.sprk_decisionrecord.AddToQueue" />
+    <HideCustomAction HideActionId="sprk.Mscrm.Form.sprk_decisionrecord.Assign.Hide" Location="Mscrm.Form.sprk_decisionrecord.Assign" />
+    <HideCustomAction HideActionId="sprk.Mscrm.Form.sprk_decisionrecord.QueueItemDetail.Hide" Location="Mscrm.Form.sprk_decisionrecord.QueueItemDetail" />
+    <HideCustomAction HideActionId="sprk.Mscrm.Form.sprk_decisionrecord.SendSelected.Hide" Location="Mscrm.Form.sprk_decisionrecord.SendSelected" />
+    <HideCustomAction HideActionId="sprk.Mscrm.HomepageGrid.sprk_decisionrecord.Assign.Hide" Location="Mscrm.HomepageGrid.sprk_decisionrecord.Assign" />
+    <HideCustomAction HideActionId="sprk.Mscrm.HomepageGrid.sprk_decisionrecord.Charts.Hide" Location="Mscrm.HomepageGrid.sprk_decisionrecord.Charts" />
+    <HideCustomAction HideActionId="sprk.Mscrm.HomepageGrid.sprk_decisionrecord.Flows.RefreshCommandBar.Flows.Hide" Location="Mscrm.HomepageGrid.sprk_decisionrecord.Flows.RefreshCommandBar.Flows" />
+    <HideCustomAction HideActionId="sprk.Mscrm.HomepageGrid.sprk_decisionrecord.Flows.RefreshCommandBar.Hide" Location="Mscrm.HomepageGrid.sprk_decisionrecord.Flows.RefreshCommandBar" />
+    <HideCustomAction HideActionId="sprk.Mscrm.HomepageGrid.sprk_decisionrecord.Send.Hide" Location="Mscrm.HomepageGrid.sprk_decisionrecord.Send" />
+    <HideCustomAction HideActionId="sprk.Mscrm.SubGrid.sprk_decisionrecord.Assign.Hide" Location="Mscrm.SubGrid.sprk_decisionrecord.Assign" />
+    <HideCustomAction HideActionId="sprk.Mscrm.SubGrid.sprk_decisionrecord.Charts.Hide" Location="Mscrm.SubGrid.sprk_decisionrecord.Charts" />
+    <HideCustomAction HideActionId="sprk.Mscrm.SubGrid.sprk_decisionrecord.Flows.RefreshCommandBar.Hide" Location="Mscrm.SubGrid.sprk_decisionrecord.Flows.RefreshCommandBar" />
+    <HideCustomAction HideActionId="sprk.Mscrm.SubGrid.sprk_decisionrecord.SendSelected.Hide" Location="Mscrm.SubGrid.sprk_decisionrecord.SendSelected" />
+    <CustomAction Id="sprk.ThemeSwitch.sprk_decisionrecord.Form.CustomAction" Location="Mscrm.Form.sprk_decisionrecord.MainTab.ExportData.Controls._children" Sequence="1000">
+      <CommandUIDefinition>
+        <FlyoutAnchor Id="sprk.ThemeSwitch.sprk_decisionrecord.Form.Flyout" Sequence="1000" Command="sprk.ThemeSwitch.sprk_decisionrecord.Command" LabelText="$LocLabels:sprk.ThemeSwitch.sprk_decisionrecord.Flyout.Label" Alt="$LocLabels:sprk.ThemeSwitch.sprk_decisionrecord.Flyout.Label" ToolTipTitle="$LocLabels:sprk.ThemeSwitch.sprk_decisionrecord.Flyout.Label" ToolTipDescription="$LocLabels:sprk.ThemeSwitch.sprk_decisionrecord.Flyout.ToolTipDescription" Image16by16="$webresource:sprk_ThemeMenu16.svg" Image32by32="$webresource:sprk_ThemeMenu32.svg" ModernImage="$webresource:sprk_ThemeMenu16.svg" PopulateDynamically="false" TemplateAlias="o1">
+          <Menu Id="sprk.ThemeSwitch.sprk_decisionrecord.Form.Menu">
+            <MenuSection Id="sprk.ThemeSwitch.sprk_decisionrecord.Form.Section" Title="$LocLabels:sprk.ThemeSwitch.sprk_decisionrecord.Section.Title" Sequence="10" DisplayMode="Menu16">
+              <Controls Id="sprk.ThemeSwitch.sprk_decisionrecord.Form.Controls">
+                <Button Id="sprk.ThemeSwitch.sprk_decisionrecord.Form.Light" Command="sprk.ThemeSwitch.sprk_decisionrecord.SetLight" LabelText="$LocLabels:sprk.ThemeSwitch.sprk_decisionrecord.Light.Label" Alt="$LocLabels:sprk.ThemeSwitch.sprk_decisionrecord.Light.Label" ToolTipTitle="$LocLabels:sprk.ThemeSwitch.sprk_decisionrecord.Light.Label" ToolTipDescription="$LocLabels:sprk.ThemeSwitch.sprk_decisionrecord.Light.ToolTipDescription" Image16by16="$webresource:sprk_ThemeLight16.svg" ModernImage="$webresource:sprk_ThemeLight16.svg" Sequence="20" />
+                <Button Id="sprk.ThemeSwitch.sprk_decisionrecord.Form.Dark" Command="sprk.ThemeSwitch.sprk_decisionrecord.SetDark" LabelText="$LocLabels:sprk.ThemeSwitch.sprk_decisionrecord.Dark.Label" Alt="$LocLabels:sprk.ThemeSwitch.sprk_decisionrecord.Dark.Label" ToolTipTitle="$LocLabels:sprk.ThemeSwitch.sprk_decisionrecord.Dark.Label" ToolTipDescription="$LocLabels:sprk.ThemeSwitch.sprk_decisionrecord.Dark.ToolTipDescription" Image16by16="$webresource:sprk_ThemeDark16.svg" ModernImage="$webresource:sprk_ThemeDark16.svg" Sequence="30" />
+              </Controls>
+            </MenuSection>
+          </Menu>
+        </FlyoutAnchor>
+      </CommandUIDefinition>
+    </CustomAction>
+    <CustomAction Id="sprk.ThemeSwitch.sprk_decisionrecord.Grid.CustomAction" Location="Mscrm.HomepageGrid.sprk_decisionrecord.MainTab.ExportData.Controls._children" Sequence="1000">
+      <CommandUIDefinition>
+        <FlyoutAnchor Id="sprk.ThemeSwitch.sprk_decisionrecord.Grid.Flyout" Sequence="1000" Command="sprk.ThemeSwitch.sprk_decisionrecord.Command" LabelText="$LocLabels:sprk.ThemeSwitch.sprk_decisionrecord.Flyout.Label" Alt="$LocLabels:sprk.ThemeSwitch.sprk_decisionrecord.Flyout.Label" ToolTipTitle="$LocLabels:sprk.ThemeSwitch.sprk_decisionrecord.Flyout.Label" ToolTipDescription="$LocLabels:sprk.ThemeSwitch.sprk_decisionrecord.Flyout.ToolTipDescription" Image16by16="$webresource:sprk_ThemeMenu16.svg" Image32by32="$webresource:sprk_ThemeMenu32.svg" ModernImage="$webresource:sprk_ThemeMenu16.svg" PopulateDynamically="false" TemplateAlias="o1">
+          <Menu Id="sprk.ThemeSwitch.sprk_decisionrecord.Grid.Menu">
+            <MenuSection Id="sprk.ThemeSwitch.sprk_decisionrecord.Grid.Section" Title="$LocLabels:sprk.ThemeSwitch.sprk_decisionrecord.Section.Title" Sequence="10" DisplayMode="Menu16">
+              <Controls Id="sprk.ThemeSwitch.sprk_decisionrecord.Grid.Controls">
+                <Button Id="sprk.ThemeSwitch.sprk_decisionrecord.Grid.Light" Command="sprk.ThemeSwitch.sprk_decisionrecord.SetLight" LabelText="$LocLabels:sprk.ThemeSwitch.sprk_decisionrecord.Light.Label" Alt="$LocLabels:sprk.ThemeSwitch.sprk_decisionrecord.Light.Label" ToolTipTitle="$LocLabels:sprk.ThemeSwitch.sprk_decisionrecord.Light.Label" ToolTipDescription="$LocLabels:sprk.ThemeSwitch.sprk_decisionrecord.Light.ToolTipDescription" Image16by16="$webresource:sprk_ThemeLight16.svg" ModernImage="$webresource:sprk_ThemeLight16.svg" Sequence="20" />
+                <Button Id="sprk.ThemeSwitch.sprk_decisionrecord.Grid.Dark" Command="sprk.ThemeSwitch.sprk_decisionrecord.SetDark" LabelText="$LocLabels:sprk.ThemeSwitch.sprk_decisionrecord.Dark.Label" Alt="$LocLabels:sprk.ThemeSwitch.sprk_decisionrecord.Dark.Label" ToolTipTitle="$LocLabels:sprk.ThemeSwitch.sprk_decisionrecord.Dark.Label" ToolTipDescription="$LocLabels:sprk.ThemeSwitch.sprk_decisionrecord.Dark.ToolTipDescription" Image16by16="$webresource:sprk_ThemeDark16.svg" ModernImage="$webresource:sprk_ThemeDark16.svg" Sequence="30" />
+              </Controls>
+            </MenuSection>
+          </Menu>
+        </FlyoutAnchor>
+      </CommandUIDefinition>
+    </CustomAction>
+  </CustomActions>
   <Templates>
     <RibbonTemplates Id="Mscrm.Templates"></RibbonTemplates>
   </Templates>
-  <CommandDefinitions />
+  <CommandDefinitions>
+    <CommandDefinition Id="sprk.ThemeSwitch.sprk_decisionrecord.Command">
+      <EnableRules>
+        <EnableRule Id="sprk.ThemeSwitch.sprk_decisionrecord.EnableRule" />
+      </EnableRules>
+      <DisplayRules />
+      <Actions />
+    </CommandDefinition>
+    <CommandDefinition Id="sprk.ThemeSwitch.sprk_decisionrecord.SetDark">
+      <EnableRules />
+      <DisplayRules />
+      <Actions>
+        <JavaScriptFunction Library="$webresource:sprk_ThemeMenu.js" FunctionName="Spaarke.Theme.setTheme">
+          <StringParameter Value="dark" />
+          <CrmParameter Value="PrimaryControl" />
+        </JavaScriptFunction>
+      </Actions>
+    </CommandDefinition>
+    <CommandDefinition Id="sprk.ThemeSwitch.sprk_decisionrecord.SetLight">
+      <EnableRules />
+      <DisplayRules />
+      <Actions>
+        <JavaScriptFunction Library="$webresource:sprk_ThemeMenu.js" FunctionName="Spaarke.Theme.setTheme">
+          <StringParameter Value="light" />
+          <CrmParameter Value="PrimaryControl" />
+        </JavaScriptFunction>
+      </Actions>
+    </CommandDefinition>
+  </CommandDefinitions>
   <RuleDefinitions>
     <TabDisplayRules />
     <DisplayRules />
-    <EnableRules />
+    <EnableRules>
+      <EnableRule Id="sprk.ThemeSwitch.sprk_decisionrecord.EnableRule">
+        <CustomRule FunctionName="Spaarke.Theme.isEnabled" Library="$webresource:sprk_ThemeMenu.js" Default="true" />
+      </EnableRule>
+    </EnableRules>
   </RuleDefinitions>
-  <LocLabels />
+  <LocLabels>
+    <LocLabel Id="sprk.ThemeSwitch.sprk_decisionrecord.Dark.Label">
+      <Titles>
+        <Title description="Dark" languagecode="1033" />
+      </Titles>
+    </LocLabel>
+    <LocLabel Id="sprk.ThemeSwitch.sprk_decisionrecord.Dark.ToolTipDescription">
+      <Titles>
+        <Title description="Dark background with light text" languagecode="1033" />
+      </Titles>
+    </LocLabel>
+    <LocLabel Id="sprk.ThemeSwitch.sprk_decisionrecord.Flyout.Label">
+      <Titles>
+        <Title description="Dark Mode" languagecode="1033" />
+      </Titles>
+    </LocLabel>
+    <LocLabel Id="sprk.ThemeSwitch.sprk_decisionrecord.Flyout.ToolTipDescription">
+      <Titles>
+        <Title description="Choose your preferred color theme" languagecode="1033" />
+      </Titles>
+    </LocLabel>
+    <LocLabel Id="sprk.ThemeSwitch.sprk_decisionrecord.Light.Label">
+      <Titles>
+        <Title description="Light" languagecode="1033" />
+      </Titles>
+    </LocLabel>
+    <LocLabel Id="sprk.ThemeSwitch.sprk_decisionrecord.Light.ToolTipDescription">
+      <Titles>
+        <Title description="Light background with dark text" languagecode="1033" />
+      </Titles>
+    </LocLabel>
+    <LocLabel Id="sprk.ThemeSwitch.sprk_decisionrecord.Section.Title">
+      <Titles>
+        <Title description="Color Theme" languagecode="1033" />
+      </Titles>
+    </LocLabel>
+  </LocLabels>
 </RibbonDiffXml>

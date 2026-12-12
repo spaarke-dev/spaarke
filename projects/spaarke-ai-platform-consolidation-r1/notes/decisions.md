@@ -1,0 +1,29 @@
+# Decisions: spaarke-ai-platform-consolidation-r1
+
+> Full decision log. `CLAUDE.md` §3 keeps the one-line binding outcome and links here. Superseded entries stay, marked with the date.
+
+## engine
+**2026-12-04, owner**: "yes approve option (b) for the engine; proceed as per recommendations". A playbook is a coded workflow whose steps are Actions; durable work runs on a runner taken from intake's. Rationale: `design.md` §5.
+
+## coordination
+**2026-12-04, owner**: fold copilot-platform-coordination into this project ("Yes, confirmed"); "Go, keep standing OK": a PR that changes only the register and coordination notes merges when CI is green; anything else needs a go per PR. Design §10.
+
+## d7
+**2026-12-04, owner** ("Yes, consolidation", relayed): this project builds the D7 checks 1–4; content stays with its owners. D7-1 merged 2026-12-06 (PR #3851, `55819dfa64`).
+
+## durable-host
+- **2026-12-06, owner (first answer)**: "Azure Durable Tasks will be in the rules engine project but it has not been spec'ed yet." *Superseded the same day in part (no BFF kernel) by the refinement below.*
+- **2026-12-06, owner (refinement)**: two hosts, one contract. The BFF keeps multi-step work where it is most efficient; Durable Task takes high-volume and complex work. Conditions: one contract, one run record and status API, a written routing rule, BFF runner features frozen at the contract, no third host. Design §5.6.
+- **2026-12-06, spec interview**: routing by shape (sequential, no fan-out, no durable timers, under a volume cap; waits of any length); runner extraction in r1 with intake-r1 after its Phase 1, scheduled runs first.
+
+## spec-interview
+**2026-12-06, owner**: #3650 routes via chat dispatch; run rows readable by admins plus anyone who can open the document or matter a System run worked on; spec defaults 1–8 accepted.
+- *Withdrawn 2026-12-07*: default 1 (failure categories `invalid-configuration`/`transient`/`internal`). #3615 had already shipped `configuration`/`transient`/`access`/`input`/`unknown`; renaming would change mcp-r2's tool contract for no gain. Found in pipeline discovery.
+
+## task-010
+**2026-12-08, owner**: "Wire it via chat". Task 010 wires the Console picker click as a chat turn through `ConversationPane`'s `pendingOutboundMessage` seam (posted to `/messages`); the dormant leg is kept, not deleted. Context: no server code emits `playbook_options` today (found 2026-12-07), so the picker has no live trigger until something emits candidates; adding an emitter is not in 010's scope.
+
+## reuse
+- **2026-12-07, owner**: run arguments extend the run-start parameters and `sprk_inputcontextjson` (declared per workflow, versioned, references only); "on behalf of" is a separate server-set column; intake maps its request into it ("Yes, adopt it").
+- **2026-12-07, owner**: index retry through `RagIndexingJobHandler` plus an `IScheduledJob` sweep like `DeletedDocumentIndexSweepJob`; `ScheduledRagIndexingService` not extended.
+- **2026-12-08, mcp-r2 (recorded by task 062)**: the "on behalf of" column is `sprk_onbehalfofuser`, display "On Behalf Of User", a lookup to `systemuser`, RequiredLevel none, modelled on `sprk_triggeredby`. Not `sprk_onbehalfof` (reads like the platform's `createdonbehalfby` / `modifiedonbehalfby`). Not one of the specialist's six columns.

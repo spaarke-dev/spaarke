@@ -1,0 +1,54 @@
+diff --git a/fresh-customizations.xml b/merged-customizations.xml
+index bac9412..d6bfa70 100644
+--- a/fresh-customizations.xml
++++ b/merged-customizations.xml
+@@ -32,4 +32,14 @@
+         </CommandUIDefinition>
+       </CustomAction>
++      <CustomAction Id="sprk.SpikeB.ThemeMenu.Grid.CustomAction" Location="Mscrm.HomepageGrid.{!EntityLogicalName}.MainTab.Actions.Controls._children" Sequence="905">
++        <CommandUIDefinition>
++          <Button Id="sprk.SpikeB.ThemeMenu.Grid.Button" Command="sprk.SpikeB.ThemeMenu.Command" LabelText="Theme (spike B)" ToolTipTitle="Theme (spike B)" ToolTipDescription="Spike B: template-location render test. Switches to the dark theme." Image16by16="$webresource:sprk_ThemeMenu16.svg" Image32by32="$webresource:sprk_ThemeMenu32.svg" TemplateAlias="o1" />
++        </CommandUIDefinition>
++      </CustomAction>
++      <CustomAction Id="sprk.SpikeB.ThemeMenu.Form.CustomAction" Location="Mscrm.Form.{!EntityLogicalName}.MainTab.Actions.Controls._children" Sequence="905">
++        <CommandUIDefinition>
++          <Button Id="sprk.SpikeB.ThemeMenu.Form.Button" Command="sprk.SpikeB.ThemeMenu.Command" LabelText="Theme (spike B)" ToolTipTitle="Theme (spike B)" ToolTipDescription="Spike B: template-location render test. Switches to the dark theme." Image16by16="$webresource:sprk_ThemeMenu16.svg" Image32by32="$webresource:sprk_ThemeMenu32.svg" TemplateAlias="o1" />
++        </CommandUIDefinition>
++      </CustomAction>
+     </CustomActions>
+     <Templates>
+@@ -89,8 +99,25 @@
+         </Actions>
+       </CommandDefinition>
++      <CommandDefinition Id="sprk.SpikeB.ThemeMenu.Command">
++        <EnableRules>
++          <EnableRule Id="sprk.SpikeB.ThemeMenu.EnableRule" />
++        </EnableRules>
++        <DisplayRules>
++          <DisplayRule Id="sprk.SpikeB.ThemeMenu.DisplayRule" />
++        </DisplayRules>
++        <Actions>
++          <JavaScriptFunction Library="$webresource:sprk_ThemeMenu.js" FunctionName="Spaarke.Theme.setTheme">
++            <StringParameter Value="dark" />
++          </JavaScriptFunction>
++        </Actions>
++      </CommandDefinition>
+     </CommandDefinitions>
+     <RuleDefinitions>
+       <TabDisplayRules />
+-      <DisplayRules />
++      <DisplayRules>
++        <DisplayRule Id="sprk.SpikeB.ThemeMenu.DisplayRule">
++          <EntityRule EntityName="sprk_budget" Default="false" InvertResult="false" />
++        </DisplayRule>
++      </DisplayRules>
+       <EnableRules>
+         <EnableRule Id="sprk.Global.SidePaneManager.EnableRule">
+@@ -103,4 +130,7 @@
+           <CustomRule FunctionName="Spaarke.Theme.isEnabled" Library="$webresource:sprk_ThemeMenu.js" Default="true" />
+         </EnableRule>
++        <EnableRule Id="sprk.SpikeB.ThemeMenu.EnableRule">
++          <CustomRule FunctionName="Spaarke.Theme.isEnabled" Library="$webresource:sprk_ThemeMenu.js" Default="true" />
++        </EnableRule>
+       </EnableRules>
+     </RuleDefinitions>

@@ -1,0 +1,102 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task id="044" project="spaarke-ai-platform-consolidation-r1">
+  <metadata>
+    <title>Deploy Phase 4; enable RecordSync and catch-up in dev</title>
+    <phase>4 D6</phase>
+    <gate>after 040–043; owner go via uac-r2</gate>
+    <status>not-started</status>
+    <rigor>STANDARD</rigor>
+    <rigor-reason>Phase 4 deployment with explicit constraints; no code is written</rigor-reason>
+    <model-tier>sonnet</model-tier>
+    <model-tier-reason>Ordered deployment, index schema push and setting changes with a fixed procedure</model-tier-reason>
+    <effort>medium</effort>
+    <parallel-group>none</parallel-group>
+    <parallel-safe>false</parallel-safe>
+    <parallel-reason>Deployment: ordered, needs the owner's go per SHA</parallel-reason>
+    <deps>040,041,042,043</deps>
+    <tags>deploy, azure, azure-search, bff-api</tags>
+  </metadata>
+
+  <prompt>Deploy Phase 4 (040–043) to dev through uac-r2 with the owner's go, push the files-index schema change, turn on RecordSync and the catch-up job in dev, and record their run time and row counts (FR-22).</prompt>
+  <role>SPAARKE platform developer. Follow ADRs strictly. Expert in dev deployment hand-offs and Azure AI Search index deployment.</role>
+  <goal>Phase 4 runs on dev; the files index has the party fields; RecordSync and the catch-up job are enabled in dev; run time and row counts are recorded; party filters match in dev.</goal>
+
+  <context>
+    <background>FR-22; FR-19 and FR-20 acceptance ("filterable by organization in dev"). RecordSync is off by default (RecordSyncOptions.Enabled, section "RecordSync", RecordSyncJob.cs:40-46); the catch-up job from 043 is off by default. Dev deploys and dev setting changes go through uac-r2 with the owner's go per SHA; no production action (CLAUDE.md §5).</background>
+    <relevant-files>
+      <file role="canonical-reference">scripts/ai-search/Deploy-AllIndexes.ps1</file>
+      <file role="canonical-reference">scripts/ai-search/Sync-RecordsToIndex.ps1</file>
+      <file role="canonical-reference">infrastructure/ai-search/spaarke-files-index.json</file>
+      <file role="canonical-reference">src/server/api/Sprk.Bff.Api/Services/Jobs/RecordSyncJob.cs (RecordSyncOptions :37)</file>
+      <file role="canonical-reference">docs/guides/BACKGROUND-JOBS-ADMIN-GUIDE.md (Run Now and job status)</file>
+    </relevant-files>
+    <dependencies>
+      <dependency task="040" status="pending">Similar documents as the caller</dependency>
+      <dependency task="041" status="pending">Files-index party fields</dependency>
+      <dependency task="042" status="pending">Records-index organizations and people</dependency>
+      <dependency task="043" status="pending">Index retry and catch-up job</dependency>
+    </dependencies>
+  </context>
+
+  <constraints>
+    <constraint source="project">Every dev deploy, index push and dev setting change in this task is requested from uac-r2 with the merged SHA and runs only after the owner's go for that SHA; this session never deploys directly (CLAUDE.md §5).</constraint>
+    <constraint source="project">No production action of any kind; no setting change outside dev.</constraint>
+    <constraint source="ADR-036">RecordSync and the catch-up job are enabled through their Options Enabled settings or the admin job endpoints, not by code changes.</constraint>
+    <constraint source="ADR-015">Notes record counts, timings and identifiers only; no party names copied from the index.</constraint>
+  </constraints>
+
+  <knowledge>
+    <files>
+      <file>.claude/skills/bff-deploy/SKILL.md</file>
+      <file>.claude/skills/dataverse-deploy/SKILL.md</file>
+      <file>docs/guides/PCF-DEPLOYMENT-GUIDE.md</file>
+      <file>.claude/constraints/azure-deployment.md</file>
+      <file>.claude/constraints/api.md</file>
+      <file>src/server/api/Sprk.Bff.Api/CLAUDE.md</file>
+      <file>docs/guides/ai-search-azure-setup.md</file>
+      <file>docs/architecture/AI-SEARCH-INDEX-CATALOG.md</file>
+      <file>.claude/adr/ADR-036-background-job-infrastructure.md</file>
+    </files>
+  </knowledge>
+
+  <steps mode="prescriptive">
+    <step order="1">Confirm 040–043 are merged; record the master SHA.</step>
+    <step order="2">Send uac-r2 the request: push the files-index schema (Deploy-AllIndexes.ps1, dev) and deploy the BFF at the SHA; wait for the owner's go and uac-r2's confirmation.</step>
+    <step order="3">Through uac-r2 with the owner's go, set RecordSync__Enabled=true in dev; trigger one run (Run Now) and record start, end, duration and records written.</step>
+    <step order="4">Through uac-r2 with the owner's go, enable the catch-up job in dev; trigger one run and record documents selected, enqueued and duration.</step>
+    <step order="5">Re-index one profiled document; check a files-index filter by organization returns it, and a records-index filter by organization and by person returns the expected record.</step>
+    <step order="6">Smoke: a related-documents request on dev returns only readable documents for a test caller.</step>
+    <step order="7">Write notes/phase4-dev-deploy.md with SHA, run times, counts and filter results.</step>
+    <step order="8">Update tasks/TASK-INDEX.md: change this task's status cell to `✅ [done]`.</step>
+    <step order="9">Record deviations in projects/spaarke-ai-platform-consolidation-r1/notes/.</step>
+  </steps>
+
+  <escalation>
+    <trigger>If the owner's go for a SHA or setting change is not given, STOP and wait; do not deploy by another route.</trigger>
+    <trigger>If the index push reports a breaking change (rebuild required), STOP and escalate before any rebuild.</trigger>
+    <trigger>If RecordSync or the catch-up run fails, throttles Dataverse or runs far longer than its schedule interval, ask uac-r2 to disable it and escalate with the figures.</trigger>
+  </escalation>
+
+  <tools>
+    <tool name="terminal">pwsh scripts (read-only checks)</tool>
+  </tools>
+
+  <outputs>
+    <output type="docs">projects/spaarke-ai-platform-consolidation-r1/notes/phase4-dev-deploy.md</output>
+  </outputs>
+
+  <acceptance-criteria>
+    <criterion testable="true">notes/phase4-dev-deploy.md records the deployed SHA and the owner's go for each change.</criterion>
+    <criterion testable="true">RecordSync's observed run time and row count in dev are recorded.</criterion>
+    <criterion testable="true">The catch-up job's run time and selected/enqueued counts in dev are recorded.</criterion>
+    <criterion testable="true">A files-index filter by organization and records-index filters by organization and person return the expected items in dev.</criterion>
+    <criterion testable="true">Negative: no deploy or setting change happened without a recorded owner go; nothing outside dev changed.</criterion>
+  </acceptance-criteria>
+
+  <notes>spec.md FR-22, FR-19, FR-20; Success Criterion 5.</notes>
+
+  <execution>
+    <skill>.claude/skills/task-execute/SKILL.md</skill>
+    <protocol>Before starting, load all files listed in &lt;knowledge&gt;&lt;files&gt;. Follow task-execute for the pre-execution checklist.</protocol>
+  </execution>
+</task>

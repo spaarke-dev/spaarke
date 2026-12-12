@@ -1,6 +1,7 @@
 <task id="042" project="spaarke-mda-darkmode-theme-r2">
   <metadata>
     <title>Deploy to dev environment</title>
+    <status>completed</status>
     <phase>5</phase>
     <tags>deploy, dataverse</tags>
     <estimate>1h</estimate>

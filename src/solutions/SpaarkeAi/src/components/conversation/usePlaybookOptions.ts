@@ -5,18 +5,24 @@
  *
  * On a `playbook_options` SSE event the host appends a structured Assistant
  * message (SprkChatMessageRenderer renders candidate link buttons + an Open
- * Library link). Candidate clicks POST `/api/ai/playbook-dispatch/execute`;
- * the Library link opens the `sprk_playbooklibrary` Code Page modal via
- * Xrm.Navigation (frame-walk resolution).
+ * Library link). A candidate click runs that playbook as an ordinary chat turn
+ * naming it: the hook hands the turn to `sendChatTurn`, which the host wires to
+ * its `pendingOutboundMessage` seam; SprkChat then POSTs it to
+ * `/api/ai/chat/sessions/{sessionId}/messages` and the agent loop reaches the
+ * playbook through its capability tools (ADR-039: no playbook-specific route,
+ * no playbookId on the request). The Library link opens the
+ * `sprk_playbooklibrary` Code Page modal via Xrm.Navigation (frame-walk
+ * resolution).
  *
- * NOTE (task 045 survey): the server-side `playbook_options` emitter was
- * retired with the dispatcher stack (task 035 / FR-P2-06) and the
- * `/playbook-dispatch/execute` endpoint was never implemented — this client
- * leg is currently dormant wiring kept for the SprkChat prop contract.
- * Flagged as a Track-B / FR-P4-01 deletion candidate in the task-045 notes;
- * NOT deleted here (046/Track-B own the widget/SSE-surface pruning).
+ * NOTE: no server code emits `playbook_options` today (the emitter was retired
+ * with the dispatcher stack, ai-architecture-redesign-r1 task 035 / FR-P2-06),
+ * so the picker has no live trigger until something emits candidates. The leg
+ * is kept on purpose (spaarke-ai-platform-consolidation-r1 task 010, owner
+ * decision 2026-12-08); the old playbook-dispatch click route was deleted and is
+ * not called from here.
  *
- * ADR-015: log counts/booleans only. ADR-028: `authenticatedFetch` only.
+ * ADR-015: log counts/booleans/status codes only. ADR-028: the send goes through
+ * SprkChat's existing authenticated path.
  */
 
 import * as React from "react";
@@ -39,13 +45,15 @@ export interface PlaybookOptionsPayloadShape {
 }
 
 export interface PlaybookOptionsDeps {
-  bffBaseUrl: string;
-  authenticatedFetch: (input: string, init?: RequestInit) => Promise<Response>;
+  /** Active chat session id; `null` before a session exists. */
   chatSessionId: string | null;
   /** Single-slot Assistant-message injection. */
   inject: (message: IChatMessage) => void;
-  /** Most recent outbound user message (dispatcher `originalMessage`). */
-  getLastSentMessage: () => string;
+  /**
+   * Queues one chat turn through the host's send seam (`pendingOutboundMessage`).
+   * A synchronous throw or a rejected promise (ApiError, AuthError) is reported to the user.
+   */
+  sendChatTurn: (message: string) => void | Promise<void>;
 }
 
 export interface PlaybookOptionsHandlers {
@@ -55,7 +63,11 @@ export interface PlaybookOptionsHandlers {
 }
 
 export function usePlaybookOptions(deps: PlaybookOptionsDeps): PlaybookOptionsHandlers {
-  const { bffBaseUrl, authenticatedFetch, chatSessionId, inject, getLastSentMessage } = deps;
+  const { chatSessionId, inject, sendChatTurn } = deps;
+
+  // playbookId -> displayName from every playbook_options payload received. A click names the
+  // playbook by its display name, and the click callback only carries the id.
+  const displayNamesRef = React.useRef<Map<string, string>>(new Map());
 
   const handlePlaybookOptions = React.useCallback(
     (payload: PlaybookOptionsPayloadShape): void => {
@@ -66,6 +78,10 @@ export function usePlaybookOptions(deps: PlaybookOptionsDeps): PlaybookOptionsHa
         payload.libraryModalCta,
         payload.rerankInvoked
       );
+
+      for (const candidate of payload.candidates) {
+        displayNamesRef.current.set(candidate.playbookId, candidate.displayName);
+      }
 
       inject({
         role: "Assistant",
@@ -91,57 +107,57 @@ export function usePlaybookOptions(deps: PlaybookOptionsDeps): PlaybookOptionsHa
   );
 
   const handleSelectPlaybook = React.useCallback(
-    (playbookId: string, sessionAttachmentIds: string[]): void => {
-      /** The dispatcher answered with a failure status — tell the user rather than leave the click inert. */
-      const reportDispatchFailure = (status: number): void => {
-        console.error("[ConversationPane] playbook-dispatch failed — status:%d", status);
+    (playbookId: string): void => {
+      const reportFailure = (status?: number): void => {
+        console.error("[ConversationPane] playbook chat turn failed — status:%s", status ?? "none");
         inject({
           role: "Assistant",
-          content:
-            status === 404
-              ? "I'm not able to run that playbook yet — the dispatcher endpoint is still being wired up."
-              : "I couldn't start that playbook. Please try again.",
+          content: "I couldn't start that playbook. Please try again.",
           timestamp: new Date().toISOString(),
         });
       };
 
+      // No session: a chat turn has nowhere to go. Send nothing and say so.
+      if (!chatSessionId) {
+        console.warn("[ConversationPane] playbook select ignored — no chat session");
+        inject({
+          role: "Assistant",
+          content: "Start a conversation first, then choose a playbook.",
+          timestamp: new Date().toISOString(),
+        });
+        return;
+      }
+
+      const displayName = displayNamesRef.current.get(playbookId);
+      if (!displayName) {
+        reportFailure();
+        return;
+      }
+
+      // One ordinary chat turn naming the playbook; the agent loop picks the capability. No retry.
       void (async () => {
         try {
-          const url = `${bffBaseUrl.replace(/\/$/, "")}/api/ai/playbook-dispatch/execute`;
-          const response = await authenticatedFetch(url, {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({
-              playbookId,
-              sessionAttachmentIds,
-              originalMessage: getLastSentMessage(),
-              sessionId: chatSessionId ?? null,
-            }),
-          });
-          // A fetch that RETURNS failures arrives here.
-          if (!response.ok) {
-            reportDispatchFailure(response.status);
-          }
+          await sendChatTurn(`Run the ${displayName} playbook`);
         } catch (err) {
-          // `@spaarke/auth`'s authenticatedFetch THROWS for a non-2xx (ApiError, or AuthError once its
-          // 401 retries are spent) instead of returning it — the user still gets the same message.
+          // `@spaarke/auth` throws ApiError for a non-2xx, and AuthError once its 401 retries are spent.
           if (isApiError(err)) {
-            reportDispatchFailure(err.status);
+            reportFailure(err.status);
             return;
           }
           if (isAuthFailure(err)) {
-            reportDispatchFailure(401);
+            reportFailure(401);
             return;
           }
           // Log structurally only — error objects can leak headers/URLs.
           console.error(
-            "[ConversationPane] playbook-dispatch threw:",
+            "[ConversationPane] playbook chat turn threw:",
             err instanceof Error ? err.name : "unknown"
           );
+          reportFailure();
         }
       })();
     },
-    [authenticatedFetch, bffBaseUrl, chatSessionId, inject, getLastSentMessage]
+    [chatSessionId, inject, sendChatTurn]
   );
 
   /**

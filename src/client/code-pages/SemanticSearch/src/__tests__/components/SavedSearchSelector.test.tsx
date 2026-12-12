@@ -236,7 +236,6 @@ describe('SavedSearchSelector', () => {
       expect(onSelect.mock.calls[0][0]).toBe(mine);
     });
 
-
     it('does not call onSelectSavedSearch just by opening the dropdown', () => {
       const onSelect = jest.fn();
       renderSelector({ onSelectSavedSearch: onSelect });

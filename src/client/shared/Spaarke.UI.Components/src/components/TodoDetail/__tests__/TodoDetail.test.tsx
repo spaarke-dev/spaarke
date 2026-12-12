@@ -18,6 +18,7 @@ import * as React from 'react';
 import { screen, fireEvent, waitFor, act } from '@testing-library/react';
 import { renderWithProviders } from '../../../__mocks__/pcfMocks';
 import { TodoDetail, TODO_ASSIGNED_TO_ENTITY_SET } from '../TodoDetail';
+import { INQUIRY_TODO_CLOSE_MESSAGE } from '../types';
 import type { ITodoRecord, ITodoFieldUpdates } from '../types';
 
 // ─────────────────────────────────────────────────────────────────────
@@ -322,5 +323,138 @@ describe('TodoDetail — dismiss', () => {
     expect(screen.queryByRole('button', { name: /^Dismiss$/i })).not.toBeInTheDocument();
     // The disabled "Dismissed" indicator IS shown
     expect(screen.getByRole('button', { name: /Dismissed/i })).toBeDisabled();
+  });
+});
+
+// ─────────────────────────────────────────────────────────────────────
+// Open regarding record — the host is handed only a same-origin relative record URL
+// ─────────────────────────────────────────────────────────────────────
+
+describe('TodoDetail — open regarding record', () => {
+  const MATTER_ID = '3f2504e0-4f89-11d3-9a0c-0305e82c3301';
+  const CANONICAL = `/main.aspx?pagetype=entityrecord&etn=sprk_matter&id=${MATTER_ID}`;
+  const withRegarding = (url: string | null): ITodoRecord => ({
+    ...baseRecord,
+    sprk_regardingrecordname: 'Matter 1',
+    sprk_regardingrecordid: MATTER_ID,
+    sprk_regardingrecordurl: url,
+    '_sprk_regardingrecordtype_value@OData.Community.Display.V1.FormattedValue': 'Matter',
+  });
+  const openRegarding = async (record: ITodoRecord, onOpenRegardingUrl: jest.Mock) => {
+    renderWithProviders(
+      <TodoDetail
+        record={record}
+        isLoading={false}
+        error={null}
+        onSaveTodo={noop}
+        onSearchContacts={noopSearch}
+        onOpenRegardingUrl={onOpenRegardingUrl}
+      />
+    );
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: /Matter 1/ }));
+    });
+  };
+
+  it('passes a same-origin absolute stored URL (with appid) to the host in its relative form', async () => {
+    const onOpenRegardingUrl = jest.fn();
+    const absolute = `${window.location.origin}/main.aspx?appid=11111111-1111-1111-1111-111111111111&pagetype=entityrecord&etn=sprk_matter&id=${MATTER_ID}`;
+    await openRegarding(withRegarding(absolute), onOpenRegardingUrl);
+    expect(onOpenRegardingUrl).toHaveBeenCalledTimes(1);
+    expect(onOpenRegardingUrl).toHaveBeenCalledWith(CANONICAL);
+  });
+
+  it('passes a same-origin relative stored URL to the host', async () => {
+    const onOpenRegardingUrl = jest.fn();
+    await openRegarding(withRegarding(CANONICAL), onOpenRegardingUrl);
+    expect(onOpenRegardingUrl).toHaveBeenCalledWith(CANONICAL);
+  });
+
+  it.each([
+    ['another host', `https://evil.example/main.aspx?pagetype=entityrecord&etn=sprk_matter&id=${MATTER_ID}`],
+    ['a javascript scheme', 'javascript:alert(1)'],
+    ['a protocol-relative URL', `//evil.example/main.aspx?etn=sprk_matter&id=${MATTER_ID}`],
+  ])('never passes %s to the host; the URL is built from the pair', async (_label, stored) => {
+    const onOpenRegardingUrl = jest.fn();
+    await openRegarding(withRegarding(stored), onOpenRegardingUrl);
+    expect(onOpenRegardingUrl).toHaveBeenCalledTimes(1);
+    expect(onOpenRegardingUrl).toHaveBeenCalledWith(CANONICAL);
+  });
+
+  it('does not call the host when the stored URL is refused and the pair cannot name a table', async () => {
+    const onOpenRegardingUrl = jest.fn();
+    const record = withRegarding('javascript:alert(1)');
+    record['_sprk_regardingrecordtype_value@OData.Community.Display.V1.FormattedValue'] = 'Unknown type';
+    await openRegarding(record, onOpenRegardingUrl);
+    expect(onOpenRegardingUrl).not.toHaveBeenCalled();
+  });
+});
+
+// ─────────────────────────────────────────────────────────────────────
+// Ontology task 228 (#1984, D-111): an open budget inquiry's To Do is completed only by recording the outcome.
+// The BFF refuses Complete and Dismiss with 409 `inquiry.disposition_required`; the pane says so in plain words.
+// ─────────────────────────────────────────────────────────────────────
+
+describe("TodoDetail — an open inquiry's To Do (409 inquiry.disposition_required)", () => {
+  const refused = { success: false, error: 'Conflict (HTTP 409).', reasonCode: 'inquiry.disposition_required' };
+
+  function renderPane(onSaveTodo: jest.Mock, onDismissTodo?: jest.Mock) {
+    renderWithProviders(
+      <TodoDetail
+        record={baseRecord}
+        isLoading={false}
+        error={null}
+        onSaveTodo={onSaveTodo}
+        onDismissTodo={onDismissTodo}
+        onSearchContacts={noopSearch}
+      />
+    );
+  }
+
+  it('Complete refused: shows plain words pointing to recording the outcome, not the raw error', async () => {
+    renderPane(jest.fn().mockResolvedValue(refused));
+
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: /Complete/i }));
+    });
+
+    expect(await screen.findByText(INQUIRY_TODO_CLOSE_MESSAGE)).toBeInTheDocument();
+    expect(INQUIRY_TODO_CLOSE_MESSAGE).toMatch(/record the outcome/i);
+    expect(screen.queryByText('Conflict (HTTP 409).')).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /^Complete$/i })).toBeEnabled();
+  });
+
+  it('Complete refused by a thrown BFF write error carrying the reason code: the same words', async () => {
+    const thrown = Object.assign(new Error('409'), { status: 409, reasonCode: 'inquiry.disposition_required' });
+    renderPane(jest.fn().mockRejectedValue(thrown));
+
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: /Complete/i }));
+    });
+
+    expect(await screen.findByText(INQUIRY_TODO_CLOSE_MESSAGE)).toBeInTheDocument();
+  });
+
+  it('Dismiss refused: the same words', async () => {
+    renderPane(jest.fn().mockResolvedValue({ success: true }), jest.fn().mockResolvedValue(refused));
+
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: /Dismiss/i }));
+    });
+
+    expect(await screen.findByText(INQUIRY_TODO_CLOSE_MESSAGE)).toBeInTheDocument();
+  });
+
+  it("any other refusal still shows the host's own error text", async () => {
+    renderPane(
+      jest.fn().mockResolvedValue({ success: false, error: 'Network down', reasonCode: 'child_record.denied' })
+    );
+
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: /Complete/i }));
+    });
+
+    expect(await screen.findByText('Network down')).toBeInTheDocument();
+    expect(screen.queryByText(INQUIRY_TODO_CLOSE_MESSAGE)).not.toBeInTheDocument();
   });
 });

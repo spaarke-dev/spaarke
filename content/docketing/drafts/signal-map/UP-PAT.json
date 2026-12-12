@@ -1,0 +1,39 @@
+{
+  "schemaVersion": "1.0",
+  "signalMapId": "UP-PAT",
+  "description": "Draft - not counsel-verified. Migrated by task 203 from the legacy document rules of UP; codes are proposals, every entry is capped at yellow and dated at the document date as the legacy rules did.",
+  "assurance": "migrated-draft",
+  "gaps": [
+    "MS-15",
+    "MS-17",
+    "MS-19",
+    "MS-22"
+  ],
+  "entries": [
+    {
+      "id": "UP-PAT-0001",
+      "source": "OFFICE_UP",
+      "signalKind": "formNumber",
+      "precedence": "documentCode",
+      "matchMode": "prefix",
+      "value": "7095",
+      "scope": {
+        "offices": [
+          "UP"
+        ],
+        "ipTypes": [
+          "PATENT"
+        ]
+      },
+      "effective": {
+        "from": "1900-01-01"
+      },
+      "actionTypeCode": "ACTION.NOTING_OF_LOSS_OF_RIGHTS_PURSUANT_TO_RULE_20_2_D_UPR_IN_CONJ_WITH_RULE_112_1_EPC_EPO_0B86F245",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "migratedFrom": [
+        3912
+      ]
+    }
+  ]
+}

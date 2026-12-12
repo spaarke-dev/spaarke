@@ -1,0 +1,115 @@
+{
+  "schemaVersion": "golden-case-v1",
+  "id": "case-030",
+  "title": "EU design renewal: basic period ends on the expiry date; grace the next 6 months; restitutio year starts after the grace period",
+  "category": "extensions-grace-remedies",
+  "origin": {
+    "kind": "research-3.3",
+    "item": "30"
+  },
+  "jurisdiction": "EM",
+  "assurance": "authored-draft",
+  "status": "unconfirmed",
+  "statusReason": "EUIPO is outside R1; the expiry-date convention for designs and the start of the restitutio year are not confirmed from the amended regulation text.",
+  "phase": 3,
+  "operatorChain": [
+    {
+      "op": "anchor",
+      "from": "filingDate"
+    },
+    {
+      "op": "plus",
+      "period": "P5Y"
+    },
+    {
+      "op": "roll",
+      "mode": "forward",
+      "calendar": "FIX-EUIPO"
+    }
+  ],
+  "inputs": {
+    "dates": {
+      "filingDate": "2022-06-15"
+    },
+    "calendarKnownAt": "2026-12-08T00:00:00Z"
+  },
+  "calendarRefs": [
+    "FIX-EUIPO"
+  ],
+  "expected": {
+    "computed": "2027-06-15",
+    "rolled": "2027-06-15"
+  },
+  "variants": [
+    {
+      "key": "grace-end",
+      "title": "Grace period ends 6 months after the expiry date",
+      "operatorChain": [
+        {
+          "op": "anchor",
+          "from": "filingDate"
+        },
+        {
+          "op": "plus",
+          "period": "P5Y"
+        },
+        {
+          "op": "graceAfter",
+          "period": "P6M"
+        },
+        {
+          "op": "roll",
+          "mode": "forward",
+          "calendar": "FIX-EUIPO"
+        }
+      ],
+      "expected": {
+        "computed": "2027-12-15",
+        "rolled": "2027-12-15"
+      }
+    },
+    {
+      "key": "restitutio-cap",
+      "title": "Restitutio one-year limit counted from the end of the grace period",
+      "operatorChain": [
+        {
+          "op": "anchor",
+          "from": "filingDate"
+        },
+        {
+          "op": "plus",
+          "period": "P5Y"
+        },
+        {
+          "op": "graceAfter",
+          "period": "P6M"
+        },
+        {
+          "op": "plus",
+          "period": "P1Y"
+        }
+      ],
+      "expected": {
+        "computed": "2028-12-15",
+        "rolled": "2028-12-15"
+      }
+    }
+  ],
+  "source": [
+    {
+      "kind": "regulation",
+      "citation": "Regulation (EU) 2024/2822 amending Regulation (EC) No 6/2002, renewal articles (basic period of 6 months ending on the expiry date)",
+      "evidence": "V",
+      "note": "Research section 3.1 [V] for the basic period."
+    },
+    {
+      "kind": "regulation",
+      "citation": "Regulation (EC) No 6/2002 as amended, Art. 67 (restitutio in integrum)",
+      "evidence": "U"
+    }
+  ],
+  "openQuestions": [
+    "Confirm the design expiry date convention (anniversary of filing) and that the restitutio year starts at the end of the grace period (unlike EUTM, where the grace period is deducted)."
+  ],
+  "notes": "restitutio-cap chains a plus after graceAfter on purpose (the second period legally starts at the end of the first); task 001's rule schema must decide whether this is a legal chain or a two-anchor rule."
+}

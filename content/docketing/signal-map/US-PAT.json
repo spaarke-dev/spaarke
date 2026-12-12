@@ -1,0 +1,989 @@
+{
+  "schemaVersion": "1.0",
+  "signalMapId": "US-PAT",
+  "description": "Draft - not counsel-verified. US patent and design signals (task 209): USPTO document codes, ODP transaction event codes, one form number and standard notice titles, each mapped to an Action type of catalog/US-PAT.json, US-DES.json. Curated from the task 004 draft (legacy rule ids in migratedFrom) and the task 012 notice corpus; only signals whose Action type exists are mapped. Every entry is capped at yellow (R1 has no green from any channel but manual entry). Applicant document codes and transaction event codes were checked against the USPTO Patent Center document-code list (27 April 2022) and Appendix B of the Patent Examination Research Dataset; the Office-generated document codes ABN5, ABN, CTEQ, M905, 371.FEE.M923 and NTC.MISS.PRT could not be confirmed against a published list (G209-04). Titles shared with a trademark notice are not mapped (G209-02). Milestone Actions (grant, filing, national-phase entry) have no signal: their dates come from the application record (G209-07). Documents with no catalog Action are listed in tests/fixtures/docketing/signals (G209-08).",
+  "assurance": "authored-draft",
+  "gaps": ["G209-02", "G209-03", "G209-04", "G209-06", "G209-07", "G209-08"],
+  "entries": [
+    {
+      "id": "US-PAT-0001",
+      "source": "USPTO_PATENTS",
+      "signalKind": "formNumber",
+      "precedence": "documentCode",
+      "matchMode": "exact",
+      "value": "PTOL-85",
+      "scope": { "offices": ["US"], "ipTypes": ["PATENT", "DESIGN"] },
+      "effective": { "from": "1900-01-01" },
+      "actionTypeCode": "US.PAT.NOA.MAILED",
+      "baseDate": "mailDate",
+      "maxTrust": "yellow",
+      "fixtures": ["email/email-signals-us/EML-001"],
+      "citation": {
+        "authorityCode": "MPEP-1303",
+        "part": "general",
+        "locator": "MPEP 1303: Notice of Allowance and Fee(s) Due (PTOL-85)"
+      }
+    },
+    {
+      "id": "US-PAT-0002",
+      "source": "USPTO_PATENTS",
+      "signalKind": "ifwDocumentCode",
+      "precedence": "documentCode",
+      "matchMode": "exact",
+      "value": "CTNF",
+      "scope": { "offices": ["US"], "ipTypes": ["PATENT", "DESIGN"] },
+      "effective": { "from": "1900-01-01" },
+      "actionTypeCode": "US.PAT.OA.NONFINAL.MAILED",
+      "baseDate": "mailDate",
+      "maxTrust": "yellow",
+      "fixtures": [
+        "notices/US.PAT.OA.NONFINAL.MAILED/NTC-PAT-CTNF-001",
+        "notices/US.PAT.OA.NONFINAL.MAILED/NTC-PAT-CTNF-002",
+        "notices/US.PAT.OA.NONFINAL.MAILED/NTC-PAT-CTNF-006",
+        "notices/US.PAT.OA.NONFINAL.MAILED/NTC-PAT-CTNF-007",
+        "odp/odp-documents-us-pat/ODP-DOC-001"
+      ],
+      "citation": {
+        "authorityCode": "USPTO-PERD-APPENDIX-B",
+        "part": "general",
+        "locator": "Table B-3, event code CTNF (Non-Final Rejection)"
+      },
+      "migratedFrom": [23]
+    },
+    {
+      "id": "US-PAT-0003",
+      "source": "USPTO_PATENTS",
+      "signalKind": "ifwDocumentCode",
+      "precedence": "documentCode",
+      "matchMode": "exact",
+      "value": "CTFR",
+      "scope": { "offices": ["US"], "ipTypes": ["PATENT", "DESIGN"] },
+      "effective": { "from": "1900-01-01" },
+      "actionTypeCode": "US.PAT.OA.FINAL.MAILED",
+      "baseDate": "mailDate",
+      "maxTrust": "yellow",
+      "fixtures": [
+        "notices/US.PAT.OA.FINAL.MAILED/NTC-PAT-CTFR-001",
+        "notices/US.PAT.OA.FINAL.MAILED/NTC-PAT-CTFR-002",
+        "notices/US.PAT.OA.FINAL.MAILED/NTC-PAT-CTFR-006",
+        "notices/US.PAT.OA.FINAL.MAILED/NTC-PAT-CTFR-007",
+        "odp/odp-documents-us-pat/ODP-DOC-002"
+      ],
+      "citation": {
+        "authorityCode": "USPTO-PERD-APPENDIX-B",
+        "part": "general",
+        "locator": "Table B-3, event code CTFR (Final Rejection)"
+      },
+      "migratedFrom": [92]
+    },
+    {
+      "id": "US-PAT-0004",
+      "source": "USPTO_PATENTS",
+      "signalKind": "ifwDocumentCode",
+      "precedence": "documentCode",
+      "matchMode": "exact",
+      "value": "CTRS",
+      "scope": { "offices": ["US"], "ipTypes": ["PATENT", "DESIGN"] },
+      "effective": { "from": "1900-01-01" },
+      "actionTypeCode": "US.PAT.OA.RESTRICTION.MAILED",
+      "baseDate": "mailDate",
+      "maxTrust": "yellow",
+      "fixtures": [
+        "notices/US.PAT.OA.RESTRICTION.MAILED/NTC-PAT-CTRS-001",
+        "notices/US.PAT.OA.RESTRICTION.MAILED/NTC-PAT-CTRS-002",
+        "notices/US.PAT.OA.RESTRICTION.MAILED/NTC-PAT-CTRS-006",
+        "notices/US.PAT.OA.RESTRICTION.MAILED/NTC-PAT-CTRS-007",
+        "odp/odp-documents-us-pat/ODP-DOC-003"
+      ],
+      "citation": {
+        "authorityCode": "USPTO-PERD-APPENDIX-B",
+        "part": "general",
+        "locator": "Table B-3, event code CTRS (Restriction/Election Requirement)"
+      },
+      "migratedFrom": [20]
+    },
+    {
+      "id": "US-PAT-0005",
+      "source": "USPTO_PATENTS",
+      "signalKind": "ifwDocumentCode",
+      "precedence": "documentCode",
+      "matchMode": "exact",
+      "value": "CTEQ",
+      "scope": { "offices": ["US"], "ipTypes": ["PATENT", "DESIGN"] },
+      "effective": { "from": "1900-01-01" },
+      "actionTypeCode": "US.PAT.OA.QUAYLE.MAILED",
+      "baseDate": "mailDate",
+      "maxTrust": "yellow",
+      "fixtures": ["odp/odp-documents-us-pat/ODP-DOC-004"],
+      "migratedFrom": [16]
+    },
+    {
+      "id": "US-PAT-0006",
+      "source": "USPTO_PATENTS",
+      "signalKind": "ifwDocumentCode",
+      "precedence": "documentCode",
+      "matchMode": "exact",
+      "value": "NOA",
+      "scope": { "offices": ["US"], "ipTypes": ["PATENT", "DESIGN"] },
+      "effective": { "from": "1900-01-01" },
+      "actionTypeCode": "US.PAT.NOA.MAILED",
+      "baseDate": "mailDate",
+      "maxTrust": "yellow",
+      "fixtures": [
+        "notices/US.PAT.NOA.MAILED/NTC-PAT-NOA-001",
+        "notices/US.PAT.NOA.MAILED/NTC-PAT-NOA-002",
+        "notices/US.PAT.NOA.MAILED/NTC-PAT-NOA-006",
+        "notices/US.PAT.NOA.MAILED/NTC-PAT-NOA-007",
+        "odp/odp-documents-us-pat/ODP-DOC-005"
+      ],
+      "migratedFrom": [29, 499]
+    },
+    {
+      "id": "US-PAT-0007",
+      "source": "USPTO_PATENTS",
+      "signalKind": "ifwDocumentCode",
+      "precedence": "documentCode",
+      "matchMode": "exact",
+      "value": "M905",
+      "scope": { "offices": ["US"], "ipTypes": ["PATENT"] },
+      "effective": { "from": "1900-01-01" },
+      "actionTypeCode": "US.PAT.371.FORMALITIES.MAILED",
+      "baseDate": "mailDate",
+      "maxTrust": "yellow",
+      "fixtures": ["odp/odp-documents-us-pat/ODP-DOC-006"],
+      "migratedFrom": [583]
+    },
+    {
+      "id": "US-PAT-0008",
+      "source": "USPTO_PATENTS",
+      "signalKind": "ifwDocumentCode",
+      "precedence": "documentCode",
+      "matchMode": "exact",
+      "value": "371.FEE.M923",
+      "scope": { "offices": ["US"], "ipTypes": ["PATENT"] },
+      "effective": { "from": "1900-01-01" },
+      "actionTypeCode": "US.PAT.371.FORMALITIES.MAILED",
+      "baseDate": "mailDate",
+      "maxTrust": "yellow",
+      "fixtures": ["odp/odp-documents-us-pat/ODP-DOC-007"],
+      "migratedFrom": [3365]
+    },
+    {
+      "id": "US-PAT-0009",
+      "source": "USPTO_PATENTS",
+      "signalKind": "ifwDocumentCode",
+      "precedence": "documentCode",
+      "matchMode": "exact",
+      "value": "NTC.MISS.PRT",
+      "scope": { "offices": ["US"], "ipTypes": ["PATENT"] },
+      "effective": { "from": "1900-01-01" },
+      "actionTypeCode": "US.PAT.MISSINGPARTS.MAILED",
+      "baseDate": "mailDate",
+      "maxTrust": "yellow",
+      "fixtures": ["odp/odp-documents-us-pat/ODP-DOC-008"],
+      "migratedFrom": [27]
+    },
+    {
+      "id": "US-PAT-0010",
+      "source": "USPTO_PATENTS",
+      "signalKind": "ifwDocumentCode",
+      "precedence": "documentCode",
+      "matchMode": "exact",
+      "value": "ABN5",
+      "scope": { "offices": ["US"], "ipTypes": ["PATENT", "DESIGN"] },
+      "effective": { "from": "1900-01-01" },
+      "actionTypeCode": "US.PAT.ABANDONED.NOTICE",
+      "baseDate": "mailDate",
+      "maxTrust": "yellow",
+      "fixtures": [
+        "notices/US.PAT.ABANDONED.NOTICE/NTC-PAT-ABN-001",
+        "notices/US.PAT.ABANDONED.NOTICE/NTC-PAT-ABN-002",
+        "notices/US.PAT.ABANDONED.NOTICE/NTC-PAT-ABN-006",
+        "notices/US.PAT.ABANDONED.NOTICE/NTC-PAT-ABN-007",
+        "odp/odp-documents-us-pat/ODP-DOC-009"
+      ]
+    },
+    {
+      "id": "US-PAT-0011",
+      "source": "USPTO_PATENTS",
+      "signalKind": "ifwDocumentCode",
+      "precedence": "documentCode",
+      "matchMode": "exact",
+      "value": "ABN",
+      "scope": { "offices": ["US"], "ipTypes": ["PATENT", "DESIGN"] },
+      "effective": { "from": "1900-01-01" },
+      "actionTypeCode": "US.PAT.ABANDONED.NOTICE",
+      "baseDate": "mailDate",
+      "maxTrust": "yellow",
+      "fixtures": ["odp/odp-documents-us-pat/ODP-DOC-010"],
+      "migratedFrom": [499, 1644]
+    },
+    {
+      "id": "US-PAT-0012",
+      "source": "USPTO_PATENTS",
+      "signalKind": "ifwDocumentCode",
+      "precedence": "documentCode",
+      "matchMode": "exact",
+      "value": "APEA",
+      "scope": { "offices": ["US"], "ipTypes": ["PATENT", "DESIGN"] },
+      "effective": { "from": "1900-01-01" },
+      "actionTypeCode": "US.PAT.APPEAL.EXAMINER_ANSWER.MAILED",
+      "baseDate": "mailDate",
+      "maxTrust": "yellow",
+      "fixtures": ["odp/odp-documents-us-pat/ODP-DOC-011"],
+      "citation": {
+        "authorityCode": "USPTO-PERD-APPENDIX-B",
+        "part": "general",
+        "locator": "Table B-5, event code APEA (Examiner's Answer to Appeal Brief)"
+      },
+      "migratedFrom": [118]
+    },
+    {
+      "id": "US-PAT-0013",
+      "source": "USPTO_PATENTS",
+      "signalKind": "ifwDocumentCode",
+      "precedence": "documentCode",
+      "matchMode": "exact",
+      "value": "A...",
+      "scope": { "offices": ["US"], "ipTypes": ["PATENT", "DESIGN"] },
+      "effective": { "from": "1900-01-01" },
+      "actionTypeCode": "US.PAT.OA.RESPONSE.FILED",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "fixtures": ["odp/odp-documents-us-pat/ODP-DOC-012"],
+      "citation": {
+        "authorityCode": "USPTO-PATENT-CENTER-DOC-CODES",
+        "edition": "2022-04-27",
+        "part": "general",
+        "locator": "Document code A... (Amendment/Request for Reconsideration-After Non-Final Rejection)"
+      },
+      "migratedFrom": [633, 634]
+    },
+    {
+      "id": "US-PAT-0014",
+      "source": "USPTO_PATENTS",
+      "signalKind": "ifwDocumentCode",
+      "precedence": "documentCode",
+      "matchMode": "exact",
+      "value": "A.NE",
+      "scope": { "offices": ["US"], "ipTypes": ["PATENT", "DESIGN"] },
+      "effective": { "from": "1900-01-01" },
+      "actionTypeCode": "US.PAT.OA.AFTER_FINAL.RESPONSE.FILED",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "fixtures": ["odp/odp-documents-us-pat/ODP-DOC-013"],
+      "citation": {
+        "authorityCode": "USPTO-PATENT-CENTER-DOC-CODES",
+        "edition": "2022-04-27",
+        "part": "general",
+        "locator": "Document code A.NE (Response After Final Action)"
+      },
+      "migratedFrom": [741]
+    },
+    {
+      "id": "US-PAT-0015",
+      "source": "USPTO_PATENTS",
+      "signalKind": "ifwDocumentCode",
+      "precedence": "documentCode",
+      "matchMode": "exact",
+      "value": "ELC.",
+      "scope": { "offices": ["US"], "ipTypes": ["PATENT", "DESIGN"] },
+      "effective": { "from": "1900-01-01" },
+      "actionTypeCode": "US.PAT.RESTRICTION.RESPONSE.FILED",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "fixtures": ["odp/odp-documents-us-pat/ODP-DOC-014"],
+      "citation": {
+        "authorityCode": "USPTO-PATENT-CENTER-DOC-CODES",
+        "edition": "2022-04-27",
+        "part": "general",
+        "locator": "Document code ELC. (Response to Election / Restriction Filed)"
+      }
+    },
+    {
+      "id": "US-PAT-0016",
+      "source": "USPTO_PATENTS",
+      "signalKind": "ifwDocumentCode",
+      "precedence": "documentCode",
+      "matchMode": "exact",
+      "value": "A.QU",
+      "scope": { "offices": ["US"], "ipTypes": ["PATENT", "DESIGN"] },
+      "effective": { "from": "1900-01-01" },
+      "actionTypeCode": "US.PAT.QUAYLE.RESPONSE.FILED",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "fixtures": ["odp/odp-documents-us-pat/ODP-DOC-015"],
+      "citation": {
+        "authorityCode": "USPTO-PATENT-CENTER-DOC-CODES",
+        "edition": "2022-04-27",
+        "part": "general",
+        "locator": "Document code A.QU (Response after Ex Parte Quayle Action)"
+      }
+    },
+    {
+      "id": "US-PAT-0017",
+      "source": "USPTO_PATENTS",
+      "signalKind": "ifwDocumentCode",
+      "precedence": "documentCode",
+      "matchMode": "exact",
+      "value": "PEFR",
+      "scope": { "offices": ["US"], "ipTypes": ["PATENT"] },
+      "effective": { "from": "1900-01-01" },
+      "actionTypeCode": "US.PAT.MISSINGPARTS.RESPONSE.FILED",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "fixtures": ["odp/odp-documents-us-pat/ODP-DOC-016"],
+      "citation": {
+        "authorityCode": "USPTO-PATENT-CENTER-DOC-CODES",
+        "edition": "2022-04-27",
+        "part": "general",
+        "locator": "Document code PEFR (Applicant Response to Pre-Exam Formalities Notice)"
+      },
+      "migratedFrom": [292]
+    },
+    {
+      "id": "US-PAT-0018",
+      "source": "USPTO_PATENTS",
+      "signalKind": "ifwDocumentCode",
+      "precedence": "documentCode",
+      "matchMode": "exact",
+      "value": "RCEX",
+      "scope": { "offices": ["US"], "ipTypes": ["PATENT"] },
+      "effective": { "from": "1900-01-01" },
+      "actionTypeCode": "US.PAT.RCE.FILED",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "fixtures": ["odp/odp-documents-us-pat/ODP-DOC-017"],
+      "citation": {
+        "authorityCode": "USPTO-PATENT-CENTER-DOC-CODES",
+        "edition": "2022-04-27",
+        "part": "general",
+        "locator": "Document code RCEX (Request for Continued Examination (RCE))"
+      },
+      "migratedFrom": [499]
+    },
+    {
+      "id": "US-PAT-0019",
+      "source": "USPTO_PATENTS",
+      "signalKind": "ifwDocumentCode",
+      "precedence": "documentCode",
+      "matchMode": "exact",
+      "value": "N/AP",
+      "scope": { "offices": ["US"], "ipTypes": ["PATENT", "DESIGN"] },
+      "effective": { "from": "1900-01-01" },
+      "actionTypeCode": "US.PAT.APPEAL.NOTICE.FILED",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "fixtures": ["odp/odp-documents-us-pat/ODP-DOC-018"],
+      "citation": {
+        "authorityCode": "USPTO-PATENT-CENTER-DOC-CODES",
+        "edition": "2022-04-27",
+        "part": "general",
+        "locator": "Document code N/AP (Notice of Appeal Filed)"
+      },
+      "migratedFrom": [119, 499]
+    },
+    {
+      "id": "US-PAT-0020",
+      "source": "USPTO_PATENTS",
+      "signalKind": "ifwDocumentCode",
+      "precedence": "documentCode",
+      "matchMode": "exact",
+      "value": "AP.B",
+      "scope": { "offices": ["US"], "ipTypes": ["PATENT", "DESIGN"] },
+      "effective": { "from": "1900-01-01" },
+      "actionTypeCode": "US.PAT.APPEAL.BRIEF.FILED",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "fixtures": ["odp/odp-documents-us-pat/ODP-DOC-019"],
+      "citation": {
+        "authorityCode": "USPTO-PATENT-CENTER-DOC-CODES",
+        "edition": "2022-04-27",
+        "part": "general",
+        "locator": "Document code AP.B (Appeal Brief Filed)"
+      }
+    },
+    {
+      "id": "US-PAT-0021",
+      "source": "USPTO_PATENTS",
+      "signalKind": "ifwDocumentCode",
+      "precedence": "documentCode",
+      "matchMode": "exact",
+      "value": "APRB",
+      "scope": { "offices": ["US"], "ipTypes": ["PATENT", "DESIGN"] },
+      "effective": { "from": "1900-01-01" },
+      "actionTypeCode": "US.PAT.APPEAL.REPLY_BRIEF.FILED",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "fixtures": ["odp/odp-documents-us-pat/ODP-DOC-020"],
+      "citation": {
+        "authorityCode": "USPTO-PATENT-CENTER-DOC-CODES",
+        "edition": "2022-04-27",
+        "part": "general",
+        "locator": "Document code APRB (Reply Brief Filed)"
+      }
+    },
+    {
+      "id": "US-PAT-0022",
+      "source": "USPTO_PATENTS",
+      "signalKind": "ifwDocumentCode",
+      "precedence": "documentCode",
+      "matchMode": "exact",
+      "value": "IFEE",
+      "scope": { "offices": ["US"], "ipTypes": ["PATENT", "DESIGN"] },
+      "effective": { "from": "1900-01-01" },
+      "actionTypeCode": "US.PAT.ISSUE_FEE.PAID",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "fixtures": ["odp/odp-documents-us-pat/ODP-DOC-021"],
+      "citation": {
+        "authorityCode": "USPTO-PATENT-CENTER-DOC-CODES",
+        "edition": "2022-04-27",
+        "part": "general",
+        "locator": "Document code IFEE (Issue Fee Payment (PTO-85B))"
+      },
+      "migratedFrom": [206]
+    },
+    {
+      "id": "US-PAT-0023",
+      "source": "USPTO_PATENTS",
+      "signalKind": "ifwDocumentCode",
+      "precedence": "documentCode",
+      "matchMode": "exact",
+      "value": "OATH",
+      "scope": { "offices": ["US"], "ipTypes": ["PATENT", "DESIGN"] },
+      "effective": { "from": "1900-01-01" },
+      "actionTypeCode": "US.PAT.OATH.FILED",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "fixtures": ["odp/odp-documents-us-pat/ODP-DOC-022"],
+      "citation": {
+        "authorityCode": "USPTO-PATENT-CENTER-DOC-CODES",
+        "edition": "2022-04-27",
+        "part": "general",
+        "locator": "Document code OATH (Oath or Declaration filed)"
+      }
+    },
+    {
+      "id": "US-PAT-0024",
+      "source": "USPTO_PATENTS",
+      "signalKind": "ifwDocumentCode",
+      "precedence": "documentCode",
+      "matchMode": "exact",
+      "value": "IDS",
+      "scope": { "offices": ["US"], "ipTypes": ["PATENT", "DESIGN"] },
+      "effective": { "from": "1900-01-01" },
+      "actionTypeCode": "US.PAT.IDS.FILED",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "fixtures": ["odp/odp-documents-us-pat/ODP-DOC-023"],
+      "citation": {
+        "authorityCode": "USPTO-PATENT-CENTER-DOC-CODES",
+        "edition": "2022-04-27",
+        "part": "general",
+        "locator": "Document code IDS (Information Disclosure Statement (IDS) Form (SB08))"
+      }
+    },
+    {
+      "id": "US-PAT-0025",
+      "source": "USPTO_PATENTS",
+      "signalKind": "ifwDocumentCode",
+      "precedence": "documentCode",
+      "matchMode": "exact",
+      "value": "371P",
+      "scope": { "offices": ["US"], "ipTypes": ["PATENT"] },
+      "effective": { "from": "1900-01-01" },
+      "actionTypeCode": "US.PAT.PCT_US_ENTRY.FILED",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "fixtures": ["odp/odp-documents-us-pat/ODP-DOC-024"],
+      "citation": {
+        "authorityCode": "USPTO-PATENT-CENTER-DOC-CODES",
+        "edition": "2022-04-27",
+        "part": "general",
+        "locator": "Document code 371P (Documents submitted with 371 (National Stage) Applications)"
+      },
+      "migratedFrom": [574]
+    },
+    {
+      "id": "US-PAT-0026",
+      "source": "USPTO_PATENTS",
+      "signalKind": "ifwDocumentCode",
+      "precedence": "documentCode",
+      "matchMode": "exact",
+      "value": "ACPA",
+      "scope": { "offices": ["US"], "ipTypes": ["DESIGN"] },
+      "effective": { "from": "1900-01-01" },
+      "actionTypeCode": "US.DES.CPA.FILED",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "fixtures": ["odp/odp-documents-us-pat/ODP-DOC-025"],
+      "citation": {
+        "authorityCode": "USPTO-PATENT-CENTER-DOC-CODES",
+        "edition": "2022-04-27",
+        "part": "general",
+        "locator": "Document code ACPA (Continued Prosecution Application - Continuation (Amendment CPA))"
+      },
+      "migratedFrom": [578, 875]
+    },
+    {
+      "id": "US-PAT-0027",
+      "source": "USPTO_PATENTS",
+      "signalKind": "ifwDocumentCode",
+      "precedence": "documentCode",
+      "matchMode": "exact",
+      "value": "DCPA",
+      "scope": { "offices": ["US"], "ipTypes": ["DESIGN"] },
+      "effective": { "from": "1900-01-01" },
+      "actionTypeCode": "US.DES.CPA.FILED",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "fixtures": ["odp/odp-documents-us-pat/ODP-DOC-026"],
+      "citation": {
+        "authorityCode": "USPTO-PATENT-CENTER-DOC-CODES",
+        "edition": "2022-04-27",
+        "part": "general",
+        "locator": "Document code DCPA (Continuing Prosecution Application - Divisional (DCPA))"
+      },
+      "migratedFrom": [673]
+    },
+    {
+      "id": "US-PAT-0028",
+      "source": "USPTO_PATENTS",
+      "signalKind": "transactionCode",
+      "precedence": "structuredCode",
+      "matchMode": "exact",
+      "value": "MCTNF",
+      "scope": { "offices": ["US"], "ipTypes": ["PATENT", "DESIGN"] },
+      "effective": { "from": "1900-01-01" },
+      "actionTypeCode": "US.PAT.OA.NONFINAL.MAILED",
+      "baseDate": "transactionDate",
+      "maxTrust": "yellow",
+      "fixtures": ["odp/odp-transactions-us-pat/ODP-EVT-001"],
+      "citation": {
+        "authorityCode": "USPTO-PERD-APPENDIX-B",
+        "part": "general",
+        "locator": "Table B-3, event code MCTNF (Mail Non-Final Rejection)"
+      }
+    },
+    {
+      "id": "US-PAT-0029",
+      "source": "USPTO_PATENTS",
+      "signalKind": "transactionCode",
+      "precedence": "structuredCode",
+      "matchMode": "exact",
+      "value": "MCTFR",
+      "scope": { "offices": ["US"], "ipTypes": ["PATENT", "DESIGN"] },
+      "effective": { "from": "1900-01-01" },
+      "actionTypeCode": "US.PAT.OA.FINAL.MAILED",
+      "baseDate": "transactionDate",
+      "maxTrust": "yellow",
+      "fixtures": ["odp/odp-transactions-us-pat/ODP-EVT-002"],
+      "citation": {
+        "authorityCode": "USPTO-PERD-APPENDIX-B",
+        "part": "general",
+        "locator": "Table B-3, event code MCTFR (Mail Final Rejection)"
+      }
+    },
+    {
+      "id": "US-PAT-0030",
+      "source": "USPTO_PATENTS",
+      "signalKind": "transactionCode",
+      "precedence": "structuredCode",
+      "matchMode": "exact",
+      "value": "MCTRS",
+      "scope": { "offices": ["US"], "ipTypes": ["PATENT", "DESIGN"] },
+      "effective": { "from": "1900-01-01" },
+      "actionTypeCode": "US.PAT.OA.RESTRICTION.MAILED",
+      "baseDate": "transactionDate",
+      "maxTrust": "yellow",
+      "fixtures": ["odp/odp-transactions-us-pat/ODP-EVT-003"],
+      "citation": {
+        "authorityCode": "USPTO-PERD-APPENDIX-B",
+        "part": "general",
+        "locator": "Table B-3, event code MCTRS (Mail Restriction Requirement)"
+      }
+    },
+    {
+      "id": "US-PAT-0031",
+      "source": "USPTO_PATENTS",
+      "signalKind": "transactionCode",
+      "precedence": "structuredCode",
+      "matchMode": "exact",
+      "value": "MABN2",
+      "scope": { "offices": ["US"], "ipTypes": ["PATENT", "DESIGN"] },
+      "effective": { "from": "1900-01-01" },
+      "actionTypeCode": "US.PAT.ABANDONED.NOTICE",
+      "baseDate": "transactionDate",
+      "maxTrust": "yellow",
+      "fixtures": ["odp/odp-transactions-us-pat/ODP-EVT-004"],
+      "citation": {
+        "authorityCode": "USPTO-PERD-APPENDIX-B",
+        "part": "general",
+        "locator": "Table B-2, event code MABN2 (Mail Abandonment for Failure to Respond to Office Action)"
+      }
+    },
+    {
+      "id": "US-PAT-0032",
+      "source": "USPTO_PATENTS",
+      "signalKind": "transactionCode",
+      "precedence": "structuredCode",
+      "matchMode": "exact",
+      "value": "APEA",
+      "scope": { "offices": ["US"], "ipTypes": ["PATENT", "DESIGN"] },
+      "effective": { "from": "1900-01-01" },
+      "actionTypeCode": "US.PAT.APPEAL.EXAMINER_ANSWER.MAILED",
+      "baseDate": "transactionDate",
+      "maxTrust": "yellow",
+      "fixtures": ["odp/odp-transactions-us-pat/ODP-EVT-005"],
+      "citation": {
+        "authorityCode": "USPTO-PERD-APPENDIX-B",
+        "part": "general",
+        "locator": "Table B-5, event code APEA (Examiner's Answer to Appeal Brief)"
+      }
+    },
+    {
+      "id": "US-PAT-0033",
+      "source": "USPTO_PATENTS",
+      "signalKind": "transactionCode",
+      "precedence": "structuredCode",
+      "matchMode": "exact",
+      "value": "A...",
+      "scope": { "offices": ["US"], "ipTypes": ["PATENT", "DESIGN"] },
+      "effective": { "from": "1900-01-01" },
+      "actionTypeCode": "US.PAT.OA.RESPONSE.FILED",
+      "baseDate": "transactionDate",
+      "maxTrust": "yellow",
+      "fixtures": ["odp/odp-transactions-us-pat/ODP-EVT-006"],
+      "citation": {
+        "authorityCode": "USPTO-PERD-APPENDIX-B",
+        "part": "general",
+        "locator": "Table B-4, event code A... (Response after Non-Final)"
+      }
+    },
+    {
+      "id": "US-PAT-0034",
+      "source": "USPTO_PATENTS",
+      "signalKind": "transactionCode",
+      "precedence": "structuredCode",
+      "matchMode": "exact",
+      "value": "A.NE",
+      "scope": { "offices": ["US"], "ipTypes": ["PATENT", "DESIGN"] },
+      "effective": { "from": "1900-01-01" },
+      "actionTypeCode": "US.PAT.OA.AFTER_FINAL.RESPONSE.FILED",
+      "baseDate": "transactionDate",
+      "maxTrust": "yellow",
+      "fixtures": ["odp/odp-transactions-us-pat/ODP-EVT-007"],
+      "citation": {
+        "authorityCode": "USPTO-PERD-APPENDIX-B",
+        "part": "general",
+        "locator": "Table B-4, event code A.NE (Response after Final)"
+      }
+    },
+    {
+      "id": "US-PAT-0035",
+      "source": "USPTO_PATENTS",
+      "signalKind": "transactionCode",
+      "precedence": "structuredCode",
+      "matchMode": "exact",
+      "value": "ELC.",
+      "scope": { "offices": ["US"], "ipTypes": ["PATENT", "DESIGN"] },
+      "effective": { "from": "1900-01-01" },
+      "actionTypeCode": "US.PAT.RESTRICTION.RESPONSE.FILED",
+      "baseDate": "transactionDate",
+      "maxTrust": "yellow",
+      "fixtures": ["odp/odp-transactions-us-pat/ODP-EVT-008"],
+      "citation": {
+        "authorityCode": "USPTO-PERD-APPENDIX-B",
+        "part": "general",
+        "locator": "Table B-2, event code ELC. (Response to Election / Restriction Filed)"
+      }
+    },
+    {
+      "id": "US-PAT-0036",
+      "source": "USPTO_PATENTS",
+      "signalKind": "transactionCode",
+      "precedence": "structuredCode",
+      "matchMode": "exact",
+      "value": "A.QU",
+      "scope": { "offices": ["US"], "ipTypes": ["PATENT", "DESIGN"] },
+      "effective": { "from": "1900-01-01" },
+      "actionTypeCode": "US.PAT.QUAYLE.RESPONSE.FILED",
+      "baseDate": "transactionDate",
+      "maxTrust": "yellow",
+      "fixtures": ["odp/odp-transactions-us-pat/ODP-EVT-009"],
+      "citation": {
+        "authorityCode": "USPTO-PERD-APPENDIX-B",
+        "part": "general",
+        "locator": "Table B-4, event code A.QU (Response after Ex Parte Quayle Action)"
+      }
+    },
+    {
+      "id": "US-PAT-0037",
+      "source": "USPTO_PATENTS",
+      "signalKind": "transactionCode",
+      "precedence": "structuredCode",
+      "matchMode": "exact",
+      "value": "RCEX",
+      "scope": { "offices": ["US"], "ipTypes": ["PATENT"] },
+      "effective": { "from": "1900-01-01" },
+      "actionTypeCode": "US.PAT.RCE.FILED",
+      "baseDate": "transactionDate",
+      "maxTrust": "yellow",
+      "fixtures": ["odp/odp-transactions-us-pat/ODP-EVT-010"],
+      "citation": {
+        "authorityCode": "USPTO-PERD-APPENDIX-B",
+        "part": "general",
+        "locator": "Table B-2, event code RCEX (Request for Continued Examination)"
+      }
+    },
+    {
+      "id": "US-PAT-0038",
+      "source": "USPTO_PATENTS",
+      "signalKind": "transactionCode",
+      "precedence": "structuredCode",
+      "matchMode": "exact",
+      "value": "N/AP",
+      "scope": { "offices": ["US"], "ipTypes": ["PATENT", "DESIGN"] },
+      "effective": { "from": "1900-01-01" },
+      "actionTypeCode": "US.PAT.APPEAL.NOTICE.FILED",
+      "baseDate": "transactionDate",
+      "maxTrust": "yellow",
+      "fixtures": ["odp/odp-transactions-us-pat/ODP-EVT-011"],
+      "citation": {
+        "authorityCode": "USPTO-PERD-APPENDIX-B",
+        "part": "general",
+        "locator": "Table B-5, event code N/AP (Notice of Appeal Filed)"
+      }
+    },
+    {
+      "id": "US-PAT-0039",
+      "source": "USPTO_PATENTS",
+      "signalKind": "transactionCode",
+      "precedence": "structuredCode",
+      "matchMode": "exact",
+      "value": "AP.B",
+      "scope": { "offices": ["US"], "ipTypes": ["PATENT", "DESIGN"] },
+      "effective": { "from": "1900-01-01" },
+      "actionTypeCode": "US.PAT.APPEAL.BRIEF.FILED",
+      "baseDate": "transactionDate",
+      "maxTrust": "yellow",
+      "fixtures": ["odp/odp-transactions-us-pat/ODP-EVT-012"],
+      "citation": {
+        "authorityCode": "USPTO-PERD-APPENDIX-B",
+        "part": "general",
+        "locator": "Table B-5, event code AP.B (Appeal Brief Filed)"
+      }
+    },
+    {
+      "id": "US-PAT-0040",
+      "source": "USPTO_PATENTS",
+      "signalKind": "transactionCode",
+      "precedence": "structuredCode",
+      "matchMode": "exact",
+      "value": "APRB",
+      "scope": { "offices": ["US"], "ipTypes": ["PATENT", "DESIGN"] },
+      "effective": { "from": "1900-01-01" },
+      "actionTypeCode": "US.PAT.APPEAL.REPLY_BRIEF.FILED",
+      "baseDate": "transactionDate",
+      "maxTrust": "yellow",
+      "fixtures": ["odp/odp-transactions-us-pat/ODP-EVT-013"],
+      "citation": {
+        "authorityCode": "USPTO-PERD-APPENDIX-B",
+        "part": "general",
+        "locator": "Table B-5, event code APRB (Reply Brief Filed)"
+      }
+    },
+    {
+      "id": "US-PAT-0041",
+      "source": "USPTO_PATENTS",
+      "signalKind": "transactionCode",
+      "precedence": "structuredCode",
+      "matchMode": "exact",
+      "value": "IFEE",
+      "scope": { "offices": ["US"], "ipTypes": ["PATENT", "DESIGN"] },
+      "effective": { "from": "1900-01-01" },
+      "actionTypeCode": "US.PAT.ISSUE_FEE.PAID",
+      "baseDate": "transactionDate",
+      "maxTrust": "yellow",
+      "fixtures": ["odp/odp-transactions-us-pat/ODP-EVT-014"],
+      "citation": {
+        "authorityCode": "USPTO-PERD-APPENDIX-B",
+        "part": "general",
+        "locator": "Table B-2, event code IFEE (Issue Fee Payment Received)"
+      }
+    },
+    {
+      "id": "US-PAT-0042",
+      "source": "USPTO_PATENTS",
+      "signalKind": "titlePhrase",
+      "precedence": "titlePhrase",
+      "matchMode": "phrase",
+      "value": "Non-Final Office Action",
+      "scope": { "offices": ["US"], "ipTypes": ["PATENT", "DESIGN"] },
+      "effective": { "from": "1900-01-01" },
+      "actionTypeCode": "US.PAT.OA.NONFINAL.MAILED",
+      "baseDate": "mailDate",
+      "maxTrust": "yellow",
+      "fixtures": [
+        "notices/US.PAT.OA.NONFINAL.MAILED/NTC-PAT-CTNF-001",
+        "notices/US.PAT.OA.NONFINAL.MAILED/NTC-PAT-CTNF-002",
+        "notices/US.PAT.OA.NONFINAL.MAILED/NTC-PAT-CTNF-003",
+        "notices/US.PAT.OA.NONFINAL.MAILED/NTC-PAT-CTNF-004",
+        "notices/US.PAT.OA.NONFINAL.MAILED/NTC-PAT-CTNF-007"
+      ]
+    },
+    {
+      "id": "US-PAT-0043",
+      "source": "USPTO_PATENTS",
+      "signalKind": "titlePhrase",
+      "precedence": "titlePhrase",
+      "matchMode": "phrase",
+      "value": "Non-Final Rejection",
+      "scope": { "offices": ["US"], "ipTypes": ["PATENT", "DESIGN"] },
+      "effective": { "from": "1900-01-01" },
+      "actionTypeCode": "US.PAT.OA.NONFINAL.MAILED",
+      "baseDate": "mailDate",
+      "maxTrust": "yellow",
+      "fixtures": ["notices/US.PAT.OA.NONFINAL.MAILED/NTC-PAT-CTNF-006"]
+    },
+    {
+      "id": "US-PAT-0044",
+      "source": "USPTO_PATENTS",
+      "signalKind": "titlePhrase",
+      "precedence": "titlePhrase",
+      "matchMode": "phrase",
+      "value": "Final Rejection",
+      "scope": { "offices": ["US"], "ipTypes": ["PATENT", "DESIGN"] },
+      "effective": { "from": "1900-01-01" },
+      "actionTypeCode": "US.PAT.OA.FINAL.MAILED",
+      "baseDate": "mailDate",
+      "maxTrust": "yellow",
+      "fixtures": [
+        "notices/US.PAT.OA.FINAL.MAILED/NTC-PAT-CTFR-002",
+        "notices/US.PAT.OA.FINAL.MAILED/NTC-PAT-CTFR-003",
+        "notices/US.PAT.OA.FINAL.MAILED/NTC-PAT-CTFR-004",
+        "notices/US.PAT.OA.FINAL.MAILED/NTC-PAT-CTFR-007"
+      ]
+    },
+    {
+      "id": "US-PAT-0045",
+      "source": "USPTO_PATENTS",
+      "signalKind": "titlePhrase",
+      "precedence": "titlePhrase",
+      "matchMode": "phrase",
+      "value": "Restriction Requirement",
+      "scope": { "offices": ["US"], "ipTypes": ["PATENT", "DESIGN"] },
+      "effective": { "from": "1900-01-01" },
+      "actionTypeCode": "US.PAT.OA.RESTRICTION.MAILED",
+      "baseDate": "mailDate",
+      "maxTrust": "yellow",
+      "fixtures": [
+        "notices/US.PAT.OA.RESTRICTION.MAILED/NTC-PAT-CTRS-001",
+        "notices/US.PAT.OA.RESTRICTION.MAILED/NTC-PAT-CTRS-006"
+      ]
+    },
+    {
+      "id": "US-PAT-0046",
+      "source": "USPTO_PATENTS",
+      "signalKind": "titlePhrase",
+      "precedence": "titlePhrase",
+      "matchMode": "phrase",
+      "value": "Requirement for Restriction/Election",
+      "scope": { "offices": ["US"], "ipTypes": ["PATENT", "DESIGN"] },
+      "effective": { "from": "1900-01-01" },
+      "actionTypeCode": "US.PAT.OA.RESTRICTION.MAILED",
+      "baseDate": "mailDate",
+      "maxTrust": "yellow",
+      "fixtures": [
+        "notices/US.PAT.OA.RESTRICTION.MAILED/NTC-PAT-CTRS-002",
+        "notices/US.PAT.OA.RESTRICTION.MAILED/NTC-PAT-CTRS-003",
+        "notices/US.PAT.OA.RESTRICTION.MAILED/NTC-PAT-CTRS-004",
+        "notices/US.PAT.OA.RESTRICTION.MAILED/NTC-PAT-CTRS-007"
+      ]
+    },
+    {
+      "id": "US-PAT-0047",
+      "source": "USPTO_PATENTS",
+      "signalKind": "titlePhrase",
+      "precedence": "titlePhrase",
+      "matchMode": "phrase",
+      "value": "Notice of Allowance and Fee(s) Due",
+      "scope": { "offices": ["US"], "ipTypes": ["PATENT", "DESIGN"] },
+      "effective": { "from": "1900-01-01" },
+      "actionTypeCode": "US.PAT.NOA.MAILED",
+      "baseDate": "mailDate",
+      "maxTrust": "yellow",
+      "fixtures": ["notices/US.PAT.NOA.MAILED/NTC-PAT-NOA-003", "notices/US.PAT.NOA.MAILED/NTC-PAT-NOA-004"]
+    },
+    {
+      "id": "US-PAT-0048",
+      "source": "USPTO_PATENTS",
+      "signalKind": "titlePhrase",
+      "precedence": "titlePhrase",
+      "matchMode": "phrase",
+      "value": "Notice of Allowability and Fees Due",
+      "scope": { "offices": ["US"], "ipTypes": ["PATENT", "DESIGN"] },
+      "effective": { "from": "1900-01-01" },
+      "actionTypeCode": "US.PAT.NOA.MAILED",
+      "baseDate": "mailDate",
+      "maxTrust": "yellow",
+      "fixtures": [
+        "notices/US.PAT.NOA.MAILED/NTC-PAT-NOA-001",
+        "notices/US.PAT.NOA.MAILED/NTC-PAT-NOA-002",
+        "notices/US.PAT.NOA.MAILED/NTC-PAT-NOA-006",
+        "notices/US.PAT.NOA.MAILED/NTC-PAT-NOA-007"
+      ]
+    },
+    {
+      "id": "US-PAT-0049",
+      "source": "USPTO_PATENTS",
+      "signalKind": "titlePhrase",
+      "precedence": "titlePhrase",
+      "matchMode": "phrase",
+      "value": "Notice to File Missing Parts",
+      "scope": { "offices": ["US"], "ipTypes": ["PATENT"] },
+      "effective": { "from": "1900-01-01" },
+      "actionTypeCode": "US.PAT.MISSINGPARTS.MAILED",
+      "baseDate": "mailDate",
+      "maxTrust": "yellow",
+      "fixtures": [
+        "notices/US.PAT.MISSINGPARTS.MAILED/NTC-PAT-MISSING-001",
+        "notices/US.PAT.MISSINGPARTS.MAILED/NTC-PAT-MISSING-003",
+        "notices/US.PAT.MISSINGPARTS.MAILED/NTC-PAT-MISSING-004",
+        "notices/US.PAT.MISSINGPARTS.MAILED/NTC-PAT-MISSING-006"
+      ]
+    },
+    {
+      "id": "US-PAT-0050",
+      "source": "USPTO_PATENTS",
+      "signalKind": "titlePhrase",
+      "precedence": "titlePhrase",
+      "matchMode": "phrase",
+      "value": "Notice to File Missing Parts of Nonprovisional Application",
+      "scope": { "offices": ["US"], "ipTypes": ["PATENT"] },
+      "effective": { "from": "1900-01-01" },
+      "actionTypeCode": "US.PAT.MISSINGPARTS.MAILED",
+      "baseDate": "mailDate",
+      "maxTrust": "yellow",
+      "fixtures": [
+        "notices/US.PAT.MISSINGPARTS.MAILED/NTC-PAT-MISSING-002",
+        "notices/US.PAT.MISSINGPARTS.MAILED/NTC-PAT-MISSING-007"
+      ]
+    },
+    {
+      "id": "US-PAT-0051",
+      "source": "USPTO_PATENTS",
+      "signalKind": "titlePhrase",
+      "precedence": "titlePhrase",
+      "matchMode": "phrase",
+      "value": "Notice of Abandonment Under 37 CFR 1.53",
+      "scope": { "offices": ["US"], "ipTypes": ["PATENT", "DESIGN"] },
+      "effective": { "from": "1900-01-01" },
+      "actionTypeCode": "US.PAT.ABANDONED.NOTICE",
+      "baseDate": "mailDate",
+      "maxTrust": "yellow",
+      "fixtures": ["notices/US.PAT.ABANDONED.NOTICE/NTC-PAT-ABN-002"]
+    }
+  ]
+}

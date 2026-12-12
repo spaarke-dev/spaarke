@@ -83,11 +83,22 @@ export function parseDataParams(search?: string): Record<string, string> {
       }
     });
 
-    // Parse the Xrm `data` envelope if present
-    const dataValue = urlParams.get('data');
+    // Parse the Xrm `data` envelope if present. `URLSearchParams.get` has already undone the URL-level encoding the
+    // platform applied to the whole `data` string, so `dataValue` IS the `key=value&...` string the launcher built, with
+    // each value still encoded once by it. `parseKeyValueString` decodes those values once; decoding `dataValue` again
+    // here would turn an encoded `&` or `=` inside a value (a record name) into a separator, and throw on a `%`.
+    //
+    // Some launchers encode the whole envelope themselves before `navigateTo` (`data: encodeURIComponent(dataString)`:
+    // WorkspaceGrid, sprk_subgrid_commands.js, SemanticSearchControl, SemanticSearchCriteriaTool). Their `dataValue`
+    // is still the encoded envelope, with no literal `=` (encodeURIComponent always encodes it), so it is decoded once
+    // here first. A launcher-built `key=value&...` envelope always holds a literal `=`, so it is never decoded twice.
+    const rawDataValue = urlParams.get('data');
+    const dataValue =
+      rawDataValue && !rawDataValue.includes('=') && rawDataValue.includes('%')
+        ? decodeURIComponent(rawDataValue)
+        : rawDataValue;
     if (dataValue) {
-      const decoded = decodeURIComponent(dataValue);
-      const dataPairs = parseKeyValueString(decoded);
+      const dataPairs = parseKeyValueString(dataValue);
       // Data envelope values override top-level params on conflict
       Object.assign(result, dataPairs);
     }

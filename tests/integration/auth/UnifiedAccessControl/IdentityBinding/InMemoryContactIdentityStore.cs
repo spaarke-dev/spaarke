@@ -162,8 +162,14 @@ public sealed class InMemoryContactIdentityStore : IContactIdentityStore
     /// <summary>Task 184: the intent read throws (a transport fault the store did not convert into a status).</summary>
     public bool ThrowOnIntentRead { get; set; }
 
+    /// <summary>#3313: the message of the intent read's thrown fault (default <c>injected intent-read fault</c>).</summary>
+    public string? IntentReadFaultMessage { get; set; }
+
     /// <summary>Task 184: the marker write fails with this status (null = it behaves like the platform).</summary>
     public StoreWriteStatus? MarkerWriteFailure { get; set; }
+
+    /// <summary>#3313: the error text of an injected marker-write failure (default <c>injected</c>).</summary>
+    public string? MarkerWriteError { get; set; }
 
     /// <summary>(operation, rowId, detail) for every write that LANDED.</summary>
     public List<(string Op, Guid? RowId, string Detail)> Writes { get; } = new();
@@ -356,7 +362,9 @@ public sealed class InMemoryContactIdentityStore : IContactIdentityStore
             InviteCodeHashColumnMissing = false;
             BindPreconditionFailures = 0;
             ThrowOnIntentRead = false;
+            IntentReadFaultMessage = null;
             MarkerWriteFailure = null;
+            MarkerWriteError = null;
             InviteStampColumnsProof = ColumnReadProofOutcome.Proven;
             MaskInviteStampColumns = false;
             InviteStampWrites.Clear();
@@ -386,8 +394,16 @@ public sealed class InMemoryContactIdentityStore : IContactIdentityStore
                 : null);
         var c = new Contact
         {
-            Id = id, Email = email, Oid = oid, KeyMirror = mirror, Plane = plane is { } p ? (int)p : null,
-            StateCode = stateCode, Flag = flag, InvitedOn = invitedOn, InviteCodeHash = inviteCodeHash, Version = NextVersion(),
+            Id = id,
+            Email = email,
+            Oid = oid,
+            KeyMirror = mirror,
+            Plane = plane is { } p ? (int)p : null,
+            StateCode = stateCode,
+            Flag = flag,
+            InvitedOn = invitedOn,
+            InviteCodeHash = inviteCodeHash,
+            Version = NextVersion(),
         };
         Contacts[id] = c;
         return c;
@@ -416,9 +432,17 @@ public sealed class InMemoryContactIdentityStore : IContactIdentityStore
     {
         var u = new SystemUser
         {
-            Id = id, Oid = oid, Email = email, DomainName = domainName ?? email, PrimaryContactId = primaryContactId,
-            IsDisabled = disabled, AccessMode = accessMode, ApplicationId = applicationId, Version = NextVersion(),
-            FirstName = "First", LastName = email?.Split('@')[0] ?? "Last",
+            Id = id,
+            Oid = oid,
+            Email = email,
+            DomainName = domainName ?? email,
+            PrimaryContactId = primaryContactId,
+            IsDisabled = disabled,
+            AccessMode = accessMode,
+            ApplicationId = applicationId,
+            Version = NextVersion(),
+            FirstName = "First",
+            LastName = email?.Split('@')[0] ?? "Last",
         };
         SystemUsers[id] = u;
         return u;
@@ -506,7 +530,12 @@ public sealed class InMemoryContactIdentityStore : IContactIdentityStore
             AfterRead?.Invoke("contact");
             if (FailGetContact) return Task.FromResult(ContactLookup.Failed);
             if (GetContactStatus == LookupStatus.ColumnMissing) return Task.FromResult(ContactLookup.ColumnMissing);
-            return Task.FromResult(Contacts.TryGetValue(contactId, out var c) ? ContactLookup.Of(Row(c)) : ContactLookup.Of());
+            // r4 task 045 (#2499): the real GetContactAsync selects ContactSelect, which leaves the A9 tenant column out
+            // (HomeContactSelect adds it), so the row it answers carries NO tenant. Only this read: the others keep what their
+            // real counterparts select. A caller needing the tenant reads it with ReadHomeTenantAsync.
+            return Task.FromResult(Contacts.TryGetValue(contactId, out var c)
+                ? ContactLookup.Of(Row(c) with { RawExternalTenantId = null })
+                : ContactLookup.Of());
         }
     }
 
@@ -900,7 +929,7 @@ public sealed class InMemoryContactIdentityStore : IContactIdentityStore
             // ONE read (task 185): the marker and its code hash, selected together. No grant is read.
             Reads.Add("intent");
             AfterRead?.Invoke("intent");
-            if (ThrowOnIntentRead) throw new HttpRequestException("injected intent-read fault");
+            if (ThrowOnIntentRead) throw new HttpRequestException(IntentReadFaultMessage ?? "injected intent-read fault");
             var status = InviteCodeHashColumnMissing ? LookupStatus.ColumnMissing : InviteMarkerStatus;
             var row = status == LookupStatus.Read && Contacts.TryGetValue(contactId, out var c) ? c : null;
             var emailHash = MaskInviteStampColumns ? null : row?.InvitedEmailHash;
@@ -926,7 +955,7 @@ public sealed class InMemoryContactIdentityStore : IContactIdentityStore
         {
             // The real payload builder's argument checks (a blank hash or an empty tenant never reaches the platform).
             _ = DataverseContactIdentityStore.InviteMarkerPayload(invitedOn, inviteCodeHash, stamp);
-            if (MarkerWriteFailure is { } failure) return Task.FromResult(new StoreWriteResult(failure, Error: "injected"));
+            if (MarkerWriteFailure is { } failure) return Task.FromResult(new StoreWriteResult(failure, Error: MarkerWriteError ?? "injected"));
             if (InviteMarkerStatus == LookupStatus.ColumnMissing)
             {
                 return Task.FromResult(new StoreWriteResult(StoreWriteStatus.ColumnMissing, Error: "The property 'sprk_externalinvitedon' does not exist on type 'Microsoft.Dynamics.CRM.contact'."));
@@ -1107,9 +1136,17 @@ public sealed class InMemoryContactIdentityStore : IContactIdentityStore
             var id = Guid.NewGuid();
             Contacts[id] = new Contact
             {
-                Id = id, Oid = oid.ToString("D"), KeyMirror = oid.ToString("D"), Plane = (int)plane, Email = details.Email,
-                FirstName = details.FirstName, LastName = details.LastName, StateCode = 0, Version = NextVersion(),
-                ExternalTenantId = details.ExternalTenantId?.ToString("D"), Department = details.Department,
+                Id = id,
+                Oid = oid.ToString("D"),
+                KeyMirror = oid.ToString("D"),
+                Plane = (int)plane,
+                Email = details.Email,
+                FirstName = details.FirstName,
+                LastName = details.LastName,
+                StateCode = 0,
+                Version = NextVersion(),
+                ExternalTenantId = details.ExternalTenantId?.ToString("D"),
+                Department = details.Department,
                 OwnerTeamId = details.OwningTeamId,
             };
             Writes.Add(("create", id, $"{oid:D}|{plane}|{details.Email}|{details.LastName}"));
@@ -1226,7 +1263,8 @@ public sealed class InMemoryContactIdentityStore : IContactIdentityStore
         var row = new ContactBindingRow(c.Id, MaskStateCode ? null : c.StateCode, MaskBindingColumn ? null : c.Oid,
             MaskIdentityColumns ? null : c.Plane, $"W/\"{c.Version}\"", c.Email,
             MaskIdentityColumns || MaskCollisionColumns ? null : c.Flag,
-            c.KeyMirror, MaskHomeColumns ? null : c.ExternalTenantId) { RemovedOn = c.RemovedOn };
+            c.KeyMirror, MaskHomeColumns ? null : c.ExternalTenantId)
+        { RemovedOn = c.RemovedOn };
         return DataverseContactIdentityStore.WithRemovedMarkerProof(
             DataverseContactIdentityStore.WithIdentityColumnsProof(
                 ContactLookup.Of(row), BindingColumnsProof, CollisionColumnsProof),

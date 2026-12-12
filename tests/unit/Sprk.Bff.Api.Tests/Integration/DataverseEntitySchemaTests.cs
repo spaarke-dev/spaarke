@@ -106,7 +106,11 @@ public class DataverseEntitySchemaTests
         { "SearchIndexName", new("sprk_searchindexname", typeof(string)) },
         { "SearchIndexedOn", new("sprk_searchindexedon", typeof(DateTime)) },
         { "SearchIndexQueuedOn", new("sprk_searchindexqueuedon", typeof(DateTime)) },
-        { "SearchIndexCompletedOn", new("sprk_searchindexcompletedon", typeof(DateTime)) }
+        { "SearchIndexCompletedOn", new("sprk_searchindexcompletedon", typeof(DateTime)) },
+
+        // Person stamp (#3677): the BFF writes documents app-only, so modifiedby is its application user; the person whose
+        // change it was goes to this systemuser lookup (DocumentModifierPersonColumn.StampIfKnown).
+        { "ModifiedByPersonId", new(DocumentModifierPersonColumn.LogicalName, typeof(EntityReference)) }
     };
 
     private record DataverseFieldMapping(string DataverseFieldName, Type ExpectedType);

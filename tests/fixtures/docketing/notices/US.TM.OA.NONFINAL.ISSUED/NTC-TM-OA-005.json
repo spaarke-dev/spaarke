@@ -1,0 +1,84 @@
+{
+  "schemaVersion": "1.0",
+  "id": "NTC-TM-OA-005",
+  "synthetic": true,
+  "channel": "email",
+  "email": {
+    "from": "Corinne Mallory <corinne@fennimore.example>",
+    "to": [
+      "docketing@tavistock-rune.example"
+    ],
+    "sentAt": "2026-04-06T09:56:00Z",
+    "subject": "FW: letter from the trademark office",
+    "body": "Hello,\n\nWe received the letter below on April 6, 2026 and we are not sure what it means for us. Can you tell us what has to happen and by when?\n\nThanks,\nCorinne Mallory\n\n---------- Forwarded letter ----------\n\nUnited States Patent and Trademark Office\nTrademark Correspondence\nSerial Number: 97/484,687\nMark: GLIMMERDALE\nIssue Date: April 3, 2026\nApplicant: Fennimore Vale Biosciences LLC\nAttorney Docket No.: HPM-7822\n\nThe trademark examiner has reviewed the application and raises these problems: the mark is merely descriptive under Section 2(e)(1). The applicant must reply within three (3) months of April 3, 2026 or the application will be treated as abandoned. This does not yet reject the application for good.\n\nGoods and services: Class 3: non-medicated skin care preparations.\n\nTrademark examining attorneys communicate by electronic mail; replies are filed through the electronic system."
+  },
+  "label": {
+    "kind": "positive",
+    "actionTypeCode": "US.TM.OA.NONFINAL.ISSUED",
+    "ipType": "TRADEMARK",
+    "office": "US",
+    "recognition": {
+      "expected": "interpreter",
+      "signals": []
+    },
+    "baseDate": {
+      "kind": "notificationDate",
+      "value": "2026-04-03",
+      "span": {
+        "part": "email.body",
+        "start": 333,
+        "end": 346,
+        "text": "April 3, 2026"
+      }
+    },
+    "fields": [
+      {
+        "name": "responsePeriod",
+        "value": "P3M",
+        "span": {
+          "part": "email.body",
+          "start": 585,
+          "end": 601,
+          "text": "three (3) months"
+        }
+      },
+      {
+        "name": "refusalGrounds",
+        "value": [
+          "DESCRIPTIVE_2E1"
+        ],
+        "span": {
+          "part": "email.body",
+          "start": 499,
+          "end": 551,
+          "text": "the mark is merely descriptive under Section 2(e)(1)"
+        }
+      },
+      {
+        "name": "markText",
+        "value": "GLIMMERDALE",
+        "span": {
+          "part": "email.body",
+          "start": 309,
+          "end": 320,
+          "text": "GLIMMERDALE"
+        }
+      }
+    ],
+    "assetMatch": {
+      "numberKind": "serialNumber",
+      "normalised": "97484687",
+      "span": {
+        "part": "email.body",
+        "start": 292,
+        "end": 302,
+        "text": "97/484,687"
+      }
+    },
+    "variant": [
+      "interpreter-only",
+      "forwarded-by-client",
+      "no-code-no-title"
+    ]
+  }
+}

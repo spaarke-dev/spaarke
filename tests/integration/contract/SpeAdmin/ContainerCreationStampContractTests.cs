@@ -351,7 +351,10 @@ public sealed class ContainerCreationStampContractTests : IDisposable
         _graph.StubGet($"{ContainersPath}/c-new", Container(Unit)); // it WOULD land — only the timeout fails it
         _graph.StubDelete($"{ContainersPath}/c-new");
         var operations = ProvisioningOperations();
-        operations.UncancellableStepTimeout = TimeSpan.FromMilliseconds(500);
+        // The same bound also covers the create POST that precedes the bind, which answers at once here. At 500 ms a loaded
+        // CI runner sometimes took longer than that to answer the stubbed create, so the create timed out instead of the bind
+        // and a raw TaskCanceledException escaped (flake-hunt, #2067). 2 s leaves the create room; the bind still runs out.
+        operations.UncancellableStepTimeout = TimeSpan.FromSeconds(2);
 
         var act = () => operations.CreateContainerAsync(TypeId, "Secure", Unit, null, CancellationToken.None);
 

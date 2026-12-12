@@ -110,6 +110,42 @@ public sealed class CommunicationContainerResolver
     }
 
     /// <summary>
+    /// <see cref="ResolveContainerAsync"/> for a communication that is NOT SAVED YET: the same decision over the in-memory
+    /// <paramref name="preparedCommunication"/> (its link columns walked exactly as a saved row's are), with the same
+    /// <paramref name="archiveContainerId"/> fallback. messaging-communication-app-r4 task 005 (FR-09 rule (a)): the Message
+    /// pre-flight asks where the message's attachment copies will go, before anything is sent.
+    /// </summary>
+    /// <remarks>
+    /// Component justification (root CLAUDE.md §11): (1) Existing — <see cref="ResolveContainerAsync"/> /
+    /// <c>RecordContainerResolver.ResolveForRecordWithFixedFallbackAsync</c>. (2) Extension — the same walk over an unsaved row
+    /// (<c>RecordContainerResolver.ResolvePreparedRowWithFixedFallbackAsync</c>). (3) Cost of doing nothing — FR-09 (a) cannot be
+    /// decided before the send.
+    /// </remarks>
+    /// <returns>As <see cref="ResolveContainerAsync"/>: the container, or <c>null</c> when none is configured and nothing is secure.</returns>
+    /// <exception cref="Infrastructure.Exceptions.SdapProblemException">The refusals of <see cref="ResolveContainerAsync"/>.</exception>
+    internal async Task<string?> ResolvePreparedContainerAsync(
+        Microsoft.Xrm.Sdk.Entity preparedCommunication,
+        string? archiveContainerId,
+        CancellationToken ct = default)
+    {
+        ArgumentNullException.ThrowIfNull(preparedCommunication);
+        if (!string.Equals(preparedCommunication.LogicalName, CommunicationEntity, StringComparison.Ordinal))
+        {
+            throw new ArgumentException(
+                $"A prepared '{CommunicationEntity}' row is required, not a '{preparedCommunication.LogicalName}'.",
+                nameof(preparedCommunication));
+        }
+
+        await EnsureSecurabilityKnownAsync(preparedCommunication.Id, ct).ConfigureAwait(false);
+
+        var decision = await _containerResolver
+            .ResolvePreparedRowWithFixedFallbackAsync(preparedCommunication, archiveContainerId, ct)
+            .ConfigureAwait(false);
+
+        return decision.ContainerId;
+    }
+
+    /// <summary>
     /// Refuse when no securable entity is known at all.
     /// </summary>
     /// <remarks>

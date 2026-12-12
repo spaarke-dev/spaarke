@@ -1,0 +1,113 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task id="003" project="bff-test-host-sharing-r1">
+  <metadata>
+    <title>Process-local and derivation ArchTest guards</title>
+    <phase>0 Building blocks and guards</phase>
+    <gate>after 001 completes (needs the SharedHostFixture/SharedHostTest type names)</gate>
+    <status>completed</status>
+    <rigor>FULL</rigor>
+    <rigor-reason>New C# fitness-function code under tests/Spaarke.ArchTests (KEEP path; root CLAUDE.md section 8)</rigor-reason>
+    <model-tier>sonnet</model-tier>
+    <model-tier-reason>Two source-scan guards copied from an existing guard shape (TestHostCredentialGuardTests) with explicit rules and controls</model-tier-reason>
+    <effort>high</effort>
+    <parallel-group>B</parallel-group>
+    <parallel-safe>true</parallel-safe>
+    <deps>001</deps>
+    <tags>testing, unit-test</tags>
+    <estimated-effort>3-4 hours</estimated-effort>
+  </metadata>
+
+  <prompt>Add SharedHostProcessLocalGuardTests (FR-10) and the SharedHostTest derivation guard (FR-11) to tests/Spaarke.ArchTests, each with negative and positive controls and an in-file maintenance procedure.</prompt>
+  <role>SPAARKE platform developer. Follow ADRs strictly. Expert in source-scan fitness functions in tests/Spaarke.ArchTests (SourceScan, Regex over CodeText).</role>
+  <goal>Two guard classes exist and pass on today's tree; each fires on seeded violations and stays silent on the sanctioned shapes.</goal>
+
+  <context>
+    <background>FR-10, FR-11, NFR-01; design sections 4.6 and 4.7. Scope of both scans: tests/unit/Sprk.Bff.Api.Tests and the KEEP folders compiled into it (tests/integration/{auth,regression,data-mutation,tenant,contract,seam}, tests/unit/domain). Existing exceptions are process-local and listed, not changed: GraphWireMockFixture (random port), HandshakeOnlyRedis in the arch tests (random loopback port).</background>
+    <relevant-files>
+      <file role="new">tests/Spaarke.ArchTests/SharedHostProcessLocalGuardTests.cs</file>
+      <file role="new">tests/Spaarke.ArchTests/SharedHostDerivationGuardTests.cs</file>
+      <file role="canonical-reference">tests/Spaarke.ArchTests/TestHostCredentialGuardTests.cs</file>
+      <file role="canonical-reference">tests/Spaarke.ArchTests/SourceScan.cs</file>
+      <file role="canonical-reference">tests/unit/Sprk.Bff.Api.Tests/TestInfrastructure/SharedHost/SharedHostTest.cs</file>
+    </relevant-files>
+    <dependencies>
+      <dependency task="001" status="pending">SharedHostFixture / SharedHostTest names and shape</dependency>
+    </dependencies>
+  </context>
+
+  <constraints>
+    <constraint source="ADR-038">Each guard added in this task has a negative control (a seeded violation fires), a positive control (the sanctioned shape does not fire), a written reason and ADR citation per allowlist entry, and its maintenance procedure in the file (Amendment A1).</constraint>
+    <constraint source="project">Both guards read source through SourceScan (ReadText/ReadLines/CodeText); neither re-walks the disk on its own (W-ARCH R3).</constraint>
+    <constraint source="project">The process-local guard flags: UseKestrel/UseUrls with a fixed port, a named Mutex/Semaphore/EventWaitHandle, MemoryMappedFile, and a fixed (non-unique) path under Path.GetTempPath(); it does not flag GraphWireMockFixture (random port) or a TestServer fixture (FR-10).</constraint>
+    <constraint source="project">The derivation guard flags a test class that takes a SharedHostFixture-derived fixture (IClassFixture/ICollectionFixture or constructor parameter) without deriving from SharedHostTest&lt;T&gt; (FR-11).</constraint>
+    <constraint source="project">No existing guard file and no SourceScan.cs change (open PR #935 touches SourceScan.cs).</constraint>
+  </constraints>
+
+  <knowledge>
+    <files>
+      <file>.claude/constraints/testing.md</file>
+      <file>.claude/patterns/testing/unit-test-structure.md</file>
+      <file>.claude/patterns/testing/mocking-patterns.md</file>
+      <file>.claude/patterns/testing/integration-tests.md</file>
+      <file>docs/adr/ADR-038-testing-strategy.md</file>
+      <file>docs/standards/TEST-ARCHITECTURE.md</file>
+      <file>tests/CLAUDE.md</file>
+      <file>projects/bff-test-host-sharing-r1/CLAUDE.md</file>
+      <file>projects/bff-test-host-sharing-r1/spec.md</file>
+      <file>projects/bff-test-host-sharing-r1/design.md</file>
+      <file>tests/Spaarke.ArchTests/TestHostCredentialGuardTests.cs</file>
+      <file>tests/Spaarke.ArchTests/SourceScan.cs</file>
+    </files>
+    <patterns>
+      <pattern name="fixture-shape guard" location="tests/Spaarke.ArchTests/TestHostCredentialGuardTests.cs">Source scan over test host factories with negative and positive controls.</pattern>
+      <pattern name="shared source scan" location="tests/Spaarke.ArchTests/SourceScan.cs">ReadText/ReadLines/CodeText over a per-process snapshot; guards filter it instead of re-reading disk.</pattern>
+    </patterns>
+  </knowledge>
+
+  <steps mode="directional">
+    <step order="1">Read TestHostCredentialGuardTests and SourceScan; list the scanned roots and confirm today's tree has no violation (or list each existing one with a reason as an allowlist entry).</step>
+    <step order="2">Write SharedHostProcessLocalGuardTests: the scan, one negative control per flagged construct (planted source text), positive controls for GraphWireMockFixture-style random port and a TestServer fixture, the maintenance procedure in the class remarks.</step>
+    <step order="3">Write SharedHostDerivationGuardTests: the scan, a negative control (planted class using the fixture without the base), a positive control (planted class deriving from SharedHostTest), maintenance procedure.</step>
+    <step order="4">Run dotnet test tests/Spaarke.ArchTests/ and confirm both guards pass on the tree and every control passes.</step>
+    <step order="5">Update tasks/TASK-INDEX.md in the project worktree: change this task's status cell to ✅ [done] (the bracketed ASCII token is mandatory) and set this POML's status to completed; run pwsh scripts/check-task-status-drift.ps1.</step>
+    <step order="6">If anything deviated from this POML, record it in projects/bff-test-host-sharing-r1/notes/ (task notes file).</step>
+  </steps>
+
+  <escalation>
+    <trigger>If today's tree already contains a fixed port, named OS object or fixed temp path in a fixture, STOP and report it (file:line) rather than allowlisting it without an owner decision.</trigger>
+  </escalation>
+
+  <justification>
+    <existing>Reuse scan row 7 (notes/reuse-scan.md): TestHostCredentialGuardTests.cs:81 (sibling shape guard over test host factories) and SourceScan.cs; no guard for process-local resources or SharedHostTest derivation (Grep 'Mutex|MemoryMappedFile|UseUrls' over tests/Spaarke.ArchTests found no such guard). CAPABILITY-INDEX: no row.</existing>
+    <extension>No: different invariants from the credential guard; the same file style and SourceScan are reused rather than folding them into an existing guard whose ADR citation differs.</extension>
+    <cost-of-doing-nothing>Nothing stops a later fixture from introducing a fixed port or named mutex that sessions would queue on (owner requirement), or a class using a shared fixture without the reset and overlap guard.</cost-of-doing-nothing>
+  </justification>
+
+  <tools>
+    <tool name="dotnet">Build and test Sprk.Bff.Api.Tests and Spaarke.ArchTests</tool>
+    <tool name="pwsh">Leak-check runner, drift check, POML lint</tool>
+    <tool name="gh">PR creation and CI run history</tool>
+    <tool name="terminal">git (no checkout/stash in the project worktree), ledger counting</tool>
+  </tools>
+
+  <outputs>
+    <output type="test">tests/Spaarke.ArchTests/SharedHostProcessLocalGuardTests.cs</output>
+    <output type="test">tests/Spaarke.ArchTests/SharedHostDerivationGuardTests.cs</output>
+  </outputs>
+
+  <acceptance-criteria>
+    <criterion testable="true">Must-fire (FR-10): a seeded fixture with each of fixed-port UseUrls/UseKestrel, named Mutex, named Semaphore, named EventWaitHandle, MemoryMappedFile and a fixed Path.GetTempPath() path is flagged, one control per construct.</criterion>
+    <criterion testable="true">Must-not-fire (FR-10): GraphWireMockFixture-style random-port binding and a TestServer-based fixture are not flagged.</criterion>
+    <criterion testable="true">Must-fire (FR-11): a planted class using a SharedHostFixture without deriving from SharedHostTest&lt;T&gt; is flagged; must-not-fire: a planted class deriving from it is not.</criterion>
+    <criterion testable="true">Both guards pass on the current tree; each class carries its maintenance procedure and every allowlist entry a reason and ADR citation.</criterion>
+    <criterion testable="true">Negative: SourceScan.cs and existing guards are unchanged; no src/** change.</criterion>
+    <criterion testable="true">Test scope: the constructs and shapes named above, one control each; nothing beyond without a one-line justification in task notes.</criterion>
+  </acceptance-criteria>
+
+  <notes>Spaarke.ArchTests is not in Spaarke.sln; run it explicitly.</notes>
+
+  <execution>
+    <skill>.claude/skills/task-execute/SKILL.md</skill>
+    <protocol>Before starting, load all files listed in &lt;knowledge&gt;&lt;files&gt;. Follow task-execute for the pre-execution checklist. Conversion tasks follow projects/bff-test-host-sharing-r1/notes/conversion-procedure.md.</protocol>
+  </execution>
+</task>

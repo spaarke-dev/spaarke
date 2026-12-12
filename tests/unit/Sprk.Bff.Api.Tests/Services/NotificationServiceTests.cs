@@ -141,6 +141,39 @@ public class NotificationServiceTests
     }
 
     [Fact]
+    public async Task CreateNotificationAsync_BodyOverTheColumnLimit_IsShortenedToFit_AndTheCreateStillHappens()
+    {
+        // appnotification.body holds 500 characters; a longer body made Dataverse refuse the whole create
+        // (dev 2026-12-04: the held-email administrator alert never arrived).
+        var body = "Refusal: X\nJob: 1\n" + new string('m', 900);
+        Entity? captured = null;
+        _entityServiceMock
+            .Setup(s => s.CreateAsync(It.IsAny<Entity>(), It.IsAny<CancellationToken>()))
+            .Callback<Entity, CancellationToken>((e, _) => captured = e)
+            .ReturnsAsync(Guid.NewGuid());
+
+        await _sut.CreateNotificationAsync(Guid.NewGuid(), "Inbound email held", body);
+
+        var written = (string)captured!["body"];
+        written.Length.Should().Be(NotificationService.MaxBodyLength);
+        written.Should().StartWith("Refusal: X\nJob: 1\n").And.EndWith("…");
+    }
+
+    [Fact]
+    public void FitBody_AtTheLimit_IsUnchanged_AndNeverSplitsASurrogatePair()
+    {
+        var exact = new string('a', NotificationService.MaxBodyLength);
+        NotificationService.FitBody(exact).Should().BeSameAs(exact);
+
+        // A surrogate pair straddling the cut point is dropped whole, never halved.
+        var straddling = new string('a', NotificationService.MaxBodyLength - 2) + "😀" + "tail";
+        var fitted = NotificationService.FitBody(straddling);
+        fitted.Length.Should().BeLessThanOrEqualTo(NotificationService.MaxBodyLength);
+        fitted.Should().EndWith("…");
+        char.IsHighSurrogate(fitted[^2]).Should().BeFalse();
+    }
+
+    [Fact]
     public async Task CreateNotificationAsync_WithoutBody_OmitsBodyField()
     {
         // Arrange

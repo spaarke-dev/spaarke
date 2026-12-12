@@ -30,7 +30,7 @@
 import { renderHook, act } from '@testing-library/react-hooks';
 import { useSemanticSearch } from '../../hooks/useSemanticSearch';
 import { SemanticSearchApiService } from '../../services';
-import { SearchFilters, SearchResponse } from '../../types';
+import { SearchFilters, SearchMetadata, SearchResponse } from '../../types';
 
 // -----------------------------------------------------------------------------
 // Test scaffolding
@@ -58,8 +58,11 @@ const defaultFilters: SearchFilters = {
   associatedOnly: true,
 };
 
-/** Build a minimal SearchResponse with N results and a totalCount. */
-function buildResponse(count: number, total: number): SearchResponse {
+/**
+ * Build a minimal SearchResponse with N results and a totalCount. paging is the server's answer for the next page
+ * (metadata.nextOffset / nextCursor, #3422); without it the response is the last page.
+ */
+function buildResponse(count: number, total: number, paging: Partial<SearchMetadata> = {}): SearchResponse {
   return {
     results: Array.from({ length: count }, (_, i) => ({
       documentId: `doc-${i}`,
@@ -80,7 +83,7 @@ function buildResponse(count: number, total: number): SearchResponse {
       tldr: null,
     })),
     totalCount: total,
-    metadata: { searchTimeMs: 10, query: 'test' },
+    metadata: { searchTimeMs: 10, query: 'test', ...paging },
   };
 }
 
@@ -165,9 +168,9 @@ describe('useSemanticSearch — FR-PCF-02 searchIndexName forwarding', () => {
   // ---------------------------------------------------------------------------
   it('loadMore reuses the same searchIndexName on the paginated apiService.search call', async () => {
     const { service, mockSearch } = buildMockApiService();
-    // Initial search returns 3 of 10 -> hasMore=true; loadMore returns the next page.
-    mockSearch.mockResolvedValueOnce(buildResponse(3, 10));
-    mockSearch.mockResolvedValueOnce(buildResponse(3, 10));
+    // Initial search returns 3 results and the server says the next page starts at 7 -> hasMore=true.
+    mockSearch.mockResolvedValueOnce(buildResponse(3, 3, { nextOffset: 7 }));
+    mockSearch.mockResolvedValueOnce(buildResponse(3, 3));
 
     const { result, waitFor } = renderHook(() =>
       useSemanticSearch(service, 'matter', 'matter-001', 'spaarke-file-index')
@@ -193,14 +196,14 @@ describe('useSemanticSearch — FR-PCF-02 searchIndexName forwarding', () => {
     // BFF routes subsequent pages to the same index (FR-PCF-02 + spec
     // multi-container-multi-index-r1 invariants).
     expect(mockSearch.mock.calls[1][1]).toBe('spaarke-file-index');
-    // ...and it is a genuine second page, not a repeat of page one.
-    expect(mockSearch.mock.calls[1][0].options.offset).toBe(3);
+    // ...and it is a genuine second page, asked for where the server said it starts.
+    expect(mockSearch.mock.calls[1][0].options.offset).toBe(7);
   });
 
   it('loadMore forwards `undefined` when the hook was constructed without an index name', async () => {
     const { service, mockSearch } = buildMockApiService();
-    mockSearch.mockResolvedValueOnce(buildResponse(3, 10));
-    mockSearch.mockResolvedValueOnce(buildResponse(3, 10));
+    mockSearch.mockResolvedValueOnce(buildResponse(3, 3, { nextCursor: 'cursor-1' }));
+    mockSearch.mockResolvedValueOnce(buildResponse(3, 3));
 
     const { result, waitFor } = renderHook(
       () => useSemanticSearch(service, 'all', null) // no 4th arg

@@ -1,0 +1,14 @@
+{
+  "$schema": "../command-bar-standard.schema.json",
+  "version": 1,
+  "tables": {
+    "sprk_matter": [
+      { "kind": "hide", "bar": "HomepageGrid", "row": "matter-F01", "location": "Mscrm.HomepageGrid.sprk_matter.Charts" },
+      { "kind": "set", "bar": "HomepageGrid", "row": "matter-F02", "control": "sprk.matter.wizard.Button", "attributes": { "LabelText": "New Matter", "Sequence": "5" }, "ownedBy": "wizard ribbon family", "agreement": "https://github.com/spaarke-dev/spaarke/issues/3000#issuecomment-2" },
+      { "kind": "remove", "bar": "Form", "row": "matter-F03", "customAction": "sprk.Access.Matter.Form.CustomAction", "control": "sprk.Access.Matter.Form.Flyout", "ownedBy": "unified-access-control-r2", "agreement": "https://github.com/spaarke-dev/spaarke/issues/3000#issuecomment-1" }
+    ],
+    "sprk_project": [
+      { "kind": "hide", "bar": "Form", "row": "project-F01", "location": "Mscrm.Form.sprk_project.Share", "ownedBy": "unified-access-control-r2" }
+    ]
+  }
+}

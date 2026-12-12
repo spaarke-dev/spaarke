@@ -340,12 +340,30 @@ public partial class SignalWriterTests
         var sysadmin = new FakeSysadminClient().WithMatterBusinessUnit(MatterId, BusinessUnitId);
         var writerOrg = new FakeOrganizationService();
         var writer = Build(writerOrg, sysadmin, new FakeTimeProvider(FirstRun));
-        var request = MatterSubjectRequest() with { SubjectEntityLogicalName = "sprk_servicerequest", SubjectId = Guid.NewGuid() };
+        // Task 017 made sprk_servicerequest a verified subject; a document subject is still unverified.
+        var request = MatterSubjectRequest() with { SubjectEntityLogicalName = "sprk_document", SubjectId = Guid.NewGuid() };
 
         var act = async () => await writer.WriteAsync(request);
 
-        (await act.Should().ThrowAsync<SignalWriterEscalationException>()).WithMessage("*sprk_servicerequest*");
+        (await act.Should().ThrowAsync<SignalWriterEscalationException>()).WithMessage("*sprk_document*");
         writerOrg.Rows.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task WriteAsync_ServiceRequestSubject_IsItsOwnCoreRecord_Task017()
+    {
+        // spaarke-intake-pipeline-r1 task 017: the intake approval Signal is about the service request, which is its own core record.
+        var sysadmin = new FakeSysadminClient().WithBusinessUnit("sprk_servicerequest", ServiceRequestId, ServiceRequestBusinessUnitId);
+        var writerOrg = new FakeOrganizationService();
+        var request = MatterSubjectRequest() with { SubjectEntityLogicalName = "sprk_servicerequest", SubjectId = ServiceRequestId };
+
+        var result = await Build(writerOrg, sysadmin, new FakeTimeProvider(FirstRun)).WriteAsync(request);
+        var row = writerOrg.Rows[result.SignalId];
+
+        row.GetAttributeValue<EntityReference>("sprk_regardingservicerequest").Id.Should().Be(ServiceRequestId);
+        row.GetAttributeValue<EntityReference>("sprk_corerecordtype").Id.Should().Be(sysadmin.CatalogId("sprk_servicerequest"));
+        row.GetAttributeValue<string>("sprk_corerecordid").Should().Be(Lower(ServiceRequestId));
+        row.Attributes.Keys.Should().NotContain("sprk_matter");
     }
 
     [Fact]
@@ -1763,7 +1781,7 @@ public partial class SignalWriterTests
             .WriteAsync(DoRequest("sprk_todo", TodoId));
         Guid? signalOwner = signal.IsSkipped ? null : writerOrg.Rows[signal.SignalId].GetAttributeValue<EntityReference>("ownerid").Id;
 
-        var assignee = filed ? null : await PersonalToDoAssignee.ResolveAsync(sysadmin, links, TodoId, CancellationToken.None);
+        var assignee = filed ? null : await PersonalToDoAssignee.ResolveAsync(sysadmin, AssignedAccessTestDoubles.Representation(links), TodoId, CancellationToken.None);
         var recordWriter = new DecisionRecordWriter(
             new OntologyWriterDataverseClient(() => new FakeOrganizationService(), NullLogger<OntologyWriterDataverseClient>.Instance),
             resolver,
@@ -1774,7 +1792,8 @@ public partial class SignalWriterTests
         var review = new DecisionRecordRequest(Guid.NewGuid(), PolicyVersionId,
             filed ? new DecisionRecordCore("sprk_matter", MatterId, Guid.NewGuid()) : null,
             new Sprk.Bff.Api.Services.Signals.Actions.DecisionRecordRef("sprk_todo", TodoId), TestInfrastructure.OwnershipDirectory.CallerUserId,
-            null, [], [], null, [], new Dictionary<string, object?>(), null, null, null) with { AssigneeSystemUserId = assignee };
+            null, [], [], null, [], new Dictionary<string, object?>(), null, null, null) with
+        { AssigneeSystemUserId = assignee };
         Guid? recordOwner;
         try
         {
@@ -1864,12 +1883,13 @@ public partial class SignalWriterTests
     }
 
     [Fact]
-    public async Task WriteAsync_ServiceRequestSubject_IsStillRefused()
+    public async Task WriteAsync_DocumentSubject_IsStillRefused()
     {
+        // Task 017 verified sprk_servicerequest (WriteAsync_ServiceRequestSubject_IsItsOwnCoreRecord_Task017); a document is not.
         var writerOrg = new FakeOrganizationService();
 
         var act = async () => await Build(writerOrg, new FakeSysadminClient(), new FakeTimeProvider(FirstRun))
-            .WriteAsync(DoRequest("sprk_servicerequest", ServiceRequestId));
+            .WriteAsync(DoRequest("sprk_document", Guid.NewGuid()));
 
         (await act.Should().ThrowAsync<SignalWriterEscalationException>()).Which.Reason
             .Should().Be(OntologyWriterFailureReason.MatterDerivationUnverified);
@@ -2238,13 +2258,14 @@ public partial class SignalWriterTests
             ownership ?? new FakeOwnershipResolver(), Scopes(links), clock, logger ?? NullLogger<SignalWriter>.Instance);
 
     /// <summary>Task 143: the scope the writer resolves its two SCOPED services from, as the host registers them — the D-134
-    /// link read (<see cref="AssignedAccessStore"/>; default: nobody linked) and, when a test re-owns, uac-r2's reconciler.</summary>
+    /// read of who the Assigned To represents (<see cref="ContactUserRepresentation"/> over the link store; default: nobody
+    /// linked) and, when a test re-owns, uac-r2's reconciler.</summary>
     internal static IServiceScopeFactory Scopes(
         AssignedAccessTestDoubles.FakeAssignedAccessStore? links = null, Func<IServiceProvider, Sprk.Bff.Api.Services.Access.SecureChildReconciler>? reconciler = null)
     {
         var services = new ServiceCollection();
         var store = links ?? new AssignedAccessTestDoubles.FakeAssignedAccessStore();
-        services.AddScoped<AssignedAccessStore>(_ => store);
+        services.AddScoped(_ => AssignedAccessTestDoubles.Representation(store));
         if (reconciler is not null) services.AddScoped(reconciler);
         return services.BuildServiceProvider().GetRequiredService<IServiceScopeFactory>();
     }

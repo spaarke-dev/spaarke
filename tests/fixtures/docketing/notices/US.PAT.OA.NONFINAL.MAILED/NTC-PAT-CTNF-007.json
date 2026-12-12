@@ -1,0 +1,83 @@
+{
+  "schemaVersion": "1.0",
+  "id": "NTC-PAT-CTNF-007",
+  "synthetic": true,
+  "channel": "email",
+  "email": {
+    "from": "USPTO Patent Center Notices <no-reply@notices.uspto.example>",
+    "to": [
+      "docketing@tavistock-rune.example"
+    ],
+    "sentAt": "2026-11-04T08:15:00Z",
+    "subject": "[CTNF] Application 18522988 - Non-Final Office Action",
+    "body": "A new communication has been issued for application 18522988.\nType: Non-Final Office Action\nDocument code: CTNF\nDate: 2026-11-02\nReply period: three (3) months from the mailing date.\n\nThis message was generated automatically. The official document is available in your account."
+  },
+  "label": {
+    "kind": "positive",
+    "actionTypeCode": "US.PAT.OA.NONFINAL.MAILED",
+    "ipType": "PATENT",
+    "office": "US",
+    "recognition": {
+      "expected": "documentCode",
+      "signals": [
+        {
+          "kind": "ifwDocumentCode",
+          "value": "CTNF",
+          "span": {
+            "part": "email.subject",
+            "start": 1,
+            "end": 5,
+            "text": "CTNF"
+          }
+        },
+        {
+          "kind": "titlePhrase",
+          "value": "Non-Final Office Action",
+          "span": {
+            "part": "email.subject",
+            "start": 30,
+            "end": 53,
+            "text": "Non-Final Office Action"
+          }
+        }
+      ]
+    },
+    "baseDate": {
+      "kind": "mailDate",
+      "value": "2026-11-02",
+      "span": {
+        "part": "email.body",
+        "start": 118,
+        "end": 128,
+        "text": "2026-11-02"
+      }
+    },
+    "fields": [
+      {
+        "name": "responsePeriod",
+        "value": "P3M",
+        "span": {
+          "part": "email.body",
+          "start": 143,
+          "end": 159,
+          "text": "three (3) months"
+        }
+      }
+    ],
+    "assetMatch": {
+      "numberKind": "applicationNumber",
+      "normalised": "18522988",
+      "span": {
+        "part": "email.subject",
+        "start": 19,
+        "end": 27,
+        "text": "18522988"
+      }
+    },
+    "variant": [
+      "notification-email",
+      "iso-date",
+      "number-gap-noise"
+    ]
+  }
+}

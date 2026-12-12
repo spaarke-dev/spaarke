@@ -50,6 +50,7 @@
  */
 
 import { getXrm, type XrmContext, type XrmUtility } from '@spaarke/ui-components';
+import { formatEntityFallbackLabel } from '@spaarke/ui-components/services/navigator/navigatorCaptureService';
 
 // ---------------------------------------------------------------------------
 // Fixed core entity set (OQ-5) — validated live against spaarkedev1
@@ -105,13 +106,6 @@ interface XrmUtilityWithEntityMetadata {
 // ---------------------------------------------------------------------------
 // Internal helpers
 // ---------------------------------------------------------------------------
-
-/** "sprk_matter" -> "Matter". Same fallback shape as `navigatorCaptureService.ts`'s `formatEntityFallbackLabel`. */
-function formatEntityFallbackLabel(entityLogicalName: string): string {
-  const stripped = entityLogicalName.replace(/^[a-z]+_/, '');
-  if (!stripped) return entityLogicalName;
-  return stripped.charAt(0).toUpperCase() + stripped.slice(1);
-}
 
 /**
  * Resolve an entity's primary-name attribute via `Xrm.Utility.getEntityMetadata`.

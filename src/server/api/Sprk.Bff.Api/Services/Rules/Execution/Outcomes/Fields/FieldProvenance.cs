@@ -1,0 +1,189 @@
+using System.Globalization;
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json;
+using System.Text.Json.Serialization;
+using Microsoft.Xrm.Sdk;
+
+namespace Sprk.Bff.Api.Services.Rules.Execution.Outcomes.Fields;
+
+/// <summary>
+/// The provenance of one field on a row: who wrote the value, its hash (never the value: ADR-015 keeps values out of stamps), the run and
+/// the time. An accepted held change is a <see cref="FieldValueSource.Human"/> entry with <see cref="Override"/> set.
+/// </summary>
+internal sealed record FieldProvenanceEntry
+{
+    /// <summary>Who wrote the value (<see cref="FieldValueSource"/> name).</summary>
+    public required string Source { get; init; }
+
+    /// <summary><c>sha256:</c> and the lower-case hex hash of the value's canonical text (<see cref="FieldProvenance.Canonical"/>).</summary>
+    public required string Hash { get; init; }
+
+    /// <summary>The run (or, for an acceptance, the held change) that wrote it.</summary>
+    public string? Run { get; init; }
+
+    /// <summary>When it was written (UTC, round-trip format).</summary>
+    public string? At { get; init; }
+
+    /// <summary>A person accepted a held change over the engine's or a feed's proposal (FR-17, "records the override").</summary>
+    public bool Override { get; init; }
+
+    /// <summary>The held change accepted (its event id).</summary>
+    public string? HeldChange { get; init; }
+
+    /// <summary>The person who accepted it (system user id).</summary>
+    public string? AcceptedBy { get; init; }
+
+    /// <summary>An entry for <paramref name="value"/> written now by <paramref name="source"/> in <paramref name="run"/>.</summary>
+    internal static FieldProvenanceEntry For(FieldValueSource source, object value, Guid run) => new()
+    {
+        Source = source.ToString(),
+        Hash = FieldProvenance.Hash(FieldProvenance.Canonical(value)!),
+        Run = run.ToString("D"),
+        At = DateTimeOffset.UtcNow.ToString("O", CultureInfo.InvariantCulture),
+    };
+}
+
+/// <summary>What the stored provenance says about a field's current value.</summary>
+internal enum StoredProvenanceKind
+{
+    /// <summary>The field is empty: there is no value to protect.</summary>
+    Empty,
+
+    /// <summary>No entry for the field, or the column cannot be read (absent, malformed, an unknown source): who wrote it is not known.</summary>
+    Unknown,
+
+    /// <summary>An entry exists but the value changed since (its hash differs): someone wrote it outside the engine route, so it is manual.</summary>
+    Stale,
+
+    /// <summary>The entry matches the current value: <see cref="StoredProvenance.Source"/> wrote it.</summary>
+    Known,
+}
+
+/// <summary>The stored provenance of a field's current value.</summary>
+internal sealed record StoredProvenance(StoredProvenanceKind Kind, FieldValueSource? Source = null)
+{
+    /// <summary>The source the trust order compares: a stale entry is a person's (manual) value; unknown and empty have none.</summary>
+    internal FieldValueSource? EffectiveSource => Kind switch
+    {
+        StoredProvenanceKind.Known => Source,
+        StoredProvenanceKind.Stale => FieldValueSource.Human,
+        _ => null,
+    };
+}
+
+/// <summary>
+/// The per-field provenance stamp <c>sprk_fieldprovenance</c> (spaarke-rules-engine-r1 task 300 column, task 404; field-write inventory
+/// section 5 option 1): a JSON object <c>{"v":1,"fields":{column:entry}}</c> on the row, written only by the engine route
+/// (<see cref="EngineEventWriter"/>; writer-only is a BFF rule, task 305: every BFF generic writer refuses the column, but it is NOT
+/// field-secured, so a form or <c>Xrm.WebApi</c> can write it). "Manual" is decided from it, never from the value alone (FR-17): a value counts
+/// as written by an entry's source only while the value still hashes to that entry.
+/// </summary>
+/// <remarks>
+/// <para><b>Why a hash comparison is enough per field.</b> Every BFF writer other than the engine route (the SPA, a playbook, a confirmed
+/// proposal) can change the value but not the stamp, and a form edit of the value leaves the stamp as it was, so any such change leaves the
+/// entry stale and the field reads as manual. A person who re-enters the identical value is not seen (known limit: the engine's own value
+/// stands, as it already held that value). A person who edits the stamp itself (form or <c>Xrm.WebApi</c>, on a row they can write) can only
+/// make their own value read as another source's (task notes K5).</para>
+/// <para>Pure: no I/O. <b>Component justification (CLAUDE.md section 11).</b> (1) Existing: none (inventory section 5: no per-field last-writer
+/// stamp exists; Dataverse audit is per column but retention-bound and too slow for recalculation). (2) Extension: the column was added for
+/// this by task 300; this class is its reader and writer format. (3) Cost of doing nothing: "manual" cannot be decided (FR-17), so every
+/// engine write over a stored value would be held forever, or a person's value overwritten.</para>
+/// </remarks>
+internal static class FieldProvenance
+{
+    /// <summary>The format version.</summary>
+    internal const int Version = 1;
+
+    /// <summary>The column's length (task 300 script: Memo, 100,000).</summary>
+    internal const int MaxLength = 100_000;
+
+    private static readonly JsonSerializerOptions Json = new()
+    {
+        PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
+        DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingDefault,
+    };
+
+    /// <summary>The canonical text of a value the hash is taken over (a Date Only value as <c>yyyy-MM-dd</c>); null when empty.</summary>
+    internal static string? Canonical(object? value) => value switch
+    {
+        null => null,
+        DateOnly date => date.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture),
+        DateTime time => DateOnly.FromDateTime(time).ToString("yyyy-MM-dd", CultureInfo.InvariantCulture),
+        string text => text.Length == 0 ? null : text,
+        bool flag => flag ? "true" : "false",
+        IFormattable formattable => formattable.ToString(null, CultureInfo.InvariantCulture),
+        _ => value.ToString(),
+    };
+
+    /// <summary><c>sha256:</c> and the lower-case hex SHA-256 of the UTF-8 text.</summary>
+    internal static string Hash(string canonical)
+    {
+        ArgumentNullException.ThrowIfNull(canonical);
+        return "sha256:" + Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(canonical)));
+    }
+
+    /// <summary>The entries of a stored column, or <see langword="null"/> when it is absent or cannot be read (fail closed: unknown).</summary>
+    internal static IReadOnlyDictionary<string, FieldProvenanceEntry>? Read(string? stored)
+    {
+        if (string.IsNullOrWhiteSpace(stored))
+            return null;
+        try
+        {
+            var document = JsonSerializer.Deserialize<Document>(stored, Json);
+            return document is { V: Version, Fields: { } fields } ? fields : null;
+        }
+        catch (JsonException)
+        {
+            return null;
+        }
+    }
+
+    /// <summary>What the provenance of <paramref name="row"/> says about <paramref name="column"/>, whose current value is <paramref name="currentValue"/>.</summary>
+    internal static StoredProvenance Of(Entity row, string column, object? currentValue)
+    {
+        ArgumentNullException.ThrowIfNull(row);
+        ArgumentException.ThrowIfNullOrWhiteSpace(column);
+        if (Canonical(currentValue) is not { } canonical)
+            return new StoredProvenance(StoredProvenanceKind.Empty);
+
+        if (Read(row.GetAttributeValue<string>(EngineEventColumns.FieldProvenance)) is not { } entries
+            || !entries.TryGetValue(column, out var entry)
+            || !Enum.TryParse<FieldValueSource>(entry.Source, ignoreCase: false, out var source)
+            || !Enum.IsDefined(source)
+            || string.IsNullOrEmpty(entry.Hash))
+        {
+            return new StoredProvenance(StoredProvenanceKind.Unknown);
+        }
+
+        return string.Equals(entry.Hash, Hash(canonical), StringComparison.Ordinal)
+            ? new StoredProvenance(StoredProvenanceKind.Known, source)
+            : new StoredProvenance(StoredProvenanceKind.Stale, source);
+    }
+
+    /// <summary>
+    /// The column text with <paramref name="entries"/> set (each replaces the field's earlier entry; other fields' entries are kept). A stored
+    /// text that cannot be read is replaced: its fields then read as unknown, which holds (fail closed). Throws when the result would not fit.
+    /// </summary>
+    internal static string With(string? stored, IEnumerable<(string Column, FieldProvenanceEntry Entry)> entries)
+    {
+        ArgumentNullException.ThrowIfNull(entries);
+        var fields = new SortedDictionary<string, FieldProvenanceEntry>(StringComparer.Ordinal);
+        foreach (var (column, entry) in Read(stored) ?? new Dictionary<string, FieldProvenanceEntry>())
+            fields[column] = entry;
+        foreach (var (column, entry) in entries)
+            fields[column] = entry;
+
+        var text = JsonSerializer.Serialize(new Document { V = Version, Fields = new Dictionary<string, FieldProvenanceEntry>(fields, StringComparer.Ordinal) }, Json);
+        return text.Length <= MaxLength
+            ? text
+            : throw new InvalidOperationException($"engine_write.provenance_too_long: the field provenance would exceed {MaxLength} characters.");
+    }
+
+    private sealed record Document
+    {
+        public int V { get; init; }
+
+        public Dictionary<string, FieldProvenanceEntry>? Fields { get; init; }
+    }
+}

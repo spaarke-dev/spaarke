@@ -1,0 +1,21 @@
+Rule US-PAT-GRANT-NOTICE version 1
+Title: US patent granted: tell the team and draft the client report
+Release: 2027.Q1
+Assurance: draft - not counsel-verified (authored-draft: newly written)
+Sources: 1 authority cited
+  1. 35 U.S.C. 153 (35USC153), supports the trigger
+
+Rule type: Notice (notifies a role or drafts an email)
+Domain: Docketing
+Applies to: offices US; IP types PATENT
+Effective: from 1 Jan 2020, with no end date
+This version is chosen by the base date of the triggering Action
+
+When this rule applies:
+  It applies when the Action US.PAT.GRANTED is recorded, with no further conditions.
+
+Hit policy: Collect in the slot US-PAT-GRANT-NOTICE: every matching rule of the slot contributes its outcomes
+
+Outcomes, in this order:
+  1. Notify the role RESPONSIBLE_ATTORNEY in the app with the template PAT-GRANT-INTERNAL; gate Auto (applied without a person)
+  2. Prepare a draft email to the role CLIENT_CONTACT from the template PAT-GRANT-CLIENT (external recipient: yes); it is never sent automatically, a person releases it; gate Draft (prepared as a draft)

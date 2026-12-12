@@ -1,0 +1,102 @@
+{
+  "schemaVersion": "1.0",
+  "domain": "Docketing",
+  "ruleKey": "US-DES-HAGUE-IDS",
+  "version": 1,
+  "title": "Hague designation of the US: information disclosure statement window after publication of the international registration",
+  "description": "Draft - not counsel-verified. Promoted by task 208 from the legacy rules listed in migratedFrom (task 203 draft US-DES-L2123), corrected: the legacy rule fires on the publication of the international registration, which only a Hague international design application designating the US has, but the draft matched national design filing types (US-DES-APP/CON/DIV) and so could never be right; it now matches the Hague designation (XX-DES-HD) at the US office. An IDS filed within three months of the publication of the international registration under Hague Article 10(3) is timely (37 CFR 1.97(b)(4)); a day the USPTO is closed moves the date (35 U.S.C. 21(b)). The window also stays open until the first action on the merits (37 CFR 1.97(b)(3)), which is not modelled (G208-09). National design applications use US-PAT-IDS-FILING.",
+  "ruleType": "DeadlineFamily",
+  "assurance": "migrated-draft",
+  "migratedFrom": [208, 2123],
+  "migrationConfidence": "low",
+  "gaps": ["MG-08", "MG-12", "MS-15", "G208-09", "G208-13"],
+  "effective": {
+    "from": "2015-05-13"
+  },
+  "governingDate": {
+    "kind": "actionBaseDate"
+  },
+  "scope": {
+    "offices": ["US"],
+    "ipTypes": ["DESIGN"]
+  },
+  "match": {
+    "trigger": "US.DES.HAGUE.IR.PUBLISHED",
+    "tests": [
+      {
+        "attr": "asset.filingType.code",
+        "test": "in",
+        "values": ["XX-DES-HD"]
+      }
+    ]
+  },
+  "hitPolicy": "Unique",
+  "slot": "US-DES-HAGUE-IDS",
+  "members": [
+    {
+      "key": "due",
+      "taskType": "PAT.IDS.FILE",
+      "class": "Mandatory",
+      "closureGroup": "IDS",
+      "closeMode": "confirm",
+      "activation": {
+        "on": "trigger"
+      },
+      "gate": "Auto",
+      "formula": [
+        {
+          "op": "anchor",
+          "kind": "actionBaseDate"
+        },
+        {
+          "op": "plus",
+          "period": "P3M"
+        },
+        {
+          "op": "roll",
+          "mode": "forward",
+          "calendar": "USPTO"
+        }
+      ],
+      "terminal": true
+    }
+  ],
+  "closureGroups": [
+    {
+      "code": "IDS",
+      "policy": "firstCompletes",
+      "closeGate": "Confirm",
+      "closingActions": [
+        {
+          "actionTypeCode": "US.PAT.IDS.FILED",
+          "closeOutcome": "Completed",
+          "target": "allOpen"
+        }
+      ],
+      "inferred": true
+    }
+  ],
+  "sources": [
+    {
+      "authorityCode": "37CFR1.97",
+      "part": "offset",
+      "member": "due",
+      "locator": "37 CFR 1.97(b)(4)"
+    },
+    {
+      "authorityCode": "35USC21",
+      "part": "extension",
+      "locator": "35 U.S.C. 21(b)"
+    },
+    {
+      "authorityCode": "MPEP-609.04B",
+      "part": "general",
+      "locator": "MPEP 609.04(b)"
+    },
+    {
+      "authorityCode": "MPEP-2920.05",
+      "part": "general",
+      "locator": "MPEP 2920.05"
+    }
+  ]
+}

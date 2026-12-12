@@ -77,6 +77,40 @@ describe('SemanticSearchApiService.search() — errors authenticatedFetch throws
     });
   });
 
+  it('403 ENTITY_TYPE_NOT_AUTHORIZABLE → "not available for this record type", not a permission error (#3635)', async () => {
+    const problem = {
+      title: 'Forbidden',
+      status: 403,
+      detail: "entityType 'sprk_budget' is not supported for scoped search.",
+      code: 'ENTITY_TYPE_NOT_AUTHORIZABLE',
+      errorCode: 'ENTITY_TYPE_NOT_AUTHORIZABLE',
+    };
+    expect(await failWith(new ApiError('Forbidden', 403, problem))).toEqual({
+      message: "Document search isn't available for this record type.",
+      code: 'ENTITY_TYPE_NOT_AUTHORIZABLE',
+      retryable: false,
+    });
+  });
+
+  it('403 with another code is still the permission error', async () => {
+    const problem = { title: 'Forbidden', status: 403, code: 'ENTITY_ACCESS_DENIED' };
+    expect((await failWith(new ApiError('Forbidden', 403, problem))).message).toBe(
+      'You do not have permission to perform this search.'
+    );
+  });
+
+  it('503 ACCESS_CHECK_UNAVAILABLE → the thrown error carries the ProblemDetails code (#3528)', async () => {
+    const problem = {
+      title: 'Service Unavailable',
+      status: 503,
+      code: 'ACCESS_CHECK_UNAVAILABLE',
+      detail: 'Dataverse request timed out.',
+    };
+    const err = await failWith(new ApiError('Service Unavailable', 503, problem));
+    expect(err.code).toBe('ACCESS_CHECK_UNAVAILABLE');
+    expect(err.retryable).toBe(true);
+  });
+
   it('429 → rate limited, retryable', async () => {
     const err = await failWith(new ApiError('HTTP 429', 429, null));
     expect(err).toEqual({

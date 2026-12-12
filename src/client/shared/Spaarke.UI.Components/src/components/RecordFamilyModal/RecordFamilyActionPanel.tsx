@@ -43,10 +43,17 @@ import type { IFamilySelection } from './recordFamilyService';
 import type { RecordFamilyAction } from './RecordFamilyModal';
 import {
   buildPushRequest,
+  emailDocumentLinkSkipText,
   groupRowsByTable,
   isNoFilingEdgeRefusal,
+  isNoProfileRefusal,
+  isSourceRuleSkip,
   PUSH_FAILED_TEXT,
+  pushErrorText,
   pushFieldMappings,
+  pushFieldMappingsInRounds,
+  sourceRuleSkipText,
+  type IEmailDocumentLinkSkip,
   type IPushError,
   type IPushPreviewChange,
   type IPushSource,
@@ -94,6 +101,47 @@ interface IReview {
   refusedCount: number;
   /** Tables no Filing edge joins to the source: their ticked records cannot be pushed to. */
   unsupportedTables: string[];
+  /** Tables with no field mapping profile from the source (404 `field_mapping_profile_missing`): nothing is set up to push there. */
+  noProfileTables: string[];
+  /**
+   * Rules the push does not apply, summed over the tables (`skippedRuleCount`): One-time rules, rules that are not a Copy, and
+   * (task 032b-1) a display copy such as an invoice's attorney columns, whose fields are set only when a record is created; a rule
+   * whose target column the server manages (#3326); and a rule whose source column is field-secured (DI-051). Only the
+   * One-time rules are named, by column, in `oneTimeRuleColumns`.
+   */
+  skippedRuleCount: number;
+  /**
+   * #2181: the target columns of the Copy rules the preview skipped because their Sync Mode is One-time, over the tables, each
+   * listed once (case-insensitive, the first spelling kept). Carried through the apply like `skippedRuleCount`.
+   */
+  oneTimeRuleColumns: string[];
+  /**
+   * DI-060: the children whose email-document link column a rule was skipped for, over the tables, each child and column once.
+   * Rendered by {@link emailDocumentLinkSkipText} from these structured entries, never from the server's warnings.
+   */
+  emailDocumentLinkSkips: IEmailDocumentLinkSkip[];
+  /**
+   * Task 022 fix round 4 (the mapping-source rule): records the preview returned with a source-rule code. Their values are not
+   * listed and the apply does not write them.
+   */
+  sourceRuleSkips: IPushError[];
+}
+
+/**
+ * Task 032b-1 (review F1): one fixed line when the push skips rules, so "already have the current values" is never said for them.
+ * #3327: it covers every reason the server counts a rule as skipped (create-only, server-managed target, protected source). It
+ * names no column or value: the One-time rules are named by {@link oneTimeRulesText}.
+ */
+const SKIPPED_RULES_TEXT =
+  'Some fields are not updated here: they are copied only when a record is created, are managed by the system, or come from a protected field.';
+
+/**
+ * #2181: the fixed line naming the Copy rules the push skipped because their Sync Mode is One-time (the default of a new rule),
+ * with the fix. Only target column names are inserted (the structured `oneTimeRuleColumns`); the server's warning text is
+ * never shown.
+ */
+export function oneTimeRulesText(columns: readonly string[]): string {
+  return `Not pushed because their Sync Mode is One-time (copied only when a record is created): ${columns.join(', ')}. If these fields should be updated by a push, an administrator can set their rules to Manual Refresh.`;
 }
 
 type Phase =
@@ -105,6 +153,10 @@ type Phase =
       kind: 'done';
       updatedCount: number;
       failedCount: number;
+      /** DI-045 (#2098): records the push stopped before (time budget or no progress); pushing again continues. */
+      notPushedCount: number;
+      /** DI-045 (#2098): records left when a follow-up request failed: it is not known whether they were written; pushing again continues. */
+      unconfirmedCount: number;
       errors: IPushError[];
       names: ReadonlyMap<string, string | null>;
       /** Tables whose apply request failed as a whole: nothing is known of what was written there. */
@@ -155,6 +207,8 @@ export const RecordFamilyActionPanel: React.FC<RecordFamilyActionPanelProps> = (
 }) => {
   const styles = useStyles();
   const [phase, setPhase] = React.useState<Phase>({ kind: 'previewing' });
+  // DI-045 (#2098): shown while a long apply continues in further requests: records done so far, of all.
+  const [progress, setProgress] = React.useState<{ done: number; total: number } | null>(null);
   const includeAssignedTo = action === 'assignedTo';
   // The preview depends on WHICH record is the source, not on the object the host passed: a host that re-creates `source`
   // on every render must not re-run the preview (and reset a review in progress).
@@ -176,6 +230,11 @@ export const RecordFamilyActionPanel: React.FC<RecordFamilyActionPanelProps> = (
           truncated: false,
           refusedCount: 0,
           unsupportedTables: [],
+          noProfileTables: [],
+          skippedRuleCount: 0,
+          oneTimeRuleColumns: [],
+          emailDocumentLinkSkips: [],
+          sourceRuleSkips: [],
         };
         for (const { table, ids } of groupRowsByTable(rows)) {
           let response;
@@ -185,16 +244,37 @@ export const RecordFamilyActionPanel: React.FC<RecordFamilyActionPanelProps> = (
               buildPushRequest(from, table, { preview: true, includeAssignedTo, childIds: ids })
             );
           } catch (error) {
-            // No Filing edge joins this table to the source: reported for this table; the other tables still preview.
-            if (!isNoFilingEdgeRefusal(error)) throw error;
-            review.unsupportedTables.push(table);
-            continue;
+            // No Filing edge joins this table to the source, or no mapping profile maps the source to it: reported for this
+            // table; the other tables still preview. Any other failure (including a 404 without the profile code, i.e. the
+            // source itself was not found) fails the whole preview.
+            if (isNoFilingEdgeRefusal(error)) {
+              review.unsupportedTables.push(table);
+              continue;
+            }
+            if (isNoProfileRefusal(error)) {
+              review.noProfileTables.push(table);
+              continue;
+            }
+            throw error;
           }
           if (!response.preview) throw new Error('The server did not treat the request as a preview.');
           review.groups.push({ table, changes: response.changes });
           review.skippedNoWriteCount += response.skippedNoWriteCount;
           review.truncated = review.truncated || response.truncated;
           review.refusedCount += response.refusedChildIds.length;
+          review.skippedRuleCount += response.skippedRuleCount;
+          for (const column of response.oneTimeRuleColumns) {
+            if (!review.oneTimeRuleColumns.some(c => c.toLowerCase() === column.toLowerCase())) {
+              review.oneTimeRuleColumns.push(column);
+            }
+          }
+          for (const skip of response.emailDocumentLinkSkips) {
+            const same = (s: IEmailDocumentLinkSkip) =>
+              s.recordId.toLowerCase() === skip.recordId.toLowerCase() &&
+              s.column.toLowerCase() === skip.column.toLowerCase();
+            if (!review.emailDocumentLinkSkips.some(same)) review.emailDocumentLinkSkips.push(skip);
+          }
+          review.sourceRuleSkips.push(...response.errors.filter(isSourceRuleSkip));
         }
         if (!run.cancelled) setPhase({ kind: 'review', ...review });
       } catch (error) {
@@ -215,32 +295,47 @@ export const RecordFamilyActionPanel: React.FC<RecordFamilyActionPanelProps> = (
       truncated: phase.truncated,
       refusedCount: phase.refusedCount,
       unsupportedTables: phase.unsupportedTables,
+      noProfileTables: phase.noProfileTables,
+      skippedRuleCount: phase.skippedRuleCount,
+      oneTimeRuleColumns: phase.oneTimeRuleColumns,
+      emailDocumentLinkSkips: phase.emailDocumentLinkSkips,
+      sourceRuleSkips: phase.sourceRuleSkips,
     };
     setPhase({ kind: 'applying', ...review });
     // Each table is applied on its own: a table whose request fails is named, and what the other tables wrote is still
     // reported (and handed to onApplied).
     let updatedCount = 0;
     let failedCount = 0;
+    let notPushedCount = 0;
+    let unconfirmedCount = 0;
     const errors: IPushError[] = [];
     const failedTables: string[] = [];
     const updatedTables: string[] = [];
+    // DI-045 (#2098): one request writes only as many children as its time budget allows; the rest are sent again, per table.
+    const totalIds = review.groups.reduce((n, g) => n + changedIds(g).length, 0);
+    let idsBefore = 0;
     for (const group of review.groups) {
       const ids = changedIds(group);
       if (ids.length === 0) continue;
       try {
-        const response = await pushFieldMappings(
+        const response = await pushFieldMappingsInRounds(
           authenticatedFetch,
-          buildPushRequest(source, group.table, { preview: false, includeAssignedTo, childIds: ids })
+          buildPushRequest(source, group.table, { preview: false, includeAssignedTo, childIds: ids }),
+          (done, total) => setProgress({ done: idsBefore + done, total: Math.max(totalIds, idsBefore + total) })
         );
         updatedCount += response.updatedCount;
         failedCount += response.failedCount;
+        if (response.continuationFailed) unconfirmedCount += response.notPushedCount;
+        else notPushedCount += response.notPushedCount;
         errors.push(...response.errors);
         if (response.updatedCount > 0) updatedTables.push(group.table);
       } catch (error) {
         console.warn('[RecordFamilyActionPanel] apply failed for a table', error);
         failedTables.push(group.table);
       }
+      idsBefore += ids.length;
     }
+    setProgress(null);
     const attempted = review.groups.filter(g => changedIds(g).length > 0).length;
     if (failedTables.length > 0 && failedTables.length === attempted) {
       // Every request failed: nothing is known to have been written. One fixed text (ADR-019).
@@ -249,7 +344,17 @@ export const RecordFamilyActionPanel: React.FC<RecordFamilyActionPanelProps> = (
     }
     const names = new Map<string, string | null>();
     for (const g of review.groups) for (const c of g.changes) names.set(c.recordId.toLowerCase(), c.name);
-    setPhase({ kind: 'done', updatedCount, failedCount, errors, names, failedTables, updatedTables });
+    setPhase({
+      kind: 'done',
+      updatedCount,
+      failedCount,
+      notPushedCount,
+      unconfirmedCount,
+      errors,
+      names,
+      failedTables,
+      updatedTables,
+    });
     onApplied?.({ updatedCount, failedCount, failedTables });
   }, [phase, authenticatedFetch, source, includeAssignedTo, onApplied]);
 
@@ -287,7 +392,11 @@ export const RecordFamilyActionPanel: React.FC<RecordFamilyActionPanelProps> = (
             disabled={phase.kind !== 'review' || recordCount === 0}
             icon={busy ? <Spinner size="tiny" /> : undefined}
           >
-            {busy ? 'Updating…' : `Update ${recordCount} ${recordCount === 1 ? 'record' : 'records'}`}
+            {busy
+              ? progress
+                ? `Updating… ${progress.done} of ${progress.total}`
+                : 'Updating…'
+              : `Update ${recordCount} ${recordCount === 1 ? 'record' : 'records'}`}
           </Button>
         )
       }
@@ -306,7 +415,8 @@ export const RecordFamilyActionPanel: React.FC<RecordFamilyActionPanelProps> = (
             {includeAssignedTo && (
               <MessageBar intent="info">
                 <MessageBarBody>
-                  This update includes the Assigned To fields. Changing them can change who has access to a record.
+                  This update includes the Assigned To fields. On records where these fields grant access, changing them
+                  can change who has access.
                 </MessageBarBody>
               </MessageBar>
             )}
@@ -342,11 +452,36 @@ export const RecordFamilyActionPanel: React.FC<RecordFamilyActionPanelProps> = (
                 </MessageBarBody>
               </MessageBar>
             )}
+            {phase.noProfileTables.map(table => (
+              <Text key={table} className={styles.muted}>
+                {`No field push is set up from this record to ${table}.`}
+              </Text>
+            ))}
+            {phase.skippedRuleCount > 0 && <Text className={styles.muted}>{SKIPPED_RULES_TEXT}</Text>}
+            {phase.oneTimeRuleColumns.length > 0 && (
+              <Text className={styles.muted}>{oneTimeRulesText(phase.oneTimeRuleColumns)}</Text>
+            )}
+            {emailDocumentLinkSkipText(phase.emailDocumentLinkSkips).map(line => (
+              <Text key={line} className={styles.muted}>
+                {line}
+              </Text>
+            ))}
+            {sourceRuleSkipText(phase.sourceRuleSkips).map(line => (
+              <MessageBar key={line} intent="warning">
+                <MessageBarBody>{line}</MessageBarBody>
+              </MessageBar>
+            ))}
             {valueCount === 0 ? (
               <Text>
-                {phase.refusedCount > 0 || phase.unsupportedTables.length > 0 || phase.skippedNoWriteCount > 0
-                  ? 'Nothing to update among the records that can be updated.'
-                  : 'Nothing to update: the selected records already have the current values.'}
+                {phase.skippedRuleCount > 0
+                  ? 'None of the fields updated here would change.'
+                  : phase.refusedCount > 0 ||
+                      phase.unsupportedTables.length > 0 ||
+                      phase.noProfileTables.length > 0 ||
+                      phase.skippedNoWriteCount > 0 ||
+                      phase.sourceRuleSkips.length > 0
+                    ? 'Nothing to update among the records that can be updated.'
+                    : 'Nothing to update: the selected records already have the current values.'}
               </Text>
             ) : (
               <>
@@ -400,13 +535,26 @@ export const RecordFamilyActionPanel: React.FC<RecordFamilyActionPanelProps> = (
 
         {phase.kind === 'done' && (
           <>
-            <MessageBar intent={phase.failedCount > 0 || phase.failedTables.length > 0 ? 'warning' : 'success'}>
+            <MessageBar
+              intent={
+                phase.failedCount > 0 ||
+                phase.failedTables.length > 0 ||
+                phase.notPushedCount > 0 ||
+                phase.unconfirmedCount > 0
+                  ? 'warning'
+                  : 'success'
+              }
+            >
               <MessageBarBody>
                 {phase.updatedCount === 1 ? '1 record was updated.' : `${phase.updatedCount} records were updated.`}
                 {phase.failedCount > 0 &&
                   (phase.failedCount === 1
                     ? ' 1 record was not updated.'
                     : ` ${phase.failedCount} records were not updated.`)}
+                {phase.notPushedCount > 0 &&
+                  ` ${phase.notPushedCount === 1 ? '1 record was' : `${phase.notPushedCount} records were`} not pushed because the update took too long. Push again to continue with ${phase.notPushedCount === 1 ? 'it' : 'them'}.`}
+                {phase.unconfirmedCount > 0 &&
+                  ` ${phase.unconfirmedCount === 1 ? '1 record' : `${phase.unconfirmedCount} records`} could not be confirmed. Push again to continue.`}
               </MessageBarBody>
             </MessageBar>
             {phase.failedTables.length > 0 && (
@@ -432,7 +580,7 @@ export const RecordFamilyActionPanel: React.FC<RecordFamilyActionPanelProps> = (
                   {phase.errors.map(e => (
                     <TableRow key={e.recordId}>
                       <TableCell>{phase.names.get(e.recordId.toLowerCase()) ?? e.recordId}</TableCell>
-                      <TableCell>{e.error}</TableCell>
+                      <TableCell>{pushErrorText(e)}</TableCell>
                     </TableRow>
                   ))}
                 </TableBody>

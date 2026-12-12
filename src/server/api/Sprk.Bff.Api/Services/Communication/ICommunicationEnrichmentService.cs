@@ -42,4 +42,18 @@ public interface ICommunicationEnrichmentService
         NormalizedMessage message,
         Guid? archivedDocumentId,
         CancellationToken ct);
+
+    /// <summary>
+    /// bff-performance-r1 task 010 (FR-06): <see cref="EnrichAsync(Guid, CommunicationDirection, NormalizedMessage, Guid?, CancellationToken)"/>
+    /// with the <c>CommunicationPostSend</c> job run's business-unit and team configuration cache, read by the owner question of each
+    /// review row the enrichment writes. An implementation that does not take it enriches exactly as the overload without it.
+    /// </summary>
+    Task EnrichAsync(
+        Guid communicationId,
+        CommunicationDirection direction,
+        NormalizedMessage message,
+        Guid? archivedDocumentId,
+        Sprk.Bff.Api.Services.Dataverse.RecordOwnerLookupCache? ownerLookups,
+        CancellationToken ct) =>
+        EnrichAsync(communicationId, direction, message, archivedDocumentId, ct);
 }

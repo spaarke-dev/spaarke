@@ -2,7 +2,7 @@
 
 > **Status**: Accepted (2026-09-13) — owner-approved direction 2026-09-12 (D1–D7) and identity wording 2026-09-13; lands with `unified-access-control-r2` (PR #950)
 > **Domain**: Background, scheduled and event-driven work; hosting
-> **Last Updated**: 2026-09-15 (conditional Dataverse impersonation, owner-accepted; §5 MUST NOT narrowed to the caller's token)
+> **Last Updated**: 2026-12-08 (durable workflows: two hosts, one contract, routing by shape — the BFF durable runner and Durable Task; owner decision 2026-12-06; `spaarke-ai-platform-consolidation-r1` task 060) · 2026-11-26 (ACCEPTED: detached caller run for a user-started JPS playbook run, D-030-run-model; owner security sign-off 2026-11-26 (1a) and 2026-11-30 (1b), confirmed 2026-12-01; uac-r2 reviewed the text 2026-12-01; lands with spaarkeai-mcp-bff-api-r2 task 030) · 2026-09-15 (conditional Dataverse impersonation, owner-accepted; §5 MUST NOT narrowed to the caller's token)
 > **Supersedes**: ADR-001's Functions / Durable provisions · ADR-004's Durable prohibition · **Amends**: ADR-013, ADR-036
 
 > **This ADR is the only place the placement rule is stated in full.** Other documents link here.
@@ -27,7 +27,7 @@ choice in the Placement Justification.
 
 | Favour Functions | Favour the BFF |
 |---|---|
-| **F1** Event intake that should not depend on BFF availability | **B1** Needs the caller's identity (OBO, user-written SPE files) |
+| **F1** Event intake that should not depend on BFF availability | **B1** Needs the caller's identity (OBO, user-written SPE files); runs inside the user's request, except a user-started JPS playbook run under the 2026-11-26 amendment |
 | **F2** Independent scaling — bursty or heavy work | **B2** Uses a large share of BFF domain code |
 | **F3** One dispatch per schedule without building coordination | **B3** Low volume; same scale signal, identity, release cadence |
 | **F4** Isolation — failure, security, release cadence | **B4** Tied to a live request (streaming, chat, sub-500 ms) |
@@ -53,7 +53,17 @@ provisioning + CI/CD); Flex cost and limits.
 ### ❌ MUST NOT
 
 - **MUST NOT** host user-facing BFF API endpoints in Azure Functions
-- **MUST NOT** let the caller's **token** (OBO, user tokens) leave the BFF request that holds it. Acting for a user outside that request is only the conditional impersonation in the Identity row below (ADR-028 A5)
+- **MUST NOT** let the caller's **token** (OBO, user tokens) leave the BFF request that holds it. Acting for a user outside that request is only the conditional impersonation in the Identity row below (ADR-028 A5). **One exception, the detached caller run (2026-11-26 amendment, full ADR):**
+  - **Which work:** a playbook run the user started may finish in the **same BFF process** after its request answers, carrying that user's token. Only the amendment's rows: 1a a JPS engine run (`spaarke_run_playbook`); 1b a Binding's composite capability on one record the caller may read and write (`spaarke_get_matter_summary`, 2026-11-30); its stored output is shared, built from the generating user's view, and readable by anyone with Read on the record (owner D-032-internal, -internal-gaps, -finance-shared). Access is checked once at start, so a revoke can take up to the 50-minute cap to apply. Any other work needs a new row and the owner's approval.
+  - **One helper:** only through the shared detached-run helper. A detached `HttpContext` is built nowhere else (ArchTest; ratchet baseline `ComposeProfileDispatcher`, `DecisionRouteCores`, `AssignTaskNotifier`).
+  - **Memory only:** never stored, logged, queued or handed to another host.
+  - **No leak back:** `ExecutionContext` flow is suppressed, so the original request's accessor is untouched.
+  - **Bounded:** a **50-minute cap**, which bounds the run (the token may have only minutes left at start). Downstream tokens are taken at start. A token that can't be renewed, or any auth failure mid-run, fails the run closed (`auth_expired`), never app-only. At most **3 detached runs in progress per user** (per instance).
+  - **Guards:** ArchTests check that a detached `HttpContext` is built only in the helper and that the `Authorization` header is read only in the OBO files and the helper, each with a ratchet baseline.
+  - **Known limits:** access is checked once at start, so reads on the BFF's app-only SPE broker paths don't see access removed mid-run for up to the cap. Runs are keyed on oid alone because MCP accepts only Spaarke-tenant tokens; they must be keyed on (tid, oid) if that changes.
+  - **Authorized first:** authorization happens inside the request.
+  - **Visible:** the run state is recorded, and a lost run reads as interrupted.
+  - **Not permitted:** MSAL long-running OBO (90-day refresh tokens), or timer, webhook or system work
 - **MUST NOT** add new Azure WebJobs
 - **MUST NOT** add a new hand-rolled timer `BackgroundService` (existing ones migrate when next touched — any PR changing their behaviour or timer loop)
 
@@ -72,7 +82,11 @@ provisioning + CI/CD); Flex cost and limits.
 
 ### Orchestration, other hosts, governance
 
-- **Durable Task** (Durable Functions or the Durable Task SDK in a dedicated worker) on **Durable Task Scheduler** is permitted for multi-step, long-running, human-gated or fan-out orchestration — **in its own host, never inside `Sprk.Bff.Api`**. A task hub per customer stamp in both models (*amended 2026-09-28 per D-12*). No document content in orchestration payloads (ADR-004). Hand-rolled Service Bus + state machine needs a written reason.
+- **Durable workflows: two hosts, one contract** (*amended 2026-12-08; owner decision 2026-12-06, `spaarke-ai-platform-consolidation-r1`*). A multi-step durable workflow runs under the host-neutral durable-workflow contract (steps, declared arguments, waits, cancel, results) on exactly **one of two hosts**, chosen by its shape. Each workflow declares its host; moving it is configuration plus a parity test, not a rewrite.
+  - **The BFF durable runner** (intake's runner, extracted behind the contract): steps run **one after another**, **no fan-out**, **no durable timers**, and the workflow stays **under the volume cap** ({cap: set by consolidation-r1 task 067}). **Waits of any length** are allowed: a waiting run is a stored row. Its steps run as ADR-004 job handlers (job type 7 with `sprk_harnesskey`, ADR-036); no document content in run payloads. Its features are **frozen at the contract** (arguments, cancel, the run record): a workflow that needs fan-out, durable timers, a new kind of wait, or volume above the cap moves to Durable Task, and the runner does not grow.
+  - **Durable Task** (Durable Functions or the Durable Task SDK in a dedicated worker) on **Durable Task Scheduler**, for everything else (fan-out/fan-in, durable timers, high volume) — **in its own host, never inside `Sprk.Bff.Api`**. Steps that need BFF code run as BFF job handlers ("Durable orchestrates, the BFF executes"). A task hub per customer stamp in both models (*amended 2026-09-28 per D-12*). No document content in orchestration payloads (ADR-004).
+  - **One run record and one status API.** Both hosts write `sprk_playbookrun` through `PlaybookRunRecordStore` with the same failure categories and the same cancel; a caller cannot tell which host ran a workflow.
+  - **No third host.** No other durable or multi-step workflow runtime inside `Sprk.Bff.Api` (shrink-only ArchTest). Any other hand-rolled Service Bus + state machine needs a written reason. Single-step or batch ADR-004 work (including chunked job handlers) is not a durable workflow: the signals above place it.
 - **Container Apps Jobs** for heavy or long-running work needing a custom runtime; same guardrails.
 - **Owner approval (🔔)** for the first Function per tenancy model, any dedicated identity, any Premium plan, any Durable Task Scheduler resource.
 - **The first Function's one-time setup is its own task**: provisioning handlers, CI, deploy procedure, pinned Core Tools, widening the I4–I6 tenant ArchTests to `src/server/functions/**`, and aligning `infra/insights/modules/function-app.bicep` (#985).
@@ -86,7 +100,8 @@ provisioning + CI/CD); Flex cost and limits.
 |---|---|
 | No Functions / Durable Task packages or Function-attributed types, methods or parameters in the BFF assembly | `ADR001_MinimalApiTests` |
 | No contradicting placement phrasing outside marked historical regions | `WorkloadPlacementDocDriftTests` |
-| No new hand-rolled timer `BackgroundService` (ratchet) · `IScheduledJob` host-neutrality · Functions projects under `src/server/functions/`, not referencing `Sprk.Bff.Api`, no confidential-client / assertion / OBO types, impersonation only through the shared helper | `WorkloadPlacementGuardTests` |
+| No new hand-rolled timer `BackgroundService` (ratchet) · `IScheduledJob` host-neutrality · Functions projects under `src/server/functions/<Name>/`, not referencing `Sprk.Bff.Api`, no confidential-client / assertion / OBO types, impersonation only through the shared helper | `WorkloadPlacementGuardTests` |
+| No third durable runtime in the BFF: only intake's runner continues a run across job deliveries (allowed list + shrinking baseline; task 063 moves it to the extracted runner) | `NoThirdDurableHostGuardTests` |
 | Host choice recorded with signals + costs | Placement Justification; `code-review` / `adr-check` |
 
 ## Integration with Other ADRs
@@ -94,7 +109,7 @@ provisioning + CI/CD); Flex cost and limits.
 | ADR | Relationship |
 |---|---|
 | [ADR-001](ADR-001-minimal-api.md) | BFF runtime (Minimal API, one pipeline); its Functions provisions are superseded here |
-| [ADR-004](ADR-004-job-contract.md) | Mechanism for queue-driven work in the BFF; its Durable prohibition is superseded here |
+| [ADR-004](ADR-004-job-contract.md) | Mechanism for queue-driven work in the BFF; its Durable prohibition is superseded here. Its A2 sets the guarantees a queue consumer in a Function or Container Apps Job meets without `IJobHandler` |
 | [ADR-036](ADR-036-background-job-infrastructure.md) | Mechanism for scheduled work in the BFF; the distributed lease |
 | [ADR-028](ADR-028-spaarke-auth-architecture.md) | A4: the app-only row a Function uses; the confidential-client row it must not. A5: the conditional impersonation (scope extended 2026-09-15 to BFF-initiated jobs) |
 | [ADR-032](ADR-032-bff-nullobject-kill-switch.md) | Kill switch when moving a workload out of the BFF |

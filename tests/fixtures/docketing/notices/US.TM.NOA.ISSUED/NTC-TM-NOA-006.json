@@ -1,0 +1,103 @@
+{
+  "schemaVersion": "1.0",
+  "id": "NTC-TM-NOA-006",
+  "synthetic": true,
+  "channel": "emailWithAttachment",
+  "email": {
+    "from": "USPTO Trademark Notices <no-reply@tmnotices.uspto.example>",
+    "to": [
+      "docketing@tavistock-rune.example"
+    ],
+    "sentAt": "2026-04-20T10:56:00Z",
+    "subject": "Notice of Allowance - Serial 97/410217",
+    "body": "Please find attached the official communication for serial 97/410217.\nThe full text is in the attached PDF. No further action has been taken on our side.\n\nDocket system notice, do not reply."
+  },
+  "attachments": [
+    {
+      "fileName": "communication-006.pdf",
+      "contentType": "application/pdf",
+      "textSource": "pdfText",
+      "text": "United States Patent and Trademark Office\nNotice of Allowance\nSerial Number: 97/410217\nMark: NOVIQUARTZ\nIssue Date: 20 Apr 2026\nApplicant: Oakhallow Robotics Corporation\nAttorney Docket No.: CVH-6439\n\nAllowance issued. The deadline for the statement of use is 6 months from the date of issue of this notice. Extension requests may be filed before the deadline.\n\nGoods and services: Class 25: knitted outerwear and headwear.\n\nCompanion application, serial 97/395,547.\n\nTrademark examining attorneys communicate by electronic mail; replies are filed through the electronic system."
+    }
+  ],
+  "label": {
+    "kind": "positive",
+    "actionTypeCode": "US.TM.NOA.ISSUED",
+    "ipType": "TRADEMARK",
+    "office": "US",
+    "recognition": {
+      "expected": "titlePhrase",
+      "signals": [
+        {
+          "kind": "titlePhrase",
+          "value": "Notice of Allowance",
+          "span": {
+            "part": "email.subject",
+            "start": 0,
+            "end": 19,
+            "text": "Notice of Allowance"
+          }
+        }
+      ]
+    },
+    "baseDate": {
+      "kind": "notificationDate",
+      "value": "2026-04-20",
+      "span": {
+        "part": "attachment.0",
+        "start": 116,
+        "end": 127,
+        "text": "20 Apr 2026"
+      }
+    },
+    "fields": [
+      {
+        "name": "statementOfUsePeriod",
+        "value": "P6M",
+        "span": {
+          "part": "attachment.0",
+          "start": 260,
+          "end": 268,
+          "text": "6 months"
+        }
+      },
+      {
+        "name": "markText",
+        "value": "NOVIQUARTZ",
+        "span": {
+          "part": "attachment.0",
+          "start": 93,
+          "end": 103,
+          "text": "NOVIQUARTZ"
+        }
+      }
+    ],
+    "assetMatch": {
+      "numberKind": "serialNumber",
+      "normalised": "97410217",
+      "span": {
+        "part": "email.subject",
+        "start": 29,
+        "end": 38,
+        "text": "97/410217"
+      },
+      "distractors": [
+        {
+          "numberKind": "serialNumber",
+          "normalised": "97395547",
+          "span": {
+            "part": "attachment.0",
+            "start": 455,
+            "end": 465,
+            "text": "97/395,547"
+          }
+        }
+      ]
+    },
+    "variant": [
+      "multi-number",
+      "day-month-date",
+      "attachment"
+    ]
+  }
+}

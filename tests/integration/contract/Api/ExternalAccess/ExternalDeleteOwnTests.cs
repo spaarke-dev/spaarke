@@ -20,6 +20,7 @@ using Sprk.Bff.Api.Tests.AccessControl;
 using Sprk.Bff.Api.Tests.TestInfrastructure;
 using Xunit;
 using static Sprk.Bff.Api.Infrastructure.ExternalAccess.ExternalDataService;
+using DeleteOwnEndpoints = Sprk.Bff.Api.Api.ExternalAccess.ExternalProjectDataEndpoints;
 
 namespace Sprk.Bff.Api.Tests.Api.ExternalAccess;
 
@@ -239,7 +240,7 @@ public sealed class ExternalDeleteOwnTests : IClassFixture<ExternalDeleteOwnTest
               "_sprk_relatedproject_value": ""
             }
             """);
-        var row = doc.RootElement.EnumerateObject().ToDictionary(p => p.Name, p => p.Value.Clone());
+        var row = WithEveryColumn(doc.RootElement.EnumerateObject().ToDictionary(p => p.Name, p => p.Value.Clone()));
 
         var target = ParseDeleteTarget(DeletableKind.Document, row);
 
@@ -249,9 +250,32 @@ public sealed class ExternalDeleteOwnTests : IClassFixture<ExternalDeleteOwnTest
         foreach (var garbled in new[] { "\"not-a-guid\"", "42", "true" })
         {
             using var bad = JsonDocument.Parse($$"""{ "_sprk_relatedmatter_value": {{garbled}}, "_sprk_project_value": "{{RecordA}}" }""");
-            ParseDeleteTarget(DeletableKind.Document, bad.RootElement.EnumerateObject().ToDictionary(p => p.Name, p => p.Value.Clone()))
+            ParseDeleteTarget(DeletableKind.Document, WithEveryColumn(bad.RootElement.EnumerateObject().ToDictionary(p => p.Name, p => p.Value.Clone())))
                 .HasUnreadableParentLink.Should().BeTrue($"{garbled} is present but not a GUID");
         }
+    }
+
+    /// <summary>
+    /// Fix round 3d: the Web API returns every selected lookup, an unset one as an explicit null, and a column the row does not
+    /// carry reads as unreadable. This adds an explicit null for every column the document delete-target read selects that
+    /// <paramref name="row"/> does not name.
+    /// </summary>
+    private static Dictionary<string, JsonElement> WithEveryColumn(Dictionary<string, JsonElement> row)
+    {
+        var url = Uri.UnescapeDataString(BuildDeleteTargetUrl("https://org.test/api/data/v9.2", DeletableKind.Document, Guid.NewGuid()));
+        foreach (var column in url.Split("$select=")[1].Split('&')[0].Split(','))
+            row.TryAdd(column, JsonDocument.Parse("null").RootElement.Clone());
+        return row;
+    }
+
+    [Fact(DisplayName = "130-0 fix3d ParseDeleteTarget (must fire): a parent lookup the document delete-target read did not return refuses the delete")]
+    public void ParseDeleteTarget_AParentColumnNotReturned_IsUnreadable()
+    {
+        using var doc = JsonDocument.Parse($$"""{ "_sprk_createdbycontact_value": "{{CallerContact}}", "_sprk_project_value": "{{RecordA}}" }""");
+        var partial = doc.RootElement.EnumerateObject().ToDictionary(p => p.Name, p => p.Value.Clone());
+
+        ParseDeleteTarget(DeletableKind.Document, partial).HasUnreadableParentLink.Should().BeTrue("the other parent lookups were not returned");
+        ParseDeleteTarget(DeletableKind.Document, WithEveryColumn(partial)).HasUnreadableParentLink.Should().BeFalse("control: explicit nulls");
     }
 
     [Fact]
@@ -865,6 +889,28 @@ public sealed class ExternalDeleteOwnTests : IClassFixture<ExternalDeleteOwnTest
         _fixture.Steps.Should().BeEmpty("neither the file nor the row is deleted");
     }
 
+    // uac-r2 task 191h fix round 1 (F1): a to-do or event the external lists hide (THE external visibility predicate) is not
+    // deleted either: Hidden and Undecided are the uniform 403, a decision that could not be made is the 503.
+
+    [Theory]
+    [InlineData("todos", LiveParentDecision.Withheld, HttpStatusCode.Forbidden, "sdap.access.deny.delete_own")]
+    [InlineData("todos", LiveParentDecision.Unavailable, HttpStatusCode.ServiceUnavailable, "sdap.access.delete_own_unavailable")]
+    [InlineData("events", LiveParentDecision.Withheld, HttpStatusCode.Forbidden, "sdap.access.deny.delete_own")]
+    [InlineData("events", LiveParentDecision.Unavailable, HttpStatusCode.ServiceUnavailable, "sdap.access.delete_own_unavailable")]
+    public async Task Task191h_ARowTheExternalListsHide_IsRefused_AndNothingIsDeleted(
+        string segment, LiveParentDecision decision, HttpStatusCode expected, string reasonCode)
+    {
+        var id = _fixture.Seed(KindOf(segment), contact: CallerContact, parents: Project(RecordA));
+        _fixture.Principal = ContactOn(RecordA, ExternalAccessLevel.Collaborate);
+        _fixture.Data.ExternalVisibility[(KindOf(segment), id)] = decision;
+
+        using var response = await Delete(segment, id);
+
+        response.StatusCode.Should().Be(expected);
+        ProblemCode(await response.Content.ReadAsStringAsync()).Should().Be(reasonCode);
+        _fixture.Exists(KindOf(segment), id).Should().BeTrue("nothing is deleted");
+    }
+
     [Fact]
     public async Task RequesterReadFault_OnAServiceRequestParent_Is503_AndNothingIsDeleted()
     {
@@ -971,11 +1017,13 @@ public sealed class ExternalDeleteOwnTests : IClassFixture<ExternalDeleteOwnTest
 
     [Theory]
     [InlineData(DeletableKind.Document, "sprk_documents",
-        "_sprk_createdbyperson_value,_sprk_createdbycontact_value,_sprk_project_value,_sprk_matter_value,_sprk_workassignment_value,_sprk_relatedservicerequest_value,_sprk_invoice_value,_sprk_relatedproject_value,_sprk_relatedmatter_value,_sprk_relatedworkassignment_value")]
+        "_sprk_createdbyperson_value,_sprk_createdbycontact_value,_sprk_project_value,_sprk_matter_value,_sprk_workassignment_value,_sprk_relatedservicerequest_value,_sprk_invoice_value,_sprk_relatedproject_value,_sprk_relatedmatter_value,_sprk_relatedworkassignment_value,_sprk_relatedinvoice_value,_sprk_parentdocument_value,_sprk_relatedagreement_value,_sprk_relatedcommunication_value,_sprk_relatedevent_value,_sprk_relatedtodo_value")]
     [InlineData(DeletableKind.Todo, "sprk_todos",
-        "_sprk_createdbyperson_value,_sprk_createdbycontact_value,_sprk_regardingproject_value,_sprk_regardingmatter_value,_sprk_regardingworkassignment_value")]
+        "_sprk_createdbyperson_value,_sprk_createdbycontact_value,_sprk_regardingproject_value,_sprk_regardingmatter_value,_sprk_regardingworkassignment_value,_sprk_regardinginvoice_value,_sprk_regardingagreement_value,_sprk_regardinganalysis_value,_sprk_regardingcommunication_value,_sprk_regardingdocument_value,_sprk_regardingevent_value,_sprk_regardingservicerequest_value")]
     [InlineData(DeletableKind.Event, "sprk_events",
-        "_sprk_createdbyperson_value,_sprk_createdbycontact_value,_sprk_regardingproject_value,_sprk_regardingmatter_value,_sprk_regardingworkassignment_value")]
+        "_sprk_createdbyperson_value,_sprk_createdbycontact_value,_sprk_regardingproject_value,_sprk_regardingmatter_value,_sprk_regardingworkassignment_value,_sprk_regardinginvoice_value,_sprk_regardingagreement_value,_sprk_regardinganalysis_value,_sprk_regardingcommunication_value,_sprk_regardingevent_value,_sprk_regardingservicerequest_value")]
+    // ebilling-r1 task 130-0 fix round 2 (F1): and every invoice link column the table has (InvoiceLinks), not already selected.
+    // F3b fix round 1: and every filing edge column the invoice ancestor walk follows (InvoiceLinks.ParentValueColumnsOf), not already selected.
     public void DeleteTargetUrl_SelectsBothStampsAndEveryParentLookup(DeletableKind kind, string entitySet, string select)
     {
         BuildDeleteTargetUrl("https://org.test/api/data/v9.2", kind, RecordA)
@@ -1001,6 +1049,8 @@ public sealed class ExternalDeleteOwnTests : IClassFixture<ExternalDeleteOwnTest
         {
             Project(RecordA), new DeleteTargetParent(DocumentParentKind.ServiceRequest, RequestA),
         });
+        // F3b fix round 1: the request the document is filed under was walked and links to no invoice (must not fire).
+        target.InvoiceLinks.Should().BeEmpty();
 
         (await NewService(new StatusHandler(HttpStatusCode.NotFound)).GetDeleteTargetAsync(DeletableKind.Todo, RecordB))
             .Should().BeNull();
@@ -1475,6 +1525,216 @@ public sealed class ExternalDeleteOwnTests : IClassFixture<ExternalDeleteOwnTest
     // Helpers
     // =====================================================================
 
+    // =====================================================================
+    // D-58 review F2 (item 2): the row decision's consumers are exhaustive and fail closed. An outcome or a row decision no
+    // switch names (a future one) is a refusal, never a pass; a parent fault with no response is the delete-own 503.
+    // =====================================================================
+
+    private static int? StatusOf(Microsoft.AspNetCore.Http.IResult? result) =>
+        (result as Microsoft.AspNetCore.Http.IStatusCodeHttpResult)?.StatusCode;
+
+    [Fact]
+    public void RowDecision_AnUnknownOutcome_IsRefusedByTheRoute_AndOffersNoDelete()
+    {
+        var unknown = (DeleteOwnEndpoints.DeleteOwnRowOutcome)99;
+
+        StatusOf(DeleteOwnEndpoints.DeleteOwnRefusal(new(unknown), DeletableKind.Document, Guid.NewGuid(), NullLogger.Instance))
+            .Should().Be(403, "an outcome the route does not name never proceeds to the delete");
+        DeleteOwnEndpoints.OffersDelete(unknown).Should().BeFalse();
+    }
+
+    [Fact]
+    public void RowDecision_Allowed_ProceedsAndOffersDelete()
+    {
+        DeleteOwnEndpoints.DeleteOwnRefusal(new(DeleteOwnEndpoints.DeleteOwnRowOutcome.Allowed), DeletableKind.Document,
+            Guid.NewGuid(), NullLogger.Instance).Should().BeNull();
+        DeleteOwnEndpoints.OffersDelete(DeleteOwnEndpoints.DeleteOwnRowOutcome.Allowed).Should().BeTrue();
+    }
+
+    [Fact]
+    public void RowDecision_AParentFaultWithoutAResponse_IsTheDeleteOwn503()
+    {
+        StatusOf(DeleteOwnEndpoints.DeleteOwnRefusal(new(DeleteOwnEndpoints.DeleteOwnRowOutcome.ParentUnavailable),
+                DeletableKind.Document, Guid.NewGuid(), NullLogger.Instance))
+            .Should().Be(503);
+    }
+
+    [Fact]
+    public void RowDeleteDecision_AnUnknownValue_IsDenied_AndTheKnownOnesMapAsBefore()
+    {
+        DeleteOwnEndpoints.OutcomeOf((DeleteOwnEndpoints.RowDeleteDecision)99)
+            .Should().Be(DeleteOwnEndpoints.DeleteOwnRowOutcome.RowDeleteDenied, "a row decision no arm names is never Allowed");
+        DeleteOwnEndpoints.OutcomeOf(DeleteOwnEndpoints.RowDeleteDecision.Allowed).Should().Be(DeleteOwnEndpoints.DeleteOwnRowOutcome.Allowed);
+        DeleteOwnEndpoints.OutcomeOf(DeleteOwnEndpoints.RowDeleteDecision.Denied).Should().Be(DeleteOwnEndpoints.DeleteOwnRowOutcome.RowDeleteDenied);
+        DeleteOwnEndpoints.OutcomeOf(DeleteOwnEndpoints.RowDeleteDecision.Unavailable)
+            .Should().Be(DeleteOwnEndpoints.DeleteOwnRowOutcome.RowDeleteUnavailable);
+    }
+
+    // =====================================================================
+    // D-58 review F2 (item 4): list ↔ DELETE parity. In ONE host, the document list's per-row canDelete and the delete route
+    // answer the same row the same way: true with 204, false with 403. Both read the row from the same Web API row
+    // (Fixture.SeedListed), through the production parse, rule input and secure flags.
+    // =====================================================================
+
+    private static readonly Guid InvoiceOnRecordB = Guid.Parse("a0320000-0000-4000-8000-0000000000e1");
+    private static readonly Guid LinkedOnlyMatter = Guid.Parse("a0320000-0000-4000-8000-0000000000e2");
+    private static readonly Guid InvoiceOnProjectAndMatter = Guid.Parse("a0320000-0000-4000-8000-0000000000e3");
+
+    /// <summary>The row's canDelete on the project list, then the DELETE route's status, for the same caller and row.</summary>
+    private async Task<(bool? ListCanDelete, bool Listed, HttpStatusCode Delete)> ListThenDeleteAsync(Guid id)
+    {
+        using var client = _fixture.CreateAuthenticatedClient();
+        using var list = await client.GetAsync($"/api/v1/external/projects/{RecordA}/documents");
+        var body = await list.Content.ReadAsStringAsync();
+        list.StatusCode.Should().Be(HttpStatusCode.OK, body);
+        var row = JsonDocument.Parse(body).RootElement.GetProperty("value").EnumerateArray()
+            .Where(r => r.GetProperty("sprk_documentid").GetString() == id.ToString())
+            .Select(r => (JsonElement?)r).FirstOrDefault();
+        bool? canDelete = row is { } r && r.TryGetProperty("canDelete", out var v) ? v.GetBoolean() : null;
+
+        using var delete = await client.DeleteAsync($"/api/v1/external/documents/{id}");
+        return (canDelete, row is not null, delete.StatusCode);
+    }
+
+    [Fact]
+    public async Task Parity_TheCallersOwnRowOnlyOnTheRoot_IsTrue_AndDeletes()
+    {
+        _fixture.Principal = ContactOn(RecordA, ExternalAccessLevel.Collaborate);
+        var id = _fixture.SeedListed(null, CallerContact, (DocumentParentKind.Project, RecordA));
+
+        var (canDelete, listed, delete) = await ListThenDeleteAsync(id);
+
+        listed.Should().BeTrue();
+        canDelete.Should().BeTrue();
+        delete.Should().Be(HttpStatusCode.NoContent);
+    }
+
+    [Fact]
+    public async Task Parity_TheCallersOwnRowAlsoUnderAMatterItCannotRead_IsFalse_AndIs403()
+    {
+        // An open (not secure) matter, so the list shows the row; the route still needs Read on every parent.
+        _fixture.Principal = ContactOn(RecordA, ExternalAccessLevel.Collaborate);
+        _fixture.Data.RootIsSecure[(ExternalGrantRootType.Matter, Hidden)] = false;
+        var id = _fixture.SeedListed(null, CallerContact, (DocumentParentKind.Project, RecordA), (DocumentParentKind.Matter, Hidden));
+
+        var (canDelete, listed, delete) = await ListThenDeleteAsync(id);
+
+        listed.Should().BeTrue();
+        canDelete.Should().BeFalse();
+        delete.Should().Be(HttpStatusCode.Forbidden);
+        _fixture.Exists(DeletableKind.Document, id).Should().BeTrue();
+    }
+
+    [Fact]
+    public async Task Parity_TheCallersOwnRowWithAnInvoiceParent_IsTrue_AndDeletes()
+    {
+        _fixture.InvoiceHiding = InvoiceHidingStub.NoneHidden();
+        _fixture.Principal = Contact(
+            projects: new[] { CallerProjectAccess.FromLevel(RecordA, ExternalAccessLevel.Collaborate) },
+            matters: new Dictionary<Guid, AccessRights> { [RecordB] = ExternalAccessLevels.ToAccessRights(ExternalAccessLevel.Collaborate) });
+        _fixture.Data.InvoiceMatters[InvoiceOnRecordB] = RecordB;
+        _fixture.Data.LiveRoots[("sprk_invoice", InvoiceOnRecordB)] = new[] { (ExternalGrantRootType.Matter, RecordB) };
+        var id = _fixture.SeedListed(null, CallerContact, (DocumentParentKind.Project, RecordA), (DocumentParentKind.Invoice, InvoiceOnRecordB));
+
+        var (canDelete, listed, delete) = await ListThenDeleteAsync(id);
+
+        listed.Should().BeTrue();
+        canDelete.Should().BeTrue();
+        delete.Should().Be(HttpStatusCode.NoContent);
+    }
+
+    [Fact]
+    public async Task Parity_SomeoneElsesRow_IsFalse_AndIs403()
+    {
+        _fixture.Principal = ContactOn(RecordA, ExternalAccessLevel.Collaborate);
+        var id = _fixture.SeedListed(null, OtherContact, (DocumentParentKind.Project, RecordA));
+
+        var (canDelete, listed, delete) = await ListThenDeleteAsync(id);
+
+        listed.Should().BeTrue();
+        canDelete.Should().BeFalse();
+        delete.Should().Be(HttpStatusCode.Forbidden);
+    }
+
+    /// <summary>D-58 review F1 (item 1): a licensed user on project RecordA by its OWN grant, who reaches the secure matter
+    /// <see cref="LinkedOnlyMatter"/> only through its linked contact; the Workforce role lacks Delete on documents, so the delete
+    /// route's principal drops that matter. <see cref="InvoiceOnProjectAndMatter"/> names both RecordA (its Read) and the matter
+    /// (a live root).</summary>
+    private CallerPrincipal UserReachingTheMatterOnlyThroughTheLinkedContact()
+    {
+        _fixture.InvoiceHiding = InvoiceHidingStub.NoneHidden();
+        _fixture.WorkforceCeiling.Ceiling = CeilingRouteTestData.Without(
+            Sprk.Bff.Api.Api.ExternalAccess.WorkforceRoleCeilingGate.DocumentTable, AccessRights.Delete);
+        _fixture.Data.RootIsSecure[(ExternalGrantRootType.Matter, LinkedOnlyMatter)] = true;
+        _fixture.Data.InvoiceMatters[InvoiceOnProjectAndMatter] = LinkedOnlyMatter;
+        _fixture.Data.InvoiceProjects[InvoiceOnProjectAndMatter] = RecordA;
+        _fixture.Data.LiveRoots[("sprk_invoice", InvoiceOnProjectAndMatter)] = new[]
+        {
+            (ExternalGrantRootType.Matter, LinkedOnlyMatter), (ExternalGrantRootType.Project, RecordA),
+        };
+        var collaborate = ExternalAccessLevels.ToAccessRights(ExternalAccessLevel.Collaborate);
+        return new CallerPrincipal
+        {
+            Plane = CallerPrincipalPlane.Workforce,
+            SystemUserId = CallerUser,
+            ContactId = CallerContact,
+            Email = "licensed@customer.test",
+            ProjectAccess = new[] { CallerProjectAccess.FromLevel(RecordA, ExternalAccessLevel.Collaborate) },
+            MatterAccess = new Dictionary<Guid, AccessRights> { [LinkedOnlyMatter] = collaborate },
+            LinkedContactOnlyRights = new Dictionary<(ExternalGrantRootType, Guid), AccessRights>
+            {
+                [(ExternalGrantRootType.Matter, LinkedOnlyMatter)] = collaborate,
+            },
+            LinkedContactGrantsOpenRecords = true,
+        };
+    }
+
+    [Fact]
+    public async Task Parity_ARowWhoseLiveRootIsReadableOnlyThroughTheLinkedContact_IsFalse_AndIs403()
+    {
+        // Must fire (item 1): the systemuser's document on project RecordA, also under an invoice whose live root is the secure
+        // matter it reads only through its linked contact. The list shows it (the caller reads the matter); the delete route's
+        // narrower principal cannot (step 3), so the list must not offer Delete.
+        _fixture.Principal = UserReachingTheMatterOnlyThroughTheLinkedContact();
+        try
+        {
+            var id = _fixture.SeedListed(CallerUser, null,
+                (DocumentParentKind.Project, RecordA), (DocumentParentKind.Invoice, InvoiceOnProjectAndMatter));
+
+            var (canDelete, listed, delete) = await ListThenDeleteAsync(id);
+
+            listed.Should().BeTrue("the caller itself reads the matter through its linked contact");
+            canDelete.Should().BeFalse();
+            delete.Should().Be(HttpStatusCode.Forbidden);
+            _fixture.Exists(DeletableKind.Document, id).Should().BeTrue();
+        }
+        finally
+        {
+            _fixture.WorkforceCeiling.Reset();
+        }
+    }
+
+    [Fact]
+    public async Task Parity_TheSameCallersRowOnlyOnTheProject_IsTrue_AndDeletes()
+    {
+        // Must not fire (item 1's pair): the same caller and ceiling, a document only on the project it holds by its own grant.
+        _fixture.Principal = UserReachingTheMatterOnlyThroughTheLinkedContact();
+        try
+        {
+            var id = _fixture.SeedListed(CallerUser, null, (DocumentParentKind.Project, RecordA));
+
+            var (canDelete, listed, delete) = await ListThenDeleteAsync(id);
+
+            listed.Should().BeTrue();
+            canDelete.Should().BeTrue();
+            delete.Should().Be(HttpStatusCode.NoContent);
+        }
+        finally
+        {
+            _fixture.WorkforceCeiling.Reset();
+        }
+    }
+
     private async Task<HttpResponseMessage> Delete(string segment, Guid id)
     {
         using var client = _fixture.CreateAuthenticatedClient();
@@ -1597,13 +1857,38 @@ public sealed class ExternalDeleteOwnTests : IClassFixture<ExternalDeleteOwnTest
     }
 
     /// <summary>Answers a single-row GET with <paramref name="row"/> as its JSON body.</summary>
+    /// <summary>
+    /// The Web API over ONE stored row. The single-row read (<c>set(id)?$select=...</c>) answers <paramref name="row"/> projected through
+    /// <c>$select</c>, a selected column that is not set as an explicit null. ebilling-r1 task 130-0b F3b fix round 1: a by-key read of
+    /// another set (<c>set?$select=...&amp;$filter=xid eq a or ...</c>, the invoice ancestor walk's) answers each asked id as a row of that
+    /// set with every selected column an explicit null (it exists, links to no invoice and is filed under nothing).
+    /// </summary>
     private sealed class JsonRowHandler(IReadOnlyDictionary<string, object?> row) : HttpMessageHandler
     {
-        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct) =>
-            Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
+        {
+            var url = Uri.UnescapeDataString(request.RequestUri!.ToString());
+            var selected = System.Text.RegularExpressions.Regex.Match(url, @"\$select=([^&]*)").Groups[1].Value.Split(',');
+            object body;
+            if (System.Text.RegularExpressions.Regex.IsMatch(request.RequestUri.AbsolutePath, @"\([0-9a-fA-F-]{36}\)$"))
             {
-                Content = new StringContent(JsonSerializer.Serialize(row), System.Text.Encoding.UTF8, "application/json"),
+                body = selected.ToDictionary(c => c, c => row.TryGetValue(c, out var value) ? value : null);
+            }
+            else
+            {
+                var key = System.Text.RegularExpressions.Regex.Match(url, @"\$filter=(\w+) eq ").Groups[1].Value;
+                var ids = System.Text.RegularExpressions.Regex.Matches(url, $@"{key} eq ([0-9a-fA-F-]{{36}})").Select(m => m.Groups[1].Value);
+                body = new
+                {
+                    value = ids.Select(id => selected.ToDictionary(c => c, c => c == key ? (object?)id : null)).ToList(),
+                };
+            }
+
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new StringContent(JsonSerializer.Serialize(body), System.Text.Encoding.UTF8, "application/json"),
             });
+        }
     }
 
     // =====================================================================
@@ -1731,7 +2016,8 @@ public sealed class ExternalDeleteOwnTests : IClassFixture<ExternalDeleteOwnTest
             params DeleteTargetParent[] parents)
         {
             var id = Guid.NewGuid();
-            Data.Targets[(kind, id)] = new DeleteTarget(person, contact, parents);
+            // Task 130-0 fix round 2 (F1): no invoice link (links that were not read refuse the delete).
+            Data.Targets[(kind, id)] = new DeleteTarget(person, contact, parents, InvoiceLinks: Array.Empty<Guid>());
             if (kind == DeletableKind.Document)
                 AddDocument(id, DriveOf(id));
             return id;
@@ -1741,8 +2027,34 @@ public sealed class ExternalDeleteOwnTests : IClassFixture<ExternalDeleteOwnTest
         public Guid Seed(DeletableKind kind, Guid? contact, DeleteTargetParent parents, string driveId)
         {
             var id = Guid.NewGuid();
-            Data.Targets[(kind, id)] = new DeleteTarget(null, contact, new[] { parents });
+            Data.Targets[(kind, id)] = new DeleteTarget(null, contact, new[] { parents }, InvoiceLinks: Array.Empty<Guid>());
             AddDocument(id, driveId);
+            return id;
+        }
+
+        /// <summary>
+        /// D-58 review F2 (item 4): seeds a document the LIST and the DELETE route both read from one Web API row
+        /// (<see cref="DeleteOwnDataService.ListedDocuments"/>): stamped by <paramref name="person"/> / <paramref name="contact"/>,
+        /// filed under every one of <paramref name="filings"/> (every other parent column an explicit null). Its delete-own facts
+        /// are the production parse of that row.
+        /// </summary>
+        public Guid SeedListed(Guid? person, Guid? contact, params (DocumentParentKind Kind, Guid Id)[] filings)
+        {
+            var id = Guid.NewGuid();
+            var nil = JsonSerializer.SerializeToElement<string?>(null);
+            var row = new Dictionary<string, JsonElement>(StringComparer.Ordinal);
+            foreach (var column in GetDeletableBinding(DeletableKind.Document).Parents.Select(p => p.LookupValueAttribute)
+                         .Concat(DocumentRootLinks.SelectColumns)
+                         .Concat(ExternalMultiRootRule.LiveParentSelect("sprk_document")))
+                row[column] = nil;
+            foreach (var (kind, parent) in filings)
+                row[GetDocumentParentBinding(kind).LookupValueAttribute] = JsonSerializer.SerializeToElement(parent.ToString("D"));
+            row["_sprk_createdbyperson_value"] = JsonSerializer.SerializeToElement(person?.ToString("D"));
+            row["_sprk_createdbycontact_value"] = JsonSerializer.SerializeToElement(contact?.ToString("D"));
+
+            Data.ListedDocuments[id] = row;
+            Data.Targets[(DeletableKind.Document, id)] = ParseDeleteTarget(DeletableKind.Document, row);
+            AddDocument(id, DriveOf(id));
             return id;
         }
 
@@ -2021,9 +2333,117 @@ public sealed class ExternalDeleteOwnTests : IClassFixture<ExternalDeleteOwnTest
         /// <summary>Task 187: what the live-parent check answers per row (Readable when a test sets nothing).</summary>
         public ConcurrentDictionary<(DeletableKind Kind, Guid Id), LiveParentDecision> LiveParents { get; } = new();
 
-        public override Task<LiveParentDecision> CheckLiveParentsAsync(
+        /// <summary>
+        /// D-58 review F2 (item 4, the list ↔ DELETE parity tests): document rows as the Web API returns them, by id. A row here
+        /// is listed by <see cref="GetDocumentsAsync"/> and checked by <see cref="CheckLiveParentsAsync"/> the way the real
+        /// service does (the production rule input, secure flags and parse), so the list and the route decide on one row.
+        /// </summary>
+        public ConcurrentDictionary<Guid, Dictionary<string, JsonElement>> ListedDocuments { get; } = new();
+
+        /// <summary>Each live parent's roots (the live-parent read; a parent not listed is unresolved).</summary>
+        public ConcurrentDictionary<(string Table, Guid Id), IReadOnlyList<(ExternalGrantRootType Root, Guid Id)>> LiveRoots { get; } = new();
+
+        /// <summary>Each root's secure flag (a root not listed counts as secure).</summary>
+        public ConcurrentDictionary<(ExternalGrantRootType Root, Guid Id), bool> RootIsSecure { get; } = new();
+
+        public override Task<LiveParentRootsRead> GetLiveParentRootsAsync(
+            IReadOnlyCollection<(string Table, Guid Id)> parents, CancellationToken ct = default) =>
+            Task.FromResult(new LiveParentRootsRead(parents.Distinct()
+                .Where(p => LiveRoots.ContainsKey((p.Table.ToLowerInvariant(), p.Id)))
+                .ToDictionary(p => p, p => LiveRoots[(p.Table.ToLowerInvariant(), p.Id)])));
+
+        public override Task<NonSecureRootsRead> GetNonSecureRootsAsync(
+            IReadOnlyCollection<(ExternalGrantRootType Root, Guid Id)> roots, CancellationToken ct = default) =>
+            Task.FromResult(new NonSecureRootsRead(roots.Where(r => RootIsSecure.TryGetValue(r, out var secure) && !secure).ToHashSet()));
+
+        /// <summary>The production rule input of a listed row (its root links and its live parents' roots).</summary>
+        private async Task<ChildRowRoots> RuleRootsOfAsync(Dictionary<string, JsonElement> row, CancellationToken ct)
+        {
+            var parents = ExternalMultiRootRule.LiveParentsOf("sprk_document", row)
+                .Where(p => Guid.TryParse(p.LookupValue, out _))
+                .Select(p => (p.Table, Guid.Parse(p.LookupValue!)))
+                .ToList();
+            var read = await GetLiveParentRootsAsync(parents, ct);
+            var live = new LiveParentRoots(
+                read.Resolved.ToDictionary(kvp => (kvp.Key.Table.ToLowerInvariant(), kvp.Key.Id), kvp => kvp.Value),
+                isComplete: read.Resolved.Count == parents.Distinct().Count(), faulted: read.Faulted);
+            return DocumentRootLinks.From(row).RuleInput(live);
+        }
+
+        public override async Task<ExternalCollectionResponse<ExternalDocumentDto>> GetDocumentsAsync(
+            DocumentParentKind parentKind, Guid parentId, CallerPrincipal caller, CancellationToken ct = default)
+        {
+            var column = GetDocumentParentBinding(parentKind).LookupValueAttribute;
+            var listed = new List<ExternalDocumentDto>();
+            foreach (var (id, row) in ListedDocuments.OrderBy(d => d.Key))
+            {
+                if (!row.TryGetValue(column, out var value) || value.ValueKind != JsonValueKind.String
+                    || !Guid.TryParse(value.GetString(), out var filed) || filed != parentId)
+                    continue;
+
+                var roots = await RuleRootsOfAsync(row, ct);
+                var flags = await ReadSecureRootFlagsAsync(caller, new[] { (IEnumerable<(ExternalGrantRootType, string?)>)roots }, ct);
+                if (!ExternalMultiRootRule.ChildRowReadable(caller, flags, roots))
+                    continue; // hidden by the list's own multi-root rule, as the real read hides it
+
+                listed.Add(new ExternalDocumentDto
+                {
+                    SprkDocumentid = id.ToString(),
+                    SprkName = $"Doc {id:N}",
+                    InvoiceLinks = InvoiceLinksOf("sprk_document", row),
+                    DeleteTarget = ParseDeleteTarget(DeletableKind.Document, row),
+                    RuleRoots = roots,
+                });
+            }
+
+            return new ExternalCollectionResponse<ExternalDocumentDto> { Value = listed };
+        }
+
+        public override async Task<LiveParentDecision> CheckLiveParentsAsync(
+            DeletableKind kind, Guid id, CallerPrincipal caller, CancellationToken ct = default)
+        {
+            if (kind == DeletableKind.Document && ListedDocuments.TryGetValue(id, out var row))
+            {
+                // As the real check: the row's rule input, the secure flags read for THIS caller.
+                var roots = await RuleRootsOfAsync(row, ct);
+                var flags = await ReadSecureRootFlagsAsync(caller, new[] { (IEnumerable<(ExternalGrantRootType, string?)>)roots }, ct);
+                return ExternalMultiRootRule.ChildRowReadable(caller, flags, roots)
+                    ? LiveParentDecision.Readable
+                    : LiveParentDecision.Withheld;
+            }
+
+            return LiveParents.TryGetValue((kind, id), out var decision) ? decision : LiveParentDecision.Readable;
+        }
+
+        /// <summary>uac-r2 task 191h fix round 1: what the external visibility write gate answers per row (Readable when a test sets
+        /// nothing; the gate itself is pinned by <c>ExternalListVisibilityTests</c> over the real predicate).</summary>
+        public ConcurrentDictionary<(DeletableKind Kind, Guid Id), LiveParentDecision> ExternalVisibility { get; } = new();
+
+        public override Task<LiveParentDecision> CheckExternalVisibilityAsync(
             DeletableKind kind, Guid id, CallerPrincipal caller, CancellationToken ct = default) =>
-            Task.FromResult(LiveParents.TryGetValue((kind, id), out var decision) ? decision : LiveParentDecision.Readable);
+            Task.FromResult(ExternalVisibility.TryGetValue((kind, id), out var decision) ? decision : LiveParentDecision.Readable);
+
+        /// <summary>ebilling-r1 task 093 fix round 1 (review 2 F2): an invoice's parents (its matter) as a delete-own row filed under the
+        /// invoice reads them. An invoice not listed does not exist.</summary>
+        public ConcurrentDictionary<Guid, Guid> InvoiceMatters { get; } = new();
+
+        /// <summary>A fault for the invoice-parent read (the real read throws <see cref="DataverseUnavailableException"/>).</summary>
+        public Exception? InvoiceParentsFault { get; set; }
+
+        /// <summary>D-58 review F1: an invoice's project, beside (or instead of) its matter.</summary>
+        public ConcurrentDictionary<Guid, Guid> InvoiceProjects { get; } = new();
+
+        public override Task<(Guid? MatterId, Guid? ProjectId, Guid? WorkAssignmentId)?> GetInvoiceParentsAsync(
+            Guid invoiceId, CancellationToken ct = default)
+        {
+            if (InvoiceParentsFault is { } fault)
+                return Task.FromException<(Guid?, Guid?, Guid?)?>(fault);
+            var hasMatter = InvoiceMatters.TryGetValue(invoiceId, out var matter);
+            var hasProject = InvoiceProjects.TryGetValue(invoiceId, out var project);
+            return Task.FromResult<(Guid?, Guid?, Guid?)?>(hasMatter || hasProject
+                ? (hasMatter ? matter : null, hasProject ? project : null, null)
+                : null);
+        }
 
         public ConcurrentDictionary<Guid, Guid> Requesters { get; } = new();
 
@@ -2062,7 +2482,14 @@ public sealed class ExternalDeleteOwnTests : IClassFixture<ExternalDeleteOwnTest
             ServiceRequestDeletes.Clear();
             Targets.Clear();
             LiveParents.Clear();
+            ListedDocuments.Clear();
+            LiveRoots.Clear();
+            RootIsSecure.Clear();
             Requesters.Clear();
+            ServiceRequestInvoices.Clear();
+            InvoiceMatters.Clear();
+            InvoiceProjects.Clear();
+            InvoiceParentsFault = null;
             States.Clear();
             Volatile.Write(ref _requesterAndStateReads, 0);
             StateFault = null;
@@ -2126,5 +2553,11 @@ public sealed class ExternalDeleteOwnTests : IClassFixture<ExternalDeleteOwnTest
                 return Task.FromException<Guid?>(fault);
             return Task.FromResult(Requesters.TryGetValue(serviceRequestId, out var requester) ? requester : (Guid?)null);
         }
+
+        /// <summary>ebilling-r1 task 130-0 F3b: service request id → the invoices it links to. Absent = none.</summary>
+        public ConcurrentDictionary<Guid, Guid[]> ServiceRequestInvoices { get; } = new();
+
+        public override Task<Guid[]> GetServiceRequestInvoiceLinksAsync(Guid serviceRequestId, CancellationToken ct = default) =>
+            Task.FromResult(ServiceRequestInvoices.TryGetValue(serviceRequestId, out var links) ? links : Array.Empty<Guid>());
     }
 }

@@ -1,0 +1,404 @@
+using System.Text;
+using NodaTime;
+using Spaarke.Rules.Canonical;
+using Spaarke.Rules.Model;
+
+namespace Spaarke.Rules.Plans;
+
+/// <summary>The Action that triggered a run, as the plan names it.</summary>
+public sealed record PlanSource
+{
+    /// <summary>The id of the Action as the host knows it. Opaque to the core; hashed into every intent id.</summary>
+    public required string ActionId { get; init; }
+
+    /// <summary>The Action type code (<c>US.PAT.OA.NONFINAL.MAILED</c>).</summary>
+    public required string ActionTypeCode { get; init; }
+}
+
+/// <summary>What a <see cref="PlanDiagnostic"/> reports. Closed.</summary>
+/// <remarks>
+/// Every kind but <see cref="NotStarted"/> means "no intent, review this": a host shows it for review. <see cref="NotStarted"/> is
+/// informational: a host must not treat it as a review item or as blocking (review R4c-7).
+/// </remarks>
+public enum PlanDiagnosticKind
+{
+    /// <summary>A fact the rule needs is missing: "cannot evaluate", naming it, with no intent and no default (FR-03).</summary>
+    MissingFact,
+
+    /// <summary>A Unique hit policy matched more than one rule: a conflict, with no intents (FR-03).</summary>
+    HitPolicyConflict,
+
+    /// <summary>
+    /// The roll had to judge a day outside the calendar's coverage: the computed date is known, there is no due date, and nothing is
+    /// guessed (FR-02; task 104 <c>DateOutcome.OutsideCalendarCoverage</c>). Surfaced for review; no intent.
+    /// </summary>
+    OutsideCalendarCoverage,
+
+    /// <summary>
+    /// The rule content cannot be evaluated as written (an unknown calendar or parameter, a fiction with no entry for the date, an
+    /// operator or anchor not evaluated in R1, two versions in force on one date). A content defect, reported, never a crash (task 104
+    /// hand-off); no intent.
+    /// </summary>
+    ContentDefect,
+
+    /// <summary>
+    /// Informational, not for review and not blocking: a CycleSchedule rule was triggered by its start Action while the right was at a
+    /// stage outside the rule's start stages, so the series did not start and nothing is planned for it (parameter 10; review R4c-7,
+    /// G207-15). Carries the rule, the start Action type, the right's stage and the start stages
+    /// (<see cref="PlanDiagnostic.ActionTypeCode"/>, <see cref="PlanDiagnostic.StageCode"/>,
+    /// <see cref="PlanDiagnostic.StartStageCodes"/>), so a reader can see why. Used only for a start refused by its stage gate.
+    /// </summary>
+    NotStarted,
+}
+
+/// <summary>
+/// A reason the run produced no intent, or fewer than expected. Reported in the plan, never thrown (FR-03). Hosts treat every kind as
+/// an item to review except <see cref="PlanDiagnosticKind.NotStarted"/>, which is information only and never blocks.
+/// </summary>
+public sealed record PlanDiagnostic
+{
+    /// <summary>What happened.</summary>
+    public required PlanDiagnosticKind Kind { get; init; }
+
+    /// <summary>A short explanation, in English, for a log or a preview.</summary>
+    public required string Message { get; init; }
+
+    /// <summary>The rule concerned, when one is.</summary>
+    public string? RuleKey { get; init; }
+
+    /// <summary>The member concerned, when one is.</summary>
+    public string? MemberKey { get; init; }
+
+    /// <summary>The missing facts, in the order they were asked for. At least one for <see cref="PlanDiagnosticKind.MissingFact"/>.</summary>
+    public required IReadOnlyList<string> MissingFacts { get; init; }
+
+    /// <summary>The start Action type code. Set for <see cref="PlanDiagnosticKind.NotStarted"/> only; absent otherwise.</summary>
+    public string? ActionTypeCode { get; init; }
+
+    /// <summary>The right's stage when the start was refused. Set for <see cref="PlanDiagnosticKind.NotStarted"/> only; absent otherwise.</summary>
+    public string? StageCode { get; init; }
+
+    /// <summary>
+    /// The stages the rule starts at, in the rule's order. Set (at least one) for <see cref="PlanDiagnosticKind.NotStarted"/> only;
+    /// absent otherwise.
+    /// </summary>
+    public IReadOnlyList<string>? StartStageCodes { get; init; }
+}
+
+/// <summary>
+/// The evaluator's output (FR-03): the intents a rule run decided, in declared order, with the derivation of each, and the reasons
+/// it decided nothing where it could not. A pure value: identical inputs give a byte-identical canonical JSON (<see cref="PlanJson"/>).
+/// </summary>
+/// <remarks>
+/// <para>The plan carries no clock reading and no run id. "Evaluated at" is <see cref="AsOf"/>, the date the evaluator was given;
+/// the run id and the wall-clock time are the executor's stamps (design 7.3).</para>
+/// <para>Record equality compares the lists by reference. Compare plans through <see cref="PlanJson.Canonical"/>.</para>
+/// </remarks>
+public sealed record OutcomePlan
+{
+    /// <summary>The plan schema version this code reads and writes.</summary>
+    public const string SupportedSchemaVersion = "1.0";
+
+    /// <summary>The plan schema version. Always <see cref="SupportedSchemaVersion"/>.</summary>
+    public required string SchemaVersion { get; init; }
+
+    /// <summary>The Action that triggered the run.</summary>
+    public required PlanSource Source { get; init; }
+
+    /// <summary>The as-of date the evaluator was given (the "evaluated at" stamp, as an office-local date).</summary>
+    public required LocalDate AsOf { get; init; }
+
+    /// <summary>The release the rules came from, when they came from one.</summary>
+    public string? Release { get; init; }
+
+    /// <summary>The engine version that produced the plan (stamp, design 7.3).</summary>
+    public required string EngineVersion { get; init; }
+
+    /// <summary>The calendar versions the dates were rolled with (<c>USPTO 2027.1</c>), in the order the evaluator lists them.</summary>
+    public required IReadOnlyList<string> CalendarVersions { get; init; }
+
+    /// <summary>The intents in declared order. The executor applies them in this order (design 8.2).</summary>
+    public required IReadOnlyList<PlanIntent> Intents { get; init; }
+
+    /// <summary>
+    /// Why the run decided nothing, or less, where it could not; and, information only, where a cycle did not start
+    /// (<see cref="PlanDiagnosticKind.NotStarted"/>, never for review). In evaluation order, so the same inputs give the same list.
+    /// </summary>
+    public required IReadOnlyList<PlanDiagnostic> Diagnostics { get; init; }
+
+    /// <summary>
+    /// Checks the invariants a plan must keep, so a plan that is written or read is one the executor can claim: every intent id is
+    /// the id <see cref="IntentId.Compute(string, PlanRuleReference, IntentKind, string)"/> gives for its fields, no id repeats, each
+    /// rule reference has a well-formed content hash, the gates and field combinations of each kind are consistent, and every
+    /// intent carries a trace.
+    /// </summary>
+    /// <exception cref="PlanModelException">An invariant is broken; the pointer names the value.</exception>
+    public void Validate()
+    {
+        if (!string.Equals(SchemaVersion, SupportedSchemaVersion, StringComparison.Ordinal))
+        {
+            throw new PlanModelException("/schemaVersion", "The plan schema version must be '" + SupportedSchemaVersion + "'.");
+        }
+
+        RequireText(Source.ActionId, "/source/actionId");
+        RequireText(Source.ActionTypeCode, "/source/actionTypeCode");
+        RequireText(EngineVersion, "/engineVersion");
+
+        var seen = new Dictionary<string, int>(StringComparer.Ordinal);
+        for (var i = 0; i < Intents.Count; i++)
+        {
+            var pointer = "/intents/" + i.ToString(System.Globalization.CultureInfo.InvariantCulture);
+            var intent = Intents[i];
+            ValidateIntent(intent, pointer);
+
+            if (seen.TryGetValue(intent.IntentId, out var first))
+            {
+                throw new PlanModelException(
+                    pointer + "/intentId",
+                    "The intent id repeats intent " + first.ToString(System.Globalization.CultureInfo.InvariantCulture)
+                    + ": two intents of one kind from one rule and version need different member keys.");
+            }
+
+            seen.Add(intent.IntentId, i);
+        }
+
+        for (var i = 0; i < Diagnostics.Count; i++)
+        {
+            var pointer = "/diagnostics/" + i.ToString(System.Globalization.CultureInfo.InvariantCulture);
+            var diagnostic = Diagnostics[i];
+            RequireText(diagnostic.Message, pointer + "/message");
+            if (diagnostic.Kind == PlanDiagnosticKind.MissingFact && diagnostic.MissingFacts.Count == 0)
+            {
+                throw new PlanModelException(pointer + "/missingFacts", "A missing-fact diagnostic names at least one fact.");
+            }
+
+            RequireEach(diagnostic.MissingFacts, pointer + "/missingFacts");
+            ValidateNotStarted(diagnostic, pointer);
+        }
+
+        // Each element, not only the count: a null or blank entry would pass here and be refused by PlanJson.Parse, or render as an
+        // empty name in an explanation (Wave 3a review).
+        RequireEach(CalendarVersions, "/calendarVersions");
+    }
+
+    /// <summary>A not-started diagnostic names its rule, start Action, stage and start stages; no other kind carries the last three.</summary>
+    private static void ValidateNotStarted(PlanDiagnostic diagnostic, string pointer)
+    {
+        if (diagnostic.Kind != PlanDiagnosticKind.NotStarted)
+        {
+            if (diagnostic.ActionTypeCode is not null || diagnostic.StageCode is not null || diagnostic.StartStageCodes is not null)
+            {
+                throw new PlanModelException(pointer, "actionTypeCode, stageCode and startStageCodes belong to a NotStarted diagnostic only.");
+            }
+
+            return;
+        }
+
+        RequireText(diagnostic.RuleKey, pointer + "/ruleKey");
+        RequireText(diagnostic.ActionTypeCode, pointer + "/actionTypeCode");
+        RequireText(diagnostic.StageCode, pointer + "/stageCode");
+        if (diagnostic.StartStageCodes is not { Count: > 0 } stages)
+        {
+            throw new PlanModelException(pointer + "/startStageCodes", "A NotStarted diagnostic names at least one start stage.");
+        }
+
+        RequireEach(stages, pointer + "/startStageCodes");
+        if (diagnostic.MissingFacts.Count > 0)
+        {
+            throw new PlanModelException(pointer + "/missingFacts", "A NotStarted diagnostic names no missing fact.");
+        }
+    }
+
+    private void ValidateIntent(PlanIntent intent, string pointer)
+    {
+        var rule = intent.Trace.Rule;
+        RequireText(rule.RuleKey, pointer + "/trace/rule/ruleKey");
+        if (rule.Version < 1)
+        {
+            throw new PlanModelException(pointer + "/trace/rule/version", "The rule version is 1 or more.");
+        }
+
+        if (!ContentHash.IsWellFormed(rule.ContentHash))
+        {
+            throw new PlanModelException(pointer + "/trace/rule/contentHash", "The content hash is 'sha256:' and 64 lowercase hex digits.");
+        }
+
+        RequireText(intent.MemberKey, pointer + "/memberKey");
+        if (!Enum.IsDefined(intent.Gate))
+        {
+            throw new PlanModelException(pointer + "/gate", "The gate is Auto, Confirm, Draft or Manual.");
+        }
+
+        if (intent.Trace.Steps.Count == 0 && intent.Trace.Facts.Count == 0)
+        {
+            throw new PlanModelException(pointer + "/trace", "A trace names at least one step or one fact.");
+        }
+
+        var expected = IntentId.Compute(Source.ActionId, rule, intent.Kind, intent.MemberKey);
+        if (!string.Equals(intent.IntentId, expected, StringComparison.Ordinal))
+        {
+            throw new PlanModelException(
+                pointer + "/intentId",
+                "The intent id is not the id of its source Action, rule key, rule version, kind and member key (expected " + expected + ").");
+        }
+
+        switch (intent)
+        {
+            case CreateTaskIntent task:
+                RequireText(task.TypeCode, pointer + "/typeCode");
+                if (task.EventKind == PlanEventKind.Task && task.DueDate is null)
+                {
+                    throw new PlanModelException(pointer + "/dueDate", "A Task has a due date; with none, the plan reports a diagnostic instead of an intent.");
+                }
+
+                if (task.EventKind == PlanEventKind.SystemAction && task.BaseDate is null)
+                {
+                    throw new PlanModelException(pointer + "/baseDate", "A system Action has a base date.");
+                }
+
+                break;
+
+            case CloseTaskIntent close:
+                if (close.TaskTypes.Count == 0)
+                {
+                    throw new PlanModelException(pointer + "/taskTypes", "A close names at least one Task type.");
+                }
+
+                RequireEach(close.TaskTypes, pointer + "/taskTypes");
+
+                if (close.Disposition == CloseDisposition.Close && close.Outcome is null)
+                {
+                    throw new PlanModelException(pointer + "/outcome", "A close records an outcome.");
+                }
+
+                if (close.Disposition == CloseDisposition.Supersede && close.Outcome is not null)
+                {
+                    throw new PlanModelException(pointer + "/outcome", "A supersede records no outcome.");
+                }
+
+                break;
+
+            case UpdateFieldIntent update:
+                RequireText(update.Field, pointer + "/field");
+                var isDate = update.ValueKind == RuleValueKind.Date;
+                if (isDate && (update.DateValue is null || update.Value is not null))
+                {
+                    throw new PlanModelException(pointer + "/dateValue", "A date field write carries dateValue and no value.");
+                }
+
+                if (!isDate && (update.Value is null || update.DateValue is not null))
+                {
+                    throw new PlanModelException(pointer + "/value", "A field write that is not a date carries value and no dateValue.");
+                }
+
+                break;
+
+            case CreateRecordIntent record:
+                RequireText(record.RecordKind, pointer + "/recordKind");
+                RequireText(record.Relation, pointer + "/relation");
+                break;
+
+            case CreateFamilyMembersIntent family:
+                RequireText(family.Purpose, pointer + "/purpose");
+                RequireText(family.Relation, pointer + "/relation");
+                if (family.Members.Count == 0)
+                {
+                    throw new PlanModelException(pointer + "/members", "A family has at least one member.");
+                }
+
+                var memberKeys = new HashSet<string>(StringComparer.Ordinal);
+                for (var m = 0; m < family.Members.Count; m++)
+                {
+                    var memberPointer = pointer + "/members/" + m.ToString(System.Globalization.CultureInfo.InvariantCulture);
+                    RequireText(family.Members[m].MemberKey, memberPointer + "/memberKey");
+                    RequireText(family.Members[m].FilingTypeCode, memberPointer + "/filingTypeCode");
+                    if (!memberKeys.Add(family.Members[m].MemberKey))
+                    {
+                        throw new PlanModelException(memberPointer + "/memberKey", "A family member key repeats.");
+                    }
+                }
+
+                break;
+
+            case NotifyIntent notify:
+                RequireText(notify.Template, pointer + "/template");
+                RequireText(notify.RecipientRole, pointer + "/recipientRole");
+                break;
+
+            case EmailDraftIntent email:
+                RequireText(email.Template, pointer + "/template");
+                RequireText(email.RecipientRole, pointer + "/recipientRole");
+                if (email.Gate is not (ContentGate.Draft or ContentGate.Manual))
+                {
+                    throw new PlanModelException(pointer + "/gate", "An email is a draft for a person to release: its gate is Draft or Manual, never Auto or Confirm (D-DK-08).");
+                }
+
+                break;
+
+            case RaiseRenewalIntent renewal:
+                if (renewal.PeriodNumber < 1)
+                {
+                    throw new PlanModelException(pointer + "/periodNumber", "The period number is 1 or more.");
+                }
+
+                if (renewal.ThroughPeriodNumber is { } through && through <= renewal.PeriodNumber)
+                {
+                    throw new PlanModelException(pointer + "/throughPeriodNumber", "A period that pays several terms ends after its first term; one term has no throughPeriodNumber.");
+                }
+
+                if (renewal.PaidOtherChannel == false)
+                {
+                    throw new PlanModelException(pointer + "/paidOtherChannel", "paidOtherChannel is true or absent.");
+                }
+
+                RequireOptionalText(renewal.BasisDateKind, pointer + "/basisDateKind");
+
+                break;
+
+            case HoldChangeIntent hold:
+                RequireText(hold.Field, pointer + "/field");
+                RequireText(hold.NewValue, pointer + "/newValue");
+                break;
+
+            default:
+                throw new PlanModelException(pointer, "Unknown intent type " + intent.GetType().Name + ".");
+        }
+    }
+
+    private static void RequireText(string? value, string pointer)
+    {
+        if (string.IsNullOrWhiteSpace(value))
+        {
+            throw new PlanModelException(pointer, "A value is required.");
+        }
+    }
+
+    private static void RequireOptionalText(string? value, string pointer)
+    {
+        if (value is not null)
+        {
+            RequireText(value, pointer);
+        }
+    }
+
+    private static void RequireEach(IReadOnlyList<string> values, string pointer)
+    {
+        for (var i = 0; i < values.Count; i++)
+        {
+            RequireText(values[i], pointer + "/" + i.ToString(System.Globalization.CultureInfo.InvariantCulture));
+        }
+    }
+
+    // The synthesized PrintMembers would call LocalDate.ToString(), which depends on the thread culture (RulesPurityTests).
+    private bool PrintMembers(StringBuilder builder)
+    {
+        builder.Append("SchemaVersion = ").Append(SchemaVersion)
+            .Append(", Source = ").Append(Source)
+            .Append(", AsOf = ").Append(RuleDateText.Iso(AsOf))
+            .Append(", Release = ").Append(Release)
+            .Append(", EngineVersion = ").Append(EngineVersion)
+            .Append(", Intents = ").Append(Intents.Count)
+            .Append(", Diagnostics = ").Append(Diagnostics.Count);
+        return true;
+    }
+}

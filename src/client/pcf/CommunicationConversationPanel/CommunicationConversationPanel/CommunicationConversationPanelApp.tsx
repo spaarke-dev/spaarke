@@ -4,7 +4,7 @@
  * Resolves the host record's `(entityType, id)` straight from the Xrm page
  * context (the record IS the regarding target — NO second regarding mechanism,
  * NFR-06 / ADR-024), bootstraps `@spaarke/auth` (the ONLY fetch path, ADR-028),
- * reads the record's conversations via the shared `readByRegarding` wrapper,
+ * reads the record's conversations through the shared `useRegardingPoll` hook (backs off when idle, pauses when hidden or under a modal),
  * and hands the bounded `buildPreviewModel` result to `<ConversationPreview/>`.
  * The header "Open" affordance opens `<ConversationModal/>`, which mounts the
  * shared `<ConversationWorkspace/>` record-filtered to this record.
@@ -15,51 +15,36 @@
  */
 
 import * as React from 'react';
-import { makeStyles, tokens, Spinner, MessageBar, MessageBarBody } from '@fluentui/react-components';
 import { authenticatedFetch } from '@spaarke/auth';
-import { readByRegarding, cleanGuid, type IRegardingReadResultDto, getXrm } from '@spaarke/ui-components';
+import { useRegardingPoll, cleanGuid, type IRegardingReadResultDto, getXrm } from '@spaarke/ui-components';
 import { IInputs } from './generated/ManifestTypes';
-import { initializeAuth, resolveDataverseUrl } from './authInit';
-import { resolveRegardingContext } from './hostContext';
+import {
+  usePcfAuthBootstrap,
+  createHostContext,
+  PcfShellFrame,
+  resolveRegardingContext,
+  type IHostFormPage,
+  type PcfShellNotice,
+  readPcfManifestSettings,
+} from '@spaarke/communication-components/logic/pcf-host';
 import { buildPreviewModel } from './previewModel';
 import { ConversationPreview } from './ConversationPreview';
 import { ConversationModal } from './ConversationModal';
+import { useConversationPanelOpenRequest } from './useConversationPanelOpenRequest';
 import { getMsalClientId, getBffApiAppId, getApiBaseUrl, getTenantId } from '../../shared/utils/environmentVariables';
 
-const POLL_INTERVAL_MS = 5000;
+/** The environment-variable readers the shared auth bootstrap resolves its settings with. */
+const PCF_ENV = { getMsalClientId, getBffApiAppId, getApiBaseUrl, getTenantId };
+// getXrm is never passed as a value (the Xrm capability guard follows every getXrm value to its uses).
+const getClientUrl = (): unknown => getXrm('clientUrl')?.Utility?.getGlobalContext().getClientUrl();
 
-const useStyles = makeStyles({
-  root: { height: '100%', width: '100%', display: 'flex', flexDirection: 'column', minHeight: 0 },
-  notice: { paddingInline: tokens.spacingHorizontalM, paddingBlock: tokens.spacingVerticalXS },
+// Host-form readers (#2866). getXrm stays in this file, so the capability guard follows every use.
+const hostPage = (): IHostFormPage | undefined => getXrm('page')?.Page as IHostFormPage | undefined;
+const { getHostRecordId, getHostEntityName } = createHostContext({
+  readEntityId: () => hostPage()?.data?.entity?.getId?.(),
+  readEntityName: () => hostPage()?.data?.entity?.getEntityName?.(),
+  cleanGuid,
 });
-
-function getHostRecordId(): string | undefined {
-  // Shared cross-frame walker (task 081 / C-8).
-  // `any` view: typed XrmContext does not declare the members used below.
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const xrm = getXrm('page') as any;
-  try {
-    const id = xrm?.Page?.data?.entity?.getId?.();
-    if (typeof id === 'string' && id.length > 0) return cleanGuid(id);
-  } catch {
-    /* ignore */
-  }
-  return undefined;
-}
-
-function getHostEntityName(): string | undefined {
-  // Shared cross-frame walker (task 081 / C-8).
-  // `any` view: typed XrmContext does not declare the members used below.
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const xrm = getXrm('page') as any;
-  try {
-    const name = xrm?.Page?.data?.entity?.getEntityName?.();
-    if (typeof name === 'string' && name.length > 0) return name;
-  } catch {
-    /* ignore */
-  }
-  return undefined;
-}
 
 /**
  * Round-7 item 11: detects the `sprk_openconversation=1` deep-link param the
@@ -111,12 +96,7 @@ export const CommunicationConversationPanelApp: React.FC<ICommunicationConversat
   context,
   version,
 }) => {
-  const s = useStyles();
-
-  const manifestClientAppId = (context.parameters.clientAppId?.raw ?? '').trim();
-  const manifestBffAppId = (context.parameters.bffAppId?.raw ?? '').trim();
-  const manifestApiBaseUrl = (context.parameters.apiBaseUrl?.raw ?? '').trim();
-  const showVersionFooter = context.parameters.showVersionFooter?.raw !== false;
+  const { showVersionFooter, ...manifestAuth } = readPcfManifestSettings(context.parameters);
   const title = (context.parameters.title?.raw ?? '').trim() || 'MESSAGES';
 
   const hostEntityName = React.useMemo(() => getHostEntityName(), []);
@@ -127,39 +107,14 @@ export const CommunicationConversationPanelApp: React.FC<ICommunicationConversat
     [context.userSettings]
   );
 
-  const [authReady, setAuthReady] = React.useState(false);
-  const [authError, setAuthError] = React.useState<string | null>(null);
-  const [bffBaseUrl, setBffBaseUrl] = React.useState('');
-
   // Bootstrap @spaarke/auth once (identical pattern to the sibling control).
-  React.useEffect(() => {
-    let cancelled = false;
-    void (async () => {
-      try {
-        const clientAppId = manifestClientAppId || (await getMsalClientId(webApi));
-        const bffAppId = manifestBffAppId || (await getBffApiAppId(webApi));
-        const baseUrl = manifestApiBaseUrl || (await getApiBaseUrl(webApi));
-        if (!clientAppId || !bffAppId || !baseUrl) {
-          if (!cancelled) {
-            setAuthError(
-              'The conversation panel is not configured. Set the sprk_MsalClientId / sprk_BffApiAppId / ' +
-                'sprk_BffApiBaseUrl Dataverse environment variables (or the PCF Client App ID / BFF App ID / API URL inputs).'
-            );
-          }
-          return;
-        }
-        await initializeAuth(clientAppId, bffAppId, baseUrl, resolveDataverseUrl(), await getTenantId(webApi));
-        if (cancelled) return;
-        setBffBaseUrl(baseUrl);
-        setAuthReady(true);
-      } catch (err) {
-        if (!cancelled) setAuthError(err instanceof Error ? err.message : 'Authentication failed to initialize.');
-      }
-    })();
-    return () => {
-      cancelled = true;
-    };
-  }, [manifestClientAppId, manifestBffAppId, manifestApiBaseUrl, webApi]);
+  const { authReady, authError, bffBaseUrl } = usePcfAuthBootstrap({
+    controlLabel: 'The conversation panel is',
+    webApi,
+    ...manifestAuth,
+    env: PCF_ENV,
+    getClientUrl,
+  });
 
   const regardingContext = React.useMemo(
     () => resolveRegardingContext(hostEntityName, hostRecordId),
@@ -195,6 +150,27 @@ export const CommunicationConversationPanelApp: React.FC<ICommunicationConversat
       setModalOpen(true);
     }
   }, [authReady, regardingContext]);
+
+  // #2908: the communications grid on the same form asks for this modal ("+ New Message"). Taken only when the modal
+  // can open (see useConversationPanelOpenRequest); a request taken while auth loads opens it once auth is ready.
+  const openRequestHost = React.useMemo(
+    () => (hostEntityName && hostRecordId ? { entityType: hostEntityName, id: hostRecordId } : undefined),
+    [hostEntityName, hostRecordId]
+  );
+  const reportOpenRequestFailed = React.useCallback((reason: string) => {
+    // The nearest frame that can open an alert (the typed XrmContext does not declare openAlertDialog).
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const xrm: any = getXrm((x: any) => typeof x.Navigation?.openAlertDialog === 'function');
+    void xrm?.Navigation?.openAlertDialog?.({ title: 'Messages', text: `Messages could not be opened. ${reason}` });
+  }, []);
+  useConversationPanelOpenRequest({
+    host: openRequestHost,
+    canOpen: !!regardingContext && !authError,
+    ready: authReady && !!regardingContext,
+    failure: authError,
+    onOpen: openModalDefault,
+    onFailed: reportOpenRequestFailed,
+  });
 
   // Session-local "New" affordance (UAT §A3): there is no persisted per-user
   // last-seen watermark for threads (documented KNOWN LIMITATION in
@@ -235,31 +211,32 @@ export const CommunicationConversationPanelApp: React.FC<ICommunicationConversat
     });
   }, [result]);
 
-  // Read the record's conversations (initial + ~5s poll to keep the glance fresh).
-  React.useEffect(() => {
-    if (!authReady || !regardingContext) return;
-    let cancelled = false;
-    const client = { authenticatedFetch, bffBaseUrl };
-
-    const load = async () => {
-      try {
-        const data = await readByRegarding(regardingContext.entityType, regardingContext.id, client);
-        if (!cancelled) {
-          setResult(data);
-          setReadError(null);
-        }
-      } catch (err) {
-        if (!cancelled) setReadError(err instanceof Error ? err.message : 'Failed to load conversations.');
-      }
-    };
-
-    void load();
-    const timer = setInterval(() => void load(), POLL_INTERVAL_MS);
-    return () => {
-      cancelled = true;
-      clearInterval(timer);
-    };
-  }, [authReady, regardingContext, bffBaseUrl]);
+  // Read the record's conversations through the shared poll: 5 s while the list changes, ~30 s when idle, none while the
+  // tab is hidden, under a Dataverse dialog or while this panel's own conversation modal is open. The in-page modal is
+  // passed as `paused`: its focus stays in this document, so the hook's dialog-frame signal cannot see it. The panel
+  // renders from the raw read (`onResult`), so the mapped-groups callback is a no-op.
+  const handlePollIdle = React.useCallback(() => undefined, []);
+  const handlePollResult = React.useCallback((data: IRegardingReadResultDto) => {
+    setResult(data);
+    setReadError(null);
+  }, []);
+  const handlePollError = React.useCallback((err: unknown) => {
+    setReadError(err instanceof Error ? err.message : 'Failed to load conversations.');
+  }, []);
+  useRegardingPoll({
+    entityType: regardingContext?.entityType ?? '',
+    id: regardingContext?.id ?? '',
+    authenticatedFetch,
+    bffBaseUrl,
+    enabled: authReady && !!regardingContext,
+    // Only while the modal is actually shown: it renders after the first read, so a modal asked for earlier (the
+    // notification deep link, a grid request during auth, a failed first read) must not stop the read it waits for.
+    paused: modalOpen && result !== null,
+    onLoading: handlePollIdle,
+    onGroups: handlePollIdle,
+    onResult: handlePollResult,
+    onError: handlePollError,
+  });
 
   const previewModel = React.useMemo(() => (result ? buildPreviewModel(result) : null), [result]);
   const threadNames = React.useMemo<Record<string, string>>(() => {
@@ -278,80 +255,54 @@ export const CommunicationConversationPanelApp: React.FC<ICommunicationConversat
     openRecordViaXrm(entityType, id);
   }, []);
 
+  // The frame (loading / error / unavailable notice) is shared with the other PCFs (#3096). The preview draws its own
+  // version text, so the frame gets none.
+  let notice: PcfShellNotice | undefined;
   if (authError) {
-    return (
-      <div className={s.notice}>
-        <MessageBar intent="error">
-          <MessageBarBody>{authError}</MessageBarBody>
-        </MessageBar>
-      </div>
-    );
-  }
-
-  if (!regardingContext) {
-    return (
-      <div className={s.notice}>
-        <MessageBar intent="info">
-          <MessageBarBody>
-            Conversation panel unavailable — place this control on a supported record form (Matter, Project, Invoice,
-            Service Request, Work Assignment, Event, Budget, Analysis, Organization, Account, or Contact).
-          </MessageBarBody>
-        </MessageBar>
-      </div>
-    );
-  }
-
-  if (!authReady) {
-    return (
-      <div className={s.notice}>
-        <Spinner size="tiny" label="Loading conversations…" />
-      </div>
-    );
-  }
-
-  if (readError && !previewModel) {
-    return (
-      <div className={s.notice}>
-        <MessageBar intent="error">
-          <MessageBarBody>{readError}</MessageBarBody>
-        </MessageBar>
-      </div>
-    );
-  }
-
-  if (!previewModel) {
-    return (
-      <div className={s.notice}>
-        <Spinner size="tiny" label="Loading conversations…" />
-      </div>
-    );
+    notice = { kind: 'error', message: authError };
+  } else if (!regardingContext) {
+    notice = {
+      kind: 'info',
+      message:
+        'Conversation panel unavailable — place this control on a supported record form (Matter, Project, Invoice, Service Request, Work Assignment, Event, Budget, Analysis, Organization, Account, or Contact).',
+    };
+  } else if (!authReady) {
+    notice = { kind: 'loading', label: 'Loading conversations…' };
+  } else if (readError && !previewModel) {
+    notice = { kind: 'error', message: readError };
+  } else if (!previewModel) {
+    notice = { kind: 'loading', label: 'Loading conversations…' };
   }
 
   return (
-    <div className={s.root}>
-      <ConversationPreview
-        model={previewModel}
-        version={version}
-        showVersionFooter={showVersionFooter}
-        title={title}
-        newThreadIds={newThreadIds}
-        onOpen={openModalDefault}
-        onOpenThread={openModalOnThread}
-      />
-      {modalOpen && (
-        <ConversationModal
-          open={modalOpen}
-          onClose={() => setModalOpen(false)}
-          entityType={regardingContext.entityType}
-          id={regardingContext.id}
-          authenticatedFetch={authenticatedFetch}
-          bffBaseUrl={bffBaseUrl}
-          currentUserSystemUserId={currentUserSystemUserId}
-          threadNames={threadNames}
-          onOpenRecord={handleOpenRecord}
-          initialThreadId={targetThreadId}
-        />
+    <PcfShellFrame notice={notice}>
+      {regardingContext && previewModel && (
+        <>
+          <ConversationPreview
+            model={previewModel}
+            version={version}
+            showVersionFooter={showVersionFooter}
+            title={title}
+            newThreadIds={newThreadIds}
+            onOpen={openModalDefault}
+            onOpenThread={openModalOnThread}
+          />
+          {modalOpen && (
+            <ConversationModal
+              open={modalOpen}
+              onClose={() => setModalOpen(false)}
+              entityType={regardingContext.entityType}
+              id={regardingContext.id}
+              authenticatedFetch={authenticatedFetch}
+              bffBaseUrl={bffBaseUrl}
+              currentUserSystemUserId={currentUserSystemUserId}
+              threadNames={threadNames}
+              onOpenRecord={handleOpenRecord}
+              initialThreadId={targetThreadId}
+            />
+          )}
+        </>
       )}
-    </div>
+    </PcfShellFrame>
   );
 };

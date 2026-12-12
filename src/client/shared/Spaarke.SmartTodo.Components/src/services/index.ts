@@ -1,0 +1,11 @@
+/**
+ * @spaarke/smart-todo-components/services — the Smart To Do data service (#2972).
+ *
+ * One copy of the to-do and preference reads/writes for every host. Hosts inject the Xrm.WebApi client and the
+ * create- and status-update-through-BFF functions; LegalWorkspace's `DataverseService` extends `TodoDataverseService`. The query builders
+ * stay internal (`./todoQueries`); results use the shared `IResult` / `ok` / `fail` / `tryCatch` from `@spaarke/ui-components`.
+ */
+
+export { TodoDataverseService } from './TodoDataverseService';
+export type { ITodoWebApi, CreateTodoRecord, UpdateTodoRecord, TodoStatus } from './TodoDataverseService';
+export type { ITodoRegardingFilter, TodoListScope } from './todoQueries';

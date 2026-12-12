@@ -35,6 +35,7 @@ namespace Sprk.Provisioning.ControlPlane.Models;
 internal sealed class NewtonsoftVerbatimKeysDictionaryConverter<TValue> : Newtonsoft.Json.JsonConverter
 {
     private readonly StringComparer _comparer;
+    private readonly bool _nullStaysNull;
 
     /// <summary>Keys compared ordinally (the run model's default).</summary>
     public NewtonsoftVerbatimKeysDictionaryConverter()
@@ -44,8 +45,19 @@ internal sealed class NewtonsoftVerbatimKeysDictionaryConverter<TValue> : Newton
 
     /// <summary>Keys compared ordinally, or ignoring case when <paramref name="ignoreCase"/> (for keys persisted lowered before this converter).</summary>
     public NewtonsoftVerbatimKeysDictionaryConverter(bool ignoreCase)
+        : this(ignoreCase, nullStaysNull: false)
+    {
+    }
+
+    /// <summary>
+    /// As <see cref="NewtonsoftVerbatimKeysDictionaryConverter{TValue}(bool)"/>; with <paramref name="nullStaysNull"/> a stored
+    /// JSON null reads back as null (for an optional dictionary whose absence means something — P3's
+    /// InterStepState.BffRequiredAncestors), instead of as an empty dictionary.
+    /// </summary>
+    public NewtonsoftVerbatimKeysDictionaryConverter(bool ignoreCase, bool nullStaysNull)
     {
         _comparer = ignoreCase ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal;
+        _nullStaysNull = nullStaysNull;
     }
 
     /// <inheritdoc/>
@@ -75,6 +87,11 @@ internal sealed class NewtonsoftVerbatimKeysDictionaryConverter<TValue> : Newton
     public override object? ReadJson(
         JsonReader reader, Type objectType, object? existingValue, Newtonsoft.Json.JsonSerializer serializer)
     {
+        if (reader.TokenType == JsonToken.Null && _nullStaysNull)
+        {
+            return null;
+        }
+
         var result = new Dictionary<string, TValue>(_comparer);
         if (reader.TokenType == JsonToken.Null)
         {

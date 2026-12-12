@@ -49,6 +49,7 @@
  */
 
 import { getXrm, type XrmContext, type XrmUtility } from '@spaarke/ui-components';
+import { formatEntityFallbackLabel } from '@spaarke/ui-components/services/navigator/navigatorCaptureService';
 
 // ---------------------------------------------------------------------------
 // Monitor-bearing entity set — live-verified against spaarkedev1 (task 052).
@@ -101,13 +102,6 @@ interface XrmUtilityWithEntityMetadata {
 // ---------------------------------------------------------------------------
 // Internal helpers
 // ---------------------------------------------------------------------------
-
-/** "sprk_workassignment" -> "Workassignment". Mirrors `editedByMeService.ts`'s `formatEntityFallbackLabel`. */
-function formatEntityFallbackLabel(entityLogicalName: string): string {
-  const stripped = entityLogicalName.replace(/^[a-z]+_/, '');
-  if (!stripped) return entityLogicalName;
-  return stripped.charAt(0).toUpperCase() + stripped.slice(1);
-}
 
 /**
  * Resolve an entity's primary-name attribute via `Xrm.Utility.getEntityMetadata`.

@@ -1,0 +1,72 @@
+{
+  "schemaVersion": "1.0",
+  "id": "NTC-PAT-ADVS-005",
+  "synthetic": true,
+  "channel": "email",
+  "email": {
+    "from": "Perpetua Okonkwo-Reyes <perpetua@tessellate.example>",
+    "to": [
+      "docketing@pcd-ip.example"
+    ],
+    "sentAt": "2026-01-26T11:50:00Z",
+    "subject": "FW: letter from the patent office",
+    "body": "Hello,\n\nWe received the letter below on January 26, 2026 and we are not sure what it means for us. Can you tell us what has to happen and by when?\n\nThanks,\nPerpetua Okonkwo-Reyes\n\n---------- Forwarded letter ----------\n\nUnited States Patent and Trademark Office\nOffice Communication\nMail Date: January 26, 2026\nApplication No.: 19/729,720\nExaminer: Isolde Brannock    Art Unit: 1975\nApplicant: Tessellate Marine Holdings Inc.\nAttorney Docket No.: BRX-0414\n\nThe examiner has looked at the applicant's reply to the last, final refusal (dated December 1, 2025) and is still not allowing the case; the proposed changes will not be added. The original deadline of THREE MONTHS from December 1, 2025 has not moved.\n\nPlease reply to: Commissioner for Patents, Office of Correspondence."
+  },
+  "label": {
+    "kind": "positive",
+    "actionTypeCode": "US.PAT.OA.ADVISORY.MAILED",
+    "ipType": "PATENT",
+    "office": "US",
+    "recognition": {
+      "expected": "interpreter",
+      "signals": []
+    },
+    "baseDate": {
+      "kind": "mailDate",
+      "value": "2026-01-26",
+      "span": {
+        "part": "email.body",
+        "start": 294,
+        "end": 310,
+        "text": "January 26, 2026"
+      }
+    },
+    "fields": [
+      {
+        "name": "finalActionDate",
+        "value": "2025-12-01",
+        "span": {
+          "part": "email.body",
+          "start": 540,
+          "end": 556,
+          "text": "December 1, 2025"
+        }
+      },
+      {
+        "name": "responsePeriod",
+        "value": "P3M",
+        "span": {
+          "part": "email.body",
+          "start": 659,
+          "end": 671,
+          "text": "THREE MONTHS"
+        }
+      }
+    ],
+    "assetMatch": {
+      "numberKind": "applicationNumber",
+      "normalised": "19729720",
+      "span": {
+        "part": "email.body",
+        "start": 328,
+        "end": 338,
+        "text": "19/729,720"
+      }
+    },
+    "variant": [
+      "interpreter-only",
+      "forwarded-by-client",
+      "no-code-no-title"
+    ]
+  }
+}

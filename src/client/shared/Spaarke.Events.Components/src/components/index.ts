@@ -30,8 +30,9 @@ export type {
 // same-named type, and `export *`/named re-export of the identical identifier
 // from two source modules is a name collision; nothing external needs
 // CalendarFilterPane's copy today (import it via the component's own subpath if
-// that changes).
-export { CalendarFilterPane, toIsoDateString } from './CalendarFilterPane';
+// that changes). `toIsoDateString` moved to `utils/dateMath` (#3927); the root
+// barrel exports it from there.
+export { CalendarFilterPane } from './CalendarFilterPane';
 export type {
   CalendarFilterPaneProps,
   CalendarFilterPaneOutput,

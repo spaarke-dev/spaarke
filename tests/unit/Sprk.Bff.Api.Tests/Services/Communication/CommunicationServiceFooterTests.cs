@@ -59,11 +59,11 @@ public class CommunicationServiceFooterTests
             => Task.FromResult(TrackingTokenVerification.Invalid);
     }
 
-    private static TrackingFooterGate Gate(bool enabled) =>
+    private static TrackingFooterGate Gate(bool enabled, string? template = null) =>
         new(Mock.Of<IOptionsMonitor<TrackingFooterOptions>>(m => m.CurrentValue == new TrackingFooterOptions
         {
             Enabled = enabled,
-            MessageTemplate = "Filed with Spaarke re {record-ref}. Ref: {signed-token}",
+            MessageTemplate = template ?? "Filed with Spaarke re {record-ref}. Ref: {signed-token}",
             SigningKeySecretName = "kv-secret-name",
         }));
 
@@ -73,7 +73,7 @@ public class CommunicationServiceFooterTests
         DefaultMailbox = SenderEmail,
     };
 
-    private static CommunicationService BuildSut(RecordingEmailSender sender, ITrackingTokenSigner signer, TrackingFooterGate gate)
+    private static CommunicationService BuildSut(RecordingEmailSender sender, ITrackingTokenSigner signer, TrackingFooterGate gate, List<Entity>? created = null)
     {
         var options = MinimalOptions();
         var senderValidator = new ApprovedSenderValidator(
@@ -86,13 +86,18 @@ public class CommunicationServiceFooterTests
             new ICommunicationArchiver[] { new EmailArchiver(new EmlGenerationService(Mock.Of<ILogger<EmlGenerationService>>())) });
 
         var entity = new Mock<IGenericEntityService>();
-        entity.Setup(s => s.CreateAsync(It.IsAny<Entity>(), It.IsAny<CancellationToken>())).ReturnsAsync(Guid.NewGuid());
+        entity.Setup(s => s.CreateAsync(It.IsAny<Entity>(), It.IsAny<CancellationToken>()))
+            .Callback<Entity, CancellationToken>((e, _) => created?.Add(e))
+            .ReturnsAsync(Guid.NewGuid());
         entity.Setup(s => s.UpdateAsync(It.IsAny<string>(), It.IsAny<Guid>(), It.IsAny<Dictionary<string, object>>(), It.IsAny<CancellationToken>()))
             .Returns(Task.CompletedTask);
 
         return new CommunicationService(
             dispatcher, senderValidator,
-            Mock.Of<ICommunicationDataverseService>(), entity.Object,
+            // Issue #2033: a send as user needs the caller's enabled systemuser.
+            Mock.Of<ICommunicationDataverseService>(c =>
+                c.QuerySystemUserByAzureAdOidAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()) == Task.FromResult<Guid?>(Guid.NewGuid())),
+            entity.Object,
             Mock.Of<IDocumentDataverseService>(),
             null!, null!,
             Mock.Of<ICommunicationEnrichmentService>(),
@@ -114,6 +119,16 @@ public class CommunicationServiceFooterTests
         Associations = withRegarding
             ? new[] { new CommunicationAssociation { EntityType = "sprk_matter", EntityId = MatterId, EntityName = "Acme Matter" } }
             : null,
+    };
+
+    private static SendCommunicationRequest EmailRequestFor(string? entityName) => new()
+    {
+        To = new[] { "recipient@contoso.com" },
+        Subject = "Kickoff",
+        Body = "hello there",
+        BodyFormat = BodyFormat.HTML,
+        CommunicationType = CommunicationType.Email,
+        Associations = new[] { new CommunicationAssociation { EntityType = "sprk_matter", EntityId = MatterId, EntityName = entityName } },
     };
 
     private static HttpContext UserContext()
@@ -138,7 +153,70 @@ public class CommunicationServiceFooterTests
         body.Should().StartWith("hello there");                 // original body preserved
         body.Should().Contain("Filed with Spaarke re Acme Matter"); // rendered {record-ref}
         body.Should().Contain(Token);                            // rendered {signed-token}
-        body.Should().Contain("<hr");                            // transparent, visible HTML disclosure (ADR-028)
+        body.Should().Contain($"<p style=\"{CommunicationService.HtmlFooterStyle}\">"); // visible, muted disclosure (ADR-028)
+    }
+
+    // Owner feedback 2026-12-03 (mcp-r2 task 049): the footer was a full-width rule plus body-size text. It is now
+    // small grey text, still visible (ADR-028 forbids hidden markup; hidden text is also dropped on reply, losing
+    // the token the TrackingTokenRung reads).
+    [Fact]
+    public async Task SendAsync_HtmlFooter_IsSmallAndMuted_ButNeverHidden()
+    {
+        var sender = new RecordingEmailSender();
+        var sut = BuildSut(sender, new StubTokenSigner(Token), Gate(enabled: true));
+
+        await sut.SendAsync(EmailRequest(withRegarding: true), httpContext: null, CancellationToken.None);
+
+        var body = sender.LastRequest!.Communication.Body;
+        body.Should().NotContain("<hr", "the full-width rule took a lot of space");
+        var footer = body[body.LastIndexOf("<p style=", StringComparison.Ordinal)..];
+        footer.Should().Contain("font-size:8pt").And.Contain("color:#8a8a8a").And.Contain(Token);
+        footer.Should().NotContainAny("display:none", "visibility:hidden", "font-size:0", "mso-hide");
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("")]
+    [InlineData("   ")]
+    public async Task SendAsync_RegardingWithoutAName_FooterNamesANeutralRecord_NeverTheLogicalNameOrId(string? entityName)
+    {
+        var sender = new RecordingEmailSender();
+        var created = new List<Entity>();
+        var defaultTemplate = new TrackingFooterOptions().MessageTemplate;
+        var sut = BuildSut(sender, new StubTokenSigner(Token), Gate(enabled: true, defaultTemplate), created);
+
+        await sut.SendAsync(EmailRequestFor(entityName), httpContext: null, CancellationToken.None);
+
+        var body = sender.LastRequest!.Communication.Body;
+        body.Should().Contain("regarding a Spaarke record.");
+        body.Should().NotContain("sprk_").And.NotContain(MatterId.ToString());
+        body.Should().Contain($"Ref: {Token}");
+    }
+
+    [Fact]
+    public async Task SendAsync_RegardingWithoutAName_StoredRegardingNameIsStillNotSet()
+    {
+        var sender = new RecordingEmailSender();
+        var created = new List<Entity>();
+        var sut = BuildSut(sender, new StubTokenSigner(Token), Gate(enabled: true), created);
+
+        await sut.SendAsync(EmailRequestFor(null), httpContext: null, CancellationToken.None);
+
+        var row = created.Should().ContainSingle(e => e.LogicalName == "sprk_communication").Which;
+        row.Contains("sprk_regardingrecordname").Should().BeFalse("the footer wording is not stored as the regarding name");
+    }
+
+    [Fact]
+    public async Task SendAsync_RegardingWithAName_FooterAndStoredNameAreTheName()
+    {
+        var sender = new RecordingEmailSender();
+        var created = new List<Entity>();
+        var sut = BuildSut(sender, new StubTokenSigner(Token), Gate(enabled: true, new TrackingFooterOptions().MessageTemplate), created);
+
+        await sut.SendAsync(EmailRequestFor("Acme Matter"), httpContext: null, CancellationToken.None);
+
+        sender.LastRequest!.Communication.Body.Should().Contain("regarding Acme Matter.").And.NotContain("a Spaarke record");
+        created.Single(e => e.LogicalName == "sprk_communication").GetAttributeValue<string>("sprk_regardingrecordname").Should().Be("Acme Matter");
     }
 
     [Fact]

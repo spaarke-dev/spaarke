@@ -45,7 +45,7 @@ public class RefuseAppOnlyWriteCallerIdentityGuardTests
         foreach (var file in SourceScan.ServerSourceFiles())
         {
             var relative = SourceScan.Relative(file).Replace('\\', '/');
-            var uses = CallerIdentityUses(File.ReadAllText(file));
+            var uses = CallerIdentityUses(SourceScan.ReadText(file));
             if (uses == 0)
                 continue;
 

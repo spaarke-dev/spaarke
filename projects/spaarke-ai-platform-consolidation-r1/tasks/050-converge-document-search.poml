@@ -1,0 +1,119 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task id="050" project="spaarke-ai-platform-consolidation-r1">
+  <metadata>
+    <title>Converge document search on one component</title>
+    <phase>5 Pairs</phase>
+    <gate>after 021</gate>
+    <status>not-started</status>
+    <rigor>FULL</rigor>
+    <rigor-reason>Tags include bff-api; refactors a live Assistant tool handler (.cs).</rigor-reason>
+    <model-tier>opus</model-tier>
+    <model-tier-reason>Switches a live chat tool onto another component's caller-scoped access decision; a wrong switch leaks or hides documents.</model-tier-reason>
+    <effort>high</effort>
+    <parallel-group>D</parallel-group>
+    <parallel-safe>false</parallel-safe>
+    <parallel-reason>May share Assistant handler DI registration and the FR-08 baseline with 051/052; run 050, 051, 052 in order.</parallel-reason>
+    <deps>021</deps>
+    <tags>bff-api, ai, refactoring</tags>
+  </metadata>
+
+  <prompt>Make the Console Assistant's document discovery reach the component Copilot uses. Write a parity test on recorded inputs first; switch the Assistant handler only when it passes; then delete the duplicate path and shrink the FR-08 baseline.</prompt>
+  <role>SPAARKE platform developer. Follow ADRs strictly. Expert in the BFF tool-handler framework and caller-scoped search authorization.</role>
+  <goal>The Assistant's discovery tool answers through `SemanticSearchAuthorizationFilter.SearchDocumentsAsCallerAsync` (CAPABILITY-INDEX row 43); the parity test passed before the switch; the `IRagService` discovery path is gone; its FR-08 baseline entry is removed.</goal>
+
+  <context>
+    <background>FR-23, #3664 (pair "Search documents"); design §6 Phase 5 (Copilot side is the target); NFR-06. Assistant: `DocumentSearchHandler` (`InvocationContextKind.Both`) has `SearchDiscovery` (tenant-wide, tool row `document-discovery`) and `SearchDocuments` (knowledge-source-scoped, row `document-search`), both via `IRetrievalAccessTrim.SearchReadableAsync` over `IRagService`. Copilot: `SearchDocumentsTool.cs:213` → `SearchDocumentsAsCallerAsync` → `ISemanticSearchService`.</background>
+    <relevant-files>
+      <file role="modify">src/server/api/Sprk.Bff.Api/Services/Ai/Handlers/DocumentSearchHandler.cs</file>
+      <file role="modify">tests/unit/Sprk.Bff.Api.Tests/Services/Ai/Handlers/DocumentSearchHandlerTests.cs</file>
+      <file role="new">tests/integration/seam/Ai/Convergence/DocumentSearchParityTests.cs</file>
+      <file role="canonical-reference">src/server/api/Sprk.Bff.Api/Api/Mcp/LegalOperations/Search/SearchDocumentsTool.cs</file>
+      <file role="canonical-reference">src/server/api/Sprk.Bff.Api/Api/Filters/SemanticSearchAuthorizationFilter.cs</file>
+      <file role="canonical-reference">src/server/api/Sprk.Bff.Api/Services/Ai/PublicContracts/IRetrievalAccessTrim.cs</file>
+      <file role="canonical-reference">infra/dataverse/sprk_analysistool-document-discovery-row.json</file>
+    </relevant-files>
+    <dependencies>
+      <dependency task="021" status="pending">FR-08 facades-only ratchet and its named baseline in tests/Spaarke.ArchTests</dependency>
+    </dependencies>
+  </context>
+
+  <constraints>
+    <constraint source="project">Scope: this pair. The parity test passes before any production switch; the old path stays until then (NFR-06).</constraint>
+    <constraint source="ADR-028">Scope: the switched method. Runs as the caller through `SearchDocumentsAsCallerAsync` (fails closed); never call `ISemanticSearchService` directly or copy the filter's checks.</constraint>
+    <constraint source="ADR-013">Scope: `DocumentSearchHandler`. No AI-internal type beyond what the FR-08 baseline still lists; the baseline only shrinks.</constraint>
+    <constraint source="ADR-039">Scope: tool rows. Tool name and argument shape unchanged.</constraint>
+    <constraint source="ADR-015">Scope: logs and fixtures. Query length, counts, timings; synthetic recorded inputs.</constraint>
+    <constraint source="project">The implementer states the Placement Justification in the PR (`.claude/constraints/bff-extensions.md`) and verifies BFF publish size ≤ 60 MB with the per-task delta (`.claude/constraints/azure-deployment.md`).</constraint>
+    <constraint source="project">Scope: coordination (project CLAUDE.md §4). Tell mcp-r2 before merge; check open PR #1507 before touching `AnalysisServicesModule.cs`; run `/conflict-check`.</constraint>
+  </constraints>
+
+  <knowledge>
+    <files>
+      <file>.claude/constraints/api.md</file>
+      <file>.claude/constraints/ai.md</file>
+      <file>src/server/api/Sprk.Bff.Api/CLAUDE.md</file>
+      <file>.claude/adr/ADR-013-ai-architecture.md</file>
+      <file>.claude/adr/ADR-028-spaarke-auth-architecture.md</file>
+      <file>.claude/adr/ADR-039-grounded-execution-closed-catalogs.md</file>
+      <file>.claude/adr/ADR-015-ai-data-governance.md</file>
+      <file>docs/adr/ADR-038-testing-strategy.md</file>
+      <file>.claude/patterns/CAPABILITY-INDEX.md</file>
+      <file>src/server/api/Sprk.Bff.Api/Services/Ai/Handlers/HandlerRegistrationConventions.md</file>
+    </files>
+    <patterns>
+      <pattern name="Search as caller" location="src/server/api/Sprk.Bff.Api/Api/Mcp/LegalOperations/Search/SearchDocumentsTool.cs">Validate input, call the as-caller method, map ReasonCode.</pattern>
+      <pattern name="Endpoint definition and filters" location=".claude/patterns/api/endpoint-filters.md">Where the access decision lives (see also api/endpoint-definition.md).</pattern>
+      <pattern name="Streaming endpoints" location=".claude/patterns/ai/streaming-endpoints.md">AI tag mapping; chat tool results stream through the agent.</pattern>
+    </patterns>
+  </knowledge>
+
+  <steps mode="directional">
+    <step order="1">Confirm which index each method queries and which duplicates Copilot's search; record in notes.</step>
+    <step order="2">Record inputs: synthetic queries, scopes, callers (internal, external, no access), today's result ids from both paths.</step>
+    <step order="3">Write `DocumentSearchParityTests` comparing hit ids, order and withheld/denied outcomes; it must pass before step 4.</step>
+    <step order="4">Switch `SearchDiscovery` to `SearchDocumentsAsCallerAsync`, mapping `ReasonCode` to `ToolResult` errors.</step>
+    <step order="5">Delete the replaced discovery code and dead tests; remove the FR-08 baseline entry; keep `SearchDocuments` unless step 1 showed the same index.</step>
+    <step order="6">Run tests: parity, DocumentSearchHandlerTests, Issue1511_AiRetrievalAccessTrimTests, tests/Spaarke.ArchTests.</step>
+    <step order="7">Update TASK-INDEX.md: change this task's status cell to `✅ [done]`.</step>
+    <step order="8">If any deviations from plan, document in projects/spaarke-ai-platform-consolidation-r1/notes/ (including a CAPABILITY-INDEX row 43 consumer update for the main session).</step>
+  </steps>
+
+  <escalation>
+    <trigger>If the parity test differs for any caller or query, STOP and escalate (root CLAUDE.md §6) with the diff; do not switch.</trigger>
+    <trigger>If the playbook-context (app-only) invocation has no caller context, so the as-caller method fails closed, STOP rather than adding an app-only search path.</trigger>
+    <trigger>If calling the Api-layer filter from `Services/Ai/Handlers` fails an ArchTest, STOP and ask whether to add a `PublicContracts` method; do not add an allow-list entry.</trigger>
+  </escalation>
+
+  <justification>
+    <existing>Target: CAPABILITY-INDEX row 43. notes/reuse-scan.md: no parity-test row. Only new file: the parity test.</existing>
+    <extension>No: handler and filter tests each cover one side.</extension>
+    <cost-of-doing-nothing>NFR-06 blocks the switch, so the Assistant keeps returning different documents than Copilot (#3664).</cost-of-doing-nothing>
+  </justification>
+
+  <tools>
+    <tool name="dotnet">Build and test Sprk.Bff.Api, Sprk.Bff.Api.Tests, Spaarke.ArchTests</tool>
+    <tool name="gh">PR #1507 check; mcp-r2 notice</tool>
+  </tools>
+
+  <outputs>
+    <output type="code">src/server/api/Sprk.Bff.Api/Services/Ai/Handlers/DocumentSearchHandler.cs</output>
+    <output type="test">tests/integration/seam/Ai/Convergence/DocumentSearchParityTests.cs</output>
+    <output type="docs">projects/spaarke-ai-platform-consolidation-r1/notes/050-document-search-parity.md</output>
+  </outputs>
+
+  <acceptance-criteria>
+    <criterion testable="true">The parity test passes on the recorded inputs before the switch commit; the run is recorded in notes.</criterion>
+    <criterion testable="true">For an internal caller with access, the Assistant discovery tool returns the same hit ids in the same order as `spaarke_search_documents`.</criterion>
+    <criterion testable="true">Negative: a caller without access to the scope gets the denial reason; an external caller gets no hit the Copilot path withholds.</criterion>
+    <criterion testable="true">Negative: an empty or over-long query returns a validation error, not an unhandled exception.</criterion>
+    <criterion testable="true">No `IRagService` discovery query remains; the FR-08 baseline entry is removed and the ratchet passes; the tool name is unchanged.</criterion>
+    <criterion testable="true">Cover the stated contract plus the edge cases named above; anything beyond needs a one-line justification in task notes.</criterion>
+  </acceptance-criteria>
+
+  <notes>Spec FR-23, NFR-06; #3664. The knowledge-scoped `SearchDocuments` may not be part of the pair; settle in step 1.</notes>
+
+  <execution>
+    <skill>.claude/skills/task-execute/SKILL.md</skill>
+    <protocol>Before starting, load all files listed in &lt;knowledge&gt;&lt;files&gt;. Follow task-execute for the pre-execution checklist.</protocol>
+  </execution>
+</task>

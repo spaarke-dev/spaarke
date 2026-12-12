@@ -1,5 +1,6 @@
 using Sprk.Bff.Api.Api.Ai;
 using Sprk.Bff.Api.Configuration;
+using Sprk.Bff.Api.Services.Ai.PublicContracts;
 
 namespace Sprk.Bff.Api.Services.Ai.Narrators;
 
@@ -29,6 +30,7 @@ namespace Sprk.Bff.Api.Services.Ai.Narrators;
 /// <see cref="Infrastructure.DI.AnalysisServicesModule.AddNullObjectsForCompoundOff"/>.
 /// </para>
 /// </remarks>
+[WorkflowHost(WorkflowHost.InRequest)] // Task 061 (FR-26): the AI-off stand-in runs where its base runs.
 public sealed class NullDailyBriefingCollector : DailyBriefingCollector
 {
     private const string ErrorCode = "ai.briefing.collect.disabled";

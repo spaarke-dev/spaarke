@@ -1,0 +1,15 @@
+﻿<?xml version="1.0" encoding="utf-8"?>
+<WebResource xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
+  <WebResourceId>{070bcb25-7939-4e93-a916-bcbdaa2e2042}</WebResourceId>
+  <Name>sprk_/icons/cmd/calendar-add.svg</Name>
+  <DisplayName>Calendar Add Icon</DisplayName>
+  <Description>Fluent UI icon: CalendarAdd20Regular - Create Event button on the Matter form command bar</Description>
+  <WebResourceType>11</WebResourceType>
+  <IntroducedVersion>1.0.0.0</IntroducedVersion>
+  <IsEnabledForMobileClient>1</IsEnabledForMobileClient>
+  <IsAvailableForMobileOffline>0</IsAvailableForMobileOffline>
+  <IsCustomizable>1</IsCustomizable>
+  <CanBeDeleted>1</CanBeDeleted>
+  <IsHidden>0</IsHidden>
+  <FileName>/WebResources/sprk_iconscmdcalendar-addsvg070BCB25-7939-4E93-A916-BCBDAA2E2042</FileName>
+</WebResource>

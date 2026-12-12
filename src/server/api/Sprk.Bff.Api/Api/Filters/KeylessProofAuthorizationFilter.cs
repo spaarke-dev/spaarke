@@ -36,7 +36,7 @@ public static class KeylessProofAuthorizationFilterExtensions
 /// <c>scp</c> claim acts for a user and is refused. A token whose <c>idtyp</c> claim is present and is not
 /// <c>app</c> is refused too.</para>
 /// <para><b>Tenant and audience are pinned here too</b> (defence in depth, task 230b review F2). The default JwtBearer
-/// scheme validates them, but it also accepts the Copilot audience (<c>AgentToken:CopilotAudience</c>) and the app
+/// scheme validates them, but the app
 /// registration is multi-tenant: the filter admits only a token whose <c>tid</c> is <c>AzureAd:TenantId</c> and whose
 /// <c>aud</c> is this BFF's client id or <c>api://{client id}</c>. Missing configuration refuses.</para>
 /// </remarks>

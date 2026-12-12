@@ -152,6 +152,8 @@ OBO exchanges the user's BFF token for a Graph token. The exchange result is cac
 
 ### Pattern 4: OBO for AI File Access (incl. Post-Upload RAG Indexing)
 
+> **Superseded for record-backed files by unified-access-control-r2 task 171 (2026-10-06).** When a `sprk_document` stands behind the bytes, the BFF decides access in Dataverse and then reads or writes SPE app-only, after the document-pointer check. That holds for indexing too: `IFileIndexingService.IndexFileAsync` indexes app-only whenever the request names a document, and a Service Bus job (`RagIndexingJobHandler`) can read user-uploaded files. OBO remains only for drive items that no record stands behind. The binding rule is [`.claude/constraints/auth.md`](../../.claude/constraints/auth.md) "SPE File Access — broker-only byte identity"; the overview is [`SPAARKE-AUTH-ARCHITECTURE.md` §4.9.5](SPAARKE-AUTH-ARCHITECTURE.md). The text below is the 2026-06-08 rule, kept as history.
+
 AI analysis services **must use OBO** (`DownloadFileAsUserAsync(httpContext, ...)`) to download SPE files. App-only tokens do not have SPE container-level permissions. `HttpContext` must be propagated through the entire call chain from endpoint to file access: endpoint handler -> service -> `DriveItemOperations` -> `IGraphClientFactory.ForUserAsync(httpContext)`.
 
 #### Writer-Identity Matching Rule (binding — 2026-06-08, post-Phase-3a UAT incident)
@@ -162,15 +164,13 @@ AI analysis services **must use OBO** (`DownloadFileAsUserAsync(httpContext, ...
 |---|---|---|---|
 | **User (OBO)** via wizard upload, PCF, Code Page | **User (OBO)** — same request scope | **Sync inline only** (`IFileIndexingService.IndexFileAsync(httpContext, ...)`) | User wrote the file; only the same user can read it. Service Bus jobs run later under MI which is NOT on the ACL. |
 | **MI (app-only)** via Office Add-in finalize, Email-to-Document, post-analysis re-index | MI (app-only) — background | **Async Service Bus + `RagIndexingJobHandler`** OR sync `IFileIndexingService.IndexFileAppOnlyAsync` | MI is the writer; MI is on the file's ACL. |
-| User (OBO) | MI (app-only) — background | **❌ NOT ALLOWED — will 403** | Writer-identity mismatch. The 2026-06-08 Phase 3a UAT incident proved this empirically. |
+| User (OBO) | MI (app-only) — background | **❌ NOT ALLOWED — will 403** *(superseded by task 171 when a `sprk_document` stands behind the file: allowed, after the document-pointer check)* | Writer-identity mismatch. The 2026-06-08 Phase 3a UAT incident proved this empirically. |
 
-**`IPostUploadIndexingEnqueuer` enforces this split**:
-- `EnqueueIfApplicableAsync(request, httpContext, ct)` — for user-OBO-uploaded files (sync OBO via `IndexFileAsync`)
-- `EnqueueAppOnlyIfApplicableAsync(request, ct)` — for MI-written files (async Service Bus enqueue)
+**`IPostUploadIndexingEnqueuer` enforced this split** (as of task 171 the split is by whether a record stands behind the file, not by writer; see the note above):
+- `EnqueueIfApplicableAsync(request, httpContext, ct)` — in the request scope; `IndexFileAsync` reads app-only when the request names a document, OBO otherwise
+- `EnqueueAppOnlyIfApplicableAsync(request, ct)` — async Service Bus enqueue, for record-backed files and files the BFF wrote itself
 
-Each method's XML doc carries the explicit warning so future callers pick the right path at write time.
-
-**Operational consequence**: synchronous OBO indexing means the user-upload request response time includes indexing latency (~5-10 s for typical PDF). This is unavoidable without either (a) registering the MI as a guest app on the SPE container type — an architectural change that deviates from Spaarke's current SPE permission model — or (b) persisting OBO tokens across requests (token TTL makes this fragile). Both alternatives were rejected on 2026-06-08; the sync OBO path is canonical.
+**Operational consequence (2026-06-08; no longer forced for record-backed files since task 171)**: synchronous OBO indexing means the user-upload request response time includes indexing latency (~5-10 s for typical PDF). This is unavoidable without either (a) registering the MI as a guest app on the SPE container type — an architectural change that deviates from Spaarke's current SPE permission model — or (b) persisting OBO tokens across requests (token TTL makes this fragile). Both alternatives were rejected on 2026-06-08; the sync OBO path is canonical.
 
 ### Pattern 5: Dataverse Authorization — Direct Query Pattern
 
@@ -189,7 +189,7 @@ Token acquisition for all internal Spaarke surfaces (PCFs + Code Pages + Office 
 
 Cross-tab/iframe sharing is handled by MSAL's `localStorage` cache (same-origin browser SOP); no separate sharing layer. `BroadcastChannel('spaarke-auth-events')` carries logout/invalidation messages only — never tokens.
 
-> **Pre-v2 historical**: The original 6-strategy cascade (CacheStrategy → SessionStorageStrategy → BridgeStrategy → XrmStrategy → MsalSilentStrategy → MsalPopupStrategy) was deleted in Spaarke Auth v2 (Phase A). `BridgeStrategy` (`window.__SPAARKE_BFF_TOKEN__`) and `SessionStorageStrategy` (`__spaarke_bff_token_cache__`) were retired because MSAL's `localStorage` cache covers their use cases through browser-enforced same-origin policy, without a window-global token transport surface. `XrmStrategy` was retired because Xrm tokens are Dataverse-scoped only and never work for BFF API calls. See [ADR-028](../adr/ADR-028-spaarke-auth-architecture.md) §"What was retired".
+> **Pre-v2 historical**: The original 6-strategy cascade (CacheStrategy → SessionStorageStrategy → BridgeStrategy → XrmStrategy → MsalSilentStrategy → MsalPopupStrategy) was deleted in Spaarke Auth v2 (Phase A). `BridgeStrategy` (`window.__SPAARKE_BFF_TOKEN__`) and `SessionStorageStrategy` (`__spaarke_bff_token_cache__`) were retired because MSAL's `localStorage` cache covers their use cases through browser-enforced same-origin policy, without a window-global token transport surface. `XrmStrategy` was retired because Xrm tokens are Dataverse-scoped only and never work for BFF API calls. See [ADR-028](../../.claude/adr/ADR-028-spaarke-auth-architecture.md) §"What was retired".
 
 **Required MSAL config (binding, 2026-05-12)**:
 - `cacheLocation: 'localStorage'` — must survive tab close so neighbor tabs don't re-prompt

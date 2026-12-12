@@ -26,6 +26,14 @@ namespace Sprk.Bff.Api.Services.Ai.PublicContracts;
 ///     registered handler has exactly one tool row. Orphans and duplicates on
 ///     either side are drift.
 ///   </item>
+///   <item>
+///     <b>Description parity</b>: for a registered handler with exactly one
+///     active row, and only when that row is seed-managed (<c>sprk_name</c>
+///     starts with <c>SYS-</c>, the <c>Seed-TypedHandlers.ps1</c> safety
+///     filter), the live <c>sprk_description</c> must equal the compiled
+///     handler <c>Metadata.Description</c>. Legacy rows outside the seed are
+///     not compared.
+///   </item>
 /// </list>
 /// <para>
 /// <b>History</b>: originally the Phase 1R suggestion S-5C startup WARN
@@ -68,6 +76,17 @@ public sealed class RoutingConsumerTypeHealthCheck : IHostedService, IHealthChec
     private const string BindingEntityLogicalName = "sprk_playbookconsumer";
     private const string ToolEntityLogicalName = "sprk_analysistool";
     private const string ActionEntityLogicalName = "sprk_analysisaction";
+
+    /// <summary>
+    /// <c>sprk_name</c> prefix of the tool rows that <c>scripts/Seed-TypedHandlers.ps1</c> manages.
+    /// The seed only ever PATCHes rows matching <c>startswith(sprk_name,'SYS-')</c> (its safety
+    /// filter), and every authored <c>infra/dataverse/sprk_analysistool-*-row.json</c> carries a
+    /// <c>SYS-</c> name. Legacy rows (e.g. the TL-00x rows in
+    /// <c>scripts/seed-data/ai-content/sprk_analysistool.json</c>) have no prefix and no authored
+    /// JSON, so re-seeding cannot change them. <c>sprk_toolid</c> is NOT used as the signal: many
+    /// authored rows (e.g. citation-verify, date-extractor) carry no tool id.
+    /// </summary>
+    private const string SeededToolRowNamePrefix = "SYS-";
 
     private const string AnalysisEnabledKey = "Analysis:Enabled";
     private const string DocumentIntelligenceEnabledKey = "DocumentIntelligence:Enabled";
@@ -221,6 +240,14 @@ public sealed class RoutingConsumerTypeHealthCheck : IHostedService, IHealthChec
 
     // ── Reconciliation core (shared by both surfaces) ──────────────────────
 
+    /// <summary>
+    /// True when the tool row is one <c>scripts/Seed-TypedHandlers.ps1</c> manages
+    /// (<see cref="SeededToolRowNamePrefix"/>; case-insensitive like the seed's Dataverse
+    /// <c>startswith</c> filter).
+    /// </summary>
+    private static bool IsSeededToolRow(string? name) =>
+        name is not null && name.StartsWith(SeededToolRowNamePrefix, StringComparison.OrdinalIgnoreCase);
+
     private bool IsAiSubsystemEnabled() =>
         _configuration.GetValue(AnalysisEnabledKey, true) &&
         _configuration.GetValue(DocumentIntelligenceEnabledKey, true);
@@ -312,9 +339,11 @@ public sealed class RoutingConsumerTypeHealthCheck : IHostedService, IHealthChec
                 // against the compiled handler Metadata.Description (the managed mirror of the
                 // authored seed-row JSON) below. Overwrites are harmless — only handler classes
                 // with EXACTLY ONE active row are compared (a multi-row handler's single
-                // Metadata.Description cannot mirror N method-specific rows).
+                // Metadata.Description cannot mirror N method-specific rows), and only when
+                // that row is seed-managed (SYS- name prefix, see SeededToolRowNamePrefix).
                 var liveDescriptionByHandler = new Dictionary<string, string?>(StringComparer.OrdinalIgnoreCase);
                 var labelByHandler = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+                var seededRowByHandler = new Dictionary<string, bool>(StringComparer.OrdinalIgnoreCase);
                 foreach (var row in toolRows)
                 {
                     var name = row.GetAttributeValue<string>("sprk_name");
@@ -350,6 +379,7 @@ public sealed class RoutingConsumerTypeHealthCheck : IHostedService, IHealthChec
                         rowCountByHandler.TryGetValue(handlerClass, out var n) ? n + 1 : 1;
                     liveDescriptionByHandler[handlerClass] = row.GetAttributeValue<string>("sprk_description");
                     labelByHandler[handlerClass] = label;
+                    seededRowByHandler[handlerClass] = IsSeededToolRow(name);
 
                     // Tool identity is sprk_toolid (the 8-field contract). A handler
                     // MAY legitimately serve several named tool rows (row = tool,
@@ -392,12 +422,17 @@ public sealed class RoutingConsumerTypeHealthCheck : IHostedService, IHealthChec
                 // unnoticed. Scope: handler classes with EXACTLY ONE active row (a multi-row
                 // handler's single Metadata.Description cannot mirror N method-specific rows;
                 // those descriptions are authored per-row in JSON and are out of this check).
+                // Scope is also limited to SEEDED rows (sprk_name starts with SYS-, the seed's own
+                // safety filter): a legacy row has no authored JSON and the seed never touches it,
+                // so "re-seed to restore parity" cannot apply and its text is not drift.
                 var metadataDescriptionByHandler = (registry.GetAllHandlerInfo() ?? Array.Empty<ToolHandlerInfo>())
                     .GroupBy(h => h.HandlerId, StringComparer.OrdinalIgnoreCase)
                     .ToDictionary(g => g.Key, g => g.First().Metadata.Description, StringComparer.OrdinalIgnoreCase);
 
                 foreach (var handlerClass in rowCountByHandler
-                             .Where(kvp => kvp.Value == 1 && registeredSet.Contains(kvp.Key))
+                             .Where(kvp => kvp.Value == 1
+                                           && registeredSet.Contains(kvp.Key)
+                                           && seededRowByHandler.TryGetValue(kvp.Key, out var seeded) && seeded)
                              .Select(kvp => kvp.Key)
                              .OrderBy(id => id, StringComparer.OrdinalIgnoreCase))
                 {
@@ -407,7 +442,9 @@ public sealed class RoutingConsumerTypeHealthCheck : IHostedService, IHealthChec
                     }
 
                     var liveDescription = liveDescriptionByHandler.TryGetValue(handlerClass, out var d) ? d : null;
-                    if (OpenAiFunctionSchemaValidator.FindDescriptionParityError(compiledDescription, liveDescription) is { } parityError)
+                    if (OpenAiFunctionSchemaValidator.FindDescriptionParityError(
+                            compiledDescription, liveDescription,
+                            authoredLabel: "compiled", mirrorLabel: "live") is { } parityError)
                     {
                         var label = labelByHandler.TryGetValue(handlerClass, out var l) ? l : handlerClass;
                         toolRowsWithDescriptionDrift.Add($"{label} (sprk_handlerclass={handlerClass}): {parityError}");
@@ -615,7 +652,7 @@ public sealed class RoutingConsumerTypeHealthCheck : IHostedService, IHealthChec
             if (ToolRowsWithDescriptionDrift.Count > 0)
             {
                 parts.Add(
-                    "single-row tool rows whose LIVE sprk_description diverges from the compiled handler Metadata.Description mirror (FR-A-01 triple-twin hoist — the description is authored ONLY in infra/dataverse/sprk_analysistool-*-row.json and PATCHed live by Seed-TypedHandlers.ps1; a live hand-edit is drift that the seed would revert — re-seed to restore parity, do NOT edit the live row): "
+                    "seeded (SYS-) single-row tool rows whose LIVE sprk_description diverges from the compiled handler Metadata.Description (FR-A-01 triple-twin hoist — for these seeded rows the description is authored ONLY in infra/dataverse/sprk_analysistool-*-row.json and PATCHed live by Seed-TypedHandlers.ps1; a live hand-edit is drift that the seed would revert — re-seed the row to restore parity, do NOT edit the live row): "
                     + string.Join(", ", ToolRowsWithDescriptionDrift));
             }
 

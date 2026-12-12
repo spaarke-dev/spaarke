@@ -22,9 +22,6 @@ module.exports = {
     // Map @spaarke/auth path alias (mirrors tsconfig.json) so jest can resolve
     // imports without going through the webpack alias.
     '^@spaarke/auth$': '<rootDir>/../../shared/Spaarke.Auth/src/index',
-    // Map @spaarke/document-operations to source so jest resolves the
-    // canonical hook moved by task 031 (spaarkeai-compose-r1).
-    '^@spaarke/document-operations$': '<rootDir>/../../shared/Spaarke.DocumentOperations/src/index',
     // Map the oobModalSizes deep import (mirrors the webpack.config.js
     // barrel alias, but scoped to this one file) so jest can resolve
     // EntityRecordDialog.ts's OOB_MODAL_SIZES import. Added by
@@ -40,11 +37,33 @@ module.exports = {
     // (task 081 / C-8). xrmContext.ts has zero dependencies.
     '^@spaarke/ui-components/utils/xrmContext$':
       '<rootDir>/../../shared/Spaarke.UI.Components/src/utils/xrmContext',
+    // Same file-scoped pattern for the shared document-actions hook (moved from the retired
+    // document-operations package by reuse-governance-tightening-r1 task 033). Its only
+    // dependency is @spaarke/auth, mapped above.
+    '^@spaarke/ui-components/hooks/useDocumentActions$':
+      '<rootDir>/../../shared/Spaarke.UI.Components/src/hooks/useDocumentActions',
+    // Same file-scoped pattern for the shared search filters (#3093): FilterDropdown + DateRangeFilter.
+    // Their dependencies are Fluent (mapped below to this page's copy) and utils/dateLocal (none).
+    '^@spaarke/ui-components/components/SearchFilters$':
+      '<rootDir>/../../shared/Spaarke.UI.Components/src/components/SearchFilters',
+    // Same file-scoped pattern for the shared Light/Dark ThemeToggle (spaarke-mda-darkmode-theme-r3 FR-19). It reaches
+    // the stored theme through hooks/useTheme and utils/themeStorage, which import only Fluent and utils/guid.
+    '^@spaarke/ui-components/components/ThemeToggle$':
+      '<rootDir>/../../shared/Spaarke.UI.Components/src/components/ThemeToggle',
+    // One Fluent instance, so the shared filters read this page's FluentProvider (and resolve in CI,
+    // where the shared lib has no node_modules).
+    '^@fluentui/react-components$': '<rootDir>/node_modules/@fluentui/react-components',
+    // The toggle's sun and moon icons, from this page's copy for the same reason.
+    '^@fluentui/react-icons$': '<rootDir>/node_modules/@fluentui/react-icons',
     // Force a single React instance — mirror webpack.config.js. Without this,
     // jest resolves a second react copy from the shared lib's node_modules
     // and React-19 hooks throw "Cannot read properties of null (reading 'useState')".
     '^react$': '<rootDir>/node_modules/react',
     '^react-dom$': '<rootDir>/node_modules/react-dom',
+    // `^react$` does not cover the JSX runtime that compiled .tsx imports. Without this, a shared
+    // component's `react/jsx-runtime` resolves from the shared lib, which has no node_modules in CI.
+    '^react/jsx-runtime$': '<rootDir>/node_modules/react/jsx-runtime',
+    '^react/jsx-dev-runtime$': '<rootDir>/node_modules/react/jsx-dev-runtime',
   },
   transform: {
     '^.+\\.tsx?$': [

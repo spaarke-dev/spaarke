@@ -493,15 +493,24 @@ public sealed class OutputRouter : IOutputRouter
 
         if (!result.Success)
         {
+            if (result.Error == PublicContracts.CreateNotificationResult.RecipientAccessUnverified)
+            {
+                // #1548: whether the recipient may read the regarding record could not be checked. This output fails as any
+                // notification failure does (below); identifiers only (NFR-07).
+                _logger.LogWarning(
+                    "Ledger output {Key} notification not created: {Error} (recipient {RecipientId}, regarding {RegardingId})",
+                    entry.Key, result.Error, request.RecipientId, request.RegardingId);
+            }
+
             throw new InvalidOperationException(
                 $"OutputRouter: output '{entry.Key}' notification creation failed: {result.Error}. The entry WAS " +
                 "stored (ADR-040 store-precedes-render); creation failed loudly — never a silent skip.");
         }
 
-        // NFR-07: identifiers only.
+        // NFR-07: identifiers only. #1548: a skip names its reason (a duplicate, or a recipient who cannot read the record).
         _logger.LogInformation(
-            "Ledger output {Key} routed to notification disposition: notificationId={NotificationId} skipped={Skipped}",
-            entry.Key, result.NotificationId, result.Skipped);
+            "Ledger output {Key} routed to notification disposition: notificationId={NotificationId} skipped={Skipped} skipReason={SkipReason}",
+            entry.Key, result.NotificationId, result.Skipped, result.SkipReason);
     }
 }
 

@@ -1,0 +1,160 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task id="042" project="spaarke-mda-darkmode-theme-r3">
+  <metadata>
+    <title>ThemeToggle on every full-page code page; none when embedded</title>
+    <phase>4 Theme switch reach</phase>
+    <gate>blocked: needs 011, 020, 021</gate>
+    <status>completed</status>
+    <rigor>FULL</rigor>
+    <rigor-reason>Modifies .tsx code in the shared library (DataGridPageShell) and in several code pages, including the SpaarkeAi hot path; depends on 3 tasks</rigor-reason>
+    <model-tier>sonnet</model-tier>
+    <model-tier-reason>Reuse of an existing component (ThemeToggle) at named mount points with a concrete visual anchor; the page list is built mechanically from the sitemaps</model-tier-reason>
+    <effort>high</effort>
+    <parallel-group>none</parallel-group>
+    <parallel-safe>false</parallel-safe>
+    <parallel-reason>Serial after 022 (wave W4): both touch src/client/shared/Spaarke.UI.Components/src/hooks/useTheme.ts consumers and src/solutions/SpaarkeAi/src/App.tsx (hot path)</parallel-reason>
+    <deps>011, 020, 021</deps>
+    <tags>frontend, react, typescript, fluent-ui</tags>
+    <estimated-effort>3-5 hours</estimated-effort>
+  </metadata>
+
+  <prompt>Render the shared `ThemeToggle` in the header of every full-page code page reachable from the app sitemaps, including the Spaarke Console and `DataGridPageShell` pages, and render none when the page runs embedded (Console tabs, side panes, dialogs, wizards, form tabs). Step 1 builds the page list from the sitemaps into `notes/custom-page-list.md`.</prompt>
+  <role>SPAARKE platform developer. Follow ADRs strictly. Expert in React 18/19 code pages, Fluent UI v9 and the `@spaarke/ui-components` shared library.</role>
+  <goal>`notes/custom-page-list.md` lists every sitemap code page with its full-page/embedded signal and toggle placement; each listed page shows `ThemeToggle` at full page and none embedded; `DataGridPageShell` exposes the toggle through an explicit opt-in prop with a render test.</goal>
+
+  <context>
+    <background>FR-19 (D3, F1): users on a full-page Spaarke page have no Theme switch; the ribbon switch (FR-18) covers only entity views and forms. Reuse verdict `notes/reuse-scan.md` capability 6: reuse `ThemeToggle`, put it in `DataGridPageShell` (full page only) and the Console header; no new component. After 021, `ThemeToggle` writes through `useTheme`, which persists to Dataverse and reloads the MDA shell with the flag, so the shell follows (spec assumption "Shell follows custom pages").</background>
+    <relevant-files>
+      <file role="canonical-reference">src/client/shared/Spaarke.UI.Components/src/components/ThemeToggle/ThemeToggle.tsx (the component to reuse; do not fork)</file>
+      <file role="canonical-reference">src/solutions/LegalWorkspace/src/components/Shell/PageHeader.tsx (existing header placement to mirror)</file>
+      <file role="canonical-reference">src/client/shared/Spaarke.UI.Components/src/components/DisplaySizeMenu/DisplaySizeMenu.tsx (sibling header control: size and alignment)</file>
+      <file role="modify">src/client/shared/Spaarke.UI.Components/src/components/DataGrid/DataGridPageShell.tsx (optional `showThemeToggle` prop, default false; renders the toggle in a right-aligned strip above the grid)</file>
+      <file role="modify">src/client/shared/Spaarke.UI.Components/src/components/DataGrid/__tests__/ (render test for the prop; the folder exists)</file>
+      <file role="modify">src/solutions/SpaarkeAi/src/App.tsx (restore the existing `scaleBar` strip at the slot DisplaySizeMenu used, holding ThemeToggle only)</file>
+      <file role="modify">src/solutions/EventsPage/src/App.tsx, src/solutions/sprk_communicationspage/src/main.tsx, src/solutions/sprk_invoicespage/src/main.tsx, src/solutions/sprk_kpiassessmentspage/src/main.tsx (DataGridPageShell consumers: pass `showThemeToggle` on the full-page path only)</file>
+      <file role="modify">The entry file of each other page in notes/custom-page-list.md (header placement)</file>
+      <file role="canonical-reference">src/dataverse/solutions/SpaarkeMaster/AppModuleSiteMaps/*/AppModuleSiteMap.xml (source of the page list)</file>
+    </relevant-files>
+    <dependencies>
+      <dependency task="011" status="pending">color-scheme follows the resolved theme in DataGridPageShell</dependency>
+      <dependency task="020" status="pending">Light/Dark only; ThemeToggle has no Auto</dependency>
+      <dependency task="021" status="pending">useTheme Dataverse sync wired in the Console; ThemeToggle persists</dependency>
+    </dependencies>
+  </context>
+
+  <constraints>
+    <constraint source="project">Applies to every page touched: the toggle renders only when the page runs full page. Embedded runs (Console tabs, side panes, dialogs, wizards, form tabs, VisualHost drill-through) render none (D3, FR-19).</constraint>
+    <constraint source="project">Applies to the embedded/full-page test: use a signal the page already has (an `embedded` prop, a launch parameter, the sitemap entry). Do NOT use `window.top !== window`: a sitemap code page always runs in an iframe under main.aspx, so that test is true at full page.</constraint>
+    <constraint source="ADR-012">Applies to DataGridPageShell: the new prop is optional and defaults to false, so no existing consumer changes behaviour; no `ComponentFramework.*` reference.</constraint>
+    <constraint source="ADR-021">Applies to every changed surface: Fluent v9 tokens only (no hex, rgb or named colours); spacing via `tokens.spacing*`.</constraint>
+    <constraint source="ADR-050">Applies to all pages: no CSS or DOM injection into platform chrome; the toggle lives inside the page's own React tree.</constraint>
+    <constraint source="project">Applies to src/solutions/SpaarkeAi/src/App.tsx (hot path): the edit is limited to the toggle strip; run `/conflict-check` before the PR. DisplaySizeMenu stays removed (owner UAT 2026-08-03 comment in App.tsx).</constraint>
+    <constraint source="project">Applies to scope: no new component, hook or export beyond the one optional prop; no toggle inside wizards, modals or side panes.</constraint>
+  </constraints>
+
+  <knowledge>
+    <files>
+      <file>.claude/constraints/pcf.md</file>
+      <file>.claude/patterns/pcf/control-initialization.md</file>
+      <file>.claude/patterns/pcf/theme-management.md</file>
+      <file>src/client/pcf/CLAUDE.md</file>
+      <file>docs/guides/PCF-DEPLOYMENT-GUIDE.md</file>
+      <file>.claude/skills/ui-test/SKILL.md</file>
+      <file>.claude/skills/fluent-v9-component/SKILL.md</file>
+      <file>.claude/skills/conflict-check/SKILL.md</file>
+      <file>.claude/constraints/theme-consistency.md</file>
+      <file>.claude/patterns/ui/fluent-v9-theming.md</file>
+      <file>.claude/adr/ADR-012-shared-components.md</file>
+      <file>.claude/adr/ADR-021-fluent-design-system.md</file>
+      <file>.claude/adr/ADR-050-canonical-modal-shell.md</file>
+      <file>.claude/patterns/ui/embedded-widget-sizing.md</file>
+      <file>projects/spaarke-mda-darkmode-theme-r3/spec.md (FR-19, Success Criterion 1)</file>
+      <file>projects/spaarke-mda-darkmode-theme-r3/notes/reuse-scan.md (capability 6)</file>
+    </files>
+    <patterns>
+      <pattern name="Header toggle placement" location="src/solutions/LegalWorkspace/src/components/Shell/PageHeader.tsx">ThemeToggle right-aligned in the page header; mirror its size and alignment.</pattern>
+      <pattern name="Console strip" location="src/solutions/SpaarkeAi/src/App.tsx (styles.scaleBar)">Slim right-aligned strip above ThreePaneShell, tokens.spacingHorizontalS / spacingVerticalXXS padding.</pattern>
+    </patterns>
+  </knowledge>
+
+  <steps mode="directional">
+    <step order="1">Build `notes/custom-page-list.md`: every `$webresource:` and custom-page entry in the four `AppModuleSiteMap.xml` files (source) plus a read-only GET of the live dev app sitemaps to catch drift. For each page: web resource, solution folder, entry file, how it knows embedded vs full page, toggle placement. Exclude `pagetype=control` entries (no code page header).</step>
+    <step order="2">Add `showThemeToggle?: boolean` (default false) to `DataGridPageShell`; when true render `ThemeToggle` in a right-aligned strip above the grid inside the existing FluentProvider. Add a render test: shown when true, absent when false or omitted.</step>
+    <step order="3">Console: restore the `scaleBar` strip in `App.tsx` holding `ThemeToggle` only, at full page; none when the Console runs embedded (as the step-1 note records its signal).</step>
+    <step order="4">Wire each remaining listed page: DataGridPageShell pages pass `showThemeToggle` on the full-page path only; other pages place `ThemeToggle` in their header beside existing header controls.</step>
+    <step order="5">Build every touched package (`npm run build` per solution; UIC first) and run the UIC jest suite; list affected bundling consumers in task notes for task 045.</step>
+    <step order="6">Run the ui-tests below on dev only after task 045 deploys; until then run them against a local build if the page supports it, else mark them pending in task notes.</step>
+    <step order="7">Update TASK-INDEX.md: change this task's status cell to `✅ [done]` (bracketed ASCII token mandatory).</step>
+    <step order="8">Document any deviation from the plan in projects/spaarke-mda-darkmode-theme-r3/notes/ (record that the Console placement uses the scaleBar slot because DisplaySizeMenu was removed, a spec wording difference).</step>
+  </steps>
+
+  <escalation>
+    <trigger>If step 1 lists more than 15 full-page code pages, STOP and escalate (root CLAUDE.md §6) with the list before wiring any page.</trigger>
+    <trigger>If a listed page has no reliable way to tell embedded from full page, STOP and escalate for that page rather than guessing or showing the toggle everywhere.</trigger>
+    <trigger>If wiring the Console needs more than the toggle strip in App.tsx (for example a change in ThreePaneShell), STOP and escalate: App.tsx is a hot path.</trigger>
+  </escalation>
+
+  <justification>
+    <existing>`notes/reuse-scan.md` capability 6 (verdict: reuse ThemeToggle; put it in DataGridPageShell full-page only and the Console header; no new component). CAPABILITY-INDEX row 22 (DataGrid; a full page uses DataGridPageShell); no ThemeToggle row (component at src/client/shared/Spaarke.UI.Components/src/components/ThemeToggle/ThemeToggle.tsx). DataGridPageShell.tsx:270 renders no toggle today.</existing>
+    <extension>Yes, extension only: one optional prop on the existing DataGridPageShell plus placements of the existing ThemeToggle. No new component, hook or export.</extension>
+    <cost-of-doing-nothing>A user on the Console, the Events page or a grid page cannot switch Light/Dark at all (FR-19, Success Criterion 1 fails), because the ribbon switch only exists on entity views and forms.</cost-of-doing-nothing>
+  </justification>
+
+  <ui-tests>
+    <test name="Toggle at full page">
+      <url>https://{org}.crm.dynamics.com/main.aspx?appid={app-id}&amp;pagetype=webresource&amp;webresourceName={page-webresource}</url>
+      <steps>
+        <step>Open each page in notes/custom-page-list.md from the sitemap</step>
+        <step>Verify one ThemeToggle in the page header</step>
+        <step>Click it; verify the page re-renders in the other theme and the MDA shell follows after its reload</step>
+        <step>Check console for JavaScript errors</step>
+      </steps>
+      <expected>Every listed page shows exactly one toggle at full page; switching works without console errors</expected>
+    </test>
+    <test name="No toggle when embedded (negative)">
+      <steps>
+        <step>Open the Console with a record tab, a grid page in a VisualHost drill-through dialog, a side pane and a wizard</step>
+        <step>Verify no ThemeToggle renders in any of them</step>
+      </steps>
+      <expected>Zero toggles in embedded runs</expected>
+    </test>
+    <test name="Dark Mode Compliance (ADR-021)">
+      <steps>
+        <step>Set Spaarke to Dark with the OS in Light, then Light with the OS in Dark</step>
+        <step>Verify the toggle strip and header background and text use tokens (no white strip in dark, no black text in dark)</step>
+        <step>Verify the sun/moon icon uses currentColor</step>
+      </steps>
+      <expected>Strip and toggle follow the Spaarke choice in both OS modes; Fluent v9 semantic tokens only</expected>
+    </test>
+  </ui-tests>
+
+  <tools>
+    <tool name="npm">Build UIC and each touched solution; run UIC jest</tool>
+    <tool name="terminal">Read-only sitemap GET; /conflict-check</tool>
+  </tools>
+
+  <outputs>
+    <output type="docs">projects/spaarke-mda-darkmode-theme-r3/notes/custom-page-list.md</output>
+    <output type="code">src/client/shared/Spaarke.UI.Components/src/components/DataGrid/DataGridPageShell.tsx</output>
+    <output type="test">src/client/shared/Spaarke.UI.Components/src/components/DataGrid/__tests__/DataGridPageShell.themeToggle.test.tsx</output>
+    <output type="code">src/solutions/SpaarkeAi/src/App.tsx</output>
+    <output type="code">Entry file of each page in notes/custom-page-list.md</output>
+  </outputs>
+
+  <acceptance-criteria>
+    <criterion testable="true">`notes/custom-page-list.md` lists every sitemap code page (source and live), each with its embedded/full-page signal and placement; any source/live drift is noted.</criterion>
+    <criterion testable="true">Each listed page shows exactly one `ThemeToggle` in its header when opened full page from the sitemap.</criterion>
+    <criterion testable="true">Negative: no toggle renders when a listed page runs embedded (Console tabs, side panes, dialogs, wizards, form tabs, VisualHost drill-through).</criterion>
+    <criterion testable="true">`DataGridPageShell` renders the toggle when `showThemeToggle` is true and renders none when it is false or omitted (render test); existing consumers that do not pass it are unchanged.</criterion>
+    <criterion testable="true">The Console shows the toggle in the restored strip; `DisplaySizeMenu` is not rendered.</criterion>
+    <criterion testable="true">Negative: no hex, rgb or named colour, no `prefers-color-scheme` and no `window.top !== window` embedded test is added in any changed file.</criterion>
+    <criterion testable="true">UIC jest suite and each touched solution build pass. Cover the stated contract plus the edge cases named above; anything beyond needs a one-line justification in task notes.</criterion>
+  </acceptance-criteria>
+
+  <notes>Spec FR-19, Success Criterion 1. Source sitemaps list (2026-11-29): sprk_communicationreconciliation, sprk_dailyupdate, sprk_emailpage, sprk_reporting, sprk_rulereviewpage, sprk_semanticsearch, sprk_smarttodo, sprk_spaarkeai, sprk_speadmin; the Events page sitemap is in infrastructure/dataverse/solutions/EventsSitemap/. A sitemap `pagetype=control` ThemeEnforcer entry exists: list it under "not a code page" and leave it to task 022's ThemeEnforcer check. Shared-library change: every bundling consumer is rebuilt by task 045 (NFR-07).</notes>
+
+  <execution>
+    <skill>.claude/skills/task-execute/SKILL.md</skill>
+    <protocol>Before starting, load all files listed in &lt;knowledge&gt;&lt;files&gt;. Follow task-execute for the pre-execution checklist.</protocol>
+  </execution>
+</task>

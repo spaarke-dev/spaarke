@@ -1,9 +1,11 @@
 using System.Diagnostics;
 using System.Text.Json;
 using Microsoft.Extensions.Logging;
+using Spaarke.Dataverse;
 using Sprk.Bff.Api.Infrastructure.Dataverse;
 using Sprk.Bff.Api.Infrastructure.Graph;
 using Sprk.Bff.Api.Models.Ai;
+using Sprk.Bff.Api.Services.Dataverse;
 
 namespace Sprk.Bff.Api.Services.Ai;
 
@@ -30,6 +32,13 @@ public sealed class FileIndexingService : IFileIndexingService
     private readonly IRagService _ragService;
     private readonly ILogger<FileIndexingService> _logger;
     private readonly RecordContainerResolver _containerResolver;
+    private readonly DocumentMatterTypeResolver _matterTypeResolver;
+    private readonly IGenericEntityService? _dataverse;
+
+    // internal: RagIndexingJobHandler reads the same two columns before and after an index (GitHub #3667).
+    internal const string DocumentTable = "sprk_document";
+    internal const string OrganizationColumn = "sprk_extractorganization";
+    internal const string PeopleColumn = "sprk_extractpeople";
 
     /// <summary>
     /// The <see cref="FileIndexingResult.SkipReason"/> for a file in a container that is never indexed. This service skips no container
@@ -49,14 +58,26 @@ public sealed class FileIndexingService : IFileIndexingService
     /// <param name="containerResolver">
     /// Verifies a <c>sprk_document</c> row's pointer before the app-only download (unified-access-control-r2 task 166 r1).
     /// </param>
+    /// <param name="matterTypeResolver">
+    /// Derives the matter type stamped on every chunk (<c>matterTypeId</c> / <c>matterTypeSourceId</c>) for the Matter Type search filter.
+    /// </param>
+    /// <param name="dataverse">
+    /// Reads the two party columns of the <c>sprk_document</c> row (<c>sprk_extractorganization</c>, <c>sprk_extractpeople</c>) stamped
+    /// on every chunk (<c>organizations</c> / <c>people</c>, task 041 FR-19). Registered wherever this service is, so the container
+    /// supplies it; left optional only so a caller built without one (a test double) indexes with the party fields unset.
+    /// </param>
     public FileIndexingService(
         ISpeFileOperations speFileOperations,
         ITextExtractor textExtractor,
         ITextChunkingService chunkingService,
         IRagService ragService,
         ILogger<FileIndexingService> logger,
-        RecordContainerResolver containerResolver)
+        RecordContainerResolver containerResolver,
+        DocumentMatterTypeResolver matterTypeResolver,
+        IGenericEntityService? dataverse = null)
     {
+        _dataverse = dataverse;
+        _matterTypeResolver = matterTypeResolver ?? throw new ArgumentNullException(nameof(matterTypeResolver));
         _speFileOperations = speFileOperations;
         _textExtractor = textExtractor;
         _chunkingService = chunkingService;
@@ -137,7 +158,7 @@ public sealed class FileIndexingService : IFileIndexingService
                 request.KnowledgeSourceName,
                 request.Metadata,
                 request.ParentEntity,
-                request.ReplaceStaleChunks,
+                request.ReplaceParentEntity,
                 stopwatch,
                 cancellationToken);
         }
@@ -176,7 +197,7 @@ public sealed class FileIndexingService : IFileIndexingService
                 && !await _containerResolver.IsDocumentPointerContainerAllowedAsync(
                     request.DocumentId, request.DriveId, request.ItemId, cancellationToken))
             {
-                return FileIndexingResult.Failed("Document storage could not be verified");
+                return FileIndexingResult.Failed(FileIndexingResult.StorageUnverifiedError);
             }
 
             // Download via app-only authentication
@@ -220,7 +241,7 @@ public sealed class FileIndexingService : IFileIndexingService
                 request.KnowledgeSourceName,
                 request.Metadata,
                 request.ParentEntity,
-                request.ReplaceStaleChunks,
+                request.ReplaceParentEntity,
                 stopwatch,
                 cancellationToken);
         }
@@ -267,7 +288,7 @@ public sealed class FileIndexingService : IFileIndexingService
                 request.KnowledgeSourceName,
                 request.Metadata,
                 request.ParentEntity,
-                replaceStaleChunks: false,
+                replaceParentEntity: request.ParentEntity is not null,
                 stopwatch,
                 cancellationToken);
         }
@@ -304,7 +325,7 @@ public sealed class FileIndexingService : IFileIndexingService
         string? knowledgeSourceName,
         Dictionary<string, string>? metadata,
         ParentEntityContext? parentEntity,
-        bool replaceStaleChunks,
+        bool replaceParentEntity,
         Stopwatch stopwatch,
         CancellationToken cancellationToken)
     {
@@ -343,6 +364,14 @@ public sealed class FileIndexingService : IFileIndexingService
         var fileExtension = Path.GetExtension(fileName)?.TrimStart('.').ToLowerInvariant();
         var now = DateTimeOffset.UtcNow;
 
+        // The matter type of the matter/project the document belongs to, resolved once per document and stamped on every chunk
+        // (backs the Matter Type search filter). Never fails indexing: unresolved leaves both fields unset for MatterTypeIndexSyncJob.
+        var matterType = await _matterTypeResolver.ResolveAsync(documentId, parentEntity, cancellationToken);
+
+        // The organization and people names the document profile stored on the row (FR-19), read once per document and stamped on every
+        // chunk so precedent search can filter by counterparty. Never fails indexing: unread leaves both unset (null, omitted).
+        var (organizations, people) = await ReadPartyNamesAsync(documentId, cancellationToken);
+
         var documents = chunks.Select(chunk => new KnowledgeDocument
         {
             Id = $"{chunkIdBase}_{chunk.Index}",
@@ -365,7 +394,20 @@ public sealed class FileIndexingService : IFileIndexingService
             // Parent entity fields for entity-scoped search
             ParentEntityType = parentEntity?.EntityType,
             ParentEntityId = parentEntity?.EntityId,
-            ParentEntityName = parentEntity?.EntityName
+            ParentEntityName = parentEntity?.EntityName,
+            // GitHub #3223: the write is merge-or-upload, which omits a null, so a re-index whose answer is now "no parent" (the
+            // document left its record, or the parent decision is withheld) would keep the old parent on every chunk and the
+            // document would stay findable under a record it no longer belongs to. The flag sends the three fields as explicit
+            // nulls in that case, so the re-index REPLACES them. Only a producer that DECIDED the parent opts in on the request.
+            ReplaceParentEntity = replaceParentEntity,
+            // A resolved document with no type writes the empty marker, not null: the index write is merge-or-upload, which omits a null,
+            // so a null would leave the previous type on the chunk when a re-index finds the matter's type cleared. The Matter Type filter
+            // (search.in over record ids) never matches an empty string. Unresolved leaves both fields unset (null, omitted).
+            MatterTypeId = matterType.IsResolved ? matterType.MatterTypeId ?? string.Empty : null,
+            MatterTypeSourceId = matterType.SourceId,
+            // An empty list is written, not omitted: the index write is merge-or-upload, so omitting would keep names a previous profile left.
+            Organizations = organizations?.ToList(),
+            People = people?.ToList()
         }).ToList();
 
         // Step 3: Batch index (embeddings generated inside RagService), into the tenant-default index (task 041).
@@ -384,13 +426,15 @@ public sealed class FileIndexingService : IFileIndexingService
             "Indexed {FileName} for tenant {TenantId} speFileId={SpeFileId}: {SuccessCount}/{TotalCount} chunks in {Duration}ms",
             fileName, tenantId, speFileId, successCount, results.Count, stopwatch.ElapsedMilliseconds);
 
-        // Task 029 (spaarkeai-word-add-in-r1, owner decision 2026-09-15, option B): a VERSION re-index REPLACES the
-        // file's chunks. Chunk ids are {speFileId}_{index} and a version keeps its item id, so the batch above
-        // overwrote chunks 0..N-1 in place — but a shorter version would leave the previous version's chunks
-        // N..M-1 behind, with the old content and the old document vector (which Find reads). They are removed
-        // only AFTER every new chunk is confirmed, and from the SAME index the batch went to, so the file is never
-        // without chunks. Only the version-save index job asks for this; every other path skips the block.
-        if (allSucceeded && replaceStaleChunks)
+        // Task 029 (spaarkeai-word-add-in-r1, owner decision 2026-09-15, option B): a re-index REPLACES the file's
+        // chunks. Chunk ids are {speFileId}_{index} and a re-index keeps the item id, so the batch above overwrote
+        // chunks 0..N-1 in place — but shorter text would leave the previous index's chunks N..M-1 behind, with the
+        // old content, the old parent record and the old document vector (which Find reads). They are removed only
+        // AFTER every new chunk is confirmed, and from the SAME index the batch went to, so the file is never
+        // without chunks. GitHub #3304: this runs on EVERY index, not only where a caller asked for it — a caller
+        // that did not (a bulk sweep without force, /index-file, /enqueue) left the old tail, still findable under
+        // the old parent. A first index finds no tail and deletes nothing.
+        if (allSucceeded)
         {
             try
             {
@@ -404,8 +448,9 @@ public sealed class FileIndexingService : IFileIndexingService
             catch (Exception ex) when (ex is not OperationCanceledException)
             {
                 // The new chunks are in place, so search already answers from the current version; only the
-                // leftover tail may remain. Report failure so the job retries (the idempotency key is not marked).
-                // The message names the exception TYPE only — never its text — so it can neither leak content
+                // leftover tail may remain. Report failure so a retrying caller (the RAG indexing job) runs again; the
+                // idempotency key is not marked. LeftoverChunksRemain tells a caller that does not retry (the Office
+                // indexing worker) that the document is indexed all the same. The message names the exception TYPE only — never its text — so it can neither leak content
                 // (ADR-015) nor trip the handler's permanent-failure words ("not found", "empty", ...).
                 _logger.LogWarning(ex,
                     "Indexed {FileName} speFileId={SpeFileId} but could not remove the previous version's leftover chunks in {IndexName}",
@@ -414,6 +459,7 @@ public sealed class FileIndexingService : IFileIndexingService
                 return new FileIndexingResult
                 {
                     Success = false,
+                    LeftoverChunksRemain = true,
                     ChunksIndexed = successCount,
                     ErrorMessage = $"Indexed {successCount} chunks, but the previous version's leftover chunks could not be removed ({ex.GetType().Name}); retry required",
                     Duration = stopwatch.Elapsed,
@@ -436,5 +482,41 @@ public sealed class FileIndexingService : IFileIndexingService
             DocumentId = documentId,
             SpeFileId = speFileId
         };
+    }
+
+    /// <summary>
+    /// The party names the document profile stored on the <c>sprk_document</c> row, as lists. Both are null ("not read") when there is no
+    /// document id, no reader, no row, or the read fails: the chunks then omit the fields and keep what an earlier index wrote. A row
+    /// whose columns are null or blank answers two empty lists ("read: none"). Never throws except for cancellation.
+    /// </summary>
+    /// <remarks>ADR-015: the warning carries the document id and the exception type only; the names are never logged.</remarks>
+    private async Task<(List<string>? Organizations, List<string>? People)> ReadPartyNamesAsync(string? documentId, CancellationToken cancellationToken)
+    {
+        if (_dataverse is null || !Guid.TryParse(documentId, out var id) || id == Guid.Empty)
+        {
+            return (null, null);
+        }
+
+        try
+        {
+            var row = await _dataverse
+                .RetrieveAsync(DocumentTable, id, [OrganizationColumn, PeopleColumn], cancellationToken)
+                .ConfigureAwait(false);
+            if (row is null)
+            {
+                return (null, null);
+            }
+
+            return (
+                ProfilePartyNames.Parse(row.GetAttributeValue<string>(OrganizationColumn)),
+                ProfilePartyNames.Parse(row.GetAttributeValue<string>(PeopleColumn)));
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
+        {
+            _logger.LogWarning(
+                "Party names: document {DocumentId} could not be read ({ExceptionType}); indexing without them.",
+                documentId, ex.GetType().Name);
+            return (null, null);
+        }
     }
 }

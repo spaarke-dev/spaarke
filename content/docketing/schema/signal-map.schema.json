@@ -1,0 +1,139 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://schemas.spaarke.com/docketing/1.0/signal-map.schema.json",
+  "title": "Spaarke docketing signal map, schema v1 (draft)",
+  "description": "One signal-map file (signal-map/{JUR}-{AREA}.json). Each entry maps one source signal (a code, a form number or a standard title phrase) to one Action type code, with scope, effective dates, base-date rule, facts to extract and the highest trust tier it can earn (design 9.0, FR-29). Rules never name source codes. Several entries may map to one Action type. Closed: additionalProperties:false everywhere; no regular expressions (exact, prefix or normalised phrase match only).",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schemaVersion", "signalMapId", "assurance", "entries"],
+  "properties": {
+    "schemaVersion": { "$ref": "rule.schema.json#/$defs/schemaVersion" },
+    "signalMapId": { "$ref": "rule.schema.json#/$defs/hyphenCode", "description": "{JUR}-{AREA}, e.g. US-PAT." },
+    "description": { "$ref": "rule.schema.json#/$defs/longDisplayText" },
+    "assurance": { "$ref": "rule.schema.json#/$defs/assurance" },
+    "gaps": { "$ref": "rule.schema.json#/$defs/gapIds" },
+    "entries": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 5000,
+      "items": { "$ref": "#/$defs/entry" }
+    }
+  },
+  "$defs": {
+    "entryScope": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["offices", "ipTypes"],
+      "properties": {
+        "offices": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 200,
+          "uniqueItems": true,
+          "items": { "$ref": "rule.schema.json#/$defs/officeOrAny" }
+        },
+        "ipTypes": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 5,
+          "uniqueItems": true,
+          "items": { "$ref": "rule.schema.json#/$defs/ipType" }
+        },
+        "filingTypeCodes": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 100,
+          "uniqueItems": true,
+          "items": { "$ref": "rule.schema.json#/$defs/hyphenCode" }
+        }
+      },
+      "description": "Where the signal applies. Also the closed candidate set the AI signal interpreter may choose from (design 9.0a)."
+    },
+    "extractedFact": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name", "from"],
+      "properties": {
+        "name": { "$ref": "rule.schema.json#/$defs/factName", "description": "Must be a fact the target Action type declares (loader check)." },
+        "from": {
+          "type": "string",
+          "pattern": "^(documentDate|mailDate|notificationDate|transactionDate|documentBody|feedField:[A-Za-z][A-Za-z0-9_.]*)$",
+          "description": "Where in this source the fact is read."
+        }
+      }
+    },
+    "entry": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "source", "signalKind", "precedence", "matchMode", "value", "scope", "effective", "actionTypeCode", "baseDate", "maxTrust"],
+      "properties": {
+        "id": { "type": "string", "pattern": "^[A-Z][A-Z0-9]*(-[A-Z0-9]+)*-[0-9]{4,5}$", "description": "Stable entry id, e.g. US-PAT-0001." },
+        "source": { "$ref": "rule.schema.json#/$defs/code", "description": "Office or data source (USPTO_PATENTS, USPTO_TRADEMARKS, EPO, WIPO_PCT, WIPO_MADRID, WIPO_HAGUE, EUIPO, INPADOC)." },
+        "signalKind": {
+          "enum": ["ifwDocumentCode", "transactionCode", "formNumber", "notificationType", "statusCode", "legalEventCode", "titlePhrase", "templateFingerprint"]
+        },
+        "precedence": {
+          "enum": ["structuredCode", "documentCode", "titlePhrase"],
+          "description": "Recognition precedence tier (design 9.0): a structured code from a feed, then a form number or document code found in a document, then a title phrase or template fingerprint. The AI signal interpreter is below all three and has no entries."
+        },
+        "matchMode": {
+          "enum": ["exact", "prefix", "phrase"],
+          "description": "exact: whole value. prefix: value is a code prefix (legacy Contains patterns). phrase: normalised title-phrase match (case and whitespace folded)."
+        },
+        "value": { "type": "string", "minLength": 1, "maxLength": 200 },
+        "scope": { "$ref": "#/$defs/entryScope" },
+        "effective": { "$ref": "rule.schema.json#/$defs/effective", "description": "A retired code stays mapped for history with an end date." },
+        "actionTypeCode": { "$ref": "rule.schema.json#/$defs/actionTypeCode" },
+        "baseDate": {
+          "enum": ["mailDate", "notificationDate", "documentDate", "transactionDate", "notificationFiction"],
+          "description": "Which date anchors the deadlines. Authored per entry: the legacy data has no source for it."
+        },
+        "fiction": { "$ref": "rule.schema.json#/$defs/fictionCode" },
+        "facts": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 20,
+          "items": { "$ref": "#/$defs/extractedFact" }
+        },
+        "maxTrust": {
+          "enum": ["green", "yellow", "red"],
+          "description": "Highest gate colour the signal can earn (design 9.0). R1 runtime never produces green from any channel except manual entry (FR-28)."
+        },
+        "fixtures": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 20,
+          "uniqueItems": true,
+          "items": { "type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9_./-]*$", "maxLength": 200 },
+          "description": "Fixture ids proving the entry (FR-29: at least one per entry is a CI check, not a schema rule, so drafts may omit it)."
+        },
+        "citation": { "$ref": "rule.schema.json#/$defs/sourceCitation", "description": "The office's code-list publication the entry relies on (design 9.0 'Seed content')." },
+        "migratedFrom": { "$ref": "rule.schema.json#/$defs/migratedFrom" }
+      },
+      "allOf": [
+        {
+          "if": { "properties": { "baseDate": { "const": "notificationFiction" } }, "required": ["baseDate"] },
+          "then": { "required": ["fiction"] },
+          "else": { "not": { "required": ["fiction"] } }
+        },
+        {
+          "if": { "properties": { "signalKind": { "enum": ["titlePhrase", "templateFingerprint"] } }, "required": ["signalKind"] },
+          "then": {
+            "properties": {
+              "precedence": { "const": "titlePhrase" },
+              "matchMode": { "enum": ["exact", "phrase"] },
+              "maxTrust": { "enum": ["yellow", "red"] }
+            }
+          },
+          "else": {
+            "properties": {
+              "precedence": { "enum": ["structuredCode", "documentCode"] },
+              "matchMode": { "enum": ["exact", "prefix"] },
+              "value": { "pattern": "^[A-Za-z0-9][A-Za-z0-9_./-]*$" }
+            }
+          }
+        }
+      ]
+    }
+  }
+}

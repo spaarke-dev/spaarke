@@ -1,0 +1,166 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task id="032" project="spaarke-mda-darkmode-theme-r3">
+  <metadata>
+    <title>usePcfTheme hook in pcf-safe; adopt it in the 7 Communication* hosts and RegardingResolver</title>
+    <phase>3 Surfaces that bypass the module</phase>
+    <gate>blocked: needs 011, 013, 020</gate>
+    <status>completed</status>
+    <rigor>FULL</rigor>
+    <rigor-reason>Tag pcf; new shared hook plus code changes in 8 PCF hosts</rigor-reason>
+    <model-tier>opus</model-tier>
+    <model-tier-reason>New shared abstraction in the React 16-safe barrel, adopted across 8 existing PCF consumers (high blast radius, bundle-size and React-version boundaries)</model-tier-reason>
+    <effort>high</effort>
+    <parallel-group>C</parallel-group>
+    <parallel-safe>true</parallel-safe>
+    <deps>011, 013, 020</deps>
+    <tags>pcf, react, fluent-ui, frontend, typescript, unit-test</tags>
+    <estimated-effort>4 hours</estimated-effort>
+  </metadata>
+
+  <prompt>Add `usePcfTheme(context)` to the shared library's `pcf-safe` barrel — theme state with the shared listener and cleanup — and replace the one-shot `useMemo(() => resolveThemeWithUserPreference(context), [context])` in 8 PCF hosts with it, so these controls follow a theme change live (spec FR-16).</prompt>
+  <role>SPAARKE platform developer. Follow ADRs strictly. Expert in PCF virtual controls on platform React 16/17, Fluent UI v9 and webpack bundle size.</role>
+  <goal>`usePcfTheme` exists, is exported from `pcf-safe`, is tested for change and cleanup; the 8 hosts use it, set `color-scheme` on their FluentProvider root, build with `build:prod` under 5 MB and carry bumped versions.</goal>
+
+  <context>
+    <background>F14: the 7 Communication* hosts and RegardingResolver resolve the theme once and never listen, so a change in another tab (or from the ribbon in a dialog) leaves them stale until reload. `MatterHeaderHost.tsx:79-99` already does it right inline (state + `setupThemeListener` + cleanup). Reuse-scan capability 3: compose the two shared primitives into one hook in `pcf-safe`; capability 8: set `color-scheme` from the resolved theme. The per-PCF `ThemeService`/`ThemeProvider` wrappers (RelatedDocumentCount, SemanticSearchControl, VisualHost) and MatterHeader may migrate later; they are out of scope.</background>
+    <relevant-files>
+      <file role="new">src/client/shared/Spaarke.UI.Components/src/hooks/usePcfTheme.ts</file>
+      <file role="new">src/client/shared/Spaarke.UI.Components/src/hooks/__tests__/usePcfTheme.test.tsx</file>
+      <file role="modify">src/client/shared/Spaarke.UI.Components/src/pcf-safe.ts (Hooks section)</file>
+      <file role="modify">src/client/pcf/CommunicationActions/CommunicationActions/CommunicationActionsHost.tsx (:9, :23)</file>
+      <file role="modify">src/client/pcf/CommunicationAttachments/CommunicationAttachments/CommunicationAttachmentsHost.tsx (:16, :26)</file>
+      <file role="modify">src/client/pcf/CommunicationConnections/CommunicationConnections/CommunicationConnectionsHost.tsx (:15, :36)</file>
+      <file role="modify">src/client/pcf/CommunicationConversationPanel/CommunicationConversationPanel/CommunicationConversationPanelHost.tsx (:13, :26)</file>
+      <file role="modify">src/client/pcf/CommunicationMessageActions/CommunicationMessageActions/CommunicationMessageActionsHost.tsx (:9, :26)</file>
+      <file role="modify">src/client/pcf/CommunicationTimeline/CommunicationTimeline/CommunicationTimelineHost.tsx (:13, :23)</file>
+      <file role="modify">src/client/pcf/CommunicationTimelineRegarding/CommunicationTimelineRegarding/CommunicationTimelineRegardingHost.tsx (:10, :23)</file>
+      <file role="modify">src/client/pcf/RegardingResolver/RegardingResolver/RegardingResolverHost.tsx (:18, :51)</file>
+      <file role="modify">Version locations of each of the 8 controls (current manifest versions: CommunicationActions 1.3.28, CommunicationAttachments 1.3.6, CommunicationConnections 1.7.5, CommunicationConversationPanel 1.18.8, CommunicationMessageActions 1.0.7, CommunicationTimeline 1.0.6, CommunicationTimelineRegarding 1.0.4, RegardingResolver 1.6.6)</file>
+      <file role="canonical-reference">src/client/pcf/MatterHeader/control/MatterHeaderHost.tsx (:73-102 — the source of the hook body)</file>
+      <file role="canonical-reference">src/client/shared/Spaarke.UI.Components/src/utils/themeStorage.ts (`resolveThemeWithUserPreference`, `getEffectiveDarkMode`, `setupThemeListener`)</file>
+      <file role="modify">src/client/pcf/DocumentRelationshipViewer/DocumentRelationshipViewer/DocumentRelationshipViewer.tsx (:145-155; adopt only if the theme is read inside a React function component)</file>
+      <file role="modify">src/client/pcf/UpdateRelatedButton/index.ts (:47; adopt only if its app component can take the hook; otherwise keep the per-updateView resolve)</file>
+      <file role="canonical-reference">projects/spaarke-mda-darkmode-theme-r3/notes/regression-inventory.md (C16-C18)</file>
+    </relevant-files>
+    <dependencies>
+      <dependency task="011" status="pending">`color-scheme` convention for shared hosts.</dependency>
+      <dependency task="013" status="pending">Token fixes in `CommunicationConnectionsApp.tsx:129` and `RegardingResolverApp.tsx:385` — same controls, build after them.</dependency>
+      <dependency task="020" status="pending">Stored-choice-only resolution.</dependency>
+    </dependencies>
+  </context>
+
+  <constraints>
+    <constraint source="project">Contract: `usePcfTheme(context?: unknown): { theme: Theme; isDark: boolean }`. Initial state from `getEffectiveDarkMode(context)` (synchronous, NFR-01); a `useEffect` subscribes `setupThemeListener` and returns its cleanup. No high-contrast handling, no Dataverse sync, no `ComponentFramework.*` type (ADR-012).</constraint>
+    <constraint source="ADR-022">The hook uses only React 16 APIs (`useState`, `useEffect`); no `useId`, `useSyncExternalStore` or other React 18 API. It is exported from `pcf-safe.ts` with a one-line comment stating that.</constraint>
+    <constraint source="project">Each of the 8 hosts imports the hook from `@spaarke/ui-components/dist/pcf-safe` (owner directive; `src/client/pcf/CLAUDE.md`), replaces only its theme `useMemo`, and sets `style={{ ..., colorScheme: isDark ? 'dark' : 'light' }}` on the FluentProvider it already renders. No other host behaviour changes.</constraint>
+    <constraint source="ADR-022">Every changed PCF builds with `npm run build:prod` (FAILURE-MODES AP-1), keeps its platform React/Fluent manifest declarations, and its bundle stays under 5 MB; record before/after bundle size per control in task notes.</constraint>
+    <constraint source="project">Patch-bump each of the 8 controls in every location of `docs/guides/PCF-DEPLOYMENT-GUIDE.md` Step 4 that the control has (manifest, UI version footer or `CONTROL_VERSION`, `Solution/solution.xml`, `pack.ps1` if hard-coded).</constraint>
+    <constraint source="project">MatterHeader, RelatedDocumentCount, SemanticSearchControl, VisualHost and ScopeConfigEditor are not changed in this task.</constraint>
+    <constraint source="project">Regression inventory C16: DocumentRelationshipViewer and UpdateRelatedButton also resolve once. Adopt `usePcfTheme` in each when its theme is read inside a React function component (bump its version per PCF-DEPLOYMENT-GUIDE); otherwise leave it, since it re-resolves on every `updateView`, and record which in the task notes. The PCFs that already listen live (C17), including their high-contrast handling (C18), are not changed.</constraint>
+  </constraints>
+
+  <knowledge>
+    <files>
+      <file>.claude/adr/ADR-022-pcf-platform-libraries.md</file>
+      <file>.claude/adr/ADR-012-shared-components.md</file>
+      <file>.claude/adr/ADR-021-fluent-design-system.md</file>
+      <file>.claude/adr/ADR-006-pcf-over-webresources.md</file>
+      <file>.claude/adr/ADR-011-dataset-pcf.md</file>
+      <file>docs/adr/ADR-038-testing-strategy.md</file>
+      <file>.claude/constraints/pcf.md</file>
+      <file>.claude/constraints/theme-consistency.md</file>
+      <file>.claude/constraints/testing.md</file>
+      <file>.claude/patterns/pcf/control-initialization.md</file>
+      <file>.claude/patterns/pcf/theme-management.md</file>
+      <file>.claude/patterns/ui/fluent-v9-react-version-boundaries.md</file>
+      <file>.claude/patterns/testing/unit-test-structure.md</file>
+      <file>.claude/patterns/testing/mocking-patterns.md</file>
+      <file>src/client/pcf/CLAUDE.md</file>
+      <file>src/client/shared/CLAUDE.md</file>
+      <file>docs/guides/PCF-DEPLOYMENT-GUIDE.md</file>
+      <file>.claude/skills/pcf-deploy/SKILL.md</file>
+      <file>.claude/skills/ui-test/SKILL.md</file>
+      <file>.claude/FAILURE-MODES.md (AP-1)</file>
+      <file>projects/spaarke-mda-darkmode-theme-r3/notes/reuse-scan.md (capabilities 3 and 8)</file>
+      <file>projects/spaarke-mda-darkmode-theme-r3/spec.md (FR-16, FR-06, NFR-01, NFR-04)</file>
+    </files>
+    <patterns>
+      <pattern name="PCF theme state with listener" location="src/client/pcf/MatterHeader/control/MatterHeaderHost.tsx">Copy lines 79-99 minus the high-contrast part into the hook.</pattern>
+      <pattern name="Visual anchor" location="src/client/pcf/CommunicationConversationPanel/CommunicationConversationPanel/CommunicationConversationPanelHost.tsx">Each host keeps its existing FluentProvider layout; only the theme source and `colorScheme` change.</pattern>
+    </patterns>
+  </knowledge>
+
+  <steps mode="directional">
+    <step order="1">Create `hooks/usePcfTheme.ts` from the MatterHeader pattern and export it (and its result type) from `pcf-safe.ts`. Write `hooks/__tests__/usePcfTheme.test.tsx` for the acceptance cases.</step>
+    <step order="2">Run `npx jest src/hooks/__tests__/usePcfTheme.test.tsx src/utils/__tests__/pcfBundleReactRuntime.guard.test.ts` and `npm run build` in UIC so `dist/pcf-safe` contains the hook.</step>
+    <step order="3">For each of the 8 hosts: swap the import and the `useMemo` for `usePcfTheme(context)`, add `colorScheme`, remove the now-unused `useMemo`/`resolveThemeWithUserPreference` imports; bump the version; run `npm run build:prod` and the control's `npx jest`; record the bundle size.</step>
+    <step order="4">Update TASK-INDEX.md: change this task's status cell to `✅ [done]` — the bracketed ASCII token is mandatory, the emoji alone is not greppable (Step 5 status token table + FAILURE-MODES G-16)</step>
+    <step order="5">Record deviations, bundle sizes, the CAPABILITY-INDEX row-26 addition for the main session (see notes) and the deploy list in `projects/spaarke-mda-darkmode-theme-r3/notes/`.</step>
+  </steps>
+
+  <escalation>
+    <trigger>If importing from `dist/pcf-safe` grows any control's production bundle by more than 50 KB (barrel pull-in), STOP and escalate with the sizes; the NFR-04 alternative is the deep path `dist/hooks/usePcfTheme`, which needs the owner's choice.</trigger>
+    <trigger>If any host's `context` identity changes every `updateView` and the listener re-subscribes in a way that drops a change event in the tests, STOP and escalate rather than adding memoisation outside the hook contract.</trigger>
+    <trigger>If a control's build or tests fail for a reason unrelated to this change, STOP and report it (root CLAUDE.md §8.5: file it) instead of fixing another control's code here.</trigger>
+  </escalation>
+
+  <justification>
+    <existing>`notes/reuse-scan.md` capability 3: primitives `themeStorage.ts:263` `resolveThemeWithUserPreference` and `:383` `setupThemeListener`; per-PCF wrappers `RelatedDocumentCount/.../services/ThemeService.ts`, `SemanticSearchControl/.../services/ThemeService.ts`, `VisualHost/control/providers/ThemeProvider.ts`; inline `MatterHeaderHost.tsx:79-99`. CAPABILITY-INDEX row 26. `Grep usePcfTheme|useThemeListener` found no hook.</existing>
+    <extension>Yes — the hook is composed of the existing primitives with no new logic. It must be a hook in UIC rather than an extension of a per-PCF wrapper because those wrappers live inside single controls and the 8 adopters cannot import from another control.</extension>
+    <cost-of-doing-nothing>The 8 PCFs keep a stale theme after a change in another tab or a ribbon dialog until the form reloads (FR-16 acceptance fails), and an eventual fix would copy the MatterHeader block 8 more times.</cost-of-doing-nothing>
+  </justification>
+
+  <ui-tests>
+    <test name="Communication controls follow a change live (FR-16)">
+      <url>https://{org}.crm.dynamics.com/main.aspx?appid={app-id}&amp;pagetype=entityrecord&amp;etn=sprk_communication&amp;id={communication-id}</url>
+      <steps>
+        <step>Open a Communication form showing the Communication* controls and a form with RegardingResolver</step>
+        <step>Check the console for JavaScript errors and each control's version footer</step>
+        <step>In another tab switch the theme with a ThemeToggle; return to the form without reloading</step>
+      </steps>
+      <expected>Every listed control re-renders in the new theme with no reload and no console errors</expected>
+    </test>
+    <test name="Dark Mode Compliance (ADR-021)">
+      <steps>
+        <step>With Spaarke set to Dark, inspect each control's FluentProvider root</step>
+        <step>Verify backgrounds adapt (no white), text adapts (no black), computed `color-scheme` is `dark`, icons use currentColor</step>
+        <step>Switch to Light and verify `color-scheme` is `light`</step>
+      </steps>
+      <expected>All colours from Fluent v9 tokens; native scrollbars and inputs match the theme</expected>
+    </test>
+  </ui-tests>
+
+  <tools>
+    <tool name="npm">UIC `npm run build` and `npx jest`; per control `npm run build:prod` and `npx jest`</tool>
+    <tool name="terminal">Bundle-size measurement</tool>
+  </tools>
+
+  <outputs>
+    <output type="code">src/client/shared/Spaarke.UI.Components/src/hooks/usePcfTheme.ts</output>
+    <output type="code">src/client/shared/Spaarke.UI.Components/src/pcf-safe.ts</output>
+    <output type="code">The 8 host .tsx files listed in relevant-files, plus their version locations</output>
+    <output type="test">src/client/shared/Spaarke.UI.Components/src/hooks/__tests__/usePcfTheme.test.tsx</output>
+  </outputs>
+
+  <acceptance-criteria>
+    <criterion testable="true">`usePcfTheme` is exported from `pcf-safe.ts`; given stored `dark` its first render returns `{ theme: webDarkTheme, isDark: true }`, otherwise `{ theme: webLightTheme, isDark: false }`.</criterion>
+    <criterion testable="true">A `spaarke-theme-change` event and a cross-tab `storage` event for `spaarke-theme` each update the hook's result.</criterion>
+    <criterion testable="true">Negative: after unmount, a theme event causes no state update and no React warning (listener removed).</criterion>
+    <criterion testable="true">The hook file imports no React 18+ API and no `ComponentFramework` type; `pcfBundleReactRuntime.guard.test.ts` still passes.</criterion>
+    <criterion testable="true">Each of the 8 hosts imports `usePcfTheme` from `@spaarke/ui-components/dist/pcf-safe`, contains no `resolveThemeWithUserPreference` call, and sets `colorScheme` on its FluentProvider.</criterion>
+    <criterion testable="true">Each of the 8 controls: `npm run build:prod` succeeds, bundle under 5 MB, manifest platform libraries unchanged, existing jest suite passes, and every version location shows the bumped version.</criterion>
+    <criterion testable="true">Test scope: cover the stated contract plus the edge cases named above. Anything beyond that needs a one-line justification in task notes.</criterion>
+    <criterion testable="true">The task notes record, for DocumentRelationshipViewer and UpdateRelatedButton, either the adoption (with the bumped version) or the reason it was left; no file of a C17 control is in the diff.</criterion>
+  </acceptance-criteria>
+
+  <notes>
+    - CAPABILITY-INDEX row 26 should name `usePcfTheme` as the PCF entry point. `.claude/` is main-session-only (root CLAUDE.md §3); record the exact row text in task notes for the main session or task 051 to apply.
+    - Deploy list for task 045 (`/pcf-deploy`, solution-ZIP import): the 8 controls above; plus every other PCF importing `dist/pcf-safe` if the import graph shows the barrel change affects it.
+    - Spec refs: FR-16, FR-06, NFR-01, NFR-04; F14.
+  </notes>
+
+  <execution>
+    <skill>.claude/skills/task-execute/SKILL.md</skill>
+    <protocol>Before starting, load all files listed in &lt;knowledge&gt;&lt;files&gt;. Follow task-execute for the pre-execution checklist.</protocol>
+  </execution>
+</task>

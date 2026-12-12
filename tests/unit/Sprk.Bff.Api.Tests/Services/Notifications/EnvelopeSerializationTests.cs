@@ -165,6 +165,7 @@ public sealed class EnvelopeSerializationTests
     [InlineData(NotificationKind.JobComplete, "job-complete")]
     [InlineData(NotificationKind.Share, "share")]
     [InlineData(NotificationKind.SystemAlert, "system-alert")]
+    [InlineData(NotificationKind.DocumentIndexFailed, "document-index-failed")] // bff-performance-r1 FR-02 bell kind
     public void NotificationKind_RoundTrip_SerializesToLockedWireValueAndBack(NotificationKind kind, string expectedWireValue)
     {
         var json = JsonSerializer.Serialize(kind);

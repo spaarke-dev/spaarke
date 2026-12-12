@@ -1,0 +1,90 @@
+{
+  "schemaVersion": "1.0",
+  "id": "NTC-PAT-ISSUE-001",
+  "synthetic": true,
+  "channel": "pdfText",
+  "document": {
+    "fileName": "notice-pat-issue-001.pdf",
+    "text": "United States Patent and Trademark Office\nNotice of Issue Notification\nDocument Code: ISSUE.NTF\nMail Date: November 26, 2026\nApplication No.: 18/200,001\nExaminer: Isolde Brannock    Art Unit: 3499\nApplicant: Tessellate Marine Holdings Inc.\nAttorney Docket No.: FVB-0304\n\nIssue Notification\n\nThe above-identified application will issue as United States Patent No. 11,729,606 on December 22, 2026.\n\nThe patentee should check the bibliographic data on the attached sheet and report any error promptly.\n\nPlease reply to: Commissioner for Patents, Office of Correspondence."
+  },
+  "label": {
+    "kind": "positive",
+    "actionTypeCode": "US.PAT.ISSUE.NOTIFICATION",
+    "ipType": "PATENT",
+    "office": "US",
+    "recognition": {
+      "expected": "documentCode",
+      "signals": [
+        {
+          "kind": "ifwDocumentCode",
+          "value": "ISSUE.NTF",
+          "span": {
+            "part": "document",
+            "start": 86,
+            "end": 95,
+            "text": "ISSUE.NTF"
+          }
+        },
+        {
+          "kind": "titlePhrase",
+          "value": "Notice of Issue Notification",
+          "span": {
+            "part": "document",
+            "start": 42,
+            "end": 70,
+            "text": "Notice of Issue Notification"
+          }
+        }
+      ]
+    },
+    "baseDate": {
+      "kind": "mailDate",
+      "value": "2026-11-26",
+      "span": {
+        "part": "document",
+        "start": 107,
+        "end": 124,
+        "text": "November 26, 2026"
+      }
+    },
+    "fields": [
+      {
+        "name": "issueDate",
+        "value": "2026-12-22",
+        "span": {
+          "part": "document",
+          "start": 377,
+          "end": 394,
+          "text": "December 22, 2026"
+        }
+      }
+    ],
+    "assetMatch": {
+      "numberKind": "applicationNumber",
+      "normalised": "18200001",
+      "span": {
+        "part": "document",
+        "start": 142,
+        "end": 152,
+        "text": "18/200,001"
+      },
+      "fixtureRightId": "5b1c2d3e-0000-4000-8000-000000000112",
+      "alternates": [
+        {
+          "numberKind": "patentNumber",
+          "normalised": "11729606",
+          "span": {
+            "part": "document",
+            "start": 363,
+            "end": 373,
+            "text": "11,729,606"
+          }
+        }
+      ]
+    },
+    "variant": [
+      "clean-pdf",
+      "fixture-number"
+    ]
+  }
+}

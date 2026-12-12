@@ -1,6 +1,7 @@
 {
   "extends": "pcf-scripts/tsconfig_base.json",
   "compilerOptions": {
+    "strict": true,
     "outDir": "./out",
     "rootDir": ".",
     "typeRoots": ["node_modules/@types"],

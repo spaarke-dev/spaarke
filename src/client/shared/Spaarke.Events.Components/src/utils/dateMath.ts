@@ -42,3 +42,25 @@ export function addMonths(date: Date, months: number): Date {
 export function startOfMonth(date: Date): Date {
   return new Date(date.getFullYear(), date.getMonth(), 1);
 }
+
+/**
+ * Convert a Date to its LOCAL calendar date as `YYYY-MM-DD`.
+ *
+ * Uses local components (getFullYear/Month/Date), never
+ * `date.toISOString().split("T")[0]`: that converts to UTC first and is off
+ * by one day in any non-UTC timezone at some hours (local Feb 3 00:00 in
+ * UTC+5 is `2026-02-02T19:00:00Z`). Every calendar surface keys its day
+ * cells (eventDateMap) on this string, so they must all use this one copy.
+ *
+ * One shared copy since #3927; `CalendarSection` (R3 task 120) and
+ * `CalendarFilterPane` (R4 task 055) each had their own before.
+ * Tested in `src/solutions/SpaarkeAi/src/components/shell/__tests__/eventsCalendar.toIsoDateString.test.ts`.
+ *
+ * Pure / side-effect-free.
+ */
+export function toIsoDateString(date: Date): string {
+  const y = date.getFullYear();
+  const m = String(date.getMonth() + 1).padStart(2, '0');
+  const d = String(date.getDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
+}

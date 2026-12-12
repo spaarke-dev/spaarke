@@ -6,6 +6,7 @@
 //
 // MSAL is out of the picture: the token seam (`acquireActiveBffToken`) is a fake and fetch is a recording stub.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { warmHeavyImportsBeforeAll } from './warmHeavyImports';
 
 vi.mock('@azure/msal-browser', async importOriginal => {
   const actual = await importOriginal<typeof import('@azure/msal-browser')>();
@@ -74,6 +75,9 @@ afterEach(() => {
   vi.unstubAllGlobals();
   vi.unstubAllEnvs();
 });
+
+// The cold load of Fluent and the icon set, under a 180 s hook budget instead of the first test's 30/60 s (#2964).
+warmHeavyImportsBeforeAll();
 
 describe('captureInviteCode', () => {
   it('stores the code for this tab and strips it from the URL, keeping customer, other parameters and the hash', async () => {

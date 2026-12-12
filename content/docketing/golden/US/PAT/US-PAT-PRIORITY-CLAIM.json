@@ -1,0 +1,137 @@
+{
+  "schemaVersion": "rule-golden-v1",
+  "ruleKey": "US-PAT-PRIORITY-CLAIM",
+  "description": "Draft - not counsel-verified. Priority or provisional-benefit claim of an original application (legacy 45, formula corrected). Synthetic facts; dates computed by hand on the USPTO calendar (task 204) and checked independently.",
+  "asOf": "2026-12-08",
+  "calendarKnownAt": "2026-12-08T12:00:00Z",
+  "facts": {
+    "asset.office.st3Code": "US",
+    "asset.ipType": "PATENT",
+    "asset.filingType.code": "US-PAT-UTIL"
+  },
+  "cases": [
+    {
+      "key": "sixteen-months-later",
+      "title": "Sixteen months from the claimed date is later than four months from filing",
+      "source": "37 CFR 1.55(d)(1); 37 CFR 1.78(a)(4); rule US-PAT-PRIORITY-CLAIM",
+      "action": {
+        "typeCode": "ASSET.FILING.RECORDED",
+        "baseDate": "2027-01-15"
+      },
+      "facts": {
+        "asset.dates.filing": "2027-01-15",
+        "asset.dates.earliestPriority": "2026-03-02"
+      },
+      "expect": {
+        "tasks": [
+          {
+            "member": "due",
+            "taskType": "PAT.PRIORITY_CLAIM.FILE",
+            "class": "Mandatory",
+            "computed": "2027-07-02",
+            "due": "2027-07-02"
+          }
+        ]
+      }
+    },
+    {
+      "key": "both-equal-roll",
+      "title": "Filed on the 12-month day: both limits fall on Saturday 31 Jul 2027 and roll to Monday",
+      "source": "37 CFR 1.55(d)(1); 35 U.S.C. 21(b); rule US-PAT-PRIORITY-CLAIM",
+      "action": {
+        "typeCode": "ASSET.FILING.RECORDED",
+        "baseDate": "2027-03-31"
+      },
+      "facts": {
+        "asset.dates.filing": "2027-03-31",
+        "asset.dates.earliestPriority": "2026-03-31"
+      },
+      "expect": {
+        "tasks": [
+          {
+            "member": "due",
+            "taskType": "PAT.PRIORITY_CLAIM.FILE",
+            "class": "Mandatory",
+            "computed": "2027-07-31",
+            "due": "2027-08-02"
+          }
+        ]
+      }
+    },
+    {
+      "key": "plant-application",
+      "title": "A plant application claims priority the same way",
+      "source": "37 CFR 1.55(d)(1); rule US-PAT-PRIORITY-CLAIM",
+      "action": {
+        "typeCode": "ASSET.FILING.RECORDED",
+        "baseDate": "2027-01-15"
+      },
+      "facts": {
+        "asset.dates.filing": "2027-01-15",
+        "asset.dates.earliestPriority": "2026-03-02",
+        "asset.filingType.code": "US-PAT-PLANT"
+      },
+      "expect": {
+        "tasks": [
+          {
+            "member": "due",
+            "taskType": "PAT.PRIORITY_CLAIM.FILE",
+            "class": "Mandatory",
+            "computed": "2027-07-02",
+            "due": "2027-07-02"
+          }
+        ]
+      }
+    },
+    {
+      "key": "no-claim",
+      "title": "Negative: no claimed priority or benefit (earliestPriority null), no task",
+      "source": "IP fact contract 1.4.0 dates.earliestPriority; rule US-PAT-PRIORITY-CLAIM match tests",
+      "action": {
+        "typeCode": "ASSET.FILING.RECORDED",
+        "baseDate": "2027-01-15"
+      },
+      "facts": {
+        "asset.dates.filing": "2027-01-15",
+        "asset.dates.earliestPriority": null
+      },
+      "expect": {
+        "tasks": []
+      }
+    },
+    {
+      "key": "priority-unknown",
+      "title": "Negative: the priority fact was not read: reported missing, never guessed",
+      "source": "spec FR-03; rule US-PAT-PRIORITY-CLAIM match tests",
+      "action": {
+        "typeCode": "ASSET.FILING.RECORDED",
+        "baseDate": "2027-01-15"
+      },
+      "facts": {
+        "asset.dates.filing": "2027-01-15"
+      },
+      "expect": {
+        "tasks": [],
+        "missingFacts": ["asset.dates.earliestPriority"]
+      }
+    },
+    {
+      "key": "design-excluded",
+      "title": "Negative: design applications are outside 37 CFR 1.55(d)(1) (G205-03)",
+      "source": "37 CFR 1.55(d)(1); rule US-PAT-PRIORITY-CLAIM scope (PATENT)",
+      "action": {
+        "typeCode": "ASSET.FILING.RECORDED",
+        "baseDate": "2027-01-15"
+      },
+      "facts": {
+        "asset.dates.filing": "2027-01-15",
+        "asset.dates.earliestPriority": "2026-03-02",
+        "asset.ipType": "DESIGN",
+        "asset.filingType.code": "US-DES-APP"
+      },
+      "expect": {
+        "tasks": []
+      }
+    }
+  ]
+}

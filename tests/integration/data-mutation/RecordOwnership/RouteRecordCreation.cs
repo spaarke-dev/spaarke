@@ -24,6 +24,9 @@ internal static class RouteRecordCreation
     /// <summary>The business unit every team in <see cref="Entities"/> reports, and whose search-index defaults are empty.</summary>
     internal static readonly Guid TeamBusinessUnit = OwnershipDirectory.ChildBu;
 
+    /// <summary>The user every row read back here is owned by (an ordinary owner, not the Secure team).</summary>
+    internal static readonly Guid OrdinarySourceOwner = Guid.Parse("02200000-0000-4000-8000-0000000000d2");
+
     /// <summary>The service over the route's collaborators.</summary>
     internal static RecordCreationService Over(
         IRecordOwnershipResolver ownership,
@@ -34,11 +37,16 @@ internal static class RouteRecordCreation
         IServiceScopeFactory? scopes = null,
         IMembershipEventPublisher? membership = null,
         IGenericEntityService? entities = null,
-        ILogger<RecordCreationService>? logger = null) =>
+        ILogger<RecordCreationService>? logger = null,
+        Func<string, RecordTableRule?>? tableRules = null) =>
         new(ownership, appOnly, entities ?? Entities().Object, gate, restamper, shares,
             scopes ?? new ServiceCollection().BuildServiceProvider().GetRequiredService<IServiceScopeFactory>(),
             membership ?? new Mock<IMembershipEventPublisher>().Object,
-            logger ?? NullLogger<RecordCreationService>.Instance);
+            logger ?? NullLogger<RecordCreationService>.Instance)
+        {
+            // DI-010 (#2484): a suite may register a fixture table rule (the service's own seam); the real rules otherwise.
+            TableRules = tableRules ?? RecordTableRules.Find,
+        };
 
     /// <summary>
     /// Task 017 (2d-3): the service over an owner resolver and an app-only writer, with an empty stamp world, an empty share
@@ -49,12 +57,13 @@ internal static class RouteRecordCreation
         IRecordOwnershipResolver ownership,
         IFieldMappingDataverseService appOnly,
         SecureRootFilingGate? gate = null,
-        IServiceScopeFactory? scopes = null) =>
+        IServiceScopeFactory? scopes = null,
+        Func<string, RecordTableRule?>? tableRules = null) =>
         Over(ownership, appOnly,
             new Sprk.Bff.Api.Tests.Integration.DataMutation.CoreAncestorStamping.StampWorld().Restamper,
             Sprk.Bff.Api.Tests.DataMutation.ExternalAccess.SecureChildShareWorld.Standard()
                 .Synchronizer(new Sprk.Bff.Api.Tests.AccessControl.FakeRecordShareTable()),
-            gate ?? SecureRootFilingGateFixtures.NothingSecure(), scopes);
+            gate ?? SecureRootFilingGateFixtures.NothingSecure(), scopes, tableRules: tableRules);
 
     /// <summary>
     /// The service's own app-only reads, answered so they add nothing a route suite did not see before: a team's business
@@ -78,6 +87,14 @@ internal static class RouteRecordCreation
                 {
                     foreach (var column in columns)
                         row[column] = $"N-{id:N}";
+                    // Task 022 fix round 2: a mapping source's owner and secure flag (the mapping-source rule's columns) come
+                    // back as Dataverse types: an ordinary user owner, not secure.
+                    if (row.Contains("ownerid"))
+                        row["ownerid"] = new EntityReference("systemuser", OrdinarySourceOwner);
+                    if (row.Contains(AccessFollowsParent.SecureFlagColumn))
+                        row[AccessFollowsParent.SecureFlagColumn] = false;
+                    // Task 022b: and its Access Permission (the Restricted-source rule's column) holds no value: Standard.
+                    row.Attributes.Remove(Sprk.Bff.Api.Services.Dataverse.InheritedAccessPermission.Column);
                 }
 
                 return row;

@@ -89,4 +89,36 @@ public sealed record CodedWorkflowContext
     /// caller did not resolve it (e.g. non-user-scoped or non-chat entry paths).
     /// </summary>
     public string? ActingUserEmail { get; init; }
+
+    /// <summary>
+    /// The record the invocation is hosted on (spaarkeai-mcp-bff-api-r2 task 032b): set by the dispatch seam from the
+    /// session's server-held <c>HostContext</c>, never from client-supplied or model-supplied arguments. A workflow that
+    /// summarizes or acts on "this record" reads its subject here, not from <see cref="ArgumentsJson"/>. Null when the
+    /// session has no host record, or its id is not a GUID. Workflows that do not need it ignore it (existing ones do).
+    /// </summary>
+    public CodedWorkflowHostRecord? HostRecord { get; init; }
+}
+
+/// <summary>
+/// The server-set host record of a coded-workflow invocation (<see cref="CodedWorkflowContext.HostRecord"/>).
+/// </summary>
+/// <param name="EntityType">
+/// The host entity type exactly as the session carries it. A chat session's <c>HostContext</c> normalizes a parent
+/// business type to its canonical short form (<c>sprk_matter</c> becomes <c>matter</c>); compare with
+/// <see cref="IsEntityType"/>, which accepts either form, rather than with string equality.
+/// </param>
+/// <param name="RecordId">The host record's Dataverse id.</param>
+public sealed record CodedWorkflowHostRecord(string EntityType, Guid RecordId)
+{
+    /// <summary>
+    /// True when this host record is of <paramref name="entityType"/>, comparing the canonical forms
+    /// (<see cref="Models.Ai.Chat.EntityTypeNormalizer"/>), so <c>sprk_matter</c> and <c>matter</c> are the same type.
+    /// </summary>
+    public bool IsEntityType(string entityType) =>
+        !string.IsNullOrWhiteSpace(EntityType)
+        && !string.IsNullOrWhiteSpace(entityType)
+        && string.Equals(
+            Models.Ai.Chat.EntityTypeNormalizer.Normalize(EntityType)?.Trim(),
+            Models.Ai.Chat.EntityTypeNormalizer.Normalize(entityType)?.Trim(),
+            StringComparison.OrdinalIgnoreCase);
 }

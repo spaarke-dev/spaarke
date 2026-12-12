@@ -1,0 +1,101 @@
+{
+  "schemaVersion": "1.0",
+  "id": "NTC-PAT-MAINT-002",
+  "synthetic": true,
+  "channel": "emailWithAttachment",
+  "email": {
+    "from": "USPTO Patent Center Notices <no-reply@notices.uspto.example>",
+    "to": [
+      "docketing@tavistock-rune.example"
+    ],
+    "sentAt": "2026-01-20T18:03:00Z",
+    "subject": "Notice of Maintenance Fee Due - Patent US 11,838,601 B2",
+    "body": "Please find attached the official communication for patent US 11,838,601 B2.\nThe full text is in the attached PDF. No further action has been taken on our side.\n\nDocket system notice, do not reply."
+  },
+  "attachments": [
+    {
+      "fileName": "communication-002.pdf",
+      "contentType": "application/pdf",
+      "textSource": "pdfText",
+      "text": "United States Patent and Trademark Office\nNotice of Maintenance Fee Due\nNotice Date: 2026-01-19\nPatent No.: US 11,838,601 B2\nPatentee: Quillon Drift Analytics Inc.\nAttorney Docket No.: FVB-6877\n\nCourtesy reminder: the 7.5-year maintenance fee is due by 2026-07-05. A grace period with surcharge ends on 2027-01-05. Non-payment by the end of the grace period causes expiration of the patent.\n\nPlease reply to: Commissioner for Patents, Office of Correspondence."
+    }
+  ],
+  "label": {
+    "kind": "positive",
+    "actionTypeCode": "US.PAT.MAINTFEE.REMINDER.MAILED",
+    "ipType": "PATENT",
+    "office": "US",
+    "recognition": {
+      "expected": "titlePhrase",
+      "signals": [
+        {
+          "kind": "titlePhrase",
+          "value": "Notice of Maintenance Fee Due",
+          "span": {
+            "part": "email.subject",
+            "start": 0,
+            "end": 29,
+            "text": "Notice of Maintenance Fee Due"
+          }
+        }
+      ]
+    },
+    "baseDate": {
+      "kind": "documentDate",
+      "value": "2026-01-19",
+      "span": {
+        "part": "attachment.0",
+        "start": 85,
+        "end": 95,
+        "text": "2026-01-19"
+      }
+    },
+    "fields": [
+      {
+        "name": "feeStage",
+        "value": "7.5",
+        "span": {
+          "part": "attachment.0",
+          "start": 218,
+          "end": 226,
+          "text": "7.5-year"
+        }
+      },
+      {
+        "name": "dueDate",
+        "value": "2026-07-05",
+        "span": {
+          "part": "attachment.0",
+          "start": 253,
+          "end": 263,
+          "text": "2026-07-05"
+        }
+      },
+      {
+        "name": "graceEnd",
+        "value": "2027-01-05",
+        "span": {
+          "part": "attachment.0",
+          "start": 303,
+          "end": 313,
+          "text": "2027-01-05"
+        }
+      }
+    ],
+    "assetMatch": {
+      "numberKind": "patentNumber",
+      "normalised": "11838601",
+      "span": {
+        "part": "email.subject",
+        "start": 39,
+        "end": 55,
+        "text": "US 11,838,601 B2"
+      }
+    },
+    "variant": [
+      "clean-attachment",
+      "iso-date",
+      "number-no-commas"
+    ]
+  }
+}

@@ -1,0 +1,153 @@
+{
+  "schemaVersion": "golden-case-v1",
+  "id": "case-051",
+  "title": "2020-10-02 regression: legacy rule 176 final due changed from 6 to 4 months",
+  "category": "migration-regression",
+  "origin": {
+    "kind": "review-legacy-step-10",
+    "item": "section 4 step 10; R15"
+  },
+  "jurisdiction": "US",
+  "assurance": "migrated-draft",
+  "status": "active",
+  "phase": 1,
+  "description": "Migration regression (task 005): the generated drafts for both snapshots must differ exactly by this offset change. Legacy has no roll; the roll is the new rule's. Draft - not counsel-verified.",
+  "operatorChain": [
+    {
+      "op": "anchor",
+      "from": "actionBaseDate"
+    },
+    {
+      "op": "plus",
+      "period": "P4M"
+    },
+    {
+      "op": "roll",
+      "mode": "forward",
+      "calendar": "FIX-USPTO"
+    }
+  ],
+  "inputs": {
+    "dates": {
+      "actionBaseDate": "2027-03-15"
+    },
+    "calendarKnownAt": "2026-12-08T00:00:00Z",
+    "ruleVersions": [
+      {
+        "version": "legacy-2020-10-02",
+        "effectiveFrom": "2018-09-17",
+        "recordedAt": "2018-09-17T22:17:00Z",
+        "operatorChain": [
+          {
+            "op": "anchor",
+            "from": "actionBaseDate"
+          },
+          {
+            "op": "plus",
+            "period": "P6M"
+          },
+          {
+            "op": "roll",
+            "mode": "forward",
+            "calendar": "FIX-USPTO"
+          }
+        ]
+      },
+      {
+        "version": "legacy-current",
+        "effectiveFrom": "2024-01-04",
+        "recordedAt": "2024-01-04T13:03:00Z",
+        "operatorChain": [
+          {
+            "op": "anchor",
+            "from": "actionBaseDate"
+          },
+          {
+            "op": "plus",
+            "period": "P4M"
+          },
+          {
+            "op": "roll",
+            "mode": "forward",
+            "calendar": "FIX-USPTO"
+          }
+        ]
+      }
+    ]
+  },
+  "calendarRefs": [
+    "FIX-USPTO"
+  ],
+  "expected": {
+    "computed": "2027-07-15",
+    "rolled": "2027-07-15",
+    "ruleVersionApplied": "legacy-current"
+  },
+  "variants": [
+    {
+      "key": "snapshot-2020-10-02",
+      "title": "Final due under the 2020-10-02 snapshot (6 months)",
+      "operatorChain": [
+        {
+          "op": "anchor",
+          "from": "actionBaseDate"
+        },
+        {
+          "op": "plus",
+          "period": "P6M"
+        },
+        {
+          "op": "roll",
+          "mode": "forward",
+          "calendar": "FIX-USPTO"
+        }
+      ],
+      "expected": {
+        "computed": "2027-09-15",
+        "rolled": "2027-09-15",
+        "ruleVersionApplied": "legacy-2020-10-02"
+      }
+    },
+    {
+      "key": "due-2m",
+      "title": "Unchanged due date (2 months) in both snapshots",
+      "operatorChain": [
+        {
+          "op": "anchor",
+          "from": "actionBaseDate"
+        },
+        {
+          "op": "plus",
+          "period": "P2M"
+        },
+        {
+          "op": "roll",
+          "mode": "forward",
+          "calendar": "FIX-USPTO"
+        }
+      ],
+      "expected": {
+        "computed": "2027-05-15",
+        "rolled": "2027-05-17",
+        "rollReason": "Saturday"
+      }
+    }
+  ],
+  "source": [
+    {
+      "kind": "legacy-data",
+      "citation": "Legacy rule 176 'Application - Notice to File Corrected Application Papers Response' (US): tblOutcomes_20201002 final due (field 722) Value 6, BaseFieldValueType 8 (months) from Action Date; tblOutcomes current Value 4; versionNotes: response term amended from 6m to 4m to match the term on a recently issued USPTO notice",
+      "evidence": "legacy",
+      "note": "Read from the decoded legacy JSON outside the repo; no client data."
+    },
+    {
+      "kind": "project-spec",
+      "citation": "notes/review-legacy-rules-2026-12.md section 4 step 10 and change R15",
+      "evidence": "spec"
+    }
+  ],
+  "openQuestions": [
+    "The legal period for a Notice to File Corrected Application Papers (and whether it is extendable) is not confirmed; the expectations reproduce legacy data, not law."
+  ],
+  "notes": "Legacy rows hold no effective dates; effectiveFrom/recordedAt here are the legacy ModifiedOn values (2018-09-17 for the 2020 snapshot row, 2024-01-04 for the current row)."
+}

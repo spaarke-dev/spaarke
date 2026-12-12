@@ -37,7 +37,9 @@
 //     read from NonSecret, where nothing ever wrote them.
 //   - Outputs (task 245b), written on success: InterStepState.BffApiUrl (the
 //     production slot URL it health-probed) and InterStepState.BffBuildId (the
-//     build it deployed) — read by H7 and H13.
+//     build it deployed) — read by H7 and H13. P3: also InterStepState.BffSourceSha
+//     (the manifest sha) and BffRequiredAncestors (the manifest's requiredAncestors
+//     map, null when absent) — read by H11c.
 //
 // SPEC / DESIGN references:
 //   - projects/customer-provisioning-orchestration-r1/spec.md FR-12 (H9
@@ -524,6 +526,18 @@ public sealed class H9BffDeployHandler : IProvisioningHandler
                 cancellationToken).ConfigureAwait(false);
         }
 
+        // ISS-033: the writer already waited SlotSwapTimeout for a swap in flight on the site. A swap stuck that long
+        // (for example a swap with preview never completed or cancelled) needs an operator, so this is a quarantine,
+        // not a retry into the same refusal.
+        if (guardResult is SlotStickyAppSettingResult.SlotSwapInProgress swapInProgress)
+        {
+            return await FailAsync(run, etag, FailureClass.QuarantineRequired,
+                BffDeployRejectionCodes.SlotSwapInProgress,
+                $"A slot swap is still in flight on '{appServiceName}' — zip-deploy BLOCKED; nothing deployed. " +
+                $"{swapInProgress.Diagnostic}",
+                cancellationToken).ConfigureAwait(false);
+        }
+
         if (guardResult is SlotStickyAppSettingResult.Failure guardFailure)
         {
             return await FailAsync(run, etag, FailureClass.RetryableWithCleanup,
@@ -662,6 +676,21 @@ public sealed class H9BffDeployHandler : IProvisioningHandler
                     TargetSlotName: "production"),
                 cancellationToken).ConfigureAwait(false);
         }
+        catch (TimeoutException ex)
+        {
+            // ISS-033: the swap was accepted, and Azure keeps swapping after we stop waiting, so the slots are NOT
+            // known to be unchanged and production may already serve the new build. A retry is still right: its
+            // slot guard (step 8) waits for this swap to finish before it writes to the slot or redeploys.
+            _logger.LogError(ex,
+                "H9 slot swap did not complete within {Timeout}: runId={RunId} customerId={CustomerId}",
+                _options.SlotSwapTimeout, envelope.RunId, envelope.CustomerId);
+            return await FailAsync(run, etag, FailureClass.RetryableWithCleanup,
+                BffDeployRejectionCodes.SlotSwapTimeout,
+                $"The {stagingSlotName} → production swap on '{appServiceName}' did not complete within " +
+                $"{_options.SlotSwapTimeout} ({ex.Message}). Azure may still be swapping, so production may already serve " +
+                "the new build. A retry's slot guard waits for that swap to finish before redeploying.",
+                cancellationToken).ConfigureAwait(false);
+        }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
             _logger.LogError(ex,
@@ -787,6 +816,12 @@ public sealed class H9BffDeployHandler : IProvisioningHandler
         // probed and the build just deployed.
         run.InterStepState.BffApiUrl = productionUrl;
         run.InterStepState.BffBuildId = manifest.BuildId;
+        // P3 (uac-r2 ruling 5): the commit the build was made from and CI's required-ancestors map, for H11c. Set on every
+        // successful deploy — a manifest without the map sets null, so an older build's map never outlives its build.
+        run.InterStepState.BffSourceSha = manifest.Sha;
+        run.InterStepState.BffRequiredAncestors = manifest.RequiredAncestors is null
+            ? null
+            : new Dictionary<string, BffRequiredAncestor>(manifest.RequiredAncestors, StringComparer.Ordinal);
 
         return await MarkCompleteAsync(run, etag, idempotencyKey, envelope, sizeReport, cancellationToken)
             .ConfigureAwait(false);
@@ -854,11 +889,7 @@ public sealed class H9BffDeployHandler : IProvisioningHandler
             };
         }
 
-        run.GateStates[$"h9-{rejectionCode}"] = new GateEntry
-        {
-            Status = GateState.Pending,
-            VerifierHandler = HandlerIdentifier,
-        };
+        run.RecordFailureGate($"h9-{rejectionCode}", HandlerIdentifier);
 
         var replace = await _repository.ReplaceRunAsync(run, etag, cancellationToken).ConfigureAwait(false);
         if (replace is ReplaceRunResult.Conflict conflict)

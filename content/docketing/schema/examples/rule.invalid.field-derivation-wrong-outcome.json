@@ -1,0 +1,88 @@
+{
+  "schemaVersion": "1.0",
+  "domain": "Docketing",
+  "ruleKey": "US-PAT-GRANT-FIELDS",
+  "version": 1,
+  "title": "US utility patent granted: stage and expiry",
+  "description": "Schema example only - INVALID on purpose: a FieldDerivation may only carry UpdateField outcomes.",
+  "ruleType": "FieldDerivation",
+  "assurance": "authored-draft",
+  "effective": {
+    "from": "1995-06-08"
+  },
+  "governingDate": {
+    "kind": "assetDate",
+    "fact": "asset.dates.filing"
+  },
+  "scope": {
+    "offices": [
+      "US"
+    ],
+    "ipTypes": [
+      "PATENT"
+    ]
+  },
+  "match": {
+    "trigger": "US.PAT.GRANTED",
+    "tests": [
+      {
+        "attr": "asset.filingType.subtypeCode",
+        "test": "in",
+        "values": [
+          "UTILITY"
+        ]
+      },
+      {
+        "attr": "asset.dates.filing",
+        "test": "range",
+        "min": "1995-06-08",
+        "minInclusive": true
+      }
+    ]
+  },
+  "hitPolicy": "Collect",
+  "slot": "US-PAT-GRANT-FIELDS",
+  "outcomes": [
+    {
+      "type": "UpdateField",
+      "gate": "Confirm",
+      "field": "asset.status.stageCode",
+      "valueKind": "code",
+      "value": "GRANTED"
+    },
+    {
+      "type": "UpdateField",
+      "gate": "Confirm",
+      "field": "asset.dates.expiry",
+      "valueKind": "date",
+      "formula": [
+        {
+          "op": "anchor",
+          "kind": "assetDate",
+          "fact": "asset.dates.filing"
+        },
+        {
+          "op": "plus",
+          "period": "P20Y"
+        },
+        {
+          "op": "roll",
+          "mode": "none"
+        }
+      ]
+    },
+    {
+      "type": "CreateEvent",
+      "gate": "Auto",
+      "eventKind": "SystemAction",
+      "actionTypeCode": "US.PAT.GRANT.RECORDED"
+    }
+  ],
+  "sources": [
+    {
+      "authorityCode": "35USC154",
+      "part": "offset",
+      "locator": "35 U.S.C. 154(a)(2)"
+    }
+  ]
+}

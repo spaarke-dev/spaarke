@@ -1,0 +1,85 @@
+{
+  "schemaVersion": "golden-case-v1",
+  "id": "case-015",
+  "title": "Dates that do not roll: 20-year term end (roll none) vs a fee due on the same date (roll forward)",
+  "category": "closed-days",
+  "origin": {
+    "kind": "research-3.3",
+    "item": "15"
+  },
+  "jurisdiction": "US",
+  "assurance": "authored-draft",
+  "status": "active",
+  "phase": 1,
+  "operatorChain": [
+    {
+      "op": "anchor",
+      "from": "filingDate"
+    },
+    {
+      "op": "plus",
+      "period": "P20Y"
+    },
+    {
+      "op": "roll",
+      "mode": "none"
+    }
+  ],
+  "inputs": {
+    "dates": {
+      "filingDate": "2007-07-11"
+    },
+    "calendarKnownAt": "2026-12-08T00:00:00Z"
+  },
+  "calendarRefs": [
+    "FIX-USPTO"
+  ],
+  "expected": {
+    "computed": "2027-07-11",
+    "rolled": "2027-07-11",
+    "rollReason": "roll none"
+  },
+  "variants": [
+    {
+      "key": "fee-rolls",
+      "title": "Control: a fee due on the same Sunday rolls forward",
+      "operatorChain": [
+        {
+          "op": "anchor",
+          "from": "filingDate"
+        },
+        {
+          "op": "plus",
+          "period": "P20Y"
+        },
+        {
+          "op": "roll",
+          "mode": "forward",
+          "calendar": "FIX-USPTO"
+        }
+      ],
+      "expected": {
+        "computed": "2027-07-11",
+        "rolled": "2027-07-12",
+        "rollReason": "Sunday"
+      }
+    }
+  ],
+  "source": [
+    {
+      "kind": "statute",
+      "citation": "35 U.S.C. 154(a)(2) (term ends 20 years from filing); 35 U.S.C. 21(b) applies to taking an action or paying a fee, not to term expiry",
+      "evidence": "K"
+    },
+    {
+      "kind": "statute",
+      "citation": "35 U.S.C. 21(b); 37 CFR 1.7(a)",
+      "evidence": "K",
+      "url": "https://www.law.cornell.edu/uscode/text/35/21",
+      "note": "Saturday, Sunday or Federal holiday within the District of Columbia: next succeeding business day."
+    }
+  ],
+  "openQuestions": [
+    "Rule content, not this case: whether a rule states expiry as the 20-year anniversary or the day before (shiftDays(-1), case-041) is a counsel decision; this case asserts only that roll none leaves the date unchanged."
+  ]
+}

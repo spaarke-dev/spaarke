@@ -27,7 +27,7 @@ The key design decisions were: (1) parameterize the creation service by entity n
 | WorkspaceAuthorizationFilter | `src/server/api/Sprk.Bff.Api/Api/Workspace/WorkspaceAuthorizationFilter.cs` | Per-endpoint user identity extraction (ADR-008) |
 | MatterPreFillService | `src/server/api/Sprk.Bff.Api/Services/Workspace/MatterPreFillService.cs` | File staging + playbook-based field extraction |
 | AppOnlyDocumentAnalysisJobHandler | `src/server/api/Sprk.Bff.Api/Services/Jobs/Handlers/AppOnlyDocumentAnalysisJobHandler.cs` | Background AI profiling with app-only auth |
-| xrmProvider | `src/solutions/LegalWorkspace/src/services/xrmProvider.ts` | Container ID resolution from Business Unit via Xrm.WebApi |
+| xrmProvider | `src/client/shared/Spaarke.UI.Components/src/utils/xrmProvider.ts` (`@spaarke/ui-components`) | Container ID resolution from Business Unit via Xrm.WebApi |
 
 ---
 
@@ -134,7 +134,7 @@ All Service Bus job types registered in `ServiceBusJobProcessor`:
 | `EmailToDocument` | `EmailToDocumentJobHandler` | Email-to-document conversion |
 | `RagIndexing` | `RagIndexingJobHandler` | RAG document indexing |
 | `AttachmentClassification` | `AttachmentClassificationJobHandler` | Attachment invoice classification |
-| `InvoiceExtraction` | `InvoiceExtractionJobHandler` | Invoice billing fact extraction |
+| `InvoiceSubmissionProcessing` | `InvoiceSubmissionProcessingJobHandler` | Invoice read, evaluation and persistence (replaced the retired `InvoiceExtraction` job, ebilling-r1 050b) |
 | `InvoiceIndexing` | `InvoiceIndexingJobHandler` | Invoice search indexing |
 | `SpendSnapshotGeneration` | `SpendSnapshotGenerationJobHandler` | Spend analytics aggregation |
 

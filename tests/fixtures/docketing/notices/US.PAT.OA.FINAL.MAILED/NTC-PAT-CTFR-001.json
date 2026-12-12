@@ -1,0 +1,101 @@
+{
+  "schemaVersion": "1.0",
+  "id": "NTC-PAT-CTFR-001",
+  "synthetic": true,
+  "channel": "pdfText",
+  "document": {
+    "fileName": "notice-pat-ctfr-001.pdf",
+    "text": "United States Patent and Trademark Office\nFinal Office Action\nDocument Code: CTFR\nMail Date: September 22, 2026\nApplication No.: 18/300,002\nExaminer: Odette Marchbanks    Art Unit: 2282\nApplicant: Peverell Sound Labs Inc.\nAttorney Docket No.: QDA-9014\n\nSummary of Action\n\nThis action is made FINAL. Claims 1-4, 10 stand finally rejected. Applicant's reply must be filed within THREE MONTHS of the mailing date of this action. If an advisory action is mailed after a reply and the period has run, the reply period can still be extended under the fee schedule, up to six (6) months from the mailing date at most.\n\nPlease reply to: Commissioner for Patents, Office of Correspondence."
+  },
+  "label": {
+    "kind": "positive",
+    "actionTypeCode": "US.PAT.OA.FINAL.MAILED",
+    "ipType": "PATENT",
+    "office": "US",
+    "recognition": {
+      "expected": "documentCode",
+      "signals": [
+        {
+          "kind": "ifwDocumentCode",
+          "value": "CTFR",
+          "span": {
+            "part": "document",
+            "start": 77,
+            "end": 81,
+            "text": "CTFR"
+          }
+        },
+        {
+          "kind": "titlePhrase",
+          "value": "Final Office Action",
+          "span": {
+            "part": "document",
+            "start": 42,
+            "end": 61,
+            "text": "Final Office Action"
+          }
+        }
+      ]
+    },
+    "baseDate": {
+      "kind": "mailDate",
+      "value": "2026-09-22",
+      "span": {
+        "part": "document",
+        "start": 93,
+        "end": 111,
+        "text": "September 22, 2026"
+      }
+    },
+    "fields": [
+      {
+        "name": "responsePeriod",
+        "value": "P3M",
+        "span": {
+          "part": "document",
+          "start": 377,
+          "end": 389,
+          "text": "THREE MONTHS"
+        }
+      },
+      {
+        "name": "statutoryMax",
+        "value": "P6M",
+        "span": {
+          "part": "document",
+          "start": 565,
+          "end": 579,
+          "text": "six (6) months"
+        }
+      },
+      {
+        "name": "claimsRejected",
+        "value": [
+          "1-4",
+          "10"
+        ],
+        "span": {
+          "part": "document",
+          "start": 306,
+          "end": 313,
+          "text": "1-4, 10"
+        }
+      }
+    ],
+    "assetMatch": {
+      "numberKind": "applicationNumber",
+      "normalised": "18300002",
+      "span": {
+        "part": "document",
+        "start": 129,
+        "end": 139,
+        "text": "18/300,002"
+      },
+      "fixtureRightId": "5b1c2d3e-0000-4000-8000-000000000113"
+    },
+    "variant": [
+      "clean-pdf",
+      "fixture-number"
+    ]
+  }
+}

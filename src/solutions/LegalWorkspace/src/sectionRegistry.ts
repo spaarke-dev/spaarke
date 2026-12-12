@@ -28,11 +28,8 @@
  * Standards: ADR-012 (shared components)
  */
 
-import type {
-  SectionRegistration,
-  SectionCategory,
-  NarrateRequest,
-} from "@spaarke/ui-components";
+import type { SectionRegistration, SectionCategory } from "@spaarke/ui-components";
+import type { NarrateRequest } from "@spaarke/daily-briefing-components/widgets";
 import { SECTION_METADATA_CATALOG } from "@spaarke/ui-components";
 import { getStartedRegistration } from "./sections/getStarted.registration";
 import { quickSummaryRegistration } from "./sections/quickSummary.registration";
@@ -253,8 +250,9 @@ export const SECTION_REGISTRY: readonly SectionRegistration[] =
 //
 // # Test coverage
 //
-// See `__tests__/widthPreferenceGuard.test.ts` for unit tests covering the
-// three branches: violation + non-violation + production silence.
+// See `src/solutions/SpaarkeAi/src/components/shell/__tests__/legalWorkspace.widthPreferenceGuard.test.ts`
+// for unit tests covering the three branches: violation + non-violation +
+// production silence. (LegalWorkspace has no Jest runner; the Console runs them.)
 // ---------------------------------------------------------------------------
 
 /** Minimal LayoutJson row shape the guard needs. Matches

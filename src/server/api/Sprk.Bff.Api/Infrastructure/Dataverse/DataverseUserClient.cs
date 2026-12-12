@@ -29,8 +29,8 @@ namespace Sprk.Bff.Api.Infrastructure.Dataverse;
 /// user-OBO audit greps this file for that guarantee.
 /// </para>
 /// <para>
-/// Confidential-client configuration mirrors the proven OBO precedents
-/// (<c>AgentTokenService</c>, <c>DataverseAccessDataSource</c>): primary keys
+/// Confidential-client configuration mirrors the proven OBO precedent
+/// (<c>DataverseAccessDataSource</c>): primary keys
 /// <c>AzureAd:TenantId/ClientId/ClientSecret</c> (the BFF's own registration — required
 /// because the inbound token's audience is the BFF app), with legacy fallbacks
 /// <c>TENANT_ID</c>/<c>API_APP_ID</c>/<c>API_CLIENT_SECRET</c>. Dataverse environment URL from
@@ -118,6 +118,10 @@ public sealed class DataverseUserClient : IDataverseUserClient
         SendAsync(HttpMethod.Get, $"/api/data/v9.2/{relativePath.TrimStart('/')}", jsonBody: null, cancellationToken);
 
     /// <inheritdoc />
+    public Task<DataverseUserResponse> GetWithFormattedValuesAsync(string relativePath, CancellationToken cancellationToken) =>
+        SendAsync(HttpMethod.Get, $"/api/data/v9.2/{relativePath.TrimStart('/')}", jsonBody: null, cancellationToken, preferFormattedValues: true);
+
+    /// <inheritdoc />
     public Task<DataverseUserResponse> PostAsync(string absoluteApiPath, string jsonBody, CancellationToken cancellationToken) =>
         SendAsync(HttpMethod.Post, absoluteApiPath, jsonBody, cancellationToken);
 
@@ -150,7 +154,8 @@ public sealed class DataverseUserClient : IDataverseUserClient
         CancellationToken cancellationToken,
         bool preferRepresentation = false,
         bool ifMatchAnyExisting = false,
-        string? ifMatch = null)
+        string? ifMatch = null,
+        bool preferFormattedValues = false)
     {
         if (string.IsNullOrEmpty(_environmentUrl))
         {
@@ -202,8 +207,31 @@ public sealed class DataverseUserClient : IDataverseUserClient
                 .ConfigureAwait(false);
             dataverseToken = result.AccessToken;
         }
+        catch (MsalUiRequiredException ex) when (IsFixableBySigningInAgain(ex))
+        {
+            // invalid_grant for the caller's own grant (expired, revoked): a fresh sign-in can fix it. The only OBO
+            // failure marked caller-fixable (#1571 review F1).
+            _logger.LogWarning("[dataverse.*] OBO exchange needs the caller to sign in again: {ErrorCode}", ex.ErrorCode);
+            return DataverseUserResponse.Fail(0, DataverseUserClientErrorCodes.OboExchangeFailed,
+                $"On-Behalf-Of token exchange for Dataverse failed ({ex.ErrorCode}).") with
+            { IsCallerFixable = true };
+        }
+        catch (MsalUiRequiredException ex)
+        {
+            // MSAL.NET raises MsalUiRequiredException for almost every OBO invalid_grant, including ones a fresh
+            // sign-in cannot fix: admin consent missing, a Conditional Access block, a claims challenge the client
+            // cannot send (#1571 fix round 2). The organization's policy refused the request.
+            _logger.LogWarning(
+                "[dataverse.*] OBO exchange refused by policy: {ErrorCode}, Classification={Classification}, ClaimsChallenge={HasClaims}",
+                ex.ErrorCode, ex.Classification, !string.IsNullOrEmpty(ex.Claims));
+            return DataverseUserResponse.Fail(0, DataverseUserClientErrorCodes.OboExchangeFailed,
+                $"On-Behalf-Of token exchange for Dataverse failed ({ex.ErrorCode}).") with
+            { IsRefusedByPolicy = true };
+        }
         catch (MsalException ex)
         {
+            // Every other MSAL failure is the server's fault (the BFF's own credential rejected, an Entra timeout,
+            // temporarily_unavailable, throttling): not caller-fixable.
             // ADR-015: MSAL error CODE only — never the assertion or token material.
             _logger.LogWarning("[dataverse.*] OBO exchange failed: {ErrorCode}", ex.ErrorCode);
             return DataverseUserResponse.Fail(0, DataverseUserClientErrorCodes.OboExchangeFailed,
@@ -242,6 +270,11 @@ public sealed class DataverseUserClient : IDataverseUserClient
             // dataverse.create_record: echo the created row so the handler can extract the
             // primary id for citation referencing (task-009; task-008 review suggestion).
             request.Headers.Add("Prefer", "return=representation");
+        }
+        if (preferFormattedValues)
+        {
+            // Task 025: the display text of each returned column as the caller sees it (a lookup's related name), on the caller's own read.
+            request.Headers.TryAddWithoutValidation("Prefer", "odata.include-annotations=\"OData.Community.Display.V1.FormattedValue\"");
         }
         if (ifMatchAnyExisting)
         {
@@ -360,4 +393,14 @@ public sealed class DataverseUserClient : IDataverseUserClient
 
     private static string? FirstNonEmpty(params string?[] values) =>
         values.FirstOrDefault(v => !string.IsNullOrWhiteSpace(v));
+
+    /// <summary>
+    /// Whether a fresh sign-in can fix a refused On-Behalf-Of exchange: not when admin consent is missing
+    /// (<c>ConsentRequired</c>), when the refusal only explains itself (<c>MessageOnly</c>, e.g. Conditional Access
+    /// blocking an unmanaged device), or when Entra sent a claims challenge the client cannot answer (#1571 fix round 2).
+    /// </summary>
+    private static bool IsFixableBySigningInAgain(MsalUiRequiredException ex) =>
+        string.IsNullOrEmpty(ex.Claims)
+        && ex.Classification is not (UiRequiredExceptionClassification.ConsentRequired
+            or UiRequiredExceptionClassification.MessageOnly);
 }

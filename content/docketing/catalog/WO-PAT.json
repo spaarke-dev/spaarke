@@ -1,0 +1,450 @@
+{
+  "schemaVersion": "1.0",
+  "catalogId": "WO-PAT",
+  "description": "Draft - not counsel-verified. Action types the task 512 signal maps map to, copied unchanged (code, label, kind, scope, migratedFrom) from the task 203 draft catalog drafts/catalog/MIGRATED-PAT.json, so the maps validate against the release catalog (G512-01).  Codes and labels are legacy-derived proposals; identity is by code and labels are display only.",
+  "assurance": "migrated-draft",
+  "gaps": ["G512-01", "MG-08"],
+  "actionTypes": [
+    {
+      "code": "ACTION.CHAPTER_II_NOTICE_OF_TRANSMITTAL_OF_DEMAND_TO_THE_IB_OR_THE_COMPETENT_IPEA_RECEIVED",
+      "label": "Chapter II - Notice of Transmittal of Demand to the IB or the Competent IPEA Received",
+      "kind": "office",
+      "scope": {
+        "offices": ["WO"],
+        "ipTypes": ["PATENT"]
+      },
+      "migratedFrom": [457]
+    },
+    {
+      "code": "ACTION.DECLARATION_OF_NON_ESTABLISHMENT_OF_INTERNATIONAL_SEARCH_REPORT_RECEIVED",
+      "label": "Declaration of Non-Establishment of International Search Report Received",
+      "kind": "office",
+      "scope": {
+        "offices": ["WO"],
+        "ipTypes": ["PATENT"]
+      },
+      "migratedFrom": [430]
+    },
+    {
+      "code": "ACTION.INTERNATIONAL_PRELIMINARY_REPORT_ON_PATENTABILITY_RECEIVED",
+      "label": "International Preliminary Report on Patentability Received",
+      "kind": "office",
+      "scope": {
+        "offices": ["WO"],
+        "ipTypes": ["PATENT"]
+      },
+      "migratedFrom": [449]
+    },
+    {
+      "code": "ACTION.INVITATION_RELATING_TO_MISSING_PARTS_OF_THE_INTERNATIONAL_APPLICATION_RECEIVED",
+      "label": "Invitation Relating to Missing Parts of the International Application Received",
+      "kind": "office",
+      "scope": {
+        "offices": ["WO"],
+        "ipTypes": ["PATENT"]
+      },
+      "migratedFrom": [388, 3762]
+    },
+    {
+      "code": "ACTION.INVITATION_TO_CORRECT_DEFECTS_IN_THE_DEMAND_RECEIVED",
+      "label": "Invitation to Correct Defects in the Demand Received",
+      "kind": "office",
+      "scope": {
+        "offices": ["WO"],
+        "ipTypes": ["PATENT"]
+      },
+      "migratedFrom": [445, 727]
+    },
+    {
+      "code": "ACTION.INVITATION_TO_CORRECT_INTERNATIONAL_APPLICATION_RECEIVED",
+      "label": "Invitation to Correct International Application Received",
+      "kind": "office",
+      "scope": {
+        "offices": ["WO"],
+        "ipTypes": ["PATENT"]
+      },
+      "migratedFrom": [387, 2896]
+    },
+    {
+      "code": "ACTION.INVITATION_TO_CORRECT_PRIORITY_CLAIM_RECEIVED",
+      "label": "Invitation to Correct Priority Claim Received",
+      "kind": "office",
+      "scope": {
+        "offices": ["WO"],
+        "ipTypes": ["PATENT"]
+      },
+      "migratedFrom": [391]
+    },
+    {
+      "code": "ACTION.INVITATION_TO_CORRECT_THE_PURPORTED_INTERNATIONAL_APPLICATION_RECEIVED",
+      "label": "Invitation to Correct the Purported International Application Received",
+      "kind": "office",
+      "scope": {
+        "offices": ["WO"],
+        "ipTypes": ["PATENT"]
+      },
+      "migratedFrom": [141, 557]
+    },
+    {
+      "code": "ACTION.INVITATION_TO_FURNISH_NUCLEOTIDE_AND_OR_AMINO_ACID_SEQUENCE_LISTING_RECEIVED",
+      "label": "Invitation to Furnish Nucleotide and/or Amino Acid Sequence Listing Received",
+      "kind": "office",
+      "scope": {
+        "offices": ["WO"],
+        "ipTypes": ["PATENT"]
+      },
+      "migratedFrom": [459]
+    },
+    {
+      "code": "ACTION.INVITATION_TO_FURNISH_SEQUENCE_LISTING_RECEIVED",
+      "label": "Invitation to Furnish Sequence Listing Received",
+      "kind": "office",
+      "scope": {
+        "offices": ["WO"],
+        "ipTypes": ["PATENT"]
+      },
+      "migratedFrom": [438]
+    },
+    {
+      "code": "ACTION.INVITATION_TO_PAY_ADDITIONAL_FEES_RECEIVED",
+      "label": "Invitation to Pay Additional Fees Received",
+      "kind": "office",
+      "scope": {
+        "offices": ["WO"],
+        "ipTypes": ["PATENT"]
+      },
+      "migratedFrom": [432, 614]
+    },
+    {
+      "code": "ACTION.INVITATION_TO_PAY_FEE_FOR_PREPARATION_OF_COPIES_RECEIVED",
+      "label": "Invitation to Pay Fee for Preparation of Copies Received",
+      "kind": "office",
+      "scope": {
+        "offices": ["WO"],
+        "ipTypes": ["PATENT"]
+      },
+      "migratedFrom": [407, 2905]
+    },
+    {
+      "code": "ACTION.INVITATION_TO_PAY_PRESCRIBED_FEES_TOGETHER_WITH_LATE_PAYMENT_FEE_RECEIVED_IPEA_440",
+      "label": "Invitation to Pay Prescribed Fees Together with Late Payment Fee Received (IPEA/440)",
+      "kind": "office",
+      "scope": {
+        "offices": ["WO"],
+        "ipTypes": ["PATENT"]
+      },
+      "migratedFrom": [458, 716]
+    },
+    {
+      "code": "ACTION.INVITATION_TO_PAY_PRESCRIBED_FEES_TOGETHER_WITH_LATE_PAYMENT_FEE_RECEIVED_RO_133",
+      "label": "Invitation to Pay Prescribed Fees Together with Late Payment Fee Received (RO/133)",
+      "kind": "office",
+      "scope": {
+        "offices": ["WO"],
+        "ipTypes": ["PATENT"]
+      },
+      "migratedFrom": [413, 716]
+    },
+    {
+      "code": "ACTION.INVITATION_TO_REQUEST_RECTIFICATION_RECEIVED",
+      "label": "Invitation to Request Rectification Received",
+      "kind": "office",
+      "scope": {
+        "offices": ["WO"],
+        "ipTypes": ["PATENT"]
+      },
+      "migratedFrom": [142, 389, 436, 450]
+    },
+    {
+      "code": "ACTION.INVITATION_TO_RESTRICT_OR_PAY_ADDITIONAL_FEES_RECEIVED",
+      "label": "Invitation to Restrict or Pay Additional Fees Received",
+      "kind": "office",
+      "scope": {
+        "offices": ["WO"],
+        "ipTypes": ["PATENT"]
+      },
+      "migratedFrom": [446, 730]
+    },
+    {
+      "code": "ACTION.INVITATION_TO_SUBMIT_AMENDMENTS_RECEIVED",
+      "label": "Invitation to Submit Amendments Received",
+      "kind": "office",
+      "scope": {
+        "offices": ["WO"],
+        "ipTypes": ["PATENT"]
+      },
+      "migratedFrom": [456]
+    },
+    {
+      "code": "ACTION.NOTICE_CONCERNING_DOCUMENTS_TRANSMITTED_RECEIVED",
+      "label": "Notice Concerning Documents Transmitted Received",
+      "kind": "office",
+      "scope": {
+        "offices": ["WO"],
+        "ipTypes": ["PATENT"]
+      },
+      "migratedFrom": [381]
+    },
+    {
+      "code": "ACTION.NOTICE_CONCERNING_EXPRESSIONS_NOT_CONTAINED_IN_IA_RECEIVED",
+      "label": "Notice Concerning Expressions Not Contained in IA Received",
+      "kind": "office",
+      "scope": {
+        "offices": ["WO"],
+        "ipTypes": ["PATENT"]
+      },
+      "migratedFrom": [393]
+    },
+    {
+      "code": "ACTION.NOTICE_CONCERNING_PAYMENT_OF_FEES_RECEIVED_IPEA_403",
+      "label": "Notice Concerning Payment of Fees Received (IPEA/403)",
+      "kind": "office",
+      "scope": {
+        "offices": ["WO"],
+        "ipTypes": ["PATENT"]
+      },
+      "migratedFrom": [444, 716]
+    },
+    {
+      "code": "ACTION.NOTICE_CONCERNING_PAYMENT_OF_FEES_RECEIVED_RO_102",
+      "label": "Notice Concerning Payment of Fees Received (RO/102)",
+      "kind": "office",
+      "scope": {
+        "offices": ["WO"],
+        "ipTypes": ["PATENT"]
+      },
+      "migratedFrom": [383, 716]
+    },
+    {
+      "code": "ACTION.NOTICE_CONCERNING_REPRESENTATION_RECEIVED",
+      "label": "Notice Concerning Representation Received",
+      "kind": "office",
+      "scope": {
+        "offices": ["WO"],
+        "ipTypes": ["PATENT"]
+      },
+      "migratedFrom": [408]
+    },
+    {
+      "code": "ACTION.NOTICE_CONFIRMING_INCORPORATION_BY_REFERENCE_OF_MISSING_PARTS_RECEIVED",
+      "label": "Notice Confirming Incorporation by Reference of Missing Parts Received",
+      "kind": "office",
+      "scope": {
+        "offices": ["WO"],
+        "ipTypes": ["PATENT"]
+      },
+      "migratedFrom": [395]
+    },
+    {
+      "code": "ACTION.NOTICE_OF_CHANGE_IN_ABSTRACT_AS_PREVIOUSLY_ESTABLISHED_BY_ISA_RECEIVED",
+      "label": "Notice of Change in Abstract as Previously Established by ISA Received",
+      "kind": "office",
+      "scope": {
+        "offices": ["WO"],
+        "ipTypes": ["PATENT"]
+      },
+      "migratedFrom": [431]
+    },
+    {
+      "code": "ACTION.NOTICE_OF_DATE_OF_RECEIPT_OF_PRIORITY_DOCUMENT_OR_OF_PRIORITY_APPLICATION_NUMBER_RECEIVED",
+      "label": "Notice of Date of Receipt of Priority Document or of Priority Application Number Received",
+      "kind": "office",
+      "scope": {
+        "offices": ["WO"],
+        "ipTypes": ["PATENT"]
+      },
+      "migratedFrom": [414]
+    },
+    {
+      "code": "ACTION.NOTICE_OF_DECISION_CONCERNING_REQUEST_FOR_RECTIFICATION_RECEIVED",
+      "label": "Notice of Decision Concerning Request for Rectification Received",
+      "kind": "office",
+      "scope": {
+        "offices": ["WO"],
+        "ipTypes": ["PATENT"]
+      },
+      "migratedFrom": [390, 437, 451]
+    },
+    {
+      "code": "ACTION.NOTICE_OF_DECISION_ON_PROTEST_RECEIVED",
+      "label": "Notice of Decision on Protest Received",
+      "kind": "office",
+      "scope": {
+        "offices": ["WO"],
+        "ipTypes": ["PATENT"]
+      },
+      "migratedFrom": [435, 453]
+    },
+    {
+      "code": "ACTION.NOTICE_OF_DECISION_ON_REQUEST_TO_RESTORE_RIGHT_OF_PRIORITY_RECEIVED",
+      "label": "Notice of Decision on Request to Restore Right of Priority Received",
+      "kind": "office",
+      "scope": {
+        "offices": ["WO"],
+        "ipTypes": ["PATENT"]
+      },
+      "migratedFrom": [428]
+    },
+    {
+      "code": "ACTION.NOTICE_OF_DEFECTIVE_POWER_OF_ATTORNEY_RECEIVED",
+      "label": "Notice of Defective Power of Attorney Received",
+      "kind": "office",
+      "scope": {
+        "offices": ["WO"],
+        "ipTypes": ["PATENT"]
+      },
+      "migratedFrom": [409, 535]
+    },
+    {
+      "code": "ACTION.NOTICE_OF_IA_NUMBER_AND_INTERNATIONAL_FILING_DATE_RECEIVED",
+      "label": "Notice of IA Number and International Filing Date Received",
+      "kind": "office",
+      "scope": {
+        "offices": ["WO"],
+        "ipTypes": ["PATENT"]
+      },
+      "migratedFrom": [386]
+    },
+    {
+      "code": "ACTION.NOTICE_OF_INTENDED_REFUSAL_OF_REQUEST_TO_RESTORE_RIGHT_OF_PRIORITY_RECEIVED",
+      "label": "Notice of Intended Refusal of Request to Restore Right of Priority Received",
+      "kind": "office",
+      "scope": {
+        "offices": ["WO"],
+        "ipTypes": ["PATENT"]
+      },
+      "migratedFrom": [427]
+    },
+    {
+      "code": "ACTION.NOTICE_OF_INTENT_TO_CONSIDER_IA_WITHDRAWN_RECEIVED",
+      "label": "Notice of Intent to Consider IA Withdrawn Received",
+      "kind": "office",
+      "scope": {
+        "offices": ["WO"],
+        "ipTypes": ["PATENT"]
+      },
+      "migratedFrom": [396]
+    },
+    {
+      "code": "ACTION.NOTICE_OF_RECEIPT_OF_DEMAND_BY_COMPETENT_IPEA_RECEIVED",
+      "label": "Notice of Receipt of Demand by Competent IPEA Received",
+      "kind": "office",
+      "scope": {
+        "offices": ["WO"],
+        "ipTypes": ["PATENT"]
+      },
+      "migratedFrom": [443]
+    },
+    {
+      "code": "ACTION.NOTICE_OF_RECEIPT_OF_SEARCH_COPY_RECEIVED",
+      "label": "Notice of Receipt of Search Copy Received",
+      "kind": "office",
+      "scope": {
+        "offices": ["WO"],
+        "ipTypes": ["PATENT"]
+      },
+      "migratedFrom": [429]
+    },
+    {
+      "code": "ACTION.NOTICE_OF_REFUND_OF_FEES_RECEIVED",
+      "label": "Notice of Refund of Fees Received",
+      "kind": "office",
+      "scope": {
+        "offices": ["WO"],
+        "ipTypes": ["PATENT"]
+      },
+      "migratedFrom": [406]
+    },
+    {
+      "code": "ACTION.NOTICE_OF_TRANSMISSION_OF_DEMAND_TO_IB_OR_THE_COMPETENT_IPEA_RECEIVED",
+      "label": "Notice of Transmission of Demand to IB or the Competent IPEA Received",
+      "kind": "office",
+      "scope": {
+        "offices": ["WO"],
+        "ipTypes": ["PATENT"]
+      },
+      "migratedFrom": [439]
+    },
+    {
+      "code": "ACTION.NOTICE_OF_TRANSMITTAL_OF_DEMAND_TO_THE_IB_OR_THE_COMPETENT_IPEA_RECEIVED",
+      "label": "Notice of Transmittal of Demand to the IB or the competent IPEA Received",
+      "kind": "office",
+      "scope": {
+        "offices": ["WO"],
+        "ipTypes": ["PATENT"]
+      },
+      "migratedFrom": [423]
+    },
+    {
+      "code": "ACTION.NOTICE_OF_TRANSMITTAL_OF_INTERNATIONAL_PRELIMINARY_REPORT_ON_PATENTABILITY_RECEIVED",
+      "label": "Notice of Transmittal of International Preliminary Report on Patentability Received",
+      "kind": "office",
+      "scope": {
+        "offices": ["WO"],
+        "ipTypes": ["PATENT"]
+      },
+      "migratedFrom": [452]
+    },
+    {
+      "code": "ACTION.NOTICE_OF_WITHDRAWAL_RECEIVED",
+      "label": "Notice of Withdrawal Received",
+      "kind": "office",
+      "scope": {
+        "offices": ["WO"],
+        "ipTypes": ["PATENT"]
+      },
+      "migratedFrom": [415, 442]
+    },
+    {
+      "code": "ACTION.NOTICE_REGARDING_PURPORTED_IA_RECEIVED",
+      "label": "Notice Regarding Purported IA Received",
+      "kind": "office",
+      "scope": {
+        "offices": ["WO"],
+        "ipTypes": ["PATENT"]
+      },
+      "migratedFrom": [385]
+    },
+    {
+      "code": "ACTION.NOTICE_RELATING_TO_PRIORITY_CLAIM_RECEIVED",
+      "label": "Notice Relating to Priority Claim Received",
+      "kind": "office",
+      "scope": {
+        "offices": ["WO"],
+        "ipTypes": ["PATENT"]
+      },
+      "migratedFrom": [392]
+    },
+    {
+      "code": "ACTION.NOTICE_THAT_DEMAND_CONSIDERED_NOT_TO_HAVE_BEEN_SUBMITTED_RECEIVED",
+      "label": "Notice that Demand Considered not to Have Been Submitted Received",
+      "kind": "office",
+      "scope": {
+        "offices": ["WO"],
+        "ipTypes": ["PATENT"]
+      },
+      "migratedFrom": [425, 447]
+    },
+    {
+      "code": "ACTION.NOTICE_THAT_IA_CONSIDERED_TO_BE_WITHDRAWN_RECEIVED",
+      "label": "Notice that IA Considered to be Withdrawn Received",
+      "kind": "office",
+      "scope": {
+        "offices": ["WO"],
+        "ipTypes": ["PATENT"]
+      },
+      "migratedFrom": [404, 417]
+    },
+    {
+      "code": "ACTION.SEARCH_REPORT_AND_WRITTEN_OPINION_OF_THE_ISA_RECEIVED",
+      "label": "Search Report and Written Opinion of the ISA Received",
+      "kind": "office",
+      "scope": {
+        "offices": ["WO"],
+        "ipTypes": ["PATENT"]
+      },
+      "migratedFrom": [144, 155, 319, 434, 440, 708, 4018]
+    }
+  ],
+  "taskTypes": []
+}

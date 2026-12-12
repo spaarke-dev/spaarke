@@ -1,0 +1,82 @@
+{
+  "schemaVersion": "1.0",
+  "id": "NTC-PAT-ADVS-003",
+  "synthetic": true,
+  "channel": "email",
+  "email": {
+    "from": "Odalys Pemberton-Ng <odalys@tavistock-rune.example>",
+    "to": [
+      "docketing@tavistock-rune.example"
+    ],
+    "sentAt": "2026-10-19T08:41:00Z",
+    "subject": "FW: Advisory Action Before the Filing of an Appeal Brief - Application 18/425,327",
+    "body": "FYI\n\nForwarding for docketing, please process.\n\nOdalys Pemberton-Ng\nTavistock Rune IP Group\n\n---------- Forwarded message ----------\nFrom: USPTO Patent Center Notices <no-reply@notices.uspto.example>\nDate: October 19, 2026\nSubject: Official communication\n\nUnited States Patent and Trademark Office\nAdvisory Action Before the Filing of an Appeal Brief\nMail Date: October 16, 2026\nApplication No.: 18/425,327\nExaminer: Tavish Ormerod    Art Unit: 1730\nApplicant: Sablecrest Diagnostics Inc.\nAttorney Docket No.: TSM-1281\n\nAdvisory Action\n\nThe reply filed after the final rejection mailed September 4, 2026 has been considered. The proposed amendments will not be entered because they raise new issues requiring further search, and the rejections stand.\n\nThe period for reply to the final rejection continues to run from September 4, 2026; it is THREE MONTHS from that date, extendable under the fee schedule.\n\nPlease reply to: Commissioner for Patents, Office of Correspondence."
+  },
+  "label": {
+    "kind": "positive",
+    "actionTypeCode": "US.PAT.OA.ADVISORY.MAILED",
+    "ipType": "PATENT",
+    "office": "US",
+    "recognition": {
+      "expected": "titlePhrase",
+      "signals": [
+        {
+          "kind": "titlePhrase",
+          "value": "Advisory Action Before the Filing of an Appeal Brief",
+          "span": {
+            "part": "email.subject",
+            "start": 4,
+            "end": 56,
+            "text": "Advisory Action Before the Filing of an Appeal Brief"
+          }
+        }
+      ]
+    },
+    "baseDate": {
+      "kind": "mailDate",
+      "value": "2026-10-16",
+      "span": {
+        "part": "email.body",
+        "start": 362,
+        "end": 378,
+        "text": "October 16, 2026"
+      }
+    },
+    "fields": [
+      {
+        "name": "finalActionDate",
+        "value": "2026-09-04",
+        "span": {
+          "part": "email.body",
+          "start": 586,
+          "end": 603,
+          "text": "September 4, 2026"
+        }
+      },
+      {
+        "name": "responsePeriod",
+        "value": "P3M",
+        "span": {
+          "part": "email.body",
+          "start": 843,
+          "end": 855,
+          "text": "THREE MONTHS"
+        }
+      }
+    ],
+    "assetMatch": {
+      "numberKind": "applicationNumber",
+      "normalised": "18425327",
+      "span": {
+        "part": "email.subject",
+        "start": 71,
+        "end": 81,
+        "text": "18/425,327"
+      }
+    },
+    "variant": [
+      "forwarded-paste",
+      "title-only"
+    ]
+  }
+}

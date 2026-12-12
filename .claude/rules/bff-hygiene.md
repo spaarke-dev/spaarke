@@ -13,7 +13,8 @@ The BFF is the single backend for every Spaarke client surface. When a task adds
 2. **State the placement decision** — even when the answer is "in BFF" — in the PR description or design doc, citing the criteria from `bff-extensions.md`.
 3. **Use the `Services/Ai/PublicContracts/` facade** for CRUD code that needs AI. Do not inject `IOpenAiClient`, `IPlaybookService` or other AI-internal types into CRUD code (ADR-013).
 4. **Measure publish-size impact on every BFF-touching task**, against a **fresh build of master, never a recorded baseline** (baselines age as other projects merge).
-   - Build both sides from fresh worktrees at short paths (e.g. `C:\wtNNNm` / `C:\wtNNNb`). Deep paths silently produce partial publishes that zip smaller.
+   - Build both sides from fresh worktrees at short paths, `C:\tmp\pubsize\<id>\m` and `\b`. Deep paths silently produce partial publishes that zip smaller.
+   - Keep every temporary copy (worktrees, publish output, zips) under that one folder and delete it after measuring, worktrees through `scripts/worktree/Remove-WorktreeSafe.ps1` (copy-paste block in `.claude/constraints/azure-deployment.md`).
    - Zip both with the same tool (`Compress-Archive`, as `scripts/Deploy-BffApi.ps1` does).
    - File counts must match; if they differ, one publish is incomplete and the delta is meaningless.
    - Report both sizes, the delta and the zip tool.

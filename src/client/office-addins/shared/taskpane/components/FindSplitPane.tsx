@@ -7,7 +7,7 @@ import { ResizeHandle, RESIZE_HANDLE_HEIGHT_PX, type ResizeKeyAction } from './R
  * (spaarkeai-word-add-in-r1 task 102, UAT round 6 item 4).
  *
  * Built locally rather than reusing a shared splitter: the add-in does not depend on
- * `@spaarke/ui-components` beyond exact-path aliases (ADR-012 Path-A exception), and no shared
+ * `@spaarke/ui-components` beyond exact-path aliases (never the barrel, which pulls in Xrm-bound components), and no shared
  * vertical splitter exists to alias (searched `Spaarke.UI.Components/src` for Splitter / Resizable /
  * `role="separator"` — only horizontal column resizers inside DataGrid, not a reusable component).
  *

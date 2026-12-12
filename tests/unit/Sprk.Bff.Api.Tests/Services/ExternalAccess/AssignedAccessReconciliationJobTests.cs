@@ -24,7 +24,8 @@ public class AssignedAccessReconciliationJobTests
     private readonly Harness _h = new();
 
     private async Task<JobRunResult> RunAsync(
-        bool? revokeOnChange = null, string? tenant = DeploymentTenant, AssignedAccessReconciliationJob? job = null)
+        bool? revokeOnChange = null, string? tenant = DeploymentTenant, AssignedAccessReconciliationJob? job = null,
+        Microsoft.Extensions.Logging.ILogger<AssignedAccessReconciliationJob>? logger = null)
     {
         var settings = new Dictionary<string, string?>();
         if (tenant is not null) settings["AzureAd:TenantId"] = tenant;
@@ -41,7 +42,7 @@ public class AssignedAccessReconciliationJobTests
 
         job ??= new AssignedAccessReconciliationJob(
             provider.GetRequiredService<IServiceScopeFactory>(), _h.Time, configuration,
-            NullLogger<AssignedAccessReconciliationJob>.Instance);
+            logger ?? NullLogger<AssignedAccessReconciliationJob>.Instance);
         return await job.ExecuteAsync(
             new JobRunContext(Guid.NewGuid(), "corr-142", JobRunTrigger.ManualAdmin, new Dictionary<string, object>()),
             CancellationToken.None);
@@ -380,6 +381,34 @@ public class AssignedAccessReconciliationJobTests
 
         result.Success.Should().BeFalse();
         Result(result).GetProperty("incompleteTotal").GetInt32().Should().Be(1);
+    }
+
+    /// <summary>
+    /// #3391: a root whose access flags could not be read is counted by that cause — flagsUnreadable in the heartbeat and
+    /// the result, and a FLAGS-UNREADABLE problem — so it is told apart from a failed write. The run stays red (the root is
+    /// incomplete) and nothing is written for it; the readable root beside it is granted as usual.
+    /// </summary>
+    [Fact]
+    public async Task ARootWhoseFlagsCannotBeRead_IsCountedFlagsUnreadable_InTheHeartbeatAndTheResult()
+    {
+        var held = _h.Contact();
+        var heldMatter = AssignedMatter(held);
+        _h.Participations.Flags[heldMatter] = RootRecordFlags.Unreadable;
+        var granted = _h.Contact();
+        var grantedMatter = AssignedMatter(granted);
+        var log = new Sprk.Bff.Api.Tests.Services.Communication.CapturingLogger<AssignedAccessReconciliationJob>();
+
+        var result = await RunAsync(logger: log);
+
+        result.Success.Should().BeFalse("an incomplete root still makes the run red");
+        var json = Result(result);
+        json.GetProperty("flagsUnreadable").GetInt32().Should().Be(1);
+        json.GetProperty("incompleteTotal").GetInt32().Should().Be(1);
+        result.ErrorMessage.Should().Contain("FLAGS-UNREADABLE");
+        _h.Grants.ActiveRowsOf(heldMatter, held).Should().BeEmpty("fail closed: nothing is written for the held root");
+        _h.Grants.ActiveRowsOf(grantedMatter, granted).Should().ContainSingle();
+        log.Entries.Should().ContainSingle(e => e.Message.Contains("[ASSIGNED-ACCESS-RECON] heartbeat"))
+            .Which.Message.Should().Contain("flagsUnreadable=1").And.Contain("incomplete=1");
     }
 
     /// <summary>

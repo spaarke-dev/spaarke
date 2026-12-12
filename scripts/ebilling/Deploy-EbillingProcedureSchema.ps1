@@ -34,7 +34,9 @@
           NOT parental),
           sprk_versionnumber (whole number), alternate key sprk_procedure_versionnumber on (sprk_procedure, sprk_versionnumber),
           sprk_previousversion (-> sprk_procedureversion, RemoveLink), sprk_effectivefrom / sprk_effectiveto (DateOnly),
-          sprk_status (sprk_procedureversionstatus), sprk_notconverted (two options, default No; task 116), sprk_createdbyperson.
+          sprk_status (sprk_procedureversionstatus), sprk_notconverted (two options, default No: the drafted marker, Yes written
+          last; task 116, EB-D-211), sprk_notconvertedlist (memo 100000: the JSON list drafting could not convert; EB-D-211),
+          sprk_createdbyperson. An existing sprk_notconverted whose Description is not the EB-D-211 text gets it (Description only).
       P4  Table sprk_procedureassignment (user-owned, primary sprk_name, audited): one typed lookup per FilingCores table named
           after its table (RemoveLink, all NoCascade), sprk_procedure (-> sprk_procedure, Restrict, optional), sprk_mode (LOCAL choice: Follow
           latest 100000000, Pinned 100000001, Excluded 100000002), sprk_pinnedversion (-> sprk_procedureversion, Restrict),
@@ -49,7 +51,7 @@
       P8  Every FilingCores table: sprk_billingfirm and sprk_billingresponsible (-> sprk_organization, RemoveLink, optional).
       P9  Field security (IsSecured true; Read for every user through the reader profile; Create / Update for the BFF application
           user(s) only through the writer profile) on: sprk_procedure.sprk_area, sprk_proceduretype, sprk_appliesto, sprk_firm,
-          sprk_status; sprk_procedureversion.sprk_effectivefrom, sprk_effectiveto, sprk_status, sprk_notconverted;
+          sprk_status; sprk_procedureversion.sprk_effectivefrom, sprk_effectiveto, sprk_status, sprk_notconverted, sprk_notconvertedlist;
           sprk_policyversion.sprk_procedureversion, sprk_publishstate; sprk_ratecard.sprk_procedureversion; sprk_ruleset.sprk_scope,
           sprk_firm, sprk_procedure and the P5 record lookups (ontology F1-1 added the five on sprk_procedure, sprk_policyversion and
           sprk_ratecard). sprk_createdbyperson is created UNSECURED (task 081 secures it).
@@ -67,8 +69,8 @@
         sprk_procedureversion.sprk_procedure   (the only parental relationship on sprk_procedureversion)
         sprk_procedureassignment.sprk_excludedpolicy   (the only parental relationship on sprk_procedureassignment)
     The assignment's core-record lookups (one per FilingCores table) are RemoveLink with Assign, Share, Unshare, Reparent, Merge and
-    RollupView NoCascade: the core-record delete planner (task 117) deletes a record's assignment rows before the record, with the
-    117 sweep as the backstop. A reassign or share of a parent never cascades onto these rows: RecordOwnershipResolver and the
+    RollupView NoCascade: the core-record delete planner (unified-access-control-r2, core-record-delete-design section 14) deletes a
+    record's assignment rows before the record, with the task 117 retire sweep as the backstop. A reassign or share of a parent never cascades onto these rows: RecordOwnershipResolver and the
     secure-child job (task 089) own their owner and shares. Every other lookup is created Assign / Share / Unshare / Reparent
     NoCascade with its listed delete behaviour. The plan refuses (exit 2) a table with two Delete Cascade lookups and any core
     lookup set to Cascade; the verify reads every member back and pins that no other relationship on the two tables is parental.
@@ -93,7 +95,8 @@
     (tasks 081 and 089 own the role rows), so on a first run the check passes by construction; it is the guard for later runs.
 
     NEVER CREATED: a banner column; sprk_isexceptions; any business-unit column or N:N; sprk_ratecard.sprk_scope; sprk_storedfile
-    (task 088). Never deleted or changed: sprk_ruleset.sprk_sourcedocument and the sprk_ratecard core lookups.
+    (task 088). Never deleted or changed BY THIS SCRIPT: sprk_ruleset.sprk_sourcedocument (task 116 removes it) and the sprk_ratecard core
+    lookups (task 193 removes them: scripts/ebilling/Remove-EbillingRateCardCoreLookups.ps1; this script names no core table, see its tests).
 
     PROFILES. P9 reuses the existing profile pair of unified-access-control-r2 ("Spaarke BFF-Managed Field Readers" on every
     business unit's default team, "Spaarke BFF-Managed Field Writers" with the BFF application users only), as
@@ -163,6 +166,8 @@ $DryRun = [bool]$WhatIfPreference
 $DevUrl = 'https://spaarkedev1.crm.dynamics.com'
 # `pwsh -File` passes a comma list as ONE string: split it.
 $BffApplicationIds = @($BffApplicationIds | ForEach-Object { $_ -split ',' } | ForEach-Object { $_.Trim() } | Where-Object { $_ })
+# Keeps the reserved business units' default teams (the ontology writer's; the External Collaborators', OQ-1 (a) 2026-12-06) out of the reader profile (ebilling-r1; the helper is customer-provisioning-orchestration-r1 task 267's).
+. (Join-Path $PSScriptRoot '../common/OntologyWriterUnit.ps1')
 
 # ---------------------------------------------------------------------------------------------------------------
 # Constants
@@ -184,6 +189,12 @@ $ScopeKnown = [System.Collections.Generic.SortedDictionary[int, string]]::new()
 $ScopeKnown.Add(100000000, 'Client default'); $ScopeKnown.Add(100000001, 'Firm')
 $ScopeNew = [System.Collections.Generic.SortedDictionary[int, string]]::new()
 $ScopeNew.Add(100000002, 'Record'); $ScopeNew.Add(100000003, 'Firm record')
+# Accepted, never inserted or required here: Official 100000004, the release-manifest scope of spaarke-rules-engine-r1 (task 302,
+# U-06 approved 2026-12-09 with ebilling-r1's review). scripts/rules/Deploy-RulesPolicyStoreSchema.ps1 inserts it. When present it must
+# keep its label and must survive the securing of sprk_scope; when absent nothing here needs it.
+$ScopeAccepted = [System.Collections.Generic.SortedDictionary[int, string]]::new()
+$ScopeAccepted.Add(100000004, 'Official')
+$script:ScopeAcceptedPresent = @()   # the accepted values the pre-flight (0e) found, filled there
 
 # P1: the five global choices, in the order of the task. Values are assigned 100000000, 100000001, ... in label order.
 $GlobalChoices = @(
@@ -631,6 +642,7 @@ function Resolve-Plan([string[]]$CoreTables) {
         @{ Table = $Version; Column = 'sprk_effectiveto'; Type = 'DateTime' }
         @{ Table = $Version; Column = 'sprk_status'; Type = 'Picklist' }
         @{ Table = $Version; Column = 'sprk_notconverted'; Type = 'Boolean' }
+        @{ Table = $Version; Column = 'sprk_notconvertedlist'; Type = 'Memo' }
         @{ Table = $Assignment; Column = 'sprk_name'; Type = 'String' }
         @{ Table = $Assignment; Column = 'sprk_mode'; Type = 'Picklist' }
         @{ Table = $Assignment; Column = 'sprk_reason'; Type = 'Memo' }
@@ -648,6 +660,7 @@ function Resolve-Plan([string[]]$CoreTables) {
         @{ Table = $Version; Column = 'sprk_effectiveto'; Kind = 'DateTime' }
         @{ Table = $Version; Column = 'sprk_status'; Kind = 'Picklist' }
         @{ Table = $Version; Column = 'sprk_notconverted'; Kind = 'Boolean' }
+        @{ Table = $Version; Column = 'sprk_notconvertedlist'; Kind = 'Memo' }
         @{ Table = $PolicyVersion; Column = $Version; Kind = 'Lookup' }
         @{ Table = $PolicyVersion; Column = 'sprk_publishstate'; Kind = 'Picklist' }
         @{ Table = $RateCard; Column = $Version; Kind = 'Lookup' }
@@ -736,8 +749,16 @@ function Get-ProfileByName([string]$Name) {
 # Preconditions of the profile pair. A failure stops the script (escalation) in every mode: nothing is written.
 function Test-ProfilePreconditions {
     $problems = [System.Collections.Generic.List[string]]::new()
-    $defaultTeams = @((Invoke-Dv "teams?`$select=teamid,name&`$filter=isdefault eq true&`$expand=businessunitid(`$select=name,isdisabled)").value |
-            Where-Object { -not $_.businessunitid.isdisabled })
+    $allDefaultTeams = @((Invoke-Dv "teams?`$select=teamid,name,_businessunitid_value&`$filter=isdefault eq true&`$expand=businessunitid(`$select=name,isdisabled)").value)
+    # The reserved business units' default teams (the ontology writer's; the External Collaborators', OQ-1 (a) 2026-12-06; scripts/common/OntologyWriterUnit.ps1) are never added to or expected on the reader profile.
+    # Strongly consistent reads: attribute metadata (IsSecured) is cached per server, and a plain read soon after a change can
+    # come back stale (a secured column reported as unsecured). The header is ignored on data requests.
+    $dvHeaders = @{ Authorization = "Bearer $(Get-DataverseToken)"; Accept = 'application/json'; 'OData-MaxVersion' = '4.0'; 'OData-Version' = '4.0'; Consistency = 'Strong' }
+    $split = Split-DvDefaultTeamsByOntologyWriterUnit -Api $State.ApiBase -Headers $dvHeaders -DefaultTeams $allDefaultTeams
+    $writerUnitTeams = @($split.WriterUnitTeams)
+    $defaultTeams = @($split.ReaderTeams | Where-Object { -not $_.businessunitid.isdisabled })
+    $leftOut = if ($writerUnitTeams.Count) { (($writerUnitTeams | ForEach-Object { "'$($_.name)'" }) -join ', ') } else { 'none' }
+    Write-Report 'INFO' "reserved business units (ontology writer, External Collaborators): default teams left out of the reader profile: $leftOut"
     if ($defaultTeams.Count -eq 0) { $problems.Add('no business-unit default team was read - the query is wrong') }
 
     $readers = Get-ProfileByName $ReaderProfileName
@@ -745,12 +766,15 @@ function Test-ProfilePreconditions {
     elseif ($readers.Count -eq 1) {
         $script:ReaderId = $readers[0].fieldsecurityprofileid
         $onReader = @((Invoke-Dv "fieldsecurityprofiles($($script:ReaderId))/teamprofiles_association?`$select=teamid,name").value | ForEach-Object { $_.teamid.ToString().ToLowerInvariant() })
+        foreach ($w in @(Get-DvOntologyWriterUnitTeamsOnProfile -Api $State.ApiBase -Headers $dvHeaders -ProfileId $script:ReaderId -WriterUnitTeams $writerUnitTeams)) {
+            $problems.Add("the $((Get-DvReservedUnitOfTeam -Split $split -Team $w).Label)'s default team '$($w.name)' holds '$ReaderProfileName' - it must hold no field-security profile. Removing it is a team change (the owner's); this script never removes a member from a profile")
+        }
         foreach ($t in $defaultTeams) {
             if ($onReader -contains $t.teamid.ToString().ToLowerInvariant()) { Write-Report 'OK' "reader profile '$ReaderProfileName' is on default team '$($t.name)' (BU '$($t.businessunitid.name)')" }
             else { $problems.Add("default team '$($t.name)' (BU '$($t.businessunitid.name)') is NOT on '$ReaderProfileName': its users would read the P9 columns EMPTY. Adding a team is a team change (the owner's / uac-r2's); this script never adds a member to an existing profile") }
         }
     }
-    elseif ($CreateProfiles) { $script:ProfilesToCreate.Add($ReaderProfileName); Write-Report 'WOULD' "create reader profile '$ReaderProfileName' and add every business unit default team ($($defaultTeams.Count))" }
+    elseif ($CreateProfiles) { $script:ProfilesToCreate.Add($ReaderProfileName); Write-Report 'WOULD' "create reader profile '$ReaderProfileName' and add every business unit default team ($($defaultTeams.Count): $((($defaultTeams | ForEach-Object { "'$($_.name)'" }) -join ', '))); left out (reserved business units): $leftOut" }
     else { $problems.Add("reader profile '$ReaderProfileName' does not exist (uac-r2 creates it). Pass -CreateProfiles to create it here") }
 
     $bffUsers = @()
@@ -850,6 +874,58 @@ function Set-ColumnSecured([string]$Table, [string]$Column, [string]$Kind, [bool
     }
 }
 
+# EB-D-211 (task 116): sprk_procedureversion.sprk_notconverted stays Two Options and means "drafted" (the BFF writes Yes LAST);
+# the JSON list of what drafting could not convert goes into the field-secured memo sprk_notconvertedlist, written before the marker.
+# ListMax matches sprk_ruleset.sprk_notconverted (memo 100000).
+function Get-MarkerColumnTexts {
+    return @{
+        Marker  = 'Drafted marker for this Procedure Version. Yes once BillingRuleDraftJobHandler has finished drafting it: the BFF writes Yes LAST, after the rules and the not-converted list (sprk_notconvertedlist). No means not drafted yet. A redelivered draft job that reads Yes calls no model (task 116, EB-D-211). Default No. Written only by the BFF (field-secured).'
+        List    = 'JSON list of the parts of this version''s document that drafting could not convert into rules (task 116, EB-D-211). Written by the BFF before the drafted marker sprk_notconverted is set to Yes; the rule set detail shows the list of its highest-numbered version. Written only by the BFF (field-secured).'
+        ListMax = 100000
+    }
+}
+
+# Verify comparison for a column's Description: $null when it reads the wanted text, else the problem text.
+function Get-DescriptionProblem([string]$Table, [string]$Column, [string]$Expected, $Attribute) {
+    if (-not $Attribute) { return "$Table.$Column was not found (Description not readable)" }
+    $actual = [string]$Attribute.Description.UserLocalizedLabel.Label
+    if ($actual -ne $Expected) { return "$Table.$Column Description is not the EB-D-211 text (reads '$actual')" }
+    return $null
+}
+
+# Verify comparison for a memo column: $null when it is a memo of the wanted length and Description, else the problem text.
+function Get-MemoProblem([string]$Table, [string]$Column, [int]$MaxLength, [string]$Description, $Attribute) {
+    if (-not $Attribute) { return "$Table.$Column was not found as a memo" }
+    if ([int]$Attribute.MaxLength -ne $MaxLength) { return "$Table.$Column MaxLength is $($Attribute.MaxLength), expected $MaxLength" }
+    return (Get-DescriptionProblem $Table $Column $Description $Attribute)
+}
+
+# Sets the Description of an existing column (no other property). A column that does not exist yet is left to its create, which
+# carries the same text. Same typed GET-then-PUT, and the same one retry with the OptionSet expanded, as Set-ColumnSecured.
+function Set-ColumnDescription([string]$Table, [string]$Column, [string]$Kind, [string]$Text) {
+    $tag = "$Table.$Column"
+    $path = "EntityDefinitions(LogicalName='$Table')/Attributes(LogicalName='$Column')/Microsoft.Dynamics.CRM.${Kind}AttributeMetadata"
+    $a = Get-DvOrNull $path -Retries 4
+    if (-not $a) {
+        if ($DryRun) { return }
+        throw "$tag was not found ($Kind); cannot set its Description."
+    }
+    if ([string]$a.Description.UserLocalizedLabel.Label -eq $Text) { $script:Skipped.Add("description $tag"); Write-Host "  skipped  $Column Description (already the EB-D-211 text)" -ForegroundColor Yellow; return }
+    if ($DryRun) { $script:Changed.Add("description $tag"); Write-Host "  WOULD SET $Column Description to the EB-D-211 text" -ForegroundColor Cyan; return }
+    $a.Description = New-Label $Text
+    try {
+        Invoke-WhilePropagating { Invoke-Dv -Path $path -Method PUT -Body $a -ExtraHeaders @{ 'MSCRM.MergeLabels' = 'true' } | Out-Null }
+    }
+    catch {
+        if ($Kind -notin 'Picklist', 'Boolean') { throw }
+        Write-Host "    PUT of $tag refused without its OptionSet ($($_.Exception.Message)); retrying once with `$expand=OptionSet..." -ForegroundColor DarkYellow
+        $a = Get-DvOrNull "${path}?`$expand=OptionSet" -Retries 2
+        $a.Description = New-Label $Text
+        Invoke-WhilePropagating { Invoke-Dv -Path $path -Method PUT -Body $a -ExtraHeaders @{ 'MSCRM.MergeLabels' = 'true' } | Out-Null }
+    }
+    $script:Changed.Add("description $tag"); $script:Wrote = $true; Write-Host "  CHANGED  $Column Description (EB-D-211 drafted marker)" -ForegroundColor Green
+}
+
 function Write-MaskedRecovery([string]$Table, [string]$Column, [string]$Cause) {
     Write-Host ''
     Write-Host "  !!! RECOVERY REQUIRED NOW - $Table.$Column may be field-secured WITHOUT its grants !!!" -ForegroundColor Red
@@ -861,7 +937,8 @@ function Write-MaskedRecovery([string]$Table, [string]$Column, [string]$Cause) {
 # Review K4: securing a choice sends its whole definition back. Right after sprk_ruleset.sprk_scope is secured, re-read its options and
 # fail when any of 100000000-100000003 is gone. Inside Invoke-ColumnSecurity's try, so a failure reverts the column to not secured.
 function Assert-ScopeOptionsIntact {
-    $want = (@($ScopeKnown.Keys) + @($ScopeNew.Keys)) | ForEach-Object { [int]$_ }
+    # An accepted option (Official 100000004) that the pre-flight read is held to the same rule: securing must not lose it.
+    $want = (@($ScopeKnown.Keys) + @($ScopeNew.Keys) + @($script:ScopeAcceptedPresent)) | ForEach-Object { [int]$_ }
     $missing = @()
     for ($n = 0; $n -lt 3; $n++) {
         $missing = @(Get-MissingOptionValue (Get-ScopeOptions) $want)
@@ -945,11 +1022,13 @@ function Invoke-ColumnSecurity($spec) {
 
 # Nobody besides the writer profile and System Administrator may create or update a secured column.
 function Test-OtherProfiles {
+    # The writer and the platform System Administrator profile (572329c1-..., fixed in every environment), matched by id (#2725).
+    $excused = @('572329c1-a042-4e22-be47-367c6374ea45', "$($script:WriterId)".ToLowerInvariant()) | Where-Object { $_ }
     foreach ($spec in $script:Secured) {
         $t = $spec.Table; $c = $spec.Column
         if (-not (Get-Attr $t $c 'LogicalName')) { continue }
-        $rows = @((Invoke-Dv "fieldpermissions?`$select=canread,cancreate,canupdate&`$expand=fieldsecurityprofileid(`$select=name)&`$filter=entityname eq '$t' and attributelogicalname eq '$c'").value)
-        $otherWriters = @($rows | Where-Object { ($_.canupdate -eq 4 -or $_.cancreate -eq 4) -and $_.fieldsecurityprofileid.name -notin $WriterProfileName, 'System Administrator' })
+        $rows = @((Invoke-Dv "fieldpermissions?`$select=canread,cancreate,canupdate&`$expand=fieldsecurityprofileid(`$select=fieldsecurityprofileid,name)&`$filter=entityname eq '$t' and attributelogicalname eq '$c'").value)
+        $otherWriters = @($rows | Where-Object { ($_.canupdate -eq 4 -or $_.cancreate -eq 4) -and $_.fieldsecurityprofileid.fieldsecurityprofileid.ToString().ToLowerInvariant() -notin $excused })
         foreach ($o in $otherWriters) { Write-Report 'FAIL' "profile '$($o.fieldsecurityprofileid.name)' can also write $t.$c - only the BFF writer profile may" }
         if ($otherWriters.Count -eq 0) { Write-Report 'OK' "no profile besides '$WriterProfileName' and System Administrator can write $t.$c" }
     }
@@ -1157,7 +1236,14 @@ try {
         $cur = $have | Where-Object { $_.Value -eq [int]$v }
         if ($cur -and (ConvertTo-LabelKey $cur.Label) -ne $key) { throw [EscalationException]::new("Value $v is labelled '$($cur.Label)', expected '$($ScopeNew[$v])'. Owner decision needed; nothing relabelled.") }
     }
-    $other = @($have | Where-Object { $_.Value -notin @($ScopeKnown.Keys) + @($ScopeNew.Keys) })
+    foreach ($v in $ScopeAccepted.Keys) {
+        $cur = $have | Where-Object { $_.Value -eq [int]$v }
+        if (-not $cur) { continue }
+        if ((ConvertTo-LabelKey $cur.Label) -ne (ConvertTo-LabelKey $ScopeAccepted[$v])) { throw [EscalationException]::new("Value $v is labelled '$($cur.Label)', expected '$($ScopeAccepted[$v])' (spaarke-rules-engine-r1). Owner decision needed; nothing relabelled.") }
+        $script:ScopeAcceptedPresent += [int]$v
+        Write-Host "  $RuleSet.$ScopeColumn has the accepted option $v $($ScopeAccepted[$v]) (spaarke-rules-engine-r1; never inserted here)"
+    }
+    $other = @($have | Where-Object { $_.Value -notin @($ScopeKnown.Keys) + @($ScopeNew.Keys) + @($ScopeAccepted.Keys) })
     if ($other.Count -gt 0) { Write-Host "  note: $RuleSet.$ScopeColumn has options outside the set this task knows: $(Format-Options $other)" -ForegroundColor Yellow }
     Write-Host "  no existing item conflicts" -ForegroundColor Green
 
@@ -1209,7 +1295,10 @@ try {
         elseif ($r.Kind -eq 'Lookup') { Set-LookupRequiredLevel $r.Table $r.Column $r.Level }
         else { Set-IntegerRequiredLevel $r.Table $r.Column $r.Level }
     }
-    Add-Column 'sprk_notconverted' (New-TwoOptionDef 'sprk_NotConverted' 'Not Converted' 'Yes when drafting could not convert part of this version''s document into rules. Per-version marker for BillingRuleDraftJobHandler (task 116); the rule set keeps its own. Default No. Written only by the BFF (field-secured).' $false) 'Boolean'
+    $marker = Get-MarkerColumnTexts
+    Add-Column 'sprk_notconverted' (New-TwoOptionDef 'sprk_NotConverted' 'Not Converted' $marker.Marker $false) 'Boolean'
+    Set-ColumnDescription $Version 'sprk_notconverted' 'Boolean' $marker.Marker
+    Add-Column 'sprk_notconvertedlist' (New-MemoDef 'sprk_NotConvertedList' 'Not Converted List' $marker.List $marker.ListMax) 'Memo'
 
     # --- 4. P4 sprk_procedureassignment --------------------------------------------------------------------------------------
     Write-Host "4. P4 table $Assignment (user-owned, audited)" -ForegroundColor Cyan
@@ -1276,7 +1365,7 @@ try {
 
     # --- Publish (only when something changed; entity-scoped, never a tenant-wide publish) -------------------------------------------------
     Write-Host "Publish" -ForegroundColor Cyan
-    $metaChanged = $script:Created.Count -gt 0 -or @($script:Changed | Where-Object { $_ -like 'secure *' -or $_ -like '* auditing' }).Count -gt 0
+    $metaChanged = $script:Created.Count -gt 0 -or @($script:Changed | Where-Object { $_ -like 'secure *' -or $_ -like '* auditing' -or $_ -like 'description *' }).Count -gt 0
     if ($DryRun) { Write-Host "  WhatIf: publish skipped" -ForegroundColor Cyan }
     elseif (-not $metaChanged) { Write-Host "  nothing changed - no publish" -ForegroundColor Yellow }
     else {
@@ -1336,6 +1425,13 @@ try {
         }
         $nc = Get-DvOrNull "EntityDefinitions(LogicalName='$Version')/Attributes(LogicalName='sprk_notconverted')/Microsoft.Dynamics.CRM.BooleanAttributeMetadata?`$select=DefaultValue"
         if (-not $nc -or $nc.DefaultValue -ne $false) { $bad.Add("$Version.sprk_notconverted default is not No") } else { Write-Host "  $Version.sprk_notconverted: two options, default No" }
+        # EB-D-211: the marker carries the drafted-marker Description; the list is a memo of ListMax characters with its own text.
+        $marker = Get-MarkerColumnTexts
+        $prob = Get-DescriptionProblem $Version 'sprk_notconverted' $marker.Marker (Get-Attr $Version 'sprk_notconverted' 'LogicalName,Description')
+        if ($prob) { $bad.Add($prob) } else { Write-Host "  $Version.sprk_notconverted: Description is the EB-D-211 drafted-marker text" }
+        $ml = Get-DvOrNull "EntityDefinitions(LogicalName='$Version')/Attributes(LogicalName='sprk_notconvertedlist')/Microsoft.Dynamics.CRM.MemoAttributeMetadata?`$select=LogicalName,MaxLength,Description"
+        $prob = Get-MemoProblem $Version 'sprk_notconvertedlist' $marker.ListMax $marker.List $ml
+        if ($prob) { $bad.Add($prob) } else { Write-Host "  $Version.sprk_notconvertedlist: memo, MaxLength $($marker.ListMax), EB-D-211 Description" }
 
         # Required levels (ontology F4-2): both alternate key columns SystemRequired.
         foreach ($r in Get-RequiredColumnSpecs) {
@@ -1391,11 +1487,18 @@ try {
             if ($pp.Count -eq 0) { Write-Host "  $($pt[0]).$($pt[1]) is the only parental relationship on $($pt[0]); no other Cascade there" }
         }
 
-        # sprk_scope options exactly 100000000-100000003; one record lookup per FilingCores table.
+        # sprk_scope options exactly 100000000-100000003, plus the accepted Official 100000004 (spaarke-rules-engine-r1) when present;
+        # one record lookup per FilingCores table.
         $now = Get-ScopeOptions
         Write-Host "  $RuleSet.$ScopeColumn options: $(Format-Options $now)"
         $want = @($ScopeKnown.Keys) + @($ScopeNew.Keys) | ForEach-Object { [int]$_ }
-        if (@($now | Where-Object { $_.Value -notin $want }).Count -gt 0 -or @($want | Where-Object { $_ -notin $now.Value }).Count -gt 0) { $bad.Add("$RuleSet.$ScopeColumn options are not exactly 100000000-100000003") }
+        $allowed = @($want) + @($ScopeAccepted.Keys | ForEach-Object { [int]$_ })
+        if (@($now | Where-Object { $_.Value -notin $allowed }).Count -gt 0 -or @($want | Where-Object { $_ -notin $now.Value }).Count -gt 0) { $bad.Add("$RuleSet.$ScopeColumn options are not exactly 100000000-100000003 (plus the accepted 100000004 Official)") }
+        foreach ($v in $ScopeAccepted.Keys) {
+            $cur = $now | Where-Object { $_.Value -eq [int]$v }
+            if ($cur -and (ConvertTo-LabelKey $cur.Label) -ne (ConvertTo-LabelKey $ScopeAccepted[$v])) { $bad.Add("$RuleSet.$ScopeColumn option $v is '$($cur.Label)', expected '$($ScopeAccepted[$v])'") }
+            if (-not $cur -and $script:ScopeAcceptedPresent -contains [int]$v) { $bad.Add("$RuleSet.$ScopeColumn lost the accepted option $v $($ScopeAccepted[$v]) during this run") }
+        }
         foreach ($c in $script:Cores) {
             $n = @((Get-DvOrNull "EntityDefinitions(LogicalName='$RuleSet')/ManyToOneRelationships?`$select=SchemaName&`$filter=ReferencedEntity eq '$($c.Table)'").value).Count
             if ($n -ne 1) { $bad.Add("$RuleSet has $n lookups to $($c.Table), expected exactly 1") }

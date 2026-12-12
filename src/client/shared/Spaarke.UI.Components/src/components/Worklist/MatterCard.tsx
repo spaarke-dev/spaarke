@@ -36,6 +36,18 @@ export interface MatterCardProps {
   onOpenItem?: (event: OpenItemEvent) => void;
   /** A quiet sentence under the lines, for example "+1 other open item on this matter, not in this filter". */
   note?: string;
+  /**
+   * Optional seam for a host that shows some items differently (the MCP decisions widget shows a billing item as a link out, not as an
+   * openable line). Called once per item: a node replaces that item's `IssueLine`; `null` or `undefined` keeps the standard line.
+   * Absent, every item is the standard line, so every existing host is unchanged.
+   */
+  renderItem?: (item: WorklistItem) => React.ReactNode;
+  /**
+   * Optional seam (spaarke-intake-pipeline-r1 task 019): a node shown under an item's line, for an action the host offers on that row
+   * (the intake Claim). It sits beside the line, never inside it (the line is one button). `null` or `undefined` adds nothing. Absent:
+   * no row has one, as before.
+   */
+  renderItemAction?: (item: WorklistItem, core: WorklistCore | null) => React.ReactNode;
   /** Today in the viewer's local calendar; defaults to now. */
   today?: Date;
   className?: string;
@@ -95,6 +107,8 @@ export const MatterCard: React.FC<MatterCardProps> = ({
   visibleList,
   onOpenItem,
   note,
+  renderItem,
+  renderItemAction,
   today,
   className,
 }) => {
@@ -129,7 +143,10 @@ export const MatterCard: React.FC<MatterCardProps> = ({
       <ul className={styles.list}>
         {items.map(item => (
           <li key={item.signalId}>
-            <IssueLine itemId={item.signalId} view={composeIssueLine(item, now)} onOpen={open} />
+            {renderItem?.(item) ?? (
+              <IssueLine itemId={item.signalId} view={composeIssueLine(item, now)} onOpen={open} />
+            )}
+            {renderItemAction?.(item, core)}
           </li>
         ))}
       </ul>

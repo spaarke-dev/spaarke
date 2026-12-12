@@ -65,9 +65,9 @@ public static class VisualizationEndpoints
             .DisableAntiforgery()
             .WithName("VisualizationIndexTemporaryContent")
             .WithSummary("Upload a file to find similar documents")
-            .WithDescription("Accepts a PDF, DOCX, TXT, or MD file (max 50 MB), extracts text, generates embedding, "
-                + "and indexes a temporary entry in AI Search. Returns a temporary documentId for use with the "
-                + "GET /related/{documentId} endpoint.")
+            .WithDescription("Accepts a PDF, DOCX, TXT, or MD file (max 50 MB), extracts text and generates an embedding, "
+                + "which is held for one hour for the uploading user only. Returns an upload id for use with the "
+                + "GET /related/{documentId} endpoint. Nothing is written to the search index.")
             .Accepts<IFormFile>("multipart/form-data")
             .Produces<ContentUploadResult>()
             .ProducesProblem(400)
@@ -121,63 +121,33 @@ public static class VisualizationEndpoints
             });
         }
 
-        // Tenant comes from the caller's token, never from the request (task 059). Before that task
-        // this handler read `?tenantId=` and nothing else — no claim was consulted at all — so any
-        // authenticated user could read any tenant's document-relationship graph by editing the URL.
-        // The DocumentRelationshipViewer PCF still sends the parameter; it is now simply ignored,
-        // which is why the property was deleted from VisualizationQueryParameters rather than left
-        // readable.
-        var tenantId = TenantResolution.ResolveTenantId(httpContext.User);
-        if (string.IsNullOrWhiteSpace(tenantId))
-        {
-            return Results.Problem(
-                statusCode: 401,
-                title: "Unauthorized",
-                detail: "Tenant identity ('tid' claim) not found in authentication token.");
-        }
-
-        // `countOnly` is honoured in the RESPONSE, never in the QUERY. The service's count-only fast path
-        // returns a bare `TotalResults` and no nodes — and a count of rows nobody authorized is the same
-        // disclosure as the rows, one bit at a time: on a matter the caller is denied, it answers "how
-        // many documents resemble this one in a matter you cannot open". There is nothing to trim if
-        // nothing is materialised, so the fast path is not taken and the count is computed from the
-        // PERMITTED rows. The saving it existed for is real but not ours to spend here; the latency cost
-        // is recorded in notes/032-authorization-hardening.md.
-        var countOnly = query.CountOnly ?? false;
-
-        // Build visualization options from query parameters
-        var options = new VisualizationOptions
-        {
-            TenantId = tenantId,
-            Threshold = query.Threshold ?? 0.65f,
-            Limit = Math.Clamp(query.Limit ?? 25, 1, 50),
-            Depth = Math.Clamp(query.Depth ?? 1, 1, 3),
-            IncludeKeywords = query.IncludeKeywords ?? true,
-            DocumentTypes = query.DocumentTypes?.ToList(),
-            IncludeParentEntity = query.IncludeParentEntity ?? true,
-            RelationshipTypeFilter = query.RelationshipTypes?.ToList(),
-            CountOnly = false
-        };
-
+        // Tenant comes from the caller's token, never from the request (task 059): checked first in
+        // FindAndAuthorizeRelatedAsync, before the search runs, and answered below with the 401 this handler has always sent.
         try
         {
-            logger.LogInformation(
-                "[VISUALIZATION] Getting related documents: DocumentId={DocumentId}, TenantId={TenantId}, Threshold={Threshold}, Limit={Limit}, Depth={Depth}",
-                documentId, options.TenantId, options.Threshold, options.Limit, options.Depth);
+            // GitHub #3405: the filter recognised this id as the caller's own upload, so compare against the upload's held
+            // embedding. Any other id is a stored document. The rows are authorized either way, by the same result phase the
+            // shared method (VisualizationAuthorizationFilter.GetRelatedDocumentsAsCallerAsync) runs.
+            var uploadId = (httpContext.Items[VisualizationAuthorization.HttpContextItemsKey] as VisualizationAuthorization)?.UploadId;
+            var callerObjectId = CallerResolution.ResolveObjectId(httpContext.User);
 
-            var response = await visualizationService.GetRelatedDocumentsAsync(
+            var access = await FindAndAuthorizeRelatedAsync(
+                httpContext,
                 documentId,
-                options,
+                query,
+                (sourceId, options, ct) => uploadId == sourceId && !string.IsNullOrWhiteSpace(callerObjectId)
+                    ? visualizationService.GetRelatedToUploadAsync(sourceId, callerObjectId, options, ct)
+                    : visualizationService.GetRelatedDocumentsAsync(sourceId, options, ct),
+                authorizationService,
+                logger,
                 cancellationToken);
 
-            response = await AuthorizeRowsAsync(
-                response, httpContext.User, httpContext, authorizationService, logger, cancellationToken);
+            if (access.Outcome == VisualizationAccessOutcome.MissingTenantIdentity)
+            {
+                return Results.Problem(statusCode: 401, title: "Unauthorized", detail: access.Detail);
+            }
 
-            logger.LogInformation(
-                "[VISUALIZATION] Found related documents: DocumentId={DocumentId}, NodeCount={NodeCount}, EdgeCount={EdgeCount}, Latency={Latency}ms",
-                documentId, response.Nodes.Count, response.Edges.Count, response.Metadata.SearchLatencyMs);
-
-            return Results.Ok(countOnly ? ToCountOnly(response) : response);
+            return Results.Ok(access.Response);
         }
         catch (FeatureDisabledException ex)
         {
@@ -222,7 +192,8 @@ public static class VisualizationEndpoints
     };
 
     /// <summary>
-    /// Upload a file and index it as temporary content for similarity comparison.
+    /// Upload a file to compare it with the tenant's documents. Its embedding is held for the caller for one hour (GitHub #3405);
+    /// nothing is written to the search index. The route and method names are kept for compatibility.
     /// </summary>
     /// <remarks>
     /// <c>internal</c> rather than <c>private</c> so the task-059 tenant boundary is asserted against
@@ -239,8 +210,8 @@ public static class VisualizationEndpoints
         // The same forcing function as GetRelatedDocuments, on a route that returns no rows of its own.
         //
         // That is deliberate, and it is the reason the check is here rather than only where rows are
-        // served. This route is the ENTRY to the similarity surface: it indexes the caller's file into
-        // the tenant's search partition and hands back a documentId whose only purpose is to be passed to
+        // served. This route is the ENTRY to the similarity surface: it holds an embedding of the caller's
+        // file and hands back an upload id whose only purpose is to be passed to
         // GET /related/{documentId}. If its filter is ever detached, the route that leaks is the other
         // one — and it would still look gated. Refusing here keeps the pair's obligation single: both
         // routes assert the same signal, so neither can be un-gated in isolation without going silent.
@@ -260,6 +231,17 @@ public static class VisualizationEndpoints
                 statusCode: 401,
                 title: "Unauthorized",
                 detail: "Tenant identity ('tid' claim) not found in authentication token.");
+        }
+
+        // The upload belongs to its uploader (GitHub #3405): only they may compare against it. The filter has already refused a
+        // caller without an object id; this keeps the handler honest if that ever changes.
+        var ownerUserId = CallerResolution.ResolveObjectId(httpContext.User);
+        if (string.IsNullOrWhiteSpace(ownerUserId))
+        {
+            return Results.Problem(
+                statusCode: 401,
+                title: "Unauthorized",
+                detail: "User identity not found");
         }
 
         if (!httpContext.Request.HasFormContentType)
@@ -290,6 +272,33 @@ public static class VisualizationEndpoints
                 statusCode: 400,
                 title: "Bad Request",
                 detail: "Request body is not valid multipart/form-data.");
+        }
+        catch (System.IO.IOException ex) when (!cancellationToken.IsCancellationRequested
+            && ex is not Microsoft.AspNetCore.Connections.ConnectionResetException)
+        {
+            // ISS-049 (the ISS-043 handling): a truncated multipart body, or a non-multipart body under a multipart content type, ends the
+            // parser's stream early with an IOException. An IOException of an abandoned request (the token is cancelled) or of a reset
+            // connection passes through like the cancellation it is. The same type is a server-side temp-disk fault when the parser buffers a
+            // large file part, so the 400 is logged at Warning with the exception type and HResult only (never the message or file name).
+            logger.LogWarning(
+                "Visualization content upload rejected: a multipart request body could not be read ({ExceptionType}, HResult 0x{HResult:X8}); answered 400. TraceId={TraceId}",
+                ex.GetType().Name, ex.HResult, httpContext.TraceIdentifier);
+
+            return Results.Problem(
+                statusCode: 400,
+                title: "Bad Request",
+                detail: "Request body is not valid multipart/form-data.");
+        }
+        catch (System.IO.IOException ex) when (cancellationToken.IsCancellationRequested
+            || ex is Microsoft.AspNetCore.Connections.ConnectionResetException)
+        {
+            // ISS-049 fix round 1 (F1): the client abandoned the upload or reset the connection. Not a malformed body (no 400) and not a fault: it
+            // must not escape to the global handler (500, logged at Error). 499 (client closed request), logged at Debug with type and HResult only.
+            logger.LogDebug(
+                "Visualization content upload abandoned by the client ({ExceptionType}, HResult 0x{HResult:X8}); answered 499. TraceId={TraceId}",
+                ex.GetType().Name, ex.HResult, httpContext.TraceIdentifier);
+
+            return Results.StatusCode(499);
         }
 
         var file = form.Files.GetFile("file");
@@ -324,14 +333,14 @@ public static class VisualizationEndpoints
         }
 
         logger.LogInformation(
-            "[VISUALIZATION] Processing file upload for similarity: FileName={FileName}, Size={SizeBytes}, TenantId={TenantId}",
-            fileName, file.Length, effectiveTenantId);
+            "[VISUALIZATION] Processing file upload for similarity: Extension={Extension}, Size={SizeBytes}, TenantId={TenantId}",
+            extension, file.Length, effectiveTenantId);
 
         try
         {
             await using var stream = file.OpenReadStream();
-            var result = await visualizationService.IndexTemporaryContentAsync(
-                stream, fileName, effectiveTenantId, cancellationToken);
+            var result = await visualizationService.PrepareUploadedContentAsync(
+                stream, fileName, effectiveTenantId, ownerUserId, cancellationToken);
 
             if (!result.Success)
             {
@@ -350,7 +359,8 @@ public static class VisualizationEndpoints
         }
         catch (Exception ex)
         {
-            logger.LogError(ex, "[VISUALIZATION] Failed to process file upload: FileName={FileName}", fileName);
+            logger.LogError(ex, "[VISUALIZATION] Failed to process file upload: Extension={Extension}, TraceId={TraceId}",
+                extension, httpContext.TraceIdentifier);
 
             return Results.Problem(
                 title: "Processing Failed",
@@ -389,6 +399,79 @@ public static class VisualizationEndpoints
             statusCode: 500,
             title: "Internal Server Error",
             detail: "Authorization context not available.");
+    }
+
+    /// <summary>
+    /// The result phase of <c>GET /related/{documentId}</c>: the ONE implementation, behind both this route's handler and
+    /// <see cref="VisualizationAuthorizationFilter.GetRelatedDocumentsAsCallerAsync(HttpContext?, Guid, VisualizationQueryParameters?, Func{Guid, VisualizationOptions, CancellationToken, Task{DocumentGraphResponse}}, CancellationToken)"/>
+    /// (spaarke-ai-platform-consolidation-r1 task 040). In order: the tenant from the caller's token, the options, the search
+    /// (<paramref name="findRelated"/>, called once), the per-neighbour Read check (<see cref="AuthorizeRowsAsync"/>), and the
+    /// <c>countOnly</c> projection of the trimmed graph.
+    /// </summary>
+    /// <remarks>
+    /// Assumes the source document was authorized by the request phase (<c>VisualizationAuthorizationFilter.DecideRequestAsync</c>):
+    /// the route's handler reaches it only past its forcing function, and the shared method only after its own request decision.
+    /// Exceptions from <paramref name="findRelated"/> propagate; the handler maps them to its responses.
+    /// </remarks>
+    /// <returns><see cref="VisualizationAccess.MissingTenantIdentity"/>, or an allowed answer carrying the trimmed graph.</returns>
+    internal static async Task<VisualizationAccess> FindAndAuthorizeRelatedAsync(
+        HttpContext httpContext,
+        Guid documentId,
+        VisualizationQueryParameters query,
+        Func<Guid, VisualizationOptions, CancellationToken, Task<DocumentGraphResponse>> findRelated,
+        IAiAuthorizationService authorizationService,
+        ILogger logger,
+        CancellationToken cancellationToken)
+    {
+        // Tenant comes from the caller's token, never from the request (task 059). Before that task
+        // this handler read `?tenantId=` and nothing else — no claim was consulted at all — so any
+        // authenticated user could read any tenant's document-relationship graph by editing the URL.
+        // The DocumentRelationshipViewer PCF still sends the parameter; it is now simply ignored,
+        // which is why the property was deleted from VisualizationQueryParameters rather than left
+        // readable.
+        var tenantId = TenantResolution.ResolveTenantId(httpContext.User);
+        if (string.IsNullOrWhiteSpace(tenantId))
+        {
+            return VisualizationAccess.MissingTenantIdentity;
+        }
+
+        // `countOnly` is honoured in the RESPONSE, never in the QUERY. The service's count-only fast path
+        // returns a bare `TotalResults` and no nodes — and a count of rows nobody authorized is the same
+        // disclosure as the rows, one bit at a time: on a matter the caller is denied, it answers "how
+        // many documents resemble this one in a matter you cannot open". There is nothing to trim if
+        // nothing is materialised, so the fast path is not taken and the count is computed from the
+        // PERMITTED rows. The saving it existed for is real but not ours to spend here; the latency cost
+        // is recorded in notes/032-authorization-hardening.md.
+        var countOnly = query.CountOnly ?? false;
+
+        // Build visualization options from query parameters
+        var options = new VisualizationOptions
+        {
+            TenantId = tenantId,
+            Threshold = query.Threshold ?? 0.65f,
+            Limit = Math.Clamp(query.Limit ?? 25, 1, 50),
+            Depth = Math.Clamp(query.Depth ?? 1, 1, 3),
+            IncludeKeywords = query.IncludeKeywords ?? true,
+            DocumentTypes = query.DocumentTypes?.ToList(),
+            IncludeParentEntity = query.IncludeParentEntity ?? true,
+            RelationshipTypeFilter = query.RelationshipTypes?.ToList(),
+            CountOnly = false
+        };
+
+        logger.LogInformation(
+            "[VISUALIZATION] Getting related documents: DocumentId={DocumentId}, TenantId={TenantId}, Threshold={Threshold}, Limit={Limit}, Depth={Depth}",
+            documentId, options.TenantId, options.Threshold, options.Limit, options.Depth);
+
+        var response = await findRelated(documentId, options, cancellationToken);
+
+        response = await AuthorizeRowsAsync(
+            response, httpContext.User, httpContext, authorizationService, logger, cancellationToken);
+
+        logger.LogInformation(
+            "[VISUALIZATION] Found related documents: DocumentId={DocumentId}, NodeCount={NodeCount}, EdgeCount={EdgeCount}, Latency={Latency}ms",
+            documentId, response.Nodes.Count, response.Edges.Count, response.Metadata.SearchLatencyMs);
+
+        return VisualizationAccess.RowsAllowed(countOnly ? ToCountOnly(response) : response);
     }
 
     /// <summary>

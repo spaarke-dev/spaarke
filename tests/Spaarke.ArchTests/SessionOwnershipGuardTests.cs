@@ -61,12 +61,6 @@ public class SessionOwnershipGuardTests
                 + "unchecked parent would hand the caller a child session owned by someone else. "
                 + "Denies with the same answer as not-found.",
 
-            ["Api/Agent/AgentEndpoints.cs"] =
-                "POST /api/agent/message takes ConversationReference (a session id) in the body. A "
-                + "reference the caller does not own is treated exactly like a stale one: mint a new "
-                + "session rather than resume. Note ExtractUserId() there returns the literal "
-                + "\"unknown\" when the oid is absent — correct for a log line, never for ownership.",
-
             // unified-access-control-r2 task 166 (route-authorization sweep finding S-64).
             ["Api/ComposeMountEndpoints.cs"] =
                 "POST /api/compose/upload takes sessionId (and the uploaded documentId) in the BODY and returns "
@@ -108,7 +102,7 @@ public class SessionOwnershipGuardTests
                 continue;
             }
 
-            var lines = File.ReadAllLines(file);
+            var lines = SourceScan.ReadLines(file);
             for (var i = 0; i < lines.Length; i++)
             {
                 if (!SessionScopedRoute.IsMatch(lines[i]))
@@ -156,7 +150,7 @@ public class SessionOwnershipGuardTests
         // The disclosure was not a missing check on a route — it was a missing PREDICATE in a query.
         // Rule 1 cannot see that: ListRecentSessions has no {sessionId} in its template, because it
         // is the endpoint that HANDS OUT session ids. It needs its own rule.
-        var source = File.ReadAllText(Path.Combine(
+        var source = SourceScan.ReadText(Path.Combine(
             SourceScan.RepoRoot,
             "src/server/api/Sprk.Bff.Api/Services/Ai/Sessions/SessionPersistenceService.cs"));
 
@@ -181,7 +175,7 @@ public class SessionOwnershipGuardTests
         // If either half of the Cosmos round-trip is dropped, a session that falls out of Redis
         // reloads with OwnerOid == null and then fails closed FOR ITS OWN OWNER. That is a silent
         // outage rather than a security hole, and it would be blamed on the cache, not on a mapping.
-        var source = File.ReadAllText(Path.Combine(
+        var source = SourceScan.ReadText(Path.Combine(
             SourceScan.RepoRoot,
             "src/server/api/Sprk.Bff.Api/Services/Ai/Chat/ChatSessionManager.cs"));
 

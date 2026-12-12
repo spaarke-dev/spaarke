@@ -31,6 +31,7 @@ using Sprk.Bff.Api.Services.Communication.Models;
 using Sprk.Bff.Api.Tests.TestInfrastructure;
 using Sprk.Bff.Api.Tests.Services.Ai.Handlers;
 using Sprk.Bff.Api.Services.Identity;
+using Sprk.Bff.Api.Services.Jobs;
 using DataverseEntity = Microsoft.Xrm.Sdk.Entity;
 
 namespace Sprk.Bff.Api.Tests.Api.Communication;
@@ -77,6 +78,13 @@ public sealed class CommunicationRecordAuthorizationHost : WebApplicationFactory
     public List<(string DriveId, string ItemId)> Downloads { get; } = new();
 
     /// <summary>
+    /// bff-performance-r1 task 021 (owner decision #d021): the job queue, a recording double that accepts every submit, as
+    /// production's queue does. An interactive email queues its post-send work (<c>CommunicationPostSend</c>); without this double the
+    /// REAL submission service on a fake namespace never answered, so every send waited the 2 s enqueue bound and ran the work inline.
+    /// </summary>
+    public System.Collections.Concurrent.ConcurrentQueue<JobContract> SubmittedJobs { get; } = new();
+
+    /// <summary>
     /// Task 188 round 4b: what the BFF's app-only identity reads for THE external document narrowing (the REAL predicate
     /// behind the real seam). The caller is internal by default (<see cref="Identity"/>), so nothing is read.
     /// </summary>
@@ -116,12 +124,13 @@ public sealed class CommunicationRecordAuthorizationHost : WebApplicationFactory
         Graph.Reset();
         FieldMapping.Reset();
         Downloads.Clear();
+        SubmittedJobs.Clear();
         World = new AppOnlyDocumentWorld();
     }
 
     // ── Request helpers ───────────────────────────────────────────────────────────────────────
 
-    public static HttpRequestMessage Request(HttpMethod method, string url, object? body = null, bool withToken = true, bool withOid = true)
+    public static HttpRequestMessage Request(HttpMethod method, string url, object? body = null, bool withToken = true, bool withOid = true, bool appShaped = false)
     {
         var request = new HttpRequestMessage(method, url);
         if (withToken)
@@ -132,6 +141,11 @@ public sealed class CommunicationRecordAuthorizationHost : WebApplicationFactory
         if (!withOid)
         {
             request.Headers.Add(RecordAuthTestAuthHandler.NoOidHeader, "1");
+        }
+
+        if (appShaped)
+        {
+            request.Headers.Add(RecordAuthTestAuthHandler.AppShapedHeader, "1");
         }
 
         if (body is not null)
@@ -338,6 +352,17 @@ public sealed class CommunicationRecordAuthorizationHost : WebApplicationFactory
             services.RemoveAll<Sprk.Bff.Api.Infrastructure.Dataverse.RecordContainerResolver>();
             services.AddSingleton(TestRecordContainerResolver.ForBusinessUnitContainers("b!drive-161"));
 
+            // Task 021 (#d021): the job queue answers, as production's does (see SubmittedJobs).
+            var jobs = new Mock<JobSubmissionService>(MockBehavior.Loose,
+                Options.Create(new Sprk.Bff.Api.Configuration.ServiceBusOptions { QueueName = "sdap-jobs" }),
+                NullLogger<JobSubmissionService>.Instance,
+                new Mock<Azure.Messaging.ServiceBus.ServiceBusClient>().Object);
+            jobs.Setup(j => j.SubmitJobAsync(It.IsAny<JobContract>(), It.IsAny<CancellationToken>()))
+                .Callback((JobContract job, CancellationToken _) => SubmittedJobs.Enqueue(job))
+                .Returns(Task.CompletedTask);
+            services.RemoveAll<JobSubmissionService>();
+            services.AddSingleton(jobs.Object);
+
             var dataverseServiceMock = new Mock<IDataverseService>();
             dataverseServiceMock.Setup(d => d.TestConnectionAsync()).ReturnsAsync(true);
             services.RemoveAll<IDataverseService>();
@@ -350,6 +375,9 @@ public sealed class CommunicationRecordAuthorizationHost : WebApplicationFactory
 internal sealed class RecordAuthTestAuthHandler : AuthenticationHandler<AuthenticationSchemeOptions>
 {
     public const string NoOidHeader = "X-Test-No-Oid";
+
+    /// <summary>An app-only token's shape: sub == oid and an app role, no scp, no idtyp (the shape this tenant issues).</summary>
+    public const string AppShapedHeader = "X-Test-App-Shaped";
 
     public RecordAuthTestAuthHandler(
         IOptionsMonitor<AuthenticationSchemeOptions> options,
@@ -367,6 +395,12 @@ internal sealed class RecordAuthTestAuthHandler : AuthenticationHandler<Authenti
         if (!Request.Headers.ContainsKey(NoOidHeader))
         {
             claims.Add(new Claim("oid", "0a1b2c3d-0000-4000-8000-000000000161"));
+        }
+
+        if (Request.Headers.ContainsKey(AppShapedHeader))
+        {
+            claims.Add(new Claim("sub", "0a1b2c3d-0000-4000-8000-000000000161"));
+            claims.Add(new Claim("roles", "Mail.Send"));
         }
 
         var principal = new ClaimsPrincipal(new ClaimsIdentity(claims, "Test"));

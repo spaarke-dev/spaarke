@@ -1,6 +1,7 @@
 {
   "extends": "./node_modules/pcf-scripts/tsconfig_base.json",
   "compilerOptions": {
+    "strict": true,
     "typeRoots": ["node_modules/@types"]
   },
   "exclude": [
@@ -14,7 +15,6 @@
     "**/*.stories.tsx",
     "**/jest.setup.ts",
     "DocumentRelationshipViewer/**",
-    "ThemeEnforcer/**",
     "VisualHost/**"
   ]
 }

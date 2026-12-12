@@ -1149,10 +1149,10 @@ public sealed class AiAnalysisNodeExecutor : INodeExecutor
                 }
             };
 
-            // The records index does not have a tenantId field (tenant isolation is
-            // enforced at the Dataverse level). We use the dataverseRecordId for
-            // exact matching, which is inherently tenant-scoped since the record ID
-            // comes from the tenant's Dataverse instance via ConfigJson.
+            // Tenant isolation: RecordSearchService applies a tenantId filter on every search, so
+            // results never cross tenants at the search layer. The per-record guard here is the parent
+            // access check made before this retrieval plus the record-id match below (the record ID
+            // comes from the tenant's Dataverse instance via ConfigJson).
 
             // Build a targeted query using the record name for the search.
             // Since we need to find by dataverseRecordId, use a direct search
@@ -1384,6 +1384,12 @@ public sealed class AiAnalysisNodeExecutor : INodeExecutor
             OutputVariable = context.Node.OutputVariable,
             Success = true,
             TextContent = toolResult.Summary,
+            // Only a handler whose output comes from a model call: it reports the model it used (ToolExecutionMetadata.ModelName).
+            // The deterministic handlers set ModelName = null, and SemanticSearchToolHandler's plain search counts its embedding as
+            // a model call (ModelCalls = 1) but names no model, so ModelCalls is not the discriminator. Known limit: a model-backed
+            // handler that does not report ModelName (CodeInterpreter, LegalResearch, AnalysisExecution) is not taken by the run's
+            // AI-output fallback (issue #3757).
+            IsAiOutput = toolResult.Execution.ModelName is not null,
             StructuredData = toolResult.Data,
             Confidence = toolResult.Confidence,
             Metrics = NodeExecutionMetrics.FromToolMetadata(toolResult.Execution),

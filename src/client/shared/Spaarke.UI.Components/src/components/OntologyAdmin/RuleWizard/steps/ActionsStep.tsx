@@ -63,7 +63,8 @@ export const ActionsStep: React.FC<StepBaseProps> = ({ catalog, draft, onChange,
   };
   const chosen = [...draft.actions, ...draft.nextSteps];
 
-  const roleOf = (code: string): Role => (draft.actions.includes(code) ? 'action' : draft.nextSteps.includes(code) ? 'nextStep' : '');
+  const roleOf = (code: string): Role =>
+    draft.actions.includes(code) ? 'action' : draft.nextSteps.includes(code) ? 'nextStep' : '';
 
   /** The chosen codes that cannot be combined with `code` (the catalog says the exclusion is mutual, so either side may name the other). */
   const blockedBy = (code: string, excludes: readonly string[]): string[] =>
@@ -103,8 +104,8 @@ export const ActionsStep: React.FC<StepBaseProps> = ({ catalog, draft, onChange,
   return (
     <div className={styles.step} data-testid="rule-wizard-actions">
       <Text className={styles.intro}>
-        Choose what a person can do when this rule raises a signal. Each choice is used once: as an action or as a next step. The first
-        action is the one recommended.
+        Choose what a person can do when this rule raises a signal. Each choice is used once: as an action or as a next
+        step. The first action is the one recommended.
       </Text>
 
       {planError ? (
@@ -114,7 +115,9 @@ export const ActionsStep: React.FC<StepBaseProps> = ({ catalog, draft, onChange,
       ) : null}
 
       <section className={styles.group} aria-label="What can be done" data-testid="rule-wizard-code-list">
-        {entries.length === 0 ? <Text className={styles.muted}>The service lists no actions for this lane.</Text> : null}
+        {entries.length === 0 ? (
+          <Text className={styles.muted}>The service lists no actions for this lane.</Text>
+        ) : null}
         {entries.map(({ entry, isAction, isNextStep }) => {
           const role = roleOf(entry.code);
           const blockers = blockedBy(entry.code, entry.excludes);

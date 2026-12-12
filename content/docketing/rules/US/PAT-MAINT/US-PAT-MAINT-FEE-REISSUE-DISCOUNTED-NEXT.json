@@ -1,0 +1,58 @@
+{
+  "schemaVersion": "1.0",
+  "domain": "Docketing",
+  "ruleKey": "US-PAT-MAINT-FEE-REISSUE-DISCOUNTED-NEXT",
+  "version": 1,
+  "title": "US reissue patent maintenance fees at the small or micro entity rate, next fee after a payment",
+  "description": "Draft - not counsel-verified. Authored new by task 206 (no legacy rule exists). Reissue patents (US-PAT-RE): the periods count from the grant of the original non-reissue patent, the reissue's procedural parent (37 CFR 1.362(h); fact asset.parent.dates.grant), and fees already paid on the original count (asset.parent.lastPaidPeriod). A reissue of a plant patent owes none (1.362(b)). Three fees counted from the original grant date (37 CFR 1.362(d), (h)): payable without surcharge from 3, 7 and 11 years, due 3.5, 7.5 and 11.5 years after grant; payable with the surcharge in the 6-month grace period to the 4th, 8th and 12th anniversary (1.362(e)), when the patent expires if unpaid (1.362(g)). A last day on a Saturday, Sunday or DC federal holiday moves to the next business day (1.362(f), 35 U.S.C. 21(b)); the window opening is an earliest payable date and is not moved. Fires when a maintenance fee is recorded as paid (the completion Action of the fee Task, or the IP renewal-completion raise, contract 1.2.0 section 2.4) and plans the next fee: the period after the right's last recorded one (renewal state, contract 1.3.0); nothing after the third fee or after an abandon. Same cycle as US-PAT-MAINT-FEE-REISSUE-DISCOUNTED, which fires on the grant. This rule takes rights recorded as a small or micro entity; its fee Task says to confirm the entitlement first, because each maintenance fee needs a new determination of small entity status and a loss of small or micro status must be notified before or when the fee is paid (37 CFR 1.27(g), 1.29(i)). US-PAT-MAINT-FEE-REISSUE takes the others (large or not recorded). The fee amount depends on the entity size (parameters/US-PAT-MAINT.json, reference only; no fee is computed). The series starts at any stage from allowance on and stops once the right is closed. Non-reissue utility patents are planned by US-PAT-MAINT-FEE.",
+  "ruleType": "CycleSchedule",
+  "assurance": "authored-draft",
+  "effective": { "from": "1980-12-12" },
+  "governingDate": { "kind": "cycleDate" },
+  "scope": { "offices": ["US"], "ipTypes": ["PATENT"] },
+  "match": {
+    "trigger": "US.PAT.MAINT.FEE.PAID",
+    "tests": [
+      { "attr": "asset.filingType.code", "test": "in", "values": ["US-PAT-RE"] },
+      { "attr": "asset.parent.filingTypeCode", "test": "notIn", "values": ["US-PAT-PLANT"], "matchesNull": true },
+      { "attr": "asset.entitySize", "test": "in", "values": ["SMALL", "MICRO"] }
+    ]
+  },
+  "hitPolicy": "Unique",
+  "slot": "US-PAT-MAINT-FEE-REISSUE",
+  "cycle": {
+    "periodKind": "MAINTENANCE",
+    "granularity": "right",
+    "base": { "kind": "assetDate", "fact": "asset.parent.dates.grant" },
+    "firstTermNumber": 1,
+    "firstPeriod": "P3Y6M",
+    "instalments": [
+      { "term": 2, "offset": "P7Y6M" },
+      { "term": 3, "offset": "P11Y6M" }
+    ],
+    "until": { "kind": "count", "count": 3 },
+    "grace": { "period": "P6M", "asTier": false },
+    "windowOpenBefore": "P6M",
+    "endOfMonth": false,
+    "roll": { "mode": "forward", "calendar": "USPTO" },
+    "startStageCodes": ["ALLOWED", "GRANT_FEE_DUE", "GRANTED", "IN_GRACE_PERIOD", "UNDER_OPPOSITION_OR_REVIEW"],
+    "feeDependsOn": ["entitySize"],
+    "inheritPaidTermsFromParent": true,
+    "dueTaskType": "PAT.MAINT.FEE.DISCOUNTED",
+    "class": "Mandatory",
+    "gate": "Auto",
+    "closeMode": "confirm"
+  },
+  "sources": [
+    { "authorityCode": "35USC41", "part": "offset", "locator": "35 U.S.C. 41(b)(1)" },
+    { "authorityCode": "37CFR1.362", "part": "offset", "locator": "37 CFR 1.362(d)" },
+    { "authorityCode": "37CFR1.362", "part": "extension", "locator": "37 CFR 1.362(e), (f)" },
+    { "authorityCode": "35USC21", "part": "extension", "locator": "35 U.S.C. 21(b)" },
+    { "authorityCode": "37CFR1.362", "part": "exception", "locator": "37 CFR 1.362(a), (b)" },
+    { "authorityCode": "37CFR1.362", "part": "offset", "locator": "37 CFR 1.362(h)" },
+    { "authorityCode": "37CFR1.362", "part": "general", "locator": "37 CFR 1.362(g)" },
+    { "authorityCode": "37CFR1.27", "part": "general", "locator": "37 CFR 1.27(g)" },
+    { "authorityCode": "37CFR1.29", "part": "general", "locator": "37 CFR 1.29(i)" },
+    { "authorityCode": "MPEP-2506", "part": "general", "locator": "MPEP 2506" }
+  ]
+}

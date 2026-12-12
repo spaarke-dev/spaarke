@@ -101,8 +101,9 @@ public enum InvoiceClassification
 }
 
 /// <summary>
-/// Output of <see cref="IInvoiceAi.ClassifyAsync"/>. Mapped one-to-one by
-/// <c>AttachmentClassificationJobHandler</c> (task 042) to the Finance <c>DocumentClassification</c> / <c>InvoiceHints</c>. Output JSON: <c>classification</c> (required),
+/// Output of <see cref="IInvoiceAi.ClassifyAsync"/>. Was mapped one-to-one (task 042) to the Finance
+/// <c>DocumentClassification</c> / <c>InvoiceHints</c> by the attachment-classification job, deleted by
+/// spaarke-ai-platform-consolidation-r1 task 032 (#3653); no caller remains. Output JSON: <c>classification</c> (required),
 /// <c>confidence</c> (required, 0–1), <c>hints</c> (optional object or null), <c>reasoning</c> (optional).
 /// </summary>
 public sealed record InvoiceClassifyResult

@@ -1,0 +1,122 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task id="064" project="spaarke-mda-darkmode-theme-r3">
+  <metadata>
+    <title>Pin one Fluent v9 version for wizard pages (only if 001 shows drift)</title>
+    <phase>6 Record launches in SprkModal</phase>
+    <gate>blocked: needs 003 pass verdict (notes/spikes/spike-a-form-host.md); runs only if notes/spikes/event-wizard-palette.md (001) records version drift</gate>
+    <status>cancelled</status>
+    <rigor>FULL</rigor>
+    <rigor-reason>Changes the bundled Fluent version of up to 10 wizard code pages (dependency change with cross-consumer build impact)</rigor-reason>
+    <model-tier>sonnet</model-tier>
+    <model-tier-reason>Mechanical dependency pin with an explicit evidence note to follow</model-tier-reason>
+    <effort>high</effort>
+    <parallel-group>D</parallel-group>
+    <parallel-safe>true</parallel-safe>
+    <deps>001</deps>
+    <tags>frontend, fluent-ui</tags>
+    <estimated-effort>2-4 hours</estimated-effort>
+  </metadata>
+
+  <prompt>If task 001's evidence note shows the Event wizard's palette differs between the Console and the Matter command bar for a bundle or version reason, pin one Fluent v9 version across the wizard code pages; otherwise cancel this task with the reason.</prompt>
+  <role>SPAARKE platform developer. Follow ADRs strictly. Expert in npm dependency management for Vite code pages and Fluent UI v9.</role>
+  <goal>Either this task is cancelled (POML status cancelled, TASK-INDEX `🚫 [cancelled]`, reason citing the 001 note), or every wizard code page declares the same exact @fluentui/react-components version, its lock file resolves it, it builds, and the Event wizard's computed palette values are equal in both hosts.</goal>
+
+  <context>
+    <background>Spec FR-22, FR-01 and the Assumptions ("Fluent pin: in scope only if FR-01 shows version drift"). Today the wizard code pages declare "^9.46.2" (DocumentUploadWizard "^9.54.0"), SpaarkeAi "^9.46.2", the shared library 9.68.0 exact; the resolved versions live in each package-lock.json.</background>
+    <relevant-files>
+      <file role="canonical-reference">projects/spaarke-mda-darkmode-theme-r3/notes/spikes/event-wizard-palette.md (001 verdict, values, cause, resolved versions)</file>
+      <file role="modify">src/solutions/CreateEventWizard/package.json (+ package-lock.json)</file>
+      <file role="modify">src/solutions/CreateInvoiceWizard/package.json (+ package-lock.json)</file>
+      <file role="modify">src/solutions/CreateMatterWizard/package.json (+ package-lock.json)</file>
+      <file role="modify">src/solutions/CreateProjectWizard/package.json (+ package-lock.json)</file>
+      <file role="modify">src/solutions/CreateReportCardWizard/package.json (+ package-lock.json)</file>
+      <file role="modify">src/solutions/CreateTodoWizard/package.json (+ package-lock.json)</file>
+      <file role="modify">src/solutions/CreateWorkAssignmentWizard/package.json (+ package-lock.json)</file>
+      <file role="modify">src/solutions/DocumentUploadWizard/package.json (+ package-lock.json)</file>
+      <file role="modify">src/solutions/SummarizeFilesWizard/package.json (+ package-lock.json)</file>
+      <file role="modify">src/solutions/WorkspaceLayoutWizard/package.json (+ package-lock.json)</file>
+      <file role="canonical-reference">src/solutions/vite.wizard.shared.ts (shared Vite config; dedupe settings)</file>
+    </relevant-files>
+    <dependencies>
+      <dependency task="001" status="pending">Palette evidence note with an equal/different verdict and a cause</dependency>
+    </dependencies>
+  </context>
+
+  <constraints>
+    <constraint source="ADR-021">Every wizard code page changed here uses the one pinned Fluent v9 version; no palette, brand theme or token override is added (D4: stock Fluent).</constraint>
+    <constraint source="project">Installs in src/solutions/* use npm install --legacy-peer-deps --no-audit --no-fund (root CLAUDE.md §12), never npm ci.</constraint>
+    <constraint source="project">This task does not change the Fluent version of src/solutions/SpaarkeAi (hot path) or the shared library; if equal values need that, escalate.</constraint>
+  </constraints>
+
+  <knowledge>
+    <files>
+      <file>.claude/constraints/pcf.md</file>
+      <file>.claude/patterns/pcf/control-initialization.md</file>
+      <file>.claude/patterns/pcf/theme-management.md</file>
+      <file>src/client/pcf/CLAUDE.md</file>
+      <file>docs/guides/PCF-DEPLOYMENT-GUIDE.md</file>
+      <file>.claude/skills/ui-test/SKILL.md</file>
+      <file>.claude/adr/ADR-021-fluent-design-system.md</file>
+      <file>.claude/adr/ADR-012-shared-components.md</file>
+      <file>.claude/skills/code-page-deploy/SKILL.md</file>
+    </files>
+    <patterns>
+      <pattern name="Wizard code page build" location="src/solutions/vite.wizard.shared.ts">Shared build config every wizard page uses; a pin must not need per-page config forks.</pattern>
+    </patterns>
+  </knowledge>
+
+  <steps mode="directional">
+    <step order="1">Read notes/spikes/event-wizard-palette.md. If it records equal values, or a difference not caused by a bundle or Fluent version, set this POML's status to cancelled, set the TASK-INDEX.md cell to `🚫 [cancelled]` with the reason and note path, write the reason in the task notes, and stop.</step>
+    <step order="2">Otherwise read the resolved @fluentui/react-components version in each wizard package-lock.json and in the Console's; choose the version the note identifies as the Console's resolved version, and record the choice.</step>
+    <step order="3">Set that exact version (no caret) in each listed package.json; run npm install --legacy-peer-deps --no-audit --no-fund in each folder; confirm each lock resolves exactly that version.</step>
+    <step order="4">Build each wizard code page; fix only build breaks caused by the version change, or escalate.</step>
+    <step order="5">List the rebuilt pages in the task notes for task 065's deploy.</step>
+    <step order="6">Run tests and verify all pass.</step>
+    <step order="7">Update TASK-INDEX.md: change this task's status cell to `✅ [done]`.</step>
+    <step order="8">If any deviations from plan, document in projects/spaarke-mda-darkmode-theme-r3/notes/</step>
+  </steps>
+
+  <escalation>
+    <trigger>If the spike A note does not record a "pass" verdict, STOP: phase 6 does not start and D1 returns to the owner.</trigger>
+    <trigger>If equal values need a Fluent change in SpaarkeAi or the shared library, or the pin breaks a wizard build beyond a version-only fix, STOP and escalate (root CLAUDE.md §6).</trigger>
+    <trigger>No dev write here: the code-page deploy is task 065, behind the owner's go.</trigger>
+  </escalation>
+
+  <ui-tests>
+    <test name="Equal palette in both hosts">
+      <url>https://{org}.crm.dynamics.com/main.aspx?appid={app-id}&amp;pagetype=entityrecord&amp;etn=sprk_matter&amp;id={matter-id}</url>
+      <steps>
+        <step>Open the Event wizard from the Console Quick Start and from the Matter command bar</step>
+        <step>Read computed --colorNeutralBackground1 and --colorBrandBackground in each; check the console for errors</step>
+      </steps>
+      <expected>Values are equal in both hosts; no console errors (FR-22)</expected>
+    </test>
+    <test name="Dark Mode Compliance (ADR-021)">
+      <steps>
+        <step>Set the Spaarke theme to Dark and repeat both launches</step>
+        <step>Verify backgrounds, text and icons adapt; no white surfaces in the wizard body</step>
+      </steps>
+      <expected>Both hosts show the same dark palette from Fluent v9 tokens</expected>
+    </test>
+  </ui-tests>
+
+  <outputs>
+    <output type="code">the listed src/solutions/*Wizard*/package.json and package-lock.json files</output>
+    <output type="docs">task notes in projects/spaarke-mda-darkmode-theme-r3/notes/ (decision or cancellation reason)</output>
+  </outputs>
+
+  <acceptance-criteria>
+    <criterion testable="true">Given the 001 note records no bundle or version drift, the task is cancelled: POML status cancelled, TASK-INDEX `🚫 [cancelled]` with the reason, and no package file changed.</criterion>
+    <criterion testable="true">Given drift, every listed wizard package.json declares the same exact @fluentui/react-components version and every lock resolves it.</criterion>
+    <criterion testable="true">Every changed wizard code page builds.</criterion>
+    <criterion testable="true">Negative: src/solutions/SpaarkeAi and the shared library package files are unchanged.</criterion>
+    <criterion testable="true">After task 065 deploys, the Event wizard's two computed values are equal in both hosts (verified in task 065's note).</criterion>
+  </acceptance-criteria>
+
+  <notes>Cancelled 2026-11-30: task 001 (notes/spikes/event-wizard-palette.md) found the Event wizard palette EQUAL in both hosts; the version drift (9.73.4 vs 9.73.8, same tokens package) changes no value. "FR-22 in scope: no". Group D with task 060: no common files (060 touches the shared library and a PCF, this task only wizard code-page package files).</notes>
+
+  <execution>
+    <skill>.claude/skills/task-execute/SKILL.md</skill>
+    <protocol>Before starting, load all files listed in &lt;knowledge&gt;&lt;files&gt;. Follow task-execute for the pre-execution checklist.</protocol>
+  </execution>
+</task>

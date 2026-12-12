@@ -27,6 +27,9 @@
 //       default layout.
 //   T8  Source grep defense-in-depth — the production file contains no
 //       "ProcessStartInfo" (acceptance criterion #1).
+//   T9  Every standalone scripts/seed-*-workspace-layout.ps1 layout is also in
+//       system-layouts.json with the same section (ISS-037), plus must-fire and
+//       must-not-fire controls for the comparison.
 // -----------------------------------------------------------------------------
 
 using System.Net;
@@ -188,6 +191,150 @@ public sealed class DataverseWebApiWorkspaceLayoutSeederTests
         dailyBriefing.IsDefault.Should().BeTrue();
         dailyBriefing.LayoutTemplateId.Should().Be("single-column");
         dailyBriefing.SectionId.Should().Be("daily-briefing");
+    }
+
+    // ---------- T10 fixed primary keys (ISS-045) ----------
+    //
+    // surfaceLaunchRegistry.ts opens the "Daily Briefing" and "Smart To Do List" layouts by row id and the
+    // renderer gets no name fallback, so a stamp whose row has a server-generated id opens nothing.
+
+    private const string DailyBriefingId = "6d41d537-fe55-f111-a824-3833c5ed9c11";
+    private const string SmartTodoId = "a49f9e3a-fe55-f111-a824-7ced8dd899c3";
+
+    [Fact]
+    public void ReadEmbeddedLayouts_DeclaresTheFixedIdsProductCodeOpensByIdAndNoOtherLayoutHasOne()
+    {
+        var layouts = DataverseWebApiWorkspaceLayoutSeeder.ReadEmbeddedLayouts();
+
+        layouts.Single(l => l.Name == "Daily Briefing").Id.Should().Be(Guid.Parse(DailyBriefingId));
+        layouts.Single(l => l.Name == "Smart To Do List").Id.Should().Be(Guid.Parse(SmartTodoId));
+        layouts.Where(l => l.Name is not ("Daily Briefing" or "Smart To Do List"))
+            .Should().OnlyContain(l => l.Id == null, "only layouts that product code opens by id carry a fixed id");
+    }
+
+    [Fact]
+    public async Task SeedAsync_CreatesAFixedIdLayoutWithItsPrimaryKey_AndOthersWithoutOne()
+    {
+        var fake = new FakeDataverseHandler
+        {
+            OnGet = _ => JsonResponse(HttpStatusCode.OK, EmptyValueJson()),
+            OnPost = _ => JsonResponse(HttpStatusCode.Created, "{}"),
+        };
+
+        var result = await BuildSeeder(fake).SeedAsync(BuildInput(), CancellationToken.None);
+
+        result.Status.Should().Be(AppConfigSeederStatus.Ok);
+        var bodies = fake.Requests.Where(r => r.Method == HttpMethod.Post)
+            .Select(r => JsonDocument.Parse(r.Body!).RootElement.Clone())
+            .ToList();
+        var ids = bodies.ToDictionary(
+            b => b.GetProperty("sprk_name").GetString()!,
+            b => b.TryGetProperty("sprk_workspacelayoutid", out var id) ? id.GetString() : null);
+
+        ids["Daily Briefing"].Should().Be(DailyBriefingId);
+        ids["Smart To Do List"].Should().Be(SmartTodoId);
+        ids.Where(kv => kv.Key is not ("Daily Briefing" or "Smart To Do List"))
+            .Should().OnlyContain(kv => kv.Value == null);
+    }
+
+    [Fact]
+    public async Task SeedAsync_ExistingFixedIdLayoutWithAnotherId_IsSkippedAndTheMismatchIsReported()
+    {
+        // A stamp provisioned before ISS-045: the row exists under a server-generated id, which cannot be changed.
+        var fake = new FakeDataverseHandler
+        {
+            OnGet = _ => JsonResponse(HttpStatusCode.OK, ValueJson(("44444444-4444-4444-4444-444444444444", "whatever"))),
+        };
+
+        var result = await BuildSeeder(fake).SeedAsync(BuildInput(), CancellationToken.None);
+
+        result.Status.Should().Be(AppConfigSeederStatus.Ok);
+        fake.Requests.Should().NotContain(r => r.Method == HttpMethod.Post);
+        result.Diagnostic.Should().Contain($"NOT the fixed id {DailyBriefingId}");
+    }
+
+    [Fact]
+    public async Task SeedAsync_ExistingFixedIdLayoutWithTheFixedId_IsSkippedWithoutAMismatchNote()
+    {
+        var fake = new FakeDataverseHandler
+        {
+            OnGet = _ => JsonResponse(HttpStatusCode.OK, ValueJson((DailyBriefingId, "Daily Briefing"))),
+        };
+
+        var result = await BuildSeeder(fake).SeedAsync(BuildInput(), CancellationToken.None);
+
+        result.Diagnostic.Should().NotContain($"NOT the fixed id {DailyBriefingId}");
+    }
+
+    // ---------- T9 standalone seed scripts vs the provisioning list (ISS-037) ----------
+    //
+    // A system workspace seeded only by a standalone scripts/seed-*-workspace-layout.ps1 exists on
+    // spaarkedev1 and never on a customer stamp: H12b seeds system-layouts.json and nothing else.
+    // Worklist, Decision Records and Reconciliation drifted that way until 2026-11-23 (ACME had 12 of 16).
+
+    [Fact]
+    public void EveryStandaloneLayoutSeedScript_IsListedInSystemLayouts_WithTheSameSection()
+    {
+        var scripts = Directory.GetFiles(Path.Combine(RepoRoot(), "scripts"), "seed-*-workspace-layout.ps1");
+        scripts.Should().NotBeEmpty("the guard must see the standalone seed scripts, or it proves nothing");
+
+        var scriptLayouts = scripts.Select(p => ParseSeedScript(Path.GetFileName(p), File.ReadAllText(p))).ToList();
+
+        MissingFromSystemLayouts(scriptLayouts, DataverseWebApiWorkspaceLayoutSeeder.ReadEmbeddedLayouts())
+            .Should().BeEmpty("H12b seeds only scripts/system-layouts.json; add each script's layout there");
+    }
+
+    [Fact]
+    public void MissingFromSystemLayouts_ReportsAScriptLayoutThatIsNotListed()
+    {
+        // Must-fire control: a script layout absent from the list, and one listed under another section.
+        var text = "$name = 'Not A Listed Workspace'\n$sectionsJson = @{ rows = @( @{ id = 'row-1'; sections = @('nowhere') } ) }";
+        var listed = new[] { new DataverseWebApiWorkspaceLayoutSeeder.LayoutSeedItem("Worklist", "worklist", "single-column", 13, false) };
+
+        var missing = MissingFromSystemLayouts(
+            new[] { ParseSeedScript("seed-x-workspace-layout.ps1", text), ("seed-y.ps1", "Worklist", "other-section") },
+            listed);
+
+        missing.Should().HaveCount(2);
+    }
+
+    [Fact]
+    public void MissingFromSystemLayouts_AcceptsAListedLayoutWithTheSameSection()
+    {
+        // Must-not-fire control.
+        var listed = new[] { new DataverseWebApiWorkspaceLayoutSeeder.LayoutSeedItem("Worklist", "worklist", "single-column", 13, false) };
+
+        MissingFromSystemLayouts(new[] { ("seed-worklist.ps1", "Worklist", "worklist") }, listed).Should().BeEmpty();
+    }
+
+    private static (string Script, string Name, string Section) ParseSeedScript(string fileName, string text)
+    {
+        var name = System.Text.RegularExpressions.Regex.Match(text, @"^\s*\$name\s*=\s*'([^']+)'", System.Text.RegularExpressions.RegexOptions.Multiline);
+        var section = System.Text.RegularExpressions.Regex.Match(text, @"id\s*=\s*'row-1'[^}]*sections\s*=\s*@\('([^']+)'\)");
+        name.Success.Should().BeTrue($"{fileName} must declare its layout as $name = '...'");
+        section.Success.Should().BeTrue($"{fileName} must mount its section in row-1");
+        return (fileName, name.Groups[1].Value, section.Groups[1].Value);
+    }
+
+    private static List<string> MissingFromSystemLayouts(
+        IEnumerable<(string Script, string Name, string Section)> scriptLayouts,
+        IReadOnlyList<DataverseWebApiWorkspaceLayoutSeeder.LayoutSeedItem> listed)
+        => scriptLayouts
+            .Where(s => !listed.Any(l => l.Name == s.Name && l.SectionId == s.Section))
+            .Select(s => $"{s.Script}: '{s.Name}' (section '{s.Section}')")
+            .ToList();
+
+    private static string RepoRoot()
+    {
+        // A worktree's .git is a FILE; a regular checkout's is a directory (parity with ArmTemplateInspectorTests).
+        var dir = new DirectoryInfo(AppContext.BaseDirectory);
+        while (dir is not null)
+        {
+            var gitMarker = Path.Combine(dir.FullName, ".git");
+            if (Directory.Exists(gitMarker) || File.Exists(gitMarker)) return dir.FullName;
+            dir = dir.Parent;
+        }
+        throw new InvalidOperationException($"Could not locate the repo root walking up from '{AppContext.BaseDirectory}'.");
     }
 
     // ---------- T8 grep-collision defense ----------

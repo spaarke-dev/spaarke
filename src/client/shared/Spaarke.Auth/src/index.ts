@@ -49,6 +49,9 @@ export { buildBffApiUrl } from './buildBffApiUrl';
 // Public init API
 export { initAuth, getAuthProvider } from './initAuth';
 
+// Lazy bootstrap for hosts that call the BFF only on a write (#3097) — runtime config, initAuth once, BFF base URL.
+export { ensureAuthFromRuntimeConfig } from './ensureAuthFromRuntimeConfig';
+
 // Function-based React hook (v2 — task 013). Primary public API for Phase B consumers.
 export { useAuth } from './useAuth';
 export type { UseAuthResult } from './useAuth';
@@ -77,3 +80,8 @@ export type {
   RuntimeConfigStoreOptions,
   RuntimeConfigLazyTenantResolvePayload,
 } from './createRuntimeConfigStore';
+
+// Fetch-once, fail-soft reader of the BFF's public runtime config (`GET /api/config`: feature flags),
+// one store per page (#3052) — consolidates the LegalWorkspace and SpaarkeAi `config/publicConfig.ts` copies.
+export { createPublicConfigStore } from './createPublicConfigStore';
+export type { IPublicConfig, PublicConfigStore, PublicConfigStoreOptions } from './createPublicConfigStore';

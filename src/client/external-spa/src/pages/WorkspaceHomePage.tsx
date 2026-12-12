@@ -24,7 +24,16 @@
  * Fluent v9 semantic tokens only — zero hardcoded hex (ADR-021).
  */
 import * as React from 'react';
-import { makeStyles, tokens, Text, Spinner } from '@fluentui/react-components';
+import {
+  makeStyles,
+  tokens,
+  Text,
+  Spinner,
+  Button,
+  MessageBar,
+  MessageBarActions,
+  MessageBarBody,
+} from '@fluentui/react-components';
 import {
   PortalWorkspaceShell,
   QuickStartPane,
@@ -35,6 +44,8 @@ import {
 } from '../components/shell';
 import {
   fetchMeEntitlements,
+  BinderFaultError,
+  BINDER_FAULT_MESSAGE,
   OwnerUnconfiguredError,
   OWNER_UNCONFIGURED_MESSAGE,
   OWNER_UNCONFIGURED_TITLE,
@@ -76,6 +87,15 @@ const useStyles = makeStyles({
   },
 });
 
+/**
+ * Whether the caller's workspace has the pinned Quick Start tab. Not for a partner (CIAM plane): Quick Start's request
+ * forms are for the customer's own people, not outside counsel (owner, 2026-11-17). Internal contacts (workforce) and the
+ * admin persona keep it. `me.plane` is the BFF's answer from the caller's token (or the plane fallback on a 5xx).
+ */
+export function hasQuickStartFor(me: Pick<MeEntitlementsResponse, 'plane'>): boolean {
+  return me.plane !== 'ciam';
+}
+
 export interface WorkspaceHomePageProps {
   /** Whether the app is running inside the Teams host (workforce SSO) — threaded from App.tsx. */
   teamsHost?: boolean;
@@ -99,6 +119,10 @@ export const WorkspaceHomePage: React.FC<WorkspaceHomePageProps> = ({ teamsHost 
   const [meDeniedDetail, setMeDeniedDetail] = React.useState<string | null>(null);
   // ISS-005 (#1673): the denied state is the organization's unfinished set-up, not a permission problem - its own title.
   const [meOwnerUnconfigured, setMeOwnerUnconfigured] = React.useState(false);
+  // R4 FR-28 (#2269): the sign-in could not be finished after fetchMeEntitlements' automatic retries. Retry bumps
+  // `meAttempt`, which runs the whole sequence (the request and its three retries) again.
+  const [meBinderFault, setMeBinderFault] = React.useState(false);
+  const [meAttempt, setMeAttempt] = React.useState(0);
   React.useEffect(() => {
     let cancelled = false;
     fetchMeEntitlements(teamsHost)
@@ -107,6 +131,10 @@ export const WorkspaceHomePage: React.FC<WorkspaceHomePageProps> = ({ teamsHost 
       })
       .catch((err: unknown) => {
         if (cancelled) return;
+        if (err instanceof BinderFaultError) {
+          setMeBinderFault(true);
+          return;
+        }
         // ISS-005 (#1673): the organization's sign-in is not configured. Same denied state as a 403, with a FIXED
         // sentence (the server text is never shown) - not a default workspace whose widgets would all 500.
         if (err instanceof OwnerUnconfiguredError) {
@@ -123,13 +151,14 @@ export const WorkspaceHomePage: React.FC<WorkspaceHomePageProps> = ({ teamsHost 
     return () => {
       cancelled = true;
     };
-  }, [teamsHost]);
+  }, [teamsHost, meAttempt]);
 
   // Assistant dock: default LEFT per the AI-maturity theory (design.md §12 / ux
   // refinement #5 — the assistant migrates from far-right accessory to first-class
-  // left primary pane). Collapsible; movable left/right.
+  // left primary pane). Collapsible; movable left/right. Starts COLLAPSED (owner, 2026-11-17): the assistant is not
+  // activated yet, so it shows only as the rail with "Open assistant" until it is.
   const [assistantDock, setAssistantDock] = React.useState<'left' | 'right'>('left');
-  const [assistantCollapsed, setAssistantCollapsed] = React.useState(false);
+  const [assistantCollapsed, setAssistantCollapsed] = React.useState(true);
 
   const [libraryOpen, setLibraryOpen] = React.useState(false);
 
@@ -154,15 +183,19 @@ export const WorkspaceHomePage: React.FC<WorkspaceHomePageProps> = ({ teamsHost 
   );
 
   // Seed the role-defaulted widget tabs once `/me` resolves, then restore focus to the pinned
-  // Quick Start tab — the defaults open BEHIND it, they don't steal the initial view.
+  // Quick Start tab — the defaults open BEHIND it, they don't steal the initial view. A partner has no Quick Start
+  // (see `hasQuickStart`), so the FIRST default widget tab is the initial view instead.
   const seededRef = React.useRef(false);
   React.useEffect(() => {
     if (!me || seededRef.current) return;
     seededRef.current = true;
+    const opened: string[] = [];
     for (const id of defaultWidgetIdsFor(me)) {
+      if (getWidgetDefinition(id) && isEntitledToWidgetId(me, id)) opened.push(id);
       onEntitledOpenWidget(id);
     }
-    selectTab(QUICK_START_TAB);
+    const initialTab = hasQuickStartFor(me) ? QUICK_START_TAB : opened[0];
+    if (initialTab) selectTab(initialTab);
   }, [me, onEntitledOpenWidget, selectTab]);
 
   const onAddWidget = React.useCallback(() => setLibraryOpen(true), []);
@@ -219,6 +252,27 @@ export const WorkspaceHomePage: React.FC<WorkspaceHomePageProps> = ({ teamsHost 
     );
   }
 
+  if (meBinderFault) {
+    return (
+      <div className={s.statusRoot}>
+        <MessageBar intent="warning">
+          <MessageBarBody>{BINDER_FAULT_MESSAGE}</MessageBarBody>
+          <MessageBarActions>
+            <Button
+              appearance="primary"
+              onClick={() => {
+                setMeBinderFault(false);
+                setMeAttempt(n => n + 1);
+              }}
+            >
+              Retry
+            </Button>
+          </MessageBarActions>
+        </MessageBar>
+      </div>
+    );
+  }
+
   if (meError) {
     return (
       <div className={s.statusRoot}>
@@ -246,7 +300,7 @@ export const WorkspaceHomePage: React.FC<WorkspaceHomePageProps> = ({ teamsHost 
         onSelectTab={selectTab}
         onCloseTab={closeTab}
         onAddWidget={onAddWidget}
-        quickStart={<QuickStartPane me={me} onOpenWidget={onEntitledOpenWidget} />}
+        quickStart={hasQuickStartFor(me) ? <QuickStartPane me={me} onOpenWidget={onEntitledOpenWidget} /> : undefined}
         assistant={<AssistantPane />}
         renderWidget={renderWidget}
         assistantCollapsed={assistantCollapsed}

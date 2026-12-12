@@ -1,0 +1,367 @@
+using NodaTime;
+using Spaarke.Rules.Evaluation.Cycles;
+using Spaarke.Rules.Model;
+using Spaarke.Rules.Plans;
+
+namespace Spaarke.Rules.Evaluation;
+
+/// <summary>Whether a rule applies to the Action.</summary>
+internal enum DecisionKind
+{
+    /// <summary>The version in force matched: trigger, scope and every test.</summary>
+    Hit,
+
+    /// <summary>Decided: the rule does not apply (no version in force, another trigger, out of scope, a test is false).</summary>
+    NotHit,
+
+    /// <summary>Not decided: a fact is missing or the content cannot be read; the diagnostics say why (FR-03).</summary>
+    Undecided,
+}
+
+/// <summary>What the matcher decided for one rule key.</summary>
+internal sealed class RuleDecision
+{
+    internal required DecisionKind Kind { get; init; }
+
+    /// <summary>The version in force, or (when the version could not be chosen) the latest version, for its slot and policy.</summary>
+    internal required CompiledRule Rule { get; init; }
+
+    /// <summary>The run of the version in force; null when no version was chosen.</summary>
+    internal RuleRun? Run { get; init; }
+
+    /// <summary>Why the rule is undecided; empty otherwise.</summary>
+    internal IReadOnlyList<PlanDiagnostic> Diagnostics { get; init; } = [];
+
+    internal string RuleKey => Rule.Document.RuleKey;
+
+    internal string Slot => Rule.Document.Slot;
+}
+
+/// <summary>
+/// Picks each rule key's version by its governing date (design 7.1) and decides whether it applies: trigger, scope, then the unary
+/// tests (rule schema $defs/test). Null facts follow each test's own null rule; an absent fact is missing and the rule is undecided,
+/// unless another test of the conjunction is already false. Nothing is guessed and nothing throws.
+/// </summary>
+internal static class RuleMatcher
+{
+    private const string OfficeFact = "asset.office.st3Code";
+    private const string IpTypeFact = "asset.ipType";
+    private const string AnyOffice = "ANY";
+
+    /// <summary>The decisions for every rule key with a version triggered by the Action, rule key order (ordinal).</summary>
+    internal static IReadOnlyList<RuleDecision> Decide(EvaluationContext ctx)
+    {
+        var decisions = new List<RuleDecision>();
+        foreach (var group in ctx.Rules.GroupBy(rule => rule.Document.RuleKey, StringComparer.Ordinal).OrderBy(group => group.Key, StringComparer.Ordinal))
+        {
+            var versions = group.OrderBy(rule => rule.Document.Version).ToList();
+            if (versions.Any(rule => Triggers(rule.Document, ctx.Action.TypeCode)))
+            {
+                decisions.Add(DecideKey(ctx, versions));
+            }
+        }
+
+        return decisions;
+    }
+
+    /// <summary>True when the rule's trigger is the Action type code (FR-06: codes only).</summary>
+    internal static bool Triggers(RuleDocument rule, string actionTypeCode) =>
+        rule.Match.Trigger is ActionTypeTrigger trigger && string.Equals(trigger.Code, actionTypeCode, StringComparison.Ordinal);
+
+    private static RuleDecision DecideKey(EvaluationContext ctx, IReadOnlyList<CompiledRule> versions)
+    {
+        var latest = versions[^1];
+        var key = latest.Document.RuleKey;
+        var facts = new FactReader(ctx);
+        facts.TryRead(FactReader.ActionTypeCode, out _);
+
+        var governing = versions.Select(rule => rule.Document.GoverningDate).Distinct().ToList();
+        if (governing.Count != 1)
+        {
+            return Undecided(latest, Diagnostics.Defect("The versions of the rule declare different governing dates, so no version can be chosen.", key, null));
+        }
+
+        LocalDate date;
+        IReadOnlyDictionary<CompiledRule, LocalDate>? cycleDates = null;
+        switch (governing[0].Kind)
+        {
+            case RuleGoverningDateKind.ActionBaseDate:
+                facts.TryRead(FactReader.ActionBaseDate, out _);
+                date = ctx.Action.BaseDate;
+                break;
+
+            case RuleGoverningDateKind.CycleDate:
+                // The version in force on the date of the cycle it plans (task 109). When a version's cycle cannot be computed here
+                // (a missing fact, a defect) or none plans a period, the Action's base date selects the version and the evaluator
+                // reports what it finds, after scope and tests have decided whether the rule applies at all.
+                facts.TryRead(FactReader.ActionBaseDate, out _);
+                date = ctx.Action.BaseDate;
+                cycleDates = CycleGoverning.Dates(ctx, versions);
+                break;
+
+            case RuleGoverningDateKind.AssetDate when governing[0].Fact is { } fact:
+                if (!facts.TryRead(fact, out var value) || value.Kind == FactKind.Null)
+                {
+                    return Undecided(latest, Diagnostics.Missing([fact], key, null));
+                }
+
+                if (value.Date is not { } assetDate)
+                {
+                    return Undecided(latest, Diagnostics.Defect("The governing date fact " + fact + " is not a date.", key, null));
+                }
+
+                date = assetDate;
+                break;
+
+            default:
+                return Undecided(latest, Diagnostics.Defect("The governing date names no fact it can read.", key, null));
+        }
+
+        var inForce = cycleDates is null
+            ? versions.Where(rule => InForce(rule.Document.Effective, date)).ToList()
+            : versions.Where(rule => cycleDates.TryGetValue(rule, out var cycleDate) && InForce(rule.Document.Effective, cycleDate)).ToList();
+        if (cycleDates is not null && inForce.Count > 0)
+        {
+            date = cycleDates[inForce[0]];
+        }
+
+        if (inForce.Count == 0 && cycleDates is not null)
+        {
+            // Each version planned a cycle, but none is in force on its own cycle date (a gap between the versions' windows). Not a
+            // "rule does not apply": a due period would be dropped with nothing said (review R3b-3). Undecided, naming each version's
+            // date, unless no version's scope and tests match the right at all.
+            return NoVersionOnItsCycleDate(ctx, versions, cycleDates, facts);
+        }
+
+        if (inForce.Count == 0)
+        {
+            return new RuleDecision { Kind = DecisionKind.NotHit, Rule = latest };
+        }
+
+        if (inForce.Count > 1)
+        {
+            return Undecided(latest, Diagnostics.Defect(
+                "Versions " + string.Join(", ", inForce.Select(rule => Diagnostics.Number(rule.Document.Version))) + " are all in force on "
+                + Diagnostics.Iso(date) + "; one version applies on a date.",
+                key,
+                null));
+        }
+
+        var chosen = inForce[0];
+        if (!Triggers(chosen.Document, ctx.Action.TypeCode))
+        {
+            return new RuleDecision { Kind = DecisionKind.NotHit, Rule = chosen };
+        }
+
+        var run = new RuleRun(ctx, chosen, date, facts);
+        var check = new Check();
+        Scope(run, check);
+        foreach (var test in chosen.Document.Match.Tests)
+        {
+            Test(run, test, check);
+        }
+
+        if (check.False)
+        {
+            return new RuleDecision { Kind = DecisionKind.NotHit, Rule = chosen, Run = run };
+        }
+
+        var diagnostics = check.Defects.Select(message => Diagnostics.Defect(message, key, null)).ToList();
+        if (check.Missing.Count > 0)
+        {
+            diagnostics.Add(Diagnostics.Missing(check.Missing, key, null));
+        }
+
+        return diagnostics.Count > 0
+            ? new RuleDecision { Kind = DecisionKind.Undecided, Rule = chosen, Run = run, Diagnostics = diagnostics }
+            : new RuleDecision { Kind = DecisionKind.Hit, Rule = chosen, Run = run };
+    }
+
+    private static RuleDecision NoVersionOnItsCycleDate(EvaluationContext ctx, IReadOnlyList<CompiledRule> versions, IReadOnlyDictionary<CompiledRule, LocalDate> cycleDates, FactReader facts)
+    {
+        var latest = versions[^1];
+        var applies = false;
+        foreach (var version in versions.Where(v => Triggers(v.Document, ctx.Action.TypeCode)))
+        {
+            var check = new Check();
+            var run = new RuleRun(ctx, version, ctx.Action.BaseDate, facts.Fork());
+            Scope(run, check);
+            foreach (var test in version.Document.Match.Tests)
+            {
+                Test(run, test, check);
+            }
+
+            applies |= !check.False;
+        }
+
+        if (!applies)
+        {
+            return new RuleDecision { Kind = DecisionKind.NotHit, Rule = latest };
+        }
+
+        var dates = versions.Select(v =>
+            "version " + Diagnostics.Number(v.Document.Version) + ": "
+            + (cycleDates.TryGetValue(v, out var date) ? Diagnostics.Iso(date) : "no period")
+            + " (in force " + Diagnostics.Iso(v.Document.Effective.From) + " to " + (v.Document.Effective.To is { } to ? Diagnostics.Iso(to) : "open") + ")");
+        return Undecided(latest, Diagnostics.Defect(
+            "No version of " + latest.Document.RuleKey + " is in force on the date of the cycle it plans (" + string.Join("; ", dates)
+            + "), so no period is planned; the versions' windows leave this cycle uncovered.",
+            latest.Document.RuleKey,
+            null));
+    }
+
+    private static bool InForce(RuleEffective effective, LocalDate date) =>
+        effective.From <= date && (effective.To is not { } to || date <= to);
+
+    private static RuleDecision Undecided(CompiledRule rule, PlanDiagnostic diagnostic) =>
+        new() { Kind = DecisionKind.Undecided, Rule = rule, Diagnostics = [diagnostic] };
+
+    private static void Scope(RuleRun run, Check check)
+    {
+        var scope = run.Document.Scope;
+        if (!scope.Offices.Contains(AnyOffice, StringComparer.Ordinal))
+        {
+            if (!run.Facts.TryRead(OfficeFact, out var office) || office.Kind == FactKind.Null)
+            {
+                check.Missing.Add(OfficeFact);
+            }
+            else if (office.Text is not { } code)
+            {
+                check.Defects.Add("The fact " + OfficeFact + " is not a code.");
+            }
+            else if (!scope.Offices.Contains(code, StringComparer.Ordinal))
+            {
+                check.False = true;
+            }
+        }
+
+        if (!run.Facts.TryRead(IpTypeFact, out var ipType) || ipType.Kind == FactKind.Null)
+        {
+            check.Missing.Add(IpTypeFact);
+        }
+        else if (ipType.Text is not { } text)
+        {
+            check.Defects.Add("The fact " + IpTypeFact + " is not a code.");
+        }
+        else if (!ContentEnumNames.TryParse<ContentIpType>(text, out var parsed) || !scope.IpTypes.Contains(parsed))
+        {
+            check.False = true;
+        }
+    }
+
+    private static void Test(RuleRun run, RuleTest test, Check check)
+    {
+        if (!run.Facts.TryRead(test.Attr, out var value))
+        {
+            check.Missing.Add(test.Attr);
+            return;
+        }
+
+        var result = Evaluate(test, value);
+        if (result is null)
+        {
+            check.Defects.Add("The test '" + test.Test + "' on " + test.Attr + " cannot compare the fact's value (" + value.Kind + ") with the rule's values.");
+        }
+        else if (!result.Value)
+        {
+            check.False = true;
+        }
+    }
+
+    /// <summary>One unary test; null when the fact's type does not fit the test (a content or fact defect, never a guess).</summary>
+    internal static bool? Evaluate(RuleTest test, FactValue value)
+    {
+        var isNull = value.Kind == FactKind.Null || (value.Kind == FactKind.Codes && value.Codes!.Count == 0);
+        switch (test)
+        {
+            case IsNullTest isNullTest:
+                return isNull == isNullTest.Value;
+
+            case InTest inTest:
+                return isNull ? false : In(inTest.Values, value);
+
+            case NotInTest notIn:
+                if (isNull)
+                {
+                    return notIn.MatchesNull;
+                }
+
+                var inside = In(notIn.Values, value);
+                return inside is null ? null : !inside.Value;
+
+            case BoolTest boolTest:
+                if (isNull)
+                {
+                    return false;
+                }
+
+                return value.Boolean is { } boolean ? boolean == boolTest.Value : null;
+
+            case RangeTest range:
+                return isNull ? false : Range(range, value);
+
+            default:
+                return null;
+        }
+    }
+
+    private static bool? In(IReadOnlyList<RuleTestValue> values, FactValue value) => value.Kind switch
+    {
+        FactKind.Text => values.Any(v => v.Text is { } text && string.Equals(text, value.Text, StringComparison.Ordinal)),
+        FactKind.Integer => values.Any(v => v.Integer == value.Integer),
+        FactKind.Codes => value.Codes!.Any(code => values.Any(v => v.Text is { } text && string.Equals(text, code, StringComparison.Ordinal))),
+        _ => null,
+    };
+
+    private static bool? Range(RangeTest range, FactValue value)
+    {
+        if ((range.Min is not null && range.MinInclusive is null) || (range.Max is not null && range.MaxInclusive is null))
+        {
+            return null;
+        }
+
+        int? Compare(RuleBound bound) => value.Kind switch
+        {
+            FactKind.Date when bound.Date is { } date => value.Date!.Value.CompareTo(date),
+            FactKind.Integer when bound.Integer is { } integer => value.Integer!.Value.CompareTo(integer),
+            _ => null,
+        };
+
+        if (range.Min is { } min)
+        {
+            if (Compare(min) is not { } c)
+            {
+                return null;
+            }
+
+            if (c < 0 || (c == 0 && range.MinInclusive == false))
+            {
+                return false;
+            }
+        }
+
+        if (range.Max is { } max)
+        {
+            if (Compare(max) is not { } c)
+            {
+                return null;
+            }
+
+            if (c > 0 || (c == 0 && range.MaxInclusive == false))
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    private sealed class Check
+    {
+        internal bool False { get; set; }
+
+        internal List<string> Missing { get; } = [];
+
+        internal List<string> Defects { get; } = [];
+    }
+}

@@ -1,6 +1,8 @@
 using System.Globalization;
 using System.Text.Json;
 using Sprk.Bff.Api.Infrastructure.Dataverse;
+using Sprk.Bff.Api.Services.Communication;
+using Sprk.Bff.Api.Services.Dataverse;
 
 namespace Sprk.Bff.Api.Services.Signals.Actions;
 
@@ -44,8 +46,11 @@ public enum InquiryResolutionOutcome
 /// <param name="ServiceRequestId">The Inquiry, when one was identified.</param>
 /// <param name="Error">A caller-safe reason for any outcome but Resolved.</param>
 /// <param name="TodoCompleted">The "Record the outcome" To Do was found and completed (false when there was none, or it could not be completed; the log says which).</param>
+/// <param name="SignalRefreshQueued">Task 228 (#1991): the completed To Do's re-evaluation was queued, so its Signal closes within seconds
+/// (false when the To Do was not completed or the queue refused it: the nightly run closes it).</param>
 public sealed record InquiryResolutionResult(
-    InquiryResolutionOutcome Outcome, Guid? ServiceRequestId = null, string? Error = null, bool TodoCompleted = false)
+    InquiryResolutionOutcome Outcome, Guid? ServiceRequestId = null, string? Error = null, bool TodoCompleted = false,
+    bool SignalRefreshQueued = false)
 {
     public bool Succeeded => Outcome == InquiryResolutionOutcome.Resolved;
 }
@@ -139,11 +144,18 @@ public sealed record FirmDispositionTally(Guid? FirmId, DispositionTally Disposi
 /// (<see cref="InquiryReplyTodoCreator"/>) is completed in the same call.</para>
 /// <para><b>Tallies run as the caller</b>: a user sees the tallies of the Inquiries they may read, nothing more. They are
 /// server-side aggregates, so there is no paging to truncate.</para>
+/// <para><b>The To Do's Signal (task 228, #1991, DI-101).</b> Once the To Do is completed, the evaluation of that To Do is queued
+/// through the event-trigger path (<see cref="SignalEvaluationTrigger"/>, D-12; kind <see cref="SignalTriggerKind.InquiryDisposition"/>):
+/// its open Do-lane Signal closes as ConditionCleared within the job's latency, not at the nightly run. The enqueue never throws; a
+/// failure leaves the nightly run to close it.</para>
 /// </remarks>
 public sealed class InquiryDispositionService(
     IDataverseUserClient user,
     TimeProvider clock,
-    ILogger<InquiryDispositionService> logger)
+    ILogger<InquiryDispositionService> logger,
+    SignalEvaluationTrigger signals,
+    EmailDocumentFilingMirror? mirror = null,
+    Sprk.Bff.Api.Services.Access.IDataverseRecordShareService? shares = null)
 {
     internal const string ServiceRequest = "sprk_servicerequest";
     /// <summary>sprk_communication.sprk_direction: Incoming.</summary>
@@ -156,6 +168,68 @@ public sealed class InquiryDispositionService(
     internal const int StatusInactive = 2;
     /// <summary>sprk_todo.statuscode Completed (State Inactive).</summary>
     internal const int TodoStatusCompleted = 2;
+    /// <summary>sprk_todo.statuscode Dismissed (State Inactive; live option value, task 009).</summary>
+    internal const int TodoStatusDismissed = 659490002;
+    internal const string TodoTable = "sprk_todo";
+
+    /// <summary>
+    /// Task 228 (#1984, D-111): whether a Web API update body of a To Do CLOSES it: <c>statecode</c> Inactive, or a <c>statuscode</c> of
+    /// the Inactive state (Completed, Dismissed), which Dataverse applies with its state. The To Do of an open inquiry closes only by
+    /// recording the inquiry's disposition (<see cref="RecordDispositionAsync"/>); a write that closes it any other way is refused where it
+    /// enters the BFF (<c>ChildRecordEndpoints.UpdateAsync</c>, after <see cref="FindOpenInquiryOfTodoAsync"/>). No I/O.
+    /// <para><b>Fails closed (task 237, uac-r2 note on #3293).</b> The body reaches Dataverse as sent, so the value is read in any form
+    /// Dataverse could accept: a JSON number that is integral (<c>1</c>, <c>1.0</c>, <c>1e0</c>) or a string holding an integer
+    /// (<c>"1"</c>, <c>" 1 "</c>, invariant culture). A <c>statecode</c>/<c>statuscode</c> that cannot be read as an integer (a non-integral
+    /// number, an unparseable string, a boolean, an object, an array) counts as closing: the open-inquiry read then decides, and an
+    /// over-match costs one read, an under-match skips the guard. Only <c>null</c> (a clear) and an integer that names no Inactive state
+    /// do not close it.</para>
+    /// </summary>
+    public static bool ClosesTodo(JsonElement body)
+    {
+        if (body.ValueKind != JsonValueKind.Object)
+            return false;
+
+        foreach (var property in body.EnumerateObject())
+        {
+            // Trimmed as DataverseWriteItemMapper.MapCoreAsync trims column names (task 234 K4): " statecode" still closes it.
+            var name = property.Name.Trim();
+            var isState = string.Equals(name, "statecode", StringComparison.OrdinalIgnoreCase);
+            if (!isState && !string.Equals(name, "statuscode", StringComparison.OrdinalIgnoreCase))
+                continue;
+            if (property.Value.ValueKind == JsonValueKind.Null)
+                continue;
+
+            if (!TryReadInteger(property.Value, out var value))
+                return true;
+            if (isState ? value == StateInactive : value is TodoStatusCompleted or TodoStatusDismissed)
+                return true;
+        }
+
+        return false;
+    }
+
+    /// <summary>An integer from a JSON number (integral, in any notation) or a string holding one; false for anything else.</summary>
+    private static bool TryReadInteger(JsonElement value, out long result)
+    {
+        result = 0;
+        switch (value.ValueKind)
+        {
+            case JsonValueKind.Number:
+                if (value.TryGetInt64(out result))
+                    return true;
+                // 1.0, 1e0: integral but not an Int64 literal. 2^63 is the first double past long.MaxValue.
+                if (value.TryGetDouble(out var d) && d == Math.Floor(d) && d >= -9223372036854775808.0 && d < 9223372036854775808.0)
+                {
+                    result = (long)d;
+                    return true;
+                }
+                return false;
+            case JsonValueKind.String:
+                return long.TryParse(value.GetString()?.Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out result);
+            default:
+                return false;
+        }
+    }
 
     /// <summary>
     /// Records <paramref name="disposition"/> on the Inquiry <paramref name="serviceRequestId"/> because of the inbound
@@ -210,7 +284,18 @@ public sealed class InquiryDispositionService(
             {
                 var todoCompleted = await CompleteTodoAsync(serviceRequestId, ct).ConfigureAwait(false);
                 await ConfirmSuggestedAssociationAsync(replyCommunicationId, ReadLong(reply.Body, "sprk_associationstatus"), ct).ConfigureAwait(false);
-                return new(InquiryResolutionOutcome.Resolved, serviceRequestId, TodoCompleted: todoCompleted);
+                var signalRefreshQueued = false;
+                if (todoCompleted)
+                {
+                    // Task 228 (#1991): the completed To Do's open Do-lane Signal closes now, not at the nightly run. Never throws: a false
+                    // is logged by the trigger, and the nightly run closes it. CancellationToken.None: the disposition is already written,
+                    // so a client abort must neither skip the queue nor fault the call after the record exists.
+                    signalRefreshQueued = await signals.EnqueueAsync(
+                        SignalTriggerKind.InquiryDisposition, TodoTable, TodoIdFor(serviceRequestId), serviceRequestId,
+                        ct: CancellationToken.None).ConfigureAwait(false);
+                }
+                return new(InquiryResolutionOutcome.Resolved, serviceRequestId, TodoCompleted: todoCompleted,
+                    SignalRefreshQueued: signalRefreshQueued);
             }
 
             if (patch.StatusCode == 412 && attempt == 0)
@@ -481,10 +566,89 @@ public sealed class InquiryDispositionService(
         if (status != AssociationSuggested)
             return;
 
-        var body = JsonSerializer.Serialize(new Dictionary<string, object> { ["sprk_associationstatus"] = AssociationResolved });
-        var response = await user.PatchAsync($"sprk_communications({replyCommunicationId:D})", body, ct).ConfigureAwait(false);
-        if (!response.IsSuccess)
-            logger.LogWarning("Reply association not confirmed ({Status}) | CommunicationId: {Id}", response.StatusCode, replyCommunicationId);
+        var confirm = new Dictionary<string, object> { ["sprk_associationstatus"] = AssociationResolved };
+        var body = JsonSerializer.Serialize(confirm);
+        async Task<bool> ConfirmAsync(CancellationToken token)
+        {
+            var response = await user.PatchAsync($"sprk_communications({replyCommunicationId:D})", body, token).ConfigureAwait(false);
+            if (!response.IsSuccess)
+                logger.LogWarning("Reply association not confirmed ({Status}) | CommunicationId: {Id}", response.StatusCode, replyCommunicationId);
+            return response.IsSuccess;
+        }
+
+        if (mirror is null)
+        {
+            await ConfirmAsync(ct).ConfigureAwait(false);
+            return;
+        }
+
+        // spaarkeai-word-add-in-r1 task 158 (owner 2026-12-06, option A; uac-r2 condition b): the confirm runs the email-document
+        // mirror around it. Fix round 2 (K5, uac-r2 ruling): the confirm is the caller's own write (OBO), so the mirror runs with that
+        // person (SecureRemovalCaller.ForImpersonatedUser, as DataverseUpdateHandler, UpdateRecordActionCore and the field-mapping
+        // push do since part 3e): each document that follows needs the person's Write, and C's records their Read/AppendTo (M5).
+        // Every call of this service is a caller's (the disposition route), so there is no person-less case: a caller who cannot be
+        // named (WhoAmI fails) is not confirmed for, rather than confirmed with no person. C is read for the write by the mirror just
+        // before it. An unfinished alignment is logged and never fails the disposition (the confirm stands; C carries the marker).
+        if (await CallerSystemUserIdAsync(replyCommunicationId, ct).ConfigureAwait(false) is not { } person)
+            return;
+
+        var mirrored = await mirror.AroundPlainWriteAsync(
+            new RecordReparent
+            {
+                EntityLogicalName = "sprk_communication",
+                RecordId = replyCommunicationId,
+                ParentChanges = new Dictionary<string, Microsoft.Xrm.Sdk.EntityReference?>(StringComparer.OrdinalIgnoreCase),
+                AssociationStatusSet = AssociationResolved,
+                // Task 158 part 3d: the pair this write leaves (status only: none), read from its payload.
+                RegardingPairWritten = RecordReparent.RegardingPairWrittenIn("sprk_communication", confirm),
+                WhenUnfiled = UnfiledOwnership.KeepCreator,
+                SecureExitCaller = Sprk.Bff.Api.Services.Access.SecureRemovalCaller.ForImpersonatedUser(person, shares),
+            },
+            current: null,
+            ConfirmAsync,
+            ct).ConfigureAwait(false);
+        if (mirrored.IsRefused)
+        {
+            // Nothing was written: the reply stays Suggested for the review panel; the disposition is already recorded and stands.
+            logger.LogWarning(
+                "Reply association not confirmed: its email documents could not be filed with it ({RefusalCode}) | CommunicationId: {Id}",
+                mirrored.RefusalCode, replyCommunicationId);
+            return;
+        }
+
+        if (mirrored.DocumentFilingUnfinished)
+        {
+            logger.LogWarning(
+                "Reply association confirmed, but its email documents are not all filed with it ({ReasonCode}) | CommunicationId: {Id}",
+                EmailDocumentFilingMirror.UnfinishedReasonCode, replyCommunicationId);
+        }
+    }
+
+    /// <summary>
+    /// Task 158 fix round 2 (K5): the caller's <c>systemuserid</c>, from <c>WhoAmI</c> issued AS THE CALLER through the same client
+    /// the confirm writes with (memoised per request), so the person the mirror checks is the one the write runs as. Null, with a
+    /// Warning, when it cannot be read.
+    /// </summary>
+    private async Task<Guid?> CallerSystemUserIdAsync(Guid replyCommunicationId, CancellationToken ct)
+    {
+        try
+        {
+            var who = await user.GetAsync("WhoAmI", ct).ConfigureAwait(false);
+            if (who.IsSuccess && ReadGuid(who.Body, "UserId") is { } id && id != Guid.Empty)
+                return id;
+
+            logger.LogWarning(
+                "Reply association not confirmed: the caller could not be identified ({Status}) | CommunicationId: {Id}",
+                who.StatusCode, replyCommunicationId);
+            return null;
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+        {
+            logger.LogWarning(
+                "Reply association not confirmed: the caller could not be identified ({ExceptionType}) | CommunicationId: {Id}",
+                ex.GetType().Name, replyCommunicationId);
+            return null;
+        }
     }
 
     /// <summary>A read the caller could not do: a missing row and one they may not read get the SAME answer.</summary>
