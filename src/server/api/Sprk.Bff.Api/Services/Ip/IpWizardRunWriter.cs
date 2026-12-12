@@ -101,6 +101,9 @@ internal sealed class IpWizardRunWriter
     // Start: the row before the first member right
     // =====================================================================================
 
+    /// <summary>The refusal code of an owner answer that is not a refusal but names no owning team (Unchanged, or Owned with no team).</summary>
+    internal const string OwnerNotNamedCode = "record_owner_not_named";
+
     /// <summary>
     /// Writes the run's row (status Started), or finds the row the same run id already has. Returns
     /// <see cref="IpWizardRunStartOutcome.Created"/> with the new row, <see cref="IpWizardRunStartOutcome.Existing"/> when the id's
@@ -171,11 +174,15 @@ internal sealed class IpWizardRunWriter
         // The starter is RequestedBy: ApplyTo stamps it as sprk_createdbyperson (task 146 c1-r1); it decides nothing about the owner.
         var owner = await _ownership.ResolveOwnerAsync(
             RecordOwnershipContext.ForChild(row) with { RequestedBy = RecordRequester.Of(start.RequestedBy) }, ct).ConfigureAwait(false);
-        if (owner.IsRefused)
+        // Only an answer that NAMES an owning team is written (main session 2026-12-11): a refusal, and any other non-Owned answer
+        // (Unchanged, or Owned with no team), would leave the run row owned by the application user, so each is the same OwnerRefused
+        // outcome (the commit's generic refusal) with nothing written.
+        if (!owner.IsOwned)
         {
+            var code = owner.IsRefused ? owner.RefusalCode : OwnerNotNamedCode;
             _logger.LogWarning("IP wizard run not started: no owner | Run: {RunRef} | FamilyId: {FamilyId} | Code: {RefusalCode}",
-                IpWizardRunTokenProtector.RunReference(start.RunId), start.FamilyId, owner.RefusalCode);
-            return new IpWizardRunStartResult(IpWizardRunStartOutcome.OwnerRefused, null, owner.RefusalCode);
+                IpWizardRunTokenProtector.RunReference(start.RunId), start.FamilyId, code);
+            return new IpWizardRunStartResult(IpWizardRunStartOutcome.OwnerRefused, null, code);
         }
         owner.ApplyTo(row);
 

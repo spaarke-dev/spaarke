@@ -151,6 +151,30 @@ public sealed class IpWizardRunWriterTests
         _world.Rows.Should().BeEmpty();
     }
 
+    // Main session 2026-12-11 (must fire): an owner answer that is not a refusal but names no team (Unchanged, or Owned with an empty team)
+    // would leave the row owned by the application user; it is the same OwnerRefused outcome, and nothing is written.
+    [Theory]
+    [InlineData("unchanged")]
+    [InlineData("owned-no-team")]
+    [InlineData("owned-empty-team")]
+    public async Task AnOwnerAnswerNamingNoTeam_WritesNothing(string answer)
+    {
+        _resolver.AnswerFor = _ => answer switch
+        {
+            "unchanged" => RecordOwnerResolution.Unchanged("kept creator"),
+            "owned-no-team" => new RecordOwnerResolution(RecordOwnerOutcome.Owned, null, null, null),
+            _ => new RecordOwnerResolution(RecordOwnerOutcome.Owned, Guid.Empty, null, null),
+        };
+
+        var result = await Writer().StartRowAsync(Start(), CancellationToken.None);
+
+        result.Outcome.Should().Be(IpWizardRunStartOutcome.OwnerRefused);
+        result.Run.Should().BeNull();
+        result.OwnerRefusalCode.Should().Be(IpWizardRunWriter.OwnerNotNamedCode);
+        _world.Rows.Should().BeEmpty("nothing is written");
+        _world.Creates.Should().Be(0);
+    }
+
     [Theory]
     [InlineData(true)]
     [InlineData(false)]
