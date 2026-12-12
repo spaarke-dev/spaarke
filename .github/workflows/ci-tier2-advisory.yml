@@ -623,6 +623,9 @@ jobs:
     continue-on-error: true
     # 5, not 2 (2026-10-09): checkout of the ~23.6k-file tree + the 604-file scan takes ~2m15s, so a 2-minute budget
     # killed the job during its report step and the check read CANCELLED on many PRs (e.g. #1502, #1495, #1496).
+    # 2026-12-12: the job was cancelled again (#4191, #4208), this time in the external URL checks, which ran one at
+    # a time. They now run in parallel inside a 120 s budget (-ExternalBudgetSeconds; BUDGET in the script header),
+    # so the validator ends in about 3 minutes at worst and the steps after it still run.
     timeout-minutes: 5
     outputs:
       result: ${{ steps.report.outputs.result }}
