@@ -586,3 +586,9 @@ The route's access control was judged sound. Fixed on top of 1787dc86b8:
   - **K2:** a TOCTOU on the origin facts (intent key, source Action, run, block, group are not re-checked in the writer's read). Bounded by the stamps not being field-secured; `IsCurrentAsync` answers stale afterwards.
   - **K2:** a re-open followed by a native re-confirm revives an old record. It closes when `sprk_confirmationstate` is field-secured; added to the planned post-1.3.9.0 FLS set (`task-700-dev-apply-plan.md`, K3 section).
   - A crash between the `Written` result and the completion leaves the record InProgress: the Task is confirmed and nobody is attributed (fail closed). A repeat confirm never completes a record (that would let a native Confirmed complete one).
+
+### 409b uac-r2 pass 2 (8f55fb02b7): FIX, small (2026-12-12)
+
+- **F1:** a fault completing the record after `Written` no longer answers 503 (the Task IS confirmed, and the retry would be a `Repeated` no-op that never records the confirmer). The service answers 200 `repeated: false`, leaves the record InProgress (it never answers, fail closed) and logs an Error "confirmed, confirmer not recorded" with the item id only. A cancellation still propagates. This replaces the "crash between Written and completion" limit above for faults; a process crash there still leaves nobody attributed.
+- **K2 (snapshot):** `ConfirmerOfAsync` reads each distinct Task and each distinct creating run ONCE per lookup and judges every row against that snapshot; a native flip mid-lookup can no longer split the rows.
+- Tests: completion fault -> 200, no Completed row, null, Error logged by item id (seeding proof: catch removed -> that test fails); cancellation propagates; one Task read and one run read per lookup with two rows. Nit: `RulesRunState` now names `BeginConfirmationAsync`.

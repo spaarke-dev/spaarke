@@ -185,7 +185,18 @@ internal sealed partial class ClosureService
         switch (written.Outcome)
         {
             case EngineEventWriteOutcome.Written:
-                await _runs.CompleteConfirmationAsync(opened, ct).ConfigureAwait(false);
+                try
+                {
+                    await _runs.CompleteConfirmationAsync(opened, ct).ConfigureAwait(false);
+                }
+                catch (Exception ex) when (ex is not OperationCanceledException)
+                {
+                    // uac-r2 pass 2 F1: the Task IS confirmed. Answering 503 would make the retry a Repeated no-op and the confirmer would stay unrecorded for good,
+                    // silently; so answer Ok, leave the record InProgress (it never answers: fail closed), and say so loudly.
+                    _logger.LogError("[RULES-CONFIRM] Item {ItemId}: confirmed, confirmer not recorded ({ExceptionType}).", itemId, ex.GetType().Name);
+                    return ConfirmResult.Ok(new TaskConfirmResponse(itemId, nameof(EngineConfirmationState.Confirmed), Repeated: false));
+                }
+
                 _logger.LogInformation("[RULES-CONFIRM] Item {ItemId} confirmed into its Task.", itemId);
                 return ConfirmResult.Ok(new TaskConfirmResponse(itemId, nameof(EngineConfirmationState.Confirmed), Repeated: false));
             case EngineEventWriteOutcome.NotFound:

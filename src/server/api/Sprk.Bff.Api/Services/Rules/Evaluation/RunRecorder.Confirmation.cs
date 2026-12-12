@@ -129,6 +129,7 @@ public partial class RunRecorder
             return null;
         }
 
+        var snapshot = new ConfirmerSnapshot();
         var confirmers = new HashSet<Guid>();
         foreach (var row in rows.Entities)
         {
@@ -140,7 +141,7 @@ public partial class RunRecorder
                 continue;
             }
 
-            if (confirmation.ConfirmedBy != Guid.Empty && await IsCurrentAsync(confirmation, state.ActionEventId, app, ct).ConfigureAwait(false))
+            if (confirmation.ConfirmedBy != Guid.Empty && await IsCurrentAsync(confirmation, state.ActionEventId, snapshot, ct).ConfigureAwait(false))
             {
                 confirmers.Add(confirmation.ConfirmedBy);
             }
@@ -157,23 +158,39 @@ public partial class RunRecorder
         && string.Equals(stored.PlanHash, expected.PlanHash, StringComparison.Ordinal);
 
     /// <summary>
-    /// The intent is still the one confirmed: the Task row carries the recorded intent key and rule version, is still Confirmed, and the run it was
-    /// created by still holds the recorded plan hash. Re-opened, restamped, re-planned, deleted or unreadable: not current.
+    /// What one lookup read: each distinct Task and each distinct creating run exactly ONCE (uac-r2 pass 2 K2), so every row is judged against the same
+    /// snapshot even if a person flips a column natively during the lookup. A fault propagates (and is never cached as "not current").
     /// </summary>
-    private async Task<bool> IsCurrentAsync(RunConfirmation confirmation, Guid actionEventId, Guid app, CancellationToken ct)
+    private sealed class ConfirmerSnapshot
     {
-        Entity task;
-        try
+        public Dictionary<Guid, Entity?> Tasks { get; } = new();
+
+        public Dictionary<Guid, string?> PlanHashes { get; } = new();
+    }
+
+    /// <summary>
+    /// The intent is still the one confirmed: the Task row carries the recorded intent key and rule version, is still Confirmed, and the run it was
+    /// created by still holds the recorded plan hash. Re-opened, restamped, re-planned or deleted: not current. A fault is not "not current" (it propagates).
+    /// </summary>
+    private async Task<bool> IsCurrentAsync(RunConfirmation confirmation, Guid actionEventId, ConfirmerSnapshot snapshot, CancellationToken ct)
+    {
+        if (!snapshot.Tasks.TryGetValue(confirmation.TaskId, out var task))
         {
-            task = await _entities.RetrieveAsync(ActionEntity, confirmation.TaskId,
-                [EngineEventColumns.IntentKey, EngineEventColumns.RuleVersion, EngineEventColumns.RuleKey, EngineEventColumns.ConfirmationState, EngineEventColumns.RunId, EngineEventColumns.SourceAction], ct).ConfigureAwait(false);
-        }
-        catch (Exception ex) when (RecordContainerResolver.IsRecordNotFoundInChain(ex))
-        {
-            return false;
+            try
+            {
+                task = await _entities.RetrieveAsync(ActionEntity, confirmation.TaskId,
+                    [EngineEventColumns.IntentKey, EngineEventColumns.RuleVersion, EngineEventColumns.RuleKey, EngineEventColumns.ConfirmationState, EngineEventColumns.RunId, EngineEventColumns.SourceAction], ct).ConfigureAwait(false);
+            }
+            catch (Exception ex) when (RecordContainerResolver.IsRecordNotFoundInChain(ex))
+            {
+                task = null;
+            }
+
+            snapshot.Tasks[confirmation.TaskId] = task;
         }
 
-        if (!string.Equals(task.GetAttributeValue<string>(EngineEventColumns.IntentKey), confirmation.IntentId, StringComparison.Ordinal)
+        if (task is null
+            || !string.Equals(task.GetAttributeValue<string>(EngineEventColumns.IntentKey), confirmation.IntentId, StringComparison.Ordinal)
             || !string.Equals(Text(task, EngineEventColumns.RuleVersion), confirmation.RuleVersion, StringComparison.Ordinal)
             || !string.Equals(task.GetAttributeValue<string>(EngineEventColumns.RuleKey), confirmation.RuleKey, StringComparison.Ordinal)
             || task.GetAttributeValue<EntityReference>(EngineEventColumns.SourceAction)?.Id != actionEventId
@@ -192,16 +209,23 @@ public partial class RunRecorder
             return false;
         }
 
-        try
+        if (!snapshot.PlanHashes.TryGetValue(creatingRun, out var planHash))
         {
-            var run = await ReadAsync(creatingRun, ct).ConfigureAwait(false);
-            return run is { IsIntact: true } && !run.IsMarkedTampered && string.Equals(run.State?.PlanHash, confirmation.PlanHash, StringComparison.Ordinal);
+            try
+            {
+                var run = await ReadAsync(creatingRun, ct).ConfigureAwait(false);
+                planHash = run is { IsIntact: true } && !run.IsMarkedTampered ? run.State?.PlanHash : null;
+            }
+            catch (RulesRunRefusedException)
+            {
+                // A row at the run's id that is not a rules run written by this application: the data says not current (a fault would propagate).
+                planHash = null;
+            }
+
+            snapshot.PlanHashes[creatingRun] = planHash;
         }
-        catch (RulesRunRefusedException)
-        {
-            // A row at the run's id that is not a rules run written by this application: the data says not current (a fault would propagate).
-            return false;
-        }
+
+        return string.Equals(planHash, confirmation.PlanHash, StringComparison.Ordinal);
     }
 
     private static string? Text(Entity row, string column) => row.GetAttributeValue<object>(column) switch

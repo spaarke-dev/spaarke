@@ -160,7 +160,7 @@ public sealed class RulesRunState
 
     /// <summary>
     /// Task 409b (binding for 406, ip-contract-alignment 19.1): who confirmed a held intent. Present only on a confirmation row written by
-    /// <see cref="RunRecorder.RecordConfirmationAsync"/>; an evaluation run never holds one.
+    /// <see cref="RunRecorder.BeginConfirmationAsync"/>; an evaluation run never holds one.
     /// </summary>
     public RunConfirmation? Confirmation { get; init; }
 

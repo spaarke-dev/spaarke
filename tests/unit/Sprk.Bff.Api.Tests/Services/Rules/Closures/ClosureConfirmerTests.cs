@@ -353,6 +353,66 @@ public sealed class ClosureConfirmerTests
         (await ConfirmerAsync()).Should().BeNull("a fault reading one row is not 'not current'");
     }
 
+    [Fact(DisplayName = "409b pass 2 F1 must-fire: the completion faults after Written: 200 (not 503), no Completed row, the confirmer answers null, and an Error says so by item id")]
+    public async Task ACompletionFault_AfterWritten_IsOk_NotRecorded_AndLogged()
+    {
+        var logger = new CapturingLogger();
+        _rig.ServiceLogger = logger;
+        _rig.RunUpdateFault = new TimeoutException("the run update timed out");
+
+        var result = await ConfirmAsync();
+
+        result.Refusal.Should().BeNull();
+        result.Value.Should().Be(new TaskConfirmResponse(ClosureTestRig.HeldItem, "Confirmed", Repeated: false));
+        _rig.Writes.Should().ContainSingle("the Task IS confirmed");
+        AnyCompletedRecord().Should().BeFalse();
+        (await ConfirmerAsync()).Should().BeNull();
+        logger.Errors.Should().ContainSingle().Which.Should().Contain(ClosureTestRig.HeldItem.ToString("D")).And.Contain("confirmer not recorded")
+            .And.NotContain(ClosureTestRig.Person.ToString("D"));
+    }
+
+    [Fact(DisplayName = "409b pass 2 F1 must-not-fire: a cancellation during the completion still propagates")]
+    public async Task ACancellationDuringCompletion_Propagates()
+    {
+        using var cts = new CancellationTokenSource();
+        await cts.CancelAsync();
+        _rig.RunUpdateFault = new OperationCanceledException(cts.Token);
+
+        var act = () => _rig.Service().ConfirmAsync(ClosureTestRig.HeldItem, ClosureTestRig.ConfirmRequest(), ClosureTestRig.Person, cts.Token);
+
+        await act.Should().ThrowAsync<OperationCanceledException>();
+    }
+
+    [Fact(DisplayName = "409b pass 2 K2: one lookup reads each distinct Task and creating run once, whatever the number of rows, so all rows are judged on one snapshot")]
+    public async Task ALookup_ReadsEachTaskAndRunOnce()
+    {
+        await ConfirmAsync();
+        await RecordAsync(Other);
+        _rig.ConfirmRuns.Should().HaveCount(2);
+        _rig.TaskReadCounts.Clear();
+        var runReadsBefore = _rig.RunReads;
+
+        (await ConfirmerAsync()).Should().BeNull("two different users, both current");
+
+        _rig.TaskReadCounts[ClosureTestRig.HeldItem].Should().Be(1);
+        (_rig.RunReads - runReadsBefore).Should().Be(1);
+    }
+
+    private sealed class CapturingLogger : Microsoft.Extensions.Logging.ILogger<ClosureService>
+    {
+        public List<string> Errors { get; } = [];
+
+        public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
+
+        public bool IsEnabled(Microsoft.Extensions.Logging.LogLevel logLevel) => true;
+
+        public void Log<TState>(Microsoft.Extensions.Logging.LogLevel logLevel, Microsoft.Extensions.Logging.EventId eventId, TState state, Exception? exception, Func<TState, Exception?, string> formatter)
+        {
+            if (logLevel == Microsoft.Extensions.Logging.LogLevel.Error)
+                Errors.Add(formatter(state, exception));
+        }
+    }
+
     [Fact(DisplayName = "409b: a lookup that reaches the row cap answers null (it cannot know it saw them all)")]
     public async Task ReachingTheRowCap_IsNull()
     {

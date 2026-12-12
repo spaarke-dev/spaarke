@@ -97,6 +97,7 @@ internal sealed class ClosureTestRig
         Dataverse.Setup(d => d.RetrieveAsync(EngineEventColumns.Table, It.IsAny<Guid>(), It.IsAny<string[]>(), It.IsAny<CancellationToken>()))
             .Returns<string, Guid, string[], CancellationToken>((_, id, _, _) =>
             {
+                TaskReadCounts[id] = TaskReadCounts.GetValueOrDefault(id) + 1;
                 if (FaultingTaskReads.Contains(id))
                     return Task.FromException<Entity>(new TimeoutException("the read timed out"));
                 if (id == SourceAction)
@@ -115,6 +116,8 @@ internal sealed class ClosureTestRig
         Dataverse.Setup(d => d.UpdateIfRowVersionMatchesAsync(RunRecorder.RunEntity, It.IsAny<Guid>(), It.IsAny<string>(), It.IsAny<Dictionary<string, object>>(), It.IsAny<CancellationToken>()))
             .Returns<string, Guid, string, Dictionary<string, object>, CancellationToken>((_, id, version, fields, _) =>
             {
+                if (RunUpdateFault is { } fault)
+                    return Task.FromException(fault);
                 if (!ConfirmRuns.TryGetValue(id, out var row) || row.RowVersion != version)
                     return Task.FromException(new DBConcurrencyException("the run row changed"));
                 foreach (var (column, value) in fields)
@@ -256,6 +259,15 @@ internal sealed class ClosureTestRig
     /// <summary>The confirmation rows (task 409b) the application wrote, by id: the rig's <c>sprk_processingjob</c> rows besides the evaluation run.</summary>
     public Dictionary<Guid, Entity> ConfirmRuns { get; } = new();
 
+    /// <summary>The logger the closure service is built with (a test swaps in a capturing one).</summary>
+    public ILogger<ClosureService> ServiceLogger { get; set; } = NullLogger<ClosureService>.Instance;
+
+    /// <summary>When set, every update of a run row fails with this (uac-r2 pass 2 F1: the completion after Written).</summary>
+    public Exception? RunUpdateFault { get; set; }
+
+    /// <summary>How many times each sprk_event row was read by id through RetrieveAsync (uac-r2 pass 2 K2: one read per Task per lookup).</summary>
+    public Dictionary<Guid, int> TaskReadCounts { get; } = new();
+
     /// <summary>Task rows whose by-id read (the confirmer lookup's currency check) faults with a timeout (uac-r2 F2-2).</summary>
     public HashSet<Guid> FaultingTaskReads { get; } = new();
 
@@ -294,7 +306,7 @@ internal sealed class ClosureTestRig
 
     /// <summary>The service with the test seams set: the server "knows" the right named is the Action's, and reads the small release.</summary>
     public ClosureService Service(ActionRightSource? rightSource = null) =>
-        new(Dataverse.Object, Writer(), Enqueuer(), Runs(), new ServiceCollection().BuildServiceProvider(), NullLogger<ClosureService>.Instance)
+        new(Dataverse.Object, Writer(), Enqueuer(), Runs(), new ServiceCollection().BuildServiceProvider(), ServiceLogger)
         {
             RightSource = rightSource ?? KnownRight,
             ReleaseSource = _ => Task.FromResult<ClosureRelease?>(Release()),
@@ -302,7 +314,7 @@ internal sealed class ClosureTestRig
 
     /// <summary>The service as production builds it: no right source (decision B2), so every close is refused before any write.</summary>
     public ClosureService ProductionService() =>
-        new(Dataverse.Object, Writer(), Enqueuer(), Runs(), new ServiceCollection().BuildServiceProvider(), NullLogger<ClosureService>.Instance)
+        new(Dataverse.Object, Writer(), Enqueuer(), Runs(), new ServiceCollection().BuildServiceProvider(), ServiceLogger)
         {
             ReleaseSource = _ => Task.FromResult<ClosureRelease?>(Release()),
         };
