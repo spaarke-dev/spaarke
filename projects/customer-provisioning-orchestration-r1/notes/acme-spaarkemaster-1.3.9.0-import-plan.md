@@ -37,3 +37,9 @@ Owner asked for this plan on 2026-12-12 ("Yes, plan the import"). Each live step
 4. **Then, separately (owner OK):** move ACME's BFF to a uac-r2-gated master build. Candidate 79 `b2414faad9` passed the dev gate, and candidate 80 is in progress.
    - Before the move, re-check the rules-engine hold (now satisfied by 1.3.9.0) and the data-onboarding import-batch hold (`sprk_importbatch` is not in 1.3.9.0).
    - Re-run the #3722 unknown-access count.
+
+## uac-r2 rulings (2026-12-12)
+
+1. **`-FlaggedUserPlacementConfirmed`:** confirmed for this run's read-only billing-admin `-Verify` only, and only if that verify itself reports 0 flagged users. If it finds any, stop and take the list to uac-r2, keeping the ids outside the repo. The confirmation does not cover any apply.
+2. **§7.7 step 5 (access-marker field security):** run it AFTER the import, in the same window: `Set-AccessMarkerFieldSecurity.ps1` dry run, then `-Apply`, then `-Verify`. It is a live change and needs its own owner go for the exact command.
+3. **`-BffApplicationIds`:** list exactly the application users the ACME BFF authenticates as for app-only Dataverse calls. Establish them read-only, from the BFF's Dataverse auth setting NAMES and ACME's application users (never the values). If unclear, send uac-r2 the candidate app-user ids and the configuration names. `-Verify` must then show the writer set equal to that list.
