@@ -232,7 +232,7 @@ Mark the download's own pre-send failures as not sent, or document the conservat
 
 | Field | Value |
 |---|---|
-| **Status** | Open |
+| **Status** | Won't Fix (owner 2026-12-12: keep current behaviour; #4167 closed) |
 | **Urgency** | next-round |
 | **Filed** | 2026-12-11 |
 | **Source** | uac-r2 review of #4166 (task 023) |
@@ -248,7 +248,7 @@ decide: refuse (503) or keep and document.
 - `src/server/api/Sprk.Bff.Api/Services/Communication/CommunicationService.cs` SendAsync shared-mailbox Step 2b
 
 **Estimated effort**: hours with a test
-**Blockers**: owner decision
+**Blockers**: none — owner decided 2026-12-12: keep the current behaviour (proceed without the limit, warning logged); no code change
 **Related**: task 023, #4166
 
 ---
