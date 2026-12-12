@@ -15,7 +15,7 @@
  * column metadata is the host's (`api/hostGridMetadata.ts`, typed against the DTO). Type, Status, Priority, Due and Added are
  * drawn by the SPA (`events/eventGridRows.tsx`); Delete is a row action. The DEFAULT layout is all eight columns plus the
  * Delete column (owner decision 2026-12-11, D-25): the record template puts the list in a full-width row below the record's
- * two columns (`full: ['tasksEvents']`), where the table gets 1061 px or more and the columns need 955 px at their minimum,
+ * two columns (`full: ['tasksEvents']`), where the table gets 1061 px or more and the columns need 928 px at their minimum,
  * so nothing is left out and the list does not scroll sideways at 1280x720. This replaced the 2026-12-06 three-column
  * default, which was cut to fit the narrow right column.
  *

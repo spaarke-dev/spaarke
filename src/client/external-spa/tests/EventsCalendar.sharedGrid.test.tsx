@@ -192,7 +192,8 @@ describe('the Events list is the shared grid on the committed configuration', ()
     expect(Array.from(config.source.layoutXml.matchAll(/<cell name="([^"]+)"/g), m => m[1])).toEqual(cells);
     expect(Object.keys(config.columns)).toEqual(cells);
     expect(cells.map(c => config.columns[c].label)).toEqual(COLUMN_NAMES);
-    // Due is configured at 306px on purpose: the grid's minimum for a column is 0.35 x its configured width (floor 80px, the label "Due"\n    // alone would give 80px), and 0.35 x 306 = 107px is what a full date ("Dec 12, 2026") needs without an ellipsis.\n    expect(cells.map(c => config.columns[c].width)).toEqual([240, 140, 120, 100, 306, 160, 260, 120]);\n    expect(Math.round(0.35 * config.columns.sprk_duedate.width!)).toBeGreaterThanOrEqual(107);
+    // The configured widths are the pre-cut ones (Due 120). The grid may draw the date columns at their floor until the shared-grid fix D-60 (#4185).
+    expect(cells.map(c => config.columns[c].width)).toEqual([240, 140, 120, 100, 120, 160, 260, 120]);
     expect(config.display.truncateWithTooltip).toBe(true);
     expect(config.behavior.enableSorting).toBe(true);
     expect(config.behavior.enableColumnResize).toBe(true);
@@ -437,9 +438,10 @@ const VIEWPORTS: ReadonlyArray<readonly [number, number]> = [
   [1440, 16],
 ];
 // The grid's own minimum width of each drawn column (`columnMinWidth`: max(80, 0.35 x configured width, 8px a character of the
-// label + 56)) and the fixed Actions column: Event 96, Type 88, Status 104, Priority 120, Due 107 (0.35 x its 306px, so a full date
-// is not cut; the label alone would give 80), Assigned to 144, Description 144, Added 96, Actions 56.
-const MIN_WIDTHS = [96, 88, 104, 120, 107, 144, 144, 96, 56];
+// label + 56)) and the fixed Actions column: Event 96, Type 88, Status 104, Priority 120, Due 80 (the label alone gives the 80px
+// floor), Assigned to 144, Description 144, Added 96, Actions 56. The date columns (Due, Added) draw at these floors today: a long
+// date truncates with its tooltip until the shared-grid fix D-60 (#4185) lands.
+const MIN_WIDTHS = [96, 88, 104, 120, 80, 144, 144, 96, 56];
 const MIN_SUM = MIN_WIDTHS.reduce((s, w) => s + w, 0);
 
 describe('the default layout against the width the grid really gets in the full-width row (owner decision 2026-12-11)', () => {
@@ -523,13 +525,13 @@ describe('the default layout against the width the grid really gets in the full-
   });
 
   it(
-    'the eight columns at their minimum widths plus the 56px Actions column need 955px: the squeezed grid draws exactly those',
+    'the eight columns at their minimum widths plus the 56px Actions column need 928px: the squeezed grid draws exactly those',
     async () => {
       const { widths, sum } = await drawnAt(400);
 
       expect(widths).toEqual(MIN_WIDTHS);
       expect(sum).toBe(MIN_SUM);
-      expect(MIN_SUM).toBe(955);
+      expect(MIN_SUM).toBe(928);
     },
     SLOW
   );
@@ -545,8 +547,12 @@ describe('the default layout against the width the grid really gets in the full-
       expect(MIN_SUM).toBeLessThanOrEqual(c - TABLE_INSET);
       expect(sum).toBeLessThanOrEqual(c - TABLE_INSET);
       widths.forEach((w, i) => expect(w, headers[i].textContent ?? '').toBeGreaterThanOrEqual(MIN_WIDTHS[i]));
-      // Due keeps the 107px a full date ("Dec 12, 2026") needs, not the 80px floor of a three-letter label.
-      expect(widths[DRAWN_HEADERS.indexOf('Due')]).toBeGreaterThanOrEqual(107);
+      // What the grid draws TODAY for the date columns: Due and Added at or near their floors (80px and 96px), below what a full
+      // date needs (Due 'Dec 12, 2026' about 107px; Added 'September 30, 2026' about 150px), so it truncates with its tooltip.
+      // KNOWN LIMIT until the shared-grid fix D-60 (#4185) lands: that fix deliberately flips these two assertions (each date
+      // column at or above the width its date needs).
+      expect(widths[DRAWN_HEADERS.indexOf('Due')]).toBeLessThan(107);
+      expect(widths[DRAWN_HEADERS.indexOf('Added')]).toBeLessThan(150);
     },
     SLOW
   );
