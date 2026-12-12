@@ -45,8 +45,8 @@ the per-test constructors of those factories were not touched, and no factory fi
 2. **RouteCallBudgetTests keeps its derived send host** (and drops the fixture's own, 2 -> 1). The POML lists the file to modify and the ratchet
    entry names 034. `CommunicationRecordAuthorizationHost` is sealed, has no shared mode and is used by ~15 other files (not in this task's list),
    so the send test cannot count the route's boundaries without a derived host. The test measures the calls of ONE request on a host that has
-   served nothing before it (its class doc says so), which is a statement about the host itself: it keeps its own host (FR-05) and says so in a
-   `// Keeps its own host:` comment. The ratchet entry stays at 1 with the reason rewritten to start "keeps its own host (FR-05):".
+   served nothing before it (its class doc says so), which is a statement about the host itself. It is the class's only BFF host, so the class meets FR-04 and needs no FR-05 claim (review K2); a plain
+   comment on the test says why. The ratchet entry stays at 1 with the reason "the class's only BFF host (not FR-05, needs no exception)".
 3. **`IDataverseService` of the send host is read from the registration in place** (`RegisteredDefault.Of<IDataverseService>(services)`, wrapped
    lazily) instead of from `_host.Services`. The old read built the fixture's host just to take one mock out of it. The wrapped double is the
    same kind of object (the fixture registers a fresh `Mock<IDataverseService>` with the same single setup per host build). The call counts are
@@ -121,15 +121,15 @@ different send path than the budgeted route. It was discarded and replaced by th
 
 ## 8. Keeps-own-host
 
-- `RouteCallBudgetTests.CommunicationSend_AnEmailFiledToAMatter_StaysWithinItsCallBudget`: a budget is the calls of ONE request on a cold host
-  (FR-05). The comment is on the test; the ratchet entry says "keeps its own host (FR-05)". It is the class's only BFF host.
+- `RouteCallBudgetTests.CommunicationSend_AnEmailFiledToAMatter_StaysWithinItsCallBudget`: a budget is the calls of ONE request on a cold host.
+  It is the class's only BFF host, so this is not an FR-05 keeps-own-host row (review K2); a plain comment on the test says why.
 
 No deferral: every factory these classes use has a shared mode or (the communication host) needs none for the one test.
 
 ## 9. Ratchet and registry
 
 - `WithWebHostBuilderRatchetTests`: removed the entry for `DocumentModifierPersonToleranceTests.cs` (comment lines and row, blank line kept);
-  reworded the entry for `RouteCallBudgetTests.cs` (count stays 1, reason now starts "keeps its own host (FR-05):"). No other entry changed.
+  reworded the entry for `RouteCallBudgetTests.cs` (count stays 1, reason now "the class's only BFF host (not FR-05, needs no exception)"). No other entry changed.
 - `tests/.reliability-registry.json`: no entry names these classes; none added.
 - `host-budget.json` not edited; see `host-budget/034.md`.
 

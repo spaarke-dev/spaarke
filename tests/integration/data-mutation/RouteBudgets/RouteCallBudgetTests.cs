@@ -86,7 +86,7 @@ public sealed class RouteCallBudgetTests : IClassFixture<CommunicationRecordAuth
     {
         _host.Probe.Grant(MatterSet, Matter, AccessRights.Read | AccessRights.AppendTo);
         var profile = new RouteCallProfile();
-        // Keeps its own host: a budget is the calls ONE request makes on a host that has served nothing before it (no warm cache), counted
+        // A derived host of its own: a budget is the calls ONE request makes on a host that has served nothing before it (no warm cache), counted
         // by wrappers registered at build time, so the send route's host is built for this test alone and is the only BFF host of the class.
         using var factory = _host.WithWebHostBuilder(builder => builder.ConfigureTestServices(services => CountSendBoundaries(services, profile)));
         using var client = factory.CreateClient();
