@@ -4,7 +4,7 @@
 
 > **Last Updated**: 2026-12-12 ~23:00Z (restarted session after the owner's account loss; new Windows user `ralph`, old transcript in `C:\Users\ralph\old-claude-backup`).
 >
-> **NEXT ACTION:** wait for uac-r2 to re-confirm `-FlaggedUserPlacementConfirmed` for the O-6 APPLY on ACME (asked 22:5xZ). Owner go is GIVEN, conditional on that OK ("Yes, after uac-r2 OK", 2026-12-12). On uac-r2's yes: run `scripts/ebilling/Deploy-EbillingBillingAdminRole.ps1 -EnvironmentUrl https://spaarke-acme.crm.dynamics.com -SolutionUniqueName SpaarkeMaster -FlaggedUserPlacementConfirmed` (apply) from master's copy, then the same with `-Verify` (must PASS, 0 flagged users). Record in `runs/daab17b3-…md` "Next" item 1.
+> **NEXT ACTION:** O-6 restored on ACME 2026-12-12 (apply + -Verify PASS; recorded in `runs/daab17b3-…md`). Next: wait for uac-r2's ruling on the `-BffApplicationIds` candidates (mi-spaarke-acme-prod, spaarke-bff-api-acme, maybe mi-spaarke-acme-prod-ontology-writer; Dataverse__ClientId/Graph__ClientId are unresolved KV refs), then bring the access-marker lock (dry run → -Apply → -Verify) to the owner.
 
 ## 🎯 Quick Recovery
 
@@ -25,7 +25,7 @@
 
 ## ACME next steps (each a separate owner go)
 
-1. **O-6 apply** — see NEXT ACTION (owner go given, waiting on uac-r2).
+1. **O-6 apply** — DONE 2026-12-12 (owner go + uac-r2 one-time confirmation).
 2. **§7.7 step 5 access-marker lock** (`Set-AccessMarkerFieldSecurity.ps1` dry run → `-Apply` → `-Verify`; uac-r2 ruled: after the import, same window). First establish `-BffApplicationIds` READ-ONLY: exactly the app users the ACME BFF authenticates as for app-only Dataverse calls (setting NAMES + ACME application users, never values); send the list to uac-r2, then ask the owner for the exact command.
 3. **BFF move:** candidate 80 = master `8599517c8b` (uac-r2 gate PASS 2026-12-12; dev live since 17:31:59Z, rollback 79 `b2414faad9`). Needs a stamp publish of that commit (publish workflow; manifest gains `requiredAncestors`), the #3722 unknown-access count, and the data-onboarding import-batch hold check (`sprk_importbatch` not in 1.3.9.0). Rules-engine hold is now satisfied. Note: once the L2 with P3 is deployed, ACME stops at `h11c-bff-placement-job-ancestry` until such a BFF is there.
 4. #4168/#4176 on ACME ride the next SpaarkeMaster release's stage-and-upgrade.
