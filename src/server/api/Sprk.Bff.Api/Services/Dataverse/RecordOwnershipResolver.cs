@@ -461,6 +461,31 @@ public sealed class RecordOwnerLookupCache
     public IReadOnlyList<Sprk.Bff.Api.Infrastructure.Dataverse.RestrictedContentOwnerTeamIdentity> RestrictedContentOwnerTeams =>
         RestrictedContentByAnswerBusinessUnit.Values.Distinct().ToList();
 
+    /// <summary>IP task 038: each answer business unit's walk to its customer top unit (the top unit, or the walk's refusal),
+    /// once read. The walk does not depend on the team, so it is the one thing the IP rule may share by unit alone.</summary>
+    internal Dictionary<Guid, (Guid? TopBusinessUnitId, Sprk.Bff.Api.Infrastructure.Dataverse.RestrictedContentOwnerTeamStatus Status)> CustomerTopByAnswerBusinessUnit { get; } = new();
+
+    /// <summary>IP task 038: each IP owner team identification, keyed on (team name, unit) — never on the unit alone, so an IP row
+    /// never takes the restricted-content team kept for the same unit, or the reverse (design §4, F7). Kept out of
+    /// <see cref="RestrictedContentOwnerTeams"/>, which the reconciler reports as restricted-content outcomes.</summary>
+    internal Dictionary<(string TeamName, Guid BusinessUnitId), Sprk.Bff.Api.Infrastructure.Dataverse.RestrictedContentOwnerTeamIdentity> IpOwnerTeamByNameAndUnit { get; } =
+        new(IpTeamKeyComparer.Instance);
+
+    /// <summary>IP task 038: each members' team check, keyed on (members' team name, customer top unit).</summary>
+    internal Dictionary<(string TeamName, Guid BusinessUnitId), Sprk.Bff.Api.Infrastructure.Dataverse.IpMembersTeamStatus> IpMembersTeamByNameAndUnit { get; } =
+        new(IpTeamKeyComparer.Instance);
+
+    private sealed class IpTeamKeyComparer : IEqualityComparer<(string TeamName, Guid BusinessUnitId)>
+    {
+        public static readonly IpTeamKeyComparer Instance = new();
+
+        public bool Equals((string TeamName, Guid BusinessUnitId) x, (string TeamName, Guid BusinessUnitId) y) =>
+            x.BusinessUnitId == y.BusinessUnitId && StringComparer.OrdinalIgnoreCase.Equals(x.TeamName, y.TeamName);
+
+        public int GetHashCode((string TeamName, Guid BusinessUnitId) obj) =>
+            HashCode.Combine(StringComparer.OrdinalIgnoreCase.GetHashCode(obj.TeamName), obj.BusinessUnitId);
+    }
+
     /// <summary>#2471 follow-up: whether each communication is filed under anything (the #2468 document rule), once read — so
     /// a pass deciding N documents of one email reads the communication and its thread once, as it reads each row once. Only
     /// a decided answer is kept: a communication or thread that does not come back is asked again (and refuses again).</summary>
@@ -2093,6 +2118,16 @@ public static class RecordOwnerRefusal
     /// nothing — a refused release would name the customer team, which is not the cause and is not what an operator must fix.</remarks>
     public const string ProductContentOwnerTeamUnresolved = "record_owner_product_content_team_unresolved";
 
+    /// <summary>spaarke-ip-module-r1 task 038: a non-secure IP row's owner team cannot be used — the answer is in the root or under
+    /// the Secure Record unit, the parent chain cannot be read or loops, the customer top unit the walk lands on does not hold
+    /// exactly one IP members' team, or the IP owner team in the answer unit is missing, ambiguous or has a member
+    /// (<see cref="Sprk.Bff.Api.Infrastructure.Dataverse.IpRecordOwnerTeamIdentity"/>). Nothing is written; there is no fallback
+    /// to the default team, the root, the creator, the acting user or the application user. HTTP 409.</summary>
+    /// <remarks>Component Justification (CLAUDE.md §11; design §9): (1) Existing — <see cref="RestrictedContentOwnerTeamUnresolved"/>
+    /// and <see cref="ProductContentOwnerTeamUnresolved"/>. (2) Extension — one more code in the set every writer renders. (3) Cost
+    /// of doing nothing — a missing IP team would surface under a code naming the wrong team and the wrong fix.</remarks>
+    public const string IpOwnerTeamUnresolved = "record_owner_ip_owner_team_unresolved";
+
     /// <summary>
     /// #2468 / #2471 follow-up: a document's primary parent is a communication, and whether that communication is filed
     /// under anything cannot be decided — the communication, or the thread it sits in, did not come back.
@@ -2663,6 +2698,28 @@ public sealed class RecordOwnershipResolver : IRecordOwnershipResolver
 
     /// <summary>The Official rules release tables (<see cref="ProductContentTableSet"/>).</summary>
     public static IReadOnlyCollection<string> ProductContentTables => ProductContentTableSet;
+
+    /// <summary>
+    /// spaarke-ip-module-r1 task 038 (uac-r2 ruling 2026-12-11): the IP tables whose NON-SECURE answer is the IP owner team of the
+    /// record-first business unit (<see cref="Sprk.Bff.Api.Infrastructure.Dataverse.IpRecordOwnerTeam"/>), never a business unit's
+    /// default team, which holds no IP privilege. Read through <see cref="IsIpOwnerTable"/> at the one ordinary answer
+    /// (<c>OrdinaryAnswerAsync</c>), for the table <see cref="RecordOwnershipContext.ChildEntityLogicalName"/> names, so every
+    /// question builder (ForRow, ForChild, ForExistingRowAsync, ReparentAsync) reaches it. A Secure answer is unchanged (Secure
+    /// Record Owners). <c>config/ip-owner-role.json</c> lists exactly these (<c>IpOwnerRoleGuardTests</c>); the set is disjoint
+    /// from the restricted-content and product-content sets.
+    /// </summary>
+    private static readonly HashSet<string> IpOwnerTableSet = new(
+        ["sprk_ipfamily", "sprk_ipright", "sprk_iprightlink", "sprk_ipinventor", "sprk_ipinventorlink", "sprk_ipownership",
+         "sprk_iptrademarkclass", "sprk_ipdesignitem", "sprk_iprenewal", "sprk_ipwizardrun"],
+        StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>The IP owner tables (<see cref="IpOwnerTableSet"/>).</summary>
+    public static IReadOnlyCollection<string> IpOwnerTables => IpOwnerTableSet;
+
+    /// <summary>True when <paramref name="table"/> is an IP owner table (<see cref="IpOwnerTableSet"/>); case-insensitive and
+    /// trimmed, because <c>ReparentAsync</c> passes the table as given (design K5).</summary>
+    public static bool IsIpOwnerTable(string? table) =>
+        !string.IsNullOrWhiteSpace(table) && IpOwnerTableSet.Contains(table.Trim());
 
     private sealed class CitationComparer : IEqualityComparer<(string Table, string Column)>
     {
@@ -5242,9 +5299,7 @@ public sealed class RecordOwnershipResolver : IRecordOwnershipResolver
         if (await DirectMessageParentAnswerAsync(facts[0], context, ct).ConfigureAwait(false) is { } direct)
             return direct;
 
-        return await OrdinaryExitAsync(
-            await ResolveDefaultOwnerTeamAsync(facts[0].BusinessUnitId, ct, context.LookupCache).ConfigureAwait(false),
-            facts[0].BusinessUnitId, context, ct).ConfigureAwait(false);
+        return await OrdinaryAnswerAsync(facts[0].BusinessUnitId, context, context.LookupCache, ct).ConfigureAwait(false);
     }
 
     /// <summary>Information: an unfiled communication that is not an eligible Direct message keeps its former owner (#2722).</summary>
@@ -6157,9 +6212,120 @@ public sealed class RecordOwnershipResolver : IRecordOwnershipResolver
 
         return secureBu.Id == businessUnitId
             ? await ResolveNamedSecureOwnerTeamAsync(businessUnitId.Value, ct).ConfigureAwait(false)
-            : await OrdinaryExitAsync(
-                await ResolveDefaultOwnerTeamAsync(businessUnitId.Value, ct, requestCache).ConfigureAwait(false), businessUnitId.Value, context, ct)
-                .ConfigureAwait(false);
+            : await OrdinaryAnswerAsync(businessUnitId.Value, context, requestCache, ct).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// IP task 038: THE ordinary answer, asked only after the secure-if-any decision returned nothing (the parents path) or the
+    /// acting user's unit is not the Secure Record unit (the user path). For a row of an IP owner table
+    /// (<see cref="IsIpOwnerTable"/>) it is the IP owner team in <paramref name="answerBusinessUnitId"/> or a refusal, and the
+    /// default team is never read. For every other table it is today's answer: the unit's default team through
+    /// <see cref="OrdinaryExitAsync"/>, with the caller's cache passed unchanged (the user path's request cache, design K5).
+    /// </summary>
+    private async Task<RecordOwnerResolution> OrdinaryAnswerAsync(
+        Guid answerBusinessUnitId, RecordOwnershipContext context, RecordOwnerLookupCache? cache, CancellationToken ct)
+    {
+        if (IsIpOwnerTable(context.ChildEntityLogicalName))
+            return await IpOwnerAnswerAsync(answerBusinessUnitId, context, ct).ConfigureAwait(false);
+
+        return await OrdinaryExitAsync(
+            await ResolveDefaultOwnerTeamAsync(answerBusinessUnitId, ct, cache).ConfigureAwait(false),
+            answerBusinessUnitId, context, ct).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// IP task 038 (design §2, §2a option C): the IP owner team of the record-first unit <paramref name="answerBusinessUnitId"/>.
+    /// FAIL CLOSED with <see cref="RecordOwnerRefusal.IpOwnerTeamUnresolved"/>: an answer in the root or under the Secure Record
+    /// unit, a chain that cannot be read or loops, a customer top unit without exactly one IP members' team, and an IP owner team
+    /// that is missing, ambiguous or has a member. Never the default team, the root, the creator, the acting user or the
+    /// application user. A Dataverse fault propagates (the caller's retryable 5xx).
+    /// </summary>
+    private async Task<RecordOwnerResolution> IpOwnerAnswerAsync(
+        Guid answerBusinessUnitId, RecordOwnershipContext context, CancellationToken ct)
+    {
+        var identity = await IpOwnerTeamForAsync(answerBusinessUnitId, context.LookupCache, ct).ConfigureAwait(false);
+        if (!identity.IsResolved)
+        {
+            _logger.LogError(
+                "Refusing to resolve an owning team for a {Table} row: the IP owner team cannot be used ({Status}; members' team "
+                + "{MembersTeam}; answer business unit {AnswerBusinessUnitId}, customer business unit {CustomerBusinessUnitId}; "
+                + "{MembersFound} member(s) read). A non-secure IP row is never owned by a business unit's default team (task 038).",
+                context.ChildEntityLogicalName, identity.Status, identity.MembersTeam, answerBusinessUnitId,
+                identity.CustomerBusinessUnitId, identity.MembersFound);
+            return RecordOwnerResolution.Refused(
+                RecordOwnerRefusal.IpOwnerTeamUnresolved,
+                $"the IP owner team cannot be used ({identity.StatusName})");
+        }
+
+        return RecordOwnerResolution.Owned(identity.OwnerTeamId!.Value);
+    }
+
+    /// <summary>
+    /// IP task 038: the walk from <paramref name="answerBusinessUnitId"/> to its customer top unit, the members' team there, then
+    /// the IP owner team in the answer unit itself — each kept in the pass's cache (never a request's, ISS-010 D1) under the walk's
+    /// unit or a (team name, unit) key. Only answers are kept; a read that faults propagates and is asked again.
+    /// </summary>
+    private async Task<Sprk.Bff.Api.Infrastructure.Dataverse.IpRecordOwnerTeamIdentity> IpOwnerTeamForAsync(
+        Guid answerBusinessUnitId, RecordOwnerLookupCache? cache, CancellationToken ct)
+    {
+        var passCache = cache is { RequestScoped: false } ? cache : null;
+
+        (Guid? Top, Sprk.Bff.Api.Infrastructure.Dataverse.RestrictedContentOwnerTeamStatus Status) walk;
+        if (passCache is not null && passCache.CustomerTopByAnswerBusinessUnit.TryGetValue(answerBusinessUnitId, out var knownWalk))
+        {
+            walk = knownWalk;
+        }
+        else
+        {
+            walk = await Sprk.Bff.Api.Infrastructure.Dataverse.RestrictedContentOwnerTeam
+                .CustomerTopBusinessUnitAsync(_dataverse, answerBusinessUnitId, ct).ConfigureAwait(false);
+            if (passCache is not null)
+                passCache.CustomerTopByAnswerBusinessUnit[answerBusinessUnitId] = walk;
+        }
+
+        if (walk.Top is not { } customerBu)
+        {
+            return new(walk.Status, Sprk.Bff.Api.Infrastructure.Dataverse.IpMembersTeamStatus.NotChecked, null,
+                answerBusinessUnitId, null, 0);
+        }
+
+        var secureBu = await SecureBusinessUnitAsync(cache, ct).ConfigureAwait(false);
+        if (secureBu.Ambiguous)
+        {
+            return new(Sprk.Bff.Api.Infrastructure.Dataverse.RestrictedContentOwnerTeamStatus.SecureBusinessUnitAmbiguous,
+                Sprk.Bff.Api.Infrastructure.Dataverse.IpMembersTeamStatus.NotChecked, null, answerBusinessUnitId, customerBu, 0);
+        }
+        if (secureBu.Id is { } secure && secure == customerBu)
+        {
+            return new(Sprk.Bff.Api.Infrastructure.Dataverse.RestrictedContentOwnerTeamStatus.CustomerBusinessUnitIsSecureRecord,
+                Sprk.Bff.Api.Infrastructure.Dataverse.IpMembersTeamStatus.NotChecked, null, answerBusinessUnitId, customerBu, 0);
+        }
+
+        var membersName = Sprk.Bff.Api.Infrastructure.Dataverse.IpRecordOwnerTeam.MembersTeamName(_configuration);
+        if (passCache is null || !passCache.IpMembersTeamByNameAndUnit.TryGetValue((membersName, customerBu), out var members))
+        {
+            members = await Sprk.Bff.Api.Infrastructure.Dataverse.IpRecordOwnerTeam
+                .MembersTeamAsync(_dataverse, membersName, customerBu, ct).ConfigureAwait(false);
+            if (passCache is not null)
+                passCache.IpMembersTeamByNameAndUnit[(membersName, customerBu)] = members;
+        }
+        if (members != Sprk.Bff.Api.Infrastructure.Dataverse.IpMembersTeamStatus.Resolved)
+        {
+            return new(Sprk.Bff.Api.Infrastructure.Dataverse.RestrictedContentOwnerTeamStatus.Resolved, members, null,
+                answerBusinessUnitId, customerBu, 0);
+        }
+
+        var ownerName = Sprk.Bff.Api.Infrastructure.Dataverse.IpRecordOwnerTeam.OwnerTeamName(_configuration);
+        if (passCache is null || !passCache.IpOwnerTeamByNameAndUnit.TryGetValue((ownerName, answerBusinessUnitId), out var team))
+        {
+            team = await Sprk.Bff.Api.Infrastructure.Dataverse.IpRecordOwnerTeam
+                .IdentifyAsync(_dataverse, _configuration, answerBusinessUnitId, secureBu.Id, ct).ConfigureAwait(false);
+            if (passCache is not null)
+                passCache.IpOwnerTeamByNameAndUnit[(ownerName, answerBusinessUnitId)] = team;
+        }
+
+        return new(team.Status, members, team.IsResolved ? team.OwnerTeamId : null, answerBusinessUnitId, customerBu,
+            team.MembersFound);
     }
 
     /// <summary>
