@@ -34,6 +34,15 @@ public sealed class ProvenanceHostFixture : AdminSurfaceHostFixture
 
     internal RightsProbe Probe { get; } = new();
 
+    /// <summary>The caller's role assignments (uac-r2 K4): by default the caller holds the Docketing administrator role directly.</summary>
+    internal static readonly Guid DirectAdministratorUser = Guid.Parse("70000418-0000-4000-8000-0000000000c9");
+
+    internal Sprk.Bff.Api.Tests.Services.Rules.Admin.DocketingRoleWorld Roles { get; private set; } = DirectAdministrator();
+
+    private static Sprk.Bff.Api.Tests.Services.Rules.Admin.DocketingRoleWorld DirectAdministrator() =>
+        new Sprk.Bff.Api.Tests.Services.Rules.Admin.DocketingRoleWorld()
+            .Assign(DirectAdministratorUser, Sprk.Bff.Api.Tests.Services.Rules.Admin.DocketingRoleWorld.DocketingRootRole);
+
     protected override void ConfigureWebHost(IWebHostBuilder builder)
     {
         base.ConfigureWebHost(builder);
@@ -47,6 +56,8 @@ public sealed class ProvenanceHostFixture : AdminSurfaceHostFixture
             services.AddScoped(_ => new ReportByVersionService(User, NullLogger<ReportByVersionService>.Instance));
             services.RemoveAll<CallerRecordAccessProbe>();
             services.AddSingleton<CallerRecordAccessProbe>(Probe);
+            services.RemoveAll<DocketingAdminRoleGrant>();
+            services.AddScoped(_ => Roles.Grant(() => DirectAdministratorUser));
         });
     }
 
@@ -59,6 +70,7 @@ public sealed class ProvenanceHostFixture : AdminSurfaceHostFixture
         World.AddManualTask(ProvenanceWorld.ManualTaskId);
         User = new FakeUserClient();
         StoreCallsAfterSetup = World.Rig.RuleSets.Calls.Count;
+        Roles = DirectAdministrator();
         Probe.Reset();
         Reset();
     }

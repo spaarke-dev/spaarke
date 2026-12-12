@@ -15,6 +15,7 @@ public static partial class RulesModule
         services.AddScoped<DocketingSettingsStore>();
         services.AddScoped<DocketingSettingsService>();
         services.AddScoped<DocketingRunSettingsLoader>();
+        services.AddScoped<DocketingAdminRoleGrant>();
 
         // The gate snapshot of the settings the scope loaded (task 402's slot). Registered AFTER RulesModule.Executor.cs's
         // TryAddSingleton(GateSettings.None) (AddExecutor runs before AddAdmin in RulesModule.cs), so this registration is the one resolved.

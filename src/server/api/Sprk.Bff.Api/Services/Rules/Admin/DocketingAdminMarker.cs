@@ -11,7 +11,8 @@ namespace Sprk.Bff.Api.Services.Rules.Admin;
 /// <c>sprk_rulesimulation</c>), which only the "Docketing administrator" security role grants (task 700 creates it). The privilege is
 /// asked of Dataverse AS THE CALLER, the billing-admin marker's shape (<c>BillingAdminAuthorization</c>,
 /// <see cref="CallerRecordAccessProbe.CallerPrivilegeAnswerAsync"/>): Held passes, NotHeld is 403, and a fault, an exception or no probe
-/// is 403 <c>system_failure</c> (fail closed; ADR-028).
+/// is 403 <c>system_failure</c> (fail closed; ADR-028). A Held answer must also come from a role assigned to the caller's own systemuser
+/// (<see cref="DocketingAdminRoleGrant"/>, uac-r2 K4): a privilege inherited only through a team is NotHeld.
 /// </summary>
 /// <remarks>
 /// <para>An ADR-008 endpoint filter that narrows who may call; it decides nothing about any record. Chained AFTER
@@ -63,7 +64,17 @@ public static class DocketingAdminMarker
 
         try
         {
-            return await probe.CallerPrivilegeAnswerAsync(TokenHelper.ExtractBearerTokenOrNull(http), PrivilegeName, http.RequestAborted).ConfigureAwait(false);
+            var held = await probe.CallerPrivilegeAnswerAsync(TokenHelper.ExtractBearerTokenOrNull(http), PrivilegeName, http.RequestAborted).ConfigureAwait(false);
+            if (held != CallerPrivilegeAnswer.Held)
+            {
+                return held;
+            }
+
+            // uac-r2 K4 (413a-2b review): the probe counts team roles, and the restricted-content owner team holds the privilege. Only a
+            // role assigned to the caller's own systemuser makes a docketing administrator (DocketingAdminRoleGrant); no grant service fails closed.
+            return services.GetService<DocketingAdminRoleGrant>() is { } grant
+                ? await grant.AskAsync(http.User, http.RequestAborted).ConfigureAwait(false)
+                : CallerPrivilegeAnswer.Faulted;
         }
         catch (Exception ex) when (!http.RequestAborted.IsCancellationRequested)
         {

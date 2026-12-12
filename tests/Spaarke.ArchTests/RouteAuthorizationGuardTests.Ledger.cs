@@ -1849,7 +1849,7 @@ public partial class RouteAuthorizationGuardTests
             + "and it decides nothing about any record."),
         new NotAuthorizationForm("RequireDocketingAdministrator",
             "spaarke-rules-engine-r1 task 418 (owner decision 2026-12-11): a table-privilege requirement (the caller's own prvReadsprk_RuleSimulation, asked "
-            + "of Dataverse as the caller through CallerRecordAccessProbe.CallerPrivilegeAnswerAsync; DocketingAdminMarker.cs) chained AFTER "
+            + "of Dataverse as the caller through CallerRecordAccessProbe.CallerPrivilegeAnswerAsync; DocketingAdminMarker.cs), and held through a role assigned to the caller's own systemuser, never a team (DocketingAdminRoleGrant, app-only; uac-r2 K4) chained AFTER "
             + "RequireAuthorization(\"SystemAdmin\") on the /api/rules/releases and /api/rules/settings routes. It only narrows who may call an AdminOnlyRoutes "
             + "surface (not held 403, a fault 403 system_failure) and decides nothing about any record."),
         new NotAuthorizationForm("AddEndpointFilter(ValidateFilingRequestAsync)",

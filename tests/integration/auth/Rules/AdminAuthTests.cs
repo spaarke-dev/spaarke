@@ -79,6 +79,46 @@ public sealed class AdminAuthTests : IClassFixture<RulesHostFixture>
         NothingTouched();
     }
 
+    [Theory(DisplayName = "Auth (uac-r2 K4, must-fire): a platform administrator who inherits the docketing privilege only through a team is forbidden on every settings route")]
+    [MemberData(nameof(Routes))]
+    public async Task AdministratorWithThePrivilegeOnlyThroughATeam_IsForbidden(string method, string url)
+    {
+        // Dataverse's own answer (RetrieveUserSetOfPrivilegesByNames) counts team roles, so the caller-scoped probe says Held.
+        _fixture.Probe.Answer = CallerPrivilegeAnswer.Held;
+        foreach (var team in new[] { Sprk.Bff.Api.Tests.Services.Rules.Admin.DocketingRoleWorld.RestrictedContentTeam, Guid.NewGuid() })
+        {
+            var roles = new Sprk.Bff.Api.Tests.Services.Rules.Admin.DocketingRoleWorld().Join(_fixture.CallerSystemUser!.Value, team);
+            if (team != Sprk.Bff.Api.Tests.Services.Rules.Admin.DocketingRoleWorld.RestrictedContentTeam)
+            {
+                roles.AddTeamRole(team, Sprk.Bff.Api.Tests.Services.Rules.Admin.DocketingRoleWorld.DocketingRootRole);
+            }
+
+            _fixture.Roles = roles;
+            using var client = _fixture.CreateCaller(["SystemAdmin"]);
+
+            var response = await client.SendAsync(Request(method, url));
+
+            response.StatusCode.Should().Be(HttpStatusCode.Forbidden, $"team {team}");
+            (await Problem(response)).ErrorCode.Should().Be(DocketingAdminMarker.NotDocketingAdministrator);
+            roles.Queries.Should().Be(1);
+            NothingTouched();
+        }
+    }
+
+    [Theory(DisplayName = "Auth (uac-r2 K4, must-fire): a direct-role check that faults is 403 system_failure on every settings route")]
+    [MemberData(nameof(Routes))]
+    public async Task ADirectRoleFault_IsASystemFailure(string method, string url)
+    {
+        _fixture.Roles.Throws = new HttpRequestException("down");
+        using var client = _fixture.CreateCaller(["SystemAdmin"]);
+
+        var response = await client.SendAsync(Request(method, url));
+
+        response.StatusCode.Should().Be(HttpStatusCode.Forbidden);
+        (await Problem(response)).ErrorCode.Should().Be(DocketingAdminMarker.SystemFailure);
+        NothingTouched();
+    }
+
     [Theory(DisplayName = "Auth (must-fire): a privilege check that faults or throws is 403 system_failure on every settings route")]
     [MemberData(nameof(Routes))]
     public async Task APrivilegeFault_IsASystemFailure(string method, string url)

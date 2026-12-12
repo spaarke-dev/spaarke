@@ -38,6 +38,13 @@ public sealed class RulesHostFixture : AdminSurfaceHostFixture
     /// <summary>The caller's docketing administrator privilege, as Dataverse answers it (task 418). Held by default.</summary>
     internal DocketingPrivilegeProbe Probe { get; } = new();
 
+    /// <summary>The caller's role assignments (uac-r2 K4): by default the caller holds the Docketing administrator role directly.</summary>
+    internal Sprk.Bff.Api.Tests.Services.Rules.Admin.DocketingRoleWorld Roles { get; set; } = DirectAdministrator();
+
+    private static Sprk.Bff.Api.Tests.Services.Rules.Admin.DocketingRoleWorld DirectAdministrator() =>
+        new Sprk.Bff.Api.Tests.Services.Rules.Admin.DocketingRoleWorld()
+            .Assign(RulesStoreRig.ActingUser, Sprk.Bff.Api.Tests.Services.Rules.Admin.DocketingRoleWorld.DocketingRootRole);
+
     /// <summary>The settings policy rows (task 418): <c>sprk_policy</c>, <c>sprk_policyversion</c>, <c>sprk_rulesimulation</c>.</summary>
     internal RuleSetFake SettingsRows { get; private set; } = new();
 
@@ -54,6 +61,8 @@ public sealed class RulesHostFixture : AdminSurfaceHostFixture
             services.AddSingleton<ICallerSystemUserResolver>(new StubResolver(this));
             services.RemoveAll<CallerRecordAccessProbe>();
             services.AddSingleton<CallerRecordAccessProbe>(Probe);
+            services.RemoveAll<DocketingAdminRoleGrant>();
+            services.AddScoped(_ => Roles.Grant(() => CallerSystemUser));
             services.RemoveAll<DocketingSettingsService>();
             services.AddScoped(_ =>
             {
@@ -76,6 +85,7 @@ public sealed class RulesHostFixture : AdminSurfaceHostFixture
         SettingsRows = new RuleSetFake();
         CallerSystemUser = RulesStoreRig.ActingUser;
         Probe.Reset();
+        Roles = DirectAdministrator();
         Reset();
     }
 
@@ -226,7 +236,7 @@ public sealed class ReleaseImportAuthTests : IClassFixture<RulesHostFixture>
         NothingTouched();
     }
 
-    [Fact(DisplayName = "Import: an administrator with no active Dataverse user is refused 403 (the acting user is required); nothing is written")]
+    [Fact(DisplayName = "Import: an administrator with no active Dataverse user is refused 403 (uac-r2 K4: the direct-role check cannot resolve the caller, so the marker refuses first, fail closed); nothing is written")]
     public async Task NoSystemUser_Forbidden()
     {
         _fixture.CallerSystemUser = null;
@@ -235,7 +245,9 @@ public sealed class ReleaseImportAuthTests : IClassFixture<RulesHostFixture>
         var response = await client.PostAsync(ImportUrl, Form(RulesReleaseFiles.OnDiskBundle, RulesReleaseFiles.Manifest));
 
         response.StatusCode.Should().Be(HttpStatusCode.Forbidden);
-        (await ErrorCodeOf(response)).Should().Be("rules.release.caller_unresolved");
+        // Before K4 the route's own acting-user check answered rules.release.caller_unresolved; the docketing administrator marker now resolves
+        // the caller to read their own role assignments, and an unresolved caller is a system failure there (403, fail closed).
+        (await ErrorCodeOf(response)).Should().Be(DocketingAdminMarker.SystemFailure);
         _fixture.Rig.RuleSets.Writes.Should().Be(0);
         _fixture.Rig.Files.Gateway.Names.Should().BeEmpty();
     }
