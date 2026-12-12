@@ -50,6 +50,9 @@ public static class DocketingSettingsErrors
     /// <summary>Another request changed the settings between this request's read and its write; nothing was applied.</summary>
     public const string ConcurrentChange = "rules.settings.concurrent_change";
 
+    /// <summary>The settings are in force but their in-force dates were not recorded (uac-r2 pass 2 K-5): retryable, 503; applying again completes them.</summary>
+    public const string StampsPending = "rules.settings.stamps_pending";
+
     /// <summary>The caller has no active Dataverse user (the version's author and the preview's person are required).</summary>
     public const string CallerUnresolved = "rules.settings.caller_unresolved";
 

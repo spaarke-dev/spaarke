@@ -214,6 +214,28 @@ public sealed class DocketingSettingsService
         }
 
         var inForce = current.Version!;
+        if (inForce.VersionNumber > 1 && inForce.InForceFrom is null)
+        {
+            // uac-r2 pass 2 K-5: the pointer names a version whose stamps never landed (an apply that failed after its pointer moved). The
+            // settings are in force; finish its stamps now, idempotently, instead of refusing every later apply as stale. A retry of that
+            // same apply then answers as applied. Any other proposal is stale: when the earlier apply happened is not known, so a proposal
+            // cannot be shown to have been made after it (fail closed; a new proposal applies normally).
+            var (pending, replacedId) = await CompleteStampsAsync(current.Policy!.PolicyId, inForce, ct).ConfigureAwait(false);
+            if (pending is not null)
+            {
+                return pending;
+            }
+
+            if (proposal.VersionId == inForce.VersionId)
+            {
+                return SettingsResult<SettingsApplied>.Ok(new SettingsApplied(
+                    inForce.VersionId, inForce.VersionNumber ?? 0, replacedId ?? Guid.Empty, DocketingSettingsStore.SettingsVersionOf(inForce.VersionId)));
+            }
+
+            return SettingsResult<SettingsApplied>.Refused(StatusCodes.Status409Conflict, DocketingSettingsErrors.StaleProposal,
+                "Other settings were applied after this proposal was made. Make a new proposal.");
+        }
+
         if (proposal.InForceFrom is not null || inForce.VersionNumber >= proposal.VersionNumber
             || (inForce.InForceFrom is { } appliedOn && proposal.CreatedOn is { } proposedOn && appliedOn > proposedOn)
             || (inForce.VersionNumber > 1 && inForce.InForceFrom is null))
@@ -243,7 +265,7 @@ public sealed class DocketingSettingsService
 
         // The pointer moves FIRST, conditionally on the policy row read above: a request that lost a race writes nothing at all, so the
         // winner's stamps are never touched (uac-r2 pass 1 item 3). Only the winner stamps the two versions. Until its stamps land the
-        // version in force has no InForceFrom, which the stale check above refuses (fail closed), so no apply can follow a half-done one.
+        // version in force has no InForceFrom; the next apply completes those stamps first (uac-r2 pass 2 K-5, CompleteStampsAsync).
         try
         {
             await _store.MovePointerAsync(policyRow.PolicyId, rowVersion, proposal.VersionId, ct).ConfigureAwait(false);
@@ -257,14 +279,69 @@ public sealed class DocketingSettingsService
         }
 
         _cache.Invalidate(EvaluateActionJobHandler.TenantKey);
-        var now = _time.GetUtcNow().UtcDateTime;
-        await _store.UpdateAsync(DocketingSettingsStore.VersionTable, proposal.VersionId,
-            new Dictionary<string, object> { [DocketingSettingsStore.InForceFromColumn] = now }, ct).ConfigureAwait(false);
-        await _store.UpdateAsync(DocketingSettingsStore.VersionTable, inForce.VersionId,
-            new Dictionary<string, object> { [DocketingSettingsStore.InForceToColumn] = now }, ct).ConfigureAwait(false);
         _audit.Applied(policyRow.PolicyId, proposal.VersionId, proposal.VersionNumber ?? 0, inForce.VersionId, previewId, caller.SystemUserId, caller.ObjectId);
+        if (await StampAsync(proposal.VersionId, inForce, _time.GetUtcNow().UtcDateTime, ct).ConfigureAwait(false) is { } stampsPending)
+        {
+            return stampsPending;
+        }
+
         return SettingsResult<SettingsApplied>.Ok(new SettingsApplied(
             proposal.VersionId, proposal.VersionNumber ?? 0, inForce.VersionId, DocketingSettingsStore.SettingsVersionOf(proposal.VersionId)));
+    }
+
+    /// <summary>
+    /// The two stamps of an apply whose pointer has moved (uac-r2 pass 2 K-5): the replaced version's <c>InForceTo</c> FIRST, then the new
+    /// version's <c>InForceFrom</c>, so a new version without <c>InForceFrom</c> stays the one marker of stamps still owed until both have
+    /// landed. Each is written only when it is not already set (a retry writes nothing twice). A failure is 503
+    /// <see cref="DocketingSettingsErrors.StampsPending"/> (retryable; the settings are in force), never a 500.
+    /// </summary>
+    private async Task<SettingsResult<SettingsApplied>?> StampAsync(Guid newVersionId, SettingsVersionRow? replaced, DateTime now, CancellationToken ct)
+    {
+        try
+        {
+            if (replaced is { InForceTo: null })
+            {
+                await _store.UpdateAsync(DocketingSettingsStore.VersionTable, replaced.VersionId,
+                    new Dictionary<string, object> { [DocketingSettingsStore.InForceToColumn] = now }, ct).ConfigureAwait(false);
+            }
+
+            await _store.UpdateAsync(DocketingSettingsStore.VersionTable, newVersionId,
+                new Dictionary<string, object> { [DocketingSettingsStore.InForceFromColumn] = now }, ct).ConfigureAwait(false);
+            return null;
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            _logger.LogError(ex, "Docketing settings: version {VersionId} is in force but its in-force stamps were not written; a retry completes them",
+                newVersionId);
+            return SettingsResult<SettingsApplied>.Refused(StatusCodes.Status503ServiceUnavailable, DocketingSettingsErrors.StampsPending,
+                "The settings are in force, but their in-force dates were not recorded. Apply again to complete them.");
+        }
+    }
+
+    /// <summary>
+    /// Completes the stamps of <paramref name="inForce"/>, the version the pointer names, whose <c>InForceFrom</c> was never written (uac-r2
+    /// pass 2 K-5). The version it replaced is the highest-numbered earlier version that was put in force. Returns the refusal (stamps still
+    /// pending) and the replaced version's id.
+    /// </summary>
+    private async Task<(SettingsResult<SettingsApplied>? Pending, Guid? ReplacedId)> CompleteStampsAsync(
+        Guid policyId, SettingsVersionRow inForce, CancellationToken ct)
+    {
+        var now = _time.GetUtcNow().UtcDateTime;
+        SettingsVersionRow? replaced;
+        try
+        {
+            replaced = await _store.ReadPreviouslyInForceAsync(policyId, inForce.VersionNumber ?? 0, ct).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            _logger.LogError(ex, "Docketing settings: the version replaced by {VersionId} could not be read; its stamps stay pending", inForce.VersionId);
+            return (SettingsResult<SettingsApplied>.Refused(StatusCodes.Status503ServiceUnavailable, DocketingSettingsErrors.StampsPending,
+                "The settings are in force, but their in-force dates were not recorded. Apply again to complete them."), null);
+        }
+
+        _logger.LogWarning("Docketing settings: completing the in-force stamps of version {VersionId} (an earlier apply stopped after its pointer moved)",
+            inForce.VersionId);
+        return (await StampAsync(inForce.VersionId, replaced, now, ct).ConfigureAwait(false), replaced?.VersionId);
     }
 
     /// <summary>True when <paramref name="proposed"/> changes a section that can switch rules or engine parts off (see the remarks).</summary>

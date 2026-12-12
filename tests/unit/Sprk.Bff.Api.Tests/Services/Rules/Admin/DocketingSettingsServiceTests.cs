@@ -373,21 +373,77 @@ public class DocketingSettingsServiceTests
     }
 
     [Fact]
-    public async Task A_later_version_in_force_without_its_in_force_stamp_refuses_every_apply()
+    public async Task A_later_version_in_force_without_its_in_force_stamp_has_its_stamps_completed_and_another_proposal_is_stale()
     {
-        // The pointer moved but its stamps never landed (a crash between the two writes): fail closed in the stale check.
+        // The pointer moved but its stamps never landed (a crash between the writes). uac-r2 pass 2 K-5: the next apply completes the stamps
+        // (idempotently), and a different proposal is still refused as stale (when the earlier apply happened is not known).
         var rig = (await SettingsRig.CreateAsync()).Seeded();
         var applied = await rig.ProposeAsync(Tightened());
         var next = await rig.ProposeAsync(Tightened());
         rig.Policy["sprk_currentversion"] = new EntityReference("sprk_policyversion", applied.ProposalId);
-        var writes = rig.Rows.Writes;
 
         var result = await rig.Service.ApplyAsync(next.ProposalId, null, Caller, CancellationToken.None);
 
         result.Status.Should().Be(StatusCodes.Status409Conflict);
         result.ErrorCode.Should().Be(DocketingSettingsErrors.StaleProposal);
         rig.CurrentVersionId.Should().Be(applied.ProposalId);
-        rig.Rows.Writes.Should().Be(writes);
+        rig.Rows.Rows[applied.ProposalId].GetAttributeValue<DateTime?>("sprk_inforcefrom").Should().Be(rig.Now);
+        rig.Rows.Rows[VersionId(1)].GetAttributeValue<DateTime?>("sprk_inforceto").Should().Be(rig.Now);
+        rig.Rows.Rows[next.ProposalId].GetAttributeValue<DateTime?>("sprk_inforcefrom").Should().BeNull("the stale proposal is not applied");
+    }
+
+    [Fact]
+    public async Task A_stamp_failure_after_the_pointer_moved_is_a_retryable_503_not_a_500_and_a_retry_completes_the_stamps()
+    {
+        // uac-r2 pass 2 K-5: the pointer moved, then the new version's InForceFrom write failed.
+        var rig = (await SettingsRig.CreateAsync()).Seeded();
+        var proposal = await rig.ProposeAsync(Tightened());
+        rig.Rows.UpdateFaultWhen = (table, id) => table == DocketingSettingsStore.VersionTable && id == proposal.ProposalId;
+
+        var failed = await rig.Service.ApplyAsync(proposal.ProposalId, null, Caller, CancellationToken.None);
+
+        failed.Status.Should().Be(StatusCodes.Status503ServiceUnavailable);
+        failed.ErrorCode.Should().Be(DocketingSettingsErrors.StampsPending).And.Be("rules.settings.stamps_pending");
+        failed.Detail.Should().Contain("in force").And.Contain("Apply again");
+        rig.CurrentVersionId.Should().Be(proposal.ProposalId, "the settings are in force");
+        rig.Rows.Rows[proposal.ProposalId].GetAttributeValue<DateTime?>("sprk_inforcefrom").Should().BeNull("its stamp is pending");
+        rig.Rows.Rows[VersionId(1)].GetAttributeValue<DateTime?>("sprk_inforceto").Should().Be(rig.Now, "the replaced version is stamped first");
+
+        // The retry (the same apply) completes the stamps and answers as applied, writing the replaced version's stamp only once.
+        rig.Rows.UpdateFaultWhen = null;
+        rig.Release.Time.Advance(TimeSpan.FromMinutes(2));
+        var stampedTo = rig.Rows.Rows[VersionId(1)].GetAttributeValue<DateTime?>("sprk_inforceto");
+
+        var retried = await rig.Service.ApplyAsync(proposal.ProposalId, null, Caller, CancellationToken.None);
+
+        retried.ErrorCode.Should().BeNull(retried.Detail);
+        retried.Value.Should().Be(new SettingsApplied(proposal.ProposalId, 2, VersionId(1), proposal.ProposalId.ToString("D")));
+        rig.Rows.Rows[proposal.ProposalId].GetAttributeValue<DateTime?>("sprk_inforcefrom").Should().Be(rig.Now);
+        rig.Rows.Rows[VersionId(1)].GetAttributeValue<DateTime?>("sprk_inforceto").Should().Be(stampedTo, "an existing stamp is not rewritten");
+
+        // Once complete, applying it again is the ordinary already-applied refusal.
+        (await rig.Service.ApplyAsync(proposal.ProposalId, null, Caller, CancellationToken.None)).ErrorCode.Should().Be(DocketingSettingsErrors.StaleProposal);
+    }
+
+    [Fact]
+    public async Task A_failure_of_the_replaced_versions_stamp_is_also_503_and_a_retry_completes_both()
+    {
+        var rig = (await SettingsRig.CreateAsync()).Seeded();
+        var proposal = await rig.ProposeAsync(Tightened());
+        rig.Rows.UpdateFaultWhen = (table, id) => table == DocketingSettingsStore.VersionTable && id == VersionId(1);
+
+        var failed = await rig.Service.ApplyAsync(proposal.ProposalId, null, Caller, CancellationToken.None);
+
+        failed.Status.Should().Be(StatusCodes.Status503ServiceUnavailable);
+        failed.ErrorCode.Should().Be(DocketingSettingsErrors.StampsPending);
+        rig.CurrentVersionId.Should().Be(proposal.ProposalId);
+
+        rig.Rows.UpdateFaultWhen = null;
+        var retried = await rig.Service.ApplyAsync(proposal.ProposalId, null, Caller, CancellationToken.None);
+
+        retried.ErrorCode.Should().BeNull(retried.Detail);
+        rig.Rows.Rows[proposal.ProposalId].GetAttributeValue<DateTime?>("sprk_inforcefrom").Should().Be(rig.Now);
+        rig.Rows.Rows[VersionId(1)].GetAttributeValue<DateTime?>("sprk_inforceto").Should().Be(rig.Now);
     }
 
     [Fact]

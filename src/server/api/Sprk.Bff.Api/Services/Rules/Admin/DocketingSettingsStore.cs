@@ -170,6 +170,19 @@ public sealed class DocketingSettingsStore
         return row is null ? null : VersionOf(row);
     }
 
+    /// <summary>
+    /// The version in force before version number <paramref name="number"/> (uac-r2 pass 2 K-5): the highest-numbered earlier version of the
+    /// policy that was put in force (<c>InForceFrom</c> set), or null when there is none.
+    /// </summary>
+    public async Task<SettingsVersionRow?> ReadPreviouslyInForceAsync(Guid policyId, int number, CancellationToken ct)
+    {
+        var query = new QueryExpression(VersionTable) { ColumnSet = new ColumnSet(VersionColumns) };
+        query.Criteria.AddCondition(VersionPolicyColumn, ConditionOperator.Equal, policyId);
+        query.Criteria.AddCondition(InForceFromColumn, ConditionOperator.NotNull);
+        var rows = (await _entities.RetrieveMultipleAsync(query, ct).ConfigureAwait(false)).Entities;
+        return rows.Select(VersionOf).Where(v => (v.VersionNumber ?? 0) < number).OrderByDescending(v => v.VersionNumber).FirstOrDefault();
+    }
+
     /// <summary>The highest version number of the policy's versions (0 when it has none).</summary>
     public async Task<int> HighestVersionNumberAsync(Guid policyId, CancellationToken ct)
     {

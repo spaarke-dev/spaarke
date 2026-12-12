@@ -125,6 +125,9 @@ internal sealed class RuleSetFake
     /// <summary>The next create throws this (a duplicate key written by another request).</summary>
     public Exception? CreateFault { get; set; }
 
+    /// <summary>When set, a plain update whose table and id it accepts throws (a write that fails after an earlier one landed); null = none.</summary>
+    public Func<string, Guid, bool>? UpdateFaultWhen { get; set; }
+
     public int Writes => Calls.Count(c => c.StartsWith("create", StringComparison.Ordinal) || c.StartsWith("update", StringComparison.Ordinal));
 
     /// <summary>Adds a row as it would be read (the caller sets every column, including the secured ones).</summary>
@@ -157,6 +160,11 @@ internal sealed class RuleSetFake
     private Task Update(string table, Guid id, Dictionary<string, object> fields)
     {
         Calls.Enqueue($"update {table} {id}");
+        if (UpdateFaultWhen is { } fails && fails(table, id))
+        {
+            return Task.FromException(new HttpRequestException("Dataverse unavailable"));
+        }
+
         if (!Rows.TryGetValue(id, out var row))
         {
             return Task.FromException(new InvalidOperationException("Does Not Exist"));
