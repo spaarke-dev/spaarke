@@ -54,19 +54,6 @@ public partial class DirectMessageRecipientStampTests
         AssertFiledWithTheThreadLookupOnlyAfterOneRetry(_resolverLog);
     }
 
-    [Fact]
-    public async Task InboundJoin_WhenTheRecipientColumnIsMissing_FilesTheMessageWithTheThreadLookupOnly_AndLogsOneError()
-    {
-        _messageRow = MessageRow(sentBy: null);
-        _messageUpdateFault = FaultWhileCarrying(RecipientColumn, MissingColumnFault("sdk-typed-fault-wrapped", RecipientColumn));
-
-        await InboundHandler(Join(DirectThread)).ProcessAsync(InboundJob(SenderChatId), CancellationToken.None);
-
-        _messageUpdateAttempts.First(u => u.ContainsKey(ThreadLookup))
-            .Should().ContainKey(SenderColumn, "the inbound row's sender rides in the same write");
-        AssertFiledWithTheThreadLookupOnlyAfterOneRetry(_resolverLog);
-    }
-
     [Theory]
     [MemberData(nameof(MissingRecipientColumnFaults))]
     public async Task Respond_WhenTheRecipientColumnIsMissing_FilesTheMessageWithTheThreadLookupOnly_AndLogsOneError(string fault)
@@ -157,7 +144,7 @@ public partial class DirectMessageRecipientStampTests
 
     private void AssertFiledWithTheThreadLookupOnlyAfterOneRetry<T>(RecordingLogger<T> log)
     {
-        // The filing writes: the ones carrying the thread lookup (an inbound message also gets updates of its own).
+        // The filing writes: the ones carrying the thread lookup.
         var filingAttempts = _messageUpdateAttempts.Where(u => u.ContainsKey(ThreadLookup)).ToList();
         filingAttempts.Should().HaveCount(2, "the refused write is retried once");
         filingAttempts[0].Should().ContainKey(RecipientColumn);

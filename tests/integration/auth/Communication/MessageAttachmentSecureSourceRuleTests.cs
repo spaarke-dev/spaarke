@@ -845,7 +845,8 @@ public class MessageAttachmentSecureSourceRuleTests
         {
             Sends++;
             LastBody = request.Communication.Body;
-            return Task.FromResult(new ChannelSendResult { FromAddress = "8:acs:sender-identity", ProviderMessageId = "1790000000000" });
+            // The native Message sender transmits nothing and returns no provider ids (ADR-046 A1, r4 task 022/023).
+            return Task.FromResult(new ChannelSendResult { FromAddress = request.FromAddress });
         }
     }
 
