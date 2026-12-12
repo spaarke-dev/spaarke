@@ -57,7 +57,7 @@ public sealed class ExternalCollaboratorRoleDefinitionTests
         ExternalCollaboratorRoleDefinition.NeverTables.Should().Contain(
         [
             "sprk_ipfamily", "sprk_ipright", "sprk_iprightlink", "sprk_ipinventorlink", "sprk_ipownership",
-            "sprk_iptrademarkclass", "sprk_ipdesignitem", "sprk_iprenewal",
+            "sprk_iptrademarkclass", "sprk_ipdesignitem", "sprk_iprenewal", "sprk_ipwizardrun",
         ]);
         ExternalCollaboratorRoleDefinition.Parse(RepoFile()).Never.Should().BeEquivalentTo(ExternalCollaboratorRoleDefinition.NeverTables);
     }

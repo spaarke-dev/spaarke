@@ -45,7 +45,7 @@ public sealed class ExternalCollaboratorRoleDefinition
 
     /// <summary>
     /// The tables on which the role holds no privilege of any kind (task 191d; ebilling 088, D-185, round 131, Q6 = a). The
-    /// file's never list must be exactly this set; Spaarke.ArchTests ExternalCollaboratorRoleGuardTests pins the same list.
+    /// file's never list must be exactly this set; Spaarke.ArchTests ExternalCollaboratorRoleGuardTests pins the same list, and ExternalCollaboratorNeverListParityTests fails when either copy or the file differs.
     /// </summary>
     public static readonly IReadOnlyList<string> NeverTables =
     [
@@ -60,6 +60,8 @@ public sealed class ExternalCollaboratorRoleDefinition
         "sprk_iptrademarkclass", "sprk_ipdesignitem",
         // task 060: the right's renewal period rows.
         "sprk_iprenewal",
+        // task 037b (b1): the family's wizard run rows.
+        "sprk_ipwizardrun",
     ];
 
     private static readonly HashSet<string> LineageAccess = new(StringComparer.Ordinal) { "Read", "Write", "Append", "AppendTo", "Create" };
