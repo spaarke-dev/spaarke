@@ -1761,6 +1761,30 @@ internal class OfficeService : IOfficeService, IOfficeSubmissionEmailSave
                             "office_copy_canonical_not_found_after_upload: job {JobId}; the document is created unlinked.", jobId);
                     }
 
+                    // Task 162 gate pass 1 (K2-fix): the step before the upload accepted canonical A and placed and owned the copy for
+                    // it (A's secure container included); SPE's own hash now finds a DIFFERENT canonical B. The copy must never take B's
+                    // owner while it sits in A's container, and which one the content belongs to cannot be decided here: undecided.
+                    // This request's own upload is removed, the job recorded Failed, and the save refuses retryable, naming nothing.
+                    if (foundBeforeUpload is { } acceptedBeforeUpload
+                        && editableIdentity.CanonicalDocumentId is { } canonicalNowFound
+                        && canonicalNowFound != acceptedBeforeUpload)
+                    {
+                        _logger.LogWarning(
+                            "office_copy_canonical_changed_after_upload: job {JobId}; the save is refused and its upload removed.", jobId);
+                        await DeleteOwnCopyUploadAsync(
+                            driveId, itemId, upload.ETag, upload.CreatedByThisUpload, editableIdentity.CanonicalHash,
+                            acceptedBeforeUpload, jobId);
+                        jobRecord = jobRecord with
+                        {
+                            Status = JobStatus.Failed,
+                            CurrentPhase = "CopyAccessUndecided",
+                            CompletedAt = DateTimeOffset.UtcNow
+                        };
+                        await _jobs.RecordAsync(
+                            jobRecord, "The content's canonical differs before and after the upload", CancellationToken.None);
+                        return CopyAccessUndecided();
+                    }
+
                     // Fix round 1 (C-2): once SPE's own hash has found a canonical, the reads that decide what becomes of this request's
                     // upload (the caller's rights, the owner question, the canonical's container) are UNDECIDED if any of them throws or
                     // is cancelled (a caller who disconnects mid-decision included): the own upload is removed (the removal does not run

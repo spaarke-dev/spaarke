@@ -704,6 +704,42 @@ public sealed class OfficeCopyOfSecureCanonicalPlacementTests
         world.SpeItems.Should().ContainKey(canonicalItemId, "the item the request named is untouched");
     }
 
+    // ── Must fire (gate pass 1, K2-fix): canonical A accepted before the upload, a different canonical B found after it ───────
+
+    [Fact]
+    public async Task ACanonicalAcceptedBeforeTheUpload_ADifferentOneFoundAfterIt_IsRefusedRetryable_OwnUploadRemoved_NeverTakesTheSecondsOwner()
+    {
+        const string OtherDrive = "b!other-canonical-162";
+        var world = NewWorld(realHash: false, claimed: true);
+        // A carries the real hash (found before the upload); B the world's SPE stand-in hash (found after it).
+        var (canonicalA, canonicalAItemId) = world.SeedDocument(
+            CanonicalDrive, CanonicalFileName, Content, linkedHash: SpeQuickXorHash.Compute(Content));
+        var (canonicalB, canonicalBItemId) = world.SeedDocument(OtherDrive, "Other original.txt", Content);
+        var askedWithB = 0;
+        Fixture.Ownership.AnswerFor = context =>
+        {
+            if (context.SecureOnlyParents.Any(p => p.RecordId == canonicalB))
+                Interlocked.Increment(ref askedWithB);
+            return context.SecureOnlyParents.Any(p => p.RecordId == canonicalA || p.RecordId == canonicalB)
+                ? RecordOwnerResolution.Owned(SecureTeam) with { IsSecureOwner = true }
+                : null;
+        };
+
+        var refused = await PostAsync(OfficeVersionSaveWorld.NewDocumentSave(CopyFileName, Content));
+
+        await ShouldBeUndecidedRefusalAsync(refused, canonicalA);
+        (await refused.Content.ReadAsStringAsync()).Should().NotContain(canonicalB.ToString()).And.NotContain(OtherDrive);
+        world.DocumentCreates.Should().Be(0, "no document row");
+        world.FinalizationPayloads.Should().BeEmpty();
+        var upload = world.UploadedItems.Should().ContainSingle().Subject;
+        upload.DriveId.Should().Be(CanonicalDrive, "placed in A's secure container before the upload");
+        world.PermanentlyDeletedItems.Should().Equal(new[] { upload }, "this request's own upload is removed");
+        world.SpeItems.Should().ContainKey(canonicalAItemId).And.ContainKey(canonicalBItemId, "neither canonical's file is touched");
+        askedWithB.Should().Be(0, "the copy never takes B's owner");
+        Fixture.Logs.Should().ContainSingle(l => l.Message.StartsWith("office_copy_canonical_changed_after_upload"))
+            .Which.Message.Should().NotContain(canonicalA.ToString()).And.NotContain(canonicalB.ToString());
+    }
+
     // ── Must fire: the hash glitch — accepted before the upload, not found after it ───────────────────────────────────────────
 
     [Fact]
