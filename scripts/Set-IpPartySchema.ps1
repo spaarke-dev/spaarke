@@ -742,7 +742,8 @@ function Get-IpRoleUserHolder([string]$RootRoleId) {
 
 # F1-1: the IP owner team exists in the IP top unit (the unit holding the members' team) and in no other unit.
 function Test-IpOwnerTeamUnit([string]$TopUnitId) {
-    $teams = @((Invoke-Dv "teams?`$select=teamid,name,teamtype,isdefault,_businessunitid_value&`$filter=name eq '$($IpOwnerTeamName -replace "'", "''")'").value)
+    # Owner teams only (uac-r2 pass 1): an access team or a default team of the same name is not the IP owner team, as the resolver reads it.
+    $teams = @((Invoke-Dv "teams?`$select=teamid,name,teamtype,isdefault,_businessunitid_value&`$filter=name eq '$($IpOwnerTeamName -replace "'", "''")' and teamtype eq 0 and isdefault eq false").value)
     $here = @($teams | Where-Object { ([string]$_._businessunitid_value).ToLower() -eq $TopUnitId })
     foreach ($t in @($teams | Where-Object { ([string]$_._businessunitid_value).ToLower() -ne $TopUnitId })) {
         Report 'FAIL' "IP owner team '$IpOwnerTeamName' ($(([string]$t.teamid).ToLower())) is in business unit $(([string]$t._businessunitid_value).ToLower()), not the IP top unit $TopUnitId that holds '$IpTeamName'; R1 provisions it there only (design §2, F1-1)"
@@ -801,7 +802,8 @@ function Test-IpUserInheritance {
 # above zero is an escalation: it goes to uac-r2 before 047, and the BFF is not deployed until it is resolved (K2 for user-owned rows).
 function Test-IpRowOwnerCensus {
     $allowed = @(foreach ($n in $IpOwnerTeamName, $SecureOwnerTeamName) {
-            @((Invoke-Dv "teams?`$select=teamid&`$filter=name eq '$($n -replace "'", "''")'").value) | ForEach-Object { ([string]$_.teamid).ToLower() }
+            # Owner teams only (uac-r2 pass 1): a same-named access or default team never makes its rows "allowed".
+            @((Invoke-Dv "teams?`$select=teamid&`$filter=name eq '$($n -replace "'", "''")' and teamtype eq 0 and isdefault eq false").value) | ForEach-Object { ([string]$_.teamid).ToLower() }
         })
     $filter = if ($allowed.Count) { '&$filter=' + (($allowed | ForEach-Object { "_ownerid_value ne $_" }) -join ' and ') } else { '' }
     $total = 0

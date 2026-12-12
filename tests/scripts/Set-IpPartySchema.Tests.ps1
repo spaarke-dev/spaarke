@@ -128,7 +128,11 @@ BeforeAll {
         $script:Paths.Add($Path)
         $p = $Path -replace '^https://example\.invalid/api/data/v9\.2/', ''
         $base = $p -replace '#skip=\d+$', ''
-        if ($base -match "^teams\?.*name eq '(.+)'$") { $name = $Matches[1] -replace "''", "'"; return Get-Page @($script:W.Teams | Where-Object { $_.name -eq $name }) $p }
+        # A team read by name, with the owner-team filter (teamtype 0, not default) applied when the query carries it.
+        if ($base -match "^teams\?.*name eq '((?:[^']|'')+)'(?<owner> and teamtype eq 0 and isdefault eq false)?$") {
+            $name = $Matches[1] -replace "''", "'"; $ownerOnly = [bool]$Matches['owner']
+            return Get-Page @($script:W.Teams | Where-Object { $_.name -eq $name -and (-not $ownerOnly -or ([int]$_.teamtype -eq 0 -and -not $_.isdefault)) }) $p
+        }
         if ($base -match '^teams\(([^)]+)\)/teammembership_association') { return Get-Page @($script:W.Members[$Matches[1]]) $p }
         if ($base -match '^businessunits\?') { return Get-Page $script:W.Units $p }
         if ($base -match '^roles\?.*_parentrootroleid_value eq ([0-9a-f-]+)$') {
@@ -202,6 +206,23 @@ Describe 'Set-IpPartySchema -Verify: the task 038 checks' {
         }
 
         It 'must not fire: one IP owner team in the top unit' {
+            Test-IpOwnerTeamUnit $script:Top
+            Get-ReportLine 'FAIL' | Should -BeNullOrEmpty
+            Get-ReportLine 'OK' | Should -HaveCount 1
+        }
+
+        It 'must fire: the only team of that name in the top unit is an ACCESS team (a decoy), so there is no IP owner team (uac-r2 pass 1)' {
+            $script:W.Teams[1].teamtype = 1
+            Test-IpOwnerTeamUnit $script:Top
+            Get-ReportLine 'FAIL' | Should -HaveCount 1
+            @(Get-ReportLine 'FAIL')[0] | Should -BeLike '*no IP owner team*in the IP top unit*'
+            @($script:Paths | Where-Object { $_ -like 'teams?*' })[0] | Should -BeLike "*name eq '$IpOwnerTeamName' and teamtype eq 0 and isdefault eq false"
+        }
+
+        It 'must not fire: an access-team decoy of that name in another top unit and in the top unit, and a default team of that name in a child unit, are not owner teams (uac-r2 pass 1)' {
+            $script:W.Teams.Add([pscustomobject]@{ teamid = 'bbbbbbbb-0000-4000-8000-0000000000a1'; name = $IpOwnerTeamName; teamtype = 1; isdefault = $false; _businessunitid_value = $script:OtherTop })
+            $script:W.Teams.Add([pscustomobject]@{ teamid = 'bbbbbbbb-0000-4000-8000-0000000000a2'; name = $IpOwnerTeamName; teamtype = 0; isdefault = $true; _businessunitid_value = $script:Child })
+            $script:W.Teams.Add([pscustomobject]@{ teamid = 'bbbbbbbb-0000-4000-8000-0000000000a3'; name = $IpOwnerTeamName; teamtype = 1; isdefault = $false; _businessunitid_value = $script:Top })
             Test-IpOwnerTeamUnit $script:Top
             Get-ReportLine 'FAIL' | Should -BeNullOrEmpty
             Get-ReportLine 'OK' | Should -HaveCount 1
@@ -339,6 +360,16 @@ Describe 'Set-IpPartySchema -Verify: the task 038 checks' {
             Test-IpRowOwnerCensus
             Get-ReportLine 'FAIL' | Should -HaveCount 1
             @(Get-ReportLine 'FAIL')[0] | Should -BeLike "ESCALATION*2 $Table row(s) owned by something other than*owner(s): $Owner)"
+        }
+
+        It 'must fire: an ACCESS team named as the IP owner team owns an IP row; it is not an allowed owner (uac-r2 pass 1)' {
+            $decoy = 'bbbbbbbb-0000-4000-8000-0000000000a4'
+            $script:W.Teams.Add([pscustomobject]@{ teamid = $decoy; name = $IpOwnerTeamName; teamtype = 1; isdefault = $false; _businessunitid_value = $script:Top })
+            $script:W.Tables['sprk_ipfamily'].Add([pscustomobject]@{ id = 'x3'; _ownerid_value = $decoy })
+            Test-IpRowOwnerCensus
+            Get-ReportLine 'FAIL' | Should -HaveCount 1
+            @(Get-ReportLine 'FAIL')[0] | Should -BeLike "ESCALATION*1 sprk_ipfamily row(s) owned by something other than*owner(s): $decoy)"
+            @($script:Paths | Where-Object { $_ -like 'teams?*' }) | ForEach-Object { $_ | Should -BeLike '* and teamtype eq 0 and isdefault eq false' }
         }
 
         It 'must not fire: rows owned by the IP owner team and by Secure Record Owners; a table not created yet is NOT YET' {
