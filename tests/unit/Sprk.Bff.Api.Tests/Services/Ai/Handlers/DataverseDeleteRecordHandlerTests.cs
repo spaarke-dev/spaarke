@@ -99,7 +99,9 @@ public sealed class DataverseDeleteRecordHandlerTests : TypedToolHandlerTestFixt
     public static TheoryData<string, bool> WriterOnlyTablesAndApproval()
     {
         var data = new TheoryData<string, bool>();
-        foreach (var table in new[] { "sprk_signal", "sprk_decisionrecord", "sprk_budgetrevision", "sprk_invoicecorrection", "sprk_processingjob", "sprk_rulesimulation" })
+        foreach (var table in new[] { "sprk_signal", "sprk_decisionrecord", "sprk_budgetrevision", "sprk_invoicecorrection", "sprk_processingjob", "sprk_rulesimulation",
+            // spaarke-rules-engine-r1 task 418 (uac-r2 ruling A.1): registered for their columns, with the generic delete refused.
+            "sprk_policy", "sprk_policyversion" })
         {
             data.Add(table, true);
             data.Add(table, false);
@@ -145,6 +147,8 @@ public sealed class DataverseDeleteRecordHandlerTests : TypedToolHandlerTestFixt
     [InlineData("sprk_decisionrecord")]
     [InlineData("sprk_budgetrevision")]
     [InlineData("sprk_invoicecorrection")]
+    [InlineData("sprk_policy")]
+    [InlineData("sprk_policyversion")]
     public void TheMessage_IsPlainOffChat_AndTheModelsOnChat(string table)
     {
         var plain = RecordTableRules.RefuseWriterOnlyTableDelete(table)!;
@@ -153,6 +157,15 @@ public sealed class DataverseDeleteRecordHandlerTests : TypedToolHandlerTestFixt
         plain.Reason.Should().Be($"'{table}' records are changed only by Spaarke itself and can't be removed by this operation; nothing was removed. (record_delete.changed_only_by_its_writer)")
             .And.NotContain("Do NOT").And.NotContain("REJECTED");
         DataverseDeleteRecordHandler.ChangedOnlyByItsWriterChatMessage(table).Should().Contain("Do NOT retry this request");
+    }
+
+    [Theory(DisplayName = "418 (uac-r2 A.1): the chat refusal of a policy delete points at its administration page, not at signals")]
+    [InlineData("sprk_policy")]
+    [InlineData("SPRK_PolicyVersion")]
+    public void ThePolicyRefusal_PointsAtTheAdministrationPage(string table)
+    {
+        DataverseDeleteRecordHandler.ChangedOnlyByItsWriterChatMessage(table)
+            .Should().Contain("administration pages").And.Contain("Do NOT retry this request").And.NotContain("a signal by its evaluation");
     }
 
     [Fact(DisplayName = "048 fix 2 (D-204, must not fire): the chat delete tool still validates an ordinary table")]

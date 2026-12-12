@@ -348,6 +348,16 @@ public class RecordOwnerAssignmentCensusTests
             + "Docketing rule set with no record lookup, so its owner question is the row's own (RuleSetService.ContentOwnerContext: ForRow on the "
             + "hard-deny sprk_ruleset, the caller's object id as RequestedBy), asked of IRecordOwnershipResolver before any write; a refusal ends the "
             + "import with the resolver's own code and nothing is written (ReleaseImporterTests.OwnerRefused_NothingWritten). The answer is written with ApplyTo."),
+        // spaarke-rules-engine-r1 task 418: the docketing settings admin service (SystemAdmin + the docketing administrator marker).
+        new CensusEntry("DocketingSettingsService.cs", "sprk_policy", 1, Disposition.Routed,
+            "spaarke-rules-engine-r1 task 418: EnsureSeededAsync is the one DK-SETTINGS sprk_policy create, only when no Docketing-domain DK-SETTINGS "
+            + "policy exists (the seeder's fixed id, so a second policy is never made). The row has no record lookup, so it asks its own question "
+            + "(ForRow on sprk_policy, the caller as RequestedBy) of IRecordOwnershipResolver before any write; a refusal returns 409 "
+            + "owner_unresolved and nothing is written (DocketingSettingsServiceTests). The answer is written with ApplyTo."),
+        new CensusEntry("DocketingSettingsService.cs", "sprk_policyversion", 1, Disposition.Routed,
+            "spaarke-rules-engine-r1 task 418: CreateVersionAsync is the one settings-version create (the seeded v1 and each proposal, not in force "
+            + "until apply). It asks ForRow on sprk_policyversion with its policy (sprk_policy lookup) as the ownership parent and the caller as RequestedBy, refuses before any write (409 owner_unresolved), "
+            + "and writes the answer with ApplyTo."),
         new CensusEntry("ProcedureAssignmentService.cs", "sprk_policy", 1, Disposition.Routed,
             "ebilling-r1 task 089c: RecordRuleCreateAsync is the one record-rule sprk_policy create (a change rule's stage 2, after its set "
             + "exists). It asks the row's own question (ForChild: the record-scoped set is its parent, so the rule follows its record) with the "

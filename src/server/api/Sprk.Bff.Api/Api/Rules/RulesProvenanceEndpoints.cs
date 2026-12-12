@@ -1,6 +1,7 @@
 using Microsoft.AspNetCore.Mvc;
 using Sprk.Bff.Api.Api.Filters;
 using Sprk.Bff.Api.Infrastructure.Errors;
+using Sprk.Bff.Api.Services.Rules.Admin;
 using Sprk.Bff.Api.Services.Rules.Provenance;
 
 namespace Sprk.Bff.Api.Api.Rules;
@@ -10,7 +11,7 @@ namespace Sprk.Bff.Api.Api.Rules;
 //                                          assurance tier. The caller must be able to read the Task (the shared record-route filter, as
 //                                          GET /api/v1/events/{id}); one that cannot gets the uniform 404, byte-identical to an absent id.
 //   GET /api/rules/reports/by-version      per rule version, how many Tasks it created and how many are still open. Aggregate only; the
-//                                          existing administrator policy "SystemAdmin" (task 418 later adds the docketing-admin marker);
+//                                          existing administrator policy "SystemAdmin" and the docketing administrator marker (task 418, uac-r2 pass 1 item 5);
 //                                          the counts are the CALLER's own (uac-r2 absent-record rules): see ReportByVersionService.
 // 401 from authentication, 403 for a caller who is not allowed, ProblemDetails with a stable errorCode on every other refusal (ADR-019).
 // Logs carry ids and codes only (ADR-044, ADR-015).
@@ -37,6 +38,7 @@ public static partial class RulesEndpoints
 
         group.MapGet("/reports/by-version", GetReportByVersion)
             .RequireAuthorization("SystemAdmin")
+            .RequireDocketingAdministrator()
             .WithName("GetRulesReportByVersion")
             .WithSummary("Per rule version: the Tasks it created and how many are still open")
             .WithDescription("Aggregate only, for administrators. One row per (rule key, version, release). The counts are the caller's own: a Task the caller may not read is in no count. Optional ruleKey narrows the report to one rule.")

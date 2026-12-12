@@ -375,12 +375,12 @@ public class RecordTableRulesTests
         // ebilling-r1 task 164a-1 (uac-r2 Q6): an invoice line's generic create is refused; its update and delete are not.
         // ebilling-r1 DEF-061: and a Procedure Version, which only ProcedureService creates (registered for its writer-only publish stamp).
         // Consolidation task 062 (uac-r2 review): and the playbook run row, which only PlaybookRunRecordStore writes (registered for its two
-        // writer-only person columns).
+        // writer-only person columns). Task 418 (uac-r2 pass 1 item 2): and the policy and policy version (their rule columns).
         RecordTableRules.All.Where(r => r.GenericCreateOnlyRefused).Select(r => r.Table)
-            .Should().Equal("sprk_billingevent", "sprk_procedureversion", "sprk_playbookrun");
+            .Should().Equal("sprk_billingevent", "sprk_procedureversion", "sprk_playbookrun", "sprk_policy", "sprk_policyversion");
         RecordTableRules.All.Where(r => r.GenericCreateRefused).Select(r => r.Table)
             .Should().BeEquivalentTo("sprk_signal", "sprk_decisionrecord", "sprk_budgetrevision", "sprk_invoicecorrection", "sprk_processingjob", "sprk_rulesimulation", "sprk_billingevent",
-                "sprk_procedureversion", "sprk_playbookrun");
+                "sprk_procedureversion", "sprk_playbookrun", "sprk_policy", "sprk_policyversion");
 
         var line = RecordTableRules.Get("sprk_billingevent");
         line.CreatedOnlyByItsWriter.Should().BeFalse("the update and delete refusals read this flag alone");

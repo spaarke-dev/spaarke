@@ -27,6 +27,9 @@ public sealed partial class RecordCreationServicePipelineSeamTests
         { "sprk_invoicecorrection", "caller-webapi" }, { "sprk_invoicecorrection", "caller-mapped" }, { "sprk_invoicecorrection", "system" },
         { "sprk_processingjob", "caller-webapi" }, { "sprk_processingjob", "caller-mapped" }, { "sprk_processingjob", "system" },
         { "sprk_rulesimulation", "caller-webapi" }, { "sprk_rulesimulation", "caller-mapped" }, { "sprk_rulesimulation", "system" },
+        // spaarke-rules-engine-r1 task 418 (uac-r2 pass 1 item 2): registered for their rule columns only (GenericCreateOnlyRefused); the create stays refused.
+        { "sprk_policy", "caller-webapi" }, { "sprk_policy", "caller-mapped" }, { "sprk_policy", "system" },
+        { "sprk_policyversion", "caller-webapi" }, { "sprk_policyversion", "caller-mapped" }, { "sprk_policyversion", "system" },
     };
 
     [Theory(DisplayName = "042c fix round 4 (D-204, must fire): a create of a table only its writer creates is refused before any read, for the caller and the system principal")]

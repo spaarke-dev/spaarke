@@ -1455,10 +1455,11 @@ public class SecureBuRoleDepthAssertionTests
             ("sprk_ruleset", "prvReadsprk_ruleset"),
             ("sprk_policy", "prvReadsprk_Policy"),
             ("sprk_policyversion", "prvReadsprk_PolicyVersion"),
-            ("sprk_storedfile", "prvReadsprk_StoredFile"));
+            ("sprk_storedfile", "prvReadsprk_StoredFile"),
+            ("sprk_rulesimulation", "prvReadsprk_RuleSimulation"));
         SecureBuRoleDepthAssertion.RestrictedContentPrivileges.Select(e => e.LogicalName)
-            .Should().BeEquivalentTo(Sprk.Bff.Api.Services.Dataverse.RecordOwnershipResolver.RestrictedContentTables,
-                "the depth list guards the resolver's hard-deny tables, no more and no fewer");
+            .Should().BeEquivalentTo(Sprk.Bff.Api.Services.Dataverse.RecordOwnershipResolver.RestrictedContentTables.Append("sprk_rulesimulation"),
+                "the depth list guards the resolver's hard-deny tables, plus the docketing marker's table (rules-engine task 418, uac-r2 pass 1 item 1), no more and no fewer");
         SecureBuRoleDepthAssertion.GuardedPrivileges.Should().NotIntersectWith(
             SecureBuRoleDepthAssertion.RestrictedContentPrivileges.Select(e => e.PrivilegeName));
         SecureBuRoleDepthCensusBuilder.CensusPrivilegeNames(SecureRecordOwnerRoleSet.Embedded)

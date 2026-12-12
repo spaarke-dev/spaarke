@@ -8,6 +8,7 @@ using Spaarke.Rules.Evaluation;
 using Spaarke.Rules.Explanation;
 using Spaarke.Rules.Plans;
 using Sprk.Bff.Api.Infrastructure.Dataverse;
+using Sprk.Bff.Api.Services.Rules.Admin;
 using Sprk.Bff.Api.Services.Rules.Evaluation;
 using Sprk.Bff.Api.Services.Rules.Facts;
 using Sprk.Bff.Api.Services.Rules.Store;
@@ -107,6 +108,7 @@ internal sealed class InteractiveRulesService
     private readonly RunRecorder _runs;
     private readonly TimeProvider _time;
     private readonly ILogger<InteractiveRulesService> _logger;
+    private readonly DocketingRunSettingsLoader? _settings;
 
     public InteractiveRulesService(
         IGenericEntityService entities,
@@ -115,7 +117,8 @@ internal sealed class InteractiveRulesService
         IPlanExecutor executor,
         RunRecorder runs,
         TimeProvider time,
-        ILogger<InteractiveRulesService> logger)
+        ILogger<InteractiveRulesService> logger,
+        DocketingRunSettingsLoader? settings = null)
     {
         _entities = entities ?? throw new ArgumentNullException(nameof(entities));
         _facts = facts ?? throw new ArgumentNullException(nameof(facts));
@@ -124,6 +127,7 @@ internal sealed class InteractiveRulesService
         _runs = runs ?? throw new ArgumentNullException(nameof(runs));
         _time = time ?? throw new ArgumentNullException(nameof(time));
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
+        _settings = settings;
     }
 
     /// <summary>Evaluates the Action and explains every intent. Writes nothing.</summary>
@@ -273,6 +277,25 @@ internal sealed class InteractiveRulesService
     {
         var right = request.RightId;
         var runId = RunRecorder.RunIdFor(actionId, right, PassKey);
+
+        // The settings version in force is recorded on the run, as the job records it (uac-r2 pass 1, 418b); "none" only when no settings
+        // service is registered. Settings that cannot be read stop the commit before the run is written. The gates of that version are not
+        // applied on this path yet: the executor was resolved with the service (known limit K1, a precondition of enabling commit).
+        string settingsVersion;
+        try
+        {
+            settingsVersion = _settings is null
+                ? EvaluateActionJobHandler.UnversionedSettings
+                : await _settings.CurrentVersionAsync(ct).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+        {
+            _logger.LogWarning("[RULES-INTERACTIVE] action {ActionId}: the docketing settings could not be read ({ExceptionType}); nothing was committed.",
+                actionId, ex.GetType().Name);
+            return (null, new InteractiveRefusal(StatusCodes.Status503ServiceUnavailable, InteractiveCodes.RunUnavailable,
+                "The docketing settings cannot be read now. Try again.", EvaluateActionJobHandler.SettingsUnavailableCode));
+        }
+
         var seed = new RulesRunState
         {
             RunId = runId,
@@ -309,8 +332,10 @@ internal sealed class InteractiveRulesService
             return (null, RunConflict());
         }
 
+        // A run that began executing keeps the version it recorded; a new one records the version in force now.
+        var runSettingsVersion = state.Execution is not null && !string.IsNullOrEmpty(state.SettingsVersion) ? state.SettingsVersion : settingsVersion;
         var request0 = new PlanExecutionRequest(
-            runId, actionId, right, request.FamilyId, current.ReleaseId, EvaluateActionJobHandler.UnversionedSettings, correlationId, current.Plan);
+            runId, actionId, right, request.FamilyId, current.ReleaseId, runSettingsVersion, correlationId, current.Plan);
 
         if (RunRecorder.IsComplete(start.PriorStatus))
         {
@@ -328,7 +353,7 @@ internal sealed class InteractiveRulesService
                 state.FactSource = current.Facts.Source.ToString();
                 state.FactContractVersion = current.Facts.ContractVersion;
                 state.UnknownFacts = current.Facts.UnknownFacts.ToList() is { Count: > 0 } unknown ? unknown : null;
-                state.SettingsVersion = EvaluateActionJobHandler.UnversionedSettings;
+                state.SettingsVersion = runSettingsVersion;
                 state.ReleaseId = current.ReleaseId;
                 state.ReleaseContentHash = current.ReleaseContentHash;
                 state.EngineVersion = EvaluateActionJobHandler.EngineVersion;

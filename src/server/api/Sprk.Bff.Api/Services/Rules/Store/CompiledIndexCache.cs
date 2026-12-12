@@ -33,7 +33,7 @@ public sealed class CompiledIndexCache
         Entry entry;
         lock (_gate)
         {
-            if (!_entries.TryGetValue(key.Tenant, out entry!) || entry.Key != key)
+            if (!_entries.TryGetValue(key.Tenant, out entry!) || (entry.Key != key && !ServesUnversioned(entry, key)))
             {
                 // The build does not belong to the first caller: it must not stop when that caller's request is cancelled.
                 var created = new Entry(key, new Lazy<Task<CompiledRuleIndex>>(() =>
@@ -77,6 +77,23 @@ public sealed class CompiledIndexCache
             _entries.Remove(tenant);
         }
     }
+
+    /// <summary>
+    /// The settings version of a caller that loads no settings (the interactive, provenance and office-notice paths; equal to
+    /// <c>EvaluateActionJobHandler.UnversionedSettings</c>, pinned by a test).
+    /// </summary>
+    public const string UnversionedSettings = "none";
+
+    /// <summary>
+    /// True when an unversioned request (<see cref="UnversionedSettings"/>) can be served by the tenant's index of the same release and
+    /// content under a real settings version (task 418). The compiled index does not depend on the settings (they are applied when a run
+    /// executes), so the two are the same index; without this the one-entry cache would rebuild each time an evaluation job (versioned)
+    /// and an interactive request (unversioned) alternate. A versioned request is never served an index of another version.
+    /// </summary>
+    private static bool ServesUnversioned(Entry entry, CompiledIndexKey key) =>
+        string.Equals(key.SettingsVersion, UnversionedSettings, StringComparison.Ordinal)
+        && string.Equals(entry.Key.ReleaseId, key.ReleaseId, StringComparison.Ordinal)
+        && string.Equals(entry.Key.ContentHash, key.ContentHash, StringComparison.Ordinal);
 
     private sealed record Entry(CompiledIndexKey Key, Lazy<Task<CompiledRuleIndex>> Index);
 }

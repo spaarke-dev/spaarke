@@ -6,8 +6,14 @@ using FluentAssertions;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection.Extensions;
+using Microsoft.Extensions.Logging.Abstractions;
+using Moq;
+using Sprk.Bff.Api.Infrastructure.ExternalAccess;
 using Sprk.Bff.Api.Services.Ai.Context;
+using Sprk.Bff.Api.Services.Dataverse;
+using Sprk.Bff.Api.Services.Rules.Admin;
 using Sprk.Bff.Api.Services.Rules.Release;
 using Sprk.Bff.Api.Services.Rules.Store;
 using Sprk.Bff.Api.Services.Signals;
@@ -29,6 +35,19 @@ public sealed class RulesHostFixture : AdminSurfaceHostFixture
     /// <summary>The systemuser the caller resolves to; null = the caller has no active systemuser.</summary>
     public Guid? CallerSystemUser { get; set; } = RulesStoreRig.ActingUser;
 
+    /// <summary>The caller's docketing administrator privilege, as Dataverse answers it (task 418). Held by default.</summary>
+    internal DocketingPrivilegeProbe Probe { get; } = new();
+
+    /// <summary>The caller's role assignments (uac-r2 K4): by default the caller holds the Docketing administrator role directly.</summary>
+    internal Sprk.Bff.Api.Tests.Services.Rules.Admin.DocketingRoleWorld Roles { get; set; } = DirectAdministrator();
+
+    private static Sprk.Bff.Api.Tests.Services.Rules.Admin.DocketingRoleWorld DirectAdministrator() =>
+        new Sprk.Bff.Api.Tests.Services.Rules.Admin.DocketingRoleWorld()
+            .Assign(RulesStoreRig.ActingUser, Sprk.Bff.Api.Tests.Services.Rules.Admin.DocketingRoleWorld.DocketingRootRole);
+
+    /// <summary>The settings policy rows (task 418): <c>sprk_policy</c>, <c>sprk_policyversion</c>, <c>sprk_rulesimulation</c>.</summary>
+    internal RuleSetFake SettingsRows { get; private set; } = new();
+
     protected override void ConfigureWebHost(IWebHostBuilder builder)
     {
         base.ConfigureWebHost(builder);
@@ -40,6 +59,20 @@ public sealed class RulesHostFixture : AdminSurfaceHostFixture
             services.AddScoped(_ => Rig.Store);
             services.RemoveAll<ICallerSystemUserResolver>();
             services.AddSingleton<ICallerSystemUserResolver>(new StubResolver(this));
+            services.RemoveAll<CallerRecordAccessProbe>();
+            services.AddSingleton<CallerRecordAccessProbe>(Probe);
+            services.RemoveAll<DocketingAdminRoleGrant>();
+            services.AddScoped(_ => Roles.Grant(() => CallerSystemUser));
+            services.RemoveAll<DocketingSettingsService>();
+            services.AddScoped(_ =>
+            {
+                var owners = new Mock<IRecordOwnershipResolver>();
+                owners.Setup(o => o.ResolveOwnerAsync(It.IsAny<RecordOwnershipContext>(), It.IsAny<CancellationToken>()))
+                    .ReturnsAsync(RecordOwnerResolution.Owned(Guid.Parse("7e470000-0000-4000-8000-000000000418")));
+                return new DocketingSettingsService(
+                    new DocketingSettingsStore(SettingsRows.Service), SettingsRows.Service, Rig.Store, Rig.Cache, owners.Object,
+                    new AdminAuditWriter(NullLogger<AdminAuditWriter>.Instance), Rig.Time, NullLogger<DocketingSettingsService>.Instance);
+            });
         });
     }
 
@@ -49,7 +82,10 @@ public sealed class RulesHostFixture : AdminSurfaceHostFixture
     public void ResetRules()
     {
         Rig = new RulesStoreRig();
+        SettingsRows = new RuleSetFake();
         CallerSystemUser = RulesStoreRig.ActingUser;
+        Probe.Reset();
+        Roles = DirectAdministrator();
         Reset();
     }
 
@@ -59,6 +95,34 @@ public sealed class RulesHostFixture : AdminSurfaceHostFixture
             Task.FromResult(fixture.CallerSystemUser is { } id
                 ? CallerSystemUserResolution.Resolved(id.ToString("D"))
                 : CallerSystemUserResolution.Unresolved("no-matching-systemuser"));
+    }
+}
+
+/// <summary>The caller's answer to the docketing administrator privilege (task 418), recording every question asked.</summary>
+internal sealed class DocketingPrivilegeProbe : CallerRecordAccessProbe
+{
+    public DocketingPrivilegeProbe()
+        : base(new HttpClient(), new ConfigurationBuilder().Build(), NullLogger<CallerRecordAccessProbe>.Instance)
+    {
+    }
+
+    public CallerPrivilegeAnswer Answer { get; set; } = CallerPrivilegeAnswer.Held;
+
+    public Exception? Throws { get; set; }
+
+    public List<string> Asked { get; } = [];
+
+    public void Reset()
+    {
+        Answer = CallerPrivilegeAnswer.Held;
+        Throws = null;
+        Asked.Clear();
+    }
+
+    public override Task<CallerPrivilegeAnswer> CallerPrivilegeAnswerAsync(string? callerBearerToken, string privilegeName, CancellationToken ct = default)
+    {
+        Asked.Add(privilegeName);
+        return Throws is { } ex ? Task.FromException<CallerPrivilegeAnswer>(ex) : Task.FromResult(Answer);
     }
 }
 
@@ -130,7 +194,49 @@ public sealed class ReleaseImportAuthTests : IClassFixture<RulesHostFixture>
         (await ErrorCodeOf(response)).Should().Be("rules.release.none_applied");
     }
 
-    [Fact(DisplayName = "Import: an administrator with no active Dataverse user is refused 403 (the acting user is required); nothing is written")]
+    [Theory(DisplayName = "Marker (task 418, must-fire): a platform administrator without the docketing privilege is forbidden; nothing is touched")]
+    [MemberData(nameof(Routes))]
+    public async Task AdministratorWithoutTheDocketingPrivilege_IsForbidden(string method, string url)
+    {
+        _fixture.Probe.Answer = Sprk.Bff.Api.Infrastructure.ExternalAccess.CallerPrivilegeAnswer.NotHeld;
+        using var client = _fixture.CreateCaller(["SystemAdmin"]);
+
+        var response = await client.SendAsync(Request(method, url));
+
+        response.StatusCode.Should().Be(HttpStatusCode.Forbidden);
+        (await ErrorCodeOf(response)).Should().Be(DocketingAdminMarker.NotDocketingAdministrator);
+        _fixture.Probe.Asked.Should().Equal(DocketingAdminMarker.PrivilegeName);
+        NothingTouched();
+    }
+
+    [Theory(DisplayName = "Marker (task 418, must-fire): a privilege check that faults is 403 system_failure; nothing is touched")]
+    [MemberData(nameof(Routes))]
+    public async Task APrivilegeFault_IsForbiddenAsASystemFailure(string method, string url)
+    {
+        _fixture.Probe.Answer = Sprk.Bff.Api.Infrastructure.ExternalAccess.CallerPrivilegeAnswer.Faulted;
+        using var client = _fixture.CreateCaller(["SystemAdmin"]);
+
+        var response = await client.SendAsync(Request(method, url));
+
+        response.StatusCode.Should().Be(HttpStatusCode.Forbidden);
+        (await ErrorCodeOf(response)).Should().Be(DocketingAdminMarker.SystemFailure);
+        NothingTouched();
+    }
+
+    [Theory(DisplayName = "Marker (task 418, must-fire): a non-administrator who holds the docketing privilege is still forbidden, before the probe")]
+    [MemberData(nameof(Routes))]
+    public async Task NonAdministratorWithThePrivilege_IsForbidden(string method, string url)
+    {
+        using var client = _fixture.CreateCaller(["User"]);
+
+        var response = await client.SendAsync(Request(method, url));
+
+        response.StatusCode.Should().Be(HttpStatusCode.Forbidden);
+        _fixture.Probe.Asked.Should().BeEmpty("the administrator policy refuses first");
+        NothingTouched();
+    }
+
+    [Fact(DisplayName = "Import: an administrator with no active Dataverse user is refused 403 (uac-r2 K4: the direct-role check cannot resolve the caller, so the marker refuses first, fail closed); nothing is written")]
     public async Task NoSystemUser_Forbidden()
     {
         _fixture.CallerSystemUser = null;
@@ -139,7 +245,9 @@ public sealed class ReleaseImportAuthTests : IClassFixture<RulesHostFixture>
         var response = await client.PostAsync(ImportUrl, Form(RulesReleaseFiles.OnDiskBundle, RulesReleaseFiles.Manifest));
 
         response.StatusCode.Should().Be(HttpStatusCode.Forbidden);
-        (await ErrorCodeOf(response)).Should().Be("rules.release.caller_unresolved");
+        // Before K4 the route's own acting-user check answered rules.release.caller_unresolved; the docketing administrator marker now resolves
+        // the caller to read their own role assignments, and an unresolved caller is a system failure there (403, fail closed).
+        (await ErrorCodeOf(response)).Should().Be(DocketingAdminMarker.SystemFailure);
         _fixture.Rig.RuleSets.Writes.Should().Be(0);
         _fixture.Rig.Files.Gateway.Names.Should().BeEmpty();
     }
@@ -280,6 +388,8 @@ public sealed class ReleaseImportAuthTests : IClassFixture<RulesHostFixture>
         var source = File.ReadAllText(Path.Combine(RepoRoot(), "src", "server", "api", "Sprk.Bff.Api", "Api", "Rules", "RulesStoreEndpoints.cs"));
 
         source.Split("RequireAuthorization(\"SystemAdmin\")").Length.Should().Be(3, "two routes, each behind the administrator policy");
+        System.Text.RegularExpressions.Regex.Matches(source, @"\.RequireAuthorization\(""SystemAdmin""\)\s*\.RequireDocketingAdministrator\(\)").Count
+            .Should().Be(2, "task 418: both routes carry the docketing administrator marker right after the policy");
         source.Should().NotContain("AllowAnonymous");
     }
 
