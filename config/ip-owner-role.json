@@ -17,21 +17,21 @@
       "logicalName": "sprk_ipfamily",
       "privilegeName": "prvReadsprk_ipfamily",
       "reason": "The family root. Its non-secure owner is this team in the record-first unit (RecordOwnershipResolver.IpOwnerTableSet, task 038), in place of the unit's default team, which holds no IP privilege.",
-      "evidence": "The privilege name follows config/secure-record-owner-role.json, whose entry for the same table was checked against metadata (the schema name is lower case). The DEV probe of 2026-12-11 (notes/task-038-probe-evidence-2026-12-11.md) showed Dataverse refuses an owner team without Read on the IP tables; the read-back with the real role is ง8 of the task 038 design.",
+      "evidence": "The privilege name follows config/secure-record-owner-role.json, whose entry for the same table was checked against metadata (the schema name is lower case). The DEV probe of 2026-12-11 (notes/task-038-probe-evidence-2026-12-11.md) showed Dataverse refuses an owner team without Read on the IP tables; the read-back with the real role is ยง8 of the task 038 design.",
       "addedBy": "spaarke-ip-module-r1 task 038"
     },
     {
       "logicalName": "sprk_ipright",
       "privilegeName": "prvReadsprk_ipright",
       "reason": "A right under a family; its non-secure owner is this team in the family's unit (task 038).",
-      "evidence": "The privilege name follows config/secure-record-owner-role.json, whose entry for the same table was checked against metadata (the schema name is lower case). The DEV probe of 2026-12-11 (notes/task-038-probe-evidence-2026-12-11.md) showed Dataverse refuses an owner team without Read on the IP tables; the read-back with the real role is ง8 of the task 038 design.",
+      "evidence": "The privilege name follows config/secure-record-owner-role.json, whose entry for the same table was checked against metadata (the schema name is lower case). The DEV probe of 2026-12-11 (notes/task-038-probe-evidence-2026-12-11.md) showed Dataverse refuses an owner team without Read on the IP tables; the read-back with the real role is ยง8 of the task 038 design.",
       "addedBy": "spaarke-ip-module-r1 task 038"
     },
     {
       "logicalName": "sprk_iprightlink",
       "privilegeName": "prvReadsprk_iprightlink",
       "reason": "A link between rights; its non-secure owner is this team in the family's unit (task 038).",
-      "evidence": "The privilege name follows config/secure-record-owner-role.json, whose entry for the same table was checked against metadata (the schema name is lower case). The DEV probe of 2026-12-11 (notes/task-038-probe-evidence-2026-12-11.md) showed Dataverse refuses an owner team without Read on the IP tables; the read-back with the real role is ง8 of the task 038 design.",
+      "evidence": "The privilege name follows config/secure-record-owner-role.json, whose entry for the same table was checked against metadata (the schema name is lower case). The DEV probe of 2026-12-11 (notes/task-038-probe-evidence-2026-12-11.md) showed Dataverse refuses an owner team without Read on the IP tables; the read-back with the real role is ยง8 of the task 038 design.",
       "addedBy": "spaarke-ip-module-r1 task 038"
     },
     {
@@ -45,28 +45,28 @@
       "logicalName": "sprk_ipinventorlink",
       "privilegeName": "prvReadsprk_ipinventorlink",
       "reason": "An inventor's link to a right; its non-secure owner is this team in the family's unit (task 038).",
-      "evidence": "The privilege name follows config/secure-record-owner-role.json, whose entry for the same table was checked against metadata (the schema name is lower case). The DEV probe of 2026-12-11 (notes/task-038-probe-evidence-2026-12-11.md) showed Dataverse refuses an owner team without Read on the IP tables; the read-back with the real role is ง8 of the task 038 design.",
+      "evidence": "The privilege name follows config/secure-record-owner-role.json, whose entry for the same table was checked against metadata (the schema name is lower case). The DEV probe of 2026-12-11 (notes/task-038-probe-evidence-2026-12-11.md) showed Dataverse refuses an owner team without Read on the IP tables; the read-back with the real role is ยง8 of the task 038 design.",
       "addedBy": "spaarke-ip-module-r1 task 038"
     },
     {
       "logicalName": "sprk_ipownership",
       "privilegeName": "prvReadsprk_ipownership",
       "reason": "An ownership row under a right or family; its non-secure owner is this team in the family's unit (task 038).",
-      "evidence": "The privilege name follows config/secure-record-owner-role.json, whose entry for the same table was checked against metadata (the schema name is lower case). The DEV probe of 2026-12-11 (notes/task-038-probe-evidence-2026-12-11.md) showed Dataverse refuses an owner team without Read on the IP tables; the read-back with the real role is ง8 of the task 038 design.",
+      "evidence": "The privilege name follows config/secure-record-owner-role.json, whose entry for the same table was checked against metadata (the schema name is lower case). The DEV probe of 2026-12-11 (notes/task-038-probe-evidence-2026-12-11.md) showed Dataverse refuses an owner team without Read on the IP tables; the read-back with the real role is ยง8 of the task 038 design.",
       "addedBy": "spaarke-ip-module-r1 task 038"
     },
     {
       "logicalName": "sprk_iptrademarkclass",
       "privilegeName": "prvReadsprk_iptrademarkclass",
       "reason": "A trademark class under a right; its non-secure owner is this team in the family's unit (task 038).",
-      "evidence": "The privilege name follows config/secure-record-owner-role.json, whose entry for the same table was checked against metadata (the schema name is lower case). The DEV probe of 2026-12-11 (notes/task-038-probe-evidence-2026-12-11.md) showed Dataverse refuses an owner team without Read on the IP tables; the read-back with the real role is ง8 of the task 038 design.",
+      "evidence": "The privilege name follows config/secure-record-owner-role.json, whose entry for the same table was checked against metadata (the schema name is lower case). The DEV probe of 2026-12-11 (notes/task-038-probe-evidence-2026-12-11.md) showed Dataverse refuses an owner team without Read on the IP tables; the read-back with the real role is ยง8 of the task 038 design.",
       "addedBy": "spaarke-ip-module-r1 task 038"
     },
     {
       "logicalName": "sprk_ipdesignitem",
       "privilegeName": "prvReadsprk_ipdesignitem",
       "reason": "A design item under a right; its non-secure owner is this team in the family's unit (task 038).",
-      "evidence": "The privilege name follows config/secure-record-owner-role.json, whose entry for the same table was checked against metadata (the schema name is lower case). The DEV probe of 2026-12-11 (notes/task-038-probe-evidence-2026-12-11.md) showed Dataverse refuses an owner team without Read on the IP tables; the read-back with the real role is ง8 of the task 038 design.",
+      "evidence": "The privilege name follows config/secure-record-owner-role.json, whose entry for the same table was checked against metadata (the schema name is lower case). The DEV probe of 2026-12-11 (notes/task-038-probe-evidence-2026-12-11.md) showed Dataverse refuses an owner team without Read on the IP tables; the read-back with the real role is ยง8 of the task 038 design.",
       "addedBy": "spaarke-ip-module-r1 task 038"
     },
     {
