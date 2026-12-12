@@ -32,7 +32,7 @@
 - Rules 409a/413a-3/418 complete (merged into the rules branch). 406 precondition binding (confirmer only; option 1 run-row store).
 
 ## Issues this session
-#4179 (fixing), #4182 (filed), #4183 (two causes; see questions 2–3; access rule stays fail-closed), #4187 (delete cascades to children, owner rule).
+#4179 (PR #4196), #4182 (filed), #4198 (Front Door claim: owner team + members team + team-admin screen; owner schedules), #4183 (two causes; see questions 2–3; access rule stays fail-closed), #4187 (delete cascades to children, owner rule).
 
 ## Notice list
 - **BEFORE / LIVE / GATE:** specialist-legal-agents a9bd8869, mcp-r2 d05d2f6b, field-mapping b58f031d, word-add-in 62e28201, intake-r1 9e0e5cb3, ebilling 04b9d03a, consolidation eb6b8a72, doc-twins 31d5d378, rules-engine d24ab78c, messaging-r4 8e5ba0a4, bff-performance-r1 e7d45967.
