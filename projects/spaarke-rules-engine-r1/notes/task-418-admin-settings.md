@@ -392,3 +392,38 @@ within the caller's own Dataverse Delete privilege.
   Removing the delete-only flag from `sprk_policyversion`: the split test and its control fail (2). Restored: 5 of 5 pass.
 - **Gates.** Format verify on the changed C# files: clean. Focused set (DocketingAdminRoleGrant, Auth.Rules, PolicyRuleColumns, the chat delete
   tool, RecordTableRules, SecureChildOwnershipAiToolTests, WriterOnly): 1,786 passed, 0 failed. FULL ArchTests: 3,422 passed, 0 failed.
+
+## uac-r2 pass 2 on 418 (FIX, three items) (2026-12-12)
+
+- **F4-1:** `sprk_policyversion.sprk_authoredby` (`DocketingSettingsStore.AuthoredByColumn`) is writer-only. A playbook's Update Record node
+  or output mapping, or the chat or child-records update, could otherwise rewrite who authored a DK-SETTINGS version, which the settings-versions
+  route and the ontology history (`OntologyAdminRulesService`) show. The final version column set (A.2 table) gains `sprk_authoredby`. Tests:
+  key-form rows in `PolicyRuleColumnsWriterOnlyTests` (all identities, Update Record node, output mapping) and a chat/child-records row.
+  Seeding: removing it from the registry fails 13.
+- **K-3:** `DocketingAdminRoleGrant` requires `roleprivileges.privilegedepthmask` = `OrganizationDepthMask` (8, Dataverse's Organization /
+  Global) on the user's own role. A role held directly that grants the privilege lower (the restricted-content owner role, Read at Basic; a role
+  at Deep) is not an administrator. Tests: unit (Basic and Deep direct holders NotHeld; the Organization holder and its child-BU copy Held; the
+  query pins the depth condition and the mask value) and auth (an administrator holding the restricted-content role directly is 403
+  `not_docketing_admin` on every settings route). Seeding: dropping the depth condition fails 2 unit, 4 auth and the query pin.
+- **K-5:** an apply now stamps the replaced version's `InForceTo` FIRST and the new version's `InForceFrom` last, each only when not already
+  set, so a new version with no `InForceFrom` stays the single marker of stamps owed. A stamp failure after the pointer moved is 503
+  `rules.settings.stamps_pending` ("in force; apply again"), not a 500. An apply that finds the pointer on a version with no `InForceFrom`
+  completes its stamps first (`CompleteStampsAsync`; the replaced version is the highest-numbered earlier version with `InForceFrom`,
+  `DocketingSettingsStore.ReadPreviouslyInForceAsync`). A retry of that same apply then answers as applied; any other proposal answers 409
+  `stale_proposal`, because when the earlier apply happened is unknown (fail closed; a new proposal applies normally). The Applied audit entry
+  is now written when the pointer moves, before the stamps. Tests: the InForceFrom write fails (503, the pointer moved, the replaced version is
+  stamped; the retry completes and answers applied, an existing stamp is not rewritten, a third apply is the ordinary 409); the replaced
+  version's write fails (503; the retry completes both); a half-done apply found by a different proposal (stamps completed, that proposal 409,
+  not applied). Seeding: the service and store at the previous commit fail all 3.
+
+### Pass 2 notes only
+
+- **K-1, ruling B's scope:** B covers the paths where the BFF reads app-only: met by the refusals built plus #4179 (the Query Dataverse node
+  now runs as the caller). The chat read tools run as the caller (OBO), so a docketing administrator sees there what Dataverse gives them
+  natively: the access the owner chose with Organization. Safety rests on condition (e): stored counts and names exclude secure items. No chat
+  refusal is required.
+- **K-2:** System Administrator and System Customizer pass the marker by design; task 701 checks this live. Since K-3 the direct grant must be
+  at Organization depth: System Administrator holds every privilege at Organization. Whether the System Customizer role holds
+  `prvReadsprk_RuleSimulation` at Organization (not Basic) is not established here, so 701 must confirm it; if it does not, System Customizer
+  does not pass.
+- **K-4:** see task 700.
