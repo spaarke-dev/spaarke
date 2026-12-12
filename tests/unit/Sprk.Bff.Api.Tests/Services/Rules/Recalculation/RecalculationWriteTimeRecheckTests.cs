@@ -552,12 +552,13 @@ public class RecalculationWriteTimeRecheckTests
         rolledBack.Items.Should().OnlyContain(i => i.State == RecalculationItemState.HeldSecureWaiting);
     }
 
-    [Fact]
-    public async Task Pass2K1_MustFire_AnActionThatBecameSecureAfterCompute_IsWrittenNothingAndClaimedNothing()
+    [Theory]
+    [MemberData(nameof(SecureShapes))]
+    public async Task Pass2K1_MustFire_AnActionThatBecameSecureAfterCompute_IsWrittenNothingAndClaimedNothing(string shape)
     {
         var world = await DocketAsync();
         var set = await world.ComputeAsync(RunA, V2(), W.Release2);
-        MakeSecure(world, W.Action, "Restricted");
+        MakeSecure(world, W.Action, shape);
         var rows = world.EngineRows.Count;
 
         var applied = await world.Service().ApplyAsync(set, null, CancellationToken.None);
@@ -568,13 +569,14 @@ public class RecalculationWriteTimeRecheckTests
         world.EngineRows.Should().HaveCount(rows);
     }
 
-    [Fact]
-    public async Task Pass2K1_MustFire_AnActionThatBecameSecureAfterApply_IsNotRolledBack()
+    [Theory]
+    [MemberData(nameof(SecureShapes))]
+    public async Task Pass2K1_MustFire_AnActionThatBecameSecureAfterApply_IsNotRolledBack(string shape)
     {
         var world = await DocketAsync();
         var set = await world.ComputeAsync(RunA, V2(), W.Release2);
         await world.Service().ApplyAsync(set, null, CancellationToken.None);
-        MakeSecure(world, W.Action, "Restricted");
+        MakeSecure(world, W.Action, shape);
         var updates = world.Updates.Count;
 
         var rolledBack = await world.Rollback().RollbackAsync(set, RollbackRun, null, CancellationToken.None);
