@@ -349,7 +349,7 @@ public sealed class BinderFaultStatusTests
             }));
         }
 
-        /// <summary>The fixture whose identity store and doubles the host uses; its own host is never built.</summary>
+        /// <summary>The fixture whose identity store and doubles the host uses; its own host is never built. Never call CreateClient or Services on it; use <c>Server</c> or the doubles.</summary>
         public ExternalAccessContractFixture State { get; }
 
         /// <summary>The workforce resolver of the current test (strict: unset throws).</summary>

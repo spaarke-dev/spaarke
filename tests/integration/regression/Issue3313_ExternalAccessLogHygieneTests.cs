@@ -354,7 +354,7 @@ public sealed class Issue3313_ExternalAccessLogHygieneTests
                 logging.AddProvider(Logs).AddFilter<CapturingLoggerProvider>(null, LogLevel.Trace)));
         }
 
-        /// <summary>The fixture whose doubles the host uses; its own host is never built.</summary>
+        /// <summary>The fixture whose doubles the host uses; its own host is never built. Never call CreateClient or Services on it; use <c>Server</c> or the doubles.</summary>
         public ExternalTodoScopeTestFixture State { get; }
 
         /// <summary>Every entry the host wrote since the current test began.</summary>

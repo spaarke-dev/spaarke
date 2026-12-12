@@ -324,7 +324,7 @@ public sealed class Issue3232_BriefingAppliesSavedPreferencesTests
             Register(Logs.Clear);
         }
 
-        /// <summary>The factory whose doubles and records the tests read and set; its own host is never built.</summary>
+        /// <summary>The factory whose doubles and records the tests read and set; its own host is never built. Never call CreateClient or Services on it; use <c>Server</c> or the doubles.</summary>
         public BriefingProgramHostFactory Briefing { get; }
 
         /// <summary>The one host, derived from <see cref="Briefing"/> in this constructor.</summary>

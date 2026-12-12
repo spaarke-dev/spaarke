@@ -282,7 +282,7 @@ public sealed class LicensedFirstSignInHintTests
             }));
         }
 
-        /// <summary>The fixture whose identity store and doubles the host uses; its own host is never built.</summary>
+        /// <summary>The fixture whose identity store and doubles the host uses; its own host is never built. Never call CreateClient or Services on it; use <c>Server</c> or the doubles.</summary>
         public ExternalAccessContractFixture State { get; }
 
         /// <summary>The one host, derived from <see cref="State"/> in this constructor.</summary>
