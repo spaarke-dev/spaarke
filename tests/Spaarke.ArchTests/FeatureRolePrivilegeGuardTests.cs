@@ -730,16 +730,21 @@ public class FeatureRolePrivilegeGuardTests
             ],
             [],
             "tests/Spaarke.ArchTests/ProcessingJobRoleGuardTests.cs"),
-        // #4168: notification outbox rows are read and written by the BFF as the app only, and no client reads them, so no person role
-        // holds any privilege on the table (removals gap NOTIFICATIONOUTBOX-4168). Assign is in the Assign rule above.
-        new("Notification outbox (sprk_notificationoutbox): no person role holds any privilege; the BFF reads and writes the rows as the "
-            + "app (#4168)",
+        // #4168: notification outbox rows are written by the BFF as the app only (removals gap NOTIFICATIONOUTBOX-4168), so no person
+        // role holds a write on the table, with no exception (Assign is also in the Assign rule above, which excepts AI Analysis Admin).
+        new("Notification outbox (sprk_notificationoutbox) Create, Write, Delete, Append, AppendTo, Assign and Share: no person role; "
+            + "the BFF writes the rows as the app (#4168)",
             [
-                "prvCreatesprk_notificationoutbox", "prvReadsprk_notificationoutbox", "prvWritesprk_notificationoutbox",
-                "prvDeletesprk_notificationoutbox", "prvSharesprk_notificationoutbox", "prvAppendsprk_notificationoutbox",
-                "prvAppendTosprk_notificationoutbox",
+                "prvCreatesprk_notificationoutbox", "prvWritesprk_notificationoutbox", "prvDeletesprk_notificationoutbox",
+                "prvAppendsprk_notificationoutbox", "prvAppendTosprk_notificationoutbox", "prvAssignsprk_notificationoutbox",
+                "prvSharesprk_notificationoutbox",
             ],
             [],
+            "src/server/api/Sprk.Bff.Api/Services/Notifications/OutboxService.cs"),
+        // #4168: OutboxService sets the recipient as the row's owner, and Dataverse refuses an owner with no Read on the table, so
+        // Spaarke Core User keeps Read, at Basic (MustNotExceed below). No other person role reads the table.
+        new("Notification outbox (sprk_notificationoutbox) Read: Spaarke Core User only, at Basic, so the recipient can own the row (#4168)",
+            ["prvReadsprk_notificationoutbox"], [Core],
             "src/server/api/Sprk.Bff.Api/Services/Notifications/OutboxService.cs"),
     ];
 
@@ -754,6 +759,11 @@ public class FeatureRolePrivilegeGuardTests
         new("Thread Read stays at Basic: record threads are read through the record's team, Direct threads are private by ownership and share",
             ["prvReadsprk_CommunicationThread"], "Basic", [Core, Basic],
             "docs/architecture/DATAVERSE-WRITE-PATH-ARCHITECTURE.md:180; " + Bff + "Services/Communication/CommunicationThreadReadService.cs:1260-1275"),
+        // #4168: Read Basic is required for the recipient to own the row; deeper would let a user read other users' notices.
+        new("Notification outbox Read stays at Basic: Read Basic is required for the recipient to own the row, and no one reads another "
+            + "user's notices (#4168)",
+            ["prvReadsprk_notificationoutbox"], "Basic", [Core],
+            Bff + "Services/Notifications/OutboxService.cs"),
     ];
 
     /// <summary>Each (role, privilege) of a rule's roles that is held deeper than the rule's ceiling (an unknown level counts as deeper).</summary>
@@ -1356,6 +1366,55 @@ public class FeatureRolePrivilegeGuardTests
         Assert.Single(ExceededDepth(new Dictionary<string, IReadOnlyDictionary<string, string>>(roles) { ["A"] = Privileges(("prvReadsprk_X", "Local")) }, [rule]));
     }
 
+    [Fact(DisplayName = "#4168 controls: Spaarke Core User holds Read on sprk_notificationoutbox at Basic and no write; Read deeper than Basic, any write, or Read on another person role fails the guard")]
+    public void NotificationOutboxCoreUserReadBasicOnly()
+    {
+        const string read = "prvReadsprk_notificationoutbox";
+        var real = PersonRoles(SolutionsDirectory);
+
+        // must-not-fire: the real files; Core User holds the Read the recipient needs to own the row, at Basic (the rules are not vacuous)
+        Assert.Equal("Basic", real[Core][read], ignoreCase: true);
+        Assert.Empty(ForbiddenHeld(real, MustNotHold));
+        Assert.Empty(ExceededDepth(real, MustNotExceed));
+
+        IReadOnlyDictionary<string, IReadOnlyDictionary<string, string>> Seed(string role, string privilege, string depth) =>
+            new Dictionary<string, IReadOnlyDictionary<string, string>>(real)
+            {
+                [role] = new Dictionary<string, string>(real[role], StringComparer.OrdinalIgnoreCase) { [privilege] = depth },
+            };
+
+        // must-fire: Read back at Local, Deep or Global
+        foreach (var depth in new[] { "Local", "Deep", "Global" })
+        {
+            var found = ExceededDepth(Seed(Core, read, depth), MustNotExceed);
+            Assert.Single(found);
+            Assert.StartsWith($"{Core}: {read} at {depth} exceeds Basic", found[0], StringComparison.Ordinal);
+        }
+
+        // must-fire: each write back on Core User, even at Basic
+        foreach (var verb in new[] { "Create", "Write", "Delete", "Append", "AppendTo", "Assign", "Share" })
+        {
+            var privilege = $"prv{verb}sprk_notificationoutbox";
+            Assert.Contains(ForbiddenHeld(Seed(Core, privilege, "Basic"), MustNotHold),
+                f => f.StartsWith($"{Core}: {privilege} at Basic — Notification outbox", StringComparison.Ordinal));
+        }
+
+        // must-fire: Read on another person role, even at Basic
+        var other = real.Keys.First(r => r != Core);
+        Assert.Contains(ForbiddenHeld(Seed(other, read, "Basic"), MustNotHold),
+            f => f.StartsWith($"{other}: {read} at Basic — Notification outbox", StringComparison.Ordinal));
+
+        // must-not-fire: Core User's Read at Basic, or absent
+        Assert.Empty(ExceededDepth(Seed(Core, read, "Basic"), MustNotExceed));
+        var withoutRead = new Dictionary<string, IReadOnlyDictionary<string, string>>(real)
+        {
+            [Core] = real[Core].Where(p => !string.Equals(p.Key, read, StringComparison.OrdinalIgnoreCase))
+                .ToDictionary(p => p.Key, p => p.Value, StringComparer.OrdinalIgnoreCase),
+        };
+        Assert.Empty(ForbiddenHeld(withoutRead, MustNotHold));
+        Assert.Empty(ExceededDepth(withoutRead, MustNotExceed));
+    }
+
     [Fact(DisplayName = "046b fix round 3 K: a must-not-hold rule with a vacuous Only (empty, or overlapping Except) is reported; Only unset or naming one other role is not; Only limits a rule to the roles it names")]
     public void MustNotHoldRejectsAVacuousOnly()
     {
@@ -1633,7 +1692,8 @@ public class FeatureRolePrivilegeGuardTests
         // Owner-ruled, ontology D-160/D-162 and D-204, reaffirmed 2026-11-05 (designated cleanup role).
         (OntologyAdmin, "prvDeletesprk_BudgetRevision", "Deep"),
         (OntologyAdmin, "prvWritesprk_BudgetRevision", "Deep"),
-        // sprk_notificationoutbox (see #4168, uac-r2 ruling): Spaarke Core User holds no privilege on it. OutboxService writes and reads it app-only.
+        // sprk_notificationoutbox (see #4168, uac-r2 ruling): Spaarke Core User holds no write on it; OutboxService writes it app-only.
+        // Core User keeps prvReadsprk_notificationoutbox at Basic: Read Basic is required for the recipient to own the row.
     ];
 
     /// <summary>The gap of the config's removals for this section (<c>scripts/Set-FeatureRolePrivileges.ps1 -Remove -Gap ISS028</c>).</summary>
@@ -2158,15 +2218,15 @@ public class FeatureRolePrivilegeGuardTests
         // R1 (046b), the 80 of R3 (046c: Basic User is read-only on Spaarke tables), the 5 of ISS028 (correction rows: native write
         // hardening), the 38 of ASSIGN-3245 (#3245: person roles' Assign with no product use, owner 2026-11-26), the 8 of
         // APPONLY-AI-4013 (#4013: Basic and Core User's Reads on the app-only AI tables), the 6 of PROCESSINGJOB-4025 (#4025:
-        // Office Add In User's non-Read privileges on sprk_processingjob) and the 7 of NOTIFICATIONOUTBOX-4168 (#4168: Core User's
-        // privileges on sprk_notificationoutbox)
-        Assert.Equal(145, removals.Count);
+        // Office Add In User's non-Read privileges on sprk_processingjob) and the 6 of NOTIFICATIONOUTBOX-4168 (#4168: Core User's
+        // non-Read privileges on sprk_notificationoutbox; its Read stays, at Basic)
+        Assert.Equal(144, removals.Count);
         Assert.Equal(80, removals.Count(r => r.Gap == "R3" && r.Role == Basic));
         Assert.Equal(5, removals.Count(r => r.Gap == WriterOnlyRemovalGap));
         Assert.Equal(38, removals.Count(r => r.Gap == "ASSIGN-3245"));
         Assert.Equal(8, removals.Count(r => r.Gap == "APPONLY-AI-4013"));
         Assert.Equal(6, removals.Count(r => r.Gap == "PROCESSINGJOB-4025"));
-        Assert.Equal(7, removals.Count(r => r.Gap == "NOTIFICATIONOUTBOX-4168"));
+        Assert.Equal(6, removals.Count(r => r.Gap == "NOTIFICATIONOUTBOX-4168"));
         var personRoles = PersonRoles(SolutionsDirectory);
         var roles = LoadRoles(RolesDirectory, removals.Select(r => r.Role));
 
@@ -2318,8 +2378,9 @@ public class FeatureRolePrivilegeGuardTests
             // #4025 (uac-r2 2026-12-09): Office Add In User's Create, Write, Delete, Share, Append and AppendTo on sprk_processingjob,
             // raised against 1.3.8.0. The next release's expectations file carries each entry in its role's absent list.
             ["PROCESSINGJOB-4025"] = new Version(1, 3, 8, 0),
-            // #4168: Core User's Create, Read, Write, Delete, Share, Append and AppendTo on sprk_notificationoutbox, raised against 1.3.8.0.
-            // The next release's expectations file carries each entry in its role's absent list.
+            // #4168: Core User's Create, Write, Delete, Share, Append and AppendTo on sprk_notificationoutbox, raised against 1.3.8.0.
+            // The next release's expectations file carries each entry in its role's absent list, and Core User's
+            // prvReadsprk_notificationoutbox present at Basic (the Deep-to-Basic lowering is not a removal; -Remove cannot express it).
             ["NOTIFICATIONOUTBOX-4168"] = new Version(1, 3, 8, 0),
         };
 
