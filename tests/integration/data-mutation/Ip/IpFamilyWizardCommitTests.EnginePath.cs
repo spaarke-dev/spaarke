@@ -1,8 +1,11 @@
 using FluentAssertions;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Http.HttpResults;
+using Microsoft.Xrm.Sdk;
+using Moq;
 using Spaarke.Dataverse;
 using Spaarke.Dataverse.Ip;
+using Sprk.Bff.Api.Services.Ai.Nodes;
 using Sprk.Bff.Api.Services.Ip;
 using Sprk.Bff.Api.Services.Rules.Evaluation;
 using Xunit;
@@ -190,6 +193,39 @@ public sealed partial class IpFamilyWizardCommitTests
         problem.ProblemDetails.Extensions["errorCode"].Should().Be(IpErrorCodes.WizardRequestInvalid);
         engine.Asked.Should().BeEmpty();
         _probe.Invocations.Should().BeEmpty("no caller check ran");
+        NothingWritten();
+    }
+
+    // uac-r2 b2b pass 2 (F3, must fire): the approvers of the composition reach the full gate on the engine path. Mutation-checked: the engine
+    // composition's subject built without its members' approvers (SubjectOf(b, null, [])) lets both cases through.
+    [Theory(DisplayName = "037b engine path must-fire: an approver the gate does not allow is the generic refusal, nothing written")]
+    [InlineData("an approver who may not read the family")]
+    [InlineData("an approver who is a disabled user")]
+    public async Task EngineCommit_AnApproverTheGateDoesNotAllow_IsTheGenericRefusal_NothingWritten(string because)
+    {
+        var engine = await EngineProposingAsync("XA");
+        var approver = Guid.NewGuid();
+        if (because == "an approver who may not read the family")
+        {
+            _recipients.Setup(r => r.CheckAsync(approver, "sprk_ipfamily", Family, It.IsAny<CancellationToken>()))
+                .ReturnsAsync(NotificationRecipientDecision.Refused);
+        }
+        else
+        {
+            _app.Setup(a => a.RetrieveAsync("systemuser", approver, It.IsAny<string[]>(), It.IsAny<CancellationToken>()))
+                .ReturnsAsync(new Entity("systemuser", approver)
+                {
+                    ["isdisabled"] = true,
+                    ["accessmode"] = new OptionSetValue(0),
+                    ["sprk_isexternal"] = false,
+                });
+        }
+
+        var result = await CommitAsync(EngineRequest(IntentOne,
+            [new IpFamilyWizardEngineApproval(engine.Proposal.Members[0].MemberKey, approver, new DateOnly(2026, 12, 1))]));
+
+        result.Failure.Should().Match<IResult?>(r => IsGateRefusal(r), because);
+        engine.Asked.Should().ContainSingle("the family-scope gate passed and the engine answered; the full gate then refused the approver");
         NothingWritten();
     }
 
