@@ -331,7 +331,7 @@ For the b runs the old world was put back with `git show`, and `git checkout` re
   - `K3_ASecureRowThatIsNotSelected_IsCountedWaitingOnly`.
 - **Known limit, until the SpaarkeMaster release after 1.3.9.0 field-secures the non-key stamp columns:**
   - `sprk_intentkey` is the alternate key but is not field-secured either. A person with Write on an app-created Task can re-point `sprk_sourceaction` AND set `sprk_intentkey` to the (computable, unsalted) CreateTask key of the new Action and member key, and the row then passes both checks.
-  - `createdby` cannot be forged, so only an engine-created Task can be moved this way, never a person's own row.
+  - `createdby` cannot be forged and `sprk_createdbyperson` is field-secured and BFF-written (uac-r2 pass 2 F1, section 14), so a person's own row and a row the BFF created FOR a person are never selected. **Corrected (pass 2):** app-created rows for nobody (inbound mail, jobs, AI) can still be converted this way until the stamp field security ships.
   - The bound until then is the caller's Write on that Task, plus the K3 secure checks at compute and write time. A keyed (HMAC) intent key or field security on the stamp columns closes it.
 
 ### Known limits handed to 413a-4 and 413b (uac-r2 pass 1 on 413a-3; binding requirements, not built here)
@@ -414,7 +414,7 @@ The re-pointed must-fire test is held by the intent-key half, which compute alre
 - `RecalculationWriteResult.OpenHeldChangeIds` (rollback only) lists the held changes the change set's run raised that are still open. These are the same ids apply returned in `RecalculationItemOutcome.HeldChangeId`, read back because apply's outcomes are not stored.
   - Only app-created rows are listed (K3), and only open ones (statecode Active).
   - The count is `OpenHeldChangeIds.Count`, which the rollback log line also states.
-  - 413a-4 puts the ids and the count in the rollback response and report.
+  - 413a-4 puts the ids and the count in the rollback response and report. **Corrected (pass 2 F4):** they are non-secure ids only (secure ones are dropped, section 14); `HeldSecureWaiting` item ids go only to the restricted-team report file, never to a response.
 - `RollbackService` now takes `IGenericEntityService` (constructor change; no DI registration yet, 413a-4).
 
 ### Binding requirements on 413a-4 and 405 (uac-r2 ruling on F1-4)
@@ -470,3 +470,82 @@ All were restored, with `git diff` clean.
 | `dotnet test tests/unit/Sprk.Bff.Api.Tests --filter "FullyQualifiedName~Rules\|FullyQualifiedName~RecordCreation\|FullyQualifiedName~Undo"` | 3940 passed, 0 failed |
 | `dotnet test tests/Spaarke.ArchTests` (full) | 3422 passed, 0 failed (3420 + the 2 new facts) |
 | `dotnet format whitespace . --folder --include <the 5 changed .cs> --verify-no-changes` | clean |
+
+## 14. uac-r2 pass 2 on 413a-3 (at `31d0a8b402`: FIX), commits `8b216c274e`, `5ab03f4cfb` and the F3 guard commit
+
+### What changed
+
+- **F1, person-owned Task.**
+  - Before: `EngineTaskRow.IsAppCreated` checked only `createdby` = app and an empty `createdonbehalfby`. The BFF creates `sprk_event` app-only FOR people (Office quick-create, the chat create, the child-records POST) with exactly that shape, so a person's own Task was selectable.
+  - After: it also requires `sprk_createdbyperson` (`RecordCreatorPersonColumn.LogicalName`, field-secured, BFF-written) to be empty. It is read in compute's `ReadTasksAsync`, the writer's `ReadAsync` and `HeldChangesOfRunAsync` (`EngineTaskRow.CreatorColumns`).
+- **F1, refusal order.**
+  - Before: `RefusalOfCallerExpectations` asked open work first, so a row both re-pointed and completed was refused `not_open_work`, and apply then claimed it for an Action it no longer belongs to.
+  - After: the matching key, then the engine-Task check, then open work.
+- **F3, the pin's bypasses.** `AcceptHeldChangeUnreachableGuardTests` also fails on:
+  - any reference to `RulesEndpoints.AcceptHeldChange` outside `RegisterFieldOutcomesRoutes` (a `MapPost` elsewhere would also skip the route's auth filters);
+  - any reference to the marker `RulesModule.UpdateFieldOutcomeHandlerRegistered` (a method on it, a generic argument, a `typeof`) outside `AddUpdateFieldOutcomeHandler` and `RegisterFieldOutcomesRoutes`.
+
+  Both are pinned by metadata identity, armed (each allowed site must be found) and have must-fire and must-not-fire controls.
+- **F4, secure ids in results.** Rollback asks the K3 check of each open held change's Task and drops secure, Restricted or undecidable ones from `OpenHeldChangeIds` and its count.
+- **K1.**
+  - Apply and rollback ask the K3 check once per source Action (`RecalculationService.SecureSourceActionsAsync`), as compute does. A secure Action's Tasks are written nothing, and its Changed and ClaimOnly items get no claim.
+  - `WriteAsync` asks the K3 check again before each conflict retry.
+  - Once any item of a Task comes back `HeldSecureWaiting` (a retry, or the hold path), the Task's remaining items are not written. Before, the next item of the same Task was still written; the conflict test found this.
+- **K2.** The held-change read filters `createdby` = app, `createdonbehalfby` null and `sprk_createdbyperson` null in the query, before `TopCount`, and still asks `IsAppCreated` of each row.
+- **Claim-only row and member key (cheap, built).**
+  - `IsCreateTaskRowOf` also requires a type code. Every plan Task has one (`PlanIntent.TypeCode` is required); a D7 claim-only row has none.
+  - So a member key added to a claim row natively does not make it a Task. The type code is not field-secured either, so this narrows the gap; it closes when the stamp field security ships.
+
+### Binding on 413a-4 (uac-r2 pass 2 F4)
+
+- `HeldSecureWaiting` ids (items and anything else naming a secure Task) go ONLY into the restricted-team report file. They never go into an HTTP response, the `sprk_rulesimulation` row, or any stored count.
+- `OpenHeldChangeIds` holds non-secure ids only. It and its count may go into the response and the report.
+- Section 13's "413a-4 puts the ids and the count in the rollback response" is corrected accordingly.
+
+### Recorded only (uac-r2 pass 2)
+
+- 413a-4 mints `rollbackRunId` on the server, never from a request.
+- A Task that becomes secure between the per-Task check and the claim can still be claimed. Claim rows carry no content: an intent hash and the stamps.
+- The version walk-back cost when `sprk_ruleversion` is patched: `IsCreateTaskRowOf` hashes up to `MaxRuleVersion` (1000) times per row. Consider capping the walk at the release's current version for the rule key; not built.
+- Inherent: the totals minus the visible rows imply that secure ones exist.
+
+### Tests (new: 14 cases; slice 172)
+
+| Test | Fix |
+|---|---|
+| `Pass2F1_MustFire_ATaskTheBffCreatedForAPerson_IsNotSelected_CountedAndNeverWritten` | F1 createdbyperson, compute |
+| `Pass2F1_MustFire_ATaskMarkedCreatedForAPersonAfterCompute_IsRefusedByApply_AndNotClaimed` | F1 createdbyperson, writer re-read |
+| `Pass2F1_MustFire_ATaskRePointedAndCompletedAfterCompute_IsRefusedForItsKey_AndNotClaimed` | F1 order |
+| `Pass2F4_MustFire_AnOpenHeldChangeOfATaskThatBecameSecure_IsNotListedOrCounted` | F4, 3 secure shapes |
+| `Pass2K1_MustFire_AnActionThatBecameSecureAfterCompute_IsWrittenNothingAndClaimedNothing` | K1, apply (3 secure shapes; a Restricted Action is also caught by the Task check via its parent lookup, the other two only by the per-Action check) |
+| `Pass2K1_MustFire_AnActionThatBecameSecureAfterApply_IsNotRolledBack` | K1, rollback (3 secure shapes) |
+| `Pass2K1_MustFire_ATaskThatBecameSecureDuringAConflict_IsNotWrittenOnTheRetry` | K1, conflict retry; the world gained a `BeforeUpdate` hook |
+| `Pass2_MustFire_AClaimOnlyRowGivenAMemberKeyNatively_IsNotTakenForATask` | type code |
+
+ArchTests: `AcceptHeldChangeUnreachableGuardTests` now has 5 facts (3 new).
+
+### Seeding (pass 2)
+
+| # | Mutation | Failed (exactly) |
+|---|---|---|
+| S23 | `IsAppCreated` ignores `sprk_createdbyperson` | 3: both `Pass2F1_..._ForAPerson` tests, `K3_MustFire_ATaskAPersonCreatedWithCopiedStamps_...` |
+| S24 | the writer asks open work first again | 1: `Pass2F1_MustFire_ATaskRePointedAndCompletedAfterCompute_...` |
+| S25 | rollback lists secure held changes | 3: `Pass2F4_MustFire_...` (all 3 shapes) |
+| S26 | apply's per-Action check disabled | 2: `Pass2K1_..._AfterCompute_...` (secure matter, secure owner team). The first run, with a Restricted Action only, failed 0: the Task check catches that shape; the tests became a theory over all 3 shapes (`5ab03f4cfb`) |
+| S26r | rollback's per-Action check disabled | 2: `Pass2K1_..._AfterApply_...` (secure matter, secure owner team) |
+| S27 | the conflict-retry re-check disabled | 1: `Pass2K1_MustFire_ATaskThatBecameSecureDuringAConflict_...` |
+| S28 | `IsCreateTaskRowOf` ignores the type code | 1: `Pass2_MustFire_AClaimOnlyRowGivenAMemberKeyNatively_...` |
+| S29 | `AddFieldOutcomes` registers the marker directly | 1: `TheMarker_IsReferencedOnlyAtItsTwoSites`, naming `RulesModule.AddFieldOutcomes` |
+| S30 | a second method of `RulesEndpoints` references `AcceptHeldChange` | 1: `TheAcceptHandler_IsReferencedOnlyBehindTheGate`, naming `RulesEndpoints.SeededElsewhere` |
+
+All restored; `git diff` of each mutated file clean (the seed script's "NOT CLEAN" lines were these notes and the guard file, uncommitted at the time).
+
+### Gates (pass 2, at `436b4fff17`)
+
+| Gate | Result |
+|---|---|
+| `dotnet build src/server/api/Sprk.Bff.Api/` | Build succeeded, 0 warnings, 0 errors |
+| `Rules.Recalculation\|UndoService` slice | 172 passed |
+| `dotnet test tests/unit/Sprk.Bff.Api.Tests --filter "FullyQualifiedName~Rules\|FullyQualifiedName~RecordCreation\|FullyQualifiedName~Undo"` | 3954 passed, 0 failed |
+| `dotnet test tests/Spaarke.ArchTests` (full) | 3425 passed, 0 failed (3422 + 3 new guard facts) |
+| `dotnet format whitespace . --folder --include <the 7 changed .cs> --verify-no-changes` | clean |
