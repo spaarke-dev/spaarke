@@ -124,6 +124,42 @@ public sealed class NotificationOwnerRefusalTests
         using var metrics = new OwnerRefusedMetrics();
         var refused = Guid.NewGuid();
         var received = Guid.NewGuid();
+
+        var run = await RunCommunicationArrivedAsync(refused, received);
+
+        run.Written.Should().Equal(received);
+        run.Delivery.Pings.Select(p => p.Recipient).Should().Equal(received);
+        run.Bells.Should().BeEquivalentTo(new[] { refused, received });
+        run.Log.Entries.Should().ContainSingle(e => e.Message.Contains(NotificationOwnerRefusal.OwnerReadMissingCode)
+            && e.Message.Contains(refused.ToString()) && e.Level == LogLevel.Warning);
+        run.Log.Entries.Should().NotContain(e => e.Message.Contains("producer failed"));
+        metrics.Seen.Should().Equal((NotificationOwnerRefusal.ProducerCommunicationArrived, NotificationOwnerTelemetry.ReasonOwnerReadMissing));
+    }
+
+    [Fact(DisplayName = "#4177 communication arrived: the closing log counts only the recipients whose row was written, and the refused ones as a separate number, with no recipient ids")]
+    public async Task CommunicationArrived_ClosingLog_CountsDeliveredAndRefusedApart()
+    {
+        var refused = Guid.NewGuid();
+        var received = Guid.NewGuid();
+        var alsoReceived = Guid.NewGuid();
+
+        var run = await RunCommunicationArrivedAsync(refused, received, alsoReceived);
+
+        var closing = run.Log.Entries.Should().ContainSingle(e => e.Message.Contains("emitted for communication")).Subject;
+        closing.Level.Should().Be(LogLevel.Information);
+        closing.State.Should().Contain(new KeyValuePair<string, object?>("DeliveredCount", 2));
+        closing.State.Should().Contain(new KeyValuePair<string, object?>("RefusedCount", 1));
+        closing.Message.Should().Contain("to 2 recipient(s); 1 refused");
+        foreach (var id in new[] { refused, received, alsoReceived })
+        {
+            closing.Message.Should().NotContain(id.ToString(), "the closing log carries counts, not recipient ids");
+        }
+    }
+
+    /// <summary>Runs <see cref="CommunicationArrivedProducer"/> over one incoming email on an Open thread whose resolved internal
+    /// participants are <paramref name="refused"/> (Dataverse refuses it as the outbox row's owner) and <paramref name="received"/>.</summary>
+    private static async Task<ArrivedRun> RunCommunicationArrivedAsync(Guid refused, params Guid[] received)
+    {
         var communicationId = Guid.NewGuid();
         var threadId = Guid.NewGuid();
         var entities = new Mock<IGenericEntityService>(MockBehavior.Strict);
@@ -139,11 +175,9 @@ public sealed class NotificationOwnerRefusalTests
         entities.Setup(e => e.RetrieveAsync("sprk_communicationthread", threadId, It.IsAny<string[]>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(new DataverseEntity("sprk_communicationthread", threadId) { ["sprk_privacystate"] = new OptionSetValue((int)ThreadPrivacyState.Open) });
         entities.Setup(e => e.RetrieveMultipleAsync(It.Is<QueryExpression>(q => q.EntityName == "sprk_communicationparticipant"), It.IsAny<CancellationToken>()))
-            .ReturnsAsync(new EntityCollection(new List<DataverseEntity>
-            {
-                new("sprk_communicationparticipant") { ["sprk_isresolved"] = true, ["sprk_systemuser"] = new EntityReference("systemuser", refused) },
-                new("sprk_communicationparticipant") { ["sprk_isresolved"] = true, ["sprk_systemuser"] = new EntityReference("systemuser", received) },
-            }));
+            .ReturnsAsync(new EntityCollection(new[] { refused }.Concat(received)
+                .Select(id => new DataverseEntity("sprk_communicationparticipant") { ["sprk_isresolved"] = true, ["sprk_systemuser"] = new EntityReference("systemuser", id) })
+                .ToList()));
         var written = new List<Guid>();
         entities.Setup(e => e.CreateAsync(It.Is<DataverseEntity>(x => x.LogicalName == "sprk_notificationoutbox"), It.IsAny<CancellationToken>()))
             .ReturnsAsync((DataverseEntity row, CancellationToken _) =>
@@ -169,14 +203,10 @@ public sealed class NotificationOwnerRefusalTests
 
         await producer.EmitCommunicationArrivedAsync(communicationId);
 
-        written.Should().Equal(received);
-        delivery.Pings.Select(p => p.Recipient).Should().Equal(received);
-        bells.Should().BeEquivalentTo(new[] { refused, received });
-        log.Entries.Should().ContainSingle(e => e.Message.Contains(NotificationOwnerRefusal.OwnerReadMissingCode)
-            && e.Message.Contains(refused.ToString()) && e.Level == LogLevel.Warning);
-        log.Entries.Should().NotContain(e => e.Message.Contains("producer failed"));
-        metrics.Seen.Should().Equal((NotificationOwnerRefusal.ProducerCommunicationArrived, NotificationOwnerTelemetry.ReasonOwnerReadMissing));
+        return new ArrivedRun(written, bells, delivery, log);
     }
+
+    private sealed record ArrivedRun(List<Guid> Written, List<Guid> Bells, RecordingDelivery Delivery, CapturingLogger<CommunicationArrivedProducer> Log);
 
     // ── Communication RI action: the communication's owner ─────────────────────────────────────────────────────────
 
@@ -294,7 +324,7 @@ public sealed class NotificationOwnerRefusalTests
 
     private sealed class CapturingLogger<T> : ILogger<T>
     {
-        public List<(LogLevel Level, string Message, Exception? Exception)> Entries { get; } = new();
+        public List<(LogLevel Level, string Message, Exception? Exception, IReadOnlyList<KeyValuePair<string, object?>> State)> Entries { get; } = new();
 
         public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
 
@@ -302,7 +332,8 @@ public sealed class NotificationOwnerRefusalTests
 
         public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception, Func<TState, Exception?, string> formatter)
         {
-            lock (Entries) Entries.Add((logLevel, formatter(state, exception), exception));
+            var values = state as IReadOnlyList<KeyValuePair<string, object?>> ?? [];
+            lock (Entries) Entries.Add((logLevel, formatter(state, exception), exception, values));
         }
     }
 

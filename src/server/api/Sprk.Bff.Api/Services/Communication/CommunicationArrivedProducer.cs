@@ -243,6 +243,9 @@ public sealed class CommunicationArrivedProducer
             // 5) Per recipient: durable outbox row FIRST, then best-effort ping. Ordering is structural
             //    (PingUserAsync requires the outboxRowId that only exists after the write). Then mirror a
             //    persistent, clickable Dataverse app-notification (Q2) via the Layer-A IActionSeam facade.
+            //    #4177: the closing log counts the recipients whose row was written apart from those refused as its owner.
+            var deliveredCount = 0;
+            var refusedCount = 0;
             foreach (var recipientSystemUserId in recipients)
             {
                 Guid? outboxRowId;
@@ -266,10 +269,12 @@ public sealed class CommunicationArrivedProducer
                         _logger, NotificationOwnerRefusal.ProducerCommunicationArrived, recipientSystemUserId,
                         NotificationKind.CommunicationArrived, ex);
                     outboxRowId = null;
+                    refusedCount++;
                 }
 
                 if (outboxRowId is { } rowId)
                 {
+                    deliveredCount++;
                     await _delivery.PingUserAsync(rowId, recipientSystemUserId, NotificationKind.CommunicationArrived, ct);
                 }
 
@@ -313,8 +318,9 @@ public sealed class CommunicationArrivedProducer
             }
 
             _logger.LogInformation(
-                "[communication-arrived] emitted for communication {CommunicationId} thread {ThreadId} channel {Channel} to {RecipientCount} recipient(s).",
-                communicationId, threadRef.Id, envelope.Channel, recipients.Count);
+                "[communication-arrived] emitted for communication {CommunicationId} thread {ThreadId} channel {Channel} to {DeliveredCount} recipient(s); "
+                + "{RefusedCount} refused as the outbox row's owner.",
+                communicationId, threadRef.Id, envelope.Channel, deliveredCount, refusedCount);
         }
         catch (Exception ex)
         {
