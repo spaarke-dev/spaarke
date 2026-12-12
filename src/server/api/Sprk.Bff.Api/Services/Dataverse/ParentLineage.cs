@@ -770,26 +770,14 @@ internal static class InheritedAccessPermission
     /// model or configuration chose, so this refusal is what stops them. The script's list and this set are equal
     /// (<c>CommunicationBffOwnedColumnRefusalTests</c> reads the script). Built from the owners' constants, so it cannot drift
     /// from them.
+    /// <para>Data-onboarding task 015 step 3b (uac-r2, 2026-12-11): the sets live in
+    /// <see cref="Spaarke.Dataverse.Invariants.RecordColumnSets.BffOwnedCommunicationColumns"/>, which the onboarding bulk checks
+    /// read too; this is that dictionary, not a copy. <c>RecordColumnSetsTests</c> pins its tables and columns equal to the
+    /// owners' constants (<see cref="DirectMessageParticipantShares"/>, <c>PrivateContextColumns</c>,
+    /// <c>EmailDocumentFilingMirror.PendingMarkerColumn</c>), so it still cannot drift from them.</para>
     /// </summary>
     internal static readonly IReadOnlyDictionary<string, IReadOnlySet<string>> BffOwnedCommunicationColumns =
-        new Dictionary<string, IReadOnlySet<string>>(StringComparer.OrdinalIgnoreCase)
-        {
-            [DirectMessageParticipantShares.ThreadTable] = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
-            {
-                DirectMessageParticipantShares.ThreadTypeColumn,
-                DirectMessageParticipantShares.DefaultThreadColumn,
-            },
-            [DirectMessageParticipantShares.CommunicationTable] = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
-            {
-                DirectMessageParticipantShares.SentByColumn,
-                DirectMessageParticipantShares.DirectRecipientColumn,
-                DirectMessageParticipantShares.ThreadLookup,
-                Sprk.Bff.Api.Services.Communication.Access.PrivateContextColumns.Matter,
-                Sprk.Bff.Api.Services.Communication.Access.PrivateContextColumns.Project,
-                Sprk.Bff.Api.Services.Communication.Access.PrivateContextColumns.WorkAssignment,
-                Sprk.Bff.Api.Services.Communication.EmailDocumentFilingMirror.PendingMarkerColumn,
-            },
-        };
+        Spaarke.Dataverse.Invariants.RecordColumnSets.BffOwnedCommunicationColumns;
 
     /// <summary>
     /// fm task 054b: the first BFF-owned column of <paramref name="table"/> (<see cref="BffOwnedCommunicationColumns"/>) that
@@ -836,14 +824,10 @@ internal static class InheritedAccessPermission
     /// record; under a secure root the reconciler puts it back within minutes). Its writers are the BFF's typed ones (the
     /// create's owner step, the reparent, the reconciler, Repair's owner step), none of which asks this refusal over it. The
     /// other three are read-only in Dataverse; they are listed so a configuration naming them is refused, not sent.
+    /// <para>Data-onboarding task 015 step 3b (uac-r2, 2026-12-11): the members live in
+    /// <see cref="Spaarke.Dataverse.Invariants.RecordColumnSets.OwnerColumns"/>; this is that set, not a copy.</para>
     /// </summary>
-    internal static readonly IReadOnlySet<string> OwnerColumns = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
-    {
-        "ownerid",
-        "owninguser",
-        "owningteam",
-        "owningbusinessunit",
-    };
+    internal static readonly IReadOnlySet<string> OwnerColumns = Spaarke.Dataverse.Invariants.RecordColumnSets.OwnerColumns;
 
     /// <summary>
     /// #2247: a row's creator. <c>sprk_createdbyperson</c> (<see cref="RecordCreatorPerson.Column"/>, on 38 tables on dev) is read by
@@ -855,13 +839,12 @@ internal static class InheritedAccessPermission
     /// intake create, <c>ExternalDataService.BuildServiceRequestCreatePayload</c>), none of which uses these paths. Every
     /// column of <c>ExternalDataService.CreatorColumns</c> is refused here or is a platform audit column
     /// (<c>OwnerCreatorColumnAppOnlyWriterTests</c>).
+    /// <para>Data-onboarding task 015 step 3b (uac-r2, 2026-12-11): the members live in
+    /// <see cref="Spaarke.Dataverse.Invariants.RecordColumnSets.CreatorColumns"/>; this is that set, not a copy.
+    /// <c>RecordColumnSetsTests</c> pins it equal to <see cref="RecordCreatorPerson.Column"/>,
+    /// <c>ExternalDataService.CreatedByContactColumn</c> and <c>sprk_requestedby</c>.</para>
     /// </summary>
-    internal static readonly IReadOnlySet<string> CreatorColumns = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
-    {
-        RecordCreatorPerson.Column,
-        Sprk.Bff.Api.Infrastructure.ExternalAccess.ExternalDataService.CreatedByContactColumn,
-        "sprk_requestedby",
-    };
+    internal static readonly IReadOnlySet<string> CreatorColumns = Spaarke.Dataverse.Invariants.RecordColumnSets.CreatorColumns;
 
     /// <summary>
     /// #2251: the reason code when an app-only generic writer names a table whose rows are access
@@ -1285,32 +1268,14 @@ internal static class InheritedAccessPermission
     internal static readonly IReadOnlyDictionary<string, IReadOnlySet<string>> AccessColumns =
         new Dictionary<string, IReadOnlySet<string>>(StringComparer.OrdinalIgnoreCase)
         {
-            [Sprk.Bff.Api.Infrastructure.ExternalAccess.SubjectStandingGrantReader.ContactEntity] = new HashSet<string>(
-                StringComparer.OrdinalIgnoreCase)
-            {
-                Sprk.Bff.Api.Infrastructure.ExternalAccess.ContactBindingDecision.ExternalObjectIdColumn,
-                Sprk.Bff.Api.Infrastructure.ExternalAccess.ContactBindingDecision.KeyMirrorColumn,
-                Sprk.Bff.Api.Infrastructure.ExternalAccess.ContactBindingDecision.IdentityPlaneColumn,
-                Sprk.Bff.Api.Infrastructure.ExternalAccess.ContactBindingDecision.ExternalTenantIdColumn,
-                Sprk.Bff.Api.Infrastructure.ExternalAccess.ContactBindingDecision.ExternalInvitedOnColumn,
-                Sprk.Bff.Api.Infrastructure.ExternalAccess.ContactBindingDecision.ExternalInviteCodeHashColumn,
-                Sprk.Bff.Api.Infrastructure.ExternalAccess.ContactBindingDecision.ExternalAccessRemovedOnColumn,
-                Sprk.Bff.Api.Infrastructure.ExternalAccess.ContactBindingDecision.ExternalInvitedEmailHashColumn,
-                Sprk.Bff.Api.Infrastructure.ExternalAccess.ContactBindingDecision.ExternalInvitedTenantIdColumn,
-                Sprk.Bff.Api.Infrastructure.ExternalAccess.DataverseContactIdentityStore.FlagOnColumn,
-                Sprk.Bff.Api.Infrastructure.ExternalAccess.DataverseContactIdentityStore.FlagOidColumn,
-                Sprk.Bff.Api.Infrastructure.ExternalAccess.DataverseContactIdentityStore.FlagPlaneColumn,
-                Sprk.Bff.Api.Infrastructure.ExternalAccess.DataverseContactIdentityStore.FlagReasonColumn,
-                Sprk.Bff.Api.Infrastructure.ExternalAccess.DataverseContactIdentityStore.FlagPartiesColumn,
-                Sprk.Bff.Api.Infrastructure.ExternalAccess.SubjectStandingGrantReader.StandingGrantAttribute,
-                Sprk.Bff.Api.Infrastructure.ExternalAccess.SubjectStandingGrantReader.BaselineAttribute,
-            },
-            [Sprk.Bff.Api.Infrastructure.ExternalAccess.SubjectStandingGrantReader.OrganizationEntity] = new HashSet<string>(
-                StringComparer.OrdinalIgnoreCase)
-            {
-                Sprk.Bff.Api.Infrastructure.ExternalAccess.SubjectStandingGrantReader.StandingGrantAttribute,
-                Sprk.Bff.Api.Infrastructure.ExternalAccess.SubjectStandingGrantReader.BaselineAttribute,
-            },
+            // Data-onboarding task 015 step 3b (uac-r2, 2026-12-11): a contact's and an organization's sets live in
+            // Spaarke.Dataverse.Invariants.RecordColumnSets, which the onboarding bulk checks read too; these entries are those sets,
+            // not copies. RecordColumnSetsTests pins them equal to the ContactBindingDecision, DataverseContactIdentityStore and
+            // SubjectStandingGrantReader constants they were built from.
+            [Sprk.Bff.Api.Infrastructure.ExternalAccess.SubjectStandingGrantReader.ContactEntity] =
+                Spaarke.Dataverse.Invariants.RecordColumnSets.ContactAccessColumns,
+            [Sprk.Bff.Api.Infrastructure.ExternalAccess.SubjectStandingGrantReader.OrganizationEntity] =
+                Spaarke.Dataverse.Invariants.RecordColumnSets.OrganizationAccessColumns,
             [Sprk.Bff.Api.Infrastructure.Dataverse.RecordContainerResolver.SystemUserEntity] = new HashSet<string>(
                 StringComparer.OrdinalIgnoreCase)
             {

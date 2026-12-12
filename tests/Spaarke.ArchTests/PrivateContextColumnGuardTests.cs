@@ -51,7 +51,11 @@ public class PrivateContextColumnGuardTests
         (Bff + "Services/Communication/Access/PrivateContextColumns.cs", true, "the column names and the about parser"),
         (Bff + "Services/Communication/Access/PrivateMessageSendGate.cs", false, "the send path's writer: sets the reference once, at create"),
         (Bff + "Services/Communication/CommunicationThreadReadService.cs", true, "the per-viewer reader: the impersonated about reads and privateContext"),
-        (Bff + "Services/Dataverse/ParentLineage.cs", true, "BffOwnedCommunicationColumns: the columns are refused to every generic writer"),
+        // Data-onboarding task 015 step 3b: the BFF-owned communication column list moved from ParentLineage.cs (which now only reads
+        // it, generically) to the shared RecordColumnSets, so the bulk checks read the same list. Same list, same reason; field-mapping-r1
+        // agrees the move in the PR. RecordColumnSetsTests pins its three columns equal to PrivateContextColumns.
+        ("src/server/shared/Spaarke.Dataverse/Invariants/RecordColumnSets.cs", true,
+            "BffOwnedCommunicationColumns: the columns are refused to every generic writer"),
         (Bff + "Services/Ai/Membership/MembershipFieldDiscoveryService.cs", true,
             "DiscoverLookupsTargetingAsync never returns the columns on sprk_communication, so includeRelated never reads by them"),
         (Bff + "Services/Dataverse/RecordOwnershipResolver.cs", true,

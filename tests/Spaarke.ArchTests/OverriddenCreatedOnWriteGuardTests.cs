@@ -16,7 +16,7 @@ namespace Spaarke.ArchTests;
 /// <para><b>Enforced by:</b> this source scan of every <c>.cs</c> file under <c>src/server</c> (CI and the Stop hook). It is wider than the
 /// two tables: ANY mention of the column name (any casing, so an early-bound <c>OverriddenCreatedOn</c> too), comments ignored, fails,
 /// except the one known mention in the baseline below, which is the create-path REFUSAL list
-/// (<c>RecordTableRules.CommonServerOwnedColumns</c>: a caller payload that names the column is refused, never honoured). That is a
+/// (<c>RecordColumnSets.CommonServerOwnedColumns</c>, which <c>RecordTableRules.CommonServerOwnedColumns</c> is: a caller payload that names the column is refused, never honoured; data-onboarding task 015 step 3b moved the list to <c>Spaarke.Dataverse</c>). That is a
 /// ratchet: a new file, or a second mention in the baseline file, fails; a baseline entry that no longer has its mention fails too, so
 /// the list shrinks and never goes stale. Controls: planted writes in the two real writer files fire (a quoted name, another casing, the
 /// assignment table); a comment, the real writer files and the refusal list do not.</para>
@@ -28,7 +28,7 @@ public sealed class OverriddenCreatedOnWriteGuardTests
 {
     private static readonly Regex ColumnName = new("overriddencreatedon", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
 
-    private const string RefusalListFile = "src/server/api/Sprk.Bff.Api/Services/RecordCreation/RecordTableRules.cs";
+    private const string RefusalListFile = "src/server/shared/Spaarke.Dataverse/Invariants/RecordColumnSets.cs";
 
     /// <summary>Known mentions, by repo-relative path (forward slashes): file → number of mentions. Each is a refusal, not a write.</summary>
     private static readonly Dictionary<string, int> Baseline = new(StringComparer.Ordinal)
