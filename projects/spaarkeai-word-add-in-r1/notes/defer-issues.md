@@ -1467,3 +1467,17 @@ A document created by the Word save stores no inherited access permission (I-16)
 **Entry-points**: `src/server/api/Sprk.Bff.Api/Services/Office/OfficeDocumentPersistence.cs` (the create); `src/server/api/Sprk.Bff.Api/Services/Dataverse/ParentLineage.cs` (`InheritedAccessPermission`); `RecordCreationService` (already writes it at create).
 
 **Suggested fix**: call the existing I-16 computation from the Word create and write the value in the create call. **Effort**: half a day plus tests.
+
+## ISS-051 — A Word copy placed in a secure record of the same type as its filing record refuses children stamped through it
+
+| Field | Value |
+|---|---|
+| **Status** | Open (known limit of task 162; a lift would be a unified-access-control-r2 resolver change) |
+| **Urgency** | someday |
+| **Filed** | 2026-12-12 (uac-r2 gate pass 2 ruling (x) on PR #4186) |
+| **Source** | Task 162 gate F1 option A, STOP-check 1 |
+| **GitHub Issue** | [#4205](https://github.com/spaarke-dev/spaarke/issues/4205) |
+
+A secure-placed Word copy is filed to the pick P (direct lookup) and linked to the secure record S (related lookup). When P and S are the same root type, a child stamped through the document (To Do, memo, analysis, signal, decision record via `sprk_regardingdocument`) is refused `stamp_underivable` (MultipleRoots). Fails closed; reachable only for unstamped bytes. "Prefer the direct lookup" is rejected (drops S, fails open); only "prefer the secure root S for this exact shape" is acceptable, as a uac-r2 resolver change, if the owner wants it.
+
+**Entry-points**: `CoreAncestorResolver.cs` (MultipleRoots refusal); `OfficeService.cs` (secure-copy placement).
