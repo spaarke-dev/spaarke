@@ -8,7 +8,7 @@
 //      disableLocalAuth on AI Search (which must also carry no authOptions), Cognitive Services accounts (OpenAI,
 //      Document Intelligence, Content Safety), Service Bus, Cosmos DB and SignalR; allowSharedKeyAccess=false on
 //      Storage; accessKeysAuthentication=Disabled on every Azure Managed Redis database. The set mirrors
-//      CustomerStampKeylessTemplateTests (its exclusions — Application Insights ingestion and ACS — too); a parity test
+//      CustomerStampKeylessTemplateTests (its exclusion — Application Insights ingestion — too); a parity test
 //      in that file reads THIS file so the two cannot drift;
 //   3. lists the app settings and connection strings of every App Service in the group (the BFF always included) and of
 //      every slot, and refuses any key

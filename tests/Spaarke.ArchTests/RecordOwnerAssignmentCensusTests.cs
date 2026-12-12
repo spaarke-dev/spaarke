@@ -168,8 +168,8 @@ public class RecordOwnerAssignmentCensusTests
             "CreateDocumentAsync — throws when CreateDocumentRequest.OwningTeamId is absent; every caller resolves the "
             + "team (Office save, upload finalization, email attachments, POST /api/v1/documents)."),
         new CensusEntry("DataverseServiceClientImpl.cs", "sprk_analysis", 1, Disposition.Seam,
-            "CreateAnalysisAsync — throws without an owning team; AnalysisEndpoints, AnalysisResultPersistence, NdaIntakeHarness and "
-            + "AppOnlyAnalysisService resolve it from the document / regarding record."),
+            "CreateAnalysisAsync — throws without an owning team; AnalysisEndpoints, AnalysisResultPersistence and NdaIntakeHarness "
+            + "resolve it from the document / regarding record (AppOnlyAnalysisService no longer creates one: consolidation-r1 task 066)."),
         new CensusEntry("DataverseServiceClientImpl.cs", "sprk_analysisoutput", 1, Disposition.Seam,
             "CreateAnalysisOutputAsync — throws without AnalysisOutputEntity.OwningTeamId; the output is content of its "
             + "analysis (AI output about a possibly secure document) and is owned like it."),
@@ -266,17 +266,6 @@ public class RecordOwnerAssignmentCensusTests
             + "the Finance file store, no SPE document) or any write."),
 
         // ── Waived─────────────────────────────────────────────────────────────────────────────────────────────
-        new CensusEntry("MessagingIngestor.cs", "sprk_communication", 1, Disposition.Waived,
-            "An inbound chat message names no parent at create, so it keeps its creator: task 146 escalation E1, ACCEPTED "
-            + "by owner round 10 item 8 (2026-10-03) — unfiled communications (inbound, chat, outbound naming no record) "
-            + "keep their creator as owner; filed ones are routed secure-if-any. The per-user master thread keys on the "
-            + "message's owner and Direct-thread privacy rests on per-participant shares. It is filed only by joining a "
-            + "record thread, which re-derives its owner (ThreadResolver JOIN → ReparentAsync). The registry names this "
-            + "rule UnfiledCommunicationKeepsCreator (the unified service refuses such a create); this file is its only "
-            + "creator on the chat path, pinned by InboundIngestionCreatorsGuardTests (task 034). The Direct owner rule is "
-            + "not this file's: after the join the only owner change is DirectMessageOwnerStep (fm 054 piece 3a), called "
-            + "from here and pinned by the same guard.",
-            WaiverKind.Permanent),
         new CensusEntry("DirectThreadAccessService.cs", "sprk_communicationthread", 1, Disposition.Waived,
             "A Direct (two-party) thread has no regarding record and is private by per-participant shares — per-user by "
             + "design (task 146 constraint 'per-user artifacts'; escalation E2).",
@@ -290,10 +279,6 @@ public class RecordOwnerAssignmentCensusTests
             + "never a secure child, so it is not in the Secure Record Owner role set or the creator-person set; the requester is recorded on "
             + "the run (sprk_initiatedby) and the document (sprk_createdbyperson). OWNER DECISION NEEDED if a Console request may be "
             + "filed under a secure record later: then it becomes Routed and needs the role-set and creator-person columns.",
-            WaiverKind.Permanent),
-        new CensusEntry("MessagingThreadKeyStrategy.cs", "sprk_communicationchannelref", 1, Disposition.Waived,
-            "The ACS thread-key mapping row: a transport key (ACS thread id → thread), no record content or "
-            + "participants; read only by the BFF app-only.",
             WaiverKind.Permanent),
         new CensusEntry("DataverseServiceClientImpl.cs", "sprk_processingjob", 1, Disposition.Waived,
             "An Office job-tracking row (status and progress), authorized by its sprk_initiatedby creator lookup and "
@@ -434,8 +419,6 @@ public class RecordOwnerAssignmentCensusTests
             + "task 031). A refusal is a 409 (the fork route was deleted by task 162)."),
         new UnscannedWriter("AnalysisResultPersistence.cs", "seam caller (CreateAnalysisAsync, CreateAnalysisOutputAsync)",
             "Outputs are owned like their analysis; a refusal skips the analysis and its outputs."),
-        new UnscannedWriter("AppOnlyAnalysisService.cs", "seam caller (CreateAnalysisAsync, CreateAnalysisOutputAsync)",
-            "App-only profile analyses owned from the document; a refusal skips (best-effort shape)."),
         new UnscannedWriter("NdaIntakeHarness.cs", "seam caller (CreateAnalysisAsync, CreateAnalysisOutputAsync, CreateDocumentAsync)",
             "spaarke-intake-pipeline-r1 task 015: the NDA review regarding its service request and of the submitted draft, its clause "
             + "table, and the output documents, each owned from ForChild over its own lookups (secure-if-any) before the create; a "
@@ -519,6 +502,21 @@ public class RecordOwnerAssignmentCensusTests
             + "(ontology D-215): a gate record of an unfiled Direct-team-owned message is assigned to the Direct-message owner team "
             + "(ReownToDirectAsync: at write, on a grant of the message, and on a re-file that unfiles it back to Direct), read back "
             + "before its participants are granted and any other share revoked; filing a Direct record keeps its participants' Read."),
+    };
+
+    /// <summary>
+    /// The typed writers of a writer-only PER-USER registry table, by (file, table): a table <c>RecordTableRule.GenericCreateRefused</c>
+    /// flags (so the service refuses it) whose rows are owned by their one user by design (<c>OwnedChildWrite.PerUserTables</c>), so its
+    /// writer asks no resolver and cannot be an <see cref="UnscannedWriters"/> entry. Task 061 excuses the pair only; each entry must
+    /// also have a <see cref="OwnerWriteKind.PerUser"/> owner-write entry for its file (<see cref="EveryPerUserWriterOnlyCreatorIsConsistent"/>).
+    /// </summary>
+    private sealed record PerUserWriterOnlyCreator(string FileName, string Table, string Reason);
+
+    private static readonly IReadOnlyList<PerUserWriterOnlyCreator> PerUserWriterOnlyCreators = new[]
+    {
+        new PerUserWriterOnlyCreator("OutboxService.cs", "sprk_notificationoutbox",
+            "See #4168: the notification outbox is writer-only (the chat create tool posted forged rows as the caller). OutboxService.WriteAsync "
+            + "creates each row app-only, owned by its recipient user (the PerUser owner write), and is the table's only creator."),
     };
 
     /// <summary>Seams that must refuse an owner-less create, by the method that builds the row.</summary>
@@ -862,7 +860,7 @@ public class RecordOwnerAssignmentCensusTests
         new OwnerWriteEntry("DirectMessageOwnerStep.cs", "WriteDirectTeamOwnerAsync", 1, OwnerWriteKind.DirectMessageTeam,
             "The Direct owner rule's one writer (fm 054 pieces 3a and 3b): a Direct 1:1 message filed under no record, and the content "
             + "rows that had its owner, to the resolved Direct message owner team. Reached from the join (GrantAtJoinAsync / "
-            + "OwnDirectAfterContentAsync, MessagingIngestor and CommunicationService) and from an unfile (AfterReparentAsync, behind "
+            + "OwnDirectAfterContentAsync, from CommunicationService) and from an unfile (AfterReparentAsync, behind "
             + "UnfiledOwnershipFor on the four re-file writers). Owner only, conditional on the row version, evicted and read back; no "
             + "other member of the server assigns a communication to the Direct team (DirectMessageOwnerStepGuardTests)."),
 
@@ -3382,7 +3380,9 @@ public class RecordOwnerAssignmentCensusTests
         IReadOnlyCollection<string> registryTables,
         IReadOnlySet<string> writerOnlyTables,
         IReadOnlySet<(string File, string Table)> censusExceptions,
-        IReadOnlySet<string> unscannedWriterFiles)
+        IReadOnlySet<string> unscannedWriterFiles,
+        IReadOnlySet<(string File, string Table)>? perUserWriters = null,
+        IReadOnlySet<string>? perUserTables = null)
     {
         var problems = new List<string>();
         foreach (var ((fileName, table), lines) in ScanSites(files, registryTables)
@@ -3396,7 +3396,11 @@ public class RecordOwnerAssignmentCensusTests
             // actually creates, and a writer-only table has no other legitimate creator, so the gap is a second writer-only table
             // created in a file that is already a named typed writer. A per-table list would be a second list; not added.
             var namedAsItsWriter = writerOnlyTables.Contains(table) && unscannedWriterFiles.Contains(fileName);
-            if (!namedByCensus && !namedAsItsWriter)
+            // See #4168: a writer-only PER-USER table's typed writer, by (file, table) — never a file-wide pass, never a team-owned table.
+            var namedAsItsPerUserWriter = writerOnlyTables.Contains(table)
+                && perUserTables is not null && perUserTables.Contains(table)
+                && perUserWriters is not null && perUserWriters.Contains((fileName, table));
+            if (!namedByCensus && !namedAsItsWriter && !namedAsItsPerUserWriter)
                 problems.Add($"{fileName} creates {table} (line{(lines.Count > 1 ? "s" : string.Empty)} {string.Join(", ", lines)})");
         }
 
@@ -3415,7 +3419,72 @@ public class RecordOwnerAssignmentCensusTests
             rules.Select(r => r.Table).ToList(),
             rules.Where(r => r.GenericCreateRefused).Select(r => r.Table).ToHashSet(StringComparer.Ordinal),
             Census.Where(e => !string.IsNullOrWhiteSpace(e.Reason)).Select(e => (e.FileName, e.Table)).ToHashSet(),
-            UnscannedWriters.Where(w => !string.IsNullOrWhiteSpace(w.Reason)).Select(w => w.FileName).ToHashSet(StringComparer.Ordinal));
+            UnscannedWriters.Where(w => !string.IsNullOrWhiteSpace(w.Reason)).Select(w => w.FileName).ToHashSet(StringComparer.Ordinal),
+            PerUserWriterOnlyCreators.Where(w => !string.IsNullOrWhiteSpace(w.Reason)).Select(w => (w.FileName, w.Table)).ToHashSet(),
+            Sprk.Bff.Api.Services.Dataverse.OwnedChildWrite.PerUserTables.ToHashSet(StringComparer.Ordinal));
+    }
+
+    [Fact(DisplayName = "#4168: every per-user writer-only creator names a writer-only per-user table and a PerUser owner write in its file")]
+    public void EveryPerUserWriterOnlyCreatorIsConsistent()
+    {
+        Assert.NotEmpty(PerUserWriterOnlyCreators);
+        var problems = new List<string>();
+        foreach (var w in PerUserWriterOnlyCreators)
+        {
+            if (string.IsNullOrWhiteSpace(w.Reason) || w.Reason.Trim().Length < 60)
+                problems.Add($"{w.FileName}/{w.Table}: no substantive reason");
+            if (Sprk.Bff.Api.Services.RecordCreation.RecordTableRules.Find(w.Table) is not { GenericCreateRefused: true })
+                problems.Add($"{w.FileName}/{w.Table}: the table is not writer-only in the registry (RecordTableRule.GenericCreateRefused)");
+            if (!Sprk.Bff.Api.Services.Dataverse.OwnedChildWrite.PerUserTables.Contains(w.Table))
+                problems.Add($"{w.FileName}/{w.Table}: the table is not per-user (OwnedChildWrite.PerUserTables)");
+            if (!OwnerWrites.Any(o => o.FileName == w.FileName && o.Kind == OwnerWriteKind.PerUser))
+                problems.Add($"{w.FileName}/{w.Table}: no PerUser owner-write entry for the file");
+        }
+
+        Assert.True(problems.Count == 0, "A per-user writer-only creator is not what it claims:\n  " + string.Join("\n  ", problems));
+    }
+
+    [Fact(DisplayName = "#4168: control — a per-user writer-only creator excuses its own (file, table) only, and only for a writer-only per-user table")]
+    public void RegistryCreateGuard_PerUserWriterExcusesItsOwnPairOnly()
+    {
+        var registry = new[] { "sprk_notificationoutbox", "sprk_signal", "sprk_workspacelayout" };
+        var files = new Dictionary<string, string>
+        {
+            // must not fire: the listed pair.
+            ["OutboxService.cs"] = SourceScan.CodeText(new[]
+            {
+                "internal sealed class OutboxService",
+                "{",
+                "    void A() { var o = new Entity(\"sprk_notificationoutbox\"); }",
+                // must fire: the same file creating another writer-only table (not per-user).
+                "    void B() { var s = new Entity(\"sprk_signal\"); }",
+                "}",
+            }),
+            // must fire: the per-user writer-only table created by a file that is not its listed writer.
+            ["Forger.cs"] = SourceScan.CodeText(new[] { "internal sealed class Forger", "{", "    void A() { var o = new Entity(\"sprk_notificationoutbox\"); }", "}" }),
+            // must fire: a listed pair whose table is per-user but NOT writer-only.
+            ["LayoutWriter.cs"] = SourceScan.CodeText(new[] { "internal sealed class LayoutWriter", "{", "    void A() { var l = new Entity(\"sprk_workspacelayout\"); }", "}" }),
+        };
+
+        var problems = RegistryCreateProblems(
+            files, registry,
+            writerOnlyTables: new HashSet<string> { "sprk_notificationoutbox", "sprk_signal" },
+            censusExceptions: new HashSet<(string, string)>(),
+            unscannedWriterFiles: new HashSet<string>(),
+            perUserWriters: new HashSet<(string, string)> { ("OutboxService.cs", "sprk_notificationoutbox"), ("LayoutWriter.cs", "sprk_workspacelayout") },
+            perUserTables: new HashSet<string> { "sprk_notificationoutbox", "sprk_workspacelayout" });
+
+        Assert.Equal(3, problems.Count);
+        Assert.Contains(problems, p => p.StartsWith("OutboxService.cs creates sprk_signal", StringComparison.Ordinal));
+        Assert.Contains(problems, p => p.StartsWith("Forger.cs creates sprk_notificationoutbox", StringComparison.Ordinal));
+        Assert.Contains(problems, p => p.StartsWith("LayoutWriter.cs creates sprk_workspacelayout", StringComparison.Ordinal));
+        Assert.DoesNotContain(problems, p => p.StartsWith("OutboxService.cs creates sprk_notificationoutbox", StringComparison.Ordinal));
+
+        // must fire: the listed pair is not excused when the table is not per-user.
+        Assert.Contains(
+            RegistryCreateProblems(files, registry, new HashSet<string> { "sprk_notificationoutbox", "sprk_signal" }, new HashSet<(string, string)>(),
+                new HashSet<string>(), new HashSet<(string, string)> { ("OutboxService.cs", "sprk_notificationoutbox") }, new HashSet<string>()),
+            p => p.StartsWith("OutboxService.cs creates sprk_notificationoutbox", StringComparison.Ordinal));
     }
 
     [Fact(DisplayName = "Task 061 (FR-27): every server create of a registry table goes through RecordCreationService or is a named exception")]
@@ -4456,12 +4525,10 @@ public class RecordOwnerAssignmentCensusTests
     {
         ["RunRecorder.cs"] = "rules evaluation run record (task 401): written by the rules.evaluate job for the engine; no person started the chain",
         ["IncomingCommunicationProcessor.cs"] = "inbound mail: nobody in the organisation asked for it (the sender is outside it)",
-        ["MessagingIngestor.cs"] = "inbound channel message (E1, keeps the application as creator): no BFF caller",
         ["CommunicationParticipantIndexer.cs"] = "derived index rows of a communication: system work",
         ["CommunicationEnrichmentService.cs"] = "background enrichment and its review logs: system work",
         ["TodoGenerationService.cs"] = "scheduled to-do generation: system work",
         ["DataverseObservationMirror.cs"] = "insight observation mirror: system work",
-        ["AppOnlyAnalysisService.cs"] = "background document profile: system work",
         ["DirectThreadAccessService.cs"] = "Direct thread (E2): owned by the caller themselves, never filed under a record",
         ["SignalReevaluationJob.cs"] = "job-raised Signals (the nightly pass and the event triggers, through the same evaluate-plan-write path): "
             + "nobody asked, so SignalWriteRequest.RequestedBy is null (ontology task 143)",

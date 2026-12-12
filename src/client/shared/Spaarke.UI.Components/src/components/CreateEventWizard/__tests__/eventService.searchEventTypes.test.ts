@@ -74,7 +74,9 @@ describe('EventService.searchEventTypes — hand-maintained types only (Q-301-1)
 
     await new EventService(service).searchEventTypes("O'Hear");
 
-    expect(queries[0]).toContain("&$filter=statecode eq 0 and sprk_catalogkind eq null and contains(sprk_name,'O''Hear')");
+    expect(queries[0]).toContain(
+      "&$filter=statecode eq 0 and sprk_catalogkind eq null and contains(sprk_name,'O''Hear')"
+    );
     expect(queries[0]).toContain('&$top=10');
   });
 

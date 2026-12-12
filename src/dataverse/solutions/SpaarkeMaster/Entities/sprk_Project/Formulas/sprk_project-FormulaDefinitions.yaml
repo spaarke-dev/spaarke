@@ -1,0 +1,1 @@
+sprk_totalincurredspend: =Decimal(sprk_totalspendtodate) + Decimal(sprk_pendingspend) + Decimal(sprk_accruedspend)

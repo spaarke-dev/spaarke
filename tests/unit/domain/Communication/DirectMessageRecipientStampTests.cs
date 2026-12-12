@@ -1,5 +1,4 @@
 using System.Security.Claims;
-using System.Text.Json;
 using FluentAssertions;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.Caching.Distributed;
@@ -18,8 +17,6 @@ using Sprk.Bff.Api.Services.Communication.Channels;
 using Sprk.Bff.Api.Services.Communication.Engine;
 using Sprk.Bff.Api.Services.Communication.Models;
 using Sprk.Bff.Api.Services.Communication.Threads;
-using Sprk.Bff.Api.Services.Jobs;
-using Sprk.Bff.Api.Services.Jobs.Handlers;
 using Xunit;
 
 namespace Sprk.Bff.Api.Tests.Services.Communication;
@@ -34,9 +31,9 @@ namespace Sprk.Bff.Api.Tests.Services.Communication;
 /// </summary>
 /// <remarks>
 /// <para>Every case runs through a real entry point — <see cref="CommunicationService.SendAsync"/> for the send, respond and
-/// new-thread paths, and <see cref="IncomingMessagingJobHandler"/> over a raw ACS event for the inbound join — with the real
+/// new-thread paths — with the real
 /// <see cref="ThreadResolver"/>. Only the Dataverse boundary (<see cref="IGenericEntityService"/>), the POA share seam
-/// (<see cref="IDataverseRecordShareService"/>), the ACS transmit and the caller's systemuser lookup are doubled.</para>
+/// (<see cref="IDataverseRecordShareService"/>), the sender double and the caller's systemuser lookup are doubled.</para>
 /// <para>The thread double is the thread as stored: its owner is the <c>ownerid</c> on the row (a thread the resolver
 /// creates has none in its payload, so it is owned by the creating application user), and its shares are the share rows
 /// the test seeds plus every share granted on it during the run. The default thread has the shape
@@ -56,8 +53,6 @@ public partial class DirectMessageRecipientStampTests
 
     private const string SenderOid = "11111111-1111-1111-1111-111111111111";
     private const string OtherOid = "12121212-1212-1212-1212-121212121212";
-    private const string SenderChatId = "8:acs:sender-identity";
-    private const string AcsThreadId = "19:acs:thread_direct@thread.v2";
 
     private static readonly Guid Sender = Guid.Parse("22222222-2222-2222-2222-222222222222");
     private static readonly Guid Other = Guid.Parse("33333333-3333-3333-3333-333333333333");
@@ -199,26 +194,6 @@ public partial class DirectMessageRecipientStampTests
         await Service(resolver: null).SendAsync(MessageRequest() with { ThreadId = DirectThread }, Caller(), CancellationToken.None);
 
         Recipient(TheFilingWrite()).Should().Be(Other);
-    }
-
-    /// <summary>
-    /// Inbound JOIN into a thread created by <c>POST /threads/direct</c>: a chat message arriving into such a thread. Its row
-    /// has no sender, so the sender's chat identity is mapped to a systemuser and stamped with the recipient, in the filing
-    /// write. Reachable only for a thread of that shape (owned by one party, shared with Read to the other).
-    /// </summary>
-    [Fact]
-    public async Task InboundJoin_IntoAThreadCreatedByThreadsDirect_StampsTheMappedSender_AndTheOtherParticipantAsRecipient()
-    {
-        _messageRow = MessageRow(sentBy: null);
-
-        var outcome = await InboundHandler(Join(DirectThread)).ProcessAsync(InboundJob(SenderChatId), CancellationToken.None);
-
-        outcome.Status.Should().Be(JobStatus.Completed);
-        _created.Single(e => e.LogicalName == "sprk_communication").Contains(SenderColumn)
-            .Should().BeFalse("an inbound chat row is created without a sender; the Direct filing write stamps it");
-        var filing = TheFilingWrite();
-        ((EntityReference)filing[SenderColumn]).Id.Should().Be(Sender);
-        Recipient(filing).Should().Be(Other);
     }
 
     // ── Must not fire ──────────────────────────────────────────────────────────────────────────────────────────────────
@@ -395,37 +370,6 @@ public partial class DirectMessageRecipientStampTests
         _resolverLog.Entries.Should().NotContain(e => e.EventId.Name == NotTwoParticipantsCode);
     }
 
-    [Fact]
-    public async Task AnUnmappableInboundSender_GetsNoRecipient_LogsOneErrorWithTheCode_AndTheMessageIsStillCreated()
-    {
-        _messageRow = MessageRow(sentBy: null);
-
-        var outcome = await InboundHandler(Join(DirectThread))
-            .ProcessAsync(InboundJob("8:acs:identity-nobody-holds"), CancellationToken.None);
-
-        outcome.Status.Should().Be(JobStatus.Completed, "the message is never failed or dropped");
-        _created.Should().ContainSingle(e => e.LogicalName == "sprk_communication");
-        TheFilingWrite().Should().ContainKey(ThreadLookup, "the message is still filed into the thread");
-        AllFilingColumns().Should().NotContain(RecipientColumn).And.NotContain(SenderColumn);
-
-        var errors = _resolverLog.Entries.Where(e => e.Level == LogLevel.Error).ToList();
-        errors.Should().ContainSingle();
-        errors[0].EventId.Name.Should().Be(UnmappedCode);
-        errors[0].Message.Should().Contain(UnmappedCode).And.Contain(MessageId.ToString());
-    }
-
-    [Fact]
-    public async Task AnInboundMessage_IntoARecordThread_LogsNoErrorAndStampsNothing()
-    {
-        _messageRow = MessageRow(sentBy: null);
-        _threadRow = ThreadRow(ThreadTypeRecordAnchored, matter: Guid.NewGuid());
-
-        await InboundHandler(Join(DirectThread)).ProcessAsync(InboundJob("8:acs:identity-nobody-holds"), CancellationToken.None);
-
-        AllFilingColumns().Should().NotContain(RecipientColumn).And.NotContain(SenderColumn);
-        _resolverLog.Entries.Should().NotContain(e => e.EventId.Name == UnmappedCode);
-    }
-
     // ── The rule on its own ────────────────────────────────────────────────────────────────────────────────────────────
 
     [Fact]
@@ -495,20 +439,6 @@ public partial class DirectMessageRecipientStampTests
             participantIndexer: participantIndexer);
     }
 
-    private IncomingMessagingJobHandler InboundHandler(
-        IThreadKeyStrategy strategy, DirectMessageOwnerStep? ownerStep = null, CommunicationParticipantIndexer? participantIndexer = null)
-    {
-        var ingestor = new MessagingIngestor(
-            _entities.Object, Mock.Of<ICommunicationEnrichmentService>(), NullLogger<MessagingIngestor>.Instance,
-            Resolver(strategy), _directAccess.Object, participantIndexer: participantIndexer, directMessageOwnerStep: ownerStep);
-        var dispatcher = new CommunicationChannelDispatcher(
-            senders: Enumerable.Empty<ICommunicationChannelSender>(),
-            archivers: Enumerable.Empty<ICommunicationArchiver>(),
-            ingestors: new ICommunicationChannelIngestor[] { ingestor });
-        return new IncomingMessagingJobHandler(
-            new AcsEventNormalizer(), dispatcher, new InMemoryIdempotency(), NullLogger<IncomingMessagingJobHandler>.Instance);
-    }
-
     private static SendCommunicationRequest MessageRequest() => new()
     {
         To = new[] { "someone@contoso.com" },
@@ -576,14 +506,6 @@ public partial class DirectMessageRecipientStampTests
 
     private EntityCollection SystemUsers(QueryExpression query)
     {
-        var identity = query.Criteria.Conditions.FirstOrDefault(c => c.AttributeName == "sprk_communicationuserid");
-        if (identity is not null)
-        {
-            return identity.Values.Single() as string == SenderChatId
-                ? new EntityCollection(new List<Entity> { new("systemuser", Sender) })
-                : new EntityCollection();
-        }
-
         // The application user is enabled, and carries an applicationid; people carry none.
         var ids = query.Criteria.Conditions.Single(c => c.AttributeName == "systemuserid").Values.Cast<Guid>();
         return new EntityCollection(ids
@@ -607,47 +529,6 @@ public partial class DirectMessageRecipientStampTests
     private static Guid? Recipient(IReadOnlyDictionary<string, object> filing) =>
         filing.TryGetValue(RecipientColumn, out var value) ? ((EntityReference)value).Id : null;
 
-    private static JobContract InboundJob(string senderRawId)
-    {
-        const string eventType = "Microsoft.Communication.ChatMessageReceivedInThread";
-        var evt = new Dictionary<string, object?>
-        {
-            ["id"] = "evt-inbound",
-            ["eventType"] = eventType,
-            ["subject"] = $"thread/{AcsThreadId}",
-            ["eventTime"] = "2026-11-09T12:00:02Z",
-            ["data"] = new Dictionary<string, object?>
-            {
-                ["messageId"] = "1790000000001",
-                ["threadId"] = AcsThreadId,
-                ["messageBody"] = "hello back",
-                ["messageType"] = "Text",
-                ["senderDisplayName"] = "Display Name",
-                ["senderCommunicationIdentifier"] = new Dictionary<string, object?> { ["rawId"] = senderRawId },
-                ["composeTime"] = "2026-11-09T12:00:01Z",
-            },
-        };
-        var payload = new IncomingMessagingJobPayload
-        {
-            AcsMessageId = "1790000000001",
-            AcsThreadId = AcsThreadId,
-            EventType = eventType,
-            EventId = "evt-inbound",
-            EventTime = DateTimeOffset.Parse("2026-11-09T12:00:02Z"),
-            RawEvent = JsonSerializer.SerializeToElement(evt),
-        };
-        return new JobContract
-        {
-            JobType = IncomingMessagingJobHandler.JobTypeName,
-            SubjectId = "1790000000001",
-            CorrelationId = "corr-054-inbound",
-            IdempotencyKey = $"Messaging:{eventType}:1790000000001",
-            Attempt = 1,
-            MaxAttempts = 3,
-            Payload = JsonSerializer.SerializeToDocument(payload),
-        };
-    }
-
     private sealed class StubStrategy(ThreadKeyResolution resolution) : IThreadKeyStrategy
     {
         public CommunicationType SupportedType => CommunicationType.Message;
@@ -670,30 +551,7 @@ public partial class DirectMessageRecipientStampTests
         }
 
         private static Task<ChannelSendResult> Canned() =>
-            Task.FromResult(new ChannelSendResult
-            {
-                FromAddress = SenderChatId,
-                ProviderMessageId = "1790000000000",
-                ProviderThreadId = AcsThreadId,
-            });
-    }
-
-    private sealed class InMemoryIdempotency : IIdempotencyService
-    {
-        private readonly HashSet<string> _processed = new();
-
-        public Task<bool> IsEventProcessedAsync(string eventId, CancellationToken ct = default) => Task.FromResult(_processed.Contains(eventId));
-
-        public Task MarkEventAsProcessedAsync(string eventId, TimeSpan? expiration = null, CancellationToken ct = default)
-        {
-            _processed.Add(eventId);
-            return Task.CompletedTask;
-        }
-
-        public Task<bool> TryAcquireProcessingLockAsync(string eventId, TimeSpan? lockDuration = null, CancellationToken ct = default) =>
-            Task.FromResult(true);
-
-        public Task ReleaseProcessingLockAsync(string eventId, CancellationToken ct = default) => Task.CompletedTask;
+            Task.FromResult(new ChannelSendResult { FromAddress = "sender@contoso.com" }); // the native sender returns no provider ids
     }
 
     private sealed class RecordingLogger<T> : ILogger<T>

@@ -430,7 +430,7 @@ public class CommunicationServiceMessageSendCharacterizationTests
     // ── Rig ────────────────────────────────────────────────────────────────────────────────────────────────────────────
 
     private ThreadResolver RealResolver() =>
-        new(new IThreadKeyStrategy[] { new MessagingThreadKeyStrategy(_entities.Object) }, _entities.Object, new RecordOwnershipResolverDouble(),
+        new(new IThreadKeyStrategy[] { new MessagingThreadKeyStrategy() }, _entities.Object, new RecordOwnershipResolverDouble(),
             NullLogger<ThreadResolver>.Instance, _directAccess.Object, recordShares: _shares.Object);
 
     private CommunicationService Service(

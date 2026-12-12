@@ -1742,7 +1742,8 @@ public sealed class AssignTaskExecutor : ChildCreateExecutorBase
 /// <summary>
 /// <c>send-budget-inquiry</c> as a decision action (task 043): 070's <see cref="BudgetInquiryExecutor"/> ADAPTED, not re-shaped
 /// (#1512/#1515 reviews). Its preflight is the inquiry's own (<see cref="BudgetInquiryExecutor.PreflightAsync"/>: DI-010 (#2484), the
-/// service request create's own steps 1–10, decide-only; no write; on a resume, only what send-only checks). Outcomes: Sent is Done (the service request and the
+/// service request create's own steps 1–10, decide-only; no write; on a resume, <see cref="BudgetInquiryExecutor.SendOnlyPreflightAsync"/>:
+/// what send-only checks and the caller's AppendTo on the records the communication is filed under). Outcomes: Sent is Done (the service request and the
 /// communication); NotConfirmed, Invalid and Refused are Refused; CreateFailed is Failed with nothing written; SendFailed is
 /// Failed with the service request written.
 /// <para>Ontology task 191 (D-223): SendFailed (the email provably did not go out) carries <see cref="DecisionSendFailure.NotSent"/>
@@ -1772,10 +1773,11 @@ public sealed class BudgetInquiryActionExecutor : IDecisionActionExecutor
             return refusal;
 
         // DI-010 (#2484): a resume whose service request already landed only SENDS (ExecuteAsync → SendOnlyAsync), so its preflight
-        // checks only what send-only checks. The create's decision is asked only for the create that will run: asked here, it could
-        // refuse "nothing was created or sent" for an inquiry whose service request exists.
+        // checks what send-only checks and, as the caller, AppendTo on the matter and the service request the communication is
+        // filed under (review K1: the send writes it app-only). The create's decision is asked only for the create that will run:
+        // asked here, it could refuse an inquiry whose service request exists.
         if (LandedServiceRequest(request) is { } landed)
-            return BudgetInquiryExecutor.SendOnlyRefusal(inquiry, landed) is { } invalid ? ToOutcome(invalid, _logger) : null;
+            return await _inquiry.SendOnlyPreflightAsync(inquiry, landed, ct).ConfigureAwait(false) is { } refusedResume ? ToResumeOutcome(refusedResume, _logger) : null;
 
         return await _inquiry.PreflightAsync(inquiry, ct).ConfigureAwait(false) is { } refused ? ToOutcome(refused, _logger) : null;
     }
@@ -1865,6 +1867,20 @@ public sealed class BudgetInquiryActionExecutor : IDecisionActionExecutor
     /// failure, an ownership or plan refusal). It is logged here, server-side only; the caller gets a fixed message per outcome
     /// with the refusal code.</remarks>
     internal static DecisionActionOutcome ToOutcome(BudgetInquiryResult result, ILogger? logger = null)
+        => ToOutcome(result, logger, resume: false);
+
+    /// <summary>A resume's preflight refusal (DI-010 K1). The service request already exists, so the words must not say "nothing was
+    /// created"; they are still one text for a record that is missing, unreadable or may not be appended to (no oracle), and they name
+    /// the way out (record the decision without sending). Every other outcome is <see cref="ToOutcome(BudgetInquiryResult, ILogger?)"/>.</summary>
+    internal static DecisionActionOutcome ToResumeOutcome(BudgetInquiryResult result, ILogger? logger = null)
+        => ToOutcome(result, logger, resume: true);
+
+    internal const string ResumeRefusedMessage =
+        "The inquiry email cannot be sent from here. The service request was already created; you can record the decision without sending.";
+
+    internal const string ResumeInvalidMessage = "The inquiry is not complete; the email was not sent.";
+
+    private static DecisionActionOutcome ToOutcome(BudgetInquiryResult result, ILogger? logger, bool resume)
     {
         const string code = BudgetInquiryExecutor.ActionCode;
         if (result.Outcome != BudgetInquiryOutcome.Sent && !string.IsNullOrEmpty(result.Error))
@@ -1888,10 +1904,10 @@ public sealed class BudgetInquiryActionExecutor : IDecisionActionExecutor
                     : done with { Warning = warnings[0], AlsoWarnings = warnings.Count > 1 ? warnings.Skip(1).ToList() : null };
             case BudgetInquiryOutcome.NotConfirmed or BudgetInquiryOutcome.Invalid:
                 return DecisionActionOutcome.Refused(code, DecisionActionReasons.InvalidParameter,
-                    Fixed("The inquiry is not complete; nothing was created or sent.", DecisionActionReasons.InvalidParameter));
+                    Fixed(resume ? ResumeInvalidMessage : "The inquiry is not complete; nothing was created or sent.", DecisionActionReasons.InvalidParameter));
             case BudgetInquiryOutcome.Refused:
                 return DecisionActionOutcome.Refused(code, DecisionActionReasons.InvalidState,
-                    Fixed("The inquiry cannot be sent from here; nothing was created or sent.", DecisionActionReasons.InvalidState));
+                    Fixed(resume ? ResumeRefusedMessage : "The inquiry cannot be sent from here; nothing was created or sent.", DecisionActionReasons.InvalidState));
             case BudgetInquiryOutcome.SendFailed:
                 return DecisionActionOutcome.Failed(code, DecisionActionReasons.WriteFailed,
                     Fixed("The service request was created but the email was not sent.", DecisionActionReasons.WriteFailed),

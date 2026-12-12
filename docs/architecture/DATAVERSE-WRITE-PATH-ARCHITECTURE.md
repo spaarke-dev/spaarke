@@ -310,7 +310,7 @@ A contact is never an ownership parent. A row departs from S only through a regi
   - With no readable, active user owner, nothing is written (fail closed).
   - Filing the communication re-owns the record to the team; the shares are revoked only after the new owner is read back.
 
-The other ownership exceptions outside the registry stay as `RecordOwnerAssignmentCensusTests` lists them (Waived): the Direct thread, the ACS thread-key row and the Office processing-job row.
+The other ownership exceptions outside the registry stay as `RecordOwnerAssignmentCensusTests` lists them (Waived): the Direct thread and the Office processing-job row (the ACS thread-key row left the census when ACS was removed, messaging-communication-app-r4 task 023).
 
 ---
 

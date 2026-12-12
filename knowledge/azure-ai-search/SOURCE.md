@@ -12,8 +12,8 @@
 
 | Repo | URL | Commit (2026-05-14) | License | Used for |
 |---|---|---|---|---|
-| `Azure/azure-search-vector-samples` | https://github.com/Azure/azure-search-vector-samples | `bfec9cf37d06306799c467c73c78d3cd39ef3973` | MIT | Integrated vectorization, hybrid + semantic queries, Document Intelligence custom skill |
-| `Azure-Samples/azure-search-openai-demo-csharp` | https://github.com/Azure-Samples/azure-search-openai-demo-csharp | `7d702a68d37f8c93d902acf8a35088979a2e3fa3` | MIT | End-to-end C# RAG demo with category filtering at query time |
+| `Azure/azure-search-vector-samples` | https://github.com/Azure/azure-search-vector-samples | `ea17a7604d6f4d67fba50c68b3e0a149aa9c05c0` | MIT | Integrated vectorization, hybrid + semantic queries, Document Intelligence custom skill |
+| `Azure-Samples/azure-search-openai-demo-csharp` | https://github.com/Azure-Samples/azure-search-openai-demo-csharp | `3aaa94555e5273791274d2af10e991874276905e` | MIT | End-to-end C# RAG demo with category filtering at query time |
 
 > The Python sibling repo `Azure-Samples/azure-search-openai-demo` was inspected (commit `95ce0c9484b338b3819914d0c1a1fa8d19a3ff9b`) but not curated here — the C# variant is closer to Spaarke's .NET 8 BFF and contains the same retrieval pattern. ACL-style permission filtering (`oids/any(...)`/`groups/any(...)`) in the Python repo has been refactored into an agentic-retrieval/knowledge-source path; the C# repo's `Filter` on `SearchOptions` is the canonical pattern we curate.
 
@@ -77,10 +77,19 @@ Subset of `azure-search-openai-demo-csharp` showing the retrieval-augmented gene
 | `docs/vector-search-overview.md` | https://learn.microsoft.com/en-us/azure/search/vector-search-overview |
 | `docs/vector-search-integrated-vectorization.md` | https://learn.microsoft.com/en-us/azure/search/vector-search-integrated-vectorization |
 | `docs/semantic-search-overview.md` | https://learn.microsoft.com/en-us/azure/search/semantic-search-overview |
-| `docs/search-howto-index-sharepoint-online.md` | https://learn.microsoft.com/en-us/azure/search/search-howto-index-sharepoint-online |
+| `docs/search-howto-index-sharepoint-online.md` | https://learn.microsoft.com/en-us/azure/search/search-how-to-index-sharepoint-online |
 
 ## Gaps / decisions
 
 - **No Spaarke SPE-specific indexer sample.** Azure AI Search has a (preview) SharePoint Online indexer but does **not** have an SPE container indexer. Spaarke's pattern is parallel ingestion (file -> SPE for storage + AI Search for retrieval) driven by the BFF on upload. Document this in `NOTES.md` rather than fabricate a sample.
 - **Permission filtering via `oids` / `groups`.** The `azure-search-openai-demo-csharp` repo exposes the override flags (`use_oid_security_filter`, `use_groups_security_filter`) but the current state of the C# code paths only implements category-style filtering in `SearchClientExtensions.cs`. The Python sibling repo has refactored ACL filtering to flow through agentic-retrieval/knowledge-source instead of building OData filters directly. Spaarke will likely implement ACL filtering by composing the `Filter` string itself; the `category ne 'X'` pattern in `SearchClientExtensions.cs` shows the shape.
 - **Document Intelligence layout-skill sample is Python.** Microsoft has no first-party C# sample for the layout-skill chunking pattern as of this curation date; the platform side (Function/skillset) is language-agnostic, so the Python sample is the canonical reference.
+
+---
+
+## Refresh 2026-12-11
+
+Re-cloned `Azure/azure-search-vector-samples` (`ea17a7604d6f4d67fba50c68b3e0a149aa9c05c0`) and `Azure-Samples/azure-search-openai-demo-csharp` (`3aaa94555e5273791274d2af10e991874276905e`). Outcome: **docs substantive, samples cosmetic** (all curated sample files identical to upstream apart from earlier Step 2.6 link/image edits).
+
+- Docs re-fetched (4). URL change: `search-howto-index-sharepoint-online` -> `search-how-to-index-sharepoint-online`. Learn page titles are now branded "Foundry IQ (Azure AI Search)".
+- Python sibling repo `Azure-Samples/azure-search-openai-demo` not re-inspected (not curated).

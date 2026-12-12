@@ -266,6 +266,8 @@ jobs:
   # nightly-health.yml mirrors the split (TestShardFilterSyncGuardTests).
   # 2026-12-11 (bff-test-host-sharing-r1 task 019): office-version-save gets its own 16-min
   # cap (matrix `timeout` key) after its classes moved to one host per class; see the shard.
+  # 2026-12-11 (bff-test-host-sharing-r1 task 029): api-office gets a 21-min cap the same way
+  # after Phase 2; see the shard.
   #
   # Each shard writes its own verdict; `full-unit-tests` (below) aggregates them,
   # so the PR comment keeps one line and a cancelled or crashed shard reads as a
@@ -295,6 +297,11 @@ jobs:
         include:
           - shard: api-office
             filter: 'FullyQualifiedName~Sprk.Bff.Api.Tests.Api.Office.'
+            # 2026-12-11 (bff-test-host-sharing-r1 task 029, FR-15): 40 -> 21 min. After Phase 2
+            # (Api.Office one host per class) the job took 6.4-10.4 min in 10 master runs
+            # (48854127296..48886067717, 2026-12-11 19:13-22:09Z), down from 12.7-23.6 min in 12
+            # runs before it (48791497319..48843823657, 13:23-18:17Z). Cap = ~2x the slowest run.
+            timeout: 21
           - shard: api-insights-integration
             filter: '(FullyQualifiedName~Sprk.Bff.Api.Tests.Api.Insights.|FullyQualifiedName~Sprk.Bff.Api.Tests.Integration.)&FullyQualifiedName!~Sprk.Bff.Api.Tests.Integration.DataMutation.OfficeVersionSave.'
           - shard: office-version-save

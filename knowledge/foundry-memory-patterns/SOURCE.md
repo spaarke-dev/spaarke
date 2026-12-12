@@ -33,3 +33,9 @@ The [`docs/GAP-memory.md`](../foundry-agent-service/docs/GAP-memory.md) entry in
 ## Samples not curated (deliberate)
 
 No sample code copied yet. The how-to page has Python/C#/TypeScript/REST examples inline; the README references them. Candidate to curate in a future refresh: a runnable C# sample combining memory + agent + MCP tools, *if* Spaarke ever takes a dependency on Foundry-hosted agents.
+
+---
+
+## Refresh 2026-12-11
+
+Re-checked 2026-12-11 against the live memory concept (updated 2026-11-30) and how-to (2026-11-24) pages. Still preview; quotas unchanged. New: procedural memory, item-level CRUD, store default TTL, direct remember/forget. README gained a dated delta section and a superseded marker on the 'no automatic TTL' statement. `foundry-agent-service/docs/GAP-memory.md` is now RESOLVED (see that topic). Outcome: **substantive**.

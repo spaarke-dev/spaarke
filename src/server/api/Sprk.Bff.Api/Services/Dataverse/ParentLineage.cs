@@ -1024,11 +1024,11 @@ internal static class InheritedAccessPermission
     /// <item>#2253 fix round 3 (K, the wider reader scan). <c>sprk_communicationparticipant</c>: the message-grain audience
     /// index (ADR-048). Its rows are the candidate set a message fans out to (<c>CommunicationFanOutTargetingService</c>) and
     /// the thread's participant roll-up (<c>ThreadResolver</c>). <c>sprk_communicationchannelref</c>: the binding of a thread
-    /// to its ACS chat thread (<c>sprk_externalref</c>); <c>MembershipReconciler</c> projects the thread's authorized set onto
-    /// the chat it names, so a re-pointed row would add one thread's audience to another chat. <c>sprk_specontainertypeconfig</c>
+    /// to its former ACS chat thread (<c>sprk_externalref</c>; kept as history, ADR-046 A1, no writer since r4 task 023). It was read by
+    /// the membership reconcile that projected a thread onto the chat it names, so a re-pointed row could have added one thread's audience to another chat; it stays refused. <c>sprk_specontainertypeconfig</c>
     /// and <c>sprk_speenvironment</c>: which app registration, Key Vault secret and tenant act on a container type, and the
     /// unit a type serves (<c>SpeAdminGraphService</c>, <c>ConfigEndpoints</c>). Each is written only by its typed writer
-    /// (the participant indexer, the thread key strategy, the SPE admin endpoints); no playbook, output mapping or
+    /// (the participant indexer, the SPE admin endpoints; the channel-ref table has no writer now); no playbook, output mapping or
     /// field-mapping rule writes them (live dev, read-only, 2026-10-22).</item>
     /// <item>#2253 fix round 4. <c>sprk_communicationaccount</c> (F-2): mailbox configuration. Receive-enabled accounts are
     /// read app-only (<c>IncomingCommunicationProcessor</c>, <c>GraphSubscriptionManager</c>,
@@ -1071,7 +1071,7 @@ internal static class InheritedAccessPermission
         Sprk.Bff.Api.Services.ExternalAccess.AssignedAccessStore.EntityLogicalName,
         Sprk.Bff.Api.Services.Access.SecureRootInheritance.RecordTypeRefEntity,
         Sprk.Bff.Api.Services.Communication.CommunicationFanOutTargetingService.ParticipantEntity,
-        Sprk.Bff.Api.Services.Communication.Membership.MembershipReconciler.ChannelRefEntity,
+        "sprk_communicationchannelref", // history table (ADR-046 A1): no writer since r4 task 023; stays refused as a write target
         "sprk_specontainertypeconfig",
         "sprk_speenvironment",
         "sprk_communicationaccount",
