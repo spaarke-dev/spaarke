@@ -58,11 +58,15 @@ public sealed partial class RecordCreationServicePipelineSeamTests
     {
         public List<RecordCreationRequest> Requests { get; } = [];
 
-        internal override Task<RecordCreationOutcome> CreateThroughPipelineAsync(
+        public List<RecordCreationOutcome> Outcomes { get; } = [];
+
+        internal override async Task<RecordCreationOutcome> CreateThroughPipelineAsync(
             RecordCreationRequest request, IpWizardCommitCaller caller, CancellationToken ct)
         {
             Requests.Add(request);
-            return base.CreateThroughPipelineAsync(request, caller, ct);
+            var outcome = await base.CreateThroughPipelineAsync(request, caller, ct);
+            Outcomes.Add(outcome);
+            return outcome;
         }
     }
 
@@ -193,5 +197,77 @@ public sealed partial class RecordCreationServicePipelineSeamTests
         table.Should().Be(IpFamilyInvariant.RightTable);
         Text(fields, "sprk_filingbatchid").Should().Be(WizardRun.ToString("D"));
         Text(fields, "sprk_wizardmemberkey").Should().Be(WizardMemberKey);
+    }
+
+    // =====================================================================================
+    // F3 (1): the member create through the REAL pipeline: as the caller, idempotent per run key, refused without AppendTo
+    // =====================================================================================
+
+    [Fact(DisplayName = "037b F3 (1): the member create runs as the caller (the caller's checks before the one app-only write) with the closed body")]
+    public async Task MemberWriter_CreatesAsTheCaller_WithTheClosedBody()
+    {
+        WizardMemberWorld();
+        var writer = MemberWriter();
+
+        var result = await writer.CreateAsync(WizardMember(OrdinaryMatter), WizardCaller(), FixedCorrelation, CancellationToken.None);
+
+        result.Outcome.Should().Be(IpWizardMemberCreateOutcome.Created, result.RefusalCode);
+        result.RightId.Should().Be(_creates.Should().ContainSingle().Subject.Id);
+
+        // The principal: the caller's own client answered WhoAmI and the caller checks, before the one app-only create.
+        var journal = Journal();
+        journal.Should().Contain("user:whoami").And.Contain("user:check");
+        journal.IndexOf("user:whoami").Should().BeLessThan(journal.IndexOf("create"));
+        journal.LastIndexOf("user:check").Should().BeLessThan(journal.IndexOf("create"), "every caller question is asked before the write");
+        Steps(writer.Outcomes.Should().ContainSingle().Subject).Should().Contain((RecordCreationStep.CallerChecks, RecordCreationStepState.Ran));
+
+        // The closed body: the writer sent only its own keys, and the matter rode as the caller's lookup (AppendTo asked, not lifted).
+        var request = writer.Requests.Should().ContainSingle().Subject;
+        var body = request.Payload.Should().BeOfType<RecordCreationPayload.WebApi>().Subject.Body;
+        body.EnumerateObject().Select(p => p.Name).Should().BeSubsetOf(IpWizardMemberWriter.BodyKeys);
+        request.RouteAuthorizedLookups.Should().BeNull("no lookup skips its AppendTo");
+        request.ServerSetLookupColumns.Should().BeNull();
+        Text(_creates.Single().Fields, "sprk_MatterId@odata.bind").Should().Be($"/sprk_matters({OrdinaryMatter:D})");
+    }
+
+    [Fact(DisplayName = "037b F3 (1): a second create of the same run key is AlreadyExists, through the identity catch, matched by IsRunKeyTaken; nothing more written")]
+    public async Task MemberWriter_ASecondCreateOfTheSameRunKey_IsAlreadyExists()
+    {
+        WizardMemberWorld();
+        var first = await MemberWriter().CreateAsync(WizardMember(), WizardCaller(), FixedCorrelation, CancellationToken.None);
+        first.Outcome.Should().Be(IpWizardMemberCreateOutcome.Created, first.RefusalCode);
+
+        // The same member's reference number is the first member's (family, office, filing type), so the first attempt collides on the
+        // number: the allocator finds it held and moves to the next. Dataverse's alternate key sprk_ipright_wizardrun then refuses the
+        // retry whole; the allocator finds that number not held and the identity probe finds no right with this identity, so the pipeline
+        // rethrows the duplicate (the identity catch) and the writer reads it as the run key.
+        var runKeyTaken = NumberTaken();
+        _createFaults.Enqueue(NumberTaken());
+        _createFaults.Enqueue(runKeyTaken);
+        var writer = MemberWriter();
+
+        var second = await writer.CreateAsync(WizardMember(), WizardCaller(), FixedCorrelation, CancellationToken.None);
+
+        IpWizardMemberWriter.IsRunKeyTaken(runKeyTaken).Should().BeTrue();
+        second.Should().Be(new IpWizardMemberCreateResult(IpWizardMemberCreateOutcome.AlreadyExists, null, null));
+        writer.Outcomes.Should().BeEmpty("the pipeline threw the duplicate rather than answering an outcome");
+        _creates.Should().ContainSingle("the second create landed nothing");
+        _createAttempts.Should().HaveCount(3, "one create, then the number retry and the run key's refusal");
+        _logger.Entries.Should().Contain(e => e.Message.Contains("faulted on an alternate key other than the identity", StringComparison.Ordinal),
+            "the identity catch ran and confirmed the identity was not the key that refused it");
+    }
+
+    [Fact(DisplayName = "037b F3 (1): with no AppendTo on the matter the member is Refused (ip_check_failed to the commit), nothing written")]
+    public async Task MemberWriter_WithNoAppendToOnTheMatter_IsRefused_IpCheckFailed()
+    {
+        WizardMemberWorld();
+        _scripted.NoAppendTo.Add(OrdinaryMatter);
+
+        var result = await MemberWriter().CreateAsync(WizardMember(OrdinaryMatter), WizardCaller(), FixedCorrelation, CancellationToken.None);
+
+        result.Outcome.Should().Be(IpWizardMemberCreateOutcome.Refused);
+        IpFamilyWizardService.MemberErrorCodeOf(result.RefusalCode).Should().Be(IpErrorCodes.CheckFailed,
+            "an access refusal is never a storable code: the caller sees the generic member code");
+        _createAttempts.Should().BeEmpty();
     }
 }
