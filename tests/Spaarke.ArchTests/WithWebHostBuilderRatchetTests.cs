@@ -146,18 +146,8 @@ public sealed class WithWebHostBuilderRatchetTests
         // Citation: ADR-038 Amendment A1; spec FR-12.
         ["tests/integration/contract/Api/Documents/DocumentEmailIdentityStandaloneAttachmentsContractTests.cs"] = (1, "031"),
 
-        // Reason: CreateClientWithTid and CreateAuthenticatedTenantClientWithInsightsAskBindings vary the caller's claims and the
-        // routing service per test (P2: 21 tests, 21 hosts).
-        // Citation: ADR-038 Amendment A1; spec FR-12.
-        ["tests/integration/contract/Api/Insights/InsightEndpointsContractTests.cs"] = (2, "030"),
 
-        // Reason: CreateClientWithTid varies the caller's tid claim per test (P2).
-        // Citation: ADR-038 Amendment A1; spec FR-12.
-        ["tests/integration/contract/Api/Insights/InsightsAssistantEndpointContractTests.cs"] = (1, "030"),
 
-        // Reason: CreateClientWithTid varies the caller's tid claim per test (P2).
-        // Citation: ADR-038 Amendment A1; spec FR-12.
-        ["tests/integration/contract/Api/Insights/InsightsSearchEndpointContractTests.cs"] = (1, "030"),
 
         // Reason: two tests add a per-test capturing logger provider with a derived host (log capture, P2).
         // Citation: ADR-038 Amendment A1; spec FR-12.
