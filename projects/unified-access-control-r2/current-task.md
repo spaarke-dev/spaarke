@@ -11,7 +11,7 @@
 | **Mode** | Wrap-up, extended. uac-r2 is the access gate for peers and runs EVERY dev BFF deploy. A live action needs the owner's go IN THIS SESSION for an exact SHA; a relayed go is not a go. Agents never change app settings or Key Vault (names only). At most 2 agents; Opus for authorization work (two passes for auth). Don't merge other sessions' PRs. |
 | **Live** | Dev BFF b2414faad9 (79), GATE PASS 02:16Z. Rollback = 78 a8eaba0ae6 (C:/wtdep78p). |
 | **Candidate 80** | master **8599517c8b** in C:/wtdep80 (57+ commits past 79). Contains #4120 #4162 #4145 #4146 #4148 #4160 #4152 #4151 #4166 #4181 #4173(source). Edge check: no new Dataverse names vs 79. Config check: only ACS settings removed. Background build/test (task b3e35rf88): logs in scratchpad build80.log, arch80b.log/arch80.log, unit80.log (exit lines appended). Re-run starvation failures by class. Then ask the owner for the DEPLOY go for 8599517c8b. BEFORE notice: include messaging-r4's ACS dead-letter note; notice list incl. bff-performance-r1. |
-| **NEXT ACTION** | When b3e35rf88 finishes: read the logs, verify Release 0/0, ArchTests pass (expect ~3396-3400, master trimmed), unit clean → wrap_up asking the deploy go for 80 + the two owner questions below. |
+| **NEXT ACTION** | Candidate 80 GREEN (Release 0/0, ArchTests 3390, unit 63,075 + rerun of 93 starvation classes 451/451). Waiting for the owner deploy go for 8599517c8b, then the deploy flow below. |
 
 ## Open owner questions (ask together with the 80 result)
 1. **Deploy go for candidate 80 (8599517c8b).**
