@@ -378,3 +378,95 @@ The re-pointed must-fire test is held by the intent-key half, which compute alre
 | `dotnet test tests/Spaarke.ArchTests` (full) | 3420 passed, 0 failed (the first run failed 1, the C1 caller guard; fixed by `EngineTaskRow`) |
 | `Rules.Recalculation\|UndoService` slice | 151 passed (125 before this fix + 26 new) |
 | `dotnet format whitespace . --folder --include <the 8 changed .cs> --verify-no-changes` | clean |
+
+## 13. Coordinator decisions and uac-r2 ruling (2026-12-11), commits `4ef4e3f540` and `afda62e28c`
+
+### Decisions recorded
+
+- **K3 source Action: option (c)**, accepted by uac-r2. The Task-level intent key, bound to the Action id, is the check; nothing is required of the source Action's creator.
+- **Option (a)**, requiring the Action to be app-created: not needed now. Revisit once Action creation is BFF-only, alongside the SpaarkeMaster release after 1.3.9.0 that field-secures the stamp columns.
+- **F1-4:** rollback does not close held changes (there is no decline path). Accepted as a precondition on the accept path; see the binding requirements below.
+
+### Follow-up 1 (open point 1, yes): a Task refused as not open work at apply is claimed
+
+- `RecalculationService.ApplyAsync`: a Task whose every item ended `Refused` with `engine_write.not_open_work` (completed, closed or Pending since compute) now gets its new-version D7 claim-only row, as compute claims one (D12).
+  - `ClaimAsync` returns `ClaimHeld` when the intent is already held, so no second row is written.
+  - Not for `match_key_changed`, `not_engine_task`, or a secure Task; the secure case returns before the write.
+- Before: no claim, so the next `rules.evaluate` re-created the obligation. After: a claim, so the next evaluate returns `AlreadyApplied`.
+
+### Follow-up 2 (open point 3): `rules.recalc.rollback_not_applied`
+
+- Rollback tells the two cases apart by evidence, not by the change set's report, which stores no apply outcomes.
+- When the writer refuses an item `run_superseded`, rollback reads the held changes the change set's run raised under the item's source Action. These are `SYS.HELD_FIELD_CHANGE` rows with `sprk_runid` set to the change set's run and `createdby` set to the app (K3); their keys are parsed by `HeldFieldChange.TryParseKey`.
+  - If one is for this Task and column and proposes the item's after-value, the item is `rules.recalc.rollback_not_applied`, carrying that held change's id: the apply held it and never wrote it.
+  - Otherwise the item stays `rollback_superseded`.
+  - Nothing is written either way.
+- Known limit: if this run's apply found an older run's held change still open (`AlreadyRaised`), that row carries the older run's id and is not found, so the item reads `rollback_superseded`.
+
+### Follow-up 3 (open point 2): known limit
+
+- A ClaimOnly item (D10/D12) is not re-checked for secure state at apply.
+- It writes only a claim-only row: the intent hash and the engine stamps, with no field values and no copy of the Task's content.
+- It stays as it is; 413c owns secure recalculation.
+
+### uac-r2 F1-4 ruling: rollback lists what it leaves open (built)
+
+- `RecalculationWriteResult.OpenHeldChangeIds` (rollback only) lists the held changes the change set's run raised that are still open. These are the same ids apply returned in `RecalculationItemOutcome.HeldChangeId`, read back because apply's outcomes are not stored.
+  - Only app-created rows are listed (K3), and only open ones (statecode Active).
+  - The count is `OpenHeldChangeIds.Count`, which the rollback log line also states.
+  - 413a-4 puts the ids and the count in the rollback response and report.
+- `RollbackService` now takes `IGenericEntityService` (constructor change; no DI registration yet, 413a-4).
+
+### Binding requirements on 413a-4 and 405 (uac-r2 ruling on F1-4)
+
+The first production caller of the held-change acceptance must ship in the same change an accept path that REFUSES:
+
+1. a held change whose run belongs to a recalculation change set in a rolled-back state;
+2. a held change whose field's current value or engine stamp no longer matches what the held change was raised against.
+
+**Enforced by** `tests/Spaarke.ArchTests/AcceptHeldChangeUnreachableGuardTests.cs`:
+
+- **How the pin works.** `AcceptHeldChangeService.AcceptAsync` already has one caller, the accept endpoint (422 K1 guard), and that route is mapped only when `RulesModule.AddUpdateFieldOutcomeHandler` ran. The guard therefore pins that NO method of the BFF assembly calls `AddUpdateFieldOutcomeHandler`. Its failure message states both preconditions.
+- **Deviation from the ruling's wording.** "No production callers, no route maps it" cannot be pinned on `AcceptHeldChangeService` itself: the 422 K1 guard requires the endpoint to be its one caller, and the endpoint's code stays. The pin is on the gate that maps the route, with the same effect.
+- **Test callers.** `BootedBff` and the accept-route auth tests call the gate from test assemblies, which are not scanned.
+- **Controls.** Must-fire controls cover a direct call, a lambda and a method group; the must-not-fire control is `nameof`.
+
+### K3 plan binding (uac-r2, "if cheap"): NOT BUILT, not cheap
+
+- **Why it is not cheap.** The run row (`sprk_processingjob`, type 9) has no queryable Action column: the Action id is only in `sprk_payload`, `sprk_name` and the `sprk_result` JSON. `RunRecorder` reads a run only by its id.
+- **Why the Task's own run id does not help.** The Task's `sprk_runid` is the last writer, which after any recalculation apply is a recalculation run with no stored plan; the creating evaluation's run id is not on the Task.
+- **Conclusion.** Finding "the stored plans of runs for this Action" on compute selection and on the writer's re-read needs a new read pattern: a text search on the payload, or a new indexed column on the run row. Option (c) plus the K3 known limit (section 12) stands until the stamp field security ships.
+
+### Tests (new, in `RecalculationWriteTimeRecheckTests.cs`; 7 cases, 158 in the slice)
+
+- `NotOpenWorkAtApply_MustFire_TheNewVersionIntentIsClaimed_SoTheNextEvaluateIsAlreadyApplied` (completed, closed, pending confirmation)
+- `RollbackOfATaskTheApplyHeldWhole_MustFire_IsNotApplied_NotSuperseded_AndNamesTheHeldChange`
+- `Rollback_MustFire_ListsTheOpenHeldChangesTheApplyRaised` (apply holds a change; rollback reports that id)
+- `Rollback_Control_AClosedHeldChangeIsNotListed`
+- `Rollback_MustFire_AHeldChangeAPersonCreated_IsNotListed_AndDoesNotMakeAnItemNotApplied`
+- Strengthened: the F1-2 key-changed apply test and the K3 intent-key-patched test now assert that no claim is written.
+
+ArchTests (new): `AcceptHeldChangeUnreachableGuardTests`, 2 facts.
+
+### Seeding
+
+| # | Mutation | Failed (exactly) |
+|---|---|---|
+| S17 | apply's not-open-work claim branch disabled | 3: `NotOpenWorkAtApply_MustFire_…` (closed, completed, pending confirmation) |
+| S18 | rollback never finds the held change (not_applied disabled) | 1: `RollbackOfATaskTheApplyHeldWhole_MustFire_…` |
+| S19 | `OpenHeldChangeIds` always empty | 2: `Rollback_MustFire_ListsTheOpenHeldChangesTheApplyRaised`, `Rollback_Control_AClosedHeldChangeIsNotListed` |
+| S20 | held-change read drops `IsAppCreated` | 1: `Rollback_MustFire_AHeldChangeAPersonCreated_…` |
+| S21 | open filter dropped (closed ones listed) | 1: `Rollback_Control_AClosedHeldChangeIsNotListed` |
+| S22 | a production call to `AddUpdateFieldOutcomeHandler` in `RulesModule.AddFieldOutcomes` | 1: `NothingInTheBff_MapsTheAcceptRoute`, naming `RulesModule.AddFieldOutcomes` |
+
+All were restored, with `git diff` clean.
+
+### Gates (at `afda62e28c`)
+
+| Gate | Result |
+|---|---|
+| `dotnet build src/server/api/Sprk.Bff.Api/` | Build succeeded, 0 warnings, 0 errors |
+| `Rules.Recalculation\|UndoService` slice | 158 passed (151 + 7) |
+| `dotnet test tests/unit/Sprk.Bff.Api.Tests --filter "FullyQualifiedName~Rules\|FullyQualifiedName~RecordCreation\|FullyQualifiedName~Undo"` | 3940 passed, 0 failed |
+| `dotnet test tests/Spaarke.ArchTests` (full) | 3422 passed, 0 failed (3420 + the 2 new facts) |
+| `dotnet format whitespace . --folder --include <the 5 changed .cs> --verify-no-changes` | clean |
