@@ -18,8 +18,8 @@ BeforeAll {
     if ($errors.Count -gt 0) { throw "The script does not parse: $($errors[0].Message)" }
 
     $wantedVariables = 'IpUserRoleId', 'IpAdminRoleId'
-    $wantedFunctions = 'Get-IpTeams', 'Get-AllBusinessUnits', 'Get-DvAllPages', 'Get-IpRoleCopies', 'Get-IpRoleUserHolders', 'Test-IpOwnerTeamUnits',
-        'Test-IpMemberHomes', 'Test-IpRoleHolders', 'Test-IpUserInheritance', 'Test-IpRowOwnerCensus', 'Test-IpOwnerAccess'
+    $wantedFunctions = 'Get-IpTeams', 'Get-AllBusinessUnits', 'Get-DvCollection', 'Get-IpRoleCopy', 'Get-IpRoleUserHolder', 'Test-IpOwnerTeamUnit',
+        'Test-IpMemberHome', 'Test-IpRoleHolder', 'Test-IpUserInheritance', 'Test-IpRowOwnerCensus', 'Test-IpOwnerAccess'
     $pieces = [System.Collections.Generic.List[string]]::new()
     $found = [System.Collections.Generic.List[string]]::new()
     foreach ($statement in $ast.EndBlock.Statements) {
@@ -35,10 +35,11 @@ BeforeAll {
     $missing = @($wantedVariables + $wantedFunctions | Where-Object { $_ -notin $found })
     if ($missing.Count -gt 0) { throw "Not found in the script: $($missing -join ', ')" }
 
-    # The script's parameters and the declared role file's values, as the script sets them.
+    # The script's parameters and the declared role file's values, as the script sets them (the two role names are read only by
+    # the lifted functions, so they are set in script scope, where those functions find them).
     $IpTeamName = 'Spaarke IP Users'
-    $IpUserRoleName = 'Spaarke IP User'
-    $IpAdministratorRoleName = 'Spaarke IP Administrator'
+    $script:IpUserRoleName = 'Spaarke IP User'
+    $script:IpAdministratorRoleName = 'Spaarke IP Administrator'
     $SecureOwnerTeamName = 'Secure Record Owners'
     $IpOwnerConfig = Get-Content -LiteralPath (Join-Path $script:RepoRoot 'config' 'ip-owner-role.json') -Raw | ConvertFrom-Json
     $IpOwnerTeamName = [string]$IpOwnerConfig.teamName
@@ -49,7 +50,7 @@ BeforeAll {
 
     # Every line the checks report.
     function Report([string]$Kind, [string]$What) { $script:Reports.Add([pscustomobject]@{ Kind = $Kind; What = $What }) }
-    function Get-Lines([string]$Kind) { @($script:Reports | Where-Object { $_.Kind -eq $Kind } | ForEach-Object { $_.What }) }
+    function Get-ReportLine([string]$Kind) { @($script:Reports | Where-Object { $_.Kind -eq $Kind } | ForEach-Object { $_.What }) }
 
     # Business units: root, the IP top unit, a child of it, a grandchild, another customer top unit and Secure Record.
     $script:Root = 'aaaaaaaa-0000-4000-8000-000000000001'
@@ -163,32 +164,32 @@ Describe 'Set-IpPartySchema -Verify: the task 038 checks' {
     Describe 'Test-IpOwnerAccess: a clean environment (must not fire)' {
         It 'reports no FAIL and no WARN, and runs every check' {
             Test-IpOwnerAccess
-            Get-Lines 'FAIL' | Should -BeNullOrEmpty
-            Get-Lines 'WARN' | Should -BeNullOrEmpty
-            (Get-Lines 'OK').Count | Should -Be 6
+            Get-ReportLine 'FAIL' | Should -BeNullOrEmpty
+            Get-ReportLine 'WARN' | Should -BeNullOrEmpty
+            (Get-ReportLine 'OK').Count | Should -Be 6
             @($script:Paths | Where-Object { $_ -like '*/systemuserroles_association*' }).Count | Should -Be 12 -Because 'the holders of all six copies of both roles are read'
         }
 
         It 'must fire: no members'' team, or two of them, and the dependent checks say they did not run' {
             $script:W.Teams.RemoveAt(0)
             Test-IpOwnerAccess
-            Get-Lines 'FAIL' | Should -HaveCount 1
-            @(Get-Lines 'FAIL')[0] | Should -BeLike "*cannot be checked: 0 team(s) named 'Spaarke IP Users'*"
+            Get-ReportLine 'FAIL' | Should -HaveCount 1
+            @(Get-ReportLine 'FAIL')[0] | Should -BeLike "*cannot be checked: 0 team(s) named 'Spaarke IP Users'*"
         }
     }
 
     Describe 'Placement: the IP owner team only in the IP top unit (F1-1)' {
         It 'must fire: a second IP owner team in another customer top unit' {
             $script:W.Teams.Add([pscustomobject]@{ teamid = 'bbbbbbbb-0000-4000-8000-0000000000ff'; name = $IpOwnerTeamName; teamtype = 0; isdefault = $false; _businessunitid_value = $script:OtherTop })
-            Test-IpOwnerTeamUnits $script:Top
-            Get-Lines 'FAIL' | Should -HaveCount 1
-            @(Get-Lines 'FAIL')[0] | Should -BeLike "*is in business unit $($script:OtherTop), not the IP top unit*"
+            Test-IpOwnerTeamUnit $script:Top
+            Get-ReportLine 'FAIL' | Should -HaveCount 1
+            @(Get-ReportLine 'FAIL')[0] | Should -BeLike "*is in business unit $($script:OtherTop), not the IP top unit*"
         }
 
         It 'must fire: the only IP owner team sits in a child unit (misplaced, and none in the top unit)' {
             $script:W.Teams[1]._businessunitid_value = $script:Child
-            Test-IpOwnerTeamUnits $script:Top
-            $fails = Get-Lines 'FAIL'
+            Test-IpOwnerTeamUnit $script:Top
+            $fails = Get-ReportLine 'FAIL'
             $fails | Should -HaveCount 2
             $fails[0] | Should -BeLike "*is in business unit $($script:Child), not the IP top unit*"
             $fails[1] | Should -BeLike '*no IP owner team*in the IP top unit*'
@@ -196,14 +197,14 @@ Describe 'Set-IpPartySchema -Verify: the task 038 checks' {
 
         It 'must fire: two IP owner teams in the top unit (ambiguous)' {
             $script:W.Teams.Add([pscustomobject]@{ teamid = 'bbbbbbbb-0000-4000-8000-0000000000fe'; name = $IpOwnerTeamName; teamtype = 0; isdefault = $false; _businessunitid_value = $script:Top })
-            Test-IpOwnerTeamUnits $script:Top
-            (Get-Lines 'FAIL') | Should -BeLike '*2 teams named*'
+            Test-IpOwnerTeamUnit $script:Top
+            (Get-ReportLine 'FAIL') | Should -BeLike '*2 teams named*'
         }
 
         It 'must not fire: one IP owner team in the top unit' {
-            Test-IpOwnerTeamUnits $script:Top
-            Get-Lines 'FAIL' | Should -BeNullOrEmpty
-            Get-Lines 'OK' | Should -HaveCount 1
+            Test-IpOwnerTeamUnit $script:Top
+            Get-ReportLine 'FAIL' | Should -BeNullOrEmpty
+            Get-ReportLine 'OK' | Should -HaveCount 1
         }
     }
 
@@ -215,25 +216,25 @@ Describe 'Set-IpPartySchema -Verify: the task 038 checks' {
             @{ Case = 'a unit that is not in the list (fail closed)'; Unit = 'aaaaaaaa-0000-4000-8000-0000000000ee' }
         ) {
             $script:W.Members[$script:MembersTeam].Add((New-User 'dddddddd-0000-4000-8000-0000000000aa' 'Member Outside' $Unit))
-            $ids = Test-IpMemberHomes -TeamId $script:MembersTeam -TopUnitId $script:Top -Units $script:W.Units
-            Get-Lines 'FAIL' | Should -HaveCount 1
-            @(Get-Lines 'FAIL')[0] | Should -BeLike "*'Member Outside' is homed in business unit $Unit, outside the IP top unit's subtree*"
+            $ids = Test-IpMemberHome -TeamId $script:MembersTeam -TopUnitId $script:Top -Units $script:W.Units
+            Get-ReportLine 'FAIL' | Should -HaveCount 1
+            @(Get-ReportLine 'FAIL')[0] | Should -BeLike "*'Member Outside' is homed in business unit $Unit, outside the IP top unit's subtree*"
             $ids | Should -Contain 'dddddddd-0000-4000-8000-0000000000aa'
         }
 
         It 'must not fire (a warning only): members homed in a child and a grandchild of the top unit' {
             $script:W.Members[$script:MembersTeam].Add((New-User 'dddddddd-0000-4000-8000-0000000000ab' 'Member In Child' $script:Child))
             $script:W.Members[$script:MembersTeam].Add((New-User 'dddddddd-0000-4000-8000-0000000000ac' 'Member In Grandchild' $script:Grandchild))
-            $null = Test-IpMemberHomes -TeamId $script:MembersTeam -TopUnitId $script:Top -Units $script:W.Units
-            Get-Lines 'FAIL' | Should -BeNullOrEmpty
-            Get-Lines 'WARN' | Should -HaveCount 2
-            Get-Lines 'OK' | Should -HaveCount 1
+            $null = Test-IpMemberHome -TeamId $script:MembersTeam -TopUnitId $script:Top -Units $script:W.Units
+            Get-ReportLine 'FAIL' | Should -BeNullOrEmpty
+            Get-ReportLine 'WARN' | Should -HaveCount 2
+            Get-ReportLine 'OK' | Should -HaveCount 1
         }
 
         It 'must not fire: members homed in the top unit' {
-            $ids = Test-IpMemberHomes -TeamId $script:MembersTeam -TopUnitId $script:Top -Units $script:W.Units
-            Get-Lines 'FAIL' | Should -BeNullOrEmpty
-            Get-Lines 'WARN' | Should -BeNullOrEmpty
+            $ids = Test-IpMemberHome -TeamId $script:MembersTeam -TopUnitId $script:Top -Units $script:W.Units
+            Get-ReportLine 'FAIL' | Should -BeNullOrEmpty
+            Get-ReportLine 'WARN' | Should -BeNullOrEmpty
             $ids | Should -HaveCount 2
         }
     }
@@ -241,37 +242,37 @@ Describe 'Set-IpPartySchema -Verify: the task 038 checks' {
     Describe 'Role holders across every copy (F1-2)' {
         It 'must fire: a non-member holds a CHILD-UNIT copy of IP Administrator' {
             Add-RoleUser (Get-CopyId $IpAdminRoleId $script:Child) (New-User 'dddddddd-0000-4000-8000-0000000000b1' 'Admin Not Member' $script:Child)
-            Test-IpRoleHolders @($script:W.Members[$script:MembersTeam] | ForEach-Object { $_.systemuserid })
-            Get-Lines 'FAIL' | Should -HaveCount 1
-            @(Get-Lines 'FAIL')[0] | Should -BeLike "*'Admin Not Member' holds 'Spaarke IP Administrator' directly (the copy in business unit $($script:Child)) but is not a member*"
+            Test-IpRoleHolder @($script:W.Members[$script:MembersTeam] | ForEach-Object { $_.systemuserid })
+            Get-ReportLine 'FAIL' | Should -HaveCount 1
+            @(Get-ReportLine 'FAIL')[0] | Should -BeLike "*'Admin Not Member' holds 'Spaarke IP Administrator' directly (the copy in business unit $($script:Child)) but is not a member*"
         }
 
         It 'must fire: a non-member holds the ROOT copy of IP Administrator' {
             Add-RoleUser $IpAdminRoleId (New-User 'dddddddd-0000-4000-8000-0000000000b2' 'Root Admin' $script:Top)
-            Test-IpRoleHolders @($script:W.Members[$script:MembersTeam] | ForEach-Object { $_.systemuserid })
-            (Get-Lines 'FAIL') | Should -BeLike "*'Root Admin'*copy in business unit $($script:Root)*"
+            Test-IpRoleHolder @($script:W.Members[$script:MembersTeam] | ForEach-Object { $_.systemuserid })
+            (Get-ReportLine 'FAIL') | Should -BeLike "*'Root Admin'*copy in business unit $($script:Root)*"
         }
 
         It 'must not fire: a member holds a CHILD-UNIT copy of IP Administrator' {
             $member = New-User 'dddddddd-0000-4000-8000-0000000000b3' 'Admin Member In Child' $script:Child
             $script:W.Members[$script:MembersTeam].Add($member)
             Add-RoleUser (Get-CopyId $IpAdminRoleId $script:Child) $member
-            Test-IpRoleHolders @($script:W.Members[$script:MembersTeam] | ForEach-Object { $_.systemuserid })
-            Get-Lines 'FAIL' | Should -BeNullOrEmpty
-            @(Get-Lines 'OK')[0] | Should -BeLike '*every direct*(2, every copy)*'
+            Test-IpRoleHolder @($script:W.Members[$script:MembersTeam] | ForEach-Object { $_.systemuserid })
+            Get-ReportLine 'FAIL' | Should -BeNullOrEmpty
+            @(Get-ReportLine 'OK')[0] | Should -BeLike '*every direct*(2, every copy)*'
         }
 
         It 'must fire: a user holds a CHILD-UNIT copy of IP User directly (a team member too: the role goes to the team only)' {
             Add-RoleUser (Get-CopyId $IpUserRoleId $script:Child) (New-User 'dddddddd-0000-4000-8000-000000000001' 'Member In Top' $script:Top)
-            Test-IpRoleHolders @($script:W.Members[$script:MembersTeam] | ForEach-Object { $_.systemuserid })
-            Get-Lines 'FAIL' | Should -HaveCount 1
-            @(Get-Lines 'FAIL')[0] | Should -BeLike "*'Member In Top' holds 'Spaarke IP User' directly (the copy in business unit $($script:Child))*"
+            Test-IpRoleHolder @($script:W.Members[$script:MembersTeam] | ForEach-Object { $_.systemuserid })
+            Get-ReportLine 'FAIL' | Should -HaveCount 1
+            @(Get-ReportLine 'FAIL')[0] | Should -BeLike "*'Member In Top' holds 'Spaarke IP User' directly (the copy in business unit $($script:Child))*"
         }
 
         It 'must not fire: nobody holds any copy of IP User directly' {
-            Test-IpRoleHolders @($script:W.Members[$script:MembersTeam] | ForEach-Object { $_.systemuserid })
-            Get-Lines 'FAIL' | Should -BeNullOrEmpty
-            @(Get-Lines 'OK')[1] | Should -BeLike "*nobody holds 'Spaarke IP User' directly*"
+            Test-IpRoleHolder @($script:W.Members[$script:MembersTeam] | ForEach-Object { $_.systemuserid })
+            Get-ReportLine 'FAIL' | Should -BeNullOrEmpty
+            @(Get-ReportLine 'OK')[1] | Should -BeLike "*nobody holds 'Spaarke IP User' directly*"
         }
 
         It 'reads every page of a copy''s holders (a holder on the second page still fires)' {
@@ -279,15 +280,15 @@ Describe 'Set-IpPartySchema -Verify: the task 038 checks' {
             $copy = Get-CopyId $IpUserRoleId $script:Grandchild
             Add-RoleUser $copy (New-User 'dddddddd-0000-4000-8000-0000000000c1' 'First Page' $script:Top)
             Add-RoleUser $copy (New-User 'dddddddd-0000-4000-8000-0000000000c2' 'Second Page' $script:Top)
-            Test-IpRoleHolders @($script:W.Members[$script:MembersTeam] | ForEach-Object { $_.systemuserid })
-            (Get-Lines 'FAIL') -join "`n" | Should -BeLike "*'Second Page' holds 'Spaarke IP User'*"
+            Test-IpRoleHolder @($script:W.Members[$script:MembersTeam] | ForEach-Object { $_.systemuserid })
+            (Get-ReportLine 'FAIL') -join "`n" | Should -BeLike "*'Second Page' holds 'Spaarke IP User'*"
         }
 
         It 'still reads the root role''s holders when the copy filter does not return the root' {
             $script:W.RootInFilter = $false
             Add-RoleUser $IpUserRoleId (New-User 'dddddddd-0000-4000-8000-0000000000c3' 'Root Holder' $script:Top)
-            Test-IpRoleHolders @($script:W.Members[$script:MembersTeam] | ForEach-Object { $_.systemuserid })
-            (Get-Lines 'FAIL') | Should -BeLike "*'Root Holder' holds 'Spaarke IP User' directly*"
+            Test-IpRoleHolder @($script:W.Members[$script:MembersTeam] | ForEach-Object { $_.systemuserid })
+            (Get-ReportLine 'FAIL') | Should -BeLike "*'Root Holder' holds 'Spaarke IP User' directly*"
         }
     }
 
@@ -295,14 +296,14 @@ Describe 'Set-IpPartySchema -Verify: the task 038 checks' {
         It 'must fire: a CHILD-UNIT copy has isinherited 0 while the root has 1' {
             ($script:W.Roles | Where-Object { $_.roleid -eq (Get-CopyId $IpUserRoleId $script:Child) }).isinherited = 0
             Test-IpUserInheritance
-            Get-Lines 'FAIL' | Should -HaveCount 1
-            @(Get-Lines 'FAIL')[0] | Should -BeLike "*copy in business unit $($script:Child) has isinherited 0 (root 1), expected 1*"
+            Get-ReportLine 'FAIL' | Should -HaveCount 1
+            @(Get-ReportLine 'FAIL')[0] | Should -BeLike "*copy in business unit $($script:Child) has isinherited 0 (root 1), expected 1*"
         }
 
         It 'must fire: the root role has isinherited 0 (and so do its copies)' {
             foreach ($r in @($script:W.Roles | Where-Object { $_.root -eq $IpUserRoleId })) { $r.isinherited = 0 }
             Test-IpUserInheritance
-            $fails = Get-Lines 'FAIL'
+            $fails = Get-ReportLine 'FAIL'
             $fails | Should -HaveCount 6
             $fails[0] | Should -BeLike '*isinherited is 0 on the root role, expected 1*'
         }
@@ -310,20 +311,20 @@ Describe 'Set-IpPartySchema -Verify: the task 038 checks' {
         It 'must fire: the IP User root role cannot be read' {
             $script:W.Roles = [System.Collections.Generic.List[object]]@($script:W.Roles | Where-Object { $_.root -ne $IpUserRoleId })
             Test-IpUserInheritance
-            (Get-Lines 'FAIL') | Should -BeLike '*root role*not found*'
+            (Get-ReportLine 'FAIL') | Should -BeLike '*root role*not found*'
         }
 
         It 'must not fire: isinherited 1 everywhere (also when the copy filter does not return the root)' {
             $script:W.RootInFilter = $false
             Test-IpUserInheritance
-            Get-Lines 'FAIL' | Should -BeNullOrEmpty
-            @(Get-Lines 'OK')[0] | Should -BeLike '*isinherited is 1 on the root role and its 5 copies'
+            Get-ReportLine 'FAIL' | Should -BeNullOrEmpty
+            @(Get-ReportLine 'OK')[0] | Should -BeLike '*isinherited is 1 on the root role and its 5 copies'
         }
 
         It 'does not judge the IP Administrator role''s isinherited' {
             foreach ($r in @($script:W.Roles | Where-Object { $_.root -eq $IpAdminRoleId })) { $r.isinherited = 0 }
             Test-IpUserInheritance
-            Get-Lines 'FAIL' | Should -BeNullOrEmpty
+            Get-ReportLine 'FAIL' | Should -BeNullOrEmpty
         }
     }
 
@@ -336,21 +337,21 @@ Describe 'Set-IpPartySchema -Verify: the task 038 checks' {
             $script:W.Tables[$Table].Add([pscustomobject]@{ id = 'x1'; _ownerid_value = $Owner })
             $script:W.Tables[$Table].Add([pscustomobject]@{ id = 'x2'; _ownerid_value = $Owner })
             Test-IpRowOwnerCensus
-            Get-Lines 'FAIL' | Should -HaveCount 1
-            @(Get-Lines 'FAIL')[0] | Should -BeLike "ESCALATION*2 $Table row(s) owned by something other than*owner(s): $Owner)"
+            Get-ReportLine 'FAIL' | Should -HaveCount 1
+            @(Get-ReportLine 'FAIL')[0] | Should -BeLike "ESCALATION*2 $Table row(s) owned by something other than*owner(s): $Owner)"
         }
 
         It 'must not fire: rows owned by the IP owner team and by Secure Record Owners; a table not created yet is NOT YET' {
             Test-IpRowOwnerCensus
-            Get-Lines 'FAIL' | Should -BeNullOrEmpty
-            Get-Lines 'NOT YET' | Should -HaveCount 2
-            @(Get-Lines 'OK')[0] | Should -BeLike '*no row of the 10 IP tables*'
+            Get-ReportLine 'FAIL' | Should -BeNullOrEmpty
+            Get-ReportLine 'NOT YET' | Should -HaveCount 2
+            @(Get-ReportLine 'OK')[0] | Should -BeLike '*no row of the 10 IP tables*'
         }
 
         It 'counts every IP table of the declared role file, sprk_ipwizardrun included' {
             $script:W.Tables['sprk_ipwizardrun'] = [System.Collections.Generic.List[object]]@([pscustomobject]@{ id = 'w1'; _ownerid_value = 'dddddddd-0000-4000-8000-000000000009' })
             Test-IpRowOwnerCensus
-            (Get-Lines 'FAIL') | Should -BeLike '*1 sprk_ipwizardrun row(s)*'
+            (Get-ReportLine 'FAIL') | Should -BeLike '*1 sprk_ipwizardrun row(s)*'
             @($script:Paths | Where-Object { $_ -like 'EntityDefinitions*' }).Count | Should -Be 10
         }
     }

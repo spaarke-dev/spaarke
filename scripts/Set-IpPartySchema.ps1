@@ -711,15 +711,15 @@ function Test-IpTeamAndProfile {
 # and inventor creates refuse, design Q6). Tested in tests/scripts/Set-IpPartySchema.Tests.ps1 over mocked reads.
 
 # Every page of a collection (the roles' holders, a team's members and the IP row census can pass one page).
-function Get-DvAllPages([string]$Path) {
+function Get-DvCollection([string]$Path) {
     $out = @(); $next = $Path
     while ($next) { $page = Invoke-Dv $next; $out += @($page.value); $next = $page.'@odata.nextLink' }
     return $out
 }
 # A role and every business unit's copy of it: the roles whose parent root is the role, plus the root itself. Dataverse copies a root
 # role into every unit, so a check over the root alone misses every holder of a unit's copy (design §3; the read Test-RoleCopies makes).
-function Get-IpRoleCopies([string]$RootRoleId) {
-    $copies = @(Get-DvAllPages "roles?`$select=roleid,isinherited,_businessunitid_value&`$filter=_parentrootroleid_value eq $RootRoleId")
+function Get-IpRoleCopy([string]$RootRoleId) {
+    $copies = @(Get-DvCollection "roles?`$select=roleid,isinherited,_businessunitid_value&`$filter=_parentrootroleid_value eq $RootRoleId")
     if (-not @($copies | Where-Object { ([string]$_.roleid).ToLower() -eq $RootRoleId })) {
         $root = Get-DvOrNull "roles($RootRoleId)?`$select=roleid,isinherited,_businessunitid_value"
         if ($root) { $copies = @($root) + $copies }
@@ -727,16 +727,16 @@ function Get-IpRoleCopies([string]$RootRoleId) {
     return $copies
 }
 # The users holding any copy of the role directly (a team holding it is Test-RoleCopies' check).
-function Get-IpRoleUserHolders([string]$RootRoleId) {
-    @(foreach ($c in @(Get-IpRoleCopies $RootRoleId)) {
-            foreach ($u in @(Get-DvAllPages "roles($(([string]$c.roleid).ToLower()))/systemuserroles_association?`$select=systemuserid,fullname,_businessunitid_value")) {
+function Get-IpRoleUserHolder([string]$RootRoleId) {
+    @(foreach ($c in @(Get-IpRoleCopy $RootRoleId)) {
+            foreach ($u in @(Get-DvCollection "roles($(([string]$c.roleid).ToLower()))/systemuserroles_association?`$select=systemuserid,fullname,_businessunitid_value")) {
                 [pscustomobject]@{ Id = ([string]$u.systemuserid).ToLower(); Name = [string]$u.fullname; CopyUnit = ([string]$c._businessunitid_value).ToLower() }
             }
         })
 }
 
 # F1-1: the IP owner team exists in the IP top unit (the unit holding the members' team) and in no other unit.
-function Test-IpOwnerTeamUnits([string]$TopUnitId) {
+function Test-IpOwnerTeamUnit([string]$TopUnitId) {
     $teams = @((Invoke-Dv "teams?`$select=teamid,name,teamtype,isdefault,_businessunitid_value&`$filter=name eq '$($IpOwnerTeamName -replace "'", "''")'").value)
     $here = @($teams | Where-Object { ([string]$_._businessunitid_value).ToLower() -eq $TopUnitId })
     foreach ($t in @($teams | Where-Object { ([string]$_._businessunitid_value).ToLower() -ne $TopUnitId })) {
@@ -749,8 +749,8 @@ function Test-IpOwnerTeamUnits([string]$TopUnitId) {
 
 # F1-1: every member of the members' team is homed in the IP top unit's subtree. Below the top unit is a warning; outside it (another
 # top unit, the root, Secure Record, a unit that cannot be walked) fails. Returns the member ids for the administrator check.
-function Test-IpMemberHomes([string]$TeamId, [string]$TopUnitId, [object[]]$Units) {
-    $members = @(Get-DvAllPages "teams($TeamId)/teammembership_association?`$select=systemuserid,fullname,_businessunitid_value")
+function Test-IpMemberHome([string]$TeamId, [string]$TopUnitId, [object[]]$Units) {
+    $members = @(Get-DvCollection "teams($TeamId)/teammembership_association?`$select=systemuserid,fullname,_businessunitid_value")
     $outside = 0
     foreach ($m in $members) {
         $homeUnit = ([string]$m._businessunitid_value).ToLower()
@@ -766,12 +766,12 @@ function Test-IpMemberHomes([string]$TeamId, [string]$TopUnitId, [object[]]$Unit
 }
 
 # F1-2: every direct IP Administrator holder is a member of the members' team, and nobody holds IP User directly; both across every copy.
-function Test-IpRoleHolders([string[]]$MemberIds) {
-    $admins = @(Get-IpRoleUserHolders $IpAdminRoleId)
+function Test-IpRoleHolder([string[]]$MemberIds) {
+    $admins = @(Get-IpRoleUserHolder $IpAdminRoleId)
     $notMembers = @($admins | Where-Object { $_.Id -notin @($MemberIds) })
     foreach ($h in $notMembers) { Report 'FAIL' "'$($h.Name)' holds '$IpAdministratorRoleName' directly (the copy in business unit $($h.CopyUnit)) but is not a member of '$IpTeamName'; add them to the team (design §3, F1-2)" }
     if ($notMembers.Count -eq 0) { Report 'OK' "every direct '$IpAdministratorRoleName' holder ($($admins.Count), every copy) is a member of '$IpTeamName'" }
-    $direct = @(Get-IpRoleUserHolders $IpUserRoleId)
+    $direct = @(Get-IpRoleUserHolder $IpUserRoleId)
     foreach ($h in $direct) { Report 'FAIL' "'$($h.Name)' holds '$IpUserRoleName' directly (the copy in business unit $($h.CopyUnit)); IP User goes to '$IpTeamName' only (design §3, F1-2)" }
     if ($direct.Count -eq 0) { Report 'OK' "nobody holds '$IpUserRoleName' directly (every copy)" }
 }
@@ -779,7 +779,7 @@ function Test-IpRoleHolders([string[]]$MemberIds) {
 # §2: isinherited is 1 on the IP User root role and on every copy (K2 and the row census are written for 1). Any other value, or a copy
 # that differs from the root, fails and goes to uac-r2. The read is Set-CustomerOwnerTeams.ps1's Get-RoleState, expecting 1 instead of 0.
 function Test-IpUserInheritance {
-    $copies = @(Get-IpRoleCopies $IpUserRoleId)
+    $copies = @(Get-IpRoleCopy $IpUserRoleId)
     $root = @($copies | Where-Object { ([string]$_.roleid).ToLower() -eq $IpUserRoleId }) | Select-Object -First 1
     if (-not $root) { Report 'FAIL' "'$IpUserRoleName' root role ($IpUserRoleId) not found: isinherited cannot be checked"; return }
     $rootValue = "$($root.isinherited)"
@@ -803,7 +803,7 @@ function Test-IpRowOwnerCensus {
     foreach ($t in $IpOwnerTables) {
         $e = Get-DvOrNull "EntityDefinitions(LogicalName='$t')?`$select=EntitySetName,PrimaryIdAttribute"
         if (-not $e) { Report 'NOT YET' "IP row census: $t does not exist in this environment"; continue }
-        $rows = @(Get-DvAllPages "$($e.EntitySetName)?`$select=$($e.PrimaryIdAttribute),_ownerid_value$filter")
+        $rows = @(Get-DvCollection "$($e.EntitySetName)?`$select=$($e.PrimaryIdAttribute),_ownerid_value$filter")
         if ($rows.Count) {
             $total += $rows.Count
             $owners = @($rows | ForEach-Object { ([string]$_._ownerid_value).ToLower() } | Sort-Object -Unique)
@@ -820,9 +820,9 @@ function Test-IpOwnerAccess {
     else {
         $topUnitId = ([string]$found[0]._businessunitid_value).ToLower()
         $teamId = ([string]$found[0].teamid).ToLower()
-        Test-IpOwnerTeamUnits $topUnitId
-        $memberIds = @(Test-IpMemberHomes -TeamId $teamId -TopUnitId $topUnitId -Units @(Get-AllBusinessUnits))
-        Test-IpRoleHolders $memberIds
+        Test-IpOwnerTeamUnit $topUnitId
+        $memberIds = @(Test-IpMemberHome -TeamId $teamId -TopUnitId $topUnitId -Units @(Get-AllBusinessUnits))
+        Test-IpRoleHolder $memberIds
     }
     Test-IpUserInheritance
     Test-IpRowOwnerCensus
