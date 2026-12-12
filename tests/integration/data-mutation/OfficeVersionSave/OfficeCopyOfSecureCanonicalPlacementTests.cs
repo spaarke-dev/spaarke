@@ -282,6 +282,30 @@ public sealed class OfficeCopyOfSecureCanonicalPlacementTests
         Fixture.Logs.Should().NotContain(l => l.Message.StartsWith("office_copy_upload_in_recycle_bin"));
     }
 
+    // ── Must fire (fix round 1, item 5): the canonical accepted before the upload is placement-checked after it too ────────────
+
+    [Fact]
+    public async Task TheSameCanonicalBeforeAndAfterTheUpload_WhoseOwnerBecameSecure_OutsideItsSecureContainer_IsRefused_OwnUploadRemoved()
+    {
+        // The owner asked before the upload (with the canonical) is not secure, so the copy goes to the pick's container; asked again
+        // after the upload it is secure. The same canonical is found both times; the copy is still not in a secure container.
+        var world = NewWorld(realHash: true, claimed: true);
+        var (canonicalId, canonicalItemId) = world.SeedDocument(CanonicalDrive, CanonicalFileName, Content);
+        var asksWithTheCanonical = 0;
+        Fixture.Ownership.AnswerFor = context =>
+            context.SecureOnlyParents.Any(p => p.RecordId == canonicalId) && Interlocked.Increment(ref asksWithTheCanonical) > 1
+                ? RecordOwnerResolution.Owned(SecureTeam) with { IsSecureOwner = true }
+                : null;
+
+        var refused = await PostAsync(OfficeVersionSaveWorld.NewDocumentSave(CopyFileName, Content));
+
+        await ShouldBeRefusedAfterTheUploadAsync(world, refused, canonicalId, canonicalItemId);
+        asksWithTheCanonical.Should().Be(2, "asked before the upload and after it, both times with the canonical");
+        var upload = world.UploadedItems.Should().ContainSingle().Subject;
+        upload.DriveId.Should().Be(PickContainer, "placed for the owner asked before the upload");
+        world.DeletedItemIds.Should().Equal(new[] { upload.ItemId }, "only this request's own upload is removed");
+    }
+
     // ── Must fire: the permanent delete fails → the recycle-bin delete, with the alert ────────────────────────────────────────
 
     [Fact]

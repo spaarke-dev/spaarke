@@ -1806,10 +1806,11 @@ internal class OfficeService : IOfficeService, IOfficeSubmissionEmailSave
                             };
                         }
 
-                        // Task 162 (rule 4): a canonical the step before the upload did not accept, whose copy is secure, is kept
-                        // only in a secure container: the pick's own, or that canonical's own (the upload's drive is its row's
-                        // drive and a secure record claims it). Anything else: this request's own upload is removed, no row.
-                        if (canonicalId != foundBeforeUpload && copyOwner.IsSecureOwner && !pickContainerIsSecure
+                        // Task 162 (rule 4): a copy whose owner is secure is kept only in a secure container: the pick's own, or
+                        // the canonical's own (the upload's drive is its row's verified drive and a secure record claims it).
+                        // Anything else: this request's own upload is removed, no row. Fix round 1 (item 5): asked for EVERY
+                        // canonical, the one accepted before the upload included (its owner answer may have changed since).
+                        if (copyOwner.IsSecureOwner && !pickContainerIsSecure
                             && !await IsCanonicalsSecureContainerAsync(canonicalId, driveId, cancellationToken))
                         {
                             await DeleteOwnCopyUploadAsync(driveId, itemId, canonicalId, jobId, cancellationToken);
