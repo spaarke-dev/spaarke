@@ -41,7 +41,15 @@ public class DocketingAdminRoleGrant
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
     }
 
-    /// <summary>Whether a role assigned directly to the caller's systemuser grants <see cref="DocketingAdminMarker.PrivilegeName"/>.</summary>
+    /// <summary>
+    /// <c>roleprivileges.privilegedepthmask</c> for Organization depth (Dataverse: Basic 1, Business Unit 2, Parent: Child Business Units 4,
+    /// Organization 8). uac-r2 pass 2 K-3: the Docketing administrator role holds the privilege at Organization (owner decision 2026-12-12);
+    /// a role holding it at a lower depth (the restricted-content owner role, Read at Basic) does not make an administrator, even when
+    /// assigned directly.
+    /// </summary>
+    internal const int OrganizationDepthMask = 8;
+
+    /// <summary>Whether a role assigned directly to the caller's systemuser grants <see cref="DocketingAdminMarker.PrivilegeName"/> at Organization depth.</summary>
     public virtual async Task<CallerPrivilegeAnswer> AskAsync(ClaimsPrincipal caller, CancellationToken ct)
     {
         var resolved = await _callers.ResolveAsync(caller, ct).ConfigureAwait(false);
@@ -67,6 +75,7 @@ public class DocketingAdminRoleGrant
         assigned.LinkCriteria.AddCondition("systemuserid", ConditionOperator.Equal, systemUserId);
 
         var grants = query.AddLink("roleprivileges", "parentrootroleid", "roleid", JoinOperator.Inner);
+        grants.LinkCriteria.AddCondition("privilegedepthmask", ConditionOperator.Equal, OrganizationDepthMask);
         var privilege = grants.AddLink("privilege", "privilegeid", "privilegeid", JoinOperator.Inner);
         privilege.LinkCriteria.AddCondition("name", ConditionOperator.Equal, privilegeName);
         return query;

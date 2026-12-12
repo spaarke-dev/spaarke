@@ -37,6 +37,16 @@ public class DocketingAdminRoleGrantTests
         (await AskAsync(world)).Should().Be(CallerPrivilegeAnswer.NotHeld);
     }
 
+    [Theory(DisplayName = "uac-r2 pass 2 K-3 (must fire): a role held DIRECTLY that grants the privilege below Organization is not an administrator")]
+    [InlineData("restricted-content owner role, Read at Basic")]
+    [InlineData("a role holding it at Deep")]
+    public async Task A_direct_holder_below_Organization_is_not_an_administrator(string which)
+    {
+        var role = which.StartsWith("restricted", StringComparison.Ordinal) ? DocketingRoleWorld.RestrictedContentRole : DocketingRoleWorld.DeepReaderRole;
+
+        (await AskAsync(new DocketingRoleWorld().Assign(Caller, role))).Should().Be(CallerPrivilegeAnswer.NotHeld, which);
+    }
+
     [Fact]
     public async Task The_direct_holder_of_the_docketing_role_is_an_administrator()
     {
@@ -75,6 +85,9 @@ public class DocketingAdminRoleGrantTests
         var query = DocketingAdminRoleGrant.DirectGrantQuery(Caller, DocketingAdminMarker.PrivilegeName);
 
         query.EntityName.Should().Be("role");
+        query.LinkEntities.Single(l => l.LinkToEntityName == "roleprivileges").LinkCriteria.Conditions
+            .Should().ContainSingle(c => c.AttributeName == "privilegedepthmask").Which.Values.Should().Equal(DocketingAdminRoleGrant.OrganizationDepthMask);
+        DocketingAdminRoleGrant.OrganizationDepthMask.Should().Be(8, "Dataverse's privilegedepthmask for Organization (Global)");
         query.LinkEntities.Select(l => l.LinkToEntityName).Should().BeEquivalentTo("systemuserroles", "roleprivileges");
         Flatten(query.LinkEntities).Select(l => l.LinkToEntityName).Should().NotContain(["teamroles", "teammembership", "team"]);
     }

@@ -19,6 +19,11 @@ internal sealed class DocketingRoleWorld
     public static readonly Guid DocketingChildCopy = Guid.Parse("70000418-0000-4000-8000-0000000000d2");
     public static readonly Guid RestrictedContentRole = Guid.Parse("70000418-0000-4000-8000-0000000000e1");
     public static readonly Guid OrdinaryRole = Guid.Parse("70000418-0000-4000-8000-0000000000f1");
+    /// <summary>A role holding the marker privilege at Deep (Parent: Child Business Units), below Organization.</summary>
+    public static readonly Guid DeepReaderRole = Guid.Parse("70000418-0000-4000-8000-0000000000e2");
+    public const int Basic = 1;
+    public const int Deep = 4;
+    public const int Organization = 8;
     public static readonly Guid RestrictedContentTeam = Guid.Parse("70000418-0000-4000-8000-0000000000a1");
 
     private static readonly Guid MarkerPrivilege = Guid.Parse("70000418-0000-4000-8000-0000000000b1");
@@ -33,10 +38,12 @@ internal sealed class DocketingRoleWorld
 
         // The Docketing administrator role (root, and its copy in a child business unit), the restricted-content owner role (it holds the
         // same Read so its team can own change sets), and an ordinary role.
-        Role(DocketingRootRole, DocketingRootRole, MarkerPrivilege);
+        // Depths as Dataverse stores them (privilegedepthmask): Basic 1, Organization 8.
+        Role(DocketingRootRole, DocketingRootRole, Organization, MarkerPrivilege);
         Role(DocketingChildCopy, DocketingRootRole);
-        Role(RestrictedContentRole, RestrictedContentRole, MarkerPrivilege);
-        Role(OrdinaryRole, OrdinaryRole, OtherPrivilege);
+        Role(RestrictedContentRole, RestrictedContentRole, Basic, MarkerPrivilege);
+        Role(OrdinaryRole, OrdinaryRole, Organization, OtherPrivilege);
+        Role(DeepReaderRole, DeepReaderRole, Deep, MarkerPrivilege);
         Add("teamroles", ("teamid", RestrictedContentTeam), ("roleid", RestrictedContentRole));
     }
 
@@ -83,12 +90,12 @@ internal sealed class DocketingRoleWorld
         return entities.Object;
     }
 
-    private void Role(Guid id, Guid root, params Guid[] privileges)
+    private void Role(Guid id, Guid root, int depth = 0, params Guid[] privileges)
     {
         Add("role", ("roleid", id), ("parentrootroleid", root));
         foreach (var privilege in privileges)
         {
-            Add("roleprivileges", ("roleid", id), ("privilegeid", privilege));
+            Add("roleprivileges", ("roleid", id), ("privilegeid", privilege), ("privilegedepthmask", depth));
         }
     }
 

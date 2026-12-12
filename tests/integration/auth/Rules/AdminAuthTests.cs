@@ -105,6 +105,21 @@ public sealed class AdminAuthTests : IClassFixture<RulesHostFixture>
         }
     }
 
+    [Theory(DisplayName = "Auth (uac-r2 pass 2 K-3, must-fire): an administrator holding the privilege DIRECTLY only at Basic (the restricted-content owner role) is forbidden on every settings route")]
+    [MemberData(nameof(Routes))]
+    public async Task AdministratorWithThePrivilegeDirectlyAtBasic_IsForbidden(string method, string url)
+    {
+        _fixture.Probe.Answer = CallerPrivilegeAnswer.Held;
+        _fixture.Roles = new DocketingRoleWorld().Assign(_fixture.CallerSystemUser!.Value, DocketingRoleWorld.RestrictedContentRole);
+        using var client = _fixture.CreateCaller(["SystemAdmin"]);
+
+        var response = await client.SendAsync(Request(method, url));
+
+        response.StatusCode.Should().Be(HttpStatusCode.Forbidden);
+        (await Problem(response)).ErrorCode.Should().Be(DocketingAdminMarker.NotDocketingAdministrator);
+        NothingTouched();
+    }
+
     [Theory(DisplayName = "Auth (uac-r2 K4, must-fire): a direct-role check that faults is 403 system_failure on every settings route")]
     [MemberData(nameof(Routes))]
     public async Task ADirectRoleFault_IsASystemFailure(string method, string url)
