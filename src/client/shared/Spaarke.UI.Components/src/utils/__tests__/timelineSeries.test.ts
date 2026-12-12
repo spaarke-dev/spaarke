@@ -59,7 +59,9 @@ describe('parseTimelineSeries', () => {
   });
 
   it('still reads one series from a row that also carries other keys (task 207 rows)', () => {
-    expect(parseTimelineSeries('[{"month":"2026-10","spend":100,"pending":50}]')).toEqual([{ label: '2026-10', value: 100 }]);
+    expect(parseTimelineSeries('[{"month":"2026-10","spend":100,"pending":50}]')).toEqual([
+      { label: '2026-10', value: 100 },
+    ]);
   });
 });
 
@@ -67,7 +69,12 @@ describe('parseTimelineStacks (task 207)', () => {
   const keys = { seriesKeys: ['spend', 'pending'] };
 
   it('reads every series key per row, in key order', () => {
-    expect(parseTimelineStacks('[{"month":"2026-11","spend":100,"pending":50},{"month":"2026-12","spend":0,"pending":7.5}]', keys)).toEqual({
+    expect(
+      parseTimelineStacks(
+        '[{"month":"2026-11","spend":100,"pending":50},{"month":"2026-12","spend":0,"pending":7.5}]',
+        keys
+      )
+    ).toEqual({
       points: [
         { label: '2026-11', values: [100, 50], missing: [false, false] },
         { label: '2026-12', values: [0, 7.5], missing: [false, false] },

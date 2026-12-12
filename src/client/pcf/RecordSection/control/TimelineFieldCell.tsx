@@ -155,7 +155,10 @@ export function buildTimelineModel(
   return {
     kind: 'stacked',
     series: shown.map(column => ({ label: column.label, color: column.color })),
-    points: stacks.points.map((point, row) => ({ label: point.label, values: shown.map(column => column.values[row]) })),
+    points: stacks.points.map((point, row) => ({
+      label: point.label,
+      values: shown.map(column => column.values[row]),
+    })),
   };
 }
 

@@ -63,7 +63,10 @@ const useStyles = makeStyles({
 });
 
 /** The chart's data: one stack per point, one segment per series, colours resolved. Exported for tests. */
-export function toStackedChartData(series: IStackedBarSeries[], points: IStackedBarPoint[]): IVerticalStackedChartProps[] {
+export function toStackedChartData(
+  series: IStackedBarSeries[],
+  points: IStackedBarPoint[]
+): IVerticalStackedChartProps[] {
   const palette = getChartColorPalette().series;
   return points.map(point => ({
     xAxisPoint: point.label,

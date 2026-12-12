@@ -21,16 +21,7 @@ import type { EntityAttributeMetadata, EntityMetadata } from '@spaarke/ui-compon
 
 /** Cell renderers. A field without one gets a renderer from its attribute type. */
 export type RecordSectionRenderer =
-  | 'text'
-  | 'number'
-  | 'currency'
-  | 'percent'
-  | 'date'
-  | 'datetime'
-  | 'boolean'
-  | 'optionset'
-  | 'lookup'
-  | 'timeline';
+  'text' | 'number' | 'currency' | 'percent' | 'date' | 'datetime' | 'boolean' | 'optionset' | 'lookup' | 'timeline';
 
 export const RECORD_SECTION_RENDERERS: readonly RecordSectionRenderer[] = [
   'text',
@@ -260,7 +251,8 @@ function sanitizeTimeline(
     const kept: Record<string, string>[] = [];
     value.forEach((entry: unknown, index: number) => {
       const ok =
-        isPlainObject(entry) && required.every(name => nonBlank((entry as Record<string, unknown>)[name]) !== undefined);
+        isPlainObject(entry) &&
+        required.every(name => nonBlank((entry as Record<string, unknown>)[name]) !== undefined);
       if (!ok) {
         warnings.push(`fields "${fieldName}": timeline.${key}[${index}] needs ${required.join(', ')}; ignored`);
         return;

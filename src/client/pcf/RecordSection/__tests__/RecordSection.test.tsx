@@ -956,7 +956,7 @@ describe('reloadOnChange (bound Modified On)', () => {
     expect(retrieveRecord.mock.calls.length).toBe(readsBefore + 1);
   });
 
-  it('unbound (no value, or null) never reloads, whatever else changes: today\'s behaviour', async () => {
+  it("unbound (no value, or null) never reloads, whatever else changes: today's behaviour", async () => {
     const view = renderWithStamp(undefined);
     await screen.findByText('12.50%');
     await act(async () => {
@@ -1165,7 +1165,11 @@ describe('stacked timeline (layout series and a record-based series)', () => {
       ['2026-11', '100|50|25'],
       ['2026-12', '0|0|0'],
     ]);
-    expect(retrieveRecord).toHaveBeenCalledWith(ENTITY, RECORD_ID, '?$select=sprk_history,sprk_accrued,sprk_accrueddate');
+    expect(retrieveRecord).toHaveBeenCalledWith(
+      ENTITY,
+      RECORD_ID,
+      '?$select=sprk_history,sprk_accrued,sprk_accrueddate'
+    );
   });
 
   it('draws an old-shape value (spend only, no accrual) as one series', async () => {
