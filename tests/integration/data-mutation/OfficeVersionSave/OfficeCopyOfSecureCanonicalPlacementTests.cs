@@ -740,26 +740,29 @@ public sealed class OfficeCopyOfSecureCanonicalPlacementTests
             .Which.Message.Should().NotContain(canonicalA.ToString()).And.NotContain(canonicalB.ToString());
     }
 
-    // ── Must fire: the hash glitch — accepted before the upload, not found after it ───────────────────────────────────────────
+    // ── Must fire: the hash glitch — accepted before the upload, not found after it → refused (gate pass 1: fail closed) ─────
 
     [Fact]
-    public async Task ACanonicalAcceptedBeforeTheUpload_NotFoundAfterIt_KeepsTheSecureContainerAndOwner_LinksNothing_LogsTheCode()
+    public async Task ACanonicalAcceptedBeforeTheUpload_NotFoundAfterIt_IsRefusedRetryable_OwnUploadRemoved_NoRow_LogsTheCode()
     {
         var world = NewWorld(realHash: false, claimed: true);
         // The real hash on the row (found before the upload); the world's SPE hash is the stand-in (none found after it).
-        var (canonicalId, _) = world.SeedDocument(
+        var (canonicalId, canonicalItemId) = world.SeedDocument(
             CanonicalDrive, CanonicalFileName, Content, linkedHash: SpeQuickXorHash.Compute(Content));
         SecureWhenTheCanonicalIsAParent(canonicalId);
 
-        var response = await PostAsync(OfficeVersionSaveWorld.NewDocumentSave(CopyFileName, Content));
+        var refused = await PostAsync(OfficeVersionSaveWorld.NewDocumentSave(CopyFileName, Content));
 
-        response.StatusCode.Should().Be(HttpStatusCode.Accepted, await response.Content.ReadAsStringAsync());
-        var created = world.CreatedDocumentRequests.Should().ContainSingle().Subject;
-        created.ContainerId.Should().Be(CanonicalDrive);
-        created.OwningTeamId.Should().Be(SecureTeam);
-        world.Documents.Values.Single(r => r.Id != canonicalId).CanonicalDocumentId.Should().BeNull("nothing is linked");
-        Fixture.Logs.Should().Contain(l => l.Message.StartsWith("office_copy_canonical_not_found_after_upload"));
-        world.DeletedItemIds.Should().BeEmpty();
+        await ShouldBeUndecidedRefusalAsync(refused, canonicalId);
+        world.DocumentCreates.Should().Be(0, "no secure-owned, unlinked row");
+        world.CreatedDocumentRequests.Should().BeEmpty();
+        world.FinalizationPayloads.Should().BeEmpty();
+        var upload = world.UploadedItems.Should().ContainSingle().Subject;
+        upload.DriveId.Should().Be(CanonicalDrive, "placed in the canonical's secure container before the upload");
+        world.PermanentlyDeletedItems.Should().Equal(new[] { upload }, "this request's own upload is removed");
+        world.SpeItems.Should().ContainKey(canonicalItemId, "the canonical's file is untouched");
+        Fixture.Logs.Should().ContainSingle(l => l.Message.StartsWith("office_copy_canonical_not_found_after_upload"))
+            .Which.Message.Should().NotContain(canonicalId.ToString()).And.NotContain(CopyFileName);
     }
 
     // ── Must not fire ─────────────────────────────────────────────────────────────────────────────────────────────────────────

@@ -1753,12 +1753,27 @@ internal class OfficeService : IOfficeService, IOfficeSubmissionEmailSave
                 {
                     editableIdentity = await _documentPersistence.ResolveEditableContentIdentityAsync(driveId, itemId, cancellationToken);
                     var foundBeforeUpload = preUploadCanonicalId;
-                    if (editableIdentity.CanonicalDocumentId is null && foundBeforeUpload is not null)
+                    if (editableIdentity.CanonicalDocumentId is null && foundBeforeUpload is { } acceptedButNotFound)
                     {
-                        // The hash glitch (uac-r2): the step before the upload accepted a canonical (Read, container verified), and
-                        // SPE's own hash finds none. The secure container and owner stand; nothing is linked. Ids and a code only.
+                        // The hash glitch (uac-r2): the step before the upload accepted a canonical (Read, container verified) and
+                        // placed and owned the copy for it; SPE's own hash (or a failed identity read) finds none. Task 162 gate pass 1:
+                        // fail closed. A secure-owned, unlinked row would escape every sweep that walks canonical links, so the save is
+                        // undecided: this request's own upload is removed, the job recorded Failed, and the save refuses retryable,
+                        // naming nothing. Ids and a code only.
                         _logger.LogWarning(
-                            "office_copy_canonical_not_found_after_upload: job {JobId}; the document is created unlinked.", jobId);
+                            "office_copy_canonical_not_found_after_upload: job {JobId}; the save is refused and its upload removed.", jobId);
+                        await DeleteOwnCopyUploadAsync(
+                            driveId, itemId, upload.ETag, upload.CreatedByThisUpload, editableIdentity.CanonicalHash,
+                            acceptedButNotFound, jobId);
+                        jobRecord = jobRecord with
+                        {
+                            Status = JobStatus.Failed,
+                            CurrentPhase = "CopyAccessUndecided",
+                            CompletedAt = DateTimeOffset.UtcNow
+                        };
+                        await _jobs.RecordAsync(
+                            jobRecord, "The content's canonical was not found after the upload", CancellationToken.None);
+                        return CopyAccessUndecided();
                     }
 
                     // Task 162 gate pass 1 (K2-fix): the step before the upload accepted canonical A and placed and owned the copy for
