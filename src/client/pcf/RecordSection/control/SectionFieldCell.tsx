@@ -85,7 +85,7 @@ export const SectionFieldCell: React.FC<ISectionFieldCellProps> = ({ field, valu
       );
 
     case 'timeline':
-      return <TimelineFieldCell label={label} span={span} value={raw} timeline={field.timeline} />;
+      return <TimelineFieldCell label={label} span={span} value={raw} timeline={field.timeline} values={values} />;
 
     case 'date':
     case 'datetime':
