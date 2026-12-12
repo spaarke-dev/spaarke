@@ -58,7 +58,7 @@ Today every non-secure answer for this set is a business unit's default team. Th
 
 ## 2a. Which unit owns the row (F4-3)
 
-Dataverse puts a team-owned row in its owner team's unit. Microsoft Learn documents the Owning Business Unit column as settable only while record ownership across business units is fully on, and describes only user owners. H7c accepts `RecomputeOwnershipAcrossBusinessUnits = false` as a companion value (`Sprk.Provisioning.ControlPlane.Core/Handlers/CustomerOwnerTeams/CustomerOwnerTeamsProcedure.cs:124-128`), and no BFF path sets the column. So an owner in the top unit cannot leave the family in its own unit.
+Dataverse puts a team-owned row in its owner team's unit. Microsoft Learn documents the Owning Business Unit column as settable only while record ownership across business units is fully on, and describes only user owners. H7c accepts `RecomputeOwnershipAcrossBusinessUnits = false` as a companion value (`Sprk.Provisioning.ControlPlane.Core/Handlers/CustomerOwnerTeams/CustomerOwnerTeamsProcedure.cs:124-128`), and no BFF path sets the column. So an owner in the top unit cannot leave the family in its own unit. (From the docs, not probed.)
 
 | | A. Team in the top unit (pass 0) | B. Team in the top unit, plus a stored "record unit" column | **C. Team in the record-first unit (recommended)** |
 |---|---|---|---|
@@ -305,3 +305,10 @@ Two uac-r2 passes, because the change touches auth.
   L2 mechanics are the `<EmbeddedResource>` link, the constant in `CustomerOwnerRoleSet.cs` (pinned by `CustomerOwnerRoleSetTests`) and an H7c version bump. provisioning-r1 reviews them. DEV is set up by the script, at the owner's go.
 - **Q5, known limit:** an operator homed in the root unit cannot create IP rows, as for restricted content and secure records. Remedy: home the operator in the customer unit.
 - One owning script per role is accepted as a deviation from the POML.
+
+## Answers to the pass-1 questions (uac-r2, 2026-12-11)
+
+- **Q1', accepted:** option C replaces the top-unit answer and its condition. Owner teams exist only where provisioned (R1: the IP top unit); anywhere else the create refuses with `record_owner_ip_owner_team_unresolved`. "Admins must be members" with a failing `-Verify` is accepted.
+- **Condition on §8:** the native reads include a family created by a member homed in the IP top unit and read by another member, proving members' Deep read reaches rows in the owner team's unit.
+- **Q7:** filed as a go-live condition for IP outside DEV, not a 038 task: DEF-25 (#4184). `-Verify` and the §5a report are enough for DEV and R1.
+- **Q6:** put to the owner (R1 refuses family and inventor creates for users homed below the IP top unit). uac-r2 recommends accepting for R1 as a known limit, with the remedy: provision an owner team in that sub-unit.
