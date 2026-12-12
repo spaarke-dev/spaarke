@@ -59,6 +59,7 @@
 - [Dataverse Word templates](dataverse-word-templates-storage-merge-2026-08-13.md) — documenttemplate vs template
 
 ## Dataverse / Power Platform / MDA
+- [PCF import: customcontrols row stale](pcf-import-customcontrol-row-stale-2026-12-11.md) — import success, row not updated; no publish element for controls; build .00157 suspect
 - [User BU change semantics](dataverse-user-bu-change-semantics-2026-10-28.md) — roles stripped, owned records move (defaults)
 - [T191a flagged-external baseline](uac191a-flagged-external-dataverse-baseline-2026-10-21.md) — hierarchy off; matrix on; root default team
 - [Dataverse cascade delete](dataverse-cascade-delete-2026-10-18.md) — Delete opts Cascade/RemoveLink/Restrict
