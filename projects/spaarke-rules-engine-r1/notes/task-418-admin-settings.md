@@ -107,10 +107,27 @@ deviations, the gates, and what tasks 700 / 701 and the reviewer must do.
 
 ## Tasks 700 / 701
 
-- **700 (live, owner's yes per step):** create the security role **Docketing administrator** on DEV and in SpaarkeMaster: Organization-depth
-  Read on `sprk_rulesimulation` (privilege `prvReadsprk_RuleSimulation`) and nothing else docketing-specific; no other role gets any privilege on
-  `sprk_rulesimulation`. Assign it to the people who also hold the BFF Admin or SystemAdmin app role. Until then every docketing admin route
-  (settings AND `/api/rules/releases`) answers 403 to everyone except Dataverse System Administrators (who hold every privilege).
+- **700 (live, owner's yes per step):** create the security role **Docketing administrator** on DEV and in SpaarkeMaster. **Read on
+  `sprk_rulesimulation` (privilege `prvReadsprk_RuleSimulation`) at Organization: owner decision 2026-12-12** ("Docketing administrator reads
+  all change sets and previews"). Nothing else docketing-specific. Besides it, only the restricted-content owner role holds a privilege on
+  `sprk_rulesimulation` (Read at Basic, 413a-2b D6). uac-r2's binding conditions for the Organization depth:
+  - **(a) One allowance.** The 413a-2b depth census (`RuleSimulationReadDepthGuardTests`) gets a single, named, explicit allowance for this
+    ONE role and this ONE privilege at Organization, citing "owner decision 2026-12-12". Every other role keeps the Basic ceiling, and a control
+    shows another role at Organization still fails. NOT built on the 418 branch: the guard is 413a-2b's and is not on this branch, and the role
+    file does not exist yet. It lands with task 700 (or on the project branch once 418 and 413a-2b are both in), in the same change as the
+    role file.
+  - **(b) No other wide reads.** The role holds no Read above Basic on `sprk_storedfile` or on any other table the change-set report touches.
+    The report file is readable only through the BFF route (the docketing marker plus D6 condition-4 trimming). A guard assertion for this
+    goes in with (a).
+  - **(c) Named users only.** Assign the role only to named users, never to a team (business-unit default, owner or Secure Record teams).
+    Nothing on the 418 branch scripts role placement, so this is a task 700 requirement: any script that places the role must refuse a team
+    and `-Verify` must report a team holding it.
+  - **(d) Direct grant only.** The docketing marker passes only when a role assigned to the user directly grants the privilege
+    (`DocketingAdminRoleGrant`, K4 above); team-inherited does not count. Built.
+  - **(e) Stored counts.** The columns stored on `sprk_rulesimulation` keep excluding secure items: 413a-3's F4-1, done on its branch. The
+    Organization depth depends on it.
+  Assign the role to the people who also hold the BFF Admin or SystemAdmin app role. Until then every docketing admin route (settings AND
+  `/api/rules/releases`) answers 403 to everyone, except users whose own directly-assigned role grants the privilege (K4).
 - **701 (smoke):** on DEV, a platform admin WITHOUT the role gets 403 `rules.admin.not_docketing_admin` on `GET /api/rules/settings` and
   `GET /api/rules/releases/current`; WITH the role gets 200 (settings) / 200 or 404 `rules.release.none_applied` (releases).
 
@@ -351,3 +368,11 @@ Findings so far (file:line, branch t418):
 - Publish size (same method; measured with A.1 in, a few hundred bytes of difference): 45,402,243 bytes against master 45,193,430,
   **delta +208,813 bytes (+0.21 MB)**, 188 files both sides. No package added.
 - CVE: no vulnerable packages.
+
+### Why A.1 was held, not dropped
+
+The uac-r2 condition (A.1: no generic path deletes a policy or a policy version) was built and passed its own tests. It was held because the
+coordinator's instruction was to stop and report if a guard fought it, and `WriterOnlyTablesDeleteGuardTests` does: it pins the delete refusal
+to `CreatedOnlyByItsWriter`. The condition is still open. The change is ready as `notes/patches/task-418-a1-generic-delete-refusal.patch`,
+together with the proposed guard amendment above. Today the chat delete tool, the one generic path, still deletes these tables as the caller,
+within the caller's own Dataverse Delete privilege.
