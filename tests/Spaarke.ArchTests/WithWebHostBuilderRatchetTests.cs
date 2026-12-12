@@ -212,8 +212,9 @@ public sealed class WithWebHostBuilderRatchetTests
 
 
 
-        // Reason: CommunicationSend_..._StaysWithinItsCallBudget derives a host per test to count the send route's boundary calls (P3);
-        // added on master by bff-performance-r1 task 021 (082b6dc7c7) while Phase 0 was open.
+        // Reason: keeps its own host (FR-05): CommunicationSend_..._StaysWithinItsCallBudget derives the class's one BFF host with WithWebHostBuilder
+        // to count the send route's boundary calls: a budget is the calls ONE request makes on a host that has served nothing before it (no warm cache).
+        // Added on master by bff-performance-r1 task 021 (082b6dc7c7) while Phase 0 was open; task 034 stopped the class building the fixture's host as well.
         // Citation: ADR-038 Amendment A1; spec FR-12.
         ["tests/integration/data-mutation/RouteBudgets/RouteCallBudgetTests.cs"] = (1, "034"),
 
