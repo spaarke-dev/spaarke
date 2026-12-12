@@ -997,7 +997,9 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
     /// <see cref="Channels.ICommunicationChannelSender"/>, which transmits nothing: the message is delivered by persisting exactly ONE
     /// <c>sprk_communication</c> (type=Message, Direction=Outgoing). A failed create fails the send (503 <see cref="MessageNotSavedCode"/>);
     /// nothing was stored. Thread resolution (task 040) and enrichment are best-effort / non-fatal (NFR-02): a failure there never fails
-    /// a persisted message. No token or admin capability is returned to the caller (NFR-04/NFR-05).
+    /// a persisted message, with one exception (#4114, owner 2026-12-12): an outbound Direct send that was not routed to its pair and
+    /// joined no thread could be read by nobody, so it fails with the same 503 <see cref="MessageNotSavedCode"/> after what it stored
+    /// is undone. No token or admin capability is returned to the caller (NFR-04/NFR-05).
     /// </summary>
     private async Task<SendCommunicationResponse> SendMessageAsync(
         SendCommunicationRequest request,
@@ -1093,7 +1095,8 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
                 ct);
 
             // Once the record is being written, a client disconnect must not lose it or its attachments: every step from here to
-            // the materialize step ignores the request's cancellation (as the email send's afterSendCt does).
+            // the thread step ignores the request's cancellation (as the email send's afterSendCt does). The thread step included
+            // (#4114 review): a send that joins no thread is undone, so a disconnect there would delete a message the user sent.
             var afterSendCt = CancellationToken.None;
 
             // Persist (ADR-045 rule 3, ADR-046 A1 rule 1): exactly ONE sprk_communication. The record IS the delivery, so a failed
@@ -1110,32 +1113,32 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
                     dvEx,
                     "Message record creation failed; the message was not sent | CorrelationId: {CorrelationId}",
                     correlationId);
-                throw new SdapProblemException(
-                    code: MessageNotSavedCode,
-                    title: "Message Not Sent",
-                    detail: "The message could not be saved, so it was not sent. Try again.",
-                    statusCode: 503,
-                    extensions: new Dictionary<string, object> { ["correlationId"] = correlationId });
+                throw MessageNotSavedProblem(correlationId);
             }
 
             // messaging-communication-app-r4 task 004 (#3881, FR-06/FR-07): the attachment rows, written only by
             // MessageAttachmentMaterializer, after the message row exists and BEFORE the thread join and OwnDirectAfterContentAsync,
-            // so a Direct message's attachment rows are granted and owned with it (NFR-01). Never fails the sent message: every
-            // file that is not attached is reported in the response.
-            var attachmentsAttached = 0;
+            // so a Direct message's attachment rows are granted and owned with it (NFR-01). A file that is not attached never fails
+            // the send: it is reported in the response. What each stored file created is kept for the #4114 undo below.
+            IReadOnlyList<MessageAttachmentReference> storedAttachments = Array.Empty<MessageAttachmentReference>();
             IReadOnlyList<AttachmentNotAttached> attachmentsNotAttached = Array.Empty<AttachmentNotAttached>();
             if (attachmentSources.Count > 0)
             {
-                (attachmentsAttached, attachmentsNotAttached) = await MaterializeMessageAttachmentsAsync(
+                (storedAttachments, attachmentsNotAttached) = await MaterializeMessageAttachmentsAsync(
                     communicationId, attachmentSources,
                     Sprk.Bff.Api.Services.Dataverse.RecordRequester.OfCaller(httpContext.User), correlationId, afterSendCt);
             }
 
-            // Thread resolution (task 040 / FR-06) — best-effort, non-fatal (NFR-02). r4 task 022 (ADR-046 A1 rule 5): the named
-            // ThreadId; else, for a send filed under no record, its pair's Direct thread (task 054a piece 2b) or a new Direct
-            // thread; else the record's default thread.
+            // Thread resolution (task 040 / FR-06). r4 task 022 (ADR-046 A1 rule 5): the named ThreadId; else, for a send filed
+            // under no record, its pair's Direct thread (task 054a piece 2b) or a new Direct thread; else the record's default
+            // thread. Non-fatal (NFR-02) for a send that names a ThreadId, a send filed under a record (the record's team can read
+            // it) and a pair-routed send. #4114 (owner, 2026-12-12): an outbound Direct send that was not routed to its pair and
+            // joined no thread has no Direct grant, so nobody could read it, not even its sender. That send FAILS: what it stored
+            // is undone and the sender gets the 503, before any enrichment, participant index, owner step or notification.
             var sent = await ResolveSentMessageThreadAsync(
-                communicationId, request, preparedRecord, senderParticipant.RecordId, correlationId, ct);
+                communicationId, request, preparedRecord, senderParticipant.RecordId, correlationId, afterSendCt);
+            if (sent.SenderOnly && sent.ThreadId is null)
+                throw await UndoUnreadableMessageAsync(communicationId, storedAttachments, correlationId);
             var (directJoin, sentThreadId) = (sent.Join, sent.ThreadId);
 
             // Review F1: lower the row written internal-only above, only when its thread resolved AND reads Open. Non-fatal.
@@ -1200,7 +1203,7 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
                 SentAt = DateTimeOffset.UtcNow,
                 From = senderEmail,
                 CorrelationId = correlationId,
-                AttachmentCount = attachmentsAttached,
+                AttachmentCount = storedAttachments.Count,
                 AttachmentsNotAttached = attachmentsNotAttached.Count > 0 ? attachmentsNotAttached : null,
                 RecipientsNotReached = sent.RecipientsNotReached is { Count: > 0 } notReached ? notReached : null,
             };
@@ -1652,7 +1655,8 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
 
     /// <summary>
     /// messaging-communication-app-r4 task 022 (owner, 2026-12-10): the problem code (503) of a Message whose record could not be
-    /// created. A native Message is delivered by its record, so nothing was sent; the caller may retry.
+    /// created. A native Message is delivered by its record, so nothing was sent; the caller may retry. #4114 (owner, 2026-12-12):
+    /// also an outbound Direct Message that joined no thread, so nobody could read it; what it stored is undone first.
     /// </summary>
     public const string MessageNotSavedCode = "sdap.communication.message_not_saved";
 
@@ -1852,6 +1856,15 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
 
     private static readonly EventId PairFilingRefusedEvent = new(5412, PairFilingRefusedEventCode);
 
+    /// <summary>
+    /// Error (#4114): an outbound Direct send not routed to its pair joined no thread, so nobody could read it; the send failed with
+    /// the 503 <see cref="MessageNotSavedCode"/> and what it stored was removed. A run of these means the sender's Direct thread
+    /// cannot be created, so every such send fails.
+    /// </summary>
+    internal const string UnreadableMessageFailedEventCode = "direct_message.unreadable_send_failed";
+
+    private static readonly EventId UnreadableMessageFailedEvent = new(5430, UnreadableMessageFailedEventCode);
+
     /// <summary>The reason codes of <see cref="PairRoutingSkippedEventCode"/>. Never an address.</summary>
     internal static class PairRoutingSkipReason
     {
@@ -2047,7 +2060,8 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
     /// Direct thread of exactly that pair, and otherwise refuses before any write (one Information
     /// <see cref="PairFilingRefusedEventCode"/>). Every other send, an outbound Direct send that does not resolve, and a refused
     /// join take <see cref="ResolveOutboundMessageThreadAsync"/>; for an outbound Direct send it creates a new Direct thread (r4
-    /// task 022). Never throws.
+    /// task 022). Never throws. #4114: when that create faults, the result is <c>SenderOnly</c> with no thread, and
+    /// <see cref="SendMessageAsync"/> fails the send (nobody could read the message).
     /// <para>fm task 054 (F1): the join grants only. Its Direct join is returned for <see cref="OwnDirectAfterContentAsync"/>, which
     /// the send runs once its content rows are written; <c>null</c> when the message joined no Direct audience. Also returns the
     /// thread the message was filed into (<c>null</c> when none), for the internal-only floor (r4 task 022).</para>
@@ -6017,12 +6031,14 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
     /// </summary>
     /// <remarks>
     /// Never throws: the message is already sent. A file whose read or materialize fails is logged with the correlation id and
-    /// returned as not attached, with a reason (<see cref="AttachmentNotAttached"/>), and the next file continues. Two files with
+    /// returned as not attached, with a reason (<see cref="AttachmentNotAttached"/>), and the next file continues. Each file that
+    /// was stored is returned with what it created (#4114), so a send that fails later can undo it
+    /// (<see cref="MessageAttachmentMaterializer.UndoAsync"/>). Two files with
     /// one name get <see cref="SpeUploadPath.UniqueFileName"/>'s " (n)" suffix, because the materializer's upload path is
     /// <c>{communicationId:N}_{name}</c> and a path-keyed upload replaces silently: without it the second file would overwrite the
     /// first one's bytes under both rows.
     /// </remarks>
-    private async Task<(int Attached, IReadOnlyList<AttachmentNotAttached> NotAttached)> MaterializeMessageAttachmentsAsync(
+    private async Task<(IReadOnlyList<MessageAttachmentReference> Stored, IReadOnlyList<AttachmentNotAttached> NotAttached)> MaterializeMessageAttachmentsAsync(
         Guid communicationId,
         IReadOnlyList<CheckedAttachmentSource> sources,
         Sprk.Bff.Api.Services.Dataverse.RecordRequester? requestedBy,
@@ -6030,7 +6046,7 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
         CancellationToken ct)
     {
         var notAttached = new List<AttachmentNotAttached>();
-        var attached = 0;
+        var stored = new List<MessageAttachmentReference>();
 
         void NotAttached(CheckedAttachmentSource source, string reason, Exception? ex)
         {
@@ -6056,7 +6072,7 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
         {
             foreach (var source in sources)
                 NotAttached(source, AttachmentNotAttached.NotStored, ex);
-            return (0, notAttached);
+            return (stored, notAttached);
         }
 
         await using (scope)
@@ -6084,7 +6100,7 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
 
                     if (result.Succeeded)
                     {
-                        attached++;
+                        stored.Add(result.Reference!);
                         continue;
                     }
 
@@ -6104,7 +6120,89 @@ public sealed class CommunicationService : ICommunicationEnvelopeReader
             }
         }
 
-        return (attached, notAttached);
+        return (stored, notAttached);
+    }
+
+    /// <summary>
+    /// #4114 (owner, 2026-12-12): fails an outbound Direct send that was not routed to its pair and joined no thread. With no thread
+    /// there is no Direct grant, so nobody could read the message, not even its sender. Undoes what the send stored: each attachment
+    /// (<see cref="MessageAttachmentMaterializer.UndoAsync"/>: link row, document, SPE item), then the <c>sprk_communication</c> row.
+    /// Best-effort with <see cref="CancellationToken.None"/>: a delete that fails is logged as an Error naming what is left for manual
+    /// cleanup and never replaces the 503. A message row that cannot be deleted stays app-owned and unshared, so it stays unreadable
+    /// (fail closed). Returns the 503 <see cref="MessageNotSavedCode"/> problem for the caller to throw.
+    /// </summary>
+    private async Task<SdapProblemException> UndoUnreadableMessageAsync(
+        Guid communicationId, IReadOnlyList<MessageAttachmentReference> storedAttachments, string correlationId)
+    {
+        _logger.LogError(
+            UnreadableMessageFailedEvent,
+            "{EventCode}: message {CommunicationId} was filed under no record and joined no thread, so nobody could read it; the "
+            + "send fails and what it stored is removed | CorrelationId: {CorrelationId}",
+            UnreadableMessageFailedEventCode, communicationId, correlationId);
+
+        if (storedAttachments.Count > 0)
+            await UndoMessageAttachmentsAsync(communicationId, storedAttachments, correlationId);
+
+        try
+        {
+            await _genericEntityService.DeleteAsync("sprk_communication", communicationId, CancellationToken.None);
+        }
+        catch (Exception deleteFailure)
+        {
+            _logger.LogError(
+                deleteFailure,
+                "Message {CommunicationId} joined no thread and its sprk_communication row could not be deleted; it stays app-owned and "
+                + "unshared, so nobody can read it, and is left for manual cleanup | CorrelationId: {CorrelationId}",
+                communicationId, correlationId);
+        }
+
+        return MessageNotSavedProblem(correlationId);
+    }
+
+    /// <summary>The 503 <see cref="MessageNotSavedCode"/> problem: fixed text and the correlation id, never exception text (#3903).</summary>
+    private static SdapProblemException MessageNotSavedProblem(string correlationId) => new(
+        code: MessageNotSavedCode,
+        title: "Message Not Sent",
+        detail: "The message could not be saved, so it was not sent. Try again.",
+        statusCode: 503,
+        extensions: new Dictionary<string, object> { ["correlationId"] = correlationId });
+
+    /// <summary>
+    /// #4114: undoes each attachment a failed Message send stored, through the materializer resolved from a scope of its own (the
+    /// materialize step's scope is gone). Never throws: if the materializer cannot be resolved, each attachment is logged as an Error
+    /// naming what is left for manual cleanup.
+    /// </summary>
+    private async Task UndoMessageAttachmentsAsync(
+        Guid communicationId, IReadOnlyList<MessageAttachmentReference> storedAttachments, string correlationId)
+    {
+        AsyncServiceScope scope;
+        MessageAttachmentMaterializer materializer;
+        try
+        {
+            scope = (_scopeFactory ?? throw new InvalidOperationException(
+                "IServiceScopeFactory is required to resolve the message attachment materializer.")).CreateAsyncScope();
+            materializer = scope.ServiceProvider.GetRequiredService<MessageAttachmentMaterializer>();
+        }
+        catch (Exception ex)
+        {
+            foreach (var stored in storedAttachments)
+            {
+                _logger.LogError(
+                    ex,
+                    "Message attachment '{FileName}' for communication {CommunicationId} could not be undone; sprk_communicationattachment "
+                    + "{AttachmentId}, sprk_document {DocumentId} and SPE item {GraphItemId} in drive {DriveId} are left for manual "
+                    + "cleanup | CorrelationId: {CorrelationId}",
+                    stored.FileName, communicationId, stored.CommunicationAttachmentId, stored.DocumentId, stored.GraphItemId,
+                    stored.GraphDriveId, correlationId);
+            }
+            return;
+        }
+
+        await using (scope)
+        {
+            foreach (var stored in storedAttachments)
+                await materializer.UndoAsync(stored, communicationId, correlationId);
+        }
     }
 
     /// <summary>The 409 <see cref="AttachmentVersionUnavailableCode"/> refusal of a pinned post-send read (task 020 review fix, #archive-pin;
