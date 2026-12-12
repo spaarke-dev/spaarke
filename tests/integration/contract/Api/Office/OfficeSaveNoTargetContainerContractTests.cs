@@ -976,6 +976,7 @@ public sealed class NoTargetSaveFactory : OfficeTestWebAppFactory, ISharedHostFi
     /// </summary>
     private sealed class RecordingProbe : CallerRecordAccessProbe
     {
+        private static readonly Guid CallerSystemUserId = Guid.Parse("06500000-0000-4000-8000-0000000000c1");
         private readonly ConcurrentBag<(string, Guid)> _probed;
 
         public RecordingProbe(ConcurrentBag<(string, Guid)> probed)
@@ -991,6 +992,14 @@ public sealed class NoTargetSaveFactory : OfficeTestWebAppFactory, ISharedHostFi
             return Task.FromResult(
                 AccessRights.Read | AccessRights.Write | AccessRights.AppendTo | AccessRights.Append);
         }
+
+        /// <summary>
+        /// spaarkeai-word-add-in-r1 task 162 fix round 1 (item 11): the caller's token exchange (OBO + WhoAmI) succeeds. A no-target
+        /// save whose bytes the stamp leaves unchanged proves it before its canonical lookup. Not a per-record question, so it is not
+        /// recorded in <see cref="ProbedRecords"/>.
+        /// </summary>
+        public override Task<Guid?> GetCallerSystemUserIdAsync(string? callerBearerToken, CancellationToken ct = default) =>
+            Task.FromResult<Guid?>(CallerSystemUserId);
     }
 }
 

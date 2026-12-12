@@ -970,6 +970,19 @@ internal class OfficeService : IOfficeService, IOfficeSubmissionEmailSave
                     if (documentCreateStamp.Outcome is OfficeDocumentStamp.StampOutcome.PassedThrough
                         or OfficeDocumentStamp.StampOutcome.Unsupported)
                     {
+                        // Fix round 1 (item 11, uac-r2 K1): a save with NO target record passes the endpoint's per-record gate
+                        // untouched, so nothing has yet proven the caller's token can be exchanged. Proven FIRST and for every such
+                        // save, before the hash lookup: otherwise only a save whose bytes match a canonical would reach a rights
+                        // read and fail on a broken exchange, and the answer would tell a match from a non-match. A save WITH a
+                        // target is refused by that gate when the exchange fails (EntityAccessFilter: no rights, 403).
+                        if (request.TargetEntity is null
+                            && !await CallerTokenExchangeSucceedsAsync(httpContext, cancellationToken))
+                        {
+                            _logger.LogWarning(
+                                "Office save: the caller's token could not be exchanged before the canonical lookup; nothing was saved.");
+                            return CopyAccessUndecided();
+                        }
+
                         var (canonical, canonicalRefusal) = await PreUploadCanonicalAsync(
                             documentCreateStamp.Bytes, httpContext, cancellationToken);
                         if (canonicalRefusal is not null)
@@ -2489,6 +2502,15 @@ internal class OfficeService : IOfficeService, IOfficeSubmissionEmailSave
             true => (canonicalId, null),
         };
     }
+
+    /// <summary>
+    /// Task 162 fix round 1 (item 11, uac-r2 K1, decision D3): whether the caller's token can be exchanged for a Dataverse token on
+    /// their behalf, through the probe's own exchange (<see cref="Sprk.Bff.Api.Infrastructure.ExternalAccess.CallerRecordAccessProbe.GetCallerSystemUserIdAsync"/>:
+    /// the OBO exchange, then <c>WhoAmI</c> under it). Fails closed: no token, a failed exchange or no caller is <c>false</c>.
+    /// </summary>
+    private async Task<bool> CallerTokenExchangeSucceedsAsync(HttpContext httpContext, CancellationToken cancellationToken)
+        => await _callerAccess.GetCallerSystemUserIdAsync(TokenHelper.ExtractBearerTokenOrNull(httpContext), cancellationToken)
+            is { } caller && caller != Guid.Empty;
 
     /// <summary>
     /// Task 162 (rule 2): whether the CALLER holds Read on <paramref name="canonicalId"/>, asked under the caller's token with M5's

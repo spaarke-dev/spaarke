@@ -942,6 +942,10 @@ public class OfficeTestWebAppFactory : WebApplicationFactory<Program>
                         It.IsAny<string?>(), It.IsAny<IReadOnlyList<(string EntitySet, Guid RecordId)>>(), It.IsAny<CancellationToken>()))
                     .ReturnsAsync((string? _, IReadOnlyList<(string EntitySet, Guid RecordId)> targets, CancellationToken _) =>
                         (IReadOnlyList<AccessRights?>)targets.Select(t => EmailFiling.CallerRightsOf(t.RecordId)).ToArray());
+                // Task 162 fix round 1 (item 11): the probe's own token exchange (OBO + WhoAmI). Succeeds unless a test says otherwise
+                // (OfficeEmailFilingFacts.CallerTokenExchangeFails).
+                probe.Setup(p => p.GetCallerSystemUserIdAsync(It.IsAny<string?>(), It.IsAny<CancellationToken>()))
+                    .ReturnsAsync(() => EmailFiling.CallerTokenExchangeFails ? (Guid?)null : OfficeEmailFilingFacts.CallerSystemUserId);
                 return probe.Object;
             });
         });

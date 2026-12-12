@@ -209,6 +209,44 @@ public sealed class OfficeCopyOfSecureCanonicalPlacementTests
         ShouldHaveWrittenNothing(world);
     }
 
+    // ── Must fire (fix round 1, item 11, uac-r2 K1): no target record and no caller token exchange → refused, match or not ────
+
+    [Fact]
+    public async Task NoTargetRecord_TheCallersTokenCannotBeExchanged_IsRefusedRetryable_BeforeTheLookup_TheSameAnswerMatchOrNot()
+    {
+        var world = NewWorld(realHash: true, claimed: true);
+        var (canonicalId, _) = world.SeedDocument(CanonicalDrive, CanonicalFileName, Content);
+        SecureWhenTheCanonicalIsAParent(canonicalId);
+        world.EmailFiling.CallerTokenExchangeFails = true;
+
+        var noMatch = await PostAsync(WithNoTarget(
+            OfficeVersionSaveWorld.NewDocumentSave("Other.txt", Encoding.UTF8.GetBytes("Unrelated notes (task 162 K1)."))));
+        var match = await PostAsync(WithNoTarget(OfficeVersionSaveWorld.NewDocumentSave(CopyFileName, Content)));
+
+        var noMatchText = await noMatch.Content.ReadAsStringAsync();
+        var matchText = await match.Content.ReadAsStringAsync();
+        await ShouldBeUndecidedRefusalAsync(noMatch, canonicalId);
+        await ShouldBeUndecidedRefusalAsync(match, canonicalId);
+        match.StatusCode.Should().Be(noMatch.StatusCode);
+        RefusalShape(matchText).Should().Be(RefusalShape(noMatchText), "a match and a non-match get the same answer");
+        world.CanonicalHashQueries.Should().BeEmpty("refused before the hash lookup, every time");
+        ShouldHaveWrittenNothing(world);
+    }
+
+    [Fact]
+    public async Task NoTargetRecord_AStampedWordCreate_RunsNoExchangeCheck_SavesAsToday()
+    {
+        // Must not fire: a stamped create cannot be a copy, so it is unchanged even when the exchange would fail.
+        var world = NewWorld(realHash: true, claimed: true);
+        world.EmailFiling.CallerTokenExchangeFails = true;
+
+        var response = await PostAsync(WithNoTarget(
+            OfficeVersionSaveWorld.NewDocumentSave("Brief.docx", MinimalDocx.Create("Task 162 K1 stamped create"))));
+
+        response.StatusCode.Should().Be(HttpStatusCode.Accepted, await response.Content.ReadAsStringAsync());
+        world.CreatedDocumentRequests.Should().ContainSingle();
+    }
+
     // ── Must fire (fix round 1, item 4): a failed lookup before the upload is undecided, never "no canonical" ───────────────────
 
     [Fact]
@@ -579,6 +617,36 @@ public sealed class OfficeCopyOfSecureCanonicalPlacementTests
             context.SecureOnlyParents.Any(p => p.RecordId == canonicalId)
                 ? RecordOwnerResolution.Owned(SecureTeam) with { IsSecureOwner = true }
                 : null;
+
+    /// <summary>The same save, naming no target record (the Word ribbon quick-save's shape).</summary>
+    private static SaveRequest WithNoTarget(SaveRequest save) => save with { TargetEntity = null };
+
+    /// <summary>M5's undecided refusal: OFFICE_014, retryable, naming nothing (no record, no container, no "secure").</summary>
+    private static async Task ShouldBeUndecidedRefusalAsync(HttpResponseMessage refused, Guid canonicalId)
+    {
+        var text = await refused.Content.ReadAsStringAsync();
+        refused.IsSuccessStatusCode.Should().BeFalse(text);
+        var body = JsonNode.Parse(text)!;
+        body["errorCode"]!.GetValue<string>().Should().Be("OFFICE_014", text);
+        body["retryable"]!.GetValue<bool>().Should().BeTrue("undecided: a retry may succeed");
+        text.Should().NotContainEquivalentOf("secure");
+        text.Should().NotContain(canonicalId.ToString()).And.NotContain(CanonicalDrive).And.NotContain(SecureTeam.ToString());
+    }
+
+    /// <summary>A refusal's identifying fields: everything but the per-request correlation and trace ids.</summary>
+    private static string RefusalShape(string json)
+    {
+        var node = JsonNode.Parse(json)!.AsObject();
+        foreach (var name in node.Select(p => p.Key).Where(k =>
+                     k.Equals("correlationId", StringComparison.OrdinalIgnoreCase)
+                     || k.Equals("traceId", StringComparison.OrdinalIgnoreCase)
+                     || k.Equals("instance", StringComparison.OrdinalIgnoreCase)).ToList())
+        {
+            node.Remove(name);
+        }
+
+        return node.ToJsonString();
+    }
 
     private Task<HttpResponseMessage> PostAsync(SaveRequest save) =>
         Fixture.CreateClient().PostAsJsonAsync("/api/office/save", save);
