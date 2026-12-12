@@ -136,15 +136,17 @@ public sealed class ExternalRecordEventsGridConfigurationTests
         { "nestedConditionUnlisted", "the FetchXML uses sprk_notonthelist in a condition or order" },
         { "missingLayout", "source.layoutXml is missing" },
         { "malformedLayout", "source.layoutXml is not well-formed XML" },
-        { "cellOrder", "layout cells must be exactly: sprk_name, sprk_status, sprk_duedate (in that order)" },
+        { "cellOrder", "layout cells must be exactly: sprk_name, eventTypeName, sprk_status, sprk_priority, sprk_duedate, assignedToName, sprk_description, createdon (in that order)" },
         { "extraCell", "layout cells must be exactly" },
         { "missingCell", "layout cells must be exactly" },
+        // The 2026-12-06 three-column file (Event, Status, Due) is the OLD shape: owner decision 2026-12-11 puts all eight columns back.
+        { "threeColumnFile", "layout cells must be exactly" },
         { "labelWrong", "columns.sprk_name.label must be 'Event'" },
-        { "typeBackInLayout", "layout cells must be exactly" },
-        { "labelSecondWrong", "columns.sprk_status.label must be 'Status'" },
-        { "labelLastMissing", "columns.sprk_duedate.label must be 'Due'" },
-        { "cellNotSelected", "layout column sprk_duedate is not selected in the FetchXML" },
-        { "cellNotSelectedSecond", "layout column sprk_status is not selected in the FetchXML" },
+        { "labelSecondWrong", "columns.eventTypeName.label must be 'Type'" },
+        { "labelPenultimateMissing", "columns.sprk_description.label must be 'Description'" },
+        { "labelLastWrong", "columns.createdon.label must be 'Added'" },
+        { "cellNotSelected", "layout column createdon is not selected in the FetchXML" },
+        { "cellNotSelectedPenultimate", "layout column sprk_description is not selected in the FetchXML" },
         { "truncateFalse", "display.truncateWithTooltip must be true" },
         { "truncateString", "display.truncateWithTooltip must be true" },
         { "truncateMissing", "display.truncateWithTooltip must be true" },
@@ -190,18 +192,22 @@ public sealed class ExternalRecordEventsGridConfigurationTests
             case "cellOrder":
                 EditLayout(source, l => l
                     .Replace("<cell name=\"sprk_name\"", "<cell name=\"TMP\"", StringComparison.Ordinal)
-                    .Replace("<cell name=\"sprk_status\"", "<cell name=\"sprk_name\"", StringComparison.Ordinal)
-                    .Replace("<cell name=\"TMP\"", "<cell name=\"sprk_status\"", StringComparison.Ordinal));
+                    .Replace("<cell name=\"eventTypeName\"", "<cell name=\"sprk_name\"", StringComparison.Ordinal)
+                    .Replace("<cell name=\"TMP\"", "<cell name=\"eventTypeName\"", StringComparison.Ordinal));
                 break;
             case "extraCell": EditLayout(source, l => l.Replace("</row>", "<cell name=\"sprk_name\" width=\"100\" /></row>", StringComparison.Ordinal)); break;
-            case "missingCell": EditLayout(source, l => l.Replace("<cell name=\"sprk_duedate\" width=\"80\" />", string.Empty, StringComparison.Ordinal)); break;
-            // The Type column is not in the default layout (owner decision 2026-12-06): putting it back is a lint problem, not a silent widening.
-            case "typeBackInLayout": EditLayout(source, l => l.Replace("</row>", "<cell name=\"eventTypeName\" width=\"140\" /></row>", StringComparison.Ordinal)); break;
+            case "missingCell": EditLayout(source, l => l.Replace("<cell name=\"createdon\" width=\"120\" />", string.Empty, StringComparison.Ordinal)); break;
+            case "threeColumnFile":
+                // The old file shape: three layout cells and three column entries.
+                EditLayout(source, l => "<grid name=\"result\" object=\"1\" jump=\"sprk_name\" select=\"1\" icon=\"1\" preview=\"1\"><row name=\"result\" id=\"sprk_eventid\"><cell name=\"sprk_name\" width=\"300\" /><cell name=\"sprk_status\" width=\"104\" /><cell name=\"sprk_duedate\" width=\"80\" /></row></grid>");
+                foreach (var dropped in new[] { "eventTypeName", "sprk_priority", "assignedToName", "sprk_description", "createdon" }) config["columns"]!.AsObject().Remove(dropped);
+                break;
             case "labelWrong": config["columns"]!["sprk_name"]!["label"] = "Renamed"; break;
-            case "labelSecondWrong": config["columns"]!["sprk_status"]!["label"] = "Renamed"; break;
-            case "labelLastMissing": config["columns"]!["sprk_duedate"]!.AsObject().Remove("label"); break;
-            case "cellNotSelected": EditFetch(source, f => f.Replace("<attribute name='sprk_duedate' />", string.Empty, StringComparison.Ordinal)); break;
-            case "cellNotSelectedSecond": EditFetch(source, f => f.Replace("<attribute name='sprk_status' />", string.Empty, StringComparison.Ordinal)); break;
+            case "labelSecondWrong": config["columns"]!["eventTypeName"]!["label"] = "Renamed"; break;
+            case "labelPenultimateMissing": config["columns"]!["sprk_description"]!.AsObject().Remove("label"); break;
+            case "labelLastWrong": config["columns"]!["createdon"]!["label"] = "Renamed"; break;
+            case "cellNotSelected": EditFetch(source, f => f.Replace("<attribute name='createdon' />", string.Empty, StringComparison.Ordinal)); break;
+            case "cellNotSelectedPenultimate": EditFetch(source, f => f.Replace("<attribute name='sprk_description' />", string.Empty, StringComparison.Ordinal)); break;
             case "truncateFalse": config["display"]!["truncateWithTooltip"] = false; break;
             case "truncateString": config["display"]!["truncateWithTooltip"] = "true"; break;
             case "truncateMissing": config["display"]!.AsObject().Remove("truncateWithTooltip"); break;

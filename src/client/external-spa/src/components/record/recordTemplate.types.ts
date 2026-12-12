@@ -68,7 +68,7 @@ export type RecordToolbarActionId = Extract<
 >;
 
 /**
- * A tab. `overview` shows the two-column layout (`left` / `right`); a section id shows that one section full width.
+ * A tab. `overview` shows the two-column layout (`left` / `right`) and the full-width row below it (`full`); a section id shows that one section full width.
  * Tabs are off by default (owner 2026-11-08): a config with no `tabs` renders the overview as the whole body.
  */
 export interface RecordTemplateTab {
@@ -105,6 +105,11 @@ export interface RecordTemplateConfig {
   left: readonly RecordSectionId[];
   /** Sections in the right (34%) column, top to bottom. Empty = one full-width column. */
   right: readonly RecordSectionId[];
+  /**
+   * Sections below the two columns, full width, top to bottom (D-25, owner decision 2026-12-11: the Events list needs the
+   * whole width of the record, not the narrow right column). They come after both columns at every width. Absent = none.
+   */
+  full?: readonly RecordSectionId[];
   /**
    * Record-level actions in the header toolbar (`RecordCommandBar`), in order: Refresh, Copy link and the type's own
    * (Download, Delete request, Submit invoice). Each is still shown only when the caller may use it.

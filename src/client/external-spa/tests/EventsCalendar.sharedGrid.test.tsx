@@ -1,9 +1,9 @@
 /**
  * R4 D-25 (#2960): the record Events list is the shared grid. The hand-rolled `event-row` list is gone, so the contract is now
- * the grid's own over the SAME events route: the default layout of three columns (Event, Status, Due) plus the Delete action
- * column (owner decision 2026-12-06; those four need 345px against the 295-326px the record's right column gives the table, and the
- * width describe below measures that; the SPA still draws
- * Type, Priority, Assigned to, Description and Added when a wider layout is served), ellipsis with the full text kept, the grid's loading / empty / incomplete-list states, the
+ * the grid's own over the SAME events route: the configured columns (Event, Type, Status, Priority, Due, Assigned to,
+ * Description, Added) plus the Delete action column, in the full-width row below the record's two columns (owner decision
+ * 2026-12-11; the width describe below measures that the nine columns fit the table at 1280x720 and not the right column, where the
+ * list sat from 2026-12-06 with three columns), ellipsis with the full text kept, the grid's loading / empty / incomplete-list states, the
  * SPA's failure states, the title link that opens the event over the record, focus returning to its row, Delete as a gated row
  * action, and the Add event create path.
  *
@@ -16,16 +16,7 @@ import * as React from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { FluentProvider, webLightTheme } from '@fluentui/react-components';
-import {
-  EVENTS_GRID_FILE,
-  EVENTS_GRID_ID,
-  WIDE_EVENTS_CONFIG,
-  documentRow,
-  eventsConfigOf,
-  gridQueries,
-  reportCutOff,
-  serveEventsConfig,
-} from './documentsGridHarness';
+import { EVENTS_GRID_FILE, EVENTS_GRID_ID, documentRow, gridQueries, reportCutOff } from './documentsGridHarness';
 import { EVENT_TYPES, eventGuid, eventRow } from './eventFixtures';
 
 const { bffApiCall, gridProps } = vi.hoisted(() => ({
@@ -72,13 +63,10 @@ const PROJECT = '00000000-0000-4000-8000-000000000101';
 const ME = '00000000-0000-4000-8000-000000000007';
 const OTHER = '00000000-0000-4000-8000-000000000008';
 const caller: CallerIdentity = { contactId: ME, systemUserId: null };
-// The default layout (owner decision 2026-12-06): Event, Status and Due.
-const COLUMN_NAMES = ['Event', 'Status', 'Due'];
+// The default layout (owner decision 2026-12-11, full width below the record's columns): every member of the DTO.
+const COLUMN_NAMES = ['Event', 'Type', 'Status', 'Priority', 'Due', 'Assigned to', 'Description', 'Added'];
 // The grid draws its own trailing row-actions column whenever the host passes rowActions (Delete).
 const DRAWN_HEADERS = [...COLUMN_NAMES, 'Actions'];
-// A wider layout (test data, `WIDE_EVENTS_CONFIG`): every member of the DTO as a column.
-const WIDE_COLUMN_NAMES = ['Event', 'Type', 'Status', 'Priority', 'Due', 'Assigned to', 'Description', 'Added'];
-const WIDE_DRAWN_HEADERS = [...WIDE_COLUMN_NAMES, 'Actions'];
 
 interface ListAnswer {
   value?: ODataEvent[];
@@ -162,7 +150,6 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup();
-  serveEventsConfig(null);
   delete (HTMLElement.prototype as unknown as Record<string, unknown>).clientWidth;
   delete (HTMLElement.prototype as unknown as Record<string, unknown>).scrollWidth;
   delete (HTMLElement.prototype as unknown as Record<string, unknown>).getBoundingClientRect;
@@ -182,7 +169,7 @@ describe('the Events list is the shared grid on the committed configuration', ()
     expect(EVENTS_GRID_FILE.entity).toBe('sprk_event');
   });
 
-  it('the configuration carries the three default columns at their widths, truncation, sorting and no default command', () => {
+  it('the configuration carries the eight columns at fixed widths, truncation, sorting and no default command', () => {
     const config = EVENTS_GRID_FILE.configJson as {
       source: { layoutXml: string };
       columns: Record<string, { label?: string; width?: number }>;
@@ -190,30 +177,31 @@ describe('the Events list is the shared grid on the committed configuration', ()
       behavior: { enableSorting?: boolean; enableColumnResize?: boolean; selectionMode?: string };
       commandBar: { showDefaultCommands: Record<string, boolean> };
     };
-    const cells = ['sprk_name', 'sprk_status', 'sprk_duedate'];
-    // Exactly three columns: the layout's cells and the per-column settings name no other (the hidden five are NOT carried).
+    const cells = [
+      'sprk_name',
+      'eventTypeName',
+      'sprk_status',
+      'sprk_priority',
+      'sprk_duedate',
+      'assignedToName',
+      'sprk_description',
+      'createdon',
+    ];
+    // Exactly the eight columns, in order: the layout's cells and the per-column settings name no other, and none of the
+    // 2026-12-06 three-column default's cut (Event, Status, Due only) is left.
     expect(Array.from(config.source.layoutXml.matchAll(/<cell name="([^"]+)"/g), m => m[1])).toEqual(cells);
     expect(Object.keys(config.columns)).toEqual(cells);
     expect(cells.map(c => config.columns[c].label)).toEqual(COLUMN_NAMES);
-    // Status and Due are at their minimum widths (104 and 80); Event is the wide one that takes what is left.
-    expect(cells.map(c => config.columns[c].width)).toEqual([300, 104, 80]);
+    // Due is configured at 306px on purpose: the grid's minimum for a column is 0.35 x its configured width (floor 80px, the label "Due"\n    // alone would give 80px), and 0.35 x 306 = 107px is what a full date ("Dec 12, 2026") needs without an ellipsis.\n    expect(cells.map(c => config.columns[c].width)).toEqual([240, 140, 120, 100, 306, 160, 260, 120]);\n    expect(Math.round(0.35 * config.columns.sprk_duedate.width!)).toBeGreaterThanOrEqual(107);
     expect(config.display.truncateWithTooltip).toBe(true);
     expect(config.behavior.enableSorting).toBe(true);
     expect(config.behavior.enableColumnResize).toBe(true);
     expect(config.behavior.selectionMode).toBe('none');
     expect(Object.values(config.commandBar.showDefaultCommands).every(on => on === false)).toBe(true);
   });
-
-  it('the wide test layout is NOT the committed one (the default does not carry the hidden five)', () => {
-    const wide = WIDE_EVENTS_CONFIG as { columns: Record<string, unknown> };
-    expect(Object.keys(wide.columns)).toHaveLength(8);
-    expect(Object.keys((EVENTS_GRID_FILE.configJson as { columns: Record<string, unknown> }).columns)).toHaveLength(3);
-  });
-
   it(
-    'a wider layout draws every column of the DTO with the route values, and reads once per load with no FetchXML of its own',
+    'the list draws every column of the DTO with the route values, and reads once per load with no FetchXML of its own',
     async () => {
-      serveEventsConfig(WIDE_EVENTS_CONFIG);
       install({
         list: {
           value: [
@@ -237,7 +225,7 @@ describe('the Events list is the shared grid on the committed configuration', ()
         within(grid)
           .getAllByRole('columnheader')
           .map(h => h.textContent)
-      ).toEqual(WIDE_DRAWN_HEADERS);
+      ).toEqual(DRAWN_HEADERS);
       expect(within(body).getByTestId('event-type-badge').textContent).toBe('Meeting');
       expect(within(body).getByTestId('event-status').textContent).toBe('Open');
       expect(within(body).getByTestId('event-priority').textContent).toBe('High');
@@ -258,7 +246,6 @@ describe('the Events list is the shared grid on the committed configuration', ()
   it(
     'must-not-fire pair: a row with no type, no priority and no due date draws no badge for them and says "No date"',
     async () => {
-      serveEventsConfig(WIDE_EVENTS_CONFIG);
       install({
         list: {
           value: [
@@ -290,7 +277,6 @@ describe('the Events list is the shared grid on the committed configuration', ()
   it(
     'the Task type is a type badge like any other (the old list drew no separate Task badge from isTask), and isTask draws nothing extra',
     async () => {
-      serveEventsConfig(WIDE_EVENTS_CONFIG);
       install({
         list: { value: [eventRow(3, 'Task one', { isTask: true }), eventRow(4, 'Plain', { isTask: false })] },
       });
@@ -311,8 +297,6 @@ describe('the Events list is the shared grid on the committed configuration', ()
 describe("the host-drawn cells are the grid's own truncated cell: an ellipsis, and the full text in the themed tooltip only when cut off (D-25 review F1)", () => {
   const LONG_TYPE = 'A very long event type name that cannot fit in a one hundred and forty pixel column';
   const LONG_DESCRIPTION = 'x'.repeat(400);
-  // The Type, Priority and Added cells are not in the default layout: these tests draw them in a wide one.
-  beforeEach(() => serveEventsConfig(WIDE_EVENTS_CONFIG));
 
   async function longTypeCell(): Promise<{ body: HTMLElement; cell: HTMLElement }> {
     install({ list: { value: [eventRow(5, 'Long type', { eventTypeName: LONG_TYPE })] } });
@@ -393,9 +377,8 @@ describe('column sizing and resize', () => {
   const widthOf = (el: Element): number => parseInt((el as HTMLElement).style.width, 10);
 
   it(
-    'a wide layout at 1400px: the eight columns are sized, header and body cells of a column agree, and every column but the last resizes',
+    'at 1400px the eight columns are sized, header and body cells of a column agree, and every column but the last resizes',
     async () => {
-      serveEventsConfig(WIDE_EVENTS_CONFIG);
       Object.defineProperty(HTMLElement.prototype, 'clientWidth', { configurable: true, get: () => 1400 });
       install({ list: { value: [eventRow(1, 'Signing call')] } });
       renderList();
@@ -407,12 +390,12 @@ describe('column sizing and resize', () => {
           .filter(c => c.style.width !== '') as HTMLElement[];
       const headers = sized('columnheader');
       const cells = sized('gridcell');
-      expect(headers.map(h => h.textContent)).toEqual(WIDE_DRAWN_HEADERS);
+      expect(headers.map(h => h.textContent)).toEqual(DRAWN_HEADERS);
       expect(cells).toHaveLength(headers.length);
       headers.forEach((h, i) => {
         expect(widthOf(cells[i])).toBe(widthOf(h));
         // The eight configured columns keep at least 80px; the grid's own trailing Actions column is narrower by design.
-        if (i < WIDE_COLUMN_NAMES.length) expect(widthOf(h)).toBeGreaterThanOrEqual(80);
+        if (i < COLUMN_NAMES.length) expect(widthOf(h)).toBeGreaterThanOrEqual(80);
       });
       expect(headers.reduce((sum, h) => sum + widthOf(h), 0)).toBeLessThanOrEqual(1400);
       const handles = within(grid)
@@ -426,14 +409,21 @@ describe('column sizing and resize', () => {
 });
 
 /**
- * The width the grid REALLY gets, from the styles in the code path (not the right column alone): SprkModal `lg` is `min(1280px,
- * 94vw)` inside a 1px transparent surface border, `RecordTemplateModal` pads its content 16px each side and splits it in a 16px
- * gap into `minmax(0,66fr) minmax(0,34fr)`, `RecordSectionCard` takes 2px border + 32px padding, the DataGrid root pads 16px each
- * side and its inner card has a 1px border each side - that is `gridScroll.clientWidth`, the width the grid measures - and the
- * table sits inside `gridScroll`'s 12px padding, so it gets 24px less. A thin scrollbar is 8px: the modal body reserves one
- * (`scrollbar-gutter: stable`) and the record content may add a second, so 0 and 16 bracket the real case.
+ * The width the grid REALLY gets, from the styles in the code path (D-25, owner decision 2026-12-11). The Events section is in
+ * the template's full-width row below the two columns (`full: ['tasksEvents']`), so it gets the whole content width: SprkModal
+ * `lg` is `min(1280px, 94vw)` inside a 1px transparent surface border, `RecordTemplateModal` pads its content 16px each side,
+ * `RecordSectionCard` takes 2px border + 32px padding, the DataGrid root pads 16px each side and its inner card has a 1px border
+ * each side - that is `gridScroll.clientWidth`, the width the grid measures - and the table sits inside `gridScroll`'s 12px
+ * padding, so it gets 24px less. A thin scrollbar is 8px: the modal body reserves one (`scrollbar-gutter: stable`) and the record
+ * content may add a second, so 0 and 16 bracket the real case.
  */
-function gridScrollClientWidth(viewport: number, scrollbars: number): number {
+function fullRowGridScrollWidth(viewport: number, scrollbars: number): number {
+  const modal = Math.min(1280, 0.94 * viewport);
+  const content = modal - 2 - scrollbars - 32;
+  return Math.round(content - 34 - 32 - 2);
+}
+/** The same for the right column (34% of the content after the 16px gap), where the list sat until 2026-12-11. */
+function rightColumnGridScrollWidth(viewport: number, scrollbars: number): number {
   const modal = Math.min(1280, 0.94 * viewport);
   const content = modal - 2 - scrollbars - 32;
   const rightColumn = ((content - 16) * 34) / 100;
@@ -446,21 +436,18 @@ const VIEWPORTS: ReadonlyArray<readonly [number, number]> = [
   [1440, 0],
   [1440, 16],
 ];
+// The grid's own minimum width of each drawn column (`columnMinWidth`: max(80, 0.35 x configured width, 8px a character of the
+// label + 56)) and the fixed Actions column: Event 96, Type 88, Status 104, Priority 120, Due 107 (0.35 x its 306px, so a full date
+// is not cut; the label alone would give 80), Assigned to 144, Description 144, Added 96, Actions 56.
+const MIN_WIDTHS = [96, 88, 104, 120, 107, 144, 144, 96, 56];
+const MIN_SUM = MIN_WIDTHS.reduce((s, w) => s + w, 0);
 
-/** The layouts the owner is choosing between (test data built on the committed configuration's columns and widths). */
-const EVENT_COL: readonly [string, string, number] = ['sprk_name', 'Event', 300];
-const STATUS_COL: readonly [string, string, number] = ['sprk_status', 'Status', 104];
-const DUE_COL: readonly [string, string, number] = ['sprk_duedate', 'Due', 80];
-// The width the grid gives Event in each (viewport / scrollbars) case: [Event, Due, Actions] flexes, [Event, Status, Due] sits at the minimum.
-const EVENT_ED: Readonly<Record<string, number>> = { '1280/0': 106, '1280/16': 105, '1440/0': 132, '1440/16': 127 };
-const EVENT_ESD: Readonly<Record<string, number>> = { '1280/0': 105, '1280/16': 105, '1440/0': 105, '1440/16': 105 };
-
-describe('the default layout against the width the grid really gets (owner decision pending, 2026-12-07)', () => {
+describe('the default layout against the width the grid really gets in the full-width row (owner decision 2026-12-11)', () => {
   const widthOf = (el: Element): number => parseInt((el as HTMLElement).style.width, 10);
-  const WIDE_ROW = {
+  const FULL_ROW = {
     eventTypeName: 'Meeting',
     sprk_priority: 100000002,
-    sprk_duedate: '2026-03-05',
+    sprk_duedate: '2026-12-12',
     assignedToName: 'Pat Doe',
     sprk_description: 'Sign the engagement letter',
     createdon: '2026-02-01T12:00:00Z',
@@ -502,7 +489,7 @@ describe('the default layout against the width the grid really gets (owner decis
         };
       },
     });
-    install({ list: { value: [eventRow(1, 'Signing call', WIDE_ROW)] } });
+    install({ list: { value: [eventRow(1, 'Signing call', FULL_ROW)] } });
     renderList(o);
     const body = await documentRow('Signing call');
     const grid = body.closest('[role="grid"]') as HTMLElement;
@@ -512,95 +499,72 @@ describe('the default layout against the width the grid really gets (owner decis
   }
 
   it(
-    'must-fire: the committed default draws exactly Event, Status, Due and the trailing Actions column, and no cell of the five left out',
+    'must-fire: the committed default draws all eight columns and the trailing Actions column, with the cell of each',
     async () => {
-      const { body, headers } = await drawnAt(gridScrollClientWidth(1440, 0));
+      const { body, headers } = await drawnAt(fullRowGridScrollWidth(1280, 0));
 
       expect(headers.map(h => h.textContent)).toEqual(DRAWN_HEADERS);
       expect(within(body).getAllByRole('gridcell')).toHaveLength(DRAWN_HEADERS.length);
+      expect(within(body).getByTestId('event-type-badge').textContent).toBe('Meeting');
       expect(within(body).getByTestId('event-status').textContent).toBe('Open');
-      expect(within(body).getByTestId('event-due').textContent).toBe('Mar 5, 2026');
-      // Must-not-fire: nothing of Type, Priority, Assigned to, Description or Added is drawn, though the row carries them all.
-      for (const id of ['event-type-badge', 'event-priority', 'event-added']) {
-        expect(within(body).queryByTestId(id), id).toBeNull();
-      }
-      expect(within(body).queryByText('Pat Doe')).toBeNull();
-      expect(within(body).queryByText('Sign the engagement letter')).toBeNull();
-      for (const name of ['Type', 'Priority', 'Assigned to', 'Description', 'Added']) {
-        expect(
-          headers.some(h => h.textContent === name),
-          name
-        ).toBe(false);
-      }
+      expect(within(body).getByTestId('event-priority').textContent).toBe('High');
+      expect(within(body).getByTestId('event-due').textContent).toBe('Dec 12, 2026');
+      expect(within(body).getByText('Pat Doe')).toBeTruthy();
+      expect(within(body).getByText('Sign the engagement letter')).toBeTruthy();
+      expect(within(body).getByTestId('event-added').textContent).toBe('February 1, 2026');
     },
     SLOW
   );
 
-  it('the measured widths: gridScroll.clientWidth is 319-350px (the table inside it 295-326px), not the 359 / 385px of the right column alone', () => {
+  it('the measured widths: gridScroll.clientWidth is 1085-1178px in the full-width row (the table inside it 1061-1154px), against 319-350px in the right column', () => {
     // 1280x720 with 0 and 16px of scrollbars, then 1440x900 with 0 and 16px.
-    expect(VIEWPORTS.map(([vp, sb]) => gridScrollClientWidth(vp, sb))).toEqual([324, 319, 350, 345]);
+    expect(VIEWPORTS.map(([vp, sb]) => fullRowGridScrollWidth(vp, sb))).toEqual([1101, 1085, 1178, 1162]);
+    expect(VIEWPORTS.map(([vp, sb]) => rightColumnGridScrollWidth(vp, sb))).toEqual([324, 319, 350, 345]);
   });
 
-  it.each(VIEWPORTS)(
-    'KNOWN OVERFLOW (owner decision pending): [Event, Status, Due, Actions] needs 345px and does not fit the table at %ipx with %i px of scrollbars',
-    async (vp, sb) => {
-      const c = gridScrollClientWidth(vp, sb);
-      const { widths, sum } = await drawnAt(c);
+  it(
+    'the eight columns at their minimum widths plus the 56px Actions column need 955px: the squeezed grid draws exactly those',
+    async () => {
+      const { widths, sum } = await drawnAt(400);
 
-      // The grid's own minimums for these labels: Event max(80, 0.35 x 300, 8 x 5 + 56) = 105, Status 104, Due 80, the fixed 56 Actions.
-      expect(widths).toEqual([105, 104, 80, 56]);
-      expect(sum).toBe(345);
-      expect(sum).toBeGreaterThan(c - TABLE_INSET);
+      expect(widths).toEqual(MIN_WIDTHS);
+      expect(sum).toBe(MIN_SUM);
+      expect(MIN_SUM).toBe(955);
     },
     SLOW
   );
 
   it.each(VIEWPORTS)(
-    'must-fire: [Event, Due, Actions] fits the table at %ipx with %i px of scrollbars, and Event keeps its minimum or more',
+    'must-fire: the eight columns plus Actions fit the table in the full-width row at %ipx with %i px of scrollbars, with no horizontal scroll',
     async (vp, sb) => {
-      serveEventsConfig(eventsConfigOf([EVENT_COL, DUE_COL]));
-      const c = gridScrollClientWidth(vp, sb);
+      const c = fullRowGridScrollWidth(vp, sb);
       const { headers, widths, sum } = await drawnAt(c);
 
-      expect(headers.map(h => h.textContent)).toEqual(['Event', 'Due', 'Actions']);
+      expect(headers.map(h => h.textContent)).toEqual(DRAWN_HEADERS);
+      // The minimums alone fit, and so do the widths the grid really draws.
+      expect(MIN_SUM).toBeLessThanOrEqual(c - TABLE_INSET);
       expect(sum).toBeLessThanOrEqual(c - TABLE_INSET);
-      expect(widths[0]).toBeGreaterThanOrEqual(105);
-      expect(widths[0]).toBe(EVENT_ED[`${vp}/${sb}`]);
+      widths.forEach((w, i) => expect(w, headers[i].textContent ?? '').toBeGreaterThanOrEqual(MIN_WIDTHS[i]));
+      // Due keeps the 107px a full date ("Dec 12, 2026") needs, not the 80px floor of a three-letter label.
+      expect(widths[DRAWN_HEADERS.indexOf('Due')]).toBeGreaterThanOrEqual(107);
     },
     SLOW
   );
 
   it.each(VIEWPORTS)(
-    'must-fire: [Event, Status, Due] without the Actions column (Delete on the opened event only) fits the table at %ipx with %i px of scrollbars',
+    'must-not-fire pair: the same nine columns do NOT fit the right column at %ipx with %i px of scrollbars (why Events left it)',
     async (vp, sb) => {
-      serveEventsConfig(eventsConfigOf([EVENT_COL, STATUS_COL, DUE_COL]));
-      const c = gridScrollClientWidth(vp, sb);
-      const { headers, widths, sum } = await drawnAt(c, { callerIdentity: null });
+      const c = rightColumnGridScrollWidth(vp, sb);
+      const { widths, sum } = await drawnAt(c);
 
-      expect(headers.map(h => h.textContent)).toEqual(['Event', 'Status', 'Due']);
-      expect(sum).toBeLessThanOrEqual(c - TABLE_INSET);
-      expect(widths[0]).toBeGreaterThanOrEqual(105);
-      expect(widths[0]).toBe(EVENT_ESD[`${vp}/${sb}`]);
-    },
-    SLOW
-  );
-
-  it(
-    'must-not-fire pair: with the wide test layout the same row draws all eight columns, which do NOT fit',
-    async () => {
-      serveEventsConfig(WIDE_EVENTS_CONFIG);
-      const c = gridScrollClientWidth(1280, 0);
-      const { body, headers, sum } = await drawnAt(c);
-
-      expect(headers.map(h => h.textContent)).toEqual(WIDE_DRAWN_HEADERS);
-      expect(within(body).getByTestId('event-type-badge').textContent).toBe('Meeting');
+      expect(widths).toEqual(MIN_WIDTHS);
       expect(sum).toBeGreaterThan(c - TABLE_INSET);
     },
     SLOW
   );
 });
 
-describe('the Type stays reachable: the opened event shows it (owner decision 2026-12-06, the Type column is not in the default list)', () => {
+describe('the opened event shows its Type, Priority, assignee and description (the list shows them as columns too)', () => {
   it(
     "a click on the title opens the event with its Type, Priority, assignee, description and date, and the event record's header and fields name them",
     async () => {
@@ -687,7 +651,7 @@ describe('sorting', () => {
   );
 });
 
-describe('the Status column (and Priority, in a wide layout) sorts by the label it shows, not by the option code (D-25 review item 10)', () => {
+describe('the Status and Priority columns sort by the label it shows, not by the option code (D-25 review item 10)', () => {
   const namesInOrder = (): string[] =>
     screen
       .getAllByRole('row')
@@ -722,7 +686,6 @@ describe('the Status column (and Priority, in a wide layout) sorts by the label 
   it(
     'must-fire: a click on Priority orders by label (High, Low, Normal), where the codes would give Low, Normal, High',
     async () => {
-      serveEventsConfig(WIDE_EVENTS_CONFIG);
       install({
         list: {
           value: [

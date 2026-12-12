@@ -1251,11 +1251,16 @@ describe('negative cases', () => {
 // ---------------------------------------------------------------------------
 
 describe('FR-01 template sections', () => {
-  const LAYOUT: Record<string, { left: string[]; right: string[] }> = {
+  const LAYOUT: Record<string, { left: string[]; right: string[]; full?: string[] }> = {
     // D-53 (#3469): the Project also shows Contacts (the retired Project page's Contacts tab).
-    sprk_project: { left: ['information', 'documents', 'invoices', 'contacts'], right: ['messages', 'tasksEvents'] },
-    sprk_matter: { left: ['information', 'documents', 'invoices'], right: ['messages', 'tasksEvents'] },
-    sprk_workassignment: { left: ['information', 'documents'], right: ['messages', 'tasksEvents'] },
+    // D-25 (owner decision 2026-12-11): Events is a full-width row below the two columns on a Matter, Project and Work assignment.
+    sprk_project: {
+      left: ['information', 'documents', 'invoices', 'contacts'],
+      right: ['messages'],
+      full: ['tasksEvents'],
+    },
+    sprk_matter: { left: ['information', 'documents', 'invoices'], right: ['messages'], full: ['tasksEvents'] },
+    sprk_workassignment: { left: ['information', 'documents'], right: ['messages'], full: ['tasksEvents'] },
     sprk_invoice: { left: ['information', 'outcome', 'files'], right: ['messages'] },
     sprk_servicerequest: { left: ['information', 'documents'], right: ['messages'] },
     sprk_document: { left: ['information', 'preview'], right: [] },
@@ -1287,8 +1292,17 @@ describe('FR-01 template sections', () => {
         expect(sectionIds(within(dialog).getByTestId('record-template-right'))).toEqual(want.right);
         expect(within(dialog).getByTestId('record-template-columns').getAttribute('data-columns')).toBe('2');
       }
+      // The full-width row (D-25): the listed sections below both columns; a type with none draws no such row.
+      if (want.full) {
+        const full = await within(dialog).findByTestId('record-template-full');
+        expect(sectionIds(full)).toEqual(want.full);
+        expect(sectionIds(left)).not.toContain('tasksEvents');
+        expect(sectionIds(within(dialog).getByTestId('record-template-right'))).not.toContain('tasksEvents');
+      } else {
+        expect(within(dialog).queryByTestId('record-template-full')).toBeNull();
+      }
       // Every section is a labelled region (its card header names it).
-      for (const id of [...want.left, ...want.right]) {
+      for (const id of [...want.left, ...want.right, ...(want.full ?? [])]) {
         expect(within(dialog).getByTestId(`record-section-${id}`).getAttribute('aria-label')).toBeTruthy();
       }
     }

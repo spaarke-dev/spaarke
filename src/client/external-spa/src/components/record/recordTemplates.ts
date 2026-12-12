@@ -1,18 +1,20 @@
 /**
  * RECORD_TEMPLATES — the per-type record template configs (spaarke-SPA-external-access-platform-r4 task 003, FR-01).
  *
- * Left and right are the spec FR-01 table. The actions are FR-01's, placed per the owner's E2E directive (2026-11-12,
- * task 009): each create action lives in its own section's header; the header toolbar keeps the record-level actions.
+ * Left, right and full are the spec FR-01 table, with D-25 (owner decision 2026-12-11) moving Events out of the narrow right
+ * column into a Full-width row below both columns, so its list keeps every column. The actions are FR-01's, placed per the
+ * owner's E2E directive (2026-11-12, task 009): each create action lives in its own section's header; the header toolbar
+ * keeps the record-level actions.
  *
- * | Type             | Left (66%)                       | Right (34%)              | Toolbar                                  | Section actions                                           |
- * |------------------|----------------------------------|--------------------------|------------------------------------------|-----------------------------------------------------------|
- * | Matter           | Information, Documents, Invoices | Messages, Events         | Refresh, Copy link                       | Documents: Upload; Invoices: Submit invoice; Messages: New message; Events: Add event |
- * | Project (D-53)   | Information, Documents, Invoices, Contacts | Messages, Events | Refresh, Copy link               | As a Matter, plus Contacts: Invite user (Collaborate and Full Access only) |
- * | Work assignment  | Information, Documents           | Messages, Events         | Refresh, Submit invoice, Copy link       | Documents: Upload; Messages: New message; Events: Add event |
- * | Invoice          | Information, Outcome, Files      | Messages                 | Refresh, Copy link                       | Messages: New message (Files is read-only)                |
- * | Service request  | Information, Documents           | Messages                 | Refresh, Copy link, Delete request       | Documents: Upload; Messages: New message                  |
- * | Document         | Information, Preview             | —                        | Refresh, Download, Copy link             | —                                                         |
- * | Event (task 015) | Information                      | —                        | Refresh, Edit, Change status, Copy link, Delete | —                                                  |
+ * | Type             | Left (66%)                       | Right (34%)              | Full width (below)  | Toolbar                                  | Section actions                                           |
+ * |------------------|----------------------------------|--------------------------|---------------------|------------------------------------------|-----------------------------------------------------------|
+ * | Matter           | Information, Documents, Invoices | Messages                 | Events              | Refresh, Copy link                       | Documents: Upload; Invoices: Submit invoice; Messages: New message; Events: Add event |
+ * | Project (D-53)   | Information, Documents, Invoices, Contacts | Messages       | Events              | Refresh, Copy link                       | As a Matter, plus Contacts: Invite user (Collaborate and Full Access only) |
+ * | Work assignment  | Information, Documents           | Messages                 | Events              | Refresh, Submit invoice, Copy link       | Documents: Upload; Messages: New message; Events: Add event |
+ * | Invoice          | Information, Outcome, Files      | Messages                 | —                   | Refresh, Copy link                       | Messages: New message (Files is read-only)                |
+ * | Service request  | Information, Documents           | Messages                 | —                   | Refresh, Copy link, Delete request       | Documents: Upload; Messages: New message                  |
+ * | Document         | Information, Preview             | —                        | —                   | Refresh, Download, Copy link             | —                                                         |
+ * | Event (task 015) | Information                      | —                        | —                   | Refresh, Edit, Change status, Copy link, Delete | —                                                  |
  *
  * Submit invoice (task 010, owner 2026-11-12) sits in the Invoices section's header (`sectionActions.invoices`) and opens
  * as a modal over the record. A Work assignment has no Invoices section (`sprk_invoice` has no work-assignment lookup), so it
@@ -57,7 +59,9 @@ export const RECORD_TEMPLATES: Readonly<Record<string, RecordTemplateConfig>> = 
     ],
     // D-53 (#3469): Contacts replaces the retired Project page's Contacts tab (contacts, the access the caller issued, Invite user).
     left: ['information', 'documents', 'invoices', 'contacts'],
-    right: ['messages', 'tasksEvents'],
+    right: ['messages'],
+    // D-25 (owner decision 2026-12-11): the Events list sits in a full-width row below both columns, with every column.
+    full: ['tasksEvents'],
     toolbar: INVOICING_ROOT_TOOLBAR,
     sectionActions: { ...INVOICING_ROOT_SECTION_ACTIONS, contacts: ['invite'] },
   },
@@ -68,7 +72,9 @@ export const RECORD_TEMPLATES: Readonly<Record<string, RecordTemplateConfig>> = 
     nameAttribute: 'sprk_mattername',
     headerFacts: [{ attribute: 'statuscode', label: 'Status' }],
     left: ['information', 'documents', 'invoices'],
-    right: ['messages', 'tasksEvents'],
+    right: ['messages'],
+    // D-25 (owner decision 2026-12-11): the Events list sits in a full-width row below both columns, with every column.
+    full: ['tasksEvents'],
     toolbar: INVOICING_ROOT_TOOLBAR,
     sectionActions: INVOICING_ROOT_SECTION_ACTIONS,
   },
@@ -83,7 +89,9 @@ export const RECORD_TEMPLATES: Readonly<Record<string, RecordTemplateConfig>> = 
       { attribute: 'sprk_responseduedate', label: 'Response due', kind: 'date' },
     ],
     left: ['information', 'documents'],
-    right: ['messages', 'tasksEvents'],
+    right: ['messages'],
+    // D-25 (owner decision 2026-12-11): the Events list sits in a full-width row below both columns, with every column.
+    full: ['tasksEvents'],
     toolbar: WORK_ASSIGNMENT_TOOLBAR,
     sectionActions: ROOT_SECTION_ACTIONS,
   },

@@ -16,7 +16,7 @@ import * as React from 'react';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { FluentProvider, makeStyles, webLightTheme } from '@fluentui/react-components';
 import { thinScrollbarStyle } from '@spaarke/ui-components/theme/scrollbar';
 
@@ -192,6 +192,7 @@ describe('RECORD_TEMPLATES', () => {
           label: c.label,
           left: [...c.left],
           right: [...c.right],
+          full: [...(c.full ?? [])],
           toolbar: [...c.toolbar],
           sectionActions: Object.fromEntries(
             Object.entries(c.sectionActions ?? {}).map(([s, ids]) => [s, [...(ids ?? [])]])
@@ -204,21 +205,25 @@ describe('RECORD_TEMPLATES', () => {
       sprk_project: {
         label: 'Project',
         left: ['information', 'documents', 'invoices', 'contacts'],
-        right: ['messages', 'tasksEvents'],
+        right: ['messages'],
+        // D-25 (owner decision 2026-12-11): the Events list sits in a full-width row below the two columns.
+        full: ['tasksEvents'],
         toolbar: root,
         sectionActions: { ...invoicingSections, contacts: ['invite'] },
       },
       sprk_matter: {
         label: 'Matter',
         left: ['information', 'documents', 'invoices'],
-        right: ['messages', 'tasksEvents'],
+        right: ['messages'],
+        full: ['tasksEvents'],
         toolbar: root,
         sectionActions: invoicingSections,
       },
       sprk_workassignment: {
         label: 'Work assignment',
         left: ['information', 'documents'],
-        right: ['messages', 'tasksEvents'],
+        right: ['messages'],
+        full: ['tasksEvents'],
         toolbar: ['refresh', 'submitInvoice', 'copyLink'],
         sectionActions: rootSections,
       },
@@ -226,6 +231,7 @@ describe('RECORD_TEMPLATES', () => {
         label: 'Invoice',
         left: ['information', 'outcome', 'files'],
         right: ['messages'],
+        full: [],
         toolbar: ['refresh', 'copyLink'],
         sectionActions: { messages: ['newMessage'] },
       },
@@ -233,6 +239,7 @@ describe('RECORD_TEMPLATES', () => {
         label: 'Service request',
         left: ['information', 'documents'],
         right: ['messages'],
+        full: [],
         toolbar: ['refresh', 'copyLink', 'delete'],
         sectionActions: { documents: ['upload'], messages: ['newMessage'] },
       },
@@ -240,6 +247,7 @@ describe('RECORD_TEMPLATES', () => {
         label: 'Document',
         left: ['information', 'preview'],
         right: [],
+        full: [],
         toolbar: ['refresh', 'download', 'copyLink'],
         sectionActions: {},
       },
@@ -248,6 +256,7 @@ describe('RECORD_TEMPLATES', () => {
         label: 'Event',
         left: ['information'],
         right: [],
+        full: [],
         toolbar: ['refresh', 'edit', 'changeStatus', 'copyLink', 'delete'],
         sectionActions: {},
       },
@@ -263,11 +272,11 @@ describe('RECORD_TEMPLATES', () => {
         expect(c.toolbar).not.toContain('submitInvoice');
         expect(c.sectionActions?.invoices).toEqual(['submitInvoice']);
       }
-      for (const section of Object.keys(c.sectionActions ?? {})) expect([...c.left, ...c.right]).toContain(section);
+      for (const section of Object.keys(c.sectionActions ?? {})) expect([...c.left, ...c.right, ...(c.full ?? [])]).toContain(section);
     }
     // D-53: only a project lists Contacts or Invite user.
     for (const [entity, c] of Object.entries(RECORD_TEMPLATES)) {
-      expect({ entity, contacts: [...c.left, ...c.right].includes('contacts') }).toEqual({
+      expect({ entity, contacts: [...c.left, ...c.right, ...(c.full ?? [])].includes('contacts') }).toEqual({
         entity,
         contacts: entity === 'sprk_project',
       });
@@ -426,7 +435,107 @@ describe('fixed chrome and scrolling content', () => {
         .getAllByRole('region')
         .map(s => s.getAttribute('aria-label'));
     expect(labels(left)).toEqual(['Information', 'Documents', 'Invoices']);
-    expect(labels(right)).toEqual(['Messages', 'Events']);
+    // D-25 (owner decision 2026-12-11): Events is no longer in the right column; it has its own full-width row below.
+    expect(labels(right)).toEqual(['Messages']);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// D-25 (owner decision 2026-12-11) - the full-width row below the two columns
+// ---------------------------------------------------------------------------
+
+describe('the full-width row (RecordTemplateConfig.full)', () => {
+  const labelsIn = (el: Element): Array<string | null> =>
+    within(el as HTMLElement)
+      .queryAllByRole('region')
+      .map(s => s.getAttribute('aria-label'));
+
+  it.each(['sprk_matter', 'sprk_project', 'sprk_workassignment'])(
+    'must-fire: %s shows Events in a full-width row after both columns, and not inside the left or right column',
+    async entity => {
+      const dialog = await openReady({ config: RECORD_TEMPLATES[entity], ids: [IDS[0]] });
+      const columns = within(dialog).getByTestId('record-template-columns');
+      const full = within(dialog).getByTestId('record-template-full');
+
+      // After the columns, as their next sibling (the layout is the same at every width: only the columns restack).
+      expect(columns.nextElementSibling).toBe(full);
+      expect(labelsIn(full)).toEqual(['Events']);
+      expect(within(full).getByTestId('record-section-tasksEvents')).toBeTruthy();
+      // Must-not-fire pair: Events is in neither column, and Messages stays in the right one.
+      expect(within(within(dialog).getByTestId('record-template-left')).queryByTestId('record-section-tasksEvents')).toBeNull();
+      const right = within(dialog).getByTestId('record-template-right');
+      expect(within(right).queryByTestId('record-section-tasksEvents')).toBeNull();
+      expect(labelsIn(right)).toEqual(['Messages']);
+      // The full row is not part of the columns grid (it does not take a column of the 66 / 34 split).
+      expect(columns.contains(full)).toBe(false);
+      expect(columns.getAttribute('data-columns')).toBe('2');
+    }
+  );
+
+  it.each(['sprk_invoice', 'sprk_servicerequest', 'sprk_document', 'sprk_event'])(
+    'must-not-fire: %s has no `full` and renders no full-width row',
+    async entity => {
+      expect(RECORD_TEMPLATES[entity].full).toBeUndefined();
+      const dialog = await openReady({ config: RECORD_TEMPLATES[entity], ids: [IDS[0]] });
+      expect(within(dialog).queryByTestId('record-template-full')).toBeNull();
+      const root = within(dialog).getByTestId('record-template-columns').parentElement!;
+      expect(root.children).toHaveLength(1);
+    }
+  );
+
+  it('a config with an empty `full` renders exactly as one without it (the same DOM)', async () => {
+    const withoutFull = await openReady({ config: RECORD_TEMPLATES.sprk_servicerequest, ids: [IDS[0]] });
+    const before = within(withoutFull).getByTestId('record-template-columns').parentElement!.innerHTML;
+    cleanup();
+    const withEmptyFull = await openReady({
+      config: { ...RECORD_TEMPLATES.sprk_servicerequest, full: [] },
+      ids: [IDS[0]],
+    });
+    expect(within(withEmptyFull).queryByTestId('record-template-full')).toBeNull();
+    expect(within(withEmptyFull).getByTestId('record-template-columns').parentElement!.innerHTML).toBe(before);
+  });
+
+  it('a full-only section is rendered once, in the order the config lists, and a one-column type keeps its full row', async () => {
+    const config: RecordTemplateConfig = {
+      ...RECORD_TEMPLATES.sprk_document,
+      full: ['messages', 'tasksEvents'],
+    };
+    const dialog = await openReady({ config, ids: [IDS[0]] });
+    const columns = within(dialog).getByTestId('record-template-columns');
+    expect(columns.getAttribute('data-columns')).toBe('1');
+    const full = within(dialog).getByTestId('record-template-full');
+    expect(columns.nextElementSibling).toBe(full);
+    expect(labelsIn(full)).toEqual(['Messages', 'Events']);
+    expect(within(dialog).getAllByTestId('record-section-messages')).toHaveLength(1);
+  });
+
+  it('the overview tab shows the full row; a section tab shows that one section alone, once', async () => {
+    const config: RecordTemplateConfig = {
+      ...RECORD_TEMPLATES.sprk_matter,
+      tabs: [
+        { id: 'overview', label: 'Overview' },
+        { id: 'tasksEvents', label: 'Events' },
+      ],
+    };
+    const seen: Array<{ id: RecordSectionId; full: boolean }> = [];
+    const dialog = await openReady({
+      config,
+      ids: [IDS[0]],
+      renderSection: (id, ctx) => {
+        seen.push({ id, full: ctx.full });
+        return <section aria-label={RECORD_SECTION_LABELS[id]} data-testid={`record-section-${id}`} />;
+      },
+    });
+    const content = within(dialog).getByTestId('record-template-content');
+    expect(within(within(content).getByTestId('record-template-full')).getByTestId('record-section-tasksEvents')).toBeTruthy();
+    // In the overview the section is not alone on a tab.
+    expect(seen).toContainEqual({ id: 'tasksEvents', full: false });
+
+    fireEvent.click(within(dialog).getByRole('tab', { name: 'Events' }));
+    await waitFor(() => expect(within(content).queryByTestId('record-template-columns')).toBeNull());
+    expect(within(content).queryByTestId('record-template-full')).toBeNull();
+    expect(within(content).getAllByTestId('record-section-tasksEvents')).toHaveLength(1);
+    expect(seen).toContainEqual({ id: 'tasksEvents', full: true });
   });
 });
 

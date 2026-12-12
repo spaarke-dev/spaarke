@@ -3,7 +3,7 @@
  *
  * Displays the events of a record, soonest due first, as ONE list on the shared grid (R4 D-25, #2960; R4 task 012, owner 2026-11-14: "we
  * only want Events (which allow for an event type of 'Task')"; external users work only with sprk_event). Every event has a
- * type (owner Q-2, task 015): the row shows its name, status and due date (the opened event shows the type, priority, assignee and description). A caller who
+ * type (owner Q-2, task 015): the row shows its type name, status, priority, assignee and a short description. A caller who
  * may create adds an event via an inline dialog: Title, Event Type (required; exactly the BFF's `creatableEventTypes`), Due Date
  * (required when the chosen type says so), Priority, Assigned To (the record's assignable people) and Description.
  * View Only users see a read-only list.
@@ -12,12 +12,12 @@
  * a tooltip, the loading, empty and incomplete-list states come from the "External record events" grid configuration
  * (`config/external-record-events.gridconfiguration.json`; its id must be in the BFF's `OutsideCounselGridConfigurationIds`). The
  * rows are the events route's DTOs (the grid's `rowSource` is that read) and `sprk_event` has no external module, so the grid's
- * column metadata is the host's (`api/hostGridMetadata.ts`, typed against the DTO). Status and Due are drawn by the SPA
- * (`events/eventGridRows.tsx`, which also draws Type, Priority and Added when a configuration lists them); Delete is a row
- * action. The DEFAULT layout is three columns, Event, Status and Due, plus the Delete column (owner decision 2026-12-06): the
- * list sits in the record's narrow right column, where the table gets 295-326 px and these four columns need 345 (so it still
- * scrolls sideways; the layout is the owner's open choice, see the config description). Type, Priority, Assigned to, Description and
- * Added are not in it (the shared grid has no column chooser); the opened event shows every one of them.
+ * column metadata is the host's (`api/hostGridMetadata.ts`, typed against the DTO). Type, Status, Priority, Due and Added are
+ * drawn by the SPA (`events/eventGridRows.tsx`); Delete is a row action. The DEFAULT layout is all eight columns plus the
+ * Delete column (owner decision 2026-12-11, D-25): the record template puts the list in a full-width row below the record's
+ * two columns (`full: ['tasksEvents']`), where the table gets 1061 px or more and the columns need 955 px at their minimum,
+ * so nothing is left out and the list does not scroll sideways at 1280x720. This replaced the 2026-12-06 three-column
+ * default, which was cut to fit the narrow right column.
  *
  * Props:
  *   projectId   — Dataverse GUID of the record whose events to list: a sprk_project unless `root` says otherwise
@@ -440,8 +440,9 @@ export interface EventsCalendarProps {
 }
 
 /**
- * The `sprk_gridconfiguration` record the record Events list renders with ("External record events": Event, Status, Due;
- * `config/external-record-events.gridconfiguration.json`). The ONE place the SPA names it.
+ * The `sprk_gridconfiguration` record the record Events list renders with ("External record events": Event, Type, Status,
+ * Priority, Due, Assigned to, Description, Added; `config/external-record-events.gridconfiguration.json`). The ONE place the
+ * SPA names it.
  */
 export const RECORD_EVENTS_GRID = '2783b41c-d54c-43e2-82f4-52d2d18ca5fa';
 

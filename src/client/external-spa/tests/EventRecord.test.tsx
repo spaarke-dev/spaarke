@@ -508,12 +508,11 @@ describe('an event row opens the event record over the record', () => {
   );
 
   it(
-    'after Edit saves in the child and the child is closed, the parent Events row shows the NEW title (the priority is not a list column; the opened event shows it)',
+    'after Edit saves in the child and the child is closed, the parent Events row shows the NEW title and priority',
     async () => {
       const parent = await openMatter();
       const child = await openChildFromRow(parent, 'Hearing');
-      // The default list has no Priority column (owner decision 2026-12-06).
-      expect(within(parent).queryAllByTestId('event-priority')).toHaveLength(0);
+      expect(within(parent).getAllByTestId('event-priority')[0].textContent).toBe('High');
 
       const dialog = await openToolbarDialog(child, /^Edit/, 'Edit event');
       fireEvent.change(within(dialog).getByRole('textbox', { name: /Title/ }), {
@@ -528,15 +527,16 @@ describe('an event row opens the event record over the record', () => {
 
       fireEvent.click(within(child).getAllByRole('button', { name: 'Close' })[0]);
       await waitFor(() => expect(dialogTitles()).toEqual(['Matter MAT-1']), WAIT);
-      // The parent list was re-read on close: the row carries the new title, not the old one.
+      // The parent list was re-read on close: the row carries the new title and priority, not the old ones.
       await within(parent).findByRole('button', { name: 'Hearing (moved)' }, WAIT);
       expect(within(parent).queryByRole('button', { name: 'Hearing' })).toBeNull();
+      await waitFor(() => expect(within(parent).getAllByTestId('event-priority')[0].textContent).toBe('Low'), WAIT);
     },
     SLOW
   );
 
   it(
-    'closing the child WITHOUT saving leaves the parent Events row on the old title (must-not-fire pair)',
+    'closing the child WITHOUT saving leaves the parent Events row on the old title and priority (must-not-fire pair)',
     async () => {
       const parent = await openMatter();
       const child = await openChildFromRow(parent, 'Hearing');
@@ -554,7 +554,7 @@ describe('an event row opens the event record over the record', () => {
       await waitFor(() => expect(dialogTitles()).toEqual(['Matter MAT-1']), WAIT);
       await within(parent).findByRole('button', { name: 'Hearing' }, WAIT);
       expect(within(parent).queryByRole('button', { name: 'Hearing (draft)' })).toBeNull();
-      expect(within(parent).queryAllByTestId('event-priority')).toHaveLength(0);
+      expect(within(parent).getAllByTestId('event-priority')[0].textContent).toBe('High');
     },
     SLOW
   );
