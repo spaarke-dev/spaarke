@@ -16,6 +16,7 @@
 ## Open owner questions (ask together with the 80 result)
 1. **Deploy go for candidate 80 (8599517c8b).**
 2. **Pairing column on dev:** run `scripts/Deploy-ExternalRecordAccessPairedSystemUser.ps1 -EnvironmentUrl https://spaarkedev1.crm.dynamics.com -BffApplicationIds 5967251e-171c-46fe-a6c2-ef843c90309d,1e40baad-e065-4aea-a8d4-4b7ab273458c -Apply`, then `-Verify` (dry run done: creates sprk_externalrecordaccess.sprk_pairedsystemuser + FLS only). Fixes #4183 cause (1).
+4. **Field-mapping DI-045 live check:** set dev app setting FieldMappingPush__ChildWriteBudgetSeconds=3 (restart) after 80 gate, field-mapping runs ONE push, then remove it (second restart). Owner go needed in THIS session.
 3. **Delete the 5 orphan dev work assignments** (425fa95a, 4dbaa0c7, 778e74d1, c725d730, 8a39fc23 — names in decisions.md) and their children: 1 event, 1 communication thread, 1 communication, 2 signals; grant rows (13 assignedaccess, 7 externalrecordaccess) via the grant lifecycle/R4. Owner rule 2026-12-12: deleting cascades to children (#4187). Fixes #4183 cause (2).
 
 ## Agents running
