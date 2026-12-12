@@ -2111,6 +2111,39 @@ Resolve the unit by the config name. Exclude its team at S11/S16 and from verify
 
 ---
 
+### ISS-084 — H7b does not verify the Rules Engine field security profiles or the coming sprk_event engine-column lock
+
+| Field | Value |
+|---|---|
+| **Status** | Open |
+| **Urgency** | next-round |
+| **Filed** | 2026-12-11 |
+| **Source** | unified-access-control-r2 review of SpaarkeMaster 1.3.9.0 PR #4173 (K2), plus the rules-engine K3 follow-up |
+| **GitHub Issue** | https://github.com/spaarke-dev/spaarke/issues/4174 |
+
+**Description**
+
+SpaarkeMaster 1.3.9.0 ships two Rules Engine field security profiles, a readers profile and a writers profile (#3971, schema commit `61ad6e9751`). H7b provisions and verifies the membership of the BFF-Managed, Identity Link, Standing Grant and Ontology profiles only, so nothing on a stamp sets up or checks who is in the Rules Engine profiles. A member added by hand to the writers profile goes undetected. Today this has no functional effect, because the BFF application users hold System Administrator.
+
+Second part: rules-engine plans to put the `sprk_event` engine columns (`EngineEventColumns.WriterOnly`, except the alternate-key column `sprk_intentkey`) on the BFF-Managed reader/writer pair, in the SpaarkeMaster release after 1.3.9.0. H7b should verify that lock the way S26–S28 verify the invoice and message locks. Without that check, a stamp that never imported the carrying release goes unnoticed.
+
+**Entry-points**
+
+- `src/server/services/Sprk.Provisioning.ControlPlane.Core/Handlers/SecureRecordSetup/SecureRecordSetupProcedure.cs` (the verified profile set, about lines 153–182 and 414–424; S26–S28 as the model)
+
+**Suggested fix**
+
+- Readers: the default teams, except the reserved units and the External Collaborators unit.
+- Writers: the two BFF application users only.
+- Any other member quarantines.
+- Then add a verify-never-repair step for the event-column lock that fails Resumable until the carrying release is imported.
+- Bump the secure-setup procedure version.
+
+**Estimated effort**: 1–2 days with tests
+**Blockers**: part 2 waits on the rules-engine release that adds the event-column lock
+**Related**: #4173 (SpaarkeMaster 1.3.9.0)
+
+---
 ## Resolved
 
 ### ISS-029 — New stamps lack the invoice-family (#2799) and message-access field locks; H7b does not check them (#2859)
