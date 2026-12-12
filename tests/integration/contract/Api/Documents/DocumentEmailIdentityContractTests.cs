@@ -17,6 +17,7 @@ using Sprk.Bff.Api.Tests.AccessControl;
 using Sprk.Bff.Api.Tests.Services.Ai.Handlers;
 using Sprk.Bff.Api.Tests.Services.Documents;
 using Sprk.Bff.Api.Tests.TestInfrastructure;
+using Sprk.Bff.Api.Tests.TestInfrastructure.SharedHost;
 using Xunit;
 
 namespace Sprk.Bff.Api.Tests.Api.Documents;
@@ -36,7 +37,15 @@ namespace Sprk.Bff.Api.Tests.Api.Documents;
 /// touches SharePoint Embedded, so its <c>SpeFileStore</c> double is a placeholder the route never calls.</para>
 /// </remarks>
 public class DocumentEmailIdentityContractTests
+    : SharedHostTest<DocumentEmailIdentityNarrowingHost>, IClassFixture<DocumentEmailIdentityNarrowingHost>
 {
+    // bff-test-host-sharing-r1 task 031: one host for the class. Each test states the doubles it used to hand to a host of its own
+    // (Factory(..) = Fixture.Use(..)) and, where it used to derive a host with a stated narrowing caller, the caller (ExternalCaller(..)).
+    public DocumentEmailIdentityContractTests(DocumentEmailIdentityNarrowingHost fixture)
+        : base(fixture)
+    {
+    }
+
     private const string Route = "/api/documents/resolve-email-identity";
     private const string MessageId = "<CAF0a1b2c3@mail.example.com>";
     private const string ItemId = "AAMkADAxZWI4YzM4LWVjNTgtNDcwOC1iY2EzLTI1MTc1MGU1MmFhMQBGAAAAAAD/abc+def=";
@@ -57,7 +66,7 @@ public class DocumentEmailIdentityContractTests
                 It.IsAny<CancellationToken>()))
             .ReturnsAsync(new Entity("sprk_matter", matterId) { ["sprk_mattername"] = "Acme v Globex" });
 
-        using var factory = Factory(entityService, AccessSource(documentId, AccessRights.Read));
+        var factory = Factory(entityService, AccessSource(documentId, AccessRights.Read));
         var response = await AuthenticatedClient(factory).PostAsJsonAsync(
             Route, new { internetMessageId = MessageId, exchangeItemId = ItemId });
 
@@ -81,7 +90,7 @@ public class DocumentEmailIdentityContractTests
     {
         var documentId = Guid.NewGuid();
 
-        using var factory = Factory(
+        var factory = Factory(
             SavedCopy(DocumentEmailIdentityResolutionTests.Row(documentId)), AccessSource(documentId, AccessRights.Read));
         var response = await AuthenticatedClient(factory).PostAsJsonAsync(Route, new { internetMessageId = MessageId });
 
@@ -112,7 +121,7 @@ public class DocumentEmailIdentityContractTests
         probe.Setup(p => p.GetCallerRightsAsync("test-token", "sprk_matters", matterId, It.IsAny<CancellationToken>()))
             .ReturnsAsync(AccessRights.Read);
 
-        using var factory = Factory(entityService, AccessSource(documentId, AccessRights.Read), probe);
+        var factory = Factory(entityService, AccessSource(documentId, AccessRights.Read), probe);
         var response = await AuthenticatedClient(factory).PostAsJsonAsync(Route, new { internetMessageId = MessageId });
 
         response.StatusCode.Should().Be(HttpStatusCode.OK);
@@ -151,7 +160,7 @@ public class DocumentEmailIdentityContractTests
         probe.Setup(p => p.GetCallerRightsAsync(It.IsAny<string?>(), "sprk_matters", matterId, It.IsAny<CancellationToken>()))
             .ReturnsAsync(rights);
 
-        using var factory = Factory(entityService, AccessSource(documentId, AccessRights.Read), probe);
+        var factory = Factory(entityService, AccessSource(documentId, AccessRights.Read), probe);
         var response = await AuthenticatedClient(factory).PostAsJsonAsync(Route, new { internetMessageId = MessageId });
 
         await ShouldBeTheSameAnswerWithoutACard(response, documentId, "MAT-000042", withheld: true);
@@ -169,7 +178,7 @@ public class DocumentEmailIdentityContractTests
         probe.Setup(p => p.GetCallerRightsAsync(It.IsAny<string?>(), It.IsAny<string>(), It.IsAny<Guid>(), It.IsAny<CancellationToken>()))
             .ThrowsAsync(new HttpRequestException("Dataverse is unreachable."));
 
-        using var factory = Factory(entityService, AccessSource(documentId, AccessRights.Read), probe);
+        var factory = Factory(entityService, AccessSource(documentId, AccessRights.Read), probe);
         var response = await AuthenticatedClient(factory).PostAsJsonAsync(Route, new { internetMessageId = MessageId });
 
         await ShouldBeTheSameAnswerWithoutACard(response, documentId, "MAT-000042", withheld: true);
@@ -187,7 +196,7 @@ public class DocumentEmailIdentityContractTests
         // STRICT and EMPTY: with no record there is nothing to ask about.
         var probe = Probe();
 
-        using var factory = Factory(entityService, AccessSource(documentId, AccessRights.Read), probe);
+        var factory = Factory(entityService, AccessSource(documentId, AccessRights.Read), probe);
         var response = await AuthenticatedClient(factory).PostAsJsonAsync(Route, new { internetMessageId = MessageId });
 
         // The communication may be filed: "unknown" (withheld), never "not filed" with a filing offer.
@@ -207,7 +216,7 @@ public class DocumentEmailIdentityContractTests
             .Setup(e => e.RetrieveAsync("sprk_communication", communicationId, It.IsAny<string[]>(), It.IsAny<CancellationToken>()))
             .ThrowsAsync(new TaskCanceledException("The request was canceled due to the configured HttpClient.Timeout."));
 
-        using var factory = Factory(entityService, AccessSource(documentId, AccessRights.Read), Probe());
+        var factory = Factory(entityService, AccessSource(documentId, AccessRights.Read), Probe());
         var response = await AuthenticatedClient(factory).PostAsJsonAsync(Route, new { internetMessageId = MessageId });
 
         await ShouldBeTheSameAnswerWithoutACard(response, documentId, unexpected: null, withheld: true);
@@ -228,7 +237,7 @@ public class DocumentEmailIdentityContractTests
         probe.Setup(p => p.GetCallerRightsAsync(It.IsAny<string?>(), "sprk_matters", matterId, It.IsAny<CancellationToken>()))
             .ReturnsAsync(AccessRights.Read);
 
-        using var factory = Factory(entityService, AccessSource(documentId, AccessRights.Read), probe);
+        var factory = Factory(entityService, AccessSource(documentId, AccessRights.Read), probe);
         var response = await AuthenticatedClient(factory).PostAsJsonAsync(Route, new { internetMessageId = MessageId });
 
         response.StatusCode.Should().Be(HttpStatusCode.OK, "an optional display read that times out is never a 500");
@@ -261,7 +270,7 @@ public class DocumentEmailIdentityContractTests
         probe.Setup(p => p.GetCallerRightsAsync("test-token", "sprk_matters", matterId, It.IsAny<CancellationToken>()))
             .ReturnsAsync(AccessRights.Read);
 
-        using var factory = Factory(entityService, AccessSource(documentId, AccessRights.Read), probe);
+        var factory = Factory(entityService, AccessSource(documentId, AccessRights.Read), probe);
         var response = await AuthenticatedClient(factory).PostAsJsonAsync(Route, new { internetMessageId = MessageId });
 
         response.StatusCode.Should().Be(HttpStatusCode.OK);
@@ -287,7 +296,7 @@ public class DocumentEmailIdentityContractTests
         // STRICT and EMPTY: there is nothing to authorize, so the access source must never be asked.
         var accessSource = new Mock<IAccessDataSource>(MockBehavior.Strict);
 
-        using var factory = Factory(entityService, accessSource);
+        var factory = Factory(entityService, accessSource);
         var response = await AuthenticatedClient(factory).PostAsJsonAsync(
             Route, new { internetMessageId = MessageId, exchangeItemId = ItemId });
 
@@ -310,7 +319,7 @@ public class DocumentEmailIdentityContractTests
         var entityService = SavedCopy(DocumentEmailIdentityResolutionTests.Row(
             documentId, ("sprk_matter", new EntityReference("sprk_matter", Guid.NewGuid()) { Name = "MAT-000042" })));
 
-        using var factory = Factory(entityService, AccessSource(documentId, AccessRights.None));
+        var factory = Factory(entityService, AccessSource(documentId, AccessRights.None));
         var response = await AuthenticatedClient(factory).PostAsJsonAsync(Route, new { internetMessageId = MessageId });
 
         var answer = await Answer.OfAsync(response);
@@ -336,7 +345,7 @@ public class DocumentEmailIdentityContractTests
         var entityService = SavedCopy(CapturedArchive(documentId, communicationId));
         var probe = Probe();
 
-        using var factory = Factory(entityService, AccessSource(documentId, AccessRights.None), probe);
+        var factory = Factory(entityService, AccessSource(documentId, AccessRights.None), probe);
         var response = await AuthenticatedClient(factory).PostAsJsonAsync(Route, new { internetMessageId = MessageId });
 
         var answer = await Answer.OfAsync(response);
@@ -361,7 +370,7 @@ public class DocumentEmailIdentityContractTests
         var probe = Probe();
 
         // The root grants ALLOW read; only the external document narrowing hides the document.
-        using var factory = ExternalCaller(
+        var factory = ExternalCaller(
             Factory(entityService, AccessSource(documentId, AccessRights.Read), probe), NarrowingCallerMode.External, world);
         var response = await AuthenticatedClient(factory).PostAsJsonAsync(Route, new { internetMessageId = MessageId });
 
@@ -395,7 +404,7 @@ public class DocumentEmailIdentityContractTests
             .Setup(e => e.RetrieveAsync("sprk_matter", matterId, It.IsAny<string[]>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(new Entity("sprk_matter", matterId) { ["sprk_mattername"] = "Acme v Globex" });
 
-        using var factory = ExternalCaller(
+        var factory = ExternalCaller(
             Factory(entityService, AccessSource(documentId, AccessRights.Read)), NarrowingCallerMode.Internal, world);
         var response = await AuthenticatedClient(factory).PostAsJsonAsync(Route, new { internetMessageId = MessageId });
 
@@ -413,7 +422,7 @@ public class DocumentEmailIdentityContractTests
     {
         var documentId = Guid.NewGuid();
 
-        using var factory = Factory(new Mock<IGenericEntityService>(MockBehavior.Strict), AccessSource(documentId, AccessRights.None));
+        var factory = Factory(new Mock<IGenericEntityService>(MockBehavior.Strict), AccessSource(documentId, AccessRights.None));
         var response = await AuthenticatedClient(factory).GetAsync($"/api/documents/{documentId:D}/identity");
 
         response.StatusCode.Should().Be(HttpStatusCode.Forbidden, "GET /{documentId}/identity is unchanged by the email route's fold");
@@ -427,7 +436,7 @@ public class DocumentEmailIdentityContractTests
         var documentId = Guid.NewGuid();
         var world = InternalOnlyCommunicationWorld(documentId, Guid.NewGuid());
 
-        using var factory = ExternalCaller(
+        var factory = ExternalCaller(
             Factory(new Mock<IGenericEntityService>(MockBehavior.Strict), AccessSource(documentId, AccessRights.Read)),
             NarrowingCallerMode.External, world);
         var response = await AuthenticatedClient(factory).GetAsync($"/api/documents/{documentId:D}/identity");
@@ -441,7 +450,7 @@ public class DocumentEmailIdentityContractTests
     [Fact]
     public async Task ResolveEmail_WithoutAMessageId_Returns400_AndNeverReadsDataverse()
     {
-        using var factory = Factory(
+        var factory = Factory(
             new Mock<IGenericEntityService>(MockBehavior.Strict), new Mock<IAccessDataSource>(MockBehavior.Strict));
         var response = await AuthenticatedClient(factory).PostAsJsonAsync(Route, new { exchangeItemId = ItemId });
 
@@ -455,7 +464,7 @@ public class DocumentEmailIdentityContractTests
     {
         var tooLong = "<" + new string('q', 1200) + "@example.com>";
 
-        using var factory = Factory(
+        var factory = Factory(
             new Mock<IGenericEntityService>(MockBehavior.Strict), new Mock<IAccessDataSource>(MockBehavior.Strict));
         var response = await AuthenticatedClient(factory).PostAsJsonAsync(Route, new { internetMessageId = tooLong });
 
@@ -466,7 +475,7 @@ public class DocumentEmailIdentityContractTests
     [Fact]
     public async Task ResolveEmail_WhenUnauthenticated_Returns401()
     {
-        using var factory = Factory(
+        var factory = Factory(
             new Mock<IGenericEntityService>(MockBehavior.Strict), new Mock<IAccessDataSource>(MockBehavior.Strict));
         var response = await factory.CreateClient().PostAsJsonAsync(Route, new { internetMessageId = MessageId });
 
@@ -481,7 +490,7 @@ public class DocumentEmailIdentityContractTests
             .Setup(e => e.RetrieveMultipleAsync(It.IsAny<QueryExpression>(), It.IsAny<CancellationToken>()))
             .ThrowsAsync(new TimeoutException("The request channel timed out while waiting for a reply."));
 
-        using var factory = Factory(entityService, new Mock<IAccessDataSource>(MockBehavior.Strict));
+        var factory = Factory(entityService, new Mock<IAccessDataSource>(MockBehavior.Strict));
         var response = await AuthenticatedClient(factory).PostAsJsonAsync(Route, new { internetMessageId = MessageId });
 
         response.StatusCode.Should().Be(HttpStatusCode.ServiceUnavailable);
@@ -502,7 +511,7 @@ public class DocumentEmailIdentityContractTests
             .ThrowsAsync(new HttpRequestException("Dataverse is unreachable."));
         var entityService = SavedCopy(DocumentEmailIdentityResolutionTests.Row(documentId));
 
-        using var factory = Factory(entityService, accessSource);
+        var factory = Factory(entityService, accessSource);
         var response = await AuthenticatedClient(factory).PostAsJsonAsync(Route, new { internetMessageId = MessageId });
 
         var answer = await Answer.OfAsync(response);
@@ -521,14 +530,14 @@ public class DocumentEmailIdentityContractTests
     // ── helpers ───────────────────────────────────────────────────────────────────────────────
 
     /// <summary>The route's existing 503 for "Dataverse cannot answer the lookup" — the baseline for the access-fault 503.</summary>
-    private static async Task<Answer> DataverseOutageAnswerAsync()
+    private async Task<Answer> DataverseOutageAnswerAsync()
     {
         var entityService = new Mock<IGenericEntityService>(MockBehavior.Strict);
         entityService
             .Setup(e => e.RetrieveMultipleAsync(It.IsAny<QueryExpression>(), It.IsAny<CancellationToken>()))
             .ThrowsAsync(new TimeoutException("The request channel timed out while waiting for a reply."));
 
-        using var factory = Factory(entityService, new Mock<IAccessDataSource>(MockBehavior.Strict));
+        var factory = BaselineFactory(entityService, new Mock<IAccessDataSource>(MockBehavior.Strict));
         using var response = await AuthenticatedClient(factory).PostAsJsonAsync(Route, new { internetMessageId = MessageId });
         return await Answer.OfAsync(response);
     }
@@ -570,14 +579,14 @@ public class DocumentEmailIdentityContractTests
     }
 
     /// <summary>The answer for a key that matches nothing — the baseline every converted refusal must equal.</summary>
-    private static async Task<Answer> NoMatchAnswerAsync()
+    private async Task<Answer> NoMatchAnswerAsync()
     {
         var entityService = new Mock<IGenericEntityService>(MockBehavior.Strict);
         entityService
             .Setup(e => e.RetrieveMultipleAsync(It.IsAny<QueryExpression>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(new EntityCollection());
 
-        using var factory = Factory(entityService, new Mock<IAccessDataSource>(MockBehavior.Strict));
+        var factory = BaselineFactory(entityService, new Mock<IAccessDataSource>(MockBehavior.Strict));
         using var response = await AuthenticatedClient(factory).PostAsJsonAsync(Route, new { internetMessageId = MessageId });
         return await Answer.OfAsync(response);
     }
@@ -610,21 +619,40 @@ public class DocumentEmailIdentityContractTests
         return world;
     }
 
-    /// <summary>The same host with a caller stated as <paramref name="mode"/> for the external document narrowing.</summary>
+    /// <summary>The same host with a caller stated as <paramref name="mode"/> for the external document narrowing, for the rest of the test.</summary>
     private static WebApplicationFactory<Program> ExternalCaller(
-        DocumentIdentityTestWebAppFactory factory, NarrowingCallerMode mode, AppOnlyDocumentWorld world)
-        => factory.WithWebHostBuilder(b => b.ConfigureTestServices(s => s.AddStatedNarrowingCaller(() => mode, () => world)));
+        DocumentEmailIdentityNarrowingHost factory, NarrowingCallerMode mode, AppOnlyDocumentWorld world)
+    {
+        factory.Narrowing.Set(new StatedNarrowing(mode, world));
+        return factory;
+    }
 
-    private static DocumentIdentityTestWebAppFactory Factory(
+    /// <summary>The shared host, with the doubles of this test (what the per-test form handed to a host of its own).</summary>
+    private DocumentEmailIdentityNarrowingHost Factory(
         Mock<IGenericEntityService> entityService,
         Mock<IAccessDataSource> accessSource,
         Mock<CallerRecordAccessProbe>? probe = null)
-        => new(
+    {
+        Fixture.Use(
             // Placeholder: this route never reaches SharePoint Embedded.
             DocumentUrlIdentityResolutionTests.Spe(DocumentUrlIdentityResolutionTests.ResolvedFor("unused-drive", "unused-item")),
             entityService,
             accessSource,
             probe);
+        return Fixture;
+    }
+
+    /// <summary>
+    /// The shared host as a host of its own would have been for a baseline request: no probe and no stated caller left on it by the test that
+    /// is comparing against the baseline.
+    /// </summary>
+    private DocumentEmailIdentityNarrowingHost BaselineFactory(
+        Mock<IGenericEntityService> entityService, Mock<IAccessDataSource> accessSource)
+    {
+        Fixture.Probe.Reset();
+        Fixture.Narrowing.Reset();
+        return Factory(entityService, accessSource);
+    }
 
     /// <summary>Task 132: a STRICT caller-rights probe — any question a test does not set up fails it.</summary>
     private static Mock<CallerRecordAccessProbe> Probe()

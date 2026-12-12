@@ -10,6 +10,7 @@ using Moq;
 using Spaarke.Dataverse;
 using Sprk.Bff.Api.Infrastructure.ExternalAccess;
 using Sprk.Bff.Api.Tests.Services.Documents;
+using Sprk.Bff.Api.Tests.TestInfrastructure.SharedHost;
 using Xunit;
 
 namespace Sprk.Bff.Api.Tests.Api.Documents;
@@ -24,7 +25,15 @@ namespace Sprk.Bff.Api.Tests.Api.Documents;
 /// <remarks>Drives <c>GET /api/documents/{id}/identity</c> through <see cref="DocumentIdentityTestWebAppFactory"/>; the
 /// URL and email routes share the same row-to-identity step.</remarks>
 public class DocumentEmailOwnSlotReadCheckContractTests
+    : SharedHostTest<DocumentIdentitySharedHost>, IClassFixture<DocumentIdentitySharedHost>
 {
+    // bff-test-host-sharing-r1 task 031: one host for the class (task 032's DocumentIdentitySharedHost). Each test states the doubles it used to
+    // hand to a host of its own (Fixture.Use(..) in GetIdentity); the fixture unsets them before the next test.
+    public DocumentEmailOwnSlotReadCheckContractTests(DocumentIdentitySharedHost fixture)
+        : base(fixture)
+    {
+    }
+
     private const string MatterNumber = "MAT-000042";
 
     public static TheoryData<AccessRights> RightsWithoutRead => new()
@@ -195,7 +204,7 @@ public class DocumentEmailOwnSlotReadCheckContractTests
             MockBehavior.Strict,
             new HttpClient(), new ConfigurationBuilder().Build(), NullLogger<CallerRecordAccessProbe>.Instance, null!, null!);
 
-    private static async Task<HttpResponseMessage> GetIdentity(
+    private async Task<HttpResponseMessage> GetIdentity(
         Guid documentId, Mock<IGenericEntityService> entityService, Mock<CallerRecordAccessProbe> probe)
     {
         var accessSource = new Mock<IAccessDataSource>();
@@ -209,7 +218,7 @@ public class DocumentEmailOwnSlotReadCheckContractTests
                 AccessRights = AccessRights.Read,
             });
 
-        using var factory = new DocumentIdentityTestWebAppFactory(
+        var factory = Fixture.Use(
             // Placeholder: this route never reaches SharePoint Embedded.
             DocumentUrlIdentityResolutionTests.Spe(DocumentUrlIdentityResolutionTests.ResolvedFor("unused-drive", "unused-item")),
             entityService,
