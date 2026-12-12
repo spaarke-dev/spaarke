@@ -1093,7 +1093,10 @@ public class PlaybookOrchestrationServiceTests
 
         callers.Should().HaveCount(4, "the first try and three retries").And.OnlyContain(c => c == runUser);
         var failed = events.Should().ContainSingle(e => e.Type == PlaybookEventType.RunFailed).Subject;
-        failed.FailureCode.Should().Be(Sprk.Bff.Api.Services.Ai.PublicContracts.PlaybookFailureCategories.NodeFailedCode(NodeErrorCodes.InternalError));
+        failed.FailureCode.Should().Be(
+            Sprk.Bff.Api.Services.Ai.PublicContracts.PlaybookFailureCategories.NodeFailedCode(ToolErrorCodes.RateLimitExceeded),
+            "a 429 past the retries is throttling, not an internal fault");
+        Sprk.Bff.Api.Services.Ai.PublicContracts.PlaybookFailureCategories.FromCode(failed.FailureCode).Should().Be(Sprk.Bff.Api.Services.Ai.PublicContracts.PlaybookFailureCategories.Transient);
     }
 
     private async Task<(List<PlaybookStreamEvent> Events, List<Guid> Callers, Guid RunUser)> RunThrottledQueryNode(int throttledTimes)

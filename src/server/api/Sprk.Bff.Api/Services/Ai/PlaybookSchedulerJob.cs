@@ -262,11 +262,12 @@ public sealed class PlaybookSchedulerJob : IScheduledJob
                     // A user skipped for no read access was not a run that could fail (#4179).
                     if (IsTotalFailure(userCount - skippedNoReadAccess, failureCount))
                     {
+                        // The alert rule matches "failed for every user" (kept); a skipped user is named as skipped, not failed.
                         _logger.LogError(
                             TotalFailureEventId,
-                            "Notification playbook {PlaybookId} ({Name}) failed for every user — {FailureCount}/{UserCount} user runs failed; " +
-                            "run marked Failed, sprk_lastrundate not advanced, retrying next tick (childCorrelationId={ChildCorrelationId})",
-                            playbookId, playbookName, failureCount, userCount, childCorrelationId);
+                            "Notification playbook {PlaybookId} ({Name}) failed for every user — {FailureCount}/{UserCount} user runs failed " +
+                            "({SkippedCount} skipped: no read access); run marked Failed, sprk_lastrundate not advanced, retrying next tick (childCorrelationId={ChildCorrelationId})",
+                            playbookId, playbookName, failureCount, userCount, skippedNoReadAccess, childCorrelationId);
 
                         children.Add(new ChildPlaybookRun(
                             PlaybookId: playbookId,
@@ -276,7 +277,10 @@ public sealed class PlaybookSchedulerJob : IScheduledJob
                             UserCount: userCount,
                             SuccessCount: successCount,
                             FailureCount: failureCount,
-                            ErrorMessage: $"All {userCount} user run(s) failed; see the per-user traces (childCorrelationId={childCorrelationId}).",
+                            ErrorMessage: skippedNoReadAccess == 0
+                                ? $"All {userCount} user run(s) failed; see the per-user traces (childCorrelationId={childCorrelationId})."
+                                : $"{failureCount} of {userCount - skippedNoReadAccess} runnable user run(s) failed ({skippedNoReadAccess} skipped: no read access); " +
+                                  $"see the per-user traces (childCorrelationId={childCorrelationId}).",
                             SkippedNoReadAccessCount: skippedNoReadAccess));
                         continue;
                     }

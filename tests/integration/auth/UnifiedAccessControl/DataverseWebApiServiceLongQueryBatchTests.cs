@@ -3,7 +3,9 @@
 // Dataverse refuses a request URL over 32,768 characters. The notification playbooks' QueryDataverse node renders
 // {{fetchInGuids myMatters.ids}} with up to 500 ids, which passes that limit once the FetchXML is in the query string. A URL
 // over DataverseWebApiService.MaxGetUrlLength is sent as the one GET of a $batch POST, with MSCRMCallerID on that inner GET,
-// and its answer is read like the GET's: a 403 keeps Dataverse's code and message, a 429 stays a 429.
+// and its answer is read like the GET's: a 403 keeps Dataverse's code and message, a 429 stays a 429. The POST asks for
+// odata.continue-on-error and a multipart answer is read whatever its outer status, because Dataverse can answer an outer
+// 400 whose inner part holds the real 403 or 429. A 429's Retry-After reaches the orchestrator's retry, bounded.
 
 using System.Net;
 using System.Net.Http;
@@ -46,6 +48,7 @@ public class DataverseWebApiServiceLongQueryBatchTests
         sent.Method.Should().Be(HttpMethod.Post);
         sent.Target!.AbsolutePath.Should().EndWith("/api/data/v9.2/$batch");
         sent.ContentType.Should().StartWith("multipart/mixed; boundary=");
+        sent.Headers["Prefer"].Should().Contain("odata.continue-on-error", "an inner failure is answered in its part, not as an outer 400");
 
         var inner = InnerRequest(sent.Body!);
         inner[0].Should().Be($"GET https://test.crm.dynamics.com/api/data/v9.2/sprk_events?{query} HTTP/1.1",
@@ -93,6 +96,87 @@ public class DataverseWebApiServiceLongQueryBatchTests
         var act = () => sut.RetrieveMultipleImpersonatedAsync("sprk_events", "fetchXml=" + Uri.EscapeDataString(FetchWithIds(500)), RunUser);
 
         (await act.Should().ThrowAsync<HttpRequestException>()).Which.StatusCode.Should().Be(HttpStatusCode.TooManyRequests);
+    }
+
+    [Fact]
+    public async Task AnOuter400_WithAnInner403_IsForbidden_ExactlyAsTheGetDoes()
+    {
+        var error = ReadDenied(RunUser);
+        var viaBatch = await ForbiddenOf(new RecordingHandler(_ => BatchAnswer(403, "Forbidden", error, outerStatus: 400)), FetchWithIds(500));
+
+        viaBatch.StatusCode.Should().Be(HttpStatusCode.Forbidden);
+        viaBatch.ErrorCode.Should().Be(DataverseWebApiService.AccessCheckDeniedErrorCode);
+        viaBatch.IsMissingReadPrivilegeOn("sprk_event", RunUser).Should().BeTrue("the inner 403 is the read's answer, not the outer 400");
+    }
+
+    [Fact]
+    public async Task AnOuter400_WithAnInner429_IsA429_CarryingItsRetryAfter()
+    {
+        var sut = new OfflineService(new RecordingHandler(_ => BatchAnswer(
+            429, "Too Many Requests", """{"error":{"code":"0x80072322","message":"Number of requests exceeded the limit"}}""",
+            outerStatus: 400, innerHeaders: "Retry-After: 7\r\n")));
+
+        var act = () => sut.RetrieveMultipleImpersonatedAsync("sprk_events", "fetchXml=" + Uri.EscapeDataString(FetchWithIds(500)), RunUser);
+
+        var thrown = (await act.Should().ThrowAsync<HttpRequestException>()).Which;
+        thrown.StatusCode.Should().Be(HttpStatusCode.TooManyRequests);
+        thrown.Data["Retry-After"].Should().Be(7);
+    }
+
+    [Fact]
+    public async Task AnInner429_AskingForAVeryLongWait_IsBounded()
+    {
+        var sut = new OfflineService(new RecordingHandler(_ => BatchAnswer(
+            429, "Too Many Requests", "{}", innerHeaders: "Retry-After: 86400\r\n")));
+
+        var act = () => sut.RetrieveMultipleImpersonatedAsync("sprk_events", "fetchXml=" + Uri.EscapeDataString(FetchWithIds(500)), RunUser);
+
+        (await act.Should().ThrowAsync<HttpRequestException>()).Which.Data["Retry-After"].Should().Be(DataverseWebApiService.MaxRetryAfterSeconds);
+    }
+
+    [Theory]
+    [InlineData(5, 5)]
+    [InlineData(86400, DataverseWebApiService.MaxRetryAfterSeconds)]
+    public async Task AGet429_CarriesItsRetryAfter_Bounded(int asked, int expected)
+    {
+        var sut = new OfflineService(new RecordingHandler(_ =>
+        {
+            var throttled = new HttpResponseMessage(HttpStatusCode.TooManyRequests) { Content = new StringContent("{}", Encoding.UTF8, "application/json") };
+            throttled.Headers.RetryAfter = new RetryConditionHeaderValue(TimeSpan.FromSeconds(asked));
+            return throttled;
+        }));
+
+        var act = () => sut.RetrieveMultipleImpersonatedAsync("sprk_events", "fetchXml=" + Uri.EscapeDataString(FetchWithIds(3)), RunUser);
+
+        var thrown = (await act.Should().ThrowAsync<HttpRequestException>()).Which;
+        thrown.StatusCode.Should().Be(HttpStatusCode.TooManyRequests);
+        thrown.Data["Retry-After"].Should().Be(expected);
+    }
+
+    [Fact]
+    public async Task AnOuterFailure_ThatIsNotABatchAnswer_IsAFailure_NeverNoRows()
+    {
+        var sut = new OfflineService(new RecordingHandler(_ => new HttpResponseMessage(HttpStatusCode.BadRequest)
+        {
+            Content = new StringContent("""{"error":{"code":"0x0","message":"The batch is malformed"}}""", Encoding.UTF8, "application/json"),
+        }));
+
+        var act = () => sut.RetrieveMultipleImpersonatedAsync("sprk_events", "fetchXml=" + Uri.EscapeDataString(FetchWithIds(500)), RunUser);
+
+        (await act.Should().ThrowAsync<HttpRequestException>()).Which.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+    }
+
+    [Fact]
+    public async Task ALongQuery_WithALineBreak_IsRefusedBeforeAnythingIsSent()
+    {
+        var handler = new RecordingHandler(_ => BatchAnswer(200, "OK", """{"value":[]}"""));
+        var sut = new OfflineService(handler);
+        var query = "fetchXml=" + Uri.EscapeDataString(FetchWithIds(500)) + "\r\nMSCRMCallerID: " + AppUser;
+
+        var act = () => sut.RetrieveMultipleImpersonatedAsync("sprk_events", query, RunUser);
+
+        await act.Should().ThrowAsync<ArgumentException>();
+        handler.Requests.Should().BeEmpty();
     }
 
     [Theory]
@@ -232,13 +316,13 @@ public class DataverseWebApiServiceLongQueryBatchTests
         };
     }
 
-    private static HttpResponseMessage BatchAnswer(int status, string reason, string json)
+    private static HttpResponseMessage BatchAnswer(int status, string reason, string json, int outerStatus = 200, string innerHeaders = "")
     {
         const string boundary = "batchresponse_test";
         var text = $"--{boundary}\r\nContent-Type: application/http\r\nContent-Transfer-Encoding: binary\r\n\r\n"
-                   + $"HTTP/1.1 {status} {reason}\r\nContent-Type: application/json; odata.metadata=minimal\r\nOData-Version: 4.0\r\n\r\n"
+                   + $"HTTP/1.1 {status} {reason}\r\nContent-Type: application/json; odata.metadata=minimal\r\nOData-Version: 4.0\r\n{innerHeaders}\r\n"
                    + $"{json}\r\n--{boundary}--\r\n";
-        var response = new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(text, Encoding.UTF8) };
+        var response = new HttpResponseMessage((HttpStatusCode)outerStatus) { Content = new StringContent(text, Encoding.UTF8) };
         response.Content.Headers.ContentType = MediaTypeHeaderValue.Parse($"multipart/mixed; boundary={boundary}");
         return response;
     }

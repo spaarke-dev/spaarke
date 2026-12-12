@@ -1102,6 +1102,9 @@ public class DataverseWebApiService : IEventDataverseService, IFieldMappingDatav
             throw new DataverseForbiddenException(code, message);
         }
 
+        if (response.StatusCode == System.Net.HttpStatusCode.TooManyRequests)
+            throw Throttled(RetryAfterSecondsOf(response), string.Empty);
+
         response.EnsureSuccessStatusCode();
 
         var data = await response.Content.ReadFromJsonAsync<ODataCollectionResponse>(cancellationToken: ct);
@@ -1114,6 +1117,36 @@ public class DataverseWebApiService : IEventDataverseService, IFieldMappingDatav
     /// </summary>
     internal const int MaxGetUrlLength = 30_000;
 
+    /// <summary>
+    /// The longest wait (seconds) a 429's <c>Retry-After</c> may ask of a caller. A larger or later value is cut to this, a
+    /// past or negative one to 0, so a throttled read never holds a run for longer than this per retry.
+    /// </summary>
+    internal const int MaxRetryAfterSeconds = 60;
+
+    /// <summary>
+    /// A 429 as an <see cref="HttpRequestException"/> with status 429, carrying Dataverse's <c>Retry-After</c> (seconds, bounded
+    /// to 0..<see cref="MaxRetryAfterSeconds"/>) in <c>Data["Retry-After"]</c>, where the playbook orchestrator's rate-limit
+    /// retry reads it.
+    /// </summary>
+    private static HttpRequestException Throttled(int? retryAfterSeconds, string where)
+    {
+        var throttled = new HttpRequestException(
+            $"Response status code does not indicate success: 429 (Too Many Requests){where}.",
+            inner: null,
+            statusCode: System.Net.HttpStatusCode.TooManyRequests);
+        if (retryAfterSeconds is { } seconds)
+            throttled.Data["Retry-After"] = Math.Clamp(seconds, 0, MaxRetryAfterSeconds);
+        return throttled;
+    }
+
+    /// <summary>A response's <c>Retry-After</c> in whole seconds (a delay, or a date from now), or null when it has none.</summary>
+    private static int? RetryAfterSecondsOf(HttpResponseMessage response) => response.Headers.RetryAfter switch
+    {
+        { Delta: { } delta } => (int)Math.Clamp(Math.Ceiling(delta.TotalSeconds), 0, MaxRetryAfterSeconds),
+        { Date: { } date } => (int)Math.Clamp(Math.Ceiling((date - DateTimeOffset.UtcNow).TotalSeconds), 0, MaxRetryAfterSeconds),
+        _ => null,
+    };
+
     private const string FormattedValuePreference = "odata.include-annotations=\"OData.Community.Display.V1.FormattedValue\"";
 
     /// <summary>
@@ -1122,21 +1155,29 @@ public class DataverseWebApiService : IEventDataverseService, IFieldMappingDatav
     /// is set, the inner GET carries <c>MSCRMCallerID</c> for it (and so does the POST); <see cref="Guid.Empty"/> is refused
     /// before anything is sent. The inner answer is read like the GET's: a 403 is a <see cref="DataverseForbiddenException"/>
     /// with Dataverse's code and message, any other failure an <see cref="HttpRequestException"/> with the inner status (a 429
-    /// stays a 429), and an answer that cannot be read is a failure, never an empty result.
+    /// stays a 429, with its <c>Retry-After</c>), and an answer that cannot be read is a failure, never an empty result. The POST
+    /// asks for <c>odata.continue-on-error</c>, and a multipart answer is read whatever its outer status (Dataverse may answer
+    /// an outer 400 whose inner part holds the real 403 or 429); a URL with a line break is refused before anything is sent.
     /// </summary>
     private async Task<IReadOnlyList<Dictionary<string, JsonElement>>> RetrieveMultipleRowsInBatchAsync(
         string url,
         Guid? impersonateSystemUserId,
         CancellationToken ct)
     {
-        // The POST is built first, so an empty caller id is refused (ApplyAsSystemUser) before the body names it.
+        // The request line is written into the batch body as text: a line break in it would end the line and start a header.
+        if (url.AsSpan().IndexOfAny('\r', '\n') >= 0)
+            throw new ArgumentException("The read's URL contains a line break; refusing to write it into a $batch request.", nameof(url));
+        // The POST is built before the body, so an empty caller id is refused (ApplyAsSystemUser) before the body names it.
         using var request = await CreateAuthenticatedRequestAsync(HttpMethod.Post, "$batch", ct, impersonateSystemUserId);
         var boundary = "batch_" + Guid.NewGuid().ToString("N");
+        var target = new Uri(_httpClient.BaseAddress!, url).AbsoluteUri;
+        if (target.AsSpan().IndexOfAny('\r', '\n') >= 0)
+            throw new ArgumentException("The read's URL contains a line break; refusing to write it into a $batch request.", nameof(url));
         var body = new System.Text.StringBuilder()
             .Append("--").Append(boundary).Append("\r\n")
             .Append("Content-Type: application/http\r\n")
             .Append("Content-Transfer-Encoding: binary\r\n\r\n")
-            .Append("GET ").Append(new Uri(_httpClient.BaseAddress!, url).AbsoluteUri).Append(" HTTP/1.1\r\n")
+            .Append("GET ").Append(target).Append(" HTTP/1.1\r\n")
             .Append("Accept: application/json\r\n")
             .Append("Prefer: ").Append(FormattedValuePreference).Append("\r\n");
         if (impersonateSystemUserId is { } caller)
@@ -1145,19 +1186,41 @@ public class DataverseWebApiService : IEventDataverseService, IFieldMappingDatav
 
         request.Content = new StringContent(body.ToString(), System.Text.Encoding.UTF8);
         request.Content.Headers.ContentType = MediaTypeHeaderValue.Parse($"multipart/mixed; boundary={boundary}");
+        // Without it Dataverse answers a failed inner request with an outer 400; with it, the outer answer is the multipart
+        // body and the inner part carries the real status (403, 429, ...), read below.
+        request.Headers.TryAddWithoutValidation("Prefer", "odata.continue-on-error");
 
         using var response = await _httpClient.SendAsync(request, ct).ConfigureAwait(false);
-        response.EnsureSuccessStatusCode();
+        if (!string.Equals(response.Content.Headers.ContentType?.MediaType, "multipart/mixed", StringComparison.OrdinalIgnoreCase))
+        {
+            // No batch answer to read (the batch itself was refused or failed): read it like the GET's answer.
+            if (response.StatusCode == System.Net.HttpStatusCode.Forbidden)
+            {
+                var (outerCode, outerMessage) = await TryReadErrorAsync(response, ct).ConfigureAwait(false);
+                throw new DataverseForbiddenException(outerCode, outerMessage);
+            }
+
+            if (response.StatusCode == System.Net.HttpStatusCode.TooManyRequests)
+                throw Throttled(RetryAfterSecondsOf(response), " (a $batch)");
+
+            response.EnsureSuccessStatusCode();
+            throw new HttpRequestException("The $batch response was not a multipart answer.");
+        }
+
+        // A multipart answer is read whatever the outer status: the inner part's status is the read's.
         var responseBoundary = response.Content.Headers.ContentType?.Parameters
             .FirstOrDefault(p => string.Equals(p.Name, "boundary", StringComparison.OrdinalIgnoreCase))?.Value?.Trim('"');
         var text = await response.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
 
-        var (status, innerBody) = ReadSingleBatchAnswer(text, responseBoundary);
+        var (status, innerBody, retryAfter) = ReadSingleBatchAnswer(text, responseBoundary);
         if (status == (int)System.Net.HttpStatusCode.Forbidden)
         {
             var (code, message) = TryReadError(innerBody);
             throw new DataverseForbiddenException(code, message);
         }
+
+        if (status == (int)System.Net.HttpStatusCode.TooManyRequests)
+            throw Throttled(retryAfter, " (in a $batch)");
 
         if (status is < 200 or > 299)
         {
@@ -1172,11 +1235,11 @@ public class DataverseWebApiService : IEventDataverseService, IFieldMappingDatav
     }
 
     /// <summary>
-    /// The status and body of the one answer in a <c>$batch</c> response (<c>multipart/mixed</c>): the part's HTTP status line,
-    /// and what follows its headers. A response with no boundary, no part or no status line throws: it is never read as empty.
-    /// Internal for tests.
+    /// The status, body and <c>Retry-After</c> (whole seconds, bounded, or null) of the one answer in a <c>$batch</c> response
+    /// (<c>multipart/mixed</c>): the part's HTTP status line, its headers, and what follows them. A response with no boundary, no
+    /// part or no status line throws: it is never read as empty. Internal for tests.
     /// </summary>
-    internal static (int Status, string Body) ReadSingleBatchAnswer(string text, string? boundary)
+    internal static (int Status, string Body, int? RetryAfterSeconds) ReadSingleBatchAnswer(string text, string? boundary)
     {
         if (string.IsNullOrWhiteSpace(boundary))
             throw new HttpRequestException("The $batch response named no boundary.");
@@ -1203,9 +1266,20 @@ public class DataverseWebApiService : IEventDataverseService, IFieldMappingDatav
 
         // The answer's headers, then its body.
         i++;
-        while (i < lines.Length && lines[i].Length > 0) i++;
+        int? retryAfter = null;
+        for (; i < lines.Length && lines[i].Length > 0; i++)
+        {
+            var colon = lines[i].IndexOf(':');
+            if (colon > 0
+                && lines[i].AsSpan(0, colon).Trim().Equals("Retry-After", StringComparison.OrdinalIgnoreCase)
+                && int.TryParse(lines[i].AsSpan(colon + 1).Trim(), System.Globalization.NumberStyles.Integer, System.Globalization.CultureInfo.InvariantCulture, out var seconds))
+            {
+                retryAfter = Math.Clamp(seconds, 0, MaxRetryAfterSeconds);
+            }
+        }
+
         var answerBody = i + 1 < lines.Length ? string.Join('\n', lines[(i + 1)..]).Trim() : string.Empty;
-        return (status, answerBody);
+        return (status, answerBody, retryAfter);
     }
 
     // ── POA (principalobjectaccess) primitives — messaging-communication-app-r1 task 043 ──────────────

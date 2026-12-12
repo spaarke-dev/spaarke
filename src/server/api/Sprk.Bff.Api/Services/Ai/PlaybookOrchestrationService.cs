@@ -1228,7 +1228,8 @@ public class PlaybookOrchestrationService : IPlaybookOrchestrationService
             try
             {
                 // #4179: a node's 429 reaches this retry only while a retry is left; the last attempt's 429 is a failed node
-                // like any other fault, never an exception out of the batch.
+                // (RATE_LIMIT_EXCEEDED), never an exception out of the batch. The retry runs the whole node again, so an
+                // executor that rethrows a 429 must not have performed a side effect yet (INodeExecutor remarks).
                 return await ExecuteNodeAsync(
                     context, node, graph, writer, cancellationToken, rethrowRateLimit: retryCount < MaxRateLimitRetries);
             }
@@ -1816,12 +1817,14 @@ public class PlaybookOrchestrationService : IPlaybookOrchestrationService
             // message, never a secret value.
             var nodeError = ProblemDetailsHelper.Explain("The node threw an unexpected error.", ex);
 
-            // Create error output to store
+            // #4179: a 429 that outlasted the rate-limit retries is throttling (transient), not an internal fault.
             var errorOutput = NodeOutput.Error(
                 node.Id,
                 node.OutputVariable,
                 nodeError,
-                NodeErrorCodes.InternalError);
+                ex is HttpRequestException throttled && IsRateLimitError(throttled)
+                    ? ToolErrorCodes.RateLimitExceeded
+                    : NodeErrorCodes.InternalError);
 
             runContext.StoreNodeOutput(errorOutput);
 

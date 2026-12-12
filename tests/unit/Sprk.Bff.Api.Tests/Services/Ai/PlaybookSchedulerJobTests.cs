@@ -427,6 +427,8 @@ public class PlaybookSchedulerJobTests
         child.Status.Should().Be("Failed");
         child.FailureCount.Should().Be(2);
         child.SkippedNoReadAccessCount.Should().Be(1);
+        child.ErrorMessage.Should().StartWith("2 of 2 runnable user run(s) failed (1 skipped: no read access)")
+            .And.NotContain("All 3", "a skipped user did not fail");
         VerifyLogged(LogLevel.Error, PlaybookSchedulerJob.TotalFailureEventId, Times.Once());
         VerifyLastRunPersisted(playbook.Id, Times.Never());
     }
