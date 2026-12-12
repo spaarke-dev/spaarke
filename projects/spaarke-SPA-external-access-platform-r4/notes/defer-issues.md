@@ -732,3 +732,17 @@ So each tab takes about 2.8–3.5 s. Going back to a tab already visited repeats
 Issue: https://github.com/spaarke-dev/spaarke/issues/3813 (board Type=Bug).
 
 **Status: Done and deployed to dev.** BFF candidate 66 (`5e9f2c610c`, uac-r2 gate passed 2026-12-08); portal deploy of master `604e525e59` on 2026-12-11 05:50 UTC (run 48723492224). PR #3826 merged as 4c916ceaff. The SPA's grid client caches grid configuration records and entity metadata per session and per backend key (failed reads are not cached; cleared on sign-out). Next: an SPA deploy on the owner's go, then re-time the tabs.
+
+## D-60 — Shared DataGrid reserves cell padding twice on border-box hosts, so columns are squeezed (https://github.com/spaarke-dev/spaarke/issues/4185)
+
+**Found.** 2026-12-11, by spa-r4 while moving the record Events list to a full-width row (D-25, #2960, owner decision 2026-12-11).
+
+**What.** The shared DataGrid's container fit (`DataGrid.tsx` `columnSizingOptions`, ~line 1934) takes 24 px per visible column off the available width (`perColPaddingReserve`), which is right only for `content-box` cells. The portal (`src/client/external-spa/index.html:10`) and the Console set `box-sizing: border-box`, so there the reserve is lost space: about 190 px across eight columns. `columnMinWidth` also counts the header padding and chevron.
+
+**Why it matters.** In the full-width Events row, the eight columns get 803–896 px of fit space in a 1061–1138 px table. The label floors of the six non-date columns alone are 696 px, so Due and Added are squeezed to their 80–96 px floor, and "Dec 12, 2026" and "September 30, 2026" are cut, with a tooltip. No config-only width balance fixes it (measured by the implementer on the D-25 branch). Every portal grid loses the same space.
+
+**Fix.** Take the reserve only when the rendered cells are `content-box`. Check every host in the browser before and after. This is a shared-lib change, so it needs the dataset-grid owners' agreement, or the owner's on their behalf.
+
+Issue: https://github.com/spaarke-dev/spaarke/issues/4185 (board Type=Bug).
+
+**Status: Open.** Owner to choose: fix with D-25, or ship D-25 first.
