@@ -41,8 +41,14 @@ public sealed partial class RecordCreationServicePipelineSeamTests
         };
     }
 
+    /// <summary>The bound run the member is created under: the run id comes only from it (uac-r2 b2b pass 2, F4).</summary>
+    private static IpWizardBoundRun WizardBound() => new(
+        WizardRun, IpExistingFamily, WizardBasisRight, "paris-filing",
+        IpWizardRunInputs.InputsHash.Canonical.Of(IpExistingFamily, WizardBasisRight, "paris-filing", new IpFamilyWizardRequest(WizardBasisRight, "paris-filing", []), []).Hash,
+        CallerOid, rowExists: true);
+
     private static IpWizardMemberSpec WizardMember(Guid? matter = null) => new(
-        WizardRun, WizardMemberKey, IpExistingFamily, WizardBasisRight, IpOffice, Patent, IpFilingType, ParentRightId: null,
+        WizardMemberKey, IpExistingFamily, WizardBasisRight, IpOffice, Patent, IpFilingType, ParentRightId: null,
         IpStagePlanned, "paris-filing", matter, ApprovedByUserId: null, ApprovedOn: null, TargetFilingDate: null,
         new Dictionary<string, string>(StringComparer.Ordinal), "TEST-PAT-APP TT");
 
@@ -189,7 +195,7 @@ public sealed partial class RecordCreationServicePipelineSeamTests
         WizardMemberWorld();
         var writer = MemberWriter();
 
-        var result = await writer.CreateAsync(WizardMember(), WizardCaller(), FixedCorrelation, CancellationToken.None);
+        var result = await writer.CreateAsync(WizardBound(), WizardMember(), WizardCaller(), FixedCorrelation, CancellationToken.None);
 
         result.Outcome.Should().Be(IpWizardMemberCreateOutcome.Created, result.RefusalCode);
         writer.Requests.Should().ContainSingle().Which.IpWizardRunKey.Should().Be(new IpWizardRunKeyRoute(WizardRun, WizardMemberKey));
@@ -209,7 +215,7 @@ public sealed partial class RecordCreationServicePipelineSeamTests
         WizardMemberWorld();
         var writer = MemberWriter();
 
-        var result = await writer.CreateAsync(WizardMember(OrdinaryMatter), WizardCaller(), FixedCorrelation, CancellationToken.None);
+        var result = await writer.CreateAsync(WizardBound(), WizardMember(OrdinaryMatter), WizardCaller(), FixedCorrelation, CancellationToken.None);
 
         result.Outcome.Should().Be(IpWizardMemberCreateOutcome.Created, result.RefusalCode);
         result.RightId.Should().Be(_creates.Should().ContainSingle().Subject.Id);
@@ -234,7 +240,7 @@ public sealed partial class RecordCreationServicePipelineSeamTests
     public async Task MemberWriter_ASecondCreateOfTheSameRunKey_IsAlreadyExists()
     {
         WizardMemberWorld();
-        var first = await MemberWriter().CreateAsync(WizardMember(), WizardCaller(), FixedCorrelation, CancellationToken.None);
+        var first = await MemberWriter().CreateAsync(WizardBound(), WizardMember(), WizardCaller(), FixedCorrelation, CancellationToken.None);
         first.Outcome.Should().Be(IpWizardMemberCreateOutcome.Created, first.RefusalCode);
 
         // The same member's reference number is the first member's (family, office, filing type), so the first attempt collides on the
@@ -246,7 +252,7 @@ public sealed partial class RecordCreationServicePipelineSeamTests
         _createFaults.Enqueue(runKeyTaken);
         var writer = MemberWriter();
 
-        var second = await writer.CreateAsync(WizardMember(), WizardCaller(), FixedCorrelation, CancellationToken.None);
+        var second = await writer.CreateAsync(WizardBound(), WizardMember(), WizardCaller(), FixedCorrelation, CancellationToken.None);
 
         IpWizardMemberWriter.IsRunKeyTaken(runKeyTaken).Should().BeTrue();
         second.Should().Be(new IpWizardMemberCreateResult(IpWizardMemberCreateOutcome.AlreadyExists, null, null));
@@ -263,7 +269,7 @@ public sealed partial class RecordCreationServicePipelineSeamTests
         WizardMemberWorld();
         _scripted.NoAppendTo.Add(OrdinaryMatter);
 
-        var result = await MemberWriter().CreateAsync(WizardMember(OrdinaryMatter), WizardCaller(), FixedCorrelation, CancellationToken.None);
+        var result = await MemberWriter().CreateAsync(WizardBound(), WizardMember(OrdinaryMatter), WizardCaller(), FixedCorrelation, CancellationToken.None);
 
         result.Outcome.Should().Be(IpWizardMemberCreateOutcome.Refused);
         IpFamilyWizardService.MemberErrorCodeOf(result.RefusalCode).Should().Be(IpErrorCodes.CheckFailed,

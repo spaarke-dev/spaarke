@@ -530,7 +530,7 @@ internal sealed class IpFamilyWizardService
         var creates = new IpWizardMemberCreateResult?[members.Count];
         var toCreate = members.Where(m => m.Status is IpWizardMemberStatus.Ready or IpWizardMemberStatus.CannotEvaluateYet).ToList();
         await Parallel.ForEachAsync(toCreate, new ParallelOptions { MaxDegreeOfParallelism = MaxParallelCreates, CancellationToken = ct },
-            async (member, token) => creates[member.Index] = await _members.CreateAsync(SpecOf(member), caller, traceId, token).ConfigureAwait(false))
+            async (member, token) => creates[member.Index] = await _members.CreateAsync(bound, SpecOf(member), caller, traceId, token).ConfigureAwait(false))
             .ConfigureAwait(false);
 
         // A member another request created first (the run key's alternate key refuses the second) is this run's: re-read as the caller.
@@ -622,7 +622,7 @@ internal sealed class IpFamilyWizardService
         int Count(string s) => report.Count(r => r.Status == s);
 
         IpWizardMemberSpec SpecOf(IpFamilyWizardMemberPreview m) => new(
-            bound.RunId, m.MemberKey!, basis.FamilyId, basis.Id, m.OfficeId!.Value, basis.IpType, m.FilingTypeId!.Value, m.ParentRightId,
+            m.MemberKey!, basis.FamilyId, basis.Id, m.OfficeId!.Value, basis.IpType, m.FilingTypeId!.Value, m.ParentRightId,
             stage.Value, m.Purpose!, request.MatterId, m.ApprovedByUserId, m.ApprovedOn, m.TargetFilingDate, m.Facts,
             serverNames.Contains(m.Purpose!) ? IpWizardMemberWriter.NameOf(m.FilingTypeCode!, m.Office, m.Ordinal) : null);
 

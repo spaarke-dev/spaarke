@@ -25,7 +25,7 @@ namespace Spaarke.ArchTests;
 /// </summary>
 /// <remarks>
 /// <para><b>Maintenance.</b> A new caller of <c>VerifyAsync</c>, <c>BindRunAsync</c>, <c>TryRead</c>, <c>Issue</c>, <c>FindAsync</c> or
-/// <c>StartAsync</c> is not allowed without uac-r2's sign-off: route it through <c>IpWizardRunBinding.BindAsync</c>, or add it to its
+/// <c>StartAsync</c> (or <c>IpWizardMemberWriter.CreateAsync</c>) is not allowed without uac-r2's sign-off: route it through <c>IpWizardRunBinding.BindAsync</c>, or add it to its
 /// <see cref="Pins"/> entry with the reason in a comment. A new implementer of <c>IEngineRunConfirmation</c> is pinned automatically. A new caller of <c>BindAsync</c> (b2b's commit, b2c's completion) is added to
 /// <see cref="AllowedBindCallers"/> by its full signature, with uac-r2's sign-off and the reason in a comment; the guard then also fails if
 /// that caller stops referencing it (a rename). Renaming the binding methods: update the signatures below and keep the must-fire fixtures. A new
@@ -41,6 +41,7 @@ public class IpWizardRunBindingGuardTests
     private const string Protector = "Sprk.Bff.Api.Services.Ip.IpWizardRunTokenProtector";
     private const string Writer = "Sprk.Bff.Api.Services.Ip.IpWizardRunWriter";
     private const string Preview = "Sprk.Bff.Api.Services.Ip.IpFamilyWizardService";
+    private const string MemberWriter = "Sprk.Bff.Api.Services.Ip.IpWizardMemberWriter";
 
     internal static readonly MemberSig VerifyAsync = Sig(Confirmation, nameof(IEngineRunConfirmation.VerifyAsync), Guid, Guid, Guid, Ct);
     internal static readonly MemberSig BindRunAsync = Sig(Binding, "BindRunAsync", BindRequest, Guid, Ct);
@@ -55,6 +56,7 @@ public class IpWizardRunBindingGuardTests
     internal static readonly MemberSig CommitAsync = Sig(Preview, "CommitAsync", "Sprk.Bff.Api.Services.Ip.IpFamilyWizardRequest", "Sprk.Bff.Api.Services.Ip.IpWizardCommitCaller", "System.String", Ct);
     internal static readonly MemberSig SettleAfterConflictAsync = Sig(Writer, "SettleAfterConflictAsync", Guid, "Sprk.Bff.Api.Services.Ip.IpWizardRunProgress", Ct);
     internal static readonly MemberSig UpdateProgressAsync = Sig(Writer, "UpdateProgressAsync", "Sprk.Bff.Api.Services.Ip.IpWizardRunRow", "Sprk.Bff.Api.Services.Ip.IpWizardRunProgress", Ct);
+    internal static readonly MemberSig MemberCreateAsync = Sig(MemberWriter, "CreateAsync", "Sprk.Bff.Api.Services.Ip.IpWizardBoundRun", "Sprk.Bff.Api.Services.Ip.IpWizardMemberSpec", "Sprk.Bff.Api.Services.Ip.IpWizardCommitCaller", "System.String", Ct);
 
     /// <summary>One pinned member: the methods allowed to reference it, whether each of them must (a rename check), and a type whose own
     /// methods may also reference it (the writer's internal use of its own lookup).</summary>
@@ -79,6 +81,9 @@ public class IpWizardRunBindingGuardTests
         new(UpdateProgressAsync, new HashSet<MemberSig> { CommitAsync }, CallersMustReference: true, OwnType: Writer),
         // Task 037b K-b2b-1: the commit that lost the progress race re-reads the run through the writer (status only, no row content, K2) and settles it (K2 of b2b pass 1).
         new(SettleAfterConflictAsync, new HashSet<MemberSig> { CommitAsync }, CallersMustReference: true, OwnType: Writer),
+        // uac-r2 b2b pass 2 (F4): a member right is created only by the commit, under a bound run (the writer takes its run id from nothing
+        // else), so no other path can write a run key with a raw run id.
+        new(MemberCreateAsync, new HashSet<MemberSig> { CommitAsync }, CallersMustReference: true),
     ];
 
     /// <summary><see cref="Pins"/> plus <c>VerifyAsync</c> of every type of <paramref name="module"/> that implements the engine question
@@ -185,6 +190,7 @@ public class IpWizardRunBindingGuardTests
     [InlineData(nameof(IpWizardRunBindingGuardControlFixtures.ForeignRawStart), "StartRowAsync")]
     [InlineData(nameof(IpWizardRunBindingGuardControlFixtures.ForeignBoundRun), ".ctor")]
     [InlineData(nameof(IpWizardRunBindingGuardControlFixtures.ForeignProgress), "UpdateProgressAsync")]
+    [InlineData(nameof(IpWizardRunBindingGuardControlFixtures.ForeignMemberCreate), "CreateAsync")]
     public void FiresOnAHandleTouchedOutsideItsPins(string fixture, string target)
     {
         using var module = Controls();
@@ -340,6 +346,9 @@ internal static class IpWizardRunBindingGuardControlFixtures
         new(System.Guid.Empty, System.Guid.Empty, System.Guid.Empty, "paris-filing", hash, System.Guid.Empty, false);
 
     internal static Task ForeignProgress(IpWizardRunWriter runs, IpWizardRunRow run, IpWizardRunProgress progress) => runs.UpdateProgressAsync(run, progress, CancellationToken.None);
+
+    internal static Task<IpWizardMemberCreateResult> ForeignMemberCreate(IpWizardMemberWriter members, IpWizardBoundRun run, IpWizardMemberSpec spec, IpWizardCommitCaller caller) =>
+        members.CreateAsync(run, spec, caller, "trace", CancellationToken.None);
 
     /// <summary>An implementer of the engine question: a call on it is pinned like a call on the interface.</summary>
     internal sealed class FixtureConfirmation : IEngineRunConfirmation

@@ -10,8 +10,8 @@ using Sprk.Bff.Api.Services.RecordCreation;
 
 namespace Sprk.Bff.Api.Services.Ip;
 
-/// <summary>Task 037b (b2b): one member right the commit creates. Every value is the server's re-composition of the request.</summary>
-/// <param name="RunId">The bound run id: <c>sprk_filingbatchid</c>.</param>
+/// <summary>Task 037b (b2b): one member right the commit creates. Every value is the server's re-composition of the request. The run id is
+/// not here: <see cref="IpWizardMemberWriter.CreateAsync"/> takes it only from the bound run (uac-r2 b2b pass 2, F4).</summary>
 /// <param name="MemberKey">The wizard member key: <c>sprk_wizardmemberkey</c> (with the run id, the right's alternate key <c>sprk_ipright_wizardrun</c>).</param>
 /// <param name="FamilyId">The basis right's family, which every member joins.</param>
 /// <param name="BasisRightId">The basis right: the field-mapping source.</param>
@@ -28,7 +28,7 @@ namespace Sprk.Bff.Api.Services.Ip;
 /// <param name="Facts">The member's facts by name (<see cref="IpClassification.FactColumns"/>), trimmed, blanks dropped.</param>
 /// <param name="Name">The right's <c>sprk_name</c> set by the server, or <c>null</c> when the purpose's mapping profile fills it.</param>
 internal sealed record IpWizardMemberSpec(
-    Guid RunId, string MemberKey, Guid FamilyId, Guid BasisRightId, Guid OfficeId, long IpType, Guid FilingTypeId, Guid? ParentRightId,
+    string MemberKey, Guid FamilyId, Guid BasisRightId, Guid OfficeId, long IpType, Guid FilingTypeId, Guid? ParentRightId,
     Guid PlannedStageId, string Purpose, Guid? MatterId, Guid? ApprovedByUserId, DateOnly? ApprovedOn, DateOnly? TargetFilingDate,
     IReadOnlyDictionary<string, string> Facts, string? Name);
 
@@ -215,9 +215,11 @@ internal class IpWizardMemberWriter
     internal static string NameOf(string filingTypeCode, string officeCode, int? ordinal) =>
         $"{filingTypeCode} {officeCode}" + (ordinal is > 1 ? " " + ordinal.Value.ToString(CultureInfo.InvariantCulture) : string.Empty);
 
-    /// <summary>The create body of <paramref name="spec"/> with its mapped fact columns (pure). Keys are a subset of <see cref="BodyKeys"/>.</summary>
-    internal static JsonElement BodyOf(IpWizardMemberSpec spec, IReadOnlyDictionary<string, object> factColumns)
+    /// <summary>The create body of <paramref name="spec"/> under <paramref name="run"/>'s run id, with its mapped fact columns (pure). Keys are a
+    /// subset of <see cref="BodyKeys"/>.</summary>
+    internal static JsonElement BodyOf(IpWizardBoundRun run, IpWizardMemberSpec spec, IReadOnlyDictionary<string, object> factColumns)
     {
+        ArgumentNullException.ThrowIfNull(run);
         ArgumentNullException.ThrowIfNull(spec);
         ArgumentNullException.ThrowIfNull(factColumns);
         var body = new Dictionary<string, object?>(StringComparer.Ordinal)
@@ -227,7 +229,7 @@ internal class IpWizardMemberWriter
             ["sprk_iptype"] = spec.IpType,
             ["sprk_FilingTypeId@odata.bind"] = $"/sprk_ipfilingtype_refs({spec.FilingTypeId:D})",
             ["sprk_StageId@odata.bind"] = $"/sprk_ipstage_refs({spec.PlannedStageId:D})",
-            [FilingBatchColumn] = spec.RunId.ToString("D"),
+            [FilingBatchColumn] = run.RunId.ToString("D"),
             [MemberKeyColumn] = spec.MemberKey,
         };
         if (spec.Name is { } name)
@@ -252,11 +254,16 @@ internal class IpWizardMemberWriter
     /// <see cref="IpWizardMemberCreateOutcome.Refused"/>, the run key already taken is <see cref="IpWizardMemberCreateOutcome.AlreadyExists"/>,
     /// anything else <see cref="IpWizardMemberCreateOutcome.Faulted"/>.
     /// </summary>
-    internal async Task<IpWizardMemberCreateResult> CreateAsync(IpWizardMemberSpec spec, IpWizardCommitCaller caller, string traceId, CancellationToken ct)
+    /// <remarks>uac-r2 b2b pass 2 (F4): the run id (<c>sprk_filingbatchid</c> and the run-key route) comes ONLY from <paramref name="run"/>,
+    /// which only <c>IpWizardRunBinding.BindRunAsync</c> mints; this method is referenced only by <c>IpFamilyWizardService.CommitAsync</c>
+    /// (both pinned by <c>IpWizardRunBindingGuardTests</c>).</remarks>
+    internal async Task<IpWizardMemberCreateResult> CreateAsync(
+        IpWizardBoundRun run, IpWizardMemberSpec spec, IpWizardCommitCaller caller, string traceId, CancellationToken ct)
     {
+        ArgumentNullException.ThrowIfNull(run);
         ArgumentNullException.ThrowIfNull(spec);
         ArgumentNullException.ThrowIfNull(caller);
-        var run = IpWizardRunTokenProtector.RunReference(spec.RunId);
+        var runRef = IpWizardRunTokenProtector.RunReference(run.RunId);
         try
         {
             var options = spec.Facts.Count == 0
@@ -265,16 +272,16 @@ internal class IpWizardMemberWriter
             var (factColumns, factRefusal) = IpWizardMemberFacts.ColumnsOf(spec.Facts, spec.IpType, options);
             if (factRefusal is not null)
             {
-                _logger.LogWarning("[IP-WIZARD] member not created: a fact | Run: {RunRef} | Code: {Code} | traceId: {TraceId}", run, factRefusal, traceId);
+                _logger.LogWarning("[IP-WIZARD] member not created: a fact | Run: {RunRef} | Code: {Code} | traceId: {TraceId}", runRef, factRefusal, traceId);
                 return IpWizardMemberCreateResult.Refuse(factRefusal);
             }
 
             var outcome = await CreateThroughPipelineAsync(
-                    new RecordCreationRequest(RightTable, new RecordCreationPayload.WebApi(BodyOf(spec, factColumns)))
+                    new RecordCreationRequest(RightTable, new RecordCreationPayload.WebApi(BodyOf(run, spec, factColumns)))
                     {
                         CorrelationId = traceId,
                         Mapping = RecordCreationMapping.ForCaller(_probe, caller.BearerToken, RightTable, spec.BasisRightId, purpose: spec.Purpose),
-                        IpWizardRunKey = new IpWizardRunKeyRoute(spec.RunId, spec.MemberKey),
+                        IpWizardRunKey = new IpWizardRunKeyRoute(run.RunId, spec.MemberKey),
                     },
                     caller, ct)
                 .ConfigureAwait(false);
@@ -289,7 +296,7 @@ internal class IpWizardMemberWriter
                     or RecordCreationRefusalKind.PrincipalUnresolved or RecordCreationRefusalKind.Undecided or RecordCreationRefusalKind.Conflict
                     || string.Equals(refusal.Code, RecordCreationRefusal.NumberUnavailableCode, StringComparison.Ordinal);
                 _logger.LogWarning("[IP-WIZARD] member not created | Run: {RunRef} | Kind: {Kind} | Code: {Code} | traceId: {TraceId}",
-                    run, refusal.Kind, refusal.Code, traceId);
+                    runRef, refusal.Kind, refusal.Code, traceId);
                 return new IpWizardMemberCreateResult(faulted ? IpWizardMemberCreateOutcome.Faulted : IpWizardMemberCreateOutcome.Refused, null, refusal.Code);
             }
 
@@ -298,12 +305,12 @@ internal class IpWizardMemberWriter
         catch (Exception ex) when (IsRunKeyTaken(ex))
         {
             // The run key's alternate key: Dataverse rejected the create whole, so nothing landed. Another request of this run made it.
-            _logger.LogInformation("[IP-WIZARD] member already created by this run | Run: {RunRef} | traceId: {TraceId}", run, traceId);
+            _logger.LogInformation("[IP-WIZARD] member already created by this run | Run: {RunRef} | traceId: {TraceId}", runRef, traceId);
             return new IpWizardMemberCreateResult(IpWizardMemberCreateOutcome.AlreadyExists, null, null);
         }
         catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
         {
-            _logger.LogWarning(ex, "[IP-WIZARD] member create faulted | Run: {RunRef} | traceId: {TraceId}", run, traceId);
+            _logger.LogWarning(ex, "[IP-WIZARD] member create faulted | Run: {RunRef} | traceId: {TraceId}", runRef, traceId);
             return IpWizardMemberCreateResult.Fault("fault:" + ex.GetType().Name);
         }
     }
