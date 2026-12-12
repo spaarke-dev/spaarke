@@ -501,23 +501,52 @@ public sealed partial class IpFamilyWizardCommitTests
         ((string)_runs.Single()["sprk_members"]).Should().NotBe("[]");
     }
 
-    // uac-r2 b2b pass 1 (K3, must fire): a conflict and an unavailable number are transient: the member is a fault, the run Failed and
-    // re-drivable, never a refusal that completes the run.
+    // uac-r2 b2b pass 1 (K3) and pass 2 (K1), must fire: a transient answer (an unavailable number allocator of any kind, an unavailable
+    // service, an upstream fault) is a fault: the run Failed and re-drivable, never a refusal that completes the run.
     [Theory]
-    [InlineData("conflict")]
-    [InlineData("number")]
-    public async Task Commit_AConflictOrAnUnavailableNumber_IsAFault_TheRunIsFailed(string because)
+    [InlineData("an unavailable number, answered as a conflict")]
+    [InlineData("an unavailable number, answered as invalid")]
+    [InlineData("an unavailable service")]
+    [InlineData("an upstream fault")]
+    public async Task Commit_ATransientAnswer_IsAFault_TheRunIsFailed(string because)
     {
         var (request, _, preview) = await PreviewedAsync(new IpFamilyWizardMemberRequest("XA"));
-        _members.Refusing[preview.Members[0].MemberKey!] = because == "conflict"
-            ? new RecordCreationRefusal(RecordCreationRefusalKind.Conflict, "record_conflict", "conflict")
-            : new RecordCreationRefusal(RecordCreationRefusalKind.Invalid, RecordCreationRefusal.NumberUnavailableCode, "no number");
+        _members.Refusing[preview.Members[0].MemberKey!] = because switch
+        {
+            "an unavailable number, answered as a conflict" =>
+                new RecordCreationRefusal(RecordCreationRefusalKind.Conflict, RecordCreationRefusal.NumberUnavailableCode, "no number"),
+            "an unavailable number, answered as invalid" =>
+                new RecordCreationRefusal(RecordCreationRefusalKind.Invalid, RecordCreationRefusal.NumberUnavailableCode, "no number"),
+            "an unavailable service" => new RecordCreationRefusal(RecordCreationRefusalKind.Unavailable, "dataverse_unavailable", "down"),
+            "an upstream fault" => new RecordCreationRefusal(RecordCreationRefusalKind.Upstream, "upstream_failed", "upstream"),
+            _ => throw new ArgumentOutOfRangeException(nameof(because)),
+        };
 
         var result = await CommitAsync(request);
 
         result.JobState.Should().Be(IpWizardJobState.Failed, because);
         ((OptionSetValue)_runs.Single()["sprk_status"]).Value.Should().Be((int)IpWizardRunStatus.Failed);
         result.Members.Single().ErrorCode.Should().Be(IpErrorCodes.CheckFailed);
+    }
+
+    // uac-r2 b2b pass 2 (K1), must fire the other way: a settled conflict (an identity duplicate, a number collision) is not transient. The
+    // member is Refused with its own stable code and the run is not left Failed, so a retry does not re-drive a member that cannot be created.
+    [Theory]
+    [InlineData(IpErrorCodes.IdentityDuplicate)]
+    [InlineData(IpErrorCodes.NumberCollision)]
+    public async Task Commit_ASettledConflict_IsARefusalWithItsCode_NotAFault(string code)
+    {
+        var (request, _, preview) = await PreviewedAsync(new IpFamilyWizardMemberRequest("XA"));
+        _members.Refusing[preview.Members[0].MemberKey!] = new RecordCreationRefusal(RecordCreationRefusalKind.Conflict, code, "settled");
+
+        var result = await CommitAsync(request);
+
+        var member = result.Members.Single();
+        member.Status.Should().Be(IpWizardCommitMemberStatus.Refused, code);
+        member.ErrorCode.Should().Be(code);
+        member.RightId.Should().BeNull();
+        result.JobState.Should().NotBe(IpWizardJobState.Failed, "a settled conflict is not re-driven");
+        ((OptionSetValue)_runs.Single()["sprk_status"]).Value.Should().NotBe((int)IpWizardRunStatus.Failed);
     }
 
     [Fact]

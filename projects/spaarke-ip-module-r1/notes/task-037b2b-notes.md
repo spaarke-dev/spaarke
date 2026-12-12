@@ -62,7 +62,11 @@ Wired (2026-12-11 later; `notes/task-037b-engine-notes.md`, "Wiring (done)"): th
 
 ## Final per-member `errorCode` set
 
-Per-member codes come only from `DecisionRecordWriter.IpFamilyWizardStorableRefusalCodes`; anything else (pipeline refusals, faults, `fault:<type>`) maps to `ip_check_failed` (`MemberErrorCodeOf`). Codes the commit can emit: the preview's member codes on that list (duplicate open / possible duplicate / identity duplicate, filing type ambiguous / invalid at office / generic shadowed, IP type mismatch, parent missing / not allowed / second parent, required link / fact missing, link type not applicable / target incomplete / self link, single class / design exceeded, number collision / invalid / setting unusable / unavailable / undecided, identity undecided / invalid, classification undecided, link undecided, outside number invalid, record not found), the two fact codes above, and `ip_check_failed`. No new code.
+Per-member codes come only from `DecisionRecordWriter.IpFamilyWizardStorableRefusalCodes`; anything else (other pipeline refusals, faults, `fault:<type>`) maps to `ip_check_failed` (`MemberErrorCodeOf`).
+
+Which create answers are faults (uac-r2 b2b pass 2, K1): only the transient ones, `Faulted` (run Failed, re-drivable, `ip_check_failed`): the kinds Unavailable, Upstream, PrincipalUnresolved and Undecided, and `RecordCreationRefusal.NumberUnavailableCode` whatever its kind. Every other pipeline refusal, every other Conflict included, is `Refused` and does not fail the run: a pipeline identity duplicate (`ip_identity_duplicate`) or number collision (`ip_number_collision`) keeps its own code (both on the list); any other code is `ip_check_failed`.
+
+Codes the commit can emit: the preview's member codes on that list (duplicate open / possible duplicate / identity duplicate, filing type ambiguous / invalid at office / generic shadowed, IP type mismatch, parent missing / not allowed / second parent, required link / fact missing, link type not applicable / target incomplete / self link, single class / design exceeded, number collision / invalid / setting unusable / unavailable / undecided, identity undecided / invalid, classification undecided, link undecided, outside number invalid, record not found), the two fact codes above, and `ip_check_failed`. No new code.
 
 ## Access and guard changes (for uac-r2)
 
@@ -136,6 +140,6 @@ Counts: the filtered wizard suites (`IpFamilyWizard*`, `IpWizard*`) 207 → 209 
 | F3 (3) | The row's hash is the bind hash (must not fire). | `StartAsync_TheRowsHash_IsTheBindHash` |
 | K1 | Comment and notes: "indistinguishable in body; inferable against the preview by family writers (accepted known limit)". | - |
 | K2 | The progress-race loser that settled every member moves a Failed or Started run to Completing (`SettleAfterConflictAsync`); the writer checks the row version before the Completed check. | `Commit_ThatLosesTheProgressRace_AnswersTheRunsRealState` (Failed winner → Completing) |
-| K3 | A conflict and an unavailable number are Faulted (transient), not Refused. | `Commit_AConflictOrAnUnavailableNumber_IsAFault_TheRunIsFailed` |
+| K3 | An unavailable number is Faulted (transient), not Refused. Narrowed by pass 2 K1: a Conflict is no longer Faulted as such (see "Final per-member `errorCode` set"). | `Commit_ATransientAnswer_IsAFault_TheRunIsFailed` |
 | K4 | Recorded under Known limits. | - |
 | Main session | The run writer refuses any owner answer that names no team (Unchanged, Owned with no team): OwnerRefused, nothing written. | `AnOwnerAnswerNamingNoTeam_WritesNothing` |
