@@ -1415,6 +1415,76 @@ public class FeatureRolePrivilegeGuardTests
         Assert.Empty(ExceededDepth(withoutRead, MustNotExceed));
     }
 
+    private const string NotificationOutboxGap = "NOTIFICATIONOUTBOX-4168";
+    private const string NotificationOutboxRead = "prvReadsprk_notificationoutbox";
+
+    /// <summary>#4168: the expectations files that must carry Spaarke Core User's <c>prvReadsprk_notificationoutbox</c> present at Basic
+    /// (Read Basic is required for the recipient to own the row; the managed stage-and-upgrade lowers a live Deep to it). While the gap
+    /// is pending, every file NEWER than the release it was raised against; once it has left the pending list, the newest file.</summary>
+    internal static List<string> NotificationOutboxReadExpectationProblems(
+        IReadOnlyList<ExpectationsRelease> releases, IReadOnlyDictionary<string, Version> pendingGaps)
+    {
+        List<ExpectationsRelease> checkedReleases = pendingGaps.TryGetValue(NotificationOutboxGap, out var raised)
+            ? releases.Where(r => r.Version > raised).ToList()
+            : releases.MaxBy(r => r.Version) is { } newest ? [newest] : [];
+
+        var problems = new List<string>();
+        foreach (var release in checkedReleases.OrderBy(r => r.Version))
+        {
+            if (!release.Roles.TryGetValue(Core, out var e)) problems.Add($"{release.Version}: {Core}: no entry in the expectations file");
+            else if (!e.Present.TryGetValue(NotificationOutboxRead, out var depth))
+                problems.Add($"{release.Version}: {Core}: {NotificationOutboxRead} is not in the present list; it must be present at Basic (#4168)");
+            else if (!string.Equals(depth, "Basic", StringComparison.OrdinalIgnoreCase))
+                problems.Add($"{release.Version}: {Core}: {NotificationOutboxRead} is expected at {depth}; it must be present at Basic (#4168)");
+        }
+
+        return problems;
+    }
+
+    [Fact(DisplayName = "#4168: every expectations file newer than the gap's release (or, once the gap has left the pending list, the newest) carries Core User's Read on sprk_notificationoutbox present at Basic")]
+    public void NotificationOutboxReadBasicIsInTheReleaseExpectations()
+    {
+        Assert.Empty(NotificationOutboxReadExpectationProblems(LoadAllExpectations(ExpectationsDirectory), PendingNextReleaseRemovalGaps));
+    }
+
+    [Fact(DisplayName = "#4168 controls: a newer expectations file with Core User's outbox Read at Deep, missing, or no Core User entry fails; Basic, and files not newer than the gap's release, do not; once the gap leaves the pending list the newest file is checked")]
+    public void NotificationOutboxReadExpectationFires()
+    {
+        static ExpectationsRelease Release(string version, string? readDepth, bool withCore = true)
+        {
+            var present = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase) { ["prvReadsprk_Matter"] = "Deep" };
+            if (readDepth is not null) present[NotificationOutboxRead] = readDepth;
+            var roles = new Dictionary<string, RoleExpectation>(StringComparer.Ordinal)
+            {
+                [Basic] = new(new HashSet<string>(StringComparer.OrdinalIgnoreCase), new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)),
+            };
+            if (withCore) roles[Core] = new(new HashSet<string>(StringComparer.OrdinalIgnoreCase), present);
+            return new ExpectationsRelease(Version.Parse(version), roles);
+        }
+
+        var pending = new Dictionary<string, Version>(StringComparer.Ordinal) { [NotificationOutboxGap] = new Version(1, 3, 8, 0) };
+        var left = new Dictionary<string, Version>(StringComparer.Ordinal);
+        var raisedAgainst = Release("1.3.8.0", "Deep"); // the release the gap was raised against: not checked
+
+        // must-fire (pending): a newer file with Read at Deep, without Read, without a Core User entry
+        var deep = NotificationOutboxReadExpectationProblems([raisedAgainst, Release("1.3.9.0", "Deep")], pending);
+        Assert.Equal(new[] { $"1.3.9.0: {Core}: {NotificationOutboxRead} is expected at Deep; it must be present at Basic (#4168)" }, deep);
+        var missing = NotificationOutboxReadExpectationProblems([raisedAgainst, Release("1.3.9.0", null)], pending);
+        Assert.Equal(new[] { $"1.3.9.0: {Core}: {NotificationOutboxRead} is not in the present list; it must be present at Basic (#4168)" }, missing);
+        Assert.Single(NotificationOutboxReadExpectationProblems([raisedAgainst, Release("1.3.9.0", null, withCore: false)], pending));
+        // must-fire (pending): every newer file is checked, not only the newest
+        Assert.Single(NotificationOutboxReadExpectationProblems([raisedAgainst, Release("1.3.9.0", "Local"), Release("1.4.0.0", "Basic")], pending));
+
+        // must-not-fire (pending): no newer file yet; a newer file at Basic (any casing)
+        Assert.Empty(NotificationOutboxReadExpectationProblems([raisedAgainst], pending));
+        Assert.Empty(NotificationOutboxReadExpectationProblems([raisedAgainst, Release("1.3.9.0", "basic")], pending));
+
+        // once the gap has left the pending list: the newest file is checked, older ones are not
+        Assert.Single(NotificationOutboxReadExpectationProblems([Release("1.3.9.0", "Basic"), Release("1.4.0.0", "Deep")], left)); // must-fire
+        Assert.Single(NotificationOutboxReadExpectationProblems([Release("1.3.9.0", "Basic"), Release("1.4.0.0", null)], left));   // must-fire
+        Assert.Empty(NotificationOutboxReadExpectationProblems([Release("1.3.9.0", "Deep"), Release("1.4.0.0", "Basic")], left));  // must-not-fire
+    }
+
     [Fact(DisplayName = "046b fix round 3 K: a must-not-hold rule with a vacuous Only (empty, or overlapping Except) is reported; Only unset or naming one other role is not; Only limits a rule to the roles it names")]
     public void MustNotHoldRejectsAVacuousOnly()
     {
