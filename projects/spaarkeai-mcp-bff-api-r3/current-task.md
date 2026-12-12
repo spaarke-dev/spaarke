@@ -14,7 +14,10 @@
 | **Task** | none — `/project-pipeline` in progress (owner said "Resume pipeline" 2026-12-12) |
 | **Step** | Pipeline Step 4.2: register the project on GitHub |
 | **Status** | in-progress |
-| **Next Action** | Run `/devops-project-register --epic 421` (owner confirmed Epic #421), then `python scripts/ai-cost/backfill-tasks-planned.py spaarkeai-mcp-bff-api-r3 --apply`, `gh label create spaarkeai-mcp-bff-api-r3 --force`, verify the Step 4.2 checks, commit + push the README pointer. Then Step 5: wave 1 (001, 002, 003, 010, 011, 040). |
+| **Next Action** | BLOCKED on the owner: `gh` lacks the `project`/`read:project` scope. After the owner runs `gh auth refresh -h github.com -s project,read:project`: add Issue #4221 to Board #2 (`gh project item-add 2 --owner spaarke-dev --url https://github.com/spaarke-dev/spaarke/issues/4221`), set Type=Project, Project Type=AI, Worktree Path, Project Folder, Task Count=26, Tasks Completed=0, Status=In Progress, Start Date=2026-12-11; run `python scripts/ai-cost/backfill-tasks-planned.py spaarkeai-mcp-bff-api-r3 --apply`; verify Step 4.2. Then Step 5 wave 1 (001, 002, 003, 010, 011, 040). |
+
+### Step 4.2 done so far
+- Project Issue #4221 created (label `project`), sub-issue of Epic #421 (verified), label `spaarkeai-mcp-bff-api-r3` created, README pointer pushed (2991e90df1).
 
 ### Done so far (pipeline)
 - Pre-flight: origin/master merged (9b483f6e71), BFF build 0/0. Spec valid; overlap only PR #935 (`projects/INDEX.md`).
