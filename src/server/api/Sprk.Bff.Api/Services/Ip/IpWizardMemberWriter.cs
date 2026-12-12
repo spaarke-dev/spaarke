@@ -104,7 +104,7 @@ internal static class IpWizardMemberFacts
     /// The column values of <paramref name="facts"/> for a right of <paramref name="ipType"/>, or the refusal code of the first fact that
     /// does not apply or does not match an option. <paramref name="options"/> holds each choice column's options (value, label).
     /// </summary>
-    internal static (IReadOnlyDictionary<string, object> Columns, string? RefusalCode) Map(
+    internal static (IReadOnlyDictionary<string, object> Columns, string? RefusalCode) ColumnsOf(
         IReadOnlyDictionary<string, string> facts, long ipType, IReadOnlyDictionary<string, IReadOnlyList<(int Value, string Label)>> options)
     {
         ArgumentNullException.ThrowIfNull(facts);
@@ -244,7 +244,7 @@ internal class IpWizardMemberWriter
             var options = spec.Facts.Count == 0
                 ? new Dictionary<string, IReadOnlyList<(int Value, string Label)>>(StringComparer.Ordinal)
                 : await ReadFactOptionsAsync(ct).ConfigureAwait(false);
-            var (factColumns, factRefusal) = IpWizardMemberFacts.Map(spec.Facts, spec.IpType, options);
+            var (factColumns, factRefusal) = IpWizardMemberFacts.ColumnsOf(spec.Facts, spec.IpType, options);
             if (factRefusal is not null)
             {
                 _logger.LogWarning("[IP-WIZARD] member not created: a fact | Run: {RunRef} | Code: {Code} | traceId: {TraceId}", run, factRefusal, traceId);

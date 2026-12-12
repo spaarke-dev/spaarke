@@ -23,7 +23,7 @@ public sealed class IpWizardMemberFactsTests
         };
 
     private static (IReadOnlyDictionary<string, object> Columns, string? Code) Map(long ipType, params (string Name, string Value)[] facts) =>
-        IpWizardMemberFacts.Map(facts.ToDictionary(f => f.Name, f => f.Value, StringComparer.OrdinalIgnoreCase), ipType, Options);
+        IpWizardMemberFacts.ColumnsOf(facts.ToDictionary(f => f.Name, f => f.Value, StringComparer.OrdinalIgnoreCase), ipType, Options);
 
     [Theory]
     [InlineData("Small", 100000001)]

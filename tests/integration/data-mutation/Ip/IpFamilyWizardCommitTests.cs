@@ -66,7 +66,6 @@ public sealed class IpFamilyWizardCommitTests
     {
         _user.AddRight(Family, "WO-PAT-PCT", "WO", lifecycle: 659490001, id: Pct);
         _reference = _user.AsApp();
-        _members = new FakeMembers(this);
 
         _probe = new Mock<CallerRecordAccessProbe>(MockBehavior.Loose, new HttpClient(), new ConfigurationBuilder().Build(),
             NullLogger<CallerRecordAccessProbe>.Instance, null!, null!);
@@ -75,6 +74,7 @@ public sealed class IpFamilyWizardCommitTests
                 token == CallerToken && _rights.TryGetValue((set, id), out var r) ? r : AccessRights.None);
         _probe.Setup(p => p.CallerHoldsPrivilegeAsync(CallerToken, It.IsAny<string>(), It.IsAny<CancellationToken>())).ReturnsAsync(true);
         _probe.Setup(p => p.GetCallerSystemUserIdAsync(CallerToken, It.IsAny<CancellationToken>())).ReturnsAsync(CallerId);
+        _members = new FakeMembers(this);
 
         _app.Setup(a => a.RetrieveAsync("systemuser", It.IsAny<Guid>(), It.IsAny<string[]>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync((string _, Guid id, string[] _, CancellationToken _) => new Entity("systemuser", id)
@@ -159,6 +159,12 @@ public sealed class IpFamilyWizardCommitTests
     private List<JsonObject> RunRights(string runId) =>
         [.. _user.Rows("sprk_iprights").Where(r => r["sprk_filingbatchid"]?.GetValue<string>() == runId)];
 
+    /// <summary>The one generic refusal: the gate's 403, the same body for every reason.</summary>
+    private static bool IsGateRefusal(IResult? result) =>
+        result is ProblemHttpResult p && IpWizardCallerGate.Refusal("t-commit") is ProblemHttpResult g
+        && p.StatusCode == g.StatusCode && p.ProblemDetails.Detail == g.ProblemDetails.Detail && p.ProblemDetails.Title == g.ProblemDetails.Title
+        && Equals(p.ProblemDetails.Extensions["reasonCode"], g.ProblemDetails.Extensions["reasonCode"]);
+
     private void NothingWritten()
     {
         _runs.Should().BeEmpty("no run row");
@@ -222,7 +228,7 @@ public sealed class IpFamilyWizardCommitTests
     }
 
     /// <summary>The create pipeline over the caller's right table, with the run key's alternate key (filing batch + member key) enforced.</summary>
-    private sealed class FakeMembers(IpFamilyWizardCommitTests t) : IpWizardMemberWriter(null!, null!, null!, null!, NullLogger<IpWizardMemberWriter>.Instance)
+    private sealed class FakeMembers(IpFamilyWizardCommitTests t) : IpWizardMemberWriter(null!, null!, t._probe.Object, null!, NullLogger<IpWizardMemberWriter>.Instance)
     {
         public List<JsonElement> Bodies { get; } = [];
 
@@ -289,6 +295,7 @@ public sealed class IpFamilyWizardCommitTests
         var result = await CommitAsync(request);
 
         result.Failure.Should().BeNull();
+        result.Members.Select(m => m.ErrorCode).Should().OnlyContain(c => c == null);
         result.RunId.Should().Be(preview.RunId);
         result.FamilyId.Should().Be(Family);
         result.JobState.Should().Be(IpWizardJobState.LinksPending);
@@ -380,7 +387,13 @@ public sealed class IpFamilyWizardCommitTests
         var results = await Task.WhenAll(CommitAsync(request), CommitAsync(request));
 
         RunRights(preview.RunId).GroupBy(r => r["sprk_wizardmemberkey"]!.GetValue<string>()).Should().HaveCount(3).And.OnlyContain(g => g.Count() == 1);
-        results.Should().OnlyContain(r => r.Failure == null && r.JobState == IpWizardJobState.LinksPending);
+        results.Should().OnlyContain(r => r.Failure == null);
+        // The run row's row version decides the progress: one submit records it; the other loses the race and answers failed (re-drivable).
+        results.Should().Contain(r => r.JobState == IpWizardJobState.LinksPending);
+        results.Should().OnlyContain(r => r.JobState == IpWizardJobState.LinksPending || r.JobState == IpWizardJobState.Failed);
+        var retry = await CommitAsync(request);
+        retry.JobState.Should().Be(IpWizardJobState.LinksPending);
+        retry.Members.Should().OnlyContain(m => m.Status == IpWizardCommitMemberStatus.AlreadyCreated);
         results.SelectMany(r => r.Members).Should().OnlyContain(m => m.Status == IpWizardCommitMemberStatus.Created || m.Status == IpWizardCommitMemberStatus.AlreadyCreated);
         _runs.Should().ContainSingle("the run id's key binds the second start to the first row");
     }
@@ -418,7 +431,7 @@ public sealed class IpFamilyWizardCommitTests
 
         var result = await CommitAsync(request);
 
-        result.Failure.Should().BeEquivalentTo(IpWizardCallerGate.Refusal("t-commit"), "completing another person's run is b2c; until then the one refusal");
+        result.Failure.Should().Match<IResult?>(r => IsGateRefusal(r), "completing another person's run is b2c; until then the one refusal");
         _events.Should().BeEmpty();
         _members.Bodies.Should().BeEmpty();
         var json = JsonSerializer.Serialize(result);
@@ -449,7 +462,7 @@ public sealed class IpFamilyWizardCommitTests
 
         var result = await CommitAsync(request);
 
-        result.Failure.Should().BeEquivalentTo(IpWizardCallerGate.Refusal("t-commit"));
+        result.Failure.Should().Match<IResult?>(r => IsGateRefusal(r));
         NothingWritten();
     }
 
@@ -461,8 +474,8 @@ public sealed class IpFamilyWizardCommitTests
         var noToken = await CommitAsync(request with { RunToken = null });
         var engine = await CommitAsync(request, Caller with { EngineRunId = Guid.NewGuid(), EngineIntentId = Guid.NewGuid() });
 
-        noToken.Failure.Should().BeEquivalentTo(IpWizardCallerGate.Refusal("t-commit"));
-        engine.Failure.Should().BeEquivalentTo(IpWizardCallerGate.Refusal("t-commit"), "the engine path is a later slice");
+        noToken.Failure.Should().Match<IResult?>(r => IsGateRefusal(r));
+        engine.Failure.Should().Match<IResult?>(r => IsGateRefusal(r), "the engine path is a later slice");
         NothingWritten();
     }
 
