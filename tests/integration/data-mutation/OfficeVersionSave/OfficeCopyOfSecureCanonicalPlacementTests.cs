@@ -188,6 +188,65 @@ public sealed class OfficeCopyOfSecureCanonicalPlacementTests
         (await refused.Content.ReadAsStringAsync()).Should().NotContain(SecureAgreement.ToString());
     }
 
+    // ── Gate pass 2 (F1): the link to S is written app-only, so the caller must hold Read AND AppendTo on S ───────────────────
+
+    /// <summary>
+    /// Gate pass 2 (F1) must-fire: a caller who may read the canonical but holds only Read on S (a View Only member of S) may not
+    /// add a document to S's related documents. OFFICE_014, not retryable, naming nothing, before any write (no job row).
+    /// </summary>
+    [Fact]
+    public async Task ASecureRecordTheCallerMayReadButNotAppendTo_IsRefusedOffice014_NotRetryable_NothingWritten()
+    {
+        var world = NewWorld(realHash: true, claimed: true);
+        var (canonicalId, _) = world.SeedDocument(CanonicalDrive, CanonicalFileName, Content);
+        SecureWhenTheCanonicalIsAParent(canonicalId);
+        world.EmailFiling.SetCallerRights(SecureProject, AccessRights.Read); // View Only on S
+        var asked = new ConcurrentQueue<Guid>();
+        world.EmailFiling.OnCallerRightsRead = asked.Enqueue;
+
+        var refused = await PostAsync(OfficeVersionSaveWorld.NewDocumentSave(CopyFileName, Content));
+
+        await ShouldBePlacementRefusalAsync(world, refused, canonicalId);
+        asked.Should().Contain(SecureProject, "the caller's rights on S were asked");
+    }
+
+    /// <summary>Gate pass 2 (F1) must-fire: the caller's rights on S cannot be read → the retryable undecided refusal, nothing written.</summary>
+    [Fact]
+    public async Task ASecureRecordWhoseCallerRightsCannotBeRead_IsRefusedRetryable_NamingNothing_NothingWritten()
+    {
+        var world = NewWorld(realHash: true, claimed: true);
+        var (canonicalId, _) = world.SeedDocument(CanonicalDrive, CanonicalFileName, Content);
+        SecureWhenTheCanonicalIsAParent(canonicalId);
+        world.EmailFiling.SetCallerRights(SecureProject, null); // no answer: an OBO or transport fault
+
+        var refused = await PostAsync(OfficeVersionSaveWorld.NewDocumentSave(CopyFileName, Content));
+
+        await ShouldBeUndecidedRefusalAsync(refused, canonicalId);
+        (await refused.Content.ReadAsStringAsync()).Should().NotContain(SecureProject.ToString());
+        ShouldHaveWrittenNothing(world);
+    }
+
+    /// <summary>Gate pass 2 (F1) must-not-fire: Read AND AppendTo on S → placed in S's container and linked to S, as before.</summary>
+    [Fact]
+    public async Task ASecureRecordTheCallerMayReadAndAppendTo_TheCopyIsPlacedAndLinkedAsBefore()
+    {
+        var world = NewWorld(realHash: true, claimed: true);
+        var (canonicalId, _) = world.SeedDocument(CanonicalDrive, CanonicalFileName, Content);
+        SecureWhenTheCanonicalIsAParent(canonicalId);
+        world.EmailFiling.SetCallerRights(SecureProject, AccessRights.Read | AccessRights.AppendTo);
+        var asked = new ConcurrentQueue<Guid>();
+        world.EmailFiling.OnCallerRightsRead = asked.Enqueue;
+
+        var response = await PostAsync(OfficeVersionSaveWorld.NewDocumentSave(CopyFileName, Content));
+
+        response.StatusCode.Should().Be(HttpStatusCode.Accepted, await response.Content.ReadAsStringAsync());
+        asked.Should().Contain(SecureProject, "the caller's rights on S were asked");
+        var created = world.CreatedDocumentRequests.Should().ContainSingle().Subject;
+        created.ContainerId.Should().Be(CanonicalDrive);
+        created.RelatedFiling.Should().ContainSingle().Which.Should().Be(new DocumentAssociationBind(
+            DocumentLinkFields.All.Single(f => f.LogicalName == "sprk_relatedproject"), SecureProject));
+    }
+
     // ── Must fire: the canonical's container cannot be verified → OFFICE_014, not retryable, nothing written ──────────────────
 
     [Fact]

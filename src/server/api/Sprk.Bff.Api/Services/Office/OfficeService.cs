@@ -1194,7 +1194,7 @@ internal class OfficeService : IOfficeService, IOfficeSubmissionEmailSave
                     }
 
                     var (canonicalContainerId, secureRecord, canonicalPlacementRefusal) = await ResolveCanonicalSecureContainerAsync(
-                        request, createdDocumentOwner, canonical, cancellationToken);
+                        request, createdDocumentOwner, canonical, httpContext, cancellationToken);
                     if (canonicalPlacementRefusal is not null)
                     {
                         return canonicalPlacementRefusal;
@@ -2724,12 +2724,18 @@ internal class OfficeService : IOfficeService, IOfficeSubmissionEmailSave
     /// (<see cref="OfficeDocumentPersistence.ResolveVersionTargetAsync"/>), accepted only when a secure record claims it
     /// (<see cref="RecordContainerResolver.ResolveOwningRecordAsync"/>). No drive, no secure claimant, or a fault refuses with
     /// <see cref="SecureCopyPlacementRefusal"/>, before any write.
+    /// Gate pass 2 (F1): the create writes <c>sprk_related{type}</c> = S app-only, so Dataverse checks nothing about that link. As
+    /// task 155e asks for every record a server-written link names (ADR-008 path A), the CALLER must hold Read AND AppendTo on S,
+    /// asked under the caller's token with M5's primitive. No answer: the retryable <see cref="CopyAccessUndecided"/>; rights
+    /// missing (or a table whose access cannot be asked): <see cref="SecureCopyPlacementRefusal"/>. Both name nothing, before any
+    /// write (the job row included).
     /// </summary>
     private async Task<(string? ContainerId, Sprk.Bff.Api.Infrastructure.Dataverse.OwningSecureRecord? SecureRecord, SaveResponse? Refusal)>
         ResolveCanonicalSecureContainerAsync(
             SaveRequest request,
             Sprk.Bff.Api.Services.Dataverse.RecordOwnerResolution owner,
             Guid canonicalId,
+            HttpContext httpContext,
             CancellationToken cancellationToken)
     {
         if (await CanonicalsSecureContainerOrNullAsync(canonicalId, cancellationToken) is { } container)
@@ -2743,6 +2749,40 @@ internal class OfficeService : IOfficeService, IOfficeSubmissionEmailSave
                     "Office save refused: the copy of canonical {CanonicalId} is stored in the secure container of a {SecureTable}, "
                     + "which has no related document column the create can write; nothing was saved.",
                     canonicalId, container.SecureRecord.EntityLogicalName);
+                return (null, null, SecureCopyPlacementRefusal());
+            }
+
+            // Gate pass 2 (F1): the link to S is written app-only, so the caller's own Read AND AppendTo on S are checked here,
+            // as task 155e checks every record of C's filing. Ids only in the log; the refusals name nothing.
+            if (!TryResolveFilingEntitySet(container.SecureRecord.EntityLogicalName, out var secureEntitySet))
+            {
+                _logger.LogWarning(
+                    "Office save refused: the caller's rights on the secure record that claims canonical {CanonicalId}'s container "
+                    + "(a {SecureTable}) cannot be asked; nothing was saved.",
+                    canonicalId, container.SecureRecord.EntityLogicalName);
+                return (null, null, SecureCopyPlacementRefusal());
+            }
+
+            var rights = await _callerAccess.GetCallerRightsForRecordsOrUnknownAsync(
+                TokenHelper.ExtractBearerTokenOrNull(httpContext),
+                [(secureEntitySet, container.SecureRecord.RecordId)],
+                cancellationToken);
+            var held = rights.Count > 0 ? rights[0] : null;
+            if (held is null)
+            {
+                _logger.LogWarning(
+                    "Office save refused: the caller's rights on secure record {RecordId} (the copy of canonical {CanonicalId} would "
+                    + "be linked to it) could not be read; nothing was saved.",
+                    container.SecureRecord.RecordId, canonicalId);
+                return (null, null, CopyAccessUndecided());
+            }
+
+            if (!held.Value.HasFlag(AccessRights.Read) || !held.Value.HasFlag(AccessRights.AppendTo))
+            {
+                _logger.LogWarning(
+                    "Office save refused: the caller may not link a document to secure record {RecordId} ({Rights}), which the copy "
+                    + "of canonical {CanonicalId} would be linked to; nothing was saved.",
+                    container.SecureRecord.RecordId, held.Value, canonicalId);
                 return (null, null, SecureCopyPlacementRefusal());
             }
 
