@@ -6,7 +6,6 @@ using Sprk.Bff.Api.Infrastructure.Graph;
 using Sprk.Bff.Api.Services.Ai.Tools;
 using Sprk.Bff.Api.Services.Communication;
 using Sprk.Bff.Api.Services.Communication.Access;
-using Sprk.Bff.Api.Services.Communication.Acs;
 using Sprk.Bff.Api.Services.Communication.Channels;
 using Sprk.Bff.Api.Services.Communication.Engine;
 using Sprk.Bff.Api.Services.Communication.Engine.Detectors;
@@ -150,15 +149,15 @@ public static class CommunicationModule
         services.AddSingleton<EmlToHtmlRenderer>();
         services.AddSingleton<MailboxVerificationService>();
 
-        // Channel transport plane: sender/archiver/ingestor seams + ACS identity/thread planes + inbound ingress.
-        AddChannelSenders(services, configuration);
+        // Channel transport plane: the sender/archiver/ingestor seams.
+        AddChannelSenders(services);
 
         // Association Engine: the boundary mapper, the ordered rungs + structural detectors, the gates, and the
         // envelope-only engine + inbound processor.
         AddAssociationEngine(services);
 
         // FR-B3 (task 043): the user-upload ("Save to Spaarke") capture entry point — the email sibling of
-        // IncomingCommunicationProcessor (Graph-webhook) and MessagingIngestor (ACS). Routes a hand-filed email
+        // IncomingCommunicationProcessor (Graph-webhook). Routes a hand-filed email
         // through the SAME Association Engine + enrichment so a saved email becomes an intelligence-bearing
         // sprk_communication, not merely a sprk_document archive. Registered UNCONDITIONALLY (ADR-010 concrete;
         // §10 unconditional DI) — all deps are singletons; OfficeService consumes it best-effort (optional ctor).
@@ -220,7 +219,7 @@ public static class CommunicationModule
         // Participant-index writer (messaging-communication-app-r2 task 050 / FR-08 / ADR-048). Writes the
         // queryable sprk_communicationparticipant junction at MESSAGE grain — one row per (message ×
         // person/address × role {From,To,Cc,Bcc}) — at BOTH persist points: outbound send (CommunicationService)
-        // and inbound capture (email: IncomingCommunicationProcessor; chat: MessagingIngestor). Placement
+        // and inbound capture (email: IncomingCommunicationProcessor). Placement
         // Justification (root §10 / §11): lives inside Services/Communication/ behind the ADR-045 boundary;
         // REUSES the existing email→contact resolver (ICommunicationDataverseService.QueryContactByEmailAsync)
         // that ParticipantCorrelationRung uses — NO new resolver, NO new AI dependency, NO new NuGet (publish-size
@@ -233,10 +232,10 @@ public static class CommunicationModule
         services.AddSingleton<CommunicationParticipantIndexer>();
 
         // Messaging attachment materialization (messaging-communication-app-r1 task 070 / FR-14). The net-new
-        // messaging step that materializes a chat file: ACS/file → SPE (SpeFileStore facade, ADR-007) →
+        // messaging step that materializes a chat file: file → SPE (SpeFileStore facade, ADR-007) →
         // governed sprk_document (sprk_document.sprk_relatedcommunication lookup) → sprk_communicationattachment
-        // intersection, returning the reference the ACS message carries (SPE is the store; binary never on the
-        // ACS message). Enforces CHAT-ATTACHMENT-POLICY.md (25 MB binary cap + MIME allow-list) BEFORE upload,
+        // intersection, returning the reference the message carries (SPE is the store; binary never on the
+        // message). Enforces CHAT-ATTACHMENT-POLICY.md (25 MB binary cap + MIME allow-list) BEFORE upload,
         // rejecting oversize/disallowed with RFC 7807 ProblemDetails (ADR-019). Storage SCHEMA is unchanged —
         // it reuses the SAME sprk_document/sprk_communicationattachment shape the email inbound path writes.
         // Registered UNCONDITIONALLY (ADR-010 / ADR-032 — no feature gate). Scoped to match the Scoped
@@ -360,8 +359,8 @@ public static class CommunicationModule
         // FR-09 / NFR-05). Emits the Layer-C refresh signal at PERSISTENCE for every sprk_communication write —
         // inbound capture (email + messaging) + outbound send (email + messaging), identically — so messaging-r3
         // task 045 consumes ONE spine event instead of wiring its own producer (Owner Clarification). Injected as
-        // an OPTIONAL trailing ctor param into the three persist orchestrators (IncomingCommunicationProcessor,
-        // MessagingIngestor, CommunicationService), each of which calls it AFTER its participant-index step (the
+        // an OPTIONAL trailing ctor param into the two persist orchestrators (IncomingCommunicationProcessor,
+        // CommunicationService), each of which calls it AFTER its participant-index step (the
         // point at which the fan-out junction, thread lookup, and regarding are populated — NOT the raw CreateAsync;
         // see the producer's remarks + notes/024). Placement Justification (root §10 / §11): sits in
         // Services/Communication/ beside its fan-out dependency (task 023) and depends "up" into the Notifications
@@ -375,20 +374,20 @@ public static class CommunicationModule
         // Job handlers + background (hosted) services for the dedicated communication queue + Graph webhook lifecycle.
         AddCommunicationHostedServices(services);
 
-        // Membership derivation + ACS reconcile + Direct 1:1 thread access mechanics.
-        AddMembershipReconciliation(services, configuration);
+        // Membership derivation + Direct 1:1 thread access mechanics.
+        AddMembershipDerivation(services);
 
         return services;
     }
 
     /// <summary>
     /// Channel transport plane (ADR-045 rule 4 / NFR-04): the ICommunicationChannelSender /
-    /// ICommunicationArchiver / ICommunicationChannelIngestor seams (Email + Messaging), the ACS identity +
-    /// thread planes the messaging sender depends on, and the inbound ACS ingress/normalizer/job-handler.
+    /// ICommunicationArchiver / ICommunicationChannelIngestor seams (Email + Messaging; the Message sender is Spaarke-native,
+    /// ADR-046 A1, and the ingestor seam has no implementation).
     /// Behavior-neutral extraction (r3 task 026) — same registrations, lifetimes, and order as the original
     /// inline block.
     /// </summary>
-    private static void AddChannelSenders(IServiceCollection services, IConfiguration configuration)
+    private static void AddChannelSenders(IServiceCollection services)
     {
         // Channel seams (ADR-045 rule 4 / NFR-04). Email is the ONLY R4 implementation of each seam.
         // Registered UNCONDITIONALLY (ADR-010 / ADR-032 — the dispatcher + CommunicationService consume
@@ -400,83 +399,24 @@ public static class CommunicationModule
         services.AddSingleton<ICommunicationArchiver, EmailArchiver>();
         services.AddSingleton<CommunicationChannelDispatcher>();
 
-        // ACS identity plane (FR-03 / task 010): server-side ACS identity creation + `communicationUserId`
-        // ↔ Dataverse mapping + `chat`-scoped token minting. Registered UNCONDITIONALLY (ADR-010 / ADR-032)
-        // via the ACS-owned extension; the CommunicationIdentityClient is built from the DI-injected central
-        // TokenCredential (ADR-028 / NFR-05 — no inline credential, no connection-string key). ACS types stay
-        // inside Services/Communication/ (ADR-045). Consumed by the messaging transport (011/020/051).
-        services.AddAcsIdentityPlane(configuration);
-
-        // ACS thread + membership plane (FR-15 / task 011): server-side chat-thread create (with 30-day
-        // auto-delete retention set at create time) + idempotent, batch-friendly Add/Remove participant
-        // ops. Registered UNCONDITIONALLY (ADR-010 / ADR-032) via the ACS-owned extension; the ChatClient is
-        // built from a chat token rooted in the DI-injected central TokenCredential (ADR-028 / NFR-05 — no
-        // inline credential, no connection-string key). Lazy client construction requires no live ACS
-        // resource at startup. ACS types stay inside Services/Communication/ (ADR-045). Consumed by the
-        // messaging sender (020), membership reconcile (041), and outbound send (051).
-        services.AddAcsThreadPlane();
-
-        // Messaging (ACS Chat) channel seam (messaging-communication-app-r1 task 020 / FR-01). The SECOND
+        // Messaging channel seam (messaging-communication-app-r1 task 020 / FR-01). The SECOND
         // implementation of each ADR-045 seam, keyed to CommunicationType.Message — proving "add a channel
         // by additive keyed registration alone" (NFR-04): the dispatcher's ToDictionary(SupportedType) picks
         // these up with NO change to the dispatch site in CommunicationService, the Association Engine, the
         // enrichment service, the regarding model, or the review UI. Registered UNCONDITIONALLY (ADR-010 /
-        // ADR-032 — the dispatcher consumes them unconditionally; no feature gate). MessagingChannelSender
-        // transmits server-side over ACS Chat using the task-010/011 identity + thread planes registered
-        // above, returning the ACS message id as ProviderMessageId (the echo-dedup key, FR-04);
+        // ADR-032 — the dispatcher consumes them unconditionally; no feature gate). MessagingChannelSender is
+        // the Spaarke-native sender (ADR-046 A1, messaging-communication-app-r4 task 022): it transmits nothing
+        // and depends on no external service.
         // MessagingArchiver emits a chat-transcript artifact archived to SPE via the same
-        // ICommunicationArchiver → SpeFileStore flow as email's .eml (ADR-007). Placed after the ACS planes
-        // because the sender depends on IAcsIdentityService + IAcsThreadService.
+        // ICommunicationArchiver → SpeFileStore flow as email's .eml (ADR-007).
         services.AddSingleton<ICommunicationChannelSender, MessagingChannelSender>();
         services.AddSingleton<ICommunicationArchiver, MessagingArchiver>();
 
-        // Inbound ingestor seam (messaging-communication-app-r1 task 021 / FR-02). The NET-NEW inbound leg of
-        // the ADR-045 channel seams — the counterpart to the sender/archiver legs above, completing the seam
-        // triad ADR-045 STATED but left unbuilt (R4 shipped outbound only; inbound stayed concrete + email-only
-        // via IncomingCommunicationProcessor). MessagingIngestor is the FIRST implementation, keyed to
-        // CommunicationType.Message: it persists an already-normalized inbound ACS message (task 031's normalizer
-        // supplies the NormalizedMessage) as a sprk_communication (Direction=Incoming) record via the canonical
-        // IGenericEntityService, then invokes the SAME ICommunicationEnrichmentService the email inbound path
-        // uses (best-effort, NFR-02) — so inbound capture is channel-agnostic, not forked per channel. Registered
-        // UNCONDITIONALLY (ADR-010 / ADR-032 — the dispatcher's ToDictionary(SupportedType) resolver consumes
-        // ingestors unconditionally; no feature gate). Email inbound stays on IncomingCommunicationProcessor and
-        // is UNCHANGED by this task (no email ingestor registered → ResolveIngestor(Email) throws
-        // CHANNEL_NOT_SUPPORTED by design). The Event Grid ingress (task 030) + Service Bus job + idempotent
-        // dedupe + DLQ (task 031) call INTO this seam's IngestAsync and are NOT registered here.
-        services.AddSingleton<ICommunicationChannelIngestor, MessagingIngestor>();
-
-        // ACS Event Grid inbound ingress (messaging-communication-app-r1 task 030 / FR-02). The transport
-        // boundary that turns ACS chat events (delivered by the per-boundary Event Grid subscription task 012
-        // provisions) into IncomingMessaging jobs on the EXISTING Services/Jobs Service Bus contract — it does
-        // NOT create a second queue/pipeline (ADR-004/036 / root §10). Registered UNCONDITIONALLY (ADR-010 /
-        // ADR-032): the ingress ENDPOINT maps unconditionally (AcsEventGridEndpoints), so its service must
-        // register unconditionally too. The endpoint is thin — validate the Event Grid subscription-validation
-        // handshake + topic-origin allow-list (+ optional shared secret), enqueue, return fast; task 031's job
-        // handler consumes IncomingMessagingJobPayload and owns normalize + persist + dedupe + DLQ. AllowedTopics
-        // is the fail-closed origin control (SECURITY BOUNDARY — an unvalidated/spoofed payload never enqueues).
-        services.AddOptions<AcsEventGridIngressOptions>()
-            .Bind(configuration.GetSection(AcsEventGridIngressOptions.SectionName))
-            .ValidateDataAnnotations()
-            .ValidateOnStart();
-        services.AddSingleton<AcsEventGridIngressService>();
-
-        // Inbound ACS-event normalizer (messaging-communication-app-r1 task 031 / FR-02). The ACS analog of
-        // GraphMessageNormalizer: maps an ACS chat Event Grid event → NormalizedMessage exactly ONCE at the
-        // pipeline boundary (ADR-045) — no Azure.Communication.* type leaks downstream (it reads raw JSON, not
-        // ACS SDK types). Pure mapper, no I/O → singleton (ADR-010), mirroring GraphMessageNormalizer's
-        // registration below. Consumed by IncomingMessagingJobHandler.
-        services.AddSingleton<AcsEventNormalizer>();
-
-        // Inbound ACS-message job handler (messaging-communication-app-r1 task 031 / FR-02, FR-04, NFR-03). The
-        // ACS analog of IncomingCommunicationJobHandler: consumes the IncomingMessaging job task 030 enqueues,
-        // normalizes it (AcsEventNormalizer), and persists it idempotently via the task-021 MessagingIngestor
-        // seam (resolved through CommunicationChannelDispatcher.ResolveIngestor(Message)). Idempotent dedupe on
-        // the ACS message id via the EXISTING IIdempotencyService — Event Grid at-least-once redelivery, genuine
-        // duplicates, and our own outbound echo (task 051) all collapse to exactly one persist. On repeated
-        // failure it returns JobStatus.Poisoned so CommunicationJobProcessor dead-letters the job (ADR-004/036 —
-        // never silently dropped). Registered as a concrete SCOPED type (mirrors IncomingCommunicationJobHandler)
-        // for direct resolution by CommunicationJobProcessor — NO second queue/DLQ/idempotency mechanism (root §10).
-        services.AddScoped<IncomingMessagingJobHandler>();
+        // Inbound ingestor seam (ADR-045 rule 4, ADR-046 A1 rule 3): ICommunicationChannelIngestor stays as the inbound seam for
+        // future channels (Teams/SMS). The Message channel has no ingestor, so none is registered here and the dispatcher's
+        // ResolveIngestor throws CHANNEL_NOT_SUPPORTED for every type until a channel adds one. The ACS Event Grid ingress,
+        // the IncomingMessaging job, the normalizer and the ACS identity/thread planes were removed (messaging-communication-app-r4
+        // task 023): no ACS service, option or credential is registered.
     }
 
     /// <summary>
@@ -634,7 +574,7 @@ public static class CommunicationModule
         // Direction-symmetric thread resolver (messaging-communication-app-r1 task 040 / FR-06). The thread
         // analog of the enrichment orchestrator above: find-or-create a sprk_communicationthread and stamp
         // the sprk_communicationthread lookup, invoked from BOTH the inbound capture path (email:
-        // IncomingCommunicationProcessor; chat: MessagingIngestor) AND the outbound send path
+        // IncomingCommunicationProcessor) AND the outbound send path
         // (CommunicationService) for ALL channels (ADR-045 rule 3). Registered UNCONDITIONALLY (ADR-010 /
         // ADR-032 — the resolver + its per-channel key strategies are consumed unconditionally by all three
         // call sites; no feature gate). Per-channel key extraction sits behind CommunicationType-keyed
@@ -713,27 +653,19 @@ public static class CommunicationModule
     }
 
     /// <summary>
-    /// Membership derivation + ACS reconcile (task 041, FR-07) and Direct 1:1 thread access mechanics
-    /// (task 043). ACS thread membership is a reconciled PROJECTION of Dataverse-derived access, never a
-    /// second ACL. Includes the Lazy&lt;IThreadMembershipDerivationService&gt; that breaks the genuine
-    /// 3-node DI cycle (task 052) and the reconcile job on the existing shared sdap-jobs queue + the
-    /// periodic sweep hosted service (self-gated). Behavior-neutral extraction (r3 task 026) — same
-    /// registrations, lifetimes, and order as the original inline block.
+    /// Membership derivation (task 041, FR-07) and Direct 1:1 thread access mechanics (task 043). Dataverse record
+    /// security is the only access model (ADR-046 A1: the ACS membership reconcile, its job and its sweep were removed by
+    /// r4 task 023). Includes the Lazy&lt;IThreadMembershipDerivationService&gt; that breaks the genuine 3-node DI cycle
+    /// (task 052). Behavior-neutral extraction (r3 task 026) — same registrations, lifetimes, and order as the original
+    /// inline block.
     /// </summary>
-    private static void AddMembershipReconciliation(IServiceCollection services, IConfiguration configuration)
+    private static void AddMembershipDerivation(IServiceCollection services)
     {
         // ────────────────────────────────────────────────────────────────────────────────────────────
-        // task 041 — Membership derivation + ACS reconcile (FR-07). ACS thread membership is a reconciled
-        // PROJECTION of Dataverse-derived access, NEVER a second ACL. Placement Justification (root §10 /
-        // §11): all pieces live inside Services/Communication/ behind the ADR-045 boundary; the reconcile
-        // reuses the EXISTING ADR-004 Service Bus job contract (no second queue/DLQ) and ADR-034 membership
-        // discovery (no new authorization engine). Registered UNCONDITIONALLY (ADR-010); the sweep is
-        // self-gated by an options flag at runtime (not a DI gate → no asymmetric registration).
+        // task 041 — Membership derivation. Placement Justification (root §10 / §11): all pieces live inside
+        // Services/Communication/ behind the ADR-045 boundary; ADR-034 membership discovery is reused (no new
+        // authorization engine). Registered UNCONDITIONALLY (ADR-010).
         services.TryAddSingleton(TimeProvider.System); // task 041 (idempotent — matches other modules)
-        services.AddOptions<MembershipReconcileOptions>() // task 041
-            .Bind(configuration.GetSection(MembershipReconcileOptions.SectionName))
-            .ValidateDataAnnotations()
-            .ValidateOnStart();
         // task 043 — Direct 1:1 thread access mechanics (find-or-create, explicit two-party read, per-message
         // GrantAccess). POA-based (owner ∪ POA share), NOT a new grant table (owner decision 2026-07-16,
         // notes/access-model-decision.md). IDataverseRecordShareService is the ADR-010 testing seam over the
@@ -759,7 +691,7 @@ public static class CommunicationModule
         services.AddSingleton<Sprk.Bff.Api.Infrastructure.Dataverse.DirectMessageOwnerTeam>();
         // field-mapping-server-write-path-r1 task 054 piece 3a — the one step after a message joins a thread (the grant, then the
         // Direct team for a Direct message filed under nothing) and the 1:1 pre-send check. Concrete singleton (ADR-010: one
-        // implementation, no seam needed); CommunicationService and MessagingIngestor take it as an optional dependency.
+        // implementation, no seam needed); CommunicationService takes it as an optional dependency.
         services.AddSingleton<DirectMessageOwnerStep>();
         // field-mapping-server-write-path-r1 task 056b — the private-message gate: the record checks of both participants before a
         // private message is sent, and the one writer of its record reference. Section 11: (1) existing — the probe, the No Access
@@ -771,27 +703,12 @@ public static class CommunicationModule
         // task 041/043 — explicit participant/grant reader. Task 041 registered the ADR-032 Null-Object default
         // (no explicit grants); task 043 replaces it with the REAL Direct-topology reader (owner ∪ POA share).
         // For a Direct thread it returns the two participants; for any non-Direct thread it returns EMPTY, so
-        // Open/record-anchored threads are unaffected. Task 042's private-overlay-grant reader is a FUTURE
-        // registration behind this SAME seam — the derivation + reconcile pick it up with no code change.
+        // Open/record-anchored threads are unaffected. Its only consumer is DeriveAuthorizedSetAsync, which has no
+        // production caller since the ACS reconcile was removed (r4 task 023); kept by decision for a future live channel.
         services.TryAddSingleton<IThreadExplicitParticipantReader, DirectThreadExplicitParticipantReader>(); // task 043
         // task 041 — shared authorized-set contract: authorized = reverse-ADR-034(anchor) ∪ explicit grants.
-        // Task 042's read-filter computes the SAME set; both consume this service so they agree by construction.
+        // Live use: DirectThreadAccessService's record-anchored grant path (DeriveAnchorGranteeUserIdsAsync).
         services.AddSingleton<IThreadMembershipDerivationService, ThreadMembershipDerivationService>(); // task 041
-        // task 041 — audit sink: one entry per ACS membership change (FR-07). Default = structured logging;
-        // a durable sink can replace it behind this seam with no reconcile change.
-        services.AddSingleton<IMembershipReconcileAuditSink, LoggingMembershipReconcileAuditSink>(); // task 041
-        // task 041 — the reconcile core (desired = derived set → ACS MRIs; current = ACS participants;
-        // Add(desired\current), Remove(current\desired); projection-never-exceeds guard; audit per change).
-        services.AddSingleton<IMembershipReconciler, MembershipReconciler>(); // task 041
-        // task 041 — event-driven + sweep enqueue entry point (best-effort, NFR-02). Consumed by 042/043 for
-        // event-driven reconcile and by the sweep below.
-        services.AddSingleton<MembershipReconcileEnqueuer>(); // task 041
-        // task 041 — reconcile job on the EXISTING shared sdap-jobs queue (ServiceBusJobProcessor resolves it
-        // by JobType via GetServices<IJobHandler>()). Reuses ADR-004/036 idempotency/retry/DLQ.
-        services.AddSingleton<IJobHandler, MembershipReconcileJob>(); // task 041
-        // task 041 — periodic eventual-consistency sweep (design §8.4). Self-gated by
-        // Communication:MembershipReconcile:SweepEnabled (default off — event-driven is the primary path).
-        services.AddHostedService<MembershipReconcileSweepService>(); // task 041
         // ────────────────────────────────────────────────────────────────────────────────────────────
     }
 }

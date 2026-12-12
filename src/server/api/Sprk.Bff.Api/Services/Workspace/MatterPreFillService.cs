@@ -11,49 +11,45 @@ namespace Sprk.Bff.Api.Services.Workspace;
 
 /// <summary>
 /// Service that orchestrates matter AI pre-fill: extracts text from the uploaded files in memory,
-/// invokes the AI Playbook platform for structured matter field extraction, and
+/// runs the Action bound to the <c>matter-pre-fill</c> Binding for structured matter field extraction, and
 /// returns a PreFillResponse.
 /// </summary>
 /// <remarks>
 /// Follows refined ADR-013 (2026-05-20, task 046): AI analysis via the
 /// <see cref="IWorkspacePrefillAi"/> public facade — no direct injection of
-/// AI-internal orchestration or completion-client types. Extraction prompts
-/// remain configured as playbook Skills in Dataverse (the facade wraps the same
-/// underlying orchestrator; only the injected type changes).
+/// AI-internal orchestration or completion-client types. The extraction prompt and output
+/// schema live on the bound Action (ACT-023) in Dataverse.
 ///
 /// Uploaded files are not stored: text is extracted in memory. (An optional SPE staging container was configured by
 /// no environment and was retired by customer-provisioning-orchestration-r1 task 227f.)
 /// </remarks>
 public sealed class MatterPreFillService
 {
+    /// <summary>
+    /// Stable reason code (prefix of <see cref="PreFillResponse.DebugRawAiResponse"/>) for a <c>matter-pre-fill</c>
+    /// Binding that names no Action, or no enabled Binding at all.
+    /// </summary>
+    public const string NotConfiguredReasonCode = "ACTION_NOT_CONFIGURED";
+
     private readonly ITextExtractor _textExtractor;
-    private readonly IPlaybookLookupService _playbookLookup;
     private readonly IConsumerRoutingService _consumerRouting;
     private readonly IWorkspacePrefillAi? _prefillAi;
     private readonly ILogger<MatterPreFillService> _logger;
 
-    // R7 Wave 12 Phase D + Wave 12.3 (2026-07-02): Linear AI Consumer dispatch. When the
-    // sprk_playbookconsumer routing row for ConsumerTypes.MatterPreFill has sprk_action
-    // populated, AnalyzeFilesAsync routes through the Linear path via
-    // IWorkspacePrefillAi.RunPrefillActionAsync (the PublicContracts facade that wraps
-    // IActionResolver + IActionRunner per ADR-013 / BFF §10 bullet 3) instead of the
-    // Playbook Engine — no AI-internal primitive is injected into this CRUD service.
-
-    // FR-P3-01 hard cutover (ai-architecture-redesign-r1 task 040): the sprk_playbookconsumer
-    // Binding routing table — queried through
-    // IConsumerRoutingService.ResolveAsync(ConsumerTypes.MatterPreFill, ...) — is the ONLY
-    // playbook-resolution source. The legacy typed-options config fallback (FR-1R-05/FR-1R-06
-    // deprecation window) was DELETED per NFR-08: no shims, no deprecation windows. When
-    // routing returns null the service fails cleanly with a ROUTING_MISSING empty response —
-    // the operator must seed the Binding row.
+    // Pre-fill runs only as a prompted Action in request (spaarke-ai-platform-consolidation-r1
+    // task 065, FR-28): the sprk_playbookconsumer Binding for ConsumerTypes.MatterPreFill names
+    // the Action (sprk_action), resolved through IConsumerRoutingService.ResolveActionAsync and
+    // run through IWorkspacePrefillAi.RunPrefillActionAsync (the PublicContracts facade that wraps
+    // IActionResolver + IActionRunner per ADR-013 / BFF §10 bullet 3). The node-engine fallback
+    // is gone (ADR-039): a Binding with no Action, or no enabled Binding, returns the empty
+    // ACTION_NOT_CONFIGURED response — the operator must bind the Action on the Binding row.
     //
     // FR-05 (chat-routing-redesign-r1 task 016 / Pattern A — historical): the prior
     // hardcoded "Create New Matter Pre-Fill" playbook GUID
     // (2d660cad-d418-f111-8343-7ced8d1dc988) was removed in Phase 1.
     //
     // NFR-07 BINDING preserved: pre-fill flow signature, 45s timeout, useAiPrefill
-    // consumer contract, and $choices output shape are unchanged — only the
-    // internal playbook-ID resolution mechanism has changed.
+    // consumer contract, and $choices output shape are unchanged.
 
     // Supported MIME types for the pre-fill endpoint.
     // .eml (message/rfc822): email-communication-intelligence-r2 task 064 (E1c) — an archived
@@ -82,13 +78,11 @@ public sealed class MatterPreFillService
 
     public MatterPreFillService(
         ITextExtractor textExtractor,
-        IPlaybookLookupService playbookLookup,
         IConsumerRoutingService consumerRouting,
         ILogger<MatterPreFillService> logger,
         IWorkspacePrefillAi? prefillAi = null)
     {
         _textExtractor = textExtractor ?? throw new ArgumentNullException(nameof(textExtractor));
-        _playbookLookup = playbookLookup ?? throw new ArgumentNullException(nameof(playbookLookup));
         _consumerRouting = consumerRouting ?? throw new ArgumentNullException(nameof(consumerRouting));
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
         _prefillAi = prefillAi; // Nullable: AI feature flags may be disabled. RequireAi() throws at use site.
@@ -151,11 +145,12 @@ public sealed class MatterPreFillService
     }
 
     /// <summary>
-    /// Extracts text from the uploaded documents in memory, invokes the AI Playbook platform for structured matter
+    /// Extracts text from the uploaded documents in memory, runs the bound pre-fill Action for structured matter
     /// field extraction, and returns a PreFillResponse.
     ///
     /// On AI timeout or service unavailability, returns an empty PreFillResponse with confidence=0
-    /// rather than propagating an error (graceful degradation as per spec).
+    /// rather than propagating an error (graceful degradation as per spec). With no Action bound,
+    /// returns the empty <see cref="NotConfiguredReasonCode"/> response without calling AI.
     /// </summary>
     public async Task<PreFillResponse> AnalyzeFilesAsync(
         IFormFileCollection files,
@@ -185,32 +180,31 @@ public sealed class MatterPreFillService
             "Text extraction complete. TotalChars={TotalChars}. RequestId={RequestId}",
             combinedText.Length, requestId);
 
-        // --- Step 2: Invoke AI for structured extraction ---
-        // R7 Wave 12 Phase D + Wave 12.3 (2026-07-02): Linear AI Consumer dispatch. When the
-        // sprk_playbookconsumer routing row for ConsumerTypes.MatterPreFill has sprk_action
-        // populated, route through the code-defined path (IWorkspacePrefillAi.RunPrefillActionAsync,
-        // the PublicContracts facade wrapping IActionResolver + IActionRunner) rather than the
-        // Playbook Engine. Preserves the existing PreFillResponse contract + all ParseAiResponse
-        // fallbacks. Fall-through to ExtractFieldsViaPlaybookAsync preserves engine dispatch when
-        // the sprk_action lookup is empty.
-        var linearActionId = (_prefillAi != null)
-            ? await _consumerRouting.ResolveActionAsync(ConsumerTypes.MatterPreFill, cancellationToken: cancellationToken)
-                .ConfigureAwait(false)
-            : null;
-        if (linearActionId.HasValue && linearActionId.Value != Guid.Empty)
+        // --- Step 2: Run the bound pre-fill Action for structured extraction ---
+        // Task 065 (FR-28): the Action named on the matter-pre-fill Binding is the only pre-fill
+        // path. No Action bound (or no enabled Binding) is a configuration gap, not an engine run.
+        var actionId = await _consumerRouting
+            .ResolveActionAsync(ConsumerTypes.MatterPreFill, cancellationToken: cancellationToken)
+            .ConfigureAwait(false);
+        if (actionId is null || actionId.Value == Guid.Empty)
         {
-            return await ExtractFieldsViaLinearAsync(combinedText, requestId, httpContext, cancellationToken);
+            _logger.LogWarning(
+                "Matter pre-fill not configured: no Action bound for consumerType '{ConsumerType}'. " +
+                "Outcome={Outcome}. RequestId={RequestId}",
+                ConsumerTypes.MatterPreFill, NotConfiguredReasonCode, requestId);
+            return PreFillResponse.Empty(
+                $"{NotConfiguredReasonCode}: no Action bound to an enabled sprk_playbookconsumer row for consumerType 'matter-pre-fill'");
         }
 
-        return await ExtractFieldsViaPlaybookAsync(combinedText, requestId, httpContext, cancellationToken);
+        return await ExtractFieldsViaLinearAsync(combinedText, requestId, httpContext, cancellationToken);
     }
 
     /// <summary>
-    /// R7 Wave 12 Phase D — Linear AI Consumer path for Matter Prefill. Resolves + runs the
+    /// Linear AI Consumer path for Matter Prefill (R7 Wave 12 Phase D). Resolves + runs the
     /// bound Action via the <see cref="IWorkspacePrefillAi.RunPrefillActionAsync"/> facade
     /// (PublicContracts — ADR-013 / BFF §10 bullet 3) instead of injecting the Linear AI
-    /// Consumer primitives directly. Emits the same <see cref="PreFillResponse"/> contract by
-    /// feeding the raw JSON through the existing <see cref="ParseAiResponse"/> (which handles
+    /// Consumer primitives directly. Emits the <see cref="PreFillResponse"/> contract by
+    /// feeding the raw JSON through <see cref="ParseAiResponse"/> (which handles
     /// the direct-schema / entity-extraction / partial-JSON fallbacks the wizard client depends on).
     /// </summary>
     private async Task<PreFillResponse> ExtractFieldsViaLinearAsync(
@@ -219,7 +213,7 @@ public sealed class MatterPreFillService
         HttpContext httpContext,
         CancellationToken cancellationToken)
     {
-        // Truncate to ~80KB to mirror ExtractFieldsViaPlaybookAsync's guard.
+        // Truncate to ~80KB (roughly 20K tokens) to avoid excessive token usage.
         const int maxTextChars = 80_000;
         if (documentText.Length > maxTextChars)
         {
@@ -241,7 +235,7 @@ public sealed class MatterPreFillService
                 "Invoking Linear Matter Prefill action. TextLength={TextLength}, RequestId={RequestId}",
                 documentText.Length, requestId);
 
-            var jsonElement = await _prefillAi!.RunPrefillActionAsync(
+            var jsonElement = await RequireAi().RunPrefillActionAsync(
                 ConsumerTypes.MatterPreFill,
                 documentText,
                 "matter-prefill-input",
@@ -327,173 +321,6 @@ public sealed class MatterPreFillService
             filesExtracted, filesFailed, filesSkipped, files.Count, requestId);
 
         return allExtractedText.ToString();
-    }
-
-    /// <summary>
-    /// Invokes the AI Playbook platform for structured matter field extraction.
-    /// The playbook's extraction node (configured with a Skill prompt in Dataverse) handles
-    /// the AI prompt and JSON schema — no hardcoded prompts in this code.
-    ///
-    /// Extracted text is passed via DocumentContext.ExtractedText (required by AiAnalysisNodeExecutor)
-    /// (not repeated in UserContext, which is the run's user focus). Files haven't been registered as sprk_document records yet
-    /// (pre-fill happens before matter creation), so DocumentId uses the requestId.
-    /// </summary>
-    private async Task<PreFillResponse> ExtractFieldsViaPlaybookAsync(
-        string documentText,
-        Guid requestId,
-        HttpContext httpContext,
-        CancellationToken cancellationToken)
-    {
-        // Truncate to ~80KB to avoid excessive token usage (roughly 20K tokens)
-        const int maxTextChars = 80_000;
-        if (documentText.Length > maxTextChars)
-        {
-            _logger.LogDebug(
-                "Truncating combined text from {Original} to {Truncated} chars. RequestId={RequestId}",
-                documentText.Length, maxTextChars, requestId);
-            documentText = documentText[..maxTextChars] + "\n\n[... content truncated ...]";
-        }
-
-        // FR-P3-01 hard cutover (ai-architecture-redesign-r1 task 040): the playbook is resolved
-        // EXCLUSIVELY via IConsumerRoutingService.ResolveAsync(ConsumerTypes.MatterPreFill),
-        // which queries sprk_playbookconsumer with 5-min TTL (ADR-014). The legacy typed-options
-        // config fallback was DELETED per NFR-08 — routing null is a clean, terminal miss.
-        // Hardening (code-review S-5): ConsumerTypes.MatterPreFill is the compile-time
-        // constant — never use a literal string.
-        //
-        // NFR-07 BINDING preserved: the 45s timeout below, useAiPrefill consumer contract, and
-        // $choices output schema are unchanged — only the internal routing mechanism has been
-        // migrated.
-        Guid? routedPlaybookId = await _consumerRouting
-            .ResolveAsync(ConsumerTypes.MatterPreFill, cancellationToken: cancellationToken)
-            .ConfigureAwait(false);
-
-        if (routedPlaybookId is null)
-        {
-            _logger.LogError(
-                "Routing table has no enabled sprk_playbookconsumer row for consumerType " +
-                "'{ConsumerType}'; seed the row — no config fallback exists per FR-P3-01. " +
-                "RequestId={RequestId}",
-                ConsumerTypes.MatterPreFill, requestId);
-            return PreFillResponse.Empty(
-                "ROUTING_MISSING: no enabled sprk_playbookconsumer row for consumerType 'matter-pre-fill'");
-        }
-
-        string configuredPlaybookId = routedPlaybookId.Value.ToString();
-
-        Guid playbookId;
-        try
-        {
-            var playbook = await _playbookLookup
-                .GetByIdAsync(configuredPlaybookId, cancellationToken)
-                .ConfigureAwait(false);
-            playbookId = playbook.Id;
-        }
-        catch (Exception ex)
-        {
-            _logger.LogError(ex,
-                "Failed to resolve matter pre-fill playbook by stable ID '{StableId}'. " +
-                "RequestId={RequestId}",
-                configuredPlaybookId, requestId);
-            return PreFillResponse.Empty(
-                $"PLAYBOOK_LOOKUP_FAILED: {ex.Message}");
-        }
-
-        _logger.LogInformation(
-            "Invoking playbook for matter field extraction. PlaybookId={PlaybookId}, " +
-            "TextLength={TextLength}, RequestId={RequestId}",
-            playbookId, documentText.Length, requestId);
-
-        try
-        {
-            using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-            timeoutCts.CancelAfter(TimeSpan.FromSeconds(45));
-
-            var request = new PlaybookRunRequest
-            {
-                PlaybookId = playbookId,
-                DocumentIds = [],
-                // UserContext (#3268) is the run's user focus and now reaches the prompt: the extracted text is already the document
-                // (Document.ExtractedText below), so it is not repeated there.
-                Document = new DocumentContext
-                {
-                    DocumentId = requestId,
-                    Name = "Pre-fill upload",
-                    ExtractedText = documentText,
-                },
-                Parameters = new Dictionary<string, string>
-                {
-                    ["entity_type"] = "matter",
-                    ["extraction_mode"] = "pre-fill"
-                }
-            };
-
-            // Consume the playbook SSE stream and collect the final node outputs
-            string? preFillJson = null;
-            double confidence = 0;
-
-            await foreach (var evt in RequireAi().ExecutePlaybookAsync(request, httpContext, timeoutCts.Token))
-            {
-                // Look for the completed node output that contains pre-fill data
-                if (evt.Type == PlaybookEventType.NodeCompleted && evt.NodeOutput != null)
-                {
-                    // Check if this node's output contains structured pre-fill data
-                    if (evt.NodeOutput.StructuredData.HasValue)
-                    {
-                        preFillJson = evt.NodeOutput.StructuredData.Value.GetRawText();
-                        confidence = evt.NodeOutput.Confidence ?? 0;
-
-                        _logger.LogDebug(
-                            "Received pre-fill data from node '{NodeName}'. Confidence={Confidence}. " +
-                            "RequestId={RequestId}",
-                            evt.NodeName, confidence, requestId);
-                    }
-                    // Fall back to text content if no structured data
-                    else if (!string.IsNullOrWhiteSpace(evt.NodeOutput.TextContent))
-                    {
-                        preFillJson = evt.NodeOutput.TextContent;
-                        confidence = evt.NodeOutput.Confidence ?? 0;
-                    }
-                }
-
-                if (evt.Type == PlaybookEventType.RunFailed)
-                {
-                    _logger.LogWarning(
-                        "Playbook execution failed for pre-fill. Error={Error}. RequestId={RequestId}",
-                        evt.Error, requestId);
-                    return PreFillResponse.Empty($"PLAYBOOK_FAILED: {evt.Error}");
-                }
-            }
-
-            if (string.IsNullOrWhiteSpace(preFillJson))
-            {
-                _logger.LogWarning(
-                    "Playbook completed but no pre-fill data was produced. RequestId={RequestId}",
-                    requestId);
-                return PreFillResponse.Empty("PLAYBOOK_NO_OUTPUT: completed but no structured/text data");
-            }
-
-            _logger.LogInformation(
-                "Playbook extraction complete. ResponseLength={Length}, Confidence={Confidence}. " +
-                "RequestId={RequestId}",
-                preFillJson.Length, confidence, requestId);
-
-            return ParseAiResponse(preFillJson, confidence, requestId);
-        }
-        catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
-        {
-            _logger.LogWarning(
-                "Playbook pre-fill request timed out after 45s. Returning empty response. RequestId={RequestId}",
-                requestId);
-            return PreFillResponse.Empty("TIMEOUT: playbook timed out after 45s");
-        }
-        catch (Exception ex)
-        {
-            _logger.LogError(ex,
-                "Playbook pre-fill call failed. Returning empty response. RequestId={RequestId}",
-                requestId);
-            return PreFillResponse.Empty($"EXCEPTION: {ex.Message}");
-        }
     }
 
     /// <summary>

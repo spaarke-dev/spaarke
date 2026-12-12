@@ -56,7 +56,7 @@ After deciding, load the matching samples:
 
 | Runtime | Samples to study |
 |---|---|
-| Agent Framework | `knowledge/agent-framework/dotnet/samples/01-get-started/02_add_tools/` (tool calling), `02-agents/Agents/Agent_Step05_Observability/` (OTel), `03-workflows/Orchestration/Handoff/` (handoffs), `03-workflows/_StartHere/01_Streaming/` (streaming) |
+| Agent Framework | `knowledge/agent-framework/dotnet/samples/01-get-started/02_add_tools.cs` (tool calling), `02-agents/Agents/Agent_Step05_Observability/` (OTel), `03-workflows/Orchestration/Handoff/` (handoffs), `03-workflows/_StartHere/01_Streaming/` (streaming) |
 | Foundry Agent Service | `knowledge/foundry-agent-service/samples/mcp-tool-binding/` (canonical MCP binding), `samples/mcp-approval-gate/` (HITL approval), `samples/semantic-kernel-mcp/` (alternative via SK) |
 | Foundry IQ | `knowledge/foundry-iq/samples/kb-over-ai-search/` (KB over Search), `kb-over-blob-and-web/` (Blob source), `kb-with-sharepoint-remote/` (SP remote KS), `agent-grounding-wiring/` (wiring into agent config) |
 

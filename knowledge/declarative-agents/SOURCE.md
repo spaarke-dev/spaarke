@@ -30,7 +30,7 @@ Senior engineers reviewing both folders should treat them as a single curated bo
 
 | Repo | Commit SHA | Clone URL | Notes |
 |---|---|---|---|
-| `pnp/copilot-pro-dev-samples` | `f70c9087d2dff8abca2d31aaae61e4d2727c7df4` | `https://github.com/pnp/copilot-pro-dev-samples` | Same repo `m365-copilot/` pulled from. Selected three *different* samples here. See "Directive override" below. |
+| `pnp/copilot-pro-dev-samples` | `4a9649587374b93ac9c1b09ab4b83754fb6ee820` | `https://github.com/pnp/copilot-pro-dev-samples` | Same repo `m365-copilot/` pulled from. Selected three *different* samples here. See "Directive override" below. |
 
 ### Directive override
 
@@ -119,9 +119,9 @@ Schema version: declarative agent `v1.2`. (The sample predates `v1.6`; the `WebS
 
 | File | Source URL | Fetched |
 |---|---|---|
-| `docs/declarative-agent-manifest.md` | `https://learn.microsoft.com/en-us/microsoft-365/copilot/extensibility/declarative-agent-manifest` | 2026-05-14 |
-| `docs/agent-builder-add-knowledge.md` | `https://learn.microsoft.com/en-us/microsoft-365/copilot/extensibility/agent-builder-add-knowledge` | 2026-05-14 |
-| `docs/declarative-agent-architecture.md` | `https://learn.microsoft.com/en-us/microsoft-365/copilot/extensibility/declarative-agent-architecture` | 2026-05-14 |
+| `docs/declarative-agent-manifest.md` | `https://learn.microsoft.com/en-us/microsoft-365/copilot/extensibility/declarative-agent-manifest-1.9` | 2026-12-11 |
+| `docs/agent-builder-add-knowledge.md` | `https://learn.microsoft.com/en-us/plugins/agent-builder-add-knowledge` | 2026-12-11 |
+| `docs/declarative-agent-architecture.md` | `https://learn.microsoft.com/en-us/plugins/declarative-agent-architecture` | 2026-12-11 |
 
 All three fetched cleanly; no 404s. The manifest doc states the **current latest schema is v1.7**, and the page Microsoft serves at the `/declarative-agent-manifest` URL describes **v1.6** (it forwards to `declarative-agent-manifest-1.6` in the canonical URL). At next refresh, also fetch `declarative-agent-manifest-1.7` to capture the latest field set.
 
@@ -133,3 +133,12 @@ All three fetched cleanly; no 404s. The manifest doc states the **current latest
 - **No MVP-authored samples curated.** `gh search` against the suggested MVP usernames (`garrytrinder`, `waldekmastykarz`, `bobgerman`) returned no `declarative`-named repos. We did not exhaust the MVP space — a more thorough search at next refresh could surface community patterns (especially around MCP tool composition and admin-approval automation). Suggested searches for next refresh: `gh search repos "declarative agent" --owner pnp --limit 50`, plus the Office 365 Engineering Tooling MVP list at `https://mvp.microsoft.com/`.
 - **Embedded knowledge sample not curated.** The directive's NOTES.md guidance includes "knowledge source types: ... embedded files". The Microsoft Learn manifest doc notes embedded knowledge is **not yet available** as of the v1.6 schema. No PnP sample exercises this capability today.
 - **Admin approval re-approval triggers not directly demonstrated in code.** No sample manifests this concern — it is purely a tenant-admin / Teams Admin Center concern. Annotate from operations experience when reviewing.
+
+---
+
+## Refresh 2026-12-11
+
+Re-cloned `pnp/copilot-pro-dev-samples` at `4a9649587374b93ac9c1b09ab4b83754fb6ee820`. Outcome: **docs substantive, samples cosmetic** (all curated sample files identical apart from earlier Step 2.6 edits).
+
+- Docs re-fetched (3). The manifest page is now the versioned **schema 1.9** page (`declarative-agent-manifest-1.9`; adds `agent_skills` and a `Fabric` capability over 1.8). `agent-builder-add-knowledge` and `declarative-agent-architecture` are now served under `learn.microsoft.com/en-us/plugins/...`.
+- `NOTES.md` flagged with a REVIEW callout (schema version).

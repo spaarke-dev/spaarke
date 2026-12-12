@@ -28,7 +28,7 @@ The design principle throughout: **matching is best-effort and non-fatal** — a
 | Envelope boundary | `Services/Communication/Engine/GraphMessageNormalizer.cs`, `Services/Communication/Models/NormalizedMessage.cs` |
 | Status mapping / auto-file | `Services/Communication/Engine/AssociationStatusMapper.cs`, `Services/Communication/Engine/AutoFileGate.cs` |
 | Channel seams | `Services/Communication/Channels/` |
-| Messaging channel (ACS Chat) — second channel | `Services/Communication/Channels/MessagingChannelSender.cs`, `MessagingArchiver.cs`, `MessagingIngestor.cs`, `Services/Communication/Acs/` (see §9) |
+| Messaging channel — second channel (Spaarke-native since r4; the ACS code was removed) | `Services/Communication/Channels/MessagingChannelSender.cs`, `MessagingArchiver.cs` (see §9) |
 | Suggestion endpoint | `Api/CommunicationEndpoints.cs` (`POST /api/communications/{id}/suggest-associations`) |
 | Inbound orchestration | `Services/Communication/IncomingCommunicationProcessor.cs` |
 
@@ -170,6 +170,8 @@ These make the ladder observable per message without exposing message content.
 ---
 
 ## 9. The messaging channel (ACS Chat) — second channel as-built
+
+> **Amended by messaging-communication-app-r4 (ADR-046 A1, tasks 022 and 023): the ACS transport is gone.** The Message channel is Spaarke-native: `MessagingChannelSender` transmits nothing and returns no provider ids, the send persists exactly one `sprk_communication` and a failed create fails the send (503 `sdap.communication.message_not_saved`), and there is no inbound transport (no Event Grid ingress, no `IncomingMessaging` job, no `MessagingIngestor`; the `ICommunicationChannelIngestor` seam stays with no implementation). Removed with it: `Services/Communication/Acs/**`, the ACS identity and thread planes, the Event Grid endpoint `POST /api/communications/acs/eventgrid` (retired, pinned by `AcsEventGridRouteRetirementTests`), the membership reconcile job and sweep, and the per-boundary ACS provisioning plan. Access is Dataverse security only (shares), not a projection onto an ACS thread. `sprk_acsmessageid`, `sprk_acsthreadid`, `sprk_communicationuserid` and `sprk_communicationchannelref` stay as readable history. **Read §9.1 and §9.3 to §9.5 below as the r1 design that was removed; §9.2 (thread model) and the thread resolver still describe live behaviour except where they name ACS.**
 
 **Codified in [ADR-046](../../.claude/adr/ADR-046-acs-messaging-channel.md)** (concise; full: [`docs/adr/ADR-046-acs-messaging-channel.md`](../adr/ADR-046-acs-messaging-channel.md)). Messaging is not a new subsystem — it is the second provider on the ADR-045 process (§8), proving the channel-seam abstraction against a genuinely different transport and completing the **inbound ingestor seam** ADR-045 asserted but left unbuilt. It also adds the platform's first **first-class thread model**, which email retroactively adopts (§9.2). **Azure Communication Services (ACS) Chat is the transport; `sprk_communication` remains the sole system of record.**
 

@@ -8,7 +8,7 @@ namespace Sprk.Bff.Api.Services.Communication.Models;
 /// <remarks>
 /// <para>
 /// <see cref="FromResolved"/> lets a caller that ALREADY holds the sender's typed identity (e.g. the
-/// outbound ACS MESSAGE path resolves its sender to a <see cref="ParticipantReference.SystemUser"/> from
+/// outbound MESSAGE path resolves its sender to a <see cref="ParticipantReference.SystemUser"/> from
 /// the authenticated <c>oid</c>) supply it directly, so the indexer sets <c>sprk_systemuser</c> WITHOUT a
 /// redundant lookup. Every other address is resolved by REUSING the existing email→contact resolver
 /// (<c>ICommunicationDataverseService.QueryContactByEmailAsync</c>) — no second resolver (ADR-048 rule 5).
@@ -16,12 +16,12 @@ namespace Sprk.Bff.Api.Services.Communication.Models;
 /// </remarks>
 public sealed class CommunicationParticipantSet
 {
-    /// <summary>The sender address (role = From). May be an email or a channel identifier (e.g. an ACS MRI).</summary>
+    /// <summary>The sender address (role = From). May be an email or a channel identifier (e.g. a channel identifier).</summary>
     public string? FromAddress { get; init; }
 
     /// <summary>
     /// A pre-resolved typed identity for <see cref="FromAddress"/> when the caller already holds it
-    /// (e.g. the ACS message sender resolved to a <c>systemuser</c>). When null the From address is resolved
+    /// (e.g. the Message sender resolved to a <c>systemuser</c>). When null the From address is resolved
     /// via the shared email→contact resolver like every other address.
     /// </summary>
     public ParticipantReference? FromResolved { get; init; }

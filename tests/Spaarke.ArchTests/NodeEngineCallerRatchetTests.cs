@@ -27,8 +27,9 @@ namespace Spaarke.ArchTests;
 /// <para><b>Known limit (K1).</b> A call chosen at run time by reflection or by a late binder is not a method reference
 /// and is not seen; only deliberately adversarial code reaches it.</para>
 ///
-/// <para><b>Enforced by:</b> this guard (ArchTest ratchet, blocking tier). Tasks 065 and 066 delete their entries; 064 and r2
-/// delete the rest.</para>
+/// <para><b>Enforced by:</b> this guard (ArchTest ratchet, blocking tier). Task 066 deleted its entry. Task 065 moved pre-fill
+/// off the engine, but <c>WorkspacePrefillAi</c> stays for the AI summary (r2), so pre-fill's own tests keep it off; 064 and
+/// r2 delete the rest.</para>
 /// </summary>
 public sealed class NodeEngineCallerRatchetTests
 {
@@ -58,15 +59,13 @@ public sealed class NodeEngineCallerRatchetTests
         ["Sprk.Bff.Api.Services.Ai.AnalysisOrchestrationService"] =
             "legacy orchestrator and the engine call each other (design §4); moves with the node-engine retirement (r2, #3663)",
         ["Sprk.Bff.Api.Services.Ai.PublicContracts.WorkspacePrefillAi"] =
-            "matter and project pre-fill facade; task 065 moves pre-fill off the node engine",
+            "ExecutePlaybookAsync for the AI summary (WorkspaceAiService); moves with the node-engine retirement (r2, #3663)",
         ["Sprk.Bff.Api.Services.Ai.Insights.InsightsOrchestrator"] =
             "the Insights pipelines OQ-2 left on the engine (person and system runs); moves with the node-engine retirement (r2, #3663)",
         ["Sprk.Bff.Api.Services.Ai.PlaybookSchedulerJob"] =
             "scheduled playbook runs (system); task 064 moves scheduled runs onto the BFF runner",
         ["Sprk.Bff.Api.Services.Ai.PlaybookRuns.DetachedPlaybookRunner"] =
             "Copilot spaarke_run_playbook person run (detached runner); moves with the node-engine retirement (r2, #3663)",
-        ["Sprk.Bff.Api.Services.Ai.AppOnlyAnalysisService"] =
-            "non-default playbook-name fallback branch (design §4, mostly dead); task 066 removes the profile engine fallback",
     };
 
     // =============================================================================================

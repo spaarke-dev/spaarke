@@ -17,7 +17,7 @@ namespace Sprk.Bff.Api.Tests.Services.Communication;
 /// <para>
 /// Tests for <see cref="ThreadResolver"/> — the shared, direction-symmetric, channel-agnostic thread
 /// find-or-create seam invoked by BOTH inbound capture (email = <c>IncomingCommunicationProcessor</c>,
-/// chat = <c>MessagingIngestor</c>) AND outbound send (<c>CommunicationService</c>).
+/// (the chat ingestor was removed with ACS, r4 task 023) AND outbound send (<c>CommunicationService</c>).
 /// </para>
 /// <para>
 /// <b>CHARACTERIZATION region</b> pins the R1 behavior that task 070 (FR-09) MUST preserve while editing
@@ -88,15 +88,13 @@ public class ThreadResolverTests
     private static ThreadResolutionRequest Request(
         CommunicationType channel = CommunicationType.Email,
         Guid? communicationId = null,
-        string? subject = null,
-        string? acsThreadId = null) =>
+        string? subject = null) =>
         new()
         {
             CommunicationId = communicationId ?? Guid.NewGuid(),
             ChannelType = channel,
             Direction = CommunicationDirection.Outgoing,
             Message = new NormalizedMessage { Direction = CommunicationDirection.Outgoing, Subject = subject },
-            AcsThreadId = acsThreadId,
         };
 
     /// <summary>Sets up the regarding read (columns include the denormalized regarding pointer).</summary>
@@ -297,7 +295,7 @@ public class ThreadResolverTests
     {
         // Tier 2: message with a resolved regarding but no groupable Tier-1 key → lazily create the ONE
         // per-record default thread, marked sprk_isdefaultthread, and join it.
-        var request = Request(CommunicationType.Message, acsThreadId: null); // Message + no ACS id → SKIP
+        var request = Request(CommunicationType.Message); // Message + no channel key → SKIP
         var matterId = Guid.NewGuid();
         var communication = new DataverseEntity("sprk_communication") { Id = request.CommunicationId };
         SetMessageRegarding(communication, "sprk_matter", matterId, "Acme v Widgets");
@@ -329,7 +327,7 @@ public class ThreadResolverTests
     {
         // Tier 2 idempotency: a SECOND orphan for the same record finds the existing default and JOINs it —
         // no duplicate default thread is created (ONE per record).
-        var request = Request(CommunicationType.Message, acsThreadId: null);
+        var request = Request(CommunicationType.Message);
         var matterId = Guid.NewGuid();
         var communication = new DataverseEntity("sprk_communication") { Id = request.CommunicationId };
         SetMessageRegarding(communication, "sprk_matter", matterId);
@@ -382,7 +380,7 @@ public class ThreadResolverTests
     {
         // #1629: a user marked their own thread as a default and set its pair (plain text) to matter X while its typed
         // lookup names their own matter A. A message filed under X must not be drawn into that thread.
-        var request = Request(CommunicationType.Message, acsThreadId: null);
+        var request = Request(CommunicationType.Message);
         var matterX = Guid.NewGuid();
         var matterA = Guid.NewGuid();
         var communication = new DataverseEntity("sprk_communication") { Id = request.CommunicationId };
@@ -411,7 +409,7 @@ public class ThreadResolverTests
     public async Task ResolveAndAssignThreadAsync_Tier2_JoinsTheDefaultWhoseTypedLookupRepeatsThePair()
     {
         // The legitimate per-record default (typed lookup + the same pair) is still found and joined.
-        var request = Request(CommunicationType.Message, acsThreadId: null);
+        var request = Request(CommunicationType.Message);
         var matterX = Guid.NewGuid();
         var communication = new DataverseEntity("sprk_communication") { Id = request.CommunicationId };
         SetMessageRegarding(communication, "sprk_matter", matterX);
@@ -433,7 +431,7 @@ public class ThreadResolverTests
     public async Task ResolveAndAssignThreadAsync_Tier2_NeverJoinsAnInactiveDefault_ItCreatesAnActiveOne()
     {
         // Task 129 behaviour review F3: a deactivated default is on no panel — a message joined to it would be hidden.
-        var request = Request(CommunicationType.Message, acsThreadId: null);
+        var request = Request(CommunicationType.Message);
         var matterX = Guid.NewGuid();
         var communication = new DataverseEntity("sprk_communication") { Id = request.CommunicationId };
         SetMessageRegarding(communication, "sprk_matter", matterX);
@@ -458,7 +456,7 @@ public class ThreadResolverTests
     {
         // #1629 F-B: a default thread with project P (and pair P) PLUS matter M, a matter the owner belongs to. ThreadAnchorOf
         // anchors it on M (matter outranks project), so P's messages must not join it; a default with only P is joined.
-        var request = Request(CommunicationType.Message, acsThreadId: null);
+        var request = Request(CommunicationType.Message);
         var projectP = Guid.NewGuid();
         var matterM = Guid.NewGuid();
         var communication = new DataverseEntity("sprk_communication") { Id = request.CommunicationId };
@@ -482,7 +480,7 @@ public class ThreadResolverTests
     [Fact]
     public async Task ResolveAndAssignAsync_Tier2_JoinsADefaultCarryingOnlyTheKeysLookup_AndGrantsTheMessagesOwnRegarding()
     {
-        var request = Request(CommunicationType.Message, acsThreadId: null);
+        var request = Request(CommunicationType.Message);
         var projectP = Guid.NewGuid();
         var communication = new DataverseEntity("sprk_communication") { Id = request.CommunicationId };
         SetMessageRegarding(communication, "sprk_project", projectP);
@@ -506,7 +504,7 @@ public class ThreadResolverTests
     [Fact]
     public async Task ResolveAndAssignAsync_Tier3Master_GrantsNobody()
     {
-        var request = Request(CommunicationType.Message, acsThreadId: null);
+        var request = Request(CommunicationType.Message);
         SetupRegardingRead(request.CommunicationId, new DataverseEntity("sprk_communication") { Id = request.CommunicationId });
         SetupOwnerRead(request.CommunicationId, Guid.NewGuid());
         var existingMaster = Guid.NewGuid();
@@ -612,7 +610,7 @@ public class ThreadResolverTests
     {
         // Tier 3: no groupable key AND no regarding → lazily create the ONE per-user master catch-all,
         // keyed on the owning user, so the message still lands somewhere non-null.
-        var request = Request(CommunicationType.Message, acsThreadId: null);
+        var request = Request(CommunicationType.Message);
         var ownerId = Guid.NewGuid();
         SetupRegardingRead(
             request.CommunicationId,
@@ -641,7 +639,7 @@ public class ThreadResolverTests
     {
         // Tier 3 idempotency: a SECOND no-regarding orphan for the same owner finds the existing master and
         // JOINs it — ONE master per owning user.
-        var request = Request(CommunicationType.Message, acsThreadId: null);
+        var request = Request(CommunicationType.Message);
         var ownerId = Guid.NewGuid();
         SetupRegardingRead(
             request.CommunicationId,
@@ -664,12 +662,12 @@ public class ThreadResolverTests
         // Never-null guarantee: both fall-through shapes (with-regarding → Tier 2, no-regarding → Tier 3)
         // resolve to a non-null thread.
         // With regarding → Tier 2.
-        var reqA = Request(CommunicationType.Message, acsThreadId: null);
+        var reqA = Request(CommunicationType.Message);
         var commA = new DataverseEntity("sprk_communication") { Id = reqA.CommunicationId };
         SetMessageRegarding(commA, "sprk_project", Guid.NewGuid());
         SetupRegardingRead(reqA.CommunicationId, commA);
         // No regarding → Tier 3.
-        var reqB = Request(CommunicationType.Message, acsThreadId: null);
+        var reqB = Request(CommunicationType.Message);
         SetupRegardingRead(reqB.CommunicationId, new DataverseEntity("sprk_communication") { Id = reqB.CommunicationId });
         SetupOwnerRead(reqB.CommunicationId, Guid.NewGuid());
         SetupNoExistingDefaultThread();
@@ -685,7 +683,7 @@ public class ThreadResolverTests
     {
         // NFR-02: a Tier-2/Tier-3 Dataverse failure is caught by the resolver's non-fatal swallow — the
         // send/capture path never sees the exception; the message simply persists without a thread.
-        var request = Request(CommunicationType.Message, acsThreadId: null);
+        var request = Request(CommunicationType.Message);
         var communication = new DataverseEntity("sprk_communication") { Id = request.CommunicationId };
         SetMessageRegarding(communication, "sprk_matter", Guid.NewGuid());
         SetupRegardingRead(request.CommunicationId, communication);
@@ -875,7 +873,7 @@ public class ThreadResolverTests
     public async Task ResolveAndAssignThreadAsync_WhenCreatingDefaultThread_StampsNameIsAutoDerivedTrue()
     {
         // Same Auto stamp on the Tier-2/3 ladder CREATE path (FindOrCreateDefaultThreadAsync).
-        var request = Request(CommunicationType.Message, acsThreadId: null);
+        var request = Request(CommunicationType.Message);
         var ownerId = Guid.NewGuid();
         SetupRegardingRead(
             request.CommunicationId, new DataverseEntity("sprk_communication") { Id = request.CommunicationId });
@@ -2140,7 +2138,7 @@ public class ThreadResolverTests
     private async Task<(Guid? Joined, List<DataverseEntity> Created, Guid CreatedId, ThreadResolutionRequest Request)> ResolveRecordPostAsync(
         bool requireOpenDefaultThread, Guid matter, params DataverseEntity[] existingDefaults)
     {
-        var request = Request(CommunicationType.Message, acsThreadId: null) with { RequireOpenDefaultThread = requireOpenDefaultThread };
+        var request = Request(CommunicationType.Message) with { RequireOpenDefaultThread = requireOpenDefaultThread };
         var communication = new DataverseEntity("sprk_communication") { Id = request.CommunicationId };
         SetMessageRegarding(communication, "sprk_matter", matter, "Acme v Widgets");
         SetupRegardingRead(request.CommunicationId, communication);
@@ -2238,7 +2236,7 @@ public class ThreadResolverTests
     {
         var matter = Guid.NewGuid();
         QueryExpression? seen = null;
-        var request = Request(CommunicationType.Message, acsThreadId: null);
+        var request = Request(CommunicationType.Message);
         var communication = new DataverseEntity("sprk_communication") { Id = request.CommunicationId };
         SetMessageRegarding(communication, "sprk_matter", matter);
         SetupRegardingRead(request.CommunicationId, communication);
@@ -3063,5 +3061,60 @@ public class ThreadResolverTests
 
         await act.Should().NotThrowAsync();
         outcome.Should().Be(ThreadOwnerReconcileOutcome.Failed);
+    }
+
+    /// <summary>
+    /// r4 task 022 (owner, 2026-12-10): with no channel key, the Message strategy CREATES only when the caller asks
+    /// (<see cref="ThreadResolutionRequest.CreateWhenNoChannelKey"/>: an unfiled send not routed to a pair); otherwise it SKIPS to the
+    /// fallback ladder (a message filed under a record joins that record's default thread). It reads nothing either way.
+    /// </summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task MessagingStrategy_WithNoChannelKey_CreatesOnlyWhenAsked_AndReadsNothing(bool createWhenNoChannelKey)
+    {
+        var entities = new Mock<IGenericEntityService>(MockBehavior.Strict);
+        var strategy = new MessagingThreadKeyStrategy();
+
+        var resolution = await strategy.ResolveAsync(
+            Request(CommunicationType.Message) with { CreateWhenNoChannelKey = createWhenNoChannelKey },
+            CancellationToken.None);
+
+        resolution.Should().Be(createWhenNoChannelKey ? ThreadKeyResolution.CreateNew : ThreadKeyResolution.Skip);
+        entities.Invocations.Should().BeEmpty();
+    }
+
+    /// <summary>
+    /// r4 task 022 (owner, 2026-12-11; uac-r2 F2): a Direct thread created for a named owner is owned by that systemuser, so the Direct
+    /// grant (owner + shares) reaches the sender; with no owner named it keeps its creator, as before. A record thread is never
+    /// given the named owner: its record's team owns it.
+    /// </summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ResolveAndAssignThreadAsync_DirectCreate_IsOwnedByTheNamedSystemUser_OnlyWhenOneIsNamed(bool ownerNamed)
+    {
+        var sender = Guid.NewGuid();
+        var request = Request(CommunicationType.Message, subject: null) with
+        {
+            DirectThreadOwnerSystemUserId = ownerNamed ? sender : null,
+        };
+        SetupRegardingRead(request.CommunicationId, new DataverseEntity("sprk_communication") { Id = request.CommunicationId });
+        SetupThreadCreateCapture(out var created);
+        var sut = CreateSut(new StubThreadKeyStrategy(CommunicationType.Message, ThreadKeyResolution.CreateNew));
+
+        await sut.ResolveAndAssignThreadAsync(request, CancellationToken.None);
+
+        var owner = created.Should().ContainSingle().Which.GetAttributeValue<EntityReference>("ownerid");
+        if (ownerNamed)
+        {
+            owner.Should().NotBeNull();
+            owner!.LogicalName.Should().Be("systemuser");
+            owner.Id.Should().Be(sender);
+        }
+        else
+        {
+            owner.Should().BeNull("a Direct thread created with no named owner keeps its creator");
+        }
     }
 }

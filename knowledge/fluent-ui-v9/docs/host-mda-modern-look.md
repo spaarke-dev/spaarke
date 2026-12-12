@@ -1,110 +1,213 @@
 ---
 source: https://learn.microsoft.com/en-us/power-apps/user/modern-fluent-design
-fetched: 2026-05-28
-upstream_commit: a5f7072a272682ff22839e2d97789d5d5f6d3e1c
-last_updated_upstream: 2026-03-24
+fetched: 2026-12-11
+last_updated_upstream: 2026-11-12
 summary: The MDA "new look" / modern Fluent design — floating command bar, Fluent-based field controls, Power Apps grid, custom pages caveat (DON'T get modern theme), header & nav refresh (preview), revert procedure, FAQ.
 loadWhen: visual-fit decisions for any UI rendering inside MDA forms/views/dashboards OR understanding what "modern look" means and what host styling Spaarke controls must match.
 ---
 
+# Modern, refreshed look for model-driven apps - Power Apps | Microsoft Learn
+
 # Modern, refreshed look for model-driven apps
 
-Model-driven apps have updated styling — fonts, colors, borders, shadows — that align with the [Microsoft Fluent design system](https://react.fluentui.dev/). The updated look provides consistency, quality, and Microsoft-wide platform coherence, plus a foundation for extensibility and future dark mode support.
+Model-driven apps are modernized in waves. Each wave updates styling, layout, and behavior to align with the latest [Microsoft Fluent design system](https://react.fluentui.dev/?path=/docs/concepts-introduction--page) — making apps easier to use so people can accomplish their goals more quickly. The Fluent design system provides consistency, quality, and Microsoft-wide platform coherence. It also provides a solid foundation for extensibility and future capabilities like dark mode.
 
-> **Important** — With the **2026 Wave 1** release, all users MUST use the **New Look**. Makers can't switch a model-driven app back to the classic look. This doesn't include the **Header and navigation refresh (preview)**. The New look toggle was removed for users with the **2025 Wave 1** release.
+> **Important**
+By the **April 2026 semiannual release**, all users must use the **New Look** (wave 1 of the modernization arc). Makers can't switch a model-driven app back to the classic look. This requirement doesn't include the **header and navigation refresh (wave 2)**.
 
-## What's included
+## Modernization waves at a glance
 
-- Updated styling in form, view, and dashboard pages — drop shadows, brighter backgrounds, "floating" appearance to visually separate sections.
-- New **Fluent-based controls** in forms, business process flows, and dialogs. Dialogs resize height automatically based on content.
-- **Power Apps grid** replaces the read-only grid in views and dashboards.
-- New mechanism for customizing the **app header colors** to match personal or organizational branding. See [Use modern themes](https://learn.microsoft.com/power-apps/maker/model-driven-apps/modern-theme-overrides).
+| Wave | What it includes | Availability |
+| --- | --- | --- |
+| **Wave 1 - The New Look** | Updated styling in forms, views, dashboards, dialogs, and controls; the floating command bar; the Power Apps grid; new field control styling | Generally available. Mandatory by the April 2026 semiannual release. |
+| **Wave 2 - Header and navigation refresh** | Modern app header, streamlined sitemap, more working space on forms with a sticky condensed header, tightened spacing, updated command bar behavior | Generally available. Opt-in today. |
+
+Future waves continue to build on this foundation.
+
+## Wave 1: The New Look
+
+Here's what you can expect in the New Look experience:
+
+- Updated styling in form, view, and dashboard pages, which includes the use of drop shadows and brighter background colors to create an elevated or *floating* appearance. The floating appearance helps to visually separate sections and focuses attention on primary content.
+- New Fluent-based controls in forms, business process flows, and dialogs. Dialogs now resize height automatically based on the content.
+- A new Power Apps grid in place of the read-only grid in view and standard, dashboard pages.
+- A new mechanism for customizing the app header colors to match your personal or organizational branding. To learn more, see [Use modern themes](https://learn.microsoft.com/en-us/power-apps/maker/model-driven-apps/modern-theme-overrides).
 
 ### Command bar
 
-Floating command bar aligns with the Microsoft 365 experience — consistent spacing, rounded corners, elevation. Sits in a separate section at the top of the page.
+The *floating* command bar aligns with the Microsoft 365 experience, with consistent spacing, rounded corners, and elevation. In the following example, the command bar is in a separate section at the top of the page.
+
+ *(image not included in this snapshot: Floating command bar)*
 
 ### View pages
 
-- New command bar + updated grid areas leveraging elevation.
-- **Power Apps grid control** replaces the read-only grid. Features infinite scrolling. Also appears in subgrids + associated grids in main forms + dashboards.
-- Inline editing supported via `Enable filtering` property.
+View pages use the new command bar and updated grid areas that take advantage of the elevation changes to help draw the user's attention.
+
+The most significant change on view pages is the switch from the read-only grid to the [Power Apps grid control](https://learn.microsoft.com/en-us/power-apps/maker/model-driven-apps/the-power-apps-grid-control), which features infinite scrolling for a modern, data browsing experience. This grid also appears in subgrids and associated grids in main forms and dashboards. The Power Apps grid control also supports inline editing by using the **Enable filtering** property. Makers can manually configure their editable grids to use the Power Apps grid control.
+
+The following example shows a view page with the modern, refreshed look.
+
+ *(image not included in this snapshot: A view page with the modern, refreshed look.)*
 
 ### Form pages
 
-- New command bar + refreshed headers, tabs, sections, business process flows.
-- Quick views, card forms, headers, sitemaps, and timeline controls have updated styling.
+Form pages use the new command bar with refreshed headers, tabs, sections, and business process flows. Quick views, card forms, headers, sitemaps, and timeline controls also feature updated styling.
+
+The following example shows a form page with the modern, refreshed look.
+
+ *(image not included in this snapshot: A form page with the modern, refreshed look.)*
 
 ### Field controls
 
-- Text input, action input, lookup, and checkbox controls **built using Fluent components**.
-- Field sections (containers for fields on a form) have streamlined design.
-- **Icons now on the right side of field labels.** Some redundant icons removed.
-- Input + error message styling refreshed based on Fluent design.
+Fluent components build and design field controls such as text input, action input, lookup, and check box controls. Future updates will modernize more field controls by using Fluent design.
+
+Field sections, which are containers for the fields on a form, have a more streamlined design. Icons are now on the right side of field labels. The update removes some redundant icons for a cleaner layout. Input and error message styling is also refreshed based on Fluent design.
+
+The following example shows a set of fields with the modern, refreshed look.
+
+ *(image not included in this snapshot: Fields in a model-driven app that has the modern, refreshed look.)*
 
 ### Dashboard page
 
-- System dashboard uses new command bar + section-style elevation.
-- When modern experience is on (or monthly channel), dashboard grids use the new Power Apps grid control. Not on by default.
+The system dashboard page, with independent subgrids and charts, uses the new command bar and has styling similar to the sections in form and view pages. When you turn on the modern experience, or when you use the [monthly channel](https://learn.microsoft.com/en-us/power-apps/maker/model-driven-apps/channel-overview), the system dashboard grids use the new [Power Apps grid control](https://learn.microsoft.com/en-us/power-apps/maker/model-driven-apps/the-power-apps-grid-control). The new grid isn't turned on by default.
+
+ *(image not included in this snapshot: System dashboard page with the modern, refreshed look.)*
 
 ### Chart controls
 
-Chart controls on view pages + dashboards use a new color palette. **Custom chart colors are overridden** unless you set:
+The chart controls on view pages and dashboards are updated to a new color palette for the modern, refreshed look.
 
-```xml
+If you customize the chart colors, the new look overrides your custom colors. To keep your custom colors, add the **CustomColorOverride** property in the chart .xml file.
+
+```
 <Chart CustomColorOverride="true">
+
 ```
 
-## Header and navigation refresh (preview)
+## Wave 2: Header and navigation refresh
 
-> Preview feature; subject to change.
+The header and navigation refresh (wave 2) is the next step in modernizing model-driven apps. It builds on the New Look (wave 1) with a redesigned app header, streamlined sitemap, and reworked form layout that gives users more space to focus on their work. The header and navigation refresh is generally available and opt-in today.
 
-Modern app header, streamlined sitemap, condensed page headers with compact commands.
+> **Note**
+General availability begins with build 2609.1. Availability might vary by region as the build rolls out.
 
-**Enable for an existing app**:
-1. In the app designer, **Settings** on command bar.
-2. **Features** → enable **Header and navigation refresh**.
+Here's how the app header and sitemap look with the header and navigation refresh enabled:
 
-Automatically applied to all apps generated by Plan designer.
+ *(image not included in this snapshot: Screenshot that shows new look with header and navigation refresh.)*
+
+### What's new in the header and navigation refresh
+
+- **Modern app header and streamlined sitemap**: Updated styling aligned to the Fluent design system with a simplified sitemap that reduces navigation complexity.
+- **More working space on forms**: The command bar is now the only element fixed at the top of the page. The summary area and form header scroll off with the rest of the form, giving users more room to work. When the form header scrolls out of view, a **condensed sticky header** attaches below the command bar so the record is always identifiable.
+- **More responsive form header**: The form header adapts more gracefully across window sizes and content densities.
+- **Tighter spacing and margins**: Targeted adjustments across the app improve consistency, readability, and overall page density.
+- **New command ordering**: Injected system commands like **Show As** and **Show Chart** now appear in the third position, after **New** and **Delete**.
+
+> **Note**
+On form and view pages, the command bar spans the full width of the page. On forms, the command bar is no longer embedded in the form header as it was during preview. The record set navigator also returned to the command bar.
+
+### Enable the header and navigation refresh for an existing app
+
+The header and navigation refresh automatically applies to all apps generated by the [Plan designer](https://learn.microsoft.com/en-us/power-apps/maker/plan-designer/plan-designer). For other existing apps, opt in by following these steps:
+
+1. In the app designer, select **Settings** on the command bar.
+2. Select **Features**, and then enable **Header and navigation refresh**.
+
+ *(image not included in this snapshot: Screenshot that shows how to enable header and navigation refresh in app designer.)*
 
 ## Known limitations
 
-- **Mobile + mail apps** don't support the modern look.
-- **Theme switching / dark mode** isn't supported yet.
-- **Classic theme customizations no longer honored.** Override the app header colors only.
-- **Custom icons**: only SVG. PNG and other formats are ignored — default icon shown.
+The modern, refreshed look for model-driven apps has some limitations:
 
-## FAQ — critical for Spaarke
+### Modern, refreshed look outside of browser
 
-### Can I use modern look in PCF / custom code components?
+The mail app supports the modern, refreshed look. It's on by default for environments on the [monthly channel](https://learn.microsoft.com/en-us/power-apps/maker/model-driven-apps/channel-overview) as part of the February 2026 release, and will be enabled on the semi-annual channel with the October 2026 update.
 
-> "The modern theme in use is **passed to Power Apps component framework** components, so you can [style your components with modern theming](https://learn.microsoft.com/power-apps/developer/component-framework/fluent-modern-theming)."
+The mobile app also supports the modern, refreshed look. Admins can enable it by adding the **Mobile modern experience** setting to a solution and updating the value for the environment or for individual apps (2 = on). For step-by-step guidance, see [Enable the modern, refreshed look for model-driven apps on mobile (preview)](https://learn.microsoft.com/en-us/power-apps/mobile/mobile-new-look). To learn more about app settings, see [Manage model-driven app settings in the app designer](https://learn.microsoft.com/en-us/power-apps/maker/model-driven-apps/app-properties).
 
-✅ Spaarke PCFs that consume `context.fluentDesignLanguage.tokenTheme` will inherit modern theme automatically. See [`pcf-modern-theming.md`](./pcf-modern-theming.md).
+### Switching themes or enabling dark mode
 
-### Can I use modern look in custom pages?
+Switching themes or enabling dark mode isn't supported at this time.
 
-> "You can use modern controls with custom pages and the modern, refreshed look. **Currently, custom pages don't use the modern theme.**"
+### Honoring classic theming
 
-⚠️ **Critical**: Power Apps **custom pages** (canvas-style pages embedded in MDA) do NOT auto-receive the modern theme. This is distinct from **Spaarke's Code Pages** (React 18 SPAs delivered as Dataverse web resources) — Spaarke's Code Page approach is documented in [`../../../.claude/patterns/ui/fluent-v9-host-visual-fit.md`](../../../.claude/patterns/ui/fluent-v9-host-visual-fit.md).
+With the modern, refreshed look, Power Apps no longer honors [classic theme customizations](https://learn.microsoft.com/en-us/power-apps/maker/model-driven-apps/create-themes-organization-branding). You can, however, override the colors for the app header to match your organization branding with the modern, refreshed look. Learn more in [Change the color of the app header](https://learn.microsoft.com/en-us/power-apps/user/modern-fluent-design#3-can-i-change-the-color-of-the-app-header). Other theme customization options for the modern, refreshed look aren't available yet.
 
-### Can I change the app header color?
+### Custom icons
 
-Yes — to match organization branding. Other theme customization options aren't available yet.
+Only SVG icons are supported. If you use other formats such as PNG, the navigation doesn't display them and a default icon appears instead.
 
-## Revert to classic look (admin only)
+## Frequently asked questions (FAQs)
 
-> With 2026 Wave 1, New Look is mandatory. End users can't switch. **Admins** can still turn off new look for all users via the `New look for model driven apps` app setting:
+### 1. Can I use the modern, refreshed look and display density in the Power Apps component framework or in custom code components?
 
-1. Open https://make.powerapps.com/
-2. Open an existing solution with model-driven apps
-3. **Add Existing** → **More** → **Setting**
-4. Search **New look**
-5. Select **New look for model driven apps** → **Add**
-6. Update **Setting Environment Value** to **No**
-7. Add the apps; update each app's **value** to **No**
-8. Save + publish all customizations
+The modern theme is passed to [Power Apps component framework](https://learn.microsoft.com/en-us/power-apps/developer/component-framework/overview) components. When display density is enabled in a model-driven app, supported spacing token values reflect the current density.
+
+To learn how to apply the theme and make custom layout spacing respond to density, see [Style components with modern theming](https://learn.microsoft.com/en-us/power-apps/developer/component-framework/fluent-modern-theming#make-spacing-respond-to-display-density). For the properties available on `context.fluentDesignLanguage`, see the [Theming API reference](https://learn.microsoft.com/en-us/power-apps/developer/component-framework/reference/theming).
+
+### 2. Can I use the modern, refreshed look in custom pages?
+
+You can use modern controls with custom pages and the modern, refreshed look. Currently, custom pages don't use the modern theme.
+
+### 3. Can I change the color of the app header?
+
+You can change the color of the app header to match your organization while using the modern, refreshed look. To learn more, see [Use modern themes](https://learn.microsoft.com/en-us/power-apps/maker/model-driven-apps/modern-theme-overrides). Other theme customization options for the modern, refreshed look aren't available yet.
+
+### 4. FAQ for the header and navigation refresh (wave 2)
+
+#### Can I turn on the header and navigation refresh without turning on the New Look?
+
+No. The header and navigation refresh (wave 2) builds on the New Look (wave 1), so you must enable the New Look to see the header and navigation refresh experience.
+
+#### How do I enable the header and navigation refresh for existing apps?
+
+The header and navigation refresh is an opt-in capability for existing apps. Enable it through the app settings. See [Enable the header and navigation refresh for an existing app](https://learn.microsoft.com/en-us/power-apps/user/modern-fluent-design#enable-the-header-and-navigation-refresh-for-an-existing-app).
+
+#### Why don't I see the Help icon in the global command bar in the app header?
+
+The **Settings** pane includes the Help link to documentation.
+
+#### Where is the side pane rail next to the Copilot chat pane?
+
+The side pane switcher becomes available only when there are two or more side panes in the app. When Copilot chat is the only side pane, the switcher is hidden.
+
+#### Why does the sitemap of an app generated by the [Plan designer](https://learn.microsoft.com/en-us/power-apps/maker/plan-designer/plan-designer) look different from existing apps' sitemap?
+
+Apps generated by the [Plan designer](https://learn.microsoft.com/en-us/power-apps/maker/plan-designer/plan-designer) have a streamlined sitemap. The designer turns off **Home**, **Recent**, **Pinned**, and sitemap groups by default for a simplified flat list of navigation options in the sitemap.
+
+## Revert to the classic look
+
+> **Note**
+Starting with the **April 2026 semiannual release**, the **New Look** is mandatory for all users. Makers can no longer switch a model-driven app to the classic look.
+
+Admins can turn off the New Look for all users by updating the **New look for model driven apps** app setting.
+
+1. Open [https://make.powerapps.com/](https://make.powerapps.com/).
+2. Under **Solutions**, open an existing solution with one or more model-driven apps.
+3. Select **Add Existing** > **More** > **Setting**.
+4. Search for **New look**.
+5. Select **New look for model driven apps**.
+6. Select **Add** to add it to the solution.
+7. Select **New look for model driven apps** from the solution explorer.
+8. Update **Setting Environment Value** to **No**.
+9. Add the **apps to the solution** for which you want to turn off new look.
+10. Update the **value of the apps** to **No**.
+11. Select **Save**.
+12. Publish all customizations.
+
+To learn more about this and other app settings, see [Manage model-driven app settings in the app designer](https://learn.microsoft.com/en-us/power-apps/maker/model-driven-apps/app-properties).
 
 ---
 
-> Spaarke-specific implications (PCFs vs Code Pages, filled-darker convention, SVG-only icons, `CustomColorOverride` for charts) live in [`../../../.claude/patterns/ui/fluent-v9-host-visual-fit.md`](../../../.claude/patterns/ui/fluent-v9-host-visual-fit.md) so this doc stays a faithful upstream snapshot.
+## Feedback
+
+ Was this page helpful?
+         No
+
+ Need help with this topic?
+
+ Want to try using Ask Learn to clarify or guide you through this topic?
+
+---
+
+-   Last updated on  2026-11-12

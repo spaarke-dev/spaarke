@@ -12,7 +12,7 @@ Microsoft **Fluent 2 design system** + **Fluent UI React v9** (`@fluentui/react-
 |---|---|
 | **Repo (Fluent UI)** | [`microsoft/fluentui`](https://github.com/microsoft/fluentui) |
 | Branch | `master` |
-| Commit SHA | `0aa62de59fe5845eeba40c9028d527fd93d88f27` |
+| Commit SHA | `986bf2cb33b915b776f95de1cc3f1db5158dd35a` |
 | Commit date | 2026-05-26 17:28:50 +0200 |
 | Commit subject | `feat: add triage-issues + triage-board skills (+ visual-test hardening) (#36012)` |
 | Pulled | 2026-05-26 |
@@ -23,7 +23,7 @@ Microsoft **Fluent 2 design system** + **Fluent UI React v9** (`@fluentui/react-
 |---|---|
 | **Repo (PowerApps Samples)** | [`microsoft/PowerApps-Samples`](https://github.com/microsoft/PowerApps-Samples) |
 | Branch | `master` |
-| Commit SHA | `a6d30c10d17938fbeb85245e57a4a2cb435c71c8` |
+| Commit SHA | `81d1364ff6ac4d4f94ba2719d308efc31995059e` |
 | Commit date | 2026-04-02 18:47:44 -0700 |
 | Commit subject | `Minor change` |
 | Pulled | 2026-05-26 |
@@ -104,3 +104,14 @@ Spaarke ships Fluent UI v9 across 10+ PCFs, 4+ Code Pages, the external SPA, and
 5. **React version support** — explicitly documents the React 16.14 ↔ 17 ↔ 18 ↔ 19 boundaries that Spaarke crosses (PCF Canvas is still 16.14; Code Pages are 18+).
 
 Cross-platform Fluent 2 (iOS, Android, WinUI) is included at overview level only; Spaarke has no current implementation surface there but the design-system context informs visual consistency choices.
+
+---
+
+## Refresh 2026-12-11
+
+Re-cloned `microsoft/fluentui` (shallow; `986bf2cb33b915b776f95de1cc3f1db5158dd35a`) and `microsoft/PowerApps-Samples` (`81d1364ff6ac4d4f94ba2719d308efc31995059e`). Outcome: **substantive**.
+
+- Storybook story samples (7) identical to upstream.
+- `FluentThemingAPIControl` sample: the three `components/*.tsx` files and the README were re-copied - the sample now demonstrates **display-density-aware spacing** (model-driven apps) via `tokens.*` spacing in Fluent v9 and `context.fluentDesignLanguage.tokenTheme` spacing in the non-Fluent example.
+- MDX-derived docs (overview, quickstart, theming, styling-griffel, react-version-support, slots-architecture, accessibility): word-level diff against upstream; only new content is in `theming.md` (theme serialization CSS-escape paragraph, added). `upstream_commit` bumped.
+- Learn-derived docs re-fetched in full: `host-mda-modern-look.md`, `pcf-modern-theming.md`, `modern-theming-api-control-sample.md`, `host-canvas-modern-theming.md` (the two canvas pages merged into one body). Fluent 2 site pages and the 2022 virtual-controls blog re-verified equivalent (date bump only).

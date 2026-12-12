@@ -13,7 +13,7 @@ namespace Sprk.Bff.Api.Telemetry;
 /// - Dimensions: communication.trigger (manual/webhook/polling), communication.status (success/failed/filtered)
 ///
 /// Step timings (bff-performance-r1 task 004, spec FR-08): the histogram <c>bff.step.duration</c> (ms), tagged route / step / outcome, carries
-/// the record-create pipeline's steps (route "{table}-create"), the email send's stages (route "communication-send") and the post-send job's
+/// the record-create pipeline's steps (route "{table}-create"; "{table}-decide" for a decide-only run, DI-010), the email send's stages (route "communication-send") and the post-send job's
 /// stages (route "communication-post-send"). Component justification (root CLAUDE.md §11): Existing - this Meter, and no other class fits
 /// the create pipeline better (DocumentTelemetry is about downloads); Extension - one instrument here rather than a new Meter;
 /// Cost of doing nothing - step latency stays a Debug log line that is read by hand, with no per-step series to watch.

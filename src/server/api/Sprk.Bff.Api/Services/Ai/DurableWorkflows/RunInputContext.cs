@@ -26,11 +26,24 @@ namespace Sprk.Bff.Api.Services.Ai.DurableWorkflows;
 /// <para><b>Size</b>: at most <see cref="RunArgumentLimits.MaxArguments"/> arguments; when the document would pass
 /// <see cref="RunArgumentLimits.MaxInputContextBytes"/>, the arguments are left out (<c>"argumentsOmitted": true</c>) and the document ids
 /// kept. The start-time check bounds a declared run well below that, so only an undeclared run with very long names can reach it.</para>
+/// <para><b>On-behalf-of scope</b> (task 063f; mcp-r2's binding, 2026-12-11): <c>onBehalfOfScope</c>, a top-level member, <c>"status"</c> or
+/// <c>"full"</c>. The run record's writer stores it explicitly on every run no person started (<see cref="RunOnBehalfOfScope"/>), from the
+/// server's own start-time decision; nothing a caller sends reaches it (a run argument of that name is reserved and is stored, if at all,
+/// under <c>arguments</c>, never at the top level). A person's run stores none. It survives the size fallback.</para>
 /// </remarks>
 public static class RunInputContext
 {
     /// <summary>The version this code writes.</summary>
     public const int CurrentVersion = 1;
+
+    /// <summary>Task 063f: the top-level member that carries the on-behalf-of person's read scope.</summary>
+    public const string OnBehalfOfScopeMember = "onBehalfOfScope";
+
+    /// <summary>Task 063f: the stored value of <see cref="RunOnBehalfOfScope.Status"/>.</summary>
+    public const string StatusScopeValue = "status";
+
+    /// <summary>Task 063f: the stored value of <see cref="RunOnBehalfOfScope.Full"/>. Only this exact text reads as Full.</summary>
+    public const string FullScopeValue = "full";
 
     private static readonly JsonWriterOptions WriterOptions = new() { Indented = false };
 
@@ -38,14 +51,19 @@ public static class RunInputContext
     /// <param name="documentIds">The run's documents.</param>
     /// <param name="arguments">The run's arguments; null for none.</param>
     /// <param name="review">contracts-r2's review keys (type, side, operation), written at the top level when set; null for none.</param>
-    public static string Serialize(IReadOnlyList<Guid> documentIds, RunArguments? arguments, StoredReviewKeys? review = null)
+    /// <param name="onBehalfOfScope">
+    /// Task 063f: the on-behalf-of person's read scope, written as <see cref="OnBehalfOfScopeMember"/> when set; null writes nothing (a
+    /// person's run). Only the run record's writer passes it, from server state.
+    /// </param>
+    public static string Serialize(
+        IReadOnlyList<Guid> documentIds, RunArguments? arguments, StoredReviewKeys? review = null, RunOnBehalfOfScope? onBehalfOfScope = null)
     {
         ArgumentNullException.ThrowIfNull(documentIds);
         var args = arguments ?? RunArguments.None;
-        var full = Write(documentIds, args, review, includeArguments: true);
+        var full = Write(documentIds, args, review, onBehalfOfScope, includeArguments: true);
         return Encoding.UTF8.GetByteCount(full) <= RunArgumentLimits.MaxInputContextBytes
             ? full
-            : Write(documentIds, args, review, includeArguments: false);
+            : Write(documentIds, args, review, onBehalfOfScope, includeArguments: false);
     }
 
     /// <summary>Reads any version; blank or malformed JSON is version 0 with nothing in it (as the v0 reader answered).</summary>
@@ -68,11 +86,13 @@ public static class RunInputContext
             var version = TryGet(root, "version", out var v) && v.ValueKind == JsonValueKind.Number && v.TryGetInt32(out var number) ? number : 0;
             var documentIds = ReadDocumentIds(root);
             var review = ReadReview(root);
+            var onBehalfOfScope = ReadOnBehalfOfScope(root);
             if (version < 1)
             {
                 return new StoredRunInput(0, documentIds, null, new Dictionary<string, StoredRunArgument>(StringComparer.OrdinalIgnoreCase))
                 {
                     Review = review,
+                    OnBehalfOfScope = onBehalfOfScope,
                 };
             }
 
@@ -89,7 +109,7 @@ public static class RunInputContext
                 }
             }
 
-            return new StoredRunInput(version, documentIds, declaredBy, arguments) { Review = review };
+            return new StoredRunInput(version, documentIds, declaredBy, arguments) { Review = review, OnBehalfOfScope = onBehalfOfScope };
         }
         catch (Exception ex) when (ex is JsonException or FormatException or InvalidOperationException)
         {
@@ -97,7 +117,8 @@ public static class RunInputContext
         }
     }
 
-    private static string Write(IReadOnlyList<Guid> documentIds, RunArguments args, StoredReviewKeys? review, bool includeArguments)
+    private static string Write(
+        IReadOnlyList<Guid> documentIds, RunArguments args, StoredReviewKeys? review, RunOnBehalfOfScope? onBehalfOfScope, bool includeArguments)
     {
         using var buffer = new MemoryStream();
         using (var writer = new Utf8JsonWriter(buffer, WriterOptions))
@@ -142,6 +163,11 @@ public static class RunInputContext
             else
             {
                 writer.WriteBoolean("argumentsOmitted", true);
+            }
+
+            if (onBehalfOfScope is { } scope)
+            {
+                writer.WriteString(OnBehalfOfScopeMember, scope == RunOnBehalfOfScope.Full ? FullScopeValue : StatusScopeValue);
             }
 
             writer.WriteEndObject();
@@ -250,6 +276,25 @@ public static class RunInputContext
         return keys is { ReviewType: null, ReviewSide: null, ReviewOperation: null } ? null : keys;
     }
 
+    /// <summary>
+    /// Task 063f: the stored scope, or <see langword="null"/> when the member is missing or is anything but the exact text
+    /// <see cref="StatusScopeValue"/> or <see cref="FullScopeValue"/> (its reader treats null as Status: fail closed).
+    /// </summary>
+    private static RunOnBehalfOfScope? ReadOnBehalfOfScope(JsonElement root)
+    {
+        if (!TryGet(root, OnBehalfOfScopeMember, out var member) || member.ValueKind != JsonValueKind.String)
+        {
+            return null;
+        }
+
+        return member.GetString() switch
+        {
+            FullScopeValue => RunOnBehalfOfScope.Full,
+            StatusScopeValue => RunOnBehalfOfScope.Status,
+            _ => null,
+        };
+    }
+
     private static StoredRunArgument ReadArgument(JsonElement element)
     {
         string? Text(string member) => TryGet(element, member, out var m) && m.ValueKind == JsonValueKind.String ? m.GetString() : null;
@@ -293,6 +338,12 @@ public sealed record StoredRunInput(
     /// <summary>contracts-r2's review keys (top-level members), in v0 and v1 alike; null when the run has none.</summary>
     public StoredReviewKeys? Review { get; init; }
 
+    /// <summary>
+    /// Task 063f: the stored <c>onBehalfOfScope</c>, exactly as written; <see langword="null"/> when it is missing or unreadable. Only a run
+    /// no person started has one, and only there does it count (<c>PlaybookRunRecordStore</c> reads null as Status).
+    /// </summary>
+    public RunOnBehalfOfScope? OnBehalfOfScope { get; init; }
+
     /// <summary>Nothing readable (blank or malformed), as the v0 reader answered.</summary>
     public static StoredRunInput Empty { get; } =
         new(0, [], null, new Dictionary<string, StoredRunArgument>(StringComparer.OrdinalIgnoreCase));
@@ -306,3 +357,17 @@ public sealed record StoredRunArgument(string Type, string? Entity, string? Id, 
 /// operation (<c>markup</c> for a redline). Kept at the top level of <c>sprk_inputcontextjson</c> with their current names in every version.
 /// </summary>
 public sealed record StoredReviewKeys(string? ReviewType, string? ReviewSide, string? ReviewOperation);
+
+/// <summary>
+/// Task 063f (uac-r2 and mcp-r2 bindings, 2026-12-11): how far the person a run no person started acts on behalf of
+/// (<c>sprk_onbehalfofuser</c>) may read it. Decided once, at the start, by <c>RunOnBehalfOfResolver</c>, and stored as
+/// <c>onBehalfOfScope</c> in <c>sprk_inputcontextjson</c> v1. The default is <see cref="Status"/>: anything unknown fails closed.
+/// </summary>
+public enum RunOnBehalfOfScope
+{
+    /// <summary>The run's status only (the subject-reader fields): no detail, no results, no free-text error.</summary>
+    Status = 0,
+
+    /// <summary>Everything a starter reads (never cancel): the person could read the run's subject record and every subject document.</summary>
+    Full = 1,
+}

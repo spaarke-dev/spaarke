@@ -19,14 +19,14 @@
 | 012 | OfficeVersionSave email re-save and email save family | 1 | ✅ [PR #4094 merged 1be9e35eb9] | 010 (owner-approved) | Group C | FULL | sonnet / high |
 | 013 | OfficeVersionSave suggested filing and collision family | 1 | ✅ [PR #4092 merged 9e61cabcb1] | 010 (owner-approved) | Group C | FULL | sonnet / high |
 | 014 | OfficeVersionSave remaining save classes and factory tests | 1 | ✅ [PR #4093 merged 592c1adb72] | 010 (owner-approved) | Group C | FULL | sonnet / high |
-| 019 | Phase 1 close-out: budget rows and shard caps | 1 | 🔲 [open] | 010–014 (merged) | serial (workflows, host-budget.json) | FULL | sonnet / high |
-| 020 | Api.Office quick-create factory and contract tests | 2 | 🔲 [open] | 019 | Group D | FULL | sonnet / high |
-| 022 | Api.Office todo factories and contract tests | 2 | 🔲 [open] | 019 | Group D | FULL | sonnet / high |
-| 023 | Api.Office version-save consumers and base factory file | 2 | 🔲 [open] | 019 | Group D | FULL | sonnet / high |
-| 024 | Api.Office no-target, entity search, matter type | 2 | 🔲 [open] | 019 | Group D | FULL | sonnet / high |
-| 025 | Api.Office authorization, communications, profile, hermeticity | 2 | 🔲 [open] | 019 | Group D | FULL | sonnet / high |
-| 021 | Api.Office quick-create adapter, fields, project, invoice | 2 | 🔲 [open] | 020 (merged) | Group E | FULL | sonnet / high |
-| 029 | Phase 2 close-out: budget rows and shard caps | 2 | 🔲 [open] | 020–025 (merged) | serial (workflows, host-budget.json) | FULL | sonnet / high |
+| 019 | Phase 1 close-out: budget rows and shard caps | 1 | ✅ [done] | 010–014 (merged) | serial (workflows, host-budget.json) | FULL | sonnet / high |
+| 020 | Api.Office quick-create factory and contract tests | 2 | ✅ [PR #4134 merged 0e45ddbf42] | 019 | Group D | FULL | sonnet / high |
+| 022 | Api.Office todo factories and contract tests | 2 | ✅ [PR #4136 merged eb93b29a6a] | 019 | Group D | FULL | sonnet / high |
+| 023 | Api.Office version-save consumers and base factory file | 2 | ✅ [PR #4135 merged 2e9a5871db; follow-up #4158 merged e50a249dac] | 019 | Group D | FULL | sonnet / high |
+| 024 | Api.Office no-target, entity search, matter type | 2 | ✅ [PR #4139 merged 6eeee3aae2] | 019 | Group D | FULL | sonnet / high |
+| 025 | Api.Office authorization, communications, profile, hermeticity | 2 | ✅ [PR #4141 merged e0c23b0baf] | 019 | Group D | FULL | sonnet / high |
+| 021 | Api.Office quick-create adapter, fields, project, invoice | 2 | ✅ [PR #4153 merged 5193d8d8f9] | 020 (merged) | Group E | FULL | sonnet / high |
+| 029 | Phase 2 close-out: budget rows and shard caps | 2 | ✅ [done] | 020–025 (merged) | serial (workflows, host-budget.json) | FULL | sonnet / high |
 | 030 | Api.Insights endpoint contract tests | 3 | 🔲 [open] | 029 | Group F | FULL | sonnet / high |
 | 031 | Api.Documents email identity family | 3 | 🔲 [open] | 029 | Group F | FULL | sonnet / high |
 | 032 | Api.Documents identity, profile, ownership, cards | 3 | 🔲 [open] | 029 | Group F | FULL | sonnet / high |

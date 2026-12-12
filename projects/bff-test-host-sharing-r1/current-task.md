@@ -23,11 +23,14 @@ tests stay, runner cores, reverse-order leg replaces a flake-hunt repeat).
 fresh worktrees lack node_modules → pre-commit prettier fails: `export PATH=/c/code_files/spaarke/node_modules/.bin:$PATH`;
 working-tree files are CRLF (eol=crlf) — normalise before `dotnet format --verify-no-changes`.
 
-## Parallel Execution / active step (checkpoint 2026-12-10, Phase 1 tasks 011–014 done)
-Done: Phase 0 #4034; pilot 010 #4041; 013 #4092 (9e61cabcb1); 014 #4093 (592c1adb72); 012 #4094 (1be9e35eb9); 011 #4095 (91a29d2b33).
-All merged on the owner's 'Yes, merge them' (2026-12-10). Phase 1 totals for 011–014: hosts 188 -> 33, same tests, leak checks IDENTICAL.
-Owner decision 2026-12-10: optional override slots allowed (conversion-procedure §2, decisions.md); reference OfficeVersionSaveOptionalSwapsHost.
-Follow-ups recorded: task 032 owns the OfficeAttachmentSaveNamingTests identity-route ratchet entry (convert, remove, budget 2 -> 1);
-task 023 must reset the virtual EmailFiling property (added by #3987) on the base Office factories.
-Next: the next 🔲 in TASK-INDEX (Phase 1 close-out / host-budget rows from notes/host-budget/010–014.md), task 060 not before 2026-12-16.
+## Parallel Execution / active step (checkpoint 2026-12-11 evening, Phase 2 conversions merged)
+All Phase 2 conversion PRs MERGED: #4134 (020), #4136 (022), #4135 (023), #4139 (024), #4141 (025), #4158 (023 follow-up), #4153 (021, 5193d8d8f9).
+Owner exceptions recorded in notes/decisions.md (2026-12-11: #4139 unoffered-list rows; #4153 maker-identity 7 rows).
+Issues: #4133 closed. #4138 open for 2 task-021 items (keyed-singleton default in OfficeQuickCreateMakersContactHost; 3 ResetSharedHost copies).
+#4165 NEW: OfficeEmailReSaveAddsAttachmentsTests first save hung 100 s in CI on #4153 (shared host from task 012), retry passed - investigate.
+OWNER 2026-12-11 'Yes, both': 029 and #4165 both running.
+029: branch claude/ths-029 (this worktree), changes committed: host-budget 85->66 rows, api-office cap 40->21, phase-results Phase 2, statuses 020-025+029 done, notes/task-029-notes.md. Next: opus review, PR (POML says do not merge; ask owner).
+#4165: opus agent in worktree ths-4165 (claude/ths-4165); writes notes/issue-4165-notes.md; no push. On return: review result, PR if a fix.
+Worktrees ths-p2-020..025, 023b can be removed with Remove-WorktreeSafe once nothing is pending on them.
+Quality alert #4046 belongs to the daily triage task.
 

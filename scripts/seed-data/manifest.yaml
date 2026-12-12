@@ -181,7 +181,7 @@ artifacts:
     type: playbook
     scope: ai-seed
     authoritativeSource: scripts/seed-data/playbooks.json
-    playbookIds: [PB-001, PB-002, PB-011, PB-004]
+    playbookIds: [PB-001, PB-004, PB-002, PB-007, PB-003]
     driftMatrixRef: "§4a #6"
     deployer:
       script: scripts/seed-data/Deploy-Playbooks.ps1
@@ -191,9 +191,14 @@ artifacts:
     dependsOn: [actions-r7, tools-r7, knowledge, skills]
     tags: [ai-seed, mvp]
     notes: >-
-      4 MVP playbooks: Quick Document Review (PB-001), Contract Analysis
-      (PB-002), Document Profile (PB-011), Risk Scan (PB-004). Document Profile
-      is consumed by UniversalQuickCreate PCF and CANNOT be dropped. R7
+      5 MVP playbooks: Quick Document Review (PB-001), Full Contract Analysis
+      (PB-004), Document Profile (PB-002), Risk Scan (PB-007), Email Analysis
+      (PB-003). Each id is the deployed sprk_playbookcode that
+      ai-content/sprk_analysisplaybook.json ships to customer stamps; one id
+      names one playbook across the seed files (#3661, consolidation-r1 task
+      066; enforced by Spaarke.ArchTests PlaybookSeedIdUniquenessTests).
+      Document Profile is consumed by UniversalQuickCreate PCF and CANNOT be
+      dropped. R7
       catalog deliberately did not export every playbook to a repo file (live
       env is truth per FR-P4-02 round-trip principle); MVP file remains the
       H12a source for new-customer stand-up until a Phase C'-post export
