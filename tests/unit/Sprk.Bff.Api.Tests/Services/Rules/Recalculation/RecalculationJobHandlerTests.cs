@@ -193,9 +193,13 @@ public class RecalculationJobHandlerTests
         rig.Store.NothingStored.Should().BeTrue();
     }
 
-    [Fact(DisplayName = "F1-3: from the real AddRulesModule container in Production, ActionPlanEvaluator resolves and the fact resolver is what cannot be built")]
-    public void TheRealContainer_ResolvesTheEvaluator_AndRefusesTheFactResolverInProduction()
+    [Fact(DisplayName = "F1-3: from the real AddRulesModule container in Production, ActionPlanEvaluator is built and runs, and the fact resolver is what cannot be built")]
+    public async Task TheRealContainer_BuildsTheEvaluator_AndRefusesTheFactResolverInProduction()
     {
+        var runs = new RunRowsFake();
+        var runQueries = new List<QueryExpression>();
+        ActionPlanEvaluatorTests.Rig.SupportRunSearch(runs, runQueries);
+        runs.AddAction(W.Action, "US.PAT.OA.NONFINAL.MAILED", new DateTime(2026, 12, 1));
         var storeRig = new ChangeSetStoreRig();
         var services = new ServiceCollection().AddLogging()
             .AddSingleton<IConfiguration>(new ConfigurationBuilder().Build())
@@ -205,11 +209,14 @@ public class RecalculationJobHandlerTests
         services.AddSingleton(storeRig.Files.Service);
         services.AddSingleton(storeRig.Files.Owners.Object);
         services.AddSingleton(Jobs(out _).Object);
+        services.AddSingleton(runs.Mock.Object);
 
         using var provider = services.BuildServiceProvider(new ServiceProviderOptions { ValidateScopes = true });
         using var scope = provider.CreateScope();
 
-        scope.ServiceProvider.GetRequiredService<ActionPlanEvaluator>().Should().NotBeNull();
+        var evaluator = scope.ServiceProvider.GetRequiredService<ActionPlanEvaluator>();
+        (await evaluator.TrustedRightAsync(W.Action, CancellationToken.None)).Code.Should().Be(ActionEvaluationCodes.RightNoRun);
+        runQueries.Should().ContainSingle("the container-built evaluator searched the Action's runs once");
         FluentActions.Invoking(() => scope.ServiceProvider.GetRequiredService<IFactResolver>()).Should().Throw<InvalidOperationException>();
     }
 
