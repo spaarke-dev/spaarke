@@ -144,3 +144,32 @@ On the committed tree (c3421a49f9), 2026-12-11:
 | `Invoke-TestLeakCheck.ps1` on `OfficeCopyOfSecureCanonicalPlacementTests` | IDENTICAL: 19/19 in normal, reversed and each-alone runs |
 | `Compare-TestHostBudget.ps1` (ledger of the Office run) | PASS |
 | `dotnet format --verify-no-changes` on the changed .cs files | clean, except IMPORTS ordering in `OfficeDocumentPersistence.cs`, which is pre-existing on master 93d0b2e7e6 (the `XrmEntityReference` alias sits among the usings; this branch changes no using); whitespace verify on that file is clean |
+
+## 11. Fix round 1, Part A (items 1, 3, 4, 5, 8, 9, 10a–e)
+
+Commits: `0e0f5509ae` (1), `4f516a12f9` (3), `73ffd0e673` (4), `014ec72f79` (9), `7c3fa640b1` (5), `3aace68d38` (8), `b753bf2f07` (10a–e).
+
+- **Item 1.** `CanonicalsSecureContainerOrNullAsync` (and through it `IsCanonicalsSecureContainerAsync`) also requires `RecordContainerResolver.IsDocumentPointerContainerAllowedAsync(canonical, drive, item)`; not allowed or a fault: no container, so OFFICE_014 (not retryable, names nothing, zero writes before the upload). Test world: under `AnswersSecureContainerClaimants`, a row stored in a `SecureRecords` container reads with that record's link column (`SecureContainerRowsBelongToTheirRecord`, on by default), so the interim rule's container half holds for seeded canonicals. Needed because uac-r2's `ACopyOfASecureCanonical_IsStoredInTheCanonicalsSecureContainer_…` (not editable in this round beyond item 10e) seeds a canonical with no record link; the world change keeps it passing unchanged.
+- **Item 3.** `FindCanonicalByHashAsync` orders by `createdon` ascending (top 1: the oldest active canonical). Consumers, all through the detector: `ContentDedupDetector.ReconcileAsync` (immutable dedup, `OfficeDocumentPersistence.CreateDocumentWithSpePointersAsync`); `ResolveContentIdentityAsync` → `OfficeDocumentPersistence.ResolveEditableContentIdentityAsync` (Office editable identity) and `RecordNewVersionAsync` (version-save graduate), `ComposeCreateOnSavePromoter.PromoteIfEphemeralAsync`, `ComposeRecordResolution.GraduateLinkedCopyIfDivergedAsync`; `FindCanonicalForHashAsync` → the 162 pre-upload lookup. No test relied on the old (unordered) answer: every double that answers this query returns at most one matching row.
+- **Item 4.** `FindCanonicalForHashAsync` answers `(Decided, CanonicalId)`: found, none (also a blank hash), or undecided (a lookup fault). Undecided before the upload → `CopyAccessUndecided` (OFFICE_014, retryable), before any write. A stamped create runs no lookup; the post-upload identity read keeps today's fault behaviour (no canonical, hash stamped). World seam `FailCanonicalHashLookups`.
+- **Item 5.** The rule-4 guard runs whenever `copyOwner.IsSecureOwner` (the `canonicalId != foundBeforeUpload` skip is gone).
+- **Item 8.** Route test for the post-upload undecided-rights branch with a SECURE canonical (retryable refusal, own upload removed). The non-secure / secure-status-undecided branches depend on the K2 split (item 12) and are left to Part C. `DriveItemOperations.PermanentDeleteFileAsync` unit-tested over `SpeContainerGraphStub` (the SDK's `IRequestAdapter` seam; gains `NoContentError`): accepted → true, 404 → false, 403/500 → exception.
+- **Item 9.** `SpePermanentDeleteCallerPinTests`: `PostAsync` on any Graph SDK `PermanentDeleteRequestBuilder` under `Microsoft.Graph.Drives` is reached in the BFF assembly only from `DriveItemOperations.PermanentDeleteFileAsync`; must-fire (seeded sender) and must-not-fire (driveItem `DeleteAsync`) controls. Residual: a request built with `ToPostRequestInformation` and sent through the request adapter directly is not a `PostAsync` reference.
+- **Item 10.** (a) the Document arm reuses `documentCreateStamp.Bytes`; (b) `OfficeService.IsSameContainer` deleted, `RecordContainerResolver.IsSameContainerId` used, theory re-pointed; (c) a secure copy with a communication C is refused outright (unreachable: a Document save resolves no C); (d) the `documentCreateStamp` comment corrected (a Corrupt package has a result); (e) uac-r2's kept refusal test also asserts not-retryable and names no record (canonical, pick, team). (a), (c), (d) have no behavioural test: (a) and (d) change no behaviour, (c) is not reachable through the route.
+
+**Seeding proofs (Part A).** Each break applied to `OfficeService.cs` / `ContentDedupDetector.cs` (or, for item 9, `DriveItemOperations.cs`), built, run, restored from a copy (git status clean afterwards) and touched.
+
+| Break | Item | Tests that failed |
+|---|---|---|
+| S1 the pointer check skipped | 1 | both rows of `ASecureCanonical_WhosePointerDoesNotVerify_IsRefusedOffice014_NothingWritten` |
+| S3 no `createdon` order | 3 | `FindCanonicalByHash_OrdersByCreatedOnAscending_…` |
+| S4 an undecided lookup treated as none (OfficeService) | 4 | `TheCanonicalLookupBeforeTheUploadFails_IsRefusedRetryable_…` |
+| S5 the `canonicalId != foundBeforeUpload` skip restored | 5 | `TheSameCanonicalBeforeAndAfterTheUpload_WhoseOwnerBecameSecure_…` |
+| S8 post-upload undecided rights proceed | 8 | `NoCanonicalBeforeTheUpload_ASecureOneAfterIt_TheCallersRightsCannotBeRead_…` |
+| (batch 1, 3 classes) | | 6 failed / 41 passed — exactly the rows above |
+| S4b the detector answers a fault as "none" | 4 | `FindCanonicalForHashAsync_ALookupFault_IsUndecided_NeverNone`, `TheCanonicalLookupBeforeTheUploadFails_…` |
+| S10e the placement refusal made retryable | 10e | uac-r2's `ACopyOfASecureCanonical_WhoseContainerIsNotASecureRecords_IsRefused_…` plus every placement-refusal test of the placement class (12) |
+| (batch 2) | | 14 failed / 33 passed |
+| S9 a second Graph permanentDelete sender (`DriveItemOperations.RogueSeed9`) | 9 | `OnlyThePermanentDeleteFileHopSendsGraphsPermanentDelete` ("sent from [...RogueSeed9]"); 1 failed / 5 passed |
+
+Clean tree after restore: placement 26/26, uac-r2 ownership 5/5, `ContentDedupDetectorTests` 16/16, `DriveItemOperationsPermanentDeleteTests` 4/4, `SpePermanentDeleteCallerPinTests` 6/6; BFF build 0 warnings, 0 errors.
