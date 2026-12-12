@@ -399,14 +399,40 @@ public sealed class IpFamilyWizardCommitTests
 
         RunRights(preview.RunId).GroupBy(r => r["sprk_wizardmemberkey"]!.GetValue<string>()).Should().HaveCount(3).And.OnlyContain(g => g.Count() == 1);
         results.Should().OnlyContain(r => r.Failure == null);
-        // The run row's row version decides the progress: one submit records it; the other loses the race and answers failed (re-drivable).
-        results.Should().Contain(r => r.JobState == IpWizardJobState.LinksPending);
-        results.Should().OnlyContain(r => r.JobState == IpWizardJobState.LinksPending || r.JobState == IpWizardJobState.Failed);
+        // The run row's row version decides the progress: one submit records it; the other loses the race, re-reads the run through the
+        // writer and answers its real state (K-b2b-1 fixed): both answer links-pending.
+        results.Should().OnlyContain(r => r.JobState == IpWizardJobState.LinksPending);
         var retry = await CommitAsync(request);
         retry.JobState.Should().Be(IpWizardJobState.LinksPending);
         retry.Members.Should().OnlyContain(m => m.Status == IpWizardCommitMemberStatus.AlreadyCreated);
         results.SelectMany(r => r.Members).Should().OnlyContain(m => m.Status == IpWizardCommitMemberStatus.Created || m.Status == IpWizardCommitMemberStatus.AlreadyCreated);
         _runs.Should().ContainSingle("the run id's key binds the second start to the first row");
+    }
+
+    // K-b2b-1 (must fire): the submit that loses the row-version race answers the run's real state, re-read through the writer, never
+    // "failed" for a run another submit moved on; its members are not created a second time.
+    [Theory]
+    [InlineData((int)IpWizardRunStatus.Completing, IpWizardJobState.LinksPending)]
+    [InlineData((int)IpWizardRunStatus.Completed, IpWizardJobState.Completed)]
+    [InlineData((int)IpWizardRunStatus.Failed, IpWizardJobState.Failed)]
+    public async Task Commit_ThatLosesTheProgressRace_AnswersTheRunsRealState(int winner, string expected)
+    {
+        var (request, _, preview) = await PreviewedAsync();
+        // Another submit of this run records its progress between this call's start and its own progress write: the row version moves.
+        _members.BeforeCreate = () =>
+        {
+            var row = _runs.Single();
+            row["sprk_status"] = new OptionSetValue(winner);
+            row.RowVersion = (++_version).ToString(System.Globalization.CultureInfo.InvariantCulture);
+        };
+
+        var result = await CommitAsync(request);
+
+        result.Failure.Should().BeNull();
+        result.JobState.Should().Be(expected);
+        _events.Should().NotContain("run-progress", "this call lost the row-version check and wrote no progress");
+        RunRights(preview.RunId).GroupBy(r => r["sprk_wizardmemberkey"]!.GetValue<string>()).Should().HaveCount(2).And.OnlyContain(g => g.Count() == 1);
+        _members.Bodies.Should().HaveCount(2, "each member is created once");
     }
 
     [Fact]

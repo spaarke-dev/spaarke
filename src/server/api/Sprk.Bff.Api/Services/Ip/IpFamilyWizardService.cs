@@ -481,6 +481,24 @@ internal sealed class IpFamilyWizardService
                     status, report.Count(r => r.RightId is not null), MembersJsonOf(members, report), LinksPending: true, run.Attempts + 1,
                     faulted ? MemberCreateFailedReason : null), ct).ConfigureAwait(false);
             }
+            catch (System.Data.DBConcurrencyException)
+            {
+                // K-b2b-1: another submit of this run recorded its progress first (the row version moved). The members stand (each exactly
+                // once, per run key); answer the run's real state as the writer re-reads it, not this call's lost write.
+                try
+                {
+                    jobState = JobStateOf(await _runs.StatusOfAsync(bound.RunId, ct).ConfigureAwait(false));
+                }
+                catch (Exception reread) when (reread is not OperationCanceledException || !ct.IsCancellationRequested)
+                {
+                    _logger.LogWarning(reread, "[IP-WIZARD] commit: the run's state could not be re-read | Run: {RunRef} | traceId: {TraceId}",
+                        IpWizardRunTokenProtector.RunReference(bound.RunId), traceId);
+                    jobState = IpWizardJobState.Failed;
+                }
+
+                _logger.LogInformation("[IP-WIZARD] commit: another submit recorded the run's progress first | Run: {RunRef} | JobState: {JobState} | traceId: {TraceId}",
+                    IpWizardRunTokenProtector.RunReference(bound.RunId), jobState, traceId);
+            }
             catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
             {
                 // The members stand (each idempotent per run key); the row keeps its earlier status, and a retry re-drives the run.
@@ -540,6 +558,17 @@ internal sealed class IpFamilyWizardService
         code is not null && Sprk.Bff.Api.Services.Signals.DecisionRecordWriter.IpFamilyWizardStorableRefusalCodes.Contains(code)
             ? code
             : IpErrorCodes.CheckFailed;
+
+    /// <summary>
+    /// The job state a run's stored status answers (task 037b K-b2b-1): Completing = links pending, Completed = completed; Failed, Started
+    /// (no progress recorded yet) and a run with no readable row = failed, which a retry of the same commit re-drives.
+    /// </summary>
+    internal static string JobStateOf(IpWizardRunStatus status) => status switch
+    {
+        IpWizardRunStatus.Completing => IpWizardJobState.LinksPending,
+        IpWizardRunStatus.Completed => IpWizardJobState.Completed,
+        _ => IpWizardJobState.Failed,
+    };
 
     /// <summary>One member's answer, from the server's re-composition and this call's create (or none).</summary>
     private static IpFamilyWizardCommitMember Report(

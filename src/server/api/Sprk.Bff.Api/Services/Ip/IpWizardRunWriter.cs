@@ -261,6 +261,15 @@ internal sealed class IpWizardRunWriter
         };
     }
 
+    /// <summary>
+    /// Task 037b (K-b2b-1): the run's status as the writer re-reads it now, or <see cref="IpWizardRunStatus.Unknown"/> when the run has no
+    /// row. The status only, never row content (uac-r2 b1 review K2). For the commit that lost the row-version race of
+    /// <see cref="UpdateProgressAsync"/>: it answers the run's real state, not its own failed write. Pinned to the commit
+    /// (<c>IpWizardRunBindingGuardTests</c>).
+    /// </summary>
+    internal async Task<IpWizardRunStatus> StatusOfAsync(Guid runId, CancellationToken ct) =>
+        (await FindAsync(runId, ct).ConfigureAwait(false))?.Status ?? IpWizardRunStatus.Unknown;
+
     // =====================================================================================
     // Progress: members, counts, status and the completer
     // =====================================================================================
@@ -286,10 +295,12 @@ internal sealed class IpWizardRunWriter
         var stored = await FindAsync(run.RunId, ct).ConfigureAwait(false);
         if (stored is null || stored.RowId != run.RowId)
             throw new InvalidOperationException("The wizard run's row could not be read back.");
-        if (stored.Status == IpWizardRunStatus.Completed)
-            throw new InvalidOperationException("A completed wizard run is final.");
+        // K-b2b-1: a row another request moved on since it was read (Completed included) is the concurrency conflict, so the caller re-reads
+        // the run's real state; a Completed row read as Completed is refused as final.
         if (!string.Equals(stored.RowVersion, run.RowVersion, StringComparison.Ordinal))
             throw new DBConcurrencyException("The wizard run's row changed since it was read.");
+        if (stored.Status == IpWizardRunStatus.Completed)
+            throw new InvalidOperationException("A completed wizard run is final.");
         if (progress.CompletedBy == Guid.Empty)
             throw new ArgumentException("The completer is empty.", nameof(progress));
         if (progress.Status == IpWizardRunStatus.Unknown || !Enum.IsDefined(progress.Status))
