@@ -151,6 +151,47 @@ public sealed class IpWizardRunWriterTests
         _world.Rows.Should().BeEmpty();
     }
 
+    /// <summary>The ONE factory's canonical inputs for a one-member run at <paramref name="office"/> (task 037b K4).</summary>
+    private static IpWizardRunInputs.InputsHash.Canonical CanonicalFor(string office)
+    {
+        var request = new IpFamilyWizardRequest(BasisId, "paris-filing", [new IpFamilyWizardMemberRequest(office)]);
+        var composed = new IpFamilyWizardMemberPreview(0, office, Guid.NewGuid(), IpWizardMemberStatus.Ready, null, null, Guid.NewGuid(), "X", null,
+            "paris", "-|paris|" + office, "run|-|paris|" + office, null, false, false, false, null, null, [], [], [], [], new Dictionary<string, string>(),
+            null, null, null, null, []);
+        return IpWizardRunInputs.InputsHash.Canonical.Of(FamilyId, BasisId, "paris-filing", request, [composed]);
+    }
+
+    private static IpWizardBoundRun BoundWith(IpWizardRunInputs.InputsHash hash) =>
+        new(RunId, FamilyId, BasisId, "paris-filing", hash, UserA, rowExists: false);
+
+    // uac-r2 b2b pass 1 (F3-2, must fire): StartAsync with canonical inputs that are not the ones the run was bound with refuses before any
+    // read or write.
+    [Fact]
+    public async Task StartAsync_InputsOtherThanTheBoundRunsHash_Throw_WithNothingReadOrWritten()
+    {
+        var bound = BoundWith(CanonicalFor("US").Hash);
+
+        var act = () => Writer().StartAsync(bound, CanonicalFor("EP"), 1, CancellationToken.None);
+
+        await act.Should().ThrowAsync<ArgumentException>();
+        _world.Reads.Should().Be(0);
+        _world.Creates.Should().Be(0);
+        _world.Rows.Should().BeEmpty();
+    }
+
+    // uac-r2 b2b pass 1 (F3-3, must not fire): the row's stored inputs hash is the bound run's hash, and its inputs are the factory's JSON.
+    [Fact]
+    public async Task StartAsync_TheRowsHash_IsTheBindHash()
+    {
+        var canonical = CanonicalFor("US");
+
+        var result = await Writer().StartAsync(BoundWith(canonical.Hash), canonical, 1, CancellationToken.None);
+
+        result.Outcome.Should().Be(IpWizardRunStartOutcome.Created);
+        result.Run!.InputsHash.Should().Be(canonical.Hash.Value);
+        result.Run.InputsJson.Should().Be(canonical.Json);
+    }
+
     // Main session 2026-12-11 (must fire): an owner answer that is not a refusal but names no team (Unchanged, or Owned with an empty team)
     // would leave the row owned by the application user; it is the same OwnerRefused outcome, and nothing is written.
     [Theory]

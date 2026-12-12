@@ -241,6 +241,9 @@ public sealed class IpFamilyWizardCommitTests
 
         public HashSet<string> Failing { get; } = new(StringComparer.Ordinal);
 
+        /// <summary>The pipeline's refusal per member key (uac-r2 b2b pass 1, K3).</summary>
+        public Dictionary<string, RecordCreationRefusal> Refusing { get; } = new(StringComparer.Ordinal);
+
         public TimeSpan Delay { get; set; } = TimeSpan.Zero;
 
         public Action? BeforeCreate { get; set; }
@@ -259,6 +262,8 @@ public sealed class IpFamilyWizardCommitTests
                 Bodies.Add(body.Clone());
                 if (Failing.Contains(key))
                     return new RecordCreationOutcome { Refusal = new RecordCreationRefusal(RecordCreationRefusalKind.Unavailable, "dataverse_unavailable", "down") };
+                if (Refusing.TryGetValue(key, out var refusal))
+                    return new RecordCreationOutcome { Refusal = refusal };
                 if (t._user.Rows("sprk_iprights").Any(r => r["sprk_filingbatchid"]?.GetValue<string>() == batch && r["sprk_wizardmemberkey"]?.GetValue<string>() == key))
                     throw new HttpRequestException("A record with matching key values already exists.", null, HttpStatusCode.PreconditionFailed);
                 t._events.Add("member-created");
@@ -414,7 +419,9 @@ public sealed class IpFamilyWizardCommitTests
     [Theory]
     [InlineData((int)IpWizardRunStatus.Completing, IpWizardJobState.LinksPending)]
     [InlineData((int)IpWizardRunStatus.Completed, IpWizardJobState.Completed)]
-    [InlineData((int)IpWizardRunStatus.Failed, IpWizardJobState.Failed)]
+    // uac-r2 b2b pass 1 (K2): a faulted submit that won the race leaves the row Failed; this call settled every member, so the writer moves
+    // the run to Completing rather than leaving it Failed while every member exists.
+    [InlineData((int)IpWizardRunStatus.Failed, IpWizardJobState.LinksPending)]
     public async Task Commit_ThatLosesTheProgressRace_AnswersTheRunsRealState(int winner, string expected)
     {
         var (request, _, preview) = await PreviewedAsync();
@@ -430,9 +437,84 @@ public sealed class IpFamilyWizardCommitTests
 
         result.Failure.Should().BeNull();
         result.JobState.Should().Be(expected);
-        _events.Should().NotContain("run-progress", "this call lost the row-version check and wrote no progress");
+        if (winner == (int)IpWizardRunStatus.Failed)
+            ((OptionSetValue)_runs.Single()["sprk_status"]).Value.Should().Be((int)IpWizardRunStatus.Completing, "K2: never Failed while every member exists");
+        else
+            _events.Should().NotContain("run-progress", "this call lost the row-version check and wrote no progress");
         RunRights(preview.RunId).GroupBy(r => r["sprk_wizardmemberkey"]!.GetValue<string>()).Should().HaveCount(2).And.OnlyContain(g => g.Count() == 1);
         _members.Bodies.Should().HaveCount(2, "each member is created once");
+    }
+
+    // uac-r2 b2b pass 1 (F4, must fire): run-key matching hardened. A right under this member's run key is adopted only when it is of this
+    // family and IS this member (parent, office, filing type); otherwise the member is refused (check failed), nothing adopted, run Failed.
+    [Theory]
+    [InlineData("another family")]
+    [InlineData("another office")]
+    public async Task Commit_ARightUnderTheRunKeyThatIsNotTheMember_IsRefused_NeverAdopted(string because)
+    {
+        var (request, _, preview) = await PreviewedAsync(new IpFamilyWizardMemberRequest("XA"), new IpFamilyWizardMemberRequest("XB"));
+        var xa = preview.Members[0];
+        var planted = Guid.NewGuid();
+        _user.Add("sprk_iprights", new JsonObject
+        {
+            ["sprk_iprightid"] = planted.ToString(),
+            ["_sprk_familyid_value"] = (because == "another family" ? Guid.NewGuid() : Family).ToString(),
+            ["_sprk_officeid_value"] = (because == "another office" ? preview.Members[1].OfficeId : xa.OfficeId).ToString(),
+            ["_sprk_filingtypeid_value"] = xa.FilingTypeId.ToString(),
+            ["_sprk_parentrightid_value"] = xa.ParentRightId?.ToString(),
+            ["sprk_filingbatchid"] = preview.RunId,
+            ["sprk_wizardmemberkey"] = xa.MemberKey,
+            ["sprk_lifecycle"] = 659490000L,
+        });
+
+        var result = await CommitAsync(request);
+
+        result.Failure.Should().BeNull();
+        var member = result.Members.Single(m => m.Index == 0);
+        member.Status.Should().Be(IpWizardCommitMemberStatus.Refused, because);
+        member.ErrorCode.Should().Be(IpErrorCodes.CheckFailed);
+        member.RightId.Should().BeNull("the planted right is never adopted");
+        if (because == "another family")
+            result.Members.Single(m => m.Index == 1).Status.Should().Be(IpWizardCommitMemberStatus.Created, "the other member is unaffected");
+        result.JobState.Should().Be(IpWizardJobState.Failed);
+        ((OptionSetValue)_runs.Single()["sprk_status"]).Value.Should().Be((int)IpWizardRunStatus.Failed);
+        ((string)_runs.Single()["sprk_members"]).Should().NotContain(planted.ToString());
+    }
+
+    // uac-r2 b2b pass 1 (F2, must fire): the progress is written whenever the row's member list differs from the computed one, even when
+    // nothing is created.
+    [Fact]
+    public async Task Commit_ARetryWithNothingToCreate_StillWritesTheProgress_WhenTheRowsMemberListDiffers()
+    {
+        var (request, _, _) = await PreviewedAsync();
+        await CommitAsync(request);
+        _runs.Single()["sprk_members"] = "[]";
+        _events.Clear();
+
+        var retry = await CommitAsync(request);
+
+        retry.JobState.Should().Be(IpWizardJobState.LinksPending);
+        _events.Should().Equal("run-progress");
+        ((string)_runs.Single()["sprk_members"]).Should().NotBe("[]");
+    }
+
+    // uac-r2 b2b pass 1 (K3, must fire): a conflict and an unavailable number are transient: the member is a fault, the run Failed and
+    // re-drivable, never a refusal that completes the run.
+    [Theory]
+    [InlineData("conflict")]
+    [InlineData("number")]
+    public async Task Commit_AConflictOrAnUnavailableNumber_IsAFault_TheRunIsFailed(string because)
+    {
+        var (request, _, preview) = await PreviewedAsync(new IpFamilyWizardMemberRequest("XA"));
+        _members.Refusing[preview.Members[0].MemberKey!] = because == "conflict"
+            ? new RecordCreationRefusal(RecordCreationRefusalKind.Conflict, "record_conflict", "conflict")
+            : new RecordCreationRefusal(RecordCreationRefusalKind.Invalid, RecordCreationRefusal.NumberUnavailableCode, "no number");
+
+        var result = await CommitAsync(request);
+
+        result.JobState.Should().Be(IpWizardJobState.Failed, because);
+        ((OptionSetValue)_runs.Single()["sprk_status"]).Value.Should().Be((int)IpWizardRunStatus.Failed);
+        result.Members.Single().ErrorCode.Should().Be(IpErrorCodes.CheckFailed);
     }
 
     [Fact]
@@ -454,6 +536,9 @@ public sealed class IpFamilyWizardCommitTests
         {
             ["sprk_iprightid"] = Guid.NewGuid().ToString(),
             ["_sprk_familyid_value"] = Family.ToString(),
+            ["_sprk_officeid_value"] = member.OfficeId.ToString(),
+            ["_sprk_filingtypeid_value"] = member.FilingTypeId.ToString(),
+            ["_sprk_parentrightid_value"] = member.ParentRightId?.ToString(),
             ["sprk_filingbatchid"] = preview.RunId,
             ["sprk_wizardmemberkey"] = member.MemberKey,
             ["sprk_lifecycle"] = 659490000L,

@@ -264,8 +264,11 @@ internal class IpWizardMemberWriter
                 return new IpWizardMemberCreateResult(IpWizardMemberCreateOutcome.Created, outcome.CreatedId, null);
             if (outcome.Refusal is { } refusal)
             {
+                // uac-r2 b2b pass 1 (K3): a conflict and an unavailable number allocator are transient, like an unavailable service: the
+                // member is Faulted (the run stays Failed and a retry re-drives it), never Refused.
                 var faulted = refusal.Kind is RecordCreationRefusalKind.Unavailable or RecordCreationRefusalKind.Upstream
-                    or RecordCreationRefusalKind.PrincipalUnresolved or RecordCreationRefusalKind.Undecided;
+                    or RecordCreationRefusalKind.PrincipalUnresolved or RecordCreationRefusalKind.Undecided or RecordCreationRefusalKind.Conflict
+                    || string.Equals(refusal.Code, RecordCreationRefusal.NumberUnavailableCode, StringComparison.Ordinal);
                 _logger.LogWarning("[IP-WIZARD] member not created | Run: {RunRef} | Kind: {Kind} | Code: {Code} | traceId: {TraceId}",
                     run, refusal.Kind, refusal.Code, traceId);
                 return new IpWizardMemberCreateResult(faulted ? IpWizardMemberCreateOutcome.Faulted : IpWizardMemberCreateOutcome.Refused, null, refusal.Code);

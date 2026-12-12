@@ -262,13 +262,37 @@ internal sealed class IpWizardRunWriter
     }
 
     /// <summary>
-    /// Task 037b (K-b2b-1): the run's status as the writer re-reads it now, or <see cref="IpWizardRunStatus.Unknown"/> when the run has no
-    /// row. The status only, never row content (uac-r2 b1 review K2). For the commit that lost the row-version race of
-    /// <see cref="UpdateProgressAsync"/>: it answers the run's real state, not its own failed write. Pinned to the commit
-    /// (<c>IpWizardRunBindingGuardTests</c>).
+    /// Task 037b (K-b2b-1, uac-r2 b2b pass 1 K2): for the commit whose <see cref="UpdateProgressAsync"/> lost the row-version race. The
+    /// writer re-reads the row; when <paramref name="progress"/> is Completing (that commit settled every member) and the row is Started or
+    /// Failed (a faulted submit won the race), it writes that progress over the re-read row, so the run never stays Failed while every member
+    /// exists; a Completing or Completed row, and a non-Completing progress, are left as they are. Returns the run's status afterwards, or
+    /// <see cref="IpWizardRunStatus.Unknown"/> when the run has no row: the status only, never row content (uac-r2 b1 review K2). Pinned to
+    /// the commit (<c>IpWizardRunBindingGuardTests</c>).
     /// </summary>
-    internal async Task<IpWizardRunStatus> StatusOfAsync(Guid runId, CancellationToken ct) =>
-        (await FindAsync(runId, ct).ConfigureAwait(false))?.Status ?? IpWizardRunStatus.Unknown;
+    internal async Task<IpWizardRunStatus> SettleAfterConflictAsync(Guid runId, IpWizardRunProgress progress, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(progress);
+        for (var attempt = 0; attempt < 3; attempt++)
+        {
+            var stored = await FindAsync(runId, ct).ConfigureAwait(false);
+            if (stored is null)
+                return IpWizardRunStatus.Unknown;
+            if (progress.Status != IpWizardRunStatus.Completing || stored.Status is not (IpWizardRunStatus.Started or IpWizardRunStatus.Failed))
+                return stored.Status;
+            try
+            {
+                await UpdateProgressAsync(stored, progress with { Attempts = Math.Max(progress.Attempts, stored.Attempts + 1), StatusReason = null }, ct)
+                    .ConfigureAwait(false);
+                return IpWizardRunStatus.Completing;
+            }
+            catch (DBConcurrencyException)
+            {
+                // Moved again under us: re-read and decide again.
+            }
+        }
+
+        return (await FindAsync(runId, ct).ConfigureAwait(false))?.Status ?? IpWizardRunStatus.Unknown;
+    }
 
     // =====================================================================================
     // Progress: members, counts, status and the completer

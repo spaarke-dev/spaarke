@@ -510,31 +510,60 @@ internal sealed class IpFamilyWizardService
             .ConfigureAwait(false);
 
         // A member another request created first (the run key's alternate key refuses the second) is this run's: re-read as the caller.
-        IReadOnlyDictionary<string, Guid> settled = new Dictionary<string, Guid>(StringComparer.Ordinal);
+        // uac-r2 b2b pass 1 (F4, F2): run-key matching hardened. A right is this member's only when it is of this family (the read's filter)
+        // AND has the member's parent, office and filing type; any other right under the key refuses the member (check failed) and leaves
+        // the run Failed. A failed re-read is logged, and a member the run key refused with no matching right settled is a fault.
+        var settled = new Dictionary<string, Guid>(StringComparer.Ordinal);
+        var mismatched = members.Where(m => m.Status == IpWizardMemberStatus.CannotCreate && m.Detail == RunKeyMismatchDetail).Select(m => m.Index).ToHashSet();
         if (creates.Any(c => c is { Outcome: not IpWizardMemberCreateOutcome.Created }))
-            settled = await RunRightsAsCallerAsync(runId, traceId, ct).ConfigureAwait(false);
+        {
+            var reread = await RunRightsAsCallerAsync(runId, basis.FamilyId, traceId, ct).ConfigureAwait(false);
+            foreach (var m in members.Where(m => m.MemberKey is not null && creates[m.Index] is { Outcome: not IpWizardMemberCreateOutcome.Created }))
+            {
+                if (reread?.TryGetValue(m.MemberKey!, out var right) != true)
+                    continue;
+                if (right!.ParentId == m.ParentRightId && right.OfficeId == m.OfficeId && right.FilingTypeId == m.FilingTypeId)
+                    settled[m.MemberKey!] = right.Id;
+                else
+                    mismatched.Add(m.Index);
+            }
+        }
 
-        var report = members.Select(m => Report(m, creates[m.Index], settled)).ToList();
-        var faulted = members.Any(m => creates[m.Index] is { Outcome: IpWizardMemberCreateOutcome.Faulted } && !settled.ContainsKey(m.MemberKey!));
+        foreach (var index in mismatched)
+        {
+            _logger.LogWarning("[IP-WIZARD] commit: a member's run key is held by a right that is not the member | Run: {RunRef} | Member: {Index} | Code: {Code} | traceId: {TraceId}",
+                IpWizardRunTokenProtector.RunReference(bound.RunId), index, IpErrorCodes.CheckFailed, traceId);
+        }
+
+        var report = members.Select(m => mismatched.Contains(m.Index)
+            ? new IpFamilyWizardCommitMember(m.Index, m.RunKey, IpWizardCommitMemberStatus.Refused, null, IpErrorCodes.CheckFailed)
+            : Report(m, creates[m.Index], settled)).ToList();
+        var faulted = mismatched.Count > 0 || members.Any(m =>
+            creates[m.Index] is { Outcome: IpWizardMemberCreateOutcome.Faulted or IpWizardMemberCreateOutcome.AlreadyExists } && !settled.ContainsKey(m.MemberKey!));
 
         // (8) The progress, set by the server (K3).
         var status = faulted ? IpWizardRunStatus.Failed : IpWizardRunStatus.Completing;
         var jobState = faulted ? IpWizardJobState.Failed : IpWizardJobState.LinksPending;
-        if (toCreate.Count > 0 || run.Status != status)
+        var membersJson = MembersJsonOf(members, report);
+        // F2: progress is written whenever it differs from the row, the member list included, even when nothing was created this time.
+        if (toCreate.Count > 0 || run.Status != status || !string.Equals(run.MembersJson, membersJson, StringComparison.Ordinal))
         {
+            var progress = new IpWizardRunProgress(
+                status, report.Count(r => r.RightId is not null), membersJson, LinksPending: true, run.Attempts + 1,
+                faulted ? MemberCreateFailedReason : null);
             try
             {
-                await _runs.UpdateProgressAsync(run, new IpWizardRunProgress(
-                    status, report.Count(r => r.RightId is not null), MembersJsonOf(members, report), LinksPending: true, run.Attempts + 1,
-                    faulted ? MemberCreateFailedReason : null), ct).ConfigureAwait(false);
+                await _runs.UpdateProgressAsync(run, progress, ct).ConfigureAwait(false);
             }
             catch (System.Data.DBConcurrencyException)
             {
                 // K-b2b-1: another submit of this run recorded its progress first (the row version moved). The members stand (each exactly
-                // once, per run key); answer the run's real state as the writer re-reads it, not this call's lost write.
+                // once, per run key); the writer re-reads the run, moves a Failed or Started run to Completing when THIS call settled every
+                // member (K2: a faulted submit that won the race never leaves the run Failed while every member exists), and the answer is
+                // the run's real state, not this call's lost write.
                 try
                 {
-                    jobState = JobStateOf(await _runs.StatusOfAsync(bound.RunId, ct).ConfigureAwait(false));
+                    jobState = JobStateOf(await _runs.SettleAfterConflictAsync(bound.RunId, progress, ct).ConfigureAwait(false));
                 }
                 catch (Exception reread) when (reread is not OperationCanceledException || !ct.IsCancellationRequested)
                 {
@@ -590,7 +619,8 @@ internal sealed class IpFamilyWizardService
 
     /// <summary>
     /// THE refusal of a member office the commit cannot create at: an unknown office and an open duplicate the caller cannot read (walled) give
-    /// this same code, status and text (uac-r2 2026-12-11, walled duplicate), and nothing is written.
+    /// this same code, status and text (uac-r2 2026-12-11, walled duplicate), and nothing is written. Indistinguishable in body; inferable
+    /// against the preview by family writers (uac-r2 b2b pass 1 K1, accepted known limit).
     /// </summary>
     internal static IResult InvalidOfficeRefusal(int index, string traceId) =>
         IpLookupEndpoints.Problem(StatusCodes.Status400BadRequest, IpErrorCodes.WizardRequestInvalid,
@@ -617,6 +647,9 @@ internal sealed class IpFamilyWizardService
         _ => IpWizardJobState.Failed,
     };
 
+    /// <summary>The detail of a member whose run key is held by a right that is not the member (F4): refused, check failed, run Failed.</summary>
+    internal const string RunKeyMismatchDetail = "this member could not be checked; nothing was created for it";
+
     /// <summary>One member's answer, from the server's re-composition and this call's create (or none).</summary>
     private static IpFamilyWizardCommitMember Report(
         IpFamilyWizardMemberPreview m, IpWizardMemberCreateResult? create, IReadOnlyDictionary<string, Guid>? settled)
@@ -636,9 +669,8 @@ internal sealed class IpFamilyWizardService
 
         if (m.MemberKey is { } key && settled is not null && settled.TryGetValue(key, out var existing))
             return new(m.Index, m.RunKey, IpWizardCommitMemberStatus.AlreadyCreated, existing, null);
-        // The run key was taken by another request of this run (the alternate key refused this create); the caller may not read the right.
-        if (create is { Outcome: IpWizardMemberCreateOutcome.AlreadyExists })
-            return new(m.Index, m.RunKey, IpWizardCommitMemberStatus.AlreadyCreated, null, null);
+        // uac-r2 b2b pass 1 (F2): the run key refused this create but no matching right of this run was settled (re-read failed, or not
+        // readable as the caller): a fault, not "already created"; the run stays Failed and a retry re-drives it.
         return new(m.Index, m.RunKey, IpWizardCommitMemberStatus.Refused, null,
             create is { Outcome: IpWizardMemberCreateOutcome.Refused } ? MemberErrorCodeOf(create.RefusalCode) : IpErrorCodes.CheckFailed);
     }
@@ -734,17 +766,27 @@ internal sealed class IpFamilyWizardService
     }
 
     /// <summary>This run's rights the caller can read, by member key; empty when the read fails (the members stay as their creates answered).</summary>
-    private async Task<IReadOnlyDictionary<string, Guid>> RunRightsAsCallerAsync(string runId, string traceId, CancellationToken ct)
+    private async Task<IReadOnlyDictionary<string, ExistingRight>?> RunRightsAsCallerAsync(string runId, Guid familyId, string traceId, CancellationToken ct)
     {
+        // uac-r2 b2b pass 1 (F4): only rights of THIS family, with the columns the member match compares (parent, office, filing type).
+        string[] columns = [Lookup(IpClassification.ParentColumn), Lookup(IpIdentity.OfficeColumn), Lookup(IpIdentity.FilingTypeColumn), MemberKeyColumn];
         var read = await IpLookupEndpoints.ReadAsync(_user,
-            $"{RightEntitySet}?$select={RightIdColumn},{MemberKeyColumn}&$filter={FilingBatchColumn} eq '{runId}'",
-            RightEntitySet, RightTable, RightIdColumn, [MemberKeyColumn], traceId, ct).ConfigureAwait(false);
+            $"{RightEntitySet}?$select={RightIdColumn},{string.Join(",", columns)}&$filter={FilingBatchColumn} eq '{runId}' and {Lookup(IpFamilyInvariant.FamilyColumn)} eq {familyId:D}",
+            RightEntitySet, RightTable, RightIdColumn, columns, traceId, ct).ConfigureAwait(false);
         if (read.Failure is not null)
-            return new Dictionary<string, Guid>(StringComparer.Ordinal);
+        {
+            // F2: never silent. The members the run key refused stay unsettled, so the run is Failed and a retry re-drives it.
+            _logger.LogWarning("[IP-WIZARD] commit: the run's rights could not be re-read as the caller | FamilyId: {FamilyId} | traceId: {TraceId}",
+                familyId, traceId);
+            return null;
+        }
+
         return read.Rows!
             .Where(r => IpFilingTypeReader.TextOf(r, MemberKeyColumn) is not null)
             .GroupBy(r => IpFilingTypeReader.TextOf(r, MemberKeyColumn)!, StringComparer.Ordinal)
-            .ToDictionary(g => g.Key, g => g.First().Id, StringComparer.Ordinal);
+            .ToDictionary(g => g.Key, g => g.First() is var r ? new ExistingRight(r.Id, IpFilingTypeReader.LookupOf(r, IpClassification.ParentColumn),
+                IpFilingTypeReader.LookupOf(r, IpIdentity.OfficeColumn), IpFilingTypeReader.LookupOf(r, IpIdentity.FilingTypeColumn), null, runId, g.Key)
+                : null!, StringComparer.Ordinal);
     }
 
     // =====================================================================================
@@ -863,6 +905,14 @@ internal sealed class IpFamilyWizardService
             // ── A retry: this run already created the member ───────────────────────────────────────────────────────────────
             if (inputs.FamilyRights.FirstOrDefault(r => r.FilingBatch == inputs.RunId && r.MemberKey == memberKey) is { } created)
             {
+                // uac-r2 b2b pass 1 (F4): run-key matching hardened. The family's right under this member's run key is adopted only when
+                // it IS this member (parent, office and filing type); otherwise the member is refused (check failed), nothing adopted.
+                if (created.ParentId != parent || created.OfficeId != office.Id || created.FilingTypeId != filingType.Id)
+                {
+                    result.Add(preview with { Status = IpWizardMemberStatus.CannotCreate, ErrorCode = IpErrorCodes.CheckFailed, Detail = RunKeyMismatchDetail });
+                    continue;
+                }
+
                 result.Add(preview with { Status = IpWizardMemberStatus.AlreadyCreated, ExistingRightId = created.Id });
                 creatable.Add((index, parent, office.Id, filingType.Id));
                 continue;

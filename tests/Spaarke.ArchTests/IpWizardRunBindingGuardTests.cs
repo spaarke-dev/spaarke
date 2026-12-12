@@ -53,7 +53,7 @@ public class IpWizardRunBindingGuardTests
     internal static readonly MemberSig StartRowAsync = Sig(Writer, "StartRowAsync", "Sprk.Bff.Api.Services.Ip.IpWizardRunStart", Ct);
     internal static readonly MemberSig BoundRunCtor = Sig("Sprk.Bff.Api.Services.Ip.IpWizardBoundRun", ".ctor", Guid, Guid, Guid, "System.String", "Sprk.Bff.Api.Services.Ip.IpWizardRunInputs/InputsHash", Guid, "System.Boolean");
     internal static readonly MemberSig CommitAsync = Sig(Preview, "CommitAsync", "Sprk.Bff.Api.Services.Ip.IpFamilyWizardRequest", "Sprk.Bff.Api.Services.Ip.IpWizardCommitCaller", "System.String", Ct);
-    internal static readonly MemberSig StatusOfAsync = Sig(Writer, "StatusOfAsync", Guid, Ct);
+    internal static readonly MemberSig SettleAfterConflictAsync = Sig(Writer, "SettleAfterConflictAsync", Guid, "Sprk.Bff.Api.Services.Ip.IpWizardRunProgress", Ct);
     internal static readonly MemberSig UpdateProgressAsync = Sig(Writer, "UpdateProgressAsync", "Sprk.Bff.Api.Services.Ip.IpWizardRunRow", "Sprk.Bff.Api.Services.Ip.IpWizardRunProgress", Ct);
 
     /// <summary>One pinned member: the methods allowed to reference it, whether each of them must (a rename check), and a type whose own
@@ -77,8 +77,8 @@ public class IpWizardRunBindingGuardTests
         // uac-r2 pass 2 (K1): the run row's progress is written only by the writer itself and the commit path (b2b, uac-r2 b1+b2a pass 2); b2c
         // and the run job are added with uac-r2's sign-off. The writer decides from its own read of the row, never from the row it is handed.
         new(UpdateProgressAsync, new HashSet<MemberSig> { CommitAsync }, CallersMustReference: true, OwnType: Writer),
-        // Task 037b K-b2b-1: the commit that lost the progress race re-reads only the run's status (no row content, K2) through the writer.
-        new(StatusOfAsync, new HashSet<MemberSig> { CommitAsync }, CallersMustReference: true, OwnType: Writer),
+        // Task 037b K-b2b-1: the commit that lost the progress race re-reads the run through the writer (status only, no row content, K2) and settles it (K2 of b2b pass 1).
+        new(SettleAfterConflictAsync, new HashSet<MemberSig> { CommitAsync }, CallersMustReference: true, OwnType: Writer),
     ];
 
     /// <summary><see cref="Pins"/> plus <c>VerifyAsync</c> of every type of <paramref name="module"/> that implements the engine question

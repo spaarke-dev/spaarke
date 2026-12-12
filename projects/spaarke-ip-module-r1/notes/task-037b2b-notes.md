@@ -26,7 +26,7 @@ Rigor FULL. Branch `ip-r1/task-037` (worktree `C:\wt\ip037`), on top of the work
 - A member is created whenever the re-composition says Ready (or cannot-evaluate-yet). A second create of the same run key fails on Dataverse's alternate key (`sprk_ipright_wizardrun`); `RecordCreationService` rethrows that duplicate for `sprk_ipright`, and the writer maps it (412 or `IsAlternateKeyDuplicate`) to AlreadyExists. The rights are then re-read AS THE CALLER (`RunRightsAsCallerAsync`) for the right ids.
 - On a retry the re-composition sees this run's own rights and reports them `already-created` without a create.
 - The run row: the run id's alternate key binds a second start to the first row (Existing).
-- Two concurrent submits of one run: each member once. The run row's row version decides the progress write; the loser answers `jobState` `failed` (re-drivable), and the next retry answers `links-pending` with every member `already-created`. Known limit K-b2b-1 (below).
+- Two concurrent submits of one run: each member once. The run row's row version decides the progress write; the loser re-reads the run through the writer and answers its real state (K-b2b-1, fixed). When the loser settled every member and the winner left the run Failed or Started, the writer moves it to Completing (uac-r2 b2b pass 1 K2).
 
 ### Facts (decided 2026-12-11)
 
@@ -57,7 +57,7 @@ A caller naming an engine run or intent is refused with the generic refusal befo
 
 - Shape: 400 `ip_wizard_request_invalid`.
 - Gate, token, run binding, another person's run, engine path: the one 403 (`sdap.access.deny.insufficient_rights`, the record filter's detail).
-- An unknown office and a walled duplicate: one identical 400 (`InvalidOfficeRefusal`), all or nothing.
+- An unknown office and a walled duplicate: one 400 (`InvalidOfficeRefusal`), all or nothing. Indistinguishable in body; inferable against the preview by family writers (accepted known limit, uac-r2 b2b pass 1 K1).
 - Run start or stage read unavailable: 503 / 500 with nothing written.
 
 ## Final per-member `errorCode` set
@@ -87,7 +87,8 @@ Per-member codes come only from `DecisionRecordWriter.IpFamilyWizardStorableRefu
 
 ## Known limits
 
-- K-b2b-1: two concurrent submits of one run: the loser of the row-version race answers `failed` although the run is `Completing`; a retry answers `links-pending`. No data effect (every member exactly once).
+- K-b2b-1: FIXED (it was a defect, not a limit). The loser of the progress race re-reads the run (`IpWizardRunWriter.SettleAfterConflictAsync`, pinned to the commit) and answers its real state.
+- K4 (uac-r2 b2b pass 1): duplicate rights across different runs, or from a generic create, are check-then-create: there is no unique rule on (parent, office, filing type). Within one run the run key's alternate key makes each member exactly once.
 
 ## Tests
 
@@ -120,3 +121,19 @@ Counts: the filtered wizard suites (`IpFamilyWizard*`, `IpWizard*`) 207 → 209 
 - **`IpWizardCommitCaller`, commit result records**. Existing: the preview's records. Extension: the commit's answer has a different shape (run, members' outcomes). Cost of doing nothing: no typed contract for the rules engine (406/603 build against it).
 - **DI**: one scoped registration (`IpWizardMemberWriter`) in `IpModule`.
 - **Publish-size delta**: not measured.
+
+## uac-r2 b2b pass 1 fixes (2026-12-11)
+
+| Finding | Change | Test (must fire unless noted) |
+|---|---|---|
+| F4 (a) | Run-key matching hardened: a right under a member's run key is adopted only when it is of the run's family (the caller re-read now filters the family) and has the member's parent, office and filing type, in the composition and in the re-read after a create; otherwise the member is refused `ip_check_failed`, nothing adopted, the run Failed, logged with codes and ids only. Starter check on the right (`sprk_createdbyperson`) not added: a completer (b2c) creates under another person. | `Commit_ARightUnderTheRunKeyThatIsNotTheMember_IsRefused_NeverAdopted` (another family; another office) |
+| F4 (b) | NOT DONE in this slice: writer-only and mapping-protected `sprk_filingbatchid` / `sprk_wizardmemberkey` with a narrow channel for the member writer. | - |
+| F2 | A failed caller re-read is logged; a member the run key refused with no matching right settled is a fault (run Failed, re-drivable); progress is written whenever the row's member list differs, even with nothing to create. | `Commit_ARetryWithNothingToCreate_StillWritesTheProgress_WhenTheRowsMemberListDiffers`; the F4 tests (AlreadyExists with nothing settled) |
+| F3 (1) | NOT DONE in this slice: the seam test over the real `RecordCreationService`. | - |
+| F3 (2) | `StartAsync` with canonical inputs whose hash is not the bound run's: `ArgumentException`, zero reads and writes. | `StartAsync_InputsOtherThanTheBoundRunsHash_Throw_WithNothingReadOrWritten` |
+| F3 (3) | The row's hash is the bind hash (must not fire). | `StartAsync_TheRowsHash_IsTheBindHash` |
+| K1 | Comment and notes: "indistinguishable in body; inferable against the preview by family writers (accepted known limit)". | - |
+| K2 | The progress-race loser that settled every member moves a Failed or Started run to Completing (`SettleAfterConflictAsync`); the writer checks the row version before the Completed check. | `Commit_ThatLosesTheProgressRace_AnswersTheRunsRealState` (Failed winner → Completing) |
+| K3 | A conflict and an unavailable number are Faulted (transient), not Refused. | `Commit_AConflictOrAnUnavailableNumber_IsAFault_TheRunIsFailed` |
+| K4 | Recorded under Known limits. | - |
+| Main session | The run writer refuses any owner answer that names no team (Unchanged, Owned with no team): OwnerRefused, nothing written. | `AnOwnerAnswerNamingNoTeam_WritesNothing` |
