@@ -180,10 +180,12 @@
       <RootComponent type="1" schemaName="sprk_ipinventorlink" behavior="0" />
       <RootComponent type="1" schemaName="sprk_iplinktype_ref" behavior="0" />
       <RootComponent type="1" schemaName="sprk_ipownership" behavior="0" />
+      <RootComponent type="1" schemaName="sprk_iprenewal" behavior="0" />
       <RootComponent type="1" schemaName="sprk_ipright" behavior="0" />
       <RootComponent type="1" schemaName="sprk_iprightlink" behavior="0" />
       <RootComponent type="1" schemaName="sprk_ipstage_ref" behavior="0" />
       <RootComponent type="1" schemaName="sprk_iptrademarkclass" behavior="0" />
+      <RootComponent type="1" schemaName="sprk_ipwizardrun" behavior="0" />
       <RootComponent type="1" schemaName="sprk_kpiassessment" behavior="0" />
       <RootComponent type="1" schemaName="sprk_matter" behavior="0" />
       <RootComponent type="1" schemaName="sprk_mattersubtype_ref" behavior="0" />
