@@ -176,6 +176,7 @@ None open from the prototype (F-2, F-7, F-8, F-9 decided as D-72 to D-75). Remai
 - **This project's own session is `ebilling-r1`** (a Claude Desktop session, from 2026-11-10, replacing the VS Code session `spaarke-wt-ebilling-r1-c7`). Peers address it by that name. Only one session writes to this worktree at a time.
 
 - **spaarke-ontology-platform-r1** owns the Signals, rules and Decision Record code: `Services/Signals/**`, `FinanceBaseValues.cs`, `PolicyVersionValidator`, `RuleBodyDescriber`, `DecisionActionCatalog`.
+  - **2026-12-12 (owner, PR #4204):** when no ontology-r1 session is running, a PR that touches its files may merge on the owner's go, but ontology-r1 still reviews it after the merge ("ontology should review even if merged"). Record the owed review in `current-task.md`, send it when a session is listed, and fix findings in a follow-up PR.
   - **#1111 merged to master 2026-10-15 (`f292ad119`)** and was merged into `work/ebilling-r1` the same day. It provides the Signal writer, rule grammar and evaluator, the Decision Record writer (`WriteAsync` for humans, `WriteGateDecisionAsync` for the gate) and `GET /api/v1/signals/worklist`. ontology-r1 reviews eBilling PRs into master.
   - ontology-r1 reviews FR-09, FR-15, FR-24 and FR-30, plus the `CountedInvoiceStatuses` change in 015.
   - Notify ontology-r1 when the `sprk_invoicestatus` retirement PR and the schema PRs open.
