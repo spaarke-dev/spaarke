@@ -215,6 +215,8 @@ internal sealed partial class ClosureService
                     "The Task's rule member is not in the applied release, so how it closes is not known.");
             }
 
+            // Owner decision 2026-12-12: confirm-mode members may be quick-closed until 408's interactive commit (the confirm dialog) works in production;
+            // then quick close of a confirm member is refused 400 confirm_member, mirroring decision_member (design 8.7, "the rule sets the minimum").
             if (lone.CloseMode == ContentCloseMode.Decision)
             {
                 return ClosureResult.Refused(StatusCodes.Status400BadRequest, ClosureCodes.DecisionMember,
@@ -248,6 +250,8 @@ internal sealed partial class ClosureService
             }
 
             member = found;
+            // Owner decision 2026-12-12: confirm-mode members may be quick-closed until 408's interactive commit (the confirm dialog) works in production;
+            // then quick close of a confirm member is refused 400 confirm_member, mirroring decision_member (design 8.7, "the rule sets the minimum").
             if (member.CloseMode == ContentCloseMode.Decision)
             {
                 // Design 8.7: a decision member is never quick-closed; in bulk it is refused with the reason.

@@ -269,6 +269,30 @@ public sealed class ClosureServiceTests
         NothingWritten();
     }
 
+    [Theory(DisplayName = "409c must-not-fire (pins owner decision 2026-12-12): a Confirm-mode member is still quick-closable, block and lone; the later confirm_member refusal is a deliberate edit of this test")]
+    [InlineData("block")]
+    [InlineData("lone")]
+    public async Task ConfirmModeMember_StillQuickCloses(string kind)
+    {
+        var task = ClosureTestRig.TaskA;
+        if (kind == "block")
+        {
+            _rig.Members[(EventOutcomeTestData.RuleKey, 3, ClosureTestRig.MemberA)] =
+                new ClosureMemberRule(ContentCloseMode.Confirm, ContentTaskClass.Recommended, RuleClosurePolicy.FirstCompletes, ContentGate.Auto);
+        }
+        else
+        {
+            task = Guid.Parse("40900000-0000-4000-8000-0000000000ab");
+            _rig.Rows[task] = ClosureTestRig.RenewalTask(task);
+            _rig.LoneRules[(EventOutcomeTestData.RuleKey, 3, ClosureTestRig.RenewalMember)] = new ClosureLoneRule(ContentCloseMode.Confirm, ContentTaskClass.Recommended);
+        }
+
+        var result = await CloseAsync(task, bulk: false);
+
+        result.Refusal.Should().BeNull();
+        _rig.Writes.Should().NotBeEmpty();
+    }
+
     [Fact(DisplayName = "409a design 8.7: a Mandatory member closed other than Completed needs a confirmation (400); Completed is allowed")]
     public async Task MandatoryMember_OnlyCompletedIsQuick()
     {
