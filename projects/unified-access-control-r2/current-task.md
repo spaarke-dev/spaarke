@@ -2,48 +2,46 @@
 
 > **Format:** CURRENT state only; rewrite at each checkpoint, keep ≤ 10 KB. Standing rules: project `CLAUDE.md`. Every ruling: `notes/decisions.md`. Private details: `~/.claude/projects/c--code-files-spaarke-wt-unified-access-control-r2/private-*.md`.
 
-> **Last Updated**: 2026-12-12 ~02:45Z (uac-r2, context-handoff). LIVE 79 b2414faad9 (GATE PASS 02:16Z). OWNER QUESTIONS OPEN: (1) build go for candidate 80; (2) #4183 deleted-parent rule (code fix "confirmed-deleted parent = no parent", recommended, vs clean 5 dev rows). 1.3.9.0 PUBLISHED 04:04Z: release-window hold LIFTED.
+> **Last Updated**: 2026-12-12 ~05:30Z (uac-r2, context-handoff). LIVE 79 b2414faad9. **Candidate 80 BUILDING** (owner "yes build 80 from master", in this session) at master 8599517c8b in C:/wtdep80. SpaarkeMaster 1.3.9.0 PUBLISHED 04:04Z → release-window HOLD LIFTED (never imported on spaarkedev1, by rule).
 
 ## Quick Recovery (READ THIS FIRST)
 
 | Field | Value |
 |---|---|
 | **Mode** | Wrap-up, extended. uac-r2 is the access gate for peers and runs EVERY dev BFF deploy. A live action needs the owner's go IN THIS SESSION for an exact SHA; a relayed go is not a go. Agents never change app settings or Key Vault (names only). At most 2 agents; Opus for authorization work (two passes for auth). Don't merge other sessions' PRs. |
-| **Live** | Dev BFF **b2414faad9 (candidate 79)**, t0 01:21:25Z, started 01:45:36Z, GATE PASS 02:16Z (scratchpad gate79.log). Rollback = 78 a8eaba0ae6 (C:/wtdep78p). |
-| **Candidate 80 (next, owner build go needed)** | Cut from current origin/master (43+ commits past 79): intake #4120 (b5c06972fc) + #4162 (6d4215e498, merged), consolidation #4148/#4145/#4146?, field-mapping #4152/#4151, messaging #4181 MERGED b03da87a4c (ACS removal). Notices also to bff-performance-r1 e7d45967. BEFORE notice: include messaging-r4's ACS dead-letter note if #4181 is in. |
-| **NEXT ACTION** | Wait for agent results: (a) #4179 implementer (C:/wtqdv, branch fix/query-dataverse-node-caller-identity; commits 5a7572694b + ea9550e1e3; now removing LookupUserMembership's userId fallback) → then TWO Opus adversarial passes → push + PR (neutral wording, see private-querydataverse-node file); (b) IP 038 design pass 2 (C:/wt/ip038 4ab90fd248). QUEUED: word-add-in 162 PR #4186 pass 1 (f692d5faeb) → pass 2. |
+| **Live** | Dev BFF b2414faad9 (79), GATE PASS 02:16Z. Rollback = 78 a8eaba0ae6 (C:/wtdep78p). |
+| **Candidate 80** | master **8599517c8b** in C:/wtdep80 (57+ commits past 79). Contains #4120 #4162 #4145 #4146 #4148 #4160 #4152 #4151 #4166 #4181 #4173(source). Edge check: no new Dataverse names vs 79. Config check: only ACS settings removed. Background build/test (task b3e35rf88): logs in scratchpad build80.log, arch80b.log/arch80.log, unit80.log (exit lines appended). Re-run starvation failures by class. Then ask the owner for the DEPLOY go for 8599517c8b. BEFORE notice: include messaging-r4's ACS dead-letter note; notice list incl. bff-performance-r1. |
+| **NEXT ACTION** | When b3e35rf88 finishes: read the logs, verify Release 0/0, ArchTests pass (expect ~3396-3400, master trimmed), unit clean → wrap_up asking the deploy go for 80 + the two owner questions below. |
+
+## Open owner questions (ask together with the 80 result)
+1. **Deploy go for candidate 80 (8599517c8b).**
+2. **Pairing column on dev:** run `scripts/Deploy-ExternalRecordAccessPairedSystemUser.ps1 -EnvironmentUrl https://spaarkedev1.crm.dynamics.com -BffApplicationIds 5967251e-171c-46fe-a6c2-ef843c90309d,1e40baad-e065-4aea-a8d4-4b7ab273458c -Apply`, then `-Verify` (dry run done: creates sprk_externalrecordaccess.sprk_pairedsystemuser + FLS only). Fixes #4183 cause (1).
+3. **Delete the 5 orphan dev work assignments** (425fa95a, 4dbaa0c7, 778e74d1, c725d730, 8a39fc23 — names in decisions.md) and their children: 1 event, 1 communication thread, 1 communication, 2 signals; grant rows (13 assignedaccess, 7 externalrecordaccess) via the grant lifecycle/R4. Owner rule 2026-12-12: deleting cascades to children (#4187). Fixes #4183 cause (2).
 
 ## Agents running
-- #4179 implementer (Opus): LookupUserMembership fallback removal; then report SHA.
-- #4179 pass 1 (Opus, C:/wtqdv 159cd3ed1a). word-add-in 162 PR #4186 pass 1 = FIX sent (F1 pointer hop, F4 reclaim delete); pass 2 on the fix head. IP 038 design pass 2 = FIX sent (scoped check owed on the revised head).
+- #4179 implementer (C:/wtqdv, branch fix/query-dataverse-node-caller-identity): pass-2 fixes (batch error path + continue-on-error, alert bicep rule, IL allow-list, small items) → then a SCOPED check → push + PR (neutral wording; private memo private-querydataverse-node-2026-12-12.md). A live long-query batch probe on dev after deploy.
+- IP 038 code pass 1 (Opus) on C:/wt/ip038 9bdc9e1e5c..33261008f7.
 
-## Gates in flight (rulings in decisions.md 2026-12-12)
-- **Rules (all access reviews COMPLETE; merges under hold + owner go):** 409a (5c66134a4a), 413a-3 (f58beece1e), 418 (f9ed9bb1e0), 413a-2b. 700/701 binding conditions recorded (Org-depth census exception per privilege; 701 smoke with a user holding neither admin role).
-- **IP:** 037b2b pass 1 FIX sent (forgeable run key F4, silent re-read F2, seam tests F3) → pass 2 on whole slice incl. e80ef55134. 038: option C accepted; pass 2 running. Q6 = owner (in IP session). Q7 go-live condition.
-- **#4173 (1.3.9.0):** refreshed head 0c8373a242 ACCEPTED. Merge + publish = owner go in provisioning's session. Then re-raise NOTIFICATIONOUTBOX-4168 gap with #4178.
-- **#4178/#4168:** accepted; merge after window. #4176 (lower live Core User outbox Read per env, owner go). #4177 follow-up.
-- **Messaging #4181:** ACS removal ACCEPTED (scoped). Rides candidate after merge; messaging task 031 (delete dev ACS) in their session.
-- **word-add-in 162 #4186:** two passes queued.
-- **intake #4120:** OK; K1 drop-withheld fix (scoped check if sent).
+## Reviews queued / waiting on peers
+- **rules 421** (task assignment, head 3d22972b71, branch work/spaarke-rules-engine-r1-t421, base 7e77716050): two passes when a slot frees. Portal finding: the external event list doesn't filter by assignee → rule Task text is visible to every external reader of the root (owner awareness). Cross-task: 409b must re-run DecideAssigneesAsync on confirm.
+- **rules 409b:** pass 1 FIX sent (phantom confirmer; ConfirmerOf fail-open; cap) → pass 2 on the fix head.
+- **rules 413a-4:** (b) accepted (trust only the intact evaluate run's right; a mismatch → unevaluated). Two passes when the head with (b) arrives.
+- **word-add-in #4186:** pass 1 FIX sent; owner chose (A) (also link S) + 5 conditions → pass 2 on the fix head with the access table.
+- **IP:** 037b COMPLETE (ebe1d55006). 038 design ACCEPTED; code pass 1 running.
+- **#4178:** merge resolution accepted (ArchTests 3396 is genuine); merges on the owner's go in rules session; rides the candidate after 80.
+- Rules 409a/413a-3/418 complete (merged into the rules branch). 406 precondition binding (confirmer only; option 1 run-row store).
 
-## Issues filed this session
-- #4179 QueryDataverse node identity (uac-r2 fixing).
-- #4182 secure-child-reconciliation one-off DI failure at start (filed, not ours to fix now).
-- #4183 assigned-access "failed": (1) dev schema gap `_sprk_pairedsystemuser_value` (resolves with 1.3.9.0 import); (2) deleted parent leaves 5 WAs' flags unreadable — OWNER QUESTION. Worktree C:/wtaa4183 (branch fix/assigned-access-era-400, unchanged) waits on the answer.
+## Issues this session
+#4179 (fixing), #4182 (filed), #4183 (two causes; see questions 2–3; access rule stays fail-closed), #4187 (delete cascades to children, owner rule).
 
 ## Notice list
 - **BEFORE / LIVE / GATE:** specialist-legal-agents a9bd8869, mcp-r2 d05d2f6b, field-mapping b58f031d, word-add-in 62e28201, intake-r1 9e0e5cb3, ebilling 04b9d03a, consolidation eb6b8a72, doc-twins 31d5d378, rules-engine d24ab78c, messaging-r4 8e5ba0a4, bff-performance-r1 e7d45967.
-- **GATE only:** provisioning-r1 5ce4ec98.
-- **Others:** IP 0fe0494b, data-onboarding 84944a6a, theme-r3 26cca126.
-- **Known gate noise:** SECURE-CENSUS principals b8da… and bc067eb1; sprk_externalrecordaccesses 400 (#4183); assigned-access-reconciliation 6/6 + census 2/2 "failed"; daily drift faults #2325/#2621/#2850.
-- **Gate procedure:** start79.ps1 pattern (sed t0) for "Application started"; then background `sleep 1700; gate-now.ps1 <startISO>; gate74-extra.ps1 <startISO>`.
+- **GATE only:** provisioning-r1 5ce4ec98. **Others:** IP 0fe0494b, data-onboarding 84944a6a, theme-r3 26cca126.
+- **Known gate noise:** SECURE-CENSUS principals b8da… and bc067eb1; sprk_externalrecordaccesses 400 (#4183); assigned-access 6/6 + census 2/2 "failed"; daily drift #2325/#2621/#2850.
+- **Deploy/gate procedure:** rm -rf publish; t0; `pwsh -ExecutionPolicy Bypass -File scripts/Deploy-BffApi.ps1 -Environment dev -AppServiceName spaarke-bff-dev -ResourceGroupName rg-spaarke-dev > scratchpad/deploy80.log` (background); check Package/4 hashes/health; start80.ps1 (copy start79.ps1, sed t0) for "Application started"; LIVE notices; background `sleep 1700; gate-now.ps1 <startISO>; gate74-extra.ps1 <startISO>`; GATE notices.
 
 ## Worktrees
-C:/wtdep79 = live (keep); C:/wtdep78p = rollback (keep); C:/wtdep77 can go (owner go); C:/wtdep76 can go (owner go); C:/wtqdv = #4179 fix; C:/wtaa4183 = #4183 (empty).
+C:/wtdep80 = candidate 80; C:/wtdep79 = live (keep); C:/wtdep78p = rollback (keep); C:/wtdep77, C:/wtdep76 can go (owner go); C:/wtqdv = #4179; C:/wtaa4183 = unused now (can remove via Remove-WorktreeSafe).
 
 ## Leave alone
-- untracked 0-byte DirectMessageParticipantSharesTests.cs;
-- stash e7cf90513a;
-- `C:\wtD\scripts\logs\`;
-- C:/wtrib's RibbonDiff.xml;
-- `.claude/agent-memory/researcher/*` uncommitted.
+untracked 0-byte DirectMessageParticipantSharesTests.cs; stash e7cf90513a; `C:\wtD\scripts\logs\`; C:/wtrib's RibbonDiff.xml; `.claude/agent-memory/researcher/*` uncommitted.
