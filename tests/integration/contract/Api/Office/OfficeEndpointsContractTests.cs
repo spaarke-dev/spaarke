@@ -2562,6 +2562,22 @@ public sealed class OfficeVersionSaveWorld
         }
     }
 
+    /// <summary>
+    /// Task 162 gate pass 2 (F3): an item's CURRENT metadata, with its LIVE eTag (the eTag moves with content and metadata
+    /// changes), or <see langword="null"/> for an unknown item. The save no longer reads it (K4 dropped), but the world keeps it
+    /// so a K4-style "re-read the eTag and retry" that came back would get a real eTag, retry, and fail the F2 theory instead of
+    /// reading a null and passing.
+    /// </summary>
+    internal FileHandleDto? CurrentMetadata(string driveId, string itemId)
+    {
+        lock (_gate)
+        {
+            return SpeItems.TryGetValue(itemId, out var item) && string.Equals(item.DriveId, driveId, StringComparison.Ordinal)
+                ? Handle(item, item.Versions[^1].Length)
+                : null;
+        }
+    }
+
     internal string? LiveHash(string itemId)
     {
         lock (_gate)
@@ -3038,6 +3054,10 @@ public class OfficeVersionSaveTestWebAppFactory : OfficeTestWebAppFactory, IShar
             spe.Setup(s => s.PermanentDeleteAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<string>(), It.IsAny<CancellationToken>()))
                 .Returns((string driveId, string itemId, string ifMatch, CancellationToken ct) =>
                     Task.FromResult(World.PermanentDelete(driveId, itemId, ifMatch, ct)));
+            // Task 162 gate pass 2 (F3): the item's CURRENT metadata with its LIVE eTag, app-only and uncached, so a returning
+            // K4 retry would read a real eTag and fire (failing the F2 theory) rather than read a loose mock's null and skip.
+            spe.Setup(s => s.GetFileMetadataUncachedAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<CancellationToken>()))
+                .ReturnsAsync((string driveId, string itemId, CancellationToken _) => World.CurrentMetadata(driveId, itemId));
             services.RemoveAll<SpeFileStore>();
             services.AddScoped(_ => spe.Object);
 

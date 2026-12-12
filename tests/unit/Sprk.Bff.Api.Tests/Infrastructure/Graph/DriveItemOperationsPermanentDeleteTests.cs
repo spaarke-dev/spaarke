@@ -70,6 +70,26 @@ public class DriveItemOperationsPermanentDeleteTests
         (await act.Should().ThrowAsync<EtagPreconditionFailedException>()).Which.IfMatch.Should().Be(UploadETag);
     }
 
+    /// <summary>
+    /// Gate pass 2 (must-not-fire for the catch above): a bare Kiota <see cref="Microsoft.Kiota.Abstractions.ApiException"/>
+    /// with any other status is not the precondition failure. It propagates as itself, never as
+    /// <see cref="EtagPreconditionFailedException"/>.
+    /// </summary>
+    [Theory]
+    [InlineData(403)]
+    [InlineData(500)]
+    public async Task ABareApiException_WithAnotherStatus_IsNotThePreconditionFailure(int status)
+    {
+        var (stub, ops) = Build();
+        stub.NoContentError = new Microsoft.Kiota.Abstractions.ApiException { ResponseStatusCode = status };
+
+        var act = () => ops.PermanentDeleteFileAsync("drive-1", "item-1", UploadETag);
+
+        var thrown = (await act.Should().ThrowAsync<Microsoft.Kiota.Abstractions.ApiException>()).Which;
+        thrown.Should().NotBeOfType<EtagPreconditionFailedException>();
+        thrown.ResponseStatusCode.Should().Be(status);
+    }
+
     [Theory]
     [InlineData("")]
     [InlineData("  ")]

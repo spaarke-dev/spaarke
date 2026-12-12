@@ -389,19 +389,20 @@ Finding, fail-closed and not a leak: the document is an INTERMEDIATE for stamped
 | The creator | Only through S's mirror, like any other S member; no share at create | Same | no share call on the Word create path |
 | A user on S's No Access list | No: dropped before any child grant | No | `SecureChildShareSynchronizer.cs:262-269` |
 
-**Known limit for the owner: P's NAME.** Internal S members who cannot read P see P's name on the copy, through `Services/Ai/Narrators/DailyBriefingCollector.cs:1173`, `Services/Ai/Visualization/VisualizationService.cs:914` and the native model-driven form. (A) does not cause this: the copy is already Secure-owned and mirrored from S through `sprk_canonicaldocument` on master, and the same holds under (B) or (C). The owner question stays open: hide it in the briefing and the viewer, or accept it as a known limit (the form shows it regardless).
+**Known limit for the owner: P's NAME.** Internal S members who cannot read P see P's name on the copy, through `Services/Ai/Narrators/DailyBriefingCollector.cs:1173`, `Services/Ai/Visualization/VisualizationService.cs:914` and the native model-driven form. (A) does not cause this: the copy is already Secure-owned and mirrored from S through `sprk_canonicaldocument` on master, and the same holds under (B) or (C). Owner decision (2026-12-12): hide it in the briefing and the viewer when the viewer cannot read P, as a separate change after this PR. The native form still shows it (known limit: trimming it there would need a plugin).
 
 **Restricted S veto.** A Restricted S hides the copy from external users through the effective root flags (`ExternalVisibility.cs:21-24`). The mirror never gives a Restricted record's external-flagged sharees a share (`SecureChildShareSynchronizer.cs:2528` `FilterFlaggedAsync`, uac-r2 task 191c). The copy's own Restricted display value lags until the reconciler runs (2(b)); it is not what enforcement reads.
 
-**K4 (412 retry).** When the conditional permanent delete answers 412, `DeleteOwnCopyUploadAsync` (`OfficeService.cs`, K4 block) reads the item's current eTag (`OfficeStorageUploader.ReadCurrentETagAsync`: app-only, uncached `GetFileMetadataUncachedAsync`) and then its hash.
-- If the hash still equals this upload's hash (the D1 baseline), it retries the permanent delete ONCE, conditional on that eTag.
-- Otherwise nothing is deleted and the existing `office_copy_upload_not_removed` / `item_changed_since_upload` alert is logged.
-- A change between the hash read and the retry answers 412 again, and nothing is deleted.
+**K4 dropped (gate pass 2 F2):** a 412 on the permanent delete deletes nothing; K3's `office_copy_upload_not_removed` / `item_changed_since_upload` alert stays. An identical-bytes Replace by a retried or double-clicked request moves the eTag but not the hash, so "hash unchanged" never proved the item was still this upload. An empty-body 412 (a bare Kiota `ApiException`) is the same precondition failure (`DriveItemOperations.PermanentDeleteFileAsync`).
+
+**F1 rights check on S (gate pass 2 F1):** before the job row, the caller's own rights on S (`GetCallerRightsForRecordsOrUnknownAsync`, OBO) must include Read and AppendTo, since the server writes `sprk_related{type}` = S in an app-only create. No answer: `CopyAccessUndecided` (retryable). Rights missing, or S's entity set unresolved: OFFICE_014 (not retryable, names nothing), before any write. Owner-visible: a View Only member of S can no longer save a copy of S's document to another record.
+
+**Known limit (not new, gate pass 2):** the removal recycles an item this save reclaimed rather than created (`createdByThisUpload` false; `OfficeService.cs` removal fallback), so a double-click's request B can recycle request A's in-flight, identical item. It is recoverable from the recycle bin, and dropping K4 does not widen it.
 
 **Test world (condition 3).**
 - `OfficeVersionSaveWorld.DocumentRow.CreatedBySave` is set by the world's `CreateDocumentAsync`. `SecureContainerRowsBelongToTheirRecord` now applies to seeded rows only.
 - The create writes `BoundItemId` (`sprk_graphitemidbound`, as `DataverseServiceClientImpl.cs:527` does), and the row read returns it (`ReturnsBoundItemIds`, on by default).
-- `OnPermanentDeletePreconditionFailed` and `CurrentMetadata` (`GetFileMetadataUncachedAsync`) were added for K4.
+- `CurrentMetadata` (`GetFileMetadataUncachedAsync`) returns the item's LIVE eTag. The save no longer reads it, but the world keeps it (gate pass 2 F3), so a returning K4-style retry reads a real eTag, fires, and fails the F2 theory instead of reading a loose mock's null.
 - `OfficeVersionSaveWorld.Hash` is unchanged (D1).
 
 **Tests** (`tests/integration/data-mutation/OfficeVersionSave/OfficeCopyOfSecureCanonicalPlacementTests.cs`; pointer checks go through the host's production `RecordContainerResolver.IsDocumentPointerContainerAllowedAsync`):
@@ -410,10 +411,12 @@ Finding, fail-closed and not a leak: the document is an INTERMEDIATE for stamped
 - (iii) `ACopyWithItsSecureRecordLink_WhosePointerIsReWritten_FailsThePointerCheck` (another item in S's container; another drive): refused with the link intact.
 - Must-not-fire: `ACopyOfANonSecureCanonical_GetsNoRelatedLink`.
 - No related column: `ACanonicalInTheContainerOfASecureRecordWithNoRelatedColumn_IsRefusedOffice014_NothingWritten` (S = a secure agreement).
-- K4: `TheItemsETagMovesAfterTheReChecks_ItsContentIsUnchanged_ThePermanentDeleteIsRetriedOnceWithTheCurrentETag_Deleted` replaces the K3 test of the same set-up, whose expectation (no retry) K4 changes; and `TheItemsETagMovesAndItsContentChanges_NothingIsDeleted_NoRetry_NoRecycleBinFallback`.
+- F2 (pass 2): the theory `TheItemChangesAfterTheReChecks_ThePermanentDeleteIsRefusedByItsETag_NothingIsDeleted_NoRecycleBinFallback` ("a metadata write", "an identical-bytes Replace"): one delete, sent with the upload's eTag; nothing deleted; no recycle; the alert logged. Seeding proof (2026-12-12, after EXPO off): with `OfficeService.cs`, `OfficeStorageUploader.cs` and `DriveItemOperations.cs` set back to `7195d100cd` (K4 present) and the world as now, both cases fail with a second delete on the moved eTag (`…,2`); restored.
+- F1 (pass 2): must-fire `ASecureRecordTheCallerMayReadButNotAppendTo_IsRefusedOffice014_NotRetryable_NothingWritten` (S shared View Only); control `ASecureRecordTheCallerMayReadAndAppendTo_TheCopyIsPlacedAndLinkedAsBefore`. The unresolved-entity-set refusal fails closed and has no test of its own.
+- `DriveItemOperationsPermanentDeleteTests`: an empty-body 412 throws `EtagPreconditionFailedException`; must-not-fire: a bare `ApiException` with 403 or 500 propagates as itself.
 
 **Seeding proofs** (2026-12-12, class `OfficeCopyOfSecureCanonicalPlacementTests`, 54 tests):
-- **A.** The three production files (`OfficeService.cs`, `OfficeDocumentPersistence.cs`, `OfficeStorageUploader.cs`) were set back to HEAD `9705875dbe`, keeping the new world and tests: 6 failed, 48 passed. The six failures were (i), (ii) (at its control: the copy is not allowed even with the link, because no link was written), both cases of (iii) (also at the control), the no-column refusal, and the K4 same-content retry. The K4 different-content test passes on HEAD as well; it pins K3's no-delete outcome, which K4 must keep.
+- **A.** The three production files (`OfficeService.cs`, `OfficeDocumentPersistence.cs`, `OfficeStorageUploader.cs`) were set back to HEAD `9705875dbe`, keeping the new world and tests: 6 failed, 48 passed. The six failures were (i), (ii) (at its control: the copy is not allowed even with the link, because no link was written), both cases of (iii) (also at the control), the no-column refusal, and the K4 same-content retry (K4 has since been dropped; see the F2 seeding proof above).
 - **B.** In the test world only, with production as new: `ReturnsBoundItemIds = false` makes both (iii) cases pass the check, so the field-secured item id carries the trust, not the link. Un-scoping the switch (dropping `!row.CreatedBySave`) makes (ii) pass the check: the switch re-adds S, so the test could not see the real link. 3 failed, 51 passed.
 - Restored afterwards, and the timestamps were touched.
 
