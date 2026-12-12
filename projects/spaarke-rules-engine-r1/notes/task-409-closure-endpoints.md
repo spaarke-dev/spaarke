@@ -475,3 +475,41 @@ Gates at `463a451bce` (the lone-member and creator-person commits together; run 
 **Seeding proof:** dropping the check fails 2 of 108: the close and enqueue must-fire tests. Restored; `git diff` empty.
 
 **Known limit, updated.** This replaces the `sprk_intentkey` limit stated above, until the release after SpaarkeMaster 1.3.9.0 secures the stamp columns. A person's own app-created rows are now refused. Rows the application created for nobody (inbound mail, background jobs, AI) and engine-created Tasks within a person's native Write reach can still be converted: re-pointed, with a matching computable intent key. That is an integrity issue of rows the person could already write, not an escalation.
+
+## 409a lone members: close mode and class (uac-r2 ruling, 2026-12-11)
+
+uac-r2 approved the check this file's lone-member section listed under "Found, not fixed". That item is now fixed.
+
+### The rule
+The release answers, per (rule, version, member key), the close mode and class a CycleSchedule gives its Task (`ClosureRelease.FindLoneMember`, `ClosureLoneRule`; `ClosureModels.cs`), the way `CycleScheduleEvaluator` plans them:
+- `period:{n}/due` takes `closeMode`;
+- `period:{n}/grace` takes `closeMode`, only when grace is a tier;
+- `period:{n}/instruction` takes `instructionCloseMode`, only when the rule declares an instruction Task;
+- every Task takes the rule's `class`.
+
+The answer is read at the Task's OWN version, the one its intent key binds (`EngineTaskOrigin.OwnVersionOf`). Held versions that disagree never mix: v1 Quick and v2 Decision answer v1 for a Task created at v1.
+
+### The refusals (`ClosureService.cs`, the lone branch of step 4)
+- **No answer** (no entry, not a CycleSchedule Task key, or the own version not held): 422 `rules.closure.member_unknown`, the block path's code for a member the release does not resolve.
+- **Decision mode:** `rules.closure.decision_member` (400), single and bulk.
+- **Mandatory, closed other than Completed:** `rules.closure.needs_confirm` (400).
+
+**Codes, a deviation from the brief.** The brief named `rules.closure.decision_required` and `rules.closure.outcome_not_allowed` at 422 and said to reuse existing codes, "the same code as for block decision members". Neither named code exists. The block members' codes are `decision_member` and `needs_confirm` at 400 (design 8.7), so the lone path reuses those codes and that status: one Task kind, one answer. If 422 is wanted, both paths should move together.
+
+### Tests
+- **Must-fire:** Decision mode (single and bulk); Mandatory closed as NotApplicable; no answer; own version not held.
+- **Must-not-fire:** a Quick, non-mandatory renewal closes (the earlier test); a Mandatory Task closed as Completed closes; disagreeing versions are answered at the own version and close.
+- **Release:** `From` over the committed release's 12 CycleSchedule rules (due, grace, instruction, another version, malformed keys) and over a block rule (null).
+- **Fails before:** all 5 must-fire cases fail on the previous `ClosureService.cs`.
+
+**Seeding proof:** replacing the release answer with a fixed Quick, Recommended rule fails 5 of 116, the must-fire cases above. Restored; `git diff` empty.
+
+**Gates at `41e7f21459`** (no edits in flight):
+- BFF build: 0 warnings, 0 errors.
+- Rules|Closure: 2992/2992 passed.
+- Auth suite: 1416/1416 passed.
+- ArchTests (full): 3431/3431 passed.
+- Format: clean.
+
+### Known limit
+After a recalculation restamps a Task to a later version and the release no longer holds its own version, its lone close is 422 `member_unknown` (fail closed, as ruled).
