@@ -2378,9 +2378,12 @@ public class FeatureRolePrivilegeGuardTests
             // #4025 (uac-r2 2026-12-09): Office Add In User's Create, Write, Delete, Share, Append and AppendTo on sprk_processingjob,
             // raised against 1.3.8.0. The next release's expectations file carries each entry in its role's absent list.
             ["PROCESSINGJOB-4025"] = new Version(1, 3, 8, 0),
-            // #4168: Core User's Create, Write, Delete, Share, Append and AppendTo on sprk_notificationoutbox, raised against 1.3.8.0.
-            // The next release's expectations file carries each entry in its role's absent list, and Core User's
-            // prvReadsprk_notificationoutbox present at Basic (the Deep-to-Basic lowering is not a removal; -Remove cannot express it).
+            // #4168, raised against 1.3.8.0. The shipping release's expectations file carries, for Spaarke Core User:
+            //   present: prvReadsprk_notificationoutbox at Basic (Read Basic is required for the recipient to own the row);
+            //   absent:  prvCreatesprk_notificationoutbox, prvWritesprk_notificationoutbox, prvDeletesprk_notificationoutbox,
+            //            prvAppendsprk_notificationoutbox, prvAppendTosprk_notificationoutbox, prvSharesprk_notificationoutbox.
+            // Read Deep is lowered to Basic by the release's managed stage-and-upgrade import, which resets role depths (-Remove cannot
+            // lower a depth); on DEV (unmanaged) Read is lowered to Basic by hand with the owner's go, then -Verify runs.
             ["NOTIFICATIONOUTBOX-4168"] = new Version(1, 3, 8, 0),
         };
 
