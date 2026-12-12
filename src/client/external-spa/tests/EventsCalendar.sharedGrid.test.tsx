@@ -1289,8 +1289,12 @@ describe('Add event and the create path', () => {
       fireEvent.click(await screen.findByRole('button', { name: 'Create Event' }, LOAD));
       const dialog = await screen.findByRole('dialog', undefined, LOAD);
       fireEvent.change(within(dialog).getByPlaceholderText('Enter event title'), { target: { value: 'Brand new' } });
-      fireEvent.change(within(dialog).getAllByRole('combobox')[0], { target: { value: EVENT_TYPES[1].id } });
-      fireEvent.click(within(dialog).getByRole('button', { name: 'Create Event' }));
+      // tabster (Fluent's focus and modal manager) marks a freshly opened dialog aria-hidden until its modalizer activates, on a
+      // debounce of about 250-350 ms (see DetailDocumentsDelete.test.tsx); a role query in that window finds no accessible element.
+      // Wait for the Event Type select to be reachable by role, as the other dialog tests wait for the pass, instead of racing it.
+      const [typeSelect] = await within(dialog).findAllByRole('combobox', undefined, LOAD);
+      fireEvent.change(typeSelect, { target: { value: EVENT_TYPES[1].id } });
+      fireEvent.click(await within(dialog).findByRole('button', { name: 'Create Event' }, LOAD));
 
       await documentRow('Brand new');
       expect(eventListReads()).toBe(2);
