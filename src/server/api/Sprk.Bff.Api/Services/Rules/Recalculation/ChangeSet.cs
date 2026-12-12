@@ -270,6 +270,13 @@ internal sealed record RecalculationChangeSet(Guid RunId, IReadOnlyList<ChangeSe
     public int ErrorCount { get; init; }
 
     /// <summary>
+    /// uac-r2 K3 ruling (413a-3): of <see cref="ErrorCount"/>, the typed engine rows under an Action that were not selected because they are
+    /// not a plan's Task this application created (<c>rules.recalc.row_not_selected</c>). Not stored on its own: the stored error count holds
+    /// them (a report field is 413a-4's, with <c>ChangeSetStore</c>); 0 on a set read back from the store.
+    /// </summary>
+    public int NotSelectedCount { get; init; }
+
+    /// <summary>
     /// The secure partitions waiting for 413c, as counts. <see langword="null"/> when not known: a change set read back from the store,
     /// because nothing about secure partitions is ever stored.
     /// </summary>

@@ -6,6 +6,7 @@ using Spaarke.Dataverse;
 using Spaarke.Rules.Plans;
 using Sprk.Bff.Api.Services.Rules.Execution;
 using Sprk.Bff.Api.Services.Rules.Execution.Core;
+using Sprk.Bff.Api.Services.Rules.Execution.Outcomes.Events;
 using Sprk.Bff.Api.Services.Rules.Execution.Outcomes.Fields;
 
 namespace Sprk.Bff.Api.Services.Rules.Recalculation;
@@ -28,7 +29,14 @@ internal static class RecalculationCodes
     /// </summary>
     internal const string RollbackSuperseded = "rules.recalc.rollback_superseded";
 
-    internal static readonly IReadOnlyList<string> All = [RollbackEmptyBefore, ClaimUnavailable, StillChanging, RollbackSuperseded];
+    /// <summary>
+    /// uac-r2 K3 ruling: a typed engine row under the Action that is not a plan's Task this application created (its intent key is not the
+    /// Action's CreateTask key, or a person created it). Never selected or written; counted in the error count and
+    /// <see cref="RecalculationChangeSet.NotSelectedCount"/>.
+    /// </summary>
+    internal const string RowNotSelected = "rules.recalc.row_not_selected";
+
+    internal static readonly IReadOnlyList<string> All = [RollbackEmptyBefore, ClaimUnavailable, StillChanging, RollbackSuperseded, RowNotSelected];
 }
 
 /// <summary>One Action's already-evaluated input to <see cref="RecalculationService.ComputeAsync"/> (D-413 compute seam: 413a-4's job evaluates).</summary>
@@ -145,18 +153,20 @@ internal sealed class RecalculationService
         var unchanged = 0;
         var errors = 0;
         var secureItems = 0;
+        var notSelected = 0;
         var partitions = new HashSet<(string Table, Guid Id)>();
+        var app = await _dataverse.GetCurrentIdentityIdAsync(ct).ConfigureAwait(false);
         foreach (var input in inputs.OrderBy(i => i.ActionId))
         {
-            var action = await ComputeActionAsync(input, ct).ConfigureAwait(false);
-            if (action.Items.Count == 0 && action.Unchanged.Count == 0 && action.Errors == 0 && action.ErrorTasks.Count == 0)
+            var action = await ComputeActionAsync(input, app, ct).ConfigureAwait(false);
+            if (action.Items.Count == 0 && action.Unchanged.Count == 0 && action.Errors == 0 && action.ErrorTasks.Count == 0 && action.Unselected.Count == 0)
                 continue;
 
             // uac-r2 D2 / K3 / U-22: a secure Action's Tasks are left out of every item and count; only counted as waiting.
             var actionAnswer = await _fields.HeldSecureAsync(input.ActionId, ct).ConfigureAwait(false);
             if (actionAnswer.Reason is not null)
             {
-                var count = action.Items.Count + action.ErrorTasks.Count;
+                var count = action.Items.Count + action.ErrorTasks.Count + action.Unselected.Count;
                 if (count > 0)
                 {
                     secureItems += count;
@@ -187,6 +197,30 @@ internal sealed class RecalculationService
                     secureItems++;
                 else
                     errors++;
+            }
+
+            // uac-r2 K3 ruling: a row that is not selected is counted under rules.recalc.row_not_selected (in the stored error count, with the
+            // same F4-1 rule: a secure one only as waiting) and never written.
+            var unselectedHere = 0;
+            foreach (var row in action.Unselected)
+            {
+                var answer = await _fields.HeldSecureAsync(row, ct).ConfigureAwait(false);
+                if (answer.Reason is not null)
+                {
+                    secureItems++;
+                    AddPartitions(partitions, answer, input.ActionId);
+                    continue;
+                }
+
+                errors++;
+                notSelected++;
+                unselectedHere++;
+            }
+
+            if (unselectedHere > 0)
+            {
+                _logger.LogWarning("[RULES-RECALC] run {RunId}: Action {ActionId} has engine Task rows that are not selected ({Code}); counted, never written.",
+                    runId, input.ActionId, RecalculationCodes.RowNotSelected);
             }
 
             items.AddRange(action.Items.Where(i => i.Kind == ChangeSetItemKind.Created));
@@ -223,6 +257,7 @@ internal sealed class RecalculationService
             ReleaseId = release,
             UnchangedCount = unchanged,
             ErrorCount = errors,
+            NotSelectedCount = notSelected,
             SecureWaiting = secureItems == 0 ? SecureWaiting.None : new SecureWaiting(partitions.Count, secureItems),
         };
 
@@ -376,21 +411,30 @@ internal sealed class RecalculationService
     /// One Action's items, its matched unchanged Tasks and its errors, before the secure check. <see cref="Errors"/> names no Task (the Action's
     /// read, the plan); each entry of <see cref="ErrorTasks"/> is one error about the Tasks it names, K3-checked by the caller (F4-1).
     /// </summary>
-    private sealed record ActionDiff(List<ChangeSetItem> Items, HashSet<Guid> Unchanged, int Errors, List<IReadOnlyList<Guid>> ErrorTasks);
+    /// <remarks><see cref="Unselected"/>: typed engine rows under the Action that are not a plan's Task this application created (uac-r2 K3 ruling).</remarks>
+    private sealed record ActionDiff(List<ChangeSetItem> Items, HashSet<Guid> Unchanged, int Errors, List<IReadOnlyList<Guid>> ErrorTasks, List<Guid> Unselected);
 
-    private async Task<ActionDiff> ComputeActionAsync(RecalculationInput input, CancellationToken ct)
+    private async Task<ActionDiff> ComputeActionAsync(RecalculationInput input, Guid app, CancellationToken ct)
     {
-        var diff = new ActionDiff([], [], 0, []);
+        var diff = new ActionDiff([], [], 0, [], []);
         var errors = 0;
         var rows = await ReadTasksAsync(input.ActionId, ct).ConfigureAwait(false);
         if (rows.Count > RecalculationChangeSet.MaxItems)
             return diff with { Errors = 1 };
 
-        var action = input.ActionId.ToString("D");
         // The intent ids already claimed under the Action (a Task's own key, an earlier D7 claim-only row): D10 claims only what is not.
         var claimed = rows.Select(r => r.GetAttributeValue<string>(EngineEventColumns.IntentKey)).OfType<string>().ToHashSet(StringComparer.Ordinal);
         var (engineVersion, calendarVersion) = (input.Plan.EngineVersion, PlanExecutor.CalendarStampOf(input.Plan.CalendarVersions));
-        var matched = rows.Where(r => IsCreateTaskRow(r, action))
+
+        // uac-r2 K3 ruling: the stamp columns are writer-only on BFF paths only, so a row is a plan's Task only when its intent key is this
+        // Action's CreateTask key AND this application created it. A typed engine row with a member key that fails either (a Task re-pointed
+        // here through sprk_sourceaction, a person's row with copied stamps) is never selected or written, and is counted, never dropped silently.
+        bool Selected(Entity r) => EngineEventWriter.IsCreateTaskRowOf(r, input.ActionId) && EngineEventWriter.IsAppCreated(r, app);
+        diff.Unselected.AddRange(rows.Where(r => !Selected(r) && EngineEventColumns.IsEngineStamped(r)
+                                                 && !string.IsNullOrWhiteSpace(r.GetAttributeValue<string>(EngineEventColumns.MemberKey))
+                                                 && !string.IsNullOrWhiteSpace(r.GetAttributeValue<string>(CreateTaskHandler.TypeCodeColumn)))
+            .Select(r => r.Id));
+        var matched = rows.Where(Selected)
             .GroupBy(r => (RuleKey: r.GetAttributeValue<string>(EngineEventColumns.RuleKey), MemberKey: r.GetAttributeValue<string>(EngineEventColumns.MemberKey)))
             .ToDictionary(g => g.Key, g => g.ToList());
 
@@ -504,45 +548,6 @@ internal sealed class RecalculationService
     private static string Version(CreateTaskIntent intent) => intent.Rule.Version.ToString(CultureInfo.InvariantCulture);
 
     /// <summary>
-    /// A row the matching sees: an engine Task with a member key whose intent key is the CreateTask intent id of its own rule version under
-    /// this Action. Anything else under the Action (an UpdateField claim row, a held-change Task, a D7 claim-only row) is not a Task of a plan.
-    /// </summary>
-    private static bool IsCreateTaskRow(Entity row, string action)
-    {
-        if (!EngineEventColumns.IsEngineStamped(row)
-            || row.GetAttributeValue<string>(EngineEventColumns.MemberKey) is not { Length: > 0 } member || string.IsNullOrWhiteSpace(member)
-            || !int.TryParse(row.GetAttributeValue<string>(EngineEventColumns.RuleVersion), NumberStyles.None, CultureInfo.InvariantCulture, out var version)
-            || version < 1
-            || row.GetAttributeValue<string>(EngineEventColumns.IntentKey) is not { } intentKey)
-        {
-            return false;
-        }
-
-        // The intent key is the id of the version that CREATED the Task, and it is never rewritten (decision 1); a recalculation since then
-        // stamps a later version. So the key is the CreateTask id of some version from 1 up to the stamped one (rule versions only grow).
-        if (version > MaxRuleVersion)
-            return false;
-        try
-        {
-            var ruleKey = row.GetAttributeValue<string>(EngineEventColumns.RuleKey);
-            for (var v = version; v >= 1; v--)
-            {
-                if (string.Equals(intentKey, IntentId.Compute(action, ruleKey, v, IntentKind.CreateTask, member), StringComparison.Ordinal))
-                    return true;
-            }
-
-            return false;
-        }
-        catch (ArgumentException)
-        {
-            return false;
-        }
-    }
-
-    /// <summary>The highest stamped rule version the matching walks back from (a bound on the per-row hashing, never reached by real content).</summary>
-    internal const int MaxRuleVersion = 1000;
-
-    /// <summary>
     /// A Task that is open work and not awaiting a person's confirmation: the only kind a recalculation moves or supersedes. Open work is
     /// <see cref="EventStatusCode.IsOpenWork"/> (THE definition: Draft, Open, On Hold, Reassigned); Completed and Closed are Active but
     /// finished, so they are never moved (D12: they are only claimed). A status that was not read is not open work (fail closed).
@@ -565,7 +570,9 @@ internal sealed class RecalculationService
                 EngineEventColumns.RuleVersion, EngineEventColumns.ReleaseId, EngineEventColumns.ContentHash, EngineEventColumns.EngineVersion,
                 EngineEventColumns.CalendarVersion, EngineEventColumns.ConfirmationState, EventStateColumns.StateCode, EventStateColumns.StatusCode,
                 EventStateColumns.DueDate,
-                EngineEventColumns.FinalDueDate, EngineEventColumns.BaseDate),
+                EngineEventColumns.FinalDueDate, EngineEventColumns.BaseDate,
+                // uac-r2 K3 ruling: who created the row, and whether it is a typed (Task) row, for the selection and the not-selected count.
+                Evaluation.RunRecorder.CreatedByColumn, Evaluation.RunRecorder.CreatedOnBehalfByColumn, CreateTaskHandler.TypeCodeColumn),
             TopCount = RecalculationChangeSet.MaxItems + 1,
         };
         query.Criteria.AddCondition(EngineEventColumns.SourceAction, ConditionOperator.Equal, actionId);

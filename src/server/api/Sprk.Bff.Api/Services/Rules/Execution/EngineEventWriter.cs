@@ -263,6 +263,12 @@ internal sealed class EngineEventWriter
     /// <summary>Task 413a-3 F1-3: the row was last written by another run than <see cref="EngineEventUpdate.ExpectedRunId"/>. Refused.</summary>
     internal const string RunSupersededCode = "engine_write.run_superseded";
 
+    /// <summary>
+    /// uac-r2 K3 ruling (413a-3): with <see cref="EngineEventUpdate.ExpectedMatch"/>, the row is not a plan's Task of that Action
+    /// (<see cref="IsCreateTaskRowOf"/>) created by this application (<see cref="IsAppCreated"/>). Refused, nothing written.
+    /// </summary>
+    internal const string NotEngineTaskCode = "engine_write.not_engine_task";
+
     private const string VersionNumberColumn = "versionnumber";
 
     private readonly IGenericEntityService _dataverse;
@@ -347,7 +353,8 @@ internal sealed class EngineEventWriter
 
         // Task 413a-3 (uac-r2 pass 1 F1-1..F1-3): what the caller decided on at compute must still hold in THIS read, the one the conditional
         // update below is bound to; otherwise nothing is written.
-        if (RefusalOfCallerExpectations(route, update, row) is { } refusal)
+        var app = update.ExpectedMatch is null ? Guid.Empty : await _dataverse.GetCurrentIdentityIdAsync(ct).ConfigureAwait(false);
+        if (RefusalOfCallerExpectations(route, update, row, app) is { } refusal)
         {
             _logger.LogInformation("[RULES-WRITE] Refused an engine write: the event is no longer what the caller decided on ({Code}): event {EventId}, run {RunId}.",
                 refusal, update.EventId, route.RunId);
@@ -534,8 +541,65 @@ internal sealed class EngineEventWriter
                && row.GetAttributeValue<OptionSetValue>(EngineEventColumns.ConfirmationState)?.Value != (int)EngineConfirmationState.Pending;
     }
 
+    /// <summary>
+    /// uac-r2 K3 ruling (413a-3): whether <paramref name="row"/> was created by this application (<paramref name="app"/>, its own systemuser) and
+    /// not on anyone's behalf, the creator half of <c>RunRecorder.IntegrityOf</c>. <c>createdby</c> cannot be patched, while the engine stamp
+    /// columns are writer-only on BFF paths only, so a stamped row a person created is not an engine row. Fail closed.
+    /// </summary>
+    internal static bool IsAppCreated(Entity row, Guid app)
+    {
+        ArgumentNullException.ThrowIfNull(row);
+        return app != Guid.Empty
+               && row.GetAttributeValue<EntityReference>(Evaluation.RunRecorder.CreatedByColumn)?.Id == app
+               && row.GetAttributeValue<EntityReference>(Evaluation.RunRecorder.CreatedOnBehalfByColumn) is null;
+    }
+
+    /// <summary>
+    /// A row recalculation may treat as a plan's Task of <paramref name="actionId"/> (task 413a-3; uac-r2 K3 ruling): an engine Task with a member
+    /// key whose <c>sprk_intentkey</c> (the alternate key set at create) is the CreateTask intent id the engine derives for this Action, its rule
+    /// key and member key, for some rule version from 1 up to its stamped one (the key is the creating version's and never rewritten; rule
+    /// versions only grow; capped at <see cref="MaxRuleVersion"/>). A Task re-pointed at the Action through <c>sprk_sourceaction</c> keeps the
+    /// key of the Action that created it, so it is not one. Compute's selection and apply's and rollback's re-read both ask this.
+    /// </summary>
+    internal static bool IsCreateTaskRowOf(Entity row, Guid actionId)
+    {
+        ArgumentNullException.ThrowIfNull(row);
+        if (!EngineEventColumns.IsEngineStamped(row)
+            || row.GetAttributeValue<string>(EngineEventColumns.MemberKey) is not { Length: > 0 } member || string.IsNullOrWhiteSpace(member)
+            || !int.TryParse(row.GetAttributeValue<string>(EngineEventColumns.RuleVersion), System.Globalization.NumberStyles.None,
+                System.Globalization.CultureInfo.InvariantCulture, out var version)
+            || version < 1 || version > MaxRuleVersion
+            || row.GetAttributeValue<string>(EngineEventColumns.IntentKey) is not { } intentKey)
+        {
+            return false;
+        }
+
+        try
+        {
+            var action = actionId.ToString("D");
+            var ruleKey = row.GetAttributeValue<string>(EngineEventColumns.RuleKey);
+            for (var v = version; v >= 1; v--)
+            {
+                if (string.Equals(intentKey,
+                        Spaarke.Rules.Plans.IntentId.Compute(action, ruleKey, v, Spaarke.Rules.Plans.IntentKind.CreateTask, member), StringComparison.Ordinal))
+                {
+                    return true;
+                }
+            }
+
+            return false;
+        }
+        catch (ArgumentException)
+        {
+            return false;
+        }
+    }
+
+    /// <summary>The highest stamped rule version <see cref="IsCreateTaskRowOf"/> walks back from (a bound on the per-row hashing, never reached by real content).</summary>
+    internal const int MaxRuleVersion = 1000;
+
     /// <summary>The refusal code when the row no longer meets what the caller decided on (task 413a-3 F1-1..F1-3), or <see langword="null"/>.</summary>
-    private static string? RefusalOfCallerExpectations(EngineRunRoute route, EngineEventUpdate update, Entity row)
+    private static string? RefusalOfCallerExpectations(EngineRunRoute route, EngineEventUpdate update, Entity row, Guid app)
     {
         if (update.RequireOpenWork && !IsOpenWork(row))
             return NotOpenWorkCode;
@@ -546,6 +610,10 @@ internal sealed class EngineEventWriter
         {
             return MatchKeyChangedCode;
         }
+
+        // uac-r2 K3 ruling: the row must still be a plan's Task of that Action (its intent key) that this application created.
+        if (update.ExpectedMatch is { } selected && (!IsCreateTaskRowOf(row, selected.SourceActionId) || !IsAppCreated(row, app)))
+            return NotEngineTaskCode;
 
         if (update.ExpectedRunId is { } expectedRun)
         {
@@ -569,7 +637,9 @@ internal sealed class EngineEventWriter
                 "modifiedby", "modifiedon",
                 // Task 413a-3 F1-1..F1-3: the caller's expectations, read in the same row-versioned read.
                 EventStateColumns.StateCode, EventStateColumns.StatusCode, EngineEventColumns.ConfirmationState,
-                EngineEventColumns.SourceAction, EngineEventColumns.MemberKey, EngineEventColumns.RunId),
+                EngineEventColumns.SourceAction, EngineEventColumns.MemberKey, EngineEventColumns.RunId,
+                // uac-r2 K3 ruling: the selection re-read (IsCreateTaskRowOf, IsAppCreated).
+                EngineEventColumns.IntentKey, Evaluation.RunRecorder.CreatedByColumn, Evaluation.RunRecorder.CreatedOnBehalfByColumn),
             TopCount = 1,
             NoLock = false,
         };

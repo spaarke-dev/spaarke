@@ -306,11 +306,88 @@ public class RecalculationWriteTimeRecheckTests
         set.Items.Should().BeEmpty();
     }
 
+    // ── uac-r2 K3 ruling: the stamp columns are writer-only on BFF paths only, so selection also needs the intent key and the app creator ──
+
+    [Fact]
+    public async Task K3_MustFire_ATaskNativelyRePointedAtThisAction_IsNotSelected_CountedAndNeverWritten()
+    {
+        var world = await DocketAsync();
+        await world.EvaluateAsync(W.PlanFor(W.OtherAction, W.Release1, W.TaskIntent("m7", 1, Due, Final, W.OtherAction)), EvaluationV1, W.Release1, W.OtherAction);
+        var foreign = world.EngineRows.Single(r => r.GetAttributeValue<string>(EngineEventColumns.MemberKey) == "m7").Id;
+        world.Rows[foreign][EngineEventColumns.SourceAction] = new EntityReference(EngineEventColumns.Table, W.Action); // a native PATCH
+
+        var set = await world.ComputeAsync(RunA, W.Plan(W.Release2, W.TaskIntent("m1", 2, NewDue, NewFinal), W.TaskIntent("m7", 2, NewDue, NewFinal)), W.Release2);
+        var applied = await world.Service().ApplyAsync(set, null, CancellationToken.None);
+
+        set.Items.Should().NotContain(i => i.TaskId == foreign, "its intent key is the other Action's");
+        set.Items.Single(i => i.Key.MemberKey == "m7").Kind.Should().Be(ChangeSetItemKind.Created);
+        set.NotSelectedCount.Should().Be(1);
+        set.ErrorCount.Should().Be(1, "counted under rules.recalc.row_not_selected, never dropped silently");
+        world.Log.Text.Should().Contain(RecalculationCodes.RowNotSelected);
+        world.Updates.Should().NotContain(u => u.Id == foreign);
+        applied.Items.Should().OnlyContain(i => i.TaskId == world.TaskOf("m1").Id, "control: the Action's own Task is still moved");
+    }
+
+    [Fact]
+    public async Task K3_MustFire_ATaskAPersonCreatedWithCopiedStamps_IsNotSelected_CountedAndNeverWritten()
+    {
+        var world = await DocketAsync();
+        var copy = DuplicateOf(world, world.TaskOf("m1").Id);
+        world.Rows[copy][EngineEventColumns.MemberKey] = "m2";
+        world.Rows[copy][EngineEventColumns.IntentKey] = W.TaskIntent("m2", 1, Due).IntentId; // the key the engine would derive: computable
+        world.Rows[copy]["createdby"] = new EntityReference("systemuser", W.Person);
+        world.Rows[copy]["modifiedby"] = new EntityReference("systemuser", W.Person);
+
+        var set = await world.ComputeAsync(RunA, V2Of("m1", "m2"), W.Release2);
+        await world.Service().ApplyAsync(set, null, CancellationToken.None);
+
+        set.Items.Should().NotContain(i => i.TaskId == copy);
+        set.Items.Single(i => i.Key.MemberKey == "m2").Kind.Should().Be(ChangeSetItemKind.Created);
+        set.NotSelectedCount.Should().Be(1);
+        set.ErrorCount.Should().Be(1);
+        world.Updates.Should().NotContain(u => u.Id == copy);
+        set.Items.Where(i => i.Kind == ChangeSetItemKind.Changed).Should().OnlyContain(i => i.TaskId == world.TaskOf("m1").Id, "control");
+    }
+
+    [Fact]
+    public async Task K3_MustFire_ATaskWhoseIntentKeyWasPatchedAfterCompute_IsRefusedByApply()
+    {
+        var world = await DocketAsync();
+        var task = world.TaskOf("m1").Id;
+        var set = await world.ComputeAsync(RunA, V2(), W.Release2);
+        world.Rows[task][EngineEventColumns.IntentKey] = "sha256:" + new string('c', 64);
+
+        var applied = await world.Service().ApplyAsync(set, null, CancellationToken.None);
+
+        applied.Items.Should().HaveCount(2).And.OnlyContain(i => i.State == RecalculationItemState.Refused && i.Code == EngineEventWriter.NotEngineTaskCode);
+        world.Updates.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task K3_ASecureRowThatIsNotSelected_IsCountedWaitingOnly()
+    {
+        var world = await DocketAsync();
+        var copy = DuplicateOf(world, world.TaskOf("m1").Id);
+        world.Rows[copy][EngineEventColumns.MemberKey] = "m2";
+        world.Rows[copy]["createdby"] = new EntityReference("systemuser", W.Person);
+        world.Rows[copy]["owningteam"] = new EntityReference("team", W.SecureTeam);
+
+        var set = await world.ComputeAsync(RunA, V2(), W.Release2);
+
+        set.NotSelectedCount.Should().Be(0);
+        set.ErrorCount.Should().Be(0);
+        set.SecureWaiting.Should().Be(new SecureWaiting(1, 1));
+    }
+
+    private static OutcomePlan V2Of(params string[] members) =>
+        W.Plan(W.Release2, members.Select(m => (PlanIntent)W.TaskIntent(m, 2, NewDue, NewFinal)).ToArray());
+
     [Fact]
     public void TheNewCodes_FitTheErrorCodeColumn()
     {
         RecalculationCodes.RollbackSuperseded.Should().Be("rules.recalc.rollback_superseded");
-        new[] { EngineEventWriter.NotOpenWorkCode, EngineEventWriter.MatchKeyChangedCode, EngineEventWriter.RunSupersededCode }
+        RecalculationCodes.RowNotSelected.Should().Be("rules.recalc.row_not_selected");
+        new[] { EngineEventWriter.NotOpenWorkCode, EngineEventWriter.MatchKeyChangedCode, EngineEventWriter.RunSupersededCode, EngineEventWriter.NotEngineTaskCode }
             .Should().OnlyContain(c => c.Length <= 50 && c.StartsWith("engine_write.", StringComparison.Ordinal));
     }
 }
