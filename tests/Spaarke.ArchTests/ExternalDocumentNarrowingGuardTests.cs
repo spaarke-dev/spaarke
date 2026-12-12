@@ -1878,6 +1878,9 @@ public class ExternalDocumentNarrowingGuardTests
     private static readonly IReadOnlyDictionary<string, NeverTableExemption> OtherTableListsNamingNeverTables =
         new Dictionary<string, NeverTableExemption>(StringComparer.Ordinal)
         {
+            ["Sprk.Bff.Api.Services.Dataverse.RecordOwnershipResolver::IpOwnerTableSet"] = new(
+                ["sprk_ipdesignitem", "sprk_ipinventorlink", "sprk_ipownership", "sprk_iprenewal", "sprk_ipright", "sprk_iprightlink", "sprk_iptrademarkclass"],
+                "IP task 038: the IP owner rule's table set (which rows the IP owner team owns); an ownership rule, not an external-visibility map. IpOwnerRoleGuardTests ties it to the role file and the lineage."),
             ["Sprk.Bff.Api.Api.ChildRecordEndpoints::CreateTables"] = new(
                 ["sprk_ipdesignitem", "sprk_ipinventorlink", "sprk_ipownership", "sprk_ipright", "sprk_iprightlink", "sprk_iptrademarkclass"],
                 "Task 030: the create route's table census names the IP tables it creates; a route census, not an external-visibility map."),
