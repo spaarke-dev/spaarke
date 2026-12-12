@@ -24,7 +24,7 @@
 - IP 038 code pass 1 (Opus) on C:/wt/ip038 9bdc9e1e5c..33261008f7.
 
 ## Reviews queued / waiting on peers
-- **rules 421** (task assignment, head 3d22972b71, branch work/spaarke-rules-engine-r1-t421, base 7e77716050): two passes when a slot frees. Portal finding: the external event list doesn't filter by assignee → rule Task text is visible to every external reader of the root (owner awareness). Cross-task: 409b must re-run DecideAssigneesAsync on confirm.
+- **rules 421:** pass 1 FIX sent (removed external contact counted active; two issues to file) → pass 2 on the fix head.
 - **rules 409b:** COMPLETE (62b98cdd18).
 - **rules 413a-4:** pass 1 FIX sent (f1cd401fa7: stored passing faults, row type code, resolver not configured, 3 must-fires) → pass 2 on the fix head. Index column = owner schema decision before 413b.
 - **word-add-in #4186:** pass 1 FIX sent; owner chose (A) (also link S) + 5 conditions → pass 2 on the fix head with the access table.
