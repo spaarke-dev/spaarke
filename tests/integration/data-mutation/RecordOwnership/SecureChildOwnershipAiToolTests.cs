@@ -1044,6 +1044,10 @@ public sealed partial class SecureChildOwnershipAiToolTests : TypedToolHandlerTe
                 ("sprk_regardingrecordtype", "sprk_recordtype_ref", "sprk_RegardingRecordType"),
                 // A person the event is assigned to — not a column the pair's readers match the pair against.
                 ("sprk_assignedto", "contact", "sprk_AssignedTo"),
+                // spaarke-rules-engine-r1 task 421: the engine Task's other two assignee slots (docs/data-model/sprk_event-related-tables.md:
+                // schema names sprk_AssignedTo1 and sprk_AssignedTo2, contact lookups).
+                ("sprk_assignedto1", "contact", "sprk_AssignedTo1"),
+                ("sprk_assignedto2", "contact", "sprk_AssignedTo2"),
                 // Field mapping task 017 (Phase 2d-1): an event filed under another event, an intermediate, so its I-1 stamp
                 // is derived (live navigation property: Spaarke.Dataverse.Models GetEventNavigationProperty).
                 ("sprk_regardingevent", "sprk_event", "sprk_RegardingEvent"),

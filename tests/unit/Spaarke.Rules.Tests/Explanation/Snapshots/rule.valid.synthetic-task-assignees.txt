@@ -1,0 +1,27 @@
+Rule XX-SYNTHETIC-TASK-ASSIGNEES version 1
+Title: Synthetic: a cycle whose Tasks map assignee roles
+Release: 2027.Q1
+Assurance: draft - not counsel-verified (authored-draft: newly written)
+Sources: 1 authority cited
+  1. Synthetic schema example; no authority (SYNTHETIC), supports the rule in general
+
+Rule type: CycleSchedule (a recurring obligation from an asset date: renewals, annuities, maintenance fees)
+Domain: Docketing
+Applies to: offices EP; IP types PATENT
+Effective: from 1 Jan 2020, with no end date
+This version is chosen by the cycle date of the period
+
+When this rule applies:
+  It applies when the Action EP.PAT.SYNTHETIC.GRANTED is recorded and all of these hold:
+    - asset.filingType.subtypeCode is one of SYNTHETIC
+
+Hit policy: Unique in the slot XX-SYNTHETIC-ASSIGNEES: at most one rule of the slot may match, and more than one is a conflict that produces no outcomes
+
+Recurring obligation: annuities, one series for the right
+  Base date: the asset date asset.dates.grant
+  First due date: 1 year after the base date; the first term is number 1
+  Each later due date is 1 year after the previous period's unrolled due date
+  The series stops: after 2 terms
+  No roll: the dates stay as computed
+  Due-date Task: type PAT.ANNUITY.PAY, Mandatory; gate Auto (applied without a person); close mode quick (one-click close)
+  Instruction Task: type PAT.ANNUITY.INSTRUCT, due 1 month before the unrolled due date; close mode quick (one-click close)

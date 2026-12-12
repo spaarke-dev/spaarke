@@ -8,6 +8,7 @@ using Spaarke.Rules.Plans;
 using Sprk.Bff.Api.Infrastructure.DI;
 using Sprk.Bff.Api.Services.Rules.Admin;
 using Sprk.Bff.Api.Services.Rules.Evaluation;
+using Sprk.Bff.Api.Services.Rules.Execution;
 using Sprk.Bff.Api.Services.Rules.Execution.Core;
 using Sprk.Bff.Api.Services.Rules.Store;
 using Sprk.Bff.Api.Tests.Services.Rules.Store;
@@ -66,6 +67,61 @@ public class DocketingRunSettingsLoaderTests
 
         await unknown.Should().ThrowAsync<DocketingSettingsUnavailableException>();
         await unreadable.Should().ThrowAsync<DocketingSettingsUnavailableException>();
+    }
+
+    // ── Task 421: the Task assignee overrides ride on the run's snapshot ──────────────────────────────────────────
+
+    [Fact]
+    public void The_assignee_overrides_are_read_by_task_type_and_by_rule_key_as_role_codes()
+    {
+        var body = With(s => s["taskAssignment"] = JsonNode.Parse("""
+            { "overrides": [
+                { "taskType": "DES.TERM.END", "assignees": { "assignedTo": "assignedParalegal1", "assignedTo2": "assignedToExternal" } },
+                { "ruleKey": "US-TM-OA-RESPONSE", "assignees": { "assignedTo1": "assignedAttorney2" } } ] }
+            """));
+
+        var gates = DocketingRunSettingsLoader.GatesOf(body);
+
+        gates.Should().NotBeSameAs(GateSettings.None, "an assignee override alone is a snapshot");
+        gates.ByRuleKey.Should().BeEmpty();
+        gates.Assignees.ByTaskType.Should().Equal(new Dictionary<string, TaskAssigneeCodes> { ["DES.TERM.END"] = new("assignedParalegal1", null, "assignedToExternal") });
+        gates.Assignees.ByRuleKey.Should().Equal(new Dictionary<string, TaskAssigneeCodes> { ["US-TM-OA-RESPONSE"] = new(null, "assignedAttorney2", null) });
+    }
+
+    [Fact]
+    public void No_task_assignment_or_no_overrides_is_no_assignee_override()
+    {
+        DocketingRunSettingsLoader.GatesOf(Text(Defaults())).Should().BeSameAs(GateSettings.None);
+        DocketingRunSettingsLoader.GatesOf(With(s => s["taskAssignment"] = JsonNode.Parse("""{ "overrides": [] }"""))).Should().BeSameAs(GateSettings.None);
+    }
+
+    [Fact]
+    public void An_unknown_role_code_in_a_stored_body_is_kept_as_text_so_the_creator_leaves_its_slot_blank()
+    {
+        // A body changed outside the settings service: the code is not guessed at or dropped here; TaskAssigneeRoles refuses it at create time
+        // (blank slot, warning with the code: uac-r2 condition 2).
+        var gates = DocketingRunSettingsLoader.GatesOf(With(s => s["taskAssignment"] = JsonNode.Parse("""
+            { "overrides": [ { "ruleKey": "US-DES-TERM", "assignees": { "assignedTo": "assignedLawFirm1" } } ] }
+            """)));
+
+        gates.Assignees.ByRuleKey["US-DES-TERM"].AssignedTo.Should().Be("assignedLawFirm1");
+        TaskAssigneeRoles.TryColumnOf("assignedLawFirm1", out _).Should().BeFalse();
+    }
+
+    [Theory]
+    [InlineData("""{ "overrides": {} }""")]
+    [InlineData("""[]""")]
+    [InlineData("""{ "overrides": [ { "assignees": { "assignedTo": "assignedAttorney1" } } ] }""")]
+    [InlineData("""{ "overrides": [ { "taskType": "DES.TERM.END", "ruleKey": "US-DES-TERM", "assignees": { "assignedTo": "assignedAttorney1" } } ] }""")]
+    [InlineData("""{ "overrides": [ { "taskType": "DES.TERM.END", "assignees": {} } ] }""")]
+    [InlineData("""{ "overrides": [ { "taskType": "DES.TERM.END", "assignees": { "assignedTo3": "assignedAttorney1" } } ] }""")]
+    [InlineData("""{ "overrides": [ { "taskType": "DES.TERM.END", "assignees": { "assignedTo": 7 } } ] }""")]
+    [InlineData("""{ "overrides": [ { "taskType": "DES.TERM.END", "assignees": { "assignedTo": "assignedAttorney1" } }, { "taskType": "DES.TERM.END", "assignees": { "assignedTo": "assignedAttorney2" } } ] }""")]
+    public void A_task_assignment_section_that_does_not_read_fails_closed(string section)
+    {
+        var act = () => DocketingRunSettingsLoader.GatesOf(With(s => s["taskAssignment"] = JsonNode.Parse(section)));
+
+        act.Should().Throw<DocketingSettingsUnavailableException>();
     }
 
     [Theory]

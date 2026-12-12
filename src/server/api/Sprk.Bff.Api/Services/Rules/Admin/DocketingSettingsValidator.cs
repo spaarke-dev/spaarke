@@ -4,6 +4,7 @@ using System.Text.Json.Nodes;
 using Json.Schema;
 using Spaarke.Rules.Evaluation;
 using Spaarke.Rules.Model;
+using Sprk.Bff.Api.Services.Rules.Execution;
 using Sprk.Bff.Api.Services.Rules.Execution.Core;
 
 namespace Sprk.Bff.Api.Services.Rules.Admin;
@@ -61,6 +62,15 @@ public static class DocketingSettingsErrors
 
     /// <summary>The settings rows cannot be read or used (fail closed).</summary>
     public const string Unavailable = "rules.settings.unavailable";
+
+    /// <summary>Task 421: an assignee override names a Task type no rule of the applied rules release creates, so it covers nothing.</summary>
+    public const string UnknownTaskType = "rules.settings.unknown_task_type";
+
+    /// <summary>Task 421: an assignee override names a role outside the closed set of six contact roles (TaskAssigneeRoles).</summary>
+    public const string UnknownAssigneeRole = "rules.settings.unknown_assignee_role";
+
+    /// <summary>Task 421: two assignee overrides name the same Task type, or the same rule key.</summary>
+    public const string DuplicateAssigneeOverride = "rules.settings.duplicate_assignee_override";
 }
 
 /// <summary>One problem a settings document has: its stable code, the JSON pointer it is at, and a sentence safe to show (ids and codes only).</summary>
@@ -78,7 +88,12 @@ public sealed record SettingsProblem(string Code, string Pointer, string Message
 /// <item>a gate can only be made stricter (owner decision 2026-12-11, <see cref="GatePolicy.Rank"/>: Auto 0, Draft 1, Confirm 2,
 /// Manual 3): an override whose rank is lower than the gate of any outcome it covers is 400
 /// <see cref="DocketingSettingsErrors.GateLooserThanRule"/>, so Confirm to Auto and Confirm to Draft are both refused;</item>
-/// <item>every rule key named must be in the applied rules release (400 <see cref="DocketingSettingsErrors.UnknownRule"/>).</item>
+/// <item>every rule key named must be in the applied rules release (400 <see cref="DocketingSettingsErrors.UnknownRule"/>);</item>
+/// <item>task 421: a Task assignee override names only role codes of the closed set (<see cref="TaskAssigneeRoles"/>; 400
+/// <see cref="DocketingSettingsErrors.UnknownAssigneeRole"/>, checked here as well as by the schema so the two cannot drift), a Task type a
+/// rule of the release creates (400 <see cref="DocketingSettingsErrors.UnknownTaskType"/>) or a rule key of the release, and each Task type
+/// or rule key at most once (400 <see cref="DocketingSettingsErrors.DuplicateAssigneeOverride"/>). Settings never name a column or a
+/// contact (uac-r2 condition 2).</item>
 /// </list>
 /// Pure apart from the embedded schema; never throws for any body.
 /// </summary>
@@ -191,10 +206,12 @@ public static class DocketingSettingsValidator
         var suppressed = Strings(settings["reminders"]?["suppressedReminderSets"]);
         var entries = settings["ruleApplicability"]?["entries"] as JsonArray ?? [];
         var disables = entries.Count(e => e is JsonObject entry && entry["enabled"] is JsonValue enabled && enabled.TryGetValue<bool>(out var on) && !on);
+        var assignment = settings["taskAssignment"]?["overrides"] as JsonArray ?? [];
+        var assignmentProblems = CheckAssigneeOverrides(assignment);
         if (rules is null)
         {
-            return excluded.Count + overrides.Count + suppressed.Count + disables > 0
-                ? [new(DocketingSettingsErrors.NoRelease, "", "No rules release is applied, so rule keys and reminder sets cannot be checked. Apply a rules release first.")]
+            return excluded.Count + overrides.Count + suppressed.Count + disables + assignment.Count > 0
+                ? [.. assignmentProblems, new(DocketingSettingsErrors.NoRelease, "", "No rules release is applied, so rule keys, Task types and reminder sets cannot be checked. Apply a rules release first.")]
                 : [];
         }
 
@@ -279,7 +296,92 @@ public static class DocketingSettingsValidator
             }
         }
 
+        problems.AddRange(assignmentProblems);
+        var taskTypes = rules.SelectMany(r => TaskTypesOf(r.Document)).ToHashSet(StringComparer.Ordinal);
+        for (var i = 0; i < assignment.Count; i++)
+        {
+            var pointer = "/taskAssignment/overrides/" + i.ToString(CultureInfo.InvariantCulture);
+            if (assignment[i] is not JsonObject entry)
+            {
+                continue;
+            }
+
+            if (Text(entry["ruleKey"]) is { } ruleKey && !byKey.ContainsKey(ruleKey))
+            {
+                problems.Add(new(DocketingSettingsErrors.UnknownRule, pointer + "/ruleKey", "The rule " + ruleKey + " is not in the applied rules release."));
+            }
+
+            if (Text(entry["taskType"]) is { } taskType && !taskTypes.Contains(taskType))
+            {
+                problems.Add(new(DocketingSettingsErrors.UnknownTaskType, pointer + "/taskType",
+                    "No rule of the applied rules release creates a Task of type " + taskType + ", so the override covers nothing."));
+            }
+        }
+
         return problems;
+    }
+
+    /// <summary>
+    /// Task 421: the checks of the assignee overrides that need no release. Every role code is one of the closed set's (the C# map, so a
+    /// schema that grew a code the server does not map is refused, never saved), and a Task type or a rule key is overridden at most once.
+    /// </summary>
+    internal static List<SettingsProblem> CheckAssigneeOverrides(JsonArray overrides)
+    {
+        ArgumentNullException.ThrowIfNull(overrides);
+        var problems = new List<SettingsProblem>();
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        for (var i = 0; i < overrides.Count; i++)
+        {
+            var pointer = "/taskAssignment/overrides/" + i.ToString(CultureInfo.InvariantCulture);
+            if (overrides[i] is not JsonObject entry || entry["assignees"] is not JsonObject map)
+            {
+                problems.Add(new(DocketingSettingsErrors.Invalid, pointer, "The assignee override is not readable."));
+                continue;
+            }
+
+            foreach (var (slot, value) in map)
+            {
+                var code = Text(value);
+                if (!TaskAssigneeRoles.TryColumnOf(code, out _))
+                {
+                    problems.Add(new(DocketingSettingsErrors.UnknownAssigneeRole, pointer + "/assignees/" + slot,
+                        "The value is not one of the assignee roles (" + string.Join(", ", TaskAssigneeRoles.ColumnByRole.Keys) + ")."));
+                }
+            }
+
+            var key = Text(entry["taskType"]) is { } taskType ? "taskType:" + taskType : Text(entry["ruleKey"]) is { } ruleKey ? "ruleKey:" + ruleKey : null;
+            if (key is not null && !seen.Add(key))
+            {
+                problems.Add(new(DocketingSettingsErrors.DuplicateAssigneeOverride, pointer,
+                    "Another assignee override already names the same " + (key.StartsWith("taskType:", StringComparison.Ordinal) ? "Task type" : "rule") + "."));
+            }
+        }
+
+        return problems;
+    }
+
+    /// <summary>Task 421: the Task types <paramref name="rule"/> creates (its members, its watch, its cycle's due and instruction Tasks).</summary>
+    internal static IEnumerable<string> TaskTypesOf(RuleDocument rule)
+    {
+        ArgumentNullException.ThrowIfNull(rule);
+        foreach (var member in rule.Members ?? [])
+        {
+            yield return member.TaskType;
+        }
+
+        if (rule.Watch is { } watch)
+        {
+            yield return watch.TaskType;
+        }
+
+        if (rule.Cycle is { } cycle)
+        {
+            yield return cycle.DueTaskType;
+            if (cycle.InstructionTaskType is { } instruction)
+            {
+                yield return instruction;
+            }
+        }
     }
 
     /// <summary>

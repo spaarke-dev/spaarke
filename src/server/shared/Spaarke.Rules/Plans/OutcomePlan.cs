@@ -256,6 +256,11 @@ public sealed record OutcomePlan
                     throw new PlanModelException(pointer + "/baseDate", "A system Action has a base date.");
                 }
 
+                if (task.EventKind != PlanEventKind.Task && task.Assignees is not null)
+                {
+                    throw new PlanModelException(pointer + "/assignees", "Only a Task maps assignee roles; a system Action is never assigned.");
+                }
+
                 break;
 
             case CloseTaskIntent close:

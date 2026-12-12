@@ -66,6 +66,13 @@ internal sealed record EngineEventCreate(
     /// for it (fail closed).
     /// </summary>
     public bool IsTask { get; init; }
+
+    /// <summary>
+    /// Task 421: the role CODE named for each assignee slot (the settings override, else the rule's map; <c>TaskAssigneeRoles.Effective</c>),
+    /// or null when nothing maps a slot. Set only by the executor for a rule Task; ignored unless <see cref="IsTask"/>. Codes, never a contact
+    /// or a column: the creator reads each role's contact from the record the Task is about (uac-r2 conditions 1 and 2).
+    /// </summary>
+    public TaskAssigneeCodes? AssigneeRoles { get; init; }
 }
 
 /// <summary>
@@ -132,6 +139,14 @@ internal sealed record EngineEventCreateResult(EngineEventCreateOutcome Outcome,
 /// the assignee (<see cref="OutcomeColumns"/>). The decision is made only after the body is built, so a row that could not be filed (no
 /// source Action) throws before anything is read, and a row the one server create refuses is not written at all: an engine row with an
 /// assignee is always filed. No notification is sent from this path.</para>
+/// <para><b>Assigned To, 1 and 2 by role (task 421; owner decision 2026-12-10; uac-r2 conditions in the task 421 notes).</b> A rule Task may
+/// carry a slot-to-role map (<see cref="EngineEventCreate.AssigneeRoles"/>: role CODES of the closed set <see cref="TaskAssigneeRoles"/>,
+/// the docketing settings' override or the rule's own). The creator reads each role's contact from the record the Task is about, the source
+/// Action's FR-26 core record (else the source Action itself), and fills <c>sprk_assignedto</c>, <c>sprk_assignedto1</c> and
+/// <c>sprk_assignedto2</c> with ACTIVE contacts only (external contacts included: the owner's decision). An unknown code, an empty column,
+/// a failed read or an inactive contact leaves that slot blank with a warning; <c>sprk_assignedto</c> then falls back to the task 404 rule
+/// above, unchanged. Nothing an outcome or a payload names is read, and no outcome may name any of the three slots
+/// (<see cref="OwnedByTheCreator"/>). See <see cref="DecideAssigneesAsync"/>.</para>
 /// <para><b>Read and release.</b> <see cref="FindClaimAsync"/> reads the row holding an intent key (resume); <see cref="ReleaseClaimAsync"/>
 /// deletes a claim THIS delivery created when its intent then failed, so the retry can claim it again (compensation, task 402). Both app-only.</para>
 /// <para><b>Component justification (CLAUDE.md section 11).</b> (1) Existing: <see cref="EngineEventWriter"/> (the engine's UPDATE route),
@@ -156,7 +171,8 @@ internal sealed class EngineEventCreator : IEngineEventCreator
 
     /// <summary>
     /// Task 404: the navigation property of <c>sprk_event.sprk_assignedto</c> (a contact lookup). Set here only, to the contact
-    /// <see cref="DecideAssigneeAsync"/> names, never from an outcome's columns.
+    /// <see cref="DecideAssigneesAsync"/> names, never from an outcome's columns. Task 421: the three slots and their binds are
+    /// <see cref="TaskAssigneeRoles.Slots"/> (this is the first).
     /// </summary>
     internal const string AssignedToBind = "sprk_AssignedTo@odata.bind";
 
@@ -238,14 +254,18 @@ internal sealed class EngineEventCreator : IEngineEventCreator
             [new DataverseWriteItemMapper.MappedLookup(RegardingEventColumn, EngineEventColumns.Table, "sprk_events", create.SourceActionId)];
 
         // Task 404 (owner 2026-12-10, uac-r2 conditions): a Task's assignee, decided once from the source Action the row is filed under.
-        // Any other engine row (an Action, a claim, a held item) stays unassigned, with no read.
-        var assignee = create.IsTask
-            ? await DecideAssigneeAsync(_dataverse, create.SourceActionId, _logger, ct).ConfigureAwait(false)
-            : null;
-        if (assignee is { } contact)
+        // Task 421: a Task with a role map also fills its slots from the record it is about (DecideAssigneesAsync). Any other engine row
+        // (an Action, a claim, a held item) stays unassigned, with no read.
+        var assignees = create.IsTask
+            ? await DecideAssigneesAsync(_dataverse, create.SourceActionId, create.AssigneeRoles, _logger, ct).ConfigureAwait(false)
+            : NoAssignees;
+        foreach (var (slot, column, bind) in TaskAssigneeRoles.Slots)
         {
-            body[AssignedToBind] = $"/contacts({contact:D})";
-            lookups.Add(new DataverseWriteItemMapper.MappedLookup(AssignedToDefaults.AssignedToAttribute, "contact", "contacts", contact));
+            if (assignees.TryGetValue(slot, out var contact))
+            {
+                body[bind] = $"/contacts({contact:D})";
+                lookups.Add(new DataverseWriteItemMapper.MappedLookup(column, "contact", "contacts", contact));
+            }
         }
 
         var request = new RecordCreationRequest(
@@ -263,8 +283,8 @@ internal sealed class EngineEventCreator : IEngineEventCreator
         };
 
         _logger.LogInformation(
-            "[RULES-EXEC] Engine create for run {RunId} ({Kind}): filed under its source Action {ActionId} (the Action the run evaluates; system run, no person); assigned: {Assigned}.",
-            route.RunId, route.Kind, create.SourceActionId, assignee is not null);
+            "[RULES-EXEC] Engine create for run {RunId} ({Kind}): filed under its source Action {ActionId} (the Action the run evaluates; system run, no person); assigned: {Assigned}; assignee slots filled: {AssignedSlots}.",
+            route.RunId, route.Kind, create.SourceActionId, assignees.ContainsKey(TaskAssigneeSlot.AssignedTo), assignees.Count);
         var outcome = await _records.CreateAsync(request, RecordCreationPrincipal.ForSystem(), ct).ConfigureAwait(false);
         if (outcome.CreatedId is { } created)
             return new EngineEventCreateResult(EngineEventCreateOutcome.Created, created);
@@ -302,6 +322,184 @@ internal sealed class EngineEventCreator : IEngineEventCreator
             ? assigned.Id
             : null;
     }
+
+    private static readonly IReadOnlyDictionary<TaskAssigneeSlot, Guid> NoAssignees = new Dictionary<TaskAssigneeSlot, Guid>();
+
+    /// <summary>A contact's active state (<c>contact.statecode</c>).</summary>
+    private const int ContactStateActive = 0;
+
+    /// <summary>
+    /// Task 421 (owner decision 2026-12-10; uac-r2 conditions 1 to 4 in <c>notes/task-421-task-assignment.md</c>): the contact for each of a
+    /// Task's three slots. With no role map (<paramref name="roles"/> null or naming no slot) it is exactly task 404: <c>sprk_assignedto</c>
+    /// by <see cref="DecideAssigneeAsync"/> and nothing else.
+    /// <list type="number">
+    /// <item><b>Codes to columns.</b> Each slot's role code goes through the closed map (<see cref="TaskAssigneeRoles.TryColumnOf"/>): a code
+    /// outside it leaves the slot blank, with a warning carrying the slot and the code.</item>
+    /// <item><b>The record the Task is about.</b> One read of the source Action (by its id: its FR-26 core lookups, the mapped columns and
+    /// AssignedToDefaults' responsible columns), then, when it names a core record (matter, project or work assignment, in that order; the
+    /// first set), one read of that record for the mapped columns. No core record: the source Action's own columns. Never another hop, an
+    /// outcome's or a payload's data, or an Organization column. A failed read leaves the mapped slots blank with a warning (no fallback to
+    /// another record).</item>
+    /// <item><b>Each slot.</b> An empty column, or one that is not a contact reference, leaves the slot blank with a warning. Then one
+    /// query keeps only ACTIVE contacts (<c>statecode</c> 0); an inactive or missing contact leaves its slot blank with a warning (so does a
+    /// failed query).</item>
+    /// <item><b>Assigned To fallback.</b> When <c>sprk_assignedto</c> is still blank, task 404's rule decides it with the same precedence
+    /// (<see cref="AssignedToDefaults.ResponsibleContactOf"/> over the source Action row already read: its internal contact, then its first
+    /// attorney). Its pick is checked in the same state query, so a contact a slot just refused as inactive is not assigned through the
+    /// fallback. Assigned To 1 and 2 have no fallback.</item>
+    /// </list>
+    /// At most three calls (the source Action, the core record, one state query). Logs carry ids, slots and codes only (ADR-015). App-only.
+    /// Cancellation propagates.
+    /// </summary>
+    internal static async Task<IReadOnlyDictionary<TaskAssigneeSlot, Guid>> DecideAssigneesAsync(
+        IGenericEntityService dataverse, Guid sourceActionId, TaskAssigneeCodes? roles, ILogger logger, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(dataverse);
+        ArgumentNullException.ThrowIfNull(logger);
+        if (sourceActionId == Guid.Empty)
+            throw new ArgumentException("An engine row is filed under its run's source Action: the id is required.", nameof(sourceActionId));
+
+        if (roles is null || TaskAssigneeRoles.Slots.All(s => roles.CodeOf(s.Slot) is null))
+        {
+            // No map: task 404, unchanged.
+            return await DecideAssigneeAsync(dataverse, sourceActionId, logger, ct).ConfigureAwait(false) is { } assignee
+                ? new Dictionary<TaskAssigneeSlot, Guid> { [TaskAssigneeSlot.AssignedTo] = assignee }
+                : NoAssignees;
+        }
+
+        var wanted = new List<(TaskAssigneeSlot Slot, string Code, string Column)>();
+        foreach (var (slot, _, _) in TaskAssigneeRoles.Slots)
+        {
+            var code = roles.CodeOf(slot);
+            if (code is null)
+                continue;
+            if (TaskAssigneeRoles.TryColumnOf(code, out var column))
+                wanted.Add((slot, code, column));
+            else
+                logger.LogWarning("task_assignee_blank: sourceAction={ActionId} slot={Slot} role={Role} reason=unknown_role", sourceActionId, slot, Truncate(code));
+        }
+
+        var (action, record) = await ReadRoleRecordAsync(dataverse, sourceActionId, [.. wanted.Select(w => w.Column).Distinct(StringComparer.Ordinal)], logger, ct)
+            .ConfigureAwait(false);
+        var candidates = new List<(TaskAssigneeSlot Slot, string Code, Guid Contact)>();
+        foreach (var (slot, code, column) in wanted)
+        {
+            if (record is null)
+                logger.LogWarning("task_assignee_blank: sourceAction={ActionId} slot={Slot} role={Role} reason=role_read_failed", sourceActionId, slot, code);
+            else if (record.Contains(column) && record[column] is EntityReference { Id: var id } reference && id != Guid.Empty
+                     && string.Equals(reference.LogicalName, "contact", StringComparison.OrdinalIgnoreCase))
+                candidates.Add((slot, code, id));
+            else
+                logger.LogWarning("task_assignee_blank: sourceAction={ActionId} slot={Slot} role={Role} record={Entity} reason=role_empty", sourceActionId, slot, code, record.LogicalName);
+        }
+
+        // Task 404's precedence over the source Action row already read (null when that read failed): checked in the same state query.
+        var fallback = action is null ? null : AssignedToDefaults.ResponsibleContactOf(action);
+        var active = await ActiveContactsAsync(dataverse, [.. candidates.Select(c => c.Contact), .. fallback is { } f ? new[] { f } : []], logger, ct)
+            .ConfigureAwait(false);
+        var picked = new Dictionary<TaskAssigneeSlot, Guid>();
+        foreach (var (slot, code, contact) in candidates)
+        {
+            if (active.Contains(contact))
+                picked[slot] = contact;
+            else
+                logger.LogWarning("task_assignee_blank: sourceAction={ActionId} slot={Slot} role={Role} contact={ContactId} reason=contact_inactive_or_missing", sourceActionId, slot, code, contact);
+        }
+
+        if (!picked.ContainsKey(TaskAssigneeSlot.AssignedTo))
+        {
+            if (fallback is { } contact && active.Contains(contact))
+                picked[TaskAssigneeSlot.AssignedTo] = contact;
+            else if (fallback is { } refused)
+                logger.LogWarning("task_assignee_blank: sourceAction={ActionId} slot={Slot} contact={ContactId} reason=fallback_contact_inactive_or_missing", sourceActionId, TaskAssigneeSlot.AssignedTo, refused);
+            else
+                logger.LogWarning("task_assignee_blank: sourceAction={ActionId} slot={Slot} reason={Reason}", sourceActionId, TaskAssigneeSlot.AssignedTo,
+                    action is null ? "fallback_read_failed" : "no_person_to_name");
+        }
+
+        return picked;
+    }
+
+    /// <summary>
+    /// Task 421: the source Action (read once, by its id: its FR-26 core lookups, <paramref name="columns"/> and AssignedToDefaults'
+    /// responsible columns, the fallback's input) and the record a Task is about, for <paramref name="columns"/> (role columns only): the
+    /// source Action's core record when it names one, else the source Action itself. A null is a failed read (logged; never another record
+    /// instead). With no role column, nothing but the responsible columns is read.
+    /// </summary>
+    private static async Task<(Entity? Action, Entity? Record)> ReadRoleRecordAsync(
+        IGenericEntityService dataverse, Guid sourceActionId, string[] columns, ILogger logger, CancellationToken ct)
+    {
+        Entity action;
+        try
+        {
+            string[] actionColumns = columns.Length == 0
+                ? [.. AssignedToDefaults.ResponsibleContactColumns]
+                : [.. AssignedToDefaults.ResponsibleContactColumns.Concat(TaskAssigneeRoles.CoreLookups.Select(l => l.Attribute)).Concat(columns)
+                    .Distinct(StringComparer.Ordinal)];
+            action = await dataverse.RetrieveAsync(EngineEventColumns.Table, sourceActionId, actionColumns, ct).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            logger.LogWarning("task_assignee_read_failed: sourceAction={ActionId} record={Entity}({RecordId}) error={Error}", sourceActionId, EngineEventColumns.Table, sourceActionId, ex.GetType().Name);
+            return (null, null);
+        }
+
+        if (columns.Length == 0)
+            return (action, null);
+
+        foreach (var (attribute, coreEntity) in TaskAssigneeRoles.CoreLookups)
+        {
+            if (action.Contains(attribute) && action[attribute] is EntityReference core && core.Id != Guid.Empty)
+            {
+                try
+                {
+                    return (action, await dataverse.RetrieveAsync(coreEntity, core.Id, columns, ct).ConfigureAwait(false));
+                }
+                catch (OperationCanceledException) when (ct.IsCancellationRequested)
+                {
+                    throw;
+                }
+                catch (Exception ex)
+                {
+                    logger.LogWarning("task_assignee_read_failed: sourceAction={ActionId} record={Entity}({RecordId}) error={Error}", sourceActionId, coreEntity, core.Id, ex.GetType().Name);
+                    return (action, null);
+                }
+            }
+        }
+
+        return (action, action);
+    }
+
+    /// <summary>Task 421: which of <paramref name="contacts"/> are active contacts (one query). Empty when the query failed (logged).</summary>
+    private static async Task<IReadOnlySet<Guid>> ActiveContactsAsync(IGenericEntityService dataverse, IEnumerable<Guid> contacts, ILogger logger, CancellationToken ct)
+    {
+        var ids = contacts.Distinct().ToArray();
+        if (ids.Length == 0)
+            return new HashSet<Guid>();
+
+        var query = new QueryExpression("contact") { ColumnSet = new ColumnSet("contactid") };
+        query.Criteria.AddCondition("contactid", ConditionOperator.In, ids.Cast<object>().ToArray());
+        query.Criteria.AddCondition("statecode", ConditionOperator.Equal, ContactStateActive);
+        try
+        {
+            return (await dataverse.RetrieveMultipleAsync(query, ct).ConfigureAwait(false)).Entities.Select(e => e.Id).ToHashSet();
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            logger.LogWarning("task_assignee_state_read_failed: contacts={Count} error={Error}", ids.Length, ex.GetType().Name);
+            return new HashSet<Guid>();
+        }
+    }
+
+    private static string Truncate(string code) => code.Length <= 64 ? code : code[..64];
 
     /// <summary>The row holding <paramref name="intentKey"/>, with the run that claimed it, or <see langword="null"/>. App-only.</summary>
     public async Task<EngineClaimHolder?> FindClaimAsync(string intentKey, CancellationToken ct)
@@ -346,8 +544,8 @@ internal sealed class EngineEventCreator : IEngineEventCreator
     /// stamp would each decide something the creator must decide once from the source Action (C4: the owner and the Access Permission come
     /// from that one parent; a named number is never retried). A new outcome column is added here, with its review. Task 404 (issue #3933
     /// fixed by PR #4009): a Task's working due date <c>sprk_duedate</c>, a new row's initial value (no reschedule stamps; the status triple
-    /// stays out: a close or cancel is an update through <c>EventStateColumns</c>). Never <c>sprk_assignedto</c>: the creator decides it from
-    /// the source Action (<see cref="DecideAssigneeAsync"/>; uac-r2 condition 4).
+    /// stays out: a close or cancel is an update through <c>EventStateColumns</c>). Never <c>sprk_assignedto</c>, <c>sprk_assignedto1</c> or
+    /// <c>sprk_assignedto2</c>: the creator decides them (<see cref="DecideAssigneesAsync"/>; uac-r2 condition 4 of tasks 404 and 421).
     /// </summary>
     internal static readonly IReadOnlySet<string> OutcomeColumns = new HashSet<string>(StringComparer.Ordinal)
     {
@@ -366,8 +564,8 @@ internal sealed class EngineEventCreator : IEngineEventCreator
             return "the origin";
         if (string.Equals(column, "ownerid", StringComparison.OrdinalIgnoreCase))
             return "the owner, decided by the ownership resolver";
-        if (string.Equals(column, AssignedToDefaults.AssignedToAttribute, StringComparison.OrdinalIgnoreCase))
-            return "the assignee, decided from the source Action by AssignedToDefaults";
+        if (TaskAssigneeRoles.Slots.Any(s => string.Equals(column, s.Column, StringComparison.OrdinalIgnoreCase)))
+            return "the assignee, a slot the creator decides (AssignedToDefaults; the task 421 role map)";
         return Sprk.Bff.Api.Services.Access.SecureChildLineage.Children.TryGetValue(EngineEventColumns.Table, out var lineage)
                && lineage.Lookups.ContainsKey(column)
             ? "a filing lookup: the row is filed under its source Action"

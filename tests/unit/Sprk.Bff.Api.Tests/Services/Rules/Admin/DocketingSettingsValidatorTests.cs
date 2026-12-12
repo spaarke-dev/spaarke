@@ -235,4 +235,101 @@ public class DocketingSettingsValidatorTests
         gates.Should().Contain(("CreateEvent", Spaarke.Rules.Model.ContentGate.Auto));
         gates.Should().Contain(("CloseEvent", Spaarke.Rules.Model.ContentGate.Confirm), "the RESPONSE closure group and the block close of a Mandatory block");
     }
+
+    // ── Task 421: Task assignee overrides name role codes of the closed set only (uac-r2 condition 2) ────────────
+
+    private static JsonObject Assignment(params JsonObject[] overrides) =>
+        Settings(s => s["taskAssignment"] = new JsonObject { ["overrides"] = new JsonArray(overrides) });
+
+    private static JsonObject ByType(string taskType, string slot, string role) =>
+        new() { ["taskType"] = taskType, ["assignees"] = new JsonObject { [slot] = role } };
+
+    private static JsonObject ByRule(string ruleKey, string slot, string role) =>
+        new() { ["ruleKey"] = ruleKey, ["assignees"] = new JsonObject { [slot] = role } };
+
+    [Fact]
+    public void Assignee_overrides_by_task_type_and_by_rule_of_the_release_pass()
+    {
+        var settings = Assignment(ByType("TM.RESP.OA", "assignedTo", "assignedParalegal1"), ByRule("US-DES-TERM", "assignedTo2", "assignedToExternal"));
+
+        DocketingSettingsValidator.CheckAgainstRelease(settings, [Mandatory(), Optional()]).Should().BeEmpty();
+    }
+
+    [Theory]
+    [InlineData("""{ "taskType": "TM.RESP.OA", "assignees": { "assignedTo": "assignedLawFirm1" } }""", "/taskAssignment/overrides/0/assignees/assignedTo")]
+    [InlineData("""{ "taskType": "TM.RESP.OA", "assignees": { "assignedTo": "sprk_assignedattorney1" } }""", "/taskAssignment/overrides/0/assignees/assignedTo")]
+    [InlineData("""{ "taskType": "TM.RESP.OA", "assignees": { "assignedTo1": "6a1f0000-0000-4000-8000-0000000c0001" } }""", "/taskAssignment/overrides/0/assignees/assignedTo1")]
+    [InlineData("""{ "taskType": "TM.RESP.OA", "assignees": { "sprk_assignedto": "assignedAttorney1" } }""", "/taskAssignment/overrides/0/assignees/sprk_assignedto")]
+    [InlineData("""{ "taskType": "TM.RESP.OA", "assignees": {} }""", "/taskAssignment/overrides/0/assignees")]
+    [InlineData("""{ "taskType": "TM.RESP.OA", "ruleKey": "US-DES-TERM", "assignees": { "assignedTo": "assignedAttorney1" } }""", "/taskAssignment/overrides/0")]
+    [InlineData("""{ "assignees": { "assignedTo": "assignedAttorney1" } }""", "/taskAssignment/overrides/0")]
+    [InlineData("""{ "taskType": "TM.RESP.OA", "contact": "6a1f0000-0000-4000-8000-0000000c0001", "assignees": { "assignedTo": "assignedAttorney1" } }""", "/taskAssignment/overrides/0")]
+    public void The_schema_refuses_a_column_a_contact_a_law_firm_an_unknown_slot_and_an_unscoped_override(string entry, string pointer)
+    {
+        var text = With(s => s["taskAssignment"] = new JsonObject { ["overrides"] = new JsonArray(JsonNode.Parse(entry)) });
+
+        var problems = DocketingSettingsValidator.CheckShape(text, out var parsed);
+
+        parsed.Should().BeNull();
+        problems.Should().OnlyContain(p => p.Code == DocketingSettingsErrors.Invalid);
+        problems.Should().Contain(p => p.Pointer == pointer);
+        problems.Should().NotContain(p => p.Message.Contains("6a1f0000"), "never the value");
+    }
+
+    [Fact]
+    public void The_server_closed_set_refuses_a_role_even_when_the_schema_let_it_through()
+    {
+        // CheckShape normally stops this. The C# check guards a schema that grew a code the server does not map (the two cannot drift).
+        var settings = Defaults();
+        settings["taskAssignment"] = JsonNode.Parse("""{ "overrides": [ { "ruleKey": "US-DES-TERM", "assignees": { "assignedTo": "assignedLawFirm1" } } ] }""");
+
+        DocketingSettingsValidator.CheckAgainstRelease(settings, [Optional()]).Should().ContainSingle().Which.Should().Be(new SettingsProblem(
+            DocketingSettingsErrors.UnknownAssigneeRole, "/taskAssignment/overrides/0/assignees/assignedTo",
+            "The value is not one of the assignee roles (assignedAttorney1, assignedAttorney2, assignedParalegal1, assignedParalegal2, assignedToInternal, assignedToExternal)."));
+        DocketingSettingsValidator.CheckAgainstRelease(settings, null).Select(p => p.Code)
+            .Should().BeEquivalentTo([DocketingSettingsErrors.UnknownAssigneeRole, DocketingSettingsErrors.NoRelease]);
+    }
+
+    [Fact]
+    public void A_task_type_no_rule_creates_and_a_rule_not_in_the_release_are_refused()
+    {
+        var settings = Assignment(ByType("PAT.NOT.CREATED", "assignedTo", "assignedAttorney1"), ByRule("US-NOT-IN-RELEASE", "assignedTo", "assignedAttorney1"));
+
+        var problems = DocketingSettingsValidator.CheckAgainstRelease(settings, [Mandatory(), Optional()]);
+
+        problems.Should().BeEquivalentTo(new[]
+        {
+            new SettingsProblem(DocketingSettingsErrors.UnknownTaskType, "/taskAssignment/overrides/0/taskType",
+                "No rule of the applied rules release creates a Task of type PAT.NOT.CREATED, so the override covers nothing."),
+            new SettingsProblem(DocketingSettingsErrors.UnknownRule, "/taskAssignment/overrides/1/ruleKey", "The rule US-NOT-IN-RELEASE is not in the applied rules release."),
+        });
+    }
+
+    [Fact]
+    public void The_same_task_type_or_rule_twice_is_refused()
+    {
+        var settings = Assignment(
+            ByType("TM.RESP.OA", "assignedTo", "assignedAttorney1"), ByType("TM.RESP.OA", "assignedTo1", "assignedAttorney2"),
+            ByRule("US-DES-TERM", "assignedTo", "assignedAttorney1"), ByRule("US-DES-TERM", "assignedTo", "assignedParalegal1"));
+
+        DocketingSettingsValidator.CheckAgainstRelease(settings, [Mandatory(), Optional()]).Should().BeEquivalentTo(new[]
+        {
+            new SettingsProblem(DocketingSettingsErrors.DuplicateAssigneeOverride, "/taskAssignment/overrides/1", "Another assignee override already names the same Task type."),
+            new SettingsProblem(DocketingSettingsErrors.DuplicateAssigneeOverride, "/taskAssignment/overrides/3", "Another assignee override already names the same rule."),
+        });
+    }
+
+    [Fact]
+    public void An_assignee_override_with_no_release_cannot_be_checked()
+    {
+        DocketingSettingsValidator.CheckAgainstRelease(Assignment(ByType("TM.RESP.OA", "assignedTo", "assignedAttorney1")), null)
+            .Should().ContainSingle().Which.Code.Should().Be(DocketingSettingsErrors.NoRelease);
+    }
+
+    [Fact]
+    public void The_task_types_of_a_rule_are_its_members_watch_and_cycle_tasks()
+    {
+        DocketingSettingsValidator.TaskTypesOf(Mandatory().Document).Should().OnlyContain(t => t == "TM.RESP.OA");
+        DocketingSettingsValidator.TaskTypesOf(Optional().Document).Should().Equal("DES.TERM.END");
+    }
 }

@@ -1,0 +1,45 @@
+{
+  "schemaVersion": "1.0",
+  "domain": "Docketing",
+  "ruleKey": "XX-SYNTHETIC-TASK-ASSIGNEES",
+  "version": 1,
+  "title": "Synthetic: a cycle whose Tasks map assignee roles",
+  "description": "Schema example only. SYNTHETIC - not a real rule and not legal content. It exists so the task 421 assignee map (assignedTo, assignedTo1, assignedTo2 by role code) appears in a valid example and round-trips through the cycle's canonical form.",
+  "ruleType": "CycleSchedule",
+  "assurance": "authored-draft",
+  "effective": { "from": "2020-01-01" },
+  "governingDate": { "kind": "cycleDate" },
+  "scope": { "offices": ["EP"], "ipTypes": ["PATENT"] },
+  "match": {
+    "trigger": "EP.PAT.SYNTHETIC.GRANTED",
+    "tests": [
+      { "attr": "asset.filingType.subtypeCode", "test": "in", "values": ["SYNTHETIC"] }
+    ]
+  },
+  "hitPolicy": "Unique",
+  "slot": "XX-SYNTHETIC-ASSIGNEES",
+  "cycle": {
+    "periodKind": "ANNUITY",
+    "granularity": "right",
+    "base": { "kind": "assetDate", "fact": "asset.dates.grant" },
+    "firstTermNumber": 1,
+    "firstPeriod": "P1Y",
+    "period": "P1Y",
+    "until": { "kind": "count", "count": 2 },
+    "endOfMonth": false,
+    "roll": { "mode": "none" },
+    "dueTaskType": "PAT.ANNUITY.PAY",
+    "instructionTaskType": "PAT.ANNUITY.INSTRUCT",
+    "instructionLead": "P1M",
+    "instructionCloseMode": "quick",
+    "class": "Mandatory",
+    "gate": "Auto",
+    "closeMode": "quick",
+    "assignees": {
+      "assignedTo": "assignedAttorney1",
+      "assignedTo1": "assignedParalegal1",
+      "assignedTo2": "assignedToExternal"
+    }
+  },
+  "sources": [{ "authorityCode": "SYNTHETIC", "part": "general", "locator": "Synthetic schema example; no authority" }]
+}

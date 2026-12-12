@@ -22,6 +22,13 @@ internal sealed record GateSettings
     /// <summary>A gate per rule key and intent kind (task 418: a settings gate override limited to one outcome type of the rule).</summary>
     public IReadOnlyDictionary<(string RuleKey, IntentKind Kind), ContentGate> ByRuleKeyAndKind { get; init; } =
         new Dictionary<(string RuleKey, IntentKind Kind), ContentGate>();
+
+    /// <summary>
+    /// Task 421: the settings' Task assignee overrides (<c>taskAssignment.overrides</c>), which the executor passes to the creator with a
+    /// Task's rule map (<see cref="TaskAssigneeRoles.Effective"/>). Not a gate: it rides on this record because this is the one per-run
+    /// settings snapshot the executor already receives. Never consulted by <see cref="GatePolicy"/>.
+    /// </summary>
+    public TaskAssigneeSettings Assignees { get; init; } = TaskAssigneeSettings.None;
 }
 
 /// <summary>

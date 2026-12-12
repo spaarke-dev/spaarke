@@ -280,9 +280,35 @@
       "uniqueItems": true,
       "items": { "$ref": "rule.schema.json#/$defs/assetDateFact" },
       "description": "Asset-date facts known when a right is created, so SA131 asks no milestone Action for them (task 110, owner question OQ-110-2). Maps onto AnalysisSettings.Create(creationTimeDateFacts). Absent: the core's default (asset.dates.earliestPriority, asset.dates.filing)."
+    },
+    "taskAssignment": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["overrides"],
+      "properties": {
+        "overrides": {
+          "type": "array",
+          "maxItems": 500,
+          "items": { "$ref": "#/$defs/taskAssignmentOverride" },
+          "description": "Overrides of the rules' Task assignee maps. Empty or absent: every Task uses its rule's map."
+        }
+      },
+      "description": "Task assignee roles (task 421, owner decision 2026-12-10). Which role fills Assigned To, Assigned To 1 and Assigned To 2 on the Tasks the engine creates. Role CODES only, from the closed set of rule.schema.json $defs/assigneeRole: never a column, never a contact. The engine reads each role's contact from the record the Task is about when it creates the Task; an empty role leaves its slot blank, and Assigned To then falls back to the responsible internal contact. Service checks (task 418): an override's rule key must be in the applied rules release, its Task type must be one a rule of that release creates, and a Task type or rule key is named at most once. Absent: no overrides."
     }
   },
   "$defs": {
+    "taskAssignmentOverride": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["assignees"],
+      "properties": {
+        "taskType": { "$ref": "rule.schema.json#/$defs/taskTypeCode", "description": "The Task type whose Tasks the map applies to, in every rule." },
+        "ruleKey": { "$ref": "rule.schema.json#/$defs/ruleKey", "description": "The rule whose Tasks the map applies to." },
+        "assignees": { "$ref": "rule.schema.json#/$defs/taskAssignees" }
+      },
+      "oneOf": [{ "required": ["taskType"] }, { "required": ["ruleKey"] }],
+      "description": "One assignee override: exactly one of a Task type or a rule key, and the slot map that replaces the rule's whole map for those Tasks (a slot it leaves out is not mapped). A Task type override wins over a rule key override."
+    },
     "fieldWrite": {
       "enum": ["Auto", "Confirm", "Never"],
       "description": "Auto: the engine writes the field. Confirm: a person confirms old and new values first. Never: the engine only suggests."
