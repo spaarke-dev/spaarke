@@ -260,10 +260,11 @@ public class IpOwnerTeamTests
     /// <summary>The run row exactly as <c>IpWizardRunWriter.StartRowAsync</c> asks about it: <c>ForChild(row)</c> over the family
     /// stamp (<c>sprk_regardingipfamily</c>) and the basis right (<c>sprk_basisrightid</c>, a citation), with the starter as
     /// RequestedBy only.</summary>
-    private static RecordOwnershipContext RunRow(Guid family) =>
-        RecordOwnershipContext.ForChild(Row("sprk_ipwizardrun",
-            ("sprk_regardingipfamily", "sprk_ipfamily", family), ("sprk_basisrightid", "sprk_ipright", Right)))
-        with { RequestedBy = RecordRequester.Of(TopUser) };
+    private static RecordOwnershipContext RunRow(Guid family)
+    {
+        var row = Row("sprk_ipwizardrun", ("sprk_regardingipfamily", "sprk_ipfamily", family), ("sprk_basisrightid", "sprk_ipright", Right));
+        return RecordOwnershipContext.ForChild(row) with { RequestedBy = RecordRequester.Of(TopUser) };
+    }
 
     [Fact(DisplayName = "Run row (option C): a non-secure family's run is owned by the IP owner team of the family's unit, no default team read")]
     public async Task ARunRow_OfANonSecureFamily_IsOwnedByTheIpOwnerTeamOfTheFamilysUnit()
