@@ -1451,6 +1451,9 @@ public sealed class OfficeVersionSaveWorld
     /// <summary>Task 162: every canonical lookup by content hash (the content dedup's query), in order, by the hash asked.</summary>
     public List<string> CanonicalHashQueries { get; } = new();
 
+    /// <summary>Task 162 fix round 1 (item 4): every canonical lookup by content hash throws, as a Dataverse fault does. Off by default.</summary>
+    public bool FailCanonicalHashLookups { get; set; }
+
     /// <summary>Seeds an existing Spaarke document: an SPE item with ONE version, and its row.</summary>
     public (Guid DocumentId, string ItemId) SeedDocument(
         string driveId,
@@ -2327,6 +2330,8 @@ public sealed class OfficeVersionSaveWorld
         lock (_gate)
         {
             CanonicalHashQueries.Add(hash);
+            if (FailCanonicalHashLookups)
+                throw new InvalidOperationException("Test: the canonical lookup by content hash failed.");
             var canonical = Documents.Values.FirstOrDefault(r =>
                 string.Equals(r.CanonicalHash, hash, StringComparison.Ordinal) && r.CanonicalDocumentId is null);
             if (canonical is not null)

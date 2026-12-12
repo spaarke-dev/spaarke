@@ -128,22 +128,24 @@ public class ContentDedupDetector
     /// spaarkeai-word-add-in-r1 task 162 (#4105): the current CANONICAL <c>sprk_document</c> for a content hash the caller
     /// computed itself (<see cref="SpeQuickXorHash.Compute"/> over the exact bytes it is about to upload), with the same query as
     /// <see cref="ResolveContentIdentityAsync"/> (hash-linked copies excluded). Lets a save learn the canonical BEFORE it uploads.
-    /// Never throws (NFR-04): a blank hash or a failed lookup answers <see langword="null"/> (no canonical). <c>virtual</c> for
-    /// substitution at the module boundary in tests.
+    /// Never throws (NFR-04). Three answers (fix round 1, item 4): <c>(true, id)</c> a canonical was found; <c>(true, null)</c>
+    /// none (also for a blank hash, which no row can match); <c>(false, null)</c> the lookup failed, so whether a canonical
+    /// exists is UNDECIDED and the caller must not treat it as none. <c>virtual</c> for substitution at the module boundary in
+    /// tests.
     /// </summary>
-    public virtual async Task<Guid?> FindCanonicalForHashAsync(string? hash, CancellationToken ct = default)
+    public virtual async Task<(bool Decided, Guid? CanonicalId)> FindCanonicalForHashAsync(string? hash, CancellationToken ct = default)
     {
         if (string.IsNullOrWhiteSpace(hash))
-            return null;
+            return (true, null);
 
         try
         {
-            return await FindCanonicalByHashAsync(hash, ct);
+            return (true, await FindCanonicalByHashAsync(hash, ct));
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
-            _logger.LogWarning(ex, "Content-dedup lookup by a computed hash failed (non-fatal); no canonical is used.");
-            return null;
+            _logger.LogWarning(ex, "Content-dedup lookup by a computed hash failed; whether a canonical exists is undecided.");
+            return (false, null);
         }
     }
 

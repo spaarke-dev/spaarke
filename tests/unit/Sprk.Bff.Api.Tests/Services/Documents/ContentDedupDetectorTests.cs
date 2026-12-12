@@ -265,6 +265,47 @@ public class ContentDedupDetectorTests
             .Which.Should().BeEquivalentTo(new OrderExpression("createdon", OrderType.Ascending));
     }
 
+    // ── Task 162: the canonical for a hash computed before the upload — found, none, or undecided ─────────────────
+
+    [Fact]
+    public async Task FindCanonicalForHashAsync_AMatch_IsDecidedWithTheCanonical()
+    {
+        var canonical = Guid.NewGuid();
+        var ds = new Mock<IGenericEntityService>();
+        ds.Setup(g => g.RetrieveMultipleAsync(It.Is<QueryExpression>(q => q.EntityName == "sprk_document"), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(Docs(canonical));
+
+        var answer = await Detector(BuildSpeMock(null), ds).FindCanonicalForHashAsync("hashF");
+
+        answer.Should().Be((true, (Guid?)canonical));
+    }
+
+    [Fact]
+    public async Task FindCanonicalForHashAsync_NoMatch_IsDecidedWithNone()
+    {
+        var ds = new Mock<IGenericEntityService>();
+        ds.Setup(g => g.RetrieveMultipleAsync(It.IsAny<QueryExpression>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new EntityCollection());
+
+        var answer = await Detector(BuildSpeMock(null), ds).FindCanonicalForHashAsync("hashG");
+
+        answer.Should().Be((true, (Guid?)null));
+    }
+
+    [Fact]
+    public async Task FindCanonicalForHashAsync_ALookupFault_IsUndecided_NeverNone()
+    {
+        // Fix round 1 (item 4): a fault is not "no canonical": the save refuses (retryable) instead of saving a possible copy of a
+        // secure document as an ordinary one.
+        var ds = new Mock<IGenericEntityService>();
+        ds.Setup(g => g.RetrieveMultipleAsync(It.IsAny<QueryExpression>(), It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new InvalidOperationException("dataverse blip"));
+
+        var answer = await Detector(BuildSpeMock(null), ds).FindCanonicalForHashAsync("hashH");
+
+        answer.Should().Be((false, (Guid?)null));
+    }
+
     [Fact]
     public async Task NotifyLinkedCopyAsync_ResolvableOwner_EmitsLinkedNotification()
     {

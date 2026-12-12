@@ -2468,14 +2468,20 @@ internal class OfficeService : IOfficeService, IOfficeSubmissionEmailSave
     /// dedup's own query (<see cref="Sprk.Bff.Api.Services.Documents.ContentDedupDetector.FindCanonicalForHashAsync"/>), and kept
     /// only for a caller who may Read it (<see cref="CallerReadOfCanonicalAsync"/>). No Read is no canonical: the save goes on as an
     /// independent document, and nothing in its answer reveals the canonical. An undecided answer refuses
-    /// (<see cref="CopyAccessUndecided"/>), before any write. A failed lookup is no canonical (the post-upload read is the
-    /// backstop).
+    /// (<see cref="CopyAccessUndecided"/>), before any write. A failed lookup (fix round 1, item 4) is undecided too: the same
+    /// retryable refusal, before any write, never "no canonical".
     /// </summary>
     private async Task<(Guid? CanonicalId, SaveResponse? Refusal)> PreUploadCanonicalAsync(
         byte[] bytesToUpload, HttpContext httpContext, CancellationToken cancellationToken)
     {
-        var canonical = await _dedupDetector.FindCanonicalForHashAsync(
+        var (decided, canonical) = await _dedupDetector.FindCanonicalForHashAsync(
             Sprk.Bff.Api.Services.Documents.SpeQuickXorHash.Compute(bytesToUpload), cancellationToken);
+        if (!decided)
+        {
+            _logger.LogWarning("Office save: the canonical lookup before the upload failed; nothing was saved.");
+            return (null, CopyAccessUndecided());
+        }
+
         if (canonical is not { } canonicalId)
         {
             return (null, null);

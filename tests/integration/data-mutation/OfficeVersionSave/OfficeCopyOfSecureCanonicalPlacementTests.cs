@@ -203,6 +203,43 @@ public sealed class OfficeCopyOfSecureCanonicalPlacementTests
         ShouldHaveWrittenNothing(world);
     }
 
+    // ── Must fire (fix round 1, item 4): a failed lookup before the upload is undecided, never "no canonical" ───────────────────
+
+    [Fact]
+    public async Task TheCanonicalLookupBeforeTheUploadFails_IsRefusedRetryable_NamingNothing_NothingWritten()
+    {
+        var world = NewWorld(realHash: true, claimed: true);
+        var (canonicalId, _) = world.SeedDocument(CanonicalDrive, CanonicalFileName, Content);
+        SecureWhenTheCanonicalIsAParent(canonicalId);
+        world.FailCanonicalHashLookups = true;
+
+        var refused = await PostAsync(OfficeVersionSaveWorld.NewDocumentSave(CopyFileName, Content));
+
+        var text = await refused.Content.ReadAsStringAsync();
+        refused.IsSuccessStatusCode.Should().BeFalse(text);
+        var body = JsonNode.Parse(text)!;
+        body["errorCode"]!.GetValue<string>().Should().Be("OFFICE_014");
+        body["retryable"]!.GetValue<bool>().Should().BeTrue("undecided: a retry may succeed");
+        text.Should().NotContain(canonicalId.ToString()).And.NotContain(CanonicalDrive);
+        world.CanonicalHashQueries.Should().ContainSingle("refused at the lookup before the upload");
+        ShouldHaveWrittenNothing(world);
+    }
+
+    [Fact]
+    public async Task AStampedWordCreate_WhenTheCanonicalLookupFails_SavesAsToday()
+    {
+        // Must not fire: a stamped create runs no lookup before the upload, and the identity read after it treats a failed lookup
+        // as today (no canonical, the hash still stamped).
+        var world = NewWorld(realHash: true, claimed: true);
+        world.FailCanonicalHashLookups = true;
+
+        var response = await PostAsync(OfficeVersionSaveWorld.NewDocumentSave("Brief.docx", MinimalDocx.Create("Task 162 item 4")));
+
+        response.StatusCode.Should().Be(HttpStatusCode.Accepted, await response.Content.ReadAsStringAsync());
+        world.CreatedDocumentRequests.Should().ContainSingle().Which.ContainerId.Should().Be(PickContainer);
+        world.CanonicalHashQueries.Should().ContainSingle("only the identity read after the upload");
+    }
+
     // ── Must fire: the post-upload read never links to a canonical the caller may not read ───────────────────────────────────
 
     [Fact]
