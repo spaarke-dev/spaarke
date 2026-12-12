@@ -181,7 +181,7 @@ public class ChangeSetStoreTests
     {
         var rig = new ChangeSetStoreRig();
 
-        var saved = await rig.SaveAsync(new RecalculationChangeSet(ChangeSets.RunId, [ChangeSets.Changed(1), ChangeSets.Changed(1)]));
+        var saved = await rig.SaveAsync(ChangeSets.Of([ChangeSets.Changed(1), ChangeSets.Changed(1)]));
 
         saved.Code.Should().Be(ChangeSetStoreCodes.Invalid);
         rig.NothingStored.Should().BeTrue();
@@ -236,6 +236,8 @@ public class ChangeSetStoreTests
         set.HeldCount.Should().Be(2);
         set.ErrorCount.Should().Be(1);
         set.Items.Single(i => i.Column == "sprk_finalduedate").Before.Should().BeNull("an empty before-value round-trips as empty");
+        set.Items.Single(i => i.Kind == ChangeSetItemKind.ClaimOnly).NewStamp(set.ReleaseId)
+            .Should().Be(saved.Items.Single(i => i.Kind == ChangeSetItemKind.ClaimOnly).NewStamp(saved.ReleaseId), "D10/D11: a claim-only line round-trips with its full new stamp");
     }
 
     [Fact]
@@ -317,6 +319,10 @@ public class ChangeSetStoreTests
     [InlineData("a report lookup to another file")]
     [InlineData("a report of another run")]
     [InlineData("a report with an unknown member")]
+    [InlineData("a report of the earlier schema (/1)")]
+    [InlineData("a changed line without its earlier stamp")]
+    [InlineData("a claim-only count that disagrees with its lines")]
+    [InlineData("a claim-only line with an earlier date")]
     public async Task Load_FailsClosed_WhenTheRowOrTheReportIsNotThisRunsChangeSet(string tamper)
     {
         var rig = new ChangeSetStoreRig();
@@ -336,9 +342,15 @@ public class ChangeSetStoreTests
                 break;
             default:
                 var text = Encoding.UTF8.GetString(rig.Files.Gateway.Get(blob.Container, blob.Name)!.Content);
-                text = tamper == "a report of another run"
-                    ? text.Replace(ChangeSets.RunId.ToString("D"), Guid.NewGuid().ToString("D"), StringComparison.Ordinal)
-                    : text.Replace("{\"kind\"", "{\"secure\":true,\"kind\"", StringComparison.Ordinal);
+                text = tamper switch
+                {
+                    "a report of another run" => text.Replace(ChangeSets.RunId.ToString("D"), Guid.NewGuid().ToString("D"), StringComparison.Ordinal),
+                    "a report of the earlier schema (/1)" => text.Replace("recalculation-report/2", "recalculation-report/1", StringComparison.Ordinal),
+                    "a changed line without its earlier stamp" => System.Text.RegularExpressions.Regex.Replace(text, ",\"beforeStamp\":\\{[^}]*\\}", "", System.Text.RegularExpressions.RegexOptions.None, TimeSpan.FromSeconds(1)),
+                    "a claim-only count that disagrees with its lines" => text.Replace("\"claimOnlyCount\":1", "\"claimOnlyCount\":0", StringComparison.Ordinal),
+                    "a claim-only line with an earlier date" => text.Replace("{\"kind\":\"claimOnly\",", "{\"kind\":\"claimOnly\",\"before\":\"2027-01-01\",", StringComparison.Ordinal),
+                    _ => text.Replace("{\"kind\"", "{\"secure\":true,\"kind\"", StringComparison.Ordinal),
+                };
                 ReplaceReport(rig, Encoding.UTF8.GetBytes(text));
                 break;
         }

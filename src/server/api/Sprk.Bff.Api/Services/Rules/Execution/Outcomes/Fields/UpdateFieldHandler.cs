@@ -41,6 +41,15 @@ internal sealed record FieldWriteRequest(EngineRunRoute Route, Guid TargetId, st
     /// </summary>
     public ExpectedFieldValue? ExpectedCurrent { get; init; }
 
+    /// <summary>Task 413a-3 F1-1: <see cref="EngineEventUpdate.RequireOpenWork"/>, passed to the writer.</summary>
+    public bool RequireOpenWork { get; init; }
+
+    /// <summary>Task 413a-3 F1-2: <see cref="EngineEventUpdate.ExpectedMatch"/>, passed to the writer.</summary>
+    public (Guid SourceActionId, string MemberKey)? ExpectedMatch { get; init; }
+
+    /// <summary>Task 413a-3 F1-3: <see cref="EngineEventUpdate.ExpectedRunId"/>, passed to the writer.</summary>
+    public Guid? ExpectedRunId { get; init; }
+
     /// <summary>The correlation id of the run.</summary>
     public string? CorrelationId { get; init; }
 }
@@ -62,6 +71,18 @@ internal enum FieldWriteOutcome
 
     /// <summary>The row changed under the write: nothing written; re-read and retry.</summary>
     Conflict,
+}
+
+/// <summary>
+/// The uac-r2 K3 check's answer (<see cref="UpdateFieldHandler.HeldSecureAsync"/>): <see cref="Reason"/> is a fixed word when the target is
+/// secure, Restricted or cannot be told (<see langword="null"/>: ordinary), and <see cref="Roots"/> the secure roots found above it (empty
+/// when there are none or the answer stopped before the walk). Ids only.
+/// </summary>
+internal sealed record HeldSecureAnswer(string? Reason, IReadOnlyList<(string Table, Guid Id)> Roots)
+{
+    internal static HeldSecureAnswer NotSecure { get; } = new(null, []);
+
+    internal static HeldSecureAnswer Because(string reason) => new(reason, []);
 }
 
 /// <summary>The result of a field write: the outcome, the diagnostic code, the field and the held change when one was raised.</summary>
@@ -211,6 +232,9 @@ internal sealed class UpdateFieldHandler : IOutcomeHandler
             AcceptedBy = request.AcceptedBy,
             RaisedOver = request.RaisedOver,
             ExpectedCurrent = request.ExpectedCurrent,
+            RequireOpenWork = request.RequireOpenWork,
+            ExpectedMatch = request.ExpectedMatch,
+            ExpectedRunId = request.ExpectedRunId,
         };
         update = allowed.Key switch
         {
@@ -278,16 +302,23 @@ internal sealed class UpdateFieldHandler : IOutcomeHandler
     /// mapping copy gate's resolution, which tells "not set up" from "set up but not found"); only an environment with no Secure Record
     /// business unit at all has no secure record.</para>
     /// </summary>
-    private async Task<string?> HeldSecureReasonAsync(Guid targetId, CancellationToken ct)
+    internal async Task<string?> HeldSecureReasonAsync(Guid targetId, CancellationToken ct) =>
+        (await HeldSecureAsync(targetId, ct).ConfigureAwait(false)).Reason;
+
+    /// <summary>
+    /// <see cref="HeldSecureReasonAsync"/> with the secure roots found above the target (task 413a-3: recalculation counts one waiting
+    /// partition per distinct secure root, and a secure target with no root as its own partition). The same check, not a copy.
+    /// </summary>
+    internal async Task<HeldSecureAnswer> HeldSecureAsync(Guid targetId, CancellationToken ct)
     {
         var lineage = SecureChildLineage.Children[EngineEventColumns.Table];
         var query = new QueryExpression(lineage.LogicalName) { ColumnSet = new ColumnSet(HeldSecureColumns), TopCount = 1, NoLock = false };
         query.Criteria.AddCondition(lineage.IdColumn, ConditionOperator.Equal, targetId);
         var row = (await _dataverse.RetrieveMultipleAsync(query, ct).ConfigureAwait(false)).Entities.FirstOrDefault();
         if (row is null)
-            return "unreadable";
+            return HeldSecureAnswer.Because("unreadable");
         if (InheritedAccessPermission.RanksAsRestricted(row.GetAttributeValue<OptionSetValue>(InheritedAccessPermission.Column)?.Value))
-            return "restricted";
+            return HeldSecureAnswer.Because("restricted");
 
         // Edge 1: a Restricted parent whose cascade has not reached the event yet.
         foreach (var (column, parentTable) in lineage.Lookups)
@@ -305,17 +336,17 @@ internal sealed class UpdateFieldHandler : IOutcomeHandler
             parentQuery.Criteria.AddCondition(parentTable + "id", ConditionOperator.Equal, parent.Id);
             var parentRow = (await _dataverse.RetrieveMultipleAsync(parentQuery, ct).ConfigureAwait(false)).Entities.FirstOrDefault();
             if (parentRow is null)
-                return "undetermined";
+                return HeldSecureAnswer.Because("undetermined");
             if (InheritedAccessPermission.RanksAsRestricted(parentRow.GetAttributeValue<OptionSetValue>(InheritedAccessPermission.Column)?.Value))
-                return "restricted";
+                return HeldSecureAnswer.Because("restricted");
         }
 
         // Edge 2: a Secure Record business unit whose owner team is missing or ambiguous cannot tell a secure record: fail closed.
         var secureTeam = await _shares.SecureOwnerTeamAsync(ct).ConfigureAwait(false);
         if (secureTeam.Refusal is not null)
-            return "undecided";
+            return HeldSecureAnswer.Because("undecided");
         if (secureTeam.TeamId is null)
-            return null; // no Secure Record business unit in this environment: no record is secure
+            return HeldSecureAnswer.NotSecure; // no Secure Record business unit in this environment: no record is secure
 
         var above = await _shares.SecureRootsAboveAsync([row], ct).ConfigureAwait(false);
         switch (above.Status)
@@ -323,18 +354,18 @@ internal sealed class UpdateFieldHandler : IOutcomeHandler
             case SecureChildShareSyncStatus.Completed:
                 break;
             default:
-                return "undecided"; // the Secure Record owner team cannot be told (or changed since the read above)
+                return HeldSecureAnswer.Because("undecided"); // the Secure Record owner team cannot be told (or changed since the read above)
         }
 
         if (above.Undetermined.Count > 0)
-            return "undetermined";
+            return HeldSecureAnswer.Because("undetermined");
         if (above.Roots.Count > 0)
-            return "secure";
+            return new HeldSecureAnswer("secure", above.Roots);
 
         return row.GetAttributeValue<EntityReference>(OwningTeamColumn)?.Id is { } team && team != Guid.Empty
                && await _shares.IsSecureOwnerTeamAsync(team, ct).ConfigureAwait(false)
-            ? "secure"
-            : null;
+            ? HeldSecureAnswer.Because("secure")
+            : HeldSecureAnswer.NotSecure;
     }
 
     private static AllowedField? FieldList(string? field) => FieldAllowList.Find(field);

@@ -29,6 +29,13 @@ public class EngineEventWriterCallerGuardTests
 
     private static readonly Type[] Routes = [typeof(EngineEventWriter), typeof(EngineEventCreator), typeof(IEngineEventCreator)];
 
+    /// <summary>
+    /// Task 413a-3 (design escalation D7): the one engine run handler outside <c>Services/Rules/Execution</c> that calls a route: recalculation's
+    /// apply writes the new-version claim-only row through <see cref="IEngineEventCreator.CreateAsync"/> (app-only, a background run, no
+    /// endpoint). Named, never a namespace, so nothing else in <c>Services/Rules/Recalculation</c> gains the route. uac-r2 reviews this entry.
+    /// </summary>
+    private static readonly Type[] AllowedOutsideTheEngine = [typeof(Sprk.Bff.Api.Services.Rules.Recalculation.RecalculationService)];
+
     private static readonly Lazy<IReadOnlyList<Type>> BffTypes = new(() => typeof(Program).Assembly.GetTypes());
 
     [Fact(DisplayName = "402 C1: only the engine's run handlers in Services/Rules/Execution call the engine write routes on sprk_event")]
@@ -41,6 +48,13 @@ public class EngineEventWriterCallerGuardTests
 
         // The guard is armed: the executor itself is found calling the create route.
         Assert.Contains(Callers(BffTypes.Value), c => c.Type.FullName!.StartsWith(EngineNamespace + ".Core", StringComparison.Ordinal));
+
+        // Task 413a-3: the named exemption is real (recalculation is found calling the create route), and it is the claim create alone.
+        var recalculation = Callers(BffTypes.Value).Where(c => AllowedOutsideTheEngine.Contains(c.Type)).ToArray();
+        Assert.NotEmpty(recalculation);
+        Assert.All(IlCallScan.MethodReferences(AllowedOutsideTheEngine.SelectMany(IlCallScan.WithNested))
+                .Where(r => Routes.Contains(r.Target.DeclaringType) && r.Target.Name is not ".ctor"),
+            r => Assert.Equal(nameof(IEngineEventCreator.CreateAsync), r.Target.Name));
     }
 
     [Fact(DisplayName = "402 C1 (review F2-1): only the rules evaluation job runs a plan (IPlanExecutor), so no endpoint can hand the executor a made-up plan")]
@@ -147,6 +161,7 @@ public class EngineEventWriterCallerGuardTests
 
     private static string[] Outside(IEnumerable<Type> types) =>
         Callers(types)
+            .Where(c => !AllowedOutsideTheEngine.Contains(c.Type))
             .Where(c => c.Type.Namespace is not { } ns || (ns != EngineNamespace && !ns.StartsWith(EngineNamespace + ".", StringComparison.Ordinal)))
             .Where(c => !IsAllowedOutsideCall(c.Type, c.Route, c.Target))
             .Select(c => $"{c.Type.FullName}.{c.Method}")

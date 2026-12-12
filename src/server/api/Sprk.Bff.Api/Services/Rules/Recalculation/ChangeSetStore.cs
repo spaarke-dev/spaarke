@@ -278,11 +278,12 @@ internal sealed class ChangeSetStore
                 return new ChangeSetLoadResult(ChangeSetLoadOutcome.ReportUnavailable);
         }
 
-        if (ChangeSetReport.Read(read.Content.ToMemory().Span, runId) is not { } items)
+        if (ChangeSetReport.Read(read.Content.ToMemory().Span, runId) is not { } report)
             return Invalid(runId, "the report is not a well-formed report of the run");
 
-        var changeSet = new RecalculationChangeSet(runId, items)
+        var changeSet = new RecalculationChangeSet(runId, report.Items)
         {
+            ReleaseId = report.ReleaseId,
             UnchangedCount = CountOf(row, UnchangedCountColumn) ?? -1,
             HeldCount = CountOf(row, HeldCountColumn) ?? -1,
             ErrorCount = CountOf(row, ErrorCountColumn) ?? -1,

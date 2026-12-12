@@ -1,0 +1,638 @@
+using System.Globalization;
+using Microsoft.Xrm.Sdk;
+using Microsoft.Xrm.Sdk.Query;
+using NodaTime;
+using Spaarke.Dataverse;
+using Spaarke.Rules.Plans;
+using Sprk.Bff.Api.Services.Rules.Execution;
+using Sprk.Bff.Api.Services.Rules.Execution.Core;
+using Sprk.Bff.Api.Services.Rules.Execution.Outcomes.Events;
+using Sprk.Bff.Api.Services.Rules.Execution.Outcomes.Fields;
+
+namespace Sprk.Bff.Api.Services.Rules.Recalculation;
+
+/// <summary>The stable codes of recalculation's compute, apply and rollback (ADR-015: codes and ids only). Each fits 50 characters.</summary>
+internal static class RecalculationCodes
+{
+    /// <summary>Rollback of an item whose before-value was empty: the writer cannot clear a date, so the item is reported, counted and left.</summary>
+    internal const string RollbackEmptyBefore = "rules.recalc.rollback_empty_before";
+
+    /// <summary>A check of the claim-row create faulted: the apply is retried (every write it made is a repeat on the retry).</summary>
+    internal const string ClaimUnavailable = "rules.recalc.claim_unavailable";
+
+    /// <summary>The row kept changing under the write: the item was not written after <see cref="RecalculationService.MaxWriteAttempts"/>.</summary>
+    internal const string StillChanging = "rules.recalc.still_changing";
+
+    /// <summary>
+    /// uac-r2 pass 1 F1-3: rollback of an item whose Task was last written by another run than the change set's (a later run took the row, or
+    /// the set was never applied to it): nothing is written.
+    /// </summary>
+    internal const string RollbackSuperseded = "rules.recalc.rollback_superseded";
+
+    /// <summary>
+    /// uac-r2 K3 ruling: a typed engine row under the Action that is not a plan's Task this application created (its intent key is not the
+    /// Action's CreateTask key, or a person created it). Never selected or written; counted in the error count and
+    /// <see cref="RecalculationChangeSet.NotSelectedCount"/>.
+    /// </summary>
+    internal const string RowNotSelected = "rules.recalc.row_not_selected";
+
+    /// <summary>
+    /// Rollback of an item whose column the change set's apply HELD (a held change that run raised for the Task and column, proposing the
+    /// item's after-value): the run never wrote it, so there is nothing to roll back. Nothing is written.
+    /// </summary>
+    internal const string RollbackNotApplied = "rules.recalc.rollback_not_applied";
+
+    internal static readonly IReadOnlyList<string> All = [RollbackEmptyBefore, ClaimUnavailable, StillChanging, RollbackSuperseded, RowNotSelected, RollbackNotApplied];
+}
+
+/// <summary>One Action's already-evaluated input to <see cref="RecalculationService.ComputeAsync"/> (D-413 compute seam: 413a-4's job evaluates).</summary>
+/// <param name="ActionId">The source Action whose Tasks are recalculated.</param>
+/// <param name="Plan">Its plan under the current release and facts (anchor change) or the new release (release change).</param>
+/// <param name="ReleaseId">The release the plan was evaluated under; one release per change set.</param>
+internal sealed record RecalculationInput(Guid ActionId, OutcomePlan Plan, string ReleaseId);
+
+/// <summary>Where one change-set item ended in an apply or a rollback.</summary>
+internal enum RecalculationItemState
+{
+    /// <summary>Written (or already the value: a repeat).</summary>
+    Written,
+
+    /// <summary>Held: a manual value or a value changed since compute; a held change awaits a person.</summary>
+    Held,
+
+    /// <summary>Held on a secure or Restricted target: no held change is raised (uac-r2 K3); it waits for 413c.</summary>
+    HeldSecureWaiting,
+
+    /// <summary>Rollback only: the before-value was empty and the writer cannot clear a date (<see cref="RecalculationCodes.RollbackEmptyBefore"/>).</summary>
+    EmptyBefore,
+
+    /// <summary>The Task no longer exists.</summary>
+    NotFound,
+
+    /// <summary>Refused for good, nothing written.</summary>
+    Refused,
+
+    /// <summary>The row kept changing under the write (<see cref="RecalculationCodes.StillChanging"/>).</summary>
+    Conflict,
+}
+
+/// <summary>One item's outcome: ids, the column name, the state and a code. Never a value (ADR-015).</summary>
+internal sealed record RecalculationItemOutcome(Guid TaskId, string Column, RecalculationItemState State, string? Code = null, Guid? HeldChangeId = null);
+
+/// <summary>The new-version claim apply wrote for a matched Task (D7): the create outcome and the row holding the claim.</summary>
+internal sealed record RecalculationClaimOutcome(Guid TaskId, EngineEventCreateOutcome Outcome, Guid? ClaimEventId, string? Code = null);
+
+/// <summary>An apply or a rollback: refused whole (<see cref="RefusedCode"/>), or each item's outcome and, for an apply, each claim.</summary>
+internal sealed record RecalculationWriteResult(
+    string? RefusedCode, IReadOnlyList<RecalculationItemOutcome> Items, IReadOnlyList<RecalculationClaimOutcome> Claims)
+{
+    internal static RecalculationWriteResult Refused(string code) => new(code, [], []);
+
+    /// <summary>
+    /// A rollback only: the held changes the change set's apply raised that are still open (uac-r2 ruling on F1-4). The rollback leaves them
+    /// open; the accept path must refuse them (see <c>RollbackService</c>). Their number is <c>OpenHeldChangeIds.Count</c>.
+    /// </summary>
+    internal IReadOnlyList<Guid> OpenHeldChangeIds { get; init; } = [];
+
+    internal int Count(RecalculationItemState state) => Items.Count(i => i.State == state);
+}
+
+/// <summary>
+/// Recalculation of non-secure <c>sprk_event</c> Tasks (spaarke-rules-engine-r1 task 413a-3; FR-04, FR-17, FR-24; design 13.4;
+/// <c>notes/task-413-design-escalation.md</c>): computes a change set from already-evaluated plans and applies it through the engine
+/// field-write path. Rollback is <see cref="RollbackService"/>.
+/// </summary>
+/// <remarks>
+/// <para><b>Compute (<see cref="ComputeAsync"/>).</b> For each Action, its engine Tasks are read app-only (<c>sprk_sourceaction</c> = the
+/// Action) and matched to the plan's CreateTask intents on (source Action, rule key, member key) (413a decision 1). Only a row whose
+/// <c>sprk_intentkey</c> is the CreateTask intent id of its own stamped rule version is a Task the matching sees, so an UpdateField claim
+/// row, a held-change Task and the D7 claim-only row (no member key) are never matched. A matched open Task whose dates differ gives one
+/// Changed item per moved column (decision 2: dates only), with the new stamp (rule version, hash, and the engine and calendar versions
+/// current at compute: D11) and the Task's earlier stamp (D8); one whose dates do not move but whose new-version intent id is not yet claimed
+/// under the Action gives a ClaimOnly item (D10); an intent
+/// with no Task is listed Created, and an open Task the plan no longer has is listed Superseded (neither is applied). A Task that is closed or
+/// still awaiting confirmation is matched but never moved; under a new version its intent id is still claimed (D12: a ClaimOnly item). <b>Secure:</b> the Action, then each matched Task, is asked the uac-r2 K3 check
+/// (<see cref="UpdateFieldHandler.HeldSecureAsync"/>, reused, not copied); anything secure, Restricted or undecidable is left out of the
+/// items and the counts and only counted in <see cref="SecureWaiting"/> (one partition per distinct secure root, or per source Action when
+/// there is no root). <b>Deterministic:</b> the items are sorted, so the same input under the same run id gives the same report bytes.</para>
+/// <para><b>Apply (<see cref="ApplyAsync"/>).</b> Each Changed item is written through <see cref="UpdateFieldHandler.WriteFieldAsync"/> under
+/// the run's Recalculation route and the new stamp, expecting the before-value (413a decision 3); a mismatch or a manual value is held through
+/// the same path (the K3 secure check, then a held change filed under the Task's own source Action). When every item of a Task was written or
+/// held, and for each ClaimOnly item (D10), the executor claim for the new-version intent id is written as a claim-only row
+/// (<see cref="ClaimOnlyRow"/>, D7: a name, not a Task, unassigned, no member key, block id or dates, filed under the source Action), so a later
+/// <c>rules.evaluate</c> of the Action is AlreadyApplied, never a duplicate.</para>
+/// <para><b>Component justification (CLAUDE.md section 11).</b> (1) Existing: the evaluation job and the interactive commit (they create through
+/// the executor, never move an existing Task), <see cref="UpdateFieldHandler.WriteFieldAsync"/> (the field write, reused as-is),
+/// <see cref="ChangeSetStore"/> (storage). (2) Extension: the executor only claims and creates; moving a stamped Task's dates with an expected
+/// value and holding the rest is the field-write path's, and the diff of a plan against the docket exists nowhere. (3) Cost of doing nothing:
+/// a corrected anchor date or a new release leaves wrong deadlines in place (FR-04). No DI registration here (413a-4).</para>
+/// </remarks>
+internal sealed class RecalculationService
+{
+    /// <summary>How often a write that met a row changed between its read and its update is tried (the writer's Conflict: re-read and retry).</summary>
+    internal const int MaxWriteAttempts = 3;
+
+    private readonly IGenericEntityService _dataverse;
+    private readonly UpdateFieldHandler _fields;
+    private readonly IEngineEventCreator _claims;
+    private readonly ILogger<RecalculationService> _logger;
+
+    public RecalculationService(IGenericEntityService dataverse, UpdateFieldHandler fields, IEngineEventCreator claims, ILogger<RecalculationService> logger)
+    {
+        _dataverse = dataverse ?? throw new ArgumentNullException(nameof(dataverse));
+        _fields = fields ?? throw new ArgumentNullException(nameof(fields));
+        _claims = claims ?? throw new ArgumentNullException(nameof(claims));
+        _logger = logger ?? throw new ArgumentNullException(nameof(logger));
+    }
+
+    /// <summary>The change set of <paramref name="runId"/> over <paramref name="inputs"/> (see the class remarks). Writes nothing.</summary>
+    internal async Task<RecalculationChangeSet> ComputeAsync(Guid runId, IReadOnlyList<RecalculationInput> inputs, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(inputs);
+        if (runId == Guid.Empty)
+            throw new ArgumentException("A change set names its run.", nameof(runId));
+        if (inputs.Count == 0 || inputs.Any(i => i is null || i.ActionId == Guid.Empty || i.Plan is null))
+            throw new ArgumentException("Each input names its Action and its plan.", nameof(inputs));
+        if (inputs.Select(i => i.ActionId).Distinct().Count() != inputs.Count)
+            throw new ArgumentException("An Action is recalculated once per change set.", nameof(inputs));
+        var release = inputs[0].ReleaseId;
+        if (string.IsNullOrWhiteSpace(release) || inputs.Any(i => !string.Equals(i.ReleaseId, release, StringComparison.Ordinal)))
+            throw new ArgumentException("A change set is computed under one release.", nameof(inputs));
+        if (inputs.Any(i => !Guid.TryParse(i.Plan.Source.ActionId, out var source) || source != i.ActionId))
+            throw new ArgumentException("Each plan is the evaluation of its own Action.", nameof(inputs));
+
+        var items = new List<ChangeSetItem>();
+        var unchanged = 0;
+        var errors = 0;
+        var secureItems = 0;
+        var notSelected = 0;
+        var partitions = new HashSet<(string Table, Guid Id)>();
+        var app = await _dataverse.GetCurrentIdentityIdAsync(ct).ConfigureAwait(false);
+        foreach (var input in inputs.OrderBy(i => i.ActionId))
+        {
+            var action = await ComputeActionAsync(input, app, ct).ConfigureAwait(false);
+            if (action.Items.Count == 0 && action.Unchanged.Count == 0 && action.Errors == 0 && action.ErrorTasks.Count == 0 && action.Unselected.Count == 0)
+                continue;
+
+            // uac-r2 D2 / K3 / U-22: a secure Action's Tasks are left out of every item and count; only counted as waiting.
+            var actionAnswer = await _fields.HeldSecureAsync(input.ActionId, ct).ConfigureAwait(false);
+            if (actionAnswer.Reason is not null)
+            {
+                var count = action.Items.Count + action.ErrorTasks.Count + action.Unselected.Count;
+                if (count > 0)
+                {
+                    secureItems += count;
+                    AddPartitions(partitions, actionAnswer, input.ActionId);
+                }
+
+                continue;
+            }
+
+            errors += action.Errors;
+
+            // uac-r2 pass 1 F4-1: an error about a Task is K3-checked too; one about a secure Task is counted only as waiting, never in the
+            // stored error count (which would tell a reader a secure Task exists under the Action).
+            foreach (var errored in action.ErrorTasks)
+            {
+                var secure = false;
+                foreach (var task in errored)
+                {
+                    var answer = await _fields.HeldSecureAsync(task, ct).ConfigureAwait(false);
+                    if (answer.Reason is not null)
+                    {
+                        secure = true;
+                        AddPartitions(partitions, answer, input.ActionId);
+                    }
+                }
+
+                if (secure)
+                    secureItems++;
+                else
+                    errors++;
+            }
+
+            // uac-r2 K3 ruling: a row that is not selected is counted under rules.recalc.row_not_selected (in the stored error count, with the
+            // same F4-1 rule: a secure one only as waiting) and never written.
+            var unselectedHere = 0;
+            foreach (var row in action.Unselected)
+            {
+                var answer = await _fields.HeldSecureAsync(row, ct).ConfigureAwait(false);
+                if (answer.Reason is not null)
+                {
+                    secureItems++;
+                    AddPartitions(partitions, answer, input.ActionId);
+                    continue;
+                }
+
+                errors++;
+                notSelected++;
+                unselectedHere++;
+            }
+
+            if (unselectedHere > 0)
+            {
+                _logger.LogWarning("[RULES-RECALC] run {RunId}: Action {ActionId} has engine Task rows that are not selected ({Code}); counted, never written.",
+                    runId, input.ActionId, RecalculationCodes.RowNotSelected);
+            }
+
+            items.AddRange(action.Items.Where(i => i.Kind == ChangeSetItemKind.Created));
+            foreach (var task in action.Items.Where(i => i.TaskId is not null).Select(i => i.TaskId!.Value).Concat(action.Unchanged).Distinct().Order())
+            {
+                var answer = await _fields.HeldSecureAsync(task, ct).ConfigureAwait(false);
+                var mine = action.Items.Where(i => i.TaskId == task).ToList();
+                if (answer.Reason is not null)
+                {
+                    if (mine.Count > 0)
+                    {
+                        secureItems += mine.Count;
+                        AddPartitions(partitions, answer, input.ActionId);
+                    }
+
+                    continue;
+                }
+
+                items.AddRange(mine);
+                if (action.Unchanged.Contains(task))
+                    unchanged++;
+            }
+        }
+
+        var ordered = items
+            .OrderBy(i => i.Kind)
+            .ThenBy(i => i.Key.SourceActionId)
+            .ThenBy(i => i.Key.RuleKey, StringComparer.Ordinal)
+            .ThenBy(i => i.Key.MemberKey, StringComparer.Ordinal)
+            .ThenBy(i => i.Column, StringComparer.Ordinal)
+            .ToList();
+        var changeSet = new RecalculationChangeSet(runId, ordered)
+        {
+            ReleaseId = release,
+            UnchangedCount = unchanged,
+            ErrorCount = errors,
+            NotSelectedCount = notSelected,
+            SecureWaiting = secureItems == 0 ? SecureWaiting.None : new SecureWaiting(partitions.Count, secureItems),
+        };
+
+        _logger.LogInformation(
+            "[RULES-RECALC] run {RunId}: computed {Items} item(s) over {Actions} Action(s); {Unchanged} unchanged, {Errors} error(s), {Waiting} secure item(s) waiting.",
+            runId, ordered.Count, inputs.Count, unchanged, errors, secureItems);
+        return changeSet;
+    }
+
+    /// <summary>Applies <paramref name="changeSet"/>'s date changes and writes the new-version claims (see the class remarks).</summary>
+    internal async Task<RecalculationWriteResult> ApplyAsync(RecalculationChangeSet changeSet, string? correlationId, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(changeSet);
+        if (changeSet.Problem() is not null)
+            return RecalculationWriteResult.Refused(ChangeSetStoreCodes.Invalid);
+        if (changeSet.IsTooLarge)
+            return RecalculationWriteResult.Refused(ChangeSetStoreCodes.TooLarge);
+
+        var route = new EngineRunRoute(EngineRunKind.Recalculation, changeSet.RunId);
+        var derivation = $"Recalculation run {changeSet.RunId:D}";
+        var outcomes = new List<RecalculationItemOutcome>();
+        var claims = new List<RecalculationClaimOutcome>();
+        var secureActions = await SecureSourceActionsAsync(_fields, changeSet.Items, ct).ConfigureAwait(false);
+        foreach (var task in changeSet.Items.Where(i => i.Kind == ChangeSetItemKind.Changed).GroupBy(i => i.TaskId!.Value))
+        {
+            // uac-r2 pass 2 K1: an Action that became secure since compute (compute asks the Action, so apply asks it again): its Tasks are
+            // written nothing and claimed nothing, every item waiting for 413c.
+            if (secureActions.Contains(task.First().Key.SourceActionId))
+            {
+                outcomes.AddRange(Waiting(task));
+                continue;
+            }
+
+            // uac-r2 pass 1 F1-2: a Task that became secure or Restricted since compute is written nothing and gets no claim (as compute treats a
+            // secure Task): every item of it waits for 413c.
+            if (await HeldSecureNowAsync(_fields, task, ct).ConfigureAwait(false) is { } waiting)
+            {
+                outcomes.AddRange(waiting);
+                continue;
+            }
+
+            var mine = new List<RecalculationItemOutcome>();
+            foreach (var item in task)
+            {
+                // uac-r2 pass 2 K1: once the Task is found secure mid-way (a conflict retry or the hold path), nothing more is written to it.
+                if (mine.Any(o => o.State == RecalculationItemState.HeldSecureWaiting))
+                {
+                    mine.Add(new RecalculationItemOutcome(task.Key, item.Column!, RecalculationItemState.HeldSecureWaiting, UpdateFieldHandler.HeldSecureWaitingCode));
+                    continue;
+                }
+
+                mine.Add(await WriteAsync(_fields, route, item, value: item.After!.Value, expected: item.Before, item.NewStamp(changeSet.ReleaseId),
+                    derivation, correlationId, expectedRunId: null, ct).ConfigureAwait(false));
+            }
+
+            outcomes.AddRange(mine);
+            // D7, and D12 at write time (coordinator 2026-12-11): a Task that stopped being open work since compute is not moved, but its
+            // new-version intent is still claimed, as compute claims a completed, closed or Pending Task; otherwise the next evaluate re-creates
+            // it. Never for a Task refused for its key or as not an engine Task, and never for a secure one (it returned above).
+            if (mine.All(o => o.State is RecalculationItemState.Written or RecalculationItemState.Held or RecalculationItemState.HeldSecureWaiting
+                              || (o.State == RecalculationItemState.Refused && o.Code == EngineEventWriter.NotOpenWorkCode)))
+                claims.Add(await ClaimAsync(route, task.First(), changeSet.ReleaseId, correlationId, ct).ConfigureAwait(false));
+        }
+
+        // D10: a Task whose dates do not move under the new version gets its new-version claim only.
+        foreach (var item in changeSet.Items.Where(i => i.Kind == ChangeSetItemKind.ClaimOnly && !secureActions.Contains(i.Key.SourceActionId)))
+            claims.Add(await ClaimAsync(route, item, changeSet.ReleaseId, correlationId, ct).ConfigureAwait(false));
+
+        _logger.LogInformation(
+            "[RULES-RECALC] run {RunId}: applied {Written} written, {Held} held, {Waiting} held secure, {Other} not written; {Claims} claim(s).",
+            changeSet.RunId, outcomes.Count(o => o.State == RecalculationItemState.Written), outcomes.Count(o => o.State == RecalculationItemState.Held),
+            outcomes.Count(o => o.State == RecalculationItemState.HeldSecureWaiting),
+            outcomes.Count(o => o.State is RecalculationItemState.NotFound or RecalculationItemState.Refused or RecalculationItemState.Conflict), claims.Count);
+        return new RecalculationWriteResult(null, outcomes, claims);
+    }
+
+    /// <summary>
+    /// uac-r2 pass 1 F1-2, shared by apply and rollback: the K3 check (<see cref="UpdateFieldHandler.HeldSecureAsync"/>, reused) of a Task
+    /// before its first write. When it gives a reason, every item of the Task is <see cref="RecalculationItemState.HeldSecureWaiting"/> and the
+    /// caller writes nothing to it; <see langword="null"/> when the Task is ordinary. Nothing about the Task is logged here.
+    /// </summary>
+    internal static async Task<IReadOnlyList<RecalculationItemOutcome>?> HeldSecureNowAsync(
+        UpdateFieldHandler fields, IGrouping<Guid, ChangeSetItem> task, CancellationToken ct)
+    {
+        if ((await fields.HeldSecureAsync(task.Key, ct).ConfigureAwait(false)).Reason is null)
+            return null;
+        return Waiting(task);
+    }
+
+    /// <summary>Every item of <paramref name="task"/> as <see cref="RecalculationItemState.HeldSecureWaiting"/> (nothing written to it).</summary>
+    internal static IReadOnlyList<RecalculationItemOutcome> Waiting(IGrouping<Guid, ChangeSetItem> task) =>
+        task.Select(i => new RecalculationItemOutcome(task.Key, i.Column!, RecalculationItemState.HeldSecureWaiting, UpdateFieldHandler.HeldSecureWaitingCode))
+            .ToList();
+
+    /// <summary>
+    /// uac-r2 pass 2 K1, shared by apply and rollback: the source Actions of <paramref name="items"/> that the K3 check
+    /// (<see cref="UpdateFieldHandler.HeldSecureAsync"/>) now finds secure, Restricted or undecidable, asked once per Action, as compute asks it.
+    /// </summary>
+    internal static async Task<IReadOnlySet<Guid>> SecureSourceActionsAsync(UpdateFieldHandler fields, IEnumerable<ChangeSetItem> items, CancellationToken ct)
+    {
+        var secure = new HashSet<Guid>();
+        foreach (var actionId in items.Select(i => i.Key.SourceActionId).Distinct())
+        {
+            if ((await fields.HeldSecureAsync(actionId, ct).ConfigureAwait(false)).Reason is not null)
+                secure.Add(actionId);
+        }
+
+        return secure;
+    }
+
+    /// <summary>
+    /// One field write through the engine field-write path, retried while the row changed between its read and its update. Shared by apply
+    /// and rollback (<see cref="RollbackService"/>). The writer re-checks, in the read its conditional update is bound to, that the Task is
+    /// still open work (F1-1), still carries the item's source Action and member key (F1-2) and, for a rollback, was last written by
+    /// <paramref name="expectedRunId"/> (F1-3); otherwise nothing is written and the item is Refused with the writer's code.
+    /// </summary>
+    internal static async Task<RecalculationItemOutcome> WriteAsync(
+        UpdateFieldHandler fields, EngineRunRoute route, ChangeSetItem item, DateOnly value, DateOnly? expected, EngineEventStamp stamp,
+        string derivation, string? correlationId, Guid? expectedRunId, CancellationToken ct)
+    {
+        var taskId = item.TaskId!.Value;
+        var column = item.Column!;
+        var request = new FieldWriteRequest(route, taskId, column, stamp)
+        {
+            Date = value,
+            ExpectedCurrent = new ExpectedFieldValue(expected),
+            RequireOpenWork = true,
+            ExpectedMatch = (item.Key.SourceActionId, item.Key.MemberKey),
+            ExpectedRunId = expectedRunId,
+            SourceActionId = item.Key.SourceActionId,
+            Derivation = derivation,
+            CorrelationId = correlationId,
+        };
+
+        for (var attempt = 1; ; attempt++)
+        {
+            var result = await fields.WriteFieldAsync(request, ct).ConfigureAwait(false);
+            switch (result.Outcome)
+            {
+                case FieldWriteOutcome.Written:
+                    return new RecalculationItemOutcome(taskId, column, RecalculationItemState.Written);
+                case FieldWriteOutcome.Held:
+                    return new RecalculationItemOutcome(taskId, column, RecalculationItemState.Held, result.Code, result.HeldChangeId);
+                case FieldWriteOutcome.NotFound:
+                    return new RecalculationItemOutcome(taskId, column, RecalculationItemState.NotFound);
+                case FieldWriteOutcome.Refused when result.Code == UpdateFieldHandler.HeldSecureWaitingCode:
+                    return new RecalculationItemOutcome(taskId, column, RecalculationItemState.HeldSecureWaiting, result.Code);
+                case FieldWriteOutcome.Refused:
+                    return new RecalculationItemOutcome(taskId, column, RecalculationItemState.Refused, result.Code);
+                case FieldWriteOutcome.Conflict when attempt < MaxWriteAttempts:
+                    // uac-r2 pass 2 K1: the row changed under the write; it may have become secure, so the K3 check is asked again first.
+                    if ((await fields.HeldSecureAsync(taskId, ct).ConfigureAwait(false)).Reason is not null)
+                        return new RecalculationItemOutcome(taskId, column, RecalculationItemState.HeldSecureWaiting, UpdateFieldHandler.HeldSecureWaitingCode);
+                    continue;
+                default:
+                    return new RecalculationItemOutcome(taskId, column, RecalculationItemState.Conflict, RecalculationCodes.StillChanging);
+            }
+        }
+    }
+
+    /// <summary>
+    /// D7: the claim for the new-version intent id, as a claim-only row filed under the Task's source Action. A claim already held (the Task
+    /// itself when the version did not change, or an earlier delivery) is fine; a refusal is reported; a faulted check throws, so the run is
+    /// retried.
+    /// </summary>
+    private async Task<RecalculationClaimOutcome> ClaimAsync(EngineRunRoute route, ChangeSetItem item, string releaseId, string? correlationId, CancellationToken ct)
+    {
+        // The shape is ClaimOnlyRow's, which undo also recognises (D9), so the create and the undo exclusion cannot drift apart.
+        var create = ClaimOnlyRow.Create(item.Key.SourceActionId, item.NewIntentId!, item.NewStamp(releaseId));
+        var created = await _claims.CreateAsync(route, create, correlationId, ct).ConfigureAwait(false);
+        if (created.Outcome == EngineEventCreateOutcome.Unavailable)
+        {
+            _logger.LogWarning("[RULES-RECALC] run {RunId}: the claim for Task {TaskId} could not be decided ({Code}).",
+                route.RunId, item.TaskId, RecalculationCodes.ClaimUnavailable);
+            throw new InvalidOperationException($"{RecalculationCodes.ClaimUnavailable}: the claim-row create could not be decided; retry.");
+        }
+
+        return new RecalculationClaimOutcome(item.TaskId!.Value, created.Outcome, created.EventId, created.Code);
+    }
+
+    private static void AddPartitions(HashSet<(string Table, Guid Id)> partitions, HeldSecureAnswer answer, Guid sourceActionId)
+    {
+        if (answer.Roots.Count == 0)
+        {
+            partitions.Add(("sourceaction", sourceActionId));
+            return;
+        }
+
+        foreach (var root in answer.Roots)
+            partitions.Add(root);
+    }
+
+    /// <summary>
+    /// One Action's items, its matched unchanged Tasks and its errors, before the secure check. <see cref="Errors"/> names no Task (the Action's
+    /// read, the plan); each entry of <see cref="ErrorTasks"/> is one error about the Tasks it names, K3-checked by the caller (F4-1).
+    /// </summary>
+    /// <remarks><see cref="Unselected"/>: typed engine rows under the Action that are not a plan's Task this application created (uac-r2 K3 ruling).</remarks>
+    private sealed record ActionDiff(List<ChangeSetItem> Items, HashSet<Guid> Unchanged, int Errors, List<IReadOnlyList<Guid>> ErrorTasks, List<Guid> Unselected);
+
+    private async Task<ActionDiff> ComputeActionAsync(RecalculationInput input, Guid app, CancellationToken ct)
+    {
+        var diff = new ActionDiff([], [], 0, [], []);
+        var errors = 0;
+        var rows = await ReadTasksAsync(input.ActionId, ct).ConfigureAwait(false);
+        if (rows.Count > RecalculationChangeSet.MaxItems)
+            return diff with { Errors = 1 };
+
+        // The intent ids already claimed under the Action (a Task's own key, an earlier D7 claim-only row): D10 claims only what is not.
+        var claimed = rows.Select(r => r.GetAttributeValue<string>(EngineEventColumns.IntentKey)).OfType<string>().ToHashSet(StringComparer.Ordinal);
+        var (engineVersion, calendarVersion) = (input.Plan.EngineVersion, PlanExecutor.CalendarStampOf(input.Plan.CalendarVersions));
+
+        // uac-r2 K3 ruling: the stamp columns are writer-only on BFF paths only, so a row is a plan's Task only when its intent key is this
+        // Action's CreateTask key AND this application created it. A typed engine row with a member key that fails either (a Task re-pointed
+        // here through sprk_sourceaction, a person's row with copied stamps) is never selected or written, and is counted, never dropped silently.
+        bool Selected(Entity r) => EngineTaskRow.IsCreateTaskRowOf(r, input.ActionId) && EngineTaskRow.IsAppCreated(r, app);
+        diff.Unselected.AddRange(rows.Where(r => !Selected(r) && EngineEventColumns.IsEngineStamped(r)
+                                                 && !string.IsNullOrWhiteSpace(r.GetAttributeValue<string>(EngineEventColumns.MemberKey))
+                                                 && !string.IsNullOrWhiteSpace(r.GetAttributeValue<string>(CreateTaskHandler.TypeCodeColumn)))
+            .Select(r => r.Id));
+        var matched = rows.Where(Selected)
+            .GroupBy(r => (RuleKey: r.GetAttributeValue<string>(EngineEventColumns.RuleKey), MemberKey: r.GetAttributeValue<string>(EngineEventColumns.MemberKey)))
+            .ToDictionary(g => g.Key, g => g.ToList());
+
+        var planned = input.Plan.Intents.OfType<CreateTaskIntent>().Where(i => i.Kind == IntentKind.CreateTask).ToList();
+        var byKey = new Dictionary<(string RuleKey, string MemberKey), CreateTaskIntent>();
+        foreach (var intent in planned)
+        {
+            if (!byKey.TryAdd((intent.Rule.RuleKey, intent.MemberKey), intent))
+                errors++;
+        }
+
+        foreach (var (key, group) in matched.OrderBy(m => m.Key.RuleKey, StringComparer.Ordinal).ThenBy(m => m.Key.MemberKey, StringComparer.Ordinal))
+        {
+            var matchKey = new ChangeSetMatchKey(input.ActionId, key.RuleKey, key.MemberKey);
+            if (group.Count > 1)
+            {
+                // Two Tasks under one matching key: the docket is not what the engine made, so nothing is decided for the key.
+                diff.ErrorTasks.Add(group.Select(r => r.Id).ToList());
+                byKey.Remove(key);
+                continue;
+            }
+
+            var row = group[0];
+            if (!byKey.Remove(key, out var intent))
+            {
+                if (IsMovable(row))
+                    diff.Items.Add(ChangeSetItem.Superseded(row.Id, matchKey));
+                continue;
+            }
+
+            // D12: a closed, completed or Pending Task is never moved, but its new-version intent id is still claimed, so a rule version change
+            // never brings back an obligation already completed, closed or awaiting confirmation.
+            var changes = IsMovable(row) ? Changes(row, intent, matchKey, engineVersion, calendarVersion) : [];
+            if (changes is null)
+            {
+                diff.ErrorTasks.Add([row.Id]);
+            }
+            else if (changes.Count > 0)
+            {
+                diff.Items.AddRange(changes);
+            }
+            else if (!claimed.Contains(intent.IntentId))
+            {
+                // D10 / D12: a new version that moves no date (or may not move one) still claims its intent id, or the next evaluate
+                // creates a duplicate. Dates and status are never touched.
+                var claim = ChangeSetItem.ClaimOnly(row.Id, matchKey, intent.IntentId, Version(intent), intent.Rule.ContentHash, engineVersion, calendarVersion);
+                if (claim.Problem() is null)
+                    diff.Items.Add(claim);
+                else
+                    diff.ErrorTasks.Add([row.Id]);
+            }
+            else
+            {
+                diff.Unchanged.Add(row.Id);
+            }
+        }
+
+        foreach (var ((ruleKey, memberKey), intent) in byKey)
+        {
+            var key = new ChangeSetMatchKey(input.ActionId, ruleKey, memberKey);
+            if (key.Problem() is not null || !Spaarke.Rules.Canonical.ContentHash.IsWellFormed(intent.IntentId))
+            {
+                errors++;
+                continue;
+            }
+
+            diff.Items.Add(ChangeSetItem.Created(key, intent.IntentId, intent.DueDate?.ToDateOnly()));
+        }
+
+        return diff with { Errors = errors };
+    }
+
+    /// <summary>The Changed items of a matched Task (one per moved column), or <see langword="null"/> when its stamps cannot be carried.</summary>
+    private static List<ChangeSetItem>? Changes(
+        Entity row, CreateTaskIntent intent, ChangeSetMatchKey key, string? engineVersion, string? calendarVersion)
+    {
+        var before = new ChangeSetStamp(
+            row.GetAttributeValue<string>(EngineEventColumns.RuleVersion),
+            row.GetAttributeValue<string>(EngineEventColumns.ReleaseId),
+            row.GetAttributeValue<string>(EngineEventColumns.ContentHash))
+        {
+            EngineVersion = NonBlank(row.GetAttributeValue<string>(EngineEventColumns.EngineVersion)),
+            CalendarVersion = NonBlank(row.GetAttributeValue<string>(EngineEventColumns.CalendarVersion)),
+        };
+        var newVersion = Version(intent);
+        IEnumerable<(string Column, LocalDate? Desired)> columns = intent.EventKind == PlanEventKind.Task
+            ? [(EventStateColumns.DueDate, intent.DueDate), (EngineEventColumns.FinalDueDate, intent.FinalDueDate)]
+            : [(EngineEventColumns.BaseDate, intent.BaseDate)];
+
+        var items = new List<ChangeSetItem>();
+        foreach (var (column, desired) in columns)
+        {
+            // A date the plan does not give is never cleared (the writer cannot clear one): left as it is.
+            if (desired is not { } date)
+                continue;
+            var after = date.ToDateOnly();
+            var current = DateOf(row, column);
+            if (current == after)
+                continue;
+
+            var item = ChangeSetItem.Changed(
+                row.Id, column, current, after, key, intent.IntentId, newVersion, intent.Rule.ContentHash, before, engineVersion, calendarVersion);
+            if (item.Problem() is not null)
+                return null;
+            items.Add(item);
+        }
+
+        return items;
+    }
+
+    private static string Version(CreateTaskIntent intent) => intent.Rule.Version.ToString(CultureInfo.InvariantCulture);
+
+    /// <summary>
+    /// A Task that is open work and not awaiting a person's confirmation: the only kind a recalculation moves or supersedes. Open work is
+    /// <see cref="EventStatusCode.IsOpenWork"/> (THE definition: Draft, Open, On Hold, Reassigned); Completed and Closed are Active but
+    /// finished, so they are never moved (D12: they are only claimed). A status that was not read is not open work (fail closed).
+    /// </summary>
+    /// <remarks>One rule with apply's and rollback's write-time re-check (<see cref="EngineEventUpdate.RequireOpenWork"/>, uac-r2 pass 1 F1-1).</remarks>
+    private static bool IsMovable(Entity row) => EngineTaskRow.IsOpenWork(row);
+
+    private static DateOnly? DateOf(Entity row, string column) =>
+        row.GetAttributeValue<DateTime?>(column) is { } stored ? DateOnly.FromDateTime(stored) : null;
+
+    private static string? NonBlank(string? text) => string.IsNullOrWhiteSpace(text) ? null : text;
+
+    /// <summary>The engine rows filed by <paramref name="actionId"/> (its provenance stamp), app-only, with what the matching and the diff read.</summary>
+    private async Task<IReadOnlyList<Entity>> ReadTasksAsync(Guid actionId, CancellationToken ct)
+    {
+        var query = new QueryExpression(EngineEventColumns.Table)
+        {
+            ColumnSet = new ColumnSet(
+                EngineEventColumns.Source, EngineEventColumns.RuleKey, EngineEventColumns.MemberKey, EngineEventColumns.IntentKey,
+                EngineEventColumns.RuleVersion, EngineEventColumns.ReleaseId, EngineEventColumns.ContentHash, EngineEventColumns.EngineVersion,
+                EngineEventColumns.CalendarVersion, EngineEventColumns.ConfirmationState, EventStateColumns.StateCode, EventStateColumns.StatusCode,
+                EventStateColumns.DueDate,
+                EngineEventColumns.FinalDueDate, EngineEventColumns.BaseDate,
+                // uac-r2 K3 ruling: who created the row, and whether it is a typed (Task) row, for the selection and the not-selected count.
+                Evaluation.RunRecorder.CreatedByColumn, Evaluation.RunRecorder.CreatedOnBehalfByColumn, RecordCreatorPersonColumn.LogicalName,
+                CreateTaskHandler.TypeCodeColumn),
+            TopCount = RecalculationChangeSet.MaxItems + 1,
+        };
+        query.Criteria.AddCondition(EngineEventColumns.SourceAction, ConditionOperator.Equal, actionId);
+        query.Criteria.AddCondition(EngineEventColumns.Source, ConditionOperator.Equal, EngineEventColumns.EngineSourceValue);
+        return (await _dataverse.RetrieveMultipleAsync(query, ct).ConfigureAwait(false)).Entities.ToList();
+    }
+}
