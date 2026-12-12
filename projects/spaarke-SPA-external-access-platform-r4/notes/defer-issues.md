@@ -391,7 +391,7 @@ This under-lists, which fails closed.
 
 **Why it matters.** Long names and summaries in those lists stay truncated with no way to read them, and columns overlap at narrow widths, the same faults #2490 fixed for Documents.
 
-**Fix.** One grid configuration per list (like config/external-record-documents.gridconfiguration.json plus its apply script and BFF id admission), rows from the existing record routes as rowSource, actions as rowActions. Status: Open. Issue: https://github.com/spaarke-dev/spaarke/issues/2960 (board Type=Idea).
+**Fix.** One grid configuration per list (like config/external-record-documents.gridconfiguration.json plus its apply script and BFF id admission), rows from the existing record routes as rowSource, actions as rowActions. Status: PR #4210 open 2026-12-12 (`work/spa-r4-d25-shared-grid-lists`; owner chose full-width Events with all eight columns). After merge: grid-config apply on dev (owner go), BFF id admission via a uac-r2 gate and deploy. Issue: https://github.com/spaarke-dev/spaarke/issues/2960 (board Type=Idea).
 
 ## D-26 — Shared grid row actions do not name their row for screen readers (#2961)
 
@@ -745,4 +745,16 @@ Issue: https://github.com/spaarke-dev/spaarke/issues/3813 (board Type=Bug).
 
 Issue: https://github.com/spaarke-dev/spaarke/issues/4185 (board Type=Bug).
 
-**Status: Open.** Owner to choose: fix with D-25, or ship D-25 first.
+**Status: PR #4214 open 2026-12-12** (`work/spa-r4-d60-grid-padding`), as its own PR beside D-25 #4210; whichever merges second flips D-25's Due/Added "below floor" assertions in `EventsCalendar.sharedGrid.test.tsx`. Still to do: browser check of each host at 1280×720 and 1440×900, and the owner's agreement for the shared-lib change.
+
+## D-61 — Shared DataGrid auto-fit measures the padded scroll container, so grids without row actions can scroll sideways by about 24 px (https://github.com/spaarke-dev/spaarke/issues/4213)
+
+**Found.** 2026-12-12, by the adversarial review of D-60 (#4214). It predates D-60. It has not been checked in a browser (medium confidence).
+
+**What.** Fluent's auto-fit measures the grid's parent, the shared `DataGrid` scroll container (24 px padding), with `getBoundingClientRect`, so the measured width includes the padding and any scrollbar. With no pinned row-actions column last, Fluent stretches the last data column to that width.
+
+**Fix.** Confirm it in a browser. If it shows, wrap the FluentDataGrid in a padding-free div or pass `containerWidthOffset`, and add a test that models the padding-inclusive measurement.
+
+Issue: https://github.com/spaarke-dev/spaarke/issues/4213.
+
+**Status: Open.**
