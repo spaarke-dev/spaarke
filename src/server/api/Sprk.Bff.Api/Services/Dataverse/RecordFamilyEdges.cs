@@ -401,6 +401,8 @@ internal static class RecordFamilyEdges
         rows.AddRange(Secure("sprk_ipdesignitem", ("sprk_regardingipfamily", IpFamily), ("sprk_rightid", IpRight)));
         // task 060: a renewal period row is the right's child too (one hop, ADR-034), with the family stamp. Written by task 063's path.
         rows.AddRange(Secure("sprk_iprenewal", ("sprk_regardingipfamily", IpFamily), ("sprk_rightid", IpRight)));
+        // task 037b (b1): a family wizard commit run is the family's child (its family stamp is its one parent). Written by IpWizardRunWriter.
+        rows.AddRange(Secure("sprk_ipwizardrun", ("sprk_regardingipfamily", IpFamily)));
         foreach (var activity in new[] { Analysis, Communication, Event, "sprk_memo", ToDo })
             rows.AddRange(Secure(activity, ("sprk_regardingipfamily", IpFamily), ("sprk_regardingipright", IpRight)));
         // Task 023 criterion 4: a Decision Record about a right (a non-routine close) is filed under the right and carries the family

@@ -145,6 +145,10 @@ $SystemAdminProfileId = '572329c1-a042-4e22-be47-367c6374ea45'
 
 # Role privileges. Core record tables: user-owned. Reference tables: organisation-owned (Read only, Global).
 $CoreTables = @($Family, $Right, 'sprk_iprightlink', $Inventor, $Link, $Ownership, 'sprk_iptrademarkclass', 'sprk_ipdesignitem', 'sprk_iprenewal')
+# Task 037b (b1; uac-r2 pass 2 K7): tables the BFF alone writes AND reads, as the application (IpWizardRunWriter). The IP roles hold NO privilege
+# on them (each is asserted absent), so the stored inputs and member lists are never readable in Dataverse outside the BFF; family readers get a
+# run's status from a BFF read that rebuilds it from rows they can read (tracked on #4128).
+$ServerWrittenTables = @('sprk_ipwizardrun')
 $RefTables = @('sprk_countryregion_ref', 'sprk_ipfilingtype_ref', 'sprk_iplinktype_ref', 'sprk_ipstage_ref', 'sprk_ipclosedreason_ref')
 # The Create IP Right wizard binds the office, filing type and stage lookups, and Dataverse needs AppendTo on each bound target (0x80040220 without it).
 # Both IP roles hold Read (Global) and AppendTo (Global) on these three themselves, so they do not depend on Spaarke Core User being assigned.
@@ -415,11 +419,12 @@ function Get-TablePrivileges([string]$Table) {
 # The wanted privileges (name, id, depth) of one role over the tables that exist now; the second list names tables not created yet.
 function Get-WantedPrivileges([bool]$IsAdmin) {
     $wanted = [System.Collections.Generic.List[object]]::new(); $notYet = [System.Collections.Generic.List[string]]::new(); $forbidden = [System.Collections.Generic.List[object]]::new()
-    foreach ($t in @($CoreTables) + @($RefTables)) {
+    foreach ($t in @($CoreTables) + @($ServerWrittenTables) + @($RefTables)) {
         $tp = Get-TablePrivileges $t
         if (-not $tp) { $notYet.Add($t); continue }
         $isCore = $t -in $CoreTables
-        if ($isCore -and $tp.Ownership -ne 'UserOwned') { throw [EscalationException]::new("$t is $($tp.Ownership), expected UserOwned. Owner decision needed.") }
+        $isServerWritten = $t -in $ServerWrittenTables
+        if (($isCore -or $isServerWritten) -and $tp.Ownership -ne 'UserOwned') { throw [EscalationException]::new("$t is $($tp.Ownership), expected UserOwned. Owner decision needed.") }
         foreach ($v in $AllVerbs) {
             if (-not $tp.Privs.Contains($v)) { continue }
             $p = $tp.Privs[$v]

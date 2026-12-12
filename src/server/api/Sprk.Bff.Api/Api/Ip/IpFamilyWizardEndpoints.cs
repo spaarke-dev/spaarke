@@ -1,6 +1,7 @@
 using System.Text.Json;
 using Microsoft.AspNetCore.Mvc;
 using Sprk.Bff.Api.Api.Filters;
+using Sprk.Bff.Api.Infrastructure.Authentication;
 using Sprk.Bff.Api.Infrastructure.Dataverse;
 using Sprk.Bff.Api.Services.Ip;
 
@@ -13,9 +14,9 @@ namespace Sprk.Bff.Api.Api.Ip;
 /// <remarks>
 /// <para><b>Routes.</b> <c>POST preview</c>: the members a run would create, with their filing types, parents, links, party rows,
 /// copied fields, run keys, duplicate-check results and the engine's tasks; writes nothing (<see cref="IpFamilyWizardService.PreviewAsync"/>).
-/// <c>POST commit</c>: the same body, committed in one change set by task 037 (<c>IpFamilyWizardService.CommitAsync</c>); until then
-/// 501 <see cref="IpErrorCodes.WizardCommitNotAvailable"/> and nothing is written. POST for the preview too: the body carries member
-/// facts, which never belong in a URL.</para>
+/// <c>POST commit</c>: the same body with the preview's run token; the member rights are created synchronously
+/// (<see cref="IpFamilyWizardService.CommitAsync"/>, task 037b b2b) and the run's background job completes the rest. POST for the preview
+/// too: the body carries member facts, which never belong in a URL.</para>
 /// <para><b>Authorization, in order.</b> The group requires an authenticated caller (401). A shape filter refuses a malformed body
 /// (no basis right, an unknown action, no offices) with 400 before any I/O, so a 400 never becomes a 403. Then the record filter
 /// (<see cref="RecordRouteAccessAuthorizationFilterExtensions"/>, operation <c>read</c>) checks the caller can read the basis right's
@@ -37,13 +38,13 @@ public static class IpFamilyWizardEndpoints
             .RequireAuthorization();
 
         group.MapPost("/preview", PreviewAsync)
-            .AddEndpointFilter(ValidateWizardRequestAsync)
+            .AddEndpointFilter(ValidatePreviewRequestAsync)
             .AddRecordRouteAccessAuthorizationFilter("read", ResolveBasisFamilyAsync)
             .WithName("PreviewIpFamilyWizard")
             .WithSummary("Preview the members a family-wizard run would create")
             .WithDescription("Body: basisRightId, action (paris-filing, pct-national-phase, ep-validation, unitary-effect, divisional, " +
-                "continuation), members (office code, facts, confirmPossibleDuplicate, approval facts, target filing date), optional runId " +
-                "(issued by the first preview) and matterId. Returns each member's filing type and parent (set automatically), links, " +
+                "continuation), members (office code, facts, confirmPossibleDuplicate, approval facts, target filing date), optional runToken " +
+                "(issued by the previous preview; a client runId is not read) and matterId. Returns a protected runToken for the commit (with runTokenExpiresOn), and each member's filing type and parent (set automatically), links, " +
                 "inventor and ownership rows inherited from the family, copied fields for its purpose key, run key, duplicate-check result " +
                 "and status (ready, needs-confirmation, cannot-evaluate-yet, cannot-create, already-created), and the rules engine's tasks. " +
                 "Writes nothing. Everything is read as the caller: a record the caller cannot read is left out. The caller must be able to " +
@@ -59,13 +60,21 @@ public static class IpFamilyWizardEndpoints
             .AddEndpointFilter(ValidateWizardRequestAsync)
             .AddRecordRouteAccessAuthorizationFilter("read", ResolveBasisFamilyAsync)
             .WithName("CommitIpFamilyWizard")
-            .WithSummary("Commit a family-wizard run (task 037)")
-            .WithDescription("The preview's body, committed as one change set with a Decision Record entry (task 037). Until task 037 " +
-                "lands: 501 ip_wizard_commit_not_available, and nothing is written.")
+            .WithSummary("Commit a family-wizard run")
+            .WithDescription("The preview's body with the preview's runToken; or, on the engine path, only runId (the rules-engine run), " +
+                "familyId, intentId and optional approvals (memberKey, approvedByUserId, approvedOn): the server composes the members from " +
+                "the engine's stored proposal, and a body that also sends members is a 400. The server re-composes the run, checks the caller, binds the " +
+                "run and creates the member rights (Planned) synchronously; the links and the Decision Record are completed by the run's " +
+                "background job (jobState). Returns runId, familyId, jobState and per member index, runKey, status (created, " +
+                "already-created, refused, planned), rightId and errorCode. 201 when this call created a member, else 200; every " +
+                "whole-request refusal of access, run or token is the same 403.")
+            .Produces<IpFamilyWizardCommitResult>(StatusCodes.Status201Created)
+            .Produces<IpFamilyWizardCommitResult>()
             .ProducesProblem(StatusCodes.Status400BadRequest)
             .ProducesProblem(StatusCodes.Status401Unauthorized)
             .ProducesProblem(StatusCodes.Status403Forbidden)
-            .ProducesProblem(StatusCodes.Status501NotImplemented);
+            .ProducesProblem(StatusCodes.Status500InternalServerError)
+            .ProducesProblem(StatusCodes.Status503ServiceUnavailable);
     }
 
     internal static Task<IResult> PreviewAsync(
@@ -75,16 +84,40 @@ public static class IpFamilyWizardEndpoints
         CancellationToken ct) =>
         wizard.PreviewAsync(request, httpContext.TraceIdentifier, ct);
 
-    /// <summary>Task 037 implements the commit (<c>IpFamilyWizardService.CommitAsync</c>); until then nothing is written.</summary>
-    internal static IResult CommitAsync([FromBody] IpFamilyWizardRequest request, HttpContext httpContext) =>
-        IpLookupEndpoints.Problem(StatusCodes.Status501NotImplemented, IpErrorCodes.WizardCommitNotAvailable,
-            "The family wizard's commit is not available yet. Nothing was written.", httpContext.TraceIdentifier);
+    /// <summary>
+    /// Task 037b (b2b): the commit's synchronous part (<see cref="IpFamilyWizardService.CommitAsync"/>). The caller is the authenticated
+    /// request's (its bearer token and object id), never anything from the body. The engine path's handle (engine run, intent) is in the
+    /// body and only the engine's own answer turns it into a run (<see cref="IpWizardRunBinding"/>).
+    /// </summary>
+    internal static async Task<IResult> CommitAsync(
+        [FromBody] IpFamilyWizardRequest request,
+        [FromServices] IpFamilyWizardService wizard,
+        HttpContext httpContext,
+        CancellationToken ct)
+    {
+        var caller = new IpWizardCommitCaller(
+            Sprk.Bff.Api.Infrastructure.Auth.TokenHelper.ExtractBearerTokenOrNull(httpContext),
+            Guid.TryParse(CallerResolution.ResolveObjectId(httpContext.User), out var oid) && oid != Guid.Empty ? oid : null);
+        return ResultOf(await wizard.CommitAsync(request, caller, httpContext.TraceIdentifier, ct).ConfigureAwait(false));
+    }
+
+    /// <summary>The commit's HTTP answer: the whole-request refusal as it is; 201 when this call created a member; else 200.</summary>
+    internal static IResult ResultOf(IpFamilyWizardCommitResult result) =>
+        result.Failure ?? (result.CreatedAny ? Results.Json(result, statusCode: StatusCodes.Status201Created) : Results.Ok(result));
 
     /// <summary>The shape filter: a malformed body is a 400 before the family check, so it never becomes a 403. No I/O.</summary>
-    private static ValueTask<object?> ValidateWizardRequestAsync(EndpointFilterInvocationContext context, EndpointFilterDelegate next)
+    private static ValueTask<object?> ValidateWizardRequestAsync(EndpointFilterInvocationContext context, EndpointFilterDelegate next) =>
+        Validate(context, next, IpFamilyWizardService.ShapeProblem);
+
+    /// <summary>The preview's shape filter: the commit's, and the engine path is not previewed (task 037b engine path).</summary>
+    private static ValueTask<object?> ValidatePreviewRequestAsync(EndpointFilterInvocationContext context, EndpointFilterDelegate next) =>
+        Validate(context, next, IpFamilyWizardService.PreviewShapeProblem);
+
+    private static ValueTask<object?> Validate(
+        EndpointFilterInvocationContext context, EndpointFilterDelegate next, Func<IpFamilyWizardRequest?, string?> shapeProblem)
     {
         var request = context.Arguments.OfType<IpFamilyWizardRequest>().FirstOrDefault();
-        return IpFamilyWizardService.ShapeProblem(request) is { } problem
+        return shapeProblem(request) is { } problem
             ? ValueTask.FromResult<object?>(IpLookupEndpoints.Problem(StatusCodes.Status400BadRequest, IpErrorCodes.WizardRequestInvalid, problem,
                 context.HttpContext.TraceIdentifier))
             : next(context);
@@ -98,6 +131,10 @@ public static class IpFamilyWizardEndpoints
     {
         var request = context.Arguments.OfType<IpFamilyWizardRequest>().FirstOrDefault()
                       ?? throw new InvalidOperationException("The request names no basis right.");
+        // Task 037b engine path: the body names the family itself (the shape filter required it); the route is authorized on it directly,
+        // and the commit's gate then requires Write on it as the caller.
+        if (request.IsEnginePath)
+            return (FamilyEntitySet, request.FamilyId ?? throw new InvalidOperationException("The engine path names no family."));
         var basis = request.BasisRightId ?? throw new InvalidOperationException("The request names no basis right.");
         var user = context.HttpContext.RequestServices.GetRequiredService<IDataverseUserClient>();
         var family = $"_{IpFamilyInvariant.FamilyColumn}_value";

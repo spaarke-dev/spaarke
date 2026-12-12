@@ -321,7 +321,9 @@ public class RecordTableRulesTests
     public void CreatedOnlyByItsWriter_IsTheThreeOntologyWriterTables_AndTheInvoiceCorrection()
     {
         RecordTableRules.All.Where(r => r.CreatedOnlyByItsWriter).Select(r => r.Table)
-            .Should().BeEquivalentTo("sprk_signal", "sprk_decisionrecord", "sprk_budgetrevision", "sprk_invoicecorrection", "sprk_processingjob");
+            .Should().BeEquivalentTo("sprk_signal", "sprk_decisionrecord", "sprk_budgetrevision", "sprk_invoicecorrection", "sprk_processingjob",
+                // spaarke-ip-module-r1 task 037b (b1): the family wizard run row, written only by IpWizardRunWriter.
+                "sprk_ipwizardrun");
     }
 
     [Fact]
@@ -351,7 +353,9 @@ public class RecordTableRulesTests
             .Should().Equal("sprk_billingevent", "sprk_procedureversion", "sprk_playbookrun");
         RecordTableRules.All.Where(r => r.GenericCreateRefused).Select(r => r.Table)
             .Should().BeEquivalentTo("sprk_signal", "sprk_decisionrecord", "sprk_budgetrevision", "sprk_invoicecorrection", "sprk_processingjob", "sprk_billingevent",
-                "sprk_procedureversion", "sprk_playbookrun");
+                "sprk_procedureversion", "sprk_playbookrun",
+                // spaarke-ip-module-r1 task 037b (b1): the family wizard run row, written only by IpWizardRunWriter.
+                "sprk_ipwizardrun");
 
         var line = RecordTableRules.Get("sprk_billingevent");
         line.CreatedOnlyByItsWriter.Should().BeFalse("the update and delete refusals read this flag alone");
@@ -389,7 +393,9 @@ public class RecordTableRulesTests
     public void MappingApplies_EveryOtherTable_IsTrue()
     {
         RecordTableRules.All.Where(r => !r.MappingApplies).Select(r => r.Table)
-            .Should().BeEquivalentTo("sprk_signal", "sprk_decisionrecord", "sprk_budgetrevision", "task", "contact", "account");
+            .Should().BeEquivalentTo("sprk_signal", "sprk_decisionrecord", "sprk_budgetrevision", "task", "contact", "account",
+                // spaarke-ip-module-r1 task 037b (b1): IpWizardRunIsNotMapped.
+                "sprk_ipwizardrun");
     }
 
     [Fact]

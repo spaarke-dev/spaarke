@@ -223,6 +223,7 @@ internal sealed class RecordFamilyReader
             ["sprk_ipinventorlink"] = "sprk_name",
             ["sprk_ipownership"] = "sprk_name",
             ["sprk_iprenewal"] = "sprk_name",
+            ["sprk_ipwizardrun"] = "sprk_name",
             ["sprk_iprightlink"] = "sprk_name",
             ["sprk_iptrademarkclass"] = "sprk_name",
             ["sprk_kpiassessment"] = "sprk_kpiname",

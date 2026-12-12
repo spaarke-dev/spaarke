@@ -1619,6 +1619,17 @@ public class FeatureRolePrivilegeGuardTests
     internal static IReadOnlySet<string> WriterOnlyTables() =>
         RecordTableRules.All.Where(r => r.CreatedOnlyByItsWriter).Select(r => r.Table).ToHashSet(StringComparer.OrdinalIgnoreCase);
 
+    /// <summary>
+    /// Writer-only tables registered before their entity reaches the unpacked solution source, with the reason. A ratchet: an entry whose
+    /// entity is in the source fails as stale, so it leaves the list when the source sync lands. No role file can hold a privilege on a
+    /// table that is not in the source, so the native-write check below stays whole for these tables.
+    /// </summary>
+    internal static readonly IReadOnlyDictionary<string, string> WriterOnlyTablesAwaitingSource =
+        new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+        {
+            ["sprk_ipwizardrun"] = "spaarke-ip-module-r1 task 037b (b1): created in spaarkedev1 by Set-IpWizardRunSchema.ps1 -Apply at the owner's go; task 067 syncs the SpaarkeMaster source",
+        };
+
     /// <summary>The ratchet baseline: (role, privilege, depth). A finding not listed at exactly its depth fails; a listed entry not found at
     /// exactly its depth fails as stale.</summary>
     internal static readonly IReadOnlyList<(string Role, string Privilege, string Depth)> WriterOnlyNativeWriteBaseline =
@@ -1694,7 +1705,14 @@ public class FeatureRolePrivilegeGuardTests
         var tables = WriterOnlyTables();
         Assert.Contains("sprk_invoicecorrection", tables);
         var entities = EntityNames(SolutionsDirectory);
-        Assert.All(tables, t => Assert.True(entities.Contains(t), $"Writer-only table '{t}' is not an entity under src/dataverse/solutions/**/Entities."));
+        Assert.All(tables, t =>
+        {
+            if (WriterOnlyTablesAwaitingSource.TryGetValue(t, out var why))
+                Assert.False(entities.Contains(t), $"Writer-only table '{t}' is now an entity under src/dataverse/solutions/**/Entities; remove it from WriterOnlyTablesAwaitingSource ({why}).");
+            else
+                Assert.True(entities.Contains(t), $"Writer-only table '{t}' is not an entity under src/dataverse/solutions/**/Entities.");
+        });
+        Assert.All(WriterOnlyTablesAwaitingSource.Keys, t => Assert.True(tables.Contains(t), $"'{t}' awaits the source but is not a writer-only table; remove the entry."));
 
         // The baseline is well formed: each entry is a person role, a forbidden verb on a writer-only table, and listed once.
         var personRoles = PersonRoles(SolutionsDirectory);

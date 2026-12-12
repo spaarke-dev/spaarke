@@ -661,8 +661,9 @@ public partial class RouteAuthorizationGuardTests
             "POST /api/ip/family-wizard/preview and POST /api/ip/family-wizard/commit (POST so member facts are never in a URL), in their own authorized, rate-limited "
             + "/api/ip/family-wizard group mapped from MapIpEndpoints. Both carry the credited AddRecordRouteAccessAuthorizationFilter (read on the basis right's FAMILY, "
             + "the family read off the basis right AS THE CALLER; a right the caller cannot read, an unknown right and a denied family are one 403), after a shape-only "
-            + "filter. The preview then reads everything as the caller (IpFamilyWizardService) and writes nothing; the commit is 501 ip_wizard_commit_not_available "
-            + "until task 037 and writes nothing."),
+            + "filter. The preview then reads everything as the caller (IpFamilyWizardService) and writes nothing; the commit (task 037b b2b) "
+            + "then runs IpWizardCallerGate fresh as the caller (Write on the family, Read+AppendTo on the basis, Create, AppendTo on the matter, "
+            + "eligibility, wall, approvers) and binds the run before any write; every refusal is the gate's one 403."),
         // ---- Office add-in ----
         new GovernedFile("Api/Office/OfficeEndpoints.cs", Scope.RouteLevelGate,
             "/api/office/* — save (EntityAccessFilter + OfficeVersionSave), jobs (JobOwnershipFilter), todo and quickcreate "
@@ -1869,6 +1870,10 @@ public partial class RouteAuthorizationGuardTests
         new NotAuthorizationForm("AddEndpointFilter(ValidateWizardRequestAsync)",
             "Task 036: POST /api/ip/family-wizard/{preview,commit} request SHAPE only (IpFamilyWizardEndpoints.ValidateWizardRequestAsync -> "
             + "IpFamilyWizardService.ShapeProblem, no I/O: a basis right id, a known action, 1-200 offices, known fact keys), run BEFORE the routes' "
+            + "AddRecordRouteAccessAuthorizationFilter(\"read\") on the basis right's family so a 400 never becomes a 403; it decides nothing about any record."),
+        new NotAuthorizationForm("AddEndpointFilter(ValidatePreviewRequestAsync)",
+            "Task 037b engine path: POST /api/ip/family-wizard/preview request SHAPE only (IpFamilyWizardEndpoints.ValidatePreviewRequestAsync -> "
+            + "IpFamilyWizardService.PreviewShapeProblem, no I/O: the commit's shape, and an engine-path body is a 400), run BEFORE the route's "
             + "AddRecordRouteAccessAuthorizationFilter(\"read\") on the basis right's family so a 400 never becomes a 403; it decides nothing about any record."),
         new NotAuthorizationForm("AddEndpointFilter(ValidateDueAssigneeRequestAsync)",
             "Ontology platform R1 task 044: PATCH /api/v1/events/{id}/due-assignee request SHAPE only (EventDueAssigneeWrite.ShapeProblem, "

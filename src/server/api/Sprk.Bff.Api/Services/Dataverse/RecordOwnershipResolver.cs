@@ -2600,7 +2600,10 @@ public sealed class RecordOwnershipResolver : IRecordOwnershipResolver
          // is an ownership-parent table and many renewals share one (a provider's bulk annuity invoice); read as a parent it would file a
          // renewal under the invoice's matter or business unit, and a secure matter's invoice would pull an ordinary right's renewal
          // into its isolation. The right is the renewal's only parent (SecureChildLineage leaves the lookup out too; the family is its stamp).
-         ("sprk_iprenewal", "sprk_invoiceid")], CitationComparer.Instance);
+         ("sprk_iprenewal", "sprk_invoiceid"),
+         // spaarke-ip-module-r1 task 037b (b1): a wizard run's basis right is a cross-reference, never filing. The family is the run's
+         // only parent (SecureChildLineage leaves the lookup out too); read as a parent the right would only repeat its own family.
+         ("sprk_ipwizardrun", "sprk_basisrightid")], CitationComparer.Instance);
 
     /// <summary>True when <paramref name="column"/> of <paramref name="table"/> cites a record rather than files the row under it.</summary>
     public static bool IsCitation(string? table, string? column) =>

@@ -31,6 +31,19 @@ public static class IpModule
         // no-engine default answers "no tasks" unless a host registers an engine first (TryAdd); task 062 owns the gateway.
         services.AddScoped<Sprk.Bff.Api.Services.Ip.IpFamilyWizardService>();
         services.TryAddSingleton<Sprk.Bff.Api.Services.Ip.IIpEngineTasksPreview, Sprk.Bff.Api.Services.Ip.NoEngineTasksPreview>();
+        // Task 037b (b1): the one writer of the wizard run table (sprk_ipwizardrun), as the application. Scoped like the wizard service
+        // that will call it (b2). Justification (CLAUDE.md §11) in IpWizardRunWriter's remarks: no existing component holds a run, a
+        // family column cannot hold several runs, and without it uac-r2's 037b condition 1 (audit anchor, re-drive) cannot be met.
+        services.AddScoped<Sprk.Bff.Api.Services.Ip.IpWizardRunWriter>();
+        // Task 037b (b2a): the run token (singleton: the key ring and the clock are), THE caller gate of the commit and completion and
+        // THE run-id rule (scoped: they ask as the request's caller). Justifications (CLAUDE.md section 11) in each class's remarks and
+        // notes/task-037b2a-notes.md; the engine's run contract (IEngineRunConfirmation) is registered by RulesModule.Evaluation.
+        services.AddSingleton<Sprk.Bff.Api.Services.Ip.IpWizardRunTokenProtector>();
+        services.AddScoped<Sprk.Bff.Api.Services.Ip.IpWizardCallerGate>();
+        services.AddScoped<Sprk.Bff.Api.Services.Ip.IpWizardRunBinding>();
+        // Task 037b (b2b): THE writer of the wizard's member rights (scoped: it creates as the request's caller through RecordCreationService).
+        // Justification (CLAUDE.md section 11) in its remarks and notes/task-037b2b-notes.md.
+        services.AddScoped<Sprk.Bff.Api.Services.Ip.IpWizardMemberWriter>();
 
         return services;
     }

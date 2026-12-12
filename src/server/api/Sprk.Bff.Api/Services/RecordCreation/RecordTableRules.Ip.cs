@@ -48,6 +48,12 @@ internal static partial class RecordTableRules
     /// </summary>
     internal static PreWriteRule IpReferenceRowProtected => IpRuleHolder.ReferenceRowProtected;
 
+    /// <summary>Task 037b (b1): why no field mapping is applied to a wizard run row (a property, as the other named rules).</summary>
+    private static NamedRule IpWizardRunIsNotMapped => new(
+        "IpWizardRunIsNotMapped",
+        "spaarke-ip-module-r1 task 037b: a family wizard run row holds the server's validated inputs and results only; it is written " +
+        "by IpWizardRunWriter alone and no field mapping is applied to it.");
+
     /// <summary>
     /// The IP tables' entries, built on each call (see the remarks: never a field of this file). Each entry spells its table as a
     /// string literal: the registry parsers (the census ArchTest and <c>noClientRegistryCreate.test.ts</c>) read that text.
@@ -99,11 +105,16 @@ internal static partial class RecordTableRules
             // FR-14 (task 023): the lifecycle and the ST.27 state and stage are derived from the stage, never written directly.
             // Task 035 (FR-13, FR-20): the list of local fields is the server's alone (IpFieldOwnership): a caller's create or update
             // never sets or clears it, and a mapping rule never targets it; a user's edit adds to it and a confirmed push removes from it.
-            WriterOnlyColumns = Columns([.. IpStatusRules.DerivedColumns, .. referenceNumber, IpFieldOwnership.LocalFieldsColumn, .. landing]),
+            // Task 037b (uac-r2 b2b pass 1, F4 (b)): the family wizard's run key (IpWizardRunKeyRoute.Columns) is the member writer's alone:
+            // refused to every generic create and update and never mapped; the member create reaches it through the typed route only.
+            WriterOnlyColumns = Columns(
+            [
+                .. IpStatusRules.DerivedColumns, .. referenceNumber, IpFieldOwnership.LocalFieldsColumn, .. landing, .. IpWizardRunKeyRoute.Columns,
+            ]),
             MappingProtectedColumns = Columns(
             [
                 .. IpStatusRules.DerivedColumns, familyStamp, .. referenceNumber, .. IpIdentity.DerivedColumns, IpFieldOwnership.LocalFieldsColumn,
-                .. landing,
+                .. landing, .. IpWizardRunKeyRoute.Columns,
             ]),
             // Task 023 (DEF-8, decided 2026-12-08 on the owner's E1 pattern: lock + typed change, no generic update hook): the stage and
             // closed reason move only through the typed stage change; the procedural parent and the fact columns the classification reads
@@ -205,6 +216,19 @@ internal static partial class RecordTableRules
             PostCreateRules = [IpClassDesignRules.PostCreateRule],
             AlternateKeyDuplicate = new AlternateKeyConflict(IpRefusalCodes.DesignItemNumberDuplicate,
                 "This right already has a design item with that item number, so the new design item was not created."),
+        };
+
+        // Task 037b (slice b1; coordinator decision 1, 2026-12-11): a family wizard commit run, the commit's audit anchor (uac-r2 037b
+        // condition 1). Created and changed only by its writer (IpWizardRunWriter, as the application): the generic create, update
+        // and delete paths refuse the table, Repair never sweeps it, and no field mapping is applied to it. A child of the family:
+        // the family stamp is its parent lookup (SecureChildLineage), set by the writer from the family the run is bound to. No
+        // column lists: no generic path writes the table at all (as sprk_budgetrevision).
+        yield return new RecordTableRule
+        {
+            Table = "sprk_ipwizardrun",
+            Kind = RecordTableKind.Child,
+            MappingExclusion = IpWizardRunIsNotMapped,
+            CreatedOnlyByItsWriter = true,
         };
 
         // ── Reference tables (FR-04) ──────────────────────────────────────────────────────────────────────────────────

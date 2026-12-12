@@ -1531,6 +1531,10 @@ public class ExternalDocumentNarrowingGuardTests
             "fm 056: writes only clears (DBNull) of a private sprk_communication's filing columns (DirectMessageOwnerStep." +
             "PrivateFilingColumns), built in this member, conditioned on the row version; never a document, a link value or an " +
             "Access Permission.",
+        ["Sprk.Bff.Api.Services.Ip.IpWizardRunWriter::UpdateProgressAsync"] =
+            "spaarke-ip-module-r1 task 037b (b1): writes only a wizard run row's progress (status, counts, members JSON, links-pending, " +
+            "attempts, reason code, the completing user, the completion time) on its own writer-only table (sprk_ipwizardrun, " +
+            "CreatedOnlyByItsWriter), conditioned on the row version; never a link value, an owner or an Access Permission.",
         ["Sprk.Bff.Api.Services.Access.ExternalTeamShareSynchronizer::ReownAsync"] =
             "uac-r2 task 191c: writes only ownerid (the team a flagged owner's row's own I-6 question gives), conditioned on the " +
             "row version read with the owner check; never a link column.",
@@ -1927,16 +1931,16 @@ public class ExternalDocumentNarrowingGuardTests
                 ["sprk_emailreviewlog"],
                 "#2253: the access-deciding columns per table that an app-only generic write refuses; a write guard, not an external-visibility map."),
             ["Sprk.Bff.Api.Services.Dataverse.RecordCreatorPerson::StampedChildTables"] = new(
-                ["sprk_attachmentartifact", "sprk_emailartifact", "sprk_emailreviewlog"],
+                ["sprk_attachmentartifact", "sprk_emailartifact", "sprk_emailreviewlog", "sprk_ipwizardrun"],
                 "Task 146: the child tables the BFF creates as the application that carry the creator column; a stamp list, not an external-visibility map."),
             ["Sprk.Bff.Api.Services.Dataverse.RecordFamilyEdges::DetailTables"] = new(
                 ["sprk_attachmentartifact", "sprk_emailartifact", "sprk_emailreviewlog"],
                 "The record family's display-only detail tables; display data, not an external-visibility map."),
             ["Sprk.Bff.Api.Services.Dataverse.RecordFamilyReader::NameColumnsBeyondTheRegardingMap"] = new(
-                ["sprk_attachmentartifact", "sprk_emailartifact", "sprk_emailreviewlog", "sprk_ipdesignitem", "sprk_ipinventorlink", "sprk_ipownership", "sprk_iprenewal", "sprk_iprightlink", "sprk_iptrademarkclass"],
+                ["sprk_attachmentartifact", "sprk_emailartifact", "sprk_emailreviewlog", "sprk_ipdesignitem", "sprk_ipinventorlink", "sprk_ipownership", "sprk_iprenewal", "sprk_iprightlink", "sprk_iptrademarkclass", "sprk_ipwizardrun"],
                 "The display-name column of each family table (display data only); not an external-visibility map."),
             ["Sprk.Bff.Api.Services.Dataverse.RecordOwnershipResolver::CitationLookups"] = new(
-                ["sprk_ipdesignitem", "sprk_iprenewal", "sprk_ipright"],
+                ["sprk_ipdesignitem", "sprk_iprenewal", "sprk_ipright", "sprk_ipwizardrun"],
                 "Task 030: the ownership parents, citation lookups and secure-only lookups name the IP right; ownership, not an external-visibility map."),
             ["Sprk.Bff.Api.Services.Dataverse.RecordOwnershipResolver::OwnershipParentEntities"] = new(
                 ["sprk_ipright"],
@@ -1944,6 +1948,9 @@ public class ExternalDocumentNarrowingGuardTests
             ["Sprk.Bff.Api.Services.Dataverse.RecordOwnershipResolver::SecureOnlyLookups"] = new(
                 ["sprk_ipright", "sprk_iprightlink"],
                 "Task 030: the ownership parents, citation lookups and secure-only lookups name the IP right; ownership, not an external-visibility map."),
+            ["Sprk.Bff.Api.Services.Signals.Actions.DecisionActionCatalog::IpFamilyWizardDefinitions"] = new(
+                ["sprk_ipright"],
+                "Task 037a: the family wizard's Decision Record action names its basis right as a Lookup parameter (server-written only); a catalog parameter, not an external-visibility map."),
             ["Sprk.Bff.Api.Services.Dataverse.InheritedAccessPermission::SourceOnlyTables"] = new(
                 ["sprk_ipright"],
                 "Task 046 (022b, uac-r2 approved 2026-12-11): the tables whose sprk_accesspermission is read only as a field-mapping source; an access-column list for the Restricted-source check, not an external-visibility map."),
