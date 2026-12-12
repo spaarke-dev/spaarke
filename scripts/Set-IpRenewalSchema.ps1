@@ -282,6 +282,10 @@ function Add-SpecColumn([string]$Table, $c) {
 # ── Verify helpers ───────────────────────────────────────────────────────────────────────────────────────────────
 $AttrType = @{ Str = 'String'; Memo = 'Memo'; Date = 'DateTime'; DateTime = 'DateTime'; Int = 'Integer'; Bool = 'Boolean'; Money = 'Money'; Local = 'Picklist'; Lookup = 'Lookup' }
 
+# Dataverse creates a read-only <name>_base column (the amount in the base currency) for every Money column. They are platform-generated,
+# not specification drift: the negative check lists exactly the _base partner of each Money column the specification declares.
+function Get-MoneyBaseColumns($Columns) { @($Columns | Where-Object { $_.K -eq 'Money' } | ForEach-Object { "$($_.N)_base" }) }
+
 function Read-TableChecks($t) {
     $table = $t.Name
     Write-Host "  -- $table" -ForegroundColor White
@@ -355,7 +359,7 @@ function Read-Checks {
         $hits = @($labelled | Where-Object { Test-RuleColumn -LogicalName $_.LogicalName -Label $_.DisplayName.UserLocalizedLabel.Label -Allowed $RenewalEngineRefAllowed })
         if ($hits.Count -gt 0) { Report 'FAIL' "$Renewal has rule-, schedule- or future-period-named column(s): $(($hits | ForEach-Object { $_.LogicalName }) -join ', ') (FR-21)" }
         else { Report 'OK' "$Renewal`: no rule, schedule or future-period column (only the two engine output reference columns)" }
-        $spec = @($RenewalColumns | ForEach-Object { $_.N })
+        $spec = @($RenewalColumns | ForEach-Object { $_.N }) + @(Get-MoneyBaseColumns $RenewalColumns)
         $extra = @($labelled | Where-Object { $_.LogicalName -notin $spec -and $_.LogicalName -ne 'sprk_name' -and $_.LogicalName -ne 'sprk_iprenewalid' -and $_.LogicalName -ne 'sprk_importbatchid' })
         if ($extra.Count -gt 0) { Report 'FAIL' "$Renewal has custom column(s) the specification does not list: $(($extra | ForEach-Object { $_.LogicalName }) -join ', ')" }
         else { Report 'OK' "$Renewal`: no custom column outside the specification" }
