@@ -4,7 +4,7 @@
   "howToExtend": [
     "The tables are exactly RecordOwnershipResolver.IpOwnerTables, which IpOwnerRoleGuardTests ties to the SpaarkeMaster sprk_ip* UserOwned entities, the IP tables in SecureChildLineage and the guard's pending list. Add or remove a table there first (an owner ruling), then here; the guard fails the build while they differ.",
     "'privilegeName' is the Read privilege's name from metadata (EntityDefinitions(LogicalName='x')/Privileges, PrivilegeType eq 'Read'). The casing follows the schema name. The script checks it against metadata and refuses a mismatch.",
-    "Then run, for the customer top business unit that holds 'Spaarke IP Users': scripts/Set-CustomerOwnerTeams.ps1 (dry run), then -Apply (owner go), then -Verify, and scripts/Set-IpPartySchema.ps1 -Verify.",
+    "Provisioning (task 038b): this file is not yet a declared role file of scripts/Set-CustomerOwnerTeams.ps1 or the control plane. 038b declares it once a published SpaarkeMaster release carries all 10 IP tables; then run, for the customer top business unit that holds 'Spaarke IP Users': scripts/Set-CustomerOwnerTeams.ps1 (dry run), then -Apply (owner go), then -Verify, and scripts/Set-IpPartySchema.ps1 -Verify. Until then a non-secure IP create refuses record_owner_ip_owner_team_unresolved; never make the team or role by hand.",
     "Never add a depth, an access type or a member here. The role grants Read at User (Basic) depth and nothing else; the team has no members, ever, and holds no other role. People read IP rows through IP User (held through 'Spaarke IP Users'), never through this role."
   ],
   "teamName": "Spaarke IP Record Owners",

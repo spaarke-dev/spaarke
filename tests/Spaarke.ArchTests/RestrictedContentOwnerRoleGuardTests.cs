@@ -124,26 +124,7 @@ public class RestrictedContentOwnerRoleGuardTests
         Depth: "Deep",
         HolderPrivilege: BillingAdminAuthorization.WriteRuleSetPrivilege);
 
-    /// <summary>
-    /// spaarke-ip-module-r1 task 038: the memberless IP owner team ("Spaarke IP Record Owners"), Read at Basic on exactly
-    /// <see cref="RecordOwnershipResolver.IpOwnerTables"/>; its own guard is <c>IpOwnerRoleGuardTests</c>. Never a hard-deny table
-    /// (another owner team's).
-    /// </summary>
-    internal static readonly DeclaredRole IpOwner = new(
-        "ip-owner-role.json",
-        IpRecordOwnerTeam.DefaultOwnerTeamName,
-        "the BFF's default",
-        RecordOwnershipResolver.IpOwnerTables,
-        "an IP owner table (RecordOwnershipResolver.IpOwnerTables)",
-        table => RecordOwnershipResolver.RestrictedContentTables.Contains(table, StringComparer.OrdinalIgnoreCase)
-            ? "a hard-deny table (the restricted-content role's)"
-            : null,
-        IpOwnerRoleName);
-
-    /// <summary>Task 038: the IP owner role's name, pinned as the other owner roles' are.</summary>
-    internal const string IpOwnerRoleName = "IP Record Owner";
-
-    internal static readonly DeclaredRole[] Declared = [RestrictedContent, CustomerConfiguration, BillingRuleReaders, IpOwner];
+    internal static readonly DeclaredRole[] Declared = [RestrictedContent, CustomerConfiguration, BillingRuleReaders];
 
     private static string LiveJson(DeclaredRole role) =>
         File.ReadAllText(Path.Combine(SourceScan.RepoRoot, "config", role.FileName));
@@ -359,7 +340,7 @@ public class RestrictedContentOwnerRoleGuardTests
             .SelectMany(r => JsonNode.Parse(LiveJson(r))!["tables"]!.AsArray().Select(e => Text(e!.AsObject(), "logicalName")))
             .ToArray();
         Assert.Equal(tables.Length, tables.Distinct(StringComparer.OrdinalIgnoreCase).Count());
-        Assert.Equal(3, Declared.Count(r => r.IsOwnerTeam)); // non-vacuity: the owner-table check covers the three owner roles
+        Assert.Equal(2, Declared.Count(r => r.IsOwnerTeam)); // non-vacuity: the owner-table check covers both owner roles
     }
 
     [Fact]

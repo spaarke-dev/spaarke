@@ -19,7 +19,8 @@ namespace Sprk.Bff.Api.Infrastructure.Dataverse;
 /// <see cref="RestrictedContentOwnerTeam.IdentifyAsync(IGenericEntityService, string, Guid, Guid?, CancellationToken)"/>.</item>
 /// </list>
 /// Its role ("IP Record Owner", Read at Basic on the IP tables) is <c>config/ip-owner-role.json</c>, provisioned by
-/// <c>scripts/Set-CustomerOwnerTeams.ps1</c> (H7c). The resolver checks the team's identity, not its role (design K8).
+/// <c>scripts/Set-CustomerOwnerTeams.ps1</c> (H7c) once task 038b declares the file; until then no environment has the team and
+/// a non-secure IP create refuses. The resolver checks the team's identity, not its role (design K8).
 /// </summary>
 /// <remarks>Component Justification (CLAUDE.md §11; design §9): (1) Existing — <see cref="RestrictedContentOwnerTeam"/> and
 /// <see cref="ProductContentOwnerTeam"/>. (2) Extension — reuses the walk, the status set and the identify logic; only the two
