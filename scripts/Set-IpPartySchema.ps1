@@ -145,8 +145,9 @@ $SystemAdminProfileId = '572329c1-a042-4e22-be47-367c6374ea45'
 
 # Role privileges. Core record tables: user-owned. Reference tables: organisation-owned (Read only, Global).
 $CoreTables = @($Family, $Right, 'sprk_iprightlink', $Inventor, $Link, $Ownership, 'sprk_iptrademarkclass', 'sprk_ipdesignitem', 'sprk_iprenewal')
-# Task 037b (b1): tables the BFF alone writes, as the application (IpWizardRunWriter). The IP roles hold Read (Deep) only, so a user reads a
-# run of a family they can read and never creates, changes or deletes one in Dataverse directly.
+# Task 037b (b1; uac-r2 pass 2 K7): tables the BFF alone writes AND reads, as the application (IpWizardRunWriter). The IP roles hold NO privilege
+# on them (each is asserted absent), so the stored inputs and member lists are never readable in Dataverse outside the BFF; family readers get a
+# run's status from a BFF read that rebuilds it from rows they can read (tracked on #4128).
 $ServerWrittenTables = @('sprk_ipwizardrun')
 $RefTables = @('sprk_countryregion_ref', 'sprk_ipfilingtype_ref', 'sprk_iplinktype_ref', 'sprk_ipstage_ref', 'sprk_ipclosedreason_ref')
 # The Create IP Right wizard binds the office, filing type and stage lookups, and Dataverse needs AppendTo on each bound target (0x80040220 without it).
@@ -429,7 +430,6 @@ function Get-WantedPrivileges([bool]$IsAdmin) {
             $p = $tp.Privs[$v]
             $want = $null
             if ($isCore -and $v -in $CoreVerbs) { $want = 'Deep' }
-            elseif ($isServerWritten -and $v -eq 'Read') { $want = 'Deep' }
             elseif (-not $isCore -and $v -eq 'Read' -and $t -in $RefTables) { $want = 'Global' }
             elseif (-not $isCore -and $v -eq 'AppendTo' -and $t -in $BindAppendToTables) { $want = 'Global' }
             elseif (-not $isCore -and $v -eq 'Write' -and $IsAdmin -and $t -eq 'sprk_ipfilingtype_ref') { $want = 'Global' }

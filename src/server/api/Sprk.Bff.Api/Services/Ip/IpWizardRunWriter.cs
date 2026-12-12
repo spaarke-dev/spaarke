@@ -141,7 +141,7 @@ internal sealed class IpWizardRunWriter
             // another family, or none, is the one NotBindable outcome, with nothing written.
             if (!await BasisBelongsToFamilyAsync(basis, start.FamilyId, ct).ConfigureAwait(false))
             {
-                _logger.LogWarning("IP wizard run id not bindable | RunId: {RunId} | FamilyId: {FamilyId}", start.RunId, start.FamilyId);
+                _logger.LogWarning("IP wizard run id not bindable | Run: {RunRef} | FamilyId: {FamilyId}", IpWizardRunTokenProtector.RunReference(start.RunId), start.FamilyId);
                 return new IpWizardRunStartResult(IpWizardRunStartOutcome.NotBindable, null, null);
             }
 
@@ -153,8 +153,8 @@ internal sealed class IpWizardRunWriter
             RecordOwnershipContext.ForChild(row) with { RequestedBy = RecordRequester.Of(start.RequestedBy) }, ct).ConfigureAwait(false);
         if (owner.IsRefused)
         {
-            _logger.LogWarning("IP wizard run not started: no owner | RunId: {RunId} | FamilyId: {FamilyId} | Code: {RefusalCode}",
-                start.RunId, start.FamilyId, owner.RefusalCode);
+            _logger.LogWarning("IP wizard run not started: no owner | Run: {RunRef} | FamilyId: {FamilyId} | Code: {RefusalCode}",
+                IpWizardRunTokenProtector.RunReference(start.RunId), start.FamilyId, owner.RefusalCode);
             return new IpWizardRunStartResult(IpWizardRunStartOutcome.OwnerRefused, null, owner.RefusalCode);
         }
         owner.ApplyTo(row);
@@ -173,8 +173,8 @@ internal sealed class IpWizardRunWriter
 
         var created = await FindAsync(start.RunId, ct).ConfigureAwait(false)
             ?? throw new InvalidOperationException("The wizard run was written, but its row could not be read back.");
-        _logger.LogInformation("IP wizard run started | RunId: {RunId} | FamilyId: {FamilyId} | Members: {MemberCount}",
-            start.RunId, start.FamilyId, start.MemberCount);
+        _logger.LogInformation("IP wizard run started | Run: {RunRef} | FamilyId: {FamilyId} | Members: {MemberCount}",
+            IpWizardRunTokenProtector.RunReference(start.RunId), start.FamilyId, start.MemberCount);
         return new IpWizardRunStartResult(IpWizardRunStartOutcome.Created, created, null);
     }
 
@@ -207,7 +207,7 @@ internal sealed class IpWizardRunWriter
             return new IpWizardRunStartResult(IpWizardRunStartOutcome.Existing, existing, null);
 
         // One outcome for another family, another basis, another action or changed inputs: the caller learns nothing about the row.
-        _logger.LogWarning("IP wizard run id not bindable | RunId: {RunId} | FamilyId: {FamilyId}", start.RunId, start.FamilyId);
+        _logger.LogWarning("IP wizard run id not bindable | Run: {RunRef} | FamilyId: {FamilyId}", IpWizardRunTokenProtector.RunReference(start.RunId), start.FamilyId);
         return new IpWizardRunStartResult(IpWizardRunStartOutcome.NotBindable, null, null);
     }
 
@@ -252,17 +252,24 @@ internal sealed class IpWizardRunWriter
         ArgumentNullException.ThrowIfNull(progress);
         if (string.IsNullOrEmpty(run.RowVersion))
             throw new ArgumentException("The run row was read without its row version.", nameof(run));
-        if (run.Status == IpWizardRunStatus.Completed)
+
+        // uac-r2 pass 2 (K1): decide from the writer's own read of the row, never from the row the caller passes (a forged or stale row
+        // cannot reopen a Completed run or name another row). The caller's row version still guards the write: a row changed since it was
+        // read is the same DBConcurrencyException as a conditional update that lost.
+        var stored = await FindAsync(run.RunId, ct).ConfigureAwait(false);
+        if (stored is null || stored.RowId != run.RowId)
+            throw new InvalidOperationException("The wizard run's row could not be read back.");
+        if (stored.Status == IpWizardRunStatus.Completed)
             throw new InvalidOperationException("A completed wizard run is final.");
-        if (progress.CompletedBy is { } completer && run.CompletedBy is { } held && completer != held)
-            throw new InvalidOperationException("A wizard run's completer is set once.");
+        if (!string.Equals(stored.RowVersion, run.RowVersion, StringComparison.Ordinal))
+            throw new DBConcurrencyException("The wizard run's row changed since it was read.");
         if (progress.CompletedBy == Guid.Empty)
             throw new ArgumentException("The completer is empty.", nameof(progress));
         if (progress.Status == IpWizardRunStatus.Unknown || !Enum.IsDefined(progress.Status))
             throw new ArgumentException("The status is not a run status.", nameof(progress));
-        if (progress.CreatedCount < 0 || progress.CreatedCount > run.MemberCount)
+        if (progress.CreatedCount < 0 || progress.CreatedCount > stored.MemberCount)
             throw new ArgumentException("The created count is outside the run's members.", nameof(progress));
-        if (progress.Attempts < run.Attempts)
+        if (progress.Attempts < stored.Attempts)
             throw new ArgumentException("The attempt count never goes down.", nameof(progress));
         if (progress.StatusReason is { } reason && !ReasonCode.IsMatch(reason))
             throw new ArgumentException("The status reason is not a reason code.", nameof(progress));
@@ -279,14 +286,17 @@ internal sealed class IpWizardRunWriter
         };
         if (progress.MembersJson is { } json)
             fields[MembersColumn] = json;
-        if (progress.CompletedBy is { } by && run.CompletedBy is null)
+        // uac-r2 pass 2 (F4-a): the completer is stamped only when the run reaches Completed, and only when that person is not the starter.
+        // "Set once" follows from Completed being final; a non-Completed progress naming another person (a stalled Completing run retried
+        // by a third person who passed the gate) is not refused and stamps nothing.
+        if (progress.Status == IpWizardRunStatus.Completed && progress.CompletedBy is { } by && by != stored.RequestedBy)
             fields[CompletedByColumn] = new EntityReference(SystemUserTable, by);
         if (progress.Status == IpWizardRunStatus.Completed)
             fields[CompletedOnColumn] = _time.GetUtcNow().UtcDateTime;
 
-        await _entities.UpdateIfRowVersionMatchesAsync(Table, run.RowId, run.RowVersion, fields, ct).ConfigureAwait(false);
-        _logger.LogInformation("IP wizard run progress | RunId: {RunId} | Status: {Status} | Created: {CreatedCount}/{MemberCount}",
-            run.RunId, progress.Status, progress.CreatedCount, run.MemberCount);
+        await _entities.UpdateIfRowVersionMatchesAsync(Table, stored.RowId, stored.RowVersion!, fields, ct).ConfigureAwait(false);
+        _logger.LogInformation("IP wizard run progress | Run: {RunRef} | Status: {Status} | Created: {CreatedCount}/{MemberCount}",
+            IpWizardRunTokenProtector.RunReference(stored.RunId), progress.Status, progress.CreatedCount, stored.MemberCount);
     }
 
     // =====================================================================================

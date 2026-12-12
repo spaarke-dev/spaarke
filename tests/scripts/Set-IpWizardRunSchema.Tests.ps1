@@ -103,7 +103,7 @@ Describe 'the script is safe by default' {
     }
 }
 
-Describe 'IP roles: Read only on the run table (the BFF writes it as the application)' {
+Describe 'IP roles: no privilege on the run table (the BFF reads and writes it as the application; uac-r2 pass 2 K7)' {
     BeforeAll {
         $pt = $null; $pe = $null
         $past = [System.Management.Automation.Language.Parser]::ParseFile($script:PartySchema, [ref]$pt, [ref]$pe)
@@ -118,9 +118,9 @@ Describe 'IP roles: Read only on the run table (the BFF writes it as the applica
         $script:PartyVars['ServerWrittenTables'] | Should -Match "'sprk_ipwizardrun'"
         $script:PartyVars['CoreTables'] | Should -Not -Match 'sprk_ipwizardrun'
     }
-    It 'grants a server-written table Read (Deep) and nothing else' {
-        $script:PartyText | Should -Match "elseif \(\`$isServerWritten -and \`$v -eq 'Read'\) \{ \`$want = 'Deep' \}"
-        ([regex]::Matches($script:PartyText, '\$isServerWritten -and')).Count | Should -Be 1
+    It 'grants a server-written table nothing: every privilege on it is asserted absent' {
+        $script:PartyText | Should -Not -Match "isServerWritten -and \`$v"
+        $script:PartyText | Should -Match '\(\$isCore -or \$isServerWritten\) -and \$tp.Ownership'
     }
 }
 

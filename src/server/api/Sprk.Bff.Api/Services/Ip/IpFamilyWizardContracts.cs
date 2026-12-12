@@ -19,7 +19,20 @@ namespace Sprk.Bff.Api.Services.Ip;
 /// token (task 037b).</param>
 public sealed record IpFamilyWizardRequest(
     Guid? BasisRightId, string? Action, IReadOnlyList<IpFamilyWizardMemberRequest>? Members, string? RunId = null, Guid? MatterId = null,
-    string? RunToken = null);
+    string? RunToken = null)
+{
+    // uac-r2 pass 2 (K3): a printed request (any log or exception message that formats it) never carries the run token.
+    private bool PrintMembers(System.Text.StringBuilder builder)
+    {
+        builder.Append("BasisRightId = ").Append(BasisRightId)
+            .Append(", Action = ").Append(Action)
+            .Append(", Members = ").Append(Members?.Count)
+            .Append(", RunId = ").Append(RunId)
+            .Append(", MatterId = ").Append(MatterId)
+            .Append(", RunToken = ").Append(RunToken is null ? "null" : IpWizardBindRequest.Redacted);
+        return true;
+    }
+}
 
 /// <summary>One member the user asks for.</summary>
 /// <param name="Office">The office's ST.3 code (e.g. <c>US</c>).</param>
@@ -78,7 +91,23 @@ public sealed record IpFamilyWizardPreview(
     IReadOnlyList<IpFamilyWizardMemberPreview> Members,
     IReadOnlyList<IpWizardNotice> Warnings,
     string RunToken,
-    DateTimeOffset RunTokenExpiresOn);
+    DateTimeOffset RunTokenExpiresOn)
+{
+    // uac-r2 pass 2 (K3): a printed preview never carries the run token.
+    private bool PrintMembers(System.Text.StringBuilder builder)
+    {
+        builder.Append("RunId = ").Append(RunId)
+            .Append(", BasisRightId = ").Append(BasisRightId)
+            .Append(", FamilyId = ").Append(FamilyId)
+            .Append(", Action = ").Append(Action)
+            .Append(", MatterId = ").Append(MatterId)
+            .Append(", Members = ").Append(Members.Count)
+            .Append(", Warnings = ").Append(Warnings.Count)
+            .Append(", RunToken = ").Append(IpWizardBindRequest.Redacted)
+            .Append(", RunTokenExpiresOn = ").Append(RunTokenExpiresOn);
+        return true;
+    }
+}
 
 /// <summary>One member of the preview.</summary>
 /// <param name="Index">Its position in the request (0-based).</param>

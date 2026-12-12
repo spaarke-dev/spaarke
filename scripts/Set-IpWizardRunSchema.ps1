@@ -15,7 +15,7 @@
 
     Access: a child of the family (sprk_regardingipfamily, the family stamp; SecureChildLineage), owned through the ownership
     resolver (a run of a walled family is owned by the Secure Record Owners team). Never externally visible. The IP roles hold
-    Read only on this table (Set-IpPartySchema.ps1 $ServerWrittenTables): every write is the BFF's, as the application.
+    no privilege on this table (Set-IpPartySchema.ps1 $ServerWrittenTables; uac-r2 pass 2 K7): every read and write is the BFF's, as the application.
 
     What it never holds: a title, a name, a claim, an abstract or any free text (ADR-015): ids, codes, dates, counts and statuses
     only. No landing columns (a run is never imported). No owner, access or secure column. What it never creates: a plugin, a

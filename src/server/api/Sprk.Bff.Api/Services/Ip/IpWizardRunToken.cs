@@ -119,6 +119,16 @@ internal static class IpWizardRunInputs
     }
 }
 
+/// <summary>Task 037b (b2a; uac-r2 pass 2 K3): an issued run token and when it stops binding. Printed with the token redacted.</summary>
+internal sealed record IpWizardIssuedRunToken(string Token, DateTimeOffset ExpiresOn)
+{
+    private bool PrintMembers(StringBuilder builder)
+    {
+        builder.Append("Token = ").Append(IpWizardBindRequest.Redacted).Append(", ExpiresOn = ").Append(ExpiresOn);
+        return true;
+    }
+}
+
 /// <summary>Task 037b (b2a): what a run token carries. No person, name or record content.</summary>
 /// <param name="Version">The payload version (<see cref="IpWizardRunTokenProtector.PayloadVersion"/>).</param>
 /// <param name="RunId">The run id the server minted.</param>
@@ -167,12 +177,12 @@ internal sealed class IpWizardRunTokenProtector
     }
 
     /// <summary>The token for <paramref name="payload"/>, valid for <see cref="Lifetime"/> from now, and when it stops binding.</summary>
-    internal (string Token, DateTimeOffset ExpiresOn) Issue(IpWizardRunTokenPayload payload)
+    internal IpWizardIssuedRunToken Issue(IpWizardRunTokenPayload payload)
     {
         ArgumentNullException.ThrowIfNull(payload);
         var bytes = JsonSerializer.SerializeToUtf8Bytes(payload);
         var expiresOn = _time.GetUtcNow() + Lifetime;
-        return (Base64Url.EncodeToString(_protector.Protect(bytes, expiresOn)), expiresOn);
+        return new IpWizardIssuedRunToken(Base64Url.EncodeToString(_protector.Protect(bytes, expiresOn)), expiresOn);
     }
 
     /// <summary>

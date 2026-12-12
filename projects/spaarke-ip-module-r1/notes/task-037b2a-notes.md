@@ -131,3 +131,17 @@ No caller Create check on `sprk_event`: the job writes the Action app-only with 
   - the person-B replay test.
 - **Fail-before for the preview.** The old preview has no `RunToken`, so the contract test cannot compile against it, and its echo assertion is the behaviour removed.
 - `dotnet build src/server/api/Sprk.Bff.Api/`: 0 errors. `dotnet format whitespace --verify-no-changes` is clean on every changed `.cs` file.
+
+## Pass-2 fix round (uac-r2 b1 + b2a pass 2, verdict FIX)
+
+| Item | Change |
+|---|---|
+| F4-a | `IpWizardRunWriter.UpdateProgressAsync` stamps `sprk_completedbyid` only when the progress is Completed AND the person is not the starter; a non-Completed progress naming another person is no longer refused (a third person may retry a stalled Completing run). "Set once" follows from Completed being final. |
+| K1 | `UpdateProgressAsync` re-reads the row (`FindAsync`) and decides from that read: a forged or stale row cannot reopen a Completed run. The caller's row version must still equal the stored one (else `DBConcurrencyException`). ArchTest pin: `UpdateProgressAsync` is referenced only by the writer itself (b2b adds the commit; b2c and the run job later, each with uac-r2 sign-off), with a must-fire control. |
+| F3-a | The binding test's engine double can answer Known naming another run, family or intent; one must-fire case each. |
+| F3-b | The gate test's probe double keys rights by (entity set, record id). New must-fire cases: Write on the basis but not the family; Read+AppendTo on another right but not the basis; no `prvCreatesprk_ipright`; AppendTo on another matter but not the given one. |
+| K3 | `IpFamilyWizardRequest` and `IpFamilyWizardPreview` print the run token redacted; `IpWizardRunTokenProtector.Issue` returns `IpWizardIssuedRunToken`, printed redacted. Test. |
+| K7 | The IP roles hold no privilege on `sprk_ipwizardrun` (`Set-IpPartySchema.ps1`: the table stays in `$ServerWrittenTables`, so every privilege on it is asserted absent). The SpaarkeMaster role XMLs never listed it. The Secure Record Owners team keeps Read (an owner team needs it to own secure rows). Family readers get run status from a BFF read (b3 or later), tracked on #4128. Pester pin updated. |
+| Nits | Doubled summary in the gate fixed; writer logs carry `RunReference`, never the run id (log test asserts it). `InputsHash.Of` is NOT made private: a nested type's private member is unreachable from `IpWizardRunInputs.HashOf`, so this is left to b2b's K4 `BoundRun` factory, which replaces the free-standing factory. |
+
+Results: filtered run (writer, binding, wizard contract, walled items, inputs) 124/124; Pester `Set-IpWizardRunSchema.Tests.ps1` 17/17. Mutation, one rule at a time where checked: the writer deciding from the passed row fails the forged-row test; the old completer rule fails the starter test; dropping the engine run/family/intent comparisons fails exactly the three new engine cases; dropping `prvCreatesprk_ipright` from the privilege list and aiming the matter check at another record both fail the gate theory.

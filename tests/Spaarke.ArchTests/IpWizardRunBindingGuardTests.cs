@@ -50,6 +50,7 @@ public class IpWizardRunBindingGuardTests
     internal static readonly MemberSig Issue = Sig(Protector, "Issue", "Sprk.Bff.Api.Services.Ip.IpWizardRunTokenPayload");
     internal static readonly MemberSig FindAsync = Sig(Writer, "FindAsync", Guid, Ct);
     internal static readonly MemberSig StartAsync = Sig(Writer, "StartAsync", "Sprk.Bff.Api.Services.Ip.IpWizardRunStart", Ct);
+    internal static readonly MemberSig UpdateProgressAsync = Sig(Writer, "UpdateProgressAsync", "Sprk.Bff.Api.Services.Ip.IpWizardRunRow", "Sprk.Bff.Api.Services.Ip.IpWizardRunProgress", Ct);
 
     /// <summary>One pinned member: the methods allowed to reference it, whether each of them must (a rename check), and a type whose own
     /// methods may also reference it (the writer's internal use of its own lookup).</summary>
@@ -64,6 +65,9 @@ public class IpWizardRunBindingGuardTests
         new(Issue, new HashSet<MemberSig> { PreviewAsync }, CallersMustReference: true),
         new(FindAsync, new HashSet<MemberSig> { BindRunAsync }, CallersMustReference: true, OwnType: Writer),
         new(StartAsync, new HashSet<MemberSig> { BindRunAsync }, CallersMustReference: false, OwnType: Writer),
+        // uac-r2 pass 2 (K1): the run row's progress is written only by the writer itself and the commit path (b2b adds it; b2c and the
+        // run job are added with uac-r2's sign-off). The writer decides from its own read of the row, never from the row it is handed.
+        new(UpdateProgressAsync, new HashSet<MemberSig>(), CallersMustReference: false, OwnType: Writer),
     ];
 
     /// <summary><see cref="Pins"/> plus <c>VerifyAsync</c> of every type of <paramref name="module"/> that implements the engine question
@@ -166,6 +170,7 @@ public class IpWizardRunBindingGuardTests
     [InlineData(nameof(IpWizardRunBindingGuardControlFixtures.ForeignIssue), "Issue")]
     [InlineData(nameof(IpWizardRunBindingGuardControlFixtures.ForeignFind), "FindAsync")]
     [InlineData(nameof(IpWizardRunBindingGuardControlFixtures.ForeignStart), "StartAsync")]
+    [InlineData(nameof(IpWizardRunBindingGuardControlFixtures.ForeignProgress), "UpdateProgressAsync")]
     public void FiresOnAHandleTouchedOutsideItsPins(string fixture, string target)
     {
         using var module = Controls();
@@ -313,6 +318,8 @@ internal static class IpWizardRunBindingGuardControlFixtures
     internal static Task<IpWizardRunRow?> ForeignFind(IpWizardRunWriter runs) => runs.FindAsync(System.Guid.Empty, CancellationToken.None);
 
     internal static Task<IpWizardRunStartResult> ForeignStart(IpWizardRunWriter runs, IpWizardRunStart start) => runs.StartAsync(start, CancellationToken.None);
+
+    internal static Task ForeignProgress(IpWizardRunWriter runs, IpWizardRunRow run, IpWizardRunProgress progress) => runs.UpdateProgressAsync(run, progress, CancellationToken.None);
 
     /// <summary>An implementer of the engine question: a call on it is pinned like a call on the interface.</summary>
     internal sealed class FixtureConfirmation : IEngineRunConfirmation

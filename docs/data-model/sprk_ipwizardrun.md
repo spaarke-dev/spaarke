@@ -17,7 +17,7 @@ One row is **one family wizard commit run**: the server's record of what a user 
 
 ### Who writes it
 
-Only the BFF, as the application, through `IpWizardRunWriter`. The create-rules registry refuses every generic create, update and delete of the table (`CreatedOnlyByItsWriter`), Repair never sweeps it, and no field mapping is applied to it. The IP roles hold **Read (Deep) only** (`scripts/Set-IpPartySchema.ps1`, `$ServerWrittenTables`). Plugins are not used (ADR-002).
+Only the BFF, as the application, through `IpWizardRunWriter`. The create-rules registry refuses every generic create, update and delete of the table (`CreatedOnlyByItsWriter`), Repair never sweeps it, and no field mapping is applied to it. The IP roles hold **no privilege** on it (`scripts/Set-IpPartySchema.ps1`, `$ServerWrittenTables`; uac-r2 pass 2 K7): the stored inputs and member lists are read only by the BFF, and a family reader sees a run's status through a BFF read rebuilt from rows they can read (tracked on #4128). The Secure Record Owners team keeps Read (`config/secure-record-owner-role.json`): an owner team needs it to own secure rows. Plugins are not used (ADR-002).
 
 ### What it never holds
 

@@ -58,12 +58,16 @@ public sealed class IpWizardRunBindingTests
     private readonly Mock<IGenericEntityService> _entities = new(MockBehavior.Strict);
     private readonly FakeEngine _engine = new();
     private readonly List<Entity> _runRows = [];
-    private readonly Dictionary<string, AccessRights> _rights = new(StringComparer.Ordinal)
+    /// <summary>The caller's rights per (entity set, record) (uac-r2 pass 2, F3-b): a check aimed at the wrong record gets None.</summary>
+    private readonly Dictionary<(string Set, Guid Id), AccessRights> _rights = new()
     {
-        ["sprk_ipfamilies"] = AccessRights.Read | AccessRights.Write | AccessRights.AppendTo,
-        ["sprk_iprights"] = AccessRights.Read | AccessRights.AppendTo,
-        ["sprk_matters"] = AccessRights.Read | AccessRights.AppendTo,
+        [("sprk_ipfamilies", FamilyId)] = AccessRights.Read | AccessRights.Write | AccessRights.AppendTo,
+        [("sprk_iprights", BasisId)] = AccessRights.Read | AccessRights.AppendTo,
+        [("sprk_matters", MatterId)] = AccessRights.Read | AccessRights.AppendTo,
     };
+    private static readonly Guid MatterId = Guid.Parse("037b2a00-0000-4000-8000-0000000000d1");
+    private static readonly Guid OtherMatterId = Guid.Parse("037b2a00-0000-4000-8000-0000000000d2");
+    private static readonly Guid OtherRightId = Guid.Parse("037b2a00-0000-4000-8000-0000000000e2");
     private readonly Dictionary<Guid, Entity> _users = [];
     private readonly HashSet<Guid> _faultingUsers = [];
     private readonly LineLogger _log = new();
@@ -74,8 +78,8 @@ public sealed class IpWizardRunBindingTests
         _probe = new Mock<CallerRecordAccessProbe>(MockBehavior.Loose, new HttpClient(), new ConfigurationBuilder().Build(),
             NullLogger<CallerRecordAccessProbe>.Instance, null!, null!);
         _probe.Setup(p => p.GetCallerRightsAsync(It.IsAny<string?>(), It.IsAny<string>(), It.IsAny<Guid>(), It.IsAny<CancellationToken>()))
-            .ReturnsAsync((string? token, string set, Guid _, CancellationToken _) =>
-                token == CallerToken && _rights.TryGetValue(set, out var r) ? r : AccessRights.None);
+            .ReturnsAsync((string? token, string set, Guid id, CancellationToken _) =>
+                token == CallerToken && _rights.TryGetValue((set, id), out var r) ? r : AccessRights.None);
         _probe.Setup(p => p.CallerHoldsPrivilegeAsync(CallerToken, It.IsAny<string>(), It.IsAny<CancellationToken>())).ReturnsAsync(true);
         _probe.Setup(p => p.GetCallerSystemUserIdAsync(CallerToken, It.IsAny<CancellationToken>())).ReturnsAsync(CallerId);
 
@@ -106,7 +110,7 @@ public sealed class IpWizardRunBindingTests
         _log.For<IpWizardRunBinding>());
 
     private static IpWizardGateSubject Subject(Guid? approver = null) =>
-        new(FamilyId, BasisId, Guid.Parse("037b2a00-0000-4000-8000-0000000000d1"), approver is { } a ? [a] : [ApproverId], []);
+        new(FamilyId, BasisId, MatterId, approver is { } a ? [a] : [ApproverId], []);
 
     /// <summary>A real inputs hash (the only kind there is, K3): the server's hash of a one-member request at <paramref name="office"/>.</summary>
     private static IpWizardRunInputs.InputsHash HashFor(string office)
@@ -191,6 +195,7 @@ public sealed class IpWizardRunBindingTests
         "inputs drift", "a raw GUID with no token and no engine intent", "a token and an engine run", "an unknown engine run",
         "another intent on the same run", "a decided intent", "an engine run with no intent", "a run row bound to another family",
         "a token protected under another purpose", "an engine run for another basis right", "an engine run whose intent proposes another action",
+        "an engine answer naming another run", "an engine answer naming another family", "an engine answer naming another intent",
     };
 
     private IpWizardBindRequest RunCase(string because)
@@ -228,6 +233,16 @@ public sealed class IpWizardRunBindingTests
             case "an engine run whose intent proposes another action":
                 _engine.WizardAction = "divisional";
                 return ByEngine(EngineRun, OpenIntent);
+            // uac-r2 pass 2 (F3-a): each comparison of the engine answer, on its own.
+            case "an engine answer naming another run":
+                _engine.AnswerRunId = Guid.NewGuid();
+                return ByEngine(EngineRun, OpenIntent);
+            case "an engine answer naming another family":
+                _engine.AnswerFamilyId = Guid.NewGuid();
+                return ByEngine(EngineRun, OpenIntent);
+            case "an engine answer naming another intent":
+                _engine.AnswerIntentId = Guid.NewGuid();
+                return ByEngine(EngineRun, OpenIntent);
             default: throw new ArgumentOutOfRangeException(nameof(because));
         }
     }
@@ -258,18 +273,36 @@ public sealed class IpWizardRunBindingTests
         "an unverifiable wall", "a disabled caller", "an external caller", "an approver no longer allowed to read the family",
         "an approver who is disabled", "an approver who is an application user", "an approver whose check faults", "no caller token",
         "no Read on the basis right (AppendTo only)", "a contact approver", "a team approver", "an approver whose systemuser read faults",
+        "Write on the basis right but not on the family", "Read and AppendTo on another right but not the basis", "no prvCreatesprk_ipright",
+        "AppendTo on another matter but not the given one",
     };
 
     private IpWizardBindRequest GateCase(string because, IpWizardBindRequest valid)
     {
         switch (because)
         {
-            case "no Write on the family": _rights["sprk_ipfamilies"] = AccessRights.Read | AccessRights.AppendTo; break;
-            case "no AppendTo on the basis right": _rights["sprk_iprights"] = AccessRights.Read; break;
+            case "no Write on the family": _rights[("sprk_ipfamilies", FamilyId)] = AccessRights.Read | AccessRights.AppendTo; break;
+            case "no AppendTo on the basis right": _rights[("sprk_iprights", BasisId)] = AccessRights.Read; break;
             case "no Create privilege":
                 _probe.Setup(p => p.CallerHoldsPrivilegeAsync(CallerToken, "prvCreatesprk_iprightlink", It.IsAny<CancellationToken>())).ReturnsAsync(false);
                 break;
-            case "no AppendTo on the matter": _rights["sprk_matters"] = AccessRights.Read; break;
+            case "no AppendTo on the matter": _rights[("sprk_matters", MatterId)] = AccessRights.Read; break;
+            // uac-r2 pass 2 (F3-b): each check aimed at its own record and privilege.
+            case "Write on the basis right but not on the family":
+                _rights[("sprk_ipfamilies", FamilyId)] = AccessRights.Read | AccessRights.AppendTo;
+                _rights[("sprk_iprights", BasisId)] = AccessRights.Read | AccessRights.AppendTo | AccessRights.Write;
+                break;
+            case "Read and AppendTo on another right but not the basis":
+                _rights[("sprk_iprights", BasisId)] = AccessRights.None;
+                _rights[("sprk_iprights", OtherRightId)] = AccessRights.Read | AccessRights.AppendTo;
+                break;
+            case "no prvCreatesprk_ipright":
+                _probe.Setup(p => p.CallerHoldsPrivilegeAsync(CallerToken, "prvCreatesprk_ipright", It.IsAny<CancellationToken>())).ReturnsAsync(false);
+                break;
+            case "AppendTo on another matter but not the given one":
+                _rights[("sprk_matters", MatterId)] = AccessRights.Read;
+                _rights[("sprk_matters", OtherMatterId)] = AccessRights.Read | AccessRights.AppendTo;
+                break;
             case "a walled caller": _wall = new SecureShareWallDecision(SecureShareWallOutcome.Walled, [Guid.NewGuid()]); break;
             case "an unverifiable wall": _wall = new SecureShareWallDecision(SecureShareWallOutcome.Unverifiable, [], "fault"); break;
             case "a disabled caller": _users[CallerId] = Person(CallerId, disabled: true); break;
@@ -288,7 +321,7 @@ public sealed class IpWizardRunBindingTests
                     .ReturnsAsync(NotificationRecipientDecision.Unverified);
                 break;
             case "no caller token": return valid with { CallerToken = null };
-            case "no Read on the basis right (AppendTo only)": _rights["sprk_iprights"] = AccessRights.AppendTo; break;
+            case "no Read on the basis right (AppendTo only)": _rights[("sprk_iprights", BasisId)] = AccessRights.AppendTo; break;
             case "a contact approver": return valid with { Subject = valid.Subject with { ApproverContactIds = [ContactId] } };
             case "a team approver": return valid with { Subject = valid.Subject with { ApproverUserIds = [TeamId] } };
             case "an approver whose systemuser read faults":
@@ -350,6 +383,19 @@ public sealed class IpWizardRunBindingTests
     }
 
     [Fact]
+    public void TheWizardRequest_ThePreview_AndAnIssuedToken_PrintWithTheRunTokenRedacted()
+    {
+        // uac-r2 pass 2 (K3).
+        var issued = Tokens().Issue(new IpWizardRunTokenPayload(IpWizardRunTokenProtector.PayloadVersion, RunId, FamilyId, BasisId, Action, InputsHash.Value));
+        var request = new IpFamilyWizardRequest(BasisId, Action, [new IpFamilyWizardMemberRequest("US")], RunToken: issued.Token);
+        var preview = new IpFamilyWizardPreview(RunId.ToString("D"), BasisId, FamilyId, Action, null, [], [], issued.Token, issued.ExpiresOn);
+
+        foreach (var printed in new[] { request.ToString(), preview.ToString(), issued.ToString() })
+            printed.Should().NotContain(issued.Token).And.Contain(IpWizardBindRequest.Redacted);
+        request.Should().Be(request with { }, "equality is unchanged");
+    }
+
+    [Fact]
     public void ABindRequest_PrintsWithBothTokensRedacted()
     {
         // uac-r2 b2a review K4.
@@ -365,7 +411,7 @@ public sealed class IpWizardRunBindingTests
     [Fact]
     public async Task BindAsync_AGateFailureWithAnEngineHandle_NeverAsksTheEngine()
     {
-        _rights["sprk_ipfamilies"] = AccessRights.Read;
+        _rights[("sprk_ipfamilies", FamilyId)] = AccessRights.Read;
 
         var result = await Binding().BindAsync(ByEngine(EngineRun, OpenIntent), CancellationToken.None);
 
@@ -445,11 +491,18 @@ public sealed class IpWizardRunBindingTests
         /// <summary>The wizard action the intent proposes (another one: uac-r2 b2a pass 2, F4).</summary>
         public string WizardAction { get; set; } = Action;
 
+        /// <summary>Answer Known naming another run, family or intent than asked (uac-r2 pass 2, F3-a); null echoes what was asked.</summary>
+        public Guid? AnswerRunId { get; set; }
+
+        public Guid? AnswerFamilyId { get; set; }
+
+        public Guid? AnswerIntentId { get; set; }
+
         public Task<EngineRunConfirmationResult> VerifyAsync(Guid runId, Guid familyId, Guid intentId, CancellationToken ct)
         {
             Asked.Add((runId, familyId, intentId));
             return Task.FromResult(runId == EngineRun && familyId == FamilyId && intentId == OpenIntent
-                ? new EngineRunConfirmationResult.Known(runId, Guid.NewGuid(), RightId, familyId, intentId, WizardAction)
+                ? new EngineRunConfirmationResult.Known(AnswerRunId ?? runId, Guid.NewGuid(), RightId, AnswerFamilyId ?? familyId, AnswerIntentId ?? intentId, WizardAction)
                 : EngineRunConfirmationResult.NotKnown);
         }
     }

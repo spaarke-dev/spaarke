@@ -68,10 +68,10 @@ internal class IpWizardCallerGate
     internal const string MatterEntitySet = "sprk_matters";
     internal const string FamilyTable = IpFamilyInvariant.FamilyTable;
 
-    /// <summary>The Create privileges the caller must hold: the member rights (commit) and their links (the run's job writes them for the caller).</summary>
     /// <summary>The reason code of an approver who is not an eligible user (a disabled, external or application user, a team, a contact).</summary>
     internal const string ApproverNotEligible = "approver_not_eligible";
 
+    /// <summary>The Create privileges the caller must hold: the member rights (commit) and their links (the run's job writes them for the caller).</summary>
     internal static readonly IReadOnlyList<string> CreatePrivileges = ["prvCreatesprk_ipright", "prvCreatesprk_iprightlink"];
 
     private static readonly string[] SystemUserColumns = ["isdisabled", "accessmode", "applicationid", "sprk_isexternal"];
