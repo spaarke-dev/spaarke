@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Text.Json;
 using System.Text.RegularExpressions;
+using Microsoft.AspNetCore.Http.HttpResults;
 using ModelContextProtocol.Protocol;
 using Sprk.Bff.Api.Api.Filters;
 using Sprk.Bff.Api.Api.FieldMappings;
@@ -12,8 +13,10 @@ using Sprk.Bff.Api.Infrastructure.ExternalAccess;
 using Sprk.Bff.Api.Models.Ai.RecordSearch;
 using Sprk.Bff.Api.Models.Ai.SemanticSearch;
 using Sprk.Bff.Api.Services.Dataverse.FieldMapping;
+using Sprk.Bff.Api.Services.RecordCreation;
 using Sprk.Bff.Api.Services.Records;
 using Sprk.Bff.Api.Services.Signals;
+using Sprk.Bff.Api.Services.Workspace;
 
 namespace Sprk.Bff.Api.Api.Mcp.LegalOperations.Records;
 
@@ -447,6 +450,176 @@ internal static class RecordToolSupport
     /// <summary>The size of <paramref name="result"/> as the MCP wire writes it, in UTF-8 bytes.</summary>
     internal static int WireBytes(CallToolResult result) =>
         System.Text.Encoding.UTF8.GetByteCount(JsonSerializer.Serialize(result, ModelContextProtocol.McpJsonUtilities.DefaultOptions));
+
+    // ---- staged files (task 024, FR-02) ----------------------------------------------------------------------------------------------
+
+    /// <summary><c>reasonCode</c> of more than <see cref="RecordDraftStore.MaxFiles"/> files (the store's own code).</summary>
+    internal const string FilesTooManyReasonCode = RecordDraftStore.TooManyFilesReasonCode;
+
+    /// <summary><c>reasonCode</c> of a file over 10 MB or a set over 30 MB, decoded (the store's own code).</summary>
+    internal const string FilesTooLargeReasonCode = RecordDraftStore.FilesTooLargeReasonCode;
+
+    /// <summary><c>reasonCode</c> of a file whose extension or declared content type is not on the pre-fill allow-list.</summary>
+    internal const string FileTypeNotAllowedReasonCode = "record.file_type_not_allowed";
+
+    /// <summary><c>reasonCode</c> of a file whose content is not base64 (or decodes to nothing).</summary>
+    internal const string FileInvalidReasonCode = "record.file_invalid";
+
+    /// <summary>The longest file name accepted, in characters.</summary>
+    internal const int MaxFileNameChars = 255;
+
+    /// <summary>One file as the call sent it: its name, declared content type (empty when none) and base64 content. Never logged.</summary>
+    internal sealed record StagedFileArgument(string Name, string ContentType, string Content);
+
+    /// <summary>
+    /// Checks and decodes the files of a create call against FR-02, in the FR-02 order (closed): more than 5 files is
+    /// <see cref="FilesTooManyReasonCode"/>; a file over 10 MB or a set over 30 MB decoded is <see cref="FilesTooLargeReasonCode"/>
+    /// (measured from the base64 length before anything is decoded, and again after); an extension or content type outside
+    /// <c>.pdf .docx .xlsx .eml</c> is <see cref="FileTypeNotAllowedReasonCode"/>; content that is not base64, or decodes to nothing, is
+    /// <see cref="FileInvalidReasonCode"/>. The per-file rule is the Console's (<see cref="PreFillStagedFile.ValidateStagedFiles"/>,
+    /// one rule). Returns the error, or <c>null</c> with the decoded files. Messages name files by position, never by name (ADR-015).
+    /// </summary>
+    internal static McpToolError? CheckFiles(IReadOnlyList<StagedFileArgument> files, out IReadOnlyList<RecordDraftFileInput> decoded)
+    {
+        decoded = [];
+        if (files.Count > RecordDraftStore.MaxFiles)
+        {
+            return new McpToolError(
+                FilesTooManyReasonCode,
+                $"At most {RecordDraftStore.MaxFiles} files can be attached to one draft; {files.Count} were sent. Send fewer files.",
+                StatusCodes.Status400BadRequest);
+        }
+
+        // Size first, from the base64 length (exact for well-formed base64): a set over the limits is refused before it is decoded.
+        if (OverSizeLimits(files.Select(f => Base64DecodedLength(f.Content)).ToList()))
+        {
+            return TooLarge();
+        }
+
+        var bytes = files.Select(f => TryDecodeBase64(f.Content)).ToList();
+        if (OverSizeLimits(bytes.Select(b => (long)(b?.Length ?? 0)).ToList()))
+        {
+            return TooLarge();
+        }
+
+        // The Console's per-file rule (extension, declared content type, size). A file that did not decode is checked on its name and type
+        // only (a one-byte placeholder), so the type refusal comes before the content refusal, as FR-02 orders them.
+        var problems = PreFillStagedFile.ValidateStagedFiles(
+            [.. files.Select((f, i) => new PreFillStagedFile(f.Name, f.ContentType, bytes[i] is { Length: > 0 } b ? b : PlaceholderContent))]);
+        if (problems.FirstOrDefault(p => p.Refusal is PreFillFileRefusal.TypeNotAllowed or PreFillFileRefusal.ContentTypeNotAllowed) is { } type)
+        {
+            // Same code for both (FR-02), but different words: a model that sent a right extension with a wrong or generic content type
+            // (application/octet-stream is common) must be told to fix the contentType, not to leave the file out.
+            return new McpToolError(
+                FileTypeNotAllowedReasonCode,
+                type.Refusal == PreFillFileRefusal.ContentTypeNotAllowed
+                    ? $"File {type.Index + 1} has a contentType that is not accepted. The accepted content types are application/pdf, "
+                      + "application/vnd.openxmlformats-officedocument.wordprocessingml.document, "
+                      + "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet and message/rfc822. "
+                      + "Send the call again with the right contentType for that file, or leave contentType out."
+                    : $"File {type.Index + 1} is not a type that can be attached. Only PDF, DOCX, XLSX and EML files (.pdf, .docx, .xlsx, .eml) can be attached; leave the others out.",
+                StatusCodes.Status400BadRequest);
+        }
+
+        if (problems.Any(p => p.Refusal == PreFillFileRefusal.TooLarge))
+        {
+            return TooLarge();
+        }
+
+        var unreadable = bytes.FindIndex(b => b is not { Length: > 0 });
+        if (unreadable >= 0)
+        {
+            return new McpToolError(
+                FileInvalidReasonCode,
+                $"File {unreadable + 1} could not be read: its content must be the file's bytes, not empty, encoded as base64.",
+                StatusCodes.Status400BadRequest);
+        }
+
+        decoded = [.. files.Select((f, i) => new RecordDraftFileInput(f.Name, f.ContentType, bytes[i]!))];
+        return null;
+
+        static McpToolError TooLarge() => new(
+            FilesTooLargeReasonCode,
+            "The files are too large: each file can be at most 10 MB and all files together at most 30 MB. Send fewer or smaller files.",
+            StatusCodes.Status400BadRequest);
+    }
+
+    private static readonly ReadOnlyMemory<byte> PlaceholderContent = new byte[] { 0 };
+
+    private static bool OverSizeLimits(IReadOnlyList<long> sizes) =>
+        sizes.Any(s => s > RecordDraftStore.MaxFileBytes) || sizes.Sum() > RecordDraftStore.MaxTotalBytes;
+
+    /// <summary>
+    /// The decoded length of well-formed base64 text: three bytes per four characters, less the padding. Whitespace (the line breaks of
+    /// 76-character wrapped base64) does not count: <see cref="Convert.TryFromBase64String"/> skips it, so counting it would refuse a
+    /// file just under 10 MB. A malformed text only has to come out at most as large as it really is: the exact check follows the decode.
+    /// </summary>
+    internal static long Base64DecodedLength(string content)
+    {
+        var whitespace = 0L;
+        foreach (var c in content)
+        {
+            if (c is ' ' or '\t' or '\r' or '\n')
+            {
+                whitespace++;
+            }
+        }
+
+        var trimmed = content.AsSpan().TrimEnd(" \t\r\n");
+        var padding = trimmed.EndsWith("==", StringComparison.Ordinal) ? 2 : trimmed.EndsWith("=", StringComparison.Ordinal) ? 1 : 0;
+        return Math.Max(0, ((content.Length - whitespace) / 4 * 3) - padding);
+    }
+
+    /// <summary>The bytes of <paramref name="content"/>, or <c>null</c> when it is not base64.</summary>
+    private static byte[]? TryDecodeBase64(string content)
+    {
+        var buffer = new byte[(content.Length + 3) / 4 * 3];
+        if (!Convert.TryFromBase64String(content, buffer, out var written))
+        {
+            return null;
+        }
+
+        return written == buffer.Length ? buffer : buffer.AsSpan(0, written).ToArray();
+    }
+
+    // ---- the create decision's refusal (task 024, FR-01 b) ---------------------------------------------------------------------------
+
+    /// <summary>
+    /// The child-records route's answer to a create refusal, as a tool error: the <c>reasonCode</c> and status
+    /// <see cref="ChildRecordEndpoints.RefusalResult"/> gives the same refusal (its <c>reasonCode</c>, or the shared map's <c>errorCode</c>),
+    /// with fixed words (the route's detail can carry Dataverse text; ADR-015). No caller on the Dataverse side is
+    /// <see cref="DocumentToolSupport.UserContextRequired"/>. Anything the route would not render as a problem fails closed to its
+    /// no-decision code.
+    /// </summary>
+    internal static McpToolError CreateRefusalError(RecordCreationRefusal refusal, RecordFieldSet set, string? traceId)
+    {
+        var (status, code) = ChildRecordEndpoints.RefusalResult(refusal, set.Table, traceId ?? string.Empty) is ProblemHttpResult { ProblemDetails: { } problem }
+            ? (problem.Status ?? StatusCodes.Status500InternalServerError, ReasonCodeOf(problem))
+            : (StatusCodes.Status500InternalServerError, ChildRecordEndpoints.NoDecisionCode);
+
+        if (code == DataverseUserClientErrorCodes.UserContextRequired)
+        {
+            return DocumentToolSupport.UserContextRequired;
+        }
+
+        var noun = set.RecordType;
+        var message = status switch
+        {
+            StatusCodes.Status401Unauthorized or StatusCodes.Status403Forbidden =>
+                $"The signed-in user may not create a {noun} in Spaarke, so no draft was staged.",
+            StatusCodes.Status409Conflict =>
+                $"A {noun} cannot be created for the signed-in user right now (Spaarke could not decide who would own it), so no draft was staged. Ask a Spaarke administrator.",
+            >= StatusCodes.Status500InternalServerError or StatusCodes.Status429TooManyRequests =>
+                $"Whether the signed-in user may create a {noun} could not be checked just now, so no draft was staged. Try again shortly.",
+            _ => $"A {noun} could not be staged for the signed-in user, so no draft was staged.",
+        };
+        return new McpToolError(code, message, status);
+    }
+
+    private static string ReasonCodeOf(Microsoft.AspNetCore.Mvc.ProblemDetails problem) =>
+        (problem.Extensions.TryGetValue("reasonCode", out var reason) && reason is string r ? r : null)
+        ?? (problem.Extensions.TryGetValue("errorCode", out var error) && error is string e ? e : null)
+        ?? ChildRecordEndpoints.NoDecisionCode;
 
     /// <summary>The open link of the record, or null when the environment URL is not a usable https base.</summary>
     internal static string? OpenLink(string? environmentUrl, RecordFieldSet set, Guid recordId) =>

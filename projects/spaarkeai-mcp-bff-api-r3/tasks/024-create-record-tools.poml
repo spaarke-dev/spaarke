@@ -4,7 +4,7 @@
     <title>spaarke_create_record + spaarke_get_record_draft (FR-01, FR-02)</title>
     <phase>1 Create</phase>
     <gate>Startable when 010, 011, 020 (body limit, for the 30 MB test) and 023 are complete and mcp-r2 has answered the file-ownership message.</gate>
-    <status>not-started</status>
+    <status>completed</status>
     <rigor>FULL</rigor>
     <rigor-reason>Tags include bff-api and api; model-visible staging tool with base64 files, idempotency and a create-privilege decision; tenant-isolation</rigor-reason>
     <model-tier>opus</model-tier>

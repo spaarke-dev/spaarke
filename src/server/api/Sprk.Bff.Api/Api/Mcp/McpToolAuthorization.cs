@@ -77,6 +77,7 @@ public static class McpToolAuthorization
         "spaarke_create_task", // r2 task 036: one event through IEventsCapability.CreateAsync; retry key per caller
         "spaarke_complete_task", // r2 task 036: one event through IEventsCapability.CompleteAsync; a completed task is success; retry key per caller
         "spaarke_get_matter_summary", // r2 task 032c: may start the matter-summary Binding run (ADR-052 amendment row 1b); retry key per caller
+        "spaarke_create_record", // r3 task 024: stages a create draft in the draft store (no Dataverse or SPE write); retry key per caller
     };
 
     /// <summary>
@@ -90,6 +91,7 @@ public static class McpToolAuthorization
         "spaarke_get_playbook_run_results", // r2 task 037b: the run's results, for the playbook run widget only
         "spaarke_get_record_card", // r3 task 012: card values, widget only
         "spaarke_search_record_lookup", // r3 task 025: lookup candidates (names, emails), widget only
+        "spaarke_get_record_draft", // r3 task 024: the draft's hints, file names and pre-fill values, widget only
     };
 
     // The full name of the ASP.NET Core anonymity metadata interface. Matched by name because the anonymity guard

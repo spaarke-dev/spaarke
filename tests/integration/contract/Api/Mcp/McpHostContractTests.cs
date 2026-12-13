@@ -419,6 +419,8 @@ public sealed class McpHostContractTests
                 "spaarke_show_record", // r3 task 012
                 "spaarke_get_record_card", // r3 task 012 (app-only)
                 "spaarke_search_record_lookup", // r3 task 025 (app-only)
+                "spaarke_create_record", // r3 task 024
+                "spaarke_get_record_draft", // r3 task 024 (app-only)
             ],
             "FR-01: tools/list returns exactly the pinned tools (each new tool task adds its row); the paging tool is spaarke_list_decision_page (task 022)");
 

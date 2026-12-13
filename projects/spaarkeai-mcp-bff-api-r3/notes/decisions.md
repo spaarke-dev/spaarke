@@ -133,3 +133,9 @@ Fresh worktree at 1aefd237eb vs merge-base e919ae9070: 42.86 -> 42.95 MB (same a
 ## Task 024 — create decision at staging (owner, 2026-12-13)
 
 `RecordCreationService.DecideOnlyAsync` refuses an empty payload (`'item' must contain at least one column`). Owner chose option A: `spaarke_create_record` decides on a payload whose only column is the primary name (`sprk_mattername` / `sprk_projectname`, from RecordFieldSets "title") set to null. No value is invented, no user text enters the decision, the refusal is the Console's own (`record_creation.denied`). The staged draft (RecordDraftStore, ITenantCache, 4 h) stays the only holding area; no placeholder Dataverse row, no client cache. Commit (task 026) decides the real row again. Rejected: title text in the decision (B), a new table-only decide entry (C), no staging decision (D, would change FR-01b).
+
+## Task 024 — draft store reason code (2026-12-13)
+
+| Decision | Choice | Reason |
+|---|---|---|
+| Store-failure reason code in `spaarke_create_record` / `spaarke_get_record_draft` | `record.draft_store_unavailable`, not the POML's `record.draft_unavailable` | Task 011 defines `record.draft_store_unavailable` as the single store-failure code (`RecordDraftStore.UnavailableReasonCode`), used in the store, both tools and the 011 tests; a second spelling for the same failure would give the widget two codes to handle |

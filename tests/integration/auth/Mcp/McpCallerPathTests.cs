@@ -333,6 +333,8 @@ public sealed class McpCallerPathTests
             ["spaarke_show_record"] = ["record", "recordType"], // r3 task 012
             ["spaarke_get_record_card"] = ["recordId", "recordType"], // r3 task 012
             ["spaarke_search_record_lookup"] = ["field", "query", "recordType"], // r3 task 025 (app-only)
+            ["spaarke_create_record"] = ["fields", "files", "idempotencyKey", "recordType"], // r3 task 024
+            ["spaarke_get_record_draft"] = ["draftId"], // r3 task 024 (app-only)
             ["spaarke_get_briefing"] = ["dueWithinDays", "recencyHours"], // r2 task 034
             ["spaarke_start_analysis"] = ["documentId", "idempotencyKey", "name", "playbookId"], // r2 task 031
             ["spaarke_get_analysis"] = ["analysisId"], // r2 task 031
