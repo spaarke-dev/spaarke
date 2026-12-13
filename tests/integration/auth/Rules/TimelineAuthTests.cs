@@ -1,4 +1,5 @@
 using System.Net;
+using System.Security.Claims;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using FluentAssertions;
@@ -9,10 +10,13 @@ using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Logging;
+using Moq;
 using Sprk.Bff.Api.Api.Rules;
 using Sprk.Bff.Api.Infrastructure.DI;
 using Sprk.Bff.Api.Infrastructure.Dataverse;
+using Sprk.Bff.Api.Infrastructure.ExternalAccess;
 using Sprk.Bff.Api.Services.Ai.Context;
+using Sprk.Bff.Api.Services.Identity;
 using Sprk.Bff.Api.Services.Rules.Facts;
 using Sprk.Bff.Api.Services.Rules.Store;
 using Sprk.Bff.Api.Services.Rules.Timeline;
@@ -42,6 +46,11 @@ public sealed class TimelineAuthTests : IAsyncLifetime
     private bool FactsUnreadable { get; set; }
 
     private bool ServiceBuildFails { get; set; }
+
+    /// <summary>Who the caller is: internal, flagged external, a contact (no systemuser), or a lookup that faults.</summary>
+    private string Caller { get; set; } = "internal";
+
+    private static readonly Guid Person = Guid.Parse("a1c70000-0000-4000-8000-000000000420");
 
     public Task InitializeAsync() => InitializeCoreAsync();
 
@@ -83,7 +92,18 @@ public sealed class TimelineAuthTests : IAsyncLifetime
         builder.Services.AddSingleton(_harness.Rig.Store.Importer);
         builder.Services.RemoveAll<RuleStore>();
         builder.Services.AddSingleton(_harness.Rig.Store.Store);
-        builder.Services.AddSingleton(new Moq.Mock<ICallerSystemUserResolver>().Object);
+        var callers = new Mock<ICallerSystemUserResolver>(MockBehavior.Strict);
+        callers.Setup(c => c.ResolveAsync(It.IsAny<ClaimsPrincipal?>(), It.IsAny<CancellationToken>()))
+            .Returns(() => Caller switch
+            {
+                "contact" => Task.FromResult(CallerSystemUserResolution.Unresolved("no-matching-systemuser")),
+                "fault" => Task.FromException<CallerSystemUserResolution>(new TaskCanceledException("the lookup timed out")),
+                _ => Task.FromResult(CallerSystemUserResolution.Resolved(Person.ToString("D"))),
+            });
+        var identities = new Mock<ISystemUserIdentityResolver>(MockBehavior.Strict);
+        identities.Setup(i => i.IsExternalAsync(Person, It.IsAny<CancellationToken>())).ReturnsAsync(() => Caller == "external");
+        builder.Services.AddSingleton(callers.Object);
+        builder.Services.AddSingleton(identities.Object);
         builder.Services.RemoveAll<TimelineService>();
         builder.Services.AddScoped(_ => ServiceBuildFails
             ? throw new InvalidOperationException("the fact source is not configured")
@@ -132,6 +152,39 @@ public sealed class TimelineAuthTests : IAsyncLifetime
 
         response.StatusCode.Should().Be(HttpStatusCode.Unauthorized);
         NothingRead();
+    }
+
+    [Theory(DisplayName = "420 must-fire (uac-r2): a contact, an external caller, or a caller lookup that faults is 403 on both routes, and no fact or event is read")]
+    [InlineData("contact", false)]
+    [InlineData("contact", true)]
+    [InlineData("external", false)]
+    [InlineData("external", true)]
+    [InlineData("fault", false)]
+    [InlineData("fault", true)]
+    public async Task NotAnInternalCaller_Is403_AndNothingIsRead(string caller, bool family)
+    {
+        Caller = caller;
+        _harness.Families = new FamilySourceFake(FamilyMembersResult.Found([Right]));
+
+        var response = await GetAsync(UrlOf(family, family ? GrantedPatentFixtures.FamilyId : Right, true));
+
+        response.StatusCode.Should().Be(HttpStatusCode.Forbidden);
+        response.Content.Headers.ContentType!.MediaType.Should().Be("application/problem+json");
+        NothingRead();
+        _harness.Families.Requests.Should().BeEmpty("the family source was not asked either");
+    }
+
+    [Theory(DisplayName = "420 must-not-fire: an internal caller passes the filter and reaches the timeline on both routes")]
+    [MemberData(nameof(Routes))]
+    public async Task InternalCaller_ProceedsToTheTimeline(bool family)
+    {
+        Caller = "internal";
+        _harness.Families = new FamilySourceFake(FamilyMembersResult.Found([Right]));
+
+        var response = await GetAsync(UrlOf(family, family ? GrantedPatentFixtures.FamilyId : Right, true));
+
+        response.StatusCode.Should().Be(HttpStatusCode.OK);
+        _harness.Facts.Requests.Should().NotBeEmpty();
     }
 
     [Fact(DisplayName = "420: a signed-in caller who can read the right gets the timeline (includeProjected off by default, on when asked)")]

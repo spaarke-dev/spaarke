@@ -217,7 +217,7 @@ public partial class RouteAuthorizationGuardTests
             + "(spaarke-rules-engine-r1 task 409a; the confirm is task 409b: one held item, no siblings, the origin check before the right check). "
             + "401/403/404 proven by tests/integration/auth/Rules/ClosureAuthTests.cs."),
         new GovernedFile("Api/Rules/RulesTimelineEndpoints.cs", Scope.GroupGated,
-            "/api/rules/rights/{id}/timeline and /api/rules/families/{id}/timeline — read-only, under the /api/rules group (signed-in). The right is read AS THE CALLER, with no "
+            "/api/rules/rights/{id}/timeline and /api/rules/families/{id}/timeline — read-only, under the /api/rules group (signed-in), internal users only (AddEndpointFilter(RequireInternalCallerAsync), the shared uac-r2 filter: a contact, an external or a lookup fault is a 403 before anything is read; TimelineAuthTests must-fire). The right is then read AS THE CALLER, with no "
             + "record-route filter because the route names an IP right (sprk_ipright, not in this build) and no Action: its facts through the fact source with FactCaller.ForUser "
             + "(an unreadable right: the same uniform 404 as an absent one, before anything else is read), its recorded Actions and Tasks through IDataverseUserClient "
             + "(the caller's own security context: an event the caller cannot read is in no entry and no count; their refusal is 403), and a family's members listed as the caller "
