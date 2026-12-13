@@ -16,7 +16,8 @@ Both run as the signed-in person, so they return only what that person may open 
 
 - "Documents about…", "files related to…", "find the clause…": call `spaarke_search_documents` with the topic or party as `query`.
 - "Which matter…", "find the project…", "invoice number…": call `spaarke_find_records`.
-- "Documents of matter X" or "search inside matter X": first find the record with `spaarke_find_records`, then call `spaarke_search_documents` with `entityType` and `entityId` set to that record.
+- "Search matter X for …" (a topic inside one record): first find the record with `spaarke_find_records`, then call `spaarke_search_documents` with the topic as `query` and `entityType` and `entityId` set to that record.
+- "The documents of matter X" with no topic: this is a listing, not a search. Find the record, then call `spaarke_list_documents` for it. Do not invent a query to make a search do it; a search returns only the documents that match the words.
 - Call each tool once per question. Do not repeat the same search with reworded queries to fill out a table.
 
 ## Presenting the results: once, never twice
@@ -32,7 +33,7 @@ The person should see the results one time, in one place.
 
   - Keep the tools' order (best match first).
   - Every name is the link the tool returned. Do not make up links or open documents to read them.
-  - If the same file appears more than once (same name and file type, for example copies filed under different matters), show one row and note in the Description column how many copies there are and where.
+  - A document is identified by its id. If the same document (same id) comes back more than once, for example from two searches, show it in one row. Documents with different ids are different documents, even when their names and file types match (two matters can each have an "NDA.docx"): give each its own row and link, and let the Matter or project column tell them apart. You may note in the Description that another document has the same name.
   - If both tools ran, put records and documents in the same table; the Type column tells them apart.
 - After the widget sentence or the table, you may add one short line with a next step (for example, search inside one matter). Do not summarise the documents' content beyond the excerpts the tools returned.
 
