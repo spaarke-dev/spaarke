@@ -45,6 +45,13 @@ public static class IpModule
         // Justification (CLAUDE.md section 11) in its remarks and notes/task-037b2b-notes.md.
         services.AddScoped<Sprk.Bff.Api.Services.Ip.IpWizardMemberWriter>();
 
+        // Task 061 (FR-21): the ONE adapter that reads an IP right's facts. It implements the rules engine's port IIpFactSource and serves
+        // GET /api/ip/rights/{id}/facts from the same code. A plain AddScoped, not TryAdd: AddIpModule runs before AddRulesModule, whose
+        // TryAddSingleton of the "not wired" UnavailableIpFactSource then finds this registration and keeps it. Scoped, because it asks
+        // as the request's caller. Justification (CLAUDE.md section 11) in IpFactSource's remarks and notes/task-061-notes.md.
+        services.AddScoped<Sprk.Bff.Api.Services.Ip.IpFactSource>();
+        services.AddScoped<Sprk.Bff.Api.Services.Rules.Facts.IIpFactSource>(sp => sp.GetRequiredService<Sprk.Bff.Api.Services.Ip.IpFactSource>());
+
         return services;
     }
 }

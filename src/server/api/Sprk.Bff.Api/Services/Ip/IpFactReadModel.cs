@@ -1,0 +1,733 @@
+using System.Globalization;
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using NodaTime;
+
+namespace Sprk.Bff.Api.Services.Ip;
+
+/// <summary>
+/// spaarke-ip-module-r1 task 061 (FR-21, FR-23; contract <c>notes/ip-fact-contract-v1.md</c> 1.4.0): the IP fact read model. Builds the
+/// <c>IpRightFacts</c> document of ONE right from rows that were already read, so the same code serves the engine's port
+/// (<see cref="IpFactSource"/>) and <c>GET /api/ip/rights/{id}/facts</c> (<see cref="Sprk.Bff.Api.Api.Ip.IpFactEndpoints"/>).
+/// </summary>
+/// <remarks>
+/// <para><b>Pure.</b> No caller, no reader, no clock and no I/O: <see cref="Build"/> takes a <see cref="IpFactWorld"/> (the right, the rows
+/// it needs and the reference rows they name) and returns the document, so every contract rule is a plain unit test over fixtures. WHO may
+/// see the right, and which related rights the caller may see, is decided before the world is built (<see cref="IpFactSource"/>); a right
+/// the caller cannot read never reaches this class, so no document with nulled facts exists.</para>
+/// <para><b>Contract style.</b> Codes are upper-case (<c>UTILITY_MODEL</c>, <c>IN_FORCE</c>, <c>PCT_NATIONAL_PHASE</c>); a filing-type, office,
+/// stage, closed-reason or link-type code is the reference row's own code, unchanged. GUIDs are bare lowercase (ADR-044); dates are
+/// <c>yyyy-MM-dd</c>; <c>asOf</c> is UTC. Names, titles, claim text, goods text and inventor facts are never emitted (ADR-015, NFR-04).</para>
+/// <para><b>Rules fixed here.</b> <c>dates.earliestPriority</c> is the earliest date over the right's OUTGOING claimed priority and benefit
+/// links, null with no claim (never the filing date). <c>dates.nationalPhaseEntry</c> is null on every route except
+/// <c>PCT_NATIONAL_PHASE</c> and <c>REGIONAL_PCT_PHASE</c> and never falls back to the filing date (1.4.0). <c>status.closedReasonContinued</c>
+/// is null unless the right is Closed. Owners come from the effective rows (<see cref="IpPartyRules.CurrentOwners"/>: a right's own rows of a
+/// role override the family's). <c>renewalInstruction</c> resolves right, procedural parent, family, then <c>ASK</c> (<c>DEFAULT</c>).</para>
+/// <para><b>Links pending (task 037b run row).</b> A right created by a family-wizard run whose links are not yet written
+/// (<see cref="IpFactWorld.LinksPending"/>) answers <c>linksPending: true</c>, an empty <c>links</c>, a null <c>dates.earliestPriority</c> and
+/// lists both in <c>unavailableFacts</c>: a half-written link set must never read as "no priority claim". When nothing is pending,
+/// <c>linksPending</c> is <c>false</c> and <c>unavailableFacts</c> is absent.</para>
+/// <para><b>Component justification (CLAUDE.md §11).</b> (1) Existing: <see cref="IpPartyRules"/> (effective owners, reused) and the engine's
+/// <c>IpFactDocument</c> (the one reader, not changed); no producer of the document exists. (2) Extension: neither can build the document
+/// from the IP tables. (3) Cost of doing nothing: the rules engine has no facts to evaluate (contract 1.4.0, FR-21).</para>
+/// </remarks>
+internal static class IpFactReadModel
+{
+    /// <summary>The contract version this builder emits.</summary>
+    internal const string ContractVersion = "1.4.0";
+
+    private const int MaxChainDepth = 25;
+
+    /// <summary>Builds the document of <see cref="IpFactWorld.Subject"/> as of <paramref name="asOf"/>.</summary>
+    internal static JsonObject Build(IpFactWorld world, Instant asOf)
+    {
+        ArgumentNullException.ThrowIfNull(world);
+        var right = world.Subject;
+        var filingType = right.FilingTypeId is { } ftId ? world.FilingTypes.GetValueOrDefault(ftId) : null;
+        var office = right.OfficeId is { } offId ? world.Offices.GetValueOrDefault(offId) : null;
+        var stage = right.StageId is { } stId ? world.Stages.GetValueOrDefault(stId) : null;
+        var closedReason = right.ClosedReasonId is { } crId ? world.ClosedReasons.GetValueOrDefault(crId) : null;
+        var family = right.FamilyId is { } famId ? world.Families.GetValueOrDefault(famId) : null;
+        var route = IpFactCodes.Route(filingType?.Route);
+        var lifecycle = IpFactCodes.Lifecycle(right.Lifecycle ?? stage?.Lifecycle);
+        var closed = lifecycle == "CLOSED";
+        var asOfDate = DateOnly.FromDateTime(asOf.ToDateTimeUtc());
+
+        var links = LinksOf(world);
+        var earliestPriority = world.LinksPending ? null : EarliestPriority(world, right.Id);
+        var parent = right.ParentId is { } pid ? world.Rights.GetValueOrDefault(pid) : null;
+        var nationalPhase = route is "PCT_NATIONAL_PHASE" or "REGIONAL_PCT_PHASE";
+
+        var doc = new JsonObject
+        {
+            ["contractVersion"] = ContractVersion,
+            ["asOf"] = asOf.ToDateTimeUtc().ToString("yyyy-MM-dd'T'HH:mm:ss'Z'", CultureInfo.InvariantCulture),
+            ["referenceRelease"] = ReferenceRelease(world),
+            ["rightId"] = Id(right.Id),
+            ["ipType"] = IpFactCodes.IpType(filingType?.IpType ?? family?.IpType),
+            ["filingType"] = filingType is null ? null : new JsonObject
+            {
+                ["id"] = Id(filingType.Id),
+                ["code"] = filingType.Code,
+                ["routeCode"] = route,
+                ["filingKindCode"] = IpFactCodes.FilingKind(filingType.FilingKind),
+                ["subtypeCode"] = IpFactCodes.Subtype(filingType.Subtype),
+            },
+            ["office"] = office is null ? null : new JsonObject
+            {
+                ["id"] = Id(office.Id),
+                ["st3Code"] = office.St3Code,
+                ["kind"] = IpFactCodes.OfficeKind(office.Kind),
+                ["treaties"] = Strings(office.Treaties),
+                ["oneClassPerApplication"] = office.OneClassPerApplication,
+                ["maxClassesPerApplication"] = office.MaxClassesPerApplication,
+                ["oneDesignPerApplication"] = office.OneDesignPerApplication,
+            },
+            ["status"] = new JsonObject
+            {
+                ["lifecycle"] = lifecycle,
+                ["stageCode"] = stage?.Code,
+                ["closedReasonCode"] = closedReason?.Code,
+                ["closedReasonContinued"] = closed ? closedReason?.ContinuedInLaterFilings : null,
+                ["st27State"] = IpFactCodes.St27State(closed && closedReason?.St27State is not null ? closedReason.St27State : stage?.St27State),
+            },
+            ["dates"] = new JsonObject
+            {
+                ["filing"] = Date(right.FilingDate),
+                ["earliestPriority"] = Date(earliestPriority),
+                ["publication"] = Date(right.PublicationDate),
+                ["grant"] = Date(right.GrantDate),
+                ["allowance"] = Date(right.AllowanceDate),
+                // 1.4.0: only on the PCT national or regional phase routes, and never a fallback to the filing date.
+                ["nationalPhaseEntry"] = Date(nationalPhase ? right.NationalPhaseEntryDate : null),
+                ["registration"] = Date(right.RegistrationDate),
+                ["designation"] = Date(right.DesignationDate),
+                ["expiry"] = Date(right.ExpiryDate),
+                ["nextRenewal"] = Date(right.NextRenewalDate),
+            },
+            ["entitySize"] = IpFactCodes.EntitySize(right.EntitySize),
+            ["markForm"] = IpFactCodes.MarkForm(right.MarkForm),
+            ["kindOfMark"] = IpFactCodes.KindOfMark(right.KindOfMark),
+            ["language"] = Text(right.Language),
+            ["claimsCount"] = right.ClaimsCount,
+            ["classes"] = new JsonArray(world.Classes
+                .OrderBy(c => c.NiceClass ?? int.MaxValue).ThenBy(c => c.Id)
+                .Select(c => (JsonNode)new JsonObject
+                {
+                    ["classId"] = Id(c.Id),
+                    ["niceClass"] = c.NiceClass,
+                    ["niceEdition"] = Text(c.NiceEdition),
+                    ["filingBasisCode"] = IpFactCodes.FilingBasis(c.FilingBasis),
+                    ["statusCode"] = IpFactCodes.ClassStatus(c.Status),
+                    ["firstUseDate"] = Date(c.FirstUseDate),
+                    ["firstUseInCommerceDate"] = Date(c.FirstUseInCommerceDate),
+                }).ToArray()),
+            ["designItems"] = new JsonArray(world.DesignItems
+                .OrderBy(d => d.ItemNumber ?? int.MaxValue).ThenBy(d => d.Id)
+                .Select(d => (JsonNode)new JsonObject
+                {
+                    ["designItemId"] = Id(d.Id),
+                    ["itemNumber"] = d.ItemNumber,
+                    ["locarnoClass"] = Text(d.LocarnoClass),
+                    ["statusCode"] = IpFactCodes.DesignItemStatus(d.Status),
+                }).ToArray()),
+            ["parent"] = parent is null ? null : ParentOf(world, parent),
+            ["parentChain"] = ParentChain(world),
+            ["designations"] = Designations(world),
+            ["links"] = world.LinksPending ? new JsonArray() : links,
+            ["parties"] = new JsonObject
+            {
+                ["currentOwnership"] = Owners(world, asOfDate),
+                ["annuityProviderId"] = Id(right.AnnuityProviderId),
+            },
+            ["family"] = family is null ? null : new JsonObject
+            {
+                ["id"] = Id(family.Id),
+                ["firstFilingRightId"] = Id(family.FirstFilingRightId),
+                ["earliestPriorityDate"] = Date(family.EarliestPriorityDate),
+                ["clientId"] = Id(family.ClientId),
+            },
+            ["numbers"] = new JsonObject
+            {
+                ["applicationNormalised"] = Text(right.ApplicationNumberNorm),
+                ["publicationNormalised"] = Text(right.PublicationNumberNorm),
+                ["registrationNormalised"] = Text(right.RegistrationNumberNorm),
+                ["internationalNormalised"] = Text(right.InternationalNumberNorm),
+                ["identityNumber"] = Text(right.IdentityNumberNorm),
+                ["identityDiscriminator"] = Text(right.IdentityDiscriminator) ?? "BASE",
+            },
+            ["planning"] = new JsonObject
+            {
+                ["approvedByKind"] = right.ApprovedByUserId is not null ? "USER" : right.ApprovedByContactId is not null ? "CONTACT" : null,
+                ["approvedById"] = Id(right.ApprovedByUserId ?? right.ApprovedByContactId),
+                ["approvedOn"] = Date(right.ApprovedOn),
+                ["filingBatchId"] = Text(right.FilingBatchId),
+                ["targetFilingDate"] = Date(right.TargetFilingDate),
+            },
+            ["renewalInstruction"] = RenewalInstruction(right, parent, family),
+            ["renewal"] = Renewal(world.RenewalsOf(right.Id)),
+            ["linksPending"] = world.LinksPending,
+        };
+
+        if (world.LinksPending)
+            doc["unavailableFacts"] = new JsonArray("links", "dates.earliestPriority");
+
+        return doc;
+    }
+
+    /// <summary>The document as the immutable JSON element the engine's port answers with.</summary>
+    internal static JsonElement ToElement(JsonObject document) => JsonSerializer.SerializeToElement(document);
+
+    // ── Sections ────────────────────────────────────────────────────────────────────────────────
+
+    private static string? ReferenceRelease(IpFactWorld world)
+    {
+        // The content version of the reference rows the document used, in one stable string; null when none carries a version.
+        var versions = world.FilingTypes.Values.Select(r => r.ContentVersion)
+            .Concat(world.Stages.Values.Select(r => r.ContentVersion))
+            .Concat(world.ClosedReasons.Values.Select(r => r.ContentVersion))
+            .Concat(world.LinkTypes.Values.Select(r => r.ContentVersion))
+            .Where(v => !string.IsNullOrWhiteSpace(v))
+            .Select(v => v!.Trim())
+            .Distinct(StringComparer.Ordinal)
+            .OrderBy(v => v, StringComparer.Ordinal)
+            .ToList();
+        return versions.Count == 0 ? null : string.Join("+", versions);
+    }
+
+    private static JsonObject ParentOf(IpFactWorld world, IpFactRight parent)
+    {
+        var ft = parent.FilingTypeId is { } ftId ? world.FilingTypes.GetValueOrDefault(ftId) : null;
+        var office = parent.OfficeId is { } oId ? world.Offices.GetValueOrDefault(oId) : null;
+        var stage = parent.StageId is { } sId ? world.Stages.GetValueOrDefault(sId) : null;
+        var (lastPaidPeriod, lastPaidOn) = LastPaid(world.RenewalsOf(parent.Id));
+        return new JsonObject
+        {
+            ["rightId"] = Id(parent.Id),
+            ["filingTypeCode"] = ft?.Code,
+            ["routeCode"] = IpFactCodes.Route(ft?.Route),
+            ["officeSt3Code"] = office?.St3Code,
+            ["lifecycle"] = IpFactCodes.Lifecycle(parent.Lifecycle ?? stage?.Lifecycle),
+            ["stageCode"] = stage?.Code,
+            ["dates"] = new JsonObject
+            {
+                ["filing"] = Date(parent.FilingDate),
+                ["earliestPriority"] = Date(EarliestPriority(world, parent.Id)),
+                ["publication"] = Date(parent.PublicationDate),
+                ["grant"] = Date(parent.GrantDate),
+                ["registration"] = Date(parent.RegistrationDate),
+            },
+            ["lastPaidPeriod"] = lastPaidPeriod,
+            ["lastPaidOn"] = Date(lastPaidOn),
+        };
+    }
+
+    /// <summary>The procedural ancestors, nearest first (contract 1.3.0, G-3). A cycle or an unreadable ancestor ends the chain.</summary>
+    private static JsonArray ParentChain(IpFactWorld world)
+    {
+        var chain = new JsonArray();
+        var seen = new HashSet<Guid> { world.Subject.Id };
+        var next = world.Subject.ParentId;
+        while (next is { } id && chain.Count < MaxChainDepth && seen.Add(id) && world.Rights.TryGetValue(id, out var ancestor))
+        {
+            var ft = ancestor.FilingTypeId is { } ftId ? world.FilingTypes.GetValueOrDefault(ftId) : null;
+            var office = ancestor.OfficeId is { } oId ? world.Offices.GetValueOrDefault(oId) : null;
+            chain.Add(new JsonObject
+            {
+                ["rightId"] = Id(ancestor.Id),
+                ["filingTypeCode"] = ft?.Code,
+                ["officeSt3Code"] = office?.St3Code,
+                ["filingDate"] = Date(ancestor.FilingDate),
+            });
+            next = ancestor.ParentId;
+        }
+
+        return chain;
+    }
+
+    /// <summary>The child rights of an international registration: children on a Madrid or Hague designation route.</summary>
+    private static JsonArray Designations(IpFactWorld world)
+    {
+        var rows = new List<(IpFactRight Right, IpFactFilingType? Type)>();
+        foreach (var child in world.Children)
+        {
+            var ft = child.FilingTypeId is { } ftId ? world.FilingTypes.GetValueOrDefault(ftId) : null;
+            if (IpFactCodes.Route(ft?.Route) is "MADRID_DESIGNATION" or "HAGUE_DESIGNATION")
+                rows.Add((child, ft));
+        }
+
+        return new JsonArray(rows
+            .OrderBy(r => r.Right.DesignationDate ?? DateOnly.MaxValue).ThenBy(r => r.Right.Id)
+            .Select(r =>
+            {
+                var office = r.Right.OfficeId is { } oId ? world.Offices.GetValueOrDefault(oId) : null;
+                var stage = r.Right.StageId is { } sId ? world.Stages.GetValueOrDefault(sId) : null;
+                return (JsonNode)new JsonObject
+                {
+                    ["rightId"] = Id(r.Right.Id),
+                    ["officeSt3Code"] = office?.St3Code,
+                    ["filingTypeCode"] = r.Type?.Code,
+                    ["designationDate"] = Date(r.Right.DesignationDate),
+                    ["lifecycle"] = IpFactCodes.Lifecycle(r.Right.Lifecycle ?? stage?.Lifecycle),
+                };
+            }).ToArray());
+    }
+
+    private static JsonArray LinksOf(IpFactWorld world)
+    {
+        var subject = world.Subject.Id;
+        var rows = new List<(string Direction, string? Type, IpFactLink Link, JsonObject Node)>();
+        foreach (var link in world.Links.Where(l => l.FromRightId == subject || l.ToRightId == subject))
+        {
+            var outgoing = link.FromRightId == subject;
+            var type = link.LinkTypeId is { } tId ? world.LinkTypes.GetValueOrDefault(tId) : null;
+            var otherId = outgoing ? link.ToRightId : link.FromRightId;
+            var other = otherId is { } oid ? world.Rights.GetValueOrDefault(oid) : null;
+            var otherType = other?.FilingTypeId is { } ftId ? world.FilingTypes.GetValueOrDefault(ftId) : null;
+            var hasOutside = outgoing && link.ToRightId is null
+                             && (link.OutsideOfficeId is not null || link.OutsideNumberNorm is not null || link.OutsideDate is not null);
+            var outsideOffice = link.OutsideOfficeId is { } ooId ? world.Offices.GetValueOrDefault(ooId) : null;
+            var node = new JsonObject
+            {
+                ["linkId"] = Id(link.Id),
+                ["direction"] = outgoing ? "OUTGOING" : "INCOMING",
+                ["linkTypeCode"] = type?.Code,
+                ["flags"] = new JsonObject
+                {
+                    ["affectsTerm"] = type?.AffectsTerm ?? false,
+                    ["affectsFilingDeadline"] = type?.AffectsFilingDeadline ?? false,
+                    ["inheritsDatesFromParent"] = type?.InheritsDatesFromParent ?? false,
+                    ["renewalHandledAtParent"] = type?.RenewalHandledAtParent ?? false,
+                },
+                ["otherRightId"] = Id(otherId),
+                ["otherFilingTypeCode"] = otherType?.Code,
+                ["outside"] = hasOutside
+                    ? new JsonObject
+                    {
+                        ["officeSt3Code"] = outsideOffice?.St3Code,
+                        ["applicationNumberNormalised"] = Text(link.OutsideNumberNorm),
+                        ["date"] = Date(link.OutsideDate),
+                    }
+                    : null,
+                ["date"] = Date(LinkDate(world, link, outgoing)),
+                ["claimed"] = link.Claimed,
+            };
+            rows.Add((outgoing ? "0" : "1", type?.Code, link, node));
+        }
+
+        return new JsonArray(rows
+            .OrderBy(r => r.Direction, StringComparer.Ordinal)
+            .ThenBy(r => r.Type, StringComparer.Ordinal)
+            .ThenBy(r => r.Link.Id)
+            .Select(r => (JsonNode)r.Node).ToArray());
+    }
+
+    /// <summary>The claimed date of a link: the other right's filing date, or the outside target's date (contract 1.10).</summary>
+    private static DateOnly? LinkDate(IpFactWorld world, IpFactLink link, bool outgoing)
+    {
+        var otherId = outgoing ? link.ToRightId : link.FromRightId;
+        if (otherId is { } id)
+            return world.Rights.GetValueOrDefault(id)?.FilingDate;
+        return outgoing ? link.OutsideDate : null;
+    }
+
+    /// <summary>
+    /// The earliest date over the right's OUTGOING claimed priority and benefit links (contract 1.5), null with no claim. Never falls
+    /// back to the filing date.
+    /// </summary>
+    private static DateOnly? EarliestPriority(IpFactWorld world, Guid rightId)
+    {
+        DateOnly? earliest = null;
+        foreach (var link in world.Links.Where(l => l.FromRightId == rightId && l.Claimed))
+        {
+            var code = link.LinkTypeId is { } tId ? world.LinkTypes.GetValueOrDefault(tId)?.Code : null;
+            if (code is not ("PRIORITY" or "US_PROVISIONAL_BENEFIT"))
+                continue;
+            if (LinkDate(world, link, outgoing: true) is { } date && (earliest is null || date < earliest))
+                earliest = date;
+        }
+
+        return earliest;
+    }
+
+    private static JsonArray Owners(IpFactWorld world, DateOnly asOf)
+    {
+        var effective = IpPartyRules.CurrentOwners(world.FamilyOwnership, world.RightOwnership, asOf);
+        return new JsonArray(effective.Select(e => (JsonNode)new JsonObject
+        {
+            ["ownershipId"] = Id(e.Row.Id),
+            ["role"] = IpFactCodes.OwnershipRole(e.Row.Role),
+            ["partyKind"] = e.Row.OrganizationId is not null ? "ORGANIZATION" : e.Row.ContactId is not null ? "CONTACT" : null,
+            ["partyId"] = Id(e.Row.OrganizationId ?? e.Row.ContactId),
+            ["share"] = e.Row.Share,
+            ["fromDate"] = Date(e.Row.FromDate),
+            ["recordedAtOfficeDate"] = Date(e.Row.RecordedAtOfficeDate),
+            ["inherited"] = e.Inherited,
+        }).ToArray());
+    }
+
+    /// <summary>Right, then the procedural parent, then the family, then ASK (DEFAULT) (contract 1.12, design 9.4).</summary>
+    private static JsonObject RenewalInstruction(IpFactRight right, IpFactRight? parent, IpFactFamily? family)
+    {
+        if (right.RenewalInstruction is not null)
+            return Instruction(right.RenewalInstruction, "RIGHT", right.RenewalInstructionFromPeriod, right.RenewalServiceStartDate);
+        if (parent?.RenewalInstruction is not null)
+            return Instruction(parent.RenewalInstruction, "PARENT", parent.RenewalInstructionFromPeriod, parent.RenewalServiceStartDate);
+        if (family?.RenewalInstruction is not null)
+            return Instruction(family.RenewalInstruction, "FAMILY", family.RenewalInstructionFromPeriod, family.RenewalServiceStartDate);
+        return Instruction(null, "DEFAULT", null, null);
+
+        static JsonObject Instruction(long? value, string source, int? fromPeriod, DateOnly? serviceStart) => new()
+        {
+            ["code"] = IpFactCodes.RenewalInstruction(value) ?? "ASK",
+            ["source"] = source,
+            ["fromPeriod"] = fromPeriod,
+            ["serviceStartDate"] = Date(serviceStart),
+        };
+    }
+
+    /// <summary>The right's own renewal state (contract 1.3.0): null when the right has no renewal row.</summary>
+    private static JsonObject? Renewal(IReadOnlyList<IpFactRenewal> rows)
+    {
+        if (rows.Count == 0)
+            return null;
+        var recorded = rows.Where(r => IpFactCodes.IsRecordedOutcome(r.Outcome) && r.PeriodNumber is not null).Select(r => r.PeriodNumber!.Value).ToList();
+        var (lastPaid, paidOn) = LastPaid(rows);
+        var open = rows.Where(r => IpFactCodes.IsOpenOutcome(r.Outcome) && r.PeriodNumber is not null).Select(r => r.PeriodNumber!.Value).ToList();
+        return new JsonObject
+        {
+            ["lastRecordedPeriod"] = recorded.Count == 0 ? null : recorded.Max(),
+            ["lastPaidPeriod"] = lastPaid,
+            ["lastPaidOn"] = Date(paidOn),
+            ["openPeriodNumber"] = open.Count == 0 ? null : open.Min(),
+        };
+    }
+
+    /// <summary>The highest period with outcome paid or paid by another channel, and its paid date.</summary>
+    private static (int? Period, DateOnly? PaidOn) LastPaid(IReadOnlyList<IpFactRenewal> rows)
+    {
+        var last = rows.Where(r => IpFactCodes.IsPaidOutcome(r.Outcome) && r.PeriodNumber is not null)
+            .OrderByDescending(r => r.PeriodNumber).ThenByDescending(r => r.PaidOn ?? DateOnly.MinValue)
+            .FirstOrDefault();
+        return last is null ? (null, null) : (last.PeriodNumber, last.PaidOn);
+    }
+
+    // ── Wire helpers ────────────────────────────────────────────────────────────────────────────
+
+    private static string? Id(Guid? id) => id is { } g && g != Guid.Empty ? g.ToString("D").ToLowerInvariant() : null;
+
+    private static string? Date(DateOnly? date) => date?.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+
+    private static string? Text(string? value) => string.IsNullOrWhiteSpace(value) ? null : value.Trim();
+
+    private static JsonArray Strings(IEnumerable<string> values) => new(values.Select(v => (JsonNode)JsonValue.Create(v)!).ToArray());
+}
+
+// ── Input rows: the columns the read model reads, by value (no Entity, no caller) ─────────────────────────────────────
+
+/// <summary>The column values of one <c>sprk_ipright</c> row. Choice columns hold the stored option value.</summary>
+internal sealed record IpFactRight
+{
+    public required Guid Id { get; init; }
+    public Guid? FamilyId { get; init; }
+    public Guid? ParentId { get; init; }
+    public Guid? FilingTypeId { get; init; }
+    public Guid? OfficeId { get; init; }
+    public Guid? StageId { get; init; }
+    public Guid? ClosedReasonId { get; init; }
+    public long? Lifecycle { get; init; }
+    public DateOnly? FilingDate { get; init; }
+    public DateOnly? PublicationDate { get; init; }
+    public DateOnly? GrantDate { get; init; }
+    public DateOnly? AllowanceDate { get; init; }
+    public DateOnly? NationalPhaseEntryDate { get; init; }
+    public DateOnly? RegistrationDate { get; init; }
+    public DateOnly? DesignationDate { get; init; }
+    public DateOnly? ExpiryDate { get; init; }
+    public DateOnly? NextRenewalDate { get; init; }
+    public long? EntitySize { get; init; }
+    public long? MarkForm { get; init; }
+    public long? KindOfMark { get; init; }
+    public string? Language { get; init; }
+    public int? ClaimsCount { get; init; }
+    public string? ApplicationNumberNorm { get; init; }
+    public string? PublicationNumberNorm { get; init; }
+    public string? RegistrationNumberNorm { get; init; }
+    public string? InternationalNumberNorm { get; init; }
+    public string? IdentityNumberNorm { get; init; }
+    public string? IdentityDiscriminator { get; init; }
+    public Guid? AnnuityProviderId { get; init; }
+    public Guid? ApprovedByUserId { get; init; }
+    public Guid? ApprovedByContactId { get; init; }
+    public DateOnly? ApprovedOn { get; init; }
+    public string? FilingBatchId { get; init; }
+    public DateOnly? TargetFilingDate { get; init; }
+    public long? RenewalInstruction { get; init; }
+    public int? RenewalInstructionFromPeriod { get; init; }
+    public DateOnly? RenewalServiceStartDate { get; init; }
+}
+
+/// <summary>The columns of one <c>sprk_ipfamily</c> row the document reads.</summary>
+internal sealed record IpFactFamily(
+    Guid Id, long? IpType, Guid? FirstFilingRightId, DateOnly? EarliestPriorityDate, Guid? ClientId,
+    long? RenewalInstruction, int? RenewalInstructionFromPeriod, DateOnly? RenewalServiceStartDate);
+
+/// <summary>A <c>sprk_ipfilingtype_ref</c> row: its code and the hidden route, kind and subtype choices.</summary>
+internal sealed record IpFactFilingType(Guid Id, string? Code, long? Route, long? FilingKind, long? Subtype, long? IpType, string? ContentVersion);
+
+/// <summary>A <c>sprk_countryregion_ref</c> row. <see cref="Treaties"/> holds the contract codes of the treaty flags that are Yes.</summary>
+internal sealed record IpFactOffice(
+    Guid Id, string? St3Code, long? Kind, IReadOnlyList<string> Treaties, bool OneClassPerApplication, int? MaxClassesPerApplication,
+    bool OneDesignPerApplication);
+
+/// <summary>A <c>sprk_ipstage_ref</c> row.</summary>
+internal sealed record IpFactStage(Guid Id, string? Code, long? Lifecycle, long? St27State, string? ContentVersion);
+
+/// <summary>A <c>sprk_ipclosedreason_ref</c> row.</summary>
+internal sealed record IpFactClosedReason(Guid Id, string? Code, bool? ContinuedInLaterFilings, long? St27State, string? ContentVersion);
+
+/// <summary>A <c>sprk_iplinktype_ref</c> row with its four flags.</summary>
+internal sealed record IpFactLinkType(
+    Guid Id, string? Code, bool AffectsTerm, bool AffectsFilingDeadline, bool InheritsDatesFromParent, bool RenewalHandledAtParent,
+    string? ContentVersion);
+
+/// <summary>A <c>sprk_iprightlink</c> row: the to-right is empty for an outside target.</summary>
+internal sealed record IpFactLink(
+    Guid Id, Guid? FromRightId, Guid? ToRightId, Guid? LinkTypeId, bool Claimed, Guid? OutsideOfficeId, string? OutsideNumberNorm,
+    DateOnly? OutsideDate);
+
+/// <summary>A <c>sprk_iptrademarkclass</c> row.</summary>
+internal sealed record IpFactClass(
+    Guid Id, int? NiceClass, string? NiceEdition, long? FilingBasis, long? Status, DateOnly? FirstUseDate, DateOnly? FirstUseInCommerceDate);
+
+/// <summary>A <c>sprk_ipdesignitem</c> row.</summary>
+internal sealed record IpFactDesignItem(Guid Id, int? ItemNumber, string? LocarnoClass, long? Status);
+
+/// <summary>A <c>sprk_iprenewal</c> row (period, outcome choice value and paid date).</summary>
+internal sealed record IpFactRenewal(Guid RightId, int? PeriodNumber, long? Outcome, DateOnly? PaidOn);
+
+/// <summary>
+/// Everything the document of <see cref="Subject"/> is built from. <see cref="Rights"/> holds the subject, its procedural ancestors and the
+/// other ends of its links; <see cref="Children"/> are the rights whose parent is the subject. The reference dictionaries are keyed by row id.
+/// </summary>
+internal sealed class IpFactWorld
+{
+    public required IpFactRight Subject { get; init; }
+
+    public IReadOnlyDictionary<Guid, IpFactRight> Rights { get; init; } = new Dictionary<Guid, IpFactRight>();
+
+    public IReadOnlyList<IpFactRight> Children { get; init; } = [];
+
+    public IReadOnlyDictionary<Guid, IpFactFamily> Families { get; init; } = new Dictionary<Guid, IpFactFamily>();
+
+    public IReadOnlyDictionary<Guid, IpFactFilingType> FilingTypes { get; init; } = new Dictionary<Guid, IpFactFilingType>();
+
+    public IReadOnlyDictionary<Guid, IpFactOffice> Offices { get; init; } = new Dictionary<Guid, IpFactOffice>();
+
+    public IReadOnlyDictionary<Guid, IpFactStage> Stages { get; init; } = new Dictionary<Guid, IpFactStage>();
+
+    public IReadOnlyDictionary<Guid, IpFactClosedReason> ClosedReasons { get; init; } = new Dictionary<Guid, IpFactClosedReason>();
+
+    public IReadOnlyDictionary<Guid, IpFactLinkType> LinkTypes { get; init; } = new Dictionary<Guid, IpFactLinkType>();
+
+    /// <summary>The links the caller may see: every link whose from-end is the subject or its parent, and every link into the subject.</summary>
+    public IReadOnlyList<IpFactLink> Links { get; init; } = [];
+
+    public IReadOnlyList<IpFactClass> Classes { get; init; } = [];
+
+    public IReadOnlyList<IpFactDesignItem> DesignItems { get; init; } = [];
+
+    /// <summary>The renewal rows of the subject and of its procedural parent.</summary>
+    public IReadOnlyList<IpFactRenewal> Renewals { get; init; } = [];
+
+    public IReadOnlyList<IpPartyRules.OwnershipRow> FamilyOwnership { get; init; } = [];
+
+    public IReadOnlyList<IpPartyRules.OwnershipRow> RightOwnership { get; init; } = [];
+
+    /// <summary>Whether the wizard run that created the subject has not completed its links (task 037b run row).</summary>
+    public bool LinksPending { get; init; }
+
+    internal IReadOnlyList<IpFactRenewal> RenewalsOf(Guid rightId) => Renewals.Where(r => r.RightId == rightId).ToList();
+}
+
+/// <summary>The option-value to contract-code tables. An unknown value answers null: an unmapped choice is "unknown", never a guess.</summary>
+internal static class IpFactCodes
+{
+    internal static string? IpType(long? v) => v switch
+    {
+        659490000 => "PATENT",
+        659490001 => "UTILITY_MODEL",
+        659490002 => "DESIGN",
+        659490003 => "TRADEMARK",
+        659490004 => "SPC",
+        _ => null,
+    };
+
+    internal static string? Lifecycle(long? v) => v switch
+    {
+        659490000 => "PLANNED",
+        659490001 => "PENDING",
+        659490002 => "IN_FORCE",
+        659490003 => "CLOSED",
+        _ => null,
+    };
+
+    internal static string? St27State(long? v) => v switch
+    {
+        659490000 => "ACTIVE",
+        659490001 => "NOT_ACTIVE",
+        659490002 => "TERMINATED",
+        659490003 => "UNSPECIFIED",
+        _ => null,
+    };
+
+    internal static string? Route(long? v) => v switch
+    {
+        659490000 => "NATIONAL",
+        659490001 => "PCT_INTL",
+        659490002 => "PCT_NATIONAL_PHASE",
+        659490003 => "REGIONAL",
+        659490004 => "REGIONAL_PCT_PHASE",
+        659490005 => "UNITARY",
+        659490006 => "VALIDATION",
+        659490007 => "MADRID_IR",
+        659490008 => "MADRID_DESIGNATION",
+        659490009 => "HAGUE_IR",
+        659490010 => "HAGUE_DESIGNATION",
+        659490011 => "EU_WIDE",
+        _ => null,
+    };
+
+    internal static string? FilingKind(long? v) => v switch
+    {
+        659490000 => "ORIGINAL",
+        659490001 => "PROVISIONAL",
+        659490002 => "CONTINUATION",
+        659490003 => "CIP",
+        659490004 => "DIVISIONAL",
+        659490005 => "REISSUE",
+        659490006 => "TRANSFORMATION",
+        659490007 => "CONVERSION",
+        659490008 => "RE_REGISTRATION",
+        659490009 => "BRANCH_OFF",
+        _ => null,
+    };
+
+    internal static string? Subtype(long? v) => v switch
+    {
+        659490000 => "UTILITY",
+        659490001 => "PLANT",
+        659490002 => "DESIGN_PATENT",
+        659490003 => "UTILITY_MODEL",
+        659490004 => "SPC",
+        _ => null,
+    };
+
+    internal static string? OfficeKind(long? v) => v switch
+    {
+        100000000 => "NATIONAL",
+        100000001 => "REGIONAL",
+        100000002 => "INTERNATIONAL",
+        _ => null,
+    };
+
+    internal static string? EntitySize(long? v) => v switch { 100000000 => "LARGE", 100000001 => "SMALL", 100000002 => "MICRO", _ => null };
+
+    internal static string? KindOfMark(long? v) => v switch
+    {
+        100000000 => "INDIVIDUAL",
+        100000001 => "COLLECTIVE",
+        100000002 => "CERTIFICATION",
+        _ => null,
+    };
+
+    internal static string? MarkForm(long? v) => v switch
+    {
+        100000000 => "WORD",
+        100000001 => "FIGURATIVE",
+        100000002 => "COMBINED",
+        100000003 => "SHAPE_3D",
+        100000004 => "COLOUR",
+        100000005 => "SOUND",
+        100000006 => "MOTION",
+        100000007 => "MULTIMEDIA",
+        100000008 => "HOLOGRAM",
+        100000009 => "POSITION",
+        100000010 => "PATTERN",
+        _ => null,
+    };
+
+    internal static string? OwnershipRole(long? v) => v switch { 100000000 => "APPLICANT", 100000001 => "OWNER", _ => null };
+
+    internal static string? FilingBasis(long? v) => v switch
+    {
+        100000000 => "US-1A",
+        100000001 => "US-1B",
+        100000002 => "US-44D",
+        100000003 => "US-44E",
+        100000004 => "US-66A",
+        _ => null,
+    };
+
+    internal static string? ClassStatus(long? v) => v switch
+    {
+        100000000 => "PENDING",
+        100000001 => "REGISTERED",
+        100000002 => "REFUSED",
+        100000003 => "ABANDONED",
+        100000004 => "SURRENDERED",
+        100000005 => "CANCELLED",
+        100000006 => "EXPIRED",
+        _ => null,
+    };
+
+    internal static string? DesignItemStatus(long? v) => v switch
+    {
+        100000000 => "PENDING",
+        100000001 => "REGISTERED",
+        100000002 => "REFUSED",
+        100000003 => "WITHDRAWN",
+        100000004 => "SURRENDERED",
+        100000005 => "CANCELLED",
+        100000006 => "EXPIRED",
+        _ => null,
+    };
+
+    internal static string? RenewalInstruction(long? v) => v switch
+    {
+        659490000 => "PAY_AUTO",
+        659490001 => "ASK",
+        659490002 => "DO_NOT_RENEW",
+        659490003 => "PAID_OTHER_CHANNEL",
+        _ => null,
+    };
+
+    // Renewal outcome (sprk_iprenewal.sprk_outcome, local choice): Paid, Paid by another channel, Not payable, Abandoned, Cancelled, On hold.
+    internal const long OutcomePaid = 100000000;
+    internal const long OutcomePaidOtherChannel = 100000001;
+    internal const long OutcomeAbandoned = 100000003;
+    internal const long OutcomeOnHold = 100000005;
+
+    /// <summary>Paid or paid by another channel.</summary>
+    internal static bool IsPaidOutcome(long? v) => v is OutcomePaid or OutcomePaidOtherChannel;
+
+    /// <summary>A terminal outcome: the period is recorded (paid, paid by another channel, abandoned).</summary>
+    internal static bool IsRecordedOutcome(long? v) => IsPaidOutcome(v) || v == OutcomeAbandoned;
+
+    /// <summary>An open period: no outcome yet, or on hold. Not payable and cancelled periods are dead, not open.</summary>
+    internal static bool IsOpenOutcome(long? v) => v is null or OutcomeOnHold;
+
+    /// <summary>The contract treaty codes of the Yes flags, in the contract's order (the flags are the office row's treaty columns).</summary>
+    internal static IReadOnlyList<string> Treaties(bool pct, bool epc, bool up, bool madrid, bool hague, bool paris, bool eu)
+    {
+        var codes = new List<string>();
+        if (pct) codes.Add("PCT");
+        if (epc) codes.Add("EPC");
+        if (up) codes.Add("UP");
+        if (madrid) codes.Add("MADRID");
+        if (hague) codes.Add("HAGUE");
+        if (paris) codes.Add("PARIS");
+        if (eu) codes.Add("EU");
+        return codes;
+    }
+}
