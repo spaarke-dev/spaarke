@@ -30,6 +30,12 @@ public interface IPlanExecutor
 /// <param name="SettingsVersion">The version of the docketing settings the run evaluated under.</param>
 /// <param name="CorrelationId">The job's correlation id (ADR-004), for the executor's own logs and writes.</param>
 /// <param name="Plan">The evaluator's plan, with its diagnostics.</param>
+/// <param name="FinalDelivery">
+/// True when this is the job's last delivery (<c>JobContract.IsFinalDelivery</c>: no retry follows). The executor's retry budget is the
+/// job's, so only the job knows it. A handler that would otherwise throw to have the run retried (a transient fault) ends its intent as a
+/// coded, counted drop instead, so the run completes with that recipient dropped rather than failing without a trace (task 407a, uac-r2
+/// rulings 2026-12-13). False for a caller that has no retry (the interactive commit): a fault fails the call and the person tries again.
+/// </param>
 public sealed record PlanExecutionRequest(
     Guid RunId,
     Guid ActionEventId,
@@ -38,7 +44,8 @@ public sealed record PlanExecutionRequest(
     string ReleaseId,
     string SettingsVersion,
     string CorrelationId,
-    OutcomePlan Plan);
+    OutcomePlan Plan,
+    bool FinalDelivery = false);
 
 /// <summary>How an execution ended. Closed.</summary>
 public enum PlanExecutionState
