@@ -20,6 +20,7 @@ using Sprk.Bff.Api.Services.Rules.Evaluation;
 using Sprk.Bff.Api.Services.Rules.Execution;
 using Sprk.Bff.Api.Services.Rules.Execution.Core;
 using Sprk.Bff.Api.Services.Rules.Execution.Outcomes.Fields;
+using Sprk.Bff.Api.Tests.Services.Rules.Execution.Outcomes.Notify;
 using Xunit;
 
 namespace Sprk.Bff.Api.Tests.Services.Rules.Execution.Outcomes.Fields;
@@ -601,6 +602,7 @@ public sealed partial class UpdateFieldHandlerTests
     public async Task TheRulesModule_HoldsUpdateFieldIntentsWithNoHandler_UntilAWritableTargetExists_AndWiresTheTrustOrderAndTheAcceptance()
     {
         var services = new ServiceCollection().AddLogging().AddSingleton<IConfiguration>(new ConfigurationBuilder().Build()).AddRulesModule();
+        services.AddNotifyHandlerStandIns(); // task 407a: the registry builds the Notify handler too
         services.AddSingleton(Mock.Of<IGenericEntityService>(MockBehavior.Strict));
         services.Replace(ServiceDescriptor.Scoped(_ => Mock.Of<IEngineEventCreator>(MockBehavior.Strict)));
         // uac-r2 K3: the field-write path asks the secure-child synchronizer (ExternalAccessModule's scoped registration in the host).
