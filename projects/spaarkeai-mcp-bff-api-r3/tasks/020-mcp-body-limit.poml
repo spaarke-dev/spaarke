@@ -81,6 +81,7 @@
   </steps>
 
   <escalation>
+    <trigger>Spike 001 (notes/spikes/host-file-spikes.md, "For task 020") found 42 MiB may be tight: if the host JSON-escapes base64 "/" or "+" the body can grow by up to about 4 MB, and it recommends at least 48 MiB until task 039 measures the real request size. Before step 3, put 42 MiB vs 48 MiB to mcp-r2 and, because D-004 named about 42 MB, to the owner; record the chosen value and its arithmetic in notes/decisions.md and use it in place of 42 MiB in the steps and criteria.</trigger>
     <trigger>If mcp-r2 has not explicitly OK'd the change, STOP; do not edit McpEndpoints.cs.</trigger>
     <trigger>If the dev App Service is Windows/IIS-hosted with a request-filtering cap below 42 MiB, or spike (d) says Copilot/Cowork rejects requests well below 42 MB, STOP and escalate (root CLAUDE.md §6): the fix is a hosting/config change or a different FR-02 limit, which is the owner's call, not this task's.</trigger>
     <trigger>If the MCP SDK transport buffers the whole body in a way that makes a 42 MB request a memory risk under the "mcp" rate limit, STOP and escalate with the measured allocation rather than adding streaming code.</trigger>

@@ -4,7 +4,7 @@
     <title>Copilot host file spikes (a, b, d): research and live-check plan</title>
     <phase>0 Foundation and proofs</phase>
     <gate>startable</gate>
-    <status>not-started</status>
+    <status>completed</status>
     <rigor>STANDARD</rigor>
     <rigor-reason>Creates a new notes file (research output); no code; tags include testing</rigor-reason>
     <model-tier>opus</model-tier>
