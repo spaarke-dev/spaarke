@@ -86,6 +86,8 @@ public sealed class IpFactsScenario
     private static CallerRecordAccessProbeDouble ProbeFor(params Guid[] readable)
     {
         var probe = new CallerRecordAccessProbeDouble();
+        probe.AnswerAppOnly(CallerSystemUser, "sprk_ipfamilies", FamilyId, AccessRights.Read);
+        probe.AnswerAppOnly(CallerSystemUser, "sprk_ipfamilies", OtherFamilyId, AccessRights.Read);
         foreach (var id in readable)
             probe.AnswerAppOnly(CallerSystemUser, RightSet, id, AccessRights.Read);
         return probe;

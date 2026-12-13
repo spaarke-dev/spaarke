@@ -3,6 +3,7 @@ using System.Text.Json;
 using FluentAssertions;
 using Microsoft.Extensions.Logging.Abstractions;
 using NodaTime;
+using Spaarke.Dataverse;
 using Sprk.Bff.Api.Services.Ip;
 using Sprk.Bff.Api.Services.Rules.Facts;
 using Sprk.Bff.Api.Tests.Shared.Ip;
@@ -72,8 +73,8 @@ public class IpFactSourceAccessTests
     public async Task User_WhoseAccessAnswerIsUnknown_OrWhoIsNotASystemUser_IsRefused_FailClosed()
     {
         var scenario = new IpFactsScenario();
-        // No answer at all for this pair: the app-only question is unanswered (null).
-        var (unanswered, _) = SourceFor(scenario, _ => new CallerRecordAccessProbeDouble());
+        // The app-only question is answered "unknown" (null), which is not "Read".
+        var (unanswered, _) = SourceFor(scenario, s => s.Insider().AnswerAppOnly(IpFactsScenario.CallerSystemUser, "sprk_iprights", IpFactsScenario.Open, null));
         (await unanswered.ReadAsync(IpFactsScenario.Open, Now, UserCaller())).Status.Should().Be(IpFactReadStatus.Forbidden);
 
         var (insider, _) = SourceFor(scenario, s => s.Insider());
@@ -259,6 +260,35 @@ public class IpFactSourceAccessTests
         insider.GetProperty("designations").GetArrayLength().Should().Be(1);
         outsider.GetProperty("designations").GetArrayLength().Should().Be(0);
         outsider.GetRawText().Should().NotContain(IpFactsScenario.WalledTarget.ToString("D"));
+    }
+
+    // =====================================================================================
+    // The family is read too (uac-r2 section 1), and an unanswered question never turns into a partial document
+    // =====================================================================================
+
+    [Fact]
+    public async Task User_WithReadOnTheRight_ButNotOnItsFamily_IsForbidden_AndTheInsiderIsNot()
+    {
+        var (blocked, _) = SourceFor(new IpFactsScenario(), s => s.Insider().AnswerAppOnly(IpFactsScenario.CallerSystemUser, "sprk_ipfamilies", IpFactsScenario.FamilyId, AccessRights.None));
+        var (open, _) = SourceFor(new IpFactsScenario(), s => s.Insider());
+
+        var denied = await blocked.ReadAsync(IpFactsScenario.Open, Now, UserCaller());
+        denied.Status.Should().Be(IpFactReadStatus.Forbidden);
+        denied.Document.Should().BeNull("a right of a family the caller cannot read is never answered, with or without facts");
+        (await blocked.ReadAfterAccessCheckAsync(IpFactsScenario.Open, Now, UserPrincipal(), CancellationToken.None)).Status.Should().Be(IpFactReadStatus.Forbidden);
+        (await blocked.ReadManyAsync([IpFactsScenario.Open], Now, UserCaller())).Should().BeEmpty("a batch omits it");
+        (await open.ReadAsync(IpFactsScenario.Open, Now, UserCaller())).Status.Should().Be(IpFactReadStatus.Found);
+    }
+
+    [Fact]
+    public async Task User_WhoseAccessAnswerAboutALinkedRightIsUnknown_GetsForbidden_NotADocumentMissingThatLink()
+    {
+        var (unknown, _) = SourceFor(new IpFactsScenario(), s => s.Insider().AnswerAppOnly(IpFactsScenario.CallerSystemUser, "sprk_iprights", IpFactsScenario.WalledTarget, null));
+        var (none, _) = SourceFor(new IpFactsScenario(), s => s.Outsider());
+
+        (await unknown.ReadAsync(IpFactsScenario.Open, Now, UserCaller())).Status.Should().Be(IpFactReadStatus.Forbidden, "no answer is not no access: the read is refused whole");
+        (await unknown.ReadAfterAccessCheckAsync(IpFactsScenario.Open, Now, UserPrincipal(), CancellationToken.None)).Status.Should().Be(IpFactReadStatus.Forbidden);
+        (await none.ReadAsync(IpFactsScenario.Open, Now, UserCaller())).Status.Should().Be(IpFactReadStatus.Found, "a definite 'none' omits the link and answers");
     }
 
     // =====================================================================================
