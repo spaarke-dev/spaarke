@@ -1,0 +1,659 @@
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using FluentAssertions;
+using NodaTime;
+using Spaarke.Rules.Evaluation;
+using Sprk.Bff.Api.Services.Ip;
+using Xunit;
+
+namespace Sprk.Bff.Api.Tests.Domain.Ip;
+
+/// <summary>
+/// spaarke-ip-module-r1 task 061 (FR-21, FR-23; fact contract 1.4.0): the fact read model's rules. Domain-logic tests (ADR-038): the builder
+/// takes already-read rows and a time, so nothing is mocked and nothing does I/O. The worked examples (patent, Madrid, Hague and EU design)
+/// run over <c>tests/fixtures/ip-module</c>, converted to rows by the one adapter at the bottom of this file, so the fixtures and the document
+/// cannot drift apart; the engine's own reader (<see cref="IpFactDocument"/>) reads every document built here.
+/// </summary>
+/// <remarks>
+/// Scope (one justification line, per the task's test-scope criterion): the stated contract (the three worked examples, the version, the
+/// 1.3.0 renewal and parent-chain facts, the 1.4.0 allowance and national-phase rules, contract-style codes, effective owners, the renewal
+/// instruction order and the links-pending signal's two halves); who may read what is in <c>tests/integration/auth/Ip</c>.
+/// </remarks>
+public class IpFactReadModelTests
+{
+    private static readonly Instant AsOf = Instant.FromUtc(2026, 12, 13, 9, 0);
+
+    // =====================================================================================
+    // Worked example: patent (US national stage of a PCT, a continuation, the PCT, the unitary patent)
+    // =====================================================================================
+
+    [Fact]
+    public void Patent_USNationalStage_MatchesTheContractShape_WithRouteKindAndSubtypeCodes()
+    {
+        var doc = Fixtures.Build("patent-family.json", "pat-us-ns", nationalPhaseEntry: "2026-07-20");
+
+        doc["contractVersion"]!.GetValue<string>().Should().Be("1.4.0");
+        doc["asOf"]!.GetValue<string>().Should().Be("2026-12-13T09:00:00Z");
+        doc["ipType"]!.GetValue<string>().Should().Be("PATENT");
+        At(doc, "filingType.code").Should().Be("US-PAT-NS");
+        At(doc, "filingType.routeCode").Should().Be("PCT_NATIONAL_PHASE");
+        At(doc, "filingType.filingKindCode").Should().Be("ORIGINAL");
+        At(doc, "filingType.subtypeCode").Should().Be("UTILITY");
+        At(doc, "office.st3Code").Should().Be("US");
+        At(doc, "office.kind").Should().Be("NATIONAL");
+        At(doc, "status.lifecycle").Should().Be("PENDING");
+        At(doc, "status.stageCode").Should().Be("FILED");
+        At(doc, "status.st27State").Should().Be("ACTIVE");
+        At(doc, "status.closedReasonContinued").Should().BeNull("a right that is not Closed has no continued flag");
+        At(doc, "dates.filing").Should().Be("2026-07-15");
+        At(doc, "dates.earliestPriority").Should().Be("2024-01-15", "from the claimed US_PROVISIONAL_BENEFIT link");
+        At(doc, "dates.nationalPhaseEntry").Should().Be("2026-07-20");
+        doc["entitySize"]!.GetValue<string>().Should().Be("SMALL");
+        At(doc, "numbers.applicationNormalised").Should().Be("18200001");
+        At(doc, "numbers.identityNumber").Should().Be("18200001");
+        At(doc, "numbers.identityDiscriminator").Should().Be("BASE");
+        At(doc, "parent.filingTypeCode").Should().Be("WO-PAT-PCT");
+        At(doc, "parent.routeCode").Should().Be("PCT_INTL");
+        At(doc, "parent.dates.earliestPriority").Should().Be("2024-01-15", "the parent's own claimed priority link");
+        doc["parentChain"]!.AsArray().Select(c => c!["filingDate"]!.GetValue<string>()).Should().Equal("2025-01-10");
+        doc["designations"]!.AsArray().Should().BeEmpty();
+        doc["classes"]!.AsArray().Should().BeEmpty();
+        doc["renewal"].Should().BeNull("the right has no renewal row");
+    }
+
+    [Fact]
+    public void Patent_Links_AreBothDirections_WithFlagsClaimedAndTheClaimedDate()
+    {
+        var doc = Fixtures.Build("patent-family.json", "pat-us-ns");
+
+        var links = doc["links"]!.AsArray().Select(l => l!.AsObject()).ToList();
+        links.Select(l => (l["direction"]!.GetValue<string>(), l["linkTypeCode"]!.GetValue<string>())).Should().Equal(
+            ("OUTGOING", "US_PROVISIONAL_BENEFIT"), ("INCOMING", "TERMINAL_DISCLAIMER"));
+        var benefit = links[0];
+        benefit["claimed"]!.GetValue<bool>().Should().BeTrue();
+        benefit["date"]!.GetValue<string>().Should().Be("2024-01-15", "the other right's filing date");
+        benefit["otherFilingTypeCode"]!.GetValue<string>().Should().Be("US-PAT-PROV");
+        benefit["outside"].Should().BeNull();
+        var incoming = links[1];
+        incoming["otherFilingTypeCode"]!.GetValue<string>().Should().Be("US-PAT-CON");
+        incoming["flags"]!["affectsTerm"]!.GetValue<bool>().Should().BeTrue();
+    }
+
+    [Fact]
+    public void Patent_Continuation_HasNoEarliestPriority_NoRenewal_AndTheChainOfItsAncestors()
+    {
+        var doc = Fixtures.Build("patent-family.json", "pat-us-con");
+
+        At(doc, "filingType.filingKindCode").Should().Be("CONTINUATION");
+        At(doc, "dates.earliestPriority").Should().BeNull("no claim means null; there is no fallback to the filing date");
+        At(doc, "dates.nationalPhaseEntry").Should().BeNull();
+        doc["parentChain"]!.AsArray().Select(c => c!["filingDate"]!.GetValue<string>()).Should().Equal("2026-07-15", "2025-01-10");
+        doc["parentChain"]!.AsArray().Select(c => c!["filingTypeCode"]!.GetValue<string>()).Should().Equal("US-PAT-NS", "WO-PAT-PCT");
+        At(doc, "renewalInstruction.code").Should().Be("ASK");
+        At(doc, "renewalInstruction.source").Should().Be("DEFAULT");
+    }
+
+    [Fact]
+    public void Patent_PCT_EarliestPriority_ComesFromClaimedLinksOnly_AndTheOutsideLinkIsKeptButNotCounted()
+    {
+        var doc = Fixtures.Build("patent-family.json", "pat-wo-pct");
+
+        At(doc, "dates.earliestPriority").Should().Be("2024-01-15", "the unclaimed 2023-12-20 outside filing does not count");
+        var outside = doc["links"]!.AsArray().Single(l => l!["outside"] is not null)!.AsObject();
+        outside["claimed"]!.GetValue<bool>().Should().BeFalse();
+        outside["otherRightId"].Should().BeNull();
+        outside["date"]!.GetValue<string>().Should().Be("2023-12-20");
+        outside["outside"]!["officeSt3Code"]!.GetValue<string>().Should().Be("GB");
+        outside["outside"]!["applicationNumberNormalised"]!.GetValue<string>().Should().Be("GB24000011");
+    }
+
+    [Fact]
+    public void Patent_ClosedProvisional_CarriesTheClosedReason_AndItsContinuedFlag()
+    {
+        var doc = Fixtures.Build("patent-family.json", "pat-us-prov");
+
+        At(doc, "status.lifecycle").Should().Be("CLOSED");
+        At(doc, "status.closedReasonCode").Should().Be("NON_PROVISIONAL_FILED");
+        doc["status"]!["closedReasonContinued"]!.GetValue<bool>().Should().BeTrue("a route-completed reason is not a loss");
+        At(doc, "status.st27State").Should().Be("NOT_ACTIVE", "a Closed right takes its ST.27 state from the closed reason");
+        At(doc, "filingType.subtypeCode").Should().Be("UTILITY");
+        At(doc, "filingType.filingKindCode").Should().Be("PROVISIONAL");
+    }
+
+    // =====================================================================================
+    // Worked example: trademark and Madrid
+    // =====================================================================================
+
+    [Fact]
+    public void Trademark_USApplication_HasPerClassFilingBasis_AndUseDates_AndTheMarkFacts()
+    {
+        var doc = Fixtures.Build("trademark-madrid.json", "tm-us-app");
+
+        doc["ipType"]!.GetValue<string>().Should().Be("TRADEMARK");
+        doc["markForm"]!.GetValue<string>().Should().Be("WORD");
+        doc["kindOfMark"]!.GetValue<string>().Should().Be("INDIVIDUAL");
+        var classes = doc["classes"]!.AsArray().Select(c => c!.AsObject()).ToList();
+        classes.Select(c => c["niceClass"]!.GetValue<int>()).Should().Equal(9, 42);
+        classes.Select(c => c["filingBasisCode"]!.GetValue<string>()).Should().Equal("US-1A", "US-1B");
+        classes[0]["firstUseDate"]!.GetValue<string>().Should().Be("2024-06-01");
+        classes[0]["firstUseInCommerceDate"]!.GetValue<string>().Should().Be("2024-07-01");
+        classes[1]["firstUseDate"].Should().BeNull();
+        classes.Select(c => c["statusCode"]!.GetValue<string>()).Should().OnlyContain(s => s == "PENDING");
+        classes.Select(c => c["niceEdition"]!.GetValue<string>()).Should().OnlyContain(s => s == "12-2026");
+    }
+
+    [Fact]
+    public void Madrid_IR_HasItsDesignations_WithDesignationDates_NoParent_AndTheBasicAndTransformLinks()
+    {
+        var doc = Fixtures.Build("trademark-madrid.json", "tm-wo-ir");
+
+        At(doc, "filingType.routeCode").Should().Be("MADRID_IR");
+        doc["parent"].Should().BeNull();
+        doc["parentChain"]!.AsArray().Should().BeEmpty("an international registration has no procedural parent");
+        doc["classes"]!.AsArray().Select(c => c!["filingBasisCode"]).Should().OnlyContain(b => b == null, "an IR class has no US-style basis");
+        var designations = doc["designations"]!.AsArray().Select(d => d!.AsObject()).ToList();
+        designations.Select(d => d["officeSt3Code"]!.GetValue<string>()).Should().BeEquivalentTo("EM", "CN", "JP");
+        designations.Should().OnlyContain(d => d["designationDate"]!.GetValue<string>() == "2025-08-15" && d["filingTypeCode"]!.GetValue<string>() == "XX-TM-MD");
+        designations.Select(d => d["lifecycle"]!.GetValue<string>()).Should().OnlyContain(l => l == "PENDING");
+        doc["links"]!.AsArray().Select(l => (l!["direction"]!.GetValue<string>(), l["linkTypeCode"]!.GetValue<string>())).Should().Equal(
+            ("OUTGOING", "MADRID_BASIC"), ("OUTGOING", "PRIORITY"), ("INCOMING", "TM_TRANSFORM_SOURCE"));
+        At(doc, "dates.earliestPriority").Should().Be("2025-03-01", "the basic US application's filing date, by the claimed priority link");
+        At(doc, "dates.designation").Should().BeNull("designation dates live on the designation rights");
+    }
+
+    [Fact]
+    public void Madrid_Designation_ReadsItsOwnDesignationDate_AndItsParentIR()
+    {
+        var doc = Fixtures.Build("trademark-madrid.json", "tm-cn-md");
+
+        At(doc, "dates.designation").Should().Be("2025-08-15");
+        At(doc, "filingType.routeCode").Should().Be("MADRID_DESIGNATION");
+        At(doc, "parent.routeCode").Should().Be("MADRID_IR");
+        At(doc, "parent.officeSt3Code").Should().Be("WO");
+    }
+
+    // =====================================================================================
+    // Worked example: design, Hague and EU
+    // =====================================================================================
+
+    [Fact]
+    public void Design_EU_HasItsDesignItems_InOrder_WithoutProductText()
+    {
+        var doc = Fixtures.Build("design-hague-eu.json", "dsg-eu");
+
+        doc["ipType"]!.GetValue<string>().Should().Be("DESIGN");
+        At(doc, "filingType.routeCode").Should().Be("EU_WIDE");
+        var items = doc["designItems"]!.AsArray().Select(i => i!.AsObject()).ToList();
+        items.Select(i => i["itemNumber"]!.GetValue<int>()).Should().Equal(1, 2, 3);
+        items.Select(i => i["locarnoClass"]!.GetValue<string>()).Should().OnlyContain(c => c.Length == 5 && c[2] == '-');
+        items.Select(i => i["statusCode"]!.GetValue<string>()).Should().OnlyContain(s => s == "PENDING");
+        doc.ToJsonString().Should().NotContain("Fixture product").And.NotContain("doc-placeholder", "no product text and no representation reach the document (ADR-015)");
+        At(doc, "dates.earliestPriority").Should().Be("2024-08-01", "the claimed priority link to the German utility model");
+    }
+
+    [Fact]
+    public void Design_HagueIR_HasItsDesignations()
+    {
+        var doc = Fixtures.Build("design-hague-eu.json", "dsg-wo-ir");
+
+        At(doc, "filingType.routeCode").Should().Be("HAGUE_IR");
+        doc["designations"]!.AsArray().Select(d => d!["officeSt3Code"]!.GetValue<string>()).Should().BeEquivalentTo("US", "JP");
+        doc["designations"]!.AsArray().Select(d => d!["filingTypeCode"]!.GetValue<string>()).Should().OnlyContain(c => c == "XX-DES-HD");
+    }
+
+    // =====================================================================================
+    // The document as a whole
+    // =====================================================================================
+
+    [Theory]
+    [InlineData("patent-family.json", "pat-us-ns")]
+    [InlineData("patent-family.json", "pat-us-con")]
+    [InlineData("patent-family.json", "pat-wo-pct")]
+    [InlineData("trademark-madrid.json", "tm-us-app")]
+    [InlineData("trademark-madrid.json", "tm-wo-ir")]
+    [InlineData("design-hague-eu.json", "dsg-eu")]
+    [InlineData("design-hague-eu.json", "dsg-wo-ir")]
+    public void EveryDocument_HasExactlyTheContractsTopLevelFacts_AndTheEnginesReaderReadsIt(string file, string key)
+    {
+        var doc = Fixtures.Build(file, key);
+
+        doc.Select(p => p.Key).Should().BeEquivalentTo(
+            "contractVersion", "asOf", "referenceRelease", "rightId", "ipType", "filingType", "office", "status", "dates", "entitySize", "markForm",
+            "kindOfMark", "language", "claimsCount", "classes", "designItems", "parent", "parentChain", "designations", "links", "parties",
+            "family", "numbers", "planning", "renewalInstruction", "renewal", "linksPending");
+        var element = JsonSerializer.SerializeToElement(doc);
+        var read = IpFactDocument.Read(element);
+        read.ContractVersion.Should().Be("1.4.0");
+        read.RightId.Should().Be(Guid.Parse(doc["rightId"]!.GetValue<string>()));
+        read.FamilyId.Should().Be(Guid.Parse(doc["family"]!["id"]!.GetValue<string>()));
+        read.ReferenceRelease.Should().Be("ip-ref-fixture.1");
+    }
+
+    [Fact]
+    public void Guids_AreBareLowercase_AndDatesAreIsoDays_AndNoNameOrTitleIsEmitted()
+    {
+        var doc = Fixtures.Build("patent-family.json", "pat-us-ns");
+        var json = doc.ToJsonString();
+
+        System.Text.RegularExpressions.Regex.Matches(json, "\"[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}\"")
+            .Select(m => m.Value.Trim('"')).Should().OnlyContain(g => g == g.ToLowerInvariant() && !g.Contains('{'));
+        json.Should().NotContain("Fixture", "no fixture title, party or inventor name reaches the document (ADR-015, NFR-04)");
+        System.Text.RegularExpressions.Regex.Matches(json, "\"(dates|filingDate|fromDate)\":\"([^\"]*)\"").Should().NotBeEmpty();
+        doc["dates"]!.AsObject().Select(p => p.Value?.GetValue<string>()).Where(v => v is not null)
+            .Should().OnlyContain(v => System.Text.RegularExpressions.Regex.IsMatch(v!, @"^\d{4}-\d{2}-\d{2}$"));
+    }
+
+    [Fact]
+    public void ChoiceCodes_AreUpperSnakeCase_OrTheContractsBasisCodes()
+    {
+        var codes = new[]
+        {
+            IpFactCodes.IpType(659490001), IpFactCodes.Lifecycle(659490002), IpFactCodes.St27State(659490001), IpFactCodes.Route(659490004),
+            IpFactCodes.FilingKind(659490009), IpFactCodes.Subtype(659490002), IpFactCodes.OfficeKind(100000002), IpFactCodes.EntitySize(100000002),
+            IpFactCodes.KindOfMark(100000001), IpFactCodes.MarkForm(100000003), IpFactCodes.OwnershipRole(100000001), IpFactCodes.ClassStatus(100000004),
+            IpFactCodes.DesignItemStatus(100000003), IpFactCodes.RenewalInstruction(659490003),
+        };
+
+        codes.Should().OnlyContain(c => c != null && System.Text.RegularExpressions.Regex.IsMatch(c, "^[A-Z][A-Z0-9_]*$"));
+        codes.Should().Contain(["UTILITY_MODEL", "IN_FORCE", "REGIONAL_PCT_PHASE", "BRANCH_OFF", "DESIGN_PATENT", "SHAPE_3D", "PAID_OTHER_CHANNEL"]);
+        new[] { 100000000L, 100000001, 100000002, 100000003, 100000004 }.Select(v => IpFactCodes.FilingBasis(v))
+            .Should().Equal("US-1A", "US-1B", "US-44D", "US-44E", "US-66A");
+        IpFactCodes.IpType(1).Should().BeNull("an unmapped value is unknown, never a guess");
+        IpFactCodes.Route(null).Should().BeNull();
+    }
+
+    // =====================================================================================
+    // Contract 1.4.0: allowance and national phase entry
+    // =====================================================================================
+
+    [Fact]
+    public void Allowance_IsTheRightsAllowanceDate_OnAnyRoute()
+    {
+        var doc = Fixtures.Build("patent-family.json", "pat-us-ns", allowance: "2026-12-01");
+
+        At(doc, "dates.allowance").Should().Be("2026-12-01");
+        At(Fixtures.Build("patent-family.json", "pat-us-ns"), "dates.allowance").Should().BeNull();
+    }
+
+    [Theory]
+    [InlineData("pat-us-ns", "PCT_NATIONAL_PHASE", true)]
+    [InlineData("pat-cn-np", "PCT_NATIONAL_PHASE", true)]
+    [InlineData("pat-ep-epct", "REGIONAL_PCT_PHASE", true)]
+    [InlineData("pat-us-con", "NATIONAL", false)]
+    [InlineData("pat-wo-pct", "PCT_INTL", false)]
+    [InlineData("pat-ep-up", "UNITARY", false)]
+    [InlineData("pat-gb-val", "VALIDATION", false)]
+    [InlineData("pat-cn-div", "NATIONAL", false)]
+    public void NationalPhaseEntry_IsEmitted_OnlyOnThePctNationalAndRegionalPhaseRoutes(string key, string route, bool emitted)
+    {
+        var doc = Fixtures.Build("patent-family.json", key, nationalPhaseEntry: "2026-07-20");
+
+        At(doc, "filingType.routeCode").Should().Be(route);
+        At(doc, "dates.nationalPhaseEntry").Should().Be(emitted ? "2026-07-20" : null);
+    }
+
+    [Theory]
+    [InlineData("pat-us-ns")]
+    [InlineData("pat-ep-epct")]
+    public void NationalPhaseEntry_NeverFallsBackToTheFilingDate_WhenTheColumnIsEmpty(string key)
+    {
+        var doc = Fixtures.Build("patent-family.json", key);
+
+        At(doc, "dates.nationalPhaseEntry").Should().BeNull();
+        At(doc, "dates.filing").Should().NotBeNull();
+    }
+
+    // =====================================================================================
+    // Contract 1.3.0: the right's renewal state, the parent's last paid term, the instruction order
+    // =====================================================================================
+
+    [Fact]
+    public void Renewal_State_IsDerivedFromTheRightsRows()
+    {
+        var doc = Fixtures.Build("patent-family.json", "pat-ep-up", renewals:
+        [
+            (1, 100000000, "2026-01-05"), (2, 100000001, "2026-12-01"), (3, null, null),
+        ]);
+
+        doc["renewal"]!["lastRecordedPeriod"]!.GetValue<int>().Should().Be(2);
+        doc["renewal"]!["lastPaidPeriod"]!.GetValue<int>().Should().Be(2, "paid by another channel counts as paid");
+        At(doc, "renewal.lastPaidOn").Should().Be("2026-12-01");
+        doc["renewal"]!["openPeriodNumber"]!.GetValue<int>().Should().Be(3);
+    }
+
+    [Fact]
+    public void Renewal_AnAbandonedPeriod_IsRecorded_ButNotPaid_AndNothingIsOpen()
+    {
+        var doc = Fixtures.Build("patent-family.json", "pat-ep-up", renewals: [(1, 100000000, "2026-01-05"), (2, 100000003, null)]);
+
+        doc["renewal"]!["lastRecordedPeriod"]!.GetValue<int>().Should().Be(2);
+        doc["renewal"]!["lastPaidPeriod"]!.GetValue<int>().Should().Be(1);
+        At(doc, "renewal.lastPaidOn").Should().Be("2026-01-05");
+        doc["renewal"]!["openPeriodNumber"].Should().BeNull();
+    }
+
+    [Fact]
+    public void Renewal_WithNoRows_IsNull_AndTheParentsLastPaidTermIsReadFromTheParentsRows()
+    {
+        var doc = Fixtures.Build("patent-family.json", "pat-ep-up", parentRenewals: [(4, 100000000, "2026-03-03"), (5, 100000001, "2026-09-09")]);
+
+        doc["renewal"].Should().BeNull();
+        doc["parent"]!["lastPaidPeriod"]!.GetValue<int>().Should().Be(5);
+        At(doc, "parent.lastPaidOn").Should().Be("2026-09-09");
+        Fixtures.Build("patent-family.json", "pat-ep-up")["parent"]!["lastPaidPeriod"].Should().BeNull();
+    }
+
+    [Fact]
+    public void RenewalInstruction_ResolvesRight_ThenParent_ThenFamily_ThenAsk()
+    {
+        const long payAuto = 659490000, doNotRenew = 659490002, paidElsewhere = 659490003;
+        var right = Fixtures.Build("patent-family.json", "pat-ep-up", rightInstruction: (payAuto, 4, "2027-01-01"), parentInstruction: doNotRenew, familyInstruction: paidElsewhere);
+        var parent = Fixtures.Build("patent-family.json", "pat-ep-up", parentInstruction: doNotRenew, familyInstruction: paidElsewhere);
+        var family = Fixtures.Build("patent-family.json", "pat-ep-up", familyInstruction: paidElsewhere);
+        var none = Fixtures.Build("patent-family.json", "pat-ep-up");
+
+        (At(right, "renewalInstruction.code"), At(right, "renewalInstruction.source")).Should().Be(("PAY_AUTO", "RIGHT"));
+        right["renewalInstruction"]!["fromPeriod"]!.GetValue<int>().Should().Be(4);
+        At(right, "renewalInstruction.serviceStartDate").Should().Be("2027-01-01");
+        (At(parent, "renewalInstruction.code"), At(parent, "renewalInstruction.source")).Should().Be(("DO_NOT_RENEW", "PARENT"));
+        (At(family, "renewalInstruction.code"), At(family, "renewalInstruction.source")).Should().Be(("PAID_OTHER_CHANNEL", "FAMILY"));
+        (At(none, "renewalInstruction.code"), At(none, "renewalInstruction.source")).Should().Be(("ASK", "DEFAULT"));
+    }
+
+    // =====================================================================================
+    // Parties
+    // =====================================================================================
+
+    [Fact]
+    public void CurrentOwnership_IsTheEffectiveRows_ARightsOwnRowsOfARoleOverrideTheFamilys_AndEndedRowsAreLeftOut()
+    {
+        var doc = Fixtures.Build("patent-family.json", "pat-us-ns", extraOwners:
+        [
+            // The right's own APPLICANT row overrides the family's applicant row; an ended OWNER row of the family is not current.
+            (IsRight: true, Role: 100000000L, Org: "own-org", From: "2026-07-15", To: (string?)null),
+            (IsRight: false, Role: 100000001L, Org: "old-owner", From: "2020-01-01", To: "2025-12-31"),
+        ]);
+
+        var rows = doc["parties"]!["currentOwnership"]!.AsArray().Select(o => o!.AsObject()).ToList();
+        rows.Should().ContainSingle("the family's applicant row is overridden and its owner row ended");
+        rows[0]["role"]!.GetValue<string>().Should().Be("APPLICANT");
+        rows[0]["partyKind"]!.GetValue<string>().Should().Be("ORGANIZATION");
+        rows[0]["partyId"]!.GetValue<string>().Should().Be(Fixtures.Stable("own-org").ToString("D"));
+        rows[0]["inherited"]!.GetValue<bool>().Should().BeFalse();
+        rows[0]["fromDate"]!.GetValue<string>().Should().Be("2026-07-15");
+    }
+
+    [Fact]
+    public void CurrentOwnership_WithNoRightRows_IsTheFamilysRows_MarkedInherited()
+    {
+        var doc = Fixtures.Build("patent-family.json", "pat-us-ns");
+
+        var row = doc["parties"]!["currentOwnership"]!.AsArray().Single()!.AsObject();
+        row["role"]!.GetValue<string>().Should().Be("APPLICANT");
+        row["inherited"]!.GetValue<bool>().Should().BeTrue();
+        row["share"]!.GetValue<decimal>().Should().Be(100m, "the stored percentage, as the column holds it");
+        doc["parties"]!["annuityProviderId"].Should().BeNull();
+    }
+
+    // =====================================================================================
+    // Links pending (task 037b run row): must fire, must not fire
+    // =====================================================================================
+
+    [Fact]
+    public void LinksPending_WhenTheCreatingRunHasNotCompletedItsLinks_SaysSo_WithUnavailableFacts_AndNoLinksOrPriority()
+    {
+        var doc = Fixtures.Build("patent-family.json", "pat-us-ns", linksPending: true);
+
+        doc["linksPending"]!.GetValue<bool>().Should().BeTrue();
+        doc["unavailableFacts"]!.AsArray().Select(f => f!.GetValue<string>()).Should().Equal("links", "dates.earliestPriority");
+        doc["links"]!.AsArray().Should().BeEmpty("a half-written link set never reads as the right's links");
+        At(doc, "dates.earliestPriority").Should().BeNull("a missing link is unknown, not 'no priority claim'");
+        At(doc, "dates.filing").Should().Be("2026-07-15", "facts the pending links do not anchor stay available");
+    }
+
+    [Fact]
+    public void LinksPending_WhenTheRunIsCompleteOrThereIsNoRun_IsFalse_WithTheLinksAndPriorityPresent()
+    {
+        var doc = Fixtures.Build("patent-family.json", "pat-us-ns", linksPending: false);
+
+        doc["linksPending"]!.GetValue<bool>().Should().BeFalse();
+        doc.ContainsKey("unavailableFacts").Should().BeFalse("nothing is unavailable");
+        doc["links"]!.AsArray().Should().NotBeEmpty();
+        At(doc, "dates.earliestPriority").Should().Be("2024-01-15");
+    }
+
+    private static string? At(JsonNode doc, string dotted)
+    {
+        JsonNode? node = doc;
+        foreach (var part in dotted.Split('.'))
+        {
+            node = node?[part];
+            if (node is null)
+                return null;
+        }
+
+        return node.GetValueKind() == JsonValueKind.Null ? null : node.ToString();
+    }
+
+    /// <summary>
+    /// The one adapter from <c>tests/fixtures/ip-module</c> (string keys, fixture-local codes) to the read model's rows: keys become stable GUIDs
+    /// and the fixture's route, kind, subtype and stage names become the stored choice values the production reader would read.
+    /// </summary>
+    private static class Fixtures
+    {
+        private static readonly string[] Routes =
+            ["NATIONAL", "PCT_INTL", "PCT_NATIONAL_PHASE", "REGIONAL", "REGIONAL_PCT_PHASE", "UNITARY", "VALIDATION", "MADRID_IR", "MADRID_DESIGNATION",
+                "HAGUE_IR", "HAGUE_DESIGNATION", "EU_WIDE"];
+
+        private static readonly string[] Kinds =
+            ["ORIGINAL", "PROVISIONAL", "CONTINUATION", "CIP", "DIVISIONAL", "REISSUE", "TRANSFORMATION", "CONVERSION", "RE_REGISTRATION", "BRANCH_OFF"];
+
+        private static readonly string[] Subtypes = ["UTILITY", "PLANT", "DESIGN_PATENT", "UTILITY_MODEL", "SPC"];
+
+        // Design 5.5.4: filing type code -> (route, kind, subtype). Fixture files hold the codes, never these hidden classifications.
+        private static readonly Dictionary<string, (string Route, string Kind, string? Subtype)> FilingTypes = new()
+        {
+            ["US-PAT-PROV"] = ("NATIONAL", "PROVISIONAL", "UTILITY"),
+            ["WO-PAT-PCT"] = ("PCT_INTL", "ORIGINAL", "UTILITY"),
+            ["US-PAT-NS"] = ("PCT_NATIONAL_PHASE", "ORIGINAL", "UTILITY"),
+            ["US-PAT-CON"] = ("NATIONAL", "CONTINUATION", "UTILITY"),
+            ["EP-PAT-EPCT"] = ("REGIONAL_PCT_PHASE", "ORIGINAL", "UTILITY"),
+            ["EP-PAT-UP"] = ("UNITARY", "ORIGINAL", "UTILITY"),
+            ["XX-PAT-VAL"] = ("VALIDATION", "ORIGINAL", "UTILITY"),
+            ["XX-PAT-NP"] = ("PCT_NATIONAL_PHASE", "ORIGINAL", "UTILITY"),
+            ["XX-PAT-DIV"] = ("NATIONAL", "DIVISIONAL", "UTILITY"),
+            ["US-TM-APP"] = ("NATIONAL", "ORIGINAL", null),
+            ["WO-TM-IR"] = ("MADRID_IR", "ORIGINAL", null),
+            ["XX-TM-MD"] = ("MADRID_DESIGNATION", "ORIGINAL", null),
+            ["XX-TM-TRANS"] = ("NATIONAL", "TRANSFORMATION", null),
+            ["EM-DES-RCD"] = ("EU_WIDE", "ORIGINAL", null),
+            ["WO-DES-IR"] = ("HAGUE_IR", "ORIGINAL", null),
+            ["XX-DES-HD"] = ("HAGUE_DESIGNATION", "ORIGINAL", null),
+            ["XX-UM-APP"] = ("NATIONAL", "ORIGINAL", "UTILITY_MODEL"),
+        };
+
+        private static readonly string[] IpTypes = ["patent", "utilityModel", "design", "trademark", "spc"];
+
+        internal static Guid Stable(string key) => new(MD5.HashData(Encoding.UTF8.GetBytes(key)));
+
+        /// <summary>The document of right <paramref name="key"/> in <paramref name="file"/>, with the optional column and row overrides.</summary>
+        internal static JsonObject Build(
+            string file, string key, string? nationalPhaseEntry = null, string? allowance = null, bool linksPending = false,
+            (int Period, long? Outcome, string? PaidOn)[]? renewals = null, (int Period, long? Outcome, string? PaidOn)[]? parentRenewals = null,
+            (long Instruction, int FromPeriod, string ServiceStart)? rightInstruction = null, long? parentInstruction = null,
+            long? familyInstruction = null,
+            (bool IsRight, long Role, string Org, string From, string? To)[]? extraOwners = null)
+        {
+            using var json = JsonDocument.Parse(File.ReadAllText(System.IO.Path.Combine(FindFixtureDirectory(), file)));
+            var root = json.RootElement;
+            var rightsJson = root.GetProperty("rights").EnumerateArray().ToList();
+            var byKey = rightsJson.ToDictionary(r => r.GetProperty("key").GetString()!);
+            var subjectJson = byKey[key];
+            var parentKey = Str(subjectJson, "parent");
+
+            var rights = rightsJson.Select(r => RightOf(r, byKey, root)).ToDictionary(r => r.Id);
+            var subjectId = Stable(key);
+            var subject = rights[subjectId] with
+            {
+                NationalPhaseEntryDate = nationalPhaseEntry is null ? null : DateOnly.Parse(nationalPhaseEntry),
+                AllowanceDate = allowance is null ? null : DateOnly.Parse(allowance),
+                RenewalInstruction = rightInstruction?.Instruction,
+                RenewalInstructionFromPeriod = rightInstruction?.FromPeriod,
+                RenewalServiceStartDate = rightInstruction is null ? null : DateOnly.Parse(rightInstruction.Value.ServiceStart),
+            };
+            rights[subjectId] = subject;
+            if (parentKey is not null && parentInstruction is not null)
+                rights[Stable(parentKey)] = rights[Stable(parentKey)] with { RenewalInstruction = parentInstruction };
+
+            var familyKey = Str(subjectJson, "family")!;
+            var familyJson = root.GetProperty("families").EnumerateArray().Single(f => f.GetProperty("key").GetString() == familyKey);
+            var firstFiling = Str(familyJson, "firstFiling");
+            var family = new IpFactFamily(
+                Stable(familyKey), IpTypeValue(Str(familyJson, "type")!), firstFiling is null ? null : Stable(firstFiling),
+                Str(familyJson, "earliestPriorityDate") is { } d ? DateOnly.Parse(d) : null, Stable("client:" + familyKey), familyInstruction, null, null);
+
+            var links = root.GetProperty("links").EnumerateArray().Select(LinkOf).ToList();
+            var owners = OwnershipOf(root, familyKey, extraOwners);
+
+            var world = new IpFactWorld
+            {
+                Subject = subject,
+                Rights = rights,
+                Children = rights.Values.Where(r => r.ParentId == subjectId).ToList(),
+                Families = new Dictionary<Guid, IpFactFamily> { [family.Id] = family },
+                FilingTypes = rights.Values.Select(r => r.FilingTypeId).OfType<Guid>().Distinct().ToDictionary(id => id, id => FilingTypeOf(id, rightsJson)),
+                Offices = rightsJson.Select(r => Str(r, "office")!).Concat(links.Where(l => l.OutsideOfficeId is not null).Select(_ => "GB")).Distinct()
+                    .ToDictionary(o => Stable("office:" + o), OfficeOf),
+                Stages = new[] { "Filed", "Granted", "Closed" }.ToDictionary(s => Stable("stage:" + s), StageOf),
+                ClosedReasons = rightsJson.Select(r => Str(r, "closedReason")).OfType<string>().Distinct().ToDictionary(c => Stable("closed:" + c), ClosedReasonOf),
+                LinkTypes = new[] { "PRIORITY", "US_PROVISIONAL_BENEFIT", "TERMINAL_DISCLAIMER", "MADRID_BASIC", "TM_TRANSFORM_SOURCE", "FILED_TOGETHER", "SENIORITY" }
+                    .ToDictionary(c => Stable("linktype:" + c), LinkTypeOf),
+                Links = links.Where(l => l.FromRightId == subjectId || l.ToRightId == subjectId || (parentKey is not null && l.FromRightId == Stable(parentKey))).ToList(),
+                Classes = ClassesOf(root, key),
+                DesignItems = DesignItemsOf(root, key),
+                Renewals = RenewalsOf(subjectId, renewals).Concat(parentKey is null ? [] : RenewalsOf(Stable(parentKey), parentRenewals)).ToList(),
+                FamilyOwnership = owners.Where(o => o.RightId is null).ToList(),
+                RightOwnership = owners.Where(o => o.RightId == subjectId).ToList(),
+                LinksPending = linksPending,
+            };
+            return IpFactReadModel.Build(world, AsOf);
+        }
+
+        private static IpFactRight RightOf(JsonElement r, Dictionary<string, JsonElement> byKey, JsonElement root)
+        {
+            var key = Str(r, "key")!;
+            var facts = r.GetProperty("facts");
+            var filingTypeCode = Str(r, "filingType")!;
+            var route = FilingTypes[filingTypeCode].Route;
+            var app = r.TryGetProperty("applicationNumber", out var a) && a.ValueKind == JsonValueKind.Object ? a.GetProperty("normalised").GetString() : null;
+            var intl = r.TryGetProperty("internationalNumber", out var i) && i.ValueKind == JsonValueKind.Object ? i.GetProperty("normalised").GetString() : null;
+            var stage = Str(r, "stage")!;
+            var closedReason = Str(r, "closedReason");
+            return new IpFactRight
+            {
+                Id = Stable(key),
+                FamilyId = Stable(Str(r, "family")!),
+                ParentId = Str(r, "parent") is { } p ? Stable(p) : null,
+                FilingTypeId = Stable("ft:" + filingTypeCode),
+                OfficeId = Stable("office:" + Str(r, "office")),
+                StageId = Stable("stage:" + stage),
+                ClosedReasonId = closedReason is null ? null : Stable("closed:" + closedReason),
+                Lifecycle = Str(r, "expectedLifecycle") switch { "Planned" => 659490000, "Pending" => 659490001, "In force" => 659490002, _ => 659490003 },
+                FilingDate = DateOnly.Parse(Str(r, "filingDate")!),
+                DesignationDate = route is "MADRID_DESIGNATION" or "HAGUE_DESIGNATION" ? DateOnly.Parse(Str(r, "filingDate")!) : null,
+                EntitySize = facts.TryGetProperty("entitySize", out var es) ? es.GetString() switch { "large" => 100000000, "small" => 100000001, _ => 100000002 } : null,
+                MarkForm = facts.TryGetProperty("markForm", out var mf) && mf.GetString() == "word" ? 100000000 : null,
+                KindOfMark = facts.TryGetProperty("kindOfMark", out var km) && km.GetString() == "individual" ? 100000000 : null,
+                ApplicationNumberNorm = app,
+                InternationalNumberNorm = intl,
+                IdentityNumberNorm = app ?? intl,
+                IdentityDiscriminator = "BASE",
+            };
+        }
+
+        private static IpFactFilingType FilingTypeOf(Guid id, List<JsonElement> rights)
+        {
+            var code = rights.Select(r => Str(r, "filingType")!).Distinct().Single(c => Stable("ft:" + c) == id);
+            var (route, kind, subtype) = FilingTypes[code];
+            var ipType = rights.First(r => Str(r, "filingType") == code).GetProperty("ipType").GetString()!;
+            return new IpFactFilingType(id, code, 659490000 + Array.IndexOf(Routes, route), 659490000 + Array.IndexOf(Kinds, kind),
+                subtype is null ? null : 659490000 + Array.IndexOf(Subtypes, subtype), IpTypeValue(ipType), "ip-ref-fixture.1");
+        }
+
+        private static long IpTypeValue(string ipType) => 659490000 + Array.IndexOf(IpTypes, ipType);
+
+        private static IpFactOffice OfficeOf(string st3) => new(
+            Stable("office:" + st3), st3, st3 == "WO" ? 100000002 : st3 is "EP" or "EM" ? 100000001 : 100000000,
+            st3 == "US" ? ["PCT", "PARIS"] : [], false, null, false);
+
+        private static IpFactStage StageOf(string stage) => stage switch
+        {
+            "Filed" => new IpFactStage(Stable("stage:Filed"), "FILED", 659490001, 659490000, "ip-ref-fixture.1"),
+            "Granted" => new IpFactStage(Stable("stage:Granted"), "GRANTED", 659490002, 659490000, "ip-ref-fixture.1"),
+            _ => new IpFactStage(Stable("stage:Closed"), "CLOSED", 659490003, 659490001, "ip-ref-fixture.1"),
+        };
+
+        private static IpFactClosedReason ClosedReasonOf(string code) => new(
+            Stable("closed:" + code), code, code is "NON_PROVISIONAL_FILED" or "NATIONAL_PHASE_FILED" or "PCT_FILED" or "VALIDATIONS_FILED", 659490001, "ip-ref-fixture.1");
+
+        private static IpFactLinkType LinkTypeOf(string code) => new(
+            Stable("linktype:" + code), code, code == "TERMINAL_DISCLAIMER", code == "PRIORITY", false, false, "ip-ref-fixture.1");
+
+        private static IpFactLink LinkOf(JsonElement l)
+        {
+            var outside = l.TryGetProperty("outside", out var o) && o.ValueKind == JsonValueKind.Object ? o : (JsonElement?)null;
+            return new IpFactLink(
+                Stable(Str(l, "key")!), Stable(Str(l, "from")!), Str(l, "to") is { } to ? Stable(to) : null, Stable("linktype:" + Str(l, "type")),
+                l.GetProperty("claimed").GetBoolean(), outside is null ? null : Stable("office:" + Str(outside.Value, "office")),
+                outside?.GetProperty("number").GetProperty("normalised").GetString(), outside is null ? null : DateOnly.Parse(Str(outside.Value, "date")!));
+        }
+
+        private static List<IpFactClass> ClassesOf(JsonElement root, string rightKey) =>
+            !root.TryGetProperty("classes", out var classes) ? [] : classes.EnumerateArray().Where(c => Str(c, "right") == rightKey).Select(c => new IpFactClass(
+                Stable(Str(c, "key")!), c.GetProperty("niceClass").GetInt32(), Str(c, "niceEdition"),
+                Str(c, "filingBasis") switch { "1(a)" => 100000000, "1(b)" => 100000001, "44(d)" => 100000002, "44(e)" => 100000003, "66(a)" => 100000004, _ => null },
+                100000000, c.TryGetProperty("firstUseDate", out var fu) && fu.ValueKind == JsonValueKind.String ? DateOnly.Parse(fu.GetString()!) : null,
+                c.TryGetProperty("firstUseInCommerceDate", out var fc) && fc.ValueKind == JsonValueKind.String ? DateOnly.Parse(fc.GetString()!) : null)).ToList();
+
+        private static List<IpFactDesignItem> DesignItemsOf(JsonElement root, string rightKey) =>
+            !root.TryGetProperty("designItems", out var items) ? [] : items.EnumerateArray().Where(d => Str(d, "right") == rightKey).Select(d => new IpFactDesignItem(
+                Stable(Str(d, "key")!), d.GetProperty("designNumber").GetInt32(), Str(d, "locarnoClass"), 100000000)).ToList();
+
+        private static List<IpFactRenewal> RenewalsOf(Guid rightId, (int Period, long? Outcome, string? PaidOn)[]? rows) =>
+            (rows ?? []).Select(r => new IpFactRenewal(rightId, r.Period, r.Outcome, r.PaidOn is null ? null : DateOnly.Parse(r.PaidOn))).ToList();
+
+        private static List<IpPartyRules.OwnershipRow> OwnershipOf(
+            JsonElement root, string familyKey, (bool IsRight, long Role, string Org, string From, string? To)[]? extra)
+        {
+            var rows = root.GetProperty("ownership").EnumerateArray().Where(o => Str(o, "target") == familyKey).Select(o => new IpPartyRules.OwnershipRow(
+                Stable(Str(o, "key")!), Stable("party:" + Str(o, "party")), null, Str(o, "role") == "owner" ? 100000001 : 100000000,
+                o.GetProperty("share").GetDecimal(), DateOnly.Parse(Str(o, "from")!), Str(o, "to") is { } to ? DateOnly.Parse(to) : null, null,
+                Stable(familyKey), null)).ToList();
+            foreach (var e in extra ?? [])
+            {
+                rows.Add(new IpPartyRules.OwnershipRow(
+                    Stable("extra:" + e.Org), Stable(e.Org), null, e.Role, 100m, DateOnly.Parse(e.From), e.To is null ? null : DateOnly.Parse(e.To), null,
+                    e.IsRight ? null : Stable(familyKey), e.IsRight ? Stable("pat-us-ns") : null));
+            }
+
+            return rows;
+        }
+
+        private static string? Str(JsonElement element, string property) =>
+            element.TryGetProperty(property, out var value) && value.ValueKind == JsonValueKind.String ? value.GetString() : null;
+
+        private static string FindFixtureDirectory()
+        {
+            for (var dir = new DirectoryInfo(AppContext.BaseDirectory); dir is not null; dir = dir.Parent)
+            {
+                var candidate = System.IO.Path.Combine(dir.FullName, "tests", "fixtures", "ip-module");
+                if (Directory.Exists(candidate))
+                    return candidate;
+            }
+
+            throw new DirectoryNotFoundException("tests/fixtures/ip-module not found above " + AppContext.BaseDirectory);
+        }
+    }
+}
