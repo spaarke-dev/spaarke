@@ -80,6 +80,9 @@ public static class NotificationOwnerRefusal
     /// <summary>Producer tag: <c>DailyBriefingSuggestionProducer</c> (the briefing's caller).</summary>
     public const string ProducerDailyBriefingSuggestion = "daily-briefing-suggestion";
 
+    /// <summary>Producer tag: the rules engine's Notify outcome (<c>Services/Rules/Execution/Outcomes/Notify/NotifyHandler</c>, task 407a).</summary>
+    public const string ProducerRulesNotice = "rules-notice";
+
     /// <summary>Producer tag: <c>CommunicationArrivedProducer</c> (each fan-out recipient).</summary>
     public const string ProducerCommunicationArrived = "communication-arrived";
 

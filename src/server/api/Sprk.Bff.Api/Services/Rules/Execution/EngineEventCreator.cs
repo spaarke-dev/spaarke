@@ -402,7 +402,7 @@ internal sealed class EngineEventCreator : IEngineEventCreator
                 logger.LogWarning("task_assignee_blank: sourceAction={ActionId} slot={Slot} role={Role} reason=unknown_role", sourceActionId, slot, Truncate(code));
         }
 
-        var (action, record) = await ReadRoleRecordAsync(dataverse, sourceActionId, [.. wanted.Select(w => w.Column).Distinct(StringComparer.Ordinal)], logger, ct)
+        var (action, record, _) = await ReadRoleRecordAsync(dataverse, sourceActionId, [.. wanted.Select(w => w.Column).Distinct(StringComparer.Ordinal)], logger, ct)
             .ConfigureAwait(false);
         var candidates = new List<(TaskAssigneeSlot Slot, string Code, Guid Contact)>();
         foreach (var (slot, code, column) in wanted)
@@ -450,9 +450,10 @@ internal sealed class EngineEventCreator : IEngineEventCreator
     /// Task 421: the source Action (read once, by its id: its FR-26 core lookups, <paramref name="columns"/> and AssignedToDefaults'
     /// responsible columns, the fallback's input) and the record a Task is about, for <paramref name="columns"/> (role columns only): the
     /// source Action's core record when it names one, else the source Action itself. A null is a failed read (logged; never another record
-    /// instead). With no role column, nothing but the responsible columns is read.
+    /// instead). With no role column, nothing but the responsible columns is read. Task 407a: also returns which record was read for the role
+    /// columns (table and id; null when none was), so the Notify outcome reads its recipient role from the same record and names that record.
     /// </summary>
-    private static async Task<(Entity? Action, Entity? Record)> ReadRoleRecordAsync(
+    internal static async Task<(Entity? Action, Entity? Record, (string Table, Guid Id)? RecordRef)> ReadRoleRecordAsync(
         IGenericEntityService dataverse, Guid sourceActionId, string[] columns, ILogger logger, CancellationToken ct)
     {
         Entity action;
@@ -471,11 +472,11 @@ internal sealed class EngineEventCreator : IEngineEventCreator
         catch (Exception ex)
         {
             logger.LogWarning("task_assignee_read_failed: sourceAction={ActionId} record={Entity}({RecordId}) error={Error}", sourceActionId, EngineEventColumns.Table, sourceActionId, ex.GetType().Name);
-            return (null, null);
+            return (null, null, null);
         }
 
         if (columns.Length == 0)
-            return (action, null);
+            return (action, null, null);
 
         foreach (var (attribute, coreEntity) in TaskAssigneeRoles.CoreLookups)
         {
@@ -483,7 +484,7 @@ internal sealed class EngineEventCreator : IEngineEventCreator
             {
                 try
                 {
-                    return (action, await dataverse.RetrieveAsync(coreEntity, core.Id, columns, ct).ConfigureAwait(false));
+                    return (action, await dataverse.RetrieveAsync(coreEntity, core.Id, columns, ct).ConfigureAwait(false), (coreEntity, core.Id));
                 }
                 catch (OperationCanceledException) when (ct.IsCancellationRequested)
                 {
@@ -492,12 +493,12 @@ internal sealed class EngineEventCreator : IEngineEventCreator
                 catch (Exception ex)
                 {
                     logger.LogWarning("task_assignee_read_failed: sourceAction={ActionId} record={Entity}({RecordId}) error={Error}", sourceActionId, coreEntity, core.Id, ex.GetType().Name);
-                    return (action, null);
+                    return (action, null, null);
                 }
             }
         }
 
-        return (action, action);
+        return (action, action, (EngineEventColumns.Table, sourceActionId));
     }
 
     /// <summary>

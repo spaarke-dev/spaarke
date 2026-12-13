@@ -1,5 +1,5 @@
 import { KindRouter } from '../src/kindRouter';
-import type { NotificationEvent } from '../src/types';
+import { ACTIVE_NOTIFICATION_KINDS, isKnownNotificationKind, type NotificationEvent } from '../src/types';
 
 function makeEvent(
   kind: string,
@@ -91,6 +91,21 @@ describe('KindRouter', () => {
     router.dispatch(makeEvent('share'));
 
     expect(handler).toHaveBeenCalledTimes(1);
+  });
+
+  it('knows the rules engine kind rules-notice and routes it to its handler (task 407a)', () => {
+    const router = new KindRouter();
+    const handler = jest.fn();
+    const warn = jest.spyOn(console, 'warn').mockImplementation(() => undefined);
+    router.registerHandler('rules-notice', handler);
+
+    router.dispatch(makeEvent('rules-notice'));
+
+    expect(isKnownNotificationKind('rules-notice')).toBe(true);
+    expect(ACTIVE_NOTIFICATION_KINDS).toContain('rules-notice');
+    expect(handler).toHaveBeenCalledTimes(1);
+    expect(warn).not.toHaveBeenCalled();
+    warn.mockRestore();
   });
 
   it('does not misfire a handler registered for a different kind when an unrecognized kind arrives', () => {

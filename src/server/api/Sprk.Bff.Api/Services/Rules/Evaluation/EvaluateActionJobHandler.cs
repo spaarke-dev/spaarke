@@ -607,7 +607,8 @@ public sealed partial class EvaluateActionJobHandler : IJobHandler
         try
         {
             result = await executor.ExecuteAsync(new PlanExecutionRequest(
-                runId, payload.ActionEventId, payload.RightId, payload.FamilyId, releaseId, settingsVersion, correlationId, plan), ct).ConfigureAwait(false);
+                runId, payload.ActionEventId, payload.RightId, payload.FamilyId, releaseId, settingsVersion, correlationId, plan,
+                FinalDelivery: job.IsFinalDelivery), ct).ConfigureAwait(false);
         }
         catch (Exception ex) when (!IsCancellationOf(ex, ct))
         {
