@@ -11,28 +11,26 @@
 
 | Field | Value |
 |-------|-------|
-| **Task** | none — `/project-pipeline` in progress (owner said "Resume pipeline" 2026-12-12) |
-| **Step** | Pipeline Step 5: wave 2 running (Step 4.2 board fields deferred — owner said start, will run the gh refresh later) |
-| **Status** | in-progress |
-| **Next Action** | BLOCKED on the owner: `gh` lacks the `project`/`read:project` scope. After the owner runs `gh auth refresh -h github.com -s project,read:project`: add Issue #4221 to Board #2 (`gh project item-add 2 --owner spaarke-dev --url https://github.com/spaarke-dev/spaarke/issues/4221`), set Type=Project, Project Type=AI, Worktree Path, Project Folder, Task Count=26, Tasks Completed=0, Status=In Progress, Start Date=2026-12-11; run `python scripts/ai-cost/backfill-tasks-planned.py spaarkeai-mcp-bff-api-r3 --apply`; verify Step 4.2. Then Step 5 wave 1 (001, 002, 003, 010, 011, 040). |
+| **Task** | none — `/project-pipeline` Step 5, wave 2 (owner said "Start" 2026-12-12) |
+| **Step** | Wave 2: 012 + 020 committed/pushed (284ef21b82). 021, 022, 041 code done, UNCOMMITTED in this tree, each waiting on an owner answer |
+| **Status** | blocked on owner answers (asked in chat 2026-12-13) |
+| **Next Action** | Act on the owner's answers: (1) 041 — review + run the guard-repoint script (shared notes folder `mcp-r3-task-041-archtest-repoint.py`; 14 ArchTests; loosens InvoiceFamilyFieldLockGuardTests 0->1 and adds a 3rd RequestScope.Of caller) and 022 — add the 2 SinkSite rows to `SpeWriteSinkContainerProvenanceGuardTests` AllowList (text in `notes/task-022-notes.md`); then full ArchTests, adversarial passes for 041, commit 041 and 022 separately. (2) 021 log lines: A = drop model output from MatterPreFillService:355 / ProjectPreFillService:335 (+ :434 documentType), add PARSE_FAILED sentinel tests, fix the remark at :134/:128; B = known limit + issue. Then commit 021. (3) 020 memory: concurrency cap vs accept until 039. Then wave 3 (013, 023, 025, 027). |
 
-### Step 4.2 done so far
-- Project Issue #4221 created (label `project`), sub-issue of Epic #421 (verified), label `spaarkeai-mcp-bff-api-r3` created, README pointer pushed (2991e90df1).
+### Uncommitted files (by task)
+- 021: Services/Workspace/{PreFillStagedFile.cs (new), MatterPreFillService.cs, ProjectPreFillService.cs}, tests/unit/.../Services/Workspace/{Matter,Project}PreFillServiceTests.cs, notes/021-task-notes.md. Review: F4/F2 log lines (owner question).
+- 022: Services/Documents/StagedDocumentPersistService.cs (new), DI/DocumentsModule.cs, Api/{DataverseDocumentsEndpoints,DocumentOperationsEndpoints,OBOEndpoints}.cs, tests/integration/{data-mutation/DocumentContainer/StagedDocumentPersistServiceTests.cs, auth/Documents/, contract/Api/Documents/DocumentProfileAnalyzeContractTests.cs, contract/Api/Documents/DocumentFileAttachContractTests.cs}, notes/task-022-notes.md. Two adversarial passes done, all F fixed; 226 tests green. Needs: 2 roster rows; publish size at commit; format the modified endpoint files (LF vs CRLF hits outside its lines).
+- 041: Services/Records/RecordUpdateService.cs (new), Services/Ai/Handlers/DataverseUpdateRecordHandler.cs, DI/AnalysisServicesModule.cs, tests/unit/.../Services/Records/RecordUpdateServiceTests.cs, tests/Spaarke.ArchTests/RecordUpdateRulesSingleOwnerGuardTests.cs, notes/task-041-notes.md. Gates (code-review, adr-check, 2 adversarial) NOT run yet — run after the roster script.
+- Known: full ArchTests fail 15 until 041 script + 022 rows land.
 
-### Done so far (pipeline)
-- Pre-flight: origin/master merged (9b483f6e71), BFF build 0/0. Spec valid; overlap only PR #935 (`projects/INDEX.md`).
-- Discovery done in plan mode (owner approved plan). Artifacts + 26 POMLs + TASK-INDEX.md committed and pushed in dac463b13f; Completeness Lint 26 clean.
-- Spec corrected during authoring (decisions.md D-005 rows): lookup columns `sprk_mattertype` / `sprk_practicearea`; file save composes the wizard pipeline (task 022), not chat persist; no Null `ITenantCache`; Cancel = `discard` action on commit/save tools.
+### To file at wave end (/project-defer-issue-tracking)
+- Pre-fill ParseAiResponse logs model output (if owner picks B); 400 message omits .eml.
+- UploadSessionManager.UploadSmallAsync logs file names at Information (NFR-05 vs ADR-015).
+- DecideRouteRecordAsync folds probe faults into not-found (012 K2); 012 other-tenant test gap.
+- MCP 413 still writes one framework Error line (filter variant needs a RouteAuthorizationGuard ledger row).
 
-### Uncommitted files
-- none (this file after the checkpoint commit)
-
-### Open owner / peer questions
-- Deploys 019/039/049 need the owner's go per SHA in uac-r2's session; DEV is held on candidate 79.
-- Task 020 needs mcp-r2's OK; 021 needs consolidation-r1's OK; 027 needs uac-r2's `$ref` decision (each task's escalation trigger asks).
-
----
-
+### Open owner / peer items
+- gh `project` scope for Board #2 fields; Redis capacity before 019; 20-page pre-fill timing before 039; 020 memory cap.
+- mcp-r2, consolidation-r1, uac-r2 sessions not accepting messages; owner approved 012/020/021/022 in their place. uac-r2 caller-path review owed at PR.
 ## Blockers
 
 **Status**: None for Step 4.2.
@@ -41,13 +39,7 @@
 
 ## Parallel Execution
 
-Wave 1 DONE (commits through cf5ec7437f). Wave 2 (all uncommitted in this tree; agents don't commit):
-- 020 DONE (48 MiB; McpHostContractTests also pins 012's two tools) — commit together with 012. Open: memory per 48 MiB call (~250-420 MiB working set; no concurrency cap) — owner decision.
-- 012 built; review pass 1 found F1 (partial-page access warning) + F2 (AppOnlyTools) — fix round running. Still owed: review pass 2, code-review.
-- 021 built; review found F4/F2 (parse-failure log lines log model output) — waiting on owner: A remove from logs (Console too) / B known limit + issue.
-- 022 re-running with owner's option A (explicit HttpContext).
-- 041 code done (1247 handler tests green) but BLOCKED: 14 ArchTest guard rosters must be repointed to RecordUpdateService (script: shared notes folder mcp-r3-task-041-archtest-repoint.py); auto-mode refused the security-guard edit — needs owner approval. Its uncommitted state is why the Stop-hook ArchTests fail.
-Open owner items also: Redis capacity before 019; 20-page pre-fill timing before 039; gh project scope.
+No agents running. Session cap 4. Commits so far: wave 1 + 012/020 (284ef21b82).
 
 ---
 
