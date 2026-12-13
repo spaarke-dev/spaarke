@@ -699,11 +699,15 @@ public static class VisualizationEndpoints
     ];
 
     /// <summary>
-    /// spaarkeai-word-add-in-r1 task 162b (owner decision 2026-12-12): a surviving matter, project or invoice hub is labelled with
-    /// that record's NAME, read from the source document's lookup, which is returned whatever the caller's rights on the record.
-    /// A caller may read the source (for example a copy of a secure document, readable through the secure record's mirror)
-    /// without being able to read the record it is filed to. Such a hub keeps its place in the graph but loses the name and the
-    /// link: its label becomes the generic type label and its record URL is emptied.
+    /// spaarkeai-word-add-in-r1 task 162b (owner decision 2026-12-12): a caller may read the source (for example a copy of a secure
+    /// document, readable through the secure record's mirror) without being able to read the matter, project or invoice it is filed
+    /// to. Such a surviving hub keeps its place in the graph (its node id, like the source's own lookup, carries only the record id)
+    /// but gets the generic type label and an empty record URL.
+    /// <para>
+    /// Defence in depth for the label: today <c>CreateParentHubNode</c>'s <c>MatterName</c>/<c>ProjectName</c>/<c>InvoiceName</c> are
+    /// not filled by <c>MapToDocumentEntityWithLookups</c> (ids only), so in production the label is already the generic one. The
+    /// visible change is the emptied <c>RecordUrl</c>; the name check holds if those names are ever filled.
+    /// </para>
     /// <para>
     /// Asked as the caller, in one batch, through <see cref="CallerRecordAccessProbe.GetCallerRightsForRecordsOrUnknownAsync"/>
     /// (the caller's bearer token, OBO). Fails closed (ADR-003): no probe, no token, an unknown answer or an unparsable hub id
