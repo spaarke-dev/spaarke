@@ -102,7 +102,7 @@ public sealed class TimelineService
         var member = built.Value!.Members[0];
         _logger.LogInformation("[RULES-TIMELINE] right {RightId}: {Entries} entr(ies), projected={IncludeProjected}, {ElapsedMs} ms", rightId, member.Entries.Count, includeProjected, clock.ElapsedMilliseconds);
         return TimelineResult<RightTimelineResponse>.Ok(new RightTimelineResponse(
-            rightId, built.Value.AsOfText, includeProjected, member.Entries, member.Suppressed, member.View));
+            rightId, built.Value.AsOfText, includeProjected, member.Entries, member.Suppressed, member.View, TimelineDiagnostic.For(includeProjected)));
     }
 
     /// <summary>The timeline of a family as the caller: its members' timelines merged in date order.</summary>
@@ -154,7 +154,7 @@ public sealed class TimelineService
             familyId, members.Count, entries.Count, includeProjected, clock.ElapsedMilliseconds);
         return TimelineResult<FamilyTimelineResponse>.Ok(new FamilyTimelineResponse(
             familyId, built.Value.AsOfText, includeProjected,
-            members.Select(m => new FamilyTimelineMember(m.RightId, m.Suppressed, m.View)).ToList(), entries));
+            members.Select(m => new FamilyTimelineMember(m.RightId, m.Suppressed, m.View)).ToList(), entries, TimelineDiagnostic.For(includeProjected)));
     }
 
     private sealed record ResolvedRight(Guid RightId, Spaarke.Rules.Evaluation.FactSnapshot Facts);

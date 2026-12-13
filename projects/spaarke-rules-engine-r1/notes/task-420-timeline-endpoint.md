@@ -9,7 +9,7 @@ Branch `work/spaarke-rules-engine-r1-t420` (from the rules branch at 97de940450)
 | `GET /api/rules/rights/{id}/timeline?includeProjected=` and `GET /api/rules/families/{id}/timeline?includeProjected=` | `Api/Rules/RulesTimelineEndpoints.cs` (the task 210 `RegisterTimelineRoutes` slot) |
 | DI | `Infrastructure/DI/RulesModule.Timeline.cs` (`AddTimeline` slot): `ActualEventReader`, `TimelineService` scoped, concrete (ADR-010); `IFamilyMemberSource` `TryAddSingleton` of the unavailable source |
 | Service, reader, merger, settings reader, models, family port | `Services/Rules/Timeline/` |
-| Tests | `tests/unit/Sprk.Bff.Api.Tests/Services/Rules/Timeline/` (31), `tests/integration/auth/Rules/TimelineAuthTests.cs` (15), route-authorization ledger entries in `tests/Spaarke.ArchTests/RouteAuthorizationGuardTests.Ledger.cs` (file count 168 -> 169, one GovernedFile, two HandlerDecisions) |
+| Tests | `tests/unit/Sprk.Bff.Api.Tests/Services/Rules/Timeline/` (33), `tests/integration/auth/Rules/TimelineAuthTests.cs` (25), route-authorization ledger entries in `tests/Spaarke.ArchTests/RouteAuthorizationGuardTests.Ledger.cs` (file count 167 -> 168 on the merged rules branch, one GovernedFile, two HandlerDecisions) |
 
 Response: `entries` (actual Actions/Tasks and projected items in one date-ordered list; each entry has `source` Actual/Projected, `kind`, `status` (`Projected` for a projected item), `date`, `rightId`, rule/member for engine rows and projected items, the item's canonical `projected` JSON, `dateBasis`), `suppressedProjected`, and `projection` (horizon end, steps, release, engine version, calendar versions, `nextSteps`, `diagnostics`, all as `TimelineJson` wrote them). A projected entry has no event id and no intent field.
 
@@ -66,4 +66,19 @@ Measured with `dotnet publish -c Release` (framework-dependent, default RID), `C
 - Open: O-114-1 / O-114-3 (expectation table owner questions) stay with 114; the table is read from settings.
 - Guard ledger reasons cite `TimelineService.cs:179` and `ActualEventReader.cs:140`; keep those lines in step if the files move.
 
-rework: none task 420
+## uac-r2 pass 1 (FIX, small)
+
+Fixed in one commit:
+
+- **F3a**: `Family_MergesMembersInDateOrder_AndOmitsUnreadableMembers` now asserts the single events query names rights A, B and C and NOT the hidden member: events are read only for fact-resolved rights, never for everything `IFamilyMemberSource` listed. Seeded: reading events for the listed ids fails it.
+- **F3b**: `Right_TaskTheCallerCannotRead_SuppressesNothing`: the OBO read returns no Task row, so `suppressedProjected` is 0, the projected entry stays, and the only read is the one caller-scoped events GET.
+- **F1**: the shared internal-caller filter's 403 detail (`RulesFieldOutcomesEndpoints.cs`) now reads "Only internal users can use this feature." / "Whether you may use this feature could not be verified, so this operation is refused." (neutral for read and write routes); pinned for the timeline route by `InternalCallerRefusal_UsesFeatureWording`. No existing test asserted the old text.
+- **Constant caveat**: whenever `includeProjected=true` every response (right and family) carries exactly one diagnostic, code `rules.timeline.caller_scoped_facts`, message "Computed from the rights you can see; the docket is set by the background run.", identical for every caller and never conditional on what is hidden; absent (empty list) when `includeProjected=false`. Tests: identical with all members visible, with a hidden member and with a hidden link; empty without projection; present in the HTTP body. Seeded: returning no diagnostic fails them.
+- **K**: the family route description says "more than 30 members the caller may read"; `IFamilyMemberSource` documents that `RightIds` holds caller-readable rights only and the 30-member 422 counts over it.
+
+Hand-off for IP 061:
+
+1. `IFamilyMemberSource.ListMembersAsync` must return caller-readable rights only (the 30-member 422 counts over the list, and the timeline never asks about a member the source did not return).
+2. The timeline is a consumer of `FactCaller.ForUser`'s caller check: the fact source's access decision is what makes an unreadable right the uniform 404 and omits an unreadable family member; the timeline adds no access check of its own on the facts.
+
+rework: fix-round-1 task 420

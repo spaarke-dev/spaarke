@@ -39,7 +39,7 @@ public static partial class RulesEndpoints
             .AddEndpointFilter(RequireInternalCallerAsync)
             .WithName("GetRulesFamilyTimeline")
             .WithSummary("The timeline of an IP family: its members' timelines merged in date order")
-            .WithDescription("Internal users only. Returns the timelines of the family's members that the caller may read, merged in date order; each entry names its right. A family the caller cannot read, one with no readable member, or one that does not exist is a 404. A family of more than 30 members is a 422.")
+            .WithDescription("Internal users only. Returns the timelines of the family's members that the caller may read, merged in date order; each entry names its right. A family the caller cannot read, one with no readable member, or one that does not exist is a 404. A family of more than 30 members the caller may read is a 422.")
             .Produces<FamilyTimelineResponse>(StatusCodes.Status200OK)
             .ProducesProblem(StatusCodes.Status401Unauthorized)
             .ProducesProblem(StatusCodes.Status403Forbidden)

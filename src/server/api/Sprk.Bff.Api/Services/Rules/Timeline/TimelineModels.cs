@@ -100,6 +100,26 @@ public sealed record TimelineProjectionView(
     JsonElement NextSteps,
     JsonElement Diagnostics);
 
+/// <summary>
+/// A caveat every projected timeline carries (task 420, uac-r2 pass 1): a <see cref="Code"/> and a fixed <see cref="Message"/>, the same text for every
+/// caller and every right, never built from what the caller can or cannot see.
+/// </summary>
+/// <param name="Code">The stable code (<see cref="TimelineCodes"/>).</param>
+/// <param name="Message">The fixed sentence.</param>
+public sealed record TimelineDiagnostic(string Code, string Message)
+{
+    /// <summary>
+    /// The projection runs on the facts the CALLER can read, while the docket is set by the background run (which reads as the system). The sentence is a
+    /// constant: whenever projected items are asked for, the response says it, whether or not anything is hidden from this caller, so it tells a caller
+    /// nothing about records they cannot see. It is absent when projected items are not asked for.
+    /// </summary>
+    public static TimelineDiagnostic CallerScopedFacts { get; } = new(
+        TimelineCodes.CallerScopedFacts, "Computed from the rights you can see; the docket is set by the background run.");
+
+    /// <summary>The caveats of a response: <see cref="CallerScopedFacts"/> when projected items were asked for, otherwise none.</summary>
+    public static IReadOnlyList<TimelineDiagnostic> For(bool includeProjected) => includeProjected ? [CallerScopedFacts] : [];
+}
+
 /// <summary>The timeline of one right.</summary>
 /// <param name="RightId">The right.</param>
 /// <param name="AsOf">The date the timeline was read for (<c>yyyy-MM-dd</c>).</param>
@@ -107,13 +127,15 @@ public sealed record TimelineProjectionView(
 /// <param name="Entries">The actual Actions and Tasks, and the projected items, in date order (an entry with no date last).</param>
 /// <param name="SuppressedProjected">Projected items left out because a real Task of the same rule and member exists (the real one wins).</param>
 /// <param name="Projection">The projection's bounds, next steps and diagnostics; null when projected items were not asked for.</param>
+/// <param name="Diagnostics">The constant caveat (<see cref="TimelineDiagnostic.CallerScopedFacts"/>) when projected items were asked for; empty otherwise.</param>
 public sealed record RightTimelineResponse(
     Guid RightId,
     string AsOf,
     bool IncludeProjected,
     IReadOnlyList<TimelineEntry> Entries,
     int SuppressedProjected,
-    TimelineProjectionView? Projection);
+    TimelineProjectionView? Projection,
+    IReadOnlyList<TimelineDiagnostic> Diagnostics);
 
 /// <summary>One member of a family timeline: the right and its own next steps and diagnostics.</summary>
 /// <param name="RightId">The member right.</param>
@@ -127,12 +149,14 @@ public sealed record FamilyTimelineMember(Guid RightId, int SuppressedProjected,
 /// <param name="IncludeProjected">Whether projected items were asked for.</param>
 /// <param name="Members">The members the caller may read and that contributed, in right id order.</param>
 /// <param name="Entries">Every member's entries merged in date order; each entry names its right.</param>
+/// <param name="Diagnostics">The constant caveat (<see cref="TimelineDiagnostic.CallerScopedFacts"/>) when projected items were asked for; empty otherwise.</param>
 public sealed record FamilyTimelineResponse(
     Guid FamilyId,
     string AsOf,
     bool IncludeProjected,
     IReadOnlyList<FamilyTimelineMember> Members,
-    IReadOnlyList<TimelineEntry> Entries);
+    IReadOnlyList<TimelineEntry> Entries,
+    IReadOnlyList<TimelineDiagnostic> Diagnostics);
 
 /// <summary>Why a timeline call ended without an answer: the HTTP status, the stable code and a fixed detail (ADR-019; no content, ADR-015).</summary>
 /// <param name="Status">The HTTP status.</param>
@@ -158,6 +182,9 @@ public sealed record TimelineResult<T>(T? Value, TimelineRefusal? Refusal) where
 /// <summary>The stable error codes of the timeline routes (ADR-019).</summary>
 public static class TimelineCodes
 {
+    /// <summary>The projection is computed from the facts the caller can read (the constant caveat of every projected timeline).</summary>
+    public const string CallerScopedFacts = "rules.timeline.caller_scoped_facts";
+
     /// <summary>The right or family is absent or not readable by the caller (the uniform 404).</summary>
     public const string NotFound = "rules.timeline.not_found";
 

@@ -48,6 +48,7 @@ public sealed class FamilyMembersResult
 /// The engine's side of the seam to the IP module's family read (spaarke-rules-engine-r1 task 420): the rights of one IP family, as the caller
 /// may read them. Like <see cref="IIpFactSource"/> it is implemented by the IP module once that read ships; the source owns record security,
 /// so a family the caller cannot read answers <see cref="FamilyMembersResult.NotFound"/> (never a partial list that signals a hidden member).
+/// <see cref="FamilyMembersResult.RightIds"/> holds caller-readable rights only; the 30-member 422 counts over it.
 /// </summary>
 /// <remarks>
 /// <para>§11 (CLAUDE.md): (1) Existing: <c>RecordFamilyReader</c> walks the generic record family from registry edges and needs the IP tables

@@ -187,6 +187,19 @@ public sealed class TimelineAuthTests : IAsyncLifetime
         _harness.Facts.Requests.Should().NotBeEmpty();
     }
 
+    [Theory(DisplayName = "420 F1 (uac-r2 pass 1): the internal-caller refusal reads for a read route (\"use this feature\"), not \"make this change\"")]
+    [InlineData("external", "Only internal users can use this feature.")]
+    [InlineData("fault", "Whether you may use this feature could not be verified, so this operation is refused.")]
+    public async Task InternalCallerRefusal_UsesFeatureWording(string caller, string detail)
+    {
+        Caller = caller;
+
+        var response = await GetAsync(RightUrl(Right));
+
+        response.StatusCode.Should().Be(HttpStatusCode.Forbidden);
+        JsonNode.Parse(await response.Content.ReadAsStringAsync())!["detail"]!.GetValue<string>().Should().Be(detail);
+    }
+
     [Fact(DisplayName = "420: a signed-in caller who can read the right gets the timeline (includeProjected off by default, on when asked)")]
     public async Task Right_ReadableByTheCaller_Is200()
     {
@@ -201,6 +214,8 @@ public sealed class TimelineAuthTests : IAsyncLifetime
         plainBody["entries"]!.AsArray().Should().ContainSingle();
         projectedBody["includeProjected"]!.GetValue<bool>().Should().BeTrue();
         projectedBody["entries"]!.AsArray().Select(e => e!["source"]!.GetValue<string>()).Should().Contain(["Actual", "Projected"]);
+        projectedBody["diagnostics"]!.AsArray().Should().ContainSingle().Which!["code"]!.GetValue<string>().Should().Be("rules.timeline.caller_scoped_facts");
+        plainBody["diagnostics"]!.AsArray().Should().BeEmpty();
         projectedBody["entries"]![1]!["projected"].Should().NotBeNull();
         _harness.Facts.Requests.Should().OnlyContain(r => r.Caller.Kind == FactCallerKind.User);
     }

@@ -335,6 +335,50 @@ public class TimelineServiceTests(Xunit.Abstractions.ITestOutputHelper output)
         block.Members.Select(m => m.MemberKey).Should().Equal("period:1/due", "period:1/window");
     }
 
+    [Fact(DisplayName = "420 F3b (uac-r2 pass 1): a Task the caller cannot read is not in the OBO read, so it suppresses nothing and the projected entry stays")]
+    public async Task Right_TaskTheCallerCannotRead_SuppressesNothing()
+    {
+        using var fixtures = new GrantedPatentFixtures((RightA, "2026-06-01"));
+        // The engine's Task for period:1 exists in Dataverse, but the caller's own security hides it: the OBO read returns the Action only.
+        var h = await GrantedAsync(fixtures, RightA, TimelineHarness.Action(RightA, GrantAction, GrantedPatentFixtures.GrantedCode, "2026-06-01"));
+
+        var timeline = (await h.Service().GetRightAsync(RightA, true, TimelineHarness.Caller, CancellationToken.None)).Value!;
+
+        timeline.SuppressedProjected.Should().Be(0);
+        timeline.Entries.Should().Contain(e => e.Source == TimelineSources.Projected && e.MemberKey == "period:1/due");
+        timeline.Entries.Should().NotContain(e => e.Source == TimelineSources.Actual && e.Kind == "Task");
+        h.User.Gets.Should().ContainSingle().Which.Should().StartWith("sprk_events?");
+        h.User.Writes.Should().BeEmpty();
+    }
+
+    [Fact(DisplayName = "420 caveat: with includeProjected the response carries the one constant caller-scoped-facts diagnostic, identical with and without a hidden member; without it, none")]
+    public async Task Caveat_IsConstant_WhenProjected_AndAbsentOtherwise()
+    {
+        using var fixtures = new GrantedPatentFixtures((RightA, "2026-06-01"), (RightB, "2026-03-01"));
+        async Task<FamilyTimelineResponse> FamilyAsync(bool projected, params Guid[] listed)
+        {
+            var h = await TimelineHarness.CreateAsync();
+            h.Inner = fixtures.Reader;
+            h.Families = new FamilySourceFake(FamilyMembersResult.Found(listed));
+            return (await h.Service().GetFamilyAsync(Family, projected, TimelineHarness.Caller, CancellationToken.None)).Value!;
+        }
+
+        var expected = new TimelineDiagnostic("rules.timeline.caller_scoped_facts", "Computed from the rights you can see; the docket is set by the background run.");
+        var allVisible = await FamilyAsync(true, RightA, RightB);
+        var oneHidden = await FamilyAsync(true, RightA, RightB, Hidden);
+        var onlyHiddenLink = await FamilyAsync(true, RightA, Hidden);
+        var noProjection = await FamilyAsync(false, RightA, RightB, Hidden);
+
+        allVisible.Diagnostics.Should().Equal(expected);
+        oneHidden.Diagnostics.Should().Equal(expected); // the caveat is the same whether or not a member is hidden from the caller
+        onlyHiddenLink.Diagnostics.Should().Equal(expected);
+        noProjection.Diagnostics.Should().BeEmpty();
+
+        var h1 = await GrantedAsync(fixtures, RightA);
+        (await h1.Service().GetRightAsync(RightA, true, TimelineHarness.Caller, CancellationToken.None)).Value!.Diagnostics.Should().Equal(expected);
+        (await h1.Service().GetRightAsync(RightA, false, TimelineHarness.Caller, CancellationToken.None)).Value!.Diagnostics.Should().BeEmpty();
+    }
+
     // ── a family ───────────────────────────────────────────────────────────────────────────────────────────────
 
     [Fact(DisplayName = "420: a family's timeline merges its members in date order with one events read, and omits a member the caller cannot read")]
@@ -362,6 +406,10 @@ public class TimelineServiceTests(Xunit.Abstractions.ITestOutputHelper output)
         timeline.Entries.Take(3).Select(e => e.RightId).Should().Equal(RightC, RightB, RightA); // the three grant Actions, by date
         timeline.Entries.Where(e => e.Source == TimelineSources.Projected).Select(e => e.RightId).Distinct().Should().HaveCount(3);
         h.User.Gets.Should().ContainSingle("a family is one events read, not one per member");
+        // F3a (uac-r2 pass 1): events are read only for the rights whose facts the caller could read, never for everything the family source listed.
+        var eventsQuery = h.User.Gets[0];
+        eventsQuery.Should().Contain(RightA.ToString()).And.Contain(RightB.ToString()).And.Contain(RightC.ToString());
+        eventsQuery.Should().NotContain(Hidden.ToString(), "a member whose facts the caller cannot read is not asked about in the events query either");
         h.Families.Requests.Should().ContainSingle().Which.Caller.Kind.Should().Be(FactCallerKind.User);
         h.Facts.Requests.Should().OnlyContain(r => r.FamilyId == Family && r.Caller.Kind == FactCallerKind.User);
     }
