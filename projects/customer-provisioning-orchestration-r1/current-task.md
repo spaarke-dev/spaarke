@@ -4,7 +4,7 @@
 
 > **Last Updated**: 2026-12-12 ~23:00Z (restarted session after the owner's account loss; new Windows user `ralph`, old transcript in `C:\Users\ralph\old-claude-backup`).
 >
-> **NEXT ACTION:** O-6 restored on ACME 2026-12-12 (apply + -Verify PASS; recorded in `runs/daab17b3-…md`). Next: wait for uac-r2's ruling on the `-BffApplicationIds` candidates (mi-spaarke-acme-prod, spaarke-bff-api-acme, maybe mi-spaarke-acme-prod-ontology-writer; Dataverse__ClientId/Graph__ClientId are unresolved KV refs), then bring the access-marker lock (dry run → -Apply → -Verify) to the owner.
+> **NEXT ACTION (2026-12-13 ~02:00Z):** ECR applied + verified on ACME; RCPS verify PASS; lock dry run passes p8 but would CREATE profile 'Spaarke Access Marker Writers' (unmanaged) — waiting on uac-r2's ruling before asking the owner for the lock go (`-BffApplicationIds c21420a8-b244-4453-873b-3d47834ae773,b4882848-d094-4f17-b87b-c9b9cd8f7ec6 -BffOmitsMarkersFromCallerCreates -Apply`, then -Verify). DocumentPointer__ItemIdBoundBackfillComplete=true set on ACME production 01:53Z (owner go). Open: an unexplained 01:27Z app-settings write by the operator account (asked uac-r2); container-migration -Verify (owner go given) and the doc-open check are blocked by AADSTS65001 (Azure CLI not consented on spaarke-bff-api-acme) — route pending from uac-r2, consent itself needs owner go.
 
 ## 🎯 Quick Recovery
 
