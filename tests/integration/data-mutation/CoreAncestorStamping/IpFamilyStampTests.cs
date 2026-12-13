@@ -219,16 +219,17 @@ public class IpFamilyStampTests
     }
 
     [Fact]
-    public async Task ARightUnderAnOrdinaryFamily_IsOwnedByTheFamilysUnitTeam_NotTheCallers()
+    public async Task ARightUnderAnOrdinaryFamily_IsOwnedByTheIpOwnerTeamOfTheFamilysUnit_NotTheCallersOrTheDefaultTeam()
     {
         // The caller sits in the general unit; the family in the child unit.
-        var directory = OwnershipDirectory.Standard()
-            .WithRecord(FamilyTable, FamilyA, OwnershipDirectory.ChildBu, isSecure: false, owningTeam: OwnershipDirectory.ChildTeam);
+        // Task 038a: a non-secure IP row is owned by the IP owner team of its record-first unit, never that unit's default team.
+        var directory = OwnershipDirectory.Standard().WithIpOwnerTeams()
+            .WithRecord(FamilyTable, FamilyA, OwnershipDirectory.ChildBu, isSecure: false, owningTeam: OwnershipDirectory.IpOwnerTeam);
 
         var owner = await directory.Resolver().ResolveOwnerAsync(RightUnder(FamilyA), CancellationToken.None);
 
-        owner.OwningTeamId.Should().Be(OwnershipDirectory.ChildTeam,
-            "I-6: a child of an ordinary parent is owned by that parent's unit team; the caller's unit would show it to the wrong users");
+        owner.OwningTeamId.Should().Be(OwnershipDirectory.IpOwnerTeam,
+            "task 038a, I-6: a child of an ordinary IP family is owned by the IP owner team of that family's unit; the caller's unit would show it to the wrong users, and the unit's default team holds no IP privilege");
     }
 
     [Fact]
@@ -253,11 +254,11 @@ public class IpFamilyStampTests
     }
 
     [Fact]
-    public async Task ARowOnARightUnderAnOrdinaryFamily_IsOwnedByTheRightsUnitTeam_ThroughTheRightAlone()
+    public async Task ARowOnARightUnderAnOrdinaryFamily_IsOwnedByTheIpOwnerTeamOfTheRightsUnit_ThroughTheRightAlone()
     {
-        var directory = OwnershipDirectory.Standard()
-            .WithRecord(FamilyTable, FamilyA, OwnershipDirectory.ChildBu, isSecure: false, owningTeam: OwnershipDirectory.ChildTeam)
-            .WithRecord(RightTable, Right, OwnershipDirectory.ChildBu, owningTeam: OwnershipDirectory.ChildTeam, extra: new()
+        var directory = OwnershipDirectory.Standard().WithIpOwnerTeams()
+            .WithRecord(FamilyTable, FamilyA, OwnershipDirectory.ChildBu, isSecure: false, owningTeam: OwnershipDirectory.IpOwnerTeam)
+            .WithRecord(RightTable, Right, OwnershipDirectory.ChildBu, owningTeam: OwnershipDirectory.IpOwnerTeam, extra: new()
             {
                 ["sprk_familyid"] = new EntityReference(FamilyTable, FamilyA),
                 [Stamp] = new EntityReference(FamilyTable, FamilyA),
@@ -269,7 +270,7 @@ public class IpFamilyStampTests
                 callerObjectId: OwnershipDirectory.CallerOid, callerSystemUserId: OwnershipDirectory.CallerUserId),
             CancellationToken.None);
 
-        owner.OwningTeamId.Should().Be(OwnershipDirectory.ChildTeam, "the right's unit, never the caller's");
+        owner.OwningTeamId.Should().Be(OwnershipDirectory.IpOwnerTeam, "task 038a: the IP owner team of the right's unit, never the caller's or the unit's default team");
     }
     /// <summary>
     /// spaarke-ip-module-r1 task 051 (uac-r2 K2): a design item's representation document is a citation. An item under an ordinary
@@ -280,9 +281,9 @@ public class IpFamilyStampTests
     public async Task ADesignItemUnderAnOrdinaryRight_CitingASecureDocument_IsOwnedLikeItsRight_NotBySecureRecordOwners()
     {
         var secureDocument = Guid.Parse("a0510000-0000-4000-8000-0000000000d1");
-        var directory = OwnershipDirectory.Standard()
-            .WithRecord(FamilyTable, FamilyA, OwnershipDirectory.ChildBu, isSecure: false, owningTeam: OwnershipDirectory.ChildTeam)
-            .WithRecord(RightTable, Right, OwnershipDirectory.ChildBu, owningTeam: OwnershipDirectory.ChildTeam, extra: new()
+        var directory = OwnershipDirectory.Standard().WithIpOwnerTeams()
+            .WithRecord(FamilyTable, FamilyA, OwnershipDirectory.ChildBu, isSecure: false, owningTeam: OwnershipDirectory.IpOwnerTeam)
+            .WithRecord(RightTable, Right, OwnershipDirectory.ChildBu, owningTeam: OwnershipDirectory.IpOwnerTeam, extra: new()
             {
                 ["sprk_familyid"] = new EntityReference(FamilyTable, FamilyA),
                 [Stamp] = new EntityReference(FamilyTable, FamilyA),
@@ -298,7 +299,7 @@ public class IpFamilyStampTests
             callerObjectId: OwnershipDirectory.CallerOid, callerSystemUserId: OwnershipDirectory.CallerUserId),
             CancellationToken.None);
 
-        owner.OwningTeamId.Should().Be(OwnershipDirectory.ChildTeam, "the right's unit; the cited document does not decide the item's owner");
+        owner.OwningTeamId.Should().Be(OwnershipDirectory.IpOwnerTeam, "the IP owner team of the right's unit (task 038a); the cited document does not decide the item's owner");
     }
 
     /// <summary>
