@@ -1,4 +1,5 @@
 using System.Net;
+using System.Security.Claims;
 using System.Text.Json;
 using FluentAssertions;
 using Microsoft.AspNetCore.Hosting;
@@ -7,9 +8,12 @@ using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Logging.Abstractions;
+using Moq;
 using Spaarke.Dataverse;
 using Spaarke.Rules.Explanation;
 using Sprk.Bff.Api.Infrastructure.ExternalAccess;
+using Sprk.Bff.Api.Services.Ai.Context;
+using Sprk.Bff.Api.Services.Identity;
 using Sprk.Bff.Api.Services.Rules.Admin;
 using Sprk.Bff.Api.Services.Rules.Provenance;
 using Sprk.Bff.Api.Tests.Auth.SpeAdmin;
@@ -33,6 +37,15 @@ public sealed class ProvenanceHostFixture : AdminSurfaceHostFixture
     internal int StoreCallsAfterSetup { get; private set; }
 
     internal RightsProbe Probe { get; } = new();
+
+    /// <summary>The internal caller's systemuserid (uac-r2 pre-master route pass K2: the provenance route is internal callers only).</summary>
+    internal static readonly Guid InternalCaller = Guid.Parse("5b1c7a8e-2d4f-4e6a-9b3c-1f0e2d3c4b5a");
+
+    /// <summary>Who the caller is: <c>internal</c>, <c>external</c> (flagged sprk_isexternal), <c>contact</c> (no systemuser) or <c>fault</c> (the lookup throws).</summary>
+    internal string Caller { get; set; } = "internal";
+
+    /// <summary>How many times the internal-caller filter asked who the caller is.</summary>
+    internal int CallerLookups { get; private set; }
 
     /// <summary>The caller's role assignments (uac-r2 K4): by default the caller holds the Docketing administrator role directly.</summary>
     internal static readonly Guid DirectAdministratorUser = Guid.Parse("70000418-0000-4000-8000-0000000000c9");
@@ -58,6 +71,26 @@ public sealed class ProvenanceHostFixture : AdminSurfaceHostFixture
             services.AddSingleton<CallerRecordAccessProbe>(Probe);
             services.RemoveAll<DocketingAdminRoleGrant>();
             services.AddScoped(_ => Roles.Grant(() => DirectAdministratorUser));
+
+            // The internal-caller filter (RequireInternalCallerAsync): the one externality definition over these two seams, answered from Caller.
+            var callers = new Mock<ICallerSystemUserResolver>(MockBehavior.Strict);
+            callers.Setup(c => c.ResolveAsync(It.IsAny<ClaimsPrincipal?>(), It.IsAny<CancellationToken>()))
+                .Returns(() =>
+                {
+                    CallerLookups++;
+                    return Caller switch
+                    {
+                        "contact" => Task.FromResult(CallerSystemUserResolution.Unresolved("no-matching-systemuser")),
+                        "fault" => Task.FromException<CallerSystemUserResolution>(new TaskCanceledException("the lookup timed out")),
+                        _ => Task.FromResult(CallerSystemUserResolution.Resolved(InternalCaller.ToString("D"))),
+                    };
+                });
+            var identities = new Mock<ISystemUserIdentityResolver>();
+            identities.Setup(i => i.IsExternalAsync(InternalCaller, It.IsAny<CancellationToken>())).ReturnsAsync(() => Caller == "external");
+            services.RemoveAll<ICallerSystemUserResolver>();
+            services.AddSingleton(callers.Object);
+            services.RemoveAll<ISystemUserIdentityResolver>();
+            services.AddSingleton(identities.Object);
         });
     }
 
@@ -72,6 +105,8 @@ public sealed class ProvenanceHostFixture : AdminSurfaceHostFixture
         StoreCallsAfterSetup = World.Rig.RuleSets.Calls.Count;
         Roles = DirectAdministrator();
         Probe.Reset();
+        Caller = "internal";
+        CallerLookups = 0;
         Reset();
     }
 
@@ -343,6 +378,51 @@ public sealed class ProvenanceAuthTests : IClassFixture<ProvenanceHostFixture>
         _fixture.Probe.Asked.Should().ContainSingle().Which.Should().Be(("sprk_events", ProvenanceWorld.EngineTaskId), "the caller's Read was asked on this Task, as the caller");
     }
 
+    [Theory(DisplayName = "uac-r2 pre-master route pass K2 (must-fire): a contact, a flagged external caller or a caller lookup that faults is 403 on provenance, even for a Task they could read, and nothing is read")]
+    [InlineData("contact")]
+    [InlineData("external")]
+    [InlineData("fault")]
+    public async Task Provenance_NotAnInternalCaller_Is403_AndNothingIsRead(string caller)
+    {
+        _fixture.Probe.CanRead(ProvenanceWorld.EngineTaskId); // even with the record filter's Read open, the internal-caller filter answers first
+        _fixture.Caller = caller;
+        using var client = _fixture.CreateCaller(["User"]);
+
+        var response = await client.GetAsync(ProvenanceUrl(ProvenanceWorld.EngineTaskId));
+        var text = await response.Content.ReadAsStringAsync();
+
+        response.StatusCode.Should().Be(HttpStatusCode.Forbidden);
+        response.Content.Headers.ContentType!.MediaType.Should().Be("application/problem+json");
+        var reason = JsonDocument.Parse(text).RootElement.GetProperty("reasonCode").GetString();
+        if (caller == "fault")
+        {
+            reason.Should().NotBe(Sprk.Bff.Api.Api.Rules.RulesEndpoints.InternalCallersOnlyReasonCode, "a lookup fault is 'could not tell', refused as a system failure");
+        }
+        else
+        {
+            reason.Should().Be(Sprk.Bff.Api.Api.Rules.RulesEndpoints.InternalCallersOnlyReasonCode);
+        }
+
+        text.Should().NotContain("US-").And.NotContain("sha256").And.NotContain(ProvenanceWorld.EngineTaskId.ToString());
+        _fixture.CallerLookups.Should().Be(1, "the filter's own lookup is the only read");
+        _fixture.Probe.Asked.Should().BeEmpty("no record is asked about before the caller is known to be internal");
+        NothingReadBehindTheGate();
+    }
+
+    [Fact(DisplayName = "uac-r2 pre-master route pass K2 (must-not-fire): an internal caller who can read the Task passes the internal-caller filter and gets 200")]
+    public async Task Provenance_InternalCaller_PassesTheFilter()
+    {
+        _fixture.Probe.CanRead(ProvenanceWorld.EngineTaskId);
+        _fixture.Caller = "internal";
+        using var client = _fixture.CreateCaller(["User"]);
+
+        var response = await client.GetAsync(ProvenanceUrl(ProvenanceWorld.EngineTaskId));
+
+        response.StatusCode.Should().Be(HttpStatusCode.OK);
+        _fixture.CallerLookups.Should().Be(1);
+        _fixture.Probe.Asked.Should().ContainSingle().Which.Should().Be(("sprk_events", ProvenanceWorld.EngineTaskId), "the record filter runs after the internal-caller filter");
+    }
+
     [Fact(DisplayName = "AC 2: a manual Task is source manual with no explanation")]
     public async Task Provenance_ManualTask_IsManual()
     {
@@ -443,6 +523,8 @@ public sealed class ProvenanceAuthTests : IClassFixture<ProvenanceHostFixture>
         System.Text.RegularExpressions.Regex.Matches(source, @"\.RequireAuthorization\(""SystemAdmin""\)\s*\.RequireDocketingAdministrator\(\)")
             .Count.Should().Be(1, "the report is behind the docketing administrator marker too, after the policy (task 418)");
         source.Split("AddRecordRouteAccessAuthorizationFilter(").Length.Should().Be(2, "the provenance route asks the caller's Read on the Task, once");
+        System.Text.RegularExpressions.Regex.Matches(source, @"\.AddEndpointFilter\(RequireInternalCallerAsync\)\s*\.AddRecordRouteAccessAuthorizationFilter\(")
+            .Count.Should().Be(1, "the provenance route admits internal callers only, BEFORE the record filter (uac-r2 pre-master route pass K2)");
         source.Should().NotContain("AllowAnonymous");
         source.Split("MapGet(").Length.Should().Be(3, "two routes, both gated above");
     }

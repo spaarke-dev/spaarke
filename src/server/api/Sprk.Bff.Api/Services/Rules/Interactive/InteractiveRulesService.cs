@@ -163,9 +163,9 @@ internal sealed class InteractiveRulesService
                 StatusCodes.Status422UnprocessableEntity, InteractiveCodes.ExplanationUnavailable, "The plan cannot be explained, so it is not shown."));
         }
 
-        var diagnostics = plan.Diagnostics
-            .Select(d => new InteractiveDiagnosticView(d.Kind.ToString(), d.RuleKey, d.MemberKey, d.MissingFacts))
-            .ToList();
+        // The constant notice comes first on EVERY preview, whatever the caller can see (uac-r2 pre-master route pass): never conditional.
+        var diagnostics = new List<InteractiveDiagnosticView> { InteractiveDiagnosticView.CallerScopedFacts };
+        diagnostics.AddRange(plan.Diagnostics.Select(d => new InteractiveDiagnosticView(d.Kind.ToString(), d.RuleKey, d.MemberKey, d.MissingFacts)));
 
         return InteractiveResult<InteractivePreviewResponse>.Ok(new InteractivePreviewResponse(
             evaluated.Value.Hash, evaluated.Value.AsOfText, plan.Release, plan.EngineVersion, views, diagnostics));

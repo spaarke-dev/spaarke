@@ -31,8 +31,22 @@ public sealed record InteractiveCommitRequest(Guid RightId, string? PlanHash, Gu
 public sealed record InteractiveIntentView(
     string IntentId, string Kind, string Gate, string RuleKey, int RuleVersion, string? TypeCode, string? MemberKey, string Explanation);
 
-/// <summary>A reason the plan decided nothing, or less: kind, rule, member and the names of missing facts. Never a message (it can carry content).</summary>
-public sealed record InteractiveDiagnosticView(string Kind, string? RuleKey, string? MemberKey, IReadOnlyList<string> MissingFacts);
+/// <summary>
+/// A reason the plan decided nothing, or less: kind, rule, member and the names of missing facts. A plan diagnostic never carries a message (it can
+/// carry content). The ONE exception is the constant preview notice (<see cref="InteractiveCodes.CallerScopedFacts"/>): its <paramref name="Code"/>
+/// and <paramref name="Message"/> are fixed text that names no record, so it carries no content.
+/// </summary>
+public sealed record InteractiveDiagnosticView(
+    string Kind, string? RuleKey, string? MemberKey, IReadOnlyList<string> MissingFacts, string? Code = null, string? Message = null)
+{
+    /// <summary>
+    /// The notice every preview carries, first, whatever the caller can see (uac-r2 pre-master route pass): the facts were read as the caller, and
+    /// the docket is set by the background run. It is a constant: one that appeared only when a link or a fact was hidden would itself say that
+    /// hidden rights exist.
+    /// </summary>
+    public static InteractiveDiagnosticView CallerScopedFacts { get; } = new(
+        InteractiveCodes.CallerScopedFactsKind, null, null, [], InteractiveCodes.CallerScopedFacts, InteractiveCodes.CallerScopedFactsMessage);
+}
 
 /// <summary>The previewed plan: its hash (the commit key), the as-of date it was evaluated for, and each intent explained. Nothing was written.</summary>
 public sealed record InteractivePreviewResponse(
@@ -108,4 +122,16 @@ public static class InteractiveCodes
     /// pre-master ruling 2026-12-13). Nothing is recorded, executed or written. Preview is unaffected.
     /// </summary>
     public const string SyntheticFacts = "rules.interactive.synthetic_facts";
+
+    /// <summary>
+    /// The code of the constant notice on EVERY preview (never conditional: a notice shown only when something is hidden would reveal that hidden
+    /// rights exist). Never on a background run's diagnostics.
+    /// </summary>
+    public const string CallerScopedFacts = "rules.preview.caller_scoped_facts";
+
+    /// <summary>The kind of the constant preview notice.</summary>
+    public const string CallerScopedFactsKind = "CallerScopedFacts";
+
+    /// <summary>The constant text of the preview notice.</summary>
+    public const string CallerScopedFactsMessage = "Computed from the rights you can see; the docket is set by the background run.";
 }

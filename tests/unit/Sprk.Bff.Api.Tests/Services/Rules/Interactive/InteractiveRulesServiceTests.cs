@@ -118,6 +118,73 @@ public sealed class InteractiveRulesServiceTests(Xunit.Abstractions.ITestOutputH
         request.ActionId.Should().Be(EvaluationRig.ActionId.ToString("D"));
     }
 
+    private const string CallerScopedMessage = "Computed from the rights you can see; the docket is set by the background run.";
+
+    private static string Wire(InteractiveDiagnosticView diagnostic) => System.Text.Json.JsonSerializer.Serialize(diagnostic);
+
+    [Fact(DisplayName = "uac-r2 pre-master route pass: a preview with full visibility carries the constant rules.preview.caller_scoped_facts diagnostic FIRST, with its fixed message")]
+    public async Task Preview_CarriesTheConstantCallerScopedNotice_First()
+    {
+        var h = await WithIntentsAsync();
+
+        var preview = (await h.Service().PreviewAsync(EvaluationRig.ActionId, h.Preview(), Caller, CancellationToken.None)).Value!;
+
+        var notice = preview.Diagnostics.Should().NotBeEmpty().And.Subject.First();
+        notice.Code.Should().Be("rules.preview.caller_scoped_facts");
+        notice.Message.Should().Be(CallerScopedMessage);
+        notice.RuleKey.Should().BeNull();
+        notice.MemberKey.Should().BeNull();
+        notice.MissingFacts.Should().BeEmpty();
+        preview.Diagnostics.Count(d => d.Code == InteractiveCodes.CallerScopedFacts).Should().Be(1, "exactly one, never repeated per diagnostic");
+        preview.Diagnostics.Skip(1).Should().NotContain(d => d.Code != null || d.Message != null, "a plan diagnostic carries no message");
+    }
+
+    [Fact(DisplayName = "uac-r2 pre-master route pass: a preview whose facts have a hidden link carries the SAME constant diagnostic, in the same place, byte for byte")]
+    public async Task Preview_TheCallerScopedNotice_IsIdenticalWhateverTheCallerCanSee()
+    {
+        var full = await WithIntentsAsync();
+        var hidden = await WithIntentsAsync();
+        // The caller's facts are missing a link they may not read: an extra fact the engine reports as unknown, never a separate signal.
+        hidden.Facts.Answer = request =>
+        {
+            var resolved = hidden.Rig.Facts.ResolveAsync(request).GetAwaiter().GetResult();
+            var snapshot = resolved.Snapshot!;
+            return FactResolution.Found(new FactSnapshot
+            {
+                RightId = snapshot.RightId,
+                FamilyId = snapshot.FamilyId,
+                ContractVersion = snapshot.ContractVersion,
+                ReferenceRelease = snapshot.ReferenceRelease,
+                AsOf = snapshot.AsOf,
+                ActionId = snapshot.ActionId,
+                Source = snapshot.Source,
+                Facts = snapshot.Facts,
+                NullFacts = [.. snapshot.NullFacts, new NullFact("linkedRight.hidden", NullFactMeaning.Unknown)],
+            });
+        };
+
+        var seen = (await full.Service().PreviewAsync(EvaluationRig.ActionId, full.Preview(), Caller, CancellationToken.None)).Value!;
+        var withHiddenLink = (await hidden.Service().PreviewAsync(EvaluationRig.ActionId, hidden.Preview(), Caller, CancellationToken.None)).Value!;
+
+        withHiddenLink.Diagnostics.First().Should().Be(seen.Diagnostics.First());
+        Wire(withHiddenLink.Diagnostics.First()).Should().Be(Wire(seen.Diagnostics.First()), "the notice is constant text: nothing in it depends on what is hidden");
+        withHiddenLink.Diagnostics.Count(d => d.Code == InteractiveCodes.CallerScopedFacts).Should().Be(1);
+    }
+
+    [Fact(DisplayName = "uac-r2 pre-master route pass: a commit's run row (a background-path record) never carries the preview's caller_scoped_facts diagnostic")]
+    public async Task Commit_RunRecord_HasNoCallerScopedNotice()
+    {
+        var h = await WithIntentsAsync();
+        var preview = (await h.Service().PreviewAsync(EvaluationRig.ActionId, h.Preview(), Caller, CancellationToken.None)).Value!;
+        preview.Diagnostics.Should().Contain(d => d.Code == InteractiveCodes.CallerScopedFacts, "the preview carries it");
+        h.Executor.Result = new PlanExecutionResult(PlanExecutionState.Executed, null, []);
+
+        (await h.Service().CommitAsync(EvaluationRig.ActionId, h.Commit(preview.PlanHash, preview.AsOfDate), Caller, "corr", CancellationToken.None)).Refusal.Should().BeNull();
+
+        var state = h.Rig.StoredState(InteractiveRunId(h));
+        (state.Diagnostics ?? []).Should().NotContain(d => d.Kind == InteractiveCodes.CallerScopedFactsKind);
+    }
+
     [Fact(DisplayName = "408 AC6 (uac-r2): a right the caller cannot read and a right that does not exist are one answer, the uniform not-found")]
     public async Task Preview_OfAnUnreadableRight_IsTheUniformNotFound_SameAsAMissingOne()
     {

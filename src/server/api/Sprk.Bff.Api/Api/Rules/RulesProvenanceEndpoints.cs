@@ -8,8 +8,11 @@ namespace Sprk.Bff.Api.Api.Rules;
 
 // The Provenance area of the docketing rules engine (spaarke-rules-engine-r1 task 419, FR-27, FR-39, NFR-07):
 //   GET /api/rules/tasks/{id}/provenance   where one Task came from: the stamp, the controlled-English explanation, the sources and the
-//                                          assurance tier. The caller must be able to read the Task (the shared record-route filter, as
-//                                          GET /api/v1/events/{id}); one that cannot gets the uniform 404, byte-identical to an absent id.
+//                                          assurance tier. Internal callers only FIRST (RequireInternalCallerAsync, the closure and interactive
+//                                          routes' filter; uac-r2 pre-master route pass K2: a contact, a flagged sprk_isexternal or an unresolvable
+//                                          caller is the uniform 403 and nothing is read, even a Task they can read), then the caller must be able
+//                                          to read the Task (the shared record-route filter, as GET /api/v1/events/{id}); one that cannot gets the
+//                                          uniform 404, byte-identical to an absent id.
 //   GET /api/rules/reports/by-version      per rule version, how many Tasks it created and how many are still open. Aggregate only; the
 //                                          existing administrator policy "SystemAdmin" and the docketing administrator marker (task 418, uac-r2 pass 1 item 5);
 //                                          the counts are the CALLER's own (uac-r2 absent-record rules): see ReportByVersionService.
@@ -25,10 +28,11 @@ public static partial class RulesEndpoints
     static partial void RegisterProvenanceRoutes(RouteGroupBuilder group)
     {
         group.MapGet("/tasks/{id:guid}/provenance", GetTaskProvenance)
+            .AddEndpointFilter(RequireInternalCallerAsync)
             .AddRecordRouteAccessAuthorizationFilter(ProvenanceReadOperation, ProvenanceEventSet, "id")
             .WithName("GetRulesTaskProvenance")
             .WithSummary("Where a Task came from: the stamp, the rule in controlled English, its sources and its assurance tier")
-            .WithDescription("An engine Task answers its stamp (rule key, version, release, hash, engine and calendar versions, source Action, run), the rule version rendered in controlled English from the stored release, the authorities it cites and its assurance tier (always labelled draft - not counsel-verified in R1). A Task that is not an engine Task answers its origin (source: manual, system, workflow, external, migration) and no explanation. A Task the caller may not read, or that does not exist, is the same 404.")
+            .WithDescription("Internal users only. An engine Task answers its stamp (rule key, version, release, hash, engine and calendar versions, source Action, run), the rule version rendered in controlled English from the stored release, the authorities it cites and its assurance tier (always labelled draft - not counsel-verified in R1). A Task that is not an engine Task answers its origin (source: manual, system, workflow, external, migration) and no explanation. A Task the caller may not read, or that does not exist, is the same 404.")
             .Produces<TaskProvenanceResponse>(StatusCodes.Status200OK)
             .ProducesProblem(StatusCodes.Status401Unauthorized)
             .ProducesProblem(StatusCodes.Status403Forbidden)

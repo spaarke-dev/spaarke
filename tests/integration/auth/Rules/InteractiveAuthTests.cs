@@ -168,6 +168,18 @@ public sealed class InteractiveAuthTests : IAsyncLifetime
         return await _client.SendAsync(request);
     }
 
+    /// <summary>The closure route's /close for the same caller (the closure routes' shared internal-caller filter answers before anything is bound or read).</summary>
+    private async Task<HttpResponseMessage> PostCloseAsync(Guid taskId)
+    {
+        var request = new HttpRequestMessage(HttpMethod.Post, $"/api/rules/tasks/{taskId:D}/close")
+        {
+            Content = JsonContent.Create(new { outcome = "Completed", rightId = _rightId }),
+        };
+        request.Headers.Add(EventsAuthzTestAuthHandler.CallerHeader, "1");
+        request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", "caller-token");
+        return await _client.SendAsync(request);
+    }
+
     private object PreviewBody => new { rightId = _rightId };
 
     private object CommitBody(string hash, string? asOf = null) => new { rightId = _rightId, planHash = hash, asOfDate = asOf };
@@ -225,18 +237,28 @@ public sealed class InteractiveAuthTests : IAsyncLifetime
         _rig.Rows.Runs.Should().BeEmpty();
     }
 
-    [Theory(DisplayName = "408 uac-r2 pre-master: a contact or an external caller gets the SAME 403 body on these routes as on the closure routes' filter")]
-    [InlineData("preview")]
-    [InlineData("commit")]
-    public async Task NotAnInternalCaller_GetsTheClosuresUniformRefusal(string verb)
+    [Theory(DisplayName = "408 uac-r2 pre-master (route pass K3): a contact or an external caller gets the SAME 403 status and body on preview and commit as on the closure route's /close (same caller, same shape)")]
+    [InlineData("preview", "contact")]
+    [InlineData("preview", "external")]
+    [InlineData("commit", "contact")]
+    [InlineData("commit", "external")]
+    public async Task NotAnInternalCaller_GetsTheClosuresUniformRefusal(string verb, string caller)
     {
         Probe.Grant(Set, ActionId, AccessRights.Read | AccessRights.Write);
-        Caller = "contact";
-        var contact = await PostAsync(ActionId, verb, verb == "preview" ? PreviewBody : CommitBody("sha256:" + new string('a', 64)));
-        Caller = "external";
-        var external = await PostAsync(Guid.NewGuid(), verb, verb == "preview" ? PreviewBody : CommitBody("sha256:" + new string('a', 64)));
+        Caller = caller;
 
-        (await Normalised(contact)).Should().Be(await Normalised(external), "one refusal, whatever the Action and whoever the outsider");
+        // The SAME caller on both routes: the interactive route and the closure route's /close (RulesClosuresEndpoints), both through the one shared
+        // RequireInternalCallerAsync filter. The close is sent for the Action's own id so only the route differs.
+        var interactive = await PostAsync(ActionId, verb, verb == "preview" ? PreviewBody : CommitBody("sha256:" + new string('a', 64)));
+        var close = await PostCloseAsync(ActionId);
+
+        interactive.StatusCode.Should().Be(HttpStatusCode.Forbidden);
+        close.StatusCode.Should().Be(interactive.StatusCode, "the same refusal status on both routes");
+        close.Content.Headers.ContentType!.MediaType.Should().Be(interactive.Content.Headers.ContentType!.MediaType);
+        var closureBody = await Normalised(close);
+        closureBody.Should().Contain(RulesEndpoints.InternalCallersOnlyReasonCode, "the closure route's own refusal is the internal-callers-only one, so the comparison is not of two empty bodies");
+        (await Normalised(interactive)).Should().Be(closureBody, "one refusal for an outsider, whichever rules route they ask");
+        Probe.RightsCalls.Should().BeEmpty("neither route asked about a record");
         NothingTouched();
     }
 

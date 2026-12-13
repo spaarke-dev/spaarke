@@ -193,7 +193,8 @@ public partial class RouteAuthorizationGuardTests
             "/api/rules/settings* — the docketing settings (read, one version, propose, apply), SystemAdmin on each route then the docketing administrator "
             + "marker RequireDocketingAdministrator (the caller's own prvReadsprk_RuleSimulation, asked as the caller; spaarke-rules-engine-r1 task 418, FR-26)."),
         new GovernedFile("Api/Rules/RulesProvenanceEndpoints.cs", Scope.GroupGated,
-            "/api/rules/tasks/{id}/provenance (the caller's Read on the Task through the shared record-route filter) and /api/rules/reports/by-version "
+            "/api/rules/tasks/{id}/provenance (internal users only first: the closure and interactive routes' RequireInternalCallerAsync, a contact, a flagged or unresolvable "
+            + "caller or a lookup fault is the uniform 403 and nothing is read; uac-r2 pre-master route pass K2; then the caller's Read on the Task through the shared record-route filter) and /api/rules/reports/by-version "
             + "(SystemAdmin, then the docketing administrator marker RequireDocketingAdministrator, task 418; per-reader counts, aggregate only) under the "
             + "/api/rules group (spaarke-rules-engine-r1 task 419, FR-27)."),
         new GovernedFile("Api/Rules/RulesInteractiveEndpoints.cs", Scope.GroupGated,
@@ -2087,7 +2088,7 @@ public partial class RouteAuthorizationGuardTests
         new AdminOnlyGroup("Api/Rules/RulesProvenanceEndpoints.cs", SystemAdminPolicy,
             "The by-version report (how many Tasks each rule version created and how many are open): aggregate counts only, no Task id or text, read as the caller "
             + "through the caller's own Dataverse context so a Task the reader cannot read is not counted (spaarke-rules-engine-r1 task 419, FR-27), then task 418's "
-            + "docketing administrator marker (RequireDocketingAdministrator; uac-r2 pass 1 item 5). 401/403 proven by tests/integration/auth/Rules/ProvenanceAuthTests.cs. The provenance route beside it is credited by the record-route filter.",
+            + "docketing administrator marker (RequireDocketingAdministrator; uac-r2 pass 1 item 5). 401/403 proven by tests/integration/auth/Rules/ProvenanceAuthTests.cs. The provenance route beside it is credited by the internal-caller filter and the record-route filter (internal callers proven by the same file).",
             new[]
             {
                 "GET /api/rules/reports/by-version",
