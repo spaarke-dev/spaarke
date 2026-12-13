@@ -1,7 +1,7 @@
 # Current Task State
 
 > **Auto-updated by task-execute and context-handoff skills**
-> **Last Updated**: 2026-12-12 (task 041 candidate refreshed)
+> **Last Updated**: 2026-12-13 (task 041 candidate rebased on dev build 81)
 > **Protocol**: [Context Recovery](../../docs/procedures/context-recovery.md)
 > **Format**: CURRENT state only. Each checkpoint REWRITES this file; never prepend new blocks above old ones. Target ≤ 10 KB.
 
@@ -12,7 +12,7 @@
 | Field | Value |
 |-------|-------|
 | **Task** | 041 🔄 BFF dev deploy through uac-r2: refreshed candidate pushed, waiting for the owner's per-SHA go |
-| **Step** | 041 step 2 (owner per-SHA go). Candidate = HEAD of `work/specialist-legal-agents-contracts-r2` after the 2026-12-12 record commit (master `5e8b51e2ac` merged; checks in notes/decisions.md 2026-12-12) |
+| **Step** | 041 step 2 (owner per-SHA go). Candidate = HEAD of `work/specialist-legal-agents-contracts-r2` after the 2026-12-13 record commit (dev build 81 `e919ae9070` merged; checks in notes/decisions.md 2026-12-13). uac-r2 was asked to hold the earlier `9578455f36` request |
 | **Status** | 001, 002, 003, 010–014, 020, 021 ✅; 022, 023, 025 🔄 [wip] (portable parts built; rest waits for the shared runner); 030 ✅; 031 🔄 (built; live checks at 041/042); 032 ✅; 024, 033 🔲; 040 🔄 |
 | **Next Action** | Pre-merge (our first master PR): if consolidation 063j is on master, add the ContractReviewJobHandler census exception naming 063l, and tell consolidation when the PR opens (decisions 2026-12-11). | 033 ✅ (routing eval; its -Live mode first runs at 044 — check the trace columns customDimensions.oid/ToolName on completion lines and the sprk_triggeredby expand). Next portable work: 043 prep or 024 when accelerator engines land; 040–042 need owner go. 042 plugin checklist: build with `SPAARKE_BFF_HOST` and `SPAARKE_COPILOT_AUTH_CONFIG_ID` set (A1 id from the owner); validate with Agents Toolkit / Developer Portal; confirm named `run_for_functions` loads, the per-agent sign-in card, and `copilotAgents` + `agentSkills` in one package; C3 register row recorded by consolidation (PR #4101) against plugin v1.3.0 at d41ab90f22; before upload, send consolidation the plugin diff since d41ab90f22 if it changed beyond the test constant (d34bf85f54). Task 042 must add the `sprk_agentprofile` row (`src\solutions\AgentProfile\dist\sprk_agentprofile.html`) to the deploy script. Open authority question: who may write Firm/Role layers and set the role link (ADR-028) |
 
