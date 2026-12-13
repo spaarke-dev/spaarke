@@ -76,7 +76,6 @@ import { useComposeVisibility } from '@spaarke/compose-components/context/compos
 // and clears it for multi-item / dashboard / no tab. Additive to the existing composeVisibility flow.
 import { usePublishActiveItem, type ActiveItemHandle } from './activeItemConduit';
 import { WorkspaceTabManager } from './WorkspaceTabManager';
-import { withSearchHitOpener } from './searchHitOpener';
 import type {
   ActiveTabSnapshot,
   WorkspaceTab,
@@ -2182,9 +2181,7 @@ export function WorkspacePane({
               bffBaseUrl,
               ...(chatSessionId ? { sessionId: chatSessionId } : {}),
             }
-          : widgetType === 'SearchResults'
-            ? withSearchHitOpener(widgetData)
-            : widgetData;
+          : widgetData;
 
       // ── Fix 1 (spaarkeai-assistant-enhancements-r2, UAT: duplicate tabs) ────
       // This generic path had NO de-dup guard, unlike the compose branch's

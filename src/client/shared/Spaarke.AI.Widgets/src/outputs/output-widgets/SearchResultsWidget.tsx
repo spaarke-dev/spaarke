@@ -20,6 +20,7 @@ import {
   mergeClasses,
   tokens,
   Text,
+  Caption1,
   Badge,
   Link,
   Card,
@@ -63,6 +64,10 @@ export interface SearchResultItem {
    * the title renders as a button that opens the document's record (#4237).
    */
   documentId?: string;
+  /** Optional name of the record this document belongs to (for example the matter); shown under the title with the type. */
+  parentEntityName?: string;
+  /** Optional type of that parent record (for example `sprk_matter`); shown under the title with the name. */
+  parentEntityType?: string;
 }
 
 export interface SearchResultsData {
@@ -78,8 +83,8 @@ export interface SearchResultsData {
   warnings?: SearchWarningInput[];
   /**
    * Optional host action that opens a hit's document record (the Console opens the `sprk_document` form in the standard
-   * record modal). Supplied by a host that can; absent (the Copilot, a host without Xrm), titles stay plain text so
-   * there is no dead link. Never serialized: a restored tab shows plain titles until the next search refreshes it.
+   * record modal). Supplied by a host that can; titles without a url and without a host opener stay plain text, so
+   * there is no dead link. Never serialized: a host that persists tabs supplies it again each time it renders one.
    */
   openDocument?: (documentId: string) => void;
 }
@@ -147,6 +152,9 @@ const useStyles = makeStyles({
   excerpt: {
     color: tokens.colorNeutralForeground2,
   },
+  parentLine: {
+    color: tokens.colorNeutralForeground3,
+  },
   noResults: {
     color: tokens.colorNeutralForeground3,
   },
@@ -161,6 +169,12 @@ const useStyles = makeStyles({
 
 function formatScore(score: number): string {
   return `${Math.round(score * 100)}%`;
+}
+
+/** "Name · type" for a hit's parent record, or undefined when the hit carries neither. */
+function parentLine(result: SearchResultItem): string | undefined {
+  const parts = [result.parentEntityName, result.parentEntityType].filter((p): p is string => !!p && p.trim() !== '');
+  return parts.length > 0 ? parts.join(' · ') : undefined;
 }
 
 function scoreToBadgeAppearance(score: number): 'filled' | 'tint' | 'ghost' | 'outline' {
@@ -291,6 +305,11 @@ export default function SearchResultsWidget({
                       {result.title}
                     </Text>
                   )
+                }
+                description={
+                  parentLine(result) ? (
+                    <Caption1 className={styles.parentLine}>{parentLine(result)}</Caption1>
+                  ) : undefined
                 }
                 action={
                   <Badge
