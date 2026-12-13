@@ -102,3 +102,8 @@ Traced on the server: wizard pipeline (`EntityCreationService.uploadAndCreateDoc
 | MCP memory per 48 MiB call (task 020, 2026-12-13) | DECIDED — owner: measure later unless known | Not known that a limit is needed (probe echo overstates). Tracked as #4242 + notes/defer-issues.md; task 039 has the measurement criterion. |
 | Task 021 parse-failure logging (2026-12-13) | DECIDED — owner: option A, do not defer | Remove model output from the pre-fill parse-failure log lines (Console too), keep non-content diagnostics, add PARSE_FAILED sentinel tests. |
 | Guard edits for 041 and 022 (2026-12-13) | DECIDED — owner: "yes" | Applied the 041 roster script (14 ArchTests repointed to RecordUpdateService; InvoiceFamilyFieldLockGuardTests pin 0->1 for the Copilot versioned PATCH; RequestScope.Of 3rd caller) and the two 022 SinkSite rows. |
+
+## Publish size (wave 2: tasks 012, 020, 021, 022, 041) — 2026-12-13
+
+BFF Hygiene §10 + NFR-01 verified: merge-base e919ae9070 = 42.86 MB, branch tip b194cfb137 = 42.93 MB, **delta +0.07 MB**; 185 files both sides. `dotnet publish -c Release src/server/api/Sprk.Bff.Api/ -o deploy/api-publish/`, framework-dependent linux-x64, Release, `Compress-Archive -CompressionLevel Optimal`, PDBs included; fresh worktrees under C:\tmp\pubsize (removed). `dotnet list package --vulnerable --include-transitive`: no vulnerable packages.
+
