@@ -51,6 +51,11 @@ public class RecordColumnSetsTests
         RecordColumnSets.MatterNumberColumn.Should().Be("sprk_matternumber");
         RecordColumnSets.ProjectNumberColumn.Should().Be("sprk_projectnumber");
         RecordColumnSets.EventNumberColumn.Should().Be("sprk_eventnumber");
+    }
+
+    [Fact(DisplayName = "Task 015 3b (uac-r2 owns): the regarding pair names are the pre-move literals")]
+    public void RegardingPairNames_Snapshot()
+    {
         RecordColumnSets.RegardingPairIdColumn.Should().Be("sprk_regardingrecordid");
         RecordColumnSets.RegardingPairTypeColumn.Should().Be("sprk_regardingrecordtype");
     }

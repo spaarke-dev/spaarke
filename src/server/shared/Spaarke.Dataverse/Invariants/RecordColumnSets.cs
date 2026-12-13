@@ -61,6 +61,9 @@ public static class RecordColumnSets
     /// <summary>The event's platform autonumber column (<c>EVT-{SEQNUM:6}</c>).</summary>
     public const string EventNumberColumn = "sprk_eventnumber";
 
+
+    // ── uac-r2: InheritedAccessPermission (ParentLineage.cs) ────────────────────────────────────────────────────
+
     /// <summary>
     /// The id half of the ADR-024 regarding pair. Equal to the BFF's <c>SecureRootInheritance.PairIdColumn</c>, which stays
     /// uac-r2's and is not repointed here; a BFF test pins the two equal.
@@ -72,8 +75,6 @@ public static class RecordColumnSets
     /// test pins the two equal.
     /// </summary>
     public const string RegardingPairTypeColumn = "sprk_regardingrecordtype";
-
-    // ── uac-r2: InheritedAccessPermission (ParentLineage.cs) ────────────────────────────────────────────────────
 
     /// <summary>
     /// A row's owner, in every column Dataverse names it by (<c>InheritedAccessPermission.OwnerColumns</c>, #2247). Only the
