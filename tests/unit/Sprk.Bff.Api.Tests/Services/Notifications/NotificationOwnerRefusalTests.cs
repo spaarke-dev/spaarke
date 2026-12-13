@@ -630,14 +630,16 @@ public sealed class NotificationOwnerRefusalTests
         var (paralegal, _) = h.Assignee();
         var matter = h.Matter(("sprk_assignedattorney1", attorney));
         var project = h.Project(("sprk_assignedparalegal1", paralegal));
+        var participant = Guid.NewGuid();
+        h.Participants.Add(participant);
 
         await h.Service.ExecuteAuthorizedActionsAsync(h.Signal, Authorized);
 
         h.Seam.Verify(s => s.CreateTaskAsync(It.IsAny<CreateTaskRequest>(), It.IsAny<CancellationToken>()), Times.Once);
-        h.OutboxOwners.Should().Equal(owner);
+        h.OutboxOwners.Should().Equal(new[] { owner }, "on a Private thread the fan-out's own grant gate (default: no grants) withholds the participants too, and the parent's assignees are withheld by the F1 gate");
         h.Delivery.Pings.Select(p => p.Recipient).Should().Equal(owner);
         h.AppNotifications.Should().Equal(owner);
-        h.AccessChecks.Select(c => c.Recipient).Should().BeEquivalentTo(new[] { owner }, "the assignees are not candidates at all");
+        h.AccessChecks.Select(c => c.Recipient).Should().BeEquivalentTo(new[] { owner }, "neither the participant nor the assignees are candidates");
         h.ParentReads.Should().BeEmpty("a withheld parent is not read");
         var lines = h.Log.Entries.Where(e => e.Message.Contains(NotificationOwnerRefusal.PrivateThreadCode)).ToList();
         lines.Should().HaveCount(2, "one line per withheld parent");
