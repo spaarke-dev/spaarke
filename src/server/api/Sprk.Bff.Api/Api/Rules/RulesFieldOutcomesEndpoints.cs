@@ -117,7 +117,7 @@ public static partial class RulesEndpoints
             logger?.LogWarning("[RULES] Refused an internal-only rules route: the caller's externality could not be read ({ExceptionType}). CorrelationId: {CorrelationId}",
                 ex.GetType().Name, http.TraceIdentifier);
             return ProblemDetailsHelper.Forbidden(AuthorizationResult.SystemFailureReasonCode,
-                "Whether you may make this change could not be verified, so this operation is refused.", http.TraceIdentifier);
+                "Whether you may use this feature could not be verified, so this operation is refused.", http.TraceIdentifier);
         }
 
         if (verdict.IsExternal || verdict.SystemUserId is not { } systemUserId || systemUserId == Guid.Empty)
@@ -125,7 +125,7 @@ public static partial class RulesEndpoints
             logger?.LogWarning("[RULES] Refused an internal-only rules route: the caller is not an internal user. CorrelationId: {CorrelationId}",
                 http.TraceIdentifier);
             return ProblemDetailsHelper.Forbidden(InternalCallersOnlyReasonCode,
-                "Only internal users can make this change.", http.TraceIdentifier);
+                "Only internal users can use this feature.", http.TraceIdentifier);
         }
 
         http.Items[InternalCallerItemKey] = systemUserId;
