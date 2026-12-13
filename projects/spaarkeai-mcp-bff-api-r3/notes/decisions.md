@@ -88,3 +88,17 @@ Traced on the server: wizard pipeline (`EntityCreationService.uploadAndCreateDoc
 | Content type | Not an input: the wizard pipeline sends none (upload has no content type; the attach index request sends `ContentType: null`) | No dead parameter |
 | Name conflict | Upload uses `ConflictBehavior.Fail` (the wizard omits conflictBehavior); a Graph 409 maps to `staged_document.file_name_taken` so task 026/043 can say so | Wizard parity + an actionable code |
 | ArchTest row | `SpeWriteSinkContainerProvenanceGuardTests` needs two AllowList rows for the new sinks (UploadSmallAsync #1, DeleteFileAsync #1 in `Services/Documents/StagedDocumentPersistService.cs`); NOT added by the task agent (roster edits are the main session's) — exact rows in `022-task-notes.md` | Brief: do not edit guard rosters |
+
+### Task 022 — review-round changes (2026-12-13; supersede the rows above where they differ)
+
+| Topic | Decision | Reason |
+|---|---|---|
+| Uploaded file when no document keeps it | DELETED again (app-only, best effort) when the row is not created or the file not attached — supersedes "the uploaded SPE file is NOT deleted" above. Only the item this call created under `conflictBehavior=fail` | Review pass 1 F1: a left-behind file makes every retry of the same save `file_name_taken` (FR-12 "save this file?" → Yes would fail for good). A deliberate deviation from the wizard, which leaves it |
+| Cancellation | The call's token applies until the upload has stored the file; from then on attribution, row, attach, cleanups and queueing run with `CancellationToken.None` (bounded by their clients' timeouts) | Both review passes F1: a cancel mid-attach left a row without its file; a cancel after attach lost the saved id |
+| Request-scoped read memos | Not passed (`MetadataReads`, `OwnerConfigurationReads` stay null): ISS-010 K2/D1 reserve them to the routes; one create per save gains nothing | ArchTests ISS-010 K2 / D1 |
+| File name | Validated with the OBO route's own `ValidatePathForOBO` (made internal) plus "no '/'"; stored and named through `SpeUploadPath.SanitizeFileName` | Review F2 (copied rule had drifted: `a..b`); flat-upload-path rule 2 |
+| Logs | Exception TYPE and status only, never the exception object | Review F4: Graph's 409 message names the file (NFR-05) |
+| Notes file | The AllowList rows and gate record are in `notes/task-022-notes.md` (not `022-task-notes.md` as written above) | — |
+| MCP memory per 48 MiB call (task 020, 2026-12-13) | DECIDED — owner: measure later unless known | Not known that a limit is needed (probe echo overstates). Tracked as #4242 + notes/defer-issues.md; task 039 has the measurement criterion. |
+| Task 021 parse-failure logging (2026-12-13) | DECIDED — owner: option A, do not defer | Remove model output from the pre-fill parse-failure log lines (Console too), keep non-content diagnostics, add PARSE_FAILED sentinel tests. |
+| Guard edits for 041 and 022 (2026-12-13) | DECIDED — owner: "yes" | Applied the 041 roster script (14 ArchTests repointed to RecordUpdateService; InvoiceFamilyFieldLockGuardTests pin 0->1 for the Copilot versioned PATCH; RequestScope.Of 3rd caller) and the two 022 SinkSite rows. |

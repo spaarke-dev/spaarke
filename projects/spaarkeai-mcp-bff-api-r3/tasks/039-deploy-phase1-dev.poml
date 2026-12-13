@@ -167,6 +167,7 @@
   </outputs>
 
   <acceptance-criteria>
+    <criterion testable="true">Memory under large MCP requests (issue #4242, owner 2026-12-13): with App Insights, record process working set / private bytes and GC heap during one ~30 MiB Cowork create and during 4 and 8 concurrent ~30 MiB creates, plus AppServiceHTTPLogs.CsBytes for the real encoded size; write the numbers into notes and issue #4242, and say whether a concurrency limit is needed (if yes, stop and escalate with the numbers).</criterion>
     <criterion testable="true">notes/deploy-dev-039.md records the owner's go with the exact SHA, the deployed and rollback SHAs, the publish size (≤ 60 MB) and every widget reported embedded.</criterion>
     <criterion testable="true">Negative: without the recorded go, no deploy happened.</criterion>
     <criterion testable="true">tools/list as the model sees it includes spaarke_create_record and spaarke_show_record and excludes the four app-only record tools; resources/list includes ui://spaarke/record-create.html and ui://spaarke/record-card.html.</criterion>
