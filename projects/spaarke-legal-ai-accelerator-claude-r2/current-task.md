@@ -1,7 +1,7 @@
 # Current Task State
 
 > **Auto-updated by task-execute and context-handoff skills**
-> **Last Updated**: 2026-12-12 18:20
+> **Last Updated**: 2026-12-13
 > **Protocol**: [Context Recovery](../../docs/procedures/context-recovery.md)
 > **Format**: CURRENT state only. Each checkpoint REWRITES this file. Target ≤ 10 KB.
 
@@ -11,23 +11,22 @@
 
 | Field | Value |
 |-------|-------|
-| **Task** | none (project-pipeline Step 4.2, registration, partly done) |
-| **Step** | Pipeline Step 4.2 VERIFY: board fields blocked |
-| **Status** | blocked |
-| **Next Action** | The owner runs `gh auth refresh -s read:project,project`. Then add #4225 to Project #2 and set Type=Project, Project Type=AI, Worktree Path, Project Folder, Task Count=13, Tasks Completed=0, Tasks Planned=13, Status=In Progress, Start Date=2026-11-07. Run the Step 4.2 VERIFY checks, then Step 5: task 001 |
+| **Task** | 001 — Phase 0 spike: test zip and live tests L1-L3 |
+| **Step** | Step 6 of 9: waiting for the owner to run L1 |
+| **Status** | in-progress (waiting on the owner) |
+| **Next Action** | When the owner reports L1, fill in `notes/live-tests/L1.md` (results, verdict, `{{script_dir}}` decision). If the engines don't run, STOP and escalate (escalation trigger 1). Otherwise give the L2 steps, then the L3 steps |
 
 ### Files Modified This Session
-- Pipeline artifacts committed in 6cfa540230 (README, plan, CLAUDE.md, current-task, decisions, 13 POMLs, TASK-INDEX, the projects/INDEX.md row).
-- `README.md`: portfolio pointer block added after that commit; committed in the checkpoint commit.
+- `notes/live-tests/L1.md`, `L2.md`, `L3.md`: plans and owner steps written; results pending (c3dfd44f62).
+- `tasks/TASK-INDEX.md` and the 001 POML: status in progress.
 
 ### Critical Context
-- **Done:**
-  - master merged into the branch (4b79697793);
-  - pre-flight passed (BFF builds; accelerator suites 174 and 283 OK in a scratchpad venv with the pinned deps);
-  - spec (af1a1420e7) and design (dfc1257faf) committed.
-- **Registration:** Issue #4225 is created, parented to Epic #421, with label `spaarke-legal-ai-accelerator-claude-r2`.
-- **Blocked:** board fields. The gh token lacks the `read:project` / `project` scopes after the account change.
-- **Overlaps:** open PRs #2528 and #3266 touch `gates.py`, `package_docs.py` and the CI file.
+- Test zip: `C:\Users\ralph\AppData\Local\Temp\claude\s\699844758542\scratchpad\spike\spaarke-legal-test-v0.0.1-test.zip`.
+  - Plugin `spaarke-legal-test`; 65 files; sha256 prefix `092fc772794ce3d0`.
+  - The sample NDA is copied beside it.
+  - The zip is rebuilt by `make_test_zip.py` in the scratchpad from `build-out/package/individual-base/Documents/Cowork/Skills`.
+- The skills call `python scripts/…` relative to the working directory. That is the `{{script_dir}}` question.
+- Registration is complete: #4225 is on Board #2 with all fields set, under Epic #421, with its label.
 
 ---
 
@@ -35,28 +34,26 @@
 
 | Field | Value |
 |-------|-------|
-| **Task ID** | none |
-| **Status** | none |
+| **Task ID** | 001 |
+| **Task File** | tasks/001-phase0-spike-live-tests.poml |
+| **Rigor Level** | STANDARD (testing / integration-test tags; Step 9.5 binding) |
+| **Status** | in-progress |
 
----
-
-## Next Action
-
-1. Board fields for #4225 (above), once the scope is granted. Then run `python scripts/ai-cost/backfill-tasks-planned.py spaarke-legal-ai-accelerator-claude-r2 --apply`.
-2. Step 5: task 001, the Phase 0 spike (main session; the owner runs the live tests).
+### Completed Steps
+- [x] Step 1: Built the accelerator package (scratchpad `build-out`).
+- [x] Step 2: Assembled the test zip; the zip-rule asserts pass.
+- [x] Steps 3–5: Wrote the owner steps for L1, L2 and L3.
+- [ ] Step 6: Owner runs each test; record the results.
+- [ ] Step 7: Verdicts (`{{script_dir}}`, seed locations).
+- [ ] Steps 8–9: Status and deviations.
 
 ---
 
 ## Blockers
 
-**Status**: Blocked. The gh token lacks the project scopes. Only the owner can grant them, by running
-`gh auth refresh -s read:project,project` in a terminal and completing the browser sign-in.
-
----
+Waiting on the owner's live runs (by design: the owner does uploads and sign-ins).
 
 ## Quick Reference
 
-- **Project**: spaarke-legal-ai-accelerator-claude-r2
-- **Project CLAUDE.md**: `CLAUDE.md`; **Task Index**: `tasks/TASK-INDEX.md`
-- **Test venv**: `C:\Users\ralph\AppData\Local\Temp\claude\s\699844758542\scratchpad\accel-venv` (pinned CI deps; recreate if the scratchpad is cleared)
-- **Applicable ADR**: ADR-038 (testing)
+- **Test venv**: `C:\Users\ralph\AppData\Local\Temp\claude\s\699844758542\scratchpad\accel-venv` (pinned CI deps)
+- **Applicable ADR**: ADR-038
