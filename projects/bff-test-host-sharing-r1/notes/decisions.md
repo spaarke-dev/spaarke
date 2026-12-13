@@ -117,4 +117,13 @@ host per factory (two `IClassFixture`s), so its `host-budget.json` row is 2. Not
   (`notes/host-budget/034.md`). Applied on the 021 precedent; no separate owner decision was asked.
 - `SendEmailToolAuthTests` (task 035): the communication-contract host and one `McpProgramHostFactory` host for the tools/list
   assertion (`notes/host-budget/035.md`, which asked for an owner decision). Applied on the 021 precedent.
-The rows for 034 and 035 went into `host-budget.json` in task 039; the owner's acknowledgement is asked in the 039 PR.
+The rows for 034 and 035 went into `host-budget.json` in task 039. **Owner, in chat 2026-12-13: "Yes merge"** on #4256, whose PR
+body asked for this acknowledgement: accepted.
+
+## 2026-12-13 — api-ai-finance-external Tier 2 cap 40 → 28 min (after the task 039 escalation trigger)
+
+Phase 3 saved 2 hosts in this shard and its job time did not measurably drop (median 12.2 → 12.0 min), so task 039's escalation
+trigger fired and #4256 left the cap at 40, asking the owner. Owner, in chat 2026-12-13: "For the time of 28 min improves
+performance and does not otherwise cause issues then adjust it." A cap does not speed up a passing run; it ends a stuck job
+sooner. The slowest of 51 measured master runs was 14.1 min, so 28 (~2x, the FR-15 rule) leaves the same margin as every other
+shard: set to 28.
