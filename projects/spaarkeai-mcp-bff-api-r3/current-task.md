@@ -12,10 +12,9 @@
 | Field | Value |
 |-------|-------|
 | **Task** | none — `/project-pipeline` Step 5, wave 3 |
-| **Step** | Done + pushed: 001-003, 010-012, 020-023, 040, 041 (HEAD 39a23e9b51). Running (uncommitted, shared tree): 013 (sonnet), 025 (sonnet), 027 (opus). |
+| **Step** | Done + pushed: 001-003, 010-012, 020-023, 040, 041. Uncommitted in tree: 013 (record-card widget; 1 adversarial pass RUNNING), 025 (lookup tool; both passes done — fix round NEXT), notes/task-027-notes.md. 027 rescoped (hideNextSteps + fetch fallback only); new task 028 (BFF project-matter link route + move both wizard `` writes; deps 027; 029 now deps 028). |
 | **Status** | in progress |
-| **Next Action** | When each reports: review diff; 025 and any caller-path task get two independent adversarial passes (opus); fix round for F findings; full ArchTests when no agent is editing (SourceScanSnapshot fails while files change); mark done + commit per task. Then 024 (opus; after 025 — shared MCP pin lists), then 042/026/029/043 per TASK-INDEX. Publish size measured per wave (merge-base vs tip, C:\tmp\pubsize). |
-
+| **Next Action** | (1) 025 fix round (sonnet): share the caller-read + row reader via `internal static` helpers on Services/Signals/DecisionLookupSearch.cs (plan-driven contract + tests unchanged) and fix decisions.md row + file header that say "shared, not copied"; add `emailaddress1` to AssignedTo SearchColumns (RecordFieldSets.cs:131); add idColumn/nameColumn to LookupBody; distinct 403 message (not "try again"); contact too-short flag. Then conformance host (after 013 commits) + publish size. (2) Start 027 (opus) now — its files don't overlap 013/025. (3) On 013 review: fix round if F, commit 013. (4) Commit 025 after fixes. (5) 024 after 025 commits; 028 after 027. |
 ### Owner decisions 2026-12-13 (all in notes/decisions.md)
 - Guard edits for 041/022 approved; 021 option A done (no model output / file names in pre-fill logs); MCP memory = measure at 039 (#4242).
 - Owner approves 013/024/025 in mcp-r2's place; 027 wizard `` write -> BFF call (ADR-002 path C).

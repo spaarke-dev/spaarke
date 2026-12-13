@@ -13,7 +13,7 @@
     <parallel-group>E</parallel-group>
     <parallel-safe>true</parallel-safe>
     <parallel-reason>Owns src/client/widgets/spaarke-record-create/**, RecordCreateWidgetResource.cs and this wave's only edits to Sprk.Bff.Api.csproj, McpModule.cs, McpEndpoints.cs, Deploy-BffApi.ps1 and the two workflows; 026 (CommitRecordCreateTool, .Mcp.RecordsCreate.cs) and 043 (SaveRecordChangesTool, .Mcp.RecordsUpdate.cs) touch none of them</parallel-reason>
-    <deps>024, 025, 027</deps>
+    <deps>024, 025, 027, 028</deps>
     <tags>frontend, react, typescript, fluent-ui, ci-cd</tags>
     <estimated-effort>8-10 hours</estimated-effort>
   </metadata>
@@ -197,7 +197,7 @@
     <criterion testable="true">Test scope: cover the stated contract plus the edge cases named in these criteria; anything beyond that needs a one-line justification in the task notes.</criterion>
   </acceptance-criteria>
 
-  <notes>Spec FR-04, FR-05, FR-06, FR-16, NFR-01, NFR-09, NFR-10. Assumption to verify (spec Assumptions "Hints vs AI values"): the wizard's merge rules decide; record what they do in notes/decisions.md. 013 adds record-card to the same lists earlier; keep both entries.</notes>
+  <notes>Spec FR-04, FR-05, FR-06, FR-16, NFR-01, NFR-09, NFR-10. Assumption to verify (spec Assumptions "Hints vs AI values"): the wizard's merge rules decide; record what they do in notes/decisions.md. 013 adds record-card to the same lists earlier; keep both entries. From task 025 review (2026-12-13): the lookup tool has no organization target and refuses attorney/paralegal fields, so the mcpDataService adapter must decline the wizards' pre-fill resolver searches for outside counsel (sprk_organization) and attorney/paralegal contacts deliberately; map LookupBody {id,name,email} to the row keys matterService.ts:534 / projectService.ts:110 read.</notes>
 
   <execution>
     <skill>.claude/skills/task-execute/SKILL.md</skill>
