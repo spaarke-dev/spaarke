@@ -802,6 +802,15 @@ internal sealed class RecordingTenantCache : ITenantCache
 
     public CancellationTokenSource? CancelSource { get; set; }
 
+    /// <summary>
+    /// When set, a set-if-absent and a compare-and-delete throw on a cancelled token before they do anything, as the production
+    /// <c>TenantCache</c> does (the in-memory stand-in ignores the token). Off by default.
+    /// </summary>
+    public bool HonourCancellation { get; set; }
+
+    /// <summary>Called with the resource of every <c>SetAsync</c> before it stores (a test's hook to act between two steps of a call).</summary>
+    public Action<string>? OnSet { get; set; }
+
     /// <summary>How many value writes (Set and set-if-absent) have been attempted.</summary>
     public int SetCalls => Volatile.Read(ref _setCount);
 
@@ -894,6 +903,7 @@ internal sealed class RecordingTenantCache : ITenantCache
     {
         await Task.Yield();
         var n = BeforeWrite();
+        OnSet?.Invoke(resource);
         await _inner.SetAsync(tenantId, resource, id, version, value, ttl, cacheInstance, ct);
         Record(tenantId, resource, id, version, ttl);
         if (ThrowAfterCommitOnSetNumber == n)
@@ -925,6 +935,11 @@ internal sealed class RecordingTenantCache : ITenantCache
     public async Task<bool> TrySetIfAbsentAsync<T>(string tenantId, string resource, string id, int version, T value, TimeSpan ttl, string cacheInstance = "default", CancellationToken ct = default)
     {
         await Task.Yield();
+        if (HonourCancellation)
+        {
+            ct.ThrowIfCancellationRequested();
+        }
+
         var n = BeforeWrite();
         var isClaim = resource == RecordDraftStore.IdempotencyResource;
         if (isClaim && _barrier is { } barrier)
@@ -963,6 +978,11 @@ internal sealed class RecordingTenantCache : ITenantCache
     {
         await Task.Yield();
         Touch();
+        if (HonourCancellation)
+        {
+            ct.ThrowIfCancellationRequested();
+        }
+
         if (ThrowOnRemove)
         {
             throw new InvalidOperationException(ExceptionMessage);

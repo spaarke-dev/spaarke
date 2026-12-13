@@ -147,3 +147,19 @@ Fresh worktree at 77f2906eab vs merge-base e919ae9070: 42.86 -> 42.97 MB (+0.11 
 ## #4249 — file names in upload logs (owner, 2026-12-13)
 
 Owner chose option A: `UploadSessionManager` (shared app-only upload path) stops writing the file name/path into log lines, exception messages and trace tags; it logs drive/container id, item id, size and extension instead. Applies to every caller (Console wizard, chat, Copilot), not only mcp-r3. Done inside task 026 with a sentinel test that the name appears in no log line, trace tag or exception message. Reason: legal file names often carry client and matter names, and these logs go to shared telemetry (NFR-05).
+
+## Task 029 — record-create widget: bundle size and adapter gate (2026-12-13)
+
+| Topic | Decision | Reason |
+|---|---|---|
+| First-step bundle (FR-04h) | MEASURED — both wizards (`CreateMatterWizard` + `CreateProjectWizard`, deep imports, `hideNextSteps`) in one single-file build: **1,723,412 bytes (1.64 MB)**, gzip 471 KB; `check-bundle-size.mjs` WARN (over the 1 MB aim), under the 3 MB ceiling. Lazy-loading not applied (vite-plugin-singlefile inlines dynamic chunks) | Trigger 1 did not fire |
+| Hints vs AI values (spec assumption) | RECORDED — the wizard's `APPLY_AI_PREFILL` (`CreateRecordStep.tsx:130-150`) writes every non-empty AI value over the form: an AI value wins over a hint for the same field; an empty AI value leaves the hint | FR-04e: the wizard's own rule decides |
+| Adapter gate (POML trigger 2) | **OPEN — escalated to the owner.** The staged files feed both the wizard's pre-fill and its Finish upload chain (one list, `config.initialFiles`); in the widget the upload chain can only be refused, so every Create with files would report "File upload failed" though 026 saved them. `discoverNavProps` makes a `globalThis.fetch` to `/api/data/v9.0` on Finish that no adapter sees. Options A (opt-in UIC seam for host-staged files + a discovery fetch seam; recommended), B (widget-only workaround), C (no files in the wizard). Detail: `task-029-notes.md` | UIC changes are outside 029 (ADR-012 constraint; 027's scope) |
+
+
+## Task 026 — commit idempotency is once per DRAFT (2026-12-13)
+
+| Topic | Decision | Reason |
+|---|---|---|
+| Idempotency of `spaarke_commit_record_create` | **Once per draft, not per `idempotencyKey` (the POML says per key).** The retry entry is keyed by the draft id (per caller), fail closed with a pending entry; `idempotencyKey` is accepted, optional and unused | A double press sends two keys. Keyed by the key, both would read the draft (deleted only after the file saves) and create two records. Keyed by the draft, the second press answers "in progress" or replays the first record. Task 029 may send a key or not |
+| Cancel (discard) shares the commit's key | Discard runs through the same key and entry (`RetryEntry`), so it cannot overlap a commit: while a commit runs it is refused; after a commit that created the record it answers `record.already_created` and deletes nothing; after an outcome-unknown commit it deletes the draft and says it could not confirm whether the record was created; a commit after a discard is `record.draft_not_found` | Fix round 1 (F1-a): a separate discard scope deleted the draft and said "nothing was created" while the record existed |

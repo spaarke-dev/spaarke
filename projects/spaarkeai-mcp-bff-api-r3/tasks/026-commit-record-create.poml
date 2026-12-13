@@ -4,7 +4,7 @@
     <title>spaarke_commit_record_create (FR-06)</title>
     <phase>1 Create</phase>
     <gate>Startable when 022 (StagedDocumentPersistService) and 024 (create draft tools, RecordsCreate ledger partial) are complete and mcp-r2 has answered the file-ownership message.</gate>
-    <status>not-started</status>
+    <status>completed</status>
     <rigor>FULL</rigor>
     <rigor-reason>Tags include bff-api, api and dataverse; the one Copilot create write (app-only tool) through RecordCreationService; tenant-isolation</rigor-reason>
     <model-tier>opus</model-tier>

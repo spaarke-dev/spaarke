@@ -589,9 +589,10 @@ internal static class RecordToolSupport
     /// <see cref="ChildRecordEndpoints.RefusalResult"/> gives the same refusal (its <c>reasonCode</c>, or the shared map's <c>errorCode</c>),
     /// with fixed words (the route's detail can carry Dataverse text; ADR-015). No caller on the Dataverse side is
     /// <see cref="DocumentToolSupport.UserContextRequired"/>. Anything the route would not render as a problem fails closed to its
-    /// no-decision code.
+    /// no-decision code. <paramref name="atCommit"/> (task 026): the words of the commit, where nothing was created and the draft is kept;
+    /// the code and status are the same.
     /// </summary>
-    internal static McpToolError CreateRefusalError(RecordCreationRefusal refusal, RecordFieldSet set, string? traceId)
+    internal static McpToolError CreateRefusalError(RecordCreationRefusal refusal, RecordFieldSet set, string? traceId, bool atCommit = false)
     {
         var (status, code) = ChildRecordEndpoints.RefusalResult(refusal, set.Table, traceId ?? string.Empty) is ProblemHttpResult { ProblemDetails: { } problem }
             ? (problem.Status ?? StatusCodes.Status500InternalServerError, ReasonCodeOf(problem))
@@ -603,6 +604,11 @@ internal static class RecordToolSupport
         }
 
         var noun = set.RecordType;
+        if (atCommit)
+        {
+            return new McpToolError(code, CommitRefusalText(status, refusal.Kind, noun), status);
+        }
+
         var message = status switch
         {
             StatusCodes.Status401Unauthorized or StatusCodes.Status403Forbidden =>
@@ -615,6 +621,20 @@ internal static class RecordToolSupport
         };
         return new McpToolError(code, message, status);
     }
+
+    /// <summary>The commit's words for a refusal: nothing was created and the draft is kept, so the user can correct the form and press Create again.</summary>
+    private static string CommitRefusalText(int status, RecordCreationRefusalKind kind, string noun) => status switch
+    {
+        StatusCodes.Status401Unauthorized or StatusCodes.Status403Forbidden =>
+            $"The signed-in user may not create this {noun} in Spaarke (a right, or a record it links to, they may not use), so nothing was created. The draft is kept.",
+        StatusCodes.Status409Conflict when kind != RecordCreationRefusalKind.OwnerUnresolved =>
+            $"The {noun} could not be created just now because of a conflict in Spaarke (for example its number), so nothing was created. The draft is kept; try again shortly, or ask a Spaarke administrator.",
+        StatusCodes.Status409Conflict =>
+            $"The {noun} cannot be created for the signed-in user right now (Spaarke could not decide who would own it), so nothing was created. The draft is kept. Ask a Spaarke administrator.",
+        >= StatusCodes.Status500InternalServerError or StatusCodes.Status429TooManyRequests =>
+            $"The {noun} could not be created just now, so nothing was created. The draft is kept; try again shortly.",
+        _ => $"The {noun} could not be created with these values, so nothing was created. The draft is kept; correct the form and press Create again.",
+    };
 
     private static string ReasonCodeOf(Microsoft.AspNetCore.Mvc.ProblemDetails problem) =>
         (problem.Extensions.TryGetValue("reasonCode", out var reason) && reason is string r ? r : null)

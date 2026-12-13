@@ -470,13 +470,59 @@ public static class ChildRecordEndpoints
         [FromQuery] string? mappingSourceId = null,
         [FromQuery] string? secure = null)
     {
+        var create = await CreateAsCallerAsync(
+                table, body, user, recordCreation, httpContext, logger, ct, mappingSourceEntity, mappingSourceId, secure)
+            .ConfigureAwait(false);
+        if (create.Problem is { } problem)
+            return problem;
+
+        var (entity, outcome) = (create.Entity, create.Outcome!);
+        if (outcome.Refusal is { } refusal)
+        {
+            logger.LogWarning(
+                "[CHILD-RECORD] create of {Entity} refused: {Kind} {Code} (clientStatus={ClientStatus}, correlationId={CorrelationId})",
+                entity, refusal.Kind, refusal.Code, refusal.ClientFailure?.StatusCode, outcome.CorrelationId);
+            return RefusalResult(refusal, entity, httpContext.TraceIdentifier);
+        }
+
+        if (outcome.CreatedId is not { } id)
+        {
+            // Neither a row nor a refusal: never a 201 (fail closed).
+            return Problem(StatusCodes.Status500InternalServerError, NoDecisionCode, "The record was not created.");
+        }
+
+        logger.LogInformation("[CHILD-RECORD] created {Entity} {Id} (team-owned, isolated={Isolated}, warnings={Warnings})",
+            entity, id, outcome.Isolated, outcome.Warnings.Count);
+        return Results.Created($"/api/v1/child-records/{entity}/{id:D}",
+            outcome.Warnings.Count == 0 ? new { id } : (object)new { id, warnings = outcome.Warnings });
+    }
+
+    /// <summary>
+    /// The route's create, up to the service's outcome: the accept-list, the secure intent, the field-mapping source, the access
+    /// window and <see cref="RecordCreationService.CreateAsync"/> with this request's memos. <see cref="CreateAsync"/> renders it;
+    /// spaarkeai-mcp-bff-api-r3 task 026 (FR-06) calls it too, so the Copilot commit is the route's create, the same request, as
+    /// the same caller (one owner, ADR-002; the per-request memos and the create window stay in this file, as their guards require).
+    /// </summary>
+    /// <returns>The normalized table, then either the service's outcome or the route's own problem (nothing created).</returns>
+    internal static async Task<CallerCreate> CreateAsCallerAsync(
+        string table,
+        JsonElement body,
+        IDataverseUserClient user,
+        RecordCreationService recordCreation,
+        HttpContext httpContext,
+        ILogger logger,
+        CancellationToken ct,
+        string? mappingSourceEntity = null,
+        string? mappingSourceId = null,
+        string? secure = null)
+    {
         var entity = (table ?? string.Empty).Trim().ToLowerInvariant();
         if (!CreateTables.Contains(entity))
-            return Problem(StatusCodes.Status400BadRequest, UnsupportedTableCode, $"'{table}' records are not created here.");
+            return new CallerCreate(entity, null, Problem(StatusCodes.Status400BadRequest, UnsupportedTableCode, $"'{table}' records are not created here."));
 
         var secureIntent = SecureIntentOf(entity, secure, out var secureProblem);
         if (secureProblem is not null)
-            return secureProblem;
+            return new CallerCreate(entity, null, secureProblem);
 
         RecordCreationMapping? mapping = null;
         if (MappingSourceOf(entity, mappingSourceEntity, mappingSourceId) is { } source)
@@ -488,7 +534,7 @@ public static class ChildRecordEndpoints
                 // Fail closed: without the probe the source cannot be read AS THE CALLER (FR-04), and a create that silently
                 // dropped the mapping it was asked for would be wrong without a word.
                 logger.LogError("[CHILD-RECORD] create of {Entity}: field mapping was asked for, but no caller-access probe is registered", entity);
-                return Problem(StatusCodes.Status500InternalServerError, NoDecisionCode, "The record was not created.");
+                return new CallerCreate(entity, null, Problem(StatusCodes.Status500InternalServerError, NoDecisionCode, "The record was not created."));
             }
 
             mapping = RecordCreationMapping.ForCaller(
@@ -517,25 +563,11 @@ public static class ChildRecordEndpoints
                 ct)
             .ConfigureAwait(false);
 
-        if (outcome.Refusal is { } refusal)
-        {
-            logger.LogWarning(
-                "[CHILD-RECORD] create of {Entity} refused: {Kind} {Code} (clientStatus={ClientStatus}, correlationId={CorrelationId})",
-                entity, refusal.Kind, refusal.Code, refusal.ClientFailure?.StatusCode, outcome.CorrelationId);
-            return RefusalResult(refusal, entity, httpContext.TraceIdentifier);
-        }
-
-        if (outcome.CreatedId is not { } id)
-        {
-            // Neither a row nor a refusal: never a 201 (fail closed).
-            return Problem(StatusCodes.Status500InternalServerError, NoDecisionCode, "The record was not created.");
-        }
-
-        logger.LogInformation("[CHILD-RECORD] created {Entity} {Id} (team-owned, isolated={Isolated}, warnings={Warnings})",
-            entity, id, outcome.Isolated, outcome.Warnings.Count);
-        return Results.Created($"/api/v1/child-records/{entity}/{id:D}",
-            outcome.Warnings.Count == 0 ? new { id } : (object)new { id, warnings = outcome.Warnings });
+        return new CallerCreate(entity, outcome, null);
     }
+
+    /// <summary>What <see cref="CreateAsCallerAsync"/> ends in: the service's outcome, or (nothing asked of it) the route's problem.</summary>
+    internal sealed record CallerCreate(string Entity, RecordCreationOutcome? Outcome, IResult? Problem);
 
     /// <summary>
     /// Create-latency design 2026-12-07, item 2 (uac-r2 conditions): the access window of this one create
