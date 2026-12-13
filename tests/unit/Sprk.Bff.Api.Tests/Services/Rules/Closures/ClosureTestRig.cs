@@ -15,6 +15,7 @@ using Spaarke.Rules.Evaluation;
 using Spaarke.Rules.Model;
 using Spaarke.Rules.Plans;
 using Sprk.Bff.Api.Configuration;
+using Sprk.Bff.Api.Infrastructure.ExternalAccess;
 using Sprk.Bff.Api.Services.Dataverse;
 using Sprk.Bff.Api.Services.Jobs;
 using Sprk.Bff.Api.Services.Rules.Closures;
@@ -95,16 +96,21 @@ internal sealed class ClosureTestRig
         Dataverse.Setup(d => d.GetCurrentIdentityIdAsync(It.IsAny<CancellationToken>())).ReturnsAsync(Engine);
         // The source Action as the assignee decision reads it (task 404): the responsible internal contact it names, when it names one.
         Dataverse.Setup(d => d.RetrieveAsync(EngineEventColumns.Table, It.IsAny<Guid>(), It.IsAny<string[]>(), It.IsAny<CancellationToken>()))
-            .Returns<string, Guid, string[], CancellationToken>((_, id, _, _) =>
+            .Returns<string, Guid, string[], CancellationToken>((_, id, columns, _) =>
             {
                 TaskReadCounts[id] = TaskReadCounts.GetValueOrDefault(id) + 1;
                 if (FaultingTaskReads.Contains(id))
                     return Task.FromException<Entity>(new TimeoutException("the read timed out"));
                 if (id == SourceAction)
                 {
+                    // Task 421 K3: the role read of the source Action (its core lookups are asked for) can fault on its own.
+                    if (FailRoleReads && columns.Contains("sprk_regardingmatter"))
+                        return Task.FromException<Entity>(new TimeoutException("the role read timed out"));
                     var action = new Entity(EngineEventColumns.Table, SourceAction);
                     if (ActionNamesResponsible)
                         action["sprk_assignedtointernal"] = new EntityReference("contact", Responsible);
+                    foreach (var (column, contact) in ActionRoles.Where(r => columns.Contains(r.Key)))
+                        action[column] = new EntityReference("contact", contact);
                     return Task.FromResult(action);
                 }
 
@@ -204,6 +210,38 @@ internal sealed class ClosureTestRig
     /// <summary>Whether the source Action names a responsible internal contact (the assignee a confirmed Task gets, task 404).</summary>
     public bool ActionNamesResponsible { get; set; } = true;
 
+    // ── Task 421 K3: the held item's role map, the run's settings version, the role read and the contact states ──
+
+    /// <summary>The role map the plan's held intent carries (null: the rule maps no slot).</summary>
+    public RuleTaskAssignees? HeldAssignees { get; set; }
+
+    /// <summary>The settings version the run recorded (<see cref="RulesRunState.SettingsVersion"/>); the unversioned run by default.</summary>
+    public string? RunSettingsVersion { get; set; } = EvaluateActionJobHandler.UnversionedSettings;
+
+    /// <summary>The settings service the service resolves (null: none registered).</summary>
+    public Sprk.Bff.Api.Services.Rules.Admin.DocketingRunSettingsLoader? SettingsLoader { get; set; }
+
+    /// <summary>The source Action's role columns (it names no core record, so it is the record its Tasks are about): column to contact.</summary>
+    public Dictionary<string, Guid> ActionRoles { get; } = new(StringComparer.Ordinal);
+
+    /// <summary>While set, the role read of the source Action times out (the fallback-only read does not).</summary>
+    public bool FailRoleReads { get; set; }
+
+    /// <summary>Contacts that are inactive (statecode 1).</summary>
+    public HashSet<Guid> InactiveContacts { get; } = [];
+
+    /// <summary>Active contacts whose external access an administrator removed (the marker is set).</summary>
+    public HashSet<Guid> RemovedContacts { get; } = [];
+
+    /// <summary>Every contact-state query asked.</summary>
+    public List<QueryExpression> ContactQueries { get; } = [];
+
+    /// <summary>When set, a by-id read of the held item returns only the columns it asks for, as Dataverse does.</summary>
+    public bool ProjectHeldItemReads { get; set; }
+
+    /// <summary>The logger the engine writer is built with (a test swaps in a capturing one).</summary>
+    public ILogger<EngineEventWriter> WriterLogger { get; set; } = NullLogger<EngineEventWriter>.Instance;
+
     /// <summary>When set, this row is deleted just before the write (uac-r2 409a K4).</summary>
     public Guid? DeleteBeforeWrite { get; set; }
 
@@ -244,7 +282,15 @@ internal sealed class ClosureTestRig
     /// <summary>How many run reads ran.</summary>
     public int RunReads { get; private set; }
 
-    public EngineEventWriter Writer() => new(Dataverse.Object, FailClosedManualValueGuard.Instance, NullLogger<EngineEventWriter>.Instance);
+    public EngineEventWriter Writer() => new(Dataverse.Object, FailClosedManualValueGuard.Instance, WriterLogger);
+
+    private IServiceProvider Services()
+    {
+        var services = new ServiceCollection();
+        if (SettingsLoader is { } loader)
+            services.AddSingleton(loader);
+        return services.BuildServiceProvider();
+    }
 
     public CompletionActionEnqueuer Enqueuer() => new(Dataverse.Object, Claims, Jobs.Object, NullLogger<CompletionActionEnqueuer>.Instance);
 
@@ -306,7 +352,7 @@ internal sealed class ClosureTestRig
 
     /// <summary>The service with the test seams set: the server "knows" the right named is the Action's, and reads the small release.</summary>
     public ClosureService Service(ActionRightSource? rightSource = null) =>
-        new(Dataverse.Object, Writer(), Enqueuer(), Runs(), new ServiceCollection().BuildServiceProvider(), ServiceLogger)
+        new(Dataverse.Object, Writer(), Enqueuer(), Runs(), Services(), ServiceLogger)
         {
             RightSource = rightSource ?? KnownRight,
             ReleaseSource = _ => Task.FromResult<ClosureRelease?>(Release()),
@@ -314,7 +360,7 @@ internal sealed class ClosureTestRig
 
     /// <summary>The service as production builds it: no right source (decision B2), so every close is refused before any write.</summary>
     public ClosureService ProductionService() =>
-        new(Dataverse.Object, Writer(), Enqueuer(), Runs(), new ServiceCollection().BuildServiceProvider(), ServiceLogger)
+        new(Dataverse.Object, Writer(), Enqueuer(), Runs(), Services(), ServiceLogger)
         {
             ReleaseSource = _ => Task.FromResult<ClosureRelease?>(Release()),
         };
@@ -369,6 +415,7 @@ internal sealed class ClosureTestRig
                 ClosureGroup = m.Group,
                 DueDate = LocalDate.FromDateOnly(HeldDue),
                 FinalDueDate = LocalDate.FromDateOnly(HeldBar),
+                Assignees = m.Member == HeldMember ? HeldAssignees : null,
             }).ToList(),
             Diagnostics = [],
         };
@@ -384,6 +431,7 @@ internal sealed class ClosureTestRig
             Status = RulesRunStatus.Completed,
             PlanHash = PlanHashOverride ?? PlanJson.Hash(plan),
             PlanStored = PlanStored,
+            SettingsVersion = RunSettingsVersion,
         };
         if (PlanStored)
         {
@@ -475,6 +523,20 @@ internal sealed class ClosureTestRig
             return new EntityCollection(ConfirmRuns.Values.Where(r => Equals(r.GetAttributeValue<string>(RunRecorder.NameColumn), name)).Select(Clone).ToList());
         }
 
+        if (query.EntityName == "contact")
+        {
+            // Task 421's state query: the asked ids that are active; a removed person is left out only when the query asks for the marker to be empty.
+            ContactQueries.Add(query);
+            var asked = query.Criteria.Conditions.Single(c => c.AttributeName == "contactid").Values.Cast<Guid>();
+            var activeOnly = query.Criteria.Conditions.Any(c => c.AttributeName == "statecode" && c.Operator == ConditionOperator.Equal && Equals(c.Values.Single(), 0));
+            var unmarkedOnly = query.Criteria.Conditions.Any(c =>
+                c.AttributeName == ContactBindingDecision.ExternalAccessRemovedOnColumn && c.Operator == ConditionOperator.Null);
+            return new EntityCollection([.. asked
+                .Where(id => !activeOnly || !InactiveContacts.Contains(id))
+                .Where(id => !unmarkedOnly || !RemovedContacts.Contains(id))
+                .Select(id => new Entity("contact", id))]);
+        }
+
         if (query.EntityName != EngineEventColumns.Table)
             return new EntityCollection();
 
@@ -505,6 +567,15 @@ internal sealed class ClosureTestRig
         }
 
         var rows = found.Select(Clone).ToList();
+        if (ProjectHeldItemReads && !query.ColumnSet.AllColumns)
+        {
+            foreach (var row in rows.Where(r => r.Id == HeldItem))
+            {
+                foreach (var column in row.Attributes.Keys.Where(k => !query.ColumnSet.Columns.Contains(k)).ToList())
+                    row.Attributes.Remove(column);
+            }
+        }
+
         return new EntityCollection(query.TopCount is { } top ? rows.Take(top).ToList() : rows);
     }
 
