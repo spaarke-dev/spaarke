@@ -1,6 +1,7 @@
 using System.Net;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
+using System.Security.Claims;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Threading.RateLimiting;
@@ -13,12 +14,14 @@ using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Logging;
+using Moq;
 using Spaarke.Dataverse;
 using Spaarke.Rules.Plans;
 using Sprk.Bff.Api.Api.Rules;
 using Sprk.Bff.Api.Infrastructure.DI;
 using Sprk.Bff.Api.Infrastructure.ExternalAccess;
 using Sprk.Bff.Api.Services.Ai.Context;
+using Sprk.Bff.Api.Services.Identity;
 using Sprk.Bff.Api.Services.Rules.Evaluation;
 using Sprk.Bff.Api.Services.Rules.Facts;
 using Sprk.Bff.Api.Services.Rules.Interactive;
@@ -60,6 +63,15 @@ public sealed class InteractiveAuthTests : IAsyncLifetime
     /// <summary>The test seam (review F1): the server "knows" the Action's right, so a commit reaches evaluation. Off = production (commit refused).</summary>
     private bool RightKnown { get; set; }
 
+    /// <summary>Who the caller is (uac-r2 pre-master ruling): internal, flagged external, a contact (no systemuser), or a lookup that faults.</summary>
+    private string Caller { get; set; } = "internal";
+
+    /// <summary>The internal caller's systemuserid.</summary>
+    private static readonly Guid Person = Guid.Parse("5b1c7a8e-2d4f-4e6a-9b3c-1f0e2d3c4b5a");
+
+    /// <summary>How many times the internal-caller filter asked who the caller is.</summary>
+    private int CallerLookups { get; set; }
+
     public Task InitializeAsync() => InitializeCoreAsync();
 
     public async Task DisposeAsync()
@@ -99,7 +111,25 @@ public sealed class InteractiveAuthTests : IAsyncLifetime
         builder.Services.AddSingleton(_rig.Store.Importer);
         builder.Services.RemoveAll<RuleStore>();
         builder.Services.AddSingleton(_rig.Store.Store);
-        builder.Services.AddSingleton(new Moq.Mock<ICallerSystemUserResolver>().Object);
+        // The internal-caller filter (RequireInternalCallerAsync, uac-r2 pre-master ruling): the one externality definition over these two seams.
+        var callers = new Mock<ICallerSystemUserResolver>(MockBehavior.Strict);
+        callers.Setup(c => c.ResolveAsync(It.IsAny<ClaimsPrincipal?>(), It.IsAny<CancellationToken>()))
+            .Returns(() =>
+            {
+                CallerLookups++;
+                return Caller switch
+                {
+                    "contact" => Task.FromResult(CallerSystemUserResolution.Unresolved("no-matching-systemuser")),
+                    "fault" => Task.FromException<CallerSystemUserResolution>(new TaskCanceledException("the lookup timed out")),
+                    _ => Task.FromResult(CallerSystemUserResolution.Resolved(Person.ToString("D"))),
+                };
+            });
+        var identities = new Mock<ISystemUserIdentityResolver>(MockBehavior.Strict);
+        identities.Setup(i => i.IsExternalAsync(Person, It.IsAny<CancellationToken>())).ReturnsAsync(() => Caller == "external");
+        builder.Services.RemoveAll<ICallerSystemUserResolver>();
+        builder.Services.AddSingleton(callers.Object);
+        builder.Services.RemoveAll<ISystemUserIdentityResolver>();
+        builder.Services.AddSingleton(identities.Object);
         builder.Services.RemoveAll<InteractiveRulesService>();
         builder.Services.AddScoped(_ => ServiceBuildFails
             ? throw new InvalidOperationException("the fact source is not configured")
@@ -160,6 +190,68 @@ public sealed class InteractiveAuthTests : IAsyncLifetime
         response.StatusCode.Should().Be(HttpStatusCode.Unauthorized);
         Probe.RightsCalls.Should().BeEmpty();
         NothingTouched();
+    }
+
+    [Theory(DisplayName = "408 uac-r2 pre-master must-fire: a contact, an external caller or a caller lookup that faults is 403 internal_callers_only (as the closures) before the Action is asked about; nothing is read")]
+    [InlineData("preview", "contact")]
+    [InlineData("preview", "external")]
+    [InlineData("preview", "fault")]
+    [InlineData("commit", "contact")]
+    [InlineData("commit", "external")]
+    [InlineData("commit", "fault")]
+    public async Task NotAnInternalCaller_Is403_BeforeAnythingIsRead(string verb, string caller)
+    {
+        Probe.Grant(Set, ActionId, AccessRights.Read | AccessRights.Write);
+        RightKnown = true; // even with every later gate open, the filter answers first
+        Caller = caller;
+
+        var response = await PostAsync(ActionId, verb, verb == "preview" ? PreviewBody : CommitBody("sha256:" + new string('a', 64)));
+
+        response.StatusCode.Should().Be(HttpStatusCode.Forbidden);
+        response.Content.Headers.ContentType!.MediaType.Should().Be("application/problem+json");
+        var problem = JsonNode.Parse(await response.Content.ReadAsStringAsync())!.AsObject();
+        if (caller == "fault")
+        {
+            problem["reasonCode"]!.GetValue<string>().Should().NotBe(RulesEndpoints.InternalCallersOnlyReasonCode, "a lookup fault is 'could not tell', refused as a system failure");
+        }
+        else
+        {
+            problem["reasonCode"]!.GetValue<string>().Should().Be(RulesEndpoints.InternalCallersOnlyReasonCode);
+        }
+
+        CallerLookups.Should().Be(1, "the filter's own lookup is the only read");
+        Probe.RightsCalls.Should().BeEmpty("no record is asked about before the caller is known to be internal");
+        NothingTouched();
+        _rig.Rows.Runs.Should().BeEmpty();
+    }
+
+    [Theory(DisplayName = "408 uac-r2 pre-master: a contact or an external caller gets the SAME 403 body on these routes as on the closure routes' filter")]
+    [InlineData("preview")]
+    [InlineData("commit")]
+    public async Task NotAnInternalCaller_GetsTheClosuresUniformRefusal(string verb)
+    {
+        Probe.Grant(Set, ActionId, AccessRights.Read | AccessRights.Write);
+        Caller = "contact";
+        var contact = await PostAsync(ActionId, verb, verb == "preview" ? PreviewBody : CommitBody("sha256:" + new string('a', 64)));
+        Caller = "external";
+        var external = await PostAsync(Guid.NewGuid(), verb, verb == "preview" ? PreviewBody : CommitBody("sha256:" + new string('a', 64)));
+
+        (await Normalised(contact)).Should().Be(await Normalised(external), "one refusal, whatever the Action and whoever the outsider");
+        NothingTouched();
+    }
+
+    [Fact(DisplayName = "408 uac-r2 pre-master must-not-fire: an internal caller with Write passes the filter and previews (200)")]
+    public async Task InternalCallerWithWrite_Proceeds()
+    {
+        Probe.Grant(Set, ActionId, AccessRights.Read | AccessRights.Write);
+        Caller = "internal";
+
+        var response = await PostAsync(ActionId, "preview", PreviewBody);
+
+        response.StatusCode.Should().Be(HttpStatusCode.OK);
+        CallerLookups.Should().Be(1);
+        Probe.RightsCalls.Should().Contain((Set, ActionId, true), "the record filter runs after the internal-caller filter");
+        FactRequests.Should().ContainSingle();
     }
 
     [Theory(DisplayName = "408 AC4: a caller with Read but not Write on the Action is 403 (ProblemDetails) and nothing is evaluated or written")]

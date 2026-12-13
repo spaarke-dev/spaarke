@@ -43,7 +43,8 @@ public static partial class RulesEndpoints
 
     /// <summary>
     /// The <see cref="HttpContext.Items"/> key of the internal caller's <c>systemuserid</c>, set by <see cref="RequireInternalCallerAsync"/> on every
-    /// route that carries it (the held-change accept, task 422; the closure routes, task 409a).
+    /// route that carries it (the held-change accept, task 422; the closure routes, task 409a; the interactive preview and commit, task 408,
+    /// uac-r2 pre-master ruling 2026-12-13).
     /// </summary>
     internal static readonly object InternalCallerItemKey = new();
 
@@ -93,8 +94,8 @@ public static partial class RulesEndpoints
     }
 
     /// <summary>
-    /// Filter 1 (uac-r2 K1): only an internal user accepts a held change (task 422) or closes an engine Task (task 409a; uac-r2 409a Q4: one filter
-    /// for both routes, so its wording names no single route). The ONE definition of "external"
+    /// Filter 1 (uac-r2 K1): only an internal user accepts a held change (task 422), closes an engine Task (task 409a; uac-r2 409a Q4: one filter
+    /// for every route, so its wording names no single route) or previews and commits an Action's plan (task 408, uac-r2 pre-master ruling). The ONE definition of "external"
     /// (<see cref="CallerExternality.ClassifyCallerAsync"/>: flagged <c>sprk_isexternal</c>, or no active systemuser for the token's <c>oid</c>, which
     /// is every contact) refuses with a 403; a fault or timeout of the lookup refuses too. Publishes the caller's <c>systemuserid</c> for the handler.
     /// </summary>

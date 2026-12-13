@@ -197,7 +197,8 @@ public partial class RouteAuthorizationGuardTests
             + "(SystemAdmin, then the docketing administrator marker RequireDocketingAdministrator, task 418; per-reader counts, aggregate only) under the "
             + "/api/rules group (spaarke-rules-engine-r1 task 419, FR-27)."),
         new GovernedFile("Api/Rules/RulesInteractiveEndpoints.cs", Scope.GroupGated,
-            "/api/rules/actions/{actionId}/preview and /commit — each carries RecordRouteAccessAuthorizationFilter(\"write\", sprk_events, actionId): the caller's own "
+            "/api/rules/actions/{actionId}/preview and /commit — internal users only first (the closure routes' RequireInternalCallerAsync; a contact, a flagged or "
+            + "unresolvable caller or a lookup fault is 403; uac-r2 pre-master ruling 2026-12-13), then each carries RecordRouteAccessAuthorizationFilter(\"write\", sprk_events, actionId): the caller's own "
             + "rights on the Action's sprk_event row (no Read, an absent row or a probe fault: the uniform 404; Read without Write: 403), BEFORE anything is read or "
             + "evaluated; the right's facts are then read as the caller (an unreadable right: the same uniform 404). The commit executes only the plan that hashes to "
             + "the previewed hash (409 otherwise) through the one executor (spaarke-rules-engine-r1 task 408, FR-16). 401/403/404 proven by "
