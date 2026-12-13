@@ -268,6 +268,17 @@ Only the normalised numbers are exposed, produced by the one shared normaliser (
 }
 ```
 
+### 1.14a Links pending (clarification 2026-12-13, task 061; no version change)
+
+A right created by a family-wizard run (task 037b) has its links written by the run's completion job, after the right exists. While that job has not finished, a missing link is **unknown**, not "no claim". The producer says so in two additive, optional top-level members (a tolerant reader ignores them; MINOR-compatible, so the version stays `1.4.0`):
+
+| Member | Type | Meaning |
+|---|---|---|
+| `linksPending` | bool, always present | `true` when the right's `planning.filingBatchId` is a wizard run id whose run row (`sprk_ipwizardrun`) is not Completed (Started, Completing or Failed). `false` when the run is Completed, when no run row exists, and for a right made outside a wizard. |
+| `unavailableFacts` | string[], present only when `linksPending` is `true` | The fact paths that are unavailable until the links are written: `links` and `dates.earliestPriority`. While pending, `links` is `[]` and `dates.earliestPriority` is `null`; the engine must not read either as "no claim". |
+
+The rules engine's task 406 maps `linksPending` to `rules.facts.links_pending` (it does not read the member today). The producer's rule is in `IpFactReadModel` and `IpFactSource.LinksPendingAsync`; its tests are `IpFactReadModelTests.LinksPending_*` and `IpFactSourceLinksPendingTests`.
+
 ### 1.14 Read rules
 
 - **Planned rights** are readable. Their required facts may be null (FR-08), and the engine decides whether it evaluates them. Their filing-plan facts (`planning.*`, 1.1.0) say who approved filing, when, in which batch, and the target date. A Planned right that is not filed closes with `NOT_FILED`.
@@ -434,6 +445,7 @@ The contract carries **no** title, short title, mark text or name, goods and ser
 | 1.2.0 | 2026-12-08 | IP design v0.4.3 (Helios review R-07, owner-adopted 2026-12-08). MINOR, optional facts only: `renewalInstruction.*` and `parent.lastPaidPeriod` / `parent.lastPaidOn` (§1.12). W3 renewal writes may carry outcome `PAID_OTHER_CHANNEL` for periods before the service start date; a pay or abandon decided by the standing instruction records actor = standing instruction and creates no instruction task. New raise `IpRenewalCompletion` (§2.4): every terminal renewal outcome raises the period's completion or lapse-instructed Action; settles OQ-5 | ☑ rules engine session (agreed 2026-12-08, its 2347620685: design §12.2, spec FR-07, U-16 closed) |
 | 1.3.0 | 2026-12-08 | Ownership split with the rules engine (IP `notes/ownership-split-rules-engine-2026-12.md`, agreed, rules engine U-18) and its contract-alignment gaps. MINOR: the right's own renewal state `renewal.lastRecordedPeriod`, `renewal.lastPaidPeriod`, `renewal.lastPaidOn`, `renewal.openPeriodNumber` (G-2); `parentChain` (G-3); read rule: rules read the right's `dates.earliestPriority`, not the family's (G-6); new write W5 `RecordIpRenewalDecision` (§3.6), the only path for decision, outcome and pipeline fields; OQ-2 and OQ-6 settled. Codes are upper snake case (`US_PROVISIONAL_BENEFIT`, `UTILITY_MODEL`, `IN_FORCE`); the reference release lists come from tasks 016 and 017 | ☑ agreed by rules engine session 2026-12-08, commit 8d14e254ad |
 | 1.4.0 | 2026-12-08 | MINOR: `dates.allowance` and `dates.nationalPhaseEntry` (rules engine task 203, MG-04; regional-phase entry included). Clarifications without a version change: linkDate reads `claimed` only on priority and benefit links; "no parent" is `parentChain` empty; a priority basis is relational; route, kind and subtype codes are stable | ☑ requested and agreed by rules engine session 2026-12-08 |
+| 1.4.0 (clarification) | 2026-12-13 | No version change. Additive optional members `linksPending` and `unavailableFacts` (section 1.14a, task 061), the signal the rules engine's task 406 maps to `rules.facts.links_pending`. Producer notes: `ownership.share` is the stored percentage (0 to 100, `sprk_sharepercent`), not a fraction | ☐ rules engine session to acknowledge (it reads neither member yet) |
 
 **Candidates for a later minor version** (not in design §11; add only when a rule needs them): patent term adjustment and extension days (§6.2 says they are columns), examination-request date, number of independent claims, US trademark register (principal or supplemental), office status code and date, firm reference number.
 
