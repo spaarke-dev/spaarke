@@ -125,8 +125,8 @@ public class FeatureRolePrivilegeGuardTests
     /// <summary>#4177: the outbox row's owner is its recipient (OutboxService), and the three producers that write one: the Daily
     /// Briefing suggestion (its caller), communication-arrived (each fan-out recipient) and the comms RI action (the owner).</summary>
     private const string NotificationRecipient = Bff + "Services/Notifications/OutboxService.cs:135; "
-        + Bff + "Services/Ai/Narrators/DailyBriefingSuggestionProducer.cs:161; " + Bff + "Services/Communication/CommunicationArrivedProducer.cs:202,285; "
-        + Bff + "Services/Communication/CommunicationRiActionService.cs:265";
+        + Bff + "Services/Ai/Narrators/DailyBriefingSuggestionProducer.cs:161; " + Bff + "Services/Communication/CommunicationArrivedProducer.cs:202,287; "
+        + Bff + "Services/Communication/CommunicationRiActionService.cs:300";
 
     /// <summary>The Office "Save as version" offer needs Read on the colliding document, asked of the caller.</summary>
     private const string VersionOfferRead = Bff + "Api/Office/OfficeEndpoints.cs:547-605";

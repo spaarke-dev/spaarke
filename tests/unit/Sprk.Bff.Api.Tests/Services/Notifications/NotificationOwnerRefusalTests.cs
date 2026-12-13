@@ -167,7 +167,7 @@ public sealed class NotificationOwnerRefusalTests
     /// <summary>Runs <see cref="CommunicationArrivedProducer"/> over one incoming email on an Open thread whose resolved systemuser
     /// participants are <paramref name="participants"/>. <paramref name="ownerRefused"/>: Dataverse refuses that user as the row's owner;
     /// <paramref name="external"/>: flagged external; <paramref name="identityFault"/>: the externality read throws; <paramref name="access"/>:
-    /// the recipient access check's answer per recipient (default Allowed); <paramref name="outboxFailure"/>: every outbox write throws it;
+    /// the recipient access check's answer per recipient (default Allowed); <paramref name="outboxFailure"/>: the outbox write throws it (for every recipient, or only for <paramref name="outboxFailureFor"/>);
     /// <paramref name="filed"/>: the communication is filed under a record, its <c>sprk_regardingrecordtype</c> a LOOKUP as in Dataverse.</summary>
     private static async Task<ArrivedRun> RunArrivedAsync(
         Guid[] participants,
@@ -176,6 +176,7 @@ public sealed class NotificationOwnerRefusalTests
         ISet<Guid>? identityFault = null,
         IReadOnlyDictionary<Guid, NotificationRecipientDecision>? access = null,
         Exception? outboxFailure = null,
+        Guid? outboxFailureFor = null,
         bool filed = false)
     {
         var communicationId = Guid.NewGuid();
@@ -209,7 +210,7 @@ public sealed class NotificationOwnerRefusalTests
             .ReturnsAsync((DataverseEntity row, CancellationToken _) =>
             {
                 var owner = row.GetAttributeValue<EntityReference>("ownerid").Id;
-                if (outboxFailure is not null) throw outboxFailure;
+                if (outboxFailure is not null && (outboxFailureFor is null || outboxFailureFor == owner)) throw outboxFailure;
                 if (owner == ownerRefused) throw OwnerReadRefused();
                 written.Add(owner);
                 rows.Add(row);
@@ -343,19 +344,30 @@ public sealed class NotificationOwnerRefusalTests
         closing.State.Should().Contain(new KeyValuePair<string, object?>("DeliveredCount", 1));
     }
 
-    [Fact(DisplayName = "#4177 communication arrived (must not fire): an outbox failure that is not the owner-Read refusal keeps the catch-all, is not coded, and is not counted")]
-    public async Task CommunicationArrived_OtherOutboxFailure_IsNotAnOwnerRefusal()
+    [Fact(DisplayName = "#4177 communication arrived: one recipient's non-owner outbox fault is coded (exception type only) and counted, and the other recipients still get their rows and pings; it is not an owner refusal")]
+    public async Task CommunicationArrived_OneRecipientOutboxFault_DoesNotStopTheRest()
     {
         using var metrics = new OwnerRefusedMetrics();
-        var recipient = Guid.NewGuid();
+        var faulted = Guid.NewGuid();
+        var second = Guid.NewGuid();
+        var third = Guid.NewGuid();
 
-        var run = await RunArrivedAsync([recipient], outboxFailure: Wrapped(CallerPrivilegeMissing));
+        var run = await RunArrivedAsync([faulted, second, third], outboxFailure: Wrapped(CallerPrivilegeMissing), outboxFailureFor: faulted);
 
-        run.Delivery.Pings.Should().BeEmpty();
-        run.Log.Entries.Should().ContainSingle(e => e.Message.Contains("producer failed"));
+        run.Written.Should().BeEquivalentTo(new[] { second, third });
+        run.Delivery.Pings.Select(p => p.Recipient).Should().BeEquivalentTo(new[] { second, third });
+        run.Bells.Should().BeEquivalentTo(new[] { second, third }, "the faulted recipient has no row, so no bell either");
+        var entry = run.Log.Entries.Should().ContainSingle(e => e.Message.Contains(NotificationOwnerRefusal.OutboxWriteFailedCode)
+            && e.Message.Contains(faulted.ToString()) && e.Level == LogLevel.Warning).Subject;
+        entry.Exception.Should().BeNull("the exception TYPE is logged, not the exception");
+        entry.Message.Should().Contain(nameof(InvalidOperationException));
+        run.Log.Entries.Should().NotContain(e => e.Message.Contains("producer failed"));
         run.Log.Entries.Should().NotContain(e => e.Message.Contains(NotificationOwnerRefusal.OwnerReadMissingCode));
-        metrics.Seen.Should().BeEmpty();
-        metrics.Skipped.Should().BeEmpty();
+        metrics.Seen.Should().BeEmpty("not an owner refusal");
+        metrics.Skipped.Should().Equal((NotificationOwnerRefusal.ProducerCommunicationArrived, NotificationOwnerTelemetry.ReasonOutboxWriteFailed));
+        var closing = run.Log.Entries.Should().ContainSingle(e => e.Message.Contains("emitted for communication")).Subject;
+        closing.State.Should().Contain(new KeyValuePair<string, object?>("OutboxFailedCount", 1));
+        closing.State.Should().Contain(new KeyValuePair<string, object?>("DeliveredCount", 2));
     }
 
     // ── Communication RI action: the communication's owner ─────────────────────────────────────────────────────────
@@ -378,7 +390,8 @@ public sealed class NotificationOwnerRefusalTests
         h.Delivery.Pings.Should().BeEmpty();
         h.AppNotifications.Should().BeEmpty();
         h.Log.Entries.Should().ContainSingle(e => e.Message.Contains(NotificationOwnerRefusal.TeamOwnerCode)
-            && e.Message.Contains(team.ToString()) && e.Message.Contains("team") && e.Level == LogLevel.Warning);
+            && e.Message.Contains(team.ToString()) && e.Message.Contains("team") && e.Message.Contains("no notice was written (the follow-up task was)")
+            && e.Level == LogLevel.Warning);
         h.Log.Entries.Should().NotContain(e => e.Message.Contains("RI action path failed"), "the refusal is explicit, not the catch-all");
         metrics.Seen.Should().Equal((NotificationOwnerRefusal.ProducerCommunicationRiAction, NotificationOwnerTelemetry.ReasonTeamOwner));
     }
@@ -412,6 +425,46 @@ public sealed class NotificationOwnerRefusalTests
         h.Delivery.Pings.Should().BeEmpty();
         h.Log.Entries.Should().ContainSingle(e => e.Message.Contains("RI action path failed"));
         h.Log.Entries.Should().NotContain(e => e.Message.Contains(NotificationOwnerRefusal.OwnerReadMissingCode) || e.Message.Contains(NotificationOwnerRefusal.TeamOwnerCode));
+        metrics.Seen.Should().BeEmpty();
+    }
+
+    [Fact(DisplayName = "#4177 RI action (must fire): an internal owner the access check allows gets the row, the ping and the bell; the check is asked about the communication")]
+    public async Task RiAction_InternalAllowedOwner_GetsTheNoticeAfterTheAccessCheck()
+    {
+        var owner = Guid.NewGuid();
+        var h = new RiHarness(new EntityReference("systemuser", owner));
+
+        await h.Service.ExecuteAuthorizedActionsAsync(h.Signal, Authorized);
+
+        h.AccessChecks.Should().Equal((owner, "sprk_communication", h.Signal.CommunicationId));
+        h.OutboxWrites.Should().Be(1);
+        h.Delivery.Pings.Select(p => p.Recipient).Should().Equal(owner);
+        h.AppNotifications.Should().Equal(owner);
+    }
+
+    [Theory(DisplayName = "#4177 RI action (must not receive): a flagged-external owner, an owner whose externality read throws, and an owner the access check refuses or cannot verify get the follow-up task but no row, ping or bell; coded and counted")]
+    [InlineData("external", "notification.recipient.external_skipped", "external-recipient")]
+    [InlineData("identity-throws", "notification.recipient.external_skipped", "external-recipient")]
+    [InlineData("refused", "notification.recipient.access_refused", "access-refused")]
+    [InlineData("unverified", "notification.recipient.access_unverified", "access-unverified")]
+    public async Task RiAction_OwnerWhoMayNotBeNotified_GetsTheTaskButNoNotice(string case_, string code, string reason)
+    {
+        using var metrics = new OwnerRefusedMetrics();
+        var owner = Guid.NewGuid();
+        var h = new RiHarness(new EntityReference("systemuser", owner),
+            external: case_ == "external", identityThrows: case_ == "identity-throws",
+            access: case_ == "refused" ? NotificationRecipientDecision.Refused
+                : case_ == "unverified" ? NotificationRecipientDecision.Unverified : NotificationRecipientDecision.Allowed);
+
+        await h.Service.ExecuteAuthorizedActionsAsync(h.Signal, Authorized);
+
+        h.Seam.Verify(s => s.CreateTaskAsync(It.IsAny<CreateTaskRequest>(), It.IsAny<CancellationToken>()), Times.Once);
+        h.OutboxWrites.Should().Be(0);
+        h.Delivery.Pings.Should().BeEmpty();
+        h.AppNotifications.Should().BeEmpty("the bell's title carries the communication's subject");
+        h.Log.Entries.Should().ContainSingle(e => e.Message.Contains(code) && e.Message.Contains(owner.ToString()));
+        h.Log.Entries.Should().NotContain(e => e.Message.Contains("RI action path failed"));
+        metrics.Skipped.Should().Equal((NotificationOwnerRefusal.ProducerCommunicationRiAction, reason));
         metrics.Seen.Should().BeEmpty();
     }
 
@@ -454,7 +507,11 @@ public sealed class NotificationOwnerRefusalTests
         public CommunicationRiActionService Service { get; }
         public CommunicationAssessedSignal Signal { get; } = new(Guid.NewGuid(), CommunicationDirection.Incoming, "Subject", "from", 1, 0.9);
 
-        public RiHarness(EntityReference owner, Exception? outboxFailure = null)
+        public List<(Guid Recipient, string? Table, Guid RecordId)> AccessChecks { get; } = new();
+        public int OutboxWrites { get; private set; }
+
+        public RiHarness(EntityReference owner, Exception? outboxFailure = null, bool external = false, bool identityThrows = false,
+            NotificationRecipientDecision access = NotificationRecipientDecision.Allowed)
         {
             Entities.Setup(e => e.RetrieveAsync("sprk_communication", Signal.CommunicationId, It.IsAny<string[]>(), It.IsAny<CancellationToken>()))
                 .ReturnsAsync(new DataverseEntity("sprk_communication", Signal.CommunicationId)
@@ -465,7 +522,7 @@ public sealed class NotificationOwnerRefusalTests
                 });
             var outbox = Entities.Setup(e => e.CreateAsync(It.Is<DataverseEntity>(x => x.LogicalName == "sprk_notificationoutbox"), It.IsAny<CancellationToken>()));
             if (outboxFailure is not null) outbox.ThrowsAsync(outboxFailure);
-            else outbox.ReturnsAsync(Guid.NewGuid());
+            else outbox.ReturnsAsync((DataverseEntity _, CancellationToken _) => { OutboxWrites++; return Guid.NewGuid(); });
             Entities.Setup(e => e.CreateAsync(It.Is<DataverseEntity>(x => x.LogicalName == "appnotification"), It.IsAny<CancellationToken>()))
                 .ReturnsAsync((DataverseEntity row, CancellationToken _) =>
                 {
@@ -474,8 +531,19 @@ public sealed class NotificationOwnerRefusalTests
                 });
             Seam.Setup(s => s.CreateTaskAsync(It.IsAny<CreateTaskRequest>(), It.IsAny<CancellationToken>()))
                 .ReturnsAsync(new CreateTaskResult(true, Guid.NewGuid(), null));
+            var identities = new Mock<ISystemUserIdentityResolver>(MockBehavior.Strict);
+            identities.Setup(r => r.IsExternalAsync(It.IsAny<Guid>(), It.IsAny<CancellationToken>()))
+                .Returns(() => identityThrows ? throw new InvalidOperationException("systemuser read failed") : Task.FromResult(external));
+            var accessCheck = new Mock<NotificationRecipientAccess>(MockBehavior.Loose, null!, null!, null!, null!, null!, null!, null!, null!);
+            accessCheck.Setup(a => a.CheckAsync(It.IsAny<Guid>(), It.IsAny<string?>(), It.IsAny<Guid>(), It.IsAny<CancellationToken>()))
+                .ReturnsAsync((Guid recipient, string? table, Guid recordId, CancellationToken _) =>
+                {
+                    AccessChecks.Add((recipient, table, recordId));
+                    return access;
+                });
             Service = new CommunicationRiActionService(Seam.Object, new OutboxService(Entities.Object, NullLogger<OutboxService>.Instance),
-                Delivery, new NotificationService(Entities.Object, NullLogger<NotificationService>.Instance), Entities.Object, Log);
+                Delivery, new NotificationService(Entities.Object, NullLogger<NotificationService>.Instance), Entities.Object,
+                identities.Object, NotificationRecipientAccessDoubles.ScopeFactoryWith(accessCheck.Object), Log);
         }
     }
 

@@ -1,9 +1,12 @@
 using Microsoft.Xrm.Sdk;
 using Spaarke.Dataverse;
+using Sprk.Bff.Api.Services.Ai.Nodes;
 using Sprk.Bff.Api.Services.Ai.PublicContracts;
 using Sprk.Bff.Api.Services.Communication.Models;
+using Sprk.Bff.Api.Services.Identity;
 using Sprk.Bff.Api.Services.Notifications;
 using Sprk.Bff.Api.Services.Notifications.Envelopes;
+using Sprk.Bff.Api.Telemetry;
 
 namespace Sprk.Bff.Api.Services.Communication;
 
@@ -90,6 +93,8 @@ public sealed class CommunicationRiActionService
     private readonly SignalRDeliveryService _delivery;
     private readonly NotificationService _notifications;
     private readonly IGenericEntityService _entityService;
+    private readonly ISystemUserIdentityResolver _identityResolver;
+    private readonly IServiceScopeFactory _scopeFactory;
     private readonly ILogger<CommunicationRiActionService> _logger;
     private readonly TimeProvider _clock;
 
@@ -99,6 +104,8 @@ public sealed class CommunicationRiActionService
         SignalRDeliveryService delivery,
         NotificationService notifications,
         IGenericEntityService entityService,
+        ISystemUserIdentityResolver identityResolver,
+        IServiceScopeFactory scopeFactory,
         ILogger<CommunicationRiActionService> logger,
         TimeProvider? clock = null)
     {
@@ -107,6 +114,8 @@ public sealed class CommunicationRiActionService
         _delivery = delivery ?? throw new ArgumentNullException(nameof(delivery));
         _notifications = notifications ?? throw new ArgumentNullException(nameof(notifications));
         _entityService = entityService ?? throw new ArgumentNullException(nameof(entityService));
+        _identityResolver = identityResolver ?? throw new ArgumentNullException(nameof(identityResolver));
+        _scopeFactory = scopeFactory ?? throw new ArgumentNullException(nameof(scopeFactory));
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
         _clock = clock ?? TimeProvider.System; // optional so direct constructions (seam tests) need not supply one; DI supplies the registered TimeProvider
     }
@@ -251,6 +260,32 @@ public sealed class CommunicationRiActionService
             {
                 NotificationOwnerRefusal.ReportTeamOwner(
                     _logger, NotificationOwnerRefusal.ProducerCommunicationRiAction, ownerRef, signal.CommunicationId);
+                return;
+            }
+
+            // #4177 (review F1): the notice names the communication (its subject is the bell's title) to its owner, so the owner must be
+            // internal (no communication notices to external users this release; a read that throws counts as external) and able to read
+            // the communication (the bell's check, NotificationRecipientAccess). Anything but Allowed skips the outbox row, the ping and
+            // the bell, coded and counted; the follow-up task above is already written, as for a team owner.
+            if (await NotificationOwnerRefusal.IsExternalOrUnresolvableAsync(_identityResolver, _logger, recipientSystemUserId, ct)
+                .ConfigureAwait(false))
+            {
+                NotificationOwnerRefusal.ReportRecipientSkipped(
+                    _logger, NotificationOwnerRefusal.ProducerCommunicationRiAction, recipientSystemUserId,
+                    NotificationKind.CommunicationAssessed, NotificationOwnerRefusal.ExternalRecipientCode,
+                    NotificationOwnerTelemetry.ReasonExternalRecipient);
+                return;
+            }
+
+            using var recipientAccess = new NotificationRecipientAccessLease(_scopeFactory);
+            var access = await NotificationOwnerRefusal.CheckRecipientAccessAsync(
+                recipientAccess, _logger, NotificationOwnerRefusal.ProducerCommunicationRiAction, recipientSystemUserId,
+                CommunicationEntity, signal.CommunicationId, ct).ConfigureAwait(false);
+            if (access != NotificationRecipientDecision.Allowed)
+            {
+                NotificationOwnerRefusal.ReportAccessWithheld(
+                    _logger, NotificationOwnerRefusal.ProducerCommunicationRiAction, recipientSystemUserId,
+                    NotificationKind.CommunicationAssessed, access);
                 return;
             }
 

@@ -1,5 +1,7 @@
 using Microsoft.Xrm.Sdk;
 using Spaarke.Dataverse;
+using Sprk.Bff.Api.Services.Ai.Nodes;
+using Sprk.Bff.Api.Services.Identity;
 using Sprk.Bff.Api.Services.Notifications.Envelopes;
 using Sprk.Bff.Api.Telemetry;
 
@@ -36,6 +38,9 @@ public static class NotificationOwnerRefusal
 
     /// <summary>The log code of a notice skipped because the recipient access check could not be made (fail closed).</summary>
     public const string AccessUnverifiedCode = "notification.recipient.access_unverified";
+
+    /// <summary>The log code of a recipient skipped because its outbox write failed for a reason that is not the owner-Read refusal (a fault).</summary>
+    public const string OutboxWriteFailedCode = "notification.outbox.write_failed";
 
     /// <summary>Producer tag: <c>DailyBriefingSuggestionProducer</c> (the briefing's caller).</summary>
     public const string ProducerDailyBriefingSuggestion = "daily-briefing-suggestion";
@@ -108,6 +113,84 @@ public static class NotificationOwnerRefusal
     }
 
     /// <summary>
+    /// Reports a recipient whose outbox write failed for a reason that is not the owner-Read refusal: a Warning carrying
+    /// <see cref="OutboxWriteFailedCode"/> and the exception TYPE only (never the exception: its message can carry what the fault names),
+    /// and one count of <see cref="NotificationOwnerTelemetry.ReasonOutboxWriteFailed"/>. The producer goes on with the other recipients.
+    /// </summary>
+    public static void ReportOutboxWriteFailed(ILogger logger, string producer, Guid recipientSystemUserId, NotificationKind kind, Exception ex)
+    {
+        ArgumentNullException.ThrowIfNull(logger);
+        ArgumentNullException.ThrowIfNull(ex);
+        logger.LogWarning(
+            "[{Producer}] notice not written ({Code}): the {Kind} outbox write for recipient {RecipientId} failed ({ExceptionType}); "
+            + "this recipient is skipped (#4177).",
+            producer, OutboxWriteFailedCode, kind, recipientSystemUserId, ex.GetType().Name);
+        NotificationOwnerTelemetry.RecordRecipientSkipped(producer, NotificationOwnerTelemetry.ReasonOutboxWriteFailed);
+    }
+
+    /// <summary>
+    /// <see cref="ISystemUserIdentityResolver.IsExternalAsync"/>, failing closed: a read that throws is "cannot tell", so the user is treated
+    /// as external (the resolver's own rule for a missing row). Only the caller's cancellation propagates. Shared by the communication fan-out
+    /// and the RI action (#4177).
+    /// </summary>
+    internal static async Task<bool> IsExternalOrUnresolvableAsync(
+        ISystemUserIdentityResolver identityResolver, ILogger logger, Guid systemUserId, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(identityResolver);
+        ArgumentNullException.ThrowIfNull(logger);
+        try
+        {
+            return await identityResolver.IsExternalAsync(systemUserId, ct).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+        {
+            logger.LogWarning(
+                "Could not tell whether systemuser {SystemUserId} is external ({ExceptionType}); treating as external (fail closed).",
+                systemUserId, ex.GetType().Name);
+            return true;
+        }
+    }
+
+    /// <summary>
+    /// The recipient's access to <paramref name="recordTable"/> <paramref name="recordId"/>, from <paramref name="lease"/>
+    /// (<see cref="NotificationRecipientAccess.CheckAsync"/>, the check every bell write passes). The check never throws but for the caller's
+    /// cancellation; one that cannot be resolved at all is Unverified, as <c>NotificationActionCore</c> treats it. Shared by the producers (#4177).
+    /// </summary>
+    internal static async Task<NotificationRecipientDecision> CheckRecipientAccessAsync(
+        NotificationRecipientAccessLease lease, ILogger logger, string producer, Guid recipientSystemUserId,
+        string recordTable, Guid recordId, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(lease);
+        ArgumentNullException.ThrowIfNull(logger);
+        try
+        {
+            return await lease.Get().CheckAsync(recipientSystemUserId, recordTable, recordId, ct).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+        {
+            logger.LogWarning(
+                "[{Producer}] the recipient access check for {Recipient} on {Table} {RecordId} could not run ({ExceptionType}); fail closed.",
+                producer, recipientSystemUserId, recordTable, recordId, ex.GetType().Name);
+            return NotificationRecipientDecision.Unverified;
+        }
+    }
+
+    /// <summary>
+    /// Reports a recipient the access check did not allow (<see cref="NotificationRecipientDecision.Refused"/> or Unverified) as a skip, with
+    /// the matching code and reason. Returns true for Refused, false for Unverified.
+    /// </summary>
+    internal static bool ReportAccessWithheld(
+        ILogger logger, string producer, Guid recipientSystemUserId, NotificationKind kind, NotificationRecipientDecision decision)
+    {
+        var refused = decision == NotificationRecipientDecision.Refused;
+        ReportRecipientSkipped(
+            logger, producer, recipientSystemUserId, kind,
+            refused ? AccessRefusedCode : AccessUnverifiedCode,
+            refused ? NotificationOwnerTelemetry.ReasonAccessRefused : NotificationOwnerTelemetry.ReasonAccessUnverified);
+        return refused;
+    }
+
+    /// <summary>
     /// Reports a notice refused because its target is not a user (a team owner): a Warning carrying <see cref="TeamOwnerCode"/>, and
     /// one count of <see cref="NotificationOwnerTelemetry.ReasonTeamOwner"/>.
     /// </summary>
@@ -117,7 +200,7 @@ public static class NotificationOwnerRefusal
         ArgumentNullException.ThrowIfNull(owner);
         logger.LogWarning(
             "[{Producer}] notice refused ({Code}): the target {OwnerType} {OwnerId} of {RegardingId} is not a user; an outbox row is owned "
-            + "by the one user it is for, so nothing was written (#4177).",
+            + "by the one user it is for, so no notice was written (the follow-up task was) (#4177).",
             producer, TeamOwnerCode, owner.LogicalName, owner.Id, regardingId);
         NotificationOwnerTelemetry.RecordOwnerRefused(producer, NotificationOwnerTelemetry.ReasonTeamOwner);
     }

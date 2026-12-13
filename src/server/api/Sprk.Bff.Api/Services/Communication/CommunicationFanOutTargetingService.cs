@@ -174,7 +174,7 @@ public sealed class CommunicationFanOutTargetingService
             // (EvaluateMessage reads only the message flags + IsInternalUser, so a contact's Guid.Empty
             // systemuserid is never dereferenced.)
             var isInternal = systemUserRef is not null
-                && !await IsExternalOrUnresolvableAsync(systemUserRef.Id, ct);
+                && !await NotificationOwnerRefusal.IsExternalOrUnresolvableAsync(_identityResolver, _logger, systemUserRef.Id, ct);
             var callerContext = new CommunicationAccessContext(
                 CallerSystemUserId: systemUserRef?.Id ?? Guid.Empty,
                 IsInternalUser: isInternal,
@@ -226,25 +226,6 @@ public sealed class CommunicationFanOutTargetingService
             message.Id, threadId, threadIsPrivateOrUnknown, participants.Count, recipients.Count, externalSkipped.Count);
 
         return new FanOutRecipients(recipients, externalSkipped.Count);
-    }
-
-    /// <summary>
-    /// <see cref="ISystemUserIdentityResolver.IsExternalAsync"/>, failing closed: a read that throws is "cannot tell", so the user is
-    /// treated as external (#4177, the resolver's own rule for a missing row). Only the caller's cancellation propagates.
-    /// </summary>
-    private async Task<bool> IsExternalOrUnresolvableAsync(Guid systemUserId, CancellationToken ct)
-    {
-        try
-        {
-            return await _identityResolver.IsExternalAsync(systemUserId, ct);
-        }
-        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
-        {
-            _logger.LogWarning(
-                "[FANOUT] could not tell whether systemuser {SystemUserId} is external ({ExceptionType}); treating as external (fail closed).",
-                systemUserId, ex.GetType().Name);
-            return true;
-        }
     }
 
     /// <summary>

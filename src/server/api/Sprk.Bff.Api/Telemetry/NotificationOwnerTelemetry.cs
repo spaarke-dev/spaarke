@@ -18,7 +18,7 @@ namespace Sprk.Bff.Api.Telemetry;
 /// (team-owner).</para>
 /// <para><c>notification.recipient_skipped</c> (#4177, owner decision "internal only"): a recipient skipped before any write, tagged the same
 /// way: <see cref="ReasonExternalRecipient"/> (no communication notices to external users this release), <see cref="ReasonAccessRefused"/> and
-/// <see cref="ReasonAccessUnverified"/> (the per-recipient record access check, fail closed). Same meter, so the one <c>AddMeter</c> covers it.</para>
+/// <see cref="ReasonAccessUnverified"/> (the per-recipient record access check, fail closed) and <see cref="ReasonOutboxWriteFailed"/> (a write fault that is not the owner refusal). Same meter, so the one <c>AddMeter</c> covers it.</para>
 /// <para><b>Component justification (root CLAUDE.md §11).</b> <i>Existing:</i> <see cref="CommunicationTelemetry"/> is a DI instance on
 /// the communication pipeline and is not reachable from the Daily Briefing producer; <see cref="OntologyWriterTelemetry"/> counts the
 /// ontology writer. <i>Extension:</i> neither fits a counter shared by three producers in two areas, and widening either would make one
@@ -53,6 +53,9 @@ public static class NotificationOwnerTelemetry
     /// <summary>The recipient access check could not be made (a fault): fail closed, nothing is written.</summary>
     public const string ReasonAccessUnverified = "access-unverified";
 
+    /// <summary>A recipient's outbox write failed for a reason that is not the owner-Read refusal (a fault): that recipient is skipped and the rest still get theirs (#4177).</summary>
+    public const string ReasonOutboxWriteFailed = "outbox-write-failed";
+
     private static readonly Meter Meter = new(MeterName, "1.0.0");
 
     private static readonly Counter<long> OwnerRefusedCounter = Meter.CreateCounter<long>(
@@ -65,7 +68,7 @@ public static class NotificationOwnerTelemetry
         name: RecipientSkippedInstrument,
         unit: "{notice}",
         description: "Count of notices not written because the recipient was skipped first, by producer and reason "
-                     + "(external-recipient, access-refused, access-unverified).");
+                     + "(external-recipient, access-refused, access-unverified, outbox-write-failed).");
 
     /// <summary>Counts one notice skipped before any write, for a closed-set <paramref name="reason"/> (one of the <c>Reason*</c> constants).</summary>
     public static void RecordRecipientSkipped(string producer, string reason) =>

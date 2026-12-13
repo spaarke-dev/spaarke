@@ -258,6 +258,7 @@ public sealed class CommunicationArrivedProducer
             var refusedCount = 0;
             var accessRefusedCount = 0;
             var accessUnverifiedCount = 0;
+            var outboxFailedCount = 0;
             // The recipient access check (#1548) is scoped; this producer is a singleton, so one scope per emit, as ActionSeam does per call.
             using var recipientAccess = new NotificationRecipientAccessLease(_scopeFactory);
             foreach (var recipientSystemUserId in recipients)
@@ -266,16 +267,17 @@ public sealed class CommunicationArrivedProducer
                 // gates it, and gates it first: a recipient who cannot read the thread (Dataverse Read, a No Access wall, the external
                 // visibility rule) gets no row, no ping and no bell. Refused is a rule's answer; Unverified is a fault. Both fail closed,
                 // coded and counted.
-                var access = await CheckRecipientAccessAsync(recipientAccess, recipientSystemUserId, threadRef.Id, ct);
+                var access = await NotificationOwnerRefusal.CheckRecipientAccessAsync(
+                    recipientAccess, _logger, NotificationOwnerRefusal.ProducerCommunicationArrived, recipientSystemUserId,
+                    ThreadEntity, threadRef.Id, ct);
                 if (access != NotificationRecipientDecision.Allowed)
                 {
-                    var refused = access == NotificationRecipientDecision.Refused;
-                    NotificationOwnerRefusal.ReportRecipientSkipped(
-                        _logger, NotificationOwnerRefusal.ProducerCommunicationArrived, recipientSystemUserId,
-                        NotificationKind.CommunicationArrived,
-                        refused ? NotificationOwnerRefusal.AccessRefusedCode : NotificationOwnerRefusal.AccessUnverifiedCode,
-                        refused ? NotificationOwnerTelemetry.ReasonAccessRefused : NotificationOwnerTelemetry.ReasonAccessUnverified);
-                    if (refused) accessRefusedCount++; else accessUnverifiedCount++;
+                    if (NotificationOwnerRefusal.ReportAccessWithheld(
+                            _logger, NotificationOwnerRefusal.ProducerCommunicationArrived, recipientSystemUserId,
+                            NotificationKind.CommunicationArrived, access))
+                        accessRefusedCount++;
+                    else
+                        accessUnverifiedCount++;
                     continue;
                 }
 
@@ -301,6 +303,17 @@ public sealed class CommunicationArrivedProducer
                         NotificationKind.CommunicationArrived, ex);
                     outboxRowId = null;
                     refusedCount++;
+                }
+                catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+                {
+                    // #4177 (review K): any other write fault is this recipient's, not the emit's. Before, it reached the catch-all and
+                    // the remaining recipients got nothing. Coded (exception TYPE only) and counted; no row, so no ping and no bell for
+                    // this one; the rest still get theirs.
+                    NotificationOwnerRefusal.ReportOutboxWriteFailed(
+                        _logger, NotificationOwnerRefusal.ProducerCommunicationArrived, recipientSystemUserId,
+                        NotificationKind.CommunicationArrived, ex);
+                    outboxFailedCount++;
+                    continue;
                 }
 
                 if (outboxRowId is { } rowId)
@@ -351,9 +364,10 @@ public sealed class CommunicationArrivedProducer
             _logger.LogInformation(
                 "[communication-arrived] emitted for communication {CommunicationId} thread {ThreadId} channel {Channel} to {DeliveredCount} recipient(s); "
                 + "{RefusedCount} refused as the outbox row's owner; {ExternalSkippedCount} skipped as external; "
-                + "{AccessRefusedCount} refused and {AccessUnverifiedCount} unverified by the recipient access check.",
+                + "{AccessRefusedCount} refused and {AccessUnverifiedCount} unverified by the recipient access check; "
+                + "{OutboxFailedCount} skipped on an outbox write fault.",
                 communicationId, threadRef.Id, envelope.Channel, deliveredCount, refusedCount,
-                fanOut.ExternalSkipped, accessRefusedCount, accessUnverifiedCount);
+                fanOut.ExternalSkipped, accessRefusedCount, accessUnverifiedCount, outboxFailedCount);
         }
         catch (Exception ex)
         {
@@ -361,27 +375,6 @@ public sealed class CommunicationArrivedProducer
             _logger.LogWarning(ex,
                 "[communication-arrived] producer failed (non-fatal) for communication {CommunicationId}.",
                 communicationId);
-        }
-    }
-
-    /// <summary>
-    /// The recipient's access to the thread, from the emit's one scope (<see cref="NotificationRecipientAccess.CheckAsync"/>, the check the bell
-    /// write passes). The check never throws but for the caller's cancellation; a check that cannot be resolved at all is Unverified, as
-    /// <c>NotificationActionCore</c> treats it.
-    /// </summary>
-    private async Task<NotificationRecipientDecision> CheckRecipientAccessAsync(
-        NotificationRecipientAccessLease lease, Guid recipientSystemUserId, Guid threadId, CancellationToken ct)
-    {
-        try
-        {
-            return await lease.Get().CheckAsync(recipientSystemUserId, ThreadEntity, threadId, ct);
-        }
-        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
-        {
-            _logger.LogWarning(
-                "[communication-arrived] the recipient access check for {Recipient} on thread {ThreadId} could not run ({ExceptionType}); fail closed.",
-                recipientSystemUserId, threadId, ex.GetType().Name);
-            return NotificationRecipientDecision.Unverified;
         }
     }
 
