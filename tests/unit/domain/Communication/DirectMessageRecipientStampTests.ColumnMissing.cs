@@ -4,6 +4,8 @@ using FluentAssertions;
 using Microsoft.Extensions.Logging;
 using Microsoft.Xrm.Sdk;
 using Moq;
+using Sprk.Bff.Api.Infrastructure.Exceptions;
+using Sprk.Bff.Api.Services.Communication;
 using Sprk.Bff.Api.Services.Communication.Threads;
 using Xunit;
 
@@ -14,7 +16,8 @@ namespace Sprk.Bff.Api.Tests.Services.Communication;
 /// thread is refused because a stamp column does not exist on the table, the message is filed once more with the thread
 /// lookup alone, and one Error with <c>direct_message.recipient_column_missing</c> names the script that adds the column.
 /// Only that fault retries, and only a write that carried stamp columns: every other fault, and a write without them, keeps
-/// the best-effort behaviour it had (one attempt, the message unthreaded, a non-fatal Warning).
+/// the best-effort behaviour it had (one attempt, the message unthreaded, a non-fatal Warning). An unthreaded send that names
+/// no ThreadId then fails with the 503, because nobody could read it (#4114).
 /// </summary>
 public partial class DirectMessageRecipientStampTests
 {
@@ -86,11 +89,11 @@ public partial class DirectMessageRecipientStampTests
 
     [Theory]
     [MemberData(nameof(OtherFaultsOnEachPath))]
-    public async Task AnyOtherFaultOnTheCombinedWrite_IsNotRetried_AndKeepsTheNonFatalWarning(string fault, bool respond)
+    public async Task AnyOtherFaultOnTheCombinedWrite_IsNotRetried_AndLeavesTheMessageUnthreaded(string fault, bool respond)
     {
         _messageUpdateFault = FaultWhileCarrying(RecipientColumn, OtherFault(fault));
 
-        await Send(respond);
+        await SendLeavingTheMessageUnthreaded(respond);
 
         _messageUpdateAttempts.Should().ContainSingle().Which.Should().ContainKey(RecipientColumn);
         _messageUpdates.Should().BeEmpty("the fault leaves the message unthreaded, as before");
@@ -108,7 +111,7 @@ public partial class DirectMessageRecipientStampTests
         _threadShares = new() { UserShare(Other, 0) }; // no pair, so the write carries the thread lookup alone
         _messageUpdateFault = _ => MissingColumnFault("sdk-typed-fault-wrapped", ThreadLookup);
 
-        await Send(respond);
+        await SendLeavingTheMessageUnthreaded(respond);
 
         _messageUpdateAttempts.Should().ContainSingle().Which.Keys.Should().BeEquivalentTo(new[] { ThreadLookup });
         _messageUpdates.Should().BeEmpty();
@@ -134,6 +137,24 @@ public partial class DirectMessageRecipientStampTests
     private Task Send(bool respond) => respond
         ? Service(resolver: null).SendAsync(MessageRequest() with { ThreadId = DirectThread }, Caller(), CancellationToken.None)
         : Service(Join(DirectThread)).SendAsync(MessageRequest(), Caller(), CancellationToken.None);
+
+    /// <summary>
+    /// A send whose filing write faults stays unthreaded. On the respond path (a named ThreadId) that is non-fatal. A send that
+    /// names no ThreadId is filed under no record, so with no thread nobody could read it: it fails with the 503 (#4114).
+    /// </summary>
+    private async Task SendLeavingTheMessageUnthreaded(bool respond)
+    {
+        if (respond)
+        {
+            await Send(respond: true);
+            return;
+        }
+
+        var act = () => Send(respond: false);
+        var problem = (await act.Should().ThrowAsync<SdapProblemException>()).Which;
+        problem.StatusCode.Should().Be(503);
+        problem.Code.Should().Be(CommunicationService.MessageNotSavedCode);
+    }
 
     private IEnumerable<(LogLevel Level, EventId EventId, string Message)> AllLogEntries() =>
         _resolverLog.Entries.Concat(_serviceLog.Entries);

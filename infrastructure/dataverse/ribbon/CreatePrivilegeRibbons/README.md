@@ -34,8 +34,7 @@ A wizard that creates several tables is ruled on its primary table; the secondar
 | `Merge-CreatePrivilegeRule.ps1` | Pure file transformation (no Dataverse call) of a RibbonDiff.xml / customizations.xml / snippet: adds the rule reference to each create command and the rule definition to its `<RibbonDiffXml>`. Idempotent; keeps every other node; throws if a command is lost. `-Check` reports only. |
 | `Set-CreatePrivilegeRibbon.ps1` | Dry run (checked-in sources; with `-EnvironmentUrl` also the live create commands, read-only) / `-Apply` / `-Verify`. |
 
-`scripts/Generate-CreateTodoRibbonXmlForTenEntities.ps1` writes the ten `createtodo-button.xml` snippets with the rule
-already in them (and with a well-formed comment: the snippets did not parse as XML before this task).
+The ten `createtodo-button.xml` snippets carry the rule already. They are checked-in sources, edited by hand: the command-bar standard (`ThemeSwitch/command-bar-standard.json`) takes each as the fragment of an `add` row. The script that once generated them was deleted (#3641); it wrote the library as `sprk_wizard_commands.js`, which the environment does not have.
 
 ## Deployment (MANUAL GATE G180-1 — main session)
 

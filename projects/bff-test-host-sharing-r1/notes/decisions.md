@@ -59,3 +59,50 @@ Adapter `GetDefaults_WhenTheContactCannotBeRead_GivesNoPrefill_NeverThrows`,
 `GetDefaults_WhenTheAppendToCheckCannotComplete_ReturnsNoPrefill_FailClosed` (2 rows), `GetDefaults_WhenTheCallerHasNoLinkedContact_ReturnsNoPrefill`.
 Accepted as a named exception: sibling tests on the same host and slot prove the swap, seed S3 shows the path is live (9 tests), and the
 pre-conversion tests had the same property. Not a general relaxation.
+
+## 2026-12-12 — Optional-slot exception: task 032 DocumentIdentityContractTests withheld rows
+
+Owner, in this session: "Owner exception" (asked on task 032 review). The two rows set the optional `Probe` override
+(`CallerRecordAccessProbe`) of `DocumentIdentitySharedHost` to `AccessRights.None` but assert only "200, no card, says it is withheld":
+`ResolveIdentity_ForAnArchiveWithNoSlot_WhenTheCallerMayNotReadTheRecord_Returns200WithoutTheCard_AndSaysItIsWithheld` and
+`GetDocumentIdentity_ForAnArchiveWithNoSlot_WhenTheCallerMayNotReadTheRecord_Returns200WithoutTheCard_AndSaysItIsWithheld`. The host's
+fail-closed default probe gives the same answer, so they do not themselves prove the swap. Accepted as a named exception to the 2026-12-10
+condition: the sibling `MayReadIt` tests prove the swap on the same slot (the card is shown), seed S1 shows the guard is live (both rows fail
+when the production check is reverted), and the per-test hosts had the same property before the conversion. A strict `Probe` slot was
+considered and rejected: all three identity handlers take `CallerRecordAccessProbe` from `[FromServices]`
+(`FileAccessEndpoints.cs:281, 307, 340`), so the 23 tests that pass no probe would each need a hard-coded double, which
+conversion-procedure section 2 forbids. Not a general relaxation.
+
+## 2026-12-13 — Optional-slot exception: task 031 DocumentEmailIdentityContractTests rows
+
+Owner, in this session: "Approve exception" (asked on the task 031 review). Eight rows of `DocumentEmailIdentityContractTests` set an optional
+override of `DocumentEmailIdentityNarrowingHost` (the `Probe` of `DocumentIdentityTestWebAppFactory`, or `Narrowing`) but assert only what the
+host's own registration also gives, so they do not themselves prove the swap. Accepted as a named exception to the 2026-12-10 condition, per row:
+
+1. and 2. `ResolveEmail_ForACapturedArchive_WhenTheCallerMayNotReadTheRecord_Returns200WithoutTheCard` (`Probe`, rows `None` and
+   `Write | AppendTo`): the sibling `ResolveEmail_ForACapturedArchive_ShowsTheCommunicationsRecord_WhenTheCallerMayReadIt` proves the swap on the
+   same slot, seed S3 shows the guard is live (both rows fail when the production Read check is removed), and the per-test host behaved the same.
+3. `ResolveEmail_ForACapturedArchive_WhenTheAccessCheckThrows_Returns200WithoutTheCard` (`Probe`): covered by seed S5 (the catch in
+   `CallerMayReadDerivedRecordAsync` removed; the row fails before and after the conversion, in the same set as the rest).
+4. `ResolveEmail_ForACapturedArchive_WhenTheCommunicationCannotBeRead_Returns200WithoutTheCard_Withheld` and
+5. `ResolveEmail_WhenTheCommunicationReadTimesOutOutsideTheCaller_Returns200WithoutTheCard_NotA500` (`Probe`, strict and empty): the probe is
+   never reached on these paths; the per-test host behaved the same.
+6. `ResolveEmail_ThroughTheCommunication_WhenCallerLacksRead_AnswersLikeNoMatch_NeitherReadsTheCommunicationNorAsksTheProbe` and
+7. `ResolveEmail_ThroughAnInternalOnlyCommunication_ForAFlaggedExternalCaller_AnswersLikeNoMatch` (`Probe`, asserted `Times.Never`): seed S4 shows
+   the refusal guard is live; the per-test host behaved the same.
+8. `ResolveEmail_ThroughAnInternalOnlyCommunication_ForAnInternalCaller_StillResolves` (`Narrowing`): the sibling
+   `ResolveEmail_ThroughAnInternalOnlyCommunication_ForAFlaggedExternalCaller_AnswersLikeNoMatch` proves the `Narrowing` swap (`world.Calls == 1`);
+   the per-test host behaved the same.
+
+Not an exception: `DocumentEmailOwnSlotReadCheckContractTests`. Every test of that class replaced the probe, so its host
+(`DocumentEmailOwnSlotHost`) takes the probe as a strict slot and an unset probe throws `SlotNotSetException`; none of its rows needs a swap proof.
+Not a general relaxation: any other test that sets an optional slot still asserts the swap.
+
+## 2026-12-12 — Anonymous header on the Communication record-authorization test host (task 036)
+
+Owner, in chat: "Add the header in 036" (asked on the task 036 review, finding F3 for
+`CommunicationSendContractBaselineTests.Send_Unauthenticated_Returns401`). `RecordAuthTestAuthHandler`
+(`tests/integration/contract/Api/Communication/CommunicationRecordAuthorizationHost.cs`, the host of about 15 files) gains an additive
+`X-Test-Anonymous` header: with it the handler returns `AuthenticateResult.NoResult()`, so the route's own challenge answers 401. Anonymity is
+keyed on the header only, never on a missing Authorization header, because `Send_NoBearerToken_Returns403SendDeny` sends no token and expects to
+be authenticated. The test moved onto the class host (arrange only; assertion unchanged), its ratchet entry is gone and the class is on 1 host.

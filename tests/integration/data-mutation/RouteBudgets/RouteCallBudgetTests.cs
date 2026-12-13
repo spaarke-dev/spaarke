@@ -32,6 +32,7 @@ using Sprk.Bff.Api.Tests.Api.Communication;
 using Sprk.Bff.Api.Tests.Api.Documents;
 using Sprk.Bff.Api.Tests.Integration.DataMutation.Signals;
 using Sprk.Bff.Api.Tests.TestInfrastructure;
+using Sprk.Bff.Api.Tests.TestInfrastructure.SharedHost;
 using Xunit;
 using Relocation = Sprk.Bff.Api.Tests.DataMutation.DocumentContainer.DocumentContainerRelocatorTests;
 
@@ -85,6 +86,8 @@ public sealed class RouteCallBudgetTests : IClassFixture<CommunicationRecordAuth
     {
         _host.Probe.Grant(MatterSet, Matter, AccessRights.Read | AccessRights.AppendTo);
         var profile = new RouteCallProfile();
+        // A derived host of its own: a budget is the calls ONE request makes on a host that has served nothing before it (no warm cache), counted
+        // by wrappers registered at build time, so the send route's host is built for this test alone and is the only BFF host of the class.
         using var factory = _host.WithWebHostBuilder(builder => builder.ConfigureTestServices(services => CountSendBoundaries(services, profile)));
         using var client = factory.CreateClient();
 
@@ -112,12 +115,14 @@ public sealed class RouteCallBudgetTests : IClassFixture<CommunicationRecordAuth
     /// <summary>The send host's Dataverse, Graph and Service Bus boundaries, each replaced by a counting wrapper of the double the host already uses.</summary>
     private void CountSendBoundaries(IServiceCollection services, RouteCallProfile profile)
     {
-        var dataverseService = _host.Services.GetRequiredService<IDataverseService>();
+        // The app-only Dataverse service the host registered, read from its registration in place (RegisteredDefault): the fixture's
+        // own host is never built, so the class starts one BFF host, not two.
+        var dataverseService = RegisteredDefault.Of<IDataverseService>(services);
 
         services.RemoveAll<IGenericEntityService>();
         services.AddSingleton(profile.Wrap(_host.Entities.Object, "app-only entities (IGenericEntityService)"));
         services.RemoveAll<IDataverseService>();
-        services.AddSingleton(profile.Wrap(dataverseService, "app-only Dataverse (IDataverseService)"));
+        services.AddSingleton(sp => profile.Wrap(dataverseService(sp), "app-only Dataverse (IDataverseService)"));
         services.RemoveAll<IDocumentDataverseService>();
         services.AddSingleton(profile.Wrap(_host.Documents.Object, "documents (IDocumentDataverseService)"));
         services.RemoveAll<ICommunicationDataverseService>();

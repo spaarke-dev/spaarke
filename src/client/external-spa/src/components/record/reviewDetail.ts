@@ -19,7 +19,7 @@
  *   blank, while In Review                             -> only the line "The client is reviewing this invoice."
  *   any other value                                    -> blank. The client never derives a priority or a new value.
  *
- * FOUR RENDER POINTS, ONE FUNCTION. The Invoices grid column (`InvoicesWidget`), the record's Invoices section, the Invoice
+ * FOUR RENDER POINTS, ONE FUNCTION. The Invoices grid column (`InvoicesWidget`; drawn by `reviewDetailRenderers.tsx`), the record's Invoices section, the Invoice
  * header's status-fact secondary line and the Information field all call {@link reviewDetailOf} / {@link reviewDetailOfRow}.
  * None re-implements the gate. "Your access" never reads this field.
  *
