@@ -17,7 +17,7 @@
     <estimated-effort>2-3 hours</estimated-effort>
   </metadata>
 
-  <prompt>Raise McpEndpoints.MaxRequestBodyBytes from 256 KiB to about 42 MB so a 30 MB decoded file set, base64-encoded inside a JSON-RPC envelope, reaches spaarke_create_record / spaarke_update_record, and prove the route's auth, connector-token, Origin and rate-limit filters still run before the body is read.</prompt>
+  <prompt>Raise McpEndpoints.MaxRequestBodyBytes from 256 KiB to 48 MiB so a 30 MB decoded file set, base64-encoded inside a JSON-RPC envelope, reaches spaarke_create_record / spaarke_update_record, and prove the route's auth, connector-token, Origin and rate-limit filters still run before the body is read.</prompt>
   <role>SPAARKE platform developer. Follow ADRs strictly. Expert in ASP.NET Core Kestrel request limits, endpoint metadata and Azure App Service hosting limits.</role>
   <goal>MaxRequestBodyBytes is the stated value with its arithmetic in the XML doc; the contract tests prove a body just under it reaches the tool layer and one over it gets 413 with no tool invocation; filters are unchanged; any host-level cap (Kestrel global, IIS, App Service) that would still cut the request is found and reported.</goal>
 
@@ -38,7 +38,7 @@
 
   <constraints>
     <constraint source="project">Only the constant's value and its XML doc change in McpEndpoints.cs. The MapMcp chain (RequireAuthorization, RequireMcpConnectorToken, RequireMcpOriginCheck, RequireRateLimiting("mcp"), RequestSizeLimitAttribute, McpAreaMetadata, RequireMcpEnabled) keeps its members and order.</constraint>
-    <constraint source="project">The XML doc on MaxRequestBodyBytes states: why (FR-17, owner D-004), the arithmetic (30 MiB decoded × 4/3 + 2 MiB envelope = 42 MiB), that over-limit is Kestrel's 413 before any tool runs, and that per-file and total file limits are enforced by the tools (FR-02), not by this constant.</constraint>
+    <constraint source="project">The XML doc on MaxRequestBodyBytes states: why (FR-17, owner D-004), the arithmetic (30 MiB decoded × 4/3 = 40 MiB + envelope, rounded up to 48 MiB for possible host JSON escaping of base64 (owner decision 2026-12-12, spike 001)), that over-limit is Kestrel's 413 before any tool runs, and that per-file and total file limits are enforced by the tools (FR-02), not by this constant.</constraint>
     <constraint source="ADR-008">Authentication, the connector-token filter, the Origin check and the rate limiter run before the body is read for every request to /mcp/legal-operations; this task proves it with a test, it does not change filter registration.</constraint>
     <constraint source="project">mcp-r2 owns Api/Mcp/** until its 090 wrap-up and must explicitly OK this constant change (spec FR-17 d): message the mcp-r2 session (SendMessage to local_78d748ef-bf3a-4c12-8666-8435eaf67108) with the proposed value and arithmetic, and record its answer in notes/decisions.md before editing.</constraint>
     <constraint source="ADR-029">Every change this task makes under src/server/api/Sprk.Bff.Api/ is listed in the PR with a Placement Justification citing .claude/constraints/bff-extensions.md (spec "Placement &amp; New Components"); the PR records the publish-size delta against a fresh master build (+5 MB or more needs justification; 55 MB total triggers architecture review; 60 MB is a hard stop); dotnet list package --vulnerable --include-transitive shows no new HIGH CVE.</constraint>
@@ -71,9 +71,9 @@
   </knowledge>
 
   <steps mode="prescriptive">
-    <step order="1">Merge origin/master. Message mcp-r2 with the proposed value (42 MiB) and arithmetic; wait for its explicit OK and record it in notes/decisions.md. Read notes/spikes/host-file-spikes.md (task 001) if it exists.</step>
+    <step order="1">Merge origin/master. Message mcp-r2 with the proposed value (48 MiB) and arithmetic; wait for its explicit OK and record it in notes/decisions.md. Read notes/spikes/host-file-spikes.md (task 001) if it exists.</step>
     <step order="2">Check every other cap that could cut a ~42 MB request before the tool: Program.cs/Kestrel options (global MaxRequestBodySize; Kestrel's default 30,000,000 bytes is overridden per endpoint by RequestSizeLimitAttribute — confirm), the App Service OS and hosting model (IIS requestFiltering maxAllowedContentLength defaults to 30,000,000 bytes on Windows and is not overridden by Kestrel; check infrastructure/bicep and any web.config/publish settings), and whether the MCP SDK's HTTP transport buffers or limits the body. Record findings in the task notes.</step>
-    <step order="3">Change MaxRequestBodyBytes to 42 * 1024 * 1024 with the XML doc required by the constraints.</step>
+    <step order="3">Change MaxRequestBodyBytes to 48 * 1024 * 1024 with the XML doc required by the constraints.</step>
     <step order="4">Update McpHostContractTests: rename the 413 test to drop "256KiB" and assert the new value; keep the just-under negative control; add a test that an unauthenticated request whose Content-Length is over the limit gets 401, not 413 (auth before body read), and that a request from a disallowed Origin with an over-limit body gets the Origin refusal, not 413.</step>
     <step order="5">Run the MCP contract suite (McpHostContractTests, McpOriginCheckTests, rate-limit test), ArchTests and the conformance host; measure the publish-size delta and run the CVE check.</step>
     <step order="6">Update TASK-INDEX.md: change this task's status cell to `✅ [done]` (the bracketed ASCII token is mandatory: task-create Step 5, FAILURE-MODES G-16), set the POML &lt;status&gt; to completed, and run pwsh scripts/check-task-status-drift.ps1</step>
@@ -81,7 +81,7 @@
   </steps>
 
   <escalation>
-    <trigger>Spike 001 (notes/spikes/host-file-spikes.md, "For task 020") found 42 MiB may be tight: if the host JSON-escapes base64 "/" or "+" the body can grow by up to about 4 MB, and it recommends at least 48 MiB until task 039 measures the real request size. Before step 3, put 42 MiB vs 48 MiB to mcp-r2 and, because D-004 named about 42 MB, to the owner; record the chosen value and its arithmetic in notes/decisions.md and use it in place of 42 MiB in the steps and criteria.</trigger>
+    <trigger>The owner chose 48 MiB on 2026-12-12 (notes/decisions.md, "MCP route body limit value"); mcp-r2 still gives its OK on the change. If mcp-r2 objects to 48 MiB, STOP and escalate rather than picking another value.</trigger>
     <trigger>If mcp-r2 has not explicitly OK'd the change, STOP; do not edit McpEndpoints.cs.</trigger>
     <trigger>If the dev App Service is Windows/IIS-hosted with a request-filtering cap below 42 MiB, or spike (d) says Copilot/Cowork rejects requests well below 42 MB, STOP and escalate (root CLAUDE.md §6): the fix is a hosting/config change or a different FR-02 limit, which is the owner's call, not this task's.</trigger>
     <trigger>If the MCP SDK transport buffers the whole body in a way that makes a 42 MB request a memory risk under the "mcp" rate limit, STOP and escalate with the measured allocation rather than adding streaming code.</trigger>
@@ -99,7 +99,7 @@
   </outputs>
 
   <acceptance-criteria>
-    <criterion testable="true">McpEndpoints.MaxRequestBodyBytes equals 42 * 1024 * 1024 and its XML doc states the reason, the arithmetic and the 413 known limit.</criterion>
+    <criterion testable="true">McpEndpoints.MaxRequestBodyBytes equals 48 * 1024 * 1024 and its XML doc states the reason, the arithmetic and the 413 known limit.</criterion>
     <criterion testable="true">An authenticated tools/call whose body is just under the limit reaches the probe tool (its echo length equals the sent length).</criterion>
     <criterion testable="true">An authenticated tools/call one byte over the limit gets HTTP 413 and the probe tool is invoked zero times.</criterion>
     <criterion testable="true">Negative: an unauthenticated request with an over-limit body gets 401, not 413, and invokes no tool.</criterion>
