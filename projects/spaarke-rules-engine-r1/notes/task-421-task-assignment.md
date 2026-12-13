@@ -101,7 +101,7 @@ uac-r2 wants the implementation diff before merge.
 
 - **K1 Interactive commit uses no settings.** It resolves its executor before the settings load and passes `GateSettings.None`. That is the existing documented gate limit, which now covers assignee overrides too. The rule's own map still applies. Commit is off (`rules.interactive.commit_unavailable`) until 408 F1.
 - **K2 A failed read leaves slots blank for good.** The Task is still created. No later job re-assigns it, which is task 404's accepted "blank is valid". The warnings name the slot and the reason.
-- **K3, a binding hand-off to 409b: held Tasks lose the map.** A Task held at Draft, Confirm or Manual (a settings override can move a Task there) is created as a held item with no map (`IsTask` false). When 409b turns a confirmed item into its Task, it must:
+- **K3, a binding hand-off to 409b: held Tasks lose the map.** **DONE 2026-12-12, see Step 4.** A Task held at Draft, Confirm or Manual (a settings override can move a Task there) is created as a held item with no map (`IsTask` false). When 409b turns a confirmed item into its Task, it must:
   - re-run `EngineEventCreator.DecideAssigneesAsync` with `TaskAssigneeRoles.Effective(intent.TypeCode, ruleKey, intent.Assignees, settings.Assignees)`, using the settings version recorded for the run;
   - write the three slots through the one server create or a uac-r2-reviewed writer extension.
   - Otherwise a confirmed Task has no assignee at all.
@@ -193,7 +193,7 @@ How every size below was measured:
   - The FR-26 stale-stamp window (≤ 5 min) can take the old matter's people.
   - An optional live-root compare, as `RecordContainerResolver` does, could close both.
 - **K2. A malformed `taskAssignment` section stops the whole run.** It fails closed (`task-assignment-unreadable`). Save-time validation keeps it out on the supported path.
-- **K3, hand-off to 409b (refines §2.7 K3).**
+- **K3, hand-off to 409b (refines §2.7 K3).** **DONE 2026-12-12, see Step 4.**
   - On confirm, re-running `DecideAssigneesAsync` must fill ONLY slots that are still blank: a person may assign the held row while it waits, and condition 4 holds.
   - It must use the run's `state.SettingsVersion`.
   - The coordinator wires this as a separate small change after both merge.
@@ -208,3 +208,80 @@ How every size below was measured:
   - Unit filter `Rules|RecordCreation|SecureChildOwnership|AssignedToDefaults`: 5389 -> **5390**, all pass.
   - Format check on the two changed .cs files: exit 0.
   - Full ArchTests: **3440 / 3440**.
+
+## Step 4: K3 done, the 409b confirm assigns like the create (2026-12-12)
+
+### 4.1 What changed
+
+- **Writer path: the existing reviewed one, extended.** `EngineEventWriter.ConfirmAsync` already made 409b's 404 decision inside the confirmation's one row-version-conditional write (`BulkUpdateIfRowVersionsMatchAsync`). That decision is now `AddConfirmAssigneesAsync`, which calls the create's own `EngineEventCreator.DecideAssigneesAsync`. There is no new writer, no new route, no new caller-guard allowance, and no change to `ClosureService`'s allowed calls (it still calls only `ConfirmAsync`).
+- **Only blank slots.** `ReadForConfirmAsync`, the read the write is bound to, now also reads `sprk_assignedto1` and `sprk_assignedto2`. A slot a person filled while the item was held is never read for, decided or written. A person who fills a slot after that read causes a `row_changed` conflict (409), never an overwrite. With every slot filled, nothing is decided. With Assigned To filled and no blank slot mapped, nothing is decided either.
+- **The run's own settings version.** `ReadStoredPlanAsync` now also returns the trusted run row's `RulesRunState.SettingsVersion`. `ClosureService.AssigneeSettingsOfRunAsync` loads that version through `DocketingRunSettingsLoader.LoadGatesForAsync`, the redelivery path the evaluation uses; the version in force now is never consulted. The unversioned run has no overrides. The map is `TaskAssigneeRoles.Effective(intent.TypeCode, intent.Rule.RuleKey, intent.Assignees, settings.Assignees)` over the stored plan's own intent. It rides on two new init members of `EngineEventConfirm`: `AssigneeRoles` (codes only) and `AssigneesUnavailable`.
+- **The 421 rules hold unchanged**, because the decision is the same code as at create: the closed role map; no widening (core record, else the source Action); the state query (`statecode` 0 AND `sprk_externalaccessremovedon` empty, 421 F1); the AssignedToDefaults fallback for `sprk_assignedto` only; at most three reads; and logs that carry ids, slots and codes only.
+- **Faults (421 K2):**
+  - A failed role or state read leaves its slots blank with the existing coded warnings (`task_assignee_read_failed`, `reason=role_read_failed`, `task_assignee_state_read_failed`).
+  - A run whose settings cannot be read assigns NO slot, not even the 404 fallback, because the map the run applied is unknown and an override can unmap a slot. The writer logs one warning per blank slot (`reason=settings_unreadable` or `reason=settings_version_missing`), and the service logs one as well.
+  - The confirmation itself always goes on.
+- **409b unchanged otherwise:**
+  - Only Pending and Yellow items are confirmed. A Manual (Red) item stays 422 `not_confirmable`. A Draft-gated CreateTask cannot exist (`CreateTaskHandler.CanDraft` is false).
+  - The owner decision stands: Confirm-mode members are still quick-closable until 408 works, pinned by `ConfirmModeMember_StillQuickCloses`, which is untouched.
+
+### 4.2 Tests (`ClosureConfirmAssigneeTests`, 13 cases, over the real service, writer and role decision)
+
+| Behaviour | Test |
+|---|---|
+| must-fire: all slots blank get the mapped assignees | `AllSlotsBlank_GetTheMappedAssignees` |
+| must-fire: the run's settings version, not the one in force (recorded 1 while 2 is in force, plus the control) | `TheRunsSettingsVersion_IsUsed_NotTheOneInForce` (2) |
+| must-not-fire: a person-filled slot is kept, per slot; the others are filled; the write does not name it (the rig returns only the asked columns) | `ASlotAPersonFilled_IsNotOverwritten` (3) |
+| must-not-fire: all filled means no read, no decision, no write | `EverySlotFilled_NothingIsDecided` |
+| 421 F1: inactive or removed contact means a blank slot; Assigned To falls back to 404, never to the refused contact; the marker condition is in the query | `AnInactiveOrRemovedContact_IsNeverAssigned` (2) |
+| role-read fault: blank, coded, confirmed | `ARoleReadFault_LeavesTheSlotsBlank_Coded` |
+| settings unreadable (version missing in the store, none recorded, no settings service): blank, coded per slot, confirmed | `UnreadableRunSettings_LeaveEverySlotBlank_Coded` (3) |
+
+`ClosureTestRig` gained the held intent's map, the run's settings version, an optional settings loader, the source Action's role columns, a role-read fault, contact states (answered like 421's fake), opt-in column projection for the held item, and a writer logger. Every existing 409b test is unchanged and passes.
+
+### 4.3 Seeding proofs
+
+Each mutation was applied, the `ClosureConfirm` filter was run (91 tests), and the file was restored byte-exact (`cmp`); no `SEEDING` marker is left.
+
+| Mutation | Failed / 91 |
+|---|---|
+| M1: the writer's pre-change 404-only assignment | **12** (all new tests except `EverySlotFilled`, which the old code also met) |
+| M2: the service loads the settings version in force instead of the run's | **2** (recorded version 1; unreadable recorded version) |
+| M3: the writer treats every slot as blank (overwrite) | **5** (3 per-slot, all-filled, and the 409b `AnAlreadyAssignedItem_KeepsItsAssignee`) |
+| M4: the writer's read omits the two new slot columns | **4** (3 per-slot, all-filled) |
+| M5: unreadable settings guess the rule's own map | **3** (the three unreadable cases) |
+
+### 4.4 Known limits
+
+- **K3-a (uac-r2 to rule).** A settings-read fault leaves every slot blank for good, including Assigned To, which the pre-change confirm would have filled by 404. The alternative is to answer 503 so the person retries (nothing is written or recorded before the write). I followed 421 K2 ("never fail because assignment failed").
+- **K3-b.** With Assigned To filled by a person and another slot mapped, `DecideAssigneesAsync` still computes the Assigned To fallback, which is then dropped. This adds one contact id to the state query and may log a misleading `slot=AssignedTo` blank warning. It is never written.
+- **K3-c.** 421 §3.3 K1 applies here too: the assignee is copied at confirm from the record's roles at that moment, not at the run's time.
+- No live DEV test (no live change allowed).
+
+### 4.5 Gates
+
+- `dotnet format whitespace --folder --verify-no-changes` on the 5 changed .cs files: exit 0.
+- `dotnet build src/server/api/Sprk.Bff.Api/`: 0 warnings, 0 errors.
+- Unit filter `Rules|RecordCreation|Closure|Confirm|Assign`: **7867 / 7867** pass. The `ClosureConfirm` slice is 91 tests (78 existing + 13 new).
+- Full `tests/unit/Sprk.Bff.Api.Tests`: **64618 passed, 47 skipped, 1 failed** (1 h 5 m, other sessions' test hosts running).
+  - The failure is `ProvisionProjectIdempotencyTests.ProvisionProject_WhenRecordingTheContainerTimesOut_FailsLoudlyAndLogsTheContainerId`, a timing test that took 1 m 46 s under load and is not in this change's area.
+  - Its class run alone: 55 / 55 pass.
+- Full `tests/Spaarke.ArchTests`: **3442 / 3442** (the writer-caller guard unchanged: no new allowance).
+- Publish size: Release, framework-dependent, `Compress-Archive -CompressionLevel Optimal` over the output with PDBs; each ref built fresh in a temporary worktree removed with `Remove-WorktreeSafe.ps1`.
+
+  | Build | Zipped | Unzipped |
+  |---|---|---|
+  | master `a1ed10ca6e` (origin, fresh) | 44,961,841 | 148,636,556 |
+  | base `37169f1b47` (rules branch) | 45,509,496 | 150,155,414 |
+  | this change | 45,513,335 | 150,165,906 |
+
+  - Own delta: **+3,839 bytes**.
+  - Against master: +551,494 bytes (+0.53 MB), almost all of it the rules branch's work not yet on master.
+  - Total 43.4 MB, under the 55 / 60 MB lines.
+- No package added or changed, so no new CVE.
+- Placement (§10) and §11:
+  - No new endpoint, service, interface, DI registration, package, column or background work.
+  - New surface inside existing files: two init members on `EngineEventConfirm`, one private writer helper, and one private service helper with two code constants.
+  - (1) Existing: the 409b confirm write (`EngineEventWriter.ConfirmAsync`), 421's `DecideAssigneesAsync` and `TaskAssigneeRoles.Effective`, and 418's `LoadGatesForAsync`.
+  - (2) Extension: all of them are reused and extended in place. A second writer would break the one-write confirmation and the caller guard.
+  - (3) Cost of doing nothing: a confirmed Task has only 404's Assigned To and never its rule's or the settings' role map (421 K3).
