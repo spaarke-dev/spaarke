@@ -146,18 +146,8 @@ public sealed class WithWebHostBuilderRatchetTests
         // Citation: ADR-038 Amendment A1; spec FR-12.
         ["tests/integration/contract/Api/Documents/DocumentEmailIdentityStandaloneAttachmentsContractTests.cs"] = (1, "031"),
 
-        // Reason: CreateClientWithTid and CreateAuthenticatedTenantClientWithInsightsAskBindings vary the caller's claims and the
-        // routing service per test (P2: 21 tests, 21 hosts).
-        // Citation: ADR-038 Amendment A1; spec FR-12.
-        ["tests/integration/contract/Api/Insights/InsightEndpointsContractTests.cs"] = (2, "030"),
 
-        // Reason: CreateClientWithTid varies the caller's tid claim per test (P2).
-        // Citation: ADR-038 Amendment A1; spec FR-12.
-        ["tests/integration/contract/Api/Insights/InsightsAssistantEndpointContractTests.cs"] = (1, "030"),
 
-        // Reason: CreateClientWithTid varies the caller's tid claim per test (P2).
-        // Citation: ADR-038 Amendment A1; spec FR-12.
-        ["tests/integration/contract/Api/Insights/InsightsSearchEndpointContractTests.cs"] = (1, "030"),
 
         // Reason: two tests add a per-test capturing logger provider with a derived host (log capture, P2).
         // Citation: ADR-038 Amendment A1; spec FR-12.
@@ -175,22 +165,13 @@ public sealed class WithWebHostBuilderRatchetTests
         // Citation: ADR-038 Amendment A1; spec FR-12.
         ["tests/integration/contract/Api/Mcp/Portfolio/GetPortfolioToolTests.cs"] = (1, "036"),
 
-        // Reason: CreateClientWithClaims varies the caller's tid claim per test (P2).
-        // Citation: ADR-038 Amendment A1; spec FR-12.
-        ["tests/integration/contract/Api/Memory/PinnedMemoryEndpointsContractTests.cs"] = (1, "033"),
 
 
 
 
 
 
-        // Reason: CreateSummaryReaderClient() swaps IAccessDataSource with a derived host per test (P3).
-        // Citation: ADR-038 Amendment A1; spec FR-12.
-        ["tests/integration/contract/Integration/Workspace/WorkspaceEndpointsContractTests.cs"] = (1, "033"),
 
-        // Reason: SaveAVersionAsync(caller) swaps ICallerSystemUserResolver with a derived host per call (P3).
-        // Citation: ADR-038 Amendment A1; spec FR-12.
-        ["tests/integration/data-mutation/DocumentModifiedByPerson/DocumentModifierPersonToleranceTests.cs"] = (1, "034"),
 
         // Reason: OfficeHost(..) builds a derived quick-create host with per-test doubles and logs (P3).
         // Citation: ADR-038 Amendment A1; spec FR-12.
@@ -209,11 +190,6 @@ public sealed class WithWebHostBuilderRatchetTests
         ["tests/integration/data-mutation/ExternalAccess/SecureChildTransitionTests.cs"] = (2, "040"),
 
 
-        // Reason: deferred to task 032 (not FR-05): TheIdentityRoute_ReportsEachAttachmentSavedOnItsOwn_UnderTheAttachmentsOwnFileName
-        // builds the identity route's host with IdentityHost(..), a derived host of DocumentIdentityTestWebAppFactory, which has no shared
-        // mode until task 032 converts the Api.Documents identity classes. The class's save tests share one host (task 014).
-        // Citation: ADR-038 Amendment A1; spec FR-12.
-        ["tests/integration/data-mutation/OfficeVersionSave/OfficeAttachmentSaveNamingTests.cs"] = (1, "032"),
 
 
 
@@ -225,8 +201,9 @@ public sealed class WithWebHostBuilderRatchetTests
 
 
 
-        // Reason: CommunicationSend_..._StaysWithinItsCallBudget derives a host per test to count the send route's boundary calls (P3);
-        // added on master by bff-performance-r1 task 021 (082b6dc7c7) while Phase 0 was open.
+        // Reason: the class's only BFF host (not FR-05, needs no exception): CommunicationSend_..._StaysWithinItsCallBudget derives it with WithWebHostBuilder from the sealed CommunicationRecordAuthorizationHost (no shared mode)
+        // to count the send route's boundary calls: a budget is the calls ONE request makes on a host that has served nothing before it (no warm cache).
+        // Added on master by bff-performance-r1 task 021 (082b6dc7c7) while Phase 0 was open; task 034 stopped the class building the fixture's host as well.
         // Citation: ADR-038 Amendment A1; spec FR-12.
         ["tests/integration/data-mutation/RouteBudgets/RouteCallBudgetTests.cs"] = (1, "034"),
 

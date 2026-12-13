@@ -7,8 +7,10 @@ using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
+using Microsoft.Extensions.Hosting;
 using Moq;
 using Spaarke.Dataverse;
+using Sprk.Bff.Api.Tests.TestInfrastructure.SharedHost;
 using Xunit;
 
 namespace Sprk.Bff.Api.Tests.Api.Documents;
@@ -41,7 +43,14 @@ namespace Sprk.Bff.Api.Tests.Api.Documents;
 /// (ADR-038 B1) — both sit at a module boundary the production code already names as a seam.</para>
 /// </remarks>
 public class DocumentProfileContractTests
+    : SharedHostTest<DocumentProfileTestWebAppFactory>, IClassFixture<DocumentProfileTestWebAppFactory>
 {
+    // bff-test-host-sharing-r1 task 032: one host for the class; each test states its two doubles with Fixture.Use(..).
+    public DocumentProfileContractTests(DocumentProfileTestWebAppFactory fixture)
+        : base(fixture)
+    {
+    }
+
     private static readonly Guid DocumentId = Guid.Parse("33333333-3333-3333-3333-333333333333");
 
     [Fact]
@@ -61,7 +70,7 @@ public class DocumentProfileContractTests
                 SummaryStatus = 100000002, // Completed
             });
 
-        using var factory = new DocumentProfileTestWebAppFactory(dataverse, GrantingAccessSource(DocumentId));
+        var factory = Fixture.Use(dataverse, GrantingAccessSource(DocumentId));
         var client = AuthenticatedClient(factory);
 
         var response = await client.GetAsync($"/api/v1/documents/{DocumentId}");
@@ -97,7 +106,7 @@ public class DocumentProfileContractTests
                 SummaryStatus = statusCode,
             });
 
-        using var factory = new DocumentProfileTestWebAppFactory(dataverse, GrantingAccessSource(DocumentId));
+        var factory = Fixture.Use(dataverse, GrantingAccessSource(DocumentId));
         var client = AuthenticatedClient(factory);
 
         var response = await client.GetAsync($"/api/v1/documents/{DocumentId}");
@@ -120,7 +129,7 @@ public class DocumentProfileContractTests
             .Setup(d => d.GetDocumentAsync(DocumentId.ToString(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(new DocumentEntity { Id = DocumentId.ToString(), Name = "Brand new draft" });
 
-        using var factory = new DocumentProfileTestWebAppFactory(dataverse, GrantingAccessSource(DocumentId));
+        var factory = Fixture.Use(dataverse, GrantingAccessSource(DocumentId));
         var client = AuthenticatedClient(factory);
 
         var response = await client.GetAsync($"/api/v1/documents/{DocumentId}");
@@ -134,7 +143,7 @@ public class DocumentProfileContractTests
     public async Task GetDocument_WhenUnauthenticated_Returns401()
     {
         var dataverse = new Mock<IDocumentDataverseService>(MockBehavior.Strict);
-        using var factory = new DocumentProfileTestWebAppFactory(dataverse, new Mock<IAccessDataSource>(MockBehavior.Strict));
+        var factory = Fixture.Use(dataverse, new Mock<IAccessDataSource>(MockBehavior.Strict));
         // No Authorization header — FakeAuthHandler fails authentication and RequireAuthorization()
         // 401s before either the authorization filter or the handler runs.
         var client = factory.CreateClient();
@@ -161,7 +170,7 @@ public class DocumentProfileContractTests
                 AccessRights = AccessRights.None,
             });
 
-        using var factory = new DocumentProfileTestWebAppFactory(dataverse, accessSource);
+        var factory = Fixture.Use(dataverse, accessSource);
         var client = AuthenticatedClient(factory);
 
         var response = await client.GetAsync($"/api/v1/documents/{DocumentId}");
@@ -200,22 +209,62 @@ public class DocumentProfileContractTests
     }
 }
 
+
 /// <summary>
 /// Layers the two module-boundary doubles <c>GET /api/v1/documents/{id}</c> needs on top of
 /// <see cref="CustomWebAppFactory"/>'s general BFF test host (FakeAuthHandler, baseline boot
 /// config, stub token credential — everything else already handled there).
 /// </summary>
-internal sealed class DocumentProfileTestWebAppFactory : CustomWebAppFactory
+/// <remarks>
+/// bff-test-host-sharing-r1 task 032: one host for the test class that takes it as its <c>IClassFixture</c> (it derives from
+/// <c>SharedHostTest&lt;TFixture&gt;</c>), where it was one host per test. Both doubles are strict <see cref="Slot{T}"/>s: the test
+/// states them with <see cref="Use"/>, and a request that reaches one the test has not set throws
+/// <see cref="SlotNotSetException"/>. The host keeps no other state a test writes (the route reads no cache). The class is its own
+/// only consumer, so it has no per-test mode. A shared host is built once; <c>WithWebHostBuilder</c> on it throws.
+/// </remarks>
+public sealed class DocumentProfileTestWebAppFactory : CustomWebAppFactory, ISharedHostFixture
 {
-    private readonly Mock<IDocumentDataverseService> _dataverseMock;
-    private readonly Mock<IAccessDataSource> _accessDataSourceMock;
+    private bool _hostBuilt;
 
-    public DocumentProfileTestWebAppFactory(
+    public DocumentProfileTestWebAppFactory()
+    {
+        SharedHost = new SharedHostFixture(GetType());
+        Dataverse = SharedHost.CreateSlot<IDocumentDataverseService>();
+        AccessSource = SharedHost.CreateSlot<IAccessDataSource>();
+    }
+
+    /// <summary>The reset registry and overlap guard for this fixture (<see cref="ISharedHostFixture"/>).</summary>
+    public SharedHostFixture SharedHost { get; }
+
+    /// <summary>The document read of the current test's route (strict: unset throws).</summary>
+    public Slot<IDocumentDataverseService> Dataverse { get; }
+
+    /// <summary>The authorization decision of the current test (strict: unset throws).</summary>
+    public Slot<IAccessDataSource> AccessSource { get; }
+
+    /// <summary>States the doubles of the current test and returns the host.</summary>
+    public DocumentProfileTestWebAppFactory Use(
         Mock<IDocumentDataverseService> dataverseMock,
         Mock<IAccessDataSource> accessDataSourceMock)
     {
-        _dataverseMock = dataverseMock;
-        _accessDataSourceMock = accessDataSourceMock;
+        Dataverse.Set(dataverseMock.Object);
+        AccessSource.Set(accessDataSourceMock.Object);
+        return this;
+    }
+
+    protected override IHost CreateHost(IHostBuilder builder)
+    {
+        // A shared host is built once. WithWebHostBuilder on it would run CreateHost/ConfigureWebHost again on this instance;
+        // vary the configuration with a fixture of its own instead.
+        if (_hostBuilt)
+        {
+            throw new InvalidOperationException(
+                $"{GetType().Name} is a shared host and is built once; use a separate fixture instead of WithWebHostBuilder.");
+        }
+
+        var host = base.CreateHost(builder);
+        _hostBuilt = true;
+        return host;
     }
 
     protected override void ConfigureWebHost(IWebHostBuilder builder)
@@ -225,10 +274,10 @@ internal sealed class DocumentProfileTestWebAppFactory : CustomWebAppFactory
         builder.ConfigureTestServices(services =>
         {
             services.RemoveAll<IDocumentDataverseService>();
-            services.AddSingleton(_dataverseMock.Object);
+            services.AddSingleton(Dataverse.Proxy);
 
             services.RemoveAll<IAccessDataSource>();
-            services.AddSingleton(_accessDataSourceMock.Object);
+            services.AddSingleton(AccessSource.Proxy);
         });
     }
 }

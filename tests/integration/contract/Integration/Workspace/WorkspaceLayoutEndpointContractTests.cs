@@ -13,6 +13,7 @@ using Moq;
 using Spaarke.Dataverse;
 using Sprk.Bff.Api.Api.Workspace;
 using Sprk.Bff.Api.Services.Workspace;
+using Sprk.Bff.Api.Tests.TestInfrastructure.SharedHost;
 using Xunit;
 
 namespace Sprk.Bff.Api.Tests.Integration.Workspace;
@@ -33,16 +34,21 @@ namespace Sprk.Bff.Api.Tests.Integration.Workspace;
 ///   GET    /api/workspace/templates        — Static layout templates
 /// </summary>
 [Trait("status", "repaired")]
-public class WorkspaceLayoutEndpointContractTests : IClassFixture<WorkspaceLayoutTestFixture>
+public class WorkspaceLayoutEndpointContractTests
+    : SharedHostTest<WorkspaceLayoutSharedHost>, IClassFixture<WorkspaceLayoutSharedHost>
 {
-    private readonly WorkspaceLayoutTestFixture _fixture;
+    // bff-test-host-sharing-r1 task 033: one host for the class. Each test that needs Dataverse to answer layout queries applies
+    // its scenario to the shared IGenericEntityService mock (UseScenario) instead of building a host of its own; the mock is
+    // reset, and the caches emptied, before every test.
+    private readonly WorkspaceLayoutSharedHost _fixture;
 
     private static readonly JsonSerializerOptions JsonOptions = new()
     {
         PropertyNameCaseInsensitive = true
     };
 
-    public WorkspaceLayoutEndpointContractTests(WorkspaceLayoutTestFixture fixture)
+    public WorkspaceLayoutEndpointContractTests(WorkspaceLayoutSharedHost fixture)
+        : base(fixture)
     {
         _fixture = fixture;
     }
@@ -152,8 +158,8 @@ public class WorkspaceLayoutEndpointContractTests : IClassFixture<WorkspaceLayou
     public async Task GetLayouts_AuthenticatedRequest_Returns200WithSystemAndUserLayouts()
     {
         // Arrange
-        using var fixture = WorkspaceLayoutTestFixture.WithUserLayouts(2);
-        using var client = fixture.CreateAuthenticatedClient();
+        _fixture.UseScenario(WorkspaceLayoutTestFixture.UserLayoutsScenario(2));
+        using var client = _fixture.CreateAuthenticatedClient();
 
         // Act
         var response = await client.GetAsync("/api/workspace/layouts");
@@ -182,8 +188,8 @@ public class WorkspaceLayoutEndpointContractTests : IClassFixture<WorkspaceLayou
     public async Task GetLayouts_NoUserLayouts_ReturnsOnlySystemLayouts()
     {
         // Arrange
-        using var fixture = WorkspaceLayoutTestFixture.WithUserLayouts(0);
-        using var client = fixture.CreateAuthenticatedClient();
+        _fixture.UseScenario(WorkspaceLayoutTestFixture.UserLayoutsScenario(0));
+        using var client = _fixture.CreateAuthenticatedClient();
 
         // Act
         var response = await client.GetAsync("/api/workspace/layouts");
@@ -219,8 +225,8 @@ public class WorkspaceLayoutEndpointContractTests : IClassFixture<WorkspaceLayou
     {
         // Arrange — empty entity collection means no user default AND no
         // Dataverse-system default found.
-        using var fixture = WorkspaceLayoutTestFixture.WithEmptyDefaults();
-        using var client = fixture.CreateAuthenticatedClient();
+        _fixture.UseScenario(WorkspaceLayoutTestFixture.EmptyDefaultsScenario());
+        using var client = _fixture.CreateAuthenticatedClient();
 
         // Act
         var response = await client.GetAsync("/api/workspace/layouts/default");
@@ -249,8 +255,8 @@ public class WorkspaceLayoutEndpointContractTests : IClassFixture<WorkspaceLayou
     {
         // Arrange — mock returns a user layout marked as default
         var defaultId = Guid.NewGuid();
-        using var fixture = WorkspaceLayoutTestFixture.WithUserDefault(defaultId, "My Custom Layout");
-        using var client = fixture.CreateAuthenticatedClient();
+        _fixture.UseScenario(WorkspaceLayoutTestFixture.UserDefaultScenario(defaultId, "My Custom Layout"));
+        using var client = _fixture.CreateAuthenticatedClient();
 
         // Act
         var response = await client.GetAsync("/api/workspace/layouts/default");
@@ -294,8 +300,8 @@ public class WorkspaceLayoutEndpointContractTests : IClassFixture<WorkspaceLayou
     {
         // Arrange
         var layoutId = Guid.NewGuid();
-        using var fixture = WorkspaceLayoutTestFixture.WithSingleUserLayout(layoutId, "Test Layout");
-        using var client = fixture.CreateAuthenticatedClient();
+        _fixture.UseScenario(WorkspaceLayoutTestFixture.SingleUserLayoutScenario(layoutId, "Test Layout"));
+        using var client = _fixture.CreateAuthenticatedClient();
 
         // Act
         var response = await client.GetAsync($"/api/workspace/layouts/{layoutId}");
@@ -314,8 +320,8 @@ public class WorkspaceLayoutEndpointContractTests : IClassFixture<WorkspaceLayou
     public async Task GetLayoutById_NonExistentId_Returns404()
     {
         // Arrange — mock throws (simulating record not found)
-        using var fixture = WorkspaceLayoutTestFixture.WithRetrieveThrows();
-        using var client = fixture.CreateAuthenticatedClient();
+        _fixture.UseScenario(WorkspaceLayoutTestFixture.RetrieveThrowsScenario());
+        using var client = _fixture.CreateAuthenticatedClient();
         var unknownId = Guid.NewGuid();
 
         // Act
@@ -334,8 +340,8 @@ public class WorkspaceLayoutEndpointContractTests : IClassFixture<WorkspaceLayou
     {
         // Arrange
         var createdId = Guid.NewGuid();
-        using var fixture = WorkspaceLayoutTestFixture.WithCreateSuccess(createdId, existingCount: 0);
-        using var client = fixture.CreateAuthenticatedClient();
+        _fixture.UseScenario(WorkspaceLayoutTestFixture.CreateSuccessScenario(createdId, existingCount: 0));
+        using var client = _fixture.CreateAuthenticatedClient();
 
         var request = new CreateWorkspaceLayoutRequest
         {
@@ -365,8 +371,8 @@ public class WorkspaceLayoutEndpointContractTests : IClassFixture<WorkspaceLayou
     public async Task CreateLayout_MaxLayoutsReached_Returns409Conflict()
     {
         // Arrange — mock returns 10 existing user layouts
-        using var fixture = WorkspaceLayoutTestFixture.WithCreateSuccess(Guid.NewGuid(), existingCount: 10);
-        using var client = fixture.CreateAuthenticatedClient();
+        _fixture.UseScenario(WorkspaceLayoutTestFixture.CreateSuccessScenario(Guid.NewGuid(), existingCount: 10));
+        using var client = _fixture.CreateAuthenticatedClient();
 
         var request = new CreateWorkspaceLayoutRequest
         {
@@ -393,9 +399,9 @@ public class WorkspaceLayoutEndpointContractTests : IClassFixture<WorkspaceLayou
         // Arrange — 1 existing layout that is currently default
         var createdId = Guid.NewGuid();
         var existingDefaultId = Guid.NewGuid();
-        using var fixture = WorkspaceLayoutTestFixture.WithCreateAndExistingDefault(
-            createdId, existingDefaultId);
-        using var client = fixture.CreateAuthenticatedClient();
+        _fixture.UseScenario(WorkspaceLayoutTestFixture.CreateAndExistingDefaultScenario(
+            createdId, existingDefaultId));
+        using var client = _fixture.CreateAuthenticatedClient();
 
         var request = new CreateWorkspaceLayoutRequest
         {
@@ -416,7 +422,7 @@ public class WorkspaceLayoutEndpointContractTests : IClassFixture<WorkspaceLayou
         layout!.IsDefault.Should().BeTrue();
 
         // Verify BulkUpdateAsync was called to clear the previous default
-        fixture.EntityServiceMock.Verify(
+        _fixture.EntityServiceMock.Verify(
             s => s.BulkUpdateAsync(
                 "sprk_workspacelayout",
                 It.Is<List<(Guid id, Dictionary<string, object> fields)>>(
@@ -456,8 +462,8 @@ public class WorkspaceLayoutEndpointContractTests : IClassFixture<WorkspaceLayou
     {
         // Arrange
         var layoutId = Guid.NewGuid();
-        using var fixture = WorkspaceLayoutTestFixture.WithUpdateSuccess(layoutId);
-        using var client = fixture.CreateAuthenticatedClient();
+        _fixture.UseScenario(WorkspaceLayoutTestFixture.UpdateSuccessScenario(layoutId));
+        using var client = _fixture.CreateAuthenticatedClient();
 
         var request = new UpdateWorkspaceLayoutRequest
         {
@@ -510,8 +516,8 @@ public class WorkspaceLayoutEndpointContractTests : IClassFixture<WorkspaceLayou
     public async Task UpdateLayout_NonExistentId_Returns404()
     {
         // Arrange — RetrieveAsync throws (layout not found)
-        using var fixture = WorkspaceLayoutTestFixture.WithRetrieveThrows();
-        using var client = fixture.CreateAuthenticatedClient();
+        _fixture.UseScenario(WorkspaceLayoutTestFixture.RetrieveThrowsScenario());
+        using var client = _fixture.CreateAuthenticatedClient();
         var unknownId = Guid.NewGuid();
 
         var request = new UpdateWorkspaceLayoutRequest
@@ -538,8 +544,8 @@ public class WorkspaceLayoutEndpointContractTests : IClassFixture<WorkspaceLayou
     {
         // Arrange
         var layoutId = Guid.NewGuid();
-        using var fixture = WorkspaceLayoutTestFixture.WithDeleteSuccess(layoutId);
-        using var client = fixture.CreateAuthenticatedClient();
+        _fixture.UseScenario(WorkspaceLayoutTestFixture.DeleteSuccessScenario(layoutId));
+        using var client = _fixture.CreateAuthenticatedClient();
 
         // Act
         var response = await client.DeleteAsync($"/api/workspace/layouts/{layoutId}");
@@ -570,8 +576,8 @@ public class WorkspaceLayoutEndpointContractTests : IClassFixture<WorkspaceLayou
     public async Task DeleteLayout_NonExistentId_Returns404()
     {
         // Arrange — RetrieveAsync throws (layout not found)
-        using var fixture = WorkspaceLayoutTestFixture.WithRetrieveThrows();
-        using var client = fixture.CreateAuthenticatedClient();
+        _fixture.UseScenario(WorkspaceLayoutTestFixture.RetrieveThrowsScenario());
+        using var client = _fixture.CreateAuthenticatedClient();
         var unknownId = Guid.NewGuid();
 
         // Act
@@ -593,4 +599,32 @@ public class WorkspaceLayoutEndpointContractTests : IClassFixture<WorkspaceLayou
         // Assert
         response.StatusCode.Should().Be(HttpStatusCode.Unauthorized);
     }
+}
+
+/// <summary>
+/// bff-test-host-sharing-r1 task 033: <see cref="WorkspaceLayoutTestFixture"/> in its shared-host mode, as the class fixture of
+/// <see cref="WorkspaceLayoutEndpointContractTests"/> (a test class that derives from <c>SharedHostTest&lt;TFixture&gt;</c>).
+/// The static <c>WithX</c> factories of <see cref="WorkspaceLayoutTestFixture"/> still build one host per scenario for the
+/// classes that have not been converted.
+/// </summary>
+/// <remarks>
+/// Reset before every test (<see cref="SharedHostFixture.BeginTest"/>): <see cref="WorkspaceLayoutTestFixture.EntityServiceMock"/>
+/// (every setup and recorded call dropped, so a test that applies no scenario sees an unprogrammed Dataverse, as a fresh host
+/// did), and the caches (<see cref="WorkspaceTestFixture.EnableSharedHost"/>). A test applies the scenario it needs with
+/// <see cref="UseScenario"/> before its first request.
+/// </remarks>
+public sealed class WorkspaceLayoutSharedHost : WorkspaceLayoutTestFixture, ISharedHostFixture
+{
+    public WorkspaceLayoutSharedHost()
+    {
+        SharedHost = new SharedHostFixture(GetType());
+        EnableSharedHost(SharedHost);
+        SharedHost.Register(EntityServiceMock.Reset);
+    }
+
+    /// <summary>The reset registry and overlap guard.</summary>
+    public SharedHostFixture SharedHost { get; }
+
+    /// <summary>Programs <see cref="WorkspaceLayoutTestFixture.EntityServiceMock"/> as one of the <c>WorkspaceLayoutTestFixture.*Scenario</c> factories describes, for the rest of the current test.</summary>
+    public void UseScenario(Action<Mock<IGenericEntityService>> scenario) => scenario(EntityServiceMock);
 }

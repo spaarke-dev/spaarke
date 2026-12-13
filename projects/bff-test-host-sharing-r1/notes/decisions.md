@@ -59,3 +59,16 @@ Adapter `GetDefaults_WhenTheContactCannotBeRead_GivesNoPrefill_NeverThrows`,
 `GetDefaults_WhenTheAppendToCheckCannotComplete_ReturnsNoPrefill_FailClosed` (2 rows), `GetDefaults_WhenTheCallerHasNoLinkedContact_ReturnsNoPrefill`.
 Accepted as a named exception: sibling tests on the same host and slot prove the swap, seed S3 shows the path is live (9 tests), and the
 pre-conversion tests had the same property. Not a general relaxation.
+
+## 2026-12-12 — Optional-slot exception: task 032 DocumentIdentityContractTests withheld rows
+
+Owner, in this session: "Owner exception" (asked on task 032 review). The two rows set the optional `Probe` override
+(`CallerRecordAccessProbe`) of `DocumentIdentitySharedHost` to `AccessRights.None` but assert only "200, no card, says it is withheld":
+`ResolveIdentity_ForAnArchiveWithNoSlot_WhenTheCallerMayNotReadTheRecord_Returns200WithoutTheCard_AndSaysItIsWithheld` and
+`GetDocumentIdentity_ForAnArchiveWithNoSlot_WhenTheCallerMayNotReadTheRecord_Returns200WithoutTheCard_AndSaysItIsWithheld`. The host's
+fail-closed default probe gives the same answer, so they do not themselves prove the swap. Accepted as a named exception to the 2026-12-10
+condition: the sibling `MayReadIt` tests prove the swap on the same slot (the card is shown), seed S1 shows the guard is live (both rows fail
+when the production check is reverted), and the per-test hosts had the same property before the conversion. A strict `Probe` slot was
+considered and rejected: all three identity handlers take `CallerRecordAccessProbe` from `[FromServices]`
+(`FileAccessEndpoints.cs:281, 307, 340`), so the 23 tests that pass no probe would each need a hard-coded double, which
+conversion-procedure section 2 forbids. Not a general relaxation.

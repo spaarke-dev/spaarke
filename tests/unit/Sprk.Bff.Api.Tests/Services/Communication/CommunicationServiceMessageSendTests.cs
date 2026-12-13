@@ -149,9 +149,22 @@ public class CommunicationServiceMessageSendTests
             coreAncestors ?? Sprk.Bff.Api.Tests.TestInfrastructure.CoreAncestorResolverFixtures.Inert(),
             new Sprk.Bff.Api.Tests.TestInfrastructure.RecordOwnershipResolverDouble(),
             Mock.Of<ILogger<CommunicationService>>(),
-            threadResolver,
+            threadResolver ?? ResolverCreatingTheSendersDirectThread(),
             ScopeFactoryFor(idempotency),
             directThreadAccess);
+    }
+
+    /// <summary>
+    /// The production outcome for an unfiled send: the resolver creates the sender's new Direct thread. Without a thread the send
+    /// fails (#4114), so tests about other steps of an unfiled send take this resolver by default.
+    /// </summary>
+    private static IThreadResolver ResolverCreatingTheSendersDirectThread()
+    {
+        var resolver = new Mock<IThreadResolver>();
+        resolver
+            .Setup(r => r.ResolveAndAssignAsync(It.IsAny<ThreadResolutionRequest>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(ThreadAssignment.Direct(Guid.Parse("5d5d5d5d-5555-5555-5555-555555555555")));
+        return resolver.Object;
     }
 
     private static ICommunicationDataverseService DataverseResolvingSystemUser()
@@ -233,9 +246,10 @@ public class CommunicationServiceMessageSendTests
         persisted.Contains("sprk_acsthreadid").Should().BeFalse();
         idempotency.MarkedKeys.Should().BeEmpty("an outbound Message sends nothing to ACS, so there is no echo to dedupe");
     }
-    // ── (d) best-effort: a thread-assignment exception does NOT fail the send (NFR-02) ──
+    // ── (d) best-effort: a thread-assignment exception does NOT fail a send filed under a record (NFR-02): the record's team can
+    //    read it. An unfiled send that joins no thread fails instead (#4114, Issue4114_UnreadableUnfiledMessageFailsTheSendTests). ──
     [Fact]
-    public async Task SendAsync_ForMessageType_WhenThreadResolverThrows_StillPersistsAndSucceeds()
+    public async Task SendAsync_ForMessageType_FiledUnderARecord_WhenThreadResolverThrows_StillPersistsAndSucceeds()
     {
         var throwingResolver = new Mock<IThreadResolver>();
         throwingResolver
@@ -246,7 +260,13 @@ public class CommunicationServiceMessageSendTests
         var entity = EntityServiceCreating();
         var sut = BuildOutboundSut(new RecordingMessagingSender(), entity.Object, idempotency, threadResolver: throwingResolver.Object);
 
-        var response = await sut.SendAsync(MessageRequest(), AuthenticatedContext(), CancellationToken.None);
+        var response = await sut.SendAsync(
+            MessageRequest() with
+            {
+                Associations = new[] { new CommunicationAssociation { EntityType = "sprk_matter", EntityId = ResolvedMatter } },
+            },
+            AuthenticatedContext(),
+            CancellationToken.None);
 
         response.CommunicationId.Should().NotBeNull(); // send succeeded despite the thread failure
         entity.Verify(s => s.CreateAsync(It.IsAny<Entity>(), It.IsAny<CancellationToken>()), Times.Once);

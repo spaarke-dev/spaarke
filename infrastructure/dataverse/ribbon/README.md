@@ -43,10 +43,9 @@ ribbon/
 │   ├── Entities/sprk_Matter/
 │   │   ├── Entity.xml
 │   │   └── RibbonDiff.xml             # Push Updates (the Theme switch is merged in by ThemeSwitch/)
-│   ├── Other/
-│   │   ├── Customizations.xml
-│   │   └── Solution.xml
-│   └── customizations.xml             # Wizard launcher buttons (UDSS-041)
+│   └── Other/
+│       ├── Customizations.xml
+│       └── Solution.xml
 ├── CreatePrivilegeRibbons/            # Create-privilege rule on every create/wizard button (task 180)
 └── ProjectRibbons/                    # sprk_project entity ribbons
     └── customizations.xml             # Wizard launcher buttons (UDSS-042)
@@ -54,19 +53,12 @@ ribbon/
 
 ## Wizard Ribbon Buttons (UDSS-041/042/043)
 
-The `customizations.xml` files in MatterRibbons, ProjectRibbons, and EventRibbons add wizard launcher buttons to entity form command bars. All buttons call functions from `sprk_wizard_commands.js`.
+The `customizations.xml` files in ProjectRibbons and EventRibbons are the fragments the command-bar standard (`ThemeSwitch/command-bar-standard.json`) adds the Project and Event wizard buttons from. The Matter form wizard buttons are not defined here: they are the `sprk.Wizard.Matter.<X>.Button.CustomAction` definitions in `src/dataverse/solutions/SpaarkeMaster/Entities/sprk_Matter/RibbonDiff.xml`. All buttons call functions from `sprk_wizard_commands` (the web resource has no `.js` extension on the environment).
 
 ### Button Inventory
 
 | Entity | Button | Function | Sequence |
 |--------|--------|----------|----------|
-| **Matter** | Create Project | `openCreateProjectWizard` | 200 |
-| **Matter** | Create Event | `openCreateEventWizard` | 210 |
-| **Matter** | Create To Do | `openCreateTodoWizard` | 220 |
-| **Matter** | Upload Documents | `openDocumentUploadWizard` | 230 |
-| **Matter** | Summarize Files | `openSummarizeFilesWizard` | 240 |
-| **Matter** | Find Similar | `openFindSimilarDialog` | 250 |
-| **Matter** | Playbook Library | `openPlaybookLibrary` | 260 |
 | **Project** | Upload Documents | `openDocumentUploadWizard` | 200 |
 | **Project** | Summarize Files | `openSummarizeFilesWizard` | 210 |
 | **Project** | Find Similar | `openFindSimilarDialog` | 220 |
@@ -105,7 +97,7 @@ sprk.Wizard.{Entity}.{Action}.{Type}
 ```
 
 Examples:
-- `sprk.Wizard.Matter.CreateProject.CustomAction`
+- `sprk.Wizard.Matter.CreateProject.Button.CustomAction`
 - `sprk.Wizard.Matter.CreateProject.Button`
 - `sprk.Wizard.Matter.CreateProject.Command`
 - `sprk.Wizard.Matter.Form.DisplayRule`

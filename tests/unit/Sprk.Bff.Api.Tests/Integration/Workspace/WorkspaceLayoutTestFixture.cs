@@ -79,9 +79,13 @@ public class WorkspaceLayoutTestFixture : WorkspaceTestFixture
     /// Creates a fixture where RetrieveMultipleAsync returns <paramref name="count"/>
     /// user layouts. Used for GET /api/workspace/layouts list tests.
     /// </summary>
-    public static WorkspaceLayoutTestFixture WithUserLayouts(int count)
+    public static WorkspaceLayoutTestFixture WithUserLayouts(int count) =>
+        new(UserLayoutsScenario(count));
+
+    /// <summary>What <see cref="WithUserLayouts"/> programs on <see cref="EntityServiceMock"/>; a shared host applies it per test.</summary>
+    internal static Action<Mock<IGenericEntityService>> UserLayoutsScenario(int count)
     {
-        return new WorkspaceLayoutTestFixture(mock =>
+        return mock =>
         {
             var entities = CreateUserLayoutEntities(count);
             var collection = new EntityCollection(entities);
@@ -90,30 +94,38 @@ public class WorkspaceLayoutTestFixture : WorkspaceTestFixture
                     It.IsAny<QueryExpression>(),
                     It.IsAny<CancellationToken>()))
                 .ReturnsAsync(collection);
-        });
+        };
     }
 
     /// <summary>
     /// Creates a fixture where the default layout query returns an empty result,
     /// causing the endpoint to fall back to the Corporate Workspace system layout.
     /// </summary>
-    public static WorkspaceLayoutTestFixture WithEmptyDefaults()
+    public static WorkspaceLayoutTestFixture WithEmptyDefaults() =>
+        new(EmptyDefaultsScenario());
+
+    /// <summary>What <see cref="WithEmptyDefaults"/> programs on <see cref="EntityServiceMock"/>; a shared host applies it per test.</summary>
+    internal static Action<Mock<IGenericEntityService>> EmptyDefaultsScenario()
     {
-        return new WorkspaceLayoutTestFixture(mock =>
+        return mock =>
         {
             mock.Setup(s => s.RetrieveMultipleAsync(
                     It.IsAny<QueryExpression>(),
                     It.IsAny<CancellationToken>()))
                 .ReturnsAsync(new EntityCollection());
-        });
+        };
     }
 
     /// <summary>
     /// Creates a fixture where the default layout query returns a single user layout.
     /// </summary>
-    public static WorkspaceLayoutTestFixture WithUserDefault(Guid id, string name)
+    public static WorkspaceLayoutTestFixture WithUserDefault(Guid id, string name) =>
+        new(UserDefaultScenario(id, name));
+
+    /// <summary>What <see cref="WithUserDefault"/> programs on <see cref="EntityServiceMock"/>; a shared host applies it per test.</summary>
+    internal static Action<Mock<IGenericEntityService>> UserDefaultScenario(Guid id, string name)
     {
-        return new WorkspaceLayoutTestFixture(mock =>
+        return mock =>
         {
             var entity = CreateLayoutEntity(id, name, isDefault: true);
             var collection = new EntityCollection(new List<Entity> { entity });
@@ -122,16 +134,20 @@ public class WorkspaceLayoutTestFixture : WorkspaceTestFixture
                     It.IsAny<QueryExpression>(),
                     It.IsAny<CancellationToken>()))
                 .ReturnsAsync(collection);
-        });
+        };
     }
 
     /// <summary>
     /// Creates a fixture where RetrieveAsync returns a single user layout for GET by ID.
     /// RetrieveMultipleAsync returns empty (no additional user layouts for list queries).
     /// </summary>
-    public static WorkspaceLayoutTestFixture WithSingleUserLayout(Guid id, string name)
+    public static WorkspaceLayoutTestFixture WithSingleUserLayout(Guid id, string name) =>
+        new(SingleUserLayoutScenario(id, name));
+
+    /// <summary>What <see cref="WithSingleUserLayout"/> programs on <see cref="EntityServiceMock"/>; a shared host applies it per test.</summary>
+    internal static Action<Mock<IGenericEntityService>> SingleUserLayoutScenario(Guid id, string name)
     {
-        return new WorkspaceLayoutTestFixture(mock =>
+        return mock =>
         {
             var entity = CreateLayoutEntity(id, name);
 
@@ -147,7 +163,7 @@ public class WorkspaceLayoutTestFixture : WorkspaceTestFixture
                     It.IsAny<QueryExpression>(),
                     It.IsAny<CancellationToken>()))
                 .ReturnsAsync(new EntityCollection());
-        });
+        };
     }
 
     /// <summary>
@@ -155,9 +171,13 @@ public class WorkspaceLayoutTestFixture : WorkspaceTestFixture
     /// a not-found scenario in Dataverse. The service catches the exception
     /// and returns null, which the endpoint maps to 404.
     /// </summary>
-    public static WorkspaceLayoutTestFixture WithRetrieveThrows()
+    public static WorkspaceLayoutTestFixture WithRetrieveThrows() =>
+        new(RetrieveThrowsScenario());
+
+    /// <summary>What <see cref="WithRetrieveThrows"/> programs on <see cref="EntityServiceMock"/>; a shared host applies it per test.</summary>
+    internal static Action<Mock<IGenericEntityService>> RetrieveThrowsScenario()
     {
-        return new WorkspaceLayoutTestFixture(mock =>
+        return mock =>
         {
             mock.Setup(s => s.RetrieveAsync(
                     It.IsAny<string>(),
@@ -171,7 +191,7 @@ public class WorkspaceLayoutTestFixture : WorkspaceTestFixture
                     It.IsAny<QueryExpression>(),
                     It.IsAny<CancellationToken>()))
                 .ReturnsAsync(new EntityCollection());
-        });
+        };
     }
 
     /// <summary>
@@ -179,9 +199,13 @@ public class WorkspaceLayoutTestFixture : WorkspaceTestFixture
     /// <paramref name="existingCount"/> existing layouts (for max limit checking),
     /// and CreateAsync returns the specified ID.
     /// </summary>
-    public static WorkspaceLayoutTestFixture WithCreateSuccess(Guid createdId, int existingCount)
+    public static WorkspaceLayoutTestFixture WithCreateSuccess(Guid createdId, int existingCount) =>
+        new(CreateSuccessScenario(createdId, existingCount));
+
+    /// <summary>What <see cref="WithCreateSuccess"/> programs on <see cref="EntityServiceMock"/>; a shared host applies it per test.</summary>
+    internal static Action<Mock<IGenericEntityService>> CreateSuccessScenario(Guid createdId, int existingCount)
     {
-        return new WorkspaceLayoutTestFixture(mock =>
+        return mock =>
         {
             var entities = CreateUserLayoutEntities(existingCount);
             var collection = new EntityCollection(entities);
@@ -195,7 +219,7 @@ public class WorkspaceLayoutTestFixture : WorkspaceTestFixture
                     It.IsAny<Entity>(),
                     It.IsAny<CancellationToken>()))
                 .ReturnsAsync(createdId);
-        });
+        };
     }
 
     /// <summary>
@@ -204,9 +228,14 @@ public class WorkspaceLayoutTestFixture : WorkspaceTestFixture
     /// must clear it via BulkUpdateAsync.
     /// </summary>
     public static WorkspaceLayoutTestFixture WithCreateAndExistingDefault(
+        Guid newLayoutId, Guid existingDefaultId) =>
+        new(CreateAndExistingDefaultScenario(newLayoutId, existingDefaultId));
+
+    /// <summary>What <see cref="WithCreateAndExistingDefault"/> programs on <see cref="EntityServiceMock"/>; a shared host applies it per test.</summary>
+    internal static Action<Mock<IGenericEntityService>> CreateAndExistingDefaultScenario(
         Guid newLayoutId, Guid existingDefaultId)
     {
-        var fixture = new WorkspaceLayoutTestFixture(mock =>
+        return mock =>
         {
             var existingDefault = CreateLayoutEntity(existingDefaultId, "Old Default", isDefault: true);
             var collection = new EntityCollection(new List<Entity> { existingDefault });
@@ -226,18 +255,20 @@ public class WorkspaceLayoutTestFixture : WorkspaceTestFixture
                     It.IsAny<List<(Guid id, Dictionary<string, object> fields)>>(),
                     It.IsAny<CancellationToken>()))
                 .Returns(Task.CompletedTask);
-        });
-
-        return fixture;
+        };
     }
 
     /// <summary>
     /// Creates a fixture for successful layout update. RetrieveAsync returns the layout
     /// for ownership verification, and UpdateAsync succeeds.
     /// </summary>
-    public static WorkspaceLayoutTestFixture WithUpdateSuccess(Guid layoutId)
+    public static WorkspaceLayoutTestFixture WithUpdateSuccess(Guid layoutId) =>
+        new(UpdateSuccessScenario(layoutId));
+
+    /// <summary>What <see cref="WithUpdateSuccess"/> programs on <see cref="EntityServiceMock"/>; a shared host applies it per test.</summary>
+    internal static Action<Mock<IGenericEntityService>> UpdateSuccessScenario(Guid layoutId)
     {
-        return new WorkspaceLayoutTestFixture(mock =>
+        return mock =>
         {
             var entity = CreateLayoutEntity(layoutId, "Original Name");
 
@@ -260,7 +291,7 @@ public class WorkspaceLayoutTestFixture : WorkspaceTestFixture
                     It.IsAny<QueryExpression>(),
                     It.IsAny<CancellationToken>()))
                 .ReturnsAsync(new EntityCollection());
-        });
+        };
     }
 
     /// <summary>
@@ -340,9 +371,13 @@ public class WorkspaceLayoutTestFixture : WorkspaceTestFixture
     /// Creates a fixture for successful layout deletion. RetrieveAsync returns the layout,
     /// and UpdateAsync (soft delete via statecode=1) succeeds.
     /// </summary>
-    public static WorkspaceLayoutTestFixture WithDeleteSuccess(Guid layoutId)
+    public static WorkspaceLayoutTestFixture WithDeleteSuccess(Guid layoutId) =>
+        new(DeleteSuccessScenario(layoutId));
+
+    /// <summary>What <see cref="WithDeleteSuccess"/> programs on <see cref="EntityServiceMock"/>; a shared host applies it per test.</summary>
+    internal static Action<Mock<IGenericEntityService>> DeleteSuccessScenario(Guid layoutId)
     {
-        return new WorkspaceLayoutTestFixture(mock =>
+        return mock =>
         {
             var entity = CreateLayoutEntity(layoutId, "Doomed Layout");
 
@@ -365,7 +400,7 @@ public class WorkspaceLayoutTestFixture : WorkspaceTestFixture
                     It.IsAny<QueryExpression>(),
                     It.IsAny<CancellationToken>()))
                 .ReturnsAsync(new EntityCollection());
-        });
+        };
     }
 
     // =========================================================================

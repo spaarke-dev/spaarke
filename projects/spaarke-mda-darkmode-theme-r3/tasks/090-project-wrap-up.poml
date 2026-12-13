@@ -4,7 +4,7 @@
     <title>Project wrap-up</title>
     <phase>7 Wrap-up</phase>
     <gate>blocked: every other task is `✅ [done]`, `⚠️ [escalated]` or `🚫 [cancelled]` in TASK-INDEX.md</gate>
-    <status>not-started</status>
+    <status>completed</status>
     <rigor>STANDARD</rigor>
     <rigor-reason>Project-close gates (code-review, adr-check, /test-diet) and documentation updates; no new code</rigor-reason>
     <model-tier>sonnet</model-tier>
@@ -102,7 +102,17 @@
     <criterion testable="true">/devops-project-archive completed: .archived exists and the project Issue is closed.</criterion>
   </acceptance-criteria>
 
-  <notes>If spike A failed, 060-065 are `🚫 [cancelled]` with the reason "spike A verdict fail; D1 returned to the owner", and SC-6 is not applicable. Task 062 is then not written, so ADR Tensions row 2 (the sprk_ThemeMenu.js allowance) has no amendment: escalate to the owner before archiving rather than closing with that tension open.</notes>
+  <notes>If spike A failed, 060-065 are `🚫 [cancelled]` with the reason "spike A verdict fail; D1 returned to the owner", and SC-6 is not applicable. Task 062 is then not written, so ADR Tensions row 2 (the sprk_ThemeMenu.js allowance) has no amendment: escalate to the owner before archiving rather than closing with that tension open.
+
+Completion (2026-12-11):
+- README, plan and spec marked complete; notes/lessons-learned.md (L1-L9). Drift check clean; no file overlap with master; repo-cleanup found nothing to delete (spike code is cited by the FormWizardHost source and Add-FormWizardHostToForms.ps1; notes/ribbon-review/command-bars.json is read by Set-ThemeSwitchRibbon.Tests.ps1).
+- Final review (adversarial-reviewer, opus): 10 F-class findings, all closed. Fixed in d0ad94cf59: Event dialog dark contrast plus a guard test, the stale EventCommands solution export folder, README, script header, JSDoc, jsdom loader, a test that could not fail, package-scope reason. ADR-006 (owner, 2026-12-11): theme switch Path C, refuses while a form is dirty and never saves (1313e975ea); Event commands Path A, spec ADR Tensions row 3, rebuild filed as #4188 (DI-009).
+- Test diet: notes/test-diet-report.md, about 924 tests (879 MAINTAIN, 7 FITNESS FUNCTION, 16 SCAFFOLDING, 16 AMBIGUOUS, 6 DETACHED, 0 ORPHAN). The 7 project-written scaffolding tests were deleted (c59bcee6d0); the rest are listed for the PR reviewer, including the Set-ThemeSwitchRibbon review-row test that skips once the project folder moves.
+- Dev: sprk_ThemeMenu.js and the Reassign/Reschedule dialogs uploaded; read-back equals source.
+- Known limits: Document Discard-and-refresh not live-verified (hand check on a test document); SpaarkeMaster sprk_Document RibbonDiff lags dev (d14 hides and icons); dark and high-contrast charts wait on the owner's Theme menu check; stale references in other projects' notes.
+- Out-of-scope defects filed: #4188 (DI-009).
+rework: fix-round-1 task 090
+  </notes>
 
   <execution>
     <skill>.claude/skills/task-execute/SKILL.md</skill>
