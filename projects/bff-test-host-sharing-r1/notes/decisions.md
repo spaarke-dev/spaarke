@@ -117,4 +117,11 @@ host per factory (two `IClassFixture`s), so its `host-budget.json` row is 2. Not
   (`notes/host-budget/034.md`). Applied on the 021 precedent; no separate owner decision was asked.
 - `SendEmailToolAuthTests` (task 035): the communication-contract host and one `McpProgramHostFactory` host for the tools/list
   assertion (`notes/host-budget/035.md`, which asked for an owner decision). Applied on the 021 precedent.
-The rows for 034 and 035 went into `host-budget.json` in task 039; the owner's acknowledgement is asked in the 039 PR.
+The rows for 034 and 035 went into `host-budget.json` in task 039. **Owner, in chat 2026-12-13: "Yes merge"** on #4256, whose PR
+body asked for this acknowledgement: accepted.
+
+## 2026-12-13 — api-ai-finance-external keeps its 40-min Tier 2 cap (task 039 escalation trigger)
+
+Phase 3 saved 2 hosts in this shard and its job time did not measurably drop (median 12.2 → 12.0 min), so task 039's escalation
+trigger fired and the cap was left at 40 instead of ~28. Owner, in chat 2026-12-13: "Yes merge" on #4256, which put this as an
+owner question: accepted. Revisit at task 043 (shard rebalance) or 059.
