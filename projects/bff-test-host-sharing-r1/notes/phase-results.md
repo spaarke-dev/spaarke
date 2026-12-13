@@ -167,10 +167,11 @@ conservative reading.
 |---|---|---|---|---|
 | api-insights-integration | 030, 033 (Workspace), 034, 035 | 8.7–15.5 min (median 13.0) | 7.2–9.9 min (median 8.1), 5 runs 49075824086..49118974166, from the 035 merge | 40 → 20 |
 | api-seam | 031, 032, 033 (Memory), 036 | 14.8–24.6 min (median 16.9) | 13.6–16.6 min (median 15.0), 3 runs 49082630198..49118974166, from the 036 merge | 40 → 34 |
-| api-ai-finance-external | 036 (`AiSpendLimitContractTests` only, 4 → 2 hosts) | 8.2–13.6 min (median 12.2) | 9.4–12.8 min (median 12.0), 3 runs 49082630198..49118974166 | 40 (unchanged; see below) |
+| api-ai-finance-external | 036 (`AiSpendLimitContractTests` only, 4 → 2 hosts) | 8.2–13.6 min (median 12.2) | 9.4–12.8 min (median 12.0), 3 runs 49082630198..49118974166 | 40 (39); 40 → 28 after (owner decision, see below) |
 
 `api-ai-finance-external` is not measurably faster: Phase 3 removed 2 of its hosts, and its after-runs fall inside the before range.
-The task's escalation rule says to report this rather than lower the cap, so its cap stays at 40.
+The task's escalation rule says to report this rather than lower the cap, so 039 left it at 40 and asked the owner, who then set it
+to 28 (2× the slowest of 51 measured runs, 14.1 min; `decisions.md` 2026-12-13).
 The other shards (api-office 21, office-version-save 16, rest 40) have no Phase 3 classes (032's `OfficeAttachmentSaveNamingTests`
 is in office-version-save, and its host count did not change).
 

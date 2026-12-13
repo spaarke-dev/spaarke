@@ -17,7 +17,7 @@ Phase 3 wave 2 ran 4, a deviation).
 1.8 GB) for the owner to delete.
 
 **Owner decisions:** `notes/decisions.md` (Phase 3: 2026-12-12 task 032 exception, OfficeAttachmentSaveNaming 2 hosts,
-X-Test-Anonymous header; 2026-12-13 task 031 exception; 2026-12-13 two-harness rows accepted and api-ai-finance-external cap kept at 40, both via "Yes merge" on #4256). Standing: "Merge when clean" covered the Phase 3 conversion PRs.
+X-Test-Anonymous header; 2026-12-13 task 031 exception; 2026-12-13 two-harness rows accepted and api-ai-finance-external cap 40 → 28 by owner decision after #4256). Standing: "Merge when clean" covered the Phase 3 conversion PRs.
 
 **Gotchas:** fresh worktrees lack node_modules → `export PATH=/c/code_files/spaarke/node_modules/.bin:$PATH` before
 commit; working tree is CRLF — edit with Python byte-level or restore CRLF before the format check; a heredoc `\\n` in
