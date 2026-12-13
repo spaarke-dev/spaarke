@@ -667,9 +667,12 @@ public partial class RouteAuthorizationGuardTests
         // ---- IP fact read model: added by spaarke-ip-module-r1 task 061 (FR-21, FR-23) ----
         new GovernedFile("Api/Ip/IpFactEndpoints.cs", Scope.RouteLevelGate,
             "GET /api/ip/rights/{id:guid}/facts, in its own authorized, rate-limited /api/ip/rights group mapped from MapIpEndpoints. It carries the credited "
-            + "AddRecordRouteAccessAuthorizationFilter (read on the right named in the route, as the caller; a right the caller cannot read and an id that names no right are one 403). "
-            + "The handler then reads the right as the application through IpFactSource (the engine port IIpFactSource's one adapter) and leaves out of links any right of another "
-            + "family the caller cannot read; a right that is gone by then is 404. Identifiers, codes, dates and counts only (ADR-015)."),
+            + "AddRecordRouteAccessAuthorizationFilter in its fixed-entity-set form (read on sprk_iprights, route key id, as the caller): a right the caller cannot read, an id that names no right "
+            + "and a probe fault are one uniform 404 (ProblemDetailsHelper.UniformRecordNotFound). The handler requires the filter's published answer for this right "
+            + "(TryGetAuthorizedRights; none, or no Read, is the same 404), then reads the right as the application through IpFactSource (the engine port IIpFactSource's one adapter), "
+            + "resolving the caller as an enabled, internal person; EVERY related right the document shows (ancestor, child or designation, link end), in the same family or another, is held to the "
+            + "caller's own Read on that right and is absent, as if it did not exist, when unreadable. Every handler refusal (right gone, no person, family unreadable, an unanswered question) is the "
+            + "filter's own 404 body. Identifiers, codes, dates and counts only (ADR-015)."),
         // ---- Office add-in ----
         new GovernedFile("Api/Office/OfficeEndpoints.cs", Scope.RouteLevelGate,
             "/api/office/* — save (EntityAccessFilter + OfficeVersionSave), jobs (JobOwnershipFilter), todo and quickcreate "
