@@ -39,6 +39,12 @@ public static class NotificationOwnerRefusal
     /// <summary>The log code of a recipient skipped because its outbox write failed for a reason that is not the owner-Read refusal (a fault).</summary>
     public const string OutboxWriteFailedCode = "notification.outbox.write_failed";
 
+    /// <summary>#4240: the log code of a recipient whose appnotification (bell) write failed (a fault); the outbox row and ping, if any, stand.</summary>
+    public const string BellWriteFailedCode = "notification.bell.write_failed";
+
+    /// <summary>#4240: the log code of a parent's assignees withheld because the communication's thread is not confirmed Open: a private message's subject goes only to its participants.</summary>
+    public const string PrivateThreadCode = "notification.recipient.private_thread";
+
     /// <summary>
     /// #4240: the log code of a person assigned to a communication's parent record who is not notified because the assignee
     /// contact does not resolve, through <c>ContactUserRepresentation</c>'s stored link, to exactly one enabled systemuser (or the
@@ -224,23 +230,57 @@ public static class NotificationOwnerRefusal
     /// <paramref name="outcome"/> (one of <see cref="AssigneeOutcome"/>; Warning for the two read faults, Information for a data
     /// answer), and one count of <c>notification.recipient_skipped</c> with <see cref="NotificationOwnerTelemetry.ReasonAssigneeUnreadable"/>
     /// (a fault) or <see cref="NotificationOwnerTelemetry.ReasonAssigneeUnresolved"/>. Ids only: the contact (null when the parent itself
-    /// was unreadable), the parent, the exception TYPE when there was one.
+    /// was unreadable), the parent, the exception TYPE when there was one. <paramref name="level"/> overrides the line's level (the count is
+    /// never skipped): a caller that would repeat the same environment-wide Warning on every action passes a lower one after the first.
     /// </summary>
     /// <remarks>Component justification (root CLAUDE.md §11). <i>Existing:</i> <see cref="ReportRecipientSkipped"/> codes a skipped
     /// systemuser; a dropped assignee has no systemuser (its contact did not resolve to one), so its line names the contact and the
     /// parent. <i>Extension:</i> added here, the one place the notice producers code and count a skip, on the same counter.
     /// <i>Cost of doing nothing:</i> an assignee who is not notified leaves no signal (#4240 requires each drop coded and counted).</remarks>
     internal static void ReportAssigneeUnresolved(
-        ILogger logger, string producer, string parentTable, Guid parentId, Guid? contactId, string outcome, Exception? fault = null)
+        ILogger logger, string producer, string parentTable, Guid parentId, Guid? contactId, string outcome, Exception? fault = null,
+        LogLevel? level = null)
     {
         ArgumentNullException.ThrowIfNull(logger);
         var isFault = outcome is AssigneeOutcome.Unreadable or AssigneeOutcome.ParentUnreadable;
         logger.Log(
-            isFault ? LogLevel.Warning : LogLevel.Information,
+            level ?? (isFault ? LogLevel.Warning : LogLevel.Information),
             "[{Producer}] assignee not notified ({Code}, {Outcome}): contact {ContactId} on {ParentTable} {ParentId} does not resolve to "
             + "exactly one enabled systemuser ({ExceptionType}).",
             producer, AssigneeUnresolvedCode, outcome, contactId, parentTable, parentId, fault?.GetType().Name ?? "none");
         NotificationOwnerTelemetry.RecordRecipientSkipped(
             producer, isFault ? NotificationOwnerTelemetry.ReasonAssigneeUnreadable : NotificationOwnerTelemetry.ReasonAssigneeUnresolved);
+    }
+
+    /// <summary>
+    /// #4240: reports a recipient whose appnotification (bell) write failed: a Warning carrying <see cref="BellWriteFailedCode"/> and the
+    /// exception TYPE only (never the exception), and one count of <see cref="NotificationOwnerTelemetry.ReasonBellWriteFailed"/>. The
+    /// producer goes on with the other recipients.
+    /// </summary>
+    public static void ReportBellWriteFailed(ILogger logger, string producer, Guid recipientSystemUserId, NotificationKind kind, Exception ex)
+    {
+        ArgumentNullException.ThrowIfNull(logger);
+        ArgumentNullException.ThrowIfNull(ex);
+        logger.LogWarning(
+            "[{Producer}] bell not written ({Code}): the {Kind} appnotification for recipient {RecipientId} failed ({ExceptionType}); "
+            + "the other recipients still get theirs.",
+            producer, BellWriteFailedCode, kind, recipientSystemUserId, ex.GetType().Name);
+        NotificationOwnerTelemetry.RecordRecipientSkipped(producer, NotificationOwnerTelemetry.ReasonBellWriteFailed);
+    }
+
+    /// <summary>
+    /// #4240: reports a parent whose assignees are withheld because the communication's thread is not confirmed Open (Private, no privacy
+    /// value, unreadable or absent: fail closed): an Information line carrying <see cref="PrivateThreadCode"/>, and one count of
+    /// <see cref="NotificationOwnerTelemetry.ReasonPrivateThread"/>. Ids only (the communication, the parent). The parent is not read.
+    /// </summary>
+    internal static void ReportParentAssigneesWithheld(
+        ILogger logger, string producer, NotificationKind kind, Guid communicationId, string parentTable, Guid parentId)
+    {
+        ArgumentNullException.ThrowIfNull(logger);
+        logger.LogInformation(
+            "[{Producer}] assignees not notified ({Code}): the {Kind} notice names communication {CommunicationId}, whose thread is not confirmed Open, "
+            + "so the assignees of {ParentTable} {ParentId} are withheld (a private message's subject goes only to its participants).",
+            producer, PrivateThreadCode, kind, communicationId, parentTable, parentId);
+        NotificationOwnerTelemetry.RecordRecipientSkipped(producer, NotificationOwnerTelemetry.ReasonPrivateThread);
     }
 }

@@ -42,7 +42,8 @@ namespace Sprk.Bff.Api.Services.Communication;
 /// (<see cref="CommunicationFanOutTargetingService"/>: junction participants narrowed by the internal-only and private-thread
 /// gates), (B) the people assigned to the communication's parent matter, project or work assignment (its
 /// <c>sprk_regarding{matter,project,workassignment}</c> lookups; the assignee contact columns
-/// <see cref="AssigneeColumns"/>), each contact mapped to a systemuser ONLY through <see cref="ContactUserRepresentation"/>'s
+/// <see cref="AssigneeColumns"/>) — only when the thread is confirmed Open, since a private message's subject goes only to its
+/// participants — each contact mapped to a systemuser ONLY through <see cref="ContactUserRepresentation"/>'s
 /// stored link and counted only when it represents exactly one enabled user, and (C) the owner when it is a user. Before,
 /// the notice went to <c>ownerid</c> alone; communications are team-owned (D-11), so in practice nobody was notified. Every
 /// candidate then passes, in this order, the #4177 gates: external skip, the recipient access check ON THE COMMUNICATION
@@ -142,6 +143,7 @@ public sealed class CommunicationRiActionService
     private readonly IServiceScopeFactory _scopeFactory;
     private readonly ILogger<CommunicationRiActionService> _logger;
     private readonly TimeProvider _clock;
+    private int _bindingColumnMissingWarned; // 0 until the first "binding column missing" Warning (K1: once per process, as a singleton)
 
     public CommunicationRiActionService(
         IActionSeam seam,
@@ -210,9 +212,10 @@ public sealed class CommunicationRiActionService
             }
             catch (Exception ex)
             {
-                _logger.LogWarning(ex,
-                    "[comms-ri] could not re-read assessed communication {CommunicationId}; no RI action taken (non-fatal).",
-                    signal.CommunicationId);
+                // Exception TYPE only: its message and stack can carry what the fault names.
+                _logger.LogWarning(
+                    "[comms-ri] could not re-read assessed communication {CommunicationId} ({ExceptionType}); no RI action taken (non-fatal).",
+                    signal.CommunicationId, ex.GetType().Name);
                 return;
             }
 
@@ -413,10 +416,11 @@ public sealed class CommunicationRiActionService
                 }
                 catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
                 {
+                    // Coded (exception TYPE only) and counted, as an outbox fault is.
+                    NotificationOwnerRefusal.ReportBellWriteFailed(
+                        _logger, NotificationOwnerRefusal.ProducerCommunicationRiAction, recipient,
+                        NotificationKind.CommunicationAssessed, ex);
                     bellFailedCount++;
-                    _logger.LogWarning(
-                        "[comms-ri] appnotification for recipient {Recipient} on communication {CommunicationId} failed ({ExceptionType}); the other recipients still get theirs.",
-                        recipient, signal.CommunicationId, ex.GetType().Name);
                 }
             }
 
@@ -433,16 +437,16 @@ public sealed class CommunicationRiActionService
         {
             // NFR-05: the RI action path is non-fatal — a failure here NEVER fails the enrichment persist that
             // produced the assessment.
-            _logger.LogWarning(ex,
-                "[comms-ri] RI action path failed (non-fatal) for communication {CommunicationId}.",
-                signal.CommunicationId);
+            _logger.LogWarning(
+                "[comms-ri] RI action path failed (non-fatal) for communication {CommunicationId} ({ExceptionType}).",
+                signal.CommunicationId, ex.GetType().Name);
         }
     }
 
     /// <summary>
     /// #4240: the notice's candidates, deduplicated by systemuserid in a fixed order (a user owner, then A, then B): (A) the people on
     /// the message through <see cref="CommunicationFanOutTargetingService"/> (the arrived notice's set, its external skips coded
-    /// under this producer), and (B) <see cref="ParentAssigneeUsersAsync"/>. Fail closed: a source that cannot be read contributes
+    /// under this producer), and (B) <see cref="ParentAssigneeUsersAsync"/> (only when the thread is confirmed Open). Fail closed: a source that cannot be read contributes
     /// nobody, and the others still do. Every candidate still passes the per-recipient gates.
     /// </summary>
     private async Task<IReadOnlyList<Guid>> ResolveRecipientsAsync(
@@ -492,8 +496,10 @@ public sealed class CommunicationRiActionService
                 communication.Id, ex.GetType().Name);
         }
 
-        // (B) The people assigned to the parent record.
-        foreach (var id in await ParentAssigneeUsersAsync(communication, ct).ConfigureAwait(false))
+        // (B) The people assigned to the parent record, only when the thread is confirmed Open: a private message's subject goes
+        // only to its participants (the gate that narrows (A)). A Private, unset, unreadable or absent thread is not Open (fail closed).
+        foreach (var id in await ParentAssigneeUsersAsync(
+            communication, CommunicationInternalOnlyFloor.IsConfirmedOpen(thread), ct).ConfigureAwait(false))
             Add(id);
 
         return ordered;
@@ -506,8 +512,10 @@ public sealed class CommunicationRiActionService
     /// never a name or an email). A contact counts only when it is active, carries no removal marker, and represents exactly one
     /// enabled person; anything else drops that person with <see cref="NotificationOwnerRefusal.AssigneeUnresolvedCode"/>, ids only,
     /// and one count. A user flagged external is left in here: the per-recipient external gate skips it with the external code.
+    /// When the thread is not confirmed Open (<paramref name="threadConfirmedOpen"/> false) nobody is returned and no parent is read:
+    /// each parent is withheld with <see cref="NotificationOwnerRefusal.PrivateThreadCode"/>, ids only, and one count.
     /// </summary>
-    private async Task<IReadOnlyList<Guid>> ParentAssigneeUsersAsync(Entity communication, CancellationToken ct)
+    private async Task<IReadOnlyList<Guid>> ParentAssigneeUsersAsync(Entity communication, bool threadConfirmedOpen, CancellationToken ct)
     {
         // The assignee contacts, each with the parent that named it (for the ids-only diagnostic), deduplicated.
         var contacts = new List<(Guid ContactId, string ParentTable, Guid ParentId)>();
@@ -516,6 +524,14 @@ public sealed class CommunicationRiActionService
         {
             if (communication.GetAttributeValue<EntityReference>(lookup) is not { } parentRef || parentRef.Id == Guid.Empty)
                 continue;
+
+            if (!threadConfirmedOpen)
+            {
+                NotificationOwnerRefusal.ReportParentAssigneesWithheld(
+                    _logger, NotificationOwnerRefusal.ProducerCommunicationRiAction, NotificationKind.CommunicationAssessed,
+                    communication.Id, table, parentRef.Id);
+                continue;
+            }
 
             Entity parent;
             try
@@ -559,8 +575,8 @@ public sealed class CommunicationRiActionService
 
         foreach (var (contactId, parentTable, parentId) in contacts)
         {
-            var (userId, outcome, fault) = people is null
-                ? (null, NotificationOwnerRefusal.AssigneeOutcome.Unreadable, resolveFault)
+            var (userId, outcome, fault, bindingColumnMissing) = people is null
+                ? (null, NotificationOwnerRefusal.AssigneeOutcome.Unreadable, resolveFault, false)
                 : await SingleEnabledUserAsync(people, contactId, ct).ConfigureAwait(false);
             if (userId is { } id)
             {
@@ -568,8 +584,12 @@ public sealed class CommunicationRiActionService
                 continue;
             }
 
+            // An environment without the binding column drops EVERY assignee on EVERY action: that Warning is logged once per process
+            // (this service is a singleton, ADR-010); the drop is still counted each time, and its line stays at Debug.
+            var repeatedColumnMissing = bindingColumnMissing && Interlocked.Exchange(ref _bindingColumnMissingWarned, 1) == 1;
             NotificationOwnerRefusal.ReportAssigneeUnresolved(
-                _logger, NotificationOwnerRefusal.ProducerCommunicationRiAction, parentTable, parentId, contactId, outcome!, fault);
+                _logger, NotificationOwnerRefusal.ProducerCommunicationRiAction, parentTable, parentId, contactId, outcome!, fault,
+                repeatedColumnMissing ? LogLevel.Debug : null);
         }
 
         return users;
@@ -580,7 +600,7 @@ public sealed class CommunicationRiActionService
     /// <c>rootIsRestricted: false</c> so a flagged-external user is not hidden here: the per-recipient external gate skips it, coded
     /// as external. A missing binding column fails closed (the removal marker cannot be read). Never throws but for cancellation.
     /// </summary>
-    private static async Task<(Guid? UserId, string? Outcome, Exception? Fault)> SingleEnabledUserAsync(
+    private static async Task<(Guid? UserId, string? Outcome, Exception? Fault, bool BindingColumnMissing)> SingleEnabledUserAsync(
         ContactUserRepresentation people, Guid contactId, CancellationToken ct)
     {
         ContactRepresentation representation;
@@ -591,20 +611,23 @@ public sealed class CommunicationRiActionService
         }
         catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
         {
-            return (null, NotificationOwnerRefusal.AssigneeOutcome.Unreadable, ex);
+            return (null, NotificationOwnerRefusal.AssigneeOutcome.Unreadable, ex, false);
         }
 
         switch (representation.Status)
         {
             case ContactRepresentationStatus.Read when representation.Contact is { IsRemoved: true }:
-                return (null, NotificationOwnerRefusal.AssigneeOutcome.ContactRemoved, null);
+                return (null, NotificationOwnerRefusal.AssigneeOutcome.ContactRemoved, null, false);
             case ContactRepresentationStatus.Read:
                 break;
             case ContactRepresentationStatus.NotFound:
             case ContactRepresentationStatus.Inactive:
-                return (null, NotificationOwnerRefusal.AssigneeOutcome.ContactInactive, null);
-            default: // Unreadable, or ColumnMissing under FailClosed
-                return (null, NotificationOwnerRefusal.AssigneeOutcome.Unreadable, representation.Fault);
+                return (null, NotificationOwnerRefusal.AssigneeOutcome.ContactInactive, null, false);
+            case ContactRepresentationStatus.ColumnMissing:
+                // The binding column is not provisioned: the removal marker cannot be read, so the person is dropped (fail closed).
+                return (null, NotificationOwnerRefusal.AssigneeOutcome.Unreadable, representation.Fault, true);
+            default: // Unreadable
+                return (null, NotificationOwnerRefusal.AssigneeOutcome.Unreadable, representation.Fault, false);
         }
 
         var enabled = representation.Users
@@ -614,11 +637,11 @@ public sealed class CommunicationRiActionService
             .ToList();
         return enabled.Count switch
         {
-            1 => (enabled[0], null, null),
-            > 1 => (null, NotificationOwnerRefusal.AssigneeOutcome.SeveralUsers, null),
+            1 => (enabled[0], null, null, false),
+            > 1 => (null, NotificationOwnerRefusal.AssigneeOutcome.SeveralUsers, null, false),
             _ => (null, representation.Users.Count == 0
                 ? NotificationOwnerRefusal.AssigneeOutcome.NoUser
-                : NotificationOwnerRefusal.AssigneeOutcome.IneligibleUser, null),
+                : NotificationOwnerRefusal.AssigneeOutcome.IneligibleUser, null, false),
         };
     }
 

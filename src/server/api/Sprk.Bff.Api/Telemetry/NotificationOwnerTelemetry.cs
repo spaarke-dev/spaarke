@@ -18,7 +18,8 @@ namespace Sprk.Bff.Api.Telemetry;
 /// <para><c>notification.recipient_skipped</c> (#4177, owner decision "internal only"): a recipient skipped before any write, tagged the same
 /// way: <see cref="ReasonExternalRecipient"/> (no communication notices to external users this release), <see cref="ReasonAccessRefused"/> and
 /// <see cref="ReasonAccessUnverified"/> (the per-recipient record access check, fail closed), <see cref="ReasonOutboxWriteFailed"/> (a write fault that is not the owner refusal),
-/// and (#4240, the RI action's parent assignees) <see cref="ReasonAssigneeUnresolved"/> and <see cref="ReasonAssigneeUnreadable"/>. Same meter, so the one <c>AddMeter</c> covers it.</para>
+/// and (#4240, the RI action's parent assignees) <see cref="ReasonAssigneeUnresolved"/>, <see cref="ReasonAssigneeUnreadable"/> and
+/// <see cref="ReasonPrivateThread"/>, and (#4240) <see cref="ReasonBellWriteFailed"/> (the appnotification write). Same meter, so the one <c>AddMeter</c> covers it.</para>
 /// <para><b>Component justification (root CLAUDE.md §11).</b> <i>Existing:</i> <see cref="CommunicationTelemetry"/> is a DI instance on
 /// the communication pipeline and is not reachable from the Daily Briefing producer; <see cref="OntologyWriterTelemetry"/> counts the
 /// ontology writer. <i>Extension:</i> neither fits a counter shared by three producers in two areas, and widening either would make one
@@ -60,6 +61,12 @@ public static class NotificationOwnerTelemetry
     /// <summary>#4240: a parent assignee who could not be resolved because a read failed (the parent, the contact, its link): fail closed.</summary>
     public const string ReasonAssigneeUnreadable = "assignee-unreadable";
 
+    /// <summary>#4240: a parent's assignees withheld because the communication's thread is not confirmed Open (Private, no privacy value, unreadable or absent): a private message's subject goes only to its participants. One count per parent withheld.</summary>
+    public const string ReasonPrivateThread = "private-thread";
+
+    /// <summary>#4240: a recipient's appnotification (bell) write failed (a fault): that recipient's bell is lost, the row and ping stand, and the rest still get theirs.</summary>
+    public const string ReasonBellWriteFailed = "bell-write-failed";
+
     private static readonly Meter Meter = new(MeterName, "1.0.0");
 
     private static readonly Counter<long> OwnerRefusedCounter = Meter.CreateCounter<long>(
@@ -72,7 +79,7 @@ public static class NotificationOwnerTelemetry
         name: RecipientSkippedInstrument,
         unit: "{notice}",
         description: "Count of notices not written because the recipient was skipped first, by producer and reason "
-                     + "(external-recipient, access-refused, access-unverified, outbox-write-failed, assignee-unresolved, assignee-unreadable).");
+                     + "(external-recipient, access-refused, access-unverified, outbox-write-failed, assignee-unresolved, assignee-unreadable, private-thread, bell-write-failed).");
 
     /// <summary>Counts one notice skipped before any write, for a closed-set <paramref name="reason"/> (one of the <c>Reason*</c> constants).</summary>
     public static void RecordRecipientSkipped(string producer, string reason) =>
