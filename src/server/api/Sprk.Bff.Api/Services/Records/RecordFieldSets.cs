@@ -128,7 +128,7 @@ internal static class RecordFieldSets
     /// <summary>Assigned To is <c>sprk_assignedtointernal</c> (a contact) on both tables (D-005).</summary>
     private static RecordField AssignedTo() =>
         new("assignedTo", "Assigned To", "sprk_assignedtointernal", Editable: true, ["assigned to", "assignee"],
-            new RecordFieldLookup("contact", ["fullname"]), ReadOnlyReason: null);
+            new RecordFieldLookup("contact", ["fullname", "emailaddress1"]), ReadOnlyReason: null);
 
     /// <summary>
     /// The assignee columns Copilot may not change in v1, kept only so a request that names one is answered "not editable"

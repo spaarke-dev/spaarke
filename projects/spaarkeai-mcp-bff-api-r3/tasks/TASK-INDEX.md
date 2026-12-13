@@ -21,7 +21,7 @@
 | 022 | Server-side staged-file save to a record (`StagedDocumentPersistService`) | 1 | ✅ [done] | none | B | FULL | opus |
 | 023 | Record pre-fill job handler on `sdap-jobs` (FR-03) | 1 | ✅ [done] | 011, 021 | C | FULL | sonnet |
 | 024 | `spaarke_create_record` + `spaarke_get_record_draft` (FR-01, FR-02) | 1 | 🔲 [open] | 010, 011, 020, 023 | D | FULL | opus |
-| 025 | `spaarke_search_record_lookup` (FR-05) | 1 | 🔲 [open] | 010, 012 | C | FULL | sonnet |
+| 025 | `spaarke_search_record_lookup` (FR-05) | 1 | ✅ [done] | 010, 012 | C | FULL | sonnet |
 | 026 | `spaarke_commit_record_create` (FR-06) | 1 | 🔲 [open] | 022, 024 | E | FULL | opus |
 | 027 | `hideNextSteps` prop + CreateProjectStep fetch fallback (FR-16, part 1) | 1 | 🔲 [open] | none | C | FULL | opus |
 | 028 | BFF project↔matter link route (caller); move wizard `$ref` writes onto it (FR-16 part 2) | 1 | 🔲 [open] | 027 | — (serial) | FULL | opus |

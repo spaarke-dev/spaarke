@@ -33,6 +33,7 @@ public class RecordFieldSetsTests
         LookupOf(set, "Matter Type").Should().Be(("sprk_mattertype_ref", "sprk_mattertypename"));
         LookupOf(set, "Practice Area").Should().Be(("sprk_practicearea_ref", "sprk_practiceareaname"));
         LookupOf(set, "Assigned To").Should().Be(("contact", "fullname"));
+        AssignedToSearchColumns(set).Should().Equal("fullname", "emailaddress1");
     }
 
     [Fact]
@@ -51,6 +52,7 @@ public class RecordFieldSetsTests
         LookupOf(set, "Project Type").Should().Be(("sprk_projecttype_ref", "sprk_name"));
         LookupOf(set, "Practice Area").Should().Be(("sprk_practicearea_ref", "sprk_practiceareaname"));
         LookupOf(set, "Assigned To").Should().Be(("contact", "fullname"));
+        AssignedToSearchColumns(set).Should().Equal("fullname", "emailaddress1");
     }
 
     // FR-14a: every editable field is writable under RecordTableRules' own checks, on the field set's own table.
@@ -227,10 +229,14 @@ public class RecordFieldSetsTests
         set.Fields.Select(f => f.LogicalName).Should().NotIntersectWith(set.NotEditableFields.Select(f => f.LogicalName));
     }
 
+    /// <summary>A person is found by name or email, as the Console's picker finds one (<c>userLookup.ts</c>).</summary>
+    private static IReadOnlyList<string> AssignedToSearchColumns(RecordFieldSet set) =>
+        set.Fields.Single(f => f.Label == "Assigned To").Lookup!.SearchColumns;
+
     private static (string Target, string SearchColumn) LookupOf(RecordFieldSet set, string label)
     {
         var lookup = set.Fields.Single(f => f.Label == label).Lookup;
         lookup.Should().NotBeNull();
-        return (lookup!.TargetEntity, lookup.SearchColumns.Single());
+        return (lookup!.TargetEntity, lookup.SearchColumns[0]);
     }
 }

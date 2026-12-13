@@ -4,7 +4,7 @@
     <title>spaarke_search_record_lookup (FR-05)</title>
     <phase>1 Create</phase>
     <gate>Startable when 010 (RecordFieldSets) and 012 (Records folder, RecordToolSupport, ledger area list line) are complete and mcp-r2 has answered the file-ownership message.</gate>
-    <status>not-started</status>
+    <status>completed</status>
     <rigor>FULL</rigor>
     <rigor-reason>Tags include bff-api and api; new MCP tool (.cs) reading Dataverse as the caller; tenant-isolation</rigor-reason>
     <model-tier>sonnet</model-tier>

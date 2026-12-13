@@ -131,37 +131,20 @@ public sealed class DecisionLookupSearch : IDecisionLookupSearch
             return DecisionLookupResult.Ok(new DecisionLookupResponse(parameterCode!, entity, []));
         }
 
-        DataverseUserResponse response;
-        try
+        // The caller read and its outcome mapping are the shared helper's (the record lookup tool calls it too); the Signal id stays on
+        // every line the helper logs, as a scope property.
+        CallerReadOutcome read;
+        using (_logger.BeginScope(new Dictionary<string, object> { ["SignalId"] = signalId }))
         {
-            response = await _caller.GetAsync(path, ct);
-        }
-        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
-        {
-            _logger.LogWarning("Decision lookup: the {Entity} search for Signal {SignalId} faulted ({ExceptionType}); answering unavailable.",
-                entity, signalId, ex.GetType().Name);
-            return DecisionLookupResult.Unavailable;
+            read = await ReadAsCallerAsync(_caller, path, entity, ColumnsOf(table), _logger, ct);
         }
 
-        if (!response.IsSuccess)
+        return read.Kind switch
         {
-            if (response.ErrorCode == DataverseUserClientErrorCodes.UserContextRequired)
-            {
-                return DecisionLookupResult.UserContextRequired;
-            }
-
-            _logger.LogWarning("Decision lookup: the {Entity} search for Signal {SignalId} failed (status {Status}, {ErrorCode}); answering unavailable.",
-                entity, signalId, response.StatusCode, response.ErrorCode);
-            return DecisionLookupResult.Unavailable;
-        }
-
-        if (CandidatesOf(table, response.Body) is not { } candidates)
-        {
-            _logger.LogWarning("Decision lookup: the {Entity} search for Signal {SignalId} returned no row list; answering unavailable.", entity, signalId);
-            return DecisionLookupResult.Unavailable;
-        }
-
-        return DecisionLookupResult.Ok(new DecisionLookupResponse(parameterCode!, entity, candidates));
+            CallerReadKind.Candidates => DecisionLookupResult.Ok(new DecisionLookupResponse(parameterCode!, entity, read.Candidates)),
+            CallerReadKind.UserContextRequired => DecisionLookupResult.UserContextRequired,
+            _ => DecisionLookupResult.Unavailable,
+        };
     }
 
     /// <summary>
@@ -253,42 +236,128 @@ public sealed class DecisionLookupSearch : IDecisionLookupSearch
 
     /// <summary>The candidates in a read's body, at most <see cref="MaxResults"/>; a row without a usable id is skipped. Null when the
     /// body has no row list.</summary>
-    internal static IReadOnlyList<DecisionLookupCandidate>? CandidatesOf(LookupTable table, JsonElement? body)
+    private static LookupColumns ColumnsOf(LookupTable table) =>
+        table switch
+        {
+            LookupTable.Contact => new LookupColumns("contactid", "fullname", "emailaddress1", "Contact"),
+            LookupTable.MatterBudget => new LookupColumns("sprk_budgetid", "sprk_name", null, "Budget"),
+            _ => new LookupColumns("sprk_organizationid", "sprk_organizationname", null, "Organization"),
+        };
+
+    // ---- shared by every caller-read lookup (this search and the record lookup tool, spaarkeai-mcp-bff-api-r3 task 025) --------------
+
+    /// <summary>The columns a lookup read selects and how an unnamed row is shown.</summary>
+    /// <param name="IdColumn">The row's id column (a GUID).</param>
+    /// <param name="NameColumn">The display-name column.</param>
+    /// <param name="EmailColumn">The email column of a contact, or null for a table without one.</param>
+    /// <param name="Unnamed">The name shown for a row with no name.</param>
+    /// <param name="ClipBytes">When set, the longest name or email, as JSON bytes (<see cref="WorklistItemSummary.Clip"/>); null leaves values whole.</param>
+    internal sealed record LookupColumns(string IdColumn, string NameColumn, string? EmailColumn, string Unnamed, int? ClipBytes = null);
+
+    /// <summary>What a caller read came to.</summary>
+    internal enum CallerReadKind
     {
+        /// <summary>A usable row list (possibly empty).</summary>
+        Candidates,
+
+        /// <summary>A fault, a refused read other than 401/403, or a body with no row list: fail closed, never a partial list.</summary>
+        Unavailable,
+
+        /// <summary>The caller's Dataverse client has no signed-in user.</summary>
+        UserContextRequired,
+
+        /// <summary>Dataverse answered 403: the caller may not read the table.</summary>
+        Forbidden,
+    }
+
+    /// <summary>The outcome of <see cref="ReadAsCallerAsync"/>; <see cref="Candidates"/> is empty unless <see cref="Kind"/> is Candidates.</summary>
+    /// <param name="Kind">What the read came to.</param>
+    /// <param name="Candidates">At most <see cref="MaxResults"/> candidates.</param>
+    /// <param name="HasMore">True when the body held a further usable row beyond <see cref="MaxResults"/> (the list is cut).</param>
+    internal sealed record CallerReadOutcome(CallerReadKind Kind, IReadOnlyList<DecisionLookupCandidate> Candidates, bool HasMore = false)
+    {
+        internal static CallerReadOutcome Of(CallerReadKind kind) => new(kind, []);
+    }
+
+    /// <summary>
+    /// One read of <paramref name="path"/> AS THE CALLER through <paramref name="caller"/>, mapped to a <see cref="CallerReadOutcome"/>:
+    /// a fault, a refused read or a body with no row list is Unavailable; a missing signed-in user is UserContextRequired; a 403 is
+    /// Forbidden. Logs carry the table, status and error codes only (ADR-015): never the typed text or a name.
+    /// </summary>
+    internal static async Task<CallerReadOutcome> ReadAsCallerAsync(
+        IDataverseUserClient caller, string path, string entity, LookupColumns columns, ILogger logger, CancellationToken ct)
+    {
+        DataverseUserResponse response;
+        try
+        {
+            response = await caller.GetAsync(path, ct);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+        {
+            logger.LogWarning("Lookup read: the {Entity} search faulted ({ExceptionType}); answering unavailable.", entity, ex.GetType().Name);
+            return CallerReadOutcome.Of(CallerReadKind.Unavailable);
+        }
+
+        if (!response.IsSuccess)
+        {
+            if (response.ErrorCode == DataverseUserClientErrorCodes.UserContextRequired)
+            {
+                return CallerReadOutcome.Of(CallerReadKind.UserContextRequired);
+            }
+
+            logger.LogWarning("Lookup read: the {Entity} search failed (status {Status}, {ErrorCode}); answering unavailable.",
+                entity, response.StatusCode, response.ErrorCode);
+            return CallerReadOutcome.Of(response.StatusCode == StatusCodes.Status403Forbidden ? CallerReadKind.Forbidden : CallerReadKind.Unavailable);
+        }
+
+        if (ReadCandidates(response.Body, columns, out var hasMore) is not { } candidates)
+        {
+            logger.LogWarning("Lookup read: the {Entity} search returned no row list; answering unavailable.", entity);
+            return CallerReadOutcome.Of(CallerReadKind.Unavailable);
+        }
+
+        return new CallerReadOutcome(CallerReadKind.Candidates, candidates, hasMore);
+    }
+
+    /// <summary>
+    /// The candidates in a read's body, at most <see cref="MaxResults"/>; a row without a usable id is skipped. <paramref name="hasMore"/>
+    /// is true when a further usable row followed the last one kept. Null when the body has no row list.
+    /// </summary>
+    internal static IReadOnlyList<DecisionLookupCandidate>? ReadCandidates(JsonElement? body, LookupColumns columns, out bool hasMore)
+    {
+        hasMore = false;
         if (body is not { ValueKind: JsonValueKind.Object } root
             || !root.TryGetProperty("value", out var rows) || rows.ValueKind != JsonValueKind.Array)
         {
             return null;
         }
 
-        var (idColumn, nameColumn, unnamed) = table switch
-        {
-            LookupTable.Contact => ("contactid", "fullname", "Contact"),
-            LookupTable.MatterBudget => ("sprk_budgetid", "sprk_name", "Budget"),
-            _ => ("sprk_organizationid", "sprk_organizationname", "Organization"),
-        };
-
         var candidates = new List<DecisionLookupCandidate>();
         foreach (var row in rows.EnumerateArray())
         {
-            if (candidates.Count == MaxResults)
-            {
-                break;
-            }
-
-            if (row.ValueKind != JsonValueKind.Object || !Guid.TryParse(StringOf(row, idColumn), out var id) || id == Guid.Empty)
+            // ADR-044: the id is a bare lowercase GUID whatever case Dataverse wrote.
+            if (row.ValueKind != JsonValueKind.Object || !Guid.TryParse(StringOf(row, columns.IdColumn), out var id) || id == Guid.Empty)
             {
                 continue;
             }
 
+            if (candidates.Count == MaxResults)
+            {
+                hasMore = true;
+                break;
+            }
+
             candidates.Add(new DecisionLookupCandidate(
                 id,
-                StringOf(row, nameColumn) ?? unnamed,
-                table == LookupTable.Contact ? StringOf(row, "emailaddress1") : null));
+                Fit(StringOf(row, columns.NameColumn), columns.ClipBytes) ?? columns.Unnamed,
+                columns.EmailColumn is { } email ? Fit(StringOf(row, email), columns.ClipBytes) : null));
         }
 
         return candidates;
     }
+
+    private static string? Fit(string? value, int? clipBytes) =>
+        clipBytes is { } limit ? WorklistItemSummary.Clip(value, limit) : value;
 
     private static string? StringOf(JsonElement row, string column) =>
         row.TryGetProperty(column, out var value) && value.ValueKind == JsonValueKind.String && !string.IsNullOrWhiteSpace(value.GetString())
