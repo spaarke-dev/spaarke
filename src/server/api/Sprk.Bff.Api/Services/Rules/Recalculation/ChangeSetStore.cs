@@ -287,6 +287,7 @@ internal sealed class ChangeSetStore
             UnchangedCount = CountOf(row, UnchangedCountColumn) ?? -1,
             HeldCount = CountOf(row, HeldCountColumn) ?? -1,
             ErrorCount = CountOf(row, ErrorCountColumn) ?? -1,
+            NotSelectedCount = report.NotSelectedCount,
             SecureWaiting = null,
         };
         return changeSet.Problem() is null && !changeSet.IsTooLarge && SameChangeSet(row, changeSet)
