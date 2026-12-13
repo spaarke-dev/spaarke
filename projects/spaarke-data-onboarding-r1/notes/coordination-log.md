@@ -680,3 +680,8 @@ ip-module-r1 agreed, with no conflict and no system-principal path. It records t
 - Proposed v1 fields: 063's five fields plus `triggerPolicyHash` and an optional `releaseId`. Both fields fit 056's extension rule.
 - 417 parity corpus shape agreed: `(table, row, principal) -> accept | (code, column)`.
 - **AGREED, 2026-12-11 (their 2778f33b9f, "agreed v1").** All three points are accepted. v1 adds `triggerPolicyHash` and an optional `releaseId` to the 063 envelope; both are now in the 063 POML scope. Their behaviour: Loaded builds and stages the docket, Released finalises it for 416, RolledBack discards it. Owed to them: the commit of `ImportBatchSignalContract.cs` once it exists, for their contract test.
+
+## 2026-12-12 — ip-module-r1: `sprk_importbatch` rides into SpaarkeMaster with the IP source PR
+
+- **What:** ip-module-r1's source-only PR #4227 adds `sprk_importbatch` to SpaarkeMaster source on master, because eight IP tables look it up. Merging it and the release need the owner's go. provisioning-r1: once the next release is installed on ACME, our import-batch hold there clears.
+- **Known limit (accepted by uac-r2, ours to act on):** five field-secured columns on `sprk_importbatch` (Entity.xml near lines 866, 1419, 1497, 1614, 1849 in that PR) are on no field security profile, so only System Administrators can read or write them. That fails closed. Before onboarding code ships to any environment, add the profile grants (writer and reader profiles, as for the other person lookups in `notes/048-batch-create.md`). Track it under task 022 (deploy Phase 1) and the 036 approver-role item. The PR's Known limits section records it for the release notes.
