@@ -83,10 +83,10 @@ public sealed class NotifyHandlerTests
         world.AccessAsked.Should().ContainSingle().Which.Should().Be((User, named.Item1!, named.Item2));
     }
 
-    [Fact(DisplayName = "407a (P3): a retry of the same intent creates no second row and no second ping; the duplicate is already delivered")]
+    [Fact(DisplayName = "407a (P3): a retry of the same intent creates no second row and no second ping; the duplicate create (a race the lookup did not see) is already delivered")]
     public async Task ARetry_CreatesNoSecondItem()
     {
-        var world = new World();
+        var world = new World { Lookup = RowLookup.SeesNothing };
         var handler = world.Handler();
 
         (await handler.ApplyAsync(world.Context(), OutcomeApplyMode.Apply, CancellationToken.None)).Should().Be(OutcomeApplyResult.Done);
@@ -95,6 +95,64 @@ public sealed class NotifyHandlerTests
         world.Outbox.Should().ContainSingle("the second create with the same id is the duplicate");
         world.CreateAttempts.Should().Be(2);
         world.Pings.Should().ContainSingle();
+    }
+
+    // ── uac-r2 pass 1 (2026-12-13): a delivered notice is skipped before any recheck on a retry ─────────────────
+
+    [Fact(DisplayName = "407a (uac-r2 pass 1, must fire): a recipient whose row already exists is skipped: no external check, no access check, no create, no ping, no count")]
+    public async Task ADeliveredRecipient_IsSkipped_BeforeAnyRecheck()
+    {
+        using var metrics = new SkippedMetrics();
+        var world = new World();
+        var handler = world.Handler();
+        (await handler.ApplyAsync(world.Context(), OutcomeApplyMode.Apply, CancellationToken.None)).Should().Be(OutcomeApplyResult.Done);
+        world.Journal.Clear();
+        world.AccessAsked.Clear();
+        world.Logs.Clear();
+        world.Lookups.Clear();
+        world.CreateAttempts = 0;
+        // On the retry both rechecks would now drop the recipient; neither may run.
+        world.External = true;
+        world.AccessOverride = NotificationRecipientDecision.Refused;
+
+        var result = await handler.ApplyAsync(world.Context(), OutcomeApplyMode.Apply, CancellationToken.None);
+
+        result.Should().Be(OutcomeApplyResult.Done);
+        world.Journal.Should().Equal("resolve");
+        world.AccessAsked.Should().BeEmpty();
+        world.CreateAttempts.Should().Be(0);
+        world.Outbox.Should().ContainSingle();
+        world.Pings.Should().ContainSingle("the retry sends no second ping");
+        world.Lookups.Should().Equal((NotifyHandler.OutboxRowIdFor(world.Intent.IntentId, User), User));
+        metrics.Skipped.Should().BeEmpty();
+        world.Logs.Should().NotContain(l => l.Contains(NotifyHandler.Codes.RecipientExternal) || l.Contains(NotifyHandler.Codes.AccessRefused));
+    }
+
+    [Fact(DisplayName = "407a (uac-r2 pass 1, must not fire): a recipient with no row yet takes the full path: every check runs, then the row and the ping")]
+    public async Task AnUndeliveredRecipient_TakesTheFullPath()
+    {
+        var world = new World();
+
+        (await world.Handler().ApplyAsync(world.Context(), OutcomeApplyMode.Apply, CancellationToken.None)).Should().Be(OutcomeApplyResult.Done);
+
+        world.Lookups.Should().ContainSingle();
+        world.Journal.Should().Equal("resolve", "external", "access", "outbox", "ping");
+    }
+
+    [Fact(DisplayName = "407a (uac-r2 pass 1, must not fire): a lookup that faults never skips and never throws: the full path runs, and a refusal still refuses")]
+    public async Task ALookupThatFaults_TakesTheFullPath()
+    {
+        var world = new World { Lookup = RowLookup.Faults, External = true };
+
+        var result = await world.Handler().ApplyAsync(world.Context(), OutcomeApplyMode.Apply, CancellationToken.None);
+
+        result.Should().Be(OutcomeApplyResult.Refused(NotifyHandler.Codes.RecipientExternal), "the external check ran: a fault is not a skip");
+        world.Journal.Should().Contain("external");
+        world.Logs.Should().Contain(l => l.Contains("lookup failed") && l.Contains(nameof(TimeoutException))).And.NotContain(l => l.Contains("Simulated"));
+
+        var delivering = new World { Lookup = RowLookup.Faults };
+        (await delivering.Handler().ApplyAsync(delivering.Context(), OutcomeApplyMode.Apply, CancellationToken.None)).Should().Be(OutcomeApplyResult.Done);
+        delivering.Journal.Should().Equal("resolve", "external", "access", "outbox", "ping");
     }
 
     [Fact(DisplayName = "407a (P3 uac-r2 condition): the row id is derived from the intent key AND the recipient, so one recipient never suppresses another")]
@@ -424,6 +482,14 @@ public sealed class NotifyHandlerTests
     private static AssignedLinkCandidate Person(Guid id, bool disabled = false, bool external = false, Guid? application = null) =>
         new(id, Contact, null, disabled, 0, application, external);
 
+    /// <summary>What the delivered-row lookup answers: the real rows, never anything (a seeded break), or a fault.</summary>
+    private enum RowLookup
+    {
+        Real,
+        SeesNothing,
+        Faults,
+    }
+
     private sealed class World
     {
         public string Role { get; init; } = "assignedAttorney1";
@@ -435,6 +501,14 @@ public sealed class NotifyHandlerTests
         public bool RecordReadFails { get; set; }
         public bool RoleEmpty { get; set; }
 
+        /// <summary>What the delivered-row lookup (<see cref="OutboxService.ExistsAsync"/>) answers.</summary>
+        public RowLookup Lookup { get; init; } = RowLookup.Real;
+
+        /// <summary>When set, the access check answers this instead of <see cref="Access"/> (a change between two deliveries).</summary>
+        public NotificationRecipientDecision? AccessOverride { get; set; }
+
+        public List<(Guid Row, Guid Owner)> Lookups { get; } = [];
+
         /// <summary>The job's last delivery (no retry follows): a transient fault ends as a coded, counted drop instead of a throw.</summary>
         public bool FinalDelivery { get; init; }
 
@@ -442,7 +516,7 @@ public sealed class NotifyHandlerTests
         public Mock<IContactIdentityStore> ContactStore { get; } = new();
         public Mock<ISystemUserIdentityResolver> Identities { get; } = new();
         public List<Entity> Outbox { get; } = [];
-        public int CreateAttempts { get; private set; }
+        public int CreateAttempts { get; set; }
         public List<(Guid Row, Guid User)> Pings { get; } = [];
         public List<string> Journal { get; } = [];
         public List<string> Reads { get; } = [];
@@ -536,6 +610,21 @@ public sealed class NotifyHandlerTests
                         row[Column] = new EntityReference("contact", Contact);
                     return row;
                 });
+            dataverse.Setup(d => d.RetrieveMultipleAsync(It.IsAny<Microsoft.Xrm.Sdk.Query.QueryExpression>(), It.IsAny<CancellationToken>()))
+                .ReturnsAsync((Microsoft.Xrm.Sdk.Query.QueryExpression q, CancellationToken _) =>
+                {
+                    q.EntityName.Should().Be("sprk_notificationoutbox", "the lookup reads only the outbox");
+                    var conditions = q.Criteria.Conditions;
+                    var row = (Guid)conditions.Single(c => c.AttributeName == "sprk_notificationoutboxid").Values.Single();
+                    var owner = (Guid)conditions.Single(c => c.AttributeName == "ownerid").Values.Single();
+                    Lookups.Add((row, owner));
+                    if (Lookup == RowLookup.Faults)
+                        throw new TimeoutException("Simulated lookup fault");
+                    var found = Lookup == RowLookup.Real
+                        ? Outbox.Where(o => o.Id == row && o.GetAttributeValue<EntityReference>("ownerid").Id == owner).ToList()
+                        : [];
+                    return new EntityCollection(found);
+                });
             dataverse.Setup(d => d.CreateAsync(It.Is<Entity>(e => e.LogicalName == "sprk_notificationoutbox"), It.IsAny<CancellationToken>()))
                 .ReturnsAsync((Entity e, CancellationToken _) =>
                 {
@@ -570,7 +659,7 @@ public sealed class NotifyHandlerTests
             {
                 world.Journal.Add("access");
                 world.AccessAsked.Add((recipientId, recordTable!, recordId));
-                return Task.FromResult(world.Access);
+                return Task.FromResult(world.AccessOverride ?? world.Access);
             }
         }
 

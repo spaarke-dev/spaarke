@@ -161,7 +161,7 @@ internal static class NotifyRecipients
     /// The ONE enabled person <paramref name="contactId"/> represents (<see cref="ContactUserRepresentation"/>), or why not (one of
     /// <see cref="Outcomes"/>). <c>rootIsRestricted: false</c>, so a flagged-external user is counted, not hidden (the caller's external gate
     /// skips it); <see cref="BindingColumnMissingPolicy.FailClosed"/>, so a binding column that is not provisioned (the removal marker cannot be
-    /// read) is <see cref="Outcomes.Unreadable"/>. The users are de-duplicated by systemuserid before they are counted. Never throws but for
+    /// read) is <see cref="Outcomes.BindingColumnMissing"/> (a settled answer, not a fault). The users are de-duplicated by systemuserid before they are counted. Never throws but for
     /// cancellation.
     /// </summary>
     internal static async Task<(Guid? UserId, string? Outcome, Exception? Fault)> SingleEnabledUserAsync(

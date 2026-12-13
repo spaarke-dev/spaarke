@@ -19,6 +19,7 @@ using Sprk.Bff.Api.Services.Rules.Evaluation;
 using Sprk.Bff.Api.Services.Rules.Execution;
 using Sprk.Bff.Api.Services.Rules.Execution.Core;
 using Sprk.Bff.Api.Services.Rules.Execution.Outcomes.Notify;
+using Sprk.Bff.Api.Telemetry;
 using Sprk.Bff.Api.Tests.AccessControl;
 using Xunit;
 
@@ -83,10 +84,30 @@ public sealed class NotifyOutcomeSeamTests
         world.Claims.Rows.Keys.Should().BeEquivalentTo(new[] { attorney.IntentId, paralegal.IntentId });
     }
 
-    [Fact(DisplayName = "407a seam: a re-delivery of the same run writes no second row and no second ping; the duplicate create was really attempted")]
+    [Fact(DisplayName = "407a seam: a re-delivery of the same run writes no second row and no second ping; the delivered rows are found first, so no create is attempted")]
     public async Task AReDeliveryOfTheSameRun_WritesNoSecondRow_AndNoSecondPing()
     {
         using var world = new World();
+        var request = Request(Run, Notify("attorney", "assignedAttorney1"), Notify("paralegal", "assignedParalegal1"));
+        var executor = world.Executor();
+
+        (await executor.ExecuteAsync(request, CancellationToken.None)).State.Should().Be(PlanExecutionState.Executed);
+        var rowIds = world.Outbox.Select(r => r.Id).ToList();
+        world.CreateAttempts.Should().Be(2);
+
+        var again = await executor.ExecuteAsync(request, CancellationToken.None);
+
+        again.State.Should().Be(PlanExecutionState.Executed);
+        again.Intents!.Select(i => i.State).Should().OnlyContain(s => s == "Applied");
+        world.CreateAttempts.Should().Be(2, "the delivered rows were found by id, so the second delivery created nothing");
+        world.Outbox.Select(r => r.Id).Should().Equal(rowIds, "no second row");
+        world.Pings.Should().HaveCount(2, "no second ping for a notice already delivered");
+    }
+
+    [Fact(DisplayName = "407a seam: a re-delivery the lookup cannot see (a race) still writes no second row and no second ping; the duplicate create is read as delivered")]
+    public async Task AReDeliveryTheLookupMissed_StillWritesNoSecondRow_AndNoSecondPing()
+    {
+        using var world = new World { LookupSeesNothing = true };
         var request = Request(Run, Notify("attorney", "assignedAttorney1"), Notify("paralegal", "assignedParalegal1"));
         var executor = world.Executor();
 
@@ -102,6 +123,53 @@ public sealed class NotifyOutcomeSeamTests
         world.CreateAttempts.Should().Be(4, "the second delivery really tried to create each row again, and the store refused the duplicate key");
         world.Outbox.Select(r => r.Id).Should().Equal(rowIds, "no second row");
         world.Pings.Should().HaveCount(2, "no second ping for a notice already delivered");
+    }
+
+    [Fact(DisplayName = "407a seam (uac-r2 pass 1, must fire): on the retry a delivered recipient is skipped before any recheck: even with its external and access checks set to throw or refuse it stays applied, uncounted and unpinged, while the faulted recipient is delivered")]
+    public async Task ADeliveredRecipient_IsNotRejudgedOnTheRetry_WhileTheFaultedOneIsDelivered()
+    {
+        using var metrics = new SkippedMetrics();
+        using var world = new World();
+        var attorney = Notify("attorney", "assignedAttorney1");
+        var paralegal = Notify("paralegal", "assignedParalegal1");
+        var request = Request(Run, attorney, paralegal);
+        var executor = world.Executor();
+        world.CreateFaultFor.Add(Paralegal);
+
+        (await executor.ExecuteAsync(request, CancellationToken.None)).State.Should().Be(PlanExecutionState.Failed);
+        world.Pings.Should().ContainSingle().Which.Item2.Should().Be(Attorney);
+
+        // Between the deliveries recipient 1 would now fail both rechecks (external read throws, access refused); recipient 2 is fine.
+        world.CreateFaultFor.Clear();
+        world.ExternalThrowsFor.Add(Attorney);
+        world.Access[Attorney] = NotificationRecipientDecision.Refused;
+        world.AccessAsked.Clear();
+        world.ExternalAsked.Clear();
+
+        var retry = await executor.ExecuteAsync(request, CancellationToken.None);
+
+        retry.State.Should().Be(PlanExecutionState.Executed);
+        retry.Intents!.Select(i => (i.State, i.Code)).Should().Equal(("Applied", (string?)null), ("Applied", (string?)null));
+        world.Outbox.Should().HaveCount(2);
+        world.Outbox.Count(r => r.GetAttributeValue<EntityReference>("ownerid").Id == Attorney).Should().Be(1);
+        world.Pings.Select(p => p.User).Should().BeEquivalentTo(new[] { Attorney, Paralegal }, "recipient 1 is not pinged again; recipient 2 is pinged once");
+        world.ExternalAsked.Should().Equal(new[] { Paralegal }, "recipient 1's external check did not run on the retry");
+        world.AccessAsked.Should().Equal(new[] { Paralegal }, "recipient 1's access check did not run on the retry");
+        metrics.Skipped.Should().BeEmpty("a delivered notice is never counted as a drop");
+    }
+
+    [Fact(DisplayName = "407a seam (uac-r2 pass 1, must not fire): a delivered-row lookup that faults never skips: the full path runs and the recheck's refusal is honoured")]
+    public async Task ALookupThatFaults_NeverSkips_TheRecheckRuns()
+    {
+        using var world = new World { LookupFaults = true };
+        world.Access[Attorney] = NotificationRecipientDecision.Refused;
+
+        var result = await world.Executor().ExecuteAsync(Request(Run, Notify("attorney", "assignedAttorney1")), CancellationToken.None);
+
+        result.State.Should().Be(PlanExecutionState.Executed);
+        result.Intents!.Single().Code.Should().Be(NotifyHandler.Codes.AccessRefused);
+        world.AccessAsked.Should().Equal(new[] { Attorney });
+        world.Outbox.Should().BeEmpty();
     }
 
     [Fact(DisplayName = "407a seam: a delivery of another run finds the claims held and writes, reads and pings nothing")]
@@ -192,7 +260,7 @@ public sealed class NotifyOutcomeSeamTests
         world.Outbox.Count(r => r.GetAttributeValue<EntityReference>("ownerid").Id == Attorney).Should().Be(1, "recipient 1 has exactly one row");
         world.Pings.Count(p => p.User == Attorney).Should().Be(1, "recipient 1 was pinged exactly once: the retry found the row (a duplicate) and did not ping again");
         world.Pings.Count(p => p.User == Paralegal).Should().Be(1);
-        world.CreateAttempts.Should().Be(4, "attorney, paralegal (fault), then both again: the attorney's create was refused as a duplicate");
+        world.CreateAttempts.Should().Be(3, "attorney, paralegal (fault), then paralegal again: the attorney's delivered row is found by id, so it is not created again");
     }
 
     [Fact(DisplayName = "407a seam (uac-r2 2026-12-13): an access check that cannot be made fails the run for a retry; the retry delivers once the check answers")]
@@ -320,6 +388,18 @@ public sealed class NotifyOutcomeSeamTests
 
         public List<Entity> Outbox { get; } = [];
         public int CreateAttempts { get; private set; }
+
+        /// <summary>The delivered-row lookup sees nothing (a race, or a seeded break): the duplicate-key catch must hold on its own.</summary>
+        public bool LookupSeesNothing { get; init; }
+
+        /// <summary>The delivered-row lookup faults: it must never skip.</summary>
+        public bool LookupFaults { get; init; }
+
+        /// <summary>Recipients whose external check throws (an identity read fault).</summary>
+        public HashSet<Guid> ExternalThrowsFor { get; } = [];
+
+        public List<Guid> ExternalAsked { get; } = [];
+        public List<Guid> AccessAsked { get; } = [];
         public List<string> Reads { get; } = [];
         public List<(Guid Row, Guid User, bool RowWasWritten)> Pings { get; } = [];
         public ClaimStore Claims { get; } = new();
@@ -355,6 +435,18 @@ public sealed class NotifyOutcomeSeamTests
 
                     return row;
                 });
+            dataverse.Setup(d => d.RetrieveMultipleAsync(It.IsAny<Microsoft.Xrm.Sdk.Query.QueryExpression>(), It.IsAny<CancellationToken>()))
+                .ReturnsAsync((Microsoft.Xrm.Sdk.Query.QueryExpression q, CancellationToken _) =>
+                {
+                    q.EntityName.Should().Be("sprk_notificationoutbox", "the lookup reads only the outbox");
+                    if (LookupFaults)
+                        throw new TimeoutException("Simulated lookup fault");
+                    var row = (Guid)q.Criteria.Conditions.Single(c => c.AttributeName == "sprk_notificationoutboxid").Values.Single();
+                    var owner = (Guid)q.Criteria.Conditions.Single(c => c.AttributeName == "ownerid").Values.Single();
+                    return new EntityCollection(LookupSeesNothing
+                        ? []
+                        : Outbox.Where(o => o.Id == row && o.GetAttributeValue<EntityReference>("ownerid").Id == owner).ToList());
+                });
             dataverse.Setup(d => d.CreateAsync(It.Is<Entity>(e => e.LogicalName == "sprk_notificationoutbox"), It.IsAny<CancellationToken>()))
                 .ReturnsAsync((Entity e, CancellationToken _) =>
                 {
@@ -372,7 +464,12 @@ public sealed class NotifyOutcomeSeamTests
             links.UsersByLink[AttorneyContact] = [Person(Attorney, AttorneyContact)];
             links.UsersByLink[ParalegalContact] = [Person(Paralegal, ParalegalContact)];
             var identities = new Mock<ISystemUserIdentityResolver>();
-            identities.Setup(i => i.IsExternalAsync(It.IsAny<Guid>(), It.IsAny<CancellationToken>())).ReturnsAsync(false);
+            identities.Setup(i => i.IsExternalAsync(It.IsAny<Guid>(), It.IsAny<CancellationToken>()))
+                .ReturnsAsync((Guid user, CancellationToken _) =>
+                {
+                    ExternalAsked.Add(user);
+                    return ExternalThrowsFor.Contains(user) ? throw new TimeoutException("Simulated identity read fault") : false;
+                });
 
             // The boundary doubles go in FIRST: the module's TryAdd registrations (IEngineEventCreator) then keep them.
             var services = new ServiceCollection().AddLogging();
@@ -401,8 +498,11 @@ public sealed class NotifyOutcomeSeamTests
 
         private sealed class DecidingAccess(World world) : NotificationRecipientAccess(null!, null!, null!, null!, null!, null!, null!, NullLogger<NotificationRecipientAccess>.Instance)
         {
-            public override Task<NotificationRecipientDecision> CheckAsync(Guid recipientId, string? recordTable, Guid recordId, CancellationToken ct) =>
-                Task.FromResult(world.Access.GetValueOrDefault(recipientId, NotificationRecipientDecision.Allowed));
+            public override Task<NotificationRecipientDecision> CheckAsync(Guid recipientId, string? recordTable, Guid recordId, CancellationToken ct)
+            {
+                world.AccessAsked.Add(recipientId);
+                return Task.FromResult(world.Access.GetValueOrDefault(recipientId, NotificationRecipientDecision.Allowed));
+            }
         }
 
         private sealed class RecordingDelivery(World world) : SignalRDeliveryService(null, NullLogger<SignalRDeliveryService>.Instance)
@@ -414,6 +514,42 @@ public sealed class NotifyOutcomeSeamTests
                 return Task.CompletedTask;
             }
         }
+    }
+
+    /// <summary><c>notification.recipient_skipped</c> counts on this async flow only (the Meter is process-global; the NotificationOwnerRefusalTests pattern).</summary>
+    private sealed class SkippedMetrics : IDisposable
+    {
+        private static readonly AsyncLocal<Guid> Scope = new();
+        private readonly Guid _scope = Guid.NewGuid();
+        private readonly System.Diagnostics.Metrics.MeterListener _listener = new();
+
+        public List<(string? Producer, string? Reason)> Skipped { get; } = [];
+
+        public SkippedMetrics()
+        {
+            Scope.Value = _scope;
+            _listener.InstrumentPublished = (instrument, l) =>
+            {
+                if (instrument.Meter.Name == NotificationOwnerTelemetry.MeterName && instrument.Name == NotificationOwnerTelemetry.RecipientSkippedInstrument)
+                    l.EnableMeasurementEvents(instrument);
+            };
+            _listener.SetMeasurementEventCallback<long>((_, _, tags, _) =>
+            {
+                if (Scope.Value != _scope)
+                    return;
+                string? producer = null, reason = null;
+                foreach (var tag in tags)
+                {
+                    if (tag.Key == "producer") producer = tag.Value as string;
+                    if (tag.Key == "reason") reason = tag.Value as string;
+                }
+
+                lock (Skipped) Skipped.Add((producer, reason));
+            });
+            _listener.Start();
+        }
+
+        public void Dispose() => _listener.Dispose();
     }
 
     /// <summary>The <c>sprk_event_intentkey</c> alternate key in memory: the first create of an intent key holds it; a second says who does.</summary>

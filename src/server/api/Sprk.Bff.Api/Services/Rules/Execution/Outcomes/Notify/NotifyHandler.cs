@@ -14,8 +14,9 @@ namespace Sprk.Bff.Api.Services.Rules.Execution.Outcomes.Notify;
 
 /// <summary>
 /// The <see cref="IntentKind.Notify"/> outcome handler (spaarke-rules-engine-r1 task 407a; FR-18; design 8.1 Notify; ADR-047): a notice rule's
-/// Notify intent becomes at most one <c>sprk_notificationoutbox</c> row (kind <see cref="NotificationKind.RulesNotice"/>) for the one person its
-/// role names, then a best-effort SignalR ping. R1 never sends email.
+/// Notify intent becomes at most one <c>sprk_notificationoutbox</c> row per (intent, recipient) (kind <see cref="NotificationKind.RulesNotice"/>)
+/// for the one person its role names, then a best-effort SignalR ping. A role reassigned between two deliveries gives the new person a second
+/// row (a different recipient, so a different row id; the new person is checked in full). R1 never sends email.
 /// </summary>
 /// <remarks>
 /// <para><b>Fixed order, per recipient</b> (uac-r2 ruling C, 2026-12-13): resolve (<see cref="NotifyRecipients.ResolveAsync"/>) → external
@@ -25,15 +26,18 @@ namespace Sprk.Bff.Api.Services.Rules.Execution.Outcomes.Notify;
 /// is coded (a <see cref="Codes"/> value on the intent's outcome, and a log line) and counted (<see cref="NotificationOwnerTelemetry"/>), with
 /// ids only. A DEFINITE answer (an unmapped or external role, an unresolved or removed contact, a recipient flagged external, a refused
 /// access check, the owner-Read refusal, an unprovisioned binding column) is a permanent refusal (<see cref="OutcomeApplyResult.Refused"/>):
-/// the executor records it and goes on with the plan, so one recipient's failure never stops the rest. Only the caller's cancellation
-/// propagates.</para>
+/// the executor records it and goes on with the plan, so one recipient's failure never stops the rest. Only the caller's cancellation and the
+/// transient faults below propagate (as exceptions).</para>
 /// <para><b>A transient fault is retried, not dropped (uac-r2 rulings 2026-12-13).</b> Three cases are faults, not answers: a read that failed
 /// (<see cref="Codes.RecipientUnreadable"/>), an access check that could not be made (<see cref="Codes.AccessUnverified"/>) and an outbox write
 /// that failed for a reason other than the owner-Read refusal (<see cref="Codes.OutboxWriteFailed"/>). Each throws
 /// <see cref="NotifyTransientFaultException"/>, which the executor treats as a handler fault: this intent's claim is released, the run fails and
 /// the job retries it (<see cref="PlanExecutor"/>; <c>EvaluateActionJobHandler</c>: five deliveries, 1/2/4/8 minutes). The retry re-claims only
 /// the intent that faulted; an intent already delivered is called again, finds its row under the deterministic id (a duplicate) and sends no
-/// second ping, so a retried run never notifies a recipient twice. The job alone knows the retry budget, so it passes
+/// second ping, so a retried run never notifies a recipient twice. To keep that retry from re-judging a notice that is already delivered, the
+/// handler reads the row at its deterministic id right after the recipient resolves (<see cref="AlreadyDeliveredAsync"/>, app-only,
+/// <see cref="OutboxService.ExistsAsync"/>): a row found means delivered, so no external check, no access check, no ping and no count. The
+/// lookup may only SKIP; not found or a read that faults takes the full path (a fault never skips and never throws). The job alone knows the retry budget, so it passes
 /// <see cref="Sprk.Bff.Api.Services.Rules.Evaluation.PlanExecutionRequest.FinalDelivery"/>: on the FINAL delivery the same three cases end as
 /// the coded, counted drop (a <see cref="OutcomeApplyResult.Refused"/>) they used to be, and the run completes with that recipient dropped. A
 /// fault that is retried is logged with its code and the exception type only and is not counted; the count is made once, by the final drop.</para>
@@ -70,7 +74,10 @@ internal sealed class NotifyHandler : IOutcomeHandler
         /// <summary>The role's contact does not resolve to exactly one enabled systemuser (or the role is empty).</summary>
         public const string RecipientUnresolved = "rules.notify.recipient_unresolved";
 
-        /// <summary>The record, the contact or its link could not be read: fail closed. A fault: retried, and this code only on the final delivery.</summary>
+        /// <summary>
+        /// The record, the contact or its link could not be read (a fault: retried, and this code only on the final delivery), or the contact's
+        /// binding column is not provisioned (a settled answer: this code on any delivery, not retried). Fail closed.
+        /// </summary>
         public const string RecipientUnreadable = "rules.notify.recipient_unreadable";
 
         /// <summary>The recipient is flagged external, or whether it is could not be read.</summary>
@@ -167,6 +174,11 @@ internal sealed class NotifyHandler : IOutcomeHandler
         if (recipient is not { Status: NotifyRecipientStatus.Resolved, SystemUserId: { } user, Record: { } record })
             return Unresolved(intent, sourceActionId, recipient, finalDelivery);
 
+        // 1b) Already delivered (uac-r2 pass 1): a retry skips a recipient whose row exists, before any re-judging. Only ever a skip.
+        var rowId = OutboxRowIdFor(intent.IntentId, user);
+        if (await AlreadyDeliveredAsync(rowId, user, context, intent, ct).ConfigureAwait(false))
+            return OutcomeApplyResult.Done;
+
         // 2) External skip: no notices to external users this release; a read that throws counts as external.
         if (await NotificationOwnerRefusal.IsExternalOrUnresolvableAsync(_identities, _logger, Producer, user, ct).ConfigureAwait(false))
         {
@@ -198,7 +210,6 @@ internal sealed class NotifyHandler : IOutcomeHandler
         }
 
         // 4) The outbox row FIRST, under the deterministic id of (intent, recipient).
-        var rowId = OutboxRowIdFor(intent.IntentId, user);
         var envelope = new RulesNoticeEnvelope
         {
             Kind = NotificationKind.RulesNotice,
@@ -249,6 +260,32 @@ internal sealed class NotifyHandler : IOutcomeHandler
     }
 
     /// <summary>
+    /// True when this recipient's row for this intent is already in the outbox (an earlier delivery of this run wrote it). Only ever a SKIP: a
+    /// row found means delivered; not found, or a read that faults, answers false and the caller takes the full path. A fault never skips and
+    /// never throws (ids and exception type only are logged); only the caller's cancellation propagates.
+    /// </summary>
+    private async Task<bool> AlreadyDeliveredAsync(Guid rowId, Guid user, OutcomeContext context, NotifyIntent intent, CancellationToken ct)
+    {
+        try
+        {
+            if (!await _outbox.ExistsAsync(rowId, user, ct).ConfigureAwait(false))
+                return false;
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+        {
+            _logger.LogWarning(
+                "[{Producer}] notice delivery lookup failed for outbox row {OutboxRowId} recipient {RecipientId} ({ExceptionType}); taking the full path (rule {RuleKey}).",
+                Producer, rowId, user, ex.GetType().Name, intent.Rule.RuleKey);
+            return false;
+        }
+
+        _logger.LogInformation(
+            "[{Producer}] notice already delivered: outbox row {OutboxRowId} for recipient {RecipientId} exists (run {RunId}, rule {RuleKey}); no recheck, no ping.",
+            Producer, rowId, user, context.Request.RunId, intent.Rule.RuleKey);
+        return true;
+    }
+
+    /// <summary>
     /// Nothing to undo: the executor calls this only after a refusal, and every refusal here is decided before the outbox row is written (a
     /// written row is <see cref="OutcomeApplyResult.Done"/>). The executor then releases the claim.
     /// </summary>
@@ -276,6 +313,7 @@ internal sealed class NotifyHandler : IOutcomeHandler
         {
             NotifyRecipientStatus.RoleNotInMap => (Codes.RoleNotInMap, ReasonRecipientUnresolved, LogLevel.Warning),
             NotifyRecipientStatus.ExternalRole => (Codes.ExternalRole, NotificationOwnerTelemetry.ReasonExternalRecipient, LogLevel.Information),
+            // Unreadable is a fault (retried below, dropped only on the final delivery); BindingColumnMissing is a settled answer (dropped on any delivery).
             NotifyRecipientStatus.Unreadable or NotifyRecipientStatus.BindingColumnMissing => (Codes.RecipientUnreadable, ReasonRecipientUnreadable, LogLevel.Warning),
             _ => (Codes.RecipientUnresolved, ReasonRecipientUnresolved, LogLevel.Information),
         };

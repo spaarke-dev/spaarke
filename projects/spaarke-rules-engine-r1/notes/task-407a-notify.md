@@ -258,3 +258,44 @@ Seeded breaks (file copied, mutated, tests run, restored; hash identical):
 | S7 a retried fault is counted | the unverified retry test fails |
 
 Gates: format on every changed C# file clean; `dotnet build src/server/api/Sprk.Bff.Api/` 0 warnings, 0 errors; unit, filtered `Notify|Outbox|RulesNotice|Rules` 3752 of 3752 (includes the seam tests); full ArchTests 3446 of 3446; full unit 65180 pass, 2 fail, 47 skipped of 65229. The 2 are contention timeouts on the shared machine (`ProvisionProjectIdempotencyTests` 58 s, `ChatMessageStreamingContractTests` 2 m 34 s); re-run alone: 62 of 62 pass.
+
+## uac-r2 pass 1 (2026-12-13)
+
+Security review pass 1 applied. One must-fix (F1), wording fixes (K1, K4), one accepted limit (K3), one open limit, and a pre-deploy condition.
+
+### F1 (fixed): a delivered notice is skipped before any recheck on a retry
+
+| Before | After |
+|---|---|
+| On a retry an already-delivered intent ran resolve, the external check and the access check BEFORE the duplicate-key catch. A recheck that now answered external or refused counted `recipient_external` / `access_refused` for a notice that was delivered; a recheck that faulted failed the retry, or on the final delivery ended `Refused`. | After resolve (contact to user) the handler reads the outbox row at `OutboxRowIdFor(intent, user)` (`NotifyHandler.AlreadyDeliveredAsync` over the new `OutboxService.ExistsAsync`, a one-row query by id AND owner, app-only like every outbox call). Found: delivered, so `Done` with no external check, no access check, no create, no ping, no count. Not found, or the read faults: the full normal path. |
+
+- **The lookup may only skip.** A true answer returns `Done`. A fault is caught (cancellation excepted), logged at Warning with ids and the exception type only, and answers false; it never skips and never throws. A row found never causes a delivery. The duplicate-key catch stays, for the race the lookup cannot see (two concurrent deliveries).
+- **Section 11, one line each.** Existing: `OutboxService` (owns every outbox read and write). Extension: `ExistsAsync` is a read added there, beside `WriteAsync`/`GetPendingAsync`; no new service or registration. Cost of nothing: a retried delivered notice is re-judged and counted as a drop or fails the retry (F1).
+- **Why a query, not a Retrieve.** An absent row on `RetrieveAsync` is a typed not-found fault that would need classifying; a query by id answers absent as an empty result and leaves every fault a fault.
+- **Not done (optional in the brief):** reuse of the read in the final delivery's outbox-fault branch. That branch runs only after the lookup already said not found, so a second read adds nothing.
+- **Tests.** Unit (`NotifyHandlerTests`): found skips (no external or access check, no create, no ping, no count; the log carries no drop code), not found takes the full path, a read fault takes the full path (and a refusal still refuses). `ARetry_CreatesNoSecondItem` now disables the lookup so the duplicate-key catch is still exercised. Seam (`NotifyOutcomeSeamTests`): recipient 1 delivered, recipient 2 faults on the first delivery; on the retry recipient 1's external check throws and its access check refuses, yet recipient 1 stays Applied, with one row, one ping, no count and neither check asked, while recipient 2 is delivered; a faulting lookup never skips (the refusal is honoured). The seam re-delivery test now asserts no create is attempted (2, not 4), and the earlier retry test 3 attempts (not 4); a new seam test keeps the duplicate-key path (lookup sees nothing).
+- **Seeded breaks (file copied, mutated, tests run, restored; hash identical).** S1 lookup disabled (always not found): 6 fail (both new "must fire" tests, the lookup-count test, the seam retry test and the two re-delivery tests). S2 a read fault skips: 2 fail (the unit and the seam fault tests).
+
+### K1 (wording)
+
+A role reassigned between two deliveries gives a second row to the new person (a different recipient, so a different row id; both people are checked). The class summary's "at most one row" now says at most one row per (intent, recipient).
+
+### K4 (comments corrected)
+
+`NotifyHandler.Codes.RecipientUnreadable` (it is also the code of the settled unprovisioned-binding-column answer, on any delivery); the "only cancellation propagates" sentence (the transient faults propagate too); `NotifyRecipients.SingleEnabledUserAsync` (a missing binding column is `Outcomes.BindingColumnMissing`, not `Unreadable`); and a comment at the status switch in `Unresolved` saying which of the two statuses is retried.
+
+### K3 (accepted)
+
+The envelope's rule key plus the fact that a notice exists is one fact-derived bit about the record. Accepted: only SystemAdmin authors rules, and the one record the notice names is the one the recipient access check was asked about.
+
+### Open limit (accepted)
+
+A resolve fault on an already-delivered intent still fails the retry (and on the final delivery ends `Refused`): the delivered-row id needs the resolved user, so the lookup cannot run before resolve. A transient fault there is the same class the earlier rulings retry; accepted.
+
+### PRE-DEPLOY CONDITION
+
+Before 407a deploys to ANY environment, run the #4168 role `-Verify` there (Spaarke Core User: `prvCreatesprk_notificationoutbox` and `prvAssignsprk_notificationoutbox` removed; `config/feature-role-privileges.json` lines ~329-334 and ~1297-1302) and send the result to the security reviewer. The outbox is writer-only and the delivered-row lookup trusts a row found at the deterministic id, so a core user who could create or assign a row there could silence a notice.
+
+### Gates (pass 1)
+
+Format on the five changed C# files clean (`--verify-no-changes`); `dotnet build src/server/api/Sprk.Bff.Api/` 0 warnings, 0 errors; unit, filtered `Notify|Outbox|RulesNotice|Rules` 3758 of 3758 (includes the seam tests); full ArchTests 3446 of 3446.

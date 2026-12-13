@@ -174,6 +174,38 @@ public sealed class OutboxService
     }
 
     /// <summary>
+    /// Task 407a (uac-r2 pass 1): true when a row with id <paramref name="rowId"/> owned by <paramref name="ownerId"/> exists, whatever its
+    /// state (delivered, dismissed or expired). A single-row query by primary id, so an absent row is an empty answer, not a not-found fault;
+    /// any fault propagates (the caller decides, and the Notify handler only ever uses a true answer to skip).
+    /// </summary>
+    public async Task<bool> ExistsAsync(Guid rowId, Guid ownerId, CancellationToken cancellationToken = default)
+    {
+        if (rowId == Guid.Empty)
+        {
+            throw new ArgumentException("Outbox row id is required.", nameof(rowId));
+        }
+
+        if (ownerId == Guid.Empty)
+        {
+            throw new ArgumentException("Owner id is required.", nameof(ownerId));
+        }
+
+        var query = new QueryExpression(EntityLogicalName)
+        {
+            ColumnSet = new ColumnSet(IdColumn),
+            TopCount = 1,
+            Criteria = new FilterExpression(LogicalOperator.And)
+        };
+
+        query.Criteria.AddCondition(IdColumn, ConditionOperator.Equal, rowId);
+        query.Criteria.AddCondition(OwnerColumn, ConditionOperator.Equal, ownerId);
+
+        var result = await _entityService.RetrieveMultipleAsync(query, cancellationToken).ConfigureAwait(false);
+
+        return result?.Entities.Count > 0;
+    }
+
+    /// <summary>
     /// Reads the unexpired, undismissed pending rows for <paramref name="userId"/> (spec FR-02/FR-06).
     /// Expiry is enforced as a READ-TIME FILTER (see class remarks) — a row past
     /// <c>sprk_expiresat</c> is excluded here rather than by a separate sweep/mark step.
