@@ -50,7 +50,7 @@ public class IpFamilyWizardDecisionCallSiteGuardTests
         var problems = references
             .Where(r => r.Target == target.ToString() && !allowedText.Contains(r.Source))
             .Select(r => $"{r.Source} references {r.Target} ({r.Opcode}); allowed: "
-                         + (allowed.Count == 0 ? "none yet (task 037b adds its job, with uac-r2's sign-off)" : string.Join(", ", allowedText)))
+                         + (allowed.Count == 0 ? "none (a new caller needs uac-r2's sign-off)" : string.Join(", ", allowedText)))
             .ToList();
 
         if (callers is not null)

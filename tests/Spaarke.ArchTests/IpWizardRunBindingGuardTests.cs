@@ -75,8 +75,8 @@ public class IpWizardRunBindingGuardTests
         new(Issue, new HashSet<MemberSig> { PreviewAsync }, CallersMustReference: true),
         // Task 061 (the IP fact read, rules engine linksPending): the fact source looks the run row up by the id on the right's own filing
         // batch column, read-only and for its status alone (Completed or not), to say a right's links are not all written yet. It hands the row
-        // to nobody, mints no run handle and takes no token. UAC-R2 SIGN-OFF PENDING: this pin was added by task 061 and is to be confirmed
-        // (or replaced by a status-only reader the writer owns) in uac-r2's review of the IP fact read.
+        // to nobody, mints no run handle and takes no token. Accepted by uac-r2 2026-12-13 (ruling 3 on task 061): status and family only,
+        // after the access checks.
         new(FindAsync, new HashSet<MemberSig> { BindRunAsync, LinksPendingAsync }, CallersMustReference: true, OwnType: Writer),
         // Task 037b b2b (uac-r2 b1+b2a pass 2, K4): a run is started only by the family wizard's commit, with a bound run and the one
         // factory's canonical inputs; the raw start (id, action, JSON) is the writer's own (no BFF caller), and a bound run is minted only by

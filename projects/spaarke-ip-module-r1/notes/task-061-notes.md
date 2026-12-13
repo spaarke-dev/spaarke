@@ -198,3 +198,10 @@ Branch `ip-r1/task-061`; fix commits follow the five task commits. Not pushed.
 | Full ArchTests | 3593 passed, 0 failed (was 3584; +9 from `IpFactCallerScopeGuardTests`) |
 | `dotnet format whitespace --verify-no-changes` on the changed files | clean |
 | Publish size | not re-measured: no `.csproj` or package change, source-only delta of a few KB on the 061 numbers above |
+
+## uac-r2 pass 2 (2026-12-13): ACCEPTED at 8f8e4828b3
+
+- K3 folded in: the IpWizardRunBindingGuardTests pin comment cites ruling 3; the decision call-site guard's failure text no longer names a 037b job; contract §1.14a names `family.firstFilingRightId` as the one exception to hidden-looks-like-absent.
+- K2 (recorded): when a user caller is added, the caller lookup must also refuse non-persons (accessmode / applicationid, ClassifyEligibility), as the remark in IpFactSource claims. Covered by #4259.
+- K1 (accepted): the right's own child rows (links, classes, design items, renewals, ownership) follow Read on the right; a per-row share removal on them is not honoured. The roles grant them at the same depth today; revisit if a role split appears.
+- Filed: #4259 (one fresh shared systemuser resolution), #4260 (13 to 18 sequential reads per right).
