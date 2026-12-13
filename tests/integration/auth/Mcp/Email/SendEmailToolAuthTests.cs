@@ -32,8 +32,12 @@ using static Sprk.Bff.Api.Tests.Api.Communication.CommunicationRecordAuthorizati
 
 namespace Sprk.Bff.Api.Tests.Integration.Auth.Mcp.Email;
 
-public sealed class SendEmailToolAuthTests : IClassFixture<CommunicationRecordAuthorizationHost>
+public sealed class SendEmailToolAuthTests : IClassFixture<CommunicationRecordAuthorizationHost>, IClassFixture<McpProgramHostFactory>
 {
+    // bff-test-host-sharing-r1 task 035: one host per harness. The send tests share the communication contract host
+    // (CommunicationRecordAuthorizationHost, through _world); the tools/list test shares the real MCP host (McpProgramHostFactory, _mcpHost).
+    // McpProgramHostFactory holds no per-test state (the test only reads the catalog the host registered at start-up), so it needs no reset.
+
     private const string SendRoute = "/api/communications/send";
 
     private static readonly Guid Matter = Guid.Parse("04004004-0400-4400-8400-0000000000a1");
@@ -46,8 +50,13 @@ public sealed class SendEmailToolAuthTests : IClassFixture<CommunicationRecordAu
     private const string ForeignName = "SECRET-FOREIGN-040.pdf";
 
     private readonly EmailToolsWorld _world;
+    private readonly McpProgramHostFactory _mcpHost;
 
-    public SendEmailToolAuthTests(CommunicationRecordAuthorizationHost host) => _world = new EmailToolsWorld(host);
+    public SendEmailToolAuthTests(CommunicationRecordAuthorizationHost host, McpProgramHostFactory mcpHost)
+    {
+        _world = new EmailToolsWorld(host);
+        _mcpHost = mcpHost;
+    }
 
     private static string Serialized(CallToolResult result) => JsonSerializer.Serialize(result, McpJsonUtilities.DefaultOptions);
 
@@ -63,8 +72,7 @@ public sealed class SendEmailToolAuthTests : IClassFixture<CommunicationRecordAu
     [Fact]
     public async Task ToolsList_AsTheModelSeesIt_HasComposeAndNotSend_AndSendIsAppOnly()
     {
-        using var factory = new McpProgramHostFactory();
-        using var client = factory.CreateClient();
+        using var client = _mcpHost.CreateClient();
         using var request = new HttpRequestMessage(HttpMethod.Post, McpEndpoints.LegalOperationsRoute)
         {
             Content = new StringContent("""{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{}}""", Encoding.UTF8, "application/json"),

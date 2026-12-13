@@ -41,16 +41,21 @@ using Moq;
 using Spaarke.Dataverse;
 using Sprk.Bff.Api.Tests.Api.Documents;
 using Sprk.Bff.Api.Tests.Services.Documents;
+using Sprk.Bff.Api.Tests.TestInfrastructure.SharedHost;
 using Xunit;
 
 namespace Sprk.Bff.Api.Tests.Integration.Regression;
 
 public class Issue975_ProblemJsonContentTypeTests
+    : SharedHostTest<DocumentIdentitySharedHost>, IClassFixture<DocumentIdentitySharedHost>
 {
     private const string DocumentUrl =
         "https://spaarke.sharepoint.com/contentstorage/CSP_585db4c8-8043-4676-965e-c92e45f07221/Document Library/Examiner report draft.docx";
     private const string DriveId = "b!yLMdWD2AdkaWXsktRe9yIW7Hn0uXvZVBnuXhwwvLvZWY-YU6-G3sQ7t6c1tKzXJM";
     private const string ItemId = "01BYE5RZ6QN3ZWBTUFOFD3GSPGOHDJD36K";
+
+    // bff-test-host-sharing-r1 task 035: one host for the class; each test states its doubles through Fixture.Use(..).
+    public Issue975_ProblemJsonContentTypeTests(DocumentIdentitySharedHost fixture) : base(fixture) { }
 
     // ═══════════════════════════════════════════════════════════════════════════════════════════
     // 1. THE DEFECT: an SdapProblemException-driven response must carry application/problem+json.
@@ -64,7 +69,7 @@ public class Issue975_ProblemJsonContentTypeTests
         // 400) for a non-absolute URL, uncaught, all the way to UseSpaarkeMiddleware's global handler
         // (the buggy path — see DocumentUrlIdentityFilter.cs line ~50's own comment). Neither mock is
         // reached; strict mocks make that provable.
-        using var factory = new DocumentIdentityTestWebAppFactory(
+        var factory = Fixture.Use(
             DocumentUrlIdentityResolutionTests.Spe(DocumentUrlIdentityResolutionTests.ResolvedFor(DriveId, ItemId)),
             new Mock<IGenericEntityService>(MockBehavior.Strict),
             new Mock<IAccessDataSource>(MockBehavior.Strict));
@@ -124,7 +129,7 @@ public class Issue975_ProblemJsonContentTypeTests
                 AccessRights = AccessRights.Read,
             });
 
-        using var factory = new DocumentIdentityTestWebAppFactory(
+        var factory = Fixture.Use(
             DocumentUrlIdentityResolutionTests.Spe(DocumentUrlIdentityResolutionTests.ResolvedFor(DriveId, ItemId)),
             entityService,
             accessSource);

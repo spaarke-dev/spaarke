@@ -35,6 +35,7 @@ import { isDevMockEnabled } from '../dev-mock';
 import { getMockDataverseGridResponse } from '../mocks/mock-service';
 import { BffDataverseClient, type AuthenticatedFetchFn } from '@spaarke/ui-components/services/BffDataverseClient';
 import type { IDataverseClient } from '@spaarke/ui-components/services/IDataverseClient';
+import { hostGridMetadataFor } from '../api/hostGridMetadata';
 import { CachingDataverseClient } from './cachingDataverseClient';
 
 /*
@@ -148,6 +149,12 @@ class ActiveBackendDataverseClient implements IDataverseClient {
   }
 
   async retrieveEntityMetadata(entityName: string, attributes?: string[]) {
+    // A list whose rows are route DTOs (a record's Events, an invoice's Files) has no external module to describe it: the host
+    // answers from its own typed definition (api/hostGridMetadata.ts), and no BFF metadata call is made for it. This runs BEFORE
+    // the session cache (D-59): the host's answer is a constant in the bundle, so there is nothing to cache and no backend or
+    // token is needed to answer it.
+    const hosted = hostGridMetadataFor(entityName);
+    if (hosted) return hosted;
     return clientForActiveBackend().retrieveEntityMetadata(entityName, attributes);
   }
 
