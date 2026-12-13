@@ -4,7 +4,7 @@
     <title>Console Assistant: search results open in a workspace tab (#4237)</title>
     <phase>5 Pairs</phase>
     <gate>startable</gate>
-    <status>not-started</status>
+    <status>completed</status>
     <rigor>FULL</rigor>
     <rigor-reason>Modifies .tsx in src/solutions/SpaarkeAi (hot path) and adds a test.</rigor-reason>
     <model-tier>sonnet</model-tier>
@@ -76,7 +76,10 @@
     <criterion testable="true">Each hit's title opens the document through the existing open path.</criterion>
   </acceptance-criteria>
 
-  <notes>Added 2026-12-13 after the owner's task 053 test (#4237). The Copilot side is #4238 (mcp-r2, ISS-001).</notes>
+  <notes>Added 2026-12-13 after the owner's task 053 test (#4237). The Copilot side is #4238 (mcp-r2, ISS-001).
+
+Completed 2026-12-13. Cause: useSseStream dropped the BFF's chat-frame output_pane event, so no tab opened (WorkspacePane needed no wiring). Commits: 42bebee1ed (frame mapping, SearchResults allowMultiple:false, launch doc §2.1), 99515f885f reverted by 8b6ef37355 (citation event only highlights), 59aeed05c8 (owner choice: title opens the sprk_document record form via xrmNavigationServiceAdapter.openRecordModal, 85%), 06c2d120ac (review fixes: opener applied at render so restored tabs keep it; parent record/type line; comments), f925648583 (owner go: BFF DocumentSearchHandler emits the SearchResults widget with no rows on empty searches, so the tab clears). One adversarial review (opus); fixes re-checked on their diff and callers. Known limits: widgetData object rebuilt per render (re-render only); a search tab takes focus from Compose (owner judgment); a failed open only logs a fixed warning; knowledge search can list one document per chunk. Pre-existing, not ours: useDocumentActions.test.tsx 11/29 failing (proven at HEAD~1). Not done: dev deploy (owner go via uac-r2).
+rework: fix-round-2 task 054</notes>
 
   <execution>
     <skill>.claude/skills/task-execute/SKILL.md</skill>

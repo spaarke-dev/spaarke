@@ -34,7 +34,7 @@
 | 051 | Converge record lookup on one component | 5 Pairs | 🚫 [cancelled] (2026-12-12, owner: different engines, not a duplicate; see decisions.md#task-051) | 021, 050 | Group D (serial) |
 | 052 | Converge briefing on one component | 5 Pairs | 🚫 [cancelled] (2026-12-12, owner: portfolio metrics vs activity digest, not a duplicate; see decisions.md#task-052) | 021, 051 | Group D (serial) |
 | 053 | Deploy Phase 5 to dev and verify parity | 5 Pairs | ✅ [done] (2026-12-13; 050 live in candidates 80/81; see notes/053-phase5-dev-verification.md) | 050, 051, 052 | — (deploy, uac-r2) |
-| 054 | Console Assistant: search results open in a workspace tab (#4237) | 5 Pairs | 🔲 [open] | 050 | — (main session) |
+| 054 | Console Assistant: search results open in a workspace tab (#4237) | 5 Pairs | ✅ [done] (2026-12-13; deploy pending owner go) | 050 | — (main session) |
 | 060 | ADR-052 amendment: two durable hosts and the routing rule | 6 Durable | ✅ [done] | none | — (main session) |
 | 061 | Host-neutral durable-workflow contract and run arguments | 6 Durable | ✅ [done] | 013; tell mcp-r2 first | — |
 | 062 | "On behalf of" column on the run row | 6 Durable | ✅ [done] | 031, 061; mcp-r2 agrees name | — |
