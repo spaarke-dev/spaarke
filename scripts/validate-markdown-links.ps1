@@ -76,8 +76,17 @@
       | Timed out twice (10 s, then 20 s)       | A slow third-party host. It is retried once; a dead host fails fast with DNS/TLS/refused instead. (#2720 review: one slow pricing page turned the run red at random.) |
       | URL starts with an -UnverifiableUrlPrefixes entry | Private-by-design pages. Default: the spaarke-dev GitHub Projects boards (the portfolio board, project #2), which return 404 to anyone not signed in. |
 
+      | Host is localhost, 127.0.0.1, [::1], 0.0.0.0 or *.localhost | A local dev server in a tutorial (e.g. http://localhost:5173/). Only the reader's own machine can answer; never requested. (2026-12-12: two such links failed every run.) |
+
     Keep the allowlist short and specific: add a prefix only for pages that are
     private by design, with the reason in this table.
+
+    An external link is OK when the host answers with a redirect to an app link
+    (vscode:, vscode-insiders:, vsweb+mcp:, ...). PowerShell cannot follow such a
+    redirect and throws NotSupportedException "The '<scheme>' scheme is not
+    supported", but the host did answer: the "install in VS Code" buttons copied
+    from Microsoft Learn (vscode.dev/redirect, aka.ms/vs/mcp-install) work that
+    way. (2026-12-12: four such links failed every run.)
 
 .PARAMETER MaxExternalChecks
     Cap on external requests to DISTINCT URLs (default 200) to bound runtime on large repos;
@@ -190,6 +199,25 @@ function Test-UnverifiableUrl([string]$Url) {
     return $false
 }
 
+# A link to a local dev server (EXTERNAL VERDICTS in the header): unverifiable, never requested.
+function Test-IsLocalDevUrl([string]$Url) {
+    $uri = $null
+    if (-not [Uri]::TryCreate($Url, [UriKind]::Absolute, [ref]$uri)) { return $false }
+    $h = $uri.Host.Trim('[', ']').ToLowerInvariant()
+    return ($h -in @('localhost', '127.0.0.1', '::1', '0.0.0.0')) -or $h.EndsWith('.localhost')
+}
+
+# True when the host answered with a redirect to an app link (vscode: and the like), which
+# PowerShell cannot follow (EXTERNAL VERDICTS in the header). The host answered, so the link is live.
+function Test-IsAppSchemeRedirect($ErrorRecord) {
+    $ex = $ErrorRecord.Exception
+    while ($ex) {
+        if ($ex -is [System.NotSupportedException] -and $ex.Message -match "^The '[a-z][a-z0-9+.-]*' scheme is not supported") { return $true }
+        $ex = $ex.InnerException
+    }
+    return $false
+}
+
 function Get-ErrorStatusCode($ErrorRecord) {
     $response = $ErrorRecord.Exception.Response
     if ($response -and $response.StatusCode) { return [int]$response.StatusCode }
@@ -222,7 +250,7 @@ function Get-RotationWindow([string[]]$Urls, [int]$Cap, [int]$Day) {
 
 # One external URL: HEAD, then GET (range 0-0) for servers that reject HEAD, then one longer GET for a
 # slow host. Verdicts: EXTERNAL VERDICTS in the header. Runs inside ForEach-Object -Parallel, which
-# recreates this function and the three above from their source, so it may use only those and its
+# recreates this function and the four above it that it calls (fnDefs list) from their source, so it may use only those and its
 # parameters.
 function Invoke-ExternalCheck([string]$Url, [hashtable]$RedirectArgs) {
     $sw = [Diagnostics.Stopwatch]::StartNew()
@@ -240,7 +268,9 @@ function Invoke-ExternalCheck([string]$Url, [hashtable]$RedirectArgs) {
             if ($status -ne 'ok') { $reason = "HTTP $($resp.StatusCode)" }
         } catch {
             $code = Get-ErrorStatusCode $_
-            if ($null -ne $code) {
+            if (Test-IsAppSchemeRedirect $_) {
+                $status = 'ok'   # the host answered with a redirect to an app link (vscode: ...)
+            } elseif ($null -ne $code) {
                 $status = Get-StatusVerdict $code
                 $reason = "HTTP $code"
             } elseif (Test-IsTimeoutError $_) {
@@ -285,6 +315,23 @@ function Invoke-SelfTest {
     if (-not (Test-UnverifiableUrl 'https://github.com/users/spaarke-dev/projects/2')) { throw 'Self-test failed: the private spaarke-dev project board is not on the unverifiable allowlist.' }
     if (Test-UnverifiableUrl 'https://github.com/users/someone-else/projects/2') { throw 'Self-test failed: the allowlist matches a project board outside spaarke-dev.' }
     if (Test-UnverifiableUrl 'https://github.com/spaarke-dev/spaarke') { throw 'Self-test failed: the allowlist matches a non-project spaarke-dev URL.' }
+    # Local dev servers: unverifiable, never requested. Must not match a real host that merely contains "localhost".
+    foreach ($u in 'http://localhost:5173/', 'http://127.0.0.1:8080/x', 'http://[::1]:3000', 'http://app.localhost/') {
+        if (-not (Test-IsLocalDevUrl $u)) { throw "Self-test failed (must-fire): $u was not recognised as a local dev server." }
+    }
+    foreach ($u in 'https://localhost.example.com/', 'https://example.com/localhost', 'https://learn.microsoft.com/') {
+        if (Test-IsLocalDevUrl $u) { throw "Self-test failed (must-not-fire): $u was treated as a local dev server and would never be checked." }
+    }
+    # A redirect to an app link (vscode:) is a live host; any other NotSupportedException is not.
+    $appRedirect = [System.Management.Automation.ErrorRecord]::new(
+        [System.NotSupportedException]::new("The 'vscode' scheme is not supported."), 'selftest', 'NotImplemented', $null)
+    $otherNotSupported = [System.Management.Automation.ErrorRecord]::new(
+        [System.NotSupportedException]::new('Specified method is not supported.'), 'selftest', 'NotImplemented', $null)
+    $dnsFail = [System.Management.Automation.ErrorRecord]::new(
+        [System.Net.Http.HttpRequestException]::new('No such host is known.'), 'selftest', 'ConnectionError', $null)
+    if (-not (Test-IsAppSchemeRedirect $appRedirect)) { throw 'Self-test failed (must-fire): a redirect to a vscode: link was not recognised; VS Code install buttons would fail the run.' }
+    if (Test-IsAppSchemeRedirect $otherNotSupported) { throw 'Self-test failed (must-not-fire): an unrelated NotSupportedException was treated as a live app-link redirect.' }
+    if (Test-IsAppSchemeRedirect $dnsFail) { throw 'Self-test failed (must-not-fire): a DNS failure was treated as a live app-link redirect and would be hidden.' }
     # Timeout vs dead host: a timeout is retried and then unverifiable; DNS/TLS/refused stays broken.
     $timeout = [System.Management.Automation.ErrorRecord]::new(
         [System.Threading.Tasks.TaskCanceledException]::new('The request was canceled due to the configured HttpClient.Timeout of 10 seconds elapsing.', [System.TimeoutException]::new('timeout')),
@@ -465,7 +512,7 @@ foreach ($file in $mdFiles) {
             continue
         }
         $targets.Add($target)
-        if ($target -match '^https?://' -and -not (Test-UnverifiableUrl $target)) { [void]$distinctExternal.Add($target) }
+        if ($target -match '^https?://' -and -not (Test-UnverifiableUrl $target) -and -not (Test-IsLocalDevUrl $target)) { [void]$distinctExternal.Add($target) }
     }
     if ($targets.Count) { $fileLinks.Add([pscustomobject]@{ File = $file; Targets = $targets }) }
 }
@@ -483,7 +530,7 @@ if (-not $NoNetwork -and $checkThisRun.Count -gt 0) {
     [Array]::Sort($windowUrls, [StringComparer]::Ordinal)
     $deadline = [DateTime]::UtcNow.AddSeconds($ExternalBudgetSeconds)
     $fnDefs = @{}
-    foreach ($fn in 'Get-StatusVerdict', 'Get-ErrorStatusCode', 'Test-IsTimeoutError', 'Invoke-ExternalCheck') {
+    foreach ($fn in 'Get-StatusVerdict', 'Get-ErrorStatusCode', 'Test-IsTimeoutError', 'Test-IsAppSchemeRedirect', 'Invoke-ExternalCheck') {
         $fnDefs[$fn] = (Get-Item "function:$fn").ScriptBlock.ToString()
     }
     $phase = [Diagnostics.Stopwatch]::StartNew()
@@ -523,6 +570,10 @@ foreach ($entry in $fileLinks) {
                 # Private by design — never requested, always listed (EXTERNAL VERDICTS in the header).
                 $status = 'unverifiable'
                 $reason = 'private by design (allowlisted prefix)'
+            } elseif (Test-IsLocalDevUrl $target) {
+                # A local dev server - never requested (EXTERNAL VERDICTS in the header).
+                $status = 'unverifiable'
+                $reason = 'local dev server (only the reader''s machine can answer)'
             } elseif ($externalCache.ContainsKey($target)) {
                 # A repeated URL is answered from the cache and does not count against the cap.
                 $cached = $externalCache[$target]

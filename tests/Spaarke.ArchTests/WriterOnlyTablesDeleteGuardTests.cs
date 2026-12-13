@@ -55,6 +55,15 @@ public class WriterOnlyTablesDeleteGuardTests
         (typeof(Sprk.Bff.Api.Services.Communication.MessageAttachmentMaterializer), "CompensateAsync",
             "Rolls back the sprk_document row THIS MaterializeAsync call just created when its link-row create fails; the table is the "
             + "literal \"sprk_document\" (messaging-communication-app-r4, #3924)."),
+        (typeof(Sprk.Bff.Api.Services.Communication.MessageAttachmentMaterializer), "UndoAsync",
+            "Undoes one attachment THIS Message send stored when the send fails after its materialize step: the literal "
+            + "\"sprk_communicationattachment\" link row, then CompensateAsync's sprk_document (messaging-communication-app-r4, #4114)."),
+        (typeof(Sprk.Bff.Api.Services.Communication.CommunicationService), "UndoUnreadableMessageAsync",
+            "Removes the sprk_communication row THIS Message send just created, when it was filed under no record and joined no "
+            + "thread, so nobody could read it; the table is the literal \"sprk_communication\" (messaging-communication-app-r4, #4114)."),
+        (typeof(Sprk.Bff.Api.Services.Communication.ThreadResolver), "DeleteUnfiledDirectThreadAsync",
+            "Removes the Direct sprk_communicationthread THIS resolve call just created when filing the message into it failed; the "
+            + "table is the literal \"sprk_communicationthread\" (messaging-communication-app-r4, #4114)."),
         (typeof(Sprk.Bff.Api.Services.Ai.Membership.MembershipJunctionUpdater), "HandleAsync",
             "Removes rows of its own junction table (JunctionEntityLogicalName)."),
         (typeof(Sprk.Bff.Api.Services.Finance.Files.StoredFileReconcileJob), "DeleteRowAsync",

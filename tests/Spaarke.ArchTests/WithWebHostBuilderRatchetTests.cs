@@ -146,18 +146,8 @@ public sealed class WithWebHostBuilderRatchetTests
         // Citation: ADR-038 Amendment A1; spec FR-12.
         ["tests/integration/contract/Api/Documents/DocumentEmailIdentityStandaloneAttachmentsContractTests.cs"] = (1, "031"),
 
-        // Reason: CreateClientWithTid and CreateAuthenticatedTenantClientWithInsightsAskBindings vary the caller's claims and the
-        // routing service per test (P2: 21 tests, 21 hosts).
-        // Citation: ADR-038 Amendment A1; spec FR-12.
-        ["tests/integration/contract/Api/Insights/InsightEndpointsContractTests.cs"] = (2, "030"),
 
-        // Reason: CreateClientWithTid varies the caller's tid claim per test (P2).
-        // Citation: ADR-038 Amendment A1; spec FR-12.
-        ["tests/integration/contract/Api/Insights/InsightsAssistantEndpointContractTests.cs"] = (1, "030"),
 
-        // Reason: CreateClientWithTid varies the caller's tid claim per test (P2).
-        // Citation: ADR-038 Amendment A1; spec FR-12.
-        ["tests/integration/contract/Api/Insights/InsightsSearchEndpointContractTests.cs"] = (1, "030"),
 
         // Reason: two tests add a per-test capturing logger provider with a derived host (log capture, P2).
         // Citation: ADR-038 Amendment A1; spec FR-12.
@@ -175,18 +165,12 @@ public sealed class WithWebHostBuilderRatchetTests
         // Citation: ADR-038 Amendment A1; spec FR-12.
         ["tests/integration/contract/Api/Mcp/Portfolio/GetPortfolioToolTests.cs"] = (1, "036"),
 
-        // Reason: CreateClientWithClaims varies the caller's tid claim per test (P2).
-        // Citation: ADR-038 Amendment A1; spec FR-12.
-        ["tests/integration/contract/Api/Memory/PinnedMemoryEndpointsContractTests.cs"] = (1, "033"),
 
 
 
 
 
 
-        // Reason: CreateSummaryReaderClient() swaps IAccessDataSource with a derived host per test (P3).
-        // Citation: ADR-038 Amendment A1; spec FR-12.
-        ["tests/integration/contract/Integration/Workspace/WorkspaceEndpointsContractTests.cs"] = (1, "033"),
 
         // Reason: SaveAVersionAsync(caller) swaps ICallerSystemUserResolver with a derived host per call (P3).
         // Citation: ADR-038 Amendment A1; spec FR-12.
@@ -209,11 +193,6 @@ public sealed class WithWebHostBuilderRatchetTests
         ["tests/integration/data-mutation/ExternalAccess/SecureChildTransitionTests.cs"] = (2, "040"),
 
 
-        // Reason: deferred to task 032 (not FR-05): TheIdentityRoute_ReportsEachAttachmentSavedOnItsOwn_UnderTheAttachmentsOwnFileName
-        // builds the identity route's host with IdentityHost(..), a derived host of DocumentIdentityTestWebAppFactory, which has no shared
-        // mode until task 032 converts the Api.Documents identity classes. The class's save tests share one host (task 014).
-        // Citation: ADR-038 Amendment A1; spec FR-12.
-        ["tests/integration/data-mutation/OfficeVersionSave/OfficeAttachmentSaveNamingTests.cs"] = (1, "032"),
 
 
 

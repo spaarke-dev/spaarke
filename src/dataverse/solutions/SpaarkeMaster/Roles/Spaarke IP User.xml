@@ -1,0 +1,65 @@
+﻿<?xml version="1.0" encoding="utf-8"?>
+<Role id="{a1d8bbef-8a68-4347-818d-8862cf87c755}" name="Spaarke IP User" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
+  <IsCustomizable>1</IsCustomizable>
+  <IsAutoAssigned>0</IsAutoAssigned>
+  <Description>IP User (spaarke-ip-module-r1 task 014, FR-27): create, read, write, append and append-to on the IP record tables (Deep, as Spaarke Core User holds on sprk_matter), read on the IP reference tables. People get it by joining the owner team Spaarke IP Users; never on a default team.</Description>
+  <RolePrivileges>
+    <RolePrivilege name="prvAppendsprk_ipdesignitem" level="Deep" />
+    <RolePrivilege name="prvAppendsprk_ipfamily" level="Deep" />
+    <RolePrivilege name="prvAppendsprk_ipinventor" level="Deep" />
+    <RolePrivilege name="prvAppendsprk_ipinventorlink" level="Deep" />
+    <RolePrivilege name="prvAppendsprk_ipownership" level="Deep" />
+    <RolePrivilege name="prvAppendsprk_ipright" level="Deep" />
+    <RolePrivilege name="prvAppendsprk_iprightlink" level="Deep" />
+    <RolePrivilege name="prvAppendsprk_iptrademarkclass" level="Deep" />
+    <RolePrivilege name="prvAppendTosprk_CountryRegion_Ref" level="Global" />
+    <RolePrivilege name="prvAppendTosprk_ipdesignitem" level="Deep" />
+    <RolePrivilege name="prvAppendTosprk_ipfamily" level="Deep" />
+    <RolePrivilege name="prvAppendTosprk_ipfilingtype_ref" level="Global" />
+    <RolePrivilege name="prvAppendTosprk_ipinventor" level="Deep" />
+    <RolePrivilege name="prvAppendTosprk_ipinventorlink" level="Deep" />
+    <RolePrivilege name="prvAppendTosprk_ipownership" level="Deep" />
+    <RolePrivilege name="prvAppendTosprk_ipright" level="Deep" />
+    <RolePrivilege name="prvAppendTosprk_iprightlink" level="Deep" />
+    <RolePrivilege name="prvAppendTosprk_ipstage_ref" level="Global" />
+    <RolePrivilege name="prvAppendTosprk_iptrademarkclass" level="Deep" />
+    <RolePrivilege name="prvCreateSharePointData" level="Global" />
+    <RolePrivilege name="prvCreatesprk_ipdesignitem" level="Deep" />
+    <RolePrivilege name="prvCreatesprk_ipfamily" level="Deep" />
+    <RolePrivilege name="prvCreatesprk_ipinventor" level="Deep" />
+    <RolePrivilege name="prvCreatesprk_ipinventorlink" level="Deep" />
+    <RolePrivilege name="prvCreatesprk_ipownership" level="Deep" />
+    <RolePrivilege name="prvCreatesprk_ipright" level="Deep" />
+    <RolePrivilege name="prvCreatesprk_iprightlink" level="Deep" />
+    <RolePrivilege name="prvCreatesprk_iptrademarkclass" level="Deep" />
+    <RolePrivilege name="prvReadPluginAssembly" level="Global" />
+    <RolePrivilege name="prvReadPluginType" level="Global" />
+    <RolePrivilege name="prvReadSdkMessage" level="Global" />
+    <RolePrivilege name="prvReadSdkMessageProcessingStep" level="Global" />
+    <RolePrivilege name="prvReadSdkMessageProcessingStepImage" level="Global" />
+    <RolePrivilege name="prvReadSharePointData" level="Global" />
+    <RolePrivilege name="prvReadSharePointDocument" level="Global" />
+    <RolePrivilege name="prvReadsprk_CountryRegion_Ref" level="Global" />
+    <RolePrivilege name="prvReadsprk_ipclosedreason_ref" level="Global" />
+    <RolePrivilege name="prvReadsprk_ipdesignitem" level="Deep" />
+    <RolePrivilege name="prvReadsprk_ipfamily" level="Deep" />
+    <RolePrivilege name="prvReadsprk_ipfilingtype_ref" level="Global" />
+    <RolePrivilege name="prvReadsprk_ipinventor" level="Deep" />
+    <RolePrivilege name="prvReadsprk_ipinventorlink" level="Deep" />
+    <RolePrivilege name="prvReadsprk_iplinktype_ref" level="Global" />
+    <RolePrivilege name="prvReadsprk_ipownership" level="Deep" />
+    <RolePrivilege name="prvReadsprk_ipright" level="Deep" />
+    <RolePrivilege name="prvReadsprk_iprightlink" level="Deep" />
+    <RolePrivilege name="prvReadsprk_ipstage_ref" level="Global" />
+    <RolePrivilege name="prvReadsprk_iptrademarkclass" level="Deep" />
+    <RolePrivilege name="prvWriteSharePointData" level="Global" />
+    <RolePrivilege name="prvWritesprk_ipdesignitem" level="Deep" />
+    <RolePrivilege name="prvWritesprk_ipfamily" level="Deep" />
+    <RolePrivilege name="prvWritesprk_ipinventor" level="Deep" />
+    <RolePrivilege name="prvWritesprk_ipinventorlink" level="Deep" />
+    <RolePrivilege name="prvWritesprk_ipownership" level="Deep" />
+    <RolePrivilege name="prvWritesprk_ipright" level="Deep" />
+    <RolePrivilege name="prvWritesprk_iprightlink" level="Deep" />
+    <RolePrivilege name="prvWritesprk_iptrademarkclass" level="Deep" />
+  </RolePrivileges>
+</Role>

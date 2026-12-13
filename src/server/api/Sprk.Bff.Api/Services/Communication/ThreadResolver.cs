@@ -188,15 +188,25 @@ public sealed class ThreadResolver : IThreadResolver
 
             // CREATE — a thin thread anchored to the message's resolved regarding (ADR-024 reuse).
             var (threadId, anchor) = await CreateThreadAsync(request, ct);
-            await strategy.OnThreadCreatedAsync(threadId, request, ct);
             // #1629: the grant audience is what this create wrote — the message's own regarding, or Direct.
             var created = AssignmentFor(threadId, anchor) ?? ThreadAssignment.Direct(threadId);
-            // Task 054: a Direct message's two participants land in the write that files it into the new Direct thread.
-            await AssignThreadAsync(
-                request.CommunicationId, threadId,
-                await DirectFilingColumnsAsync(_entityService, _recordShares, request.CommunicationId, created,
-                    _logger, ct),
-                ct);
+            try
+            {
+                await strategy.OnThreadCreatedAsync(threadId, request, ct);
+                // Task 054: a Direct message's two participants land in the write that files it into the new Direct thread.
+                await AssignThreadAsync(
+                    request.CommunicationId, threadId,
+                    await DirectFilingColumnsAsync(_entityService, _recordShares, request.CommunicationId, created,
+                        _logger, ct),
+                    ct);
+            }
+            catch (Exception) when (anchor is null)
+            {
+                // #4114: a new Direct thread the message was not filed into holds nothing, yet it is owned by its creator and
+                // listed in their threads; a send that fails here is retried, and each retry would leave another empty thread.
+                await DeleteUnfiledDirectThreadAsync(threadId, request);
+                throw;
+            }
             _logger.LogInformation(
                 "Created thread {ThreadId} | CommunicationId: {CommunicationId}, Channel: {ChannelType}",
                 threadId, request.CommunicationId, request.ChannelType);
@@ -210,6 +220,27 @@ public sealed class ThreadResolver : IThreadResolver
                 "Thread resolution failed (non-fatal) | CommunicationId: {CommunicationId}, Channel: {ChannelType}",
                 request.CommunicationId, request.ChannelType);
             return null;
+        }
+    }
+
+    /// <summary>
+    /// #4114: deletes a Direct thread this resolver just created when filing the message into it failed. Best effort with
+    /// <see cref="CancellationToken.None"/> (the request may already be cancelled); a failed delete is logged as a Warning naming
+    /// the thread for cleanup and never replaces the original fault.
+    /// </summary>
+    private async Task DeleteUnfiledDirectThreadAsync(Guid threadId, ThreadResolutionRequest request)
+    {
+        try
+        {
+            await _entityService.DeleteAsync("sprk_communicationthread", threadId, CancellationToken.None);
+        }
+        catch (Exception deleteFailure)
+        {
+            _logger.LogWarning(
+                deleteFailure,
+                "New Direct thread {ThreadId} was not filed into and could not be deleted; it holds no message and is left for "
+                + "cleanup | CommunicationId: {CommunicationId}",
+                threadId, request.CommunicationId);
         }
     }
 
