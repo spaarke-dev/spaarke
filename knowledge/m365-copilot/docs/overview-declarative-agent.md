@@ -1,58 +1,107 @@
 ---
-source: https://learn.microsoft.com/en-us/microsoft-365/copilot/extensibility/overview-declarative-agent
-fetched: 2026-05-14
+source: https://learn.microsoft.com/en-us/plugins/overview-declarative-agent
+fetched: 2026-12-11
 ---
 
-# Declarative Agents for Microsoft 365 Copilot
+# Declarative agents for Microsoft 365 Copilot | Microsoft Learn
 
-Declarative agents enable you to customize Microsoft 365 Copilot to help you meet the unique business needs of your users. When you build a declarative agent, you provide the instructions, actions, and knowledge to tailor Copilot for your business scenarios. Declarative agents run on the same orchestrator, foundation models, and trusted AI services that power Microsoft 365 Copilot. By building declarative agents, you can optimize collaboration, increase productivity, and streamline workflows in your organization.
+Declarative agents provide a goal-directed conversational experience that's powered by Microsoft 365 Copilot. You define the agent's purpose, instructions, knowledge, and supported actions to address a business scenario.
 
-With declarative agents, you can establish consistent, personalized experiences and automate intricate processes, ranging from team onboarding to efficient resolution of customer issues. You can also add capabilities to your agent to unlock more functionality for your users.
+A declarative agent can be one component of a plugin. For how agents fit with skills, tools, and other capabilities, see [Plugins for Microsoft 365 Copilot](https://learn.microsoft.com/en-us/plugins/overview).
 
-> Note: For information about the two approaches to building agents for Microsoft 365 Copilot, see "Agents for Microsoft 365 Copilot" (`agents-overview`).
+Choose a declarative agent when users need a dedicated conversational experience with behavior and capabilities tailored to a specific outcome. You don't need to create an agent when an existing Microsoft experience or approved agent can use the selected skills, connectors, or tools.
 
-## Tailor declarative agents for your scenario
+> **Note**
+For information about the two approaches to building agents for Microsoft 365 Copilot, see [Agents for Microsoft 365 Copilot](https://learn.microsoft.com/en-us/plugins/agents-overview).
 
-Declarative agents are powered by Microsoft 365 Copilot. They use the same scalable infrastructure and platform but are scoped to meet your specific business needs. The following examples illustrate possible use cases for your agents:
+## Decide whether you need a declarative agent
 
-- **Employee IT self-help with enhanced knowledge** — Imagine a world where your employees can resolve their technical issues without relying on the internal IT help desk. You can streamline and simplify IT workflows by building a declarative agent to expedite resolution of common issues. This specialized agent draws from internal knowledge stored in SharePoint sites to provide employees fast and effective assistance, while reducing costs for the organization.
-- **Real-time customer support with seamless system integrations** — Assume having a support team dedicated to providing customer support while also monitoring customers' live order status. You can increase the support team's productivity by enhancing your existing process with a declarative agent that seamlessly integrates with a plugin for the order management system to access and provide real-time order updates to customers.
+Consider a declarative agent when the solution requires:
 
-## Explore the benefits of declarative agents
+- A named conversational experience for a defined audience and outcome.
+- Instructions and constraints that apply consistently across conversations.
+- Curated knowledge sources for grounding.
+- Actions, skills, connectors, or MCP-based capabilities selected for the scenario.
+- Conversation starters and metadata that help users understand what the agent does.
 
-Some of the core benefits of using declarative agents as part of your business processes include:
+For example, an employee-support agent can use approved organizational knowledge to answer common questions. A customer-support agent can combine instructions and knowledge with an external capability that retrieves current order information.
 
-- **Familiar UI** — Declarative agents use the same friendly UI within Microsoft 365 Copilot. Users can adopt and engage with agents tailored to their business scenarios that look and feel like Microsoft 365 Copilot.
-- **Enhanced enterprise knowledge** — Similar to Microsoft 365 Copilot, declarative agents can also use enterprise data from Microsoft 365 Copilot connectors and SharePoint files. By applying existing enterprise knowledge and the familiar Copilot interface, you can streamline workflows and make it easier for users to engage with data within the organization.
-- **Seamless integration with plugins** — Enterprises can extend declarative agents by using plugins to retrieve data and run tasks on external systems. Declarative agents can use multiple plugins at the same time.
-- **Prioritized security, privacy, and compliance** — Declarative agents are built on a secure foundation and inherit all data protections provided by Microsoft 365 Copilot. Enterprise admins have visibility into and control over the distribution of declarative agents within their tenant via the Microsoft 365 admin center console.
+ *(image not included in this snapshot: A diagram that shows two scenarios of declarative agents mentioned in the article.)*
 
-Users engage with declarative agents within the Microsoft 365 Copilot UI or within the Copilot experiences in Teams, Word, and PowerPoint.
+An agent might not be the right component when:
 
-Users can select declarative agents from the right pane in Copilot. They can then view the conversation starters provided, or they can ask the agent what it can do, and then they can use prompts related to the purpose of the agent.
+- Users already work in a supported experience that can use the required capability directly.
+- An existing approved agent meets the outcome and can be configured or extended.
+- The solution requires complete control of the orchestration, model, hosting, or user interface. In that case, compare [declarative and custom engine agents](https://learn.microsoft.com/en-us/plugins/agents-overview).
 
-## Building declarative agents
+For detailed fit and limitation guidance, see [Declarative agent architecture](https://learn.microsoft.com/en-us/plugins/declarative-agent-architecture).
 
-The following are the core elements of a declarative agent app package:
+## Understand what the agent contributes
 
-- **App manifest** — Describes how your app is configured, including its capabilities, required resources, and other important attributes.
-- **App icons** — The app package requires a color and outline icon for your declarative agents.
-- **Declarative agents manifest** — Describes how your declarative agent is configured, including its required fields, capabilities, conversation starters, and actions.
-- **Plugin manifest (optional)** — Describes how your plugin is configured, including its required fields and capabilities.
+You define a declarative agent by configuration that describes:
 
-You can use your tool of choice to create a declarative agent app package. To get started, choose from among the following tools:
+- **Identity and behavior**: The agent's name, purpose, instructions, conversation starters, constraints, and visual representation.
+- **Knowledge**: The approved information sources that ground responses.
+- **Capabilities**: The actions, skills, connectors, or tools the agent can use.
+- **Host and distribution metadata**: The information required to surface the agent in supported Microsoft experiences.
 
-- Microsoft 365 Agents Toolkit (`https://aka.ms/M365AgentsToolkit`)
-- Copilot Studio
-- Microsoft 365 Copilot (Agent Builder)
-- SharePoint
+Users engage with declarative agents in Microsoft 365 Copilot and supported Microsoft 365 apps.
 
-For more information about how to choose the right tool for your scenarios, see "Choose the right tool to build your declarative agent" (`declarative-agent-tool-comparison`).
+ *(image not included in this snapshot: Screenshots that show declarative agents running in Microsoft 365 Copilot.)*
 
-## Responsible AI
+## Decide whether to build or reuse
 
-Declarative agents must pass validation checks for Responsible AI (RAI). For information about RAI validation, see "Responsible AI validation checks" (`rai-validation`).
+Before you build an agent:
+
+- Review agents that are already approved for the target users and experiences.
+- Determine whether you can reuse, copy, configure, or extend an existing agent.
+- Confirm who owns the agent instructions, knowledge, connections, and support.
+- Identify any gaps that require a new agent.
+
+If you reuse an agent, confirm that its owner supports the intended users, data, capabilities, sharing scope, and lifecycle.
+
+## Record agent dependencies
+
+As you decide whether to build or reuse an agent, note:
+
+- Target users, outcome, and Microsoft experiences.
+- Instructions, knowledge sources, and conversation requirements.
+- Required skills, connectors, actions, or MCP-based capabilities.
+- Identity, permissions, consent, and data boundaries.
+- Availability, language, licensing, and environment requirements.
+- Owner, support contact, and success measures.
+
+After you decide to build or reuse an agent, [choose development tools](https://learn.microsoft.com/en-us/plugins/choose-plugin-development-tools).
 
 ## National cloud support
 
-Limited support for declarative agents is available for Microsoft 365 Government tenants. Support is currently available for Government Community Cloud (GCC) tenants.
+Declarative agent support for [Microsoft 365 Government](https://www.microsoft.com/microsoft-365/government) tenants varies by cloud:
+
+- **Government Community Cloud (GCC)**: Full declarative agent support is available.
+- **Government Community Cloud High (GCCH)**: Pro-code agents built with Microsoft 365 Agents Toolkit are supported. Agent Builder is also now available in GCCH.
+- **Department of Defense (DoD)**: Limited support - only pro-code agents built with Microsoft 365 Agents Toolkit are supported. Agent Builder isn't available for declarative agents in DoD.
+
+## Related content
+
+- [Choose capabilities for your plugin](https://learn.microsoft.com/en-us/plugins/choose-plugin-components)
+- [Declarative agent architecture](https://learn.microsoft.com/en-us/plugins/declarative-agent-architecture)
+- [Declarative agents FAQ](https://learn.microsoft.com/en-us/plugins/transparency-faq-declarative-agent)
+- [Choose development tools for your plugin](https://learn.microsoft.com/en-us/plugins/choose-plugin-development-tools)
+- [Build agents with Agent Builder](https://learn.microsoft.com/en-us/plugins/agent-builder-build-agents)
+- [Build agents with Work IQ Dev Tools (recommended for supported pro-code scenarios)](https://aka.ms/wiqd/docs)
+- [Responsible AI validation checks](https://learn.microsoft.com/en-us/plugins/responsible-ai-validation)
+
+---
+
+## Feedback
+
+ Was this page helpful?
+         No
+
+ Need help with this topic?
+
+ Want to try using Ask Learn to clarify or guide you through this topic?
+
+---
+
+-   Last updated on  2026-11-16

@@ -1,7 +1,7 @@
 # Project Plan: MDA Dark Mode Theme R3
 
 > **Last Updated**: 2026-11-29
-> **Status**: Ready for Tasks
+> **Status**: Complete (2026-12-11)
 > **Spec**: `spec.md` · **Design**: `design.md`
 
 ---
@@ -128,59 +128,59 @@ Wrap-up: 090
 
 ## 4. Phase Breakdown
 
-### Phase 0: Evidence and spikes
+### Phase 0: Evidence and spikes ✅
 **Objectives**: settle the unknowns that decide phases 4 and 6, and the #3360 cause.
 **Deliverables**:
-- [ ] `notes/spikes/event-wizard-palette.md` (FR-01)
-- [ ] ApplicationRibbon export in source (FR-02)
-- [ ] `notes/spikes/spike-a-form-host.md` with 6 answers and a verdict (FR-03)
-- [ ] `notes/spikes/spike-b-template-ribbon.md` (FR-04)
+- [x] `notes/spikes/event-wizard-palette.md` (FR-01)
+- [x] ApplicationRibbon export in source (FR-02)
+- [x] `notes/spikes/spike-a-form-host.md` with 6 answers and a verdict (FR-03)
+- [x] `notes/spikes/spike-b-template-ribbon.md` (FR-04)
 
 **Inputs**: dev access, owner go for spike imports. **Outputs**: verdicts that gate FR-18, FR-20, FR-21 and FR-22.
 
-### Phase 1: Shared-library visual fixes
+### Phase 1: Shared-library visual fixes ✅
 **Deliverables**:
-- [ ] `WizardStepHeader`, with the 5 broken steps migrated (FR-05)
-- [ ] `color-scheme` on every shared resolution path (FR-06)
-- [ ] Canonical thin scrollbars on the listed scrollers (FR-07)
-- [ ] Tokens at the listed hard-coded sites (FR-08)
+- [x] `WizardStepHeader`, with the 5 broken steps migrated (FR-05)
+- [x] `color-scheme` on every shared resolution path (FR-06)
+- [x] Canonical thin scrollbars on the listed scrollers (FR-07)
+- [x] Tokens at the listed hard-coded sites (FR-08)
 
-### Phase 2: Theme module
+### Phase 2: Theme module ✅
 **Deliverables**:
-- [ ] ADR-006 revision 2.2: the named `sprk_ThemeMenu.js` allowance, concise and full, merged in task 020's PR (FR-23, ADR Tensions row 2)
-- [ ] `ThemePreference = 'light' | 'dark'`; Auto gone from all UI (FR-09)
-- [ ] One resolution rule (FR-10)
-- [ ] `useTheme({ webApi, userId })` sync, wired in the Console and LegalWorkspace; ribbon persists before reload (FR-11)
-- [ ] `applyMdaTheme` as the single routine, MDA-only; `sprk_ThemeMenu.js` parity test (FR-12)
-- [ ] Guarded storage, GUID check, stray detectors folded (FR-13)
-- [ ] Header logo black in Light, white in Dark (FR-26)
+- [x] ADR-006 revision 2.2: the named `sprk_ThemeMenu.js` allowance, concise and full, merged in task 020's PR (FR-23, ADR Tensions row 2)
+- [x] `ThemePreference = 'light' | 'dark'`; Auto gone from all UI (FR-09)
+- [x] One resolution rule (FR-10)
+- [x] `useTheme({ webApi, userId })` sync, wired in the Console and LegalWorkspace; ribbon persists before reload (FR-11)
+- [x] `applyMdaTheme` as the single routine, MDA-only; `sprk_ThemeMenu.js` parity test (FR-12)
+- [x] Guarded storage, GUID check, stray detectors folded (FR-13)
+- [x] Header logo black in Light, white in Dark (FR-26)
 
-### Phase 3: Surfaces that bypass the module
+### Phase 3: Surfaces that bypass the module ✅
 **Deliverables**:
-- [ ] DocumentUploadWizard on `useWizardPageBootstrap`; `spaarke_theme` gone (FR-14)
-- [ ] No `prefers-color-scheme` outside the Office add-ins (FR-15)
-- [ ] `usePcfTheme` in `pcf-safe`, adopted by 8 PCFs (FR-16)
-- [ ] VisualHost "+" titles (FR-17)
+- [x] DocumentUploadWizard on `useWizardPageBootstrap`; `spaarke_theme` gone (FR-14)
+- [x] No `prefers-color-scheme` outside the Office add-ins (FR-15)
+- [x] `usePcfTheme` in `pcf-safe`, adopted by 8 PCFs (FR-16)
+- [x] VisualHost "+" titles (FR-17)
 
-### Phase 4: Theme switch reach
+### Phase 4: Theme switch reach ✅
 **Deliverables**:
-- [ ] Single ribbon definition and its dry-run/-Apply/-Verify script; stale sources removed (FR-18)
-- [ ] Dev import (owner go), RibbonDiff re-export
-- [ ] `ThemeToggle` on every full-page code page; none when embedded (FR-19)
+- [x] Single ribbon definition and its dry-run/-Apply/-Verify script; stale sources removed (FR-18)
+- [x] Dev import (owner go), RibbonDiff re-export
+- [x] `ThemeToggle` on every full-page code page; none when embedded (FR-19)
 
-### Phase 5: Guards, rules and records
+### Phase 5: Guards, rules and records ✅
 **Deliverables**:
-- [ ] Source-scan guards with must-fire controls and baselines (FR-24)
-- [ ] One theme rule statement; pattern files, ADR-021 table and docs aligned (FR-23)
-- [ ] r2 status correction (FR-25)
+- [x] Source-scan guards with must-fire controls and baselines (FR-24)
+- [x] One theme rule statement; pattern files, ADR-021 table and docs aligned (FR-23)
+- [x] r2 status correction (FR-25)
 
-### Phase 6: Record launches in `SprkModal` (conditional on FR-03 passing)
+### Phase 6: Record launches in `SprkModal` (conditional on FR-03 passing) ✅
 **Deliverables**:
-- [ ] Form-level host mounting `InAppWizardHost` (FR-20)
-- [ ] Ribbon scripts and VisualHost "+" route in-app, with a `navigateTo` fallback (FR-20)
-- [ ] ADR-006 revision 2.3 (form host), concise and full (FR-23, ADR Tensions row 1)
-- [ ] Home-grid "New" decision recorded and implemented (FR-21)
-- [ ] Fluent pin, only if FR-01 shows drift (FR-22)
+- [x] Form-level host mounting `InAppWizardHost` (FR-20)
+- [x] Ribbon scripts and VisualHost "+" route in-app, with a `navigateTo` fallback (FR-20)
+- [x] ADR-006 revision 2.3 (form host), concise and full (FR-23, ADR Tensions row 1)
+- [x] Home-grid "New" decision recorded and implemented (FR-21)
+- [x] ~~Fluent pin, only if FR-01 shows drift (FR-22)~~ — not needed: no drift (task 064 cancelled by its own rule)
 
 ## 5. Dependencies
 
@@ -208,13 +208,13 @@ Wrap-up: 090
 ## 7. Acceptance Criteria
 
 ### Technical Acceptance
-- [ ] Spec Success Criteria 1–10 met, each by its stated verification method.
-- [ ] No hex/rgb/named colour in changed UI; no `prefers-color-scheme` outside the Office add-ins; no `spaarke_theme`.
-- [ ] Every changed PCF under 5 MB on platform React; every bundling consumer rebuilt and deployed to dev.
+- [x] Spec Success Criteria 1–10 met, each by its stated verification method.
+- [x] No hex/rgb/named colour in changed UI; no `prefers-color-scheme` outside the Office add-ins; no `spaarke_theme`.
+- [x] Every changed PCF under 5 MB on platform React; every bundling consumer rebuilt and deployed to dev.
 
 ### Business Acceptance
-- [ ] A user on any main page can switch the theme, and every Spaarke surface follows it.
-- [ ] Record-launched wizards look the same as Console-launched ones (if spike A passed).
+- [x] A user on any main page can switch the theme, and every Spaarke surface follows it.
+- [x] Record-launched wizards look the same as Console-launched ones (if spike A passed).
 
 ## 8. Risk Register
 

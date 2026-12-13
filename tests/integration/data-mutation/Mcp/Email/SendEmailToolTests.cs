@@ -4,7 +4,7 @@
 // ADR-045). KEEP path: data-mutation.
 //
 // WHAT RUNS: the tool's RunAsync over the REAL send authorization (CommunicationRecordAuthorizationFilter.AuthorizeSendAsCallerAsync), the REAL
-// McpIdempotency over the REAL in-memory ITenantCache (atomic lock, #3231), the REAL CommunicationService.SendAsync and the REAL matter-document
+// McpIdempotency over the host's in-memory ITenantCache double (InMemoryTenantCache: atomic set-if-absent as in #3231, cleared per test), the REAL CommunicationService.SendAsync and the REAL matter-document
 // read, on the send route's contract host (EmailToolsWorld over CommunicationRecordAuthorizationHost). Substituted, as in that host (ADR-038
 // module boundaries): the channel sender (EmailSender records what would go out; no Graph), the access data sources and the matter's documents.
 // A case that needs the service to fail (a 4xx refusal, a 5xx, a transport fault, a call held in flight) sets EmailToolsWorld.SendThrough; the

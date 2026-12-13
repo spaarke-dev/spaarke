@@ -10,6 +10,7 @@ using Sprk.Bff.Api.Services.Ai.Context;
 using Sprk.Bff.Api.Services.Dataverse;
 using Sprk.Bff.Api.Tests.Api.Office;
 using Sprk.Bff.Api.Tests.TestInfrastructure;
+using Sprk.Bff.Api.Tests.TestInfrastructure.SharedHost;
 using Xunit;
 using EntityReference = Microsoft.Xrm.Sdk.EntityReference;
 
@@ -36,7 +37,16 @@ namespace Sprk.Bff.Api.Tests.Integration.DataMutation.CreatorPerson;
 /// </remarks>
 [Trait("status", "task-133-uac-r2")]
 public class RecordCreatorPersonStampTests
+    : SharedHostTest<OfficeQuickCreateSharedHost>, IClassFixture<OfficeQuickCreateSharedHost>
 {
+    // bff-test-host-sharing-r1 task 034: one host for the class (the quick-create factory's shared mode, task 020); the fixture starts
+    // every test from the defaults a new factory had (fresh mocks and caller doubles, the three default privileges, a fresh ownership
+    // double, empty caches), so a test arranges through `factory` exactly as it did with a host of its own.
+    public RecordCreatorPersonStampTests(OfficeQuickCreateSharedHost fixture)
+        : base(fixture)
+    {
+    }
+
     private static readonly Guid Caller = OfficeQuickCreateWorld.FieldsCaller;
     private static readonly Guid BusinessUnit = OfficeQuickCreateWorld.FieldsBusinessUnit;
     private static readonly Guid SourceProject = OfficeQuickCreateWorld.ContractSourceProject;
@@ -55,7 +65,7 @@ public class RecordCreatorPersonStampTests
     [MemberData(nameof(MatterAndProject))]
     public async Task OfficeQuickCreate_RecordsTheCallerAsTheCreatorPerson(string type)
     {
-        using var factory = new OfficeQuickCreateTestWebAppFactory();
+        var factory = Fixture;
         ArrangeResolvedCaller(factory);
         var created = CaptureCreate(factory, type);
 
@@ -79,7 +89,7 @@ public class RecordCreatorPersonStampTests
     public async Task OfficeQuickCreate_AMappingRuleCannotChooseTheCreatorPerson(string type)
     {
         var targetTable = type == "matter" ? "sprk_matter" : "sprk_project";
-        using var factory = new OfficeQuickCreateTestWebAppFactory();
+        var factory = Fixture;
         ArrangeResolvedCaller(factory);
         factory.AccessProbe
             .Setup(p => p.GetCallerRightsAsync(It.IsAny<string>(), "sprk_projects", SourceProject, It.IsAny<CancellationToken>()))

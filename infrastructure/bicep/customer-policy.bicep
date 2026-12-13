@@ -15,8 +15,8 @@
 //      resource-group ensure, a CreateOrUpdate before the template deploy) and customer.bicep adds them a moment
 //      later — an enforced "require a tag" would refuse that pre-create and fail H2a on every run.
 //   3. Only conditions infrastructure/bicep/customer.bicep already satisfies: the regions it deploys to
-//      (location westus2, openAiLocation westus3, contentSafetyLocation westus; ACS is `global`, which the
-//      allowed-locations built-in exempts), the tags it sets on its resource group (customer, environment, application,
+//      (location westus2, openAiLocation westus3, contentSafetyLocation westus), the tags it sets on its resource group
+//      (customer, environment, application,
 //      managedBy — never `component`, which it does not set), storage HTTPS-only + TLS 1.2
 //      (modules/storage-account.bicep), Key Vault RBAC + purge protection (modules/key-vault.bicep).
 //   4. Every assignment carries a non-compliance message naming what to fix.

@@ -3,10 +3,13 @@ using System.Net.Http.Json;
 using System.Text;
 using System.Text.Json;
 using FluentAssertions;
+using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
+using Spaarke.Dataverse;
+using Sprk.Bff.Api.Tests.TestInfrastructure.SharedHost;
 using Xunit;
 
 namespace Sprk.Bff.Api.Tests.Integration.Workspace;
@@ -31,9 +34,13 @@ namespace Sprk.Bff.Api.Tests.Integration.Workspace;
 ///   POST /api/workspace/matters/pre-fill   — Matter AI pre-fill (WorkspaceMatterEndpoints)
 /// </summary>
 [Trait("status", "repaired")]
-public class WorkspaceEndpointsContractTests : IClassFixture<WorkspaceTestFixture>
+public class WorkspaceEndpointsContractTests
+    : SharedHostTest<WorkspaceSharedHost>, IClassFixture<WorkspaceSharedHost>
 {
-    private readonly WorkspaceTestFixture _fixture;
+    // bff-test-host-sharing-r1 task 033: one host for the class. The caches are emptied before every test (so a test that needs the
+    // portfolio uncached just calls it), and the AI summary tests that need a caller who can Read every record set the
+    // access-data slot instead of building a host of their own.
+    private readonly WorkspaceSharedHost _fixture;
 
     // Shared JSON options matching the BFF API's default camelCase serialization
     private static readonly JsonSerializerOptions JsonOptions = new()
@@ -41,7 +48,8 @@ public class WorkspaceEndpointsContractTests : IClassFixture<WorkspaceTestFixtur
         PropertyNameCaseInsensitive = true
     };
 
-    public WorkspaceEndpointsContractTests(WorkspaceTestFixture fixture)
+    public WorkspaceEndpointsContractTests(WorkspaceSharedHost fixture)
+        : base(fixture)
     {
         _fixture = fixture;
     }
@@ -97,9 +105,8 @@ public class WorkspaceEndpointsContractTests : IClassFixture<WorkspaceTestFixtur
     [Fact]
     public async Task GetPortfolio_CalledTwice_SecondResponseReturnsCachedData()
     {
-        // Arrange: create a fresh factory scope to isolate cache state per test
-        using var factory = new WorkspaceTestFixture();
-        using var client = factory.CreateAuthenticatedClient();
+        // Arrange: the shared host's caches were emptied before this test, so the first call is the uncached one
+        using var client = _fixture.CreateAuthenticatedClient();
 
         // Act: call twice with same user identity
         var response1 = await client.GetAsync("/api/workspace/portfolio");
@@ -172,9 +179,8 @@ public class WorkspaceEndpointsContractTests : IClassFixture<WorkspaceTestFixtur
     [Fact]
     public async Task GetHealthMetrics_MetricsMatchPortfolioData()
     {
-        // Arrange: use isolated factory so cache is empty
-        using var factory = new WorkspaceTestFixture();
-        using var client = factory.CreateAuthenticatedClient();
+        // Arrange: the shared host's caches were emptied before this test, so the cache is empty
+        using var client = _fixture.CreateAuthenticatedClient();
 
         // Act: fetch both endpoints
         var portfolioResponse = await client.GetAsync("/api/workspace/portfolio");
@@ -693,16 +699,13 @@ public class WorkspaceEndpointsContractTests : IClassFixture<WorkspaceTestFixtur
     /// the service reads it. These cases cover the authorized caller, so this client's host answers "Read"
     /// for every record (the deny paths live in WorkspaceAiSummaryAuthorizationContractTests). Cases that
     /// are refused before any rights query (empty type / id, unsupported type) keep the shared client.
+    /// The host's access data is the registered one unless the test sets the slot, which this does for the rest of the test.
     /// </summary>
     private HttpClient CreateSummaryReaderClient()
     {
-        var reader = _fixture.WithWebHostBuilder(builder => builder.ConfigureTestServices(services =>
-        {
-            services.RemoveAll<Spaarke.Dataverse.IAccessDataSource>();
-            services.AddSingleton<Spaarke.Dataverse.IAccessDataSource>(Sprk.Bff.Api.Tests.Api.Ai.CallerAccessSeam.ReaderOfEverything());
-        }));
+        _fixture.AccessDataSource.Set(Sprk.Bff.Api.Tests.Api.Ai.CallerAccessSeam.ReaderOfEverything());
 
-        var client = reader.CreateClient(new WebApplicationFactoryClientOptions { AllowAutoRedirect = false });
+        var client = _fixture.CreateClient(new WebApplicationFactoryClientOptions { AllowAutoRedirect = false });
         client.DefaultRequestHeaders.Authorization =
             new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", WorkspaceTestConstants.TestBearerToken);
         return client;
@@ -1163,5 +1166,48 @@ public class WorkspaceEndpointsContractTests : IClassFixture<WorkspaceTestFixtur
         public string Narrative { get; set; } = string.Empty;
         public bool IsAiEnhanced { get; set; }
         public DateTimeOffset GeneratedAt { get; set; }
+    }
+}
+
+/// <summary>
+/// bff-test-host-sharing-r1 task 033: <see cref="WorkspaceTestFixture"/> in its shared-host mode, as the class fixture of
+/// <see cref="WorkspaceEndpointsContractTests"/> (a test class that derives from <c>SharedHostTest&lt;TFixture&gt;</c>).
+/// <c>new WorkspaceTestFixture()</c> stays a host of its own for every other consumer.
+/// </summary>
+/// <remarks>
+/// <para>Reset before every test (<see cref="SharedHostFixture.BeginTest"/>): the caches (<see cref="WorkspaceTestFixture.EnableSharedHost"/>)
+/// and the <see cref="AccessDataSource"/> slot.</para>
+/// <para><b><see cref="AccessDataSource"/> is an override slot, not an ordinary <see cref="Slot{T}"/>.</b> While it is unset the
+/// host resolves <see cref="IAccessDataSource"/> as its registration does (read in place with <see cref="RegisteredDefault.Of{T}"/>,
+/// never a hard-coded double): the old per-test host replaced it only for the AI summary tests that need a caller who can Read
+/// every record, and every other test ran on that default. Each test that sets it asserts a status only the swap produces
+/// (200, or the 400 that is reached only after the rights check), so a swap that did not take effect fails it.</para>
+/// </remarks>
+public sealed class WorkspaceSharedHost : WorkspaceTestFixture, ISharedHostFixture
+{
+    public WorkspaceSharedHost()
+    {
+        SharedHost = new SharedHostFixture(GetType());
+        EnableSharedHost(SharedHost);
+        AccessDataSource = SharedHost.CreateSlot<IAccessDataSource>();
+    }
+
+    /// <summary>The reset registry and overlap guard.</summary>
+    public SharedHostFixture SharedHost { get; }
+
+    /// <summary>Override: the caller's access data for the rest of the test (unset = the host's registered one).</summary>
+    public Slot<IAccessDataSource> AccessDataSource { get; }
+
+    protected override void ConfigureWebHost(IWebHostBuilder builder)
+    {
+        base.ConfigureWebHost(builder);
+        builder.ConfigureTestServices(services =>
+        {
+            // What the service resolved to without a swap, read from the registration in place before it is replaced.
+            var registered = RegisteredDefault.Of<IAccessDataSource>(services);
+
+            services.RemoveAll<IAccessDataSource>();
+            services.AddScoped(sp => AccessDataSource.IsSet ? AccessDataSource.Current : registered(sp));
+        });
     }
 }

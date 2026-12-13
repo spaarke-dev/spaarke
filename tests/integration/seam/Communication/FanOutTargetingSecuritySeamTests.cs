@@ -113,8 +113,8 @@ public sealed class FanOutTargetingSecuritySeamTests
         // Only the actual participant is in the junction; the external non-participant never appears.
         var sut = CreateService(new[] { SystemUserParticipant(internalParticipant) });
 
-        var recipients = await sut.GetEligibleRecipientsAsync(
-            Message(messageId, isInternalOnly: false), PrivateThread(threadId));
+        var recipients = (await sut.GetEligibleRecipientsAsync(
+            Message(messageId, isInternalOnly: false), PrivateThread(threadId))).Recipients;
 
         // A private thread under the deny-all default fans out to NOBODY (no active grants) — so the external
         // non-participant is certainly absent, and even the real participant is denied.
@@ -138,8 +138,8 @@ public sealed class FanOutTargetingSecuritySeamTests
             ContactParticipant(externalContact),   // external (contact)
         });
 
-        var recipients = await sut.GetEligibleRecipientsAsync(
-            Message(messageId, isInternalOnly: true), OpenThread(threadId));
+        var recipients = (await sut.GetEligibleRecipientsAsync(
+            Message(messageId, isInternalOnly: true), OpenThread(threadId))).Recipients;
 
         recipients.Should().NotContain(externalContact, "an internal-only message must never reach an external user");
         recipients.Should().Contain(internalUser, "an internal participant may receive an internal-only message");
@@ -160,8 +160,8 @@ public sealed class FanOutTargetingSecuritySeamTests
         // other record access. On a private thread the deny-all default then denies even the real participant.
         var sut = CreateService(new[] { SystemUserParticipant(messageParticipant) });
 
-        var recipients = await sut.GetEligibleRecipientsAsync(
-            Message(messageId, isInternalOnly: false), PrivateThread(threadId));
+        var recipients = (await sut.GetEligibleRecipientsAsync(
+            Message(messageId, isInternalOnly: false), PrivateThread(threadId))).Recipients;
 
         recipients.Should().NotContain(recordVisibleOutsider,
             "record visibility elsewhere never widens the message-grain candidate set");
@@ -183,8 +183,8 @@ public sealed class FanOutTargetingSecuritySeamTests
             SystemUserParticipant(internalUser),  // the one deliverable recipient
         });
 
-        var recipients = await sut.GetEligibleRecipientsAsync(
-            Message(messageId, isInternalOnly: false), OpenThread(threadId));
+        var recipients = (await sut.GetEligibleRecipientsAsync(
+            Message(messageId, isInternalOnly: false), OpenThread(threadId))).Recipients;
 
         recipients.Should().BeEquivalentTo(new[] { internalUser },
             "an unresolved external address resolves to no systemuserid → no recipient");
@@ -201,8 +201,8 @@ public sealed class FanOutTargetingSecuritySeamTests
 
         var sut = CreateService(new[] { SystemUserParticipant(internalUser) });
 
-        var recipients = await sut.GetEligibleRecipientsAsync(
-            Message(messageId, isInternalOnly: false), OpenThread(threadId));
+        var recipients = (await sut.GetEligibleRecipientsAsync(
+            Message(messageId, isInternalOnly: false), OpenThread(threadId))).Recipients;
 
         recipients.Should().ContainSingle().Which.Should().Be(internalUser,
             "the negative-access rules must not over-exclude a legitimate internal recipient");
@@ -226,8 +226,8 @@ public sealed class FanOutTargetingSecuritySeamTests
 
         // Message with NO sprk_isinternalonly attribute → the filter's IsInternalOnlyOrUnknown treats it as
         // internal-only for the non-internal candidate (fail closed, mirroring CommunicationAccessFilter).
-        var recipients = await sut.GetEligibleRecipientsAsync(
-            Message(messageId, isInternalOnly: null), OpenThread(threadId));
+        var recipients = (await sut.GetEligibleRecipientsAsync(
+            Message(messageId, isInternalOnly: null), OpenThread(threadId))).Recipients;
 
         recipients.Should().NotContain(externalContact,
             "an unreadable internal-only flag fails closed — the external candidate is excluded");
@@ -256,8 +256,8 @@ public sealed class FanOutTargetingSecuritySeamTests
             },
             externalSystemUsers: new[] { externalLicensedUser });
 
-        var recipients = await sut.GetEligibleRecipientsAsync(
-            Message(messageId, isInternalOnly: true), OpenThread(threadId));
+        var recipients = (await sut.GetEligibleRecipientsAsync(
+            Message(messageId, isInternalOnly: true), OpenThread(threadId))).Recipients;
 
         recipients.Should().NotContain(externalLicensedUser,
             "an external-licensed systemuser must NOT receive an internal-only message — the fix consults sprk_isexternal, not record type");
@@ -294,8 +294,8 @@ public sealed class FanOutTargetingSecuritySeamTests
             },
             flags);
 
-        var recipients = await sut.GetEligibleRecipientsAsync(
-            Message(Guid.NewGuid(), isInternalOnly: true), OpenThread(Guid.NewGuid()));
+        var recipients = (await sut.GetEligibleRecipientsAsync(
+            Message(Guid.NewGuid(), isInternalOnly: true), OpenThread(Guid.NewGuid()))).Recipients;
 
         recipients.Should().BeEquivalentTo(new[] { blankFlagUser, falseFlagUser },
             "a blank sprk_isexternal is internal (round 67); a stored true and an unknown systemuser are external");

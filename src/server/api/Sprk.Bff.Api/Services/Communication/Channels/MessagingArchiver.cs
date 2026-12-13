@@ -5,7 +5,7 @@ using Sprk.Bff.Api.Services.Communication.Models;
 namespace Sprk.Bff.Api.Services.Communication.Channels;
 
 /// <summary>
-/// Messaging (ACS Chat) implementation of <see cref="ICommunicationArchiver"/> (ADR-045 rule 4 / NFR-04) —
+/// Messaging implementation of <see cref="ICommunicationArchiver"/> (ADR-045 rule 4 / NFR-04) —
 /// the SECOND channel behind the shipped archiver seam. The chat-transcript analog of
 /// <see cref="EmailArchiver"/>'s <c>.eml</c>: it emits a portable message-transcript artifact
 /// (<see cref="EmlResult"/> bytes + filename) that the pipeline archives to SPE via
@@ -37,8 +37,8 @@ public sealed class MessagingArchiver : ICommunicationArchiver
         sb.AppendLine($"Subject: {request.Subject}");
         sb.AppendLine($"Sent: {response.SentAt:u}");
 
-        // The provider message id (ACS message id — the echo-dedup key) flows through the response's
-        // provider-id field; record it in the transcript so the archived artifact carries the dedup key.
+        // The provider message id (the provider message id, if any) flows through the response's
+        // provider-id field; record it in the transcript so the archived artifact carries it.
         if (!string.IsNullOrWhiteSpace(response.GraphMessageId))
             sb.AppendLine($"Message-Id: {response.GraphMessageId}");
         if (!string.IsNullOrWhiteSpace(response.CorrelationId))

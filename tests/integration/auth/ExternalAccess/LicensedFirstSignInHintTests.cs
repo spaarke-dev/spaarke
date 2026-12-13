@@ -19,6 +19,7 @@ using Sprk.Bff.Api.Infrastructure.ExternalAccess;
 using Sprk.Bff.Api.Services.Ai.Membership;
 using Sprk.Bff.Api.Tests.AccessControl.IdentityBinding;
 using Sprk.Bff.Api.Tests.Api.ExternalAccess;
+using Sprk.Bff.Api.Tests.TestInfrastructure.SharedHost;
 using Xunit;
 using static Sprk.Bff.Api.Tests.AccessControl.IdentityBinding.IdentityBindingTestKit;
 
@@ -41,12 +42,15 @@ namespace Sprk.Bff.Api.Tests.Integration.Auth.ExternalAccess;
 /// </remarks>
 [Trait("category", "external-access")]
 public sealed class LicensedFirstSignInHintTests
+    : SharedHostTest<LicensedFirstSignInHintTests.Host>, IClassFixture<LicensedFirstSignInHintTests.Host>
 {
     private static readonly Guid HomeTenant = Guid.Parse("99999999-eeee-4eee-8eee-999999999999");
     private static readonly Guid HomeOid = Guid.Parse("13131313-1313-4313-8313-131313131313");
     private const string Email = "mike@customer.example";
 
     private readonly InMemoryContactIdentityStore _store = new();
+
+    public LicensedFirstSignInHintTests(Host fixture) : base(fixture) { }
 
     // ── must fire ────────────────────────────────────────────────────────────────────────────────
 
@@ -153,17 +157,10 @@ public sealed class LicensedFirstSignInHintTests
     [Fact]
     public async Task MeOnTheWorkforcePlane_RegistrationRequiredForALicensedEmail_AnswersTheHintThroughTheHost()
     {
-        using var fixture = new ExternalAccessContractFixture();
-        fixture.IdentityStore.AddSystemUser(Guid.NewGuid(), Guid.NewGuid(), Email);
-        using var host = fixture.WithWebHostBuilder(b => b.ConfigureTestServices(services =>
-        {
-            services.RemoveAll<IWorkforcePrincipalResolver>();
-            services.AddSingleton<IWorkforcePrincipalResolver, RegistrationRequiredResolver>();
-            services.AddSingleton<IClaimsTransformation, HeaderEmailClaim>();
-        }));
+        Fixture.State.IdentityStore.AddSystemUser(Guid.NewGuid(), Guid.NewGuid(), Email);
 
-        var licensed = await GetMeAsync(host, Email);
-        var notLicensed = await GetMeAsync(host, "new.hire@customer.example");
+        var licensed = await GetMeAsync(Fixture.Server, Email);
+        var notLicensed = await GetMeAsync(Fixture.Server, "new.hire@customer.example");
 
         licensed.Status.Should().Be(HttpStatusCode.Forbidden);
         licensed.Json.GetProperty("reasonCode").GetString().Should().Be(WorkforcePrincipalResolver.DenyRegistrationRequired);
@@ -262,6 +259,39 @@ public sealed class LicensedFirstSignInHintTests
             }
 
             return Task.FromResult(principal);
+        }
+    }
+
+    /// <summary>
+    /// The class fixture (bff-test-host-sharing-r1 task 035): ONE host for the through-the-host test, derived from
+    /// <see cref="ExternalAccessContractFixture"/> in this constructor with the registration-required resolver and the header email
+    /// claim the test needs. <see cref="State"/> is never started itself; its identity store is the one the host reads, and the reset
+    /// restores it.
+    /// </summary>
+    public sealed class Host : SharedHostFixture, IDisposable
+    {
+        public Host()
+        {
+            State = new ExternalAccessContractFixture();
+            Register(State.Reset);
+            Server = State.WithWebHostBuilder(b => b.ConfigureTestServices(services =>
+            {
+                services.RemoveAll<IWorkforcePrincipalResolver>();
+                services.AddSingleton<IWorkforcePrincipalResolver, RegistrationRequiredResolver>();
+                services.AddSingleton<IClaimsTransformation, HeaderEmailClaim>();
+            }));
+        }
+
+        /// <summary>The fixture whose identity store and doubles the host uses; its own host is never built. Never call CreateClient or Services on it; use <c>Server</c> or the doubles.</summary>
+        public ExternalAccessContractFixture State { get; }
+
+        /// <summary>The one host, derived from <see cref="State"/> in this constructor.</summary>
+        public WebApplicationFactory<Program> Server { get; }
+
+        public void Dispose()
+        {
+            Server.Dispose();
+            State.Dispose();
         }
     }
 }

@@ -207,7 +207,11 @@ public sealed class RiActionsViaSeamSeamTests
         var notifications = new NotificationService(entity.Object, NullLogger<NotificationService>.Instance); // REAL mirror
 
         var riAction = new CommunicationRiActionService(
-            seam, outbox, delivery, notifications, entity.Object, NullLogger<CommunicationRiActionService>.Instance, clock);
+            seam, outbox, delivery, notifications, entity.Object,
+            Sprk.Bff.Api.Tests.TestInfrastructure.NotificationRecipientAccessDoubles.InternalIdentities(),
+            Sprk.Bff.Api.Tests.TestInfrastructure.NotificationRecipientAccessDoubles.ScopeFactoryWith(
+                Sprk.Bff.Api.Tests.TestInfrastructure.NotificationRecipientAccessDoubles.Answering(Sprk.Bff.Api.Services.Ai.Nodes.NotificationRecipientDecision.Allowed).Object),
+            NullLogger<CommunicationRiActionService>.Instance, clock);
 
         // Task 042: the REAL Decision Record writer over a doubled Dataverse boundary (the SDK's own IOrganizationServiceAsync2 behind the
         // writer client; the stamp columns exist on sprk_decisionrecord live, task 140), uac-r2's resolver double, and the spaarkedev1 catalog.

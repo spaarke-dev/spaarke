@@ -1,6 +1,6 @@
 ---
-source: https://learn.microsoft.com/en-us/sharepoint/dev/embedded/getting-started/containertypes
-fetched: 2026-05-14
+source: https://learn.microsoft.com/en-us/sharepoint/dev/embedded/build/create-container-type
+fetched: 2026-12-11
 refreshed: 2026-08-26
 refreshed-by: sdap-SPE-admin-app-r2 (task 061), per knowledge/REFRESH-PROCEDURE.md
 refresh-scope: >
@@ -11,146 +11,243 @@ refresh-scope: >
   conceptual doc). Original 2026-05-14 Learn snapshot retained below with inline correction
   callouts at the two points it is now known to be misleading.
 note: Supplemental — captured to fill the gap left by the 404 on the containers/ concept URL listed in the directive.
+refreshed-2: 2026-12-11
+refreshed-2-by: Claude Code (quality-alert triage, #4116), per knowledge/REFRESH-PROCEDURE.md
+refresh-2-scope: >
+  The upstream Learn snapshot was re-fetched on 2026-12-11 from its new URL and replaced; inline correction callouts were dropped (upstream fixed the permission-type wording); the Spaarke-verified sections after the first horizontal rule were retained unchanged.
 ---
 
-# Create new SharePoint Embedded container types | Microsoft Learn
+# Create and configure a container type | Microsoft Learn
 
-> ## 🔄 2026-08-26 refresh summary
+> **2026-12-11 re-fetch:** the page moved from `getting-started/containertypes` to `build/create-container-type` (updated 2026-12-02) and the snapshot below was replaced with the live text.
 >
-> Refreshed by `sdap-SPE-admin-app-r2` task 061 after the project's Workstream B/C/D tasks (010–030)
-> found and fixed a live defect class rooted in stale/wrong assumptions about this exact surface.
-> Everything below is either a Microsoft Learn citation or a project finding explicitly marked
-> **VERIFIED** with its date and source task. Jump to:
->
-> - [App-only permission is NOT supported](#-app-only-permission-is-not-supported-for-containertypes-verified) — the root cause of a real production defect
-> - [The real v1.0 settings shape (nine properties)](#-the-real-v10-settings-shape-nine-properties-verified-2026-08-24)
-> - [Four container-type creation paths](#four-container-type-creation-paths-2026-08-26)
-> - [The create-role documentation conflict — unresolved](#-the-create-role-documentation-conflict--not-resolved-empirically)
-> - [Lifecycle constraints — verified against a live tenant](#lifecycle-constraints--verified-against-app-behaviour-2026-08-23)
+> - The upstream text now says creation is **delegated-only** (`FileStorageContainerType.Manage.All` delegated) - Microsoft corrected the sentence this file flagged on 2026-08-26, so the inline correction callout was dropped as obsolete. The "App-only permission is NOT supported" section below still stands.
+> - The `/beta`-only caveat is no longer accurate for the *reference page*: `https://learn.microsoft.com/en-us/graph/api/filestorage-post-containertypes?view=graph-rest-1.0` now exists (page updated 2026-12-03). It does **not** prove the v1.0 endpoint behaves as documented - the v1.0 GA status of the operation is still to be verified empirically.
+> - The create-role conflict (Graph reference note: SharePoint Embedded admin or Global admin required, on both beta and v1.0 pages; conceptual page: any non-guest owning-tenant user, no admin role) is **still unresolved** as of 2026-12-11.
 
-A container type is a SharePoint Embedded resource that defines the relationship, access privileges, and billing accountability between a SharePoint Embedded application and a set of containers. Also, the container type defines behaviors on the set of containers.
+**Applies to:** Developer
 
-Each container type is strongly coupled with one SharePoint Embedded application, which is referred to as the owning application. The owning application developer is responsible for creating and managing their container types. SharePoint Embedded mandates a 1:1 relationship between the owning application and a container type.
+[Install in Visual Studio Code](https://vscode.dev/redirect?url=vscode%3Amcp%2Finstall%3F%7B%22name%22%3A%22spe%22%2C%22type%22%3A%22stdio%22%2C%22command%22%3A%22npx%22%2C%22args%22%3A%5B%22-y%22%2C%22%40microsoft%2Fspe-mcp%22%2C%22start%22%2C%22--install-source%22%2C%22microsoft-learn%22%2C%22--install-content%22%2C%22create-container-type%22%2C%22--install-campaign%22%2C%22docs-install-buttons%22%5D%7D)
 
-A container type is represented on each container instance as an immutable property (ContainerTypeID) and is used across the entire SharePoint Embedded ecosystem, including:
+Other clients:
 
-- **Access authorization**: A SharePoint Embedded application must be associated with a container type to get access to container instances of that type. Once associated, the application has access to all container instances of that type. The actual access privilege is determined by the application-ContainerTypeID permission setting. The owning application by default has full access privilege to all container instances of the container type it's strongly coupled with.
-- **Easy exploration**: Container types can be created for trial purposes, allowing developers to explore SharePoint Embedded application development and assess its features for free.
-- **Billing**: Container types for nontrial purposes are billable and must be created with an Azure Subscription.
-- **Configurable behaviors**: Container type defines selected behaviors for all container instances of that type.
+- [Install in Visual Studio Code Insiders](https://vscode.dev/redirect?url=vscode-insiders%3Amcp%2Finstall%3F%7B%22name%22%3A%22spe%22%2C%22type%22%3A%22stdio%22%2C%22command%22%3A%22npx%22%2C%22args%22%3A%5B%22-y%22%2C%22%40microsoft%2Fspe-mcp%22%2C%22start%22%2C%22--install-source%22%2C%22microsoft-learn%22%2C%22--install-content%22%2C%22create-container-type%22%2C%22--install-campaign%22%2C%22docs-install-buttons%22%5D%7D)
+- [Install in Visual Studio](https://aka.ms/vs/mcp-install?%7B%22name%22%3A%22spe%22%2C%22type%22%3A%22stdio%22%2C%22command%22%3A%22npx%22%2C%22args%22%3A%5B%22-y%22%2C%22%40microsoft%2Fspe-mcp%22%2C%22start%22%2C%22--install-source%22%2C%22microsoft-learn%22%2C%22--install-content%22%2C%22create-container-type%22%2C%22--install-campaign%22%2C%22docs-install-buttons%22%5D%7D)
+- [Install in Cursor](https://cursor.com/install-mcp?name=spe&config=eyJjb21tYW5kIjoibnB4IiwiYXJncyI6WyIteSIsIkBtaWNyb3NvZnQvc3BlLW1jcCIsInN0YXJ0IiwiLS1pbnN0YWxsLXNvdXJjZSIsIm1pY3Jvc29mdC1sZWFybiIsIi0taW5zdGFsbC1jb250ZW50IiwiY3JlYXRlLWNvbnRhaW5lci10eXBlIiwiLS1pbnN0YWxsLWNhbXBhaWduIiwiZG9jcy1pbnN0YWxsLWJ1dHRvbnMiXX0=)
+- [Configure Claude Code](https://learn.microsoft.com/en-us/sharepoint/dev/embedded/build/sharepoint-embedded-mcp-server#claude-code-and-codex-cli)
+- [Configure the Codex CLI](https://learn.microsoft.com/en-us/sharepoint/dev/embedded/build/sharepoint-embedded-mcp-server#claude-code-and-codex-cli)
 
-> **Notes**:
-> 1. You must specify the purpose of the container type you're creating at creation time. A container type set for trial purposes can't be converted for production; or vice versa.
-> 2. Standard and passthrough container types can't be converted once created. If you want to convert a standard container type to passthrough billing or vice versa, you must delete and re-create the container type.
+Install the SharePoint Embedded extension for Visual Studio Code to create a container type, configure the owning app and billing, register the container type, create containers, and load a sample app from a guided view in the editor:
 
-## Tenant requirements
+[Get the extension from the Visual Studio Marketplace](https://marketplace.visualstudio.com/items?itemName=SharepointEmbedded.ms-sharepoint-embedded-vscode-extension)
 
-- An active instance of SharePoint is required in your Microsoft 365 tenant.
-- Users who authenticate into SharePoint Embedded container types and containers must be in Microsoft Entra ID (Members and Guests)
-- A Microsoft Entra ID app registration needs to be configured for container type management.
+Create a SharePoint Embedded container type for your application to create containers or store files. A container type defines access, billing accountability, and selected behaviors for containers created by your app.
 
-## Creating container types
+If you're just starting, complete [Quickstart: Build your first app with VS Code](https://learn.microsoft.com/en-us/sharepoint/dev/embedded/build/quickstart-vscode). Then use this article for trial, standard, and pass-through decisions.
 
-SharePoint Embedded has two different container types you can create.
+To decide between single-tenant and multitenant models first, see [Choose an app model](https://learn.microsoft.com/en-us/sharepoint/dev/embedded/plan/choose-app-model).
 
-1. Trial container type. Uses the `trial` billing classification.
-2. Standard container type. Uses the `standard` or `directToCustomer` billing classification.
+## Understand the container type relationship
 
-To create a container type, your Microsoft Entra ID application needs to have the `FileStorageContainerType.Manage.All` application permission on the owning tenant. Your Microsoft Entra ID application needs to call the [Create fileStorageContainerType](https://learn.microsoft.com/en-us/graph/api/filestorage-post-containertypes) endpoint on behalf of a SharePoint Embedded Administrator:
+A container type is strongly coupled with one Microsoft Entra ID application, called the owning application.
 
-> ⚠️ **CORRECTED 2026-08-26** — this sentence is misleading on the permission *type*. `FileStorageContainerType.Manage.All` for container-type creation is a **delegated** permission, not an application permission — see [App-only permission is NOT supported](#-app-only-permission-is-not-supported-for-containertypes-verified) below. `sdap-SPE-admin-app-r2` task 010 empirically confirmed (2026-08-21, live Spaarke Dev tenant) that an app-only (client-credentials) token with this role assigned still receives `403 accessDenied` calling the sibling LIST endpoint on both `v1.0` and `beta`. Whether the "on behalf of a SharePoint Embedded Administrator" clause for CREATE is even still accurate is itself in dispute — see the create-role conflict section below.
+SharePoint Embedded requires a one-to-one relationship between one owning application and one container type.
 
-```http
-POST https://graph.microsoft.com/beta/storage/fileStorage/containerTypes
-Content-Type: application/json
+The container type ID is stored on each container as an immutable property.
 
-{
-  "name": "{ContainerTypeName}",
-  "owningAppId": "{ApplicationId}",
-  "billingClassification": "{BillingClassification}",
-  "settings": {
-    ...
-  }
-}
-```
+SharePoint Embedded uses the ID for access authorization, trial exploration, billing, and configurable behaviors.
 
-> ⚠️ **Still `/beta` as of 2026-08-26.** [Create fileStorageContainerType — Graph beta reference](https://learn.microsoft.com/en-us/graph/api/filestorage-post-containertypes?view=graph-rest-beta) is the only version Microsoft documents for this call. This is **narrower** than the general "container-type APIs are GA on v1.0" claim — see [v1.0 GA status by operation](#v10-ga-status-is-per-operation-not-blanket-verified-2026-08-20-through-2026-08-24) below.
+> **Note**
+The Microsoft Graph API — [Create fileStorageContainerType](https://learn.microsoft.com/en-us/graph/api/filestorage-post-containertypes) — is delegated-only and can be called by any non-guest owning-tenant user. The caller doesn't need an administrator role and is automatically assigned as an owner of the new container type.
 
-Replace:
+## Choose trial or production
 
-- `{ContainerTypeName}` with a user-friendly name.
-- `{ApplicationId}` with the ID of your application.
-- `{BillingClassification}` with either `trial`, `standard`, or `directToCustomer`.
+Choose the container type purpose when you create it.
 
-## Trial container type
+You can't convert a trial container type to production later.
 
-A container type can be created for trial/development purposes and isn't linked to any Azure billing profile. For trial container types, the developer tenant is the same as the consuming tenant. Each developer can have only one container type with `trial` billing classification in their tenant at a time. The trial container type is valid for up to 30 days but can be removed at any time within this period.
+You can't change a container type from standard billing to pass-through billing later.
 
-You can easily set up a trial container type using the [SharePoint Embedded Visual Studio Code extension](https://learn.microsoft.com/en-us/sharepoint/dev/embedded/getting-started/spembedded-for-vscode).
+| Use case | Container type |
+| --- | --- |
+| Local proof of concept | Trial container type |
+| Developer tenant pays | Container type with standard billing |
+| Consuming tenant pays | Container type with pass-through billing |
 
-Restrictions applied to trial container types:
+> **Important**
+If you choose the wrong purpose or billing model, you must recreate the container type.
 
-- The tenant can have up to five containers of the container type.
+## Prerequisites
+
+Before you create a container type, make sure you have:
+
+- A Microsoft 365 tenant with SharePoint available.
+- A Microsoft Entra ID app registration for the owning app.
+- A non-guest member account in the owning tenant.
+- For standard billing, an Azure subscription and resource group.
+- To manage billing for an existing standard container type as a non-administrator, be an [owner of that container type](https://learn.microsoft.com/en-us/sharepoint/dev/embedded/plan/authentication-permissions#container-type-owners). SharePoint Embedded Administrators and Global Administrators can manage any standard-billed container type in the developer tenant.
+- For standard billing setup, [Owner](https://learn.microsoft.com/en-us/azure/role-based-access-control/built-in-roles/privileged#owner) or [Contributor](https://learn.microsoft.com/en-us/azure/role-based-access-control/built-in-roles/privileged#contributor) access to the Azure subscription.
+
+> **Note**
+- Creating a container type through Microsoft Graph requires only the `FileStorageContainerType.Manage.All` delegated permission. Any non-guest user in the owning tenant can create one and is automatically assigned as an [owner of that container type](https://learn.microsoft.com/en-us/sharepoint/dev/embedded/plan/authentication-permissions#container-type-owners). For tenant-wide administrative operations, see [Create apps with PowerShell](https://learn.microsoft.com/en-us/sharepoint/dev/embedded/admin/create-apps-powershell).
+
+- Users who authenticate into containers must exist in Microsoft Entra ID as members or guests. An Office license isn't required to collaborate on Office documents stored in a container, except for documented exceptional experiences such as mentions.
+
+## Create a trial container type
+
+Use a trial container type for evaluation.
+
+You can create one with the SharePoint Embedded Visual Studio Code extension or Microsoft Graph.
+
+The Visual Studio Code path is fastest for a first app. See [Quickstart: Build your first app with VS Code](https://learn.microsoft.com/en-us/sharepoint/dev/embedded/build/quickstart-vscode).
+
+For Microsoft Graph, create the container type with the `trial` billing classification.
+
+The following restrictions apply to trial container types:
+
+- The tenant can have up to five containers of the container type. This includes active containers and those in the recycle bin.
 - Each container has up to 1 GB of storage space.
-- The container type expires after 30 days.
-- The developer must permanently delete all containers of an existing container type in trial status to create a new container type for trial.
+- The container type expires after 30 days, and access to any existing containers of that container type is then removed.
+- The developer must permanently delete all containers of an existing container type in trial status to create a new container type for trial. This includes containers in the deleted container collection.
 - The container type is restricted to work in the developer tenant. It can't be deployed in other consuming tenants.
 
-## Standard container types (nontrial)
+## Create a container type with standard billing
 
-A standard container type can be used in production environments. Each tenant can have 25 container types at a time.
+Use standard billing when the developer tenant pays for consumption.
 
-### Billing models
+Each tenant can create up to 100 container types in total. One of these can be a free trial container type; the rest are standard (billed) container types. For all limits, see [Understand limits and calling patterns](https://learn.microsoft.com/en-us/sharepoint/dev/embedded/plan/limits-calling-patterns#size-limits).
 
-- **Standard billing** — All consumption-based charges are directly billed to the tenant who owns or develops the application. The admin in the developer tenant must establish a valid billing profile when creating a standard container type.
-- **Passthrough billing** (`directToCustomer`) — Consumption-based charges are billed directly to the tenant registered to use the SharePoint Embedded application (consuming tenant). Admins in the developer tenant don't need to set up an Azure billing profile.
+1. Create or identify the owning Microsoft Entra ID application.
+2. Create the container type with the `standard` billing classification.
+3. [Manage billing](https://learn.microsoft.com/en-us/sharepoint/dev/embedded/plan/choose-billing-model#manage-standard-billing-as-a-container-type-owner) on the container type. The SharePoint Embedded Visual Studio Code extension and the [SharePoint Embedded Model Context Protocol (MCP) server](https://learn.microsoft.com/en-us/sharepoint/dev/embedded/build/sharepoint-embedded-mcp-server#available-tools) enable billing management for standard-billed container types. SharePoint Embedded Administrators and Global Administrators can also [use PowerShell to manage billing](https://learn.microsoft.com/en-us/sharepoint/dev/embedded/plan/choose-billing-model#manage-standard-billing-as-an-administrator).
+4. Record the container type ID.
+5. Continue to registration in the consuming tenant.
 
-### Set the billing profile (standard)
+> **Note**
+If billing setup fails with `SubscriptionNotRegistered`, wait several minutes and retry. The `Microsoft.Syntex` resource provider registration can take time.
 
-For standard billing container types, the developer tenant Global Administrator needs to:
+## Create a pass-through billing container type
 
-- Create an Azure subscription in their tenancy
-- Create a resource group attached to the Azure subscription
+Use pass-through billing when the consuming tenant pays for consumption.
 
-After creating the container type with `standard` billing classification, attach a billing profile to the container type using SharePoint Online Management Shell:
+1. Create or identify the owning Microsoft Entra ID application.
+2. Create the container type with the `directToCustomer` billing classification.
+3. Register the container type in the consuming tenant.
+4. Have a Billing Administrator or Global Administrator in the consuming tenant activate pay-as-you-go services.
 
-```powershell
-Add-SPOContainerTypeBilling -ContainerTypeId <ContainerTypeId> -AzureSubscriptionId <AzureSubscriptionId> -ResourceGroup <ResourceGroup> -Region <Region>
-```
+> **Important**
+The consuming tenant must complete billing setup before a pass-through application can be used successfully.
 
-> **VERIFIED 2026-08-24** (`sdap-SPE-admin-app-r2` design.md §4.2d, `notes/task-028-findings.md` sibling
-> research) — billing-profile attach requires the **SharePoint Embedded Administrator** role *plus*
-> owner/contributor on the target Azure subscription, and it is PowerShell-only
-> (`Microsoft.Online.SharePoint.PowerShell`, a .NET-Framework module). It **cannot** be driven from a
-> Linux-hosted .NET service or from browser JavaScript holding subscription-owner credentials — Spaarke
-> deliberately routes this to provisioning tooling (`customer-provisioning-orchestration-r1`), not to an
-> admin web app. `Microsoft.Syntex` resource-provider registration can lag; a `SubscriptionNotRegistered`
-> error means wait and retry, not a real failure.
+A Billing Administrator or Global Administrator in the consuming tenant activates pay-as-you-go services in the Microsoft 365 admin center. In **Setup** > **Billing and licenses**, select **Activate pay-as-you-go services**.
 
-Every container type must have an owning application. A single owning app can only own one container type at a time. An Azure subscription can be attached to any number of container types.
+*(image not included in this snapshot: Microsoft 365 admin center Billing and licenses section with the Activate pay-as-you-go services option.)*
 
-## Configuring container types
+Under **Syntex services for**, select **Apps**, then select **SharePoint Embedded** to enable billing for the app.
 
-The Developer Admin may apply configuration when calling the [Create fileStorageContainerType](https://learn.microsoft.com/en-us/graph/api/filestorage-post-containertypes) endpoint. Alternatively, they may call the [Update fileStorageContainerType](https://learn.microsoft.com/en-us/graph/api/filestoragecontainertype-update) endpoint to reconfigure an existing container type.
+*(image not included in this snapshot: Microsoft 365 admin center Apps panel with SharePoint Embedded selected to activate pay-as-you-go billing.)*
 
-> **Important**: Updating settings on a container type may take up to **24 hours** for the new values to be replicated on all consuming tenants. If a consuming tenant applied overrides on container type settings, the new values aren't applied and the overrides remain in place.
+## Configure the owning Microsoft Entra ID app
 
-> **VERIFIED 2026-08-24** (`sdap-SPE-admin-app-r2` task 025, `notes/task-025-schema-verification.md`) — as
-> of this refresh, the *live* `consumingTenantOverridables` value observed on all four Spaarke Dev
-> container types is `"sharingCapability,itemMajorVersionLimit,isOfficeRestricted"` — a comma-delimited
-> enum-flags string. Two of those three flags (`sharingCapability`, `isOfficeRestricted`) are **not**
-> members of the installed Graph SDK's typed override enum (`Microsoft.Graph` 6.5.0), which only declares
-> `UrlTemplate · IsDiscoverabilityEnabled · IsSearchEnabled · IsItemVersioningEnabled ·
-> ItemMajorVersionLimit · MaxStoragePerContainerInBytes`. Parsing this field through the typed enum
-> silently drops real data; read it as a raw string instead.
+Configure the app so it can own exactly one container type.
 
-## Registering container types
+Request Microsoft Graph permissions for SharePoint Embedded access.
 
-To create and interact with containers, you must register the container type within the Consuming Tenant. The owning application defines the permissions for the container type by invoking the [Create fileStorageContainerTypeRegistration](https://learn.microsoft.com/en-us/graph/api/filestorage-post-containertyperegistrations) endpoint.
+Request Microsoft Graph `FileStorageContainerTypeReg.Selected` application permission for container type registration on consuming tenants.
 
-## Deleting container types
+Use redirect URIs that match your development and production clients.
 
-The Developer Admin can only delete trial container types in their tenant. Deletion of standard container types is not yet supported. To delete a container type, you must first remove all containers of that container type, including from the deleted container collection.
+Use credentials appropriate for delegated or app-only flows.
+
+For auth details, see [Configure authentication and authorization](https://learn.microsoft.com/en-us/sharepoint/dev/embedded/build/configure-authentication-authorization).
+
+## Set basic properties
+
+| Property | Guidance |
+| --- | --- |
+| Container type name | Use a durable name that maps to your workload. |
+| Owning application ID | Use the app registration that owns this type. |
+| Application redirect URL | Use the URL where files from this app should redirect. |
+| Billing model | Choose trial, standard billing, or pass-through billing at creation time. |
+
+> **Caution**
+The container type ID and owning application ID can't be updated later.
+
+## Configure container type behavior
+
+Developers can configure selected behaviors after creation.
+
+Available settings include:
+
+- `urlTemplate`
+- `isDiscoverabilityEnabled`
+- `isSharingRestricted`
+
+Use the Microsoft Graph [Update fileStorageContainerType](https://learn.microsoft.com/en-us/graph/api/filestoragecontainertype-update) API for supported container type updates. For tenant-wide administrative settings, see [Create apps with PowerShell](https://learn.microsoft.com/en-us/sharepoint/dev/embedded/admin/create-apps-powershell).
+
+> **Important**
+Updating settings on a container type can take up to **24 hours** to replicate to all consuming tenants. If a consuming tenant applied setting overrides, those overrides remain in place. Some settings apply only to new content, not to existing content.
+
+## View and update container types
+
+Use Microsoft Graph to list and update container types.
+
+A non-administrator container type owner can update container types they own. They can also [create and manage the standard billing profile](https://learn.microsoft.com/en-us/sharepoint/dev/embedded/plan/choose-billing-model#manage-standard-billing-as-a-container-type-owner).
+
+The owner needs Owner or Contributor access to the Azure subscription for billing changes.
+
+### Manage container types with Microsoft Graph
+
+You can also manage container types with the `fileStorageContainerType` Microsoft Graph APIs.
+
+| Operation | API |
+| --- | --- |
+| Create a container type | [Create fileStorageContainerType](https://learn.microsoft.com/en-us/graph/api/filestorage-post-containertypes) |
+| List container types | [List fileStorageContainerType](https://learn.microsoft.com/en-us/graph/api/filestorage-list-containertypes) |
+| Update a container type | [Update fileStorageContainerType](https://learn.microsoft.com/en-us/graph/api/filestoragecontainertype-update) |
+| Delete a container type | [Delete fileStorageContainerType](https://learn.microsoft.com/en-us/graph/api/filestorage-delete-containertypes) |
+
+List results are filtered by ownership. Non-administrator users see only the container types they've been granted permission on, while SharePoint Embedded Administrators and Global Administrators see every container type in the tenant. For the settings you can configure, see [fileStorageContainerTypeSettings](https://learn.microsoft.com/en-us/graph/api/resources/filestoragecontainertypesettings).
+
+You can delete only trial container types; deletion of standard container types isn't yet supported. Before you delete a container type, remove every container of that type, including containers in the deleted container collection.
+
+## Understand billing dependency
+
+For standard billing, the developer tenant attaches an Azure subscription and resource group.
+
+For pass-through billing, the consuming tenant activates pay-as-you-go services.
+
+For details, see [SharePoint Embedded meters](https://learn.microsoft.com/en-us/sharepoint/dev/embedded/reference/billing-meters) and [SharePoint Embedded billing management](https://learn.microsoft.com/en-us/sharepoint/dev/embedded/admin/monitor-usage-billing-cost).
+
+## Link to multitenant onboarding
+
+A multitenant app usually has an owning tenant and one or more consuming tenants.
+
+Use this sequence for each consuming tenant:
+
+1. Create the container type in the owning tenant.
+2. Ask the consuming tenant admin to grant admin consent.
+3. Register container type application permissions.
+4. Configure pass-through billing when the consuming tenant pays.
+5. Validate container creation and access.
+
+## Next steps
+
+Register permissions in [Register application permissions](https://learn.microsoft.com/en-us/sharepoint/dev/embedded/build/register-application-permissions).
+
+---
+
+## Feedback
+
+ Was this page helpful?
+         No
+
+ Need help with this topic?
+
+ Want to try using Ask Learn to clarify or guide you through this topic?
+
+---
+
+-   Last updated on  2026-09-17
 
 ---
 

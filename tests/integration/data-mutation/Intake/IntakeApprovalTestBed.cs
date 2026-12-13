@@ -47,6 +47,10 @@ internal sealed class IntakeApprovalTestBed
     /// <summary>Per caller: the probe throws instead of answering.</summary>
     public HashSet<string> RightsFault { get; } = new();
 
+    /// <summary>Per caller: the batched rights question (the describe asks the OrUnknown variant) answers "unknown" (null) per target instead of rights,
+    /// as the real probe does for a throttled or faulted lookup. The plain batched variant is never faked to answer None here: describe must not ask it.</summary>
+    public HashSet<string> RightsUnknown { get; } = new();
+
     /// <summary>The target count of each batched rights question the probe was asked (one entry per call).</summary>
     public List<int> RightsBatches { get; } = new();
 
@@ -92,6 +96,23 @@ internal sealed class IntakeApprovalTestBed
                     .Select(t => t.EntitySet == IntakeApprovalService.RequestEntitySet && token is not null
                         ? Rights.GetValueOrDefault(token, AccessRights.Read | AccessRights.Write)
                         : AccessRights.None)
+                    .ToArray());
+            });
+        Probe.Setup(p => p.GetCallerRightsForRecordsOrUnknownAsync(It.IsAny<string?>(), It.IsAny<IReadOnlyList<(string EntitySet, Guid RecordId)>>(), It.IsAny<CancellationToken>()))
+            .Returns((string? token, IReadOnlyList<(string EntitySet, Guid RecordId)> targets, CancellationToken _) =>
+            {
+                RightsBatches.Add(targets.Count);
+                if (token is not null && RightsFault.Contains(token))
+                {
+                    throw new HttpRequestException("probe fault");
+                }
+
+                return Task.FromResult<IReadOnlyList<AccessRights?>>(targets
+                    .Select(t => token is not null && RightsUnknown.Contains(token)
+                        ? (AccessRights?)null
+                        : t.EntitySet == IntakeApprovalService.RequestEntitySet && token is not null
+                            ? Rights.GetValueOrDefault(token, AccessRights.Read | AccessRights.Write)
+                            : AccessRights.None)
                     .ToArray());
             });
         Probe.Setup(p => p.GetCallerSystemUserIdAsync(It.IsAny<string?>(), It.IsAny<CancellationToken>()))

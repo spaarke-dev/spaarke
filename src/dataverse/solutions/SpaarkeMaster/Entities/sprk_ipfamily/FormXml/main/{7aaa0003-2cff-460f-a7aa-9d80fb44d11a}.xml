@@ -1,0 +1,264 @@
+﻿<?xml version="1.0" encoding="utf-8"?>
+<forms xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
+  <systemform>
+    <formid>{7aaa0003-2cff-460f-a7aa-9d80fb44d11a}</formid>
+    <IntroducedVersion>1.3.7.0</IntroducedVersion>
+    <FormPresentation>1</FormPresentation>
+    <FormActivationState>1</FormActivationState>
+    <form headerdensity="HighWithControls" shownavigationbar="true">
+      <tabs>
+        <tab name="tab_general" id="{48e50099-1137-b5cc-21de-56cb45efe050}" IsUserDefined="1" verticallayout="true" expanded="true" showlabel="true">
+          <labels>
+            <label description="General" languagecode="1033" />
+          </labels>
+          <columns>
+            <column width="100%">
+              <sections>
+                <section name="fam_general" id="{4c816026-e63a-06ba-1aa2-8ceac0bce333}" IsUserDefined="1" showlabel="true" showbar="true" layout="varwidth" celllabelalignment="Left" celllabelposition="Top" columns="11" labelwidth="115">
+                  <labels>
+                    <label description="Family" languagecode="1033" />
+                  </labels>
+                  <rows>
+                    <row>
+                      <cell id="{8c74c8b6-e309-746c-71fa-e39f55bd1f08}">
+                        <labels>
+                          <label description="Name" languagecode="1033" />
+                        </labels>
+                        <control id="sprk_name" classid="{4273EDBD-AC1D-40D3-9FB2-095C621B552D}" datafieldname="sprk_name" />
+                      </cell>
+                      <cell id="{fc8a9b7a-2cc5-9ec1-e53e-cc00648e4f18}">
+                        <labels>
+                          <label description="IP Type" languagecode="1033" />
+                        </labels>
+                        <control id="sprk_iptype" classid="{3EF39988-22BB-4F0B-BBBE-64B5A3748AEE}" datafieldname="sprk_iptype" disabled="true" />
+                      </cell>
+                    </row>
+                    <row>
+                      <cell id="{7b39ff48-f023-aa98-b907-bfb30bab2cb8}">
+                        <labels>
+                          <label description="Reference Number" languagecode="1033" />
+                        </labels>
+                        <control id="sprk_referencenumber" classid="{4273EDBD-AC1D-40D3-9FB2-095C621B552D}" datafieldname="sprk_referencenumber" disabled="true" />
+                      </cell>
+                      <cell id="{423088be-b388-f9d6-1f96-8ec89f52d830}">
+                        <labels>
+                          <label description="Reference Number Alias" languagecode="1033" />
+                        </labels>
+                        <control id="sprk_referencenumberalias" classid="{4273EDBD-AC1D-40D3-9FB2-095C621B552D}" datafieldname="sprk_referencenumberalias" disabled="true" />
+                      </cell>
+                    </row>
+                    <row>
+                      <cell id="{e47d7ac9-1c2c-924f-977a-9759da60b85a}">
+                        <labels>
+                          <label description="Client" languagecode="1033" />
+                        </labels>
+                        <control id="sprk_clientid" classid="{270BD3DB-D9AF-4782-9025-509E298DEC0A}" datafieldname="sprk_clientid" />
+                      </cell>
+                      <cell id="{e2b7a2bf-aea2-5e14-cdd1-04ca27c46bb1}">
+                        <labels>
+                          <label description="Matter" languagecode="1033" />
+                        </labels>
+                        <control id="sprk_matterid" classid="{270BD3DB-D9AF-4782-9025-509E298DEC0A}" datafieldname="sprk_matterid" />
+                      </cell>
+                    </row>
+                    <row>
+                      <cell id="{c794d828-aa3b-3d0c-5f60-4d80d5b33ad9}">
+                        <labels>
+                          <label description="Earliest Priority Date" languagecode="1033" />
+                        </labels>
+                        <control id="sprk_earliestprioritydate" classid="{5B773807-9FB2-42DB-97C3-7A91EFF8ADFF}" datafieldname="sprk_earliestprioritydate" />
+                      </cell>
+                      <cell id="{1e3f3d81-778f-4f42-9d14-80fe0a183b65}">
+                        <labels>
+                          <label description="First Filing Right" languagecode="1033" />
+                        </labels>
+                        <control id="sprk_firstfilingrightid" classid="{270BD3DB-D9AF-4782-9025-509E298DEC0A}" datafieldname="sprk_firstfilingrightid" disabled="true" />
+                      </cell>
+                    </row>
+                    <row>
+                      <cell id="{402e8fcd-4eaa-5906-f2e5-bab2f48df583}">
+                        <labels>
+                          <label description="Owner" languagecode="1033" />
+                        </labels>
+                        <control id="ownerid" classid="{270BD3DB-D9AF-4782-9025-509E298DEC0A}" datafieldname="ownerid" />
+                      </cell>
+                    </row>
+                  </rows>
+                </section>
+                <section name="fam_renewal" id="{159ba585-3bab-012c-d62b-3ed6aadc9455}" IsUserDefined="1" showlabel="true" showbar="true" layout="varwidth" celllabelalignment="Left" celllabelposition="Top" columns="11" labelwidth="115">
+                  <labels>
+                    <label description="Standing renewal instruction" languagecode="1033" />
+                  </labels>
+                  <rows>
+                    <row>
+                      <cell id="{0d10a90b-16bd-4361-e2fd-a7b52e5be722}">
+                        <labels>
+                          <label description="Renewal Scope" languagecode="1033" />
+                        </labels>
+                        <control id="sprk_renewalscope" classid="{3EF39988-22BB-4F0B-BBBE-64B5A3748AEE}" datafieldname="sprk_renewalscope" disabled="true" />
+                      </cell>
+                      <cell id="{76ed5e21-8f02-f03a-3543-a7c15a6f90e3}">
+                        <labels>
+                          <label description="Standing Renewal Instruction" languagecode="1033" />
+                        </labels>
+                        <control id="sprk_renewalinstruction" classid="{3EF39988-22BB-4F0B-BBBE-64B5A3748AEE}" datafieldname="sprk_renewalinstruction" disabled="true" />
+                      </cell>
+                    </row>
+                    <row>
+                      <cell id="{b0e20365-6f84-63fb-0425-7ebe0fa4311f}">
+                        <labels>
+                          <label description="Instruction Applies From Period" languagecode="1033" />
+                        </labels>
+                        <control id="sprk_renewalinstructionfromperiod" classid="{C6D124CA-7EDA-4A60-AEA9-7FB8D318B68F}" datafieldname="sprk_renewalinstructionfromperiod" disabled="true" />
+                      </cell>
+                      <cell id="{9f890592-dd51-b545-336e-d79011bd13ed}">
+                        <labels>
+                          <label description="Renewal Service Start Date" languagecode="1033" />
+                        </labels>
+                        <control id="sprk_renewalservicestartdate" classid="{5B773807-9FB2-42DB-97C3-7A91EFF8ADFF}" datafieldname="sprk_renewalservicestartdate" disabled="true" />
+                      </cell>
+                    </row>
+                  </rows>
+                </section>
+                <section name="fam_members" id="{e00f59e7-7570-75c1-b84f-097f22daa1a5}" IsUserDefined="1" showlabel="true" showbar="true" layout="varwidth" celllabelalignment="Left" celllabelposition="Top" columns="11" labelwidth="115">
+                  <labels>
+                    <label description="Family members" languagecode="1033" />
+                  </labels>
+                  <rows>
+                    <row>
+                      <cell id="{dbe2e91a-f851-c469-70b2-4277288de8da}" colspan="2" rowspan="6" showlabel="true">
+                        <labels>
+                          <label description="Rights in this family" languagecode="1033" />
+                        </labels>
+                        <control id="subgrid_members" classid="{E7A81278-8635-4D9E-8D4D-59480B391C5B}" indicationOfSubgrid="true">
+                          <parameters>
+                            <ViewId>{25276E04-7D9D-EB9F-4449-165FF9A0CA9A}</ViewId>
+                            <IsUserView>false</IsUserView>
+                            <RelationshipName>sprk_ipfamily_ipright_family</RelationshipName>
+                            <TargetEntityType>sprk_ipright</TargetEntityType>
+                            <AutoExpand>Fixed</AutoExpand>
+                            <EnableQuickFind>false</EnableQuickFind>
+                            <EnableViewPicker>false</EnableViewPicker>
+                            <EnableJumpBar>false</EnableJumpBar>
+                            <ChartGridMode>Grid</ChartGridMode>
+                            <VisualizationId />
+                            <IsUserChart>false</IsUserChart>
+                            <EnableChartPicker>false</EnableChartPicker>
+                            <RecordsPerPage>10</RecordsPerPage>
+                          </parameters>
+                        </control>
+                      </cell>
+                    </row>
+                  </rows>
+                </section>
+                <section name="fam_parties" id="{28794b4f-c1a5-2d8c-89bc-49dd89a76271}" IsUserDefined="1" showlabel="true" showbar="true" layout="varwidth" celllabelalignment="Left" celllabelposition="Top" columns="11" labelwidth="115">
+                  <labels>
+                    <label description="Parties" languagecode="1033" />
+                  </labels>
+                  <rows>
+                    <row>
+                      <cell id="{57fb86ce-b45c-ad0d-1a33-d49184366de2}" colspan="2" rowspan="6" showlabel="true">
+                        <labels>
+                          <label description="Inventors" languagecode="1033" />
+                        </labels>
+                        <control id="subgrid_inventors" classid="{E7A81278-8635-4D9E-8D4D-59480B391C5B}" indicationOfSubgrid="true">
+                          <parameters>
+                            <ViewId>{CAF5A2C1-992E-E561-F009-3290B67E105E}</ViewId>
+                            <IsUserView>false</IsUserView>
+                            <RelationshipName>sprk_ipfamily_ipinventorlink_family</RelationshipName>
+                            <TargetEntityType>sprk_ipinventorlink</TargetEntityType>
+                            <AutoExpand>Fixed</AutoExpand>
+                            <EnableQuickFind>false</EnableQuickFind>
+                            <EnableViewPicker>false</EnableViewPicker>
+                            <EnableJumpBar>false</EnableJumpBar>
+                            <ChartGridMode>Grid</ChartGridMode>
+                            <VisualizationId />
+                            <IsUserChart>false</IsUserChart>
+                            <EnableChartPicker>false</EnableChartPicker>
+                            <RecordsPerPage>10</RecordsPerPage>
+                          </parameters>
+                        </control>
+                      </cell>
+                    </row>
+                    <row>
+                      <cell id="{bf259d91-eb2a-8374-42e4-8fc5730c72b8}" colspan="2" rowspan="6" showlabel="true">
+                        <labels>
+                          <label description="Applicants and owners" languagecode="1033" />
+                        </labels>
+                        <control id="subgrid_owners" classid="{E7A81278-8635-4D9E-8D4D-59480B391C5B}" indicationOfSubgrid="true">
+                          <parameters>
+                            <ViewId>{55A64780-9E4D-11F7-9F5F-EEF4B8D520DE}</ViewId>
+                            <IsUserView>false</IsUserView>
+                            <RelationshipName>sprk_ipfamily_ipownership_family</RelationshipName>
+                            <TargetEntityType>sprk_ipownership</TargetEntityType>
+                            <AutoExpand>Fixed</AutoExpand>
+                            <EnableQuickFind>false</EnableQuickFind>
+                            <EnableViewPicker>false</EnableViewPicker>
+                            <EnableJumpBar>false</EnableJumpBar>
+                            <ChartGridMode>Grid</ChartGridMode>
+                            <VisualizationId />
+                            <IsUserChart>false</IsUserChart>
+                            <EnableChartPicker>false</EnableChartPicker>
+                            <RecordsPerPage>10</RecordsPerPage>
+                          </parameters>
+                        </control>
+                      </cell>
+                    </row>
+                  </rows>
+                </section>
+              </sections>
+            </column>
+          </columns>
+        </tab>
+      </tabs>
+      <header id="{53bfbd43-2c27-2278-46b5-64ad20dbadd1}" celllabelposition="Top" columns="1111" labelwidth="115" celllabelalignment="Left">
+        <rows>
+          <row>
+            <cell id="{65bc3f02-f2f2-afab-aa56-6b6a16460a0f}" showlabel="false">
+              <labels>
+                <label description="Reference Number" languagecode="1033" />
+              </labels>
+              <control id="header_sprk_referencenumber" classid="{4273EDBD-AC1D-40D3-9FB2-095C621B552D}" datafieldname="sprk_referencenumber" disabled="true" />
+            </cell>
+            <cell id="{8ca46f9b-5fc7-a0f2-26c3-5aed13375c41}" showlabel="false">
+              <labels>
+                <label description="IP Type" languagecode="1033" />
+              </labels>
+              <control id="header_sprk_iptype" classid="{3EF39988-22BB-4F0B-BBBE-64B5A3748AEE}" datafieldname="sprk_iptype" disabled="true" />
+            </cell>
+            <cell id="{4a61a0fa-66e3-03f2-8ef3-c84fbc621c86}" showlabel="false">
+              <labels>
+                <label description="Client" languagecode="1033" />
+              </labels>
+              <control id="header_sprk_clientid" classid="{270BD3DB-D9AF-4782-9025-509E298DEC0A}" datafieldname="sprk_clientid" />
+            </cell>
+            <cell id="{b978eb41-b48e-0bb2-7321-9d5ab30897e2}" showlabel="false">
+              <labels>
+                <label description="Owner" languagecode="1033" />
+              </labels>
+              <control id="header_ownerid" classid="{270BD3DB-D9AF-4782-9025-509E298DEC0A}" datafieldname="ownerid" />
+            </cell>
+          </row>
+        </rows>
+      </header>
+      <formLibraries>
+        <Library name="sprk_ipright_form.js" libraryUniqueId="{65736bc7-5360-9416-9308-406d8d7c94b6}" />
+      </formLibraries>
+      <events>
+        <event name="onload" application="false" active="false">
+          <Handlers>
+            <Handler functionName="Spaarke.IpRight.onLoadFamily" libraryName="sprk_ipright_form.js" handlerUniqueId="{09081fb1-24b6-3e3a-86d0-b0bbfb5e4857}" enabled="true" parameters="" passExecutionContext="true" />
+          </Handlers>
+        </event>
+      </events>
+    </form>
+    <IsCustomizable>1</IsCustomizable>
+    <CanBeDeleted>1</CanBeDeleted>
+    <LocalizedNames>
+      <LocalizedName description="IP Family" languagecode="1033" />
+    </LocalizedNames>
+    <Descriptions>
+      <Description description="IP family: members, parties and the standing renewal instruction; BFF-managed fields are read-only (spaarke-ip-module-r1 task 040)." languagecode="1033" />
+    </Descriptions>
+  </systemform>
+</forms>

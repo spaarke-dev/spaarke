@@ -20,9 +20,9 @@
 | 020 | ACS transport assessment (FR-13) — OWNER CONFIRMATION GATE | 3 | ✅ [done] | none | Group A | STANDARD | opus / high |
 | 021 | ADR-046 amendment, concise + full (FR-14) — main session only | 3 | ✅ [done] | 020 (+ owner confirmation) | — (.claude/) | STANDARD | opus / high |
 | 022 | Native Message sender behind ICommunicationChannelSender (FR-15) | 3 | ✅ [done] | 021, 004 (merged) | — | FULL | opus / xhigh |
-| 023 | Remove ACS from the BFF (FR-16 BFF) | 3 | 🔲 [open] | 022 | Group D | FULL | sonnet / high |
-| 024 | Remove ACS from provisioning (FR-16 infra; provisioning-r1 reviews) | 3 | 🔲 [open] | 022 | Group D | FULL | sonnet / high |
-| 025 | messages-enhancements-r1 cross-reference (FR-18) | 3 | 🔲 [open] | 022 | Group D | MINIMAL | sonnet / low |
+| 023 | Remove ACS from the BFF (FR-16 BFF) | 3 | ✅ [done] | 022 | Group D | FULL | sonnet / high |
+| 024 | Remove ACS from provisioning (FR-16 infra; provisioning-r1 reviews) | 3 | ✅ [done] | 022 | Group D | FULL | sonnet / high |
+| 025 | messages-enhancements-r1 cross-reference (FR-18) | 3 | ✅ [done] | 022 | Group D | MINIMAL | sonnet / low |
 | 030 | Attachments: deploy request to uac-r2 + UAT on dev | 4 | 🔲 [open] | 004 (merged), 005, 011, 012, 013 | — | STANDARD | sonnet / high |
 | 031 | Native channel deploy request + dev ACS resource deletion (owner's go) (FR-17) | 4 | 🔲 [open] | 023, 024 | — | STANDARD | sonnet / high |
 | 090 | Project wrap-up (code-review, adr-check, test-diet, repo-cleanup, lessons, archive) | 4 | 🔲 [open] | all | — | FULL | opus / high |

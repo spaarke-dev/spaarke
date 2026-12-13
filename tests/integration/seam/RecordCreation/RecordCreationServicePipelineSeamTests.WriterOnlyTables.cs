@@ -30,6 +30,7 @@ public sealed partial class RecordCreationServicePipelineSeamTests
         // spaarke-rules-engine-r1 task 418 (uac-r2 pass 1 item 2): registered for their rule columns only (GenericCreateOnlyRefused); the create stays refused.
         { "sprk_policy", "caller-webapi" }, { "sprk_policy", "caller-mapped" }, { "sprk_policy", "system" },
         { "sprk_policyversion", "caller-webapi" }, { "sprk_policyversion", "caller-mapped" }, { "sprk_policyversion", "system" },
+        { "sprk_notificationoutbox", "caller-webapi" }, { "sprk_notificationoutbox", "caller-mapped" }, { "sprk_notificationoutbox", "system" },
     };
 
     [Theory(DisplayName = "042c fix round 4 (D-204, must fire): a create of a table only its writer creates is refused before any read, for the caller and the system principal")]
@@ -69,6 +70,7 @@ public sealed partial class RecordCreationServicePipelineSeamTests
     [InlineData("sprk_invoicecorrection")]
     [InlineData("sprk_processingjob")]
     [InlineData("sprk_rulesimulation")]
+    [InlineData("sprk_notificationoutbox")]
     public async Task CreateAsync_ATableOnlyItsWriterCreates_IsRefusedAsAnUnregisteredTableIs(string table)
     {
         const string unregistered = "sprk_notregisteredfixture";

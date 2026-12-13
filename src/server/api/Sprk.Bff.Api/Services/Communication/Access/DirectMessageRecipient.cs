@@ -31,11 +31,8 @@ namespace Sprk.Bff.Api.Services.Communication.Access;
 /// duplicate of that reader's rule and converges onto it once the shared reader filters by Read and reads strictly.</para>
 /// <para><b>The thread's owner decides the pair.</b> Whoever owns the thread and whom it is shared to are what this reads;
 /// a thread whose owner changes its shares before a message is filed yields the pair as it stands at the filing.</para>
-/// <para><b>The sender</b> is the row's <c>sprk_sentby</c>, kept as it is when present. A row without one (an inbound chat
-/// message) takes the systemuser its chat identity maps to through the existing identity map
-/// (<c>systemuser.sprk_communicationuserid</c>, written by <c>AcsIdentityService</c>), and the sender is stamped with the
-/// recipient. When the sender cannot be mapped, nothing is stamped and one Error is logged with
-/// <see cref="RecipientUnmappedEventCode"/> and the message id.</para>
+/// <para><b>The sender</b> is the row's <c>sprk_sentby</c>. A row without one (the send paths always stamp it) has no sender
+/// to pair: nothing is stamped and one Error is logged with <see cref="RecipientUnmappedEventCode"/> and the message id.</para>
 /// <para><b>Never fails the message.</b> Any fault stamps nothing and is logged; the thread lookup is still written.</para>
 /// <para><b>Deploy order.</b> The schema script runs before a BFF built with this stamp deploys; when it has not, the thread
 /// lookup is still written and one Error names the script (<see cref="WriteThreadFilingAsync"/>).</para>
@@ -94,7 +91,6 @@ internal static class DirectMessageRecipient
     private const string SystemUserTable = "systemuser";
     private const string IsDisabledColumn = "isdisabled";
     private const string ApplicationIdColumn = "applicationid";
-    private const string ChatIdentityColumn = "sprk_communicationuserid";
 
     /// <summary>No column to write alongside the thread lookup.</summary>
     internal static readonly IReadOnlyDictionary<string, object> None = new Dictionary<string, object>();
@@ -127,11 +123,9 @@ internal static class DirectMessageRecipient
 
     /// <summary>
     /// The columns the write that files <paramref name="communicationId"/> into the thread of <paramref name="assignment"/>
-    /// carries beside the thread lookup: the recipient, and the sender when the row has none. Empty for anything that is not
+    /// carries beside the thread lookup: the recipient. Empty for anything that is not
     /// a Direct message, and whenever the rule does not hold. Never throws, except on cancellation.
     /// </summary>
-    /// <param name="senderChatIdentity">The provider identity of an inbound message's sender (the ACS raw id); <c>null</c> on
-    /// the send paths, whose row already carries <c>sprk_sentby</c>.</param>
     /// <param name="expected">The routed send's pair (task 054a piece 2b), or <c>null</c>. When given, the participants are
     /// read under the strict-pair rule (the thread's user owner plus its only share, a systemuser with Read), and a recipient is
     /// stamped only when the row's sender is <see cref="ExpectedDirectPair.Sender"/> and the other participant is
@@ -142,7 +136,6 @@ internal static class DirectMessageRecipient
         IDataverseRecordShareService recordShares,
         Guid communicationId,
         ThreadAssignment assignment,
-        string? senderChatIdentity,
         ILogger logger,
         CancellationToken ct,
         ExpectedDirectPair? expected = null)
@@ -162,8 +155,7 @@ internal static class DirectMessageRecipient
                 return None; // not a Message, or filed under a record: not a Direct message
             }
 
-            var stampedSender = row.GetAttributeValue<EntityReference>(SenderColumn)?.Id is { } s && s != Guid.Empty ? s : (Guid?)null;
-            var sender = stampedSender ?? await MapChatIdentityAsync(entities, senderChatIdentity, ct);
+            var sender = row.GetAttributeValue<EntityReference>(SenderColumn)?.Id is { } s && s != Guid.Empty ? s : (Guid?)null;
             if (sender is not { } senderId)
             {
                 logger.LogError(
@@ -185,8 +177,6 @@ internal static class DirectMessageRecipient
             }
 
             var result = new Dictionary<string, object>();
-            if (stampedSender is null)
-                result[SenderColumn] = new EntityReference(SystemUserTable, senderId);
 
             var participants = expected is null
                 ? await ReadParticipantsAsync(entities, recordShares, assignment.ThreadId, ct)
@@ -451,21 +441,6 @@ internal static class DirectMessageRecipient
 
         var shares = await recordShares.GetPrincipalAccessOrThrowAsync(ThreadTable, threadId, ct);
         return StrictOtherOf(owner, shares).Other is { } other ? new[] { owner, other } : Array.Empty<Guid>();
-    }
-
-    /// <summary>
-    /// The one systemuser whose chat identity (<c>sprk_communicationuserid</c>) is <paramref name="chatIdentity"/>; <c>null</c>
-    /// for a blank identity, none, or more than one.
-    /// </summary>
-    private static async Task<Guid?> MapChatIdentityAsync(IGenericEntityService entities, string? chatIdentity, CancellationToken ct)
-    {
-        if (string.IsNullOrWhiteSpace(chatIdentity))
-            return null;
-
-        var query = new QueryExpression(SystemUserTable) { ColumnSet = new ColumnSet(false), TopCount = 2, NoLock = true };
-        query.Criteria.AddCondition(ChatIdentityColumn, ConditionOperator.Equal, chatIdentity.Trim());
-        var rows = (await entities.RetrieveMultipleAsync(query, ct))?.Entities;
-        return rows is { Count: 1 } && rows[0].Id != Guid.Empty ? rows[0].Id : null;
     }
 
     /// <summary>

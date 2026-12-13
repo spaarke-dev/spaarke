@@ -24,7 +24,7 @@ namespace Sprk.Bff.Api.Services.Communication.Access;
 /// proven in this codebase (<c>PlaybookSharingService</c>); a generic Web API singleton
 /// (<c>DataverseWebApiService</c>) already hosts the messaging read path's HTTP plumbing. (2) Extension —
 /// this service is the ONE place the "who are this Direct thread's two participants" computation lives;
-/// it is consumed by <see cref="Membership.IThreadExplicitParticipantReader"/> (ACS reconcile projection),
+/// it is consumed by <see cref="Membership.IThreadExplicitParticipantReader"/> (the derived authorized set),
 /// the find-or-create endpoint (dedup), AND the message-grant hook — one component, three call sites, no
 /// duplicated POA logic. (3) Cost-of-doing-nothing — without it, a Direct thread has no membership source
 /// (FR-09 fails) and a sent Direct-thread message is unreadable by its own participants (the CRITICAL RISK
@@ -48,7 +48,7 @@ public interface IDirectThreadAccessService
     /// Returns the thread's explicit Direct-topology participants (<c>ownerid</c> ∪ POA-shared systemuser
     /// principals). Returns EMPTY for a non-Direct (or unknown) thread — this is the topology gate that
     /// keeps Open/record-anchored threads unaffected (they derive membership from ADR-034, not this seam).
-    /// uac-r2 198 pass 2 item 7: a POA share counts only with the Read bit, and a share-read fault THROWS (the ACS
+    /// uac-r2 198 pass 2 item 7: a POA share counts only with the Read bit, and a share-read fault THROWS (the former ACS
     /// membership reconcile retries rather than removing the other participant).
     /// </summary>
     Task<IReadOnlyList<Guid>> GetParticipantSystemUserIdsAsync(Guid threadId, CancellationToken ct = default);

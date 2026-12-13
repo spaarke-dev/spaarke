@@ -14,12 +14,31 @@ namespace Sprk.Bff.Api.Tests.Api;
 /// reader not configured and with it configured; a malformed setting stops the host at startup (ValidateOnStart); the
 /// check is registered on the catalog tag (never the liveness probe) under the name <c>content-understanding</c>.
 /// </summary>
-public sealed class ContentUnderstandingHostContractTests : IClassFixture<CustomWebAppFactory>
+public sealed class ContentUnderstandingHostContractTests :
+    IClassFixture<CustomWebAppFactory>,
+    IClassFixture<ContentUnderstandingHostContractTests.ReaderConfiguredHost>
 {
     private const string CheckName = "content-understanding";
     private readonly CustomWebAppFactory _factory;
+    private readonly ReaderConfiguredHost _configured;
 
-    public ContentUnderstandingHostContractTests(CustomWebAppFactory factory) => _factory = factory;
+    public ContentUnderstandingHostContractTests(CustomWebAppFactory factory, ReaderConfiguredHost configured)
+    {
+        _factory = factory;
+        _configured = configured;
+    }
+
+    /// <summary>The test host with the invoice reader configured (a second class fixture: the class fixture's host is the not-configured one).</summary>
+    public sealed class ReaderConfiguredHost : CustomWebAppFactory
+    {
+        protected override void ConfigureWebHost(IWebHostBuilder builder)
+        {
+            base.ConfigureWebHost(builder);
+            builder.UseSetting("ContentUnderstanding:Endpoint", "https://cu-contract.cognitiveservices.azure.com/");
+            builder.UseSetting("ContentUnderstanding:ApiVersion", "2025-11-01");
+            builder.UseSetting("ContentUnderstanding:AnalyzerId", "sprk_invoice_v2");
+        }
+    }
 
     [Fact]
     public async Task Host_ReaderNotConfigured_StartsAndTheCheckIsHealthy()
@@ -41,12 +60,9 @@ public sealed class ContentUnderstandingHostContractTests : IClassFixture<Custom
     [Fact]
     public async Task Host_ReaderConfigured_StartsAndAnUnreachableAnalyzerIsReportedAsMissing()
     {
-        using var factory = _factory.WithWebHostBuilder(builder =>
-        {
-            builder.UseSetting("ContentUnderstanding:Endpoint", "https://cu-contract.cognitiveservices.azure.com/");
-            builder.UseSetting("ContentUnderstanding:ApiVersion", "2025-11-01");
-            builder.UseSetting("ContentUnderstanding:AnalyzerId", "sprk_invoice_v2");
-        });
+        // The class's second fixture (ReaderConfiguredHost) is the host with the reader configured; the class fixture's host is the
+        // not-configured one.
+        var factory = _configured;
         using var client = factory.CreateClient();
 
         (await client.GetAsync("/healthz")).StatusCode.Should().Be(HttpStatusCode.OK, "the catalog check is not on the liveness probe");
@@ -67,6 +83,8 @@ public sealed class ContentUnderstandingHostContractTests : IClassFixture<Custom
     [Fact]
     public void Host_MalformedEndpoint_FailsAtStartup()
     {
+        // Keeps its own host: the assertion is that a malformed setting stops the host at start-up (ValidateOnStart), which only a host
+        // built with that setting can show (FR-05).
         using var factory = _factory.WithWebHostBuilder(builder =>
             builder.UseSetting("ContentUnderstanding:Endpoint", "http://not-https.example.com/"));
 

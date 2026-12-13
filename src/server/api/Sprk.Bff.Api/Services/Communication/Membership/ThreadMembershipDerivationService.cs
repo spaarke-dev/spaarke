@@ -124,9 +124,8 @@ public sealed class ThreadMembershipDerivationService : IThreadMembershipDerivat
 
     private async Task<ThreadMembershipContext?> ReadThreadContextAsync(Guid threadId, CancellationToken ct)
     {
-        // NOTE: a transient read failure PROPAGATES (not swallowed) so the reconcile job retries rather than
-        // computing an empty desired set — an empty set would make the reconcile mass-remove every ACS
-        // participant (membership thrashing). Only a genuinely not-found thread returns null (→ empty set).
+        // NOTE: a transient read failure PROPAGATES (not swallowed) so the caller can retry rather than act on an
+        // empty set, which would read as "nobody is authorized". Only a genuinely not-found thread returns null (→ empty set).
         // NOTE: sprk_communicationthread has NO 'sprk_regardingrecordtype' text attribute — requesting it in a
         // ColumnSet raised the create-time FaultException that surfaced as a 500 on POST /api/communications/threads
         // (RB R3 UAT 2026-07-27, membership-derivation path). Nor does it have 'sprk_regardingreportcard', so the

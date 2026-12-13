@@ -1,7 +1,7 @@
 ---
 source: https://github.com/microsoft/fluentui/blob/master/apps/public-docsite-v9/src/Concepts/Introduction.mdx
-upstream_commit: 0aa62de59fe5845eeba40c9028d527fd93d88f27
-fetched: 2026-05-26
+upstream_commit: 986bf2cb33b915b776f95de1cc3f1db5158dd35a
+fetched: 2026-12-11
 summary: Fluent UI React v9 mission, standards (customizable, performance, bundle, accessibility, design-to-code), and differentiators vs v8/Northstar.
 loadWhen: orientation only — first-time context; rarely needed during routine work.
 notes: |

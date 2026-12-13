@@ -80,7 +80,7 @@ flowchart LR
   SPE[("SharePoint Embedded")]
   GR[("Microsoft Graph")]
   AZ[("Azure data planes<br/>OpenAI · Search · Cosmos · Blob · Redis · SB · KV")]
-  ACS[("Azure Communication Services")]
+  ACS[("Azure Communication Services (removed, r4 task 023)")]
   L2["Provisioning control plane (L2)<br/>REST API + Worker"]
 
   U1 & U2 --> S1 & S2 & S3 & S4 & S6
@@ -151,7 +151,7 @@ Per stamp unless stated. Concrete dev ids are in the record §8.
 | **CIAM Graph provisioner** | Entra app in the CIAM tenant | Creates CIAM user accounts (`CiamUserProvisioningService`) | Certificate from Key Vault (`ciam-graph-provisioner-cert`) |
 | **Power BI service principal** | Entra app | Reporting App-Owns-Data embed tokens | Client secret (`PowerBi:ClientSecret`, allow-listed) |
 | **GitHub Actions deploy app** | Entra app | CI/CD deploys | OIDC FICs (`repo:spaarke-dev/spaarke:…`) |
-| **ACS identities** | ACS-native users (not Entra) | One BFF service chat user per process; per-participant users mapped from `systemuser`/`contact.sprk_communicationuserid` | ACS user access tokens minted server-side |
+| **ACS identities (removed, messaging-communication-app-r4 task 023)** | ACS-native users (not Entra) | One BFF service chat user per process; per-participant users mapped from `systemuser`/`contact.sprk_communicationuserid` | ACS user access tokens minted server-side |
 | **Webhook / API-key callers** | Shared-secret callers | Graph change notifications, Event Grid, consent callback, RAG bulk enqueue | HMAC or API key (§4.10) |
 
 ### 2.4 Token claims the BFF relies on
@@ -243,7 +243,7 @@ PCFs read the same four env vars through `getEnvironmentVariable(context.webAPI,
 | `DataverseImpersonation` | `DV/DataverseImpersonation.cs:64-124` | Adds `MSCRMCallerID = systemuserid` to an app-only request; `Guid.Empty` throws; one header per request | — |
 | `CiamGraphClientFactory` | `BFF/Infrastructure/Graph/CiamGraphClientFactory.cs:66-145` | App-only Graph in the CIAM tenant with the provisioner certificate | `Ciam:GraphProvisioner:*` |
 | `ReportingEmbedService` | `BFF/Api/Reporting/ReportingEmbedService.cs:33-191` | Power BI SP token (client secret), embed tokens cached per caller | `PowerBi:*` |
-| ACS identity | `BFF/Services/Communication/Acs/AcsIdentityService.cs:52-126`; `AcsServiceChatCredential.cs:41-88` | Creates ACS users through the UAMI; mints chat tokens server-side; never returned to clients | `Communication:Acs:*` |
+| ACS identity (code removed, r4 task 023; paths historical) | `BFF/Services/Communication/Acs/AcsIdentityService.cs:52-126`; `AcsServiceChatCredential.cs:41-88` | Creates ACS users through the UAMI; mints chat tokens server-side; never returned to clients | `Communication:Acs:*` |
 | `AgentTokenService` | `BFF/Api/Agent/AgentTokenService.cs` | OBO for the Copilot agent with a Redis cache — **registered, no caller** (dormant) | `AgentToken:*` |
 | Credential guard tests | `CredentialGuardTests.cs:66-169`; `CredentialCensusTests.cs:72-136` | No `.WithClientSecret(` outside an allow-list; confidential-client census | — |
 
@@ -567,7 +567,7 @@ Plus SPE Admin container-type operations (Graph refuses app-only for them). On t
 | Azure SignalR | **Shared access key** | `SignalRDeliveryService.cs:244-258` |
 | Bing Search | Key only | a06 Flow J |
 | Azure OpenAI | Key if `AzureOpenAI:ApiKey` is set (ADR-028 E-2: dev only), else UAMI | `AiModule.cs:124-138` |
-| ACS | UAMI for the identity client; ACS-native chat tokens per participant, minted server-side, never returned to a client | `AcsIdentityService.cs:52-126`; `AcsServiceChatCredential.cs:41-88` |
+| ACS (removed, r4 task 023) | UAMI for the identity client; ACS-native chat tokens per participant, minted server-side, never returned to a client | `AcsIdentityService.cs:52-126`; `AcsServiceChatCredential.cs:41-88` |
 
 #### 4.9.7 Per-user-type effects
 

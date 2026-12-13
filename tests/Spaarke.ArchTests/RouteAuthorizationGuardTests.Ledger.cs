@@ -251,8 +251,6 @@ public partial class RouteAuthorizationGuardTests
             + "AS the caller, no id, no app-only read."),
         new GovernedFile("Api/CommunicationDraftEndpoints.cs", Scope.RouteLevelGate,
             "the email composer's AI draft over caller-supplied text."),
-        new GovernedFile("Api/AcsEventGridEndpoints.cs", Scope.RouteLevelGate,
-            "the ACS Event Grid ingress — anonymous, with an OPTIONAL shared secret (task-167 UNOWNED-NEW, assigned to 161)."),
 
         // ---- Compose: the eight files the /api/compose aggregator binds ----
         // Reasons ported from the integration branch's guard (task 166's rewrites), in this structure's shape.
@@ -1436,7 +1434,10 @@ public partial class RouteAuthorizationGuardTests
     // 167 -> 168 (2026-12-12, spaarke-rules-engine-r1 task 418, FR-26). Net +1: Api/Rules/RulesAdminEndpoints.cs ADDED --
     // GET /api/rules/settings, GET /api/rules/settings/versions/{versionId}, POST /api/rules/settings/proposals and POST .../{versionId}/apply under the
     // /api/rules group (each RequireAuthorization("SystemAdmin") then RequireDocketingAdministrator). Classified by GovernedFiles; credited by AdminOnlyRoutes below.
-    private const int ExpectedEndpointFileCount = 168;
+    // 163 -> 162 (master): Api/AcsEventGridEndpoints.cs deleted with the ACS removal (messaging-communication-app-r4 task 023).
+    // 168 / 162 -> 167 (2026-12-13, spaarke-rules-engine-r1 merge of master 05aeab8523): this branch's net +5 (tasks 419, 408, 422,
+    // 409a, 418 above) with master's ACS removal (-1).
+    private const int ExpectedEndpointFileCount = 167;
 
     // =============================================================================================
     // THE CREDITED ALLOW-LIST — the only attachment forms Rule A credits as a per-resource decision
@@ -1970,8 +1971,6 @@ public partial class RouteAuthorizationGuardTests
             WebhookSignatureControl(), RateLimitControl("webhook-graph")),
         PublicRoute("POST /api/communications/incoming-webhook", "Graph mail-notification webhook",
             WebhookSignatureControl(), RateLimitControl("webhook-graph")),
-        PublicRoute("POST /api/communications/acs/eventgrid", "Pending 161 (the shared secret is optional)",
-            RateLimitControl("webhook-graph")),
     };
 
     // =============================================================================================
@@ -3665,12 +3664,6 @@ public partial class RouteAuthorizationGuardTests
         // CommunicationRecordAuthorizationFilter), POST /api/compose/active-document (166 r1, HandlerDecision) and
         // refresh-profile (166 r1 re-keyed it to {documentId:guid} behind DocumentAuthorizationFilter("write")). None is
         // UNOWNED-NEW any more (ExpectedUnownedNewCount = 0).
-        Pending("POST /api/communications/acs/eventgrid", "161", Gap.NoDecision,
-            "[medium] ANONYMOUS, and no MANDATORY authenticity control. The ?sig= shared secret is enforced "
-            + "only when configured (AcsEventGridIngressService.cs:68-69); the mandatory topic allow-list "
-            + "(:121-141) checks a topic string the caller writes in the body. Anyone who knows the ACS topic id "
-            + "can enqueue forged chat events. Its only control until then: RequireRateLimiting(\"webhook-graph\") at "
-            + "AcsEventGridEndpoints.cs:32 (600/min per IP)."),
         Pending("GET /api/ai/chat/context-mappings/analysis/{analysisId}", "164", Gap.NoDecision,
             "[medium] Refuted by ACCIDENT, not by a decision: the app-only Retrieve asks for attributes that do "
             + "not exist (AnalysisChatContextResolver.cs:267-277). AiAuthorizationFilter does not decide here. "

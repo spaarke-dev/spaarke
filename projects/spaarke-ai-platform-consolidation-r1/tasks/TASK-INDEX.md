@@ -40,7 +40,7 @@
 | 063 | Extract intake's runner core behind the contract | 6 Durable | 🔲 [open] | 001, 060, 061, 062; gate: intake-r1 Phase 1 closed, #3857 merged, intake-r1 agrees | — |
 | 064 | Scheduled playbook runs on the BFF runner | 6 Durable | 🔲 [open] | 063 | — |
 | 065 | Move pre-fill off the node engine | 6 Durable | 🔲 [open] | 020 | Group E |
-| 066 | Remove the profile engine fallback; reconcile seed sets | 6 Durable | 🔲 [open] | 020, 032 | Group E |
+| 066 | Remove the profile engine fallback; reconcile seed sets | 6 Durable | ✅ [done] | 020, 032 | Group E |
 | 067 | Measure the BFF runner's volume cap on dev | 6 Durable | 🔲 [open] | 063, 068 | — (deploy, main session for ADR edit) |
 | 068 | Deploy Phase 6 to dev and verify | 6 Durable | 🔲 [open] | 063, 064, 065, 066 | — (deploy, uac-r2) |
 | 070 | Coordination map and notice log refresh | Ongoing | 🔲 [open] | none | Group B |

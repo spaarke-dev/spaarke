@@ -15,6 +15,9 @@ import { FluentProvider, webLightTheme } from '@fluentui/react-components';
 
 const h = vi.hoisted(() => ({ bffApiCall: vi.fn(), getExternalUserContext: vi.fn() }));
 
+// The Events and Files lists are the shared grid (R4 D-25, #2960): it reads its configuration and the host column metadata through this seam.
+vi.mock('../src/services/gridDataverseClient', async () => (await import('./documentsGridHarness')).gridClientModule());
+
 vi.mock('../src/auth/bff-client', async () => {
   const actual = await vi.importActual<typeof import('../src/auth/bff-client')>('../src/auth/bff-client');
   return { ...actual, bffApiCall: h.bffApiCall, getExternalUserContext: h.getExternalUserContext };

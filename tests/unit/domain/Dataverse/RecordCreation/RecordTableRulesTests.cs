@@ -312,7 +312,22 @@ public class RecordTableRulesTests
     {
         RecordTableRules.All.Where(r => r.CreatedOnlyByItsWriter).Select(r => r.Table)
             .Should().BeEquivalentTo("sprk_signal", "sprk_decisionrecord", "sprk_budgetrevision", "sprk_invoicecorrection", "sprk_processingjob",
-                "sprk_rulesimulation");
+                "sprk_rulesimulation", "sprk_notificationoutbox");
+    }
+
+    [Fact]
+    public void NotificationOutbox_IsWriterOnly_SoEveryGenericCreateUpdateAndDeleteIsRefused()
+    {
+        // See #4168: OutboxService is the table's one writer (app-only, through IGenericEntityService). Unregistered, the chat create tool
+        // posted a caller's row as the caller (the table is per-user), and the delivery drain pushed it to its owner.
+        var rule = RecordTableRules.Get("sprk_notificationoutbox");
+        rule.CreatedOnlyByItsWriter.Should().BeTrue();
+        rule.GenericCreateRefused.Should().BeTrue();
+
+        RecordTableRules.RefuseWriterOnlyTableUpdate(" SPRK_NotificationOutbox ")!.RefusalCode
+            .Should().Be(RecordTableRules.ChangedOnlyByItsWriterReasonCode);
+        RecordTableRules.RefuseWriterOnlyTableDelete("sprk_notificationoutbox")!.RefusalCode
+            .Should().Be(RecordTableRules.RemovedOnlyByItsWriterReasonCode);
     }
 
     [Fact]
@@ -379,8 +394,8 @@ public class RecordTableRulesTests
         RecordTableRules.All.Where(r => r.GenericCreateOnlyRefused).Select(r => r.Table)
             .Should().Equal("sprk_billingevent", "sprk_procedureversion", "sprk_playbookrun", "sprk_policy", "sprk_policyversion");
         RecordTableRules.All.Where(r => r.GenericCreateRefused).Select(r => r.Table)
-            .Should().BeEquivalentTo("sprk_signal", "sprk_decisionrecord", "sprk_budgetrevision", "sprk_invoicecorrection", "sprk_processingjob", "sprk_rulesimulation", "sprk_billingevent",
-                "sprk_procedureversion", "sprk_playbookrun", "sprk_policy", "sprk_policyversion");
+            .Should().BeEquivalentTo("sprk_signal", "sprk_decisionrecord", "sprk_budgetrevision", "sprk_invoicecorrection", "sprk_processingjob", "sprk_rulesimulation",
+                "sprk_notificationoutbox", "sprk_billingevent", "sprk_procedureversion", "sprk_playbookrun", "sprk_policy", "sprk_policyversion");
 
         var line = RecordTableRules.Get("sprk_billingevent");
         line.CreatedOnlyByItsWriter.Should().BeFalse("the update and delete refusals read this flag alone");

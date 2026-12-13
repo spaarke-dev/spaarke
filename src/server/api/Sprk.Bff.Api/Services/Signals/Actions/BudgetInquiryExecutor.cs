@@ -425,9 +425,9 @@ public sealed class BudgetInquiryExecutor(
     /// no service request and no email. There is no copy now: the preflight asks the create's own steps 1–10. A fault reading
     /// the matter's record type still propagates (the commit route answers it as a preflight that could not run).
     /// <para>This is the FIRST send's preflight only. A resume whose service request already landed creates nothing (it calls
-    /// <see cref="SendOnlyAsync"/>), so its preflight checks only what send-only checks (<see cref="SendOnlyRefusal"/>); asking
-    /// the create's decision there would refuse an inquiry whose service request exists (the matter made secure since, the
-    /// caller's Create removed).</para></remarks>
+    /// <see cref="SendOnlyAsync"/>), so its preflight is <see cref="SendOnlyPreflightAsync"/>: what send-only checks and the
+    /// caller's AppendTo on the records the communication is filed under, never the create's decision, which would refuse an
+    /// inquiry whose service request exists (the matter made secure since, the caller's Create removed).</para></remarks>
     public async Task<BudgetInquiryResult?> PreflightAsync(BudgetInquiryRequest request, CancellationToken ct)
     {
         if (Validate(request) is { } invalid)
@@ -628,9 +628,105 @@ public sealed class BudgetInquiryExecutor(
     }
 
     /// <summary>
+    /// DI-010 (#2484): a RESUME's preflight, for an inquiry whose service request <paramref name="serviceRequestId"/> an earlier
+    /// attempt created; the commit route asks it before any write or send, and <see cref="SendOnlyAsync"/> then only sends. First
+    /// what send-only checks (<see cref="SendOnlyRefusal"/>), then, AS THE CALLER, AppendTo on every record the send files the
+    /// <c>sprk_communication</c> under (<see cref="CommunicationAnchors"/>: the matter and the service request). The send writes that
+    /// row app-only, so a caller who lost the right to file under either since the first attempt is refused here, not written for.
+    /// Never the create's decision: a resume creates nothing, and the first send asked no Create on the communication.
+    /// Returns <c>null</c> when it would send. A record that is missing, unreadable or not appendable answers alike: the create's
+    /// uniform not-found (<see cref="RefusalResult"/>, <see cref="BudgetInquiryOutcome.Refused"/>). A check that faulted, or the
+    /// caller's Dataverse answering with a status a retry may clear, is <see cref="BudgetInquiryOutcome.CreateFailed"/> (a check
+    /// that could not run); only the caller's own cancellation propagates.
+    /// </summary>
+    /// <remarks>DI-010 review K1: until this, the resume asked only <see cref="SendOnlyRefusal"/>, so the app-only communication
+    /// write ran without the caller's current AppendTo on the matter.</remarks>
+    public async Task<BudgetInquiryResult?> SendOnlyPreflightAsync(BudgetInquiryRequest request, Guid serviceRequestId, CancellationToken ct)
+    {
+        if (SendOnlyRefusal(request, serviceRequestId) is { } invalid)
+            return invalid;
+
+        RecordCreationRefusal? refusal;
+        try
+        {
+            refusal = await CallerMayFileCommunicationUnderAsync(request.MatterId, serviceRequestId, ct).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+        {
+            // Fail closed: a check that could not be answered never passes. Nothing is sent or written.
+            logger.LogWarning(ex,
+                "Budget inquiry resume check could not run | MatterId: {MatterId}, ServiceRequestId: {ServiceRequestId}",
+                request.MatterId, serviceRequestId);
+            return new(BudgetInquiryOutcome.CreateFailed, Error: "The inquiry could not be checked, so it was not sent.");
+        }
+
+        if (refusal is null)
+            return null;
+
+        var correlationId = http.HttpContext?.TraceIdentifier ?? string.Empty;
+        logger.LogInformation(
+            "Budget inquiry resume refused before the send | MatterId: {MatterId}, ServiceRequestId: {ServiceRequestId} {Kind} {Code} correlationId={CorrelationId}",
+            request.MatterId, serviceRequestId, refusal.Kind, refusal.Code, correlationId);
+        return RefusalResult(refusal, correlationId);
+    }
+
+    /// <summary>
+    /// The records the inquiry's <c>sprk_communication</c> is filed under (<see cref="InquiryEmailSender.Build"/>'s associations): the
+    /// service request (<c>sprk_regardingservicerequest</c>, the primary association) and the matter (<c>sprk_regardingmatter</c>,
+    /// D-216). The core-ancestor stamp derives the same matter. The outside firm is written on the service request only, never on
+    /// the communication. The matter is first, so its refusal answers when both refuse.
+    /// </summary>
+    internal static DataverseWriteItemMapper.MappedLookup[] CommunicationAnchors(Guid matterId, Guid serviceRequestId) =>
+    [
+        new("sprk_regardingmatter", MatterTable, "sprk_matters", matterId),
+        new("sprk_regardingservicerequest", Table, "sprk_servicerequests", serviceRequestId),
+    ];
+
+    /// <summary>
+    /// AS THE CALLER (WhoAmI, then <see cref="CallerWriteAuthorization.CheckCallerMayAppendToAsync"/> under their own token): whether
+    /// they may file the communication under <see cref="CommunicationAnchors"/>. <c>null</c> when they may; otherwise the refusal, in
+    /// the create's own shapes (RecordCreationService's step 1 and step 5 answers), so <see cref="RefusalResult"/> words it as the
+    /// first send would. A fault propagates (the caller fails closed).
+    /// </summary>
+    private async Task<RecordCreationRefusal?> CallerMayFileCommunicationUnderAsync(Guid matterId, Guid serviceRequestId, CancellationToken ct)
+    {
+        var me = await CallerWriteAuthorization.WhoAmIAsync(user, ct).ConfigureAwait(false);
+        if (me.Failure is { } whoFailure)
+        {
+            return Sprk.Bff.Api.Api.ChildRecordEndpoints.IsUnresolvedCaller(whoFailure)
+                ? new RecordCreationRefusal(RecordCreationRefusalKind.PrincipalUnresolved,
+                    Sprk.Bff.Api.Api.ChildRecordEndpoints.CallerUnresolvedReasonCode,
+                    "You could not be identified in Dataverse, so the inquiry was not sent.")
+                { ClientFailure = whoFailure }
+                : UpstreamCheckFailed(whoFailure);
+        }
+
+        var appendTo = await CallerWriteAuthorization.CheckCallerMayAppendToAsync(
+                user, me.SystemUserId, CommunicationAnchors(matterId, serviceRequestId), ct)
+            .ConfigureAwait(false);
+        if (appendTo.Succeeded)
+            return null;
+        if (appendTo.ClientFailure is { } failure)
+            return UpstreamCheckFailed(failure);
+
+        // Anything else refuses (fail closed) with the uniform not-found: missing, unreadable and unappendable look alike.
+        return new RecordCreationRefusal(RecordCreationRefusalKind.NotFoundOrDenied, RecordCreationRefusal.NotFoundCode,
+            appendTo.Denied ?? "You do not have permission to file this inquiry under the records it names.")
+        { RefusedColumn = appendTo.RefusedColumn };
+    }
+
+    /// <summary>A question asked as the caller failed at Dataverse: the create's own upstream shape (its status decides temporary).</summary>
+    private static RecordCreationRefusal UpstreamCheckFailed(DataverseUserResponse failure) =>
+        new(RecordCreationRefusalKind.Upstream, failure.ErrorCode ?? RecordCreationRefusal.UpstreamCode,
+            $"Dataverse refused or failed a check made as you (HTTP {failure.StatusCode}), so the inquiry was not sent.")
+        {
+            ClientFailure = failure,
+        };
+
+    /// <summary>
     /// DI-010 (#2484): everything <see cref="SendOnlyAsync"/> checks before it sends, WITHOUT reading, writing or sending
-    /// (confirmation, shape, a known service request), or <c>null</c> when it would send. A resume's preflight asks this, never
-    /// the create's decision: a resume creates nothing.
+    /// (confirmation, shape, a known service request), or <c>null</c> when it would send. The first step of a resume's preflight
+    /// (<see cref="SendOnlyPreflightAsync"/>), never the create's decision: a resume creates nothing.
     /// </summary>
     internal static BudgetInquiryResult? SendOnlyRefusal(BudgetInquiryRequest request, Guid serviceRequestId)
     {
@@ -724,7 +820,11 @@ public sealed class BudgetInquiryExecutor(
         return new(IsTemporary(refusal) ? BudgetInquiryOutcome.CreateFailed : BudgetInquiryOutcome.Refused, Error: detail);
     }
 
-    /// <summary>A refusal a retry may clear: a check that faulted, or the caller's Dataverse answering 429, 503 or 504.</summary>
+    /// <summary>A refusal a retry may clear: a check that faulted (<see cref="RecordCreationRefusalKind.Unavailable"/>), or an
+    /// <see cref="RecordCreationRefusalKind.Upstream"/> one the shared map reads as 429, 503 or 504. By the caller's own Dataverse
+    /// status that is 429, 408, 504, and every status the map does not name (it names only 400, 401, 403, 404, 408, 429 and 504):
+    /// any 5xx, another 4xx (409, 412, 422 …), and no status at all (a request that never left the BFF). Only 400, 401, 403 and 404
+    /// are not temporary.</summary>
     private static bool IsTemporary(RecordCreationRefusal refusal) => refusal.Kind switch
     {
         RecordCreationRefusalKind.Unavailable => true,

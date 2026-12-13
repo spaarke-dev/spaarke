@@ -24,6 +24,11 @@
  * item" from the snapshot it was opened with). Items billed through Invoice Review (D-207) are never decided here: the wizard does not
  * offer them (see `buildWizardItem`), so they are not listed.
  *
+ * Waiting (owner 2026-12-11): the server lists an item another person holds, or one the caller cannot claim, under the route's `waiting`
+ * instead of the Decide lane. This record's waiting items are shown read-only below the list ("Claimed by ..."), never as a decision to
+ * open, so the record never reads "No open decisions" while one is pending. The panel still detects no kind of item: it shows what the
+ * server put in `waiting`, with its claim.
+ *
  * Fluent v9 tokens only (ADR-021). No React 18-only API (shared with React 16/17 hosts); not exported from the PCF-safe barrel.
  */
 
@@ -95,11 +100,31 @@ interface ListedItem {
  * a Do-lane row and a billing item (decided only in Invoice Review) are never included.
  */
 export function itemsOfRecord(data: WorklistData, record: RecordDecisionsRecord): ListedItem[] {
+  return decideItemsOfRecord(data.Decide, record);
+}
+
+/**
+ * Owner 2026-12-11: this record's open Decide items the caller cannot act on now (the route's `waiting`: someone else holds the claim,
+ * or the caller cannot claim it), by the same rules as {@link itemsOfRecord}. Shown read-only, never opened.
+ */
+export function waitingOfRecord(data: WorklistData, record: RecordDecisionsRecord): ListedItem[] {
+  return decideItemsOfRecord(data.waiting ?? [], record);
+}
+
+/** The read-only line under a waiting item: who holds it, or that it waits for a claim. */
+export function waitingLine(item: WorklistRouteItem): string {
+  const claim = item.claim;
+  if (claim?.state === 'other')
+    return claim.claimedByName ? `Claimed by ${claim.claimedByName}` : 'Claimed by someone else';
+  return 'Waiting for the owning team to claim it';
+}
+
+function decideItemsOfRecord(groups: readonly WorklistGroupData[], record: RecordDecisionsRecord): ListedItem[] {
   const type = record.recordType.trim().toLowerCase();
   const id = cleanGuid(record.recordId);
   if (!type || !id) return [];
   const listed: ListedItem[] = [];
-  for (const group of data.Decide) {
+  for (const group of groups) {
     if (!group.core) continue;
     if (group.core.recordType.trim().toLowerCase() !== type || cleanGuid(group.core.recordId) !== id) continue;
     for (const item of group.items) {
@@ -110,7 +135,10 @@ export function itemsOfRecord(data: WorklistData, record: RecordDecisionsRecord)
   return listed;
 }
 
-type ListState = { status: 'loading' } | { status: 'error' } | { status: 'ready'; items: ListedItem[] };
+type ListState =
+  | { status: 'loading' }
+  | { status: 'error' }
+  | { status: 'ready'; items: ListedItem[]; waiting: ListedItem[] };
 
 /** What the wizard was opened with: held for as long as it is open (see the file comment). */
 interface Opened {
@@ -174,6 +202,18 @@ const useStyles = makeStyles({
     borderRadius: tokens.borderRadiusMedium,
   },
   rowDetail: { color: tokens.colorNeutralForeground3 },
+  // A waiting item: the row's frame without the button (nothing to open).
+  waitingRow: {
+    display: 'flex',
+    flexDirection: 'column',
+    rowGap: tokens.spacingVerticalXXS,
+    paddingTop: tokens.spacingVerticalS,
+    paddingBottom: tokens.spacingVerticalS,
+    paddingLeft: tokens.spacingHorizontalM,
+    paddingRight: tokens.spacingHorizontalM,
+    border: `${tokens.strokeWidthThin} solid ${tokens.colorNeutralStroke2}`,
+    borderRadius: tokens.borderRadiusMedium,
+  },
   wizardHost: { flex: '1 1 auto', minHeight: 0, display: 'flex', flexDirection: 'column' },
   // The way back and the item's headline: the content-level row that stands where the wizard's own title bar was (hidden under the platform frame).
   backRow: {
@@ -240,7 +280,11 @@ export const RecordDecisionsPanel: React.FC<RecordDecisionsPanelProps> = ({
       worklistRef.current.read('lanes').then(
         data => {
           if (mounted.current && mine === readSeq.current)
-            setState({ status: 'ready', items: itemsOfRecord(data, { recordType, recordId }) });
+            setState({
+              status: 'ready',
+              items: itemsOfRecord(data, { recordType, recordId }),
+              waiting: waitingOfRecord(data, { recordType, recordId }),
+            });
         },
         () => {
           // A fixed sentence: the read's own message is never shown. A quiet re-read (after a decision) that fails keeps the list
@@ -308,9 +352,7 @@ export const RecordDecisionsPanel: React.FC<RecordDecisionsPanelProps> = ({
       if (closesSignal(event.result, event.signalId)) closed.add(event.signalId);
       if (closed.size > 0)
         setState(prev =>
-          prev.status === 'ready'
-            ? { status: 'ready', items: prev.items.filter(l => !closed.has(l.item.signalId)) }
-            : prev
+          prev.status === 'ready' ? { ...prev, items: prev.items.filter(l => !closed.has(l.item.signalId)) } : prev
         );
       load(false);
     },
@@ -370,7 +412,7 @@ export const RecordDecisionsPanel: React.FC<RecordDecisionsPanelProps> = ({
             </MessageBarActions>
           </MessageBar>
         )}
-        {state.status === 'ready' && state.items.length === 0 && (
+        {state.status === 'ready' && state.items.length === 0 && state.waiting.length === 0 && (
           <div className={styles.centered}>
             <Body1 data-testid="no-open-decisions">No open decisions on this record</Body1>
           </div>
@@ -403,6 +445,25 @@ export const RecordDecisionsPanel: React.FC<RecordDecisionsPanelProps> = ({
                   </li>
                 );
               })}
+            </ul>
+          </>
+        )}
+        {state.status === 'ready' && state.waiting.length > 0 && (
+          // Read-only: someone else's item, or one the caller cannot claim. Listed so the record never reads "no decisions" while
+          // one is pending, and never opened from here.
+          <>
+            <Subtitle2 data-testid="waiting-decisions-heading">
+              {state.waiting.length === 1
+                ? '1 decision waiting on someone else'
+                : `${state.waiting.length} decisions waiting on someone else`}
+            </Subtitle2>
+            <ul className={styles.list} aria-label="Decisions waiting on someone else">
+              {state.waiting.map(({ item }) => (
+                <li key={item.signalId} className={styles.waitingRow} data-testid="waiting-decision">
+                  <Body1>{composeIssueLine(item, today).headline}</Body1>
+                  <Caption1 className={styles.rowDetail}>{waitingLine(item)}</Caption1>
+                </li>
+              ))}
             </ul>
           </>
         )}
