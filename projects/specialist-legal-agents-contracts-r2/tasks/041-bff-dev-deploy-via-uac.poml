@@ -4,7 +4,7 @@
     <title>BFF and engine-job dev deploy through uac-r2</title>
     <phase>5 Deploy and verify</phase>
     <gate>umbrella 031 done; owner per-SHA go</gate>
-    <status>not-started</status>
+    <status>completed</status>
     <rigor>STANDARD</rigor>
     <rigor-reason>Deployment task</rigor-reason>
     <model-tier>sonnet</model-tier>
@@ -85,7 +85,14 @@
     <criterion testable="true">tools/Test-RestrictedDiff.ps1 reports a clean scan for the commit.</criterion>
   </acceptance-criteria>
 
-  <notes></notes>
+  <notes>
+Completed 2026-12-13. Dev BFF build 83 = d05d1c3e10 (contracts-r2 work + master 432693bf2f), live 21:14:03Z, uac-r2 GATE PASS 21:14-21:46Z; rollback 82 (6f3618bc63). The owner gave the per-SHA go for d05d1c3e10 in uac-r2's session (uac-r2 takes a go only there). Earlier candidates 9578455f36, ddc36a2190 and 9a635df926 were superseded as uac-r2 shipped builds 81 and 82 and master moved; none was deployed.
+Deviations (prescriptive steps; also in notes/decisions.md): umbrella 031 is done for everything a BFF deploy touches, not formally closed (2026-12-11); the engine-job image was not deployed, because it builds only from master.
+Checks on d05d1c3e10: build 0 warnings; ArchTests 3493/3493; all unit projects pass except the known load flake ProvisionProjectIdempotencyTests (#4252, passes 55/55 in isolation); publish +0.27 MB (43.15 MB); no package change; restricted scan clean on every commit.
+Live: /healthz 200; /healthz/catalog 503 from the old signal-reevaluation staleness (also on 82; #4111 closed early); ai-catalog Degraded from our four unseeded Binding rows (benign until task 040 seeds them).
+Out of scope, surfaced to the owner: the restricted-material scan flags master's sprk_ipclosedreason_ref/Entity.xml (#4227), not opened.
+rework: fix-round-3 task 041
+</notes>
 
   <execution>
     <skill>.claude/skills/task-execute/SKILL.md</skill>
