@@ -41,9 +41,13 @@
 
 ## Parallel Execution
 
-Wave 1 DONE (001, 002, 003, 010, 011, 040; last commit cf5ec7437f; build + ArchTests 3397 green).
-Wave 2 running (uncommitted, agents don't commit): 022 and 041 (opus). Held: 012 + 020 await mcp-r2's OK (asked 2026-12-12); 021 awaits consolidation-r1's OK; 020 also needs the owner's 42 vs 48 MiB choice. Session cap = 4 agents.
-Open owner items: route limit value (020); Redis capacity before deploy 019; 20-page pre-fill timing run before 039; gh project scope for board fields.
+Wave 1 DONE (commits through cf5ec7437f). Wave 2 (all uncommitted in this tree; agents don't commit):
+- 020 DONE (48 MiB; McpHostContractTests also pins 012's two tools) — commit together with 012. Open: memory per 48 MiB call (~250-420 MiB working set; no concurrency cap) — owner decision.
+- 012 built; review pass 1 found F1 (partial-page access warning) + F2 (AppOnlyTools) — fix round running. Still owed: review pass 2, code-review.
+- 021 built; review found F4/F2 (parse-failure log lines log model output) — waiting on owner: A remove from logs (Console too) / B known limit + issue.
+- 022 re-running with owner's option A (explicit HttpContext).
+- 041 code done (1247 handler tests green) but BLOCKED: 14 ArchTest guard rosters must be repointed to RecordUpdateService (script: shared notes folder mcp-r3-task-041-archtest-repoint.py); auto-mode refused the security-guard edit — needs owner approval. Its uncommitted state is why the Stop-hook ArchTests fail.
+Open owner items also: Redis capacity before 019; 20-page pre-fill timing before 039; gh project scope.
 
 ---
 
