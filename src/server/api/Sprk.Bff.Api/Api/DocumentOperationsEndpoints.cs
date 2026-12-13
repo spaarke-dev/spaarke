@@ -626,23 +626,7 @@ public static class DocumentOperationsEndpoints
 
         try
         {
-            var analysisJob = new JobContract
-            {
-                JobId = Guid.NewGuid(),
-                JobType = AppOnlyDocumentAnalysisJobHandler.JobTypeName,
-                SubjectId = documentId.ToString(),
-                CorrelationId = correlationId,
-                IdempotencyKey = AppOnlyDocumentAnalysisJobHandler.ProfileIdempotencyKey(documentId),
-                Attempt = 1,
-                MaxAttempts = 3,
-                Payload = JsonDocument.Parse(JsonSerializer.Serialize(new
-                {
-                    DocumentId = documentId,
-                    PlaybookName = "Document Profile",
-                    Source = "MatterCreationWizard",
-                    EnqueuedAt = DateTimeOffset.UtcNow
-                }))
-            };
+            var analysisJob = BuildDocumentProfileJob(documentId, correlationId, WizardProfileSource);
 
             await jobSubmissionService.SubmitJobAsync(analysisJob, ct);
 
@@ -669,4 +653,32 @@ public static class DocumentOperationsEndpoints
             );
         }
     }
+
+    /// <summary>The <c>Source</c> tag of the Document Profile job this route queues (telemetry only).</summary>
+    internal const string WizardProfileSource = "MatterCreationWizard";
+
+    /// <summary>
+    /// The Document Profile job for <paramref name="documentId"/> exactly as POST /api/documents/{documentId}/analyze queues it:
+    /// the app-only analysis handler, the document as subject, the per-document profile idempotency key, three attempts, and a
+    /// payload naming the document, the "Document Profile" playbook, <paramref name="source"/> and the time it was queued.
+    /// Shared with <see cref="Sprk.Bff.Api.Services.Documents.StagedDocumentPersistService"/> (spaarkeai-mcp-bff-api-r3 task 022),
+    /// which queues the same job after a server-side save, so the two cannot drift.
+    /// </summary>
+    internal static JobContract BuildDocumentProfileJob(Guid documentId, string correlationId, string source) => new()
+    {
+        JobId = Guid.NewGuid(),
+        JobType = AppOnlyDocumentAnalysisJobHandler.JobTypeName,
+        SubjectId = documentId.ToString(),
+        CorrelationId = correlationId,
+        IdempotencyKey = AppOnlyDocumentAnalysisJobHandler.ProfileIdempotencyKey(documentId),
+        Attempt = 1,
+        MaxAttempts = 3,
+        Payload = JsonDocument.Parse(JsonSerializer.Serialize(new
+        {
+            DocumentId = documentId,
+            PlaybookName = "Document Profile",
+            Source = source,
+            EnqueuedAt = DateTimeOffset.UtcNow
+        }))
+    };
 }

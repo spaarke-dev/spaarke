@@ -122,6 +122,31 @@ public class DocumentFileAttachContractTests
         host.World.Updates.Should().ContainSingle().Which.Fields["sprk_graphitemid"].Should().Be(Relocation.Item);
     }
 
+    [Fact(DisplayName = "Characterization (mcp-r3 task 022): a first attach queues ONE index of the attached file, for the uploader in the caller's tenant, before the helper is shared")]
+    public async Task Attach_FirstAttach_QueuesOneIndexOfTheAttachedFile_ForTheUploaderInTheCallersTenant()
+    {
+        await using var host = await AttachHost.StartAsync(AccessRights.Read | AccessRights.Write, world =>
+            world.Items[(Relocation.CustomerA1Container, Relocation.Item)] = new SpeItemCreator(
+                "brief.docx", null, TestRecordContainerResolver.PointerWorldBffApplicationId.ToString("D"), 10));
+        await host.Rig.Attribution.RecordItemAsync(
+            AttachTestAuthHandler.LongFormTenant, Relocation.Creator, Relocation.CustomerA1Container, Relocation.Item);
+
+        var response = await host.PostAsync(Url, Body(), longFormClaims: true);
+
+        response.StatusCode.Should().Be(HttpStatusCode.OK, await response.Content.ReadAsStringAsync());
+        var queued = host.IndexRequests.Should().ContainSingle().Subject;
+        queued.DriveId.Should().Be(Relocation.CustomerA1Container);
+        queued.ItemId.Should().Be(Relocation.Item);
+        queued.FileName.Should().Be("brief.docx");
+        queued.FileSizeBytes.Should().Be(10);
+        queued.ContentType.Should().BeNull();
+        queued.DocumentId.Should().Be(Relocation.DocumentId.ToString("D"));
+        queued.Source.Should().Be(DataverseDocumentsEndpoints.AttachIndexingSource);
+        queued.UploaderObjectId.Should().Be(Relocation.Creator);
+        queued.CallerTenantId.Should().Be(AttachTestAuthHandler.LongFormTenant);
+        queued.FirstIndex.Should().BeTrue();
+    }
+
     [Theory]
     [InlineData(null, Relocation.Item)]
     [InlineData(Relocation.CustomerA1Container, "")]
@@ -153,6 +178,9 @@ public class DocumentFileAttachContractTests
         public TestRecordContainerResolver.DocumentPointerWorld World { get; }
         public Relocation.Rig Rig { get; }
         public AccessRights Rights { get; }
+
+        /// <summary>Every index the route queued through the indexing facade (mcp-r3 task 022 characterization).</summary>
+        public List<Sprk.Bff.Api.Services.Ai.PublicContracts.UploadedDocumentIndexRequest> IndexRequests { get; } = new();
 
         public static async Task<AttachHost> StartAsync(
             AccessRights rights, Action<TestRecordContainerResolver.DocumentPointerWorld>? arrange = null)
@@ -204,6 +232,7 @@ public class DocumentFileAttachContractTests
             var indexing = new Mock<Sprk.Bff.Api.Services.Ai.PublicContracts.IRelocatedFileIndexing>();
             indexing.Setup(i => i.IndexBffUploadedDocumentAsync(
                     It.IsAny<Sprk.Bff.Api.Services.Ai.PublicContracts.UploadedDocumentIndexRequest>(), It.IsAny<CancellationToken>()))
+                .Callback<Sprk.Bff.Api.Services.Ai.PublicContracts.UploadedDocumentIndexRequest, CancellationToken>((request, _) => IndexRequests.Add(request))
                 .ReturnsAsync(Sprk.Bff.Api.Services.Ai.PublicContracts.RelocatedFileIndexOutcome.Done("index job enqueued"));
             builder.Services.AddSingleton(indexing.Object);
             builder.Services.AddSingleton(Mock.Of<Sprk.Bff.Api.Services.Jobs.IIdempotencyService>(MockBehavior.Strict));

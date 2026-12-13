@@ -4,7 +4,7 @@
     <title>Server-side staged-file save to a record (StagedDocumentPersistService)</title>
     <phase>1 Create</phase>
     <gate>Startable. Step 1's reuse decision is recorded in notes/decisions.md before any code (see the planning finding in &lt;background&gt;).</gate>
-    <status>not-started</status>
+    <status>completed</status>
     <rigor>FULL</rigor>
     <rigor-reason>Tags include bff-api; new service composing SPE writes, sprk_document creation and indexing as the caller (security-relevant write path)</rigor-reason>
     <model-tier>opus</model-tier>

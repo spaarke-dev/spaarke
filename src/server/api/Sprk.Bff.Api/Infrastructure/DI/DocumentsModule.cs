@@ -66,6 +66,12 @@ public static class DocumentsModule
         services.AddScoped(sp => ActivatorUtilities.CreateInstance<Sprk.Bff.Api.Services.Documents.DocumentContainerRelocator>(
             sp, sp.GetRequiredService<Spaarke.Dataverse.DataverseAccessDataSource>()));
 
+        // spaarkeai-mcp-bff-api-r3 task 022: the server-side save of a staged file to a matter or project, as the caller — the
+        // Create wizard's upload pipeline (record-keyed upload, sprk_document create, attach + index, Document Profile) composed
+        // over the components above. Scoped like them; one concrete registration, no interface (ADR-010). UNCONDITIONAL like its
+        // dependencies (the routes that use them map unconditionally); resolved only by the MCP record tools (tasks 026, 043).
+        services.AddScoped<Sprk.Bff.Api.Services.Documents.StagedDocumentPersistService>();
+
         // unified-access-control-r2 task 171 (owner rounds 69 + 70): the just-in-time Office-edit grant on a SECURE
         // container, used by GET /api/documents/{id}/office and /open-links. UNCONDITIONAL because FileAccessEndpoints maps
         // unconditionally (bff-extensions.md section F.1); its dependencies (RecordContainerResolver, CallerRecordAccessProbe,
