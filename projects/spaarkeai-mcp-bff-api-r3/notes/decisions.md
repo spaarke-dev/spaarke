@@ -139,3 +139,7 @@ Fresh worktree at 1aefd237eb vs merge-base e919ae9070: 42.86 -> 42.95 MB (same a
 | Decision | Choice | Reason |
 |---|---|---|
 | Store-failure reason code in `spaarke_create_record` / `spaarke_get_record_draft` | `record.draft_store_unavailable`, not the POML's `record.draft_unavailable` | Task 011 defines `record.draft_store_unavailable` as the single store-failure code (`RecordDraftStore.UnavailableReasonCode`), used in the store, both tools and the 011 tests; a second spelling for the same failure would give the widget two codes to handle |
+
+## Task 024 publish size (2026-12-13)
+
+Fresh worktree at 77f2906eab vs merge-base e919ae9070: 42.86 -> 42.97 MB (+0.11 MB cumulative for the project; 024 adds about +0.02 MB over 028), 185 files each side, Compress-Archive Optimal; widget pages not built on either side. No vulnerable packages (024 notes).
