@@ -49,6 +49,13 @@ public static class JobProcessingModule
         // AI-coupled handlers relocated to Services/Ai/Jobs/ per task 051 (FR-E3); JobType strings unchanged
         services.AddScoped<Sprk.Bff.Api.Services.Jobs.IJobHandler, Sprk.Bff.Api.Services.Ai.Jobs.AppOnlyDocumentAnalysisJobHandler>();
 
+        // spaarkeai-mcp-bff-api-r3 task 023 (FR-03, ADR-052: queue -> ADR-004 IJobHandler): the Copilot record pre-fill job, which reads a
+        // draft's staged files from RecordDraftStore (WorkspaceModule, singleton) and calls the pre-fill services (WorkspaceModule,
+        // scoped); IIdempotencyService is WorkersModule's. All unconditional, so IJobHandler enumeration never fails. The queue is the
+        // producer tasks 024 (create) and 042 (update) call; concrete, no interface (ADR-010).
+        services.AddScoped<Sprk.Bff.Api.Services.Jobs.IJobHandler, Sprk.Bff.Api.Services.Records.Jobs.RecordPrefillJobHandler>();
+        services.AddScoped<Sprk.Bff.Api.Services.Records.Jobs.RecordPrefillQueue>();
+
         // Insights Engine Phase 1 — D-P8 SPE-upload consumer (task 050).
         // Zone B IJobHandler per SPEC §3.5 (Services/Jobs/Insights/) — injects
         // IInsightsAi only (the Zone-A → Zone-B facade) and routes JobType

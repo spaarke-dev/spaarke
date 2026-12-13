@@ -52,12 +52,16 @@ public record ProjectPreFillResponse(
     string? AssignedParalegalName,
     string? AssignedOutsideCounselName,
     double Confidence,
-    string[] PreFilledFields)
+    string[] PreFilledFields,
+    [property: System.Text.Json.Serialization.JsonIgnore] string? OutcomeCode = null)
 {
     /// <summary>
     /// Returns an empty ProjectPreFillResponse indicating no fields were extracted.
     /// </summary>
-    public static ProjectPreFillResponse Empty() =>
+    /// <param name="outcomeCode">Why nothing was extracted (<c>NO_TEXT</c>, <c>ACTION_NOT_CONFIGURED</c>, <c>TIMEOUT</c>,
+    /// <c>EXCEPTION</c> or <c>PARSE_FAILED</c>), for in-process callers (the Copilot pre-fill job, mcp-r3 task 023). Never model
+    /// output or an exception message.</param>
+    public static ProjectPreFillResponse Empty(string? outcomeCode = null) =>
         new(
             ProjectTypeName: null,
             PracticeAreaName: null,
@@ -67,5 +71,6 @@ public record ProjectPreFillResponse(
             AssignedParalegalName: null,
             AssignedOutsideCounselName: null,
             Confidence: 0,
-            PreFilledFields: []);
+            PreFilledFields: [],
+            OutcomeCode: outcomeCode);
 }

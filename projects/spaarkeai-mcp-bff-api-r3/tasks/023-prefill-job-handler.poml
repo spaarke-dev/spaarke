@@ -4,7 +4,7 @@
     <title>Record pre-fill job handler on sdap-jobs (FR-03)</title>
     <phase>1 Create</phase>
     <gate>Startable when 011 (RecordDraftStore) and 021 (staged-files pre-fill overload) are complete.</gate>
-    <status>not-started</status>
+    <status>completed</status>
     <rigor>FULL</rigor>
     <rigor-reason>Tags include bff-api and job; new IJobHandler + producer (.cs); idempotency and tenant-isolation of drafts</rigor-reason>
     <model-tier>sonnet</model-tier>

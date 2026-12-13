@@ -204,16 +204,19 @@ public class MatterPreFillServiceTests
     }
 
     [Fact]
-    public async Task AnalyzeFiles_ActionBound_AiDisabled_ReturnsTheExistingExceptionEmpty_Task065()
+    public async Task AnalyzeFiles_AiDisabled_ReturnsTheNotConfiguredEmpty_AndCallsNoAi()
     {
-        // With AI off the facade is not registered. The removed engine path surfaced RequireAi()'s
-        // message as EXCEPTION: ...; the Action path now does the same.
+        // With AI off the facade is not registered. Until mcp-r3 task 023 fix round 1 this surfaced RequireAi()'s message as
+        // "EXCEPTION: ..." (so the Copilot job reported a failure); it is now the same not-configured code as a Binding with no
+        // Action. The route's HTTP answer is the same 200 empty response; DebugRawAiResponse is read by no client.
         var h = new Harness(actionId: Guid.NewGuid());
 
         var result = await h.Service(withAi: false).AnalyzeFilesAsync(Upload(), "user-1", h.HttpContext, CancellationToken.None);
 
-        result.DebugRawAiResponse.Should().StartWith("EXCEPTION: Matter pre-fill requires AI features.");
+        result.DebugRawAiResponse.Should().StartWith($"{MatterPreFillService.NotConfiguredReasonCode}: ");
         result.PreFilledFields.Should().BeEmpty();
+        h.Logger.Entries.Should().Contain(e => e.Level == LogLevel.Warning && e.Message.Contains("AI features are disabled", StringComparison.Ordinal));
+        h.VerifyNoAiCall();
     }
 
     [Fact]
@@ -395,14 +398,16 @@ public class MatterPreFillServiceTests
     }
 
     [Theory]
-    [InlineData("parse-failed-prose", "text", "json-error")]
-    [InlineData("parse-failed-truncated", "object-unterminated", "json-error")]
-    [InlineData("parse-failed-no-fields", "object", "no-fields")]
-    public async Task AnalyzeStagedFiles_UnparseableResponse_LogsLengthShapeAndParseStep_AndStillReturnsParseFailed(
-        string outcome, string expectedShape, string expectedDirectParse)
+    [InlineData("parse-failed-prose", "text", "json-error", "PARSE_FAILED")]
+    [InlineData("parse-failed-truncated", "object-unterminated", "json-error", "PARSE_FAILED")]
+    // Fix round 1 (mcp-r3 task 023): a well-formed object with no pre-fill field is NO_FIELDS (the project service's "nothing found"),
+    // not PARSE_FAILED. This row used to pin the asymmetry (PARSE_FAILED).
+    [InlineData("parse-failed-no-fields", "object", "no-fields", "NO_FIELDS")]
+    public async Task AnalyzeStagedFiles_UnparseableResponse_LogsLengthShapeAndParseStep_AndReturnsItsCode(
+        string outcome, string expectedShape, string expectedDirectParse, string expectedCode)
     {
         // The parse-failure log stays useful without content: how long the response was, whether it looked like JSON,
-        // which step failed and where. The caller's PARSE_FAILED response is unchanged.
+        // which step failed and where. Truncated or non-JSON stays PARSE_FAILED; well-formed with no field is NO_FIELDS.
         var h = new Harness(actionId: Guid.NewGuid());
         h.Ai.Setup(a => a.RunPrefillActionAsync(
                 It.IsAny<string>(), It.IsAny<string>(), It.IsAny<string>(), It.IsAny<string?>(), It.IsAny<string?>(), It.IsAny<CancellationToken>()))
@@ -411,7 +416,7 @@ public class MatterPreFillServiceTests
         var result = await h.Service().AnalyzeStagedFilesAsync(
             "tenant-021", "oid-1", [SyntheticStaged()], "trace-021", CancellationToken.None);
 
-        result.DebugRawAiResponse.Should().StartWith("PARSE_FAILED: ");
+        result.DebugRawAiResponse.Should().StartWith($"{expectedCode}: ");
         var failure = h.Logger.Entries.Should().ContainSingle(e =>
             e.Level == LogLevel.Warning && e.Message.Contains("AI response could not be parsed by any method", StringComparison.Ordinal)).Subject;
         failure.Message.Should().Contain("ResponseLength=").And.Contain($"ResponseShape={expectedShape}")
@@ -421,6 +426,51 @@ public class MatterPreFillServiceTests
             h.Logger.Entries.Should().Contain(e => e.Message.Contains("Direct JSON deserialization failed", StringComparison.Ordinal)
                 && e.Message.Contains("ErrorLine=") && e.Message.Contains("ErrorBytePosition=") && e.Message.Contains("ErrorPath="));
         }
+    }
+
+    [Theory]
+    [InlineData("\"SENTINEL-TEXT-021-9c1d the model answered with a bare string\"")]
+    [InlineData("[\"SENTINEL-TEXT-021-9c1d\",\"y\"]")]
+    [InlineData("{\"rawResponse\":\"[\\\"SENTINEL-TEXT-021-9c1d\\\"]\"}")]
+    [InlineData("{\"rawResponse\":\"\\\"SENTINEL-TEXT-021-9c1d\\\"\"}")]
+    public async Task AnalyzeStagedFiles_ResponseRootIsAStringOrArray_ReturnsParseFailed_NotAnException(string responseJson)
+    {
+        // TryGetProperty throws InvalidOperationException on a root that is not an object (both the rawResponse unwrap and the
+        // entity-extraction format called it unguarded), which surfaced as EXCEPTION. A non-object answer is unparseable: PARSE_FAILED.
+        var h = new Harness(actionId: Guid.NewGuid());
+        using var doc = JsonDocument.Parse(responseJson);
+        h.Ai.Setup(a => a.RunPrefillActionAsync(
+                It.IsAny<string>(), It.IsAny<string>(), It.IsAny<string>(), It.IsAny<string?>(), It.IsAny<string?>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(doc.RootElement.Clone());
+
+        var result = await h.Service().AnalyzeStagedFilesAsync(
+            "tenant-021", "oid-1", [SyntheticStaged()], "trace-021", CancellationToken.None);
+
+        result.DebugRawAiResponse.Should().StartWith("PARSE_FAILED: ");
+        result.PreFilledFields.Should().BeEmpty();
+        h.Logger.Entries.Should().NotContain(e => e.Level == LogLevel.Error);
+        h.Logger.Entries.Should().Contain(e => e.Message.Contains("AI response could not be parsed by any method", StringComparison.Ordinal)
+            && e.Message.Contains("ResponseShape=", StringComparison.Ordinal));
+        h.Logger.Entries.Should().NotContain(e => e.Message.Contains("SENTINEL-TEXT-021", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task AnalyzeStagedFiles_TheAiCallThrows_LogsTheExceptionTypeOnly_NotTheMessageNorTheException()
+    {
+        // ADR-015 / owner rule 2026-12-13: no content in pre-fill logs. An AI error can echo its input (a content-filter error does).
+        // The response code is unchanged (EXCEPTION).
+        var h = new Harness(actionId: Guid.NewGuid());
+        h.Ai.Setup(a => a.RunPrefillActionAsync(
+                It.IsAny<string>(), It.IsAny<string>(), It.IsAny<string>(), It.IsAny<string?>(), It.IsAny<string?>(), It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new InvalidOperationException("SENTINEL-EXCEPTION-021 the model echoed the document"));
+
+        var result = await h.Service().AnalyzeStagedFilesAsync(
+            "tenant-021", "oid-1", [SyntheticStaged()], "trace-021", CancellationToken.None);
+
+        result.DebugRawAiResponse.Should().StartWith("EXCEPTION: ", "the response code is unchanged");
+        h.Logger.Entries.Should().Contain(e => e.Level == LogLevel.Error && e.Message.Contains("InvalidOperationException", StringComparison.Ordinal));
+        h.Logger.Entries.Should().NotContain(e => e.Message.Contains("SENTINEL-EXCEPTION-021", StringComparison.Ordinal));
+        h.Logger.Entries.Should().OnlyContain(e => e.Exception == null, "the exception object (message and stack) is never handed to the logger");
     }
 
     [Theory]
@@ -622,14 +672,14 @@ public class MatterPreFillServiceTests
 
     private sealed class ListLogger : ILogger<MatterPreFillService>
     {
-        public List<(LogLevel Level, string Message)> Entries { get; } = [];
+        public List<(LogLevel Level, string Message, Exception? Exception)> Entries { get; } = [];
 
         public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
 
         public bool IsEnabled(LogLevel logLevel) => true;
 
         public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception, Func<TState, Exception?, string> formatter)
-            => Entries.Add((logLevel, formatter(state, exception)));
+            => Entries.Add((logLevel, formatter(state, exception), exception));
     }
 
     private static string LocateMatterPreFillServiceSource()

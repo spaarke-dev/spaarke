@@ -19,7 +19,7 @@
 | 020 | Raise MCP request-body limit (FR-17) | 1 | ✅ [done] | none (mcp-r2 OK) | B | FULL | sonnet |
 | 021 | Pre-fill entry point taking tenant + staged files | 1 | ✅ [done] | none (consolidation-r1 OK) | B | FULL | opus |
 | 022 | Server-side staged-file save to a record (`StagedDocumentPersistService`) | 1 | ✅ [done] | none | B | FULL | opus |
-| 023 | Record pre-fill job handler on `sdap-jobs` (FR-03) | 1 | 🔲 [open] | 011, 021 | C | FULL | sonnet |
+| 023 | Record pre-fill job handler on `sdap-jobs` (FR-03) | 1 | ✅ [done] | 011, 021 | C | FULL | sonnet |
 | 024 | `spaarke_create_record` + `spaarke_get_record_draft` (FR-01, FR-02) | 1 | 🔲 [open] | 010, 011, 020, 023 | D | FULL | opus |
 | 025 | `spaarke_search_record_lookup` (FR-05) | 1 | 🔲 [open] | 010, 012 | C | FULL | sonnet |
 | 026 | `spaarke_commit_record_create` (FR-06) | 1 | 🔲 [open] | 022, 024 | E | FULL | opus |

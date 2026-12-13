@@ -31,6 +31,13 @@ public sealed class MatterPreFillService
     /// </summary>
     public const string NotConfiguredReasonCode = "ACTION_NOT_CONFIGURED";
 
+    /// <summary>
+    /// Stable reason code (prefix of <see cref="PreFillResponse.DebugRawAiResponse"/>) for a model answer that is well-formed JSON but
+    /// holds no pre-fill field (every field null or absent): "nothing found", not a parse failure. The project service answers the same
+    /// case as an empty response with no code, which the Copilot pre-fill job (mcp-r3 task 023) maps to the same outcome.
+    /// </summary>
+    public const string NoFieldsReasonCode = "NO_FIELDS";
+
     private readonly ITextExtractor _textExtractor;
     private readonly IConsumerRoutingService _consumerRouting;
     private readonly IWorkspacePrefillAi? _prefillAi;
@@ -168,6 +175,17 @@ public sealed class MatterPreFillService
             "Text extraction complete. TotalChars={TotalChars}. RequestId={RequestId}",
             combinedText.Length, requestId);
 
+        // AI features are off (the facade is not registered): pre-fill is not configured in this environment. Answered like a Binding with
+        // no Action (mcp-r3 task 023 fix round 1), so the Copilot job reports not_configured rather than a failure. No AI call, no routing call.
+        if (_prefillAi is null)
+        {
+            _logger.LogWarning(
+                "Matter pre-fill not configured: AI features are disabled. Outcome={Outcome}. RequestId={RequestId}",
+                NotConfiguredReasonCode, requestId);
+            return PreFillResponse.Empty(
+                $"{NotConfiguredReasonCode}: AI features are disabled (Analysis:Enabled and DocumentIntelligence:Enabled)");
+        }
+
         // --- Step 2: Run the bound pre-fill Action for structured extraction ---
         // Task 065 (FR-28): the Action named on the matter-pre-fill Binding is the only pre-fill
         // path. No Action bound (or no enabled Binding) is a configuration gap, not an engine run.
@@ -253,8 +271,9 @@ public sealed class MatterPreFillService
         }
         catch (Exception ex)
         {
-            _logger.LogError(ex,
-                "Linear Matter Prefill call failed. RequestId={RequestId}", requestId);
+            // The exception TYPE only (ADR-015, owner rule 2026-12-13): its message and stack can carry what the AI call echoed.
+            _logger.LogError(
+                "Linear Matter Prefill call failed: {ExceptionType}. RequestId={RequestId}", ex.GetType().Name, requestId);
             return PreFillResponse.Empty($"EXCEPTION: {ex.Message}");
         }
     }
@@ -364,11 +383,15 @@ public sealed class MatterPreFillService
         if (parsed == null)
         {
             // The response's DebugRawAiResponse (below) carries the model's text back to the caller; the log does not (ADR-015).
+            // A response that parsed as JSON but holds no pre-fill field is "nothing found", not a parse failure (the project service
+            // answers it that way); the log line is the same either way.
+            var wellFormedButEmpty = directParse == "no-fields";
             _logger.LogWarning(
                 "AI response could not be parsed by any method. ResponseLength={ResponseLength}, ResponseShape={ResponseShape}, " +
                 "DirectParse={DirectParse}, EntityExtraction=no-fields, PartialJsonExtraction=no-fields. RequestId={RequestId}",
                 json.Length, DescribeResponseShape(json), directParse, requestId);
-            return PreFillResponse.Empty($"PARSE_FAILED: {(json.Length > 500 ? json[..500] : json)}");
+            return PreFillResponse.Empty(
+                $"{(wellFormedButEmpty ? NoFieldsReasonCode : "PARSE_FAILED")}: {(json.Length > 500 ? json[..500] : json)}");
         }
 
         var result = BuildPreFillResponse(parsed, overallConfidence, requestId);
@@ -384,7 +407,10 @@ public sealed class MatterPreFillService
         try
         {
             using var doc = JsonDocument.Parse(json);
-            if (doc.RootElement.TryGetProperty("rawResponse", out var inner) && inner.ValueKind == JsonValueKind.String)
+
+            // TryGetProperty throws on a root that is not an object (a string or an array is a model answer, not an envelope).
+            if (doc.RootElement.ValueKind == JsonValueKind.Object
+                && doc.RootElement.TryGetProperty("rawResponse", out var inner) && inner.ValueKind == JsonValueKind.String)
             {
                 return inner.GetString() ?? json;
             }
@@ -420,6 +446,13 @@ public sealed class MatterPreFillService
         {
             using var doc = JsonDocument.Parse(json);
             var root = doc.RootElement;
+
+            // TryGetProperty throws InvalidOperationException on a root that is a string or an array: not this format.
+            if (root.ValueKind != JsonValueKind.Object)
+            {
+                return null;
+            }
+
             var fields = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
 
             // Extract from "entities" array

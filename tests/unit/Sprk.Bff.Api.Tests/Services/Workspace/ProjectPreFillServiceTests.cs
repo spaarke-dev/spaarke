@@ -170,12 +170,44 @@ public class ProjectPreFillServiceTests
 
         var result = await h.Service().AnalyzeFilesAsync(Upload(), "user-1", h.HttpContext, CancellationToken.None);
 
-        result.Should().BeEquivalentTo(ProjectPreFillResponse.Empty(),
-            "ProjectPreFillResponse has no reason field; the contract stays the plain empty result");
+        result.Should().BeEquivalentTo(ProjectPreFillResponse.Empty(ProjectPreFillService.NotConfiguredReasonCode),
+            "the response stays the empty result; only the not-serialized OutcomeCode names why (mcp-r3 task 023)");
         h.Logger.Entries.Should().Contain(e => e.Level == LogLevel.Warning
                 && e.Message.Contains(ProjectPreFillService.NotConfiguredReasonCode, StringComparison.Ordinal),
             "the stable not-configured reason code is the logged outcome");
         h.VerifyNoAiCall();
+    }
+
+    [Fact]
+    public async Task AnalyzeFiles_AiDisabled_ReturnsTheNotConfiguredEmpty_AndCallsNoAi()
+    {
+        // With AI off the facade is not registered. Until mcp-r3 task 023 fix round 1 this was the EXCEPTION empty (so the Copilot job
+        // reported a failure); it is now the same not-configured code as a Binding with no Action. The route's answer is the same 200 empty.
+        var h = new Harness(actionId: Guid.NewGuid());
+
+        var result = await h.Service(withAi: false).AnalyzeFilesAsync(Upload(), "user-1", h.HttpContext, CancellationToken.None);
+
+        result.Should().BeEquivalentTo(ProjectPreFillResponse.Empty(ProjectPreFillService.NotConfiguredReasonCode));
+        h.Logger.Entries.Should().Contain(e => e.Level == LogLevel.Warning && e.Message.Contains("AI features are disabled", StringComparison.Ordinal));
+        h.VerifyNoAiCall();
+    }
+
+    [Fact]
+    public async Task AnalyzeStagedFiles_TheAiCallThrows_LogsTheExceptionTypeOnly_NotTheMessageNorTheException()
+    {
+        // ADR-015 / owner rule 2026-12-13: no content in pre-fill logs. An AI error can echo its input (a content-filter error does).
+        var h = new Harness(actionId: Guid.NewGuid());
+        h.Ai.Setup(a => a.RunPrefillActionAsync(
+                It.IsAny<string>(), It.IsAny<string>(), It.IsAny<string>(), It.IsAny<string?>(), It.IsAny<string?>(), It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new InvalidOperationException("SENTINEL-EXCEPTION-021 the model echoed the document"));
+
+        var result = await h.Service().AnalyzeStagedFilesAsync(
+            "tenant-021", "oid-1", [StagedOf("synthetic.docx", UploadBytes)], "trace-021", CancellationToken.None);
+
+        result.Should().BeEquivalentTo(ProjectPreFillResponse.Empty("EXCEPTION"), "the response code is unchanged");
+        h.Logger.Entries.Should().Contain(e => e.Level == LogLevel.Error && e.Message.Contains("InvalidOperationException", StringComparison.Ordinal));
+        h.Logger.Entries.Should().NotContain(e => e.Message.Contains("SENTINEL-EXCEPTION-021", StringComparison.Ordinal));
+        h.Logger.Entries.Should().OnlyContain(e => e.Exception == null, "the exception object (message and stack) is never handed to the logger");
     }
 
     [Fact]
@@ -185,7 +217,7 @@ public class ProjectPreFillServiceTests
 
         var result = await h.Service().AnalyzeFilesAsync(Upload(), "user-1", h.HttpContext, CancellationToken.None);
 
-        result.Should().BeEquivalentTo(ProjectPreFillResponse.Empty());
+        result.Should().BeEquivalentTo(ProjectPreFillResponse.Empty("NO_TEXT"));
         h.Routing.Verify(
             r => r.ResolveActionAsync(It.IsAny<string>(), It.IsAny<string?>(), It.IsAny<IRoutingContext?>(), It.IsAny<string?>(), It.IsAny<CancellationToken>()),
             Times.Never);
@@ -241,7 +273,7 @@ public class ProjectPreFillServiceTests
 
         var result = await h.Service().AnalyzeFilesAsync(Upload(), "user-1", h.HttpContext, CancellationToken.None);
 
-        result.Should().BeEquivalentTo(ProjectPreFillResponse.Empty());
+        result.Should().BeEquivalentTo(ProjectPreFillResponse.Empty("TIMEOUT"));
         h.Logger.Entries.Should().Contain(e => e.Level == LogLevel.Warning
             && e.Message.StartsWith("Linear Project Prefill request timed out after 45s.", StringComparison.Ordinal));
     }
@@ -321,7 +353,7 @@ public class ProjectPreFillServiceTests
         var result = await h.Service().AnalyzeStagedFilesAsync(
             "tenant-021", "oid-1", [StagedOf("synthetic.docx", UploadBytes)], "trace-021", CancellationToken.None);
 
-        result.Should().BeEquivalentTo(ProjectPreFillResponse.Empty());
+        result.Should().BeEquivalentTo(ProjectPreFillResponse.Empty(outcome switch { "not-configured" => ProjectPreFillService.NotConfiguredReasonCode, "no-text" => "NO_TEXT", _ => "TIMEOUT" }));
         var expectedLog = outcome switch
         {
             "not-configured" => ProjectPreFillService.NotConfiguredReasonCode,
@@ -373,7 +405,7 @@ public class ProjectPreFillServiceTests
         var result = await h.Service().AnalyzeStagedFilesAsync(
             "tenant-021", "oid-1", [StagedOf("synthetic.docx", UploadBytes)], "trace-021", CancellationToken.None);
 
-        result.Should().BeEquivalentTo(ProjectPreFillResponse.Empty());
+        result.Should().BeEquivalentTo(ProjectPreFillResponse.Empty("PARSE_FAILED"));
         var failure = h.Logger.Entries.Should().ContainSingle(e =>
             e.Level == LogLevel.Warning && e.Message.Contains("Failed to parse AI JSON response", StringComparison.Ordinal)).Subject;
         failure.Message.Should().Contain("ResponseLength=").And.Contain($"ResponseShape={expectedShape}")
@@ -447,7 +479,7 @@ public class ProjectPreFillServiceTests
         /// <summary>The file name and bytes the text extractor was given, per call.</summary>
         public List<(string FileName, byte[] Bytes)> ExtractorInputs { get; } = [];
 
-        public ProjectPreFillService Service() => new(_textExtractor.Object, Routing.Object, Logger, Ai.Object);
+        public ProjectPreFillService Service(bool withAi = true) => new(_textExtractor.Object, Routing.Object, Logger, withAi ? Ai.Object : null);
 
         public void VerifyNoAiCall()
         {
@@ -461,14 +493,14 @@ public class ProjectPreFillServiceTests
 
     private sealed class ListLogger : ILogger<ProjectPreFillService>
     {
-        public List<(LogLevel Level, string Message)> Entries { get; } = [];
+        public List<(LogLevel Level, string Message, Exception? Exception)> Entries { get; } = [];
 
         public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
 
         public bool IsEnabled(LogLevel logLevel) => true;
 
         public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception, Func<TState, Exception?, string> formatter)
-            => Entries.Add((logLevel, formatter(state, exception)));
+            => Entries.Add((logLevel, formatter(state, exception), exception));
     }
 
     private static string LocateProjectPreFillServiceSource()

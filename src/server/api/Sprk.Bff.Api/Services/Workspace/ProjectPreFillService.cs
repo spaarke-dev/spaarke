@@ -25,8 +25,8 @@ public sealed class ProjectPreFillService
 {
     /// <summary>
     /// Stable reason code (logged as the outcome) for a <c>project-pre-fill</c> Binding that names no Action, or no
-    /// enabled Binding at all. <see cref="ProjectPreFillResponse"/> has no reason field, so the response is the plain
-    /// empty result.
+    /// enabled Binding at all. The response is the empty result; its <see cref="ProjectPreFillResponse.OutcomeCode"/> (not
+    /// serialized) carries this code for the Copilot pre-fill job (mcp-r3 task 023).
     /// </summary>
     public const string NotConfiguredReasonCode = "ACTION_NOT_CONFIGURED";
 
@@ -153,12 +153,22 @@ public sealed class ProjectPreFillService
                 "No text could be extracted from any uploaded files. Returning empty pre-fill. " +
                 "RequestId={RequestId}",
                 requestId);
-            return ProjectPreFillResponse.Empty();
+            return ProjectPreFillResponse.Empty("NO_TEXT");
         }
 
         _logger.LogInformation(
             "Text extraction complete. TotalChars={TotalChars}. RequestId={RequestId}",
             combinedText.Length, requestId);
+
+        // AI features are off (the facade is not registered): not configured in this environment, the same answer as a Binding with no
+        // Action (mcp-r3 task 023 fix round 1), so the Copilot job reports not_configured rather than a failure.
+        if (_prefillAi is null)
+        {
+            _logger.LogWarning(
+                "Project pre-fill not configured: AI features are disabled. Outcome={Outcome}. RequestId={RequestId}",
+                NotConfiguredReasonCode, requestId);
+            return ProjectPreFillResponse.Empty(NotConfiguredReasonCode);
+        }
 
         // Task 065 (FR-28): the Action named on the project-pre-fill Binding is the only pre-fill
         // path (see MatterPreFillService). No Action bound (or no enabled Binding) is a
@@ -172,7 +182,7 @@ public sealed class ProjectPreFillService
                 "Project pre-fill not configured: no Action bound for consumerType '{ConsumerType}'. " +
                 "Outcome={Outcome}. RequestId={RequestId}",
                 ConsumerTypes.ProjectPreFill, NotConfiguredReasonCode, requestId);
-            return ProjectPreFillResponse.Empty();
+            return ProjectPreFillResponse.Empty(NotConfiguredReasonCode);
         }
 
         return await ExtractFieldsViaLinearAsync(combinedText, requestId, tenantId, traceId, cancellationToken);
@@ -237,13 +247,14 @@ public sealed class ProjectPreFillService
         {
             _logger.LogWarning(
                 "Linear Project Prefill request timed out after 45s. RequestId={RequestId}", requestId);
-            return ProjectPreFillResponse.Empty();
+            return ProjectPreFillResponse.Empty("TIMEOUT");
         }
         catch (Exception ex)
         {
-            _logger.LogError(ex,
-                "Linear Project Prefill call failed. RequestId={RequestId}", requestId);
-            return ProjectPreFillResponse.Empty();
+            // The exception TYPE only (ADR-015, owner rule 2026-12-13): its message and stack can carry what the AI call echoed.
+            _logger.LogError(
+                "Linear Project Prefill call failed: {ExceptionType}. RequestId={RequestId}", ex.GetType().Name, requestId);
+            return ProjectPreFillResponse.Empty("EXCEPTION");
         }
     }
 
@@ -305,7 +316,7 @@ public sealed class ProjectPreFillService
             {
                 _logger.LogWarning(
                     "AI response deserialized to null. RequestId={RequestId}", requestId);
-                return ProjectPreFillResponse.Empty();
+                return ProjectPreFillResponse.Empty("PARSE_FAILED");
             }
 
             // Coalesce: playbook may emit "projectDescription" or "description"
@@ -342,7 +353,7 @@ public sealed class ProjectPreFillService
                 "Failed to parse AI JSON response. ResponseLength={ResponseLength}, ResponseShape={ResponseShape}, " +
                 "ErrorPath={ErrorPath}, ErrorLine={ErrorLine}, ErrorBytePosition={ErrorBytePosition}. RequestId={RequestId}",
                 json.Length, DescribeResponseShape(json), SafeErrorPath(ex.Path), ex.LineNumber, ex.BytePositionInLine, requestId);
-            return ProjectPreFillResponse.Empty();
+            return ProjectPreFillResponse.Empty("PARSE_FAILED");
         }
     }
 
