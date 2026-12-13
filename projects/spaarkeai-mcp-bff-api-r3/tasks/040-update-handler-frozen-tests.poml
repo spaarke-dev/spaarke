@@ -4,7 +4,7 @@
     <title>Frozen-bytes tests for DataverseUpdateRecordHandler</title>
     <phase>2 Update (runs early, wave 1)</phase>
     <gate>startable (merge origin/master into the branch first)</gate>
-    <status>not-started</status>
+    <status>completed</status>
     <rigor>STANDARD</rigor>
     <rigor-reason>Test-only task (tags testing, unit-test); runs code-review + adr-check regardless (root CLAUDE.md §8: modifies tests/**)</rigor-reason>
     <model-tier>sonnet</model-tier>

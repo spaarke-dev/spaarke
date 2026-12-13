@@ -129,7 +129,7 @@
     <criterion testable="true">Test scope: cover the stated contract plus the edge cases named in these criteria; anything beyond that needs a one-line justification in the task notes.</criterion>
   </acceptance-criteria>
 
-  <notes>Spec FR-13, FR-12a, ADR Tensions. Two adversarial-verifier passes (tenant-isolation tag). The handler's :445 path already does a versioned application write for one case; reuse its mapping rather than adding a second 412 mapper.</notes>
+  <notes>Task 040 found no test that pins If-Match: * on the real DataverseUserClient.PatchAsync(path, body, ct); add one so the header survives the extraction (notes/task-040-notes.md). Spec FR-13, FR-12a, ADR Tensions. Two adversarial-verifier passes (tenant-isolation tag). The handler's :445 path already does a versioned application write for one case; reuse its mapping rather than adding a second 412 mapper.</notes>
 
   <execution>
     <skill>.claude/skills/task-execute/SKILL.md</skill>
