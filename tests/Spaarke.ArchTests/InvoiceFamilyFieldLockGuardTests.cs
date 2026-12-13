@@ -414,6 +414,8 @@ public class InvoiceFamilyFieldLockGuardTests
             "Writes a matter's or project's six grade columns; not a family table."),
         (typeof(Sprk.Bff.Api.Services.Dataverse.ProjectMatterFiling), "FileAsync",
             "Writes a sprk_project (its other columns as the caller, its regarding pair as the app); not a family table."),
+        (typeof(Sprk.Bff.Api.Api.ChildRecordEndpoints), "LinkProjectToMatterAsync",
+            "spaarkeai-mcp-bff-api-r3 task 028: POSTs the Project-Matter N:N $ref (sprk_projects(id)/sprk_Project_Matter_nn/$ref) as the caller; an association, no column of any row, and no family table."),
         (typeof(Sprk.Bff.Api.Api.Events.EventDueAssigneeWrite), "ApplyAsync",
             "Writes a sprk_event's due date and assignee columns; not a family table."),
         (typeof(Sprk.Bff.Api.Api.Reporting.ReportingEndpoints), "UpdateReport",

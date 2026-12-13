@@ -49,7 +49,7 @@ import { EventService } from '../CreateEventWizard/eventService';
 import { WorkAssignmentService } from '../CreateWorkAssignmentWizard/workAssignmentService';
 import type { ICreateWorkAssignmentFormState, IAssignWorkState } from '../CreateWorkAssignmentWizard/formTypes';
 import type { AssociationResult } from '../AssociateToStep/types';
-import { fileProjectUnderMatter } from '../../utils/adapters/bffChildWriteAdapter';
+import { fileProjectUnderMatter, linkProjectToMatter } from '../../utils/adapters/bffChildWriteAdapter';
 import {
   EMAIL_NOT_SENT_NO_SERVER,
   attachWizardFilesToEmail,
@@ -63,33 +63,6 @@ import { searchContactsAsLookup, searchUsersAsLookup } from '../../services/user
 // ---------------------------------------------------------------------------
 // Association wiring helpers
 // ---------------------------------------------------------------------------
-
-/**
- * Create the N:N association between a sprk_project and a sprk_matter via the
- * `sprk_Project_Matter_nn` intersect table using the OData $ref endpoint.
- *
- * Uses cookie-authenticated fetch (same origin, Dataverse) — no MSAL needed.
- */
-async function associateProjectWithMatter(projectId: string, matterId: string): Promise<void> {
-  const orgUrl = window.location.origin;
-  const ref = `${orgUrl}/api/data/v9.0/sprk_matters(${matterId})`;
-
-  const response = await fetch(`${orgUrl}/api/data/v9.0/sprk_projects(${projectId})/sprk_Project_Matter_nn/$ref`, {
-    method: 'POST',
-    credentials: 'include',
-    headers: {
-      'Content-Type': 'application/json',
-      'OData-MaxVersion': '4.0',
-      'OData-Version': '4.0',
-    },
-    body: JSON.stringify({ '@odata.id': ref }),
-  });
-
-  if (!response.ok) {
-    const text = await response.text().catch(() => '');
-    throw new Error(`Failed to associate project with matter (HTTP ${response.status}): ${text}`);
-  }
-}
 
 /**
  * Update the sprk_project record to set its account lookup (N:1).
@@ -630,7 +603,15 @@ const CreateProjectWizard: React.FC<ICreateProjectWizardProps> = ({
         const wantsWorkAssignment =
           context.selectedActions.includes('assign-counsel') && !!context.followOn.assignWorkName.trim();
         if (secureBlocked && wantsWorkAssignment) skippedForSecure.push('the work assignment');
-        if (!secureBlocked && wantsWorkAssignment) {
+        // Task 028: the work assignment is created by the BFF through the injected authenticatedFetch. Without it the create is
+        // not run (never sent unauthenticated through the global fetch); the person is told, as for any other refusal.
+        if (!secureBlocked && wantsWorkAssignment && (!authFetch || !bffBaseUrl)) {
+          warnings.push(
+            'Work assignment could not be created (this screen is not connected to the Spaarke service). ' +
+              'You can create it manually from the project record.'
+          );
+        }
+        if (!secureBlocked && wantsWorkAssignment && authFetch && bffBaseUrl) {
           try {
             const waForm: ICreateWorkAssignmentFormState = {
               recordType: 'project',
@@ -659,9 +640,8 @@ const CreateProjectWizard: React.FC<ICreateProjectWizardProps> = ({
             };
             // authFetch / bffBaseUrl carry the work assignment's create: it POSTs to the BFF
             // (/api/v1/child-records/sprk_workassignment). They are also used for SPE file upload,
-            // which we never trigger here (empty uploadedFiles array). Optional props fall back to
-            // window.fetch / '' so the call is well-formed when they are absent.
-            const waService = new WorkAssignmentService(dataService, authFetch ?? fetch.bind(window), bffBaseUrl ?? '');
+            // which we never trigger here (empty uploadedFiles array).
+            const waService = new WorkAssignmentService(dataService, authFetch, bffBaseUrl);
             const waResult = await waService.createWorkAssignment(waForm, [], [], waAssignWork);
             if (waResult.status === 'error') {
               warnings.push(
@@ -730,8 +710,9 @@ const CreateProjectWizard: React.FC<ICreateProjectWizardProps> = ({
         if (association?.recordId) {
           try {
             if (association.entityType === 'sprk_matter') {
-              // N:N via sprk_Project_Matter_nn intersect — an association; it confers nothing.
-              await associateProjectWithMatter(projectId, association.recordId);
+              // N:N via sprk_Project_Matter_nn intersect — an association; it confers nothing. Task 028 (FR-16): written by the
+              // BFF as the caller, through the injected authenticatedFetch — never a Dataverse request from the browser.
+              await linkProjectToMatter(authFetch, bffBaseUrl, projectId, association.recordId);
               // Task 195 (#2352): then file the project under the matter — its regarding pair, its one filing root,
               // which the BFF writes. A refusal is its own warning: the link above stands, the filing did not happen.
               // A secure-requested project whose securing did not finish is not filed (like the other adds above):

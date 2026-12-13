@@ -9,3 +9,4 @@ Each row has a GitHub issue (label `spaarkeai-mcp-bff-api-r3`).
 | 2026-12-13 | [#4250](https://github.com/spaarke-dev/spaarke/issues/4250) | DecideRouteRecordAsync folds probe faults into not-found; no other-tenant record-tool test | Later task / uac-r2 |
 | 2026-12-13 | [#4251](https://github.com/spaarke-dev/spaarke/issues/4251) | MCP 413 still writes one framework Error line | Needs a RouteAuthorizationGuard ledger row (mcp-r2) |
 | 2026-12-13 | [#4252](https://github.com/spaarke-dev/spaarke/issues/4252) | ProvisionProjectIdempotencyTests times out under full-suite load (not this project's code) | Owning project (external access) |
+| #4258 | CreateEventWizard.tsx:346 `authFetch ?? fetch` global-fetch fallback (found by 028; same pattern 028 removed elsewhere) | 2026-12-13 | open — not reachable with real hosts; drop `?? fetch` + test |

@@ -4,7 +4,7 @@
     <title>BFF route to link a project to a matter as the caller; move the wizards' $ref writes onto it (FR-16, ADR-002 WP-3)</title>
     <phase>1 Create</phase>
     <gate>startable after 027 (same wizard files) — owner approved the new route 2026-12-13</gate>
-    <status>not-started</status>
+    <status>completed</status>
     <rigor>FULL</rigor>
     <rigor-reason>New BFF endpoint with authorization (bff-api, auth) plus a refactor of shared .tsx wizards</rigor-reason>
     <model-tier>opus</model-tier>

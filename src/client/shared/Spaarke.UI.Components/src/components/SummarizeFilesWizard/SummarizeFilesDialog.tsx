@@ -208,8 +208,9 @@ export const SummarizeFilesDialog: React.FC<ISummarizeFilesDialogProps> = ({
   });
 
   // ── Assistant hand-off file leg (R5-8) ─────────────────────────────────
-  // Fetch the session document(s) and pre-seed the upload step (parity with the create wizards).
-  const handoffFiles = useHandoffFileLeg(open, initialFileRefs, authenticatedFetch ?? fetch, bffBaseUrl ?? '');
+  // Fetch the session document(s) and pre-seed the upload step (parity with the create wizards). Task 028: only through the
+  // injected authenticatedFetch — with none, nothing is fetched (never the global fetch, unauthenticated).
+  const handoffFiles = useHandoffFileLeg(open, initialFileRefs, authenticatedFetch, bffBaseUrl ?? '');
 
   // ── Analysis state ────────────────────────────────────────────────────
   const [summarizeStatus, setSummarizeStatus] = React.useState<SummarizeStatus>('idle');

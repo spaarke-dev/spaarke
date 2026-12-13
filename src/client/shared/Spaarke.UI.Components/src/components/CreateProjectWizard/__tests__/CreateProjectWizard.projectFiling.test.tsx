@@ -45,7 +45,7 @@ jest.mock('../projectService', () => ({
   })),
 }));
 
-/** Every side effect in order: the N:N write (cookie fetch to Dataverse) and the BFF calls. */
+/** Every side effect in order: the N:N write (the BFF link route, task 028), the BFF calls, and any global fetch (none expected). */
 const calls: string[] = [];
 let nnStatus = 204;
 
@@ -70,6 +70,13 @@ const dataService = {
 
 function bffFetch(filingResponse: Response) {
   return throwingAuthenticatedFetch(async (url: string, init?: RequestInit) => {
+    // Task 028: the N:N is written by the BFF link route (it was a cookie fetch to Dataverse); nnStatus answers it.
+    if (url.includes('/matters/')) {
+      calls.push(`link ${init?.method ?? 'GET'} ${url.replace(BFF, '')}`);
+      return nnStatus < 300
+        ? noContent
+        : ({ ok: false, status: nnStatus, json: async () => ({ title: 'Forbidden', detail: 'nope' }) } as unknown as Response);
+    }
     calls.push(`bff ${init?.method ?? 'GET'} ${url.replace(BFF, '')} ${init?.body ?? ''}`);
     return filingResponse;
   });
@@ -130,7 +137,7 @@ describe('CreateProjectWizard — the linked matter becomes the filing root (tas
     const success = await render(bffFetch(noContent)).onFinish(contextWith(matter));
 
     expect(calls).toHaveLength(2);
-    expect(calls[0]).toBe(`dataverse /api/data/v9.0/sprk_projects(${PROJECT_ID})/sprk_Project_Matter_nn/$ref`);
+    expect(calls[0]).toBe(`link PUT /api/v1/child-records/sprk_project/${PROJECT_ID}/matters/${MATTER_ID}`);
     expect(calls[1]).toMatch(new RegExp(`^bff PATCH /api/v1/child-records/sprk_project/${PROJECT_ID} `));
     expect(calls[1]).not.toContain('move=');
     expect(JSON.parse(calls[1].slice(calls[1].indexOf('{')))).toEqual({
@@ -150,7 +157,7 @@ describe('CreateProjectWizard — the linked matter becomes the filing root (tas
 
     const success = await render(bffFetch(refused)).onFinish(contextWith(matter));
 
-    expect(calls[0]).toMatch(/^dataverse .*sprk_Project_Matter_nn\/\$ref$/);
+    expect(calls[0]).toMatch(/^link PUT .*\/matters\//);
     const warnings = (success.warnings ?? []).join('\n');
     expect(warnings).toContain('linked to "MAT-1", but it could not be filed under that matter');
     expect(warnings).toContain('You cannot file records under this matter.');
@@ -209,9 +216,9 @@ describe('CreateProjectWizard — the linked matter becomes the filing root (tas
     }).onFinish(contextWith(matter));
 
     expect(calls.some(c => c.startsWith('bff ') && c.includes('/provision'))).toBe(true);
-    expect(calls.filter(c => c.includes('/api/v1/child-records/sprk_project/'))).toEqual([]);
-    expect(calls.filter(c => c.startsWith('dataverse '))).toEqual([
-      `dataverse /api/data/v9.0/sprk_projects(${PROJECT_ID})/sprk_Project_Matter_nn/$ref`,
+    expect(calls.filter(c => c.startsWith('bff ') && c.includes('/api/v1/child-records/sprk_project/'))).toEqual([]);
+    expect(calls.filter(c => c.startsWith('link '))).toEqual([
+      `link PUT /api/v1/child-records/sprk_project/${PROJECT_ID}/matters/${MATTER_ID}`,
     ]);
     expect(success.warnings).toContain(describeHeldBackForSecure(['filing it under the matter']));
   });

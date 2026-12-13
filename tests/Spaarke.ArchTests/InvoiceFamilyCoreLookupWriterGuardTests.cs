@@ -154,6 +154,10 @@ public class InvoiceFamilyCoreLookupWriterGuardTests
     /// </summary>
     private static readonly IReadOnlyDictionary<string, ReviewedType> Reviewed = new Dictionary<string, ReviewedType>(StringComparer.Ordinal)
     {
+        ["Sprk.Bff.Api.Api.ChildRecordEndpoints"] = new(
+            "(a) spaarkeai-mcp-bff-api-r3 task 028: POSTs the Project-Matter N:N $ref (sprk_projects(id)/sprk_Project_Matter_nn/$ref) as the "
+            + "caller; writes no column of any row, and no invoice-family row (the type names the family tables for its other routes)",
+            ["LinkProjectToMatterAsync"]),
         ["Sprk.Bff.Api.Services.Access.ExternalTeamShareSynchronizer"] = new(
             "(a) names the family tables to re-own rows; writes only ownerid (a team) with a row-version guard", ["ReownAsync"]),
         ["Sprk.Bff.Api.Services.Access.SecureRootInheritance"] = new(

@@ -16,7 +16,9 @@
  *   4. Next Steps    — follow-on action selection
  *
  * After matter creation, if a Project association was selected, the N:N
- * sprk_Project_Matter_nn relationship is established via IDataService.
+ * sprk_Project_Matter_nn relationship is established through the BFF link
+ * route (PUT /api/v1/child-records/sprk_project/{id}/matters/{id}) with the
+ * injected authenticatedFetch.
  *
  * All generic wizard mechanics (file upload, follow-on steps, state
  * management) are handled by the shared CreateRecordWizard component.
@@ -45,7 +47,7 @@ import {
 } from './matterService';
 import type { IDataService, INavigationService } from '../../types/serviceInterfaces';
 import { EventService } from '../CreateEventWizard/eventService';
-import { fileProjectUnderMatter } from '../../utils/adapters/bffChildWriteAdapter';
+import { fileProjectUnderMatter, linkProjectToMatter } from '../../utils/adapters/bffChildWriteAdapter';
 import { WorkAssignmentService } from '../CreateWorkAssignmentWizard/workAssignmentService';
 import type { ICreateWorkAssignmentFormState, IAssignWorkState } from '../CreateWorkAssignmentWizard/formTypes';
 import type { AuthenticatedFetchFn } from '../../utils/fetchTypes';
@@ -53,32 +55,9 @@ import type { AssociationResult } from '../AssociateToStep/types';
 import { resolveCurrentUserAsContactAssignee } from '../../services/userLookup';
 import { completeOrClose } from '../../services/surfaceHandoff/readHandoff';
 import { cleanGuid } from '../../utils/guid';
-import { getXrm } from '../../utils/xrmContext';
 import { ProjectFilingChoice, readProjectFiling, type ProjectFiling } from './projectFilingChoice';
 import type { IEmailComposeHandlers } from '../EmailComposer/composeOnlySend';
 import { createWebApiFromDataService } from '../../utils/adapters/dataServiceWebApiAdapter';
-
-// ---------------------------------------------------------------------------
-// Dataverse client URL helper
-// ---------------------------------------------------------------------------
-
-/**
- * Returns the Dataverse client URL (e.g. `https://org.crm.dynamics.com`)
- * via Xrm global context. Falls back to `window.location.origin`.
- *
- * Required for building absolute `@odata.id` URIs in N:N $ref payloads —
- * Dataverse rejects relative URIs unless `@odata.context` is supplied.
- */
-function getDataverseClientUrl(): string {
-  try {
-    // Shared cross-frame walker (task 081 / C-8).
-    const clientUrl: string | undefined = getXrm('clientUrl')?.Utility?.getGlobalContext?.()?.getClientUrl?.();
-    if (clientUrl) return clientUrl.replace(/\/+$/, '');
-  } catch {
-    // Cross-origin or missing Xrm — fall through.
-  }
-  return window.location.origin;
-}
 
 // ---------------------------------------------------------------------------
 // Association helper
@@ -88,8 +67,10 @@ function getDataverseClientUrl(): string {
  * Creates a Dataverse association between the newly created matter and the
  * record selected in AssociateToStep.
  *
- * - sprk_project: uses the N:N relationship sprk_Project_Matter_nn
- * - account: uses a direct $ref association on the matter's account lookup
+ * - sprk_project: the N:N relationship sprk_Project_Matter_nn, written by the BFF as the caller
+ *   (`PUT /api/v1/child-records/sprk_project/{projectId}/matters/{matterId}`, task 028, FR-16) through `bff.authenticatedFetch`.
+ *   Without `bff` nothing is sent (never a Dataverse request from the browser) and the link is reported as not made.
+ * - account: the matter's account lookup, through `dataService`
  *
  * An invoice is not offered: its matter, project or work assignment is fixed when it is created, and a wrongly filed
  * invoice is returned to the firm and resubmitted on the right record, never moved (EB-D-231; field-mapping-server-write-path-r1
@@ -103,7 +84,8 @@ function getDataverseClientUrl(): string {
 export async function associateToRecord(
   dataService: IDataService,
   matterId: string,
-  association: AssociationResult
+  association: AssociationResult,
+  bff?: { authenticatedFetch: AuthenticatedFetchFn; bffBaseUrl: string }
 ): Promise<{ success: boolean }> {
   try {
     const { entityType } = association;
@@ -114,25 +96,9 @@ export async function associateToRecord(
     const cleanMatterId = cleanGuid(matterId);
 
     if (entityType === 'sprk_project') {
-      // N:N association via the relationship collection navigation property.
-      // Dataverse REST API: POST /sprk_projects({projectId})/sprk_Project_Matter_nn/$ref
-      // Body: { "@odata.id": "[absolute-base]/sprk_matters({matterId})" }
-      // The `@odata.id` MUST be an absolute URI — Dataverse rejects relative URIs
-      // unless `@odata.context` is also supplied.
-      const apiBase = '/api/data/v9.0';
-      const absoluteApiBase = `${getDataverseClientUrl()}${apiBase}`;
-      const url = `${apiBase}/sprk_projects(${recordId})/sprk_Project_Matter_nn/$ref`;
-      const resp = await fetch(url, {
-        method: 'POST',
-        credentials: 'include',
-        headers: { 'Content-Type': 'application/json; odata.metadata=minimal' },
-        body: JSON.stringify({ '@odata.id': `${absoluteApiBase}/sprk_matters(${cleanMatterId})` }),
-      });
-      if (!resp.ok) {
-        const text = await resp.text().catch(() => resp.statusText);
-        console.warn('[CreateMatterWizard] N:N association response not OK:', resp.status, text);
-        return { success: false };
-      }
+      // N:N association (sprk_Project_Matter_nn), written by the BFF as the caller (task 028, FR-16). A refusal or a
+      // missing seam rejects, and is reported below as a link that was not made.
+      await linkProjectToMatter(bff?.authenticatedFetch, bff?.bffBaseUrl, recordId, cleanMatterId);
       console.info(
         '[CreateMatterWizard] N:N association created:',
         `sprk_project(${recordId}) <-> sprk_matter(${cleanMatterId})`
@@ -667,7 +633,10 @@ export const CreateMatterWizard: React.FC<ICreateMatterWizardProps> = ({
         // If the user selected an association in step 1, create the link now.
         // This is a non-blocking operation -- failure produces a warning, not an error.
         if (context.association?.recordId) {
-          const assocResult = await associateToRecord(dataService, matterId, context.association);
+          const assocResult = await associateToRecord(dataService, matterId, context.association, {
+            authenticatedFetch,
+            bffBaseUrl,
+          });
           if (!assocResult.success) {
             result.warnings.push(
               `Matter created, but could not link to "${context.association.recordName}". ` +

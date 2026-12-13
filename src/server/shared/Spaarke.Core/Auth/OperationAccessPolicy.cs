@@ -302,6 +302,24 @@ public static class OperationAccessPolicy
         // Resource = the matter, in sprk_matters, asked of the CALLER through CallerRecordAccessProbe.
         ["memory.pin_matter"] = AccessRights.AppendTo,
 
+        // "project.link_matter" / "matter.link_project" — the two sides of PUT
+        // /api/v1/child-records/sprk_project/{projectId}/matters/{matterId} (spaarkeai-mcp-bff-api-r3 task 028, FR-16; owner
+        // 2026-12-13, ADR-002 path C): the Create Project and Create Matter wizards link an existing project and an existing
+        // matter through the N:N sprk_Project_Matter_nn AS THE CALLER. The route carries RecordRouteAccessAuthorizationFilter
+        // twice, once per record. The rule (Microsoft Learn, "Security roles and privileges for Dataverse",
+        // https://learn.microsoft.com/power-platform/admin/security-roles-privileges, table privileges): "For many-to-many
+        // relationships, a user must have Append privilege for both tables being associated or disassociated." The
+        // sprk_Project_Matter_nn relationship is a symmetric N:N (SpaarkeMaster/Other/Relationships/sprk_Matter.xml), so the
+        // side the association is written from does not change the right: BOTH the project and the matter cost Append (not
+        // AppendTo, which is the one-to-many "attached TO a parent" right). Neither is Write: linking does not change either
+        // record's own fields. Read is part of the right, as for "event.attach_regarding": a caller who may attach to a record
+        // but not read it gets the filter's uniform 404, never a 403 that would confirm it exists. Two keys, not one, because the
+        // filter decides one (record, operation) pair at a time and the two records are authorised separately; separate from
+        // "entity.associate_document" / "event.attach_regarding" so a deny log names this act. Dataverse still decides the
+        // write itself as the caller; a refusal there is the route's 403.
+        ["project.link_matter"] = AccessRights.Read | AccessRights.Append,
+        ["matter.link_project"] = AccessRights.Read | AccessRights.Append,
+
         // ========================================================================
         // RECORD-SCOPED MUTATION OPERATIONS (unified-access-control-r2 task 022)
         // ========================================================================
