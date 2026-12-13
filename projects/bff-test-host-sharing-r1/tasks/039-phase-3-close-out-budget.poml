@@ -112,6 +112,7 @@
     Completed 2026-12-13 on branch claude/ths-039. host-budget.json 66 -> 34 rows (32 removed, 4 lowered, 3 reasons updated, none raised); local ledger comparison PASS.
     Caps: api-insights-integration 40 -> 20, api-seam 40 -> 34; api-ai-finance-external unchanged (escalation trigger: not measurably faster, 12.2 -> 12.0 min median). Nightly caps unchanged.
     Out-of-scope items filed: #4254 (CommunicationSetThreadPinnedContractTests unassigned, 5 hosts); #4243, #4246, #4216 recorded in defer-issues.md. Details: notes/task-039-notes.md.
-    rework: none task 039
+    Review: 1 opus pass, 6 F2/F4 findings fixed in one round (notes/task-039-notes.md); #4255 filed, #4243 closed (fixed by #4253).
+    rework: fix-round-1 task 039
   </notes>
 </task>

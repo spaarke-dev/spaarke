@@ -12,12 +12,12 @@ Briefs: copy the Phase 3 PR bodies (#4244, #4245) as the template of record; con
 Phase 3 wave 2 ran 4, a deviation).
 
 **Open items:** #4254 (CommunicationSetThreadPinnedContractTests unassigned, 5 hosts; fold into a Phase 4/5 task), #4138
-(remaining private slot-or-default forwarders), #2460 (CallerRecordAccessProbe real IMDS/OBO call). Not host sharing:
-#4243, #4246, #4216 (`notes/defer-issues.md`). Leftover folder `C:\code_files\spaarke-worktrees\ths-p3-036` (unregistered,
+(remaining private slot-or-default forwarders), #2460 (CallerRecordAccessProbe real IMDS/OBO call). #4255 (relabel OfficeGenerateProfile's AI-off host). Not host sharing:
+#4246, #4216 (`notes/defer-issues.md`). Leftover folder `C:\code_files\spaarke-worktrees\ths-p3-036` (unregistered,
 1.8 GB) for the owner to delete.
 
 **Owner decisions:** `notes/decisions.md` (Phase 3: 2026-12-12 task 032 exception, OfficeAttachmentSaveNaming 2 hosts,
-X-Test-Anonymous header; 2026-12-13 task 031 exception). Standing: "Merge when clean" covered the Phase 3 conversion PRs.
+X-Test-Anonymous header; 2026-12-13 task 031 exception; 2026-12-13 two-harness rows, 034/035 pending owner acknowledgement in the 039 PR). Standing: "Merge when clean" covered the Phase 3 conversion PRs.
 
 **Gotchas:** fresh worktrees lack node_modules → `export PATH=/c/code_files/spaarke/node_modules/.bin:$PATH` before
 commit; working tree is CRLF — edit with Python byte-level or restore CRLF before the format check; a heredoc `\\n` in

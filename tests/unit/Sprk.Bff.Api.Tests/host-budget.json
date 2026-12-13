@@ -45,7 +45,7 @@
     {
       "class": "Sprk.Bff.Api.Tests.Api.Office.OfficeGenerateProfileContractTests",
       "maxHosts": 2,
-      "reason": "keeps its own host (FR-05), task 025: Post_GenerateProfile_WhenTheAiFacadeIsUnavailable_Returns503_NeverA202 needs a host with IDocumentProfileAi unregistered (the AI-gate-off deployment shape)"
+      "reason": "task 025; relabelled by task 039: one host per start-up configuration (the class host, and a host with IDocumentProfileAi unregistered for Post_GenerateProfile_WhenTheAiFacadeIsUnavailable_Returns503_NeverA202). Not FR-05: the test asserts a running host's response; making it a second class fixture is #4255"
     },
     {
       "class": "Sprk.Bff.Api.Tests.Api.Office.OfficeInvoiceTargetRefusalContractTests",

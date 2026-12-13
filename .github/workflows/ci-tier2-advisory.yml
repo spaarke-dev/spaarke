@@ -268,6 +268,8 @@ jobs:
   # cap (matrix `timeout` key) after its classes moved to one host per class; see the shard.
   # 2026-12-11 (bff-test-host-sharing-r1 task 029): api-office gets a 21-min cap the same way
   # after Phase 2; see the shard.
+  # 2026-12-13 (bff-test-host-sharing-r1 task 039): api-insights-integration 20 and api-seam 34 min
+  # caps after Phase 3; see the shards. api-ai-finance-external keeps 40 (not measurably faster).
   #
   # Each shard writes its own verdict; `full-unit-tests` (below) aggregates them,
   # so the PR comment keeps one line and a cancelled or crashed shard reads as a

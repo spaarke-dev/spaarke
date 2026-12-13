@@ -131,18 +131,19 @@ Host counts come from the `SPRK_TEST_HOST_LEDGER` ledger. Test-seconds and wall 
 | 030 Api.Insights | 4 | 67 | 67 → 4 | 693.6 → 40.6 | 258.9 s → 32.2 s |
 | 031 Api.Documents email identity | 7 | 65 | 70 → 7 | 418.6 → 55.1 | 167.2 s → 32.1 s |
 | 032 Api.Documents identity, profile, ownership, cards | 6 | 49 | 47 → 7 | 301.3 → 54.3 | 86.7 s → 42.4 s |
-| 033 Api.Memory, Integration.Workspace | 3 | 72 | 35 → 3 | — | 134.5 s → 19.4 s |
+| 033 Api.Memory, Integration.Workspace | 3 | 72 | 35 → 3 | 253.0 → 17.8 | 134.5 s → 19.4 s |
 | 034 DataMutation ownership and person stamps | 5 | 43 | 28 → 6 | 115.0 → 37.1 | 66.0 s → 19.6 s |
-| 035 Integration.Auth, Integration.Regression | 8 | 124 | 14 → 9 | — | 18.1 s → 20.1 s |
-| 036 Mcp, Ai, health, Communication | 9 | 125 | 24 → 14 | — | 29.0 s → 18.0 s |
-| **Phase 3** | **42** | **545** | **285 → 50** | — | — |
+| 035 Integration.Auth, Integration.Regression | 8 | 124 | 14 → 9 | 76.8 → 56.5 | 18.1 s → 20.1 s |
+| 036 Mcp, Ai, health, Communication | 9 | 125 | 24 → 14 | 128.8 → 63.7 (first round, before the review-fix round) | 29.0 s → 18.0 s |
+| **Phase 3** | **42** | **545** | **285 → 50** | **1,987.1 → 325.1** | — |
 
 Every class's leak check (normal, reversed, each test alone) was IDENTICAL, and every must-fire seed failed the same tests before
 and after. 035's before and after walls are the same because its classes were already mostly at one host; its gain is 5 hosts.
 
 Classes left above one host (host-budget.json rows kept, each with its reason):
-- Two harnesses, one shared host each (task 021 precedent; owner decisions in `decisions.md`): `OfficeAttachmentSaveNamingTests` 2
-  (032), `OfficeRecordOwnershipTests` 2 (034), `SendEmailToolAuthTests` 2 (035).
+- Two harnesses, one shared host each (task 021 precedent): `OfficeAttachmentSaveNamingTests` 2 (032; owner: "Accept 2 hosts",
+  2026-12-12), `OfficeRecordOwnershipTests` 2 (034) and `SendEmailToolAuthTests` 2 (035), both applied on the 021 precedent with
+  owner acknowledgement asked in the 039 PR. All recorded in `decisions.md` (2026-12-13).
 - One shared host per start-up configuration (not FR-05): `AiSpendLimitContractTests` 2, `ContentUnderstandingHostContractTests` 2
   (plus the FR-05 boot-refusal test, which starts no BFF host), `GetBriefingToolTests` 2, `McpHostContractTests` 3 (all 036).
 
@@ -157,7 +158,10 @@ partition made one test wait 58 s; fix: a caller oid per test); a fixture's `Res
 ### Per shard (CI, master, Tier 2 `Full Unit Tests (Debug) / <shard>`, job time including setup)
 
 "Before" is the 14 master runs between the end of Phase 2 and the first Phase 3 merge (48886143591..49020335077, 2026-12-11 22:08Z
-to 2026-12-12 20:07Z). "After" starts at the last Phase 3 merge that touches the shard.
+to 2026-12-12 20:07Z). "After" starts at the last Phase 3 merge that touches the shard's classes directly. 036 also reached
+api-insights-integration indirectly (its `CommunicationRecordAuthorizationHost` change serves `SendEmailToolAuthTests` and the
+data-mutation Mcp Email tests); counted from 036 alone that shard is 7.2–9.0 min over 3 runs, so the cap of 20 is the more
+conservative reading.
 
 | Shard | Phase 3 classes in it | Before | After | Cap |
 |---|---|---|---|---|
@@ -183,6 +187,7 @@ and #4046's Pester failure no longer blocks it.
 - Lowered: `OfficeRecordOwnershipTests` 15 → 2, `AiSpendLimitContractTests` 4 → 2, `GetBriefingToolTests` 4 → 2, `McpHostContractTests`
   4 → 3. Unchanged count, new reason: `OfficeAttachmentSaveNamingTests` 2, `SendEmailToolAuthTests` 2, `ContentUnderstandingHostContractTests` 2.
   No row went up.
+- `OfficeGenerateProfileContractTests` stays 2; its reason now says "one host per start-up configuration", not FR-05 (#4255).
 - `CommunicationSetThreadPinnedContractTests` stays 5: task 008 attributed it to 036, but no task's scope includes it (#4254).
 - Comparison against a local ledger of every Phase 3 namespace (6,997 tests; 2 failures are the local Git LFS `.docx` corpus,
   as recorded in the project gotchas): **PASS**.
@@ -193,5 +198,7 @@ and #4046's Pester failure no longer blocks it.
 - #4138: the remaining private slot-or-default forwarders (021's two items; 031's `CurrentIdentityResolver`; 036's `SwitchableCache`
   and `SwitchableTimeProvider`).
 - #2460: `CallerRecordAccessProbe` reaches a real Managed Identity / MSAL OBO call (~20 s per test that hits it).
-- Not host sharing, found on Phase 3 PRs: #4243 (provisioning test broken on master), #4246 (wall-clock flake), #4216 (vacuous
-  portfolio cache test).
+- #4255: relabel `OfficeGenerateProfileContractTests`' AI-unavailable host as a second start-up configuration (budget reason fixed
+  in 039; the test file change is open).
+- Not host sharing, found on Phase 3 PRs: #4246 (wall-clock flake), #4216 (vacuous portfolio cache test). #4243 (provisioning
+  test) was fixed on master by #4253.

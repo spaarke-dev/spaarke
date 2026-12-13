@@ -34,4 +34,23 @@ stopped, because the trigger is about that shard's cap only.
 - Not in the POML's steps, carried from the Phase 3 reviews: `conversion-procedure.md` §2 now defines FR-05 narrowly and
   describes per-host state (rate-limiter partitions, a fixture's resettable stores); `defer-issues.md` gained the Phase 3 entries.
 - `api-seam`'s cap rests on 3 after-runs (the phase's last merge was today). 34 min is above every before-run (max 24.6), so it is safe.
+- Known limit carried from the 036 re-check (K4, no issue: no failure scenario today): `CommunicationRecordAuthorizationHost` does
+  not reset its `IDistributedCache`/`IMemoryCache`, and `CommunicationTemplateListHost.Reset` does not call the base `Reset`.
 - The nightly comparison has not yet run against the new rows; the first nightly after this PR merges does that (FR-13).
+
+## Review (opus adversarial reviewer, one pass)
+
+Every range, median and run id in the workflow comments re-measured correct; `matrix.timeout` reaches `timeout-minutes`; budget rows
+match the proposals; totals agree with all seven PRs. Findings, all fixed in this task:
+- F2: phase-results and the procedure cited owner decisions for the two-harness rows that `decisions.md` did not hold. Fixed: one
+  `decisions.md` entry (032 owner "Accept 2 hosts"; 034/035 on the 021 precedent, owner acknowledgement asked in the PR); wording fixed.
+- F2: the new FR-05 rule contradicted `OfficeGenerateProfileContractTests`' budget reason (FR-05 for a host whose test asserts a 503).
+  Fixed: reason relabelled "one host per start-up configuration" (count unchanged 2); the test-file change filed as #4255.
+- F2: #4243 was already fixed on master by #4253. Fixed: issue closed, notes updated.
+- F4: test-seconds missing for 033, 035, 036 and the total. Fixed: 253.0 → 17.8, 76.8 → 56.5, 128.8 → 63.7 (first round); total
+  1,987.1 → 325.1.
+- F2: a defer-issues row had no issue. Fixed: moved to the deviations above as a known limit.
+- F2: the api-insights-integration "after" window did not mention 036's indirect effect. Fixed: clause added (from 036 alone,
+  7.2–9.0 min; the cap of 20 is the more conservative reading).
+- K1: api-ai-finance-external left at 40 (escalation trigger) — put to the owner in the PR. K2: shard-header summary line added.
+  K3: the PR was not open at review time.
