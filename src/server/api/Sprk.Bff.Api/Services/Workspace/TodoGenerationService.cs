@@ -2,6 +2,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Xrm.Sdk;
 using Microsoft.Xrm.Sdk.Query;
 using Spaarke.Dataverse;
+using Spaarke.Dataverse.Onboarding;
 using Spaarke.Scheduling;
 using Sprk.Bff.Api.Services.Dataverse;
 
@@ -65,6 +66,9 @@ internal sealed class MatterScanRecord
     public Guid Id { get; init; }
     public string Name { get; init; } = string.Empty;
     public decimal UtilizationPercent { get; init; }
+
+    /// <summary>Data onboarding task 016: the landing batch lookup, for <see cref="MigrationGuard"/>.</summary>
+    public Guid? ImportBatchId { get; init; }
 }
 
 /// <summary>
@@ -86,6 +90,12 @@ internal sealed class TaskScanRecord
 
     /// <summary>Task 152: the source event's assigned contact — Rule 5's triggering person.</summary>
     public Guid? AssignedToContactId { get; init; }
+
+    /// <summary>Data onboarding task 016: the landing batch lookup, for <see cref="MigrationGuard"/>.</summary>
+    public Guid? ImportBatchId { get; init; }
+
+    /// <summary>Data onboarding task 016: <c>sprk_source</c> (4 = Migration), for <see cref="MigrationGuard"/>.</summary>
+    public int? Source { get; init; }
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -225,6 +235,11 @@ public sealed class TodoGenerationService : IScheduledJob
     // Secure team when that record is secure. Never app-owned: with no record at all, the to-do is not created.
     private Sprk.Bff.Api.Services.Dataverse.IRecordOwnershipResolver? _ownership;
 
+    // Data onboarding task 016 (FR-19): every rule asks the guard about its row before anything else, so a migrated row of
+    // an unreleased batch, and a migrated history event at any time, never produces a to-do. Lazily resolved alongside
+    // _dataverse (it reads batch status through the same Dataverse service).
+    private MigrationGuard? _guard;
+
     // ──────────────────────────────────────────────────────────────────────────
     // Constructor
     // ──────────────────────────────────────────────────────────────────────────
@@ -306,7 +321,8 @@ public sealed class TodoGenerationService : IScheduledJob
 
     private bool TryEnsureDependencies()
     {
-        if (_dataverse is not null && _events is not null && _regardingBuilder is not null && _ownership is not null)
+        if (_dataverse is not null && _events is not null && _regardingBuilder is not null && _ownership is not null
+            && _guard is not null)
         {
             return true;
         }
@@ -328,6 +344,7 @@ public sealed class TodoGenerationService : IScheduledJob
             // Task 146: every generated to-do's owner comes from the one resolver (CreateTodoAsync).
             _ownership ??= _serviceProvider
                 .GetRequiredService<Sprk.Bff.Api.Services.Dataverse.IRecordOwnershipResolver>();
+            _guard ??= _serviceProvider.GetRequiredService<MigrationGuard>();
             return true;
         }
         catch (Exception ex)
@@ -350,6 +367,13 @@ public sealed class TodoGenerationService : IScheduledJob
         if (_dataverse is null)
         {
             _logger.LogWarning("TodoGenerationService: IDataverseService not available, skipping pass");
+            return (0, 0, 0);
+        }
+
+        if (_guard is null)
+        {
+            // Fail closed (FR-19): without the guard no rule can tell an imported row from a live one.
+            _logger.LogWarning("TodoGenerationService: MigrationGuard not available, skipping pass");
             return (0, 0, 0);
         }
 
@@ -449,6 +473,12 @@ public sealed class TodoGenerationService : IScheduledJob
             var todoTitle = $"Overdue: {evt.Name}";
             try
             {
+                if (await IsSuppressedAsync("Rule 1", new MigrationGuardRow("sprk_event", evt.ImportBatchId, evt.Source), evt.Id, ct))
+                {
+                    skipped++;
+                    continue;
+                }
+
                 if (evt.DueDate is not { } due
                     || !await HoldsForRecipientAsync("Rule 1", evt, recipients, today => due < today, utcFallbacks, ct))
                 {
@@ -545,6 +575,12 @@ public sealed class TodoGenerationService : IScheduledJob
             var todoTitle = $"Budget Alert: {matter.Name}";
             try
             {
+                if (await IsSuppressedAsync("Rule 2", new MigrationGuardRow("sprk_matter", matter.ImportBatchId), matter.Id, ct))
+                {
+                    skipped++;
+                    continue;
+                }
+
                 if (await TodoExistsAsync(todoTitle, ct))
                 {
                     _logger.LogDebug(
@@ -631,6 +667,12 @@ public sealed class TodoGenerationService : IScheduledJob
 
             try
             {
+                if (await IsSuppressedAsync("Rule 3", new MigrationGuardRow("sprk_event", evt.ImportBatchId, evt.Source), evt.Id, ct))
+                {
+                    skipped++;
+                    continue;
+                }
+
                 if (!await HoldsForRecipientAsync(
                         "Rule 3", evt, recipients, today => today <= due && due <= today.AddDays(window), utcFallbacks, ct))
                 {
@@ -823,6 +865,9 @@ public sealed class TodoGenerationService : IScheduledJob
         if (closed > 0)
             _logger.LogInformation("TodoGeneration Rule 4: closed {Count} to-do(s) of invoices no longer in review", closed);
 
+        // Data onboarding task 016: no MigrationGuard call here. sprk_invoice is not a landing table (task 012 has no batch
+        // lookup on it), and invoice history is imported inactive or Approved / Sent to AP, never In Review
+        // (notes/trigger-policy-and-importer-identity.md). Its post-release verdict is escalated in notes/migration-guard-consumers.md.
         _logger.LogDebug("TodoGeneration Rule 4: scanning invoices under review");
 
         IReadOnlyList<InvoiceScanRecord> invoices;
@@ -1084,6 +1129,12 @@ public sealed class TodoGenerationService : IScheduledJob
             var todoTitle = $"Assigned: {task.Subject}";
             try
             {
+                if (await IsSuppressedAsync("Rule 5", new MigrationGuardRow("sprk_event", task.ImportBatchId, task.Source), task.Id, ct))
+                {
+                    skipped++;
+                    continue;
+                }
+
                 if (await TodoExistsAsync(todoTitle, ct))
                 {
                     _logger.LogDebug(
@@ -1345,6 +1396,8 @@ public sealed class TodoGenerationService : IScheduledJob
                 {
                     ColumnSet = new ColumnSet("sprk_matterid", "sprk_name", "sprk_utilizationpercent"),
                 };
+                // Task 016: the guard's columns, so Rule 2 asks MigrationGuard from the row it reads (no extra read).
+                query.ColumnSet.AddColumns(MigrationGuard.ColumnsFor("sprk_matter"));
                 query.Criteria.AddCondition("statecode", ConditionOperator.Equal, 0);
                 query.Criteria.AddCondition(
                     "sprk_utilizationpercent", ConditionOperator.GreaterThan, _options.BudgetAlertThresholdPercent);
@@ -1356,7 +1409,8 @@ public sealed class TodoGenerationService : IScheduledJob
             {
                 Id = e.Id,
                 Name = e.GetAttributeValue<string>("sprk_name") ?? string.Empty,
-                UtilizationPercent = e.GetAttributeValue<decimal?>("sprk_utilizationpercent") ?? 0m
+                UtilizationPercent = e.GetAttributeValue<decimal?>("sprk_utilizationpercent") ?? 0m,
+                ImportBatchId = MigrationGuardRow.From(e).ImportBatchId,
             }), ct);
     }
 
@@ -1421,6 +1475,8 @@ public sealed class TodoGenerationService : IScheduledJob
                 {
                     ColumnSet = new ColumnSet("sprk_eventid", "sprk_eventname", AssignedToDefaults.AssignedToAttribute),
                 };
+                // Task 016: the guard's columns (batch lookup and sprk_source), read with the row.
+                query.ColumnSet.AddColumns(MigrationGuard.ColumnsFor("sprk_event"));
 
                 // OWNER DECISION A (task 097 round 9): the ONE "open work" predicate, EventStatusCode.IsOpenWork, selects the
                 // events — expressed exactly as Rules 1 and 3 express it (statuscode ne each NOT-open status).
@@ -1443,6 +1499,8 @@ public sealed class TodoGenerationService : IScheduledJob
                     && assignee.Id != Guid.Empty
                     ? assignee.Id
                     : null,
+                ImportBatchId = MigrationGuardRow.From(e).ImportBatchId,
+                Source = MigrationGuardRow.From(e).EventSource,
             }), ct);
     }
 
@@ -1534,6 +1592,25 @@ public sealed class TodoGenerationService : IScheduledJob
     // ──────────────────────────────────────────────────────────────────────────
 
     /// <summary>
+    /// Data onboarding task 016 (FR-19): true when <see cref="MigrationGuard"/> suppresses the rule's row, logged with the
+    /// row's id and the reason code only (never a column value). Runs first for each row, before any read or write the rule
+    /// makes for it.
+    /// </summary>
+    private async Task<bool> IsSuppressedAsync(string rule, MigrationGuardRow row, Guid recordId, CancellationToken ct)
+    {
+        var suppression = await _guard!.GetSuppressionAsync(row, null, ct).ConfigureAwait(false);
+        if (!suppression.IsSuppressed)
+        {
+            return false;
+        }
+
+        _logger.LogInformation(
+            "TodoGeneration {Rule}: skipped {Table} {RecordId}, suppressed ({ReasonCode})",
+            rule, row.Table, recordId, suppression.ReasonCode);
+        return true;
+    }
+
+    /// <summary>
     /// Internal test seam (task 097 round 11): injects the two Dataverse services that <c>ExecuteAsync</c> otherwise
     /// resolves lazily (<c>TryEnsureDependencies</c>), so <see cref="RunGenerationPassAsync"/> can run against fakes
     /// without reflection into private fields (tests/CLAUDE.md B8). The production path never calls it.
@@ -1542,6 +1619,9 @@ public sealed class TodoGenerationService : IScheduledJob
     {
         _dataverse = dataverse ?? throw new ArgumentNullException(nameof(dataverse));
         _events = events ?? throw new ArgumentNullException(nameof(events));
+        // Task 016: the production guard over the same fake, so a test's batch rows answer it as Dataverse would.
+        _guard = new MigrationGuard(
+            dataverse, Microsoft.Extensions.Logging.Abstractions.NullLogger<MigrationGuard>.Instance, _clock);
     }
 
     /// <summary>

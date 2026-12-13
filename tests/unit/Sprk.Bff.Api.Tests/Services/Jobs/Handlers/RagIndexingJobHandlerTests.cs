@@ -67,7 +67,8 @@ public class RagIndexingJobHandlerTests
             TestDocumentIndexParentResolver.Over(_dataverseServiceMock.Object),
             telemetry,
             new global::Sprk.Bff.Api.Services.NotificationService(_bellEntitiesMock.Object, Microsoft.Extensions.Logging.Abstractions.NullLogger<global::Sprk.Bff.Api.Services.NotificationService>.Instance),
-            _loggerMock.Object);
+            _loggerMock.Object,
+            TestMigrationGuard.Over(_dataverseServiceMock.Object));
     }
 
     // bff-performance-r1 FR-02: the Dataverse calls of the index-failed bell (the uploader's systemuser lookup, the appnotification).
@@ -174,6 +175,43 @@ public class RagIndexingJobHandlerTests
                     r.FileName == TestFileName),
                 It.IsAny<CancellationToken>()),
             Times.Once);
+    }
+
+    // Data onboarding task 016 (FR-19, design §9.3): the payload's document is read for its guard columns first. A document of an
+    // unreleased batch, or one migrated without its content, is not indexed; the job completes without a processed marker.
+    [Theory]
+    [InlineData(Spaarke.Dataverse.Onboarding.ImportBatchStatus.Loaded, false, false)]
+    [InlineData(Spaarke.Dataverse.Onboarding.ImportBatchStatus.Released, true, false)]
+    [InlineData(Spaarke.Dataverse.Onboarding.ImportBatchStatus.Released, false, true)]
+    public async Task ProcessAsync_MigrationGuard_IndexesOnlyAReleasedDocumentWithItsContent(
+        Spaarke.Dataverse.Onboarding.ImportBatchStatus status, bool contentNotMigrated, bool indexed)
+    {
+        var documentId = Guid.NewGuid();
+        var batch = Guid.NewGuid();
+        _dataverseServiceMock.WithBatch(batch, status);
+        _dataverseServiceMock
+            .Setup(d => d.RetrieveAsync("sprk_document", documentId, It.IsAny<string[]>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new Microsoft.Xrm.Sdk.Entity("sprk_document", documentId)
+            {
+                ["sprk_importbatch"] = new Microsoft.Xrm.Sdk.EntityReference("sprk_importbatch", batch),
+                ["sprk_contentnotmigrated"] = contentNotMigrated,
+            });
+        SetupSuccessfulIdempotencyFlow();
+        _fileIndexingServiceMock
+            .Setup(x => x.IndexFileAppOnlyAsync(It.IsAny<FileIndexRequest>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(FileIndexingResult.Succeeded(chunksIndexed: 1, duration: TimeSpan.FromSeconds(1)));
+
+        var result = await _handler.ProcessAsync(CreateJobContract(documentId: documentId.ToString()), CancellationToken.None);
+
+        result.Status.Should().Be(JobStatus.Completed);
+        _fileIndexingServiceMock.Verify(
+            x => x.IndexFileAppOnlyAsync(It.IsAny<FileIndexRequest>(), It.IsAny<CancellationToken>()),
+            indexed ? Times.Once() : Times.Never());
+        if (!indexed)
+        {
+            _idempotencyServiceMock.Verify(
+                x => x.MarkEventAsProcessedAsync(It.IsAny<string>(), It.IsAny<TimeSpan>(), It.IsAny<CancellationToken>()), Times.Never);
+        }
     }
 
     [Fact]

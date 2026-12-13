@@ -860,6 +860,9 @@ public sealed partial class RecordRepairPassJobTests
         /// <summary>Review F2-b: the customer-team lookup the job's gate asks, when it differs from the resolver's.</summary>
         public ContactIdentityBinder? GateLookup { get; set; }
 
+        /// <summary>Data onboarding task 016: the guard the pass asks; default, native rows only.</summary>
+        public Spaarke.Dataverse.Onboarding.MigrationGuard? MigrationGuard { get; set; }
+
         /// <summary>Review K6: the application users by <c>applicationid</c> (the Web API client's managed identity).</summary>
         public Dictionary<Guid, List<Guid>> ApplicationUsers { get; } = [];
 
@@ -943,6 +946,7 @@ public sealed partial class RecordRepairPassJobTests
                 .AddSingleton(entities.Object)
                 .AddSingleton<IIdempotencyService>(Claims)
                 .AddSingleton<IDistributedCache>(_cache)
+                .AddSingleton(MigrationGuard ?? TestMigrationGuard.Native())
                 .AddScoped(_ => World.ServiceForAPass());
             if ((GateLookup ?? World.CustomerContactOwner) is { } lookup)
                 collection.AddSingleton(lookup);

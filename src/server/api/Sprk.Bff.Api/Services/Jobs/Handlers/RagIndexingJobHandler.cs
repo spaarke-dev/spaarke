@@ -2,6 +2,7 @@ using System.Diagnostics;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using Spaarke.Dataverse;
+using Spaarke.Dataverse.Onboarding;
 using Sprk.Bff.Api.Models.Ai;
 using Sprk.Bff.Api.Services.Ai;
 using Sprk.Bff.Api.Services.Notifications.Envelopes;
@@ -50,6 +51,7 @@ public class RagIndexingJobHandler : IJobHandler
     // #3667: reads the two party columns before and after an index. Optional so a construction without it (the handler's existing
     // tests) skips the check; IGenericEntityService is registered in every host, so the container always passes it.
     private readonly IGenericEntityService? _partyNameReader;
+    private readonly MigrationGuard _migrationGuard;
 
     /// <summary>
     /// Job type constant - must match the JobType used when enqueuing RAG indexing jobs.
@@ -77,8 +79,10 @@ public class RagIndexingJobHandler : IJobHandler
         RagTelemetry telemetry,
         NotificationService notifications,
         ILogger<RagIndexingJobHandler> logger,
+        MigrationGuard migrationGuard,
         IGenericEntityService? partyNameReader = null)
     {
+        _migrationGuard = migrationGuard ?? throw new ArgumentNullException(nameof(migrationGuard));
         _fileIndexingService = fileIndexingService ?? throw new ArgumentNullException(nameof(fileIndexingService));
         _idempotencyService = idempotencyService ?? throw new ArgumentNullException(nameof(idempotencyService));
         _documentService = documentService ?? throw new ArgumentNullException(nameof(documentService));
@@ -223,6 +227,23 @@ public class RagIndexingJobHandler : IJobHandler
             _logger.LogDebug(
                 "Processing RAG indexing for file {FileName} (DriveId: {DriveId}, ItemId: {ItemId})",
                 payload.FileName, payload.DriveId, payload.ItemId);
+
+            // Data onboarding task 016 (FR-19, design §9.3): a migrated document of an unreleased batch, or one whose content
+            // was not migrated, is never indexed. The payload names the row, so the guard reads its two columns (one retrieve)
+            // before the lock, the parent decision, the index and the bell. A suppressed row completes the job (no retry, no
+            // processed marker, so an index requested after release still runs); a row read that fails is retried as usual.
+            if (Guid.TryParse(payload.DocumentId, out var guardedDocumentId))
+            {
+                var suppression = await _migrationGuard.GetRowSuppressionAsync(
+                    MigrationGuard.DocumentTable, guardedDocumentId, forContent: true, ct);
+                if (suppression.IsSuppressed)
+                {
+                    _logger.LogInformation(
+                        "RAG indexing job {JobId}: document {DocumentId} skipped, suppressed ({ReasonCode})",
+                        job.JobId, guardedDocumentId, suppression.ReasonCode);
+                    return JobOutcome.Success(job.JobId, JobType, stopwatch.Elapsed);
+                }
+            }
 
             // Build idempotency key - per ADR-004 pattern: rag-index-{driveId}-{itemId}
             var idempotencyKey = job.IdempotencyKey;

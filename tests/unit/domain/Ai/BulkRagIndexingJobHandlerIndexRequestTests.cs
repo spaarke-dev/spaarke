@@ -98,7 +98,8 @@ public sealed class BulkRagIndexingJobHandlerIndexRequestTests
             ILogger<BulkRagIndexingJobHandler>? logger = null,
             Mock<IDocumentDataverseService>? documentService = null,
             string? odataJson = null,
-            DocumentIndexParentResolver? parentResolver = null)
+            DocumentIndexParentResolver? parentResolver = null,
+            Spaarke.Dataverse.Onboarding.MigrationGuard? migrationGuard = null)
     {
         var fileIndexingMock = new Mock<IFileIndexingService>();
         fileIndexingMock
@@ -141,7 +142,8 @@ public sealed class BulkRagIndexingJobHandlerIndexRequestTests
             configuration,
             httpClientFactoryMock.Object,
             credentialMock.Object,
-            logger ?? NullLogger<BulkRagIndexingJobHandler>.Instance);
+            logger ?? NullLogger<BulkRagIndexingJobHandler>.Instance,
+            migrationGuard ?? TestMigrationGuard.Native());
 
         return (handler, fileIndexingMock, httpHandler);
     }

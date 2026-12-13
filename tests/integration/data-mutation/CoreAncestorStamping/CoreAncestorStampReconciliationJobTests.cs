@@ -139,6 +139,42 @@ public class CoreAncestorStampReconciliationJobTests
         }
     }
 
+    [Fact(DisplayName = "Data onboarding 016: a stale row of an unreleased import batch is skipped; task 061's check-only run reports it and writes nothing; after release it is repaired")]
+    public async Task StaleRowOfAnUnreleasedBatch_IsSkipped_CheckOnlyReportsIt_AndReleaseRepairsIt()
+    {
+        var batch = Guid.Parse("01600000-0000-4000-8000-0000000000b1");
+        var migratedEvent = Guid.Parse("01600000-0000-4000-8000-0000000000e1");
+        var world = new StampWorld()
+            .WithColumn("sprk_event", "sprk_importbatch")
+            .Row("sprk_importbatch", batch)
+            .Set("sprk_importbatch", batch, "sprk_batchstatus", new Microsoft.Xrm.Sdk.OptionSetValue((int)Spaarke.Dataverse.Onboarding.ImportBatchStatus.Verified))
+            .Row("sprk_communication", Communication, [("sprk_regardingmatter", "sprk_matter", MatterB)])
+            .Row("sprk_event", migratedEvent,
+                [("sprk_regardingcommunication", "sprk_communication", Communication), ("sprk_regardingmatter", "sprk_matter", MatterA),
+                 ("sprk_importbatch", "sprk_importbatch", batch)],
+                pairId: Communication.ToString());
+
+        var scheduled = await Job(world, migrationGuard: TestMigrationGuard.Over(world.Service)).ExecuteAsync(Context(), CancellationToken.None);
+
+        scheduled.Success.Should().BeTrue(scheduled.ErrorMessage);
+        world.Patches.Should().BeEmpty("a row of an unreleased batch is not repaired");
+        Counts(scheduled).GetProperty("suppressed").GetInt32().Should().Be(1);
+        Counts(scheduled).GetProperty("stale").GetInt32().Should().Be(0);
+
+        var checkOnly = await Job(world, migrationGuard: TestMigrationGuard.Over(world.Service))
+            .ExecuteAsync(Context(), checkOnlyBatchId: batch, CancellationToken.None);
+
+        world.Patches.Should().BeEmpty("a check-only run writes nothing");
+        Counts(checkOnly).GetProperty("stale").GetInt32().Should().Be(1, "the bypass shows the batch's stale row");
+        Counts(checkOnly).GetProperty("mode").GetString().Should().Be("report-only");
+
+        world.Set("sprk_importbatch", batch, "sprk_batchstatus", new Microsoft.Xrm.Sdk.OptionSetValue((int)Spaarke.Dataverse.Onboarding.ImportBatchStatus.Released));
+        var released = await Job(world, migrationGuard: TestMigrationGuard.Over(world.Service)).ExecuteAsync(Context(), CancellationToken.None);
+
+        released.Success.Should().BeTrue(released.ErrorMessage);
+        world.Lookup("sprk_event", migratedEvent, "sprk_regardingmatter").Should().Be(MatterB, "a released row is repaired as before");
+    }
+
     [Fact(DisplayName = "Task 156: the Office carrier to-do (a direct matter) is never touched by the job")]
     public async Task CarrierTodo_IsNeverTouched()
     {
@@ -805,10 +841,12 @@ public class CoreAncestorStampReconciliationJobTests
         IIdempotencyService? idempotency = null,
         IDistributedCache? cursors = null,
         int? pageSize = null,
-        int? maxPages = null)
+        int? maxPages = null,
+        Spaarke.Dataverse.Onboarding.MigrationGuard? migrationGuard = null)
     {
         var services = new ServiceCollection();
         services.AddSingleton(world.Service);
+        services.AddSingleton(migrationGuard ?? TestMigrationGuard.Native());
         services.AddSingleton(idempotency ?? new IdempotencyService(
             new MemoryDistributedCache(Options.Create(new MemoryDistributedCacheOptions())),
             NullLogger<IdempotencyService>.Instance));

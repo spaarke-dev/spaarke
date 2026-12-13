@@ -1,0 +1,252 @@
+using System;
+using System.Linq;
+using System.Threading;
+using System.Threading.Tasks;
+using FluentAssertions;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Time.Testing;
+using Microsoft.Xrm.Sdk;
+using Moq;
+using Spaarke.Dataverse;
+using Spaarke.Dataverse.Onboarding;
+using Sprk.Bff.Api.Tests.Auth.Finance;
+using Xunit;
+
+namespace Sprk.Bff.Api.Tests.Domain.Dataverse;
+
+/// <summary>
+/// <see cref="MigrationGuard"/> (spaarke-data-onboarding-r1 task 016, FR-19, design §8.4 / §9.3): every status but Released
+/// suppresses a row of its batch (Baselining 100000010 included); a migrated event stays suppressed after release; a row with no batch
+/// makes no read; an unreadable status fails closed with a stable code and is not cached; Released is cached for the process,
+/// any other status for at most 60 seconds; task 061's check-only bypass; the document "content not migrated" rule.
+/// The seam is <see cref="IGenericEntityService"/> (the batch row), substituted with Moq; time is a <see cref="FakeTimeProvider"/>.
+/// </summary>
+public sealed class MigrationGuardTests
+{
+    private static readonly Guid Batch = Guid.Parse("01600000-0000-4000-8000-000000000016");
+
+    private readonly Mock<IGenericEntityService> _entities = new();
+    private readonly FakeTimeProvider _time = new(new DateTimeOffset(2026, 12, 13, 9, 0, 0, TimeSpan.Zero));
+    private readonly CapturingLogger<MigrationGuard> _log = new();
+
+    private MigrationGuard Guard() => new(_entities.Object, _log, _time);
+
+    private int BatchReads => _entities.Invocations.Count(i => i.Method.Name == nameof(IGenericEntityService.RetrieveAsync));
+
+    private void BatchIs(ImportBatchStatus status) => _entities.WithBatch(Batch, status);
+
+    private static MigrationGuardRow Matter(Guid? batch) => new("sprk_matter", batch);
+
+    [Theory]
+    [InlineData(ImportBatchStatus.Draft)]
+    [InlineData(ImportBatchStatus.Staged)]
+    [InlineData(ImportBatchStatus.Validated)]
+    [InlineData(ImportBatchStatus.Approved)]
+    [InlineData(ImportBatchStatus.Loading)]
+    [InlineData(ImportBatchStatus.Loaded)]
+    [InlineData(ImportBatchStatus.Verified)]
+    [InlineData(ImportBatchStatus.Baselining)]
+    [InlineData(ImportBatchStatus.Failed)]
+    [InlineData(ImportBatchStatus.RolledBack)]
+    public async Task ARowOfABatchThatIsNotReleased_IsSuppressed(ImportBatchStatus status)
+    {
+        BatchIs(status);
+
+        var answer = await Guard().GetSuppressionAsync(Matter(Batch));
+
+        answer.IsSuppressed.Should().BeTrue();
+        answer.ReasonCode.Should().Be(MigrationGuard.ReasonUnreleasedBatch);
+        (await Guard().IsSuppressedAsync(Batch)).Should().BeTrue("the batch-level answer agrees");
+    }
+
+    [Fact]
+    public void Baselining_IsTask011sValue()
+    {
+        ((int)ImportBatchStatus.Baselining).Should().Be(100000010);
+        ((int)ImportBatchStatus.Released).Should().Be(100000007);
+    }
+
+    [Fact]
+    public async Task ARowOfAReleasedBatch_IsNotSuppressed()
+    {
+        BatchIs(ImportBatchStatus.Released);
+
+        var answer = await Guard().GetSuppressionAsync(Matter(Batch));
+
+        answer.Should().Be(MigrationSuppression.None);
+    }
+
+    [Fact]
+    public async Task AMigratedEvent_StaysSuppressedAfterRelease()
+    {
+        BatchIs(ImportBatchStatus.Released);
+        var guard = Guard();
+
+        var migrated = await guard.GetSuppressionAsync(new MigrationGuardRow("sprk_event", Batch, EventSource: 4));
+        var native = await guard.GetSuppressionAsync(new MigrationGuardRow("sprk_event", Batch, EventSource: 0));
+
+        migrated.IsSuppressed.Should().BeTrue();
+        migrated.ReasonCode.Should().Be(MigrationGuard.ReasonMigratedEvent);
+        native.IsSuppressed.Should().BeFalse("an imported event that is not history fires once its batch is released");
+    }
+
+    [Fact]
+    public async Task AMigratedEventWithNoBatch_IsSuppressed()
+    {
+        var answer = await Guard().GetSuppressionAsync(new MigrationGuardRow("sprk_event", null, EventSource: 4));
+
+        answer.ReasonCode.Should().Be(MigrationGuard.ReasonMigratedEvent);
+        BatchReads.Should().Be(0);
+    }
+
+    [Fact]
+    public async Task ARowWithNoBatch_IsNotSuppressed_AndNothingIsRead()
+    {
+        var guard = Guard();
+
+        (await guard.GetSuppressionAsync(Matter(null))).IsSuppressed.Should().BeFalse();
+        (await guard.GetSuppressionAsync(Matter(Guid.Empty))).IsSuppressed.Should().BeFalse();
+        (await guard.IsSuppressedAsync(new Entity("sprk_matter", Guid.NewGuid()))).Should().BeFalse();
+
+        BatchReads.Should().Be(0);
+    }
+
+    [Fact]
+    public async Task AStatusReadThatThrows_Suppresses_LogsTheCode_AndIsNotCached()
+    {
+        _entities
+            .Setup(e => e.RetrieveAsync(ImportBatchStore.EntityName, Batch, It.IsAny<string[]>(), It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new TimeoutException("dataverse is slow"));
+        var guard = Guard();
+
+        var first = await guard.GetSuppressionAsync(Matter(Batch));
+        var second = await guard.GetSuppressionAsync(Matter(Batch));
+
+        first.IsSuppressed.Should().BeTrue();
+        first.ReasonCode.Should().Be(MigrationGuard.ReasonBatchUnreadable);
+        second.IsSuppressed.Should().BeTrue();
+        BatchReads.Should().Be(2, "a failed read is not cached: the next row asks again");
+        _log.Entries.Should().Contain(e => e.Level == LogLevel.Warning && e.Message.Contains(MigrationGuard.BatchUnreadableCode)
+                                           && e.Message.Contains(Batch.ToString()) && e.Message.Contains(nameof(TimeoutException)));
+        _log.Entries.Should().NotContain(e => e.Message.Contains("dataverse is slow"), "only ids, the code and the exception type are logged");
+    }
+
+    [Fact]
+    public async Task AnUnknownStoredStatus_Suppresses()
+    {
+        _entities
+            .Setup(e => e.RetrieveAsync(ImportBatchStore.EntityName, Batch, It.IsAny<string[]>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new Entity(ImportBatchStore.EntityName, Batch) { [ImportBatchStore.StatusColumn] = new OptionSetValue(42) });
+
+        var answer = await Guard().GetSuppressionAsync(Matter(Batch));
+
+        answer.ReasonCode.Should().Be(MigrationGuard.ReasonBatchUnreadable);
+    }
+
+    [Fact]
+    public async Task AnUnreleasedStatus_IsCachedForAtMost60Seconds_SoAReleaseIsSeen()
+    {
+        BatchIs(ImportBatchStatus.Verified);
+        var guard = Guard();
+
+        (await guard.GetSuppressionAsync(Matter(Batch))).IsSuppressed.Should().BeTrue();
+        BatchIs(ImportBatchStatus.Released);
+
+        _time.Advance(TimeSpan.FromSeconds(59));
+        (await guard.GetSuppressionAsync(Matter(Batch))).IsSuppressed.Should().BeTrue("still within the cache window");
+        BatchReads.Should().Be(1);
+
+        _time.Advance(TimeSpan.FromSeconds(2));
+        (await guard.GetSuppressionAsync(Matter(Batch))).IsSuppressed.Should().BeFalse("the release is read after 60 seconds");
+        BatchReads.Should().Be(2);
+    }
+
+    [Fact]
+    public async Task ReleasedIsCachedForTheProcess()
+    {
+        BatchIs(ImportBatchStatus.Released);
+        var guard = Guard();
+
+        await guard.GetSuppressionAsync(Matter(Batch));
+        _time.Advance(TimeSpan.FromDays(30));
+        await guard.GetSuppressionAsync(Matter(Batch));
+
+        BatchReads.Should().Be(1);
+    }
+
+    [Fact]
+    public async Task TheCheckOnlyBypass_LiftsSuppressionForThatBatchOnly()
+    {
+        var other = Guid.NewGuid();
+        BatchIs(ImportBatchStatus.Verified);
+        _entities.WithBatch(other, ImportBatchStatus.Verified);
+        var guard = Guard();
+
+        (await guard.GetSuppressionAsync(Matter(Batch), checkOnlyBatchId: Batch)).IsSuppressed.Should().BeFalse();
+        (await guard.GetSuppressionAsync(Matter(other), checkOnlyBatchId: Batch)).IsSuppressed.Should().BeTrue();
+        (await guard.GetSuppressionAsync(Matter(Batch))).IsSuppressed.Should().BeTrue("without the bypass the batch is suppressed");
+    }
+
+    [Fact]
+    public async Task ADocumentWhoseContentWasNotMigrated_IsSuppressedForTheContentPipeline_EvenWhenReleased()
+    {
+        BatchIs(ImportBatchStatus.Released);
+        var guard = Guard();
+        var document = new MigrationGuardRow("sprk_document", Batch, ContentNotMigrated: true);
+
+        var content = await guard.GetContentSuppressionAsync(document);
+        var record = await guard.GetSuppressionAsync(document);
+
+        content.IsSuppressed.Should().BeTrue();
+        content.ReasonCode.Should().Be(MigrationGuard.ReasonContentNotMigrated);
+        record.IsSuppressed.Should().BeFalse("the record itself is released; only its (absent) content is never processed");
+        (await guard.GetContentSuppressionAsync(new MigrationGuardRow("sprk_document", Batch))).IsSuppressed.Should().BeFalse();
+    }
+
+    [Fact]
+    public async Task GetRowSuppression_ReadsTheGuardColumnsOfTheNamedRow()
+    {
+        var documentId = Guid.NewGuid();
+        BatchIs(ImportBatchStatus.Loaded);
+        _entities
+            .Setup(e => e.RetrieveAsync("sprk_document", documentId, It.IsAny<string[]>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new Entity("sprk_document", documentId) { [MigrationGuard.ImportBatchColumn] = new EntityReference(ImportBatchStore.EntityName, Batch) });
+
+        var answer = await Guard().GetRowSuppressionAsync("sprk_document", documentId, forContent: true);
+
+        answer.ReasonCode.Should().Be(MigrationGuard.ReasonUnreleasedBatch);
+        _entities.Verify(e => e.RetrieveAsync("sprk_document", documentId,
+            It.Is<string[]>(c => c.SequenceEqual(MigrationGuard.ColumnsFor("sprk_document"))), It.IsAny<CancellationToken>()), Times.Once);
+    }
+
+    [Fact]
+    public async Task GetRowSuppression_ReadsNothingForATableWithoutLandingColumns()
+    {
+        var answer = await Guard().GetRowSuppressionAsync("sprk_invoice", Guid.NewGuid(), forContent: false);
+
+        answer.IsSuppressed.Should().BeFalse();
+        BatchReads.Should().Be(0);
+    }
+
+    [Fact]
+    public void ColumnsFor_NamesTheLandingColumnsOfEachTable_AndNoneElsewhere()
+    {
+        MigrationGuard.ColumnsFor("sprk_matter").Should().Equal("sprk_importbatch");
+        MigrationGuard.ColumnsFor("sprk_event").Should().Equal("sprk_importbatch", "sprk_source");
+        MigrationGuard.ColumnsFor("sprk_document").Should().Equal("sprk_importbatch", "sprk_contentnotmigrated");
+        MigrationGuard.ColumnsFor("sprk_invoice").Should().BeEmpty();
+        MigrationGuard.ColumnsFor("sprk_todo").Should().BeEmpty();
+    }
+
+    [Fact]
+    public void From_ReadsTheFactsOfAnEntityRow()
+    {
+        var row = new Entity("sprk_event", Guid.NewGuid())
+        {
+            [MigrationGuard.ImportBatchColumn] = new EntityReference(ImportBatchStore.EntityName, Batch),
+            [MigrationGuard.EventSourceColumn] = new OptionSetValue(4),
+        };
+
+        MigrationGuardRow.From(row).Should().Be(new MigrationGuardRow("sprk_event", Batch, 4));
+    }
+}

@@ -396,6 +396,9 @@ public class DataverseWebApiService : IEventDataverseService, IFieldMappingDatav
         // Task 098: all six Date Only columns (calendar dates, read with DataverseDateOnly).
         + "sprk_basedate,sprk_duedate,sprk_finalduedate,sprk_completeddate,sprk_approveddate,sprk_meetingdate,"
         + "statecode,statuscode,sprk_priority,sprk_source,"
+        // Data onboarding task 016 (FR-19): the landing batch lookup, so a reactive consumer (TodoGenerationService Rules 1
+        // and 3) can ask MigrationGuard from the row it already holds. Requires task 012's column (deploy after 011 and 012).
+        + "_sprk_importbatch_value,"
         + "createdon,modifiedon";
 
     /// <summary>
@@ -2272,6 +2275,8 @@ public class DataverseWebApiService : IEventDataverseService, IFieldMappingDatav
                 ? pri.GetInt32() : null,
             Source = data.TryGetValue("sprk_source", out var src) && src.ValueKind != JsonValueKind.Null
                 ? src.GetInt32() : null,
+            ImportBatchId = data.TryGetValue("_sprk_importbatch_value", out var batch) && batch.ValueKind != JsonValueKind.Null
+                ? Guid.Parse(batch.GetString()!) : null,
             RemindAt = data.TryGetValue("sprk_remindat", out var ra) && ra.ValueKind != JsonValueKind.Null
                 ? DateTime.Parse(ra.GetString()!) : null,
             RelatedEventId = data.TryGetValue("_sprk_relatedevent_value", out var reId) && reId.ValueKind != JsonValueKind.Null

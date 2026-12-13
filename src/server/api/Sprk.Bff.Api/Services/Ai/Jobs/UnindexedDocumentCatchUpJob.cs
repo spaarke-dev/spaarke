@@ -24,6 +24,7 @@ using Microsoft.Extensions.Options;
 using Microsoft.Xrm.Sdk;
 using Microsoft.Xrm.Sdk.Query;
 using Spaarke.Dataverse;
+using Spaarke.Dataverse.Onboarding;
 using Spaarke.Scheduling;
 using Sprk.Bff.Api.Configuration;
 
@@ -182,6 +183,7 @@ public sealed class UnindexedDocumentCatchUpJob : IScheduledJob
             var work = new Work(
                 services.GetRequiredService<IGenericEntityService>(),
                 services.GetRequiredService<IPostUploadIndexingEnqueuer>(),
+                services.GetRequiredService<MigrationGuard>(),
                 tenantId,
                 context,
                 counts,
@@ -283,6 +285,9 @@ public sealed class UnindexedDocumentCatchUpJob : IScheduledJob
         due.AddCondition(QueuedOnColumn, ConditionOperator.LessThan, queuedBefore);
         query.Criteria.AddFilter(due);
 
+        // Data onboarding task 016: the MigrationGuard facts (landing batch, content not migrated) come with the page.
+        query.ColumnSet.AddColumns(MigrationGuard.ColumnsFor(MigrationGuard.DocumentTable));
+
         query.AddOrder("createdon", OrderType.Ascending);
         return query;
     }
@@ -291,6 +296,19 @@ public sealed class UnindexedDocumentCatchUpJob : IScheduledJob
     private async Task<bool> HandleAsync(Work work, Entity row, DateTime now, CancellationToken ct)
     {
         var counts = work.Counts;
+
+        // Data onboarding task 016 (FR-19, design §9.3): a migrated document of an unreleased batch, or one whose content was
+        // not migrated, is not queued and not stamped. Counted under its reason code, like a file the enqueuer declines.
+        var suppression = await work.Guard.GetContentSuppressionAsync(
+            MigrationGuardRow.From(row) with { Table = MigrationGuard.DocumentTable }, ct).ConfigureAwait(false);
+        if (suppression.IsSuppressed)
+        {
+            var code = suppression.ReasonCode!;
+            counts.NotQueued++;
+            counts.NotQueuedReasons[code] = counts.NotQueuedReasons.GetValueOrDefault(code) + 1;
+            return true;
+        }
+
         var request = new PostUploadIndexingRequest(
             TenantId: work.TenantId,
             DriveId: row.GetAttributeValue<string>(DriveIdColumn) ?? string.Empty,
@@ -384,6 +402,7 @@ public sealed class UnindexedDocumentCatchUpJob : IScheduledJob
     private sealed record Work(
         IGenericEntityService Entities,
         IPostUploadIndexingEnqueuer Enqueuer,
+        MigrationGuard Guard,
         string TenantId,
         JobRunContext Context,
         RunCounts Counts,

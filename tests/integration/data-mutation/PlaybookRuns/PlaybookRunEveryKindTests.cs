@@ -645,6 +645,7 @@ public sealed class PlaybookRunEveryKindTests
             _extractor.Object,
             Logger,
             TestRecordContainerResolver.ForBusinessUnitContainers("drive-030"),
+            TestMigrationGuard.Native(),
             _resolver,
             _runner,
             Store(_records, _systemRunsOn));

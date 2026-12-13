@@ -205,7 +205,7 @@ public class RelocatedFileIndexingTests
         names.Setup(n => n.GetDefaultIndexName()).Returns("spaarke-files-index");
 
         var result = await new RagIndexingJobHandler(files.Object, idempotency.Object, dataverse.Object, names.Object,
-                TestDocumentIndexParentResolver.Over(dataverse.Object), new RagTelemetry(), new Sprk.Bff.Api.Services.NotificationService(Moq.Mock.Of<Spaarke.Dataverse.IGenericEntityService>(), Microsoft.Extensions.Logging.Abstractions.NullLogger<Sprk.Bff.Api.Services.NotificationService>.Instance), NullLogger<RagIndexingJobHandler>.Instance)
+                TestDocumentIndexParentResolver.Over(dataverse.Object), new RagTelemetry(), new Sprk.Bff.Api.Services.NotificationService(Moq.Mock.Of<Spaarke.Dataverse.IGenericEntityService>(), Microsoft.Extensions.Logging.Abstractions.NullLogger<Sprk.Bff.Api.Services.NotificationService>.Instance), NullLogger<RagIndexingJobHandler>.Instance, TestMigrationGuard.Native())
             .ProcessAsync(job, CancellationToken.None);
 
         result.Status.Should().Be(JobStatus.Completed);
@@ -511,7 +511,7 @@ public class RelocatedFileIndexingTests
         names.Setup(n => n.GetDefaultIndexName()).Returns("spaarke-files-index");
 
         var result = await new RagIndexingJobHandler(files.Object, idempotency.Object, dataverse.Object, names.Object,
-                TestDocumentIndexParentResolver.Over(dataverse.Object), new RagTelemetry(), new Sprk.Bff.Api.Services.NotificationService(Moq.Mock.Of<Spaarke.Dataverse.IGenericEntityService>(), Microsoft.Extensions.Logging.Abstractions.NullLogger<Sprk.Bff.Api.Services.NotificationService>.Instance), NullLogger<RagIndexingJobHandler>.Instance)
+                TestDocumentIndexParentResolver.Over(dataverse.Object), new RagTelemetry(), new Sprk.Bff.Api.Services.NotificationService(Moq.Mock.Of<Spaarke.Dataverse.IGenericEntityService>(), Microsoft.Extensions.Logging.Abstractions.NullLogger<Sprk.Bff.Api.Services.NotificationService>.Instance), NullLogger<RagIndexingJobHandler>.Instance, TestMigrationGuard.Native())
             .ProcessAsync(job, CancellationToken.None);
 
         result.Status.Should().Be(JobStatus.Completed);

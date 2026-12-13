@@ -1,0 +1,292 @@
+using System.Collections.Concurrent;
+using Microsoft.Extensions.Logging;
+using Microsoft.Xrm.Sdk;
+using Spaarke.Dataverse.Bulk;
+
+namespace Spaarke.Dataverse.Onboarding;
+
+/// <summary>
+/// The facts <see cref="MigrationGuard"/> decides on, taken from one row. A consumer that holds a DTO instead of an
+/// <see cref="Entity"/> builds one from the DTO's columns; <see cref="From(Entity)"/> builds one from an entity.
+/// </summary>
+/// <param name="Table">The row's table (logical name).</param>
+/// <param name="ImportBatchId">The row's <c>sprk_importbatch</c> lookup; null (or empty) when the row has none.</param>
+/// <param name="EventSource">The row's <c>sprk_source</c> option value; read only for <c>sprk_event</c>.</param>
+/// <param name="ContentNotMigrated">The row's <c>sprk_contentnotmigrated</c>; read only for <c>sprk_document</c>.</param>
+public readonly record struct MigrationGuardRow(
+    string Table,
+    Guid? ImportBatchId,
+    int? EventSource = null,
+    bool ContentNotMigrated = false)
+{
+    /// <summary>
+    /// The guard's facts from <paramref name="row"/>: its logical name, its <c>sprk_importbatch</c> lookup, and (when the row
+    /// holds them) <c>sprk_source</c> and <c>sprk_contentnotmigrated</c>. A column the row does not hold reads as absent.
+    /// </summary>
+    public static MigrationGuardRow From(Entity row)
+    {
+        ArgumentNullException.ThrowIfNull(row);
+
+        Guid? batch = row.Attributes.TryGetValue(MigrationGuard.ImportBatchColumn, out var lookup)
+            ? lookup switch
+            {
+                EntityReference reference => reference.Id,
+                Guid id => id,
+                _ => null,
+            }
+            : null;
+
+        int? source = row.Attributes.TryGetValue(MigrationGuard.EventSourceColumn, out var option)
+            ? option switch
+            {
+                OptionSetValue value => value.Value,
+                int value => value,
+                _ => null,
+            }
+            : null;
+
+        var contentNotMigrated = row.Attributes.TryGetValue(MigrationGuard.ContentNotMigratedColumn, out var flag) && flag is true;
+
+        return new MigrationGuardRow(row.LogicalName, batch, source, contentNotMigrated);
+    }
+}
+
+/// <summary>The guard's answer for one row: whether it is suppressed, and the stable reason code when it is.</summary>
+/// <param name="IsSuppressed">True when a reactive consumer must skip the row.</param>
+/// <param name="ReasonCode">One of the <c>MigrationGuard.Reason*</c> codes when suppressed; null otherwise. A code, never a value.</param>
+public readonly record struct MigrationSuppression(bool IsSuppressed, string? ReasonCode)
+{
+    /// <summary>Not suppressed.</summary>
+    public static MigrationSuppression None { get; } = new(false, null);
+
+    internal static MigrationSuppression Because(string reasonCode) => new(true, reasonCode);
+}
+
+/// <summary>
+/// FR-19 (design §8.4): the one answer to "is this row suppressed?" for every reactive consumer (the ArchTest
+/// <c>MigrationGuardConsumerGuardTests</c> holds the list). A row is suppressed when it belongs to an <c>sprk_importbatch</c> that is not
+/// Released, or when it is a migrated history event (<c>sprk_event.sprk_source</c> = Migration), which never fires, even after
+/// release: the rules engine's docket build, not the live path, creates what is open.
+/// </summary>
+/// <remarks>
+/// <para><b>Batch rule.</b> Every status but Released suppresses: Draft to Verified, Baselining (100000010, D-ON-23), Failed and
+/// Rolled back. Only Released ends batch suppression. A row with no <c>sprk_importbatch</c> lookup is never suppressed by this rule,
+/// and the guard makes no Dataverse read for it.</para>
+/// <para><b>Reads and cache.</b> The batch status is read through <see cref="IGenericEntityService"/>, one column. A Released status is
+/// cached for the life of the process (a batch is rolled back after release only with the owner's approval, and its rows are
+/// deleted then). Any other status is cached for at most <see cref="UnreleasedCacheDuration"/>, so a release reaches every consumer
+/// within a minute. One process holds a few hundred batches in a customer's lifetime, so the cache is not bounded.</para>
+/// <para><b>Fail closed.</b> A status that cannot be read (the read throws, or the stored value names no status) counts as
+/// suppressed, is logged with <see cref="BatchUnreadableCode"/>, and is not cached, so the next row asks again.</para>
+/// <para><b>Documents.</b> <see cref="GetContentSuppressionAsync"/> adds the document rule for the profile and index pipeline: a
+/// <c>sprk_document</c> marked "content not migrated" has no file, so no job profiles, indexes or opens it, even once Released
+/// (design §9.3).</para>
+/// <para><b>Check-only bypass (task 061).</b> A reconcile job run in check-only mode for one batch passes that batch's id as
+/// <c>checkOnlyBatchId</c>: rows of that batch are then not suppressed by either rule, because the run writes nothing.
+/// Rows of every other batch are answered as usual.</para>
+/// <para><b>Logging.</b> The guard logs only an unreadable status (ids and the code). Each consumer logs its own skips with ids
+/// and <see cref="MigrationSuppression.ReasonCode"/>, never a column value.</para>
+/// <para><b>Deployment order.</b> A consumer that selects the landing columns (<see cref="ColumnsFor"/>) fails where task 012's
+/// columns are absent, so a BFF carrying the guard deploys only after tasks 011 and 012 are applied (task 022).</para>
+/// </remarks>
+public class MigrationGuard
+{
+    /// <summary>The landing lookup to the batch that last wrote the row (task 012).</summary>
+    public const string ImportBatchColumn = LandingColumns.ImportBatch;
+
+    /// <summary><c>sprk_event.sprk_source</c> (task 012 adds 4, Migration).</summary>
+    public const string EventSourceColumn = LandingColumns.Source;
+
+    /// <summary><c>sprk_document.sprk_contentnotmigrated</c>: Yes when the record was migrated without its file (task 012).</summary>
+    public const string ContentNotMigratedColumn = "sprk_contentnotmigrated";
+
+    /// <summary>The event table.</summary>
+    public const string EventTable = "sprk_event";
+
+    /// <summary>The document table.</summary>
+    public const string DocumentTable = "sprk_document";
+
+    /// <summary>The batch's status is not Released.</summary>
+    public const string ReasonUnreleasedBatch = "onboarding.migration_guard.unreleased_batch";
+
+    /// <summary>The batch's status could not be read; suppressed (fail closed).</summary>
+    public const string ReasonBatchUnreadable = "onboarding.migration_guard.batch_unreadable";
+
+    /// <summary>A migrated history event (<c>sprk_source</c> = Migration): never fires, even after release.</summary>
+    public const string ReasonMigratedEvent = "onboarding.migration_guard.migrated_event";
+
+    /// <summary>A document migrated without its file: never profiled, indexed or opened by a job.</summary>
+    public const string ReasonContentNotMigrated = "onboarding.migration_guard.content_not_migrated";
+
+    /// <summary>The stable code logged when a batch status cannot be read (ADR-019).</summary>
+    public const string BatchUnreadableCode = "MIGRATION_GUARD_BATCH_UNREADABLE";
+
+    /// <summary>How long a status other than Released is cached.</summary>
+    public static readonly TimeSpan UnreleasedCacheDuration = TimeSpan.FromSeconds(60);
+
+    /// <summary>The tables that carry the landing columns (task 012, <c>docs/data-model/onboarding-landing-contract.md</c>).</summary>
+    public static IReadOnlySet<string> LandingTables { get; } = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+    {
+        "sprk_organization", "contact", "sprk_matter", "sprk_project", "sprk_externalidentifier", EventTable, "sprk_communication",
+        DocumentTable,
+    };
+
+    private static readonly string[] BatchStatusColumns = [ImportBatchStore.StatusColumn];
+
+    private readonly IGenericEntityService _entities;
+    private readonly ILogger<MigrationGuard> _logger;
+    private readonly TimeProvider _time;
+    private readonly ConcurrentDictionary<Guid, CachedStatus> _cache = new();
+
+    /// <summary>Creates the guard over the entity service the batch status is read through.</summary>
+    public MigrationGuard(IGenericEntityService entities, ILogger<MigrationGuard> logger, TimeProvider time)
+    {
+        _entities = entities ?? throw new ArgumentNullException(nameof(entities));
+        _logger = logger ?? throw new ArgumentNullException(nameof(logger));
+        _time = time ?? throw new ArgumentNullException(nameof(time));
+    }
+
+    /// <summary>
+    /// The columns a consumer adds to its select for <paramref name="table"/> so the guard can answer from the row it already reads:
+    /// the batch lookup on a landing table, plus <c>sprk_source</c> on events and <c>sprk_contentnotmigrated</c> on documents. Empty
+    /// for any other table (selecting a column a table lacks fails the read).
+    /// </summary>
+    public static string[] ColumnsFor(string table)
+    {
+        if (string.IsNullOrEmpty(table) || !LandingTables.Contains(table))
+        {
+            return [];
+        }
+
+        if (string.Equals(table, EventTable, StringComparison.OrdinalIgnoreCase))
+        {
+            return [ImportBatchColumn, EventSourceColumn];
+        }
+
+        return string.Equals(table, DocumentTable, StringComparison.OrdinalIgnoreCase)
+            ? [ImportBatchColumn, ContentNotMigratedColumn]
+            : [ImportBatchColumn];
+    }
+
+    /// <summary>True when <paramref name="row"/> is suppressed (an unreleased batch, or a migrated history event).</summary>
+    public async Task<bool> IsSuppressedAsync(Entity row, CancellationToken ct = default)
+    {
+        ArgumentNullException.ThrowIfNull(row);
+        return (await GetSuppressionAsync(MigrationGuardRow.From(row), null, ct).ConfigureAwait(false)).IsSuppressed;
+    }
+
+    /// <summary>The batch-level answer: true when <paramref name="importBatchId"/> is not Released (or its status cannot be read).</summary>
+    public async Task<bool> IsSuppressedAsync(Guid importBatchId, CancellationToken ct = default) =>
+        importBatchId != Guid.Empty && await GetBatchSuppressionAsync(importBatchId, ct).ConfigureAwait(false) is { IsSuppressed: true };
+
+    /// <summary>
+    /// The answer for one row, with its reason code. <paramref name="checkOnlyBatchId"/> is task 061's check-only bypass: rows of
+    /// that batch are not suppressed.
+    /// </summary>
+    public async Task<MigrationSuppression> GetSuppressionAsync(
+        MigrationGuardRow row, Guid? checkOnlyBatchId = null, CancellationToken ct = default)
+    {
+        var batch = row.ImportBatchId is { } id && id != Guid.Empty ? id : (Guid?)null;
+        if (batch is { } bypassed && checkOnlyBatchId == bypassed)
+        {
+            return MigrationSuppression.None;
+        }
+
+        if (string.Equals(row.Table, EventTable, StringComparison.OrdinalIgnoreCase)
+            && row.EventSource == LandingColumns.SourceMigrationValue)
+        {
+            return MigrationSuppression.Because(ReasonMigratedEvent);
+        }
+
+        return batch is { } batchId
+            ? await GetBatchSuppressionAsync(batchId, ct).ConfigureAwait(false)
+            : MigrationSuppression.None;
+    }
+
+    /// <summary>
+    /// <see cref="GetSuppressionAsync"/> for the document profile and index pipeline: a <c>sprk_document</c> marked "content not
+    /// migrated" is also suppressed, whatever its batch's status (design §9.3).
+    /// </summary>
+    public Task<MigrationSuppression> GetContentSuppressionAsync(MigrationGuardRow row, CancellationToken ct = default)
+    {
+        if (row.ContentNotMigrated && string.Equals(row.Table, DocumentTable, StringComparison.OrdinalIgnoreCase))
+        {
+            return Task.FromResult(MigrationSuppression.Because(ReasonContentNotMigrated));
+        }
+
+        return GetSuppressionAsync(row, null, ct);
+    }
+
+    /// <summary>
+    /// For a consumer that holds only a row's id (a queued job whose payload names the row): reads the row's guard columns
+    /// (<see cref="ColumnsFor"/>, one retrieve) through the entity service and answers as <see cref="GetSuppressionAsync"/>, or
+    /// as <see cref="GetContentSuppressionAsync"/> when <paramref name="forContent"/> (the profile and index pipeline). A table
+    /// that carries no landing columns is never suppressed and is not read. A failure of this row read is the consumer's own
+    /// read failure and propagates (only the batch-status read fails closed).
+    /// </summary>
+    public async Task<MigrationSuppression> GetRowSuppressionAsync(
+        string table, Guid id, bool forContent, CancellationToken ct = default)
+    {
+        var columns = ColumnsFor(table);
+        if (columns.Length == 0 || id == Guid.Empty)
+        {
+            return MigrationSuppression.None;
+        }
+
+        var row = await _entities.RetrieveAsync(table, id, columns, ct).ConfigureAwait(false);
+        if (row is null)
+        {
+            return MigrationSuppression.None; // no row, nothing migrated to protect; the consumer's own read reports it missing
+        }
+
+        var facts =MigrationGuardRow.From(row) with { Table = table };
+        return forContent
+            ? await GetContentSuppressionAsync(facts, ct).ConfigureAwait(false)
+            : await GetSuppressionAsync(facts, null, ct).ConfigureAwait(false);
+    }
+
+    private async Task<MigrationSuppression> GetBatchSuppressionAsync(Guid batchId, CancellationToken ct)
+    {
+        var now = _time.GetUtcNow();
+        if (_cache.TryGetValue(batchId, out var cached) && (cached.ExpiresAt is null || cached.ExpiresAt > now))
+        {
+            return Answer(cached.Status);
+        }
+
+        ImportBatchStatus status;
+        try
+        {
+            var row = await _entities.RetrieveAsync(ImportBatchStore.EntityName, batchId, BatchStatusColumns, ct).ConfigureAwait(false);
+            int? stored = row.Attributes.TryGetValue(ImportBatchStore.StatusColumn, out var value) && value is OptionSetValue option
+                ? option.Value
+                : null;
+            if (!ImportBatchStatuses.TryFromOptionValue(stored, out status))
+            {
+                _logger.LogWarning(
+                    "{Code}: import batch {ImportBatchId} has no known status; its rows are suppressed (fail closed)",
+                    BatchUnreadableCode, batchId);
+                return MigrationSuppression.Because(ReasonBatchUnreadable);
+            }
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(
+                "{Code}: import batch {ImportBatchId} status read failed ({ExceptionType}); its rows are suppressed (fail closed)",
+                BatchUnreadableCode, batchId, ex.GetType().Name);
+            return MigrationSuppression.Because(ReasonBatchUnreadable);
+        }
+
+        _cache[batchId] = new CachedStatus(
+            status, status == ImportBatchStatus.Released ? null : now + UnreleasedCacheDuration);
+        return Answer(status);
+    }
+
+    private static MigrationSuppression Answer(ImportBatchStatus status) =>
+        status == ImportBatchStatus.Released ? MigrationSuppression.None : MigrationSuppression.Because(ReasonUnreleasedBatch);
+
+    private readonly record struct CachedStatus(ImportBatchStatus Status, DateTimeOffset? ExpiresAt);
+}

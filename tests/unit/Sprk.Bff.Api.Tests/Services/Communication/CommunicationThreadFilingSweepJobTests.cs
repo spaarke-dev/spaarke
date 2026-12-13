@@ -180,6 +180,7 @@ public class CommunicationThreadFilingSweepJobTests
         var services = new ServiceCollection();
         services.AddScoped(_ => _entity.Object);
         services.AddScoped(_ => _resolver.Object);
+        services.AddSingleton(TestMigrationGuard.Over(_entity.Object));
         var provider = services.BuildServiceProvider();
 
         return new CommunicationThreadFilingSweepJob(
@@ -319,6 +320,30 @@ public class CommunicationThreadFilingSweepJobTests
         json.GetProperty("mode").GetString().Should().Be("apply");
         json.GetProperty("filing").GetProperty("reconciled").GetInt32().Should().Be(3);
         json.GetProperty("filing").GetProperty("unresolved").GetInt32().Should().Be(0);
+    }
+
+    // Data onboarding task 016 (FR-19): a communication of an unreleased import batch is not reconciled; one of a released batch
+    // and a native one are, as before. The guard reads the batch through the same entity service.
+    [Fact]
+    public async Task Apply_AnEmailOfAnUnreleasedImportBatch_IsNotReconciled_AndIsCountedAsSuppressed()
+    {
+        var unreleased = Guid.NewGuid();
+        var released = Guid.NewGuid();
+        _entity.WithBatch(unreleased, Spaarke.Dataverse.Onboarding.ImportBatchStatus.Approved);
+        _entity.WithBatch(released, Spaarke.Dataverse.Onboarding.ImportBatchStatus.Released);
+        AddEmail(1, threadN: null, "sprk_matter")["sprk_importbatch"] = new EntityReference("sprk_importbatch", unreleased);
+        AddEmail(2, threadN: null, "sprk_matter")["sprk_importbatch"] = new EntityReference("sprk_importbatch", released);
+        AddEmail(3, threadN: null, "sprk_matter");
+
+        var result = await RunAsync(apply: true);
+
+        _resolver.Verify(r => r.ReconcileThreadForFilingAsync(Id(101), It.IsAny<FilingReconcileHost>(), It.IsAny<CancellationToken>()), Times.Never);
+        _resolver.Verify(r => r.ReconcileThreadForFilingAsync(Id(102), FilingReconcileHost.Standalone, It.IsAny<CancellationToken>()), Times.Once);
+        _resolver.Verify(r => r.ReconcileThreadForFilingAsync(Id(103), FilingReconcileHost.Standalone, It.IsAny<CancellationToken>()), Times.Once);
+        var filing = Result(result).GetProperty("filing");
+        filing.GetProperty("suppressed").GetInt32().Should().Be(1);
+        filing.GetProperty("reconciled").GetInt32().Should().Be(2);
+        _queries.First(q => q.EntityName == "sprk_communication").ColumnSet.Columns.Should().Contain("sprk_importbatch");
     }
 
     [Fact]

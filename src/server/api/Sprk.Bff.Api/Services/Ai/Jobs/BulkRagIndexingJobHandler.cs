@@ -2,6 +2,7 @@ using System.Net.Http.Headers;
 using System.Text.Json;
 using Azure.Core;
 using Spaarke.Dataverse;
+using Spaarke.Dataverse.Onboarding;
 using Sprk.Bff.Api.Models.Ai;
 using Sprk.Bff.Api.Models.Email;
 using Sprk.Bff.Api.Services.Ai;
@@ -40,6 +41,7 @@ public class BulkRagIndexingJobHandler : IJobHandler
     private readonly RagTelemetry _telemetry;
     private readonly IConfiguration _configuration;
     private readonly ILogger<BulkRagIndexingJobHandler> _logger;
+    private readonly MigrationGuard _migrationGuard;
     private readonly HttpClient _httpClient;
     private readonly TokenCredential _credential;
     private readonly string _apiUrl;
@@ -67,8 +69,10 @@ public class BulkRagIndexingJobHandler : IJobHandler
         IConfiguration configuration,
         IHttpClientFactory httpClientFactory,
         TokenCredential credential,
-        ILogger<BulkRagIndexingJobHandler> logger)
+        ILogger<BulkRagIndexingJobHandler> logger,
+        MigrationGuard migrationGuard)
     {
+        _migrationGuard = migrationGuard ?? throw new ArgumentNullException(nameof(migrationGuard));
         _parentResolver = parentResolver ?? throw new ArgumentNullException(nameof(parentResolver));
         _fileIndexingService = fileIndexingService ?? throw new ArgumentNullException(nameof(fileIndexingService));
         _statusStore = statusStore ?? throw new ArgumentNullException(nameof(statusStore));
@@ -263,6 +267,18 @@ public class BulkRagIndexingJobHandler : IJobHandler
 
         try
         {
+            // Data onboarding task 016 (FR-19, design §9.3): a migrated document of an unreleased batch, or one whose content
+            // was not migrated, is never indexed (not even on ForceReindex). The guard columns come with the sweep's query, so
+            // the check adds no read per document beyond the cached batch status. Counted as skipped.
+            var suppression = await _migrationGuard.GetContentSuppressionAsync(
+                new MigrationGuardRow(MigrationGuard.DocumentTable, doc.ImportBatchId, ContentNotMigrated: doc.ContentNotMigrated), ct);
+            if (suppression.IsSuppressed)
+            {
+                _logger.LogInformation(
+                    "Skipping document {DocumentId}: suppressed ({ReasonCode})", doc.DocumentId, suppression.ReasonCode);
+                return DocumentIndexOutcome.Skipped;
+            }
+
             // Check if already processed (skip duplicates) unless force reindex
             if (!payload.ForceReindex &&
                 await _idempotencyService.IsEventProcessedAsync(idempotencyKey, ct))
@@ -461,7 +477,9 @@ public class BulkRagIndexingJobHandler : IJobHandler
         var filterStr = string.Join(" and ", filters);
 
         // Select fields needed for indexing, including parent entity (matter) via $expand
-        var selectFields = "sprk_documentid,sprk_filename,sprk_graphdriveid,sprk_graphitemid,_sprk_matterid_value";
+        // _sprk_importbatch_value and sprk_contentnotmigrated: the MigrationGuard facts (data onboarding task 016; task 012's
+        // columns, so this BFF deploys only after tasks 011 and 012 are applied).
+        var selectFields = "sprk_documentid,sprk_filename,sprk_graphdriveid,sprk_graphitemid,_sprk_matterid_value,_sprk_importbatch_value,sprk_contentnotmigrated";
         var expandClause = "sprk_Matter($select=sprk_name,sprk_matterid)";
         var url = $"sprk_documents?$select={selectFields}&$expand={expandClause}&$filter={filterStr}&$top={maxDocuments}&$orderby=createdon asc";
 
@@ -524,7 +542,13 @@ public class BulkRagIndexingJobHandler : IJobHandler
                         ? itemId.GetString() ?? string.Empty
                         : string.Empty,
                     MatterId = matterId,
-                    MatterName = matterName
+                    MatterName = matterName,
+                    ImportBatchId = item.TryGetProperty("_sprk_importbatch_value", out var batch)
+                        && batch.ValueKind == JsonValueKind.String && Guid.TryParse(batch.GetString(), out var batchId)
+                        ? batchId
+                        : null,
+                    ContentNotMigrated = item.TryGetProperty("sprk_contentnotmigrated", out var notMigrated)
+                        && notMigrated.ValueKind == JsonValueKind.True,
                 };
 
                 if (!string.IsNullOrEmpty(docInfo.DocumentId) &&
@@ -617,6 +641,12 @@ public class BulkRagIndexingJobHandler : IJobHandler
         /// Parent entity (matter) display name for search result presentation.
         /// </summary>
         public string? MatterName { get; set; }
+
+        /// <summary>The landing batch (sprk_importbatch), null for a native row (data onboarding task 016).</summary>
+        public Guid? ImportBatchId { get; set; }
+
+        /// <summary>sprk_contentnotmigrated (data onboarding task 016).</summary>
+        public bool ContentNotMigrated { get; set; }
     }
 }
 

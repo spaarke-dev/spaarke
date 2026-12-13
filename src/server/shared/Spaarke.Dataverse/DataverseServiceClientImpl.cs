@@ -712,7 +712,11 @@ public class DataverseServiceClientImpl : IDataverseService, IDisposable
                     // Legacy sprk_searchindexed + sprk_searchindexedon preserved per spec line 366; new
                     // sprk_searchindex{queued,completed}on are the canonical lifecycle markers post-R3.
                     "sprk_searchindexed", "sprk_searchindexname", "sprk_searchindexedon",
-                    "sprk_searchindexqueuedon", "sprk_searchindexcompletedon"),
+                    "sprk_searchindexqueuedon", "sprk_searchindexcompletedon",
+                    // Data onboarding task 016 (FR-19): the landing batch and "content not migrated", so the document
+                    // profile and index pipeline asks MigrationGuard from the row it already reads. Requires task 012's
+                    // columns: a BFF with this read deploys only after tasks 011 and 012 are applied (task 022).
+                    "sprk_importbatch", "sprk_contentnotmigrated"),
                 ct);
 
             if (entity == null)
@@ -1913,6 +1917,10 @@ public class DataverseServiceClientImpl : IDataverseService, IDisposable
         }
 
         doc.EmailConversationIndex = entity.GetAttributeValue<string>("sprk_emailconversationindex");
+
+        // Data onboarding task 016: the guard's facts (absent columns read as a native row).
+        doc.ImportBatchId = entity.GetAttributeValue<EntityReference>("sprk_importbatch")?.Id;
+        doc.ContentNotMigrated = entity.GetAttributeValue<bool?>("sprk_contentnotmigrated") ?? false;
 
         return doc;
     }
