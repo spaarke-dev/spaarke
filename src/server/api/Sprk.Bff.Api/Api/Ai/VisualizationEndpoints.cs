@@ -6,7 +6,9 @@ using Sprk.Bff.Api.Configuration;
 using Sprk.Bff.Api.Models.Ai.SemanticSearch;
 using Sprk.Bff.Api.Services.Ai;
 using Sprk.Bff.Api.Services.Ai.Visualization;
+using Sprk.Bff.Api.Infrastructure.Auth;
 using Sprk.Bff.Api.Infrastructure.Authentication;
+using Sprk.Bff.Api.Infrastructure.ExternalAccess;
 
 namespace Sprk.Bff.Api.Api.Ai;
 
@@ -619,6 +621,8 @@ public static class VisualizationEndpoints
             .Where(n => !NodeTypes.IsParentHub(n.Type) || hubsWithSurvivors.Contains(n.Id))
             .ToList();
 
+        keptNodes = await WithholdUnreadableHubNamesAsync(keptNodes, httpContext, logger, cancellationToken);
+
         var keptNodeIds = keptNodes.Select(n => n.Id).ToHashSet(StringComparer.OrdinalIgnoreCase);
         var keptEdges = response.Edges
             .Where(e => keptNodeIds.Contains(e.Source) && keptNodeIds.Contains(e.Target))
@@ -681,6 +685,97 @@ public static class VisualizationEndpoints
                 Warnings = warnings
             }
         };
+    }
+
+    /// <summary>
+    /// The parent hubs whose label is another record's name, by node-id prefix (<c>CreateParentHubNode</c>), with that record's
+    /// entity set. The email hub is not here: its label is the source document's own email subject.
+    /// </summary>
+    private static readonly IReadOnlyList<(string NodeType, string IdPrefix, string EntitySet)> NamedParentHubs =
+    [
+        (NodeTypes.Matter, "matter-", "sprk_matters"),
+        (NodeTypes.Project, "project-", "sprk_projects"),
+        (NodeTypes.Invoice, "invoice-", "sprk_invoices"),
+    ];
+
+    /// <summary>
+    /// spaarkeai-word-add-in-r1 task 162b (owner decision 2026-12-12): a surviving matter, project or invoice hub is labelled with
+    /// that record's NAME, read from the source document's lookup, which is returned whatever the caller's rights on the record.
+    /// A caller may read the source (for example a copy of a secure document, readable through the secure record's mirror)
+    /// without being able to read the record it is filed to. Such a hub keeps its place in the graph but loses the name and the
+    /// link: its label becomes the generic type label and its record URL is emptied.
+    /// <para>
+    /// Asked as the caller, in one batch, through <see cref="CallerRecordAccessProbe.GetCallerRightsForRecordsOrUnknownAsync"/>
+    /// (the caller's bearer token, OBO). Fails closed (ADR-003): no probe, no token, an unknown answer or an unparsable hub id
+    /// withholds the name.
+    /// </para>
+    /// </summary>
+    private static async Task<List<DocumentNode>> WithholdUnreadableHubNamesAsync(
+        List<DocumentNode> nodes,
+        HttpContext httpContext,
+        ILogger logger,
+        CancellationToken cancellationToken)
+    {
+        var hubs = nodes
+            .Select((node, index) => (node, index, spec: NamedParentHubs.FirstOrDefault(s => s.NodeType == node.Type)))
+            .Where(h => h.spec.NodeType is not null)
+            .ToList();
+        if (hubs.Count == 0)
+        {
+            return nodes;
+        }
+
+        var readable = new HashSet<int>();
+        var targets = new List<(string EntitySet, Guid RecordId)>();
+        var targetIndexes = new List<int>();
+        foreach (var (node, index, spec) in hubs)
+        {
+            if (node.Id.StartsWith(spec.IdPrefix, StringComparison.OrdinalIgnoreCase)
+                && Guid.TryParse(node.Id.AsSpan(spec.IdPrefix.Length), out var recordId)
+                && recordId != Guid.Empty)
+            {
+                targets.Add((spec.EntitySet, recordId));
+                targetIndexes.Add(index);
+            }
+        }
+
+        var probe = httpContext.RequestServices?.GetService<CallerRecordAccessProbe>();
+        var token = TokenHelper.ExtractBearerTokenOrNull(httpContext);
+        if (targets.Count > 0 && probe is not null && !string.IsNullOrEmpty(token))
+        {
+            var answers = await probe.GetCallerRightsForRecordsOrUnknownAsync(token, targets, cancellationToken);
+            for (var i = 0; i < targets.Count && i < answers.Count; i++)
+            {
+                if (answers[i] is { } rights && rights.HasFlag(AccessRights.Read))
+                {
+                    readable.Add(targetIndexes[i]);
+                }
+            }
+        }
+
+        var withheld = hubs.Count(h => !readable.Contains(h.index));
+        if (withheld == 0)
+        {
+            return nodes;
+        }
+
+        logger.LogInformation(
+            "[VISUALIZATION] Withheld the name of {Withheld} of {Hubs} parent hub(s) the caller cannot read (probe available: {HasProbe})",
+            withheld, hubs.Count, probe is not null);
+
+        var result = new List<DocumentNode>(nodes);
+        foreach (var (node, index, _) in hubs)
+        {
+            if (!readable.Contains(index))
+            {
+                result[index] = node with
+                {
+                    Data = node.Data with { Label = NodeTypes.GetLabel(node.Type), RecordUrl = string.Empty },
+                };
+            }
+        }
+
+        return result;
     }
 
     /// <summary>
