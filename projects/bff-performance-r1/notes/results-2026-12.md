@@ -99,4 +99,4 @@ after, and the poll cadence does not change the time per call.
 | P4 extension to `CommunicationConversationPanel` | **keep — task 035** | owner yes 2026-12-10 (`notes/decisions.md#p4-panel`) |
 | NFR-02 with attachments (8.3 s) | drop | the remaining time is the inline download/attach the send needs before it can send; target met for the spec's shape |
 | NFR-03 7-day route check | **closed 2026-12-13** | owner: no 7-day wait on dev; met on per-form evidence + synthetic run (section above) |
-| Test matters MAT-000122/123 (baseline), MAT-000124/125 (re-measure) | delete at 090 | owner OK for the runs; deletion with the wrap-up |
+| Test matters MAT-000122/123 (baseline), MAT-000124/125 (re-measure) | **kept** (owner 2026-12-13) | `notes/decisions.md#keep-test-matters-final` |
