@@ -1,0 +1,58 @@
+# Task 013 notes — record-card widget, summary mode (FR-09) + embed + CI
+
+(Written by the task-execute run; the main session records completion in the POML and TASK-INDEX and commits.)
+
+## Decisions and deviations
+- **mcp-r2 gate.** Owner approved the McpModule/McpEndpoints edits in mcp-r2's place (decisions.md, "mcp-r2 file ownership for 013, 024, 025", 2026-12-13). `McpModule.cs` already listed `RecordCardWidgetResource.Instance` (task 012) so it was not touched; `McpEndpoints.cs` gained one `using ...LegalOperations.Records;` and one `WarnIfWidgetMissing` line. `widgets/shared/mcp/` was only consumed, not edited.
+- **RecordCardShell reused (ADR-012, FR-09d).** It imports only React and Fluent. The built page was checked: zero `Xrm`, `getXrm`, `WebApi.`, `.crm...dynamics` hits (asserted in `widgetSurface.test.ts`, built-page case). Imported by deep path (`@spaarke/ui-components/components/RecordCardShell/...`), not the barrel. Not modified. The shell renders `role="listitem"` when not clickable, so `SummaryCard` wraps it in `<div role="list">`.
+- **Icons.** Matter = `BriefcaseRegular`, project = `ClipboardTaskRegular` (the pair the Console and the Office add-in entity pickers use), inside the shell's `CardIcon` (aria-hidden, currentColor).
+- **Field rows.** Rendered from the tool's `fields` in the tool's order, with the tool's labels (so a project reads "Project Type"; FR-09's "Type" is the generic name). `number` and `title` are the header; everything else is a fact row. A field absent from the result gets no row. A field present with no value says **"Not set"** (a readable blank field; lets the user tell Copilot to fill it). A value the tool cut (`truncated`) gets "(shortened)". Header with no title falls back to the record-type word, never an empty heading.
+- **Opening result.** `{ recordType, recordId, mode }` from `spaarke_show_record`; an absent `mode` is summary; an unknown mode, record type or missing id is the one-line malformed error and no tool call. The `App` `mode` prop overrides the result's mode (for 044 / tests). Confirm mode renders an info placeholder ("not available here yet") and calls no tool: task 044 replaces `CardBody`'s confirm branch only.
+- **Answer check (ADR-044).** The card answer's `recordType`/`recordId` must equal the requested ones (`cleanGuid` both sides, deep import `@spaarke/ui-components/utils/guid`); otherwise malformed. Braced/upper-case ids are accepted.
+- **Errors.** `record.not_found`, `DATAVERSE_USER_CONTEXT_REQUIRED`, `ACCESS_CHECK_UNAVAILABLE`/`record.unavailable`, any `widget.*` transport reason, anything else: one `MessageBar role="alert"` line each; the tool's own message text is never shown.
+- **Open in Spaarke.** Real `<button>`; only an http(s) absolute `consoleLink` produces it (else no button, hint still shown); the host's `openLink`; a false or throwing `openLink` shows "Your host did not open that link...". The card has one tab stop.
+- **Added beyond the POML's list (same shape as the existing widgets):** `.github/workflows/deploy-bff-api.yml` (widget build step + embed check; without it a CI deploy would ship a BFF with no record-card page) and `tests/integration/Mcp.Conformance.Host/run-conformance.sh` (builds the widget for the conformance host). In `publish-bff-artifact.yml` the "widget resource tests" filter and the python tuple that requires each widget's `ResourcesRead_WhenTheWidgetIsBuilt` case to pass now include `RecordCardWidgetResourceTests`; without it the built case could skip green.
+- **Not done:** no live/hosted UI test (needs deploy 019; owner/uac-r2 gate). Dark mode and high contrast verified by inspection (below) and by the theme-switch jest case.
+
+## Bundle and package
+- `npm run build`: `check-bundle-size: OK ... 809,322 bytes (0.77 MB), under the 1 MB aim` (FR-09c). Gzip 214 kB. package-lock.json committed with the folder.
+- `npm audit --omit=dev`: 0 vulnerabilities. Full `npm audit`: 20 (19 moderate, 1 high) all dev tooling (vite dev-server path traversal, launch-editor, glob) identical to the other five widgets' toolchain; nothing ships in the built page.
+
+## Verification record
+- **Widget jest:** 99 passed, 0 failed (App.test.tsx 42, widgetSurface.test.ts 57). Mutation checks: with the icon fixed to a briefcase, the header fields leaking into the fact list and the link scheme unchecked, 6 of 42 App tests failed; restored, 42 pass. `npm run build` (tsc + vite + size gate + widgetSurface on the built page) green; `tsc --noEmit` clean.
+- **Contract:** `RecordCardWidgetResourceTests` (KEEP path `tests/integration/contract/`): resources/list (mime, empty csp), URI/embedded-name pin, unknown URI error, 401 without token, 503 when `Mcp:Enabled=false` for read and list, built case (served bytes == embedded bytes, contains `spaarke_get_record_card`, < 3 MB) PASSED with the widget built, not-built case skipped (as designed), the startup-warning theory (3 rows).
+- **Suites:** `dotnet test tests/unit/Sprk.Bff.Api.Tests --filter FullyQualifiedName~Mcp`: 1068 passed, 0 failed, 6 skipped (the five other widgets' built cases, not built in this checkout, and this widget's not-built case). `dotnet test tests/Spaarke.ArchTests --filter Mcp|Widget|RouteAuthorization`: 136 passed (McpWidgetEmbedListGuardTests green with record-card in the csproj, `$McpWidgetNames` and the publish workflow). `run-conformance.sh` (builds all six widgets, real BFF route): exit 0, baseline check passed.
+- **Failing-first:** the C# resource test file is new and the built case is a SkippableFact that skips until the csproj embeds the page; the embed is proven by that case running and passing (and by the publish workflow gate now requiring it to run).
+- **Publish size (root §10 bullet 4):** fresh builds of HEAD (ddaf09cc7c) vs HEAD + this task's csproj/McpEndpoints/widget only, `dotnet publish -c Release`, `Compress-Archive` Optimal, short paths `C:\tmp\pubsize\013\{b,c}` (removed): **42.939 MB -> 43.145 MB, delta +0.206 MB**, 185 files each; `Sprk.Bff.Api.Widgets.record-card.html` present only in the candidate. With wave 2's +0.07 MB the running total over master is about +0.28 MB.
+- **CVE (bullet 5):** `dotnet list package --vulnerable --include-transitive` on Sprk.Bff.Api: no vulnerable packages; no package added.
+- **Format:** `dotnet format whitespace` run on `McpEndpoints.cs` and `RecordCardWidgetResourceTests.cs` (no diff left).
+
+## Dark mode / high contrast / keyboard (by inspection)
+No hex/rgb/hsl, no font family, no `prefers-color-scheme`/`matchMedia` anywhere in `src/` (asserted by the source guard); the FluentProvider theme is `themeFromHostContext(hostContext)` and the jest case switches light -> dark (data-theme follows, card stays, no re-read). Every colour is a Fluent token (Neutral Foreground1/3, Background1, Brand stroke via the shell); the icon uses currentColor. Fluent's Button supplies the focus ring and forced-colors styles; the shell's own border and the CardIcon circle are decorative only. Live hosts (Copilot Chat/Cowork, Windows high contrast) still need the owner's check after deploy 019.
+
+## Code review / ADR check (task-execute Step 9.5)
+- code-review (self-run, scope = this task's diff): no F-class finding. Cohesion lines: `SummaryCard.tsx` (~230 lines) cohesive (one card, header + facts + action + load state); `cardData.ts` cohesive (parsing only). Known limits: K4 `open` can set state after unmount if the host answers late (harmless); K4 `mode` is in the card-read effect dependencies though only summary reaches it (never changes in practice).
+- adr-check: ADR-012 compliant (shared shell reused, no fork), ADR-021 (tokens only, FluentProvider from host, v9 only), ADR-029/§10 (placement: embedded resource + one startup warning line in the existing MCP area; size and CVE above), ADR-032 (no new flag; 503 test), ADR-038 (KEEP-path contract test; widget jest mocks only the host bridge; no HttpMessageHandler/IServiceClient mocks), ADR-044 (`cleanGuid`), ADR-028 A10 (the widget holds no token; nothing new server-side).
+- Class search (Step 9.5 rule 6): no repeatable-pattern defect found; none to list.
+
+## Needs main-session action (not done here)
+- POML `<status>`, TASK-INDEX marker and `check-task-status-drift.ps1` (not edited per brief). Nothing in `.claude/` needed.
+- Commit scope for this task: `src/client/widgets/spaarke-record-card/**` (incl. package-lock.json), `Sprk.Bff.Api.csproj`, `McpEndpoints.cs`, `scripts/Deploy-BffApi.ps1`, the three workflows, `run-conformance.sh`, `RecordCardWidgetResourceTests.cs`, this notes file. Other modified files in the worktree (`McpToolAuthorization.cs`, ArchTests/auth/contract pin lists, 025/027 files, decisions.md) belong to other tasks.
+- PR text: Placement Justification (BFF §10) is in the `RecordCardWidgetResource` header (task 012) plus the size/CVE lines above; uac-r2 review is not needed for this task (no caller-path code).
+
+rework: none task 013.
+
+## Fix round 1 (adversarial review: F1, K2, K3, K4)
+
+Changes (`src/client/widgets/spaarke-record-card/src/`):
+- **F1** `card/cardData.ts` `parseOpening`: an opening `structuredContent` with a string `reasonCode` (the failure body `{ reasonCode, message, status, candidates? }` of a failed `spaarke_show_record`) returns `failureOf(reasonCode)` instead of `malformed`. New `record.ambiguous` reason with kind `ambiguous` and line `MESSAGES.ambiguous` ("More than one record matches; Copilot will ask which one."). `OpeningOutcome` gained the `failed` variant. `card/SummaryCard.tsx` exports `FailureBar` (ambiguous renders `MessageBar intent="info" role="status"`; everything else stays `intent="error" role="alert"`); `App.tsx` uses it for a failed opening and `SummaryCard` for a failed card. Shape copied from `spaarke-email-compose/src/compose/draft.ts:69-75` (a failure body is read by `reasonCode`, not called malformed).
+- **K2** `parseField` keeps `id`; `FactRow` shows "Not set" only when value and id are both absent, otherwise `NO_NAME` = "(no name)" (a lookup with an id and no formatted value is not blank).
+- **K3** `parseOpening` validates the record id with `normalizeRecordRef` (the exported validator of `@spaarke/ui-components/utils/guid`, which owns `BARE_GUID`; `BARE_GUID` itself is not exported and that file is outside this task's scope). A non-GUID id is `malformed` and no tool is called.
+- **K4** Workflows: `publish-bff-artifact.yml` trigger comment now lists six widgets (added "record card"); blank-line spacing around the "Verify the record card widget" step fixed in `deploy-bff-api.yml` and `publish-bff-artifact.yml` (one blank line between steps, the double blank removed). `js-yaml` parses `deploy-bff-api.yml`, `publish-bff-artifact.yml` and `ci-tier1-blocking.yml`.
+
+Tests (`__tests__/App.test.tsx`): +7 cases (not_found opening, ambiguous opening, generic failed opening, 3 non-GUID ids (one `it.each`), "(no name)" lookup).
+- Before (fixes disabled in place, new tests kept): 7 failed / 42 passed in App.test.tsx. After: `npm test` 2 suites, 106 passed (was 99 + 7 new; widgetSurface 57 unchanged).
+- Before/after evidence: a not_found opening showed "The record card could not be read. Ask Copilot to show the record again." (role alert); now shows "This record was not found, or you can no longer open it." An ambiguous opening showed the same error alert while Copilot asked "which one?"; now a neutral status line, no alert.
+- `npm run build` (tsc --noEmit, vite build, size gate 0.77 MB, widgetSurface 57 tests): pass.
+
+Not touched: `guid.ts` (task 027 owns the shared package files in flight), `.claude/`, POML/TASK-INDEX, commits.

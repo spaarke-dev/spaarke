@@ -4,7 +4,7 @@
     <title>Record-card widget, summary mode (FR-09) + embed + CI</title>
     <phase>0 Foundation and proofs</phase>
     <gate>startable when 012 is merged (RecordCardWidgetResource.Uri and spaarke_get_record_card exist)</gate>
-    <status>not-started</status>
+    <status>completed</status>
     <rigor>FULL</rigor>
     <rigor-reason>New .tsx widget plus csproj, MCP resource registration and CI workflow edits (modifies code files; tags include frontend and ci-cd)</rigor-reason>
     <model-tier>sonnet</model-tier>
