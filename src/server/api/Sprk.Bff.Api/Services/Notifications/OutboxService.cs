@@ -109,6 +109,12 @@ public sealed class OutboxService
     /// <param name="regardingRecordId">Optional regarding record GUID string (ADR-024 MINIMAL pattern; mirrors the envelope's own regarding field).</param>
     /// <param name="regardingRecordType">Optional regarding record logical name (plain text — see data-model §4.2).</param>
     /// <param name="expiresAt">Optional expiry boundary. Null means the row never expires via the read-time filter.</param>
+    /// <param name="rowId">
+    /// spaarke-rules-engine-r1 task 407a (P3): an optional caller-supplied <c>sprk_notificationoutboxid</c>. A producer that must write
+    /// at most one row per notice passes a deterministic id; a second create with the same id fails as a duplicate
+    /// (<see cref="IsDuplicateRow"/>), atomically, even between two concurrent deliveries. Null (every other producer): Dataverse assigns
+    /// the id, as before. <see cref="Guid.Empty"/> is refused.
+    /// </param>
     /// <param name="cancellationToken">Cancellation token.</param>
     /// <returns>The new outbox row's <c>sprk_notificationoutboxid</c>.</returns>
     public async Task<Guid> WriteAsync<TEnvelope>(
@@ -118,6 +124,7 @@ public sealed class OutboxService
         string? regardingRecordId = null,
         string? regardingRecordType = null,
         DateTimeOffset? expiresAt = null,
+        Guid? rowId = null,
         CancellationToken cancellationToken = default)
         where TEnvelope : notnull
     {
@@ -126,11 +133,16 @@ public sealed class OutboxService
             throw new ArgumentException("Target user id is required.", nameof(userId));
         }
 
+        if (rowId == Guid.Empty)
+        {
+            throw new ArgumentException("A caller-supplied outbox row id must not be empty.", nameof(rowId));
+        }
+
         ArgumentNullException.ThrowIfNull(envelope);
 
         var envelopeJson = JsonSerializer.Serialize(envelope);
 
-        var entity = new Entity(EntityLogicalName)
+        var entity = new Entity(EntityLogicalName, rowId ?? Guid.Empty)
         {
             [OwnerColumn] = new EntityReference("systemuser", userId),
             [KindColumn] = ToWireKind(kind),
@@ -221,6 +233,29 @@ public sealed class OutboxService
         await _entityService.UpdateAsync(EntityLogicalName, outboxRowId, fields, cancellationToken).ConfigureAwait(false);
 
         _logger.LogInformation("Dismissed outbox row {OutboxId}", outboxRowId);
+    }
+
+    /// <summary>Dataverse's DuplicateRecord fault ("Cannot insert duplicate key"), <c>0x80040237</c>: a create whose primary id is taken.</summary>
+    internal const int DuplicateRowFault = unchecked((int)0x80040237);
+
+    /// <summary>
+    /// Task 407a (P3): true when <paramref name="ex"/>, or an inner exception, is Dataverse's DuplicateRecord fault
+    /// (<see cref="DuplicateRowFault"/>): a <see cref="WriteAsync{TEnvelope}"/> with a caller-supplied row id whose row already exists. The
+    /// typed <see cref="OrganizationServiceFault"/> code (the ServiceClient, wrapped by <c>DataverseServiceClientImpl.CreateAsync</c>) or the
+    /// exception's <see cref="Exception.HResult"/>, as <see cref="NotificationOwnerRefusal.IsOwnerReadRefusal"/> classifies; the exact code
+    /// only, never message words. The code <c>DecisionRecordWriter</c> and <c>TrackingNumberAllocator</c> already match. Pure.
+    /// </summary>
+    public static bool IsDuplicateRow(Exception? ex)
+    {
+        for (var e = ex; e is not null; e = e.InnerException)
+        {
+            if (e is System.ServiceModel.FaultException<OrganizationServiceFault> { Detail.ErrorCode: DuplicateRowFault })
+                return true;
+            if (e.HResult == DuplicateRowFault)
+                return true;
+        }
+
+        return false;
     }
 
     /// <summary>
