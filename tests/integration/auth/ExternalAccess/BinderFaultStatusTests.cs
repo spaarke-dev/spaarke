@@ -18,6 +18,7 @@ using Sprk.Bff.Api.Infrastructure.ExternalAccess;
 using Sprk.Bff.Api.Services.Ai.Membership;
 using Sprk.Bff.Api.Tests.AccessControl.IdentityBinding;
 using Sprk.Bff.Api.Tests.Api.ExternalAccess;
+using Sprk.Bff.Api.Tests.TestInfrastructure.SharedHost;
 using Xunit;
 using static Sprk.Bff.Api.Tests.AccessControl.IdentityBinding.IdentityBindingTestKit;
 
@@ -40,12 +41,15 @@ namespace Sprk.Bff.Api.Tests.Integration.Auth.ExternalAccess;
 /// </remarks>
 [Trait("category", "external-access")]
 public sealed class BinderFaultStatusTests
+    : SharedHostTest<BinderFaultStatusTests.Host>, IClassFixture<BinderFaultStatusTests.Host>
 {
     private static readonly Guid HomeTenant = Guid.Parse("99999999-eeee-4eee-8eee-999999999999");
     private static readonly Guid CallerOid = Guid.Parse("14141414-1414-4414-8414-141414141414");
     private const string Email = "dana@firm.example";
 
     private readonly InMemoryContactIdentityStore _store = new();
+
+    public BinderFaultStatusTests(Host fixture) : base(fixture) { }
 
     public static TheoryData<string> BinderFaultCodes() => new()
     {
@@ -195,10 +199,9 @@ public sealed class BinderFaultStatusTests
     [Fact]
     public async Task MeOnTheCiamPlane_TheContactLookupFails_Answers503ProblemJsonThroughTheHost()
     {
-        using var fixture = new ExternalAccessContractFixture();
-        fixture.IdentityStore.OidLookupStatus = LookupStatus.Failed;
+        Fixture.State.IdentityStore.OidLookupStatus = LookupStatus.Failed;
 
-        var (status, mediaType, json) = await GetMeAsync(fixture, plane: null);
+        var (status, mediaType, json) = await GetMeAsync(Fixture.Server, plane: null);
 
         status.Should().Be(HttpStatusCode.ServiceUnavailable);
         mediaType.Should().Be("application/problem+json");
@@ -209,14 +212,9 @@ public sealed class BinderFaultStatusTests
     [Fact]
     public async Task MeOnTheWorkforcePlane_ABindFault_Answers503ProblemJsonThroughTheHost()
     {
-        using var fixture = new ExternalAccessContractFixture();
-        using var host = fixture.WithWebHostBuilder(b => b.ConfigureTestServices(services =>
-        {
-            services.RemoveAll<IWorkforcePrincipalResolver>();
-            services.AddSingleton<IWorkforcePrincipalResolver>(ResolverDenying(ContactBindingDecision.DenyContactBindFailed));
-        }));
+        Fixture.Resolver.Set(ResolverDenying(ContactBindingDecision.DenyContactBindFailed));
 
-        var (status, mediaType, json) = await GetMeAsync(host, plane: "workforce");
+        var (status, mediaType, json) = await GetMeAsync(Fixture.Server, plane: "workforce");
 
         status.Should().Be(HttpStatusCode.ServiceUnavailable);
         mediaType.Should().Be("application/problem+json");
@@ -329,5 +327,41 @@ public sealed class BinderFaultStatusTests
         using var response = await client.GetAsync("/api/v1/external/me");
         using var doc = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
         return (response.StatusCode, response.Content.Headers.ContentType?.MediaType, doc.RootElement.Clone());
+    }
+
+    /// <summary>
+    /// The class fixture (bff-test-host-sharing-r1 task 035): ONE host for the two tests that go through <c>GET /api/v1/external/me</c>,
+    /// derived from <see cref="ExternalAccessContractFixture"/> in this constructor. <see cref="State"/> is never started itself; its
+    /// identity store and doubles are the ones the host uses, and the reset restores them. The workforce resolver is a strict slot: the
+    /// test that needs it states it (the CIAM-plane test never reaches it, so an unset slot throws rather than answer as another test's).
+    /// </summary>
+    public sealed class Host : SharedHostFixture, IDisposable
+    {
+        public Host()
+        {
+            State = new ExternalAccessContractFixture();
+            Resolver = CreateSlot<IWorkforcePrincipalResolver>();
+            Register(State.Reset);
+            Server = State.WithWebHostBuilder(b => b.ConfigureTestServices(services =>
+            {
+                services.RemoveAll<IWorkforcePrincipalResolver>();
+                services.AddSingleton(Resolver.Proxy);
+            }));
+        }
+
+        /// <summary>The fixture whose identity store and doubles the host uses; its own host is never built. Never call CreateClient or Services on it; use <c>Server</c> or the doubles.</summary>
+        public ExternalAccessContractFixture State { get; }
+
+        /// <summary>The workforce resolver of the current test (strict: unset throws).</summary>
+        public Slot<IWorkforcePrincipalResolver> Resolver { get; }
+
+        /// <summary>The one host, derived from <see cref="State"/> in this constructor.</summary>
+        public WebApplicationFactory<Program> Server { get; }
+
+        public void Dispose()
+        {
+            Server.Dispose();
+            State.Dispose();
+        }
     }
 }
