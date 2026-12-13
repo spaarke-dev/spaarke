@@ -68,3 +68,15 @@ Read from App Insights (`6a76b012-…9559`), no records written by the coordinat
 Notes:
 - The second indexing enqueue is not from this project's code: neither `492e7aa2df` nor #4069 adds one, and the Communication diff of candidate 77 has no enqueue change. One enqueue is the enrichment step's (since 2026-07); the other carries a different key. Harmless (same chunks, ~1.5 s of background work), reported to the owner rather than chased here.
 - The refused first try downloaded all three attachments (6.8 s) before the sender check refused it; the user waits that long for a refusal. Pre-existing order in the send path, reported to the owner.
+
+## Candidate 80 — live send check (2026-12-12, owner sent two test emails with attachments)
+
+uac-r2: candidate 80 (`8599517c8b`) LIVE 17:31:59Z, GATE PASS; restarted twice for field-mapping's DI-045 setting, back to normal settings 21:53:22Z. Read from App Insights (`6a76b012-…9559`, via `az rest` on the query API: this account's CLI has no app-insights extension), no records written by the coordinator.
+
+| Check | Seen | Result |
+|---|---|---|
+| Send 1 (Spaarke shared mailbox) | 22:39:44 `POST /api/communications/send` 200 in 8.5 s; `SendMode: SharedMailbox`, From `mailbox-central@`; sender checks, then 2 attachments downloaded, sent, 2 attachment rows, `CommunicationPostSend` job queued | pass |
+| Send 2 (My mailbox) | 22:41:02 200 in 6.2 s; `SendMode: User` (OBO) as the owner; 1 attachment, 1 row, job queued | pass |
+| Task 023 (refused sender answered before any download) | Not exercised: both senders allowed. The From picker offers only allowed senders (the owner's 12-11 refusal was "My mailbox" sent in shared-mailbox mode, which the picker no longer does). Covered by the three task 023 tests that fail on the old order | not observable from the UI |
+| #4160: each sent .eml indexed once | Send 1's .eml (`98f916f0`): "[ProfileReindex] No re-index after the profile" + one index job (`06fcaa0f`). Send 2's .eml (`e619111b`): the same + one index job (`fc62fd8c`) | pass |
+| Second saved copy of send 1, 4 s later, filed under the matter (likely the received copy; `…223954.eml` `89b1f901` and its two attachments `c675e9fb`, `bbb0f901`; correlation `b975e9fb`) | each indexed, then its profile finished afterwards and queued one re-index ("[ProfileReindex] Queued re-index … after the profile"): 2 runs each | by design: consolidation confirmed (a profile re-indexes only when the first index already finished, so the party names reach the index) |
