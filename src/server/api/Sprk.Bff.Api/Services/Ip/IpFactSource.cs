@@ -43,6 +43,7 @@ namespace Sprk.Bff.Api.Services.Ip;
 internal sealed class IpFactSource : IIpFactSource
 {
     internal const string RightEntitySet = "sprk_iprights";
+    internal const string FamilyEntitySet = "sprk_ipfamilies";
 
     private const string RightTable = IpFamilyInvariant.RightTable;
     private const string RightIdColumn = "sprk_iprightid";
@@ -80,7 +81,8 @@ internal sealed class IpFactSource : IIpFactSource
         if (rightId == Guid.Empty)
             return IpFactReadResult.NotFound;
 
-        if (caller.Kind != FactCallerKind.User)
+        // Only the background run reads walled rights; every other kind (a future one included) takes the user path, fail closed.
+        if (caller.Kind == FactCallerKind.BackgroundSystem)
             return await ReadCoreAsync(rightId, asOf, userSystemUserId: null, cancellationToken).ConfigureAwait(false);
 
         // A user is checked BEFORE anything of the right is read. No person, or no answer, is no access.
@@ -103,7 +105,7 @@ internal sealed class IpFactSource : IIpFactSource
         ArgumentNullException.ThrowIfNull(rightIds);
         ArgumentNullException.ThrowIfNull(caller);
         Guid? person = null;
-        if (caller.Kind == FactCallerKind.User)
+        if (caller.Kind != FactCallerKind.BackgroundSystem)
         {
             person = await ResolveSystemUserAsync(caller.User, cancellationToken).ConfigureAwait(false);
             if (person is null)
@@ -139,7 +141,11 @@ internal sealed class IpFactSource : IIpFactSource
 
     // ── Access ──────────────────────────────────────────────────────────────────────────────────
 
-    /// <summary>The caller's Dataverse systemuser id, from the token's object id (an enabled user only); null when there is none.</summary>
+    /// <summary>
+    /// The caller's Dataverse systemuser id, from the token's object id (an enabled user only); null when there is none. Deliberately the
+    /// uncached query, not <c>ISystemUserIdentityResolver</c> (10-minute cache): this answer decides access, so a disabled user or a changed
+    /// object id must not outlive its change by a cache window.
+    /// </summary>
     private async Task<Guid?> ResolveSystemUserAsync(ClaimsPrincipal? user, CancellationToken ct)
     {
         if (CallerResolution.ResolveObjectIdGuid(user) is not { } oid || oid == Guid.Empty)
@@ -151,11 +157,14 @@ internal sealed class IpFactSource : IIpFactSource
         return rows is { Count: 1 } ? rows[0].Id : null;
     }
 
-    private async Task<bool> CanReadAsync(Guid systemUserId, Guid rightId, CancellationToken ct)
-    {
-        var rights = await _probe.GetPrincipalRightsAppOnlyOrUnknownAsync(systemUserId, RightEntitySet, rightId, ct).ConfigureAwait(false);
-        return rights is { } answered && answered.HasFlag(AccessRights.Read);
-    }
+    private Task<bool> CanReadAsync(Guid systemUserId, Guid rightId, CancellationToken ct) => CanReadAsync(systemUserId, RightEntitySet, rightId, ct);
+
+    private async Task<bool> CanReadAsync(Guid systemUserId, string entitySet, Guid recordId, CancellationToken ct) =>
+        await AnswerAsync(systemUserId, entitySet, recordId, ct).ConfigureAwait(false) is { } answered && answered.HasFlag(AccessRights.Read);
+
+    /// <summary>The named person's rights on a record, as the application asks it; null is NO ANSWER (never read as "none" where the two differ).</summary>
+    private Task<AccessRights?> AnswerAsync(Guid systemUserId, string entitySet, Guid recordId, CancellationToken ct) =>
+        _probe.GetPrincipalRightsAppOnlyOrUnknownAsync(systemUserId, entitySet, recordId, ct);
 
     // ── The read ────────────────────────────────────────────────────────────────────────────────
 
@@ -169,17 +178,27 @@ internal sealed class IpFactSource : IIpFactSource
         // A user sees a right of ANOTHER family (a parent or child filed under a different family, or the other end of a link) only when the
         // person may read it; a right of the subject's own family is behind the same wall. One answer per right.
         var verdicts = new Dictionary<Guid, bool>();
+        var accessUnanswered = false;
         async Task<bool> MayShowAsync(IpFactRight other)
         {
             if (userSystemUserId is not { } person || (subject.FamilyId is { } fam && other.FamilyId == fam))
                 return true;
             if (!verdicts.TryGetValue(other.Id, out var allowed))
             {
-                allowed = await CanReadAsync(person, other.Id, ct).ConfigureAwait(false);
+                var answer = await AnswerAsync(person, RightEntitySet, other.Id, ct).ConfigureAwait(false);
+                accessUnanswered |= answer is null; // no answer is not "none": the read below is refused whole, never answered partly
+                allowed = answer is { } rights && rights.HasFlag(AccessRights.Read);
                 verdicts[other.Id] = allowed;
             }
 
             return allowed;
+        }
+
+        // A user must also be able to read the family (uac-r2 §1: every right and family the operation reads). One answer, fail closed.
+        if (userSystemUserId is { } reader && subject.FamilyId is { } familyOfSubject
+            && !await CanReadAsync(reader, FamilyEntitySet, familyOfSubject, ct).ConfigureAwait(false))
+        {
+            return IpFactReadResult.Forbidden;
         }
 
         // The procedural ancestors, nearest first (the chain ends at a cycle or at the depth bound).
@@ -241,6 +260,11 @@ internal sealed class IpFactSource : IIpFactSource
             foreach (var hidden in rights.Keys.Where(k => !shownChain.Contains(k) && !shownEnds.Contains(k)).ToList())
                 rights.Remove(hidden);
         }
+
+        // An unanswered access question about a related right refuses the whole read: a document with the right's neighbours silently left out
+        // would read as "no parent / no link".
+        if (accessUnanswered)
+            return IpFactReadResult.Forbidden;
 
         // Reference rows.
         var allRights = rights.Values.Concat(children).ToList();
