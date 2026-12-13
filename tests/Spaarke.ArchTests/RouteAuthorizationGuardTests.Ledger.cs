@@ -216,6 +216,13 @@ public partial class RouteAuthorizationGuardTests
             + "(DecideRouteRecordAsync) per item in its handler (HandlerDecisions), and a close that closes firstCompletes siblings asks it for every sibling too "
             + "(spaarke-rules-engine-r1 task 409a; the confirm is task 409b: one held item, no siblings, the origin check before the right check). "
             + "401/403/404 proven by tests/integration/auth/Rules/ClosureAuthTests.cs."),
+        new GovernedFile("Api/Rules/RulesTimelineEndpoints.cs", Scope.GroupGated,
+            "/api/rules/rights/{id}/timeline and /api/rules/families/{id}/timeline — read-only, under the /api/rules group (signed-in). The right is read AS THE CALLER, with no "
+            + "record-route filter because the route names an IP right (sprk_ipright, not in this build) and no Action: its facts through the fact source with FactCaller.ForUser "
+            + "(an unreadable right: the same uniform 404 as an absent one, before anything else is read), its recorded Actions and Tasks through IDataverseUserClient "
+            + "(the caller's own security context: an event the caller cannot read is in no entry and no count; their refusal is 403), and a family's members listed as the caller "
+            + "(IFamilyMemberSource; none registered today: 503). Nothing is written (spaarke-rules-engine-r1 task 420, FR-20, FR-37). 401/403/404 proven by "
+            + "tests/integration/auth/Rules/TimelineAuthTests.cs."),
         new GovernedFile("Api/Admin/RecordMatchingAdminEndpoints.cs", Scope.RouteLevelGate,
             "/api/admin/record-matching/* — record-index sync behind sign-in only (sweep S-47, S-48, S-77; task 165)."),
         new GovernedFile("Api/Insights/InsightEndpoints.cs", Scope.RouteLevelGate,
@@ -1436,7 +1443,10 @@ public partial class RouteAuthorizationGuardTests
     // 167 -> 168 (2026-12-12, spaarke-rules-engine-r1 task 418, FR-26). Net +1: Api/Rules/RulesAdminEndpoints.cs ADDED --
     // GET /api/rules/settings, GET /api/rules/settings/versions/{versionId}, POST /api/rules/settings/proposals and POST .../{versionId}/apply under the
     // /api/rules group (each RequireAuthorization("SystemAdmin") then RequireDocketingAdministrator). Classified by GovernedFiles; credited by AdminOnlyRoutes below.
-    private const int ExpectedEndpointFileCount = 168;
+    // 168 -> 169 (2026-12-13, spaarke-rules-engine-r1 task 420, FR-20, FR-37). Net +1: Api/Rules/RulesTimelineEndpoints.cs ADDED --
+    // GET /api/rules/rights/{id}/timeline and GET /api/rules/families/{id}/timeline under the /api/rules group (signed-in; no per-route filter: the right is read
+    // as the caller in the handler path, HandlerDecisions). Classified by GovernedFiles.
+    private const int ExpectedEndpointFileCount = 169;
 
     // =============================================================================================
     // THE CREDITED ALLOW-LIST — the only attachment forms Rule A credits as a per-resource decision
@@ -2393,6 +2403,14 @@ public partial class RouteAuthorizationGuardTests
             + "decision, RecordRouteAccessAuthorizationFilter.DecideRouteRecordAsync(\"write\", sprk_events, taskId) over CallerRecordAccessProbe "
             + "(RulesClosuresEndpoints.cs:142, CloseBulkItemAsync, one hop from CloseTasksInBulk), before that item is closed: no Read (absent, fault) is the item's notFound, Read without Write its "
             + "forbidden, and neither is written. The body's rightId is checked by the service against the Task's own Action (ActionRightSource; refused today)."),
+        new HandlerDecision("GET /api/rules/rights/{id:guid}/timeline", "GetRightTimeline", "IDataverseUserClient", new[] { "TimelineService.GetRightAsync", "ActualEventReader.ReadAsync" },
+            "spaarke-rules-engine-r1 task 420: the route names one IP right. The right is first read as the caller (TimelineService.cs:179, FactCaller.ForUser: an unreadable right is the uniform 404, "
+            + "before any event is read), then its recorded events through IDataverseUserClient as the caller (ActualEventReader.cs:140, row security decides: an event the "
+            + "caller cannot read is in no entry; their refusal is 403). Nothing is written. 401/403/404 are proven by TimelineAuthTests."),
+        new HandlerDecision("GET /api/rules/families/{id:guid}/timeline", "GetFamilyTimeline", "IDataverseUserClient", new[] { "TimelineService.GetFamilyAsync", "ActualEventReader.ReadAsync" },
+            "spaarke-rules-engine-r1 task 420: the route names a family; its members are listed as the caller (IFamilyMemberSource) and each member right is read as the caller, so a member the caller cannot read is omitted. The right is first read as the caller (TimelineService.cs:179, FactCaller.ForUser: an unreadable right is the uniform 404, "
+            + "before any event is read), then its recorded events through IDataverseUserClient as the caller (ActualEventReader.cs:140, row security decides: an event the "
+            + "caller cannot read is in no entry; their refusal is 403). Nothing is written. 401/403/404 are proven by TimelineAuthTests."),
         new HandlerDecision("POST /api/ai/rag/send-to-index", "SendToIndex", "AuthorizationService", Array.Empty<string>(),
             "Every body DocumentId is authorized as the caller "
             + "(AuthorizationService.GetCallerRecordAccessAsync, RagEndpoints.cs:765) before any read, and the "
