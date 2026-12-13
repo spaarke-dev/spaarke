@@ -129,3 +129,7 @@ Merge-base e919ae9070 = 42.86 MB; tip a34737fa75 (013, 025, 027) = 42.95 MB; **+
 ## Task 028 publish size and ArchTests (2026-12-13)
 
 Fresh worktree at 1aefd237eb vs merge-base e919ae9070: 42.86 -> 42.95 MB (same as wave 3; 028 adds < 0.01 MB), 185 files each side, Compress-Archive Optimal. Full ArchTests at 1aefd237eb: 3,403/3,403 (the in-tree Task 167 r1 failure is task 024's uncommitted CreateRecordTool.cs only).
+
+## Task 024 — create decision at staging (owner, 2026-12-13)
+
+`RecordCreationService.DecideOnlyAsync` refuses an empty payload (`'item' must contain at least one column`). Owner chose option A: `spaarke_create_record` decides on a payload whose only column is the primary name (`sprk_mattername` / `sprk_projectname`, from RecordFieldSets "title") set to null. No value is invented, no user text enters the decision, the refusal is the Console's own (`record_creation.denied`). The staged draft (RecordDraftStore, ITenantCache, 4 h) stays the only holding area; no placeholder Dataverse row, no client cache. Commit (task 026) decides the real row again. Rejected: title text in the decision (B), a new table-only decide entry (C), no staging decision (D, would change FR-01b).
