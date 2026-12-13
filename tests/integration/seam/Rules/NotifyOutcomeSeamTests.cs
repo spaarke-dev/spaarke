@@ -144,6 +144,25 @@ public sealed class NotifyOutcomeSeamTests
         world.Claims.Released.Should().Be(1);
     }
 
+    [Theory(DisplayName = "407a seam, negative access (ADR-047): a recipient who cannot read the record, or whose access cannot be checked, gets no row and no ping; the other recipient still does")]
+    [InlineData(NotificationRecipientDecision.Refused, NotifyHandler.Codes.AccessRefused)]
+    [InlineData(NotificationRecipientDecision.Unverified, NotifyHandler.Codes.AccessUnverified)]
+    public async Task ARecipientWhoCannotReadTheRecord_GetsNoNotice_ThroughTheExecutor(NotificationRecipientDecision decision, string code)
+    {
+        using var world = new World();
+        world.Access[Paralegal] = decision;
+        var attorney = Notify("attorney", "assignedAttorney1");
+        var paralegal = Notify("paralegal", "assignedParalegal1");
+
+        var result = await world.Executor().ExecuteAsync(Request(Run, attorney, paralegal), CancellationToken.None);
+
+        result.State.Should().Be(PlanExecutionState.Executed);
+        result.Intents!.Select(i => (i.State, i.Code)).Should().Equal(("Applied", (string?)null), ("Refused", (string?)code));
+        world.Outbox.Should().ContainSingle().Which.GetAttributeValue<EntityReference>("ownerid").Id.Should().Be(Attorney);
+        world.Pings.Should().ContainSingle().Which.Item2.Should().Be(Attorney);
+        world.Claims.Rows.Keys.Should().BeEquivalentTo(new[] { attorney.IntentId }, "the refused notice's claim was released");
+    }
+
     // ── The plan ──────────────────────────────────────────────────────────────────────────────────────────────────
 
     private static NotifyIntent Notify(string member, string role) => new()
@@ -181,6 +200,9 @@ public sealed class NotifyOutcomeSeamTests
         public List<string> Reads { get; } = [];
         public List<(Guid Row, Guid User, bool RowWasWritten)> Pings { get; } = [];
         public ClaimStore Claims { get; } = new();
+
+        /// <summary>The recipient access decision, per recipient (default Allowed): the negative-access case (ADR-047).</summary>
+        public Dictionary<Guid, NotificationRecipientDecision> Access { get; } = [];
 
         public World()
         {
@@ -226,7 +248,7 @@ public sealed class NotifyOutcomeSeamTests
             services.AddSingleton(identities.Object);
             services.AddSingleton(sp => new OutboxService(sp.GetRequiredService<IGenericEntityService>(), NullLogger<OutboxService>.Instance));
             services.AddSingleton<SignalRDeliveryService>(new RecordingDelivery(this));
-            services.AddScoped<NotificationRecipientAccess>(_ => new AllowingAccess());
+            services.AddScoped<NotificationRecipientAccess>(_ => new DecidingAccess(this));
             services.AddScoped(_ => AssignedAccessTestDoubles.Representation(links));
             services.AddRulesModule();
             _provider = services.BuildServiceProvider();
@@ -244,14 +266,10 @@ public sealed class NotifyOutcomeSeamTests
 
         private static AssignedLinkCandidate Person(Guid user, Guid contact) => new(user, contact, null, false, 0, null, false);
 
-        private sealed class AllowingAccess : NotificationRecipientAccess
+        private sealed class DecidingAccess(World world) : NotificationRecipientAccess(null!, null!, null!, null!, null!, null!, null!, NullLogger<NotificationRecipientAccess>.Instance)
         {
-            public AllowingAccess() : base(null!, null!, null!, null!, null!, null!, null!, NullLogger<NotificationRecipientAccess>.Instance)
-            {
-            }
-
             public override Task<NotificationRecipientDecision> CheckAsync(Guid recipientId, string? recordTable, Guid recordId, CancellationToken ct) =>
-                Task.FromResult(NotificationRecipientDecision.Allowed);
+                Task.FromResult(world.Access.GetValueOrDefault(recipientId, NotificationRecipientDecision.Allowed));
         }
 
         private sealed class RecordingDelivery(World world) : SignalRDeliveryService(null, NullLogger<SignalRDeliveryService>.Instance)
