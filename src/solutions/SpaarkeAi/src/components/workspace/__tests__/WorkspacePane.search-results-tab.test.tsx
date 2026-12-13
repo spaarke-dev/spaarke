@@ -10,13 +10,14 @@
  *   2. A second search refreshes that tab — still one tab, now showing the new hits.
  *   3. A turn without a search frame opens nothing.
  *   4. An empty result list shows the widget's empty state, not an error.
+ *   5. A hit's title opens the document RECORD in the Layout 1 modal (Xrm.Navigation.navigateTo); with no Xrm it is plain text.
  *
  * Test category per ADR-038: unit (front-end wiring; no I/O). Titles are synthetic.
  */
 
 import '@testing-library/jest-dom';
 import * as React from 'react';
-import { act, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { FluentProvider, webLightTheme } from '@fluentui/react-components';
 
 import { PaneEventBus, PaneEventBusProvider } from '@spaarke/ai-widgets';
@@ -232,5 +233,43 @@ describe('WorkspacePane — document search opens a Search Results tab (#4237)',
     expect(searchTabs()).toHaveLength(1);
     await waitFor(() => expect(screen.getByText('No results found.')).toBeInTheDocument());
     expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+  });
+
+  describe('a hit’s title opens the document record (owner decision 2026-12-13)', () => {
+    afterEach(() => {
+      delete (window as unknown as { Xrm?: unknown }).Xrm;
+    });
+
+    it('clicking the title calls Xrm.Navigation.navigateTo with the Layout 1 shape and the hit’s documentId', async () => {
+      const navigateTo = jest.fn().mockResolvedValue(undefined);
+      (window as unknown as { Xrm?: unknown }).Xrm = {
+        WebApi: {},
+        Navigation: { navigateTo, openForm: jest.fn(), openUrl: jest.fn() },
+      };
+      renderPane();
+      await flushAsyncWork();
+
+      act(() => deliverLine(searchFrame('indemnity', ['doc-a', 'doc-b'])));
+      await flushAsyncWork();
+      fireEvent.click(await screen.findByRole('button', { name: 'Synthetic document doc-b' }));
+
+      expect(navigateTo).toHaveBeenCalledTimes(1);
+      expect(navigateTo).toHaveBeenCalledWith(
+        { pageType: 'entityrecord', entityName: 'sprk_document', entityId: 'doc-b' },
+        { target: 2, position: 1, width: { value: 85, unit: '%' }, height: { value: 85, unit: '%' } }
+      );
+    });
+
+    it('with no Xrm the titles are plain text (no dead link)', async () => {
+      renderPane();
+      await flushAsyncWork();
+
+      act(() => deliverLine(searchFrame('indemnity', ['doc-a'])));
+      await flushAsyncWork();
+
+      await waitFor(() => expect(screen.getByText('Synthetic document doc-a')).toBeInTheDocument());
+      expect(screen.queryByRole('button', { name: 'Synthetic document doc-a' })).not.toBeInTheDocument();
+      expect(screen.queryByRole('link', { name: 'Synthetic document doc-a' })).not.toBeInTheDocument();
+    });
   });
 });
