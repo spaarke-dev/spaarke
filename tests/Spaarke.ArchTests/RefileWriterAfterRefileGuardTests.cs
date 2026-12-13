@@ -84,7 +84,8 @@ public class RefileWriterAfterRefileGuardTests
                      "Sprk.Bff.Api.Api.ChildRecordEndpoints",
                      // Task 159 (word-add-in-r1): the document re-file route's seam and step moved into the one document re-file core.
                      "Sprk.Bff.Api.Services.Documents.DocumentRefileCore",
-                     "Sprk.Bff.Api.Services.Ai.Handlers.DataverseUpdateRecordHandler", "Sprk.Bff.Api.Services.Office.ReconciledEmailFiling",
+                     // Task 041: the chat update tool's re-file moved into RecordUpdateService.
+                     "Sprk.Bff.Api.Services.Records.RecordUpdateService", "Sprk.Bff.Api.Services.Office.ReconciledEmailFiling",
                      // #2091: the thread JOIN (ThreadResolver.JoinThreadAsync, which CommunicationService's respond-into-thread
                      // also calls) re-files through ReparentAsync and runs the step with RefileThreadStep.PlacedByWriter.
                      "Sprk.Bff.Api.Services.Communication.ThreadResolver",
@@ -147,7 +148,7 @@ public class RefileWriterAfterRefileGuardTests
         foreach (var compliant in new[]
                  {
                      "Sprk.Bff.Api.Services.Documents.DocumentRefileCore", "Sprk.Bff.Api.Api.ChildRecordEndpoints",
-                     "Sprk.Bff.Api.Services.Ai.Handlers.DataverseUpdateRecordHandler",
+                     "Sprk.Bff.Api.Services.Records.RecordUpdateService",
                  })
         {
             Assert.True(scan.Any(s => s.Key.FullName == compliant && s.Value.Reparents && s.Value.PassesResolution),

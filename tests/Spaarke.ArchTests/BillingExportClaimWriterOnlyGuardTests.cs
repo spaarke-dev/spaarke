@@ -58,10 +58,12 @@ public sealed class BillingExportClaimWriterOnlyGuardTests
     {
         // The person-token writers (uac-r2 U1, option A): they write AS the person, so they ask the writer-only COLUMN check alone, never the full
         // RefuseAppOnlyWrite (its document, owner and creator refusals are not a person's edit's).
-        ["Sprk.Bff.Api.Services.Ai.Handlers.DataverseUpdateRecordHandler.ValidateChat"] =
-            "The chat update tool's validation (before the confirm dialog): a person's write, the column check alone.",
-        ["Sprk.Bff.Api.Services.Ai.Handlers.DataverseUpdateRecordHandler.ExecuteChatAsync"] =
-            "The chat update tool writes AS the person after they confirm: the column check alone.",
+        // spaarkeai-mcp-bff-api-r3 task 041 (FR-13): the chat update tool's checks moved, unchanged, into RecordUpdateService, the one
+        // owner of a caller's update for the chat tool and the Copilot record tools.
+        ["Sprk.Bff.Api.Services.Records.RecordUpdateService.CheckColumns"] =
+            "The update's column checks, asked by the chat update tool's validation (before the confirm dialog): a person's write, the column check alone.",
+        ["Sprk.Bff.Api.Services.Records.RecordUpdateService.ApplyAsync"] =
+            "The update writes AS the person (chat after they confirm; Copilot after they press Save): the column check alone.",
         ["Sprk.Bff.Api.Api.ChildRecordEndpoints.UpdateAsync"] =
             "The browser child-record update writes AS the caller (IDataverseUserClient): the column check alone.",
         ["Sprk.Bff.Api.Services.Dataverse.OwnedChildWrite.RefileAsync"] =

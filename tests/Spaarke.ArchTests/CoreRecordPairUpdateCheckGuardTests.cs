@@ -45,7 +45,7 @@ public class CoreRecordPairUpdateCheckGuardTests
         (typeof(Sprk.Bff.Api.Services.Dataverse.InvoiceFamilyCoreRecordGuard), "UpdateExistingAsync",
             "Writes a sprk_invoice or sprk_billingevent only (IsUpdateOnlyTarget); its callers' members ask the check first."),
         (typeof(Sprk.Bff.Api.Services.Dataverse.InvoiceFamilyLockedWrite), "PatchAsCallerAsync",
-            "#2799: the OBO write of ChildRecordEndpoints.UpdateAsync, DataverseUpdateRecordHandler and OwnedChildWrite.RefileAsync, " +
+            "#2799: the OBO write of ChildRecordEndpoints.UpdateAsync, RecordUpdateService.ApplyAsync (the chat update tool, task 041) and OwnedChildWrite.RefileAsync, " +
             "which ask the check first; it is itself a recognised generic update (IsGenericUpdate), so they stay seen."),
 
         // Fixed tables: none carries the core record pair.
@@ -115,7 +115,7 @@ public class CoreRecordPairUpdateCheckGuardTests
         // Non-vacuity: the update paths that ask the check in the member that writes are seen, with the check.
         foreach (var (type, method) in new[]
                  {
-                     (typeof(Sprk.Bff.Api.Services.Ai.Handlers.DataverseUpdateRecordHandler), "ExecuteChatAsync"),
+                     (typeof(Sprk.Bff.Api.Services.Records.RecordUpdateService), "ApplyAsync"),
                      (typeof(Sprk.Bff.Api.Services.Ai.Nodes.UpdateRecordActionCore), "UpdateAsync"),
                      (typeof(Sprk.Bff.Api.Api.FieldMappings.FieldMappingEndpoints), "ApplyMappingsToChildRecordsAsync"),
                      (typeof(Sprk.Bff.Api.Api.ChildRecordEndpoints), "UpdateAsync"),

@@ -27,7 +27,7 @@
 | 029 | Record-create widget hosting the Create wizards (FR-04) | 1 | 🔲 [open] | 024, 025, 027 | E | FULL | opus |
 | 039 | Deploy Phase 1 to dev; create E2E; spike (d); routing eval | 1 | 🔲 [open] | 019, 020–027, 029 | — (serial) | STANDARD | sonnet |
 | 040 | Frozen-bytes tests for `DataverseUpdateRecordHandler` | 2 | ✅ [done] | none | A | STANDARD | sonnet |
-| 041 | Extract `RecordUpdateService` (FR-13) | 2 | 🔲 [open] | 040 | B | FULL | opus |
+| 041 | Extract `RecordUpdateService` (FR-13) | 2 | ✅ [done] | 040 | B | FULL | opus |
 | 042 | `spaarke_update_record` (FR-10) | 2 | 🔲 [open] | 010, 011, 023, 024, 041 | E | FULL | opus |
 | 043 | `spaarke_save_record_changes` (FR-12) | 2 | 🔲 [open] | 022, 041, 042 | F | FULL | sonnet |
 | 044 | Record-card confirm mode (FR-11) | 2 | 🔲 [open] | 013 | D | FULL | sonnet |

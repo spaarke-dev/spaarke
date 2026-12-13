@@ -4,7 +4,7 @@
     <title>Extract RecordUpdateService (FR-13)</title>
     <phase>2 Update</phase>
     <gate>startable when 040 is merged (frozen-bytes tests green on current code)</gate>
-    <status>not-started</status>
+    <status>completed</status>
     <rigor>FULL</rigor>
     <rigor-reason>Refactor of the Console chat's update handler into a new service (tags bff-api, refactoring, tenant-isolation; "create service"; modifies .cs)</rigor-reason>
     <model-tier>opus</model-tier>
