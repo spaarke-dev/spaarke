@@ -4,7 +4,7 @@
     <title>Re-check field-set columns on DEV Dataverse</title>
     <phase>0 Foundation and proofs</phase>
     <gate>startable</gate>
-    <status>not-started</status>
+    <status>completed</status>
     <rigor>MINIMAL</rigor>
     <rigor-reason>Read-only inventory of Dataverse metadata written to a notes file</rigor-reason>
     <model-tier>sonnet</model-tier>

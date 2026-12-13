@@ -10,7 +10,7 @@
 |----|-------|-------|--------|--------------|----------|-------|------|
 | 001 | Copilot host file spikes (a, b, d) | 0 | 🔲 [open] | none | A | STANDARD | opus |
 | 002 | Pre-fill baseline and queue delay (spike e) | 0 | 🔲 [open] | none | A | STANDARD | sonnet |
-| 003 | Re-check field-set columns on DEV | 0 | 🔲 [open] | none | A | MINIMAL | sonnet |
+| 003 | Re-check field-set columns on DEV | 0 | ✅ [done] | none | A | MINIMAL | sonnet |
 | 010 | `RecordFieldSets` (FR-14) | 0 | 🔲 [open] | none | A | FULL | sonnet |
 | 011 | Draft store over `ITenantCache` (FR-15) | 0 | 🔲 [open] | none | A | FULL | sonnet |
 | 012 | `spaarke_show_record` + `spaarke_get_record_card` (FR-07, FR-08) | 0 | 🔲 [open] | 010 | B | FULL | sonnet |
