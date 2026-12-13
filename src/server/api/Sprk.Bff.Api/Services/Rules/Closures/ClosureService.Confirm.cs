@@ -2,6 +2,7 @@ using Microsoft.Xrm.Sdk;
 using Microsoft.Xrm.Sdk.Query;
 using Spaarke.Dataverse;
 using Spaarke.Rules.Plans;
+using Sprk.Bff.Api.Services.Rules.Admin;
 using Sprk.Bff.Api.Services.Rules.Evaluation;
 using Sprk.Bff.Api.Services.Rules.Execution;
 using Sprk.Bff.Api.Services.Rules.Execution.Outcomes.Events;
@@ -132,7 +133,7 @@ internal sealed partial class ClosureService
             return ConfirmResult.Refused(StatusCodes.Status409Conflict, ClosureCodes.NotPending, "The item is not awaiting a confirmation.");
 
         // (7) The run's stored plan, believed only as the block close believes it.
-        var (planState, plan) = await ReadStoredPlanAsync(item, action, rightId, ct).ConfigureAwait(false);
+        var (planState, plan, settingsVersion) = await ReadStoredPlanAsync(item, action, rightId, ct).ConfigureAwait(false);
         if (planState == BlockPlanState.Untrusted)
         {
             _logger.LogWarning("[RULES-CONFIRM] Item {ItemId}: the run holding its plan is not trusted; nothing written.", itemId);
@@ -168,6 +169,17 @@ internal sealed partial class ClosureService
                 "The rules run's plan does not hold this item, so it cannot be confirmed here.");
         }
 
+        // (8a) Task 421 K3: the assignee map the create would have applied, under the settings version THIS run recorded (never the one in force now).
+        // A version that cannot be read leaves every slot blank with a code (421 K2); it never fails the confirmation and never guesses a map. Only a Task is
+        // assigned, so nothing is read for a system Action.
+        var effect = CreateTaskHandler.EffectOf(intent);
+        var (assigneeSettings, assigneesUnavailable) = effect.IsTask
+            ? await AssigneeSettingsOfRunAsync(itemId, settingsVersion, ct).ConfigureAwait(false)
+            : (null, null);
+        var assigneeRoles = assigneeSettings is null
+            ? null
+            : TaskAssigneeRoles.Effective(intent.TypeCode, intent.Rule.RuleKey, intent.Assignees, assigneeSettings);
+
         // (8b) WHO confirmed, where a person cannot write (binding for 406): a Completed run row of this application, naming the authenticated caller, the intent, the Task and the
         // intent's version and plan hash now. OPENED before the write (a confirmation with no record answers nobody) and COMPLETED only when the write is Written (uac-r2 F2-1b):
         // a refused or conflicted write leaves an InProgress row, which never answers.
@@ -180,11 +192,23 @@ internal sealed partial class ClosureService
             itemId,
             new EngineEventStamp(Text(item, EngineEventColumns.RuleKey)!, Text(item, EngineEventColumns.RuleVersion)!,
                 Text(item, EngineEventColumns.ReleaseId)!, Text(item, EngineEventColumns.ContentHash)!),
-            action, CreateTaskHandler.EffectOf(intent), confirmer);
+            action, effect, confirmer)
+        {
+            AssigneeRoles = assigneeRoles,
+            AssigneesUnavailable = assigneesUnavailable,
+        };
         var written = await _writer.ConfirmAsync(new EngineRunRoute(EngineRunKind.Confirmation, ConfirmationRunId.For(itemId)), confirm, ct).ConfigureAwait(false);
         switch (written.Outcome)
         {
             case EngineEventWriteOutcome.Written:
+                // uac-r2 ruling (421 K3-a): a Task confirmed with its slots unfilled is never silent: the answer carries the code, and the event is counted.
+                var confirmed = new TaskConfirmResponse(itemId, nameof(EngineConfirmationState.Confirmed), Repeated: false, AssigneesNotFilled: written.AssigneesNotFilled);
+                if (written.AssigneesNotFilled is { } notFilled)
+                {
+                    _logger.LogWarning(RulesClosureEvents.ConfirmAssigneesNotFilled,
+                        "[RULES-CONFIRM] Item {ItemId} confirmed into its Task with its assignee slots NOT filled ({Code}).", itemId, notFilled);
+                }
+
                 try
                 {
                     await _runs.CompleteConfirmationAsync(opened, ct).ConfigureAwait(false);
@@ -194,11 +218,11 @@ internal sealed partial class ClosureService
                     // uac-r2 pass 2 F1: the Task IS confirmed. Answering 503 would make the retry a Repeated no-op and the confirmer would stay unrecorded for good,
                     // silently; so answer Ok, leave the record InProgress (it never answers: fail closed), and say so loudly.
                     _logger.LogError("[RULES-CONFIRM] Item {ItemId}: confirmed, confirmer not recorded ({ExceptionType}).", itemId, ex.GetType().Name);
-                    return ConfirmResult.Ok(new TaskConfirmResponse(itemId, nameof(EngineConfirmationState.Confirmed), Repeated: false));
+                    return ConfirmResult.Ok(confirmed);
                 }
 
                 _logger.LogInformation("[RULES-CONFIRM] Item {ItemId} confirmed into its Task.", itemId);
-                return ConfirmResult.Ok(new TaskConfirmResponse(itemId, nameof(EngineConfirmationState.Confirmed), Repeated: false));
+                return ConfirmResult.Ok(confirmed);
             case EngineEventWriteOutcome.NotFound:
                 return ConfirmResult.Refused(ClosureRefusal.NotFound);
             case EngineEventWriteOutcome.Conflict:
@@ -208,6 +232,49 @@ internal sealed partial class ClosureService
             default:
                 _logger.LogWarning("[RULES-CONFIRM] Item {ItemId}: the confirmation was refused ({ReasonCode}); nothing written.", itemId, written.ReasonCode);
                 return ConfirmResult.Refused(StatusCodes.Status422UnprocessableEntity, ClosureCodes.WriteRefused, "The item cannot be confirmed.", written.ReasonCode);
+        }
+    }
+
+    /// <summary>Task 421 K3: the run recorded no settings version, so the assignee map it applied is unknown.</summary>
+    internal const string AssigneeSettingsVersionMissing = "settings_version_missing";
+
+    /// <summary>Task 421 K3: the run's settings version could not be read now, so the assignee map it applied is unknown.</summary>
+    internal const string AssigneeSettingsUnreadable = "settings_unreadable";
+
+    /// <summary>
+    /// Task 421 K3 (binding hand-off to 409b): the Task assignee overrides of the settings version the run recorded
+    /// (<see cref="RulesRunState.SettingsVersion"/>), read as the evaluation reads a redelivery's version (<see cref="DocketingRunSettingsLoader.LoadGatesForAsync"/>):
+    /// the unversioned run has none. Otherwise null with a code: no recorded version, no settings service, or a version that cannot be read
+    /// (logged; the confirmation goes on with every slot left blank, 421 K2). Cancellation propagates.
+    /// </summary>
+    private async Task<(TaskAssigneeSettings? Settings, string? Unavailable)> AssigneeSettingsOfRunAsync(Guid itemId, string? settingsVersion, CancellationToken ct)
+    {
+        if (string.IsNullOrEmpty(settingsVersion))
+        {
+            _logger.LogWarning("[RULES-CONFIRM] Item {ItemId}: its run recorded no settings version; no assignee slot is filled ({Code}).", itemId, AssigneeSettingsVersionMissing);
+            return (null, AssigneeSettingsVersionMissing);
+        }
+
+        if (string.Equals(settingsVersion, EvaluateActionJobHandler.UnversionedSettings, StringComparison.Ordinal))
+            return (TaskAssigneeSettings.None, null);
+
+        if (_services.GetService<DocketingRunSettingsLoader>() is not { } loader)
+        {
+            _logger.LogWarning("[RULES-CONFIRM] Item {ItemId}: no settings service to read version {SettingsVersion}; no assignee slot is filled ({Code}).",
+                itemId, settingsVersion, AssigneeSettingsUnreadable);
+            return (null, AssigneeSettingsUnreadable);
+        }
+
+        try
+        {
+            await loader.LoadGatesForAsync(settingsVersion, ct).ConfigureAwait(false);
+            return (loader.Gates.Assignees, null);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+        {
+            _logger.LogWarning("[RULES-CONFIRM] Item {ItemId}: settings version {SettingsVersion} could not be read ({ExceptionType}); no assignee slot is filled ({Code}).",
+                itemId, settingsVersion, ex.GetType().Name, AssigneeSettingsUnreadable);
+            return (null, AssigneeSettingsUnreadable);
         }
     }
 }

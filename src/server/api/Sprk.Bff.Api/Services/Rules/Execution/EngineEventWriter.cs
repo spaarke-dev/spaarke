@@ -217,7 +217,22 @@ internal sealed record EngineEventUpdate(Guid EventId, EngineEventStamp Stamp)
 /// <param name="SourceActionId">The Action the item is filed under; a Task's assignee is decided from it, once (task 404), as at create.</param>
 /// <param name="Effect">What the intent makes of the row.</param>
 /// <param name="ConfirmedBy">The person (system user id) confirming. Required.</param>
-internal sealed record EngineEventConfirm(Guid EventId, EngineEventStamp Stamp, Guid SourceActionId, Outcomes.Events.TaskEffect Effect, Guid ConfirmedBy);
+internal sealed record EngineEventConfirm(Guid EventId, EngineEventStamp Stamp, Guid SourceActionId, Outcomes.Events.TaskEffect Effect, Guid ConfirmedBy)
+{
+    /// <summary>
+    /// Task 421 K3 (the hand-off to 409b): the role CODE named for each assignee slot, as the create would have applied it
+    /// (<see cref="TaskAssigneeRoles.Effective"/> over the intent's map and the run's own settings version); null when nothing maps a slot (then
+    /// only task 404's rule decides <c>sprk_assignedto</c>). Codes only, never a column or a person: the writer reads each role's contact from the
+    /// record the Task is about (<see cref="EngineEventCreator.DecideAssigneesAsync"/>).
+    /// </summary>
+    public TaskAssigneeCodes? AssigneeRoles { get; init; }
+
+    /// <summary>
+    /// Task 421 K3: set (a short code, never row content) when the run's settings version could not be read, so the map that applies is unknown.
+    /// Then no slot is filled (each blank slot is logged with this code), never one decided from a map the run did not use.
+    /// </summary>
+    public string? AssigneesUnavailable { get; init; }
+}
 
 /// <summary>How an engine write ended.</summary>
 internal enum EngineEventWriteOutcome
@@ -252,6 +267,13 @@ internal sealed record EngineEventWriteResult(
     /// new one. Client data: written only into the held change's own Dataverse row, never logged (ADR-015).
     /// </summary>
     public IReadOnlyDictionary<string, object?> HeldCurrentValues { get; init; } = NoValues;
+
+    /// <summary>
+    /// Task 421 K3 (uac-r2 pass 1 F2): on a <see cref="EngineEventWriteOutcome.Written"/> confirmation, why blank assignee slots were NOT filled, when a
+    /// fault decided it (<see cref="EngineEventConfirm.AssigneesUnavailable"/>, <see cref="EngineEventCreator.RoleReadFailedCode"/>,
+    /// <see cref="EngineEventCreator.ContactStateReadFailedCode"/>); null otherwise. A code, never a value.
+    /// </summary>
+    public string? AssigneesNotFilled { get; init; }
 
     internal static EngineEventWriteResult Refused(string code) => new(EngineEventWriteOutcome.Refused, code, [], []);
 }
@@ -680,7 +702,8 @@ internal sealed class EngineEventWriter
     /// <summary>
     /// Task 409b (design D2): turns the held item <see cref="EngineEventConfirm.EventId"/> into the Task its plan's intent describes, in ONE
     /// conditional write (<see cref="IGenericEntityService.BulkUpdateIfRowVersionsMatchAsync"/> of one row, the close's own primitive): its name and
-    /// Task type, its dates, its assignee (task 404: decided once from the source Action, as at create, and never over an assignee already there), and
+    /// Task type, its dates, its assignee slots (tasks 404 and 421 K3: decided as at create, with the run's role map, and only for a slot still
+    /// blank, never over an assignee already there; <see cref="AddConfirmAssigneesAsync"/>), and
     /// <c>sprk_confirmationstate</c> Confirmed. The row keeps its run id and every stamp (an update never rewrites the identity stamps, and the run id is
     /// what a later close reads its block plan by); the dates are recorded in the field provenance as the engine's, and the confirming person in the
     /// confirmation state's entry.
@@ -763,13 +786,10 @@ internal sealed class EngineEventWriter
             dates.Add((EngineEventColumns.FinalDueDate, bar));
         }
 
-        // Task 404 (owner 2026-12-10): a Task follows Assigned To, decided once from the source Action, as at create. A held item is made unassigned,
-        // so a Task confirmed from one is assigned here, unless a person already assigned the item (never overwritten).
-        if (effect.IsTask && row.GetAttributeValue<EntityReference>(AssignedToDefaults.AssignedToAttribute) is null
-            && await EngineEventCreator.DecideAssigneeAsync(_dataverse, confirm.SourceActionId, _logger, ct).ConfigureAwait(false) is { } assignee)
-        {
-            fields[AssignedToDefaults.AssignedToAttribute] = new EntityReference("contact", assignee);
-        }
+        // Task 404 (owner 2026-12-10): a Task follows Assigned To, decided once from the source Action, as at create. Task 421 K3: with the role map
+        // the create would have applied. A held item is made unassigned, so a Task confirmed from one is assigned here, slot by slot, only where a
+        // person has not already assigned the item while it waited (never overwritten).
+        var assigneesNotFilled = effect.IsTask ? await AddConfirmAssigneesAsync(fields, row, confirm, ct).ConfigureAwait(false) : null;
 
         var entries = dates.Select(d => (d.Column, Outcomes.Fields.FieldProvenanceEntry.For(Outcomes.Fields.FieldValueSource.Engine, d.Value, route.RunId))).ToList();
         entries.Add((EngineEventColumns.ConfirmationState,
@@ -795,7 +815,10 @@ internal sealed class EngineEventWriter
         }
 
         _logger.LogInformation("[RULES-WRITE] Confirmation applied: event {EventId}, run {RunId}, {Count} column(s).", confirm.EventId, route.RunId, fields.Count);
-        return new EngineEventWriteResult(EngineEventWriteOutcome.Written, null, fields.Keys.Order(StringComparer.Ordinal).ToList(), []);
+        return new EngineEventWriteResult(EngineEventWriteOutcome.Written, null, fields.Keys.Order(StringComparer.Ordinal).ToList(), [])
+        {
+            AssigneesNotFilled = assigneesNotFilled,
+        };
     }
 
     /// <summary>Task 409b: a confirmation names a person, a Task type, and what its kind needs (a Task its due date, a system Action its base date).</summary>
@@ -808,16 +831,68 @@ internal sealed class EngineEventWriter
             ? effect.DueDate is not null && effect.BaseDate is null
             : effect.BaseDate is not null && effect.DueDate is null && effect.FinalDueDate is null);
 
+    /// <summary>
+    /// Task 421 K3 (binding hand-off to 409b; notes/task-421-task-assignment.md 2.7 and 3.3): the assignee slots a confirmed Task gets, added to
+    /// <paramref name="fields"/>. Only a slot that is blank in <paramref name="row"/> (the read the conditional write is bound to) is asked for or
+    /// written: a person may have assigned the held item while it waited, and that is never overwritten (FR-17; a change after the read is a
+    /// conflict). The decision is the create's own (<see cref="EngineEventCreator.DecideAssigneesAsync"/>: the closed role map, the record the
+    /// Task is about, active contacts whose external access was not removed, task 404's fallback for <c>sprk_assignedto</c>), so create and
+    /// confirm cannot drift. A failed read leaves its slots blank with a coded warning (421 K2), and so does a run whose settings could not be
+    /// read (<see cref="EngineEventConfirm.AssigneesUnavailable"/>); the confirmation itself goes on. Returns the code of such a fault (uac-r2 pass 1
+    /// F2: carried out to the confirm's answer), or null when the decision ran (a slot may still be blank for a per-slot reason, logged).
+    /// </summary>
+    private async Task<string?> AddConfirmAssigneesAsync(Dictionary<string, object> fields, Entity row, EngineEventConfirm confirm, CancellationToken ct)
+    {
+        var blank = TaskAssigneeRoles.Slots.Where(s => row.GetAttributeValue<EntityReference>(s.Column) is null).ToList();
+        if (blank.Count == 0)
+            return null;
+
+        if (confirm.AssigneesUnavailable is { } reason)
+        {
+            foreach (var (slot, _, _) in blank)
+            {
+                _logger.LogWarning("task_assignee_blank: item={EventId} sourceAction={ActionId} slot={Slot} reason={Reason}",
+                    confirm.EventId, confirm.SourceActionId, slot, reason);
+            }
+
+            return reason;
+        }
+
+        // The map, for the blank slots only: a slot a person filled is not read for. With Assigned To filled and no blank slot mapped, nothing is decided.
+        string? CodeIfBlank(TaskAssigneeSlot slot) => blank.Any(b => b.Slot == slot) ? confirm.AssigneeRoles?.CodeOf(slot) : null;
+        var roles = new TaskAssigneeCodes(CodeIfBlank(TaskAssigneeSlot.AssignedTo), CodeIfBlank(TaskAssigneeSlot.AssignedTo1), CodeIfBlank(TaskAssigneeSlot.AssignedTo2));
+        var mapsABlankSlot = TaskAssigneeRoles.Slots.Any(s => roles.CodeOf(s.Slot) is not null);
+        if (!mapsABlankSlot && blank.All(b => b.Slot != TaskAssigneeSlot.AssignedTo))
+            return null;
+
+        // A filled Assigned To is not decided at all (uac-r2 pass 1 F1, 421 K3-b): no fallback is computed for it, its contact id is not in the state
+        // query, and no blank warning names it.
+        var decided = await EngineEventCreator.DecideAssigneesReportingAsync(_dataverse, confirm.SourceActionId, mapsABlankSlot ? roles : null, _logger, ct,
+                assignedToTaken: blank.All(b => b.Slot != TaskAssigneeSlot.AssignedTo))
+            .ConfigureAwait(false);
+        foreach (var (slot, column, _) in blank)
+        {
+            if (decided.Assignees.TryGetValue(slot, out var contact))
+                fields[column] = new EntityReference("contact", contact);
+        }
+
+        return decided.NotFilled;
+    }
+
     /// <summary>The row a confirmation checks, with its gate state and the columns it would write; <see langword="null"/> when it does not exist.</summary>
     private async Task<Entity?> ReadForConfirmAsync(Guid eventId, CancellationToken ct)
     {
         var query = new QueryExpression(EngineEventColumns.Table)
         {
             ColumnSet = new ColumnSet(
+            [
                 EngineEventColumns.Source, EngineEventColumns.RuleKey, EngineEventColumns.RuleVersion, EngineEventColumns.ReleaseId,
                 EngineEventColumns.ContentHash, EngineEventColumns.FieldProvenance, EngineEventColumns.ConfirmationState, EngineEventColumns.ConfidenceBand,
                 EventStateColumns.StatusCode, EventStateColumns.StateCode, Outcomes.Events.CreateTaskHandler.TypeCodeColumn, EventStateColumns.DueDate,
-                EngineEventColumns.FinalDueDate, EngineEventColumns.BaseDate, AssignedToDefaults.AssignedToAttribute, VersionNumberColumn),
+                EngineEventColumns.FinalDueDate, EngineEventColumns.BaseDate, VersionNumberColumn,
+                // The three assignee slots (task 421 K3): an unread slot would look blank and be overwritten.
+                .. TaskAssigneeRoles.Slots.Select(s => s.Column),
+            ]),
             TopCount = 1,
             NoLock = false,
         };

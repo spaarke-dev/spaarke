@@ -94,7 +94,27 @@ public sealed record TaskConfirmRequest(Guid? RightId);
 /// <param name="TaskId">The item confirmed.</param>
 /// <param name="ConfirmationState">Always <c>Confirmed</c> in a 200.</param>
 /// <param name="Repeated">True when the item was already confirmed: nothing was written (design D2: a repeat is a 200 no-op, so confirming twice creates nothing twice).</param>
-public sealed record TaskConfirmResponse(Guid TaskId, string ConfirmationState, bool Repeated);
+/// <param name="AssigneesNotFilled">
+/// Task 421 K3 (uac-r2 pass 1 F2, 2026-12-13): set, with a code, when the Task was confirmed but blank assignee slots were NOT filled because of a
+/// fault: <c>settings_unreadable</c> or <c>settings_version_missing</c> (the settings version its run recorded could not be read; no slot is filled),
+/// <c>role_read_failed</c> (the record the Task is about could not be read) or <c>contact_state_read_failed</c> (the active-contact query failed).
+/// Omitted when the decision ran (a slot may still be blank for a per-slot reason, which is logged). Never a value or a person.
+/// </param>
+public sealed record TaskConfirmResponse(
+    Guid TaskId,
+    string ConfirmationState,
+    bool Repeated,
+    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] string? AssigneesNotFilled = null);
+
+/// <summary>Event ids of the closure area (spaarke-rules-engine-r1 tasks 409a/409b; the rules closure range is 50520-50529).</summary>
+public static class RulesClosureEvents
+{
+    /// <summary>
+    /// Warning (counted): a held item was confirmed into its Task but no assignee slot was filled, because the settings version its run recorded
+    /// could not be read (task 421 K3, uac-r2 ruling 2026-12-13). The code says why; ids only.
+    /// </summary>
+    public static readonly EventId ConfirmAssigneesNotFilled = new(50520, nameof(ConfirmAssigneesNotFilled));
+}
 
 /// <summary>
 /// The run id of a person's confirmation (task 409b): deterministic over ("confirmation", item), in <see cref="ClosureRunId"/>'s style, so a repeat
