@@ -125,3 +125,7 @@ BFF Hygiene §10 + NFR-01 verified: merge-base e919ae9070 = 42.86 MB, branch tip
 ## Wave 3 publish size (2026-12-13)
 
 Merge-base e919ae9070 = 42.86 MB; tip a34737fa75 (013, 025, 027) = 42.95 MB; **+0.09 MB**; 185 files each side; Compress-Archive Optimal, framework-dependent linux-x64, PDBs included. Fresh worktrees do not build the widget pages, so neither side embeds any widget html (csproj `Condition=Exists`); CI builds them, and the record-card page adds about 0.21 MB more (task 013's own measurement with the page built: 42.939 -> 43.145 MB). `dotnet list package --vulnerable --include-transitive`: no vulnerable packages.
+
+## Task 028 publish size and ArchTests (2026-12-13)
+
+Fresh worktree at 1aefd237eb vs merge-base e919ae9070: 42.86 -> 42.95 MB (same as wave 3; 028 adds < 0.01 MB), 185 files each side, Compress-Archive Optimal. Full ArchTests at 1aefd237eb: 3,403/3,403 (the in-tree Task 167 r1 failure is task 024's uncommitted CreateRecordTool.cs only).
