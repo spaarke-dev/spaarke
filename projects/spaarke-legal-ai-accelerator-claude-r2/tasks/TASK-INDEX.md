@@ -5,7 +5,7 @@
 
 | ID | Title | Phase | Status | Dependencies | Parallel | Rigor | Model / effort |
 |----|-------|-------|--------|--------------|----------|-------|----------------|
-| 001 | Phase 0 spike: test zip and live tests L1-L3 | 0 | 🔲 [open] | none | — (owner in the loop) | STANDARD | opus / high |
+| 001 | Phase 0 spike: test zip and live tests L1-L3 | 0 | 🔄 [wip] | none | — (owner in the loop) | STANDARD | opus / high |
 | 010 | Send the shared-change notice to accelerator-r1 | 1 | 🔲 [open] | 001 | — (outward message) | MINIMAL | sonnet / medium |
 | 020 | Platform tokens in shared skills with a byte-identical Cowork golden test | 2 | 🔲 [open] | 010 | Group A | FULL | opus / high |
 | 024 | Positions seed writer in core/engines with drift test | 2 | 🔲 [open] | 010 | Group A | FULL | sonnet / high |
