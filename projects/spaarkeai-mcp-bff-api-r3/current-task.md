@@ -11,13 +11,13 @@
 
 | Field | Value |
 |-------|-------|
-| **Task** | none — `/project-pipeline` Step 5, wave 3 |
-| **Step** | Done + pushed: 001-003, 010-012, 020-023, 040, 041. Uncommitted in tree: 013 (record-card widget; 1 adversarial pass RUNNING), 025 (lookup tool; both passes done — fix round NEXT), notes/task-027-notes.md. 027 rescoped (hideNextSteps + fetch fallback only); new task 028 (BFF project-matter link route + move both wizard `` writes; deps 027; 029 now deps 028). |
+| **Task** | none — `/project-pipeline` Step 5, wave 4 |
+| **Step** | Done + pushed: 001-003, 010-013, 020-023, 025, 027, 040, 041 (013 = 32b6970d3f, 025 = e12b1aa87d, 027 = a34737fa75). Running (uncommitted, agents): 024 create tools (opus), 028 project-matter link route + wizard $ref moves + 2 fetch fallbacks (opus). Wave 3 publish-size measurement running in C:\tmp\pubsize\w3 (remove with Remove-WorktreeSafe.ps1 after). |
 | **Status** | in progress |
-| **Next Action** | (1) 025 fix round (sonnet): share the caller-read + row reader via `internal static` helpers on Services/Signals/DecisionLookupSearch.cs (plan-driven contract + tests unchanged) and fix decisions.md row + file header that say "shared, not copied"; add `emailaddress1` to AssignedTo SearchColumns (RecordFieldSets.cs:131); add idColumn/nameColumn to LookupBody; distinct 403 message (not "try again"); contact too-short flag. Then conformance host (after 013 commits) + publish size. (2) Start 027 (opus) now — its files don't overlap 013/025. (3) On 013 review: fix round if F, commit 013. (4) Commit 025 after fixes. (5) 024 after 025 commits; 028 after 027. |
+| **Next Action** | On each agent report: adversarial review (024: two opus passes — caller path; 028: two opus passes — auth), fix round, full ArchTests, commit separately. Record wave 3 size in decisions.md. Then 044 (card confirm, sonnet; check it needs 024/042 contracts), 026 (after 024), 042 (after 024), 029 (after 024/028). |
 ### Owner decisions 2026-12-13 (all in notes/decisions.md)
 - Guard edits for 041/022 approved; 021 option A done (no model output / file names in pre-fill logs); MCP memory = measure at 039 (#4242).
-- Owner approves 013/024/025 in mcp-r2's place; 027 wizard `` write -> BFF call (ADR-002 path C).
+- Owner approves 013/024/025 in mcp-r2's place; 027 wizard `$ref` write -> BFF call (ADR-002 path C).
 
 ### Open
 - #4249 (UploadSmallAsync logs file names) needs owner decision before 026/043.
