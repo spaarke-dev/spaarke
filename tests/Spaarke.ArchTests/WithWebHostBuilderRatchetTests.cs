@@ -172,9 +172,6 @@ public sealed class WithWebHostBuilderRatchetTests
 
 
 
-        // Reason: SaveAVersionAsync(caller) swaps ICallerSystemUserResolver with a derived host per call (P3).
-        // Citation: ADR-038 Amendment A1; spec FR-12.
-        ["tests/integration/data-mutation/DocumentModifiedByPerson/DocumentModifierPersonToleranceTests.cs"] = (1, "034"),
 
         // Reason: OfficeHost(..) builds a derived quick-create host with per-test doubles and logs (P3).
         // Citation: ADR-038 Amendment A1; spec FR-12.
@@ -204,8 +201,9 @@ public sealed class WithWebHostBuilderRatchetTests
 
 
 
-        // Reason: CommunicationSend_..._StaysWithinItsCallBudget derives a host per test to count the send route's boundary calls (P3);
-        // added on master by bff-performance-r1 task 021 (082b6dc7c7) while Phase 0 was open.
+        // Reason: the class's only BFF host (not FR-05, needs no exception): CommunicationSend_..._StaysWithinItsCallBudget derives it with WithWebHostBuilder from the sealed CommunicationRecordAuthorizationHost (no shared mode)
+        // to count the send route's boundary calls: a budget is the calls ONE request makes on a host that has served nothing before it (no warm cache).
+        // Added on master by bff-performance-r1 task 021 (082b6dc7c7) while Phase 0 was open; task 034 stopped the class building the fixture's host as well.
         // Citation: ADR-038 Amendment A1; spec FR-12.
         ["tests/integration/data-mutation/RouteBudgets/RouteCallBudgetTests.cs"] = (1, "034"),
 

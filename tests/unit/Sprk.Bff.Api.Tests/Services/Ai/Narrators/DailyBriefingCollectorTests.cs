@@ -648,6 +648,88 @@ public sealed class DailyBriefingCollectorTests
         project.RegardingId.Should().Be(ProjectId1.ToString());
     }
 
+    // ─────────────────────────────────────────────────────────────────────────
+    // spaarkeai-word-add-in-r1 task 162b: a readable row filed to a matter the caller cannot read
+    // ─────────────────────────────────────────────────────────────────────────
+
+    private const string UnreadableMatterName = "Secret Matter P";
+
+    /// <summary>
+    /// The caller may read DocId2 (for example a copy of a secure document, readable through the secure record's mirror) and the
+    /// event regarding MatterId1, but not MatterId2, the matter DocId2 is filed to. The rows still carry MatterId2's formatted
+    /// name, as Dataverse returns a lookup's name whatever the caller's rights on its target.
+    /// </summary>
+    private static (FakeCallerQuery Query, Dictionary<string, Guid[]> Sets) ACopyFiledToAMatterTheCallerCannotRead()
+    {
+        var query = new FakeCallerQuery();
+        query.Add("sprk_documents", DocumentRow(DocId2, "Contract (copy).docx", MatterId2, UnreadableMatterName), DocId2);
+        query.Add("sprk_events", EventRow(EventId1, "Task A", MatterId1, "Matter Alpha"), EventId1, MatterId1);
+        query.Add("sprk_matters", MatterRow(MatterId1, "Matter Alpha"), MatterId1);
+        // No sprk_matters row for MatterId2: the caller-context read of it returns nothing.
+        var sets = new Dictionary<string, Guid[]>
+        {
+            ["sprk_event"] = new[] { EventId1 },
+            ["sprk_matter"] = new[] { MatterId1 },
+            ["sprk_document"] = new[] { DocId2 },
+        };
+        return (query, sets);
+    }
+
+    [Fact]
+    public async Task CollectAsync_ARowFiledToAMatterTheCallerCannotRead_TheMattersNameAndLinkAreWithheld()
+    {
+        var (query, sets) = ACopyFiledToAMatterTheCallerCannotRead();
+
+        var request = await Sut(query, PeopleResolver(sets))
+            .CollectAsync(SystemUserId, DailyBriefingCollector.BriefingWindowOptions.Default, CancellationToken.None);
+
+        var document = request.Channels.Single(c => c.Category == "documents").Items.Single();
+        document.Id.Should().Be(DocId2.ToString(), "the row itself is readable and still listed");
+        document.RegardingName.Should().BeEmpty();
+        document.RegardingId.Should().BeEmpty("no link to a matter the caller cannot open");
+        document.SourceEntityType.Should().Be("sprk_document", "the bullet falls back to the document's own link");
+        JsonSerializer.Serialize(request).Should().NotContain(UnreadableMatterName, "the name reaches neither the widget nor the narrator");
+        JsonSerializer.Serialize(request).Should().NotContain(MatterId2.ToString());
+        request.FailedChannels.Should().BeEmpty("a withheld name is a correct answer, not a failure");
+        query.Calls.Should().Contain(c => c.EntitySet == "sprk_matters" && c.Query.Contains(MatterId2.ToString())
+                                          && c.Caller == SystemUserId, "the matter is asked about as the caller");
+    }
+
+    [Fact]
+    public async Task CollectAsync_ARowFiledToAMatterTheCallerCanRead_KeepsTheMattersNameAndLink()
+    {
+        var (query, sets) = ACopyFiledToAMatterTheCallerCannotRead();
+
+        var request = await Sut(query, PeopleResolver(sets))
+            .CollectAsync(SystemUserId, DailyBriefingCollector.BriefingWindowOptions.Default, CancellationToken.None);
+
+        var task = request.Channels.Single(c => c.Category == "upcoming-tasks").Items.Single();
+        task.RegardingName.Should().Be("Matter Alpha");
+        task.RegardingId.Should().Be(MatterId1.ToString());
+        task.RegardingEntityType.Should().Be("sprk_matter");
+    }
+
+    [Fact]
+    public async Task CollectAsync_TheMatterReadCheckFails_EveryOtherMattersNameIsWithheld_NoChannelFails()
+    {
+        var (probe, sets) = ACopyFiledToAMatterTheCallerCannotRead();
+        await Sut(probe, PeopleResolver(sets))
+            .CollectAsync(SystemUserId, DailyBriefingCollector.BriefingWindowOptions.Default, CancellationToken.None);
+        var (query, _) = ACopyFiledToAMatterTheCallerCannotRead();
+        query.FailOnCallNumber = probe.Calls.Count; // the read check is the collector's last read
+
+        var request = await Sut(query, PeopleResolver(sets))
+            .CollectAsync(SystemUserId, DailyBriefingCollector.BriefingWindowOptions.Default, CancellationToken.None);
+
+        query.Calls[^1].EntitySet.Should().Be("sprk_matters", "the failed call is the read check");
+        request.Channels.Where(c => c.Category is "documents" or "upcoming-tasks").SelectMany(c => c.Items)
+            .Should().HaveCount(2).And.OnlyContain(i => i.RegardingName == string.Empty && i.RegardingId == string.Empty,
+                "an unanswered check withholds every name (fail closed)");
+        var matter = request.Channels.Single(c => c.Category == "matters").Items.Single();
+        matter.RegardingName.Should().Be("Matter Alpha", "a matter item is its own row, already read as the caller");
+        request.FailedChannels.Should().BeEmpty();
+    }
+
     [Fact]
     public async Task CollectAsync_WithEmptySystemUserId_Throws()
     {

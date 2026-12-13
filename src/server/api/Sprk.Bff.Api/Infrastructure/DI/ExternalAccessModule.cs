@@ -68,6 +68,22 @@ public static class ExternalAccessModule
         // config/external-record-documents.gridconfiguration.json, created by scripts/Apply-ExternalRecordDocumentsGridConfiguration.ps1.
         // Its rows come from the record route, not this module's fetch, so no scope, column or route change goes with it.
         Guid.Parse("286be8b4-f96f-4d5a-b1d5-82fd83ca9693"), // External record documents
+        // spaarke-SPA-external-access-platform-r4 D-25 (#2960): the record template's Invoices list (Project and Matter), a NEW grid
+        // configuration row (not 3ff4102c, which also backs the workspace Invoices widget). Defined in
+        // config/external-record-invoices.gridconfiguration.json, created by scripts/Apply-ExternalRecordInvoicesGridConfiguration.ps1.
+        // Its rows come from the same module read the list always used (POST /fetch on sprk_invoice, filtered by the record's
+        // lookup), not from this configuration's FetchXML, so no scope, column or route change goes with it.
+        Guid.Parse("5697ed77-9be7-431d-b786-ee03d2040e7d"), // External record invoices
+        // spaarke-SPA-external-access-platform-r4 D-25 (#2960): the record template's Events list (Project, Matter, Work Assignment),
+        // a NEW grid configuration row. Defined in config/external-record-events.gridconfiguration.json, created by
+        // scripts/Apply-ExternalRecordEventsGridConfiguration.ps1. Its rows come from the events route (ExternalEventDto) and its
+        // column metadata from the SPA, not from this module system, so no scope, column or route change goes with it.
+        Guid.Parse("2783b41c-d54c-43e2-82f4-52d2d18ca5fa"), // External record events
+        // spaarke-SPA-external-access-platform-r4 D-25 (#2960): the Invoice record's Files list, a NEW grid configuration row.
+        // Defined in config/external-invoice-files.gridconfiguration.json, created by
+        // scripts/Apply-ExternalInvoiceFilesGridConfiguration.ps1. Its rows come from the invoice files route
+        // (ExternalInvoiceFileItem) and its column metadata from the SPA, so no scope, column or route change goes with it.
+        Guid.Parse("885658af-2ab9-4bd2-be7b-df002ca214b8"), // External invoice files
     };
 
     /// <summary>

@@ -30,7 +30,9 @@ vi.mock('@spaarke/ui-components/utils/themeStorage', () => ({
   resolveCodePageTheme: () => null,
   setupCodePageThemeListener: () => () => undefined,
 }));
-vi.mock('../src/services/gridDataverseClient', () => ({ gridDataverseClient: {} }));
+// The record Invoices list is the REAL shared grid (D-25, #2960) on the committed configuration, so the grid's configuration
+// and metadata come from the harness client; every other grid (the Invoices widget) is the stand-in below.
+vi.mock('../src/services/gridDataverseClient', async () => (await import('./documentsGridHarness')).gridClientModule());
 
 interface SeenGridProps {
   configId: string;
@@ -39,11 +41,12 @@ interface SeenGridProps {
 const seenGrids: SeenGridProps[] = [];
 vi.mock('../src/widgets/ExternalDataGrid', async () => {
   const R = await import('react');
+  const { documentsGridOr } = await import('./documentsGridHarness');
   return {
-    ExternalDataGrid: (props: SeenGridProps) => {
+    ExternalDataGrid: await documentsGridOr((props: SeenGridProps) => {
       seenGrids.push(props);
       return R.createElement('div', { 'data-testid': 'fake-grid' });
-    },
+    }),
   };
 });
 
@@ -178,6 +181,14 @@ describe('reviewDetailOf — the one gate', () => {
 // (a) The Invoices grid column
 // ---------------------------------------------------------------------------
 
+/** The text a host-drawn grid cell shows: '' for no cell, else the full text its truncated cell carries (R4 D-25 review F1). */
+const cellTextOf = (node: unknown): unknown => {
+  if (!React.isValidElement(node)) return node;
+  // The cell is a test-id host around the grid's truncated cell, which carries the full text.
+  const inner = (node.props as { children?: React.ReactElement<{ text?: string }> }).children;
+  return inner?.props.text;
+};
+
 describe('render point (a) — the Invoices grid column', () => {
   beforeEach(() => {
     seenGrids.length = 0;
@@ -187,7 +198,7 @@ describe('render point (a) — the Invoices grid column', () => {
     const renderer = INVOICE_GRID_OVERRIDES?.columnRenderers?.[REVIEW_DETAIL_COLUMN];
     expect(typeof renderer).toBe('function');
     for (const option of OPTIONS) {
-      expect(renderer?.(option.value, invoiceRow(IN_REVIEW, option.value))).toBe(option.text);
+      expect(cellTextOf(renderer?.(option.value, invoiceRow(IN_REVIEW, option.value)))).toBe(option.text);
     }
     expect(renderer?.(null, invoiceRow(IN_REVIEW, null))).toBe('');
     expect(renderer?.(PAID, invoiceRow(PAID, TERMS.value))).toBe('');
@@ -236,11 +247,24 @@ async function renderInvoicesSection(rows: Array<Record<string, unknown>>): Prom
       <InvoicesSection {...sectionContext} />
     </FluentProvider>
   );
-  return screen.findByTestId('record-detail-invoices').then(async list => {
-    await waitFor(() => expect(within(list).queryByText(/Loading invoices/)).toBeNull());
-    return list;
-  });
+  const list = await screen.findByTestId('record-detail-invoices');
+  // The list is the grid: wait for its read, then for it to draw its rows (or its empty state).
+  await waitFor(() => expect(h.bffApiCall).toHaveBeenCalled(), { timeout: 15000 });
+  await waitFor(
+    () =>
+      expect(
+        list.querySelector('[role="row"] button') !== null || within(list).queryByText('No invoices') !== null
+      ).toBe(true),
+    { timeout: 15000 }
+  );
+  return list;
 }
+
+/** The text of one invoice's grid row, by its Invoice cell (the number). */
+const invoiceRowText = (list: HTMLElement, label: string): string => {
+  const link = within(list).getByRole('button', { name: label });
+  return link.closest('[role="row"]')?.textContent ?? '';
+};
 
 describe('render point (b) — the record Invoices section', () => {
   beforeEach(() => {
@@ -264,8 +288,12 @@ describe('render point (b) — the record Invoices section', () => {
       invoiceRow(IN_REVIEW, option.value, { sprk_invoiceid: guid(600 + i), sprk_invoicenumber: `INV-${i + 1}` })
     );
     const list = await renderInvoicesSection(rows);
+    // The Review detail cell is its own column, after Status: the row reads "INV-n", "In Review", then the approved text.
     for (const [i, option] of OPTIONS.entries()) {
-      expect(within(list).getByText(new RegExp(`In Review · ${option.text}`)), `row ${i}`).toBeTruthy();
+      const text = invoiceRowText(list, `INV-${i + 1}`);
+      expect(text, `row ${i}`).toContain('In Review');
+      expect(text, `row ${i}`).toContain(option.text);
+      expect(text.indexOf('In Review'), `row ${i}`).toBeLessThan(text.indexOf(option.text));
     }
   });
 
@@ -284,8 +312,8 @@ describe('render point (b) — the record Invoices section', () => {
       invoiceRow(IN_REVIEW, 659490009, { sprk_invoiceid: guid(800), sprk_invoicenumber: 'INV-U' }),
       invoiceRow(IN_REVIEW, null, { sprk_invoiceid: guid(801), sprk_invoicenumber: 'INV-B' }),
     ]);
-    // The meta is the status and the (absent) amount only: "In Review · —", with no review detail between them.
-    expect(within(list).getAllByText('In Review · —')).toHaveLength(2);
+    // Both rows show their status and no review detail.
+    for (const label of ['INV-U', 'INV-B']) expect(invoiceRowText(list, label)).toContain('In Review');
     for (const option of OPTIONS) expect(list.textContent ?? '').not.toContain(option.text);
     expect(list.textContent ?? '').not.toContain(REVIEWING);
   });
@@ -522,7 +550,7 @@ describe('the module fetch SDK object shape ({ value, extensionData })', () => {
 
   it('(a) the grid cell shows the label from an SDK-shaped row, and blank for Paid', () => {
     const renderer = INVOICE_GRID_OVERRIDES?.columnRenderers?.[REVIEW_DETAIL_COLUMN];
-    expect(renderer?.(sdk(TERMS.value), invoiceRow(sdk(IN_REVIEW), sdk(TERMS.value)))).toBe(TERMS.text);
+    expect(cellTextOf(renderer?.(sdk(TERMS.value), invoiceRow(sdk(IN_REVIEW), sdk(TERMS.value))))).toBe(TERMS.text);
     expect(renderer?.(sdk(null), invoiceRow(sdk(IN_REVIEW), sdk(null)))).toBe('');
     expect(renderer?.(sdk(FIRM.value), invoiceRow(sdk(PAID), sdk(FIRM.value)))).toBe('');
     expect(reviewDetailCellText(invoiceRow(sdk(IN_REVIEW), sdk(UNCHECKED.value)))).toBe(UNCHECKED.text);
@@ -534,7 +562,9 @@ describe('the module fetch SDK object shape ({ value, extensionData })', () => {
       invoiceRow(sdk(IN_REVIEW), sdk(TERMS.value), { sprk_invoiceid: guid(900), sprk_invoicenumber: 'INV-R' }),
       invoiceRow(sdk(PAID), sdk(FIRM.value), { sprk_invoiceid: guid(901), sprk_invoicenumber: 'INV-P' }),
     ]);
-    expect(within(list).getByText(new RegExp(`In Review · ${TERMS.text}`))).toBeTruthy();
+    expect(invoiceRowText(list, 'INV-R')).toContain('In Review');
+    expect(invoiceRowText(list, 'INV-R')).toContain(TERMS.text);
+    expect(invoiceRowText(list, 'INV-P')).toContain('Paid');
     expect(list.textContent ?? '').not.toContain(FIRM.text);
     expect(list.textContent ?? '').not.toContain(REVIEWING);
   });

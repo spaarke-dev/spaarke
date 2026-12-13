@@ -13,6 +13,7 @@ using Sprk.Bff.Api.Services.Dataverse;
 using Sprk.Bff.Api.Tests.Api.Office;
 using Sprk.Bff.Api.Tests.Shared.Office;
 using Sprk.Bff.Api.Tests.TestInfrastructure;
+using Sprk.Bff.Api.Tests.TestInfrastructure.SharedHost;
 using Xunit;
 using EntityReference = Microsoft.Xrm.Sdk.EntityReference;
 
@@ -43,7 +44,34 @@ namespace Sprk.Bff.Api.Tests.Integration.DataMutation.RecordOwnership;
 /// </remarks>
 [Trait("status", "new")]
 public class OfficeRecordOwnershipTests
+    : SharedHostTest<OfficeVersionSaveSharedHost>,
+        IClassFixture<OfficeVersionSaveSharedHost>,
+        IClassFixture<TodoRegardingSharedHost>
 {
+    // bff-test-host-sharing-r1 task 034: one host per factory, not one per test. The class drives two Office factories whose
+    // boundary doubles differ (the version-save world's Dataverse, SPE and queue; the To Do host's caller Dataverse, field-mapping
+    // writer and capture), so each keeps its own host: the save tests share Fixture (a fresh world per test), the To Do tests share
+    // _todo. Each fixture starts every test from the defaults a new factory had (fresh ownership double, empty caches).
+    private readonly TodoRegardingSharedHost _todo;
+
+    public OfficeRecordOwnershipTests(OfficeVersionSaveSharedHost saveHost, TodoRegardingSharedHost todoHost)
+        : base(saveHost)
+    {
+        _todo = todoHost;
+        try
+        {
+            todoHost.SharedHost.BeginTest(GetType().FullName);
+        }
+        catch
+        {
+            // xUnit never disposes an instance whose constructor threw: do not leave the first fixture's test open.
+            saveHost.SharedHost.EndTest();
+            throw;
+        }
+    }
+
+    protected override void OnTestEnd() => _todo.SharedHost.EndTest();
+
     private const string SaveContainer = "b!test-office-save-drive";
 
     private static readonly byte[] Docx = MinimalDocx.Create("owned draft");
@@ -59,8 +87,8 @@ public class OfficeRecordOwnershipTests
     [Fact]
     public async Task Save_FiledToARecord_OwnsTheNewDocumentByThatRecordsTeam_AndHandsTheSameTeamToTheWorker()
     {
-        var world = new OfficeVersionSaveWorld();
-        using var factory = new OfficeVersionSaveTestWebAppFactory(world);
+        var world = Fixture.UseNewWorld();
+        var factory = Fixture;
         var matterId = Guid.NewGuid();
         var client = factory.CreateClient();
         client.DefaultRequestHeaders.Add("X-Test-Oid", SavingUserOid.ToString()); // a real (GUID) object id, as in production
@@ -97,8 +125,8 @@ public class OfficeRecordOwnershipTests
     public async Task Save_FiledToNothing_AsksForTheCallersBusinessUnitTeam_WithNoTarget()
     {
         // The Word ribbon quick-save and every pane save with no "Related to" — the save spine's mainline (task 065).
-        var world = new OfficeVersionSaveWorld();
-        using var factory = new OfficeVersionSaveTestWebAppFactory(world);
+        var world = Fixture.UseNewWorld();
+        var factory = Fixture;
 
         var response = await factory.CreateClient().PostAsJsonAsync("/api/office/save", new SaveRequest
         {
@@ -114,8 +142,8 @@ public class OfficeRecordOwnershipTests
     [Fact]
     public async Task Save_WhenNoOwnerTeamResolves_Returns403Office022_AndWritesNothing()
     {
-        var world = new OfficeVersionSaveWorld();
-        using var factory = new OfficeVersionSaveTestWebAppFactory(world);
+        var world = Fixture.UseNewWorld();
+        var factory = Fixture;
         factory.Ownership.TeamId = null;
 
         var response = await factory.CreateClient().PostAsJsonAsync("/api/office/save", new SaveRequest
@@ -137,8 +165,8 @@ public class OfficeRecordOwnershipTests
     [InlineData(true)]
     public async Task Save_RefusedBecauseTheEmailsFilingCannotBeRead_SaysSo(bool filedToARecord)
     {
-        var world = new OfficeVersionSaveWorld();
-        using var factory = new OfficeVersionSaveTestWebAppFactory(world);
+        var world = Fixture.UseNewWorld();
+        var factory = Fixture;
         factory.Ownership.TeamId = null;
         factory.Ownership.RefusalCode = RecordOwnerRefusal.CommunicationFilingUnresolved;
 
@@ -162,8 +190,8 @@ public class OfficeRecordOwnershipTests
     [InlineData(true, "This item could not be assigned an owner from the record it is filed to, so it was not saved. Check that the record still exists and that you can open it.")]
     public async Task Save_RefusedForAnyOtherOwnerReason_KeepsItsMessage(bool filedToARecord, string expected)
     {
-        var world = new OfficeVersionSaveWorld();
-        using var factory = new OfficeVersionSaveTestWebAppFactory(world);
+        var world = Fixture.UseNewWorld();
+        var factory = Fixture;
         factory.Ownership.TeamId = null;
         factory.Ownership.RefusalCode = filedToARecord ? RecordOwnerRefusal.ParentUnresolved : RecordOwnerRefusal.NoDefaultOwnerTeam;
 
@@ -183,8 +211,8 @@ public class OfficeRecordOwnershipTests
     {
         // A version save writes a new SPE version of an EXISTING document and creates no row, so its row keeps the
         // owner it has. Proven by making every ownership answer a refusal: the version save must not notice.
-        var world = new OfficeVersionSaveWorld();
-        using var factory = new OfficeVersionSaveTestWebAppFactory(world);
+        var world = Fixture.UseNewWorld();
+        var factory = Fixture;
         var (documentId, _) = world.SeedDocument(SaveContainer, "Brief.docx", MinimalDocx.Create("v1"));
         factory.Ownership.TeamId = null;
 
@@ -203,7 +231,7 @@ public class OfficeRecordOwnershipTests
     [Fact]
     public async Task CreateTodo_WithARecordAndADocument_IsOwnedByTheRecordsTeam_NotTheDocuments()
     {
-        using var factory = new TodoRegardingTestWebAppFactory();
+        var factory = _todo;
         var matterId = Guid.NewGuid();
         var client = factory.CreateClient();
         client.DefaultRequestHeaders.Add("X-Test-Oid", SavingUserOid.ToString()); // a real (GUID) object id, as in production
@@ -238,7 +266,7 @@ public class OfficeRecordOwnershipTests
     [Fact]
     public async Task CreateTodo_WithOnlyADocument_IsOwnedByTheDocumentsTeam()
     {
-        using var factory = new TodoRegardingTestWebAppFactory();
+        var factory = _todo;
         var documentId = Guid.NewGuid();
 
         var response = await factory.CreateClient().PostAsJsonAsync("/api/office/todo", new CreateTodoRequest
@@ -261,7 +289,7 @@ public class OfficeRecordOwnershipTests
     [Fact]
     public async Task CreateTodo_WhenNoOwnerTeamResolves_Returns403Office022_AndCreatesNothing()
     {
-        using var factory = new TodoRegardingTestWebAppFactory();
+        var factory = _todo;
         factory.Ownership.TeamId = null;
 
         var response = await factory.CreateClient().PostAsJsonAsync("/api/office/todo", new CreateTodoRequest
@@ -289,7 +317,7 @@ public class OfficeRecordOwnershipTests
     [Fact]
     public async Task CreateTodo_NoAssignee_DefaultsSprkAssignedToToTheCallersLinkedContact_OwnerTeamUnchanged()
     {
-        using var factory = new TodoRegardingTestWebAppFactory();
+        var factory = _todo;
         var callerSystemUserId = Guid.NewGuid();
         var callerContactId = Guid.NewGuid();
         var matterId = Guid.NewGuid();
@@ -322,7 +350,7 @@ public class OfficeRecordOwnershipTests
     [Fact]
     public async Task CreateTodo_ExplicitAssignee_IsNeverOverriddenByTheCallersContact()
     {
-        using var factory = new TodoRegardingTestWebAppFactory();
+        var factory = _todo;
         var callerSystemUserId = Guid.NewGuid();
         var callerContactId = Guid.NewGuid();
         var explicitAssigneeContactId = Guid.NewGuid();
@@ -354,7 +382,7 @@ public class OfficeRecordOwnershipTests
     [Fact]
     public async Task CreateTodo_NoAssigneeAndNoLinkedContact_StillCreates_WithNoAssignedTo_AndLogsAWarning()
     {
-        using var factory = new TodoRegardingTestWebAppFactory();
+        var factory = _todo;
         var callerSystemUserId = Guid.NewGuid();
 
         factory.CallerResolver
@@ -391,7 +419,7 @@ public class OfficeRecordOwnershipTests
     {
         // The caller HAS a linked contact, but may not AppendTo it: the service drops the post-mapping default with a warning
         // and the To Do is created without an assignee. The log must not claim the caller has no linked contact.
-        using var factory = new TodoRegardingTestWebAppFactory();
+        var factory = _todo;
         var callerSystemUserId = Guid.NewGuid();
         var callerContactId = Guid.NewGuid();
         factory.RecordCreation.CallerDataverse.NoAppendTo.Add(("contact", callerContactId));
