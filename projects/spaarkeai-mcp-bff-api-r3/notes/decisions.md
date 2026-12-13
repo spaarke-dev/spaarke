@@ -143,3 +143,7 @@ Fresh worktree at 1aefd237eb vs merge-base e919ae9070: 42.86 -> 42.95 MB (same a
 ## Task 024 publish size (2026-12-13)
 
 Fresh worktree at 77f2906eab vs merge-base e919ae9070: 42.86 -> 42.97 MB (+0.11 MB cumulative for the project; 024 adds about +0.02 MB over 028), 185 files each side, Compress-Archive Optimal; widget pages not built on either side. No vulnerable packages (024 notes).
+
+## #4249 — file names in upload logs (owner, 2026-12-13)
+
+Owner chose option A: `UploadSessionManager` (shared app-only upload path) stops writing the file name/path into log lines, exception messages and trace tags; it logs drive/container id, item id, size and extension instead. Applies to every caller (Console wizard, chat, Copilot), not only mcp-r3. Done inside task 026 with a sentinel test that the name appears in no log line, trace tag or exception message. Reason: legal file names often carry client and matter names, and these logs go to shared telemetry (NFR-05).
