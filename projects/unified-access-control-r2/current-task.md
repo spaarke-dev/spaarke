@@ -2,7 +2,7 @@
 
 > **Format:** CURRENT state only; rewrite at each checkpoint, keep ≤ 10 KB. Standing rules: project `CLAUDE.md`. Every ruling: `notes/decisions.md`. Private details: `~/.claude/projects/c--code-files-spaarke-wt-unified-access-control-r2/private-*.md` (none exist under the new account).
 
-> **Last Updated**: 2026-12-13 (uac-r2). **LIVE 82 6f3618bc63, GATE PASS** (started 06:48:10Z, gate to 07:18Z). Rollback = 81 e919ae9070 (C:/wtdep81). Gate query: `notes/gate-bff-dev.ps1 -Start <ISO>` (column `firstAt`; `first` and `last` are reserved in KQL).
+> **Last Updated**: 2026-12-13 (uac-r2). **LIVE 83 d05d1c3e10 (contracts-r2 + master 432693bf2f), GATE PASS** (started 21:14:03Z, second process start 21:16:33Z, gate to 21:46Z). Rollback = 82 6f3618bc63 (C:/wtdep82). Gate query: `notes/gate-bff-dev.ps1 -Start <ISO>` (column `firstAt`; `first` and `last` are reserved in KQL).
 >
 > **New-account environment:**
 > - az: device-code sign-in with `--tenant a221a95e-…`, `core.enable_broker_on_windows=false`, default subscription 484bc857 (dev).
@@ -16,7 +16,7 @@
 | Field | Value |
 |---|---|
 | **Mode** | Wrap-up, extended. uac-r2 is the access gate for peers and runs EVERY dev BFF deploy. A live action needs the owner's go IN THIS SESSION for an exact SHA; a relayed go is not a go. Agents never change app settings or Key Vault (names only). At most 2 agents; Opus for authorization work (two passes for auth). Don't merge other sessions' PRs (pass the owner's verbatim go to the owning session). ACME: provisioning-r1 runs every step; uac-r2 reviews only. |
-| **Live** | Dev BFF 6f3618bc63 (82). Rollback 81 (C:/wtdep81). C:/wtdep80 and older can go (Remove-WorktreeSafe). |
+| **Live** | Dev BFF d05d1c3e10 (83). Rollback 82 (C:/wtdep82). C:/wtdep81 and older can go (Remove-WorktreeSafe). Candidate 84 queue: #4261 78bfbeb4c2, #4263 19cf72f232; #4268 (407a) after the owner go in rules-engine and the #4168 role -Verify on dev. |
 | **NEXT ACTION** | 1) Run 407a pass 1 (Opus) when rules-engine sends its final head (it is folding in my rulings 1, 3 and 4; the base was cce984d557 on work/spaarke-rules-engine-r1-t407a), then pass 2. 2) Candidate 83 is on hold: owner said "If other projects are waiting on deploy 83 then proceed"; master since 82 has only #4248 (05aeab8523) as server code and nobody is waiting. Cut 83 when someone needs it or the next server change merges (likely #4240's PR or #3971). |
 
 ## Open owner questions
