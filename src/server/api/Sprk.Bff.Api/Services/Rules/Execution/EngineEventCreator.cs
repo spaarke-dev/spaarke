@@ -355,8 +355,27 @@ internal sealed class EngineEventCreator : IEngineEventCreator
     /// At most three calls (the source Action, the core record, one state query). Logs carry ids, slots and codes only (ADR-015). App-only.
     /// Cancellation propagates.
     /// </summary>
+    /// <param name="assignedToTaken">
+    /// Task 421 K3 (409b confirm; uac-r2 ruling 2026-12-13): <c>sprk_assignedto</c> already holds a person on the row, so it is not decided: no
+    /// fallback is computed or logged as blank. Only with a role map (the no-map path decides nothing else). The create never sets it.
+    /// </param>
     internal static async Task<IReadOnlyDictionary<TaskAssigneeSlot, Guid>> DecideAssigneesAsync(
-        IGenericEntityService dataverse, Guid sourceActionId, TaskAssigneeCodes? roles, ILogger logger, CancellationToken ct)
+        IGenericEntityService dataverse, Guid sourceActionId, TaskAssigneeCodes? roles, ILogger logger, CancellationToken ct, bool assignedToTaken = false) =>
+        (await DecideAssigneesReportingAsync(dataverse, sourceActionId, roles, logger, ct, assignedToTaken).ConfigureAwait(false)).Assignees;
+
+    /// <summary>Task 421 K3 (uac-r2 pass 1 F2): the source Action or its core record could not be read, so the mapped slots were not filled.</summary>
+    internal const string RoleReadFailedCode = "role_read_failed";
+
+    /// <summary>Task 421 K3 (uac-r2 pass 1 F2): the active-contact query failed, so no candidate could be assigned.</summary>
+    internal const string ContactStateReadFailedCode = "contact_state_read_failed";
+
+    /// <summary>
+    /// <see cref="DecideAssigneesAsync"/>, also saying when a FAULT left slots unfilled (<see cref="RoleReadFailedCode"/>,
+    /// <see cref="ContactStateReadFailedCode"/>; null otherwise), so the 409b confirm can carry the code out (uac-r2 pass 1 F2). The decision and the
+    /// logs are exactly <see cref="DecideAssigneesAsync"/>'s. The no-map path (task 404) reports nothing: <c>AssignedToDefaults</c> swallows its fault.
+    /// </summary>
+    internal static async Task<TaskAssigneeDecision> DecideAssigneesReportingAsync(
+        IGenericEntityService dataverse, Guid sourceActionId, TaskAssigneeCodes? roles, ILogger logger, CancellationToken ct, bool assignedToTaken = false)
     {
         ArgumentNullException.ThrowIfNull(dataverse);
         ArgumentNullException.ThrowIfNull(logger);
@@ -366,9 +385,9 @@ internal sealed class EngineEventCreator : IEngineEventCreator
         if (roles is null || TaskAssigneeRoles.Slots.All(s => roles.CodeOf(s.Slot) is null))
         {
             // No map: task 404, unchanged.
-            return await DecideAssigneeAsync(dataverse, sourceActionId, logger, ct).ConfigureAwait(false) is { } assignee
+            return new TaskAssigneeDecision(await DecideAssigneeAsync(dataverse, sourceActionId, logger, ct).ConfigureAwait(false) is { } assignee
                 ? new Dictionary<TaskAssigneeSlot, Guid> { [TaskAssigneeSlot.AssignedTo] = assignee }
-                : NoAssignees;
+                : NoAssignees, null);
         }
 
         var wanted = new List<(TaskAssigneeSlot Slot, string Code, string Column)>();
@@ -398,8 +417,8 @@ internal sealed class EngineEventCreator : IEngineEventCreator
         }
 
         // Task 404's precedence over the source Action row already read (null when that read failed): checked in the same state query.
-        var fallback = action is null ? null : AssignedToDefaults.ResponsibleContactOf(action);
-        var active = await ActiveContactsAsync(dataverse, [.. candidates.Select(c => c.Contact), .. fallback is { } f ? new[] { f } : []], logger, ct)
+        var fallback = action is null || assignedToTaken ? null : AssignedToDefaults.ResponsibleContactOf(action);
+        var (active, stateReadFailed) = await ActiveContactsAsync(dataverse, [.. candidates.Select(c => c.Contact), .. fallback is { } f ? new[] { f } : []], logger, ct)
             .ConfigureAwait(false);
         var picked = new Dictionary<TaskAssigneeSlot, Guid>();
         foreach (var (slot, code, contact) in candidates)
@@ -410,7 +429,7 @@ internal sealed class EngineEventCreator : IEngineEventCreator
                 logger.LogWarning("task_assignee_blank: sourceAction={ActionId} slot={Slot} role={Role} contact={ContactId} reason=contact_inactive_or_missing", sourceActionId, slot, code, contact);
         }
 
-        if (!picked.ContainsKey(TaskAssigneeSlot.AssignedTo))
+        if (!assignedToTaken && !picked.ContainsKey(TaskAssigneeSlot.AssignedTo))
         {
             if (fallback is { } contact && active.Contains(contact))
                 picked[TaskAssigneeSlot.AssignedTo] = contact;
@@ -421,7 +440,10 @@ internal sealed class EngineEventCreator : IEngineEventCreator
                     action is null ? "fallback_read_failed" : "no_person_to_name");
         }
 
-        return picked;
+        var notFilled = action is null || (record is null && wanted.Count > 0) ? RoleReadFailedCode
+            : stateReadFailed ? ContactStateReadFailedCode
+            : null;
+        return new TaskAssigneeDecision(picked, notFilled);
     }
 
     /// <summary>
@@ -481,13 +503,13 @@ internal sealed class EngineEventCreator : IEngineEventCreator
     /// <summary>
     /// Task 421: which of <paramref name="contacts"/> may be assigned (one query): ACTIVE contacts (<c>statecode</c> 0) whose external access
     /// was not removed (<see cref="ContactBindingDecision.ExternalAccessRemovedOnColumn"/> empty; uac-r2 pass 1 F1: a person removed through
-    /// <c>ExternalPersonRemovalService</c> stays active and stays in the parent's role column). Empty when the query failed (logged).
+    /// <c>ExternalPersonRemovalService</c> stays active and stays in the parent's role column). Empty, and Failed, when the query failed (logged).
     /// </summary>
-    private static async Task<IReadOnlySet<Guid>> ActiveContactsAsync(IGenericEntityService dataverse, IEnumerable<Guid> contacts, ILogger logger, CancellationToken ct)
+    private static async Task<(IReadOnlySet<Guid> Active, bool Failed)> ActiveContactsAsync(IGenericEntityService dataverse, IEnumerable<Guid> contacts, ILogger logger, CancellationToken ct)
     {
         var ids = contacts.Distinct().ToArray();
         if (ids.Length == 0)
-            return new HashSet<Guid>();
+            return (new HashSet<Guid>(), false);
 
         var query = new QueryExpression("contact") { ColumnSet = new ColumnSet("contactid") };
         query.Criteria.AddCondition("contactid", ConditionOperator.In, ids.Cast<object>().ToArray());
@@ -495,7 +517,7 @@ internal sealed class EngineEventCreator : IEngineEventCreator
         query.Criteria.AddCondition(ContactBindingDecision.ExternalAccessRemovedOnColumn, ConditionOperator.Null);
         try
         {
-            return (await dataverse.RetrieveMultipleAsync(query, ct).ConfigureAwait(false)).Entities.Select(e => e.Id).ToHashSet();
+            return ((await dataverse.RetrieveMultipleAsync(query, ct).ConfigureAwait(false)).Entities.Select(e => e.Id).ToHashSet(), false);
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)
         {
@@ -504,7 +526,7 @@ internal sealed class EngineEventCreator : IEngineEventCreator
         catch (Exception ex)
         {
             logger.LogWarning("task_assignee_state_read_failed: contacts={Count} error={Error}", ids.Length, ex.GetType().Name);
-            return new HashSet<Guid>();
+            return (new HashSet<Guid>(), true);
         }
     }
 
@@ -581,6 +603,12 @@ internal sealed class EngineEventCreator : IEngineEventCreator
             : null;
     }
 }
+
+/// <summary>
+/// Task 421 K3: who each slot goes to (<see cref="EngineEventCreator.DecideAssigneesAsync"/>), and the code of a fault that left slots unfilled
+/// (<see cref="EngineEventCreator.RoleReadFailedCode"/>, <see cref="EngineEventCreator.ContactStateReadFailedCode"/>), or null.
+/// </summary>
+internal sealed record TaskAssigneeDecision(IReadOnlyDictionary<TaskAssigneeSlot, Guid> Assignees, string? NotFilled);
 
 /// <summary>The row holding a claim: its id, the run that claimed it and its gate state.</summary>
 internal sealed record EngineClaimHolder(Guid EventId, string? RunId, int? ConfirmationState);

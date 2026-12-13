@@ -170,8 +170,12 @@ internal sealed partial class ClosureService
         }
 
         // (8a) Task 421 K3: the assignee map the create would have applied, under the settings version THIS run recorded (never the one in force now).
-        // A version that cannot be read leaves every slot blank with a code (421 K2); it never fails the confirmation and never guesses a map.
-        var (assigneeSettings, assigneesUnavailable) = await AssigneeSettingsOfRunAsync(itemId, settingsVersion, ct).ConfigureAwait(false);
+        // A version that cannot be read leaves every slot blank with a code (421 K2); it never fails the confirmation and never guesses a map. Only a Task is
+        // assigned, so nothing is read for a system Action.
+        var effect = CreateTaskHandler.EffectOf(intent);
+        var (assigneeSettings, assigneesUnavailable) = effect.IsTask
+            ? await AssigneeSettingsOfRunAsync(itemId, settingsVersion, ct).ConfigureAwait(false)
+            : (null, null);
         var assigneeRoles = assigneeSettings is null
             ? null
             : TaskAssigneeRoles.Effective(intent.TypeCode, intent.Rule.RuleKey, intent.Assignees, assigneeSettings);
@@ -188,7 +192,7 @@ internal sealed partial class ClosureService
             itemId,
             new EngineEventStamp(Text(item, EngineEventColumns.RuleKey)!, Text(item, EngineEventColumns.RuleVersion)!,
                 Text(item, EngineEventColumns.ReleaseId)!, Text(item, EngineEventColumns.ContentHash)!),
-            action, CreateTaskHandler.EffectOf(intent), confirmer)
+            action, effect, confirmer)
         {
             AssigneeRoles = assigneeRoles,
             AssigneesUnavailable = assigneesUnavailable,
@@ -197,6 +201,14 @@ internal sealed partial class ClosureService
         switch (written.Outcome)
         {
             case EngineEventWriteOutcome.Written:
+                // uac-r2 ruling (421 K3-a): a Task confirmed with its slots unfilled is never silent: the answer carries the code, and the event is counted.
+                var confirmed = new TaskConfirmResponse(itemId, nameof(EngineConfirmationState.Confirmed), Repeated: false, AssigneesNotFilled: written.AssigneesNotFilled);
+                if (written.AssigneesNotFilled is { } notFilled)
+                {
+                    _logger.LogWarning(RulesClosureEvents.ConfirmAssigneesNotFilled,
+                        "[RULES-CONFIRM] Item {ItemId} confirmed into its Task with its assignee slots NOT filled ({Code}).", itemId, notFilled);
+                }
+
                 try
                 {
                     await _runs.CompleteConfirmationAsync(opened, ct).ConfigureAwait(false);
@@ -206,11 +218,11 @@ internal sealed partial class ClosureService
                     // uac-r2 pass 2 F1: the Task IS confirmed. Answering 503 would make the retry a Repeated no-op and the confirmer would stay unrecorded for good,
                     // silently; so answer Ok, leave the record InProgress (it never answers: fail closed), and say so loudly.
                     _logger.LogError("[RULES-CONFIRM] Item {ItemId}: confirmed, confirmer not recorded ({ExceptionType}).", itemId, ex.GetType().Name);
-                    return ConfirmResult.Ok(new TaskConfirmResponse(itemId, nameof(EngineConfirmationState.Confirmed), Repeated: false));
+                    return ConfirmResult.Ok(confirmed);
                 }
 
                 _logger.LogInformation("[RULES-CONFIRM] Item {ItemId} confirmed into its Task.", itemId);
-                return ConfirmResult.Ok(new TaskConfirmResponse(itemId, nameof(EngineConfirmationState.Confirmed), Repeated: false));
+                return ConfirmResult.Ok(confirmed);
             case EngineEventWriteOutcome.NotFound:
                 return ConfirmResult.Refused(ClosureRefusal.NotFound);
             case EngineEventWriteOutcome.Conflict:

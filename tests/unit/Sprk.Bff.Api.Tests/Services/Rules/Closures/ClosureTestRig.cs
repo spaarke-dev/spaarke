@@ -236,6 +236,9 @@ internal sealed class ClosureTestRig
     /// <summary>Every contact-state query asked.</summary>
     public List<QueryExpression> ContactQueries { get; } = [];
 
+    /// <summary>While set, the active-contact query times out.</summary>
+    public bool FailContactQueries { get; set; }
+
     /// <summary>When set, a by-id read of the held item returns only the columns it asks for, as Dataverse does.</summary>
     public bool ProjectHeldItemReads { get; set; }
 
@@ -527,6 +530,8 @@ internal sealed class ClosureTestRig
         {
             // Task 421's state query: the asked ids that are active; a removed person is left out only when the query asks for the marker to be empty.
             ContactQueries.Add(query);
+            if (FailContactQueries)
+                throw new TimeoutException("the contact state query timed out");
             var asked = query.Criteria.Conditions.Single(c => c.AttributeName == "contactid").Values.Cast<Guid>();
             var activeOnly = query.Criteria.Conditions.Any(c => c.AttributeName == "statecode" && c.Operator == ConditionOperator.Equal && Equals(c.Values.Single(), 0));
             var unmarkedOnly = query.Criteria.Conditions.Any(c =>

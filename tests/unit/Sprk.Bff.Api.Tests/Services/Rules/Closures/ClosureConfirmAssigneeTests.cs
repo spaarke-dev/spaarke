@@ -1,3 +1,4 @@
+using System.Text.Json;
 using System.Text.Json.Nodes;
 using FluentAssertions;
 using Microsoft.Extensions.Logging;
@@ -32,10 +33,12 @@ public sealed class ClosureConfirmAssigneeTests
 
     private readonly ClosureTestRig _rig = new();
     private readonly CapturingLogger<EngineEventWriter> _writerLog = new();
+    private readonly CapturingLogger<ClosureService> _serviceLog = new();
 
     public ClosureConfirmAssigneeTests()
     {
         _rig.WriterLogger = _writerLog;
+        _rig.ServiceLogger = _serviceLog;
         _rig.ActionRoles["sprk_assignedattorney1"] = Attorney1;
         _rig.ActionRoles["sprk_assignedattorney2"] = Attorney2;
         _rig.ActionRoles["sprk_assignedparalegal1"] = Paralegal1;
@@ -58,12 +61,17 @@ public sealed class ClosureConfirmAssigneeTests
     private async Task<ConfirmResult> ConfirmAsync() =>
         await _rig.Service().ConfirmAsync(ClosureTestRig.HeldItem, ClosureTestRig.ConfirmRequest(), ClosureTestRig.Person, CancellationToken.None);
 
-    private void ConfirmedInOneWrite(ConfirmResult result)
+    /// <summary>
+    /// Confirmed in one write. <paramref name="notFilled"/>: the code the answer must carry when the slots were NOT filled (uac-r2 ruling, 421 K3-a), and
+    /// then the counted event is logged exactly once; null (must-not-fire): the answer carries no code and the event is never logged.
+    /// </summary>
+    private void ConfirmedInOneWrite(ConfirmResult result, string? notFilled = null)
     {
         result.Refusal.Should().BeNull("assignment never fails the confirmation");
-        result.Value.Should().Be(new TaskConfirmResponse(ClosureTestRig.HeldItem, "Confirmed", Repeated: false));
+        result.Value.Should().Be(new TaskConfirmResponse(ClosureTestRig.HeldItem, "Confirmed", Repeated: false, AssigneesNotFilled: notFilled));
         _rig.Writes.Should().ContainSingle("the slots ride on the confirmation's one conditional write");
         Held.GetAttributeValue<OptionSetValue>(EngineEventColumns.ConfirmationState)!.Value.Should().Be((int)EngineConfirmationState.Confirmed);
+        _serviceLog.Count(RulesClosureEvents.ConfirmAssigneesNotFilled).Should().Be(notFilled is null ? 0 : 1);
     }
 
     /// <summary>Two settings versions whose Task-type override maps Assigned To 1 differently; version 2 is in force.</summary>
@@ -163,12 +171,12 @@ public sealed class ClosureConfirmAssigneeTests
 
     // ── faults: blank with a code, the confirmation goes on (421 K2) ──
 
-    [Fact(DisplayName = "421 K3: a failed role read leaves the slots blank with a coded warning; the item is still confirmed")]
+    [Fact(DisplayName = "421 K3 (uac-r2 pass 1 F2): a failed role read leaves the slots blank; the answer carries role_read_failed, the event is counted, the log is coded; still confirmed")]
     public async Task ARoleReadFault_LeavesTheSlotsBlank_Coded()
     {
         _rig.FailRoleReads = true;
 
-        ConfirmedInOneWrite(await ConfirmAsync());
+        ConfirmedInOneWrite(await ConfirmAsync(), notFilled: EngineEventCreator.RoleReadFailedCode);
 
         Slot("sprk_assignedto").Should().BeNull();
         Slot("sprk_assignedto1").Should().BeNull();
@@ -177,7 +185,37 @@ public sealed class ClosureConfirmAssigneeTests
             .And.Contain(m => m.Contains("reason=role_read_failed") && m.Contains("slot=AssignedTo1"));
     }
 
-    [Theory(DisplayName = "421 K3: when the run's settings version cannot be read, no slot is filled (never a map the run did not use); coded; still confirmed")]
+    [Fact(DisplayName = "421 K3 (uac-r2 pass 1 F2): a failed active-contact query assigns nobody; the answer carries contact_state_read_failed, the event is counted; still confirmed")]
+    public async Task AContactStateFault_AssignsNobody_Coded()
+    {
+        _rig.FailContactQueries = true;
+
+        ConfirmedInOneWrite(await ConfirmAsync(), notFilled: EngineEventCreator.ContactStateReadFailedCode);
+
+        Slot("sprk_assignedto").Should().BeNull("an unchecked contact is never assigned, the fallback included");
+        Slot("sprk_assignedto1").Should().BeNull();
+        Slot("sprk_assignedto2").Should().BeNull();
+        Warnings().Should().Contain(m => m.StartsWith("task_assignee_state_read_failed", StringComparison.Ordinal));
+    }
+
+    [Fact(DisplayName = "421 K3-b (uac-r2 pass 1 F1): Assigned To filled by a person and the source Action naming no internal contact: the fallback (its first attorney) is not computed, not in the state query, and no Assigned To warning")]
+    public async Task AFilledAssignedTo_IsNotDecided_NoFallbackInTheQuery()
+    {
+        // No internal contact: task 404's fallback would be the source Action's first attorney (Attorney1), who is no slot's role once Assigned To is filled.
+        _rig.ActionNamesResponsible = false;
+        Held["sprk_assignedto"] = new EntityReference("contact", SomeoneElse);
+
+        ConfirmedInOneWrite(await ConfirmAsync());
+
+        Slot("sprk_assignedto").Should().Be(SomeoneElse);
+        Slot("sprk_assignedto1").Should().Be(Paralegal1);
+        Slot("sprk_assignedto2").Should().Be(External);
+        _rig.ContactQueries.Single().Criteria.Conditions.Single(c => c.AttributeName == "contactid").Values.Cast<Guid>()
+            .Should().BeEquivalentTo([Paralegal1, External], "only the blank mapped slots' candidates are checked; no fallback id");
+        Warnings().Should().NotContain(m => m.Contains("slot=AssignedTo ", StringComparison.Ordinal));
+    }
+
+    [Theory(DisplayName = "421 K3-a must-fire (uac-r2): when the run's settings version cannot be read, no slot is filled; the answer carries the code, the event is counted once, the log is coded; still confirmed")]
     [InlineData("version-missing-from-store", ClosureService.AssigneeSettingsUnreadable)]
     [InlineData("no-version-recorded", ClosureService.AssigneeSettingsVersionMissing)]
     [InlineData("no-settings-service", ClosureService.AssigneeSettingsUnreadable)]
@@ -198,13 +236,67 @@ public sealed class ClosureConfirmAssigneeTests
                 break;
         }
 
-        ConfirmedInOneWrite(await ConfirmAsync());
+        var result = await ConfirmAsync();
 
+        ConfirmedInOneWrite(result, notFilled: code);
+        _rig.Writes.Single().Single().Fields.Keys.Should().NotContain(["sprk_assignedto", "sprk_assignedto1", "sprk_assignedto2"]);
         Slot("sprk_assignedto").Should().BeNull("not even task 404's fallback: the map the run applied is unknown");
         Slot("sprk_assignedto1").Should().BeNull();
         Slot("sprk_assignedto2").Should().BeNull();
         _rig.ContactQueries.Should().BeEmpty();
         Warnings().Where(m => m.Contains("reason=" + code)).Should().HaveCount(3, "one coded warning per blank slot");
+        _serviceLog.Entries.Single(e => e.Event.Id == RulesClosureEvents.ConfirmAssigneesNotFilled.Id).Message.Should().Contain(code).And.Contain("NOT filled");
+
+        // The answer as the route writes it (web JSON): the code is there.
+        JsonSerializer.Serialize(result.Value, new JsonSerializerOptions(JsonSerializerDefaults.Web)).Should().Contain($"\"assigneesNotFilled\":\"{code}\"");
+    }
+
+    [Theory(DisplayName = "421 K3-a must-not-fire (uac-r2): readable settings (unversioned, the run's version) carry no code, count nothing, and the JSON answer keeps its 409b shape")]
+    [InlineData("unversioned")]
+    [InlineData("recorded-version")]
+    public async Task ReadableRunSettings_CarryNoCode(string how)
+    {
+        if (how == "recorded-version")
+        {
+            _rig.SettingsLoader = TwoSettingsVersions();
+            _rig.RunSettingsVersion = VersionId(1).ToString("D");
+        }
+
+        var result = await ConfirmAsync();
+
+        ConfirmedInOneWrite(result);
+        Slot("sprk_assignedto1").Should().NotBeNull();
+        JsonSerializer.Serialize(result.Value, new JsonSerializerOptions(JsonSerializerDefaults.Web)).Should()
+            .NotContain("assigneesNotFilled", "an unset code is omitted, so the 409b answer is unchanged");
+    }
+
+    // ── 421 K3-b (uac-r2): a filled Assigned To is not decided, so no blank warning names it ──
+
+    [Theory(DisplayName = "421 K3-b (uac-r2): with Assigned To filled by a person and no fallback person, no 'slot=AssignedTo' blank warning is logged; with it blank, it is (control)")]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task AFilledAssignedTo_LogsNoBlankWarningForIt(bool filledByAPerson)
+    {
+        // No responsible person on the source Action: task 404's fallback has nobody, so a blank Assigned To is warned about.
+        _rig.ActionNamesResponsible = false;
+        _rig.ActionRoles.Remove("sprk_assignedattorney1");
+        if (filledByAPerson)
+            Held["sprk_assignedto"] = new EntityReference("contact", SomeoneElse);
+
+        ConfirmedInOneWrite(await ConfirmAsync());
+
+        Slot("sprk_assignedto1").Should().Be(Paralegal1, "a blank mapped slot is still filled");
+        var aboutAssignedTo = Warnings().Where(m => m.Contains("slot=AssignedTo ", StringComparison.Ordinal)).ToList();
+        if (filledByAPerson)
+        {
+            Slot("sprk_assignedto").Should().Be(SomeoneElse);
+            aboutAssignedTo.Should().BeEmpty("Assigned To was filled, so nothing about it is blank");
+        }
+        else
+        {
+            Slot("sprk_assignedto").Should().BeNull();
+            aboutAssignedTo.Should().Contain(m => m.Contains("reason=no_person_to_name"), "the control: a really blank Assigned To is still warned about");
+        }
     }
 
     private IEnumerable<string> Warnings() => _writerLog.Entries.Where(e => e.Level == LogLevel.Warning).Select(e => e.Message);
