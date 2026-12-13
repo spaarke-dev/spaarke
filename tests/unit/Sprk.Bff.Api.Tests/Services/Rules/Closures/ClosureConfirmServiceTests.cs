@@ -307,6 +307,55 @@ public sealed class ClosureConfirmServiceTests
         NothingWritten();
     }
 
+    // ── The run's fact source (uac-r2 pre-master ruling, 2026-12-13) ──
+
+    [Fact(DisplayName = "uac-r2 pre-master must-fire: an item whose run recorded its fact source as Synthetic is 422 synthetic_facts; nothing is written and no confirmer is recorded")]
+    public async Task SyntheticRun_Is422_AndWritesNothing()
+    {
+        _rig.RunFactSource = nameof(Sprk.Bff.Api.Services.Rules.Facts.FactSource.Synthetic);
+
+        var result = await ConfirmAsync();
+
+        result.Value.Should().BeNull();
+        result.Refusal!.Status.Should().Be(StatusCodes.Status422UnprocessableEntity);
+        result.Refusal.ErrorCode.Should().Be(ClosureCodes.SyntheticFacts);
+        NothingWritten();
+        _rig.ConfirmRuns.Should().BeEmpty("the confirmation record is opened only after the fact-source check");
+    }
+
+    [Theory(DisplayName = "uac-r2 pre-master must-fire (fail closed): a run that recorded no fact source, or one this build does not know, is 422 fact_source_unknown; nothing is written")]
+    [InlineData(null)]
+    [InlineData("")]
+    [InlineData("synthetic")]
+    [InlineData("2")]
+    [InlineData("Live")]
+    public async Task UnknownFactSource_Is422_AndWritesNothing(string? recorded)
+    {
+        _rig.RunFactSource = recorded;
+
+        var result = await ConfirmAsync();
+
+        result.Value.Should().BeNull();
+        result.Refusal!.Status.Should().Be(StatusCodes.Status422UnprocessableEntity);
+        result.Refusal.ErrorCode.Should().Be(ClosureCodes.FactSourceUnknown);
+        NothingWritten();
+        _rig.ConfirmRuns.Should().BeEmpty();
+    }
+
+    [Theory(DisplayName = "uac-r2 pre-master must-not-fire: an item whose run recorded Fixture or Ip facts is confirmed (200, one write)")]
+    [InlineData(nameof(Sprk.Bff.Api.Services.Rules.Facts.FactSource.Fixture))]
+    [InlineData(nameof(Sprk.Bff.Api.Services.Rules.Facts.FactSource.Ip))]
+    public async Task RealFactSource_IsConfirmed(string recorded)
+    {
+        _rig.RunFactSource = recorded;
+
+        var result = await ConfirmAsync();
+
+        result.Refusal.Should().BeNull();
+        result.Value!.ConfirmationState.Should().Be("Confirmed");
+        _rig.Writes.Should().ContainSingle();
+    }
+
     [Theory(DisplayName = "409b D2: no run row, or an item naming no run, is 409 plan_not_stored (fail closed)")]
     [InlineData("run-gone")]
     [InlineData("no-run-id")]

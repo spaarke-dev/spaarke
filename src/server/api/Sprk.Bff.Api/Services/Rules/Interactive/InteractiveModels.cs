@@ -102,4 +102,10 @@ public static class InteractiveCodes
 
     /// <summary>The plan does not fit the run record, so it is not executed (422; the background path refuses it the same way).</summary>
     public const string PlanTooLarge = "rules.interactive.plan_too_large";
+
+    /// <summary>
+    /// The plan was evaluated over the development-only synthetic portfolio (<c>FactSource.Synthetic</c>), so a commit never applies it (422; uac-r2
+    /// pre-master ruling 2026-12-13). Nothing is recorded, executed or written. Preview is unaffected.
+    /// </summary>
+    public const string SyntheticFacts = "rules.interactive.synthetic_facts";
 }

@@ -84,6 +84,15 @@ internal static class ClosureCodes
 
     /// <summary>Task 409b: the stored plan holds no CreateTask intent that is this item's (its intent key, rule, member, block and group). Nothing is written.</summary>
     internal const string IntentNotInPlan = "rules.closure.intent_not_in_plan";
+
+    /// <summary>
+    /// uac-r2 pre-master ruling (2026-12-13): the run that held the item recorded its fact source as <c>Synthetic</c> (the development-only synthetic
+    /// portfolio), so the item is never confirmed into a Task. Nothing is written.
+    /// </summary>
+    internal const string SyntheticFacts = "rules.closure.synthetic_facts";
+
+    /// <summary>uac-r2 pre-master ruling (2026-12-13): the run that held the item recorded no fact source this build knows, so it fails closed. Nothing is written.</summary>
+    internal const string FactSourceUnknown = "rules.closure.fact_source_unknown";
 }
 
 /// <summary>A confirmation of one held Task (<c>POST /api/rules/tasks/{id}/confirm</c>, task 409b).</summary>

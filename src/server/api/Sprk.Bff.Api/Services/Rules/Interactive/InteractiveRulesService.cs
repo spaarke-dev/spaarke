@@ -197,6 +197,17 @@ internal sealed class InteractiveRulesService
             return InteractiveResult<InteractiveCommitResponse>.Refused(refusal);
 
         var current = evaluated.Value!;
+
+        // uac-r2 pre-master ruling (2026-12-13): a plan evaluated over the development-only synthetic portfolio is never applied by a person's commit.
+        // Asked before the run is recorded or anything is executed (RecordAndExecuteAsync is the only writer); the preview still shows it.
+        if (current.SyntheticFacts)
+        {
+            _logger.LogWarning("[RULES-INTERACTIVE] action {ActionId}: the facts are synthetic; nothing was committed.", actionId);
+            return InteractiveResult<InteractiveCommitResponse>.Refused(Refusal(
+                StatusCodes.Status422UnprocessableEntity, InteractiveCodes.SyntheticFacts,
+                "The plan was evaluated over synthetic facts, so it is not applied."));
+        }
+
         if (!string.Equals(current.Hash, request.PlanHash, StringComparison.Ordinal))
         {
             // The plan changed since the preview: nothing is executed. The new hash is not returned (preview again).

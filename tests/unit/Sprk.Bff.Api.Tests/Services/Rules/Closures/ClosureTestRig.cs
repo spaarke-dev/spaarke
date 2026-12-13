@@ -271,6 +271,12 @@ internal sealed class ClosureTestRig
     /// <summary>False: the plan did not fit the run row (<see cref="RulesRunState.PlanStored"/> false).</summary>
     public bool PlanStored { get; set; } = true;
 
+    /// <summary>
+    /// The fact source the run row records (<see cref="RulesRunState.FactSource"/>): <c>Fixture</c> by default, as every run that stores its plan
+    /// records one (uac-r2 pre-master ruling: the confirm refuses <c>Synthetic</c> and fails closed on anything it does not know).
+    /// </summary>
+    public string? RunFactSource { get; set; } = nameof(Sprk.Bff.Api.Services.Rules.Facts.FactSource.Fixture);
+
     /// <summary>False: there is no run row at the Tasks' run id.</summary>
     public bool RunExists { get; set; } = true;
 
@@ -435,6 +441,7 @@ internal sealed class ClosureTestRig
             PlanHash = PlanHashOverride ?? PlanJson.Hash(plan),
             PlanStored = PlanStored,
             SettingsVersion = RunSettingsVersion,
+            FactSource = RunFactSource,
         };
         if (PlanStored)
         {

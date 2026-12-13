@@ -583,8 +583,8 @@ public sealed class InteractiveRulesServiceTests(Xunit.Abstractions.ITestOutputH
         h.Executor.Requests.Should().HaveCount(2).And.OnlyContain(r => r.RunId == InteractiveRunId(h));
     }
 
-    [Fact(DisplayName = "408 review F4: a commit over the development synthetic portfolio records rules.facts.synthetic first, as the background run does")]
-    public async Task Commit_OverSyntheticFacts_RecordsTheSyntheticDiagnosticFirst()
+    [Fact(DisplayName = "uac-r2 pre-master must-fire: a commit over the development synthetic portfolio is 422 synthetic_facts; no run is recorded and nothing is executed (the preview still shows the plan)")]
+    public async Task Commit_OverSyntheticFacts_IsRefused_AndWritesNothing()
     {
         const string Dev = "https://spaarkedev1.crm.dynamics.com";
         var rig = await EvaluationRig.CreateAsync();
@@ -598,15 +598,30 @@ public sealed class InteractiveRulesServiceTests(Xunit.Abstractions.ITestOutputH
             RightSource = KnownRight,
         };
         var preview = (await service.PreviewAsync(EvaluationRig.ActionId, new InteractivePreviewRequest(right), Caller, CancellationToken.None)).Value!;
-        preview.Intents.Should().NotBeEmpty("the synthetic US utility application plans on its filing Action");
+        preview.Intents.Should().NotBeEmpty("the synthetic US utility application plans on its filing Action, and the preview still shows it");
 
-        (await service.CommitAsync(EvaluationRig.ActionId, new InteractiveCommitRequest(right, preview.PlanHash, null, preview.AsOfDate), Caller, "corr", CancellationToken.None))
-            .Value.Should().NotBeNull();
+        var result = await service.CommitAsync(
+            EvaluationRig.ActionId, new InteractiveCommitRequest(right, preview.PlanHash, null, preview.AsOfDate), Caller, "corr", CancellationToken.None);
 
-        var state = rig.StoredState(RunRecorder.RunIdFor(EvaluationRig.ActionId, right, InteractiveRulesService.PassKey));
-        state.FactSource.Should().Be(nameof(FactSource.Synthetic));
-        state.Diagnostics![0].Kind.Should().Be(RunDiagnostics.SyntheticFactsKind);
-        state.Status.Should().Be(RulesRunStatus.CompletedWithDiagnostics, "a run over synthetic facts is never plain Completed");
+        result.Value.Should().BeNull();
+        result.Refusal!.Status.Should().Be(422);
+        result.Refusal.ErrorCode.Should().Be(InteractiveCodes.SyntheticFacts);
+        executor.Requests.Should().BeEmpty("nothing is executed");
+        rig.Rows.Runs.Should().BeEmpty("no run is recorded: the refusal comes before the only writer");
+    }
+
+    [Fact(DisplayName = "uac-r2 pre-master must-not-fire: a commit over real (fixture) facts is not refused as synthetic and executes")]
+    public async Task Commit_OverRealFacts_IsNotRefusedAsSynthetic()
+    {
+        var h = await WithIntentsAsync();
+        var preview = (await h.Service().PreviewAsync(EvaluationRig.ActionId, h.Preview(), Caller, CancellationToken.None)).Value!;
+        h.Executor.Result = new PlanExecutionResult(PlanExecutionState.Executed, null, []);
+
+        var result = await h.Service().CommitAsync(EvaluationRig.ActionId, h.Commit(preview.PlanHash, preview.AsOfDate), Caller, "corr", CancellationToken.None);
+
+        result.Refusal.Should().BeNull();
+        h.Executor.Requests.Should().ContainSingle();
+        h.Rig.StoredState(InteractiveRunId(h)).FactSource.Should().Be(nameof(FactSource.Fixture));
     }
 
     // ── Doubles ──────────────────────────────────────────────────────────────────────────────────────────────

@@ -6,6 +6,7 @@ using Sprk.Bff.Api.Services.Rules.Admin;
 using Sprk.Bff.Api.Services.Rules.Evaluation;
 using Sprk.Bff.Api.Services.Rules.Execution;
 using Sprk.Bff.Api.Services.Rules.Execution.Outcomes.Events;
+using Sprk.Bff.Api.Services.Rules.Facts;
 using Sprk.Bff.Api.Services.Rules.Interactive;
 
 namespace Sprk.Bff.Api.Services.Rules.Closures;
@@ -47,7 +48,9 @@ internal sealed partial class ClosureService
     /// state: Confirmed already is a 200 no-op (<see cref="TaskConfirmResponse.Repeated"/>), a Pending Red item is a person's review, not a
     /// confirmation (422 <see cref="ClosureCodes.NotConfirmable"/>), anything else but Pending and Yellow is 409 <see cref="ClosureCodes.NotPending"/>;
     /// (7) the run's stored plan, believed only as the block close believes it (409 <see cref="ClosureCodes.PlanNotStored"/> when it was not stored,
-    /// 422 <see cref="ClosureCodes.PlanUntrusted"/> when the run row is not this application's); (8) the plan's CreateTask intent that is the item's own
+    /// 422 <see cref="ClosureCodes.PlanUntrusted"/> when the run row is not this application's); (7a) the fact source that run recorded (422
+    /// <see cref="ClosureCodes.SyntheticFacts"/> for Synthetic, 422 <see cref="ClosureCodes.FactSourceUnknown"/> when it cannot be read: fail closed,
+    /// <see cref="RunFactSourceRefusal"/>); (8) the plan's CreateTask intent that is the item's own
     /// (<see cref="ClosureCodes.IntentNotInPlan"/>); (9) ONE conditional write (<see cref="ClosureCodes.RowChanged"/> on a conflict, <see cref="ClosureCodes.NotPending"/>
     /// when it stopped being a held item meanwhile). The values written are the intent's own (<see cref="CreateTaskHandler.EffectOf"/>), never a
     /// body's: the interactive commit's run binding is respected, confirm acts on runs the engine recorded.</para>
@@ -133,7 +136,7 @@ internal sealed partial class ClosureService
             return ConfirmResult.Refused(StatusCodes.Status409Conflict, ClosureCodes.NotPending, "The item is not awaiting a confirmation.");
 
         // (7) The run's stored plan, believed only as the block close believes it.
-        var (planState, plan, settingsVersion) = await ReadStoredPlanAsync(item, action, rightId, ct).ConfigureAwait(false);
+        var (planState, plan, settingsVersion, factSource) = await ReadStoredPlanAsync(item, action, rightId, ct).ConfigureAwait(false);
         if (planState == BlockPlanState.Untrusted)
         {
             _logger.LogWarning("[RULES-CONFIRM] Item {ItemId}: the run holding its plan is not trusted; nothing written.", itemId);
@@ -146,6 +149,14 @@ internal sealed partial class ClosureService
             _logger.LogInformation("[RULES-CONFIRM] Item {ItemId}: the run that held it did not store its plan; nothing written.", itemId);
             return ConfirmResult.Refused(StatusCodes.Status409Conflict, ClosureCodes.PlanNotStored,
                 "The rules run that held the item did not store its plan, so it cannot be confirmed here.");
+        }
+
+        // (7a) uac-r2 pre-master ruling (2026-12-13): a plan evaluated over the development-only synthetic portfolio is never confirmed into a Task. The
+        // confirm reads no facts, so it asks the source the run recorded on the same trusted row; a source this build does not know fails closed.
+        if (RunFactSourceRefusal(factSource) is { } sourceRefusal)
+        {
+            _logger.LogWarning("[RULES-CONFIRM] Item {ItemId}: the run that held it is refused by its fact source ({Code}); nothing written.", itemId, sourceRefusal.ErrorCode);
+            return ConfirmResult.Refused(sourceRefusal);
         }
 
         // (8) The plan's own CreateTask intent for this item: its intent key, and the rule, member, block and group the row carries.
@@ -234,6 +245,20 @@ internal sealed partial class ClosureService
                 return ConfirmResult.Refused(StatusCodes.Status422UnprocessableEntity, ClosureCodes.WriteRefused, "The item cannot be confirmed.", written.ReasonCode);
         }
     }
+
+    /// <summary>
+    /// Step (7a) of the confirm (uac-r2 pre-master ruling, 2026-12-13): null when the run recorded a real fact source (<see cref="FactSource.Fixture"/>
+    /// or <see cref="FactSource.Ip"/>, by exact name); 422 <see cref="ClosureCodes.SyntheticFacts"/> for <see cref="FactSource.Synthetic"/>; and 422
+    /// <see cref="ClosureCodes.FactSourceUnknown"/> for anything else (none recorded, another spelling, a number): fail closed.
+    /// </summary>
+    internal static ClosureRefusal? RunFactSourceRefusal(string? recordedSource) => recordedSource switch
+    {
+        nameof(FactSource.Fixture) or nameof(FactSource.Ip) => null,
+        nameof(FactSource.Synthetic) => new ClosureRefusal(StatusCodes.Status422UnprocessableEntity, ClosureCodes.SyntheticFacts,
+            "The rules run that held the item read synthetic facts, so it cannot be confirmed."),
+        _ => new ClosureRefusal(StatusCodes.Status422UnprocessableEntity, ClosureCodes.FactSourceUnknown,
+            "Where the rules run that held the item read its facts cannot be confirmed, so it cannot be confirmed here."),
+    };
 
     /// <summary>Task 421 K3: the run recorded no settings version, so the assignee map it applied is unknown.</summary>
     internal const string AssigneeSettingsVersionMissing = "settings_version_missing";
