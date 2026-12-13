@@ -564,7 +564,7 @@ public sealed partial class DataverseWebApiDocketingSettingsSeederTests
     }
 
     [Fact]
-    public void Seeder_IsRegisteredInH12b_LastOfEleven_SoNoExistingScopeMoves()
+    public void Seeder_IsRegisteredInH12b_Last_SoNoExistingScopeMoves()
     {
         var services = new ServiceCollection();
         services.AddLogging();
@@ -576,12 +576,14 @@ public sealed partial class DataverseWebApiDocketingSettingsSeederTests
         var order = seeders.Select(s => s.ScopeName).ToList();
 
         seeders.Should().ContainSingle(s => s is DataverseWebApiDocketingSettingsSeeder);
-        order.Should().HaveCount(11).And.OnlyHaveUniqueItems();
+        order.Should().HaveCount(14).And.OnlyHaveUniqueItems();
         order.Last().Should().Be(AppConfigSeedScopes.DocketingSettings);
-        // The ten scopes that existed before task 304, in their order.
-        order.Take(10).Should().Equal(
+        // Every other H12b scope, in its order: the ten that existed before task 304, plus the three external grid rows
+        // #2960 / D-25 added after ExternalRecordDocuments (merged after task 304). A new scope updates this list.
+        order.Take(13).Should().Equal(
             AppConfigSeedScopes.RecordType, AppConfigSeedScopes.ReferenceData, AppConfigSeedScopes.DataGrid, AppConfigSeedScopes.Worklist,
-            AppConfigSeedScopes.Policies, AppConfigSeedScopes.ExternalRecordDocuments, AppConfigSeedScopes.WorkspaceLayout,
+            AppConfigSeedScopes.Policies, AppConfigSeedScopes.ExternalRecordDocuments, AppConfigSeedScopes.ExternalRecordInvoices,
+            AppConfigSeedScopes.ExternalRecordEvents, AppConfigSeedScopes.ExternalInvoiceFiles, AppConfigSeedScopes.WorkspaceLayout,
             AppConfigSeedScopes.FieldMapping, AppConfigSeedScopes.SearchIndexCatalog, AppConfigSeedScopes.ChartDefinition);
     }
 
