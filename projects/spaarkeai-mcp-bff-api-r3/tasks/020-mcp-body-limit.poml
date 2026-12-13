@@ -4,7 +4,7 @@
     <title>Raise MCP request-body limit (FR-17)</title>
     <phase>1 Create</phase>
     <gate>Blocked until mcp-r2 gives its explicit OK for the McpEndpoints.MaxRequestBodyBytes change, recorded in notes/decisions.md (escalation trigger below).</gate>
-    <status>not-started</status>
+    <status>completed</status>
     <rigor>FULL</rigor>
     <rigor-reason>Tags include bff-api and api; modifies a security-relevant route limit in McpEndpoints.cs</rigor-reason>
     <model-tier>sonnet</model-tier>
