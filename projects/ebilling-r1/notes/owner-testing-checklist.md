@@ -377,7 +377,7 @@ Note: no screen creates a Procedure yet (079 step 10). Until one does, the first
 
 
 
-## AS. Stacked spend timeline (task 207): BUILT, NOT YET ON DEV (needs the BFF deploy, the RecordSection 1.0.4 import and the layout re-apply, each on your go)
+## AS. Stacked spend timeline (task 207): LIVE on dev 2026-12-13 04:12Z (BFF candidate 81, RecordSection 1.0.4, layout re-applied). READY TO TEST
 Hard-refresh the browser first (Ctrl+Shift+R). On a record, click Refresh in the Financials section once, so the timeline is rewritten with pending amounts.
 - [ ] Open a matter with approved and pending invoices this year (MAT-000113). The timeline shows one bar per month in up to three colours: Approved, Pending, Accrued, with a legend under the chart. The footer shows 1.0.4.
 - [ ] Hover a bar: the tooltip shows each part. The figure above the bar is the month's total.
