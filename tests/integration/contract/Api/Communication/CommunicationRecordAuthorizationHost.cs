@@ -64,6 +64,13 @@ public sealed class CommunicationRecordAuthorizationHost : WebApplicationFactory
     public Mock<IEmailTemplateService> Templates { get; } = new();
     public Mock<IGraphClientFactory> Graph { get; } = new();
 
+    /// <summary>
+    /// The host's <see cref="Sprk.Bff.Api.Infrastructure.Cache.ITenantCache"/>: the email tool's idempotency entries and in-flight lock live here, so one test's send under a
+    /// key would otherwise make the next test's send under the same key a replay ("Email already sent with this key"). A process-local
+    /// stand-in (the real TenantCache over the in-memory distributed cache has no clear), emptied by <see cref="Reset"/>.
+    /// </summary>
+    public Sprk.Bff.Api.Tests.Infrastructure.Cache.InMemoryTenantCache TenantCache { get; } = new();
+
     /// <summary>The impersonated record-write boundary behind <c>IActionSeam.UpdateRecordAsync</c> (the Job B/C writes).</summary>
     public Mock<IFieldMappingDataverseService> FieldMapping { get; } = new();
 
@@ -123,6 +130,7 @@ public sealed class CommunicationRecordAuthorizationHost : WebApplicationFactory
         Templates.Reset();
         Graph.Reset();
         FieldMapping.Reset();
+        TenantCache.Clear();
         Downloads.Clear();
         SubmittedJobs.Clear();
         World = new AppOnlyDocumentWorld();
@@ -148,6 +156,11 @@ public sealed class CommunicationRecordAuthorizationHost : WebApplicationFactory
             request.Headers.Add(RecordAuthTestAuthHandler.AppShapedHeader, "1");
         }
 
+        if (anonymous)
+        {
+            request.Headers.Add(RecordAuthTestAuthHandler.AnonymousHeader, "1");
+        }
+
         if (body is not null)
         {
             request.Content = JsonContent.Create(body);
@@ -155,11 +168,6 @@ public sealed class CommunicationRecordAuthorizationHost : WebApplicationFactory
 
         return request;
     }
-
-        if (anonymous)
-        {
-            request.Headers.Add(RecordAuthTestAuthHandler.AnonymousHeader, "1");
-        }
 
     public async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request)
     {
@@ -294,6 +302,8 @@ public sealed class CommunicationRecordAuthorizationHost : WebApplicationFactory
             services.AddAuthentication("Test")
                 .AddScheme<AuthenticationSchemeOptions, RecordAuthTestAuthHandler>("Test", _ => { });
             services.AddDistributedMemoryCache();
+            services.RemoveAll<Sprk.Bff.Api.Infrastructure.Cache.ITenantCache>();
+            services.AddSingleton<Sprk.Bff.Api.Infrastructure.Cache.ITenantCache>(TenantCache);
             services.PostConfigure<AuthenticationOptions>(o =>
             {
                 o.DefaultAuthenticateScheme = "Test";
@@ -384,6 +394,13 @@ internal sealed class RecordAuthTestAuthHandler : AuthenticationHandler<Authenti
     /// <summary>An app-only token's shape: sub == oid and an app role, no scp, no idtyp (the shape this tenant issues).</summary>
     public const string AppShapedHeader = "X-Test-App-Shaped";
 
+    /// <summary>
+    /// No authenticated caller at all (owner decision 2026-12-12, bff-test-host-sharing-r1 task 036): the handler answers
+    /// <see cref="AuthenticateResult.NoResult"/>, so the route's own challenge answers 401. Keyed on this header only, never on a missing
+    /// Authorization header: a request with no token is still authenticated here (the no-bearer-token contract case relies on it).
+    /// </summary>
+    public const string AnonymousHeader = "X-Test-Anonymous";
+
     public RecordAuthTestAuthHandler(
         IOptionsMonitor<AuthenticationSchemeOptions> options,
         ILoggerFactory logger,
@@ -392,36 +409,29 @@ internal sealed class RecordAuthTestAuthHandler : AuthenticationHandler<Authenti
 
     protected override Task<AuthenticateResult> HandleAuthenticateAsync()
     {
+        if (Request.Headers.ContainsKey(AnonymousHeader))
+        {
+            return Task.FromResult(AuthenticateResult.NoResult());
+        }
+
         var claims = new List<Claim>
         {
-    /// <summary>
-    /// No authenticated caller at all (owner decision 2026-12-12, bff-test-host-sharing-r1 task 036): the handler answers
-    /// <see cref="AuthenticateResult.NoResult"/>, so the route's own challenge answers 401. Keyed on this header only, never on a missing
-    /// Authorization header: a request with no token is still authenticated here (the no-bearer-token contract case relies on it).
-    /// </summary>
-    public const string AnonymousHeader = "X-Test-Anonymous";
-
-    new ("tid", "test-tenant-id"),
-            new ("preferred_username", "caller@contoso.com"),
+            new("tid", "test-tenant-id"),
+            new("preferred_username", "caller@contoso.com"),
         };
-if (!Request.Headers.ContainsKey(NoOidHeader))
-{
-    claims.Add(new Claim("oid", "0a1b2c3d-0000-4000-8000-000000000161"));
-}
+        if (!Request.Headers.ContainsKey(NoOidHeader))
+        {
+            claims.Add(new Claim("oid", "0a1b2c3d-0000-4000-8000-000000000161"));
+        }
 
-if (Request.Headers.ContainsKey(AnonymousHeader))
-{
-    return Task.FromResult(AuthenticateResult.NoResult());
-}
+        if (Request.Headers.ContainsKey(AppShapedHeader))
+        {
+            claims.Add(new Claim("sub", "0a1b2c3d-0000-4000-8000-000000000161"));
+            claims.Add(new Claim("roles", "Mail.Send"));
+        }
 
-if (Request.Headers.ContainsKey(AppShapedHeader))
-{
-    claims.Add(new Claim("sub", "0a1b2c3d-0000-4000-8000-000000000161"));
-    claims.Add(new Claim("roles", "Mail.Send"));
-}
-
-var principal = new ClaimsPrincipal(new ClaimsIdentity(claims, "Test"));
-return Task.FromResult(AuthenticateResult.Success(new AuthenticationTicket(principal, "Test")));
+        var principal = new ClaimsPrincipal(new ClaimsIdentity(claims, "Test"));
+        return Task.FromResult(AuthenticateResult.Success(new AuthenticationTicket(principal, "Test")));
     }
 }
 
