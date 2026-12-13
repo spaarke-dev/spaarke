@@ -16,7 +16,7 @@
 | Field | Value |
 |---|---|
 | **Mode** | Wrap-up, extended. uac-r2 is the access gate for peers and runs EVERY dev BFF deploy. A live action needs the owner's go IN THIS SESSION for an exact SHA; a relayed go is not a go. Agents never change app settings or Key Vault (names only). At most 2 agents; Opus for authorization work (two passes for auth). Don't merge other sessions' PRs. ACME steps: provisioning-r1 runs every one; uac-r2 only reviews (agreed 2026-12-13, after a double apply). |
-| **Live** | Dev BFF e919ae9070 (81). Rollback 80 (C:/wtdep80). C:/wtdep79 and C:/wtdep78p can go. |
+| **Live** | Dev BFF 6f3618bc63 (82), started 06:48:10Z 2026-12-13, GATE PASS 07:18Z. Rollback = 81 e919ae9070 (C:/wtdep81). C:/wtdep80 and older can go. |
 | **NEXT ACTION** | Two Opus pass-2 reviews are running: #4177 @ 575e85ae31 (fix/notificationoutbox-recipient-read; includes the question whether the regarding record needs a check) and 413a-4 @ c7cd41444b (code = 846be8144d). When they finish: triage, send verdicts to rules-engine-r1, record them in decisions.md. Then a code review of 421 K3 confirmassign @ 7c84e4204f (it writes assignees, which drive Assigned-To grants; two passes). Then the owner decides whether candidate 82 deploys now or waits for #4177. |
 
 ## Open owner questions
