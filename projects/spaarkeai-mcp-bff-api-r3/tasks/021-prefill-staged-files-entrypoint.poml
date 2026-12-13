@@ -4,7 +4,7 @@
     <title>Pre-fill entry point taking tenant + staged files</title>
     <phase>1 Create</phase>
     <gate>Blocked until ai-platform-consolidation-r1 answers the signature proposal (OK, or their own PR that adds it), recorded in notes/decisions.md.</gate>
-    <status>not-started</status>
+    <status>completed</status>
     <rigor>FULL</rigor>
     <rigor-reason>Tags include bff-api; refactors two existing service methods (.cs) owned by another project; AI boundary (ADR-013)</rigor-reason>
     <model-tier>opus</model-tier>

@@ -17,7 +17,7 @@
 | 013 | Record-card widget, summary mode (FR-09) + embed + CI | 0 | 🔲 [open] | 012 | C | FULL | sonnet |
 | 019 | Deploy Phase 0 to dev; summary card E2E; routing baseline | 0 | 🔲 [open] | 001, 002, 003, 010, 011, 012, 013 | — (serial) | STANDARD | sonnet |
 | 020 | Raise MCP request-body limit (FR-17) | 1 | ✅ [done] | none (mcp-r2 OK) | B | FULL | sonnet |
-| 021 | Pre-fill entry point taking tenant + staged files | 1 | 🔲 [open] | none (consolidation-r1 OK) | B | FULL | opus |
+| 021 | Pre-fill entry point taking tenant + staged files | 1 | ✅ [done] | none (consolidation-r1 OK) | B | FULL | opus |
 | 022 | Server-side staged-file save to a record (`StagedDocumentPersistService`) | 1 | ✅ [done] | none | B | FULL | opus |
 | 023 | Record pre-fill job handler on `sdap-jobs` (FR-03) | 1 | 🔲 [open] | 011, 021 | C | FULL | sonnet |
 | 024 | `spaarke_create_record` + `spaarke_get_record_draft` (FR-01, FR-02) | 1 | 🔲 [open] | 010, 011, 020, 023 | D | FULL | opus |

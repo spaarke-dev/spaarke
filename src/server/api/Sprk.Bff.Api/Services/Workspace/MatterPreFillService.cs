@@ -51,23 +51,8 @@ public sealed class MatterPreFillService
     // NFR-07 BINDING preserved: pre-fill flow signature, 45s timeout, useAiPrefill
     // consumer contract, and $choices output shape are unchanged.
 
-    // Supported MIME types for the pre-fill endpoint.
-    // .eml (message/rfc822): email-communication-intelligence-r2 task 064 (E1c) — an archived
-    // email ingested from reconciliation into the session hands off as a raw .eml; the text
-    // extractor parses it natively (DocumentIntelligenceOptions .eml = Native/Email).
-    private static readonly HashSet<string> AllowedExtensions =
-        new(StringComparer.OrdinalIgnoreCase) { ".pdf", ".docx", ".xlsx", ".eml" };
-
-    private static readonly HashSet<string> AllowedContentTypes =
-        new(StringComparer.OrdinalIgnoreCase)
-        {
-            "application/pdf",
-            "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
-            "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-            "message/rfc822"
-        };
-
-    private const long MaxFileSizeBytes = 10 * 1024 * 1024; // 10 MB
+    // File rules (size, extensions, content types) live in PreFillStagedFile, shared with
+    // ProjectPreFillService and the Copilot staged-files path (mcp-r3 task 021).
 
     // JSON options for parsing the AI structured output
     private static readonly JsonSerializerOptions AiJsonOptions = new()
@@ -101,48 +86,8 @@ public sealed class MatterPreFillService
     /// Validates the uploaded files against size and type constraints.
     /// Returns a list of validation errors (one per offending file). Empty list means all files are valid.
     /// </summary>
-    public static List<string> ValidateFiles(IFormFileCollection files)
-    {
-        var errors = new List<string>();
-
-        if (files == null || files.Count == 0)
-        {
-            errors.Add("At least one file must be uploaded.");
-            return errors;
-        }
-
-        foreach (var file in files)
-        {
-            if (file.Length == 0)
-            {
-                errors.Add($"File '{file.FileName}' is empty.");
-                continue;
-            }
-
-            if (file.Length > MaxFileSizeBytes)
-            {
-                errors.Add($"File '{file.FileName}' exceeds the maximum allowed size of 10 MB " +
-                            $"({file.Length / 1024 / 1024:F1} MB uploaded).");
-            }
-
-            var extension = Path.GetExtension(file.FileName)?.ToLowerInvariant() ?? string.Empty;
-            if (!AllowedExtensions.Contains(extension))
-            {
-                errors.Add($"File '{file.FileName}' has unsupported type '{extension}'. " +
-                            "Only PDF, DOCX, and XLSX files are accepted.");
-                continue;
-            }
-
-            // Also validate by Content-Type header (defence-in-depth)
-            if (!string.IsNullOrEmpty(file.ContentType) &&
-                !AllowedContentTypes.Contains(file.ContentType))
-            {
-                errors.Add($"File '{file.FileName}' has unsupported Content-Type '{file.ContentType}'.");
-            }
-        }
-
-        return errors;
-    }
+    /// <remarks>The per-file rule is <see cref="PreFillStagedFile.ValidateStagedFiles"/>'s; the messages are the route's 400 text.</remarks>
+    public static List<string> ValidateFiles(IFormFileCollection files) => PreFillStagedFile.ValidateFormFiles(files);
 
     /// <summary>
     /// Extracts text from the uploaded documents in memory, runs the bound pre-fill Action for structured matter
@@ -152,17 +97,60 @@ public sealed class MatterPreFillService
     /// rather than propagating an error (graceful degradation as per spec). With no Action bound,
     /// returns the empty <see cref="NotConfiguredReasonCode"/> response without calling AI.
     /// </summary>
+    /// <remarks>
+    /// The Console route's entry point. It adapts the request (uploads read into memory, the <c>tid</c> claim,
+    /// <see cref="HttpContext.TraceIdentifier"/>) and delegates to <see cref="AnalyzeStagedFilesAsync"/>, so the
+    /// route and the Copilot pre-fill job (mcp-r3 task 023) run one path.
+    /// </remarks>
     public async Task<PreFillResponse> AnalyzeFilesAsync(
         IFormFileCollection files,
         string userId,
         HttpContext httpContext,
         CancellationToken cancellationToken)
     {
+        var stagedFiles = await PreFillStagedFile.FromFormFilesAsync(files, cancellationToken);
+
+        var tenantId = httpContext.User?.FindFirst("tid")?.Value
+            ?? httpContext.User?.FindFirst("http://schemas.microsoft.com/identity/claims/tenantid")?.Value;
+
+        return await AnalyzeStagedFilesAsync(tenantId, userId, stagedFiles, httpContext.TraceIdentifier, cancellationToken);
+    }
+
+    /// <summary>
+    /// Extracts text from files already in memory, runs the bound pre-fill Action for structured matter field
+    /// extraction, and returns a PreFillResponse. Needs no request, no user token and no
+    /// <see cref="HttpContext"/>, so it runs inside a job handler scope (ADR-052; mcp-r3 task 023).
+    ///
+    /// On AI timeout (45 s) or service unavailability, returns an empty PreFillResponse with confidence=0
+    /// (<c>TIMEOUT: …</c> / <c>EXCEPTION: …</c>). With no Action bound, returns the empty
+    /// <see cref="NotConfiguredReasonCode"/> response without calling AI; with no extractable text,
+    /// the <c>NO_TEXT: …</c> response.
+    /// </summary>
+    /// <param name="tenantId">The caller's tenant id, for model-deployment resolution; null when unknown.</param>
+    /// <param name="callerOid">The caller's opaque object id; logged as <c>UserId</c>, never resolved.</param>
+    /// <param name="files">The files, checked by the caller (<see cref="PreFillStagedFile.ValidateStagedFiles"/>).</param>
+    /// <param name="traceId">Correlation id carried to the Action's run context.</param>
+    /// <param name="cancellationToken">The caller's token; the 45 s cap is linked to it.</param>
+    /// <remarks>
+    /// Logs carry the request id, counts, text lengths and the opaque caller id; no file name, no extracted text and no
+    /// model output (ADR-015). An unparseable AI response is logged by length, shape (<c>object</c>,
+    /// <c>object-unterminated</c>, <c>text</c>, …) and parse position only. <see cref="PreFillResponse.DebugRawAiResponse"/>
+    /// still carries up to 500 characters of it to the caller, as before; it is a response field and is never logged.
+    /// </remarks>
+    public async Task<PreFillResponse> AnalyzeStagedFilesAsync(
+        string? tenantId,
+        string callerOid,
+        IReadOnlyList<PreFillStagedFile> files,
+        string traceId,
+        CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(files);
+
         var requestId = Guid.NewGuid();
 
         _logger.LogInformation(
             "Matter AI pre-fill started. UserId={UserId}, FileCount={FileCount}, RequestId={RequestId}",
-            userId, files.Count, requestId);
+            callerOid, files.Count, requestId);
 
         // --- Step 1: Extract text from the files (in memory) ---
         var combinedText = await ExtractTextFromFilesAsync(files, requestId, cancellationToken);
@@ -196,7 +184,7 @@ public sealed class MatterPreFillService
                 $"{NotConfiguredReasonCode}: no Action bound to an enabled sprk_playbookconsumer row for consumerType 'matter-pre-fill'");
         }
 
-        return await ExtractFieldsViaLinearAsync(combinedText, requestId, httpContext, cancellationToken);
+        return await ExtractFieldsViaLinearAsync(combinedText, requestId, tenantId, traceId, cancellationToken);
     }
 
     /// <summary>
@@ -210,7 +198,8 @@ public sealed class MatterPreFillService
     private async Task<PreFillResponse> ExtractFieldsViaLinearAsync(
         string documentText,
         Guid requestId,
-        HttpContext httpContext,
+        string? tenantId,
+        string traceId,
         CancellationToken cancellationToken)
     {
         // Truncate to ~80KB (roughly 20K tokens) to avoid excessive token usage.
@@ -228,9 +217,6 @@ public sealed class MatterPreFillService
             using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
             timeoutCts.CancelAfter(TimeSpan.FromSeconds(45));
 
-            var tenantId = httpContext.User?.FindFirst("tid")?.Value
-                ?? httpContext.User?.FindFirst("http://schemas.microsoft.com/identity/claims/tenantid")?.Value;
-
             _logger.LogInformation(
                 "Invoking Linear Matter Prefill action. TextLength={TextLength}, RequestId={RequestId}",
                 documentText.Length, requestId);
@@ -240,7 +226,7 @@ public sealed class MatterPreFillService
                 documentText,
                 "matter-prefill-input",
                 tenantId,
-                httpContext.TraceIdentifier,
+                traceId,
                 timeoutCts.Token);
             var preFillJson = jsonElement.GetRawText();
 
@@ -274,10 +260,10 @@ public sealed class MatterPreFillService
     }
 
     /// <summary>
-    /// Extracts text from uploaded files, in memory.
+    /// Extracts text from the files, in memory.
     /// </summary>
     private async Task<string> ExtractTextFromFilesAsync(
-        IFormFileCollection files,
+        IReadOnlyList<PreFillStagedFile> files,
         Guid requestId,
         CancellationToken cancellationToken)
     {
@@ -288,7 +274,7 @@ public sealed class MatterPreFillService
 
         foreach (var file in files)
         {
-            var fileName = Path.GetFileName(file.FileName);
+            var fileName = Path.GetFileName(file.FileName ?? string.Empty);
             var extension = Path.GetExtension(fileName)?.ToLowerInvariant() ?? string.Empty;
 
             using var fileStream = file.OpenReadStream();
@@ -339,15 +325,22 @@ public sealed class MatterPreFillService
 
         // Try direct pre-fill schema first (preferred format from JPS)
         AiPreFillResult? parsed = null;
+        var directParse = "no-fields";
         try
         {
             parsed = JsonSerializer.Deserialize<AiPreFillResult>(json, AiJsonOptions);
         }
         catch (JsonException ex)
         {
-            _logger.LogWarning(ex,
-                "Direct JSON deserialization failed (may be truncated). Trying entity extraction. RequestId={RequestId}",
-                requestId);
+            directParse = "json-error";
+            // Content-free diagnostics only (ADR-015): the exception is not passed to the logger and its Message is
+            // never logged, because System.Text.Json quotes the offending character in it. Line, byte position and an
+            // allowlisted path say where the parse stopped.
+            _logger.LogWarning(
+                "Direct JSON deserialization failed (may be truncated). Trying entity extraction. " +
+                "ResponseLength={ResponseLength}, ResponseShape={ResponseShape}, ErrorPath={ErrorPath}, " +
+                "ErrorLine={ErrorLine}, ErrorBytePosition={ErrorBytePosition}. RequestId={RequestId}",
+                json.Length, DescribeResponseShape(json), SafeErrorPath(ex.Path), ex.LineNumber, ex.BytePositionInLine, requestId);
         }
 
         // If direct parse produced no useful fields, try entity extraction format
@@ -370,9 +363,11 @@ public sealed class MatterPreFillService
 
         if (parsed == null)
         {
+            // The response's DebugRawAiResponse (below) carries the model's text back to the caller; the log does not (ADR-015).
             _logger.LogWarning(
-                "AI response could not be parsed by any method. First 500 chars: '{Response}'. RequestId={RequestId}",
-                json.Length > 500 ? json[..500] : json, requestId);
+                "AI response could not be parsed by any method. ResponseLength={ResponseLength}, ResponseShape={ResponseShape}, " +
+                "DirectParse={DirectParse}, EntityExtraction=no-fields, PartialJsonExtraction=no-fields. RequestId={RequestId}",
+                json.Length, DescribeResponseShape(json), directParse, requestId);
             return PreFillResponse.Empty($"PARSE_FAILED: {(json.Length > 500 ? json[..500] : json)}");
         }
 
@@ -408,6 +403,14 @@ public sealed class MatterPreFillService
         !string.IsNullOrWhiteSpace(result.MatterDescription);
 
     /// <summary>
+    /// The element's string value, or null when it is not a JSON string. A model can return a number, object or
+    /// boolean where a string is expected; <see cref="JsonElement.GetString"/> throws on those, which would turn a
+    /// well-formed response into an EXCEPTION response. Such a value is treated as absent.
+    /// </summary>
+    private static string? StringOrNull(JsonElement element) =>
+        element.ValueKind == JsonValueKind.String ? element.GetString() : null;
+
+    /// <summary>
     /// Parses entity extraction format into AiPreFillResult by mapping entity names to pre-fill fields.
     /// Handles: {"entities":[{"name":"Matter Name","value":"..."},...], "keyValuePairs":[...]}
     /// </summary>
@@ -424,8 +427,10 @@ public sealed class MatterPreFillService
             {
                 foreach (var entity in entities.EnumerateArray())
                 {
-                    var name = entity.TryGetProperty("name", out var n) ? n.GetString() : null;
-                    var value = entity.TryGetProperty("value", out var v) ? v.GetString() : null;
+                    if (entity.ValueKind != JsonValueKind.Object)
+                        continue; // a non-object element (e.g. "entities":["x"]) is skipped, not an exception
+                    var name = entity.TryGetProperty("name", out var n) ? StringOrNull(n) : null;
+                    var value = entity.TryGetProperty("value", out var v) ? StringOrNull(v) : null;
                     if (!string.IsNullOrWhiteSpace(name) && !string.IsNullOrWhiteSpace(value))
                         fields.TryAdd(name, value);
                 }
@@ -436,8 +441,10 @@ public sealed class MatterPreFillService
             {
                 foreach (var kv in kvPairs.EnumerateArray())
                 {
-                    var key = kv.TryGetProperty("key", out var k) ? k.GetString() : null;
-                    var value = kv.TryGetProperty("value", out var v) ? v.GetString() : null;
+                    if (kv.ValueKind != JsonValueKind.Object)
+                        continue;
+                    var key = kv.TryGetProperty("key", out var k) ? StringOrNull(k) : null;
+                    var value = kv.TryGetProperty("value", out var v) ? StringOrNull(v) : null;
                     if (!string.IsNullOrWhiteSpace(key) && !string.IsNullOrWhiteSpace(value))
                         fields.TryAdd(key, value);
                 }
@@ -447,11 +454,13 @@ public sealed class MatterPreFillService
                 return null;
 
             // Try to extract documentType for matter type inference
-            var docType = root.TryGetProperty("documentType", out var dt) ? dt.GetString() : null;
+            var docType = root.TryGetProperty("documentType", out var dt) ? StringOrNull(dt) : null;
 
+            // The model's documentType string echoes the document, so only whether it was given is logged (ADR-015).
+            // Nothing below uses its value, and no known-value set exists to normalise it against.
             _logger.LogInformation(
-                "Parsed entity extraction format: {FieldCount} fields, documentType='{DocType}'. RequestId={RequestId}",
-                fields.Count, docType ?? "(none)", requestId);
+                "Parsed entity extraction format: {FieldCount} fields, DocumentTypePresent={DocumentTypePresent}. RequestId={RequestId}",
+                fields.Count, !string.IsNullOrWhiteSpace(docType), requestId);
 
             return new AiPreFillResult
             {
@@ -576,6 +585,45 @@ public sealed class MatterPreFillService
 
     private static string? NormalizeNullableString(string? value)
         => string.IsNullOrWhiteSpace(value) ? null : value.Trim();
+
+    /// <summary>
+    /// Describes the response's shape without its content, for parse-failure logs (ADR-015): <c>empty</c>,
+    /// <c>object</c> / <c>array</c> (closed by its matching bracket), <c>object-unterminated</c> /
+    /// <c>array-unterminated</c> (the usual truncation signature) or <c>text</c> (not JSON at all).
+    /// </summary>
+    private static string DescribeResponseShape(string json)
+    {
+        var trimmed = json.AsSpan().Trim();
+        if (trimmed.IsEmpty)
+        {
+            return "empty";
+        }
+
+        return trimmed[0] switch
+        {
+            '{' => trimmed[^1] == '}' ? "object" : "object-unterminated",
+            '[' => trimmed[^1] == ']' ? "array" : "array-unterminated",
+            _ => "text",
+        };
+    }
+
+    // A JsonException path is logged only when it is exactly one of the DTO's own property names; the path of
+    // arbitrary model output could carry document-derived keys.
+    private static readonly HashSet<string> KnownErrorPaths = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "$",
+        "$.matterTypeName",
+        "$.practiceAreaName",
+        "$.matterName",
+        "$.matterDescription",
+        "$.assignedAttorneyName",
+        "$.assignedParalegalName",
+        "$.assignedOutsideCounselName",
+        "$.confidence",
+    };
+
+    private static string SafeErrorPath(string? path) =>
+        path is not null && KnownErrorPaths.TryGetValue(path, out var known) ? known : "(other)";
 
     private static string StripMarkdownCodeFences(string text)
     {

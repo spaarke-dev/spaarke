@@ -53,20 +53,8 @@ public sealed class ProjectPreFillService
     // NFR-07 BINDING preserved: pre-fill flow signature, 45s timeout, useAiPrefill
     // consumer contract, and $choices output shape are unchanged.
 
-    // Reuse same file constraints as MatterPreFillService (incl. task 064 E1c .eml/message/rfc822).
-    private static readonly HashSet<string> AllowedExtensions =
-        new(StringComparer.OrdinalIgnoreCase) { ".pdf", ".docx", ".xlsx", ".eml" };
-
-    private static readonly HashSet<string> AllowedContentTypes =
-        new(StringComparer.OrdinalIgnoreCase)
-        {
-            "application/pdf",
-            "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
-            "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-            "message/rfc822"
-        };
-
-    private const long MaxFileSizeBytes = 10 * 1024 * 1024; // 10 MB
+    // File rules (size, extensions, content types) live in PreFillStagedFile, shared with
+    // MatterPreFillService and the Copilot staged-files path (mcp-r3 task 021).
 
     private static readonly JsonSerializerOptions AiJsonOptions = new()
     {
@@ -98,64 +86,64 @@ public sealed class ProjectPreFillService
     /// <summary>
     /// Validates the uploaded files against size and type constraints.
     /// </summary>
-    public static List<string> ValidateFiles(IFormFileCollection files)
-    {
-        var errors = new List<string>();
-
-        if (files == null || files.Count == 0)
-        {
-            errors.Add("At least one file must be uploaded.");
-            return errors;
-        }
-
-        foreach (var file in files)
-        {
-            if (file.Length == 0)
-            {
-                errors.Add($"File '{file.FileName}' is empty.");
-                continue;
-            }
-
-            if (file.Length > MaxFileSizeBytes)
-            {
-                errors.Add($"File '{file.FileName}' exceeds the maximum allowed size of 10 MB " +
-                            $"({file.Length / 1024 / 1024:F1} MB uploaded).");
-            }
-
-            var extension = Path.GetExtension(file.FileName)?.ToLowerInvariant() ?? string.Empty;
-            if (!AllowedExtensions.Contains(extension))
-            {
-                errors.Add($"File '{file.FileName}' has unsupported type '{extension}'. " +
-                            "Only PDF, DOCX, and XLSX files are accepted.");
-                continue;
-            }
-
-            if (!string.IsNullOrEmpty(file.ContentType) &&
-                !AllowedContentTypes.Contains(file.ContentType))
-            {
-                errors.Add($"File '{file.FileName}' has unsupported Content-Type '{file.ContentType}'.");
-            }
-        }
-
-        return errors;
-    }
+    /// <remarks>The per-file rule is <see cref="PreFillStagedFile.ValidateStagedFiles"/>'s; the messages are the route's 400 text.</remarks>
+    public static List<string> ValidateFiles(IFormFileCollection files) => PreFillStagedFile.ValidateFormFiles(files);
 
     /// <summary>
     /// Extracts text from uploaded files, runs the bound pre-fill Action for structured project
     /// field extraction, and returns a ProjectPreFillResponse. With no Action bound, returns the
     /// empty response (logged as <see cref="NotConfiguredReasonCode"/>) without calling AI.
     /// </summary>
+    /// <remarks>
+    /// The Console route's entry point. It adapts the request (uploads read into memory, the <c>tid</c> claim,
+    /// <see cref="HttpContext.TraceIdentifier"/>) and delegates to <see cref="AnalyzeStagedFilesAsync"/>, so the
+    /// route and the Copilot pre-fill job (mcp-r3 task 023) run one path.
+    /// </remarks>
     public async Task<ProjectPreFillResponse> AnalyzeFilesAsync(
         IFormFileCollection files,
         string userId,
         HttpContext httpContext,
         CancellationToken cancellationToken)
     {
+        var stagedFiles = await PreFillStagedFile.FromFormFilesAsync(files, cancellationToken);
+
+        var tenantId = httpContext.User?.FindFirst("tid")?.Value
+            ?? httpContext.User?.FindFirst("http://schemas.microsoft.com/identity/claims/tenantid")?.Value;
+
+        return await AnalyzeStagedFilesAsync(tenantId, userId, stagedFiles, httpContext.TraceIdentifier, cancellationToken);
+    }
+
+    /// <summary>
+    /// Extracts text from files already in memory, runs the bound pre-fill Action for structured project field
+    /// extraction, and returns a ProjectPreFillResponse. Needs no request, no user token and no
+    /// <see cref="HttpContext"/>, so it runs inside a job handler scope (ADR-052; mcp-r3 task 023).
+    /// With no extractable text, no Action bound (logged as <see cref="NotConfiguredReasonCode"/>), an AI
+    /// timeout (45 s) or an AI failure, returns the empty response.
+    /// </summary>
+    /// <param name="tenantId">The caller's tenant id, for model-deployment resolution; null when unknown.</param>
+    /// <param name="callerOid">The caller's opaque object id; logged as <c>UserId</c>, never resolved.</param>
+    /// <param name="files">The files, checked by the caller (<see cref="PreFillStagedFile.ValidateStagedFiles"/>).</param>
+    /// <param name="traceId">Correlation id carried to the Action's run context.</param>
+    /// <param name="cancellationToken">The caller's token; the 45 s cap is linked to it.</param>
+    /// <remarks>
+    /// Logs carry the request id, counts, text lengths and the opaque caller id; no file name, no extracted text and no
+    /// model output (ADR-015). An unparseable AI response is logged by length, shape (<c>object</c>,
+    /// <c>object-unterminated</c>, <c>text</c>, …) and parse position only.
+    /// </remarks>
+    public async Task<ProjectPreFillResponse> AnalyzeStagedFilesAsync(
+        string? tenantId,
+        string callerOid,
+        IReadOnlyList<PreFillStagedFile> files,
+        string traceId,
+        CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(files);
+
         var requestId = Guid.NewGuid();
 
         _logger.LogInformation(
             "Project AI pre-fill started. UserId={UserId}, FileCount={FileCount}, RequestId={RequestId}",
-            userId, files.Count, requestId);
+            callerOid, files.Count, requestId);
 
         var combinedText = await ExtractTextFromFilesAsync(files, requestId, cancellationToken);
 
@@ -187,7 +175,7 @@ public sealed class ProjectPreFillService
             return ProjectPreFillResponse.Empty();
         }
 
-        return await ExtractFieldsViaLinearAsync(combinedText, requestId, httpContext, cancellationToken);
+        return await ExtractFieldsViaLinearAsync(combinedText, requestId, tenantId, traceId, cancellationToken);
     }
 
     /// <summary>
@@ -200,7 +188,8 @@ public sealed class ProjectPreFillService
     private async Task<ProjectPreFillResponse> ExtractFieldsViaLinearAsync(
         string documentText,
         Guid requestId,
-        HttpContext httpContext,
+        string? tenantId,
+        string traceId,
         CancellationToken cancellationToken)
     {
         const int maxTextChars = 80_000;
@@ -217,9 +206,6 @@ public sealed class ProjectPreFillService
             using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
             timeoutCts.CancelAfter(TimeSpan.FromSeconds(45));
 
-            var tenantId = httpContext.User?.FindFirst("tid")?.Value
-                ?? httpContext.User?.FindFirst("http://schemas.microsoft.com/identity/claims/tenantid")?.Value;
-
             _logger.LogInformation(
                 "Invoking Linear Project Prefill action. TextLength={TextLength}, RequestId={RequestId}",
                 documentText.Length, requestId);
@@ -229,7 +215,7 @@ public sealed class ProjectPreFillService
                 documentText,
                 "project-prefill-input",
                 tenantId,
-                httpContext.TraceIdentifier,
+                traceId,
                 timeoutCts.Token);
             var preFillJson = jsonElement.GetRawText();
 
@@ -262,7 +248,7 @@ public sealed class ProjectPreFillService
     }
 
     private async Task<string> ExtractTextFromFilesAsync(
-        IFormFileCollection files,
+        IReadOnlyList<PreFillStagedFile> files,
         Guid requestId,
         CancellationToken cancellationToken)
     {
@@ -273,7 +259,7 @@ public sealed class ProjectPreFillService
 
         foreach (var file in files)
         {
-            var fileName = Path.GetFileName(file.FileName);
+            var fileName = Path.GetFileName(file.FileName ?? string.Empty);
             var extension = Path.GetExtension(fileName)?.ToLowerInvariant() ?? string.Empty;
 
             using var fileStream = file.OpenReadStream();
@@ -349,13 +335,56 @@ public sealed class ProjectPreFillService
         }
         catch (JsonException ex)
         {
-            _logger.LogWarning(ex,
-                "Failed to parse AI JSON response. Raw response (first 500 chars): '{Response}'. RequestId={RequestId}",
-                aiResponse.Length > 500 ? aiResponse[..500] : aiResponse,
-                requestId);
+            // Content-free diagnostics only (ADR-015): the exception is not passed to the logger and its Message is
+            // never logged, because System.Text.Json quotes the offending character in it. Line, byte position and an
+            // allowlisted path say where the parse stopped.
+            _logger.LogWarning(
+                "Failed to parse AI JSON response. ResponseLength={ResponseLength}, ResponseShape={ResponseShape}, " +
+                "ErrorPath={ErrorPath}, ErrorLine={ErrorLine}, ErrorBytePosition={ErrorBytePosition}. RequestId={RequestId}",
+                json.Length, DescribeResponseShape(json), SafeErrorPath(ex.Path), ex.LineNumber, ex.BytePositionInLine, requestId);
             return ProjectPreFillResponse.Empty();
         }
     }
+
+    /// <summary>
+    /// Describes the response's shape without its content, for parse-failure logs (ADR-015): <c>empty</c>,
+    /// <c>object</c> / <c>array</c> (closed by its matching bracket), <c>object-unterminated</c> /
+    /// <c>array-unterminated</c> (the usual truncation signature) or <c>text</c> (not JSON at all).
+    /// </summary>
+    private static string DescribeResponseShape(string json)
+    {
+        var trimmed = json.AsSpan().Trim();
+        if (trimmed.IsEmpty)
+        {
+            return "empty";
+        }
+
+        return trimmed[0] switch
+        {
+            '{' => trimmed[^1] == '}' ? "object" : "object-unterminated",
+            '[' => trimmed[^1] == ']' ? "array" : "array-unterminated",
+            _ => "text",
+        };
+    }
+
+    // A JsonException path is logged only when it is exactly one of the DTO's own property names; the path of
+    // arbitrary model output could carry document-derived keys.
+    private static readonly HashSet<string> KnownErrorPaths = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "$",
+        "$.projectTypeName",
+        "$.practiceAreaName",
+        "$.projectName",
+        "$.projectDescription",
+        "$.description",
+        "$.assignedAttorneyName",
+        "$.assignedParalegalName",
+        "$.assignedOutsideCounselName",
+        "$.confidence",
+    };
+
+    private static string SafeErrorPath(string? path) =>
+        path is not null && KnownErrorPaths.TryGetValue(path, out var known) ? known : "(other)";
 
     private static string? NormalizeNullableString(string? value)
         => string.IsNullOrWhiteSpace(value) ? null : value.Trim();

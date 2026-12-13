@@ -78,9 +78,9 @@ public static class WorkspaceProjectEndpoints
         if (validationErrors.Count > 0)
         {
             logger.LogWarning(
-                "File validation failed for project pre-fill. UserId={UserId}, Errors={Errors}, " +
-                "CorrelationId={CorrelationId}",
-                userId, string.Join("; ", validationErrors), httpContext.TraceIdentifier);
+                "File validation failed for project pre-fill. UserId={UserId}, ErrorCount={ErrorCount}, " +
+                "RefusalKinds={RefusalKinds}, CorrelationId={CorrelationId}",
+                userId, validationErrors.Count, PreFillStagedFile.DescribeFormRefusalKinds(files), httpContext.TraceIdentifier);
 
             return Results.Problem(
                 statusCode: StatusCodes.Status400BadRequest,
