@@ -10,11 +10,11 @@ namespace Spaarke.ArchTests;
 /// <list type="number">
 /// <item><c>config/external-collaborator-role.json</c> "never" (what <c>scripts/Set-ExternalCollaboratorRole.ps1</c> applies);</item>
 /// <item><c>ExternalCollaboratorRoleDefinition.NeverTables</c> in the control plane (what <c>Parse</c> accepts; a file that differs
-/// is REFUSED, so H7b/H7c cannot load the role at all);</item>
+/// is REFUSED, so H7b and H11c, the two handlers that load the role, cannot load it at all);</item>
 /// <item><see cref="ExternalCollaboratorRoleGuardTests.NeverTables"/> (what the role guard checks).</item>
 /// </list>
 /// IP tasks 030, 050 and 060 added tables to the file and this guard but not to the control-plane list; the failure showed only
-/// when H7c ran (regression fixed in cb377bd3e9). This test fails, naming the table and the copy that lacks it, the moment the
+/// when H7b or H11c loaded the role (regression fixed in cb377bd3e9). This test fails, naming the table and the copy that lacks it, the moment the
 /// three differ. The control plane is not a ProjectReference of this project (see the csproj note), so its list is read from the
 /// source file; the parse is fail-closed (a moved or reshaped list fails here instead of passing on nothing).
 /// <para><b>Procedure when adding a never table</b> (the whole change, in one commit): (1) add the entry to the "never" array of
