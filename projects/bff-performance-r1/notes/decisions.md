@@ -99,3 +99,8 @@ One entry per decision: date, decision, who, rationale, where it binds. Supersed
 
 - Owner: when the sender account cannot be read, a shared-mailbox send keeps the current behaviour: it goes ahead without the daily
   limit and logs a warning. No code change. ISS-010 / #4167 closed as won't fix.
+
+## #nfr03-no-wait (2026-12-13, owner)
+
+No 7-day wait for NFR-03: dev traffic is too small to rank routes. Judge it on per-form poll behaviour; produce volume with synthetic, read-only load when needed. Result in `notes/results-2026-12.md` § NFR-03 closed: met.
+
