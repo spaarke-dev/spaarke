@@ -42,6 +42,7 @@ public class IpWizardRunBindingGuardTests
     private const string Writer = "Sprk.Bff.Api.Services.Ip.IpWizardRunWriter";
     private const string Preview = "Sprk.Bff.Api.Services.Ip.IpFamilyWizardService";
     private const string MemberWriter = "Sprk.Bff.Api.Services.Ip.IpWizardMemberWriter";
+    private const string FactSource = "Sprk.Bff.Api.Services.Ip.IpFactSource";
 
     internal static readonly MemberSig VerifyAsync = Sig(Confirmation, nameof(IEngineRunConfirmation.VerifyAsync), Guid, Guid, Guid, Guid, Ct);
     internal static readonly MemberSig BindRunAsync = Sig(Binding, "BindRunAsync", BindRequest, Guid, Ct);
@@ -58,6 +59,9 @@ public class IpWizardRunBindingGuardTests
     internal static readonly MemberSig UpdateProgressAsync = Sig(Writer, "UpdateProgressAsync", "Sprk.Bff.Api.Services.Ip.IpWizardRunRow", "Sprk.Bff.Api.Services.Ip.IpWizardRunProgress", Ct);
     internal static readonly MemberSig MemberCreateAsync = Sig(MemberWriter, "CreateAsync", "Sprk.Bff.Api.Services.Ip.IpWizardBoundRun", "Sprk.Bff.Api.Services.Ip.IpWizardMemberSpec", "Sprk.Bff.Api.Services.Ip.IpWizardCommitCaller", "System.String", Ct);
 
+    /// <summary>Task 061: the fact read's links-pending signal (the right's filing batch id, then the run row's status). See the pin below.</summary>
+    internal static readonly MemberSig LinksPendingAsync = Sig(FactSource, "LinksPendingAsync", "Sprk.Bff.Api.Services.Ip.IpFactRight", Ct);
+
     /// <summary>One pinned member: the methods allowed to reference it, whether each of them must (a rename check), and a type whose own
     /// methods may also reference it (the writer's internal use of its own lookup).</summary>
     internal sealed record Pin(MemberSig Target, IReadOnlySet<MemberSig> Callers, bool CallersMustReference, string? OwnType = null);
@@ -69,7 +73,11 @@ public class IpWizardRunBindingGuardTests
         new(BindRunAsync, new HashSet<MemberSig> { BindAsync }, CallersMustReference: true),
         new(TryRead, new HashSet<MemberSig> { PreviewAsync, BindRunAsync }, CallersMustReference: true),
         new(Issue, new HashSet<MemberSig> { PreviewAsync }, CallersMustReference: true),
-        new(FindAsync, new HashSet<MemberSig> { BindRunAsync }, CallersMustReference: true, OwnType: Writer),
+        // Task 061 (the IP fact read, rules engine linksPending): the fact source looks the run row up by the id on the right's own filing
+        // batch column, read-only and for its status alone (Completed or not), to say a right's links are not all written yet. It hands the row
+        // to nobody, mints no run handle and takes no token. Accepted by uac-r2 2026-12-13 (ruling 3 on task 061): status and family only,
+        // after the access checks.
+        new(FindAsync, new HashSet<MemberSig> { BindRunAsync, LinksPendingAsync }, CallersMustReference: true, OwnType: Writer),
         // Task 037b b2b (uac-r2 b1+b2a pass 2, K4): a run is started only by the family wizard's commit, with a bound run and the one
         // factory's canonical inputs; the raw start (id, action, JSON) is the writer's own (no BFF caller), and a bound run is minted only by
         // the binding after its gate.

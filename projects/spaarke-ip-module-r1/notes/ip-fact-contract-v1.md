@@ -1,4 +1,4 @@
-# IP fact contract — v1.3.0 (IP module ↔ rules engine)
+# IP fact contract — v1.4.0 (IP module ↔ rules engine)
 
 > **Contract version**: `1.4.0` · **Status**: agreed by both sessions (2026-12-08; 1.4.0 requested by the rules engine for its task 203 drafts) · **Date**: 2026-12-08
 > **Owner (producer side)**: `spaarke-ip-module-r1` (record shape, integrity, the BFF write path for IP tables)
@@ -179,7 +179,7 @@ Basis: §11 "parent right with its filing type and dates".
 | `role` | code: `APPLICANT` · `OWNER` | `sprk_ipownership.sprk_role` *(proposed)* |
 | `partyKind` | code: `ORGANIZATION` · `CONTACT` | which lookup is set |
 | `partyId` | guid | `sprk_organization` or `contact` id |
-| `share` | decimal or null | `sprk_ipownership.sprk_share` *(proposed)* |
+| `share` | decimal or null | `sprk_ipownership.sprk_sharepercent`: a **percentage, 0 to 100**, as stored (a sole owner is `100`, not `1.0`; agreed with the rules engine 2026-12-13) |
 | `fromDate`, `recordedAtOfficeDate` | date or null | ownership row dates *(proposed)* |
 | `inherited` | bool | true when the row comes from the family |
 
@@ -259,7 +259,7 @@ Only the normalised numbers are exposed, produced by the one shared normaliser (
   "links": [ { "linkId": "…", "direction": "OUTGOING", "linkTypeCode": "PRIORITY",
                "flags": { "affectsTerm": false, "affectsFilingDeadline": true, "inheritsDatesFromParent": false, "renewalHandledAtParent": false },
                "otherRightId": "…", "otherFilingTypeCode": "US-PAT-PROV", "outside": null, "date": "2025-05-30", "claimed": true } ],
-  "parties": { "currentOwnership": [ { "ownershipId": "…", "role": "APPLICANT", "partyKind": "ORGANIZATION", "partyId": "…", "share": 1.0, "fromDate": "2025-05-30", "recordedAtOfficeDate": null, "inherited": true } ],
+  "parties": { "currentOwnership": [ { "ownershipId": "…", "role": "APPLICANT", "partyKind": "ORGANIZATION", "partyId": "…", "share": 100, "fromDate": "2025-05-30", "recordedAtOfficeDate": null, "inherited": true } ],
                "annuityProviderId": null },
   "family": { "id": "…", "firstFilingRightId": "…", "earliestPriorityDate": "2025-05-30", "clientId": "…" },
   "numbers": { "applicationNormalised": "18123456", "publicationNormalised": null, "registrationNormalised": null, "internationalNormalised": "PCTUS2025012345",
@@ -267,6 +267,21 @@ Only the normalised numbers are exposed, produced by the one shared normaliser (
   "planning": { "approvedByKind": "USER", "approvedById": "…", "approvedOn": "2026-11-02", "filingBatchId": "…", "targetFilingDate": "2026-11-30" }
 }
 ```
+
+### 1.14a Links pending (clarification 2026-12-13, task 061; no version change)
+
+A right created by a family-wizard run (task 037b) has its links written by the run's completion job, after the right exists. While that job has not finished, a missing link is **unknown**, not "no claim". The producer says so in two additive, optional top-level members (a tolerant reader ignores them; MINOR-compatible, so the version stays `1.4.0`):
+
+| Member | Type | Meaning |
+|---|---|---|
+| `linksPending` | bool, always present | `true` when the right's `planning.filingBatchId` is a wizard run id whose run row (`sprk_ipwizardrun`) is not Completed (Started, Completing or Failed). `false` when the run is Completed, when no run row exists, and for a right made outside a wizard. |
+| `unavailableFacts` | string[], present only when `linksPending` is `true` | The fact paths that are unavailable until the links are written: `links` and `dates.earliestPriority`. While pending, `links` is `[]` and `dates.earliestPriority` is `null`; the engine must not read either as "no claim". |
+
+**Hidden looks like absent (uac-r2 ruling 2a, 2026-12-13).** In a caller-scoped read (the HTTP route, a user batch) every related right the document would show (an ancestor on `parentChain` and `parent`, a child or designation, the other end of a `links` entry) is held to the caller's own Read on that right, in the right's own family or another. A right the caller cannot read, and every link that names it, are **absent**: the same document the caller would get if the row did not exist. There is no flag, count, note, diagnostic or `unavailableFacts` entry that appears only because something was hidden; `unavailableFacts` carries the links-pending reason and nothing else, and `linksPending` is a constant member. Derived values (`dates.earliestPriority`, `parentChain.earliestFilingDate`, `renewalInstruction.source`) are computed from what the caller can see, so they can differ from the background document. The background read (the engine's only read; `FactCaller.ForBackgroundRun`) sees everything. A consumer must not present a caller-scoped derived date as the authoritative deadline.
+
+**The one exception (uac-r2, 2026-12-13).** `family.firstFilingRightId` is a stored column of the family row, which the caller can read; it may name a right the caller cannot read. It is the only place a caller-scoped document can carry the id of a hidden right. Revisit when something writes the column with a value derived from hidden rights.
+
+The rules engine's task 406 maps `linksPending` to `rules.facts.links_pending` (it does not read the member today). The producer's rule is in `IpFactReadModel` and `IpFactSource.LinksPendingAsync`; its tests are `IpFactReadModelTests.LinksPending_*` and `IpFactSourceLinksPendingTests`.
 
 ### 1.14 Read rules
 
@@ -434,6 +449,8 @@ The contract carries **no** title, short title, mark text or name, goods and ser
 | 1.2.0 | 2026-12-08 | IP design v0.4.3 (Helios review R-07, owner-adopted 2026-12-08). MINOR, optional facts only: `renewalInstruction.*` and `parent.lastPaidPeriod` / `parent.lastPaidOn` (§1.12). W3 renewal writes may carry outcome `PAID_OTHER_CHANNEL` for periods before the service start date; a pay or abandon decided by the standing instruction records actor = standing instruction and creates no instruction task. New raise `IpRenewalCompletion` (§2.4): every terminal renewal outcome raises the period's completion or lapse-instructed Action; settles OQ-5 | ☑ rules engine session (agreed 2026-12-08, its 2347620685: design §12.2, spec FR-07, U-16 closed) |
 | 1.3.0 | 2026-12-08 | Ownership split with the rules engine (IP `notes/ownership-split-rules-engine-2026-12.md`, agreed, rules engine U-18) and its contract-alignment gaps. MINOR: the right's own renewal state `renewal.lastRecordedPeriod`, `renewal.lastPaidPeriod`, `renewal.lastPaidOn`, `renewal.openPeriodNumber` (G-2); `parentChain` (G-3); read rule: rules read the right's `dates.earliestPriority`, not the family's (G-6); new write W5 `RecordIpRenewalDecision` (§3.6), the only path for decision, outcome and pipeline fields; OQ-2 and OQ-6 settled. Codes are upper snake case (`US_PROVISIONAL_BENEFIT`, `UTILITY_MODEL`, `IN_FORCE`); the reference release lists come from tasks 016 and 017 | ☑ agreed by rules engine session 2026-12-08, commit 8d14e254ad |
 | 1.4.0 | 2026-12-08 | MINOR: `dates.allowance` and `dates.nationalPhaseEntry` (rules engine task 203, MG-04; regional-phase entry included). Clarifications without a version change: linkDate reads `claimed` only on priority and benefit links; "no parent" is `parentChain` empty; a priority basis is relational; route, kind and subtype codes are stable | ☑ requested and agreed by rules engine session 2026-12-08 |
+| 1.4.0 (clarification) | 2026-12-13 | No version change. Additive optional members `linksPending` and `unavailableFacts` (section 1.14a, task 061), the signal the rules engine's task 406 maps to `rules.facts.links_pending`. Producer notes: `ownership.share` is the stored percentage (0 to 100, `sprk_sharepercent`), not a fraction | ☐ rules engine session to acknowledge (it reads neither member yet) |
+| 1.4.0 (clarification, fix round 1) | 2026-12-13 | No version change. Section 1.14a states the hidden-looks-like-absent rule of the caller-scoped read (uac-r2 ruling 2a); section 1.11 states `ownership.share` as a 0 to 100 percentage; the H1 reads 1.4.0 | ☑ share unit agreed with the rules engine 2026-12-13; the rule changes no member |
 
 **Candidates for a later minor version** (not in design §11; add only when a rule needs them): patent term adjustment and extension days (§6.2 says they are columns), examination-request date, number of independent claims, US trademark register (principal or supplemental), office status code and date, firm reference number.
 

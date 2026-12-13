@@ -664,6 +664,15 @@ public partial class RouteAuthorizationGuardTests
             + "filter. The preview then reads everything as the caller (IpFamilyWizardService) and writes nothing; the commit (task 037b b2b) "
             + "then runs IpWizardCallerGate fresh as the caller (Write on the family, Read+AppendTo on the basis, Create, AppendTo on the matter, "
             + "eligibility, wall, approvers) and binds the run before any write; every refusal is the gate's one 403."),
+        // ---- IP fact read model: added by spaarke-ip-module-r1 task 061 (FR-21, FR-23) ----
+        new GovernedFile("Api/Ip/IpFactEndpoints.cs", Scope.RouteLevelGate,
+            "GET /api/ip/rights/{id:guid}/facts, in its own authorized, rate-limited /api/ip/rights group mapped from MapIpEndpoints. It carries the credited "
+            + "AddRecordRouteAccessAuthorizationFilter in its fixed-entity-set form (read on sprk_iprights, route key id, as the caller): a right the caller cannot read, an id that names no right "
+            + "and a probe fault are one uniform 404 (ProblemDetailsHelper.UniformRecordNotFound). The handler requires the filter's published answer for this right "
+            + "(TryGetAuthorizedRights; none, or no Read, is the same 404), then reads the right as the application through IpFactSource (the engine port IIpFactSource's one adapter), "
+            + "resolving the caller as an enabled, internal person; EVERY related right the document shows (ancestor, child or designation, link end), in the same family or another, is held to the "
+            + "caller's own Read on that right and is absent, as if it did not exist, when unreadable. Every handler refusal (right gone, no person, family unreadable, an unanswered question) is the "
+            + "filter's own 404 body. Identifiers, codes, dates and counts only (ADR-015)."),
         // ---- Office add-in ----
         new GovernedFile("Api/Office/OfficeEndpoints.cs", Scope.RouteLevelGate,
             "/api/office/* — save (EntityAccessFilter + OfficeVersionSave), jobs (JobOwnershipFilter), todo and quickcreate "
@@ -1440,7 +1449,9 @@ public partial class RouteAuthorizationGuardTests
     // Rebase note: other branches move this count too; recount at merge.
     // 166 + 163 -> 167 (2026-12-11, merge of origin/master into work/spaarke-ip-module-r1). Net +5 over 162: the four IP files above and
     // Api/Rules/RulesStoreEndpoints.cs from master. Both sides' rows are kept.
-    private const int ExpectedEndpointFileCount = 167;
+    // 167 -> 168 (2026-12-13, spaarke-ip-module-r1 task 061). Net +1: Api/Ip/IpFactEndpoints.cs ADDED -- GET /api/ip/rights/{id:guid}/facts (RouteLevelGate, its own
+    // /api/ip/rights group; credited by AddRecordRouteAccessAuthorizationFilter on the right). Classified by GovernedFiles. Rebase note: recount at merge.
+    private const int ExpectedEndpointFileCount = 168;
 
     // =============================================================================================
     // THE CREDITED ALLOW-LIST — the only attachment forms Rule A credits as a per-resource decision

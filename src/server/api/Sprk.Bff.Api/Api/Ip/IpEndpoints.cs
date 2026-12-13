@@ -108,6 +108,9 @@ public static class IpEndpoints
         // Task 036 (FR-19): the family wizard's preview and commit routes, /api/ip/family-wizard (their own group and file, like the admin
         // routes, so the route guard reads the group where it is declared).
         app.MapIpFamilyWizardEndpoints();
+
+        // Task 061 (FR-21): the fact read model, GET /api/ip/rights/{id}/facts (their own group and file, for the same reason).
+        app.MapIpFactEndpoints();
     }
 
     internal static Task<IResult> ChangePartyAsync(

@@ -1,0 +1,71 @@
+using NodaTime;
+using Sprk.Bff.Api.Api.Filters;
+using Sprk.Bff.Api.Infrastructure.Errors;
+using Sprk.Bff.Api.Services.Ip;
+using Sprk.Bff.Api.Services.Rules.Facts;
+
+namespace Sprk.Bff.Api.Api.Ip;
+
+/// <summary>
+/// spaarke-ip-module-r1 task 061 (FR-21, FR-23; contract <c>notes/ip-fact-contract-v1.md</c> 1.4.0): <c>GET /api/ip/rights/{id}/facts</c>,
+/// the fact read model of one right, in its own group behind authorization (ADR-008; root CLAUDE.md §9), mapped from
+/// <see cref="IpEndpoints.MapIpEndpoints"/>. It serves the document the engine's port <see cref="IIpFactSource"/> reads, from the same
+/// code (<see cref="IpFactSource"/>); there is no second adapter.
+/// </summary>
+/// <remarks>
+/// <para><b>Authorization, in order.</b> The group requires an authenticated caller (401). The record filter, in its fixed-entity-set form
+/// (<see cref="RecordRouteAccessAuthorizationFilterExtensions"/>, operation <c>read</c>, entity set <c>sprk_iprights</c>, route key <c>id</c>),
+/// asks the caller's own Read on the right: a caller who cannot read the right, an id that names no right and a probe fault are ONE answer, the
+/// uniform 404 (<see cref="ProblemDetailsHelper.UniformRecordNotFound"/>; nothing shows whether a walled right exists; uac-r2 §3c). The handler
+/// then reads the right as the application, and REQUIRES the filter's published answer for this right (<see cref="IpFactSource.ReadAfterAccessCheckAsync"/>):
+/// without it, or when a related read is refused (no person, the family unreadable, a question unanswered), it answers the same uniform 404,
+/// byte for byte. A right the caller cannot read is therefore never a 403. Every related right the document would show (an ancestor, a child or
+/// designation, the other end of a link) is held to its own Read check, in the same family or another; what the caller cannot read is absent, as
+/// if it did not exist, and nothing in the document appears only because something was hidden.</para>
+/// <para><b>Always the current moment.</b> The route reads <c>as of now</c>; a point-in-time read is the engine's port, which takes
+/// <c>asOf</c>. The answer is <c>Cache-Control: no-store</c>: a document carries a right's identifiers and dates for one caller.</para>
+/// <para><b>Component justification (CLAUDE.md §11).</b> Existing: <c>IpEndpoints</c> (typed writes, a different group and verb) and
+/// <c>IpLookupEndpoints</c> (pickers). Extension: neither returns a right's facts; a group of its own keeps one authorization shape per
+/// file (the route guard reads the group in this file). Cost of doing nothing: no HTTP reader for the contract's document (FR-21).</para>
+/// </remarks>
+public static class IpFactEndpoints
+{
+    private const string RightEntitySet = "sprk_iprights";
+
+    public static void MapIpFactEndpoints(this WebApplication app)
+    {
+        var group = app.MapGroup("/api/ip/rights")
+            .WithTags("IP")
+            .RequireRateLimiting("dataverse-query")
+            .RequireAuthorization();
+
+        group.MapGet("/{id:guid}/facts", GetFactsAsync)
+            .AddRecordRouteAccessAuthorizationFilter("read", RightEntitySet, "id")
+            .WithName("GetIpRightFacts")
+            .WithSummary("The fact document of one IP right (contract 1.4.0)")
+            .WithDescription("Returns the IpRightFacts document of the right as of now: contractVersion, classification, office, status, dates, " +
+                "classes, design items, parent and parent chain, designations, links, current ownership, family, numbers, filing plan, renewal " +
+                "instruction and renewal state, and linksPending (true, with unavailableFacts, while the creating wizard run's links are not " +
+                "yet written). Identifiers, codes, dates and counts only. The caller must be able to read the right: otherwise 404, the same " +
+                "for an id that names no right. A related right (parent, child, designation, link end) the caller cannot read is absent, as if " +
+                "it did not exist.")
+            .Produces<System.Text.Json.JsonElement>()
+            .ProducesProblem(StatusCodes.Status401Unauthorized)
+            .ProducesProblem(StatusCodes.Status404NotFound)
+            .ProducesProblem(StatusCodes.Status500InternalServerError);
+    }
+
+    private static async Task<IResult> GetFactsAsync(Guid id, HttpContext httpContext, IpFactSource source, CancellationToken ct)
+    {
+        var result = await source.ReadAfterAccessCheckAsync(id, SystemClock.Instance.GetCurrentInstant(), httpContext, ct).ConfigureAwait(false);
+        if (result.Status != IpFactReadStatus.Found)
+        {
+            // The filter's own body, byte for byte: an unknown right, a right the caller cannot read, a right that is gone after the check and a
+            // refused related read are one answer (uac-r2 §3c).
+            return ProblemDetailsHelper.UniformRecordNotFound(httpContext);
+        }
+
+        httpContext.Response.Headers.CacheControl = "no-store";
+        return Results.Json(result.Document!.Value);
+    }
+}
