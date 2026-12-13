@@ -54,14 +54,17 @@ public sealed partial class RecordCreationServicePipelineSeamTests
 
         // Task 030: the family is the right's ownership parent, so the families a right names exist in the ownership world:
         // the existing one in the caller's unit, and a one-member family as its create leaves it (owned by the team it binds).
-        _world.WithRecord(IpFamilyInvariant.FamilyTable, IpExistingFamily, Directory.ChildBu, isSecure: false, owningTeam: Directory.ChildTeam);
+        // Task 038a: a non-secure IP row is owned by the IP owner team of its record-first unit, never the unit's default team; the world
+        // needs that team (and the unit's "Spaarke IP Users" team) or every IP create refuses record_owner_ip_owner_team_unresolved.
+        _world.WithIpOwnerTeams();
+        _world.WithRecord(IpFamilyInvariant.FamilyTable, IpExistingFamily, Directory.ChildBu, isSecure: false, owningTeam: Directory.IpOwnerTeam);
         _afterCreate = (table, id, fields) =>
         {
             KeepNumberedRow(table, id, fields);
             if (table != IpFamilyInvariant.FamilyTable)
                 return;
             var owner = Text(fields, "ownerid@odata.bind");
-            var team = owner is null ? Directory.ChildTeam : Guid.Parse(owner[(owner.IndexOf('(') + 1)..owner.IndexOf(')')]);
+            var team = owner is null ? Directory.IpOwnerTeam : Guid.Parse(owner[(owner.IndexOf('(') + 1)..owner.IndexOf(')')]);
             _world.WithRecord(table, id, Directory.ChildBu, isSecure: false, owningTeam: team);
         };
 
@@ -445,17 +448,17 @@ public sealed partial class RecordCreationServicePipelineSeamTests
     }
 
     [Fact]
-    public async Task CreateAsync_ARightUnderAnOrdinaryFamily_IsOwnedByTheFamilysUnitTeam()
+    public async Task CreateAsync_ARightUnderAnOrdinaryFamily_IsOwnedByTheIpOwnerTeamOfTheFamilysUnit()
     {
         IpWorld();
         _world.WithRecord(IpFamilyInvariant.FamilyTable, IpOrdinaryFamily, Directory.ChildBu, isSecure: false,
-            owningTeam: Directory.ChildTeam);
+            owningTeam: Directory.IpOwnerTeam);
 
         var outcome = await Service().CreateAsync(RightRequest(IpFilingType, "17/123,456", IpOrdinaryFamily), AsCaller(), CancellationToken.None);
 
         outcome.Succeeded.Should().BeTrue(outcome.Refusal?.Detail);
-        Owner(_creates.Should().ContainSingle().Subject.Fields).Should().Be(Directory.ChildTeam,
-            "I-6: a child of an ordinary parent is owned by that parent's business-unit team");
+        Owner(_creates.Should().ContainSingle().Subject.Fields).Should().Be(Directory.IpOwnerTeam,
+            "task 038a: a child of an ordinary IP family is owned by the IP owner team of its parent's business unit, never that unit's default team");
     }
 
     [Fact]

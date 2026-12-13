@@ -50,7 +50,7 @@ public sealed class ExternalCollaboratorRoleDefinitionTests
     }
 
     /// <summary>Regression (IP tasks 030, 050, 060 added these to the file's never list but not here, so Parse refused the file
-    /// and H7c could not load): the IP record tables are never tables, as Spaarke.ArchTests ExternalCollaboratorRoleGuardTests pins.</summary>
+    /// and H7b and H11c could not load it): the IP record tables are never tables, as Spaarke.ArchTests ExternalCollaboratorRoleGuardTests pins.</summary>
     [Fact]
     public void TheIpTables_AreNeverTables_AndTheRepositoryFileParses()
     {
