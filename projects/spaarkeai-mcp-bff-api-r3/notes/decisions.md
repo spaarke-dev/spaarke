@@ -107,3 +107,5 @@ Traced on the server: wizard pipeline (`EntityCreationService.uploadAndCreateDoc
 
 BFF Hygiene §10 + NFR-01 verified: merge-base e919ae9070 = 42.86 MB, branch tip b194cfb137 = 42.93 MB, **delta +0.07 MB**; 185 files both sides. `dotnet publish -c Release src/server/api/Sprk.Bff.Api/ -o deploy/api-publish/`, framework-dependent linux-x64, Release, `Compress-Archive -CompressionLevel Optimal`, PDBs included; fresh worktrees under C:\tmp\pubsize (removed). `dotnet list package --vulnerable --include-transitive`: no vulnerable packages.
 
+| mcp-r2 file ownership for 013, 024, 025 (2026-12-13) | DECIDED — owner: "Yes approve" | Owner approves in mcp-r2's place (mcp-r2 not accepting messages), as for 012/020/021. |
+| ADR-002 WP-3: project wizard project-to-matter $ref write (2026-12-13) | DECIDED — owner (in uac-r2's place): BFF call, ADR-002 path C | Task 027 moves CreateProjectWizard.tsx:75-77 raw $ref fetch (and CreateMatterWizard.tsx:122-125 if it is the same shape) to a BFF call; no client-side raw Dataverse write remains in the wizards. |

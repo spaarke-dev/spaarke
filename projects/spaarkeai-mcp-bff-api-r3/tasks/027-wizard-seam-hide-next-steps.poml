@@ -3,7 +3,7 @@
   <metadata>
     <title>Wizard seam fixes + hideNextSteps prop (FR-16)</title>
     <phase>1 Create</phase>
-    <gate>BLOCKED until uac-r2 decides the project↔matter $ref write (BFF call = ADR-002 path C, or documented exception = path A); the answer is recorded in notes/decisions.md before any code change</gate>
+    <gate>startable — owner decided 2026-12-13: the $ref write becomes a BFF call (ADR-002 path C); see notes/decisions.md</gate>
     <status>not-started</status>
     <rigor>FULL</rigor>
     <rigor-reason>Refactor of shared .tsx wizards used by the Console (modifies code files; description says "refactor"; Console behaviour must stay byte-for-byte the same)</rigor-reason>

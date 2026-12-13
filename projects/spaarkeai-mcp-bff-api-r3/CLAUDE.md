@@ -32,7 +32,7 @@ ADR tensions approved for this project (root CLAUDE.md §6.5; spec "ADR Tensions
 - ADR-052 / 004 / 013 — **C**: pre-fill as an `sdap-jobs` job; no amendment.
 - ADR-015 cache — **C**: owner approved 4 h cache (D-004).
 - ADR-028 A10 — **C**: create path is the existing amended model; the job reads only the caller's staged files. uac-r2 reviews.
-- ADR-002 WP-3 `$ref` write in the wizards — **open, uac-r2 decides** (BFF call = C, or documented exception = A) before task 027.
+- ADR-002 WP-3 `$ref` write in the wizards — **decided 2026-12-13 (owner): BFF call, path C** (task 027).
 
 ## 3. Owner directives and standing decisions
 
