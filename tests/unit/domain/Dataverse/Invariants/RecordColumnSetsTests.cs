@@ -1,0 +1,203 @@
+using System.Collections.Frozen;
+using FluentAssertions;
+using Spaarke.Dataverse.Invariants;
+using Sprk.Bff.Api.Infrastructure.Dataverse;
+using Sprk.Bff.Api.Infrastructure.ExternalAccess;
+using Sprk.Bff.Api.Services.Access;
+using Sprk.Bff.Api.Services.Communication;
+using Sprk.Bff.Api.Services.Communication.Access;
+using Sprk.Bff.Api.Services.Dataverse;
+using Sprk.Bff.Api.Services.RecordCreation;
+using Xunit;
+
+namespace Sprk.Bff.Api.Tests.Domain.Dataverse.Invariants;
+
+/// <summary>
+/// The shared column sets (<see cref="RecordColumnSets"/>, data-onboarding task 015 step 3b, part 1). The BFF's
+/// <c>RecordTableRules</c> and <c>InheritedAccessPermission</c> now read these sets instead of their own lists, and the
+/// onboarding bulk checks read them too.
+/// </summary>
+/// <remarks>
+/// <para><b>Edits go to the owner.</b> The snapshot tests below pin each set's exact members. A failing snapshot means a
+/// set changed: the owner reviews the change before the snapshot is updated. The <c>RecordTableRules</c> sets belong to
+/// field-mapping-r1; the owner, creator, access and communication sets belong to uac-r2.</para>
+/// <para><b>Same as before the move.</b> The expected members are the lists as they were in <c>RecordTableRules.cs</c> and
+/// <c>ParentLineage.cs</c> at master 94e9c68488. Each set is case-insensitive and frozen, as uac-r2 required. The BFF views
+/// are the same instances, not copies. Where a member was a BFF constant, a test pins the shared literal equal to that
+/// constant, so neither can drift.</para>
+/// <para>Pure data, no I/O: <c>tests/unit/domain/**</c> (ADR-038 §2 path 6).</para>
+/// </remarks>
+public class RecordColumnSetsTests
+{
+    // ── Snapshots: the exact members (edits go to the set's owner) ────────────────────────────────────────────────
+
+    [Fact(DisplayName = "Task 015 3b (field-mapping-r1 owns): CommonServerOwnedColumns holds exactly the pre-move list")]
+    public void CommonServerOwnedColumns_Snapshot() =>
+        AssertFrozenAndExactly(RecordColumnSets.CommonServerOwnedColumns,
+            "ownerid", "owninguser", "owningteam", "owningbusinessunit",
+            "createdby", "createdon", "createdonbehalfby",
+            "modifiedby", "modifiedon", "modifiedonbehalfby",
+            "overriddencreatedon", "importsequencenumber");
+
+    [Fact(DisplayName = "Task 015 3b (field-mapping-r1 owns): RootServerOwnedColumns holds exactly the pre-move list")]
+    public void RootServerOwnedColumns_Snapshot() =>
+        AssertFrozenAndExactly(RecordColumnSets.RootServerOwnedColumns,
+            "sprk_containerid", "sprk_securitybu", "sprk_accesspermission");
+
+    [Fact(DisplayName = "Task 015 3b (field-mapping-r1 owns): the single-column names are the pre-move literals")]
+    public void SingleColumnNames_Snapshot()
+    {
+        RecordColumnSets.DocumentAccessRecordColumn.Should().Be("sprk_accessinheritance");
+        RecordColumnSets.MatterNumberColumn.Should().Be("sprk_matternumber");
+        RecordColumnSets.ProjectNumberColumn.Should().Be("sprk_projectnumber");
+        RecordColumnSets.EventNumberColumn.Should().Be("sprk_eventnumber");
+    }
+
+    [Fact(DisplayName = "Task 015 3b (uac-r2 owns): the regarding pair names are the pre-move literals")]
+    public void RegardingPairNames_Snapshot()
+    {
+        RecordColumnSets.RegardingPairIdColumn.Should().Be("sprk_regardingrecordid");
+        RecordColumnSets.RegardingPairTypeColumn.Should().Be("sprk_regardingrecordtype");
+    }
+
+    [Fact(DisplayName = "Task 015 3b (uac-r2 owns): OwnerColumns holds exactly the pre-move list")]
+    public void OwnerColumns_Snapshot() =>
+        AssertFrozenAndExactly(RecordColumnSets.OwnerColumns,
+            "ownerid", "owninguser", "owningteam", "owningbusinessunit");
+
+    [Fact(DisplayName = "Task 015 3b (uac-r2 owns): CreatorColumns holds exactly the pre-move list")]
+    public void CreatorColumns_Snapshot() =>
+        AssertFrozenAndExactly(RecordColumnSets.CreatorColumns,
+            "sprk_createdbyperson", "sprk_createdbycontact", "sprk_requestedby");
+
+    [Fact(DisplayName = "Task 015 3b (uac-r2 owns): ContactAccessColumns holds exactly the pre-move list")]
+    public void ContactAccessColumns_Snapshot() =>
+        AssertFrozenAndExactly(RecordColumnSets.ContactAccessColumns,
+            "sprk_externalobjectid", "sprk_externalobjectidkey", "sprk_identityplane", "sprk_externaltenantid",
+            "sprk_externalinvitedon", "sprk_externalinvitecodehash", "sprk_externalaccessremovedon",
+            "sprk_externalinvitedemailhash", "sprk_externalinvitedtenantid",
+            "sprk_identitycollisionon", "sprk_identitycollisionoid", "sprk_identitycollisionplane",
+            "sprk_identitycollisionreason", "sprk_identitycollisionparties",
+            "sprk_standinggrant", "sprk_accesspermissiongrant");
+
+    [Fact(DisplayName = "Task 015 3b (uac-r2 owns): OrganizationAccessColumns holds exactly the pre-move list")]
+    public void OrganizationAccessColumns_Snapshot() =>
+        AssertFrozenAndExactly(RecordColumnSets.OrganizationAccessColumns,
+            "sprk_standinggrant", "sprk_accesspermissiongrant");
+
+    [Fact(DisplayName = "Task 015 3b (uac-r2 owns): BffOwnedCommunicationColumns holds exactly the pre-move tables and columns")]
+    public void BffOwnedCommunicationColumns_Snapshot()
+    {
+        var sets = RecordColumnSets.BffOwnedCommunicationColumns;
+        sets.Should().BeAssignableTo<FrozenDictionary<string, IReadOnlySet<string>>>("the dictionary cannot be added to at run time");
+        sets.Keys.Should().BeEquivalentTo("sprk_communicationthread", "sprk_communication");
+        sets.ContainsKey("SPRK_Communication").Should().BeTrue("the tables were matched in any case");
+
+        AssertFrozenAndExactly(sets["sprk_communicationthread"], "sprk_threadtype", "sprk_isdefaultthread");
+        AssertFrozenAndExactly(sets["sprk_communication"],
+            "sprk_sentby", "sprk_directrecipient", "sprk_communicationthread",
+            "sprk_privatecontextmatter", "sprk_privatecontextproject", "sprk_privatecontextworkassignment",
+            "sprk_documentfilingpending");
+    }
+
+    // ── One source: the BFF reads these sets, it holds no copy ────────────────────────────────────────────────────
+
+    [Fact(DisplayName = "Task 015 3b: RecordTableRules reads the shared sets and constants, not copies")]
+    public void RecordTableRules_ReadsTheSharedSets()
+    {
+        RecordTableRules.CommonServerOwnedColumns.Should().BeSameAs(RecordColumnSets.CommonServerOwnedColumns);
+        foreach (var root in new[] { "sprk_matter", "sprk_project", "sprk_workassignment" })
+            RecordTableRules.Get(root).TableServerOwnedColumns.Should().BeSameAs(RecordColumnSets.RootServerOwnedColumns, root);
+
+        RecordTableRules.Get("sprk_document").TableServerOwnedColumns.Should().BeEquivalentTo([RecordColumnSets.DocumentAccessRecordColumn]);
+        RecordTableRules.Get("sprk_matter").AutonumberColumn.Should().Be(RecordColumnSets.MatterNumberColumn);
+        RecordTableRules.Get("sprk_project").AutonumberColumn.Should().Be(RecordColumnSets.ProjectNumberColumn);
+        RecordTableRules.Get("sprk_event").AutonumberColumn.Should().Be(RecordColumnSets.EventNumberColumn);
+    }
+
+    [Fact(DisplayName = "Task 015 3b: InheritedAccessPermission reads the shared sets, not copies")]
+    public void InheritedAccessPermission_ReadsTheSharedSets()
+    {
+        InheritedAccessPermission.OwnerColumns.Should().BeSameAs(RecordColumnSets.OwnerColumns);
+        InheritedAccessPermission.CreatorColumns.Should().BeSameAs(RecordColumnSets.CreatorColumns);
+        InheritedAccessPermission.BffOwnedCommunicationColumns.Should().BeSameAs(RecordColumnSets.BffOwnedCommunicationColumns);
+        InheritedAccessPermission.AccessColumns[SubjectStandingGrantReader.ContactEntity]
+            .Should().BeSameAs(RecordColumnSets.ContactAccessColumns);
+        InheritedAccessPermission.AccessColumns[SubjectStandingGrantReader.OrganizationEntity]
+            .Should().BeSameAs(RecordColumnSets.OrganizationAccessColumns);
+    }
+
+    // ── Pins: each shared literal equals the BFF constant it replaced ─────────────────────────────────────────────
+
+    [Fact(DisplayName = "Task 015 3b: the field-mapping sets equal the BFF constants they were built from")]
+    public void FieldMappingSets_EqualTheBffConstants()
+    {
+        RecordColumnSets.RootServerOwnedColumns.Should().BeEquivalentTo(
+            "sprk_containerid", SecurableEntityRegistry.SecurityBusinessUnitAttribute, InheritedAccessPermission.Column);
+        RecordColumnSets.DocumentAccessRecordColumn.Should().Be(AccessInheritance.Column);
+    }
+
+    [Fact(DisplayName = "Task 015 3b (field-mapping-r1 condition 2): the regarding pair names equal SecureRootInheritance's")]
+    public void RegardingPairNames_EqualSecureRootInheritance()
+    {
+        RecordColumnSets.RegardingPairIdColumn.Should().Be(SecureRootInheritance.PairIdColumn);
+        RecordColumnSets.RegardingPairTypeColumn.Should().Be(SecureRootInheritance.PairTypeColumn);
+    }
+
+    [Fact(DisplayName = "Task 015 3b: the uac-r2 sets equal the BFF constants they were built from")]
+    public void AccessSets_EqualTheBffConstants()
+    {
+        RecordColumnSets.CreatorColumns.Should().BeEquivalentTo(
+            RecordCreatorPerson.Column, ExternalDataService.CreatedByContactColumn, "sprk_requestedby");
+
+        RecordColumnSets.ContactAccessColumns.Should().BeEquivalentTo(
+            ContactBindingDecision.ExternalObjectIdColumn,
+            ContactBindingDecision.KeyMirrorColumn,
+            ContactBindingDecision.IdentityPlaneColumn,
+            ContactBindingDecision.ExternalTenantIdColumn,
+            ContactBindingDecision.ExternalInvitedOnColumn,
+            ContactBindingDecision.ExternalInviteCodeHashColumn,
+            ContactBindingDecision.ExternalAccessRemovedOnColumn,
+            ContactBindingDecision.ExternalInvitedEmailHashColumn,
+            ContactBindingDecision.ExternalInvitedTenantIdColumn,
+            DataverseContactIdentityStore.FlagOnColumn,
+            DataverseContactIdentityStore.FlagOidColumn,
+            DataverseContactIdentityStore.FlagPlaneColumn,
+            DataverseContactIdentityStore.FlagReasonColumn,
+            DataverseContactIdentityStore.FlagPartiesColumn,
+            SubjectStandingGrantReader.StandingGrantAttribute,
+            SubjectStandingGrantReader.BaselineAttribute);
+
+        RecordColumnSets.OrganizationAccessColumns.Should().BeEquivalentTo(
+            SubjectStandingGrantReader.StandingGrantAttribute, SubjectStandingGrantReader.BaselineAttribute);
+
+        var sets = RecordColumnSets.BffOwnedCommunicationColumns;
+        sets.Keys.Should().BeEquivalentTo(DirectMessageParticipantShares.ThreadTable, DirectMessageParticipantShares.CommunicationTable);
+        sets[DirectMessageParticipantShares.ThreadTable].Should().BeEquivalentTo(
+            DirectMessageParticipantShares.ThreadTypeColumn, DirectMessageParticipantShares.DefaultThreadColumn);
+        sets[DirectMessageParticipantShares.CommunicationTable].Should().BeEquivalentTo(
+            DirectMessageParticipantShares.SentByColumn,
+            DirectMessageParticipantShares.DirectRecipientColumn,
+            DirectMessageParticipantShares.ThreadLookup,
+            PrivateContextColumns.Matter,
+            PrivateContextColumns.Project,
+            PrivateContextColumns.WorkAssignment,
+            EmailDocumentFilingMirror.PendingMarkerColumn);
+    }
+
+    // ── Helpers ──────────────────────────────────────────────────────────────────────────────────────────────────
+
+    /// <summary>
+    /// The set is frozen (cannot be added to at run time), case-insensitive as before the move, and holds exactly
+    /// <paramref name="expected"/>, each in lower and upper case.
+    /// </summary>
+    private static void AssertFrozenAndExactly(IReadOnlySet<string> set, params string[] expected)
+    {
+        set.Should().BeAssignableTo<FrozenSet<string>>("uac-r2: never a mutable set anyone can add to at run time");
+        ((FrozenSet<string>)set).Comparer.Should().BeSameAs(StringComparer.OrdinalIgnoreCase, "the BFF lists were OrdinalIgnoreCase");
+        set.Should().BeEquivalentTo(expected);
+        set.Count.Should().Be(expected.Length, "no duplicate or extra member");
+        foreach (var column in expected)
+            set.Contains(column.ToUpperInvariant()).Should().BeTrue($"{column} matches in any case");
+    }
+}

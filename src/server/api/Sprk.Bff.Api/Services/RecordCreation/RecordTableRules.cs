@@ -1,6 +1,7 @@
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using Microsoft.Xrm.Sdk;
+using Spaarke.Dataverse.Invariants;
 using Sprk.Bff.Api.Infrastructure.Dataverse;
 using Sprk.Bff.Api.Services.Dataverse;
 using SearchIndexColumns = Sprk.Bff.Api.Services.Ai.SearchIndexNameResolver;
@@ -53,12 +54,10 @@ internal static partial class RecordTableRules
     /// never honoured. (Was <c>OwnedChildWrite.ServerOwnedColumns</c>, which is now a view over this set.) The creator
     /// person (<see cref="RecordCreatorPerson.Column"/>) is refused alongside these by
     /// <see cref="RecordCreatorPerson.NamesColumn"/>, on the tables that carry it.
+    /// <para>Data-onboarding task 015 step 3b: the members live in <see cref="RecordColumnSets.CommonServerOwnedColumns"/>,
+    /// which the onboarding bulk checks read too. This is that set, not a copy.</para>
     /// </summary>
-    internal static readonly IReadOnlySet<string> CommonServerOwnedColumns = Columns(
-        "ownerid", "owninguser", "owningteam", "owningbusinessunit",
-        "createdby", "createdon", "createdonbehalfby",
-        "modifiedby", "modifiedon", "modifiedonbehalfby",
-        "overriddencreatedon", "importsequencenumber");
+    internal static readonly IReadOnlySet<string> CommonServerOwnedColumns = RecordColumnSets.CommonServerOwnedColumns;
 
     /// <summary>
     /// The invoice family's core-record lookups on <paramref name="table"/>: a family row names exactly ONE core record, so
@@ -78,9 +77,11 @@ internal static partial class RecordTableRules
     /// own SPE container, the secure business unit it is isolated in, and its Access Permission. Was the child-records
     /// route's own list for a work assignment (ontology task 046, D-113 / task 175); now the ONE set, refused at step 2 of
     /// every create path, on a matter, a project and a work assignment alike.
+    /// <para>Data-onboarding task 015 step 3b: the members live in <see cref="RecordColumnSets.RootServerOwnedColumns"/>;
+    /// <c>RecordColumnSetsTests</c> pins them equal to <see cref="SecurableEntityRegistry.SecurityBusinessUnitAttribute"/> and
+    /// <see cref="InheritedAccessPermission.Column"/>.</para>
     /// </summary>
-    private static readonly IReadOnlySet<string> RootServerOwnedColumns = Columns(
-        "sprk_containerid", SecurableEntityRegistry.SecurityBusinessUnitAttribute, InheritedAccessPermission.Column);
+    private static readonly IReadOnlySet<string> RootServerOwnedColumns = RecordColumnSets.RootServerOwnedColumns;
 
     /// <summary>
     /// ebilling-r1 FR-05 (ISS-010, #1973; #1911, merged): the invoice-family core-record rule — an invoice-family row names
@@ -196,9 +197,9 @@ internal static partial class RecordTableRules
             // #2220: and the secure flag and access columns (SecureRootAccessColumns): the BFF's own on a matter, as on a
             // project and a work assignment.
             MappingProtectedColumns = Columns(
-                ["sprk_matternumber", "ownerid", "sprk_containerid", RecordCreatorPerson.Column, .. SecureRootAccessColumns]),
+                [RecordColumnSets.MatterNumberColumn, "ownerid", "sprk_containerid", RecordCreatorPerson.Column, .. SecureRootAccessColumns]),
             // scripts/Set-RecordNumberingSchema.ps1: MAT-{SEQNUM:6}, alternate key sprk_MatterNumber.
-            AutonumberColumn = "sprk_matternumber",
+            AutonumberColumn = RecordColumnSets.MatterNumberColumn,
             ForPerson = new ForPersonLookup("sprk_assignedtointernal", "contact"),
             ServerDefaults =
             [
@@ -229,9 +230,9 @@ internal static partial class RecordTableRules
             // #2220: and the access columns (SecureRootAccessColumns), so the Office path and the unified create protect the
             // same four as a matter and a work assignment.
             MappingProtectedColumns = Columns(
-                ["sprk_projectnumber", "ownerid", "sprk_containerid", RecordCreatorPerson.Column, .. SecureRootAccessColumns]),
+                [RecordColumnSets.ProjectNumberColumn, "ownerid", "sprk_containerid", RecordCreatorPerson.Column, .. SecureRootAccessColumns]),
             // scripts/Set-RecordNumberingSchema.ps1: PRJ-{SEQNUM:6}, alternate key sprk_ProjectNumber.
-            AutonumberColumn = "sprk_projectnumber",
+            AutonumberColumn = RecordColumnSets.ProjectNumberColumn,
             ForPerson = new ForPersonLookup("sprk_assignedtointernal", "contact"),
             ServerDefaults =
             [
@@ -302,10 +303,10 @@ internal static partial class RecordTableRules
             // budget's (task 167, D-193). The platform fills it; no code sets it, and a field-mapping rule may not either.
             // spaarke-rules-engine-r1 task 305 (FR-14): nor the origin, nor the engine's stamps (below).
             MappingProtectedColumns = Columns([
-                "sprk_eventnumber",
+                RecordColumnSets.EventNumberColumn,
                 Sprk.Bff.Api.Services.Rules.Execution.EngineEventColumns.Source,
                 .. Sprk.Bff.Api.Services.Rules.Execution.EngineEventColumns.WriterOnly]),
-            AutonumberColumn = "sprk_eventnumber",
+            AutonumberColumn = RecordColumnSets.EventNumberColumn,
             // spaarke-rules-engine-r1 task 305 (FR-14; uac-r2 U1-U2 mechanism, the sprk_invoice precedent): the rule key, version, release,
             // content hash, run, block, claim, intake and outcome stamps are written only by the engine route (EngineEventWriter), so every
             // generic writer is refused a payload naming one, whoever it writes as. A person may still edit every other column of an
@@ -372,7 +373,7 @@ internal static partial class RecordTableRules
             // Task 017 (owner decision 2b): and refused in a caller's payload — the access record is never a caller's to
             // name, for any principal (a system principal is refused it at step 2 too, with every other column an app-only
             // write is refused: InheritedAccessPermission.RefuseAppOnlyWrite). sprk_accesspermission stays the caller's.
-            TableServerOwnedColumns = Columns(Sprk.Bff.Api.Services.Access.AccessInheritance.Column),
+            TableServerOwnedColumns = Columns(RecordColumnSets.DocumentAccessRecordColumn),
         },
         new RecordTableRule
         {
