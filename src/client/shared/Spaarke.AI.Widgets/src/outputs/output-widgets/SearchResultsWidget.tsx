@@ -58,11 +58,6 @@ export interface SearchResultItem {
   score: number;
   /** Optional URL — when present, the title renders as a clickable Link. */
   url?: string;
-  /**
-   * Optional id of the document behind the hit. With no `url`, and a host that supplies `onLink`, the title is a button
-   * that calls `onLink(documentId)` — the same handler a chat citation click uses (#4237). Absent: plain title.
-   */
-  documentId?: string;
 }
 
 export interface SearchResultsData {
@@ -95,12 +90,6 @@ export type SearchResultsWidgetProps = OutputWidgetProps<SearchResultsData> & {
    * "Open in browser" buttons). Absent: nothing extra is drawn, so existing users (the Console) are unchanged.
    */
   renderResultActions?: (result: SearchResultItem) => React.ReactNode;
-  /**
-   * Optional host citation handler (the workspace wrapper always supplies one: `useCitationLink`, which dispatches
-   * `context_highlight` to the context pane). A hit with a `documentId` and no `url` makes its title call it with that
-   * id. Absent: titles are never buttons, so hosts that do not pass it (the Copilot widget) are unchanged.
-   */
-  onLink?: (citationId: string, selectionRef?: string) => void;
 };
 
 // ---------------------------------------------------------------------------
@@ -207,7 +196,6 @@ export default function SearchResultsWidget({
   error,
   className,
   renderResultActions,
-  onLink,
   onRetry,
   errorCode,
 }: SearchResultsWidgetProps): React.ReactElement {
@@ -276,12 +264,6 @@ export default function SearchResultsWidget({
                 header={
                   result.url ? (
                     <Link href={result.url} target="_blank" rel="noopener noreferrer">
-                      <Text size={400} weight="semibold">
-                        {result.title}
-                      </Text>
-                    </Link>
-                  ) : onLink && result.documentId ? (
-                    <Link as="button" onClick={() => onLink(result.documentId as string)} data-testid="search-result-open">
                       <Text size={400} weight="semibold">
                         {result.title}
                       </Text>
