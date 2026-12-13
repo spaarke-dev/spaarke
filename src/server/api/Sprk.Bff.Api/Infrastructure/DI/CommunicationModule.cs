@@ -208,7 +208,9 @@ public static class CommunicationModule
         // facade (never AI-internal types); ZERO new access logic, ZERO new Dataverse write path (the seam +
         // NotificationService are the only writers). Concrete singleton (ADR-010) — all deps are singletons:
         // IActionSeam + NotificationService (AnalysisServicesModule), OutboxService + SignalRDeliveryService
-        // (NotificationsModule), IGenericEntityService. MUST be registered BEFORE RuleGatedAssessedConsumer, which
+        // (NotificationsModule), IGenericEntityService, ISystemUserIdentityResolver (NotificationsModule; the owner's externality, #4177)
+        // and IServiceScopeFactory (the framework's, singleton; opens the scope of the per-owner NotificationRecipientAccess check,
+        // which is scoped, so it is never held by this singleton). MUST be registered BEFORE RuleGatedAssessedConsumer, which
         // now takes it as a ctor dependency.
         services.AddSingleton<CommunicationRiActionService>();
         services.AddSingleton<ICommunicationAssessedProducer, RuleGatedAssessedConsumer>();
@@ -367,7 +369,8 @@ public static class CommunicationModule
         // spine infra (OutboxService + SignalRDeliveryService) — the correct direction; ZERO new access logic, ZERO
         // AI dependency (ADR-013 clean). Registered UNCONDITIONALLY (ADR-010 / ADR-032 — non-fatal producer consumed
         // best-effort by all three call sites; no feature gate). Singleton — all deps (IGenericEntityService,
-        // CommunicationFanOutTargetingService, OutboxService, SignalRDeliveryService) are singletons, matching the
+        // CommunicationFanOutTargetingService, OutboxService, SignalRDeliveryService, IActionSeam, and IServiceScopeFactory, which opens
+        // the scope of the scoped per-recipient NotificationRecipientAccess check, #4177) are singletons, matching the
         // three singleton orchestrators it is injected into (no captive-scope anti-pattern).
         services.AddSingleton<CommunicationArrivedProducer>();
 

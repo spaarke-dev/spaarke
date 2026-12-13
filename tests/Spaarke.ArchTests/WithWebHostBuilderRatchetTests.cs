@@ -87,14 +87,7 @@ public sealed class WithWebHostBuilderRatchetTests
     /// </summary>
     private static readonly Dictionary<string, (int Sites, string Owner)> Baseline = new(StringComparer.Ordinal)
     {
-        // Reason: the test swaps IWorkforcePrincipalResolver with a derived host to make the binder fault (P2).
-        // Citation: ADR-038 Amendment A1; spec FR-12.
-        ["tests/integration/auth/ExternalAccess/BinderFaultStatusTests.cs"] = (1, "035"),
 
-        // Reason: the test swaps IWorkforcePrincipalResolver and adds a claims transformation with a derived host (P2).
-        // Not named in task 035's file list; assigned to 035 here (same folder and shape as BinderFaultStatusTests).
-        // Citation: ADR-038 Amendment A1; spec FR-12.
-        ["tests/integration/auth/ExternalAccess/LicensedFirstSignInHintTests.cs"] = (1, "035"),
 
         // Reason: RealBffHost() builds a host with Mcp:Enabled=true for each test that calls it (P3).
         // Citation: ADR-038 Amendment A1; spec FR-12.
@@ -108,62 +101,25 @@ public sealed class WithWebHostBuilderRatchetTests
         // Citation: ADR-038 Amendment A1; spec FR-12.
         ["tests/integration/auth/UnifiedAccessControl/AccessCacheInvalidationTests.cs"] = (1, "041"),
 
-        // Reason: OverLimitHost() builds a host with a lower AiSpendLimit:MonthlyLimitUsd per test (P3; start-up configuration).
+
+
+
+
+        // Reason: keeps its own host (FR-05): Host_MalformedEndpoint_FailsAtStartup sets a malformed ContentUnderstanding:Endpoint, and the host refusing to
+        // start with it (ValidateOnStart) is what the test asserts.
         // Citation: ADR-038 Amendment A1; spec FR-12.
-        ["tests/integration/contract/Api/Ai/AiSpendLimitContractTests.cs"] = (1, "036"),
-
-        // Reason: the test swaps TimeProvider and the identity-key health check with a derived host (P2).
-        // Citation: ADR-038 Amendment A1; spec FR-12.
-        ["tests/integration/contract/Api/CatalogHealthMemoContractTests.cs"] = (1, "036"),
-
-        // Reason: the 401 test registers an anonymous authentication scheme with a derived host (P2).
-        // Citation: ADR-038 Amendment A1; spec FR-12.
-        ["tests/integration/contract/Api/Communication/CommunicationSendContractBaselineTests.cs"] = (1, "036"),
-
-        // Reason: the test swaps ComposeIdentityKeyHealthCheck with a derived host (P2). Not named in task 036's file list;
-        // assigned to 036 here (Api classes with a health check).
-        // Citation: ADR-038 Amendment A1; spec FR-12.
-        ["tests/integration/contract/Api/Compose/ComposeIdentityKeyHealthCheckContractTests.cs"] = (1, "036"),
-
-        // Reason: two tests set ContentUnderstanding:* settings read at start-up with a derived host; one asserts the host fails
-        // to start (start-up assertion, likely keeps its own host under FR-05).
-        // Citation: ADR-038 Amendment A1; spec FR-12.
-        ["tests/integration/contract/Api/ContentUnderstandingHostContractTests.cs"] = (2, "036"),
-
-        // Reason: ExternalCaller(..) builds a derived host with the stated narrowing caller for each test (P3).
-        // Citation: ADR-038 Amendment A1; spec FR-12.
-        ["tests/integration/contract/Api/Documents/DocumentEmailIdentityContractTests.cs"] = (1, "031"),
-
-        // Reason: Host(..) builds a derived host with a per-test IDataverseService mock (P3).
-        // Citation: ADR-038 Amendment A1; spec FR-12.
-        ["tests/integration/contract/Api/Documents/DocumentEmailIdentitySavedAttachmentsBatchTests.cs"] = (1, "031"),
-
-        // Reason: Host(..) builds a derived host with a per-test IDataverseService mock (P3).
-        // Citation: ADR-038 Amendment A1; spec FR-12.
-        ["tests/integration/contract/Api/Documents/DocumentEmailIdentitySavedAttachmentsContractTests.cs"] = (1, "031"),
-
-        // Reason: Host(..) builds a derived host with a per-test IDataverseService mock and narrowing world (P3).
-        // Citation: ADR-038 Amendment A1; spec FR-12.
-        ["tests/integration/contract/Api/Documents/DocumentEmailIdentityStandaloneAttachmentsContractTests.cs"] = (1, "031"),
+        ["tests/integration/contract/Api/ContentUnderstandingHostContractTests.cs"] = (1, "036"),
 
 
 
 
-        // Reason: two tests add a per-test capturing logger provider with a derived host (log capture, P2).
-        // Citation: ADR-038 Amendment A1; spec FR-12.
-        ["tests/integration/contract/Api/Mcp/Briefing/GetBriefingToolTests.cs"] = (2, "036"),
 
-        // Reason: the telemetry test adds a per-test capturing logger provider with a derived host (log capture, P2).
-        // Citation: ADR-038 Amendment A1; spec FR-12.
-        ["tests/integration/contract/Api/Mcp/Finance/GetMatterFinanceToolContractTests.cs"] = (1, "036"),
 
-        // Reason: the theory builds a host per row with Mcp:Enabled on or off (P4; start-up configuration).
-        // Citation: ADR-038 Amendment A1; spec FR-12.
-        ["tests/integration/contract/Api/Mcp/McpHostContractTests.cs"] = (1, "036"),
 
-        // Reason: the telemetry test adds a per-test capturing logger provider with a derived host (log capture, P2).
-        // Citation: ADR-038 Amendment A1; spec FR-12.
-        ["tests/integration/contract/Api/Mcp/Portfolio/GetPortfolioToolTests.cs"] = (1, "036"),
+
+
+
+
 
 
 
@@ -212,27 +168,14 @@ public sealed class WithWebHostBuilderRatchetTests
         // Citation: ADR-038 Amendment A1; spec FR-12.
         ["tests/integration/regression/Issue2756_RateLimitRejectionLogTests.cs"] = (1, "042"),
 
-        // Reason: CreateClient(logs, ..) adds a per-test capturing logger provider with a derived host (log capture, P3).
-        // Citation: ADR-038 Amendment A1; spec FR-12.
-        ["tests/integration/regression/Issue2762_AuthFailureLogTests.cs"] = (1, "035"),
 
-        // Reason: the test adds a per-test capturing logger provider with a derived host (log capture, P2).
-        // Citation: ADR-038 Amendment A1; spec FR-12.
-        ["tests/integration/regression/Issue3232_BriefingAppliesSavedPreferencesTests.cs"] = (1, "035"),
 
-        // Reason: the test adds a per-test capturing logger provider with a derived host (log capture, P2). Not named in task
-        // 035's file list; assigned to 035 here (Integration.Regression namespace).
-        // Citation: ADR-038 Amendment A1; spec FR-12.
-        ["tests/integration/regression/Issue3313_ExternalAccessLogHygieneTests.cs"] = (1, "035"),
 
         // Reason: BriefingAsync(..) sets the content root with a derived host; a measurement run by Mcp.Conformance.Host, not an
         // xUnit test. Not named in task 042's file list; assigned to 042 here (Regression namespace), which keeps or converts it.
         // Citation: ADR-038 Amendment A1; spec FR-12.
         ["tests/integration/regression/Mcp/McpSizeMeasurement.cs"] = (1, "042"),
 
-        // Reason: CreateClient(logs) adds a per-test capturing logger provider with a derived host (log capture, P3).
-        // Citation: ADR-038 Amendment A1; spec FR-12.
-        ["tests/integration/regression/PreAuthTokenClaimLoggingRetirementTests.cs"] = (1, "035"),
 
         // Reason: the test turns on ValidateScopes with a derived host to prove the DI graph (start-up validation; FR-05/FR-07).
         // Citation: ADR-038 Amendment A1; spec FR-12.

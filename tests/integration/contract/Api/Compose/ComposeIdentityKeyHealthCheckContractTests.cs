@@ -35,11 +35,32 @@ using Xunit;
 
 namespace Sprk.Bff.Api.Tests.Api.Compose;
 
-public sealed class ComposeIdentityKeyHealthCheckContractTests : IClassFixture<ComposeContractFixture>
+public sealed class ComposeIdentityKeyHealthCheckContractTests : IClassFixture<ComposeIdentityKeyHealthCheckContractTests.BrokenKeyHost>
 {
-    private readonly ComposeContractFixture _fixture;
+    private readonly BrokenKeyHost _fixture;
 
-    public ComposeIdentityKeyHealthCheckContractTests(ComposeContractFixture fixture) => _fixture = fixture;
+    public ComposeIdentityKeyHealthCheckContractTests(BrokenKeyHost fixture) => _fixture = fixture;
+
+    /// <summary>
+    /// bff-test-host-sharing-r1 task 036: the one BFF host this class starts (only the liveness test below builds it), with the
+    /// identity-key check registered as a probe whose key index FAILED. It replaces the per-test
+    /// <c>WithWebHostBuilder(... RemoveAll/AddSingleton&lt;ComposeIdentityKeyHealthCheck&gt; ...)</c> over
+    /// <see cref="ComposeContractFixture"/> (which the other 13 tests of this class never used). The swap is the whole point of the host,
+    /// so it is registered once; the host holds no per-test state.
+    /// </summary>
+    public sealed class BrokenKeyHost : CustomWebAppFactory
+    {
+        protected override void ConfigureWebHost(IWebHostBuilder builder)
+        {
+            base.ConfigureWebHost(builder);
+            builder.ConfigureTestServices(services =>
+            {
+                services.RemoveAll<ComposeIdentityKeyHealthCheck>();
+                services.AddSingleton<ComposeIdentityKeyHealthCheck>(sp =>
+                    new StubbedProbe(sp, new ComposeIdentityKeyHealthCheck.KeyProbe("Failed", null)));
+            });
+        }
+    }
 
     /// <summary>A probe with a canned key status — the production fetch seam, overridden.</summary>
     private sealed class StubbedProbe : ComposeIdentityKeyHealthCheck
@@ -248,15 +269,8 @@ public sealed class ComposeIdentityKeyHealthCheckContractTests : IClassFixture<C
         // a data condition would recycle every instance in a loop — while the platform was still
         // serving saves correctly via the item-2 self-heal. This is the single most important
         // property of the whole check, and it lives in the "catalog" tag, not in the class.
-        using var factory = _fixture.WithWebHostBuilder(builder =>
-            builder.ConfigureTestServices(services =>
-            {
-                services.RemoveAll<ComposeIdentityKeyHealthCheck>();
-                services.AddSingleton<ComposeIdentityKeyHealthCheck>(sp =>
-                    new StubbedProbe(sp, new ComposeIdentityKeyHealthCheck.KeyProbe("Failed", null)));
-            }));
-
-        using var client = factory.CreateClient();
+        // The class fixture is the host with the broken key registered (BrokenKeyHost above).
+        using var client = _fixture.CreateClient();
         var response = await client.GetAsync("/healthz");
 
         response.StatusCode.Should().Be(HttpStatusCode.OK);

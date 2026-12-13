@@ -1,9 +1,12 @@
 using Microsoft.Xrm.Sdk;
 using Spaarke.Dataverse;
+using Sprk.Bff.Api.Services.Ai.Nodes;
 using Sprk.Bff.Api.Services.Ai.PublicContracts;
 using Sprk.Bff.Api.Services.Communication.Models;
+using Sprk.Bff.Api.Services.Identity;
 using Sprk.Bff.Api.Services.Notifications;
 using Sprk.Bff.Api.Services.Notifications.Envelopes;
+using Sprk.Bff.Api.Telemetry;
 
 namespace Sprk.Bff.Api.Services.Communication;
 
@@ -68,6 +71,7 @@ public sealed class CommunicationRiActionService
 {
     private const string CommunicationEntity = "sprk_communication";
 
+    private const string SystemUserEntity = "systemuser";
     private const string OwnerField = "ownerid";
     private const string ThreadLookupField = "sprk_communicationthread";
     private const string CommunicationTypeField = "sprk_communicationtype";
@@ -89,6 +93,8 @@ public sealed class CommunicationRiActionService
     private readonly SignalRDeliveryService _delivery;
     private readonly NotificationService _notifications;
     private readonly IGenericEntityService _entityService;
+    private readonly ISystemUserIdentityResolver _identityResolver;
+    private readonly IServiceScopeFactory _scopeFactory;
     private readonly ILogger<CommunicationRiActionService> _logger;
     private readonly TimeProvider _clock;
 
@@ -98,6 +104,8 @@ public sealed class CommunicationRiActionService
         SignalRDeliveryService delivery,
         NotificationService notifications,
         IGenericEntityService entityService,
+        ISystemUserIdentityResolver identityResolver,
+        IServiceScopeFactory scopeFactory,
         ILogger<CommunicationRiActionService> logger,
         TimeProvider? clock = null)
     {
@@ -106,6 +114,8 @@ public sealed class CommunicationRiActionService
         _delivery = delivery ?? throw new ArgumentNullException(nameof(delivery));
         _notifications = notifications ?? throw new ArgumentNullException(nameof(notifications));
         _entityService = entityService ?? throw new ArgumentNullException(nameof(entityService));
+        _identityResolver = identityResolver ?? throw new ArgumentNullException(nameof(identityResolver));
+        _scopeFactory = scopeFactory ?? throw new ArgumentNullException(nameof(scopeFactory));
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
         _clock = clock ?? TimeProvider.System; // optional so direct constructions (seam tests) need not supply one; DI supplies the registered TimeProvider
     }
@@ -168,6 +178,13 @@ public sealed class CommunicationRiActionService
                 return;
             }
 
+            // #4177: the outbox row, the ping and the bell are FOR one user, and an outbox row is owned by that user. A communication
+            // owned by a team (its record's business-unit team, I-6) has no such user, so those three are refused explicitly, coded
+            // and counted, after the follow-up task below (the refusal is the notice's, not the task's: the task is the record the
+            // authorized rule asked for, and it takes its owner from the parent). Before, the team id was sent on as a user id and the
+            // outbox write failed into the catch-all below.
+            var ownerIsUser = string.Equals(ownerRef.LogicalName, SystemUserEntity, StringComparison.OrdinalIgnoreCase);
+
             var recipientSystemUserId = ownerRef.Id;
             var threadRef = communication.GetAttributeValue<EntityReference>(ThreadLookupField);
             var threadId = threadRef?.Id ?? Guid.Empty;
@@ -184,7 +201,7 @@ public sealed class CommunicationRiActionService
             // this environment (no sprk_communicationrule rows existed until 2026-09-29), so the defect was
             // unreachable and therefore undiscovered from task 042 until the first authorize.
             // Found by: App Insights exception at 18:59:21 sharing its timestamp with the AUTHORIZE trace.
-            var regardingType = ReadRegardingTypeLabel(communication);
+            var regardingType = RegardingNameFields.ReadRegardingTypeLabel(communication);
 
             var subject = BuildActionSubject(signal);
 
@@ -203,8 +220,11 @@ public sealed class CommunicationRiActionService
             // in their own Dataverse time zone — the former createdAtUtc.AddDays(n) took the UTC date, so a signal raised
             // after ~20:00 Eastern dated the task a day late (the two ONTOLOGY DEV SEED 005 values hand-corrected in the
             // conversion). UTC midnight of that calendar date is what the SDK stores as the date (probed live).
-            var (recipientToday, todayFallback) = await DataverseUserTimeZone.TodayForUserAsync(
-                _entityService, recipientSystemUserId, _clock.GetUtcNow(), ct).ConfigureAwait(false);
+            // A team owner has no time zone of its own: its task is dated from the UTC date, with no per-user read.
+            var (recipientToday, todayFallback) = ownerIsUser
+                ? await DataverseUserTimeZone.TodayForUserAsync(
+                    _entityService, recipientSystemUserId, _clock.GetUtcNow(), ct).ConfigureAwait(false)
+                : (DateOnly.FromDateTime(_clock.GetUtcNow().UtcDateTime), (string?)null);
             if (todayFallback is not null)
             {
                 _logger.LogWarning(
@@ -221,9 +241,11 @@ public sealed class CommunicationRiActionService
                     FinalDueDate = recipientToday.AddDays(decision.TaskFinalDueDays).ToDateTime(TimeOnly.MinValue, DateTimeKind.Utc),
                     RegardingObjectId = signal.CommunicationId,
                     RegardingObjectType = CommunicationEntity,
-                    OwnerId = recipientSystemUserId,
+                    // A team-owned communication has no user to name: both stay null so the task's owner comes from its parent (the
+                    // communication's team, task 146), as before #4177.
+                    OwnerId = ownerIsUser ? recipientSystemUserId : null,
                     // Task 152: the task is FOR the recipient the signal was raised for — their linked contact names it.
-                    ActingUserId = recipientSystemUserId,
+                    ActingUserId = ownerIsUser ? recipientSystemUserId : null,
                 },
                 ct).ConfigureAwait(false);
 
@@ -234,25 +256,75 @@ public sealed class CommunicationRiActionService
                     signal.CommunicationId, taskResult.Success, taskResult.Error);
             }
 
+            if (!ownerIsUser)
+            {
+                NotificationOwnerRefusal.ReportTeamOwner(
+                    _logger, NotificationOwnerRefusal.ProducerCommunicationRiAction, ownerRef, signal.CommunicationId);
+                return;
+            }
+
+            // #4177 (review F1): the notice names the communication (its subject is the bell's title) to its owner, so the owner must be
+            // internal (no communication notices to external users this release; a read that throws counts as external) and able to read
+            // the communication (the bell's check, NotificationRecipientAccess). Anything but Allowed skips the outbox row, the ping and
+            // the bell, coded and counted; the follow-up task above is already written, as for a team owner.
+            if (await NotificationOwnerRefusal.IsExternalOrUnresolvableAsync(
+                _identityResolver, _logger, NotificationOwnerRefusal.ProducerCommunicationRiAction, recipientSystemUserId, ct)
+                .ConfigureAwait(false))
+            {
+                NotificationOwnerRefusal.ReportRecipientSkipped(
+                    _logger, NotificationOwnerRefusal.ProducerCommunicationRiAction, recipientSystemUserId,
+                    NotificationKind.CommunicationAssessed, NotificationOwnerRefusal.ExternalRecipientCode,
+                    NotificationOwnerTelemetry.ReasonExternalRecipient);
+                return;
+            }
+
+            using var recipientAccess = new NotificationRecipientAccessLease(_scopeFactory);
+            var access = await NotificationOwnerRefusal.CheckRecipientAccessAsync(
+                recipientAccess, _logger, NotificationOwnerRefusal.ProducerCommunicationRiAction, recipientSystemUserId,
+                CommunicationEntity, signal.CommunicationId, ct).ConfigureAwait(false);
+            if (access != NotificationRecipientDecision.Allowed)
+            {
+                NotificationOwnerRefusal.ReportAccessWithheld(
+                    _logger, NotificationOwnerRefusal.ProducerCommunicationRiAction, recipientSystemUserId,
+                    NotificationKind.CommunicationAssessed, access);
+                return;
+            }
+
             // 3) Layer-B outbox FIRST (kind=communication-assessed). IDs + minimal display metadata +
             //    regardingRecordId only (NFR-02/03). Must precede the ping (ordering is structural —
             //    PingUserAsync requires the outboxRowId this write returns).
             var envelope = BuildEnvelope(signal, threadId, channel, regardingId);
 
-            var outboxRowId = await _outbox.WriteAsync(
-                recipientSystemUserId,
-                NotificationKind.CommunicationAssessed,
-                envelope,
-                regardingRecordId: string.IsNullOrWhiteSpace(regardingId) ? null : regardingId,
-                regardingRecordType: string.IsNullOrWhiteSpace(regardingType) ? null : regardingType,
-                expiresAt: null,
-                cancellationToken: ct).ConfigureAwait(false);
+            Guid? outboxRowId;
+            try
+            {
+                outboxRowId = await _outbox.WriteAsync(
+                    recipientSystemUserId,
+                    NotificationKind.CommunicationAssessed,
+                    envelope,
+                    regardingRecordId: string.IsNullOrWhiteSpace(regardingId) ? null : regardingId,
+                    regardingRecordType: string.IsNullOrWhiteSpace(regardingType) ? null : regardingType,
+                    expiresAt: null,
+                    cancellationToken: ct).ConfigureAwait(false);
+            }
+            catch (Exception ex) when (NotificationOwnerRefusal.IsOwnerReadRefusal(ex))
+            {
+                // #4177: Dataverse refused the owner as the row's owner (no Read on the outbox). Coded and counted, not lost silently.
+                // No row, so no ping; the task above is written and the appnotification mirror below does not depend on the row.
+                NotificationOwnerRefusal.ReportOwnerReadMissing(
+                    _logger, NotificationOwnerRefusal.ProducerCommunicationRiAction, recipientSystemUserId,
+                    NotificationKind.CommunicationAssessed, ex);
+                outboxRowId = null;
+            }
 
             // 4) Layer-C ping AFTER the outbox write. Best-effort: a delivery failure never rolls back the
             //    durable outbox row or the created records (the poll fallback carries the truth).
-            await _delivery
-                .PingUserAsync(outboxRowId, recipientSystemUserId, NotificationKind.CommunicationAssessed, ct)
-                .ConfigureAwait(false);
+            if (outboxRowId is { } rowId)
+            {
+                await _delivery
+                    .PingUserAsync(rowId, recipientSystemUserId, NotificationKind.CommunicationAssessed, ct)
+                    .ConfigureAwait(false);
+            }
 
             // 5) Appnotification mirror via the ONE platform writer (NotificationService), so the RI action is
             //    visible in Daily Briefing (Success Criterion 2). Explicit call — the narrator does NOT write
@@ -281,38 +353,6 @@ public sealed class CommunicationRiActionService
                 "[comms-ri] RI action path failed (non-fatal) for communication {CommunicationId}.",
                 signal.CommunicationId);
         }
-    }
-
-    /// <summary>
-    /// Reads <c>sprk_communication.sprk_regardingrecordtype</c> as a display LABEL for the outbox row's
-    /// <c>sprk_regardingrecordtype</c> text column.
-    /// </summary>
-    /// <remarks>
-    /// 🔴 <b>Added 2026-09-29 — do not "simplify" this back to <c>GetAttributeValue&lt;string&gt;</c>.</b> That
-    /// attribute is a <b>lookup to <c>sprk_recordtype_ref</c></b>, so a <c>&lt;string&gt;</c> read throws
-    /// <see cref="InvalidCastException"/> the moment it is populated — and this service's outer swallow-and-log
-    /// guard (NFR-05) turned that throw into a silent no-op for the entire RI action.
-    /// <para>
-    /// Uses the reference's formatted <c>Name</c> (e.g. "Matter"), which is what the reconciliation surfaces
-    /// already display via <c>sprk_regardingrecordtypename</c> — the outbox column is a display/type label, not
-    /// an entity logical name. Tolerates a raw string too, so an environment that models the attribute
-    /// differently degrades to the value rather than throwing. Absent/empty → <c>null</c>, which
-    /// <c>OutboxService.WriteAsync</c> already accepts.
-    /// </para>
-    /// </remarks>
-    private static string? ReadRegardingTypeLabel(Entity communication)
-    {
-        if (!communication.Contains(RegardingTypeField))
-        {
-            return null;
-        }
-
-        return communication[RegardingTypeField] switch
-        {
-            EntityReference reference => string.IsNullOrWhiteSpace(reference.Name) ? null : reference.Name,
-            string text => string.IsNullOrWhiteSpace(text) ? null : text,
-            _ => null,
-        };
     }
 
     /// <summary>

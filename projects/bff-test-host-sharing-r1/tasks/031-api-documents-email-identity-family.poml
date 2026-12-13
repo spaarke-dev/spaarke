@@ -4,7 +4,7 @@
     <title>Api.Documents email identity family</title>
     <phase>3 Insights, Documents, Memory, Workspace, Integration</phase>
     <gate>after the previous phase close-out (029) completes</gate>
-    <status>not-started</status>
+    <status>completed</status>
     <rigor>FULL</rigor>
     <rigor-reason>Modifies test code under tests/** (root CLAUDE.md section 8: tests/** changes run FULL with code-review and adr-check)</rigor-reason>
     <model-tier>sonnet</model-tier>
