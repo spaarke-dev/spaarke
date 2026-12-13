@@ -76,14 +76,13 @@ test('the ribbon status constants are the live statuscode values, each with its 
   }
 });
 
+// Complete and Reassign are not here: they go through the BFF (ribbonServerCommands.test.mjs) and write nothing themselves.
 const FORM_COMMANDS = [
-  ['Complete', 'COMPLETED', (S, f) => S.Event._executeComplete(f, '2026-10-09', null)],
   ['Cancel', 'CANCELLED', (S, f) => S.Event._executeCancel(f, '')],
   ['Close', 'CLOSED', (S, f) => S.Event._executeClose(f)],
   ['On Hold', 'ON_HOLD', (S, f) => S.Event._executePutOnHold(f)],
   ['Resume', 'OPEN', (S, f) => S.Event.ResumeEvent(f)],
   ['Archive', 'ARCHIVED', (S, f) => S.Event._executeArchive(f)],
-  ['Reassign', 'REASSIGNED', (S, f) => S.Event._executeReassign(f, { id: '{B}', name: 'B' })],
 ];
 
 for (const [label, key, run] of FORM_COMMANDS) {

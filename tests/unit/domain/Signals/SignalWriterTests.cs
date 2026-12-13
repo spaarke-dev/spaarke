@@ -988,6 +988,58 @@ public partial class SignalWriterTests
     }
 
     [Fact]
+    public async Task WriteAsync_EventUnderAMatterAndThatMattersServiceRequest_GroupsUnderTheMatter_D243()
+    {
+        // #4111 (DEV): a review event filed under a reply to a budget inquiry names the matter AND the inquiry's service request, which
+        // is itself filed under that matter. Its pair is the communication (neither stamp), so D-37's steps (1) and (2) cannot decide;
+        // D-243: the service request yields to the matter it is filed under. Before D-243 this refused, and one refusal failed the run.
+        var communicationId = Guid.NewGuid();
+        var sysadmin = new FakeSysadminClient().WithMatterBusinessUnit(MatterId, BusinessUnitId)
+            .WithBusinessUnit("sprk_servicerequest", ServiceRequestId, ServiceRequestBusinessUnitId)
+            .Stub(new Entity("sprk_servicerequest", ServiceRequestId) { ["sprk_regardingmatter"] = new EntityReference("sprk_matter", MatterId) })
+            .Stub(new Entity("sprk_event", EventId)
+            {
+                ["sprk_regardingrecordid"] = communicationId.ToString("D"),
+                ["sprk_regardingcommunication"] = new EntityReference("sprk_communication", communicationId),
+                ["sprk_regardingmatter"] = new EntityReference("sprk_matter", MatterId),
+                ["sprk_regardingservicerequest"] = new EntityReference("sprk_servicerequest", ServiceRequestId),
+            });
+        var writerOrg = new FakeOrganizationService();
+        var ownership = new FakeOwnershipResolver();
+
+        var result = await Build(writerOrg, sysadmin, new FakeTimeProvider(FirstRun), ownership: ownership).WriteAsync(DoRequest("sprk_event", EventId));
+        var row = writerOrg.Rows[result.SignalId];
+
+        row.GetAttributeValue<EntityReference>("sprk_corerecordtype").Id.Should().Be(sysadmin.CatalogId("sprk_matter"));
+        row.GetAttributeValue<string>("sprk_corerecordid").Should().Be(Lower(MatterId));
+        result.CoreRecordEntity.Should().Be("sprk_matter");
+        ownership.Contexts.Should().ContainSingle().Which.Parents.Should().Contain(
+            new Ownership.RecordOwnershipParent("sprk_servicerequest", ServiceRequestId), "grouping only: ownership still asks every stamp (D-130)");
+        sysadmin.Retrieved.Should().Contain(r => r.Entity == "sprk_servicerequest" && r.Columns.Contains("sprk_regardingmatter"));
+    }
+
+    [Fact]
+    public async Task WriteAsync_EventUnderAMatterAndAServiceRequestOfAnotherMatter_StillRefuses_D243()
+    {
+        // Must-not-fire: the service request is filed under a DIFFERENT matter, so neither candidate sits under the other.
+        var sysadmin = new FakeSysadminClient().WithMatterBusinessUnit(MatterId, BusinessUnitId)
+            .WithBusinessUnit("sprk_servicerequest", ServiceRequestId, ServiceRequestBusinessUnitId)
+            .Stub(new Entity("sprk_servicerequest", ServiceRequestId) { ["sprk_regardingmatter"] = new EntityReference("sprk_matter", Guid.NewGuid()) })
+            .Stub(new Entity("sprk_event", EventId)
+            {
+                ["sprk_regardingmatter"] = new EntityReference("sprk_matter", MatterId),
+                ["sprk_regardingservicerequest"] = new EntityReference("sprk_servicerequest", ServiceRequestId),
+            });
+        var writerOrg = new FakeOrganizationService();
+
+        var act = async () => await Build(writerOrg, sysadmin, new FakeTimeProvider(FirstRun)).WriteAsync(DoRequest("sprk_event", EventId));
+
+        (await act.Should().ThrowAsync<SignalWriterEscalationException>())
+            .Which.Reason.Should().Be(OntologyWriterFailureReason.CoreRecordAmbiguous);
+        writerOrg.CreatedPayloads.Should().BeEmpty();
+    }
+
+    [Fact]
     public async Task WriteAsync_DoSubjects_CarryTheSubjectsDate_EventUsesDueDateNeverFinalDueDate()
     {
         var sysadmin = new FakeSysadminClient().WithMatterBusinessUnit(MatterId, BusinessUnitId)
@@ -2093,12 +2145,35 @@ public partial class SignalWriterTests
     public async Task WriteAsync_MatterProjectAndWorkAssignment_MatterBeatsProjectButWorkAssignmentRemains_Stops()
     {
         var writerOrg = new FakeOrganizationService();
+        // D-243: the work assignment is filed under nothing here (its row is empty), so it does not yield to the matter and the tie stays.
         var sysadmin = TodoWithMatterAndProject(pair: null, ("sprk_regardingworkassignment", "sprk_workassignment", WorkAssignmentId));
 
         var act = async () => await Build(writerOrg, sysadmin, new FakeTimeProvider(FirstRun)).WriteAsync(DoRequest("sprk_todo", TodoId));
 
         (await act.Should().ThrowAsync<SignalWriterEscalationException>()).Which.Reason
             .Should().Be(OntologyWriterFailureReason.CoreRecordAmbiguous);
+    }
+
+    [Fact]
+    public async Task WriteAsync_ATieBreakReadFault_RefusesThisItemAsUnresolved_WrappingTheFault_D243()
+    {
+        // A fault reading a candidate core row refuses only this item (the evaluator catches the escalation), wrapping the fault so a
+        // retry can clear it; it never picks a core record and never fails the whole policy.
+        var sysadmin = new FakeSysadminClient().WithMatterBusinessUnit(MatterId, BusinessUnitId)
+            .Stub(new Entity("sprk_event", EventId)
+            {
+                ["sprk_regardingmatter"] = new EntityReference("sprk_matter", MatterId),
+                ["sprk_regardingservicerequest"] = new EntityReference("sprk_servicerequest", ServiceRequestId),
+            });
+        sysadmin.ThrowOnRetrieveOf = "sprk_servicerequest"; // only the tie-break reads the candidate service request row
+        var writerOrg = new FakeOrganizationService();
+
+        var act = async () => await Build(writerOrg, sysadmin, new FakeTimeProvider(FirstRun)).WriteAsync(DoRequest("sprk_event", EventId));
+
+        var thrown = (await act.Should().ThrowAsync<SignalWriterEscalationException>()).Which;
+        thrown.Reason.Should().Be(OntologyWriterFailureReason.CoreRecordUnresolved);
+        thrown.InnerException.Should().BeOfType<InvalidOperationException>();
+        writerOrg.CreatedPayloads.Should().BeEmpty();
     }
 
     // ── Fail closed ───────────────────────────────────────────────────────────────────────

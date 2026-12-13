@@ -3,6 +3,7 @@ using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using System.Text.Json;
 using FluentAssertions;
+using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.DependencyInjection;
@@ -34,14 +35,33 @@ namespace Sprk.Bff.Api.Tests.Integration.DataMutation.OfficeVersionSave;
 /// </remarks>
 [Trait("status", "task-143-word-add-in-r1")]
 public class OfficeAttachmentSaveNamingTests
-    : SharedHostTest<OfficeVersionSaveSharedHost>, IClassFixture<OfficeVersionSaveSharedHost>
+    : SharedHostTest<OfficeVersionSaveSharedHost>,
+        IClassFixture<OfficeVersionSaveSharedHost>,
+        IClassFixture<OfficeAttachmentSaveNamingTests.IdentityRouteHost>
 {
     // bff-test-host-sharing-r1 task 014: one host for the class; each test takes a fresh world (Fixture.UseNewWorld()), and the
     // fixture empties the caches and the ownership double between tests, so a test reads nothing an earlier one wrote.
-    public OfficeAttachmentSaveNamingTests(OfficeVersionSaveSharedHost fixture)
+    // Task 032: the identity route runs on its own harness (a strict IGenericEntityService and its own access source, not the save
+    // world), so it keeps one host of its own for the class: the shared DocumentIdentityTestWebAppFactory, with the doubles the test states.
+    private readonly IdentityRouteHost _identity;
+
+    public OfficeAttachmentSaveNamingTests(OfficeVersionSaveSharedHost fixture, IdentityRouteHost identity)
         : base(fixture)
     {
+        _identity = identity;
+        try
+        {
+            identity.SharedHost.BeginTest(GetType().FullName);
+        }
+        catch
+        {
+            // xUnit never disposes an instance whose constructor threw: do not leave the first fixture's test open.
+            fixture.SharedHost.EndTest();
+            throw;
+        }
     }
+
+    protected override void OnTestEnd() => _identity.SharedHost.EndTest();
 
     /// <summary>Where a matter-targeted save lands in this fixture (<c>EmailProcessing:DefaultContainerId</c>).</summary>
     private const string SaveContainer = "b!test-office-save-drive";
@@ -146,9 +166,9 @@ public class OfficeAttachmentSaveNamingTests
         }).ToList();
         standalone.Should().HaveCount(3);
 
-        // A host of its own until task 032 (ratchet entry owned by 032): the identity route runs on DocumentIdentityTestWebAppFactory
-        // (a strict IGenericEntityService and its own access source, not the save world), which has no shared mode yet.
-        using var identity = IdentityHost(standalone);
+        // The identity route runs on DocumentIdentityTestWebAppFactory (a strict IGenericEntityService and its own access source, not the
+        // save world): the class's second host, shared by its tests like the save host (task 032).
+        var identity = IdentityHost(standalone);
         var names = await SavedAttachmentNames(identity);
 
         names.Should().Contain("Exhibit A.pdf", "both saves of the shared name are found under it");
@@ -191,7 +211,7 @@ public class OfficeAttachmentSaveNamingTests
     /// <c>resolve-email-identity</c> with no saved <c>.eml</c> and <paramref name="standalone"/> as the email's standalone
     /// attachment documents, every one readable by the caller (as <c>DocumentEmailIdentityStandaloneAttachmentsContractTests</c>).
     /// </summary>
-    private static WebApplicationFactory<Program> IdentityHost(List<Entity> standalone)
+    private DocumentIdentityTestWebAppFactory IdentityHost(List<Entity> standalone)
     {
         var entityService = new Mock<IGenericEntityService>(MockBehavior.Strict);
         entityService
@@ -212,16 +232,11 @@ public class OfficeAttachmentSaveNamingTests
                 AccessRights = AccessRights.Read,
             }));
 
-        var factory = new DocumentIdentityTestWebAppFactory(
+        return _identity.Use(
             // Placeholder: this route never reaches SharePoint Embedded.
             DocumentUrlIdentityResolutionTests.Spe(DocumentUrlIdentityResolutionTests.ResolvedFor("unused-drive", "unused-item")),
             entityService,
             accessSource);
-        return factory.WithWebHostBuilder(b => b.ConfigureTestServices(services =>
-        {
-            services.RemoveAll<IDataverseService>();
-            services.AddSingleton(new Mock<IDataverseService>().Object);
-        }));
     }
 
     private static bool IsArchiveLookup(QueryExpression q) =>
@@ -242,5 +257,27 @@ public class OfficeAttachmentSaveNamingTests
         var body = JsonDocument.Parse(await response.Content.ReadAsStringAsync()).RootElement;
         body.GetProperty("reason").GetString().Should().Be("not_saved");
         return body.GetProperty("savedAttachmentNames").EnumerateArray().Select(e => e.GetString()!).ToList();
+    }
+
+    /// <summary>
+    /// The identity route's class fixture (task 032): one <see cref="DocumentIdentityTestWebAppFactory"/> host shared by the class, with the Dataverse
+    /// composite replaced by a plain double that has no setup, as the per-test host it replaces did (<c>WithWebHostBuilder</c>).
+    /// </summary>
+    public sealed class IdentityRouteHost : DocumentIdentityTestWebAppFactory
+    {
+        public IdentityRouteHost()
+            : base(HostMode.Shared)
+        {
+        }
+
+        protected override void ConfigureWebHost(IWebHostBuilder builder)
+        {
+            base.ConfigureWebHost(builder);
+            builder.ConfigureTestServices(services =>
+            {
+                services.RemoveAll<IDataverseService>();
+                services.AddSingleton(new Mock<IDataverseService>().Object);
+            });
+        }
     }
 }

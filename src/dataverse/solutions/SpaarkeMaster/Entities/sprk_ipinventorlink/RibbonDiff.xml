@@ -1,0 +1,22 @@
+﻿<?xml version="1.0" encoding="utf-8"?>
+<RibbonDiffXml xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
+  <CustomActions>
+    <HideCustomAction HideActionId="sprk.Mscrm.Form.sprk_ipinventorlink.Delete.Hide" Location="Mscrm.Form.sprk_ipinventorlink.Delete" />
+    <HideCustomAction HideActionId="sprk.Mscrm.HomepageGrid.sprk_ipinventorlink.DeleteMenu.Hide" Location="Mscrm.HomepageGrid.sprk_ipinventorlink.DeleteMenu" />
+    <HideCustomAction HideActionId="sprk.Mscrm.SubGrid.sprk_ipinventorlink.AddExistingStandard.Hide" Location="Mscrm.SubGrid.sprk_ipinventorlink.AddExistingStandard" />
+    <HideCustomAction HideActionId="sprk.Mscrm.SubGrid.sprk_ipinventorlink.AddNewStandard.Hide" Location="Mscrm.SubGrid.sprk_ipinventorlink.AddNewStandard" />
+    <HideCustomAction HideActionId="sprk.Mscrm.SubGrid.sprk_ipinventorlink.BulkDelete.Hide" Location="Mscrm.SubGrid.sprk_ipinventorlink.BulkDelete" />
+    <HideCustomAction HideActionId="sprk.Mscrm.SubGrid.sprk_ipinventorlink.Delete.Hide" Location="Mscrm.SubGrid.sprk_ipinventorlink.Delete" />
+    <HideCustomAction HideActionId="sprk.Mscrm.SubGrid.sprk_ipinventorlink.NewRecord.Hide" Location="Mscrm.SubGrid.sprk_ipinventorlink.NewRecord" />
+  </CustomActions>
+  <Templates>
+    <RibbonTemplates Id="Mscrm.Templates"></RibbonTemplates>
+  </Templates>
+  <CommandDefinitions />
+  <RuleDefinitions>
+    <TabDisplayRules />
+    <DisplayRules />
+    <EnableRules />
+  </RuleDefinitions>
+  <LocLabels />
+</RibbonDiffXml>
