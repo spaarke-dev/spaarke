@@ -12,7 +12,7 @@
 | Field | Value |
 |-------|-------|
 | **Task** | none — `/project-pipeline` in progress (owner said "Resume pipeline" 2026-12-12) |
-| **Step** | Pipeline Step 4.2: register the project on GitHub |
+| **Step** | Pipeline Step 5: wave 2 running (Step 4.2 board fields deferred — owner said start, will run the gh refresh later) |
 | **Status** | in-progress |
 | **Next Action** | BLOCKED on the owner: `gh` lacks the `project`/`read:project` scope. After the owner runs `gh auth refresh -h github.com -s project,read:project`: add Issue #4221 to Board #2 (`gh project item-add 2 --owner spaarke-dev --url https://github.com/spaarke-dev/spaarke/issues/4221`), set Type=Project, Project Type=AI, Worktree Path, Project Folder, Task Count=26, Tasks Completed=0, Status=In Progress, Start Date=2026-12-11; run `python scripts/ai-cost/backfill-tasks-planned.py spaarkeai-mcp-bff-api-r3 --apply`; verify Step 4.2. Then Step 5 wave 1 (001, 002, 003, 010, 011, 040). |
 
@@ -41,7 +41,9 @@
 
 ## Parallel Execution
 
-*No wave in flight.* Wave plan: `tasks/TASK-INDEX.md`.
+Wave 1 DONE (001, 002, 003, 010, 011, 040; last commit cf5ec7437f; build + ArchTests 3397 green).
+Wave 2 running (uncommitted, agents don't commit): 022 and 041 (opus). Held: 012 + 020 await mcp-r2's OK (asked 2026-12-12); 021 awaits consolidation-r1's OK; 020 also needs the owner's 42 vs 48 MiB choice. Session cap = 4 agents.
+Open owner items: route limit value (020); Redis capacity before deploy 019; 20-page pre-fill timing run before 039; gh project scope for board fields.
 
 ---
 
