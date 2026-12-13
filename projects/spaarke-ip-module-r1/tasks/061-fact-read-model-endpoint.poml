@@ -4,7 +4,7 @@
     <title>IP fact read model endpoint (FR-23)</title>
     <phase>3 Renewals (engine seam)</phase>
     <gate>003, 023, 026 and 051 complete</gate>
-    <status>not-started</status>
+    <status>completed</status>
     <rigor>FULL</rigor>
     <rigor-reason>New BFF endpoint and service with tests.</rigor-reason>
     <model-tier>sonnet</model-tier>
@@ -106,4 +106,10 @@
     <skill>.claude/skills/task-execute/SKILL.md</skill>
     <protocol>Before starting, load all files listed in &lt;knowledge&gt;&lt;files&gt;. Follow task-execute for the pre-execution checklist.</protocol>
   </execution>
+  <notes>
+    Completed 2026-12-13. IpFactSource (the single IIpFactSource adapter), IpFactReadModel and GET /api/ip/rights/{id}/facts; contract 1.4.0 section 1.14a (linksPending, unavailableFacts, hidden looks like absent). uac-r2 pass 1 FIX (F1-1 same-family shortcut showed hidden related rights; K1-2 external refusal; K1-3 uniform 404 by construction; K1-4 batch fails whole; K2-5 run family match), pass 2 ACCEPTED at 8f8e4828b3. IpFact 139/0, ArchTests 3593/0, publish +0.04 MB. Merged into the work branch 4378a9eba9 (owner go). Details: notes/task-061-notes.md.
+    Filed out of scope: #4259 (one fresh shared oid-to-systemuser resolution; three copies, one cached 10 minutes); #4260 (13 to 18 sequential Dataverse reads per right, multiplied per right on a docket build).
+    Owed: the IFamilyMemberSource adapter when rules t420 lands (caller-readable RightIds only); a CAPABILITY-INDEX row.
+    rework: fix-round-1 task 061
+  </notes>
 </task>

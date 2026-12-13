@@ -4,7 +4,7 @@
     <title>IP owner team: a memberless owner team owns non-secure IP rows (all IP tables, wizard runs)</title>
     <phase>1 Patents end to end</phase>
     <gate>uac-r2 ruling 2026-12-11 (IP row ownership); before 047 and before 037b deploys</gate>
-    <status>not-started</status>
+    <status>blocked-shipped</status>
     <rigor>FULL</rigor>
     <rigor-reason>Auth: record ownership resolution for every IP table; two uac-r2 review passes.</rigor-reason>
     <model-tier>opus</model-tier>

@@ -4,7 +4,7 @@
     <title>Regarding wiring in the BFF: both RegardingLookupMap copies and the resolver (FR-17)</title>
     <phase>1 Patents end to end (regarding)</phase>
     <gate>015 and 030 complete</gate>
-    <status>partially-completed</status>
+    <status>completed</status>
     <rigor>FULL</rigor>
     <rigor-reason>Modifies BFF communication and resolver code (.cs) with tests.</rigor-reason>
     <model-tier>opus</model-tier>

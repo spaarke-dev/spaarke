@@ -4,7 +4,7 @@
     <title>Phase 1 deploy: sync SpaarkeMaster source from dev, version bump, verify import</title>
     <phase>1 Patents end to end (deploy)</phase>
     <gate>010-017, 034, 035, 040, 044 complete</gate>
-    <status>not-started</status>
+    <status>blocked-shipped</status>
     <rigor>STANDARD</rigor>
     <rigor-reason>Deployment and solution source sync; phase 2.x-style integration step with ADR-027 constraints.</rigor-reason>
     <model-tier>sonnet</model-tier>
