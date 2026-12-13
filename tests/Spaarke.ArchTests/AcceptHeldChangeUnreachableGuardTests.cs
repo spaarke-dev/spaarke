@@ -34,12 +34,16 @@ public class AcceptHeldChangeUnreachableGuardTests
 {
     private static readonly Lazy<IReadOnlyList<Type>> BffTypes = new(() => typeof(Program).Assembly.GetTypes());
 
-    /// <summary>The preconditions binding on the first production caller of the acceptance (uac-r2, 2026-12-11).</summary>
+    /// <summary>The preconditions binding on the first production caller of the acceptance (uac-r2, 2026-12-11; pre-master rulings 2026-12-13).</summary>
     internal const string Preconditions =
         "The first production caller of the held-change acceptance (RulesModule.AddUpdateFieldOutcomeHandler, which maps the accept route) must ship, "
         + "in the same change, an accept path that REFUSES (1) a held change whose run belongs to a recalculation change set in a rolled-back state, "
         + "and (2) a held change whose field's current value or engine stamp no longer matches what the held change was raised against "
-        + "(uac-r2 ruling on 413a-3 F1-4; notes/task-413a-3-compute-apply-rollback.md section 13). Then update this guard.";
+        + "(uac-r2 ruling on 413a-3 F1-4; notes/task-413a-3-compute-apply-rollback.md section 13). "
+        + "(3) The accept path refuses a run of a rolled-back change set: RollbackService leaves those held changes open, and that refusal is NOT "
+        + "built yet (uac-r2 pre-master ruling 2026-12-13). "
+        + "(4) Unlock condition: field security on the engine columns (Q-305-2) or the 413c token must exist before AddUpdateFieldOutcomeHandler is "
+        + "registered in production (uac-r2 pre-master ruling 2026-12-13). Then update this guard.";
 
     [Fact(DisplayName = "413a-3 F1-4: nothing in the BFF calls AddUpdateFieldOutcomeHandler, so the held-change acceptance has no production path")]
     public void NothingInTheBff_MapsTheAcceptRoute()

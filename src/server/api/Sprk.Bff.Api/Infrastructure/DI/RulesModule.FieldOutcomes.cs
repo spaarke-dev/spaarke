@@ -37,6 +37,8 @@ public static partial class RulesModule
     /// </summary>
     internal static IServiceCollection AddUpdateFieldOutcomeHandler(this IServiceCollection services)
     {
+        // UNLOCK CONDITION (uac-r2 pre-master ruling, 2026-12-13): field security on the engine columns (Q-305-2) or the 413c token must exist
+        // before this is registered in production; the other preconditions are in AcceptHeldChangeUnreachableGuardTests.Preconditions.
         services.TryAddEnumerable(ServiceDescriptor.Scoped<IOutcomeHandler, UpdateFieldHandler>());
         services.TryAddSingleton<UpdateFieldOutcomeHandlerRegistered>();
         return services;

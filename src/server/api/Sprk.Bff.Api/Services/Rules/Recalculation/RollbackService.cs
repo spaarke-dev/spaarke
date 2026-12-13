@@ -28,8 +28,9 @@ namespace Sprk.Bff.Api.Services.Rules.Recalculation;
 /// <para><b>Open held changes (uac-r2 ruling on F1-4).</b> A rollback does not close the held changes its run's apply raised: accepting one
 /// later would write the rolled-back value. The result lists every one still open (<see cref="RecalculationWriteResult.OpenHeldChangeIds"/>, the
 /// same ids apply returned in <see cref="RecalculationItemOutcome.HeldChangeId"/>), read back because apply's outcomes are not stored. Only rows
-/// the app created count (K3: the stamp columns are not field-secured). Until a decline path exists, the accept path refuses them (the
-/// preconditions pinned by <c>AcceptHeldChangeUnreachableGuardTests</c>).</para>
+/// the app created count (K3: the stamp columns are not field-secured). The accept path does NOT refuse them yet: refusing a run of a
+/// rolled-back change set is a precondition for mapping the held-change accept route, and is not built (uac-r2 pre-master ruling, 2026-12-13;
+/// pinned in <c>AcceptHeldChangeUnreachableGuardTests.Preconditions</c>, which keeps the route unmapped until it is).</para>
 /// <para><b>Empty before-value.</b> The writer cannot clear a date, so such an item is not rolled back: it is reported per item as
 /// <see cref="RecalculationCodes.RollbackEmptyBefore"/> and counted, never cleared and never skipped silently.</para>
 /// <para><b>Stamp.</b> The Task's earlier stamp (<see cref="ChangeSetItem.BeforeStamp"/>) is written back with the before-value (FR-14), under
