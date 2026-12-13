@@ -1,0 +1,123 @@
+{
+  "schemaVersion": "1.0",
+  "id": "NTC-PAT-FILING-006",
+  "synthetic": true,
+  "channel": "emailWithAttachment",
+  "email": {
+    "from": "USPTO Patent Center Notices <no-reply@notices.uspto.example>",
+    "to": [
+      "docketing@pcd-ip.example"
+    ],
+    "sentAt": "2026-11-25T13:23:00Z",
+    "subject": "Application Filing Receipt - Application 17/551393",
+    "body": "Please find attached the official communication for application 17/551393.\nThe full text is in the attached PDF. No further action has been taken on our side.\n\nDocket system notice, do not reply."
+  },
+  "attachments": [
+    {
+      "fileName": "communication-006.pdf",
+      "contentType": "application/pdf",
+      "textSource": "pdfText",
+      "text": "United States Patent and Trademark Office\nApplication Filing Receipt\nDocument Code: FLRCPT.O\nReceipt Date: 24 Nov 2026\nApplication No.: 17/551393\nExaminer: Tavish Ormerod    Art Unit: 1900\nApplicant: Corvane Hydrology Systems Inc.\nAttorney Docket No.: FVB-1633\n\nReceipt is acknowledged. Filing date: 3 Nov 2026. Entity status recorded: undiscounted entity. Total claims as filed: 23. Review the data and notify the office of any discrepancy.\n\nClaims benefit of 16/842,696.\n\nPlease reply to: Commissioner for Patents, Office of Correspondence."
+    }
+  ],
+  "label": {
+    "kind": "positive",
+    "actionTypeCode": "US.PAT.FILING.RECEIPT",
+    "ipType": "PATENT",
+    "office": "US",
+    "recognition": {
+      "expected": "documentCode",
+      "signals": [
+        {
+          "kind": "ifwDocumentCode",
+          "value": "FLRCPT.O",
+          "span": {
+            "part": "attachment.0",
+            "start": 84,
+            "end": 92,
+            "text": "FLRCPT.O"
+          }
+        },
+        {
+          "kind": "titlePhrase",
+          "value": "Application Filing Receipt",
+          "span": {
+            "part": "email.subject",
+            "start": 0,
+            "end": 26,
+            "text": "Application Filing Receipt"
+          }
+        }
+      ]
+    },
+    "baseDate": {
+      "kind": "mailDate",
+      "value": "2026-11-24",
+      "span": {
+        "part": "attachment.0",
+        "start": 107,
+        "end": 118,
+        "text": "24 Nov 2026"
+      }
+    },
+    "fields": [
+      {
+        "name": "filingDate",
+        "value": "2026-11-03",
+        "span": {
+          "part": "attachment.0",
+          "start": 300,
+          "end": 310,
+          "text": "3 Nov 2026"
+        }
+      },
+      {
+        "name": "entitySize",
+        "value": "LARGE",
+        "span": {
+          "part": "attachment.0",
+          "start": 336,
+          "end": 355,
+          "text": "undiscounted entity"
+        }
+      },
+      {
+        "name": "claimsCount",
+        "value": 23,
+        "span": {
+          "part": "attachment.0",
+          "start": 380,
+          "end": 382,
+          "text": "23"
+        }
+      }
+    ],
+    "assetMatch": {
+      "numberKind": "applicationNumber",
+      "normalised": "17551393",
+      "span": {
+        "part": "email.subject",
+        "start": 41,
+        "end": 50,
+        "text": "17/551393"
+      },
+      "distractors": [
+        {
+          "numberKind": "applicationNumber",
+          "normalised": "16842696",
+          "span": {
+            "part": "attachment.0",
+            "start": 461,
+            "end": 471,
+            "text": "16/842,696"
+          }
+        }
+      ]
+    },
+    "variant": [
+      "multi-number",
+      "day-month-date",
+      "attachment"
+    ]
+  }
+}

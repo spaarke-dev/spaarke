@@ -435,7 +435,7 @@ public sealed class StoredFileService
             return StoredFileCreateResult.Refused(StoredFileRefusal.NoWriteOnParent);
         }
 
-        return await StageCreateFlipAsync(spec, content, RecordRequester.OfCaller(user), stepZero.SystemUserId, ct).ConfigureAwait(false);
+        return await StageCreateFlipAsync(spec, content, RecordRequester.OfCaller(user), stepZero.SystemUserId, officialRulesRelease: false, ct).ConfigureAwait(false);
     }
 
     /// <summary>
@@ -497,8 +497,45 @@ public sealed class StoredFileService
             return Task.FromResult(StoredFileCreateResult.Refused(StoredFileRefusal.InvalidRequest));
         }
 
-        return StageCreateFlipAsync(spec, content, RecordRequester.Of(systemUserId: requestedBy), requestedBy, ct);
+        return StageCreateFlipAsync(spec, content, RecordRequester.Of(systemUserId: requestedBy), requestedBy, officialRulesRelease: false, ct);
     }
+
+    /// <summary>
+    /// spaarke-rules-engine-r1 Q-700-1 (owner 2026-12-10, uac-r2 conditions): <see cref="CreateForAppAsync"/> for an Official rules
+    /// release's bundle — Spaarke product content, owned by the product content owner team in the ROOT business unit
+    /// (<see cref="RecordOwnershipContext.ForOfficialRulesRelease"/>) instead of the row's own restricted-content question. Called by
+    /// <c>ReleaseImporter</c> only, after it has written the Official release row (<c>OfficialRulesReleaseOwnerCallerGuardTests</c>).
+    /// Refused (<see cref="StoredFileRefusal.InvalidRequest"/>) before any read or write for any other file: a purpose other than
+    /// <see cref="StoredFilePurpose.RulesReleaseBundle"/>, a parent other than a rule set, Firm-visible, or any source.
+    /// <paramref name="requestedBy"/> is recorded as the creator person; it decides nothing about the owner.
+    /// </summary>
+    /// <remarks>Component Justification (CLAUDE.md §11): (1) Existing — <see cref="CreateForAppAsync"/>, the same stage, row and flip.
+    /// (2) Extension — it is that path with the owner question swapped; the question cannot be a parameter of the public create
+    /// without letting any caller ask for the root team. (3) Cost of doing nothing — the bundle's own question refuses in the root
+    /// (<c>AnswerIsRootBusinessUnit</c>), so an Official release could store no bundle.</remarks>
+    internal Task<StoredFileCreateResult> CreateOfficialRulesReleaseFileAsync(
+        StoredFileRowSpec spec, Stream content, Guid? requestedBy, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(spec);
+        ArgumentNullException.ThrowIfNull(content);
+        if (spec.Invalid() is { } reason
+            || spec.Purpose != StoredFilePurpose.RulesReleaseBundle
+            || spec.Parent.Kind != StoredFileParentKind.RuleSet
+            || spec.FirmVisible
+            || spec.SourceDocumentId is not null || spec.SourceCommunicationId is not null || spec.SourceAttachmentIdentity is not null
+            || spec.SourceVersion is not null || spec.SourceSha256 is not null || spec.SubmissionId is not null)
+        {
+            _logger.LogWarning("Stored file {FileId} refused: not an Official rules release bundle ({Code})", spec.FileId, StoredFileRefusal.InvalidRequest);
+            return Task.FromResult(StoredFileCreateResult.Refused(StoredFileRefusal.InvalidRequest));
+        }
+
+        return StageCreateFlipAsync(spec, content, RecordRequester.Of(systemUserId: requestedBy), requestedBy, officialRulesRelease: true, ct);
+    }
+
+    /// <summary>Q-700-1: the owner question of an Official rules release bundle — kept apart from the create, as
+    /// <see cref="OwnerQuestionOf"/> is, so the table name is loaded only here.</summary>
+    private static RecordOwnershipContext OfficialRulesReleaseQuestionOf(RecordRequester? requester) =>
+        RecordOwnershipContext.ForOfficialRulesRelease(StoredFileSchema.Entity) with { RequestedBy = requester };
 
     /// <summary>
     /// The owner question <see cref="CreateForAppAsync"/> will ask for <paramref name="spec"/> — and nothing else: no read of the content, no
@@ -521,8 +558,14 @@ public sealed class StoredFileService
     private Task<RecordOwnerResolution> AskOwnerAsync(StoredFileRowSpec spec, RecordRequester? requester, Guid? creatorPersonId, CancellationToken ct) =>
         _owners.ResolveOwnerAsync(OwnerQuestionOf(spec, requester, creatorPersonId), ct);
 
+    /// <summary>Q-700-1 review K3: the ONE place the Official rules release question is built and put to the resolver. Its own method so
+    /// <c>HardDenyOwnershipQuestionGuardTests</c> can accept the Official builder for this method alone: <see cref="StageCreateFlipAsync"/>
+    /// asks only through this and <see cref="AskOwnerAsync"/>, so a direct resolver ask added there with another question is seen.</summary>
+    private Task<RecordOwnerResolution> AskOfficialRulesReleaseOwnerAsync(RecordRequester? requester, CancellationToken ct) =>
+        _owners.ResolveOwnerAsync(OfficialRulesReleaseQuestionOf(requester), ct);
+
     private async Task<StoredFileCreateResult> StageCreateFlipAsync(
-        StoredFileRowSpec spec, Stream content, RecordRequester? requester, Guid? creatorPersonId, CancellationToken ct)
+        StoredFileRowSpec spec, Stream content, RecordRequester? requester, Guid? creatorPersonId, bool officialRulesRelease, CancellationToken ct)
     {
         // ebilling-r1 task 094 (uac-r2, the InvoicePdf writer guard): an invoice PDF is created ONLY in the commit that creates its
         // invoice (InvoiceSubmissionPersister). The external invoice predicate (task 098) reads a sourceless InvoicePdf as the
@@ -538,7 +581,10 @@ public sealed class StoredFileService
         // and the lookups BuildRow writes), never its parent's content question. An ordinary answer is then the restricted-content owner
         // team, a Secure one the Secure team. A parent that files nothing (a billing export, a procedure version) leaves the row unfiled:
         // the acting user's business unit decides, through the same restricted-content exit; no acting user refuses.
-        var owner = await AskOwnerAsync(spec, requester, creatorPersonId, ct).ConfigureAwait(false);
+        // Q-700-1: an Official rules release file (CreateOfficialRulesReleaseFileAsync only) asks the release question instead.
+        var owner = officialRulesRelease
+            ? await AskOfficialRulesReleaseOwnerAsync(requester, ct).ConfigureAwait(false)
+            : await AskOwnerAsync(spec, requester, creatorPersonId, ct).ConfigureAwait(false);
         if (owner.IsRefused)
         {
             _logger.LogWarning("Stored file {FileId} refused: no owner under {ParentTable} {ParentId} ({OwnerCode})",

@@ -37,7 +37,9 @@
 //     read from NonSecret, where nothing ever wrote them.
 //   - Outputs (task 245b), written on success: InterStepState.BffApiUrl (the
 //     production slot URL it health-probed) and InterStepState.BffBuildId (the
-//     build it deployed) — read by H7 and H13.
+//     build it deployed) — read by H7 and H13. P3: also InterStepState.BffSourceSha
+//     (the manifest sha) and BffRequiredAncestors (the manifest's requiredAncestors
+//     map, null when absent) — read by H11c.
 //
 // SPEC / DESIGN references:
 //   - projects/customer-provisioning-orchestration-r1/spec.md FR-12 (H9
@@ -814,6 +816,12 @@ public sealed class H9BffDeployHandler : IProvisioningHandler
         // probed and the build just deployed.
         run.InterStepState.BffApiUrl = productionUrl;
         run.InterStepState.BffBuildId = manifest.BuildId;
+        // P3 (uac-r2 ruling 5): the commit the build was made from and CI's required-ancestors map, for H11c. Set on every
+        // successful deploy — a manifest without the map sets null, so an older build's map never outlives its build.
+        run.InterStepState.BffSourceSha = manifest.Sha;
+        run.InterStepState.BffRequiredAncestors = manifest.RequiredAncestors is null
+            ? null
+            : new Dictionary<string, BffRequiredAncestor>(manifest.RequiredAncestors, StringComparer.Ordinal);
 
         return await MarkCompleteAsync(run, etag, idempotencyKey, envelope, sizeReport, cancellationToken)
             .ConfigureAwait(false);

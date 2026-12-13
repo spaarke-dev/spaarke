@@ -51,6 +51,7 @@ using Sprk.Provisioning.ControlPlane.Handlers.AiSeedChain;
 using Sprk.Provisioning.ControlPlane.Handlers.AppConfigSeed;
 using Sprk.Provisioning.ControlPlane.Handlers.BffDeploy;
 using Sprk.Provisioning.ControlPlane.Handlers.BicepInfraDeploy;
+using Sprk.Provisioning.ControlPlane.Handlers.BillingAdminRole;
 using Sprk.Provisioning.ControlPlane.Handlers.BulkAppSettings;
 using Sprk.Provisioning.ControlPlane.Handlers.ConsentCapture;
 using Sprk.Provisioning.ControlPlane.Handlers.CustomerOwnerTeams;
@@ -138,6 +139,9 @@ public static class HandlerDispatchRegistrationModule
         // P2 B: H11b — the Model 1 guest external flag (GuestExternalFlagModule registers the concrete type).
         services.AddKeyedScoped<IProvisioningHandler>(
             HandlerIds.H11b, (sp, _) => sp.GetRequiredService<H11bGuestExternalFlagHandler>());
+        // P3: H11c — the Billing Administrator role step (BillingAdminRoleModule registers the concrete type).
+        services.AddKeyedScoped<IProvisioningHandler>(
+            HandlerIds.H11c, (sp, _) => sp.GetRequiredService<H11cBillingAdminRoleHandler>());
         services.AddKeyedScoped<IProvisioningHandler>(
             HandlerIds.H12a, (sp, _) => sp.GetRequiredService<H12aAiSeedChainHandler>());
         services.AddKeyedScoped<IProvisioningHandler>(

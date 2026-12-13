@@ -94,6 +94,9 @@ public sealed class FakeSecureRecordSetupDataverse : ISecureRecordSetupDataverse
 
     /// <summary>#2429 (H7c): RemoveMembersTeam is accepted but does not stick (verify-phase tests).</summary>
     internal bool RemoveTeamMembersIgnored { get; set; }
+
+    /// <summary>S31: RemovePrivilegeRole of these privileges is accepted but does not stick (strip-incomplete tests).</summary>
+    internal HashSet<Guid> RemovePrivilegeIgnoredFor { get; } = [];
     internal Dictionary<Guid, HashSet<Guid>> TeamMembers { get; } = [];
     internal List<SecureSetupRole> Roles { get; } = [];
     internal Dictionary<Guid, Dictionary<Guid, (string Name, string Depth)>> RolePrivileges { get; } = [];
@@ -397,6 +400,36 @@ public sealed class FakeSecureRecordSetupDataverse : ISecureRecordSetupDataverse
             RolePrivileges[roleId][p.Id] = (p.Name, grant.Depth);
         }
         return (unitId, teamId, roleId);
+    }
+
+    // ---- S31: the product content owner team (config/product-content-owner-role.json) ----
+
+    internal const string ProductContentTeamName = "Spaarke Product Content Owners";
+    internal const string ProductContentRoleName = "Product Content Owner";
+
+    /// <summary>S31: the Read privilege on sprk_ruleset in metadata (seeded by <see cref="NewEnvironment"/>: the table is in the Secure Record Owners set too).</summary>
+    internal Guid RulesetReadPrivilegeId => TableReadPrivileges["sprk_ruleset"].Single().Id;
+
+    /// <summary>S31: the Read privilege on sprk_storedfile in metadata (likewise).</summary>
+    internal Guid StoredFileReadPrivilegeId => TableReadPrivileges["sprk_storedfile"].Single().Id;
+
+    /// <summary>
+    /// S31: the end state of scripts/rules/Deploy-RulesProductContentOwnerTeam.ps1 -Apply: the memberless Owner team in the root,
+    /// the role in the root with a copy in every other unit (held by nobody), Read at Basic on both tables and nothing else, and
+    /// the root role on the team.
+    /// </summary>
+    internal (Guid TeamId, Guid RoleId) AddProductContentOwnerSetup()
+    {
+        var teamId = AddTeam(RootUnitId, ProductContentTeamName, isDefault: false);
+        var roleId = AddRole(RootUnitId, ProductContentRoleName);
+        foreach (var unit in Units.Where(u => u.Id != RootUnitId).ToArray())
+        {
+            AddRole(unit.Id, ProductContentRoleName, parentRootRoleId: roleId);
+        }
+        RolePrivileges[roleId][RulesetReadPrivilegeId] = ("prvReadsprk_ruleset", "Basic");
+        RolePrivileges[roleId][StoredFileReadPrivilegeId] = ("prvReadsprk_StoredFile", "Basic");
+        TeamRoles[teamId].Add(roleId);
+        return (teamId, roleId);
     }
 
     /// <summary>A systemuser in <paramref name="unitId"/>;<paramref name="isApplicationUser"/> false = an interactive user (no application id).</summary>
@@ -1008,7 +1041,10 @@ public sealed class FakeSecureRecordSetupDataverse : ISecureRecordSetupDataverse
     public Task RemovePrivilegeAsync(SecureRecordSetupTarget target, Guid roleId, Guid privilegeId, CancellationToken cancellationToken)
     {
         Write($"RemovePrivilege {privilegeId}");
-        RolePrivileges[roleId].Remove(privilegeId);
+        if (!RemovePrivilegeIgnoredFor.Contains(privilegeId))
+        {
+            RolePrivileges[roleId].Remove(privilegeId);
+        }
         return Task.CompletedTask;
     }
 

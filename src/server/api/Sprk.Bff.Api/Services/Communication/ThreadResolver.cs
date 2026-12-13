@@ -75,8 +75,8 @@ public sealed class ThreadResolver : IThreadResolver
 
     /// <summary>
     /// Task 129: the per-message read grant a filing reconcile issues for the thread the message now sits in (#1629's
-    /// join→grant sequence). Optional, like the other call sites' (<see cref="CommunicationService"/>,
-    /// <see cref="Channels.MessagingIngestor"/>): without it the reconcile still moves the thread, and the message stays
+    /// join→grant sequence). Optional, like the other call site (<see cref="CommunicationService"/>):
+    /// without it the reconcile still moves the thread, and the message stays
     /// readable by its owner team.
     /// </summary>
     private readonly Access.IDirectThreadAccessService? _directThreadAccess;
@@ -166,7 +166,7 @@ public sealed class ThreadResolver : IThreadResolver
             if (resolution.ExistingThreadId is { } existing)
             {
                 var joined = await JoinThreadAsync(
-                    _entityService, _ownership, _scopeFactory, _logger, _recordShares, request.SenderChatIdentity,
+                    _entityService, _ownership, _scopeFactory, _logger, _recordShares,
                     request.CommunicationId, existing,
                     (alongside, token) => AssignThreadAsync(request.CommunicationId, existing, alongside, token),
                     joinRunsAfterRefileFor, ct);
@@ -177,7 +177,7 @@ public sealed class ThreadResolver : IThreadResolver
             }
 
             // FALL-THROUGH (Tier 1 miss) — the channel key produced no groupable conversation (e.g. an
-            // outbound chat with no ACS thread id, or a message with neither subject nor ancestry). Instead
+            // outbound chat with no channel key, or a message with neither subject nor ancestry). Instead
             // of orphaning the message (R1 returned null here), descend the FR-09 auto-threading ladder so it
             // NEVER lands without a thread: Tier 2 = the per-record default (when the message has a resolved
             // ADR-024 regarding), else Tier 3 = the per-user master catch-all.
@@ -188,15 +188,25 @@ public sealed class ThreadResolver : IThreadResolver
 
             // CREATE — a thin thread anchored to the message's resolved regarding (ADR-024 reuse).
             var (threadId, anchor) = await CreateThreadAsync(request, ct);
-            await strategy.OnThreadCreatedAsync(threadId, request, ct);
             // #1629: the grant audience is what this create wrote — the message's own regarding, or Direct.
             var created = AssignmentFor(threadId, anchor) ?? ThreadAssignment.Direct(threadId);
-            // Task 054: a Direct message's two participants land in the write that files it into the new Direct thread.
-            await AssignThreadAsync(
-                request.CommunicationId, threadId,
-                await DirectFilingColumnsAsync(_entityService, _recordShares, request.CommunicationId, created,
-                    request.SenderChatIdentity, _logger, ct),
-                ct);
+            try
+            {
+                await strategy.OnThreadCreatedAsync(threadId, request, ct);
+                // Task 054: a Direct message's two participants land in the write that files it into the new Direct thread.
+                await AssignThreadAsync(
+                    request.CommunicationId, threadId,
+                    await DirectFilingColumnsAsync(_entityService, _recordShares, request.CommunicationId, created,
+                        _logger, ct),
+                    ct);
+            }
+            catch (Exception) when (anchor is null)
+            {
+                // #4114: a new Direct thread the message was not filed into holds nothing, yet it is owned by its creator and
+                // listed in their threads; a send that fails here is retried, and each retry would leave another empty thread.
+                await DeleteUnfiledDirectThreadAsync(threadId, request);
+                throw;
+            }
             _logger.LogInformation(
                 "Created thread {ThreadId} | CommunicationId: {CommunicationId}, Channel: {ChannelType}",
                 threadId, request.CommunicationId, request.ChannelType);
@@ -210,6 +220,27 @@ public sealed class ThreadResolver : IThreadResolver
                 "Thread resolution failed (non-fatal) | CommunicationId: {CommunicationId}, Channel: {ChannelType}",
                 request.CommunicationId, request.ChannelType);
             return null;
+        }
+    }
+
+    /// <summary>
+    /// #4114: deletes a Direct thread this resolver just created when filing the message into it failed. Best effort with
+    /// <see cref="CancellationToken.None"/> (the request may already be cancelled); a failed delete is logged as a Warning naming
+    /// the thread for cleanup and never replaces the original fault.
+    /// </summary>
+    private async Task DeleteUnfiledDirectThreadAsync(Guid threadId, ThreadResolutionRequest request)
+    {
+        try
+        {
+            await _entityService.DeleteAsync("sprk_communicationthread", threadId, CancellationToken.None);
+        }
+        catch (Exception deleteFailure)
+        {
+            _logger.LogWarning(
+                deleteFailure,
+                "New Direct thread {ThreadId} was not filed into and could not be deleted; it holds no message and is left for "
+                + "cleanup | CommunicationId: {CommunicationId}",
+                threadId, request.CommunicationId);
         }
     }
 
@@ -249,9 +280,21 @@ public sealed class ThreadResolver : IThreadResolver
 
         if (recordOwner is { } ownerTeamId)
             thread["ownerid"] = new EntityReference("team", ownerTeamId);
+        // r4 task 022 (owner, 2026-12-11): an unfiled Message's new Direct thread is owned by its sender, so the Direct grant
+        // (owner + shares) lets the sender read it. Only for a Direct create (no anchor) the caller asked for.
+        else if (anchor is null && request.DirectThreadOwnerSystemUserId is { } directOwner && directOwner != Guid.Empty)
+            OwnDirectThreadBy(thread, directOwner);
 
         return (await _entityService.CreateAsync(thread, ct), anchor);
     }
+
+    /// <summary>
+    /// r4 task 022 (owner, 2026-12-11; uac-r2 F2): a Direct thread created for an unfiled Message that was not routed to a pair is owned
+    /// by its sender, per user by design (task 146 E2), as <see cref="Access.DirectThreadAccessService"/> owns a pair's thread by its
+    /// caller. Never a record's thread: the caller passes no anchor.
+    /// </summary>
+    private static void OwnDirectThreadBy(Entity thread, Guid senderSystemUserId) =>
+        thread["ownerid"] = new EntityReference("systemuser", senderSystemUserId);
 
     /// <summary>
     /// The grant audience of a record thread anchored to <paramref name="anchor"/> (#1629): its members; <c>null</c> when
@@ -412,15 +455,14 @@ public sealed class ThreadResolver : IThreadResolver
         CancellationToken ct,
         Access.ExpectedDirectPair? expected = null) =>
         JoinThreadAsync(
-            entityService, ownership, scopeFactory, logger, recordShares, senderChatIdentity: null, communicationId, threadId,
+            entityService, ownership, scopeFactory, logger, recordShares, communicationId, threadId,
             assign, EveryJoinRunsTheStep, ct, expected);
 
     /// <summary>
     /// <see cref="JoinThreadAsync(IGenericEntityService, Sprk.Bff.Api.Services.Dataverse.IRecordOwnershipResolver, IServiceScopeFactory?, ILogger, Sprk.Bff.Api.Services.Access.IDataverseRecordShareService?, Guid, Guid, Func{IReadOnlyDictionary{string, object}, CancellationToken, Task}, CancellationToken, Access.ExpectedDirectPair?)"/>,
     /// running the step only when <paramref name="runsStepFor"/> answers <c>true</c> for the record the join files the message
     /// under (#2110). A join it answers <c>false</c> for opens no scope, reads nothing and runs no step — as
-    /// <see cref="AssignToThreadReconcilingOwnerAsync"/>. <paramref name="senderChatIdentity"/>: an inbound message's sender
-    /// identity, mapped to the sender of a Direct message whose row has none (task 054).
+    /// <see cref="AssignToThreadReconcilingOwnerAsync"/>.
     /// </summary>
     private static async Task<ThreadAssignment> JoinThreadAsync(
         IGenericEntityService entityService,
@@ -428,7 +470,6 @@ public sealed class ThreadResolver : IThreadResolver
         IServiceScopeFactory? scopeFactory,
         ILogger logger,
         Sprk.Bff.Api.Services.Access.IDataverseRecordShareService? recordShares,
-        string? senderChatIdentity,
         Guid communicationId,
         Guid threadId,
         Func<IReadOnlyDictionary<string, object>, CancellationToken, Task> assign,
@@ -445,7 +486,7 @@ public sealed class ThreadResolver : IThreadResolver
             var (assignment, refiled) = await JoinCoreAsync(
                 entityService, ownership, communicationId, threadId, assign,
                 directFilingColumns: (joined, token) => DirectFilingColumnsAsync(
-                    entityService, recordShares, communicationId, joined, senderChatIdentity, logger, token, expected),
+                    entityService, recordShares, communicationId, joined, logger, token, expected),
                 beforeRefileWrite: async (filedUnder, token) =>
                 {
                     if (!runsStepFor(filedUnder))
@@ -842,7 +883,7 @@ public sealed class ThreadResolver : IThreadResolver
     /// <inheritdoc />
     /// <remarks>
     /// <para><b>Email only.</b> The defect and the design (task 129 note §3.1) are about filed emails. A chat thread is a
-    /// person-to-person or ACS conversation: anchoring it would re-own a 1:1 away from its participants and file every later
+    /// person-to-person conversation: anchoring it would re-own a 1:1 away from its participants and file every later
     /// message that joins it (S6) under the record, granted to the record's members. Other channels are left as they are.</para>
     /// <para><b>A private thread is left alone</b> (note §2: an email in a private thread without a grant is the invariant's
     /// exception) — neither anchored nor emptied of the email.</para>
@@ -1677,7 +1718,7 @@ public sealed class ThreadResolver : IThreadResolver
     //     Entity as OptionSetValue, NOT raw int. The generic IGenericEntityService.UpdateAsync (DataverseServiceClientImpl)
     //     copies dictionary values straight onto the Entity, and the SDK rejects a raw int for a State/Status attribute
     //     (the original round-8 code passed raw ints → every update threw a 500 → no row was EVER deactivated). See
-    //     CommunicationService/MessagingIngestor, which likewise wrap statecode/statuscode in OptionSetValue.
+    //     CommunicationService, which likewise wraps statecode/statuscode in OptionSetValue.
     //  2. statuscode 2 is the valid Inactive-state reason on BOTH entities (confirmed by deactivating a live record of
     //     each: sprk_communicationthread → "Inactive" (2); sprk_communication → "Deleted" (2)). We set BOTH state + its
     //     reason explicitly so the write is unambiguous — setting statuscode alone can be rejected as "not valid for the
@@ -2146,14 +2187,13 @@ public sealed class ThreadResolver : IThreadResolver
         Sprk.Bff.Api.Services.Access.IDataverseRecordShareService? recordShares,
         Guid communicationId,
         ThreadAssignment assignment,
-        string? senderChatIdentity,
         ILogger logger,
         CancellationToken ct,
         Access.ExpectedDirectPair? expected = null) =>
         recordShares is null
             ? Task.FromResult(Access.DirectMessageRecipient.None)
             : Access.DirectMessageRecipient.ColumnsForDirectFilingAsync(
-                entityService, recordShares, communicationId, assignment, senderChatIdentity, logger, ct, expected);
+                entityService, recordShares, communicationId, assignment, logger, ct, expected);
 
     private static string BuildTopic(ThreadResolutionRequest request, RegardingAnchor? anchor)
     {

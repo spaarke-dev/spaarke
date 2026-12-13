@@ -1,0 +1,124 @@
+{
+  "schemaVersion": "1.0",
+  "domain": "Docketing",
+  "ruleKey": "MULTI-PAT-L2338",
+  "version": 1,
+  "title": "File Request for Supplementary Protection Certificate (migrated legacy rule 2338)",
+  "description": "Draft - not counsel-verified. Migrated by task 203 from the legacy rules listed in migratedFrom; codes are proposals and every roll is new content.",
+  "ruleType": "DeadlineFamily",
+  "assurance": "migrated-draft",
+  "migratedFrom": [
+    2338
+  ],
+  "migrationConfidence": "low",
+  "gaps": [
+    "MG-02",
+    "MG-03",
+    "MG-08",
+    "MS-15"
+  ],
+  "effective": {
+    "from": "1900-01-01"
+  },
+  "governingDate": {
+    "kind": "actionBaseDate"
+  },
+  "scope": {
+    "offices": [
+      "AL",
+      "AT",
+      "BE",
+      "BG",
+      "CH",
+      "CY",
+      "CZ",
+      "DE",
+      "DK",
+      "EE",
+      "EP",
+      "FI",
+      "FR",
+      "GB",
+      "GR",
+      "HR",
+      "HU",
+      "IE",
+      "IS",
+      "LI",
+      "LT",
+      "LU",
+      "LV",
+      "MC",
+      "MT",
+      "NL",
+      "NO",
+      "PL",
+      "PT",
+      "RO",
+      "RS",
+      "SE",
+      "SM",
+      "TR",
+      "UA"
+    ],
+    "ipTypes": [
+      "PATENT"
+    ]
+  },
+  "match": {
+    "trigger": "ACTION.REGULATORY_APPROVAL_RECEIVED",
+    "tests": [
+      {
+        "attr": "asset.filingType.code",
+        "test": "in",
+        "values": [
+          "EP-PAT-APP",
+          "EP-PAT-DIV",
+          "EP-PAT-EPCT",
+          "XX-PAT-APP",
+          "XX-PAT-DIV",
+          "XX-PAT-NP"
+        ]
+      }
+    ]
+  },
+  "hitPolicy": "Unique",
+  "slot": "MULTI-PAT-L2338",
+  "members": [
+    {
+      "key": "due",
+      "taskType": "TASK.FILE_REQUEST_FOR_SUPPLEMENTARY_PROTECTION_CERTIFICATE",
+      "class": "Mandatory",
+      "closureGroup": "MAIN",
+      "closeMode": "confirm",
+      "activation": {
+        "on": "trigger"
+      },
+      "gate": "Auto",
+      "formula": [
+        {
+          "op": "anchor",
+          "kind": "actionBaseDate"
+        },
+        {
+          "op": "plus",
+          "period": "P6M"
+        },
+        {
+          "op": "roll",
+          "mode": "none"
+        }
+      ],
+      "terminal": true
+    }
+  ],
+  "closureGroups": [
+    {
+      "code": "MAIN",
+      "policy": "each",
+      "closeGate": "Confirm",
+      "inferred": true
+    }
+  ],
+  "sources": []
+}

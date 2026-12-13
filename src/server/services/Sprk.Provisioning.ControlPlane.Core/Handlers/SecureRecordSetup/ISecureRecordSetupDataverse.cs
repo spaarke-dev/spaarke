@@ -106,6 +106,12 @@ public sealed class SecureRecordSetupDataverseException : Exception
 
     /// <summary>The fault class.</summary>
     public SecureRecordSetupFaultKind Kind { get; }
+
+    /// <summary>
+    /// What a resume will meet, when it is not "every step reads first, so resuming is safe" (S31: a team or role this run
+    /// created and did not finish is refused by the next run until an administrator repairs it). Null = the default advice.
+    /// </summary>
+    public string? ResumeAdvice { get; init; }
 }
 
 /// <summary>Dataverse reads and writes the Secure Record setup needs — one member per call.</summary>

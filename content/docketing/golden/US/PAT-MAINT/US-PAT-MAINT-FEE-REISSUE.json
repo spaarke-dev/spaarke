@@ -1,0 +1,249 @@
+{
+  "schemaVersion": "rule-golden-v1",
+  "ruleKey": "US-PAT-MAINT-FEE-REISSUE",
+  "description": "Draft - not counsel-verified. Synthetic rights (no client data). Expected dates computed from the cited authority, not from the engine.",
+  "calendarKnownAt": "2026-12-09T00:00:00Z",
+  "cases": [
+    {
+      "key": "re-p2-original-paid-p1",
+      "title": "Reissue granted 2024-03-05 of a patent granted 2019-08-13 whose 3.5-year fee was paid: the 7.5-year fee from the original grant, due Saturday 2027-02-13 rolled past Washington's Birthday to 2027-02-16",
+      "source": "37 CFR 1.362(h) (a reissue patent's fees are due on the schedule of the original patent); 37 CFR 1.362(d) (fee due 3.5, 7.5, 11.5 years after grant; payable from 3, 7, 11 years), 1.362(e) (grace with surcharge to the 4th, 8th, 12th anniversary of grant), 1.362(f) and 35 U.S.C. 21(b) (last day on a Saturday, Sunday or DC federal holiday moves to the next business day; USPTO closed days from calendars/USPTO.json); MPEP 2506",
+      "action": {
+        "typeCode": "US.PAT.GRANTED",
+        "baseDate": "2024-03-05"
+      },
+      "asOf": "2024-03-10",
+      "facts": {
+        "asset.ipType": "PATENT",
+        "asset.office.st3Code": "US",
+        "asset.filingType.code": "US-PAT-RE",
+        "asset.status.stageCode": "GRANTED",
+        "asset.entitySize": "LARGE",
+        "asset.dates.grant": "2024-03-05",
+        "asset.parent.filingTypeCode": "US-PAT-UTIL",
+        "asset.parent.dates.grant": "2019-08-13",
+        "asset.parent.lastPaidPeriod": 1,
+        "asset.renewal": null
+      },
+      "expect": {
+        "tasks": [
+          {
+            "member": "period:2/due",
+            "taskType": "PAT.MAINT.FEE",
+            "class": "Mandatory",
+            "computed": "2027-02-13",
+            "due": "2027-02-16",
+            "finalDue": "2027-08-13"
+          }
+        ],
+        "renewals": [
+          {
+            "member": "period:2",
+            "period": 2,
+            "periodKind": "MAINTENANCE",
+            "basisDate": "2019-08-13",
+            "due": "2027-02-16",
+            "graceEnd": "2027-08-13",
+            "windowOpen": "2026-08-13",
+            "nextRenewal": "2027-02-16"
+          }
+        ]
+      }
+    },
+    {
+      "key": "re-p1-nothing-paid-on-original",
+      "title": "Reissue granted 2023-01-10 of a patent granted 2021-06-15, no fee paid yet: the 3.5-year fee from the original grant; due Sunday 2024-12-15 rolls to 2024-12-16; grace end Sunday 2025-06-15 rolls to 2025-06-16",
+      "source": "37 CFR 1.362(h) (a reissue patent's fees are due on the schedule of the original patent); 37 CFR 1.362(d) (fee due 3.5, 7.5, 11.5 years after grant; payable from 3, 7, 11 years), 1.362(e) (grace with surcharge to the 4th, 8th, 12th anniversary of grant), 1.362(f) and 35 U.S.C. 21(b) (last day on a Saturday, Sunday or DC federal holiday moves to the next business day; USPTO closed days from calendars/USPTO.json); MPEP 2506",
+      "action": {
+        "typeCode": "US.PAT.GRANTED",
+        "baseDate": "2023-01-10"
+      },
+      "asOf": "2023-01-15",
+      "facts": {
+        "asset.ipType": "PATENT",
+        "asset.office.st3Code": "US",
+        "asset.filingType.code": "US-PAT-RE",
+        "asset.status.stageCode": "GRANTED",
+        "asset.entitySize": null,
+        "asset.dates.grant": "2023-01-10",
+        "asset.parent.filingTypeCode": "US-PAT-UTIL",
+        "asset.parent.dates.grant": "2021-06-15",
+        "asset.parent.lastPaidPeriod": null,
+        "asset.renewal": null
+      },
+      "expect": {
+        "tasks": [
+          {
+            "member": "period:1/due",
+            "taskType": "PAT.MAINT.FEE",
+            "class": "Mandatory",
+            "computed": "2024-12-15",
+            "due": "2024-12-16",
+            "finalDue": "2025-06-16"
+          }
+        ],
+        "renewals": [
+          {
+            "member": "period:1",
+            "period": 1,
+            "periodKind": "MAINTENANCE",
+            "basisDate": "2021-06-15",
+            "due": "2024-12-16",
+            "graceEnd": "2025-06-16",
+            "windowOpen": "2024-06-15",
+            "nextRenewal": "2024-12-16"
+          }
+        ]
+      }
+    },
+    {
+      "key": "re-p3-original-paid-p2",
+      "title": "Reissue of a 2016-01-05 patent with two fees paid on the original: the 11.5-year fee, due 2027-07-05 (Independence Day observed) rolls to 2027-07-06",
+      "source": "37 CFR 1.362(h) (a reissue patent's fees are due on the schedule of the original patent); 37 CFR 1.362(d) (fee due 3.5, 7.5, 11.5 years after grant; payable from 3, 7, 11 years), 1.362(e) (grace with surcharge to the 4th, 8th, 12th anniversary of grant), 1.362(f) and 35 U.S.C. 21(b) (last day on a Saturday, Sunday or DC federal holiday moves to the next business day; USPTO closed days from calendars/USPTO.json); MPEP 2506",
+      "action": {
+        "typeCode": "US.PAT.GRANTED",
+        "baseDate": "2025-02-04"
+      },
+      "asOf": "2025-02-10",
+      "facts": {
+        "asset.ipType": "PATENT",
+        "asset.office.st3Code": "US",
+        "asset.filingType.code": "US-PAT-RE",
+        "asset.status.stageCode": "GRANTED",
+        "asset.entitySize": "LARGE",
+        "asset.dates.grant": "2025-02-04",
+        "asset.parent.filingTypeCode": "US-PAT-UTIL",
+        "asset.parent.dates.grant": "2016-01-05",
+        "asset.parent.lastPaidPeriod": 2,
+        "asset.renewal": null
+      },
+      "expect": {
+        "tasks": [
+          {
+            "member": "period:3/due",
+            "taskType": "PAT.MAINT.FEE",
+            "class": "Mandatory",
+            "computed": "2027-07-05",
+            "due": "2027-07-06",
+            "finalDue": "2028-01-05"
+          }
+        ],
+        "renewals": [
+          {
+            "member": "period:3",
+            "period": 3,
+            "periodKind": "MAINTENANCE",
+            "basisDate": "2016-01-05",
+            "due": "2027-07-06",
+            "graceEnd": "2028-01-05",
+            "windowOpen": "2027-01-05",
+            "nextRenewal": "2027-07-06"
+          }
+        ]
+      }
+    },
+    {
+      "key": "neg-reissue-of-plant-patent",
+      "title": "Reissue of a plant patent: no maintenance fee (37 CFR 1.362(b))",
+      "source": "37 CFR 1.362(b)",
+      "action": {
+        "typeCode": "US.PAT.GRANTED",
+        "baseDate": "2024-03-05"
+      },
+      "asOf": "2024-03-10",
+      "facts": {
+        "asset.ipType": "PATENT",
+        "asset.office.st3Code": "US",
+        "asset.filingType.code": "US-PAT-RE",
+        "asset.status.stageCode": "GRANTED",
+        "asset.entitySize": "LARGE",
+        "asset.dates.grant": "2024-03-05",
+        "asset.parent.filingTypeCode": "US-PAT-PLANT",
+        "asset.parent.dates.grant": "2019-08-13",
+        "asset.parent.lastPaidPeriod": null,
+        "asset.renewal": null
+      },
+      "expect": {
+        "tasks": [],
+        "renewals": []
+      }
+    },
+    {
+      "key": "neg-utility-other-rule",
+      "title": "A non-reissue utility patent: US-PAT-MAINT-FEE plans it, not this rule",
+      "source": "37 CFR 1.362(d) (fee due 3.5, 7.5, 11.5 years after grant; payable from 3, 7, 11 years), 1.362(e) (grace with surcharge to the 4th, 8th, 12th anniversary of grant), 1.362(f) and 35 U.S.C. 21(b) (last day on a Saturday, Sunday or DC federal holiday moves to the next business day; USPTO closed days from calendars/USPTO.json); MPEP 2506",
+      "action": {
+        "typeCode": "US.PAT.GRANTED",
+        "baseDate": "2023-06-13"
+      },
+      "asOf": "2023-06-20",
+      "facts": {
+        "asset.ipType": "PATENT",
+        "asset.office.st3Code": "US",
+        "asset.filingType.code": "US-PAT-UTIL",
+        "asset.status.stageCode": "GRANTED",
+        "asset.entitySize": "LARGE",
+        "asset.dates.grant": "2023-06-13",
+        "asset.renewal": null
+      },
+      "expect": {
+        "tasks": [],
+        "renewals": []
+      }
+    },
+    {
+      "key": "neg-small-other-variant",
+      "title": "Small entity reissue: US-PAT-MAINT-FEE-REISSUE-DISCOUNTED takes it",
+      "source": "37 CFR 1.362(d) (fee due 3.5, 7.5, 11.5 years after grant; payable from 3, 7, 11 years), 1.362(e) (grace with surcharge to the 4th, 8th, 12th anniversary of grant), 1.362(f) and 35 U.S.C. 21(b) (last day on a Saturday, Sunday or DC federal holiday moves to the next business day; USPTO closed days from calendars/USPTO.json); MPEP 2506",
+      "action": {
+        "typeCode": "US.PAT.GRANTED",
+        "baseDate": "2024-03-05"
+      },
+      "asOf": "2024-03-10",
+      "facts": {
+        "asset.ipType": "PATENT",
+        "asset.office.st3Code": "US",
+        "asset.filingType.code": "US-PAT-RE",
+        "asset.status.stageCode": "GRANTED",
+        "asset.entitySize": "SMALL",
+        "asset.dates.grant": "2024-03-05",
+        "asset.parent.filingTypeCode": "US-PAT-UTIL",
+        "asset.parent.dates.grant": "2019-08-13",
+        "asset.parent.lastPaidPeriod": 1,
+        "asset.renewal": null
+      },
+      "expect": {
+        "tasks": [],
+        "renewals": []
+      }
+    },
+    {
+      "key": "missing-original-grant",
+      "title": "The original patent's grant date is not known: the rule reports it missing and plans nothing (the reissue's own grant date is not used)",
+      "source": "37 CFR 1.362(h) (a reissue patent's fees are due on the schedule of the original patent); 37 CFR 1.362(d) (fee due 3.5, 7.5, 11.5 years after grant; payable from 3, 7, 11 years), 1.362(e) (grace with surcharge to the 4th, 8th, 12th anniversary of grant), 1.362(f) and 35 U.S.C. 21(b) (last day on a Saturday, Sunday or DC federal holiday moves to the next business day; USPTO closed days from calendars/USPTO.json); MPEP 2506",
+      "action": {
+        "typeCode": "US.PAT.GRANTED",
+        "baseDate": "2024-03-05"
+      },
+      "asOf": "2024-03-10",
+      "facts": {
+        "asset.ipType": "PATENT",
+        "asset.office.st3Code": "US",
+        "asset.filingType.code": "US-PAT-RE",
+        "asset.status.stageCode": "GRANTED",
+        "asset.entitySize": "LARGE",
+        "asset.dates.grant": "2024-03-05",
+        "asset.parent.filingTypeCode": "US-PAT-UTIL",
+        "asset.parent.dates.grant": "2019-08-13",
+        "asset.parent.lastPaidPeriod": 1,
+        "asset.renewal": null
+      },
+      "expect": {
+        "tasks": [],
+        "renewals": [],
+        "missingFacts": ["asset.parent.dates.grant"]
+      },
+      "omitFacts": ["asset.parent.dates.grant"]
+    }
+  ]
+}

@@ -45,6 +45,9 @@
          Sprk.Provisioning.ControlPlane.Tests): an unaliased reference makes every typeof(Program) here ambiguous (CS0433). No file
          here names the alias. -->
     <ProjectReference Include="..\..\src\server\services\Sprk.Onboarding.Job\Sprk.Onboarding.Job.csproj" Aliases="OnboardingJobHost" />
+    <!-- spaarke-rules-engine-r1 task 100: RulesPurityTests reads the compiled IL of the pure core. A project reference (not a
+         file path) so the assembly is always built fresh, and so the src/server compiled scans find it beside the others. -->
+    <ProjectReference Include="..\..\src\server\shared\Spaarke.Rules\Spaarke.Rules.csproj" />
   </ItemGroup>
 
   <!-- The one shared test-host helper the booted BFF needs (task 167 f2-v2): every WebApplicationFactory<Program>
@@ -130,6 +133,9 @@
     <ItemGroup>
       <_ServerProjectForScan Include="..\..\src\server\services\Sprk.Provisioning.ControlPlane.Worker\Sprk.Provisioning.ControlPlane.Worker.csproj" />
       <_ServerProjectForScan Include="..\..\src\server\services\Sprk.Provisioning.ControlPlane.Tests\Sprk.Provisioning.ControlPlane.Tests.csproj" />
+      <!-- spaarke-rules-engine-r1: the legacy-rules migration tool and the content CLI (task 200). -->
+      <_ServerProjectForScan Include="..\..\src\server\tools\Spaarke.Rules.Migration\Spaarke.Rules.Migration.csproj" />
+    <_ServerProjectForScan Include="..\..\src\server\tools\Spaarke.Rules.Cli\Spaarke.Rules.Cli.csproj" />
     </ItemGroup>
     <MSBuild Projects="@(_ServerProjectForScan)"
              Targets="Restore;Build"

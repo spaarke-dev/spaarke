@@ -68,3 +68,8 @@ package-lock.json
 scripts/seed-data/reference/*.json
 # AI content set (H12a, fixed primary keys): bytes owned by scripts/seed-data/ai-content/Export-AiContent.ps1; the owner reviews re-exports as a diff
 scripts/seed-data/ai-content/**/*.json
+
+# Rules release folders (task 213): bundle.json is its own RFC 8785 canonical form and its SHA-256 is the bundle hash in manifest.json;
+# a formatter rewrite breaks the pair (task 210 found 2027.Q1-draft at 537,484 bytes against its manifest's 371,499). Coverage files are
+# tool output (Spaarke.Rules.Cli assemble). Rebuild with the CLI, never reformat.
+content/docketing/releases/**

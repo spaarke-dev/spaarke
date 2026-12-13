@@ -66,8 +66,9 @@ public class DecisionRecordContextImmutabilityTests
     private static readonly Regex EntitiesToken = new(@"\b_entities\b", RegexOptions.Compiled);
 
     /// <summary>The ONE sanctioned use: a read (task 149's gate-record lookup; task 153's condition-cleared lookup and its attribution read of the
-    /// subject's last change). <c>\s</c> spans newlines, so a split call is allowed.</summary>
-    private static readonly Regex EntitiesLookupRead = new(@"\G_entities\s*\.\s*RetrieveMultipleAsync\s*\(", RegexOptions.Compiled);
+    /// subject's last change; #4111 / D-243: <c>RetrieveAsync</c> of a candidate core row for the D-37 tie-break). Reads only: neither
+    /// writes a Decision Record. <c>\s</c> spans newlines, so a split call is allowed.</summary>
+    private static readonly Regex EntitiesLookupRead = new(@"\G_entities\s*\.\s*(?:RetrieveMultipleAsync|RetrieveAsync)\s*\(", RegexOptions.Compiled);
 
     /// <summary>(a) the field declaration (checked inline, preceded by the type) and (b) the constructor assignment: the only other sanctioned mentions.</summary>
     private static readonly Regex EntitiesCtorAssignment = new(@"\G_entities\s*=(?![=>])\s*entities\b[^;]*;", RegexOptions.Compiled);
@@ -123,7 +124,7 @@ public class DecisionRecordContextImmutabilityTests
         // Task 149: the shared sysadmin reader the gate lookup uses can also create and update, so it is held to the one read.
         var entityOthers = EntitiesViolations(code);
         Assert.True(entityOthers.Count == 0,
-            "D-34: DecisionRecordWriter may use the shared entity service only to declare it, assign it in the constructor and call RetrieveMultipleAsync (the gate record lookup); other uses:\n  " + string.Join("\n  ", entityOthers));
+            "D-34: DecisionRecordWriter may use the shared entity service only to declare it, assign it in the constructor and call RetrieveMultipleAsync or RetrieveAsync (reads: the gate record lookup, the D-243 core tie-break); other uses:\n  " + string.Join("\n  ", entityOthers));
     }
 
     /// <summary>Every <c>_entities</c> token that is not the field declaration, the constructor assignment or a
@@ -176,7 +177,9 @@ public class DecisionRecordContextImmutabilityTests
             "    var more = await _entities",
             "        .RetrieveMultipleAsync(q, ct);",
             "    var again = await _entities . RetrieveMultipleAsync",
-            "        (q, ct);"));
+            "        (q, ct);",
+            "    var row = await _entities.RetrieveAsync(\"sprk_matter\", id, columns, ct);",
+            "    Func<string, Guid, string[], CancellationToken, Task<Entity>> read = (t, i, c, k) => _entities.RetrieveAsync(t, i, c, k);"));
 
         // Must NOT fire: the field declaration and the constructor assignment.
         Assert.Empty(EntitiesViolations(SourceScan.CodeText(new[]

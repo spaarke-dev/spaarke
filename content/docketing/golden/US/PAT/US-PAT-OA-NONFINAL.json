@@ -1,0 +1,192 @@
+{
+  "schemaVersion": "rule-golden-v1",
+  "ruleKey": "US-PAT-OA-NONFINAL",
+  "description": "Draft - not counsel-verified. Non-final Office action response block (task 004 block 1). Synthetic facts; dates computed by hand on the USPTO calendar (task 204) and checked independently.",
+  "asOf": "2026-12-08",
+  "calendarKnownAt": "2026-12-08T12:00:00Z",
+  "facts": {
+    "asset.office.st3Code": "US",
+    "asset.ipType": "PATENT",
+    "asset.filingType.code": "US-PAT-UTIL"
+  },
+  "cases": [
+    {
+      "key": "mailed-monday-ssp-and-bar-roll",
+      "title": "SSP and bar fall on Sundays and roll to Monday",
+      "source": "37 CFR 1.134; 37 CFR 1.136(a); 35 U.S.C. 133; rule US-PAT-OA-NONFINAL",
+      "action": {
+        "typeCode": "US.PAT.OA.NONFINAL.MAILED",
+        "baseDate": "2027-01-11"
+      },
+      "expect": {
+        "tasks": [
+          {
+            "member": "ssp",
+            "taskType": "PAT.RESP.OA",
+            "class": "Mandatory",
+            "computed": "2027-04-11",
+            "due": "2027-04-12",
+            "finalDue": "2027-07-12"
+          },
+          {
+            "member": "ext1",
+            "taskType": "PAT.RESP.OA",
+            "class": "Recommended",
+            "computed": "2027-05-11",
+            "due": "2027-05-11",
+            "finalDue": "2027-07-12"
+          },
+          {
+            "member": "ext2",
+            "taskType": "PAT.RESP.OA",
+            "class": "Recommended",
+            "computed": "2027-06-11",
+            "due": "2027-06-11",
+            "finalDue": "2027-07-12"
+          },
+          {
+            "member": "bar",
+            "taskType": "PAT.RESP.OA",
+            "class": "Mandatory",
+            "computed": "2027-07-11",
+            "due": "2027-07-12"
+          }
+        ]
+      }
+    },
+    {
+      "key": "month-end-clamp",
+      "title": "Mailed 31 Aug: later months clamp to the month end (28 Feb), then roll",
+      "source": "37 CFR 1.134; 35 U.S.C. 133; 35 U.S.C. 21(b); rule US-PAT-OA-NONFINAL",
+      "action": {
+        "typeCode": "US.PAT.OA.NONFINAL.MAILED",
+        "baseDate": "2026-08-31"
+      },
+      "expect": {
+        "tasks": [
+          {
+            "member": "ssp",
+            "taskType": "PAT.RESP.OA",
+            "class": "Mandatory",
+            "computed": "2026-11-30",
+            "due": "2026-11-30",
+            "finalDue": "2027-03-01"
+          },
+          {
+            "member": "ext1",
+            "taskType": "PAT.RESP.OA",
+            "class": "Recommended",
+            "computed": "2026-12-31",
+            "due": "2026-12-31",
+            "finalDue": "2027-03-01"
+          },
+          {
+            "member": "ext2",
+            "taskType": "PAT.RESP.OA",
+            "class": "Recommended",
+            "computed": "2027-01-31",
+            "due": "2027-02-01",
+            "finalDue": "2027-03-01"
+          },
+          {
+            "member": "bar",
+            "taskType": "PAT.RESP.OA",
+            "class": "Mandatory",
+            "computed": "2027-02-28",
+            "due": "2027-03-01"
+          }
+        ]
+      }
+    },
+    {
+      "key": "design-application",
+      "title": "A US design application gets the same block",
+      "source": "37 CFR 1.134; 35 U.S.C. 133; rule US-PAT-OA-NONFINAL",
+      "action": {
+        "typeCode": "US.PAT.OA.NONFINAL.MAILED",
+        "baseDate": "2027-03-15"
+      },
+      "facts": {
+        "asset.ipType": "DESIGN",
+        "asset.filingType.code": "US-DES-APP"
+      },
+      "expect": {
+        "tasks": [
+          {
+            "member": "ssp",
+            "taskType": "PAT.RESP.OA",
+            "class": "Mandatory",
+            "computed": "2027-06-15",
+            "due": "2027-06-15",
+            "finalDue": "2027-09-15"
+          },
+          {
+            "member": "ext1",
+            "taskType": "PAT.RESP.OA",
+            "class": "Recommended",
+            "computed": "2027-07-15",
+            "due": "2027-07-15",
+            "finalDue": "2027-09-15"
+          },
+          {
+            "member": "ext2",
+            "taskType": "PAT.RESP.OA",
+            "class": "Recommended",
+            "computed": "2027-08-15",
+            "due": "2027-08-16",
+            "finalDue": "2027-09-15"
+          },
+          {
+            "member": "bar",
+            "taskType": "PAT.RESP.OA",
+            "class": "Mandatory",
+            "computed": "2027-09-15",
+            "due": "2027-09-15"
+          }
+        ]
+      }
+    },
+    {
+      "key": "response-filed-closes-block",
+      "title": "The response filed closes the open block's RESPONSE group on confirmation",
+      "source": "MPEP 710.02(b); rule US-PAT-OA-NONFINAL closing Action",
+      "action": {
+        "typeCode": "US.PAT.OA.RESPONSE.FILED",
+        "baseDate": "2027-02-01"
+      },
+      "openBlocks": [
+        {
+          "blockId": "blk-nonfinal-1",
+          "ruleKey": "US-PAT-OA-NONFINAL",
+          "ruleVersion": 1
+        }
+      ],
+      "expect": {
+        "tasks": [],
+        "closes": [
+          {
+            "taskTypes": ["PAT.RESP.OA"],
+            "outcome": "Completed",
+            "gate": "Confirm"
+          }
+        ]
+      }
+    },
+    {
+      "key": "trademark-out-of-scope",
+      "title": "Negative: a trademark right is outside the rule scope",
+      "source": "rule US-PAT-OA-NONFINAL scope (PATENT, DESIGN)",
+      "action": {
+        "typeCode": "US.PAT.OA.NONFINAL.MAILED",
+        "baseDate": "2027-01-11"
+      },
+      "facts": {
+        "asset.ipType": "TRADEMARK",
+        "asset.filingType.code": "US-TM-APP"
+      },
+      "expect": {
+        "tasks": []
+      }
+    }
+  ]
+}

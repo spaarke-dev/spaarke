@@ -1,0 +1,83 @@
+{
+  "schemaVersion": "1.0",
+  "id": "NTC-PAT-CTFR-007",
+  "synthetic": true,
+  "channel": "email",
+  "email": {
+    "from": "USPTO Patent Center Notices <no-reply@notices.uspto.example>",
+    "to": [
+      "docketing@pcd-ip.example"
+    ],
+    "sentAt": "2026-08-13T15:00:00Z",
+    "subject": "[CTFR] Application 16569344 - Final Rejection",
+    "body": "A new communication has been issued for application 16569344.\nType: Final Rejection\nDocument code: CTFR\nDate: 2026-08-10\nReply period: 3 months from the mailing date.\n\nThis message was generated automatically. The official document is available in your account."
+  },
+  "label": {
+    "kind": "positive",
+    "actionTypeCode": "US.PAT.OA.FINAL.MAILED",
+    "ipType": "PATENT",
+    "office": "US",
+    "recognition": {
+      "expected": "documentCode",
+      "signals": [
+        {
+          "kind": "ifwDocumentCode",
+          "value": "CTFR",
+          "span": {
+            "part": "email.subject",
+            "start": 1,
+            "end": 5,
+            "text": "CTFR"
+          }
+        },
+        {
+          "kind": "titlePhrase",
+          "value": "Final Rejection",
+          "span": {
+            "part": "email.subject",
+            "start": 30,
+            "end": 45,
+            "text": "Final Rejection"
+          }
+        }
+      ]
+    },
+    "baseDate": {
+      "kind": "mailDate",
+      "value": "2026-08-10",
+      "span": {
+        "part": "email.body",
+        "start": 110,
+        "end": 120,
+        "text": "2026-08-10"
+      }
+    },
+    "fields": [
+      {
+        "name": "responsePeriod",
+        "value": "P3M",
+        "span": {
+          "part": "email.body",
+          "start": 135,
+          "end": 143,
+          "text": "3 months"
+        }
+      }
+    ],
+    "assetMatch": {
+      "numberKind": "applicationNumber",
+      "normalised": "16569344",
+      "span": {
+        "part": "email.subject",
+        "start": 19,
+        "end": 27,
+        "text": "16569344"
+      }
+    },
+    "variant": [
+      "notification-email",
+      "iso-date",
+      "number-gap-noise"
+    ]
+  }
+}

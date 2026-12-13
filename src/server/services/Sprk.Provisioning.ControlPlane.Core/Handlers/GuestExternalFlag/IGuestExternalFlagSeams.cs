@@ -42,6 +42,25 @@ public abstract record GuestSystemUserListOutcome
     public sealed record Failure(string Diagnostic) : GuestSystemUserListOutcome;
 }
 
+/// <summary>P3 (H11c): a systemuser flagged external, by id and business unit only (D15: never a name or email).</summary>
+/// <param name="SystemUserId">The row id.</param>
+/// <param name="BusinessUnitId">_businessunitid_value (null when the row carries none).</param>
+public sealed record FlaggedExternalSystemUser(Guid SystemUserId, Guid? BusinessUnitId);
+
+/// <summary>P3 (H11c): result of listing the systemusers flagged external.</summary>
+public abstract record FlaggedExternalSystemUserListOutcome
+{
+    private FlaggedExternalSystemUserListOutcome()
+    {
+    }
+
+    /// <summary>Every systemuser whose flag is true (all pages; disabled users included). May be empty.</summary>
+    public sealed record Listed(IReadOnlyList<FlaggedExternalSystemUser> Users) : FlaggedExternalSystemUserListOutcome;
+
+    /// <summary>The read failed (never treated as "no flagged user").</summary>
+    public sealed record Failure(string Diagnostic) : FlaggedExternalSystemUserListOutcome;
+}
+
 /// <summary>Result of reading one systemuser.</summary>
 public abstract record GuestSystemUserLookupOutcome
 {
@@ -91,6 +110,14 @@ public interface IGuestSystemUserStore
     /// </summary>
     Task<GuestSystemUserLookupOutcome> FindByAzureObjectIdAsync(
         string environmentUrl, string tenantId, Guid azureObjectId, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// P3 (H11c): every systemuser whose external flag is true (all pages, disabled users included) — the users the
+    /// Billing Administrator role step's placement walk checks (scripts/ebilling/Deploy-EbillingBillingAdminRole.ps1 step P).
+    /// Read-only.
+    /// </summary>
+    Task<FlaggedExternalSystemUserListOutcome> ListFlaggedExternalSystemUsersAsync(
+        string environmentUrl, string tenantId, CancellationToken cancellationToken);
 
     /// <summary>PATCH <c>sprk_isexternal = true</c> with If-Match: <paramref name="etag"/> — nothing else, never an upsert.</summary>
     Task<ExternalFlagWriteOutcome> SetExternalAsync(

@@ -54,18 +54,6 @@
         </JavaScriptFunction>
       </Actions>
     </CommandDefinition>
-    <CommandDefinition Id="Spaarke.Analysis.OpenWorkspace.Command">
-      <EnableRules>
-        <EnableRule Id="Spaarke.Analysis.OpenWorkspace.EnableRule" />
-      </EnableRules>
-      <DisplayRules />
-      <Actions>
-        <JavaScriptFunction FunctionName="Spaarke_OpenAnalysisWorkspaceFromSubgrid" Library="$webresource:sprk_analysis_commands.js">
-          <CrmParameter Value="SelectedControlSelectedItemReferences" />
-          <CrmParameter Value="SelectedControl" />
-        </JavaScriptFunction>
-      </Actions>
-    </CommandDefinition>
   </CommandDefinitions>
   <RuleDefinitions>
     <TabDisplayRules />
@@ -82,9 +70,6 @@
         <CustomRule FunctionName="Spaarke_EnableNewAnalysisSubgrid" Library="$webresource:sprk_analysis_commands.js" Default="false">
           <CrmParameter Value="SelectedControl" />
         </CustomRule>
-      </EnableRule>
-      <EnableRule Id="Spaarke.Analysis.OpenWorkspace.EnableRule">
-        <SelectionCountRule AppliesTo="SelectedEntity" Minimum="1" Maximum="1" />
       </EnableRule>
     </EnableRules>
   </RuleDefinitions>

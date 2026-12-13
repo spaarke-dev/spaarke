@@ -76,10 +76,10 @@ describe('sendCommunication — Message attachments', () => {
     const withFiles = clientFor({
       communicationId: null,
       attachmentCount: 0,
-      attachmentsNotAttached: [{ documentId: 'd1', fileName: 'A.pdf', reason: 'MESSAGE_NOT_RECORDED' }],
+      attachmentsNotAttached: [{ documentId: 'd1', fileName: 'A.pdf', reason: 'ATTACHMENT_NOT_STORED' }],
     });
     await expect(sendCommunication(opts, { authenticatedFetch: withFiles.authenticatedFetch })).resolves.toEqual({
-      attachmentsNotAttached: [{ documentId: 'd1', fileName: 'A.pdf', reason: 'MESSAGE_NOT_RECORDED' }],
+      attachmentsNotAttached: [{ documentId: 'd1', fileName: 'A.pdf', reason: 'ATTACHMENT_NOT_STORED' }],
     });
     const bare = clientFor({ communicationId: null });
     const result = await sendCommunication(
@@ -109,7 +109,7 @@ describe('sendCommunication — Message attachments', () => {
     });
     const pascal = clientFor({
       CommunicationId: 'c2',
-      AttachmentsNotAttached: [{ DocumentId: 'd3', FileName: 'B.md', Reason: 'MESSAGE_NOT_RECORDED' }],
+      AttachmentsNotAttached: [{ DocumentId: 'd3', FileName: 'B.md', Reason: 'ATTACHMENT_NOT_STORED' }],
     });
     const opts = { communicationType: 'message' as const, threadId: 't1', body: 'x', attachmentDocumentIds: ['d1'] };
 
@@ -122,7 +122,7 @@ describe('sendCommunication — Message attachments', () => {
     });
     await expect(sendCommunication(opts, { authenticatedFetch: pascal.authenticatedFetch })).resolves.toEqual({
       communicationId: 'c2',
-      attachmentsNotAttached: [{ documentId: 'd3', fileName: 'B.md', reason: 'MESSAGE_NOT_RECORDED' }],
+      attachmentsNotAttached: [{ documentId: 'd3', fileName: 'B.md', reason: 'ATTACHMENT_NOT_STORED' }],
     });
   });
 

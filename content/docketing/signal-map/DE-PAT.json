@@ -1,0 +1,41 @@
+{
+  "schemaVersion": "1.0",
+  "signalMapId": "DE-PAT",
+  "description": "Draft - not counsel-verified. DPMA notices recognised by title as the DPMA examination guidelines (P 2796) name them (task 512). Only the refusal decision has a DE catalog Action: the examination notice, the grant decision (the grant Action's scope has no DE), the search report and the deficiency notice have none (G512-04). The Action is the task 203 draft Action, copied to catalog/MULTI-PAT.json unchanged (G512-01). DPMA outgoing letters carry no published form numbers. Every entry is capped at yellow.",
+  "assurance": "authored-draft",
+  "gaps": ["G512-01", "G512-04", "G512-08"],
+  "entries": [
+    {
+      "id": "DE-PAT-0001",
+      "source": "OFFICE_DE",
+      "signalKind": "titlePhrase",
+      "precedence": "titlePhrase",
+      "matchMode": "phrase",
+      "value": "Zurückweisungsbeschluss",
+      "scope": {
+        "offices": ["DE"],
+        "ipTypes": ["PATENT"]
+      },
+      "effective": {
+        "from": "1900-01-01"
+      },
+      "actionTypeCode": "ACTION.DECISION_OF_FINAL_REJECTION_RECEIVED",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "fixtures": [
+        "email/DE/email-signals-de/EML-DE-001",
+        "email/DE/email-signals-de/EML-DE-002",
+        "email/DE/email-signals-de/EML-DE-003",
+        "email/DE/email-signals-de/EML-DE-004",
+        "email/DE/email-signals-de/EML-DE-005"
+      ],
+      "citation": {
+        "authorityCode": "DPMA-P2796",
+        "edition": "2026-03",
+        "part": "general",
+        "locator": "DPMA P 2796 examination guidelines (2 March 2026): Zurückweisungsbeschluss",
+        "url": "https://www.dpma.de/fileadmin/user_upload/Dokumente/Formulare/Deutsch/patent/p2796.pdf"
+      }
+    }
+  ]
+}

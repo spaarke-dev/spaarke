@@ -4,7 +4,7 @@
     <title>Api.Office authorization, communications, profile, hermeticity</title>
     <phase>2 Api.Office</phase>
     <gate>after Phase 1 close-out (019) completes</gate>
-    <status>not-started</status>
+    <status>completed</status>
     <rigor>FULL</rigor>
     <rigor-reason>Modifies test code under tests/** (root CLAUDE.md section 8: tests/** changes run FULL with code-review and adr-check)</rigor-reason>
     <model-tier>sonnet</model-tier>

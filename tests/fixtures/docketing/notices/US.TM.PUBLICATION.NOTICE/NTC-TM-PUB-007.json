@@ -1,0 +1,83 @@
+{
+  "schemaVersion": "1.0",
+  "id": "NTC-TM-PUB-007",
+  "synthetic": true,
+  "channel": "email",
+  "email": {
+    "from": "USPTO Trademark Notices <no-reply@tmnotices.uspto.example>",
+    "to": [
+      "docketing@pcd-ip.example"
+    ],
+    "sentAt": "2026-04-17T13:41:00Z",
+    "subject": "Notice of Publication - Serial 97514402",
+    "body": "A new communication has been issued for serial 97514402.\nType: Notice of Publication\nDate: 2026-04-17\nPublication 2026-04-28; opposition period 30 days.\n\nThis message was generated automatically. The official document is available in your account."
+  },
+  "label": {
+    "kind": "positive",
+    "actionTypeCode": "US.TM.PUBLICATION.NOTICE",
+    "ipType": "TRADEMARK",
+    "office": "US",
+    "recognition": {
+      "expected": "titlePhrase",
+      "signals": [
+        {
+          "kind": "titlePhrase",
+          "value": "Notice of Publication",
+          "span": {
+            "part": "email.subject",
+            "start": 0,
+            "end": 21,
+            "text": "Notice of Publication"
+          }
+        }
+      ]
+    },
+    "baseDate": {
+      "kind": "notificationDate",
+      "value": "2026-04-17",
+      "span": {
+        "part": "email.body",
+        "start": 91,
+        "end": 101,
+        "text": "2026-04-17"
+      }
+    },
+    "fields": [
+      {
+        "name": "publicationDate",
+        "value": "2026-04-28",
+        "span": {
+          "part": "email.body",
+          "start": 114,
+          "end": 124,
+          "text": "2026-04-28"
+        }
+      },
+      {
+        "name": "oppositionPeriod",
+        "value": "P30D",
+        "span": {
+          "part": "email.body",
+          "start": 144,
+          "end": 151,
+          "text": "30 days"
+        }
+      }
+    ],
+    "assetMatch": {
+      "numberKind": "serialNumber",
+      "normalised": "97514402",
+      "span": {
+        "part": "email.subject",
+        "start": 31,
+        "end": 39,
+        "text": "97514402"
+      }
+    },
+    "variant": [
+      "notification-email",
+      "iso-date",
+      "number-gap-noise"
+    ]
+  }
+}

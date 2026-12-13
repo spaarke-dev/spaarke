@@ -1,0 +1,293 @@
+{
+  "schemaVersion": "1.0",
+  "domain": "Docketing",
+  "ruleKey": "US-PAT-OA-NONFINAL",
+  "version": 1,
+  "title": "US non-final rejection: response block",
+  "description": "Schema example only - INVALID on purpose: plusBusinessDays is a reserved operator, rejected in v1.",
+  "ruleType": "DeadlineFamily",
+  "assurance": "migrated-draft",
+  "migratedFrom": [
+    88,
+    67,
+    68,
+    69,
+    544,
+    633
+  ],
+  "migrationConfidence": "medium",
+  "gaps": [
+    "SV-09"
+  ],
+  "effective": {
+    "from": "2020-01-01"
+  },
+  "governingDate": {
+    "kind": "actionBaseDate"
+  },
+  "scope": {
+    "offices": [
+      "US"
+    ],
+    "ipTypes": [
+      "PATENT"
+    ]
+  },
+  "match": {
+    "trigger": "US.PAT.OA.NONFINAL.MAILED",
+    "tests": [
+      {
+        "attr": "asset.status.lifecycle",
+        "test": "in",
+        "values": [
+          "PENDING"
+        ]
+      },
+      {
+        "attr": "asset.parent.routeCode",
+        "test": "notIn",
+        "values": [
+          "PCT_INTL"
+        ],
+        "matchesNull": true
+      }
+    ]
+  },
+  "hitPolicy": "Unique",
+  "slot": "US-PAT-OA-RESPONSE",
+  "members": [
+    {
+      "key": "ssp",
+      "taskType": "PAT.RESP.OA",
+      "class": "Mandatory",
+      "closureGroup": "RESPONSE",
+      "closeMode": "confirm",
+      "activation": {
+        "on": "trigger"
+      },
+      "gate": "Auto",
+      "formula": [
+        {
+          "op": "anchor",
+          "kind": "actionBaseDate"
+        },
+        {
+          "op": "plusBusinessDays",
+          "period": "P10D"
+        },
+        {
+          "op": "roll",
+          "mode": "forward",
+          "calendar": "USPTO"
+        }
+      ],
+      "finalDueMember": "bar",
+      "reminders": "STD-PATENT-RESPONSE"
+    },
+    {
+      "key": "ext1",
+      "taskType": "PAT.RESP.OA",
+      "class": "Recommended",
+      "closureGroup": "RESPONSE",
+      "closeMode": "confirm",
+      "activation": {
+        "on": "trigger"
+      },
+      "gate": "Auto",
+      "formula": [
+        {
+          "op": "anchor",
+          "kind": "actionBaseDate"
+        },
+        {
+          "op": "plus",
+          "period": "P4M"
+        },
+        {
+          "op": "roll",
+          "mode": "forward",
+          "calendar": "USPTO"
+        }
+      ],
+      "finalDueMember": "bar"
+    },
+    {
+      "key": "ext2",
+      "taskType": "PAT.RESP.OA",
+      "class": "Recommended",
+      "closureGroup": "RESPONSE",
+      "closeMode": "confirm",
+      "activation": {
+        "on": "trigger"
+      },
+      "gate": "Auto",
+      "formula": [
+        {
+          "op": "anchor",
+          "kind": "actionBaseDate"
+        },
+        {
+          "op": "plus",
+          "period": "P5M"
+        },
+        {
+          "op": "roll",
+          "mode": "forward",
+          "calendar": "USPTO"
+        }
+      ],
+      "finalDueMember": "bar"
+    },
+    {
+      "key": "bar",
+      "taskType": "PAT.RESP.OA",
+      "class": "Mandatory",
+      "closureGroup": "RESPONSE",
+      "closeMode": "confirm",
+      "activation": {
+        "on": "trigger"
+      },
+      "gate": "Auto",
+      "formula": [
+        {
+          "op": "anchor",
+          "kind": "actionBaseDate"
+        },
+        {
+          "op": "plus",
+          "period": "P6M"
+        },
+        {
+          "op": "roll",
+          "mode": "forward",
+          "calendar": "USPTO"
+        }
+      ],
+      "terminal": true,
+      "reminders": "STD-PATENT-RESPONSE"
+    },
+    {
+      "key": "internalTarget",
+      "taskType": "PAT.RESP.OA.INTERNAL",
+      "class": "Optional",
+      "closureGroup": "WORK",
+      "closeMode": "quick",
+      "activation": {
+        "on": "trigger"
+      },
+      "gate": "Auto",
+      "formula": [
+        {
+          "op": "anchor",
+          "kind": "memberDate",
+          "member": "ssp",
+          "date": "due",
+          "basis": "computed"
+        },
+        {
+          "op": "minus",
+          "period": "P1M"
+        },
+        {
+          "op": "roll",
+          "mode": "backward",
+          "calendar": "USPTO"
+        }
+      ]
+    },
+    {
+      "key": "reportClient",
+      "taskType": "PAT.REPORT.CLIENT",
+      "class": "Recommended",
+      "closureGroup": "WORK",
+      "closeMode": "quick",
+      "activation": {
+        "on": "trigger"
+      },
+      "gate": "Auto",
+      "formula": [
+        {
+          "op": "anchor",
+          "kind": "actionBaseDate"
+        },
+        {
+          "op": "plus",
+          "period": "P14D"
+        },
+        {
+          "op": "roll",
+          "mode": "none"
+        }
+      ]
+    },
+    {
+      "key": "considerIds",
+      "taskType": "PAT.IDS.CONSIDER",
+      "class": "Optional",
+      "closureGroup": "WORK",
+      "closeMode": "quick",
+      "activation": {
+        "on": "trigger"
+      },
+      "gate": "Auto",
+      "formula": [
+        {
+          "op": "anchor",
+          "kind": "actionBaseDate"
+        },
+        {
+          "op": "plus",
+          "period": "P1M"
+        },
+        {
+          "op": "roll",
+          "mode": "none"
+        }
+      ]
+    }
+  ],
+  "closureGroups": [
+    {
+      "code": "RESPONSE",
+      "policy": "firstCompletes",
+      "closeGate": "Confirm",
+      "closingActions": [
+        {
+          "actionTypeCode": "US.PAT.OA.RESPONSE.FILED",
+          "closeOutcome": "Completed",
+          "target": "allOpen"
+        },
+        {
+          "actionTypeCode": "US.PAT.EXTENSION.FILED",
+          "closeOutcome": "Extended",
+          "target": "earliestOpen"
+        }
+      ],
+      "inferred": true
+    },
+    {
+      "code": "WORK",
+      "policy": "each",
+      "closeGate": "Auto"
+    }
+  ],
+  "blockClosingActions": [
+    {
+      "actionTypeCode": "US.PAT.ABANDONMENT.MAILED",
+      "closeOutcome": "NotApplicable"
+    }
+  ],
+  "sources": [
+    {
+      "authorityCode": "35USC133",
+      "part": "offset",
+      "member": "bar",
+      "locator": "35 U.S.C. 133"
+    },
+    {
+      "authorityCode": "37CFR1.136",
+      "part": "extension",
+      "locator": "37 CFR 1.136(a)"
+    }
+  ]
+}

@@ -1,0 +1,92 @@
+{
+  "schemaVersion": "1.0",
+  "domain": "Docketing",
+  "ruleKey": "ANY-TM-L932",
+  "version": 1,
+  "title": "Respond to Notice of Cancellation / Petition to Revive (migrated legacy rule 932)",
+  "description": "Draft - not counsel-verified. Migrated by task 203 from the legacy rules listed in migratedFrom; codes are proposals and every roll is new content.",
+  "ruleType": "DeadlineFamily",
+  "assurance": "migrated-draft",
+  "migratedFrom": [
+    932
+  ],
+  "migrationConfidence": "low",
+  "gaps": [
+    "MG-02",
+    "MG-03",
+    "MG-08",
+    "MG-10",
+    "MS-15"
+  ],
+  "effective": {
+    "from": "1900-01-01"
+  },
+  "governingDate": {
+    "kind": "actionBaseDate"
+  },
+  "scope": {
+    "offices": [
+      "ANY"
+    ],
+    "ipTypes": [
+      "TRADEMARK"
+    ]
+  },
+  "match": {
+    "trigger": "ACTION.NOTICE_OF_CANCELLATION_RECEIVED",
+    "tests": [
+      {
+        "attr": "asset.filingType.code",
+        "test": "in",
+        "values": [
+          "EM-TM-EUTM",
+          "US-TM-APP",
+          "US-TM-DIV",
+          "WO-TM-IR",
+          "XX-TM-APP",
+          "XX-TM-DIV",
+          "XX-TM-MD"
+        ]
+      }
+    ]
+  },
+  "hitPolicy": "Unique",
+  "slot": "ANY-TM-L932",
+  "members": [
+    {
+      "key": "due",
+      "taskType": "TASK.RESPOND_TO_NOTICE_OF_CANCELLATION_PETITION_TO_REVIVE",
+      "class": "Mandatory",
+      "closureGroup": "MAIN",
+      "closeMode": "confirm",
+      "activation": {
+        "on": "trigger"
+      },
+      "gate": "Auto",
+      "formula": [
+        {
+          "op": "anchor",
+          "kind": "actionBaseDate"
+        },
+        {
+          "op": "plus",
+          "period": "P3M"
+        },
+        {
+          "op": "roll",
+          "mode": "none"
+        }
+      ],
+      "terminal": true
+    }
+  ],
+  "closureGroups": [
+    {
+      "code": "MAIN",
+      "policy": "each",
+      "closeGate": "Confirm",
+      "inferred": true
+    }
+  ],
+  "sources": []
+}

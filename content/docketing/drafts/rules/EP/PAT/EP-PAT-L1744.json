@@ -1,0 +1,80 @@
+{
+  "schemaVersion": "1.0",
+  "domain": "Docketing",
+  "ruleKey": "EP-PAT-L1744",
+  "version": 1,
+  "title": "Confirm Payment of Application Filing, Claim and Search Fees (migrated legacy rule 1744)",
+  "description": "Draft - not counsel-verified. Migrated by task 203 from the legacy rules listed in migratedFrom; codes are proposals and every roll is new content.",
+  "ruleType": "DeadlineFamily",
+  "assurance": "migrated-draft",
+  "migratedFrom": [1744],
+  "migrationConfidence": "low",
+  "gaps": ["MG-03", "MG-07", "MG-08", "MS-07", "MS-15"],
+  "effective": {
+    "from": "1900-01-01"
+  },
+  "governingDate": {
+    "kind": "assetDate",
+    "fact": "asset.dates.filing"
+  },
+  "scope": {
+    "offices": ["EP"],
+    "ipTypes": ["PATENT"]
+  },
+  "match": {
+    "trigger": "ASSET.FILING.RECORDED",
+    "tests": [
+      {
+        "attr": "asset.filingType.code",
+        "test": "in",
+        "values": ["EP-PAT-DIV"]
+      },
+      {
+        "attr": "asset.filingType.code",
+        "test": "in",
+        "values": ["EP-PAT-DIV"]
+      }
+    ]
+  },
+  "hitPolicy": "Unique",
+  "slot": "EP-PAT-L1744",
+  "members": [
+    {
+      "key": "due",
+      "taskType": "TASK.CONFIRM_PAYMENT_OF_APPLICATION_FILING_CLAIM_AND_SEARCH_FEES",
+      "class": "Mandatory",
+      "closureGroup": "MAIN",
+      "closeMode": "confirm",
+      "activation": {
+        "on": "trigger"
+      },
+      "gate": "Auto",
+      "formula": [
+        {
+          "op": "anchor",
+          "kind": "assetDate",
+          "fact": "asset.dates.filing"
+        },
+        {
+          "op": "plus",
+          "period": "P1M"
+        },
+        {
+          "op": "roll",
+          "mode": "forward",
+          "calendar": "EPO"
+        }
+      ],
+      "terminal": true
+    }
+  ],
+  "closureGroups": [
+    {
+      "code": "MAIN",
+      "policy": "each",
+      "closeGate": "Confirm",
+      "inferred": true
+    }
+  ],
+  "sources": []
+}

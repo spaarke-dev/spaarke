@@ -1,0 +1,113 @@
+{
+  "schemaVersion": "1.0",
+  "domain": "Docketing",
+  "ruleKey": "MULTI-TM-L1515",
+  "version": 1,
+  "title": "End of Opposition Period (migrated legacy rule 1515)",
+  "description": "Draft - not counsel-verified. Migrated by task 203 from the legacy rules listed in migratedFrom; codes are proposals and every roll is new content.",
+  "ruleType": "DeadlineFamily",
+  "assurance": "migrated-draft",
+  "migratedFrom": [1515],
+  "migrationConfidence": "low",
+  "gaps": ["MG-02", "MG-03", "MG-07", "MG-08", "MG-16", "MS-07", "MS-15"],
+  "effective": {
+    "from": "1900-01-01"
+  },
+  "governingDate": {
+    "kind": "assetDate",
+    "fact": "asset.dates.publication"
+  },
+  "scope": {
+    "offices": [
+      "AG",
+      "AL",
+      "AT",
+      "AZ",
+      "BA",
+      "BG",
+      "BT",
+      "BW",
+      "CH",
+      "CN",
+      "CZ",
+      "DE",
+      "EM",
+      "GE",
+      "GM",
+      "GR",
+      "HR",
+      "HU",
+      "IE",
+      "IL",
+      "IT",
+      "LS",
+      "LT",
+      "NO",
+      "NZ",
+      "SD",
+      "SE",
+      "SK",
+      "SL",
+      "SZ",
+      "TR",
+      "UA",
+      "WS"
+    ],
+    "ipTypes": ["TRADEMARK"]
+  },
+  "match": {
+    "trigger": "ASSET.PUBLICATION.RECORDED",
+    "tests": [
+      {
+        "attr": "asset.filingType.routeCode",
+        "test": "in",
+        "values": ["MADRID_DESIGNATION", "MADRID_IR"]
+      },
+      {
+        "attr": "asset.filingType.code",
+        "test": "in",
+        "values": ["XX-TM-MD"]
+      }
+    ]
+  },
+  "hitPolicy": "Unique",
+  "slot": "MULTI-TM-L1515",
+  "members": [
+    {
+      "key": "due",
+      "taskType": "TASK.END_OF_OPPOSITION_PERIOD",
+      "class": "Mandatory",
+      "closureGroup": "MAIN",
+      "closeMode": "confirm",
+      "activation": {
+        "on": "trigger"
+      },
+      "gate": "Auto",
+      "formula": [
+        {
+          "op": "anchor",
+          "kind": "assetDate",
+          "fact": "asset.dates.publication"
+        },
+        {
+          "op": "plus",
+          "period": "P3M"
+        },
+        {
+          "op": "roll",
+          "mode": "none"
+        }
+      ],
+      "terminal": true
+    }
+  ],
+  "closureGroups": [
+    {
+      "code": "MAIN",
+      "policy": "each",
+      "closeGate": "Confirm",
+      "inferred": true
+    }
+  ],
+  "sources": []
+}

@@ -1,0 +1,1 @@
+asset.parent.routeCode is none of PCT_INTL (a missing value matches)

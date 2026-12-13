@@ -219,6 +219,15 @@ internal sealed class UpdateRecordActionCore
             throw RecordOwnerUnresolvedException.UpdateNotWritten(input.EntityLogicalName, documentRefusal);
         }
 
+        // spaarke-rules-engine-r1 task 305 (FR-14; uac-r2 U1 option A): a proposal confirmed and written AS its person skips the full
+        // refusal above, but not a writer-only column (RecordTableRule.WriterOnlyColumns: an event's engine stamps, an invoice's AP export
+        // claim, a procedure version's publish stamp). It is asked the column check alone, as every other writer that writes AS the
+        // person is (the chat update tool, the child-record update, the re-file), so IActionSeam.UpdateRecordAsync refuses them too.
+        if (RecordTableRules.RefuseWriterOnlyColumns(input.EntityLogicalName, updatePayload.Keys) is { } writerOnlyColumn)
+        {
+            throw RecordOwnerUnresolvedException.UpdateNotWritten(input.EntityLogicalName, writerOnlyColumn);
+        }
+
         // The core record pair (sprk_corerecordtype + sprk_corerecordid) is fixed after create on BFF update paths
         // (RecordTableRule.FixedAfterCreateColumns): asked of every payload, a confirmed proposal included, on its shape alone,
         // before any row is read or written. On a Signal the refusal above answers first for the app-only payloads.

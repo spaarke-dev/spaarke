@@ -1,0 +1,96 @@
+{
+  "schemaVersion": "1.0",
+  "domain": "Docketing",
+  "ruleKey": "US-PAT-L267-T2",
+  "version": 1,
+  "title": "Review Notice of Petition of Time to Appeal to CAFC (migrated legacy rule 267)",
+  "description": "Draft - not counsel-verified. Migrated by task 203 from the legacy rules listed in migratedFrom; codes are proposals and every roll is new content.",
+  "ruleType": "DeadlineFamily",
+  "assurance": "migrated-draft",
+  "migratedFrom": [
+    267
+  ],
+  "migrationConfidence": "low",
+  "gaps": [
+    "MG-03",
+    "MG-05",
+    "MG-08",
+    "MG-11",
+    "MS-15"
+  ],
+  "effective": {
+    "from": "1900-01-01"
+  },
+  "governingDate": {
+    "kind": "actionBaseDate"
+  },
+  "scope": {
+    "offices": [
+      "US"
+    ],
+    "ipTypes": [
+      "PATENT",
+      "DESIGN"
+    ]
+  },
+  "match": {
+    "trigger": "ACTION.NOTICE_GRANTING_PETITION_FOR_EXTENSION_OF_TIME_TO_APPEAL_TO_CAFC_RECEIVED",
+    "tests": [
+      {
+        "attr": "asset.filingType.code",
+        "test": "in",
+        "values": [
+          "US-DES-APP",
+          "US-DES-CON",
+          "US-DES-DIV",
+          "US-PAT-CIP",
+          "US-PAT-CON",
+          "US-PAT-DIV",
+          "US-PAT-NS",
+          "US-PAT-RE",
+          "US-PAT-UTIL"
+        ]
+      }
+    ]
+  },
+  "hitPolicy": "Unique",
+  "slot": "US-PAT-L267-T2",
+  "members": [
+    {
+      "key": "due",
+      "taskType": "TASK.REVIEW_NOTICE_OF_PETITION_OF_TIME_TO_APPEAL_TO_CAFC",
+      "class": "Mandatory",
+      "closureGroup": "MAIN",
+      "closeMode": "confirm",
+      "activation": {
+        "on": "trigger"
+      },
+      "gate": "Auto",
+      "formula": [
+        {
+          "op": "anchor",
+          "kind": "actionBaseDate"
+        },
+        {
+          "op": "plus",
+          "period": "P14D"
+        },
+        {
+          "op": "roll",
+          "mode": "forward",
+          "calendar": "USPTO"
+        }
+      ],
+      "terminal": true
+    }
+  ],
+  "closureGroups": [
+    {
+      "code": "MAIN",
+      "policy": "each",
+      "closeGate": "Confirm",
+      "inferred": true
+    }
+  ],
+  "sources": []
+}

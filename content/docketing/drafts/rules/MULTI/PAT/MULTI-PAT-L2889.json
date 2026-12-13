@@ -1,0 +1,84 @@
+{
+  "schemaVersion": "1.0",
+  "domain": "Docketing",
+  "ruleKey": "MULTI-PAT-L2889",
+  "version": 1,
+  "title": "File Translation of National Phase Application (migrated legacy rule 2889)",
+  "description": "Draft - not counsel-verified. Migrated by task 203 from the legacy rules listed in migratedFrom; codes are proposals and every roll is new content.",
+  "ruleType": "DeadlineFamily",
+  "assurance": "migrated-draft",
+  "migratedFrom": [2889],
+  "migrationConfidence": "low",
+  "gaps": ["MG-02", "MG-03", "MG-07", "MG-08", "MG-16", "MS-07", "MS-15"],
+  "effective": {
+    "from": "1900-01-01"
+  },
+  "governingDate": {
+    "kind": "assetDate",
+    "fact": "asset.dates.nationalPhaseEntry"
+  },
+  "scope": {
+    "offices": ["CL", "DZ", "MT", "SA"],
+    "ipTypes": ["PATENT", "UTILITY_MODEL"]
+  },
+  "match": {
+    "trigger": "ASSET.NATIONAL_PHASE_ENTRY.RECORDED",
+    "tests": [
+      {
+        "attr": "asset.filingType.routeCode",
+        "test": "in",
+        "values": ["PCT_NATIONAL_PHASE", "REGIONAL_PCT_PHASE"]
+      },
+      {
+        "attr": "asset.parent.officeSt3Code",
+        "test": "in",
+        "values": ["WO"]
+      },
+      {
+        "attr": "asset.filingType.code",
+        "test": "in",
+        "values": ["XX-PAT-NP"]
+      }
+    ]
+  },
+  "hitPolicy": "Unique",
+  "slot": "MULTI-PAT-L2889",
+  "members": [
+    {
+      "key": "due",
+      "taskType": "TASK.FILE_TRANSLATION_OF_NATIONAL_PHASE_APPLICATION",
+      "class": "Mandatory",
+      "closureGroup": "MAIN",
+      "closeMode": "confirm",
+      "activation": {
+        "on": "trigger"
+      },
+      "gate": "Auto",
+      "formula": [
+        {
+          "op": "anchor",
+          "kind": "assetDate",
+          "fact": "asset.dates.nationalPhaseEntry"
+        },
+        {
+          "op": "plus",
+          "period": "P60D"
+        },
+        {
+          "op": "roll",
+          "mode": "none"
+        }
+      ],
+      "terminal": true
+    }
+  ],
+  "closureGroups": [
+    {
+      "code": "MAIN",
+      "policy": "each",
+      "closeGate": "Confirm",
+      "inferred": true
+    }
+  ],
+  "sources": []
+}

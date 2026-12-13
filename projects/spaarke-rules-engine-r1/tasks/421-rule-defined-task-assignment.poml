@@ -1,0 +1,145 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task id="421" project="spaarke-rules-engine-r1">
+  <metadata>
+    <title>Rule-defined Event task assignment (Assigned To / 1 / 2 from role fields)</title>
+    <phase>1 Phase 1 execution (workstream D)</phase>
+    <gate>startable after uac-r2 design review (external-contact assignees) and 418's settings shape</gate>
+    <status>not-started</status>
+    <rigor>FULL</rigor>
+    <rigor-reason>Tags include bff-api; it changes the security-reviewed engine create route (EngineEventCreator) and the rule content schema.</rigor-reason>
+    <model-tier>opus</model-tier>
+    <model-tier-reason>Security-reviewed create route (assignees can be external contacts), a content schema change, settings precedence, and three consumers (rule content, settings, creator).</model-tier-reason>
+    <effort>high</effort>
+    <parallel-group>W11c</parallel-group>
+    <parallel-safe>false</parallel-safe>
+    <parallel-reason>Touches EngineEventCreator.cs and content/docketing/schema/rule.schema.json, which 413 and 418 also touch.</parallel-reason>
+    <deps>404, 418</deps>
+    <tags>bff-api, settings, testing</tags>
+    <estimated-effort>6-8 hours</estimated-effort>
+  </metadata>
+
+  <prompt>Let rules, and each customer's docketing settings, say which role fills each of an engine Task's three assignee slots (sprk_assignedto, sprk_assignedto1, sprk_assignedto2). Example: Assigned To = Assigned Attorney 1. When the Task is created, the engine reads each named role's contact from the record the Task is about and fills the slots. The decision is server-side, made once in the engine creator.</prompt>
+  <role>SPAARKE platform developer. Follow ADRs strictly. Expert in ASP.NET Core, Dataverse write paths, JSON Schema rule content and the rules engine's create route.</role>
+  <goal>A Task created by the engine has its sprk_assignedto, sprk_assignedto1 and sprk_assignedto2 filled from the roles its rule (or the customer's settings override) maps to each slot, read from the record the Task is about. Unmapped or empty slots stay blank. sprk_assignedto falls back to the task-404 AssignedToDefaults rule. Rule content, settings, the creator and tests all support it.</goal>
+
+  <context>
+    <background>Owner decisions, 2026-12-10:
+      (1) Event records carry three assignee slots: 'Assigned To', 'Assigned To 1' and 'Assigned To 2'. Rules define which role fills each slot, e.g. 'Assigned To' = 'Assigned Attorney 1'; the engine looks up that role's value and enters it in the slot.
+      (2) Customers configure this to their own practice (some Tasks go to the attorney, some to the paralegal), so a customer setting can override the rule's map.
+      (3) Roles are NOT internal only: an outside-counsel contact can be assigned.
+      (4) Roles are read from the record the Task is about. The source Action is a fallback (it usually carries no roles).
+      (5) A default rule may map only some slots; a slot may be blank.
+      Task 404 (45fbd26f28) already makes the engine creator decide sprk_assignedto once, for Tasks only (EngineEventCreate.IsTask), through AssignedToDefaults; this task generalises that decision. uac-r2 accepted 404's design on conditions (notes/task-404-field-writes.md, "Engine Task assignee"). Owner decision (3) reverses its internal-only condition, so uac-r2 must review this design before the build.</background>
+    <relevant-files>
+      <file role="modify">src/server/api/Sprk.Bff.Api/Services/Rules/Execution/EngineEventCreator.cs (DecideAssigneeAsync, IsTask, OwnedByTheCreator)</file>
+      <file role="modify">src/server/api/Sprk.Bff.Api/Services/Rules/Execution/Core/PlanExecutor.cs (ClaimOf passes the Task's assignment map)</file>
+      <file role="modify">content/docketing/schema/rule.schema.json (CreateTask member: optional assignment map of slot to role code)</file>
+      <file role="modify">content/docketing/schema/settings.schema.json and content/docketing/settings/default-settings.json (customer override by task type)</file>
+      <file role="modify">src/lib/Spaarke.Rules (plan model: CreateTaskIntent carries the resolved slot-to-role map; Grep CreateTaskIntent)</file>
+      <file role="new">src/server/api/Sprk.Bff.Api/Services/Rules/Execution/TaskAssigneeRoles.cs (closed role-code to column map, contact columns only)</file>
+      <file role="canonical-reference">src/server/api/Sprk.Bff.Api/Services/Dataverse/AssignedToDefaults.cs (precedence, blank-with-warning, never a team)</file>
+      <file role="canonical-reference">projects/spaarke-rules-engine-r1/notes/task-404-field-writes.md (assignee section, uac-r2 conditions)</file>
+      <file role="new">tests/unit/Sprk.Bff.Api.Tests/Services/Rules/Execution/EngineEventCreatorRoleAssignmentTests.cs</file>
+    </relevant-files>
+    <dependencies>
+      <dependency task="404" status="complete">The creator's single assignee decision, Tasks only, via AssignedToDefaults.</dependency>
+      <dependency task="418" status="pending">The docketing settings service and shape (DK-SETTINGS) that hold the customer override. If 418 is not built, read the override from the same settings source 418 will use and say so in the notes.</dependency>
+    </dependencies>
+  </context>
+
+  <constraints>
+    <constraint source="owner 2026-12-10">Scope: the role vocabulary. Roles map only to CONTACT lookup columns. Matter and Event: sprk_assignedattorney1, sprk_assignedattorney2, sprk_assignedparalegal1, sprk_assignedparalegal2, sprk_assignedtointernal, sprk_assignedtoexternal (verified on DEV 2026-12-10). sprk_assignedlawfirm1/2 point to sprk_organization, so they are not assignable. External contacts are allowed.</constraint>
+    <constraint source="owner 2026-12-10">Scope: where roles are read. Read from the record the Task is about: the source Action's regarding record or its FR-26 core record (matter, project or work assignment), in that order. The source Action itself is the fallback. Read once, in the creator's existing parent reads, with no query keyed by outcome data.</constraint>
+    <constraint source="owner 2026-12-10">Scope: precedence for each slot. The customer settings override (by task type code, then the rule) beats the rule's own map. An unmapped slot stays blank. A mapped role whose field is empty stays blank. Only sprk_assignedto then falls back to AssignedToDefaults (the 404 behaviour). Never fill a slot from email or name matching, and never with a team.</constraint>
+    <constraint source="uac-r2 (task 404 review)">Scope: the create route. The creator decides; outcome columns still cannot name sprk_assignedto, sprk_assignedto1 or sprk_assignedto2 (must-fire test). Rule content names ROLE CODES only, never contact ids. Tasks only (IsTask); Actions stay unassigned. Always filed: an unfiled row gets no assignee. No notification from this path.</constraint>
+    <constraint source="ADR-002">Scope: every write. The values go into the one server create (RecordCreationService); no second write, no plugin.</constraint>
+    <constraint source="ADR-010">Scope: DI. No new interface. TaskAssigneeRoles is a static closed map. Any registration goes in RulesModule.Executor.cs only if a new dependency is unavoidable.</constraint>
+    <constraint source="ADR-015">Scope: logs and diagnostics. Ids and role codes only, never contact names.</constraint>
+    <constraint source="ADR-038">Scope: tests. Unit tests under tests/unit/Sprk.Bff.Api.Tests/Services/Rules/Execution/; seam tests next to RecordCreationServicePipelineSeamTests.EngineCreate.cs. No DI non-null assertions (ADR-038 B3).</constraint>
+    <constraint source="bff-extensions">Scope: this task's notes and PR. State the Placement Justification (cite .claude/constraints/bff-extensions.md), the compressed publish-size delta against a fresh master build, and a clean dotnet list package --vulnerable.</constraint>
+    <constraint source="project">Scope: content. A schema change keeps every existing rule valid (the map is optional). Run the content validator over the full release (content/docketing/releases/2027.Q1-full-draft) and the Spaarke.Rules content tests.</constraint>
+  </constraints>
+
+  <knowledge>
+    <files>
+      <file>.claude/adr/ADR-002-thin-plugins.md</file>
+      <file>.claude/adr/ADR-010-di-minimalism.md</file>
+      <file>.claude/adr/ADR-015-ai-data-governance.md</file>
+      <file>.claude/constraints/api.md</file>
+      <file>.claude/constraints/bff-extensions.md</file>
+      <file>.claude/constraints/config.md</file>
+      <file>.claude/constraints/testing.md</file>
+      <file>.claude/patterns/api/endpoint-definition.md</file>
+      <file>.claude/patterns/api/endpoint-filters.md</file>
+      <file>.claude/patterns/testing/unit-test-structure.md</file>
+      <file>.claude/patterns/testing/mocking-patterns.md</file>
+      <file>src/server/api/Sprk.Bff.Api/CLAUDE.md</file>
+      <file>docs/adr/ADR-038-testing-strategy.md</file>
+      <file>docs/architecture/DATAVERSE-WRITE-PATH-ARCHITECTURE.md</file>
+      <file>projects/spaarke-rules-engine-r1/CLAUDE.md</file>
+      <file>projects/spaarke-rules-engine-r1/notes/task-404-field-writes.md</file>
+      <file>projects/spaarke-rules-engine-r1/tasks/418-admin-settings-service.poml</file>
+    </files>
+    <patterns>
+      <pattern name="Creator decides once" location="src/server/api/Sprk.Bff.Api/Services/Rules/Execution/EngineEventCreator.cs">The owner, Access Permission and assignee are decided from the source Action in the creator, never by an outcome.</pattern>
+      <pattern name="Responsible-contact precedence" location="src/server/api/Sprk.Bff.Api/Services/Dataverse/AssignedToDefaults.cs">Blank with a warning; never a team; a supplied value is never overwritten.</pattern>
+    </patterns>
+  </knowledge>
+
+  <steps mode="directional">
+    <step order="1">Send the design (roles may be external, the read source, precedence) to uac-r2 and wait for its answer before writing code. Record the answer in the notes.</step>
+    <step order="2">Add the optional slot-to-role map to the CreateTask member in rule.schema.json, with the role-code enum from TaskAssigneeRoles. Add the customer override (by task type code, then the rule) to settings.schema.json and default-settings.json. Default: no override.</step>
+    <step order="3">Carry the resolved map on CreateTaskIntent (Spaarke.Rules plan model) and pass it from PlanExecutor.ClaimOf to EngineEventCreate.</step>
+    <step order="4">In EngineEventCreator, for IsTask rows: read the mapped role columns from the record the Task is about (fallback: the source Action) in the existing parent read, and fill the slots. sprk_assignedto falls back to AssignedToDefaults when its slot is unmapped or empty.</step>
+    <step order="5">Write the tests (criteria below), with a seeding proof for the outcome-names-an-assignee refusal and for Tasks-only.</step>
+    <step order="6">Run: dotnet build src/server/api/Sprk.Bff.Api/; dotnet test tests/unit/Sprk.Bff.Api.Tests --filter "FullyQualifiedName~Rules|FullyQualifiedName~AssignedTo"; the content tests; the full ArchTests. Record the publish-size delta and the CVE scan in notes/task-421-task-assignment.md.</step>
+    <step order="7">Update TASK-INDEX.md: change this task's status cell to ✅ [done], then run pwsh scripts/check-task-status-drift.ps1.</step>
+    <step order="8">Document any deviation in projects/spaarke-rules-engine-r1/notes/task-421-task-assignment.md.</step>
+  </steps>
+
+  <escalation>
+    <trigger>If uac-r2 objects to external-contact assignees, or to reading roles from the regarding or core record, STOP and bring its objection to the owner (root CLAUDE.md section 6). Do not narrow the owner's decision yourself.</trigger>
+    <trigger>If the record the Task is about cannot be determined from the source Action's filing (no regarding and no core record), STOP and escalate rather than guess a record.</trigger>
+  </escalation>
+
+  <justification>
+    <existing>AssignedToDefaults (src/server/api/Sprk.Bff.Api/Services/Dataverse/AssignedToDefaults.cs) and task 404's EngineEventCreator.DecideAssigneeAsync. CAPABILITY-INDEX: no row for rule-driven role assignment (Grep "assignedto1" in src/server/api found no writer that maps roles to slots).</existing>
+    <extension>Yes, extend: the creator's existing assignee decision gains role mapping, and AssignedToDefaults stays the fallback for sprk_assignedto. The only new file is the closed role-to-column map, which has no existing home.</extension>
+    <cost-of-doing-nothing>Every engine Task goes to the source Action's responsible contact or nobody, never to the paralegal or attorney the customer's practice requires, and Assigned To 1 and 2 are never filled. Docketing deadlines then reach the wrong person.</cost-of-doing-nothing>
+  </justification>
+
+  <tools>
+    <tool name="dotnet">Build and test .NET projects</tool>
+    <tool name="terminal">PowerShell or Git Bash; never python heredocs</tool>
+  </tools>
+
+  <outputs>
+    <output type="code">src/server/api/Sprk.Bff.Api/Services/Rules/Execution/EngineEventCreator.cs</output>
+    <output type="code">src/server/api/Sprk.Bff.Api/Services/Rules/Execution/TaskAssigneeRoles.cs</output>
+    <output type="code">content/docketing/schema/rule.schema.json; content/docketing/schema/settings.schema.json; content/docketing/settings/default-settings.json</output>
+    <output type="test">tests/unit/Sprk.Bff.Api.Tests/Services/Rules/Execution/EngineEventCreatorRoleAssignmentTests.cs</output>
+    <output type="docs">projects/spaarke-rules-engine-r1/notes/task-421-task-assignment.md</output>
+  </outputs>
+
+  <acceptance-criteria>
+    <criterion testable="true">Given a rule mapping Assigned To = Assigned Attorney 1, Assigned To 1 = Assigned Paralegal 1 and Assigned To 2 = Assigned Attorney 2, and a matter holding all three, then the engine Task has those three contacts in sprk_assignedto, sprk_assignedto1 and sprk_assignedto2.</criterion>
+    <criterion testable="true">Given a rule mapping only Assigned To, then sprk_assignedto1 and sprk_assignedto2 stay blank.</criterion>
+    <criterion testable="true">Given a mapped role whose field is empty on the matter, then that slot stays blank; and if it is the Assigned To slot, AssignedToDefaults decides it (the 404 behaviour).</criterion>
+    <criterion testable="true">Given a customer settings override for the Task's type code, then the override's map is used instead of the rule's.</criterion>
+    <criterion testable="true">Given a role holding an external contact (sprk_assignedtoexternal or an outside-counsel attorney), then that contact is assigned.</criterion>
+    <criterion testable="true">Given no matter or core record, then roles are read from the source Action.</criterion>
+    <criterion testable="true">Negative: an outcome column naming sprk_assignedto, sprk_assignedto1 or sprk_assignedto2 (plain or @odata.bind) is refused (must-fire).</criterion>
+    <criterion testable="true">Negative: a rule naming an unknown role code, or a role that is not a contact column (sprk_assignedlawfirm1), fails content validation. At runtime an unknown code leaves the slot blank with a warning, never a team or another column.</criterion>
+    <criterion testable="true">Negative: an Action (not a Task) row gets no assignee in any slot and makes no read.</criterion>
+    <criterion testable="true">Negative: no notification is sent from this path.</criterion>
+    <criterion testable="true">Every existing rule in 2027.Q1-full-draft still validates; the Rules unit tests, the content tests and the full ArchTests pass; the notes record the publish-size delta and a clean CVE scan.</criterion>
+    <criterion testable="true">Test scope: cover the stated contract plus the edge cases named above. Anything beyond that needs a one-line justification in the task notes.</criterion>
+  </acceptance-criteria>
+
+  <notes>Owner direction 2026-12-10, given in the session: "The rules will define which role types to look for to assign the corresponding person (contact) to the 'Assigned To' / 'Assigned To 1' / 'Assigned To 2' field." It reverses uac-r2's internal-only condition for this path, so uac-r2 reviews before the build. Assignment is decided at create time only; re-assigning when the matter's people change is out of scope. Related: 418 (settings home), 413 (recalculation does not re-assign).</notes>
+
+  <execution>
+    <skill>.claude/skills/task-execute/SKILL.md</skill>
+    <protocol>Before starting, load all files listed in &lt;knowledge&gt;&lt;files&gt;. Follow task-execute for the pre-execution checklist.</protocol>
+  </execution>
+</task>

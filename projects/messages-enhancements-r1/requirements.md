@@ -115,6 +115,13 @@ There is no "private, but in the context of a record" today: a message is either
 | RegardingResolver catalog gaps for the thread's regarding family (`sprk_servicerequest`, `account`; contact column name) | messaging-communication-app-r2 `notes/r2-closeout-and-r3-handoff.md` §6 | deferred |
 | Open defects: #666, #667, #669, #670, #672 | messaging-communication-app-r3 `notes/defer-issues.md` | open |
 
+> **Note (2026-12-11, messaging-communication-app-r4):** ACS Chat is retired and removed by
+> [messaging-communication-app-r4](../messaging-communication-app-r4/README.md); Messages use a Spaarke-native channel. The live-channel
+> row above no longer builds on the headless `@azure/communication-chat` SDK: per the amended
+> [ADR-046](../../docs/adr/ADR-046-acs-messaging-channel.md) (Amendment A1, decision 8), a future live channel (push, typing, read
+> receipts) uses Azure Web PubSub / SignalR or the notification spine (ADR-047), under its own ADR. "Voice/video on the same ACS identity"
+> no longer has an ACS identity to build on. External-portal attachments remain out of r4's scope.
+
 ## 4. Dependencies
 
 - **field-mapping-server-write-path-r1 task 054.** Direct-team ownership, `sprk_directrecipient`, and field security on `sprk_sentby`, `sprk_directrecipient` and the message's thread lookup (054b). MR-1 builds on these.

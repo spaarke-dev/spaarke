@@ -1,0 +1,123 @@
+{
+  "schemaVersion": "1.0",
+  "domain": "Docketing",
+  "ruleKey": "KH-TM-L1345",
+  "version": 1,
+  "title": "File First Affidavit of Use/Non Use After Registration (migrated legacy rule 1345)",
+  "description": "Draft - not counsel-verified. Migrated by task 203 from the legacy rules listed in migratedFrom; codes are proposals and every roll is new content.",
+  "ruleType": "DeadlineFamily",
+  "assurance": "migrated-draft",
+  "migratedFrom": [
+    1345
+  ],
+  "migrationConfidence": "low",
+  "gaps": [
+    "MG-01",
+    "MG-03",
+    "MG-07",
+    "MG-08",
+    "MS-07",
+    "MS-15"
+  ],
+  "effective": {
+    "from": "1900-01-01"
+  },
+  "governingDate": {
+    "kind": "assetDate",
+    "fact": "asset.dates.registration"
+  },
+  "scope": {
+    "offices": [
+      "KH"
+    ],
+    "ipTypes": [
+      "TRADEMARK"
+    ]
+  },
+  "match": {
+    "trigger": "ASSET.REGISTRATION.RECORDED",
+    "tests": [
+      {
+        "attr": "asset.filingType.routeCode",
+        "test": "in",
+        "values": [
+          "NATIONAL"
+        ]
+      },
+      {
+        "attr": "asset.filingType.code",
+        "test": "in",
+        "values": [
+          "XX-TM-APP"
+        ]
+      }
+    ]
+  },
+  "hitPolicy": "Unique",
+  "slot": "KH-TM-L1345",
+  "members": [
+    {
+      "key": "due",
+      "taskType": "TASK.FILE_FIRST_AFFIDAVIT_OF_USE_NON_USE_AFTER_REGISTRATION",
+      "class": "Mandatory",
+      "closureGroup": "MAIN",
+      "closeMode": "confirm",
+      "activation": {
+        "on": "trigger"
+      },
+      "gate": "Auto",
+      "formula": [
+        {
+          "op": "anchor",
+          "kind": "assetDate",
+          "fact": "asset.dates.registration"
+        },
+        {
+          "op": "plus",
+          "period": "P5Y"
+        },
+        {
+          "op": "roll",
+          "mode": "none"
+        }
+      ],
+      "finalDueMember": "bar"
+    },
+    {
+      "key": "bar",
+      "taskType": "TASK.FILE_FIRST_AFFIDAVIT_OF_USE_NON_USE_AFTER_REGISTRATION",
+      "class": "Mandatory",
+      "closureGroup": "MAIN",
+      "closeMode": "confirm",
+      "activation": {
+        "on": "trigger"
+      },
+      "gate": "Auto",
+      "formula": [
+        {
+          "op": "anchor",
+          "kind": "assetDate",
+          "fact": "asset.dates.registration"
+        },
+        {
+          "op": "plus",
+          "period": "P6Y"
+        },
+        {
+          "op": "roll",
+          "mode": "none"
+        }
+      ],
+      "terminal": true
+    }
+  ],
+  "closureGroups": [
+    {
+      "code": "MAIN",
+      "policy": "firstCompletes",
+      "closeGate": "Confirm",
+      "inferred": true
+    }
+  ],
+  "sources": []
+}

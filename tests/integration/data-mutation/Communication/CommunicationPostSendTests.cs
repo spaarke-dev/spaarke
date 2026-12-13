@@ -2162,6 +2162,7 @@ public partial class CommunicationPostSendTests
             Unused<Sprk.Bff.Api.Services.Notifications.OutboxService>(),
             Unused<Sprk.Bff.Api.Services.Notifications.SignalRDeliveryService>(),
             Mock.Of<Sprk.Bff.Api.Services.Ai.PublicContracts.IActionSeam>(),
+            Mock.Of<Microsoft.Extensions.DependencyInjection.IServiceScopeFactory>(), // never reached: the producer stops at the thread read
             NullLogger<CommunicationArrivedProducer>.Instance);
     }
 

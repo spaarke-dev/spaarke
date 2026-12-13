@@ -1,0 +1,163 @@
+{
+  "schemaVersion": "1.0",
+  "synthetic": true,
+  "channel": "email",
+  "jurisdiction": "JP",
+  "feed": "signals read from an email or a PDF text layer (draft, not counsel-verified; task 512)",
+  "shapeNote": "Synthetic signals as the document detector hands them to the map: a form number or a title, with the source, each optional. No client data.",
+  "cases": [
+    {
+      "id": "EML-JP-001",
+      "ipType": "PATENT",
+      "signal": {
+        "title": "拒絶理由通知書",
+        "source": "OFFICE_JP"
+      },
+      "asOf": "2026-09-30",
+      "expect": {
+        "actionTypeCode": "ACTION.NOTIFICATION_OF_REASONS_FOR_REJECTION_RECEIVED",
+        "baseDate": "documentDate",
+        "confidence": "Exact"
+      }
+    },
+    {
+      "id": "EML-JP-002",
+      "ipType": "PATENT",
+      "signal": {
+        "title": "  拒絶理由通知書  ",
+        "source": "OFFICE_JP"
+      },
+      "asOf": "2026-09-30",
+      "expect": {
+        "actionTypeCode": "ACTION.NOTIFICATION_OF_REASONS_FOR_REJECTION_RECEIVED",
+        "baseDate": "documentDate",
+        "confidence": "Exact"
+      },
+      "note": "folded or padded variant of the same signal"
+    },
+    {
+      "id": "EML-JP-003",
+      "ipType": "PATENT",
+      "signal": {
+        "title": "Notice of Reasons for Refusal",
+        "source": "OFFICE_JP"
+      },
+      "asOf": "2026-09-30",
+      "expect": {
+        "actionTypeCode": "ACTION.NOTIFICATION_OF_REASONS_FOR_REJECTION_RECEIVED",
+        "baseDate": "documentDate",
+        "confidence": "Exact"
+      }
+    },
+    {
+      "id": "EML-JP-004",
+      "ipType": "PATENT",
+      "signal": {
+        "title": "  NOTICE OF REASONS FOR REFUSAL  ",
+        "source": "OFFICE_JP"
+      },
+      "asOf": "2026-09-30",
+      "expect": {
+        "actionTypeCode": "ACTION.NOTIFICATION_OF_REASONS_FOR_REJECTION_RECEIVED",
+        "baseDate": "documentDate",
+        "confidence": "Exact"
+      },
+      "note": "folded or padded variant of the same signal"
+    },
+    {
+      "id": "EML-JP-005",
+      "ipType": "PATENT",
+      "signal": {
+        "title": "Notification of Reasons for Refusal",
+        "source": "OFFICE_JP"
+      },
+      "asOf": "2026-09-30",
+      "expect": {
+        "actionTypeCode": "ACTION.NOTIFICATION_OF_REASONS_FOR_REJECTION_RECEIVED",
+        "baseDate": "documentDate",
+        "confidence": "Exact"
+      }
+    },
+    {
+      "id": "EML-JP-006",
+      "ipType": "PATENT",
+      "signal": {
+        "title": "拒絶査定",
+        "source": "OFFICE_JP"
+      },
+      "asOf": "2026-09-30",
+      "expect": {
+        "actionTypeCode": "ACTION.DECISION_OF_FINAL_REJECTION_RECEIVED",
+        "baseDate": "documentDate",
+        "confidence": "Exact"
+      }
+    },
+    {
+      "id": "EML-JP-007",
+      "ipType": "PATENT",
+      "signal": {
+        "title": "Decision of Refusal",
+        "source": "OFFICE_JP"
+      },
+      "asOf": "2026-09-30",
+      "expect": {
+        "actionTypeCode": "ACTION.DECISION_OF_FINAL_REJECTION_RECEIVED",
+        "baseDate": "documentDate",
+        "confidence": "Exact"
+      }
+    },
+    {
+      "id": "EML-JP-008",
+      "ipType": "PATENT",
+      "signal": {
+        "title": "取消理由通知書",
+        "source": "OFFICE_JP"
+      },
+      "asOf": "2026-09-30",
+      "expect": {
+        "actionTypeCode": "ACTION.NOTICE_OF_GROUNDS_FOR_CANCELLATION_RECEIVED",
+        "baseDate": "documentDate",
+        "confidence": "Exact"
+      }
+    },
+    {
+      "id": "EML-JP-009",
+      "ipType": "PATENT",
+      "signal": {
+        "title": "特許査定",
+        "source": "OFFICE_JP"
+      },
+      "asOf": "2026-09-30",
+      "expect": {
+        "actionTypeCode": null,
+        "reason": "decision to grant: the grant Action's scope has no JP (G512-04)"
+      }
+    },
+    {
+      "id": "EML-JP-010",
+      "ipType": "PATENT",
+      "signal": {
+        "title": "手続補正指令書",
+        "source": "OFFICE_JP"
+      },
+      "asOf": "2026-09-30",
+      "expect": {
+        "actionTypeCode": null,
+        "reason": "order to amend procedures: the Action's scope has no JP (G512-04)"
+      }
+    },
+    {
+      "id": "EML-JP-011",
+      "ipType": "PATENT",
+      "signal": {
+        "title": "Notice of Reasons for Refusal (Final)",
+        "source": "OFFICE_JP"
+      },
+      "asOf": "2026-09-30",
+      "expect": {
+        "actionTypeCode": null,
+        "reason": "a title is matched whole, never as a fragment"
+      }
+    }
+  ]
+}

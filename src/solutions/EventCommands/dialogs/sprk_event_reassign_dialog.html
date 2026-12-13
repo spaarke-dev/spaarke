@@ -111,6 +111,10 @@
             color: #a4262c;
         }
 
+        :root[data-theme="dark"] .form-group label .required {
+            color: #f1707b;
+        }
+
         .form-group select,
         .form-group input {
             width: 100%;
@@ -248,231 +252,187 @@
         .btn-secondary:hover {
             background: rgba(0, 0, 0, 0.05);
         }
+
+        .dialog-note {
+            color: var(--text-secondary);
+            margin: 0 0 8px;
+        }
+
+        .dialog-error {
+            color: #a4262c;
+            font-size: 12px;
+            margin-top: 4px;
+        }
+
+        :root[data-theme="dark"] .dialog-error {
+            color: #f1707b;
+        }
+
+        .dialog-done {
+            display: none;
+            padding: 24px 0;
+            text-align: center;
+        }
     </style>
 </head>
 <body>
-    <div class="dialog-header">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-            <path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"></path>
-            <circle cx="9" cy="7" r="4"></circle>
-            <path d="M23 21v-2a4 4 0 0 0-3-3.87"></path>
-            <path d="M16 3.13a4 4 0 0 1 0 7.75"></path>
-        </svg>
-        <h2>Reassign Event</h2>
-    </div>
+    <div id="content">
+        <div class="dialog-header">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                <path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"></path>
+                <circle cx="9" cy="7" r="4"></circle>
+                <path d="M23 21v-2a4 4 0 0 0-3-3.87"></path>
+                <path d="M16 3.13a4 4 0 0 1 0 7.75"></path>
+            </svg>
+            <h2>Reassign Event</h2>
+        </div>
 
-    <div class="event-info">
-        <div class="event-info-row">
-            <div class="event-info-item">
-                <label>Event</label>
-                <div class="value" id="eventName">Loading...</div>
+        <div class="event-info">
+            <div class="event-info-row">
+                <div class="event-info-item">
+                    <label>Event</label>
+                    <div class="value" id="eventName">Loading...</div>
+                </div>
+                <div class="event-info-item">
+                    <label>Currently Assigned To</label>
+                    <div class="value" id="currentName">Not set</div>
+                </div>
             </div>
-            <div class="event-info-item">
-                <label>Current Owner</label>
-                <div class="value" id="currentOwner">Loading...</div>
+        </div>
+
+        <!-- PATCH /api/v1/events/{id}/due-assignee reassigns to a CONTACT (sprk_assignedto). The choices are the event's own
+             contact lookups (Assigned Attorney 1, Assigned Paralegal 1) or another contact, picked after this dialog. -->
+        <div class="form-group">
+            <label>Reassign To <span class="required">*</span></label>
+            <div class="radio-group" id="assignToOptions">
+                <label class="radio-option" data-target="attorney">
+                    <input type="radio" name="assignTo" value="attorney">
+                    <div class="option-content">
+                        <div class="option-label">Assigned Attorney</div>
+                        <div class="option-value" id="attorneyValue">-</div>
+                    </div>
+                </label>
+                <label class="radio-option" data-target="paralegal">
+                    <input type="radio" name="assignTo" value="paralegal">
+                    <div class="option-content">
+                        <div class="option-label">Assigned Paralegal</div>
+                        <div class="option-value" id="paralegalValue">-</div>
+                    </div>
+                </label>
+                <label class="radio-option" data-target="other">
+                    <input type="radio" name="assignTo" value="other">
+                    <div class="option-content">
+                        <div class="option-label">Other Person</div>
+                        <div class="option-value">Choose a contact in the next step</div>
+                    </div>
+                </label>
             </div>
+            <div class="dialog-error" id="choiceError" role="alert"></div>
+        </div>
+
+        <div class="button-group">
+            <button type="button" class="btn-secondary" id="cancelBtn">Cancel</button>
+            <button type="button" class="btn-primary" id="reassignBtn">Reassign</button>
         </div>
     </div>
 
-    <div class="form-group">
-        <label>Reassign To <span class="required">*</span></label>
-        <div class="radio-group" id="assignToOptions">
-            <label class="radio-option" data-target="owner">
-                <input type="radio" name="assignTo" value="owner">
-                <div class="option-content">
-                    <div class="option-label">Record Owner</div>
-                    <div class="option-value" id="ownerValue">-</div>
-                </div>
-            </label>
-            <label class="radio-option" data-target="attorney">
-                <input type="radio" name="assignTo" value="attorney">
-                <div class="option-content">
-                    <div class="option-label">Assigned Attorney</div>
-                    <div class="option-value" id="attorneyValue">-</div>
-                </div>
-            </label>
-            <label class="radio-option" data-target="paralegal">
-                <input type="radio" name="assignTo" value="paralegal">
-                <div class="option-content">
-                    <div class="option-label">Assigned Paralegal</div>
-                    <div class="option-value" id="paralegalValue">-</div>
-                </div>
-            </label>
-            <label class="radio-option" data-target="other">
-                <input type="radio" name="assignTo" value="other">
-                <div class="option-content">
-                    <div class="option-label">Other User</div>
-                    <div class="option-value">Select a different user</div>
-                </div>
-            </label>
-        </div>
-
-        <div id="customUserSection">
-            <label for="customUserName">Select User</label>
-            <div class="user-lookup-container">
-                <input type="text" id="customUserName" placeholder="Click Browse to select a user..." readonly>
-                <input type="hidden" id="customUserId">
-                <button type="button" id="browseUserBtn">Browse...</button>
-            </div>
-        </div>
-    </div>
-
-    <div class="button-group">
-        <button type="button" class="btn-secondary" id="cancelBtn">Cancel</button>
-        <button type="button" class="btn-primary" id="reassignBtn">Reassign</button>
+    <div id="done" class="dialog-done">
+        <p id="doneText"></p>
     </div>
 
     <script>
         (function() {
+            // The dialog contract (sprk_event_ribbon_commands.js, Spaarke.Event._openDialog): navigateTo passes JSON in the
+            // `data` query parameter, with a one-time `resultKey`. On confirm the result is written to sessionStorage under
+            // that key (same origin and tab as the command, so it crosses the UCI iframes) BEFORE the dialog closes; the
+            // command reads it when navigateTo resolves. Cancel and Escape write nothing. No postMessage, no window.parent
+            // callback.
             var data = {};
-            var selectedUser = null;
-
             try {
-                var urlParams = new URLSearchParams(window.location.search);
-                data = {
-                    eventId: urlParams.get('eventId'),
-                    eventName: urlParams.get('eventName'),
-                    currentOwnerId: urlParams.get('currentOwnerId'),
-                    currentOwnerName: urlParams.get('currentOwnerName'),
-                    ownerId: urlParams.get('ownerId'),
-                    ownerName: urlParams.get('ownerName'),
-                    attorneyId: urlParams.get('attorneyId'),
-                    attorneyName: urlParams.get('attorneyName'),
-                    paralegalId: urlParams.get('paralegalId'),
-                    paralegalName: urlParams.get('paralegalName')
-                };
+                data = JSON.parse(new URLSearchParams(window.location.search).get('data') || '{}') || {};
             } catch (e) {
-                console.error('Error parsing URL params:', e);
+                data = {};
+            }
+            var finished = false;
+
+            function finish(result) {
+                if (finished) return;
+                finished = true;
+                if (result && data.resultKey) {
+                    try {
+                        window.sessionStorage.setItem(data.resultKey, JSON.stringify(result));
+                    } catch (e) { /* storage unavailable: the command sees no result and changes nothing */ }
+                }
+                closeDialog(!!result);
             }
 
-            // Populate UI
-            document.getElementById('eventName').textContent = data.eventName || 'Unknown Event';
-            document.getElementById('currentOwner').textContent = data.currentOwnerName || 'Unknown';
-            document.getElementById('ownerValue').textContent = data.ownerName || 'Not set';
-            document.getElementById('attorneyValue').textContent = data.attorneyName || 'Not set';
-            document.getElementById('paralegalValue').textContent = data.paralegalName || 'Not set';
+            function lastOf(list) {
+                return list && list.length ? list[list.length - 1] : null;
+            }
 
-            // Store user data for each option
-            var userOptions = {
-                owner: data.ownerId && data.ownerName ? { id: data.ownerId, name: data.ownerName } : null,
-                attorney: data.attorneyId && data.attorneyName ? { id: data.attorneyId, name: data.attorneyName } : null,
-                paralegal: data.paralegalId && data.paralegalName ? { id: data.paralegalId, name: data.paralegalName } : null,
-                other: null
-            };
-
-            // Disable options without values
-            document.querySelectorAll('.radio-option').forEach(function(option) {
-                var target = option.getAttribute('data-target');
-                if (target !== 'other' && !userOptions[target]) {
-                    option.style.opacity = '0.5';
-                    option.querySelector('input').disabled = true;
+            // Close from inside: click the platform's dialog close button in a same-origin parent frame (the approach of
+            // the shared xrmNavigationServiceAdapter.closeDialog). If none is found, the result is already stored, so the
+            // dialog says so and the user closes it; the command acts when it closes.
+            function closeDialog(confirmed) {
+                var frames = [window, window.parent, window.top];
+                for (var i = 0; i < frames.length; i++) {
+                    try {
+                        var doc = frames[i] && frames[i].document;
+                        // The LAST match: when the Event form itself is in a modal, the outer dialog renders first and
+                        // the topmost (this) dialog last.
+                        var button = doc && (lastOf(doc.querySelectorAll('[data-id="dialogCloseIconButton"]')) ||
+                            lastOf(doc.querySelectorAll('.ms-Dialog-button--close')));
+                        if (button) {
+                            button.click();
+                            return;
+                        }
+                    } catch (e) { /* not reachable: try the next frame */ }
                 }
-            });
-
-            // Radio selection handling
-            var radioOptions = document.querySelectorAll('.radio-option');
-            var customUserSection = document.getElementById('customUserSection');
-
-            radioOptions.forEach(function(option) {
-                option.addEventListener('click', function() {
-                    if (this.querySelector('input').disabled) return;
-
-                    radioOptions.forEach(function(o) { o.classList.remove('selected'); });
-                    this.classList.add('selected');
-                    this.querySelector('input').checked = true;
-
-                    var target = this.getAttribute('data-target');
-                    if (target === 'other') {
-                        customUserSection.style.display = 'block';
-                        selectedUser = userOptions.other;
-                    } else {
-                        customUserSection.style.display = 'none';
-                        selectedUser = userOptions[target];
-                    }
-                });
-            });
-
-            // Browse user button - communicate with parent for lookup
-            document.getElementById('browseUserBtn').addEventListener('click', function() {
-                // Request parent to open user lookup
-                if (window.parent && window.parent !== window) {
-                    window.parent.postMessage({
-                        type: 'EVENT_REASSIGN_DIALOG_REQUEST_LOOKUP',
-                        data: {}
-                    }, '*');
-                }
-            });
-
-            // Listen for lookup result from parent
-            window.addEventListener('message', function(event) {
-                if (event.data && event.data.type === 'USER_LOOKUP_RESULT') {
-                    var user = event.data.data;
-                    if (user && user.id) {
-                        document.getElementById('customUserName').value = user.name;
-                        document.getElementById('customUserId').value = user.id;
-                        userOptions.other = user;
-                        selectedUser = user;
-                    }
-                }
-            });
-
-            // Cancel button
-            document.getElementById('cancelBtn').addEventListener('click', function() {
-                sendResult({ confirmed: false });
-            });
-
-            // Reassign button
-            document.getElementById('reassignBtn').addEventListener('click', function() {
-                var selectedRadio = document.querySelector('input[name="assignTo"]:checked');
-
-                if (!selectedRadio) {
-                    alert('Please select who to reassign this event to.');
-                    return;
-                }
-
-                if (selectedRadio.value === 'other') {
-                    var customUserId = document.getElementById('customUserId').value;
-                    var customUserName = document.getElementById('customUserName').value;
-
-                    if (!customUserId) {
-                        alert('Please select a user.');
-                        return;
-                    }
-                    selectedUser = { id: customUserId, name: customUserName };
-                }
-
-                if (!selectedUser) {
-                    alert('The selected option does not have a valid user. Please choose another option.');
-                    return;
-                }
-
-                sendResult({
-                    confirmed: true,
-                    assignTo: selectedRadio.value,
-                    newUserId: selectedUser.id,
-                    newUserName: selectedUser.name
-                });
-            });
-
-            function sendResult(result) {
-                if (window.parent && window.parent !== window) {
-                    window.parent.postMessage({
-                        type: 'EVENT_REASSIGN_DIALOG_RESULT',
-                        data: result
-                    }, '*');
-                }
-                try {
-                    if (window.Xrm || window.parent.Xrm) {
-                        var xrm = window.Xrm || window.parent.Xrm;
-                        xrm.Navigation.closeForm();
-                    }
-                } catch (e) {}
+                document.getElementById('content').style.display = 'none';
+                document.getElementById('done').style.display = 'block';
+                document.getElementById('doneText').textContent = confirmed
+                    ? 'Done. Close this dialog to apply the change.'
+                    : 'Nothing was changed. Close this dialog.';
             }
 
             document.addEventListener('keydown', function(e) {
                 if (e.key === 'Escape') {
-                    sendResult({ confirmed: false });
+                    finish(null);
                 }
+            });
+
+            document.getElementById('cancelBtn').addEventListener('click', function() {
+                finish(null);
+            });
+            document.getElementById('eventName').textContent = data.eventName || 'Unknown Event';
+            document.getElementById('currentName').textContent = data.currentName || 'Not set';
+            document.getElementById('attorneyValue').textContent = data.attorneyName || 'Not set';
+            document.getElementById('paralegalValue').textContent = data.paralegalName || 'Not set';
+
+            var available = { attorney: !!data.attorneyName, paralegal: !!data.paralegalName, other: true };
+
+            var radioOptions = document.querySelectorAll('.radio-option');
+            radioOptions.forEach(function(option) {
+                if (!available[option.getAttribute('data-target')]) {
+                    option.style.opacity = '0.5';
+                    option.querySelector('input').disabled = true;
+                }
+                option.addEventListener('click', function() {
+                    if (this.querySelector('input').disabled) return;
+                    radioOptions.forEach(function(o) { o.classList.remove('selected'); });
+                    this.classList.add('selected');
+                    this.querySelector('input').checked = true;
+                    document.getElementById('choiceError').textContent = '';
+                });
+            });
+
+            document.getElementById('reassignBtn').addEventListener('click', function() {
+                var selected = document.querySelector('input[name="assignTo"]:checked');
+                if (!selected || !available[selected.value]) {
+                    document.getElementById('choiceError').textContent = 'Please choose who to reassign this event to.';
+                    return;
+                }
+                finish({ confirmed: true, choice: selected.value });
             });
         })();
     </script>

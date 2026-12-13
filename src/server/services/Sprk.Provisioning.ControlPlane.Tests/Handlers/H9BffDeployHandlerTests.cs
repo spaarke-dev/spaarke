@@ -138,6 +138,50 @@ public sealed class H9BffDeployHandlerTests : IDisposable
         }
     }
 
+    // ---------- P3: the build's commit and required-ancestors map (uac-r2 ruling 5) ----------
+
+    [Fact]
+    public async Task P3_HappyPath_SavesTheManifestShaAndRequiredAncestorsMap_ForH11c()
+    {
+        var run = BuildRun();
+        var repo = new FakeRepository(run, etag: "etag-1");
+        var ancestors = new Dictionary<string, BffRequiredAncestor>(StringComparer.Ordinal)
+        {
+            ["placement-job-3786"] = new("e92d5898167646344595fe9b430612a83c5fd1d5", IsAncestor: true),
+        };
+        var handler = BuildHandler(repo, FakeManifestVerifier.Verified(BuildId, ArtifactBlobName, ancestors),
+            FakeArtifactDownloader.Success(_tempLocalZip), FakeKuduDeployer.Success(), FakeSlotSwapper.Success(),
+            FakeHealthProbe.Success(), FakeSizeReporter.Ok(bytes: 44_000_000L), slotGuard: FakeSlotGuard.Success());
+
+        (await handler.HandleAsync(BuildEnvelope(), CancellationToken.None)).Should().BeOfType<HandlerResult.Success>();
+
+        var state = repo.LastWrittenRun!.InterStepState;
+        state.BffSourceSha.Should().Be("sha-test-abc123");
+        state.BffRequiredAncestors.Should().NotBeNull();
+        state.BffRequiredAncestors!["placement-job-3786"].Should().Be(ancestors["placement-job-3786"]);
+    }
+
+    [Fact]
+    public async Task P3_AManifestWithoutTheMap_SucceedsAndClearsAnOlderBuildsMap()
+    {
+        // A build published before P3 has no map: never an error in H9 (H11c refuses at its own gate), and a map an
+        // earlier deploy in this run saved must not outlive its build.
+        var run = BuildRun();
+        run.InterStepState.BffRequiredAncestors = new Dictionary<string, BffRequiredAncestor>
+        {
+            ["placement-job-3786"] = new("e92d5898167646344595fe9b430612a83c5fd1d5", IsAncestor: true),
+        };
+        var repo = new FakeRepository(run, etag: "etag-1");
+        var handler = BuildHandler(repo, FakeManifestVerifier.Verified(BuildId, ArtifactBlobName),
+            FakeArtifactDownloader.Success(_tempLocalZip), FakeKuduDeployer.Success(), FakeSlotSwapper.Success(),
+            FakeHealthProbe.Success(), FakeSizeReporter.Ok(bytes: 44_000_000L), slotGuard: FakeSlotGuard.Success());
+
+        (await handler.HandleAsync(BuildEnvelope(), CancellationToken.None)).Should().BeOfType<HandlerResult.Success>();
+
+        repo.LastWrittenRun!.InterStepState.BffRequiredAncestors.Should().BeNull();
+        repo.LastWrittenRun.InterStepState.BffSourceSha.Should().Be("sha-test-abc123");
+    }
+
     // ---------- AC-1 happy path ----------
 
     [Fact]
@@ -1004,7 +1048,8 @@ public sealed class H9BffDeployHandlerTests : IDisposable
             _throwOnCall = throwOnCall;
         }
 
-        public static FakeManifestVerifier Verified(string buildId, string artifactBlobName)
+        public static FakeManifestVerifier Verified(
+            string buildId, string artifactBlobName, IReadOnlyDictionary<string, BffRequiredAncestor>? requiredAncestors = null)
             => new(new ArtifactManifestVerificationResult.Verified(
                 new ArtifactManifest(
                     buildId,
@@ -1018,7 +1063,8 @@ public sealed class H9BffDeployHandlerTests : IDisposable
                         ["archTests"] = "Passed",
                         ["namingConformance"] = "Passed",
                         ["graphAppRoleParity"] = "Skipped",
-                    })), null);
+                    },
+                    requiredAncestors)), null);
 
         public static FakeManifestVerifier Rejected(string diagnostic)
             => new(new ArtifactManifestVerificationResult.Rejected(diagnostic), null);

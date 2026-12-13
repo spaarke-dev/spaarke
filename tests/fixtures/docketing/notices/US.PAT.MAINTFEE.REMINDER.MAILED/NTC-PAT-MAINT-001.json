@@ -1,0 +1,87 @@
+{
+  "schemaVersion": "1.0",
+  "id": "NTC-PAT-MAINT-001",
+  "synthetic": true,
+  "channel": "pdfText",
+  "document": {
+    "fileName": "notice-pat-maint-001.pdf",
+    "text": "United States Patent and Trademark Office\nNotice of Maintenance Fee Due\nNotice Date: May 13, 2026\nPatent No.: 11,735,772\nPatentee: Halvorsen Pellam Materials Co.\nAttorney Docket No.: MRB-4000\n\nMaintenance Fee Reminder\n\nThe 11.5-year maintenance fee for this patent can be paid without surcharge through November 4, 2026. After that date the fee may still be paid with a surcharge until May 4, 2027. If the fee is not paid by May 4, 2027, the patent will expire.\n\nPlease reply to: Commissioner for Patents, Office of Correspondence."
+  },
+  "label": {
+    "kind": "positive",
+    "actionTypeCode": "US.PAT.MAINTFEE.REMINDER.MAILED",
+    "ipType": "PATENT",
+    "office": "US",
+    "recognition": {
+      "expected": "titlePhrase",
+      "signals": [
+        {
+          "kind": "titlePhrase",
+          "value": "Notice of Maintenance Fee Due",
+          "span": {
+            "part": "document",
+            "start": 42,
+            "end": 71,
+            "text": "Notice of Maintenance Fee Due"
+          }
+        }
+      ]
+    },
+    "baseDate": {
+      "kind": "documentDate",
+      "value": "2026-05-13",
+      "span": {
+        "part": "document",
+        "start": 85,
+        "end": 97,
+        "text": "May 13, 2026"
+      }
+    },
+    "fields": [
+      {
+        "name": "feeStage",
+        "value": "11.5",
+        "span": {
+          "part": "document",
+          "start": 223,
+          "end": 232,
+          "text": "11.5-year"
+        }
+      },
+      {
+        "name": "dueDate",
+        "value": "2026-11-04",
+        "span": {
+          "part": "document",
+          "start": 303,
+          "end": 319,
+          "text": "November 4, 2026"
+        }
+      },
+      {
+        "name": "graceEnd",
+        "value": "2027-05-04",
+        "span": {
+          "part": "document",
+          "start": 386,
+          "end": 397,
+          "text": "May 4, 2027"
+        }
+      }
+    ],
+    "assetMatch": {
+      "numberKind": "patentNumber",
+      "normalised": "11735772",
+      "span": {
+        "part": "document",
+        "start": 110,
+        "end": 120,
+        "text": "11,735,772"
+      }
+    },
+    "variant": [
+      "clean-pdf",
+      "fixture-number"
+    ]
+  }
+}

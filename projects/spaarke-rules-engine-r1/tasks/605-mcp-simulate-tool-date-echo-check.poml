@@ -1,0 +1,99 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task id="605" project="spaarke-rules-engine-r1">
+  <metadata>
+    <title>MCP simulate tool and date echo check</title>
+    <phase>1 Official-rule spine</phase>
+    <gate>echo-check placement (spec gap)</gate>
+    <status>not-started</status>
+    <rigor>FULL</rigor>
+    <rigor-reason>Auth work (administrator-only tool) with two adversarial review passes required; production code, so FULL.</rigor-reason>
+    <model-tier>opus</model-tier>
+    <model-tier-reason>Authorization through MCP plus an open architecture decision (where the echo check can run) need judgment; the brief sets opus.</model-tier-reason>
+    <effort>high</effort>
+    <parallel-group>W13b</parallel-group>
+    <parallel-safe>true</parallel-safe>
+    <deps>414, 418, 604</deps>
+    <tags>bff-api, auth</tags>
+  </metadata>
+
+  <prompt>Add spaarke_simulate_rule_change (administrators only), which runs an impact preview (414) and returns a summary, and add the deterministic date echo check that rejects any date in an answer that does not appear in a tool result from the same turn, with must-fire and must-not-fire fixtures. The placement of the echo check is a spec gap that the owner decides first.</prompt>
+  <role>SPAARKE platform developer. Follow ADRs strictly. Expert in ASP.NET Core, MCP authorization and deterministic verification.</role>
+  <goal>SimulateRuleChangeTool exists with administrator-only authorization and no write; the date echo check is implemented per the owner's chosen option with must-fire and must-not-fire fixtures; the owner's option choice is recorded in the task notes; tools are registered in McpToolCatalog.cs.</goal>
+
+  <context>
+    <background>FR-38 and NFR-12. This is auth work: two adversarial review passes (root CLAUDE.md section 8.5). Spec gap: the MCP server never sees the agent's final answer, so FR-38 does not say where the echo check can run. Options: A = a server-side spaarke_verify_dates tool that the agent instructions require it to call with the dates it will state (needs section 11); B = dates rendered only through the decisions widget (ui://spaarke/decisions.html) so the model never restates them; C = run the check in the Console chat surface, which does see the answer, and defer it for Copilot. Recommended: A plus C.</background>
+    <relevant-files>
+      <file role="new">src/server/api/Sprk.Bff.Api/Api/Mcp/LegalOperations/Rules/SimulateRuleChangeTool.cs</file>
+      <file role="new">The date echo check (location decided by the owner in step 1, recorded in the task notes)</file>
+      <file role="modify">src/server/api/Sprk.Bff.Api/Api/Mcp/McpToolCatalog.cs (registration)</file>
+      <file role="new">Tests in the MCP test location (simulate authorization and echo check fixtures)</file>
+      <file role="canonical-reference">The task 604 tools (src/server/api/Sprk.Bff.Api/Api/Mcp/LegalOperations/Rules/)</file>
+      <file role="canonical-reference">The task 414 impact preview service and the 418 admin authorization (paths in their outputs)</file>
+    </relevant-files>
+    <dependencies>
+      <dependency task="414" status="pending">Task 414: Impact preview job.</dependency>
+      <dependency task="418" status="pending">Task 418: Administrator settings service and admin endpoints.</dependency>
+      <dependency task="604" status="pending">Task 604: MCP read-only rules tools.</dependency>
+    </dependencies>
+  </context>
+
+  <constraints>
+    <constraint source="ADR-028">Simulate is administrator-only through the policy-store admin marker (418); a non-admin caller gets a tool authorization error and no data; no write occurs. Scope: SimulateRuleChangeTool.</constraint>
+    <constraint source="project">Do not choose the echo-check placement yourself: output Human Input Required with options A, B and C and wait for the owner's choice before implementing the echo check. Scope: the echo check.</constraint>
+    <constraint source="project">The echo check is deterministic (no AI). Dates are compared in canonical ISO form. Scope: the echo check implementation.</constraint>
+  </constraints>
+
+  <knowledge>
+    <files>
+      <file>.claude/constraints/auth.md</file>
+    </files>
+  </knowledge>
+
+  <steps mode="prescriptive">
+    <step order="1">Output Human Input Required (CLAUDE.md section 6) with the options A (server-side spaarke_verify_dates tool, needs section 11 justification), B (dates rendered only through ui://spaarke/decisions.html) and C (check in the Console chat surface, deferred for Copilot); recommend A plus C. STOP and wait for the owner's choice; record it in the task notes.</step>
+    <step order="2">Run /conflict-check on Api/Mcp/**. Read the 604 tools and the 414 and 418 services.</step>
+    <step order="3">Implement SimulateRuleChangeTool: administrator-only, calls the 414 impact preview, returns a summary with dates in canonical ISO form, performs no write.</step>
+    <step order="4">Implement the date echo check per the owner's chosen option; if it needs a new surface, state Existing, Extension and Cost in the notes and justification.</step>
+    <step order="5">Write fixtures and tests: non-admin simulate gets a tool authorization error; admin gets the summary and no write; echo check must-fire (a date absent from the turn's tool results is rejected); must-not-fire (all dates appear in the results, passes).</step>
+    <step order="6">Register in McpToolCatalog.cs; run dotnet build and the Rules and MCP tests; measure publish size; run the CVE scan; record in the task notes.</step>
+    <step order="7">Update TASK-INDEX.md: change this task's status cell to `✅ [done]` - the bracketed ASCII token is mandatory, the emoji alone is not greppable; then run pwsh scripts/check-task-status-drift.ps1.</step>
+    <step order="8">If anything deviated from the plan, document it in projects/spaarke-rules-engine-r1/notes/ (task notes file).</step>
+  </steps>
+
+  <escalation>
+    <trigger>Step 1 always: the echo-check placement is an owner decision (spec gap); STOP until the owner chooses.</trigger>
+    <trigger>If administrator authorization through MCP has no seam, STOP and escalate per CLAUDE.md section 6.</trigger>
+    <trigger>This task is auth work: two adversarial review passes are required before merge (CLAUDE.md section 8.5).</trigger>
+  </escalation>
+
+  <justification>
+    <existing>The 604 MCP tools and the 414 impact preview.</existing>
+    <extension>Simulate is a new tool on the same catalog; the echo check's extension depends on the owner's option.</extension>
+    <cost-of-doing-nothing>Agents could state invented dates in answers (FR-38).</cost-of-doing-nothing>
+  </justification>
+
+  <tools>
+  </tools>
+
+  <outputs>
+    <output type="code">src/server/api/Sprk.Bff.Api/Api/Mcp/LegalOperations/Rules/SimulateRuleChangeTool.cs</output>
+    <output type="code">The date echo check (path per the owner's chosen option)</output>
+    <output type="test">Tests for simulate authorization and the echo check must-fire and must-not-fire fixtures</output>
+    <output type="docs">projects/spaarke-rules-engine-r1/notes/echo-check-decision.md (the owner's option choice)</output>
+  </outputs>
+
+  <acceptance-criteria>
+    <criterion testable="true">A non-admin caller of simulate gets a tool authorization error and no data.</criterion>
+    <criterion testable="true">An admin gets the summary, and no write occurs (asserted).</criterion>
+    <criterion testable="true">Echo check must-fire: an answer containing a date absent from the turn's tool results is rejected.</criterion>
+    <criterion testable="true">Echo check must-not-fire: an answer whose dates all appear in the results passes.</criterion>
+    <criterion testable="true">The owner's option choice is recorded in the task notes.</criterion>
+  </acceptance-criteria>
+
+  <notes>Brief section 605. Two adversarial passes (auth). Output file for the decision note is derived (the brief says only "recorded").</notes>
+
+  <execution>
+    <skill>.claude/skills/task-execute/SKILL.md</skill>
+    <protocol>Before starting, load all files listed in &lt;knowledge&gt;&lt;files&gt;. Follow task-execute for the pre-execution checklist.</protocol>
+  </execution>
+</task>

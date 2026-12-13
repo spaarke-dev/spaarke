@@ -3,8 +3,8 @@
 // only while the System-run switch (Analysis:SystemRunRecordsEnabled) is on; it is off by default.
 //
 // WHAT IS REAL: PlaybookRunRecordStore (over PlaybookRunPersistenceTests' in-memory row store), PlaybookOrchestrationService (the engine),
-// PlaybookSchedulerJob (the scheduler's per-user fan-out), AppOnlyAnalysisService (app-only document analysis: the direct-Action spine, the
-// tool path and the node path), DetachedPlaybookRunner (the detached coded run, through DetachedBindingRunTests' BindingRunWorld).
+// PlaybookSchedulerJob (the scheduler's per-user fan-out), AppOnlyAnalysisService (app-only document analysis: the direct-Action spine, its
+// only path since task 066 deleted the tool and node paths), DetachedPlaybookRunner (the detached coded run, through DetachedBindingRunTests' BindingRunWorld).
 // SUBSTITUTED at the module boundaries only: the Dataverse seams (IGenericEntityService, IDataverseService), node and scope readers, node
 // executors, the Insights router, SPE, text extraction, Binding routing, the direct-Action resolver and runner (the LLM boundary).
 //
@@ -62,7 +62,6 @@ public sealed class PlaybookRunEveryKindTests
 
     private static readonly Guid CallerSystemUserId = Guid.Parse("5a5e0030-0000-4000-8000-000000000030");
     private static readonly Guid TargetUserId = Guid.Parse("5a5e0030-0000-4000-8000-0000000000ff");
-    private static readonly Guid ProfilePlaybookId = Guid.Parse("bc71facf-0030-4030-8030-000000000030");
 
     /// <summary>The six optional columns specialist-legal-agents-r1 adds later through this writer; task 030 must not add them.</summary>
     private static readonly string[] SpecialistColumns =
@@ -181,39 +180,36 @@ public sealed class PlaybookRunEveryKindTests
         EveryRunWriteCarriesATriggerSource();
     }
 
-    [Fact(DisplayName = "030 app-only analysis, tool path (no nodes): one row, Engine / AppOnly, with the playbook")]
-    public async Task AppOnlyAnalysis_ToolPath_WritesOneRow_EngineAppOnly()
+    // Task 066 retargeted the two cases below. They pinned the run rows of the tool path (Engine / AppOnly, with the playbook) and the
+    // node path (the engine's one row), which the profile engine fallback deletion removed. What a refused run writes is pinned instead.
+
+    [Fact(DisplayName = "066 app-only analysis, non-default playbook name: a stable failure that writes no run row and starts no engine run")]
+    public async Task AppOnlyAnalysis_NonDefaultName_WritesNoRow_AndRunsNothing()
     {
         var app = new AppOnlyWorld(this, systemRunsOn: true);
         var documentId = app.ExtractableDocument();
-        app.ToolPath(succeeds: true);
+        app.DirectActionSpine();
+
+        var result = await app.Service().AnalyzeDocumentAsync(documentId, "Email Analysis");
+
+        result.IsSuccess.Should().BeFalse();
+        result.ErrorMessage.Should().Be(AppOnlyAnalysisService.UnsupportedPlaybookError);
+        _records.WriteAttempts.Should().Be(0, "nothing ran, so there is no run to record");
+        _nodeService.Invocations.Should().BeEmpty("no playbook's nodes are read");
+    }
+
+    [Fact(DisplayName = "066 app-only analysis, direct-Action seams absent: a stable failure that writes no run row and starts no engine run")]
+    public async Task AppOnlyAnalysis_SeamsAbsent_WritesNoRow_AndRunsNothing()
+    {
+        var app = new AppOnlyWorld(this, systemRunsOn: true);
+        var documentId = app.ExtractableDocument();
 
         var result = await app.Service().AnalyzeDocumentAsync(documentId);
 
-        result.IsSuccess.Should().BeTrue();
-        var row = _records.Rows(PlaybookRunRecordStore.RunEntity).Should().ContainSingle().Which;
-        Option(row, PlaybookRunRecordStore.RunKindColumn).Should().Be(EngineKind);
-        Option(row, PlaybookRunRecordStore.TriggerSourceColumn).Should().Be((int)PlaybookRunTriggerSource.AppOnly);
-        Option(row, PlaybookRunRecordStore.StatusColumn).Should().Be(PlaybookRunRecordStore.ToRunOption(PlaybookRunState.Completed));
-        row.GetAttributeValue<EntityReference>(PlaybookRunRecordStore.PlaybookColumn).Id.Should().Be(ProfilePlaybookId);
-        row.Contains(PlaybookRunRecordStore.TriggeredByColumn).Should().BeFalse();
-    }
-
-    [Fact(DisplayName = "030 app-only analysis, node path: the engine writes the one row (Engine / AppOnly); the analysis writes no second row")]
-    public async Task AppOnlyAnalysis_NodePath_TheEngineWritesTheOneRow()
-    {
-        var app = new AppOnlyWorld(this, systemRunsOn: true);
-        var documentId = app.ExtractableDocument();
-        app.RoutesToProfilePlaybook();
-        OneNode(ProfilePlaybookId);
-
-        var result = await app.Service(engine: Engine(_records, systemRunsOn: true)).AnalyzeDocumentAsync(documentId);
-
-        result.IsSuccess.Should().BeTrue();
-        var row = _records.Rows(PlaybookRunRecordStore.RunEntity).Should().ContainSingle("the node path is recorded once, by the engine").Which;
-        Option(row, PlaybookRunRecordStore.RunKindColumn).Should().Be(EngineKind);
-        Option(row, PlaybookRunRecordStore.TriggerSourceColumn).Should().Be((int)PlaybookRunTriggerSource.AppOnly);
-        row.Contains(PlaybookRunRecordStore.TriggeredByColumn).Should().BeFalse();
+        result.IsSuccess.Should().BeFalse();
+        result.ErrorMessage.Should().Be(AppOnlyAnalysisService.ProfilingSeamsAbsentError);
+        _records.WriteAttempts.Should().Be(0);
+        _nodeService.Invocations.Should().BeEmpty();
     }
 
     // ── A failed or slow write never changes the run ─────────────────────────────────────────────────────────────────────────────────
@@ -339,12 +335,13 @@ public sealed class PlaybookRunEveryKindTests
         PlaybookFailureCategories.All.Should().Contain(PlaybookFailureCategories.FromCode(code));
     }
 
-    [Fact(DisplayName = "030 failed app-only analysis (tool path, no tool succeeds): Failed with a stable code that maps to a shipped category; no analysis text is stored")]
+    [Fact(DisplayName = "030 failed app-only analysis (the Action maps no profile field): Failed with a stable code that maps to a shipped category; no analysis text is stored")]
     public async Task FailedAppOnlyAnalysis_StoresACodeOfTheShippedVocabulary()
     {
+        // Task 066: was the tool path with no tool succeeding (deleted with the engine fallback); the spine's own failure now.
         var app = new AppOnlyWorld(this, systemRunsOn: true);
         var documentId = app.ExtractableDocument();
-        app.ToolPath(succeeds: false);
+        app.DirectActionSpine("{\"notAProfileColumn\":\"SECRET-MODEL-OUTPUT-TEXT\"}");
 
         var result = await app.Service().AnalyzeDocumentAsync(documentId);
 
@@ -625,21 +622,15 @@ public sealed class PlaybookRunEveryKindTests
     /// <summary>App-only document analysis over this test's run-record rows, with the document, SPE and AI boundaries substituted.</summary>
     private sealed class AppOnlyWorld
     {
-        private readonly PlaybookRunEveryKindTests _test;
         private readonly InMemoryDataverse _records;
         private readonly bool _systemRunsOn;
         private readonly Mock<ISpeFileOperations> _spe = new();
         private readonly Mock<ITextExtractor> _extractor = new();
-        private readonly Mock<IConsumerRoutingService> _routing = new();
-        private readonly Mock<IPlaybookLookupService> _playbookLookup = new();
-        private readonly Mock<IToolHandlerRegistry> _registry = new();
-        private readonly Mock<IScopeResolverService> _scopes = new();
         private IActionResolver? _resolver;
         private IActionRunner? _runner;
 
         public AppOnlyWorld(PlaybookRunEveryKindTests test, bool systemRunsOn, InMemoryDataverse? records = null)
         {
-            _test = test;
             _systemRunsOn = systemRunsOn;
             _records = records ?? test._records;
         }
@@ -648,19 +639,10 @@ public sealed class PlaybookRunEveryKindTests
 
         public CapturingLogger<AppOnlyAnalysisService> Logger { get; } = new();
 
-        public AppOnlyAnalysisService Service(IPlaybookOrchestrationService? engine = null) => new(
-            Dataverse.Object,
+        public AppOnlyAnalysisService Service() => new(
             Dataverse.Object,
             _spe.Object,
             _extractor.Object,
-            Mock.Of<IPlaybookService>(),
-            _playbookLookup.Object,
-            _routing.Object,
-            _scopes.Object,
-            _registry.Object,
-            _test._nodeService.Object,
-            engine ?? Mock.Of<IPlaybookOrchestrationService>(),
-            new Sprk.Bff.Api.Tests.TestInfrastructure.RecordOwnershipResolverDouble(),
             Logger,
             TestRecordContainerResolver.ForBusinessUnitContainers("drive-030"),
             _resolver,
@@ -685,14 +667,11 @@ public sealed class PlaybookRunEveryKindTests
                 .ReturnsAsync(() => new MemoryStream("contract text"u8.ToArray()));
             _extractor.Setup(x => x.ExtractAsync(It.IsAny<Stream>(), It.IsAny<string>(), It.IsAny<CancellationToken>()))
                 .ReturnsAsync(new TextExtractionResult { Success = true, Text = "contract text" });
-            Dataverse.Setup(x => x.CreateAnalysisAsync(It.IsAny<Guid?>(), It.IsAny<string?>(), It.IsAny<Guid?>(),
-                    It.IsAny<AnalysisRegardingTarget?>(), It.IsAny<Guid?>(), It.IsAny<Guid?>(), It.IsAny<CancellationToken>()))
-                .ReturnsAsync(Guid.NewGuid());
             return documentId;
         }
 
         /// <summary>The direct-Action profiling spine (ADR-043): the "Document Profiler" Action, one structured LLM call.</summary>
-        public Guid DirectActionSpine()
+        public Guid DirectActionSpine(string output = "{\"sprk_filesummary\":\"A summary\",\"sprk_filetldr\":\"tldr\"}")
         {
             var actionId = Guid.NewGuid();
             var resolver = new Mock<IActionResolver>();
@@ -700,35 +679,10 @@ public sealed class PlaybookRunEveryKindTests
                 .ReturnsAsync(new AnalysisAction { Id = actionId, Name = "Document Profiler", SystemPrompt = "profile", OutputSchemaJson = "{\"type\":\"object\"}" });
             var runner = new Mock<IActionRunner>();
             runner.Setup(r => r.RunAsync(It.IsAny<AnalysisAction>(), It.IsAny<DocumentText>(), It.IsAny<LinearRunContext>(), It.IsAny<CancellationToken>()))
-                .ReturnsAsync(JsonDocument.Parse("{\"sprk_filesummary\":\"A summary\",\"sprk_filetldr\":\"tldr\"}").RootElement.Clone());
+                .ReturnsAsync(JsonDocument.Parse(output).RootElement.Clone());
             _resolver = resolver.Object;
             _runner = runner.Object;
             return actionId;
-        }
-
-        /// <summary>"Document Profile" resolves through the Binding table to <see cref="ProfilePlaybookId"/>.</summary>
-        public void RoutesToProfilePlaybook()
-        {
-            _routing.Setup(x => x.ResolveAsync(ConsumerTypes.DocumentProfile, It.IsAny<string?>(), It.IsAny<IRoutingContext?>(), It.IsAny<string?>(), It.IsAny<CancellationToken>()))
-                .ReturnsAsync(ProfilePlaybookId);
-            _playbookLookup.Setup(x => x.GetByIdAsync(ProfilePlaybookId.ToString(), It.IsAny<CancellationToken>()))
-                .ReturnsAsync(new PlaybookResponse { Id = ProfilePlaybookId, Name = "Document Profile", IsPublic = true, ToolIds = [Guid.NewGuid()] });
-        }
-
-        /// <summary>The playbook's legacy tool path (no nodes): one tool, whose handler succeeds with output or fails.</summary>
-        public void ToolPath(bool succeeds)
-        {
-            RoutesToProfilePlaybook();
-            _test._nodeService.Setup(x => x.GetNodesAsync(ProfilePlaybookId, It.IsAny<CancellationToken>())).ReturnsAsync([]);
-            var tool = new AnalysisTool { Id = Guid.NewGuid(), Name = "Summary", Type = ToolType.Summary, HandlerClass = "SummaryHandler" };
-            _scopes.Setup(x => x.ResolvePlaybookScopesAsync(ProfilePlaybookId, It.IsAny<CancellationToken>())).ReturnsAsync(new ResolvedScopes([], [], [tool]));
-            var handler = new Mock<IAnalysisToolHandler>();
-            handler.Setup(h => h.Validate(It.IsAny<ToolExecutionContext>(), It.IsAny<AnalysisTool>())).Returns(ToolValidationResult.Success());
-            handler.Setup(h => h.ExecuteAsync(It.IsAny<ToolExecutionContext>(), It.IsAny<AnalysisTool>(), It.IsAny<CancellationToken>()))
-                .ReturnsAsync((ToolExecutionContext ctx, AnalysisTool t, CancellationToken ct) => succeeds
-                    ? ToolResult.Ok(handlerId: "SummaryHandler", toolId: t.Id, toolName: t.Name, data: new { fullText = "The agreement is mutual." }, summary: "profile", confidence: 0.95)
-                    : ToolResult.Error(handlerId: "SummaryHandler", toolId: t.Id, toolName: t.Name, errorMessage: "SECRET-TOOL-FAILURE-TEXT"));
-            _registry.Setup(x => x.GetHandler("SummaryHandler")).Returns(handler.Object);
         }
     }
 

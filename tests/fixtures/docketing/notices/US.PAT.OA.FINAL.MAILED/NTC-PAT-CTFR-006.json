@@ -1,0 +1,125 @@
+{
+  "schemaVersion": "1.0",
+  "id": "NTC-PAT-CTFR-006",
+  "synthetic": true,
+  "channel": "emailWithAttachment",
+  "email": {
+    "from": "USPTO Patent Center Notices <no-reply@notices.uspto.example>",
+    "to": [
+      "docketing@ashgrove-whitlow.example"
+    ],
+    "sentAt": "2026-01-22T08:47:00Z",
+    "subject": "Final Office Action - Application 17/474130",
+    "body": "Please find attached the official communication for application 17/474130.\nThe full text is in the attached PDF. No further action has been taken on our side.\n\nDocket system notice, do not reply."
+  },
+  "attachments": [
+    {
+      "fileName": "communication-006.pdf",
+      "contentType": "application/pdf",
+      "textSource": "pdfText",
+      "text": "United States Patent and Trademark Office\nFinal Office Action\nDocument Code: CTFR\nMail Date: 22 Jan 2026\nApplication No.: 17/474130\nExaminer: Tavish Ormerod    Art Unit: 3722\nApplicant: Corvane Hydrology Systems Inc.\nAttorney Docket No.: MRB-6583\n\nThe amendments filed in response to the earlier action did not overcome the rejections, and claims 1-4 remain rejected. Because new grounds were not needed to address the amendments, this action is final.\n\nThe shortened statutory period ends THREE MONTHS from the mailing date. Paid extensions cannot carry the reply past six (6) months from that date.\n\nThis application claims benefit of earlier application 17/767,792.\n\nPlease reply to: Commissioner for Patents, Office of Correspondence."
+    }
+  ],
+  "label": {
+    "kind": "positive",
+    "actionTypeCode": "US.PAT.OA.FINAL.MAILED",
+    "ipType": "PATENT",
+    "office": "US",
+    "recognition": {
+      "expected": "documentCode",
+      "signals": [
+        {
+          "kind": "ifwDocumentCode",
+          "value": "CTFR",
+          "span": {
+            "part": "attachment.0",
+            "start": 77,
+            "end": 81,
+            "text": "CTFR"
+          }
+        },
+        {
+          "kind": "titlePhrase",
+          "value": "Final Office Action",
+          "span": {
+            "part": "email.subject",
+            "start": 0,
+            "end": 19,
+            "text": "Final Office Action"
+          }
+        }
+      ]
+    },
+    "baseDate": {
+      "kind": "mailDate",
+      "value": "2026-01-22",
+      "span": {
+        "part": "attachment.0",
+        "start": 93,
+        "end": 104,
+        "text": "22 Jan 2026"
+      }
+    },
+    "fields": [
+      {
+        "name": "responsePeriod",
+        "value": "P3M",
+        "span": {
+          "part": "attachment.0",
+          "start": 490,
+          "end": 502,
+          "text": "THREE MONTHS"
+        }
+      },
+      {
+        "name": "statutoryMax",
+        "value": "P6M",
+        "span": {
+          "part": "attachment.0",
+          "start": 570,
+          "end": 584,
+          "text": "six (6) months"
+        }
+      },
+      {
+        "name": "claimsRejected",
+        "value": [
+          "1-4"
+        ],
+        "span": {
+          "part": "attachment.0",
+          "start": 347,
+          "end": 350,
+          "text": "1-4"
+        }
+      }
+    ],
+    "assetMatch": {
+      "numberKind": "applicationNumber",
+      "normalised": "17474130",
+      "span": {
+        "part": "email.subject",
+        "start": 34,
+        "end": 43,
+        "text": "17/474130"
+      },
+      "distractors": [
+        {
+          "numberKind": "applicationNumber",
+          "normalised": "17767792",
+          "span": {
+            "part": "attachment.0",
+            "start": 657,
+            "end": 667,
+            "text": "17/767,792"
+          }
+        }
+      ]
+    },
+    "variant": [
+      "multi-number",
+      "day-month-date",
+      "attachment"
+    ]
+  }
+}

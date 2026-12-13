@@ -8,8 +8,7 @@ namespace Sprk.Bff.Api.Services.Communication;
 /// the <c>sprk_communicationthread</c> lookup on it, so email reply-chains and chat conversations both
 /// map onto ONE queryable thread record. Invoked from BOTH the inbound capture path AND the outbound send
 /// path, for ALL channels — the thread analog of the direction-symmetric enrichment invocation (ADR-045
-/// rule 3): one inbound call site (email = <see cref="IncomingCommunicationProcessor"/>, chat =
-/// <see cref="Channels.MessagingIngestor"/>), one outbound (<see cref="CommunicationService"/>), one
+/// rule 3): one inbound call site (email = <see cref="IncomingCommunicationProcessor"/>), one outbound (<see cref="CommunicationService"/>), one
 /// channel-agnostic seam with a per-channel key strategy.
 /// </summary>
 /// <remarks>
@@ -342,14 +341,14 @@ public sealed record ThreadAssignment(
 /// <summary>
 /// Channel-neutral input to <see cref="IThreadResolver.ResolveAndAssignThreadAsync"/>. The resolver
 /// dispatches to a per-channel key strategy by <see cref="ChannelType"/> (email = <c>sprk_inreplyto</c>
-/// ancestry root; <c>Message</c> = ACS <see cref="AcsThreadId"/>).
+/// ancestry root; <c>Message</c> = <see cref="CreateWhenNoChannelKey"/>: a Message has no channel key, ADR-046 A1).
 /// </summary>
 public sealed record ThreadResolutionRequest
 {
     /// <summary>The already-persisted <c>sprk_communication</c> whose thread is being resolved.</summary>
     public required Guid CommunicationId { get; init; }
 
-    /// <summary>Channel dispatch key: <c>Email</c> → ancestry-root strategy; <c>Message</c> → ACS thread strategy.</summary>
+    /// <summary>Channel dispatch key: <c>Email</c> → ancestry-root strategy; <c>Message</c> → the Message strategy.</summary>
     public required CommunicationType ChannelType { get; init; }
 
     /// <summary>Direction (recorded for symmetry/provenance; the resolver does not branch on it).</summary>
@@ -362,14 +361,6 @@ public sealed record ThreadResolutionRequest
     public required NormalizedMessage Message { get; init; }
 
     /// <summary>
-    /// ACS <c>ChatThreadId</c> for the <c>Message</c> channel — the <c>sprk_communicationchannelref</c>
-    /// external key. Null for email and when unavailable (e.g. outbound chat in R1, where the authoritative
-    /// ACS thread id is carried by the inbound echo path). A <c>Message</c> request with no thread id is a
-    /// no-op (the resolver skips rather than creating an ungroupable thread).
-    /// </summary>
-    public string? AcsThreadId { get; init; }
-
-    /// <summary>
     /// Owner decision D8 (external-access r3 task 065 fix round 6, 2026-10-14). True only for a partner's portal post. The
     /// fallback ladder's per-record (and per-user) default-thread lookup then joins a default thread ONLY when it is
     /// EXPLICITLY Open, and otherwise finds-or-creates a new Open default thread, so a post is never filed into a Private
@@ -379,18 +370,29 @@ public sealed record ThreadResolutionRequest
     public bool RequireOpenDefaultThread { get; init; }
 
     /// <summary>
+    /// <c>Message</c> channel, messaging-communication-app-r4 task 022 (owner, 2026-12-10). True for an internal Message send
+    /// that names no thread, is filed under no record and was not routed into a Direct pair thread. With no channel key the
+    /// Message strategy then answers CREATE: a new Direct thread for this send, as each such send got before r4 (one thread per
+    /// send, not one catch-all thread for every such send of the sender). The caller also names the sender in
+    /// <see cref="DirectThreadOwnerSystemUserId"/> (owner, 2026-12-11; uac-r2 F2), so the new thread is the sender's and the Direct
+    /// grant lets the sender, and nobody else, read the message; the response names the recipients it did not reach. False (the
+    /// default) for every other caller, so a message filed under a record still joins that record's default thread.
+    /// </summary>
+    public bool CreateWhenNoChannelKey { get; init; }
+
+    /// <summary>
+    /// r4 task 022 (owner, 2026-12-11): the systemuser who owns a Direct thread this resolution CREATES (no regarding anchor), set
+    /// with <see cref="CreateWhenNoChannelKey"/> to the sender. The Direct grant reads the thread's owner and shares, so the sender can
+    /// read the message. <see langword="null"/> (every other caller): a created Direct thread keeps its creator, as before.
+    /// </summary>
+    public Guid? DirectThreadOwnerSystemUserId { get; init; }
+
+    /// <summary>
     /// bff-performance-r1 task 010 (FR-06): the email send request's, or the post-send job run's, business-unit and team configuration
     /// cache (<see cref="Sprk.Bff.Api.Services.Dataverse.RecordOwnerLookupCache"/>), read by the owner question of a record thread
     /// this resolution creates. <see langword="null"/> (every other caller): each question reads, as before.
     /// </summary>
     public Sprk.Bff.Api.Services.Dataverse.RecordOwnerLookupCache? OwnerLookups { get; init; }
-
-    /// <summary>
-    /// Task 054: the provider identity of an INBOUND message's sender (the ACS raw id of a chat message). When the message
-    /// joins a Direct thread and its row has no <c>sprk_sentby</c>, it is mapped to a systemuser through the existing identity
-    /// map and stamped with the recipient. Null on the send paths (their row carries <c>sprk_sentby</c>) and for email.
-    /// </summary>
-    public string? SenderChatIdentity { get; init; }
 
     /// <summary>
     /// Ontology task 176 (D-216; unified-access-control-r2's ruling, review round 2 item 7). True only for a budget inquiry: the

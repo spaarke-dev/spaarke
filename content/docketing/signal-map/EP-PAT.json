@@ -1,0 +1,3518 @@
+{
+  "schemaVersion": "1.0",
+  "signalMapId": "EP-PAT",
+  "description": "Draft - not counsel-verified. EPO office communications recognised by the printed EPO form number (task 512). Form numbers marked V in the task notes appear in the EPO's list of communications notified via Mailbox (1 Feb 2025); the others come from the task 203 draft map or the label of the catalog Action and are unverified (G512-02). Target Action types are the task 203 draft Actions, copied to catalog/EP-PAT.json unchanged (G512-01). Every entry is capped at yellow. The Art 94(3) communication (form 2001) and the grant decision (2006A) have no unambiguous catalog Action (G512-03, G512-04). The EPO notification fiction is not applied (G512-05).",
+  "assurance": "authored-draft",
+  "gaps": ["G512-01", "G512-02", "G512-03", "G512-04", "G512-05", "G512-10"],
+  "entries": [
+    {
+      "id": "EP-PAT-0001",
+      "source": "EPO",
+      "signalKind": "formNumber",
+      "precedence": "documentCode",
+      "matchMode": "exact",
+      "value": "1040",
+      "scope": {
+        "offices": ["EP"],
+        "ipTypes": ["PATENT"]
+      },
+      "effective": {
+        "from": "1900-01-01"
+      },
+      "actionTypeCode": "ACTION.NOTING_OF_LOSS_OF_RIGHTS_PURSUANT_TO_RULE_112_1_EPC_EPO_FORM_1040",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "fixtures": ["email/EP/email-signals-ep/EML-EP-001", "email/EP/email-signals-ep/EML-EP-002"],
+      "citation": {
+        "authorityCode": "EPO-MAILBOX-LIST",
+        "edition": "2025-02",
+        "part": "general",
+        "locator": "EPO Full list of communications notified via Mailbox (1 Feb 2025), DOCCODE 1040",
+        "url": "https://link.epo.org/web/myepo-services/interact/en-full-list-of-communications-notified-electronically-via-mailbox.pdf"
+      },
+      "migratedFrom": [2922]
+    },
+    {
+      "id": "EP-PAT-0002",
+      "source": "EPO",
+      "signalKind": "formNumber",
+      "precedence": "documentCode",
+      "matchMode": "exact",
+      "value": "1042",
+      "scope": {
+        "offices": ["EP"],
+        "ipTypes": ["PATENT"]
+      },
+      "effective": {
+        "from": "1900-01-01"
+      },
+      "actionTypeCode": "ACTION.INVITATION_TO_REMEDY_DEFICIENCIES_FOR_THE_ACCORDANCE_OF_THE_FILING_DATE_RECEIVED",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "fixtures": ["email/EP/email-signals-ep/EML-EP-003", "email/EP/email-signals-ep/EML-EP-004"],
+      "citation": {
+        "authorityCode": "EPO-MAILBOX-LIST",
+        "edition": "2025-02",
+        "part": "general",
+        "locator": "EPO Full list of communications notified via Mailbox (1 Feb 2025), DOCCODE 1042",
+        "url": "https://link.epo.org/web/myepo-services/interact/en-full-list-of-communications-notified-electronically-via-mailbox.pdf"
+      },
+      "migratedFrom": [885]
+    },
+    {
+      "id": "EP-PAT-0003",
+      "source": "EPO",
+      "signalKind": "formNumber",
+      "precedence": "documentCode",
+      "matchMode": "exact",
+      "value": "1043A",
+      "scope": {
+        "offices": ["EP"],
+        "ipTypes": ["PATENT"]
+      },
+      "effective": {
+        "from": "1900-01-01"
+      },
+      "actionTypeCode": "ACTION.NOTING_OF_LOSS_OF_RIGHTS_PURSUANT_TO_RULE_112_1_EPC_EPO_FORM_1043A",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "fixtures": ["email/EP/email-signals-ep/EML-EP-005"],
+      "citation": {
+        "authorityCode": "EPO-MAILBOX-LIST",
+        "edition": "2025-02",
+        "part": "general",
+        "locator": "EPO Full list of communications notified via Mailbox (1 Feb 2025), DOCCODE 1043A",
+        "url": "https://link.epo.org/web/myepo-services/interact/en-full-list-of-communications-notified-electronically-via-mailbox.pdf"
+      },
+      "migratedFrom": [3987]
+    },
+    {
+      "id": "EP-PAT-0004",
+      "source": "EPO",
+      "signalKind": "formNumber",
+      "precedence": "documentCode",
+      "matchMode": "exact",
+      "value": "1044",
+      "scope": {
+        "offices": ["EP"],
+        "ipTypes": ["PATENT"]
+      },
+      "effective": {
+        "from": "1900-01-01"
+      },
+      "actionTypeCode": "ACTION.NOTING_OF_LOSS_OF_RIGHTS_PURSUANT_TO_RULE_112_1_EPC_EPO_FORM_1044",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "fixtures": ["email/EP/email-signals-ep/EML-EP-006"],
+      "citation": {
+        "authorityCode": "EPO-MAILBOX-LIST",
+        "edition": "2025-02",
+        "part": "general",
+        "locator": "EPO Full list of communications notified via Mailbox (1 Feb 2025), DOCCODE 1044",
+        "url": "https://link.epo.org/web/myepo-services/interact/en-full-list-of-communications-notified-electronically-via-mailbox.pdf"
+      },
+      "migratedFrom": [2925]
+    },
+    {
+      "id": "EP-PAT-0005",
+      "source": "EPO",
+      "signalKind": "formNumber",
+      "precedence": "documentCode",
+      "matchMode": "exact",
+      "value": "1045",
+      "scope": {
+        "offices": ["EP"],
+        "ipTypes": ["PATENT"]
+      },
+      "effective": {
+        "from": "1900-01-01"
+      },
+      "actionTypeCode": "ACTION.COMM_PURSUANT_TO_ARTICLE_90_3_AND_RULE_60_EPC_DEFICIENCIES_CONCERNING_DESIGNATION_OF_INVENTOR",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "fixtures": ["email/EP/email-signals-ep/EML-EP-007"],
+      "citation": {
+        "authorityCode": "EPO-MAILBOX-LIST",
+        "edition": "2025-02",
+        "part": "general",
+        "locator": "EPO Full list of communications notified via Mailbox (1 Feb 2025), DOCCODE 1045",
+        "url": "https://link.epo.org/web/myepo-services/interact/en-full-list-of-communications-notified-electronically-via-mailbox.pdf"
+      },
+      "migratedFrom": [3949]
+    },
+    {
+      "id": "EP-PAT-0006",
+      "source": "EPO",
+      "signalKind": "formNumber",
+      "precedence": "documentCode",
+      "matchMode": "exact",
+      "value": "1047",
+      "scope": {
+        "offices": ["EP"],
+        "ipTypes": ["PATENT"]
+      },
+      "effective": {
+        "from": "1900-01-01"
+      },
+      "actionTypeCode": "ACTION.COMMUNICATION_PURSUANT_TO_RULE_55",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "fixtures": ["email/EP/email-signals-ep/EML-EP-008"],
+      "citation": {
+        "authorityCode": "EPO-MAILBOX-LIST",
+        "edition": "2025-02",
+        "part": "general",
+        "locator": "EPO Full list of communications notified via Mailbox (1 Feb 2025), DOCCODE 1047",
+        "url": "https://link.epo.org/web/myepo-services/interact/en-full-list-of-communications-notified-electronically-via-mailbox.pdf"
+      },
+      "migratedFrom": [3493]
+    },
+    {
+      "id": "EP-PAT-0007",
+      "source": "EPO",
+      "signalKind": "formNumber",
+      "precedence": "documentCode",
+      "matchMode": "exact",
+      "value": "1050P",
+      "scope": {
+        "offices": ["EP"],
+        "ipTypes": ["PATENT"]
+      },
+      "effective": {
+        "from": "1900-01-01"
+      },
+      "actionTypeCode": "ACTION.COMM_PURSUANT_TO_R_163_4_EPC_EXAMINATION_AS_TO_FORMAL_REQUIREMENTS_EPO_FORM_1050P",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "fixtures": ["email/EP/email-signals-ep/EML-EP-009"],
+      "citation": {
+        "authorityCode": "EPO-MAILBOX-LIST",
+        "edition": "2025-02",
+        "part": "general",
+        "locator": "EPO Full list of communications notified via Mailbox (1 Feb 2025), DOCCODE 1050P",
+        "url": "https://link.epo.org/web/myepo-services/interact/en-full-list-of-communications-notified-electronically-via-mailbox.pdf"
+      },
+      "migratedFrom": [4069, 4070]
+    },
+    {
+      "id": "EP-PAT-0008",
+      "source": "EPO",
+      "signalKind": "formNumber",
+      "precedence": "documentCode",
+      "matchMode": "exact",
+      "value": "1050T",
+      "scope": {
+        "offices": ["EP"],
+        "ipTypes": ["PATENT"]
+      },
+      "effective": {
+        "from": "1900-01-01"
+      },
+      "actionTypeCode": "ACTION.INVIT_TO_REMEDY_DEFICIENCIES_IN_THE_APPLN_DOCS_R159_AND_R58_EPC_EPO_FORM_1050T",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "fixtures": ["email/EP/email-signals-ep/EML-EP-010"],
+      "citation": {
+        "authorityCode": "EPO-MAILBOX-LIST",
+        "edition": "2025-02",
+        "part": "general",
+        "locator": "EPO Full list of communications notified via Mailbox (1 Feb 2025), DOCCODE 1050T",
+        "url": "https://link.epo.org/web/myepo-services/interact/en-full-list-of-communications-notified-electronically-via-mailbox.pdf"
+      },
+      "migratedFrom": [4066, 4067]
+    },
+    {
+      "id": "EP-PAT-0009",
+      "source": "EPO",
+      "signalKind": "formNumber",
+      "precedence": "documentCode",
+      "matchMode": "exact",
+      "value": "1051",
+      "scope": {
+        "offices": ["EP"],
+        "ipTypes": ["PATENT"]
+      },
+      "effective": {
+        "from": "1900-01-01"
+      },
+      "actionTypeCode": "ACTION.COMMUNICATION_TO_FILE_CORRECTED_DECLARATION_OF_PRIORITY_UNDER_RULE_52_EPC",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "fixtures": ["email/EP/email-signals-ep/EML-EP-011"],
+      "citation": {
+        "authorityCode": "EPO-MAILBOX-LIST",
+        "edition": "2025-02",
+        "part": "general",
+        "locator": "EPO Full list of communications notified via Mailbox (1 Feb 2025), DOCCODE 1051",
+        "url": "https://link.epo.org/web/myepo-services/interact/en-full-list-of-communications-notified-electronically-via-mailbox.pdf"
+      },
+      "migratedFrom": [888]
+    },
+    {
+      "id": "EP-PAT-0010",
+      "source": "EPO",
+      "signalKind": "formNumber",
+      "precedence": "documentCode",
+      "matchMode": "exact",
+      "value": "1052",
+      "scope": {
+        "offices": ["EP"],
+        "ipTypes": ["PATENT"]
+      },
+      "effective": {
+        "from": "1900-01-01"
+      },
+      "actionTypeCode": "ACTION.ACKNOWLEDGEMENT_OF_RECEIPT_OF_DOCUMENTS_UNDER_RULE_25_EPO_1052",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "fixtures": ["email/EP/email-signals-ep/EML-EP-012"],
+      "citation": {
+        "authorityCode": "EPO-MAILBOX-LIST",
+        "edition": "2025-02",
+        "part": "general",
+        "locator": "EPO Full list of communications notified via Mailbox (1 Feb 2025), DOCCODE 1052",
+        "url": "https://link.epo.org/web/myepo-services/interact/en-full-list-of-communications-notified-electronically-via-mailbox.pdf"
+      },
+      "migratedFrom": [3464]
+    },
+    {
+      "id": "EP-PAT-0011",
+      "source": "EPO",
+      "signalKind": "formNumber",
+      "precedence": "documentCode",
+      "matchMode": "exact",
+      "value": "1054",
+      "scope": {
+        "offices": ["EP"],
+        "ipTypes": ["PATENT"]
+      },
+      "effective": {
+        "from": "1900-01-01"
+      },
+      "actionTypeCode": "ACTION.NOTICE_OF_DEFICIENCIES_CONCERNING_THE_DEPOSIT_OF_BIOLOGICAL_MATERIALS_UNDER_RULE_31_2",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "fixtures": ["email/EP/email-signals-ep/EML-EP-013"],
+      "citation": {
+        "authorityCode": "EPO-MAILBOX-LIST",
+        "edition": "2025-02",
+        "part": "general",
+        "locator": "EPO Full list of communications notified via Mailbox (1 Feb 2025), DOCCODE 1054",
+        "url": "https://link.epo.org/web/myepo-services/interact/en-full-list-of-communications-notified-electronically-via-mailbox.pdf"
+      },
+      "migratedFrom": [892]
+    },
+    {
+      "id": "EP-PAT-0012",
+      "source": "EPO",
+      "signalKind": "formNumber",
+      "precedence": "documentCode",
+      "matchMode": "exact",
+      "value": "1059",
+      "scope": {
+        "offices": ["EP"],
+        "ipTypes": ["PATENT"]
+      },
+      "effective": {
+        "from": "1900-01-01"
+      },
+      "actionTypeCode": "ACTION.INVITATION_TO_REMEDY_DEFICIENCIES_PURSUANT_TO_RULE_58_EPC_EPO_FORM_1059",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "fixtures": ["email/EP/email-signals-ep/EML-EP-014"],
+      "citation": {
+        "authorityCode": "EPO-MAILBOX-LIST",
+        "edition": "2025-02",
+        "part": "general",
+        "locator": "EPO Full list of communications notified via Mailbox (1 Feb 2025), DOCCODE 1059",
+        "url": "https://link.epo.org/web/myepo-services/interact/en-full-list-of-communications-notified-electronically-via-mailbox.pdf"
+      },
+      "migratedFrom": [3558, 4071]
+    },
+    {
+      "id": "EP-PAT-0013",
+      "source": "EPO",
+      "signalKind": "formNumber",
+      "precedence": "documentCode",
+      "matchMode": "exact",
+      "value": "1060",
+      "scope": {
+        "offices": ["EP"],
+        "ipTypes": ["PATENT"]
+      },
+      "effective": {
+        "from": "1900-01-01"
+      },
+      "actionTypeCode": "ACTION.NOTING_OF_LOSS_OF_RIGHTS_PURSUANT_TO_RULE_112_1_EPC_EPO_FORM_1060",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "fixtures": ["email/EP/email-signals-ep/EML-EP-015"],
+      "citation": {
+        "authorityCode": "EPO-MAILBOX-LIST",
+        "edition": "2025-02",
+        "part": "general",
+        "locator": "EPO Full list of communications notified via Mailbox (1 Feb 2025), DOCCODE 1060",
+        "url": "https://link.epo.org/web/myepo-services/interact/en-full-list-of-communications-notified-electronically-via-mailbox.pdf"
+      },
+      "migratedFrom": [2926]
+    },
+    {
+      "id": "EP-PAT-0014",
+      "source": "EPO",
+      "signalKind": "formNumber",
+      "precedence": "documentCode",
+      "matchMode": "exact",
+      "value": "1064A",
+      "scope": {
+        "offices": ["EP"],
+        "ipTypes": ["PATENT"]
+      },
+      "effective": {
+        "from": "1900-01-01"
+      },
+      "actionTypeCode": "ACTION.COMMUNICATION_CONCERNING_THE_PRIORITY_DOCUMENT_UNDER_RULE_53_1_EPC",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "fixtures": ["email/EP/email-signals-ep/EML-EP-016"],
+      "citation": {
+        "authorityCode": "EPO-MAILBOX-LIST",
+        "edition": "2025-02",
+        "part": "general",
+        "locator": "EPO Full list of communications notified via Mailbox (1 Feb 2025), DOCCODE 1064A",
+        "url": "https://link.epo.org/web/myepo-services/interact/en-full-list-of-communications-notified-electronically-via-mailbox.pdf"
+      },
+      "migratedFrom": [3621]
+    },
+    {
+      "id": "EP-PAT-0015",
+      "source": "EPO",
+      "signalKind": "formNumber",
+      "precedence": "documentCode",
+      "matchMode": "exact",
+      "value": "1064B",
+      "scope": {
+        "offices": ["EP"],
+        "ipTypes": ["PATENT"]
+      },
+      "effective": {
+        "from": "1900-01-01"
+      },
+      "actionTypeCode": "ACTION.COMMUNICATION_CONCERNING_THE_PRIORITY_DOCUMENT",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "fixtures": ["email/EP/email-signals-ep/EML-EP-017"],
+      "citation": {
+        "authorityCode": "EPO-MAILBOX-LIST",
+        "edition": "2025-02",
+        "part": "general",
+        "locator": "EPO Full list of communications notified via Mailbox (1 Feb 2025), DOCCODE 1064B",
+        "url": "https://link.epo.org/web/myepo-services/interact/en-full-list-of-communications-notified-electronically-via-mailbox.pdf"
+      },
+      "migratedFrom": [3512]
+    },
+    {
+      "id": "EP-PAT-0016",
+      "source": "EPO",
+      "signalKind": "formNumber",
+      "precedence": "documentCode",
+      "matchMode": "exact",
+      "value": "1066",
+      "scope": {
+        "offices": ["EP"],
+        "ipTypes": ["PATENT"]
+      },
+      "effective": {
+        "from": "1900-01-01"
+      },
+      "actionTypeCode": "ACTION.NOTING_OF_LOSS_OF_RIGHTS_PURSUANT_TO_RULE_112_1_EPC_EPO_FORM_1066",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "fixtures": ["email/EP/email-signals-ep/EML-EP-018"],
+      "citation": {
+        "authorityCode": "EPO-MAILBOX-LIST",
+        "edition": "2025-02",
+        "part": "general",
+        "locator": "EPO Full list of communications notified via Mailbox (1 Feb 2025), DOCCODE 1066",
+        "url": "https://link.epo.org/web/myepo-services/interact/en-full-list-of-communications-notified-electronically-via-mailbox.pdf"
+      },
+      "migratedFrom": [2927]
+    },
+    {
+      "id": "EP-PAT-0017",
+      "source": "EPO",
+      "signalKind": "formNumber",
+      "precedence": "documentCode",
+      "matchMode": "exact",
+      "value": "1068",
+      "scope": {
+        "offices": ["EP"],
+        "ipTypes": ["PATENT"]
+      },
+      "effective": {
+        "from": "1900-01-01"
+      },
+      "actionTypeCode": "ACTION.INVITATION_TO_FILE_CLAIMS_AND_PAY_FEE_UNDER_RULE_45_EPC",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "fixtures": ["email/EP/email-signals-ep/EML-EP-019"],
+      "citation": {
+        "authorityCode": "EPO-MAILBOX-LIST",
+        "edition": "2025-02",
+        "part": "general",
+        "locator": "EPO Full list of communications notified via Mailbox (1 Feb 2025), DOCCODE 1068",
+        "url": "https://link.epo.org/web/myepo-services/interact/en-full-list-of-communications-notified-electronically-via-mailbox.pdf"
+      },
+      "migratedFrom": [893]
+    },
+    {
+      "id": "EP-PAT-0018",
+      "source": "EPO",
+      "signalKind": "formNumber",
+      "precedence": "documentCode",
+      "matchMode": "exact",
+      "value": "1070P",
+      "scope": {
+        "offices": ["EP"],
+        "ipTypes": ["PATENT"]
+      },
+      "effective": {
+        "from": "1900-01-01"
+      },
+      "actionTypeCode": "ACTION.NOTING_OF_LOSS_OF_RIGHTS_PURSUANT_TO_RULE_112_1_EPC_EPO_FORM_1070P",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "fixtures": ["email/EP/email-signals-ep/EML-EP-020"],
+      "citation": {
+        "authorityCode": "EPO-MAILBOX-LIST",
+        "edition": "2025-02",
+        "part": "general",
+        "locator": "EPO Full list of communications notified via Mailbox (1 Feb 2025), DOCCODE 1070P",
+        "url": "https://link.epo.org/web/myepo-services/interact/en-full-list-of-communications-notified-electronically-via-mailbox.pdf"
+      },
+      "migratedFrom": [1810, 3985]
+    },
+    {
+      "id": "EP-PAT-0019",
+      "source": "EPO",
+      "signalKind": "formNumber",
+      "precedence": "documentCode",
+      "matchMode": "exact",
+      "value": "1078",
+      "scope": {
+        "offices": ["EP"],
+        "ipTypes": ["PATENT"]
+      },
+      "effective": {
+        "from": "1900-01-01"
+      },
+      "actionTypeCode": "ACTION.NOTING_OF_LOSS_OF_RIGHTS_PURSUANT_TO_RULE_112_1_EPC_EPO_FORM_1078",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "fixtures": ["email/EP/email-signals-ep/EML-EP-021"],
+      "citation": {
+        "authorityCode": "EPO-MAILBOX-LIST",
+        "edition": "2025-02",
+        "part": "general",
+        "locator": "EPO Full list of communications notified via Mailbox (1 Feb 2025), DOCCODE 1078",
+        "url": "https://link.epo.org/web/myepo-services/interact/en-full-list-of-communications-notified-electronically-via-mailbox.pdf"
+      },
+      "migratedFrom": [903]
+    },
+    {
+      "id": "EP-PAT-0020",
+      "source": "EPO",
+      "signalKind": "formNumber",
+      "precedence": "documentCode",
+      "matchMode": "exact",
+      "value": "1081",
+      "scope": {
+        "offices": ["EP"],
+        "ipTypes": ["PATENT"]
+      },
+      "effective": {
+        "from": "1900-01-01"
+      },
+      "actionTypeCode": "ACTION.REMINDER_TO_PAY_EXAM_AND_DES_FEES_RECEIVED_EPO_FORM_1081",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "fixtures": ["email/EP/email-signals-ep/EML-EP-022"],
+      "citation": {
+        "authorityCode": "EPO-MAILBOX-LIST",
+        "edition": "2025-02",
+        "part": "general",
+        "locator": "EPO Full list of communications notified via Mailbox (1 Feb 2025), DOCCODE 1081",
+        "url": "https://link.epo.org/web/myepo-services/interact/en-full-list-of-communications-notified-electronically-via-mailbox.pdf"
+      },
+      "migratedFrom": [3990, 3991, 3992]
+    },
+    {
+      "id": "EP-PAT-0021",
+      "source": "EPO",
+      "signalKind": "formNumber",
+      "precedence": "documentCode",
+      "matchMode": "exact",
+      "value": "1082A",
+      "scope": {
+        "offices": ["EP"],
+        "ipTypes": ["PATENT"]
+      },
+      "effective": {
+        "from": "1900-01-01"
+      },
+      "actionTypeCode": "ACTION.COMMUNICATION_TO_PROCEED_WITH_EXAMINATION_UNDER_RULE_70_2",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "fixtures": ["email/EP/email-signals-ep/EML-EP-023"],
+      "citation": {
+        "authorityCode": "EPO-MAILBOX-LIST",
+        "edition": "2025-02",
+        "part": "general",
+        "locator": "EPO Full list of communications notified via Mailbox (1 Feb 2025), DOCCODE 1082A",
+        "url": "https://link.epo.org/web/myepo-services/interact/en-full-list-of-communications-notified-electronically-via-mailbox.pdf"
+      },
+      "migratedFrom": [3299]
+    },
+    {
+      "id": "EP-PAT-0022",
+      "source": "EPO",
+      "signalKind": "formNumber",
+      "precedence": "documentCode",
+      "matchMode": "exact",
+      "value": "1087",
+      "scope": {
+        "offices": ["EP"],
+        "ipTypes": ["PATENT"]
+      },
+      "effective": {
+        "from": "1900-01-01"
+      },
+      "actionTypeCode": "ACTION.NOTING_OF_LOSS_OF_RIGHTS_PURSUANT_TO_RULE_112_1_EPC_EPO_FORM_1087",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "fixtures": ["email/EP/email-signals-ep/EML-EP-024"],
+      "citation": {
+        "authorityCode": "EPO-MAILBOX-LIST",
+        "edition": "2025-02",
+        "part": "general",
+        "locator": "EPO Full list of communications notified via Mailbox (1 Feb 2025), DOCCODE 1087",
+        "url": "https://link.epo.org/web/myepo-services/interact/en-full-list-of-communications-notified-electronically-via-mailbox.pdf"
+      },
+      "migratedFrom": [2929]
+    },
+    {
+      "id": "EP-PAT-0023",
+      "source": "EPO",
+      "signalKind": "formNumber",
+      "precedence": "documentCode",
+      "matchMode": "exact",
+      "value": "1088",
+      "scope": {
+        "offices": ["EP"],
+        "ipTypes": ["PATENT"]
+      },
+      "effective": {
+        "from": "1900-01-01"
+      },
+      "actionTypeCode": "ACTION.DECISION_TO_REFUSE_EUROPEAN_PATENT_APPLICATION_PURSUANT_TO_ARTICLE_90_5_EPO_FORM_1088_1088A",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "fixtures": ["email/EP/email-signals-ep/EML-EP-025"],
+      "citation": {
+        "authorityCode": "EPO-MAILBOX-LIST",
+        "edition": "2025-02",
+        "part": "general",
+        "locator": "EPO Full list of communications notified via Mailbox (1 Feb 2025), DOCCODE 1088",
+        "url": "https://link.epo.org/web/myepo-services/interact/en-full-list-of-communications-notified-electronically-via-mailbox.pdf"
+      },
+      "migratedFrom": [3541]
+    },
+    {
+      "id": "EP-PAT-0024",
+      "source": "EPO",
+      "signalKind": "formNumber",
+      "precedence": "documentCode",
+      "matchMode": "exact",
+      "value": "1088A",
+      "scope": {
+        "offices": ["EP"],
+        "ipTypes": ["PATENT"]
+      },
+      "effective": {
+        "from": "1900-01-01"
+      },
+      "actionTypeCode": "ACTION.DECISION_TO_REFUSE_EUROPEAN_PATENT_APPLICATION_PURSUANT_TO_ARTICLE_90_5_EPC_EPO_FORM_1088A",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "fixtures": ["email/EP/email-signals-ep/EML-EP-026"],
+      "citation": {
+        "authorityCode": "EPO-MAILBOX-LIST",
+        "edition": "2025-02",
+        "part": "general",
+        "locator": "EPO Full list of communications notified via Mailbox (1 Feb 2025), DOCCODE 1088A",
+        "url": "https://link.epo.org/web/myepo-services/interact/en-full-list-of-communications-notified-electronically-via-mailbox.pdf"
+      },
+      "migratedFrom": [4044]
+    },
+    {
+      "id": "EP-PAT-0025",
+      "source": "EPO",
+      "signalKind": "formNumber",
+      "precedence": "documentCode",
+      "matchMode": "exact",
+      "value": "1088P",
+      "scope": {
+        "offices": ["EP"],
+        "ipTypes": ["PATENT"]
+      },
+      "effective": {
+        "from": "1900-01-01"
+      },
+      "actionTypeCode": "ACTION.DECISION_TO_REFUSE_EUROPEAN_PATENT_APPLICATION_PURSUANT_TO_RULE_163_6_EPO_FORM_1088P",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "fixtures": ["email/EP/email-signals-ep/EML-EP-027"],
+      "citation": {
+        "authorityCode": "EPO-MAILBOX-LIST",
+        "edition": "2025-02",
+        "part": "general",
+        "locator": "EPO Full list of communications notified via Mailbox (1 Feb 2025), DOCCODE 1088P",
+        "url": "https://link.epo.org/web/myepo-services/interact/en-full-list-of-communications-notified-electronically-via-mailbox.pdf"
+      },
+      "migratedFrom": [3525]
+    },
+    {
+      "id": "EP-PAT-0026",
+      "source": "EPO",
+      "signalKind": "formNumber",
+      "precedence": "documentCode",
+      "matchMode": "exact",
+      "value": "1088S",
+      "scope": {
+        "offices": ["EP"],
+        "ipTypes": ["PATENT"]
+      },
+      "effective": {
+        "from": "1900-01-01"
+      },
+      "actionTypeCode": "ACTION.DECISION_TO_REFUSE_EP_PATENT_APPLN_PURSUANT_TO_ART_90_5_AND_RULE_30_3_163_3_EPO_FORM_1088S",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "fixtures": ["email/EP/email-signals-ep/EML-EP-028"],
+      "citation": {
+        "authorityCode": "EPO-MAILBOX-LIST",
+        "edition": "2025-02",
+        "part": "general",
+        "locator": "EPO Full list of communications notified via Mailbox (1 Feb 2025), DOCCODE 1088S",
+        "url": "https://link.epo.org/web/myepo-services/interact/en-full-list-of-communications-notified-electronically-via-mailbox.pdf"
+      },
+      "migratedFrom": [3523]
+    },
+    {
+      "id": "EP-PAT-0027",
+      "source": "EPO",
+      "signalKind": "formNumber",
+      "precedence": "documentCode",
+      "matchMode": "exact",
+      "value": "1090",
+      "scope": {
+        "offices": ["EP"],
+        "ipTypes": ["PATENT"]
+      },
+      "effective": {
+        "from": "1900-01-01"
+      },
+      "actionTypeCode": "ACTION.NOTING_OF_LOSS_OF_RIGHTS_PURSUANT_TO_RULE_112_1_EPC_EPO_FORM_1090",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "fixtures": ["email/EP/email-signals-ep/EML-EP-029"],
+      "citation": {
+        "authorityCode": "EPO-MAILBOX-LIST",
+        "edition": "2025-02",
+        "part": "general",
+        "locator": "EPO Full list of communications notified via Mailbox (1 Feb 2025), DOCCODE 1090",
+        "url": "https://link.epo.org/web/myepo-services/interact/en-full-list-of-communications-notified-electronically-via-mailbox.pdf"
+      },
+      "migratedFrom": [2930]
+    },
+    {
+      "id": "EP-PAT-0028",
+      "source": "EPO",
+      "signalKind": "formNumber",
+      "precedence": "documentCode",
+      "matchMode": "exact",
+      "value": "1091",
+      "scope": {
+        "offices": ["EP"],
+        "ipTypes": ["PATENT"]
+      },
+      "effective": {
+        "from": "1900-01-01"
+      },
+      "actionTypeCode": "ACTION.NOTING_OF_LOSS_OF_RIGHTS_PURSUANT_TO_RULE_112_1_EPC_EPO_FORM_1091",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "fixtures": ["email/EP/email-signals-ep/EML-EP-030"],
+      "citation": {
+        "authorityCode": "EPO-MAILBOX-LIST",
+        "edition": "2025-02",
+        "part": "general",
+        "locator": "EPO Full list of communications notified via Mailbox (1 Feb 2025), DOCCODE 1091",
+        "url": "https://link.epo.org/web/myepo-services/interact/en-full-list-of-communications-notified-electronically-via-mailbox.pdf"
+      },
+      "migratedFrom": [2931]
+    },
+    {
+      "id": "EP-PAT-0029",
+      "source": "EPO",
+      "signalKind": "formNumber",
+      "precedence": "documentCode",
+      "matchMode": "exact",
+      "value": "1092",
+      "scope": {
+        "offices": ["EP"],
+        "ipTypes": ["PATENT"]
+      },
+      "effective": {
+        "from": "1900-01-01"
+      },
+      "actionTypeCode": "ACTION.NOTING_OF_LOSS_OF_RIGHTS_PURSUANT_TO_RULE_112_1_EPC_EPO_FORM_1092",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "fixtures": ["email/EP/email-signals-ep/EML-EP-031"],
+      "citation": {
+        "authorityCode": "EPO-MAILBOX-LIST",
+        "edition": "2025-02",
+        "part": "general",
+        "locator": "EPO Full list of communications notified via Mailbox (1 Feb 2025), DOCCODE 1092",
+        "url": "https://link.epo.org/web/myepo-services/interact/en-full-list-of-communications-notified-electronically-via-mailbox.pdf"
+      },
+      "migratedFrom": [897]
+    },
+    {
+      "id": "EP-PAT-0030",
+      "source": "EPO",
+      "signalKind": "formNumber",
+      "precedence": "documentCode",
+      "matchMode": "exact",
+      "value": "1093",
+      "scope": {
+        "offices": ["EP"],
+        "ipTypes": ["PATENT"]
+      },
+      "effective": {
+        "from": "1900-01-01"
+      },
+      "actionTypeCode": "ACTION.COMM_PURSUANT_TO_RULE_58_EPC_INVITATION_TO_SUBMIT_TRANSLATION_OF_APPLICATION_EPO_FORM_1093",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "fixtures": ["email/EP/email-signals-ep/EML-EP-032"],
+      "citation": {
+        "authorityCode": "EPO-MAILBOX-LIST",
+        "edition": "2025-02",
+        "part": "general",
+        "locator": "EPO Full list of communications notified via Mailbox (1 Feb 2025), DOCCODE 1093",
+        "url": "https://link.epo.org/web/myepo-services/interact/en-full-list-of-communications-notified-electronically-via-mailbox.pdf"
+      },
+      "migratedFrom": [898, 899]
+    },
+    {
+      "id": "EP-PAT-0031",
+      "source": "EPO",
+      "signalKind": "formNumber",
+      "precedence": "documentCode",
+      "matchMode": "exact",
+      "value": "1095N",
+      "scope": {
+        "offices": ["EP"],
+        "ipTypes": ["PATENT"]
+      },
+      "effective": {
+        "from": "1900-01-01"
+      },
+      "actionTypeCode": "ACTION.DECISION_TO_REFUSE_EP_PATENT_APPLN_PURSUANT_TO_ART_90_5_OR_RULE_163_3_EPC_EPO_FORM_1095N",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "fixtures": ["email/EP/email-signals-ep/EML-EP-033"],
+      "citation": {
+        "authorityCode": "EPO-MAILBOX-LIST",
+        "edition": "2025-02",
+        "part": "general",
+        "locator": "EPO Full list of communications notified via Mailbox (1 Feb 2025), DOCCODE 1095N",
+        "url": "https://link.epo.org/web/myepo-services/interact/en-full-list-of-communications-notified-electronically-via-mailbox.pdf"
+      },
+      "migratedFrom": [4045]
+    },
+    {
+      "id": "EP-PAT-0032",
+      "source": "EPO",
+      "signalKind": "formNumber",
+      "precedence": "documentCode",
+      "matchMode": "exact",
+      "value": "1096",
+      "scope": {
+        "offices": ["EP"],
+        "ipTypes": ["PATENT"]
+      },
+      "effective": {
+        "from": "1900-01-01"
+      },
+      "actionTypeCode": "ACTION.NOTING_OF_LOSS_OF_RIGHTS_PURSUANT_TO_RULE_112_1_EPC_EPO_FORM_1096",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "fixtures": ["email/EP/email-signals-ep/EML-EP-034"],
+      "citation": {
+        "authorityCode": "EPO-MAILBOX-LIST",
+        "edition": "2025-02",
+        "part": "general",
+        "locator": "EPO Full list of communications notified via Mailbox (1 Feb 2025), DOCCODE 1096",
+        "url": "https://link.epo.org/web/myepo-services/interact/en-full-list-of-communications-notified-electronically-via-mailbox.pdf"
+      },
+      "migratedFrom": [2934]
+    },
+    {
+      "id": "EP-PAT-0033",
+      "source": "EPO",
+      "signalKind": "formNumber",
+      "precedence": "documentCode",
+      "matchMode": "exact",
+      "value": "1097",
+      "scope": {
+        "offices": ["EP"],
+        "ipTypes": ["PATENT"]
+      },
+      "effective": {
+        "from": "1900-01-01"
+      },
+      "actionTypeCode": "ACTION.NOTING_OF_LOSS_OF_RIGHTS_PURSUANT_TO_RULE_112_1_EPC_EPO_FORM_1097",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "fixtures": ["email/EP/email-signals-ep/EML-EP-035"],
+      "citation": {
+        "authorityCode": "EPO-MAILBOX-LIST",
+        "edition": "2025-02",
+        "part": "general",
+        "locator": "EPO Full list of communications notified via Mailbox (1 Feb 2025), DOCCODE 1097",
+        "url": "https://link.epo.org/web/myepo-services/interact/en-full-list-of-communications-notified-electronically-via-mailbox.pdf"
+      },
+      "migratedFrom": [2935]
+    },
+    {
+      "id": "EP-PAT-0034",
+      "source": "EPO",
+      "signalKind": "formNumber",
+      "precedence": "documentCode",
+      "matchMode": "exact",
+      "value": "1099",
+      "scope": {
+        "offices": ["EP"],
+        "ipTypes": ["PATENT"]
+      },
+      "effective": {
+        "from": "1900-01-01"
+      },
+      "actionTypeCode": "ACTION.NOTING_OF_LOSS_OF_RIGHTS_PURSUANT_TO_RULE_112_1_EPC_EPO_FORM_1099",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "fixtures": ["email/EP/email-signals-ep/EML-EP-036"],
+      "citation": {
+        "authorityCode": "EPO-MAILBOX-LIST",
+        "edition": "2025-02",
+        "part": "general",
+        "locator": "EPO Full list of communications notified via Mailbox (1 Feb 2025), DOCCODE 1099",
+        "url": "https://link.epo.org/web/myepo-services/interact/en-full-list-of-communications-notified-electronically-via-mailbox.pdf"
+      },
+      "migratedFrom": [2936]
+    },
+    {
+      "id": "EP-PAT-0035",
+      "source": "EPO",
+      "signalKind": "formNumber",
+      "precedence": "documentCode",
+      "matchMode": "exact",
+      "value": "1100",
+      "scope": {
+        "offices": ["EP"],
+        "ipTypes": ["PATENT"]
+      },
+      "effective": {
+        "from": "1900-01-01"
+      },
+      "actionTypeCode": "ACTION.NOTING_OF_LOSS_OF_RIGHTS_PURSUANT_TO_RULE_112_1_EPC_EPO_FORM_1100",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "fixtures": ["email/EP/email-signals-ep/EML-EP-037"],
+      "citation": {
+        "authorityCode": "EPO-MAILBOX-LIST",
+        "edition": "2025-02",
+        "part": "general",
+        "locator": "EPO Full list of communications notified via Mailbox (1 Feb 2025), DOCCODE 1100",
+        "url": "https://link.epo.org/web/myepo-services/interact/en-full-list-of-communications-notified-electronically-via-mailbox.pdf"
+      },
+      "migratedFrom": [2937]
+    },
+    {
+      "id": "EP-PAT-0036",
+      "source": "EPO",
+      "signalKind": "formNumber",
+      "precedence": "documentCode",
+      "matchMode": "exact",
+      "value": "1103A",
+      "scope": {
+        "offices": ["EP"],
+        "ipTypes": ["PATENT"]
+      },
+      "effective": {
+        "from": "1900-01-01"
+      },
+      "actionTypeCode": "ACTION.INVITATION_TO_CORRECT_DEFICIENCIES_R_135_1",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "fixtures": ["email/EP/email-signals-ep/EML-EP-038"],
+      "citation": {
+        "authorityCode": "EPO-MAILBOX-LIST",
+        "edition": "2025-02",
+        "part": "general",
+        "locator": "EPO Full list of communications notified via Mailbox (1 Feb 2025), DOCCODE 1103A",
+        "url": "https://link.epo.org/web/myepo-services/interact/en-full-list-of-communications-notified-electronically-via-mailbox.pdf"
+      },
+      "migratedFrom": [3548]
+    },
+    {
+      "id": "EP-PAT-0037",
+      "source": "EPO",
+      "signalKind": "formNumber",
+      "precedence": "documentCode",
+      "matchMode": "exact",
+      "value": "1103B",
+      "scope": {
+        "offices": ["EP"],
+        "ipTypes": ["PATENT"]
+      },
+      "effective": {
+        "from": "1900-01-01"
+      },
+      "actionTypeCode": "ACTION.COMMUNICATION_UNDER_ARTICLE_113_1_EPO_FORM_1103B_2017B",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "fixtures": ["email/EP/email-signals-ep/EML-EP-039"],
+      "citation": {
+        "authorityCode": "EPO-MAILBOX-LIST",
+        "edition": "2025-02",
+        "part": "general",
+        "locator": "EPO Full list of communications notified via Mailbox (1 Feb 2025), DOCCODE 1103B",
+        "url": "https://link.epo.org/web/myepo-services/interact/en-full-list-of-communications-notified-electronically-via-mailbox.pdf"
+      },
+      "migratedFrom": [1810]
+    },
+    {
+      "id": "EP-PAT-0038",
+      "source": "EPO",
+      "signalKind": "formNumber",
+      "precedence": "documentCode",
+      "matchMode": "exact",
+      "value": "1107A",
+      "scope": {
+        "offices": ["EP"],
+        "ipTypes": ["PATENT"]
+      },
+      "effective": {
+        "from": "1900-01-01"
+      },
+      "actionTypeCode": "ACTION.COMMUNICATION_PURSUANT_TO_RULES_56_3_OR_5",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "fixtures": ["email/EP/email-signals-ep/EML-EP-040"],
+      "citation": {
+        "authorityCode": "EPO-MAILBOX-LIST",
+        "edition": "2025-02",
+        "part": "general",
+        "locator": "EPO Full list of communications notified via Mailbox (1 Feb 2025), DOCCODE 1107A",
+        "url": "https://link.epo.org/web/myepo-services/interact/en-full-list-of-communications-notified-electronically-via-mailbox.pdf"
+      },
+      "migratedFrom": [3535]
+    },
+    {
+      "id": "EP-PAT-0039",
+      "source": "EPO",
+      "signalKind": "formNumber",
+      "precedence": "documentCode",
+      "matchMode": "exact",
+      "value": "1107N",
+      "scope": {
+        "offices": ["EP"],
+        "ipTypes": ["PATENT"]
+      },
+      "effective": {
+        "from": "1900-01-01"
+      },
+      "actionTypeCode": "ACTION.COMMUNICATION_PURSUANT_TO_RULES_56_2_3_OR_5",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "fixtures": ["email/EP/email-signals-ep/EML-EP-041"],
+      "citation": {
+        "authorityCode": "EPO-MAILBOX-LIST",
+        "edition": "2025-02",
+        "part": "general",
+        "locator": "EPO Full list of communications notified via Mailbox (1 Feb 2025), DOCCODE 1107N",
+        "url": "https://link.epo.org/web/myepo-services/interact/en-full-list-of-communications-notified-electronically-via-mailbox.pdf"
+      },
+      "migratedFrom": [3495]
+    },
+    {
+      "id": "EP-PAT-0040",
+      "source": "EPO",
+      "signalKind": "formNumber",
+      "precedence": "documentCode",
+      "matchMode": "exact",
+      "value": "1108A",
+      "scope": {
+        "offices": ["EP"],
+        "ipTypes": ["PATENT"]
+      },
+      "effective": {
+        "from": "1900-01-01"
+      },
+      "actionTypeCode": "ACTION.DEC_PURSUANT_TO_RULE_56_4_6_DIVS_MISSING_PARTS_OF_THE_DESC_AND_OR_DRAWINGS_EPO_FORM_1108A",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "fixtures": ["email/EP/email-signals-ep/EML-EP-042"],
+      "citation": {
+        "authorityCode": "EPO-MAILBOX-LIST",
+        "edition": "2025-02",
+        "part": "general",
+        "locator": "EPO Full list of communications notified via Mailbox (1 Feb 2025), DOCCODE 1108A",
+        "url": "https://link.epo.org/web/myepo-services/interact/en-full-list-of-communications-notified-electronically-via-mailbox.pdf"
+      },
+      "migratedFrom": [4031]
+    },
+    {
+      "id": "EP-PAT-0041",
+      "source": "EPO",
+      "signalKind": "formNumber",
+      "precedence": "documentCode",
+      "matchMode": "exact",
+      "value": "1108N",
+      "scope": {
+        "offices": ["EP"],
+        "ipTypes": ["PATENT"]
+      },
+      "effective": {
+        "from": "1900-01-01"
+      },
+      "actionTypeCode": "ACTION.DEC_PURSUANT_TO_RULE_56_4_6_MISSING_PARTS_OF_THE_DESC_AND_OR_DRAWINGS_EPO_FORM_1108N",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "fixtures": ["email/EP/email-signals-ep/EML-EP-043"],
+      "citation": {
+        "authorityCode": "EPO-MAILBOX-LIST",
+        "edition": "2025-02",
+        "part": "general",
+        "locator": "EPO Full list of communications notified via Mailbox (1 Feb 2025), DOCCODE 1108N",
+        "url": "https://link.epo.org/web/myepo-services/interact/en-full-list-of-communications-notified-electronically-via-mailbox.pdf"
+      },
+      "migratedFrom": [4039]
+    },
+    {
+      "id": "EP-PAT-0042",
+      "source": "EPO",
+      "signalKind": "formNumber",
+      "precedence": "documentCode",
+      "matchMode": "exact",
+      "value": "1114",
+      "scope": {
+        "offices": ["EP"],
+        "ipTypes": ["PATENT"]
+      },
+      "effective": {
+        "from": "1900-01-01"
+      },
+      "actionTypeCode": "ACTION.COMMUNICATION_PURSUANT_TO_RULE_43_1",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "fixtures": ["email/EP/email-signals-ep/EML-EP-044"],
+      "citation": {
+        "authorityCode": "EPO-MAILBOX-LIST",
+        "edition": "2025-02",
+        "part": "general",
+        "locator": "EPO Full list of communications notified via Mailbox (1 Feb 2025), DOCCODE 1114",
+        "url": "https://link.epo.org/web/myepo-services/interact/en-full-list-of-communications-notified-electronically-via-mailbox.pdf"
+      },
+      "migratedFrom": [3491]
+    },
+    {
+      "id": "EP-PAT-0043",
+      "source": "EPO",
+      "signalKind": "formNumber",
+      "precedence": "documentCode",
+      "matchMode": "exact",
+      "value": "1115",
+      "scope": {
+        "offices": ["EP"],
+        "ipTypes": ["PATENT"]
+      },
+      "effective": {
+        "from": "1900-01-01"
+      },
+      "actionTypeCode": "ACTION.REQUEST_TO_FILE_AUTHORISATION_R_152_1_TO_3_EPC_EPO_FORM_1115",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "fixtures": ["email/EP/email-signals-ep/EML-EP-045"],
+      "citation": {
+        "authorityCode": "EPO-MAILBOX-LIST",
+        "edition": "2025-02",
+        "part": "general",
+        "locator": "EPO Full list of communications notified via Mailbox (1 Feb 2025), DOCCODE 1115",
+        "url": "https://link.epo.org/web/myepo-services/interact/en-full-list-of-communications-notified-electronically-via-mailbox.pdf"
+      },
+      "migratedFrom": [3586, 4072]
+    },
+    {
+      "id": "EP-PAT-0044",
+      "source": "EPO",
+      "signalKind": "formNumber",
+      "precedence": "documentCode",
+      "matchMode": "exact",
+      "value": "1116",
+      "scope": {
+        "offices": ["EP"],
+        "ipTypes": ["PATENT"]
+      },
+      "effective": {
+        "from": "1900-01-01"
+      },
+      "actionTypeCode": "ACTION.COMMUNICATION_ON_INVALID_DESIGNATION_EXTENSION_OF_STATES",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "fixtures": ["email/EP/email-signals-ep/EML-EP-046"],
+      "citation": {
+        "authorityCode": "EPO-MAILBOX-LIST",
+        "edition": "2025-02",
+        "part": "general",
+        "locator": "EPO Full list of communications notified via Mailbox (1 Feb 2025), DOCCODE 1116",
+        "url": "https://link.epo.org/web/myepo-services/interact/en-full-list-of-communications-notified-electronically-via-mailbox.pdf"
+      },
+      "migratedFrom": [907]
+    },
+    {
+      "id": "EP-PAT-0045",
+      "source": "EPO",
+      "signalKind": "formNumber",
+      "precedence": "documentCode",
+      "matchMode": "exact",
+      "value": "1117",
+      "scope": {
+        "offices": ["EP"],
+        "ipTypes": ["PATENT"]
+      },
+      "effective": {
+        "from": "1900-01-01"
+      },
+      "actionTypeCode": "ACTION.COMMUNICATION_PURSUANT_TO_RULE_19_1",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "fixtures": ["email/EP/email-signals-ep/EML-EP-047"],
+      "citation": {
+        "authorityCode": "EPO-MAILBOX-LIST",
+        "edition": "2025-02",
+        "part": "general",
+        "locator": "EPO Full list of communications notified via Mailbox (1 Feb 2025), DOCCODE 1117",
+        "url": "https://link.epo.org/web/myepo-services/interact/en-full-list-of-communications-notified-electronically-via-mailbox.pdf"
+      },
+      "migratedFrom": [3489]
+    },
+    {
+      "id": "EP-PAT-0046",
+      "source": "EPO",
+      "signalKind": "formNumber",
+      "precedence": "documentCode",
+      "matchMode": "exact",
+      "value": "1121",
+      "scope": {
+        "offices": ["EP"],
+        "ipTypes": ["PATENT"]
+      },
+      "effective": {
+        "from": "1900-01-01"
+      },
+      "actionTypeCode": "ACTION.REQUEST_TO_FILE_AUTHORISATION_R_58_R_152_1_TO_3_AND_R_163_5_EPC_EPO_FORM_1121",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "fixtures": ["email/EP/email-signals-ep/EML-EP-048"],
+      "citation": {
+        "authorityCode": "EPO-MAILBOX-LIST",
+        "edition": "2025-02",
+        "part": "general",
+        "locator": "EPO Full list of communications notified via Mailbox (1 Feb 2025), DOCCODE 1121",
+        "url": "https://link.epo.org/web/myepo-services/interact/en-full-list-of-communications-notified-electronically-via-mailbox.pdf"
+      },
+      "migratedFrom": [4073, 4074]
+    },
+    {
+      "id": "EP-PAT-0047",
+      "source": "EPO",
+      "signalKind": "formNumber",
+      "precedence": "documentCode",
+      "matchMode": "exact",
+      "value": "1122",
+      "scope": {
+        "offices": ["EP"],
+        "ipTypes": ["PATENT"]
+      },
+      "effective": {
+        "from": "1900-01-01"
+      },
+      "actionTypeCode": "ACTION.REQUEST_TO_NOTIFY_THE_APPT_OF_A_REP_PURSUANT_TO_RULE_58_OR_RULE_163_5_EPC_EPO_FORM_1122",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "fixtures": ["email/EP/email-signals-ep/EML-EP-049"],
+      "citation": {
+        "authorityCode": "EPO-MAILBOX-LIST",
+        "edition": "2025-02",
+        "part": "general",
+        "locator": "EPO Full list of communications notified via Mailbox (1 Feb 2025), DOCCODE 1122",
+        "url": "https://link.epo.org/web/myepo-services/interact/en-full-list-of-communications-notified-electronically-via-mailbox.pdf"
+      },
+      "migratedFrom": [3543, 3600]
+    },
+    {
+      "id": "EP-PAT-0048",
+      "source": "EPO",
+      "signalKind": "formNumber",
+      "precedence": "documentCode",
+      "matchMode": "exact",
+      "value": "1128",
+      "scope": {
+        "offices": ["EP"],
+        "ipTypes": ["PATENT"]
+      },
+      "effective": {
+        "from": "1900-01-01"
+      },
+      "actionTypeCode": "ACTION.INVITATION_TO_REMEDY_DEFICIENCIES_PURSUANT_TO_RULE_30_3_RULE_163_3_EPO_FORM_1128",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "fixtures": ["email/EP/email-signals-ep/EML-EP-050"],
+      "citation": {
+        "authorityCode": "EPO-MAILBOX-LIST",
+        "edition": "2025-02",
+        "part": "general",
+        "locator": "EPO Full list of communications notified via Mailbox (1 Feb 2025), DOCCODE 1128",
+        "url": "https://link.epo.org/web/myepo-services/interact/en-full-list-of-communications-notified-electronically-via-mailbox.pdf"
+      },
+      "migratedFrom": [912, 3557]
+    },
+    {
+      "id": "EP-PAT-0049",
+      "source": "EPO",
+      "signalKind": "formNumber",
+      "precedence": "documentCode",
+      "matchMode": "exact",
+      "value": "1133",
+      "scope": {
+        "offices": ["EP"],
+        "ipTypes": ["PATENT"]
+      },
+      "effective": {
+        "from": "1900-01-01"
+      },
+      "actionTypeCode": "ACTION.NOTIFICATION_OF_EUROPEAN_PUBLICATION_NUMBER_UNDER_ARTICLE_67_3",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "fixtures": ["email/EP/email-signals-ep/EML-EP-051"],
+      "citation": {
+        "authorityCode": "EPO-MAILBOX-LIST",
+        "edition": "2025-02",
+        "part": "general",
+        "locator": "EPO Full list of communications notified via Mailbox (1 Feb 2025), DOCCODE 1133",
+        "url": "https://link.epo.org/web/myepo-services/interact/en-full-list-of-communications-notified-electronically-via-mailbox.pdf"
+      },
+      "migratedFrom": [3564]
+    },
+    {
+      "id": "EP-PAT-0050",
+      "source": "EPO",
+      "signalKind": "formNumber",
+      "precedence": "documentCode",
+      "matchMode": "exact",
+      "value": "1139",
+      "scope": {
+        "offices": ["EP"],
+        "ipTypes": ["PATENT"]
+      },
+      "effective": {
+        "from": "1900-01-01"
+      },
+      "actionTypeCode": "ACTION.COMMUNICATION_REGARDING_OBSERVATIONS_BY_THIRD_PARTIES_UNDER_RULE_114_2_EPC",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "fixtures": ["email/EP/email-signals-ep/EML-EP-052"],
+      "citation": {
+        "authorityCode": "EPO-MAILBOX-LIST",
+        "edition": "2025-02",
+        "part": "general",
+        "locator": "EPO Full list of communications notified via Mailbox (1 Feb 2025), DOCCODE 1139",
+        "url": "https://link.epo.org/web/myepo-services/interact/en-full-list-of-communications-notified-electronically-via-mailbox.pdf"
+      },
+      "migratedFrom": [908]
+    },
+    {
+      "id": "EP-PAT-0051",
+      "source": "EPO",
+      "signalKind": "formNumber",
+      "precedence": "documentCode",
+      "matchMode": "exact",
+      "value": "1144",
+      "scope": {
+        "offices": ["EP"],
+        "ipTypes": ["PATENT"]
+      },
+      "effective": {
+        "from": "1900-01-01"
+      },
+      "actionTypeCode": "ACTION.DECISION_ON_THE_REQUEST_FOR_FURTHER_PROCESSING_UNDER_RULE_135_3",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "fixtures": ["email/EP/email-signals-ep/EML-EP-053"],
+      "citation": {
+        "authorityCode": "EPO-MAILBOX-LIST",
+        "edition": "2025-02",
+        "part": "general",
+        "locator": "EPO Full list of communications notified via Mailbox (1 Feb 2025), DOCCODE 1144",
+        "url": "https://link.epo.org/web/myepo-services/interact/en-full-list-of-communications-notified-electronically-via-mailbox.pdf"
+      },
+      "migratedFrom": [3518]
+    },
+    {
+      "id": "EP-PAT-0052",
+      "source": "EPO",
+      "signalKind": "formNumber",
+      "precedence": "documentCode",
+      "matchMode": "exact",
+      "value": "1145",
+      "scope": {
+        "offices": ["EP"],
+        "ipTypes": ["PATENT"]
+      },
+      "effective": {
+        "from": "1900-01-01"
+      },
+      "actionTypeCode": "ACTION.DECISION_TO_ALLOW_THE_REQUEST_FOR_RE_ESTABLISHMENT_OF_RIGHTS",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "fixtures": ["email/EP/email-signals-ep/EML-EP-054"],
+      "citation": {
+        "authorityCode": "EPO-MAILBOX-LIST",
+        "edition": "2025-02",
+        "part": "general",
+        "locator": "EPO Full list of communications notified via Mailbox (1 Feb 2025), DOCCODE 1145",
+        "url": "https://link.epo.org/web/myepo-services/interact/en-full-list-of-communications-notified-electronically-via-mailbox.pdf"
+      },
+      "migratedFrom": [3540]
+    },
+    {
+      "id": "EP-PAT-0053",
+      "source": "EPO",
+      "signalKind": "formNumber",
+      "precedence": "documentCode",
+      "matchMode": "exact",
+      "value": "1145P",
+      "scope": {
+        "offices": ["EP"],
+        "ipTypes": ["PATENT"]
+      },
+      "effective": {
+        "from": "1900-01-01"
+      },
+      "actionTypeCode": "ACTION.DECISION_TO_ALLOW_A_REQUEST_FOR_RESTORATION_OF_THE_RIGHT_OF_PRIORITY_R_49TER_2_PCT",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "fixtures": ["email/EP/email-signals-ep/EML-EP-055"],
+      "citation": {
+        "authorityCode": "EPO-MAILBOX-LIST",
+        "edition": "2025-02",
+        "part": "general",
+        "locator": "EPO Full list of communications notified via Mailbox (1 Feb 2025), DOCCODE 1145P",
+        "url": "https://link.epo.org/web/myepo-services/interact/en-full-list-of-communications-notified-electronically-via-mailbox.pdf"
+      },
+      "migratedFrom": [3521]
+    },
+    {
+      "id": "EP-PAT-0054",
+      "source": "EPO",
+      "signalKind": "formNumber",
+      "precedence": "documentCode",
+      "matchMode": "exact",
+      "value": "1146",
+      "scope": {
+        "offices": ["EP"],
+        "ipTypes": ["PATENT"]
+      },
+      "effective": {
+        "from": "1900-01-01"
+      },
+      "actionTypeCode": "ACTION.COMMUNICATION_PURSUANT_TO_RULE_50_3",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "fixtures": ["email/EP/email-signals-ep/EML-EP-056"],
+      "citation": {
+        "authorityCode": "EPO-MAILBOX-LIST",
+        "edition": "2025-02",
+        "part": "general",
+        "locator": "EPO Full list of communications notified via Mailbox (1 Feb 2025), DOCCODE 1146",
+        "url": "https://link.epo.org/web/myepo-services/interact/en-full-list-of-communications-notified-electronically-via-mailbox.pdf"
+      },
+      "migratedFrom": [3569]
+    },
+    {
+      "id": "EP-PAT-0055",
+      "source": "EPO",
+      "signalKind": "formNumber",
+      "precedence": "documentCode",
+      "matchMode": "exact",
+      "value": "1148",
+      "scope": {
+        "offices": ["EP"],
+        "ipTypes": ["PATENT"]
+      },
+      "effective": {
+        "from": "1900-01-01"
+      },
+      "actionTypeCode": "ACTION.DOCUMENTS_DISCOVERED_AFTER_DISPATCH_OF_EUROPEAN_SEARCH_REPORT",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "fixtures": ["email/EP/email-signals-ep/EML-EP-057"],
+      "citation": {
+        "authorityCode": "EPO-MAILBOX-LIST",
+        "edition": "2025-02",
+        "part": "general",
+        "locator": "EPO Full list of communications notified via Mailbox (1 Feb 2025), DOCCODE 1148",
+        "url": "https://link.epo.org/web/myepo-services/interact/en-full-list-of-communications-notified-electronically-via-mailbox.pdf"
+      },
+      "migratedFrom": [909]
+    },
+    {
+      "id": "EP-PAT-0056",
+      "source": "EPO",
+      "signalKind": "formNumber",
+      "precedence": "documentCode",
+      "matchMode": "exact",
+      "value": "1180",
+      "scope": {
+        "offices": ["EP"],
+        "ipTypes": ["PATENT"]
+      },
+      "effective": {
+        "from": "1900-01-01"
+      },
+      "actionTypeCode": "ACTION.REQUEST_FOR_RECTIFICATION_OF_THE_DESIGNATION_OF_INVENTOR",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "fixtures": ["email/EP/email-signals-ep/EML-EP-058"],
+      "citation": {
+        "authorityCode": "EPO-MAILBOX-LIST",
+        "edition": "2025-02",
+        "part": "general",
+        "locator": "EPO Full list of communications notified via Mailbox (1 Feb 2025), DOCCODE 1180",
+        "url": "https://link.epo.org/web/myepo-services/interact/en-full-list-of-communications-notified-electronically-via-mailbox.pdf"
+      },
+      "migratedFrom": [3585]
+    },
+    {
+      "id": "EP-PAT-0057",
+      "source": "EPO",
+      "signalKind": "formNumber",
+      "precedence": "documentCode",
+      "matchMode": "exact",
+      "value": "1187",
+      "scope": {
+        "offices": ["EP"],
+        "ipTypes": ["PATENT"]
+      },
+      "effective": {
+        "from": "1900-01-01"
+      },
+      "actionTypeCode": "ACTION.REVISED_REQUEST_FOR_GRANT_FORM",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "fixtures": ["email/EP/email-signals-ep/EML-EP-059"],
+      "citation": {
+        "authorityCode": "EPO-MAILBOX-LIST",
+        "edition": "2025-02",
+        "part": "general",
+        "locator": "EPO Full list of communications notified via Mailbox (1 Feb 2025), DOCCODE 1187",
+        "url": "https://link.epo.org/web/myepo-services/interact/en-full-list-of-communications-notified-electronically-via-mailbox.pdf"
+      },
+      "migratedFrom": [3588]
+    },
+    {
+      "id": "EP-PAT-0058",
+      "source": "EPO",
+      "signalKind": "formNumber",
+      "precedence": "documentCode",
+      "matchMode": "exact",
+      "value": "1191",
+      "scope": {
+        "offices": ["EP"],
+        "ipTypes": ["PATENT"]
+      },
+      "effective": {
+        "from": "1900-01-01"
+      },
+      "actionTypeCode": "ACTION.CORRECTION_TO_THE_PUBLISHED_EUROPEAN_PATENT_APPLICATION",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "fixtures": ["email/EP/email-signals-ep/EML-EP-060"],
+      "citation": {
+        "authorityCode": "EPO-MAILBOX-LIST",
+        "edition": "2025-02",
+        "part": "general",
+        "locator": "EPO Full list of communications notified via Mailbox (1 Feb 2025), DOCCODE 1191",
+        "url": "https://link.epo.org/web/myepo-services/interact/en-full-list-of-communications-notified-electronically-via-mailbox.pdf"
+      },
+      "migratedFrom": [3517]
+    },
+    {
+      "id": "EP-PAT-0059",
+      "source": "EPO",
+      "signalKind": "formNumber",
+      "precedence": "documentCode",
+      "matchMode": "exact",
+      "value": "1192",
+      "scope": {
+        "offices": ["EP"],
+        "ipTypes": ["PATENT"]
+      },
+      "effective": {
+        "from": "1900-01-01"
+      },
+      "actionTypeCode": "ACTION.CANCELLATION_OF_THE_EUROPEAN_PATENT_BULLETIN_OF_THE_PUBLICATION_OF_THE_SEARCH_REPORT",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "fixtures": ["email/EP/email-signals-ep/EML-EP-061"],
+      "citation": {
+        "authorityCode": "EPO-MAILBOX-LIST",
+        "edition": "2025-02",
+        "part": "general",
+        "locator": "EPO Full list of communications notified via Mailbox (1 Feb 2025), DOCCODE 1192",
+        "url": "https://link.epo.org/web/myepo-services/interact/en-full-list-of-communications-notified-electronically-via-mailbox.pdf"
+      },
+      "migratedFrom": [3472]
+    },
+    {
+      "id": "EP-PAT-0060",
+      "source": "EPO",
+      "signalKind": "formNumber",
+      "precedence": "documentCode",
+      "matchMode": "exact",
+      "value": "1193",
+      "scope": {
+        "offices": ["EP"],
+        "ipTypes": ["PATENT"]
+      },
+      "effective": {
+        "from": "1900-01-01"
+      },
+      "actionTypeCode": "ACTION.COMMUNICATION_PURSUANT_TO_RULE_144_D",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "fixtures": ["email/EP/email-signals-ep/EML-EP-062"],
+      "citation": {
+        "authorityCode": "EPO-MAILBOX-LIST",
+        "edition": "2025-02",
+        "part": "general",
+        "locator": "EPO Full list of communications notified via Mailbox (1 Feb 2025), DOCCODE 1193",
+        "url": "https://link.epo.org/web/myepo-services/interact/en-full-list-of-communications-notified-electronically-via-mailbox.pdf"
+      },
+      "migratedFrom": [3486]
+    },
+    {
+      "id": "EP-PAT-0061",
+      "source": "EPO",
+      "signalKind": "formNumber",
+      "precedence": "documentCode",
+      "matchMode": "exact",
+      "value": "1203",
+      "scope": {
+        "offices": ["EP"],
+        "ipTypes": ["PATENT"]
+      },
+      "effective": {
+        "from": "1900-01-01"
+      },
+      "actionTypeCode": "ACTION.NOTIFICATION_OF_PUBLICATION_UNDER_OF_ARTICLE_67_3",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "fixtures": ["email/EP/email-signals-ep/EML-EP-063"],
+      "citation": {
+        "authorityCode": "EPO-MAILBOX-LIST",
+        "edition": "2025-02",
+        "part": "general",
+        "locator": "EPO Full list of communications notified via Mailbox (1 Feb 2025), DOCCODE 1203",
+        "url": "https://link.epo.org/web/myepo-services/interact/en-full-list-of-communications-notified-electronically-via-mailbox.pdf"
+      },
+      "migratedFrom": [3565]
+    },
+    {
+      "id": "EP-PAT-0062",
+      "source": "EPO",
+      "signalKind": "formNumber",
+      "precedence": "documentCode",
+      "matchMode": "exact",
+      "value": "1205A",
+      "scope": {
+        "offices": ["EP"],
+        "ipTypes": ["PATENT"]
+      },
+      "effective": {
+        "from": "1900-01-01"
+      },
+      "actionTypeCode": "ACTION.NOTING_OF_LOSS_OF_RIGHTS_PURSUANT_TO_RULE_112_1_EPC_EPO_FORM_1205A",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "fixtures": ["email/EP/email-signals-ep/EML-EP-064"],
+      "citation": {
+        "authorityCode": "EPO-MAILBOX-LIST",
+        "edition": "2025-02",
+        "part": "general",
+        "locator": "EPO Full list of communications notified via Mailbox (1 Feb 2025), DOCCODE 1205A",
+        "url": "https://link.epo.org/web/myepo-services/interact/en-full-list-of-communications-notified-electronically-via-mailbox.pdf"
+      },
+      "migratedFrom": [2941]
+    },
+    {
+      "id": "EP-PAT-0063",
+      "source": "EPO",
+      "signalKind": "formNumber",
+      "precedence": "documentCode",
+      "matchMode": "exact",
+      "value": "1205N",
+      "scope": {
+        "offices": ["EP"],
+        "ipTypes": ["PATENT"]
+      },
+      "effective": {
+        "from": "1900-01-01"
+      },
+      "actionTypeCode": "ACTION.NOTING_OF_LOSS_OF_RIGHTS_PURSUANT_TO_RULE_112_1_EPC_EPO_FORM_1205N",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "fixtures": ["email/EP/email-signals-ep/EML-EP-065"],
+      "citation": {
+        "authorityCode": "EPO-MAILBOX-LIST",
+        "edition": "2025-02",
+        "part": "general",
+        "locator": "EPO Full list of communications notified via Mailbox (1 Feb 2025), DOCCODE 1205N",
+        "url": "https://link.epo.org/web/myepo-services/interact/en-full-list-of-communications-notified-electronically-via-mailbox.pdf"
+      },
+      "migratedFrom": [3986]
+    },
+    {
+      "id": "EP-PAT-0064",
+      "source": "EPO",
+      "signalKind": "formNumber",
+      "precedence": "documentCode",
+      "matchMode": "exact",
+      "value": "1206",
+      "scope": {
+        "offices": ["EP"],
+        "ipTypes": ["PATENT"]
+      },
+      "effective": {
+        "from": "1900-01-01"
+      },
+      "actionTypeCode": "ACTION.COMMUNICATION_PURSUANT_TO_RULE_159_1_A_AND_RULE_49_5_PCT",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "fixtures": ["email/EP/email-signals-ep/EML-EP-066"],
+      "citation": {
+        "authorityCode": "EPO-MAILBOX-LIST",
+        "edition": "2025-02",
+        "part": "general",
+        "locator": "EPO Full list of communications notified via Mailbox (1 Feb 2025), DOCCODE 1206",
+        "url": "https://link.epo.org/web/myepo-services/interact/en-full-list-of-communications-notified-electronically-via-mailbox.pdf"
+      },
+      "migratedFrom": [3487]
+    },
+    {
+      "id": "EP-PAT-0065",
+      "source": "EPO",
+      "signalKind": "formNumber",
+      "precedence": "documentCode",
+      "matchMode": "exact",
+      "value": "1212",
+      "scope": {
+        "offices": ["EP"],
+        "ipTypes": ["PATENT"]
+      },
+      "effective": {
+        "from": "1900-01-01"
+      },
+      "actionTypeCode": "ACTION.COMMUNICATION_PURSUANT_TO_RULE_163_1_DEFICIENCIES_CONCERNING_DESIGNATION_OF_INVENTOR",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "fixtures": ["email/EP/email-signals-ep/EML-EP-067"],
+      "citation": {
+        "authorityCode": "EPO-MAILBOX-LIST",
+        "edition": "2025-02",
+        "part": "general",
+        "locator": "EPO Full list of communications notified via Mailbox (1 Feb 2025), DOCCODE 1212",
+        "url": "https://link.epo.org/web/myepo-services/interact/en-full-list-of-communications-notified-electronically-via-mailbox.pdf"
+      },
+      "migratedFrom": [3488]
+    },
+    {
+      "id": "EP-PAT-0066",
+      "source": "EPO",
+      "signalKind": "formNumber",
+      "precedence": "documentCode",
+      "matchMode": "exact",
+      "value": "1219",
+      "scope": {
+        "offices": ["EP"],
+        "ipTypes": ["PATENT"]
+      },
+      "effective": {
+        "from": "1900-01-01"
+      },
+      "actionTypeCode": "ACTION.COMMUNICATION_OF_EUROPEAN_PUBLICATION_UNDER_ARTICLE_67_3",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "fixtures": ["email/EP/email-signals-ep/EML-EP-068"],
+      "citation": {
+        "authorityCode": "EPO-MAILBOX-LIST",
+        "edition": "2025-02",
+        "part": "general",
+        "locator": "EPO Full list of communications notified via Mailbox (1 Feb 2025), DOCCODE 1219",
+        "url": "https://link.epo.org/web/myepo-services/interact/en-full-list-of-communications-notified-electronically-via-mailbox.pdf"
+      },
+      "migratedFrom": [3506]
+    },
+    {
+      "id": "EP-PAT-0067",
+      "source": "EPO",
+      "signalKind": "formNumber",
+      "precedence": "documentCode",
+      "matchMode": "exact",
+      "value": "1221",
+      "scope": {
+        "offices": ["EP"],
+        "ipTypes": ["PATENT"]
+      },
+      "effective": {
+        "from": "1900-01-01"
+      },
+      "actionTypeCode": "ACTION.REVISED_FORM_1200_FOR_ENTRY_INTO_NATIONAL_PHASE_1221",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "fixtures": ["email/EP/email-signals-ep/EML-EP-069"],
+      "citation": {
+        "authorityCode": "EPO-MAILBOX-LIST",
+        "edition": "2025-02",
+        "part": "general",
+        "locator": "EPO Full list of communications notified via Mailbox (1 Feb 2025), DOCCODE 1221",
+        "url": "https://link.epo.org/web/myepo-services/interact/en-full-list-of-communications-notified-electronically-via-mailbox.pdf"
+      },
+      "migratedFrom": [3587]
+    },
+    {
+      "id": "EP-PAT-0068",
+      "source": "EPO",
+      "signalKind": "formNumber",
+      "precedence": "documentCode",
+      "matchMode": "exact",
+      "value": "1222",
+      "scope": {
+        "offices": ["EP"],
+        "ipTypes": ["PATENT"]
+      },
+      "effective": {
+        "from": "1900-01-01"
+      },
+      "actionTypeCode": "ACTION.COMMUNICATION_PURSUANT_TO_RULE13BIS_4_PCT_AND_RULE_31_2",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "fixtures": ["email/EP/email-signals-ep/EML-EP-070"],
+      "citation": {
+        "authorityCode": "EPO-MAILBOX-LIST",
+        "edition": "2025-02",
+        "part": "general",
+        "locator": "EPO Full list of communications notified via Mailbox (1 Feb 2025), DOCCODE 1222",
+        "url": "https://link.epo.org/web/myepo-services/interact/en-full-list-of-communications-notified-electronically-via-mailbox.pdf"
+      },
+      "migratedFrom": [3498]
+    },
+    {
+      "id": "EP-PAT-0069",
+      "source": "EPO",
+      "signalKind": "formNumber",
+      "precedence": "documentCode",
+      "matchMode": "exact",
+      "value": "1224",
+      "scope": {
+        "offices": ["EP"],
+        "ipTypes": ["PATENT"]
+      },
+      "effective": {
+        "from": "1900-01-01"
+      },
+      "actionTypeCode": "ACTION.COMMUNICATION_PURSUANT_TO_RULES_70_2_AND_70A_2_EPC",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "fixtures": ["email/EP/email-signals-ep/EML-EP-071"],
+      "citation": {
+        "authorityCode": "EPO-MAILBOX-LIST",
+        "edition": "2025-02",
+        "part": "general",
+        "locator": "EPO Full list of communications notified via Mailbox (1 Feb 2025), DOCCODE 1224",
+        "url": "https://link.epo.org/web/myepo-services/interact/en-full-list-of-communications-notified-electronically-via-mailbox.pdf"
+      },
+      "migratedFrom": [851]
+    },
+    {
+      "id": "EP-PAT-0070",
+      "source": "EPO",
+      "signalKind": "formNumber",
+      "precedence": "documentCode",
+      "matchMode": "exact",
+      "value": "1226A",
+      "scope": {
+        "offices": ["EP"],
+        "ipTypes": ["PATENT"]
+      },
+      "effective": {
+        "from": "1900-01-01"
+      },
+      "actionTypeCode": "ACTION.COMMUNICATION_PURSUANT_TO_RULES_161_1_AND_162_EPO_FORM_1226A_RECEIVED",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "fixtures": ["email/EP/email-signals-ep/EML-EP-072"],
+      "migratedFrom": [849, 1235, 3970]
+    },
+    {
+      "id": "EP-PAT-0071",
+      "source": "EPO",
+      "signalKind": "formNumber",
+      "precedence": "documentCode",
+      "matchMode": "exact",
+      "value": "1226B",
+      "scope": {
+        "offices": ["EP"],
+        "ipTypes": ["PATENT"]
+      },
+      "effective": {
+        "from": "1900-01-01"
+      },
+      "actionTypeCode": "ACTION.COMMUNICATION_PURSUANT_TO_RULES_161_1_AND_162_EPO_FORM_1226B_RECEIVED",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "fixtures": ["email/EP/email-signals-ep/EML-EP-073"],
+      "migratedFrom": [3970, 3981, 3983]
+    },
+    {
+      "id": "EP-PAT-0072",
+      "source": "EPO",
+      "signalKind": "formNumber",
+      "precedence": "documentCode",
+      "matchMode": "exact",
+      "value": "1226C",
+      "scope": {
+        "offices": ["EP"],
+        "ipTypes": ["PATENT"]
+      },
+      "effective": {
+        "from": "1900-01-01"
+      },
+      "actionTypeCode": "ACTION.COMMUNICATION_PURSUANT_TO_RULES_161_1_AND_162_EPO_FORM_1226C_RECEIVED",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "fixtures": ["email/EP/email-signals-ep/EML-EP-074"],
+      "migratedFrom": [3970, 3982, 3983]
+    },
+    {
+      "id": "EP-PAT-0073",
+      "source": "EPO",
+      "signalKind": "formNumber",
+      "precedence": "documentCode",
+      "matchMode": "exact",
+      "value": "1226CC",
+      "scope": {
+        "offices": ["EP"],
+        "ipTypes": ["PATENT"]
+      },
+      "effective": {
+        "from": "1900-01-01"
+      },
+      "actionTypeCode": "ACTION.COMMUNICATION_PURSUANT_TO_RULES_161_2_AND_162_EPO_FORM_1226CC_RECEIVED",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "fixtures": ["email/EP/email-signals-ep/EML-EP-075"],
+      "citation": {
+        "authorityCode": "EPO-MAILBOX-LIST",
+        "edition": "2025-02",
+        "part": "general",
+        "locator": "EPO Full list of communications notified via Mailbox (1 Feb 2025), DOCCODE 1226CC",
+        "url": "https://link.epo.org/web/myepo-services/interact/en-full-list-of-communications-notified-electronically-via-mailbox.pdf"
+      },
+      "migratedFrom": [4013, 4017]
+    },
+    {
+      "id": "EP-PAT-0074",
+      "source": "EPO",
+      "signalKind": "formNumber",
+      "precedence": "documentCode",
+      "matchMode": "exact",
+      "value": "1227",
+      "scope": {
+        "offices": ["EP"],
+        "ipTypes": ["PATENT"]
+      },
+      "effective": {
+        "from": "1900-01-01"
+      },
+      "actionTypeCode": "ACTION.INVITATION_TO_FILE_OBSERVATIONS_PURSUANT_TO_RULE_49TER_1_D_AND_E_PCT",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "fixtures": ["email/EP/email-signals-ep/EML-EP-076"],
+      "citation": {
+        "authorityCode": "EPO-MAILBOX-LIST",
+        "edition": "2025-02",
+        "part": "general",
+        "locator": "EPO Full list of communications notified via Mailbox (1 Feb 2025), DOCCODE 1227",
+        "url": "https://link.epo.org/web/myepo-services/interact/en-full-list-of-communications-notified-electronically-via-mailbox.pdf"
+      },
+      "migratedFrom": [3551]
+    },
+    {
+      "id": "EP-PAT-0075",
+      "source": "EPO",
+      "signalKind": "formNumber",
+      "precedence": "documentCode",
+      "matchMode": "exact",
+      "value": "1227A",
+      "scope": {
+        "offices": ["EP"],
+        "ipTypes": ["PATENT"]
+      },
+      "effective": {
+        "from": "1900-01-01"
+      },
+      "actionTypeCode": "ACTION.CONFIRMATION_RESTORATION_PRIORITY_RIGHT_R_49TER_1_PCT",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "fixtures": ["email/EP/email-signals-ep/EML-EP-077"],
+      "citation": {
+        "authorityCode": "EPO-MAILBOX-LIST",
+        "edition": "2025-02",
+        "part": "general",
+        "locator": "EPO Full list of communications notified via Mailbox (1 Feb 2025), DOCCODE 1227A",
+        "url": "https://link.epo.org/web/myepo-services/interact/en-full-list-of-communications-notified-electronically-via-mailbox.pdf"
+      },
+      "migratedFrom": [3546]
+    },
+    {
+      "id": "EP-PAT-0076",
+      "source": "EPO",
+      "signalKind": "formNumber",
+      "precedence": "documentCode",
+      "matchMode": "exact",
+      "value": "1229",
+      "scope": {
+        "offices": ["EP"],
+        "ipTypes": ["PATENT"]
+      },
+      "effective": {
+        "from": "1900-01-01"
+      },
+      "actionTypeCode": "ACTION.NOTING_OF_LOSS_OF_RIGHTS_PURSUANT_TO_RULE_112_1_EPC_EPO_FORM_1229",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "fixtures": ["email/EP/email-signals-ep/EML-EP-078"],
+      "citation": {
+        "authorityCode": "EPO-MAILBOX-LIST",
+        "edition": "2025-02",
+        "part": "general",
+        "locator": "EPO Full list of communications notified via Mailbox (1 Feb 2025), DOCCODE 1229",
+        "url": "https://link.epo.org/web/myepo-services/interact/en-full-list-of-communications-notified-electronically-via-mailbox.pdf"
+      },
+      "migratedFrom": [2940]
+    },
+    {
+      "id": "EP-PAT-0077",
+      "source": "EPO",
+      "signalKind": "formNumber",
+      "precedence": "documentCode",
+      "matchMode": "exact",
+      "value": "1230",
+      "scope": {
+        "offices": ["EP"],
+        "ipTypes": ["PATENT"]
+      },
+      "effective": {
+        "from": "1900-01-01"
+      },
+      "actionTypeCode": "ACTION.INFORMATION_RELATING_TO_THE_FILING_OF_A_VOLUNTARY_DIVISIONAL_APPLICATION",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "fixtures": ["email/EP/email-signals-ep/EML-EP-079"],
+      "citation": {
+        "authorityCode": "EPO-MAILBOX-LIST",
+        "edition": "2025-02",
+        "part": "general",
+        "locator": "EPO Full list of communications notified via Mailbox (1 Feb 2025), DOCCODE 1230",
+        "url": "https://link.epo.org/web/myepo-services/interact/en-full-list-of-communications-notified-electronically-via-mailbox.pdf"
+      },
+      "migratedFrom": [3530]
+    },
+    {
+      "id": "EP-PAT-0078",
+      "source": "EPO",
+      "signalKind": "formNumber",
+      "precedence": "documentCode",
+      "matchMode": "exact",
+      "value": "1507",
+      "scope": {
+        "offices": ["EP"],
+        "ipTypes": ["PATENT"]
+      },
+      "effective": {
+        "from": "1900-01-01"
+      },
+      "actionTypeCode": "ACTION.COMMUNICATION_REGARDING_TRANSMISSION_OF_THE_EUROPEAN_SEARCH_REPORT_RULE_61_63",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "fixtures": ["email/EP/email-signals-ep/EML-EP-080"],
+      "citation": {
+        "authorityCode": "EPO-MAILBOX-LIST",
+        "edition": "2025-02",
+        "part": "general",
+        "locator": "EPO Full list of communications notified via Mailbox (1 Feb 2025), DOCCODE 1507",
+        "url": "https://link.epo.org/web/myepo-services/interact/en-full-list-of-communications-notified-electronically-via-mailbox.pdf"
+      },
+      "migratedFrom": [900]
+    },
+    {
+      "id": "EP-PAT-0079",
+      "source": "EPO",
+      "signalKind": "formNumber",
+      "precedence": "documentCode",
+      "matchMode": "exact",
+      "value": "1507N",
+      "scope": {
+        "offices": ["EP"],
+        "ipTypes": ["PATENT"]
+      },
+      "effective": {
+        "from": "1900-01-01"
+      },
+      "actionTypeCode": "ACTION.COMMUNICATION_TRANSMISSION_EUROPEAN_SEARCH_REPORT_EPO_FORM_1507N",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "fixtures": ["email/EP/email-signals-ep/EML-EP-081"],
+      "migratedFrom": [3500]
+    },
+    {
+      "id": "EP-PAT-0080",
+      "source": "EPO",
+      "signalKind": "formNumber",
+      "precedence": "documentCode",
+      "matchMode": "exact",
+      "value": "2001L",
+      "scope": {
+        "offices": ["EP"],
+        "ipTypes": ["PATENT"]
+      },
+      "effective": {
+        "from": "1900-01-01"
+      },
+      "actionTypeCode": "ACTION.COMMUNICATION_PURSUANT_TO_ARTICLE_105B_1_AND_RULE_95_2",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "fixtures": ["email/EP/email-signals-ep/EML-EP-082"],
+      "citation": {
+        "authorityCode": "EPO-MAILBOX-LIST",
+        "edition": "2025-02",
+        "part": "general",
+        "locator": "EPO Full list of communications notified via Mailbox (1 Feb 2025), DOCCODE 2001L",
+        "url": "https://link.epo.org/web/myepo-services/interact/en-full-list-of-communications-notified-electronically-via-mailbox.pdf"
+      },
+      "migratedFrom": [3483]
+    },
+    {
+      "id": "EP-PAT-0081",
+      "source": "EPO",
+      "signalKind": "formNumber",
+      "precedence": "documentCode",
+      "matchMode": "exact",
+      "value": "2002",
+      "scope": {
+        "offices": ["EP"],
+        "ipTypes": ["PATENT"]
+      },
+      "effective": {
+        "from": "1900-01-01"
+      },
+      "actionTypeCode": "ACTION.COMMUNICATION_UNDER_RULE_164_2_A",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "fixtures": ["email/EP/email-signals-ep/EML-EP-083"],
+      "citation": {
+        "authorityCode": "EPO-MAILBOX-LIST",
+        "edition": "2025-02",
+        "part": "general",
+        "locator": "EPO Full list of communications notified via Mailbox (1 Feb 2025), DOCCODE 2002",
+        "url": "https://link.epo.org/web/myepo-services/interact/en-full-list-of-communications-notified-electronically-via-mailbox.pdf"
+      },
+      "migratedFrom": [3537]
+    },
+    {
+      "id": "EP-PAT-0082",
+      "source": "EPO",
+      "signalKind": "formNumber",
+      "precedence": "documentCode",
+      "matchMode": "exact",
+      "value": "2004",
+      "scope": {
+        "offices": ["EP"],
+        "ipTypes": ["PATENT"]
+      },
+      "effective": {
+        "from": "1900-01-01"
+      },
+      "actionTypeCode": "ACTION.ANNEX_TO_EPO_FORM_2004_COMMUNICATION_PURSUANT_TO_RULE_71_3",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "fixtures": ["email/EP/email-signals-ep/EML-EP-084"],
+      "citation": {
+        "authorityCode": "EPO-MAILBOX-LIST",
+        "edition": "2025-02",
+        "part": "general",
+        "locator": "EPO Full list of communications notified via Mailbox (1 Feb 2025), DOCCODE 2004",
+        "url": "https://link.epo.org/web/myepo-services/interact/en-full-list-of-communications-notified-electronically-via-mailbox.pdf"
+      }
+    },
+    {
+      "id": "EP-PAT-0083",
+      "source": "EPO",
+      "signalKind": "formNumber",
+      "precedence": "documentCode",
+      "matchMode": "exact",
+      "value": "2004G",
+      "scope": {
+        "offices": ["EP"],
+        "ipTypes": ["PATENT"]
+      },
+      "effective": {
+        "from": "1900-01-01"
+      },
+      "actionTypeCode": "ACTION.ANNEX_TO_EPO_FORM_2004_COMMUNICATION_PURSUANT_TO_RULE_71_3",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "fixtures": ["email/EP/email-signals-ep/EML-EP-085"],
+      "citation": {
+        "authorityCode": "EPO-MAILBOX-LIST",
+        "edition": "2025-02",
+        "part": "general",
+        "locator": "EPO Full list of communications notified via Mailbox (1 Feb 2025), DOCCODE 2004G",
+        "url": "https://link.epo.org/web/myepo-services/interact/en-full-list-of-communications-notified-electronically-via-mailbox.pdf"
+      }
+    },
+    {
+      "id": "EP-PAT-0084",
+      "source": "EPO",
+      "signalKind": "formNumber",
+      "precedence": "documentCode",
+      "matchMode": "exact",
+      "value": "2007",
+      "scope": {
+        "offices": ["EP"],
+        "ipTypes": ["PATENT"]
+      },
+      "effective": {
+        "from": "1900-01-01"
+      },
+      "actionTypeCode": "ACTION.DECISION_TO_REFUSE_APPLICATION",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "fixtures": ["email/EP/email-signals-ep/EML-EP-086"],
+      "citation": {
+        "authorityCode": "EPO-MAILBOX-LIST",
+        "edition": "2025-02",
+        "part": "general",
+        "locator": "EPO Full list of communications notified via Mailbox (1 Feb 2025), DOCCODE 2007",
+        "url": "https://link.epo.org/web/myepo-services/interact/en-full-list-of-communications-notified-electronically-via-mailbox.pdf"
+      }
+    },
+    {
+      "id": "EP-PAT-0085",
+      "source": "EPO",
+      "signalKind": "formNumber",
+      "precedence": "documentCode",
+      "matchMode": "exact",
+      "value": "2007A",
+      "scope": {
+        "offices": ["EP"],
+        "ipTypes": ["PATENT"]
+      },
+      "effective": {
+        "from": "1900-01-01"
+      },
+      "actionTypeCode": "ACTION.DECISION_TO_REFUSE_EUROPEAN_PATENT_APPLICATION_PURSUANT_TO_ARTICLE_97_2_EPO_FORM_2007A",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "fixtures": ["email/EP/email-signals-ep/EML-EP-087"],
+      "citation": {
+        "authorityCode": "EPO-MAILBOX-LIST",
+        "edition": "2025-02",
+        "part": "general",
+        "locator": "EPO Full list of communications notified via Mailbox (1 Feb 2025), DOCCODE 2007A",
+        "url": "https://link.epo.org/web/myepo-services/interact/en-full-list-of-communications-notified-electronically-via-mailbox.pdf"
+      },
+      "migratedFrom": [4047]
+    },
+    {
+      "id": "EP-PAT-0086",
+      "source": "EPO",
+      "signalKind": "formNumber",
+      "precedence": "documentCode",
+      "matchMode": "exact",
+      "value": "2010",
+      "scope": {
+        "offices": ["EP"],
+        "ipTypes": ["PATENT"]
+      },
+      "effective": {
+        "from": "1900-01-01"
+      },
+      "actionTypeCode": "ACTION.DECISION_TO_ALLOW_FURTHER_PROCESSING_RECEIVED",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "fixtures": ["email/EP/email-signals-ep/EML-EP-088"],
+      "citation": {
+        "authorityCode": "EPO-MAILBOX-LIST",
+        "edition": "2025-02",
+        "part": "general",
+        "locator": "EPO Full list of communications notified via Mailbox (1 Feb 2025), DOCCODE 2010",
+        "url": "https://link.epo.org/web/myepo-services/interact/en-full-list-of-communications-notified-electronically-via-mailbox.pdf"
+      },
+      "migratedFrom": [2521]
+    },
+    {
+      "id": "EP-PAT-0087",
+      "source": "EPO",
+      "signalKind": "formNumber",
+      "precedence": "documentCode",
+      "matchMode": "exact",
+      "value": "2014",
+      "scope": {
+        "offices": ["EP"],
+        "ipTypes": ["PATENT"]
+      },
+      "effective": {
+        "from": "1900-01-01"
+      },
+      "actionTypeCode": "ACTION.DECISION_TO_ALLOW_THE_REQUEST_FOR_RE_ESTABLISHMENT_OF_RIGHTS_R_136_4",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "fixtures": ["email/EP/email-signals-ep/EML-EP-089"],
+      "citation": {
+        "authorityCode": "EPO-MAILBOX-LIST",
+        "edition": "2025-02",
+        "part": "general",
+        "locator": "EPO Full list of communications notified via Mailbox (1 Feb 2025), DOCCODE 2014",
+        "url": "https://link.epo.org/web/myepo-services/interact/en-full-list-of-communications-notified-electronically-via-mailbox.pdf"
+      },
+      "migratedFrom": [3539]
+    },
+    {
+      "id": "EP-PAT-0088",
+      "source": "EPO",
+      "signalKind": "formNumber",
+      "precedence": "documentCode",
+      "matchMode": "exact",
+      "value": "2015C",
+      "scope": {
+        "offices": ["EP"],
+        "ipTypes": ["PATENT"]
+      },
+      "effective": {
+        "from": "1900-01-01"
+      },
+      "actionTypeCode": "ACTION.NOTING_OF_LOSS_OF_RIGHTS_PURSUANT_TO_RULE_112_1_EPC_EPO_FORM_2015C",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "fixtures": ["email/EP/email-signals-ep/EML-EP-090"],
+      "citation": {
+        "authorityCode": "EPO-MAILBOX-LIST",
+        "edition": "2025-02",
+        "part": "general",
+        "locator": "EPO Full list of communications notified via Mailbox (1 Feb 2025), DOCCODE 2015C",
+        "url": "https://link.epo.org/web/myepo-services/interact/en-full-list-of-communications-notified-electronically-via-mailbox.pdf"
+      },
+      "migratedFrom": [1809]
+    },
+    {
+      "id": "EP-PAT-0089",
+      "source": "EPO",
+      "signalKind": "formNumber",
+      "precedence": "documentCode",
+      "matchMode": "exact",
+      "value": "2017A",
+      "scope": {
+        "offices": ["EP"],
+        "ipTypes": ["PATENT"]
+      },
+      "effective": {
+        "from": "1900-01-01"
+      },
+      "actionTypeCode": "ACTION.INVITATION_TO_CORRECT_DEFICIENCIES_R_135_1",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "fixtures": ["email/EP/email-signals-ep/EML-EP-091"],
+      "citation": {
+        "authorityCode": "EPO-MAILBOX-LIST",
+        "edition": "2025-02",
+        "part": "general",
+        "locator": "EPO Full list of communications notified via Mailbox (1 Feb 2025), DOCCODE 2017A",
+        "url": "https://link.epo.org/web/myepo-services/interact/en-full-list-of-communications-notified-electronically-via-mailbox.pdf"
+      },
+      "migratedFrom": [3534]
+    },
+    {
+      "id": "EP-PAT-0090",
+      "source": "EPO",
+      "signalKind": "formNumber",
+      "precedence": "documentCode",
+      "matchMode": "exact",
+      "value": "2022",
+      "scope": {
+        "offices": ["EP"],
+        "ipTypes": ["PATENT"]
+      },
+      "effective": {
+        "from": "1900-01-01"
+      },
+      "actionTypeCode": "ACTION.COMMUNICATION_PURSUANT_TO_RULE_114_2",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "fixtures": ["email/EP/email-signals-ep/EML-EP-092"],
+      "citation": {
+        "authorityCode": "EPO-MAILBOX-LIST",
+        "edition": "2025-02",
+        "part": "general",
+        "locator": "EPO Full list of communications notified via Mailbox (1 Feb 2025), DOCCODE 2022",
+        "url": "https://link.epo.org/web/myepo-services/interact/en-full-list-of-communications-notified-electronically-via-mailbox.pdf"
+      },
+      "migratedFrom": [3485]
+    },
+    {
+      "id": "EP-PAT-0091",
+      "source": "EPO",
+      "signalKind": "formNumber",
+      "precedence": "documentCode",
+      "matchMode": "exact",
+      "value": "2039",
+      "scope": {
+        "offices": ["EP"],
+        "ipTypes": ["PATENT"]
+      },
+      "effective": {
+        "from": "1900-01-01"
+      },
+      "actionTypeCode": "ACTION.CANCELLATION_OF_PUBLISHED_SEARCH_REPORT",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "fixtures": ["email/EP/email-signals-ep/EML-EP-093"],
+      "citation": {
+        "authorityCode": "EPO-MAILBOX-LIST",
+        "edition": "2025-02",
+        "part": "general",
+        "locator": "EPO Full list of communications notified via Mailbox (1 Feb 2025), DOCCODE 2039",
+        "url": "https://link.epo.org/web/myepo-services/interact/en-full-list-of-communications-notified-electronically-via-mailbox.pdf"
+      },
+      "migratedFrom": [3471]
+    },
+    {
+      "id": "EP-PAT-0092",
+      "source": "EPO",
+      "signalKind": "formNumber",
+      "precedence": "documentCode",
+      "matchMode": "exact",
+      "value": "2050",
+      "scope": {
+        "offices": ["EP"],
+        "ipTypes": ["PATENT"]
+      },
+      "effective": {
+        "from": "1900-01-01"
+      },
+      "actionTypeCode": "ACTION.REFUSAL_OF_REQUEST_FOR_CORRECTION_AFTER_GRANT",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "fixtures": ["email/EP/email-signals-ep/EML-EP-094"],
+      "citation": {
+        "authorityCode": "EPO-MAILBOX-LIST",
+        "edition": "2025-02",
+        "part": "general",
+        "locator": "EPO Full list of communications notified via Mailbox (1 Feb 2025), DOCCODE 2050",
+        "url": "https://link.epo.org/web/myepo-services/interact/en-full-list-of-communications-notified-electronically-via-mailbox.pdf"
+      },
+      "migratedFrom": [3583]
+    },
+    {
+      "id": "EP-PAT-0093",
+      "source": "EPO",
+      "signalKind": "formNumber",
+      "precedence": "documentCode",
+      "matchMode": "exact",
+      "value": "2050A",
+      "scope": {
+        "offices": ["EP"],
+        "ipTypes": ["PATENT"]
+      },
+      "effective": {
+        "from": "1900-01-01"
+      },
+      "actionTypeCode": "ACTION.COMMUNICATION_CONCERNING_REQUEST_FOR_AMENDMENT_APPLICATION_2S",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "fixtures": ["email/EP/email-signals-ep/EML-EP-095"],
+      "citation": {
+        "authorityCode": "EPO-MAILBOX-LIST",
+        "edition": "2025-02",
+        "part": "general",
+        "locator": "EPO Full list of communications notified via Mailbox (1 Feb 2025), DOCCODE 2050A",
+        "url": "https://link.epo.org/web/myepo-services/interact/en-full-list-of-communications-notified-electronically-via-mailbox.pdf"
+      },
+      "migratedFrom": [3501]
+    },
+    {
+      "id": "EP-PAT-0094",
+      "source": "EPO",
+      "signalKind": "formNumber",
+      "precedence": "documentCode",
+      "matchMode": "exact",
+      "value": "2050AO",
+      "scope": {
+        "offices": ["EP"],
+        "ipTypes": ["PATENT"]
+      },
+      "effective": {
+        "from": "1900-01-01"
+      },
+      "actionTypeCode": "ACTION.COMM_CONCERNING_REQUEST_FOR_CORRECTION_OF_ERRORS_IN_DOCUMENTS_FILED_WITH_THE_EPO_EPO_27CA864B",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "fixtures": ["email/EP/email-signals-ep/EML-EP-096"],
+      "citation": {
+        "authorityCode": "EPO-MAILBOX-LIST",
+        "edition": "2025-02",
+        "part": "general",
+        "locator": "EPO Full list of communications notified via Mailbox (1 Feb 2025), DOCCODE 2050AO",
+        "url": "https://link.epo.org/web/myepo-services/interact/en-full-list-of-communications-notified-electronically-via-mailbox.pdf"
+      },
+      "migratedFrom": [4057]
+    },
+    {
+      "id": "EP-PAT-0095",
+      "source": "EPO",
+      "signalKind": "formNumber",
+      "precedence": "documentCode",
+      "matchMode": "exact",
+      "value": "2050B",
+      "scope": {
+        "offices": ["EP"],
+        "ipTypes": ["PATENT"]
+      },
+      "effective": {
+        "from": "1900-01-01"
+      },
+      "actionTypeCode": "ACTION.REFUSAL_OF_REQUEST_FOR_CORRECTION_AFTER_GRANT",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "fixtures": ["email/EP/email-signals-ep/EML-EP-097"],
+      "citation": {
+        "authorityCode": "EPO-MAILBOX-LIST",
+        "edition": "2025-02",
+        "part": "general",
+        "locator": "EPO Full list of communications notified via Mailbox (1 Feb 2025), DOCCODE 2050B",
+        "url": "https://link.epo.org/web/myepo-services/interact/en-full-list-of-communications-notified-electronically-via-mailbox.pdf"
+      },
+      "migratedFrom": [3583]
+    },
+    {
+      "id": "EP-PAT-0096",
+      "source": "EPO",
+      "signalKind": "formNumber",
+      "precedence": "documentCode",
+      "matchMode": "exact",
+      "value": "2050BO",
+      "scope": {
+        "offices": ["EP"],
+        "ipTypes": ["PATENT"]
+      },
+      "effective": {
+        "from": "1900-01-01"
+      },
+      "actionTypeCode": "ACTION.COMM_REQ_TO_CORRECT_DOCUMENT_ERRORS_AFTER_PATENT_MAINTAINED_IN_AMENDED_FORM_EPO_FORM_2050BO",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "fixtures": ["email/EP/email-signals-ep/EML-EP-098"],
+      "citation": {
+        "authorityCode": "EPO-MAILBOX-LIST",
+        "edition": "2025-02",
+        "part": "general",
+        "locator": "EPO Full list of communications notified via Mailbox (1 Feb 2025), DOCCODE 2050BO",
+        "url": "https://link.epo.org/web/myepo-services/interact/en-full-list-of-communications-notified-electronically-via-mailbox.pdf"
+      },
+      "migratedFrom": [4048]
+    },
+    {
+      "id": "EP-PAT-0097",
+      "source": "EPO",
+      "signalKind": "formNumber",
+      "precedence": "documentCode",
+      "matchMode": "exact",
+      "value": "2052",
+      "scope": {
+        "offices": ["EP"],
+        "ipTypes": ["PATENT"]
+      },
+      "effective": {
+        "from": "1900-01-01"
+      },
+      "actionTypeCode": "ACTION.CORRECTION_OF_A_DECISION_UNDER_RULE_140_2052",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "fixtures": ["email/EP/email-signals-ep/EML-EP-099"],
+      "citation": {
+        "authorityCode": "EPO-MAILBOX-LIST",
+        "edition": "2025-02",
+        "part": "general",
+        "locator": "EPO Full list of communications notified via Mailbox (1 Feb 2025), DOCCODE 2052",
+        "url": "https://link.epo.org/web/myepo-services/interact/en-full-list-of-communications-notified-electronically-via-mailbox.pdf"
+      },
+      "migratedFrom": [3511]
+    },
+    {
+      "id": "EP-PAT-0098",
+      "source": "EPO",
+      "signalKind": "formNumber",
+      "precedence": "documentCode",
+      "matchMode": "exact",
+      "value": "2053A",
+      "scope": {
+        "offices": ["EP"],
+        "ipTypes": ["PATENT"]
+      },
+      "effective": {
+        "from": "1900-01-01"
+      },
+      "actionTypeCode": "ACTION.COMMUNICATION_CONCERNING_REQUEST_FOR_CORRECTION_UNDER_RULE_140",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "fixtures": ["email/EP/email-signals-ep/EML-EP-100"],
+      "citation": {
+        "authorityCode": "EPO-MAILBOX-LIST",
+        "edition": "2025-02",
+        "part": "general",
+        "locator": "EPO Full list of communications notified via Mailbox (1 Feb 2025), DOCCODE 2053A",
+        "url": "https://link.epo.org/web/myepo-services/interact/en-full-list-of-communications-notified-electronically-via-mailbox.pdf"
+      },
+      "migratedFrom": [3502]
+    },
+    {
+      "id": "EP-PAT-0099",
+      "source": "EPO",
+      "signalKind": "formNumber",
+      "precedence": "documentCode",
+      "matchMode": "exact",
+      "value": "2053BO",
+      "scope": {
+        "offices": ["EP"],
+        "ipTypes": ["PATENT"]
+      },
+      "effective": {
+        "from": "1900-01-01"
+      },
+      "actionTypeCode": "ACTION.DECISION_REFUSING_REQ_FOR_CORR_OF_TEXT_OF_PATENT_MAINTAINED_IN_AMENDED_FORM_EPO_FORM_2053BO",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "fixtures": ["email/EP/email-signals-ep/EML-EP-101"],
+      "citation": {
+        "authorityCode": "EPO-MAILBOX-LIST",
+        "edition": "2025-02",
+        "part": "general",
+        "locator": "EPO Full list of communications notified via Mailbox (1 Feb 2025), DOCCODE 2053BO",
+        "url": "https://link.epo.org/web/myepo-services/interact/en-full-list-of-communications-notified-electronically-via-mailbox.pdf"
+      },
+      "migratedFrom": [4053]
+    },
+    {
+      "id": "EP-PAT-0100",
+      "source": "EPO",
+      "signalKind": "formNumber",
+      "precedence": "documentCode",
+      "matchMode": "exact",
+      "value": "2054",
+      "scope": {
+        "offices": ["EP"],
+        "ipTypes": ["PATENT"]
+      },
+      "effective": {
+        "from": "1900-01-01"
+      },
+      "actionTypeCode": "ACTION.COMMUNICATION_CONCERNING_CORRECTIONS_OF_THE_PATENT_SPECIFICATION_RECEIVED",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "fixtures": ["email/EP/email-signals-ep/EML-EP-102"],
+      "citation": {
+        "authorityCode": "EPO-MAILBOX-LIST",
+        "edition": "2025-02",
+        "part": "general",
+        "locator": "EPO Full list of communications notified via Mailbox (1 Feb 2025), DOCCODE 2054",
+        "url": "https://link.epo.org/web/myepo-services/interact/en-full-list-of-communications-notified-electronically-via-mailbox.pdf"
+      },
+      "migratedFrom": [2525]
+    },
+    {
+      "id": "EP-PAT-0101",
+      "source": "EPO",
+      "signalKind": "formNumber",
+      "precedence": "documentCode",
+      "matchMode": "exact",
+      "value": "2056",
+      "scope": {
+        "offices": ["EP"],
+        "ipTypes": ["PATENT"]
+      },
+      "effective": {
+        "from": "1900-01-01"
+      },
+      "actionTypeCode": "ACTION.ANNEX_TO_EPO_FORM_2004_COMMUNICATION_PURSUANT_TO_RULE_71_3",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "fixtures": ["email/EP/email-signals-ep/EML-EP-103"],
+      "citation": {
+        "authorityCode": "EPO-MAILBOX-LIST",
+        "edition": "2025-02",
+        "part": "general",
+        "locator": "EPO Full list of communications notified via Mailbox (1 Feb 2025), DOCCODE 2056",
+        "url": "https://link.epo.org/web/myepo-services/interact/en-full-list-of-communications-notified-electronically-via-mailbox.pdf"
+      },
+      "migratedFrom": [3468]
+    },
+    {
+      "id": "EP-PAT-0102",
+      "source": "EPO",
+      "signalKind": "formNumber",
+      "precedence": "documentCode",
+      "matchMode": "exact",
+      "value": "2061",
+      "scope": {
+        "offices": ["EP"],
+        "ipTypes": ["PATENT"]
+      },
+      "effective": {
+        "from": "1900-01-01"
+      },
+      "actionTypeCode": "ACTION.DECISION_TO_REFUSE_THE_EUROPEAN_PATENT_APPLICATION_ART_97_2_EPC_EPO_FORM_2061",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "fixtures": ["email/EP/email-signals-ep/EML-EP-104"],
+      "citation": {
+        "authorityCode": "EPO-MAILBOX-LIST",
+        "edition": "2025-02",
+        "part": "general",
+        "locator": "EPO Full list of communications notified via Mailbox (1 Feb 2025), DOCCODE 2061",
+        "url": "https://link.epo.org/web/myepo-services/interact/en-full-list-of-communications-notified-electronically-via-mailbox.pdf"
+      },
+      "migratedFrom": [4046]
+    },
+    {
+      "id": "EP-PAT-0103",
+      "source": "EPO",
+      "signalKind": "formNumber",
+      "precedence": "documentCode",
+      "matchMode": "exact",
+      "value": "2062C",
+      "scope": {
+        "offices": ["EP"],
+        "ipTypes": ["PATENT"]
+      },
+      "effective": {
+        "from": "1900-01-01"
+      },
+      "actionTypeCode": "ACTION.RECTIFICATION_TO_THE_DESIGNATION_OF_THE_INVENTOR_UNDER_RULE_21",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "fixtures": ["email/EP/email-signals-ep/EML-EP-105"],
+      "citation": {
+        "authorityCode": "EPO-MAILBOX-LIST",
+        "edition": "2025-02",
+        "part": "general",
+        "locator": "EPO Full list of communications notified via Mailbox (1 Feb 2025), DOCCODE 2062C",
+        "url": "https://link.epo.org/web/myepo-services/interact/en-full-list-of-communications-notified-electronically-via-mailbox.pdf"
+      },
+      "migratedFrom": [3582]
+    },
+    {
+      "id": "EP-PAT-0104",
+      "source": "EPO",
+      "signalKind": "formNumber",
+      "precedence": "documentCode",
+      "matchMode": "exact",
+      "value": "2062P",
+      "scope": {
+        "offices": ["EP"],
+        "ipTypes": ["PATENT"]
+      },
+      "effective": {
+        "from": "1900-01-01"
+      },
+      "actionTypeCode": "ACTION.CORRECTION_OF_PUBLICATION_ERRORS_IN_THE_EUROPEAN_PATENT_SPECIFICATION",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "fixtures": ["email/EP/email-signals-ep/EML-EP-106"],
+      "citation": {
+        "authorityCode": "EPO-MAILBOX-LIST",
+        "edition": "2025-02",
+        "part": "general",
+        "locator": "EPO Full list of communications notified via Mailbox (1 Feb 2025), DOCCODE 2062P",
+        "url": "https://link.epo.org/web/myepo-services/interact/en-full-list-of-communications-notified-electronically-via-mailbox.pdf"
+      },
+      "migratedFrom": [3515]
+    },
+    {
+      "id": "EP-PAT-0105",
+      "source": "EPO",
+      "signalKind": "formNumber",
+      "precedence": "documentCode",
+      "matchMode": "exact",
+      "value": "2077",
+      "scope": {
+        "offices": ["EP"],
+        "ipTypes": ["PATENT"]
+      },
+      "effective": {
+        "from": "1900-01-01"
+      },
+      "actionTypeCode": "ACTION.ACKNOWLEDGEMENT_OF_WITHDRAWAL_OF_THE_EUROPEAN_PATENT_APPLICATION",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "fixtures": ["email/EP/email-signals-ep/EML-EP-107"],
+      "citation": {
+        "authorityCode": "EPO-MAILBOX-LIST",
+        "edition": "2025-02",
+        "part": "general",
+        "locator": "EPO Full list of communications notified via Mailbox (1 Feb 2025), DOCCODE 2077",
+        "url": "https://link.epo.org/web/myepo-services/interact/en-full-list-of-communications-notified-electronically-via-mailbox.pdf"
+      },
+      "migratedFrom": [3465]
+    },
+    {
+      "id": "EP-PAT-0106",
+      "source": "EPO",
+      "signalKind": "formNumber",
+      "precedence": "documentCode",
+      "matchMode": "exact",
+      "value": "2079",
+      "scope": {
+        "offices": ["EP"],
+        "ipTypes": ["PATENT"]
+      },
+      "effective": {
+        "from": "1900-01-01"
+      },
+      "actionTypeCode": "ACTION.SURRENDER_OF_THE_EUROPEAN_PATENT_EPO_FORM_2079",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "fixtures": ["email/EP/email-signals-ep/EML-EP-108"],
+      "citation": {
+        "authorityCode": "EPO-MAILBOX-LIST",
+        "edition": "2025-02",
+        "part": "general",
+        "locator": "EPO Full list of communications notified via Mailbox (1 Feb 2025), DOCCODE 2079",
+        "url": "https://link.epo.org/web/myepo-services/interact/en-full-list-of-communications-notified-electronically-via-mailbox.pdf"
+      },
+      "migratedFrom": [3591]
+    },
+    {
+      "id": "EP-PAT-0107",
+      "source": "EPO",
+      "signalKind": "formNumber",
+      "precedence": "documentCode",
+      "matchMode": "exact",
+      "value": "2093",
+      "scope": {
+        "offices": ["EP"],
+        "ipTypes": ["PATENT"]
+      },
+      "effective": {
+        "from": "1900-01-01"
+      },
+      "actionTypeCode": "ACTION.INVITATION_UNDER_ARTICLE_94_3_TO_FILE_OBSERVATIONS",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "fixtures": ["email/EP/email-signals-ep/EML-EP-109"],
+      "citation": {
+        "authorityCode": "EPO-MAILBOX-LIST",
+        "edition": "2025-02",
+        "part": "general",
+        "locator": "EPO Full list of communications notified via Mailbox (1 Feb 2025), DOCCODE 2093",
+        "url": "https://link.epo.org/web/myepo-services/interact/en-full-list-of-communications-notified-electronically-via-mailbox.pdf"
+      },
+      "migratedFrom": [3559]
+    },
+    {
+      "id": "EP-PAT-0108",
+      "source": "EPO",
+      "signalKind": "formNumber",
+      "precedence": "documentCode",
+      "matchMode": "exact",
+      "value": "2093A",
+      "scope": {
+        "offices": ["EP"],
+        "ipTypes": ["PATENT"]
+      },
+      "effective": {
+        "from": "1900-01-01"
+      },
+      "actionTypeCode": "ACTION.INVITATION_TO_FILE_TRANSLATIONS_OF_THE_CLAIMS_AS_COMMUNICATED_UNDER_RULE_71_3",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "fixtures": ["email/EP/email-signals-ep/EML-EP-110"],
+      "citation": {
+        "authorityCode": "EPO-MAILBOX-LIST",
+        "edition": "2025-02",
+        "part": "general",
+        "locator": "EPO Full list of communications notified via Mailbox (1 Feb 2025), DOCCODE 2093A",
+        "url": "https://link.epo.org/web/myepo-services/interact/en-full-list-of-communications-notified-electronically-via-mailbox.pdf"
+      },
+      "migratedFrom": [3552]
+    },
+    {
+      "id": "EP-PAT-0109",
+      "source": "EPO",
+      "signalKind": "formNumber",
+      "precedence": "documentCode",
+      "matchMode": "exact",
+      "value": "2094",
+      "scope": {
+        "offices": ["EP"],
+        "ipTypes": ["PATENT"]
+      },
+      "effective": {
+        "from": "1900-01-01"
+      },
+      "actionTypeCode": "ACTION.COMMUNICATION_IN_RESPONSE_TO_A_REQUEST_TO_CORRECT_OR_AMEND_APPLICATION_DOCUMENTS",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "fixtures": ["email/EP/email-signals-ep/EML-EP-111"],
+      "citation": {
+        "authorityCode": "EPO-MAILBOX-LIST",
+        "edition": "2025-02",
+        "part": "general",
+        "locator": "EPO Full list of communications notified via Mailbox (1 Feb 2025), DOCCODE 2094",
+        "url": "https://link.epo.org/web/myepo-services/interact/en-full-list-of-communications-notified-electronically-via-mailbox.pdf"
+      },
+      "migratedFrom": [3504]
+    },
+    {
+      "id": "EP-PAT-0110",
+      "source": "EPO",
+      "signalKind": "formNumber",
+      "precedence": "documentCode",
+      "matchMode": "exact",
+      "value": "2111",
+      "scope": {
+        "offices": ["EP"],
+        "ipTypes": ["PATENT"]
+      },
+      "effective": {
+        "from": "1900-01-01"
+      },
+      "actionTypeCode": "ACTION.CANCELLATION_OF_COMMUNICATION_UNDER_RULE_112_1",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "fixtures": ["email/EP/email-signals-ep/EML-EP-112"],
+      "citation": {
+        "authorityCode": "EPO-MAILBOX-LIST",
+        "edition": "2025-02",
+        "part": "general",
+        "locator": "EPO Full list of communications notified via Mailbox (1 Feb 2025), DOCCODE 2111",
+        "url": "https://link.epo.org/web/myepo-services/interact/en-full-list-of-communications-notified-electronically-via-mailbox.pdf"
+      },
+      "migratedFrom": [3470]
+    },
+    {
+      "id": "EP-PAT-0111",
+      "source": "EPO",
+      "signalKind": "formNumber",
+      "precedence": "documentCode",
+      "matchMode": "exact",
+      "value": "2310",
+      "scope": {
+        "offices": ["EP"],
+        "ipTypes": ["PATENT"]
+      },
+      "effective": {
+        "from": "1900-01-01"
+      },
+      "actionTypeCode": "ACTION.SUMMONS_TO_ATTEND_ORAL_PROCEEDINGS_RECEIVED_EPO_FORM_2911O_OR_2310Z",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "fixtures": ["email/EP/email-signals-ep/EML-EP-113"],
+      "citation": {
+        "authorityCode": "EPO-MAILBOX-LIST",
+        "edition": "2025-02",
+        "part": "general",
+        "locator": "EPO Full list of communications notified via Mailbox (1 Feb 2025), DOCCODE 2310",
+        "url": "https://link.epo.org/web/myepo-services/interact/en-full-list-of-communications-notified-electronically-via-mailbox.pdf"
+      }
+    },
+    {
+      "id": "EP-PAT-0112",
+      "source": "EPO",
+      "signalKind": "formNumber",
+      "precedence": "documentCode",
+      "matchMode": "exact",
+      "value": "2320",
+      "scope": {
+        "offices": ["EP"],
+        "ipTypes": ["PATENT"]
+      },
+      "effective": {
+        "from": "1900-01-01"
+      },
+      "actionTypeCode": "ACTION.REQUEST_FOR_WRITTEN_EVIDENCE_RECEIVED",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "fixtures": ["email/EP/email-signals-ep/EML-EP-114"],
+      "citation": {
+        "authorityCode": "EPO-MAILBOX-LIST",
+        "edition": "2025-02",
+        "part": "general",
+        "locator": "EPO Full list of communications notified via Mailbox (1 Feb 2025), DOCCODE 2320",
+        "url": "https://link.epo.org/web/myepo-services/interact/en-full-list-of-communications-notified-electronically-via-mailbox.pdf"
+      },
+      "migratedFrom": [2469]
+    },
+    {
+      "id": "EP-PAT-0113",
+      "source": "EPO",
+      "signalKind": "formNumber",
+      "precedence": "documentCode",
+      "matchMode": "exact",
+      "value": "2327",
+      "scope": {
+        "offices": ["EP"],
+        "ipTypes": ["PATENT"]
+      },
+      "effective": {
+        "from": "1900-01-01"
+      },
+      "actionTypeCode": "ACTION.INTERLOCUTORY_DECISION_IN_OPPOSITION_PROCEEDINGS_RECEIVED",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "fixtures": ["email/EP/email-signals-ep/EML-EP-115"],
+      "citation": {
+        "authorityCode": "EPO-MAILBOX-LIST",
+        "edition": "2025-02",
+        "part": "general",
+        "locator": "EPO Full list of communications notified via Mailbox (1 Feb 2025), DOCCODE 2327",
+        "url": "https://link.epo.org/web/myepo-services/interact/en-full-list-of-communications-notified-electronically-via-mailbox.pdf"
+      },
+      "migratedFrom": [2527]
+    },
+    {
+      "id": "EP-PAT-0114",
+      "source": "EPO",
+      "signalKind": "formNumber",
+      "precedence": "documentCode",
+      "matchMode": "exact",
+      "value": "2331",
+      "scope": {
+        "offices": ["EP"],
+        "ipTypes": ["PATENT"]
+      },
+      "effective": {
+        "from": "1900-01-01"
+      },
+      "actionTypeCode": "ACTION.DECISION_REVOKING_THE_EUROPEAN_PATENT_ART_101_3_B_EPC_EPO_FORM_2331",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "fixtures": ["email/EP/email-signals-ep/EML-EP-116"],
+      "citation": {
+        "authorityCode": "EPO-MAILBOX-LIST",
+        "edition": "2025-02",
+        "part": "general",
+        "locator": "EPO Full list of communications notified via Mailbox (1 Feb 2025), DOCCODE 2331",
+        "url": "https://link.epo.org/web/myepo-services/interact/en-full-list-of-communications-notified-electronically-via-mailbox.pdf"
+      },
+      "migratedFrom": [4056]
+    },
+    {
+      "id": "EP-PAT-0115",
+      "source": "EPO",
+      "signalKind": "formNumber",
+      "precedence": "documentCode",
+      "matchMode": "exact",
+      "value": "2333O",
+      "scope": {
+        "offices": ["EP"],
+        "ipTypes": ["PATENT"]
+      },
+      "effective": {
+        "from": "1900-01-01"
+      },
+      "actionTypeCode": "ACTION.DECISION_REVOKING_THE_EUROPEAN_PATENT_R_82_2_AND_3_EPC_EPO_FORM_2333O",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "fixtures": ["email/EP/email-signals-ep/EML-EP-117"],
+      "citation": {
+        "authorityCode": "EPO-MAILBOX-LIST",
+        "edition": "2025-02",
+        "part": "general",
+        "locator": "EPO Full list of communications notified via Mailbox (1 Feb 2025), DOCCODE 2333O",
+        "url": "https://link.epo.org/web/myepo-services/interact/en-full-list-of-communications-notified-electronically-via-mailbox.pdf"
+      },
+      "migratedFrom": [4054]
+    },
+    {
+      "id": "EP-PAT-0116",
+      "source": "EPO",
+      "signalKind": "formNumber",
+      "precedence": "documentCode",
+      "matchMode": "exact",
+      "value": "2345",
+      "scope": {
+        "offices": ["EP"],
+        "ipTypes": ["PATENT"]
+      },
+      "effective": {
+        "from": "1900-01-01"
+      },
+      "actionTypeCode": "ACTION.DECISION_REVOKING_THE_EUROPEAN_PATENT_ART_101_2_EPC_EPO_FORM_2345",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "fixtures": ["email/EP/email-signals-ep/EML-EP-118"],
+      "citation": {
+        "authorityCode": "EPO-MAILBOX-LIST",
+        "edition": "2025-02",
+        "part": "general",
+        "locator": "EPO Full list of communications notified via Mailbox (1 Feb 2025), DOCCODE 2345",
+        "url": "https://link.epo.org/web/myepo-services/interact/en-full-list-of-communications-notified-electronically-via-mailbox.pdf"
+      },
+      "migratedFrom": [4055]
+    },
+    {
+      "id": "EP-PAT-0117",
+      "source": "EPO",
+      "signalKind": "formNumber",
+      "precedence": "documentCode",
+      "matchMode": "exact",
+      "value": "2384A",
+      "scope": {
+        "offices": ["EP"],
+        "ipTypes": ["PATENT"]
+      },
+      "effective": {
+        "from": "1900-01-01"
+      },
+      "actionTypeCode": "ACTION.NOTING_OF_LOSS_OF_RIGHTS_PURSUANT_TO_RULE_112_1_EPC_EPO_FORM_2384A",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "fixtures": ["email/EP/email-signals-ep/EML-EP-119"],
+      "citation": {
+        "authorityCode": "EPO-MAILBOX-LIST",
+        "edition": "2025-02",
+        "part": "general",
+        "locator": "EPO Full list of communications notified via Mailbox (1 Feb 2025), DOCCODE 2384A",
+        "url": "https://link.epo.org/web/myepo-services/interact/en-full-list-of-communications-notified-electronically-via-mailbox.pdf"
+      },
+      "migratedFrom": [3908]
+    },
+    {
+      "id": "EP-PAT-0118",
+      "source": "EPO",
+      "signalKind": "formNumber",
+      "precedence": "documentCode",
+      "matchMode": "exact",
+      "value": "2388V",
+      "scope": {
+        "offices": ["EP"],
+        "ipTypes": ["PATENT"]
+      },
+      "effective": {
+        "from": "1900-01-01"
+      },
+      "actionTypeCode": "ACTION.DECISION_TO_REVOKE_THE_EP_PATENT_PURSUANT_TO_ARTICLE_105B_2_AND_RULE_95_1_EPC_EPO_FORM_2388V",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "fixtures": ["email/EP/email-signals-ep/EML-EP-120"],
+      "citation": {
+        "authorityCode": "EPO-MAILBOX-LIST",
+        "edition": "2025-02",
+        "part": "general",
+        "locator": "EPO Full list of communications notified via Mailbox (1 Feb 2025), DOCCODE 2388V",
+        "url": "https://link.epo.org/web/myepo-services/interact/en-full-list-of-communications-notified-electronically-via-mailbox.pdf"
+      },
+      "migratedFrom": [4049]
+    },
+    {
+      "id": "EP-PAT-0119",
+      "source": "EPO",
+      "signalKind": "formNumber",
+      "precedence": "documentCode",
+      "matchMode": "exact",
+      "value": "2502B",
+      "scope": {
+        "offices": ["EP"],
+        "ipTypes": ["PATENT"]
+      },
+      "effective": {
+        "from": "1900-01-01"
+      },
+      "actionTypeCode": "ACTION.INVITATION_TO_GIVE_NOTICE_OF_APPOINTMENT_OF_A_PROFESSIONAL_REPRESENTATIVE",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "fixtures": ["email/EP/email-signals-ep/EML-EP-121"],
+      "citation": {
+        "authorityCode": "EPO-MAILBOX-LIST",
+        "edition": "2025-02",
+        "part": "general",
+        "locator": "EPO Full list of communications notified via Mailbox (1 Feb 2025), DOCCODE 2502B",
+        "url": "https://link.epo.org/web/myepo-services/interact/en-full-list-of-communications-notified-electronically-via-mailbox.pdf"
+      },
+      "migratedFrom": [3553]
+    },
+    {
+      "id": "EP-PAT-0120",
+      "source": "EPO",
+      "signalKind": "formNumber",
+      "precedence": "documentCode",
+      "matchMode": "exact",
+      "value": "2532G",
+      "scope": {
+        "offices": ["EP"],
+        "ipTypes": ["PATENT"]
+      },
+      "effective": {
+        "from": "1900-01-01"
+      },
+      "actionTypeCode": "ACTION.COMMUNICATION_TO_FILE_A_TRANSLATION_OF_THE_EARLIER_APPLICATION_R_53_3_EPO_FORM_2532G",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "fixtures": ["email/EP/email-signals-ep/EML-EP-122"],
+      "citation": {
+        "authorityCode": "EPO-MAILBOX-LIST",
+        "edition": "2025-02",
+        "part": "general",
+        "locator": "EPO Full list of communications notified via Mailbox (1 Feb 2025), DOCCODE 2532G",
+        "url": "https://link.epo.org/web/myepo-services/interact/en-full-list-of-communications-notified-electronically-via-mailbox.pdf"
+      },
+      "migratedFrom": [3509]
+    },
+    {
+      "id": "EP-PAT-0121",
+      "source": "EPO",
+      "signalKind": "formNumber",
+      "precedence": "documentCode",
+      "matchMode": "exact",
+      "value": "2561",
+      "scope": {
+        "offices": ["EP"],
+        "ipTypes": ["PATENT"]
+      },
+      "effective": {
+        "from": "1900-01-01"
+      },
+      "actionTypeCode": "ACTION.NOTING_OF_LOSS_OF_RIGHTS_PURSUANT_TO_RULE_112_1_EPC_EPO_FORM_2561",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "fixtures": ["email/EP/email-signals-ep/EML-EP-123"],
+      "citation": {
+        "authorityCode": "EPO-MAILBOX-LIST",
+        "edition": "2025-02",
+        "part": "general",
+        "locator": "EPO Full list of communications notified via Mailbox (1 Feb 2025), DOCCODE 2561",
+        "url": "https://link.epo.org/web/myepo-services/interact/en-full-list-of-communications-notified-electronically-via-mailbox.pdf"
+      },
+      "migratedFrom": [3573]
+    },
+    {
+      "id": "EP-PAT-0122",
+      "source": "EPO",
+      "signalKind": "formNumber",
+      "precedence": "documentCode",
+      "matchMode": "exact",
+      "value": "2569",
+      "scope": {
+        "offices": ["EP"],
+        "ipTypes": ["PATENT"]
+      },
+      "effective": {
+        "from": "1900-01-01"
+      },
+      "actionTypeCode": "ACTION.DEFICIENCIES_CONCERNING_THE_REQUEST_FOR_ACCELERATED_PROSECUTION_PACE",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "fixtures": ["email/EP/email-signals-ep/EML-EP-124"],
+      "citation": {
+        "authorityCode": "EPO-MAILBOX-LIST",
+        "edition": "2025-02",
+        "part": "general",
+        "locator": "EPO Full list of communications notified via Mailbox (1 Feb 2025), DOCCODE 2569",
+        "url": "https://link.epo.org/web/myepo-services/interact/en-full-list-of-communications-notified-electronically-via-mailbox.pdf"
+      },
+      "migratedFrom": [3526]
+    },
+    {
+      "id": "EP-PAT-0123",
+      "source": "EPO",
+      "signalKind": "formNumber",
+      "precedence": "documentCode",
+      "matchMode": "exact",
+      "value": "2593",
+      "scope": {
+        "offices": ["EP"],
+        "ipTypes": ["PATENT"]
+      },
+      "effective": {
+        "from": "1900-01-01"
+      },
+      "actionTypeCode": "ACTION.NOTING_OF_LOSS_OF_RIGHTS_PURSUANT_TO_RULE_112_1_EPC_EPO_FORM_2593",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "fixtures": ["email/EP/email-signals-ep/EML-EP-125"],
+      "citation": {
+        "authorityCode": "EPO-MAILBOX-LIST",
+        "edition": "2025-02",
+        "part": "general",
+        "locator": "EPO Full list of communications notified via Mailbox (1 Feb 2025), DOCCODE 2593",
+        "url": "https://link.epo.org/web/myepo-services/interact/en-full-list-of-communications-notified-electronically-via-mailbox.pdf"
+      },
+      "migratedFrom": [3574]
+    },
+    {
+      "id": "EP-PAT-0124",
+      "source": "EPO",
+      "signalKind": "formNumber",
+      "precedence": "documentCode",
+      "matchMode": "exact",
+      "value": "2594",
+      "scope": {
+        "offices": ["EP"],
+        "ipTypes": ["PATENT"]
+      },
+      "effective": {
+        "from": "1900-01-01"
+      },
+      "actionTypeCode": "ACTION.NOTING_OF_LOSS_OF_RIGHTS_PURSUANT_TO_RULE_112_1_EPC_EPO_FORM_2594",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "fixtures": ["email/EP/email-signals-ep/EML-EP-126"],
+      "citation": {
+        "authorityCode": "EPO-MAILBOX-LIST",
+        "edition": "2025-02",
+        "part": "general",
+        "locator": "EPO Full list of communications notified via Mailbox (1 Feb 2025), DOCCODE 2594",
+        "url": "https://link.epo.org/web/myepo-services/interact/en-full-list-of-communications-notified-electronically-via-mailbox.pdf"
+      },
+      "migratedFrom": [3575]
+    },
+    {
+      "id": "EP-PAT-0125",
+      "source": "EPO",
+      "signalKind": "formNumber",
+      "precedence": "documentCode",
+      "matchMode": "exact",
+      "value": "2597",
+      "scope": {
+        "offices": ["EP"],
+        "ipTypes": ["PATENT"]
+      },
+      "effective": {
+        "from": "1900-01-01"
+      },
+      "actionTypeCode": "ACTION.COMMUNICATION_CONFIRMING_WITHDRAWAL_FROM_REPRESENTATION",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "fixtures": ["email/EP/email-signals-ep/EML-EP-127"],
+      "citation": {
+        "authorityCode": "EPO-MAILBOX-LIST",
+        "edition": "2025-02",
+        "part": "general",
+        "locator": "EPO Full list of communications notified via Mailbox (1 Feb 2025), DOCCODE 2597",
+        "url": "https://link.epo.org/web/myepo-services/interact/en-full-list-of-communications-notified-electronically-via-mailbox.pdf"
+      },
+      "migratedFrom": [3478]
+    },
+    {
+      "id": "EP-PAT-0126",
+      "source": "EPO",
+      "signalKind": "formNumber",
+      "precedence": "documentCode",
+      "matchMode": "exact",
+      "value": "2598",
+      "scope": {
+        "offices": ["EP"],
+        "ipTypes": ["PATENT"]
+      },
+      "effective": {
+        "from": "1900-01-01"
+      },
+      "actionTypeCode": "ACTION.COMMUNICATION_IN_RESPONSE_TO_CORRECT_OR_AMEND_APPLICATION_DOCUMENTS_RECEIVED",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "fixtures": ["email/EP/email-signals-ep/EML-EP-128"],
+      "citation": {
+        "authorityCode": "EPO-MAILBOX-LIST",
+        "edition": "2025-02",
+        "part": "general",
+        "locator": "EPO Full list of communications notified via Mailbox (1 Feb 2025), DOCCODE 2598",
+        "url": "https://link.epo.org/web/myepo-services/interact/en-full-list-of-communications-notified-electronically-via-mailbox.pdf"
+      },
+      "migratedFrom": [2529]
+    },
+    {
+      "id": "EP-PAT-0127",
+      "source": "EPO",
+      "signalKind": "formNumber",
+      "precedence": "documentCode",
+      "matchMode": "exact",
+      "value": "2710",
+      "scope": {
+        "offices": ["EP"],
+        "ipTypes": ["PATENT"]
+      },
+      "effective": {
+        "from": "1900-01-01"
+      },
+      "actionTypeCode": "ACTION.RECTIFICATION_ART_109_1",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "fixtures": ["email/EP/email-signals-ep/EML-EP-129"],
+      "citation": {
+        "authorityCode": "EPO-MAILBOX-LIST",
+        "edition": "2025-02",
+        "part": "general",
+        "locator": "EPO Full list of communications notified via Mailbox (1 Feb 2025), DOCCODE 2710",
+        "url": "https://link.epo.org/web/myepo-services/interact/en-full-list-of-communications-notified-electronically-via-mailbox.pdf"
+      },
+      "migratedFrom": [3581]
+    },
+    {
+      "id": "EP-PAT-0128",
+      "source": "EPO",
+      "signalKind": "formNumber",
+      "precedence": "documentCode",
+      "matchMode": "exact",
+      "value": "2904",
+      "scope": {
+        "offices": ["EP"],
+        "ipTypes": ["PATENT"]
+      },
+      "effective": {
+        "from": "1900-01-01"
+      },
+      "actionTypeCode": "ACTION.INVITATION_TO_PROVIDE_INFORMATION_ON_PRIOR_ART_PURSUANT_TO_ARTICLE_124_AND_RULE_141",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "fixtures": ["email/EP/email-signals-ep/EML-EP-130"],
+      "citation": {
+        "authorityCode": "EPO-MAILBOX-LIST",
+        "edition": "2025-02",
+        "part": "general",
+        "locator": "EPO Full list of communications notified via Mailbox (1 Feb 2025), DOCCODE 2904",
+        "url": "https://link.epo.org/web/myepo-services/interact/en-full-list-of-communications-notified-electronically-via-mailbox.pdf"
+      },
+      "migratedFrom": [3556]
+    },
+    {
+      "id": "EP-PAT-0129",
+      "source": "EPO",
+      "signalKind": "formNumber",
+      "precedence": "documentCode",
+      "matchMode": "exact",
+      "value": "1507.3",
+      "scope": {
+        "offices": ["EP"],
+        "ipTypes": ["PATENT"]
+      },
+      "effective": {
+        "from": "1900-01-01"
+      },
+      "actionTypeCode": "ACTION.COMMUNICATION_PARTIAL_SEARCH_REPORT_EPO_FORM_1507_3",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "fixtures": ["email/EP/email-signals-ep/EML-EP-131"],
+      "migratedFrom": [3475]
+    },
+    {
+      "id": "EP-PAT-0130",
+      "source": "EPO",
+      "signalKind": "formNumber",
+      "precedence": "documentCode",
+      "matchMode": "exact",
+      "value": "3011-1",
+      "scope": {
+        "offices": ["EP"],
+        "ipTypes": ["PATENT"]
+      },
+      "effective": {
+        "from": "1900-01-01"
+      },
+      "actionTypeCode": "ACTION.SUMMONS_TO_ATTEND_ORAL_PROCEEDINGS_RECEIVED_EPO_FORM_3011_1_OR_3011_2",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "fixtures": ["email/EP/email-signals-ep/EML-EP-132"],
+      "citation": {
+        "authorityCode": "EPO-MAILBOX-LIST",
+        "edition": "2025-02",
+        "part": "general",
+        "locator": "EPO Full list of communications notified via Mailbox (1 Feb 2025), DOCCODE 3011-1",
+        "url": "https://link.epo.org/web/myepo-services/interact/en-full-list-of-communications-notified-electronically-via-mailbox.pdf"
+      }
+    },
+    {
+      "id": "EP-PAT-0131",
+      "source": "EPO",
+      "signalKind": "formNumber",
+      "precedence": "documentCode",
+      "matchMode": "exact",
+      "value": "3011.1",
+      "scope": {
+        "offices": ["EP"],
+        "ipTypes": ["PATENT"]
+      },
+      "effective": {
+        "from": "1900-01-01"
+      },
+      "actionTypeCode": "ACTION.SUMMONS_TO_ATTEND_ORAL_PROCEEDINGS_RECEIVED_EPO_FORM_3011_1_OR_3011_2",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "fixtures": ["email/EP/email-signals-ep/EML-EP-133"],
+      "migratedFrom": [4038]
+    },
+    {
+      "id": "EP-PAT-0132",
+      "source": "EPO",
+      "signalKind": "formNumber",
+      "precedence": "documentCode",
+      "matchMode": "exact",
+      "value": "3011.2",
+      "scope": {
+        "offices": ["EP"],
+        "ipTypes": ["PATENT"]
+      },
+      "effective": {
+        "from": "1900-01-01"
+      },
+      "actionTypeCode": "ACTION.SUMMONS_TO_ATTEND_ORAL_PROCEEDINGS_RECEIVED_EPO_FORM_3011_1_OR_3011_2",
+      "baseDate": "documentDate",
+      "maxTrust": "yellow",
+      "fixtures": ["email/EP/email-signals-ep/EML-EP-134"]
+    }
+  ]
+}

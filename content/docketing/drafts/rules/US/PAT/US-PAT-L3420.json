@@ -1,0 +1,97 @@
+{
+  "schemaVersion": "1.0",
+  "domain": "Docketing",
+  "ruleKey": "US-PAT-L3420",
+  "version": 1,
+  "title": "Confirm Payment of Application Filing Fees (migrated legacy rule 3420)",
+  "description": "Draft - not counsel-verified. Migrated by task 203 from the legacy rules listed in migratedFrom; codes are proposals and every roll is new content.",
+  "ruleType": "DeadlineFamily",
+  "assurance": "migrated-draft",
+  "migratedFrom": [
+    3420
+  ],
+  "migrationConfidence": "medium",
+  "gaps": [
+    "MG-08",
+    "MS-15"
+  ],
+  "effective": {
+    "from": "1900-01-01"
+  },
+  "governingDate": {
+    "kind": "actionBaseDate"
+  },
+  "scope": {
+    "offices": [
+      "US"
+    ],
+    "ipTypes": [
+      "PATENT"
+    ]
+  },
+  "match": {
+    "trigger": "ACTION.REQUEST_FOR_COVID_19_PATENT_APPLICATION_PROGRAM_FILED",
+    "tests": [
+      {
+        "attr": "asset.filingType.code",
+        "test": "in",
+        "values": [
+          "US-PAT-PROV"
+        ]
+      },
+      {
+        "attr": "asset.filingType.code",
+        "test": "in",
+        "values": [
+          "US-PAT-PROV"
+        ]
+      },
+      {
+        "attr": "asset.dates.filing",
+        "test": "isNull",
+        "value": false
+      }
+    ]
+  },
+  "hitPolicy": "Unique",
+  "slot": "US-PAT-L3420",
+  "members": [
+    {
+      "key": "due",
+      "taskType": "TASK.CONFIRM_PAYMENT_OF_APPLICATION_FILING_FEES",
+      "class": "Mandatory",
+      "closureGroup": "MAIN",
+      "closeMode": "confirm",
+      "activation": {
+        "on": "trigger"
+      },
+      "gate": "Auto",
+      "formula": [
+        {
+          "op": "anchor",
+          "kind": "assetDate",
+          "fact": "asset.dates.filing"
+        },
+        {
+          "op": "plus",
+          "period": "P1Y"
+        },
+        {
+          "op": "roll",
+          "mode": "forward",
+          "calendar": "USPTO"
+        }
+      ],
+      "terminal": true
+    }
+  ],
+  "closureGroups": [
+    {
+      "code": "MAIN",
+      "policy": "each",
+      "closeGate": "Confirm",
+      "inferred": true
+    }
+  ],
+  "sources": []
+}

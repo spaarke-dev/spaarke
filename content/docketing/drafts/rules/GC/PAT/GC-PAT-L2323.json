@@ -1,0 +1,74 @@
+{
+  "schemaVersion": "1.0",
+  "domain": "Docketing",
+  "ruleKey": "GC-PAT-L2323",
+  "version": 1,
+  "title": "File Articles of Incorporation (migrated legacy rule 2323)",
+  "description": "Draft - not counsel-verified. Migrated by task 203 from the legacy rules listed in migratedFrom; codes are proposals and every roll is new content.",
+  "ruleType": "DeadlineFamily",
+  "assurance": "migrated-draft",
+  "migratedFrom": [2323],
+  "migrationConfidence": "low",
+  "gaps": ["MG-01", "MG-03", "MG-07", "MG-08", "MG-17", "MS-07", "MS-15"],
+  "effective": {
+    "from": "1900-01-01"
+  },
+  "governingDate": {
+    "kind": "assetDate",
+    "fact": "asset.dates.filing"
+  },
+  "scope": {
+    "offices": ["GC"],
+    "ipTypes": ["PATENT"]
+  },
+  "match": {
+    "trigger": "ASSET.FILING.RECORDED",
+    "tests": [
+      {
+        "attr": "asset.filingType.code",
+        "test": "in",
+        "values": ["XX-PAT-APP", "XX-PAT-NP"]
+      }
+    ]
+  },
+  "hitPolicy": "Unique",
+  "slot": "GC-PAT-L2323",
+  "members": [
+    {
+      "key": "due",
+      "taskType": "TASK.FILE_ARTICLES_OF_INCORPORATION",
+      "class": "Mandatory",
+      "closureGroup": "MAIN",
+      "closeMode": "confirm",
+      "activation": {
+        "on": "trigger"
+      },
+      "gate": "Auto",
+      "formula": [
+        {
+          "op": "anchor",
+          "kind": "assetDate",
+          "fact": "asset.dates.filing"
+        },
+        {
+          "op": "plus",
+          "period": "P3M"
+        },
+        {
+          "op": "roll",
+          "mode": "none"
+        }
+      ],
+      "terminal": true
+    }
+  ],
+  "closureGroups": [
+    {
+      "code": "MAIN",
+      "policy": "each",
+      "closeGate": "Confirm",
+      "inferred": true
+    }
+  ],
+  "sources": []
+}

@@ -1,0 +1,17 @@
+{
+  "list": "ip-family-purposes",
+  "description": "The agreed R1 purpose keys of a CreateFamilyMembers outcome (open item U-08, agreed with ip-module-r1). A rule naming another purpose fails the publish-stage content check in scripts/ci/rules-content-check.ps1 (step 'purposes'). Adding a code is one data change here, agreed with ip-module-r1. Same shape as the IP reference exports (rows[].sprk_code) so the file can move beside them when the IP module publishes the list.",
+  "contentVersion": "r1",
+  "rows": [
+    { "sprk_code": "paris-filing" },
+    { "sprk_code": "pct-national-entry" },
+    { "sprk_code": "pct-regional-entry" },
+    { "sprk_code": "ep-validation" },
+    { "sprk_code": "unitary-effect" },
+    { "sprk_code": "madrid-designation" },
+    { "sprk_code": "hague-designation" },
+    { "sprk_code": "divisional" },
+    { "sprk_code": "continuation" },
+    { "sprk_code": "continuation-in-part" }
+  ]
+}

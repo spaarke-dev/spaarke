@@ -129,6 +129,7 @@ import { XrmDataverseClient } from '../../../../Spaarke.UI.Components/src/servic
 import { OOB_MODAL_SIZES } from '../../../../Spaarke.UI.Components/src/utils/adapters/oobModalSizes';
 import { getXrm } from '../../../../Spaarke.UI.Components/src/utils/xrmContext';
 import { formatDateOnly, parseDueDate } from '../../../../Spaarke.UI.Components/src/utils/dateLocal';
+import { EVENT_TYPE_OPTIONS_QUERY } from '../../utils/eventTypeOptionsQuery';
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Configuration — the sprk_gridconfiguration record id that drives the grid.
@@ -567,13 +568,8 @@ const CalendarWorkspaceLayout: React.FC<ICalendarWorkspaceLayoutProps> = ({ init
         // GUID column = sprk_eventtype_refid; the lookup FIELD on sprk_event
         // is also sprk_eventtype_ref (resolved via the OData annotated value
         // `_sprk_eventtype_ref_value`).
-        const result = await xrm.WebApi.retrieveMultipleRecords(
-          'sprk_eventtype_ref',
-          '?$select=sprk_eventtype_refid,sprk_name' +
-            '&$filter=statecode eq 0' +
-            '&$orderby=sprk_name asc' +
-            '&$top=200'
-        );
+        // Rules engine Q-301-1: the hand-maintained types only (EVENT_TYPE_OPTIONS_QUERY): a rules catalog row is never offered.
+        const result = await xrm.WebApi.retrieveMultipleRecords('sprk_eventtype_ref', EVENT_TYPE_OPTIONS_QUERY);
         if (cancelled) return;
         /* eslint-disable @typescript-eslint/no-explicit-any */
         const types: IEventTypeOption[] = (result.entities || [])

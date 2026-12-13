@@ -10,6 +10,8 @@
 #   - a ledger with no BFF start line, a missing ledger, a malformed budget -> exit 2 (no data is not a pass)
 #   - per-test hosts a test-class constructor built (start "-", stop naming the test) -> charged to that class, exit 1
 #   - the ledger's start- or stop-line column order changes -> the format pin below fails
+#   - a pattern the shell expanded (one argument per file) -> every file counted, none written to (#4046);
+#     a file named twice counts once against MinLedgerFiles; a stray argument naming no file -> exit 2
 # Must-not-fire controls: within budget -> exit 0; under budget -> exit 0 and "Can be lowered"; slim hosts and
 # hosts of no class never fail; a class-fixture host (start and stop outside every test), a host never stopped and a
 # 4-column stop line stay with no class; the checked-in budget accepts a ledger of exactly its own counts.
@@ -67,6 +69,17 @@ BeforeAll {
         $out = & $script:Pwsh -NoProfile -File $script:Script -LedgerPath $Ledger -BudgetPath $Budget -MinLedgerFiles $MinLedgerFiles 2>&1 | Out-String
         [pscustomobject]@{ Exit = $LASTEXITCODE; Output = $out }
     }
+
+    # As the nightly step calls it: in-process, with a quoted pattern the script resolves itself. Invoke-Compare cannot
+    # show that on Linux and macOS: there pwsh expands a wildcard in a native command's arguments, variables included,
+    # so the child gets one argument per match (#4046). An encoded command carries no wildcard for the shell to see.
+    function Invoke-CompareInProcess([string] $Pattern, [string] $Budget) {
+        $q = { param($s) "'" + ($s -replace "'", "''") + "'" }
+        $cmd = "& $(& $q $script:Script) -LedgerPath $(& $q $Pattern) -BudgetPath $(& $q $Budget); exit `$LASTEXITCODE"
+        $encoded = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($cmd))
+        $out = & $script:Pwsh -NoProfile -EncodedCommand $encoded 2>&1 | Out-String
+        [pscustomobject]@{ Exit = $LASTEXITCODE; Output = $out }
+    }
 }
 
 Describe 'Compare-TestHostBudget' {
@@ -113,9 +126,41 @@ Describe 'Compare-TestHostBudget' {
             $l2 = Join-Path $TestDrive 'l2.tsv'
             New-Ledger $l1 @{ $script:A = 2 }
             New-Ledger $l2 @{ $script:A = 2 }
-            $r = Invoke-Compare (Join-Path $TestDrive 'l?.tsv') $script:Budget
+            $r = Invoke-CompareInProcess (Join-Path $TestDrive 'l?.tsv') $script:Budget
             $r.Exit | Should -Be 1
             $r.Output | Should -Match '4 hosts, budget 3'
+            $r.Output | Should -Match 'from 2 ledger file\(s\)'
+        }
+
+        It 'adds up every file of a pattern the shell expanded into one argument per file (bash; pwsh on Linux), and writes into none of them' {
+            New-Budget $script:Budget @{ $script:A = 3 }
+            $l1 = Join-Path $TestDrive 'e1.tsv'
+            $l2 = Join-Path $TestDrive 'e2.tsv'
+            New-Ledger $l1 @{ $script:A = 2 }
+            New-Ledger $l2 @{ $script:A = 2 }
+            $before = Get-FileHash -LiteralPath $l2
+            # An array reaches a native command as one argument per element: -LedgerPath e1.tsv e2.tsv
+            $r = Invoke-Compare @($l1, $l2) $script:Budget -MinLedgerFiles 2
+            $r.Exit | Should -Be 1
+            $r.Output | Should -Match '4 hosts, budget 3'
+            $r.Output | Should -Match 'from 2 ledger file\(s\)'
+            (Get-FileHash -LiteralPath $l2).Hash | Should -Be $before.Hash
+        }
+
+        It 'counts a file named twice once, so it cannot stand in for a shard that left no ledger' {
+            New-Budget $script:Budget @{ $script:A = 3 }
+            New-Ledger $script:Ledger @{ $script:A = 2 }
+            $r = Invoke-Compare @($script:Ledger, $script:Ledger) $script:Budget -MinLedgerFiles 2
+            $r.Exit | Should -Be 2
+            $r.Output | Should -Match 'expected at least 2 ledger file\(s\), found 1'
+        }
+
+        It 'exits 2 on a stray argument that names no ledger file' {
+            New-Budget $script:Budget @{ $script:A = 3 }
+            New-Ledger $script:Ledger @{ $script:A = 2 }
+            $r = Invoke-Compare @($script:Ledger, (Join-Path $TestDrive 'no-such-ledger.tsv')) $script:Budget
+            $r.Exit | Should -Be 2
+            $r.Output | Should -Match 'no ledger file matches'
         }
 
         It 'charges per-test hosts a test-class constructor built (start outside a test, stop naming it) to that class' {

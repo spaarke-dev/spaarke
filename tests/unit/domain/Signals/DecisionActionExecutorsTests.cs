@@ -971,7 +971,7 @@ public class DecisionActionExecutorsTests
 
     /// <summary>070's executor, built only so the adapter can be constructed; these tests never run it.</summary>
     private static BudgetInquiryExecutor Inquiry() =>
-        new(new FakeUserClient(), Owner().Object,
+        new(new FakeUserClient(),
             new InquiryEmailSender(null!, new HttpContextAccessor()), new HttpContextAccessor(), NullLogger<BudgetInquiryExecutor>.Instance);
 
     [Fact]
@@ -1732,7 +1732,7 @@ public class DecisionActionExecutorsTests
         var user = new FakeUserClient();
         var appOnly = new Mock<IFieldMappingDataverseService>(MockBehavior.Strict);
         var inquiry = new BudgetInquiryExecutor(
-            user, Owner().Object, new InquiryEmailSender(null!, new HttpContextAccessor()), new HttpContextAccessor(),
+            user, new InquiryEmailSender(null!, new HttpContextAccessor()), new HttpContextAccessor(),
             NullLogger<BudgetInquiryExecutor>.Instance);
         var executor = new BudgetInquiryActionExecutor(inquiry);
         var request = Request(new() { ["to"] = to, ["subject"] = "s", ["body"] = "b", ["outsideFirm"] = FirmId.ToString("D") });
@@ -1837,7 +1837,7 @@ public class DecisionActionExecutorsTests
         // seam (a sender with no communication core) is never reached.
         var user = new FakeUserClient();
         var inquiry = new BudgetInquiryExecutor(
-            user, Owner().Object, new InquiryEmailSender(null!, new HttpContextAccessor()), new HttpContextAccessor(),
+            user, new InquiryEmailSender(null!, new HttpContextAccessor()), new HttpContextAccessor(),
             NullLogger<BudgetInquiryExecutor>.Instance);
         var executor = new BudgetInquiryActionExecutor(inquiry);
         var request = Request(new()
@@ -2580,7 +2580,7 @@ public class DecisionActionExecutorsTests
     public async Task BudgetInquiry_TheMatterTypeReadThrowing_IsACheckThatCouldNotBeRun_NoServiceRequestCreated()
     {
         var user = new FakeUserClient { GetThrows = new TimeoutException("no answer") };
-        var inquiry = new BudgetInquiryExecutor(user, Owner().Object, new InquiryEmailSender(null!, new HttpContextAccessor()),
+        var inquiry = new BudgetInquiryExecutor(user, new InquiryEmailSender(null!, new HttpContextAccessor()),
             new HttpContextAccessor(), NullLogger<BudgetInquiryExecutor>.Instance);
         var parameters = new Dictionary<string, string?> { ["to"] = "billing@firm.example", ["subject"] = "Budget", ["body"] = "Please confirm" };
 

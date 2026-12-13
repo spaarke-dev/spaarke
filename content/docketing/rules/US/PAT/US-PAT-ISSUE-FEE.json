@@ -1,0 +1,91 @@
+{
+  "schemaVersion": "1.0",
+  "domain": "Docketing",
+  "ruleKey": "US-PAT-ISSUE-FEE",
+  "version": 1,
+  "title": "US allowance: pay the issue fee",
+  "description": "Draft - not counsel-verified. Task 004 spike block promoted by task 205 with its sources; codes are proposals and every roll is new content. Issue fee due 3 months from the notice of allowance; the period is not extendable.",
+  "ruleType": "DeadlineFamily",
+  "assurance": "migrated-draft",
+  "migratedFrom": [104, 206, 207],
+  "migrationConfidence": "medium",
+  "gaps": ["MS-07", "MS-15"],
+  "effective": {
+    "from": "1900-01-01"
+  },
+  "governingDate": {
+    "kind": "actionBaseDate"
+  },
+  "scope": {
+    "offices": ["US"],
+    "ipTypes": ["PATENT", "DESIGN"]
+  },
+  "match": {
+    "trigger": "US.PAT.NOA.MAILED",
+    "tests": []
+  },
+  "hitPolicy": "Unique",
+  "slot": "US-PAT-ISSUE-FEE",
+  "members": [
+    {
+      "key": "payIssueFee",
+      "taskType": "PAT.ISSUE_FEE.PAY",
+      "class": "Mandatory",
+      "closureGroup": "ISSUE_FEE",
+      "closeMode": "confirm",
+      "activation": {
+        "on": "trigger"
+      },
+      "gate": "Auto",
+      "formula": [
+        {
+          "op": "anchor",
+          "kind": "actionBaseDate"
+        },
+        {
+          "op": "plus",
+          "period": "P3M"
+        },
+        {
+          "op": "roll",
+          "mode": "forward",
+          "calendar": "USPTO"
+        }
+      ],
+      "terminal": true
+    }
+  ],
+  "closureGroups": [
+    {
+      "code": "ISSUE_FEE",
+      "policy": "firstCompletes",
+      "closeGate": "Confirm",
+      "closingActions": [
+        {
+          "actionTypeCode": "US.PAT.ISSUE_FEE.PAID",
+          "closeOutcome": "Completed",
+          "target": "allOpen"
+        }
+      ]
+    }
+  ],
+  "sources": [
+    {
+      "authorityCode": "35USC151",
+      "part": "offset",
+      "member": "payIssueFee",
+      "locator": "35 U.S.C. 151(a)"
+    },
+    {
+      "authorityCode": "37CFR1.311",
+      "part": "offset",
+      "member": "payIssueFee",
+      "locator": "37 CFR 1.311(a)"
+    },
+    {
+      "authorityCode": "MPEP-1306",
+      "part": "general",
+      "locator": "MPEP 1306"
+    }
+  ]
+}

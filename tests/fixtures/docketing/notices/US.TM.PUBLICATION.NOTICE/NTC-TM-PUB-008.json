@@ -1,0 +1,78 @@
+{
+  "schemaVersion": "1.0",
+  "id": "NTC-TM-PUB-008",
+  "synthetic": true,
+  "channel": "pdfText",
+  "document": {
+    "fileName": "notice-tm-pub-008.pdf",
+    "text": "United States Patent and Trademark Office\nTrademark Correspondence\nSerial Number: 97/455,226\nMark: SUNDERLING\nNotice Date: 07/07/2026\nApplicant: Tessellate Marine Holdings Inc.\nAttorney Docket No.: MRB-2954\n\nThe trademark office tells the applicant that the application has passed examination and the mark will be advertised on 07/21/2026. Third parties then have thirty (30) days to oppose.\n\nGoods and services: Class 9: downloadable software for fleet scheduling.\n\n[scan quality: reduced; page 1 of 1]\n\nTrademark examining attorneys communicate by electronic mail; replies are filed through the electronic system."
+  },
+  "label": {
+    "kind": "positive",
+    "actionTypeCode": "US.TM.PUBLICATION.NOTICE",
+    "ipType": "TRADEMARK",
+    "office": "US",
+    "recognition": {
+      "expected": "interpreter",
+      "signals": []
+    },
+    "baseDate": {
+      "kind": "notificationDate",
+      "value": "2026-07-07",
+      "span": {
+        "part": "document",
+        "start": 123,
+        "end": 133,
+        "text": "07/07/2026"
+      }
+    },
+    "fields": [
+      {
+        "name": "publicationDate",
+        "value": "2026-07-21",
+        "span": {
+          "part": "document",
+          "start": 328,
+          "end": 338,
+          "text": "07/21/2026"
+        }
+      },
+      {
+        "name": "oppositionPeriod",
+        "value": "P30D",
+        "span": {
+          "part": "document",
+          "start": 364,
+          "end": 380,
+          "text": "thirty (30) days"
+        }
+      },
+      {
+        "name": "markText",
+        "value": "SUNDERLING",
+        "span": {
+          "part": "document",
+          "start": 99,
+          "end": 109,
+          "text": "SUNDERLING"
+        }
+      }
+    ],
+    "assetMatch": {
+      "numberKind": "serialNumber",
+      "normalised": "97455226",
+      "span": {
+        "part": "document",
+        "start": 82,
+        "end": 92,
+        "text": "97/455,226"
+      }
+    },
+    "variant": [
+      "interpreter-only",
+      "scan-pdf",
+      "numeric-date",
+      "no-code-no-title"
+    ]
+  }
+}

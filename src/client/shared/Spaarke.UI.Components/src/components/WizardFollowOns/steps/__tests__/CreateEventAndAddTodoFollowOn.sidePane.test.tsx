@@ -14,7 +14,7 @@ import { AddTodoFollowOnStep } from '../AddTodoFollowOnStep';
 import { EMPTY_EVENT_FORM } from '../../../CreateEventWizard/formTypes';
 import { EMPTY_TODO_FORM } from '../../../CreateTodoWizard/formTypes';
 import type { IDataService } from '../../../../types/serviceInterfaces';
-import { ACTIVE_CONTACT_LOOKUP_FILTERS } from '../../../LookupField/lookupFilters';
+import { ACTIVE_CONTACT_LOOKUP_FILTERS, PICKABLE_EVENT_TYPE_LOOKUP_FILTERS } from '../../../LookupField/lookupFilters';
 import { createMockNavigationService } from '../../../../__mocks__/mockNavigationService';
 
 jest.mock('../../../../services/userLookup', () => ({
@@ -71,7 +71,11 @@ describe('CreateEventFollowOnStep — side-pane lookups', () => {
       expect(last.eventTypeId).toBe(PICKED_ID);
       expect(last.eventTypeName).toBe('Hearing');
     });
-    expect(nav.openLookup).toHaveBeenCalledWith({ entityType: 'sprk_eventtype_ref' });
+    expect(nav.openLookup).toHaveBeenCalledWith({
+      entityType: 'sprk_eventtype_ref',
+      filters: PICKABLE_EVENT_TYPE_LOOKUP_FILTERS,
+      disableMru: true,
+    });
 
     nav.openLookup.mockClear();
     fireEvent.click(screen.getByRole('button', { name: 'Select Assigned To' }));

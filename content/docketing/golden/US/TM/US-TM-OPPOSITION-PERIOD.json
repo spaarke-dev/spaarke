@@ -1,0 +1,74 @@
+{
+  "schemaVersion": "rule-golden-v1",
+  "ruleKey": "US-TM-OPPOSITION-PERIOD",
+  "description": "Draft - not counsel-verified. End of the US opposition period after publication (task 207). Synthetic facts (no client data); expected dates computed by hand from the cited authority on the USPTO calendar and checked with an independent script, not with the engine.",
+  "asOf": "2026-12-08",
+  "calendarKnownAt": "2026-12-08T12:00:00Z",
+  "facts": {
+    "asset.office.st3Code": "US",
+    "asset.ipType": "TRADEMARK",
+    "asset.filingType.code": "US-TM-APP"
+  },
+  "cases": [
+    {
+      "key": "published-thirty-days",
+      "title": "Published 2027-06-01: the 30-day opposition period ends Thursday 2027-07-01",
+      "source": "15 U.S.C. 1063(a); 37 CFR 2.101(c); TMEP 1503",
+      "action": { "typeCode": "US.TM.PUBLISHED", "baseDate": "2027-06-01" },
+      "expect": {
+        "tasks": [
+          {
+            "member": "periodEnds",
+            "taskType": "TM.OPPOSITION.PERIOD.CHECK",
+            "class": "Recommended",
+            "computed": "2027-07-01",
+            "due": "2027-07-01"
+          }
+        ]
+      }
+    },
+    {
+      "key": "published-roll-independence-day",
+      "title": "Published 2027-06-04: day 30 is Sunday 2027-07-04, Independence Day observed Monday 2027-07-05, rolls to 2027-07-06",
+      "source": "15 U.S.C. 1063(a); 37 CFR 2.101(c), 2.196",
+      "action": { "typeCode": "US.TM.PUBLISHED", "baseDate": "2027-06-04" },
+      "expect": {
+        "tasks": [
+          {
+            "member": "periodEnds",
+            "taskType": "TM.OPPOSITION.PERIOD.CHECK",
+            "class": "Recommended",
+            "computed": "2027-07-04",
+            "due": "2027-07-06"
+          }
+        ]
+      }
+    },
+    {
+      "key": "madrid-designation-published",
+      "title": "A Section 66(a) extension of protection is published the same way: 30 days from 2027-06-01",
+      "source": "15 U.S.C. 1141h(a)(4), 1063(a); 37 CFR 2.101(c)",
+      "action": { "typeCode": "US.TM.PUBLISHED", "baseDate": "2027-06-01" },
+      "facts": { "asset.filingType.code": "XX-TM-MD" },
+      "expect": {
+        "tasks": [
+          {
+            "member": "periodEnds",
+            "taskType": "TM.OPPOSITION.PERIOD.CHECK",
+            "class": "Recommended",
+            "computed": "2027-07-01",
+            "due": "2027-07-01"
+          }
+        ]
+      }
+    },
+    {
+      "key": "neg-patent",
+      "title": "Not applicable: a patent right produces nothing",
+      "source": "rule US-TM-OPPOSITION-PERIOD scope (trademarks only)",
+      "action": { "typeCode": "US.TM.PUBLISHED", "baseDate": "2027-06-01" },
+      "facts": { "asset.ipType": "PATENT", "asset.filingType.code": "US-PAT-UTIL" },
+      "expect": { "tasks": [] }
+    }
+  ]
+}

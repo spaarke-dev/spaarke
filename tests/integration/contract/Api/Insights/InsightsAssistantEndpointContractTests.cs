@@ -21,6 +21,7 @@ using Sprk.Bff.Api.Configuration;
 using Sprk.Bff.Api.Models.Ai.PublicContracts;
 using Sprk.Bff.Api.Models.Insights;
 using Sprk.Bff.Api.Services.Ai.PublicContracts;
+using Sprk.Bff.Api.Tests.TestInfrastructure.SharedHost;
 using Xunit;
 
 namespace Sprk.Bff.Api.Tests.Api.Insights;
@@ -53,13 +54,16 @@ namespace Sprk.Bff.Api.Tests.Api.Insights;
 /// the facade in production. This matches the Wave E1 + E2 test pattern.
 /// </para>
 /// </remarks>
-public class InsightsAssistantEndpointContractTests : IClassFixture<InsightsAssistantEndpointTestFixture>
+public class InsightsAssistantEndpointContractTests : SharedHostTest<InsightsAssistantEndpointTestFixture>, IClassFixture<InsightsAssistantEndpointTestFixture>
 {
+    // bff-test-host-sharing-r1 task 030: one host for the class (the fixture). SharedHostTest resets the fixture's doubles before each
+    // test; the caller's identity (with or without a tenant claim) comes from a request header the fixture's test auth handler reads.
     private readonly InsightsAssistantEndpointTestFixture _fixture;
     private readonly JsonSerializerOptions _jsonOptions = new(JsonSerializerDefaults.Web);
     private const string SampleMatterSubject = "matter:11111111-2222-3333-4444-555555555555";
 
     public InsightsAssistantEndpointContractTests(InsightsAssistantEndpointTestFixture fixture)
+        : base(fixture)
     {
         _fixture = fixture;
     }
@@ -466,8 +470,37 @@ public class InsightsAssistantEndpointContractTests : IClassFixture<InsightsAssi
 /// <see cref="IInsightsAi"/> with a mock, and provides clients with / without a
 /// <c>tid</c> claim. Mirrors the <c>InsightsSearchEndpointTestFixture</c> pattern.
 /// </summary>
-public class InsightsAssistantEndpointTestFixture : WebApplicationFactory<Program>
+/// <remarks>
+/// <b>Shared-host mode</b> (bff-test-host-sharing-r1 task 030): this fixture is the one host of each class that takes it as its class
+/// fixture (<see cref="InsightsAssistantEndpointContractTests"/> and <c>InsightsAssistantEndpointStreamingContractTests</c>; xUnit
+/// builds one instance per class). Before it, each test's client came from <c>WithWebHostBuilder</c>, a new host per test, only
+/// to choose whether the fake auth handler emits a <c>tid</c> claim. The fake handler is now registered once and reads that choice
+/// from a request header (<see cref="OmitTenantClaimHeader"/>), set by the client the test asks for.
+/// <see cref="SharedHostFixture.BeginTest"/> resets what one test leaves behind: the <see cref="IInsightsAi"/> mock and the
+/// recorded access checks.
+/// </remarks>
+public class InsightsAssistantEndpointTestFixture : WebApplicationFactory<Program>, ISharedHostFixture
 {
+    /// <summary>Request header that makes the fake auth handler leave the <c>tid</c> claim out.</summary>
+    public const string OmitTenantClaimHeader = "X-Test-Omit-Tid";
+
+    private readonly Sprk.Bff.Api.Tests.Api.Ai.CallerAccessSeam _callerAccess =
+        Sprk.Bff.Api.Tests.Api.Ai.CallerAccessSeam.ReaderOfEverything();
+
+    public InsightsAssistantEndpointTestFixture()
+    {
+        SharedHost = new SharedHostFixture(GetType());
+        SharedHost.Register(InsightsAiMock.Reset);
+        SharedHost.Register(() =>
+        {
+            _callerAccess.RecordChecks.Clear();
+            _callerAccess.DocumentChecks.Clear();
+        });
+    }
+
+    /// <summary>The reset registry and overlap guard for this host.</summary>
+    public SharedHostFixture SharedHost { get; }
+
     public Mock<IInsightsAi> InsightsAiMock { get; } = new(MockBehavior.Loose);
 
     public const string TestTenantId = "00000000-0000-0000-0000-000000000def";
@@ -573,7 +606,7 @@ public class InsightsAssistantEndpointTestFixture : WebApplicationFactory<Progra
             // Task 163: the route now asks Dataverse, as the caller, for Read on the subject before the facade
             // runs. These tests cover the authorized caller (deny paths: InsightsRouteAuthorizationContractTests).
             services.RemoveAll<IAccessDataSource>();
-            services.AddSingleton<IAccessDataSource>(Sprk.Bff.Api.Tests.Api.Ai.CallerAccessSeam.ReaderOfEverything());
+            services.AddSingleton<IAccessDataSource>(_callerAccess);
 
             services.RemoveAll<IHostedService>();
 
@@ -581,6 +614,22 @@ public class InsightsAssistantEndpointTestFixture : WebApplicationFactory<Progra
             dataverseMock.Setup(d => d.TestConnectionAsync()).ReturnsAsync(true);
             services.RemoveAll<IDataverseService>();
             services.AddSingleton(dataverseMock.Object);
+
+            // The fake caller, registered once for the shared host (it was added per test by WithWebHostBuilder). Whether the
+            // token carries a tid claim is read from the request (OmitTenantClaimHeader), so one host serves every client.
+            services.AddAuthentication(options =>
+            {
+                options.DefaultAuthenticateScheme = InsightsAssistantTenantFakeAuthHandler.SchemeName;
+                options.DefaultChallengeScheme = InsightsAssistantTenantFakeAuthHandler.SchemeName;
+            })
+            .AddScheme<AuthenticationSchemeOptions, InsightsAssistantTenantFakeAuthHandler>(
+                InsightsAssistantTenantFakeAuthHandler.SchemeName, _ => { });
+
+            services.PostConfigure<Microsoft.AspNetCore.Authentication.AuthenticationOptions>(options =>
+            {
+                options.DefaultAuthenticateScheme = InsightsAssistantTenantFakeAuthHandler.SchemeName;
+                options.DefaultChallengeScheme = InsightsAssistantTenantFakeAuthHandler.SchemeName;
+            });
         });
     }
 
@@ -590,29 +639,12 @@ public class InsightsAssistantEndpointTestFixture : WebApplicationFactory<Progra
 
     private HttpClient CreateClientWithTid(bool includeTid, bool includeAuth)
     {
-        var factory = this.WithWebHostBuilder(builder =>
+        var client = CreateClient(new WebApplicationFactoryClientOptions { AllowAutoRedirect = false });
+
+        if (!includeTid)
         {
-            builder.ConfigureTestServices(services =>
-            {
-                services.AddSingleton(new InsightsAssistantAuthOptions(includeTid));
-
-                services.AddAuthentication(options =>
-                {
-                    options.DefaultAuthenticateScheme = InsightsAssistantTenantFakeAuthHandler.SchemeName;
-                    options.DefaultChallengeScheme = InsightsAssistantTenantFakeAuthHandler.SchemeName;
-                })
-                .AddScheme<AuthenticationSchemeOptions, InsightsAssistantTenantFakeAuthHandler>(
-                    InsightsAssistantTenantFakeAuthHandler.SchemeName, _ => { });
-
-                services.PostConfigure<Microsoft.AspNetCore.Authentication.AuthenticationOptions>(options =>
-                {
-                    options.DefaultAuthenticateScheme = InsightsAssistantTenantFakeAuthHandler.SchemeName;
-                    options.DefaultChallengeScheme = InsightsAssistantTenantFakeAuthHandler.SchemeName;
-                });
-            });
-        });
-
-        var client = factory.CreateClient(new WebApplicationFactoryClientOptions { AllowAutoRedirect = false });
+            client.DefaultRequestHeaders.Add(OmitTenantClaimHeader, "true");
+        }
 
         if (includeAuth)
         {
@@ -624,25 +656,16 @@ public class InsightsAssistantEndpointTestFixture : WebApplicationFactory<Progra
     }
 }
 
-internal sealed class InsightsAssistantAuthOptions
-{
-    public bool IncludeTid { get; }
-    public InsightsAssistantAuthOptions(bool includeTid) => IncludeTid = includeTid;
-}
-
 internal sealed class InsightsAssistantTenantFakeAuthHandler : AuthenticationHandler<AuthenticationSchemeOptions>
 {
     public const string SchemeName = "InsightsAssistantTenantFakeAuth";
-    private readonly InsightsAssistantAuthOptions _opts;
 
     public InsightsAssistantTenantFakeAuthHandler(
         IOptionsMonitor<AuthenticationSchemeOptions> options,
         ILoggerFactory logger,
-        UrlEncoder encoder,
-        InsightsAssistantAuthOptions opts)
+        UrlEncoder encoder)
         : base(options, logger, encoder)
     {
-        _opts = opts;
     }
 
     protected override Task<AuthenticateResult> HandleAuthenticateAsync()
@@ -662,7 +685,7 @@ internal sealed class InsightsAssistantTenantFakeAuthHandler : AuthenticationHan
             new("name", "Insights Assistant Test User"),
         };
 
-        if (_opts.IncludeTid)
+        if (!Request.Headers.ContainsKey(InsightsAssistantEndpointTestFixture.OmitTenantClaimHeader))
         {
             claims.Add(new Claim("tid", InsightsAssistantEndpointTestFixture.TestTenantId));
         }

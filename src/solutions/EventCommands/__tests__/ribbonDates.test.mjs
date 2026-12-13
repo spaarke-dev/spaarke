@@ -19,6 +19,7 @@ function xrmDouble() {
   return {
     updates,
     WebApi: {
+      retrieveRecord: () => Promise.resolve({ statuscode: 659490001 }), // the open-status guard reads the saved status
       updateRecord: (entity, id, data) => {
         updates.push({ entity, id, data });
         return Promise.resolve({ id });
@@ -74,44 +75,18 @@ function formDouble(values) {
   };
 }
 
-test('complete dialog result "YYYY-MM-DD" is set as that LOCAL day', async () => {
+// Complete now sends no date (the server records the completing user's local day - EventCompletionDate) and Reschedule
+// opens a dialog instead of prompt() (ribbonServerCommands.test.mjs pins both calls). What stays a client date concern:
+// the reschedule dialog is prefilled with the due date as the FORM shows it - the local day, not the UTC one.
+test('the reschedule dialog receives the due date as the form shows it (local day)', async () => {
   const xrm = xrmDouble();
-  const { Spaarke } = loadRibbon(xrm, LATE_EVENING);
-  const form = formDouble({});
-  Spaarke.Event._executeComplete(form, '2026-10-02', null);
-  const d = form.set.sprk_completeddate;
-  assert.deepEqual([d.getFullYear(), d.getMonth(), d.getDate()], [2026, 9, 2]);
-});
-
-test('complete without a dialog date sets TODAY in local time', () => {
-  const xrm = xrmDouble();
-  const { Spaarke } = loadRibbon(xrm, LATE_EVENING);
-  const form = formDouble({});
-  Spaarke.Event._executeComplete(form, '', null);
-  const d = form.set.sprk_completeddate;
-  assert.deepEqual([d.getFullYear(), d.getMonth(), d.getDate()], [2026, 9, 5]);
-});
-
-test('the complete dialog receives the due date as the form shows it (local day)', () => {
-  const xrm = xrmDouble();
-  const { Spaarke } = loadRibbon(xrm, LATE_EVENING);
-  // A Date Only attribute's getValue() is that day at LOCAL midnight.
-  Spaarke.Event.CompleteEvent(formDouble({ sprk_duedate: new Date(2026, 9, 2) }));
-  const url = xrm.updates.find(u => u.dialogUrl).dialogUrl;
-  assert.match(url, /dueDate=2026-10-02(&|$)/);
-});
-
-test('reschedule: the typed YYYY-MM-DD is set as that LOCAL day; the prompt is prefilled with the local day', () => {
-  const xrm = xrmDouble();
-  let prefill;
-  xrm.__prompt = (_msg, def) => {
-    prefill = def;
-    return '2026-10-20';
+  xrm.Navigation.navigateTo = page => {
+    xrm.updates.push({ dialogData: JSON.parse(page.data) });
+    return Promise.resolve();
   };
-  const { Spaarke } = loadRibbon(xrm, LATE_EVENING);
-  const form = formDouble({ sprk_duedate: new Date(2026, 9, 2) });
-  Spaarke.Event.RescheduleEvent(form);
-  assert.equal(prefill, '2026-10-02');
-  const d = form.set.sprk_duedate;
-  assert.deepEqual([d.getFullYear(), d.getMonth(), d.getDate()], [2026, 9, 20]);
+  const { Spaarke } = loadRibbon(xrm, LATE_EVENING, { sessionStorage: { getItem: () => null, setItem() {}, removeItem() {} } });
+  const form = formDouble({ sprk_duedate: new Date(2026, 9, 2) }); // a Date Only getValue() is that day at LOCAL midnight
+  await Spaarke.Event.RescheduleEvent(form);
+  assert.equal(xrm.updates.find(u => u.dialogData).dialogData.dueDate, '2026-10-02');
+  assert.equal(xrm.updates.filter(u => u.data).length, 0, 'nothing written');
 });

@@ -1,0 +1,37 @@
+{
+  "schemaVersion": "1.0",
+  "domain": "Docketing",
+  "ruleKey": "US-DES-HAGUE-REFUSAL-WINDOW",
+  "version": 1,
+  "title": "Hague designation of the US: refusal window",
+  "description": "Schema example only. Draft - not counsel-verified. A Watch whose period is a per-Contracting-Party parameter; it closes silently on the statement of grant, or lapses.",
+  "ruleType": "Watch",
+  "assurance": "authored-draft",
+  "effective": { "from": "2015-05-13" },
+  "governingDate": { "kind": "actionBaseDate" },
+  "scope": { "offices": ["US"], "ipTypes": ["DESIGN"] },
+  "match": {
+    "trigger": "WO.DES.IR.PUBLISHED",
+    "tests": [
+      { "attr": "asset.filingType.routeCode", "test": "in", "values": ["HAGUE_DESIGNATION"] }
+    ]
+  },
+  "hitPolicy": "Unique",
+  "slot": "US-DES-HAGUE-REFUSAL",
+  "watch": {
+    "taskType": "DES.HAGUE.REFUSAL.WATCH",
+    "class": "Recommended",
+    "gate": "Auto",
+    "closeMode": "quick",
+    "formula": [
+      { "op": "anchor", "kind": "actionBaseDate" },
+      { "op": "plus", "param": "HAGUE.REFUSAL_PERIOD" },
+      { "op": "roll", "mode": "none" }
+    ],
+    "confirmingActions": ["WO.DES.GRANT_STATEMENT.RECEIVED"],
+    "lapseAction": "SYS.HAGUE.REFUSAL_PERIOD.LAPSED"
+  },
+  "sources": [
+    { "authorityCode": "HAGUE-GENEVA-ACT", "part": "offset", "locator": "Geneva Act (1999) Art. 12(2); Common Regulations Rule 18(1)" }
+  ]
+}

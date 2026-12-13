@@ -1,0 +1,93 @@
+{
+  "schemaVersion": "1.0",
+  "id": "NTC-PAT-ADVS-007",
+  "synthetic": true,
+  "channel": "email",
+  "email": {
+    "from": "USPTO Patent Center Notices <no-reply@notices.uspto.example>",
+    "to": [
+      "docketing@pcd-ip.example"
+    ],
+    "sentAt": "2026-08-31T12:04:00Z",
+    "subject": "[ADVS] Application 18887692 - Advisory Action",
+    "body": "A new communication has been issued for application 18887692.\nType: Advisory Action\nDocument code: ADVS\nDate: 2026-08-28\nResponse period still running: THREE MONTHS from 2026-07-09.\n\nThis message was generated automatically. The official document is available in your account."
+  },
+  "label": {
+    "kind": "positive",
+    "actionTypeCode": "US.PAT.OA.ADVISORY.MAILED",
+    "ipType": "PATENT",
+    "office": "US",
+    "recognition": {
+      "expected": "documentCode",
+      "signals": [
+        {
+          "kind": "ifwDocumentCode",
+          "value": "ADVS",
+          "span": {
+            "part": "email.subject",
+            "start": 1,
+            "end": 5,
+            "text": "ADVS"
+          }
+        },
+        {
+          "kind": "titlePhrase",
+          "value": "Advisory Action",
+          "span": {
+            "part": "email.subject",
+            "start": 30,
+            "end": 45,
+            "text": "Advisory Action"
+          }
+        }
+      ]
+    },
+    "baseDate": {
+      "kind": "mailDate",
+      "value": "2026-08-28",
+      "span": {
+        "part": "email.body",
+        "start": 110,
+        "end": 120,
+        "text": "2026-08-28"
+      }
+    },
+    "fields": [
+      {
+        "name": "finalActionDate",
+        "value": "2026-07-09",
+        "span": {
+          "part": "email.body",
+          "start": 170,
+          "end": 180,
+          "text": "2026-07-09"
+        }
+      },
+      {
+        "name": "responsePeriod",
+        "value": "P3M",
+        "span": {
+          "part": "email.body",
+          "start": 152,
+          "end": 164,
+          "text": "THREE MONTHS"
+        }
+      }
+    ],
+    "assetMatch": {
+      "numberKind": "applicationNumber",
+      "normalised": "18887692",
+      "span": {
+        "part": "email.subject",
+        "start": 19,
+        "end": 27,
+        "text": "18887692"
+      }
+    },
+    "variant": [
+      "notification-email",
+      "iso-date",
+      "number-gap-noise"
+    ]
+  }
+}

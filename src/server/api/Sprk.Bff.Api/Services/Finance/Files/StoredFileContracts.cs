@@ -28,6 +28,19 @@ public enum StoredFilePurpose
     /// Container <c>onboarding-reports</c>; parent <c>sprk_importbatch</c>; never firm-visible.
     /// </summary>
     ImportReport = 100000004,
+
+    /// <summary>
+    /// A rules release bundle (spaarke-rules-engine-r1 tasks 210 and 303, agreed with ebilling-r1): the canonical <c>bundle.json</c> an
+    /// administrator imported. Container <c>rules-files</c>; parent <c>sprk_ruleset</c> (the release's Official rule set row); never
+    /// firm-visible. Value 100000004 is data-onboarding's Import report.
+    /// </summary>
+    RulesReleaseBundle = 100000005,
+
+    /// <summary>
+    /// A rules simulation report (spaarke-rules-engine-r1 tasks 303 and 414): the per-line JSON diff of one simulation. Container
+    /// <c>rules-files</c>; parent <c>sprk_rulesimulation</c>; never firm-visible.
+    /// </summary>
+    RulesSimulationReport = 100000006,
 }
 
 /// <summary><c>sprk_storedfile.sprk_filestatus</c> (088).</summary>
@@ -57,6 +70,12 @@ public enum StoredFileParentKind
 
     /// <summary><c>sprk_importbatch</c> (spaarke-data-onboarding-r1).</summary>
     ImportBatch,
+
+    /// <summary><c>sprk_ruleset</c> (spaarke-rules-engine-r1: a rules release's Official rule set row).</summary>
+    RuleSet,
+
+    /// <summary><c>sprk_rulesimulation</c> (spaarke-rules-engine-r1).</summary>
+    RuleSimulation,
 }
 
 /// <summary>A Stored File's parent: its table and id.</summary>
@@ -123,11 +142,20 @@ public static class StoredFileSchema
     public const string InvoiceTable = "sprk_invoice";
     public const string BillingExportTable = "sprk_billingexport";
     public const string ImportBatchTable = "sprk_importbatch";
+    public const string RuleSetTable = "sprk_ruleset";
+    public const string RuleSimulationTable = "sprk_rulesimulation";
 
     /// <summary>Entity set names, read live on dev 2026-10-22 (describe) and pinned by a test. Never derived by pluralizing.</summary>
     public const string ProcedureVersionEntitySet = "sprk_procedureversions";
     public const string InvoiceEntitySet = "sprk_invoices";
     public const string BillingExportEntitySet = "sprk_billingexports";
+    public const string RuleSetEntitySet = "sprk_rulesets";
+
+    /// <summary>
+    /// The entity set of <c>sprk_rulesimulation</c>: Dataverse's convention (logical name + "s"), CHECKED LIVE by
+    /// <c>scripts/rules/Deploy-RulesSimulationTable.ps1</c> (it refuses another name and its verify step fails on a mismatch).
+    /// </summary>
+    public const string RuleSimulationEntitySet = "sprk_rulesimulations";
 
     /// <summary>
     /// The entity set of <c>sprk_importbatch</c>. Set by the create script's convention (logical name + "es" after "ch") and CHECKED LIVE by
@@ -144,13 +172,13 @@ public static class StoredFileSchema
     public const string CommunicationTable = "sprk_communication";
 
     /// <summary>Every parent lookup column, in a fixed order.</summary>
-    public static readonly IReadOnlyList<string> ParentLookups = [ProcedureVersionTable, InvoiceTable, BillingExportTable, ImportBatchTable];
+    public static readonly IReadOnlyList<string> ParentLookups = [ProcedureVersionTable, InvoiceTable, BillingExportTable, ImportBatchTable, RuleSetTable, RuleSimulationTable];
 
     /// <summary>The columns a read of a row asks for (every column the store's rules look at).</summary>
     public static readonly string[] ReadColumns =
     [
         IdColumn, Name, Purpose, FirmVisible, Status, SourceDocument, SourceCommunication, Sha256, ContentType, SizeBytes, BlobPath,
-        ProcedureVersionTable, InvoiceTable, BillingExportTable, ImportBatchTable, VersionNumber, CreatedOn,
+        ProcedureVersionTable, InvoiceTable, BillingExportTable, ImportBatchTable, RuleSetTable, RuleSimulationTable, VersionNumber, CreatedOn,
     ];
 
     public static string TableOf(StoredFileParentKind kind) => kind switch
@@ -159,6 +187,8 @@ public static class StoredFileSchema
         StoredFileParentKind.Invoice => InvoiceTable,
         StoredFileParentKind.BillingExport => BillingExportTable,
         StoredFileParentKind.ImportBatch => ImportBatchTable,
+        StoredFileParentKind.RuleSet => RuleSetTable,
+        StoredFileParentKind.RuleSimulation => RuleSimulationTable,
         _ => throw new ArgumentOutOfRangeException(nameof(kind), kind, "Unknown Stored File parent."),
     };
 
@@ -168,6 +198,8 @@ public static class StoredFileSchema
         StoredFileParentKind.Invoice => InvoiceEntitySet,
         StoredFileParentKind.BillingExport => BillingExportEntitySet,
         StoredFileParentKind.ImportBatch => ImportBatchEntitySet,
+        StoredFileParentKind.RuleSet => RuleSetEntitySet,
+        StoredFileParentKind.RuleSimulation => RuleSimulationEntitySet,
         _ => throw new ArgumentOutOfRangeException(nameof(kind), kind, "Unknown Stored File parent."),
     };
 
@@ -180,6 +212,8 @@ public static class StoredFileSchema
             case InvoiceTable: kind = StoredFileParentKind.Invoice; return true;
             case BillingExportTable: kind = StoredFileParentKind.BillingExport; return true;
             case ImportBatchTable: kind = StoredFileParentKind.ImportBatch; return true;
+            case RuleSetTable: kind = StoredFileParentKind.RuleSet; return true;
+            case RuleSimulationTable: kind = StoredFileParentKind.RuleSimulation; return true;
             default: kind = default; return false;
         }
     }
@@ -191,11 +225,15 @@ public static class StoredFileSchema
         StoredFilePurpose.InvoicePdf or StoredFilePurpose.InvoiceSupportingFile => "invoice-files",
         StoredFilePurpose.ExportFile => "billing-exports",
         StoredFilePurpose.ImportReport => "onboarding-reports",
+        StoredFilePurpose.RulesReleaseBundle or StoredFilePurpose.RulesSimulationReport => RulesContainer,
         _ => throw new ArgumentOutOfRangeException(nameof(purpose), purpose, "Unknown Stored File purpose."),
     };
 
-    /// <summary>The four containers, each once.</summary>
-    public static readonly IReadOnlyList<string> Containers = ["procedures", "invoice-files", "billing-exports", "onboarding-reports"];
+    /// <summary>The container of the rules engine's files (a release bundle and a simulation report; spaarke-rules-engine-r1).</summary>
+    public const string RulesContainer = "rules-files";
+
+    /// <summary>The five containers, each once.</summary>
+    public static readonly IReadOnlyList<string> Containers = ["procedures", "invoice-files", "billing-exports", "onboarding-reports", RulesContainer];
 
     /// <summary>The only parent kind a purpose may hang under.</summary>
     public static StoredFileParentKind ParentKindOf(StoredFilePurpose purpose) => purpose switch
@@ -204,6 +242,8 @@ public static class StoredFileSchema
         StoredFilePurpose.InvoicePdf or StoredFilePurpose.InvoiceSupportingFile => StoredFileParentKind.Invoice,
         StoredFilePurpose.ExportFile => StoredFileParentKind.BillingExport,
         StoredFilePurpose.ImportReport => StoredFileParentKind.ImportBatch,
+        StoredFilePurpose.RulesReleaseBundle => StoredFileParentKind.RuleSet,
+        StoredFilePurpose.RulesSimulationReport => StoredFileParentKind.RuleSimulation,
         _ => throw new ArgumentOutOfRangeException(nameof(purpose), purpose, "Unknown Stored File purpose."),
     };
 

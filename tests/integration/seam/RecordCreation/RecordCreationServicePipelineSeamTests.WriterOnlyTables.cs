@@ -27,6 +27,8 @@ public sealed partial class RecordCreationServicePipelineSeamTests
         { "sprk_invoicecorrection", "caller-webapi" }, { "sprk_invoicecorrection", "caller-mapped" }, { "sprk_invoicecorrection", "system" },
         // spaarke-data-onboarding-r1 task 036b (uac-r2 gate review): an import batch is created only by its writers.
         { "sprk_importbatch", "caller-webapi" }, { "sprk_importbatch", "caller-mapped" }, { "sprk_importbatch", "system" },
+        { "sprk_processingjob", "caller-webapi" }, { "sprk_processingjob", "caller-mapped" }, { "sprk_processingjob", "system" },
+        { "sprk_notificationoutbox", "caller-webapi" }, { "sprk_notificationoutbox", "caller-mapped" }, { "sprk_notificationoutbox", "system" },
     };
 
     [Theory(DisplayName = "042c fix round 4 (D-204, must fire): a create of a table only its writer creates is refused before any read, for the caller and the system principal")]
@@ -65,6 +67,8 @@ public sealed partial class RecordCreationServicePipelineSeamTests
     [InlineData("sprk_budgetrevision")]
     [InlineData("sprk_invoicecorrection")]
     [InlineData("sprk_importbatch")]
+    [InlineData("sprk_processingjob")]
+    [InlineData("sprk_notificationoutbox")]
     public async Task CreateAsync_ATableOnlyItsWriterCreates_IsRefusedAsAnUnregisteredTableIs(string table)
     {
         const string unregistered = "sprk_notregisteredfixture";

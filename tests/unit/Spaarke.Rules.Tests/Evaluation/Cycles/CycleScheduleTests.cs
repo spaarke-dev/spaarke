@@ -1,0 +1,1084 @@
+using System.Text.Json.Nodes;
+using NodaTime;
+using Spaarke.Rules.Evaluation;
+using Spaarke.Rules.Model;
+using Spaarke.Rules.Plans;
+using Xunit;
+using static Spaarke.Rules.Tests.Evaluation.Fixtures.EvaluationFixtures;
+
+namespace Spaarke.Rules.Tests.Evaluation.Cycles;
+
+/// <summary>
+/// Task 109: the CycleSchedule evaluator over the 14 Helios parameters (design 8.8, FR-04). Expected dates are the golden date-edge
+/// cases where one exists (case-028 US maintenance fees, case-029 US trademark), else worked by hand from the date library's rules and
+/// the FIX-USPTO calendar (loaded as <c>USPTO</c>). Every rule here is the schema example or a spike draft edited in one place.
+/// </summary>
+public sealed class CycleScheduleTests
+{
+    private const string Granted = "US.PAT.GRANTED";
+    private const string Registered = "US.TM.REGISTERED";
+    private static readonly LocalDate DefaultAsOf = new(2026, 12, 8);
+
+    // ── fixtures ────────────────────────────────────────────────────────────────────────────────────────────────────
+
+    /// <summary>The US utility maintenance-fee example: grant + 3.5 / 7.5 / 11.5 years, window 6 months before, 6-month grace tier.</summary>
+    private static JsonObject Maintenance(Action<JsonObject>? cycle = null) => Variant(ExampleRule("rule.valid.cycle-schedule.json"), "US-PAT-MAINTENANCE", rule =>
+    {
+        cycle?.Invoke(rule["cycle"]!.AsObject());
+    });
+
+    /// <summary>An annuity variant of the example: filing + 1 year, yearly, 20 terms, no grace or window (parameters 11, 12, 14).</summary>
+    private static JsonObject Annuity(Action<JsonObject>? cycle = null) => Maintenance(c =>
+    {
+        c["periodKind"] = "ANNUITY";
+        c["base"] = new JsonObject { ["kind"] = "assetDate", ["fact"] = "asset.dates.filing" };
+        c["firstPeriod"] = "P1Y";
+        c["period"] = "P1Y";
+        c["until"] = new JsonObject { ["kind"] = "count", ["count"] = 20 };
+        c.Remove("grace");
+        c.Remove("windowOpenBefore");
+        c["dueTaskType"] = "PAT.ANNUITY.PAY";
+        cycle?.Invoke(c);
+    });
+
+    /// <summary>A granted US utility patent with its renewal state (contract 1.3.0); a null state is "no renewal row".</summary>
+    private static FactSnapshot Patent(LocalDate? grant, long? lastRecorded = null, long? lastPaid = null, long? open = null, params (string Name, FactValue Value)[] extra)
+    {
+        var facts = new Dictionary<string, FactValue>(StringComparer.Ordinal)
+        {
+            ["asset.office.st3Code"] = FactValue.OfText("US"),
+            ["asset.ipType"] = FactValue.OfText("PATENT"),
+            ["asset.filingType.subtypeCode"] = FactValue.OfText("UTILITY"),
+            ["asset.status.stageCode"] = FactValue.OfText("GRANTED"),
+            ["asset.status.lifecycle"] = FactValue.OfText("IN_FORCE"),
+            ["asset.dates.grant"] = FactValue.OfDate(grant),
+            ["asset.dates.filing"] = FactValue.OfDate(new LocalDate(2020, 5, 20)),
+            ["asset.renewal.lastRecordedPeriod"] = Int(lastRecorded),
+            ["asset.renewal.lastPaidPeriod"] = Int(lastPaid),
+            ["asset.renewal.lastPaidOn"] = FactValue.Null,
+            ["asset.renewal.openPeriodNumber"] = Int(open),
+            ["asset.parent"] = FactValue.Null,
+        };
+        foreach (var (name, value) in extra)
+        {
+            facts[name] = value;
+        }
+
+        return Facts(facts.Select(f => (f.Key, f.Value)));
+    }
+
+    private static FactValue Int(long? value) => value is { } v ? FactValue.OfInteger(v) : FactValue.Null;
+
+    private static FactSnapshot Without(FactSnapshot facts, params string[] names) =>
+        Facts(facts.Names.Where(n => !names.Contains(n, StringComparer.Ordinal)).Select(n => (n, Get(facts, n))));
+
+    private static FactSnapshot With(FactSnapshot facts, params (string Name, FactValue Value)[] extra) =>
+        Facts(facts.Names.Where(n => !extra.Any(e => e.Name == n)).Select(n => (n, Get(facts, n))).Concat(extra));
+
+    private static FactValue Get(FactSnapshot facts, string name) => facts.TryGet(name, out var value) ? value : throw new InvalidOperationException(name);
+
+    private static EvaluationContext Ctx(IEnumerable<JsonObject> rules, FactSnapshot facts, string trigger, LocalDate baseDate, LocalDate? asOf = null, ActionRegarding? regarding = null)
+    {
+        var context = Context(Action(trigger, baseDate, regarding: regarding), facts, rules.Select(Compile));
+        return new EvaluationContext
+        {
+            Action = context.Action,
+            Facts = context.Facts,
+            Rules = context.Rules,
+            Calendars = context.Calendars,
+            Settings = context.Settings,
+            AsOf = asOf ?? DefaultAsOf,
+            CalendarKnownAt = context.CalendarKnownAt,
+        };
+    }
+
+    private static OutcomePlan Run(JsonObject rule, FactSnapshot facts, string trigger = Granted, LocalDate? baseDate = null, LocalDate? asOf = null, ActionRegarding? regarding = null)
+    {
+        var ctx = Ctx([rule], facts, trigger, baseDate ?? new LocalDate(2023, 8, 15), asOf, regarding);
+        var plan = Evaluator.Evaluate(ctx);
+        plan.Validate();
+        Assert.Equal(PlanJson.Canonical(plan), PlanJson.Canonical(Evaluator.Evaluate(ctx)));
+        return plan;
+    }
+
+    private static RaiseRenewalIntent Raise(OutcomePlan plan) => Assert.Single(plan.Intents.OfType<RaiseRenewalIntent>());
+
+    private static Dictionary<string, CreateTaskIntent> Tasks(OutcomePlan plan) => plan.Intents.OfType<CreateTaskIntent>().ToDictionary(t => t.MemberKey, StringComparer.Ordinal);
+
+    private static void Nothing(OutcomePlan plan)
+    {
+        Assert.Empty(plan.Intents);
+        Assert.Empty(plan.Diagnostics);
+    }
+
+    private static string? TraceFact(PlanIntent intent, string name) => intent.Trace.Facts.FirstOrDefault(f => f.Name == name)?.Value;
+
+    // ── acceptance: the US utility patent fee schedule ──────────────────────────────────────────────────────────────
+
+    public static TheoryData<string, long?, int, string, string, string, string, string> UtilityFees() => new()
+    {
+        // grant, last recorded (= last paid), period, due computed, due rolled, grace computed, grace rolled, window open (golden case-028)
+        { "2023-08-15", null, 1, "2027-02-15", "2027-02-16", "2027-08-15", "2027-08-16", "2026-08-15" },
+        { "2020-02-18", 1, 2, "2027-08-18", "2027-08-18", "2028-02-18", "2028-02-18", "2027-02-18" },
+        { "2016-02-16", 2, 3, "2027-08-16", "2027-08-16", "2028-02-16", "2028-02-16", "2027-02-16" },
+    };
+
+    [Theory(DisplayName = "AC-1: US utility maintenance fees at 3.5, 7.5 and 11.5 years, with grace ends, all rolled")]
+    [MemberData(nameof(UtilityFees))]
+    public void UsUtility_FeeWindows(string grant, long? recorded, int period, string dueComputed, string dueRolled, string graceComputed, string graceRolled, string windowOpen)
+    {
+        var plan = Run(Maintenance(), Patent(Date(grant), recorded, recorded), baseDate: Date(grant));
+
+        Assert.Empty(plan.Diagnostics);
+        var raise = Raise(plan);
+        Assert.Equal(period, raise.PeriodNumber);
+        Assert.Equal(Date(dueRolled), raise.DueDate);
+        Assert.Equal(Date(graceRolled), raise.GraceEnd);
+
+        var key = "period:" + period.ToString(System.Globalization.CultureInfo.InvariantCulture);
+        var tasks = Tasks(plan);
+        Assert.Equal([key + "/due", key + "/grace"], plan.Intents.OfType<CreateTaskIntent>().Select(t => t.MemberKey));
+        Assert.Equal(Date(dueComputed), tasks[key + "/due"].ComputedDate);
+        Assert.Equal(Date(dueRolled), tasks[key + "/due"].DueDate);
+        Assert.Equal(Date(graceRolled), tasks[key + "/due"].FinalDueDate);
+        Assert.Equal(Date(graceComputed), tasks[key + "/grace"].ComputedDate);
+        Assert.Equal(Date(graceRolled), tasks[key + "/grace"].DueDate);
+        Assert.All(tasks.Values, t => Assert.Equal("PAT.MAINT.FEE", t.TypeCode));
+        Assert.Equal(windowOpen, TraceFact(raise, "cycle.windowOpen"));
+        Assert.Equal(["USPTO 2026.1"], plan.CalendarVersions);
+    }
+
+    [Fact(DisplayName = "AC-1: a patent imported mid-life with no renewal history gets the period still payable on the as-of date")]
+    public void UsUtility_ImportedMidLife_CurrentPeriod()
+    {
+        // 3.5-year fee (2023-08-18, grace to 2024-02-18) is past on 2026-12-08; the 7.5-year fee (2027-08-18) is current.
+        var raise = Raise(Run(Maintenance(), Patent(Date("2020-02-18")), baseDate: Date("2020-02-18")));
+        Assert.Equal(2, raise.PeriodNumber);
+        Assert.Equal(Date("2027-08-18"), raise.DueDate);
+    }
+
+    [Fact(DisplayName = "AC-1: after the third fee the series is complete and nothing is planned")]
+    public void UsUtility_SeriesComplete() => Nothing(Run(Maintenance(), Patent(Date("2016-02-16"), 3, 3), baseDate: Date("2016-02-16")));
+
+    // ── acceptance: the US trademark cycle ──────────────────────────────────────────────────────────────────────────
+
+    /// <summary>The Section 8 (and 15) declaration between the 5th and 6th year: one term, window 1 year before, 6-month grace (case-029).</summary>
+    private static JsonObject Section8And15() => Variant(SpikeRule("US/US-TM-RENEWAL-S8-S9.json"), "US-TM-S8-S15", rule =>
+    {
+        rule["slot"] = "US-TM-S8-S15";
+        var c = rule["cycle"]!.AsObject();
+        c["periodKind"] = "MAINTENANCE";
+        c["firstPeriod"] = "P6Y";
+        c["until"] = new JsonObject { ["kind"] = "count", ["count"] = 1 };
+        c["windowOpenBefore"] = "P1Y";
+        c["dueTaskType"] = "TM.DECLARATION.S8_S15";
+    });
+
+    private static FactSnapshot Trademark(LocalDate registration) => Facts(
+    [
+        ("asset.office.st3Code", FactValue.OfText("US")),
+        ("asset.ipType", FactValue.OfText("TRADEMARK")),
+        ("asset.filingType.routeCode", FactValue.OfText("NATIONAL")),
+        ("asset.dates.registration", FactValue.OfDate(registration)),
+        ("asset.renewal", FactValue.Null),
+    ]);
+
+    [Fact(DisplayName = "AC-2: a US trademark gets its Section 8/15 declaration Task and its Section 8/9 renewal Task")]
+    public void UsTrademark_Section8And15_AndSection9()
+    {
+        var registration = Date("2021-05-04");
+        var ctx = Ctx([Section8And15(), SpikeRule("US/US-TM-RENEWAL-S8-S9.json")], Trademark(registration), Registered, registration);
+        var plan = Evaluator.Evaluate(ctx);
+        plan.Validate();
+        Assert.Empty(plan.Diagnostics);
+
+        Assert.Equal(["TM.DECLARATION.S8_S15", "TM.RENEWAL.S8_S9"], plan.Intents.OfType<CreateTaskIntent>().Select(t => t.TypeCode).Order(StringComparer.Ordinal));
+
+        // Section 8/15: deadline at 6 years, grace 6 months after (golden case-029 s8-deadline, s8-grace), window at 5 years.
+        var s8 = plan.Intents.OfType<CreateTaskIntent>().Single(t => t.TypeCode == "TM.DECLARATION.S8_S15");
+        Assert.Equal(Date("2027-05-04"), s8.DueDate);
+        Assert.Equal(Date("2027-11-04"), s8.FinalDueDate);
+        var s8Raise = plan.Intents.OfType<RaiseRenewalIntent>().Single(r => r.Rule.RuleKey == "US-TM-S8-S15");
+        Assert.Equal("2026-05-04", TraceFact(s8Raise, "cycle.windowOpen"));
+
+        // Section 8/9 renewal at 10 years: 2031-05-04 is a Sunday, rolled to Monday 2031-05-05.
+        var s9 = plan.Intents.OfType<CreateTaskIntent>().Single(t => t.TypeCode == "TM.RENEWAL.S8_S9");
+        Assert.Equal(Date("2031-05-04"), s9.ComputedDate);
+        Assert.Equal(Date("2031-05-05"), s9.DueDate);
+        Assert.Equal(ContentCloseMode.Confirm, s9.CloseMode);
+        Assert.Equal(2, plan.Intents.OfType<RaiseRenewalIntent>().Count());
+        Assert.Equal("period:1/due", s9.MemberKey);
+        Assert.Equal("period:1/due", s8.MemberKey);
+        Assert.NotEqual(s8.IntentId, s9.IntentId);
+    }
+
+    [Fact(DisplayName = "AC-2: the golden renewal-due trademark fixture gets its next renewal, rolled over a Sunday and a holiday")]
+    public void UsTrademark_GoldenFixture_RenewalRolled()
+    {
+        // 1.2.0 fixture + the 1.3.0 "no renewal row" (renewal: null). Registered 2017-02-14; due 2027-02-14 is a Sunday and 15 February
+        // 2027 is Washington's Birthday; the grace end 2027-08-14 is a Saturday.
+        var facts = With(GoldenFacts("renewal-due-trademark-us"), ("asset.renewal", FactValue.Null));
+        var plan = Run(SpikeRule("US/US-TM-RENEWAL-S8-S9.json"), facts, Registered, Date("2017-02-14"));
+
+        var raise = Raise(plan);
+        Assert.Equal(1, raise.PeriodNumber);
+        Assert.Equal(ParametersCyclePeriodKind.RenewalTerm, raise.PeriodKind);
+        Assert.Equal(Date("2017-02-14"), raise.BasisDate);
+        Assert.Equal("REGISTRATION", raise.BasisDateKind);
+        Assert.Equal(Date("2027-02-16"), raise.DueDate);
+        Assert.Equal(Date("2027-08-16"), raise.GraceEnd);
+
+        var due = Assert.Single(plan.Intents.OfType<CreateTaskIntent>());
+        Assert.Equal("period:1/due", due.MemberKey);
+        Assert.Equal(Date("2027-02-14"), due.ComputedDate);
+        Assert.Equal(Date("2027-02-16"), due.DueDate);
+        Assert.Contains("Washington", due.RollReason, StringComparison.Ordinal);
+    }
+
+    [Fact(DisplayName = "AC-2: the golden trademark fixture as published (contract 1.3.0, period 1 open) plans period 1 again, rolled, with no diagnostic")]
+    public void UsTrademark_GoldenFixture_1_3_0_OpenPeriodReplanned()
+    {
+        // renewal: openPeriodNumber 1, nothing recorded or paid. An open period is planned again (a recalculation; W3 updates the open row).
+        var plan = Run(SpikeRule("US/US-TM-RENEWAL-S8-S9.json"), GoldenFacts("renewal-due-trademark-us"), Registered, Date("2017-02-14"));
+
+        Assert.Empty(plan.Diagnostics);
+        var raise = Raise(plan);
+        Assert.Equal(1, raise.PeriodNumber);
+        Assert.Equal(Date("2017-02-14"), raise.BasisDate);
+        Assert.Equal(Date("2027-02-16"), raise.DueDate);
+        Assert.Equal(Date("2027-08-16"), raise.GraceEnd);
+
+        var due = Assert.Single(plan.Intents.OfType<CreateTaskIntent>());
+        Assert.Equal("period:1/due", due.MemberKey);
+        Assert.Equal(Date("2027-02-14"), due.ComputedDate);
+        Assert.Equal(Date("2027-02-16"), due.DueDate);
+    }
+
+    [Fact(DisplayName = "AC-2: the golden trademark fixture without its renewal state (contract 1.2.0) reports the missing renewal facts")]
+    public void UsTrademark_GoldenFixture_1_2_0_Missing()
+    {
+        // The fixture is contract 1.3.0 now (renewal state added, wave 3b fix B); its 1.2.0 shape is the same facts without them.
+        var facts = Without(GoldenFacts("renewal-due-trademark-us"), "asset.renewal", "asset.renewal.lastRecordedPeriod", "asset.renewal.lastPaidPeriod", "asset.renewal.lastPaidOn", "asset.renewal.openPeriodNumber");
+        var plan = Run(SpikeRule("US/US-TM-RENEWAL-S8-S9.json"), facts, Registered, Date("2017-02-14"));
+        Assert.Empty(plan.Intents);
+        var diagnostic = Assert.Single(plan.Diagnostics);
+        Assert.Equal(PlanDiagnosticKind.MissingFact, diagnostic.Kind);
+        Assert.Equal(["asset.renewal.lastRecordedPeriod", "asset.renewal.lastPaidPeriod", "asset.renewal.openPeriodNumber"], diagnostic.MissingFacts);
+    }
+
+    // ── acceptance: the RaiseRenewal shape (contract 1.2.0 W3) ──────────────────────────────────────────────────────
+
+    [Fact(DisplayName = "AC-3: RaiseRenewal carries the W3 engine fields and round-trips through the plan JSON")]
+    public void RaiseRenewal_HasTheW3Shape()
+    {
+        var rule = Maintenance(c =>
+        {
+            c["instructionTaskType"] = "PAT.MAINT.INSTRUCT";
+            c["instructionLead"] = "P1M";
+            c["instructionCloseMode"] = "decision";
+            c["decisionFlow"] = "RENEWAL_PAY_OR_ABANDON";
+        });
+        var facts = Patent(Date("2023-08-15"), extra: [("asset.renewalInstruction.code", FactValue.OfText("ASK")), ("asset.renewalInstruction.fromPeriod", FactValue.Null)]);
+        var plan = Run(rule, facts);
+
+        var raise = Raise(plan);
+        Assert.Equal("period:1", raise.MemberKey);
+        Assert.Equal(ContentGate.Auto, raise.Gate);
+        Assert.Equal(1, raise.PeriodNumber);
+        Assert.Null(raise.ThroughPeriodNumber);
+        Assert.Equal(ParametersCyclePeriodKind.Maintenance, raise.PeriodKind);
+        Assert.Equal(Date("2023-08-15"), raise.BasisDate);
+        Assert.Equal("GRANT", raise.BasisDateKind);
+        Assert.Equal(Date("2027-02-16"), raise.DueDate);
+        Assert.Equal(Date("2027-08-16"), raise.GraceEnd);
+        Assert.Equal(Date("2027-01-15"), raise.InstructionDeadline);
+        Assert.Equal(raise.DueDate, raise.NextRenewalDate);
+        Assert.Null(raise.PaidOtherChannel);
+        Assert.Null(raise.DesignItem);
+        Assert.Equal(new LocalDate(2027, 2, 15), raise.Trace.EffectiveDate); // cycleDate governs
+
+        // The instruction Task comes first, then the due Task, then the grace tier.
+        Assert.Equal(["period:1/instruction", "period:1/due", "period:1/grace"], plan.Intents.OfType<CreateTaskIntent>().Select(t => t.MemberKey));
+        Assert.Equal(ContentCloseMode.Decision, Tasks(plan)["period:1/instruction"].CloseMode);
+
+        var json = PlanJson.Serialize(plan);
+        var node = JsonNode.Parse(json)!["intents"]![0]!.AsObject();
+        Assert.Equal("RaiseRenewal", node["kind"]!.GetValue<string>());
+        foreach (var field in new[] { "periodNumber", "periodKind", "basisDate", "basisDateKind", "dueDate", "graceEnd", "instructionDeadline", "nextRenewalDate" })
+        {
+            Assert.True(node.ContainsKey(field), field);
+        }
+
+        Assert.Equal("MAINTENANCE", node["periodKind"]!.GetValue<string>());
+        Assert.Equal(PlanJson.Canonical(plan), PlanJson.Canonical(PlanJson.Parse(json)));
+    }
+
+    [Fact(DisplayName = "AC-3: a standing PAY_AUTO instruction creates no instruction Task (contract 1.2.0)")]
+    public void StandingInstruction_NoInstructionTask()
+    {
+        var rule = Maintenance(c =>
+        {
+            c["instructionTaskType"] = "PAT.MAINT.INSTRUCT";
+            c["instructionLead"] = "P1M";
+            c["instructionCloseMode"] = "quick";
+        });
+        var facts = Patent(Date("2023-08-15"), extra: [("asset.renewalInstruction.code", FactValue.OfText("PAY_AUTO")), ("asset.renewalInstruction.fromPeriod", FactValue.OfInteger(1))]);
+        var plan = Run(rule, facts);
+        Assert.DoesNotContain("period:1/instruction", Tasks(plan).Keys);
+        Assert.Equal(Date("2027-01-15"), Raise(plan).InstructionDeadline);
+
+        // From a later period only: this period still gets its instruction Task.
+        var later = With(facts, ("asset.renewalInstruction.fromPeriod", FactValue.OfInteger(2)));
+        Assert.Contains("period:1/instruction", Tasks(Run(rule, later)).Keys);
+    }
+
+    // ── the 14 Helios parameters, one test or more each ─────────────────────────────────────────────────────────────
+
+    [Fact(DisplayName = "P1: base date, first non-empty of two facts, minus one day")]
+    public void P1_Base_FirstNonEmpty_ShiftDays()
+    {
+        var rule = Maintenance(c => c["base"] = new JsonObject { ["kind"] = "firstNonEmpty", ["fact"] = "asset.dates.grant", ["orElse"] = "asset.dates.filing", ["shiftDays"] = -1 });
+
+        // grant is null, so the filing date 2023-08-16 is the base; minus one day is 2023-08-15.
+        var facts = Patent(null, extra: [("asset.dates.filing", FactValue.OfDate(Date("2023-08-16")))]);
+        var raise = Raise(Run(rule, facts));
+        Assert.Equal(Date("2023-08-15"), raise.BasisDate);
+        Assert.Equal("FILING", raise.BasisDateKind);
+        Assert.Equal(Date("2027-02-16"), raise.DueDate);
+
+        // Both null: the two facts are missing.
+        var missing = Run(rule, Patent(null, extra: [("asset.dates.filing", FactValue.Null)]));
+        var diagnostic = Assert.Single(missing.Diagnostics);
+        Assert.Equal(PlanDiagnosticKind.MissingFact, diagnostic.Kind);
+        Assert.Equal(["asset.dates.grant", "asset.dates.filing"], diagnostic.MissingFacts);
+    }
+
+    [Fact(DisplayName = "P1: an actionBaseDate base reads the Action's date and has no W3 basis kind")]
+    public void P1_Base_ActionBaseDate()
+    {
+        var raise = Raise(Run(Maintenance(c => c["base"] = new JsonObject { ["kind"] = "actionBaseDate" }), Patent(null), baseDate: Date("2023-08-15")));
+        Assert.Equal(Date("2027-02-16"), raise.DueDate);
+        Assert.Null(raise.BasisDateKind);
+    }
+
+    [Fact(DisplayName = "P2: the first-instance offset differs from the recurrence")]
+    public void P2_FirstPeriod()
+    {
+        // grant + 3 years = 2026-08-15, a Saturday; its grace end 2027-02-15 is still ahead of the as-of date.
+        var task = Tasks(Run(Maintenance(c => c["firstPeriod"] = "P3Y"), Patent(Date("2023-08-15"))))["period:1/due"];
+        Assert.Equal(Date("2026-08-15"), task.ComputedDate);
+        Assert.Equal(Date("2026-08-17"), task.DueDate);
+    }
+
+    [Fact(DisplayName = "P3: the first term number numbers the periods")]
+    public void P3_FirstTermNumber()
+    {
+        var raise = Raise(Run(Maintenance(c => c["firstTermNumber"] = 4), Patent(Date("2023-08-15"))));
+        Assert.Equal(4, raise.PeriodNumber);
+        Assert.Equal("period:4", raise.MemberKey);
+    }
+
+    [Fact(DisplayName = "P3: a first term numbered 0 cannot be raised through W3 and is reported")]
+    public void P3_FirstTermZero_Defect()
+    {
+        var plan = Run(Maintenance(c => c["firstTermNumber"] = 0), Patent(Date("2023-08-15")));
+        Assert.Empty(plan.Intents);
+        Assert.Equal(PlanDiagnosticKind.ContentDefect, Assert.Single(plan.Diagnostics).Kind);
+    }
+
+    [Fact(DisplayName = "P4: the recurrence: period 2 is the base + first + one period, from the unrolled date")]
+    public void P4_Recurrence()
+    {
+        // 2023-08-15 + P7Y6M = 2031-02-15 (Saturday); 17 February 2031 is Washington's Birthday, so the roll gives 18 February.
+        var task = Tasks(Run(Maintenance(), Patent(Date("2023-08-15"), 1, 1)))["period:2/due"];
+        Assert.Equal(Date("2031-02-15"), task.ComputedDate);
+        Assert.Equal(Date("2031-02-18"), task.DueDate);
+    }
+
+    [Fact(DisplayName = "P4: an irregular instalment table, each term from the base")]
+    public void P4_Instalments()
+    {
+        var rule = Maintenance(c =>
+        {
+            c.Remove("period");
+            c["instalments"] = new JsonArray(
+                new JsonObject { ["term"] = 2, ["offset"] = "P7Y" },
+                new JsonObject { ["term"] = 3, ["offset"] = "P12Y" });
+        });
+        var task = Tasks(Run(rule, Patent(Date("2023-08-15"), 1, 1)))["period:2/due"];
+        Assert.Equal(Date("2030-08-15"), task.ComputedDate);
+    }
+
+    [Theory(DisplayName = "P4 (G10): the instalment-table schema example plans the same fee dates as the period form")]
+    [MemberData(nameof(UtilityFees))]
+    public void InstalmentExample_SameAsPeriodForm(string grant, long? recorded, int period, string dueComputed, string dueRolled, string graceComputed, string graceRolled, string windowOpen)
+    {
+        var table = Run(ExampleRule("rule.valid.cycle-schedule-instalments.json"), Patent(Date(grant), recorded, recorded), baseDate: Date(grant));
+        var key = "period:" + period.ToString(System.Globalization.CultureInfo.InvariantCulture);
+
+        Assert.Empty(table.Diagnostics);
+        Assert.Equal(Date(dueComputed), Tasks(table)[key + "/due"].ComputedDate);
+        Assert.Equal(Date(dueRolled), Tasks(table)[key + "/due"].DueDate);
+        Assert.Equal(Date(graceComputed), Tasks(table)[key + "/grace"].ComputedDate);
+        Assert.Equal(Date(graceRolled), Raise(table).GraceEnd);
+        Assert.Equal(windowOpen, TraceFact(Raise(table), "cycle.windowOpen"));
+    }
+
+    [Theory(DisplayName = "P4 (G10): an instalment table from a month-end base gives golden case-052 (offsets from the base, not the previous term)")]
+    [InlineData(0, 1, "2027-02-28", "2027-03-01")]
+    [InlineData(1, 2, "2028-02-29", "2028-02-29")]
+    [InlineData(2, 3, "2029-08-31", "2029-08-31")]
+    public void InstalmentTable_GoldenCase052(long recorded, int term, string computed, string rolled)
+    {
+        var rule = Maintenance(c =>
+        {
+            c["firstPeriod"] = "P6M";
+            c.Remove("period");
+            c["instalments"] = new JsonArray(new JsonObject { ["term"] = 2, ["offset"] = "P1Y6M" }, new JsonObject { ["term"] = 3, ["offset"] = "P3Y" });
+            c.Remove("grace");
+            c.Remove("windowOpenBefore");
+        });
+
+        var due = Tasks(Run(rule, Patent(Date("2026-08-31"), recorded, recorded), baseDate: Date("2026-08-31")))["period:" + term.ToString(System.Globalization.CultureInfo.InvariantCulture) + "/due"];
+        Assert.Equal(Date(computed), due.ComputedDate);
+        Assert.Equal(Date(rolled), due.DueDate);
+    }
+
+    [Fact(DisplayName = "P5: a count stop, and an asset-date stop (missing when the date is unknown)")]
+    public void P5_Until()
+    {
+        var rule = Maintenance(c => c["until"] = new JsonObject { ["kind"] = "assetDate", ["fact"] = "asset.dates.expiry" });
+
+        // Period 2 (2031-02-15) is after the expiry: the series ends after period 1.
+        Nothing(Run(rule, Patent(Date("2023-08-15"), 1, 1, extra: [("asset.dates.expiry", FactValue.OfDate(Date("2030-01-01")))])));
+        Assert.Equal(2, Raise(Run(rule, Patent(Date("2023-08-15"), 1, 1, extra: [("asset.dates.expiry", FactValue.OfDate(Date("2043-08-15")))]))).PeriodNumber);
+
+        var missing = Assert.Single(Run(rule, Patent(Date("2023-08-15"), 1, 1, extra: [("asset.dates.expiry", FactValue.Null)])).Diagnostics);
+        Assert.Equal(["asset.dates.expiry"], missing.MissingFacts);
+    }
+
+    [Fact(DisplayName = "P6: grace as its own Task, or only the period's grace end")]
+    public void P6_Grace()
+    {
+        var tier = Tasks(Run(Maintenance(), Patent(Date("2023-08-15"))));
+        Assert.Contains("period:1/grace", tier.Keys);
+
+        var dateOnly = Run(Maintenance(c => c["grace"]!["asTier"] = false), Patent(Date("2023-08-15")));
+        Assert.Equal(["period:1/due"], Tasks(dateOnly).Keys);
+        Assert.Equal(Date("2027-08-16"), Tasks(dateOnly)["period:1/due"].FinalDueDate);
+        Assert.Equal(Date("2027-08-16"), Raise(dateOnly).GraceEnd);
+    }
+
+    [Fact(DisplayName = "P7: the window opening is computed from the unrolled due date and not rolled (case-028)")]
+    public void P7_WindowOpen()
+    {
+        // 2027-02-15 - 6 months = 2026-08-15, a Saturday, stays as it is: an earliest payable date is not a deadline.
+        Assert.Equal("2026-08-15", TraceFact(Raise(Run(Maintenance(), Patent(Date("2023-08-15")))), "cycle.windowOpen"));
+        Assert.Null(TraceFact(Raise(Run(Maintenance(c => c.Remove("windowOpenBefore")), Patent(Date("2023-08-15")))), "cycle.windowOpen"));
+    }
+
+    [Fact(DisplayName = "P8: end of month moves the due date, the grace end and the window opening to the month end")]
+    public void P8_EndOfMonth()
+    {
+        var plan = Run(Maintenance(c => c["endOfMonth"] = true), Patent(Date("2023-08-15")));
+        var due = Tasks(plan)["period:1/due"];
+        Assert.Equal(Date("2027-02-28"), due.ComputedDate); // a Sunday
+        Assert.Equal(Date("2027-03-01"), due.DueDate);
+        Assert.Equal(Date("2027-08-31"), Tasks(plan)["period:1/grace"].ComputedDate);
+        Assert.Equal("2026-08-31", TraceFact(Raise(plan), "cycle.windowOpen"));
+    }
+
+    // ── month-end anchors: every period date counts from the base in one step (D-206-1) ────────────────────────────
+
+    public static TheoryData<string, string, string, string, string, string> MonthEndFees() => new()
+    {
+        // grant, due computed (clamped), due rolled, grace computed (base + 8 years), grace rolled, window open (base + 7 years); period 2
+        // 2027-12-31 is New Year's Day observed (2028-01-01 is a Saturday): the grace end rolls to Monday 2028-01-03.
+        { "2019-12-31", "2027-06-30", "2027-06-30", "2027-12-31", "2028-01-03", "2026-12-31" },
+        { "2019-08-31", "2027-02-28", "2027-03-01", "2027-08-31", "2027-08-31", "2026-08-31" },
+
+        // The due date clamps to 29 February of a leap year; the grace end and window still keep the 31st.
+        { "2020-08-31", "2028-02-29", "2028-02-29", "2028-08-31", "2028-08-31", "2027-08-31" },
+
+        // A 29 February grant: the due date keeps the 29th (August), the window clamps to 28 February in a common year.
+        { "2020-02-29", "2027-08-29", "2027-08-30", "2028-02-29", "2028-02-29", "2027-02-28" },
+    };
+
+    [Theory(DisplayName = "D-206-1: a month-end grant dates the due date, the grace end and the window opening from the grant, not from the clamped due date")]
+    [MemberData(nameof(MonthEndFees))]
+    public void MonthEndAnchor_DatesCountFromTheBase(string grant, string dueComputed, string dueRolled, string graceComputed, string graceRolled, string windowOpen)
+    {
+        var plan = Run(Maintenance(), Patent(Date(grant), 1, 1), baseDate: Date(grant));
+
+        Assert.Empty(plan.Diagnostics);
+        var raise = Raise(plan);
+        Assert.Equal(2, raise.PeriodNumber);
+        Assert.Equal(Date(dueRolled), raise.DueDate);
+        Assert.Equal(Date(graceRolled), raise.GraceEnd);
+        Assert.Equal(Date(dueComputed), Tasks(plan)["period:2/due"].ComputedDate);
+        Assert.Equal(Date(graceComputed), Tasks(plan)["period:2/grace"].ComputedDate);
+        Assert.Equal(Date(graceRolled), Tasks(plan)["period:2/grace"].DueDate);
+        Assert.Equal(windowOpen, TraceFact(raise, "cycle.windowOpen"));
+    }
+
+    [Theory(DisplayName = "R4c-3: graceAndWindowFrom anchor, stated explicitly, dates month-end grants exactly as the default (D-206-1)")]
+    [MemberData(nameof(MonthEndFees))]
+    public void MonthEndAnchor_ExplicitAnchorOrigin_IsTheDefault(string grant, string dueComputed, string dueRolled, string graceComputed, string graceRolled, string windowOpen)
+    {
+        var plan = Run(Maintenance(c => c["graceAndWindowFrom"] = "anchor"), Patent(Date(grant), 1, 1), baseDate: Date(grant));
+
+        Assert.Empty(plan.Diagnostics);
+        var raise = Raise(plan);
+        Assert.Equal(Date(dueComputed), Tasks(plan)["period:2/due"].ComputedDate);
+        Assert.Equal(Date(dueRolled), raise.DueDate);
+        Assert.Equal(Date(graceComputed), Tasks(plan)["period:2/grace"].ComputedDate);
+        Assert.Equal(Date(graceRolled), raise.GraceEnd);
+        Assert.Equal(windowOpen, TraceFact(raise, "cycle.windowOpen"));
+    }
+
+    // A 29 February base with a yearly term clamped to 28 February. Term 1: 2020-02-29 + 1 year = 2021-02-28. With origin anchor (the
+    // default, D-206-1) the grace end is 2020-02-29 + 1 year 6 months = 2021-08-29 and the window 2020-02-29 + 9 months = 2020-11-29;
+    // with origin due (R4c-3) they count from the clamped due date: 2021-08-28 and 2020-11-28. Neither reading is right in general: the
+    // cycle states which one its law uses.
+    public static TheoryData<string?, string, string> LeapDayOrigins() => new()
+    {
+        { null, "2021-08-29", "2020-11-29" },
+        { "anchor", "2021-08-29", "2020-11-29" },
+        { "due", "2021-08-28", "2020-11-28" },
+    };
+
+    [Theory(DisplayName = "R4c-3: a 29 February base with a term clamped to 28 February: grace end and window count from the anchor (default, or anchor) or from the clamped due date (due)")]
+    [MemberData(nameof(LeapDayOrigins))]
+    public void LeapDayAnchor_ClampedTerm_DatesCountFromTheStatedOrigin(string? origin, string graceEnd, string windowOpen)
+    {
+        var rule = Annuity(c =>
+        {
+            c["grace"] = new JsonObject { ["period"] = "P6M", ["asTier"] = true };
+            c["windowOpenBefore"] = "P3M";
+            c["roll"] = new JsonObject { ["mode"] = "none" };
+            if (origin is not null)
+            {
+                c["graceAndWindowFrom"] = origin;
+            }
+        });
+        var facts = Patent(Date("2024-09-18"), extra: [("asset.dates.filing", FactValue.OfDate(Date("2020-02-29")))]);
+
+        var plan = Run(rule, facts, baseDate: Date("2024-09-18"), asOf: Date("2021-01-01"));
+        var raise = Raise(plan);
+        Assert.Equal(1, raise.PeriodNumber);
+        Assert.Equal(Date("2021-02-28"), raise.DueDate);
+        Assert.Equal(Date(graceEnd), raise.GraceEnd);
+        Assert.Equal(windowOpen, TraceFact(raise, "cycle.windowOpen"));
+    }
+
+    /// <summary>A US trademark registered 2000-02-29 with periods 1 and 2 recorded and paid: period 3 falls due 2030-02-28 (clamped).</summary>
+    private static FactSnapshot LeapDayTrademark() => Facts(
+    [
+        ("asset.office.st3Code", FactValue.OfText("US")),
+        ("asset.ipType", FactValue.OfText("TRADEMARK")),
+        ("asset.filingType.routeCode", FactValue.OfText("NATIONAL")),
+        ("asset.dates.registration", FactValue.OfDate(Date("2000-02-29"))),
+        ("asset.renewal.lastRecordedPeriod", FactValue.OfInteger(2)),
+        ("asset.renewal.lastPaidPeriod", FactValue.OfInteger(2)),
+        ("asset.renewal.lastPaidOn", FactValue.Null),
+        ("asset.renewal.openPeriodNumber", FactValue.Null),
+    ]);
+
+    public static TheoryData<string?, string> TrademarkOrigins() => new()
+    {
+        // 15 USC 1059(a): grace "after the end of" the period, so due: 2030-02-28 + 6 months = 2030-08-28. The anchor reading (the
+        // default, right for 37 CFR 1.362(e) anniversaries) counts 2000-02-29 + 30 years 6 months = 2030-08-29. Both are weekdays.
+        { "due", "2030-08-28" },
+        { "anchor", "2030-08-29" },
+        { null, "2030-08-29" },
+    };
+
+    [Theory(DisplayName = "R4c-3: trademark registered 2000-02-29, period 3 due 2030-02-28: grace end 2030-08-28 counted from the due date, 2030-08-29 from the anchor")]
+    [MemberData(nameof(TrademarkOrigins))]
+    public void LeapDayTrademark_GraceEnd_FollowsTheOrigin(string? origin, string graceEnd)
+    {
+        var rule = Variant(SpikeRule("US/US-TM-RENEWAL-S8-S9.json"), "US-TM-RENEWAL-S8-S9", r =>
+        {
+            var c = r["cycle"]!.AsObject();
+            c["windowOpenBefore"] = "P1Y";
+            if (origin is not null)
+            {
+                c["graceAndWindowFrom"] = origin;
+            }
+        });
+
+        var plan = Run(rule, LeapDayTrademark(), Registered, Date("2000-02-29"), asOf: Date("2026-12-08"));
+
+        Assert.Empty(plan.Diagnostics);
+        var raise = Raise(plan);
+        Assert.Equal(3, raise.PeriodNumber);
+        Assert.Equal(Date("2030-02-28"), raise.DueDate);
+        Assert.Equal(Date(graceEnd), raise.GraceEnd);
+        Assert.Equal(Date(graceEnd), Tasks(plan)["period:3/due"].FinalDueDate);
+
+        // The window opening, one year before: 2030-02-28 - 1 year and 2000-02-29 + 29 years are both 2029-02-28.
+        Assert.Equal("2029-02-28", TraceFact(raise, "cycle.windowOpen"));
+    }
+
+    [Fact(DisplayName = "R4c-3: with origin due, the current period of a right with no renewal history is judged on the grace end counted from the due date")]
+    public void LeapDayTrademark_CurrentPeriod_UsesTheOrigin()
+    {
+        // No renewal history, as-of 2030-08-29. Period 3: due 2030-02-28, grace end due + 6 months = 2030-08-28, past, so period 4 is
+        // current. Counted from the anchor (2030-08-29) period 3 would still be payable that day. No roll: period 4 (2040) is outside
+        // the fixture calendar's coverage.
+        FactSnapshot Facts0() => With(LeapDayTrademark(), ("asset.renewal.lastRecordedPeriod", FactValue.Null), ("asset.renewal.lastPaidPeriod", FactValue.Null));
+        JsonObject Rule(string origin) => Variant(SpikeRule("US/US-TM-RENEWAL-S8-S9.json"), "US-TM-RENEWAL-S8-S9", r =>
+        {
+            r["cycle"]!["graceAndWindowFrom"] = origin;
+            r["cycle"]!["roll"] = new JsonObject { ["mode"] = "none" };
+        });
+
+        Assert.Equal(4, Raise(Run(Rule("due"), Facts0(), Registered, Date("2000-02-29"), asOf: Date("2030-08-29"))).PeriodNumber);
+        Assert.Equal(3, Raise(Run(Rule("anchor"), Facts0(), Registered, Date("2000-02-29"), asOf: Date("2030-08-29"))).PeriodNumber);
+    }
+
+    [Fact(DisplayName = "D-206-1: with no renewal history the current period is judged on the grace end counted from the base")]
+    public void MonthEndAnchor_CurrentPeriod_GraceFromTheBase()
+    {
+        // Grant 2019-12-31, period 1: grace end 2019-12-31 + 4 years = 2023-12-31, so on that day period 1 is still payable. Counted from
+        // the clamped due date (2023-06-30 + 6 months = 2023-12-30) it would already be past and period 2 would be planned.
+        var rule = Maintenance(c => c["roll"] = new JsonObject { ["mode"] = "none" });
+        var raise = Raise(Run(rule, Patent(Date("2019-12-31")), baseDate: Date("2019-12-31"), asOf: Date("2023-12-31")));
+        Assert.Equal(1, raise.PeriodNumber);
+        Assert.Equal(Date("2023-12-31"), raise.GraceEnd);
+    }
+
+    [Fact(DisplayName = "D-206-1: the instruction deadline is a lead before the clamped due date, not counted from the base (never less than the lead)")]
+    public void MonthEndAnchor_InstructionDeadline_FromTheClampedDue()
+    {
+        var rule = Maintenance(c =>
+        {
+            c["instructionTaskType"] = "PAT.MAINT.INSTRUCT";
+            c["instructionLead"] = "P1M";
+            c["instructionCloseMode"] = "quick";
+        });
+        var facts = Patent(Date("2019-08-31"), 1, 1, extra: [("asset.renewalInstruction.code", FactValue.OfText("ASK")), ("asset.renewalInstruction.fromPeriod", FactValue.Null)]);
+
+        // Period 2: due 2019-08-31 + 7 years 6 months = 2027-02-28 (clamped). The instruction lead is firm practice, a month before the
+        // due date itself: 2027-02-28 - 1 month = 2027-01-28 (a Thursday). Counted from the base (2027-01-31, rolled to 2027-02-01) it
+        // would be later and less than a month before the due date, the unsafe direction. The grace end and window still count from the base.
+        var plan = Run(rule, facts, baseDate: Date("2019-08-31"));
+        Assert.Equal(Date("2027-01-28"), Raise(plan).InstructionDeadline);
+        Assert.Equal(Date("2027-01-28"), Tasks(plan)["period:2/instruction"].ComputedDate);
+        Assert.Equal(Date("2027-08-31"), Raise(plan).GraceEnd);
+    }
+
+    [Fact(DisplayName = "P9: roll forward, backward and none; the plan names the roll")]
+    public void P9_Roll()
+    {
+        // 2027-02-15 is Washington's Birthday; 13-14 February are a weekend.
+        Assert.Equal(Date("2027-02-16"), Tasks(Run(Maintenance(), Patent(Date("2023-08-15"))))["period:1/due"].DueDate);
+        Assert.Equal(Date("2027-02-12"), Tasks(Run(Maintenance(c => c["roll"]!["mode"] = "backward"), Patent(Date("2023-08-15"))))["period:1/due"].DueDate);
+
+        var none = Run(Maintenance(c => c["roll"] = new JsonObject { ["mode"] = "none" }), Patent(Date("2023-08-15")));
+        Assert.Equal(Date("2027-02-15"), Tasks(none)["period:1/due"].DueDate);
+        Assert.Empty(none.CalendarVersions);
+    }
+
+    [Fact(DisplayName = "P10: the series starts only at a listed stage; a missing stage is reported")]
+    public void P10_StartStage()
+    {
+        var refused = Run(Maintenance(), Patent(Date("2023-08-15"), extra: [("asset.status.stageCode", FactValue.OfText("FILED"))]));
+        Assert.Empty(refused.Intents);
+        Assert.Equal(PlanDiagnosticKind.NotStarted, Assert.Single(refused.Diagnostics).Kind);
+
+        var missing = Assert.Single(Run(Maintenance(), Without(Patent(Date("2023-08-15")), "asset.status.stageCode")).Diagnostics);
+        Assert.Equal(["asset.status.stageCode"], missing.MissingFacts);
+
+        // No stage condition: a FILED right is planned.
+        Assert.Single(Run(Maintenance(c => c.Remove("startStageCodes")), Patent(Date("2023-08-15"), extra: [("asset.status.stageCode", FactValue.OfText("FILED"))])).Intents.OfType<RaiseRenewalIntent>());
+    }
+
+    [Fact(DisplayName = "R4c-7: a start refused by the stage gate reports an informational NotStarted naming the rule, the Action, the stage and the start stages")]
+    public void R4c7_StageRefused_NotStarted()
+    {
+        var plan = Run(
+            Maintenance(c => c["startStageCodes"] = new JsonArray("ALLOWED", "GRANTED")),
+            Patent(Date("2023-08-15"), extra: [("asset.status.stageCode", FactValue.OfText("FILED"))]));
+
+        Assert.Empty(plan.Intents);
+        var notStarted = Assert.Single(plan.Diagnostics);
+        Assert.Equal(PlanDiagnosticKind.NotStarted, notStarted.Kind);
+        Assert.Equal("US-PAT-MAINTENANCE", notStarted.RuleKey);
+        Assert.Null(notStarted.MemberKey);
+        Assert.Equal(Granted, notStarted.ActionTypeCode);
+        Assert.Equal("FILED", notStarted.StageCode);
+        Assert.Equal(["ALLOWED", "GRANTED"], notStarted.StartStageCodes);
+        Assert.Empty(notStarted.MissingFacts);
+        Assert.Contains("FILED", notStarted.Message, StringComparison.Ordinal);
+        Assert.Contains("ALLOWED, GRANTED", notStarted.Message, StringComparison.Ordinal);
+        Assert.Contains(Granted, notStarted.Message, StringComparison.Ordinal);
+
+        // The plan stays valid and its canonical JSON carries the fields (and reads back).
+        var json = System.Text.Encoding.UTF8.GetString(PlanJson.Canonical(plan));
+        Assert.Contains("\"kind\":\"NotStarted\"", json, StringComparison.Ordinal);
+        Assert.Contains("\"stageCode\":\"FILED\"", json, StringComparison.Ordinal);
+        Assert.Contains("\"startStageCodes\":[\"ALLOWED\",\"GRANTED\"]", json, StringComparison.Ordinal);
+        Assert.Contains("\"actionTypeCode\":\"" + Granted + "\"", json, StringComparison.Ordinal);
+        Assert.Equal(PlanJson.Canonical(plan), PlanJson.Canonical(PlanJson.Parse(json)));
+    }
+
+    [Fact(DisplayName = "R4c-7: the other reasons a cycle plans nothing (abandoned, complete, another regime) stay silent")]
+    public void R4c7_OtherNothing_StaysSilent()
+    {
+        Nothing(Run(Maintenance(), Patent(Date("2016-02-16"), 3, 3), baseDate: Date("2016-02-16"))); // complete
+        Nothing(Run(Maintenance(), Patent(Date("2020-02-18"), 2, 1), baseDate: Date("2020-02-18"))); // abandoned period 2
+    }
+
+    [Fact(DisplayName = "R4c-7: an eligible start plans exactly as before: no diagnostic, the same plan bytes")]
+    public void R4c7_EligibleStart_PlanUnchanged()
+    {
+        var plan = Run(Maintenance(), Patent(Date("2023-08-15")));
+
+        Assert.Empty(plan.Diagnostics);
+        var json = System.Text.Encoding.UTF8.GetString(PlanJson.Canonical(plan));
+        Assert.Contains("\"diagnostics\":[]", json, StringComparison.Ordinal);
+        Assert.DoesNotContain("\"stageCode\":", json, StringComparison.Ordinal);
+        Assert.DoesNotContain("\"startStageCodes\":", json, StringComparison.Ordinal);
+
+        // Pinned before R4c-7: the hash of the canonical plan of an eligible start (changes only if the example rule or the plan model does).
+        var hash = PlanJson.Hash(plan);
+        Assert.True(string.Equals(EligiblePlanHash, hash, StringComparison.Ordinal), "The eligible plan's hash moved: " + hash);
+
+        // Task 213 added the rule's tier to each rule reference, additively: without those values the plan is byte for byte the one
+        // pinned before task 213.
+        var before213 = System.Text.RegularExpressions.Regex.Replace(json, "\"assurance\":\"[a-z-]+\",", string.Empty);
+        Assert.Equal(EligiblePlanHashBefore213, Spaarke.Rules.Canonical.ContentHash.OfCanonicalBytes(System.Text.Encoding.UTF8.GetBytes(before213)));
+    }
+
+    private const string EligiblePlanHash = "sha256:d12f970642b4aae3c3efeb8c2a82ba553739e721c02cab446b6ccf80d76682ff";
+
+    private const string EligiblePlanHashBefore213 = "sha256:9e35541865125756c8eb6ca8917f7e94d278a7d3b76e859e99e52b439b3dd2a9";
+
+    [Fact(DisplayName = "P11: terms due before grant are payable together at grant + the due offset (toGrantDate)")]
+    public void P11_AccumulatedAtGrant()
+    {
+        var rule = Annuity(c => c["accumulatedAtGrant"] = new JsonObject { ["mode"] = "toGrantDate", ["dueOffset"] = "P2M" });
+
+        // Filed 2020-05-20, granted 2024-09-18: annuities 1-4 (2021-05-20 to 2024-05-20) accumulate, due 2024-11-18.
+        var raise = Raise(Run(rule, Patent(Date("2024-09-18")), baseDate: Date("2024-09-18"), asOf: Date("2024-10-01")));
+        Assert.Equal(1, raise.PeriodNumber);
+        Assert.Equal(4, raise.ThroughPeriodNumber);
+        Assert.Equal(Date("2024-11-18"), raise.DueDate);
+
+        // After the accumulated period is recorded (as period 1-4 paid), the next is annuity 5.
+        Assert.Equal(5, Raise(Run(rule, Patent(Date("2024-09-18"), 4, 4), baseDate: Date("2024-09-18"))).PeriodNumber);
+    }
+
+    [Theory(DisplayName = "P11: the accumulated modes whose meaning is not settled are reported, never guessed")]
+    [InlineData("grantDateOnly", null)]
+    [InlineData("byTerms", 2)]
+    [InlineData("yearBeforeGrant", null)]
+    public void P11_UnsettledModes_Defect(string mode, int? termCount)
+    {
+        var rule = Annuity(c =>
+        {
+            c["accumulatedAtGrant"] = new JsonObject { ["mode"] = mode, ["dueOffset"] = "P2M" };
+            if (termCount is { } count)
+            {
+                c["accumulatedAtGrant"]!["termCount"] = count;
+            }
+        });
+        var plan = Run(rule, Patent(Date("2024-09-18")), baseDate: Date("2024-09-18"));
+        Assert.Empty(plan.Intents);
+        Assert.Equal(PlanDiagnosticKind.ContentDefect, Assert.Single(plan.Diagnostics).Kind);
+    }
+
+    [Fact(DisplayName = "P12: blocks of terms are one period that pays several terms")]
+    public void P12_TermsPerBlock()
+    {
+        var raise = Raise(Run(Annuity(c => c["termsPerBlock"] = 5), Patent(Date("2024-09-18"), 5, 5), baseDate: Date("2024-09-18")));
+        Assert.Equal(6, raise.PeriodNumber);
+        Assert.Equal(10, raise.ThroughPeriodNumber);
+        Assert.Equal(Date("2026-05-20"), Tasks(Run(Annuity(c => c["termsPerBlock"] = 5), Patent(Date("2024-09-18"), 5, 5), baseDate: Date("2024-09-18")))["period:6/due"].ComputedDate);
+        Assert.Equal("6-10 in one block", TraceFact(raise, "cycle.terms"));
+    }
+
+    [Fact(DisplayName = "P13: what the fee depends on is a label in the trace, never a computed fee")]
+    public void P13_FeeDependsOn()
+    {
+        var plan = Run(Maintenance(c => c["feeDependsOn"] = new JsonArray("claims", "entitySize")), Patent(Date("2023-08-15")));
+        Assert.All(plan.Intents, intent => Assert.Equal("claims,entitySize", TraceFact(intent, "cycle.feeDependsOn")));
+        Assert.Null(TraceFact(Raise(Run(Maintenance(c => c.Remove("feeDependsOn")), Patent(Date("2023-08-15")))), "cycle.feeDependsOn"));
+    }
+
+    [Fact(DisplayName = "P14a: terms paid at the procedural parent count for this right")]
+    public void P14a_InheritPaidTermsFromParent()
+    {
+        var rule = Annuity(c => c["inheritPaidTermsFromParent"] = true);
+
+        // The parent paid annuities 1-4 (golden fixture renewal-due-patent-gb-validation): this right starts at 5, due 2025-05-20.
+        var facts = Patent(Date("2024-09-18"), extra: [("asset.parent", FactValue.OfText("parent")), ("asset.parent.lastPaidPeriod", FactValue.OfInteger(4))]);
+        var raise = Raise(Run(rule, facts, baseDate: Date("2024-09-18"), asOf: Date("2024-10-01")));
+        Assert.Equal(5, raise.PeriodNumber);
+        Assert.Equal(Date("2025-05-20"), raise.DueDate);
+
+        // No parent (parent: null): nothing inherited, the first payable annuity on the as-of date.
+        Assert.Equal(5, Raise(Run(rule, Patent(Date("2024-09-18")), baseDate: Date("2024-09-18"), asOf: Date("2024-10-01"))).PeriodNumber);
+        Assert.Equal(1, Raise(Run(rule, Patent(Date("2024-09-18")), baseDate: Date("2024-09-18"), asOf: Date("2021-01-01"))).PeriodNumber);
+
+        // A parent whose paid period is not given at all: missing.
+        var missing = Run(rule, Patent(Date("2024-09-18"), extra: [("asset.parent", FactValue.OfText("parent"))]), baseDate: Date("2024-09-18"));
+        Assert.Equal(["asset.parent.lastPaidPeriod"], Assert.Single(missing.Diagnostics).MissingFacts);
+    }
+
+    [Fact(DisplayName = "P14b: a period due before the renewal service start is raised as paid by another channel, with no Task")]
+    public void P14b_PaidOtherChannelBeforeServiceStart()
+    {
+        var rule = Annuity(c => c["paidOtherChannelBeforeServiceStart"] = true);
+        var start = ("asset.renewalInstruction.serviceStartDate", FactValue.OfDate(Date("2025-01-01")));
+
+        // Annuity 4 is due 2024-05-20, before the service start: recorded as paid elsewhere, no Task.
+        var before = Run(rule, Patent(Date("2024-09-18"), 3, 3, extra: [start]), baseDate: Date("2024-09-18"));
+        Assert.True(Raise(before).PaidOtherChannel);
+        Assert.Empty(before.Intents.OfType<CreateTaskIntent>());
+
+        // Annuity 5 (2025-05-20) is after it: an ordinary period.
+        var after = Run(rule, Patent(Date("2024-09-18"), 4, 4, extra: [start]), baseDate: Date("2024-09-18"));
+        Assert.Null(Raise(after).PaidOtherChannel);
+        Assert.Single(after.Intents.OfType<CreateTaskIntent>());
+
+        // No service start date: nothing is paid elsewhere.
+        Assert.Null(Raise(Run(rule, Patent(Date("2024-09-18"), 3, 3, extra: [("asset.renewalInstruction.serviceStartDate", FactValue.Null)]), baseDate: Date("2024-09-18"))).PaidOtherChannel);
+    }
+
+    [Fact(DisplayName = "Legacy G8: a rule plans only the cycles whose unrolled due date is in its range")]
+    public void AppliesWhenCycleDate()
+    {
+        Nothing(Run(Maintenance(c => c["appliesWhenCycleDate"] = new JsonObject { ["to"] = "2026-12-31" }), Patent(Date("2023-08-15"))));
+        Assert.Single(Run(Maintenance(c => c["appliesWhenCycleDate"] = new JsonObject { ["from"] = "2027-01-01" }), Patent(Date("2023-08-15"))).Intents.OfType<RaiseRenewalIntent>());
+    }
+
+    // ── renewal state (IP fact contract 1.3.0) ──────────────────────────────────────────────────────────────────────
+
+    [Fact(DisplayName = "Contract 1.3.0: abandon, then In force, still raises no next period")]
+    public void Abandoned_ThenInForce_RaisesNothing()
+    {
+        // Period 1 recorded as abandoned (recorded 1, paid none); IP keeps the right IN_FORCE until the office confirms the lapse.
+        var facts = Patent(Date("2020-02-18"), 1, null, extra: [("asset.status.lifecycle", FactValue.OfText("IN_FORCE"))]);
+        Nothing(Run(Maintenance(), facts, baseDate: Date("2020-02-18")));
+
+        // An earlier period paid, the latest abandoned: still nothing.
+        Nothing(Run(Maintenance(), Patent(Date("2016-02-16"), 2, 1), baseDate: Date("2016-02-16")));
+    }
+
+    [Fact(DisplayName = "Contract 1.3.0: an Action about an abandoned outcome (LAPSE_INSTRUCTED) raises no next period")]
+    public void LapseInstructedAction_RaisesNothing()
+    {
+        var regarding = new ActionRegarding { BlockId = "renewal-1", MemberKey = "period:1/due", Outcome = ContentCompletionOutcome.Abandoned };
+        Nothing(Run(Maintenance(), Patent(Date("2020-02-18"), 0, 0), baseDate: Date("2020-02-18"), regarding: regarding));
+    }
+
+    [Fact(DisplayName = "Contract 1.3.0: an open period is planned again (a recalculation), never N+1")]
+    public void OpenPeriod_PlannedAgain()
+    {
+        var raise = Raise(Run(Maintenance(), Patent(Date("2020-02-18"), 1, 1, open: 2), baseDate: Date("2020-02-18")));
+        Assert.Equal(2, raise.PeriodNumber);
+
+        var stray = Run(Maintenance(), Patent(Date("2020-02-18"), 1, 1, open: 9), baseDate: Date("2020-02-18"));
+        Assert.Equal(PlanDiagnosticKind.ContentDefect, Assert.Single(stray.Diagnostics).Kind);
+    }
+
+    [Fact(DisplayName = "Contract 1.3.0: renewal state that is not supplied at all is a missing fact, not 'no history'")]
+    public void RenewalStateAbsent_Missing()
+    {
+        var facts = Without(Patent(Date("2023-08-15")), "asset.renewal.lastRecordedPeriod", "asset.renewal.lastPaidPeriod", "asset.renewal.lastPaidOn", "asset.renewal.openPeriodNumber");
+        var diagnostic = Assert.Single(Run(Maintenance(), facts).Diagnostics);
+        Assert.Equal(PlanDiagnosticKind.MissingFact, diagnostic.Kind);
+        Assert.Equal(["asset.renewal.lastRecordedPeriod", "asset.renewal.lastPaidPeriod", "asset.renewal.openPeriodNumber"], diagnostic.MissingFacts);
+
+        // renewal: null (no renewal row) is "no history".
+        Assert.Single(Run(Maintenance(), With(facts, ("asset.renewal", FactValue.Null))).Intents.OfType<RaiseRenewalIntent>());
+    }
+
+    // ── re-entry through the completion Action (task 108) ───────────────────────────────────────────────────────────
+
+    /// <summary>The S8/S9 draft triggered by an Action of the synthetic TM catalog of task 108 (a completion Action of TM.RENEWAL).</summary>
+    private static JsonObject CycleOn(string trigger) => Variant(SpikeRule("US/US-TM-RENEWAL-S8-S9.json"), "XX-TEST-TM-CYCLE", rule =>
+    {
+        rule["slot"] = "XX-TEST-TM-CYCLE";
+        rule["match"]!["trigger"] = trigger;
+    });
+
+    private static OutcomePlan Reenter(ContentCompletionOutcome outcome, JsonObject cycleRule, long lastRecorded, long? lastPaid, LocalDate? registration = null)
+    {
+        var catalog = Completions.TestCatalogs.TmRenewal();
+        var completion = new TaskCompletion
+        {
+            TaskId = "task-tm-renewal-period-1",
+            TaskTypeCode = "TM.RENEWAL",
+            Outcome = outcome,
+            CompletionDate = Date("2026-12-20"),
+            Cause = CompletionCause.Person,
+        };
+        var action = CompletionActions.Decide(completion, catalog).Action!;
+        var facts = With(
+            GoldenFacts("renewal-due-trademark-us"),
+            ("asset.renewal.lastRecordedPeriod", FactValue.OfInteger(lastRecorded)),
+            ("asset.renewal.lastPaidPeriod", Int(lastPaid)),
+            ("asset.renewal.openPeriodNumber", FactValue.Null),
+            ("asset.dates.registration", registration is { } r ? FactValue.OfDate(r) : Get(GoldenFacts("renewal-due-trademark-us"), "asset.dates.registration")));
+        var rules = new[] { Compile(Completions.TestCatalogs.Rule("rule.us-tm-renewal-term.json")), Compile(cycleRule) };
+        var plan = Evaluator.Evaluate(Context(action, facts, rules, catalog: catalog));
+        Assert.Equal(PlanJson.Canonical(plan), PlanJson.Canonical(Evaluator.Evaluate(Context(action, facts, rules, catalog: catalog))));
+        return plan;
+    }
+
+    [Fact(DisplayName = "Re-entry (R3b-9): a completed renewal re-enters through its completion Action; the expiry is advanced and the cycle raises the next period from its own base fact")]
+    public void Reenter_CompletedRenewal_RaisesNextPeriod()
+    {
+        // Period 1 (expiry 2027-02-14) completed and recorded paid by W3. The completion Action advances the expiry to 2037-02-14 (task
+        // 108). The S8/S9 cycle counts from asset.dates.registration, here 2017-03-01 so that registration + 20 years (2037-03-01) and
+        // the advanced expiry (2037-02-14) differ: the test then shows which fact the cycle read. Period 2 is computed on 2037-03-01, a
+        // Sunday, so it is due 2037-03-02.
+        var plan = Reenter(ContentCompletionOutcome.Completed, CycleOn("US.TM.RENEWAL.FILED"), 1, 1, registration: Date("2017-03-01"));
+
+        Assert.Empty(plan.Diagnostics);
+        var expiry = Assert.IsType<UpdateFieldIntent>(plan.Intents[0]);
+        Assert.Equal(Date("2037-02-14"), expiry.DateValue);
+        var raise = Raise(plan);
+        Assert.Equal(2, raise.PeriodNumber);
+        var due = Tasks(plan)["period:2/due"];
+        Assert.Equal(Date("2037-03-01"), due.ComputedDate);
+        Assert.Equal(Date("2037-03-02"), due.DueDate);
+        Assert.Equal(Date("2037-03-02"), raise.NextRenewalDate);
+        Assert.Equal("2017-03-01", TraceFact(raise, "asset.dates.registration"));
+        Assert.Null(TraceFact(raise, "asset.dates.expiry"));
+    }
+
+    [Fact(DisplayName = "Re-entry negative: an abandoned renewal records the lapse instruction; a cycle it triggers raises no next period, the right still In force")]
+    public void Reenter_AbandonedRenewal_RaisesNothing()
+    {
+        // The fixture's lifecycle stays IN_FORCE: the abandon is read from the renewal state (recorded 1, paid none), never the lifecycle.
+        var plan = Reenter(ContentCompletionOutcome.Abandoned, CycleOn("US.TM.RENEWAL.LAPSE.INSTRUCTED"), 1, null);
+        Assert.Empty(plan.Intents);
+        Assert.Empty(plan.Diagnostics);
+    }
+
+    // ── negative cases ──────────────────────────────────────────────────────────────────────────────────────────────
+
+    [Fact(DisplayName = "Negative: a cycle date on a closed day is rolled; the unrolled date is never emitted as a due date")]
+    public void ClosedDay_IsRolled_NeverEmittedUnrolled()
+    {
+        var plan = Run(Maintenance(), Patent(Date("2023-08-15")));
+        var unrolled = Date("2027-02-15");
+        Assert.All(plan.Intents.OfType<CreateTaskIntent>(), t => Assert.NotEqual(t.ComputedDate, t.DueDate));
+        Assert.DoesNotContain(plan.Intents.OfType<CreateTaskIntent>(), t => t.DueDate == unrolled);
+        Assert.NotEqual(unrolled, Raise(plan).DueDate);
+        Assert.NotEqual(unrolled, Raise(plan).NextRenewalDate);
+        Assert.Contains(Raise(plan).Trace.Steps, s => s.Operator == "roll");
+    }
+
+    [Fact(DisplayName = "Negative: a month-end anchor does not drift (31 August + 6-month cycles stays on the 31st)")]
+    public void MonthEndAnchor_DoesNotDrift()
+    {
+        var rule = Maintenance(c =>
+        {
+            c["firstPeriod"] = "P6M";
+            c["period"] = "P6M";
+            c["until"] = new JsonObject { ["kind"] = "count", ["count"] = 10 };
+            c.Remove("grace");
+            c.Remove("windowOpenBefore");
+        });
+
+        // Period 1: 2026-08-31 + 6 months = 2027-02-28 (clamped). Chaining from that date would give 2027-08-28; from the base it is 2027-08-31.
+        var facts = Patent(Date("2026-08-31"), 1, 1);
+        var due = Tasks(Run(rule, facts, baseDate: Date("2026-08-31")))["period:2/due"];
+        Assert.Equal(Date("2027-08-31"), due.ComputedDate);
+        Assert.Equal(Date("2027-08-31"), due.DueDate);
+        Assert.Equal(Date("2028-08-31"), Tasks(Run(rule, Patent(Date("2026-08-31"), 3, 3), baseDate: Date("2026-08-31")))["period:4/due"].ComputedDate);
+    }
+
+    [Fact(DisplayName = "Negative: a roll outside the calendar's coverage plans nothing and says so")]
+    public void OutsideCoverage_Reported()
+    {
+        // Granted 2034-06-30: due 2037-12-30, grace end 2038-06-30 beyond FIX-USPTO's coverage (to 2037-12-31).
+        var plan = Run(Maintenance(), Patent(Date("2034-06-30")), baseDate: Date("2034-06-30"));
+        Assert.Empty(plan.Intents);
+        var diagnostic = Assert.Single(plan.Diagnostics);
+        Assert.Equal(PlanDiagnosticKind.OutsideCalendarCoverage, diagnostic.Kind);
+        Assert.Equal("period:1", diagnostic.MemberKey);
+    }
+
+    [Fact(DisplayName = "Negative: a series per class is reported as not evaluated in R1")]
+    public void ClassGranularity_Defect()
+    {
+        var plan = Run(Maintenance(c => c["granularity"] = "class"), Patent(Date("2023-08-15")));
+        Assert.Empty(plan.Intents);
+        Assert.Equal(PlanDiagnosticKind.ContentDefect, Assert.Single(plan.Diagnostics).Kind);
+    }
+
+    // ── stub removed; governing date ────────────────────────────────────────────────────────────────────────────────
+
+    [Fact(DisplayName = "AC-6: evaluating every CycleSchedule example and draft does not throw (the task 107 stub is gone)")]
+    public void NoStubThrow()
+    {
+        foreach (var rule in new[] { ExampleRule("rule.valid.cycle-schedule.json"), ExampleRule("rule.valid.cycle-schedule-helios.json"), SpikeRule("US/US-TM-MADRID-S71.json"), SpikeRule("US/US-TM-RENEWAL-S8-S9.json") })
+        {
+            var trigger = rule["match"]!["trigger"]!.GetValue<string>();
+            var plan = Evaluator.Evaluate(Ctx([rule], Patent(Date("2023-08-15")), trigger, Date("2023-08-15")));
+            plan.Validate();
+        }
+    }
+
+    [Fact(DisplayName = "cycleDate: the version in force on the cycle's own due date is chosen, not the one on the Action's date")]
+    public void CycleDate_SelectsVersion()
+    {
+        var v1 = Maintenance(c => c["dueTaskType"] = "PAT.MAINT.FEE.OLD");
+        v1["effective"] = new JsonObject { ["from"] = "2013-03-19", ["to"] = "2027-03-31" };
+        var v2 = Maintenance();
+        v2["version"] = 2;
+        v2["effective"] = new JsonObject { ["from"] = "2027-04-01" };
+
+        // Granted 2020-02-18 (v1's window); period 2 falls due 2027-08-18, in v2's window.
+        var plan = Evaluator.Evaluate(Ctx([v1, v2], Patent(Date("2020-02-18"), 1, 1), Granted, Date("2020-02-18")));
+        var raise = Raise(plan);
+        Assert.Equal(2, raise.Rule.Version);
+        Assert.Equal(Date("2027-08-18"), raise.Trace.EffectiveDate);
+        Assert.Equal("PAT.MAINT.FEE", Tasks(plan)["period:2/due"].TypeCode);
+
+        // Period 1 of a 2016 grant (2019-08-16) is v1's.
+        var early = Evaluator.Evaluate(Ctx([v1, v2], Patent(Date("2016-02-16")), Granted, Date("2016-02-16"), asOf: Date("2019-01-01")));
+        Assert.Equal(1, Raise(early).Rule.Version);
+    }
+
+    [Fact(DisplayName = "R3b-3: when no version is in force on its own cycle date the rule is undecided and says so, never dropped silently")]
+    public void CycleDate_NoVersionInForceOnItsOwnDate_IsReported()
+    {
+        // v1 (to 2025-12-31, no grace): the 2025-11-01 annuity is past on 2026-01-10, so v1 plans the next one, 2026-11-01, after its
+        // window. v2 (from 2026-01-01, 6-month grace): 2025-11-01 is still payable on 2026-01-10, before v2's window.
+        var v1 = Annuity();
+        v1["effective"] = new JsonObject { ["from"] = "2013-03-19", ["to"] = "2025-12-31" };
+        var v2 = Annuity(c => c["grace"] = new JsonObject { ["period"] = "P6M", ["asTier"] = false });
+        v2["version"] = 2;
+        v2["effective"] = new JsonObject { ["from"] = "2026-01-01" };
+        var facts = Patent(Date("2025-06-02"), extra: [("asset.dates.filing", FactValue.OfDate(Date("2024-11-01")))]);
+
+        var plan = Evaluator.Evaluate(Ctx([v1, v2], facts, Granted, Date("2025-06-02"), asOf: Date("2026-01-10")));
+
+        Assert.Empty(plan.Intents);
+        var diagnostic = Assert.Single(plan.Diagnostics);
+        Assert.Equal(PlanDiagnosticKind.ContentDefect, diagnostic.Kind);
+        Assert.Equal("US-PAT-MAINTENANCE", diagnostic.RuleKey);
+        Assert.Contains("version 1: 2026-11-01", diagnostic.Message, StringComparison.Ordinal);
+        Assert.Contains("version 2: 2025-11-01", diagnostic.Message, StringComparison.Ordinal);
+    }
+
+    [Fact(DisplayName = "R3b-3 negative: a cycle rule out of scope for the right is still not applied and reports nothing")]
+    public void CycleDate_NoVersionInForce_OutOfScope_IsSilent()
+    {
+        var v1 = Annuity();
+        v1["effective"] = new JsonObject { ["from"] = "2013-03-19", ["to"] = "2025-12-31" };
+        var v2 = Annuity(c => c["grace"] = new JsonObject { ["period"] = "P6M", ["asTier"] = false });
+        v2["version"] = 2;
+        v2["effective"] = new JsonObject { ["from"] = "2026-01-01" };
+        var facts = Patent(Date("2025-06-02"), extra: [("asset.dates.filing", FactValue.OfDate(Date("2024-11-01"))), ("asset.filingType.subtypeCode", FactValue.OfText("DESIGN"))]);
+
+        Nothing(Evaluator.Evaluate(Ctx([v1, v2], facts, Granted, Date("2025-06-02"), asOf: Date("2026-01-10"))));
+    }
+}

@@ -1,0 +1,313 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://schemas.spaarke.com/docketing/golden/golden-case-v1.schema.json",
+  "title": "Docketing golden date case, v1",
+  "description": "One golden date case (content/docketing/golden/date-edge-cases/case-NNN.json). Owned by task 002 of spaarke-rules-engine-r1. The operatorChain is a test notation over the closed operator set of spec FR-01; it is not the rule schema of content/docketing/schema/. The fixture calendars under date-edge-cases/calendars/ use the production format, content/docketing/schema/calendar.schema.json (task 001; converted by task 104). All content is draft: 'verified' is not an allowed assurance value in R1.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schemaVersion", "id", "title", "category", "origin", "jurisdiction", "assurance", "status", "phase", "operatorChain", "inputs", "calendarRefs", "expected", "source"],
+  "properties": {
+    "schemaVersion": { "const": "golden-case-v1" },
+    "id": { "type": "string", "pattern": "^case-[0-9]{3}$" },
+    "title": { "type": "string", "minLength": 10 },
+    "description": { "type": "string", "minLength": 1 },
+    "category": {
+      "enum": ["month-year-arithmetic", "closed-days", "notification", "extensions-grace-remedies", "time-and-system", "operator-extension", "milestone-anchor", "migration-regression"]
+    },
+    "origin": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "item"],
+      "properties": {
+        "kind": { "enum": ["research-3.3", "fr-02-extension", "review-legacy-r5", "review-legacy-r6", "review-legacy-step-10"] },
+        "item": { "type": "string", "minLength": 1 }
+      }
+    },
+    "jurisdiction": {
+      "description": "WIPO ST.3 code of the office whose law governs (US, EP, WO for PCT/Hague/Madrid at the International Bureau, EM for EUIPO), or GENERIC for engine semantics.",
+      "enum": ["US", "EP", "WO", "EM", "GENERIC"]
+    },
+    "assurance": { "$ref": "#/$defs/assurance" },
+    "status": {
+      "description": "active: runners must pass it. reserved: needs a construct reserved in schema v1. unconfirmed: the expected date is not confirmed from the cited source; listed for the owner. Runners skip reserved and unconfirmed cases and print the count.",
+      "enum": ["active", "reserved", "unconfirmed"]
+    },
+    "statusReason": { "type": "string", "minLength": 10 },
+    "phase": { "description": "Design phase that must pass the case. R1 covers phases 1-2; phase 3 cases are kept but skipped.", "enum": [1, 2, 3] },
+    "operatorChain": { "$ref": "#/$defs/operatorChain" },
+    "inputs": { "$ref": "#/$defs/inputs" },
+    "calendarRefs": {
+      "type": "array",
+      "uniqueItems": true,
+      "items": { "$ref": "#/$defs/calendarId" }
+    },
+    "expected": { "$ref": "#/$defs/expected" },
+    "variants": {
+      "type": "array",
+      "minItems": 1,
+      "items": { "$ref": "#/$defs/variant" }
+    },
+    "source": {
+      "type": "array",
+      "minItems": 1,
+      "items": { "$ref": "#/$defs/sourceRef" }
+    },
+    "openQuestions": { "type": "array", "minItems": 1, "items": { "type": "string", "minLength": 10 } },
+    "notes": { "type": "string", "minLength": 1 }
+  },
+  "allOf": [
+    { "if": { "properties": { "status": { "enum": ["reserved", "unconfirmed"] } } }, "then": { "required": ["statusReason"] } },
+    { "if": { "properties": { "status": { "const": "unconfirmed" } } }, "then": { "required": ["openQuestions"] } },
+    {
+      "if": { "properties": { "status": { "const": "active" } } },
+      "then": { "properties": { "expected": { "$ref": "#/$defs/expectedDate" } } }
+    }
+  ],
+  "$defs": {
+    "date": { "type": "string", "pattern": "^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])$", "format": "date" },
+    "nullableDate": { "oneOf": [{ "$ref": "#/$defs/date" }, { "type": "null" }] },
+    "instant": { "type": "string", "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$", "format": "date-time" },
+    "period": {
+      "description": "ISO-8601 date period, no time part, at least one component.",
+      "type": "string",
+      "pattern": "^P(?=[0-9])([0-9]+Y)?([0-9]+M)?([0-9]+W)?([0-9]+D)?$"
+    },
+    "name": { "type": "string", "pattern": "^[a-zA-Z][a-zA-Z0-9.]*$" },
+    "calendarId": { "type": "string", "pattern": "^FIX-[A-Z0-9-]+$" },
+    "assurance": {
+      "description": "Every value renders as 'draft - not counsel-verified'. 'verified' is deliberately absent (owner directive, spec A1).",
+      "enum": ["authored-draft", "migrated-draft", "helios-draft"]
+    },
+    "evidence": {
+      "description": "V verified against the primary text; S sourced from the office's notice or a secondary source; K known, not checked this session; U unverified (research note tags); legacy: legacy rule data; spec: project specification.",
+      "enum": ["V", "S", "K", "U", "legacy", "spec"]
+    },
+    "sourceRef": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "citation", "evidence"],
+      "properties": {
+        "kind": { "enum": ["statute", "regulation", "treaty", "office-practice", "case-law", "official-notice", "project-spec", "legacy-data"] },
+        "citation": { "type": "string", "minLength": 3 },
+        "evidence": { "$ref": "#/$defs/evidence" },
+        "url": { "type": "string", "format": "uri", "pattern": "^https://" },
+        "note": { "type": "string", "minLength": 1 }
+      }
+    },
+    "operatorChain": {
+      "description": "Flat ordered step list. Each step transforms the current date; 'anchor' sets it; 'as' stores the result under a name that earliestOf/latestOf/cap/window refer to. The last roll (or none) yields expected.rolled; the value before it is expected.computed.",
+      "type": "array",
+      "minItems": 1,
+      "items": { "$ref": "#/$defs/step" }
+    },
+    "step": {
+      "type": "object",
+      "required": ["op"],
+      "properties": { "op": { "enum": ["anchor", "plus", "minus", "endOfMonth", "anniversary", "earliestOf", "latestOf", "window", "cap", "roll", "notificationFiction", "graceAfter", "shiftDays", "plusBusinessDays", "nextFixedDate"] } },
+      "oneOf": [
+        { "$ref": "#/$defs/stepAnchor" },
+        { "$ref": "#/$defs/stepPeriod" },
+        { "$ref": "#/$defs/stepEndOfMonth" },
+        { "$ref": "#/$defs/stepAnniversary" },
+        { "$ref": "#/$defs/stepRefs" },
+        { "$ref": "#/$defs/stepWindow" },
+        { "$ref": "#/$defs/stepCap" },
+        { "$ref": "#/$defs/stepRoll" },
+        { "$ref": "#/$defs/stepFiction" },
+        { "$ref": "#/$defs/stepShiftDays" },
+        { "$ref": "#/$defs/stepBusinessDays" },
+        { "$ref": "#/$defs/stepNextFixedDate" }
+      ]
+    },
+    "as": { "$ref": "#/$defs/name" },
+    "stepAnchor": {
+      "description": "from: an inputs.dates name. firstNonEmpty: ordered inputs.dates names, first non-null wins (FR-01). actionFact: reserved in v1 (R6(f)), an inputs.facts name holding a date.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["op"],
+      "properties": {
+        "op": { "const": "anchor" },
+        "from": { "$ref": "#/$defs/name" },
+        "firstNonEmpty": { "type": "array", "minItems": 2, "items": { "$ref": "#/$defs/name" } },
+        "actionFact": { "$ref": "#/$defs/name" },
+        "as": { "$ref": "#/$defs/as" }
+      },
+      "oneOf": [{ "required": ["from"] }, { "required": ["firstNonEmpty"] }, { "required": ["actionFact"] }]
+    },
+    "stepPeriod": {
+      "description": "plus / minus / graceAfter a period. Month and year arithmetic keeps the day number and clamps to the last day of a shorter month (never sticky month-end). plus with periodFact is reserved in v1 (R6(e) statedPeriod).",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["op"],
+      "properties": {
+        "op": { "enum": ["plus", "minus", "graceAfter"] },
+        "period": { "$ref": "#/$defs/period" },
+        "periodFact": { "$ref": "#/$defs/name" },
+        "as": { "$ref": "#/$defs/as" }
+      },
+      "oneOf": [{ "required": ["period"] }, { "required": ["periodFact"], "properties": { "op": { "const": "plus" } } }]
+    },
+    "stepEndOfMonth": {
+      "type": "object", "additionalProperties": false, "required": ["op"],
+      "properties": { "op": { "const": "endOfMonth" }, "as": { "$ref": "#/$defs/as" } }
+    },
+    "stepAnniversary": {
+      "description": "The Nth anniversary of the current date (same month and day number, clamped).",
+      "type": "object", "additionalProperties": false, "required": ["op", "years"],
+      "properties": { "op": { "const": "anniversary" }, "years": { "type": "integer", "minimum": 1 }, "as": { "$ref": "#/$defs/as" } }
+    },
+    "stepRefs": {
+      "type": "object", "additionalProperties": false, "required": ["op", "refs"],
+      "properties": {
+        "op": { "enum": ["earliestOf", "latestOf"] },
+        "refs": { "type": "array", "minItems": 2, "uniqueItems": true, "items": { "$ref": "#/$defs/name" } },
+        "as": { "$ref": "#/$defs/as" }
+      }
+    },
+    "stepWindow": {
+      "type": "object", "additionalProperties": false, "required": ["op", "open", "close"],
+      "properties": { "op": { "const": "window" }, "open": { "$ref": "#/$defs/name" }, "close": { "$ref": "#/$defs/name" }, "as": { "$ref": "#/$defs/as" } }
+    },
+    "stepCap": {
+      "description": "current := min(current, ref).",
+      "type": "object", "additionalProperties": false, "required": ["op", "ref"],
+      "properties": { "op": { "const": "cap" }, "ref": { "$ref": "#/$defs/name" }, "as": { "$ref": "#/$defs/as" } }
+    },
+    "stepRoll": {
+      "type": "object", "additionalProperties": false, "required": ["op", "mode"],
+      "properties": {
+        "op": { "const": "roll" },
+        "mode": { "enum": ["forward", "none", "backward"] },
+        "calendar": { "$ref": "#/$defs/calendarId" }
+      },
+      "if": { "properties": { "mode": { "enum": ["forward", "backward"] } } },
+      "then": { "required": ["calendar"] },
+      "else": { "not": { "required": ["calendar"] } }
+    },
+    "stepFiction": {
+      "description": "EPO-10-DAY (documents dated before 2023-11-01): placed after the anchor; current := current + 10 days (deemed notification). EPO-7-DAY-EXCESS (documents dated on or after 2023-11-01): placed after the period; current := current + max(0, receivedDate - documentDate - 7) days, before the roll.",
+      "type": "object", "additionalProperties": false, "required": ["op", "kind", "documentDate"],
+      "properties": {
+        "op": { "const": "notificationFiction" },
+        "kind": { "enum": ["EPO-10-DAY", "EPO-7-DAY-EXCESS"] },
+        "documentDate": { "$ref": "#/$defs/name" },
+        "receivedDate": { "$ref": "#/$defs/name" },
+        "as": { "$ref": "#/$defs/as" }
+      },
+      "if": { "properties": { "kind": { "const": "EPO-7-DAY-EXCESS" } } },
+      "then": { "required": ["receivedDate"] }
+    },
+    "stepShiftDays": {
+      "type": "object", "additionalProperties": false, "required": ["op", "days"],
+      "properties": { "op": { "const": "shiftDays" }, "days": { "type": "integer", "not": { "const": 0 } }, "as": { "$ref": "#/$defs/as" } }
+    },
+    "stepBusinessDays": {
+      "description": "Reserved in schema v1 (R6(c)). Only allowed in reserved cases.",
+      "type": "object", "additionalProperties": false, "required": ["op", "days", "calendar"],
+      "properties": { "op": { "const": "plusBusinessDays" }, "days": { "type": "integer", "minimum": 1 }, "calendar": { "$ref": "#/$defs/calendarId" }, "as": { "$ref": "#/$defs/as" } }
+    },
+    "stepNextFixedDate": {
+      "description": "Reserved in schema v1 (R6(d)): the next given month/day strictly after the current date.",
+      "type": "object", "additionalProperties": false, "required": ["op", "month", "day"],
+      "properties": { "op": { "const": "nextFixedDate" }, "month": { "type": "integer", "minimum": 1, "maximum": 12 }, "day": { "type": "integer", "minimum": 1, "maximum": 31 }, "as": { "$ref": "#/$defs/as" } }
+    },
+    "inputs": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "dates": { "type": "object", "propertyNames": { "$ref": "#/$defs/name" }, "additionalProperties": { "$ref": "#/$defs/nullableDate" } },
+        "facts": {
+          "type": "object",
+          "propertyNames": { "$ref": "#/$defs/name" },
+          "additionalProperties": { "type": ["string", "number", "boolean", "null"] }
+        },
+        "calendarKnownAt": { "$ref": "#/$defs/instant", "description": "Bitemporal as-of for calendar entries (entries with recordedAt after it are invisible)." },
+        "ruleKnownAt": { "$ref": "#/$defs/instant" },
+        "governingDate": { "$ref": "#/$defs/name" },
+        "ruleVersions": {
+          "type": "array",
+          "minItems": 2,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["version", "effectiveFrom", "recordedAt", "operatorChain"],
+            "properties": {
+              "version": { "type": "string", "minLength": 1 },
+              "effectiveFrom": { "$ref": "#/$defs/date" },
+              "recordedAt": { "$ref": "#/$defs/instant" },
+              "operatorChain": { "$ref": "#/$defs/operatorChain" }
+            }
+          }
+        }
+      }
+    },
+    "expected": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["computed", "rolled"],
+      "properties": {
+        "computed": { "$ref": "#/$defs/nullableDate" },
+        "rolled": { "$ref": "#/$defs/nullableDate" },
+        "rollReason": { "type": "string", "minLength": 1 },
+        "outcome": { "enum": ["date", "cannotEvaluate", "notAvailable", "rejectedAtPublish"] },
+        "missingAttributes": { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/name" } },
+        "ruleVersionApplied": { "type": "string", "minLength": 1 },
+        "trace": { "type": "array", "minItems": 1, "items": { "type": "string" } },
+        "recalculation": {
+          "type": "object", "additionalProperties": false, "required": ["before", "after"],
+          "properties": { "before": { "type": "object" }, "after": { "type": "object" } }
+        },
+        "submissions": {
+          "type": "array", "minItems": 1,
+          "items": {
+            "type": "object", "additionalProperties": false, "required": ["instant", "officeLocalDate", "timely"],
+            "properties": {
+              "instant": { "$ref": "#/$defs/instant" }, "firmTimeZone": { "type": "string" }, "firmLocal": { "type": "string" },
+              "officeLocalDate": { "$ref": "#/$defs/date" }, "timely": { "type": "boolean" }
+            }
+          }
+        },
+        "sweeps": {
+          "type": "array", "minItems": 1,
+          "items": {
+            "type": "object", "additionalProperties": false, "required": ["instant", "officeLocalDate", "missed"],
+            "properties": { "instant": { "$ref": "#/$defs/instant" }, "officeLocalDate": { "$ref": "#/$defs/date" }, "missed": { "type": "boolean" } }
+          }
+        },
+        "watch": {
+          "type": "object", "additionalProperties": false, "required": ["lapsesOn", "closeReason"],
+          "properties": { "lapsesOn": { "$ref": "#/$defs/date" }, "closeReason": { "enum": ["lapsed", "confirmed"] } }
+        },
+        "note": { "type": "string", "minLength": 1 }
+      },
+      "allOf": [
+        {
+          "if": { "required": ["outcome"], "properties": { "outcome": { "enum": ["cannotEvaluate", "notAvailable", "rejectedAtPublish"] } } },
+          "then": { "properties": { "computed": { "type": "null" }, "rolled": { "type": "null" } } }
+        },
+        { "if": { "required": ["outcome"], "properties": { "outcome": { "const": "cannotEvaluate" } } }, "then": { "required": ["missingAttributes"] } }
+      ]
+    },
+    "expectedDate": {
+      "description": "For active cases the primary expectation is a date pair.",
+      "properties": { "computed": { "$ref": "#/$defs/date" }, "rolled": { "$ref": "#/$defs/date" } }
+    },
+    "variant": {
+      "description": "A sub-scenario. Omitted inputs, operatorChain or calendarRefs inherit the case's; a present inputs object replaces the case's inputs entirely. A variant may narrow its status to reserved or unconfirmed.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["key", "title", "expected"],
+      "properties": {
+        "key": { "type": "string", "pattern": "^[a-z0-9][a-z0-9.-]*$" },
+        "title": { "type": "string", "minLength": 5 },
+        "inputs": { "$ref": "#/$defs/inputs" },
+        "operatorChain": { "$ref": "#/$defs/operatorChain" },
+        "calendarRefs": { "type": "array", "uniqueItems": true, "items": { "$ref": "#/$defs/calendarId" } },
+        "expected": { "$ref": "#/$defs/expected" },
+        "status": { "enum": ["reserved", "unconfirmed"] },
+        "statusReason": { "type": "string", "minLength": 10 }
+      },
+      "dependentRequired": { "status": ["statusReason"] }
+    }
+  }
+}

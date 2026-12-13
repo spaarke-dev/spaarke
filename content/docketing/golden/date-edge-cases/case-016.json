@@ -1,0 +1,166 @@
+{
+  "schemaVersion": "golden-case-v1",
+  "id": "case-016",
+  "title": "Different calendars for the same matter: receiving Office vs designated Office",
+  "category": "closed-days",
+  "origin": {
+    "kind": "research-3.3",
+    "item": "16"
+  },
+  "jurisdiction": "WO",
+  "assurance": "authored-draft",
+  "status": "active",
+  "phase": 1,
+  "description": "Each deadline is measured on the calendar of the Office where the act is done (PCT Rule 80.5).",
+  "operatorChain": [
+    {
+      "op": "anchor",
+      "from": "priorityDate"
+    },
+    {
+      "op": "plus",
+      "period": "P12M"
+    },
+    {
+      "op": "roll",
+      "mode": "forward",
+      "calendar": "FIX-USPTO"
+    }
+  ],
+  "inputs": {
+    "dates": {
+      "priorityDate": "2026-05-27"
+    },
+    "calendarKnownAt": "2026-12-08T00:00:00Z"
+  },
+  "calendarRefs": [
+    "FIX-USPTO"
+  ],
+  "expected": {
+    "computed": "2027-05-27",
+    "rolled": "2027-05-27"
+  },
+  "variants": [
+    {
+      "key": "ro-ep",
+      "title": "Same priority period at RO/EP: 27 May closed at EPO Munich",
+      "operatorChain": [
+        {
+          "op": "anchor",
+          "from": "priorityDate"
+        },
+        {
+          "op": "plus",
+          "period": "P12M"
+        },
+        {
+          "op": "roll",
+          "mode": "forward",
+          "calendar": "FIX-EPO"
+        }
+      ],
+      "calendarRefs": [
+        "FIX-EPO"
+      ],
+      "expected": {
+        "computed": "2027-05-27",
+        "rolled": "2027-05-28",
+        "rollReason": "2027-05-27 EPO Munich closed"
+      }
+    },
+    {
+      "key": "do-us-30m",
+      "title": "Same matter, US national stage at 30 months (USPTO calendar)",
+      "inputs": {
+        "dates": {
+          "priorityDate": "2024-10-31"
+        },
+        "calendarKnownAt": "2026-12-08T00:00:00Z"
+      },
+      "operatorChain": [
+        {
+          "op": "anchor",
+          "from": "priorityDate"
+        },
+        {
+          "op": "plus",
+          "period": "P30M"
+        },
+        {
+          "op": "roll",
+          "mode": "forward",
+          "calendar": "FIX-USPTO"
+        }
+      ],
+      "expected": {
+        "computed": "2027-04-30",
+        "rolled": "2027-04-30"
+      }
+    },
+    {
+      "key": "do-ep-31m",
+      "title": "Same matter, EP regional phase at 31 months: 31 May is Memorial Day at the USPTO but open at the EPO",
+      "inputs": {
+        "dates": {
+          "priorityDate": "2024-10-31"
+        },
+        "calendarKnownAt": "2026-12-08T00:00:00Z"
+      },
+      "operatorChain": [
+        {
+          "op": "anchor",
+          "from": "priorityDate"
+        },
+        {
+          "op": "plus",
+          "period": "P31M"
+        },
+        {
+          "op": "roll",
+          "mode": "forward",
+          "calendar": "FIX-EPO"
+        }
+      ],
+      "calendarRefs": [
+        "FIX-EPO"
+      ],
+      "expected": {
+        "computed": "2027-05-31",
+        "rolled": "2027-05-31"
+      }
+    }
+  ],
+  "source": [
+    {
+      "kind": "treaty",
+      "citation": "PCT Rules 80.2, 80.3 and 80.5",
+      "evidence": "K",
+      "url": "https://www.wipo.int/pct/en/texts/rules/r80.html"
+    },
+    {
+      "kind": "treaty",
+      "citation": "PCT Art. 22(1) and 39(1); 35 U.S.C. 371(b), 37 CFR 1.495(b) (30 months); EPC Rule 159(1) (31 months)",
+      "evidence": "K"
+    },
+    {
+      "kind": "statute",
+      "citation": "35 U.S.C. 21(b); 37 CFR 1.7(a)",
+      "evidence": "K",
+      "url": "https://www.law.cornell.edu/uscode/text/35/21",
+      "note": "Saturday, Sunday or Federal holiday within the District of Columbia: next succeeding business day."
+    },
+    {
+      "kind": "treaty",
+      "citation": "EPC Rule 134(1) (closure of any EPO filing office extends to the first day all are open)",
+      "evidence": "V",
+      "url": "https://www.epo.org/en/legal/epc/2020/r134.html",
+      "note": "Research section 3.1 [V]."
+    },
+    {
+      "kind": "official-notice",
+      "citation": "OJ EPO 2026, A30 (closing days 2027, notice of 27 May 2026)",
+      "evidence": "V",
+      "note": "Research section 3.2 [V]. Office assignment of office-specific days is inferred (Munich; Berlin; The Hague)."
+    }
+  ]
+}

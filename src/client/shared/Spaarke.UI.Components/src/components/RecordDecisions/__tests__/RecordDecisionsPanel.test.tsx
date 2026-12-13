@@ -18,7 +18,7 @@ import * as path from 'path';
 import * as React from 'react';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { FluentProvider, webLightTheme } from '@fluentui/react-components';
-import { RecordDecisionsPanel, itemsOfRecord } from '../RecordDecisionsPanel';
+import { RecordDecisionsPanel, itemsOfRecord, waitingOfRecord } from '../RecordDecisionsPanel';
 import type { RecordDecisionsPanelProps } from '../RecordDecisionsPanel';
 import type { DecisionAction, DecisionPlan, DecisionPrerequisite } from '../../DecisionWizard/decisionWizardTypes';
 import type { WorklistData, WorklistRouteItem } from '../../Worklist/worklistService';
@@ -375,6 +375,54 @@ describe('the wizard', () => {
     fireEvent.click(await screen.findByRole('button', { name: /alpha item/i }));
     await screen.findByTestId('step-found');
     expect(service.commit).not.toHaveBeenCalled();
+  });
+});
+
+describe('items waiting on someone else (owner 2026-12-11: the route lists them under `waiting`, out of the Decide lane)', () => {
+  const HELD = '10000000-0000-4000-8000-000000000007';
+  const UNCLAIMABLE = '10000000-0000-4000-8000-000000000008';
+  const withWaiting = (decideItems: WorklistRouteItem[]): WorklistData => ({
+    ...worklistData(),
+    Decide: [{ core: core('sprk_widget', RECORD_ID, 'Widget 1'), items: decideItems }],
+    waiting: [
+      {
+        core: core('sprk_widget', RECORD_ID, 'Widget 1'),
+        items: [
+          row(HELD, 'Held item', { claim: { state: 'other', claimedByName: 'Test User 1' } }),
+          row(UNCLAIMABLE, 'Unclaimable item', { claim: { state: 'unclaimed' } }),
+        ],
+      },
+      { core: core('sprk_widget', OTHER_RECORD_ID, 'Widget 2'), items: [row(ELSEWHERE, 'Other record waiting')] },
+    ],
+  });
+
+  it("waitingOfRecord keeps only this record's waiting items", () => {
+    expect(waitingOfRecord(withWaiting([]), RECORD).map(l => l.item.signalId)).toEqual([HELD, UNCLAIMABLE]);
+    expect(waitingOfRecord(worklistData(), RECORD)).toEqual([]);
+  });
+
+  it('a record whose only item is held by someone else says who holds it, read-only, never "No open decisions"', async () => {
+    setup({ reads: [withWaiting([])] });
+
+    const lines = await screen.findAllByTestId('waiting-decision');
+    expect(lines.map(l => l.textContent)).toEqual([
+      expect.stringContaining('Claimed by Test User 1'),
+      expect.stringContaining('Waiting for the owning team to claim it'),
+    ]);
+    expect(screen.getByTestId('waiting-decisions-heading')).toHaveTextContent('2 decisions waiting on someone else');
+    expect(screen.queryByTestId('no-open-decisions')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('open-decisions-count')).not.toBeInTheDocument();
+    // Read-only: nothing to open.
+    expect(within(lines[0]).queryByRole('button')).not.toBeInTheDocument();
+    expect(screen.queryByText('Other record waiting')).not.toBeInTheDocument();
+  });
+
+  it("an actionable item is still listed to open, with the record's waiting items below it", async () => {
+    setup({ reads: [withWaiting([row(ALPHA, 'Alpha item')])] });
+
+    expect(await screen.findByTestId('open-decisions-count')).toHaveTextContent('1 open decision');
+    expect(screen.getByRole('button', { name: /alpha item/i })).toBeInTheDocument();
+    expect(screen.getAllByTestId('waiting-decision')).toHaveLength(2);
   });
 });
 

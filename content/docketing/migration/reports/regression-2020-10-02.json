@@ -1,0 +1,60 @@
+{
+  "schema": "spaarke.rules.migration.regression/1",
+  "assurance": "migrated-draft",
+  "statement": "Draft - not counsel-verified. Generated from decoded legacy data; carries no legal assurance.",
+  "result": "pass",
+  "snapshot": "2020-10-02",
+  "method": "Steps 1-2 (normalise, classify) run on the 2020-10-02 snapshot tables and on today's tables; golden case-051 dates computed with the Spaarke.Rules date chain on its fixture calendar from the offsets the normaliser derives. Expected values are read from the case file.",
+  "diff": {
+    "rulesSnapshot": 2824,
+    "rulesCurrent": 3415,
+    "rulesInBoth": 2805,
+    "rulesAdded": 610,
+    "rulesRemoved": 19,
+    "inBothWithConditions": 2805,
+    "inBothWithOutcomes": 2805,
+    "tolerancePercent": 5,
+    "conditionsChanged": {
+      "review": 448,
+      "measured": 449,
+      "within": true
+    },
+    "outcomesChanged": {
+      "review": 563,
+      "measured": 564,
+      "within": true
+    },
+    "offsetsChanged": {
+      "review": 280,
+      "measured": 279,
+      "within": true
+    },
+    "counts": "within tolerance of the expected counts",
+    "countedAs": "conditions: (field, operator, value as a cleaned lower-case key, value type); outcomes: every column, label and value cleaned of extra whitespace; offsets: every dated outcome row (label key, field, number, base field, unit). Rules in both: same legacy ID.",
+    "headerChanged": 2777,
+    "generatedChanged": 733,
+    "generatedExplainedByConditionOrOutcomeRows": 611,
+    "generatedExplainedByHeaderColumnsOnly": 122,
+    "headerOnlyColumns": {
+      "Active": 2,
+      "CalcCode": 38,
+      "ConditionFormat": 1,
+      "Jurisdiction": 112,
+      "MatterType": 8,
+      "Notes": 75,
+      "SubType": 116,
+      "TriggerdBy": 6
+    },
+    "generatedChangedUnexplained": [],
+    "explained": "every generated change has a changed source row",
+    "explainedBy": "raw condition and outcome rows as read from the tables, and the rule header columns; never the normaliser's output",
+    "limit": "Both snapshots are normalised and classified with today's lookup tables (field, operator, value type, outcome type, subtype, matter type, country): a lookup row renamed or recoded since 2020-10-02 is not detected by this regression."
+  },
+  "case051": {
+    "legacyRule": 176,
+    "ruleDifferencesExpected": ["finalDueOffset"],
+    "ruleDifferencesActual": ["finalDueOffset"],
+    "checks": [{"scenario":"expected (current, final due)","ruleVersion":"legacy-current","baseField":"Action.Action Date","expectedPeriod":"P4M","actualPeriod":"P4M","calendar":"FIX-USPTO","expectedComputed":"2027-07-15","actualComputed":"2027-07-15","expectedRolled":"2027-07-15","actualRolled":"2027-07-15","pass":true},{"scenario":"snapshot-2020-10-02 (final due)","ruleVersion":"legacy-2020-10-02","baseField":"Action.Action Date","expectedPeriod":"P6M","actualPeriod":"P6M","calendar":"FIX-USPTO","expectedComputed":"2027-09-15","actualComputed":"2027-09-15","expectedRolled":"2027-09-15","actualRolled":"2027-09-15","pass":true},{"scenario":"due-2m (current, due)","ruleVersion":"legacy-current","baseField":"Action.Action Date","expectedPeriod":"P2M","actualPeriod":"P2M","calendar":"FIX-USPTO","expectedComputed":"2027-05-15","actualComputed":"2027-05-15","expectedRolled":"2027-05-17","actualRolled":"2027-05-17","pass":true},{"scenario":"due-2m (snapshot, due)","ruleVersion":"legacy-2020-10-02","baseField":"Action.Action Date","expectedPeriod":"P2M","actualPeriod":"P2M","calendar":"FIX-USPTO","expectedComputed":"2027-05-15","actualComputed":"2027-05-15","expectedRolled":"2027-05-17","actualRolled":"2027-05-17","pass":true}
+    ]
+  }
+}

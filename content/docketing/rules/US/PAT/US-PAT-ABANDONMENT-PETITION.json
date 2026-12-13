@@ -1,0 +1,120 @@
+{
+  "schemaVersion": "1.0",
+  "domain": "Docketing",
+  "ruleKey": "US-PAT-ABANDONMENT-PETITION",
+  "version": 1,
+  "title": "US notice of abandonment: petition to withdraw the holding of abandonment",
+  "description": "Draft - not counsel-verified. Promoted by task 205 from the legacy rules listed in migratedFrom (task 203 draft US-PAT-L2950); codes are proposals and every roll is new content. A petition under 37 CFR 1.181 is due within 2 months of the notice of abandonment (37 CFR 1.181(f)); it applies when the holding is disputed. The legacy rule closed on nothing; the petition filing now closes it. Design applications are covered (G208-14): the patent rules, 37 CFR 1.181 included, apply to national design applications except as otherwise provided (37 CFR 1.151), and to a Hague international design application designating the US (XX-DES-HD) except as otherwise provided (37 CFR 1.1061(a); the sections 1.1061(b) excludes do not include 1.181), whose procedure is decided as for a US design application (35 U.S.C. 389(b)); so US-DES-APP, US-DES-CON, US-DES-DIV and XX-DES-HD are listed.",
+  "ruleType": "DeadlineFamily",
+  "assurance": "migrated-draft",
+  "migratedFrom": [2950],
+  "migrationConfidence": "low",
+  "gaps": ["MG-08", "MS-15"],
+  "effective": {
+    "from": "1900-01-01"
+  },
+  "governingDate": {
+    "kind": "actionBaseDate"
+  },
+  "scope": {
+    "offices": ["US"],
+    "ipTypes": ["PATENT", "DESIGN"]
+  },
+  "match": {
+    "trigger": "US.PAT.ABANDONED.NOTICE",
+    "tests": [
+      {
+        "attr": "asset.filingType.code",
+        "test": "in",
+        "values": [
+          "US-PAT-UTIL",
+          "US-PAT-CON",
+          "US-PAT-CIP",
+          "US-PAT-DIV",
+          "US-PAT-BYP",
+          "US-PAT-NS",
+          "US-PAT-RE",
+          "US-PAT-PLANT",
+          "US-DES-APP",
+          "US-DES-CON",
+          "US-DES-DIV",
+          "XX-DES-HD"
+        ]
+      }
+    ]
+  },
+  "hitPolicy": "Unique",
+  "slot": "US-PAT-ABANDONMENT-PETITION",
+  "members": [
+    {
+      "key": "due",
+      "taskType": "PAT.PETITION.ABANDONMENT",
+      "class": "Mandatory",
+      "closureGroup": "PETITION",
+      "closeMode": "confirm",
+      "activation": {
+        "on": "trigger"
+      },
+      "gate": "Auto",
+      "formula": [
+        {
+          "op": "anchor",
+          "kind": "actionBaseDate"
+        },
+        {
+          "op": "plus",
+          "period": "P2M"
+        },
+        {
+          "op": "roll",
+          "mode": "forward",
+          "calendar": "USPTO"
+        }
+      ],
+      "terminal": true
+    }
+  ],
+  "closureGroups": [
+    {
+      "code": "PETITION",
+      "policy": "firstCompletes",
+      "closeGate": "Confirm",
+      "closingActions": [
+        {
+          "actionTypeCode": "US.PAT.PETITION.ABANDONMENT_WITHDRAWAL.FILED",
+          "closeOutcome": "Completed",
+          "target": "allOpen"
+        }
+      ],
+      "inferred": true
+    }
+  ],
+  "sources": [
+    {
+      "authorityCode": "37CFR1.181",
+      "part": "offset",
+      "member": "due",
+      "locator": "37 CFR 1.181(f)"
+    },
+    {
+      "authorityCode": "MPEP-711.03C",
+      "part": "general",
+      "locator": "MPEP 711.03(c)"
+    },
+    {
+      "authorityCode": "37CFR1.151",
+      "part": "general",
+      "locator": "37 CFR 1.151"
+    },
+    {
+      "authorityCode": "37CFR1.1061",
+      "part": "general",
+      "locator": "37 CFR 1.1061"
+    },
+    {
+      "authorityCode": "35USC389",
+      "part": "general",
+      "locator": "35 U.S.C. 389(b)"
+    }
+  ]
+}

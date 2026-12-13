@@ -1,0 +1,103 @@
+{
+  "schemaVersion": "1.0",
+  "id": "NTC-TM-REG-002",
+  "synthetic": true,
+  "channel": "emailWithAttachment",
+  "email": {
+    "from": "USPTO Trademark Notices <no-reply@tmnotices.uspto.example>",
+    "to": [
+      "docketing@pcd-ip.example"
+    ],
+    "sentAt": "2026-07-27T16:08:00Z",
+    "subject": "Notice of Registration - Serial 97/672069",
+    "body": "Please find attached the official communication for serial 97/672069.\nThe full text is in the attached PDF. No further action has been taken on our side.\n\nDocket system notice, do not reply."
+  },
+  "attachments": [
+    {
+      "fileName": "communication-002.pdf",
+      "contentType": "application/pdf",
+      "textSource": "pdfText",
+      "text": "United States Patent and Trademark Office\nNotice of Registration\nSerial Number: 97/672069\nMark: SUNDERLING\nRegistration Date: 2026-07-23\nApplicant: Ardenwick Foods Technology LLC\nAttorney Docket No.: MRB-3433\n\nRegistered: 2026-07-23, Registration No. 7,457,342. The owner should docket the maintenance filings required for this registration.\n\nGoods and services: Class 41: educational workshops in woodworking.\n\nTrademark examining attorneys communicate by electronic mail; replies are filed through the electronic system."
+    }
+  ],
+  "label": {
+    "kind": "positive",
+    "actionTypeCode": "US.TM.REGISTRATION.CERTIFICATE",
+    "ipType": "TRADEMARK",
+    "office": "US",
+    "recognition": {
+      "expected": "titlePhrase",
+      "signals": [
+        {
+          "kind": "titlePhrase",
+          "value": "Notice of Registration",
+          "span": {
+            "part": "email.subject",
+            "start": 0,
+            "end": 22,
+            "text": "Notice of Registration"
+          }
+        }
+      ]
+    },
+    "baseDate": {
+      "kind": "documentDate",
+      "value": "2026-07-23",
+      "span": {
+        "part": "attachment.0",
+        "start": 126,
+        "end": 136,
+        "text": "2026-07-23"
+      }
+    },
+    "fields": [
+      {
+        "name": "registrationDate",
+        "value": "2026-07-23",
+        "span": {
+          "part": "attachment.0",
+          "start": 222,
+          "end": 232,
+          "text": "2026-07-23"
+        }
+      },
+      {
+        "name": "markText",
+        "value": "SUNDERLING",
+        "span": {
+          "part": "attachment.0",
+          "start": 96,
+          "end": 106,
+          "text": "SUNDERLING"
+        }
+      }
+    ],
+    "assetMatch": {
+      "numberKind": "serialNumber",
+      "normalised": "97672069",
+      "span": {
+        "part": "email.subject",
+        "start": 32,
+        "end": 41,
+        "text": "97/672069"
+      },
+      "alternates": [
+        {
+          "numberKind": "registrationNumber",
+          "normalised": "7457342",
+          "span": {
+            "part": "attachment.0",
+            "start": 251,
+            "end": 260,
+            "text": "7,457,342"
+          }
+        }
+      ]
+    },
+    "variant": [
+      "clean-attachment",
+      "iso-date",
+      "number-no-commas"
+    ]
+  }
+}

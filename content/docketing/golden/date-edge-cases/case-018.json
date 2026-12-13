@@ -1,0 +1,54 @@
+{
+  "schemaVersion": "golden-case-v1",
+  "id": "case-018",
+  "title": "Regional ad hoc extension for parties in one country only (EUIPO EX-26-17): attribute-conditioned calendar",
+  "category": "closed-days",
+  "origin": {
+    "kind": "research-3.3",
+    "item": "18"
+  },
+  "jurisdiction": "EM",
+  "assurance": "authored-draft",
+  "status": "reserved",
+  "statusReason": "A calendar entry conditioned on a party attribute (appliesWhen) is not a v1 construct; the extension end date is not confirmed.",
+  "phase": 3,
+  "operatorChain": [
+    {
+      "op": "anchor",
+      "from": "limitDate"
+    },
+    {
+      "op": "roll",
+      "mode": "forward",
+      "calendar": "FIX-EUIPO"
+    }
+  ],
+  "inputs": {
+    "dates": {
+      "limitDate": "2026-11-09"
+    },
+    "calendarKnownAt": "2026-12-08T00:00:00Z",
+    "facts": {
+      "party.residenceCountry": "PL"
+    }
+  },
+  "calendarRefs": [
+    "FIX-EUIPO"
+  ],
+  "expected": {
+    "computed": null,
+    "rolled": null,
+    "note": "No expected date until the decision text is confirmed and the construct exists."
+  },
+  "source": [
+    {
+      "kind": "official-notice",
+      "citation": "EUIPO decision EX-26-17 (Poland, 7-9 November 2026)",
+      "evidence": "S",
+      "note": "Research section 3.1 [S]."
+    }
+  ],
+  "openQuestions": [
+    "Confirm the EX-26-17 text: which parties qualify and the date to which limits are extended."
+  ]
+}

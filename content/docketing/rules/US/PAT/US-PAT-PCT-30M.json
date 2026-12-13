@@ -1,0 +1,103 @@
+{
+  "schemaVersion": "1.0",
+  "domain": "Docketing",
+  "ruleKey": "US-PAT-PCT-30M",
+  "version": 1,
+  "title": "International application: enter the US national stage or file a bypass continuation by 30 months",
+  "description": "Draft - not counsel-verified. Authored by task 205 from the cited authorities (no legacy rule). Thirty months from the priority date (the filing date when no priority is claimed): the 35 U.S.C. 371 national stage requirements of 37 CFR 1.495(b), or a bypass continuation filed while the international application is pending (copendency read as the same 30 months, G205-04). Tracked on the international application; may overlap the WIPO pack's generic 30-month rule (G205-15).",
+  "ruleType": "DeadlineFamily",
+  "assurance": "authored-draft",
+  "gaps": ["G205-04", "G205-13", "G205-15"],
+  "effective": {
+    "from": "2002-04-01"
+  },
+  "governingDate": {
+    "kind": "assetDate",
+    "fact": "asset.dates.filing"
+  },
+  "scope": {
+    "offices": ["WO"],
+    "ipTypes": ["PATENT"]
+  },
+  "match": {
+    "trigger": "ASSET.FILING.RECORDED",
+    "tests": [
+      {
+        "attr": "asset.filingType.code",
+        "test": "in",
+        "values": ["WO-PAT-PCT"]
+      }
+    ]
+  },
+  "hitPolicy": "Unique",
+  "slot": "US-PAT-PCT-30M",
+  "members": [
+    {
+      "key": "enter",
+      "taskType": "PAT.PCT.US_ENTRY",
+      "class": "Mandatory",
+      "closureGroup": "ENTRY",
+      "closeMode": "confirm",
+      "activation": {
+        "on": "trigger"
+      },
+      "gate": "Auto",
+      "formula": [
+        {
+          "op": "anchor",
+          "kind": "firstNonEmpty",
+          "fact": "asset.dates.earliestPriority",
+          "orElse": "asset.dates.filing"
+        },
+        {
+          "op": "plus",
+          "period": "P2Y6M"
+        },
+        {
+          "op": "roll",
+          "mode": "forward",
+          "calendar": "USPTO"
+        }
+      ],
+      "terminal": true
+    }
+  ],
+  "closureGroups": [
+    {
+      "code": "ENTRY",
+      "policy": "firstCompletes",
+      "closeGate": "Confirm",
+      "closingActions": [
+        {
+          "actionTypeCode": "US.PAT.PCT_US_ENTRY.FILED",
+          "closeOutcome": "Completed",
+          "target": "allOpen"
+        }
+      ]
+    }
+  ],
+  "sources": [
+    {
+      "authorityCode": "35USC371",
+      "part": "offset",
+      "member": "enter",
+      "locator": "35 U.S.C. 371(b)"
+    },
+    {
+      "authorityCode": "37CFR1.495",
+      "part": "offset",
+      "member": "enter",
+      "locator": "37 CFR 1.495(b)"
+    },
+    {
+      "authorityCode": "MPEP-1893.01",
+      "part": "general",
+      "locator": "MPEP 1893.01"
+    },
+    {
+      "authorityCode": "MPEP-1895",
+      "part": "general",
+      "locator": "MPEP 1895"
+    }
+  ]
+}

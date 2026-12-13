@@ -1,0 +1,91 @@
+{
+  "schemaVersion": "1.0",
+  "domain": "Docketing",
+  "ruleKey": "JP-DES-C2060",
+  "version": 1,
+  "title": "Pay Annual Maintenance Fee (migrated cycle, legacy rule 2060)",
+  "description": "Draft - not counsel-verified. Migrated by task 203 from the legacy rules listed in migratedFrom; codes are proposals and every roll is new content.",
+  "ruleType": "CycleSchedule",
+  "assurance": "migrated-draft",
+  "migratedFrom": [
+    2060,
+    2061
+  ],
+  "migrationConfidence": "low",
+  "gaps": [
+    "G11",
+    "G6",
+    "MG-01",
+    "MG-03",
+    "MG-07",
+    "MG-08",
+    "MG-16",
+    "MS-07",
+    "MS-09",
+    "MS-15"
+  ],
+  "effective": {
+    "from": "1900-01-01"
+  },
+  "governingDate": {
+    "kind": "cycleDate"
+  },
+  "scope": {
+    "offices": [
+      "JP"
+    ],
+    "ipTypes": [
+      "DESIGN"
+    ]
+  },
+  "match": {
+    "trigger": "ASSET.GRANT.RECORDED",
+    "tests": [
+      {
+        "attr": "asset.filingType.routeCode",
+        "test": "notIn",
+        "values": [
+          "HAGUE_DESIGNATION"
+        ],
+        "matchesNull": true
+      },
+      {
+        "attr": "asset.filingType.code",
+        "test": "in",
+        "values": [
+          "XX-DES-APP"
+        ]
+      }
+    ]
+  },
+  "hitPolicy": "Unique",
+  "slot": "JP-DES-C2060",
+  "cycle": {
+    "periodKind": "MAINTENANCE",
+    "granularity": "right",
+    "base": {
+      "kind": "assetDate",
+      "fact": "asset.dates.grant"
+    },
+    "firstTermNumber": 1,
+    "firstPeriod": "P2Y",
+    "period": "P1Y",
+    "until": {
+      "kind": "count",
+      "count": 100
+    },
+    "grace": {
+      "period": "P6M",
+      "asTier": false
+    },
+    "endOfMonth": false,
+    "roll": {
+      "mode": "none"
+    },
+    "dueTaskType": "TASK.PAY_ANNUAL_MAINTENANCE_FEE",
+    "class": "Mandatory",
+    "gate": "Auto",
+    "closeMode": "confirm"
+  },
+  "sources": []
+}

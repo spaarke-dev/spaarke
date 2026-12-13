@@ -1,0 +1,133 @@
+{
+  "schemaVersion": "rule-golden-v1",
+  "ruleKey": "US-DES-HAGUE-REFUSAL",
+  "description": "Draft - not counsel-verified. Hague designation of the US: watch for the 12-month US refusal period from the publication of the international registration. Synthetic facts (publications on Fridays); lapse dates computed by hand (publication plus 12 months, not rolled) and checked with an independent script, not with the engine.",
+  "asOf": "2026-12-08",
+  "calendarKnownAt": "2026-12-08T12:00:00Z",
+  "facts": {
+    "asset.office.st3Code": "US",
+    "asset.ipType": "DESIGN",
+    "asset.filingType.code": "XX-DES-HD"
+  },
+  "cases": [
+    {
+      "key": "hague-designation-watch-created",
+      "title": "International registration designating the US published Friday 2026-10-30: the US refusal period lapses 12 months later, Saturday 2027-10-30 (the Office's period, not rolled)",
+      "source": "Hague Common Regulations Rule 18(1)(a), (b) (12-month refusal period declared by the United States, from publication); parameter US.DES.HAGUE.REFUSAL_PERIOD; MPEP 2920.05; rule US-DES-HAGUE-REFUSAL",
+      "action": {
+        "typeCode": "US.DES.HAGUE.IR.PUBLISHED",
+        "baseDate": "2026-10-30"
+      },
+      "expect": {
+        "tasks": [
+          {
+            "member": "watch",
+            "taskType": "DES.HAGUE.REFUSAL_PERIOD.WATCH",
+            "class": "Recommended",
+            "computed": "2027-10-30",
+            "due": "2027-10-30"
+          }
+        ]
+      }
+    },
+    {
+      "key": "hague-designation-watch-march",
+      "title": "Published Friday 2027-03-05: lapses Sunday 2028-03-05 (not rolled)",
+      "source": "Hague Common Regulations Rule 18(1)(a), (b); parameter US.DES.HAGUE.REFUSAL_PERIOD; rule US-DES-HAGUE-REFUSAL",
+      "action": {
+        "typeCode": "US.DES.HAGUE.IR.PUBLISHED",
+        "baseDate": "2027-03-05"
+      },
+      "expect": {
+        "tasks": [
+          {
+            "member": "watch",
+            "taskType": "DES.HAGUE.REFUSAL_PERIOD.WATCH",
+            "class": "Recommended",
+            "computed": "2028-03-05",
+            "due": "2028-03-05"
+          }
+        ]
+      }
+    },
+    {
+      "key": "refusal-confirms",
+      "title": "A US refusal, recorded as a non-final Office action, closes the watch as confirmed (quick close: automatic)",
+      "source": "MPEP 2920.05 (the refusal is treated as an Office action); rule US-DES-HAGUE-REFUSAL confirming Actions",
+      "action": {
+        "typeCode": "US.PAT.OA.NONFINAL.MAILED",
+        "baseDate": "2027-06-15"
+      },
+      "openBlocks": [
+        {
+          "blockId": "blk-hague-refusal-1",
+          "ruleKey": "US-DES-HAGUE-REFUSAL",
+          "ruleVersion": 1
+        }
+      ],
+      "expect": {
+        "tasks": [],
+        "closes": [
+          {
+            "taskTypes": ["DES.HAGUE.REFUSAL_PERIOD.WATCH"],
+            "outcome": "Completed",
+            "gate": "Auto"
+          }
+        ]
+      }
+    },
+    {
+      "key": "allowance-confirms",
+      "title": "A notice of allowance on the US designation closes the watch as confirmed",
+      "source": "rule US-DES-HAGUE-REFUSAL confirming Actions; 35 U.S.C. 389",
+      "action": {
+        "typeCode": "US.PAT.NOA.MAILED",
+        "baseDate": "2027-05-04"
+      },
+      "openBlocks": [
+        {
+          "blockId": "blk-hague-refusal-2",
+          "ruleKey": "US-DES-HAGUE-REFUSAL",
+          "ruleVersion": 1
+        }
+      ],
+      "expect": {
+        "tasks": [],
+        "closes": [
+          {
+            "taskTypes": ["DES.HAGUE.REFUSAL_PERIOD.WATCH"],
+            "outcome": "Completed",
+            "gate": "Auto"
+          }
+        ]
+      }
+    },
+    {
+      "key": "neg-national-design",
+      "title": "Negative: a national US design application has no Hague refusal period",
+      "source": "rule US-DES-HAGUE-REFUSAL match tests",
+      "action": {
+        "typeCode": "US.DES.HAGUE.IR.PUBLISHED",
+        "baseDate": "2026-10-30"
+      },
+      "facts": {
+        "asset.filingType.code": "US-DES-APP"
+      },
+      "expect": {
+        "tasks": []
+      }
+    },
+    {
+      "key": "neg-before-us-bound",
+      "title": "Negative: a publication before 2015-05-13, when the United States was not yet bound by the Hague Agreement",
+      "source": "rule US-DES-HAGUE-REFUSAL effective window; parameter US.DES.HAGUE.REFUSAL_PERIOD effective from 2015-05-13",
+      "action": {
+        "typeCode": "US.DES.HAGUE.IR.PUBLISHED",
+        "baseDate": "2015-03-06"
+      },
+      "expect": {
+        "tasks": []
+      }
+    }
+  ]
+}

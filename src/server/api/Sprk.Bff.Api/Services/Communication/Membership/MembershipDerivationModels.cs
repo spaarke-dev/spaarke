@@ -3,9 +3,8 @@ using Sprk.Bff.Api.Services.Communication.Models;
 namespace Sprk.Bff.Api.Services.Communication.Membership;
 
 // messaging-communication-app-r1 task 041 (FR-07) — membership derivation models.
-// The "authorized participant set" is the SINGLE shared access contract that both the WRITE side
-// (this task's ACS reconcile) and the READ side (task 042's BFF query-filter) compute from Dataverse.
-// They MUST agree: authorized = MembershipResolver(anchor) ∪ activeOverlayGrants (design §5 / spike 002).
+// The "authorized participant set": authorized = MembershipResolver(anchor) ∪ activeOverlayGrants (design §5 /
+// spike 002). Its ACS-reconcile consumer was removed with ACS (r4 task 023); see IThreadMembershipDerivationService.
 
 /// <summary>
 /// A thread's topology + privacy posture, read from <c>sprk_communicationthread</c>. Drives which
@@ -71,8 +70,8 @@ public sealed record AuthorizedParticipant
 
 /// <summary>
 /// The computed authorized participant set for one thread — the shared access contract (design §5).
-/// De-duplicated by participant identity; the reconcile projects EXACTLY this set onto ACS and never
-/// exceeds it (project-INVARIANT). Task 042's read-filter enforces the SAME set on reads.
+/// De-duplicated by participant identity. Any consumer that grants or projects membership must never
+/// exceed it (project invariant).
 /// </summary>
 public sealed record ThreadAuthorizedSet
 {
@@ -103,8 +102,7 @@ public sealed record ThreadExplicitParticipant
 
     /// <summary>
     /// Point-forward effective moment for an overlay grant (design §5 / D-04: <c>createdon ≥ effectiveFrom</c>).
-    /// Not used by the ACS reconcile (membership is present/absent, not per-message), but carried so the
-    /// contract is identical to task 042's read-filter input. Null = effective immediately.
+    /// Carried for task 042's overlay grants; nothing reads it today. Null = effective immediately.
     /// </summary>
     public DateTimeOffset? EffectiveFrom { get; init; }
 }

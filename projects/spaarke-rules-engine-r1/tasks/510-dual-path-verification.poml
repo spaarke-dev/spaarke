@@ -1,0 +1,91 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task id="510" project="spaarke-rules-engine-r1">
+  <metadata>
+    <title>Dual-path verification</title>
+    <phase>2 Auto docketing from email and documents</phase>
+    <gate>startable after deps</gate>
+    <status>not-started</status>
+    <rigor>FULL</rigor>
+    <rigor-reason>Production BFF code in the candidate path that guards against silently conflicting sources; FULL.</rigor-reason>
+    <model-tier>sonnet</model-tier>
+    <model-tier-reason>Comparison logic over existing seams (500 dedupe, 107 evaluator) with a clear reference; well specified.</model-tier-reason>
+    <effort>high</effort>
+    <parallel-group>W10c</parallel-group>
+    <parallel-safe>true</parallel-safe>
+    <deps>107, 500</deps>
+    <tags>bff-api</tags>
+  </metadata>
+
+  <prompt>When two independent paths produce a candidate for the same Action (feed and email, or email and document), compare the computed plans and the extracted dates. If they agree, strengthen the evidence (still yellow). If they disagree, produce red with both values shown. Also verify deterministic-map results against the AI interpreter's reading when both exist.</prompt>
+  <role>SPAARKE platform developer. Follow ADRs strictly. Expert in ASP.NET Core service design and deterministic comparison logic.</role>
+  <goal>A dual-path verifier under Services/Rules/Intake/DualPath/ is registered in RulesModule.DualPath.cs; agreement yields one yellow candidate marked "dual-path agreed", any disagreement yields red with both values, and no path ever yields green; tests cover all cases.</goal>
+
+  <context>
+    <background>FR-34. Without it conflicting sources pass silently. Agreement can never upgrade a candidate to green (R1 has no green Action). If the two paths disagree about the right itself, the result is red plus an escalation note.</background>
+    <relevant-files>
+      <file role="new">src/server/api/Sprk.Bff.Api/Services/Rules/Intake/DualPath/*.cs</file>
+      <file role="modify">src/server/api/Sprk.Bff.Api/Infrastructure/DI/RulesModule.DualPath.cs (stub created by task 210)</file>
+      <file role="new">tests/unit/Sprk.Bff.Api.Tests/Services/Rules/DualPath/*.cs</file>
+      <file role="canonical-reference">The task 500 candidate dedupe (Services/Rules/Intake/, path in the 500 outputs)</file>
+      <file role="canonical-reference">The task 107 evaluator (src/server/shared/Spaarke.Rules/)</file>
+    </relevant-files>
+    <dependencies>
+      <dependency task="107" status="pending">Task 107: Evaluator core, `DeadlineFamily` and task blocks.</dependency>
+      <dependency task="500" status="pending">Task 500: Candidate Action contract, confirmation gate and dispositions.</dependency>
+    </dependencies>
+  </context>
+
+  <constraints>
+    <constraint source="project">Agreement can never upgrade a candidate to green; the best outcome is yellow marked "dual-path agreed". Scope: the verifier and its band output.</constraint>
+    <constraint source="project">Comparison is deterministic and over computed plans and extracted dates only; the verifier never calls an AI model. Scope: Services/Rules/Intake/DualPath/.</constraint>
+  </constraints>
+
+  <knowledge>
+    <files>
+      <file>.claude/constraints/ai.md</file>
+    </files>
+  </knowledge>
+
+  <steps mode="directional">
+    <step order="1">Read the 500 dedupe and candidate contract and the 107 evaluator API.</step>
+    <step order="2">Implement the comparison: same Action from two paths; compare the computed plans and the extracted dates; classify as agree, date-differs or right-differs.</step>
+    <step order="3">Implement band output: agree = one yellow candidate marked "dual-path agreed"; date-differs = red with both values; right-differs = red with an escalation note. Also compare a deterministic-map result with the AI interpreter's reading when both exist.</step>
+    <step order="4">Register in RulesModule.DualPath.cs.</step>
+    <step order="5">Write unit tests for each acceptance case, including the 1-day difference and the never-green assertion over all inputs.</step>
+    <step order="6">Run dotnet build and the Rules tests; measure publish size; run the CVE scan and /conflict-check; record in the task notes.</step>
+    <step order="7">Update TASK-INDEX.md: change this task's status cell to `✅ [done]` - the bracketed ASCII token is mandatory, the emoji alone is not greppable; then run pwsh scripts/check-task-status-drift.ps1.</step>
+    <step order="8">If anything deviated from the plan, document it in projects/spaarke-rules-engine-r1/notes/ (task notes file).</step>
+  </steps>
+
+  <escalation>
+    <trigger>If the two paths disagree about the right itself, the result is red plus an escalation note; if the 500 contract cannot represent both values, STOP and escalate per CLAUDE.md section 6.</trigger>
+  </escalation>
+
+  <justification>
+    <existing>The task 500 candidate dedupe.</existing>
+    <extension>A comparison step added on top of dedupe, in its own folder and module stub.</extension>
+    <cost-of-doing-nothing>Conflicting sources pass silently as a single candidate (FR-34).</cost-of-doing-nothing>
+  </justification>
+
+  <tools>
+  </tools>
+
+  <outputs>
+    <output type="code">src/server/api/Sprk.Bff.Api/Services/Rules/Intake/DualPath/*.cs</output>
+    <output type="test">tests/unit/Sprk.Bff.Api.Tests/Services/Rules/DualPath/*.cs</output>
+  </outputs>
+
+  <acceptance-criteria>
+    <criterion testable="true">Agreeing feed and email yield one yellow candidate marked "dual-path agreed".</criterion>
+    <criterion testable="true">A 1-day date difference yields red with both values shown.</criterion>
+    <criterion testable="true">No path yields green (asserted over the full test matrix).</criterion>
+    <criterion testable="true">Negative: paths disagreeing about the right yield red with an escalation note.</criterion>
+  </acceptance-criteria>
+
+  <notes>Brief section 510.</notes>
+
+  <execution>
+    <skill>.claude/skills/task-execute/SKILL.md</skill>
+    <protocol>Before starting, load all files listed in &lt;knowledge&gt;&lt;files&gt;. Follow task-execute for the pre-execution checklist.</protocol>
+  </execution>
+</task>

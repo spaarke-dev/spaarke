@@ -15,7 +15,8 @@ namespace Spaarke.ArchTests;
 /// </summary>
 /// <remarks>
 /// <para><b>What is a write site.</b> In a <c>.cs</c> file under <c>src/server</c> (test projects excluded) whose code names
-/// <c>sprk_event</c> (<c>"sprk_event"</c>, <c>"sprk_events"</c>, <c>sprk_events(</c> or <c>EventStatusCode.</c>), a line (comments
+/// <c>sprk_event</c> (<c>"sprk_event"</c>, <c>"sprk_events"</c>, <c>sprk_events(</c> or <c>EventStatusCode.</c>), or that lies in one of
+/// <see cref="EventWriterFolders"/> (the rules engine's execution area, whose handlers build event columns without naming the table), a line (comments
 /// removed) that puts one of the set's columns into a payload as a KEY: an indexer assignment (<c>body[K] = …</c>, <c>["K"] = …</c>), a
 /// collection initializer pair (<c>{ K, … }</c>), <c>.Add(K, …)</c> / <c>.TryAdd</c> / <c>.SetAttributeValue</c>, a
 /// <c>new ActionFieldMapping(K, …)</c> or a <c>new KeyValuePair&lt;…&gt;(K, …)</c>. A key K is the column's literal, a constant of the
@@ -30,8 +31,9 @@ namespace Spaarke.ArchTests;
 /// <c>sprk_document</c>, …; the column names are shared across tables), and one value never written.</para>
 /// <para><b>Extending (the rules engine).</b> Another owned column set on <c>sprk_event</c> is one more row in <see cref="OwnedSets"/>: its
 /// name, the holder type whose constants name the columns, the column list, the owner files, and its baseline. spaarke-rules-engine-r1
-/// task 305 adds <c>new("engine stamps", typeof(EngineEventColumns), EngineEventColumns.WriterOnly,
-/// ["src/server/api/Sprk.Bff.Api/Services/Rules/Execution/EngineEventColumns.cs", "…/EngineEventWriter.cs"], …)</c>.</para>
+/// task 305's row is <c>new("sprk_event engine stamps …", typeof(EngineEventColumns), EngineEventColumns.WriterOnly,
+/// ["src/server/api/Sprk.Bff.Api/Services/Rules/Execution/EngineEventWriter.cs"], …)</c>: the writer is the one owner file
+/// (<c>EngineEventColumns.cs</c> only names the columns), and the engine creator's create stamps are its baseline.</para>
 /// <para><b>Not covered</b> (known limits): a column name built at run time; a generic pass-through writer whose table and columns are data
 /// (the chat update tool, the Update Record node and action seam, Job B's proposal apply, the field-mapping push), which writes AS the person
 /// or under a reviewed allow-list and is no more a typed owner than a model-driven form edit (#3933's PR names them as an owner decision);
@@ -93,11 +95,37 @@ public sealed class EventStateWriteOwnerGuardTests
                 // ── A value that is never written ──
                 ["src/server/api/Sprk.Bff.Api/Services/Communication/CommunicationCreateTaskApplyService.cs"] =
                     (1, "An out-of-set statuscode sent as a String mapping so the metadata-driven coercion refuses it (422): never written."),
+                ["src/server/api/Sprk.Bff.Api/Services/Rules/Evaluation/RunRecorder.cs"] =
+                    (2, "sprk_processingjob's own sprk_completeddate, set on finish and cleared on resume (the rules run row; the file names sprk_event only as the run's source Action), not sprk_event."),
+                // ── Creates of sprk_event in an event-writer folder (no marker needed: see EventWriterFolders) ──
+                ["src/server/api/Sprk.Bff.Api/Services/Rules/Execution/Outcomes/Events/CreateTaskHandler.cs"] =
+                    (1, Create + " (the engine CreateTask claim columns: an engine Task's working due date, written once by the engine creator; spaarke-rules-engine-r1 task 404 part 1)."),
+            }),
+        new(
+            "sprk_event engine stamps (spaarke-rules-engine-r1 task 305)",
+            typeof(Sprk.Bff.Api.Services.Rules.Execution.EngineEventColumns),
+            Sprk.Bff.Api.Services.Rules.Execution.EngineEventColumns.WriterOnly,
+            ["src/server/api/Sprk.Bff.Api/Services/Rules/Execution/EngineEventWriter.cs"],
+            new Dictionary<string, (int, string)>(StringComparer.Ordinal)
+            {
+                ["src/server/api/Sprk.Bff.Api/Services/Rules/Execution/EngineEventCreator.cs"] =
+                    (6, Create + " (the engine's own create: a new engine row's intent, member, block and closure-group stamps and source Action, through RecordCreationService's typed EngineRoute; task 402/403)."),
             }),
     ];
 
     private static readonly Regex EventMarker = new(
         @"""sprk_events?""|sprk_events\(|\bEventStatusCode\.", RegexOptions.CultureInvariant);
+
+    /// <summary>
+    /// Folders whose files write only <c>sprk_event</c> rows, so every file in them is scanned whether or not it names the table
+    /// (spaarke-rules-engine-r1 task 404 review: <c>CreateTaskHandler</c> builds the engine create's columns, the due date among them, and
+    /// never names <c>sprk_event</c>; the engine creator does). Repo-relative, forward slashes, ending in a slash.
+    /// </summary>
+    internal static readonly IReadOnlyList<string> EventWriterFolders = ["src/server/api/Sprk.Bff.Api/Services/Rules/Execution/"];
+
+    /// <summary>Whether a file must name <c>sprk_event</c> to be scanned (it need not inside <see cref="EventWriterFolders"/>).</summary>
+    internal static bool RequiresEventMarker(string relativePath) =>
+        !EventWriterFolders.Any(folder => Normalize(relativePath).StartsWith(folder, StringComparison.Ordinal));
 
     private static readonly Regex LocalStringConst = new(
         @"\bconst\s+string\s+(?<name>\w+)\s*=\s*(?<value>""[^""]*""|[\w.]+)\s*;", RegexOptions.CultureInvariant);
@@ -125,7 +153,7 @@ public sealed class EventStateWriteOwnerGuardTests
 
             var counts = files
                 .Where(f => !set.OwnerFiles.Contains(f.Path))
-                .Select(f => (f.Path, Sites: WriteSites(f.Text, set, requireEventMarker: true)))
+                .Select(f => (f.Path, Sites: WriteSites(f.Text, set, requireEventMarker: RequiresEventMarker(f.Path))))
                 .Where(f => f.Sites.Count > 0)
                 .ToDictionary(f => f.Path, f => f.Sites, StringComparer.Ordinal);
 
@@ -177,6 +205,33 @@ public sealed class EventStateWriteOwnerGuardTests
     public void Detector_DoesNotFireOnTheSanctionedShapes(string source) =>
         Assert.Empty(WriteSites(source, StatusSet, requireEventMarker: true));
 
+    [Theory(DisplayName = "#3933 control: inside an event-writer folder a file is scanned without naming sprk_event; outside it, it is not")]
+    [InlineData("src/server/api/Sprk.Bff.Api/Services/Rules/Execution/Outcomes/Events/SomeHandler.cs", true)]
+    [InlineData("src/server/api/Sprk.Bff.Api/Services/Rules/Execution/EngineEventCreator.cs", true)]
+    [InlineData("src/server/api/Sprk.Bff.Api/Services/Rules/Evaluation/RunRecorder.cs", false)]
+    [InlineData("src/server/api/Sprk.Bff.Api/Services/Workspace/TodoGenerationService.cs", false)]
+    [InlineData("src/server/api/Sprk.Bff.Api/Services/Rules/ExecutionNotes.cs", false)]
+    public void EventWriterFolder_ScansAFileThatNeverNamesTheTable(string path, bool fires)
+    {
+        const string source = "var columns = new Dictionary<string, object?>();\ncolumns[EventStateColumns.DueDate] = due;";
+
+        var sites = WriteSites(source, StatusSet, requireEventMarker: RequiresEventMarker(path));
+
+        Assert.Equal(fires, sites.Count > 0);
+    }
+
+    [Fact(DisplayName = "#3933 control: the engine CreateTask handler's create-time due date is a write site the guard sees")]
+    public void CreateTaskHandler_DueDateAtCreate_IsSeen()
+    {
+        const string path = "src/server/api/Sprk.Bff.Api/Services/Rules/Execution/Outcomes/Events/CreateTaskHandler.cs";
+        var file = SourceScan.ServerSourceFiles().Single(f => Normalize(SourceScan.Relative(f)) == path);
+
+        var sites = WriteSites(File.ReadAllText(file), StatusSet, requireEventMarker: RequiresEventMarker(path));
+
+        Assert.Single(sites);
+        Assert.Contains("EventStateColumns.DueDate", sites[0], StringComparison.Ordinal);
+    }
+
     [Fact(DisplayName = "#3933 control: the owned list is the issue's four columns, and the holder's constants name them")]
     public void OwnedList_IsTheStatusTripleAndTheDueDate()
     {
@@ -184,6 +239,41 @@ public sealed class EventStateWriteOwnerGuardTests
         Assert.Equal(
             new[] { "CompletedDate", "DueDate", "StateCode", "StatusCode" },
             HolderConstants(StatusSet).Keys.Order(StringComparer.Ordinal).ToArray());
+    }
+
+    // ── Controls of the engine-stamps row (spaarke-rules-engine-r1 task 305 columns, row checked by task 404) ──
+
+    private static readonly OwnedColumnSet EngineSet = OwnedSets[1];
+
+    [Theory(DisplayName = "305/404 control: the detector fires on a hand-written write of an engine stamp outside its owner")]
+    [InlineData("var u = \"sprk_events\";\nbody[\"sprk_rulekey\"] = key;")]
+    [InlineData("var u = \"sprk_event\";\nfields[EngineEventColumns.ReleaseId] = release;")]
+    [InlineData("var u = \"sprk_events\";\nvar p = new Dictionary<string, object?> { [Sprk.Bff.Api.Services.Rules.Execution.EngineEventColumns.CompletionOutcome] = 1 };")]
+    [InlineData("var u = \"sprk_event\";\nprivate const string Hash = EngineEventColumns.ContentHash;\nentity[Hash] = h;")]
+    [InlineData("var s = EventStatusCode.Completed;\nentity.SetAttributeValue(\"sprk_confirmationstate\", new OptionSetValue(1));")]
+    public void EngineSet_Detector_FiresOnAHandWrittenWrite(string source) =>
+        Assert.NotEmpty(WriteSites(source, EngineSet, requireEventMarker: true));
+
+    [Theory(DisplayName = "305/404 control: the engine-stamps detector does not fire on reads, the owner's builder call, other columns or other tables")]
+    [InlineData("var u = \"sprk_events\";\nforeach (var (c, v) in EngineEventWriter.CreateStampColumns(route, stamp)) body[c] = v;")]
+    [InlineData("var u = \"sprk_events\";\nvar k = row.GetAttributeValue<string>(EngineEventColumns.RuleKey);")]
+    [InlineData("var u = \"sprk_events\";\nquery.Criteria.AddCondition(EngineEventColumns.IntentKey, ConditionOperator.Equal, key);")]
+    [InlineData("var u = \"sprk_events\";\nbody[EngineEventColumns.FinalDueDate] = due;")]
+    [InlineData("var u = \"sprk_ruleset\";\nbody[\"sprk_releaseid\"] = release;")]
+    public void EngineSet_Detector_DoesNotFireOnTheSanctionedShapes(string source) =>
+        Assert.Empty(WriteSites(source, EngineSet, requireEventMarker: true));
+
+    [Fact(DisplayName = "305/404 control: the engine-stamps row names the writer-only columns and EngineEventWriter as the one owner, whose writes the detector sees")]
+    public void EngineSet_IsTheWriterOnlyColumns_OwnedByTheEngineWriter()
+    {
+        Assert.Equal(Sprk.Bff.Api.Services.Rules.Execution.EngineEventColumns.WriterOnly.ToArray(), EngineSet.Columns.ToArray());
+        Assert.Equal(typeof(Sprk.Bff.Api.Services.Rules.Execution.EngineEventColumns), EngineSet.Holder);
+        Assert.Equal(new[] { "src/server/api/Sprk.Bff.Api/Services/Rules/Execution/EngineEventWriter.cs" }, EngineSet.OwnerFiles.ToArray());
+
+        // Must fire in the owner's own source (non-vacuity), and the owner is never a counted writer (it is excluded from the ratchet).
+        var owner = SourceScan.ServerSourceFiles().Single(f => Normalize(SourceScan.Relative(f)) == EngineSet.OwnerFiles[0]);
+        Assert.NotEmpty(WriteSites(File.ReadAllText(owner), EngineSet, requireEventMarker: false));
+        Assert.False(EngineSet.Baseline.ContainsKey(EngineSet.OwnerFiles[0]), "the owner is not a baseline entry");
     }
 
     // ── The detector ──

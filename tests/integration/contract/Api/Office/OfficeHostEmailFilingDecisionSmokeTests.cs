@@ -14,6 +14,7 @@ using Spaarke.Dataverse;
 using Sprk.Bff.Api.Infrastructure.ExternalAccess;
 using Sprk.Bff.Api.Services.Communication;
 using Sprk.Bff.Api.Services.Communication.Engine;
+using Sprk.Bff.Api.Tests.TestInfrastructure.SharedHost;
 using Xunit;
 using static Sprk.Bff.Api.Services.Communication.EmailDocumentFilingMirror;
 
@@ -25,7 +26,14 @@ namespace Sprk.Bff.Api.Tests.Api.Office;
 /// (<see cref="EmailDocumentFilingMirror.CreateFiling"/> over the host's real mirror, restamper and resolver).
 /// </summary>
 public sealed class OfficeHostEmailFilingDecisionSmokeTests
+    : SharedHostTest<OfficeVersionSaveSharedHost>, IClassFixture<OfficeVersionSaveSharedHost>
 {
+    // #4106 (bff-test-host-sharing): one host for the class; each test takes a fresh world (Fixture.UseNewWorld()).
+    public OfficeHostEmailFilingDecisionSmokeTests(OfficeVersionSaveSharedHost fixture)
+        : base(fixture)
+    {
+    }
+
     private const int Standard = 100000000;
     private const int Restricted = 100000002;
 
@@ -60,10 +68,9 @@ public sealed class OfficeHostEmailFilingDecisionSmokeTests
     [Fact]
     public async Task TheDefaultC_AnUnfiledEmailWithNoStatus_IsReadAppOnly_AndThePlanIsNotYetConfirmed_NotAFault()
     {
-        var world = new OfficeVersionSaveWorld();
-        using var factory = new OfficeVersionSaveTestWebAppFactory(world);
-        using var scope = factory.Services.CreateScope();
-        var (filing, communication) = await HelperAndCAsync(factory, scope);
+        Fixture.UseNewWorld();
+        using var scope = Fixture.Services.CreateScope();
+        var (filing, communication) = await HelperAndCAsync(Fixture, scope);
 
         var plan = await filing.PlanAsync(ProbeEml(), CommunicationId, communication, null, CancellationToken.None);
 
@@ -76,10 +83,9 @@ public sealed class OfficeHostEmailFilingDecisionSmokeTests
     [Fact]
     public async Task TheAccessOnlyDecision_OverAPickAndC_IsDecided_Standard_ByDefault()
     {
-        var world = new OfficeVersionSaveWorld();
-        using var factory = new OfficeVersionSaveTestWebAppFactory(world);
-        using var scope = factory.Services.CreateScope();
-        var (filing, _) = await HelperAndCAsync(factory, scope);
+        Fixture.UseNewWorld();
+        using var scope = Fixture.Services.CreateScope();
+        var (filing, _) = await HelperAndCAsync(Fixture, scope);
 
         var access = await filing.DecideAccessOnlyAsync(StagedRow(), CommunicationId, CancellationToken.None);
 
@@ -90,14 +96,13 @@ public sealed class OfficeHostEmailFilingDecisionSmokeTests
     [Fact]
     public async Task ASeededResolvedC_FiledToMatterX_IsPlannedFiled_WithXInTheColumns()
     {
-        var world = new OfficeVersionSaveWorld();
+        var world = Fixture.UseNewWorld();
         world.EmailFiling.SeedCommunication(
             CommunicationId,
             associationStatus: AssociationStatusCodes.Resolved,
             primary: new EntityReference("sprk_matter", FiledMatter));
-        using var factory = new OfficeVersionSaveTestWebAppFactory(world);
-        using var scope = factory.Services.CreateScope();
-        var (filing, communication) = await HelperAndCAsync(factory, scope);
+        using var scope = Fixture.Services.CreateScope();
+        var (filing, communication) = await HelperAndCAsync(Fixture, scope);
 
         var plan = await filing.PlanAsync(ProbeEml(), CommunicationId, communication, null, CancellationToken.None);
 
@@ -109,11 +114,10 @@ public sealed class OfficeHostEmailFilingDecisionSmokeTests
     [Fact]
     public async Task ASeededParentAccess_AndAParentReadFault_ReachTheDecision()
     {
-        var world = new OfficeVersionSaveWorld();
+        var world = Fixture.UseNewWorld();
         world.EmailFiling.SeedParentAccess("sprk_matter", PickMatter, Restricted);
-        using var factory = new OfficeVersionSaveTestWebAppFactory(world);
-        using var scope = factory.Services.CreateScope();
-        var (filing, _) = await HelperAndCAsync(factory, scope);
+        using var scope = Fixture.Services.CreateScope();
+        var (filing, _) = await HelperAndCAsync(Fixture, scope);
 
         var restricted = await filing.DecideAccessOnlyAsync(StagedRow(), CommunicationId, CancellationToken.None);
         restricted.IsDecided.Should().BeTrue();
@@ -128,13 +132,12 @@ public sealed class OfficeHostEmailFilingDecisionSmokeTests
     [Fact]
     public async Task TheCallerRightsProbe_AnswersFullRightsByDefault_AndTheSeededAnswerPerRecord()
     {
-        var world = new OfficeVersionSaveWorld();
+        var world = Fixture.UseNewWorld();
         var readOnly = DataverseAccessRightsMapper.FromAccessRightsString("ReadAccess");
         world.EmailFiling.SetCallerRights(PickMatter, readOnly);
         world.EmailFiling.SetCallerRights(FiledMatter, null);
-        using var factory = new OfficeVersionSaveTestWebAppFactory(world);
-        using var scope = factory.Services.CreateScope();
-        _ = factory.Services;
+        using var scope = Fixture.Services.CreateScope();
+        _ = Fixture.Services;
         var probe = scope.ServiceProvider.GetRequiredService<CallerRecordAccessProbe>();
         var other = Guid.NewGuid();
 

@@ -1,0 +1,98 @@
+{
+  "schemaVersion": "1.0",
+  "id": "NTC-PAT-FILING-001",
+  "synthetic": true,
+  "channel": "pdfText",
+  "document": {
+    "fileName": "notice-pat-filing-001.pdf",
+    "text": "United States Patent and Trademark Office\nApplication Filing Receipt\nDocument Code: FLRCPT.O\nReceipt Date: April 23, 2026\nApplication No.: 18/300,002\nExaminer: Wystan Pell    Art Unit: 3588\nApplicant: Fennimore Vale Biosciences LLC\nAttorney Docket No.: TSM-5179\n\nFiling Receipt\n\nYour application was received and accorded a filing date of April 9, 2026. Fee status: micro entity. The application contains 28 claims.\n\nPlease verify the data on this receipt and report any errors without delay.\n\nPlease reply to: Commissioner for Patents, Office of Correspondence."
+  },
+  "label": {
+    "kind": "positive",
+    "actionTypeCode": "US.PAT.FILING.RECEIPT",
+    "ipType": "PATENT",
+    "office": "US",
+    "recognition": {
+      "expected": "documentCode",
+      "signals": [
+        {
+          "kind": "ifwDocumentCode",
+          "value": "FLRCPT.O",
+          "span": {
+            "part": "document",
+            "start": 84,
+            "end": 92,
+            "text": "FLRCPT.O"
+          }
+        },
+        {
+          "kind": "titlePhrase",
+          "value": "Application Filing Receipt",
+          "span": {
+            "part": "document",
+            "start": 42,
+            "end": 68,
+            "text": "Application Filing Receipt"
+          }
+        }
+      ]
+    },
+    "baseDate": {
+      "kind": "mailDate",
+      "value": "2026-04-23",
+      "span": {
+        "part": "document",
+        "start": 107,
+        "end": 121,
+        "text": "April 23, 2026"
+      }
+    },
+    "fields": [
+      {
+        "name": "filingDate",
+        "value": "2026-04-09",
+        "span": {
+          "part": "document",
+          "start": 339,
+          "end": 352,
+          "text": "April 9, 2026"
+        }
+      },
+      {
+        "name": "entitySize",
+        "value": "MICRO",
+        "span": {
+          "part": "document",
+          "start": 366,
+          "end": 378,
+          "text": "micro entity"
+        }
+      },
+      {
+        "name": "claimsCount",
+        "value": 28,
+        "span": {
+          "part": "document",
+          "start": 405,
+          "end": 407,
+          "text": "28"
+        }
+      }
+    ],
+    "assetMatch": {
+      "numberKind": "applicationNumber",
+      "normalised": "18300002",
+      "span": {
+        "part": "document",
+        "start": 139,
+        "end": 149,
+        "text": "18/300,002"
+      },
+      "fixtureRightId": "5b1c2d3e-0000-4000-8000-000000000113"
+    },
+    "variant": [
+      "clean-pdf",
+      "fixture-number"
+    ]
+  }
+}

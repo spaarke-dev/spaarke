@@ -1,0 +1,143 @@
+using Sprk.Bff.Api.Services.RecordCreation;
+using Sprk.Bff.Api.Services.Rules.Evaluation;
+using Sprk.Bff.Api.Services.Rules.Execution;
+using Sprk.Bff.Api.Services.Rules.Execution.Core;
+using Xunit;
+
+namespace Spaarke.ArchTests;
+
+/// <summary>
+/// spaarke-rules-engine-r1 task 402 (unified-access-control-r2 condition C1, 2026-12-09): the engine's write routes on <c>sprk_event</c>
+/// write app-only and past the writer-only refusal (<see cref="EngineEventWriter"/>, the update route of task 305;
+/// <see cref="EngineEventCreator"/> and its seam <see cref="IEngineEventCreator"/>, the create route and atomic claim of task 402). Only
+/// the engine's own run handlers, in <c>Services/Rules/Execution</c> (tasks 402 to 417), may call them: never an endpoint, an AI or MCP
+/// tool, or a field-mapping path. And only <see cref="EngineEventCreator.CreateAsync"/> may set <see cref="RecordCreationRequest.EngineRoute"/>,
+/// the typed route that lifts the stamp refusal (C3).
+/// </summary>
+/// <remarks>
+/// <para><b>Why IL.</b> <see cref="IlCallScan"/> reads compiled method references, so a call inside an async state machine or a lambda counts,
+/// and a comment, string or <c>nameof</c> does not.</para>
+/// <para><b>Controls.</b> <see cref="Detector_MustFireAndMustNotFire"/> runs the same detector over the <c>EngineWriterControl*</c> fixtures.</para>
+/// </remarks>
+public class EngineEventWriterCallerGuardTests
+{
+    /// <summary>The namespace of the engine's run handlers (and its sub-namespaces): the only callers.</summary>
+    internal const string EngineNamespace = "Sprk.Bff.Api.Services.Rules.Execution";
+
+    private const string RouteSetter = "set_" + nameof(RecordCreationRequest.EngineRoute);
+
+    private static readonly Type[] Routes = [typeof(EngineEventWriter), typeof(EngineEventCreator), typeof(IEngineEventCreator)];
+
+    private static readonly Lazy<IReadOnlyList<Type>> BffTypes = new(() => typeof(Program).Assembly.GetTypes());
+
+    [Fact(DisplayName = "402 C1: only the engine's run handlers in Services/Rules/Execution call the engine write routes on sprk_event")]
+    public void OnlyTheEngineCallsItsWriteRoutes()
+    {
+        var outside = Outside(BffTypes.Value);
+        Assert.True(outside.Length == 0,
+            "The engine write routes write sprk_event app-only and past the writer-only refusal; only the engine's run handlers in " +
+            "Services/Rules/Execution may call them (uac-r2 C1). Outside:\n" + string.Join("\n", outside));
+
+        // The guard is armed: the executor itself is found calling the create route.
+        Assert.Contains(Callers(BffTypes.Value), c => c.Type.FullName!.StartsWith(EngineNamespace + ".Core", StringComparison.Ordinal));
+    }
+
+    [Fact(DisplayName = "402 C1 (review F2-1): only the rules evaluation job runs a plan (IPlanExecutor), so no endpoint can hand the executor a made-up plan")]
+    public void OnlyTheEvaluationJobRunsAPlan()
+    {
+        Type[] executors = [typeof(IPlanExecutor), typeof(PlanExecutor), typeof(NullPlanExecutor)];
+        var callers = IlCallScan.MethodReferences(BffTypes.Value)
+            .Where(r => executors.Contains(r.Target.DeclaringType) && r.Target.Name == nameof(IPlanExecutor.ExecuteAsync))
+            .Select(r => IlCallScan.Outermost(r.Caller))
+            .Distinct()
+            .ToArray();
+
+        Assert.True(callers.All(c => c == typeof(EvaluateActionJobHandler)),
+            "Only the rules evaluation job (task 401) may run a plan; the executor writes engine rows app-only under the plan's Action. Found:\n" +
+            string.Join("\n", callers.Select(c => c.FullName)));
+        Assert.NotEmpty(callers);
+    }
+
+    [Fact(DisplayName = "402 C3: only EngineEventCreator.CreateAsync sets RecordCreationRequest.EngineRoute")]
+    public void OnlyTheEngineCreatorSetsTheEngineRoute()
+    {
+        var setters = Setters(BffTypes.Value);
+
+        Assert.True(setters.All(s => s.Type == typeof(EngineEventCreator) && s.Method == nameof(EngineEventCreator.CreateAsync)),
+            "RecordCreationRequest.EngineRoute lifts the engine stamp refusal; only the engine create route may set it. Found:\n" +
+            string.Join("\n", setters.Select(s => $"{s.Type.FullName}.{s.Method}")));
+        Assert.NotEmpty(setters);
+    }
+
+    [Fact(DisplayName = "402 C1 guard controls: a call from outside the engine fires (directly, in a lambda, of the seam); naming one does not")]
+    public void Detector_MustFireAndMustNotFire()
+    {
+        Type[] fire = [typeof(EngineWriterControlDirectCall), typeof(EngineWriterControlLambdaCall), typeof(EngineWriterControlSeamCall)];
+        Type[] quiet = [typeof(EngineWriterControlNameOnly), typeof(Sprk.Bff.Api.Services.Rules.Execution.ArchControls.EngineWriterControlInsideTheEngine)];
+
+        foreach (var type in fire)
+            Assert.True(Outside(IlCallScan.WithNested(type)).Length > 0, type.Name + " must fire");
+        foreach (var type in quiet)
+            Assert.True(Outside(IlCallScan.WithNested(type)).Length == 0, type.Name + " must not fire");
+
+        Assert.NotEmpty(Setters(IlCallScan.WithNested(typeof(EngineWriterControlRouteSetter))));
+        Assert.Empty(Setters([typeof(EngineWriterControlNameOnly)]));
+    }
+
+    private static string[] Outside(IEnumerable<Type> types) =>
+        Callers(types)
+            .Where(c => c.Type.Namespace is not { } ns || (ns != EngineNamespace && !ns.StartsWith(EngineNamespace + ".", StringComparison.Ordinal)))
+            .Select(c => $"{c.Type.FullName}.{c.Method}")
+            .Distinct(StringComparer.Ordinal)
+            .Order(StringComparer.Ordinal)
+            .ToArray();
+
+    private static IReadOnlyList<(Type Type, string Method)> Callers(IEnumerable<Type> types) =>
+        IlCallScan.MethodReferences(types)
+            .Where(r => Routes.Contains(r.Target.DeclaringType) && r.Target.Name is not ".ctor"
+                        && Routes.All(route => IlCallScan.Outermost(r.Caller) != route))
+            .Select(r => (IlCallScan.Outermost(r.Caller), IlCallScan.SourceMethodName(r.Caller, r.CallerMethod)))
+            .ToArray();
+
+    private static IReadOnlyList<(Type Type, string Method)> Setters(IEnumerable<Type> types) =>
+        IlCallScan.MethodReferences(types)
+            .Where(r => r.Target.DeclaringType == typeof(RecordCreationRequest) && r.Target.Name == RouteSetter)
+            .Select(r => (IlCallScan.Outermost(r.Caller), IlCallScan.SourceMethodName(r.Caller, r.CallerMethod)))
+            .ToArray();
+}
+
+// Compiled control fixtures for EngineEventWriterCallerGuardTests.Detector_MustFireAndMustNotFire. Never run; only their IL is read.
+
+/// <summary>MUST FIRE: an outside caller of the create route.</summary>
+internal static class EngineWriterControlDirectCall
+{
+    internal static Task<EngineEventCreateResult> Run(EngineEventCreator creator, EngineRunRoute route, EngineEventCreate create) =>
+        creator.CreateAsync(route, create, null, CancellationToken.None);
+}
+
+/// <summary>MUST FIRE: an outside caller of the update route, inside a lambda.</summary>
+internal static class EngineWriterControlLambdaCall
+{
+    internal static Func<Task<EngineEventWriteResult>> Run(EngineEventWriter writer, EngineRunRoute route, EngineEventUpdate update) =>
+        () => writer.UpdateAsync(route, update, CancellationToken.None);
+}
+
+/// <summary>MUST FIRE: an outside caller of the seam.</summary>
+internal static class EngineWriterControlSeamCall
+{
+    internal static Task<bool> Run(IEngineEventCreator creator, EngineRunRoute route) =>
+        creator.ReleaseClaimAsync(route, Guid.NewGuid(), "k", CancellationToken.None);
+}
+
+/// <summary>MUST NOT FIRE: only names the routes.</summary>
+internal static class EngineWriterControlNameOnly
+{
+    internal static string Name() => nameof(EngineEventCreator.CreateAsync) + nameof(RecordCreationRequest.EngineRoute);
+}
+
+/// <summary>MUST FIRE (setter): sets the engine route outside the creator.</summary>
+internal static class EngineWriterControlRouteSetter
+{
+    internal static RecordCreationRequest Build(RecordCreationPayload payload) =>
+        new("sprk_event", payload) { EngineRoute = new EngineRunRoute(EngineRunKind.Evaluation, Guid.NewGuid()) };
+}

@@ -1,0 +1,49 @@
+{
+  "schemaVersion": "1.0",
+  "domain": "Docketing",
+  "ruleKey": "US-TM-OPPOSITION-PERIOD",
+  "version": 1,
+  "title": "US trademark published for opposition: end of the 30-day opposition period",
+  "description": "Draft - not counsel-verified. Promoted by task 207 from legacy rule 3179 (task 203 draft US-TM-L3179), corrected: the applicant's check falls when the 30-day opposition period after publication ends (15 U.S.C. 1063(a), 37 CFR 2.101(c)); the legacy 90-day tier was the extension practice, which depends on third-party requests (37 CFR 2.102(c), up to 180 days from publication) and is not computed (G207-05). Applies to applications under Sections 1 and 44 and to Section 66(a) extensions of protection, which are also published for opposition. An opposition is an inter partes proceeding: U-14, not modelled.",
+  "ruleType": "DeadlineFamily",
+  "assurance": "migrated-draft",
+  "migratedFrom": [3179],
+  "migrationConfidence": "medium",
+  "gaps": ["G207-05", "MS-15"],
+  "effective": { "from": "1900-01-01" },
+  "governingDate": { "kind": "actionBaseDate" },
+  "scope": { "offices": ["US"], "ipTypes": ["TRADEMARK"] },
+  "match": {
+    "trigger": "US.TM.PUBLISHED",
+    "tests": [
+      { "attr": "asset.filingType.code", "test": "in", "values": ["US-TM-APP", "US-TM-DIV", "XX-TM-TRANS", "XX-TM-MD"] }
+    ]
+  },
+  "hitPolicy": "Unique",
+  "slot": "US-TM-OPPOSITION-PERIOD",
+  "members": [
+    {
+      "key": "periodEnds",
+      "taskType": "TM.OPPOSITION.PERIOD.CHECK",
+      "class": "Recommended",
+      "closureGroup": "CHECK",
+      "closeMode": "quick",
+      "activation": { "on": "trigger" },
+      "gate": "Auto",
+      "formula": [
+        { "op": "anchor", "kind": "actionBaseDate" },
+        { "op": "plus", "period": "P30D" },
+        { "op": "roll", "mode": "forward", "calendar": "USPTO" }
+      ]
+    }
+  ],
+  "closureGroups": [{ "code": "CHECK", "policy": "each", "closeGate": "Auto" }],
+  "blockClosingActions": [{ "actionTypeCode": "US.TM.ABANDONED.NOTICE", "closeOutcome": "NotApplicable" }],
+  "sources": [
+    { "authorityCode": "15USC1063", "part": "offset", "member": "periodEnds", "locator": "15 U.S.C. 1063(a)" },
+    { "authorityCode": "37CFR2.101", "part": "offset", "member": "periodEnds", "locator": "37 CFR 2.101(c)" },
+    { "authorityCode": "37CFR2.102", "part": "general", "locator": "37 CFR 2.102(c)" },
+    { "authorityCode": "37CFR2.196", "part": "extension", "locator": "37 CFR 2.196" },
+    { "authorityCode": "TMEP-1502", "part": "general", "locator": "TMEP 1502, 1503" }
+  ]
+}

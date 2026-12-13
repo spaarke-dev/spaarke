@@ -48,6 +48,7 @@ using Sprk.Bff.Api.Tests.AccessControl;
 using Sprk.Bff.Api.Tests.Api.Office;
 using Sprk.Bff.Api.Tests.Shared.Office;
 using Sprk.Bff.Api.Tests.TestInfrastructure;
+using Sprk.Bff.Api.Tests.TestInfrastructure.SharedHost;
 using Xunit;
 
 namespace Sprk.Bff.Api.Tests.Integration.DataMutation.DocumentModifiedByPerson;
@@ -828,7 +829,15 @@ public sealed class DocumentModifierPersonCancellationTests
 /// (<c>OfficeService</c> -> <c>CompleteVersionSaveAsync</c> -> <c>RecordNewVersionAsync</c>).
 /// </summary>
 public sealed class OfficeVersionSavePersonWiringTests
+    : SharedHostTest<OfficeVersionSaveCallerResolverHost>, IClassFixture<OfficeVersionSaveCallerResolverHost>
 {
+    // bff-test-host-sharing-r1 task 034: one host for the class; each test takes a fresh world and states the caller the route
+    // resolves (OfficeVersionSaveCallerResolverHost.CallerResolver), where the per-test host was derived with WithWebHostBuilder to swap it.
+    public OfficeVersionSavePersonWiringTests(OfficeVersionSaveCallerResolverHost fixture)
+        : base(fixture)
+    {
+    }
+
     private const string SaveContainer = "b!test-office-save-drive";
     private static readonly Guid Person = Guid.Parse("3677d0d0-0000-4000-8000-0000000000f1");
     private static readonly SaveEntityReference Target = new() { EntityType = "matter", EntityId = Guid.NewGuid() };
@@ -851,17 +860,12 @@ public sealed class OfficeVersionSavePersonWiringTests
         public Task<CallerSystemUserResolution> ResolveAsync(ClaimsPrincipal? caller, CancellationToken ct) => Task.FromResult(answer);
     }
 
-    private static async Task<UpdateDocumentRequest> SaveAVersionAsync(CallerSystemUserResolution caller)
+    private async Task<UpdateDocumentRequest> SaveAVersionAsync(CallerSystemUserResolution caller)
     {
-        var world = new OfficeVersionSaveWorld();
+        var world = Fixture.UseNewWorld();
         var (documentId, _) = world.SeedDocument(SaveContainer, "Brief.docx", MinimalDocx.Create("draft A"), matterId: Target.EntityId);
-        using var baseFactory = new OfficeVersionSaveTestWebAppFactory(world);
-        using var factory = baseFactory.WithWebHostBuilder(builder => builder.ConfigureTestServices(services =>
-        {
-            services.RemoveAll<ICallerSystemUserResolver>();
-            services.AddSingleton<ICallerSystemUserResolver>(new FixedResolver(caller));
-        }));
-        var client = factory.CreateClient();
+        Fixture.CallerResolver.Set(new FixedResolver(caller));
+        var client = Fixture.CreateClient();
 
         var response = await client.PostAsJsonAsync("/api/office/save", VersionSaveOf(documentId, MinimalDocx.Create("draft B")));
 
@@ -883,5 +887,37 @@ public sealed class OfficeVersionSavePersonWiringTests
         var update = await SaveAVersionAsync(CallerSystemUserResolution.Unresolved("no-matching-systemuser"));
 
         update.ModifiedByPersonId.Should().BeNull();
+    }
+}
+
+/// <summary>
+/// bff-test-host-sharing-r1 task 034: ONE Office version-save host per test class, with the signed-in caller's systemuser resolution
+/// (<see cref="ICallerSystemUserResolver"/>) stated per test. It replaces the per-test
+/// <c>new OfficeVersionSaveTestWebAppFactory(world).WithWebHostBuilder(... RemoveAll&lt;ICallerSystemUserResolver&gt; ...)</c> of the class that
+/// takes it as its class fixture.
+/// </summary>
+/// <remarks>
+/// The resolver is a strict <see cref="Slot{T}"/>: a request that reaches it before the test states the caller fails with
+/// <see cref="SlotNotSetException"/> instead of resolving as the previous test's caller. Every test of the class states one. The world, the
+/// caches and the ownership double are reset by the base shared mode (<see cref="OfficeVersionSaveTestWebAppFactory()"/>).
+/// </remarks>
+public sealed class OfficeVersionSaveCallerResolverHost : OfficeVersionSaveTestWebAppFactory
+{
+    public OfficeVersionSaveCallerResolverHost()
+    {
+        CallerResolver = SharedHost.CreateSlot<ICallerSystemUserResolver>();
+    }
+
+    /// <summary>The resolver the route asks who the signed-in caller is, for the current test.</summary>
+    public Slot<ICallerSystemUserResolver> CallerResolver { get; }
+
+    protected override void ConfigureWebHost(IWebHostBuilder builder)
+    {
+        base.ConfigureWebHost(builder);
+        builder.ConfigureTestServices(services =>
+        {
+            services.RemoveAll<ICallerSystemUserResolver>();
+            services.AddSingleton(CallerResolver.Proxy);
+        });
     }
 }

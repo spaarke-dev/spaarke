@@ -250,6 +250,52 @@ public sealed class GuestExternalFlagClientsAndRulesTests
         outcome.Should().BeOfType<GuestSystemUserListOutcome.Failure>();
     }
 
+    // ---- P3 (H11c): the flagged-external list ------------------------------------------------------------------------
+
+    [Fact]
+    public async Task ListFlagged_FiltersOnTheFlagTrue_ReadsTheUnit_AndFollowsASameHostNextPage()
+    {
+        var unit = Guid.NewGuid();
+        var other = Guid.NewGuid();
+        var page2 = $"{EnvUrl}api/data/v9.2/systemusers?page=2";
+        var http = new FakeHttp(r => r.RequestUri!.AbsoluteUri == page2
+            ? Json(HttpStatusCode.OK, $"{{\"value\":[{{\"systemuserid\":\"{other}\",\"_businessunitid_value\":null}}]}}")
+            : Json(HttpStatusCode.OK,
+                $"{{\"value\":[{{\"systemuserid\":\"{UserId}\",\"_businessunitid_value\":\"{unit}\"}}],\"@odata.nextLink\":\"{page2}\"}}"));
+
+        var outcome = await Store(http).ListFlaggedExternalSystemUsersAsync(EnvUrl, TenantId, CancellationToken.None);
+
+        outcome.Should().BeOfType<FlaggedExternalSystemUserListOutcome.Listed>().Which.Users.Should()
+            .Equal(new FlaggedExternalSystemUser(UserId, unit), new FlaggedExternalSystemUser(other, null));
+        http.Requests.Should().HaveCount(2).And.OnlyContain(r => r.Method == HttpMethod.Get, "read-only");
+        Uri.UnescapeDataString(http.Requests[0].Uri).Should().Contain("$filter=sprk_isexternal eq true").And.Contain("_businessunitid_value");
+    }
+
+    [Fact]
+    public async Task ListFlagged_AForeignHostNextPage_IsRefused()
+    {
+        var http = new FakeHttp(_ => Json(HttpStatusCode.OK,
+            $"{{\"value\":[],\"@odata.nextLink\":\"https://evil.example/api/data/v9.2/systemusers?page=2\"}}"));
+
+        var outcome = await Store(http).ListFlaggedExternalSystemUsersAsync(EnvUrl, TenantId, CancellationToken.None);
+
+        outcome.Should().BeOfType<FlaggedExternalSystemUserListOutcome.Failure>().Which.Diagnostic.Should().Contain("another host");
+        http.Requests.Should().ContainSingle("the token is never sent to another host");
+    }
+
+    [Theory]
+    [InlineData(HttpStatusCode.InternalServerError, "{}")]
+    [InlineData(HttpStatusCode.OK, "{\"value\":[{\"systemuserid\":\"not-a-guid\"}]}")]
+    [InlineData(HttpStatusCode.OK, "{\"rows\":[]}")]
+    public async Task ListFlagged_AFailedOrUnreadableRead_IsAFailure_NeverAShortList(HttpStatusCode status, string body)
+    {
+        var http = new FakeHttp(_ => Json(status, body));
+
+        var outcome = await Store(http).ListFlaggedExternalSystemUsersAsync(EnvUrl, TenantId, CancellationToken.None);
+
+        outcome.Should().BeOfType<FlaggedExternalSystemUserListOutcome.Failure>();
+    }
+
     [Fact]
     public async Task Find_FiltersOnTheObjectId_NotTheAlternateKey()
     {

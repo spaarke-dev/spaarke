@@ -10,6 +10,7 @@ using Sprk.Bff.Api.Infrastructure.ExternalAccess;
 using Sprk.Bff.Api.Models.Office;
 using Sprk.Bff.Api.Services.Ai.Context;
 using Sprk.Bff.Api.Tests.TestInfrastructure;
+using Sprk.Bff.Api.Tests.TestInfrastructure.SharedHost;
 using Xunit;
 using EntityReference = Microsoft.Xrm.Sdk.EntityReference;
 
@@ -36,7 +37,16 @@ namespace Sprk.Bff.Api.Tests.Api.Office;
 /// (<see cref="IFieldMappingDataverseService.UpdateRecordFieldsAsync"/>) was called" (task 018b).</para>
 /// </remarks>
 public class OfficeQuickCreateProjectContractTests
+    : SharedHostTest<OfficeQuickCreateSharedHost>, IClassFixture<OfficeQuickCreateSharedHost>
 {
+    // bff-test-host-sharing-r1 task 021: one host for the class. The fixture starts every test from the defaults a new quick-create
+    // factory had (fresh mocks and caller doubles, the default privileges, a fresh ownership double, empty caches), so a test arranges
+    // through `factory` exactly as it did with a host of its own.
+    public OfficeQuickCreateProjectContractTests(OfficeQuickCreateSharedHost fixture)
+        : base(fixture)
+    {
+    }
+
     private const string Route = "/api/office/quickcreate/project";
 
     private static readonly Guid OwnerId = Guid.Parse("7d0e8a41-3b5c-4f2e-9a10-5c2b7e4f1a01");
@@ -53,7 +63,7 @@ public class OfficeQuickCreateProjectContractTests
     [Fact]
     public async Task Post_Project_Returns201_OwnedByCallersTeam_NoSearchIndex_AndLeavesTheNumberToThePlatform()
     {
-        using var factory = new OfficeQuickCreateTestWebAppFactory();
+        var factory = Fixture;
         ArrangeResolvedCaller(factory);
         ArrangeBusinessUnit(factory);
         var created = CaptureCreate(factory);
@@ -89,7 +99,7 @@ public class OfficeQuickCreateProjectContractTests
     [Fact]
     public async Task Post_Project_IgnoresMatterTypeId_AndNeverReadsAMatterType()
     {
-        using var factory = new OfficeQuickCreateTestWebAppFactory();
+        var factory = Fixture;
         ArrangeResolvedCaller(factory);
         ArrangeBusinessUnit(factory);
         var created = CaptureCreate(factory);
@@ -115,7 +125,7 @@ public class OfficeQuickCreateProjectContractTests
     [Fact]
     public async Task Post_Project_NeverReadsTheBusinessUnitDefaults_SoAFailingTeamReadNeitherFailsNorWarns()
     {
-        using var factory = new OfficeQuickCreateTestWebAppFactory();
+        var factory = Fixture;
         ArrangeResolvedCaller(factory);
         factory.Entities
             .Setup(e => e.RetrieveAsync("team", OwnerTeam.Id, It.IsAny<string[]>(), It.IsAny<CancellationToken>()))
@@ -139,7 +149,7 @@ public class OfficeQuickCreateProjectContractTests
     [Fact]
     public async Task Post_Project_WithSourceContextAndProfile_AppliesEveryRule_ButNeverTheProtectedFields()
     {
-        using var factory = new OfficeQuickCreateTestWebAppFactory();
+        var factory = Fixture;
         ArrangeResolvedCaller(factory);
         ArrangeBusinessUnit(factory);
         ArrangeSourceRights(factory, AccessRights.Read | AccessRights.AppendTo); // #2191: the project is filed under its source, so AppendTo too
@@ -211,7 +221,7 @@ public class OfficeQuickCreateProjectContractTests
     [Fact]
     public async Task Post_Project_WithSourceContextButNoProfile_IsAGracefulNoOp_AndStillCreatesWithOwner()
     {
-        using var factory = new OfficeQuickCreateTestWebAppFactory();
+        var factory = Fixture;
         ArrangeResolvedCaller(factory);
         ArrangeBusinessUnit(factory);
         ArrangeSourceRights(factory, AccessRights.Read | AccessRights.AppendTo); // #2191: the project is filed under its source, so AppendTo too
@@ -242,7 +252,7 @@ public class OfficeQuickCreateProjectContractTests
     [Fact]
     public async Task Post_Project_WhenMappingBlanksTheName_KeepsTheRequestedName()
     {
-        using var factory = new OfficeQuickCreateTestWebAppFactory();
+        var factory = Fixture;
         ArrangeResolvedCaller(factory);
         ArrangeBusinessUnit(factory);
         ArrangeSourceRights(factory, AccessRights.Read | AccessRights.AppendTo); // #2191: the project is filed under its source, so AppendTo too
@@ -271,7 +281,7 @@ public class OfficeQuickCreateProjectContractTests
     [Fact]
     public async Task Post_Project_WhenUnauthenticated_Returns401_AndCreatesNothing()
     {
-        using var factory = new OfficeQuickCreateTestWebAppFactory();
+        var factory = Fixture;
         CaptureCreate(factory);
         var client = factory.CreateClient();
         client.DefaultRequestHeaders.Add("X-Test-Unauthenticated", "true");
@@ -285,7 +295,7 @@ public class OfficeQuickCreateProjectContractTests
     [Fact]
     public async Task Post_Project_WhenCallerHasNoDataverseUser_Returns403_AndCreatesNothing()
     {
-        using var factory = new OfficeQuickCreateTestWebAppFactory();
+        var factory = Fixture;
         factory.CallerResolver
             .Setup(r => r.ResolveAsync(It.IsAny<ClaimsPrincipal>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(CallerSystemUserResolution.Unresolved("no-matching-systemuser"));
@@ -306,7 +316,7 @@ public class OfficeQuickCreateProjectContractTests
     {
         // Task 080: a RESOLVED caller whose business unit yields no default owner team is refused — creating the project
         // anyway would leave it owned by the app user in ROOT, unreadable by the caller who made it.
-        using var factory = new OfficeQuickCreateTestWebAppFactory();
+        var factory = Fixture;
         ArrangeResolvedCaller(factory);
         ArrangeBusinessUnit(factory);
         factory.Ownership.TeamId = null;
@@ -327,7 +337,7 @@ public class OfficeQuickCreateProjectContractTests
     [Fact]
     public async Task Post_Project_WhenCallerCanReadButNotAppendToTheSourceRecord_Returns403_AndCreatesNothing()
     {
-        using var factory = new OfficeQuickCreateTestWebAppFactory();
+        var factory = Fixture;
         ArrangeResolvedCaller(factory);
         ArrangeBusinessUnit(factory);
         ArrangeSourceRights(factory, AccessRights.Read);
@@ -355,7 +365,7 @@ public class OfficeQuickCreateProjectContractTests
     [Fact]
     public async Task Post_Project_WhenTheRequestCarriesNoBearerToken_Returns500CallerRightsUnverifiable_AndCreatesNothing()
     {
-        using var factory = new OfficeQuickCreateTestWebAppFactory();
+        var factory = Fixture;
         ArrangeResolvedCaller(factory);
         ArrangeBusinessUnit(factory);
         ArrangeSourceRights(factory, AccessRights.Read | AccessRights.AppendTo); // would allow, were the caller checked
@@ -380,7 +390,7 @@ public class OfficeQuickCreateProjectContractTests
     [Fact]
     public async Task Post_Project_WhenCallerCannotReadTheSourceRecord_Returns403_ReadsNothing_AndCreatesNothing()
     {
-        using var factory = new OfficeQuickCreateTestWebAppFactory();
+        var factory = Fixture;
         ArrangeResolvedCaller(factory);
         ArrangeSourceRights(factory, AccessRights.AppendTo); // holds rights, but not Read
         CaptureCreate(factory);
@@ -413,7 +423,7 @@ public class OfficeQuickCreateProjectContractTests
     [InlineData("   ")]
     public async Task Post_Project_WithBlankName_Returns400ProblemDetails_AndCreatesNothing(string name)
     {
-        using var factory = new OfficeQuickCreateTestWebAppFactory();
+        var factory = Fixture;
         ArrangeResolvedCaller(factory);
         CaptureCreate(factory);
 
@@ -428,7 +438,7 @@ public class OfficeQuickCreateProjectContractTests
     [Fact]
     public async Task Post_Project_WithHalfASourceContext_Returns400_AndCreatesNothing()
     {
-        using var factory = new OfficeQuickCreateTestWebAppFactory();
+        var factory = Fixture;
         ArrangeResolvedCaller(factory);
         CaptureCreate(factory);
 
@@ -444,7 +454,7 @@ public class OfficeQuickCreateProjectContractTests
     [Fact]
     public async Task Post_Project_WhenTheCreatedProjectHasNoNumber_Returns201_AndWarnsThatItHasNoName()
     {
-        using var factory = new OfficeQuickCreateTestWebAppFactory();
+        var factory = Fixture;
         ArrangeResolvedCaller(factory);
         ArrangeBusinessUnit(factory);
         CaptureCreate(factory);
@@ -460,7 +470,7 @@ public class OfficeQuickCreateProjectContractTests
     [Fact]
     public async Task Post_Project_WhenTheNumberKeyRefusesTheFirstCreate_RetriesOnce_Returns201()
     {
-        using var factory = new OfficeQuickCreateTestWebAppFactory();
+        var factory = Fixture;
         ArrangeResolvedCaller(factory);
         ArrangeBusinessUnit(factory);
         var created = CaptureCreate(factory);

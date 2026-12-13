@@ -1,0 +1,103 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task id="015" project="spaarke-rules-engine-r1">
+  <metadata>
+    <title>Synthetic IP portfolio with planted old-docket discrepancies (SPAARKE-DATA-CLI)</title>
+    <phase>0 Spikes and sizing (FR-40)</phase>
+    <gate>blocked: onboarding task 002 generator merged; push or PR needs owner OK</gate>
+    <status>not-started</status>
+    <rigor>FULL</rigor>
+    <rigor-reason>Generator code in another repo (modifies code files, new modules) with a manifest that other tasks depend on.</rigor-reason>
+    <model-tier>sonnet</model-tier>
+    <model-tier-reason>Extends an existing generator with profiles and a plant module following a read-first POML; no new architecture (brief: sonnet/high).</model-tier-reason>
+    <effort>high</effort>
+    <parallel-group>gated</parallel-group>
+    <parallel-safe>true</parallel-safe>
+    <deps>014</deps>
+    <tags>testing</tags>
+    <estimated-effort>8-10 hours</estimated-effort>
+  </metadata>
+
+  <prompt>In `C:\code_files\SPAARKE-DATA-CLI`, extend the onboarding synthetic generator (onboarding task 002) with an IP portfolio at the Small and Mid profiles from task 014 and an old-docket export with planted discrepancies and a manifest of every plant (FR-25, FR-40).</prompt>
+  <role>SPAARKE data-tooling developer. Expert in deterministic synthetic-data generators and seeded, byte-reproducible output.</role>
+  <goal>In SPAARKE-DATA-CLI: generator profiles `profiles/ip-portfolio-small.json` and `ip-portfolio-mid.json`, a generator module that plants old-docket discrepancies (missing Task, wrong date, extra Task, closed-but-open, wrong responsible attorney) and a `plants-manifest.json` output. In this repo: `notes/synthetic-portfolio.md`. The data feeds M2-M7 and the task 416 reconciliation test.</goal>
+
+  <context>
+    <background>Spec FR-25, FR-40. Depends on task 014 (volume model) and on the onboarding generator, `spaarke-data-onboarding-r1` task 002 (`C:\code_files\spaarke-wt-spaarke-data-onboarding-r1\projects\spaarke-data-onboarding-r1\tasks\002-data-cli-synthetic-generator.poml`; read it first). Fact shapes come from task 011 fixtures. SPAARKE-DATA-CLI is a separate repo.</background>
+    <relevant-files>
+      <file role="new">C:\code_files\SPAARKE-DATA-CLI profiles/ip-portfolio-small.json, profiles/ip-portfolio-mid.json and the old-docket plant module (final paths follow the existing generator layout)</file>
+      <file role="output">plants-manifest.json (generator output in SPAARKE-DATA-CLI)</file>
+      <file role="output">projects/spaarke-rules-engine-r1/notes/synthetic-portfolio.md</file>
+      <file role="canonical-reference">C:\code_files\spaarke-wt-spaarke-data-onboarding-r1\projects\spaarke-data-onboarding-r1\tasks\002-data-cli-synthetic-generator.poml (read first)</file>
+      <file role="canonical-reference">C:\code_files\SPAARKE-DATA-CLI\README.md</file>
+      <file role="canonical-reference">projects/spaarke-rules-engine-r1/notes/volume-model.md (task 014)</file>
+      <file role="canonical-reference">content/docketing/golden/facts/ (task 011 fact shapes)</file>
+    </relevant-files>
+    <dependencies>
+      <dependency task="014" status="pending">The volume model: Small and Mid profile sizes.</dependency>
+      <dependency task="onboarding-002" status="pending">The onboarding synthetic generator must be merged (external dependency, spaarke-data-onboarding-r1 task 002).</dependency>
+    </dependencies>
+  </context>
+
+  <constraints>
+    <constraint source="ADR-015 / project (A6)">Scope: all generated data. Synthetic only; no real client or matter data.</constraint>
+    <constraint source="project (owner directive)">Scope: SPAARKE-DATA-CLI git operations. Pushing a branch or opening a PR in that repo needs the owner OK; record the OK before any push.</constraint>
+    <constraint source="project (onboarding contract)">Scope: existing generator profiles. Do not change the onboarding generator existing profiles; their tests must still pass.</constraint>
+    <constraint source="project (spec FR-25)">Scope: determinism. Regenerating with the same seed gives byte-identical output.</constraint>
+    <constraint source="ADR-038">Scope: tests. Add generator tests in the SPAARKE-DATA-CLI repo test layout; this repo gets only the note.</constraint>
+  </constraints>
+
+  <knowledge>
+    <files>
+      <file>projects/spaarke-rules-engine-r1/CLAUDE.md</file>
+      <file>projects/spaarke-rules-engine-r1/spec.md</file>
+      <file>projects/spaarke-rules-engine-r1/design.md</file>
+      <file>.claude/constraints/testing.md</file>
+      <file>.claude/patterns/testing/unit-test-structure.md</file>
+      <file>.claude/patterns/testing/mocking-patterns.md</file>
+      <file>docs/adr/ADR-038-testing-strategy.md</file>
+      <file>C:\code_files\SPAARKE-DATA-CLI\README.md</file>
+    </files>
+  </knowledge>
+
+  <steps mode="directional">
+    <step order="1" mode="prescriptive">Confirm that onboarding task 002 is merged in SPAARKE-DATA-CLI. If not, STOP: the task is blocked.</step>
+    <step order="2">Add the Small and Mid IP-portfolio profiles from the task 014 model and the plant module, then generate Small.</step>
+    <step order="3" mode="prescriptive">Verify the plant manifest against the generated output (every plant present, each type with at least 10 plants).</step>
+    <step order="4" mode="prescriptive">Do not push or open a PR without a recorded owner OK; ask the owner for it as the final step.</step>
+    <step order="5">Update TASK-INDEX.md: change this task status cell to `✅ [done]`. The bracketed ASCII token is mandatory; the emoji alone is not greppable. Then run `pwsh scripts/check-task-status-drift.ps1`.</step>
+    <step order="6">If anything deviated from the plan, document it in `projects/spaarke-rules-engine-r1/notes/` (task notes file).</step>
+  </steps>
+
+  <escalation>
+    <trigger>BLOCKED: if onboarding task 002 is not merged, STOP and report.</trigger>
+    <trigger>Live change: pushing a branch or opening a PR in SPAARKE-DATA-CLI needs owner OK before executing.</trigger>
+  </escalation>
+
+  <justification>
+    <existing>The onboarding generator (spaarke-data-onboarding-r1 task 002) is the existing component. No IP-portfolio profile or old-docket plant module exists.</existing>
+    <extension>Yes: new profiles and a plant module only, on the existing generator; no new generator.</extension>
+    <cost-of-doing-nothing>Without it there is no data to measure M2-M7 or to test the FR-25 reconciliation (task 416).</cost-of-doing-nothing>
+  </justification>
+
+  <outputs>
+    <output type="code">SPAARKE-DATA-CLI profiles and plant module</output>
+    <output type="data">plants-manifest.json and the Small dataset</output>
+    <output type="docs">projects/spaarke-rules-engine-r1/notes/synthetic-portfolio.md</output>
+  </outputs>
+
+  <acceptance-criteria>
+    <criterion testable="true">The Small profile generates with asset counts within +/-2% of the task 014 model.</criterion>
+    <criterion testable="true">The plant manifest lists every plant with its type, and each of the five plant types has at least 10 plants.</criterion>
+    <criterion testable="true">Regenerating with the same seed is byte-identical.</criterion>
+    <criterion testable="true">Negative: the existing onboarding profiles are unchanged and their tests pass.</criterion>
+    <criterion testable="true">Negative: no push or PR happened without a recorded owner OK.</criterion>
+    <criterion testable="true">Negative: the generated data holds no real client or matter data.</criterion>
+  </acceptance-criteria>
+
+  <notes>Gated by onboarding 002. The brief marks the SPAARKE-DATA-CLI additions as the extension of an existing component.</notes>
+
+  <execution>
+    <skill>.claude/skills/task-execute/SKILL.md</skill>
+    <protocol>Before starting, load all files listed in &lt;knowledge&gt;&lt;files&gt;. Follow task-execute for the pre-execution checklist.</protocol>
+  </execution>
+</task>

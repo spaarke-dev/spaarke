@@ -1,0 +1,100 @@
+{
+  "schemaVersion": "1.0",
+  "parameterSetId": "TREATY-PERIODS",
+  "description": "Schema example only - INVALID on purpose: a period value is a canonical ISO-8601 period, never a phrase.",
+  "assurance": "authored-draft",
+  "sources": [
+    {
+      "authorityCode": "HAGUE-GENEVA-ACT",
+      "part": "offset",
+      "locator": "Geneva Act (1999) Art. 12(2); Common Regulations Rule 18(1)"
+    },
+    {
+      "authorityCode": "PCT-ART22",
+      "part": "offset",
+      "locator": "PCT Art. 22(1) and 39(1)"
+    },
+    {
+      "authorityCode": "EPC-R159",
+      "part": "offset",
+      "locator": "EPC Rule 159(1)"
+    }
+  ],
+  "parameters": [
+    {
+      "code": "HAGUE.REFUSAL_PERIOD",
+      "valueType": "period",
+      "description": "Period for notifying a refusal of an international design registration.",
+      "values": [
+        {
+          "office": "ANY",
+          "effectiveFrom": "2004-01-01",
+          "value": "6 months",
+          "source": "HAGUE-GENEVA-ACT"
+        },
+        {
+          "office": "US",
+          "effectiveFrom": "2015-05-13",
+          "value": "P1Y",
+          "source": "HAGUE-GENEVA-ACT"
+        }
+      ]
+    },
+    {
+      "code": "PCT.NATIONAL_PHASE_PERIOD",
+      "valueType": "period",
+      "description": "Time limit for national or regional phase entry, from the priority date.",
+      "values": [
+        {
+          "office": "ANY",
+          "effectiveFrom": "2002-04-01",
+          "value": "P2Y6M",
+          "source": "PCT-ART22"
+        },
+        {
+          "office": "EP",
+          "effectiveFrom": "2007-12-13",
+          "value": "P2Y7M",
+          "source": "EPC-R159"
+        }
+      ]
+    }
+  ],
+  "reminderSets": [
+    {
+      "code": "STD-PATENT-RESPONSE",
+      "reminders": [
+        {
+          "before": "P1M",
+          "delivery": "inApp",
+          "recipientRole": "RESPONSIBLE_ATTORNEY"
+        },
+        {
+          "before": "P14D",
+          "delivery": "email",
+          "recipientRole": "RESPONSIBLE_ATTORNEY"
+        },
+        {
+          "before": "P7D",
+          "delivery": "email",
+          "recipientRole": "DOCKETING_TEAM"
+        }
+      ]
+    },
+    {
+      "code": "STD-ANNUITY",
+      "reminders": [
+        {
+          "before": "P3M",
+          "delivery": "digest",
+          "recipientRole": "ANNUITY_TEAM"
+        },
+        {
+          "before": "P1M",
+          "delivery": "email",
+          "recipientRole": "ANNUITY_TEAM"
+        }
+      ]
+    }
+  ]
+}

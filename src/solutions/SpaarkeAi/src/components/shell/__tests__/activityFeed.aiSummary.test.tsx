@@ -28,6 +28,7 @@ jest.mock("../../../../../LegalWorkspace/src/config/runtimeConfig", () => ({
 
 import { ActivityFeed } from "../../../../../LegalWorkspace/src/components/ActivityFeed/ActivityFeed";
 import type { IEvent } from "../../../../../LegalWorkspace/src/types/entities";
+import { installLayout, uninstallLayout } from "../../../__tests__/helpers/jsdomLayout";
 
 const EVENTS: IEvent[] = [
   {
@@ -83,6 +84,13 @@ beforeAll(() => {
 
 beforeEach(() => {
   mockAuthenticatedFetch.mockReset();
+  // Without browser geometry the Dialog's modalizer never activates and tabster hides the surface (aria-hidden) 250 ms after
+  // it opens, so role queries inside it pass only on a fast machine (see jsdomLayout.ts).
+  installLayout();
+});
+
+afterEach(() => {
+  uninstallLayout();
 });
 
 describe("ActivityFeed AI Summary", () => {

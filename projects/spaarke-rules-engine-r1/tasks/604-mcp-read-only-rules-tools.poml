@@ -1,0 +1,99 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task id="604" project="spaarke-rules-engine-r1">
+  <metadata>
+    <title>MCP read-only rules tools</title>
+    <phase>1 Official-rule spine</phase>
+    <gate>startable after deps</gate>
+    <status>not-started</status>
+    <rigor>FULL</rigor>
+    <rigor-reason>New MCP tools on a shared hot path that read user data under authorization; production code, so FULL.</rigor-reason>
+    <model-tier>sonnet</model-tier>
+    <model-tier-reason>Copies the existing MCP tool pattern (CreateTaskTool, GetMatterFinanceTool) over the 408 and 419 services.</model-tier-reason>
+    <effort>high</effort>
+    <parallel-group>W12c</parallel-group>
+    <parallel-safe>true</parallel-safe>
+    <deps>210, 408, 419</deps>
+    <tags>bff-api, endpoints</tags>
+  </metadata>
+
+  <prompt>Add three read-only MCP tools on /mcp/legal-operations: spaarke_compute_deadlines (computes the plan for a right and Action without writing), spaarke_explain_deadline (explains a Task, i.e. its provenance) and spaarke_list_applicable_rules. There are no writes through MCP.</prompt>
+  <role>SPAARKE platform developer. Follow ADRs strictly. Expert in ASP.NET Core and the Spaarke MCP server tool pattern.</role>
+  <goal>Three tool classes and RulesToolSupport.cs exist under Api/Mcp/LegalOperations/Rules/, are registered in McpToolCatalog.cs, call only the 408 preview and 419 services, return dates in canonical ISO form, and have tests following the existing MCP test-world pattern including a catalog listing test.</goal>
+
+  <context>
+    <background>FR-38. Without them agents cannot ask about deadlines. Api/Mcp/** is shared with spaarkeai-mcp-bff-api-r1/r2 and intake: run /conflict-check. Tool output includes dates in canonical ISO form so the 605 date echo check can compare them.</background>
+    <relevant-files>
+      <file role="new">src/server/api/Sprk.Bff.Api/Api/Mcp/LegalOperations/Rules/ComputeDeadlinesTool.cs</file>
+      <file role="new">src/server/api/Sprk.Bff.Api/Api/Mcp/LegalOperations/Rules/ExplainDeadlineTool.cs</file>
+      <file role="new">src/server/api/Sprk.Bff.Api/Api/Mcp/LegalOperations/Rules/ListApplicableRulesTool.cs</file>
+      <file role="new">src/server/api/Sprk.Bff.Api/Api/Mcp/LegalOperations/Rules/RulesToolSupport.cs</file>
+      <file role="modify">src/server/api/Sprk.Bff.Api/Api/Mcp/McpToolCatalog.cs (registration only)</file>
+      <file role="new">MCP tool tests in the existing MCP test location (find with Grep CreateTaskTool in tests/)</file>
+      <file role="canonical-reference">src/server/api/Sprk.Bff.Api/Api/Mcp/LegalOperations/Tasks/CreateTaskTool.cs and TaskToolSupport.cs</file>
+      <file role="canonical-reference">src/server/api/Sprk.Bff.Api/Api/Mcp/LegalOperations/Finance/GetMatterFinanceTool.cs (a read tool)</file>
+      <file role="canonical-reference">docs/guides/HOW-TO-ADD-AN-MCP-TOOL.md</file>
+    </relevant-files>
+    <dependencies>
+      <dependency task="210" status="pending">Task 210: Module and endpoint skeleton becomes a merge hotspot.</dependency>
+      <dependency task="408" status="pending">Task 408: Interactive preview and commit endpoints.</dependency>
+      <dependency task="419" status="pending">Task 419: Provenance and reporting-by-version endpoints.</dependency>
+    </dependencies>
+  </context>
+
+  <constraints>
+    <constraint source="project">The tools are read-only: they call the 408 preview and 419 provenance and rules services and never write (FR-38); a test asserts no write occurs. Scope: all three tools.</constraint>
+    <constraint source="ADR-008">A caller who cannot read the right gets a tool error and no data; authorization reuses the same read-access seam the REST endpoints use. Scope: each tool's authorization.</constraint>
+    <constraint source="project">Api/Mcp/** is shared with spaarkeai-mcp-bff-api-r1/r2 and intake: run /conflict-check and edit McpToolCatalog.cs registration lines only. Tool output carries dates in canonical ISO form (yyyy-MM-dd). Scope: McpToolCatalog.cs and tool output.</constraint>
+  </constraints>
+
+  <knowledge>
+    <files>
+      <file>.claude/skills/mcp-tool-handler/SKILL.md</file>
+      <file>docs/guides/HOW-TO-ADD-AN-MCP-TOOL.md</file>
+    </files>
+  </knowledge>
+
+  <steps mode="directional">
+    <step order="1">Run /conflict-check on Api/Mcp/**. Read HOW-TO-ADD-AN-MCP-TOOL.md, the mcp-tool-handler skill, CreateTaskTool.cs, TaskToolSupport.cs and GetMatterFinanceTool.cs.</step>
+    <step order="2">Create RulesToolSupport.cs (shared argument parsing, authorization check, result shaping with ISO dates) following TaskToolSupport.cs.</step>
+    <step order="3">Create the three tools calling the 408 preview and 419 services; no writes.</step>
+    <step order="4">Register them in McpToolCatalog.cs.</step>
+    <step order="5">Write tests in the MCP test-world pattern: each tool returns its result for fixture data; compute performs no write (asserted); an unauthorized caller gets a tool error; the catalog listing test includes the tools.</step>
+    <step order="6">Run dotnet build and the Rules and MCP tests; measure publish size; run the CVE scan; record in the task notes.</step>
+    <step order="7">Update TASK-INDEX.md: change this task's status cell to `✅ [done]` - the bracketed ASCII token is mandatory, the emoji alone is not greppable; then run pwsh scripts/check-task-status-drift.ps1.</step>
+    <step order="8">If anything deviated from the plan, document it in projects/spaarke-rules-engine-r1/notes/ (task notes file).</step>
+  </steps>
+
+  <escalation>
+    <trigger>If the McpToolCatalog.cs registration conflicts with another open PR, STOP and escalate per CLAUDE.md section 6.</trigger>
+  </escalation>
+
+  <justification>
+    <existing>The MCP tool catalog and its tool pattern.</existing>
+    <extension>Three new tools registered in the existing catalog; no new MCP server or framework.</extension>
+    <cost-of-doing-nothing>Agents cannot ask about deadlines (FR-38).</cost-of-doing-nothing>
+  </justification>
+
+  <tools>
+  </tools>
+
+  <outputs>
+    <output type="code">src/server/api/Sprk.Bff.Api/Api/Mcp/LegalOperations/Rules/*Tool.cs and RulesToolSupport.cs</output>
+    <output type="code">src/server/api/Sprk.Bff.Api/Api/Mcp/McpToolCatalog.cs (registration)</output>
+    <output type="test">MCP tests for the three tools</output>
+  </outputs>
+
+  <acceptance-criteria>
+    <criterion testable="true">Each tool returns its expected result for the fixture data.</criterion>
+    <criterion testable="true">Compute performs no write (asserted in a test).</criterion>
+    <criterion testable="true">A caller who cannot read the right gets a tool error, not data.</criterion>
+    <criterion testable="true">The three tools appear in the catalog listing test.</criterion>
+  </acceptance-criteria>
+
+  <notes>Brief section 604. Cross-project: spaarkeai-mcp-bff-api-r1/r2 and intake share Api/Mcp/**.</notes>
+
+  <execution>
+    <skill>.claude/skills/task-execute/SKILL.md</skill>
+    <protocol>Before starting, load all files listed in &lt;knowledge&gt;&lt;files&gt;. Follow task-execute for the pre-execution checklist.</protocol>
+  </execution>
+</task>

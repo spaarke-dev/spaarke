@@ -913,7 +913,8 @@ public partial class FieldMappingPushFamilyContractTests
         public static async Task<World> StartAsync(
             Guid[] writable, AccessRights sourceRights = AccessRights.Read | AccessRights.Write,
             string target = "sprk_event", string targetSet = "sprk_events", FieldMappingRuleEntity[]? rules = null,
-            string? sourceValue = "REF-166", string filingColumn = "sprk_regardingmatter")
+            string? sourceValue = "REF-166", string filingColumn = "sprk_regardingmatter",
+            Action<IServiceCollection>? configure = null)
         {
             var dataverse = new ScriptedDataverse { Table = target, Set = targetSet, FilingColumn = filingColumn };
             dataverse.Children.AddRange([ChildA, ChildB, ChildC]);
@@ -924,6 +925,7 @@ public partial class FieldMappingPushFamilyContractTests
                 services.AddSingleton<IImpersonatedCommunicationQuery>(dataverse);
                 services.AddSingleton<CallerRecordAccessProbe>(probe);
                 services.AddSingleton(reader);
+                configure?.Invoke(services);
             });
             dataverse.Inner = host.Impersonated.Object;
             host.ArrangeHappyPathData(targetEntity: target, targetSet: targetSet, rules: rules, sourceValue: sourceValue);

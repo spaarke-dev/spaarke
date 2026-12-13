@@ -1,0 +1,74 @@
+{
+  "schemaVersion": "1.0",
+  "id": "NTC-PAT-ISSUE-005",
+  "synthetic": true,
+  "channel": "email",
+  "email": {
+    "from": "Perpetua Okonkwo-Reyes <perpetua@corvane.example>",
+    "to": [
+      "docketing@pcd-ip.example"
+    ],
+    "sentAt": "2026-05-27T14:06:00Z",
+    "subject": "FW: letter from the patent office",
+    "body": "Hello,\n\nWe received the letter below on May 27, 2026 and we are not sure what it means for us. Can you tell us what has to happen and by when?\n\nThanks,\nPerpetua Okonkwo-Reyes\n\n---------- Forwarded letter ----------\n\nUnited States Patent and Trademark Office\nOffice Communication\nMail Date: May 27, 2026\nApplication No.: 17/601,232\nExaminer: Odette Marchbanks    Art Unit: 3429\nApplicant: Corvane Hydrology Systems Inc.\nAttorney Docket No.: FVB-1330\n\nThe patent office says the application is about to become a patent. It is expected to grant on June 23, 2026 under number 11,866,857. The patentee should check the details.\n\nPlease reply to: Commissioner for Patents, Office of Correspondence."
+  },
+  "label": {
+    "kind": "positive",
+    "actionTypeCode": "US.PAT.ISSUE.NOTIFICATION",
+    "ipType": "PATENT",
+    "office": "US",
+    "recognition": {
+      "expected": "interpreter",
+      "signals": []
+    },
+    "baseDate": {
+      "kind": "mailDate",
+      "value": "2026-05-27",
+      "span": {
+        "part": "email.body",
+        "start": 290,
+        "end": 302,
+        "text": "May 27, 2026"
+      }
+    },
+    "fields": [
+      {
+        "name": "issueDate",
+        "value": "2026-06-23",
+        "span": {
+          "part": "email.body",
+          "start": 545,
+          "end": 558,
+          "text": "June 23, 2026"
+        }
+      }
+    ],
+    "assetMatch": {
+      "numberKind": "applicationNumber",
+      "normalised": "17601232",
+      "span": {
+        "part": "email.body",
+        "start": 320,
+        "end": 330,
+        "text": "17/601,232"
+      },
+      "alternates": [
+        {
+          "numberKind": "patentNumber",
+          "normalised": "11866857",
+          "span": {
+            "part": "email.body",
+            "start": 572,
+            "end": 582,
+            "text": "11,866,857"
+          }
+        }
+      ]
+    },
+    "variant": [
+      "interpreter-only",
+      "forwarded-by-client",
+      "no-code-no-title"
+    ]
+  }
+}

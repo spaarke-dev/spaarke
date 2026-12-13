@@ -89,3 +89,8 @@ One entry per decision: date, decision, who, rationale, where it binds. Supersed
   while hidden). The control task 034 changed is on no form. The panel now polls through `useRegardingPoll` (reuse; one
   optional raw-result option on the hook, no new hook), pauses while its own conversation modal is open, and is deployed to
   dev with the owner's OK.
+
+## #keep-test-matters — 2026-12-10
+
+- Owner: keep the dev test matters MAT-000122 to MAT-000125 until the NFR-03 7-day re-read (on or after 2026-12-17);
+  delete them, with their emails and documents, as part of task 090 after that.

@@ -27,6 +27,7 @@ using Moq;
 using Sprk.Bff.Api.Configuration;
 using Sprk.Bff.Api.Models.Ai;
 using Sprk.Bff.Api.Services.Ai;
+using Sprk.Bff.Api.Services.Ai.DurableWorkflows;
 using Sprk.Bff.Api.Services.Ai.Nodes;
 using Sprk.Bff.Api.Services.Ai.Insights.Routing;
 using Sprk.Bff.Api.Services.Ai.PlaybookRuns;
@@ -259,8 +260,10 @@ public sealed class PlaybookRunOnBehalfOfTests
             .ToList();
 
         // RunIdentity is task 061's server-set identity on the durable step context (the runner builds it; no request deserializes into it).
+        // StoredRunInput (task 063f) is the READ of the stored sprk_inputcontextjson: its OnBehalfOfScope is what the server wrote, never a
+        // request's value (RunInputContext.Read builds it from the row; no request, body or tool input deserializes into it).
         holders.Should().Equal(
-            [nameof(PlaybookRunRecord), nameof(RunIdentity)],
+            [nameof(PlaybookRunRecord), nameof(RunIdentity), nameof(StoredRunInput)],
             "both are server-built; a request, body, tool input or run request type here would be a caller path");
     }
 
@@ -307,6 +310,9 @@ public sealed class PlaybookRunOnBehalfOfTests
         world.Grant(RunReadAccessWorld.ReaderOid, RunReadAccessWorld.DocumentB);
         var runId = world.SeedSystemRun(PlaybookRunState.Completed, documents: [RunReadAccessWorld.DocumentB]);
         OnBehalfOf(world, runId, OnBehalfSystemUserId);
+        // Task 063f (mcp-r2's binding): a run no person started reads Full for its on-behalf-of person only when "full" is stored.
+        world.Rows.Row(PlaybookRunRecordStore.RunEntity, runId)[PlaybookRunRecordStore.InputContextColumn] = RunInputContext.Serialize(
+            [RunReadAccessWorld.DocumentB], null, onBehalfOfScope: RunOnBehalfOfScope.Full);
 
         world.Request(OnBehalfOid);
         (await world.Engine().GetRunStatusAsync(runId, CancellationToken.None)).Should().NotBeNull("REST status");
@@ -464,6 +470,8 @@ public sealed class PlaybookRunOnBehalfOfTests
         world.Rows.Seed(new Entity(PlaybookRunRecordStore.SystemUserEntity, OnBehalfSystemUserId)
         {
             [PlaybookRunRecordStore.SystemUserOidColumn] = Guid.Parse(OnBehalfOid),
+            // Task 063f (K-a): the on-behalf-of lookup reads isdisabled; an enabled user, as Dataverse always returns the flag.
+            [PlaybookRunRecordStore.SystemUserDisabledColumn] = false,
         });
         return world;
     }

@@ -1,0 +1,169 @@
+{
+  "schemaVersion": "golden-case-v1",
+  "id": "case-036",
+  "title": "Rule changed retroactively: 'what did we say on date X' vs 'what do we say now'",
+  "category": "time-and-system",
+  "origin": {
+    "kind": "research-3.3",
+    "item": "36"
+  },
+  "jurisdiction": "GENERIC",
+  "assurance": "authored-draft",
+  "status": "active",
+  "phase": 1,
+  "operatorChain": [
+    {
+      "op": "anchor",
+      "from": "actionBaseDate"
+    },
+    {
+      "op": "plus",
+      "period": "P2M"
+    },
+    {
+      "op": "roll",
+      "mode": "forward",
+      "calendar": "FIX-USPTO"
+    }
+  ],
+  "inputs": {
+    "dates": {
+      "actionBaseDate": "2027-02-10"
+    },
+    "calendarKnownAt": "2026-12-08T00:00:00Z",
+    "ruleVersions": [
+      {
+        "version": "1",
+        "effectiveFrom": "2026-01-01",
+        "recordedAt": "2027-01-01T00:00:00Z",
+        "operatorChain": [
+          {
+            "op": "anchor",
+            "from": "actionBaseDate"
+          },
+          {
+            "op": "plus",
+            "period": "P3M"
+          },
+          {
+            "op": "roll",
+            "mode": "forward",
+            "calendar": "FIX-USPTO"
+          }
+        ]
+      },
+      {
+        "version": "1-corrected",
+        "effectiveFrom": "2026-01-01",
+        "recordedAt": "2027-05-01T00:00:00Z",
+        "operatorChain": [
+          {
+            "op": "anchor",
+            "from": "actionBaseDate"
+          },
+          {
+            "op": "plus",
+            "period": "P2M"
+          },
+          {
+            "op": "roll",
+            "mode": "forward",
+            "calendar": "FIX-USPTO"
+          }
+        ]
+      }
+    ],
+    "ruleKnownAt": "2027-06-01T00:00:00Z"
+  },
+  "calendarRefs": [
+    "FIX-USPTO"
+  ],
+  "expected": {
+    "computed": "2027-04-10",
+    "rolled": "2027-04-12",
+    "rollReason": "Saturday",
+    "ruleVersionApplied": "1-corrected"
+  },
+  "variants": [
+    {
+      "key": "as-known-2027-04-01",
+      "title": "As known on 1 April 2027 (before the correction was recorded)",
+      "inputs": {
+        "dates": {
+          "actionBaseDate": "2027-02-10"
+        },
+        "calendarKnownAt": "2026-12-08T00:00:00Z",
+        "ruleVersions": [
+          {
+            "version": "1",
+            "effectiveFrom": "2026-01-01",
+            "recordedAt": "2027-01-01T00:00:00Z",
+            "operatorChain": [
+              {
+                "op": "anchor",
+                "from": "actionBaseDate"
+              },
+              {
+                "op": "plus",
+                "period": "P3M"
+              },
+              {
+                "op": "roll",
+                "mode": "forward",
+                "calendar": "FIX-USPTO"
+              }
+            ]
+          },
+          {
+            "version": "1-corrected",
+            "effectiveFrom": "2026-01-01",
+            "recordedAt": "2027-05-01T00:00:00Z",
+            "operatorChain": [
+              {
+                "op": "anchor",
+                "from": "actionBaseDate"
+              },
+              {
+                "op": "plus",
+                "period": "P2M"
+              },
+              {
+                "op": "roll",
+                "mode": "forward",
+                "calendar": "FIX-USPTO"
+              }
+            ]
+          }
+        ],
+        "ruleKnownAt": "2027-04-01T00:00:00Z"
+      },
+      "operatorChain": [
+        {
+          "op": "anchor",
+          "from": "actionBaseDate"
+        },
+        {
+          "op": "plus",
+          "period": "P3M"
+        },
+        {
+          "op": "roll",
+          "mode": "forward",
+          "calendar": "FIX-USPTO"
+        }
+      ],
+      "expected": {
+        "computed": "2027-05-10",
+        "rolled": "2027-05-10",
+        "ruleVersionApplied": "1"
+      }
+    }
+  ],
+  "source": [
+    {
+      "kind": "project-spec",
+      "citation": "spec.md FR-03, FR-13 ('what would we have said on date X'); design.md section 7.1",
+      "evidence": "spec"
+    }
+  ]
+}

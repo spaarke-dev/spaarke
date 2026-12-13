@@ -189,6 +189,37 @@ public sealed class ProvisioningRunProductionSerializerTests
         emptyBack.InterStepState.ExternalFlagApprovedOtherTenantIds.Should().BeNullOrEmpty();
     }
 
+    [Theory]
+    [InlineData("cosmos")]
+    [InlineData("stj")]
+    public void H9sSourceShaAndRequiredAncestorsMap_RoundTrip_AndStayNullWhenAbsent(string serializer)
+    {
+        // P3 (uac-r2 ruling 5): H11c reads both after H9 wrote them — what Cosmos loses, H11c sees as "missing" and gates on.
+        Func<ProvisioningRun, ProvisioningRun> roundTrip = serializer == "cosmos"
+            ? ProductionCosmosSerializer.RoundTrip
+            : r => JsonSerializer.Deserialize<ProvisioningRun>(JsonSerializer.Serialize(r))!;
+        var run = FullyPopulatedRun();
+        run.InterStepState.BffSourceSha = "55069363ab50d209af67154011636a7a92fd160b";
+        run.InterStepState.BffRequiredAncestors = new Dictionary<string, BffRequiredAncestor>(StringComparer.Ordinal)
+        {
+            ["placement-job-3786"] = new("e92d5898167646344595fe9b430612a83c5fd1d5", IsAncestor: true),
+            ["Other-Name"] = new("0123456789012345678901234567890123456789", IsAncestor: false),
+        };
+
+        var readBack = roundTrip(run);
+
+        readBack.InterStepState.BffSourceSha.Should().Be("55069363ab50d209af67154011636a7a92fd160b");
+        var map = readBack.InterStepState.BffRequiredAncestors
+            ?? throw new InvalidOperationException("BffRequiredAncestors did not survive the round trip.");
+        map.Should().HaveCount(2);
+        map["placement-job-3786"].Should().Be(new BffRequiredAncestor("e92d5898167646344595fe9b430612a83c5fd1d5", true));
+        map["Other-Name"].IsAncestor.Should().BeFalse("names are kept as written");
+
+        var emptyBack = roundTrip(FullyPopulatedRun());
+        emptyBack.InterStepState.BffSourceSha.Should().BeNull();
+        emptyBack.InterStepState.BffRequiredAncestors.Should().BeNull();
+    }
+
     private static ProvisioningRun FullyPopulatedRun()
     {
         var run = new ProvisioningRun

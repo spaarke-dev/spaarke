@@ -91,6 +91,14 @@ public static class H13Rejections
     /// <summary>Task 230b: <c>InterStepState.bffAppRegId</c> (H3's output) is missing — the keyless proof's token audience.</summary>
     public const string MissingBffAppRegId = "h13-missing-bff-app-reg-id";
 
+    /// <summary>
+    /// P3 review D2: a handler H13 depends on (DagAdvancer.HandlerDependencies["H13"]) has no CompletedPhase on the run — a
+    /// resume re-dispatches H13 without the DAG's readiness check, so a run that failed at H13 before a deploy added a new
+    /// dependency (H11c, H11b, H7c) could otherwise complete without it. A skipped handler records a CompletedPhase too, so
+    /// it counts as done. Resumable; the diagnostic names the missing handler ids.
+    /// </summary>
+    public const string DependenciesIncomplete = "h13-dependencies-incomplete";
+
     // ---- Secure-record isolation census (task 260, ISS-014) ----
 
     /// <summary>
@@ -147,6 +155,34 @@ public static class H13Rejections
 
     /// <summary>#3426: the external record Documents row check reached no verdict (missing input, token or Dataverse read failure). Resumable.</summary>
     public const string ExternalRecordDocumentsConfigurationInconclusive = "h13-external-record-documents-configuration-inconclusive";
+
+    /// <summary>
+    /// #2960 (D-25): the external record Invoices row (sprk_gridconfiguration 5697ed77-...) is absent, inactive or differs from
+    /// config/external-record-invoices.gridconfiguration.json, so the Invoices section of a Project or Matter shows a load error.
+    /// QuarantineRequired.
+    /// </summary>
+    public const string ExternalRecordInvoicesConfigurationFailed = "h13-external-record-invoices-configuration-failed";
+
+    /// <summary>#2960: the external record Invoices row check reached no verdict (missing input, token or Dataverse read failure). Resumable.</summary>
+    public const string ExternalRecordInvoicesConfigurationInconclusive = "h13-external-record-invoices-configuration-inconclusive";
+
+    /// <summary>
+    /// #2960 (D-25): the external record events row (sprk_gridconfiguration 2783b41c-...) is absent, inactive or differs from
+    /// config/external-record-events.gridconfiguration.json, so the Events section of a Project, Matter or Work Assignment shows a load error. QuarantineRequired.
+    /// </summary>
+    public const string ExternalRecordEventsConfigurationFailed = "h13-external-record-events-configuration-failed";
+
+    /// <summary>#2960: the external record events row check reached no verdict (missing input, token or Dataverse read failure). Resumable.</summary>
+    public const string ExternalRecordEventsConfigurationInconclusive = "h13-external-record-events-configuration-inconclusive";
+
+    /// <summary>
+    /// #2960 (D-25): the external invoice files row (sprk_gridconfiguration 885658af-...) is absent, inactive or differs from
+    /// config/external-invoice-files.gridconfiguration.json, so the Files section of an Invoice shows a load error. QuarantineRequired.
+    /// </summary>
+    public const string ExternalInvoiceFilesConfigurationFailed = "h13-external-invoice-files-configuration-failed";
+
+    /// <summary>#2960: the external invoice files row check reached no verdict (missing input, token or Dataverse read failure). Resumable.</summary>
+    public const string ExternalInvoiceFilesConfigurationInconclusive = "h13-external-invoice-files-configuration-inconclusive";
 
     /// <summary>
     /// #2429: a customer owner team H7c set up is not in the declared state — missing, ambiguous, not an Owner team, a member,
@@ -278,6 +314,15 @@ public static class H13Gates
 
     /// <summary>Flips to Verified when the external record Documents row is present, active and in sync (#3426).</summary>
     public const string ExternalRecordDocumentsConfigurationVerified = "h13-external-record-documents-configuration";
+
+    /// <summary>Flips to Verified when the external record Invoices row is present, active and in sync (#2960).</summary>
+    public const string ExternalRecordInvoicesConfigurationVerified = "h13-external-record-invoices-configuration";
+
+    /// <summary>Flips to Verified when the external record events row is present, active and in sync (#2960).</summary>
+    public const string ExternalRecordEventsConfigurationVerified = "h13-external-record-events-configuration";
+
+    /// <summary>Flips to Verified when the external invoice files row is present, active and in sync (#2960).</summary>
+    public const string ExternalInvoiceFilesConfigurationVerified = "h13-external-invoice-files-configuration";
 
     /// <summary>Flips to Verified when both customer owner teams H7c set up are in the declared state (#2429).</summary>
     public const string CustomerOwnerTeamsVerified = "h13-customer-owner-teams";

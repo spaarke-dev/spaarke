@@ -1,0 +1,87 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task id="008" project="spaarke-rules-engine-r1">
+  <metadata>
+    <title>Todo-rules schema fit check</title>
+    <phase>0 Spikes and sizing (FR-40)</phase>
+    <gate>startable after 001</gate>
+    <status>completed</status>
+    <rigor>MINIMAL</rigor>
+    <rigor-reason>Analysis note only; no code changes (documentation / inventory).</rigor-reason>
+    <model-tier>sonnet</model-tier>
+    <model-tier-reason>Inventory and mapping against a finished schema draft; no design judgment (brief: sonnet/high).</model-tier-reason>
+    <effort>high</effort>
+    <parallel-group>W02b</parallel-group>
+    <parallel-safe>true</parallel-safe>
+    <deps>001</deps>
+    <tags>backend</tags>
+    <estimated-effort>2-3 hours</estimated-effort>
+  </metadata>
+
+  <prompt>Check that the existing to-do and task-generation rules in Spaarke can be expressed in schema v1, so that one rule language can later serve them. Write `notes/todo-rules-fit.md` (FR-40). Analysis only, no code changes.</prompt>
+  <role>SPAARKE rules analyst. Expert in reading Dataverse and BFF code to inventory rule logic and in mapping it onto a schema.</role>
+  <goal>`notes/todo-rules-fit.md` lists every to-do rule source found, with file paths; marks each as fit or misfit against schema v1, with a proposed handling for each misfit; and recommends whether R1 changes anything (expected: no).</goal>
+
+  <context>
+    <background>Spec FR-40; design section 4.2; the schema v1 note from task 001. Starting points: `scripts/Check-SprkEventTodoFieldDeps.ps1`, `docs/data-model/sprk_event-related-tables.md`, and any to-do rule code found by Grep for `Todo` in `Services/Events/`.</background>
+    <relevant-files>
+      <file role="output">projects/spaarke-rules-engine-r1/notes/todo-rules-fit.md</file>
+      <file role="canonical-reference">scripts/Check-SprkEventTodoFieldDeps.ps1</file>
+      <file role="canonical-reference">docs/data-model/sprk_event-related-tables.md</file>
+      <file role="canonical-reference">src/server/api/Sprk.Bff.Api/Services/Events/ (Grep for Todo)</file>
+      <file role="canonical-reference">projects/spaarke-rules-engine-r1/notes/schema-v1.md and content/docketing/schema/rule.schema.json (task 001)</file>
+    </relevant-files>
+    <dependencies>
+      <dependency task="001" status="pending">Schema v1 draft files and notes/schema-v1.md.</dependency>
+    </dependencies>
+  </context>
+
+  <constraints>
+    <constraint source="project (task brief)">Scope: the whole task. Analysis only: no code, schema or content changes; the only new file is the note.</constraint>
+    <constraint source="project (design section 4.2)">Scope: findings. Every rule source is cited by file path found in code (Grep), not assumed.</constraint>
+  </constraints>
+
+  <knowledge>
+    <files>
+      <file>projects/spaarke-rules-engine-r1/CLAUDE.md</file>
+      <file>projects/spaarke-rules-engine-r1/spec.md</file>
+      <file>projects/spaarke-rules-engine-r1/design.md</file>
+      <file>src/server/api/Sprk.Bff.Api/CLAUDE.md</file>
+      <file>docs/data-model/sprk_event-related-tables.md</file>
+      <file>projects/spaarke-rules-engine-r1/notes/schema-v1.md</file>
+    </files>
+  </knowledge>
+
+  <steps mode="directional">
+    <step order="1">Inventory the current to-do rules (Grep `Todo` in `Services/Events/` and the reference files).</step>
+    <step order="2">Map each rule onto schema v1.</step>
+    <step order="3">List the misfits with a proposed handling each.</step>
+    <step order="4">Write the recommendation on whether R1 changes anything.</step>
+    <step order="5">Update TASK-INDEX.md: change this task status cell to `✅ [done]`. The bracketed ASCII token is mandatory; the emoji alone is not greppable. Then run `pwsh scripts/check-task-status-drift.ps1`.</step>
+    <step order="6">If anything deviated from the plan, document it in `projects/spaarke-rules-engine-r1/notes/` (task notes file).</step>
+  </steps>
+
+  <escalation>
+    <trigger>If a misfit would need a new rule type in schema v1, STOP and escalate to the owner; do not edit the schema.</trigger>
+  </escalation>
+
+  <outputs>
+    <output type="docs">projects/spaarke-rules-engine-r1/notes/todo-rules-fit.md</output>
+  </outputs>
+
+  <acceptance-criteria>
+    <criterion testable="true">The note lists every to-do rule source found, with file paths.</criterion>
+    <criterion testable="true">Each source is marked fit or misfit, and each misfit has a proposed handling.</criterion>
+    <criterion testable="true">The note recommends whether R1 changes anything (expected: no).</criterion>
+    <criterion testable="true">Negative: no file other than the note and TASK-INDEX.md is changed.</criterion>
+  </acceptance-criteria>
+
+  <notes>Section 11 justification is n/a (note).
+Completed 2026-12-08. Output: notes/todo-rules-fit.md. Six to-do rule sources found (five in TodoGenerationService, Services/Workspace/, plus InquiryReplyTodoCreator in Services/Signals/Actions/). Verdict: none expressible in schema v1 as written (CreateTodo reserved and rejected; domain const Docketing; scope needs offices and IP types; trigger must be an Action type code); all misfits TF-1..TF-9 are additive later. Recommendation: R1 changes nothing. Escalation (new rule type) not triggered for R1; raised as owner question Q1 in the note.
+Deviations: the POML Grep hint (Services/Events/) is the wrong folder; the Dataverse read for live flows was refused (not entitled), so live-only processes are unchecked (note Q3). Per the dispatching brief, TASK-INDEX.md and current-task.md were not edited, so the index marker for 008 is still open and the main session must set it to done and run scripts/check-task-status-drift.ps1.
+rework: none task 008</notes>
+
+  <execution>
+    <skill>.claude/skills/task-execute/SKILL.md</skill>
+    <protocol>Before starting, load all files listed in &lt;knowledge&gt;&lt;files&gt;. Follow task-execute for the pre-execution checklist.</protocol>
+  </execution>
+</task>

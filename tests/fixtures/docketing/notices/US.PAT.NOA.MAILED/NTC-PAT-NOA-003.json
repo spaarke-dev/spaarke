@@ -1,0 +1,85 @@
+{
+  "schemaVersion": "1.0",
+  "id": "NTC-PAT-NOA-003",
+  "synthetic": true,
+  "channel": "email",
+  "email": {
+    "from": "Marguerite Delacroix-Hume <marguerite@ashgrove-whitlow.example>",
+    "to": [
+      "docketing@ashgrove-whitlow.example"
+    ],
+    "sentAt": "2026-06-01T15:04:00Z",
+    "subject": "FW: Notice of Allowance and Fee(s) Due - Application 17/779,632",
+    "body": "FYI\n\nForwarding for docketing, please process.\n\nMarguerite Delacroix-Hume\nAshgrove Whitlow LLP\n\n---------- Forwarded message ----------\nFrom: USPTO Patent Center Notices <no-reply@notices.uspto.example>\nDate: June 1, 2026\nSubject: Official communication\n\nUnited States Patent and Trademark Office\nNotice of Allowance and Fee(s) Due\nDate Mailed: May 29, 2026\nApplication No.: 17/779,632\nExaminer: Wystan Pell    Art Unit: 2564\nApplicant: Corvane Hydrology Systems Inc.\nAttorney Docket No.: HPM-6073\n\nNotice of Allowance\n\nThis application has been examined and is allowed. Claims 1-9 and 12-18 are allowed.\n\nThe issue fee and any publication fee must be paid within THREE MONTHS of the mailing date of this notice. This statutory period cannot be extended. If the fees are not paid in time the application will be abandoned.\n\nPlease reply to: Commissioner for Patents, Office of Correspondence."
+  },
+  "label": {
+    "kind": "positive",
+    "actionTypeCode": "US.PAT.NOA.MAILED",
+    "ipType": "PATENT",
+    "office": "US",
+    "recognition": {
+      "expected": "titlePhrase",
+      "signals": [
+        {
+          "kind": "titlePhrase",
+          "value": "Notice of Allowance and Fee(s) Due",
+          "span": {
+            "part": "email.subject",
+            "start": 4,
+            "end": 38,
+            "text": "Notice of Allowance and Fee(s) Due"
+          }
+        }
+      ]
+    },
+    "baseDate": {
+      "kind": "mailDate",
+      "value": "2026-05-29",
+      "span": {
+        "part": "email.body",
+        "start": 345,
+        "end": 357,
+        "text": "May 29, 2026"
+      }
+    },
+    "fields": [
+      {
+        "name": "issueFeePeriod",
+        "value": "P3M",
+        "span": {
+          "part": "email.body",
+          "start": 664,
+          "end": 676,
+          "text": "THREE MONTHS"
+        }
+      },
+      {
+        "name": "allowedClaims",
+        "value": [
+          "1-9",
+          "12-18"
+        ],
+        "span": {
+          "part": "email.body",
+          "start": 578,
+          "end": 591,
+          "text": "1-9 and 12-18"
+        }
+      }
+    ],
+    "assetMatch": {
+      "numberKind": "applicationNumber",
+      "normalised": "17779632",
+      "span": {
+        "part": "email.subject",
+        "start": 53,
+        "end": 63,
+        "text": "17/779,632"
+      }
+    },
+    "variant": [
+      "forwarded-paste",
+      "title-only"
+    ]
+  }
+}

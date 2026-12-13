@@ -602,8 +602,8 @@ public sealed class StoredFileBlobs
 
     /// <summary>
     /// The gateway, after checking that <paramref name="blobPath"/> is a stored-file name of THIS tenant in one of the
-    /// <see cref="StoredFileSchema.Containers"/> and that the tenant segment is this environment's OrganizationId. Every blob-level
-    /// read and delete goes through it, so no caller of this class can reach another tenant's bytes even when it skips the service's own-path check.
+    /// <see cref="StoredFileSchema.Containers"/> and that the tenant segment is this environment's OrganizationId. Every blob-level read and delete goes through
+    /// it, so no caller of this class can reach another tenant's bytes even when it skips the service's own-path check.
     /// </summary>
     /// <exception cref="ArgumentException">Not a stored-file blob of this tenant (nothing is called).</exception>
     /// <exception cref="InvalidOperationException">Not configured, or the segment is not this environment's (nothing is called).</exception>

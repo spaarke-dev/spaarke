@@ -4,7 +4,7 @@
     <title>Phase 1 close-out: budget rows and shard caps</title>
     <phase>1 Pilot OfficeVersionSave</phase>
     <gate>after 010-014 PRs are merged and a master Tier 2 run completed after the last merge</gate>
-    <status>not-started</status>
+    <status>completed</status>
     <rigor>FULL</rigor>
     <rigor-reason>Edits tests/unit/Sprk.Bff.Api.Tests/host-budget.json under tests/** and CI workflows</rigor-reason>
     <model-tier>sonnet</model-tier>

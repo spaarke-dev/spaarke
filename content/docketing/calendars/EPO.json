@@ -1,0 +1,64 @@
+{
+  "schemaVersion": "1.0",
+  "calendarId": "EPO",
+  "office": "EP",
+  "kind": "union",
+  "timeZone": "Europe/Berlin",
+  "calendarVersion": "2026.1",
+  "description": "Draft, not counsel-verified. The effective EPO calendar: the union of the three EPO filing offices (Rule 134(1) EPC): a day is closed if the weekend or any member office is closed. Holds the EPO.R126 notification fictions: the ten-day rule for documents dated up to 2023-10-31 and the Rule 126(2) seven-day excess extension from 2023-11-01. OPEN: Administrative Council decision CA/D 2/26 (OJ EPO 2026, A27) deletes Rules 126 to 128 EPC and amends Rule 134 from 1 April 2027; the fiction window is left open-ended here until the owner decides what replaces it (see notes/task-204-calendars-content.md). The 2028 closing days of the member calendars are provisional.",
+  "assurance": "authored-draft",
+  "coverage": {
+    "from": "2015-01-01",
+    "to": "2028-12-31"
+  },
+  "weekendDays": [
+    "SATURDAY",
+    "SUNDAY"
+  ],
+  "members": [
+    "EPO-MUNICH",
+    "EPO-THEHAGUE",
+    "EPO-BERLIN"
+  ],
+  "sources": [
+    {
+      "id": "EPC-R134",
+      "title": "EPC Rule 134 - Extension of periods",
+      "url": "https://www.epo.org/en/legal/epc/2020/r134.html"
+    },
+    {
+      "id": "EPC-R126",
+      "title": "EPC Rule 126 - Notification by postal services",
+      "url": "https://www.epo.org/en/legal/epc/2020/r126.html"
+    },
+    {
+      "id": "EPO-OJ-2022-A101",
+      "title": "OJ EPO 2022, A101 - Decision of the Administrative Council of 13 October 2022 amending Rules 46, 49, 50, 57, 65, 82, 126, 127 and 131 EPC (CA/D 10/22)",
+      "url": "https://www.epo.org/en/legal/official-journal/2022/11/a101",
+      "publishedOn": "2022-11-30"
+    },
+    {
+      "id": "EPO-OJ-2026-A27",
+      "title": "OJ EPO 2026, A27 - Decision of the Administrative Council of 19 March 2026 deleting Rules 126, 127 and 128 EPC and amending Rule 134 EPC (CA/D 2/26), in force 1 April 2027",
+      "url": "https://www.epo.org/en/legal/official-journal/2026/04/a27",
+      "publishedOn": "2026-04-30"
+    }
+  ],
+  "notificationFictions": [
+    {
+      "code": "EPO.R126",
+      "kind": "documentDatePlusDays",
+      "days": 10,
+      "effectiveFrom": "2008-01-01",
+      "effectiveTo": "2023-10-31",
+      "sourceRef": "EPC-R126"
+    },
+    {
+      "code": "EPO.R126",
+      "kind": "documentDateWithExcessExtension",
+      "thresholdDays": 7,
+      "effectiveFrom": "2023-11-01",
+      "sourceRef": "EPO-OJ-2022-A101"
+    }
+  ]
+}

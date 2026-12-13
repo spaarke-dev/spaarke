@@ -18,6 +18,7 @@ using Sprk.Bff.Api.Models.Office;
 using Sprk.Bff.Api.Services.Ai.Context;
 using Sprk.Bff.Api.Services.Office;
 using Sprk.Bff.Api.Tests.TestInfrastructure;
+using Sprk.Bff.Api.Tests.TestInfrastructure.SharedHost;
 using Xunit;
 using EntityReference = Microsoft.Xrm.Sdk.EntityReference;
 
@@ -41,7 +42,16 @@ namespace Sprk.Bff.Api.Tests.Api.Office;
 /// (<see cref="IFieldMappingDataverseService.UpdateRecordFieldsAsync"/>) was called" (task 018b).
 /// </remarks>
 public class OfficeQuickCreateContractTests
+    : SharedHostTest<OfficeQuickCreateSharedHost>, IClassFixture<OfficeQuickCreateSharedHost>
 {
+    // bff-test-host-sharing-r1 task 020: one host for the class. The fixture starts every test from the defaults a new factory had
+    // (fresh mocks and caller doubles, the three default privileges, a fresh ownership double, empty caches), so a test arranges
+    // through `factory` exactly as it did with a host of its own.
+    public OfficeQuickCreateContractTests(OfficeQuickCreateSharedHost fixture)
+        : base(fixture)
+    {
+    }
+
     private const string Route = "/api/office/quickcreate/matter";
 
     private static readonly Guid OwnerId = Guid.Parse("7d0e8a41-3b5c-4f2e-9a10-5c2b7e4f1a01");
@@ -61,7 +71,7 @@ public class OfficeQuickCreateContractTests
     [Fact]
     public async Task Post_Matter_WithMatterType_Returns201_SetsTypeAndOwner_NoSearchIndex_AndLeavesTheNumberToThePlatform()
     {
-        using var factory = new OfficeQuickCreateTestWebAppFactory();
+        var factory = Fixture;
         ArrangeResolvedCaller(factory);
         ArrangeMatterTypeExists(factory);
         ArrangeBusinessUnit(factory);
@@ -101,7 +111,7 @@ public class OfficeQuickCreateContractTests
     [Fact]
     public async Task Post_Matter_NameOnly_Returns201_NotA400_OwnedByCallersTeam_AndWarnsAboutTheType()
     {
-        using var factory = new OfficeQuickCreateTestWebAppFactory();
+        var factory = Fixture;
         ArrangeResolvedCaller(factory);
         ArrangeBusinessUnit(factory);
         var created = CaptureCreate(factory);
@@ -119,7 +129,7 @@ public class OfficeQuickCreateContractTests
     [Fact]
     public async Task Post_Matter_WithEmptyGuidMatterType_IsTreatedAsNoType_Returns201()
     {
-        using var factory = new OfficeQuickCreateTestWebAppFactory();
+        var factory = Fixture;
         ArrangeResolvedCaller(factory);
         ArrangeBusinessUnit(factory);
         var created = CaptureCreate(factory);
@@ -141,7 +151,7 @@ public class OfficeQuickCreateContractTests
     [Fact]
     public async Task Post_Matter_WithUnknownMatterType_Returns201_WithoutTheType_AndWarns()
     {
-        using var factory = new OfficeQuickCreateTestWebAppFactory();
+        var factory = Fixture;
         ArrangeResolvedCaller(factory);
         ArrangeBusinessUnit(factory);
         factory.CallerDataverse.Missing.Add(("sprk_mattertype_ref", MatterTypeId)); // the caller's read of the type: 404
@@ -162,7 +172,7 @@ public class OfficeQuickCreateContractTests
     [Fact]
     public async Task Post_Matter_WhenTheTypeCheckFails_CreatesWithoutTheType_AndWarnsDistinctly()
     {
-        using var factory = new OfficeQuickCreateTestWebAppFactory();
+        var factory = Fixture;
         ArrangeResolvedCaller(factory);
         ArrangeBusinessUnit(factory);
         factory.CallerDataverse.Fault = path => path.StartsWith($"sprk_mattertype_refs({MatterTypeId:D})", StringComparison.Ordinal)
@@ -186,7 +196,7 @@ public class OfficeQuickCreateContractTests
     [Fact]
     public async Task Post_Matter_WithSourceContextAndProfile_AppliesEveryRule_ButNeverTheProtectedFields()
     {
-        using var factory = new OfficeQuickCreateTestWebAppFactory();
+        var factory = Fixture;
         ArrangeResolvedCaller(factory);
         ArrangeMatterTypeExists(factory);
         ArrangeBusinessUnit(factory);
@@ -252,7 +262,7 @@ public class OfficeQuickCreateContractTests
     [Fact]
     public async Task Post_Matter_WithTypeSetOnlyByFieldMapping_CarriesTheMappedType()
     {
-        using var factory = new OfficeQuickCreateTestWebAppFactory();
+        var factory = Fixture;
         ArrangeResolvedCaller(factory);
         ArrangeBusinessUnit(factory);
         ArrangeSourceRights(factory, AccessRights.Read);
@@ -280,7 +290,7 @@ public class OfficeQuickCreateContractTests
     [Fact]
     public async Task Post_Matter_WhenMappingWritesANonMatterTypeValue_KeepsTheRequestedType()
     {
-        using var factory = new OfficeQuickCreateTestWebAppFactory();
+        var factory = Fixture;
         ArrangeResolvedCaller(factory);
         ArrangeMatterTypeExists(factory);
         ArrangeBusinessUnit(factory);
@@ -312,7 +322,7 @@ public class OfficeQuickCreateContractTests
     [Fact]
     public async Task Post_Matter_WhenMappingWritesANonMatterTypeValue_AndNoTypeWasRequested_RemovesIt()
     {
-        using var factory = new OfficeQuickCreateTestWebAppFactory();
+        var factory = Fixture;
         ArrangeResolvedCaller(factory);
         ArrangeBusinessUnit(factory);
         ArrangeSourceRights(factory, AccessRights.Read);
@@ -342,7 +352,7 @@ public class OfficeQuickCreateContractTests
     [Fact]
     public async Task Post_Matter_WhenMappingBlanksTheName_KeepsTheRequestedName()
     {
-        using var factory = new OfficeQuickCreateTestWebAppFactory();
+        var factory = Fixture;
         ArrangeResolvedCaller(factory);
         ArrangeMatterTypeExists(factory);
         ArrangeBusinessUnit(factory);
@@ -370,7 +380,7 @@ public class OfficeQuickCreateContractTests
     [Fact]
     public async Task Post_Matter_WithSourceContextButNoProfile_IsAGracefulNoOp_AndStillCreatesWithOwner()
     {
-        using var factory = new OfficeQuickCreateTestWebAppFactory();
+        var factory = Fixture;
         ArrangeResolvedCaller(factory);
         ArrangeMatterTypeExists(factory);
         ArrangeBusinessUnit(factory);
@@ -403,7 +413,7 @@ public class OfficeQuickCreateContractTests
     [Fact]
     public async Task Post_Matter_WhenUnauthenticated_Returns401_AndCreatesNothing()
     {
-        using var factory = new OfficeQuickCreateTestWebAppFactory();
+        var factory = Fixture;
         CaptureCreate(factory);
         var client = factory.CreateClient();
         client.DefaultRequestHeaders.Add("X-Test-Unauthenticated", "true");
@@ -417,7 +427,7 @@ public class OfficeQuickCreateContractTests
     [Fact]
     public async Task Post_Matter_WhenCallerCannotReadTheSourceRecord_Returns403_ReadsNothing_AndCreatesNothing()
     {
-        using var factory = new OfficeQuickCreateTestWebAppFactory();
+        var factory = Fixture;
         ArrangeResolvedCaller(factory);
         ArrangeSourceRights(factory, AccessRights.AppendTo); // holds rights, but not Read
         CaptureCreate(factory);
@@ -430,7 +440,7 @@ public class OfficeQuickCreateContractTests
     [Fact]
     public async Task Post_Matter_WhenSourceRecordTypeCannotBeAuthorized_Returns403_WithoutAskingForRights()
     {
-        using var factory = new OfficeQuickCreateTestWebAppFactory();
+        var factory = Fixture;
         ArrangeResolvedCaller(factory);
         CaptureCreate(factory);
 
@@ -446,7 +456,7 @@ public class OfficeQuickCreateContractTests
     [Fact]
     public async Task Post_Matter_WhenTheRightsProbeThrows_Returns403_FailClosed()
     {
-        using var factory = new OfficeQuickCreateTestWebAppFactory();
+        var factory = Fixture;
         ArrangeResolvedCaller(factory);
         factory.AccessProbe
             .Setup(p => p.GetCallerRightsAsync(It.IsAny<string>(), "sprk_projects", SourceProjectId, It.IsAny<CancellationToken>()))
@@ -461,7 +471,7 @@ public class OfficeQuickCreateContractTests
     [Fact]
     public async Task Post_Matter_WhenCallerHasNoDataverseUser_Returns403_AndCreatesNothing()
     {
-        using var factory = new OfficeQuickCreateTestWebAppFactory();
+        var factory = Fixture;
         factory.CallerResolver
             .Setup(r => r.ResolveAsync(It.IsAny<ClaimsPrincipal>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(CallerSystemUserResolution.Unresolved("no-matching-systemuser"));
@@ -480,7 +490,7 @@ public class OfficeQuickCreateContractTests
     {
         // Task 080: a RESOLVED caller whose business unit yields no default owner team. Creating the matter anyway
         // would leave it owned by the app user in the ROOT business unit — unreadable by the caller who made it.
-        using var factory = new OfficeQuickCreateTestWebAppFactory();
+        var factory = Fixture;
         ArrangeResolvedCaller(factory);
         ArrangeBusinessUnit(factory);
         factory.Ownership.TeamId = null;
@@ -526,7 +536,7 @@ public class OfficeQuickCreateContractTests
     public async Task Post_QuickCreate_WhenTheCallerLacksTheTablesCreatePrivilege_Returns403_AndCreatesNothing(
         string entityType, string privilege)
     {
-        using var factory = new OfficeQuickCreateTestWebAppFactory();
+        var factory = Fixture;
         factory.HeldPrivileges.Remove(privilege);
         ArrangeResolvedCaller(factory);
         ArrangeBusinessUnit(factory);
@@ -546,7 +556,7 @@ public class OfficeQuickCreateContractTests
     [Fact]
     public async Task Post_QuickCreate_WhenThePrivilegeCheckThrows_FailsClosed_AndCreatesNothing()
     {
-        using var factory = new OfficeQuickCreateTestWebAppFactory();
+        var factory = Fixture;
         factory.AccessProbe
             .Setup(p => p.CallerHoldsPrivilegeAsync(It.IsAny<string?>(), It.IsAny<string>(), It.IsAny<CancellationToken>()))
             .ThrowsAsync(new HttpRequestException("RetrieveUserSetOfPrivilegesByNames unavailable"));
@@ -563,7 +573,7 @@ public class OfficeQuickCreateContractTests
     [Fact]
     public async Task Post_Matter_AnUnreadableSourceIsRefusedFirst_AndNoPrivilegeIsAsked()
     {
-        using var factory = new OfficeQuickCreateTestWebAppFactory();
+        var factory = Fixture;
         ArrangeResolvedCaller(factory);
         ArrangeSourceRights(factory, AccessRights.AppendTo); // not Read
         CaptureCreate(factory);
@@ -585,7 +595,7 @@ public class OfficeQuickCreateContractTests
     [InlineData("project")]
     public async Task Post_QuickCreate_WithNoBearerToken_Returns403_AndCreatesNothing(string entityType)
     {
-        using var factory = new OfficeQuickCreateTestWebAppFactory();
+        var factory = Fixture;
         var tokensSeen = new List<string?>();
         factory.AccessProbe
             .Setup(p => p.CallerHoldsPrivilegeAsync(It.IsAny<string?>(), It.IsAny<string>(), It.IsAny<CancellationToken>()))
@@ -610,7 +620,7 @@ public class OfficeQuickCreateContractTests
     [Fact]
     public async Task Post_QuickCreate_ForwardsTheCallersOwnBearerTokenToThePrivilegeQuestion()
     {
-        using var factory = new OfficeQuickCreateTestWebAppFactory();
+        var factory = Fixture;
         var tokensSeen = new List<string?>();
         factory.AccessProbe
             .Setup(p => p.CallerHoldsPrivilegeAsync(It.IsAny<string?>(), It.IsAny<string>(), It.IsAny<CancellationToken>()))
@@ -631,7 +641,7 @@ public class OfficeQuickCreateContractTests
     [Fact]
     public async Task Post_QuickCreate_OfAnInvalidEntityType_AsksNoPrivilege_AndKeepsTheHandlers400()
     {
-        using var factory = new OfficeQuickCreateTestWebAppFactory();
+        var factory = Fixture;
         factory.HeldPrivileges.Clear();
         ArrangeResolvedCaller(factory);
         CaptureCreate(factory);
@@ -650,7 +660,7 @@ public class OfficeQuickCreateContractTests
     [InlineData("contact")]
     public async Task Post_QuickCreate_OfATypeThisRouteNeverCreates_AsksNoPrivilege(string entityType)
     {
-        using var factory = new OfficeQuickCreateTestWebAppFactory();
+        var factory = Fixture;
         factory.HeldPrivileges.Clear();
         ArrangeResolvedCaller(factory);
 
@@ -668,7 +678,7 @@ public class OfficeQuickCreateContractTests
     [InlineData("   ")]
     public async Task Post_Matter_WithBlankName_Returns400ProblemDetails_AndCreatesNothing(string name)
     {
-        using var factory = new OfficeQuickCreateTestWebAppFactory();
+        var factory = Fixture;
         ArrangeResolvedCaller(factory);
         CaptureCreate(factory);
 
@@ -683,7 +693,7 @@ public class OfficeQuickCreateContractTests
     [Fact]
     public async Task Post_Matter_WithHalfASourceContext_Returns400_AndCreatesNothing()
     {
-        using var factory = new OfficeQuickCreateTestWebAppFactory();
+        var factory = Fixture;
         ArrangeResolvedCaller(factory);
         CaptureCreate(factory);
 
@@ -699,7 +709,7 @@ public class OfficeQuickCreateContractTests
     [Fact]
     public async Task Post_Matter_WhenTheNumberKeyRefusesTheFirstCreate_RetriesOnce_AndStillSendsNoNumber_Returns201()
     {
-        using var factory = new OfficeQuickCreateTestWebAppFactory();
+        var factory = Fixture;
         ArrangeResolvedCaller(factory);
         ArrangeBusinessUnit(factory);
         var created = CaptureCreate(factory);
@@ -718,7 +728,7 @@ public class OfficeQuickCreateContractTests
     [Fact]
     public async Task Post_Matter_WhenEveryNumberIsAlreadyHeld_Returns409_RecordNumberUnavailable_AfterThreeAttempts()
     {
-        using var factory = new OfficeQuickCreateTestWebAppFactory();
+        var factory = Fixture;
         ArrangeResolvedCaller(factory);
         ArrangeBusinessUnit(factory);
         var created = CaptureCreate(factory);
@@ -736,7 +746,7 @@ public class OfficeQuickCreateContractTests
     [Fact]
     public async Task Post_Matter_WhenTheCreateFaultsForAnotherReason_IsNotRetried()
     {
-        using var factory = new OfficeQuickCreateTestWebAppFactory();
+        var factory = Fixture;
         ArrangeResolvedCaller(factory);
         ArrangeBusinessUnit(factory);
         var created = CaptureCreate(factory);
@@ -751,7 +761,7 @@ public class OfficeQuickCreateContractTests
     [Fact]
     public async Task Post_Matter_WhenTheCreatedMatterHasNoNumber_Returns201_AndWarnsThatItHasNoName()
     {
-        using var factory = new OfficeQuickCreateTestWebAppFactory();
+        var factory = Fixture;
         ArrangeResolvedCaller(factory);
         ArrangeMatterTypeExists(factory);
         ArrangeBusinessUnit(factory);
@@ -768,7 +778,7 @@ public class OfficeQuickCreateContractTests
     [Fact]
     public async Task Post_Matter_WhenTheNumberCannotBeReadBack_Returns201_WithoutAWarning()
     {
-        using var factory = new OfficeQuickCreateTestWebAppFactory();
+        var factory = Fixture;
         ArrangeResolvedCaller(factory);
         ArrangeMatterTypeExists(factory);
         ArrangeBusinessUnit(factory);
@@ -963,8 +973,41 @@ public class OfficeQuickCreateContractTests
 /// quick-create contract. Inherits configuration, test auth and disabled rate limiting from
 /// <see cref="OfficeTestWebAppFactory"/> without modifying it.
 /// </summary>
-public sealed class OfficeQuickCreateTestWebAppFactory : OfficeTestWebAppFactory
+/// <remarks>
+/// <para><b>Two modes.</b> <c>new OfficeQuickCreateTestWebAppFactory()</c> is one host, one set of doubles, per test (unchanged for
+/// every consumer that still builds one per test). The shared-host mode (bff-test-host-sharing-r1 task 020) is one host per test
+/// class: a class takes <see cref="OfficeQuickCreateSharedHost"/> (or a fixture derived from this factory through the protected
+/// <see cref="HostMode"/> constructor) as its <c>IClassFixture</c> and derives from <c>SharedHostTest&lt;TFixture&gt;</c>
+/// (copy <c>OfficeQuickCreateContractTests</c>).</para>
+/// <para><b>Reset before every test</b> (<see cref="SharedHostFixture.BeginTest"/>, called by <c>SharedHostTest</c>), so every test
+/// starts as a per-test factory does: the four mocks are reset (setups and recorded invocations gone) and the defaults the
+/// constructor applies are applied again; <see cref="PrivilegeQuestions"/> is emptied and <see cref="HeldPrivileges"/> holds the
+/// three defaults again; <see cref="CallerRead"/> and <see cref="CallerDataverse"/> are new objects (they hold the test's rows,
+/// switches and request log, and the host's registered <c>IDataverseUserClient</c> forwards to the current one). Through the base
+/// factory (<see cref="OfficeTestWebAppFactory.EnableSharedHost"/>): the ownership double, the distributed cache and the memory
+/// cache. Per-test identity needs no reset: the test auth handler reads it from each request.</para>
+/// <para>The mocks stay the same objects for the life of the host: the host registers them once, and
+/// <see cref="CallerRecordAccessProbe"/> is a class a slot cannot forward. Nothing a request starts outlives it (the owner
+/// membership event is published inside the request, and the default publisher is a no-op).</para>
+/// </remarks>
+public class OfficeQuickCreateTestWebAppFactory : OfficeTestWebAppFactory, ISharedHostFixture
 {
+    /// <summary>Selects the shared-host mode in the protected constructor.</summary>
+    public enum HostMode
+    {
+        /// <summary>One host for a test class; every test starts from the defaults (see the type remarks).</summary>
+        Shared,
+    }
+
+    private static readonly string[] DefaultPrivileges = ["prvCreatesprk_Matter", "prvCreatesprk_Project", "prvCreatesprk_Invoice"];
+
+    // Shared-host mode: the registered IDataverseUserClient forwards here. Never unset (not created through
+    // SharedHostFixture.CreateSlot): every quick-create asks the caller's Dataverse, in every test.
+    private readonly Slot<Sprk.Bff.Api.Infrastructure.Dataverse.IDataverseUserClient>? _callerDataverseForwarder;
+
+    /// <summary>The reset registry and overlap guard; used only in the shared-host mode.</summary>
+    public SharedHostFixture SharedHost { get; }
+
     public Mock<IGenericEntityService> Entities { get; } = new(MockBehavior.Loose);
 
     public Mock<IFieldMappingDataverseService> FieldMappings { get; } = new(MockBehavior.Loose);
@@ -989,17 +1032,14 @@ public sealed class OfficeQuickCreateTestWebAppFactory : OfficeTestWebAppFactory
     /// The table Create privileges the caller holds. Defaults to the three quick-create creates (matter, project,
     /// invoice) so every pre-existing test keeps its meaning; a test removes one to model a caller without it.
     /// </summary>
-    public HashSet<string> HeldPrivileges { get; } = new(StringComparer.Ordinal)
-    {
-        "prvCreatesprk_Matter", "prvCreatesprk_Project", "prvCreatesprk_Invoice",
-    };
+    public HashSet<string> HeldPrivileges { get; } = new(StringComparer.Ordinal);
 
     /// <summary>
     /// #2188: the caller-context (OBO) read the creation service masks the mapping source through. Default: a caller who
     /// reads every column the app-only read returned, so every pre-existing test keeps its meaning; a test marks a column
     /// <see cref="MappingSourceCallerReadDouble.Secured"/> or fails the read to model field security or a fault.
     /// </summary>
-    public MappingSourceCallerReadDouble CallerRead { get; }
+    public MappingSourceCallerReadDouble CallerRead { get; private set; } = null!;
 
     /// <summary>
     /// Field mapping task 018b-1b: the caller's Dataverse as the host registers it. The #2188 mask read is answered by
@@ -1007,7 +1047,7 @@ public sealed class OfficeQuickCreateTestWebAppFactory : OfficeTestWebAppFactory
     /// suites' fixture world, with <c>WhoAmI()</c> naming the systemuser <see cref="CallerResolver"/> resolved. Anything else
     /// throws, naming the request.
     /// </summary>
-    public OfficeCallerDataverseDouble CallerDataverse { get; }
+    public OfficeCallerDataverseDouble CallerDataverse { get; private set; } = null!;
 
     /// <summary>
     /// Field mapping task 018b-1b: captures <c>RecordCreationService</c>'s step-11 write and views it as the SDK entity the old
@@ -1015,10 +1055,59 @@ public sealed class OfficeQuickCreateTestWebAppFactory : OfficeTestWebAppFactory
     /// </summary>
     public RecordCreationWriteCapture CaptureRecordCreationWrite() => RecordCreationWriteCapture.Attach(FieldMappings, CallerDataverse);
 
+    /// <summary>One host and one set of doubles for one test, as before bff-test-host-sharing-r1 task 020.</summary>
     public OfficeQuickCreateTestWebAppFactory()
     {
+        SharedHost = new SharedHostFixture(GetType());
+        ApplyDefaults();
+    }
+
+    /// <summary>
+    /// The shared-host mode (see the type remarks): one host for every test of the class that takes the fixture. The constructor
+    /// of a fixture derived from this factory calls it, and registers the slots of the seams it adds
+    /// (<c>SharedHost.CreateSlot&lt;T&gt;()</c>), as <c>OfficeVersionSaveNarrowingHost</c> does.
+    /// </summary>
+    protected OfficeQuickCreateTestWebAppFactory(HostMode mode)
+    {
+        if (mode != HostMode.Shared)
+        {
+            throw new ArgumentOutOfRangeException(nameof(mode), mode, "The shared-host constructor takes HostMode.Shared.");
+        }
+
+        SharedHost = new SharedHostFixture(GetType());
+        _callerDataverseForwarder = new Slot<Sprk.Bff.Api.Infrastructure.Dataverse.IDataverseUserClient>();
+        ApplyDefaults();
+        EnableSharedHost(SharedHost);
+        SharedHost.Register(ResetDoubles);
+    }
+
+    /// <summary>Shared-host mode: back to what a new per-test factory holds, before every test.</summary>
+    private void ResetDoubles()
+    {
+        Entities.Reset();
+        FieldMappings.Reset();
+        CallerResolver.Reset();
+        AccessProbe.Reset();
+        ApplyDefaults();
+    }
+
+    /// <summary>What a new factory holds: the defaults every pre-existing test relies on. Run by the constructor and, in shared-host mode, before every test.</summary>
+    private void ApplyDefaults()
+    {
+        lock (PrivilegeQuestions)
+        {
+            PrivilegeQuestions.Clear();
+        }
+
+        HeldPrivileges.Clear();
+        foreach (var privilege in DefaultPrivileges)
+        {
+            HeldPrivileges.Add(privilege);
+        }
+
         CallerRead = MappingSourceCallerReadDouble.MirroringAppReads(Entities);
         CallerDataverse = new OfficeCallerDataverseDouble(CallerRead, ResolvedCaller);
+        _callerDataverseForwarder?.Set(CallerDataverse);
         // #2191 K2: a project created from a matter or project is filed under it — the pair's type comes from the record-type
         // catalog, and the secure-root plan then reads that parent's flag. This host holds no matter or project rows, so the
         // parent read finds none and confers nothing (an ordinary create, as every pre-existing test here expects).
@@ -1079,7 +1168,22 @@ public sealed class OfficeQuickCreateTestWebAppFactory : OfficeTestWebAppFactory
             services.AddSingleton(AccessProbe.Object);
 
             services.RemoveAll<Sprk.Bff.Api.Infrastructure.Dataverse.IDataverseUserClient>();
-            services.AddSingleton<Sprk.Bff.Api.Infrastructure.Dataverse.IDataverseUserClient>(CallerDataverse);
+            services.AddSingleton<Sprk.Bff.Api.Infrastructure.Dataverse.IDataverseUserClient>(
+                _callerDataverseForwarder is null ? CallerDataverse : _callerDataverseForwarder.Proxy);
         });
+    }
+}
+
+/// <summary>
+/// The class fixture of a test class that needs nothing beyond <see cref="OfficeQuickCreateTestWebAppFactory"/>'s shared-host mode.
+/// xUnit builds a class fixture through its only public constructor, and the factory keeps its public per-test constructor for
+/// the consumers that still build one host per test, so the shared mode is this type (or a derived fixture) — the same split as
+/// <c>OfficeVersionSaveSharedHost</c>.
+/// </summary>
+public sealed class OfficeQuickCreateSharedHost : OfficeQuickCreateTestWebAppFactory
+{
+    public OfficeQuickCreateSharedHost()
+        : base(HostMode.Shared)
+    {
     }
 }

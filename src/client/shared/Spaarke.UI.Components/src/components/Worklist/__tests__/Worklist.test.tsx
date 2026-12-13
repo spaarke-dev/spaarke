@@ -523,3 +523,23 @@ describe('focus ring', () => {
     expect(focusCss).toContain('outline-color: var(--colorStrokeFocus2)');
   });
 });
+
+describe('hover and press keep the tier text readable (#1684)', () => {
+  const rulesFor = (line: HTMLElement, pseudo: string) =>
+    Array.from(document.styleSheets)
+      .flatMap(sh => Array.from((sh as CSSStyleSheet).cssRules))
+      .filter(r => Array.from(line.classList).some(c => (r as CSSStyleRule).selectorText === `.${c}${pseudo}`))
+      .map(r => r.cssText)
+      .join('\n');
+
+  it('hover and press draw an inset border and never change the background (the tier colours pass 4.5:1 only on the card background)', () => {
+    renderThemed(<MatterCard core={matterCore} items={[pathBItem]} today={TODAY} />);
+    const line = screen.getByTestId('issue-line');
+    for (const pseudo of [':hover', ':active']) {
+      const css = rulesFor(line, pseudo);
+      expect({ pseudo, hasRule: css.length > 0 }).toEqual({ pseudo, hasRule: true });
+      expect(css).not.toMatch(/background/);
+      expect(css).toContain('box-shadow: inset');
+    }
+  });
+});

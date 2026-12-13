@@ -1,0 +1,90 @@
+{
+  "schemaVersion": "1.0",
+  "id": "NTC-PAT-NOA-001",
+  "synthetic": true,
+  "channel": "pdfText",
+  "document": {
+    "fileName": "notice-pat-noa-001.pdf",
+    "text": "United States Patent and Trademark Office\nNotice of Allowability and Fees Due\nDocument Code: NOA\nDate Mailed: March 24, 2026\nApplication No.: 18/200,001\nExaminer: Isolde Brannock    Art Unit: 2466\nApplicant: Quillon Drift Analytics Inc.\nAttorney Docket No.: QDA-9909\n\nNotice of Allowance\n\nThis application has been examined and is allowed. Claims 1-20 are allowed.\n\nThe issue fee and any publication fee must be paid within 3 months of the mailing date of this notice. This statutory period cannot be extended. If the fees are not paid in time the application will be abandoned.\n\nPlease reply to: Commissioner for Patents, Office of Correspondence."
+  },
+  "label": {
+    "kind": "positive",
+    "actionTypeCode": "US.PAT.NOA.MAILED",
+    "ipType": "PATENT",
+    "office": "US",
+    "recognition": {
+      "expected": "documentCode",
+      "signals": [
+        {
+          "kind": "ifwDocumentCode",
+          "value": "NOA",
+          "span": {
+            "part": "document",
+            "start": 93,
+            "end": 96,
+            "text": "NOA"
+          }
+        },
+        {
+          "kind": "titlePhrase",
+          "value": "Notice of Allowability and Fees Due",
+          "span": {
+            "part": "document",
+            "start": 42,
+            "end": 77,
+            "text": "Notice of Allowability and Fees Due"
+          }
+        }
+      ]
+    },
+    "baseDate": {
+      "kind": "mailDate",
+      "value": "2026-03-24",
+      "span": {
+        "part": "document",
+        "start": 110,
+        "end": 124,
+        "text": "March 24, 2026"
+      }
+    },
+    "fields": [
+      {
+        "name": "issueFeePeriod",
+        "value": "P3M",
+        "span": {
+          "part": "document",
+          "start": 424,
+          "end": 432,
+          "text": "3 months"
+        }
+      },
+      {
+        "name": "allowedClaims",
+        "value": [
+          "1-20"
+        ],
+        "span": {
+          "part": "document",
+          "start": 347,
+          "end": 351,
+          "text": "1-20"
+        }
+      }
+    ],
+    "assetMatch": {
+      "numberKind": "applicationNumber",
+      "normalised": "18200001",
+      "span": {
+        "part": "document",
+        "start": 142,
+        "end": 152,
+        "text": "18/200,001"
+      },
+      "fixtureRightId": "5b1c2d3e-0000-4000-8000-000000000112"
+    },
+    "variant": [
+      "clean-pdf",
+      "fixture-number"
+    ]
+  }
+}

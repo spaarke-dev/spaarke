@@ -124,6 +124,7 @@ using Sprk.Provisioning.ControlPlane.Enqueue;
 using Sprk.Provisioning.ControlPlane.Handlers.AppConfigSeed;
 using Sprk.Provisioning.ControlPlane.Handlers.SolutionImport;
 using Sprk.Provisioning.ControlPlane.Models;
+using Sprk.Provisioning.ControlPlane.Reconciler;
 using Sprk.Provisioning.ControlPlane.Registry;
 using Sprk.Provisioning.ControlPlane.Repositories;
 
@@ -353,6 +354,23 @@ public sealed class H13E2EAcceptanceGateHandler : IProvisioningHandler
                     envelope.RunId, idempotencyKey);
             }
             return new HandlerResult.Success(idempotencyKey);
+        }
+
+        // P3 review D2: every handler H13 depends on must have completed (a skip records a CompletedPhase as well). A resume
+        // re-dispatches H13 without the DAG's readiness check, so a run that failed at H13 before a deploy added a
+        // dependency (H11c, H11b, H7c) would otherwise complete without it. Checked after the idempotency short-circuit,
+        // so a completed run stays a no-op.
+        var completedPhases = run.CompletedPhases.Select(cp => cp.Phase).ToHashSet(StringComparer.Ordinal);
+        var missingDependencies = DagAdvancer.HandlerDependencies[HandlerIdentifier]
+            .Where(dependency => !completedPhases.Contains(dependency))
+            .ToList();
+        if (missingDependencies.Count > 0)
+        {
+            return await FailAsync(run, etag, FailureClass.Resumable, H13Rejections.DependenciesIncomplete,
+                $"H13 needs {string.Join(", ", missingDependencies)} to complete first; the run has no CompletedPhase for " +
+                "them, so acceptance did not run. Resuming re-dispatches H13 alone (not the missing handler), so it is refused " +
+                "again: cancel this run and start a new (upgrade) run, whose DAG runs the missing handler(s) before H13.",
+                cancellationToken).ConfigureAwait(false);
         }
 
         // Task 230b: H3's output — the keyless proof's token audience (api://{bffAppRegId}). Checked after the
@@ -685,6 +703,60 @@ public sealed class H13E2EAcceptanceGateHandler : IProvisioningHandler
             externalDocumentsOutcome = new GridConfigurationRowOutcome.Inconclusive($"The external record documents row check threw: {ex.GetType().Name}: {ex.Message}.");
         }
 
+        // (7h) External record Invoices row (#2960, D-25): H12b's external-record-invoices scope created it; it must still be
+        //      present, active and in sync with config/external-record-invoices.gridconfiguration.json, or the Invoices
+        //      section of a Project or Matter shows a load error. Same verifier as (7d) and (7g), called with this row's definition.
+        //      Read-only. Failed -> QuarantineRequired; no verdict -> Resumable.
+        GridConfigurationRowOutcome externalInvoicesOutcome;
+        try
+        {
+            externalInvoicesOutcome = await _gridRowVerifier.VerifyAsync(
+                new GridConfigurationRowRequest(envelope.CustomerId, envelope.RunId, tenantId, dataverseUrl),
+                () => ExternalRecordInvoicesGridConfiguration.Embedded,
+                cancellationToken).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            _logger.LogError(ex, "H13 external record invoices row check infra fault: runId={RunId} customerId={CustomerId}", envelope.RunId, envelope.CustomerId);
+            externalInvoicesOutcome = new GridConfigurationRowOutcome.Inconclusive($"The external record invoices row check threw: {ex.GetType().Name}: {ex.Message}.");
+        }
+
+        // (7i) External record Events row (#2960, D-25): H12b's external-record-events scope created it; it must still be
+        //      present, active and in sync with config/external-record-events.gridconfiguration.json, or the Events section of a Project, Matter or Work Assignment
+        //      shows a load error. Same verifier as (7d), (7g) and (7h), called with this row's definition. Read-only.
+        //      Failed -> QuarantineRequired; no verdict -> Resumable.
+        GridConfigurationRowOutcome externalEventsOutcome;
+        try
+        {
+            externalEventsOutcome = await _gridRowVerifier.VerifyAsync(
+                new GridConfigurationRowRequest(envelope.CustomerId, envelope.RunId, tenantId, dataverseUrl),
+                () => ExternalRecordEventsGridConfiguration.Embedded,
+                cancellationToken).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            _logger.LogError(ex, "H13 external record events row check infra fault: runId={RunId} customerId={CustomerId}", envelope.RunId, envelope.CustomerId);
+            externalEventsOutcome = new GridConfigurationRowOutcome.Inconclusive($"The external record events row check threw: {ex.GetType().Name}: {ex.Message}.");
+        }
+
+        // (7j) Invoice Files row (#2960, D-25): H12b's external-invoice-files scope created it; it must still be
+        //      present, active and in sync with config/external-invoice-files.gridconfiguration.json, or the Files section of an Invoice
+        //      shows a load error. Same verifier as (7d), (7g) and (7h), called with this row's definition. Read-only.
+        //      Failed -> QuarantineRequired; no verdict -> Resumable.
+        GridConfigurationRowOutcome externalFilesOutcome;
+        try
+        {
+            externalFilesOutcome = await _gridRowVerifier.VerifyAsync(
+                new GridConfigurationRowRequest(envelope.CustomerId, envelope.RunId, tenantId, dataverseUrl),
+                () => ExternalInvoiceFilesGridConfiguration.Embedded,
+                cancellationToken).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            _logger.LogError(ex, "H13 external invoice files row check infra fault: runId={RunId} customerId={CustomerId}", envelope.RunId, envelope.CustomerId);
+            externalFilesOutcome = new GridConfigurationRowOutcome.Inconclusive($"The external invoice files row check threw: {ex.GetType().Name}: {ex.Message}.");
+        }
+
         // (8) DECISION: aggregate every collaborator's outcome + pick failure
         //     with correct §4C classification. Priority order:
         //       (a) Trap/invariant FAILED → QuarantineRequired (silent-fail
@@ -696,6 +768,9 @@ public sealed class H13E2EAcceptanceGateHandler : IProvisioningHandler
         //       (a5) Customer owner teams drifted (#2429) → QuarantineRequired.
         //       (a6) Ontology policy absent / inactive / drifting (#2300) → QuarantineRequired.
         //       (a7) External record Documents row absent / inactive / drifting (#3426) → QuarantineRequired.
+        //       (a8) External record Invoices row absent / inactive / drifting (#2960) → QuarantineRequired.
+        //       (a9) External record Events row absent / inactive / drifting (#2960) → QuarantineRequired.
+        //       (a10) Invoice Files row absent / inactive / drifting (#2960) → QuarantineRequired.
         //       (b) Live checks FAILED (incl. the keyless proof) → QuarantineRequired.
         //       (c) Cost drift (fail-run mode) → QuarantineRequired.
         //       (d) Trap/invariant/ARM-keyless InfraFault → Resumable (no verdict).
@@ -706,6 +781,9 @@ public sealed class H13E2EAcceptanceGateHandler : IProvisioningHandler
         //       (d6) Customer owner teams check Inconclusive → Resumable (#2429).
         //       (d7) Ontology policy check Inconclusive → Resumable (#2300).
         //       (d8) External record Documents row check Inconclusive → Resumable (#3426).
+        //       (d9) External record Invoices row check Inconclusive → Resumable (#2960).
+        //       (d10) External record Events row check Inconclusive → Resumable (#2960).
+        //       (d11) Invoice Files row check Inconclusive → Resumable (#2960).
         //       (e) Cost query infra fault → Resumable.
         //     Advisory-warn cost drift is NOT a failure branch — it's attached
         //     to the diagnostic + gate-state but the Ready transition still
@@ -783,6 +861,36 @@ public sealed class H13E2EAcceptanceGateHandler : IProvisioningHandler
                 // H12b completed in this run, so a resume does not run it again: the remedy is the script.
                 $"The external record Documents grid is not configured (#3426): {externalDocumentsFailed.Problem}. Run " +
                 "scripts/Apply-ExternalRecordDocumentsGridConfiguration.ps1 against the stamp (activate the row first if it is inactive), " +
+                "confirm with -Verify -RequireRow, then clear the quarantine and resume.",
+                cancellationToken).ConfigureAwait(false);
+        }
+        if (externalInvoicesOutcome is GridConfigurationRowOutcome.Failed externalInvoicesFailed)
+        {
+            return await FailAsync(run, etag, FailureClass.QuarantineRequired,
+                H13Rejections.ExternalRecordInvoicesConfigurationFailed,
+                // H12b completed in this run, so a resume does not run it again: the remedy is the script.
+                $"The external record Invoices grid is not configured (#2960): {externalInvoicesFailed.Problem}. Run " +
+                "scripts/Apply-ExternalRecordInvoicesGridConfiguration.ps1 against the stamp (activate the row first if it is inactive), " +
+                "confirm with -Verify -RequireRow, then clear the quarantine and resume.",
+                cancellationToken).ConfigureAwait(false);
+        }
+        if (externalEventsOutcome is GridConfigurationRowOutcome.Failed externalEventsOutcomeFailed)
+        {
+            return await FailAsync(run, etag, FailureClass.QuarantineRequired,
+                H13Rejections.ExternalRecordEventsConfigurationFailed,
+                // H12b completed in this run, so a resume does not run it again: the remedy is the script.
+                $"The external record events grid is not configured (#2960): {externalEventsOutcomeFailed.Problem}. Run " +
+                "scripts/Apply-ExternalRecordEventsGridConfiguration.ps1 against the stamp (activate the row first if it is inactive), " +
+                "confirm with -Verify -RequireRow, then clear the quarantine and resume.",
+                cancellationToken).ConfigureAwait(false);
+        }
+        if (externalFilesOutcome is GridConfigurationRowOutcome.Failed externalFilesOutcomeFailed)
+        {
+            return await FailAsync(run, etag, FailureClass.QuarantineRequired,
+                H13Rejections.ExternalInvoiceFilesConfigurationFailed,
+                // H12b completed in this run, so a resume does not run it again: the remedy is the script.
+                $"The external invoice files grid is not configured (#2960): {externalFilesOutcomeFailed.Problem}. Run " +
+                "scripts/Apply-ExternalInvoiceFilesGridConfiguration.ps1 against the stamp (activate the row first if it is inactive), " +
                 "confirm with -Verify -RequireRow, then clear the quarantine and resume.",
                 cancellationToken).ConfigureAwait(false);
         }
@@ -900,6 +1008,51 @@ public sealed class H13E2EAcceptanceGateHandler : IProvisioningHandler
             return await FailAsync(run, etag, FailureClass.QuarantineRequired,
                 H13Rejections.ExternalRecordDocumentsConfigurationFailed,
                 $"The external record Documents row check returned an unhandled outcome '{externalDocumentsOutcome.GetType().Name}'.",
+                cancellationToken).ConfigureAwait(false);
+        }
+        if (externalInvoicesOutcome is GridConfigurationRowOutcome.Inconclusive externalInvoicesInconclusive)
+        {
+            return await FailAsync(run, etag, FailureClass.Resumable,
+                H13Rejections.ExternalRecordInvoicesConfigurationInconclusive,
+                $"The external record Invoices row check reached no verdict (#2960): {externalInvoicesInconclusive.Diagnostic}",
+                cancellationToken).ConfigureAwait(false);
+        }
+        if (externalInvoicesOutcome is not GridConfigurationRowOutcome.Passed)
+        {
+            // Defence in depth: an outcome this handler does not know never reaches Ready.
+            return await FailAsync(run, etag, FailureClass.QuarantineRequired,
+                H13Rejections.ExternalRecordInvoicesConfigurationFailed,
+                $"The external record Invoices row check returned an unhandled outcome '{externalInvoicesOutcome.GetType().Name}'.",
+                cancellationToken).ConfigureAwait(false);
+        }
+        if (externalEventsOutcome is GridConfigurationRowOutcome.Inconclusive externalEventsOutcomeInconclusive)
+        {
+            return await FailAsync(run, etag, FailureClass.Resumable,
+                H13Rejections.ExternalRecordEventsConfigurationInconclusive,
+                $"The external record Events row check reached no verdict (#2960): {externalEventsOutcomeInconclusive.Diagnostic}",
+                cancellationToken).ConfigureAwait(false);
+        }
+        if (externalEventsOutcome is not GridConfigurationRowOutcome.Passed)
+        {
+            // Defence in depth: an outcome this handler does not know never reaches Ready.
+            return await FailAsync(run, etag, FailureClass.QuarantineRequired,
+                H13Rejections.ExternalRecordEventsConfigurationFailed,
+                $"The external record Events row check returned an unhandled outcome '{externalEventsOutcome.GetType().Name}'.",
+                cancellationToken).ConfigureAwait(false);
+        }
+        if (externalFilesOutcome is GridConfigurationRowOutcome.Inconclusive externalFilesOutcomeInconclusive)
+        {
+            return await FailAsync(run, etag, FailureClass.Resumable,
+                H13Rejections.ExternalInvoiceFilesConfigurationInconclusive,
+                $"The invoice Files row check reached no verdict (#2960): {externalFilesOutcomeInconclusive.Diagnostic}",
+                cancellationToken).ConfigureAwait(false);
+        }
+        if (externalFilesOutcome is not GridConfigurationRowOutcome.Passed)
+        {
+            // Defence in depth: an outcome this handler does not know never reaches Ready.
+            return await FailAsync(run, etag, FailureClass.QuarantineRequired,
+                H13Rejections.ExternalInvoiceFilesConfigurationFailed,
+                $"The invoice Files row check returned an unhandled outcome '{externalFilesOutcome.GetType().Name}'.",
                 cancellationToken).ConfigureAwait(false);
         }
         if (ownerTeamsOutcome is CustomerOwnerTeamsVerificationOutcome.Inconclusive ownerTeamsInconclusive)
@@ -1436,6 +1589,9 @@ public sealed class H13E2EAcceptanceGateHandler : IProvisioningHandler
         run.GateStates[H13Gates.CustomerMailboxVerified] = verified;   // task 263
         run.GateStates[H13Gates.WorklistConfigurationVerified] = verified;   // ISS-050
         run.GateStates[H13Gates.ExternalRecordDocumentsConfigurationVerified] = verified;   // #3426
+        run.GateStates[H13Gates.ExternalRecordInvoicesConfigurationVerified] = verified;   // #2960
+        run.GateStates[H13Gates.ExternalRecordEventsConfigurationVerified] = verified;   // #2960
+        run.GateStates[H13Gates.ExternalInvoiceFilesConfigurationVerified] = verified;   // #2960
         run.GateStates[H13Gates.CustomerOwnerTeamsVerified] = verified;   // #2429
         run.GateStates[H13Gates.PolicyConfigurationVerified] = verified;   // #2300
         run.GateStates[H13Gates.TrapCatalogVerified] = verified;

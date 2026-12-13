@@ -1,0 +1,1 @@
+Close the open Tasks of type PAT.RESP.OA, PAT.RESP.OA.INTERNAL as Completed; gate Confirm (a person confirms first)

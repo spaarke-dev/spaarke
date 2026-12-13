@@ -16,7 +16,7 @@ public partial class DocumentEmailIdentityStandaloneAttachmentsContractTests
     {
         var saveOne = Document("exhibit1.pdf", fileName: "exhibit1_3f9a2c1b.pdf");
         var capturedRepeat = Document("exhibit1 (2).pdf", fileName: "exhibit1.pdf");
-        using var host = Host(
+        var host = Host(
             eml: null, children: null, standalone: new[] { saveOne, capturedRepeat }, rights: Readable(null, saveOne, capturedRepeat));
 
         var body = await Resolve(host);
@@ -30,7 +30,7 @@ public partial class DocumentEmailIdentityStandaloneAttachmentsContractTests
     public async Task NoSavedEmail_ASaveOneRow_IsReportedSavedUnderItsOwnName_WithItsCount()
     {
         var saveOne = Document("exhibit1.pdf", fileName: "exhibit1_3f9a2c1b.pdf");
-        using var host = Host(eml: null, children: null, standalone: new[] { saveOne }, rights: Readable(null, saveOne));
+        var host = Host(eml: null, children: null, standalone: new[] { saveOne }, rights: Readable(null, saveOne));
 
         var body = await Resolve(host);
 

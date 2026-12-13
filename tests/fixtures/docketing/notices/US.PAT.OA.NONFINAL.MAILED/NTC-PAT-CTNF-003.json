@@ -1,0 +1,95 @@
+{
+  "schemaVersion": "1.0",
+  "id": "NTC-PAT-CTNF-003",
+  "synthetic": true,
+  "channel": "email",
+  "email": {
+    "from": "Marguerite Delacroix-Hume <marguerite@ashgrove-whitlow.example>",
+    "to": [
+      "docketing@ashgrove-whitlow.example"
+    ],
+    "sentAt": "2026-04-02T16:01:00Z",
+    "subject": "FW: Non-Final Office Action - Application 17/415,942",
+    "body": "FYI\n\nForwarding for docketing, please process.\n\nMarguerite Delacroix-Hume\nAshgrove Whitlow LLP\n\n---------- Forwarded message ----------\nFrom: USPTO Patent Center Notices <no-reply@notices.uspto.example>\nDate: April 2, 2026\nSubject: Official communication\n\nUnited States Patent and Trademark Office\nNon-Final Office Action\nMail Date: March 31, 2026\nApplication No.: 17/415,942\nExaminer: Tavish Ormerod    Art Unit: 3593\nApplicant: Tessellate Marine Holdings Inc.\nAttorney Docket No.: FVB-6147\n\nSummary of Action\n\n1. Claims 1 through 12 and 18 are pending and are rejected on the grounds set out below.\n2. The claims stand rejected as obvious over the references listed on the attached cited-references form.\n3. A shortened statutory period for reply is set to expire 3 months from the mailing date of this communication. Failure to reply within the period will cause the application to become abandoned. The period may be extended for a fee, but in no event beyond 6 months from the mailing date.\n\nPlease reply to: Commissioner for Patents, Office of Correspondence."
+  },
+  "label": {
+    "kind": "positive",
+    "actionTypeCode": "US.PAT.OA.NONFINAL.MAILED",
+    "ipType": "PATENT",
+    "office": "US",
+    "recognition": {
+      "expected": "titlePhrase",
+      "signals": [
+        {
+          "kind": "titlePhrase",
+          "value": "Non-Final Office Action",
+          "span": {
+            "part": "email.subject",
+            "start": 4,
+            "end": 27,
+            "text": "Non-Final Office Action"
+          }
+        }
+      ]
+    },
+    "baseDate": {
+      "kind": "mailDate",
+      "value": "2026-03-31",
+      "span": {
+        "part": "email.body",
+        "start": 333,
+        "end": 347,
+        "text": "March 31, 2026"
+      }
+    },
+    "fields": [
+      {
+        "name": "responsePeriod",
+        "value": "P3M",
+        "span": {
+          "part": "email.body",
+          "start": 766,
+          "end": 774,
+          "text": "3 months"
+        }
+      },
+      {
+        "name": "statutoryMax",
+        "value": "P6M",
+        "span": {
+          "part": "email.body",
+          "start": 964,
+          "end": 972,
+          "text": "6 months"
+        }
+      },
+      {
+        "name": "claimsRejected",
+        "value": [
+          "1-12",
+          "18"
+        ],
+        "span": {
+          "part": "email.body",
+          "start": 522,
+          "end": 541,
+          "text": "1 through 12 and 18"
+        }
+      }
+    ],
+    "assetMatch": {
+      "numberKind": "applicationNumber",
+      "normalised": "17415942",
+      "span": {
+        "part": "email.subject",
+        "start": 42,
+        "end": 52,
+        "text": "17/415,942"
+      }
+    },
+    "variant": [
+      "forwarded-paste",
+      "title-only"
+    ]
+  }
+}

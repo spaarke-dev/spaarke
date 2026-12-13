@@ -1,0 +1,193 @@
+{
+  "schemaVersion": "rule-golden-v1",
+  "ruleKey": "US-PAT-APPEAL-BRIEF",
+  "description": "Draft - not counsel-verified. Appeal brief (authored). Synthetic facts; dates computed by hand on the USPTO calendar (task 204) and checked independently.",
+  "asOf": "2026-12-08",
+  "calendarKnownAt": "2026-12-08T12:00:00Z",
+  "facts": {
+    "asset.office.st3Code": "US",
+    "asset.ipType": "PATENT",
+    "asset.filingType.code": "US-PAT-UTIL"
+  },
+  "cases": [
+    {
+      "key": "notice-filed",
+      "title": "Two months from the notice of appeal, extendable by up to five months",
+      "source": "37 CFR 41.37(a), (e); 37 CFR 1.136(a); rule US-PAT-APPEAL-BRIEF",
+      "action": {
+        "typeCode": "US.PAT.APPEAL.NOTICE.FILED",
+        "baseDate": "2027-06-30"
+      },
+      "expect": {
+        "tasks": [
+          {
+            "member": "ssp",
+            "taskType": "PAT.APPEAL.BRIEF.FILE",
+            "class": "Mandatory",
+            "computed": "2027-08-30",
+            "due": "2027-08-30",
+            "finalDue": "2028-01-31"
+          },
+          {
+            "member": "ext1",
+            "taskType": "PAT.APPEAL.BRIEF.FILE",
+            "class": "Recommended",
+            "computed": "2027-09-30",
+            "due": "2027-09-30",
+            "finalDue": "2028-01-31"
+          },
+          {
+            "member": "ext2",
+            "taskType": "PAT.APPEAL.BRIEF.FILE",
+            "class": "Recommended",
+            "computed": "2027-10-30",
+            "due": "2027-11-01",
+            "finalDue": "2028-01-31"
+          },
+          {
+            "member": "ext3",
+            "taskType": "PAT.APPEAL.BRIEF.FILE",
+            "class": "Recommended",
+            "computed": "2027-11-30",
+            "due": "2027-11-30",
+            "finalDue": "2028-01-31"
+          },
+          {
+            "member": "ext4",
+            "taskType": "PAT.APPEAL.BRIEF.FILE",
+            "class": "Recommended",
+            "computed": "2027-12-30",
+            "due": "2027-12-30",
+            "finalDue": "2028-01-31"
+          },
+          {
+            "member": "bar",
+            "taskType": "PAT.APPEAL.BRIEF.FILE",
+            "class": "Mandatory",
+            "computed": "2028-01-30",
+            "due": "2028-01-31"
+          }
+        ]
+      }
+    },
+    {
+      "key": "brief-filed-closes",
+      "title": "The brief filed completes the block",
+      "source": "rule US-PAT-APPEAL-BRIEF closing Action",
+      "action": {
+        "typeCode": "US.PAT.APPEAL.BRIEF.FILED",
+        "baseDate": "2027-08-01"
+      },
+      "openBlocks": [
+        {
+          "blockId": "blk-brief-1",
+          "ruleKey": "US-PAT-APPEAL-BRIEF",
+          "ruleVersion": 1
+        }
+      ],
+      "expect": {
+        "tasks": [],
+        "closes": [
+          {
+            "taskTypes": ["PAT.APPEAL.BRIEF.FILE"],
+            "outcome": "Completed",
+            "gate": "Confirm"
+          }
+        ]
+      }
+    },
+    {
+      "key": "before-2012-rules",
+      "title": "Negative: a notice filed before the 2012 appeal rules took effect (G205-13)",
+      "source": "37 CFR 41.37 (76 FR 72270, effective 2012-01-23); rule US-PAT-APPEAL-BRIEF effective.from",
+      "action": {
+        "typeCode": "US.PAT.APPEAL.NOTICE.FILED",
+        "baseDate": "2011-06-01"
+      },
+      "expect": {
+        "tasks": []
+      }
+    },
+    {
+      "key": "hague-designation",
+      "title": "Hague designation of the US (XX-DES-HD), notice of appeal filed Thursday 2027-04-15: 2 months Tuesday 15 June, 4 months Sunday 15 August (to Monday 16 August), 7-month bar Monday 15 November",
+      "source": "37 CFR 41.37(a), (e); 35 U.S.C. 385; 35 U.S.C. 389(b); 37 CFR 1.1061(a); 37 CFR 1.136(a); rule US-PAT-APPEAL-BRIEF (G208-08)",
+      "action": {
+        "typeCode": "US.PAT.APPEAL.NOTICE.FILED",
+        "baseDate": "2027-04-15"
+      },
+      "facts": {
+        "asset.ipType": "DESIGN",
+        "asset.filingType.code": "XX-DES-HD"
+      },
+      "expect": {
+        "tasks": [
+          {
+            "member": "ssp",
+            "taskType": "PAT.APPEAL.BRIEF.FILE",
+            "class": "Mandatory",
+            "computed": "2027-06-15",
+            "due": "2027-06-15",
+            "finalDue": "2027-11-15"
+          },
+          {
+            "member": "ext1",
+            "taskType": "PAT.APPEAL.BRIEF.FILE",
+            "class": "Recommended",
+            "computed": "2027-07-15",
+            "due": "2027-07-15",
+            "finalDue": "2027-11-15"
+          },
+          {
+            "member": "ext2",
+            "taskType": "PAT.APPEAL.BRIEF.FILE",
+            "class": "Recommended",
+            "computed": "2027-08-15",
+            "due": "2027-08-16",
+            "finalDue": "2027-11-15"
+          },
+          {
+            "member": "ext3",
+            "taskType": "PAT.APPEAL.BRIEF.FILE",
+            "class": "Recommended",
+            "computed": "2027-09-15",
+            "due": "2027-09-15",
+            "finalDue": "2027-11-15"
+          },
+          {
+            "member": "ext4",
+            "taskType": "PAT.APPEAL.BRIEF.FILE",
+            "class": "Recommended",
+            "computed": "2027-10-15",
+            "due": "2027-10-15",
+            "finalDue": "2027-11-15"
+          },
+          {
+            "member": "bar",
+            "taskType": "PAT.APPEAL.BRIEF.FILE",
+            "class": "Mandatory",
+            "computed": "2027-11-15",
+            "due": "2027-11-15"
+          }
+        ]
+      }
+    },
+    {
+      "key": "neg-hague-designation-of-another-office",
+      "title": "Negative: a Hague designation of another office (EM) is out of the rule's US scope",
+      "source": "rule US-PAT-APPEAL-BRIEF scope (offices US)",
+      "action": {
+        "typeCode": "US.PAT.APPEAL.NOTICE.FILED",
+        "baseDate": "2027-04-15"
+      },
+      "facts": {
+        "asset.ipType": "DESIGN",
+        "asset.filingType.code": "XX-DES-HD",
+        "asset.office.st3Code": "EM"
+      },
+      "expect": {
+        "tasks": []
+      }
+    }
+  ]
+}

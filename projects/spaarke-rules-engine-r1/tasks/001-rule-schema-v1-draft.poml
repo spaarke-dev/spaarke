@@ -1,0 +1,105 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task id="001" project="spaarke-rules-engine-r1">
+  <metadata>
+    <title>Rule schema v1 draft (rules, catalog, signal map, calendars, parameters)</title>
+    <phase>0 Spikes and sizing (FR-40)</phase>
+    <gate>startable</gate>
+    <status>completed</status>
+    <rigor>STANDARD</rigor>
+    <rigor-reason>Creates new content and schema files (check outputs); no runtime code. The schema is closed and everything else builds on it.</rigor-reason>
+    <model-tier>opus</model-tier>
+    <model-tier-reason>The schema is the contract for the whole project and mistakes propagate; it needs judgment on operator and closure-group design (brief: opus/high).</model-tier-reason>
+    <effort>high</effort>
+    <parallel-group>W01a</parallel-group>
+    <parallel-safe>true</parallel-safe>
+    <deps>none</deps>
+    <tags>migration, testing</tags>
+    <estimated-effort>6-8 hours</estimated-effort>
+  </metadata>
+
+  <prompt>Write the five JSON Schema (draft 2020-12) files for the closed rule language, with one valid and one invalid example each, the folder-map README and the rationale note `notes/schema-v1.md` (FR-01, FR-04 to FR-07, FR-40).</prompt>
+  <role>SPAARKE rules-engine designer. Expert in JSON Schema draft 2020-12, closed rule languages and legal deadline modelling. Follow the design and spec literally.</role>
+  <goal>`content/docketing/schema/` holds `rule.schema.json`, `catalog.schema.json`, `signal-map.schema.json`, `calendar.schema.json` and `parameters.schema.json`, plus `examples/` with one valid and one invalid example per schema. `content/docketing/README.md` is the folder map (only this task writes it). `notes/schema-v1.md` records the rationale and every open gap, each with an id, ready for task 005. The schema fixes: the operator set (`anchor`, `plus`, `minus`, `endOfMonth`, `anniversary`, `earliestOf`, `latestOf`, `window`, `cap`, `roll` forward/none/backward, `notificationFiction`, `graceAfter`, `shiftDays`); `plusBusinessDays`, `nextFixedDate`, `statedPeriod` and `actionFactDate` are reserved and rejected in v1; the hit policies Unique, Priority and Collect; the rule types `DeadlineFamily`, `Watch`, `CycleSchedule` (the 14 Helios parameters), `FieldDerivation` and `Notice`; task blocks with closure groups `firstCompletes`, `each` and `closedByAction`; completion Actions per Task-type outcome.</goal>
+
+  <context>
+    <background>Spec FR-01, FR-04, FR-05, FR-06, FR-07, FR-40; design sections 6.1 to 6.8 and 8.1. The Phase 0 gate: the owner accepts schema v1 after task 005. Tasks 101, 102, 105 and 200 build on these schemas.</background>
+    <relevant-files>
+      <file role="output">content/docketing/schema/rule.schema.json, catalog.schema.json, signal-map.schema.json, calendar.schema.json, parameters.schema.json</file>
+      <file role="output">content/docketing/schema/examples/ (one valid and one invalid example per schema)</file>
+      <file role="output">content/docketing/README.md (folder map; only this task writes it)</file>
+      <file role="output">projects/spaarke-rules-engine-r1/notes/schema-v1.md</file>
+      <file role="canonical-reference">projects/spaarke-rules-engine-r1/design.md sections 6.1-6.8 and 8.1</file>
+      <file role="canonical-reference">projects/spaarke-rules-engine-r1/notes/review-helios-docketing-2026-12.md sections 10-12 (the 14 CycleSchedule parameters)</file>
+      <file role="canonical-reference">projects/spaarke-rules-engine-r1/notes/review-legacy-rules-2026-12.md section 4 step 4 (block shapes)</file>
+    </relevant-files>
+    <dependencies>
+      <dependency task="none" status="complete">Independent: no task dependencies.</dependency>
+    </dependencies>
+  </context>
+
+  <constraints>
+    <constraint source="project (owner directive, spec A1)">Scope: every file under `content/docketing/**`. Every migrated or Helios-derived artifact carries `assurance: "migrated-draft"` or `"helios-draft"` and renders as "draft - not counsel-verified". Nothing is ever labelled `verified` in R1.</constraint>
+    <constraint source="project (design section 12.1)">Scope: rule content. A closure group inferred by migration ships in `confirm` mode until a reviewer marks it reviewed.</constraint>
+    <constraint source="project (owner directive, project CLAUDE.md section 6)">Scope: every reader of legacy data. Raw legacy data stays outside the repo at `C:\code_files\spaarke-rules-legacy-data\legacy-json\`; only generated draft rule JSON and reports go into the repo. Never open, read, list the contents of or load any file whose name starts with `tblAppToken`, `tblUserInfo` or `Sessions`, including the `*_dss_tracking.json` files present in that folder.</constraint>
+    <constraint source="ADR-015">Scope: content, fixtures and reports. No client names, matter numbers or personal data.</constraint>
+    <constraint source="project (design section 6.7)">Scope: all rule content. Identity is by code, never by label: catalog codes, office document codes and form numbers.</constraint>
+    <constraint source="FR-01 (design section 6.1)">Scope: `content/docketing/schema/**`. The schema is closed: `additionalProperties: false` everywhere, and there is no expression language.</constraint>
+    <constraint source="project (design section 6.7)">Scope: `content/docketing/schema/**`. Codes, not labels, are the keys.</constraint>
+  </constraints>
+
+  <knowledge>
+    <files>
+      <file>projects/spaarke-rules-engine-r1/CLAUDE.md</file>
+      <file>projects/spaarke-rules-engine-r1/spec.md</file>
+      <file>projects/spaarke-rules-engine-r1/design.md</file>
+      <file>projects/spaarke-rules-engine-r1/notes/review-helios-docketing-2026-12.md</file>
+      <file>projects/spaarke-rules-engine-r1/notes/review-legacy-rules-2026-12.md</file>
+      <file>.claude/constraints/testing.md</file>
+      <file>.claude/patterns/testing/unit-test-structure.md</file>
+      <file>docs/adr/ADR-038-testing-strategy.md</file>
+    </files>
+  </knowledge>
+
+  <steps mode="directional">
+    <step order="1">Draft the operator and rule-type grammar from design section 6.</step>
+    <step order="2">Encode the block and closure model, and the completion Actions.</step>
+    <step order="3">Encode the catalog, signal-map, calendar and parameter shapes.</step>
+    <step order="4">Write the valid and invalid examples.</step>
+    <step order="5">Validate every example with a schema validator (for example `npx ajv-cli validate --spec=draft2020`) and record the exact command in the notes.</step>
+    <step order="6">Write `notes/schema-v1.md` with the rationale and the open gaps (each with an id) for task 005.</step>
+    <step order="7">Update TASK-INDEX.md: change this task status cell to `✅ [done]`. The bracketed ASCII token is mandatory; the emoji alone is not greppable. Then run `pwsh scripts/check-task-status-drift.ps1`.</step>
+    <step order="8">If anything deviated from the plan, document it in `projects/spaarke-rules-engine-r1/notes/` (task notes file).</step>
+  </steps>
+
+  <escalation>
+    <trigger>If a design-required construct cannot be expressed without an expression language, STOP and escalate (root CLAUDE.md section 6).</trigger>
+    <trigger>If design and spec disagree on an operator or rule type, STOP and escalate with both quotes.</trigger>
+  </escalation>
+
+  <outputs>
+    <output type="schema">content/docketing/schema/*.schema.json (five files)</output>
+    <output type="example">content/docketing/schema/examples/</output>
+    <output type="docs">content/docketing/README.md</output>
+    <output type="docs">projects/spaarke-rules-engine-r1/notes/schema-v1.md</output>
+  </outputs>
+
+  <acceptance-criteria>
+    <criterion testable="true">All five schema files parse and validate as draft 2020-12.</criterion>
+    <criterion testable="true">Every valid example passes and every invalid example fails, with the failing keyword recorded.</criterion>
+    <criterion testable="true">Negative: a rule using the reserved operator `plusBusinessDays` fails validation.</criterion>
+    <criterion testable="true">Negative: a rule with an unknown property fails validation.</criterion>
+    <criterion testable="true">The rule schema expresses all five rule types, all three hit policies and all three closure kinds, and each has at least one valid example.</criterion>
+    <criterion testable="true">`notes/schema-v1.md` lists every open gap with an id, ready for task 005.</criterion>
+    <criterion testable="true">No file outside `content/docketing/schema/`, `content/docketing/README.md` and `notes/schema-v1.md` is changed by this task.</criterion>
+  </acceptance-criteria>
+
+  <notes>Gate: schema v1 is accepted by the owner after task 005 (spec Phase 0). Section 11 justification is n/a: content schema, no code surface.
+Completed 2026-12-08: five schemas + 36 examples (13 valid, 23 invalid, all as expected under Ajv 8 draft 2020-12 strict compile); README folder map; notes/schema-v1.md with gaps SV-01..SV-25. SV-22: task 002 fixture calendars do not conform to calendar.schema.json (decision needed). SV-10: authored-draft assurance needs owner confirmation.
+Scope deviation (Wave 1 review F4, 2026-12-08): the main session's commit 8faccafa8d also edited spec.md FR-02, design.md (two lines, roll backward per SV-01 and design 12.1 R6) and task 104's POML (calendar-format hand-off, SV-22) — consistency fixes made outside this task's allowed file set, recorded here rather than reverted.
+rework: none task 001</notes>
+
+  <execution>
+    <skill>.claude/skills/task-execute/SKILL.md</skill>
+    <protocol>Before starting, load all files listed in &lt;knowledge&gt;&lt;files&gt;. Follow task-execute for the pre-execution checklist.</protocol>
+  </execution>
+</task>

@@ -472,7 +472,7 @@ public partial class DirectMessageRecipientStampTests
             pairThreadAsked ? Times.Once() : Times.Never());
 
         var thread = _created.Should().ContainSingle(e => e.LogicalName == "sprk_communicationthread").Which;
-        thread.Contains("ownerid").Should().BeFalse("today's create names no owner");
+        thread.GetAttributeValue<EntityReference>("ownerid")!.Id.Should().Be(Sender, "r4 task 022 (owner, 2026-12-11): an unrouted send's new thread is owned by its sender");
         _shares.Verify(
             s => s.GrantAccessAsync("sprk_communicationthreads", It.IsAny<Guid>(), It.IsAny<DataversePrincipalRef>(), It.IsAny<string>(), It.IsAny<CancellationToken>()),
             Times.Never);

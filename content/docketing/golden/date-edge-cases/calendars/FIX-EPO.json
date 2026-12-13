@@ -1,0 +1,57 @@
+{
+  "schemaVersion": "1.0",
+  "calendarId": "FIX-EPO",
+  "office": "EP",
+  "kind": "union",
+  "timeZone": "Europe/Berlin",
+  "calendarVersion": "2026.1",
+  "description": "Golden-corpus fixture: the effective EPO calendar, the union of the three filing offices (EPC Rule 134(1)); a day is closed if any member is closed. Holds the EPO.R126 notification fictions: the ten-day rule for documents dated up to 2023-10-31 and the Rule 126(2) seven-day excess extension from 2023-11-01. Coverage: see the member fixtures.",
+  "assurance": "authored-draft",
+  "coverage": {
+    "from": "2024-01-01",
+    "to": "2027-12-31"
+  },
+  "weekendDays": [
+    "SATURDAY",
+    "SUNDAY"
+  ],
+  "members": [
+    "FIX-EPO-MUNICH",
+    "FIX-EPO-THEHAGUE",
+    "FIX-EPO-BERLIN"
+  ],
+  "sources": [
+    {
+      "id": "EPC-R134",
+      "title": "EPC Rule 134 - Extension of time limits",
+      "url": "https://www.epo.org/en/legal/epc/2020/r134.html"
+    },
+    {
+      "id": "EPC-R126",
+      "title": "EPC Rule 126 - Notification by postal services",
+      "url": "https://www.epo.org/en/legal/epc/2020/r126.html"
+    },
+    {
+      "id": "EPO-OJ-2022-A101",
+      "title": "Decision of the Administrative Council amending Rules 126, 127 and 131 EPC",
+      "url": "https://www.epo.org/en/legal/official-journal/2022/12/a101.html"
+    }
+  ],
+  "notificationFictions": [
+    {
+      "code": "EPO.R126",
+      "kind": "documentDatePlusDays",
+      "days": 10,
+      "effectiveFrom": "2008-01-01",
+      "effectiveTo": "2023-10-31",
+      "sourceRef": "EPC-R126"
+    },
+    {
+      "code": "EPO.R126",
+      "kind": "documentDateWithExcessExtension",
+      "thresholdDays": 7,
+      "effectiveFrom": "2023-11-01",
+      "sourceRef": "EPO-OJ-2022-A101"
+    }
+  ]
+}

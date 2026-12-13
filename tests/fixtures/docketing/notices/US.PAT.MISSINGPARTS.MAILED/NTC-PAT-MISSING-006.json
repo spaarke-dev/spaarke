@@ -1,0 +1,105 @@
+{
+  "schemaVersion": "1.0",
+  "id": "NTC-PAT-MISSING-006",
+  "synthetic": true,
+  "channel": "emailWithAttachment",
+  "email": {
+    "from": "USPTO Patent Center Notices <no-reply@notices.uspto.example>",
+    "to": [
+      "docketing@tavistock-rune.example"
+    ],
+    "sentAt": "2026-11-06T07:33:00Z",
+    "subject": "Notice to File Missing Parts - Application 19/879838",
+    "body": "Please find attached the official communication for application 19/879838.\nThe full text is in the attached PDF. No further action has been taken on our side.\n\nDocket system notice, do not reply."
+  },
+  "attachments": [
+    {
+      "fileName": "communication-006.pdf",
+      "contentType": "application/pdf",
+      "textSource": "pdfText",
+      "text": "United States Patent and Trademark Office\nNotice to File Missing Parts\nMail Date: 3 Nov 2026\nApplication No.: 19/879838\nExaminer: Wystan Pell    Art Unit: 2936\nApplicant: Halvorsen Pellam Materials Co.\nAttorney Docket No.: FVB-7324\n\nThe filing of this application is incomplete. Still required: an executed oath or declaration. A reply is due 2 months from the date this notice was mailed; later submissions need paid extensions.\n\nPriority application: 18/716,569.\n\nPlease reply to: Commissioner for Patents, Office of Correspondence."
+    }
+  ],
+  "label": {
+    "kind": "positive",
+    "actionTypeCode": "US.PAT.MISSINGPARTS.MAILED",
+    "ipType": "PATENT",
+    "office": "US",
+    "recognition": {
+      "expected": "titlePhrase",
+      "signals": [
+        {
+          "kind": "titlePhrase",
+          "value": "Notice to File Missing Parts",
+          "span": {
+            "part": "email.subject",
+            "start": 0,
+            "end": 28,
+            "text": "Notice to File Missing Parts"
+          }
+        }
+      ]
+    },
+    "baseDate": {
+      "kind": "mailDate",
+      "value": "2026-11-03",
+      "span": {
+        "part": "attachment.0",
+        "start": 82,
+        "end": 92,
+        "text": "3 Nov 2026"
+      }
+    },
+    "fields": [
+      {
+        "name": "responsePeriod",
+        "value": "P2M",
+        "span": {
+          "part": "attachment.0",
+          "start": 343,
+          "end": 351,
+          "text": "2 months"
+        }
+      },
+      {
+        "name": "missingItems",
+        "value": [
+          "OATH_DECLARATION"
+        ],
+        "span": {
+          "part": "attachment.0",
+          "start": 295,
+          "end": 326,
+          "text": "an executed oath or declaration"
+        }
+      }
+    ],
+    "assetMatch": {
+      "numberKind": "applicationNumber",
+      "normalised": "19879838",
+      "span": {
+        "part": "email.subject",
+        "start": 43,
+        "end": 52,
+        "text": "19/879838"
+      },
+      "distractors": [
+        {
+          "numberKind": "applicationNumber",
+          "normalised": "18716569",
+          "span": {
+            "part": "attachment.0",
+            "start": 453,
+            "end": 463,
+            "text": "18/716,569"
+          }
+        }
+      ]
+    },
+    "variant": [
+      "multi-number",
+      "day-month-date",
+      "attachment"
+    ]
+  }
+}

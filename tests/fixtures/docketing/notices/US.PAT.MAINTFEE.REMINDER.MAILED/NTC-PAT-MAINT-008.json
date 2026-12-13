@@ -1,0 +1,78 @@
+{
+  "schemaVersion": "1.0",
+  "id": "NTC-PAT-MAINT-008",
+  "synthetic": true,
+  "channel": "pdfText",
+  "document": {
+    "fileName": "notice-pat-maint-008.pdf",
+    "text": "United States Patent and Trademark Office\nOffice Communication\nNotice Date: 07/06/2026\nPatent No.: 11,714,339\nPatentee: Peverell Sound Labs Inc.\nAttorney Docket No.: MRB-7649\n\nThis is a reminder that a periodic upkeep fee (3.5-year stage) is owed to keep the patent alive. It can be paid without penalty until 12/23/2026, and with a penalty until 06/23/2027; after that the patent lapses.\n\n[scan quality: reduced; page 1 of 1]\n\nPlease reply to: Commissioner for Patents, Office of Correspondence."
+  },
+  "label": {
+    "kind": "positive",
+    "actionTypeCode": "US.PAT.MAINTFEE.REMINDER.MAILED",
+    "ipType": "PATENT",
+    "office": "US",
+    "recognition": {
+      "expected": "interpreter",
+      "signals": []
+    },
+    "baseDate": {
+      "kind": "documentDate",
+      "value": "2026-07-06",
+      "span": {
+        "part": "document",
+        "start": 76,
+        "end": 86,
+        "text": "07/06/2026"
+      }
+    },
+    "fields": [
+      {
+        "name": "feeStage",
+        "value": "3.5",
+        "span": {
+          "part": "document",
+          "start": 223,
+          "end": 231,
+          "text": "3.5-year"
+        }
+      },
+      {
+        "name": "dueDate",
+        "value": "2026-12-23",
+        "span": {
+          "part": "document",
+          "start": 310,
+          "end": 320,
+          "text": "12/23/2026"
+        }
+      },
+      {
+        "name": "graceEnd",
+        "value": "2027-06-23",
+        "span": {
+          "part": "document",
+          "start": 347,
+          "end": 357,
+          "text": "06/23/2027"
+        }
+      }
+    ],
+    "assetMatch": {
+      "numberKind": "patentNumber",
+      "normalised": "11714339",
+      "span": {
+        "part": "document",
+        "start": 99,
+        "end": 109,
+        "text": "11,714,339"
+      }
+    },
+    "variant": [
+      "interpreter-only",
+      "scan-pdf",
+      "numeric-date",
+      "no-code-no-title"
+    ]
+  }
+}

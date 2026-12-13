@@ -1,0 +1,127 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task id="606" project="spaarke-rules-engine-r1">
+  <metadata>
+    <title>Rules browser code page</title>
+    <phase>1 Official-rule spine</phase>
+    <gate>startable after deps</gate>
+    <status>not-started</status>
+    <rigor>FULL</rigor>
+    <rigor-reason>New user-facing code page; production code, so FULL.</rigor-reason>
+    <model-tier>sonnet</model-tier>
+    <model-tier-reason>Scaffolds from an existing code page template against existing read endpoints; well specified.</model-tier-reason>
+    <effort>high</effort>
+    <parallel-group>W12b</parallel-group>
+    <parallel-safe>true</parallel-safe>
+    <deps>112, 210, 419</deps>
+    <tags>frontend, react, fluent-ui</tags>
+  </metadata>
+
+  <prompt>Add a read-only code page that browses the applied release by jurisdiction, IP type, stage and rule family. It renders each rule in controlled English with its sources, shows its assurance tier, and shows how many open Tasks each version created (419 report).</prompt>
+  <role>SPAARKE platform developer. Follow ADRs strictly. Expert in React, Fluent UI v9 and the Spaarke code-page scaffold.</role>
+  <goal>src/solutions/RulesBrowser/ exists (src/main.tsx, components, tests, deploy config) with filters, rule view, per-version counts and ensureNavigatorSidePane(), and the RuleReview reuse decision is recorded in the task notes.</goal>
+
+  <context>
+    <background>FR-39 and NFR-13. Rules cannot be inspected without it. Data comes only from the 210 store read endpoints, the 112 explanation renderer output and the 419 report. If a needed read endpoint does not exist, add it only through task 210's owner in Api/Rules/RulesStoreEndpoints.cs, or escalate. Visual direction: mirror an existing list-and-detail code page such as src/solutions/RuleReview/ (filter bar on the left or top, rule list, detail pane), Fluent v9 tokens only.</background>
+    <relevant-files>
+      <file role="new">src/solutions/RulesBrowser/ (src/main.tsx, components, tests, deploy config, from the code-page template)</file>
+      <file role="canonical-reference">src/solutions/RuleReview/ (existing rules review code page)</file>
+      <file role="canonical-reference">An existing code page entry point (for example src/solutions/DailyBriefing/src/main.tsx)</file>
+      <file role="canonical-reference">.claude/skills/code-page-deploy/SKILL.md</file>
+      <file role="canonical-reference">The 210 store endpoints and 419 report endpoint (paths in their outputs)</file>
+    </relevant-files>
+    <dependencies>
+      <dependency task="112" status="pending">Task 112: Explanation renderer.</dependency>
+      <dependency task="210" status="pending">Task 210: Module and endpoint skeleton becomes a merge hotspot.</dependency>
+      <dependency task="419" status="pending">Task 419: Provenance and reporting-by-version endpoints.</dependency>
+    </dependencies>
+  </context>
+
+  <constraints>
+    <constraint source="project">The page is read-only: no write endpoint is called. Scope: all RulesBrowser code.</constraint>
+    <constraint source="project">Reuse check: decide whether src/solutions/RuleReview/ (Signals rules) can host docketing rules; record the answer. If its model is Signals-only, build the separate page to avoid coupling. Scope: the decision recorded in the task notes.</constraint>
+    <constraint source="project">If a needed read endpoint does not exist, do not add it in this task's own endpoint file; request it from task 210's owner (Api/Rules/RulesStoreEndpoints.cs) or escalate. Scope: BFF endpoints.</constraint>
+  </constraints>
+
+  <knowledge>
+    <files>
+      <file>.claude/patterns/ui/fluent-v9-host-visual-fit.md</file>
+    </files>
+  </knowledge>
+
+  <steps mode="directional">
+    <step order="1">Read RuleReview and one existing code page's src/main.tsx; read the 210 and 419 endpoints. Record the RuleReview reuse decision.</step>
+    <step order="2">Scaffold src/solutions/RulesBrowser/ from the code-page template with ensureNavigatorSidePane() called at start-up.</step>
+    <step order="3">Build navigation and filters for jurisdiction, IP type, stage and rule family against the applied release.</step>
+    <step order="4">Build the rule view: controlled-English rendering, sources and assurance tier ("draft - not counsel-verified").</step>
+    <step order="5">Add the per-version open-Task counts from the 419 report.</step>
+    <step order="6">Write tests for each acceptance case.</step>
+    <step order="7">Run npm install --legacy-peer-deps --no-audit --no-fund, then npm run build and the tests; fix until green.</step>
+    <step order="8">Update TASK-INDEX.md: change this task's status cell to `✅ [done]` - the bracketed ASCII token is mandatory, the emoji alone is not greppable; then run pwsh scripts/check-task-status-drift.ps1.</step>
+    <step order="9">If anything deviated from the plan, document it in projects/spaarke-rules-engine-r1/notes/ (task notes file).</step>
+  </steps>
+
+  <escalation>
+    <trigger>If a needed read endpoint does not exist, STOP and escalate per CLAUDE.md section 6 rather than adding it outside task 210's file.</trigger>
+  </escalation>
+
+  <justification>
+    <existing>src/solutions/RuleReview/, which reviews Signals rules.</existing>
+    <extension>Check whether it can host docketing rules and record the answer; if its model is Signals-only a separate page avoids coupling.</extension>
+    <cost-of-doing-nothing>Docketing rules cannot be inspected (FR-39).</cost-of-doing-nothing>
+  </justification>
+
+  <ui-tests>
+    <test name="Find and read a rule">
+      <url>https://{org}.crm.dynamics.com/main.aspx?appid={app-id}&amp;pagetype=webresource&amp;webresourceName={rules-browser-web-resource}</url>
+      <steps>
+        <step>Open the Rules browser</step>
+        <step>Filter to US, patent, prosecution, non-final rejection</step>
+        <step>Open the rule</step>
+        <step>Read its English text and sources</step>
+      </steps>
+      <expected>The English text, sources and the draft tier are shown</expected>
+    </test>
+    <test name="Per-version counts">
+      <url>https://{org}.crm.dynamics.com/main.aspx?appid={app-id}&amp;pagetype=webresource&amp;webresourceName={rules-browser-web-resource}</url>
+      <steps>
+        <step>Open a rule version</step>
+        <step>Read the open Task count</step>
+      </steps>
+      <expected>The per-version count appears</expected>
+    </test>
+    <test name="Console and dark-mode compliance (ADR-021)">
+      <steps>
+        <step>Open the surface and check the browser console for errors</step>
+        <step>Switch the host theme to dark mode</step>
+        <step>Verify background and text colours adapt (no white panels, no black text on dark) and icons use currentColor</step>
+        <step>Resize to 1280x720 and 1440x900 and confirm no clipped controls or horizontal scroll</step>
+      </steps>
+      <expected>No console errors; every colour comes from Fluent UI v9 semantic tokens (ADR-021); layout holds at the floor and baseline resolutions</expected>
+    </test>
+  </ui-tests>
+
+  <tools>
+  </tools>
+
+  <outputs>
+    <output type="code">src/solutions/RulesBrowser/</output>
+    <output type="test">Tests under src/solutions/RulesBrowser/</output>
+  </outputs>
+
+  <acceptance-criteria>
+    <criterion testable="true">Filtering by jurisdiction, type, stage and family works on the fixture release.</criterion>
+    <criterion testable="true">The rule view shows the English rendering, sources and assurance tier.</criterion>
+    <criterion testable="true">The per-version open-Task counts appear.</criterion>
+    <criterion testable="true">The Navigator side pane is registered (ensureNavigatorSidePane() is called).</criterion>
+    <criterion testable="true">The RuleReview reuse decision is recorded in the task notes.</criterion>
+    <criterion testable="true">Negative: the page makes no write call.</criterion>
+    <criterion testable="true">The build and tests pass.</criterion>
+  </acceptance-criteria>
+
+  <notes>Brief section 606.</notes>
+
+  <execution>
+    <skill>.claude/skills/task-execute/SKILL.md</skill>
+    <protocol>Before starting, load all files listed in &lt;knowledge&gt;&lt;files&gt;. Follow task-execute for the pre-execution checklist.</protocol>
+  </execution>
+</task>

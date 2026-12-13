@@ -1,0 +1,77 @@
+{
+  "schemaVersion": "golden-case-v1",
+  "id": "case-033",
+  "title": "Filing after midnight office time but before midnight firm time (late), and the reverse",
+  "category": "time-and-system",
+  "origin": {
+    "kind": "research-3.3",
+    "item": "33"
+  },
+  "jurisdiction": "US",
+  "assurance": "authored-draft",
+  "status": "active",
+  "phase": 1,
+  "operatorChain": [
+    {
+      "op": "anchor",
+      "from": "mailDate"
+    },
+    {
+      "op": "plus",
+      "period": "P3M"
+    },
+    {
+      "op": "roll",
+      "mode": "forward",
+      "calendar": "FIX-USPTO"
+    }
+  ],
+  "inputs": {
+    "dates": {
+      "mailDate": "2027-03-15"
+    },
+    "calendarKnownAt": "2026-12-08T00:00:00Z"
+  },
+  "calendarRefs": [
+    "FIX-USPTO"
+  ],
+  "expected": {
+    "computed": "2027-06-15",
+    "rolled": "2027-06-15",
+    "submissions": [
+      {
+        "instant": "2027-06-16T05:30:00Z",
+        "firmTimeZone": "America/Los_Angeles",
+        "firmLocal": "2027-06-15T22:30",
+        "officeLocalDate": "2027-06-16",
+        "timely": false
+      },
+      {
+        "instant": "2027-06-16T01:00:00Z",
+        "firmTimeZone": "Asia/Tokyo",
+        "firmLocal": "2027-06-16T10:00",
+        "officeLocalDate": "2027-06-15",
+        "timely": true
+      }
+    ]
+  },
+  "source": [
+    {
+      "kind": "regulation",
+      "citation": "37 CFR 1.6(a)(4) (electronic filings receive the date of receipt in Eastern Time)",
+      "evidence": "K"
+    },
+    {
+      "kind": "statute",
+      "citation": "35 U.S.C. 21(b); 37 CFR 1.7(a)",
+      "evidence": "K",
+      "url": "https://www.law.cornell.edu/uscode/text/35/21",
+      "note": "Saturday, Sunday or Federal holiday within the District of Columbia: next succeeding business day."
+    },
+    {
+      "kind": "project-spec",
+      "citation": "design.md section 6.4 (deadline is a local date at the office)",
+      "evidence": "spec"
+    }
+  ]
+}

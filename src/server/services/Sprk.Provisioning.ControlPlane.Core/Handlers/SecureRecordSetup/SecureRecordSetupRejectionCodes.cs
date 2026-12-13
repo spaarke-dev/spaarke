@@ -499,6 +499,63 @@ public static class SecureRecordSetupRejectionCodes
     /// </summary>
     public const string ExternalCollaboratorRoleMetadataMismatch = "secure_setup.external_collaborator_role_metadata_mismatch";
 
+    // ---- S31 (rules-engine-r1 Q-700-1): the product content owner team in the root business unit ----
+    // Ported from scripts/rules/Deploy-RulesProductContentOwnerTeam.ps1. H7b creates only what is missing; a team or role that
+    // was already there is never stripped of a member, a privilege or a holder: it refuses instead. A stamp whose metadata has
+    // no Read privilege for a declared table (SpaarkeMaster predates it) is not a refusal: the step is deferred.
+
+    /// <summary>
+    /// S31: metadata has more than one Read privilege for a declared table, or names it differently from
+    /// config/product-content-owner-role.json — matched case-sensitively (Resumable: correct the file or import the package).
+    /// </summary>
+    public const string ProductContentPrivilegeNameMismatch = "secure_setup.product_content_privilege_name_mismatch";
+
+    /// <summary>S31 (the script's TEAM PLACE): a team of the name sits in a business unit other than the root (QuarantineRequired).</summary>
+    public const string ProductContentTeamMisplaced = "secure_setup.product_content_team_misplaced";
+
+    /// <summary>S31 (the script's TEAM DUPLICATE): more than one team of the name in the root (Resumable).</summary>
+    public const string ProductContentTeamAmbiguous = "secure_setup.product_content_team_ambiguous";
+
+    /// <summary>S31 (the script's TEAM TYPE / TEAM DEFAULT): the team is not an Owner team, or is a default team (QuarantineRequired).</summary>
+    public const string ProductContentTeamWrongShape = "secure_setup.product_content_team_wrong_shape";
+
+    /// <summary>S31 (the script's TEAM MEMBERS): the team has a member of any kind (QuarantineRequired; never removed from a team H7b did not just create).</summary>
+    public const string ProductContentTeamHasMembers = "secure_setup.product_content_team_has_members";
+
+    /// <summary>S31 (the script's TEAM ROLE): the team holds a role other than the root "Product Content Owner" role (QuarantineRequired).</summary>
+    public const string ProductContentTeamHoldsOtherRole = "secure_setup.product_content_team_holds_other_role";
+
+    /// <summary>S31 (the script's ROLE DUPLICATE): more than one role of the name in the root business unit (Resumable).</summary>
+    public const string ProductContentRoleAmbiguous = "secure_setup.product_content_role_ambiguous";
+
+    /// <summary>
+    /// S31 (the script's PRIVILEGE OUTSIDE THE FILE, and PRIVILEGE DEPTH on a role H7b did not create): the role holds a privilege
+    /// outside the file or a declared one at another depth — e.g. a run that stopped between creating the role and stripping
+    /// what the platform injected (QuarantineRequired; never taken off a role that was already there).
+    /// </summary>
+    public const string ProductContentRolePrivilegesDiffer = "secure_setup.product_content_role_privileges_differ";
+
+    /// <summary>
+    /// S31 (the script's ROLE HELD BY USER / ROLE HELD BY OTHER TEAM): a user, or a team other than the product content owner
+    /// team, holds the root role or a business-unit copy of it (QuarantineRequired; an assignment is never removed here).
+    /// </summary>
+    public const string ProductContentRoleWrongHolder = "secure_setup.product_content_role_wrong_holder";
+
+    /// <summary>
+    /// S31: the team H7b just created still has a member after the creator's membership was removed. The role is NOT associated
+    /// (Resumable; the next run sees a pre-existing team with a member and refuses product_content_team_has_members).
+    /// </summary>
+    public const string ProductContentCreatorNotRemoved = "secure_setup.product_content_creator_not_removed";
+
+    /// <summary>
+    /// S31: after this run's writes the role still holds a privilege outside the file, so the role is NOT associated to the team
+    /// (Resumable: a removal not yet visible; the next run refuses product_content_role_privileges_differ if it stuck).
+    /// </summary>
+    public const string ProductContentStripIncomplete = "secure_setup.product_content_strip_incomplete";
+
+    /// <summary>S31 verify: the re-read shows the team, the role, a declared privilege or the association missing (Resumable: a write not yet visible).</summary>
+    public const string ProductContentNotConfigured = "secure_setup.product_content_not_configured";
+
     // ---- S25 (task 267, #2618): "Spaarke Basic User" on the customer unit's default team ----
 
     /// <summary>

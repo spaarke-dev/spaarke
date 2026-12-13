@@ -1,0 +1,74 @@
+{
+  "schemaVersion": "golden-case-v1",
+  "id": "case-046",
+  "title": "Milestone Action records a late-arriving asset date: EP opposition period from the mention of grant (R5)",
+  "category": "milestone-anchor",
+  "origin": {
+    "kind": "review-legacy-r5",
+    "item": "R5"
+  },
+  "jurisdiction": "EP",
+  "assurance": "authored-draft",
+  "status": "active",
+  "phase": 1,
+  "description": "grantMentionDate is written only by recording the milestone Action (FR-04).",
+  "operatorChain": [
+    {
+      "op": "anchor",
+      "from": "grantMentionDate"
+    },
+    {
+      "op": "plus",
+      "period": "P9M"
+    },
+    {
+      "op": "roll",
+      "mode": "forward",
+      "calendar": "FIX-EPO"
+    }
+  ],
+  "inputs": {
+    "dates": {
+      "grantMentionDate": "2027-03-10"
+    },
+    "calendarKnownAt": "2026-12-08T00:00:00Z"
+  },
+  "calendarRefs": [
+    "FIX-EPO"
+  ],
+  "expected": {
+    "computed": "2027-12-10",
+    "rolled": "2027-12-10"
+  },
+  "source": [
+    {
+      "kind": "project-spec",
+      "citation": "notes/review-legacy-rules-2026-12.md section 3, change R5; spec.md FR-04 (milestone Actions, anchor re-evaluation)",
+      "evidence": "spec"
+    },
+    {
+      "kind": "treaty",
+      "citation": "EPC Art. 99(1) (nine months from the publication of the mention of grant)",
+      "evidence": "K"
+    },
+    {
+      "kind": "treaty",
+      "citation": "EPC Rule 131(2)-(5) (start the day after the event; same-numbered day, else last day of the month)",
+      "evidence": "K",
+      "url": "https://www.epo.org/en/legal/epc/2020/r131.html"
+    },
+    {
+      "kind": "treaty",
+      "citation": "EPC Rule 134(1) (closure of any EPO filing office extends to the first day all are open)",
+      "evidence": "V",
+      "url": "https://www.epo.org/en/legal/epc/2020/r134.html",
+      "note": "Research section 3.1 [V]."
+    },
+    {
+      "kind": "official-notice",
+      "citation": "OJ EPO 2026, A30 (closing days 2027, notice of 27 May 2026)",
+      "evidence": "V",
+      "note": "Research section 3.2 [V]. Office assignment of office-specific days is inferred (Munich; Berlin; The Hague)."
+    }
+  ]
+}

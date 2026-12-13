@@ -1,0 +1,21 @@
+{
+  "schemaVersion": "1.0",
+  "id": "NTC-NEG-LOOK-006",
+  "synthetic": true,
+  "channel": "email",
+  "email": {
+    "from": "USPTO Stakeholder Updates <updates@stakeholders.uspto.example>",
+    "to": [
+      "docketing@tavistock-rune.example"
+    ],
+    "sentAt": "2026-03-05T13:48:00Z",
+    "subject": "USPTO fee setting update: newsletter for practitioners",
+    "body": "This newsletter summarizes upcoming changes to fees for certain filings, upcoming practitioner events and tips for avoiding common filing errors. It is a general announcement and is not directed to any particular application."
+  },
+  "label": {
+    "kind": "negative",
+    "negativeCategory": "office-lookalike",
+    "route": "ignore",
+    "routeReason": "Solicitation imitating an office notice, or a non-docketable office administrative message."
+  }
+}

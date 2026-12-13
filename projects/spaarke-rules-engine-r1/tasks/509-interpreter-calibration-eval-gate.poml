@@ -1,0 +1,102 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task id="509" project="spaarke-rules-engine-r1">
+  <metadata>
+    <title>Interpreter calibration and eval gate</title>
+    <phase>2 Auto docketing from email and documents</phase>
+    <gate>thresholds per U-11</gate>
+    <status>not-started</status>
+    <rigor>STANDARD</rigor>
+    <rigor-reason>Eval harness and calibration data, not production request-path code; the brief sets STANDARD (eval).</rigor-reason>
+    <model-tier>opus</model-tier>
+    <model-tier-reason>Per-type calibration against a precision target with a small-sample rule needs statistical judgment; the brief sets opus.</model-tier-reason>
+    <effort>high</effort>
+    <parallel-group>W11c</parallel-group>
+    <parallel-safe>true</parallel-safe>
+    <deps>012, 508</deps>
+    <tags>ai, testing</tags>
+  </metadata>
+
+  <prompt>Calibrate the interpreter thresholds per Action type on the labelled corpus (012 plus the 501 corrections) so that the high threshold reaches at least 99 percent precision for each Action type that meets the U-11 minimum sample. Build an eval harness and a ratchet so the CI eval fails if precision drops.</prompt>
+  <role>SPAARKE platform developer. Follow ADRs strictly. Expert in LLM evaluation harnesses, precision/recall calibration and CI ratchets.</role>
+  <goal>tests/eval/docketing-interpreter/ contains the harness, thresholds JSON and baseline results; content/docketing/settings/interpreter-thresholds.json holds per-type high thresholds; types below the U-11 minimum sample are listed as red-only; an advisory nightly step exists in .github/workflows/rules-content-ci.yml; the ratchet is shown to fail on a deliberately degraded fake.</goal>
+
+  <context>
+    <background>FR-32, FR-33, NFR-08. The eval never reports green. Types without enough labelled samples get no high threshold and always stay red. Eval spend stays within .claude/constraints/ai.md. U-11 (minimum sample and thresholds) is set from the Phase 0 corpus size.</background>
+    <relevant-files>
+      <file role="new">tests/eval/docketing-interpreter/ (harness, thresholds JSON, baseline results)</file>
+      <file role="new">content/docketing/settings/interpreter-thresholds.json</file>
+      <file role="modify">.github/workflows/rules-content-ci.yml (add one advisory nightly eval job)</file>
+      <file role="canonical-reference">The task 013 extraction-probe harness (path in notes/extraction-probe.md)</file>
+      <file role="canonical-reference">tests/eval/ (existing eval layout, for example tests/eval/legal-eval-config.yaml)</file>
+    </relevant-files>
+    <dependencies>
+      <dependency task="012" status="pending">Task 012: Labelled synthetic notice corpus.</dependency>
+      <dependency task="508" status="pending">Task 508: AI signal interpreter facade and deterministic checks.</dependency>
+    </dependencies>
+  </context>
+
+  <constraints>
+    <constraint source="task 507">Scope: calibration. Calibrate on the token logprob of the chosen code. No code in src/server reads logprobs today and the Fast-tier deployment must return them; add that first. infra/dataverse/actions/docket-interpret.examples.json can seed the precision set. Changing the model tier is open owner question Q-507-2.</constraint>
+    <constraint source="task 013">Scope: calibration gate (U-11, proposed, owner to confirm). Confidence = token probability of the chosen code; provisional thresholds high 0.999, low 0.90. R1 gate at 95% confidence: 299 notices at or above high with zero errors across all types, at least 30 per type, and no non-notice above high. Later auto-accept: 598 per type with zero errors (the design's 500 only proves 99.40%). Reuse tests/eval/docketing-extraction/ harness and scoring.py; the harness refuses items not marked synthetic.</constraint>
+    <constraint source="task 012">Scope: thresholds. The task 012 corpus has only two paragraph templates plus one paraphrase per type, so thresholds fitted to it alone are optimistic: report them as provisional until real samples arrive (U-11), and do not ship an auto-accept threshold derived only from synthetic data. Run the validator with python -E -P (jsonschema is in user site-packages).</constraint>
+    <constraint source="project">Action types below the U-11 minimum sample get no high threshold and are listed red-only; they always stay red. Scope: interpreter-thresholds.json.</constraint>
+    <constraint source="project">The eval never reports a green outcome; the highest band it can report is yellow. Scope: harness output.</constraint>
+    <constraint source="ADR-015">Eval inputs are the synthetic labelled corpus only (012 plus 501 corrections of synthetic data); no client data. Eval spend stays within .claude/constraints/ai.md. Scope: all eval runs.</constraint>
+  </constraints>
+
+  <knowledge>
+    <files>
+      <file>docs/standards/TEST-ARCHITECTURE.md</file>
+      <file>docs/adr/ADR-038-testing-strategy.md</file>
+    </files>
+  </knowledge>
+
+  <steps mode="directional">
+    <step order="1">Confirm U-11 (minimum sample and thresholds) is set; if not, STOP (see escalation). Read the 013 harness and the 012 corpus layout.</step>
+    <step order="2">Build the harness under tests/eval/docketing-interpreter/ that runs the 508 interpreter over the labelled corpus and reports precision per Action type and band on a held-out split.</step>
+    <step order="3">Calibrate per Action type: find the lowest threshold that reaches at least 99 percent precision on the held-out set; record types below the minimum sample as red-only.</step>
+    <step order="4">Write content/docketing/settings/interpreter-thresholds.json and the baseline results file.</step>
+    <step order="5">Implement the ratchet: a run whose per-type precision is below the baseline fails. Show it with a deliberately degraded fake interpreter.</step>
+    <step order="6">Add the advisory nightly job to .github/workflows/rules-content-ci.yml (advisory, not a required check).</step>
+    <step order="7">Run the harness locally on the fake model; record eval cost against the ai.md budget.</step>
+    <step order="8">Update TASK-INDEX.md: change this task's status cell to `✅ [done]` - the bracketed ASCII token is mandatory, the emoji alone is not greppable; then run pwsh scripts/check-task-status-drift.ps1.</step>
+    <step order="9">If anything deviated from the plan, document it in projects/spaarke-rules-engine-r1/notes/ (task notes file).</step>
+  </steps>
+
+  <escalation>
+    <trigger>If no Action type reaches 99 percent precision at any threshold, STOP and escalate per CLAUDE.md section 6 with the per-type table.</trigger>
+    <trigger>If U-11 (minimum sample and thresholds) is not set, STOP and escalate.</trigger>
+  </escalation>
+
+  <justification>
+    <existing>The task 013 extraction-probe harness and the existing tests/eval layout.</existing>
+    <extension>Extends the 013 harness approach to interpreter precision calibration; a separate folder keeps the ratchet baseline for this surface.</extension>
+    <cost-of-doing-nothing>Without the harness and ratchet, a model or prompt change could silently lower precision and a wrong high threshold could surface mis-docketed deadlines (NFR-08).</cost-of-doing-nothing>
+  </justification>
+
+  <tools>
+    <tool name="dotnet">Run the eval harness (or the language the 013 harness uses)</tool>
+    <tool name="terminal">Run shell commands</tool>
+  </tools>
+
+  <outputs>
+    <output type="test">tests/eval/docketing-interpreter/ (harness, thresholds JSON, baseline results)</output>
+    <output type="code">content/docketing/settings/interpreter-thresholds.json</output>
+    <output type="code">.github/workflows/rules-content-ci.yml (advisory nightly eval step)</output>
+  </outputs>
+
+  <acceptance-criteria>
+    <criterion testable="true">Every Action type with a high threshold shows at least 99 percent precision at that threshold on the held-out set.</criterion>
+    <criterion testable="true">Types below the minimum sample are listed as red-only in interpreter-thresholds.json.</criterion>
+    <criterion testable="true">The eval never reports a green outcome.</criterion>
+    <criterion testable="true">The ratchet fails a run whose precision is below the baseline, shown with a deliberately degraded fake interpreter.</criterion>
+    <criterion testable="true">Negative: the nightly eval step is advisory and does not become a required check.</criterion>
+  </acceptance-criteria>
+
+  <notes>Brief section 509. The brief marks section 11 n/a (eval); a justification is included because the files are new surface.</notes>
+
+  <execution>
+    <skill>.claude/skills/task-execute/SKILL.md</skill>
+    <protocol>Before starting, load all files listed in &lt;knowledge&gt;&lt;files&gt;. Follow task-execute for the pre-execution checklist.</protocol>
+  </execution>
+</task>

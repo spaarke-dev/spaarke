@@ -1,0 +1,59 @@
+{
+  "schemaVersion": "1.0",
+  "catalogId": "US-PAT-MAINT",
+  "description": "Draft - not counsel-verified. US utility patent maintenance fees (35 U.S.C. 41(b), 37 CFR 1.362), authored new by task 206: the legacy set has no maintenance-fee rule. The grant date is the only term fact the series anchors on; it is recorded by the milestone Action US.PAT.GRANTED. A reissue counts from its parent's (the original patent's) grant date, asset.parent.dates.grant, which arrives with the parent link. Codes are proposals; labels are display text only.",
+  "assurance": "authored-draft",
+  "actionTypes": [
+    {
+      "code": "US.PAT.GRANTED",
+      "label": "Patent granted (grant date recorded)",
+      "kind": "milestone",
+      "scope": { "offices": ["US"], "ipTypes": ["PATENT"] },
+      "recordsFact": "asset.dates.grant"
+    },
+    {
+      "code": "US.PAT.MAINT.FEE.PAID",
+      "label": "Maintenance fee paid",
+      "kind": "completion",
+      "scope": { "offices": ["US"], "ipTypes": ["PATENT"] }
+    },
+    {
+      "code": "US.PAT.MAINT.FEE.LAPSE_INSTRUCTED",
+      "label": "Instructed not to pay the maintenance fee",
+      "kind": "completion",
+      "scope": { "offices": ["US"], "ipTypes": ["PATENT"] }
+    }
+  ],
+  "taskTypes": [
+    {
+      "code": "PAT.MAINT.FEE",
+      "label": "Pay maintenance fee",
+      "category": "maintenance",
+      "completionOutcomes": [
+        { "outcome": "Completed", "completionAction": "US.PAT.MAINT.FEE.PAID" },
+        { "outcome": "Abandoned", "completionAction": "US.PAT.MAINT.FEE.LAPSE_INSTRUCTED" },
+        { "outcome": "NotApplicable" }
+      ]
+    },
+    {
+      "code": "PAT.MAINT.FEE.DISCOUNTED",
+      "label": "Pay maintenance fee at the small or micro entity rate (confirm entitlement first)",
+      "category": "maintenance",
+      "completionOutcomes": [
+        { "outcome": "Completed", "completionAction": "US.PAT.MAINT.FEE.PAID" },
+        { "outcome": "Abandoned", "completionAction": "US.PAT.MAINT.FEE.LAPSE_INSTRUCTED" },
+        { "outcome": "NotApplicable" }
+      ]
+    }
+  ],
+  "referenceCodes": {
+    "referenceRelease": "ip-ref-2027.1",
+    "stages": [
+      { "code": "ALLOWED", "label": "Allowed" },
+      { "code": "GRANT_FEE_DUE", "label": "Grant fee due" },
+      { "code": "GRANTED", "label": "Granted" },
+      { "code": "IN_GRACE_PERIOD", "label": "In grace period" },
+      { "code": "UNDER_OPPOSITION_OR_REVIEW", "label": "Under opposition or review" }
+    ]
+  }
+}

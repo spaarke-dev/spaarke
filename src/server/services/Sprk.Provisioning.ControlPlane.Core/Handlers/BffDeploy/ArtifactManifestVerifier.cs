@@ -166,7 +166,33 @@ public sealed class ArtifactManifestVerifier : IArtifactManifestVerifier
                 : string.Empty;
         }
 
-        return new ArtifactManifest(buildId, sha, sizeBytes, artifactBlobName, gates);
+        return new ArtifactManifest(buildId, sha, sizeBytes, artifactBlobName, gates, ReadRequiredAncestors(root));
+    }
+
+    /// <summary>
+    /// P3 (uac-r2 ruling 5): the optional <c>requiredAncestors</c> map. Absent, null or not an object → null (a build
+    /// published before P3): never an error here — the step that needs a named commit refuses at its own gate. An entry
+    /// without a string <c>sha</c> and a boolean <c>isAncestor</c> is left out, so it reads as missing, never as an ancestor.
+    /// </summary>
+    private static IReadOnlyDictionary<string, Models.BffRequiredAncestor>? ReadRequiredAncestors(JsonElement root)
+    {
+        if (!root.TryGetProperty("requiredAncestors", out var map) || map.ValueKind != JsonValueKind.Object)
+        {
+            return null;
+        }
+        var ancestors = new Dictionary<string, Models.BffRequiredAncestor>(StringComparer.Ordinal);
+        foreach (var entry in map.EnumerateObject())
+        {
+            if (entry.Value.ValueKind == JsonValueKind.Object
+                && entry.Value.TryGetProperty("sha", out var sha) && sha.ValueKind == JsonValueKind.String
+                && !string.IsNullOrWhiteSpace(sha.GetString())
+                && entry.Value.TryGetProperty("isAncestor", out var isAncestor)
+                && isAncestor.ValueKind is JsonValueKind.True or JsonValueKind.False)
+            {
+                ancestors[entry.Name] = new Models.BffRequiredAncestor(sha.GetString()!, isAncestor.ValueKind == JsonValueKind.True);
+            }
+        }
+        return ancestors;
     }
 
     private static string ReadRequiredString(JsonElement root, string propertyName)

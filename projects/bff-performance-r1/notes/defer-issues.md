@@ -170,6 +170,89 @@ Full text in `notes/followups-draft.md` §3; numbers in `notes/results-2026-12.m
 
 ---
 
+### ISS-008 — Bulk email send downloads the same attachments once per recipient
+
+| Field | Value |
+|---|---|
+| **Status** | Open |
+| **Urgency** | next-round |
+| **Filed** | 2026-12-11 |
+| **Source** | Task 023 adversarial review |
+| **GitHub Issue** | https://github.com/spaarke-dev/spaarke/issues/4163 |
+
+**Description**
+
+The bulk endpoint calls the single send for each recipient with the same attachment document ids, and each send downloads every
+attachment again: N recipients × M attachments = N × M storage reads (about 2 s per attachment on dev). Since task 023 an unapproved
+sender or one at its daily limit fails each recipient without downloading anything; an approved sender still pays N × M.
+
+**Entry-points**
+
+- `src/server/api/Sprk.Bff.Api/Api/CommunicationEndpoints.cs:833-855` (per-recipient loop)
+- `src/server/api/Sprk.Bff.Api/Services/Communication/CommunicationService.cs` `DownloadAndBuildAttachmentsAsync`
+
+**Suggested fix**
+
+Download once per bulk request and pass the prepared attachments into each recipient's send; keep the post-send pin per communication.
+
+**Estimated effort**: about a day with tests
+**Blockers**: none
+**Related**: task 023
+
+### ISS-009 — MCP send-email tool treats a failed attachment read as "outcome unknown"
+
+| Field | Value |
+|---|---|
+| **Status** | Open |
+| **Urgency** | next-round |
+| **Filed** | 2026-12-11 |
+| **Source** | Task 023 adversarial review |
+| **GitHub Issue** | https://github.com/spaarke-dev/spaarke/issues/4164 |
+
+**Description**
+
+A 502 `ATTACHMENT_LOOKUP_FAILED` / `ATTACHMENT_DOWNLOAD_FAILED` from the download (before anything is sent) carries no send-outcome
+marker, so the tool classifies it as "may have sent" and holds the idempotency key; a retry with the same key never sends.
+
+**Entry-points**
+
+- `src/server/api/Sprk.Bff.Api/Api/Mcp/LegalOperations/Email/SendEmailTool.cs:405`; doc comment `:393-396`
+
+**Suggested fix**
+
+Mark the download's own pre-send failures as not sent, or document the conservative choice and close.
+
+**Estimated effort**: hours with a test
+**Blockers**: none
+**Related**: task 023; MCP send tool owners
+
+---
+
+### ISS-010 — Shared-mailbox send proceeds without the daily limit when the sender account cannot be read
+
+| Field | Value |
+|---|---|
+| **Status** | Open |
+| **Urgency** | next-round |
+| **Filed** | 2026-12-11 |
+| **Source** | uac-r2 review of #4166 (task 023) |
+| **GitHub Issue** | https://github.com/spaarke-dev/spaarke/issues/4167 |
+
+**Description**
+
+A fault reading the sender account logs and sends without the daily limit; the other sender checks refuse on a failed read. Owner to
+decide: refuse (503) or keep and document.
+
+**Entry-points**
+
+- `src/server/api/Sprk.Bff.Api/Services/Communication/CommunicationService.cs` SendAsync shared-mailbox Step 2b
+
+**Estimated effort**: hours with a test
+**Blockers**: owner decision
+**Related**: task 023, #4166
+
+---
+
 ## In Progress
 
 *None.*

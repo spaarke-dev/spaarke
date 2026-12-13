@@ -1,0 +1,82 @@
+{
+  "schemaVersion": "1.0",
+  "id": "NTC-TM-ABN-005",
+  "synthetic": true,
+  "channel": "email",
+  "email": {
+    "from": "Desmond Achterberg <desmond@corvane.example>",
+    "to": [
+      "docketing@pcd-ip.example"
+    ],
+    "sentAt": "2026-04-16T07:46:00Z",
+    "subject": "FW: letter from the trademark office",
+    "body": "Hello,\n\nWe received the letter below on April 16, 2026 and we are not sure what it means for us. Can you tell us what has to happen and by when?\n\nThanks,\nDesmond Achterberg\n\n---------- Forwarded letter ----------\n\nUnited States Patent and Trademark Office\nTrademark Correspondence\nSerial Number: 97/649,901\nMark: WINDLEMERE\nIssue Date: April 15, 2026\nApplicant: Corvane Hydrology Systems Inc.\nAttorney Docket No.: FVB-9484\n\nThe trademark application has been closed because no reply was filed to the office's earlier letter of November 25, 2025 (failure to file a timely response). The applicant can petition to revive it within two months of April 15, 2026.\n\nGoods and services: Class 25: knitted outerwear and headwear.\n\nTrademark examining attorneys communicate by electronic mail; replies are filed through the electronic system."
+  },
+  "label": {
+    "kind": "positive",
+    "actionTypeCode": "US.TM.ABANDONED.NOTICE",
+    "ipType": "TRADEMARK",
+    "office": "US",
+    "recognition": {
+      "expected": "interpreter",
+      "signals": []
+    },
+    "baseDate": {
+      "kind": "notificationDate",
+      "value": "2026-04-15",
+      "span": {
+        "part": "email.body",
+        "start": 336,
+        "end": 350,
+        "text": "April 15, 2026"
+      }
+    },
+    "fields": [
+      {
+        "name": "referencedActionDate",
+        "value": "2025-11-25",
+        "span": {
+          "part": "email.body",
+          "start": 527,
+          "end": 544,
+          "text": "November 25, 2025"
+        }
+      },
+      {
+        "name": "abandonmentReason",
+        "value": "NO_REPLY",
+        "span": {
+          "part": "email.body",
+          "start": 546,
+          "end": 579,
+          "text": "failure to file a timely response"
+        }
+      },
+      {
+        "name": "markText",
+        "value": "WINDLEMERE",
+        "span": {
+          "part": "email.body",
+          "start": 313,
+          "end": 323,
+          "text": "WINDLEMERE"
+        }
+      }
+    ],
+    "assetMatch": {
+      "numberKind": "serialNumber",
+      "normalised": "97649901",
+      "span": {
+        "part": "email.body",
+        "start": 296,
+        "end": 306,
+        "text": "97/649,901"
+      }
+    },
+    "variant": [
+      "interpreter-only",
+      "forwarded-by-client",
+      "no-code-no-title"
+    ]
+  }
+}

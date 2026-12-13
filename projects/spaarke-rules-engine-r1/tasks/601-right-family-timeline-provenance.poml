@@ -1,0 +1,135 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task id="601" project="spaarke-rules-engine-r1">
+  <metadata>
+    <title>Right and family timeline with provenance panel</title>
+    <phase>1 Official-rule spine</phase>
+    <gate>host placement with IP 041</gate>
+    <status>not-started</status>
+    <rigor>FULL</rigor>
+    <rigor-reason>New user-facing widget and shared component on a Console hot path; production code, so FULL.</rigor-reason>
+    <model-tier>sonnet</model-tier>
+    <model-tier-reason>Builds on the 419 and 420 endpoints and event card styles; well specified once host placement is agreed.</model-tier-reason>
+    <effort>high</effort>
+    <parallel-group>W12b</parallel-group>
+    <parallel-safe>true</parallel-safe>
+    <deps>419, 420</deps>
+    <tags>frontend, react, fluent-ui</tags>
+  </metadata>
+
+  <prompt>Add a timeline widget for a right or a family that shows actual Tasks and projected items (marked as such) and the possible next steps, with a provenance panel that opens from any Task and shows its rule key, version, release, controlled-English explanation, sources and the "draft - not counsel-verified" tier.</prompt>
+  <role>SPAARKE platform developer. Follow ADRs strictly. Expert in React, Fluent UI v9 and the Spaarke Console widget framework and shared component library.</role>
+  <goal>DocketTimelineWidget exists under Spaarke.AI.Widgets, RuleProvenancePanel exists under Spaarke.UI.Components, the widget is registered with one entry, and component tests show projected items visually distinct and labelled, every stamp field plus the draft label in the panel, "manual" for a manual Task, and merged family members.</goal>
+
+  <context>
+    <background>FR-12, FR-27, FR-37, NFR-13. Without it there is no timeline and no "where did this come from". The data comes from the 419 provenance endpoint and the 420 timeline endpoint. Host placement must be agreed with spaarke-ip-module-r1 task 041 (where IP right views host widgets) before building the host-specific parts. Visual direction: reuse event card styles from Spaarke.Events.Components (src/client/shared/Spaarke.Events.Components/README.md), a vertical timeline with Fluent tokens; projected items use a dashed outline and an "Projected" Badge; the provenance panel is a Fluent Drawer/side panel, not a modal (docs/standards/MODAL-DECISION-CRITERIA.md).</background>
+    <relevant-files>
+      <file role="new">src/client/shared/Spaarke.AI.Widgets/src/widgets/workspace/DocketTimelineWidget.tsx (plus related DocketTimelineWidget*.tsx files)</file>
+      <file role="new">src/client/shared/Spaarke.UI.Components/src/components/RuleProvenancePanel/* (component, index.ts, tests)</file>
+      <file role="modify">src/client/shared/Spaarke.UI.Components/src/index.ts (append the RuleProvenancePanel export line only; rebase if task 602 landed first)</file>
+      <file role="modify">src/client/shared/Spaarke.AI.Widgets/src/widgets/workspace/register-workspace-widgets.ts (one entry only)</file>
+      <file role="new">Component tests for the widget and the panel</file>
+      <file role="canonical-reference">src/client/shared/Spaarke.Events.Components/README.md (event card styles)</file>
+      <file role="canonical-reference">The 419 and 420 endpoints (paths in their outputs)</file>
+      <file role="canonical-reference">projects/spaarke-ip-module-r1/ (task 041, Console IP section)</file>
+    </relevant-files>
+    <dependencies>
+      <dependency task="419" status="pending">Task 419: Provenance and reporting-by-version endpoints.</dependency>
+      <dependency task="420" status="pending">Task 420: Timeline endpoint (projected on read).</dependency>
+    </dependencies>
+  </context>
+
+  <constraints>
+    <constraint source="R4c-7">Scope: plan diagnostics. PlanDiagnosticKind.NotStarted (R4c-7) is information only: never a review item, never blocking; show or log its stageCode and startStageCodes, and make every switch over diagnostic kinds handle it explicitly so a default branch never turns it into a defect.</constraint>
+    <constraint source="wave 4b fix A">Scope: timeline contract. ProjectionDiagnosticKind has a new last value ExpectedMilestoneRecorded: an expected milestone whose catalog recordsFact is already recorded runs on the recorded date, and items derived from it are Computed (not Estimated), trigger date = recorded date. Show the diagnostic; never assume &quot;from an expected Action&quot; means Estimated. Such an expected milestone also projects the non-cycle Tasks that Action triggers, which may already exist as real Tasks: de-duplicate against real Tasks, real wins.</constraint>
+    <constraint source="wave 4b review">Scope: timeline display. The projection can list an item dated before the as-of date (K-4b-4: a lagging openPeriodNumber; ProjectionRun filters only items after the horizon end). Show every timeline item as Projected, never as a docketed or overdue deadline, and never as Mandatory-overdue; an item dated before as-of may be labelled &quot;check: may be overdue&quot;, not counted.</constraint>
+    <constraint source="task 114">Scope: timeline UI. Merge projected items with real Tasks and de-duplicate on rule key + member key; the open renewal period is already excluded from the projection. Label projected and estimated items as such; never present them as docketed deadlines.</constraint>
+    <constraint source="uac-r2 absent-record rules">Scope: every engine output and every stored engine row about a right (uac-r2 rules added to §3c, 2026-12-08; binding text: IP notes/engine-identity-uac-r2-conditions-2026-12.md, commit 93c8509542; uac-r2 reviews at its gate). (1) A record the reader cannot access is absent everywhere: no total, page count, rank gap, &quot;N more&quot; or summary text counts it; notifications and digests are built per recipient after trimming. Required test: an outsider&apos;s result equals an insider&apos;s result minus the walled items, with nothing that counts them. (2) Stored outputs inherit the source record&apos;s access: anything stored about a walled record (deadline, alert, fact row) is a child of that record, owned through RecordOwnershipResolver (Secure Record team when the source is secure); sprk_createdbyperson only when a person started the chain. An output combining several records is trimmed per reader at read time and never stored as one combined row.</constraint>
+    <constraint source="uac-r2 engine identity conditions">Scope: engine identity and walled families (OQ-2, owner + unified-access-control-r2, 2026-12-08; binding text: IP notes/engine-identity-uac-r2-conditions-2026-12.md, commit 9162533f56). Request path: the BFF checks the signed-in user&apos;s access on every right/family read or written, then writes app-only as the BFF managed identity with the user as RequestedBy (no OBO to Dataverse, ADR-028; PersonBearingWriters census entry). Batch reads (docket build, impact preview) filter per right: an unreadable right is omitted entirely, never returned with nulled facts. Background path (copy SignalReevaluationJob / TodoGenerationService): app-only BFF MI; a PersonLessWriters census entry with its reason per creating path; owners only from RecordOwnershipResolver at write time (never chosen, carried or cached across a run); &quot;Rules engine&quot; is an actor code plus stamps (rule key, release, run id), never a systemuser/app user/contact/team/person row; queue messages carry ids only and the job reloads the record; no new Dataverse privilege or app user. Walled families: background fact reads may see walled rights but results flow only into writes on the same family; anything emitted outside the family (docket views, impact previews, release/simulation reports, notifications, provider instructions, Decision Records) carries no walled content to people outside the wall (owner decision U-22, 2026-12-08, IP commit 23c4aa427a: a walled item is left out entirely for anyone outside the wall, no aggregate count; otherwise walled records are evaluated like any other record unless a user switches the scope off or to monitor only). uac-r2 must-fire tests: a user without access to right X sees nothing of X in a preview or batch read; a walled family&apos;s renewal Task is owned by the Secure team. IP task 031 (family secure-root plumbing) lands before any engine write.</constraint>
+    <constraint source="task 112">Scope: assurance label. Assert against Explanation/AssuranceText.NotVerified, never a typed literal. The label is ASCII "draft - not counsel-verified" (hyphen, not em dash).</constraint>
+    <constraint source="project">The provenance panel is a side panel, not a modal (docs/standards/MODAL-DECISION-CRITERIA.md). Scope: RuleProvenancePanel.</constraint>
+    <constraint source="project">Agree the host placement with IP 041 before building host-specific parts; record the agreement in the task notes. Scope: how and where the widget is hosted.</constraint>
+    <constraint source="project">Projected items are visually distinct from actual Tasks and labelled "Projected" in text, not by colour alone. A manual Task's panel says "manual". Scope: timeline rendering.</constraint>
+  </constraints>
+
+  <knowledge>
+    <files>
+      <file>docs/architecture/SPAARKEAI-DASHBOARD-AND-WIDGET-MODEL.md</file>
+      <file>src/client/shared/Spaarke.Events.Components/README.md</file>
+    </files>
+  </knowledge>
+
+  <steps mode="directional">
+    <step order="1">Read projects/spaarke-ip-module-r1 task 041 and agree the host placement; record the agreement. Run /conflict-check on the Console and registration file paths.</step>
+    <step order="2">Build DocketTimelineWidget using the 420 timeline endpoint: actual Tasks, projected items marked as such, possible next steps, and a family view that merges members.</step>
+    <step order="3">Build RuleProvenancePanel (side panel) using the 419 provenance endpoint: rule key, version, release, controlled-English explanation, sources, the draft tier label; "manual" for a manual Task.</step>
+    <step order="4">Export the panel from Spaarke.UI.Components src/index.ts and register the widget with one entry in register-workspace-widgets.ts.</step>
+    <step order="5">Write component tests for each acceptance case.</step>
+    <step order="6">Run npm install --legacy-peer-deps --no-audit --no-fund, then the package builds and tests; fix until green.</step>
+    <step order="7">Update TASK-INDEX.md: change this task's status cell to `✅ [done]` - the bracketed ASCII token is mandatory, the emoji alone is not greppable; then run pwsh scripts/check-task-status-drift.ps1.</step>
+    <step order="8">If anything deviated from the plan, document it in projects/spaarke-rules-engine-r1/notes/ (task notes file).</step>
+  </steps>
+
+  <escalation>
+    <trigger>If IP 041 places the right view somewhere that cannot host the widget, STOP and escalate per CLAUDE.md section 6.</trigger>
+  </escalation>
+
+  <justification>
+    <existing>None for docket timelines; the Spaarke.Events.Components calendar shows events, not a rule timeline.</existing>
+    <extension>Its event card styles are reused; the timeline and the provenance panel are new.</extension>
+    <cost-of-doing-nothing>There is no timeline and no "where did this come from" (FR-27, FR-37).</cost-of-doing-nothing>
+  </justification>
+
+  <ui-tests>
+    <test name="Timeline and provenance">
+      <url>https://{org}.crm.dynamics.com/main.aspx?appid={spaarke-console-app-id}</url>
+      <steps>
+        <step>Open a fixture right's timeline</step>
+        <step>Open the provenance panel on an engine Task</step>
+        <step>Check the rule key, version, release, explanation, sources and the draft label</step>
+        <step>Toggle projected items</step>
+      </steps>
+      <expected>The panel shows every stamp field and the draft label; projected items are labelled and can be toggled</expected>
+    </test>
+    <test name="Manual Task provenance">
+      <url>https://{org}.crm.dynamics.com/main.aspx?appid={spaarke-console-app-id}</url>
+      <steps>
+        <step>Open the provenance panel on a manual Task</step>
+      </steps>
+      <expected>The panel says "manual" and shows no rule stamp</expected>
+    </test>
+    <test name="Console and dark-mode compliance (ADR-021)">
+      <steps>
+        <step>Open the surface and check the browser console for errors</step>
+        <step>Switch the host theme to dark mode</step>
+        <step>Verify background and text colours adapt (no white panels, no black text on dark) and icons use currentColor</step>
+        <step>Resize to 1280x720 and 1440x900 and confirm no clipped controls or horizontal scroll</step>
+      </steps>
+      <expected>No console errors; every colour comes from Fluent UI v9 semantic tokens (ADR-021); layout holds at the floor and baseline resolutions</expected>
+    </test>
+  </ui-tests>
+
+  <tools>
+  </tools>
+
+  <outputs>
+    <output type="code">src/client/shared/Spaarke.AI.Widgets/src/widgets/workspace/DocketTimelineWidget*.tsx</output>
+    <output type="code">src/client/shared/Spaarke.UI.Components/src/components/RuleProvenancePanel/*</output>
+    <output type="test">Component tests for the widget and the panel</output>
+  </outputs>
+
+  <acceptance-criteria>
+    <criterion testable="true">Projected items are visually distinct and labelled "Projected".</criterion>
+    <criterion testable="true">The panel shows every stamp field (rule key, version, release, hash if present) and the draft label.</criterion>
+    <criterion testable="true">A manual Task's panel says "manual".</criterion>
+    <criterion testable="true">The family view merges members.</criterion>
+    <criterion testable="true">Negative: the provenance panel is a side panel and not a modal.</criterion>
+    <criterion testable="true">The build and tests pass.</criterion>
+  </acceptance-criteria>
+
+  <notes>Brief section 601. Shares src/index.ts of Spaarke.UI.Components with task 602 (one export line each); whichever lands second rebases.</notes>
+
+  <execution>
+    <skill>.claude/skills/task-execute/SKILL.md</skill>
+    <protocol>Before starting, load all files listed in &lt;knowledge&gt;&lt;files&gt;. Follow task-execute for the pre-execution checklist.</protocol>
+  </execution>
+</task>

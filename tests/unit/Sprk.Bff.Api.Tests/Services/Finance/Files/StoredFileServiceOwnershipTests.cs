@@ -36,6 +36,8 @@ public sealed class StoredFileServiceOwnershipTests
         StoredFileParentKind.ProcedureVersion => StoredFilePurpose.ProcedureSource,
         StoredFileParentKind.BillingExport => StoredFilePurpose.ExportFile,
         StoredFileParentKind.ImportBatch => StoredFilePurpose.ImportReport,
+        StoredFileParentKind.RuleSet => StoredFilePurpose.RulesReleaseBundle,
+        StoredFileParentKind.RuleSimulation => StoredFilePurpose.RulesSimulationReport,
         _ => throw new ArgumentOutOfRangeException(nameof(kind)),
     };
 

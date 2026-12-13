@@ -289,51 +289,55 @@ public partial class DirectMessageRecipientStampTests
     // ── F2-5: the caller's cancellation ─────────────────────────────────────────────────────────────────────────────────
 
     /// <summary>
-    /// The caller cancels while the pair's thread is found: the routing ends with no Warning (the message is already sent and
-    /// persisted, and the send still succeeds).
+    /// The caller cancels (a client disconnect) while the pair's thread is found. The message is already written, and a send that
+    /// joins no thread is undone (#4114), so the routing runs on a token the caller cannot cancel: it carries on, and the send
+    /// succeeds and stays.
     /// </summary>
     [Fact]
-    public async Task WhenTheCallerCancelsDuringTheRouting_NoRoutingWarningIsLogged_AndTheSendSucceeds()
+    public async Task WhenTheCallerCancelsDuringTheRouting_TheRoutingCarriesOn_AndTheSendSucceeds()
     {
         using var cts = new CancellationTokenSource();
         NoThreadStoredYet();
         var service = Service(new StubStrategy(ThreadKeyResolution.CreateNew), Directory().Object);
+        var routingTokens = new List<CancellationToken>();
         _directAccess
             .Setup(d => d.FindOrCreateDirectThreadAsync(It.IsAny<Guid>(), It.IsAny<Guid>(), It.IsAny<CancellationToken>()))
-            .Returns(() =>
+            .Callback((Guid _, Guid _, CancellationToken token) =>
             {
                 cts.Cancel();
-                return Task.FromException<Guid>(new OperationCanceledException(cts.Token));
-            });
+                routingTokens.Add(token);
+            })
+            .ReturnsAsync(DirectThread);
 
         var response = await service.SendAsync(MessageTo(OtherAddress), Caller(), cts.Token);
 
         response.CommunicationId.Should().Be(MessageId);
-        _serviceLog.Entries.Should().NotContain(e =>
-            e.EventId.Name == PairThreadFailedCode || e.EventId.Name == UnresolvedCode || e.EventId.Name == PairThreadUnreadCode);
-        AllFilingColumns().Should().NotContain(RecipientColumn);
+        routingTokens.Should().ContainSingle().Which.CanBeCanceled.Should().BeFalse("the caller's token does not reach the routing");
+        _entities.Verify(e => e.DeleteAsync(It.IsAny<string>(), It.IsAny<Guid>(), It.IsAny<CancellationToken>()), Times.Never);
     }
 
     [Fact]
-    public async Task WhenTheCallerCancelsDuringTheRecipientRead_NoRoutingWarningIsLogged_AndTheSendSucceeds()
+    public async Task WhenTheCallerCancelsDuringTheRecipientRead_TheReadCarriesOn_AndTheSendSucceeds()
     {
         using var cts = new CancellationTokenSource();
         NoThreadStoredYet();
-        var directory = new Mock<EA.IContactIdentityStore>();
+        var readTokens = new List<CancellationToken>();
+        var directory = Directory();
         directory
             .Setup(s => s.FindEnabledSystemUsersByEmailAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()))
-            .Returns(() =>
+            .Callback((string _, CancellationToken token) =>
             {
                 cts.Cancel();
-                return Task.FromException<EA.SystemUserEmailLookup>(new OperationCanceledException(cts.Token));
-            });
+                readTokens.Add(token);
+            })
+            .ReturnsAsync(EA.SystemUserEmailLookup.Of(Array.Empty<EA.SystemUserEmailRow>()));
 
         var response = await Service(new StubStrategy(ThreadKeyResolution.CreateNew), directory.Object)
             .SendAsync(MessageTo(OtherAddress), Caller(), cts.Token);
 
         response.CommunicationId.Should().Be(MessageId);
-        _serviceLog.Entries.Should().NotContain(e => e.EventId.Name == UnresolvedCode || e.EventId.Name == PairThreadFailedCode);
-        _directAccess.Verify(d => d.FindOrCreateDirectThreadAsync(It.IsAny<Guid>(), It.IsAny<Guid>(), It.IsAny<CancellationToken>()), Times.Never);
+        readTokens.Should().NotBeEmpty().And.OnlyContain(t => !t.CanBeCanceled, "the caller's token does not reach the routing");
+        _entities.Verify(e => e.DeleteAsync(It.IsAny<string>(), It.IsAny<Guid>(), It.IsAny<CancellationToken>()), Times.Never);
     }
 
     /// <summary>A timeout that is not the caller's cancellation is still a fault: one Warning, today's path.</summary>

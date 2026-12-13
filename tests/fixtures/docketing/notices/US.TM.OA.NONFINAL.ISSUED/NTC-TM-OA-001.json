@@ -1,0 +1,92 @@
+{
+  "schemaVersion": "1.0",
+  "id": "NTC-TM-OA-001",
+  "synthetic": true,
+  "channel": "pdfText",
+  "document": {
+    "fileName": "notice-tm-oa-001.pdf",
+    "text": "United States Patent and Trademark Office\nOffc Action Outgoing\nSerial Number: 97/500,001\nMark: ASHKETTLE\nIssue Date: October 5, 2026\nApplicant: Halvorsen Pellam Materials Co.\nAttorney Docket No.: TSM-3582\n\nOffice Action\n\nThe examining attorney has reviewed the application. The following refusals and requirements apply: the mark is merely descriptive under Section 2(e)(1); the specimen does not show the mark in use in commerce; the identification of goods is indefinite.\n\nResponse to this office action is required within three (3) months of the issue date above. One extension of three months is available for a fee. Failure to respond in time will result in the abandonment of the application.\n\nGoods and services: Class 25: knitted outerwear and headwear.\n\nTrademark examining attorneys communicate by electronic mail; replies are filed through the electronic system."
+  },
+  "label": {
+    "kind": "positive",
+    "actionTypeCode": "US.TM.OA.NONFINAL.ISSUED",
+    "ipType": "TRADEMARK",
+    "office": "US",
+    "recognition": {
+      "expected": "titlePhrase",
+      "signals": [
+        {
+          "kind": "titlePhrase",
+          "value": "Offc Action Outgoing",
+          "span": {
+            "part": "document",
+            "start": 42,
+            "end": 62,
+            "text": "Offc Action Outgoing"
+          }
+        }
+      ]
+    },
+    "baseDate": {
+      "kind": "notificationDate",
+      "value": "2026-10-05",
+      "span": {
+        "part": "document",
+        "start": 117,
+        "end": 132,
+        "text": "October 5, 2026"
+      }
+    },
+    "fields": [
+      {
+        "name": "responsePeriod",
+        "value": "P3M",
+        "span": {
+          "part": "document",
+          "start": 525,
+          "end": 541,
+          "text": "three (3) months"
+        }
+      },
+      {
+        "name": "refusalGrounds",
+        "value": [
+          "DESCRIPTIVE_2E1",
+          "SPECIMEN_REFUSAL",
+          "IDENTIFICATION_INDEFINITE"
+        ],
+        "span": {
+          "part": "document",
+          "start": 321,
+          "end": 472,
+          "text": "the mark is merely descriptive under Section 2(e)(1); the specimen does not show the mark in use in commerce; the identification of goods is indefinite"
+        }
+      },
+      {
+        "name": "markText",
+        "value": "ASHKETTLE",
+        "span": {
+          "part": "document",
+          "start": 95,
+          "end": 104,
+          "text": "ASHKETTLE"
+        }
+      }
+    ],
+    "assetMatch": {
+      "numberKind": "serialNumber",
+      "normalised": "97500001",
+      "span": {
+        "part": "document",
+        "start": 78,
+        "end": 88,
+        "text": "97/500,001"
+      },
+      "fixtureRightId": "5b1c2d3e-0000-4000-8000-000000000140"
+    },
+    "variant": [
+      "clean-pdf",
+      "fixture-number"
+    ]
+  }
+}

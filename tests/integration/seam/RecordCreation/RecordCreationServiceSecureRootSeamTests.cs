@@ -418,6 +418,89 @@ public sealed class RecordCreationServiceSecureRootSeamTests : IClassFixture<Pro
             .Which.IdempotencyKey.Should().Be($"assigned-access-create:{outcome.CreatedId:N}");
     }
 
+    // ── DI-010 (#2484): DecideOnlyAsync over the REAL secure-root plan ─────────────────────────────────────────────────
+
+    [Fact]
+    public async Task DecideOnlyAsync_AWorkAssignmentTheRealPlanCreatesIntoIsolation_IsNull_AndWritesNothing_ThenTheCreateIsolatesIt_Di010()
+    {
+        // The plan decides isolation (a secure parent): decide-only answers "would create" and writes nothing — no row, no share
+        // to the creator, no container, no "Assigned *" pass. The control: the create then creates it into isolation.
+        var secure = Guid.NewGuid();
+        SecureMatter(_fixture, secure);
+
+        var decided = await Service().DecideOnlyAsync(await WorkAssignmentUnder(secure), AsCaller(), CancellationToken.None);
+
+        decided.Should().BeNull("the create would go on into isolation");
+        AssertDecideWroteNothing();
+
+        var created = await Service().CreateAsync(await WorkAssignmentUnder(secure), AsCaller(), CancellationToken.None);
+        created.Succeeded.Should().BeTrue(created.Refusal?.Detail);
+        created.Isolated.Should().BeTrue();
+        _writes.Should().ContainSingle();
+    }
+
+    [Fact]
+    public async Task DecideOnlyAsync_WhenThePlanRefusesTheSecureParent_RefusesExactlyAsTheCreate_AndWritesNothing_Di010()
+    {
+        // The plan's own AppendTo (G5) on the secure parent refuses: the uniform not-found, the same answer the create gives.
+        var secure = Guid.NewGuid();
+        SecureMatter(_fixture, secure);
+        _caller.NoAppendTo.Add(secure);
+        async Task<RecordCreationRequest> Request() =>
+            (await WorkAssignmentUnder(secure)) with { ServerSetLookupColumns = new HashSet<string> { "sprk_regardingmatter" } };
+
+        var decided = await Service().DecideOnlyAsync(await Request(), AsCaller(), CancellationToken.None);
+
+        decided.Should().NotBeNull();
+        AssertDecideWroteNothing();
+
+        var created = await Service().CreateAsync(await Request(), AsCaller(), CancellationToken.None);
+        created.Refusal.Should().NotBeNull();
+        decided!.Kind.Should().Be(created.Refusal!.Kind).And.Be(RecordCreationRefusalKind.NotFoundOrDenied);
+        decided.Code.Should().Be(created.Refusal.Code);
+        decided.Detail.Should().Be(created.Refusal.Detail);
+        JsonSerializer.Serialize(RecordCreationProblemMap.ToProblemDetails(decided, "sprk_workassignment", FixedCorrelation))
+            .Should().Be(JsonSerializer.Serialize(Problem(created)));
+        _writes.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task DecideOnlyAsync_AMappedProjectTheRealPlanCreatesIntoIsolation_IsNull_AndWritesNothing_Di010()
+    {
+        // With field mapping (a named source, so its reads start beside step 2): the decision maps, plans and writes nothing; its
+        // mapping reads are taken, and none runs after the answer.
+        var secure = Guid.NewGuid();
+        SecureMatter(_fixture, secure);
+        World.Set("sprk_matter", secure, InheritedAccessPermission.Column, new OptionSetValue(InheritedAccessPermission.Restricted));
+        var entities = MappingSourceReads(secure);
+
+        var decided = await Service(entities.Object, MatterProfile("sprk_project")).DecideOnlyAsync(
+            await ProjectUnder(secure) with { Mapping = MappedFrom(secure) }, AsMappingCaller(entities), CancellationToken.None);
+
+        decided.Should().BeNull("the create would go on into isolation, with its mapped values");
+        AssertDecideWroteNothing();
+        entities.Verify(e => e.RetrieveAsync("sprk_matter", secure, It.IsAny<string[]>(), It.IsAny<CancellationToken>()), Times.Once,
+            "the mapping source was read (the prefetch was taken at step 3)");
+        var readsWhenAnswered = entities.Invocations.Count;
+        await Task.Delay(TimeSpan.FromMilliseconds(300));
+        entities.Invocations.Count.Should().Be(readsWhenAnswered, "no mapping read runs after the decision answered");
+    }
+
+    /// <summary>DI-010: no write of any kind — no row, no share, no container, no "Assigned *" step, nothing queued.</summary>
+    private void AssertDecideWroteNothing()
+    {
+        _writes.Should().BeEmpty("no app-only create");
+        _journal.Should().BeEmpty("no create and no \"Assigned *\" step");
+        _queued.Should().BeEmpty();
+        _inlinePasses.Should().Be(0);
+        _fixture.Grants.Should().BeEmpty("no share to the creator");
+        _fixture.Modifies.Should().BeEmpty();
+        _fixture.Revokes.Should().BeEmpty();
+        _fixture.Updates.Should().BeEmpty();
+        _fixture.CreatedEntitySets.Should().BeEmpty();
+        _fixture.CreatedContainerDisplayNames.Should().BeEmpty("no container");
+    }
+
     // ── Harness ──────────────────────────────────────────────────────────────────────────────────────────────────────
 
     private RecordCreationService Service(IGenericEntityService? entities = null, FieldMappingProfileEntity? profile = null)

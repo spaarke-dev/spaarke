@@ -1,0 +1,157 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task id="416" project="spaarke-rules-engine-r1">
+  <metadata>
+    <title>Docket build II: reconciliation diff and bulk apply</title>
+    <phase>1 Phase 1 execution (workstream D)</phase>
+    <gate>BLOCKED until the WP-7 amendment (U-07) is merged and onboarding 014, 015 and 016 are on master; needs 415 and 417</gate>
+    <status>not-started</status>
+    <rigor>FULL</rigor>
+    <rigor-reason>Tags include bff-api and dataverse; bulk writes through the onboarding bulk entry (ADR-002 Path B) with secure-record handling.</rigor-reason>
+    <model-tier>opus</model-tier>
+    <model-tier-reason>Safety-critical bulk apply under a new principal, cross-project gates and a secure-record second pass.</model-tier-reason>
+    <effort>high</effort>
+    <parallel-group>gated</parallel-group>
+    <parallel-safe>true</parallel-safe>
+    <deps>415, 417</deps>
+    <tags>bff-api, job, dataverse</tags>
+    <estimated-effort>10-12 hours</estimated-effort>
+  </metadata>
+
+  <prompt>Diff the expected docket (task 415) against the imported old docket using DocketCrosswalkSnapshot.ClassifyForReconciliation (onboarding). The diff classes are match, missing, extra, wrong date and closed-but-open. Present the result for review (task 608), then apply the approved items through IBulkRecordWriter (onboarding 014) under the EngineRun principal (task 417). The ADR-002 bulk path is Path B, and the WP-7 amendment must be merged first.</prompt>
+  <role>SPAARKE platform developer. Follow ADRs strictly. Expert in ASP.NET Core Minimal APIs, .NET 10, Dataverse write paths and background jobs.</role>
+  <goal>Services/Rules/DocketBuild/Reconcile/ and Api/Rules/RulesDocketBuildEndpoints.cs (admin-only review and apply endpoints) exist; RulesModule.DocketBuild.cs (created by 415, sequential dependency) registers them; tests against the 015 plants cover the criteria below.</goal>
+
+  <context>
+    <background>FR-23, FR-25 and NFR-04. An onboarded firm keeps a wrong docket without it. Hard gate: WP-7 merged (U-07). Secure records get a second pass through the single-record path (invariant-registry-contract row 6, secure refusal). Only approved items are applied.</background>
+    <relevant-files>
+      <file role="new">src/server/api/Sprk.Bff.Api/Services/Rules/DocketBuild/Reconcile/ (ReconciliationDiff, ApprovalSet, BulkApplyService, SecureSecondPass)</file>
+      <file role="new">src/server/api/Sprk.Bff.Api/Api/Rules/RulesDocketBuildEndpoints.cs</file>
+      <file role="modify">src/server/api/Sprk.Bff.Api/Infrastructure/DI/RulesModule.DocketBuild.cs</file>
+      <file role="new">tests/unit/Sprk.Bff.Api.Tests/Services/Rules/DocketBuild/Reconcile/</file>
+      <file role="new">tests/integration/auth/Rules/DocketBuildAuthTests.cs</file>
+      <file role="canonical-reference">onboarding 014 (src/server/shared/Spaarke.Dataverse/Bulk/ IBulkRecordWriter)</file>
+      <file role="canonical-reference">onboarding 015 (RecordInvariantRegistry) and 016 (MigrationGuard)</file>
+      <file role="canonical-reference">projects/spaarke-data-onboarding-r1/notes/invariant-registry-contract.md (sections 2.1 and 2.5, rows 6 and 16)</file>
+      <file role="canonical-reference">the onboarding task 015 plants manifest</file>
+    </relevant-files>
+    <dependencies>
+      <dependency task="415" status="pending">Expected docket staging.</dependency>
+      <dependency task="417" status="pending">EngineRun principal, parity rows and MigrationGuard kind.</dependency>
+    </dependencies>
+  </context>
+
+  <constraints>
+    <constraint source="onboarding trigger policy">Scope: imported rows and the docket build (data-onboarding D-ON-21 / D-ON-23, owner-confirmed 2026-12-08; our position: notes/import-signal-switch.md). Each import batch carries a trigger policy: sprk_importbatch.sprk_triggerpolicy (JSON) and sprk_triggerpolicyhash (fixed at approval). Evaluate it only through the shared pure function Spaarke.Dataverse.Onboarding.ImportTriggerPolicy.IsLive(table, RowFacts) in src/server/shared/Spaarke.Dataverse/Onboarding/ImportTriggerPolicy.cs (onboarding task 040; do not reimplement it, and do not reference Spaarke.Dataverse from Spaarke.Rules). A row the policy does not make live, or flagged Don&apos;t Monitor, is not live: live evaluation produces nothing for it and the docket build creates no Tasks for it; it is baselined at release (Baselining then Released, the baseline pass waits for a person). The docket build&apos;s own options (nothing / open future deadlines / auto-accept per IP type) only narrow the policy&apos;s live set; widening means changing the policy. The policy&apos;s record-date cutoff filters rights; the build&apos;s cutover instant (open from cutover, past due to the verify list) is separate and defaults to the batch release time. Record the policy hash on the run; idempotency key (asset, release, cutover, sprk_triggerpolicyhash). Explanations name the deciding rule from LiveDecision. Post-cutover activity on an imported right evaluates normally. Escalate if task 040 has not landed when this task starts.</constraint>
+    <constraint source="uac-r2 change-set partitions">Scope: approval of any engine change set (recalculation, docket build). uac-r2 ruling 2026-12-08, recorded in its decisions log. Split each change set into access partitions: one partition for all items whose right is not secure (its approval Decision Record owned by the approver team through the no-core rule, same shape as data-onboarding&apos;s import-batch Decision Record), and one partition per secure family (its Decision Record owned through RecordOwnershipResolver, giving that family&apos;s Secure Record team). One change set and one approval Decision Record per partition; each references only its own partition and names and counts no rights. Never one Decision Record over a mixed or trimmed set. At apply: check each right AS the approver (Write on that right, at apply time, not preview time); a right the approver no longer has is refused and reported, never applied app-only on the approval&apos;s authority; apply app-only only after that per-right check passes (G5 pattern). Four-eyes and creator person as data-onboarding D-ON-18 / D-ON-20: the person is recorded server-side; the approver differs from the requester when four-eyes is on. A partition with no approver holding Write on all its items waits, and the run reports it as needing an approver; it never falls back to the general team. Tests: a mixed run yields separate partitions; an outsider approver cannot see or approve the walled partition; a right whose access was revoked between preview and apply is refused.</constraint>
+    <constraint source="uac-r2 absent-record rules">Scope: every engine output and every stored engine row about a right (uac-r2 rules added to §3c, 2026-12-08; binding text: IP notes/engine-identity-uac-r2-conditions-2026-12.md, commit 93c8509542; uac-r2 reviews at its gate). (1) A record the reader cannot access is absent everywhere: no total, page count, rank gap, &quot;N more&quot; or summary text counts it; notifications and digests are built per recipient after trimming. Required test: an outsider&apos;s result equals an insider&apos;s result minus the walled items, with nothing that counts them. (2) Stored outputs inherit the source record&apos;s access: anything stored about a walled record (deadline, alert, fact row) is a child of that record, owned through RecordOwnershipResolver (Secure Record team when the source is secure); sprk_createdbyperson only when a person started the chain. An output combining several records is trimmed per reader at read time and never stored as one combined row. Here: Docket build apply: one approval Decision Record per access partition (see the uac-r2 change-set partitions constraint); none counts or names rights.</constraint>
+    <constraint source="bff-extensions">Scope: this task&apos;s PR and notes. State the Placement Justification (the BFF, design section 16.3: execution needs the Dataverse write path, OBO and app identities, the ADR-004 and ADR-036 job infrastructure and the U-01 seams, all of which live in the BFF; pure logic stays in Spaarke.Rules), citing .claude/constraints/bff-extensions.md. Record the publish-size delta measured against a fresh master build (&gt;= +5 MB needs written justification, &gt;= 55 MB total triggers an architecture review, &gt;= 60 MB is a hard stop) and the dotnet list package --vulnerable scan (no new HIGH CVE). Run /conflict-check before the PR.</constraint>
+    <constraint source="ADR-010">Scope: DI registrations. Register only in this task&apos;s own src/server/api/Sprk.Bff.Api/Infrastructure/DI/RulesModule.DocketBuild.cs (the stub task 210 created). Do not edit another area&apos;s RulesModule.* file. Concrete registrations, no new abstractions without a second implementation.</constraint>
+    <constraint source="ADR-002">Scope: every write to sprk_event or any Dataverse table. Writes go through the server-side write path that task 305 extends. No plugins, no plugin-backed Custom APIs, one owner per invariant (docs/architecture/DATAVERSE-WRITE-PATH-ARCHITECTURE.md).</constraint>
+    <constraint source="ADR-015">Scope: logs, errors, job payloads, diagnostics. Ids only (canonical GUIDs per ADR-044); never rule text, document text, email bodies or fact values containing client data.</constraint>
+    <constraint source="ADR-038">Scope: tests this task adds. Unit tests in tests/unit/Sprk.Bff.Api.Tests/Services/Rules/DocketBuild/; auth tests in tests/integration/auth/Rules/ (ADR-038 KEEP paths, docs/adr/ADR-038-testing-strategy.md). Never under tests/unit/domain/**.</constraint>
+    <constraint source="ADR-008">Scope: every endpoint this task adds. Minimal API in the task&apos;s own Api/Rules/Rules*Endpoints.cs, authorization through endpoint filters, group calls .RequireAuthorization(); every endpoint requires auth (only /healthz and /ping are exempt). Authorization fails closed.</constraint>
+    <constraint source="ADR-019">Scope: every non-2xx response of this task&apos;s endpoints. ProblemDetails with a stable errorCode; 401 from authentication, 403 for an authenticated caller who is not allowed, 404 for an unreadable or cross-tenant id (no existence leak).</constraint>
+    <constraint source="ADR-003">Scope: authorization of record access. Use the existing authorization seams with the caller&apos;s identity; the check fails closed.</constraint>
+    <constraint source="ADR-004">Scope: queue work. An IJobHandler with ids-only payload, deterministic idempotency key and CorrelationId; a retry reuses its run and creates nothing new.</constraint>
+    <constraint source="ADR-036">Scope: scheduled work. IScheduledJob registered with AddScheduledJob, RedisScheduledJobLease, injected clock, paged queries, per-unit claims. No hand-rolled BackgroundService (ADR-052).</constraint>
+    <constraint source="ADR-028">Scope: authorization and identity in this task. Caller identity from the caller&apos;s own token; app-only Dataverse writes; no secret in code or config; no invented identity. Auth work: two adversarial-review passes (root CLAUDE.md section 8.5).</constraint>
+    <constraint source="ADR-002">Scope: bulk writes. Path B (decided 2026-12-07): the validate-then-bulk-write entry is an entry point, never a bypass; the WP-7 amendment must be merged first (U-07); a write that cannot pass the invariant registry is refused.</constraint>
+    <constraint source="project">Scope: apply. Only approved items are written; writes carry the EngineRun principal; a re-run of apply writes nothing new.</constraint>
+    <constraint source="project">Scope: secure records. They get a second pass through the single-record path (row 6); a secure record the principal cannot write is refused and reported.</constraint>
+    <constraint source="project">Scope: authorization. The review and apply endpoints are admin only through the task 418 admin marker; a non-admin caller gets 403.</constraint>
+  </constraints>
+
+  <knowledge>
+    <files>
+      <file>.claude/adr/ADR-002-thin-plugins.md</file>
+      <file>.claude/adr/ADR-010-di-minimalism.md</file>
+      <file>.claude/adr/ADR-015-ai-data-governance.md</file>
+      <file>.claude/adr/ADR-044-dataverse-guid-canonicalization.md</file>
+      <file>.claude/constraints/bff-extensions.md</file>
+      <file>.claude/constraints/api.md</file>
+      <file>.claude/constraints/data.md</file>
+      <file>.claude/constraints/testing.md</file>
+      <file>.claude/patterns/CAPABILITY-INDEX.md</file>
+      <file>.claude/patterns/testing/unit-test-structure.md</file>
+      <file>src/server/api/Sprk.Bff.Api/CLAUDE.md</file>
+      <file>docs/adr/ADR-038-testing-strategy.md</file>
+      <file>docs/standards/TEST-ARCHITECTURE.md</file>
+      <file>docs/architecture/DATAVERSE-WRITE-PATH-ARCHITECTURE.md</file>
+      <file>.claude/adr/ADR-001-minimal-api.md</file>
+      <file>.claude/adr/ADR-003-authorization-seams.md</file>
+      <file>.claude/adr/ADR-008-endpoint-filters.md</file>
+      <file>.claude/adr/ADR-019-problemdetails.md</file>
+      <file>.claude/patterns/api/endpoint-definition.md</file>
+      <file>.claude/patterns/api/endpoint-filters.md</file>
+      <file>.claude/adr/ADR-004-job-contract.md</file>
+      <file>.claude/adr/ADR-017-job-status.md</file>
+      <file>.claude/adr/ADR-036-background-job-infrastructure.md</file>
+      <file>.claude/adr/ADR-052-workload-placement.md</file>
+      <file>.claude/constraints/jobs.md</file>
+      <file>.claude/patterns/api/background-workers.md</file>
+      <file>.claude/patterns/api/scheduled-jobs.md</file>
+      <file>.claude/adr/ADR-028-spaarke-auth-architecture.md</file>
+      <file>.claude/constraints/auth.md</file>
+      <file>.claude/patterns/auth/spaarke-sso-binding.md</file>
+      <file>projects/spaarke-rules-engine-r1/spec.md</file>
+      <file>projects/spaarke-rules-engine-r1/design.md</file>
+      <file>projects/spaarke-rules-engine-r1/CLAUDE.md</file>
+      <file>projects/spaarke-rules-engine-r1/notes/task-briefs.md</file>
+      <file>projects/spaarke-data-onboarding-r1/notes/invariant-registry-contract.md</file>
+    </files>
+  </knowledge>
+
+  <steps mode="directional">
+    <step order="1" mode="prescriptive">Verify that the WP-7 amendment and onboarding 014, 015 and 016 are merged; if not, stop: blocked.</step>
+    <step order="2">Write the diff using DocketCrosswalkSnapshot.ClassifyForReconciliation (classes match, missing, extra, wrong date, closed-but-open).</step>
+    <step order="3">Write the review endpoints (admin only) and the approval set.</step>
+    <step order="4">Write the apply through IBulkRecordWriter under the EngineRun principal, with the secure second pass.</step>
+    <step order="5">Write the tests against the 015 plants.</step>
+    <step order="6">Run the verify commands: dotnet build src/server/api/Sprk.Bff.Api/, dotnet test tests/unit/Sprk.Bff.Api.Tests --filter FullyQualifiedName~Rules, and the ArchTests. All must exit 0. Record the publish-size delta (fresh master build) and the dotnet list package --vulnerable result in the task notes.</step>
+    <step order="7">Run /conflict-check, then update TASK-INDEX.md: change this task's status cell to ✅ [done] (the bracketed ASCII token is mandatory), then run pwsh scripts/check-task-status-drift.ps1.</step>
+    <step order="8">If any deviation from the plan, document it in projects/spaarke-rules-engine-r1/notes/ (restate the Placement Justification there).</step>
+  </steps>
+
+  <escalation>
+    <trigger>If WP-7 or onboarding 014, 015 or 016 is not merged, STOP: blocked (cross-project dependency on spaarke-data-onboarding-r1).</trigger>
+    <trigger>If any planted discrepancy is not found, STOP and escalate.</trigger>
+  </escalation>
+
+  <justification>
+    <existing>The onboarding crosswalk and bulk writer, both reused.</existing>
+    <extension>Yes. The diff policy and the endpoints are new.</extension>
+    <cost-of-doing-nothing>An onboarded firm keeps a wrong docket (FR-25).</cost-of-doing-nothing>
+  </justification>
+
+  <tools>
+    <tool name="dotnet">Build and test .NET projects</tool>
+    <tool name="terminal">Run shell commands (PowerShell or Git Bash; never python heredocs)</tool>
+  </tools>
+
+  <outputs>
+    <output type="code">src/server/api/Sprk.Bff.Api/Services/Rules/DocketBuild/Reconcile/</output>
+    <output type="code">src/server/api/Sprk.Bff.Api/Api/Rules/RulesDocketBuildEndpoints.cs</output>
+    <output type="test">tests/unit/Sprk.Bff.Api.Tests/Services/Rules/DocketBuild/Reconcile/</output>
+    <output type="test">tests/integration/auth/Rules/DocketBuildAuthTests.cs</output>
+    <output type="docs">projects/spaarke-rules-engine-r1/notes/ (task notes: Placement Justification, publish-size delta, CVE scan)</output>
+  </outputs>
+
+  <acceptance-criteria>
+    <criterion testable="true">Every plant in the 015 manifest is found in its correct class: 100%.</criterion>
+    <criterion testable="true">Only the approved items are written.</criterion>
+    <criterion testable="true">Writes carry the EngineRun principal.</criterion>
+    <criterion testable="true">A secure record is applied through the single path.</criterion>
+    <criterion testable="true">Negative: a secure record the principal cannot write is refused and reported.</criterion>
+    <criterion testable="true">Negative: a non-admin caller gets 403 on review and apply.</criterion>
+    <criterion testable="true">A re-run of apply writes nothing new.</criterion>
+    <criterion testable="true">Verify (BFF-COMMON): dotnet build src/server/api/Sprk.Bff.Api/ exits 0; dotnet test tests/unit/Sprk.Bff.Api.Tests --filter FullyQualifiedName~Rules exits 0; the ArchTests are green; the task notes record the publish-size delta (fresh master build, under 60 MB total, under +5 MB or justified) and a clean dotnet list package --vulnerable scan.</criterion>
+    <criterion testable="true">The PR description states the Placement Justification (citing .claude/constraints/bff-extensions.md) and /conflict-check was run with no unresolved overlap.</criterion>
+  </acceptance-criteria>
+
+  <notes>Source brief: projects/spaarke-rules-engine-r1/notes/task-briefs.md section 416. Spec: projects/spaarke-rules-engine-r1/spec.md (FR/NFR cited in the background). All judgment is already made in the brief; do not widen scope.</notes>
+
+  <execution>
+    <skill>.claude/skills/task-execute/SKILL.md</skill>
+    <protocol>Before starting, load all files listed in &lt;knowledge&gt;&lt;files&gt;. Follow task-execute for the pre-execution checklist.</protocol>
+  </execution>
+</task>

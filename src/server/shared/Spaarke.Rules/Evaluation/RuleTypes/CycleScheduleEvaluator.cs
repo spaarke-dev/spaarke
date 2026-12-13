@@ -1,0 +1,164 @@
+using NodaTime;
+using Spaarke.Rules.Evaluation.Cycles;
+using Spaarke.Rules.Explanation;
+using Spaarke.Rules.Model;
+using Spaarke.Rules.Plans;
+
+namespace Spaarke.Rules.Evaluation.RuleTypes;
+
+/// <summary>
+/// CycleSchedule rules (design 8.8, FR-04): renewals, annuities and maintenance windows over the 14 Helios parameters. Only the next
+/// period is materialised: one <see cref="RaiseRenewalIntent"/> for the IP module's W3 write (contract 1.2.0/1.3.0, task 405) and its
+/// Tasks. Later periods stay projected (<see cref="CycleSeries"/>).
+/// </summary>
+/// <remarks>
+/// <para><b>Intents</b>, in this order, member keys <c>period:{N}</c> and <c>period:{N}/{task}</c> (N = the period's first term):</para>
+/// <list type="number">
+/// <item><c>RaiseRenewal</c>: period number, period kind, basis date and kind, rolled due date, grace end and instruction deadline,
+/// and the right's next renewal date (this period's rolled due date).</item>
+/// <item>The instruction Task (when the rule declares one and no standing instruction decides the period).</item>
+/// <item>The due-date Task, its final due date the rolled grace end.</item>
+/// <item>The grace Task, when grace is a second tier (parameter 6). The schema names no grace Task type, so it is the due Task type.</item>
+/// </list>
+/// <para>A period due before the renewal service start date (parameter 14b) is raised as paid by another channel, with no Task.
+/// The plan is whole or nothing: a missing fact, a content defect or a roll outside coverage plans no intent and says why. A start
+/// Action that arrives while the right is outside the start stages plans no intent and says so with an informational
+/// <see cref="PlanDiagnosticKind.NotStarted"/> (review R4c-7).</para>
+/// </remarks>
+internal static class CycleScheduleEvaluator
+{
+    /// <summary>The intents a triggered CycleSchedule rule version plans, or the reason it plans none.</summary>
+    internal static void Trigger(RuleRun run, PlanBuilder plan)
+    {
+        ArgumentNullException.ThrowIfNull(run);
+        ArgumentNullException.ThrowIfNull(plan);
+
+        var rule = run.Document;
+        if (rule.Cycle is not { } cycle)
+        {
+            plan.Add(Diagnostics.Defect("A CycleSchedule rule carries its cycle.", rule.RuleKey, null));
+            return;
+        }
+
+        var facts = run.Facts.Fork();
+        var result = CyclePlanner.Plan(run.Context, cycle, facts);
+        switch (result.Kind)
+        {
+            case CyclePlanKind.Missing:
+                plan.Add(Diagnostics.Missing(result.Missing, rule.RuleKey, null));
+                return;
+
+            case CyclePlanKind.Defect:
+                plan.Add(Diagnostics.Defect(result.Defect!, rule.RuleKey, null));
+                return;
+
+            case CyclePlanKind.OutsideCoverage:
+                plan.Add(Diagnostics.OutsideCoverage(
+                    result.UnrolledDate!.Value,
+                    result.OutsideOn ?? result.UnrolledDate.Value,
+                    result.OutsideCalendar ?? "(unnamed)",
+                    rule.RuleKey,
+                    result.Period is { } p ? PeriodKey(p) : null));
+                return;
+
+            case CyclePlanKind.NotStarted:
+                // Decided, and said (R4c-7): the start Action came while the right is outside the start stages. Information only.
+                plan.Add(Diagnostics.NotStarted(rule.RuleKey, run.Context.Action.TypeCode, result.Stage!, cycle.StartStageCodes));
+                return;
+
+            case CyclePlanKind.Nothing:
+                return; // decided: abandoned, complete, or another regime's cycle date
+        }
+
+        var period = result.Period!;
+        var key = PeriodKey(period);
+        if (cycle.FeeDependsOn.Count > 0)
+        {
+            // Parameter 13: a label for the Task only; fees are not computed (Helios review 5.4).
+            facts.Record("cycle.feeDependsOn", string.Join(",", cycle.FeeDependsOn.Select(ContentEnumNames.ToSchemaName)));
+        }
+
+        if (period.LastTerm != period.FirstTerm)
+        {
+            facts.Record("cycle.terms", Diagnostics.Number(period.FirstTerm) + "-" + Diagnostics.Number(period.LastTerm) + (period.Accumulated ? " accumulated at grant" : " in one block"));
+        }
+
+        if (result.WindowOpen is { } windowOpen)
+        {
+            facts.Record("cycle.windowOpen", Diagnostics.Iso(windowOpen));
+        }
+
+        var due = result.Due!;
+        var graceEnd = result.GraceEnd;
+        plan.Add(new RaiseRenewalIntent
+        {
+            IntentId = run.IntentIdOf(IntentKind.RaiseRenewal, key),
+            MemberKey = key,
+            Gate = cycle.Gate,
+            Trace = Trace(run, due, facts),
+            PeriodNumber = period.FirstTerm,
+            ThroughPeriodNumber = period.LastTerm != period.FirstTerm ? period.LastTerm : null,
+            PeriodKind = cycle.PeriodKind,
+            BasisDate = result.BaseDate,
+            BasisDateKind = BasisDateKind(result.BaseFact),
+            DueDate = due.Rolled,
+            GraceEnd = graceEnd?.Rolled,
+            InstructionDeadline = result.Instruction?.Rolled,
+            NextRenewalDate = due.Rolled,
+            PaidOtherChannel = result.PaidOtherChannel ? true : null,
+        });
+        plan.UsedCalendar(result.Calendar);
+
+        if (result.PaidOtherChannel)
+        {
+            return; // nothing to do: the period is paid elsewhere (parameter 14b)
+        }
+
+        if (result.InstructionTask && result.Instruction is { } instruction)
+        {
+            plan.Add(Task(run, cycle, key + "/instruction", cycle.InstructionTaskType!, cycle.InstructionCloseMode ?? cycle.CloseMode, instruction, null, facts));
+        }
+
+        plan.Add(Task(run, cycle, key + "/due", cycle.DueTaskType, cycle.CloseMode, due, graceEnd?.Rolled, facts));
+        if (graceEnd is not null && cycle.Grace is { AsTier: true })
+        {
+            plan.Add(Task(run, cycle, key + "/grace", cycle.DueTaskType, cycle.CloseMode, graceEnd, graceEnd.Rolled, facts));
+        }
+    }
+
+    /// <summary>The member key of a period: <c>period:{first term}</c>.</summary>
+    internal static string PeriodKey(CyclePeriod period) => "period:" + Diagnostics.Number(period.FirstTerm);
+
+    /// <summary>
+    /// The W3 <c>basisDateKind</c> of the base fact (contract 3.3: FILING, GRANT, REGISTRATION, IR_DATE, EXPIRY); null when the base
+    /// is not one of those asset dates (an Action's base date; owner question Q-109-8).
+    /// </summary>
+    internal static string? BasisDateKind(string? baseFact) => baseFact switch
+    {
+        "asset.dates.filing" => "FILING",
+        "asset.dates.grant" => "GRANT",
+        "asset.dates.registration" => "REGISTRATION",
+        "asset.dates.expiry" => "EXPIRY",
+        _ => null,
+    };
+
+    private static DerivationTrace Trace(RuleRun run, CycleDate date, FactReader facts) =>
+        run.Trace(run.GoverningDate, date.Trace.Select(TraceStep.From).ToList(), facts.Read);
+
+    private static CreateTaskIntent Task(RuleRun run, ParametersCycleSchedule cycle, string memberKey, string typeCode, ContentCloseMode closeMode, CycleDate date, LocalDate? finalDue, FactReader facts) => new()
+    {
+        IntentId = run.IntentIdOf(IntentKind.CreateTask, memberKey),
+        MemberKey = memberKey,
+        Gate = cycle.Gate,
+        Trace = Trace(run, date, facts),
+        EventKind = PlanEventKind.Task,
+        TypeCode = typeCode,
+        TaskClass = cycle.Class,
+        CloseMode = closeMode,
+        ComputedDate = date.Computed,
+        DueDate = date.Rolled,
+        RollReason = RuleExplainer.ExplainRollReason(PlanRollReason.From(date.Reason)),
+        FinalDueDate = finalDue,
+        Reminders = cycle.Reminders,
+    };
+}

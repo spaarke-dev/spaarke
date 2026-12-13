@@ -1,0 +1,73 @@
+{
+  "schemaVersion": "1.0",
+  "id": "NTC-TM-NOA-007",
+  "synthetic": true,
+  "channel": "email",
+  "email": {
+    "from": "USPTO Trademark Notices <no-reply@tmnotices.uspto.example>",
+    "to": [
+      "docketing@pcd-ip.example"
+    ],
+    "sentAt": "2026-04-03T08:56:00Z",
+    "subject": "Notice of Allowance Issued - Serial 97440535",
+    "body": "A new communication has been issued for serial 97440535.\nType: Notice of Allowance Issued\nDate: 2026-04-02\nStatement of use due within six (6) months.\n\nThis message was generated automatically. The official document is available in your account."
+  },
+  "label": {
+    "kind": "positive",
+    "actionTypeCode": "US.TM.NOA.ISSUED",
+    "ipType": "TRADEMARK",
+    "office": "US",
+    "recognition": {
+      "expected": "titlePhrase",
+      "signals": [
+        {
+          "kind": "titlePhrase",
+          "value": "Notice of Allowance Issued",
+          "span": {
+            "part": "email.subject",
+            "start": 0,
+            "end": 26,
+            "text": "Notice of Allowance Issued"
+          }
+        }
+      ]
+    },
+    "baseDate": {
+      "kind": "notificationDate",
+      "value": "2026-04-02",
+      "span": {
+        "part": "email.body",
+        "start": 96,
+        "end": 106,
+        "text": "2026-04-02"
+      }
+    },
+    "fields": [
+      {
+        "name": "statementOfUsePeriod",
+        "value": "P6M",
+        "span": {
+          "part": "email.body",
+          "start": 135,
+          "end": 149,
+          "text": "six (6) months"
+        }
+      }
+    ],
+    "assetMatch": {
+      "numberKind": "serialNumber",
+      "normalised": "97440535",
+      "span": {
+        "part": "email.subject",
+        "start": 36,
+        "end": 44,
+        "text": "97440535"
+      }
+    },
+    "variant": [
+      "notification-email",
+      "iso-date",
+      "number-gap-noise"
+    ]
+  }
+}

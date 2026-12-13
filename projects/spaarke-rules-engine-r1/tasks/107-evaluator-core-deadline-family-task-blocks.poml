@@ -1,0 +1,120 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task id="107" project="spaarke-rules-engine-r1">
+  <metadata>
+    <title>Evaluator core, `DeadlineFamily` and task blocks</title>
+    <phase>1 Core and US content</phase>
+    <gate>startable after 011, 104, 105 and 106</gate>
+    <status>completed</status>
+    <rigor>FULL</rigor>
+    <rigor-reason>New C# code (the pure evaluator) on the correctness critical path; depends on 4 tasks; modifies code files.</rigor-reason>
+    <model-tier>opus</model-tier>
+    <model-tier-reason>Evaluator correctness: hit policies, tiers and remedies, blocks and closure groups need judgment; it also creates the per-rule-type stubs that 108/109 own (brief: opus/high).</model-tier-reason>
+    <effort>high</effort>
+    <parallel-group>W04a</parallel-group>
+    <parallel-safe>true</parallel-safe>
+    <deps>011, 104, 105, 106</deps>
+    <tags>backend, unit-test</tags>
+    <estimated-effort>12-16 hours</estimated-effort>
+  </metadata>
+
+  <prompt>Implement the pure evaluator: it takes facts, the Action, the compiled rules, calendars, a settings snapshot and an as-of date, and returns a plan. It covers the hit policies Unique, Priority and Collect, `DeadlineFamily` (tiers and remedies, design section 6.2) and task blocks with closure groups `firstCompletes`, `each` and `closedByAction`. It also creates the per-rule-type stub files so that tasks 108 and 109 each edit only their own file (FR-03, FR-04, FR-05).</prompt>
+  <role>SPAARKE .NET developer. Expert in pure, deterministic C# libraries, NodaTime and xUnit. Follow the design, spec and ADRs literally.</role>
+  <goal>`Evaluation/Evaluator.cs`, `EvaluationContext.cs`, `HitPolicies.cs` and `RuleTypes/DeadlineFamilyEvaluator.cs`; stubs `RuleTypes/WatchEvaluator.cs`, `FieldDerivationEvaluator.cs`, `NoticeEvaluator.cs` and `CycleScheduleEvaluator.cs`, each throwing `NotImplementedException("owned by task 108")` (or `109` for CycleSchedule); and tests in `tests/unit/Spaarke.Rules.Tests/Evaluation/` with fixtures in `Evaluation/Fixtures/` and a golden runner over `content/docketing/golden/facts/` (task 011). All under `src/server/shared/Spaarke.Rules/`.</goal>
+
+  <context>
+    <background>Spec FR-01..FR-09 and NFR-01; design section 6. All workstream A tasks use the pure-core rules: no I/O, no clock, no Dataverse, byte-identical output. Tests live in `tests/unit/Spaarke.Rules.Tests/`.</background>
+    <relevant-files>
+      <file role="new">src/server/shared/Spaarke.Rules/Evaluation/Evaluator.cs, EvaluationContext.cs, HitPolicies.cs, RuleTypes/DeadlineFamilyEvaluator.cs</file>
+      <file role="new">src/server/shared/Spaarke.Rules/Evaluation/RuleTypes/WatchEvaluator.cs, FieldDerivationEvaluator.cs, NoticeEvaluator.cs, CycleScheduleEvaluator.cs (stubs)</file>
+      <file role="new">tests/unit/Spaarke.Rules.Tests/Evaluation/ and Evaluation/Fixtures/</file>
+      <file role="canonical-reference">projects/spaarke-rules-engine-r1/design.md sections 6.1, 6.2, 8.2</file>
+      <file role="canonical-reference">content/docketing/golden/facts/ (task 011) and content/docketing/drafts/spike/US/ (task 004 non-final rejection block as the first fixture)</file>
+      <file role="canonical-reference">src/server/shared/Spaarke.Rules/Plans/ and Calendars/ and Validation/ (tasks 106, 104, 105)</file>
+    </relevant-files>
+    <dependencies>
+      <dependency task="011" status="pending">IP fact fixtures (contract 1.2.0).</dependency>
+      <dependency task="104" status="pending">Calendars, roll and the computed/rolled pair.</dependency>
+      <dependency task="105" status="pending">The validator.</dependency>
+      <dependency task="106" status="pending">The plan model.</dependency>
+    </dependencies>
+  </context>
+
+  <constraints>
+    <constraint source="task 104">Scope: calendars, fiction and roll in the evaluator. Map the rule leap-day setting to Dates.LeapDayPolicy; call the fiction and roll steps with an explicit as-of Instant (bitemporal calendars, NFR-05); start the next cycle from the computed (unrolled) date; treat InvalidOperationException from a fiction as a content defect (diagnostic, not crash); handle the OutsideCalendarCoverage roll outcome (no rolled date, never a guess). Calendars/RollReason is structured (calendar, office, skipped days with closures, moved flag): carry it into the plan intent (106 CreateTaskIntent.RollReason is a string today; change it to the structured value or a canonical rendering, keeping IntentId inputs unchanged) and produce the &quot;because ...&quot; clause for Explanation/ (task 112 expects roll argument &quot;forward USPTO 2027.1&quot;; DateTrace gives only &quot;forward&quot;). RV033 (fiction directly after the anchor) contradicts golden case-020 (7-day excess fiction after the period): owner question Q-104-1; do not silently pick, escalate if the evaluator must decide.</constraint>
+    <constraint source="task 112">Scope: roll explanation. Explanation/ renders the roll sentence from data: the roll step Argument is "&lt;mode&gt; &lt;calendar&gt; &lt;version&gt;" and the clause after "because" comes from the roll reason. Task 104's structured RollReason is not rendered yet (106's trace drops it; CreateTaskIntent.RollReason is a string). Carry the structured roll reason through the trace/intent and add the ~40-line RollReason-to-clause helper in Explanation/ with snapshot tests (Explanation/Snapshots; coverage tests fail on orphan or missing snapshots).</constraint>
+    <constraint source="task 106">Scope: building plans. Compute ids with Plans/IntentId.Compute(source.ActionId, rule, kind, memberKey) (the intent kind is part of the hash). Same-kind intents of one member need distinct member keys: OutcomePlan.Validate() refuses a repeated id. Report missing facts and hit-policy conflicts as PlanDiagnostic (MissingFact, HitPolicyConflict); a Task without DueDate fails validation. Fill trace steps with TraceStep.From(DateTraceStep); choose kinds with OutcomeIntentMap.KindOf. Do not add intent kinds (the set is closed).</constraint>
+    <constraint source="task 102">Scope: parameter steps. Resolve a `{op: plus, param: CODE}` step with Model/ParametersDefinition.Resolve(office, date) (office value in force, else ANY, else null; null is a load-time defect, not a silent zero). Convert ParametersPeriod to the date library with DatePeriod.Parse(period.Text). Cycle schedules are Model/ParametersCycleSchedule (all 14 Helios parameters typed); use the one cycle type agreed between 101 and 102 (notes/task-102-content-models.md).</constraint>
+    <constraint source="NFR-01 (ADR-012)">Scope: every file under `src/server/shared/Spaarke.Rules/**`. Pure core: no reference to the Dataverse SDK, `Spaarke.Dataverse`, ASP.NET, `HttpClient`, `System.IO.File`, `DateTime.Now`, `DateTimeOffset.UtcNow` or `Environment`. Time enters only as a NodaTime `LocalDate` or `Instant` argument. The purity ArchTest from task 100 enforces this.</constraint>
+    <constraint source="FR-02 (design section 6.4)">Scope: every file under `src/server/shared/Spaarke.Rules/**`. Dates are NodaTime `LocalDate` with an explicit office time zone. No `DateTime` arithmetic.</constraint>
+    <constraint source="FR-01 / FR-03 (design section 6)">Scope: every file under `src/server/shared/Spaarke.Rules/**`. Determinism: the same inputs give byte-identical output, with no dictionary-order or culture dependence. Use `CultureInfo.InvariantCulture` and ordinal comparers.</constraint>
+    <constraint source="ADR-029 (root CLAUDE.md section 10)">Scope: `Spaarke.Rules.csproj` and `Directory.Packages.props`. NodaTime is the only new package unless an escalation approves another.</constraint>
+    <constraint source="ADR-038">Scope: tests this task adds. Tests go in `tests/unit/Spaarke.Rules.Tests/{Area}/`. Never put them under `tests/unit/domain/**`, which compiles into `Sprk.Bff.Api.Tests.csproj` (project CLAUDE.md gotcha). Reference: `docs/standards/TEST-ARCHITECTURE.md`.</constraint>
+    <constraint source="ADR-012">Scope: `src/server/shared/`. The new shared project is sanctioned by ADR tension row 2 (Spaarke.Rules, Path C). Do not add any other project to the shared set.</constraint>
+    <constraint source="FR-03 (spec U-15)">Scope: the evaluator. Where null-fact semantics are undefined, emit a missing-fact diagnostic and no intent. Never guess and never throw.</constraint>
+    <constraint source="project (task split)">Scope: the four stubs. Each throws `NotImplementedException` naming its owning task (108 or 109), so those tasks edit only their own file.</constraint>
+  </constraints>
+
+  <knowledge>
+    <files>
+      <file>src/server/shared/CLAUDE.md</file>
+      <file>docs/standards/TEST-ARCHITECTURE.md</file>
+      <file>docs/adr/ADR-038-testing-strategy.md</file>
+      <file>.claude/constraints/testing.md</file>
+      <file>.claude/patterns/testing/unit-test-structure.md</file>
+      <file>.claude/patterns/testing/mocking-patterns.md</file>
+      <file>.claude/adr/ADR-012-shared-components.md</file>
+      <file>projects/spaarke-rules-engine-r1/CLAUDE.md</file>
+      <file>projects/spaarke-rules-engine-r1/spec.md</file>
+      <file>projects/spaarke-rules-engine-r1/design.md</file>
+      <file>projects/spaarke-rules-engine-r1/notes/ip-contract-alignment.md</file>
+    </files>
+  </knowledge>
+
+  <steps mode="directional">
+    <step order="1">Write the evaluation context and dispatch by rule type.</step>
+    <step order="2">Write the hit policies Unique, Priority and Collect.</step>
+    <step order="3">Write `DeadlineFamilyEvaluator` with tiers and remedies.</step>
+    <step order="4">Write task blocks and closure groups.</step>
+    <step order="5">Write the four stubs, each naming its owning task.</step>
+    <step order="6">Write the golden tests, starting from the task 004 non-final rejection block, plus the negative cases below.</step>
+    <step order="7">Update TASK-INDEX.md: change this task status cell to `✅ [done]`. The bracketed ASCII token is mandatory; the emoji alone is not greppable. Then run `pwsh scripts/check-task-status-drift.ps1`.</step>
+    <step order="8">If anything deviated from the plan, document it in `projects/spaarke-rules-engine-r1/notes/` (task notes file).</step>
+  </steps>
+
+  <escalation>
+    <trigger>If the task needs I/O, a clock or a Dataverse type inside the core, STOP and escalate (root CLAUDE.md section 6).</trigger>
+    <trigger>If the task needs a package other than NodaTime, STOP and escalate before adding it.</trigger>
+    <trigger>If a golden or edge-case expectation looks legally wrong, record it in the task notes and escalate. Never change the expectation to match the code.</trigger>
+    <trigger>If U-15 (undefined null-fact semantics) blocks a required case, STOP and escalate.</trigger>
+    <trigger>If a hit-policy conflict has no defined resolution, STOP and escalate.</trigger>
+  </escalation>
+
+  <justification>
+    <existing>No evaluator exists in the repo (spec section 1).</existing>
+    <extension>None: the evaluator is pure core code and must be shared with the CLI and tools.</extension>
+    <cost-of-doing-nothing>No deadlines (FR-03 to FR-05): the engine has no evaluation.</cost-of-doing-nothing>
+  </justification>
+
+  <outputs>
+    <output type="code">src/server/shared/Spaarke.Rules/Evaluation/</output>
+    <output type="test">tests/unit/Spaarke.Rules.Tests/Evaluation/</output>
+  </outputs>
+
+  <acceptance-criteria>
+    <criterion testable="true">The non-final rejection fixture yields the expected block of CreateTask intents, with dates and closure groups.</criterion>
+    <criterion testable="true">Negative: a Unique policy with two hits yields a conflict diagnostic and no intents.</criterion>
+    <criterion testable="true">Priority picks the highest-priority hit.</criterion>
+    <criterion testable="true">Collect returns all hits in a stable order.</criterion>
+    <criterion testable="true">Negative: a missing anchor yields a missing-fact diagnostic and no intent, and nothing throws.</criterion>
+    <criterion testable="true">Identical inputs give byte-identical plans.</criterion>
+    <criterion testable="true">The four stubs exist and each names its owning task.</criterion>
+    <criterion testable="true">CORE-COMMON verify: `dotnet build src/server/shared/Spaarke.Rules` exits 0 with 0 warnings, `dotnet test tests/unit/Spaarke.Rules.Tests` exits 0, and the purity ArchTest (`dotnet test tests/Spaarke.ArchTests --filter RulesPurity`) is green.</criterion>
+  </acceptance-criteria>
+
+  <notes>Creates the stubs so that 108 and 109 run in parallel without sharing files. Done 2026-12-08: pure evaluator (Unique/Priority/Collect, DeadlineFamily tiers and remedies, task blocks with firstCompletes/each/closedByAction), four stubs naming 108/109, golden runner (11 fixtures x 8 DeadlineFamily drafts pass; 2 CycleSchedule drafts skipped for 109). Also carries Wave 3a review fixes 1-4 and the OQ-104-1 working decision (RV033 relaxed for excess fictions). Decisions, hand-offs and open questions: notes/task-107-evaluator.md. Not committed (coordinator commits).</notes>
+
+  <execution>
+    <skill>.claude/skills/task-execute/SKILL.md</skill>
+    <protocol>Before starting, load all files listed in &lt;knowledge&gt;&lt;files&gt;. Follow task-execute for the pre-execution checklist.</protocol>
+  </execution>
+</task>

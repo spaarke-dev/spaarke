@@ -1,0 +1,17 @@
+Record the system Action SYS.HAGUE.REFUSAL_PERIOD.LAPSED with the base date 3 May 2027
+Gate: Auto (applied without a person)
+Rule: US-PAT-OA-NONFINAL version 7
+Release: 2027.Q1
+Content hash: sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+Assurance: draft - not counsel-verified (migrated-draft: assembled by the migration tool from legacy rules)
+Effective date used: 30 Nov 2026
+Derivation:
+  1. Start from action.baseDate: 30 Nov 2026 (saved as mailed)
+  2. Add 3 months: 28 Feb 2027
+  3. Roll forward to the next open day of the USPTO 2027.1 calendar: Monday 1 Mar 2027
+Facts read:
+  - action.baseDate = 2026-11-30
+  - asset.parent = (does not apply)
+Sources: 1 authority cited
+  1. 35 U.S.C. 133 (35USC133)
+    Quote: "such period shall not be less than thirty days"

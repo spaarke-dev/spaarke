@@ -1,0 +1,1 @@
+Notify the role DOCKETING in the digest with the template PAT-GRANT-INTERNAL; gate Auto (applied without a person)

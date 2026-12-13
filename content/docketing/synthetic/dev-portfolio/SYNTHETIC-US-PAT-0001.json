@@ -1,0 +1,127 @@
+{
+  "_fixture": {
+    "id": "SYNTHETIC-US-PAT-0001",
+    "covers": ["dev-synthetic-portfolio", "patent", "us-utility-application", "outside-priority-claim", "publication"],
+    "synthetic": true,
+    "description": "SYNTHETIC - NOT A REAL RIGHT. DEV smoke-test portfolio (Rules:Facts:SyntheticPortfolio). US utility application, pending and published, claiming the priority of an outside US provisional. Every id, number and date is invented.",
+    "nullCases": [
+      "dates.grant, registration, designation, expiry and nextRenewal are null: a pending, unregistered application.",
+      "renewal is null: no renewal row (no renewal history, not a missing fact).",
+      "parent is null and parentChain is empty: an original filing with no procedural parent; its priority is an outside link.",
+      "markForm, kindOfMark are null: not applicable to patents."
+    ]
+  },
+  "contractVersion": "1.3.0",
+  "asOf": "2026-12-09T09:00:00Z",
+  "referenceRelease": "ip-ref-synthetic.1",
+  "rightId": "5e7e71c0-0000-4000-8000-000000000101",
+  "ipType": "PATENT",
+  "filingType": {
+    "id": "5e7e71c0-0000-4000-8000-000000000a01",
+    "code": "US-PAT-UTIL",
+    "routeCode": "NATIONAL",
+    "filingKindCode": "ORIGINAL",
+    "subtypeCode": "UTILITY"
+  },
+  "office": {
+    "id": "5e7e71c0-0000-4000-8000-000000000b01",
+    "st3Code": "US",
+    "kind": "NATIONAL",
+    "treaties": ["PCT", "PARIS", "MADRID", "HAGUE"],
+    "oneClassPerApplication": false,
+    "maxClassesPerApplication": null,
+    "oneDesignPerApplication": false
+  },
+  "status": {
+    "lifecycle": "PENDING",
+    "stageCode": "PUBLISHED",
+    "closedReasonCode": null,
+    "closedReasonContinued": null,
+    "st27State": "ACTIVE"
+  },
+  "dates": {
+    "filing": "2026-03-02",
+    "earliestPriority": "2025-03-03",
+    "publication": "2026-09-03",
+    "grant": null,
+    "registration": null,
+    "designation": null,
+    "expiry": null,
+    "nextRenewal": null
+  },
+  "entitySize": "LARGE",
+  "markForm": null,
+  "kindOfMark": null,
+  "language": "en",
+  "claimsCount": 20,
+  "classes": [],
+  "designItems": [],
+  "parent": null,
+  "parentChain": [],
+  "designations": [],
+  "links": [
+    {
+      "linkId": "5e7e71c0-0000-4000-8000-000000000c01",
+      "direction": "OUTGOING",
+      "linkTypeCode": "PRIORITY",
+      "flags": {
+        "affectsTerm": false,
+        "affectsFilingDeadline": true,
+        "inheritsDatesFromParent": false,
+        "renewalHandledAtParent": false
+      },
+      "otherRightId": null,
+      "otherFilingTypeCode": null,
+      "outside": {
+        "officeSt3Code": "US",
+        "applicationNumberNormalised": "SYNTHETIC-US-PROV-0001",
+        "date": "2025-03-03"
+      },
+      "date": "2025-03-03",
+      "claimed": true
+    }
+  ],
+  "parties": {
+    "currentOwnership": [
+      {
+        "ownershipId": "5e7e71c0-0000-4000-8000-000000000d01",
+        "role": "APPLICANT",
+        "partyKind": "ORGANIZATION",
+        "partyId": "5e7e71c0-0000-4000-8000-000000000e01",
+        "share": 1.0,
+        "fromDate": "2026-03-02",
+        "recordedAtOfficeDate": null,
+        "inherited": false
+      }
+    ],
+    "annuityProviderId": null
+  },
+  "family": {
+    "id": "5e7e71c0-0000-4000-8000-000000000201",
+    "firstFilingRightId": "5e7e71c0-0000-4000-8000-000000000101",
+    "earliestPriorityDate": "2025-03-03",
+    "clientId": "5e7e71c0-0000-4000-8000-000000000f01"
+  },
+  "numbers": {
+    "applicationNormalised": "SYNTHETIC-US-PAT-0001",
+    "publicationNormalised": "SYNTHETIC-US-PUB-0001",
+    "registrationNormalised": null,
+    "internationalNormalised": null,
+    "identityNumber": "SYNTHETIC-US-PAT-0001",
+    "identityDiscriminator": "BASE"
+  },
+  "planning": {
+    "approvedByKind": null,
+    "approvedById": null,
+    "approvedOn": null,
+    "filingBatchId": null,
+    "targetFilingDate": null
+  },
+  "renewalInstruction": {
+    "code": "ASK",
+    "source": "DEFAULT",
+    "fromPeriod": null,
+    "serviceStartDate": null
+  },
+  "renewal": null
+}

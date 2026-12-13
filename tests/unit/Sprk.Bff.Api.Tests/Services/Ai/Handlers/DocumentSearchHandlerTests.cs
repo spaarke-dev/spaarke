@@ -1,14 +1,17 @@
 using System.Reflection;
 using System.Text.Json;
 using FluentAssertions;
+using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
 using Moq;
 using Sprk.Bff.Api.Models.Ai.Chat;
+using Sprk.Bff.Api.Models.Ai.SemanticSearch;
 using Sprk.Bff.Api.Services.Ai;
 using Sprk.Bff.Api.Services.Ai.Chat;
 using Sprk.Bff.Api.Services.Ai.Handlers;
+using Sprk.Bff.Api.Tests.Seam.Ai.Convergence;
 using Xunit;
 
 namespace Sprk.Bff.Api.Tests.Services.Ai.Handlers;
@@ -22,7 +25,9 @@ namespace Sprk.Bff.Api.Tests.Services.Ai.Handlers;
 /// Covers: 4-point contract; 2-method dispatch via sprk_configuration.method discriminator
 /// (SearchDocuments / SearchDiscovery); chat + playbook execution paths; Wave 7b metadata
 /// plumbing (citations + widget envelopes for both methods); ChatKnowledgeScope filter
-/// (RagKnowledgeSourceIds for SearchDocuments; ParentEntity scoping for SearchDiscovery);
+/// (RagKnowledgeSourceIds for SearchDocuments; host scope for SearchDiscovery, which since consolidation-r1 task 050
+/// answers through SemanticSearchAuthorizationFilter.SearchDocumentsAsCallerAsync over the shared
+/// <see cref="DocumentSearchWorld"/>: real AuthorizationService, real trim, simulated index and Dataverse wire);
 /// ADR-015 telemetry hygiene (no query content at Information level; query content allowed
 /// at Debug level only — sentinel scan still enforces no excerpt content anywhere);
 /// tenantId enforcement (ADR-014); IRagService failure → ToolResult.Error; cancellation;
@@ -49,7 +54,10 @@ public sealed class DocumentSearchHandlerTests : TypedToolHandlerTestFixture
     private DocumentSearchHandler CreateHandler() => new(
         _ragServiceMock.Object,
         PermitAllRetrievalAccessTrim.Instance,
+        new HttpContextAccessor(),
         CreateLogger<DocumentSearchHandler>());
+
+    private const string Filed = "indemnity cap";
 
     private static AnalysisTool BuildDocumentSearchTool(string method) =>
         BuildAnalysisTool(
@@ -358,129 +366,214 @@ public sealed class DocumentSearchHandlerTests : TypedToolHandlerTestFixture
     }
 
     // ═════════════════════════════════════════════════════════════════════════════
-    // ExecuteChatAsync — SearchDiscovery: citations + widget (isDiscovery=true) + scope
+    // ExecuteChatAsync — SearchDiscovery (task 050: the shared as-caller document search)
     // ═════════════════════════════════════════════════════════════════════════════
 
     [Fact]
-    public async Task ExecuteChatAsync_SearchDiscovery_ReturnsCitationsAndWidget()
+    public async Task ExecuteChatAsync_SearchDiscovery_ReturnsDocumentCitationsAndWidget()
     {
-        var response = BuildRagResponse(
-            ("d-1", "Brief.pdf", "Discovery excerpt one."),
-            ("d-2", "Memo.pdf", "Discovery excerpt two."));
+        await using var world = DocumentSearchWorld.For(DocumentSearchParityTests.CallerProfile.InternalAll);
 
-        _ragServiceMock
-            .Setup(s => s.SearchAsync(It.IsAny<string>(), It.IsAny<RagSearchOptions>(), It.IsAny<CancellationToken>()))
-            .ReturnsAsync(response);
-
-        var handler = CreateHandler();
-        var ctx = BuildChatInvocationContext(toolArgumentsJson: "{\"query\":\"merger\"}");
-        var tool = BuildDocumentSearchTool("SearchDiscovery");
-
-        var result = await handler.ExecuteChatAsync(ctx, tool, CancellationToken.None);
+        var result = await world.Handler(CreateLogger<DocumentSearchHandler>())
+            .ExecuteChatAsync(world.Chat("{\"query\":\"indemnity cap\"}"), BuildDocumentSearchTool("SearchDiscovery"), CancellationToken.None);
 
         result.Success.Should().BeTrue();
-        result.Metadata.Should().ContainKey(ToolResultMetadataKeys.Citations);
-        result.Metadata!.Should().ContainKey(ToolResultMetadataKeys.Widget);
+        var expected = new[] { DocumentSearchParityTests.D1, DocumentSearchParityTests.D3, DocumentSearchParityTests.D2, DocumentSearchParityTests.D4, DocumentSearchParityTests.D6 }
+            .Select(d => d.ToString("D")).ToArray();
 
-        var widget = result.Metadata![ToolResultMetadataKeys.Widget] as ToolResultWidget;
-        widget.Should().NotBeNull();
-        widget!.PaneType.Should().Be("output_pane");
+        var citations = (ToolResultCitation[])result.Metadata![ToolResultMetadataKeys.Citations]!;
+        citations.Select(c => c.ChunkId).Should().Equal(expected, because: "a discovery hit is a document, so the citation key is its id");
+        citations.Should().OnlyContain(c => !c.Excerpt!.Contains('<'), "highlight markup is removed");
+
+        var widget = (ToolResultWidget)result.Metadata![ToolResultMetadataKeys.Widget]!;
+        widget.PaneType.Should().Be("output_pane");
         widget.WidgetType.Should().Be("SearchResults");
+        var data = JsonSerializer.SerializeToElement(widget.Data);
+        data.GetProperty("isDiscovery").GetBoolean().Should().BeTrue();
+        var items = data.GetProperty("results").EnumerateArray().ToArray();
+        items.Select(i => i.GetProperty("id").GetString()).Should().Equal(expected);
+        items.Should().OnlyContain(i => i.GetProperty("score").GetDouble() >= 0 && i.GetProperty("score").GetDouble() <= 1);
+        items.Should().OnlyContain(i => !string.IsNullOrEmpty(i.GetProperty("title").GetString()));
+        JsonSerializer.Serialize(result.Metadata).Should().NotContain("drive-").And.NotContain("item-", "SPE pointers are stripped by the shared method");
+
+        var payload = result.GetData<DocumentSearchHandler.DocumentSearchPayload>()!;
+        payload.Method.Should().Be("SearchDiscovery");
+        payload.ResultCount.Should().Be(5);
+        payload.TotalCount.Should().Be(5, "no index total is exposed (#1533)");
+        payload.Content.Should().Contain("Document ID: " + expected[0]).And.Contain("[5]");
     }
 
     [Fact]
-    public async Task ExecuteChatAsync_SearchDiscovery_AppliesDiscoveryMinScore()
+    public async Task ExecuteChatAsync_SearchDiscovery_MatterHost_IsScopeEntity_WithTheCanonicalId()
     {
-        // SearchDiscovery uses MinScore = 0.5 (wider net than SearchDocuments' default 0.7).
-        RagSearchOptions? capturedOptions = null;
-        _ragServiceMock
-            .Setup(s => s.SearchAsync(It.IsAny<string>(), It.IsAny<RagSearchOptions>(), It.IsAny<CancellationToken>()))
-            .Callback<string, RagSearchOptions, CancellationToken>((_, opts, _) => capturedOptions = opts)
-            .ReturnsAsync(BuildRagResponse(("d1", "D.pdf", "x")));
+        await using var world = DocumentSearchWorld.For(DocumentSearchParityTests.CallerProfile.InternalAll);
+        var host = "{" + DocumentSearchParityTests.MatterA.ToString().ToUpperInvariant() + "}";
+        // scope=entity passes the index total through (less the rows the trim removed); here it counts 7 matches beyond the page.
+        world.IndexTotalExtra = 7;
 
-        var handler = CreateHandler();
-        var ctx = BuildChatInvocationContext(toolArgumentsJson: "{\"query\":\"explore\"}");
-        var tool = BuildDocumentSearchTool("SearchDiscovery");
+        var result = await world.Handler().ExecuteChatAsync(
+            world.Chat("{\"query\":\"indemnity cap\"}", "sprk_matter", host), BuildDocumentSearchTool("SearchDiscovery"), CancellationToken.None);
 
-        await handler.ExecuteChatAsync(ctx, tool, CancellationToken.None);
+        var sent = world.NewRequests.Should().ContainSingle().Subject;
+        sent.Scope.Should().Be(SearchScope.Entity);
+        sent.EntityType.Should().Be("matter");
+        sent.EntityId.Should().Be(DocumentSearchParityTests.MatterA.ToString("D"));
+        sent.Options!.Limit.Should().Be(10, because: "the default discovery topK is 10");
+        world.Access.Calls.Should().Contain(c => c.Id == DocumentSearchParityTests.MatterA, "the host's Read is checked as the caller");
 
-        capturedOptions!.MinScore.Should().BeApproximately(0.5f, 0.001f,
-            because: "SearchDiscovery casts a wider net than SearchDocuments via lower MinScore");
+        // #1533: the index total counts documents beyond the page, secure ones included; only the rows shown are counted.
+        var payload = result.GetData<DocumentSearchHandler.DocumentSearchPayload>()!;
+        var shown = new[] { DocumentSearchParityTests.D1, DocumentSearchParityTests.D2, DocumentSearchParityTests.D6 };
+        ((ToolResultCitation[])result.Metadata![ToolResultMetadataKeys.Citations]!).Select(c => c.ChunkId)
+            .Should().Equal(shown.Select(d => d.ToString("D")));
+        payload.ResultCount.Should().Be(shown.Length);
+        payload.TotalCount.Should().Be(shown.Length, "the index total (here 7 more) is never exposed (#1533)");
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("sprk_workassignment")]
+    [InlineData("sprk_document")]
+    [InlineData("sprk_analysisoutput")]
+    public async Task ExecuteChatAsync_SearchDiscovery_NoOrUnboundHost_IsScopeAll(string? hostType)
+    {
+        await using var world = DocumentSearchWorld.For(DocumentSearchParityTests.CallerProfile.InternalAll);
+
+        var result = await world.Handler().ExecuteChatAsync(
+            world.Chat("{\"query\":\"indemnity cap\"}", hostType, hostType is null ? null : Guid.NewGuid().ToString()),
+            BuildDocumentSearchTool("SearchDiscovery"), CancellationToken.None);
+
+        result.Success.Should().BeTrue();
+        var sent = world.NewRequests.Should().ContainSingle().Subject;
+        sent.Scope.Should().Be(SearchScope.All);
+        sent.EntityType.Should().BeNull();
+        sent.EntityId.Should().BeNull();
+        sent.Options!.Limit.Should().Be(30, because: "scope=all reads the shared method's 3x candidate pool for a page of 10");
+    }
+
+    [Theory]
+    [InlineData(50, 20)]
+    [InlineData(0, 1)]
+    [InlineData(3, 3)]
+    public async Task ExecuteChatAsync_SearchDiscovery_TopK_IsClampedToOneToTwenty(int topK, int expectedLimit)
+    {
+        await using var world = DocumentSearchWorld.For(DocumentSearchParityTests.CallerProfile.InternalAll);
+
+        await world.Handler().ExecuteChatAsync(
+            world.Chat($"{{\"query\":\"indemnity cap\",\"topK\":{topK}}}", "sprk_matter", DocumentSearchParityTests.MatterA.ToString()),
+            BuildDocumentSearchTool("SearchDiscovery"), CancellationToken.None);
+
+        world.NewRequests.Single().Options!.Limit.Should().Be(expectedLimit);
     }
 
     [Fact]
-    public async Task ExecuteChatAsync_SearchDiscovery_ForwardsParentEntity_FromKnowledgeScope()
+    public async Task ExecuteChatAsync_SearchDiscovery_HostTheCallerCannotRead_ReturnsTheDenialReason()
     {
-        // When the chat session is host-context-bound, ChatKnowledgeScope carries the
-        // parent entity type+id. SearchDiscovery scopes to that entity rather than tenant-wide.
-        RagSearchOptions? capturedOptions = null;
-        _ragServiceMock
-            .Setup(s => s.SearchAsync(It.IsAny<string>(), It.IsAny<RagSearchOptions>(), It.IsAny<CancellationToken>()))
-            .Callback<string, RagSearchOptions, CancellationToken>((_, opts, _) => capturedOptions = opts)
-            .ReturnsAsync(BuildRagResponse(("d1", "D.pdf", "x")));
+        await using var world = DocumentSearchWorld.For(DocumentSearchParityTests.CallerProfile.InternalPartial);
 
-        var handler = CreateHandler();
-        var baseCtx = BuildChatInvocationContext(toolArgumentsJson: "{\"query\":\"explore\"}");
-        var matterEntityId = Guid.NewGuid().ToString();
-        var ctx = baseCtx with
-        {
-            KnowledgeScope = new ChatKnowledgeScope(
-                RagKnowledgeSourceIds: Array.Empty<string>(),
-                InlineContent: null,
-                SkillInstructions: null,
-                ActiveDocumentId: null,
-                ParentEntityType: "sprk_matter",
-                ParentEntityId: matterEntityId)
-        };
-        var tool = BuildDocumentSearchTool("SearchDiscovery");
+        var result = await world.Handler(CreateLogger<DocumentSearchHandler>()).ExecuteChatAsync(
+            world.Chat("{\"query\":\"indemnity cap\"}", "sprk_matter", DocumentSearchParityTests.MatterB.ToString()),
+            BuildDocumentSearchTool("SearchDiscovery"), CancellationToken.None);
 
-        await handler.ExecuteChatAsync(ctx, tool, CancellationToken.None);
+        result.Success.Should().BeFalse();
+        result.ErrorCode.Should().Be(SearchErrorCodes.EntityAccessDenied);
+        result.ErrorMessage.Should().Be("You do not have access to this record.");
+        result.Metadata.Should().BeNull("a refusal carries no citation and no widget");
+        world.NewRequests.Should().BeEmpty("nothing is searched for a host the caller cannot read");
+        AssertTelemetryRespectsAdr015("indemnity cap");
+    }
 
-        // Task 176 (verifier F2): the filter carries the type the index STORES ("matter"); "sprk_matter" matched no
-        // chunk, so this assertion used to pin a search that always returned nothing.
-        capturedOptions!.ParentEntityType.Should().Be("matter");
-        capturedOptions.ParentEntityId.Should().Be(matterEntityId,
-            because: "R6 Wave 8: SearchDiscovery scopes to the playbook's host-context parent entity when set");
+    [Theory]
+    [InlineData(1001)]
+    [InlineData(5000)]
+    public async Task ExecuteChatAsync_SearchDiscovery_OverLongQuery_IsAValidationError_NotASearch(int length)
+    {
+        await using var world = DocumentSearchWorld.For(DocumentSearchParityTests.CallerProfile.InternalAll);
+
+        var result = await world.Handler().ExecuteChatAsync(
+            world.Chat(JsonSerializer.Serialize(new { query = new string('q', length) })), BuildDocumentSearchTool("SearchDiscovery"), CancellationToken.None);
+
+        result.Success.Should().BeFalse();
+        result.ErrorCode.Should().Be(ToolErrorCodes.ValidationFailed);
+        result.ErrorMessage.Should().Contain("1000");
+        world.NewRequests.Should().BeEmpty();
+    }
+
+    [Theory]
+    [InlineData("{\"query\":\"   \"}")]
+    [InlineData("{\"query\":\"\"}")]
+    [InlineData("{}")]
+    public async Task ExecuteChatAsync_SearchDiscovery_EmptyQuery_IsAValidationError_NotASearch(string arguments)
+    {
+        await using var world = DocumentSearchWorld.For(DocumentSearchParityTests.CallerProfile.InternalAll);
+
+        var result = await world.Handler().ExecuteChatAsync(world.Chat(arguments), BuildDocumentSearchTool("SearchDiscovery"), CancellationToken.None);
+
+        result.Success.Should().BeFalse();
+        result.ErrorCode.Should().Be(ToolErrorCodes.ValidationFailed);
+        world.NewRequests.Should().BeEmpty();
     }
 
     [Fact]
-    public async Task ExecuteChatAsync_SearchDiscovery_NoHostContext_StaysTenantWide()
+    public async Task ExecuteChatAsync_SearchDiscovery_ShortPageWithWithheldRows_SaysTheResultsMayBeIncomplete()
     {
-        RagSearchOptions? capturedOptions = null;
-        _ragServiceMock
-            .Setup(s => s.SearchAsync(It.IsAny<string>(), It.IsAny<RagSearchOptions>(), It.IsAny<CancellationToken>()))
-            .Callback<string, RagSearchOptions, CancellationToken>((_, opts, _) => capturedOptions = opts)
-            .ReturnsAsync(BuildRagResponse(("d1", "D.pdf", "x")));
+        // No parent readable, a page of 1: the 3-row candidate pool comes back full and every row is withheld → PARTIAL_RESULTS.
+        await using var world = DocumentSearchWorld.For(DocumentSearchParityTests.CallerProfile.NoAccess);
 
-        var handler = CreateHandler();
-        var ctx = BuildChatInvocationContext(toolArgumentsJson: "{\"query\":\"x\"}");
-        var tool = BuildDocumentSearchTool("SearchDiscovery");
+        var result = await world.Handler().ExecuteChatAsync(
+            world.Chat("{\"query\":\"indemnity cap\",\"topK\":1}"), BuildDocumentSearchTool("SearchDiscovery"), CancellationToken.None);
 
-        await handler.ExecuteChatAsync(ctx, tool, CancellationToken.None);
-
-        capturedOptions!.ParentEntityType.Should().BeNull();
-        capturedOptions.ParentEntityId.Should().BeNull(
-            because: "standalone chat (no host context) keeps discovery tenant-wide");
+        result.Success.Should().BeTrue();
+        var payload = result.GetData<DocumentSearchHandler.DocumentSearchPayload>()!;
+        payload.ResultCount.Should().Be(0);
+        payload.Message.Should().Contain("may be missing");
     }
 
     [Fact]
-    public async Task ExecuteChatAsync_SearchDiscovery_DefaultTopK_IsTen()
+    public async Task ExecuteAsync_PlaybookContext_SearchDiscovery_RunsAsTheRunPrincipal_NoWidget()
     {
-        RagSearchOptions? capturedOptions = null;
-        _ragServiceMock
-            .Setup(s => s.SearchAsync(It.IsAny<string>(), It.IsAny<RagSearchOptions>(), It.IsAny<CancellationToken>()))
-            .Callback<string, RagSearchOptions, CancellationToken>((_, opts, _) => capturedOptions = opts)
-            .ReturnsAsync(BuildRagResponse(("d1", "D.pdf", "x")));
+        await using var world = DocumentSearchWorld.For(DocumentSearchParityTests.CallerProfile.InternalPartial);
+        var tool = BuildAnalysisTool(
+            handlerClass: nameof(DocumentSearchHandler),
+            configuration: JsonSerializer.Serialize(new { method = "SearchDiscovery", query = Filed }));
+        var context = BuildToolExecutionContext() with { CallerObjectId = DocumentSearchWorld.CallerOid };
 
-        var handler = CreateHandler();
-        var ctx = BuildChatInvocationContext(toolArgumentsJson: "{\"query\":\"x\"}");
-        var tool = BuildDocumentSearchTool("SearchDiscovery");
+        var result = await world.Handler().ExecuteAsync(context, tool, CancellationToken.None);
 
-        await handler.ExecuteChatAsync(ctx, tool, CancellationToken.None);
+        result.Success.Should().BeTrue();
+        ((ToolResultCitation[])result.Metadata![ToolResultMetadataKeys.Citations]!).Select(c => c.ChunkId)
+            .Should().Equal(new[] { DocumentSearchParityTests.D1, DocumentSearchParityTests.D4, DocumentSearchParityTests.D6 }.Select(d => d.ToString("D")));
+        result.Metadata.Should().NotContainKey(ToolResultMetadataKeys.Widget);
+    }
 
-        // Task 176: the page size is still 10; the index is asked for the 2x candidate pool the access trim cuts back to it.
-        capturedOptions!.TopK.Should().Be(Sprk.Bff.Api.Services.Ai.PublicContracts.RetrievalAccessTrim.CandidatePoolSize(10),
-            because: "SearchDiscovery default topK is 10 (matches legacy DocumentSearch chat-tools), drawn from a 2x pool");
+    [Fact]
+    public async Task ExecuteAsync_PlaybookContext_SearchDiscovery_WithNoRunPrincipal_IsWithheld_WithoutASearch()
+    {
+        await using var world = DocumentSearchWorld.For(DocumentSearchParityTests.CallerProfile.InternalAll);
+        var tool = BuildAnalysisTool(
+            handlerClass: nameof(DocumentSearchHandler),
+            configuration: JsonSerializer.Serialize(new { method = "SearchDiscovery", query = Filed }));
+        var context = BuildToolExecutionContext() with { CallerObjectId = null };
+
+        var result = await world.Handler().ExecuteAsync(context, tool, CancellationToken.None);
+
+        result.Success.Should().BeTrue();
+        result.GetData<DocumentSearchHandler.DocumentSearchPayload>()!.Message.Should().Contain("withheld");
+        world.NewRequests.Should().BeEmpty();
+        world.OldRequests.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task ExecuteChatAsync_SearchDiscovery_SharedMethodThrows_IsAnInternalError()
+    {
+        await using var world = DocumentSearchWorld.For(DocumentSearchParityTests.CallerProfile.InternalAll);
+
+        // A query no index page answers: the simulated index throws, as a failing index would.
+        var result = await world.Handler().ExecuteChatAsync(
+            world.Chat("{\"query\":\"no such page\"}"), BuildDocumentSearchTool("SearchDiscovery"), CancellationToken.None);
+
+        result.Success.Should().BeFalse();
+        result.ErrorCode.Should().Be(ToolErrorCodes.InternalError);
     }
 
     // ═════════════════════════════════════════════════════════════════════════════
@@ -509,24 +602,13 @@ public sealed class DocumentSearchHandlerTests : TypedToolHandlerTestFixture
     }
 
     [Fact]
-    public async Task ExecuteChatAsync_SearchDiscovery_PassesTenantIdToRagService()
+    public async Task ExecuteChatAsync_SearchDiscovery_SearchesTheTenantOfTheCallersToken()
     {
-        RagSearchOptions? capturedOptions = null;
-        _ragServiceMock
-            .Setup(s => s.SearchAsync(It.IsAny<string>(), It.IsAny<RagSearchOptions>(), It.IsAny<CancellationToken>()))
-            .Callback<string, RagSearchOptions, CancellationToken>((_, opts, _) => capturedOptions = opts)
-            .ReturnsAsync(BuildRagResponse(("c", "D.pdf", "x")));
+        await using var world = DocumentSearchWorld.For(DocumentSearchParityTests.CallerProfile.InternalAll);
 
-        var handler = CreateHandler();
-        var ctx = BuildChatInvocationContext(
-            toolArgumentsJson: "{\"query\":\"x\"}",
-            tenantId: "tenant-special-2");
-        var tool = BuildDocumentSearchTool("SearchDiscovery");
+        await world.Handler().ExecuteChatAsync(world.Chat("{\"query\":\"indemnity cap\"}"), BuildDocumentSearchTool("SearchDiscovery"), CancellationToken.None);
 
-        await handler.ExecuteChatAsync(ctx, tool, CancellationToken.None);
-
-        capturedOptions!.TenantId.Should().Be("tenant-special-2",
-            because: "ADR-014: tenant scoping must be enforced on every IRagService call (discovery path too)");
+        world.NewTenants.Should().Equal(DocumentSearchWorld.TenantId);
     }
 
     // ═════════════════════════════════════════════════════════════════════════════
@@ -657,21 +739,19 @@ public sealed class DocumentSearchHandlerTests : TypedToolHandlerTestFixture
     }
 
     [Fact]
-    public async Task Telemetry_RespectsAdr015_SearchDiscovery_DoesNotLogExcerptContent()
+    public async Task Telemetry_RespectsAdr015_SearchDiscovery_DoesNotLogQueryOrExcerptOrNames()
     {
-        const string secretExcerpt = "EXCERPT-WITH-CONFIDENTIAL-CASE-NAME-SmithVJonesCase-DocketX";
+        const string secretQuery = "QUERY-CONTAINING-CLIENT-NAME-SmithVJonesCase-DocketX";
+        await using var world = DocumentSearchWorld.For(DocumentSearchParityTests.CallerProfile.InternalAll);
+        world.ExtraPages[secretQuery] = DocumentSearchParityTests.IndexPages[Filed];
 
-        _ragServiceMock
-            .Setup(s => s.SearchAsync(It.IsAny<string>(), It.IsAny<RagSearchOptions>(), It.IsAny<CancellationToken>()))
-            .ReturnsAsync(BuildRagResponse(("c1", "Brief.pdf", secretExcerpt)));
+        var result = await world.Handler(CreateLogger<DocumentSearchHandler>()).ExecuteChatAsync(
+            world.Chat(JsonSerializer.Serialize(new { query = secretQuery })), BuildDocumentSearchTool("SearchDiscovery"), CancellationToken.None);
 
-        var handler = CreateHandler();
-        var ctx = BuildChatInvocationContext(toolArgumentsJson: "{\"query\":\"benign\"}");
-        var tool = BuildDocumentSearchTool("SearchDiscovery");
-
-        await handler.ExecuteChatAsync(ctx, tool, CancellationToken.None);
-
-        AssertTelemetryRespectsAdr015(secretExcerpt);
+        result.Success.Should().BeTrue();
+        AssertTelemetryRespectsAdr015(secretQuery);
+        AssertTelemetryRespectsAdr015("Synthetic");
+        AssertTelemetryRespectsAdr015("Document d05");
     }
 
     [Fact]

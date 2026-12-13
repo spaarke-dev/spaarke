@@ -1,0 +1,92 @@
+{
+  "schemaVersion": "1.0",
+  "id": "NTC-TM-ABN-003",
+  "synthetic": true,
+  "channel": "email",
+  "email": {
+    "from": "Linnea Arkwright-Sosa <linnea@pcd-ip.example>",
+    "to": [
+      "docketing@pcd-ip.example"
+    ],
+    "sentAt": "2026-06-26T15:11:00Z",
+    "subject": "FW: Abandonment Notice - Failure to Respond - Serial 97/499,936",
+    "body": "FYI\n\nForwarding for docketing, please process.\n\nLinnea Arkwright-Sosa\nPennywhistle Cray & Dunmore PC\n\n---------- Forwarded message ----------\nFrom: USPTO Trademark Notices <no-reply@tmnotices.uspto.example>\nDate: June 26, 2026\nSubject: Official communication\n\nUnited States Patent and Trademark Office\nAbandonment Notice - Failure to Respond\nSerial Number: 97/499,936\nMark: CALDERWICK\nIssue Date: June 23, 2026\nApplicant: Oakhallow Robotics Corporation\nAttorney Docket No.: TSM-9761\n\nNotice of Abandonment\n\nThe application is abandoned because of failure to file a timely response issued on December 29, 2025. A petition to revive may be filed if the delay was unintentional, within two months of the issue date of this notice.\n\nGoods and services: Class 5: dietary supplements.\n\nTrademark examining attorneys communicate by electronic mail; replies are filed through the electronic system."
+  },
+  "label": {
+    "kind": "positive",
+    "actionTypeCode": "US.TM.ABANDONED.NOTICE",
+    "ipType": "TRADEMARK",
+    "office": "US",
+    "recognition": {
+      "expected": "titlePhrase",
+      "signals": [
+        {
+          "kind": "titlePhrase",
+          "value": "Abandonment Notice - Failure to Respond",
+          "span": {
+            "part": "email.subject",
+            "start": 4,
+            "end": 43,
+            "text": "Abandonment Notice - Failure to Respond"
+          }
+        }
+      ]
+    },
+    "baseDate": {
+      "kind": "notificationDate",
+      "value": "2026-06-23",
+      "span": {
+        "part": "email.body",
+        "start": 397,
+        "end": 410,
+        "text": "June 23, 2026"
+      }
+    },
+    "fields": [
+      {
+        "name": "referencedActionDate",
+        "value": "2025-12-29",
+        "span": {
+          "part": "email.body",
+          "start": 591,
+          "end": 608,
+          "text": "December 29, 2025"
+        }
+      },
+      {
+        "name": "abandonmentReason",
+        "value": "NO_REPLY",
+        "span": {
+          "part": "email.body",
+          "start": 547,
+          "end": 580,
+          "text": "failure to file a timely response"
+        }
+      },
+      {
+        "name": "markText",
+        "value": "CALDERWICK",
+        "span": {
+          "part": "email.body",
+          "start": 374,
+          "end": 384,
+          "text": "CALDERWICK"
+        }
+      }
+    ],
+    "assetMatch": {
+      "numberKind": "serialNumber",
+      "normalised": "97499936",
+      "span": {
+        "part": "email.subject",
+        "start": 53,
+        "end": 63,
+        "text": "97/499,936"
+      }
+    },
+    "variant": [
+      "forwarded-paste",
+      "title-only"
+    ]
+  }
+}

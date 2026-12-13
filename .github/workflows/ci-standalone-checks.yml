@@ -512,8 +512,9 @@ jobs:
           if ($r.FailedCount -gt 0 -or $r.TotalCount -eq 0) { exit 1 }
 
       # The mutation-nightly verdict (scripts/ci/summarize-mutation-report.py): only mutants on changed lines count,
-      # an unreadable diff fails closed (#1821). Temp git repos, no network.
-      - name: Mutation summary controls (unittest)
+      # an unreadable diff fails closed (#1821). Temp git repos, no network. Also the fix-status column of the
+      # pinned dashboard (scripts/ci/render-issues-dashboard.py, #1820): pure functions, no network.
+      - name: scripts/ci controls (unittest)
         run: python3 -m unittest discover -s scripts/ci/tests -v
 
   # --------------------------------------------------------------------------
@@ -644,7 +645,7 @@ jobs:
         shell: pwsh
         run: python -m unittest discover -s scripts/quality/tests -v
 
-      # Remove-WorktreeSafe / Clean-AgentWorktrees (G-20, G-25) and the external SPA deploy-ref guard (G-28).
+      # Remove-WorktreeSafe / Clean-AgentWorktrees (G-20, G-25), Clean-DevMachine and the external SPA deploy-ref guard (G-28).
       - name: Script guards (Pester)
         shell: pwsh
         run: |
@@ -652,7 +653,7 @@ jobs:
           # installed the newest; Pester 6.2.0 fails these files at load on at least one dev machine.)
           Install-Module Pester -RequiredVersion 5.7.1 -Scope CurrentUser -Force -SkipPublisherCheck
           Import-Module Pester -RequiredVersion 5.7.1
-          $r = Invoke-Pester -Path tests/scripts/Remove-WorktreeSafe.Tests.ps1, tests/scripts/Clean-AgentWorktrees.Tests.ps1, tests/scripts/Assert-SpaDeployRef.Tests.ps1 -Output Detailed -PassThru
+          $r = Invoke-Pester -Path tests/scripts/Remove-WorktreeSafe.Tests.ps1, tests/scripts/Clean-AgentWorktrees.Tests.ps1, tests/scripts/Clean-DevMachine.Tests.ps1, tests/scripts/Assert-SpaDeployRef.Tests.ps1 -Output Detailed -PassThru
           if ($r.FailedCount -gt 0 -or $r.TotalCount -eq 0) { exit 1 }
 
   # --------------------------------------------------------------------------

@@ -1,0 +1,115 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task id="002" project="spaarke-rules-engine-r1">
+  <metadata>
+    <title>Date edge-case golden corpus (38 + extensions)</title>
+    <phase>0 Spikes and sizing (FR-40)</phase>
+    <gate>startable</gate>
+    <status>completed</status>
+    <rigor>STANDARD</rigor>
+    <rigor-reason>Creates many new fixture files (check outputs) and carries explicit acceptance; test content, no product code.</rigor-reason>
+    <model-tier>opus</model-tier>
+    <model-tier-reason>Date edge cases are high-judgment legal content; the expected dates are the contract for tasks 103, 104 and 113 (brief: opus/high).</model-tier-reason>
+    <effort>high</effort>
+    <parallel-group>W01a</parallel-group>
+    <parallel-safe>true</parallel-safe>
+    <deps>none</deps>
+    <tags>testing, unit-test</tags>
+    <estimated-effort>6-8 hours</estimated-effort>
+  </metadata>
+
+  <prompt>Turn the 38 date edge cases in `notes/research-rules-ai-ipdata-2026-12.md` section 3.3, plus the R5/R6 extensions and the 2020-10-02 regression case, into machine-readable golden cases (FR-02, FR-40).</prompt>
+  <role>SPAARKE legal-date test engineer. Expert in patent and trademark deadline computation and golden-file test design. Never bend an expectation to fit code.</role>
+  <goal>`content/docketing/golden/golden-case-v1.schema.json` (owned by this task) and at least 41 files `content/docketing/golden/date-edge-cases/case-NNN.json`, each stating its inputs, its expected computed date and rolled date, and its legal source. Fixture calendars live in `date-edge-cases/calendars/*.json`, with a `README.md` beside them. The cases are the contract for tasks 103, 104 and 113.</goal>
+
+  <context>
+    <background>Spec FR-02, FR-40; the research note section 3.3 (cases 1 to 38, including 17-18 EUIPO and 38, the org-rule scope clash); the legacy review section 4 step 10 (the 2020-10-02 regression) and the R5/R6 gap ids.</background>
+    <relevant-files>
+      <file role="output">content/docketing/golden/golden-case-v1.schema.json</file>
+      <file role="output">content/docketing/golden/date-edge-cases/case-NNN.json (one file per case)</file>
+      <file role="output">content/docketing/golden/date-edge-cases/calendars/*.json (minimal fixture calendars)</file>
+      <file role="output">content/docketing/golden/date-edge-cases/README.md</file>
+      <file role="canonical-reference">projects/spaarke-rules-engine-r1/notes/research-rules-ai-ipdata-2026-12.md section 3.3</file>
+      <file role="canonical-reference">projects/spaarke-rules-engine-r1/notes/review-legacy-rules-2026-12.md section 4 step 10 and the R5/R6 gap ids</file>
+    </relevant-files>
+    <dependencies>
+      <dependency task="none" status="complete">Independent: no task dependencies.</dependency>
+    </dependencies>
+  </context>
+
+  <constraints>
+    <constraint source="project (owner directive, spec A1)">Scope: every file under `content/docketing/**`. Every migrated or Helios-derived artifact carries `assurance: "migrated-draft"` or `"helios-draft"` and renders as "draft - not counsel-verified". Nothing is ever labelled `verified` in R1.</constraint>
+    <constraint source="project (design section 12.1)">Scope: rule content. A closure group inferred by migration ships in `confirm` mode until a reviewer marks it reviewed.</constraint>
+    <constraint source="project (owner directive, project CLAUDE.md section 6)">Scope: every reader of legacy data. Raw legacy data stays outside the repo at `C:\code_files\spaarke-rules-legacy-data\legacy-json\`; only generated draft rule JSON and reports go into the repo. Never open, read, list the contents of or load any file whose name starts with `tblAppToken`, `tblUserInfo` or `Sessions`, including the `*_dss_tracking.json` files present in that folder.</constraint>
+    <constraint source="ADR-015">Scope: content, fixtures and reports. No client names, matter numbers or personal data.</constraint>
+    <constraint source="project (design section 6.7)">Scope: all rule content. Identity is by code, never by label: catalog codes, office document codes and form numbers.</constraint>
+    <constraint source="FR-02">Scope: every case file. Each case carries `source` (statute, rule or MPEP/TMEP section), `expected.computed` and `expected.rolled`.</constraint>
+    <constraint source="FR-02">Scope: cases that need a construct reserved in v1. Mark them `status: "reserved"`; never drop them.</constraint>
+    <constraint source="project (spec phasing)">Scope: case 38 (R2 org-rule scope clash). Mark it `phase: 3` and keep it.</constraint>
+  </constraints>
+
+  <knowledge>
+    <files>
+      <file>projects/spaarke-rules-engine-r1/CLAUDE.md</file>
+      <file>projects/spaarke-rules-engine-r1/spec.md</file>
+      <file>projects/spaarke-rules-engine-r1/design.md</file>
+      <file>.claude/constraints/testing.md</file>
+      <file>.claude/patterns/testing/unit-test-structure.md</file>
+      <file>.claude/patterns/testing/mocking-patterns.md</file>
+      <file>docs/adr/ADR-038-testing-strategy.md</file>
+      <file>projects/spaarke-rules-engine-r1/notes/research-rules-ai-ipdata-2026-12.md</file>
+      <file>projects/spaarke-rules-engine-r1/notes/review-legacy-rules-2026-12.md</file>
+    </files>
+  </knowledge>
+
+  <steps mode="prescriptive">
+    <step order="1">Write `golden-case-v1.schema.json` with the fields id, title, jurisdiction, operatorChain, inputs, calendarRefs, expected, source, status and phase.</step>
+    <step order="2">Transcribe the 38 cases.</step>
+    <step order="3">Add the R5/R6 extensions and the 2020-10-02 regression case.</step>
+    <step order="4">Add the fixture calendars.</step>
+    <step order="5">Validate every case against the schema and record the command in the README.</step>
+    <step order="6">Update TASK-INDEX.md: change this task status cell to `✅ [done]`. The bracketed ASCII token is mandatory; the emoji alone is not greppable. Then run `pwsh scripts/check-task-status-drift.ps1`.</step>
+    <step order="7">If anything deviated from the plan, document it in `projects/spaarke-rules-engine-r1/notes/` (task notes file).</step>
+  </steps>
+
+  <escalation>
+    <trigger>If a case expected date cannot be confirmed from the cited source, mark it `status: "unconfirmed"`, list it for the owner and do not guess.</trigger>
+  </escalation>
+
+  <outputs>
+    <output type="fixture">content/docketing/golden/date-edge-cases/case-*.json (at least 41)</output>
+    <output type="schema">content/docketing/golden/golden-case-v1.schema.json</output>
+    <output type="fixture">content/docketing/golden/date-edge-cases/calendars/*.json</output>
+    <output type="docs">content/docketing/golden/date-edge-cases/README.md</output>
+  </outputs>
+
+  <acceptance-criteria>
+    <criterion testable="true">At least 41 case files exist: the 38 cases, the R5/R6 extensions and the regression case.</criterion>
+    <criterion testable="true">Every case validates against `golden-case-v1.schema.json`.</criterion>
+    <criterion testable="true">Every case has a non-empty `source`.</criterion>
+    <criterion testable="true">Every case has both `expected.computed` and `expected.rolled`, or `status: "reserved"`.</criterion>
+    <criterion testable="true">Negative: cases 17, 18 and 38 are present with their phase or status set, not omitted.</criterion>
+    <criterion testable="true">Negative: no case references a calendar that does not exist under `calendars/`.</criterion>
+    <criterion testable="true">No file outside `content/docketing/golden/` is changed by this task.</criterion>
+  </acceptance-criteria>
+
+  <notes>Section 11 justification is n/a (fixture content).
+
+Completion (2026-12-08):
+- Outputs: golden-case-v1.schema.json; 51 cases, case-001..case-051 (38 research, 12 extensions: FR-02 list, R5, R6; 1 regression), 88 variants; 7 fixture calendars; README; validate_corpus.py.
+- Status counts: 40 active, 6 reserved (018, 038, 047-050), 5 unconfirmed (011, 012, 017, 030, 031). Variant 032/us-designated is unconfirmed. Phase 3: 017, 018, 030, 038.
+- Validation: `python content/docketing/golden/date-edge-cases/validate_corpus.py` exits 0 (errors=0). All 14 must-fire controls fire. An independent reference evaluator (scratchpad, not committed) recomputed all 136 date scenarios: 0 mismatches.
+- Legal check this session: EPO Guidelines A-X 5.2.4 confirms the month-end surcharge period and Rule 134 (case 027, evidence V). MPEP 505 does not settle the observed Friday/Monday rule, so case 012 is unconfirmed and no other case lands on an observed day.
+- Deviations:
+  - (1) validate_corpus.py added inside the output folder, so the README command is reproducible.
+  - (2) The golden chain is a test notation (flat steps with `as`/`refs`). It is not task 001's rule grammar; 103 maps it.
+  - (3) The fixture calendar format is this schema's $defs/fixtureCalendar, not 001's calendar.schema.json. Task 104 must adapt or convert. Field differences: weeklyClosedDays/weekendDays, unionOf/members, entries/closedDays, completeFor/coverage; 001 keeps notificationFictions in the calendar.
+  - (4) Step 6 (TASK-INDEX) and the drift check were left to the main session (parallel-run rule).
+  - (5) Step 7 deviations are recorded here and in the README, not in notes/ (parallel-run file boundary).
+- Out-of-scope defects filed: none.
+rework: fix-round-1 task 002</notes>
+
+  <execution>
+    <skill>.claude/skills/task-execute/SKILL.md</skill>
+    <protocol>Before starting, load all files listed in &lt;knowledge&gt;&lt;files&gt;. Follow task-execute for the pre-execution checklist.</protocol>
+  </execution>
+</task>

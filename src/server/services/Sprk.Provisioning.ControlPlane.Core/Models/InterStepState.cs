@@ -589,4 +589,27 @@ public sealed class InterStepState
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     [ProducedBy(HandlerIds.H9)]
     public string? BffBuildId { get; set; }
+
+    /// <summary>
+    /// P3 (uac-r2 ruling 5): the commit the deployed BFF build was made from — the CI artifact manifest's <c>sha</c>
+    /// (publish-bff-artifact.yml SOURCE_SHA). Written by H9 with <see cref="BffBuildId"/>; H11c requires it.
+    /// </summary>
+    /// <remarks>CONTROLLED SCHEMA EXTENSION (P3, 2026-12-10).</remarks>
+    [JsonPropertyName("bffSourceSha")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    [ProducedBy(HandlerIds.H9)]
+    public string? BffSourceSha { get; set; }
+
+    /// <summary>
+    /// P3 (uac-r2 ruling 5): the deployed build's manifest <c>requiredAncestors</c> map — name → { sha, isAncestor }, computed
+    /// by CI from config/bff-required-ancestors.json. Written by H9 on every successful deploy (null when the manifest has
+    /// no map: a build published before P3), so a later deploy never leaves an older build's map behind. H11c refuses at a
+    /// named manual gate unless the "placement-job-3786" entry is present, matches the file's sha and is an ancestor.
+    /// </summary>
+    /// <remarks>CONTROLLED SCHEMA EXTENSION (P3, 2026-12-10).</remarks>
+    [JsonPropertyName("bffRequiredAncestors")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    [Newtonsoft.Json.JsonConverter(typeof(NewtonsoftVerbatimKeysDictionaryConverter<BffRequiredAncestor>), false, true)] // names verbatim (task 165); null stays null
+    [ProducedBy(HandlerIds.H9)]
+    public IDictionary<string, BffRequiredAncestor>? BffRequiredAncestors { get; set; }
 }

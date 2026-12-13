@@ -20,7 +20,7 @@ public static class SecureRecordSetupModule
     public static IServiceCollection AddH7bSecureRecordSetupHandler(this IServiceCollection services)
     {
         ArgumentNullException.ThrowIfNull(services);
-        services.AddHttpClient(DataverseWebApiSecureRecordSetup.HttpClientName);
+        services.AddHttpClient(DataverseWebApiSecureRecordSetup.HttpClientName).RemoveAllLoggers(); // request paths carry systemuser ids (D15)
         services.AddScoped<ISecureRecordSetupDataverse, DataverseWebApiSecureRecordSetup>();
         services.AddScoped<H7bSecureRecordSetupHandler>();
         return services;

@@ -1,0 +1,1 @@
+Add the period parameter HAGUE.REFUSAL_PERIOD (set per office) to the anchor date

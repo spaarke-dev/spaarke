@@ -1,0 +1,1 @@
+Open a window that opens 6 months before the anchor date; the window closes on the date this formula gives
