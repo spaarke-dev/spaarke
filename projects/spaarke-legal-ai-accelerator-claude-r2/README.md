@@ -1,6 +1,6 @@
 # Spaarke Legal AI Accelerator for Claude (r2)
 
-> **Portfolio**: [Project #4225](https://github.com/spaarke-dev/spaarke/issues/4225) · [Board #2](https://github.com/users/spaarke-dev/projects/2) — _registered 2026-12-12 under Epic #421; board fields pending (gh token lacks the `project` scope)_
+> **Portfolio**: [Project #4225](https://github.com/spaarke-dev/spaarke/issues/4225) · [Board #2](https://github.com/users/spaarke-dev/projects/2) — _registered 2026-12-12 under Epic #421; board fields set 2026-12-13_
 
 > **Last Updated**: 2026-12-12
 >
