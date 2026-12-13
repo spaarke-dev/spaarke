@@ -167,3 +167,7 @@ Owner chose option A: `UploadSessionManager` (shared app-only upload path) stops
 ## Task 029 — host-staged files (owner, 2026-12-13)
 
 Owner chose option A: a new task 030 adds opt-in props to the shared Create Matter / Create Project wizards — files staged by the host are shown read-only as added, fed to the AI pre-fill through the injected fetch, never uploaded at Finish, drop zone hidden — plus a host fetch for nav-prop discovery at Finish. Console behaviour unchanged (pre-existing wizard tests unedited; shared-wizard owners review at PR). Rejected: B (widget-only placeholder files and a global-fetch replacement — fragile, silent file drops) and C (no files in the wizard — loses the AI pre-fill and its merge rules). Users change files by telling Copilot, not in the widget (v1). The wizard's own Finish stays (create through the widget's adapter to spaarke_commit_record_create) rather than a full hand-off, which would move the wizard's follow-on steps to the server.
+
+## Task 026 publish size (2026-12-13)
+
+Fresh worktree at 8dbf01fb8c vs merge-base e919ae9070: 42.86 -> 42.99 MB (+0.13 MB cumulative for the project; 026 adds about +0.02 MB over 024), 185 files each side, Compress-Archive Optimal; widget pages not built on either side. No vulnerable packages; no package changed.
