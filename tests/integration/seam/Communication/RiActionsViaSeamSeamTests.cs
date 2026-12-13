@@ -140,6 +140,19 @@ public sealed class RiActionsViaSeamSeamTests
             .Setup(s => s.RetrieveAsync("sprk_communication", communicationId, It.IsAny<string[]>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(communication);
 
+        // #4240: the RI notice's other recipient sources, empty here so the owner is the one recipient: an Open thread with no
+        // participant rows (the people on the message), and the regarding matter with no assignee (the people assigned to it).
+        entity
+            .Setup(s => s.RetrieveAsync("sprk_communicationthread", threadId, It.IsAny<string[]>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new DataverseEntity("sprk_communicationthread", threadId) { ["sprk_privacystate"] = new OptionSetValue((int)Sprk.Bff.Api.Services.Communication.Membership.ThreadPrivacyState.Open) });
+        entity
+            .Setup(s => s.RetrieveMultipleAsync(
+                It.Is<QueryExpression>(q => q.EntityName == "sprk_communicationparticipant"), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new EntityCollection());
+        entity
+            .Setup(s => s.RetrieveAsync("sprk_matter", matterId, It.IsAny<string[]>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new DataverseEntity("sprk_matter", matterId));
+
         // Task 098: the RI task's due dates count from the RECIPIENT's today, in their Dataverse time zone.
         entity
             .Setup(s => s.RetrieveAsync("usersettings", ownerId, It.IsAny<string[]>(), It.IsAny<CancellationToken>()))
@@ -206,9 +219,15 @@ public sealed class RiActionsViaSeamSeamTests
         var delivery = new RecordingDelivery(events);                                             // SignalR boundary
         var notifications = new NotificationService(entity.Object, NullLogger<NotificationService>.Instance); // REAL mirror
 
+        var identities = Sprk.Bff.Api.Tests.TestInfrastructure.NotificationRecipientAccessDoubles.InternalIdentities();
         var riAction = new CommunicationRiActionService(
-            seam, outbox, delivery, notifications, entity.Object,
-            Sprk.Bff.Api.Tests.TestInfrastructure.NotificationRecipientAccessDoubles.InternalIdentities(),
+            seam, outbox, delivery, notifications, entity.Object, identities,
+            new CommunicationFanOutTargetingService(
+                entity.Object,
+                new Sprk.Bff.Api.Services.Communication.Access.CommunicationAccessFilter(
+                    NullLogger<Sprk.Bff.Api.Services.Communication.Access.CommunicationAccessFilter>.Instance),
+                new Sprk.Bff.Api.Services.Communication.Access.DenyAllThreadPrivateGrantProvider(), identities,
+                NullLogger<CommunicationFanOutTargetingService>.Instance),
             Sprk.Bff.Api.Tests.TestInfrastructure.NotificationRecipientAccessDoubles.ScopeFactoryWith(
                 Sprk.Bff.Api.Tests.TestInfrastructure.NotificationRecipientAccessDoubles.Answering(Sprk.Bff.Api.Services.Ai.Nodes.NotificationRecipientDecision.Allowed).Object),
             NullLogger<CommunicationRiActionService>.Instance, clock);

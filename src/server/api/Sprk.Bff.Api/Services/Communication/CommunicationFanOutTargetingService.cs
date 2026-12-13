@@ -127,10 +127,15 @@ public sealed class CommunicationFanOutTargetingService
     /// <c>sprk_privacystate</c>). A null thread — or one whose privacy is not confirmed Open — is treated as
     /// PRIVATE (fail closed) and, under the default deny-all grant provider, yields an EMPTY recipient set.
     /// </param>
+    /// <param name="producer">The producer tag the external-skip line and count carry (#4240: the RI action reuses this candidate
+    /// set). Defaults to the communication-arrived producer.</param>
+    /// <param name="kind">The notice kind the external-skip line carries; defaults to <see cref="NotificationKind.CommunicationArrived"/>.</param>
     public async Task<FanOutRecipients> GetEligibleRecipientsAsync(
         Entity message,
         Entity? thread,
-        CancellationToken ct = default)
+        CancellationToken ct = default,
+        string producer = NotificationOwnerRefusal.ProducerCommunicationArrived,
+        NotificationKind kind = NotificationKind.CommunicationArrived)
     {
         ArgumentNullException.ThrowIfNull(message);
 
@@ -210,8 +215,7 @@ public sealed class CommunicationFanOutTargetingService
                 if (externalSkipped.Add(systemUserRef.Id))
                 {
                     NotificationOwnerRefusal.ReportRecipientSkipped(
-                        _logger, NotificationOwnerRefusal.ProducerCommunicationArrived, systemUserRef.Id,
-                        NotificationKind.CommunicationArrived, NotificationOwnerRefusal.ExternalRecipientCode,
+                        _logger, producer, systemUserRef.Id, kind, NotificationOwnerRefusal.ExternalRecipientCode,
                         NotificationOwnerTelemetry.ReasonExternalRecipient);
                 }
 

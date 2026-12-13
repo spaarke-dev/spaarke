@@ -21,10 +21,13 @@ using Sprk.Bff.Api.Services.Communication;
 using Sprk.Bff.Api.Services.Communication.Access;
 using Sprk.Bff.Api.Services.Communication.Membership;
 using Sprk.Bff.Api.Services.Communication.Models;
+using Sprk.Bff.Api.Services.ExternalAccess;
 using Sprk.Bff.Api.Services.Identity;
 using Sprk.Bff.Api.Services.Notifications;
 using Sprk.Bff.Api.Services.Notifications.Envelopes;
 using Sprk.Bff.Api.Telemetry;
+using Sprk.Bff.Api.Tests.AccessControl;
+using Sprk.Bff.Api.Tests.AccessControl.IdentityBinding;
 using Sprk.Bff.Api.Tests.TestInfrastructure;
 using Xunit;
 using DataverseEntity = Microsoft.Xrm.Sdk.Entity;
@@ -35,7 +38,8 @@ namespace Sprk.Bff.Api.Tests.Services.Notifications;
 /// #4177: a notice whose recipient cannot own the outbox row is never lost silently. Each <c>sprk_notificationoutbox</c> row is owned
 /// by its recipient, and Dataverse refuses an owner with no Read on the table (0x80040299). Every producer catches that refusal and
 /// reports it with <see cref="NotificationOwnerRefusal.OwnerReadMissingCode"/> and one <c>notification.owner_refused</c> count;
-/// <see cref="CommunicationRiActionService"/> refuses a team owner explicitly, with <see cref="NotificationOwnerRefusal.TeamOwnerCode"/>.
+/// <see cref="CommunicationRiActionService"/> notifies the people on the message and the people assigned to its parent, each through
+/// the same gates (#4240).
 /// </summary>
 public sealed class NotificationOwnerRefusalTests
 {
@@ -420,12 +424,14 @@ public sealed class NotificationOwnerRefusalTests
 
     // ── Communication RI action: the communication's owner ─────────────────────────────────────────────────────────
 
-    [Fact(DisplayName = "#4177 RI action: a team owner still gets the follow-up task (its owner from the parent: no OwnerId, no ActingUserId); only the outbox row, ping and appnotification are refused, coded and counted")]
-    public async Task RiAction_TeamOwner_CreatesTheTaskAndRefusesTheNoticeExplicitly()
+    // #4240 (owner decision 2026-12-13): the notice no longer targets ownerid alone. A team owner is no longer refused (it was,
+    // coded notification.owner.team_refused, so a team-owned communication — the normal case, D-11 — notified nobody); it is simply
+    // not a candidate. This test replaces "RiAction_TeamOwner_CreatesTheTaskAndRefusesTheNoticeExplicitly".
+    [Fact(DisplayName = "#4240 RI action: a team owner with no participants and no parent still gets the follow-up task (no OwnerId, no ActingUserId); nobody is notified, and nothing is refused or counted")]
+    public async Task RiAction_TeamOwner_NoOneElse_CreatesTheTaskAndNotifiesNobody()
     {
         using var metrics = new OwnerRefusedMetrics();
-        var team = Guid.NewGuid();
-        var h = new RiHarness(new EntityReference("team", team));
+        var h = new RiHarness(new EntityReference("team", Guid.NewGuid()));
 
         await h.Service.ExecuteAuthorizedActionsAsync(h.Signal, Authorized);
 
@@ -437,11 +443,198 @@ public sealed class NotificationOwnerRefusalTests
         h.Entities.Verify(e => e.RetrieveAsync("usersettings", It.IsAny<Guid>(), It.IsAny<string[]>(), It.IsAny<CancellationToken>()), Times.Never);
         h.Delivery.Pings.Should().BeEmpty();
         h.AppNotifications.Should().BeEmpty();
-        h.Log.Entries.Should().ContainSingle(e => e.Message.Contains(NotificationOwnerRefusal.TeamOwnerCode)
-            && e.Message.Contains(team.ToString()) && e.Message.Contains("team") && e.Message.Contains("no notice was written (the follow-up task was)")
-            && e.Level == LogLevel.Warning);
-        h.Log.Entries.Should().NotContain(e => e.Message.Contains("RI action path failed"), "the refusal is explicit, not the catch-all");
-        metrics.Seen.Should().Equal((NotificationOwnerRefusal.ProducerCommunicationRiAction, NotificationOwnerTelemetry.ReasonTeamOwner));
+        h.Log.Entries.Should().NotContain(e => e.Message.Contains("RI action path failed"));
+        metrics.Seen.Should().BeEmpty();
+        metrics.Skipped.Should().BeEmpty();
+    }
+
+    [Fact(DisplayName = "#4240 RI action (must fire): a team-owned communication notifies each internal participant and each parent assignee, every one checked on the communication; still ONE task")]
+    public async Task RiAction_TeamOwned_ParticipantsAndParentAssignees_EachGetTheNotice()
+    {
+        using var metrics = new OwnerRefusedMetrics();
+        var h = new RiHarness(new EntityReference("team", Guid.NewGuid()));
+        var p1 = Guid.NewGuid();
+        var p2 = Guid.NewGuid();
+        h.Participants.AddRange(new[] { p1, p2 });
+        var (attorney, u1) = h.Assignee();
+        var (paralegal, u2) = h.Assignee();
+        h.Matter(("sprk_assignedattorney1", attorney), ("sprk_assignedparalegal1", paralegal));
+
+        await h.Service.ExecuteAuthorizedActionsAsync(h.Signal, Authorized);
+
+        h.Seam.Verify(s => s.CreateTaskAsync(It.Is<CreateTaskRequest>(r => r.OwnerId == null && r.ActingUserId == null),
+            It.IsAny<CancellationToken>()), Times.Once);
+        h.OutboxOwners.Should().BeEquivalentTo(new[] { p1, p2, u1, u2 });
+        h.Delivery.Pings.Select(p => p.Recipient).Should().BeEquivalentTo(new[] { p1, p2, u1, u2 });
+        h.AppNotifications.Should().BeEquivalentTo(new[] { p1, p2, u1, u2 });
+        h.AccessChecks.Should().BeEquivalentTo(new[] { p1, p2, u1, u2 }.Select(u => (u, (string?)"sprk_communication", h.Signal.CommunicationId)),
+            "the check is asked about the communication the notice names, never the parent matter");
+        h.Log.Entries.Should().NotContain(e => e.Message.Contains("RI action path failed"));
+        metrics.Seen.Should().BeEmpty();
+        metrics.Skipped.Should().BeEmpty();
+    }
+
+    [Fact(DisplayName = "#4240 RI action: a user who is the owner, a participant and a parent assignee (twice) gets exactly one row, one check, one ping and one bell")]
+    public async Task RiAction_SameUserInEverySource_IsDeduplicatedBeforeTheGates()
+    {
+        var user = Guid.NewGuid();
+        var h = new RiHarness(new EntityReference("systemuser", user));
+        h.Participants.Add(user);
+        var (contact, _) = h.Assignee(user);
+        h.Matter(("sprk_assignedattorney1", contact), ("sprk_assignedtointernal", contact));
+        var (sameUserOtherContact, _) = h.Assignee(user);
+        h.Project(("sprk_assignedparalegal2", sameUserOtherContact));
+
+        await h.Service.ExecuteAuthorizedActionsAsync(h.Signal, Authorized);
+
+        h.OutboxOwners.Should().Equal(user);
+        h.AccessChecks.Should().ContainSingle();
+        h.Delivery.Pings.Select(p => p.Recipient).Should().Equal(user);
+        h.AppNotifications.Should().Equal(user);
+    }
+
+    [Fact(DisplayName = "#4240 RI action: an external participant (skipped by the fan-out) and an external parent assignee (skipped by the gate) get nothing; both are coded and counted under the RI producer; the internal one is notified")]
+    public async Task RiAction_ExternalParticipantAndAssignee_AreSkippedCodedAndCounted()
+    {
+        using var metrics = new OwnerRefusedMetrics();
+        var externalParticipant = Guid.NewGuid();
+        var internalParticipant = Guid.NewGuid();
+        var externalAssignee = Guid.NewGuid();
+        var h = new RiHarness(new EntityReference("team", Guid.NewGuid()), externalUsers: new HashSet<Guid> { externalParticipant, externalAssignee });
+        h.Participants.AddRange(new[] { externalParticipant, internalParticipant });
+        var (contact, _) = h.Assignee(externalAssignee);
+        h.Matter(("sprk_assignedattorney2", contact));
+
+        await h.Service.ExecuteAuthorizedActionsAsync(h.Signal, Authorized);
+
+        h.OutboxOwners.Should().Equal(internalParticipant);
+        h.AppNotifications.Should().Equal(internalParticipant);
+        h.AccessChecks.Select(c => c.Recipient).Should().Equal(internalParticipant);
+        h.FanOutLog.Entries.Should().ContainSingle(e => e.Message.Contains(NotificationOwnerRefusal.ExternalRecipientCode)
+            && e.Message.Contains(externalParticipant.ToString()) && e.Message.Contains(NotificationOwnerRefusal.ProducerCommunicationRiAction)
+            && e.Message.Contains(nameof(NotificationKind.CommunicationAssessed)));
+        h.Log.Entries.Should().ContainSingle(e => e.Message.Contains(NotificationOwnerRefusal.ExternalRecipientCode)
+            && e.Message.Contains(externalAssignee.ToString()));
+        metrics.Skipped.Should().Equal(
+            (NotificationOwnerRefusal.ProducerCommunicationRiAction, NotificationOwnerTelemetry.ReasonExternalRecipient),
+            (NotificationOwnerRefusal.ProducerCommunicationRiAction, NotificationOwnerTelemetry.ReasonExternalRecipient));
+    }
+
+    [Fact(DisplayName = "#4240 RI action (must fire, uac-r2 gate): a parent assignee without Read on the communication gets no outbox row, ping or bell — being assigned to the matter is not enough; coded access_refused and counted; the others still receive")]
+    public async Task RiAction_ParentAssigneeWithoutReadOnTheCommunication_GetsNothing()
+    {
+        using var metrics = new OwnerRefusedMetrics();
+        var participant = Guid.NewGuid();
+        var assignee = Guid.NewGuid();
+        var h = new RiHarness(new EntityReference("team", Guid.NewGuid()),
+            accessByRecipient: new Dictionary<Guid, NotificationRecipientDecision> { [assignee] = NotificationRecipientDecision.Refused });
+        h.Participants.Add(participant);
+        var (contact, _) = h.Assignee(assignee);
+        h.Matter(("sprk_assignedattorney1", contact));
+
+        await h.Service.ExecuteAuthorizedActionsAsync(h.Signal, Authorized);
+
+        h.AccessChecks.Should().Contain((assignee, "sprk_communication", h.Signal.CommunicationId));
+        h.AccessChecks.Should().NotContain(c => c.Table != "sprk_communication");
+        h.OutboxOwners.Should().Equal(participant);
+        h.Delivery.Pings.Select(p => p.Recipient).Should().Equal(participant);
+        h.AppNotifications.Should().Equal(participant);
+        h.Log.Entries.Should().ContainSingle(e => e.Message.Contains(NotificationOwnerRefusal.AccessRefusedCode) && e.Message.Contains(assignee.ToString()));
+        metrics.Skipped.Should().Equal((NotificationOwnerRefusal.ProducerCommunicationRiAction, NotificationOwnerTelemetry.ReasonAccessRefused));
+    }
+
+    [Theory(DisplayName = "#4240 RI action: a parent assignee whose contact does not resolve to exactly one enabled user is dropped, coded with the outcome (ids only) and counted; nobody else is affected")]
+    [InlineData("none", "no-user", "assignee-unresolved")]
+    [InlineData("several", "several-users", "assignee-unresolved")]
+    [InlineData("disabled", "ineligible-user", "assignee-unresolved")]
+    [InlineData("inactive", "contact-inactive", "assignee-unresolved")]
+    [InlineData("removed", "contact-removed", "assignee-unresolved")]
+    [InlineData("read-fails", "unreadable", "assignee-unreadable")]
+    [InlineData("parent-read-fails", "parent-unreadable", "assignee-unreadable")]
+    public async Task RiAction_UnresolvableParentAssignee_IsDroppedCodedAndCounted(string case_, string outcome, string reason)
+    {
+        using var metrics = new OwnerRefusedMetrics();
+        var participant = Guid.NewGuid();
+        var h = new RiHarness(new EntityReference("team", Guid.NewGuid()));
+        h.Participants.Add(participant);
+        var contact = Guid.NewGuid();
+        var contactRow = h.Identities.AddContact(contact);
+        switch (case_)
+        {
+            case "several":
+                h.LinkUser(contact, Guid.NewGuid());
+                h.LinkUser(contact, Guid.NewGuid());
+                break;
+            case "disabled":
+                h.LinkUser(contact, Guid.NewGuid(), disabled: true);
+                break;
+            case "inactive":
+                contactRow.StateCode = 1;
+                h.LinkUser(contact, Guid.NewGuid());
+                break;
+            case "removed":
+                contactRow.RemovedOn = DateTimeOffset.UtcNow;
+                h.LinkUser(contact, Guid.NewGuid());
+                break;
+            case "read-fails":
+                h.Identities.FailGetContact = true;
+                break;
+        }
+
+        var matter = h.Matter(("sprk_assignedattorney1", contact));
+        if (case_ == "parent-read-fails")
+        {
+            h.Entities.Setup(e => e.RetrieveAsync("sprk_matter", matter, It.IsAny<string[]>(), It.IsAny<CancellationToken>()))
+                .ThrowsAsync(new InvalidOperationException("matter read failed"));
+        }
+
+        await h.Service.ExecuteAuthorizedActionsAsync(h.Signal, Authorized);
+
+        h.OutboxOwners.Should().Equal(participant);
+        h.AppNotifications.Should().Equal(participant);
+        var line = h.Log.Entries.Should().ContainSingle(e => e.Message.Contains(NotificationOwnerRefusal.AssigneeUnresolvedCode)).Subject;
+        line.Message.Should().Contain(outcome).And.Contain(matter.ToString());
+        if (case_ != "parent-read-fails") line.Message.Should().Contain(contact.ToString());
+        line.Message.Should().NotContain("failed", "the exception's message never reaches the line, only its type");
+        line.Level.Should().Be(reason == "assignee-unreadable" ? LogLevel.Warning : LogLevel.Information);
+        metrics.Skipped.Should().Equal((NotificationOwnerRefusal.ProducerCommunicationRiAction, reason));
+    }
+
+    [Fact(DisplayName = "#4240 RI action (must not fire): a parent assignee whose contact represents exactly one enabled internal user (and a disabled one) is notified, with no assignee code and no count")]
+    public async Task RiAction_AssigneeWithExactlyOneEnabledUser_IsNotified()
+    {
+        using var metrics = new OwnerRefusedMetrics();
+        var h = new RiHarness(new EntityReference("team", Guid.NewGuid()));
+        var (contact, user) = h.Assignee();
+        h.LinkUser(contact, Guid.NewGuid(), disabled: true);
+        h.WorkAssignment(("sprk_assignedtointernal", contact));
+
+        await h.Service.ExecuteAuthorizedActionsAsync(h.Signal, Authorized);
+
+        h.OutboxOwners.Should().Equal(user);
+        h.Delivery.Pings.Select(p => p.Recipient).Should().Equal(user);
+        h.AppNotifications.Should().Equal(user);
+        h.Log.Entries.Should().NotContain(e => e.Message.Contains(NotificationOwnerRefusal.AssigneeUnresolvedCode));
+        metrics.Skipped.Should().BeEmpty();
+    }
+
+    [Fact(DisplayName = "#4240 RI action: one recipient's outbox write fault is coded and counted, and the next recipient still gets the row, the ping and the bell")]
+    public async Task RiAction_OneRecipientOutboxFault_DoesNotStopTheNext()
+    {
+        using var metrics = new OwnerRefusedMetrics();
+        var failing = Guid.NewGuid();
+        var next = Guid.NewGuid();
+        var h = new RiHarness(new EntityReference("team", Guid.NewGuid()), outboxFailure: Wrapped(CallerPrivilegeMissing), outboxFailureFor: failing);
+        h.Participants.AddRange(new[] { failing, next });
+
+        await h.Service.ExecuteAuthorizedActionsAsync(h.Signal, Authorized);
+
+        h.OutboxOwners.Should().Equal(next);
+        h.Delivery.Pings.Select(p => p.Recipient).Should().Equal(next);
+        h.AppNotifications.Should().Equal(new[] { next }, "no row for the failing recipient, so no bell for it either");
+        h.Log.Entries.Should().ContainSingle(e => e.Message.Contains(NotificationOwnerRefusal.OutboxWriteFailedCode) && e.Message.Contains(failing.ToString()));
+        h.Log.Entries.Should().NotContain(e => e.Message.Contains("RI action path failed"));
+        metrics.Skipped.Should().Equal((NotificationOwnerRefusal.ProducerCommunicationRiAction, NotificationOwnerTelemetry.ReasonOutboxWriteFailed));
     }
 
     [Fact(DisplayName = "#4177 RI action: the owner's Read refusal on the outbox is coded and counted, no ping is sent, and the task and appnotification still are written")]
@@ -462,18 +655,24 @@ public sealed class NotificationOwnerRefusalTests
         metrics.Seen.Should().Equal((NotificationOwnerRefusal.ProducerCommunicationRiAction, NotificationOwnerTelemetry.ReasonOwnerReadMissing));
     }
 
-    [Fact(DisplayName = "#4177 RI action (must not fire): an outbox failure that is not the owner-Read refusal keeps the catch-all, is not coded, and is not counted")]
+    // #4240: with several recipients, an outbox fault is one recipient's (as the arrived producer, #4177 review K): it is coded
+    // notification.outbox.write_failed and counted instead of reaching the catch-all, which ended the action for everyone after it.
+    [Fact(DisplayName = "#4240 RI action (must not fire as an owner refusal): an outbox failure that is not the owner-Read refusal is coded write_failed and counted, not owner_refused; no ping, no bell, no catch-all")]
     public async Task RiAction_OtherOutboxFailure_IsNotAnOwnerRefusal()
     {
         using var metrics = new OwnerRefusedMetrics();
-        var h = new RiHarness(new EntityReference("systemuser", Guid.NewGuid()), outboxFailure: Wrapped(CallerPrivilegeMissing));
+        var owner = Guid.NewGuid();
+        var h = new RiHarness(new EntityReference("systemuser", owner), outboxFailure: Wrapped(CallerPrivilegeMissing));
 
         await h.Service.ExecuteAuthorizedActionsAsync(h.Signal, Authorized);
 
         h.Delivery.Pings.Should().BeEmpty();
-        h.Log.Entries.Should().ContainSingle(e => e.Message.Contains("RI action path failed"));
-        h.Log.Entries.Should().NotContain(e => e.Message.Contains(NotificationOwnerRefusal.OwnerReadMissingCode) || e.Message.Contains(NotificationOwnerRefusal.TeamOwnerCode));
+        h.AppNotifications.Should().BeEmpty();
+        h.Log.Entries.Should().NotContain(e => e.Message.Contains("RI action path failed"));
+        h.Log.Entries.Should().ContainSingle(e => e.Message.Contains(NotificationOwnerRefusal.OutboxWriteFailedCode) && e.Message.Contains(owner.ToString()));
+        h.Log.Entries.Should().NotContain(e => e.Message.Contains(NotificationOwnerRefusal.OwnerReadMissingCode));
         metrics.Seen.Should().BeEmpty();
+        metrics.Skipped.Should().Equal((NotificationOwnerRefusal.ProducerCommunicationRiAction, NotificationOwnerTelemetry.ReasonOutboxWriteFailed));
     }
 
     [Fact(DisplayName = "#4177 RI action (must fire): an internal owner the access check allows gets the row, the ping and the bell; the check is asked about the communication")]
@@ -529,7 +728,7 @@ public sealed class NotificationOwnerRefusalTests
             It.Is<CreateTaskRequest>(r => r.OwnerId == owner && r.ActingUserId == owner), It.IsAny<CancellationToken>()), Times.Once);
         h.Delivery.Pings.Select(p => p.Recipient).Should().Equal(owner);
         h.AppNotifications.Should().Equal(owner);
-        h.Log.Entries.Should().NotContain(e => e.Message.Contains(NotificationOwnerRefusal.TeamOwnerCode) || e.Message.Contains(NotificationOwnerRefusal.OwnerReadMissingCode));
+        h.Log.Entries.Should().NotContain(e => e.Message.Contains(NotificationOwnerRefusal.OwnerReadMissingCode));
         metrics.Seen.Should().BeEmpty();
     }
 
@@ -545,32 +744,65 @@ public sealed class NotificationOwnerRefusalTests
         HighPriority = true,
     };
 
+    /// <summary>
+    /// The RI action over doubled Dataverse: the communication (owned by <c>owner</c>) on an Open thread, its participants
+    /// (<see cref="Participants"/>, resolved internal systemusers unless in <c>externalUsers</c>), and its parents
+    /// (<see cref="Matter"/>, <see cref="Project"/>, <see cref="WorkAssignment"/>) whose assignee contacts map to users through the REAL
+    /// <see cref="ContactUserRepresentation"/> over <see cref="Links"/> and <see cref="Identities"/>.
+    /// </summary>
     private sealed class RiHarness
     {
         public Mock<IGenericEntityService> Entities { get; } = new(MockBehavior.Loose);
         public Mock<IActionSeam> Seam { get; } = new(MockBehavior.Strict);
         public RecordingDelivery Delivery { get; } = new();
         public CapturingLogger<CommunicationRiActionService> Log { get; } = new();
+        public CapturingLogger<CommunicationFanOutTargetingService> FanOutLog { get; } = new();
         public List<Guid> AppNotifications { get; } = new();
         public CommunicationRiActionService Service { get; }
         public CommunicationAssessedSignal Signal { get; } = new(Guid.NewGuid(), CommunicationDirection.Incoming, "Subject", "from", 1, 0.9);
+        public DataverseEntity Communication { get; }
 
         public List<(Guid Recipient, string? Table, Guid RecordId)> AccessChecks { get; } = new();
-        public int OutboxWrites { get; private set; }
+        public int OutboxWrites => OutboxOwners.Count;
+
+        /// <summary>The owner of each outbox row written, in order.</summary>
+        public List<Guid> OutboxOwners { get; } = new();
+
+        /// <summary>The message's resolved systemuser participants (the fan-out's junction rows).</summary>
+        public List<Guid> Participants { get; } = new();
+
+        public AssignedAccessTestDoubles.FakeAssignedAccessStore Links { get; } = new();
+        public InMemoryContactIdentityStore Identities { get; } = new();
 
         public RiHarness(EntityReference owner, Exception? outboxFailure = null, bool external = false, bool identityThrows = false,
-            NotificationRecipientDecision access = NotificationRecipientDecision.Allowed)
+            NotificationRecipientDecision access = NotificationRecipientDecision.Allowed, ISet<Guid>? externalUsers = null,
+            IReadOnlyDictionary<Guid, NotificationRecipientDecision>? accessByRecipient = null, Guid? outboxFailureFor = null)
         {
+            var threadId = Guid.NewGuid();
+            Communication = new DataverseEntity("sprk_communication", Signal.CommunicationId)
+            {
+                ["ownerid"] = owner,
+                ["sprk_communicationthread"] = new EntityReference("sprk_communicationthread", threadId),
+                ["sprk_communicationtype"] = new OptionSetValue((int)CommunicationType.Email),
+                ["sprk_isinternalonly"] = false,
+                ["createdon"] = DateTime.UtcNow,
+            };
             Entities.Setup(e => e.RetrieveAsync("sprk_communication", Signal.CommunicationId, It.IsAny<string[]>(), It.IsAny<CancellationToken>()))
-                .ReturnsAsync(new DataverseEntity("sprk_communication", Signal.CommunicationId)
+                .ReturnsAsync(Communication);
+            Entities.Setup(e => e.RetrieveAsync("sprk_communicationthread", threadId, It.IsAny<string[]>(), It.IsAny<CancellationToken>()))
+                .ReturnsAsync(new DataverseEntity("sprk_communicationthread", threadId) { ["sprk_privacystate"] = new OptionSetValue((int)ThreadPrivacyState.Open) });
+            Entities.Setup(e => e.RetrieveMultipleAsync(It.Is<QueryExpression>(q => q.EntityName == "sprk_communicationparticipant"), It.IsAny<CancellationToken>()))
+                .ReturnsAsync(() => new EntityCollection(Participants
+                    .Select(id => new DataverseEntity("sprk_communicationparticipant") { ["sprk_isresolved"] = true, ["sprk_systemuser"] = new EntityReference("systemuser", id) })
+                    .ToList()));
+            Entities.Setup(e => e.CreateAsync(It.Is<DataverseEntity>(x => x.LogicalName == "sprk_notificationoutbox"), It.IsAny<CancellationToken>()))
+                .ReturnsAsync((DataverseEntity row, CancellationToken _) =>
                 {
-                    ["ownerid"] = owner,
-                    ["sprk_communicationthread"] = new EntityReference("sprk_communicationthread", Guid.NewGuid()),
-                    ["sprk_communicationtype"] = new OptionSetValue((int)CommunicationType.Email),
+                    var rowOwner = row.GetAttributeValue<EntityReference>("ownerid").Id;
+                    if (outboxFailure is not null && (outboxFailureFor is null || outboxFailureFor == rowOwner)) throw outboxFailure;
+                    OutboxOwners.Add(rowOwner);
+                    return Guid.NewGuid();
                 });
-            var outbox = Entities.Setup(e => e.CreateAsync(It.Is<DataverseEntity>(x => x.LogicalName == "sprk_notificationoutbox"), It.IsAny<CancellationToken>()));
-            if (outboxFailure is not null) outbox.ThrowsAsync(outboxFailure);
-            else outbox.ReturnsAsync((DataverseEntity _, CancellationToken _) => { OutboxWrites++; return Guid.NewGuid(); });
             Entities.Setup(e => e.CreateAsync(It.Is<DataverseEntity>(x => x.LogicalName == "appnotification"), It.IsAny<CancellationToken>()))
                 .ReturnsAsync((DataverseEntity row, CancellationToken _) =>
                 {
@@ -581,17 +813,59 @@ public sealed class NotificationOwnerRefusalTests
                 .ReturnsAsync(new CreateTaskResult(true, Guid.NewGuid(), null));
             var identities = new Mock<ISystemUserIdentityResolver>(MockBehavior.Strict);
             identities.Setup(r => r.IsExternalAsync(It.IsAny<Guid>(), It.IsAny<CancellationToken>()))
-                .Returns(() => identityThrows ? throw new InvalidOperationException("systemuser read failed") : Task.FromResult(external));
+                .Returns((Guid id, CancellationToken _) => identityThrows
+                    ? throw new InvalidOperationException("systemuser read failed")
+                    : Task.FromResult(external || externalUsers?.Contains(id) == true));
             var accessCheck = new Mock<NotificationRecipientAccess>(MockBehavior.Loose, null!, null!, null!, null!, null!, null!, null!, null!);
             accessCheck.Setup(a => a.CheckAsync(It.IsAny<Guid>(), It.IsAny<string?>(), It.IsAny<Guid>(), It.IsAny<CancellationToken>()))
                 .ReturnsAsync((Guid recipient, string? table, Guid recordId, CancellationToken _) =>
                 {
                     AccessChecks.Add((recipient, table, recordId));
-                    return access;
+                    return accessByRecipient is not null && accessByRecipient.TryGetValue(recipient, out var decision) ? decision : access;
                 });
+            var fanOut = new CommunicationFanOutTargetingService(Entities.Object, new CommunicationAccessFilter(NullLogger<CommunicationAccessFilter>.Instance),
+                new DenyAllThreadPrivateGrantProvider(), identities.Object, FanOutLog);
+            // The scope the singleton resolves its two scoped collaborators from: the recipient access check and the contact -> user rule.
+            var scoped = new ServiceCollection();
+            scoped.AddScoped(_ => accessCheck.Object);
+            scoped.AddScoped(_ => AssignedAccessTestDoubles.Representation(Links, Identities));
             Service = new CommunicationRiActionService(Seam.Object, new OutboxService(Entities.Object, NullLogger<OutboxService>.Instance),
                 Delivery, new NotificationService(Entities.Object, NullLogger<NotificationService>.Instance), Entities.Object,
-                identities.Object, NotificationRecipientAccessDoubles.ScopeFactoryWith(accessCheck.Object), Log);
+                identities.Object, fanOut, scoped.BuildServiceProvider().GetRequiredService<IServiceScopeFactory>(), Log);
+        }
+
+        /// <summary>Files the communication under a matter whose assignee columns name the given contacts; returns the matter id.</summary>
+        public Guid Matter(params (string Column, Guid ContactId)[] assignees) => Parent("sprk_matter", "sprk_regardingmatter", assignees);
+
+        public Guid Project(params (string Column, Guid ContactId)[] assignees) => Parent("sprk_project", "sprk_regardingproject", assignees);
+
+        public Guid WorkAssignment(params (string Column, Guid ContactId)[] assignees) =>
+            Parent("sprk_workassignment", "sprk_regardingworkassignment", assignees);
+
+        /// <summary>An active contact whose stored link names one enabled internal user (<paramref name="userId"/>, or a new one).</summary>
+        public (Guid ContactId, Guid UserId) Assignee(Guid? userId = null)
+        {
+            var contact = Guid.NewGuid();
+            Identities.AddContact(contact);
+            var user = userId ?? Guid.NewGuid();
+            LinkUser(contact, user);
+            return (contact, user);
+        }
+
+        /// <summary>A systemuser whose stored link (sprk_primarycontact) names <paramref name="contactId"/>.</summary>
+        public void LinkUser(Guid contactId, Guid userId, bool disabled = false) =>
+            Links.UsersByLink.GetOrAdd(contactId, _ => new List<AssignedLinkCandidate>())
+                .Add(new AssignedLinkCandidate(userId, contactId, Guid.NewGuid(), disabled, 0, null, false));
+
+        private Guid Parent(string table, string lookup, (string Column, Guid ContactId)[] assignees)
+        {
+            var id = Guid.NewGuid();
+            Communication[lookup] = new EntityReference(table, id);
+            var row = new DataverseEntity(table, id);
+            foreach (var (column, contactId) in assignees)
+                row[column] = new EntityReference("contact", contactId);
+            Entities.Setup(e => e.RetrieveAsync(table, id, It.IsAny<string[]>(), It.IsAny<CancellationToken>())).ReturnsAsync(row);
+            return id;
         }
     }
 
