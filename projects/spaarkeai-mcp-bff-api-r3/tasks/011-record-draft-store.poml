@@ -4,7 +4,7 @@
     <title>Draft store over ITenantCache (FR-15)</title>
     <phase>0 Foundation and proofs</phase>
     <gate>startable (merge origin/master into the branch first)</gate>
-    <status>not-started</status>
+    <status>completed</status>
     <rigor>FULL</rigor>
     <rigor-reason>Tags include bff-api and tenant-isolation; new service + DI registration holding caller-bound file bytes</rigor-reason>
     <model-tier>sonnet</model-tier>

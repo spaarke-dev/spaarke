@@ -141,7 +141,7 @@
     <criterion testable="true">Test scope: cover the stated contract plus the edge cases named in these criteria; anything beyond that needs a one-line justification in the task notes.</criterion>
   </acceptance-criteria>
 
-  <notes>Spec FR-12, FR-11, FR-15, NFR-04/05. Cancel is an action argument ("discard") on this tool, not a ninth tool (decided at task authoring 2026-12-12: the spec's tool list had no proposal-delete path; 044 calls it; 026 mirrors it for create drafts). Two adversarial-verifier passes (tenant-isolation tag). The reason code record.file_question_unanswered is new in this task; add it to the reason-code list in the docs task (080).</notes>
+  <notes>From task 011: RecordLookupChoice.Candidates and CurrentValue are cached in the draft for 4 h; Save must not treat "the selected id is among the cached candidates" as authorization — the write as the caller decides. Spec FR-12, FR-11, FR-15, NFR-04/05. Cancel is an action argument ("discard") on this tool, not a ninth tool (decided at task authoring 2026-12-12: the spec's tool list had no proposal-delete path; 044 calls it; 026 mirrors it for create drafts). Two adversarial-verifier passes (tenant-isolation tag). The reason code record.file_question_unanswered is new in this task; add it to the reason-code list in the docs task (080).</notes>
 
   <execution>
     <skill>.claude/skills/task-execute/SKILL.md</skill>

@@ -149,7 +149,7 @@
     <criterion testable="true">Test scope: cover the stated contract plus the edge cases named in these criteria; anything beyond that needs a one-line justification in the task notes.</criterion>
   </acceptance-criteria>
 
-  <notes>Spec FR-01, FR-02. Seeding proof for one guard: the caller-bound draft read (break the key's oid, see the other-caller test fail, restore). Two adversarial-verifier passes (tenant-isolation tag). 029 later swaps the URI constant for RecordCreateWidgetResource.Uri.</notes>
+  <notes>From task 011: RecordDraftStore already enforces a per-caller retry key (caller + kind + record type); decide here whether McpIdempotency.RunOnceAsync is also needed, and do not run both for the same purpose. Spec FR-01, FR-02. Seeding proof for one guard: the caller-bound draft read (break the key's oid, see the other-caller test fail, restore). Two adversarial-verifier passes (tenant-isolation tag). 029 later swaps the URI constant for RecordCreateWidgetResource.Uri.</notes>
 
   <execution>
     <skill>.claude/skills/task-execute/SKILL.md</skill>
