@@ -1,6 +1,9 @@
 using System.Diagnostics.Metrics;
 using System.ServiceModel;
 using FluentAssertions;
+using Microsoft.AspNetCore.SignalR;
+using Microsoft.Azure.SignalR.Management;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
@@ -168,7 +171,7 @@ public sealed class NotificationOwnerRefusalTests
     /// participants are <paramref name="participants"/>. <paramref name="ownerRefused"/>: Dataverse refuses that user as the row's owner;
     /// <paramref name="external"/>: flagged external; <paramref name="identityFault"/>: the externality read throws; <paramref name="access"/>:
     /// the recipient access check's answer per recipient (default Allowed); <paramref name="outboxFailure"/>: the outbox write throws it (for every recipient, or only for <paramref name="outboxFailureFor"/>);
-    /// <paramref name="filed"/>: the communication is filed under a record, its <c>sprk_regardingrecordtype</c> a LOOKUP as in Dataverse.</summary>
+    /// <paramref name="oidResolver"/>: the REAL ping runs over a doubled hub with this oid resolver; <paramref name="scopeFactory"/>: the scope factory the access check resolves from; <paramref name="filed"/>: the communication is filed under a record, its <c>sprk_regardingrecordtype</c> a LOOKUP as in Dataverse.</summary>
     private static async Task<ArrivedRun> RunArrivedAsync(
         Guid[] participants,
         Guid? ownerRefused = null,
@@ -177,6 +180,8 @@ public sealed class NotificationOwnerRefusalTests
         IReadOnlyDictionary<Guid, NotificationRecipientDecision>? access = null,
         Exception? outboxFailure = null,
         Guid? outboxFailureFor = null,
+        ISystemUserIdentityResolver? oidResolver = null,
+        IServiceScopeFactory? scopeFactory = null,
         bool filed = false)
     {
         var communicationId = Guid.NewGuid();
@@ -237,11 +242,11 @@ public sealed class NotificationOwnerRefusalTests
         seam.Setup(s => s.CreateNotificationAsync(It.IsAny<CreateNotificationRequest>(), It.IsAny<CancellationToken>()))
             .Callback<CreateNotificationRequest, CancellationToken>((r, _) => bells.Add(r.RecipientId!.Value))
             .ReturnsAsync(new CreateNotificationResult(true, Guid.NewGuid(), false, null));
-        var delivery = new RecordingDelivery();
+        var delivery = oidResolver is null ? new RecordingDelivery() : new RecordingDelivery(oidResolver);
         var log = new CapturingLogger<CommunicationArrivedProducer>();
         var producer = new CommunicationArrivedProducer(entities.Object, fanOut,
             new OutboxService(entities.Object, NullLogger<OutboxService>.Instance), delivery, seam.Object,
-            NotificationRecipientAccessDoubles.ScopeFactoryWith(accessCheck.Object), log);
+            scopeFactory ?? NotificationRecipientAccessDoubles.ScopeFactoryWith(accessCheck.Object), log);
 
         await producer.EmitCommunicationArrivedAsync(communicationId);
 
@@ -368,6 +373,49 @@ public sealed class NotificationOwnerRefusalTests
         var closing = run.Log.Entries.Should().ContainSingle(e => e.Message.Contains("emitted for communication")).Subject;
         closing.State.Should().Contain(new KeyValuePair<string, object?>("OutboxFailedCount", 1));
         closing.State.Should().Contain(new KeyValuePair<string, object?>("DeliveredCount", 2));
+    }
+
+    [Fact(DisplayName = "#4177 communication arrived: a transient fault on one recipient's oid read is that ping's alone: the recipient keeps its outbox row, and the other recipients still get row and ping")]
+    public async Task CommunicationArrived_OidReadFault_IsThatPingsAloneAndTheRestStillReceive()
+    {
+        var faulted = Guid.NewGuid();
+        var second = Guid.NewGuid();
+        var third = Guid.NewGuid();
+        var oids = new Mock<ISystemUserIdentityResolver>(MockBehavior.Strict);
+        oids.Setup(r => r.ResolveOidAsync(It.IsAny<Guid>(), It.IsAny<CancellationToken>()))
+            .Returns((Guid id, CancellationToken _) => id == faulted
+                ? throw new InvalidOperationException("Dataverse read failed")
+                : Task.FromResult<string?>(id.ToString()));
+
+        var run = await RunArrivedAsync([faulted, second, third], oidResolver: oids.Object);
+
+        run.Written.Should().BeEquivalentTo(new[] { faulted, second, third }, "the ping is best effort; the faulted recipient keeps its row");
+        run.Delivery.Pings.Select(p => p.Recipient).Should().BeEquivalentTo(new[] { second, third });
+        run.Bells.Should().BeEquivalentTo(new[] { faulted, second, third });
+        run.Log.Entries.Should().NotContain(e => e.Message.Contains("producer failed"), "the oid fault must not reach the catch-all");
+    }
+
+    [Fact(DisplayName = "#4177 communication arrived: a throw inside the access check is Unverified (fail closed): coded and counted, and nothing is written, pinged or belled")]
+    public async Task CommunicationArrived_AccessCheckThrows_IsUnverifiedAndNothingIsWritten()
+    {
+        using var metrics = new OwnerRefusedMetrics();
+        var services = new ServiceCollection();
+        services.AddScoped<NotificationRecipientAccess>(_ => throw new InvalidOperationException("access check could not be built"));
+        var scopes = services.BuildServiceProvider().GetRequiredService<IServiceScopeFactory>();
+        var first = Guid.NewGuid();
+        var second = Guid.NewGuid();
+
+        var run = await RunArrivedAsync([first, second], scopeFactory: scopes);
+
+        run.Written.Should().BeEmpty();
+        run.Delivery.Pings.Should().BeEmpty();
+        run.Bells.Should().BeEmpty();
+        run.Log.Entries.Should().Contain(e => e.Message.Contains(NotificationOwnerRefusal.AccessUnverifiedCode) && e.Message.Contains(first.ToString()));
+        run.Log.Entries.Should().Contain(e => e.Message.Contains(NotificationOwnerRefusal.AccessUnverifiedCode) && e.Message.Contains(second.ToString()));
+        run.Log.Entries.Should().NotContain(e => e.Message.Contains("producer failed"));
+        metrics.Skipped.Should().Equal(
+            (NotificationOwnerRefusal.ProducerCommunicationArrived, NotificationOwnerTelemetry.ReasonAccessUnverified),
+            (NotificationOwnerRefusal.ProducerCommunicationArrived, NotificationOwnerTelemetry.ReasonAccessUnverified));
     }
 
     // ── Communication RI action: the communication's owner ─────────────────────────────────────────────────────────
@@ -547,17 +595,43 @@ public sealed class NotificationOwnerRefusalTests
         }
     }
 
-    /// <summary>Records the ping calls instead of reaching Azure SignalR.</summary>
+    /// <summary>Records the ping calls instead of reaching Azure SignalR. With a resolver, the REAL <see cref="SignalRDeliveryService.PingUserAsync"/>
+    /// runs (its oid read included) over a doubled hub, and a ping is recorded when the hub is sent to (the oid is the recipient's id).</summary>
     private sealed class RecordingDelivery : SignalRDeliveryService
     {
+        private readonly bool _real;
+
         public List<(Guid OutboxRowId, Guid Recipient, NotificationKind Kind)> Pings { get; } = new();
 
         public RecordingDelivery() : base((ISystemUserIdentityResolver?)null, NullLogger<SignalRDeliveryService>.Instance) { }
 
+        public RecordingDelivery(ISystemUserIdentityResolver resolver) : base(resolver, NullLogger<SignalRDeliveryService>.Instance) => _real = true;
+
         public override Task PingUserAsync(Guid outboxRowId, Guid recipientSystemUserId, NotificationKind kind, CancellationToken ct = default)
         {
+            if (_real) return base.PingUserAsync(outboxRowId, recipientSystemUserId, kind, ct);
             Pings.Add((outboxRowId, recipientSystemUserId, kind));
             return Task.CompletedTask;
+        }
+
+        protected override Task<IServiceHubContext> GetHubContextAsync(CancellationToken ct)
+        {
+            var hub = new Mock<IServiceHubContext>();
+            var clients = new Mock<IHubClients>();
+            clients.Setup(c => c.User(It.IsAny<string>())).Returns((string oid) =>
+            {
+                var proxy = new Mock<IClientProxy>();
+                proxy.Setup(p => p.SendCoreAsync(It.IsAny<string>(), It.IsAny<object?[]>(), It.IsAny<CancellationToken>()))
+                    .Callback<string, object?[], CancellationToken>((_, args, _) =>
+                    {
+                        var signal = (NotificationSignal)args[0]!;
+                        lock (Pings) Pings.Add((signal.OutboxRowId, Guid.Parse(oid), signal.Kind));
+                    })
+                    .Returns(Task.CompletedTask);
+                return proxy.Object;
+            });
+            hub.Setup(h => h.Clients).Returns(clients.Object);
+            return Task.FromResult(hub.Object);
         }
     }
 

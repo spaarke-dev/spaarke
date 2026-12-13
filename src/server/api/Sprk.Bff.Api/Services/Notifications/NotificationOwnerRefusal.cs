@@ -130,11 +130,11 @@ public static class NotificationOwnerRefusal
 
     /// <summary>
     /// <see cref="ISystemUserIdentityResolver.IsExternalAsync"/>, failing closed: a read that throws is "cannot tell", so the user is treated
-    /// as external (the resolver's own rule for a missing row). Only the caller's cancellation propagates. Shared by the communication fan-out
+    /// as external (the resolver's own rule for a missing row). Only the caller's cancellation propagates. <paramref name="source"/> is the log tag (the fan-out's "FANOUT", or a producer tag). Shared by the communication fan-out
     /// and the RI action (#4177).
     /// </summary>
     internal static async Task<bool> IsExternalOrUnresolvableAsync(
-        ISystemUserIdentityResolver identityResolver, ILogger logger, Guid systemUserId, CancellationToken ct)
+        ISystemUserIdentityResolver identityResolver, ILogger logger, string source, Guid systemUserId, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(identityResolver);
         ArgumentNullException.ThrowIfNull(logger);
@@ -145,8 +145,8 @@ public static class NotificationOwnerRefusal
         catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
         {
             logger.LogWarning(
-                "Could not tell whether systemuser {SystemUserId} is external ({ExceptionType}); treating as external (fail closed).",
-                systemUserId, ex.GetType().Name);
+                "[{Source}] could not tell whether systemuser {SystemUserId} is external ({ExceptionType}); treating as external (fail closed).",
+                source, systemUserId, ex.GetType().Name);
             return true;
         }
     }

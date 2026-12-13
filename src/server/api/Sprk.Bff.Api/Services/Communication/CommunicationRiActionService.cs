@@ -267,7 +267,8 @@ public sealed class CommunicationRiActionService
             // internal (no communication notices to external users this release; a read that throws counts as external) and able to read
             // the communication (the bell's check, NotificationRecipientAccess). Anything but Allowed skips the outbox row, the ping and
             // the bell, coded and counted; the follow-up task above is already written, as for a team owner.
-            if (await NotificationOwnerRefusal.IsExternalOrUnresolvableAsync(_identityResolver, _logger, recipientSystemUserId, ct)
+            if (await NotificationOwnerRefusal.IsExternalOrUnresolvableAsync(
+                _identityResolver, _logger, NotificationOwnerRefusal.ProducerCommunicationRiAction, recipientSystemUserId, ct)
                 .ConfigureAwait(false))
             {
                 NotificationOwnerRefusal.ReportRecipientSkipped(

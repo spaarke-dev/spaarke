@@ -174,7 +174,7 @@ public sealed class CommunicationFanOutTargetingService
             // (EvaluateMessage reads only the message flags + IsInternalUser, so a contact's Guid.Empty
             // systemuserid is never dereferenced.)
             var isInternal = systemUserRef is not null
-                && !await NotificationOwnerRefusal.IsExternalOrUnresolvableAsync(_identityResolver, _logger, systemUserRef.Id, ct);
+                && !await NotificationOwnerRefusal.IsExternalOrUnresolvableAsync(_identityResolver, _logger, "FANOUT", systemUserRef.Id, ct);
             var callerContext = new CommunicationAccessContext(
                 CallerSystemUserId: systemUserRef?.Id ?? Guid.Empty,
                 IsInternalUser: isInternal,

@@ -498,7 +498,7 @@ public class NotificationRecipientAccess
 
 /// <summary>
 /// #1548: one run's <see cref="NotificationRecipientAccess"/>, resolved from a scope of its own on first use, so a notification that
-/// names no record opens no scope. Its singleton owner (<c>ActionSeam</c>) holds one per call; disposing it disposes the scope.
+/// names no record opens no scope. Its singleton owners hold one per use and dispose it: <c>ActionSeam</c> one per call, and <c>CommunicationArrivedProducer</c> and <c>CommunicationRiActionService</c> (#4177) one per emit, shared by the recipients of one record. Disposing it disposes the scope.
 /// </summary>
 internal sealed class NotificationRecipientAccessLease : IDisposable
 {
