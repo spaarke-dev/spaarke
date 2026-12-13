@@ -97,3 +97,12 @@ host's own registration also gives, so they do not themselves prove the swap. Ac
 Not an exception: `DocumentEmailOwnSlotReadCheckContractTests`. Every test of that class replaced the probe, so its host
 (`DocumentEmailOwnSlotHost`) takes the probe as a strict slot and an unset probe throws `SlotNotSetException`; none of its rows needs a swap proof.
 Not a general relaxation: any other test that sets an optional slot still asserts the swap.
+
+## 2026-12-12 — Anonymous header on the Communication record-authorization test host (task 036)
+
+Owner, in chat: "Add the header in 036" (asked on the task 036 review, finding F3 for
+`CommunicationSendContractBaselineTests.Send_Unauthenticated_Returns401`). `RecordAuthTestAuthHandler`
+(`tests/integration/contract/Api/Communication/CommunicationRecordAuthorizationHost.cs`, the host of about 15 files) gains an additive
+`X-Test-Anonymous` header: with it the handler returns `AuthenticateResult.NoResult()`, so the route's own challenge answers 401. Anonymity is
+keyed on the header only, never on a missing Authorization header, because `Send_NoBearerToken_Returns403SendDeny` sends no token and expects to
+be authenticated. The test moved onto the class host (arrange only; assertion unchanged), its ratchet entry is gone and the class is on 1 host.

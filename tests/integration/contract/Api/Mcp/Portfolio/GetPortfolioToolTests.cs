@@ -28,11 +28,12 @@ using Sprk.Bff.Api.Services.Ai.Membership.Models;
 using Sprk.Bff.Api.Services.Communication;
 using Sprk.Bff.Api.Services.Identity;
 using Sprk.Bff.Api.Services.Workspace;
+using Sprk.Bff.Api.Tests.TestInfrastructure.SharedHost;
 using Xunit;
 
 namespace Sprk.Bff.Api.Tests.Api.Mcp.Portfolio;
 
-public sealed class GetPortfolioToolTests : IClassFixture<PortfolioProgramHostFactory>
+public sealed class GetPortfolioToolTests : SharedHostTest<PortfolioProgramHostFactory>, IClassFixture<PortfolioProgramHostFactory>
 {
     private const string RestRoute = "/api/workspace/portfolio";
 
@@ -45,7 +46,10 @@ public sealed class GetPortfolioToolTests : IClassFixture<PortfolioProgramHostFa
 
     private readonly PortfolioProgramHostFactory _factory;
 
-    public GetPortfolioToolTests(PortfolioProgramHostFactory factory) => _factory = factory;
+    // bff-test-host-sharing-r1 task 036: ONE host for the class. Each test seeds its own callers (the factory empties the seed between
+    // tests), the telemetry test reads the log the host captures from the start, and the fault test sets the cache override.
+    public GetPortfolioToolTests(PortfolioProgramHostFactory factory)
+        : base(factory) => _factory = factory;
 
     // ---- tools/list -------------------------------------------------------------------------------------------------------------------
 
@@ -223,8 +227,8 @@ public sealed class GetPortfolioToolTests : IClassFixture<PortfolioProgramHostFa
     [Fact]
     public async Task GetPortfolio_AServiceFault_IsAnIsErrorResult_NotATransportError_AndLeaksNoExceptionText()
     {
-        await using var faulty = new PortfolioProgramHostFactory(failingCache: true);
-        using var client = faulty.CreateClient();
+        _factory.Cache.Set(new PortfolioProgramHostFactory.ThrowingCache());
+        using var client = _factory.CreateClient();
         var token = PortfolioProgramHostFactory.MintToken(OidA);
 
         var result = await McpCall.CallAsync(client, GetPortfolioTool.Name, null, token);
@@ -241,9 +245,8 @@ public sealed class GetPortfolioToolTests : IClassFixture<PortfolioProgramHostFa
     [Fact]
     public async Task GetPortfolio_WritesOneTelemetryLine_WithToolOutcomeAndCorrelation_AndNoIdentity()
     {
-        var logs = new PortfolioProgramHostFactory.CapturedLogs();
-        using var factory = _factory.WithWebHostBuilder(b => b.ConfigureLogging(l => l.AddProvider(logs)));
-        using var client = factory.CreateClient();
+        var logs = _factory.Logs;
+        using var client = _factory.CreateClient();
         var oid = Guid.Parse("0260ffff-0000-4000-8000-000000000003");
         _factory.Seed.Add(oid, CallerA());
 
@@ -306,33 +309,52 @@ public sealed class GetPortfolioToolTests : IClassFixture<PortfolioProgramHostFa
 /// TESTS ONLY (task 026). The real BFF host with the seeded module-boundary doubles <see cref="PortfolioSeed"/> in place of Dataverse: the
 /// people-targeted matter set, the caller-context read and the oid -> systemuserid resolver. Everything between them is production code.
 /// </summary>
-public sealed class PortfolioProgramHostFactory : McpProgramHostFactory
+public sealed class PortfolioProgramHostFactory : McpProgramHostFactory, ISharedHostFixture
 {
     internal const string CacheFaultText = "redis-exploded-secret-detail";
 
-    private readonly bool _failingCache;
-
-    public PortfolioProgramHostFactory() : this(failingCache: false)
+    public PortfolioProgramHostFactory()
     {
+        SharedHost = new SharedHostFixture(GetType());
+        Cache = SharedHost.CreateSlot<IDistributedCache>();
+        SharedHost.Register(Seed.Reset);
+        SharedHost.Register(Logs.Clear);
     }
 
-    internal PortfolioProgramHostFactory(bool failingCache) => _failingCache = failingCache;
+    public SharedHostFixture SharedHost { get; }
 
     internal PortfolioSeed Seed { get; } = new();
 
+    /// <summary>Every log entry the host has written since the test began (task 036: the one host captures from the start).</summary>
+    public CapturedLogs Logs { get; } = new();
+
+    /// <summary>
+    /// Override: the distributed cache for the rest of the test (unset = the host's registered one). The fault test sets a
+    /// <see cref="ThrowingCache"/>; it asserts the fault reached the tool and the route, so it proves the swap took effect.
+    /// </summary>
+    public Slot<IDistributedCache> Cache { get; }
+
+    protected override void ConfigureWebHost(IWebHostBuilder builder)
+    {
+        base.ConfigureWebHost(builder);
+        builder.ConfigureLogging(l => l.AddProvider(Logs));
+    }
+
     protected override void ConfigureSeededServices(IServiceCollection services)
     {
+        var registeredCache = RegisteredDefault.Of<IDistributedCache>(services);
         services.RemoveAll<IMembershipResolverService>();
         services.AddSingleton<IMembershipResolverService>(Seed);
         services.RemoveAll<IImpersonatedCommunicationQuery>();
         services.AddSingleton<IImpersonatedCommunicationQuery>(Seed);
         services.RemoveAll<ISystemUserIdentityResolver>();
         services.AddSingleton<ISystemUserIdentityResolver>(Seed);
-        if (_failingCache)
+        services.RemoveAll<IDistributedCache>();
+        services.AddSingleton<IDistributedCache>(sp =>
         {
-            services.RemoveAll<IDistributedCache>();
-            services.AddSingleton<IDistributedCache, ThrowingCache>();
-        }
+            var registered = registeredCache(sp);
+            return new SwitchableCache(() => Cache.IsSet ? Cache.Current : registered);
+        });
     }
 
     /// <summary>One matter row of a caller's seed.</summary>
@@ -356,6 +378,16 @@ public sealed class PortfolioProgramHostFactory : McpProgramHostFactory
                 {
                     return _queryCallers.ToList();
                 }
+            }
+        }
+
+        /// <summary>Forgets every seeded caller and every recorded read (the fixture's per-test reset).</summary>
+        public void Reset()
+        {
+            lock (_gate)
+            {
+                _byOid.Clear();
+                _queryCallers.Clear();
             }
         }
 
@@ -449,8 +481,29 @@ public sealed class PortfolioProgramHostFactory : McpProgramHostFactory
             JsonSerializer.Deserialize<Dictionary<string, JsonElement>>(JsonSerializer.Serialize(values))!;
     }
 
+    /// <summary>An <see cref="IDistributedCache"/> registered once whose every call goes to the cache <c>current</c> names at call time.</summary>
+    private sealed class SwitchableCache(Func<IDistributedCache> current) : IDistributedCache
+    {
+        public byte[]? Get(string key) => current().Get(key);
+
+        public Task<byte[]?> GetAsync(string key, CancellationToken token = default) => current().GetAsync(key, token);
+
+        public void Refresh(string key) => current().Refresh(key);
+
+        public Task RefreshAsync(string key, CancellationToken token = default) => current().RefreshAsync(key, token);
+
+        public void Remove(string key) => current().Remove(key);
+
+        public Task RemoveAsync(string key, CancellationToken token = default) => current().RemoveAsync(key, token);
+
+        public void Set(string key, byte[] value, DistributedCacheEntryOptions options) => current().Set(key, value, options);
+
+        public Task SetAsync(string key, byte[] value, DistributedCacheEntryOptions options, CancellationToken token = default) =>
+            current().SetAsync(key, value, options, token);
+    }
+
     /// <summary>A cache that faults on every read: the service's exception reaches the route and the tool.</summary>
-    private sealed class ThrowingCache : IDistributedCache
+    internal sealed class ThrowingCache : IDistributedCache
     {
         public byte[]? Get(string key) => throw new InvalidOperationException(CacheFaultText);
 
@@ -476,6 +529,14 @@ public sealed class PortfolioProgramHostFactory : McpProgramHostFactory
         private readonly System.Collections.Concurrent.ConcurrentQueue<string> _messages = new();
 
         public IReadOnlyCollection<string> Messages => _messages.ToArray();
+
+        /// <summary>Forgets what was captured so far (a shared host clears it between tests).</summary>
+        public void Clear()
+        {
+            while (_messages.TryDequeue(out _))
+            {
+            }
+        }
 
         public ILogger CreateLogger(string categoryName) => new Capture(_messages);
 
