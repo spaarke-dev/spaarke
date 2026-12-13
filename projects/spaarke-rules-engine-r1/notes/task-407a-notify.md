@@ -290,7 +290,7 @@ The envelope's rule key plus the fact that a notice exists is one fact-derived b
 
 ### Open limit (accepted)
 
-A resolve fault on an already-delivered intent still fails the retry (and on the final delivery ends `Refused`): the delivered-row id needs the resolved user, so the lookup cannot run before resolve. A transient fault there is the same class the earlier rulings retry; accepted.
+A resolve fault or a definite unresolved answer on an already-delivered intent is not recognised as delivered: the delivered-row id needs the resolved user, so the lookup cannot run before resolve. A resolve fault fails the retry (and on the final delivery ends `Refused`). A definite unresolved answer (link removed, role cleared, contact removed, user disabled) records `Refused(rules.notify.recipient_unresolved)` and counts it, although the notice was delivered. No access effect; accepted (uac-r2 pass 2). Follow-up: issue #4265, persist the delivered recipient on the claim (keying the row on the intent alone would reverse P3).
 
 ### PRE-DEPLOY CONDITION
 
