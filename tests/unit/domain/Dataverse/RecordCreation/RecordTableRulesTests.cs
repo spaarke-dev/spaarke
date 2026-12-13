@@ -312,7 +312,7 @@ public class RecordTableRulesTests
     {
         RecordTableRules.All.Where(r => r.CreatedOnlyByItsWriter).Select(r => r.Table)
             .Should().BeEquivalentTo("sprk_signal", "sprk_decisionrecord", "sprk_budgetrevision", "sprk_invoicecorrection", "sprk_processingjob",
-                "sprk_notificationoutbox");
+                "sprk_rulesimulation", "sprk_notificationoutbox");
     }
 
     [Fact]
@@ -347,17 +347,55 @@ public class RecordTableRulesTests
     }
 
     [Fact]
+    public void RuleSimulation_IsWriterOnly_SoEveryGenericCreateUpdateAndDeleteIsRefused()
+    {
+        // spaarke-rules-engine-r1 task 413a-2 (design escalation D4): a recalculation change set's counts, status and report lookup are what is
+        // approved and what rollback reads; the generic paths run app-only as the only identity with Write on the table. Must fire: create, update
+        // (any column, sprk_name included) and delete are refused for the table, however it is spelled.
+        var rule = RecordTableRules.Get("sprk_rulesimulation");
+        rule.CreatedOnlyByItsWriter.Should().BeTrue();
+        rule.GenericCreateRefused.Should().BeTrue();
+        RecordTableRules.RefuseWriterOnlyTableUpdate(" SPRK_RuleSimulation ")!.RefusalCode
+            .Should().Be(RecordTableRules.ChangedOnlyByItsWriterReasonCode);
+        RecordTableRules.RefuseWriterOnlyTableDelete("sprk_rulesimulation")!.RefusalCode
+            .Should().Be(RecordTableRules.RemovedOnlyByItsWriterReasonCode);
+
+        // Nothing else is declared: not mapped into, no owner exception, no "for" person, no defaults, no column sets, not search-indexed.
+        rule.Kind.Should().Be(RecordTableKind.Child);
+        rule.GenericCreateOnlyRefused.Should().BeFalse("the whole table is writer-only, not only its create");
+        rule.WriterOnlyColumns.Should().BeEmpty("the table-level refusal already covers every column");
+        rule.MappingProtectedColumns.Should().BeEmpty();
+        rule.TableServerOwnedColumns.Should().BeEmpty();
+        rule.FixedAfterCreateColumns.Should().BeEmpty();
+        rule.ServerDefaults.Should().BeEmpty();
+        rule.PreWriteRules.Should().BeEmpty();
+        rule.ForPerson.Should().BeNull();
+        rule.OwnershipException.Should().BeNull();
+        rule.AutonumberColumn.Should().BeNull();
+        rule.SearchIndexed.Should().BeFalse();
+
+        // Must not fire: the neighbouring rules tables the registration does not name keep every generic path (a rule set and a Stored File,
+        // which holds the change set's report, are written through their own services but are not registered writer-only tables).
+        foreach (var neighbour in new[] { "sprk_ruleset", "sprk_storedfile", "sprk_rulesimulations", "sprk_rulesimulation_x" })
+        {
+            RecordTableRules.RefuseWriterOnlyTableUpdate(neighbour).Should().BeNull(neighbour);
+            RecordTableRules.RefuseWriterOnlyTableDelete(neighbour).Should().BeNull(neighbour);
+            RecordTableRules.Find(neighbour).Should().BeNull(neighbour);
+        }
+    }
+
+    [Fact]
     public void GenericCreateRefused_IsTheWriterOnlyTables_PlusTheInvoiceLine_WhoseCreateAloneIsRefused()
     {
         // ebilling-r1 task 164a-1 (uac-r2 Q6): an invoice line's generic create is refused; its update and delete are not.
         // ebilling-r1 DEF-061: and a Procedure Version, which only ProcedureService creates (registered for its writer-only publish stamp).
         // Consolidation task 062 (uac-r2 review): and the playbook run row, which only PlaybookRunRecordStore writes (registered for its two
-        // writer-only person columns).
+        // writer-only person columns). Task 418 (uac-r2 pass 1 item 2): and the policy and policy version (their rule columns).
         RecordTableRules.All.Where(r => r.GenericCreateOnlyRefused).Select(r => r.Table)
-            .Should().Equal("sprk_billingevent", "sprk_procedureversion", "sprk_playbookrun");
+            .Should().Equal("sprk_billingevent", "sprk_procedureversion", "sprk_playbookrun", "sprk_policy", "sprk_policyversion");
         RecordTableRules.All.Where(r => r.GenericCreateRefused).Select(r => r.Table)
-            .Should().BeEquivalentTo("sprk_signal", "sprk_decisionrecord", "sprk_budgetrevision", "sprk_invoicecorrection", "sprk_processingjob", "sprk_notificationoutbox", "sprk_billingevent",
-                "sprk_procedureversion", "sprk_playbookrun");
+            .Should().BeEquivalentTo("sprk_signal", "sprk_decisionrecord", "sprk_budgetrevision", "sprk_invoicecorrection", "sprk_processingjob", "sprk_rulesimulation",
+                "sprk_notificationoutbox", "sprk_billingevent", "sprk_procedureversion", "sprk_playbookrun", "sprk_policy", "sprk_policyversion");
 
         var line = RecordTableRules.Get("sprk_billingevent");
         line.CreatedOnlyByItsWriter.Should().BeFalse("the update and delete refusals read this flag alone");

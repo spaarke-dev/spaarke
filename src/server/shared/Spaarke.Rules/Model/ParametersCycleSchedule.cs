@@ -275,6 +275,12 @@ public sealed record ParametersCycleSchedule(
     /// </summary>
     public ParametersCycleDateOrigin? GraceAndWindowFrom { get; init; }
 
+    /// <summary>
+    /// Task 421: which role fills each assignee slot of the cycle's Tasks (the due-date Task and the instruction Task alike), or null when
+    /// the rule maps no slot. Not positional, so existing constructions need no change. Not one of the 14 Helios parameters.
+    /// </summary>
+    public RuleTaskAssignees? Assignees { get; init; }
+
     /// <summary>The 14 Helios parameters and the typed members that carry each (notes/schema-v1.md section 4). A test checks every name exists.</summary>
     public static IReadOnlyList<ParametersCycleParameter> HeliosParameters { get; } =
     [

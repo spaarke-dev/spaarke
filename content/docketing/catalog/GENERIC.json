@@ -40,6 +40,12 @@
       "label": "Held field change",
       "category": "review",
       "completionOutcomes": [{ "outcome": "Completed" }, { "outcome": "NotApplicable" }]
+    },
+    {
+      "code": "SYS.DOCKET_CANDIDATE",
+      "label": "Docket candidate",
+      "category": "review",
+      "completionOutcomes": [{ "outcome": "Completed" }, { "outcome": "NotApplicable" }]
     }
   ]
 }

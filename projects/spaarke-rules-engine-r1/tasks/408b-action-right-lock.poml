@@ -1,0 +1,112 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<task id="408b" project="spaarke-rules-engine-r1">
+  <metadata>
+    <title>Action-to-right lock on sprk_event, then interactive commit from the stored right</title>
+    <phase>1 Phase 1 execution (workstream D)</phase>
+    <gate>uac-r2 reviews the lock (two passes: authorization write path) before merge, then the commit half</gate>
+    <status>in-progress</status>
+    <rigor>FULL</rigor>
+    <rigor-reason>Tags include bff-api and auth: a stored-row guard on seven shared update paths of a shared table, and the authorization of interactive commit.</rigor-reason>
+    <model-tier>opus</model-tier>
+    <model-tier-reason>Security-sensitive cross-cutting change: one guard asked by seven update paths owned by other modules, fail-closed, with a must-ask census.</model-tier-reason>
+    <effort>high</effort>
+    <parallel-group>W11d</parallel-group>
+    <parallel-safe>true</parallel-safe>
+    <deps>408</deps>
+    <tags>bff-api, auth, dataverse, testing</tags>
+    <estimated-effort>6-8 hours</estimated-effort>
+  </metadata>
+
+  <prompt>Close the 408 review's F1 properly. First, lock an engine or system Action's IP right, family and type after create (part A). Then make interactive commit derive the right from the Action's stored sprk_regardingipright, never from the request body (part B, after part A is accepted and the column is on master).</prompt>
+  <role>SPAARKE platform developer. Follow ADRs strictly. Expert in the BFF's Dataverse write path (RecordTableRules, OwnedChildWrite, the stored-row guards) and the rules engine's interactive service.</role>
+  <goal>On sprk_event rows whose STORED sprk_source is 1 or 5, no update path can change sprk_regardingipright, sprk_regardingipfamily, sprk_eventtypecode or sprk_eventtype_ref; user events (source 0) re-file as before. Interactive commit then reads the right from the stored Action as the app, and a body right that differs, or an empty stored right, gets the uniform 404.</goal>
+
+  <context>
+    <background>Binding spec: notes/ip-contract-alignment.md section 17 and uac-r2's rulings there (2026-12-11). The shared shape gate RecordTableRules.RefuseFixedAfterCreateColumns has no row id, so the lock is a sibling of PrivateMessageWriteGuard.RefuseUpdateAsync (an app-only stored-row read) asked at the same places, with a must-ask census copied from PrivateMessageWriteGuardCensusTests. Interactive commit is currently refused with 503 rules.interactive.commit_unavailable through ActionRightSource / NoActionRightSource (InteractiveRulesService.cs); part B replaces only NoActionRightSource. sprk_regardingipright is IP task 015's column, live on DEV, reaching master with the IP branch.</background>
+    <relevant-files>
+      <file role="new">src/server/api/Sprk.Bff.Api/Services/RecordCreation/ (a sibling guard to PrivateMessageWriteGuard; name it in the notes)</file>
+      <file role="modify">src/server/api/Sprk.Bff.Api/Services/RecordCreation/OwnedChildWrite.cs (RefileAsync)</file>
+      <file role="modify">DataverseUpdateHandler, UpdateRecordActionCore, FieldMappingEndpoints (push), RecordCreationService (Repair), WorkProductRecordPersister (shape-only refusal)</file>
+      <file role="modify">src/server/api/Sprk.Bff.Api/Services/Rules/Interactive/InteractiveRulesService.cs (part B only)</file>
+      <file role="canonical-reference">PrivateMessageWriteGuard.RefuseUpdateAsync and tests/Spaarke.ArchTests/PrivateMessageWriteGuardCensusTests.cs</file>
+      <file role="new">a census ArchTest for the new guard under tests/Spaarke.ArchTests/</file>
+    </relevant-files>
+    <dependencies>
+      <dependency task="408" status="complete">ActionRightSource hook and the 503 refusal.</dependency>
+    </dependencies>
+  </context>
+
+  <constraints>
+    <constraint source="uac-r2 (2026-12-11, binding)">Scope: the lock condition. It is keyed on the STORED sprk_source in {1, 5} alone, read as the app, never from the request; there is no type test. A read fault or a missing row refuses.</constraint>
+    <constraint source="uac-r2 (2026-12-11, binding)">Scope: locked columns on those rows. sprk_regardingipright, sprk_regardingipfamily, sprk_eventtypecode, sprk_eventtype_ref. sprk_regardingipfamily stays a filing lookup (not writer-only).</constraint>
+    <constraint source="uac-r2 (2026-12-11, binding)">Scope: coverage. OwnedChildWrite.RefileAsync (ChildRecordEndpoints, DataverseUpdateRecordHandler), DataverseUpdateHandler, UpdateRecordActionCore, FieldMappingEndpoints, RecordCreationService.Repair, through one guard and a must-ask census ArchTest. WorkProductRecordPersister refuses the four columns on every sprk_event update by shape, only after a grep recorded in the notes shows no producer sets them.</constraint>
+    <constraint source="uac-r2 (2026-12-11, binding)">Scope: part B. Commit derives the right from the Action's stored sprk_regardingipright, read as the app after the caller's route check; a body right that differs, or an empty value, gets the uniform 404. The background job applies the same check to its payload right.</constraint>
+    <constraint source="ADR-002">Scope: every rule this task adds. Server-side write path only; no Dataverse plugin; one owner per invariant; security fails closed.</constraint>
+    <constraint source="ADR-015">Scope: logs and errors. Ids and codes only.</constraint>
+    <constraint source="bff-extensions">Scope: notes and PR. Placement Justification, publish-size delta against a fresh master build, a clean CVE scan.</constraint>
+  </constraints>
+
+  <knowledge>
+    <files>
+      <file>.claude/adr/ADR-002-thin-plugins.md</file>
+      <file>.claude/adr/ADR-008-endpoint-filters.md</file>
+      <file>.claude/adr/ADR-028-spaarke-auth-architecture.md</file>
+      <file>.claude/constraints/api.md</file>
+      <file>.claude/constraints/auth.md</file>
+      <file>.claude/constraints/plugins.md</file>
+      <file>.claude/constraints/bff-extensions.md</file>
+      <file>.claude/constraints/testing.md</file>
+      <file>.claude/patterns/api/endpoint-filters.md</file>
+      <file>.claude/patterns/dataverse/plugin-structure.md</file>
+      <file>.claude/patterns/testing/unit-test-structure.md</file>
+      <file>.claude/skills/dataverse-deploy/SKILL.md</file>
+      <file>docs/architecture/DATAVERSE-WRITE-PATH-ARCHITECTURE.md</file>
+      <file>src/server/api/Sprk.Bff.Api/CLAUDE.md</file>
+      <file>docs/adr/ADR-038-testing-strategy.md</file>
+      <file>projects/spaarke-rules-engine-r1/notes/ip-contract-alignment.md</file>
+      <file>projects/spaarke-rules-engine-r1/notes/task-408-interactive-endpoints.md</file>
+    </files>
+  </knowledge>
+
+  <steps mode="directional">
+    <step order="1">Part A: build the sibling guard, ask it at every covered path, add the census ArchTest and the WorkProductRecordPersister shape refusal (after the recorded grep).</step>
+    <step order="2">Part A: tests (criteria below), seeding proofs for the guard and the census; gates; notes in notes/task-408b-action-right-lock.md; send the diff to uac-r2 for two passes.</step>
+    <step order="3">Part B, after part A is accepted: replace NoActionRightSource with a stored-right read; apply the same check in EvaluateActionJobHandler; EngineEventCreator sets sprk_regardingipright on engine Actions about a right once the column is on master. Send the diff to uac-r2.</step>
+    <step order="4">Update TASK-INDEX.md to ✅ [done] and run pwsh scripts/check-task-status-drift.ps1.</step>
+  </steps>
+
+  <escalation>
+    <trigger>If an update path writes sprk_event without reaching the shared guards, or a work-product producer sets one of the four columns, STOP and report before patching it.</trigger>
+    <trigger>If uac-r2 objects to either diff, STOP and bring the objection to the owner before merging.</trigger>
+  </escalation>
+
+  <justification>
+    <existing>PrivateMessageWriteGuard.RefuseUpdateAsync is the closest stored-row guard; RecordTableRules.RefuseFixedAfterCreateColumns is shape-only. CAPABILITY-INDEX: no row for a row-conditional column lock.</existing>
+    <extension>No: the shape gate has no row id and the private-message guard answers a different invariant; the new guard reuses its read and its call sites.</extension>
+    <cost-of-doing-nothing>Interactive commit stays off, and a person can re-file an engine Action to another right after its dates were derived from the first right's facts.</cost-of-doing-nothing>
+  </justification>
+
+  <outputs>
+    <output type="code">the guard, its call sites, the WorkProductRecordPersister refusal; part B in InteractiveRulesService.cs and EvaluateActionJobHandler</output>
+    <output type="test">unit tests per path family; the census ArchTest</output>
+    <output type="docs">projects/spaarke-rules-engine-r1/notes/task-408b-action-right-lock.md</output>
+  </outputs>
+
+  <acceptance-criteria>
+    <criterion testable="true">Re-file and re-type are refused on a source 1 row and on a source 5 row, through each path family, and nothing is written (must-fire, seeding proof).</criterion>
+    <criterion testable="true">Negative control: a source 0 user event can still be re-filed and re-typed (must-not-fire).</criterion>
+    <criterion testable="true">Negative: a fault in the stored-row read, or a missing row, refuses (fail closed).</criterion>
+    <criterion testable="true">The census ArchTest fails when a covered path stops asking the guard (must-fire) and passes on the current paths (must-not-fire).</criterion>
+    <criterion testable="true">WorkProductRecordPersister refuses the four columns on any sprk_event update; the notes record the producer grep.</criterion>
+    <criterion testable="true">Part B: commit with a body right equal to the stored right proceeds; a different or empty stored right gets the uniform 404 and nothing is written.</criterion>
+    <criterion testable="true">BFF build, the RecordCreation and Rules unit filters, the touched paths' tests and the full ArchTests pass; uac-r2's answers are recorded in the notes.</criterion>
+    <criterion testable="true">Test scope: cover the stated contract plus the edge cases named above. Anything beyond that needs a one-line justification in the task notes.</criterion>
+  </acceptance-criteria>
+
+  <notes>Created 2026-12-11 from the 408 adversarial review (F1) and uac-r2's rulings on the lock. Part A runs now; part B waits for part A's acceptance and the IP branch's merge (sprk_regardingipright on master).</notes>
+
+  <execution>
+    <skill>.claude/skills/task-execute/SKILL.md</skill>
+    <protocol>Before starting, load all files listed in &lt;knowledge&gt;&lt;files&gt;. Follow task-execute for the pre-execution checklist.</protocol>
+  </execution>
+</task>

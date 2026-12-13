@@ -1,0 +1,171 @@
+using Spaarke.Rules.Model;
+
+namespace Sprk.Bff.Api.Services.Rules.Intake.Gate;
+
+/// <summary>The stable codes of the gate and the dispositions (ADR-015: codes, never text built from rule, fact or document content). Each fits <c>sprk_processingjob.sprk_errorcode</c> (50 characters).</summary>
+internal static class GateCodes
+{
+    // Why a candidate is red.
+
+    /// <summary>The right was matched weakly (anything but an exact identifier).</summary>
+    internal const string RightMatchWeak = "rules.gate.right_match_weak";
+
+    /// <summary>The signal map's trust for the entry is red (an ambiguous entry, or a cap of red), or the channel gave none.</summary>
+    internal const string SignalTrustRed = "rules.gate.signal_trust_red";
+
+    /// <summary>The interpreter's confidence is below the Action type's high threshold.</summary>
+    internal const string AiBelowThreshold = "rules.gate.ai_below_threshold";
+
+    /// <summary>An AI result without a usable confidence or threshold (missing, not a number or outside [0, 1]): red, never yellow.</summary>
+    internal const string AiConfidenceUnusable = "rules.gate.ai_confidence_unusable";
+
+    /// <summary>A deterministic post-check failed (a channel passes its own check codes; AI results are always post-checked, design 9.0a step 5).</summary>
+    internal const string PostCheckFailed = "rules.gate.post_check_failed";
+
+    /// <summary>Two sources of one candidate disagree on a fact (design 9: conflicting dates are red).</summary>
+    internal const string FactsConflict = "rules.gate.facts_conflict";
+
+    // Dispositions.
+
+    /// <summary>The candidate does not exist, or the caller cannot read its right (the two are indistinguishable: no existence signal).</summary>
+    internal const string NotFound = "rules.candidate.not_found";
+
+    /// <summary>The candidate was dismissed: it cannot be confirmed, corrected or reassigned.</summary>
+    internal const string Dismissed = "rules.candidate.dismissed";
+
+    /// <summary>The candidate was already confirmed or corrected: it cannot be dismissed, corrected again or reassigned.</summary>
+    internal const string AlreadyConfirmed = "rules.candidate.already_confirmed";
+
+    /// <summary>The candidate changed while the disposition ran; nothing was applied twice. Retry.</summary>
+    internal const string Conflict = "rules.candidate.conflict";
+
+    /// <summary>A correction names an Action type code that is not well formed, or nothing to change.</summary>
+    internal const string CorrectionInvalid = "rules.candidate.correction_invalid";
+
+    /// <summary>The new owner is empty, or cannot read the candidate's right.</summary>
+    internal const string AssigneeInvalid = "rules.candidate.assignee_invalid";
+
+    /// <summary>A correction would give the candidate the key of another candidate (the same right, Action type code and office date): confirm that one instead.</summary>
+    internal const string KeyHeld = "rules.candidate.key_held";
+
+    /// <summary>The candidate would not fit its payload column; nothing was stored.</summary>
+    internal const string PayloadTooLarge = "rules.candidate.payload_too_large";
+
+    /// <summary>The candidate's own fields are invalid (no source, a blank reference, an empty right, a malformed code).</summary>
+    internal const string CandidateInvalid = "rules.candidate.invalid";
+
+    /// <summary>The store, the recorder or the access check is not available (no adapter registered, or it faulted). Nothing was applied; retry.</summary>
+    internal const string Unavailable = "rules.candidate.unavailable";
+
+    /// <summary>The recorder refused to record the Action for good.</summary>
+    internal const string RecordRefused = "rules.candidate.record_refused";
+
+    /// <summary>Reasons that survive a merge: a source cannot lift them by agreeing (post-checks and fact conflicts).</summary>
+    internal static readonly IReadOnlySet<string> HardRed = new HashSet<string>(StringComparer.Ordinal) { PostCheckFailed, FactsConflict };
+
+    /// <summary>Every code, for the length test.</summary>
+    internal static readonly IReadOnlyList<string> All =
+    [
+        RightMatchWeak, SignalTrustRed, AiBelowThreshold, AiConfidenceUnusable, PostCheckFailed, FactsConflict,
+        NotFound, Dismissed, AlreadyConfirmed, Conflict, CorrectionInvalid, AssigneeInvalid, KeyHeld, PayloadTooLarge, CandidateInvalid, Unavailable, RecordRefused,
+    ];
+}
+
+/// <summary>What a channel hands the gate: one signal, resolved to an Action type code, matched to a right.</summary>
+internal sealed record CandidateSignal
+{
+    /// <summary>The source (channel, raw signal id, arrival date).</summary>
+    public required CandidateSource Source { get; init; }
+
+    /// <summary>The matched right.</summary>
+    public required Guid RightId { get; init; }
+
+    /// <summary>How well it matched.</summary>
+    public RightMatch RightMatch { get; init; } = RightMatch.Exact;
+
+    /// <summary>The resolved Action code and how.</summary>
+    public required CandidateResolution Resolution { get; init; }
+
+    /// <summary>The office date of the Action.</summary>
+    public required DateOnly OfficeDate { get; init; }
+
+    /// <summary>
+    /// For <see cref="ResolutionMethod.Code"/>, <see cref="ResolutionMethod.Form"/> and <see cref="ResolutionMethod.Title"/>: the signal map's trust
+    /// (<c>SignalResolution.Trust</c>). Null is red (fail closed). Ignored for <see cref="ResolutionMethod.Ai"/>.
+    /// </summary>
+    public SignalMapTrust? Trust { get; init; }
+
+    /// <summary>For <see cref="ResolutionMethod.Ai"/>: the Action type's high threshold in [0, 1] (the signal-map release holds it, design 9.0a). Ignored otherwise.</summary>
+    public double? AiHighThreshold { get; init; }
+
+    /// <summary>Failed deterministic post-checks (valid for the right's stage, plausible base date, stated vs computed period, ...). Any one makes the candidate red.</summary>
+    public IReadOnlyList<string> FailedChecks { get; init; } = [];
+
+    /// <summary>The extracted facts with grounding.</summary>
+    public IReadOnlyList<ExtractedFact> Facts { get; init; } = [];
+
+    /// <summary>The document the signal was read from, when there is one.</summary>
+    public Guid? SourceDocumentId { get; init; }
+
+    /// <summary>The dry-run plan, when the channel has one.</summary>
+    public ProposedPlan? Plan { get; init; }
+}
+
+/// <summary>The gate's decision: the band and, for red, why.</summary>
+/// <param name="Band">Yellow or red. There is no other answer.</param>
+/// <param name="Reasons">Stable codes (<see cref="GateCodes"/>), empty for yellow.</param>
+internal sealed record GateDecision(ConfidenceBand Band, IReadOnlyList<string> Reasons);
+
+/// <summary>
+/// The confirmation gate (spaarke-rules-engine-r1 task 500; FR-28, FR-33; design 9, 9.0 trust tiers, 9.0a thresholds; ADR-041, ADR-013): one pure
+/// decision for every channel.
+/// </summary>
+/// <remarks>
+/// <para><b>R1 rules.</b> The feed, email, request and third-party channels produce at most <see cref="ConfidenceBand.Yellow"/>: a signal-map
+/// trust of green is capped to yellow (the authenticated-feed green is R2, out of scope). An AI-only resolution is yellow when its confidence is
+/// at or above the Action type's high threshold and red otherwise, and red when either number is missing or not a number. A weak right match, a
+/// failed post-check and an untrusted signal are red. <b>There is no green</b>: the return type has no such value.</para>
+/// <para><b>AI never decides dates or rules.</b> The gate only grades a resolution someone else produced; the dates and rules come from the
+/// engine at confirmation (ADR-013).</para>
+/// <para><b>Component justification (CLAUDE.md section 11).</b> (1) Existing: <c>SignalMapResolver</c> (task 115) gives the trust, ADR-041's
+/// confirmation policy is reused (no new gate engine, design 9). (2) Extension: this maps that trust and the interpreter's score to the band;
+/// no existing component maps either. (3) Cost of doing nothing: each channel invents its own review flow (FR-28).</para>
+/// </remarks>
+internal static class CandidateGate
+{
+    /// <summary>Decides the band of <paramref name="signal"/>.</summary>
+    internal static GateDecision Decide(CandidateSignal signal)
+    {
+        ArgumentNullException.ThrowIfNull(signal);
+
+        var reasons = new List<string>();
+        if (signal.RightMatch != RightMatch.Exact)
+            reasons.Add(GateCodes.RightMatchWeak);
+
+        if (signal.FailedChecks.Count > 0)
+            reasons.Add(GateCodes.PostCheckFailed);
+
+        switch (signal.Resolution.Method)
+        {
+            case ResolutionMethod.Ai:
+                if (!IsFraction(signal.Resolution.Confidence) || !IsFraction(signal.AiHighThreshold))
+                    reasons.Add(GateCodes.AiConfidenceUnusable);
+                else if (signal.Resolution.Confidence < signal.AiHighThreshold)
+                    reasons.Add(GateCodes.AiBelowThreshold);
+                break;
+
+            default:
+                // A code, a form number or a title: the signal map's trust, capped at yellow. Green and yellow both earn yellow;
+                // red, or no trust given, is red.
+                if (signal.Trust is not (SignalMapTrust.Yellow or SignalMapTrust.Green))
+                    reasons.Add(GateCodes.SignalTrustRed);
+                break;
+        }
+
+        return reasons.Count == 0
+            ? new GateDecision(ConfidenceBand.Yellow, [])
+            : new GateDecision(ConfidenceBand.Red, reasons);
+    }
+
+    private static bool IsFraction(double? value) => value is { } number && !double.IsNaN(number) && number >= 0d && number <= 1d;
+}

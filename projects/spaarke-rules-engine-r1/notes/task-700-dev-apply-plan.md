@@ -192,3 +192,24 @@ Run as the operator's az identity against `https://spaarkedev1.crm.dynamics.com`
 ## 2026-12-11: step 10 gap fixed (repo only)
 
 Step 10's selective copy missed task 300 (sprk_event: 20 engine columns, alternate key sprk_event_intentkey, sprk_source option Engine = 5, relationships sprk_event_sourceaction and sprk_document_event_sourcedocument), task 301 (6 sprk_eventtype_ref columns) and step 5 (sprk_jobtype option 9 Rules evaluation). All were on DEV since 2026-12-09; only the SOURCE lacked them, so an environment provisioned from source could not store engine rows. Copied byte-identical from the same DEV export (scratch merge-700-10b.ps1, verified by verify-700-10b.ps1: 35 elements identical; negative checks: sprk_source 4, sprk_jobtype 8 and the IP regarding columns absent); packs offline. Tasks 302/303 re-checked complete. Version still 1.3.8.0.
+
+- **B3 decided (owner, 2026-12-11):** a NEW security role, `Docketing administrator`, with Organization Read on `sprk_rulesimulation` only. Create it on DEV, add it to the SpaarkeMaster source, and assign it to the docketing administrators, who also hold the BFF Admin app role. Not an extension of Spaarke IP Administrator.
+
+## uac-r2 K3 (2026-12-11, from the SpaarkeMaster 1.3.9.0 roles review): secure the engine stamp columns in the NEXT SpaarkeMaster after 1.3.9.0
+
+- **The fact:** the engine stamp columns on `sprk_event` are `IsSecured=0`. Core User and Office Add In User hold Create and Write on sprk_event at Deep, so `EngineEventColumns.WriterOnly` binds only BFF paths, and a native Web API PATCH can change `sprk_sourceaction`, `sprk_blockid`, `sprk_memberkey`, `sprk_closuregroup`, provenance and the rest.
+- **Now, in code, before 409 or 413a goes live beyond DEV:**
+  - every engine path that acts on stamps re-derives consistency from values a person can't forge alone (the app-user createdby, plus the `sprk_intentkey` match through `IsCreateTaskRow`, plus the source Action being engine-stamped and created by the app user);
+  - block closure is checked against the run's stored block plan.
+  - This is being built in the 409a follow-up and 413a-3.
+- **Next SpaarkeMaster after 1.3.9.0:** put every `EngineEventColumns.WriterOnly` column except `sprk_intentkey` (the alternate key) on the BFF-Managed reader/writer field-security pair, coordinated with provisioning-r1 (the profile, provisioning, and the release order). Add it as a 700-path task when 1.3.9.0 has shipped.
+- **Add to the FLS set (409b, uac-r2 pass 1 K2):** `sprk_confirmationstate` too. `RunRecorder.ConfirmerOfAsync` (binding for 406) takes a Task row's Confirmed state as proof the confirmed write happened, and that column is not secured; a re-open followed by a native re-confirm revives an old confirmer record until it is.
+- **Known limit until then:** rows already in a person's write reach can be mis-stamped natively. Once the code checks bind the cross-record references, that is an integrity issue, not an escalation.- **provisioning-r1's plan for K3 (2026-12-11).** Rides the release after 1.3.9.0.
+  - **Profile:** reuse the existing BFF-Managed Field Readers/Writers pair, with no new profile (the S26/S27/S28 pattern). Readers are the default teams (read); Writers are the two BFF app users (read, create, update).
+  - **Our side, a new 700-path task:**
+    - in SpaarkeMaster source: the column list (`EngineEventColumns.WriterOnly` minus `sprk_intentkey`), `IsSecured`, and the profile grants;
+    - a source guard pinning the list (copy `InvoiceFamilyFieldLockSourceGuardTests`);
+    - `Set-EngineEventFieldSecurity.ps1` with -Apply/-Verify for DEV and for any environment that can't wait.
+  - **provisioning-r1's side:** an H7b check that only verifies (S26–S28 style), filed with K2.
+  - **Release order (binding):** the BFF that writes these columns app-only must be live on a stamp before that stamp imports the release.
+  - **Pre-import check (model: the 1.3.2.0 pre-import note):** confirm every write of these columns is app-only (`EngineEventWriter`, `EngineEventCreator`, closure, recalculation, repair), and that no client bundle writes them.

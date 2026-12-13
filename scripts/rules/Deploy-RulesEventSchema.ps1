@@ -5,7 +5,8 @@
     read-only dry run against the environment, -Apply writes, -Verify checks.
 
 .DESCRIPTION
-    WRITTEN ONLY IN TASK 300; NEVER RUN BY IT. The live apply is task 700, with the owner's go.
+    WRITTEN ONLY IN TASK 300; NEVER RUN BY IT. The live apply is task 700, with the owner's go. Task 500b-1 added one column,
+    sprk_candidatepayload, and did not run the script either (the main session applies it on DEV).
 
     Idempotent, additive Dataverse Web API metadata script. Every item is check-then-create; a second -Apply run reports every item
     as skipped and creates nothing. Nothing is ever deleted, renamed, retyped or relabelled, and no row is written (no backfill:
@@ -42,6 +43,8 @@
         sprk_candidateid        text 100   Id of the intake candidate the event came from.
         sprk_sourcedocument     lookup     The document (sprk_document) the intake candidate was read from; same pattern as sprk_ruleset.
         sprk_confirmationstate  choice     Pending / Confirmed / Corrected / Auto-created / Dismissed (FR-28, FR-36).
+        sprk_candidatepayload   multiline  The docket candidate as JSON, 100,000 (task 500b-1, main-session decision 2026-12-11):
+                                           ids and grounding spans only. Not field-secured; writer-only in the BFF (task 305).
 
     sprk_source gains ONE option: Engine = 5. Value 4 belongs to spaarke-data-onboarding-r1 (Migration): this script never inserts,
     relabels or reuses it, and leaves it alone whether or not it exists yet. Engine = 5 present under another label, or the label
@@ -168,6 +171,10 @@ $Specs = @(
     @{ Group = 'intake'; Kind = 'Choice'; Column = 'sprk_confirmationstate'; Schema = 'sprk_ConfirmationState'; Display = 'Confirmation State'
         Labels = @('Pending', 'Confirmed', 'Corrected', 'Auto-created', 'Dismissed')
         Desc = 'Where an intake candidate stands at the confirmation gate: Pending (yellow or red, awaiting review), Confirmed, Corrected (confirmed after a change), Auto-created (green, logged) or Dismissed (FR-28, FR-36).' }
+    # Task 500b-1 (main-session decision 2026-12-11, task 500 open item 1): the candidate's JSON payload. Its width is
+    # CandidatePayload.MaxLength (Services/Rules/Intake/Gate/CandidatePayload.cs); a payload over it is refused, never truncated.
+    @{ Group = 'intake'; Kind = 'Memo'; Column = 'sprk_candidatepayload'; Schema = 'sprk_CandidatePayload'; Display = 'Candidate Payload'; Max = 100000
+        Desc = 'JSON written only by the intake gate: the docket candidate (sources by id, resolved Action code, office date, facts with grounding spans, band reasons, dry-run plan, disposition). Ids and grounding spans only, never a copy of a document (task 500, FR-28).' }
 )
 
 # Type as the metadata read names it (AttributeType).

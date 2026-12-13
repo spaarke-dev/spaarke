@@ -1179,6 +1179,39 @@ public sealed record RecordOwnershipContext
     internal bool OfficialRulesRelease { get; private init; }
 
     /// <summary>
+    /// spaarke-rules-engine-r1 413a-2b (D6, uac-r2 ruling 2026-12-11): the question for a recalculation change set — its
+    /// <c>sprk_rulesimulation</c> row and its report Stored File — answered by the CUSTOMER's restricted-content owner team
+    /// (<see cref="Sprk.Bff.Api.Infrastructure.Dataverse.RestrictedContentOwnerTeam"/>) in the top business unit above the BFF
+    /// application user's OWN business unit, read server-side. Never the requester's team, the application user, a default team or
+    /// any parent's answer, for a person-started and a job-started change set alike. A refusal when that team cannot be used
+    /// (<see cref="RecordOwnerRefusal.RestrictedContentOwnerTeamUnresolved"/>).
+    /// </summary>
+    /// <remarks>
+    /// The ONLY way to set <see cref="RulesChangeSet"/> (its setter is private to this type, so a <c>with</c> elsewhere cannot).
+    /// Two callers, pinned by <c>RulesChangeSetOwnerCallerGuardTests</c>: <c>ChangeSetStore.OwnerQuestionOf</c> (the row) and
+    /// <c>StoredFileService.RulesChangeSetQuestionOf</c> (the report file), which only <c>ChangeSetStore</c> reaches. The question names
+    /// no parent and no caller; the resolver refuses one that has gained either. Only <see cref="RequestedBy"/>, which decides
+    /// nothing about the owner, may be added.
+    /// </remarks>
+    /// <param name="table"><c>sprk_rulesimulation</c> or <c>sprk_storedfile</c> (<see cref="RecordOwnershipResolver.RulesChangeSetTables"/>).</param>
+    /// <exception cref="ArgumentException"><paramref name="table"/> is not one of those two.</exception>
+    internal static RecordOwnershipContext ForRulesChangeSet(string table)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(table);
+        var name = table.Trim().ToLowerInvariant();
+        if (!RecordOwnershipResolver.RulesChangeSetTables.Contains(name))
+            throw new ArgumentException($"'{table}' is not a rules change set table.", nameof(table));
+        return new RecordOwnershipContext { ChildEntityLogicalName = name, RulesChangeSet = true };
+    }
+
+    /// <summary>
+    /// 413a-2b (D6): the question is a recalculation change set's (<see cref="ForRulesChangeSet"/>, the only setter). The resolver
+    /// answers it with the customer's restricted-content owner team above the application user's own business unit, before any other
+    /// rule.
+    /// </summary>
+    internal bool RulesChangeSet { get; private init; }
+
+    /// <summary>
     /// The owner is the given user's business-unit team; used when a row is owned on behalf of a person who is not the
     /// caller (D-134: a personal To Do's Assigned To). No parent is named, so the resolver answers through its unfiled
     /// path (<see cref="UnfiledOwnership.ActingUserTeam"/>) with <paramref name="systemUserId"/> as the user.
@@ -2639,6 +2672,19 @@ public sealed class RecordOwnershipResolver : IRecordOwnershipResolver
     /// <summary>The Official rules release tables (<see cref="ProductContentTableSet"/>).</summary>
     public static IReadOnlyCollection<string> ProductContentTables => ProductContentTableSet;
 
+    /// <summary>
+    /// spaarke-rules-engine-r1 413a-2b (D6): the two tables of a recalculation change set — the <c>sprk_rulesimulation</c> row and its
+    /// report Stored File — whose rows <c>ChangeSetStore</c>, and only it, owns to the customer's restricted-content owner team
+    /// (<see cref="RecordOwnershipContext.ForRulesChangeSet"/>). <c>sprk_rulesimulation</c> is not a hard-deny table
+    /// (<see cref="RestrictedContentTableSet"/>); <c>config/restricted-content-owner-role.json</c> lists it beside them so the team may
+    /// own its rows (<c>RestrictedContentOwnerRoleGuardTests</c>).
+    /// </summary>
+    private static readonly HashSet<string> RulesChangeSetTableSet = new(
+        ["sprk_rulesimulation", "sprk_storedfile"], StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>The rules change set tables (<see cref="RulesChangeSetTableSet"/>).</summary>
+    public static IReadOnlyCollection<string> RulesChangeSetTables => RulesChangeSetTableSet;
+
     private sealed class CitationComparer : IEqualityComparer<(string Table, string Column)>
     {
         public static readonly CitationComparer Instance = new();
@@ -2874,6 +2920,11 @@ public sealed class RecordOwnershipResolver : IRecordOwnershipResolver
         // Q-700-1: an Official rules release row is Spaarke product content, owned in the root; nothing below applies to it.
         if (context.OfficialRulesRelease)
             return await OfficialRulesReleaseOwnerAsync(context, ct).ConfigureAwait(false);
+
+        // 413a-2b (D6): a recalculation change set is owned by the customer's restricted-content owner team above the application
+        // user's own business unit; nothing below applies to it.
+        if (context.RulesChangeSet)
+            return await RulesChangeSetOwnerAsync(context, ct).ConfigureAwait(false);
 
         var parents = CollectParents(context);
 
@@ -6212,6 +6263,100 @@ public sealed class RecordOwnershipResolver : IRecordOwnershipResolver
 
         return RecordOwnerResolution.Owned(identity.OwnerTeamId!.Value);
     }
+
+    /// <summary>
+    /// spaarke-rules-engine-r1 413a-2b (D6, uac-r2 ruling 2026-12-11): the owner of a recalculation change set's row or report file —
+    /// the restricted-content owner team of the customer's top business unit above the BFF APPLICATION USER's own business unit. The
+    /// application user is this connection's own identity (<see cref="IGenericEntityService.GetCurrentIdentityIdAsync"/>, WhoAmI on the
+    /// app-only connection) and its business unit is read from its enabled <c>systemuser</c> row; then the same walk and team as every
+    /// hard-deny row (<see cref="RestrictedContentOwnerTeamForAsync"/>, reused).
+    /// FAIL CLOSED with <see cref="RecordOwnerRefusal.RestrictedContentOwnerTeamUnresolved"/>: a question that is not exactly the
+    /// factory's (another table, a parent, a Secure-only parent, an unfiled rule, a caller, a planned owner — only
+    /// <see cref="RecordOwnershipContext.RequestedBy"/>, which decides nothing, may be added); an application user with no single enabled
+    /// row or no business unit; a WhoAmI identity whose row is not an application user (a person: this resolver was built over a user's
+    /// connection, uac-r2 K1); no customer unit (the application user is homed in the root); a walk that reaches the Secure Record
+    /// unit, cannot be read or loops; and a team that is missing, ambiguous or has a member. There is no fallback: never a default team,
+    /// the application user, the requester or the requester's team. A Dataverse fault (WhoAmI included) propagates.
+    /// </summary>
+    private async Task<RecordOwnerResolution> RulesChangeSetOwnerAsync(RecordOwnershipContext context, CancellationToken ct)
+    {
+        if (!RulesChangeSetTableSet.Contains(context.ChildEntityLogicalName ?? string.Empty)
+            || context.OfficialRulesRelease
+            || context.HasTarget || context.Parents.Count > 0 || context.SecureOnlyParents.Count > 0
+            || context.CallerObjectId is not null || context.CallerSystemUserId is not null
+            || context.WhenUnfiled != UnfiledOwnership.ActingUserTeam || context.UnfiledFrom is not null
+            || context.KeepCreatorUnlessTargetIsTeamOwned || context.UnsecuringRoot is not null || context.PlannedOwningTeams is not null)
+        {
+            _logger.LogError(
+                "Refusing to resolve an owner for a rules change set {Table} row: the question is not the change-set store's own (it "
+                + "names a parent, a caller or another rule). 413a-2b D6.", context.ChildEntityLogicalName);
+            return RecordOwnerResolution.Refused(
+                RecordOwnerRefusal.RestrictedContentOwnerTeamUnresolved,
+                "a rules change set row is owned only through the change-set store's own question");
+        }
+
+        var applicationUserId = await _dataverse.GetCurrentIdentityIdAsync(ct).ConfigureAwait(false);
+        var userQuery = new QueryExpression(SystemUserEntity)
+        {
+            ColumnSet = new ColumnSet(BusinessUnitColumn, ApplicationIdColumn),
+            TopCount = 2,
+            NoLock = true,
+        };
+        userQuery.Criteria.AddCondition("systemuserid", ConditionOperator.Equal, applicationUserId);
+        userQuery.Criteria.AddCondition("isdisabled", ConditionOperator.Equal, false);
+        var users = (await _dataverse.RetrieveMultipleAsync(userQuery, ct).ConfigureAwait(false)).Entities;
+
+        // uac-r2 pass 1 K1 (413a-2b): WhoAmI names THIS connection's identity. Only on the app-only (singleton) connection is that the BFF
+        // application user; on a user's connection it is the person, whose unit would then decide the owner (D6 forbids it). So the row must
+        // be an application user — applicationid set, or access mode Non-interactive (4) — or the question refuses, with the same code.
+        if (users.Count == 1 && !IsApplicationUserRow(users[0]))
+        {
+            _logger.LogError(
+                "Refusing to resolve an owning team for a rules change set {Table} row: the connection's identity {SystemUserId} is not an "
+                + "application user (no applicationid, access mode not Non-interactive); the change-set store must use the app-only "
+                + "resolver (413a-2b D6, uac-r2 K1).",
+                context.ChildEntityLogicalName, applicationUserId);
+            return RecordOwnerResolution.Refused(
+                RecordOwnerRefusal.RestrictedContentOwnerTeamUnresolved,
+                "the connection's identity is not an application user, so the customer's restricted-content owner team cannot be found");
+        }
+
+        var applicationBusinessUnit = users.Count == 1 ? users[0].GetAttributeValue<EntityReference>(BusinessUnitColumn)?.Id : null;
+        if (applicationBusinessUnit is not { } answerBusinessUnitId || answerBusinessUnitId == Guid.Empty)
+        {
+            _logger.LogError(
+                "Refusing to resolve an owning team for a rules change set {Table} row: the application user {ApplicationUserId} has "
+                + "{Count} enabled systemuser row(s) with a business unit; exactly one is required (413a-2b D6).",
+                context.ChildEntityLogicalName, applicationUserId, users.Count);
+            return RecordOwnerResolution.Refused(
+                RecordOwnerRefusal.RestrictedContentOwnerTeamUnresolved,
+                "the application user's business unit cannot be read, so the customer's restricted-content owner team cannot be found");
+        }
+
+        var identity = await RestrictedContentOwnerTeamForAsync(answerBusinessUnitId, context.LookupCache, ct).ConfigureAwait(false);
+        if (!identity.IsResolved)
+        {
+            _logger.LogError(
+                "Refusing to resolve an owning team for a rules change set {Table} row: the restricted-content owner team cannot be used "
+                + "({Status}; application user business unit {AnswerBusinessUnitId}, customer business unit {CustomerBusinessUnitId}; "
+                + "{MembersFound} member(s) read). It is never a default team, the application user or the requester (413a-2b D6).",
+                context.ChildEntityLogicalName, identity.Status, answerBusinessUnitId, identity.CustomerBusinessUnitId, identity.MembersFound);
+            return RecordOwnerResolution.Refused(
+                RecordOwnerRefusal.RestrictedContentOwnerTeamUnresolved,
+                $"the restricted-content owner team cannot be used ({identity.Status})");
+        }
+
+        return RecordOwnerResolution.Owned(identity.OwnerTeamId!.Value);
+    }
+
+    /// <summary>systemuser.applicationid (set only for an application user), the shared column name.</summary>
+    private const string ApplicationIdColumn = Sprk.Bff.Api.Infrastructure.Dataverse.RecordContainerResolver.ApplicationIdColumn;
+
+    /// <summary>uac-r2 pass 1 K1 and pass 2 F4 (413a-2b): a <c>systemuser</c> row is an application user only when its <c>applicationid</c>
+    /// is set and not empty. Access mode Non-interactive alone is NOT enough: SYSTEM, INTEGRATION and a licensed person an admin has switched
+    /// to Non-interactive all carry it and can still call with a delegated token (SystemUserPerson.cs). Anything else refuses.</summary>
+    private static bool IsApplicationUserRow(Entity row) =>
+        row.GetAttributeValue<Guid?>(ApplicationIdColumn) is { } applicationId && applicationId != Guid.Empty;
 
     /// <summary>
     /// R4b-2c: the restricted-content owner team for an answer in <paramref name="answerBusinessUnitId"/>: the walk to the

@@ -96,6 +96,7 @@ BeforeAll {
         sprk_blockid = 'String'; sprk_memberkey = 'String'; sprk_closuregroup = 'String'
         sprk_completionoutcome = 'Picklist'; sprk_intentkey = 'String'
         sprk_intakechannel = 'Picklist'; sprk_confidenceband = 'Picklist'; sprk_candidateid = 'String'
+        sprk_candidatepayload = 'Memo' # task 500b-1
     }
 }
 
@@ -157,6 +158,7 @@ Describe '-Apply: creates once, then is idempotent' {
         ($global:Fake.Attrs['sprk_event.sprk_confirmationstate'].Options | ForEach-Object { $_.Label }) | Should -Be @('Pending', 'Confirmed', 'Corrected', 'Auto-created', 'Dismissed')
         $global:Fake.Attrs['sprk_event.sprk_engineversion'].Max | Should -Be 50
         $global:Fake.Attrs['sprk_event.sprk_calendarversion'].Max | Should -Be 50
+        $global:Fake.Attrs['sprk_event.sprk_candidatepayload'].Max | Should -Be 100000 -Because 'CandidatePayload.MaxLength is the column width (task 500b-1)'
         $global:Fake.Publishes.Count | Should -Be 1
         $global:Fake.Publishes[0] | Should -Be '<importexportxml><entities><entity>sprk_event</entity></entities></importexportxml>'
     }
@@ -177,7 +179,7 @@ Describe '-Apply: creates once, then is idempotent' {
         $r.Exit | Should -Be 0
         $global:Fake.Writes.Count | Should -Be 0 -Because 'every item exists'
         $r.Out | Should -Match 'created : 0'
-        $r.Out | Should -Match 'skipped : 22'
+        $r.Out | Should -Match 'skipped : 23' # 21 columns (task 500b-1 added sprk_candidatepayload), the key and the option
         $global:Fake.Publishes.Count | Should -Be 2 -Because 'a re-run publishes again so a first run whose publish did not finish is healed'
     }
 

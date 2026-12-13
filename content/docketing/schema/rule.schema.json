@@ -347,6 +347,28 @@
       "$ref": "#/$defs/hyphenCode",
       "description": "Reminder-set code defined in a parameter set (design 8.3)."
     },
+    "assigneeRole": {
+      "enum": [
+        "assignedAttorney1",
+        "assignedAttorney2",
+        "assignedParalegal1",
+        "assignedParalegal2",
+        "assignedToInternal",
+        "assignedToExternal"
+      ],
+      "description": "Shared. A Task assignee role code (task 421). Closed: each code is exactly one contact column of the record the Task is about (the server's TaskAssigneeRoles map), so content names a role, never a column or a contact. Law-firm roles are organizations and are not roles here."
+    },
+    "taskAssignees": {
+      "type": "object",
+      "additionalProperties": false,
+      "minProperties": 1,
+      "properties": {
+        "assignedTo": { "$ref": "#/$defs/assigneeRole", "description": "Role for Assigned To (sprk_assignedto)." },
+        "assignedTo1": { "$ref": "#/$defs/assigneeRole", "description": "Role for Assigned To 1 (sprk_assignedto1)." },
+        "assignedTo2": { "$ref": "#/$defs/assigneeRole", "description": "Role for Assigned To 2 (sprk_assignedto2)." }
+      },
+      "description": "Shared. Which role fills each of a Task's assignee slots (task 421, owner decision 2026-12-10). A slot left out stays blank; Assigned To then falls back to the record's responsible internal contact. The engine reads each role's contact from the record the Task is about when it creates the Task. A customer's docketing settings may replace the map by Task type or by rule (settings.schema.json taskAssignment)."
+    },
     "sourceCitation": {
       "type": "object",
       "additionalProperties": false,
@@ -815,7 +837,8 @@
           "$ref": "#/$defs/memberKey",
           "description": "Member whose date this Task shows as its final due date (sprk_finalduedate). Must be terminal in the same group (static check)."
         },
-        "reminders": { "$ref": "#/$defs/reminderSetCode" }
+        "reminders": { "$ref": "#/$defs/reminderSetCode" },
+        "assignees": { "$ref": "#/$defs/taskAssignees" }
       },
       "allOf": [
         {
@@ -918,7 +941,11 @@
           "$ref": "#/$defs/actionTypeCode",
           "description": "System Action recorded when the window lapses with no confirming Action. Absent: the watch closes as 'lapsed' and records nothing else."
         },
-        "reminders": { "$ref": "#/$defs/reminderSetCode" }
+        "reminders": { "$ref": "#/$defs/reminderSetCode" },
+        "assignees": {
+          "$ref": "#/$defs/taskAssignees",
+          "description": "Assignee roles of the watch Task (never of the lapse Action)."
+        }
       },
       "description": "Silent-close window (design 6.3): an 'expected by / lapses on' item that closes on a confirming Action or on lapse, and records which."
     },
@@ -1130,7 +1157,11 @@
           "$ref": "#/$defs/decisionFlow",
           "description": "Required when either close mode is decision."
         },
-        "reminders": { "$ref": "#/$defs/reminderSetCode" }
+        "reminders": { "$ref": "#/$defs/reminderSetCode" },
+        "assignees": {
+          "$ref": "#/$defs/taskAssignees",
+          "description": "Assignee roles of the cycle's Tasks: the due-date Task and the instruction Task alike."
+        }
       },
       "allOf": [
         { "oneOf": [{ "required": ["period"] }, { "required": ["instalments"] }] },

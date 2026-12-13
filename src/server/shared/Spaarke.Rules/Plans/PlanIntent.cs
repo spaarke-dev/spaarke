@@ -102,6 +102,13 @@ public sealed record CreateTaskIntent : PlanIntent
     /// <summary>The reminder template profile of the member.</summary>
     public string? Reminders { get; init; }
 
+    /// <summary>
+    /// Task 421: the rule's slot-to-role map for this Task (a member's, a watch's or a cycle's <see cref="RuleTaskAssignees"/>), or null when
+    /// the rule maps no slot. A Task only (<see cref="OutcomePlan.Validate"/>). Role codes, never a person: the engine creator applies the
+    /// customer's settings override and reads each role's contact from the record the Task is about.
+    /// </summary>
+    public RuleTaskAssignees? Assignees { get; init; }
+
     // The synthesized PrintMembers would call LocalDate.ToString(), which depends on the thread culture (RulesPurityTests).
     protected override bool PrintMembers(StringBuilder builder)
     {
@@ -117,7 +124,8 @@ public sealed record CreateTaskIntent : PlanIntent
             .Append(", RollReason = ").Append(RollReason)
             .Append(", FinalDueDate = ").Append(RuleDateText.Iso(FinalDueDate))
             .Append(", BaseDate = ").Append(RuleDateText.Iso(BaseDate))
-            .Append(", Reminders = ").Append(Reminders);
+            .Append(", Reminders = ").Append(Reminders)
+            .Append(", Assignees = ").Append(Assignees);
         return true;
     }
 }
