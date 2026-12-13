@@ -194,7 +194,7 @@ public class IpFactSourceAccessTests
     {
         var (source, _) = SourceFor(new IpFactsScenario(), s => s.Outsider());
 
-        var result = await source.ReadAfterAccessCheckAsync(IpFactsScenario.Open, Now, UserPrincipal(), CancellationToken.None);
+        var result = await source.ReadAfterAccessCheckAsync(IpFactsScenario.Open, Now, IpFactHarness.RouteContext(IpFactsScenario.Open), CancellationToken.None);
 
         result.Status.Should().Be(IpFactReadStatus.Found);
         Links(result.Document!.Value).Should().ContainSingle();
@@ -205,7 +205,7 @@ public class IpFactSourceAccessTests
     {
         var (source, _) = SourceFor(new IpFactsScenario(), s => s.Insider());
 
-        var result = await source.ReadAfterAccessCheckAsync(IpFactsScenario.Open, Now, UserPrincipal(Guid.NewGuid()), CancellationToken.None);
+        var result = await source.ReadAfterAccessCheckAsync(IpFactsScenario.Open, Now, IpFactHarness.RouteContext(IpFactsScenario.Open, user: UserPrincipal(Guid.NewGuid())), CancellationToken.None);
 
         result.Status.Should().Be(IpFactReadStatus.Forbidden);
     }
@@ -275,7 +275,7 @@ public class IpFactSourceAccessTests
         var denied = await blocked.ReadAsync(IpFactsScenario.Open, Now, UserCaller());
         denied.Status.Should().Be(IpFactReadStatus.Forbidden);
         denied.Document.Should().BeNull("a right of a family the caller cannot read is never answered, with or without facts");
-        (await blocked.ReadAfterAccessCheckAsync(IpFactsScenario.Open, Now, UserPrincipal(), CancellationToken.None)).Status.Should().Be(IpFactReadStatus.Forbidden);
+        (await blocked.ReadAfterAccessCheckAsync(IpFactsScenario.Open, Now, IpFactHarness.RouteContext(IpFactsScenario.Open), CancellationToken.None)).Status.Should().Be(IpFactReadStatus.Forbidden);
         (await blocked.ReadManyAsync([IpFactsScenario.Open], Now, UserCaller())).Should().BeEmpty("a batch omits it");
         (await open.ReadAsync(IpFactsScenario.Open, Now, UserCaller())).Status.Should().Be(IpFactReadStatus.Found);
     }
@@ -287,7 +287,7 @@ public class IpFactSourceAccessTests
         var (none, _) = SourceFor(new IpFactsScenario(), s => s.Outsider());
 
         (await unknown.ReadAsync(IpFactsScenario.Open, Now, UserCaller())).Status.Should().Be(IpFactReadStatus.Forbidden, "no answer is not no access: the read is refused whole");
-        (await unknown.ReadAfterAccessCheckAsync(IpFactsScenario.Open, Now, UserPrincipal(), CancellationToken.None)).Status.Should().Be(IpFactReadStatus.Forbidden);
+        (await unknown.ReadAfterAccessCheckAsync(IpFactsScenario.Open, Now, IpFactHarness.RouteContext(IpFactsScenario.Open), CancellationToken.None)).Status.Should().Be(IpFactReadStatus.Forbidden);
         (await none.ReadAsync(IpFactsScenario.Open, Now, UserCaller())).Status.Should().Be(IpFactReadStatus.Found, "a definite 'none' omits the link and answers");
     }
 

@@ -27,10 +27,11 @@ using Xunit;
 namespace Sprk.Bff.Api.Tests.Contract.Api.Ip;
 
 /// <summary>
-/// spaarke-ip-module-r1 task 061: <c>GET /api/ip/rights/{id}/facts</c> as hosted. 401 without a token; 403 for a caller who cannot read the
-/// right, the SAME 403 for an id that names no right (nothing shows whether a walled right exists); 200 with the contract's document and
-/// version; 404 ProblemDetails for a right that is gone after the access check; a linked right of another family the caller cannot read is
-/// absent from <c>links</c>; and the engine's port resolves to the same adapter (no second one).
+/// spaarke-ip-module-r1 task 061: <c>GET /api/ip/rights/{id}/facts</c> as hosted. 401 without a token; ONE uniform 404, byte for byte (apart from
+/// the trace ids), for a caller who cannot read the right, an id that names no right, a right that is gone after the access check and a read the
+/// handler refuses (no person, an external-flagged user, the family unreadable): nothing shows whether a walled right exists; 200 with the
+/// contract's document and version; a linked right of another family the caller cannot read is absent from <c>links</c>; and the engine's port
+/// resolves to the same adapter (no second one).
 /// </summary>
 /// <remarks>
 /// Scope (one justification line, per the task's test-scope criterion): the stated negatives (401, 403, 404), the 200 with the contract
@@ -116,7 +117,8 @@ public class IpFactEndpointsContractTests
         endpoint.Metadata.GetOrderedMetadata<IAuthorizeData>().Should().NotBeEmpty();
         endpoint.Metadata.GetMetadata<EnableRateLimitingAttribute>()!.PolicyName.Should().Be("dataverse-query");
         endpoint.Metadata.GetOrderedMetadata<IProducesResponseTypeMetadata>().Select(m => m.StatusCode)
-            .Should().Contain([StatusCodes.Status200OK, StatusCodes.Status401Unauthorized, StatusCodes.Status403Forbidden, StatusCodes.Status404NotFound]);
+            .Should().Contain([StatusCodes.Status200OK, StatusCodes.Status401Unauthorized, StatusCodes.Status404NotFound])
+            .And.NotContain(StatusCodes.Status403Forbidden, "a caller who cannot read the right is answered 404, never 403");
     }
 
     [Fact]
@@ -140,36 +142,61 @@ public class IpFactEndpointsContractTests
     }
 
     [Fact]
-    public async Task GetFacts_ForARightTheCallerCannotRead_Returns403_TheSameAsForAnIdThatNamesNoRight_AndNothingIsRead()
+    public async Task GetFacts_ForARightTheCallerCannotRead_AndForAnIdThatNamesNoRight_AnswerTheSameUniform404_AndNothingIsRead()
     {
         var walledScenario = new IpFactsScenario();
-        var walled = scenarioProbe(walledScenario).Answer(Set, IpFactsScenario.Walled, AccessRights.None);
-        var walledResponse = await ClientFor(walledScenario, walled).GetAsync($"/api/ip/rights/{IpFactsScenario.Walled:D}/facts");
-
+        var walled = await GetAsync(walledScenario, walledScenario.Outsider().Answer(Set, IpFactsScenario.Walled, AccessRights.None), IpFactsScenario.Walled);
         var missingScenario = new IpFactsScenario();
-        var missingResponse = await ClientFor(missingScenario, scenarioProbe(missingScenario)).GetAsync($"/api/ip/rights/{IpFactsScenario.Unknown:D}/facts");
+        var missing = await GetAsync(missingScenario, missingScenario.Outsider(), IpFactsScenario.Unknown);
 
-        walledResponse.StatusCode.Should().Be(HttpStatusCode.Forbidden);
-        missingResponse.StatusCode.Should().Be(walledResponse.StatusCode, "nothing shows whether a walled right exists");
-        (await walledResponse.Content.ReadAsStringAsync()).Should().NotContain(IpFactsScenario.Walled.ToString("D"));
+        walled.Status.Should().Be(HttpStatusCode.NotFound);
+        missing.Status.Should().Be(walled.Status, "nothing shows whether a walled right exists");
+        missing.Body.Should().Be(walled.Body, "the same answer, byte for byte, apart from the trace ids");
+        walled.Body.Should().NotContain(IpFactsScenario.Walled.ToString("D")).And.NotContain(IpFactsScenario.Unknown.ToString("D"));
         walledScenario.World.Queried.Should().NotContain("sprk_ipright", "the filter answers before the handler reads the right");
-
-        static CallerRecordAccessProbeDouble scenarioProbe(IpFactsScenario s) => s.Outsider();
     }
 
     [Fact]
-    public async Task GetFacts_ForARightThatIsGoneAfterTheAccessCheck_Returns404ProblemDetails()
+    public async Task GetFacts_ForARightThatIsGoneAfterTheAccessCheck_AnswersTheSameUniform404_AsADeniedRight()
     {
+        var deniedScenario = new IpFactsScenario();
+        var denied = await GetAsync(deniedScenario, deniedScenario.Outsider(), IpFactsScenario.Walled);
         var scenario = new IpFactsScenario();
         var probe = scenario.Insider().Answer(Set, IpFactsScenario.Unknown, AccessRights.Read);
         probe.AnswerAppOnly(IpFactsScenario.CallerSystemUser, Set, IpFactsScenario.Unknown, AccessRights.Read);
 
-        var response = await ClientFor(scenario, probe).GetAsync($"/api/ip/rights/{IpFactsScenario.Unknown:D}/facts");
+        var gone = await GetAsync(scenario, probe, IpFactsScenario.Unknown);
 
-        response.StatusCode.Should().Be(HttpStatusCode.NotFound);
-        response.Content.Headers.ContentType?.MediaType.Should().Be("application/problem+json");
-        using var body = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
-        body.RootElement.GetProperty("errorCode").GetString().Should().Be(IpErrorCodes.RecordNotFound);
+        gone.Status.Should().Be(HttpStatusCode.NotFound);
+        gone.ContentType.Should().Be("application/problem+json");
+        gone.Body.Should().Be(denied.Body, "a record that disappears between the check and the handler is the uniform answer too");
+    }
+
+    [Fact]
+    public async Task GetFacts_WhenTheHandlerRefusesTheRead_AnswersTheFiltersOwn404_NotItsOwn403()
+    {
+        var deniedScenario = new IpFactsScenario();
+        var denied = await GetAsync(deniedScenario, deniedScenario.Outsider(), IpFactsScenario.Walled);
+
+        // The filter allows Read on the right; the handler then refuses: the family cannot be read.
+        var familyScenario = new IpFactsScenario();
+        var familyProbe = familyScenario.Insider().Answer(Set, IpFactsScenario.Open, AccessRights.Read)
+            .AnswerAppOnly(IpFactsScenario.CallerSystemUser, "sprk_ipfamilies", IpFactsScenario.FamilyId, AccessRights.None);
+        var family = await GetAsync(familyScenario, familyProbe, IpFactsScenario.Open);
+
+        // The caller is flagged external.
+        var externalScenario = new IpFactsScenario();
+        externalScenario.World.Row("systemuser", IpFactsScenario.CallerSystemUser)["sprk_isexternal"] = true;
+        var external = await GetAsync(externalScenario, externalScenario.Insider().Answer(Set, IpFactsScenario.Open, AccessRights.Read), IpFactsScenario.Open);
+
+        // A related right's access question has no answer.
+        var unansweredScenario = new IpFactsScenario();
+        var unansweredProbe = unansweredScenario.Insider().Answer(Set, IpFactsScenario.Open, AccessRights.Read)
+            .AnswerAppOnly(IpFactsScenario.CallerSystemUser, Set, IpFactsScenario.WalledTarget, null);
+        var unanswered = await GetAsync(unansweredScenario, unansweredProbe, IpFactsScenario.Open);
+
+        new[] { family, external, unanswered }.Should().OnlyContain(r => r.Status == HttpStatusCode.NotFound && r.Body == denied.Body,
+            "every refusal is the one 404, never an 'ip_facts_forbidden' of the handler's own");
     }
 
     [Fact]
@@ -208,6 +235,16 @@ public class IpFactEndpointsContractTests
     // =====================================================================================
     // Helpers
     // =====================================================================================
+
+    /// <summary>One request for <paramref name="rightId"/>: its status, content type and body with the per-request trace ids removed (the only part that may differ).</summary>
+    private async Task<(HttpStatusCode Status, string? ContentType, string Body)> GetAsync(IpFactsScenario scenario, CallerRecordAccessProbeDouble probe, Guid rightId)
+    {
+        var response = await ClientFor(scenario, probe).GetAsync($"/api/ip/rights/{rightId:D}/facts");
+        var node = System.Text.Json.Nodes.JsonNode.Parse(await response.Content.ReadAsStringAsync())!.AsObject();
+        node.Remove("traceId");
+        node.Remove("correlationId");
+        return (response.StatusCode, response.Content.Headers.ContentType?.MediaType, node.ToJsonString());
+    }
 
     private HttpClient ClientFor(IpFactsScenario scenario, CallerRecordAccessProbeDouble probe)
     {

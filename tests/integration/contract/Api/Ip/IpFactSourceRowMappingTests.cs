@@ -83,7 +83,7 @@ public class IpFactSourceRowMappingTests
         var runId = Guid.Parse("a0610000-0000-4000-8000-0000000000c9");
         scenario.World.Row("sprk_ipright", IpFactsScenario.Open)["sprk_filingbatchid"] = runId.ToString("D");
         scenario.World.Add("sprk_ipwizardrun", Guid.NewGuid(), ("sprk_runid", runId.ToString("D")), ("sprk_status", InMemoryEntityWorld.Opt(100000000)),
-            ("sprk_linkspending", true));
+            ("sprk_linkspending", true), ("sprk_regardingipfamily", InMemoryEntityWorld.Ref("sprk_ipfamily", IpFactsScenario.FamilyId)));
         var source = new IpFactSource(scenario.World.Entities.Object, new CallerRecordAccessProbeDouble(),
             new IpWizardRunWriter(scenario.World.Entities.Object, new RecordOwnershipResolverDouble(), TimeProvider.System, NullLogger<IpWizardRunWriter>.Instance),
             NullLogger<IpFactSource>.Instance);

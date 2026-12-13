@@ -45,6 +45,12 @@ public sealed class InMemoryEntityWorld
     /// <summary>The stored row of <paramref name="table"/> with <paramref name="id"/> (for a test that changes a column after the scenario is built).</summary>
     public Entity Row(string table, Guid id) => _rows.Single(r => r.LogicalName == table && r.Id == id);
 
+    /// <summary>Removes the row of <paramref name="table"/> with <paramref name="id"/> (a test builds the world in which a hidden item simply does not exist).</summary>
+    public void Remove(string table, Guid id) => _rows.RemoveAll(r => r.LogicalName == table && r.Id == id);
+
+    /// <summary>Removes every row of <paramref name="table"/> for which <paramref name="match"/> holds.</summary>
+    public void RemoveWhere(string table, Func<Entity, bool> match) => _rows.RemoveAll(r => r.LogicalName == table && match(r));
+
     /// <summary>A lookup value.</summary>
     public static EntityReference Ref(string table, Guid id) => new(table, id);
 

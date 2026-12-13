@@ -1,5 +1,6 @@
 using NodaTime;
 using Sprk.Bff.Api.Api.Filters;
+using Sprk.Bff.Api.Infrastructure.Errors;
 using Sprk.Bff.Api.Services.Ip;
 using Sprk.Bff.Api.Services.Rules.Facts;
 
@@ -12,11 +13,15 @@ namespace Sprk.Bff.Api.Api.Ip;
 /// code (<see cref="IpFactSource"/>); there is no second adapter.
 /// </summary>
 /// <remarks>
-/// <para><b>Authorization, in order.</b> The group requires an authenticated caller (401). The record filter
-/// (<see cref="RecordRouteAccessAuthorizationFilterExtensions"/>, operation <c>read</c>, entity set <c>sprk_iprights</c>) asks the caller's
-/// own Read on the right: a caller who cannot read the right, and an id that names no right, are the same 403 (nothing shows whether a
-/// walled right exists; uac-r2 §3c). The handler then reads the right as the application and answers its document, or 404 when the right
-/// is gone by then. A related right outside the right's own family that the caller cannot read is left out of <c>links</c> entirely.</para>
+/// <para><b>Authorization, in order.</b> The group requires an authenticated caller (401). The record filter, in its fixed-entity-set form
+/// (<see cref="RecordRouteAccessAuthorizationFilterExtensions"/>, operation <c>read</c>, entity set <c>sprk_iprights</c>, route key <c>id</c>),
+/// asks the caller's own Read on the right: a caller who cannot read the right, an id that names no right and a probe fault are ONE answer, the
+/// uniform 404 (<see cref="ProblemDetailsHelper.UniformRecordNotFound"/>; nothing shows whether a walled right exists; uac-r2 §3c). The handler
+/// then reads the right as the application, and REQUIRES the filter's published answer for this right (<see cref="IpFactSource.ReadAfterAccessCheckAsync"/>):
+/// without it, or when a related read is refused (no person, the family unreadable, a question unanswered), it answers the same uniform 404,
+/// byte for byte. A right the caller cannot read is therefore never a 403. Every related right the document would show (an ancestor, a child or
+/// designation, the other end of a link) is held to its own Read check, in the same family or another; what the caller cannot read is absent, as
+/// if it did not exist, and nothing in the document appears only because something was hidden.</para>
 /// <para><b>Always the current moment.</b> The route reads <c>as of now</c>; a point-in-time read is the engine's port, which takes
 /// <c>asOf</c>. The answer is <c>Cache-Control: no-store</c>: a document carries a right's identifiers and dates for one caller.</para>
 /// <para><b>Component justification (CLAUDE.md §11).</b> Existing: <c>IpEndpoints</c> (typed writes, a different group and verb) and
@@ -35,38 +40,32 @@ public static class IpFactEndpoints
             .RequireAuthorization();
 
         group.MapGet("/{id:guid}/facts", GetFactsAsync)
-            .AddRecordRouteAccessAuthorizationFilter("read", ResolveRightAsync)
+            .AddRecordRouteAccessAuthorizationFilter("read", RightEntitySet, "id")
             .WithName("GetIpRightFacts")
             .WithSummary("The fact document of one IP right (contract 1.4.0)")
             .WithDescription("Returns the IpRightFacts document of the right as of now: contractVersion, classification, office, status, dates, " +
                 "classes, design items, parent and parent chain, designations, links, current ownership, family, numbers, filing plan, renewal " +
                 "instruction and renewal state, and linksPending (true, with unavailableFacts, while the creating wizard run's links are not " +
-                "yet written). Identifiers, codes, dates and counts only. The caller must be able to read the right: otherwise 403, the same " +
-                "for an id that names no right. A linked right of another family the caller cannot read is left out of links.")
+                "yet written). Identifiers, codes, dates and counts only. The caller must be able to read the right: otherwise 404, the same " +
+                "for an id that names no right. A related right (parent, child, designation, link end) the caller cannot read is absent, as if " +
+                "it did not exist.")
             .Produces<System.Text.Json.JsonElement>()
             .ProducesProblem(StatusCodes.Status401Unauthorized)
-            .ProducesProblem(StatusCodes.Status403Forbidden)
             .ProducesProblem(StatusCodes.Status404NotFound)
             .ProducesProblem(StatusCodes.Status500InternalServerError);
     }
 
     private static async Task<IResult> GetFactsAsync(Guid id, HttpContext httpContext, IpFactSource source, CancellationToken ct)
     {
-        var result = await source.ReadAfterAccessCheckAsync(id, SystemClock.Instance.GetCurrentInstant(), httpContext.User, ct).ConfigureAwait(false);
-        httpContext.Response.Headers.CacheControl = "no-store";
-        return result.Status switch
+        var result = await source.ReadAfterAccessCheckAsync(id, SystemClock.Instance.GetCurrentInstant(), httpContext, ct).ConfigureAwait(false);
+        if (result.Status != IpFactReadStatus.Found)
         {
-            IpFactReadStatus.Found => Results.Json(result.Document!.Value),
-            IpFactReadStatus.NotFound => IpLookupEndpoints.Problem(StatusCodes.Status404NotFound, IpErrorCodes.RecordNotFound,
-                "The right was not found.", httpContext.TraceIdentifier),
-            _ => IpLookupEndpoints.Problem(StatusCodes.Status403Forbidden, "ip_facts_forbidden",
-                "The right's facts cannot be read by this caller.", httpContext.TraceIdentifier),
-        };
-    }
+            // The filter's own body, byte for byte: an unknown right, a right the caller cannot read, a right that is gone after the check and a
+            // refused related read are one answer (uac-r2 §3c).
+            return ProblemDetailsHelper.UniformRecordNotFound(httpContext);
+        }
 
-    /// <summary>The record the route is authorized on: the right named in the route. A missing or malformed id throws, and a throw denies (one 403).</summary>
-    private static ValueTask<(string EntitySet, Guid RecordId)?> ResolveRightAsync(EndpointFilterInvocationContext context) =>
-        Guid.TryParse(context.HttpContext.Request.RouteValues["id"]?.ToString(), out var id) && id != Guid.Empty
-            ? ValueTask.FromResult<(string, Guid)?>((RightEntitySet, id))
-            : throw new InvalidOperationException("The request names no right.");
+        httpContext.Response.Headers.CacheControl = "no-store";
+        return Results.Json(result.Document!.Value);
+    }
 }

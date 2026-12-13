@@ -48,6 +48,19 @@ public class IpFactSourceLinksPendingTests
         document.GetProperty("dates").GetProperty("earliestPriority").GetString().Should().Be("2024-01-15");
     }
 
+    [Theory]
+    [InlineData(100000000)]
+    [InlineData(100000001)]
+    [InlineData(100000003)]
+    public async Task ARightWhoseBatchIdNamesAnotherFamilysRun_IsNotPending_NoMatterTheRunsStatus(int status)
+    {
+        var document = await ReadAsync(runStatus: status, batchId: RunId.ToString("D"), runFamily: IpFactsScenario.OtherFamilyId);
+
+        document.GetProperty("linksPending").GetBoolean().Should().BeFalse("a foreign run's status says nothing about this right and is never answered");
+        document.TryGetProperty("unavailableFacts", out var _unavailable).Should().BeFalse();
+        document.GetProperty("links").GetArrayLength().Should().Be(2);
+    }
+
     [Fact]
     public async Task ARightWithNoFilingBatch_OrABatchThatIsNotARunId_IsNotPending_AndNoRunIsRead()
     {
@@ -58,7 +71,7 @@ public class IpFactSourceLinksPendingTests
         text.GetProperty("linksPending").GetBoolean().Should().BeFalse();
     }
 
-    private static async Task<System.Text.Json.JsonElement> ReadAsync(int? runStatus, string? batchId)
+    private static async Task<System.Text.Json.JsonElement> ReadAsync(int? runStatus, string? batchId, Guid? runFamily = null)
     {
         var scenario = new IpFactsScenario();
         scenario.AddRight(Guid.Parse("a0610000-0000-4000-8000-0000000000a9"), IpFactsScenario.FamilyId, "2026-09-01", ("sprk_filingbatchid", batchId));
@@ -73,7 +86,8 @@ public class IpFactSourceLinksPendingTests
         if (runStatus is { } status)
         {
             scenario.World.Add("sprk_ipwizardrun", Guid.NewGuid(), ("sprk_runid", RunId.ToString("D")),
-                ("sprk_status", InMemoryEntityWorld.Opt(status)), ("sprk_linkspending", status != 100000002));
+                ("sprk_status", InMemoryEntityWorld.Opt(status)), ("sprk_linkspending", status != 100000002),
+                ("sprk_regardingipfamily", InMemoryEntityWorld.Ref("sprk_ipfamily", runFamily ?? IpFactsScenario.FamilyId)));
         }
 
         var runs = new IpWizardRunWriter(scenario.World.Entities.Object, new RecordOwnershipResolverDouble(), TimeProvider.System,

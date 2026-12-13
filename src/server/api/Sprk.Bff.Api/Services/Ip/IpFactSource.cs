@@ -4,6 +4,8 @@ using Microsoft.Xrm.Sdk;
 using Microsoft.Xrm.Sdk.Query;
 using NodaTime;
 using Spaarke.Dataverse;
+using Sprk.Bff.Api.Api.ExternalAccess;
+using Sprk.Bff.Api.Api.Filters;
 using Sprk.Bff.Api.Infrastructure.Authentication;
 using Sprk.Bff.Api.Infrastructure.ExternalAccess;
 using Sprk.Bff.Api.Services.Rules.Facts;
@@ -20,16 +22,28 @@ namespace Sprk.Bff.Api.Services.Ip;
 /// <para><b>Who reads.</b> The rows are always read as the APPLICATION (<see cref="IGenericEntityService"/>; no OBO to Dataverse, ADR-028).
 /// A <see cref="FactCallerKind.User"/> caller is checked FIRST: the caller's Dataverse systemuser is resolved from the token's object id, and
 /// the right is read only when that person holds Read on it (<see cref="CallerRecordAccessProbe.GetPrincipalRightsAppOnlyOrUnknownAsync"/>,
-/// the named-principal question; no answer is no access, fail closed). A <see cref="FactCallerKind.BackgroundSystem"/> caller reads the
-/// walled rights too, by design (uac-r2 §4); its documents may flow only into writes on the same family or into outputs that obey §3c.</para>
+/// the named-principal question; no answer is no access, fail closed), and only when that person is an enabled person who is not flagged
+/// external (IP rights are never externally visible; the rule <see cref="IpWizardCallerGate"/> applies). A
+/// <see cref="FactCallerKind.BackgroundSystem"/> caller reads the walled rights too, by design (uac-r2 §4), and is the ONLY caller the rules
+/// engine's writes may use: the caller-scoped reads (<see cref="ReadAfterAccessCheckAsync"/>, <see cref="ReadManyAsync"/>, a
+/// <see cref="FactCallerKind.User"/> read) are never a source for an engine write (uac-r2 ruling 2b; pinned by <c>IpFactCallerScopeGuardTests</c>).
+/// The user check is also relied on by the rules timeline's <c>IFamilyMemberSource</c> adapter when it lands (branch
+/// <c>work/spaarke-rules-engine-r1-t420</c>): its right-level uniform 404 and its member list (only rights the caller may read, each asked with
+/// this per-right rule, so its 30-member cap counts nothing hidden) depend on it. See task-061-notes.md.</para>
 /// <para><b>Never a nulled document.</b> A right the caller cannot read answers <see cref="IpFactReadResult.Forbidden"/> (a user caller; a
 /// missing right and a walled one are the same answer, so nothing shows whether the right exists) or
 /// <see cref="IpFactReadResult.NotFound"/> (a background caller, or a right that vanished after the caller was checked); never a document
-/// with facts removed. Related rights that sit outside the right's own family (the other end of a link) are held to the same Read check for a
-/// user caller; a link whose other end the caller cannot read is left out of <c>links</c> entirely (absent everywhere, §3c). The parent chain,
-/// designations and children are rights of the same family and so behind the same wall.</para>
-/// <para><b>Batch.</b> <see cref="ReadManyAsync"/> checks access per right and OMITS an unreadable right, with no count, total or placeholder:
-/// an outsider's answer equals an insider's minus the walled rights (§3c).</para>
+/// with facts removed. EVERY related right the document would show (an ancestor on the parent chain, a child or designation, the other end of
+/// a link), in the right's own family or another, is held to its own Read check for a user caller, asked once per right (a right can have its
+/// inherited share removed per child, so reading the subject and its family says nothing about a sibling). What the caller cannot read is
+/// ABSENT, exactly as if the row did not exist (uac-r2 §3c, ruling 2a): the chain ends before it, a child or link is not listed, and every
+/// derived value (<c>dates.earliestPriority</c>, <c>parentChain</c>, <c>renewalInstruction.source</c>) is computed from what is left. Nothing
+/// in the document, a flag, count, note or list, appears only because something was hidden.</para>
+/// <para><b>An unanswered access question</b> (no answer, as against "no") on the subject, its family or any related right refuses the
+/// whole read: <see cref="IpFactReadResult.Forbidden"/> for a single read, and the whole batch FAILS (<see cref="IpFactAccessUnansweredException"/>)
+/// for <see cref="ReadManyAsync"/>. A document that silently lacks a neighbour would read as "no parent / no link".</para>
+/// <para><b>Batch.</b> <see cref="ReadManyAsync"/> checks access per right and OMITS a right the caller definitely cannot read, with no count,
+/// total or placeholder: an outsider's answer equals an insider's minus the walled rights (§3c).</para>
 /// <para><b>Links pending.</b> The right's <c>sprk_filingbatchid</c> is the wizard run id; a run row that has not Completed means the run's
 /// links are not all written, and the document says so (<see cref="IpFactReadModel"/>). No run row (a right made outside a wizard, or an
 /// engine run id this table does not hold) and a Completed run are not pending.</para>
@@ -86,18 +100,28 @@ internal sealed class IpFactSource : IIpFactSource
             return await ReadCoreAsync(rightId, asOf, userSystemUserId: null, cancellationToken).ConfigureAwait(false);
 
         // A user is checked BEFORE anything of the right is read. No person, or no answer, is no access.
-        if (await ResolveSystemUserAsync(caller.User, cancellationToken).ConfigureAwait(false) is not { } person
-            || !await CanReadAsync(person, rightId, cancellationToken).ConfigureAwait(false))
+        try
         {
-            return IpFactReadResult.Forbidden;
-        }
+            if (await ResolveSystemUserAsync(caller.User, cancellationToken).ConfigureAwait(false) is not { } person
+                || !await MayReadAsync(person, RightEntitySet, rightId, cancellationToken).ConfigureAwait(false))
+            {
+                return IpFactReadResult.Forbidden;
+            }
 
-        return await ReadCoreAsync(rightId, asOf, person, cancellationToken).ConfigureAwait(false);
+            return await ReadCoreAsync(rightId, asOf, person, cancellationToken).ConfigureAwait(false);
+        }
+        catch (IpFactAccessUnansweredException)
+        {
+            return IpFactReadResult.Forbidden; // no answer is no access: one right, one answer, fail closed
+        }
     }
 
     /// <summary>
-    /// The batch read (docket build, impact preview): the documents of the rights the caller may read, in the order asked. An unreadable
-    /// or unknown right is OMITTED, indistinguishably, and nothing counts it (uac-r2 §1 and §3c). A background caller reads every right.
+    /// The batch read (docket build, impact preview): the documents of the rights the caller may read, in the order asked. A right the caller
+    /// definitely cannot read, and an unknown right, are OMITTED, indistinguishably, and nothing counts them (uac-r2 §1 and §3c). A background
+    /// caller reads every right. A question the platform did not ANSWER (about a listed right, its family or any related right) is not "no": it
+    /// throws <see cref="IpFactAccessUnansweredException"/> and the WHOLE batch fails, so a right is never silently dropped for a fault. A user
+    /// batch has no caller yet (the docket build and impact preview wire one with uac-r2's sign-off; <c>IpFactCallerScopeGuardTests</c> pins it).
     /// </summary>
     public async Task<IReadOnlyList<IpFactBatchItem>> ReadManyAsync(
         IReadOnlyCollection<Guid> rightIds, Instant asOf, FactCaller caller, CancellationToken cancellationToken = default)
@@ -115,7 +139,7 @@ internal sealed class IpFactSource : IIpFactSource
         var documents = new List<IpFactBatchItem>();
         foreach (var id in rightIds.Where(i => i != Guid.Empty).Distinct())
         {
-            if (person is { } p && !await CanReadAsync(p, id, cancellationToken).ConfigureAwait(false))
+            if (person is { } p && !await MayReadAsync(p, RightEntitySet, id, cancellationToken).ConfigureAwait(false))
                 continue;
             var result = await ReadCoreAsync(id, asOf, person, cancellationToken).ConfigureAwait(false);
             if (result.Status == IpFactReadStatus.Found)
@@ -126,41 +150,67 @@ internal sealed class IpFactSource : IIpFactSource
     }
 
     /// <summary>
-    /// The document for the HTTP route, AFTER the route's access filter already asked the caller's Read on the right (the same question, so
-    /// it is not asked twice). The caller's systemuser is still resolved: it holds the related-right check (links to other families). A caller
-    /// with no resolvable systemuser is <see cref="IpFactReadResult.Forbidden"/>, fail closed.
+    /// The document for the HTTP route, AFTER the route's access filter asked the caller's Read on the right. The filter's answer is REQUIRED,
+    /// not assumed: it is read from the request (<see cref="RecordRouteAccessAuthorizationFilter.TryGetAuthorizedRights"/>), and a request on
+    /// which no decision for THIS right was published, or one that did not include Read, is <see cref="IpFactReadResult.Forbidden"/>, so the
+    /// method cannot be reached around the filter. The caller's systemuser is still resolved (an enabled, internal person): it holds the
+    /// related-right checks. No resolvable person is Forbidden, fail closed.
     /// </summary>
-    internal async Task<IpFactReadResult> ReadAfterAccessCheckAsync(Guid rightId, Instant asOf, ClaimsPrincipal user, CancellationToken ct)
+    internal async Task<IpFactReadResult> ReadAfterAccessCheckAsync(Guid rightId, Instant asOf, HttpContext httpContext, CancellationToken ct)
     {
+        ArgumentNullException.ThrowIfNull(httpContext);
         if (rightId == Guid.Empty)
             return IpFactReadResult.NotFound;
-        if (await ResolveSystemUserAsync(user, ct).ConfigureAwait(false) is not { } person)
+        if (!RecordRouteAccessAuthorizationFilter.TryGetAuthorizedRights(httpContext, RightEntitySet, rightId, out var rights)
+            || !rights.HasFlag(AccessRights.Read))
+        {
+            _logger.LogWarning("IP facts refused | RightId: {RightId} | Reason: no route access decision for this right", rightId);
             return IpFactReadResult.Forbidden;
-        return await ReadCoreAsync(rightId, asOf, person, ct).ConfigureAwait(false);
+        }
+
+        try
+        {
+            if (await ResolveSystemUserAsync(httpContext.User, ct).ConfigureAwait(false) is not { } person)
+                return IpFactReadResult.Forbidden;
+            return await ReadCoreAsync(rightId, asOf, person, ct).ConfigureAwait(false);
+        }
+        catch (IpFactAccessUnansweredException)
+        {
+            return IpFactReadResult.Forbidden;
+        }
     }
 
     // ── Access ──────────────────────────────────────────────────────────────────────────────────
 
     /// <summary>
-    /// The caller's Dataverse systemuser id, from the token's object id (an enabled user only); null when there is none. Deliberately the
-    /// uncached query, not <c>ISystemUserIdentityResolver</c> (10-minute cache): this answer decides access, so a disabled user or a changed
-    /// object id must not outlive its change by a cache window.
+    /// The caller's Dataverse systemuser id, from the token's object id (an enabled user only); null when there is none, and null for a user
+    /// flagged external: IP rights are never externally visible, the same rule <see cref="IpWizardCallerGate"/> applies
+    /// (<see cref="InternalShareEndpoints.IsBarredOnRestricted"/> with the Restricted rule on; only a stored <c>true</c> is external, a blank
+    /// flag is not). The flag is read and refused here, in code, so no role configuration is needed to keep an external user out. Deliberately
+    /// the uncached query, not <c>ISystemUserIdentityResolver</c> (10-minute cache): this answer decides access, so a disabled user or a changed
+    /// object id must not outlive its change by a cache window (see task-061-notes.md, K1-2, for why the shared resolver does not fit yet).
     /// </summary>
     private async Task<Guid?> ResolveSystemUserAsync(ClaimsPrincipal? user, CancellationToken ct)
     {
         if (CallerResolution.ResolveObjectIdGuid(user) is not { } oid || oid == Guid.Empty)
             return null;
-        var query = new QueryExpression("systemuser") { ColumnSet = new ColumnSet("systemuserid"), TopCount = 2 };
+        var query = new QueryExpression("systemuser") { ColumnSet = new ColumnSet("systemuserid", "sprk_isexternal"), TopCount = 2 };
         query.Criteria.AddCondition("azureactivedirectoryobjectid", ConditionOperator.Equal, oid);
         query.Criteria.AddCondition("isdisabled", ConditionOperator.Equal, false);
         var rows = (await _entities.RetrieveMultipleAsync(query, ct).ConfigureAwait(false))?.Entities;
-        return rows is { Count: 1 } ? rows[0].Id : null;
+        if (rows is not { Count: 1 })
+            return null;
+        return InternalShareEndpoints.IsBarredOnRestricted(rows[0].GetAttributeValue<bool?>("sprk_isexternal"), rootIsRestricted: true) ? null : rows[0].Id;
     }
 
-    private Task<bool> CanReadAsync(Guid systemUserId, Guid rightId, CancellationToken ct) => CanReadAsync(systemUserId, RightEntitySet, rightId, ct);
-
-    private async Task<bool> CanReadAsync(Guid systemUserId, string entitySet, Guid recordId, CancellationToken ct) =>
-        await AnswerAsync(systemUserId, entitySet, recordId, ct).ConfigureAwait(false) is { } answered && answered.HasFlag(AccessRights.Read);
+    /// <summary>
+    /// Whether the named person holds Read on a record. A definite "no" is <c>false</c>; NO ANSWER (null) is not "no" and throws
+    /// <see cref="IpFactAccessUnansweredException"/>, so a single read refuses whole (its callers catch it) and a batch fails whole.
+    /// </summary>
+    private async Task<bool> MayReadAsync(Guid systemUserId, string entitySet, Guid recordId, CancellationToken ct) =>
+        await AnswerAsync(systemUserId, entitySet, recordId, ct).ConfigureAwait(false) is { } answered
+            ? answered.HasFlag(AccessRights.Read)
+            : throw new IpFactAccessUnansweredException(entitySet, recordId);
 
     /// <summary>The named person's rights on a record, as the application asks it; null is NO ANSWER (never read as "none" where the two differ).</summary>
     private Task<AccessRights?> AnswerAsync(Guid systemUserId, string entitySet, Guid recordId, CancellationToken ct) =>
@@ -175,19 +225,17 @@ internal sealed class IpFactSource : IIpFactSource
             return IpFactReadResult.NotFound;
         var subject = RightOf(subjectRow);
 
-        // A user sees a right of ANOTHER family (a parent or child filed under a different family, or the other end of a link) only when the
-        // person may read it; a right of the subject's own family is behind the same wall. One answer per right.
-        var verdicts = new Dictionary<Guid, bool>();
-        var accessUnanswered = false;
+        // A user sees a related right (an ancestor, a child or designation, the other end of a link), in this family or another, only when
+        // the person may read THAT right: reading the subject and its family says nothing about a sibling whose inherited share was removed.
+        // One answer per right (the verdicts), the subject's own already established by the caller path. A background run shows everything.
+        var verdicts = new Dictionary<Guid, bool> { [subject.Id] = true };
         async Task<bool> MayShowAsync(IpFactRight other)
         {
-            if (userSystemUserId is not { } person || (subject.FamilyId is { } fam && other.FamilyId == fam))
+            if (userSystemUserId is not { } person)
                 return true;
             if (!verdicts.TryGetValue(other.Id, out var allowed))
             {
-                var answer = await AnswerAsync(person, RightEntitySet, other.Id, ct).ConfigureAwait(false);
-                accessUnanswered |= answer is null; // no answer is not "none": the read below is refused whole, never answered partly
-                allowed = answer is { } rights && rights.HasFlag(AccessRights.Read);
+                allowed = await MayReadAsync(person, RightEntitySet, other.Id, ct).ConfigureAwait(false);
                 verdicts[other.Id] = allowed;
             }
 
@@ -196,7 +244,7 @@ internal sealed class IpFactSource : IIpFactSource
 
         // A user must also be able to read the family (uac-r2 §1: every right and family the operation reads). One answer, fail closed.
         if (userSystemUserId is { } reader && subject.FamilyId is { } familyOfSubject
-            && !await CanReadAsync(reader, FamilyEntitySet, familyOfSubject, ct).ConfigureAwait(false))
+            && !await MayReadAsync(reader, FamilyEntitySet, familyOfSubject, ct).ConfigureAwait(false))
         {
             return IpFactReadResult.Forbidden;
         }
@@ -250,7 +298,7 @@ internal sealed class IpFactSource : IIpFactSource
         foreach (var row in await ByIdsAsync(RightTable, RightIdColumn, RightColumns, needed, ct).ConfigureAwait(false))
             rights[row.Id] = RightOf(row);
 
-        // A user sees a link only when they may read the right at the other end, if it is outside the subject's family.
+        // A user sees a link only when they may read the right at the other end (each end asked once, whatever its family).
         if (userSystemUserId is not null)
         {
             links = await VisibleLinksAsync(subject, links, rights, MayShowAsync).ConfigureAwait(false);
@@ -260,11 +308,6 @@ internal sealed class IpFactSource : IIpFactSource
             foreach (var hidden in rights.Keys.Where(k => !shownChain.Contains(k) && !shownEnds.Contains(k)).ToList())
                 rights.Remove(hidden);
         }
-
-        // An unanswered access question about a related right refuses the whole read: a document with the right's neighbours silently left out
-        // would read as "no parent / no link".
-        if (accessUnanswered)
-            return IpFactReadResult.Forbidden;
 
         // Reference rows.
         var allRights = rights.Values.Concat(children).ToList();
@@ -373,19 +416,21 @@ internal sealed class IpFactSource : IIpFactSource
 
     /// <summary>
     /// Whether the wizard run that created the right has not completed its links: the right's filing batch id is the run id (a "D" GUID), and
-    /// a run row whose status is not Completed (Started, Completing or Failed) is pending. No run row, or an id that is not a GUID, is not.
+    /// a run row whose status is not Completed (Started, Completing or Failed) is pending. No run row, or an id that is not a GUID, is not,
+    /// and neither is a run row of ANOTHER family: a batch id that names a foreign run says nothing about this right, and its status is never
+    /// answered (uac-r2 K2-5). Reads the run's status only, after the access checks (the pin in <c>IpWizardRunBindingGuardTests</c>).
     /// </summary>
     private async Task<bool> LinksPendingAsync(IpFactRight subject, CancellationToken ct)
     {
         if (!Guid.TryParse(subject.FilingBatchId, out var runId) || runId == Guid.Empty)
             return false;
         var run = await _runs.FindAsync(runId, ct).ConfigureAwait(false);
-        return run is not null && run.Status != IpWizardRunStatus.Completed;
+        return run is not null && run.FamilyId == subject.FamilyId && run.Status != IpWizardRunStatus.Completed;
     }
 
     /// <summary>
-    /// The links a user may see: a link whose other end is a right of another family is kept only when the person may read that right; a
-    /// link inside the family (the same wall) and an outside-target link are kept. A right whose answer is missing is not readable.
+    /// The links a user may see: a link is kept only when the person may read the right at its other end (in the subject's family or
+    /// another); an outside-target link (no right at the other end) is kept. A right that was not found is not shown.
     /// </summary>
     private static async Task<List<IpFactLink>> VisibleLinksAsync(
         IpFactRight subject, List<IpFactLink> links, Dictionary<Guid, IpFactRight> rights, Func<IpFactRight, Task<bool>> mayShow)
@@ -402,7 +447,7 @@ internal sealed class IpFactSource : IIpFactSource
                 continue;
             }
 
-            // An end that was not found cannot be shown (a dangling link has no readable right).
+            // An end that was not found cannot be shown (a dangling link has no readable right): the same as a right the person cannot read.
             if (rights.TryGetValue(other, out var row) && await mayShow(row).ConfigureAwait(false))
                 visible.Add(link);
         }
@@ -509,3 +554,11 @@ internal sealed class IpFactSource : IIpFactSource
 
 /// <summary>One readable right's document in a batch answer (no count, no placeholder for a right that was left out).</summary>
 internal sealed record IpFactBatchItem(Guid RightId, JsonElement Document);
+
+/// <summary>
+/// An access question about a right or family got NO ANSWER (a timeout, a fault, an answer not about the person), which is not "no access".
+/// A single read turns it into <see cref="IpFactReadStatus.Forbidden"/>; a batch read lets it fail the whole batch, so a right is never
+/// silently dropped for a fault. Carries ids only (ADR-015).
+/// </summary>
+internal sealed class IpFactAccessUnansweredException(string entitySet, Guid recordId)
+    : InvalidOperationException($"No access answer for {entitySet}({recordId:D}).");
