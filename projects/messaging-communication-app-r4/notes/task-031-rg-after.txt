@@ -1,0 +1,12 @@
+/subscriptions/484bc857-3802-427f-9ea5-ca47b43db0f0/resourceGroups/rg-spaarke-dev/providers/Microsoft.AzureActiveDirectory/ciamDirectories/spaarkeextid
+/subscriptions/484bc857-3802-427f-9ea5-ca47b43db0f0/resourceGroups/rg-spaarke-dev/providers/Microsoft.AzureActiveDirectory/entraTenants/deweycheatham
+/subscriptions/484bc857-3802-427f-9ea5-ca47b43db0f0/resourceGroups/rg-spaarke-dev/providers/Microsoft.CognitiveServices/accounts/spaarke-docintel-invoices-dev
+/subscriptions/484bc857-3802-427f-9ea5-ca47b43db0f0/resourceGroups/rg-spaarke-dev/providers/Microsoft.Insights/actiongroups/ag-spaarke-cache-oncall-dev
+/subscriptions/484bc857-3802-427f-9ea5-ca47b43db0f0/resourceGroups/rg-spaarke-dev/providers/Microsoft.Insights/actiongroups/ag-spaarke-oncall-dev
+/subscriptions/484bc857-3802-427f-9ea5-ca47b43db0f0/resourceGroups/rg-spaarke-dev/providers/Microsoft.ManagedIdentity/userAssignedIdentities/mi-intake-engine-dev
+/subscriptions/484bc857-3802-427f-9ea5-ca47b43db0f0/resourceGroups/rg-spaarke-dev/providers/Microsoft.ManagedIdentity/userAssignedIdentities/mi-ontology-writer-dev
+/subscriptions/484bc857-3802-427f-9ea5-ca47b43db0f0/resourceGroups/rg-spaarke-dev/providers/Microsoft.SignalRService/SignalR/spaarke-signalr-dev
+/subscriptions/484bc857-3802-427f-9ea5-ca47b43db0f0/resourceGroups/rg-spaarke-dev/providers/Microsoft.Storage/storageAccounts/sprkspaarkedevebillsa
+/subscriptions/484bc857-3802-427f-9ea5-ca47b43db0f0/resourceGroups/rg-spaarke-dev/providers/Microsoft.Web/serverFarms/spaarke-dev-plan
+/subscriptions/484bc857-3802-427f-9ea5-ca47b43db0f0/resourceGroups/rg-spaarke-dev/providers/Microsoft.Web/sites/spaarke-bff-dev
+/subscriptions/484bc857-3802-427f-9ea5-ca47b43db0f0/resourceGroups/rg-spaarke-dev/providers/Microsoft.Web/staticSites/swa-spaarke-external-spa-dev
