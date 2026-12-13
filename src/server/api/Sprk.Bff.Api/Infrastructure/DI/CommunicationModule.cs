@@ -208,10 +208,11 @@ public static class CommunicationModule
         // facade (never AI-internal types); ZERO new access logic, ZERO new Dataverse write path (the seam +
         // NotificationService are the only writers). Concrete singleton (ADR-010) — all deps are singletons:
         // IActionSeam + NotificationService (AnalysisServicesModule), OutboxService + SignalRDeliveryService
-        // (NotificationsModule), IGenericEntityService, ISystemUserIdentityResolver (NotificationsModule; the owner's externality, #4177)
-        // and IServiceScopeFactory (the framework's, singleton; opens the scope of the per-owner NotificationRecipientAccess check,
-        // which is scoped, so it is never held by this singleton). MUST be registered BEFORE RuleGatedAssessedConsumer, which
-        // now takes it as a ctor dependency.
+        // (NotificationsModule), IGenericEntityService, ISystemUserIdentityResolver (NotificationsModule; each recipient's externality, #4177),
+        // CommunicationFanOutTargetingService (registered below, unconditionally; the people on the message, #4240) and
+        // IServiceScopeFactory (the framework's, singleton; opens the scopes of the per-recipient NotificationRecipientAccess check and
+        // of ContactUserRepresentation (AddExternalAccess, unconditional) for the parent's assignees, #4240 — both scoped, so never held
+        // by this singleton). MUST be registered BEFORE RuleGatedAssessedConsumer, which now takes it as a ctor dependency.
         services.AddSingleton<CommunicationRiActionService>();
         services.AddSingleton<ICommunicationAssessedProducer, RuleGatedAssessedConsumer>();
 
@@ -468,6 +469,7 @@ public static class CommunicationModule
         services.AddSingleton<IStructuralDetector, ESignCompletionDetector>();
         services.AddSingleton<IStructuralDetector, InvoiceNumberDetector>();
         services.AddSingleton<IStructuralDetector, CourtEFilingDetector>();
+        services.AddSingleton<IStructuralDetector>(sp => sp.GetRequiredService<Sprk.Bff.Api.Services.Rules.Intake.OfficeNotice.OfficeNoticeDetector>()); // task 505 (FR-31): office notices, off until Rules:OfficeNotice:Enabled
         services.AddSingleton<IAssociationRung, StructuralDetectorRung>();     // rung 3 — structural detectors
         // rung 3.5 — deterministic record-NAME/number match (email-r4 UAT 2026-07-17). Runs in the
         // deterministic pass; retrieves candidates from the records index (keyword ranking) then VERIFIES an

@@ -98,6 +98,37 @@ public static class ReleaseManifestRow
         return DerivedId($"rules-eventtype-{kind.ToString(System.Globalization.CultureInfo.InvariantCulture)}-{code}");
     }
 
+    /// <summary>
+    /// The deterministic <c>sprk_rulesimulation</c> id of the recalculation change set of run <paramref name="runId"/> (task 413a-2; the
+    /// same rules-engine namespace, a different name; <c>docs/data-model/sprk_rulesimulation.md</c>: "a deterministic GUID computed from the
+    /// run id"), so a retried store meets the row its first attempt wrote.
+    /// </summary>
+    /// <exception cref="ArgumentException">An empty run id.</exception>
+    public static Guid RecalculationSimulationIdFor(Guid runId)
+    {
+        RequireRunId(runId);
+        return DerivedId($"rules-recalculation-{runId:D}");
+    }
+
+    /// <summary>
+    /// The deterministic <c>sprk_storedfile</c> id of the per-line report of the recalculation change set of run <paramref name="runId"/>
+    /// (task 413a-2): a retried store meets the file its first attempt staged, and the reader opens the report by id without a query.
+    /// </summary>
+    /// <exception cref="ArgumentException">An empty run id.</exception>
+    public static Guid RecalculationReportFileIdFor(Guid runId)
+    {
+        RequireRunId(runId);
+        return DerivedId($"rules-recalculation-report-{runId:D}");
+    }
+
+    private static void RequireRunId(Guid runId)
+    {
+        if (runId == Guid.Empty)
+        {
+            throw new ArgumentException("A run id is required.", nameof(runId));
+        }
+    }
+
     private static void RequireReleaseId(string releaseId)
     {
         if (string.IsNullOrWhiteSpace(releaseId) || releaseId.Trim().Length != releaseId.Length)
@@ -124,6 +155,25 @@ public static class ReleaseManifestRow
 
         contentHash = text;
         return true;
+    }
+
+    /// <summary>
+    /// The <c>sprk_policy</c> id of the docketing settings policy <c>DK-SETTINGS</c> (task 418): the version-5 UUID of
+    /// <c>docketing-settings-policy</c> in <see cref="RowIdNamespace"/>, the same id the H12b seeder of task 304 writes
+    /// (<c>DataverseWebApiDocketingSettingsSeeder.PolicyId</c>, pinned by the tests), so the BFF and the seeder can never create two.
+    /// </summary>
+    public static Guid DocketingSettingsPolicyId { get; } = DerivedId("docketing-settings-policy");
+
+    /// <summary>
+    /// The <c>sprk_policyversion</c> id of version <paramref name="versionNumber"/> of <c>DK-SETTINGS</c> (task 418): the version-5 UUID of
+    /// <c>docketing-settings-policy-v{n}</c>. Version 1 is the seeder's <c>VersionOneId</c>; two requests that take the same next number
+    /// meet the same id, so the second create fails instead of writing a second version N.
+    /// </summary>
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="versionNumber"/> is not positive.</exception>
+    public static Guid DocketingSettingsVersionIdFor(int versionNumber)
+    {
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(versionNumber);
+        return DerivedId("docketing-settings-policy-v" + versionNumber.ToString(System.Globalization.CultureInfo.InvariantCulture));
     }
 
     /// <summary>A version-5 UUID (SHA-1, RFC 9562) of <paramref name="name"/> in <see cref="RowIdNamespace"/>.</summary>

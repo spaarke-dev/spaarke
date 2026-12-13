@@ -313,6 +313,30 @@ public sealed class CycleScheduleTests
         Assert.Equal(PlanJson.Canonical(plan), PlanJson.Canonical(PlanJson.Parse(json)));
     }
 
+    [Fact(DisplayName = "Task 421: the cycle's assignee roles ride on each of its Tasks (instruction, due, grace); a cycle with none plans none")]
+    public void Assignees_RideOnEveryCycleTask()
+    {
+        var rule = Maintenance(c =>
+        {
+            c["instructionTaskType"] = "PAT.MAINT.INSTRUCT";
+            c["instructionLead"] = "P1M";
+            c["instructionCloseMode"] = "quick";
+            c["assignees"] = JsonNode.Parse("{\"assignedTo1\":\"assignedAttorney2\"}");
+        });
+        var facts = Patent(Date("2023-08-15"), extra: [("asset.renewalInstruction.code", FactValue.OfText("ASK")), ("asset.renewalInstruction.fromPeriod", FactValue.Null)]);
+
+        var tasks = Run(rule, facts).Intents.OfType<CreateTaskIntent>().ToList();
+
+        Assert.Equal(["period:1/instruction", "period:1/due", "period:1/grace"], tasks.Select(t => t.MemberKey));
+        Assert.All(tasks, t =>
+        {
+            Assert.Null(t.Assignees!.AssignedTo);
+            Assert.Equal(RuleAssigneeRole.AssignedAttorney2, t.Assignees.AssignedTo1);
+            Assert.Null(t.Assignees.AssignedTo2);
+        });
+        Assert.All(Run(Maintenance(), Patent(Date("2023-08-15"))).Intents.OfType<CreateTaskIntent>(), t => Assert.Null(t.Assignees));
+    }
+
     [Fact(DisplayName = "AC-3: a standing PAY_AUTO instruction creates no instruction Task (contract 1.2.0)")]
     public void StandingInstruction_NoInstructionTask()
     {

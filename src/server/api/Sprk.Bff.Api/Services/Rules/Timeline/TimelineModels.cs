@@ -1,0 +1,223 @@
+using System.Text.Json;
+
+namespace Sprk.Bff.Api.Services.Rules.Timeline;
+
+/// <summary>Where a timeline entry comes from.</summary>
+public static class TimelineSources
+{
+    /// <summary>A row the docket holds (an Action or a Task, <c>sprk_event</c>).</summary>
+    public const string Actual = "Actual";
+
+    /// <summary>Computed on read by the projection (task 114), never stored. Its <see cref="TimelineEntry.Status"/> is <c>Projected</c>.</summary>
+    public const string Projected = "Projected";
+}
+
+/// <summary>
+/// One entry of a timeline (task 420; FR-20, FR-37): a recorded Action or Task, or a projected item. Actual and projected entries share
+/// the fields a list needs (<see cref="Source"/>, <see cref="Kind"/>, <see cref="Status"/>, <see cref="Date"/>); the projected item's own
+/// canonical JSON (its trigger, derivation trace and renewal details) is <see cref="Projected"/>. A projected entry carries no event id and no
+/// intent field: nothing in the response can be written back.
+/// </summary>
+public sealed record TimelineEntry
+{
+    /// <summary><see cref="TimelineSources.Actual"/> or <see cref="TimelineSources.Projected"/>.</summary>
+    public required string Source { get; init; }
+
+    /// <summary><c>Action</c>, <c>Task</c> or <c>Event</c> (a row of another or no catalog kind) for an actual entry; <c>Task</c> or <c>RenewalPeriod</c> for a projected one.</summary>
+    public required string Kind { get; init; }
+
+    /// <summary>The event's status for an actual entry (<c>Open</c>, <c>Completed</c>, ...); <c>Projected</c> for a projected one.</summary>
+    public required string Status { get; init; }
+
+    /// <summary>The right the entry is about.</summary>
+    public required Guid RightId { get; init; }
+
+    /// <summary>The date the entry sits at (<c>yyyy-MM-dd</c>): a Task's due date, an Action's base date; a projected item's date. Null when the row has none.</summary>
+    public string? Date { get; init; }
+
+    /// <summary>The event id, for an actual entry only.</summary>
+    public Guid? EventId { get; init; }
+
+    /// <summary>The Action or Task type code.</summary>
+    public string? TypeCode { get; init; }
+
+    /// <summary>The event's name, for an actual entry (the caller's own read of the row).</summary>
+    public string? Name { get; init; }
+
+    /// <summary>The rule that created the row, or that would create the projected item.</summary>
+    public string? RuleKey { get; init; }
+
+    /// <summary>The version of that rule.</summary>
+    public int? RuleVersion { get; init; }
+
+    /// <summary>The member key inside the rule.</summary>
+    public string? MemberKey { get; init; }
+
+    /// <summary>The base date of an actual entry.</summary>
+    public string? BaseDate { get; init; }
+
+    /// <summary>The due date of an actual entry.</summary>
+    public string? DueDate { get; init; }
+
+    /// <summary>The statutory bar of an actual entry, or of a projected Task when its rule names one.</summary>
+    public string? FinalDueDate { get; init; }
+
+    /// <summary>The completion date of an actual entry.</summary>
+    public string? CompletedDate { get; init; }
+
+    /// <summary><c>Computed</c> or <c>Estimated</c>, for a projected entry (how firm its date is).</summary>
+    public string? DateBasis { get; init; }
+
+    /// <summary>The projected item as the projection serializes it (<c>TimelineJson</c>), for a projected entry.</summary>
+    public JsonElement? Projected { get; init; }
+}
+
+/// <summary>
+/// The projection of one right apart from its items (which are the projected <see cref="TimelineEntry"/> rows): the bounds it ran with, the
+/// possible next steps and the diagnostics, each as <c>TimelineJson</c> wrote it (task 114).
+/// </summary>
+/// <param name="SchemaVersion">The projection schema version.</param>
+/// <param name="AsOf">The as-of date the projection looked forward from.</param>
+/// <param name="HorizonEnd">The last date an item may sit at.</param>
+/// <param name="MaxSteps">The step limit it ran with.</param>
+/// <param name="StepsTaken">The steps taken.</param>
+/// <param name="StepLimitReached">True when it stopped at the step limit with a cycle that might have continued.</param>
+/// <param name="Release">The release the rules come from.</param>
+/// <param name="EngineVersion">The engine version.</param>
+/// <param name="CalendarVersions">The calendar versions the dates were rolled with.</param>
+/// <param name="NextSteps">The possible next steps of the right's open blocks (no dates; created only when an Action records the branch).</param>
+/// <param name="Diagnostics">Why the projection shows less than the rules could produce.</param>
+public sealed record TimelineProjectionView(
+    string SchemaVersion,
+    string AsOf,
+    string HorizonEnd,
+    int MaxSteps,
+    int StepsTaken,
+    bool StepLimitReached,
+    string? Release,
+    string EngineVersion,
+    IReadOnlyList<string> CalendarVersions,
+    JsonElement NextSteps,
+    JsonElement Diagnostics);
+
+/// <summary>
+/// A caveat every projected timeline carries (task 420, uac-r2 pass 1): a <see cref="Code"/> and a fixed <see cref="Message"/>, the same text for every
+/// caller and every right, never built from what the caller can or cannot see.
+/// </summary>
+/// <param name="Code">The stable code (<see cref="TimelineCodes"/>).</param>
+/// <param name="Message">The fixed sentence.</param>
+public sealed record TimelineDiagnostic(string Code, string Message)
+{
+    /// <summary>
+    /// The projection runs on the facts the CALLER can read, while the docket is set by the background run (which reads as the system). The sentence is a
+    /// constant: whenever projected items are asked for, the response says it, whether or not anything is hidden from this caller, so it tells a caller
+    /// nothing about records they cannot see. It is absent when projected items are not asked for.
+    /// </summary>
+    public static TimelineDiagnostic CallerScopedFacts { get; } = new(
+        TimelineCodes.CallerScopedFacts, "Computed from the rights you can see; the docket is set by the background run.");
+
+    /// <summary>The caveats of a response: <see cref="CallerScopedFacts"/> when projected items were asked for, otherwise none.</summary>
+    public static IReadOnlyList<TimelineDiagnostic> For(bool includeProjected) => includeProjected ? [CallerScopedFacts] : [];
+}
+
+/// <summary>The timeline of one right.</summary>
+/// <param name="RightId">The right.</param>
+/// <param name="AsOf">The date the timeline was read for (<c>yyyy-MM-dd</c>).</param>
+/// <param name="IncludeProjected">Whether projected items were asked for.</param>
+/// <param name="Entries">The actual Actions and Tasks, and the projected items, in date order (an entry with no date last).</param>
+/// <param name="SuppressedProjected">Projected items left out because a real Task of the same rule and member exists (the real one wins).</param>
+/// <param name="Projection">The projection's bounds, next steps and diagnostics; null when projected items were not asked for.</param>
+/// <param name="Diagnostics">The constant caveat (<see cref="TimelineDiagnostic.CallerScopedFacts"/>) when projected items were asked for; empty otherwise.</param>
+public sealed record RightTimelineResponse(
+    Guid RightId,
+    string AsOf,
+    bool IncludeProjected,
+    IReadOnlyList<TimelineEntry> Entries,
+    int SuppressedProjected,
+    TimelineProjectionView? Projection,
+    IReadOnlyList<TimelineDiagnostic> Diagnostics);
+
+/// <summary>One member of a family timeline: the right and its own next steps and diagnostics.</summary>
+/// <param name="RightId">The member right.</param>
+/// <param name="SuppressedProjected">Projected items of this member left out because a real Task exists.</param>
+/// <param name="Projection">The member's projection view; null when projected items were not asked for.</param>
+public sealed record FamilyTimelineMember(Guid RightId, int SuppressedProjected, TimelineProjectionView? Projection);
+
+/// <summary>The timeline of a family: its members' timelines merged in date order.</summary>
+/// <param name="FamilyId">The family.</param>
+/// <param name="AsOf">The date the timeline was read for (<c>yyyy-MM-dd</c>).</param>
+/// <param name="IncludeProjected">Whether projected items were asked for.</param>
+/// <param name="Members">The members the caller may read and that contributed, in right id order.</param>
+/// <param name="Entries">Every member's entries merged in date order; each entry names its right.</param>
+/// <param name="Diagnostics">The constant caveat (<see cref="TimelineDiagnostic.CallerScopedFacts"/>) when projected items were asked for; empty otherwise.</param>
+public sealed record FamilyTimelineResponse(
+    Guid FamilyId,
+    string AsOf,
+    bool IncludeProjected,
+    IReadOnlyList<FamilyTimelineMember> Members,
+    IReadOnlyList<TimelineEntry> Entries,
+    IReadOnlyList<TimelineDiagnostic> Diagnostics);
+
+/// <summary>Why a timeline call ended without an answer: the HTTP status, the stable code and a fixed detail (ADR-019; no content, ADR-015).</summary>
+/// <param name="Status">The HTTP status.</param>
+/// <param name="ErrorCode">The stable code (<see cref="TimelineCodes"/>).</param>
+/// <param name="Detail">A fixed sentence; never built from rule, fact or document content.</param>
+/// <param name="UniformNotFound">True when the answer is the uniform "not found" (an absent record and one the caller may not read are one answer).</param>
+public sealed record TimelineRefusal(int Status, string ErrorCode, string Detail, bool UniformNotFound = false)
+{
+    /// <summary>The uniform not-found: the same answer for an absent right or family and one the caller may not read.</summary>
+    public static TimelineRefusal NotFound { get; } = new(404, TimelineCodes.NotFound, "The requested record was not found.", UniformNotFound: true);
+}
+
+/// <summary>A timeline answer: the value, or the refusal. Exactly one is set.</summary>
+public sealed record TimelineResult<T>(T? Value, TimelineRefusal? Refusal) where T : class
+{
+    /// <summary>An answer.</summary>
+    public static TimelineResult<T> Ok(T value) => new(value, null);
+
+    /// <summary>A refusal.</summary>
+    public static TimelineResult<T> Refused(TimelineRefusal refusal) => new(null, refusal);
+}
+
+/// <summary>The stable error codes of the timeline routes (ADR-019).</summary>
+public static class TimelineCodes
+{
+    /// <summary>The projection is computed from the facts the caller can read (the constant caveat of every projected timeline).</summary>
+    public const string CallerScopedFacts = "rules.timeline.caller_scoped_facts";
+
+    /// <summary>The right or family is absent or not readable by the caller (the uniform 404).</summary>
+    public const string NotFound = "rules.timeline.not_found";
+
+    /// <summary>The caller has no delegated user context, so nothing can be read as them (403).</summary>
+    public const string UserContextRequired = "rules.timeline.user_context_required";
+
+    /// <summary>The caller may not read events in Dataverse (403).</summary>
+    public const string EventsForbidden = "rules.timeline.events_forbidden";
+
+    /// <summary>The recorded Actions and Tasks cannot be read now (503).</summary>
+    public const string ActualUnavailable = "rules.timeline.actual_unavailable";
+
+    /// <summary>More events are readable than one timeline covers (422).</summary>
+    public const string ActualTooLarge = "rules.timeline.actual_too_large";
+
+    /// <summary>The fact source cannot be read by this build (MAJOR contract version, 503).</summary>
+    public const string FactsContractVersion = "rules.timeline.facts_contract_version";
+
+    /// <summary>No rules release is available (503).</summary>
+    public const string ReleaseUnavailable = "rules.timeline.release_unavailable";
+
+    /// <summary>The projection settings cannot be read or are not usable (503).</summary>
+    public const string SettingsUnavailable = "rules.timeline.settings_unavailable";
+
+    /// <summary>The family source is not available in this environment (503).</summary>
+    public const string FamilyUnavailable = "rules.timeline.family_unavailable";
+
+    /// <summary>The family has more members than one timeline covers (422).</summary>
+    public const string FamilyTooLarge = "rules.timeline.family_too_large";
+
+    /// <summary>The projection failed (500).</summary>
+    public const string EngineFault = "rules.timeline.engine_fault";
+
+    /// <summary>The timeline service cannot be built in this environment (503).</summary>
+    public const string NotConfigured = "rules.timeline.not_configured";
+}

@@ -128,6 +128,39 @@ public class OutcomePlanValidationTests
         Assert.Equal("/intents/0/dueDate", Refused(PlanSamples.Plan([task])).Pointer);
     }
 
+    [Fact(DisplayName = "Task 421: a Task may carry an assignee role map; a system Action carrying one is refused")]
+    public void OnlyATaskCarriesAssignees()
+    {
+        var assignees = new RuleTaskAssignees { AssignedTo = RuleAssigneeRole.AssignedAttorney1 };
+        var task = (CreateTaskIntent)PlanSamples.Intent(IntentKind.CreateTask) with { Assignees = assignees };
+        var action = (CreateTaskIntent)PlanSamples.Intent(IntentKind.CreateTask) with
+        {
+            EventKind = PlanEventKind.SystemAction,
+            TypeCode = "US.PAT.LAPSE",
+            DueDate = null,
+            ComputedDate = null,
+            BaseDate = new LocalDate(2027, 6, 1),
+            Assignees = assignees,
+        };
+
+        PlanSamples.Plan([task]).Validate();
+        Assert.Equal("/intents/0/assignees", Refused(PlanSamples.Plan([action])).Pointer);
+    }
+
+    [Fact(DisplayName = "Task 421: the assignee map round-trips through the plan JSON by role code, and an unmapped Task's JSON is unchanged")]
+    public void AssigneesRoundTrip()
+    {
+        var plain = (CreateTaskIntent)PlanSamples.Intent(IntentKind.CreateTask);
+        var mapped = plain with { Assignees = new RuleTaskAssignees { AssignedTo1 = RuleAssigneeRole.AssignedToExternal } };
+
+        var json = System.Text.Encoding.UTF8.GetString(PlanJson.Serialize(PlanSamples.Plan([mapped])));
+
+        Assert.Contains("\"assignees\":{\"assignedTo1\":\"assignedToExternal\"}", json, StringComparison.Ordinal);
+        Assert.Equal(PlanJson.Canonical(PlanSamples.Plan([mapped])), PlanJson.Canonical(PlanJson.Parse(json)));
+        Assert.DoesNotContain("assignees", System.Text.Encoding.UTF8.GetString(PlanJson.Serialize(PlanSamples.Plan([plain]))), StringComparison.Ordinal);
+        Assert.Equal(plain.IntentId, mapped.IntentId);
+    }
+
     [Fact(DisplayName = "A system Action carries a base date and no due date")]
     public void ASystemActionNeedsABaseDate()
     {

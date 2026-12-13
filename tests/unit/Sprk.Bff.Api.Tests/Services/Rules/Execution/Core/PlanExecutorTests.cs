@@ -34,15 +34,72 @@ public sealed class PlanExecutorTests
         var request = Request(Plan(Task("a")), RunA);
         var columns = new Dictionary<string, object?>();
 
-        PlanExecutor.ClaimOf(request, Task("a"), ContentGate.Auto, OutcomeApplyMode.Apply, columns).IsTask
+        PlanExecutor.ClaimOf(request, Task("a"), ContentGate.Auto, OutcomeApplyMode.Apply, columns, GateSettings.None).IsTask
             .Should().BeTrue("a PlanEventKind.Task the CreateTask handler applies is a Task");
-        PlanExecutor.ClaimOf(request, Task("a") with { EventKind = PlanEventKind.SystemAction }, ContentGate.Auto, OutcomeApplyMode.Apply, columns).IsTask
+        PlanExecutor.ClaimOf(request, Task("a") with { EventKind = PlanEventKind.SystemAction }, ContentGate.Auto, OutcomeApplyMode.Apply, columns, GateSettings.None).IsTask
             .Should().BeFalse("a SystemAction row is an Action: unassigned");
-        PlanExecutor.ClaimOf(request, Task("a", ContentGate.Confirm), ContentGate.Confirm, mode: null, columns).IsTask
+        PlanExecutor.ClaimOf(request, Task("a", ContentGate.Confirm), ContentGate.Confirm, mode: null, columns, GateSettings.None).IsTask
             .Should().BeFalse("a held item is no Task until a person confirms it");
-        PlanExecutor.ClaimOf(request, Task("a", ContentGate.Manual), ContentGate.Manual, mode: null, columns).IsTask.Should().BeFalse();
-        PlanExecutor.ClaimOf(request, Other(IntentKind.Notify, "n"), ContentGate.Auto, OutcomeApplyMode.Apply, columns).IsTask
+        PlanExecutor.ClaimOf(request, Task("a", ContentGate.Manual), ContentGate.Manual, mode: null, columns, GateSettings.None).IsTask.Should().BeFalse();
+        PlanExecutor.ClaimOf(request, Other(IntentKind.Notify, "n"), ContentGate.Auto, OutcomeApplyMode.Apply, columns, GateSettings.None).IsTask
             .Should().BeFalse("another kind's claim row is not a Task");
+    }
+
+    // ── Task 421: the Task's assignee role map rides on its create, the settings override first ─────────────────
+
+    [Fact]
+    public void AssigneeRoles_RideOnARuleTaskOnly_AndTheSettingsOverrideWins()
+    {
+        var request = Request(Plan(Task("a")), RunA);
+        var columns = new Dictionary<string, object?>();
+        var mapped = Task("a") with { Assignees = new RuleTaskAssignees { AssignedTo = RuleAssigneeRole.AssignedAttorney1, AssignedTo1 = RuleAssigneeRole.AssignedParalegal1 } };
+        var byType = new GateSettings
+        {
+            Assignees = new TaskAssigneeSettings
+            {
+                ByTaskType = new Dictionary<string, TaskAssigneeCodes>(StringComparer.Ordinal) { ["PAT.RESP.OA"] = new("assignedToExternal", null, null) },
+                ByRuleKey = new Dictionary<string, TaskAssigneeCodes>(StringComparer.Ordinal) { ["US-PAT-OA-NONFINAL"] = new(null, null, "assignedAttorney2") },
+            },
+        };
+        var byRule = new GateSettings
+        {
+            Assignees = new TaskAssigneeSettings
+            {
+                ByRuleKey = new Dictionary<string, TaskAssigneeCodes>(StringComparer.Ordinal) { ["US-PAT-OA-NONFINAL"] = new(null, null, "assignedAttorney2") },
+            },
+        };
+
+        PlanExecutor.ClaimOf(request, mapped, ContentGate.Auto, OutcomeApplyMode.Apply, columns, GateSettings.None).AssigneeRoles
+            .Should().Be(new TaskAssigneeCodes("assignedAttorney1", "assignedParalegal1", null), "the rule's map, in its schema spelling");
+        PlanExecutor.ClaimOf(request, mapped, ContentGate.Auto, OutcomeApplyMode.Apply, columns, byType).AssigneeRoles
+            .Should().Be(new TaskAssigneeCodes("assignedToExternal", null, null), "a Task type override replaces the whole map, before a rule override");
+        PlanExecutor.ClaimOf(request, mapped, ContentGate.Auto, OutcomeApplyMode.Apply, columns, byRule).AssigneeRoles
+            .Should().Be(new TaskAssigneeCodes(null, null, "assignedAttorney2"));
+        PlanExecutor.ClaimOf(request, Task("a"), ContentGate.Auto, OutcomeApplyMode.Apply, columns, GateSettings.None).AssigneeRoles.Should().BeNull("an unmapped rule Task is task 404");
+
+        PlanExecutor.ClaimOf(request, mapped with { EventKind = PlanEventKind.SystemAction }, ContentGate.Auto, OutcomeApplyMode.Apply, columns, byType).AssigneeRoles
+            .Should().BeNull("a SystemAction is never assigned");
+        PlanExecutor.ClaimOf(request, mapped with { Gate = ContentGate.Confirm }, ContentGate.Confirm, mode: null, columns, byType).AssigneeRoles
+            .Should().BeNull("a held item is no Task until a person confirms it");
+        PlanExecutor.ClaimOf(request, Other(IntentKind.Notify, "n"), ContentGate.Auto, OutcomeApplyMode.Apply, columns, byType).AssigneeRoles.Should().BeNull();
+    }
+
+    [Fact]
+    public async Task AssigneeRoles_TheExecutorPassesItsRunSettings_ToTheCreate()
+    {
+        var handler = new RecordingHandler(IntentKind.CreateTask);
+        var settings = new GateSettings
+        {
+            Assignees = new TaskAssigneeSettings
+            {
+                ByTaskType = new Dictionary<string, TaskAssigneeCodes>(StringComparer.Ordinal) { ["PAT.RESP.OA"] = new("assignedParalegal2", null, null) },
+            },
+        };
+
+        var result = await Executor(handler, settings).ExecuteAsync(Request(Plan(Task("a")), RunA), CancellationToken.None);
+
+        result.State.Should().Be(PlanExecutionState.Executed);
+        _store.Rows.Values.Should().ContainSingle().Which.Create.AssigneeRoles.Should().Be(new TaskAssigneeCodes("assignedParalegal2", null, null));
     }
 
     // ── Atomic claims ─────────────────────────────────────────────────────────────────────────────────────────

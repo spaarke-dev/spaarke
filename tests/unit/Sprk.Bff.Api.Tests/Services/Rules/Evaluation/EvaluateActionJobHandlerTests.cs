@@ -93,6 +93,23 @@ public class EvaluateActionJobHandlerTests
         rig.Rows.Runs.Single().GetAttributeValue<string>(RunRecorder.ResultColumn).Should().Be(before);
     }
 
+    [Fact(DisplayName = "uac-r2 pre-master route pass: a background evaluate run never carries the interactive preview's caller_scoped_facts diagnostic")]
+    public async Task A_background_run_has_no_caller_scoped_notice()
+    {
+        var rig = await EvaluationRig.CreateAsync();
+        var found = await rig.FindAsync(p => p.Diagnostics.Any(d => d.Kind == PlanDiagnosticKind.MissingFact));
+        found.Should().NotBeNull();
+        rig.Rows.AddAction(EvaluationRig.ActionId, found!.Value.Trigger, new DateTime(2026, 12, 9));
+        var payload = PayloadFor(found.Value.Fixture);
+
+        await rig.RunAsync(payload);
+
+        var state = rig.StoredState(EvaluationRig.RunId(payload));
+        state.Diagnostics.Should().NotBeNullOrEmpty("the run has its own diagnostics, so the assertion is not over an empty list");
+        state.Diagnostics.Should().NotContain(d => d.Kind == Sprk.Bff.Api.Services.Rules.Interactive.InteractiveCodes.CallerScopedFactsKind);
+        System.Text.Json.JsonSerializer.Serialize(state).Should().NotContain(Sprk.Bff.Api.Services.Rules.Interactive.InteractiveCodes.CallerScopedFacts);
+    }
+
     [Fact]
     public async Task Missing_facts_complete_with_diagnostics_stored_and_no_exception()
     {

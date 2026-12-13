@@ -161,6 +161,61 @@ public sealed partial class RecordCreationServicePipelineSeamTests
         Bind(fields, EngineEventCreator.AssignedToBind).Should().Be($"/contacts({ActionInternalContact:D})");
     }
 
+    // ── Task 421 (owner 2026-12-10; uac-r2 conditions): Assigned To, 1 and 2 by role, from the record the Task is about ─────────
+
+    private static readonly Guid MatterAttorney = Guid.Parse("a0130000-0000-4000-8000-0000000421a1");
+    private static readonly Guid MatterParalegal = Guid.Parse("a0130000-0000-4000-8000-0000000421b1");
+    private static readonly Guid MatterExternal = Guid.Parse("a0130000-0000-4000-8000-0000000421e1");
+
+    /// <summary>The source Action's role read names its core matter; the matter names three people; all three are active contacts.</summary>
+    private static Mock<Spaarke.Dataverse.IGenericEntityService> TheMatterNamesItsPeople(Guid matter)
+    {
+        var reads = TheSourceActionNames(ActionInternalContact);
+        reads.Setup(r => r.RetrieveAsync("sprk_event", ParentEvent, It.Is<string[]>(c => c.Contains("sprk_regardingmatter")), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new Entity("sprk_event", ParentEvent) { ["sprk_regardingmatter"] = new EntityReference("sprk_matter", matter) });
+        reads.Setup(r => r.RetrieveAsync("sprk_matter", matter, It.IsAny<string[]>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new Entity("sprk_matter", matter)
+            {
+                ["sprk_assignedattorney1"] = new EntityReference("contact", MatterAttorney),
+                ["sprk_assignedparalegal1"] = new EntityReference("contact", MatterParalegal),
+                ["sprk_assignedtoexternal"] = new EntityReference("contact", MatterExternal),
+            });
+        reads.Setup(r => r.RetrieveMultipleAsync(It.Is<QueryExpression>(q => q.EntityName == "contact"), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new EntityCollection([new Entity("contact", MatterAttorney), new Entity("contact", MatterParalegal), new Entity("contact", MatterExternal)]));
+        return reads;
+    }
+
+    [Fact]
+    public async Task EngineCreate_FillsTheThreeSlots_FromTheCoreMattersRoles_ThroughTheOneServerCreate()
+    {
+        TheSourceActionUnder(OrdinaryMatter);
+        var task = TheTask() with { IsTask = true, AssigneeRoles = new TaskAssigneeCodes("assignedAttorney1", "assignedParalegal1", "assignedToExternal") };
+
+        var result = await Creator(TheMatterNamesItsPeople(OrdinaryMatter)).CreateAsync(EngineRoute, task, FixedCorrelation, CancellationToken.None);
+
+        result.Outcome.Should().Be(EngineEventCreateOutcome.Created, "the three slots are ordinary contact lookups the one server create writes");
+        var (_, _, fields) = _creates.Should().ContainSingle().Subject;
+        Bind(fields, "sprk_AssignedTo@odata.bind").Should().Be($"/contacts({MatterAttorney:D})");
+        Bind(fields, "sprk_AssignedTo1@odata.bind").Should().Be($"/contacts({MatterParalegal:D})");
+        Bind(fields, "sprk_AssignedTo2@odata.bind").Should().Be($"/contacts({MatterExternal:D})", "an external contact, read from the parent's column (owner decision)");
+        Bind(fields, EngineEventCreator.RegardingEventBind).Should().Be($"/sprk_events({ParentEvent:D})", "an assigned engine row is always filed");
+    }
+
+    [Fact]
+    public async Task EngineCreate_ARoleMap_OnARowThatIsNotATask_IsIgnored_AndNothingIsRead()
+    {
+        TheSourceActionUnder(OrdinaryMatter);
+        var reads = TheMatterNamesItsPeople(OrdinaryMatter);
+
+        var result = await Creator(reads).CreateAsync(EngineRoute, TheTask() with { AssigneeRoles = new TaskAssigneeCodes("assignedAttorney1", "assignedParalegal1", null) },
+            FixedCorrelation, CancellationToken.None);
+
+        result.Outcome.Should().Be(EngineEventCreateOutcome.Created);
+        var (_, _, fields) = _creates.Should().ContainSingle().Subject;
+        fields.Keys.Should().NotContain(k => k.StartsWith("sprk_AssignedTo", StringComparison.OrdinalIgnoreCase));
+        reads.Invocations.Should().BeEmpty("Tasks only (task 404 condition 4)");
+    }
+
     // ── C5 (2): an engine create under a Restricted parent inherits Restricted ─────────────────────────────────────
 
     [Fact]

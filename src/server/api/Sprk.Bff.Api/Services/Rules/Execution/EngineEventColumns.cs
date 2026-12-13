@@ -61,6 +61,12 @@ internal static class EngineEventColumns
     internal const string SourceDocument = "sprk_sourcedocument";
     internal const string ConfirmationState = "sprk_confirmationstate";
 
+    /// <summary>
+    /// The docket candidate as JSON (task 500b-1; Memo, 100,000 = <c>CandidatePayload.MaxLength</c>; not field-secured): ids and grounding
+    /// spans only. Writer-only like the other intake columns (task 305): only the intake gate's store writes it.
+    /// </summary>
+    internal const string CandidatePayload = "sprk_candidatepayload";
+
     /// <summary>Text lengths of the stamp columns (task 300 script): a longer value would be refused by Dataverse after the read.</summary>
     internal const int RuleKeyMaxLength = 200;
     internal const int VersionMaxLength = 50;
@@ -68,15 +74,15 @@ internal static class EngineEventColumns
     internal const int ContentHashMaxLength = 100;
 
     /// <summary>
-    /// Every column only the engine route writes (task 300's list plus the three decided above). Lower case, as
-    /// <c>SecureRootInheritance.NormalizeColumn</c> compares them.
+    /// Every column only the engine route writes (task 300's list plus the three decided above, plus task 500b-1's candidate payload).
+    /// Lower case, as <c>SecureRootInheritance.NormalizeColumn</c> compares them.
     /// </summary>
     internal static readonly IReadOnlyList<string> WriterOnly =
     [
         RuleKey, RuleVersion, ReleaseId, ContentHash, EngineVersion, CalendarVersion, SourceAction, RunId, FieldProvenance,
         BlockId, MemberKey, ClosureGroup, FamilyStatus,
         IntentKey, CandidateId, SourceDocument, ConfirmationState,
-        CompletionOutcome, IntakeChannel, ConfidenceBand,
+        CompletionOutcome, IntakeChannel, ConfidenceBand, CandidatePayload,
     ];
 
     /// <summary>The stamps every engine write must carry (FR-14: "an engine write without rule key, rule version, release and content hash fails").</summary>

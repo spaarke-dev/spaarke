@@ -1,0 +1,65 @@
+{
+  "schemaVersion": "1.0",
+  "description": "Schema example only (task 421): the default settings with Task assignee overrides, one by Task type and one by rule key.",
+  "profile": "Standard",
+  "releaseApply": {
+    "mode": "Approve",
+    "impactReportRequired": true
+  },
+  "ruleApplicability": {
+    "entries": [],
+    "excludedRuleKeys": []
+  },
+  "recordScope": {
+    "exclusions": []
+  },
+  "fieldWriteControl": {
+    "legalStatusFields": "Confirm",
+    "otherFields": "Auto",
+    "fields": []
+  },
+  "gateOverrides": [],
+  "manualValuesWin": true,
+  "recalculation": {
+    "approvalRole": "DOCKETING_ADMINISTRATOR",
+    "previewRequired": true
+  },
+  "projection": {
+    "horizon": "P20Y",
+    "maxSteps": 200,
+    "expectations": []
+  },
+  "reminders": {
+    "dispatchHorizon": "P6M",
+    "digestLowUrgency": true,
+    "defaultDelivery": "inApp",
+    "suppressedReminderSets": []
+  },
+  "killSwitches": {
+    "engine": true,
+    "missSweep": true,
+    "reminderSweep": true,
+    "usptoOdpPoller": false,
+    "usptoTsdrPoller": false,
+    "aiExtraction": false,
+    "aiInterpreter": false
+  },
+  "severityOverrides": {},
+  "taskAssignment": {
+    "overrides": [
+      {
+        "taskType": "PAT.RESP.OA",
+        "assignees": {
+          "assignedTo": "assignedParalegal1",
+          "assignedTo1": "assignedAttorney1"
+        }
+      },
+      {
+        "ruleKey": "US-DES-HAGUE-REFUSAL-WINDOW",
+        "assignees": {
+          "assignedTo2": "assignedToExternal"
+        }
+      }
+    ]
+  }
+}

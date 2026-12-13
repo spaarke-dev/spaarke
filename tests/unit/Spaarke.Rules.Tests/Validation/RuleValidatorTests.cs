@@ -1,3 +1,4 @@
+using System.Text.Json.Nodes;
 using System.Reflection;
 using Spaarke.Rules.Model;
 using Spaarke.Rules.Tests.Canonical;
@@ -123,6 +124,8 @@ public class RuleValidatorTests
         ["rule.invalid.cycle-without-until.json"] = DiagnosticCodes.SchemaViolation,
         ["rule.invalid.priority-without-priority.json"] = DiagnosticCodes.PriorityMismatch,
         ["rule.invalid.field-derivation-wrong-outcome.json"] = DiagnosticCodes.OutcomeTypeNotAllowed,
+        ["rule.invalid.assignee-law-firm-role.json"] = DiagnosticCodes.SchemaViolation,
+        ["rule.invalid.assignees-empty.json"] = DiagnosticCodes.LimitViolation,
     };
 
     public static IEnumerable<object[]> InvalidExamples() => RuleTestContent.RuleExamples("invalid").Select(f => new object[] { f });
@@ -163,6 +166,42 @@ public class RuleValidatorTests
         Assert.Equal("/members/2/taskType", finding.Pointer);
         Assert.Equal("US-PAT-OA-NONFINAL", finding.RuleKey);
         Assert.Equal("PAT.NOT.IN.CATALOG", finding.Value);
+    }
+
+    [Fact(DisplayName = "Task 421: a member or watch assignee map is valid by role code; an empty map is RV004 at its pointer")]
+    public void AssigneeMapsAreChecked()
+    {
+        var member = ValidatorTestSupport.Example("rule.valid.deadline-family.json");
+        JsonEdit.Set(member, "/members/1/assignees", JsonNode.Parse("{\"assignedTo\":\"assignedParalegal2\"}"));
+        Assert.True(RuleValidator.Validate(member.ToJsonString()).IsValid);
+
+        JsonEdit.Set(member, "/members/1/assignees", new JsonObject());
+        var finding = Assert.Single(RuleValidator.Validate(member.ToJsonString()).Diagnostics);
+        Assert.Equal(DiagnosticCodes.LimitViolation, finding.Code);
+        Assert.Equal("/members/1/assignees", finding.Pointer);
+
+        var watch = ValidatorTestSupport.Example("rule.valid.watch.json");
+        JsonEdit.Set(watch, "/watch/assignees", new JsonObject());
+        var watchFinding = Assert.Single(RuleValidator.Validate(watch.ToJsonString()).Diagnostics);
+        Assert.Equal(DiagnosticCodes.LimitViolation, watchFinding.Code);
+        Assert.Equal("/watch/assignees", watchFinding.Pointer);
+    }
+
+    [Theory(DisplayName = "Task 421 negative: an assignee role outside the closed set does not load (RV001): a law firm, a column name, a contact id, a fourth slot")]
+    [InlineData("{\"assignedTo\":\"assignedLawFirm2\"}")]
+    [InlineData("{\"assignedTo\":\"sprk_assignedattorney1\"}")]
+    [InlineData("{\"assignedTo2\":\"0b0c2f53-8d2e-4f8b-9a43-3e0d6b0f6c11\"}")]
+    [InlineData("{\"assignedTo3\":\"assignedAttorney1\"}")]
+    [InlineData("{\"assignedTo\":\"AssignedAttorney1\"}")]
+    public void AssigneeRolesAreClosed(string map)
+    {
+        var member = ValidatorTestSupport.Example("rule.valid.deadline-family.json");
+        JsonEdit.Set(member, "/members/0/assignees", JsonNode.Parse(map));
+
+        var report = RuleValidator.Validate(member.ToJsonString());
+
+        Assert.False(report.IsValid);
+        Assert.True(report.Has(DiagnosticCodes.SchemaViolation), ValidatorTestSupport.Describe(report));
     }
 
     [Fact(DisplayName = "A reserved operator is rejected with its diagnostic, its pointer and the rule key")]

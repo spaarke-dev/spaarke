@@ -57,6 +57,9 @@ public sealed record RunDiagnostic(
 /// <param name="IntentsTruncated">True when <see cref="Intents"/> was cut to fit the run record (the applied ones are dropped first).</param>
 public sealed record RunExecution(string State, string? Code = null, IReadOnlyList<IntentOutcome>? Intents = null, bool IntentsTruncated = false);
 
+/// <summary>Task 409b: the confirmation a confirmation row records: who (the authenticated caller's systemuser), which intent and Task, and the intent's version and plan at that moment.</summary>
+public sealed record RunConfirmation(Guid ConfirmedBy, string IntentId, Guid TaskId, string RuleKey, string RuleVersion, string? PlanHash);
+
 /// <summary>
 /// The stored form of one rules run (<c>sprk_processingjob.sprk_result</c>, job type RulesEvaluation; FR-17, task 106's constraint: the
 /// plan's canonical JSON and its <c>sha256:</c> hash are on the run record). Ids, codes, dates, fact names and the plan: never rule
@@ -154,6 +157,12 @@ public sealed class RulesRunState
 
     /// <summary>What the executor did with the plan.</summary>
     public RunExecution? Execution { get; set; }
+
+    /// <summary>
+    /// Task 409b (binding for 406, ip-contract-alignment 19.1): who confirmed a held intent. Present only on a confirmation row written by
+    /// <see cref="RunRecorder.BeginConfirmationAsync"/>; an evaluation run never holds one.
+    /// </summary>
+    public RunConfirmation? Confirmation { get; init; }
 
     /// <summary>The stable code of the failure, when <see cref="Status"/> is Failed (and the last failed delivery's code while InProgress).</summary>
     public string? ErrorCode { get; set; }

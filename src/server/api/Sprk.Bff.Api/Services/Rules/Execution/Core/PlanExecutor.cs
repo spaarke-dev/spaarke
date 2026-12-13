@@ -163,7 +163,7 @@ internal sealed class PlanExecutor : IPlanExecutor
         {
             // Review F4-1 (ADR-041): a held gate's row is a confirmation or review item built here, never the handler's Task.
             var columns = mode is null ? HeldItemColumns(intent, gate) : handler.ClaimColumns(context);
-            claim = await _creator.CreateAsync(route, ClaimOf(request, intent, gate, mode, columns), request.CorrelationId, ct).ConfigureAwait(false);
+            claim = await _creator.CreateAsync(route, ClaimOf(request, intent, gate, mode, columns, _settings), request.CorrelationId, ct).ConfigureAwait(false);
             if (claim.Outcome == EngineEventCreateOutcome.ClaimHeld)
                 holder = await _creator.FindClaimAsync(intent.IntentId, ct).ConfigureAwait(false); // review F1-3: inside the try
         }
@@ -286,10 +286,17 @@ internal sealed class PlanExecutor : IPlanExecutor
         _ => IntentState.AwaitingConfirmation,
     };
 
-    /// <summary>The claim row of an intent at its gate: the handler's columns, the rule tier's warning, the gate state and the stamps.</summary>
+    /// <summary>
+    /// The claim row of an intent at its gate: the handler's columns, the rule tier's warning, the gate state and the stamps. Task 421: a Task
+    /// also carries the assignee role map that applies to it (<paramref name="settings"/>' override by Task type or rule key, else the
+    /// rule's), which only the creator turns into people. <paramref name="settings"/> is required: a caller that left it out would drop a
+    /// customer override silently (the 409b confirmation path must pass the run's settings).
+    /// </summary>
     internal static EngineEventCreate ClaimOf(
-        PlanExecutionRequest request, PlanIntent intent, ContentGate gate, OutcomeApplyMode? mode, IReadOnlyDictionary<string, object?> handlerColumns)
+        PlanExecutionRequest request, PlanIntent intent, ContentGate gate, OutcomeApplyMode? mode, IReadOnlyDictionary<string, object?> handlerColumns,
+        GateSettings settings)
     {
+        ArgumentNullException.ThrowIfNull(settings);
         var columns = new Dictionary<string, object?>(handlerColumns, StringComparer.Ordinal);
         if (intent.Rule.Assurance is { } tier)
         {
@@ -307,6 +314,7 @@ internal sealed class PlanExecutor : IPlanExecutor
         };
 
         var plan = request.Plan;
+        var isTask = mode is not null && intent is CreateTaskIntent { EventKind: PlanEventKind.Task };
         return new EngineEventCreate(
             request.ActionEventId,
             intent.IntentId,
@@ -324,7 +332,11 @@ internal sealed class PlanExecutor : IPlanExecutor
             ClosureGroup = (intent as CreateTaskIntent)?.ClosureGroup,
             // Task 404 (owner 2026-12-10: Tasks follow Assigned To): only a rule Task the CreateTask handler applies is a Task. A SystemAction,
             // another kind's claim row and a held item (no Task exists until it is confirmed) stay unassigned.
-            IsTask = mode is not null && intent is CreateTaskIntent { EventKind: PlanEventKind.Task },
+            IsTask = isTask,
+            // Task 421: only such a Task carries a role map; a SystemAction, another kind's claim row and a held item carry none.
+            AssigneeRoles = isTask && intent is CreateTaskIntent task
+                ? TaskAssigneeRoles.Effective(task.TypeCode, task.Rule.RuleKey, task.Assignees, settings.Assignees)
+                : null,
         };
     }
 

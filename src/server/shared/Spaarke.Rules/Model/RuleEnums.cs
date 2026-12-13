@@ -176,3 +176,19 @@ public enum RuleNotifyChannel
     [JsonStringEnumMemberName("inApp")] InApp,
     [JsonStringEnumMemberName("digest")] Digest,
 }
+
+/// <summary>
+/// The role whose contact fills one of an engine Task's assignee slots (task 421; rule schema <c>$defs/assigneeRole</c>). A closed set
+/// of role CODES, never a column or a contact id: the BFF maps each code to exactly one contact column of the record the Task is about
+/// (<c>TaskAssigneeRoles</c>), so content can name a role and never a person. Law-firm roles are organizations, so they are not roles here.
+/// Spelled with <see cref="ContentSchemaNameAttribute"/> so <see cref="ContentEnumNames"/> reads and writes the code.
+/// </summary>
+public enum RuleAssigneeRole
+{
+    [ContentSchemaName("assignedAttorney1")] AssignedAttorney1,
+    [ContentSchemaName("assignedAttorney2")] AssignedAttorney2,
+    [ContentSchemaName("assignedParalegal1")] AssignedParalegal1,
+    [ContentSchemaName("assignedParalegal2")] AssignedParalegal2,
+    [ContentSchemaName("assignedToInternal")] AssignedToInternal,
+    [ContentSchemaName("assignedToExternal")] AssignedToExternal,
+}

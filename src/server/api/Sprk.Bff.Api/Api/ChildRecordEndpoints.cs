@@ -1001,6 +1001,10 @@ public static class ChildRecordEndpoints
                 { LockedWrite: { } locked } => LockedWriteRefused(locked, entity),
                 { Denied: { } denied } => Problem(StatusCodes.Status403Forbidden, DeniedCode, denied),
                 { Forbidden: { } forbidden } => ProblemDetailsHelper.RecordOwnerRefused(forbidden, Noun(entity), httpContext.TraceIdentifier),
+                // rules-engine 408b, uac-r2 pass 1 (F1-a): a row the engine-event lock's read did not find (gone since the caller's row
+                // read above) gets the same 404 as a row that does not exist, never a retryable answer.
+                { OwnerRefusal.RefusalCode: Sprk.Bff.Api.Services.Rules.Execution.EngineEventRegardingLock.NotFound } =>
+                    Problem(StatusCodes.Status404NotFound, NotFoundCode, $"The {Noun(entity)} was not found."),
                 { OwnerRefusal: { } refusal } => ProblemDetailsHelper.RecordOwnerRefused(refusal, Noun(entity), httpContext.TraceIdentifier),
                 { SecureFilingRefused: { } secure } => ProblemDetailsHelper.RecordOwnerRefused(secure, Noun(entity), httpContext.TraceIdentifier),
                 _ => Problem(StatusCodes.Status500InternalServerError, "child_record.no_decision", "The record was not updated."),

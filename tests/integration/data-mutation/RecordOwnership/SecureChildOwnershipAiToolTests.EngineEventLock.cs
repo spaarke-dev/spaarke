@@ -1,0 +1,206 @@
+using System.Text.Json;
+using FluentAssertions;
+using Microsoft.AspNetCore.Http;
+using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Xrm.Sdk;
+using Microsoft.Xrm.Sdk.Query;
+using Moq;
+using Spaarke.Dataverse;
+using Sprk.Bff.Api.Api;
+using Sprk.Bff.Api.Infrastructure.Dataverse;
+using Sprk.Bff.Api.Services.Ai;
+using Sprk.Bff.Api.Services.Ai.Handlers;
+using Sprk.Bff.Api.Services.Rules.Execution;
+using Xunit;
+using Directory = Sprk.Bff.Api.Tests.TestInfrastructure.OwnershipDirectory;
+
+namespace Sprk.Bff.Api.Tests.Integration.DataMutation.RecordOwnership;
+
+/// <summary>
+/// spaarke-rules-engine-r1 task 408b, uac-r2 pass 1 on the lock:
+/// <list type="bullet">
+/// <item>F3: <c>PATCH /api/v1/events/{id}/filing</c> (<see cref="Sprk.Bff.Api.Api.Events.EventEndpoints.RefileEventAsync"/>) takes the IP
+/// right and family binds (they pass the filing-shape check: <c>sprk_regarding*</c>). A person's event (origin 0) is re-filed to a
+/// right; an engine event (origin 5) is 409 <c>record_update.regarding_locked</c> and nothing is written.</item>
+/// <item>F1-a: a row the lock's read does not find gets the writer's usual not-found answer (the route's 404, the chat tool's
+/// caller-read error), the same answer as a missing id naming no locked column; never the retryable 503.</item>
+/// <item>F1-b: the chat tool words a lock refusal as what it is: "The update was NOT written: {reason} ({code})."</item>
+/// </list>
+/// </summary>
+public sealed partial class SecureChildOwnershipAiToolTests
+{
+    private static readonly Guid IpRight = Guid.Parse("e408b000-0000-4000-8000-0000000f3011");
+    private static readonly Guid IpFamily = Guid.Parse("e408b000-0000-4000-8000-0000000f3012");
+    private static readonly Guid MissingEvent = Guid.Parse("e408b000-0000-4000-8000-0000000f30ff");
+
+    /// <summary>The stored origin (<c>sprk_source</c>) of each event, as the app reads it for the lock.</summary>
+    private readonly Dictionary<Guid, int> _eventOrigins = new();
+
+    /// <summary>Events the lock's app-only read does not find.</summary>
+    private readonly HashSet<Guid> _eventsTheAppDoesNotFind = new();
+
+    /// <summary>This harness's app-only reader (<see cref="AppEntities"/>), answering the engine-event lock's origin read too.</summary>
+    private IGenericEntityService EngineEventLockReader()
+    {
+        var app = Mock.Get(AppEntities());
+        app.Setup(a => a.RetrieveMultipleAsync(
+                It.Is<QueryExpression>(q => q.EntityName == EngineEventColumns.Table && q.ColumnSet.Columns.Contains(EngineEventColumns.Source)),
+                It.IsAny<CancellationToken>()))
+            .ReturnsAsync((QueryExpression query, CancellationToken _) =>
+            {
+                var id = (Guid)query.Criteria.Conditions.First(c => c.AttributeName == EngineEventColumns.Table + "id").Values[0];
+                if (_eventsTheAppDoesNotFind.Contains(id))
+                    return new EntityCollection();
+                var row = new Entity(EngineEventColumns.Table, id);
+                if (_eventOrigins.TryGetValue(id, out var origin))
+                    row[EngineEventColumns.Source] = new OptionSetValue(origin);
+                return new EntityCollection(new List<Entity> { row });
+            });
+        return app.Object;
+    }
+
+    private Task<IResult> RefileEventWithTheLock(Guid id, Dictionary<string, object?> payload) =>
+        Sprk.Bff.Api.Api.Events.EventEndpoints.RefileEventAsync(
+            id, Payload(payload), _user, _world.Resolver(), Restamper(), Children(), HttpContextOfCaller(),
+            NullLogger<Program>.Instance, CancellationToken.None, appOnlyEntities: EngineEventLockReader());
+
+    private static Dictionary<string, object?> ToAnIpRight() => new()
+    {
+        ["sprk_RegardingIPRight@odata.bind"] = $"/sprk_iprights({IpRight:D})",
+        ["sprk_RegardingIPFamily@odata.bind"] = $"/sprk_ipfamilies({IpFamily:D})",
+    };
+
+    private static Dictionary<string, object?> ToAnOrdinaryMatter() => new()
+    {
+        ["sprk_RegardingMatter@odata.bind"] = $"/sprk_matters({OrdinaryMatter:D})",
+    };
+
+    private void AnEventOfOrigin(int origin)
+    {
+        _world.WithRecord("sprk_event", Event, Directory.ChildBu, owningTeam: Directory.ChildTeam);
+        _eventOrigins[Event] = origin;
+    }
+
+    // ── F3: the event filing route and the IP right ───────────────────────────────────────────────────────────────
+
+    [Fact(DisplayName = "408b F3 must not fire: PATCH /api/v1/events/{id}/filing re-files a person's event (origin 0) to an IP right and family (204, written)")]
+    public async Task EventFiling_APersonsEvent_IsFiledToAnIpRight()
+    {
+        AnEventOfOrigin(0);
+
+        var result = await RefileEventWithTheLock(Event, ToAnIpRight());
+
+        Status(result).Should().Be(StatusCodes.Status204NoContent, Detail(result));
+        var patch = _user.Patches.Should().ContainSingle().Subject;
+        patch.Path.Should().Be($"sprk_events({Event:D})");
+        var body = JsonSerializer.Deserialize<Dictionary<string, JsonElement>>(patch.Body)!;
+        body["sprk_RegardingIPRight@odata.bind"].GetString().Should().Be($"/sprk_iprights({IpRight:D})");
+        body["sprk_RegardingIPFamily@odata.bind"].GetString().Should().Be($"/sprk_ipfamilies({IpFamily:D})");
+    }
+
+    [Fact(DisplayName = "408b F3 must fire: PATCH /api/v1/events/{id}/filing of an engine event (origin 5) to an IP right is 409 regarding_locked, nothing written")]
+    public async Task EventFiling_AnEngineEvent_ToAnIpRight_Is409_AndNothingIsWritten()
+    {
+        AnEventOfOrigin(EngineEventColumns.EngineSourceValue);
+
+        var result = await RefileEventWithTheLock(Event, ToAnIpRight());
+
+        Status(result).Should().Be(StatusCodes.Status409Conflict, Detail(result));
+        ReasonCode(result).Should().Be(EngineEventRegardingLock.LockedReasonCode);
+        _user.Patches.Should().BeEmpty();
+        _world.Assignments.Should().BeEmpty();
+    }
+
+    // ── F1-a: a missing row is the writer's usual not-found ─────────────────────────────────────────────────────────
+
+    [Fact(DisplayName = "408b F1-a: PATCH /api/v1/events/{id}/filing of a missing id naming a locked column gets the same 404 as one naming none")]
+    public async Task EventFiling_AMissingId_GetsTheSameAnswer_WithOrWithoutALockedColumn()
+    {
+        _user.MissingRows.Add(MissingEvent);
+        _eventsTheAppDoesNotFind.Add(MissingEvent);
+
+        var withLocked = await RefileEventWithTheLock(MissingEvent, ToAnIpRight());
+        var without = await RefileEventWithTheLock(MissingEvent, ToAnOrdinaryMatter());
+
+        Status(without).Should().Be(StatusCodes.Status404NotFound, Detail(without));
+        (Status(withLocked), ReasonCode(withLocked), Detail(withLocked)).Should().Be((Status(without), ReasonCode(without), Detail(without)));
+        _user.Patches.Should().BeEmpty();
+    }
+
+    [Fact(DisplayName = "408b F1-a must fire: an event gone between the caller's read and the lock's read is the route's 404 child_record.not_found, never 503")]
+    public async Task EventFiling_ARowTheLockDoesNotFind_IsTheRoutes404()
+    {
+        AnEventOfOrigin(0);
+        _eventsTheAppDoesNotFind.Add(Event);
+
+        var result = await RefileEventWithTheLock(Event, ToAnIpRight());
+
+        Status(result).Should().Be(StatusCodes.Status404NotFound, Detail(result));
+        ReasonCode(result).Should().Be(ChildRecordEndpoints.NotFoundCode);
+        Detail(result).Should().Be("The event was not found.");
+        _user.Patches.Should().BeEmpty();
+    }
+
+    // ── The chat update tool (F1-a, F1-b) ───────────────────────────────────────────────────────────────────────
+
+    private Task<ToolResult> ChatUpdateOfAnEvent(Guid id, string column, string value) =>
+        new DataverseUpdateRecordHandler(
+                _user, new Sprk.Bff.Api.Tests.Integration.DataMutation.CoreAncestorStamping.StampWorld().AfterWriteRestamp,
+                CreateLogger<DataverseUpdateRecordHandler>(), _world.Resolver(),
+                Sprk.Bff.Api.Tests.TestInfrastructure.SecureRootFilingGateFixtures.NothingSecure(),
+                scopes: Microsoft.Extensions.DependencyInjection.ServiceProviderServiceExtensions
+                    .GetRequiredService<Microsoft.Extensions.DependencyInjection.IServiceScopeFactory>(LockedWriteServices()),
+                appOnlyEntities: EngineEventLockReader())
+            .ExecuteChatAsync(
+                BuildChatInvocationContext(toolArgumentsJson: JsonSerializer.Serialize(new
+                {
+                    tablename = "sprk_event",
+                    recordId = id,
+                    item = new Dictionary<string, string> { [column] = value },
+                })) with
+                { UserId = Guid.NewGuid().ToString() },
+                BuildAnalysisTool(nameof(DataverseUpdateRecordHandler)), CancellationToken.None);
+
+    [Fact(DisplayName = "408b F1-a: the chat update tool answers a missing id naming a locked column as one naming none (the caller's not-found)")]
+    public async Task UpdateTool_AMissingId_GetsTheSameAnswer_WithOrWithoutALockedColumn()
+    {
+        _user.MissingRows.Add(MissingEvent);
+        _eventsTheAppDoesNotFind.Add(MissingEvent);
+
+        var withLocked = await ChatUpdateOfAnEvent(MissingEvent, "sprk_eventtypecode", "US-PAT-OTHER");
+        var without = await ChatUpdateOfAnEvent(MissingEvent, "sprk_description", "client called");
+
+        without.Success.Should().BeFalse();
+        without.ErrorCode.Should().Be(DataverseUserClientErrorCodes.NotFound);
+        (withLocked.Success, withLocked.ErrorCode, withLocked.ErrorMessage).Should().Be((without.Success, without.ErrorCode, without.ErrorMessage));
+        withLocked.ErrorCode.Should().NotStartWith(EngineEventRegardingLock.LockedReasonCode);
+        _user.Patches.Should().BeEmpty();
+    }
+
+    [Fact(DisplayName = "408b F1-b: the chat update tool words a lock refusal as 'The update was NOT written: {reason} ({code}).', never an owner question")]
+    public async Task UpdateTool_ALockedEvent_IsWordedAsTheLock()
+    {
+        AnEventOfOrigin(EngineEventColumns.EngineSourceValue);
+
+        var result = await ChatUpdateOfAnEvent(Event, "sprk_eventtypecode", "US-PAT-OTHER");
+
+        result.Success.Should().BeFalse();
+        result.ErrorCode.Should().Be(EngineEventRegardingLock.LockedReasonCode);
+        result.ErrorMessage.Should().Be(
+            "The update was NOT written: sprk_eventtypecode of an engine or system event is set when it is created and cannot be changed " +
+            $"({EngineEventRegardingLock.LockedReasonCode}).");
+        result.ErrorMessage.Should().NotContain("owner could not be decided");
+        _user.Patches.Should().BeEmpty();
+    }
+
+    [Fact(DisplayName = "408b must not fire: the chat update tool re-types a person's event")]
+    public async Task UpdateTool_APersonsEvent_IsRetyped()
+    {
+        AnEventOfOrigin(0);
+
+        var result = await ChatUpdateOfAnEvent(Event, "sprk_eventtypecode", "US-PAT-OTHER");
+
+        result.Success.Should().BeTrue(result.ErrorMessage);
+        _user.Patches.Should().ContainSingle();
+    }
+}
