@@ -133,12 +133,71 @@ Measured on 2026-12-13.
 - **K2: ping after a duplicate.** A delivery that crashed after writing the row but before the ping sends no ping on retry. The row is there, so the next poll shows it.
 - **K4: the access check runs once per attempt.** It is not repeated if a retry follows a refusal, because a refusal is final for the intent.
 
+## Finish round (2026-12-13): seam test, code-review, adr-check, conflict-check
+
+### Seam slice (ADR-047, ADR-038 DoD) - done
+
+`tests/integration/seam/Rules/NotifyOutcomeSeamTests.cs` (7 tests). It builds the container with the real `AddRulesModule()` and resolves `IPlanExecutor`, so the real `PlanExecutor`, the closed `OutcomeHandlerRegistry`, the real `NotifyHandler`, `NotifyRecipients`, the role-record read, `ContactUserRepresentation` and `OutboxService` all run. Doubled at the boundary only: `IGenericEntityService` (role records, and the outbox table with its duplicate-key rule), `IEngineEventCreator` (the `sprk_event_intentkey` claim store), the recipient access decision, the identity resolver and the SignalR transport.
+
+| Test | Proves |
+|---|---|
+| A plan's Notify intents | one `rules-notice` row per resolved recipient under `OutboxRowIdFor(intent, user)`; each ping names its own row and comes after that row was written |
+| Re-delivery of the same run | the second delivery really tries each create again (4 attempts), the store refuses the duplicate key, and there is no second row and no second ping |
+| Delivery of another run | claims held, so the handler is not called: no read, write or ping |
+| Refused role (team code, external role), 2 cases | coded `Refused`, no row, no ping, the claim released, the plan goes on |
+| Negative access (Refused, Unverified), 2 cases | no row, no ping for that recipient; the other recipient still gets its notice (ADR-047 "test the negative-access case") |
+
+Seeded breaks (file copied, restored, `cmp` identical):
+
+| Break | Result |
+|---|---|
+| row id is `Guid.NewGuid()` instead of `OutboxRowIdFor` | 4 of 5 (then) fail: id test, re-delivery, both refused-role cases |
+| the duplicate-row catch is disabled | the re-delivery test fails |
+| the external-role skip is disabled | the external-role case fails |
+| the access check no longer gates delivery | both negative-access cases fail |
+
+### code-review (b13c53ac0d..HEAD, standard)
+
+No F-class finding. Steps: 6.5 (placement and publish size are above; no endpoint, package or background work), 6.6 (each new file carries its three section 11 answers in its XML docs), 6.55 (outbox writer-only, ids-only envelope and the closed role map are pinned by must-fires), 6.7 N/A (no POML in the diff), 7 (.NET and TypeScript read). AI smells: none (no single-implementation interface; no log-and-rethrow; the `ThrowIfNull` guards follow the executor's own idiom). Cohesion: `NotifyHandler` (275 lines) is "cohesive: one ordered per-recipient pipeline, each step a call"; `NotifyRecipients` (196) is "cohesive: recipient resolution". Every other kind of the spine was checked for a switch over `NotificationKind` or the client union: none exists (only `types.ts`, the converter and `RagIndexingJobHandler` name a kind).
+
+| # | Finding | Class | Disposition |
+|---|---|---|---|
+| 1 | The ADR-047 seam test covered only the allowed path (the ADR requires the negative-access case) | F2 | Fixed: the two negative-access cases above |
+| 2 | Transient faults end an intent as a permanent `Refused` (`recipient_unreadable`, `access_unverified`, `outbox_write_failed`), the claim is released and the run is `Executed`, so a Dataverse blip loses that notice with only a counter to show it. The executor's own rule (F1-2) treats a check that faulted as a fault that is retried, not as a refusal. The row id is deterministic, so a retry would be safe | decision needed (F2 candidate) | NOT changed: it contradicts the decision recorded under "Drops are refusals" and its unit tests. Owner or uac-r2 to rule: throw for the three transient codes (the executor then fails the run and retries it, which also stops the later intents), or keep the refusal |
+| 3 | Two log lines per drop (the shared helper's, then `Refuse`'s) | K4 suggestion | Left: the second ties the drop to the intent |
+| 4 | `ReasonRecipientUnresolved` / `ReasonRecipientUnreadable` live in the handler, not `NotificationOwnerTelemetry` | K | Already recorded (#4240 edits that file) |
+| 5 | Found in passing: the executor's claim row for a Notify intent is a `sprk_event` row named `Notify: role (rule)`; whether such rows are hidden from user views is not shown in this diff | K4 question | Task 402 / 408 area; not touched |
+| 6 | Found in passing: a Confirm-gated Notify is held by the executor (confirmation row); the 408/409 confirm path was not read for what it does with a confirmed Notify | K4 question | Part of 408/409 |
+
+### adr-check
+
+| ADR | Result |
+|---|---|
+| ADR-047 | Compliant for: ids-only envelope (pinned), outbox row before ping, ping through the ADR-032 null-object service, access checked at delivery, seam test now with the negative case. **Warning:** the ADR text lists the closed taxonomy as three active kinds; `rules-notice` extends it (as `document-index-failed` already did without an ADR edit). Announced in ruling H above. Path to choose, by the main session (a sub-agent cannot edit `.claude/`): B, add `rules-notice` to the ADR-047 active list |
+| ADR-032 | Compliant: the ping leg is `SignalRDeliveryService` (Null Object when off); the write is unconditional |
+| ADR-010 | Compliant: the handler is registered as a concrete under the existing `IOutcomeHandler` seam; no new interface; the area's registration stays in the rules module partial |
+| ADR-013 | Compliant: no `IOpenAiClient` or `IPlaybookService`; the access type from `Services/Ai/Nodes/ActionCore` is reused as `NotificationOwnerRefusal` and the comms fan-out already reuse it; the full ArchTests agree |
+| ADR-015 | Compliant: logs carry ids and codes (the role code is truncated; no name, email or text; the exception message is never logged) |
+| ADR-002 | Compliant: no plugin; the outbox stays writer-only (#4168) with new must-fires; no client write |
+| ADR-038 | Compliant: the seam test is in `tests/integration/seam/Rules/` (a compiled KEEP path) |
+| ADR-007, 008, 009 | N/A: no Graph type, endpoint or cache |
+
+### conflict-check
+
+Files changed by 407a (`b13c53ac0d..HEAD`, 19 non-project files) compared with the files of all 34 open PRs (`gh api --paginate .../pulls/N/files`): **no overlap**. PRs 1507 and 1493 (ontology notification retirement) touch none of them. `origin/master` has 6 commits past the merge base and none touches these paths. #4240 is not an open PR in this list (it is a branch), so its `NotificationOwnerTelemetry` overlap stays the follow-up already noted.
+
+### Gates after the finish round
+
+Format on every changed C# file: clean. Build of `Sprk.Bff.Api`: 0 warnings, 0 errors. Unit, filtered `Notify|Outbox|RulesNotice|Rules`: 3739 of 3739 pass (includes the 7 seam tests). Full ArchTests: 3446 of 3446 pass.
+
 ## Not done in 407a (hand-off)
 
-- **The seam slice.** ADR-047 asks for a `tests/integration/seam/**` vertical-slice test of a spine change. `NotifyHandlerTests` already runs the real `OutboxService`, `ContactUserRepresentation`, role-record read and #4177 helpers over an in-memory Dataverse, but it does not go through `PlanExecutor`. A seam test from executor to handler to outbox to ping is left for 407a-2 or 407b.
-- **Quality gates.** The code-review and adr-check skills (Step 9.5) and `/conflict-check` were not run in this agent, because the tool budget ran out. The main session should run them, or one adversarial-reviewer pass over `b13c53ac0d..HEAD`.
+- **(Done in the finish round, see above.) The seam slice.** ADR-047 asks for a `tests/integration/seam/**` vertical-slice test of a spine change. `NotifyHandlerTests` already runs the real `OutboxService`, `ContactUserRepresentation`, role-record read and #4177 helpers over an in-memory Dataverse, but it does not go through `PlanExecutor`. A seam test from executor to handler to outbox to ping is left for 407a-2 or 407b.
+- **(Done in the finish round, see above.) Quality gates.** code-review, adr-check and conflict-check were run. One top-tier adversarial pass is still the main session's call.
 
 ## Open questions for uac-r2
+
+0. **Transient faults.** Should `recipient_unreadable`, `access_unverified` and `outbox_write_failed` stay permanent refusals, or be thrown so the executor fails and retries the run (finding 2 above)?
 
 1. **Create Record node.** Ruling A asks for a must-fire on a node that does not exist. Is the Update Record node upsert must-fire, together with #4168's generic create must-fires, acceptable as the outbox-specific node coverage?
 2. **Envelope contents.** Should the envelope carry the intent's `Template` code or its `Channel` (InApp or Digest)? Both are content codes, not text. R1 leaves both out, so a Digest channel is not distinguished yet.
